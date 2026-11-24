@@ -122,7 +122,12 @@ pub fn typed_stats(data: &StoreData, template: u32, rarity: i64, level: i64, lea
         w[fav.unwrap_or(n - 1)] += 100 - sum;
     }
     let cap = tb.stat_cap.clamp(1, 100);
-    let mut left = if fixed { points } else { ni * points / 3 };
+    // (past the points a favourite's share brings to the cap (a high level's, past the game's levels, or a legendary
+    // one's), every stat would be at the cap, each type the same: held there, the same for each type and all-around,
+    // so a type keeps its shape (its favourite at the cap, the others their shares of it))
+    let typed_share = 100 - (ni - 1) * (100 / ni - 5).max(0);
+    let most = cap * 100 / typed_share.max(1);
+    let mut left = (if fixed { points } else { ni * points / 3 }).min(most);
     let mut got = vec![0i64; n];
     let mut open = vec![true; n];
     while left > 0 {

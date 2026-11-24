@@ -1323,9 +1323,19 @@ fn form_perks(
 const NO_TYPE: usize = usize::MAX;
 
 /// The Custom Event Menus mod: a shop's board's information (the list's `index`th) with its stats as `board` has them
-/// (its type picked); none, no stats (as the list shows it, its type not picked).
-fn show_board_stats(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, board: Option<&ssx_assets::career::store::StoreItem>) {
+/// (its type picked); none, no stats (as the list shows it, its type not picked); named `name` (its type and glow in
+/// it), if given.
+fn show_board_stats(
+    fe: &mut FrontEnd,
+    env: &mut FeEnv,
+    index: usize,
+    board: Option<&ssx_assets::career::store::StoreItem>,
+    name: Option<String>,
+) {
     let Some(mut u) = fe.equipment.shop.as_ref().and_then(|s| s.ui.get(index)).cloned() else { return };
+    if let Some(n) = name {
+        u.name = n;
+    }
     if let Some(b) = board {
         for k in 0..3 {
             u.stats[k] = (b.stats[k].0, i64::from(b.stats[k].1));
@@ -1803,9 +1813,12 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
             FormPart::Palette => form.glow = if row == 0 { menu.wheel } else { None },
             FormPart::None => {}
         }
-        // (the board's information: its type's stats (with its perk), once a type's picked)
+        // (the board's information: its type's stats (with its perk), once a type's picked; its name with its type and
+        // glow in it, as it'll be bought)
         let shown = form.types.get(form.type_at).map(|_| form.perks.get(form.perk_at).map_or_else(|| form.types[form.type_at].1.clone(), |p| p.2.clone()));
-        show_board_stats(fe, env, index, shown.as_ref());
+        let kind_name = form.types.get(form.type_at).map(|t| t.0.as_str());
+        let name = board_name(&form.name, kind_name, form.glow.is_some());
+        show_board_stats(fe, env, index, shown.as_ref(), Some(name));
         // (back to the board's rows, the one that opened the list highlighted)
         let cursor = menu.back.as_ref().map_or(0, |b| b.cursor);
         let rows = form_menu(index, form, cursor, env);
