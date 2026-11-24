@@ -1,5 +1,4 @@
 use super::*;
-use crate::game::loc::{FormatArg, format_positional};
 
 pub const INVENTORY_LIMIT: i32 = 450;
 
@@ -119,13 +118,12 @@ pub fn fill_entry(info: &mut GearInfo, loc: &mut Localization, values: &mut UiVa
     }
 }
 
+/// View More's information: its title alone (the Custom Event Menus mod: no description, the inventory's count shown
+/// by the window's title instead (see `inventory_count`)).
 pub fn fill_view_more(info: &mut GearInfo, loc: &mut Localization, values: &UiValues, category: i32) {
-    let size = values.int(0x64);
+    let _ = (values, category);
     let title = loc.text("TXT_INV_VIEWMORE");
-    let cat = loc.text(&format!("TXT_INV_VIEW_MORE_CAT{category}"));
-    let desc = loc.text("TXT_INV_VIEW_MORE_DESC");
-    let args = [FormatArg::Str(&cat), FormatArg::Int(i64::from(size)), FormatArg::Int(i64::from(INVENTORY_LIMIT))];
-    let desc = format_positional(&desc, &args);
+    let desc = String::new();
     for (k, v) in [
         ("state", Field::Num(1.0)),
         ("strItem", Field::Str(title)),

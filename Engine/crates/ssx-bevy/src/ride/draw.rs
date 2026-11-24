@@ -36,7 +36,14 @@ pub(super) fn outro_fade(
     fade.0 = Color::srgba(1.0, 1.0, 1.0, a);
 }
 
-pub(super) fn world_render(ride: Option<Res<Ride>>, mut cameras: Query<&mut RenderLayers, With<Camera3d>>) {
+pub(super) fn world_render(
+    ride: Option<Res<Ride>>,
+    // (the equipment icons' studio camera sees its own layer only)
+    mut cameras: Query<
+        &mut RenderLayers,
+        (With<Camera3d>, Without<crate::shell::game_mode::icon_studio::IconStudioCamera>),
+    >,
+) {
     let hidden = ride.is_some_and(|r| r.world_hidden);
     let want = if hidden {
         RenderLayers::from_layers(&[crate::render::shadows::CHARACTER_LAYER, crate::ride::helicopter::HELI_LAYER])

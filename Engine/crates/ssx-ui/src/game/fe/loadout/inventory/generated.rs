@@ -167,7 +167,8 @@ impl Inventory {
             key,
             src: 1,
             kind: r.kind,
-            name: generated_name(db, loc, &GenLook::of_row(r)),
+            // (the Custom Event Menus mod: a board bought with its type (and glow) picked: its own name, saying so)
+            name: ssx_core::board_glow::name(key, 1).unwrap_or_else(|| generated_name(db, loc, &GenLook::of_row(r))),
             slot: r.slot,
             stats: r.stats,
             ..Default::default()
@@ -182,6 +183,13 @@ impl Inventory {
         key: u32,
         src: u8,
     ) -> Option<Record> {
+        // (the Custom Event Menus mod: one of the shop's items (not owned): its record as the shop made it)
+        if src == 1
+            && key >= super::SHOP_KEY
+            && let Some(r) = self.shop_records.get((key - super::SHOP_KEY) as usize).filter(|r| r.key == key)
+        {
+            return Some(r.clone());
+        }
         if src == 1 { self.generated_record(db, profile, loc, key) } else { self.fixed_record(db, profile, loc, key) }
     }
 }

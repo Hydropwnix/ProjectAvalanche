@@ -95,6 +95,8 @@ fn open_drops(fe: &FrontEnd, level: u32, node: u32) -> Vec<u32> {
             _ => peak == node,
         })
         .filter(|&(d, _, _, t)| (mode == 4 || t == mode) && (fe.profile.drop_state(d) != DropState::Locked || t == 3))
+        // (a port mod: the test peak's events of the kind not shown (Y) are left out)
+        .filter(|&(d, ..)| ssx_assets::content::data::dev_peak::shown(d))
         .map(|(d, ..)| d)
         .collect()
 }
@@ -112,6 +114,9 @@ fn drop_type_value(t: DropType) -> i64 {
 pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
     if level > 0 && node == 0 {
         return 0;
+    }
+    if let Some(last) = remembered(fe, level, node) {
+        return last;
     }
     let mode = fe.game_mode;
     if mode == 1 {
@@ -168,16 +173,109 @@ pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
     }
 }
 
+// A port addition: each globe mode (Explore, World Tour, Freeride, Global Events) opens on the range, peak and drop
+// last looked at in it, kept in the profile's attributes (`PGR0`..`PGD3`: port, globe, range / peak / drop, mode),
+// so they last across restarts. Not while the World Tour leads the way (its progression or the new game's guide).
+fn memory_key(level: u32, mode: i64) -> Option<u32> {
+    let mode = u8::try_from(mode).ok().filter(|m| *m <= 3)?;
+    let what = *b"RPD".get(level as usize)?;
+    Some(u32::from_be_bytes([b'P', b'G', what, b'0' + mode]))
+}
+
+fn guided(fe: &FrontEnd) -> bool {
+    fe.progression.running() || fe.profile.new_game_active()
+}
+
+pub(super) fn remember(fe: &mut FrontEnd, level: u32, node: u32) {
+    if node == 0 || guided(fe) {
+        return;
+    }
+    if let Some(key) = memory_key(level, fe.game_mode) {
+        fe.profile.attribs.insert(key, i64::from(node as i32));
+    }
+}
+
+fn remembered(fe: &FrontEnd, level: u32, parent: u32) -> Option<u32> {
+    use scene::GlobeFlow;
+    if guided(fe) {
+        return None;
+    }
+    let last = *fe.profile.attribs.get(&memory_key(level, fe.game_mode)?)? as u32;
+    let flow = scene_link::Flow(fe);
+    let ok = flow.shown(last)
+        && match level {
+            0 => fe.career.range(last).is_some() && scene_link::range_valid(fe, last),
+            1 => fe.career.peak(last).is_some_and(|p| p.range == parent),
+            _ => open_drops(fe, 2, parent).contains(&last),
+        };
+    ok.then_some(last)
+}
+
 pub fn peak_drops(fe: &FrontEnd) -> Vec<u32> {
     mode_events(fe)
         .into_iter()
         .filter(|k| fe.career.event(*k).is_some_and(|e| fe.career.peak_and_range(e).0 == fe.globe.peak))
+        .filter(|&k| ssx_assets::content::data::dev_peak::shown(k))
         .collect()
 }
 
 pub fn dpad(fe: &mut FrontEnd, x: f32) {
     if let Some(s) = fe.globe_scene.as_mut() {
         s.dpad = x.clamp(-1.0, 1.0);
+    }
+}
+
+/// The test peak's path on its drop screen (its markers' places top to bottom, then down to where the snow ends), in the
+/// drop screen's own places (`droppos.rnf`'s).
+pub fn test_peak_path(fe: &FrontEnd) -> Option<Vec<(f32, f32)>> {
+    if !test_peak_drop_screen(fe) {
+        return None;
+    }
+    let points = ssx_assets::content::data::dev_peak::path_points(&fe.career.drop_positions.entries);
+    (points.len() >= 2).then_some(points)
+}
+
+/// The test peak's markers as drawn (the screen's billboard clips, by drop): each with its place in the drop screen's
+/// places (`droppos.rnf`'s), so the path can be drawn where the screen really puts them.
+pub fn test_peak_markers(
+    fe: &FrontEnd,
+    boards: Vec<(u32, crate::display::InstanceId)>,
+) -> Vec<((f32, f32), crate::display::InstanceId, bool)> {
+    if !test_peak_drop_screen(fe) {
+        return Vec::new();
+    }
+    boards
+        .into_iter()
+        .filter(|(k, _)| ssx_assets::content::data::dev_peak::is_dev_drop(*k))
+        .map(|(k, id)| (drop_panels::drop_point(fe, k), id, k == fe.globe.drop))
+        .collect()
+}
+
+/// Whether the test peak's drop screen is up (its button bar shows Y "Switch Event").
+pub fn test_peak_drop_screen(fe: &FrontEnd) -> bool {
+    fe.screen == crate::game::fe::screens::id::EXPLORE_DROP && fe.globe.peak == ssx_assets::content::data::dev_peak::PEAK
+}
+
+/// A port mod: Y on the test peak's drop screen turns its events from Trick It to Race It and back. True when the
+/// press is taken.
+pub fn take_test_peak_press(fe: &mut FrontEnd, button: crate::game::input::Button) -> bool {
+    use ssx_assets::content::data::dev_peak;
+    if button != crate::game::input::Button::DigitalThree
+        || fe.screen != crate::game::fe::screens::id::EXPLORE_DROP
+        || fe.globe.peak != dev_peak::PEAK
+    {
+        return false;
+    }
+    let race = dev_peak::toggle_race_mode();
+    fe.note(format!("test peak: {} events (Y)", if race { "Race It" } else { "Trick It" }));
+    fe.play_sound(42);
+    true
+}
+
+/// Up (-1) or down (1) on the d-pad (a port mod: the test peak's drops go down the mountain).
+pub fn dpad_y(fe: &mut FrontEnd, y: f32) {
+    if let Some(s) = fe.globe_scene.as_mut() {
+        s.dpad_y = y.clamp(-1.0, 1.0);
     }
 }
 
@@ -205,6 +303,14 @@ pub fn provider_update(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.globe.provider_node = e.key;
     if !changed {
         return;
+    }
+    if let Some(level) = match e.kind {
+        1 => Some(0),
+        2 => Some(1),
+        3 => Some(2),
+        _ => None,
+    } {
+        remember(fe, level, e.key);
     }
     fe.globe.provider_is_drop = e.kind == 3;
     fe.note(format!("SelectedGlobeNodeMessage {{{}, {:#010x}}} (the globe's builder)", e.kind, e.key));

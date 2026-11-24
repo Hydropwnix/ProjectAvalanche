@@ -53,10 +53,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = gl::diffuse_texel(in.uv, params.lod_bias.x);
     glow_mask = pbr_input.material.base_color.a;
 }
+    // (the Custom Event Menus mod: a board's sides' share (its second UVs' first), for a glow round them)
+    var board_sides = 0.0;
 @if(VERTEX_UVS_B) {
     let ao_uv1 = textureSampleBias(ambient_map, character_sampler, in.uv_b, params.lod_bias.w).y;
     if effect == HAIR {
         ao_map = ao_uv1;
+    }
+    if effect == BOARD {
+        board_sides = in.uv_b.x;
     }
 }
 
@@ -126,9 +131,33 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         col = albedo * tint * (lit.rgb + rim_light * preset.rim_color.rgb + fill * preset.fill_color.rgb)
             + spec * spec_light * dyn_ao;
         if effect == APPAREL {
-            col += params.glow.rgb * glow_mask * rider_dynamic().y / max(light.misc.y, 1e-6);
+            // A port change: the glow reads as light from the cloth, not a coat of neon paint: it follows the cloth's
+            // own pattern (brighter where its picture's lighter) and softens at grazing angles; a little less of it,
+            // the bloom carrying the rest. (Its colour kept as the suit has it: no whitening, the glow's values are
+            // strong enough that any mixing in of white washes every colour out.)
+            let e = params.glow.rgb * glow_mask * rider_dynamic().y / max(light.misc.y, 1e-6);
+            let lum = dot(d.rgb, vec3(0.299, 0.587, 0.114));
+            let pattern = 0.35 + 1.3 * lum;
+            let facing = 0.55 + 0.45 * abs(dot(n, v));
+            col += e * pattern * facing * 0.7;
         } else if effect == BOARD {
             col += params.board.y * glow_mask * rider_dynamic().y * albedo / max(light.misc.y, 1e-6);
+            // (the Custom Event Menus mod: a glow round its sides, in the colour it was bought with (packed in
+            // board.z, its strength board.w), the bloom spreading it)
+            if params.board.w > 0.0 {
+                let packed = u32(round(params.board.z));
+                let srgb = vec3(f32((packed >> 16u) & 255u), f32((packed >> 8u) & 255u), f32(packed & 255u)) / 255.0;
+                // (its colour kept as it's made stronger: the brighter it's drawn, the more its weaker parts held back
+                // (raised to a higher power), so the screen's highlights (where every part runs out at white) don't
+                // turn a red orange yellow; and drawn in place of the rail, not added over its own colour)
+                let strength = params.board.w;
+                let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0)));
+                // (twice as strong as picked: the screen's bloom spreading more of it round the rails as a glow)
+                let glow = edge * strength * 2.0 / max(light.misc.y, 1e-6);
+                // (its share cubed: across the top's and base's triangles that reach a rail, it falls away at once)
+                let sides = board_sides * board_sides * board_sides;
+                col = mix(col, glow, sides);
+            }
         }
         col += holo_glow * albedo;
     }

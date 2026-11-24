@@ -390,6 +390,65 @@ pub fn set_paused(on: bool) {
     PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// A port addition for mods (`musicPlayer("pause")`): a script holds the licensed music where it is. Kept apart from
+/// the game's own pause (the pause menu's), so neither undoes the other.
+static SCRIPT_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn script_paused() -> bool {
+    SCRIPT_PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_script_paused(on: bool) {
+    SCRIPT_PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A port addition for mods (`musicPlayer("menuMusic", "off")`): the menus' own music (their score and their
+/// songs) silenced and held back, so only a script's songs play there, with silence between them.
+static MENU_MUSIC_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn menu_music_off() -> bool {
+    MENU_MUSIC_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_menu_music_off(on: bool) {
+    MENU_MUSIC_OFF.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A port addition for mods (`musicVolume`): a script's level for the licensed music, 0 to 1 (the f32's bits; 1 at
+/// the start). On top of the game's own music volume.
+static SCRIPT_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+/// A port addition for mods (`musicPlayer("seek")`): a point to move the playing package song to, in seconds (the
+/// f64's bits; u64::MAX for none), taken by the player whose song it can move.
+static SEEK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+pub fn request_seek(secs: f32) {
+    let secs = if secs.is_finite() { f64::from(secs.max(0.0)) } else { 0.0 };
+    SEEK.store(secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn script_volume() -> f32 {
+    f32::from_bits(SCRIPT_VOLUME.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// A port addition (the `skip-intros` mod): the menus' music gain while the game fades in from black at startup, 0
+/// to 1 (the f32's bits), so the menus' first moments are quiet; the front end's music bus applies it.
+static STARTUP_GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+pub fn set_startup_gain(level: f32) {
+    let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+    STARTUP_GAIN.store(level.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn startup_gain() -> f32 {
+    f32::from_bits(STARTUP_GAIN.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_script_volume(level: f32) {
+    let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+    SCRIPT_VOLUME.store(level.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static STOPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -718,12 +777,36 @@ impl LicensedMusic {
         self.cur.is_none() && self.game.is_none() && self.fade.is_none() && self.playlist.ids.is_empty()
     }
 
+    /// Moves the playing package song to the seek point asked for, if any (its stream opened again from there).
+    fn take_seek(&mut self) {
+        let Some(s) = self.cur.as_mut() else { return };
+        if !matches!(s.source, SongSource::Package { .. }) {
+            return;
+        }
+        let bits = SEEK.swap(u64::MAX, std::sync::atomic::Ordering::Relaxed);
+        if bits == u64::MAX {
+            return;
+        }
+        let secs = f64::from_bits(bits);
+        let Some(a) = self.mb.package_audio(s.id).cloned() else { return };
+        ssx_core::eprintln!("musicbox: seek to {secs:.1} s in {}", a.file.rel);
+        let stream = crate::content::audio::stream::MusicStream::open_from(a.file, a.looping, secs);
+        // (the song's hold on the music slot kept: the same song, from another point)
+        if let SongSource::Package { stream: playing, .. } = &mut s.source {
+            **playing = stream;
+        }
+        s.buf.clear();
+        s.pos = 0;
+    }
+
     pub fn render(&mut self, out: &mut [f32], gain: f32) {
-        if paused() {
+        self.take_seek();
+        if paused() || script_paused() {
             out.fill(0.0);
             return;
         }
-        self.render_songs(out, gain);
+        let v = script_volume();
+        self.render_songs(out, gain * v * v); // squared: a slider's steps sound even
         let Some((mut level, step, mut left)) = self.fade else { return };
         let (frames, _) = out.as_chunks_mut::<2>();
         let fading = frames.len().min(usize::try_from(left).unwrap_or(usize::MAX));

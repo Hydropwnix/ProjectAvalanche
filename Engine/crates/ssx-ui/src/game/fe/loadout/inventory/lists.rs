@@ -7,6 +7,12 @@ pub(super) const ICON_NONE: &str = "assets/equipmentIcons/none.dds";
 pub(super) const ICON_MISSING: &str = "assets/equipmentIcons/missingIcon.dds";
 pub(super) const MYSTERY_ICON: &str = "assets/equipmentIcons/mystery.dds";
 
+/// A mystery entry (its item not told): by its picture, as the game publishes no flag for it (the mods' menus leave it
+/// out of previews, selling and favourites).
+pub fn is_mystery(u: &UiItem) -> bool {
+    u.has(flag::MYSTERY) || u.asset == MYSTERY_ICON
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ListInputs<'a> {
     pub db: &'a CareerDb,
@@ -68,9 +74,19 @@ impl Inventory {
         } else {
             u.name = rec.name.clone();
             u.description = self.perk_description(loc, rec);
+            u.perk = if rec.kind == 4 { -1 } else { (3..6).rev().find(|&i| rec.stats[i].0 != -1).map_or(-1, |i| rec.stats[i].0) };
             let icon = |k: u32| db.descriptions.iter().find(|d| d.key == k).map(|d| d.icon.clone()).unwrap_or_default();
             u.asset = icon(rec.descriptions[0]);
             u.secondary = icon(rec.descriptions[1]);
+            // A port fix: a suit made in the store with its rider's first pants (its pants description none the career's
+            // database knows: the suit's name counts it as pants 0) showed no pants in its picture: their picture is
+            // the rider's first pants' (the jacket's, `<rider>_top_<n>`, beside `<rider>_bottom_0`).
+            if rec.kind == 0
+                && u.secondary.is_empty()
+                && let Some((stem, _)) = u.asset.rsplit_once("_top_")
+            {
+                u.secondary = format!("{stem}_bottom_0.dds");
+            }
             let package_portrait = db
                 .riders
                 .iter()
@@ -111,6 +127,44 @@ impl Inventory {
             } else if u.asset.is_empty() {
                 u.asset = ICON_MISSING.into();
                 u.secondary.clear();
+            }
+            // The HD Icons mod: a suit's pictures are rendered from the 3-D model, the rider in that suit's jacket and
+            // pants both (each picture shows some of the other), glowing if it's a glowing suit. The game's pictures
+            // are one per jacket or pants, so these are asked for by names of their own
+            // (`<picture>~with-<other picture>[~glow].dds`: the library loads the game's picture for them meanwhile).
+            if rec.kind == 0 && !empty && ssx_core::icon_studio::enabled() {
+                let icon = |p: &str| p.to_ascii_lowercase().contains("equipmenticons/") && p.ends_with(".dds");
+                let stem = |p: &str| {
+                    let file = p.rsplit('/').next().unwrap_or(p);
+                    file.strip_suffix(".dds").unwrap_or(file).to_string()
+                };
+                let glow = if rec.name.to_lowercase().contains("glowing suit") { "~glow" } else { "" };
+                let (top, bottom) = (u.asset.clone(), u.secondary.clone());
+                let both = icon(&top) && icon(&bottom);
+                for (path, other) in [(&mut u.asset, &bottom), (&mut u.secondary, &top)] {
+                    if !icon(path) {
+                        continue;
+                    }
+                    let with = if both { format!("~with-{}", stem(other)) } else { String::new() };
+                    if let Some(base) = path.strip_suffix(".dds") {
+                        *path = format!("{base}{with}{glow}.dds");
+                    }
+                }
+            }
+            // (the Custom Event Menus mod: a board bought with a glow round its sides: its picture rendered so
+            // (`<picture>~edge<rrggbb>.dds`))
+            // (and one drawn in a picture of the player's: `~tex-<its file>` before that)
+            if rec.kind == 1
+                && rec.owned
+                && !empty
+                && u.asset.to_ascii_lowercase().contains("equipmenticons/")
+                && let Some(base) = u.asset.strip_suffix(".dds").map(str::to_string)
+            {
+                let tex = ssx_core::custom_boards::owned(rec.key, rec.src).map(|t| ssx_core::custom_boards::tag(&t));
+                let glow = ssx_core::board_glow::colour(rec.key, rec.src).map(ssx_core::board_glow::tag);
+                if tex.is_some() || glow.is_some() {
+                    u.asset = format!("{base}{}{}.dds", tex.unwrap_or_default(), glow.unwrap_or_default());
+                }
             }
         }
         u.cost = if rec.owned {
@@ -183,6 +237,25 @@ impl Inventory {
         u
     }
 
+    /// A suit's full portrait on a rider (the jacket and pants pictures its card shows): none for a package's rider
+    /// (one picture of its own).
+    pub fn suit_portrait(&self, db: &CareerDb, profile: &Profile, rider: u32, suit: (u32, u8)) -> Option<(String, String)> {
+        let r = db.riders.iter().find(|r| r.key == rider)?;
+        let package = r.content.as_ref().and_then(|c| c.portrait.as_ref()).is_some_and(|p| p.namespace() != ssx_content::BASE_NAMESPACE);
+        if package {
+            return None;
+        }
+        let descs = match suit.1 {
+            0 => db.items.iter().find(|i| i.key == suit.0).map(|i| i.descriptions.clone()).unwrap_or_default(),
+            _ => profile.generated.get(&suit.0).map(|g| g.descriptions.to_vec()).unwrap_or_default(),
+        };
+        let id = |k: Option<&u32>| k.and_then(|k| db.descriptions.iter().find(|d| d.key == *k)).map_or(0, |d| d.id);
+        Some((
+            format!("{PORTRAIT_JACKET}{}_top{}.dds", r.portrait, id(descs.first())),
+            format!("{PORTRAIT_PANTS}{}_bottom{}.dds", r.portrait, id(descs.get(1))),
+        ))
+    }
+
     pub(super) fn perk_description(&self, loc: &mut Localization, rec: &Record) -> String {
         if rec.kind == 4 {
             return String::new();
@@ -198,23 +271,49 @@ impl Inventory {
         let owned = |k: u32| self.catalog.entries.get(&k).is_some_and(|e| profile.offered(k, e));
         let forced = drop.and_then(|d| d.forced(kind));
         if kind == RIDER {
-            return db
+            let riders: Vec<&ssx_assets::career::data::Rider> = db
                 .riders
                 .iter()
                 .filter(|r| r.default || owned(r.key))
                 .filter(|r| forced.is_none_or(|f| f == r.key))
                 .filter(|r| !drop.is_some_and(|d| d.rider_forced) || drop.and_then(|d| d.forced(RIDER)) == Some(r.key))
-                .map(|r| r.key)
                 .collect();
+            if !ssx_core::rider_showcase::enabled() {
+                return riders.iter().map(|r| r.key).collect();
+            }
+            // (the Custom Event Menus mod: the riders in a set order, the retro riders (`dlc…`) after the rest; any
+            // others (a package's) after them, as the career lists them)
+            const ORDER: [&str; 19] = [
+                "zoe", "alex", "elise", "kaori", "tane", "moby", "mac", "psymon", "tyler", "griff", "eddie", "travis",
+                "dlczoe", "dlcelise", "dlckaori", "dlcmoby", "dlcmac", "dlcpsymon", "dlceddie",
+            ];
+            let place = |r: &ssx_assets::career::data::Rider| {
+                let (portrait, name) = (r.portrait.to_ascii_lowercase(), r.name.to_ascii_lowercase());
+                let name = if name == "ty" { "tyler".to_string() } else { name };
+                ORDER.iter().position(|&o| o == portrait || o == name).unwrap_or(ORDER.len())
+            };
+            let mut riders = riders;
+            riders.sort_by_key(|r| place(r));
+            return riders.iter().map(|r| r.key).collect();
         }
         let level = Self::rider_level(db, profile, self.rider).0;
+        // (the Custom Event Menus mod: a retro rider (`dlc…`) has the default board of the rider it's a retro version
+        // of)
+        let retro_board = ssx_core::rider_showcase::enabled()
+            .then(|| db.riders.iter().find(|r| r.key == self.rider))
+            .flatten()
+            .and_then(|r| {
+                let (name, portrait) = (r.name.to_lowercase(), r.portrait.to_lowercase());
+                let base = name.strip_prefix("dlc").or_else(|| portrait.strip_prefix("dlc"))?.to_string();
+                Some(fnv1(format!("board_{base}_default").as_bytes()))
+            });
         db.items
             .iter()
             .filter(|i| i.kind == kind)
             .filter(|i| {
                 let own = owned(i.key);
                 let mut shown = i.default || own;
-                if i.rider != 0 && self.rider != 0 {
+                if i.rider != 0 && self.rider != 0 && retro_board != Some(i.key) {
                     shown &= i.rider == self.rider;
                 }
                 if !own {
@@ -320,7 +419,7 @@ impl Inventory {
                     let boost_ok = rec.kind != 3 || item.sort >= 1;
                     if kind == RIDER {
                         self.owned_list.push(item.clone());
-                    } else if gear_ok && boost_ok {
+                    } else if gear_ok && boost_ok && item.rarity >= profile.shop_min_rarity {
                         self.store_list.push(item.clone());
                     }
                 } else if !equipped || kind == RIDER {
@@ -344,12 +443,50 @@ impl Inventory {
             }
             self.owned_list = owned;
             self.inventory_list.sort_by(super::order::by_value);
+            // (the Custom Event Menus mod: the suit window's lists (and the full list's) in the mod's order)
+            if ssx_core::rider_showcase::enabled() {
+                cem_order(loc, kind, &mut self.owned_list);
+                cem_order(loc, kind, &mut self.inventory_list);
+            }
+            // (the Custom Event Menus mod: favourite suits, boards and gear first)
+            if matches!(kind, 0..=2) && ssx_core::rider_showcase::enabled() {
+                let later = |u: &UiItem| !super::favorites::is_favourite(u);
+                self.owned_list.sort_by_key(later);
+                self.inventory_list.sort_by_key(later);
+            }
+            // (the Custom Event Menus mod: the gear's pieces that are the same again left out (one headlamp, no sixth
+            // pulse goggles), as the shop has them; those owned of the store's making (each its own) kept)
+            if kind == 2 && ssx_core::rider_showcase::enabled() {
+                let mut kept = super::shop::GearKept::default();
+                self.owned_list.retain(|u| u.src != 0 || kept.keep(&u.asset));
+            }
+            // (the Custom Event Menus mod: the suit or board worn first in its window, marked worn (shaded, not
+            // chosen again, not sold): the window never empty, the rider's own shown)
+            if matches!(kind, 0 | 1)
+                && ssx_core::rider_showcase::enabled()
+                && let Some(&(key, src)) = self.equipped[kind as usize].first()
+                && !Self::is_empty_item(kind, key, src)
+                && let Some(rec) = self.record(db, profile, loc, key, src)
+            {
+                let mut worn = self.ui_item(db, profile, loc, drop, &rec);
+                worn.flags |= flag::EQUIPPED;
+                worn.flags &= !flag::SELLABLE;
+                self.owned_list.retain(|u| (u.key, u.src) != (key, src));
+                self.owned_list.insert(0, worn);
+            }
             let with_empty = matches!(kind, 2..=4);
-            self.owned_list.truncate(if with_empty { 6 } else { 7 });
+            // (the Custom Event Menus mod: all of them kept, the suit window showing eight (View More beside them) or
+            // all of them (View More chosen), in this order)
             if with_empty && let Some(rec) = self.record(db, profile, loc, fnv1(EMPTY[kind as usize].as_bytes()), 0) {
                 let e = self.ui_item(db, profile, loc, drop, &rec);
-                self.owned_list.push(e.clone());
-                self.inventory_list.push(e);
+                // (the Custom Event Menus mod: the gear's and mods' "none" first, before all of them)
+                if matches!(kind, 2 | 3) && ssx_core::rider_showcase::enabled() {
+                    self.owned_list.insert(0, e.clone());
+                    self.inventory_list.insert(0, e);
+                } else {
+                    self.owned_list.push(e.clone());
+                    self.inventory_list.push(e);
+                }
             }
             let mut store = std::mem::take(&mut self.store_list);
             if refresh {
@@ -371,7 +508,8 @@ impl Inventory {
                     it.flags |= flag::EQUIPPED;
                 }
             }
-        } else {
+        } else if !ssx_core::rider_showcase::enabled() {
+            // (the Custom Event Menus mod: the riders kept in its order)
             self.owned_list.sort_by(super::order::by_value);
         }
         self.survival = self.survival_score(db, profile, drop);
@@ -414,6 +552,66 @@ impl Inventory {
     pub fn rider_count(db: &CareerDb, profile: &Profile) -> usize {
         db.riders.iter().filter(|r| !r.locked || profile.owned_items.contains(&r.key)).count()
     }
+}
+
+/// The Custom Event Menus mod's order for a kind's list (favourites are put first after it):
+/// - suits: grouped by their perks (those with none last), each group by its suits' numbers (`#190`);
+/// - boards: grouped by their perks (those with none last), each group in the order they were got;
+/// - gear: grouped by type, the groups in the order of their types' names (Armor, Ice Axe, Pulse Goggles…);
+/// - mods: grouped by type (their picture), the groups in the order of their types' names.
+fn cem_order(loc: &mut Localization, kind: i64, list: &mut [UiItem]) {
+    let perk = |u: &UiItem| if u.perk < 0 { i64::MAX } else { u.perk };
+    // (the order got: the disc's own items first, then those made, by their numbers (each one more than the last))
+    let got = |u: &UiItem| (u.src != 0, if u.src != 0 { u.key } else { 0 });
+    match kind {
+        0 => {
+            // (a suit's number: the last `#` and its digits in its name; one without, after those with)
+            let number = |u: &UiItem| {
+                u.name
+                    .rsplit('#')
+                    .next()
+                    .filter(|_| u.name.contains('#'))
+                    .map(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>())
+                    .and_then(|d| d.parse::<u64>().ok())
+                    .unwrap_or(u64::MAX)
+            };
+            list.sort_by(|a, b| {
+                perk(a).cmp(&perk(b)).then(number(a).cmp(&number(b))).then_with(|| got(a).cmp(&got(b)))
+            });
+        }
+        1 => list.sort_by(|a, b| perk(a).cmp(&perk(b)).then_with(|| got(a).cmp(&got(b)))),
+        2 | 3 => {
+            // (each type's name: gear's the type's own word, mods' their stat's)
+            let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+            for u in list.iter() {
+                let group = type_of(kind, u);
+                if names.contains_key(&group) {
+                    continue;
+                }
+                let key = if kind == 2 {
+                    format!("TXT_GEN_EQUIP_GEAR{}_0", u.slot)
+                } else {
+                    format!("TXT_GEN_STAT{}_0", u.stats[0].0)
+                };
+                let text = loc.text(&key);
+                let name = if text.trim().is_empty() || text.starts_with("TXT_") { u.name.clone() } else { text };
+                names.insert(group, name.to_lowercase());
+            }
+            let name = |u: &UiItem| names.get(&type_of(kind, u)).cloned().unwrap_or_default();
+            list.sort_by(|a, b| {
+                name(a)
+                    .cmp(&name(b))
+                    .then_with(|| type_of(kind, a).cmp(&type_of(kind, b)))
+                    .then_with(|| super::order::by_value(a, b))
+            });
+        }
+        _ => {}
+    }
+}
+
+/// An item's type for `cem_order`: gear's its slot, a mod's its picture.
+fn type_of(kind: i64, u: &UiItem) -> String {
+    if kind == 2 { format!("{:04}", u.slot.clamp(0, 9999)) } else { u.asset.clone() }
 }
 
 #[cfg(test)]

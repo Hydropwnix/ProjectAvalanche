@@ -1,4 +1,9 @@
+pub mod board_glow;
+pub mod custom_boards;
+pub mod icon_studio;
 pub mod master;
+pub mod menu_background;
+pub mod rider_showcase;
 pub mod output;
 pub mod print;
 pub mod text;

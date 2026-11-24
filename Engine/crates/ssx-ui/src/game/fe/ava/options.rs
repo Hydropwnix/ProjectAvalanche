@@ -51,10 +51,10 @@ impl GraphicsRequest {
     }
 }
 
-const BASE_CATEGORIES: [(Category, &str); 9] = [
+// Port mod: Video Calibration (Category::Game(3)) is left out of the options menu.
+const BASE_CATEGORIES: [(Category, &str); 8] = [
     (Category::Game(1), "TXT_GAMEPLAY_SETTINGS"),
     (Category::Game(2), "TXT_AUDIO_SETTINGS"),
-    (Category::Game(3), "TXT_VIDEO_CALIBRATION"),
     (Category::Port(Page::Display), "TXT_AVA_OPTIONS_DISPLAY"),
     (Category::Port(Page::Graphics), "TXT_AVA_OPTIONS_GRAPHICS"),
     (Category::Port(Page::Effects), "TXT_AVA_OPTIONS_EFFECTS"),

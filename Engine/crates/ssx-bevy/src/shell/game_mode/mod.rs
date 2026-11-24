@@ -33,13 +33,17 @@ mod exit;
 pub(crate) use exit::ExitWait;
 mod frame;
 mod ghosts;
+mod hitch;
+pub(crate) mod icon_studio;
 mod live;
 mod maps;
+mod menu_background;
 mod pace;
 mod pads;
 mod pointer;
 mod presence;
 mod save;
+mod showcase;
 mod stage;
 mod window;
 mod world;
@@ -49,6 +53,7 @@ pub use display::{DisplayCli, DisplayState, WindowSpec, alt_held, print_displays
 use frame::{shell_input, shell_step};
 pub use live::shown_text;
 pub use pace::{FramePace, Unfocused};
+pub(crate) use frame::popup_up;
 pub use pads::{PadSlots, PadState, ScriptPad, StickDpad, pad_presses, pads_frame};
 pub use save::SaveSlot;
 pub use window::{WindowHidden, hidden_frame};
@@ -243,6 +248,9 @@ pub fn boot_ui(big_root: &Path, lang: Language, classic: bool, display: DisplayC
 }
 
 const MOVIE_LAYER: usize = 7;
+/// A port addition: the menus' background movie (a mod's `menu-background:movie/background`), drawn under the globe
+/// (in place of its backdrop) and the menus.
+const BACKGROUND_LAYER: usize = 8;
 
 const FE_BACKGROUND: Color = Color::BLACK;
 
@@ -364,6 +372,19 @@ struct Shell {
     movie_sprite: Entity,
     movie_camera: Entity,
     backdrop: backdrop::BackdropMovie,
+    /// The menus' background movie in place of the globe (a port addition): its player, sprite and camera, whether
+    /// a mod has one (known after the first look), and whether the globe would show this frame.
+    background: Option<ui::movie::MoviePlayback>,
+    background_sprite: Entity,
+    background_camera: Entity,
+    background_found: Option<bool>,
+    background_wanted: bool,
+    /// The menus' own background the player picked (a port addition: `chooseMenuBackground`), and whether the globe
+    /// shows this frame.
+    user_background: menu_background::UserBackground,
+    globe_shown: bool,
+    /// The picture last shown (kept while the movie opens again for its loop).
+    background_shown: Option<bevy::prelude::Handle<bevy::prelude::Image>>,
     ready_frames: u32,
     started: bool,
     hold: u32,
@@ -395,6 +416,8 @@ struct Shell {
 }
 
 const LAUNCH_BOOT_WAIT: f64 = 20.0;
+/// The mod whose presence skips the boot's logo movie, start screen and autosave notice (a port addition).
+const SKIP_INTROS_MOD: &str = "skip-intros";
 
 pub fn run(mut a: GameArgs) -> Result<AppExit> {
     use ssx_ui::game::fe::host::parse_script;
@@ -410,6 +433,18 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let lang = Language::parse(&a.lang).with_context(|| format!("--lang {}", a.lang))?;
     let speech_lang = crate::audio::sfx_input::SpeechLanguage::of(Some(lang));
     let (mods, dev) = mount_mods(&a);
+    // (the Hidden Maps mod: the test peak and its events are added to the game's data as it's read, so before any is)
+    use ssx_assets::content::data::dev_peak;
+    dev_peak::set_enabled(mods.iter().flat_map(|r| &r.mounted).any(|m| m.name == dev_peak::MOD));
+    if dev_peak::enabled() {
+        info!("mods: {} enabled: the Rockies have the Test Peak and its drops", dev_peak::MOD);
+    }
+    // (the HD Icons mod: the equipment's icons rendered from the 3-D models, and drawn for the mods and geotags)
+    use ssx_core::icon_studio as icons;
+    icons::set_enabled(mods.iter().flat_map(|r| &r.mounted).any(|m| m.name == icons::MOD));
+    if icons::enabled() {
+        info!("mods: {} enabled: the equipment's icons are rendered from the 3-D models", icons::MOD);
+    }
     let dlc = a.dlc_root.as_ref().map(|root| ssx_assets::content::GameContent::of(&a.big_root).mount_dlc(root));
     let save_path = a.save.clone().unwrap_or_else(default_save_path);
     let tuner_note = match ssx_assets::content::tuner::load(a.tuner.as_deref(), Some(&save_path)) {
@@ -473,6 +508,11 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         s.lib.decode_ahead(ssx_ui::game::fe::notify::ride_icons(&fe.rules));
     }
     fe.ava.options.file = Some(ssx_assets::setup::app_dir().join("settings.json"));
+    fe.boot.skip_intros = mods.iter().flat_map(|r| &r.mounted).any(|m| m.name == SKIP_INTROS_MOD);
+    if fe.boot.skip_intros {
+        ssx_ui::game::fe::boot::startup_cover();
+        info!("mods: {SKIP_INTROS_MOD} enabled: the logo movie, the start screen and the autosave notice are skipped");
+    }
     ssx_ui::game::fe::ava::options::reload(&mut fe);
     fe.range_movies = a.range_movies;
     fe.menu_focus = a.menu_focus;
@@ -661,6 +701,30 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             ui::fade::FadeCamera,
         ))
         .id();
+    let background_layer = RenderLayers::layer(BACKGROUND_LAYER);
+    let background_sprite = app
+        .world_mut()
+        .spawn((
+            Sprite { custom_size: Some(Vec2::new(w, h)), ..default() },
+            Visibility::Hidden,
+            background_layer.clone(),
+        ))
+        .id();
+    let background_camera = app
+        .world_mut()
+        .spawn((
+            Camera2d,
+            Camera {
+                order: -1,
+                clear_color: ClearColorConfig::Custom(FE_BACKGROUND),
+                is_active: false,
+                ..default()
+            },
+            Tonemapping::None,
+            Msaa::Off,
+            background_layer,
+        ))
+        .id();
     app.insert_resource(GameUiRes(game))
         .insert_resource(speech_lang)
         .insert_resource(Shell {
@@ -713,6 +777,14 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             movie_sprite,
             movie_camera,
             backdrop: backdrop::BackdropMovie::new(ssx_assets::content::GameContent::of(&a.big_root)),
+            background: None,
+            background_sprite,
+            background_camera,
+            background_found: None,
+            background_wanted: false,
+            user_background: menu_background::UserBackground::default(),
+            globe_shown: false,
+            background_shown: None,
             ready_frames: 0,
             started: false,
             hold: 0,
@@ -773,7 +845,20 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
                 .chain()
                 .after(crate::ride::RideStepSet),
         )
-        .add_systems(Update, (take_view_distance, take_graphics).after(shell_step));
+        .add_systems(Update, (take_view_distance, take_graphics).after(shell_step))
+        .init_resource::<showcase::ShowcaseState>()
+        .add_systems(Update, showcase::showcase_system.after(shell_step))
+        .init_resource::<hitch::PipelinesWaiting>()
+        .init_resource::<hitch::HitchLog>()
+        .init_resource::<hitch::FrameParts>()
+        .add_systems(bevy::app::First, hitch::mark::<0>)
+        .add_systems(bevy::app::PreUpdate, hitch::mark::<1>)
+        .add_systems(bevy::app::RunFixedMainLoop, hitch::mark::<2>)
+        .add_systems(Update, hitch::mark::<3>)
+        .add_systems(bevy::app::PostUpdate, hitch::mark::<4>)
+        .add_systems(bevy::app::Last, hitch::mark::<5>)
+        .add_systems(Update, (hitch::hitch_log.after(showcase::showcase_system), hitch::mark_spot));
+    icon_studio::register(&mut app);
     presence::register(&mut app, a.discord_presence);
     if let Some(scene) = a.benchmark.clone() {
         app.add_plugins(crate::shell::benchmark::record::RecordPlugin(scene))

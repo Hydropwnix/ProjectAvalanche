@@ -378,11 +378,58 @@ fn build_frame(
 
 fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInput>) -> Built {
     let t0 = std::time::Instant::now();
+    // (the suit window's View More button: its clips back where the menus have them while the menus run)
+    ssx_ui::render::view_more_restore(&mut s.player);
     if s.playing {
         match s.vm.as_mut() {
             Some(vm) => drop(vm.advance(&mut s.lib, &mut s.player, dt)),
             None => drop(s.player.tick(&s.lib, dt)),
         }
+    }
+    // (the shop button's icon: its picture in the library)
+    ssx_ui::render::ensure_shop_icon(&mut s.lib);
+    // (the equipment's icons rendered from their 3-D models, in the originals' places)
+    s.lib.apply_rendered_icons();
+    // (the test peak: Y "Switch Event" beside Freeride on its drop screen)
+    if let Some(vm) = s.vm.as_mut() {
+        let show = ssx_assets::content::data::dev_peak::drop_screen();
+        let mut cx = vm.ctx(&mut s.lib, &mut s.player);
+        ssx_ui::render::test_peak_callout(&mut cx, show);
+        // (the suit window's gear list five wide: View More in a column of its own)
+        ssx_ui::render::wide_gear_grid(&mut cx);
+        // (the options' highlight let go while the shop button has it)
+        ssx_ui::render::shop_menu_sync(&mut cx);
+    }
+    // (the 3D Rider Select mod: the rider list laid out in a row across the window, each card known by the rider the
+    // list's menu has put in it)
+    if ssx_core::rider_showcase::enabled()
+        && let Some(vm) = s.vm.as_mut()
+    {
+        let mut cx = vm.ctx(&mut s.lib, &mut s.player);
+        ssx_ui::render::read_rider_menu(&mut cx);
+        // (logged as it changes)
+        static SEEN: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+        let counts = ssx_ui::render::rider_menu_counts();
+        if let Ok(mut seen) = SEEN.lock()
+            && *seen != counts
+        {
+            *seen = counts;
+            info!("rider list: the menu has {} cards for {} riders", counts.0, counts.1);
+        }
+    }
+    ssx_ui::render::relayout_rider_list(&s.lib, &mut s.player, (size.x, size.y), s.scale_mode);
+    ssx_ui::render::relayout_view_more(&s.lib, &mut s.player);
+    if let Some(note) = ssx_ui::render::take_view_more_note() {
+        info!("{note}");
+    }
+    if let Some(note) = ssx_ui::render::take_gear_debug_note() {
+        info!("{note}");
+    }
+    if let Some(note) = ssx_ui::render::take_gear_options_note() {
+        info!("{note}");
+    }
+    if let Some(note) = ssx_ui::render::take_event_tab_note() {
+        info!("{note}");
     }
     if s.window_hidden {
         s.last_cpu = t0.elapsed();
