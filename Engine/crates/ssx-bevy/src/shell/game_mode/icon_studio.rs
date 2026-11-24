@@ -532,7 +532,8 @@ fn root_transform(gear: usize) -> Transform {
 /// The riders' frame values: ambient occlusion, glow, and the wingsuit spread (1) or folded away (0).
 fn write_frame(buffers: &mut Assets<ShaderBuffer>, wings: bool) {
     if let Some(mut buffer) = buffers.get_mut(&crate::rider::material::RIDER_FRAME) {
-        let floats = [FRAME_AO, FRAME_GLOW, if wings { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0, 0.0];
+        // (dynamic, the shadow point, the hologlitch: 48 bytes, as v0.4.2's shader reads them)
+        let floats = [FRAME_AO, FRAME_GLOW, if wings { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let bytes: Vec<u8> = floats.iter().flat_map(|f| f.to_le_bytes()).collect();
         buffer.clear();
         buffer.extend_from_slice(&bytes);

@@ -605,7 +605,8 @@ pub(super) fn showcase_system(
     if !state.frame_written
         && let Some(mut buffer) = assets.buffers.get_mut(&crate::rider::material::RIDER_FRAME)
     {
-        let floats = [FRAME_AO, FRAME_GLOW, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        // (dynamic, the shadow point, the hologlitch: 48 bytes, as v0.4.2's shader reads them)
+        let floats = [FRAME_AO, FRAME_GLOW, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let bytes: Vec<u8> = floats.iter().flat_map(|f| f.to_le_bytes()).collect();
         buffer.clear();
         buffer.extend_from_slice(&bytes);
