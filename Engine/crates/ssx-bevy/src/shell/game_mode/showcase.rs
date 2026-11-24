@@ -32,7 +32,7 @@ use super::{GameUiRes, Shell, Stage};
 use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
-use crate::rider::material::{CharacterLightUniform, CharacterMaterial};
+use crate::rider::material::CharacterMaterial;
 use crate::rider::skin::{self as rider_skin, LoadedRider, RiderRig};
 
 /// At most this many riders let go are kept (to take back at once).
@@ -814,7 +814,6 @@ fn load_and_spawn(
         crate::render::lighting::local::ensure_empty(&mut assets.buffers, &mut assets.images);
     }
     let light = state.light.get_or_insert_with(|| GameLightAssets::viewer(&mut assets.images)).clone();
-    let rider_light = CharacterLightUniform::viewer_default();
     // (one rider put in the world a frame: each sends its meshes and pictures to the GPU, so they're spread out)
     let mut spawned = 0;
     for i in 0..n {
@@ -849,7 +848,6 @@ fn load_and_spawn(
                     &mut assets.meshes,
                     &mut assets.images,
                     &light,
-                    &rider_light,
                     &mut assets.objects,
                     &mut assets.foreground,
                     &mut assets.characters,

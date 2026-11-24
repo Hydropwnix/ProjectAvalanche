@@ -40,7 +40,7 @@ use super::{GameUiRes, Shell, Stage};
 use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
-use crate::rider::material::{CharacterLightUniform, CharacterMaterial};
+use crate::rider::material::CharacterMaterial;
 use crate::rider::skin::{self as rider_skin, LoadedRider, RiderRig};
 
 /// The pictures' folder (beside the game's data); a new version of the framing starts a new folder.
@@ -1457,7 +1457,6 @@ fn aim(job: &Job, side: Side, cameras: &mut StudioCameras, transforms: &mut Quer
 fn spawn_rider(st: &mut IconStudio, job: &mut Job, rider: LoadedRider, commands: &mut Commands, a: &mut StudioAssets) {
     crate::render::lighting::local::ensure_empty(&mut a.buffers, &mut a.images);
     let light = st.light.get_or_insert_with(|| GameLightAssets::viewer(&mut a.images)).clone();
-    let rider_light = CharacterLightUniform::viewer_default();
     let root = commands
         .spawn((
             Name::new(format!("icon studio {}", job.name)),
@@ -1474,7 +1473,6 @@ fn spawn_rider(st: &mut IconStudio, job: &mut Job, rider: LoadedRider, commands:
         &mut a.meshes,
         &mut a.images,
         &light,
-        &rider_light,
         &mut a.objects,
         &mut a.foreground,
         &mut a.characters,

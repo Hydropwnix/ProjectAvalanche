@@ -14,7 +14,7 @@ use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
 use crate::render::objects::{LoadedPart, load_part};
-use crate::rider::material::{CharacterLightUniform, CharacterMaterial, CharacterShading, RiderShading};
+use crate::rider::material::{CharacterMaterial, CharacterShading, RiderShading};
 use crate::rider::skin::{self as rider_skin, LoadedRider};
 
 pub const BOARD_MESH: &str = "common_board_mesh";

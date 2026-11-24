@@ -267,7 +267,3 @@ fn note_board_uvs(mesh: &Mesh) {
         .filter_map(|t| Some([*uv.get(t[0] as usize)?, *uv.get(t[1] as usize)?, *uv.get(t[2] as usize)?]))
         .collect();
 }
-
-fn add_images(images: &mut Assets<Image>, built: crate::render::reload::BuiltImages) -> Vec<Handle<Image>> {
-    built.into_iter().map(|(image, recipe)| crate::render::reload::add(images, image, Some(recipe))).collect()
-}
