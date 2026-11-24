@@ -1816,7 +1816,7 @@ fn shop_purchase_with(
 fn shop_purchase_named(
     fe: &mut FrontEnd,
     env: &mut FeEnv,
-    item: ssx_assets::career::store::StoreItem,
+    mut item: ssx_assets::career::store::StoreItem,
     edge: Option<ssx_core::board_glow::Glow>,
     name: Option<String>,
     texture: Option<String>,
@@ -1830,6 +1830,10 @@ fn shop_purchase_named(
         return;
     }
     let kind = item.kind;
+    // (a board's the rider's who bought it: only in his inventory, not every rider's)
+    if kind == 1 && item.charlock == 0 {
+        item.charlock = fe.equipment.inv.as_ref().map_or(0, |i| i.rider);
+    }
     match fe.profile.buy_design(&item) {
         Ok(id) => {
             // (the key may be a sold item's: nothing of that one's kept for this)
@@ -2435,6 +2439,13 @@ fn purchase(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
                 .map(|id| {
                     // (the key may be a sold item's: nothing of that one's kept for this)
                     ssx_core::board_glow::forget(id, 1);
+                    // (a board's the rider's who bought it: only in his inventory, not every rider's)
+                    if k == 1
+                        && let Some(g) = fe.profile.generated.get_mut(&id)
+                        && g.charlock == 0
+                    {
+                        g.charlock = inv.rider;
+                    }
                     inv.new_items[k].push((id, 1));
                     item.cost
                 })
