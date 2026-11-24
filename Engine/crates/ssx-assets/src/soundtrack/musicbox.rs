@@ -590,12 +590,23 @@ impl LicensedMusic {
     }
 
     pub fn replace_packages(&mut self, plan: &crate::content::audio::MusicPlan, race: Option<RaceType>) {
-        let playing_package = self.cur.as_ref().is_some_and(|s| matches!(s.source, SongSource::Package { .. }));
+        let playing = self.cur.as_ref().filter(|s| matches!(s.source, SongSource::Package { .. })).map(|s| s.id);
+        // A port addition for mods: the playing package song carries on when the new songs still have it (the same
+        // id from the same package: the Custom Music Player's songs folder taken in while it plays), under its new
+        // number; it stops when it's gone.
+        let label = playing.and_then(|id| self.mb.package_audio(id)).map(|a| a.label.clone());
         self.mb.clear_packages();
         self.mb.add_packages(plan);
         self.mb.set_event_class(race);
-        if playing_package {
-            self.stop(0.5);
+        if playing.is_some() {
+            match label.and_then(|l| self.mb.package_song_labelled(&l)) {
+                Some(id) => {
+                    if let Some(s) = self.cur.as_mut() {
+                        s.id = id;
+                    }
+                }
+                None => self.stop(0.5),
+            }
         }
     }
 

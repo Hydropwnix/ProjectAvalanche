@@ -107,6 +107,8 @@ pub static SPECS: &[Spec] = &[
     spec("getMenuBackgrounds", &[], &[Ty::List(&Ty::Record("MenuBackgroundEntry"))], get_menu_backgrounds),
     spec("useMenuBackground", &[p("id", Ty::Str { max: 64 })], &[Ty::Bool], use_menu_background),
     spec("deleteMenuBackground", &[p("id", Ty::Str { max: 64 })], &[Ty::Bool], delete_menu_background),
+    spec("getCustomMusic", &[], &[Ty::Record("CustomMusic")], get_custom_music),
+    spec("getCustomMusicSongs", &[], &[Ty::List(&Ty::Str { max: CUSTOM_MUSIC_LINE })], get_custom_music_songs),
 ];
 
 fn local_rider(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
@@ -662,4 +664,26 @@ fn get_menu_background(_ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiErro
         ("id", (!s.id.is_empty()).then(|| text(&s.id))),
     ]);
     Ok(vec![Ret::Value(v)])
+}
+
+/// The longest line `getCustomMusicSongs` gives (a longer one is left out).
+const CUSTOM_MUSIC_LINE: usize = 4096;
+
+// A port addition for mods (`getCustomMusic`): how the game follows the Custom Music Player's songs folder ("off",
+// "watching", "updating", "failed") and how many new song lists it has taken in (`serial`).
+fn get_custom_music(_ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    let s = ssx_core::custom_music::status();
+    let v = record(vec![
+        ("state", Some(text(s.state))),
+        ("serial", Some(NetValue::Number(f64::from(s.serial)))),
+        ("message", Some(text(&s.message.chars().take(1000).collect::<String>()))),
+    ]);
+    Ok(vec![Ret::Value(v)])
+}
+
+// A port addition for mods (`getCustomMusicSongs`): the song list the game last took in (the package's
+// lib/songs.tsv, one line a song), empty until the songs folder changes.
+fn get_custom_music_songs(_ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    let lines = ssx_core::custom_music::songs().into_iter().filter(|l| l.len() <= CUSTOM_MUSIC_LINE).take(8192);
+    Ok(vec![Ret::Strings(lines.collect())])
 }

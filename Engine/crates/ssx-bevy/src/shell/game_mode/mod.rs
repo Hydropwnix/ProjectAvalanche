@@ -28,6 +28,7 @@ use crate::ui;
 mod backdrop;
 mod benchmark;
 mod check;
+mod custom_music;
 mod display;
 mod exit;
 pub(crate) use exit::ExitWait;
@@ -436,6 +437,15 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let lang = Language::parse(&a.lang).with_context(|| format!("--lang {}", a.lang))?;
     let speech_lang = crate::audio::sfx_input::SpeechLanguage::of(Some(lang));
     let (mods, dev) = mount_mods(&a);
+    // (the Custom Music Player: its songs folder followed while the game runs)
+    let follow_music = mods
+        .iter()
+        .flat_map(|r| &r.mounted)
+        .find(|m| m.name == custom_music::MOD)
+        .is_some_and(|m| {
+            let content = ssx_assets::content::GameContent::of(&a.big_root);
+            custom_music::start(content, &ssx_assets::setup::app_dir(), &m.folder)
+        });
     // (a mod on: its own folder mounted, or the Enhanced Menus mod's, which has them all)
     let mod_on =
         |name: &str| mods.iter().flat_map(|r| &r.mounted).any(|m| m.name == name || m.name == ENHANCED_MENUS_MOD);
@@ -615,6 +625,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     app.insert_resource(crate::shell::device_loss::ShellEndsOnRenderStop::default());
     if let Some(watch) = dev {
         app.add_plugins(crate::render::reload::ReloadPlugin { big_root: a.big_root.clone(), watch });
+    } else if follow_music {
+        app.add_plugins(crate::render::reload::AudioFollowPlugin { big_root: a.big_root.clone() });
     }
     #[cfg(feature = "scripts")]
     if scripts.wanted() {

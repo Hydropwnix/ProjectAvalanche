@@ -28,6 +28,7 @@ type Cursor = { x: number, y: number }
 type MainMenu = { x: number, y: number, width: number, height: number }
 type MenuBackground = { state: "none" | "picking" | "converting" | "ready" | "failed", kind: ("image" | "video")?, name: string, progress: number, message: string, id: string? }
 type MenuBackgroundEntry = { id: string, kind: "image" | "video", name: string, thumb: string? }
+type CustomMusic = { state: "off" | "watching" | "updating" | "failed", serial: number, message: string }
 type OnClientResourceStartHandler = () -> ()
 type OnClientResourceStopHandler = () -> ()
 type OnClientElementDataChangeHandler = (key: string, old: NetValue, new: NetValue) -> ()
@@ -116,6 +117,8 @@ declare function isGlobeZoomedOut(): boolean
 declare function getMenuBackgrounds(): { MenuBackgroundEntry }
 declare function useMenuBackground(id: string): boolean
 declare function deleteMenuBackground(id: string): boolean
+declare function getCustomMusic(): CustomMusic
+declare function getCustomMusicSongs(): { string }
 declare function createMarker(id: string, position: Vec3, options: MarkerOptions?): Element
 declare function setMarkerPosition(marker: Element, position: Vec3): boolean
 declare function getMarkerPosition(marker: Element): Vec3

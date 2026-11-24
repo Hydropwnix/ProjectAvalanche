@@ -416,6 +416,14 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("thumb", Ty::Opt(&Ty::Str { max: 256 })),
         ],
     ),
+    (
+        "CustomMusic",
+        &[
+            ("state", Ty::Enum(&["off", "watching", "updating", "failed"])),
+            ("serial", Ty::Int { min: 0, max: 4_294_967_295 }),
+            ("message", Ty::Str { max: 4096 }),
+        ],
+    ),
 ];
 
 pub const COLOUR: Ty = Ty::Int { min: 0, max: 0xFFFF_FFFF };

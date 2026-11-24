@@ -135,6 +135,11 @@ impl MusicBox {
         self.package.audio.get(&id)
     }
 
+    /// A port addition for mods: the package song with this label (its id and package), by its number now.
+    pub fn package_song_labelled(&self, label: &str) -> Option<u32> {
+        self.package.audio.iter().find(|(_, a)| a.label == label).map(|(id, _)| *id)
+    }
+
     pub(super) fn with_packages(&self, ev: &RaceEvent, disc: Vec<u32>) -> Vec<u32> {
         let p = &self.package;
         let mut ids: Vec<u32> = if p.replace_disc { Vec::new() } else { disc };
