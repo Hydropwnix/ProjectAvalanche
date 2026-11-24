@@ -3,6 +3,7 @@
 //! and it takes in the songs added to the folder, removed from it or renamed while the game runs. Each time it changed
 //! the package, the game mounts the package again (the music and sounds are decided again: `AudioFollowPlugin`) and
 //! hands the new song list to the player (`ssx_core::custom_music`). The updater ends with the game (its input closes).
+//! (Its lines go to the game's log through `ssx_core::eprintln!`: it starts before the game's logger does.)
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
@@ -10,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use bevy::log::{info, warn};
 use ssx_assets::content::GameContent;
 use ssx_content::{ContentId, Kind, PackageSource};
 use ssx_core::custom_music as cm;
@@ -28,18 +28,18 @@ static UPDATER: Mutex<Option<Child>> = Mutex::new(None);
 pub fn start(content: Arc<GameContent>, app_dir: &Path, folder: &str) -> bool {
     let dir = app_dir.join(ssx_assets::content::mods::MODS_DIR).join(folder);
     let Ok(text) = std::fs::read_to_string(dir.join(WATCH_FILE)) else {
-        info!("custom-music: no {WATCH_FILE} in the package (run Update Custom Music once): the songs folder isn't followed");
+        ssx_core::eprintln!("custom-music: no {WATCH_FILE} in the package (run Update Custom Music once): the songs folder isn't followed");
         return false;
     };
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let (Some(python), Some(script)) = (lines.next(), lines.next()) else {
-        warn!("custom-music: {WATCH_FILE} doesn't name the Python and the updater: the songs folder isn't followed");
+        ssx_core::eprintln!("custom-music: {WATCH_FILE} doesn't name the Python and the updater: the songs folder isn't followed");
         return false;
     };
     let (python, script) = (PathBuf::from(python), PathBuf::from(script));
     // (only the script checked: a Python from the Microsoft Store is an alias that only starts)
     if !script.is_file() {
-        warn!(
+        ssx_core::eprintln!(
             "custom-music: {} isn't there: the songs folder isn't followed (run Update Custom Music once)",
             script.display()
         );
@@ -63,7 +63,7 @@ pub fn start(content: Arc<GameContent>, app_dir: &Path, folder: &str) -> bool {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            warn!("custom-music: the song updater didn't start ({}): {e}", python.display());
+            ssx_core::eprintln!("custom-music: the song updater didn't start ({}): {e}", python.display());
             cm::set_state("failed", &format!("the song updater didn't start: {e}"));
             return false;
         }
@@ -73,7 +73,7 @@ pub fn start(content: Arc<GameContent>, app_dir: &Path, folder: &str) -> bool {
         *held = Some(child);
     }
     cm::set_state("watching", "");
-    info!("custom-music: following the songs folder ({})", script.display());
+    ssx_core::eprintln!("custom-music: following the songs folder ({})", script.display());
     let known = music_ids(&dir);
     let spawned = std::thread::Builder::new().name("custom-music".into()).spawn(move || {
         let mut known = known;
@@ -85,18 +85,18 @@ pub fn start(content: Arc<GameContent>, app_dir: &Path, folder: &str) -> bool {
                 "@@same" => cm::set_state("watching", ""),
                 "@@updated" => known = take_in(&content, &dir, known, rest),
                 "@@failed" => {
-                    warn!("custom-music: {rest}");
+                    ssx_core::eprintln!("custom-music: {rest}");
                     cm::set_state("failed", rest);
                 }
-                _ if !line.trim().is_empty() => info!("custom-music: {line}"),
+                _ if !line.trim().is_empty() => ssx_core::eprintln!("custom-music: {line}"),
                 _ => {}
             }
         }
         cm::set_state("off", "the song updater stopped");
-        info!("custom-music: the song updater stopped");
+        ssx_core::eprintln!("custom-music: the song updater stopped");
     });
     if let Err(e) = spawned {
-        warn!("custom-music: {e}");
+        ssx_core::eprintln!("custom-music: {e}");
         return false;
     }
     true
@@ -114,7 +114,7 @@ fn take_in(content: &GameContent, dir: &Path, known: BTreeSet<ContentId>, messag
     let source = match PackageSource::open(dir) {
         Ok(s) => s,
         Err(e) => {
-            warn!("custom-music: the updated package can't be read: {e}");
+            ssx_core::eprintln!("custom-music: the updated package can't be read: {e}");
             cm::set_state("failed", &format!("the updated package can't be read: {e}"));
             return known;
         }
@@ -127,6 +127,6 @@ fn take_in(content: &GameContent, dir: &Path, known: BTreeSet<ContentId>, messag
         .map(|t| t.lines().map(str::to_string).collect())
         .unwrap_or_default();
     cm::publish(songs, message);
-    info!("custom-music: the songs folder taken in ({} songs): {message}", now.len());
+    ssx_core::eprintln!("custom-music: the songs folder taken in ({} songs): {message}", now.len());
     now
 }

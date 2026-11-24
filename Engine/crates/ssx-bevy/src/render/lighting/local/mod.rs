@@ -552,6 +552,7 @@ fn upload_dynamic_lights(
 /// level left in them: the menus' rider showcase, opened again after a run (a night drop's lighting otherwise
 /// stays on the riders).
 pub fn reset_empty(buffers: &mut Assets<ShaderBuffer>, images: &mut Assets<Image>) {
+    crate::render::lighting::game::reset_level_light(buffers);
     let (words, _) = encode(&[], &Grid::around(&[]), DYNAMIC_SLOTS, &GameLightUniform::viewer_default());
     if let Err(e) =
         buffers.insert(LOCAL_LIGHT_BUFFER.id(), ShaderBuffer::new(words.bytes(), RenderAssetUsages::default()))
@@ -564,6 +565,7 @@ pub fn reset_empty(buffers: &mut Assets<ShaderBuffer>, images: &mut Assets<Image
 }
 
 pub fn ensure_empty(buffers: &mut Assets<ShaderBuffer>, images: &mut Assets<Image>) {
+    crate::render::lighting::game::ensure_level_light(buffers);
     if buffers.get(LOCAL_LIGHT_BUFFER.id()).is_none() {
         let (words, _) = encode(&[], &Grid::around(&[]), DYNAMIC_SLOTS, &GameLightUniform::viewer_default());
         if let Err(e) =

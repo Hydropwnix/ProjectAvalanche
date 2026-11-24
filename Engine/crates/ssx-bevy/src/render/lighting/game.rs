@@ -257,6 +257,20 @@ fn write_level_light(buffers: &mut Assets<ShaderBuffer>, level: &LevelLightUnifo
     }
 }
 
+/// A port addition (the menus' rider showcase and icon studio): the level's light constants as no level has them (the
+/// viewer's), whatever a level left in them; a character's material binds them, and without them (no level run yet)
+/// the GPU refuses its bind group.
+pub fn reset_level_light(buffers: &mut Assets<ShaderBuffer>) {
+    write_level_light(buffers, &LevelLightUniform::of(None));
+}
+
+/// The same, only when no level has made them yet.
+pub fn ensure_level_light(buffers: &mut Assets<ShaderBuffer>) {
+    if buffers.get(&LEVEL_LIGHT).is_none() {
+        reset_level_light(buffers);
+    }
+}
+
 pub fn refresh_light_assets(world: &mut bevy::prelude::World) {
     let Some(lighting) = world.get_resource::<GameLighting>() else { return };
     let uniform = GameLightUniform::from_preset(lighting);
