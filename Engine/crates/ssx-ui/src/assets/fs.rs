@@ -251,7 +251,9 @@ impl FileSource for Disc {
         }
         // A port addition for mods: a mod's picture comes before a DLC's or the title update's own file of that path
         // (the retro riders' portraits are the DLC's files: Enhanced Menus' own would never show).
-        let modded = ssx_assets::content::textures::ui_image_id(&full).is_some_and(|id| {
+        let modded = ssx_assets::content::textures::ui_image_id(&full)
+            .or_else(|| ssx_assets::content::textures::common_texture_id(&full))
+            .is_some_and(|id| {
             matches!(
                 ssx_assets::content::GameContent::of(&self.root).winner_layer(&id),
                 Some(ssx_content::Layer::ClientMods | ssx_content::Layer::Server)
