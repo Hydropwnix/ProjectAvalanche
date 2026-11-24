@@ -135,8 +135,8 @@ pub enum ProfileOrder {
 }
 
 /// Every piece of gear `setUnlimitedGear` knows: 1 wingsuit (wear and flight time), 2 ice axe, 4 armour, 8 head lamp,
-/// 16 pulse goggles, 32 oxygen tank.
-pub const GEAR_ALL: i64 = 63;
+/// 16 pulse goggles, 32 oxygen tank; and, not gear, 64 unlimited rewind and 128 keeping the mods after a drop.
+pub const GEAR_ALL: i64 = 255;
 
 /// The most credits or XP a script may set (the game keeps both within a signed 32-bit value).
 pub const PROFILE_MAX: i64 = i32::MAX as i64;

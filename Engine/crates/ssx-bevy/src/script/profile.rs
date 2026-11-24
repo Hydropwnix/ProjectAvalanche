@@ -127,7 +127,7 @@ pub(super) fn apply(orders: Vec<ProfileOrder>, fe: Option<&mut FrontEnd>, values
                 info!("scripts: {package} set the highest rider level to {}", cap.max(game));
             }
             ProfileOrder::UnlimitedGear { package, mask } => {
-                let mask = u32::try_from(mask).unwrap_or(0) & ssx_assets::career::profile::unlimited_gear::ALL;
+                let mask = u32::try_from(mask).unwrap_or(0) & ssx_assets::career::profile::unlimited_gear::EVERY_SWITCH;
                 if fe.profile.unlimited_gear != mask {
                     fe.profile.unlimited_gear = mask;
                     info!("scripts: {package} set the unlimited gear to {mask:#04x}");

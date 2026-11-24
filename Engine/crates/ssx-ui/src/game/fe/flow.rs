@@ -334,7 +334,12 @@ pub fn do_continue(fe: &mut FrontEnd, _env: &mut FeEnv) {
 fn consume_mods(fe: &mut FrontEnd, env: &mut FeEnv) {
     use crate::game::values::{UiValue, id};
     let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(super::inventory::Inventory::new(&fe.career)));
-    let consumed = inv.consume_mods(&mut fe.profile);
+    // (a port addition for mods: the Cheat Menu's "Keep mods after a run" leaves them equipped and owned)
+    let keep = fe.profile.unlimited_gear & ssx_assets::career::profile::unlimited_gear::KEEP_MODS != 0;
+    let consumed = if keep { Vec::new() } else { inv.consume_mods(&mut fe.profile) };
+    if keep {
+        fe.note("the mods kept after the drop (a mod's Keep mods after a run)");
+    }
     if !inv.equipped[3].is_empty() && !inv.equipped[0].is_empty() {
         let drop = super::inventory::DropInfo::of(&fe.career, &fe.profile, fe.equipment.drop);
         inv.survival = inv.survival_score(&fe.career, &fe.profile, drop.as_ref());

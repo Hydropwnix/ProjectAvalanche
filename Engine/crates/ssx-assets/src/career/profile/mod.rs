@@ -334,6 +334,13 @@ pub mod unlimited_gear {
     pub const PULSE_GOGGLES: u32 = 16;
     pub const OXYGEN_TANK: u32 = 32;
     pub const ALL: u32 = 63;
+    /// Not gear (the Cheat Menu's other switches, kept in the same mask): a rewind reaches back to the run's start,
+    /// as often as the player likes (`ssx_physics::rewind::RewindBuffer::set_unlimited`).
+    pub const UNLIMITED_REWIND: u32 = 64;
+    /// The mods (boosts) equipped for a drop stay equipped and owned after it, instead of being used up.
+    pub const KEEP_MODS: u32 = 128;
+    /// Every bit a mod may set.
+    pub const EVERY_SWITCH: u32 = 255;
 }
 
 /// The bank the port keeps while credits are infinite (the game's largest bank), so every price passes its check.

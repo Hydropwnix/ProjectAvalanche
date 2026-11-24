@@ -323,6 +323,12 @@ impl Ride {
             }
         };
         keep_gear_new(&mut self.state, gear, armour, hold);
+        // (the Cheat Menu's unlimited rewind, in the same mask; never in a network session)
+        let unlimited_rewind = gear & ssx_assets::career::profile::unlimited_gear::UNLIMITED_REWIND != 0;
+        if self.session.buffer.is_unlimited() != unlimited_rewind {
+            self.session.buffer.set_unlimited(unlimited_rewind);
+            info!("ride: unlimited rewind {}", if unlimited_rewind { "on" } else { "off" });
+        }
         let (in_gameplay, loops) = (self.state.gameplay.is_some(), self.session.event.loops);
         if !self.session.objectives_loaded
             && let Some(task) = self.scripts_task.take()
