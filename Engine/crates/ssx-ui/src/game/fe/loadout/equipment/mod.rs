@@ -1832,6 +1832,8 @@ fn shop_purchase_named(
     let kind = item.kind;
     match fe.profile.buy_design(&item) {
         Ok(id) => {
+            // (the key may be a sold item's: nothing of that one's kept for this)
+            ssx_core::board_glow::forget(id, 1);
             if let Some(inv) = fe.equipment.inv.as_mut()
                 && let Some(new) = usize::try_from(kind).ok().and_then(|k| inv.new_items.get_mut(k))
             {
@@ -2431,6 +2433,8 @@ fn purchase(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
                     OfferPurchase { kind: k, id: item.key, clock_s: (fe.time as u32).max(1), now_ms: now },
                 )
                 .map(|id| {
+                    // (the key may be a sold item's: nothing of that one's kept for this)
+                    ssx_core::board_glow::forget(id, 1);
                     inv.new_items[k].push((id, 1));
                     item.cost
                 })
@@ -2595,6 +2599,7 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
             {
                 let inv = inv(fe);
                 let price = if item.src == 1 {
+                    ssx_core::board_glow::forget(item.key, 1);
                     fe.profile.sell_generated(&inv.data, item.key)
                 } else {
                     fe.profile.sell_fixed(&inv.catalog, &inv.data, item.key)

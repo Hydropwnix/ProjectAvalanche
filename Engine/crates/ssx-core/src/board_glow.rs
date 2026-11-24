@@ -192,6 +192,19 @@ pub fn name(key: u32, src: u8) -> Option<String> {
     with_names(|m| m.get(&(key, src)).cloned())
 }
 
+/// A bought item's own name, glow and picture forgotten: it was sold, or its key (the game reuses a sold item's) went
+/// to a new item, which mustn't take on what the old one had (a suit bought after a named board was sold showed the
+/// board's name).
+pub fn forget(key: u32, src: u8) {
+    if name(key, src).is_some() {
+        set_name(key, src, None);
+    }
+    if colour(key, src).is_some() {
+        set(key, src, None);
+    }
+    crate::custom_boards::clear_owned(key, src);
+}
+
 /// A bought board given a name of its own (or none: the game's).
 pub fn set_name(key: u32, src: u8, name: Option<String>) {
     with_names(|m| {

@@ -168,7 +168,10 @@ impl Inventory {
             src: 1,
             kind: r.kind,
             // (the Custom Event Menus mod: a board bought with its type (and glow) picked: its own name, saying so)
-            name: ssx_core::board_glow::name(key, 1).unwrap_or_else(|| generated_name(db, loc, &GenLook::of_row(r))),
+            // (a board's only: a name left by a sold board whose key went to another kind of item isn't this one's)
+            name: ssx_core::board_glow::name(key, 1)
+                .filter(|_| r.kind == 1)
+                .unwrap_or_else(|| generated_name(db, loc, &GenLook::of_row(r))),
             slot: r.slot,
             stats: r.stats,
             ..Default::default()

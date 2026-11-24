@@ -281,6 +281,15 @@ pub fn set_owned(key: u32, src: u8, name: &str) {
     });
 }
 
+/// A bought item no longer drawn in a picture of the player's (sold, or its key given to a new item).
+pub fn clear_owned(key: u32, src: u8) {
+    with_owned(|m| {
+        if m.remove(&(key, src)).is_some() {
+            save_owned(m);
+        }
+    });
+}
+
 /// The bought boards whose pictures are gone from the folder (their item's key and source): no longer kept.
 pub fn take_missing() -> Vec<(u32, u8)> {
     // (the folder itself not there (or not readable): nothing taken for gone)

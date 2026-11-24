@@ -318,6 +318,7 @@ pub(super) fn sell_hovered(fe: &mut FrontEnd, env: &mut FeEnv) {
     let survival = fe.equipment.inv.as_ref().map(|i| i.survival);
     let inv = inv(fe);
     let price = if item.src == 1 {
+        ssx_core::board_glow::forget(item.key, 1);
         fe.profile.sell_generated(&inv.data, item.key)
     } else {
         fe.profile.sell_fixed(&inv.catalog, &inv.data, item.key)
