@@ -249,7 +249,15 @@ impl FileSource for Disc {
         if !(full.ends_with(".xpr") || full.ends_with(".dds")) {
             bail!("{path}: no reader for this image type");
         }
-        if let Some(file) = ssx_assets::data_roots::overlay_only(&full) {
+        // A port addition for mods: a mod's picture comes before a DLC's or the title update's own file of that path
+        // (the retro riders' portraits are the DLC's files: Enhanced Menus' own would never show).
+        let modded = ssx_assets::content::textures::ui_image_id(&full).is_some_and(|id| {
+            matches!(
+                ssx_assets::content::GameContent::of(&self.root).winner_layer(&id),
+                Some(ssx_content::Layer::ClientMods | ssx_content::Layer::Server)
+            )
+        });
+        if !modded && let Some(file) = ssx_assets::data_roots::overlay_only(&full) {
             let texture = ssx_assets::content::textures::decode_path(&file)
                 .with_context(|| format!("decoding {} ({path})", file.display()))?;
             let level = texture.levels.into_iter().next().with_context(|| format!("{path}: no level"))?;
