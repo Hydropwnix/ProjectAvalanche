@@ -81,6 +81,81 @@ pub fn score(data: &StoreData, item: &StoreItem) -> i64 {
     s.clamp(0, 100)
 }
 
+/// A port addition (the Custom Event Menus mod's shop: a board bought as a type): a design's stats as the store makes
+/// them at an item's level and rarity, the stat `lead` its favourite (none: all alike). The store gives its points (the
+/// middle of the rarity's at the level, as `Store::design`) out one at a time by shares of 100: each stat 100 / n, its
+/// favourite's 5 more for each of the design's stats and the others' 5 less (the rest of 100 to the favourite, or with
+/// none to the last); a stat at the cap gets no more, its share the others'. Here each gets the points its share
+/// comes to (the store's draws on the average). None if the design hasn't the stat.
+pub fn typed_stats(data: &StoreData, template: u32, rarity: i64, level: i64, lead: Option<i64>) -> Option<Vec<(i64, u8)>> {
+    let tb = &data.tables;
+    let t = data.templates.get(&template)?;
+    let (min, max) = level_row(&tb.stat_points, level.max(0));
+    let (mut lo, mut hi) = (min, min);
+    for (i, &b) in tb.rarity_bands.iter().enumerate().take(5) {
+        let part = b * (max - min + 1) / 100;
+        hi += part;
+        if i as i64 == rarity {
+            break;
+        }
+        lo += part;
+    }
+    let lo = lo.max(min).min(max);
+    let hi = hi.max(lo).min(max);
+    let fixed = t.fixed_points > 0;
+    let points = if fixed { t.fixed_points } else { (lo + hi) / 2 };
+    let stats: Vec<i64> = t.stats.iter().copied().filter(|&s| s >= 0).take(6).collect();
+    let n = stats.len();
+    if n == 0 {
+        return lead.is_none().then(Vec::new);
+    }
+    let fav = match lead {
+        Some(l) => Some(stats.iter().position(|&s| s == l)?),
+        None => None,
+    };
+    let ni = n as i64;
+    let bump = if fav.is_some() { 5 } else { 0 };
+    let per = (100 / ni - bump).max(0);
+    let mut w: Vec<i64> = (0..n).map(|i| if Some(i) == fav { per + ni * bump } else { per }).collect();
+    let sum: i64 = w.iter().sum();
+    if sum < 100 {
+        w[fav.unwrap_or(n - 1)] += 100 - sum;
+    }
+    let cap = tb.stat_cap.clamp(1, 100);
+    let mut left = if fixed { points } else { ni * points / 3 };
+    let mut got = vec![0i64; n];
+    let mut open = vec![true; n];
+    while left > 0 {
+        let wsum: i64 = (0..n).filter(|&i| open[i]).map(|i| w[i]).sum();
+        if wsum <= 0 {
+            break;
+        }
+        let mut add = vec![0i64; n];
+        let mut rest: Vec<(i64, usize)> = Vec::new();
+        for i in (0..n).filter(|&i| open[i]) {
+            let q = left * w[i];
+            add[i] = q / wsum;
+            rest.push((q % wsum, i));
+        }
+        let given: i64 = add.iter().sum();
+        // (the points the shares leave over: to the largest remainders, the favourite first on a tie)
+        rest.sort_by_key(|&(r, i)| (-r, usize::from(Some(i) != fav), i));
+        for &(_, i) in rest.iter().take((left - given).max(0) as usize) {
+            add[i] += 1;
+        }
+        left = 0;
+        for i in 0..n {
+            got[i] += add[i];
+            if open[i] && got[i] >= cap {
+                left += got[i] - cap;
+                got[i] = cap;
+                open[i] = false;
+            }
+        }
+    }
+    Some(stats.into_iter().zip(got).map(|(s, g)| (s, g.clamp(0, cap) as u8)).collect())
+}
+
 impl Store {
     /// The Custom Event Menus mod's shop: an item of a chosen design (its template, rarity, level and pictures), made
     /// as the store makes an offer but the same every time: its stats the middle of its rarity's points, shared

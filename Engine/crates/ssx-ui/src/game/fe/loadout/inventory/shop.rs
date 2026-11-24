@@ -313,6 +313,10 @@ impl Inventory {
                         u = self.ui_item(db, profile, loc, None, &r);
                     }
                 }
+                // (a board's stats not shown till its type's picked: they're its type's)
+                if kind == 1 {
+                    u.stats = [(-1, 0); 3];
+                }
                 (s, u, r)
             })
             .collect()
@@ -332,14 +336,48 @@ impl Inventory {
             return Vec::new();
         }
         let all: Vec<i64> = types.iter().map(|t| t.1).collect();
-        let mut out: Vec<(String, StoreItem)> =
-            types.iter().map(|(name, stat)| (name.to_string(), typed(base, Some(*stat), &all, cap))).collect();
-        out.push(("All-around".to_string(), typed(base, None, &all, cap)));
+        // (a board: each type's stats as the store makes a board of it, at the rider's level and the board's rarity)
+        let made = |lead: Option<i64>| (base.kind == 1).then(|| self.board_as(base, lead)).flatten();
+        let mut out: Vec<(String, StoreItem)> = types
+            .iter()
+            .map(|(name, stat)| (name.to_string(), made(Some(*stat)).unwrap_or_else(|| typed(base, Some(*stat), &all, cap))))
+            .collect();
+        out.push(("All-around".to_string(), made(None).unwrap_or_else(|| typed(base, None, &all, cap))));
+        if base.kind == 1
+            && let Ok(mut n) = TYPE_NOTES.lock()
+        {
+            let line: Vec<String> = out
+                .iter()
+                .map(|(name, s)| {
+                    let st: Vec<String> = s.stats[..3].iter().filter(|x| x.0 >= 0).map(|x| format!("{}={}", x.0, x.1)).collect();
+                    format!("{name} [{}]", st.join(" "))
+                })
+                .collect();
+            n.push(format!("shop: board types at level {} rarity {}: {}", base.level, base.rarity, line.join(", ")));
+        }
         for (_, s) in &mut out {
             s.cost = base.cost;
             s.id = base.id;
         }
         out
+    }
+
+    /// A shop's board made a type (`lead`, the stat its type names; none, all-around): its stats as the store makes a
+    /// board whose favourite stat that is (`store::typed_stats`), at the board's level (the rider's) and rarity: of its
+    /// own design if that has the stat, else of the first of the shop's board designs at that level and rarity that
+    /// has (then any board design that has). Its picture, perk and price the board's. None if no design has it.
+    fn board_as(&self, base: &StoreItem, lead: Option<i64>) -> Option<StoreItem> {
+        let made = |t: u32| ssx_assets::career::store::typed_stats(&self.data, t, base.rarity, base.level, lead);
+        let stats = made(base.template)
+            .or_else(|| self.shop_made(1, base.rarity, base.level).iter().find_map(|t| made(t.key)))
+            .or_else(|| {
+                self.data.group(1).iter().filter(|k| self.data.templates.get(*k).is_some_and(|t| t.kind == 1)).find_map(|&k| made(k))
+            })?;
+        let mut s = base.clone();
+        for i in 0..3 {
+            s.stats[i] = stats.get(i).copied().unwrap_or((-1, 0));
+        }
+        Some(s)
     }
 
     /// One of the shop's items (the list's `i`th): as made, as listed and as a record.

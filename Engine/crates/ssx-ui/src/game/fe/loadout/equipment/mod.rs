@@ -1201,7 +1201,8 @@ fn shop_pick_perk(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) -> bool {
         // (a board: one drop-down, its type, perk and glow picked in it, then bought)
         let types = inv.shop_types(&fe.career, env.loc, &base);
         let types = if types.len() > 1 { types } else { Vec::new() };
-        let type_at = types.iter().position(|t| t.0 == "All-around").unwrap_or(0);
+        // (no type picked yet: its stats shown once one is (they're the type's); it's bought once one is)
+        let type_at = NO_TYPE;
         let typed = types.get(type_at).map_or_else(|| base.clone(), |t| t.1.clone());
         let perks = form_perks(inv, fe, env, &typed);
         let name = fe.equipment.shop.as_ref().and_then(|s| s.ui.get(index)).map(|u| u.name.clone()).unwrap_or_default();
@@ -1318,14 +1319,31 @@ fn form_perks(
     }
 }
 
+/// A board's type not picked yet (`BoardForm::type_at`).
+const NO_TYPE: usize = usize::MAX;
+
+/// The Custom Event Menus mod: a shop's board's information (the list's `index`th) with its stats as `board` has them
+/// (its type picked); none, no stats (as the list shows it, its type not picked).
+fn show_board_stats(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, board: Option<&ssx_assets::career::store::StoreItem>) {
+    let Some(mut u) = fe.equipment.shop.as_ref().and_then(|s| s.ui.get(index)).cloned() else { return };
+    if let Some(b) = board {
+        for k in 0..3 {
+            u.stats[k] = (b.stats[k].0, i64::from(b.stats[k].1));
+        }
+    }
+    fill_entry(&mut fe.equipment.gear_info, env.loc, env.values, &u);
+    fe.publish.push("dp_selected_gear_info".into());
+}
+
 /// A board's drop-down's own rows: Type (if it has types), Perk and Glow (each what's picked), and Purchase (its
 /// price); `cursor` the row highlighted.
 fn form_menu(index: usize, form: BoardForm, cursor: usize, env: &mut FeEnv) -> PerkMenu {
     let chosen = form.perks.get(form.perk_at);
     let item = chosen.map(|p| p.2.clone()).or_else(|| form.types.get(form.type_at).map(|t| t.1.clone()));
     let mut labels: Vec<(String, String)> = Vec::new();
-    if let Some(t) = form.types.get(form.type_at) {
-        labels.push(("Type".to_string(), t.0.clone()));
+    if !form.types.is_empty() {
+        let picked = form.types.get(form.type_at).map_or_else(|| "Choose".to_string(), |t| t.0.clone());
+        labels.push(("Type".to_string(), picked));
     }
     labels.push(("Perk".to_string(), chosen.map_or_else(|| "None".to_string(), |p| p.0.clone())));
     let glow = match form.glow {
@@ -1689,8 +1707,10 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
         match menu.part {
             FormPart::Form => {
                 let has_types = !form.types.is_empty();
-                // (its rows: Type (if it has types), Perk, Glow, Purchase)
+                // (its rows: Type (if it has types), Perk, Glow, Purchase; Purchase with no type picked yet: the
+                // types listed to pick one)
                 let what = row + usize::from(!has_types);
+                let what = if what == 3 && has_types && form.type_at >= form.types.len() { 0 } else { what };
                 let back = |form: &BoardForm, cursor: usize, env: &mut FeEnv| Some(Box::new(form_menu(index, form.clone(), cursor, env)));
                 match what {
                     0 => {
@@ -1700,7 +1720,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                             index,
                             items,
                             labels,
-                            cursor: form.type_at,
+                            cursor: if form.type_at < form.types.len() { form.type_at } else { 0 },
                             title: "Type".into(),
                             step: String::new(),
                             types: false,
@@ -1783,6 +1803,9 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
             FormPart::Palette => form.glow = if row == 0 { menu.wheel } else { None },
             FormPart::None => {}
         }
+        // (the board's information: its type's stats (with its perk), once a type's picked)
+        let shown = form.types.get(form.type_at).map(|_| form.perks.get(form.perk_at).map_or_else(|| form.types[form.type_at].1.clone(), |p| p.2.clone()));
+        show_board_stats(fe, env, index, shown.as_ref());
         // (back to the board's rows, the one that opened the list highlighted)
         let cursor = menu.back.as_ref().map_or(0, |b| b.cursor);
         let rows = form_menu(index, form, cursor, env);
