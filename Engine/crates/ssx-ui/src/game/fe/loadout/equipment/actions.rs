@@ -303,7 +303,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
 pub(super) fn sell_hovered(fe: &mut FrontEnd, env: &mut FeEnv) {
     let Some((List::Items, at)) = fe.equipment.hovered else { return };
     let Some(item) = live(fe, List::Items, at) else { return };
-    if !item.has(flag::SELLABLE) || item.has(flag::EMPTY) || inventory::is_mystery(item) {
+    if !item.has(flag::SELLABLE) || item.has(flag::EMPTY) || inventory::is_mystery(&item) {
         fe.play_sound(3);
         return;
     }
@@ -358,7 +358,7 @@ fn hover(fe: &mut FrontEnd, at: Option<(List, usize)>) {
         && let Some((list, i)) = at
         && let Some(item) = live(fe, list, i)
         && !item.has(flag::EMPTY)
-        && !inventory::is_mystery(item)
+        && !inventory::is_mystery(&item)
         && let Ok(kind) = usize::try_from(kind_of(fe.equipment.category))
     {
         let slot = usize::try_from(fe.equipment.slot).unwrap_or(0);
@@ -370,7 +370,7 @@ fn hover(fe: &mut FrontEnd, at: Option<(List, usize)>) {
 pub(super) fn toggle_favourite(fe: &mut FrontEnd, env: &mut FeEnv) {
     let Some((list, at)) = fe.equipment.hovered.filter(|h| h.0 != List::Store) else { return };
     let Some(item) = live(fe, list, at) else { return };
-    if item.has(flag::EMPTY) || inventory::is_mystery(item) {
+    if item.has(flag::EMPTY) || inventory::is_mystery(&item) {
         return;
     }
     let on = inventory::favorites::toggle(&item);
