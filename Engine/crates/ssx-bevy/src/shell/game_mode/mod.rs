@@ -36,6 +36,7 @@ mod frame;
 mod ghosts;
 mod hitch;
 pub(crate) mod icon_studio;
+mod portrait_studio;
 mod live;
 mod maps;
 mod menu_background;
@@ -877,6 +878,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .add_systems(bevy::app::Last, hitch::mark::<5>)
         .add_systems(Update, (hitch::hitch_log.after(showcase::showcase_system), hitch::mark_spot));
     icon_studio::register(&mut app);
+    portrait_studio::register(&mut app);
     presence::register(&mut app, a.discord_presence);
     if let Some(scene) = a.benchmark.clone() {
         app.add_plugins(crate::shell::benchmark::record::RecordPlugin(scene))

@@ -530,7 +530,7 @@ fn root_transform(gear: usize) -> Transform {
 }
 
 /// The riders' frame values: ambient occlusion, glow, and the wingsuit spread (1) or folded away (0).
-fn write_frame(buffers: &mut Assets<ShaderBuffer>, wings: bool) {
+pub(super) fn write_frame(buffers: &mut Assets<ShaderBuffer>, wings: bool) {
     if let Some(mut buffer) = buffers.get_mut(&crate::rider::material::RIDER_FRAME) {
         // (dynamic, the shadow point, the hologlitch: 48 bytes, as v0.4.2's shader reads them)
         let floats = [FRAME_AO, FRAME_GLOW, if wings { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -540,7 +540,7 @@ fn write_frame(buffers: &mut Assets<ShaderBuffer>, wings: bool) {
     }
 }
 
-fn target_image(w: u32, h: u32) -> Image {
+pub(super) fn target_image(w: u32, h: u32) -> Image {
     let extent = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
     let mut image =
         Image::new_uninit(extent, TextureDimension::D2, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
@@ -1705,11 +1705,11 @@ fn finish(commands: &mut Commands, mut job: Job, a: &mut StudioAssets) {
     a.images.remove(&job.shot);
 }
 
-fn ask(ticket: u64, image: AssetId<Image>, size: UVec2) {
+pub(super) fn ask(ticket: u64, image: AssetId<Image>, size: UVec2) {
     READS.lock().unwrap_or_else(|e| e.into_inner()).push((ticket, image, size));
 }
 
-fn take(ticket: u64) -> Option<Vec<u8>> {
+pub(super) fn take(ticket: u64) -> Option<Vec<u8>> {
     let mut done = READ_BACK.lock().unwrap_or_else(|e| e.into_inner());
     let at = done.iter().position(|(t, _)| *t == ticket)?;
     Some(done.swap_remove(at).1)
