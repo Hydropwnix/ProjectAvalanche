@@ -16,6 +16,8 @@
 //! look = 1.05               # the height looked at (metres above the feet)
 //! distance = 9.5            # the camera's distance (metres)
 //! idle = 0                  # the idle's time held (seconds); several (0, 1.5, 3): one picture each, to choose from
+//! head_pitch = 0            # the head raised (degrees; + lifts the chin), half of it at the neck
+//! head_yaw = 0              # the head turned (degrees; + to the rider's left)
 //! jacket = 0                # the suit worn (its jacket's and pants' ids)
 //! pants = 0
 //! jackets = 0-15            # pictures of each of these jackets (worn with `pants`)
@@ -53,8 +55,13 @@ const LAYER: usize = 12;
 const AT: Vec3 = Vec3::new(-600.0, 0.0, 0.0);
 const KEY: [u8; 3] = [255, 0, 255];
 const ORDER: isize = -21;
-/// Frames the rider stands posed before the shot (its parts put in the world, its pose taken).
-const SETTLE_FRAMES: u32 = 8;
+/// Frames the rider stands posed before the shot (its parts put in the world, its pose taken, its materials ready).
+const SETTLE_FRAMES: u32 = 20;
+/// The idle's clock (ticks a second), and how far it's run on a frame (the animator takes small steps).
+const TICKS_PER_SECOND: f32 = 60.0;
+const TICKS_A_FRAME: f32 = 4.0;
+/// A shot with nothing in it (the rider not drawn yet): taken again, so many times at most.
+const RETRIES: u32 = 6;
 /// Read-back tickets of its own (the icon studio's count up from 0).
 const TICKETS: u64 = 1 << 40;
 const JACKET_TYPE: usize = 12;
@@ -77,6 +84,8 @@ struct Settings {
     fov: f32,
     look: f32,
     distance: f32,
+    head_pitch: f32,
+    head_yaw: f32,
     hide: Vec<String>,
 }
 
@@ -93,7 +102,9 @@ struct Current {
     camera: Option<Entity>,
     rig: Option<RiderRig>,
     image: Handle<Image>,
-    posed: bool,
+    /// The idle's ticks run so far (to the shot's), and the shots found empty.
+    ran: f32,
+    retries: u32,
 }
 
 #[derive(Resource, Default)]
@@ -156,6 +167,8 @@ fn read_request(text: &str) -> (Settings, Vec<Shot>) {
         fov: 14.0,
         look: 1.05,
         distance: 9.5,
+        head_pitch: 0.0,
+        head_yaw: 0.0,
         hide: ["goggles", "headlamp", "snowboard", "iceaxe", "wingsuit", "oxygentank"].map(String::from).to_vec(),
     };
     let (mut idle, mut jacket, mut pants) = (vec![0.0f32], 0i64, 0i64);
@@ -179,6 +192,8 @@ fn read_request(text: &str) -> (Settings, Vec<Shot>) {
             "fov" => s.fov = f().unwrap_or(s.fov).clamp(1.0, 120.0),
             "look" => s.look = f().unwrap_or(s.look),
             "distance" => s.distance = f().unwrap_or(s.distance).max(0.1),
+            "head_pitch" => s.head_pitch = f().unwrap_or(s.head_pitch),
+            "head_yaw" => s.head_yaw = f().unwrap_or(s.head_yaw),
             "idle" => {
                 let t: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect();
                 if !t.is_empty() {
@@ -322,18 +337,28 @@ fn portrait_system(
             camera: None,
             rig: None,
             image,
-            posed: false,
+            ran: 0.0,
+            retries: 0,
         });
     }
     let Some(mut cur) = st.current.take() else { return };
 
     // (posed, and only what's wanted shown, every frame it's in the world)
+    let mut running = false;
     if let (Some(rig), Some(root)) = (cur.rig.as_mut(), cur.root) {
-        let dt = if cur.posed { 0.0 } else { cur.shot.idle };
-        // (the idle's time taken once (its records made), then held)
+        // (the idle run to the shot's time a few ticks a frame, then held; the head turned as asked)
+        let want = cur.shot.idle * TICKS_PER_SECOND;
+        let dt = (want - cur.ran).clamp(0.0, TICKS_A_FRAME);
         if rider_skin::animate_idle(rig, dt, &mut transforms) {
-            cur.posed = true;
+            cur.ran += dt;
+            let (p, y) = (settings.head_pitch.to_radians(), settings.head_yaw.to_radians());
+            if p != 0.0 || y != 0.0 {
+                let half = Quat::from_rotation_y(y / 2.0) * Quat::from_rotation_x(-p / 2.0);
+                rider_skin::turn_joint(rig, &mut transforms, "Neck", half);
+                rider_skin::turn_joint(rig, &mut transforms, "Head", half);
+            }
         }
+        running = cur.ran + 0.01 < want;
         for (e, name, parent) in &parts {
             if parent.parent() != root {
                 continue;
@@ -370,6 +395,7 @@ fn portrait_system(
                 }
             }
         }
+        Step::Settling(_) if running => Step::Settling(0),
         Step::Settling(n) if n < SETTLE_FRAMES => Step::Settling(n + 1),
         Step::Settling(_) => {
             let ticket = TICKETS + st.ticket;
@@ -379,6 +405,11 @@ fn portrait_system(
         }
         Step::Shooting(ticket) => match take(ticket) {
             None => Step::Shooting(ticket),
+            // (nothing drawn yet: taken again a little later)
+            Some(pixels) if cur.retries < RETRIES && pixels.chunks_exact(4).all(is_key) => {
+                cur.retries += 1;
+                Step::Settling(SETTLE_FRAMES / 2)
+            }
             Some(pixels) => {
                 save(&cur.shot.file, settings.size, pixels);
                 st.written += 1;
@@ -472,11 +503,14 @@ fn drop_shot(commands: &mut Commands, cur: Current, a: &mut PortraitAssets) {
     a.images.remove(&cur.image);
 }
 
+fn is_key(p: &[u8]) -> bool {
+    p[0] > 240 && p[1] < 16 && p[2] > 240
+}
+
 /// The shot saved, its background (the key colour) clear.
 fn save(file: &str, size: UVec2, mut pixels: Vec<u8>) {
     for p in pixels.chunks_exact_mut(4) {
-        let key = p[0] > 240 && p[1] < 16 && p[2] > 240;
-        p[3] = if key { 0 } else { 255 };
+        p[3] = if is_key(p) { 0 } else { 255 };
     }
     let dir = app_dir().join(OUT_DIR);
     if let Err(e) = std::fs::create_dir_all(&dir) {

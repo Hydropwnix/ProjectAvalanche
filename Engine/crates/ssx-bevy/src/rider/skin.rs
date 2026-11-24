@@ -533,6 +533,31 @@ fn big_parts(rig: &RiderRig, records: &mut [JointRecord]) {
     }
 }
 
+/// A port addition (the portrait studio): a joint turned, with all that hangs below it (a head with its face), about
+/// its own place, after the pose is set (the joints are each placed in the rider's space).
+pub fn turn_joint(rig: &RiderRig, transforms: &mut Query<&mut Transform>, name: &str, turn: Quat) {
+    let Some(top) = rig.rig.find(name) else { return };
+    let Some(&top_e) = rig.nodes.get(top) else { return };
+    let Some(at) = transforms.get(top_e).ok().map(|t| t.translation) else { return };
+    let below = |mut i: usize| loop {
+        if i == top {
+            return true;
+        }
+        match rig.rig.nodes.get(i).and_then(|n| n.parent) {
+            Some(p) => i = p,
+            None => return false,
+        }
+    };
+    for (i, &e) in rig.nodes.iter().enumerate() {
+        if below(i)
+            && let Ok(mut t) = transforms.get_mut(e)
+        {
+            t.translation = at + turn * (t.translation - at);
+            t.rotation = (turn * t.rotation).normalize();
+        }
+    }
+}
+
 pub fn animate_idle(rig: &mut RiderRig, dt: f32, transforms: &mut Query<&mut Transform>) -> bool {
     let Some(mut records) = rig.anim.idle_records(dt) else { return false };
     // The idle comes from the helicopter scenes: the rider sways and swings the board in a hand. Held every frame by
