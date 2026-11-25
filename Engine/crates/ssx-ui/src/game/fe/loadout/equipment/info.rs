@@ -73,10 +73,13 @@ pub(super) fn stat_columns(loc: &mut Localization, u: &UiItem) -> [(&'static str
     ]
 }
 
-/// A port addition: an item's stats (each its stat and its number as shown: `UiItem::shown`, else the stat's), in the
-/// order the stats are given to the menus (`stat_columns`: those it has).
-pub fn shown_stats(u: &UiItem) -> Vec<(i64, i64)> {
-    (0..3).filter(|&k| u.stats[k].0 >= 0).map(|k| (u.stats[k].0, u.shown.map_or(u.stats[k].1, |s| s[k]))).collect()
+/// A port addition: an item's stats (each its stat, its number as shown (`UiItem::shown`, else the stat's) and its bar's
+/// length (its own number, of 100)), in the order the stats are given to the menus (`stat_columns`: those it has).
+pub fn shown_stats(u: &UiItem) -> Vec<(i64, i64, i64)> {
+    (0..3)
+        .filter(|&k| u.stats[k].0 >= 0)
+        .map(|k| (u.stats[k].0, u.shown.map_or(u.stats[k].1, |s| s[k]), u.stats[k].1))
+        .collect()
 }
 
 pub fn fill_entry(info: &mut GearInfo, loc: &mut Localization, values: &mut UiValues, u: &UiItem) {

@@ -10639,14 +10639,14 @@ static STAT_CLIPS: std::sync::Mutex<(Vec<InstanceId>, u32)> = std::sync::Mutex::
 /// `equipment::actions::compare_with_slot`, the shop's `show_board_stats`).
 #[derive(Clone, Default)]
 struct StatNumbers {
-    numbers: Vec<(i64, i64)>,
+    numbers: Vec<(i64, i64, i64)>,
     names: Vec<String>,
-    compared: Vec<(i64, i64)>,
+    compared: Vec<(i64, i64, i64)>,
 }
 
 static STAT_NUMBERS: std::sync::Mutex<Option<StatNumbers>> = std::sync::Mutex::new(None);
 
-pub fn set_stat_numbers(numbers: Vec<(i64, i64)>, names: Vec<String>) {
+pub fn set_stat_numbers(numbers: Vec<(i64, i64, i64)>, names: Vec<String>) {
     if let Ok(mut n) = STAT_NUMBERS.lock() {
         let n = n.get_or_insert_with(StatNumbers::default);
         n.numbers = numbers;
@@ -10654,7 +10654,7 @@ pub fn set_stat_numbers(numbers: Vec<(i64, i64)>, names: Vec<String>) {
     }
 }
 
-pub fn set_compared_stat_numbers(v: Vec<(i64, i64)>) {
+pub fn set_compared_stat_numbers(v: Vec<(i64, i64, i64)>) {
     if let Ok(mut n) = STAT_NUMBERS.lock() {
         n.get_or_insert_with(StatNumbers::default).compared = v;
     }
@@ -10703,7 +10703,7 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
         };
         let Some(label) = find_below(player, title, "label", 1) else { continue };
         // (the title: its name and number)
-        if let (Some(name), Some(&(_, n))) = (names.get(row), numbers.get(row)) {
+        if let (Some(name), Some(&(_, n, _))) = (names.get(row), numbers.get(row)) {
             let want = format!("{name}: {n}");
             if player.text(label).is_some_and(|t| t != want) {
                 player.set_text(lib, label, &want, false);
@@ -10718,10 +10718,18 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
         let Some(value) = find_below(player, stat, "mcStatValue", 1) else { continue };
         let Some(txt) = find_below(player, value, "txt", 1) else { continue };
         // (the difference: the same stat's, the item's less what's equipped there's)
-        let diff = match (numbers.get(row), compared.get(row)) {
-            (Some(&(t, a)), Some(&(u, b))) if t == u => a - b,
-            _ => 0,
+        let same = match (numbers.get(row), compared.get(row)) {
+            (Some(&(t, a, pa)), Some(&(u, b, pb))) if t == u => Some((a - b, pa, pb)),
+            _ => None,
         };
+        let diff = same.map_or(0, |s| s.0);
+        // (the bar: what's equipped's length, the difference on its end (green, longer) or off its end (red,
+        // shorter)), as the menus draw it comparing)
+        match (same, numbers.get(row)) {
+            (Some((_, pa, pb)), _) => compare_bar(lib, player, stat, backer, pa, pb),
+            (None, Some(&(_, _, pa))) => compare_bar(lib, player, stat, backer, pa, pa),
+            _ => {}
+        }
         let shown = diff != 0 && player.get(label).is_some_and(|i| i.visible);
         if let Some(v) = player.get_mut(value) {
             v.visible = shown;
@@ -10844,5 +10852,45 @@ pub fn settle_start_run(lib: &Library, player: &mut Player) {
     odd(0);
     for p in wrong {
         player.goto_label(lib, p, want, true);
+    }
+}
+
+/// A stat's bar drawn comparing (as the menus draw it, when they compare): its fill (`mcFill`) what's equipped's length
+/// (`was`, of 100), and its difference (`mcFillDelta`) from the fill's end to the item's (`now`): on past it, green,
+/// longer; back over it, red, shorter; none, the same.
+fn compare_bar(lib: &Library, player: &mut Player, stat: InstanceId, backer: InstanceId, now: i64, was: i64) {
+    let (Some(fill), Some(delta)) = (find_below(player, stat, "mcFill", 1), find_below(player, stat, "mcFillDelta", 1))
+    else {
+        return;
+    };
+    let Some(bm) = player.get(backer).map(|i| i.matrix) else { return };
+    let bar = player.local_bounds(lib, backer).transform(&bm);
+    let (fl, dl) = (player.local_bounds(lib, fill), player.local_bounds(lib, delta));
+    if bar.is_empty() || fl.is_empty() || dl.is_empty() || fl.width() < 1.0 || dl.width() < 1.0 {
+        return;
+    }
+    let w = bar.width();
+    let len = |p: i64| w * (p.clamp(0, 100) as f32) / 100.0;
+    let (was_w, now_w) = (len(was), len(now));
+    let Some(fm) = player.get(fill).map(|i| i.matrix) else { return };
+    let left = fm.tx + fm.a * fl.x0;
+    if let Some(f) = player.get_mut(fill) {
+        f.matrix.a = (was_w / fl.width()).max(0.0);
+        f.matrix.tx = left - f.matrix.a * fl.x0;
+        f.transformed_by_script = true;
+    }
+    let (from, to) = (left + was_w.min(now_w), left + was_w.max(now_w));
+    let green = now > was;
+    if let Some(d) = player.get_mut(delta) {
+        d.visible = now != was;
+        d.matrix.a = ((to - from) / dl.width()).max(0.0);
+        d.matrix.tx = from - d.matrix.a * dl.x0;
+        // (green or red, as the menus colour it)
+        let c: [u8; 3] = if green { [0x2F, 0xB0, 0x02] } else { [0xC9, 0x3D, 0x3D] };
+        d.cxform.mult[..3].copy_from_slice(&[0.0; 3]);
+        for k in 0..3 {
+            d.cxform.add[k] = f32::from(c[k]) / 255.0;
+        }
+        d.transformed_by_script = true;
     }
 }
