@@ -13,8 +13,8 @@ use std::sync::Mutex;
 /// the picture on the board clear, the rest dark, each part's edge a line: a picture put behind it shows where it goes).
 pub const TEMPLATE: &str = "_template.png";
 pub const LAYOUT: &str = "_template_blank.png";
-/// The templates as the mod ships them.
-const TEMPLATE_PNG: &[u8] = include_bytes!("../assets/custom_boards/_template.png");
+/// The layout as the mod ships it. (`TEMPLATE`, a board's own picture, is no longer made: the layout is all that's
+/// needed; one left in the folder is taken away.)
 const LAYOUT_PNG: &[u8] = include_bytes!("../assets/custom_boards/_template_blank.png");
 const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "tga", "webp"];
 
@@ -27,15 +27,15 @@ pub fn dir() -> Option<PathBuf> {
 pub fn ensure_dir() -> Option<PathBuf> {
     let d = dir()?;
     std::fs::create_dir_all(&d).ok()?;
-    // (the templates (made from the white carbon fibre board) come with the mod: put back if they aren't there)
-    for (name, bytes) in [(TEMPLATE, TEMPLATE_PNG), (LAYOUT, LAYOUT_PNG)] {
-        let at = d.join(name);
-        if !at.exists() {
-            let _ = std::fs::write(at, bytes);
-        }
+    // (the layout (made from the white carbon fibre board) comes with the mod: put back if it isn't there; the old
+    // board-picture template taken away)
+    let at = d.join(LAYOUT);
+    if !at.exists() {
+        let _ = std::fs::write(at, LAYOUT_PNG);
     }
+    let _ = std::fs::remove_file(d.join(TEMPLATE));
     let note = d.join("README.txt");
-    if std::fs::read_to_string(&note).map_or(true, |t| !t.contains("Add Your Own Board")) {
+    if std::fs::read_to_string(&note).map_or(true, |t| !t.contains("Add Your Own Board") || t.contains("_template.png:")) {
         let _ = std::fs::write(
             &note,
             "Custom boards for the SSX shop (the Custom Event Menus mod).\r\n\r\n\
@@ -46,8 +46,7 @@ pub fn ensure_dir() -> Option<PathBuf> {
              _template_blank.png: the board's layout with no design on it (its bindings kept). Its clear parts are where the picture\r\n\
              goes on the board (its top, its base and its edges), the dark parts aren't used, a line round each part.\r\n\
              In an image editor, put your image in a layer under it (same size as the template), fit it into the\r\n\
-             clear parts, hide the layout layer and save the image here under a name of its own.\r\n\r\n\
-             _template.png: a board's own picture in the same layout, for reference.\r\n",
+             clear parts, hide the layout layer and save the image here under a name of its own.\r\n",
         );
     }
     Some(d)
@@ -173,15 +172,20 @@ pub fn exists(name: &str) -> bool {
     path(name).is_some_and(|p| p.is_file())
 }
 
-/// Whether the templates are still to be made (either isn't there: made from the white carbon fibre board's picture
-/// when it's next seen).
+/// Whether the layout is still to be made (it isn't there: made from the white carbon fibre board's picture when it's
+/// next seen).
 pub fn wants_template() -> bool {
-    dir().is_some_and(|d| !d.join(TEMPLATE).exists() || !d.join(LAYOUT).exists())
+    dir().is_some_and(|d| !d.join(LAYOUT).exists())
 }
 
 /// The pictures in the folder (their file names), the newest first.
 pub fn list() -> Vec<String> {
     let Some(d) = dir() else { return Vec::new() };
+    // (the old board-picture template taken out of the folder, once: only the layout's kept)
+    static TIDIED: std::sync::Once = std::sync::Once::new();
+    TIDIED.call_once(|| {
+        let _ = std::fs::remove_file(d.join(TEMPLATE));
+    });
     let Ok(read) = std::fs::read_dir(&d) else { return Vec::new() };
     let mut found: Vec<(std::time::SystemTime, String)> = read
         .flatten()

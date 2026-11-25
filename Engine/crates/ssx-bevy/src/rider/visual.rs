@@ -198,7 +198,7 @@ pub fn set_board_texture(
     }
 }
 
-/// The Custom Event Menus mod: the custom boards' folder's template (`_template.png`, a board's own picture, to paint
+/// The Custom Event Menus mod: the custom boards' folder's layout (`_template_blank.png`: a board's picture's layout, to paint
 /// over), written from a rider's board's picture if it isn't there yet.
 pub fn write_board_template(characters: &Assets<CharacterMaterial>, images: &Assets<Image>, materials: &[Handle<CharacterMaterial>]) {
     use bevy::render::render_resource::TextureFormat as F;
@@ -296,9 +296,6 @@ pub fn write_board_template(characters: &Assets<CharacterMaterial>, images: &Ass
     // (only the white board's: any other's design would be in its blank)
     let white = n > 0.0 && lum / n > 0.6 && sat / n < 0.1;
     if !white {
-        return;
-    }
-    if picture.save(dir.join(ssx_core::custom_boards::TEMPLATE)).is_err() {
         return;
     }
     // (the bindings on its top: about each disc (where the board's picture has them, as fractions of it), its whole
