@@ -109,7 +109,28 @@ pub fn set_board_glow(
     materials: &[Handle<CharacterMaterial>],
     colour: Option<ssx_core::board_glow::Glow>,
 ) {
-    let (z, w) = colour.map_or((0.0, 0.0), |c| (ssx_core::board_glow::packed(c), ssx_core::board_glow::strength(c)));
+    board_glow(characters, materials, colour, 1.0);
+}
+
+/// `set_board_glow` for a board drawn in the menus' 3-D view (no bloom or tone mapping there: every colour channel
+/// stops at white, so a strong glow's weaker channels catch up (a red's orange turning yellow)): drawn in its own
+/// colour as bright as the screen shows it (its strength's sign, negative, tells the shader).
+pub fn set_board_glow_menu(
+    characters: &mut Assets<CharacterMaterial>,
+    materials: &[Handle<CharacterMaterial>],
+    colour: Option<ssx_core::board_glow::Glow>,
+) {
+    board_glow(characters, materials, colour, -1.0);
+}
+
+fn board_glow(
+    characters: &mut Assets<CharacterMaterial>,
+    materials: &[Handle<CharacterMaterial>],
+    colour: Option<ssx_core::board_glow::Glow>,
+    sign: f32,
+) {
+    let (z, w) =
+        colour.map_or((0.0, 0.0), |c| (ssx_core::board_glow::packed(c), sign * ssx_core::board_glow::strength(c)));
     for handle in materials {
         // (looked at first: only a board's that differs changed (it's called every frame while a glow's picked))
         let differs = characters.get(handle).is_some_and(|m| {

@@ -144,19 +144,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             col += params.board.y * glow_mask * rider_dynamic().y * albedo / max(light.misc.y, 1e-6);
             // (the Custom Event Menus mod: a glow round its sides, in the colour it was bought with (packed in
             // board.z, its strength board.w), the bloom spreading it)
-            if params.board.w > 0.0 {
+            if params.board.w != 0.0 {
                 let packed = u32(round(params.board.z));
                 let srgb = vec3(f32((packed >> 16u) & 255u), f32((packed >> 8u) & 255u), f32(packed & 255u)) / 255.0;
                 // (its colour kept as it's made stronger: the brighter it's drawn, the more its weaker parts held back
                 // (raised to a higher power), so the screen's highlights (where every part runs out at white) don't
                 // turn a red orange yellow; and drawn in place of the rail, not added over its own colour)
-                let strength = params.board.w;
-                let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0)));
-                // (twice as strong as picked: the screen's bloom spreading more of it round the rails as a glow)
-                let glow = edge * strength * 2.0 / max(light.misc.y, 1e-6);
-                // (its share cubed: across the top's and base's triangles that reach a rail, it falls away at once)
-                let sides = board_sides * board_sides * board_sides;
-                col = mix(col, glow, sides);
+                let strength = abs(params.board.w);
+                if params.board.w > 0.0 {
+                    let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0)));
+                    // (twice as strong as picked: the screen's bloom spreading more of it round the rails as a glow)
+                    let glow = edge * strength * 2.0 / max(light.misc.y, 1e-6);
+                    // (its share cubed: across the top's and base's triangles that reach a rail, it falls away at once)
+                    let sides = board_sides * board_sides * board_sides;
+                    col = mix(col, glow, sides);
+                } else {
+                    // (the menus' 3-D view: no bloom, no tone mapping (each channel stopping at white), so its colour
+                    // drawn as picked, its brightest channel as bright as the slider says (the screen's white at its
+                    // strong end); and, no bloom to spread it, reaching a little further onto the top and base the
+                    // stronger it is)
+                    let lin = pow(srgb, vec3(2.2));
+                    let peak = max(max(lin.r, lin.g), max(lin.b, 1e-4));
+                    let b = 0.3 + 0.7 * (1.0 - exp(-strength / 12.0));
+                    let glow = lin / peak * b;
+                    let sides = pow(board_sides, mix(3.0, 1.6, b));
+                    col = mix(col, glow, sides);
+                }
             }
         }
         col += holo_glow * albedo;

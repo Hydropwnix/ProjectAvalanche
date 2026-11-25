@@ -15,7 +15,7 @@ pub type Glow = [u8; 4];
 const FIRST_BRIGHTNESS: u8 = 34;
 /// How bright the glow is at the slider's ends (the colour's values times this, as the shader adds it).
 const DIMMEST: f32 = 1.0;
-const BRIGHTEST: f32 = 60.0;
+const BRIGHTEST: f32 = 160.0;
 
 static GLOWS: Mutex<Option<BTreeMap<(u32, u8), Glow>>> = Mutex::new(None);
 /// The board the player rides with this run: its glow, if it has one.

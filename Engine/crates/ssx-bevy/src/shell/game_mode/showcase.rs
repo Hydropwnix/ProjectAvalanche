@@ -515,7 +515,7 @@ pub(super) fn showcase_system(
         && let Some(r) = state.riders.get(highlighted)
     {
         let glow = ssx_core::board_glow::preview().or(r.board_glow);
-        crate::rider::visual::set_board_glow(&mut assets.characters, &s.rig.character_materials, glow);
+        crate::rider::visual::set_board_glow_menu(&mut assets.characters, &s.rig.character_materials, glow);
     }
 
     // The camera, drawing over the cards' band.
@@ -890,7 +890,7 @@ fn load_and_spawn(
                 }
                 info!("showcase: {name}: {}", if glowing_suit { "a glowing suit" } else { "no glowing suit (its gear's glow off)" });
                 // (the Custom Event Menus mod: its board's sides glowing, if it was bought with a glow)
-                crate::rider::visual::set_board_glow(&mut assets.characters, &rig.character_materials, state.riders[i].board_glow);
+                crate::rider::visual::set_board_glow_menu(&mut assets.characters, &rig.character_materials, state.riders[i].board_glow);
                 // (and drawn in a picture of the player's, if it is; the custom boards' template written from a board's
                 // own picture, once)
                 crate::rider::visual::write_board_template(&assets.characters, &assets.images, &rig.character_materials);
