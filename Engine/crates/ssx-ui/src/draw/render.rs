@@ -10748,10 +10748,36 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
         if fb.is_empty() {
             continue;
         }
-        let m = Mat2d::translate(bar_right - fb.x1, 0.0).mul(&lm);
+        // (a short bar (gear's, three to a row): not over the title's text, a gap right of it)
+        let g = crate::text::GUTTER;
+        let label_w = player.text_state(label).map_or(0.0, |t| t.layout.text_width);
+        let diff_w = player.text_state(field).map_or(0.0, |t| t.layout.text_width);
+        let lb = player.local_bounds(lib, label).transform(&lm);
+        let label_right = lb.x0 + lm.a * (g + label_w);
+        let diff_left = bar_right - lm.a * (g + diff_w);
+        let gap = 8.0 * 20.0;
+        let push = (label_right + gap - diff_left).max(0.0);
+        let m = Mat2d::translate(bar_right - fb.x1 + push, 0.0).mul(&lm);
+        // (green or red whatever the bar's tinted with: its parents' colour change undone (their alpha kept, so it
+        // fades with them))
+        let mut tint = Cxform::IDENTITY;
+        let mut up = Some(title);
+        while let Some(p) = up {
+            let Some(pi) = player.get(p) else { break };
+            tint = pi.cxform.concat(&tint);
+            up = pi.parent;
+        }
+        let mut undo = Cxform::IDENTITY;
+        for c in 0..3 {
+            if tint.mult[c].abs() > 0.01 {
+                undo.mult[c] = 1.0 / tint.mult[c];
+                undo.add[c] = -tint.add[c] / tint.mult[c];
+            }
+        }
         if let Some(f) = player.get_mut(field) {
             f.matrix = m;
             f.visible = visible;
+            f.cxform = undo;
             f.transformed_by_script = true;
         }
     }
