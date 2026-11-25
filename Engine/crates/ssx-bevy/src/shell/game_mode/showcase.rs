@@ -726,12 +726,6 @@ pub(super) fn showcase_system(
     state.spin.y = state.spin.y.clamp(-MAX_TILT, MAX_TILT);
     state.zoom = state.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
     state.pan = state.pan.clamp(Vec2::splat(-MAX_PAN), Vec2::splat(MAX_PAN));
-    if let Some(c) = state.camera
-        && let Ok(mut t) = transforms.get_mut(c)
-    {
-        let target = LOOK_AT + state.pan.extend(0.0);
-        *t = Transform::from_translation(target + Vec3::Z * DISTANCE * state.zoom).looking_at(target, Vec3::Y);
-    }
     let turn = Quat::from_rotation_x(state.spin.y) * Quat::from_rotation_y(state.spin.x);
     let stand = LOOK_AT + turn * (Vec3::new(0.0, LIFT, 0.0) - LOOK_AT);
 
@@ -774,15 +768,45 @@ pub(super) fn showcase_system(
     if state.ground.is_none() {
         state.ground = Some(spawn_ground(&mut commands, &mut assets));
     }
+    let ground_at = stand + turn * Vec3::new(0.0, floor.unwrap_or(-LIFT), 0.0);
+    let ground_shown = menus && state.view.is_some() && ready && floor.is_some();
     if let Some(g) = state.ground {
-        let shown = menus && state.view.is_some() && ready && floor.is_some();
-        commands.entity(g).insert(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        commands.entity(g).insert(if ground_shown { Visibility::Inherited } else { Visibility::Hidden });
         if let Ok(mut t) = transforms.get_mut(g) {
-            let at = stand + turn * Vec3::new(0.0, floor.unwrap_or(-LIFT), 0.0);
-            *t = Transform { translation: at, rotation: turn, scale: Vec3::ONE };
+            *t = Transform { translation: ground_at, rotation: turn, scale: Vec3::ONE };
         }
     }
+
+    // The camera: where the player's view has it; but never with the snow between it and the rider (the rider turned
+    // to be seen from under the snow): brought in along its line to the rider to just over the snow's top.
+    if let Some(c) = state.camera
+        && let Ok(mut t) = transforms.get_mut(c)
+    {
+        let target = LOOK_AT + state.pan.extend(0.0);
+        let mut eye = target + Vec3::Z * DISTANCE * state.zoom;
+        if ground_shown {
+            // (in the snow's own space: its top flat at GROUND_SINK, round, GROUND_RADIUS out)
+            let back = turn.inverse();
+            let (e, f) = (back * (eye - ground_at), back * (target - ground_at));
+            let top = GROUND_SINK + CAMERA_OVER_SNOW;
+            if e.y < top && f.y > top {
+                let k = (top - e.y) / (f.y - e.y);
+                let cross = e + (f - e) * k;
+                if Vec2::new(cross.x, cross.z).length() < GROUND_RADIUS + CAMERA_OVER_SNOW {
+                    // (not nearer the rider than this, whatever)
+                    let most = 1.0 - (MIN_CAMERA_DISTANCE / (target - eye).length().max(1e-3)).min(1.0);
+                    eye += (target - eye) * k.min(most);
+                }
+            }
+        }
+        *t = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+    }
 }
+
+/// The camera kept this far over the snow's top when it's brought in over it, and no nearer the rider than this
+/// (metres).
+const CAMERA_OVER_SNOW: f32 = 0.12;
+const MIN_CAMERA_DISTANCE: f32 = 0.35;
 
 /// The snow under the rider: how far out (metres); how deep its slab, and how far its edge rounds over; how far the
 /// rider's feet sink into it (no gap under them).
