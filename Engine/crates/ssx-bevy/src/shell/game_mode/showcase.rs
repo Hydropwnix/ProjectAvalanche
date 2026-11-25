@@ -13,7 +13,6 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use bevy::camera::Viewport;
-use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::{
@@ -167,8 +166,6 @@ pub(super) struct ShowcaseState {
     /// How many of `riders` are the list's (those after: the chosen rider in other kinds of event's loadouts, loaded
     /// ahead).
     list_len: usize,
-    /// The snow the shown rider stands on (seen by the showcase's camera only).
-    ground: Option<Entity>,
 }
 
 #[derive(SystemParam)]
@@ -180,7 +177,6 @@ pub(super) struct ShowcaseAssets<'w> {
     characters: ResMut<'w, Assets<CharacterMaterial>>,
     bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
-    standard: ResMut<'w, Assets<bevy::prelude::StandardMaterial>>,
 }
 
 impl ShowcaseState {
@@ -201,9 +197,6 @@ impl ShowcaseState {
         self.list_len = 0;
         if let Some(c) = self.camera.take() {
             commands.entity(c).despawn();
-        }
-        if let Some(g) = self.ground.take() {
-            commands.entity(g).despawn();
         }
         self.keys.clear();
         self.riders.clear();
@@ -538,8 +531,6 @@ pub(super) fn showcase_system(
                 Msaa::Off,
                 Transform::from_translation(LOOK_AT + Vec3::Z * DISTANCE).looking_at(LOOK_AT, Vec3::Y),
                 ShowcaseCamera,
-                // (the riders, and the snow they stand on)
-                RenderLayers::from_layers(&[0, crate::render::shadows::CHARACTER_LAYER, GROUND_LAYER]),
             ))
             .id();
         state.camera = Some(id);
@@ -721,15 +712,35 @@ pub(super) fn showcase_system(
     let turn = Quat::from_rotation_x(state.spin.y) * Quat::from_rotation_y(state.spin.x);
     let stand = LOOK_AT + turn * (Vec3::new(0.0, LIFT, 0.0) - LOOK_AT);
 
-    // The snow the rider stands on: at its feet, turned with it.
-    if state.ground.is_none() {
-        state.ground = Some(spawn_ground(&mut commands, &mut assets));
-    }
-    if let Some(g) = state.ground
-        && let Ok(mut t) = transforms.get_mut(g)
-    {
-        *t = Transform { translation: LOOK_AT + turn * -LOOK_AT, rotation: turn, scale: Vec3::ONE };
-    }
+    // The snow the rider stands on: a patch round its feet (turned with it), as the camera sees it, for the menus to
+    // draw under the rider (in the view's own drawing, under the 3-D rider).
+    let shown = state.view.zip(windows.single().ok()).filter(|_| {
+        matches!(state.slots.get(highlighted), Some(Slot::Ready(_))) || stale_at.is_some()
+    });
+    ssx_core::rider_showcase::set_ground(shown.and_then(|([x0, y0, x1, y1], w)| {
+        let target = LOOK_AT + state.pan.extend(0.0);
+        let eye = target + Vec3::Z * DISTANCE * state.zoom;
+        let aspect = ((x1 - x0) * w.physical_width() as f32) / ((y1 - y0) * w.physical_height() as f32).max(1.0);
+        let k = (FOV * 0.5).tan();
+        // (the camera looks straight down -Z, up Y)
+        let project = |p: Vec3| -> Option<[f32; 2]> {
+            let d = p - eye;
+            let depth = -d.z;
+            (depth > 0.05).then(|| {
+                let (nx, ny) = (d.x / (depth * k * aspect), d.y / (depth * k));
+                [x0 + (nx + 1.0) * 0.5 * (x1 - x0), y0 + (1.0 - ny) * 0.5 * (y1 - y0)]
+            })
+        };
+        let feet = LOOK_AT + turn * -LOOK_AT;
+        let centre = project(feet)?;
+        let ring: Option<Vec<[f32; 2]>> = (0..GROUND_POINTS)
+            .map(|i| {
+                let a = i as f32 / GROUND_POINTS as f32 * std::f32::consts::TAU;
+                project(feet + turn * Vec3::new(a.cos() * GROUND_RADIUS, 0.0, a.sin() * GROUND_RADIUS))
+            })
+            .collect();
+        Some((centre, ring?))
+    }));
 
     // The highlighted rider in its card, posed; the others (loaded, waiting) out of sight.
     for (i, slot) in state.slots.iter_mut().enumerate() {
@@ -763,89 +774,9 @@ pub(super) fn showcase_system(
     }
 }
 
-/// The showcase's snow's own render layer (only its camera sees it).
-const GROUND_LAYER: usize = 12;
-/// The snow round the rider's feet: this far each way (metres), fading out to nothing at its edge.
-const GROUND_HALF: f32 = 2.4;
-
-/// The snow the shown rider stands on: a flat patch of snow under its feet (its picture made here: snow, faintly
-/// uneven, a soft shadow where the rider stands, fading out round its edge to the view's backing), unlit.
-fn spawn_ground(commands: &mut Commands, assets: &mut ShowcaseAssets) -> Entity {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::image::ImageSampler;
-    use bevy::prelude::{AlphaMode, Color, Mesh3d, MeshMaterial3d, Plane3d, StandardMaterial, Vec2};
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    const N: u32 = 256;
-    // (a smooth noise: values on a grid, blended)
-    let hash = |x: i32, y: i32| -> f32 {
-        let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
-        h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
-        ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
-    };
-    let noise = |x: f32, y: f32| -> f32 {
-        let (ix, iy) = (x.floor() as i32, y.floor() as i32);
-        let (fx, fy) = (x - x.floor(), y - y.floor());
-        let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-        let a = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * sx;
-        let b = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * sx;
-        a + (b - a) * sy
-    };
-    let smooth = |e0: f32, e1: f32, x: f32| {
-        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let mut data = Vec::with_capacity((N * N * 4) as usize);
-    for j in 0..N {
-        for i in 0..N {
-            let (u, v) = ((i as f32 + 0.5) / N as f32 * 2.0 - 1.0, (j as f32 + 0.5) / N as f32 * 2.0 - 1.0);
-            let r = (u * u + v * v).sqrt();
-            // (snow: a cool white, faintly uneven (drifts), a fine grain)
-            let drift = 0.6 * noise(u * 5.0 + 11.0, v * 5.0 + 3.0) + 0.4 * noise(u * 13.0 + 7.0, v * 13.0 + 1.0);
-            let grain = hash(i as i32, j as i32);
-            let lum = 0.86 + 0.08 * drift + 0.03 * (grain - 0.5);
-            // (where the rider stands: a soft shadow, darker in its middle)
-            let shadow = 0.42 * (-(r / 0.16).powi(2)).exp() + 0.12 * (-(r / 0.4).powi(2)).exp();
-            let k = lum * (1.0 - shadow);
-            let rgb = [0.86 * k, 0.91 * k, 1.0 * k];
-            // (fading out from a little past its middle to its edge, so it meets the view's backing softly)
-            let alpha = 1.0 - smooth(0.35, 1.0, r);
-            for c in rgb {
-                data.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
-            }
-            data.push((alpha * 255.0).round() as u8);
-        }
-    }
-    let mut image = Image::new(
-        Extent3d { width: N, height: N, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.sampler = ImageSampler::linear();
-    let texture = assets.images.add(image);
-    let material = assets.standard.add(StandardMaterial {
-        base_color: Color::WHITE,
-        base_color_texture: Some(texture),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        cull_mode: None,
-        double_sided: true,
-        fog_enabled: false,
-        ..default()
-    });
-    let mesh = assets.meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(GROUND_HALF)));
-    commands
-        .spawn((
-            Name::new("showcase snow"),
-            Mesh3d(mesh),
-            MeshMaterial3d(material),
-            Transform::default(),
-            Visibility::default(),
-            RenderLayers::layer(GROUND_LAYER),
-        ))
-        .id()
-}
+/// The snow round the rider's feet: how far out (metres), and how many points round its edge.
+const GROUND_RADIUS: f32 = 1.5;
+const GROUND_POINTS: usize = 48;
 
 /// The riders not loaded yet: loading (a few at once, the highlighted one first, then outwards); those loaded: spawned
 /// (out of sight, till highlighted on the rider step).

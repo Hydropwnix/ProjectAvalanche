@@ -2837,22 +2837,61 @@ fn view_fill(out: &mut Vec<Command>) {
     if alpha <= 0.001 || x1 - x0 < 4.0 || y1 - y0 < 4.0 || at > out.len() {
         return;
     }
-    let [r, g, b, a] = EVENT_BOX_FILL;
-    out.insert(
-        at,
+    let alpha = alpha.clamp(0.0, 1.0);
+    let draw = |mesh: Mesh, c: [f32; 4]| {
         Command::Draw(DrawItem {
-            mesh: Arc::new(Mesh {
-                vertices: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-                indices: vec![0, 1, 2, 0, 2, 3],
-                paint: Vec::new(),
-            }),
-            paint: Paint::Solid([r, g, b, a * alpha.clamp(0.0, 1.0)]),
+            mesh: Arc::new(mesh),
+            paint: Paint::Solid(c),
             transform: Mat2d::IDENTITY,
             cxform: Cxform::IDENTITY,
             blend: BlendMode::Normal,
-        }),
-    );
+        })
+    };
+    let [r, g, b, a] = EVENT_BOX_FILL;
+    let mut draws = vec![draw(
+        Mesh { vertices: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], indices: vec![0, 1, 2, 0, 2, 3], paint: Vec::new() },
+        [r, g, b, a * alpha],
+    )];
+    // (the snow the rider stands on, as the showcase's camera sees it: a patch round its feet, its edge fading (each
+    // ring a little more solid towards its middle), a soft shadow under the rider; kept within the view)
+    if let (Some((feet, edge)), Some((w, h))) =
+        (ssx_core::rider_showcase::ground(), FRAME_SIZE.lock().ok().and_then(|f| *f))
+        && edge.len() >= 3
+    {
+        let px = |p: [f32; 2]| [(p[0] * w).clamp(x0, x1), (p[1] * h).clamp(y0, y1)];
+        let (cx, cy) = (feet[0] * w, feet[1] * h);
+        let ring = |t: f32| {
+            let mut m = Mesh::default();
+            m.vertices.push(px([feet[0], feet[1]]));
+            for p in &edge {
+                let (ex, ey) = (p[0] * w, p[1] * h);
+                m.vertices.push(px([(cx + (ex - cx) * t) / w, (cy + (ey - cy) * t) / h]));
+            }
+            let n = edge.len() as u32;
+            for i in 0..n {
+                m.indices.extend([0, 1 + i, 1 + (i + 1) % n]);
+            }
+            m
+        };
+        for k in 0..SNOW_RINGS {
+            let t = 1.0 - k as f32 / SNOW_RINGS as f32 * 0.9;
+            draws.push(draw(ring(t), [SNOW[0], SNOW[1], SNOW[2], SNOW[3] * alpha]));
+        }
+        for k in 0..SNOW_SHADOW_RINGS {
+            let t = SNOW_SHADOW_REACH * (1.0 - k as f32 / SNOW_SHADOW_RINGS as f32 * 0.8);
+            draws.push(draw(ring(t), [SNOW_SHADOW[0], SNOW_SHADOW[1], SNOW_SHADOW[2], SNOW_SHADOW[3] * alpha]));
+        }
+    }
+    out.splice(at..at, draws);
 }
+
+/// The snow under the rider: its colour and each ring's share (rings out to in, the middle the most solid), and its
+/// shadow's (how far out, a share of the patch).
+const SNOW: [f32; 4] = [0.82, 0.87, 0.94, 0.1];
+const SNOW_RINGS: usize = 16;
+const SNOW_SHADOW: [f32; 4] = [0.2, 0.26, 0.34, 0.11];
+const SNOW_SHADOW_RINGS: usize = 7;
+const SNOW_SHADOW_REACH: f32 = 0.24;
 
 /// How quickly the rider's view's frame may fade out (per second).
 const FRAME_FADE_RATE: f32 = 1.25;
