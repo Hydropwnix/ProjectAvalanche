@@ -158,8 +158,8 @@ fn build(
     Ok(stream)
 }
 
-fn surround_order(host: &str, channels: u16) -> Option<[usize; ssx_assets::sfx::output::DAC_CHANNELS]> {
-    if usize::from(channels) < ssx_assets::sfx::output::DAC_CHANNELS {
+fn surround_order(host: &str, channels: u16, name: &str) -> Option<[usize; ssx_assets::sfx::output::DAC_CHANNELS]> {
+    if usize::from(channels) < ssx_assets::sfx::output::DAC_CHANNELS || stereo_only(name) {
         return None;
     }
     match host {
@@ -167,6 +167,20 @@ fn surround_order(host: &str, channels: u16) -> Option<[usize; ssx_assets::sfx::
         "Alsa" => Some(ALSA_ORDER),
         _ => None,
     }
+}
+
+/// A port change: a device given the game's stereo fold however many channels it offers: a sound enhancer's virtual
+/// device (FxSound's "FxSound Speakers" offers 7.1 but passes on only the front pair: the 5.1 mix's centre and
+/// surrounds, where the rider's board, grinds and voice sit, were lost), or any device with SSX_AUDIO_STEREO=1
+/// (SSX_AUDIO_STEREO=0: the 5.1 mix on every device that takes it).
+fn stereo_only(name: &str) -> bool {
+    match std::env::var("SSX_AUDIO_STEREO").ok().as_deref().map(str::trim) {
+        Some("1" | "true" | "on") => return true,
+        Some("0" | "false" | "off") => return false,
+        _ => {}
+    }
+    let n = name.to_ascii_lowercase();
+    ["fxsound", "dfx audio enhancer"].iter().any(|v| n.contains(v))
 }
 
 fn open_device(
@@ -197,7 +211,7 @@ fn open_device(
                 channels: usize::from(config.channels),
                 buffer: 0,
                 period: asked,
-                surround: surround_order(host.id().name(), config.channels),
+                surround: surround_order(host.id().name(), config.channels, &name),
             };
             let feed = DeviceFeed::new(output, device_format, capture.map(PathBuf::as_path));
             match build(device, &config, format, feed, shared.clone()) {
@@ -208,7 +222,7 @@ fn open_device(
                         format!("converted from the mixer's {RATE} Hz")
                     };
                     let buffer = if asked > 0 { format!("{asked} frames asked") } else { "the device's own".into() };
-                    let channels = if surround_order(host.id().name(), config.channels).is_some() {
+                    let channels = if surround_order(host.id().name(), config.channels, &name).is_some() {
                         "the game's 5.1"
                     } else {
                         "the stereo fold"
