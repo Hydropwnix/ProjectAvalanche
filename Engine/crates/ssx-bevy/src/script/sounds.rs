@@ -213,7 +213,7 @@ pub(super) fn play(
     mut sounds: ResMut<ScriptSounds>,
     game: Option<Res<GameAudio>>,
     time: Res<Time<Real>>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<(&GlobalTransform, &Camera, Has<crate::render::post::GamePostCamera>), With<Camera3d>>,
 ) {
     let s = &mut *sounds;
     s.since += time.delta_secs();
@@ -260,7 +260,13 @@ pub(super) fn play(
         }
     }
     s.pending = waiting;
-    let camera = cameras.iter().next().map(|t| (t.translation().to_array(), (*t.forward()).to_array()));
+    // (the listener: the gameplay camera, not the menus' 3-D rider's or a studio's: see `drive_sfx`)
+    let listener = cameras
+        .iter()
+        .filter(|(_, c, _)| c.is_active)
+        .min_by_key(|(_, c, post)| (!post, c.order))
+        .or_else(|| cameras.iter().next());
+    let camera = listener.map(|(t, _, _)| (t.translation().to_array(), (*t.forward()).to_array()));
     let orders = Orders { ready, positioned, camera, dt: time.delta_secs() };
     let (buses, since) = (s.buses.clone(), std::mem::take(&mut s.since));
     game.post(move |out, back| {
