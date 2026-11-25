@@ -792,7 +792,12 @@ pub(super) fn showcase_system(
             if e.y < top && f.y > top {
                 let k = (top - e.y) / (f.y - e.y);
                 let cross = e + (f - e) * k;
-                if Vec2::new(cross.x, cross.z).length() < GROUND_RADIUS + CAMERA_OVER_SNOW {
+                // (the line's part under the snow's top through the pillar: seen from above, it passes within its
+                // edge)
+                let (a, b) = (Vec2::new(e.x, e.z), Vec2::new(cross.x, cross.z));
+                let ab = b - a;
+                let u = if ab.length_squared() > 1e-8 { (-a.dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                if (a + ab * u).length() < GROUND_RADIUS + CAMERA_OVER_SNOW {
                     // (not nearer the rider than this, whatever)
                     let most = 1.0 - (MIN_CAMERA_DISTANCE / (target - eye).length().max(1e-3)).min(1.0);
                     eye += (target - eye) * k.min(most);
@@ -814,8 +819,8 @@ const GROUND_RADIUS: f32 = 1.5;
 const GROUND_DEPTH: f32 = 0.22;
 const GROUND_LIP: f32 = 0.14;
 const GROUND_SINK: f32 = 0.015;
-/// The slab's side, straight down from its rounded edge to its underside (metres).
-const GROUND_SIDE: f32 = 0.16;
+/// The snow's side, straight down from its rounded edge to its underside (metres): a pillar, down out of the view.
+const GROUND_SIDE: f32 = 8.0;
 
 /// The snow the shown rider stands on: a round slab of snow (flat where the rider stands, gently uneven further out,
 /// its edge rounded over), its light and the rider's soft shadow made in its colours (it's drawn unlit), in the
@@ -901,8 +906,8 @@ fn spawn_ground(commands: &mut Commands, assets: &mut ShowcaseAssets) -> Entity 
             indices.extend([a, b, c, b, d, c]);
         }
     }
-    // (its side, straight down from its rounded edge, and its underside closing it off: a whole slab, seen from any
-    // angle (nothing of the rider's feet or board seen through it from below); both in the snow's shade)
+    // (its side, straight down from its rounded edge a long way (a pillar of snow, its foot out of the view), and its
+    // underside closing it off (nothing of the rider's feet or board seen through it from below))
     let base = positions.len() as u32;
     let mut bottom = 0.0;
     for s in 0..SEGMENTS {
@@ -910,11 +915,13 @@ fn spawn_ground(commands: &mut Commands, assets: &mut ShowcaseAssets) -> Entity 
         let out = Vec3::new(p[0], 0.0, p[2]).normalize_or_zero();
         let c = colour(p[0], p[2], (out + Vec3::Y * 0.2).normalize());
         let dim = [c[0] * 0.8, c[1] * 0.8, c[2] * 0.85, 1.0];
+        // (darker down its length, as out of the light)
+        let deep = [c[0] * 0.35, c[1] * 0.38, c[2] * 0.48, 1.0];
         positions.push(p);
         positions.push([p[0], p[1] - GROUND_SIDE, p[2]]);
         bottom += (p[1] - GROUND_SIDE) / SEGMENTS as f32;
         normals.extend([out.to_array(), out.to_array()]);
-        colours.extend([dim, dim]);
+        colours.extend([dim, deep]);
     }
     for s in 0..SEGMENTS {
         let (a, b) = (base + 2 * s as u32, base + 2 * ((s + 1) % SEGMENTS) as u32);
