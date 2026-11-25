@@ -418,9 +418,15 @@ impl Music {
         }
         let shared = self.shared.clone();
         self.game.post(move |_, _| {
-            if let Ok(mut shared) = shared.lock()
-                && let Engine::Licensed(lm) = &mut shared.engine
-            {
+            let Ok(mut shared) = shared.lock() else { return };
+            // A port change for mods: a script's song playing (the Custom Music Player's) carries on over the restart.
+            // (The restart stopped it, but the script knows nothing of that: it waited out the song's length in
+            // silence before its next one; the level's own music, held behind the song, stays held.)
+            #[cfg(feature = "scripts")]
+            if shared.level.is_some() {
+                return;
+            }
+            if let Engine::Licensed(lm) = &mut shared.engine {
                 lm.restart();
             }
         });
