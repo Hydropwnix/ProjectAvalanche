@@ -60,10 +60,7 @@ pub(super) fn stat_columns(loc: &mut Localization, u: &UiItem) -> [(&'static str
         cols[0].push(Field::Num(t as f64));
         cols[1].push(Field::Num(v as f64));
         cols[2].push(Field::Num(v as f64));
-        // (a port addition: each stat's number after its name ("  +95"), shown at its bar's right end
-        // (`render::relayout_stat_numbers`))
-        let name = loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_LONG"));
-        cols[3].push(Field::Str(format!("{}  +{v}", name.trim_end())));
+        cols[3].push(Field::Str(loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_LONG"))));
         cols[4].push(Field::Str(loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_DESCRIPTION"))));
     }
     let [a, b, c, d, e] = cols;
@@ -76,7 +73,15 @@ pub(super) fn stat_columns(loc: &mut Localization, u: &UiItem) -> [(&'static str
     ]
 }
 
+/// A port addition: an item's stats' numbers as shown (`UiItem::shown`, else the stats'), in the order the stats are
+/// given to the menus (`stat_columns`: those it has).
+pub fn shown_stats(u: &UiItem) -> Vec<i64> {
+    (0..3).filter(|&k| u.stats[k].0 >= 0).map(|k| u.shown.map_or(u.stats[k].1, |s| s[k])).collect()
+}
+
 pub fn fill_entry(info: &mut GearInfo, loc: &mut Localization, values: &mut UiValues, u: &UiItem) {
+    // (the item information's stat numbers: this item's, shown at its bars' ends (`render::relayout_stat_numbers`))
+    crate::render::set_stat_numbers(if u.has(flag::SHOW_STATS) { shown_stats(u) } else { Vec::new() });
     let flags = |f: u32| Field::Bool(u.has(f));
     let price = loc.currency(u.cost, true);
     let level = loc.format("TXT_EQUIP_LEVEL", &[&u.level.to_string()]);

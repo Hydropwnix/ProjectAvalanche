@@ -78,6 +78,9 @@ pub struct UiItem {
     pub src: u8,
     pub flags: u32,
     pub stats: [(i64, i64); 3],
+    /// A port addition: each stat's number as it counts (a mod's its share of the stat's most, as the game commits
+    /// it: `ssx_physics::gear::committed_value`); none, the stats' own.
+    pub shown: Option<[i64; 3]>,
     /// Its perk (the stat its perk text names; -1: none).
     pub perk: i64,
 }

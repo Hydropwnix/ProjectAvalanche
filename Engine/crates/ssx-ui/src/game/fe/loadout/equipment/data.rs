@@ -290,6 +290,7 @@ fn categories(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     // at every level), those past the rider's own locked)
     let full = full_slot_counts(fe, inv);
     let mut locked = Vec::new();
+    let mut compared = None;
     for (k, &own) in inv.category_slots.iter().enumerate() {
         let n = own.max(full.get(k).copied().unwrap_or(0));
         let cat = k as i32 + 1;
@@ -309,8 +310,13 @@ fn categories(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
         set(cx, &o, "strItem", Value::str(&name));
         set(cx, &o, "description", Value::str(&desc));
         let mut list = Vec::new();
-        for _ in 0..own.max(0) {
+        for at in 0..own.max(0) {
             let Some(u) = gear.next() else { break };
+            // (the item the information compares with (the menus' `gearList[selectedSlot]`): its stats' numbers, for
+            // the differences shown by its bars (`render::relayout_stat_numbers`))
+            if cat == eq.category && at == i64::from(eq.slot) {
+                compared = Some(super::info::shown_stats(u));
+            }
             let g = Value::Object(cx.new_object());
             common_fields(cx, &g, u);
             stat_fields(cx, loc, &g, u);
@@ -336,6 +342,7 @@ fn categories(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
         out.push(o);
     }
     crate::render::set_locked_slots(locked);
+    crate::render::set_compared_stat_numbers(compared.unwrap_or_default());
     Value::Object(cx.new_array(out))
 }
 

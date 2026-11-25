@@ -177,6 +177,13 @@ impl Inventory {
         for (k, &(t, v)) in rec.stats[..3].iter().enumerate() {
             u.stats[k] = (t, i64::from(v));
         }
+        // (a mod's numbers as they count: its stats are shares of each stat's most)
+        if rec.kind == 3 {
+            u.shown = Some(std::array::from_fn(|k| {
+                let (t, v) = rec.stats[k];
+                if t < 0 { 0 } else { i64::from(ssx_physics::gear::committed_value(t as i32, u32::from(v), true, &db.boost_max)) }
+            }));
+        }
         let kind_ok = (0..KINDS as i64).contains(&rec.kind);
         let equipped = kind_ok && self.equipped[rec.kind as usize].contains(&(rec.key, rec.src));
         if rec.recommended {
