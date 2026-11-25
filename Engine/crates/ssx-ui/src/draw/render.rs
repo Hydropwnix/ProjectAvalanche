@@ -2821,7 +2821,13 @@ static VIEW_FILL_AT: std::sync::Mutex<Option<(usize, Option<[f32; 4]>, f32)>> = 
 fn view_fill(out: &mut Vec<Command>) {
     let Some((at, rect, shown)) = VIEW_FILL_AT.lock().ok().and_then(|mut f| f.take()) else { return };
     let (rect, alpha) = match rect {
-        Some(r) => (r, shown),
+        // (inside the highlighted card's inner frame: within its line (3 pixels), never past it)
+        Some(r) => match INNER_LAST.lock().ok().and_then(|f| *f) {
+            Some(([i0, j0, i1, j1], _)) => {
+                ([r[0].max(i0 + 3.0), r[1].max(j0 + 3.0), r[2].min(i1 - 3.0), r[3].min(j1 - 3.0)], shown)
+            }
+            None => (r, shown),
+        },
         None => {
             let Some(r) = FRAME_NOW.lock().ok().and_then(|f| f.map(|s| s.0)) else { return };
             (r, FRAME_ALPHA.lock().map_or(shown, |a| *a))
