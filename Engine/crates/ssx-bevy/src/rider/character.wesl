@@ -151,25 +151,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 // (raised to a higher power), so the screen's highlights (where every part runs out at white) don't
                 // turn a red orange yellow; and drawn in place of the rail, not added over its own colour)
                 let strength = abs(params.board.w);
+                // (its colour as picked, its brightest channel at 1, and how bright the slider says (0.3 to 1))
+                let lin = pow(srgb, vec3(2.2));
+                let peak = max(max(lin.r, lin.g), max(lin.b, 1e-4));
+                let hue = lin / peak;
+                let b = 0.3 + 0.7 * (1.0 - exp(-strength / 12.0));
+                // (its share cubed: across the top's and base's triangles that reach a rail, it falls away at once)
+                let sides = board_sides * board_sides * board_sides;
                 if params.board.w > 0.0 {
-                    let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0)));
+                    // (a run: the screen's tone mapping takes each channel to white on its own, so the stronger it's
+                    // drawn the more its weaker parts are held back (raised to a higher power), keeping its colour:
+                    // past the slider's old strong end (60) held back further still, so its weaker parts reach the
+                    // screen as they did there and its colour stays (not a red orange turning yellow))
+                    let past = max(log2(strength / 60.0), 0.0);
+                    let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0) + 0.85 * past));
                     // (twice as strong as picked: the screen's bloom spreading more of it round the rails as a glow)
                     let glow = edge * strength * 2.0 / max(light.misc.y, 1e-6);
-                    // (its share cubed: across the top's and base's triangles that reach a rail, it falls away at once)
-                    let sides = board_sides * board_sides * board_sides;
                     col = mix(col, glow, sides);
                 } else {
                     // (the menus' 3-D view: no bloom, no tone mapping (each channel stopping at white), so its colour
-                    // drawn as picked, its brightest channel as bright as the slider says (the screen's white at its
-                    // strong end); and, no bloom to spread it, reaching a little further onto the top and base the
-                    // stronger it is)
-                    let lin = pow(srgb, vec3(2.2));
-                    let peak = max(max(lin.r, lin.g), max(lin.b, 1e-4));
-                    let b = 0.3 + 0.7 * (1.0 - exp(-strength / 12.0));
-                    let glow = lin / peak * b;
-                    let sides = pow(board_sides, mix(3.0, 1.6, b));
-                    col = mix(col, glow, sides);
+                    // drawn as picked, its brightest channel as bright as the slider says)
+                    col = mix(col, hue * b, sides);
                 }
+                // (a slight bloom: a soft light of its colour a little way onto the top and base round the rails, a
+                // little wider and brighter the stronger it is)
+                let halo = pow(board_sides, mix(2.6, 1.8, b)) * (1.0 - sides);
+                col += hue * (0.22 * b) * halo;
             }
         }
         col += holo_glow * albedo;
