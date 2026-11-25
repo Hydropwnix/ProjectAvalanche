@@ -3325,6 +3325,10 @@ fn event_tab_look(player: &Player, id: InstanceId, inst: &Instance) -> Option<Cx
 /// option's picture, room and all, as tall as Start Run's, from a gap right of it to the options' right end), and a
 /// plain option's backing to draw there (and the drawing's scale where it is).
 static EVENT_BACKING: std::sync::Mutex<Option<(RectF, Option<(InstanceId, f32)>)>> = std::sync::Mutex::new(None);
+/// The event tab's box on the gear steps: its fill (the options' boxes' see-through blue inside their edge) and its edge
+/// (their border's colour), as read off the screen.
+const EVENT_BOX_FILL: [f32; 4] = [24.0 / 255.0, 60.0 / 255.0, 78.0 / 255.0, 0.65];
+const EVENT_BOX_EDGE: [f32; 4] = [42.0 / 255.0, 84.0 / 255.0, 92.0 / 255.0, 1.0];
 
 /// A port addition: a part of the event tab's panel on the gear steps (directly in it): its glowing border (true: any
 /// of its `mcPanelGlow…`) or its fill (false: its `mcPanelFill…`).
@@ -3643,31 +3647,39 @@ fn coin_band(m: &mut Mesh, cx: f32, top: f32, rx: f32, ry: f32, h: f32) {
 }
 
 impl Renderer {
-    /// The event tab's box on the gear steps: a plain option's own backing drawn where it's laid out (as the shop
-    /// button's is), as shown as the tab (`alpha`).
-    fn draw_event_backing(&mut self, lib: &Library, player: &Player, alpha: f32, out: &mut Vec<Command>) {
-        let Some((r, Some((part, scale)))) = EVENT_BACKING.lock().ok().and_then(|b| *b) else { return };
-        if alpha <= 0.001 || scale <= 0.0 || r.width() < 4.0 || r.height() < 4.0 {
+    /// The event tab's box on the gear steps: the options' see-through blue, edged as their boxes are (their thin
+    /// border, not their inner glow), where its box is seen (an option's picture's room in from where it's laid out),
+    /// as shown as the tab (`alpha`).
+    fn draw_event_backing(&mut self, _lib: &Library, _player: &Player, alpha: f32, out: &mut Vec<Command>) {
+        let Some((pic, _)) = EVENT_BACKING.lock().ok().and_then(|b| *b) else { return };
+        if alpha <= 0.001 || pic.width() < 8.0 || pic.height() < 8.0 {
             return;
         }
-        let lb = player.local_bounds(lib, part);
-        if lb.is_empty() || lb.width() <= 0.0 || lb.height() <= 0.0 {
-            return;
-        }
-        let m = Mat2d::translate(r.x0 / scale, r.y0 / scale)
-            .mul(&Mat2d::scale(r.width() / (scale * lb.width()), r.height() / (scale * lb.height())))
-            .mul(&Mat2d::translate(-lb.x0, -lb.y0));
-        COPY_MATRIX.with(|c| c.set(Some((part, m))));
-        let [mr, mg, mb, _] = SHOP_TINT_MULT;
-        let inh = Inherited {
-            xf: Mat2d::scale(scale, scale),
-            cx: Cxform { mult: [mr, mg, mb, alpha], add: SHOP_TINT_ADD },
-            blend: BlendMode::Normal,
-            mask: false,
-            slice: None,
+        let room = pic.height() * OPTION_ROOM;
+        let r = RectF::new(pic.x0 + room, pic.y0 + room, pic.x1 - room, pic.y1 - room);
+        // (its edge as thick as the options' (2 pixels on a box 118 tall))
+        let t = (r.height() * 2.0 / 118.0).max(1.0);
+        let quad = |m: &mut Mesh, x0: f32, y0: f32, x1: f32, y1: f32| {
+            let n = m.vertices.len() as u32;
+            m.vertices.extend([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+            m.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
         };
-        self.instance(lib, player, part, inh, out);
-        COPY_MATRIX.with(|c| c.set(None));
+        let mut fill = Mesh::default();
+        quad(&mut fill, r.x0 + t, r.y0 + t, r.x1 - t, r.y1 - t);
+        let mut edge = Mesh::default();
+        quad(&mut edge, r.x0, r.y0, r.x1, r.y0 + t);
+        quad(&mut edge, r.x0, r.y1 - t, r.x1, r.y1);
+        quad(&mut edge, r.x0, r.y0 + t, r.x0 + t, r.y1 - t);
+        quad(&mut edge, r.x1 - t, r.y0 + t, r.x1, r.y1 - t);
+        for (mesh, [cr, cg, cb, ca]) in [(fill, EVENT_BOX_FILL), (edge, EVENT_BOX_EDGE)] {
+            out.push(Command::Draw(DrawItem {
+                mesh: Arc::new(mesh),
+                paint: Paint::Solid([cr, cg, cb, ca * alpha]),
+                transform: Mat2d::IDENTITY,
+                cxform: Cxform::IDENTITY,
+                blend: BlendMode::Normal,
+            }));
+        }
     }
 
     /// The shop button: a plain option's own backing drawn there, in orange (under the options, so the options'
@@ -4987,6 +4999,21 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         // (the event's tab (the drop selector's) right of Start Run, as tall as it, out to the options' right end: its
         // box as seen with the options' own room round theirs, so the gap to Start Run is theirs between them)
         let mut event_backing = None;
+        // (as tall as Start Run's box is drawn at its tallest (highlighted; a little shorter plain): kept so, so the tab
+        // doesn't shrink as the highlight leaves Start Run)
+        static EVENT_ROW: std::sync::Mutex<Option<(f32, f32, f32)>> = std::sync::Mutex::new(None);
+        let start_rect = start_rect.map(|r| {
+            let Ok(mut kept) = EVENT_ROW.lock() else { return r };
+            // (kept for where Start Run is (its left end, about its height): another layout, taken again)
+            let other = kept.is_none_or(|k| {
+                (k.0 - r.x0).abs() > 1.0
+                    || (k.2 - k.1 - r.height()).abs() > 0.25 * r.height().max(1.0)
+                    || ((k.1 + k.2) * 0.5 - (r.y0 + r.y1) * 0.5).abs() > 0.15 * r.height().max(1.0)
+            });
+            let k = if other { (r.x0, r.y0, r.y1) } else { kept.map_or((r.x0, r.y0, r.y1), |k| (r.x0, k.1.min(r.y0), k.2.max(r.y1))) };
+            *kept = Some(k);
+            RectF::new(r.x0, k.1, r.x1, k.2)
+        });
         if let Some(rect) = start_rect {
             let m = rect.height() * OPTION_ROOM;
             let right = mods_right_plain.map_or(rect.x1 + rect.width(), |r| r + menu_dx);
