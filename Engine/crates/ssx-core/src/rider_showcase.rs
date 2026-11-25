@@ -449,3 +449,14 @@ pub fn set_menu_animating(on: bool) {
 pub fn menu_animating() -> bool {
     MENU_ANIMATING.load(Ordering::Relaxed)
 }
+
+/// The rider's view has reached where the menus have it (it isn't on its way there).
+static VIEW_ARRIVED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_view_arrived(on: bool) {
+    VIEW_ARRIVED.store(on, Ordering::Relaxed);
+}
+
+pub fn view_arrived() -> bool {
+    VIEW_ARRIVED.load(Ordering::Relaxed)
+}

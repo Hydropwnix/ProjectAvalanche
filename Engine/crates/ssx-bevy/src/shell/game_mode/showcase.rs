@@ -582,6 +582,7 @@ pub(super) fn showcase_system(
         if state.view.is_none() {
             state.view_move = None;
         }
+        ssx_core::rider_showcase::set_view_arrived(target.is_some() && state.view == target);
         let full = state.view.and_then(|[x0, y0, x1, y1]| {
             let (px, py) = ((x0.clamp(0.0, 1.0) * ww) as u32, (y0.clamp(0.0, 1.0) * wh) as u32);
             let (qx, qy) = ((x1.clamp(0.0, 1.0) * ww) as u32, (y1.clamp(0.0, 1.0) * wh) as u32);

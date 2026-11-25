@@ -2761,7 +2761,15 @@ fn loading_overlays_off() {
     }
 }
 
+/// When the gear steps were last up (cleared once the highlighted card's shown again after them).
+static GEAR_LEFT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
 fn gear_frame(out: &mut Vec<Command>) {
+    if GEAR_STEPS_UP.load(std::sync::atomic::Ordering::Relaxed)
+        && let Ok(mut g) = GEAR_LEFT.lock()
+    {
+        *g = Some(std::time::Instant::now());
+    }
     let target = GEAR_FRAME.lock().ok().and_then(|f| *f);
     let inner = INNER_LAST.lock().ok().and_then(|f| *f);
     let Ok(mut state) = FRAME_NOW.lock() else { return };
@@ -3064,7 +3072,20 @@ const CARD_BACK_FADE_SECS: f32 = 0.2;
 
 /// How shown the highlighted card is: not at all while the rider's view's frame shrinks back into it, then fading in.
 fn card_back_fade() -> f32 {
-    let returning = frame_returning();
+    // (back from the gear steps: unseen till the rider's view (the 3-D model's window) has reached the card too, not
+    // seen through its see-through backing on its way (its word that it's there taken a moment after the steps
+    // closed, when it's on its way to the card); given up after a while, should it not say so)
+    let awaiting = match GEAR_LEFT.lock() {
+        Ok(mut a) => {
+            let since = a.map(|t| t.elapsed().as_secs_f32());
+            if since.is_some_and(|t| (t > 0.15 && ssx_core::rider_showcase::view_arrived()) || t > 3.0) {
+                *a = None;
+            }
+            a.is_some()
+        }
+        Err(_) => false,
+    };
+    let returning = frame_returning() || awaiting;
     let Ok(mut back) = CARD_BACK.lock() else { return 1.0 };
     if returning {
         *back = (true, None);
