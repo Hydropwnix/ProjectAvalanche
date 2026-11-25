@@ -10615,9 +10615,9 @@ fn view_more_button(v: &ViewMoreCell, here: &Inherited, out: &mut Vec<Command>) 
 /// The item information's stat bars (each `mcStat0`..`mcStat2`, under the panel with `mcStatsDimmer`), as last found.
 static STAT_CLIPS: std::sync::Mutex<(Vec<InstanceId>, u32)> = std::sync::Mutex::new((Vec::new(), 0));
 
-/// The item information's stats' numbers (its item's, in the order its bars are) and the compared item's (the one
-/// the menus compare it with: the slot's), as the menus last gave them (`equipment::info::fill_entry`,
-/// `equipment::data`).
+/// The item information's stats' numbers (its item's, in the order its bars are) and the compared item's (what's
+/// equipped in the option highlighted, as the menus compare them), as last given (`equipment::info::fill_entry`,
+/// `equipment::actions::compare_with_slot`).
 static STAT_NUMBERS: std::sync::Mutex<(Vec<i64>, Vec<i64>)> = std::sync::Mutex::new((Vec::new(), Vec::new()));
 
 pub fn set_stat_numbers(v: Vec<i64>) {
@@ -10632,10 +10632,10 @@ pub fn set_compared_stat_numbers(v: Vec<i64>) {
     }
 }
 
-/// A port addition: each stat's number in the item information ("+95"), at the right end of its bar, tinted as the
+/// A port addition: each stat's number in the item information ("95"), at the right end of its bar, tinted as the
 /// bar and its title are: in a field of its own (`__paStatNumber`, a copy of the bar's `mcTitle.label`, in `mcTitle`).
 /// The difference from the item compared with (the menus' own `mcStatValue`: green "+", red "-", when they compare and
-/// the bars differ) given as the numbers differ and put just left of the number. Run after the menus each frame.
+/// the bars differ) given as the numbers differ (green "+" more, red "-" less) and put just left of the number. Run after the menus each frame.
 pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
     let Ok(mut guard) = STAT_CLIPS.lock() else { return };
     let (numbers, compared) = STAT_NUMBERS.lock().map(|n| n.clone()).unwrap_or_default();
@@ -10682,7 +10682,7 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
                 f
             }
         };
-        let text = numbers.get(row).map_or_else(String::new, |n| format!("<p align=\"right\"><font color=\"#FFFFFF\">+{n}</font></p>"));
+        let text = numbers.get(row).map_or_else(String::new, |n| format!("<p align=\"right\"><font color=\"#FFFFFF\">{n}</font></p>"));
         if player.text_state(field).is_some_and(|t| t.source != text) {
             player.set_text(lib, field, &text, true);
         }
@@ -10722,10 +10722,14 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
             }
             continue;
         }
-        let want = format!("{}{}", if diff > 0 { "+" } else { "-" }, diff.abs());
-        if player.text(txt).is_some_and(|t| t != want) {
-            let html = player.text_state(txt).is_some_and(|t| t.html);
-            player.set_text(lib, txt, &want, html);
+        // (green with a "+" the highlighted item's more, red with a "-" less)
+        let want = if diff > 0 {
+            format!("<font color=\"#2FB002\">+{diff}</font>")
+        } else {
+            format!("<font color=\"#C93D3D\">-{}</font>", diff.abs())
+        };
+        if player.text_state(txt).is_some_and(|t| t.source != want) {
+            player.set_text(lib, txt, &want, true);
         }
         // (placed: the number's text's left in the stat's space, a gap, the difference's text's right there)
         let number_w = player.text_state(field).map_or(0.0, |t| t.layout.text_width);

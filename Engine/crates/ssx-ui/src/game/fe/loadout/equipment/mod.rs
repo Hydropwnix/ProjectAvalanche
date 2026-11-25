@@ -1342,6 +1342,7 @@ fn show_board_stats(
         }
     }
     fill_entry(&mut fe.equipment.gear_info, env.loc, env.values, &u);
+    compare_with_slot(fe);
     fe.publish.push("dp_selected_gear_info".into());
 }
 

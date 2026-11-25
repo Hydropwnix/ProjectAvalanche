@@ -48,7 +48,27 @@ fn entry(list: &[UiItem], index: usize) -> Option<(u32, u8)> {
 fn fill(fe: &mut FrontEnd, env: &mut FeEnv, item: Option<UiItem>) {
     if let Some(u) = item {
         fill_entry(&mut fe.equipment.gear_info, env.loc, env.values, &u);
+        compare_with_slot(fe);
     }
+}
+
+/// What's equipped in the option highlighted (its kind and slot); none in a locked slot.
+pub(super) fn slot_item(fe: &FrontEnd) -> Option<UiItem> {
+    let k = usize::try_from(kind_of(fe.equipment.category)).unwrap_or(0);
+    let slot = usize::try_from(fe.equipment.slot).unwrap_or(0);
+    // (a locked slot (the Custom Event Menus mod's slots past the rider's own): no gear in it)
+    let locked = super::data::slot_locked(fe);
+    fe.equipment.inv.as_ref().filter(|_| !locked).and_then(|i| {
+        let n = |&n: &i64| usize::try_from(n).unwrap_or(0);
+        let before = i.category_slots.iter().take(k).map(n).fold(0usize, usize::saturating_add);
+        i.selected_gear.get(before.saturating_add(slot).saturating_add(1)).cloned()
+    })
+}
+
+/// The item information's stat differences: from what's equipped in the option highlighted (as the menus compare
+/// them: `render::relayout_stat_numbers`).
+pub(super) fn compare_with_slot(fe: &FrontEnd) {
+    crate::render::set_compared_stat_numbers(slot_item(fe).map(|u| shown_stats(&u)).unwrap_or_default());
 }
 
 fn live(fe: &FrontEnd, list: List, index: usize) -> Option<UiItem> {
@@ -65,15 +85,7 @@ fn live(fe: &FrontEnd, list: List, index: usize) -> Option<UiItem> {
 /// The item information for the option highlighted (its kind and slot): what's equipped there (not an item last
 /// hovered in a list).
 pub(super) fn show_selected(fe: &mut FrontEnd, env: &mut FeEnv) {
-    let k = usize::try_from(kind_of(fe.equipment.category)).unwrap_or(0);
-    let slot = usize::try_from(fe.equipment.slot).unwrap_or(0);
-    // (a locked slot (the Custom Event Menus mod's slots past the rider's own): no gear in it)
-    let locked = super::data::slot_locked(fe);
-    let gear = fe.equipment.inv.as_ref().filter(|_| !locked).and_then(|i| {
-        let n = |&n: &i64| usize::try_from(n).unwrap_or(0);
-        let before = i.category_slots.iter().take(k).map(n).fold(0usize, usize::saturating_add);
-        i.selected_gear.get(before.saturating_add(slot).saturating_add(1)).cloned()
-    });
+    let gear = slot_item(fe);
     fill(fe, env, gear);
     fe.publish.push("dp_selected_gear_info".into());
 }
