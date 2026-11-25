@@ -288,6 +288,16 @@ impl Renderer {
             }
             None => inh,
         };
+        // (the event tab on the gear steps: its panel a plain option's own box (their edge, inner glow and see-through
+        // blue), as the options are laid out, in place of its own)
+        if !inh.mask
+            && let Some(i) = player.get(id)
+            && i.visible
+            && event_tab_panel(i) == Some(false)
+        {
+            self.draw_event_backing(lib, player, inh.cx.mult[3], out);
+            return;
+        }
         // (the Suit's or the Board's box highlighted: its colours as drawn, for the shop button highlighted)
         if !inh.mask
             && let Some(i) = player.get(id)
@@ -585,16 +595,9 @@ impl Renderer {
                 if (0.3..0.99).contains(&own.mult[3]) && start_run_faded_part(player, inst) {
                     own.mult[3] = 1.0;
                 }
-                // (the event tab on the gear steps: no glowing border, its panel the options' see-through blue)
-                match event_tab_panel(inst) {
-                    Some(true) => own.mult[3] = 0.0,
-                    Some(false) => {
-                        own.mult[..3].copy_from_slice(&[0.0; 3]);
-                        own.add[..3].copy_from_slice(&EVENT_TAB_FILL);
-                        own.mult[3] = EVENT_TAB_FILL_ALPHA;
-                        own.add[3] = 0.0;
-                    }
-                    None => {}
+                // (the event tab on the gear steps: no glowing border (its panel drawn as an option's box))
+                if event_tab_panel(inst) == Some(true) {
+                    own.mult[3] = 0.0;
                 }
                 let mut cx = inh.cx.concat(&own);
                 if plain_edge {
@@ -3318,9 +3321,10 @@ fn event_tab_look(player: &Player, id: InstanceId, inst: &Instance) -> Option<Cx
     None
 }
 
-/// The event tab's panel on the gear steps: the options' boxes' see-through blue (their colour, how solid).
-const EVENT_TAB_FILL: [f32; 3] = [33.0 / 255.0, 75.0 / 255.0, 92.0 / 255.0];
-const EVENT_TAB_FILL_ALPHA: f32 = 0.6;
+/// The event tab's box on the gear steps, as laid out this frame: where its picture goes (the drawing's pixels: as an
+/// option's picture, room and all, as tall as Start Run's, from a gap right of it to the options' right end), and a
+/// plain option's backing to draw there (and the drawing's scale where it is).
+static EVENT_BACKING: std::sync::Mutex<Option<(RectF, Option<(InstanceId, f32)>)>> = std::sync::Mutex::new(None);
 
 /// A port addition: a part of the event tab's panel on the gear steps (directly in it): its glowing border (true: any
 /// of its `mcPanelGlow…`) or its fill (false: its `mcPanelFill…`).
@@ -3639,6 +3643,33 @@ fn coin_band(m: &mut Mesh, cx: f32, top: f32, rx: f32, ry: f32, h: f32) {
 }
 
 impl Renderer {
+    /// The event tab's box on the gear steps: a plain option's own backing drawn where it's laid out (as the shop
+    /// button's is), as shown as the tab (`alpha`).
+    fn draw_event_backing(&mut self, lib: &Library, player: &Player, alpha: f32, out: &mut Vec<Command>) {
+        let Some((r, Some((part, scale)))) = EVENT_BACKING.lock().ok().and_then(|b| *b) else { return };
+        if alpha <= 0.001 || scale <= 0.0 || r.width() < 4.0 || r.height() < 4.0 {
+            return;
+        }
+        let lb = player.local_bounds(lib, part);
+        if lb.is_empty() || lb.width() <= 0.0 || lb.height() <= 0.0 {
+            return;
+        }
+        let m = Mat2d::translate(r.x0 / scale, r.y0 / scale)
+            .mul(&Mat2d::scale(r.width() / (scale * lb.width()), r.height() / (scale * lb.height())))
+            .mul(&Mat2d::translate(-lb.x0, -lb.y0));
+        COPY_MATRIX.with(|c| c.set(Some((part, m))));
+        let [mr, mg, mb, _] = SHOP_TINT_MULT;
+        let inh = Inherited {
+            xf: Mat2d::scale(scale, scale),
+            cx: Cxform { mult: [mr, mg, mb, alpha], add: SHOP_TINT_ADD },
+            blend: BlendMode::Normal,
+            mask: false,
+            slice: None,
+        };
+        self.instance(lib, player, part, inh, out);
+        COPY_MATRIX.with(|c| c.set(None));
+    }
+
     /// The shop button: a plain option's own backing drawn there, in orange (under the options, so the options'
     /// highlight is over it as over them); or its coins on it (over them).
     fn draw_shop_button(&mut self, lib: &Library, player: &Player, coins_only: bool, out: &mut Vec<Command>) {
@@ -4955,9 +4986,18 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         }
         // (the event's tab (the drop selector's) right of Start Run, as tall as it, out to the options' right end: its
         // box as seen with the options' own room round theirs, so the gap to Start Run is theirs between them)
+        let mut event_backing = None;
         if let Some(rect) = start_rect {
             let m = rect.height() * OPTION_ROOM;
             let right = mods_right_plain.map_or(rect.x1 + rect.width(), |r| r + menu_dx);
+            // (its box: an option's picture, the options' gap (between their pictures) right of Start Run's)
+            let gap = plain_row("clipInstance_0")
+                .zip(plain_row("clipInstance_1"))
+                .map_or(0.0, |(suit, board)| (board.y0 - suit.y1).max(0.0));
+            let pic = RectF::new(rect.x1 + gap, rect.y0, right, rect.y1);
+            if pic.width() > 8.0 {
+                event_backing = Some((pic, shop_backing));
+            }
             let target = RectF::new(rect.x1 + m, rect.y0 + m, right - m, rect.y1 - m);
             if target.width() > 8.0 && target.height() > 8.0 {
                 event_tab_beside(lib, player, &win, &kids, target, &mut moved);
@@ -5207,6 +5247,9 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
             && let Ok(mut l) = SHOP_FROM.lock()
         {
             *l = Some(r);
+        }
+        if let Ok(mut b) = EVENT_BACKING.lock() {
+            *b = event_backing;
         }
         if let Ok(mut b) = SHOP_BUTTON.lock() {
             *b = shop_rect.filter(|_| !panel_open).map(|rect| ShopButton {
