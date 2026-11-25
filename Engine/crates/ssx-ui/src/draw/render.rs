@@ -3068,7 +3068,7 @@ static CARD_FADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// The rider's view's frame was shrinking back into the card last time asked; when it got there.
 static CARD_BACK: std::sync::Mutex<(bool, Option<std::time::Instant>)> = std::sync::Mutex::new((false, None));
 /// How long the highlighted card takes to fade in once the frame's back in it (seconds).
-const CARD_BACK_FADE_SECS: f32 = 0.2;
+const CARD_BACK_FADE_SECS: f32 = 0.15;
 
 /// How shown the highlighted card is: not at all while the rider's view's frame shrinks back into it, then fading in.
 fn card_back_fade() -> f32 {
