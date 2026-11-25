@@ -10615,30 +10615,41 @@ fn view_more_button(v: &ViewMoreCell, here: &Inherited, out: &mut Vec<Command>) 
 /// The item information's stat bars (each `mcStat0`..`mcStat2`, under the panel with `mcStatsDimmer`), as last found.
 static STAT_CLIPS: std::sync::Mutex<(Vec<InstanceId>, u32)> = std::sync::Mutex::new((Vec::new(), 0));
 
-/// The item information's stats' numbers (its item's, in the order its bars are) and the compared item's (what's
-/// equipped in the option highlighted, as the menus compare them), as last given (`equipment::info::fill_entry`,
-/// `equipment::actions::compare_with_slot`).
-static STAT_NUMBERS: std::sync::Mutex<(Vec<i64>, Vec<i64>)> = std::sync::Mutex::new((Vec::new(), Vec::new()));
+/// The item information's stats: its item's numbers and names (in the order its bars are), and the compared item's
+/// numbers (what's equipped in the option highlighted, as the menus compare them), as last given
+/// (`equipment::info::fill_entry`, `equipment::actions::compare_with_slot`).
+#[derive(Clone, Default)]
+struct StatNumbers {
+    numbers: Vec<i64>,
+    names: Vec<String>,
+    compared: Vec<i64>,
+}
 
-pub fn set_stat_numbers(v: Vec<i64>) {
+static STAT_NUMBERS: std::sync::Mutex<Option<StatNumbers>> = std::sync::Mutex::new(None);
+
+pub fn set_stat_numbers(numbers: Vec<i64>, names: Vec<String>) {
     if let Ok(mut n) = STAT_NUMBERS.lock() {
-        n.0 = v;
+        let n = n.get_or_insert_with(StatNumbers::default);
+        n.numbers = numbers;
+        n.names = names;
     }
 }
 
 pub fn set_compared_stat_numbers(v: Vec<i64>) {
     if let Ok(mut n) = STAT_NUMBERS.lock() {
-        n.1 = v;
+        n.get_or_insert_with(StatNumbers::default).compared = v;
     }
 }
 
-/// A port addition: each stat's number in the item information ("95"), at the right end of its bar, tinted as the
-/// bar and its title are: in a field of its own (`__paStatNumber`, a copy of the bar's `mcTitle.label`, in `mcTitle`).
-/// The difference from the item compared with (the menus' own `mcStatValue`: green "+", red "-", when they compare and
-/// the bars differ) given as the numbers differ (green "+" more, red "-" less) and put just left of the number. Run after the menus each frame.
+/// A port addition: the item information's stats each "Speed: 35" (the bar's `mcTitle.label`), and the difference
+/// from the item compared with (green "+" more, red "-" less) right-aligned at the right end of its bar, on the
+/// title's line (in a field of its own, `__paStatNumber`, a copy of the label, in `mcTitle`): when the menus compare
+/// and the bars differ (they show their own `mcStatValue`, kept but unseen, then). Tinted as the bar and its title
+/// are. Run after the menus each frame.
 pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
     let Ok(mut guard) = STAT_CLIPS.lock() else { return };
-    let (numbers, compared) = STAT_NUMBERS.lock().map(|n| n.clone()).unwrap_or_default();
+    let StatNumbers { numbers, names, compared } =
+        STAT_NUMBERS.lock().ok().and_then(|n| n.clone()).unwrap_or_default();
     let (clips, since) = &mut *guard;
     let is_stat = |player: &Player, id: InstanceId| {
         player.get(id).is_some_and(|i| matches!(i.name.as_str(), "mcStat0" | "mcStat1" | "mcStat2"))
@@ -10673,7 +10684,21 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
             continue;
         };
         let Some(label) = find_below(player, title, "label", 1) else { continue };
-        // (its own field: made once, a copy of the label, at the top of the title's depths)
+        // (the title: its name and number)
+        if let (Some(name), Some(n)) = (names.get(row), numbers.get(row)) {
+            let want = format!("{name}: {n}");
+            if player.text(label).is_some_and(|t| t != want) {
+                player.set_text(lib, label, &want, false);
+            }
+        }
+        // (the menus' own difference: kept (it says whether they compare) but unseen)
+        let value = find_below(player, stat, "mcStatValue", 1);
+        let comparing = value.and_then(|v| player.get(v)).is_some_and(|i| i.visible);
+        if let Some(v) = value.and_then(|v| player.get_mut(v)) {
+            v.cxform.mult[3] = 0.0;
+            v.cxform.add[3] = 0.0;
+        }
+        // (the difference's field: made once, a copy of the label, at the top of the title's depths)
         let field = match find_below(player, title, "__paStatNumber", 1) {
             Some(f) => f,
             None => {
@@ -10682,7 +10707,15 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
                 f
             }
         };
-        let text = numbers.get(row).map_or_else(String::new, |n| format!("<p align=\"right\"><font color=\"#FFFFFF\">{n}</font></p>"));
+        let diff = match (comparing, numbers.get(row), compared.get(row)) {
+            (true, Some(a), Some(b)) => a - b,
+            _ => 0,
+        };
+        let text = match diff {
+            0 => String::new(),
+            d if d > 0 => format!("<p align=\"right\"><font color=\"#2FB002\">+{d}</font></p>"),
+            d => format!("<p align=\"right\"><font color=\"#C93D3D\">-{}</font></p>", d.abs()),
+        };
         if player.text_state(field).is_some_and(|t| t.source != text) {
             player.set_text(lib, field, &text, true);
         }
@@ -10705,47 +10738,6 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
             f.matrix = m;
             f.visible = visible;
             f.transformed_by_script = true;
-        }
-        // (the difference: the menus' own, as the numbers differ, just left of the number, on its line)
-        let Some(value) = find_below(player, stat, "mcStatValue", 1) else { continue };
-        let Some(txt) = find_below(player, value, "txt", 1) else { continue };
-        if !player.get(value).is_some_and(|i| i.visible) {
-            continue;
-        }
-        let diff = match (numbers.get(row), compared.get(row)) {
-            (Some(a), Some(b)) => a - b,
-            _ => 0,
-        };
-        if diff == 0 {
-            if let Some(v) = player.get_mut(value) {
-                v.visible = false;
-            }
-            continue;
-        }
-        // (green with a "+" the highlighted item's more, red with a "-" less)
-        let want = if diff > 0 {
-            format!("<font color=\"#2FB002\">+{diff}</font>")
-        } else {
-            format!("<font color=\"#C93D3D\">-{}</font>", diff.abs())
-        };
-        if player.text_state(txt).is_some_and(|t| t.source != want) {
-            player.set_text(lib, txt, &want, true);
-        }
-        // (placed: the number's text's left in the stat's space, a gap, the difference's text's right there)
-        let number_w = player.text_state(field).map_or(0.0, |t| t.layout.text_width);
-        let diff_w = player.text_state(txt).map_or(0.0, |t| t.layout.text_width);
-        let (Some(vi), Some(xi)) = (player.get(value), player.get(txt)) else { continue };
-        let (vm, xm) = (vi.matrix, xi.matrix);
-        let xb = player.local_bounds(lib, txt);
-        let number_left = tm.a * (bar_right - crate::text::GUTTER - number_w) + tm.tx;
-        let number_top = tm.ty + tm.d * (lm.ty + lm.d * player.local_bounds(lib, label).y0);
-        let gap = 6.0 * 20.0;
-        let right_in_value = xm.tx + xm.a * (xb.x0 + crate::text::GUTTER + diff_w);
-        let top_in_value = xm.ty + xm.d * xb.y0;
-        if let Some(v) = player.get_mut(value) {
-            v.matrix.tx = number_left - gap - vm.a * right_in_value;
-            v.matrix.ty = number_top - vm.d * top_in_value;
-            v.transformed_by_script = true;
         }
     }
 }

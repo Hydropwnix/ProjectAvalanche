@@ -80,8 +80,14 @@ pub fn shown_stats(u: &UiItem) -> Vec<i64> {
 }
 
 pub fn fill_entry(info: &mut GearInfo, loc: &mut Localization, values: &mut UiValues, u: &UiItem) {
-    // (the item information's stat numbers: this item's, shown at its bars' ends (`render::relayout_stat_numbers`))
-    crate::render::set_stat_numbers(if u.has(flag::SHOW_STATS) { shown_stats(u) } else { Vec::new() });
+    // (the item information's stats: this item's names and numbers, shown "Speed: 35" by its bars
+    // (`render::relayout_stat_numbers`))
+    let names: Vec<String> =
+        u.stats.iter().filter(|s| s.0 >= 0).map(|s| loc.text(&format!("TXT_EQUIPSCREEN_STAT{}_LONG", s.0))).collect();
+    crate::render::set_stat_numbers(
+        if u.has(flag::SHOW_STATS) { shown_stats(u) } else { Vec::new() },
+        names.iter().map(|n| n.trim_end().to_string()).collect(),
+    );
     let flags = |f: u32| Field::Bool(u.has(f));
     let price = loc.currency(u.cost, true);
     let level = loc.format("TXT_EQUIP_LEVEL", &[&u.level.to_string()]);
