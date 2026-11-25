@@ -1319,6 +1319,38 @@ fn form_perks(
     }
 }
 
+/// The shop's gear type highlighted in its drop-down (the item's, the row's) as its information last showed it.
+static GEAR_TYPE_SHOWN: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+
+/// The shop's gear: the type highlighted in its drop-down shown in the item's information (its stats, as that type's
+/// made at the rider's level); the drop-down gone, none again (as the list shows it, its type not picked).
+fn show_gear_type(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let menu = fe
+        .equipment
+        .shop
+        .as_ref()
+        .filter(|s| s.kind == ssx_assets::career::store::KIND_GEAR)
+        .and_then(|s| s.perk_menu.as_ref())
+        .filter(|m| m.types && m.form.is_none())
+        .and_then(|m| Some((m.index, m.cursor, m.items.get(m.cursor)?.clone())));
+    let Ok(mut shown) = GEAR_TYPE_SHOWN.lock() else { return };
+    match menu {
+        Some((index, row, item)) => {
+            if *shown != Some((index, row)) {
+                *shown = Some((index, row));
+                drop(shown);
+                show_board_stats(fe, env, index, Some(&item), None);
+            }
+        }
+        None => {
+            if let Some((index, _)) = shown.take() {
+                drop(shown);
+                show_board_stats(fe, env, index, None, None);
+            }
+        }
+    }
+}
+
 /// A board's type not picked yet (`BoardForm::type_at`).
 const NO_TYPE: usize = usize::MAX;
 
@@ -2106,6 +2138,7 @@ fn all_icon_names(fe: &FrontEnd, env: &mut FeEnv) -> Vec<String> {
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
+    show_gear_type(fe, env);
     // (the HD Icons mod: every icon the menus can show listed once, to be baked up front)
     if ssx_core::icon_studio::bake_listing_wanted() && fe.equipment.inv.is_some() {
         let names = all_icon_names(fe, env);

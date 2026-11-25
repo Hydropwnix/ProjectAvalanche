@@ -313,8 +313,8 @@ impl Inventory {
                         u = self.ui_item(db, profile, loc, None, &r);
                     }
                 }
-                // (a board's stats not shown till its type's picked: they're its type's)
-                if kind == 1 {
+                // (a board's or gear's stats not shown till its type's picked: they're its type's)
+                if kind == 1 || kind == ssx_assets::career::store::KIND_GEAR {
                     u.stats = [(-1, 0); 3];
                 }
                 (s, u, r)
@@ -336,16 +336,15 @@ impl Inventory {
             return Vec::new();
         }
         let all: Vec<i64> = types.iter().map(|t| t.1).collect();
-        // (a board: each type's stats as the store makes a board of it, at the rider's level and the board's rarity)
-        let made = |lead: Option<i64>| (base.kind == 1).then(|| self.board_as(base, lead)).flatten();
+        // (a board or a piece of gear: each type's stats as the store makes one of it, at the rider's level and the
+        // item's rarity)
+        let made = |lead: Option<i64>| self.board_as(base, lead);
         let mut out: Vec<(String, StoreItem)> = types
             .iter()
             .map(|(name, stat)| (name.to_string(), made(Some(*stat)).unwrap_or_else(|| typed(base, Some(*stat), &all, cap))))
             .collect();
         out.push(("All-around".to_string(), made(None).unwrap_or_else(|| typed(base, None, &all, cap))));
-        if base.kind == 1
-            && let Ok(mut n) = TYPE_NOTES.lock()
-        {
+        if let Ok(mut n) = TYPE_NOTES.lock() {
             let line: Vec<String> = out
                 .iter()
                 .map(|(name, s)| {
@@ -353,7 +352,13 @@ impl Inventory {
                     format!("{name} [{}]", st.join(" "))
                 })
                 .collect();
-            n.push(format!("shop: board types at level {} rarity {}: {}", base.level, base.rarity, line.join(", ")));
+            n.push(format!(
+                "shop: types of kind {} at level {} rarity {}: {}",
+                base.kind,
+                base.level,
+                base.rarity,
+                line.join(", ")
+            ));
         }
         for (_, s) in &mut out {
             s.cost = base.cost;
@@ -362,16 +367,22 @@ impl Inventory {
         out
     }
 
-    /// A shop's board made a type (`lead`, the stat its type names; none, all-around): its stats as the store makes a
-    /// board whose favourite stat that is (`store::typed_stats`), at the board's level (the rider's) and rarity: of its
-    /// own design if that has the stat, else of the first of the shop's board designs at that level and rarity that
-    /// has (then any board design that has). Its picture, perk and price the board's. None if no design has it.
+    /// A shop's board or piece of gear made a type (`lead`, the stat its type names; none, all-around): its stats as the
+    /// store makes one whose favourite stat that is (`store::typed_stats`), at the item's level (the rider's) and
+    /// rarity: of its own design if that has the stat, else of the first of the shop's designs of its kind at that
+    /// level and rarity that has (then any design of its kind that has). Its picture, perk and price the item's. None
+    /// if no design has it.
     fn board_as(&self, base: &StoreItem, lead: Option<i64>) -> Option<StoreItem> {
         let made = |t: u32| ssx_assets::career::store::typed_stats(&self.data, t, base.rarity, base.level, lead);
+        let kind = base.kind;
         let stats = made(base.template)
-            .or_else(|| self.shop_made(1, base.rarity, base.level).iter().find_map(|t| made(t.key)))
+            .or_else(|| self.shop_made(kind, base.rarity, base.level).iter().find_map(|t| made(t.key)))
             .or_else(|| {
-                self.data.group(1).iter().filter(|k| self.data.templates.get(*k).is_some_and(|t| t.kind == 1)).find_map(|&k| made(k))
+                self.data
+                    .group(kind)
+                    .iter()
+                    .filter(|k| self.data.templates.get(*k).is_some_and(|t| t.kind == kind))
+                    .find_map(|&k| made(k))
             })?;
         let mut s = base.clone();
         for i in 0..3 {
