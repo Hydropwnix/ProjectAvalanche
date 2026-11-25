@@ -3327,6 +3327,9 @@ fn event_tab_look(player: &Player, id: InstanceId, inst: &Instance) -> Option<Cx
 static EVENT_BACKING: std::sync::Mutex<Option<(RectF, Option<(InstanceId, f32)>)>> = std::sync::Mutex::new(None);
 /// The event tab's box on the gear steps: its fill (the options' boxes' see-through blue inside their edge) and its edge
 /// (their border's colour), as read off the screen.
+/// The room round Start Run's box seen, top and bottom, within the rectangle it's laid out in (its height's: 8 pixels of
+/// 128, read off the screen).
+const START_ROOM: f32 = 0.0625;
 const EVENT_BOX_FILL: [f32; 4] = [24.0 / 255.0, 60.0 / 255.0, 78.0 / 255.0, 0.65];
 const EVENT_BOX_EDGE: [f32; 4] = [42.0 / 255.0, 84.0 / 255.0, 92.0 / 255.0, 1.0];
 
@@ -3655,9 +3658,11 @@ impl Renderer {
         if alpha <= 0.001 || pic.width() < 8.0 || pic.height() < 8.0 {
             return;
         }
-        // (as tall as Start Run's box (its top and bottom); its ends an option's picture's room in, as theirs are)
+        // (as tall as Start Run's box as seen (its picture's room in, top and bottom); its ends an option's picture's
+        // room in, as theirs are)
         let room = pic.height() * OPTION_ROOM;
-        let r = RectF::new(pic.x0 + room, pic.y0, pic.x1 - room, pic.y1);
+        let start_room = pic.height() * START_ROOM;
+        let r = RectF::new(pic.x0 + room, pic.y0 + start_room, pic.x1 - room, pic.y1 - start_room);
         // (its edge as thick as the options' (2 pixels on a box 118 tall))
         let t = (r.height() * 2.0 / 118.0).max(1.0);
         let quad = |m: &mut Mesh, x0: f32, y0: f32, x1: f32, y1: f32| {
