@@ -5000,8 +5000,8 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         // (the event's tab (the drop selector's) right of Start Run, as tall as it, out to the options' right end: its
         // box as seen with the options' own room round theirs, so the gap to Start Run is theirs between them)
         let mut event_backing = None;
-        // (as tall as Start Run's box is drawn at its tallest (highlighted; a little shorter plain): kept so, so the tab
-        // doesn't shrink as the highlight leaves Start Run)
+        // (as tall as Start Run's box is drawn plain (its shortest: highlighted, it's drawn a little taller): kept so,
+        // so the tab doesn't change size as the highlight comes and goes)
         static EVENT_ROW: std::sync::Mutex<Option<(f32, f32, f32)>> = std::sync::Mutex::new(None);
         let start_rect = start_rect.map(|r| {
             let Ok(mut kept) = EVENT_ROW.lock() else { return r };
@@ -5011,7 +5011,7 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
                     || (k.2 - k.1 - r.height()).abs() > 0.25 * r.height().max(1.0)
                     || ((k.1 + k.2) * 0.5 - (r.y0 + r.y1) * 0.5).abs() > 0.15 * r.height().max(1.0)
             });
-            let k = if other { (r.x0, r.y0, r.y1) } else { kept.map_or((r.x0, r.y0, r.y1), |k| (r.x0, k.1.min(r.y0), k.2.max(r.y1))) };
+            let k = if other { (r.x0, r.y0, r.y1) } else { kept.map_or((r.x0, r.y0, r.y1), |k| (r.x0, k.1.max(r.y0), k.2.min(r.y1))) };
             *kept = Some(k);
             RectF::new(r.x0, k.1, r.x1, k.2)
         });
