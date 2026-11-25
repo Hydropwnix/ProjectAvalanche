@@ -230,6 +230,27 @@ impl Renderer {
     }
 
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
+        // (the highlighted card while the rider's view's frame shrinks back into it, and a moment after: unseen, then
+        // fading in round the rider once the frame's there, so the card doesn't show under the moving frame)
+        if !inh.mask
+            && !CARD_FADING.load(std::sync::atomic::Ordering::Relaxed)
+            && GROW.lock().ok().and_then(|g| *g).is_some_and(|g| g.outer.unwrap_or(g.cell) == id)
+        {
+            let f = card_back_fade();
+            if f < 1.0 {
+                let from = out.len();
+                CARD_FADING.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.instance(lib, player, id, inh, out);
+                CARD_FADING.store(false, std::sync::atomic::Ordering::Relaxed);
+                for c in &mut out[from..] {
+                    if let Command::Draw(d) = c {
+                        d.cxform.mult[3] *= f;
+                        d.cxform.add[3] *= f;
+                    }
+                }
+                return;
+            }
+        }
         // (a cell of a list all shown, drawn: its draws kept (as its item's), to draw again while its item scrolls
         // out of the black panel after the menu has given its cell to another)
         if !inh.mask
@@ -3034,6 +3055,36 @@ fn dimmer_fade(out: &mut Vec<Command>, frame_start: std::time::Instant) {
 static LEFT_FULL_LIST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 /// The rider's view's frame is shrinking back into the highlighted card (the card's own inner frame waits).
+/// Drawing the highlighted card faded (see `card_back_fade`).
+static CARD_FADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The rider's view's frame was shrinking back into the card last time asked; when it got there.
+static CARD_BACK: std::sync::Mutex<(bool, Option<std::time::Instant>)> = std::sync::Mutex::new((false, None));
+/// How long the highlighted card takes to fade in once the frame's back in it (seconds).
+const CARD_BACK_FADE_SECS: f32 = 0.2;
+
+/// How shown the highlighted card is: not at all while the rider's view's frame shrinks back into it, then fading in.
+fn card_back_fade() -> f32 {
+    let returning = frame_returning();
+    let Ok(mut back) = CARD_BACK.lock() else { return 1.0 };
+    if returning {
+        *back = (true, None);
+        return 0.0;
+    }
+    if back.0 {
+        *back = (false, Some(std::time::Instant::now()));
+    }
+    match back.1 {
+        Some(at) => {
+            let f = (at.elapsed().as_secs_f32() / CARD_BACK_FADE_SECS).clamp(0.0, 1.0);
+            if f >= 1.0 {
+                back.1 = None;
+            }
+            f * f * (3.0 - 2.0 * f)
+        }
+        None => 1.0,
+    }
+}
+
 fn frame_returning() -> bool {
     FRAME_NOW.lock().is_ok_and(|f| f.is_some()) && GEAR_FRAME.lock().is_ok_and(|g| g.is_none())
 }
