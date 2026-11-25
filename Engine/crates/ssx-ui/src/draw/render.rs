@@ -10674,7 +10674,7 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
             };
             player.set_text(lib, field, &format!("<p align=\"right\"><font color=\"#FFFFFF\">+{digits}</font></p>"), true);
         }
-        // (placed and coloured each frame: the bar may move or be tinted)
+        // (placed each frame: the bar may move; tinted as the bar and its title are, with them)
         let Some(field) = find_below(player, title, "__paStatNumber", 1) else { continue };
         // (its right edge the bar's: the bar's in the stat's space, then the title's)
         let (Some(bi), Some(ti), Some(li)) = (player.get(backer), player.get(title), player.get(label)) else { continue };
@@ -10691,26 +10691,9 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
         }
         let m = Mat2d::translate(bar_right - fb.x1, 0.0).mul(&lm);
         let visible = li.visible;
-        // (white whatever the bar's tinted with: its parents' colour change undone (their alpha kept, so it fades
-        // with them))
-        let mut tint = Cxform::IDENTITY;
-        let mut up = player.get(field).and_then(|i| i.parent);
-        while let Some(p) = up {
-            let Some(pi) = player.get(p) else { break };
-            tint = pi.cxform.concat(&tint);
-            up = pi.parent;
-        }
-        let mut undo = Cxform::IDENTITY;
-        for c in 0..3 {
-            if tint.mult[c].abs() > 0.01 {
-                undo.mult[c] = 1.0 / tint.mult[c];
-                undo.add[c] = -tint.add[c] / tint.mult[c];
-            }
-        }
         if let Some(f) = player.get_mut(field) {
             f.matrix = m;
             f.visible = visible;
-            f.cxform = undo;
             f.transformed_by_script = true;
         }
     }
