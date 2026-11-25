@@ -3325,11 +3325,10 @@ fn event_tab_look(player: &Player, id: InstanceId, inst: &Instance) -> Option<Cx
 /// option's picture, room and all, as tall as Start Run's, from a gap right of it to the options' right end), and a
 /// plain option's backing to draw there (and the drawing's scale where it is).
 static EVENT_BACKING: std::sync::Mutex<Option<(RectF, Option<(InstanceId, f32)>)>> = std::sync::Mutex::new(None);
+/// How much taller Start Run's box is laid out highlighted than plain (128 pixels to 121, read off the screen).
+const START_LIT_TALLER: f32 = 1.058;
 /// The event tab's box on the gear steps: its fill (the options' boxes' see-through blue inside their edge) and its edge
 /// (their border's colour), as read off the screen.
-/// The room round Start Run's box seen, top and bottom, within the rectangle it's laid out in (its height's: 8 pixels of
-/// 128, read off the screen).
-const START_ROOM: f32 = 0.0625;
 const EVENT_BOX_FILL: [f32; 4] = [24.0 / 255.0, 60.0 / 255.0, 78.0 / 255.0, 0.65];
 const EVENT_BOX_EDGE: [f32; 4] = [42.0 / 255.0, 84.0 / 255.0, 92.0 / 255.0, 1.0];
 
@@ -3658,11 +3657,9 @@ impl Renderer {
         if alpha <= 0.001 || pic.width() < 8.0 || pic.height() < 8.0 {
             return;
         }
-        // (as tall as Start Run's box as seen (its picture's room in, top and bottom); its ends an option's picture's
-        // room in, as theirs are)
+        // (as Start Run's box is seen plain, and the options': an option's picture's room in from where it's laid out)
         let room = pic.height() * OPTION_ROOM;
-        let start_room = pic.height() * START_ROOM;
-        let r = RectF::new(pic.x0 + room, pic.y0 + start_room, pic.x1 - room, pic.y1 - start_room);
+        let r = RectF::new(pic.x0 + room, pic.y0 + room, pic.x1 - room, pic.y1 - room);
         // (its edge as thick as the options' (2 pixels on a box 118 tall))
         let t = (r.height() * 2.0 / 118.0).max(1.0);
         let quad = |m: &mut Mesh, x0: f32, y0: f32, x1: f32, y1: f32| {
@@ -5005,20 +5002,22 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         // (the event's tab (the drop selector's) right of Start Run, as tall as it, out to the options' right end: its
         // box as seen with the options' own room round theirs, so the gap to Start Run is theirs between them)
         let mut event_backing = None;
-        // (as tall as Start Run's box is drawn plain (its shortest: highlighted, it's drawn a little taller): kept so,
-        // so the tab doesn't change size as the highlight comes and goes)
+        // (as tall as Start Run's box is drawn plain (highlighted, it's laid out a little taller): taken while it's
+        // plain, kept while it's highlighted, so the tab doesn't change size as the highlight comes and goes)
         static EVENT_ROW: std::sync::Mutex<Option<(f32, f32, f32)>> = std::sync::Mutex::new(None);
         let start_rect = start_rect.map(|r| {
             let Ok(mut kept) = EVENT_ROW.lock() else { return r };
-            // (kept for where Start Run is (its left end, about its height): another layout, taken again)
-            let other = kept.is_none_or(|k| {
-                (k.0 - r.x0).abs() > 1.0
-                    || (k.2 - k.1 - r.height()).abs() > 0.25 * r.height().max(1.0)
-                    || ((k.1 + k.2) * 0.5 - (r.y0 + r.y1) * 0.5).abs() > 0.15 * r.height().max(1.0)
-            });
-            let k = if other { (r.x0, r.y0, r.y1) } else { kept.map_or((r.x0, r.y0, r.y1), |k| (r.x0, k.1.max(r.y0), k.2.min(r.y1))) };
-            *kept = Some(k);
-            RectF::new(r.x0, k.1, r.x1, k.2)
+            let lit = START_RUN_LIT.load(std::sync::atomic::Ordering::Relaxed) || start_lit;
+            // (kept for where Start Run is (its left end): another layout, taken again)
+            if !lit {
+                *kept = Some((r.x0, r.y0, r.y1));
+            } else if kept.is_none_or(|k| (k.0 - r.x0).abs() > 1.0) {
+                // (not seen plain yet (Start Run highlighted as the steps open): its plain height from its highlighted
+                // one (that much shorter, about its middle), till it's seen)
+                let (mid, half) = ((r.y0 + r.y1) * 0.5, r.height() * 0.5 / START_LIT_TALLER);
+                *kept = Some((r.x0, mid - half, mid + half));
+            }
+            kept.map_or(r, |k| RectF::new(r.x0, k.1, r.x1, k.2))
         });
         if let Some(rect) = start_rect {
             let m = rect.height() * OPTION_ROOM;
