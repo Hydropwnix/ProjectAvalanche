@@ -115,6 +115,10 @@ pub struct Shop {
     /// The Custom Event Menus mod: the boards in pictures of the player's own listed (their files), after the "+" tile
     /// (the boards' list's first item), the newest first.
     pub custom: Vec<String>,
+    /// The Custom Event Menus mod: the suits' jackets listed with the "+" tile first (custom suits), and the player's
+    /// own suits' pictures after it (their files), the newest first.
+    pub suit_plus: bool,
+    pub custom_suits: Vec<String>,
 }
 
 /// The shop's perks' drop-down: the suit or board (its place in the list), it with each perk (and with none first)
@@ -143,6 +147,17 @@ pub struct PerkMenu {
     pub wheel: Option<(f32, f32, f32)>,
     /// The colour wheel's part the keys and pad move in: 0 the wheel, 1 its strength's slider, 2 its rows.
     pub focus: u8,
+    /// A custom suit's drop-down (the Custom Event Menus mod): the suit as picked so far.
+    pub suit: Option<Box<SuitForm>>,
+}
+
+/// A custom suit being made (the Custom Event Menus mod): its name, the suit bought (the rider's default suit, as the
+/// shop makes it at the rarity shown), and its look (its pieces' colours; its picture, if it's an imported suit).
+#[derive(Clone, Debug)]
+pub struct SuitForm {
+    pub name: String,
+    pub item: ssx_assets::career::store::StoreItem,
+    pub look: ssx_core::custom_suits::Look,
 }
 
 /// What a board's drop-down is (the Custom Event Menus mod): its own rows, or the list one of them opened.
@@ -156,6 +171,14 @@ pub enum FormPart {
     Perks,
     /// The glow's colour wheel and strength (its rows Confirm and None).
     Palette,
+    /// A custom suit's: what to make (Create Custom Suit, Import Suit).
+    SuitChoice,
+    /// Its rows: each piece's colour, and Purchase.
+    Suit,
+    /// A piece's colours (Original, Custom Colour, the colourways).
+    SuitColours(usize),
+    /// A piece's colour on the wheel, its brightness on the slider (its rows Confirm and Original).
+    SuitWheel(usize),
 }
 
 /// A board being bought, as picked so far: its name as listed (no type), its types (the board made each) and the
@@ -1137,11 +1160,60 @@ fn shop_fill(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64) {
     ssx_core::custom_boards::set_shop(
         custom.iter().enumerate().map(|(i, f)| (inventory::SHOP_KEY + 1 + i as u32, f.clone())).collect(),
     );
+    // (the Custom Event Menus mod: the suits' jackets first the "+" tile (a custom suit: made, or imported), then a suit
+    // in each of the player's own pictures (the newest first): each the rider's default suit (the list's first);
+    // the list's keys again, in its new order)
+    let suit_plus = kind == 0 && pick == inventory::SuitPick::Tops && !list.is_empty();
+    let custom_suits = if suit_plus { ssx_core::custom_suits::list() } else { Vec::new() };
+    if suit_plus && let Some(base) = list.first().cloned() {
+        let glowing = base.2.name.to_lowercase().contains("glowing suit");
+        let mut front = Vec::with_capacity(custom_suits.len() + 1 + list.len());
+        let (s, mut u, mut r) = base.clone();
+        u.name = SUIT_PLUS_NAME.to_string();
+        u.description = String::new();
+        if let Some(at) = u.asset.rfind('/') {
+            u.asset = format!("{}{PLUS_ICON}.dds", &u.asset[..=at]);
+        }
+        u.secondary.clear();
+        r.name = u.name.clone();
+        front.push((s, u, r));
+        for file in &custom_suits {
+            let (s, mut u, mut r) = base.clone();
+            u.name = ssx_core::custom_suits::suit_name(&ssx_core::custom_suits::stem(file), glowing);
+            u.description = String::new();
+            r.name = u.name.clone();
+            let look = ssx_core::custom_suits::Look { picture: Some(file.clone()), ..Default::default() };
+            let tag = ssx_core::custom_suits::tag(&look);
+            for path in [&mut u.asset, &mut u.secondary] {
+                if let Some(stem) = path.strip_suffix(".dds").map(str::to_string) {
+                    *path = format!("{stem}{tag}.dds");
+                }
+            }
+            front.push((s, u, r));
+        }
+        front.extend(list);
+        list = front;
+        for (i, (s, u, r)) in list.iter_mut().enumerate() {
+            let k = inventory::SHOP_KEY + i as u32;
+            (s.id, u.key, r.key) = (k, k, k);
+        }
+    }
+    let mut shop_suits = Vec::new();
+    if suit_plus {
+        shop_suits.push((inventory::SHOP_KEY, ssx_core::custom_suits::Look::default()));
+        for (i, f) in custom_suits.iter().enumerate() {
+            let look = ssx_core::custom_suits::Look { picture: Some(f.clone()), ..Default::default() };
+            shop_suits.push((inventory::SHOP_KEY + 1 + i as u32, look));
+        }
+    }
+    ssx_core::custom_suits::set_shop(shop_suits);
     let n = list.len();
     let mut records = Vec::with_capacity(n);
     if let Some(shop) = fe.equipment.shop.as_mut() {
         shop.kind = kind;
         shop.custom = custom;
+        shop.suit_plus = suit_plus;
+        shop.custom_suits = custom_suits;
         shop.rarity = rarity;
         (shop.items, shop.ui) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for (s, u, r) in list {
@@ -1177,6 +1249,7 @@ pub(super) fn shop_close(fe: &mut FrontEnd, env: &mut FeEnv) {
     crate::render::set_perk_menu(None);
     crate::render::set_colour_wheel(None);
     ssx_core::board_glow::set_preview(None);
+    ssx_core::custom_suits::set_preview(None);
     fe.equipment.preview = None;
     if let Some(inv) = fe.equipment.inv.as_mut() {
         inv.shop_records.clear();
@@ -1244,6 +1317,7 @@ fn shop_pick_perk(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) -> bool {
                 form: None,
                 wheel: None,
                 focus: 0,
+                suit: None,
             })
         } else {
             None
@@ -1311,6 +1385,7 @@ fn perk_menu_of(
         form: None,
         wheel: None,
         focus: 0,
+        suit: None,
     })
 }
 
@@ -1429,6 +1504,7 @@ fn form_menu(index: usize, form: BoardForm, cursor: usize, env: &mut FeEnv) -> P
         form: Some(Box::new(form)),
         wheel: None,
         focus: 0,
+        suit: None,
     }
 }
 
@@ -1479,6 +1555,30 @@ fn sync_perk_menu(fe: &FrontEnd) {
         .and_then(|s| s.perk_menu.as_ref())
         .and_then(|m| if m.part == FormPart::Palette { m.wheel } else { m.form.as_ref().and_then(|f| f.glow) });
     ssx_core::board_glow::set_preview(glow.map(glow_of));
+    // (a custom suit's look as it's picked (the colour highlighted in a piece's list, the wheel's as it moves), shown
+    // on the 3-D rider meanwhile)
+    let look = fe
+        .equipment
+        .shop
+        .as_ref()
+        .filter(|_| shop_window_open(fe))
+        .and_then(|s| s.perk_menu.as_ref())
+        .and_then(|m| {
+            let f = m.suit.as_ref()?;
+            let mut look = f.look.clone();
+            match m.part {
+                FormPart::SuitChoice => return None,
+                FormPart::SuitColours(p) => look.colours[p] = suit_colour_at(m.cursor, look.colours[p]),
+                FormPart::SuitWheel(p) => {
+                    if let Some((h, s, b)) = m.wheel {
+                        look.colours[p] = Some(ssx_core::board_glow::from_hsv(h, s, b));
+                    }
+                }
+                _ => {}
+            }
+            Some(look)
+        });
+    ssx_core::custom_suits::set_preview(look);
 }
 
 /// The glow's colour wheel: its colour picked (the mouse on it): its hue and saturation.
@@ -1534,6 +1634,7 @@ pub fn perk_menu_shut(fe: &mut FrontEnd, sound: bool) {
     crate::render::set_perk_menu(None);
     crate::render::set_colour_wheel(None);
     ssx_core::board_glow::set_preview(None);
+    ssx_core::custom_suits::set_preview(None);
     crate::render::gear_goto(menu.index);
 }
 
@@ -1631,6 +1732,24 @@ pub(super) fn shop_buy(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) {
         }
         return;
     }
+    // (the suits' "+" tile: what to make asked (a custom suit, or one imported); one of the player's own suits
+    // (after it): its drop-down opened)
+    if kind == 0
+        && let Some(shop) = fe.equipment.shop.as_ref()
+        && shop.perk_menu.is_none()
+        && shop.suit_top.is_none()
+        && shop.suit_plus
+    {
+        if index == 0 {
+            suit_choose(fe, env, index);
+            return;
+        }
+        if let Some(file) = shop.custom_suits.get(index - 1).cloned() {
+            let look = ssx_core::custom_suits::Look { picture: Some(file), ..Default::default() };
+            suit_open(fe, env, index, look);
+            return;
+        }
+    }
     if matches!(kind, 0 | 1 | 2) {
         // (already down: A chooses in it (the screen's own A shouldn't get here, but if it does, not a second))
         if fe.equipment.shop.as_ref().is_some_and(|s| s.perk_menu.is_some()) {
@@ -1657,8 +1776,10 @@ pub(super) fn shop_buy(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) {
 }
 
 /// The "+" tile's name in the boards' list, and its picture's (made with the HD icons, `BakedIcons\<name>.png`).
-const PLUS_NAME: &str = "Add Your Own Board";
+const PLUS_NAME: &str = "Import Board";
 const PLUS_ICON: &str = "port_add_board";
+/// The "+" tile's name in the suits' list (its picture the boards' "+" tile's).
+const SUIT_PLUS_NAME: &str = "Custom Suit";
 /// The custom boards' pictures last seen in the folder, and when it was last looked at.
 static CUSTOM_SEEN: std::sync::Mutex<Option<(Vec<String>, std::time::Instant)>> = std::sync::Mutex::new(None);
 
@@ -1739,6 +1860,263 @@ fn custom_board_watch(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
 }
 
+/// The Custom Event Menus mod: a custom suit's drop-down (its rows, `part`), the suit as picked so far with it.
+#[allow(clippy::too_many_arguments)]
+fn suit_perk_menu(
+    index: usize,
+    title: String,
+    labels: Vec<(String, String)>,
+    cursor: usize,
+    part: FormPart,
+    form: SuitForm,
+    back: Option<Box<PerkMenu>>,
+    wheel: Option<(f32, f32, f32)>,
+) -> PerkMenu {
+    let items = vec![form.item.clone(); labels.len()];
+    let cursor = cursor.min(labels.len().saturating_sub(1));
+    PerkMenu {
+        index,
+        items,
+        labels,
+        cursor,
+        title,
+        step: String::new(),
+        types: false,
+        back,
+        part,
+        form: None,
+        wheel,
+        focus: 0,
+        suit: Some(Box::new(form)),
+    }
+}
+
+/// A custom suit being made from the list's `index`th (the "+" tile, or one of the player's own suits after it): the
+/// rider's default suit (the "+" tile's), named for its picture (or "Custom Suit"), in `look`.
+fn suit_form(fe: &FrontEnd, index: usize, look: ssx_core::custom_suits::Look) -> Option<SuitForm> {
+    let shop = fe.equipment.shop.as_ref()?;
+    let item = shop.items.first()?.clone();
+    let glowing = shop.glow && shop.rarity == inventory::SHOP_LEGENDARY;
+    let name = match &look.picture {
+        Some(_) => shop.ui.get(index)?.name.clone(),
+        None if glowing => "Custom Glowing Suit".to_string(),
+        None => "Custom Suit".to_string(),
+    };
+    Some(SuitForm { name, item, look })
+}
+
+/// The suits' "+" tile's drop-down: what to make.
+fn suit_choice_menu(index: usize, form: SuitForm) -> PerkMenu {
+    let labels = vec![("Create Custom Suit".to_string(), String::new()), ("Import Suit".to_string(), String::new())];
+    suit_perk_menu(index, "Custom Suit".into(), labels, 0, FormPart::SuitChoice, form, None, None)
+}
+
+/// A piece's colour as its row shows it: its swatch, or "Original" ("Picture" for an imported suit's jacket, and its
+/// pants if it has a picture for them).
+fn suit_colour_label(look: &ssx_core::custom_suits::Look, piece: usize) -> String {
+    use ssx_core::custom_suits as cs;
+    match look.colours[piece] {
+        Some(c) => format!("{SWATCH}{}00", cs::hex(c)),
+        None => {
+            let drawn = look.picture.as_deref().is_some_and(|p| piece == cs::JACKET || (piece == cs::PANTS && cs::pants_of(p).is_some()));
+            if drawn { "Picture".to_string() } else { "Original".to_string() }
+        }
+    }
+}
+
+/// A custom suit's own rows: each piece's colour, and Purchase (its price); `cursor` the row highlighted. Made from the
+/// "+" tile, B goes back to what to make.
+fn suit_menu(index: usize, form: SuitForm, cursor: usize, env: &mut FeEnv) -> PerkMenu {
+    let mut labels: Vec<(String, String)> = ssx_core::custom_suits::PIECES
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.to_string(), suit_colour_label(&form.look, i)))
+        .collect();
+    labels.push(("Purchase".to_string(), env.loc.currency(form.item.cost, true)));
+    let back = form.look.picture.is_none().then(|| {
+        let plain = SuitForm { look: ssx_core::custom_suits::Look::default(), ..form.clone() };
+        Box::new(suit_choice_menu(index, plain))
+    });
+    let title = form.name.clone();
+    suit_perk_menu(index, title, labels, cursor, FormPart::Suit, form, back, None)
+}
+
+/// A piece's colours' list: Original, Custom Colour (the wheel), then the colourways; the piece's own highlighted.
+fn suit_colours_menu(index: usize, form: SuitForm, piece: usize, env: &mut FeEnv) -> PerkMenu {
+    use ssx_core::custom_suits as cs;
+    let now = form.look.colours[piece];
+    let custom = now.filter(|c| cs::colour_name(*c).is_none());
+    let mut labels = vec![
+        ("Original".to_string(), String::new()),
+        ("Custom Colour".to_string(), custom.map(|c| format!("{SWATCH}{}00", cs::hex(c))).unwrap_or_default()),
+    ];
+    labels.extend(cs::COLOURWAYS.iter().map(|(n, c)| (n.to_string(), format!("{SWATCH}{}00", cs::hex(*c)))));
+    let cursor = match now {
+        None => 0,
+        Some(c) => cs::COLOURWAYS.iter().position(|w| w.1 == c).map_or(1, |i| i + 2),
+    };
+    let back = Some(Box::new(suit_menu(index, form.clone(), piece, env)));
+    let title = format!("{} Colour", cs::PIECES[piece]);
+    suit_perk_menu(index, title, labels, cursor, FormPart::SuitColours(piece), form, back, None)
+}
+
+/// A piece's colour in its colours' list's row `row` (as it'll be picked): Original none, Custom Colour the piece's
+/// own (as picked so far), a colourway its colour.
+fn suit_colour_at(row: usize, now: Option<[u8; 3]>) -> Option<[u8; 3]> {
+    match row {
+        0 => None,
+        1 => now,
+        r => ssx_core::custom_suits::COLOURWAYS.get(r - 2).map(|w| w.1).or(now),
+    }
+}
+
+/// The suits' "+" tile chosen: what to make dropped down over it.
+fn suit_choose(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) {
+    let _ = env;
+    let Some(form) = suit_form(fe, index, ssx_core::custom_suits::Look::default()) else { return };
+    if let Some(shop) = fe.equipment.shop.as_mut() {
+        shop.perk_menu = Some(suit_choice_menu(index, form));
+    }
+    fe.note(format!("equipment: the shop: a custom suit: what to make dropped down over item {index}"));
+    fe.play_sound(2);
+    sync_perk_menu(fe);
+}
+
+/// A custom suit's rows dropped down over the list's `index`th (in `look`).
+fn suit_open(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, look: ssx_core::custom_suits::Look) {
+    let Some(form) = suit_form(fe, index, look) else { return };
+    fe.note(format!("equipment: the shop: custom suit {:?} dropped down over item {index}", form.name));
+    let menu = suit_menu(index, form, 0, env);
+    if let Some(shop) = fe.equipment.shop.as_mut() {
+        shop.perk_menu = Some(menu);
+    }
+    fe.play_sound(2);
+    sync_perk_menu(fe);
+}
+
+/// A row of a custom suit's drop-down chosen: what to make (made: its rows; imported: a picture asked for); a piece
+/// (its colours listed); a colour (back to the rows, the piece in it); Custom Colour (the wheel); Purchase (bought).
+fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) {
+    use ssx_core::custom_suits as cs;
+    let Some(form) = menu.suit.take() else { return };
+    let mut form = *form;
+    let index = menu.index;
+    let open = |fe: &mut FrontEnd, sub: PerkMenu| {
+        if let Some(shop) = fe.equipment.shop.as_mut() {
+            shop.perk_menu = Some(sub);
+        }
+        sync_perk_menu(fe);
+    };
+    match menu.part {
+        FormPart::SuitChoice => {
+            if row == 0 {
+                let rows = suit_menu(index, form, 0, env);
+                open(fe, rows);
+            } else {
+                // (a picture asked for (a file picker, in the player's own suits' folder); the picture picked, its suit
+                // listed first and its drop-down opened)
+                crate::render::set_perk_menu(None);
+                crate::render::set_colour_wheel(None);
+                cs::set_preview(None);
+                crate::render::gear_goto(index);
+                let opened = cs::pick_picture();
+                fe.note(format!(
+                    "equipment: the shop: a custom suit's picture asked for ({}, {:?})",
+                    if opened { "the picker opened" } else { "the picker not opened" },
+                    cs::dir()
+                ));
+            }
+        }
+        FormPart::Suit => {
+            if row < cs::PIECES.len() {
+                let list = suit_colours_menu(index, form, row, env);
+                open(fe, list);
+            } else {
+                // (Purchase: the suit as picked, in its look)
+                crate::render::set_perk_menu(None);
+                crate::render::set_colour_wheel(None);
+                cs::set_preview(None);
+                crate::render::gear_goto(index);
+                let SuitForm { name, item, look } = form;
+                shop_purchase_named(fe, env, item, None, Some(name), None, Some(look));
+            }
+        }
+        FormPart::SuitColours(p) => {
+            if row == 1 {
+                // (Custom Colour: the wheel, at the piece's colour (or a blue to start from))
+                let wheel = form.look.colours[p].map_or((0.6, 0.75, 0.8), cs::to_hsv);
+                let labels = vec![("Confirm".to_string(), String::new()), ("Original".to_string(), String::new())];
+                let back = Some(Box::new(suit_colours_menu(index, form.clone(), p, env)));
+                let title = format!("{} Colour", cs::PIECES[p]);
+                let sub = suit_perk_menu(index, title, labels, 0, FormPart::SuitWheel(p), form, back, Some(wheel));
+                open(fe, sub);
+                return;
+            }
+            form.look.colours[p] = suit_colour_at(row, form.look.colours[p]);
+            let rows = suit_menu(index, form, p, env);
+            open(fe, rows);
+        }
+        FormPart::SuitWheel(p) => {
+            form.look.colours[p] = match (row, menu.wheel) {
+                (0, Some((h, s, b))) => Some(ssx_core::board_glow::from_hsv(h, s, b)),
+                _ => None,
+            };
+            let rows = suit_menu(index, form, p, env);
+            open(fe, rows);
+        }
+        _ => {}
+    }
+}
+
+/// The custom suits' last look at their folder.
+static SUITS_LOOKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// The player's own suits kept to their folder: the picture picked by the "+" tile's file picker listed (first,
+/// after the "+"), its suit highlighted and its drop-down opened; and, the folder looked at once a second while the
+/// suits' jackets are listed, a picture added or taken out of it shown there.
+fn custom_suit_watch(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let suits_shown = |fe: &FrontEnd| {
+        fe.equipment.shop.as_ref().is_some_and(|s| s.kind == 0 && s.suit_plus && !s.on_buttons && s.perk_menu.is_none())
+            && shop_window_open(fe)
+    };
+    if let Some(picked) = ssx_core::custom_suits::take_picked() {
+        match picked {
+            Some(file) if suits_shown(fe) => {
+                fe.note(format!("equipment: the shop: a custom suit's picture {file:?} picked"));
+                shop_fill(fe, env, 0);
+                if let Some(at) = fe.equipment.shop.as_ref().and_then(|s| s.custom_suits.iter().position(|f| *f == file)).map(|i| i + 1) {
+                    fe.equipment.hovered = Some((List::Items, at));
+                    crate::render::gear_hold(at);
+                    let look = ssx_core::custom_suits::Look { picture: Some(file), ..Default::default() };
+                    suit_open(fe, env, at, look);
+                }
+            }
+            Some(file) => fe.note(format!("equipment: the shop: {file:?} picked, the suits' list no longer shown")),
+            None => fe.note("equipment: the shop: no custom suit's picture picked".to_string()),
+        }
+    }
+    if !suits_shown(fe) {
+        return;
+    }
+    {
+        let Ok(mut w) = SUITS_LOOKED.lock() else { return };
+        if w.is_some_and(|t| t.elapsed().as_secs_f32() < 1.0) {
+            return;
+        }
+        *w = Some(std::time::Instant::now());
+    }
+    let now = ssx_core::custom_suits::list();
+    if fe.equipment.shop.as_ref().is_some_and(|s| s.custom_suits == now) {
+        return;
+    }
+    let at = fe.equipment.hovered.filter(|h| h.0 == List::Items).map(|h| h.1);
+    shop_fill(fe, env, 0);
+    if let Some(at) = at {
+        let n = fe.equipment.shop.as_ref().map_or(0, |s| s.items.len());
+        crate::render::gear_goto(at.min(n.saturating_sub(1)));
+    }
+}
+
 /// The drop-down's row chosen: a board's type, its perks dropped down next; else the item bought so (its type, or
 /// its perk or none), the drop-down shut.
 fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
@@ -1752,6 +2130,11 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
         menu.title.to_lowercase(),
         menu.labels.get(row).map_or("", |l| l.0.as_str())
     ));
+    // (a custom suit's drop-down: its own)
+    if menu.suit.is_some() {
+        suit_row(fe, env, menu, row);
+        return;
+    }
     // (a board's drop-down: a row opens its list (or the glow's colour wheel); a list's row picked, back to the
     // board's rows; Purchase buys it as picked)
     if menu.part != FormPart::None
@@ -1790,6 +2173,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                             form: Some(Box::new(form)),
                             wheel: None,
                             focus: 0,
+                            suit: None,
                         };
                         open(fe, sub);
                         return;
@@ -1811,6 +2195,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                             form: Some(Box::new(form)),
                             wheel: None,
                             focus: 0,
+                            suit: None,
                         };
                         open(fe, sub);
                         return;
@@ -1830,6 +2215,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                             form: Some(Box::new(form)),
                             wheel: Some(wheel),
                             focus: 0,
+                            suit: None,
                         };
                         open(fe, sub);
                         return;
@@ -1842,8 +2228,9 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                         crate::render::set_perk_menu(None);
                         crate::render::set_colour_wheel(None);
                         ssx_core::board_glow::set_preview(None);
+                        ssx_core::custom_suits::set_preview(None);
                         crate::render::gear_goto(index);
-                        shop_purchase_named(fe, env, bought, form.glow.map(glow_of), Some(name), form.texture.clone());
+                        shop_purchase_named(fe, env, bought, form.glow.map(glow_of), Some(name), form.texture.clone(), None);
                         return;
                     }
                 }
@@ -1862,7 +2249,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
             }
             FormPart::Perks => form.perk_at = row,
             FormPart::Palette => form.glow = if row == 0 { menu.wheel } else { None },
-            FormPart::None => {}
+            _ => {}
         }
         // (the board's information: its type's stats (with its perk), once a type's picked; its name with its type and
         // glow in it, as it'll be bought)
@@ -1880,6 +2267,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
     crate::render::set_perk_menu(None);
     crate::render::set_colour_wheel(None);
     ssx_core::board_glow::set_preview(None);
+    ssx_core::custom_suits::set_preview(None);
     crate::render::gear_goto(menu.index);
     shop_purchase_with(fe, env, item, edge);
 }
@@ -1896,7 +2284,7 @@ fn shop_purchase_with(
     item: ssx_assets::career::store::StoreItem,
     edge: Option<ssx_core::board_glow::Glow>,
 ) {
-    shop_purchase_named(fe, env, item, edge, None, None);
+    shop_purchase_named(fe, env, item, edge, None, None, None);
 }
 
 /// `shop_purchase_with`, the board given a name of its own (its type and glow in it).
@@ -1907,6 +2295,7 @@ fn shop_purchase_named(
     edge: Option<ssx_core::board_glow::Glow>,
     name: Option<String>,
     texture: Option<String>,
+    suit: Option<ssx_core::custom_suits::Look>,
 ) {
     if item.cost > i64::from(env.values.int(0x228)) {
         env.nav_events.push("go_to_equip_not_enough_money_popup".into());
@@ -1942,6 +2331,10 @@ fn shop_purchase_named(
             if let Some(t) = texture {
                 fe.note(format!("equipment: drawn in the player's picture {t:?}"));
                 ssx_core::custom_boards::set_owned(id, 1, &t);
+            }
+            if let Some(l) = suit {
+                fe.note(format!("equipment: a custom suit: {}", ssx_core::custom_suits::encode(&l)));
+                ssx_core::custom_suits::set_owned(id, 1, &l);
             }
             let adj = env.values.int(0x93);
             env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(item.cost).unwrap_or(i32::MAX)));
@@ -2195,6 +2588,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
     shop_presses(fe, env);
     custom_board_watch(fe, env);
+    custom_suit_watch(fe, env);
     shop_button_title(fe);
     // (the shop's window's item information drawn again, the menus put right for it)
     if crate::render::take_info_refresh() {

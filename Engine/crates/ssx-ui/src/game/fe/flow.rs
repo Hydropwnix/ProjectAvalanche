@@ -141,6 +141,9 @@ fn commit_setup(fe: &mut FrontEnd, env: &mut FeEnv, l: &mut Launch) -> String {
     let board = inv.equipped.get(1).and_then(|b| b.first()).copied();
     ssx_core::board_glow::set_player(board.and_then(|(key, src)| ssx_core::board_glow::colour(key, src)));
     ssx_core::custom_boards::set_player(board.and_then(|(key, src)| ssx_core::custom_boards::owned(key, src)));
+    // (and the suit ridden in, in the player's own look if it is)
+    let suit = inv.equipped.first().and_then(|s| s.first()).copied();
+    ssx_core::custom_suits::set_player(suit.and_then(|(key, src)| ssx_core::custom_suits::owned(key, src)));
     fe.equipment.inv = Some(inv);
     l.rider = match fe.career.riders.iter().find(|r| r.key == l.setup.character && l.setup.character != 0) {
         Some(r) => r.name.clone(),

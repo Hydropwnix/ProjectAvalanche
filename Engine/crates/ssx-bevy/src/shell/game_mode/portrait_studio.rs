@@ -266,6 +266,7 @@ fn rider_for(fe: &ssx_ui::game::fe::FrontEnd, s: &Settings, shot: &Shot) -> Opti
         big_hands: false,
         board_glow: None,
         board_texture: None,
+        suit_look: None,
     })
 }
 

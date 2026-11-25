@@ -473,6 +473,14 @@ fn spawn_rider(
         set_board_glow(&mut characters, &materials, glow);
         // (the Custom Event Menus mod: the board in the player's own picture, if it is)
         set_board_texture(&mut characters, &mut images, &materials, ssx_core::custom_boards::player().as_deref());
+        // (and the suit in the player's own look, if it is)
+        set_suit_look(
+            &mut characters,
+            &mut images,
+            &rig.character_materials,
+            &rig.character_slots,
+            ssx_core::custom_suits::player().as_ref(),
+        );
         if let Some(c) = glow {
             info!("Ride: the board's sides glow #{}", ssx_core::board_glow::hex(c));
         }
@@ -495,4 +503,240 @@ fn spawn_rider(
         body_transform(Quat::IDENTITY),
         ChildOf(root),
     ));
+}
+
+/// The Custom Event Menus mod: a picture's pixels (RGBA, its top level), its width and height, and whether it's sRGB.
+fn picture_rgba(img: &Image) -> Option<(u32, u32, Vec<u8>, bool)> {
+    use bevy::render::render_resource::TextureFormat as F;
+    use ssx_content::texture::BlockFormat as B;
+    let (w, h) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
+    let data = img.data.as_ref()?;
+    let format = img.texture_descriptor.format;
+    let srgb = format.is_srgb();
+    let block = match format {
+        F::Bc1RgbaUnorm | F::Bc1RgbaUnormSrgb => Some(B::Bc1),
+        F::Bc2RgbaUnorm | F::Bc2RgbaUnormSrgb => Some(B::Bc2),
+        F::Bc3RgbaUnorm | F::Bc3RgbaUnormSrgb => Some(B::Bc3),
+        F::Bc7RgbaUnorm | F::Bc7RgbaUnormSrgb => Some(B::Bc7),
+        _ => None,
+    };
+    let rgba = match (block, format) {
+        (Some(b), _) => {
+            let bytes = b.level_bytes(w, h) as usize;
+            data.get(..bytes).and_then(|d| ssx_content::texture::bc::decode_level(b, d, w, h).ok())?
+        }
+        (None, F::Rgba8Unorm | F::Rgba8UnormSrgb) => data.get(..(w * h * 4) as usize)?.to_vec(),
+        (None, F::Bgra8Unorm | F::Bgra8UnormSrgb) => {
+            data.get(..(w * h * 4) as usize)?.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
+        }
+        _ => return None,
+    };
+    (rgba.len() == (w * h * 4) as usize).then_some((w, h, rgba, srgb))
+}
+
+/// Each rider's part drawn in a custom suit's look: its own picture (to go back to, or make the look from again) and
+/// the look it's drawn in now (by its material).
+#[allow(clippy::type_complexity)]
+static SUIT_DRAWN: std::sync::Mutex<Option<std::collections::HashMap<bevy::asset::AssetId<CharacterMaterial>, (Handle<Image>, String)>>> =
+    std::sync::Mutex::new(None);
+/// The pictures made for the looks (a part's own picture, the look): kept, the last few.
+#[allow(clippy::type_complexity)]
+static SUIT_MADE: std::sync::Mutex<Vec<(bevy::asset::AssetId<Image>, String, Handle<Image>)>> = std::sync::Mutex::new(Vec::new());
+const SUIT_MADE_KEPT: usize = 96;
+
+/// The Custom Event Menus mod: a rider's suit's pieces (its hat, goggles, jacket, pants, gloves, boots and backpack:
+/// its materials by their parts' slots) drawn in a custom suit's look: each piece in its colour (if it has one), its
+/// jacket (and pants) in its picture (if it's an imported suit); none, each as it is. Called again with another look
+/// (the shop's, as it's picked), each part made again from its own picture.
+pub fn set_suit_look(
+    characters: &mut Assets<CharacterMaterial>,
+    images: &mut Assets<Image>,
+    materials: &[Handle<CharacterMaterial>],
+    slots: &[String],
+    look: Option<&ssx_core::custom_suits::Look>,
+) {
+    use ssx_core::custom_suits as cs;
+    let Ok(mut drawn) = SUIT_DRAWN.lock() else { return };
+    let drawn = drawn.get_or_insert_with(std::collections::HashMap::new);
+    // (riders gone: their parts forgotten)
+    if drawn.len() > 512 {
+        drawn.retain(|id, _| characters.get(*id).is_some());
+    }
+    for (m, slot) in materials.iter().zip(slots) {
+        let Some(piece) = cs::piece_of(slot) else { continue };
+        let colour = look.and_then(|l| l.colours[piece]);
+        let picture = look.and_then(|l| l.picture.clone()).and_then(|p| match piece {
+            cs::JACKET => Some(p),
+            cs::PANTS => cs::pants_of(&p),
+            _ => None,
+        });
+        let want = match (&colour, &picture) {
+            (None, None) => String::new(),
+            _ => format!(
+                "{}|{}|{}",
+                colour.map(cs::hex).unwrap_or_default(),
+                picture.as_deref().unwrap_or_default(),
+                picture.as_deref().map(cs::version).unwrap_or_default()
+            ),
+        };
+        let id = m.id();
+        let original = match drawn.get(&id) {
+            Some((_, now)) if *now == want => continue,
+            Some((orig, _)) => orig.clone(),
+            None if want.is_empty() => continue,
+            None => match characters.get(m).and_then(|c| c.base.base_color_texture.clone()) {
+                Some(t) => t,
+                None => continue,
+            },
+        };
+        let texture = if want.is_empty() {
+            Some(original.clone())
+        } else {
+            suit_picture(images, &original, &want, colour, picture.as_deref())
+        };
+        let Some(texture) = texture else { continue };
+        if let Some(mut c) = characters.get_mut(m) {
+            c.base.base_color_texture = Some(texture);
+        }
+        drawn.insert(id, (original, want));
+    }
+}
+
+/// A part's picture in a look (`want` its key): its own picture (`original`) replaced by an imported picture (its
+/// own alpha kept: where it glows), then coloured. Made once, kept.
+fn suit_picture(
+    images: &mut Assets<Image>,
+    original: &Handle<Image>,
+    want: &str,
+    colour: Option<[u8; 3]>,
+    picture: Option<&str>,
+) -> Option<Handle<Image>> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    if let Ok(made) = SUIT_MADE.lock()
+        && let Some(h) = made.iter().find(|(o, k, _)| *o == original.id() && k == want).map(|m| m.2.clone())
+        && images.get(&h).is_some()
+    {
+        return Some(h);
+    }
+    let img = images.get(original)?;
+    let sampler = img.sampler.clone();
+    let Some((w, h, mut px, srgb)) = picture_rgba(img) else {
+        warn!("custom suit: a part's picture ({:?}) can't be read: drawn as it is", img.texture_descriptor.format);
+        return None;
+    };
+    if let Some(file) = picture
+        && let Some(path) = ssx_core::custom_suits::path(file)
+    {
+        match image::open(&path) {
+            Ok(p) => {
+                let p = p.to_rgba8();
+                let p = if p.dimensions() == (w, h) {
+                    p
+                } else {
+                    image::imageops::resize(&p, w, h, image::imageops::FilterType::Triangle)
+                };
+                for (o, n) in px.chunks_exact_mut(4).zip(p.pixels()) {
+                    o[..3].copy_from_slice(&n.0[..3]);
+                }
+                info!("custom suit {file}: drawn on a {w}x{h} part");
+            }
+            Err(e) => warn!("custom suit {file}: not read: {e}"),
+        }
+    }
+    if let Some(c) = colour {
+        colour_suit_part(&mut px, c);
+    }
+    let mut image = Image::new(
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        px,
+        if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm },
+        RenderAssetUsages::default(),
+    );
+    image.sampler = sampler;
+    let added = images.add(image);
+    if let Ok(mut made) = SUIT_MADE.lock() {
+        if made.len() >= SUIT_MADE_KEPT {
+            made.remove(0);
+        }
+        made.push((original.id(), want.to_string(), added.clone()));
+    }
+    Some(added)
+}
+
+/// A part's picture coloured (its alpha as it is): each pixel the colour, as light or dark as it was against the
+/// picture's own middle lightness (the folds and seams kept: darker parts darker, lighter parts toward white).
+fn colour_suit_part(px: &mut [u8], c: [u8; 3]) {
+    let luma = |p: &[u8]| (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])) / 255.0;
+    // (its middle lightness: of the picture's parts that aren't black (the unused room round the parts))
+    let (mut sum, mut n) = (0.0f64, 0u64);
+    for p in px.chunks_exact(4) {
+        let l = luma(p);
+        if l > 0.03 {
+            sum += f64::from(l);
+            n += 1;
+        }
+    }
+    let mid = if n == 0 { 0.5 } else { (sum / n as f64) as f32 }.clamp(0.08, 0.92);
+    let t = c.map(|v| f32::from(v) / 255.0);
+    for p in px.chunks_exact_mut(4) {
+        let l = luma(p);
+        for k in 0..3 {
+            let v = if l <= mid {
+                t[k] * (l / mid)
+            } else {
+                let up = (l - mid) / (1.0 - mid) * 0.55;
+                t[k] + (1.0 - t[k]) * up
+            };
+            p[k] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+}
+
+/// The Custom Event Menus mod: a rider's default suit's jacket's and pants' own pictures written to the custom suits'
+/// folder as templates (`_template_<rider>_jacket.png`, `..._pants.png`), if they aren't there yet (its parts as
+/// they are, before any look's drawn on them).
+pub fn write_suit_templates(
+    characters: &Assets<CharacterMaterial>,
+    images: &Assets<Image>,
+    materials: &[Handle<CharacterMaterial>],
+    slots: &[String],
+    rider: &str,
+) {
+    use ssx_core::custom_suits as cs;
+    for (part, want) in [("jacket", cs::JACKET), ("pants", cs::PANTS)] {
+        let Some(path) = cs::template_path(rider, part) else { return };
+        if path.exists() {
+            continue;
+        }
+        let own = |m: &Handle<CharacterMaterial>| {
+            SUIT_DRAWN
+                .lock()
+                .ok()
+                .and_then(|d| d.as_ref().and_then(|d| d.get(&m.id()).map(|e| e.0.clone())))
+                .or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()))
+        };
+        let Some(img) = materials
+            .iter()
+            .zip(slots)
+            .filter(|(_, s)| cs::piece_of(s) == Some(want))
+            .find_map(|(m, _)| own(m).and_then(|t| images.get(&t)))
+        else {
+            continue;
+        };
+        let Some((w, h, mut px, _)) = picture_rgba(img) else { continue };
+        // (its alpha (where a glowing suit glows) left out: the picture as it looks)
+        for p in px.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        let Some(picture) = image::RgbaImage::from_raw(w, h, px) else { continue };
+        if cs::ensure_dir().is_none() {
+            return;
+        }
+        match picture.save_with_format(&path, image::ImageFormat::Png) {
+            Ok(()) => info!("custom suits: {rider}'s {part} template written ({w}x{h})"),
+            Err(e) => warn!("custom suits: {rider}'s {part} template not written: {e}"),
+        }
+    }
 }

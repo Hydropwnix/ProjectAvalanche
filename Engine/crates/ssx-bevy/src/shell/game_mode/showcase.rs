@@ -522,6 +522,15 @@ pub(super) fn showcase_system(
     {
         let glow = ssx_core::board_glow::preview().or(r.board_glow);
         crate::rider::visual::set_board_glow_menu(&mut assets.characters, &s.rig.character_materials, glow);
+        // (and a suit being made in the shop shown in its look as it's picked; else its own)
+        let look = ssx_core::custom_suits::preview().or_else(|| r.suit_look.clone());
+        crate::rider::visual::set_suit_look(
+            &mut assets.characters,
+            &mut assets.images,
+            &s.rig.character_materials,
+            &s.rig.character_slots,
+            look.as_ref(),
+        );
     }
 
     // The camera, drawing over the cards' band.
@@ -1124,6 +1133,24 @@ fn load_and_spawn(
                     &mut assets.images,
                     &rig.character_materials,
                     state.riders[i].board_texture.as_deref(),
+                );
+                // (its suit in a look of the player's, if it is (the rider's default suit's pictures written as the
+                // custom suits' templates first, once))
+                if state.riders[i].suit_look.is_some() {
+                    crate::rider::visual::write_suit_templates(
+                        &assets.characters,
+                        &assets.images,
+                        &rig.character_materials,
+                        &rig.character_slots,
+                        &state.riders[i].name,
+                    );
+                }
+                crate::rider::visual::set_suit_look(
+                    &mut assets.characters,
+                    &mut assets.images,
+                    &rig.character_materials,
+                    &rig.character_slots,
+                    state.riders[i].suit_look.as_ref(),
                 );
                 state.slots[i] = Slot::Ready(Box::new(Shown { root, rig }));
                 spawned += 1;

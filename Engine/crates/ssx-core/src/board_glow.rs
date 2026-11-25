@@ -203,6 +203,7 @@ pub fn forget(key: u32, src: u8) {
         set(key, src, None);
     }
     crate::custom_boards::clear_owned(key, src);
+    crate::custom_suits::clear_owned(key, src);
 }
 
 /// A bought board given a name of its own (or none: the game's).

@@ -182,6 +182,8 @@ struct Job {
     edge: Option<ssx_core::board_glow::Glow>,
     /// A board drawn in a picture of the player's: the picture's file.
     texture: Option<String>,
+    /// A suit in a look of the player's.
+    suit: Option<ssx_core::custom_suits::Look>,
     /// The piece's place as the front shot found it (x0, y0, x1, y1 in the world).
     front: Option<[f32; 4]>,
     /// The hips' place (the world): a suit's pictures are centred on the waist.
@@ -229,6 +231,7 @@ struct Ahead {
     glowing: bool,
     edge: Option<ssx_core::board_glow::Glow>,
     texture: Option<String>,
+    suit: Option<ssx_core::custom_suits::Look>,
     rx: Mutex<Receiver<Result<LoadedRider, String>>>,
     /// Asked for by the menus (its icon shown), not ahead of them.
     urgent: bool,
@@ -741,6 +744,7 @@ fn studio_system(
                     glowing: a.glowing,
                     edge: a.edge,
                     texture: a.texture,
+                    suit: a.suit,
                     front: None,
                     hips: None,
                     logged: false,
@@ -1114,6 +1118,7 @@ fn start_load(st: &mut IconStudio, fe: &ssx_ui::game::fe::FrontEnd, shell: &Shel
         let glowing = rider.glowing;
         let edge = rider.board_glow;
         let texture = rider.board_texture.clone();
+        let suit = rider.suit_look.clone();
         info!("icon studio: {name}: rendering ({} as {}, {})", rider.note, rider.name, item_slot(slot));
         let big_root = shell.big_root.clone();
         let (tx, rx) = channel();
@@ -1126,7 +1131,7 @@ fn start_load(st: &mut IconStudio, fe: &ssx_ui::game::fe::FrontEnd, shell: &Shel
             return None;
         }
         let urgent = st.urgent.contains(&name);
-        return Some(Ahead { name, slot, glowing, edge, texture, rx: Mutex::new(rx), urgent, reference: false });
+        return Some(Ahead { name, slot, glowing, edge, texture, suit, rx: Mutex::new(rx), urgent, reference: false });
     }
     None
 }
@@ -1150,6 +1155,7 @@ fn start_reference(fe: &ssx_ui::game::fe::FrontEnd, shell: &Shell) -> Option<Ahe
         glowing: false,
         edge: None,
         texture: None,
+        suit: None,
         rx: Mutex::new(rx),
         urgent: false,
         reference: true,
@@ -1498,6 +1504,14 @@ fn spawn_rider(st: &mut IconStudio, job: &mut Job, rider: LoadedRider, commands:
     // (a board bought with a glow round its sides: shot glowing so)
     crate::rider::visual::set_board_glow(&mut a.characters, &rig.character_materials, job.edge);
     crate::rider::visual::set_board_texture(&mut a.characters, &mut a.images, &rig.character_materials, job.texture.as_deref());
+    // (a suit in a look of the player's: shot in it)
+    crate::rider::visual::set_suit_look(
+        &mut a.characters,
+        &mut a.images,
+        &rig.character_materials,
+        &rig.character_slots,
+        job.suit.as_ref(),
+    );
     // (a wingsuit: spread, as when it's flown)
     let wings = job.slot == WINGSUIT_TYPE;
     write_frame(&mut a.buffers, wings);

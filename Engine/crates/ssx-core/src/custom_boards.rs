@@ -35,11 +35,11 @@ pub fn ensure_dir() -> Option<PathBuf> {
     }
     let _ = std::fs::remove_file(d.join(TEMPLATE));
     let note = d.join("README.txt");
-    if std::fs::read_to_string(&note).map_or(true, |t| !t.contains("Add Your Own Board") || t.contains("_template.png:")) {
+    if std::fs::read_to_string(&note).map_or(true, |t| !t.contains("Import Board") || t.contains("_template.png:")) {
         let _ = std::fs::write(
             &note,
             "Custom boards for the SSX shop (the Custom Event Menus mod).\r\n\r\n\
-             In the shop's boards list, choose \"Add Your Own Board\" (the + tile) and pick a PNG: it's copied here (if it\r\n\
+             In the shop's boards list, choose \"Import Board\" (the + tile) and pick a PNG: it's copied here (if it\r\n\
              isn't here already) and its board shows up first in the list, to customize and buy. Pictures put here\r\n\
              (PNG, JPG, BMP, TGA or WebP) show up there too. The picture's name (without its extension) is the board's name.\r\n\
              Delete a picture and its board leaves the shop and your inventory.\r\n\r\n\
@@ -69,7 +69,7 @@ pub fn pick_picture() -> bool {
         return false;
     };
     let spawned = std::thread::Builder::new().name("custom-board-picker".into()).spawn(move || {
-        let got = run_picker(&d).and_then(|p| import(&p));
+        let got = run_picker(&d, "Pick a picture for your board").and_then(|p| import(&p));
         if let Ok(mut p) = PICKED.lock() {
             *p = Some(got);
         }
@@ -87,14 +87,15 @@ pub fn take_picked() -> Option<Option<String>> {
     PICKED.lock().ok()?.take()
 }
 
-/// Windows' own file picker (PowerShell's), for PNGs, opened in the folder and kept above the game.
-fn run_picker(dir: &Path) -> Option<PathBuf> {
+/// Windows' own file picker (PowerShell's), for PNGs, opened in the folder and kept above the game (its title over it).
+pub(crate) fn run_picker(dir: &Path, title: &str) -> Option<PathBuf> {
     let dir = dir.to_string_lossy().replace('\'', "''");
+    let title = title.replace('\'', "''");
     let script = format!(
         "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [Text.Encoding]::UTF8; \
          $o = New-Object System.Windows.Forms.Form -Property @{{TopMost = $true; ShowInTaskbar = $false}}; \
          $d = New-Object System.Windows.Forms.OpenFileDialog; $d.InitialDirectory = '{dir}'; \
-         $d.Filter = 'PNG pictures (*.png)|*.png'; $d.Title = 'Pick a picture for your board'; \
+         $d.Filter = 'PNG pictures (*.png)|*.png'; $d.Title = '{title}'; \
          if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($d.FileName) }}"
     );
     let mut c = std::process::Command::new("powershell");
@@ -113,7 +114,13 @@ fn run_picker(dir: &Path) -> Option<PathBuf> {
 /// A picked picture's file's name in the folder: copied in if it's from elsewhere (under a name of its own there),
 /// a template copied in as "Custom Board".
 fn import(from: &Path) -> Option<String> {
-    let d = ensure_dir()?;
+    import_into(&ensure_dir()?, from, "Custom Board")
+}
+
+/// A picked picture's file's name in a folder (the custom boards' or suits'): copied in if it's from elsewhere (under a
+/// name of its own there), a template copied in as `blank` ("Custom Board").
+pub(crate) fn import_into(d: &Path, from: &Path, blank: &str) -> Option<String> {
+    let d = d.to_path_buf();
     let name = from.file_name()?.to_string_lossy().to_string();
     let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -123,7 +130,7 @@ fn import(from: &Path) -> Option<String> {
     if inside && !name.starts_with("_template") {
         return Some(name);
     }
-    let base = if name.starts_with("_template") { "Custom Board".to_string() } else { stem(&name) };
+    let base = if name.starts_with("_template") { blank.to_string() } else { stem(&name) };
     let ext = Path::new(&name).extension().map_or_else(|| "png".to_string(), |e| e.to_string_lossy().to_string());
     let to = (1..1000)
         .map(|n| if n == 1 { format!("{base}.{ext}") } else { format!("{base} ({n}).{ext}") })
@@ -147,6 +154,11 @@ pub fn take_changed() -> bool {
 /// isn't there.
 pub fn recycle(name: &str) -> bool {
     let Some(p) = path(name).filter(|p| p.is_file()) else { return false };
+    recycle_path(p, &CHANGED)
+}
+
+/// A file sent to the Recycle Bin on a thread of its own; `changed` set once it's gone.
+pub(crate) fn recycle_path(p: PathBuf, changed: &'static std::sync::atomic::AtomicBool) -> bool {
     std::thread::spawn(move || {
         let at = p.to_string_lossy().replace('\'', "''");
         let script = format!(
@@ -162,7 +174,7 @@ pub fn recycle(name: &str) -> bool {
         }
         // (only ever to the Recycle Bin: not there, the picture's left as it is)
         let _ = c.status();
-        CHANGED.store(true, std::sync::atomic::Ordering::SeqCst);
+        changed.store(true, std::sync::atomic::Ordering::SeqCst);
     });
     true
 }

@@ -10013,6 +10013,9 @@ const PERK_FONTS: usize = 12;
 static PERK_FONT_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The drop-down as last drawn: when (it opens growing out of the item).
 static PERK_OPENED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// A long drop-down (more rows than fit in the window: a custom suit's colours): its first row shown (it scrolls with
+/// its highlight).
+static PERK_FIRST: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
 
 /// The drop-down's glow colour wheel, when it's that: its colour's hue and saturation (0 to 1); and where it was drawn
 /// (its middle and radius, window pixels).
@@ -10082,6 +10085,14 @@ pub fn set_perk_menu(menu: Option<(usize, String, String, Vec<(String, String)>,
         }
     }
     if let Ok(mut m) = PERK_MENU.lock() {
+        // (another drop-down (another title, or other rows): from its top)
+        let other = match (m.as_ref(), menu.as_ref()) {
+            (Some(a), Some(b)) => a.1 != b.1 || a.3.len() != b.3.len(),
+            _ => true,
+        };
+        if other && let Ok(mut f) = PERK_FIRST.lock() {
+            *f = 0;
+        }
         *m = menu;
     }
 }
@@ -10232,6 +10243,17 @@ impl Renderer {
         // (the glow's colour wheel, when it's that: the wheel over its row, the colour taken shown in that row)
         let wheel_now = COLOUR_WHEEL.lock().ok().and_then(|w| *w);
         let wheel = wheel_now.map(|w| (w.0, w.1, w.2));
+        // (a glow's wheel (its slider the glow's strength), or a colour's (a custom suit's piece: its slider the
+        // colour's brightness, no glow))
+        let glow_wheel = title.contains("Glow");
+        let picked_rgb = |hue: f32, sat: f32, bright: f32| {
+            if glow_wheel {
+                wheel_rgb(hue, sat)
+            } else {
+                let c = ssx_core::board_glow::from_hsv(hue, sat, bright);
+                [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0]
+            }
+        };
         let focus = wheel_now.map_or(2, |w| w.3);
         let wheel_d = if wheel.is_some() { (size * 7.0).round() } else { 0.0 };
         // (and its strength's slider under it, named over it)
@@ -10244,7 +10266,25 @@ impl Renderer {
             .max(pad * 2.0 + wheel_d)
             .max(cell.width())
             .min(most);
-        let h = head_h + wheel_h + row_h * rows.len() as f32 + pad * 0.5;
+        // (rows past what fits in the window: as many shown as fit, scrolled to keep the highlighted one shown)
+        let room = panel.height() - 2.0 - head_h - wheel_h - pad * 0.5;
+        let fit = ((room / row_h).floor().max(3.0) as usize).min(rows.len());
+        let first = {
+            let mut f = PERK_FIRST.lock().map(|f| *f).unwrap_or(0);
+            if cursor < rows.len() {
+                if cursor < f {
+                    f = cursor;
+                } else if cursor >= f + fit {
+                    f = cursor + 1 - fit;
+                }
+            }
+            let f = f.min(rows.len() - fit);
+            if let Ok(mut k) = PERK_FIRST.lock() {
+                *k = f;
+            }
+            f
+        };
+        let h = head_h + wheel_h + row_h * fit as f32 + pad * 0.5;
         // (beside the item: right of it, or left of it if there isn't room right of it in the window; its top in line
         // with the item's, moved up as far as it must to stay in the window)
         let side = (size * 0.4).round();
@@ -10337,7 +10377,7 @@ impl Renderer {
             // right (the colour always as picked, glowing more and more round it), a handle where it's set)
             let label_base = cy + rad + pad * 0.9 + head_size;
             if r.y1 >= label_base {
-                let text = "Glow Strength";
+                let text = if glow_wheel { "Glow Strength" } else { "Brightness" };
                 let ink = [OPTION_INK[0] * 1.6, OPTION_INK[1] * 1.4, OPTION_INK[2] * 1.3, alpha];
                 let mut x = cx - perk_text_width(&fonts, text, head_size) * 0.5;
                 for c in text.chars() {
@@ -10357,6 +10397,13 @@ impl Renderer {
                     let (f0, f1) = (k as f32 / STEPS as f32, (k + 1) as f32 / STEPS as f32);
                     let f = (f0 + f1) * 0.5;
                     let (x0, x1) = (bar.x0 + bar.width() * f0, bar.x0 + bar.width() * f1 + 0.5);
+                    // (a colour's brightness: from black at its left to the colour at its right)
+                    if !glow_wheel {
+                        let mut m = Mesh::default();
+                        quad(&mut m, [x0, bar.y0, x1, bar.y1]);
+                        solid(out, m, picked_rgb(hue, sat, f), alpha);
+                        continue;
+                    }
                     // (its glow: a soft light above and below it, more of it further right)
                     for l in 1..=4 {
                         let d = l as f32 * slider_h * 0.09;
@@ -10387,8 +10434,24 @@ impl Renderer {
                 }
             }
         }
+        // (scrolled: a mark at the top (rows above) or the bottom (rows below), at its right)
+        let more = |out: &mut Vec<Command>, up: bool| {
+            let s = (size * 0.32).max(4.0);
+            let x = full.x1 - pad * 0.6;
+            let y = if up { full.y0 + head_h + wheel_h + pad * 0.25 + s * 0.4 } else { full.y0 + h - pad * 0.25 - s * 0.4 };
+            let (tip, base) = if up { (y - s * 0.5, y + s * 0.5) } else { (y + s * 0.5, y - s * 0.5) };
+            let mut m = Mesh::default();
+            m.vertices.extend([[x, tip], [x + s * 0.7, base], [x - s * 0.7, base]]);
+            m.indices.extend([0, 1, 2]);
+            solid(out, m, OPTION_LIT_EDGE, alpha);
+        };
         for (i, (name, price)) in rows.iter().enumerate() {
-            let ry0 = full.y0 + head_h + wheel_h + pad * 0.25 + row_h * i as f32;
+            // (scrolled out of the window: not drawn)
+            if i < first || i >= first + fit {
+                drawn.push(RectF::EMPTY);
+                continue;
+            }
+            let ry0 = full.y0 + head_h + wheel_h + pad * 0.25 + row_h * (i - first) as f32;
             let row = RectF::new(r.x0 + px, ry0, r.x1 - px, ry0 + row_h);
             // (rows not yet shown as it opens: not drawn)
             if row.y1 > r.y1 + 0.5 || row.y0 < r.y0 - 0.5 {
@@ -10418,9 +10481,9 @@ impl Renderer {
                 let sw = RectF::new(sx1 - side * 1.6, sy0, sx1, sy0 + side);
                 let mut m = Mesh::default();
                 quad(&mut m, [sw.x0, sw.y0, sw.x1, sw.y1]);
-                // (its colour, a glow round it as strong as it's set)
-                let c = wheel_rgb(hue, sat);
-                for l in (1..=5).rev() {
+                // (its colour, a glow round it as strong as it's set (a colour's: no glow))
+                let c = picked_rgb(hue, sat, bright);
+                for l in (1..=5).rev().filter(|_| glow_wheel) {
                     let d = l as f32 * side * 0.07;
                     let mut g = Mesh::default();
                     quad(&mut g, [sw.x0 - d, sw.y0 - d, sw.x1 + d, sw.y1 + d]);
@@ -10467,6 +10530,14 @@ impl Renderer {
                 }
             }
             drawn.push(row);
+        }
+        if grow >= 1.0 {
+            if first > 0 {
+                more(out, true);
+            }
+            if first + fit < rows.len() {
+                more(out, false);
+            }
         }
         layers.emit(out);
         solid(out, inner_ring(r, 0.0, px), OPTION_SHOWN_EDGE, alpha);

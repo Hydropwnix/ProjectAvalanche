@@ -40,6 +40,8 @@ pub struct ShowcaseRider {
     pub board_glow: Option<ssx_core::board_glow::Glow>,
     /// The Custom Event Menus mod: its board drawn in a picture of the player's (its file), if it is.
     pub board_texture: Option<String>,
+    /// The Custom Event Menus mod: its suit in a look of the player's (its pieces' colours, its picture), if it is.
+    pub suit_look: Option<ssx_core::custom_suits::Look>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -313,6 +315,12 @@ fn build_for(fe: &FrontEnd, loc: &mut Localization, inv: &Inventory, list: &[(u3
             .get(1)
             .and_then(|l| l.first())
             .and_then(|&(key, src)| ssx_core::custom_boards::owned(key, src).or_else(|| ssx_core::custom_boards::shop(key)));
+        // (a suit in a look of the player's: bought, or the shop's (hovered there))
+        let suit_look = one
+            .equipped
+            .first()
+            .and_then(|l| l.first())
+            .and_then(|&(key, src)| ssx_core::custom_suits::owned(key, src).or_else(|| ssx_core::custom_suits::shop(key)));
         riders.push(ShowcaseRider {
             key,
             name: r.name.clone(),
@@ -327,6 +335,7 @@ fn build_for(fe: &FrontEnd, loc: &mut Localization, inv: &Inventory, list: &[(u3
             big_hands,
             board_glow,
             board_texture,
+            suit_look,
         });
     }
     riders
@@ -340,9 +349,12 @@ pub fn icon_rider(fe: &FrontEnd, icon: &str) -> Option<(ShowcaseRider, usize)> {
     // (`<picture>~with-<other picture>~glow`: a suit's jacket or pants worn with its other half, glowing)
     let mut tags = full.split('~');
     let name = tags.next().unwrap_or_default().to_string();
-    let (mut with, mut glowing, mut board_glow, mut board_texture) = (None, false, None, None);
+    let (mut with, mut glowing, mut board_glow, mut board_texture, mut suit_look) = (None, false, None, None, None);
     for t in tags {
-        if let Some(f) = ssx_core::custom_boards::parse_tag(t) {
+        if let Some(l) = ssx_core::custom_suits::parse_tag(t) {
+            // (`~suit-<number>`: a suit in a look of the player's)
+            suit_look = Some(l);
+        } else if let Some(f) = ssx_core::custom_boards::parse_tag(t) {
             // (`~tex-<hex>`: a board in a picture of the player's)
             board_texture = Some(f);
         } else if let Some(c) = ssx_core::board_glow::parse_tag(t) {
@@ -399,6 +411,7 @@ pub fn icon_rider(fe: &FrontEnd, icon: &str) -> Option<(ShowcaseRider, usize)> {
             big_hands: false,
             board_glow,
             board_texture,
+            suit_look,
         },
         slot,
     ))

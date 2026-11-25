@@ -139,6 +139,9 @@ impl Inventory {
                     file.strip_suffix(".dds").unwrap_or(file).to_string()
                 };
                 let glow = if rec.name.to_lowercase().contains("glowing suit") { "~glow" } else { "" };
+                // (the Custom Event Menus mod: a suit in a look of the player's: rendered in it (`~suit-<its look>`))
+                let look = if rec.owned { ssx_core::custom_suits::owned(rec.key, rec.src) } else { None };
+                let suit = look.as_ref().map(ssx_core::custom_suits::tag).unwrap_or_default();
                 let (top, bottom) = (u.asset.clone(), u.secondary.clone());
                 let both = icon(&top) && icon(&bottom);
                 for (path, other) in [(&mut u.asset, &bottom), (&mut u.secondary, &top)] {
@@ -147,7 +150,7 @@ impl Inventory {
                     }
                     let with = if both { format!("~with-{}", stem(other)) } else { String::new() };
                     if let Some(base) = path.strip_suffix(".dds") {
-                        *path = format!("{base}{with}{glow}.dds");
+                        *path = format!("{base}{with}{glow}{suit}.dds");
                     }
                 }
             }
