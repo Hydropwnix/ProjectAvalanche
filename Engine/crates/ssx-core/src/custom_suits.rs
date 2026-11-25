@@ -34,11 +34,16 @@ pub fn piece_of(slot: &str) -> Option<usize> {
     })
 }
 
-/// A suit's look: each piece's colour (none, as it is), its glowing parts' glow's colour (none, as they are), and
-/// the picture its jacket's drawn in (its file in the folder), if it's an imported suit.
+/// How many colours (its design's parts, each its own colour: a jacket's green, its white pattern, its orange zip) a
+/// piece is told apart into, at most.
+pub const REGIONS: usize = 4;
+
+/// A suit's look: each piece's colours, one for each part of its design (its first, its second, ...; none, as it
+/// is), its glowing parts' glow's colour (none, as they are), and the picture its jacket's drawn in (its file in the
+/// folder), if it's an imported suit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Look {
-    pub colours: [Option<[u8; 3]>; 7],
+    pub colours: [[Option<[u8; 3]>; REGIONS]; 7],
     pub glow: Option<[u8; 3]>,
     pub picture: Option<String>,
 }
@@ -57,10 +62,16 @@ fn parse_rgb(s: &str) -> Option<[u8; 3]> {
     Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
-/// A look as kept: each piece's colour (`rrggbb`, or `-`), its glow's, then its picture's file after a `|`.
+/// A look as kept: each piece's colours (each `rrggbb`, or `-`, a `/` between them), its glow's, then its picture's
+/// file after a `|`.
 pub fn encode(look: &Look) -> String {
-    let colours: Vec<String> =
-        look.colours.iter().chain(std::iter::once(&look.glow)).map(|c| c.map_or_else(|| "-".to_string(), hex)).collect();
+    let one = |c: &Option<[u8; 3]>| c.map_or_else(|| "-".to_string(), hex);
+    let colours: Vec<String> = look
+        .colours
+        .iter()
+        .map(|p| p.iter().map(one).collect::<Vec<_>>().join("/"))
+        .chain(std::iter::once(one(&look.glow)))
+        .collect();
     match &look.picture {
         Some(p) => format!("{}|{p}", colours.join(",")),
         None => colours.join(","),
@@ -75,7 +86,13 @@ pub fn decode(s: &str) -> Option<Look> {
     let mut look = Look { picture, ..Look::default() };
     for (i, c) in colours.split(',').enumerate() {
         match i {
-            i if i < PIECES.len() => look.colours[i] = parse_rgb(c),
+            // (an older look's piece one colour (no `/`): every part of it that colour)
+            i if i < PIECES.len() && !c.contains('/') => look.colours[i] = [parse_rgb(c); REGIONS],
+            i if i < PIECES.len() => {
+                for (r, one) in c.split('/').enumerate().take(REGIONS) {
+                    look.colours[i][r] = parse_rgb(one);
+                }
+            }
             i if i == PIECES.len() => look.glow = parse_rgb(c),
             _ => {}
         }
@@ -221,6 +238,39 @@ pub fn set_shop(list: Vec<(u32, Look)>) {
 
 pub fn shop(key: u32) -> Option<Look> {
     SHOP.lock().ok()?.iter().find(|s| s.0 == key).map(|s| s.1.clone())
+}
+
+/// The 3-D rider's suit's pieces' colours as it's shown (each piece's design's parts' own colours, the most of it
+/// first; none for a piece it hasn't): told by the showcase, for the shop's custom suit's rows.
+static SHOWN_REGIONS: Mutex<Vec<Vec<[u8; 3]>>> = Mutex::new(Vec::new());
+
+pub fn set_regions(regions: Vec<Vec<[u8; 3]>>) {
+    if let Ok(mut r) = SHOWN_REGIONS.lock()
+        && *r != regions
+    {
+        *r = regions;
+    }
+}
+
+pub fn regions() -> Vec<Vec<[u8; 3]>> {
+    SHOWN_REGIONS.lock().map(|r| r.clone()).unwrap_or_default()
+}
+
+/// The folder changed by the game itself (a picture deleted): looked at again at once.
+static CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn take_changed() -> bool {
+    CHANGED.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A suit's picture deleted from the folder (to the Recycle Bin, so it can be got back), its pants' picture with it,
+/// on a thread of its own. False if it isn't there.
+pub fn recycle(name: &str) -> bool {
+    let Some(p) = path(name).filter(|p| p.is_file()) else { return false };
+    if let Some(pants) = pants_of(name).and_then(|n| path(&n)) {
+        crate::custom_boards::recycle_path(pants, &CHANGED);
+    }
+    crate::custom_boards::recycle_path(p, &CHANGED)
 }
 
 // The folder of pictures.
@@ -395,8 +445,9 @@ mod tests {
     #[test]
     fn looks_kept_and_read_back() {
         let mut l = Look::default();
-        l.colours[2] = Some([0x12, 0xab, 0xff]);
-        l.colours[6] = Some([0, 0, 0]);
+        l.colours[2][0] = Some([0x12, 0xab, 0xff]);
+        l.colours[2][3] = Some([0x10, 0xab, 0xff]);
+        l.colours[6][1] = Some([0, 0, 0]);
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
         l.glow = Some([1, 2, 3]);
         assert_eq!(decode(&encode(&l)), Some(l.clone()));

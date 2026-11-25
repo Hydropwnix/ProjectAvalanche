@@ -1505,6 +1505,7 @@ fn spawn_rider(st: &mut IconStudio, job: &mut Job, rider: LoadedRider, commands:
     crate::rider::visual::set_board_glow(&mut a.characters, &rig.character_materials, job.edge);
     crate::rider::visual::set_board_texture(&mut a.characters, &mut a.images, &rig.character_materials, job.texture.as_deref());
     // (a suit in a look of the player's: shot in it)
+    crate::rider::visual::capture_suit_sources(&a.characters, &a.images, &rig.character_materials, &rig.character_slots);
     crate::rider::visual::set_suit_look(
         &mut a.characters,
         &mut a.images,

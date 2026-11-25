@@ -531,6 +531,17 @@ pub(super) fn showcase_system(
             &s.rig.character_slots,
             look.as_ref(),
         );
+        // (a custom suit shown (the shop's): its pieces' colours told to the shop, for its rows)
+        if let Some(l) = look.as_ref() {
+            let regions = crate::rider::visual::suit_regions(
+                &assets.characters,
+                &assets.images,
+                &s.rig.character_materials,
+                &s.rig.character_slots,
+                l.picture.as_deref(),
+            );
+            ssx_core::custom_suits::set_regions(regions);
+        }
     }
 
     // The camera, drawing over the cards' band.
@@ -1136,6 +1147,9 @@ fn load_and_spawn(
                     &rig.character_materials,
                     state.riders[i].board_texture.as_deref(),
                 );
+                // (its suit's pieces' pictures' data kept (it's let go of once they're drawn): its colours made from
+                // them later, as they're picked in the shop)
+                crate::rider::visual::capture_suit_sources(&assets.characters, &assets.images, &rig.character_materials, &rig.character_slots);
                 // (its suit in a look of the player's, if it is (the rider's default suit's pictures written as the
                 // custom suits' templates first, once))
                 if state.riders[i].suit_look.is_some() {

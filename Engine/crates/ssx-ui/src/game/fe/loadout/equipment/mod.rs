@@ -158,7 +158,12 @@ pub struct SuitForm {
     pub name: String,
     pub item: ssx_assets::career::store::StoreItem,
     pub look: ssx_core::custom_suits::Look,
+    /// Its rows' pieces, and the part of each piece's design each is (`ALL_PARTS`: the whole piece), as shown.
+    pub rows: Vec<(usize, usize)>,
 }
+
+/// A custom suit's row for a whole piece (its design's parts not known: all of them).
+const ALL_PARTS: usize = usize::MAX;
 
 /// What a board's drop-down is (the Custom Event Menus mod): its own rows, or the list one of them opened.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,8 +180,9 @@ pub enum FormPart {
     SuitChoice,
     /// Its rows: each piece's colour, and Purchase.
     Suit,
-    /// A piece's colour on the wheel, its brightness on the slider (its rows Confirm and Original).
-    SuitWheel(usize),
+    /// A piece's colour on the wheel (one part of its design's, or all of it: `ALL_PARTS`), its brightness on the
+    /// slider (its rows Confirm and Original).
+    SuitWheel(usize, usize),
     /// Its glow's colour on the wheel (its rows Confirm and Original).
     SuitGlow,
 }
@@ -810,7 +816,7 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             // (a piece's colour has a brightness slider under its wheel; a glow's not (always at full strength). The
             // recent colours under them (`focus` 3 on): left and right between them (each shown on the 3-D rider as
             // it's highlighted), A to take it)
-            let slider = matches!(menu.part, FormPart::SuitWheel(_));
+            let slider = matches!(menu.part, FormPart::SuitWheel(..));
             let recents = ssx_core::board_glow::recent();
             let first_recent = if recents.is_empty() { 2 } else { 3 };
             let after_wheel = if slider { 1 } else { first_recent };
@@ -948,8 +954,14 @@ pub fn take_shop_delete(fe: &mut FrontEnd) -> bool {
         return false;
     }
     let hovered = fe.equipment.hovered.filter(|h| h.0 == List::Items).map(|h| h.1);
+    // (and one of the player's own suits (imported) in the suits' jackets)
     let own = fe.equipment.shop.as_ref().is_some_and(|s| {
-        s.kind == 1 && !s.on_buttons && s.perk_menu.is_none() && hovered.is_some_and(|h| (1..=s.custom.len()).contains(&h))
+        let mine = match s.kind {
+            1 => s.custom.len(),
+            0 if s.suit_plus && s.suit_top.is_none() => s.custom_suits.len(),
+            _ => 0,
+        };
+        !s.on_buttons && s.perk_menu.is_none() && hovered.is_some_and(|h| (1..=mine).contains(&h))
     });
     if own {
         fe.equipment.shop_presses.push(ShopPress::DeleteCustom);
@@ -960,17 +972,23 @@ pub fn take_shop_delete(fe: &mut FrontEnd) -> bool {
 /// The one of the player's own boards asked to be deleted (pressed once), and when.
 static DELETE_ARMED: std::sync::Mutex<Option<(String, f64)>> = std::sync::Mutex::new(None);
 
-/// The shop's highlighted board's picture, if it's one of the player's own (its drop-down shut).
-fn hovered_custom(fe: &FrontEnd) -> Option<String> {
+/// The shop's highlighted board's (or suit's) picture, if it's one of the player's own (its drop-down shut); and
+/// whether it's a suit's.
+fn hovered_custom(fe: &FrontEnd) -> Option<(String, bool)> {
     let at = fe.equipment.hovered.filter(|h| h.0 == List::Items).map(|h| h.1)?;
-    let s = fe.equipment.shop.as_ref().filter(|s| s.kind == 1 && !s.on_buttons && s.perk_menu.is_none())?;
-    s.custom.get(at.checked_sub(1)?).cloned()
+    let s = fe.equipment.shop.as_ref().filter(|s| !s.on_buttons && s.perk_menu.is_none())?;
+    match s.kind {
+        1 => s.custom.get(at.checked_sub(1)?).cloned().map(|f| (f, false)),
+        0 if s.suit_plus && s.suit_top.is_none() => s.custom_suits.get(at.checked_sub(1)?).cloned().map(|f| (f, true)),
+        _ => None,
+    }
 }
 
 /// The highlighted one of the player's own boards deleted: its picture to the Recycle Bin (the folder looked at
 /// again once it's gone: the board out of the shop's list and the inventory).
 fn shop_delete_custom(fe: &mut FrontEnd) {
-    let Some(file) = hovered_custom(fe) else { return };
+    let Some((file, suit)) = hovered_custom(fe) else { return };
+    let what = if suit { "suit" } else { "board" };
     // (pressed twice: the first asks ("Confirm Delete"), the second, within a few seconds, deletes)
     let now = fe.time;
     let armed = DELETE_ARMED.lock().ok().and_then(|a| a.clone()).is_some_and(|(f, t)| f == file && now - t <= SELL_CONFIRM_SECS);
@@ -978,12 +996,12 @@ fn shop_delete_custom(fe: &mut FrontEnd) {
         *a = (!armed).then(|| (file.clone(), now));
     }
     if !armed {
-        fe.note(format!("equipment: the shop: custom board {file:?}: delete again to confirm"));
+        fe.note(format!("equipment: the shop: custom {what} {file:?}: delete again to confirm"));
         fe.play_sound(0);
         return;
     }
-    let deleted = ssx_core::custom_boards::recycle(&file);
-    fe.note(format!("equipment: the shop: custom board {file:?} {}", if deleted { "deleted" } else { "not deleted" }));
+    let deleted = if suit { ssx_core::custom_suits::recycle(&file) } else { ssx_core::custom_boards::recycle(&file) };
+    fe.note(format!("equipment: the shop: custom {what} {file:?} {}", if deleted { "deleted" } else { "not deleted" }));
     if deleted {
         fe.play_sound(2);
     }
@@ -1597,7 +1615,9 @@ fn sync_perk_menu(fe: &FrontEnd) {
             let mut look = f.look.clone();
             match (m.part, wheel_shown(m)) {
                 (FormPart::SuitChoice, _) => return None,
-                (FormPart::SuitWheel(p), Some((h, s, b))) => look.colours[p] = Some(ssx_core::board_glow::from_hsv(h, s, b)),
+                (FormPart::SuitWheel(p, r), Some((h, s, b))) => {
+                    set_part_colour(&mut look, p, r, Some(ssx_core::board_glow::from_hsv(h, s, b)));
+                }
                 (FormPart::SuitGlow, Some((h, s, _))) => look.glow = Some(ssx_core::board_glow::from_hsv(h, s, 1.0)),
                 _ => {}
             }
@@ -1609,7 +1629,7 @@ fn sync_perk_menu(fe: &FrontEnd) {
 /// The colour a wheel's drop-down shows (on the 3-D rider): one of the recent colours, while it's highlighted; else the
 /// wheel's (its hue, saturation and brightness; a glow's always full).
 fn wheel_shown(m: &PerkMenu) -> Option<(f32, f32, f32)> {
-    let slider = matches!(m.part, FormPart::SuitWheel(_));
+    let slider = matches!(m.part, FormPart::SuitWheel(..));
     let recent = (m.focus >= 3).then(|| ssx_core::board_glow::recent().get(usize::from(m.focus - 3)).copied()).flatten();
     let (h, s, b) = match recent {
         Some(c) => ssx_core::custom_suits::to_hsv(c),
@@ -1623,7 +1643,7 @@ pub fn perk_menu_recent(fe: &mut FrontEnd, i: usize, take: bool) {
     let Some(&c) = ssx_core::board_glow::recent().get(i) else { return };
     let mut changed = false;
     if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.wheel.is_some()) {
-        let slider = matches!(menu.part, FormPart::SuitWheel(_));
+        let slider = matches!(menu.part, FormPart::SuitWheel(..));
         let f = 3 + i.min(250) as u8;
         if take {
             let (h, s, v) = ssx_core::custom_suits::to_hsv(c);
@@ -1967,7 +1987,7 @@ fn suit_form(fe: &FrontEnd, index: usize, look: ssx_core::custom_suits::Look) ->
         None if glowing => "Custom Glowing Suit".to_string(),
         None => "Custom Suit".to_string(),
     };
-    Some(SuitForm { name, item, look })
+    Some(SuitForm { name, item, look, rows: suit_rows() })
 }
 
 /// The suits' "+" tile's drop-down: what to make.
@@ -1976,30 +1996,62 @@ fn suit_choice_menu(index: usize, form: SuitForm) -> PerkMenu {
     suit_perk_menu(index, "Custom Suit".into(), labels, 0, FormPart::SuitChoice, form, None, None)
 }
 
-/// A piece's colour as its row shows it: its swatch, or "Original" ("Picture" for an imported suit's jacket, and its
-/// pants if it has a picture for them).
-fn suit_colour_label(look: &ssx_core::custom_suits::Look, piece: usize) -> String {
+/// A custom suit's rows: each piece the 3-D rider has, each part of its design (its colours told apart: a jacket's
+/// green, its white pattern, its orange zip) a row of its own; not known yet, a row for each whole piece.
+fn suit_rows() -> Vec<(usize, usize)> {
+    let regions = ssx_core::custom_suits::regions();
+    if regions.len() != ssx_core::custom_suits::PIECES.len() || regions.iter().all(Vec::is_empty) {
+        return (0..ssx_core::custom_suits::PIECES.len()).map(|p| (p, ALL_PARTS)).collect();
+    }
+    let mut rows = Vec::new();
+    for (p, r) in regions.iter().enumerate() {
+        for k in 0..r.len().min(ssx_core::custom_suits::REGIONS) {
+            rows.push((p, k));
+        }
+    }
+    rows
+}
+
+/// A part's colour as picked (a whole piece's: its first part's).
+fn part_colour(look: &ssx_core::custom_suits::Look, piece: usize, part: usize) -> Option<[u8; 3]> {
+    look.colours[piece][if part == ALL_PARTS { 0 } else { part }]
+}
+
+/// A part's colour picked (a whole piece's: every part of it).
+fn set_part_colour(look: &mut ssx_core::custom_suits::Look, piece: usize, part: usize, colour: Option<[u8; 3]>) {
+    if part == ALL_PARTS {
+        look.colours[piece] = [colour; ssx_core::custom_suits::REGIONS];
+    } else if let Some(c) = look.colours[piece].get_mut(part) {
+        *c = colour;
+    }
+}
+
+/// A part's own colour (as the 3-D rider shows it), if it's known.
+fn part_own_colour(piece: usize, part: usize) -> Option<[u8; 3]> {
+    ssx_core::custom_suits::regions().get(piece)?.get(if part == ALL_PARTS { 0 } else { part }).copied()
+}
+
+/// A part's row: its name ("Jacket", or "Jacket 2" for a piece of more than one colour), and its colour's swatch (as
+/// picked, else its own; not known, "Original" (an imported suit's jacket "Picture")).
+fn suit_row_label(look: &ssx_core::custom_suits::Look, rows: &[(usize, usize)], piece: usize, part: usize) -> (String, String) {
     use ssx_core::custom_suits as cs;
-    match look.colours[piece] {
+    let parts = rows.iter().filter(|r| r.0 == piece).count();
+    let name = if parts > 1 && part != ALL_PARTS { format!("{} {}", cs::PIECES[piece], part + 1) } else { cs::PIECES[piece].to_string() };
+    let value = match part_colour(look, piece, part).or_else(|| part_own_colour(piece, part)) {
         Some(c) => format!("{SWATCH}{}00", cs::hex(c)),
         None => {
             let drawn = look.picture.as_deref().is_some_and(|p| piece == cs::JACKET || (piece == cs::PANTS && cs::pants_of(p).is_some()));
             if drawn { "Picture".to_string() } else { "Original".to_string() }
         }
-    }
+    };
+    (name, value)
 }
 
-/// A custom suit's Glow row (after its pieces').
-const SUIT_GLOW_ROW: usize = ssx_core::custom_suits::PIECES.len();
-
-/// A custom suit's own rows: each piece's colour, its glow's, and Purchase (its price); `cursor` the row highlighted.
-/// Made from the "+" tile, B goes back to what to make.
-fn suit_menu(index: usize, form: SuitForm, cursor: usize, env: &mut FeEnv) -> PerkMenu {
-    let mut labels: Vec<(String, String)> = ssx_core::custom_suits::PIECES
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.to_string(), suit_colour_label(&form.look, i)))
-        .collect();
+/// A custom suit's own rows: each piece's (each part of its design's) colour, its glow's, and Purchase (its price);
+/// `cursor` the row highlighted. Made from the "+" tile, B goes back to what to make.
+fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, env: &mut FeEnv) -> PerkMenu {
+    form.rows = suit_rows();
+    let mut labels: Vec<(String, String)> = form.rows.iter().map(|&(p, r)| suit_row_label(&form.look, &form.rows, p, r)).collect();
     let glow = form.look.glow.map_or_else(|| "Original".to_string(), |c| format!("{SWATCH}{}ff", ssx_core::custom_suits::hex(c)));
     labels.push(("Glow".to_string(), glow));
     labels.push(("Purchase".to_string(), env.loc.currency(form.item.cost, true)));
@@ -2011,22 +2063,31 @@ fn suit_menu(index: usize, form: SuitForm, cursor: usize, env: &mut FeEnv) -> Pe
     suit_perk_menu(index, title, labels, cursor, FormPart::Suit, form, back, None)
 }
 
-/// A piece's colour picked on the wheel (its brightness on the slider under it), or its glow's (`piece` none: the
+/// A part's colour picked on the wheel (its brightness on the slider under it), or its glow's (`part` none: the
 /// wheel alone, at full brightness); its rows Confirm and Original.
-fn suit_wheel_menu(index: usize, form: SuitForm, piece: Option<usize>, env: &mut FeEnv) -> PerkMenu {
+fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, env: &mut FeEnv) -> PerkMenu {
     use ssx_core::custom_suits as cs;
-    let (now, title, part, row) = match piece {
-        Some(p) => (form.look.colours[p], format!("{} Colour", cs::PIECES[p]), FormPart::SuitWheel(p), p),
-        None => (form.look.glow, "Glow Colour".to_string(), FormPart::SuitGlow, SUIT_GLOW_ROW),
+    let row = |form: &SuitForm| match part {
+        Some(pr) => form.rows.iter().position(|r| *r == pr).unwrap_or(0),
+        None => form.rows.len(),
     };
-    // (at its colour (or a blue to start from); a glow's at full brightness)
+    let (now, title, kind) = match part {
+        Some((p, r)) => {
+            let (name, _) = suit_row_label(&form.look, &form.rows, p, r);
+            // (at its colour as picked, else its own)
+            (part_colour(&form.look, p, r).or_else(|| part_own_colour(p, r)), format!("{name} Colour"), FormPart::SuitWheel(p, r))
+        }
+        None => (form.look.glow, "Glow Colour".to_string(), FormPart::SuitGlow),
+    };
+    // (a blue to start from, not known; a glow's at full brightness)
     let mut wheel = now.map_or((0.6, 0.75, 0.8), cs::to_hsv);
-    if piece.is_none() {
+    if part.is_none() {
         wheel.2 = 1.0;
     }
     let labels = vec![("Confirm".to_string(), String::new()), ("Original".to_string(), String::new())];
-    let back = Some(Box::new(suit_menu(index, form.clone(), row, env)));
-    suit_perk_menu(index, title, labels, 0, part, form, back, Some(wheel))
+    let at = row(&form);
+    let back = Some(Box::new(suit_menu(index, form.clone(), at, env)));
+    suit_perk_menu(index, title, labels, 0, kind, form, back, Some(wheel))
 }
 
 /// The suits' "+" tile chosen: what to make dropped down over it.
@@ -2087,10 +2148,10 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             }
         }
         FormPart::Suit => {
-            if row < cs::PIECES.len() {
-                let wheel = suit_wheel_menu(index, form, Some(row), env);
+            if let Some(&(p, r)) = form.rows.get(row) {
+                let wheel = suit_wheel_menu(index, form, Some((p, r)), env);
                 open(fe, wheel);
-            } else if row == SUIT_GLOW_ROW {
+            } else if row == form.rows.len() {
                 let wheel = suit_wheel_menu(index, form, None, env);
                 open(fe, wheel);
             } else {
@@ -2104,15 +2165,17 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
                 shop_purchase_named(fe, env, item, None, None, None, Some(look));
             }
         }
-        FormPart::SuitWheel(p) => {
-            form.look.colours[p] = match (row, menu.wheel) {
+        FormPart::SuitWheel(p, r) => {
+            let colour = match (row, menu.wheel) {
                 (0, Some((h, s, b))) => Some(ssx_core::board_glow::from_hsv(h, s, b)),
                 _ => None,
             };
-            if let Some(c) = form.look.colours[p] {
+            set_part_colour(&mut form.look, p, r, colour);
+            if let Some(c) = colour {
                 ssx_core::board_glow::add_recent(c);
             }
-            let rows = suit_menu(index, form, p, env);
+            let at = form.rows.iter().position(|x| *x == (p, r)).unwrap_or(0);
+            let rows = suit_menu(index, form, at, env);
             open(fe, rows);
         }
         FormPart::SuitGlow => {
@@ -2123,7 +2186,8 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             if let Some(c) = form.look.glow {
                 ssx_core::board_glow::add_recent(c);
             }
-            let rows = suit_menu(index, form, SUIT_GLOW_ROW, env);
+            let at = form.rows.len();
+            let rows = suit_menu(index, form, at, env);
             open(fe, rows);
         }
         _ => {}
@@ -2162,7 +2226,9 @@ fn custom_suit_watch(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
     {
         let Ok(mut w) = SUITS_LOOKED.lock() else { return };
-        if w.is_some_and(|t| t.elapsed().as_secs_f32() < 1.0) {
+        // (deleted by the game itself (to the Recycle Bin): looked at again at once)
+        let now_wanted = ssx_core::custom_suits::take_changed();
+        if !now_wanted && w.is_some_and(|t| t.elapsed().as_secs_f32() < 1.0) {
             return;
         }
         *w = Some(std::time::Instant::now());
@@ -2714,9 +2780,9 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
         (if inventory::favorites::is_favourite(u) { "Unfavorite" } else { "Favorite" }).to_string()
     });
     // (the shop: "(X) <rarity>" (the next one), and for suits "(Y) Glowing" or "(Y) Not Glowing")
-    // (the shop's own boards: "(RB) Delete" ("Confirm Delete" once pressed))
+    // (the shop's own boards and imported suits: "(RB) Delete" ("Confirm Delete" once pressed))
     let custom = shop_window_open(fe).then(|| hovered_custom(fe)).flatten();
-    let armed = DELETE_ARMED.lock().ok().and_then(|a| a.clone()).filter(|(f, t)| custom.as_ref() == Some(f) && now - t <= SELL_CONFIRM_SECS);
+    let armed = DELETE_ARMED.lock().ok().and_then(|a| a.clone()).filter(|(f, t)| custom.as_ref().map(|c| &c.0) == Some(f) && now - t <= SELL_CONFIRM_SECS);
     if armed.is_none()
         && let Ok(mut a) = DELETE_ARMED.lock()
     {

@@ -1,0 +1,294 @@
+//! A port addition (the Custom Event Menus mod): a custom suit's piece's picture told apart into its design's parts by
+//! their colours (a jacket's green, its white pattern, its orange zip), and each part coloured anew, its shading and
+//! pattern kept (each pixel as much lighter or darker than its part's own colour as it was).
+
+use crate::custom_suits::REGIONS;
+
+/// A picture's design's parts: each one's colour (in Lab), its colour as seen (sRGB) and its lightness (0 to 1, as
+/// `luma` has it), and its share of the picture; the most of it first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Regions {
+    pub centres: Vec<[f32; 3]>,
+    pub colours: Vec<[u8; 3]>,
+    pub lightness: Vec<f32>,
+    pub shares: Vec<f32>,
+}
+
+fn linear(c: u8) -> f32 {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let c = i as f32 / 255.0;
+            if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        })
+    })[usize::from(c)]
+}
+
+/// A colour (sRGB) in Lab (D65).
+pub fn lab(p: [u8; 3]) -> [f32; 3] {
+    let (r, g, b) = (linear(p[0]), linear(p[1]), linear(p[2]));
+    let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.950_47;
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.088_83;
+    let f = |t: f32| if t > 0.008_856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+    let (fx, fy, fz) = (f(x), f(y), f(z));
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+/// How far apart two colours are (Lab): their lightness counted less than their colour (a part's shading, its folds
+/// and seams, is the same part).
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let (dl, da, db) = ((a[0] - b[0]) * 0.45, a[1] - b[1], a[2] - b[2]);
+    (dl * dl + da * da + db * db).sqrt()
+}
+
+/// A pixel's lightness (0 to 1).
+pub fn luma(p: &[u8]) -> f32 {
+    (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])) / 255.0
+}
+
+/// Parts closer than this (`distance`) are one part.
+const SAME_PART: f32 = 22.0;
+/// A part less than this share of the picture is part of the one nearest it.
+const LEAST_SHARE: f32 = 0.03;
+const SAMPLES: usize = 40_000;
+
+/// A picture's (RGBA) design's parts, told apart by their colours: at most `REGIONS`, the most of it first.
+pub fn regions(px: &[u8]) -> Regions {
+    let n = px.len() / 4;
+    if n == 0 {
+        return Regions::default();
+    }
+    let step = n.div_ceil(SAMPLES).max(1);
+    let samples: Vec<([u8; 3], [f32; 3])> = (0..n)
+        .step_by(step)
+        .map(|i| {
+            let p = [px[i * 4], px[i * 4 + 1], px[i * 4 + 2]];
+            (p, lab(p))
+        })
+        .collect();
+    // (k-means from a start the same each time: the middle of them all, then each next the one farthest from those
+    // so far)
+    const K: usize = 6;
+    let mean = |v: &[&[f32; 3]]| {
+        let k = v.len().max(1) as f32;
+        let s = v.iter().fold([0.0f32; 3], |a, c| [a[0] + c[0], a[1] + c[1], a[2] + c[2]]);
+        [s[0] / k, s[1] / k, s[2] / k]
+    };
+    let all: Vec<&[f32; 3]> = samples.iter().map(|s| &s.1).collect();
+    let mut centres = vec![mean(&all)];
+    while centres.len() < K {
+        let far = samples
+            .iter()
+            .map(|s| centres.iter().map(|c| distance(*c, s.1)).fold(f32::MAX, f32::min))
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        match far {
+            Some((i, d)) if d > SAME_PART * 0.5 => centres.push(samples[i].1),
+            _ => break,
+        }
+    }
+    let nearest = |centres: &[[f32; 3]], c: [f32; 3]| {
+        centres
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (i, distance(*k, c)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(0, |m| m.0)
+    };
+    let mut owner = vec![0usize; samples.len()];
+    for _ in 0..12 {
+        for (o, s) in owner.iter_mut().zip(&samples) {
+            *o = nearest(&centres, s.1);
+        }
+        for (k, c) in centres.iter_mut().enumerate() {
+            let mine: Vec<&[f32; 3]> = samples.iter().zip(&owner).filter(|(_, o)| **o == k).map(|(s, _)| &s.1).collect();
+            if !mine.is_empty() {
+                *c = mean(&mine);
+            }
+        }
+    }
+    // (parts as near as one part's colours merged; too small ones into the nearest; the most of it first, at most
+    // `REGIONS`)
+    let mut counts = vec![0usize; centres.len()];
+    for &o in &owner {
+        counts[o] += 1;
+    }
+    let total = samples.len() as f32;
+    loop {
+        let live: Vec<usize> = (0..centres.len()).filter(|&k| counts[k] > 0).collect();
+        if live.len() <= 1 {
+            break;
+        }
+        let mut merge: Option<(usize, usize)> = None;
+        // (the smallest part under its least share, or past `REGIONS`: into its nearest)
+        let smallest = live.iter().copied().min_by_key(|&k| counts[k]).unwrap_or(0);
+        if (counts[smallest] as f32) < total * LEAST_SHARE || live.len() > REGIONS {
+            let to = live
+                .iter()
+                .copied()
+                .filter(|&k| k != smallest)
+                .min_by(|&a, &b| distance(centres[a], centres[smallest]).total_cmp(&distance(centres[b], centres[smallest])));
+            merge = to.map(|t| (smallest, t));
+        }
+        if merge.is_none() {
+            'pairs: for (i, &a) in live.iter().enumerate() {
+                for &b in &live[i + 1..] {
+                    if distance(centres[a], centres[b]) < SAME_PART {
+                        merge = Some(if counts[a] < counts[b] { (a, b) } else { (b, a) });
+                        break 'pairs;
+                    }
+                }
+            }
+        }
+        let Some((from, to)) = merge else { break };
+        let (cf, ct) = (counts[from] as f32, counts[to] as f32);
+        centres[to] = std::array::from_fn(|j| (centres[to][j] * ct + centres[from][j] * cf) / (ct + cf));
+        counts[to] += counts[from];
+        counts[from] = 0;
+        for o in &mut owner {
+            if *o == from {
+                *o = to;
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..centres.len()).filter(|&k| counts[k] > 0).collect();
+    order.sort_by(|&a, &b| counts[b].cmp(&counts[a]).then(a.cmp(&b)));
+    let mut out = Regions::default();
+    for &k in &order {
+        let mine: Vec<[u8; 3]> = samples.iter().zip(&owner).filter(|(_, o)| **o == k).map(|(s, _)| s.0).collect();
+        let m = mine.len().max(1) as f32;
+        let sum = mine.iter().fold([0.0f32; 3], |a, p| [a[0] + f32::from(p[0]), a[1] + f32::from(p[1]), a[2] + f32::from(p[2])]);
+        let colour = sum.map(|v| (v / m).round().clamp(0.0, 255.0) as u8);
+        let light = mine.iter().map(|p| luma(p)).sum::<f32>() / m;
+        out.centres.push(centres[k]);
+        out.colours.push(colour);
+        out.lightness.push(light);
+        out.shares.push(counts[k] as f32 / total);
+    }
+    out
+}
+
+/// How much each pixel of a picture (RGBA) is of each part of its design (`regions`): `REGIONS` shares a pixel (0 to
+/// 255), a pixel between parts (their edges) partly each. Worked out once for a picture, kept: colouring it anew
+/// (`recolour_with`) is quick.
+pub fn weights(px: &[u8], regions: &Regions) -> Vec<u8> {
+    let n = regions.centres.len().min(REGIONS);
+    let mut out = vec![0u8; px.len() / 4 * REGIONS];
+    let mut w = [0.0f32; REGIONS];
+    for (p, o) in px.chunks_exact(4).zip(out.chunks_exact_mut(REGIONS)) {
+        if n <= 1 {
+            o[0] = 255;
+            continue;
+        }
+        let c = lab([p[0], p[1], p[2]]);
+        let mut sum = 0.0;
+        for k in 0..n {
+            let d = distance(regions.centres[k], c) / SAME_PART;
+            w[k] = 1.0 / (1.0 + d * d * d * d);
+            sum += w[k];
+        }
+        for k in 0..n {
+            o[k] = (w[k] / sum * 255.0).round() as u8;
+        }
+    }
+    out
+}
+
+/// A picture (RGBA) coloured anew: each part of its design (`regions`, each pixel's shares of them `weights`) in its
+/// colour (none, as it is), each pixel as much lighter or darker than its part's own lightness as it was (its
+/// shading and pattern kept). Its alpha as it is.
+pub fn recolour_with(px: &mut [u8], regions: &Regions, weights: &[u8], colours: &[Option<[u8; 3]>; REGIONS]) {
+    let n = regions.centres.len().min(REGIONS);
+    if n == 0 || colours.iter().take(n).all(Option::is_none) || weights.len() != px.len() / 4 * REGIONS {
+        return;
+    }
+    let targets: Vec<Option<[f32; 3]>> = (0..n).map(|k| colours[k].map(|c| c.map(|v| f32::from(v) / 255.0))).collect();
+    let mids: Vec<f32> = regions.lightness.iter().map(|l| l.clamp(0.06, 0.94)).collect();
+    for (p, w) in px.chunks_exact_mut(4).zip(weights.chunks_exact(REGIONS)) {
+        if (0..n).all(|k| targets[k].is_none() || w[k] == 0) {
+            continue;
+        }
+        let l = luma(p);
+        let mut out = [0.0f32; 3];
+        let mut total = 0.0;
+        for k in 0..n {
+            if w[k] == 0 {
+                continue;
+            }
+            let wk = f32::from(w[k]);
+            total += wk;
+            match targets[k] {
+                Some(t) => {
+                    let mid = mids[k];
+                    for j in 0..3 {
+                        let v = if l <= mid { t[j] * (l / mid) } else { t[j] + (1.0 - t[j]) * (l - mid) / (1.0 - mid) * 0.55 };
+                        out[j] += wk * v;
+                    }
+                }
+                None => {
+                    for j in 0..3 {
+                        out[j] += wk * f32::from(p[j]) / 255.0;
+                    }
+                }
+            }
+        }
+        if total <= 0.0 {
+            continue;
+        }
+        for j in 0..3 {
+            p[j] = (out[j] / total * 255.0).clamp(0.0, 255.0).round() as u8;
+        }
+    }
+}
+
+/// `recolour_with`, its shares worked out for it.
+pub fn recolour(px: &mut [u8], regions: &Regions, colours: &[Option<[u8; 3]>; REGIONS]) {
+    let w = weights(px, regions);
+    recolour_with(px, regions, &w, colours);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(parts: &[([u8; 3], usize)]) -> Vec<u8> {
+        let mut px = Vec::new();
+        for (i, (c, n)) in parts.iter().enumerate() {
+            for j in 0..*n {
+                // (a little shading in each)
+                let s = ((j + i) % 7) as u8 * 3;
+                px.extend([c[0].saturating_sub(s), c[1].saturating_sub(s), c[2].saturating_sub(s), 255]);
+            }
+        }
+        px
+    }
+
+    #[test]
+    fn a_jacket_told_apart_and_coloured() {
+        let green = [30, 150, 90];
+        let white = [235, 238, 236];
+        let orange = [240, 120, 20];
+        let px = picture(&[(green, 6000), (white, 3000), (orange, 600)]);
+        let r = regions(&px);
+        assert_eq!(r.colours.len(), 3, "{r:?}");
+        assert!(r.colours[0][1] > r.colours[0][0], "green first: {r:?}");
+        assert!(r.colours[1][0] > 200, "white second: {r:?}");
+        let mut out = px.clone();
+        recolour(&mut out, &r, &[Some([200, 20, 20]), None, None, None]);
+        // (the green now red, the white and orange as they were)
+        assert!(out[0] > out[1] && out[0] > 100, "{:?}", &out[..4]);
+        let w = 6000 * 4;
+        assert!((i32::from(out[w]) - i32::from(px[w])).abs() <= 2);
+        let o = 9000 * 4;
+        assert!((i32::from(out[o]) - i32::from(px[o])).abs() <= 2);
+        assert_eq!(out[3], 255);
+    }
+
+    #[test]
+    fn one_colour_one_part() {
+        let px = picture(&[([40, 40, 45], 5000)]);
+        let r = regions(&px);
+        assert_eq!(r.colours.len(), 1);
+    }
+}

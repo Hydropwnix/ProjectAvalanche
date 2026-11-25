@@ -1,6 +1,7 @@
 pub mod board_glow;
 pub mod custom_boards;
 pub mod custom_suits;
+pub mod suit_colours;
 pub mod custom_music;
 pub mod icon_studio;
 pub mod master;
