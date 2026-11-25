@@ -2787,6 +2787,7 @@ fn gear_frame(out: &mut Vec<Command>) {
                 *held = (*held - dt * FRAME_FADE_RATE).max(0.0);
                 *held
             });
+            ssx_core::rider_showcase::found_clip(cur);
             draw_frame(out, cur, a, inner, now);
             return;
         }
@@ -2815,6 +2816,8 @@ fn gear_frame(out: &mut Vec<Command>) {
         }
         Err(_) => alpha,
     };
+    // (the rider's view shown within the frame as drawn, wherever it's on its way: its rider and snow never past it)
+    ssx_core::rider_showcase::found_clip(rect);
     draw_frame(out, rect, alpha, inner, now);
 }
 
@@ -2826,6 +2829,8 @@ static VIEW_FILL_AT: std::sync::Mutex<Option<(usize, Option<[f32; 4]>, f32)>> = 
 /// the 3D rider, put in among the draws where its card's drawn.
 fn view_fill(out: &mut Vec<Command>) {
     let Some((at, rect, shown)) = VIEW_FILL_AT.lock().ok().and_then(|mut f| f.take()) else { return };
+    // (the view's frame drawn (on the gear steps, or on its way between them and the card): filling it as it moves)
+    let rect = if FRAME_NOW.lock().is_ok_and(|f| f.is_some()) { None } else { rect };
     let (rect, alpha) = match rect {
         // (inside the highlighted card's inner frame: within its line (3 pixels), never past it)
         Some(r) => match INNER_LAST.lock().ok().and_then(|f| *f) {

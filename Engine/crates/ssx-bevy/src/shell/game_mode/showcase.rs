@@ -587,9 +587,10 @@ pub(super) fn showcase_system(
             let (qx, qy) = ((x1.clamp(0.0, 1.0) * ww) as u32, (y1.clamp(0.0, 1.0) * wh) as u32);
             (qx > px + 1 && qy > py + 1).then_some((px, py, qx, qy))
         });
-        // (on the rider step, only the part within the highlighted card's inner frame drawn: the view cut to it, the
-        // camera's picture cut the same (the rider where it would be, not squeezed in))
-        let clip = if gear { None } else { ssx_core::rider_showcase::clip() };
+        // (only the part within the frame round it drawn (the highlighted card's inner frame on the rider step, the
+        // view's frame on the gear steps and on the way between them): the view cut to it, the camera's picture cut
+        // the same (the rider where it would be, not squeezed in))
+        let clip = ssx_core::rider_showcase::clip();
         let cut = full.zip(clip).and_then(|((px, py, qx, qy), [c0, d0, c1, d1])| {
             let (cx, cy) = (((c0 * ww).max(0.0) as u32).max(px), ((d0 * wh).max(0.0) as u32).max(py));
             let (ex, ey) = (((c1 * ww).max(0.0) as u32).min(qx), ((d1 * wh).max(0.0) as u32).min(qy));
