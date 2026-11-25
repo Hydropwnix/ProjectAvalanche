@@ -4394,7 +4394,22 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         let key = (card.x0.round() as i32, (card.y1 - card.y0).round() as i32);
         let kept = ANCHORS.lock().ok().and_then(|a| *a).filter(|a| a.0 == key);
         let start_top = kept.map_or(start_top, |a| a.1);
-        let (x0, y0) = (card.x0, start_top + GEAR_DROP_PX);
+        // (the view's left edge under the header's first breadcrumb's box (EXPLORE)'s, as the rider step's highlighted
+        // card's is: everything here placed from it (the options, Start Run, the Survival box, the highlights) goes
+        // with it; with no breadcrumb, the menu's card's)
+        let crumb = gear_crumb(player).and_then(|c| {
+            player
+                .children(c)
+                .into_iter()
+                .map(|(_, k)| k)
+                .filter(|&k| {
+                    player.get(k).is_some_and(|i| i.name != "mcVapor" && i.visible && i.cxform.mult[3] >= 0.05)
+                })
+                .filter_map(|k| win(k))
+                .map(|b| b.x0)
+                .reduce(f32::min)
+        });
+        let (x0, y0) = (crumb.unwrap_or(card.x0), start_top + GEAR_DROP_PX);
         let x1 = x0 + u * GEAR_VIEW_WIDTH;
         let column = x1 + gap;
         let bottom = surv.y1;
@@ -10745,4 +10760,37 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
 /// A stat's bar: its `mcBacker` (or, as its timeline has it later, `mcBacker_green`).
 fn bar_of(player: &Player, stat: InstanceId) -> Option<InstanceId> {
     find_below(player, stat, "mcBacker", 1).or_else(|| find_below(player, stat, "mcBacker_green", 1))
+}
+
+/// The header's first breadcrumb (`mcCrumb0` in `mcBreadcrumb`: EXPLORE) on the equipment screen, as last found.
+static GEAR_CRUMB: std::sync::Mutex<(Option<InstanceId>, u32)> = std::sync::Mutex::new((None, 0));
+
+/// The header's first breadcrumb (the gear steps' view lined up under its box): looked for again now and then while
+/// it's not there.
+fn gear_crumb(player: &Player) -> Option<InstanceId> {
+    let ok = |id: InstanceId| {
+        player.get(id).is_some_and(|i| {
+            i.name == "mcCrumb0" && i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name == "mcBreadcrumb")
+        })
+    };
+    let mut guard = GEAR_CRUMB.lock().ok()?;
+    if let Some(c) = guard.0.filter(|&c| ok(c)) {
+        return Some(c);
+    }
+    guard.0 = None;
+    guard.1 = guard.1.wrapping_add(1);
+    if guard.1 % 15 != 1 {
+        return None;
+    }
+    let mut stack: Vec<(InstanceId, usize)> = player.levels.values().map(|&r| (r, 0)).collect();
+    while let Some((id, depth)) = stack.pop() {
+        if ok(id) {
+            guard.0 = Some(id);
+            return Some(id);
+        }
+        if depth < 14 {
+            stack.extend(player.children(id).into_iter().map(|(_, c)| (c, depth + 1)));
+        }
+    }
+    None
 }
