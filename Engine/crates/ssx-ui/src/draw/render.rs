@@ -581,13 +581,20 @@ impl Renderer {
                     .or_else(|| lit_look(player, id, inst))
                     .or_else(|| event_tab_look(player, id, inst))
                     .unwrap_or(inst.cxform);
-                // (Start Run not highlighted: as solid as the other options (the game fades it), its box a little
-                // more solid than its picture)
-                if (0.05..0.99).contains(&own.mult[3]) && start_run_faded_part(player, inst) {
+                // (Start Run not highlighted: as solid as the other options (the game fades it))
+                if (0.3..0.99).contains(&own.mult[3]) && start_run_faded_part(player, inst) {
                     own.mult[3] = 1.0;
                 }
-                if start_run_faded_part(player, inst) && start_run_box(player, inst) {
-                    own.mult[3] *= START_BOX_SOLID;
+                // (the event tab on the gear steps: no glowing border, its panel the options' see-through blue)
+                match event_tab_panel(inst) {
+                    Some(true) => own.mult[3] = 0.0,
+                    Some(false) => {
+                        own.mult[..3].copy_from_slice(&[0.0; 3]);
+                        own.add[..3].copy_from_slice(&EVENT_TAB_FILL);
+                        own.mult[3] = EVENT_TAB_FILL_ALPHA;
+                        own.add[3] = 0.0;
+                    }
+                    None => {}
                 }
                 let mut cx = inh.cx.concat(&own);
                 if plain_edge {
@@ -3309,6 +3316,24 @@ fn event_tab_look(player: &Player, id: InstanceId, inst: &Instance) -> Option<Cx
         }
     }
     None
+}
+
+/// The event tab's panel on the gear steps: the options' boxes' see-through blue (their colour, how solid).
+const EVENT_TAB_FILL: [f32; 3] = [33.0 / 255.0, 75.0 / 255.0, 92.0 / 255.0];
+const EVENT_TAB_FILL_ALPHA: f32 = 0.6;
+
+/// A port addition: a part of the event tab's panel on the gear steps (directly in it): its glowing border (true: any
+/// of its `mcPanelGlow…`) or its fill (false: its `mcPanelFill…`).
+fn event_tab_panel(inst: &Instance) -> Option<bool> {
+    if !GEAR_STEPS_UP.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let glow = inst.name.starts_with("mcPanelGlow");
+    if !glow && !inst.name.starts_with("mcPanelFill") {
+        return None;
+    }
+    let tab = TAB.lock().ok().and_then(|t| *t)?;
+    (inst.parent == Some(tab)).then_some(glow)
 }
 
 /// The room round an option's box seen, each side, within its picture (its height's: half the gap between them).
@@ -10813,46 +10838,6 @@ fn gear_crumb(player: &Player) -> Option<InstanceId> {
         }
     }
     None
-}
-
-/// Start Run's box unhighlighted: its picture's see-through parts made this much more solid.
-const START_BOX_SOLID: f32 = 1.35;
-
-/// Frames Start Run has been drawn one way (highlighted or not) and its clips been on the other's frames.
-static START_RUN_ODD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// A port addition: Start Run on the gear steps kept on its frames as it's drawn: its clip and its box on their
-/// "selected" frames while it's highlighted, "unselected" while not (the menus can leave its box on its highlighted
-/// frames (glowing, its title faded) with the highlight elsewhere). Only once it's been odd a moment (the menus' own
-/// change to it is let go through first). Run after the menus each frame.
-pub fn settle_start_run(lib: &Library, player: &mut Player) {
-    let odd = |n: u32| START_RUN_ODD.store(n, std::sync::atomic::Ordering::Relaxed);
-    if !GEAR_STEPS_UP.load(std::sync::atomic::Ordering::Relaxed) {
-        odd(0);
-        return;
-    }
-    let Some(root) = GEAR_ROOT.lock().ok().and_then(|r| *r) else { return };
-    let Some(advance) = find_below(player, root, "mcSlots", 1).and_then(|s| find_below(player, s, "mcAdvance", 1)) else {
-        return;
-    };
-    let backer = find_below(player, advance, "mcBackerContainer", 1).and_then(|c| find_below(player, c, "mcBacker", 1));
-    let want = if START_RUN_LIT.load(std::sync::atomic::Ordering::Relaxed) { "selected" } else { "unselected" };
-    let parts: Vec<InstanceId> = std::iter::once(advance).chain(backer).collect();
-    let wrong: Vec<InstanceId> =
-        parts.into_iter().filter(|&p| timeline_section(player, p).is_some_and(|s| s != want)).collect();
-    if wrong.is_empty() {
-        odd(0);
-        return;
-    }
-    let n = START_RUN_ODD.load(std::sync::atomic::Ordering::Relaxed) + 1;
-    if n < 20 {
-        odd(n);
-        return;
-    }
-    odd(0);
-    for p in wrong {
-        player.goto_label(lib, p, want, true);
-    }
 }
 
 /// A stat's bar drawn comparing (as the menus draw it, when they compare): its fill (`mcFill`) what's equipped's length

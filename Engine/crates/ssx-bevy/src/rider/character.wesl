@@ -18,6 +18,25 @@ var<private> light: gl::GameLight;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var specular_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var ambient_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var<storage, read> level: gl::LevelLight;
+// (the Custom Event Menus mod: the screen's tone map (its curve, the lighting's multiplier and the exposure it's adapted
+// to), for a board's glow: the post chain's LDR tone-map buffer)
+struct GlowTonemap {
+    hable_a: vec4<f32>,
+    hable_b: vec4<f32>,
+    exposure: vec4<f32>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(122) var<storage, read> glow_tonemap: GlowTonemap;
+
+// The scene's value that the screen's tone map takes to `want` (each channel, as the tone map writes it before its
+// square root): its curve run backwards (its fraction solved as a quadratic), before the exposure.
+fn tonemap_inverse(want: vec3<f32>, h: GlowTonemap) -> vec3<f32> {
+    let y = min(want, vec3(0.985)) / h.hable_b.z + h.hable_b.y;
+    let p = min(h.hable_a.x * (y - 1.0), vec3(-1e-6));
+    let q = h.hable_a.y * y - h.hable_a.z;
+    let r = h.hable_b.x * y - h.hable_a.w;
+    let d = max(q * q - 4.0 * p * r, vec3(0.0));
+    return max((-q - sqrt(d)) / (2.0 * p), vec3(0.0));
+}
 
 fn pow_safe(x: f32, y: f32) -> f32 {
     return exp2(y * log2(max(x, 1e-7)));
@@ -147,9 +166,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             if params.board.w != 0.0 {
                 let packed = u32(round(params.board.z));
                 let srgb = vec3(f32((packed >> 16u) & 255u), f32((packed >> 8u) & 255u), f32(packed & 255u)) / 255.0;
-                // (its colour kept as it's made stronger: the brighter it's drawn, the more its weaker parts held back
-                // (raised to a higher power), so the screen's highlights (where every part runs out at white) don't
-                // turn a red orange yellow; and drawn in place of the rail, not added over its own colour)
+                // (drawn in place of the rail, not added over its own colour; on the screen in its colour as picked)
                 let strength = abs(params.board.w);
                 // (its colour as picked, its brightest channel at 1, and how bright the slider says (0.3 to 1))
                 let lin = pow(srgb, vec3(2.2));
@@ -158,25 +175,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let b = 0.3 + 0.7 * (1.0 - exp(-strength / 12.0));
                 // (its share cubed: across the top's and base's triangles that reach a rail, it falls away at once)
                 let sides = board_sides * board_sides * board_sides;
-                if params.board.w > 0.0 {
-                    // (a run: the screen's tone mapping takes each channel to white on its own, so the stronger it's
-                    // drawn the more its weaker parts are held back (raised to a higher power), keeping its colour:
-                    // past the slider's old strong end (60) held back further still, so its weaker parts reach the
-                    // screen as they did there and its colour stays (not a red orange turning yellow))
-                    let past = max(log2(strength / 60.0), 0.0);
-                    let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0) + 0.85 * past));
-                    // (twice as strong as picked: the screen's bloom spreading more of it round the rails as a glow)
-                    let glow = edge * strength * 2.0 / max(light.misc.y, 1e-6);
-                    col = mix(col, glow, sides);
+                // (a slight bloom: a soft light of its colour a little way onto the top and base round the rails, a
+                // little wider and brighter the stronger it is)
+                let halo = pow(board_sides, mix(2.6, 1.8, b)) * (1.0 - sides);
+                let tm = glow_tonemap;
+                let k = tm.exposure.x * tm.exposure.y;
+                if params.board.w > 0.0 && k > 0.0 && tm.hable_b.z > 0.0 {
+                    // (a run: the screen's tone map takes each channel towards white on its own (a strong red orange
+                    // turning yellow), so the glow drawn as the value the tone map takes to its colour on the screen,
+                    // as picked, as bright as the slider says (the screen's square-rooted output its sRGB))
+                    // (as bright on the screen as in the menus' 3-D view)
+                    let shown = srgb / max(max(srgb.r, srgb.g), max(srgb.b, 1e-4)) * min(pow(b, 1.0 / 2.2), 0.98);
+                    let want = shown * shown;
+                    col = mix(col, tonemap_inverse(want, tm) / k, sides);
+                    col += tonemap_inverse(want * (0.3 * halo), tm) / k;
+                } else if params.board.w > 0.0 {
+                    // (no tone map known yet (its first frame): as strong as picked, its weaker parts held back)
+                    let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0)));
+                    col = mix(col, edge * min(strength, 60.0) * 2.0 / max(light.misc.y, 1e-6), sides);
                 } else {
                     // (the menus' 3-D view: no bloom, no tone mapping (each channel stopping at white), so its colour
                     // drawn as picked, its brightest channel as bright as the slider says)
                     col = mix(col, hue * b, sides);
+                    col += hue * (0.22 * b) * halo;
                 }
-                // (a slight bloom: a soft light of its colour a little way onto the top and base round the rails, a
-                // little wider and brighter the stronger it is)
-                let halo = pow(board_sides, mix(2.6, 1.8, b)) * (1.0 - sides);
-                col += hue * (0.22 * b) * halo;
             }
         }
         col += holo_glow * albedo;

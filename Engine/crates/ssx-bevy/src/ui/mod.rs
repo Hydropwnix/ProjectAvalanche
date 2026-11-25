@@ -420,7 +420,6 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
     ssx_ui::render::relayout_rider_list(&s.lib, &mut s.player, (size.x, size.y), s.scale_mode);
     ssx_ui::render::relayout_view_more(&s.lib, &mut s.player);
     ssx_ui::render::relayout_stat_numbers(&s.lib, &mut s.player);
-    ssx_ui::render::settle_start_run(&s.lib, &mut s.player);
     if let Some(note) = ssx_ui::render::take_view_more_note() {
         info!("{note}");
     }

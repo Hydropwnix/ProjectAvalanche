@@ -127,6 +127,7 @@ impl LoadedPart {
                 local_lights: crate::render::lighting::local::LOCAL_LIGHT_BUFFER,
                 local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
                 frame: crate::rider::material::RIDER_FRAME,
+                ldr_tonemap: crate::render::objects::material::LDR_TONEMAP_BUFFER,
                 shadow_pass: spec.shadow_pass,
             },
         };
