@@ -205,7 +205,12 @@ impl SfxEngine {
 
     pub fn game_pause(&mut self, paused: bool) {
         for class in PAUSE_CLASSES {
-            self.set_global(&format!("{class}_send_pause_on"), if paused { 2 } else { 1 });
+            let name = format!("{class}_send_pause_on");
+            if self.aems.id(&name).is_none() {
+                let ms = self.aems.now_ms;
+                self.aems.log.push(crate::sfx_aems::LogLine { ms, text: format!("pause: no global {name}") });
+            }
+            self.set_global(&name, if paused { 2 } else { 1 });
         }
     }
 

@@ -31,6 +31,10 @@ impl Graph {
             let slot = self.order[k];
             let Some(mut v) = self.voices[slot].take() else { continue };
             if Self::paused(&v) {
+                // (the meter on: paused voices named in its line, to find sounds held silent)
+                if let Some((_, m)) = self.meter.as_mut() {
+                    m.entry(format!("[paused] {}", v.name)).or_default().1 += BLOCK;
+                }
                 self.voices[slot] = Some(v);
                 continue;
             }
@@ -56,7 +60,7 @@ impl Graph {
             if *n % self.meter_blocks == 0 {
                 let line: Vec<String> = m
                     .iter()
-                    .filter(|e| e.1.0 > 0.0)
+                    .filter(|e| e.1.0 > 0.0 || e.0.starts_with("[paused]"))
                     .map(|(k, (s, c))| format!("{k} {:.4}", (s / *c as f64).sqrt()))
                     .collect();
                 self.log.push(format!("meter {}", line.join(", ")));
