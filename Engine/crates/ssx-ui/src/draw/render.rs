@@ -3655,8 +3655,9 @@ impl Renderer {
         if alpha <= 0.001 || pic.width() < 8.0 || pic.height() < 8.0 {
             return;
         }
+        // (as tall as Start Run's box (its top and bottom); its ends an option's picture's room in, as theirs are)
         let room = pic.height() * OPTION_ROOM;
-        let r = RectF::new(pic.x0 + room, pic.y0 + room, pic.x1 - room, pic.y1 - room);
+        let r = RectF::new(pic.x0 + room, pic.y0, pic.x1 - room, pic.y1);
         // (its edge as thick as the options' (2 pixels on a box 118 tall))
         let t = (r.height() * 2.0 / 118.0).max(1.0);
         let quad = |m: &mut Mesh, x0: f32, y0: f32, x1: f32, y1: f32| {
