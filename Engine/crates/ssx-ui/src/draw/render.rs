@@ -10659,20 +10659,23 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
             let digits: String = src[at + 3..].chars().take_while(char::is_ascii_digit).collect();
             (!digits.is_empty()).then(|| (at, at + 3 + digits.len(), digits))
         });
-        let Some((from, to, digits)) = cut else { continue };
-        let html = player.text_state(label).is_some_and(|t| t.html);
-        let name = format!("{}{}", &src[..from], &src[to..]);
-        player.set_text(lib, label, &name, html);
-        // (its own field: made once, a copy of the label, at the top of the title's depths)
-        let field = match find_below(player, title, "__paStatNumber", 1) {
-            Some(f) => f,
-            None => {
-                let depth = player.next_highest_depth(title).max(100);
-                let Some(f) = player.duplicate_movie_clip(lib, label, "__paStatNumber", depth) else { continue };
-                f
-            }
-        };
-        player.set_text(lib, field, &format!("<p align=\"right\"><font color=\"#FFFFFF\">+{digits}</font></p>"), true);
+        if let Some((from, to, digits)) = cut {
+            let html = player.text_state(label).is_some_and(|t| t.html);
+            let name = format!("{}{}", &src[..from], &src[to..]);
+            player.set_text(lib, label, &name, html);
+            // (its own field: made once, a copy of the label, at the top of the title's depths)
+            let field = match find_below(player, title, "__paStatNumber", 1) {
+                Some(f) => f,
+                None => {
+                    let depth = player.next_highest_depth(title).max(100);
+                    let Some(f) = player.duplicate_movie_clip(lib, label, "__paStatNumber", depth) else { continue };
+                    f
+                }
+            };
+            player.set_text(lib, field, &format!("<p align=\"right\"><font color=\"#FFFFFF\">+{digits}</font></p>"), true);
+        }
+        // (placed and coloured each frame: the bar may move or be tinted)
+        let Some(field) = find_below(player, title, "__paStatNumber", 1) else { continue };
         // (its right edge the bar's: the bar's in the stat's space, then the title's)
         let (Some(bi), Some(ti), Some(li)) = (player.get(backer), player.get(title), player.get(label)) else { continue };
         let bar = player.local_bounds(lib, backer).transform(&bi.matrix);
@@ -10688,9 +10691,26 @@ pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
         }
         let m = Mat2d::translate(bar_right - fb.x1, 0.0).mul(&lm);
         let visible = li.visible;
+        // (white whatever the bar's tinted with: its parents' colour change undone (their alpha kept, so it fades
+        // with them))
+        let mut tint = Cxform::IDENTITY;
+        let mut up = player.get(field).and_then(|i| i.parent);
+        while let Some(p) = up {
+            let Some(pi) = player.get(p) else { break };
+            tint = pi.cxform.concat(&tint);
+            up = pi.parent;
+        }
+        let mut undo = Cxform::IDENTITY;
+        for c in 0..3 {
+            if tint.mult[c].abs() > 0.01 {
+                undo.mult[c] = 1.0 / tint.mult[c];
+                undo.add[c] = -tint.add[c] / tint.mult[c];
+            }
+        }
         if let Some(f) = player.get_mut(field) {
             f.matrix = m;
             f.visible = visible;
+            f.cxform = undo;
             f.transformed_by_script = true;
         }
     }
