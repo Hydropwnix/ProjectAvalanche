@@ -13,8 +13,7 @@ pub type Glow = [u8; 4];
 
 /// An older line's brightness (`rrggbb`, before there was a slider): as bright as the glow was then.
 const FIRST_BRIGHTNESS: u8 = 34;
-/// How bright the glow is at the slider's ends (the colour's values times this, as the shader adds it).
-const DIMMEST: f32 = 1.0;
+/// How bright a glow is (the colour's values times this, as the shader adds it).
 const BRIGHTEST: f32 = 160.0;
 
 static GLOWS: Mutex<Option<BTreeMap<(u32, u8), Glow>>> = Mutex::new(None);
@@ -71,10 +70,10 @@ pub fn parse_hex(s: &str) -> Option<Glow> {
     }
 }
 
-/// How strong a glow is as the shader adds it (its colour's values times this).
-pub fn strength(c: Glow) -> f32 {
-    // (evenly by the eye along the slider: each step the same share stronger)
-    DIMMEST * (BRIGHTEST / DIMMEST).powf(f32::from(c[3]) / 255.0)
+/// How strong a glow is as the shader adds it (its colour's values times this): always at full strength (the
+/// brightness a glow was bought with, from when there was a slider for it, no longer counts).
+pub fn strength(_c: Glow) -> f32 {
+    BRIGHTEST
 }
 
 /// The slider's place (0 to 1) as a glow's brightness.
@@ -215,6 +214,49 @@ pub fn set_name(key: u32, src: u8, name: Option<String>) {
         };
         let Some(p) = names_path() else { return };
         let text: String = m.iter().map(|((k, s), n)| format!("{k:08x} {s}\t{n}\n")).collect();
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(p, text);
+    });
+}
+
+/// The colours last picked on the shop's colour wheels (a board's glow, a custom suit's piece or glow), the latest
+/// first: shown under the wheel to pick again. Kept in %LOCALAPPDATA%\Project Avalanche\recent_colours.txt.
+pub const RECENT_KEPT: usize = 8;
+static RECENT: Mutex<Option<Vec<[u8; 3]>>> = Mutex::new(None);
+
+fn recent_path() -> Option<std::path::PathBuf> {
+    let dir = std::env::var_os("LOCALAPPDATA")?;
+    Some(std::path::Path::new(&dir).join("Project Avalanche").join("recent_colours.txt"))
+}
+
+fn with_recent<R>(f: impl FnOnce(&mut Vec<[u8; 3]>) -> R) -> R {
+    let mut g = RECENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let v = g.get_or_insert_with(|| {
+        let text = recent_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        text.split_whitespace()
+            .filter_map(|w| u32::from_str_radix(w.trim_start_matches('#'), 16).ok().filter(|_| w.len() >= 6))
+            .map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+            .take(RECENT_KEPT)
+            .collect()
+    });
+    f(v)
+}
+
+/// The recent colours, the latest first.
+pub fn recent() -> Vec<[u8; 3]> {
+    with_recent(|v| v.clone())
+}
+
+/// A colour picked: first among the recent ones (once).
+pub fn add_recent(c: [u8; 3]) {
+    with_recent(|v| {
+        v.retain(|x| *x != c);
+        v.insert(0, c);
+        v.truncate(RECENT_KEPT);
+        let Some(p) = recent_path() else { return };
+        let text: String = v.iter().map(|c| format!("{:02x}{:02x}{:02x}\n", c[0], c[1], c[2])).collect();
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }

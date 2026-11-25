@@ -10023,6 +10023,15 @@ static COLOUR_WHEEL: std::sync::Mutex<Option<(f32, f32, f32, u8)>> = std::sync::
 static WHEEL_DRAWN: std::sync::Mutex<Option<(f32, f32, f32)>> = std::sync::Mutex::new(None);
 /// Its brightness slider (under the wheel) as drawn (window pixels).
 static SLIDER_DRAWN: std::sync::Mutex<Option<RectF>> = std::sync::Mutex::new(None);
+/// The recent colours' swatches (under the wheel) as drawn (window pixels).
+static RECENT_DRAWN: std::sync::Mutex<Vec<RectF>> = std::sync::Mutex::new(Vec::new());
+
+/// The recent colour under the mouse (which), if any.
+pub fn colour_recent_at(at: (f32, f32)) -> Option<usize> {
+    let stage = POINTER_MAP.lock().ok().and_then(|m| m.as_ref().map(|m| m.stage))?;
+    let (x, y) = stage.apply(at.0, at.1);
+    RECENT_DRAWN.lock().ok()?.iter().position(|r| r.contains(x, y))
+}
 
 /// The wheel's hue, saturation and strength, and the part the keys and pad are on (0 the wheel, 1 the slider, 2 the
 /// rows: that one edged).
@@ -10033,6 +10042,9 @@ pub fn set_colour_wheel(wheel: Option<(f32, f32, f32, u8)>) {
         }
         if let Ok(mut d) = SLIDER_DRAWN.lock() {
             *d = None;
+        }
+        if let Ok(mut d) = RECENT_DRAWN.lock() {
+            d.clear();
         }
     }
     if let Ok(mut w) = COLOUR_WHEEL.lock() {
@@ -10259,7 +10271,13 @@ impl Renderer {
         // (and its strength's slider under it, named over it)
         let slider_h = (size * 0.8).round();
         let label_h = (head_size * 1.5).round();
-        let wheel_h = if wheel.is_some() { wheel_d + pad + label_h + slider_h + pad * 0.8 } else { 0.0 };
+        // (a colour's brightness slider (a glow's none: always at full strength), then the recent colours, under the
+        // wheel)
+        let slider_room = if glow_wheel { 0.0 } else { label_h + slider_h + pad * 0.8 };
+        let recents = if wheel.is_some() { ssx_core::board_glow::recent() } else { Vec::new() };
+        let chip = (row_h * 0.62).round();
+        let recent_room = if recents.is_empty() { 0.0 } else { label_h + chip + pad * 0.8 };
+        let wheel_h = if wheel.is_some() { wheel_d + pad * 1.5 + slider_room + recent_room } else { 0.0 };
         let swatch_w = if wheel.is_some() { row_h * 1.2 } else { 0.0 };
         let w = (pad * 2.0 + name_w + gap + price_w.max(swatch_w))
             .max(pad * 2.0 + head_w)
@@ -10373,65 +10391,94 @@ impl Renderer {
                     *d = Some((cx, cy, rad));
                 }
             }
-            // (the glow's strength: "Glow Strength" over a slider from a faint glow at its left to a strong one at its
-            // right (the colour always as picked, glowing more and more round it), a handle where it's set)
-            let label_base = cy + rad + pad * 0.9 + head_size;
-            if r.y1 >= label_base {
-                let text = if glow_wheel { "Glow Strength" } else { "Brightness" };
+            if let Ok(mut d) = SLIDER_DRAWN.lock() {
+                *d = None;
+            }
+            // (a label over a part under the wheel, its middle at the wheel's)
+            let label = |this: &mut Self, layers: &mut TextLayers, text: &str, base: f32| {
+                if r.y1 < base {
+                    return;
+                }
                 let ink = [OPTION_INK[0] * 1.6, OPTION_INK[1] * 1.4, OPTION_INK[2] * 1.3, alpha];
                 let mut x = cx - perk_text_width(&fonts, text, head_size) * 0.5;
                 for c in text.chars() {
                     if let Some((f, g)) = fonts.glyph(c) {
-                        let glyph = TextGlyph { font: f, index: g, size: head_size, at: (x, label_base), color: ink };
-                        self.text_glyph(&glyph, &Mat2d::IDENTITY, &plain, None, &mut layers);
+                        let glyph = TextGlyph { font: f, index: g, size: head_size, at: (x, base), color: ink };
+                        this.text_glyph(&glyph, &Mat2d::IDENTITY, &plain, None, layers);
                     }
                     x += fonts.advance(c, head_size);
                 }
-            }
-            let sy0 = cy + rad + pad * 0.9 + label_h;
-            let bar = RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55);
-            if r.y1 >= bar.y1 + slider_h * 0.3 {
-                const STEPS: u32 = 32;
-                let colour = wheel_rgb(hue, sat);
-                for k in 0..STEPS {
-                    let (f0, f1) = (k as f32 / STEPS as f32, (k + 1) as f32 / STEPS as f32);
-                    let f = (f0 + f1) * 0.5;
-                    let (x0, x1) = (bar.x0 + bar.width() * f0, bar.x0 + bar.width() * f1 + 0.5);
-                    // (a colour's brightness: from black at its left to the colour at its right)
-                    if !glow_wheel {
+            };
+            let below = cy + rad + pad * 0.9;
+            // (a colour's brightness: "Brightness" over a slider from black at its left to the colour at its right, a
+            // handle where it's set)
+            if !glow_wheel {
+                label(self, &mut layers, "Brightness", below + head_size);
+                let sy0 = below + label_h;
+                let bar = RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55);
+                if r.y1 >= bar.y1 + slider_h * 0.3 {
+                    const STEPS: u32 = 32;
+                    for k in 0..STEPS {
+                        let (f0, f1) = (k as f32 / STEPS as f32, (k + 1) as f32 / STEPS as f32);
+                        let f = (f0 + f1) * 0.5;
+                        let (x0, x1) = (bar.x0 + bar.width() * f0, bar.x0 + bar.width() * f1 + 0.5);
                         let mut m = Mesh::default();
                         quad(&mut m, [x0, bar.y0, x1, bar.y1]);
                         solid(out, m, picked_rgb(hue, sat, f), alpha);
+                    }
+                    solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
+                    // (the keys and pad on it: a lit edge round it)
+                    if focus == 1 {
+                        let d = px.max(1.0) * 3.0;
+                        let edge = RectF::new(bar.x0 - d, bar.y0 - d - slider_h * 0.22, bar.x1 + d, bar.y1 + d + slider_h * 0.22);
+                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 1.5), OPTION_LIT_EDGE, alpha);
+                    }
+                    let hx = bar.x0 + bar.width() * bright;
+                    let (hw, hy0, hy1) = (slider_h * 0.22, bar.y0 - slider_h * 0.22, bar.y1 + slider_h * 0.22);
+                    let handle = RectF::new(hx - hw, hy0, hx + hw, hy1);
+                    let mut m = Mesh::default();
+                    quad(&mut m, [handle.x0, handle.y0, handle.x1, handle.y1]);
+                    solid(out, m, [0.05, 0.08, 0.1], alpha);
+                    solid(out, inner_ring(handle, 0.0, px.max(1.0)), [1.0, 1.0, 1.0], alpha);
+                    if let Ok(mut d) = SLIDER_DRAWN.lock() {
+                        *d = Some(bar);
+                    }
+                }
+            }
+            // (the recent colours: "Recent" over a row of swatches, the latest first; the one the keys (or the mouse)
+            // are on edged)
+            let mut chips = Vec::with_capacity(recents.len());
+            if !recents.is_empty() {
+                let top = below + slider_room;
+                label(self, &mut layers, "Recent", top + head_size);
+                let gap = (chip * 0.3).round();
+                let n = recents.len() as f32;
+                let span = (n * chip + (n - 1.0) * gap).min(w - pad * 2.0);
+                let step = if n > 1.0 { (span - chip) / (n - 1.0) } else { 0.0 };
+                let x0 = cx - span * 0.5;
+                let y0 = top + label_h;
+                for (i, c) in recents.iter().enumerate() {
+                    let at = RectF::new(x0 + step * i as f32, y0, x0 + step * i as f32 + chip, y0 + chip);
+                    if r.y1 < at.y1 {
+                        chips.push(RectF::EMPTY);
                         continue;
                     }
-                    // (its glow: a soft light above and below it, more of it further right)
-                    for l in 1..=4 {
-                        let d = l as f32 * slider_h * 0.09;
-                        let mut m = Mesh::default();
-                        quad(&mut m, [x0, bar.y0 - d, x1, bar.y1 + d]);
-                        solid(out, m, colour, 0.16 * f * (1.0 - (l - 1) as f32 / 4.0) * alpha);
-                    }
+                    let rgb = [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0];
                     let mut m = Mesh::default();
-                    quad(&mut m, [x0, bar.y0, x1, bar.y1]);
-                    solid(out, m, colour, (0.35 + 0.65 * f) * alpha);
+                    quad(&mut m, [at.x0, at.y0, at.x1, at.y1]);
+                    solid(out, m, rgb, alpha);
+                    if usize::from(focus) == i + 3 {
+                        let d = px.max(1.0) * 2.5;
+                        let edge = RectF::new(at.x0 - d, at.y0 - d, at.x1 + d, at.y1 + d);
+                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 2.0), OPTION_LIT_EDGE, alpha);
+                    } else {
+                        solid(out, inner_ring(at, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
+                    }
+                    chips.push(at);
                 }
-                solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
-                // (the keys and pad on it: a lit edge round it)
-                if focus == 1 {
-                    let d = px.max(1.0) * 3.0;
-                    let edge = RectF::new(bar.x0 - d, bar.y0 - d - slider_h * 0.22, bar.x1 + d, bar.y1 + d + slider_h * 0.22);
-                    solid(out, inner_ring(edge, 0.0, px.max(1.0) * 1.5), OPTION_LIT_EDGE, alpha);
-                }
-                let hx = bar.x0 + bar.width() * bright;
-                let (hw, hy0, hy1) = (slider_h * 0.22, bar.y0 - slider_h * 0.22, bar.y1 + slider_h * 0.22);
-                let handle = RectF::new(hx - hw, hy0, hx + hw, hy1);
-                let mut m = Mesh::default();
-                quad(&mut m, [handle.x0, handle.y0, handle.x1, handle.y1]);
-                solid(out, m, [0.05, 0.08, 0.1], alpha);
-                solid(out, inner_ring(handle, 0.0, px.max(1.0)), [1.0, 1.0, 1.0], alpha);
-                if let Ok(mut d) = SLIDER_DRAWN.lock() {
-                    *d = Some(bar);
-                }
+            }
+            if let Ok(mut d) = RECENT_DRAWN.lock() {
+                *d = chips;
             }
         }
         // (scrolled: a mark at the top (rows above) or the bottom (rows below), at its right)

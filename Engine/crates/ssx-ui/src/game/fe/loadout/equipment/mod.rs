@@ -175,10 +175,10 @@ pub enum FormPart {
     SuitChoice,
     /// Its rows: each piece's colour, and Purchase.
     Suit,
-    /// A piece's colours (Original, Custom Colour, the colourways).
-    SuitColours(usize),
     /// A piece's colour on the wheel, its brightness on the slider (its rows Confirm and Original).
     SuitWheel(usize),
+    /// Its glow's colour on the wheel (its rows Confirm and Original).
+    SuitGlow,
 }
 
 /// A board being bought, as picked so far: its name as listed (no type), its types (the board made each) and the
@@ -197,9 +197,10 @@ pub struct BoardForm {
 }
 
 /// The glow's colour and strength (the wheel's hue, saturation and strength) as kept.
-fn glow_of((h, s, b): (f32, f32, f32)) -> ssx_core::board_glow::Glow {
+fn glow_of((h, s, _): (f32, f32, f32)) -> ssx_core::board_glow::Glow {
+    // (always at full strength)
     let [r, g, bl] = ssx_core::board_glow::from_hsv(h, s, 1.0);
-    [r, g, bl, ssx_core::board_glow::brightness(b)]
+    [r, g, bl, ssx_core::board_glow::brightness(1.0)]
 }
 
 /// A board's name with its type and glow in it: before its last word ("Board"; "Legendary Board" becomes "Legendary
@@ -805,13 +806,23 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
         // colour and go on to the strength's slider; on the slider, left and right weaker and stronger, up back to the
         // wheel, down (or A) onto the rows (Confirm, None), where A chooses. X no glow, B back; the bumpers or
         // triggers its strength anywhere)
-        if let Some((hue, sat, bright)) = menu.wheel.as_mut() {
+        if menu.wheel.is_some() {
+            // (a piece's colour has a brightness slider under its wheel; a glow's not (always at full strength). The
+            // recent colours under them (`focus` 3 on): left and right between them (each shown on the 3-D rider as
+            // it's highlighted), A to take it)
+            let slider = matches!(menu.part, FormPart::SuitWheel(_));
+            let recents = ssx_core::board_glow::recent();
+            let first_recent = if recents.is_empty() { 2 } else { 3 };
+            let after_wheel = if slider { 1 } else { first_recent };
+            let above_recents = if slider { 1 } else { 0 };
+            let above_rows = if recents.is_empty() { above_recents } else { 3 };
+            let Some((hue, sat, bright)) = menu.wheel.as_mut() else { return true };
             let focus = &mut menu.focus;
             let cursor = &mut menu.cursor;
             let mut moved = true;
             match (button, *focus) {
-                (Button::LeftBumper | Button::LeftTrigger, _) => *bright = (*bright - 0.03).max(0.0),
-                (Button::RightBumper | Button::RightTrigger, _) => *bright = (*bright + 0.03).min(1.0),
+                (Button::LeftBumper | Button::LeftTrigger, _) if slider => *bright = (*bright - 0.03).max(0.0),
+                (Button::RightBumper | Button::RightTrigger, _) if slider => *bright = (*bright + 0.03).min(1.0),
                 (Button::DpadLeft | Button::DpadRight | Button::DpadUp | Button::DpadDown, 0) => {
                     // (the mark's place on the wheel (across, down; its edge 1 out), moved a step)
                     const STEP: f32 = 0.05;
@@ -831,30 +842,48 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                         *hue = (y.atan2(x) / std::f32::consts::TAU).rem_euclid(1.0);
                     }
                 }
+                (Button::DigitalOne, 0) => {
+                    *focus = after_wheel;
+                    *cursor = 0;
+                }
                 (Button::DpadLeft, 1) => *bright = (*bright - 0.02).max(0.0),
                 (Button::DpadRight, 1) => *bright = (*bright + 0.02).min(1.0),
                 (Button::DpadUp, 1) => *focus = 0,
-                (Button::DpadDown, 1) => {
+                (Button::DpadDown | Button::DigitalOne, 1) => {
+                    *focus = first_recent;
+                    *cursor = 0;
+                }
+                // (the recent colours)
+                (Button::DpadLeft, f) if f >= 3 => *focus = (f - 1).max(3),
+                (Button::DpadRight, f) if f >= 3 => *focus = (f + 1).min(2 + recents.len() as u8),
+                (Button::DpadUp, f) if f >= 3 => *focus = above_recents,
+                (Button::DpadDown, f) if f >= 3 => {
                     *focus = 2;
                     *cursor = 0;
                 }
-                (Button::DpadUp, _) if *cursor == 0 => *focus = 1,
+                (Button::DigitalOne, f) if f >= 3 => {
+                    // (taken: the wheel at it, onto Confirm)
+                    if let Some(&c) = recents.get(usize::from(f - 3)) {
+                        let (h, sv, v) = ssx_core::custom_suits::to_hsv(c);
+                        (*hue, *sat) = (h, sv);
+                        if slider {
+                            *bright = v;
+                        }
+                    }
+                    *focus = 2;
+                    *cursor = 0;
+                }
+                // (the rows)
+                (Button::DpadUp, _) if *cursor == 0 => *focus = above_rows,
                 (Button::DpadUp, _) => *cursor -= 1,
                 (Button::DpadDown, _) => *cursor = (*cursor + 1).min(n - 1),
                 (Button::DpadLeft | Button::DpadRight, _) => moved = false,
-                // (A on the wheel: its colour picked, onto the strength's slider; on the slider, onto Confirm; on the
-                // rows, the one highlighted chosen)
-                (Button::DigitalOne, 0) => *focus = 1,
-                (Button::DigitalOne, 1) => {
-                    *focus = 2;
-                    *cursor = 0;
-                }
                 (Button::DigitalOne, _) => {
                     let at = *cursor;
                     perk_menu_choose(fe, at);
                     return true;
                 }
-                // (X: no glow)
+                // (X: none (Original))
                 (Button::DigitalThree, _) => {
                     perk_menu_choose(fe, 1);
                     return true;
@@ -1553,7 +1582,7 @@ fn sync_perk_menu(fe: &FrontEnd) {
         .as_ref()
         .filter(|_| shop_window_open(fe))
         .and_then(|s| s.perk_menu.as_ref())
-        .and_then(|m| if m.part == FormPart::Palette { m.wheel } else { m.form.as_ref().and_then(|f| f.glow) });
+        .and_then(|m| if m.part == FormPart::Palette { wheel_shown(m) } else { m.form.as_ref().and_then(|f| f.glow) });
     ssx_core::board_glow::set_preview(glow.map(glow_of));
     // (a custom suit's look as it's picked (the colour highlighted in a piece's list, the wheel's as it moves), shown
     // on the 3-D rider meanwhile)
@@ -1566,19 +1595,55 @@ fn sync_perk_menu(fe: &FrontEnd) {
         .and_then(|m| {
             let f = m.suit.as_ref()?;
             let mut look = f.look.clone();
-            match m.part {
-                FormPart::SuitChoice => return None,
-                FormPart::SuitColours(p) => look.colours[p] = suit_colour_at(m.cursor, look.colours[p]),
-                FormPart::SuitWheel(p) => {
-                    if let Some((h, s, b)) = m.wheel {
-                        look.colours[p] = Some(ssx_core::board_glow::from_hsv(h, s, b));
-                    }
-                }
+            match (m.part, wheel_shown(m)) {
+                (FormPart::SuitChoice, _) => return None,
+                (FormPart::SuitWheel(p), Some((h, s, b))) => look.colours[p] = Some(ssx_core::board_glow::from_hsv(h, s, b)),
+                (FormPart::SuitGlow, Some((h, s, _))) => look.glow = Some(ssx_core::board_glow::from_hsv(h, s, 1.0)),
                 _ => {}
             }
             Some(look)
         });
     ssx_core::custom_suits::set_preview(look);
+}
+
+/// The colour a wheel's drop-down shows (on the 3-D rider): one of the recent colours, while it's highlighted; else the
+/// wheel's (its hue, saturation and brightness; a glow's always full).
+fn wheel_shown(m: &PerkMenu) -> Option<(f32, f32, f32)> {
+    let slider = matches!(m.part, FormPart::SuitWheel(_));
+    let recent = (m.focus >= 3).then(|| ssx_core::board_glow::recent().get(usize::from(m.focus - 3)).copied()).flatten();
+    let (h, s, b) = match recent {
+        Some(c) => ssx_core::custom_suits::to_hsv(c),
+        None => m.wheel?,
+    };
+    Some((h, s, if slider { b } else { 1.0 }))
+}
+
+/// A recent colour under the mouse (`i`th): highlighted (shown on the 3-D rider); clicked (`take`), the wheel at it.
+pub fn perk_menu_recent(fe: &mut FrontEnd, i: usize, take: bool) {
+    let Some(&c) = ssx_core::board_glow::recent().get(i) else { return };
+    let mut changed = false;
+    if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.wheel.is_some()) {
+        let slider = matches!(menu.part, FormPart::SuitWheel(_));
+        let f = 3 + i.min(250) as u8;
+        if take {
+            let (h, s, v) = ssx_core::custom_suits::to_hsv(c);
+            menu.wheel = Some((h, s, if slider { v } else { 1.0 }));
+            menu.focus = 2;
+            menu.cursor = 0;
+            changed = true;
+        } else if menu.focus != f {
+            menu.focus = f;
+            changed = true;
+        }
+    }
+    if changed {
+        if take {
+            fe.play_sound(2);
+        } else {
+            fe.play_sound(0);
+        }
+        sync_perk_menu(fe);
+    }
 }
 
 /// The glow's colour wheel: its colour picked (the mouse on it): its hue and saturation.
@@ -1924,14 +1989,19 @@ fn suit_colour_label(look: &ssx_core::custom_suits::Look, piece: usize) -> Strin
     }
 }
 
-/// A custom suit's own rows: each piece's colour, and Purchase (its price); `cursor` the row highlighted. Made from the
-/// "+" tile, B goes back to what to make.
+/// A custom suit's Glow row (after its pieces').
+const SUIT_GLOW_ROW: usize = ssx_core::custom_suits::PIECES.len();
+
+/// A custom suit's own rows: each piece's colour, its glow's, and Purchase (its price); `cursor` the row highlighted.
+/// Made from the "+" tile, B goes back to what to make.
 fn suit_menu(index: usize, form: SuitForm, cursor: usize, env: &mut FeEnv) -> PerkMenu {
     let mut labels: Vec<(String, String)> = ssx_core::custom_suits::PIECES
         .iter()
         .enumerate()
         .map(|(i, p)| (p.to_string(), suit_colour_label(&form.look, i)))
         .collect();
+    let glow = form.look.glow.map_or_else(|| "Original".to_string(), |c| format!("{SWATCH}{}ff", ssx_core::custom_suits::hex(c)));
+    labels.push(("Glow".to_string(), glow));
     labels.push(("Purchase".to_string(), env.loc.currency(form.item.cost, true)));
     let back = form.look.picture.is_none().then(|| {
         let plain = SuitForm { look: ssx_core::custom_suits::Look::default(), ..form.clone() };
@@ -1941,33 +2011,22 @@ fn suit_menu(index: usize, form: SuitForm, cursor: usize, env: &mut FeEnv) -> Pe
     suit_perk_menu(index, title, labels, cursor, FormPart::Suit, form, back, None)
 }
 
-/// A piece's colours' list: Original, Custom Colour (the wheel), then the colourways; the piece's own highlighted.
-fn suit_colours_menu(index: usize, form: SuitForm, piece: usize, env: &mut FeEnv) -> PerkMenu {
+/// A piece's colour picked on the wheel (its brightness on the slider under it), or its glow's (`piece` none: the
+/// wheel alone, at full brightness); its rows Confirm and Original.
+fn suit_wheel_menu(index: usize, form: SuitForm, piece: Option<usize>, env: &mut FeEnv) -> PerkMenu {
     use ssx_core::custom_suits as cs;
-    let now = form.look.colours[piece];
-    let custom = now.filter(|c| cs::colour_name(*c).is_none());
-    let mut labels = vec![
-        ("Original".to_string(), String::new()),
-        ("Custom Colour".to_string(), custom.map(|c| format!("{SWATCH}{}00", cs::hex(c))).unwrap_or_default()),
-    ];
-    labels.extend(cs::COLOURWAYS.iter().map(|(n, c)| (n.to_string(), format!("{SWATCH}{}00", cs::hex(*c)))));
-    let cursor = match now {
-        None => 0,
-        Some(c) => cs::COLOURWAYS.iter().position(|w| w.1 == c).map_or(1, |i| i + 2),
+    let (now, title, part, row) = match piece {
+        Some(p) => (form.look.colours[p], format!("{} Colour", cs::PIECES[p]), FormPart::SuitWheel(p), p),
+        None => (form.look.glow, "Glow Colour".to_string(), FormPart::SuitGlow, SUIT_GLOW_ROW),
     };
-    let back = Some(Box::new(suit_menu(index, form.clone(), piece, env)));
-    let title = format!("{} Colour", cs::PIECES[piece]);
-    suit_perk_menu(index, title, labels, cursor, FormPart::SuitColours(piece), form, back, None)
-}
-
-/// A piece's colour in its colours' list's row `row` (as it'll be picked): Original none, Custom Colour the piece's
-/// own (as picked so far), a colourway its colour.
-fn suit_colour_at(row: usize, now: Option<[u8; 3]>) -> Option<[u8; 3]> {
-    match row {
-        0 => None,
-        1 => now,
-        r => ssx_core::custom_suits::COLOURWAYS.get(r - 2).map(|w| w.1).or(now),
+    // (at its colour (or a blue to start from); a glow's at full brightness)
+    let mut wheel = now.map_or((0.6, 0.75, 0.8), cs::to_hsv);
+    if piece.is_none() {
+        wheel.2 = 1.0;
     }
+    let labels = vec![("Confirm".to_string(), String::new()), ("Original".to_string(), String::new())];
+    let back = Some(Box::new(suit_menu(index, form.clone(), row, env)));
+    suit_perk_menu(index, title, labels, 0, part, form, back, Some(wheel))
 }
 
 /// The suits' "+" tile chosen: what to make dropped down over it.
@@ -2029,8 +2088,11 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
         }
         FormPart::Suit => {
             if row < cs::PIECES.len() {
-                let list = suit_colours_menu(index, form, row, env);
-                open(fe, list);
+                let wheel = suit_wheel_menu(index, form, Some(row), env);
+                open(fe, wheel);
+            } else if row == SUIT_GLOW_ROW {
+                let wheel = suit_wheel_menu(index, form, None, env);
+                open(fe, wheel);
             } else {
                 // (Purchase: the suit as picked, in its look)
                 crate::render::set_perk_menu(None);
@@ -2041,27 +2103,26 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
                 shop_purchase_named(fe, env, item, None, Some(name), None, Some(look));
             }
         }
-        FormPart::SuitColours(p) => {
-            if row == 1 {
-                // (Custom Colour: the wheel, at the piece's colour (or a blue to start from))
-                let wheel = form.look.colours[p].map_or((0.6, 0.75, 0.8), cs::to_hsv);
-                let labels = vec![("Confirm".to_string(), String::new()), ("Original".to_string(), String::new())];
-                let back = Some(Box::new(suit_colours_menu(index, form.clone(), p, env)));
-                let title = format!("{} Colour", cs::PIECES[p]);
-                let sub = suit_perk_menu(index, title, labels, 0, FormPart::SuitWheel(p), form, back, Some(wheel));
-                open(fe, sub);
-                return;
-            }
-            form.look.colours[p] = suit_colour_at(row, form.look.colours[p]);
-            let rows = suit_menu(index, form, p, env);
-            open(fe, rows);
-        }
         FormPart::SuitWheel(p) => {
             form.look.colours[p] = match (row, menu.wheel) {
                 (0, Some((h, s, b))) => Some(ssx_core::board_glow::from_hsv(h, s, b)),
                 _ => None,
             };
+            if let Some(c) = form.look.colours[p] {
+                ssx_core::board_glow::add_recent(c);
+            }
             let rows = suit_menu(index, form, p, env);
+            open(fe, rows);
+        }
+        FormPart::SuitGlow => {
+            form.look.glow = match (row, menu.wheel) {
+                (0, Some((h, s, _))) => Some(ssx_core::board_glow::from_hsv(h, s, 1.0)),
+                _ => None,
+            };
+            if let Some(c) = form.look.glow {
+                ssx_core::board_glow::add_recent(c);
+            }
+            let rows = suit_menu(index, form, SUIT_GLOW_ROW, env);
             open(fe, rows);
         }
         _ => {}
@@ -2201,7 +2262,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                         return;
                     }
                     2 => {
-                        let wheel = form.glow.unwrap_or((0.5, 1.0, 0.5));
+                        let wheel = form.glow.map_or((0.5, 1.0, 1.0), |g| (g.0, g.1, 1.0));
                         let sub = PerkMenu {
                             index,
                             items: vec![item.clone(), item],
@@ -2248,7 +2309,12 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                 }
             }
             FormPart::Perks => form.perk_at = row,
-            FormPart::Palette => form.glow = if row == 0 { menu.wheel } else { None },
+            FormPart::Palette => {
+                form.glow = if row == 0 { menu.wheel } else { None };
+                if let Some((h, s, _)) = form.glow {
+                    ssx_core::board_glow::add_recent(ssx_core::board_glow::from_hsv(h, s, 1.0));
+                }
+            }
             _ => {}
         }
         // (the board's information: its type's stats (with its perk), once a type's picked; its name with its type and

@@ -366,6 +366,9 @@ pub fn icon_rider(fe: &FrontEnd, icon: &str) -> Option<(ShowcaseRider, usize)> {
             with = Some(o.to_string());
         }
     }
+    // (a custom suit with a glow of its own: its glowing parts lit)
+    let suit_glow = suit_look.as_ref().is_some_and(|l: &ssx_core::custom_suits::Look| l.glow.is_some());
+    let glowing = glowing || suit_glow;
     let modelled = |slot: usize| slot <= 7 || slot == setup::JACKET_TYPE || slot == setup::PANTS_TYPE;
     let find = |name: &str| {
         let mut found = fe

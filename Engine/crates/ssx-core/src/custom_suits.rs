@@ -1,7 +1,8 @@
 //! A port addition (the Custom Event Menus mod): suits of the player's own. The shop's suits list (its jackets) starts
 //! with a "+" tile, which asks what to make:
 //! - "Create Custom Suit": the rider's default suit, each piece of it (hat, goggles, jacket, pants, gloves, boots,
-//!   backpack) in a colour picked (one of the colourways, or any colour on a wheel), or left as it is.
+//!   backpack) in a colour picked on a colour wheel (its brightness on a slider), or left as it is; its glowing parts'
+//!   glow in a colour picked too.
 //! - "Import Suit": a picture for its jacket, picked in %LOCALAPPDATA%\Project Avalanche\CustomSuits (made if it isn't
 //!   there, with a note on how; a picture picked elsewhere copied in). Each picture there is a suit the shop lists (the
 //!   newest first, after the "+"), its pieces' colours picked as it's bought; a picture beside it named
@@ -33,59 +34,12 @@ pub fn piece_of(slot: &str) -> Option<usize> {
     })
 }
 
-/// The colourways each piece can be made in (its name, its colour), the darks to the lights, round the colours.
-pub const COLOURWAYS: [(&str, [u8; 3]); 44] = [
-    ("Black", [0x14, 0x14, 0x16]),
-    ("Charcoal", [0x33, 0x34, 0x38]),
-    ("Graphite", [0x4a, 0x4f, 0x55]),
-    ("Grey", [0x80, 0x82, 0x86]),
-    ("Silver", [0xbf, 0xc3, 0xc7]),
-    ("White", [0xf4, 0xf4, 0xf2]),
-    ("Cream", [0xef, 0xe6, 0xcf]),
-    ("Red", [0xc8, 0x1e, 0x1e]),
-    ("Crimson", [0x9b, 0x11, 0x1e]),
-    ("Maroon", [0x5c, 0x0f, 0x1a]),
-    ("Coral", [0xff, 0x6f, 0x61]),
-    ("Orange", [0xff, 0x7a, 0x00]),
-    ("Burnt Orange", [0xcc, 0x55, 0x00]),
-    ("Amber", [0xff, 0xb0, 0x00]),
-    ("Gold", [0xd4, 0xa0, 0x17]),
-    ("Yellow", [0xff, 0xe1, 0x00]),
-    ("Lime", [0xa4, 0xe0, 0x00]),
-    ("Neon Green", [0x39, 0xff, 0x14]),
-    ("Green", [0x1f, 0x9e, 0x3a]),
-    ("Forest Green", [0x1d, 0x4d, 0x2b]),
-    ("Olive", [0x6b, 0x7a, 0x2a]),
-    ("Army Green", [0x4b, 0x53, 0x20]),
-    ("Mint", [0x98, 0xe4, 0xc4]),
-    ("Teal", [0x00, 0x80, 0x80]),
-    ("Turquoise", [0x30, 0xd5, 0xc8]),
-    ("Cyan", [0x00, 0xc8, 0xff]),
-    ("Sky Blue", [0x6e, 0xc6, 0xff]),
-    ("Ice Blue", [0xb8, 0xe2, 0xf5]),
-    ("Blue", [0x1e, 0x64, 0xdc]),
-    ("Royal Blue", [0x2a, 0x3f, 0xbf]),
-    ("Navy", [0x14, 0x23, 0x4b]),
-    ("Indigo", [0x3f, 0x2a, 0x8c]),
-    ("Purple", [0x7b, 0x2f, 0xbf]),
-    ("Violet", [0x9d, 0x4e, 0xdd]),
-    ("Lavender", [0xb9, 0xa3, 0xe3]),
-    ("Plum", [0x5e, 0x1f, 0x4f]),
-    ("Magenta", [0xd4, 0x14, 0x8c]),
-    ("Hot Pink", [0xff, 0x3f, 0xa4]),
-    ("Pink", [0xf7, 0xa1, 0xc4]),
-    ("Brown", [0x6b, 0x42, 0x26]),
-    ("Chocolate", [0x3d, 0x24, 0x16]),
-    ("Tan", [0xc8, 0xa2, 0x7a]),
-    ("Khaki", [0xbd, 0xb0, 0x8a]),
-    ("Sand", [0xd8, 0xc3, 0x9a]),
-];
-
-/// A suit's look: each piece's colour (none, as it is), and the picture its jacket's drawn in (its file in the
-/// folder), if it's an imported suit.
+/// A suit's look: each piece's colour (none, as it is), its glowing parts' glow's colour (none, as they are), and
+/// the picture its jacket's drawn in (its file in the folder), if it's an imported suit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Look {
     pub colours: [Option<[u8; 3]>; 7],
+    pub glow: Option<[u8; 3]>,
     pub picture: Option<String>,
 }
 
@@ -103,9 +57,10 @@ fn parse_rgb(s: &str) -> Option<[u8; 3]> {
     Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
-/// A look as kept: each piece's colour (`rrggbb`, or `-`), then its picture's file after a `|`.
+/// A look as kept: each piece's colour (`rrggbb`, or `-`), its glow's, then its picture's file after a `|`.
 pub fn encode(look: &Look) -> String {
-    let colours: Vec<String> = look.colours.iter().map(|c| c.map_or_else(|| "-".to_string(), hex)).collect();
+    let colours: Vec<String> =
+        look.colours.iter().chain(std::iter::once(&look.glow)).map(|c| c.map_or_else(|| "-".to_string(), hex)).collect();
     match &look.picture {
         Some(p) => format!("{}|{p}", colours.join(",")),
         None => colours.join(","),
@@ -118,15 +73,14 @@ pub fn decode(s: &str) -> Option<Look> {
         None => (s, None),
     };
     let mut look = Look { picture, ..Look::default() };
-    for (i, c) in colours.split(',').enumerate().take(PIECES.len()) {
-        look.colours[i] = parse_rgb(c);
+    for (i, c) in colours.split(',').enumerate() {
+        match i {
+            i if i < PIECES.len() => look.colours[i] = parse_rgb(c),
+            i if i == PIECES.len() => look.glow = parse_rgb(c),
+            _ => {}
+        }
     }
     Some(look)
-}
-
-/// A colour's name, if it's one of the colourways.
-pub fn colour_name(c: [u8; 3]) -> Option<&'static str> {
-    COLOURWAYS.iter().find(|w| w.1 == c).map(|w| w.0)
 }
 
 /// A colour's hue (0 to 1, round), saturation and brightness (0 to 1).
@@ -422,6 +376,8 @@ mod tests {
         l.colours[2] = Some([0x12, 0xab, 0xff]);
         l.colours[6] = Some([0, 0, 0]);
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
+        l.glow = Some([1, 2, 3]);
+        assert_eq!(decode(&encode(&l)), Some(l.clone()));
         l.picture = Some("My Suit.png".into());
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
         assert_eq!(decode(&encode(&Look::default())), Some(Look::default()));
@@ -440,7 +396,7 @@ mod tests {
     fn hsv_round() {
         let (h, s, v) = to_hsv([255, 0, 0]);
         assert!(h.abs() < 1e-4 && (s - 1.0).abs() < 1e-4 && (v - 1.0).abs() < 1e-4);
-        for (_, c) in COLOURWAYS {
+        for c in [[0x14, 0x14, 0x16], [0xc8, 0x1e, 0x1e], [0x6e, 0xc6, 0xff], [0xd4, 0xa0, 0x17]] {
             let (h, s, v) = to_hsv(c);
             let back = crate::board_glow::from_hsv(h, s, v);
             for k in 0..3 {

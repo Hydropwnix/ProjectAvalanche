@@ -342,6 +342,16 @@ impl GameUi {
                     left_down = false;
                 }
             }
+            // (the recent colours under the wheel: one under the mouse highlighted (shown on the 3-D rider), clicked
+            // taken)
+            if wheel && let Some(i) = crate::draw::render::colour_recent_at(raw) {
+                if left_down {
+                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_recent(fe, i, true));
+                    left_down = false;
+                } else if moved {
+                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_recent(fe, i, false));
+                }
+            }
             let row = crate::draw::render::perk_menu_row_at(raw);
             if moved && let Some(r) = row {
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_hover(fe, r));

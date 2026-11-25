@@ -598,7 +598,86 @@ pub fn set_suit_look(
         if let Some(mut c) = characters.get_mut(m) {
             c.base.base_color_texture = Some(texture);
         }
+        info!("custom suit: the {slot} drawn {}", if want.is_empty() { "as it is" } else { want.as_str() });
         drawn.insert(id, (original, want));
+    }
+    // (its glowing parts' glow in the look's colour (as strong as each glowed); none, as they were)
+    let want_glow = look.and_then(|l| l.glow);
+    let Ok(mut glows) = SUIT_GLOW.lock() else { return };
+    let glows = glows.get_or_insert_with(std::collections::HashMap::new);
+    if glows.len() > 512 {
+        glows.retain(|id, _| characters.get(*id).is_some());
+    }
+    for (m, slot) in materials.iter().zip(slots) {
+        if cs::piece_of(slot).is_none() {
+            continue;
+        }
+        let id = m.id();
+        let entry = glows.get(&id).copied();
+        if entry.map_or(want_glow.is_none(), |e| e.1 == want_glow) {
+            continue;
+        }
+        let Some(now) = characters.get(m).map(|c| c.extension.params.glow) else { continue };
+        let base = entry.map_or(now, |e| e.0);
+        let glow = match want_glow {
+            Some(c) => {
+                // (as strong as the part glowed when it was made (before a suit that doesn't glow turned it off))
+                let was = REMEMBERED_GLOW.lock().ok().and_then(|r| r.as_ref().and_then(|r| r.get(&id).copied())).unwrap_or(base);
+                let strength = was.x.max(was.y).max(was.z);
+                // (a part whose picture marks no glow would glow all over: left as it is)
+                let own = drawn.get(&id).map(|d| d.0.clone()).or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()));
+                let masked = own.and_then(|t| images.get(&t)).is_some_and(glow_mask);
+                if strength <= 0.0 || !masked {
+                    base
+                } else {
+                    let lin = c.map(|v| (f32::from(v) / 255.0).powf(2.2));
+                    let top = lin[0].max(lin[1]).max(lin[2]).max(1e-4);
+                    bevy::math::Vec4::new(lin[0] / top * strength, lin[1] / top * strength, lin[2] / top * strength, base.w)
+                }
+            }
+            None => base,
+        };
+        if let Some(mut c) = characters.get_mut(m) {
+            c.extension.params.glow = glow;
+        }
+        glows.insert(id, (base, want_glow));
+    }
+}
+
+/// Each rider's part's glow before a custom suit's glow coloured it (to go back to), and the colour it's in now.
+#[allow(clippy::type_complexity)]
+static SUIT_GLOW: std::sync::Mutex<
+    Option<std::collections::HashMap<bevy::asset::AssetId<CharacterMaterial>, (bevy::math::Vec4, Option<[u8; 3]>)>>,
+> = std::sync::Mutex::new(None);
+/// Each rider's part's glow as it was made (the showcase turns a suit's glow off if it isn't a glowing suit: a custom
+/// suit's glow as strong as the part's own).
+#[allow(clippy::type_complexity)]
+static REMEMBERED_GLOW: std::sync::Mutex<Option<std::collections::HashMap<bevy::asset::AssetId<CharacterMaterial>, bevy::math::Vec4>>> =
+    std::sync::Mutex::new(None);
+
+/// The Custom Event Menus mod: a rider's parts' glows as made, kept (before they're turned off).
+pub fn remember_glows(characters: &Assets<CharacterMaterial>, materials: &[Handle<CharacterMaterial>]) {
+    let Ok(mut r) = REMEMBERED_GLOW.lock() else { return };
+    let r = r.get_or_insert_with(std::collections::HashMap::new);
+    if r.len() > 1024 {
+        r.retain(|id, _| characters.get(*id).is_some());
+    }
+    for m in materials {
+        if let Some(c) = characters.get(m) {
+            r.insert(m.id(), c.extension.params.glow);
+        }
+    }
+}
+
+/// Whether a part's picture carries a glow pattern (in its alpha): one with none would glow all over.
+fn glow_mask(img: &Image) -> bool {
+    use bevy::render::render_resource::TextureFormat as F;
+    match img.texture_descriptor.format {
+        F::Bc1RgbaUnorm | F::Bc1RgbaUnormSrgb => false,
+        F::Rgba8Unorm | F::Rgba8UnormSrgb | F::Bgra8Unorm | F::Bgra8UnormSrgb => {
+            img.data.as_ref().is_none_or(|d| d.chunks_exact(4).any(|p| p[3] < 240))
+        }
+        _ => true,
     }
 }
 

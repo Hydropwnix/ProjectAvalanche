@@ -1103,6 +1103,8 @@ fn load_and_spawn(
                 // A glowing suit (its name ends "Glowing Suit") glows; the others' glowing parts (the gloves and pack
                 // every rider has, in its colour) stay dark.
                 let glowing_suit = state.riders[i].glowing;
+                // (its parts' glows as made kept first: a custom suit's glow colour as strong as each part's own)
+                crate::rider::visual::remember_glows(&assets.characters, &rig.character_materials);
                 // A suit's big-head / big-hands perk, shown.
                 let mut rig = rig;
                 let big = |on: bool| if on { BIG_PART_SCALE } else { 1.0 };
