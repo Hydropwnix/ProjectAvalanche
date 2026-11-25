@@ -790,6 +790,8 @@ const GROUND_RADIUS: f32 = 1.5;
 const GROUND_DEPTH: f32 = 0.22;
 const GROUND_LIP: f32 = 0.14;
 const GROUND_SINK: f32 = 0.015;
+/// The slab's side, straight down from its rounded edge to its underside (metres).
+const GROUND_SIDE: f32 = 0.16;
 
 /// The snow the shown rider stands on: a round slab of snow (flat where the rider stands, gently uneven further out,
 /// its edge rounded over), its light and the rider's soft shadow made in its colours (it's drawn unlit), in the
@@ -875,21 +877,40 @@ fn spawn_ground(commands: &mut Commands, assets: &mut ShowcaseAssets) -> Entity 
             indices.extend([a, b, c, b, d, c]);
         }
     }
-    // (and its side, straight down from its rounded edge out of sight under it)
+    // (its side, straight down from its rounded edge, and its underside closing it off: a whole slab, seen from any
+    // angle (nothing of the rider's feet or board seen through it from below); both in the snow's shade)
     let base = positions.len() as u32;
+    let mut bottom = 0.0;
     for s in 0..SEGMENTS {
         let p = positions[at(RINGS, s) as usize];
         let out = Vec3::new(p[0], 0.0, p[2]).normalize_or_zero();
         let c = colour(p[0], p[2], (out + Vec3::Y * 0.2).normalize());
         let dim = [c[0] * 0.8, c[1] * 0.8, c[2] * 0.85, 1.0];
         positions.push(p);
-        positions.push([p[0], p[1] - 0.5, p[2]]);
+        positions.push([p[0], p[1] - GROUND_SIDE, p[2]]);
+        bottom += (p[1] - GROUND_SIDE) / SEGMENTS as f32;
         normals.extend([out.to_array(), out.to_array()]);
         colours.extend([dim, dim]);
     }
     for s in 0..SEGMENTS {
         let (a, b) = (base + 2 * s as u32, base + 2 * ((s + 1) % SEGMENTS) as u32);
         indices.extend([a, b, a + 1, b, b + 1, a + 1]);
+    }
+    let under = colour(GROUND_RADIUS, 0.0, Vec3::NEG_Y);
+    let under = [under[0] * 0.55, under[1] * 0.55, under[2] * 0.62, 1.0];
+    let middle = positions.len() as u32;
+    positions.push([0.0, bottom, 0.0]);
+    normals.push([0.0, -1.0, 0.0]);
+    colours.push(under);
+    let rim = positions.len() as u32;
+    for s in 0..SEGMENTS {
+        let p = positions[(base + 2 * s as u32 + 1) as usize];
+        positions.push(p);
+        normals.push([0.0, -1.0, 0.0]);
+        colours.push(under);
+    }
+    for s in 0..SEGMENTS as u32 {
+        indices.extend([middle, rim + s, rim + (s + 1) % SEGMENTS as u32]);
     }
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
