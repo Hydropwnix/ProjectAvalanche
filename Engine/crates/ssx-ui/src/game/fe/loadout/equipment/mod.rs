@@ -181,6 +181,20 @@ fn glow_of((h, s, b): (f32, f32, f32)) -> ssx_core::board_glow::Glow {
 
 /// A board's name with its type and glow in it: before its last word ("Board"; "Legendary Board" becomes "Legendary
 /// Speed Glowing Board"), its number (if any) kept after it.
+/// A custom board's name from its picture's: "Board" after it, unless it already says "board" (a picture named
+/// "Custom Board", or "Custom Board (2)": not "Custom Board Board").
+pub fn custom_board_name(stem: &str) -> String {
+    let head = match stem.rfind(" (") {
+        Some(at) if stem.ends_with(')') => &stem[..at],
+        _ => stem,
+    };
+    if head.split_whitespace().any(|w| w.eq_ignore_ascii_case("board")) {
+        stem.to_string()
+    } else {
+        format!("{stem} Board")
+    }
+}
+
 pub fn board_name(name: &str, kind: Option<&str>, glowing: bool) -> String {
     let (head, tail) = match name.rfind(" (") {
         Some(at) if name.ends_with(')') => (&name[..at], &name[at..]),
@@ -1105,7 +1119,7 @@ fn shop_fill(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64) {
         front.push((s, u, r));
         for file in &custom {
             let (s, mut u, mut r) = base.clone();
-            u.name = format!("{} Board", ssx_core::custom_boards::stem(file));
+            u.name = custom_board_name(&ssx_core::custom_boards::stem(file));
             u.description = String::new();
             r.name = u.name.clone();
             if let Some(stem) = u.asset.strip_suffix(".dds").map(str::to_string) {
