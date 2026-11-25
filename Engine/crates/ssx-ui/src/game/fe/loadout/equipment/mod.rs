@@ -1374,7 +1374,11 @@ fn show_board_stats(
         }
     }
     fill_entry(&mut fe.equipment.gear_info, env.loc, env.values, &u);
-    compare_with_slot(fe);
+    // (the differences from what's equipped in its place: the rider's item in the same slot)
+    let worn = fe.equipment.inv.as_ref().and_then(|i| {
+        i.selected_gear.iter().skip(1).find(|g| g.slot == u.slot && !g.has(flag::EMPTY)).cloned()
+    });
+    crate::render::set_compared_stat_numbers(worn.map(|g| shown_stats(&g)).unwrap_or_default());
     fe.publish.push("dp_selected_gear_info".into());
 }
 
