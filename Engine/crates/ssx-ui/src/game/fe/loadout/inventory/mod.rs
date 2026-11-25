@@ -85,6 +85,28 @@ pub struct UiItem {
     pub perk: i64,
 }
 
+/// A port addition: shorter names for some of the gear's and mods' stats (as the game's English has them, any case:
+/// the new name in the same case).
+const STAT_RENAMES: [(&str, &str); 9] = [
+    ("air speed", "Speed"),
+    ("health recovery", "Recovery"),
+    ("cold protection", "Insulation"),
+    ("solar efficiency", "Efficiency"),
+    ("tank size", "Capacity"),
+    ("oxygen quality", "Quality"),
+    ("beam width", "Diameter"),
+    ("beam distance", "Distance"),
+    ("battery life", "Battery"),
+];
+
+/// A stat's name (`TXT_EQUIPSCREEN_STAT<stat>_LONG`), some renamed (`STAT_RENAMES`).
+pub fn stat_name(loc: &mut Localization, stat: i64) -> String {
+    let text = loc.text(&format!("TXT_EQUIPSCREEN_STAT{stat}_LONG"));
+    let plain = text.trim();
+    let Some(&(_, new)) = STAT_RENAMES.iter().find(|(old, _)| plain.eq_ignore_ascii_case(old)) else { return text };
+    if plain.chars().any(char::is_lowercase) { new.to_string() } else { new.to_uppercase() }
+}
+
 impl UiItem {
     pub fn has(&self, f: u32) -> bool {
         self.flags & f != 0

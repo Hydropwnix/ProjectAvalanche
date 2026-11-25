@@ -60,7 +60,7 @@ pub(super) fn stat_columns(loc: &mut Localization, u: &UiItem) -> [(&'static str
         cols[0].push(Field::Num(t as f64));
         cols[1].push(Field::Num(v as f64));
         cols[2].push(Field::Num(v as f64));
-        cols[3].push(Field::Str(loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_LONG"))));
+        cols[3].push(Field::Str(inventory::stat_name(loc, t)));
         cols[4].push(Field::Str(loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_DESCRIPTION"))));
     }
     let [a, b, c, d, e] = cols;
@@ -83,7 +83,7 @@ pub fn fill_entry(info: &mut GearInfo, loc: &mut Localization, values: &mut UiVa
     // (the item information's stats: this item's names and numbers, shown "Speed: 35" by its bars
     // (`render::relayout_stat_numbers`))
     let names: Vec<String> =
-        u.stats.iter().filter(|s| s.0 >= 0).map(|s| loc.text(&format!("TXT_EQUIPSCREEN_STAT{}_LONG", s.0))).collect();
+        u.stats.iter().filter(|s| s.0 >= 0).map(|s| inventory::stat_name(loc, s.0)).collect();
     crate::render::set_stat_numbers(
         if u.has(flag::SHOW_STATS) { shown_stats(u) } else { Vec::new() },
         names.iter().map(|n| n.trim_end().to_string()).collect(),

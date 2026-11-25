@@ -200,7 +200,8 @@ impl Inventory {
         if rec.cost > 0 {
             if !rec.owned {
                 u.flags |= flag::PURCHASEABLE;
-            } else if !equipped {
+            } else if !equipped && !(rec.kind != RIDER && super::favorites::is_favourite(&u)) {
+                // (a favourite not sold: unfavourited first)
                 u.flags |= flag::SELLABLE;
             }
         }
