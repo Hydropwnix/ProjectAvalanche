@@ -166,6 +166,8 @@ pub(super) struct ShowcaseState {
     /// How many of `riders` are the list's (those after: the chosen rider in other kinds of event's loadouts, loaded
     /// ahead).
     list_len: usize,
+    /// The snow the shown rider stands on.
+    ground: Option<Entity>,
 }
 
 #[derive(SystemParam)]
@@ -177,6 +179,7 @@ pub(super) struct ShowcaseAssets<'w> {
     characters: ResMut<'w, Assets<CharacterMaterial>>,
     bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
+    standard: ResMut<'w, Assets<bevy::prelude::StandardMaterial>>,
 }
 
 impl ShowcaseState {
@@ -197,6 +200,9 @@ impl ShowcaseState {
         self.list_len = 0;
         if let Some(c) = self.camera.take() {
             commands.entity(c).despawn();
+        }
+        if let Some(g) = self.ground.take() {
+            commands.entity(g).despawn();
         }
         self.keys.clear();
         self.riders.clear();
@@ -712,37 +718,8 @@ pub(super) fn showcase_system(
     let turn = Quat::from_rotation_x(state.spin.y) * Quat::from_rotation_y(state.spin.x);
     let stand = LOOK_AT + turn * (Vec3::new(0.0, LIFT, 0.0) - LOOK_AT);
 
-    // The snow the rider stands on: a patch round its feet (turned with it), as the camera sees it, for the menus to
-    // draw under the rider (in the view's own drawing, under the 3-D rider).
-    let shown = state.view.zip(windows.single().ok()).filter(|_| {
-        matches!(state.slots.get(highlighted), Some(Slot::Ready(_))) || stale_at.is_some()
-    });
-    ssx_core::rider_showcase::set_ground(shown.and_then(|([x0, y0, x1, y1], w)| {
-        let target = LOOK_AT + state.pan.extend(0.0);
-        let eye = target + Vec3::Z * DISTANCE * state.zoom;
-        let aspect = ((x1 - x0) * w.physical_width() as f32) / ((y1 - y0) * w.physical_height() as f32).max(1.0);
-        let k = (FOV * 0.5).tan();
-        // (the camera looks straight down -Z, up Y)
-        let project = |p: Vec3| -> Option<[f32; 2]> {
-            let d = p - eye;
-            let depth = -d.z;
-            (depth > 0.05).then(|| {
-                let (nx, ny) = (d.x / (depth * k * aspect), d.y / (depth * k));
-                [x0 + (nx + 1.0) * 0.5 * (x1 - x0), y0 + (1.0 - ny) * 0.5 * (y1 - y0)]
-            })
-        };
-        let feet = LOOK_AT + turn * -LOOK_AT;
-        let centre = project(feet)?;
-        let ring: Option<Vec<[f32; 2]>> = (0..GROUND_POINTS)
-            .map(|i| {
-                let a = i as f32 / GROUND_POINTS as f32 * std::f32::consts::TAU;
-                project(feet + turn * Vec3::new(a.cos() * GROUND_RADIUS, 0.0, a.sin() * GROUND_RADIUS))
-            })
-            .collect();
-        Some((centre, ring?))
-    }));
-
     // The highlighted rider in its card, posed; the others (loaded, waiting) out of sight.
+    let mut floor = None;
     for (i, slot) in state.slots.iter_mut().enumerate() {
         let Slot::Ready(s) = slot else { continue };
         let here = i == highlighted;
@@ -755,6 +732,7 @@ pub(super) fn showcase_system(
         }
         if here {
             rider_skin::animate_idle(&mut s.rig, dt * TICKS_PER_SECOND, &mut transforms);
+            floor = floor.or(rider_skin::idle_floor(&s.rig));
         }
     }
     // (and once the rider's loaded in its new gear, that one)
@@ -770,13 +748,155 @@ pub(super) fn showcase_system(
         }
         if here {
             rider_skin::animate_idle(&mut s.rig, dt * TICKS_PER_SECOND, &mut transforms);
+            floor = floor.or(rider_skin::idle_floor(&s.rig));
+        }
+    }
+
+    // The snow the rider stands on: a slab of snow under its feet (its top at the floor the rider stands on), turned
+    // with it; shown with the rider (not in a run, nor while no rider's shown).
+    if state.ground.is_none() {
+        state.ground = Some(spawn_ground(&mut commands, &mut assets));
+    }
+    if let Some(g) = state.ground {
+        let shown = menus && state.view.is_some() && ready && floor.is_some();
+        commands.entity(g).insert(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        if let Ok(mut t) = transforms.get_mut(g) {
+            let at = stand + turn * Vec3::new(0.0, floor.unwrap_or(-LIFT), 0.0);
+            *t = Transform { translation: at, rotation: turn, scale: Vec3::ONE };
         }
     }
 }
 
-/// The snow round the rider's feet: how far out (metres), and how many points round its edge.
+/// The snow under the rider: how far out (metres); how deep its slab, and how far its edge rounds over; how far the
+/// rider's feet sink into it (no gap under them).
 const GROUND_RADIUS: f32 = 1.5;
-const GROUND_POINTS: usize = 48;
+const GROUND_DEPTH: f32 = 0.22;
+const GROUND_LIP: f32 = 0.14;
+const GROUND_SINK: f32 = 0.015;
+
+/// The snow the shown rider stands on: a round slab of snow (flat where the rider stands, gently uneven further out,
+/// its edge rounded over), its light and the rider's soft shadow made in its colours (it's drawn unlit), in the
+/// showcase's camera's view only while a rider's shown.
+fn spawn_ground(commands: &mut Commands, assets: &mut ShowcaseAssets) -> Entity {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    use bevy::prelude::{Color, Mesh3d, MeshMaterial3d, StandardMaterial};
+    const RINGS: usize = 40;
+    const SEGMENTS: usize = 96;
+    let hash = |x: i32, y: i32| -> f32 {
+        let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
+        h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+        ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+    };
+    let noise = |x: f32, y: f32| -> f32 {
+        let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+        let (fx, fy) = (x - x.floor(), y - y.floor());
+        let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+        let a = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * sx;
+        let b = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * sx;
+        a + (b - a) * sy
+    };
+    let smooth = |e0: f32, e1: f32, x: f32| {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    // (its surface's height at a point: flat (a little above the feet, so they're in it) where the rider stands, a few
+    // centimetres of drifts further out, rounding down over its edge)
+    let height = |x: f32, z: f32| -> f32 {
+        let r = (x * x + z * z).sqrt();
+        let drifts = (noise(x * 1.6 + 5.0, z * 1.6 + 9.0) - 0.5) * 0.07 + (noise(x * 4.5 + 2.0, z * 4.5) - 0.5) * 0.02;
+        let lip = (r - (GROUND_RADIUS - GROUND_LIP)).max(0.0) / GROUND_LIP;
+        let round = GROUND_DEPTH * (1.0 - (1.0 - lip.min(1.0) * lip.min(1.0)).max(0.0).sqrt());
+        GROUND_SINK + drifts * smooth(0.45, 0.9, r) - round
+    };
+    let light = Vec3::new(0.35, 0.85, 0.4).normalize();
+    let linear = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let colour = |x: f32, z: f32, n: Vec3| -> [f32; 4] {
+        let r = (x * x + z * z).sqrt();
+        let lit = 0.62 + 0.38 * n.dot(light).max(0.0);
+        // (the rider's soft shadow under it, a little bluer)
+        let shadow = 0.38 * (-(r / 0.32).powi(2)).exp() + 0.1 * (-(r / 0.7).powi(2)).exp();
+        let grain = 0.97 + 0.03 * hash((x * 90.0) as i32, (z * 90.0) as i32);
+        let k = lit * grain * (1.0 - shadow);
+        let tint = [0.84, 0.9, 0.98];
+        [linear(tint[0] * k), linear(tint[1] * k), linear((tint[2] * k + 0.04 * shadow).min(1.0)), 1.0]
+    };
+    let normal = |x: f32, z: f32| -> Vec3 {
+        let e = 0.01;
+        let dx = height(x + e, z) - height(x - e, z);
+        let dz = height(x, z + e) - height(x, z - e);
+        Vec3::new(-dx, 2.0 * e, -dz).normalize()
+    };
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut colours: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    // (its top: a middle, then rings out to its edge)
+    positions.push([0.0, height(0.0, 0.0), 0.0]);
+    normals.push([0.0, 1.0, 0.0]);
+    colours.push(colour(0.0, 0.0, Vec3::Y));
+    for ring in 1..=RINGS {
+        // (rings closer together towards its edge, where it rounds over)
+        let f = ring as f32 / RINGS as f32;
+        let r = GROUND_RADIUS * f.powf(0.8);
+        for s in 0..SEGMENTS {
+            let a = s as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+            let (x, z) = (a.cos() * r, a.sin() * r);
+            let n = normal(x, z);
+            positions.push([x, height(x, z), z]);
+            normals.push(n.to_array());
+            colours.push(colour(x, z, n));
+        }
+    }
+    let at = |ring: usize, s: usize| (1 + (ring - 1) * SEGMENTS + s % SEGMENTS) as u32;
+    for s in 0..SEGMENTS {
+        indices.extend([0, at(1, s + 1), at(1, s)]);
+    }
+    for ring in 1..RINGS {
+        for s in 0..SEGMENTS {
+            let (a, b, c, d) = (at(ring, s), at(ring, s + 1), at(ring + 1, s), at(ring + 1, s + 1));
+            indices.extend([a, b, c, b, d, c]);
+        }
+    }
+    // (and its side, straight down from its rounded edge out of sight under it)
+    let base = positions.len() as u32;
+    for s in 0..SEGMENTS {
+        let p = positions[at(RINGS, s) as usize];
+        let out = Vec3::new(p[0], 0.0, p[2]).normalize_or_zero();
+        let c = colour(p[0], p[2], (out + Vec3::Y * 0.2).normalize());
+        let dim = [c[0] * 0.8, c[1] * 0.8, c[2] * 0.85, 1.0];
+        positions.push(p);
+        positions.push([p[0], p[1] - 0.5, p[2]]);
+        normals.extend([out.to_array(), out.to_array()]);
+        colours.extend([dim, dim]);
+    }
+    for s in 0..SEGMENTS {
+        let (a, b) = (base + 2 * s as u32, base + 2 * ((s + 1) % SEGMENTS) as u32);
+        indices.extend([a, b, a + 1, b, b + 1, a + 1]);
+    }
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+        .with_inserted_indices(Indices::U32(indices));
+    let material = assets.standard.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        cull_mode: None,
+        double_sided: true,
+        fog_enabled: false,
+        ..default()
+    });
+    commands
+        .spawn((
+            Name::new("showcase snow"),
+            Mesh3d(assets.meshes.add(mesh)),
+            MeshMaterial3d(material),
+            Transform::default(),
+            Visibility::Hidden,
+        ))
+        .id()
+}
 
 /// The riders not loaded yet: loading (a few at once, the highlighted one first, then outwards); those loaded: spawned
 /// (out of sight, till highlighted on the rider step).

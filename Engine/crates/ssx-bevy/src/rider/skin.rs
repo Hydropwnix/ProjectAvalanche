@@ -219,6 +219,8 @@ pub struct RiderRig {
     idle_grip: Option<(Vec3, Vec3)>,
     /// The menus' showcase: the head's and the hands' size (a suit's BigHead / BigHands perk; 1: as they are).
     idle_big: [f32; 2],
+    /// The menus' showcase: the floor the rider stands on (its height in the rider's own space: its feet's soles).
+    idle_floor: Option<f32>,
 }
 
 #[derive(Clone)]
@@ -448,6 +450,7 @@ pub fn spawn(
         idle_heading: None,
         idle_grip: None,
         idle_big: [1.0, 1.0],
+        idle_floor: None,
     }
 }
 
@@ -469,8 +472,9 @@ fn show_board(rig: &mut RiderRig, records: &mut [JointRecord]) {
                 .reduce(f32::min)
                 .map_or(0.0, |y| y - 0.04);
             // Beside the hand, a little further out (the viewer's left) and back, clear of the arm and leg.
-            let at = Vec3::new(hand.x - HALF_WIDTH - 0.1, floor + HALF_LENGTH, hand.z - 0.15);
+            let at = Vec3::new(hand.x - HALF_WIDTH - 0.1, floor + HALF_LENGTH - BOARD_STAND_DROP, hand.z - 0.15);
             rig.idle_grip = Some((at, hand));
+            rig.idle_floor = Some(floor);
             at
         }
     };
@@ -498,6 +502,14 @@ fn show_board(rig: &mut RiderRig, records: &mut [JointRecord]) {
             r.q = (delta * r.q).normalize();
         }
     }
+}
+
+/// The menus' showcase: the board stood this much lower than its length says (its end on the floor, not above it).
+const BOARD_STAND_DROP: f32 = 0.07;
+
+/// The menus' showcase: the floor the rider stands on (in the rider's own space), once its idle has started.
+pub fn idle_floor(rig: &RiderRig) -> Option<f32> {
+    rig.idle_floor
 }
 
 /// The menus' showcase: a suit's big-head / big-hands perk shown (2: twice the size).

@@ -424,17 +424,3 @@ pub fn set_menu_animating(on: bool) {
 pub fn menu_animating() -> bool {
     MENU_ANIMATING.load(Ordering::Relaxed)
 }
-
-/// The snow the shown rider stands on, as the showcase's camera sees it (fractions of the screen): where its feet are,
-/// and the patch's edge round them (a ring of points, in order); none while no rider's shown.
-static GROUND: Mutex<Option<([f32; 2], Vec<[f32; 2]>)>> = Mutex::new(None);
-
-pub fn set_ground(g: Option<([f32; 2], Vec<[f32; 2]>)>) {
-    if let Ok(mut s) = GROUND.lock() {
-        *s = g;
-    }
-}
-
-pub fn ground() -> Option<([f32; 2], Vec<[f32; 2]>)> {
-    GROUND.lock().ok().and_then(|g| g.clone())
-}
