@@ -232,9 +232,13 @@ impl Renderer {
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
         // (the highlighted card while the rider's view's frame shrinks back into it, and a moment after: unseen, then
         // fading in round the rider once the frame's there, so the card doesn't show under the moving frame)
+        // (a card of the list (a cell in a cell) drawn, then, should it be the one grown as the highlighted card (found
+        // while it's drawn), its draws faded)
         if !inh.mask
             && !CARD_FADING.load(std::sync::atomic::Ordering::Relaxed)
-            && GROW.lock().ok().and_then(|g| *g).is_some_and(|g| g.outer.unwrap_or(g.cell) == id)
+            && player.get(id).is_some_and(|i| {
+                i.name == "mcCell" && i.parent.and_then(|p| player.get(p)).is_some_and(|o| o.name == "mcCell")
+            })
         {
             let f = card_back_fade();
             if f < 1.0 {
@@ -242,10 +246,12 @@ impl Renderer {
                 CARD_FADING.store(true, std::sync::atomic::Ordering::Relaxed);
                 self.instance(lib, player, id, inh, out);
                 CARD_FADING.store(false, std::sync::atomic::Ordering::Relaxed);
-                for c in &mut out[from..] {
-                    if let Command::Draw(d) = c {
-                        d.cxform.mult[3] *= f;
-                        d.cxform.add[3] *= f;
+                if GROW.lock().ok().and_then(|g| *g).is_some_and(|g| g.cell == id) {
+                    for c in &mut out[from..] {
+                        if let Command::Draw(d) = c {
+                            d.cxform.mult[3] *= f;
+                            d.cxform.add[3] *= f;
+                        }
                     }
                 }
                 return;
