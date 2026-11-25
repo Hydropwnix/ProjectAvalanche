@@ -60,9 +60,10 @@ pub(super) fn stat_columns(loc: &mut Localization, u: &UiItem) -> [(&'static str
         cols[0].push(Field::Num(t as f64));
         cols[1].push(Field::Num(v as f64));
         cols[2].push(Field::Num(v as f64));
-        // (a port addition: each stat's number after its name, beside its bar)
+        // (a port addition: each stat's number after its name ("  +95"), shown at its bar's right end
+        // (`render::relayout_stat_numbers`))
         let name = loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_LONG"));
-        cols[3].push(Field::Str(format!("{}  {v}", name.trim_end())));
+        cols[3].push(Field::Str(format!("{}  +{v}", name.trim_end())));
         cols[4].push(Field::Str(loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_DESCRIPTION"))));
     }
     let [a, b, c, d, e] = cols;

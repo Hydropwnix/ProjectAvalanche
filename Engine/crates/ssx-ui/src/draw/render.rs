@@ -10611,3 +10611,92 @@ fn view_more_button(v: &ViewMoreCell, here: &Inherited, out: &mut Vec<Command>) 
     }
     solid(out, plus, if v.lit { [0.0; 3] } else { [1.0; 3] }, alpha);
 }
+
+/// The item information's stat bars (each `mcStat0`..`mcStat2`, under the panel with `mcStatsDimmer`), as last found.
+static STAT_CLIPS: std::sync::Mutex<(Vec<InstanceId>, u32)> = std::sync::Mutex::new((Vec::new(), 0));
+
+/// A port addition: each stat's number in the item information, white with a "+", at the right end of its bar. The
+/// menus' data give each stat's name with its number after it ("Speed  +95": `equipment::info::stat_columns`): the
+/// number's taken off the name (the bar's `mcTitle.label`) and shown in a field of its own (`__paStatNumber`, a copy of
+/// the label in `mcTitle`) right-aligned to the bar's right edge (its `mcBacker`'s). Run after the menus each frame.
+pub fn relayout_stat_numbers(lib: &Library, player: &mut Player) {
+    let Ok(mut guard) = STAT_CLIPS.lock() else { return };
+    let (clips, since) = &mut *guard;
+    let is_stat = |player: &Player, id: InstanceId| {
+        player.get(id).is_some_and(|i| matches!(i.name.as_str(), "mcStat0" | "mcStat1" | "mcStat2"))
+            && find_below(player, id, "mcTitle", 1).is_some()
+            && bar_of(player, id).is_some()
+    };
+    clips.retain(|&c| is_stat(player, c));
+    *since += 1;
+    // (looked for again now and then: often while there are none (a screen with them coming up), less when there are)
+    if *since >= (if clips.is_empty() { 10 } else { 60 }) {
+        *since = 0;
+        let mut found = Vec::new();
+        let mut stack: Vec<(InstanceId, usize)> = player.levels.values().map(|&r| (r, 0)).collect();
+        while let Some((id, depth)) = stack.pop() {
+            if player.get(id).is_some_and(|i| i.name == "mcStatsDimmer") {
+                if let Some(panel) = player.get(id).and_then(|i| i.parent) {
+                    found.extend(player.children(panel).into_iter().map(|(_, c)| c).filter(|&c| is_stat(player, c)));
+                }
+                continue;
+            }
+            if depth < 16 {
+                stack.extend(player.children(id).into_iter().map(|(_, c)| (c, depth + 1)));
+            }
+        }
+        *clips = found;
+    }
+    for &stat in clips.iter() {
+        let (Some(title), Some(backer)) = (find_below(player, stat, "mcTitle", 1), bar_of(player, stat))
+        else {
+            continue;
+        };
+        let Some(label) = find_below(player, title, "label", 1) else { continue };
+        // (the number in the label's text, taken off it: "  +" and its digits, the last in it)
+        let Some(src) = player.text_state(label).map(|t| t.source.clone()) else { continue };
+        let cut = src.rfind("  +").and_then(|at| {
+            let digits: String = src[at + 3..].chars().take_while(char::is_ascii_digit).collect();
+            (!digits.is_empty()).then(|| (at, at + 3 + digits.len(), digits))
+        });
+        let Some((from, to, digits)) = cut else { continue };
+        let html = player.text_state(label).is_some_and(|t| t.html);
+        let name = format!("{}{}", &src[..from], &src[to..]);
+        player.set_text(lib, label, &name, html);
+        // (its own field: made once, a copy of the label, at the top of the title's depths)
+        let field = match find_below(player, title, "__paStatNumber", 1) {
+            Some(f) => f,
+            None => {
+                let depth = player.next_highest_depth(title).max(100);
+                let Some(f) = player.duplicate_movie_clip(lib, label, "__paStatNumber", depth) else { continue };
+                f
+            }
+        };
+        player.set_text(lib, field, &format!("<p align=\"right\"><font color=\"#FFFFFF\">+{digits}</font></p>"), true);
+        // (its right edge the bar's: the bar's in the stat's space, then the title's)
+        let (Some(bi), Some(ti), Some(li)) = (player.get(backer), player.get(title), player.get(label)) else { continue };
+        let bar = player.local_bounds(lib, backer).transform(&bi.matrix);
+        let lm = li.matrix;
+        let tm = ti.matrix;
+        if bar.is_empty() || tm.a.abs() < 1e-6 {
+            continue;
+        }
+        let bar_right = (bar.x1 - tm.tx) / tm.a;
+        let fb = player.local_bounds(lib, field).transform(&lm);
+        if fb.is_empty() {
+            continue;
+        }
+        let m = Mat2d::translate(bar_right - fb.x1, 0.0).mul(&lm);
+        let visible = li.visible;
+        if let Some(f) = player.get_mut(field) {
+            f.matrix = m;
+            f.visible = visible;
+            f.transformed_by_script = true;
+        }
+    }
+}
+
+/// A stat's bar: its `mcBacker` (or, as its timeline has it later, `mcBacker_green`).
+fn bar_of(player: &Player, stat: InstanceId) -> Option<InstanceId> {
+    find_below(player, stat, "mcBacker", 1).or_else(|| find_below(player, stat, "mcBacker_green", 1))
+}
