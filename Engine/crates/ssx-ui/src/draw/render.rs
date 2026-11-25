@@ -196,11 +196,15 @@ impl Renderer {
         );
         dimmer_fade(&mut out.commands, frame_start);
         if LOADING_SCREEN.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(mut f) = VIEW_FILL_AT.lock() {
+                *f = None;
+            }
             // (the loading screen up (a run starting): none of the menus' overlays (the rider's view's frame on its
             // way back to the highlighted card, the cards' glows) drawn over it, and the frame starts afresh after)
             loading_overlays_off();
         } else {
             gear_frame(&mut out.commands);
+            view_fill(&mut out.commands);
             hover_glows(&mut out.commands);
             // (the suit window opening or shutting: over all the menus' parts)
             draw_window_grow(&mut out.commands);
@@ -641,6 +645,15 @@ impl Renderer {
             self.square_frame(lib, player, id, inst, &inh, &matrix, &here, out);
             return;
         }
+        // (the gear steps' rider's view: its backing (the options' blue) under the card's parts left shown there)
+        if !inh.mask
+            && inst.name == "mcCell"
+            && GEAR_STEPS_UP.load(std::sync::atomic::Ordering::Relaxed)
+            && inst.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name == "mcSelectedRider")
+            && let Ok(mut f) = VIEW_FILL_AT.lock()
+        {
+            *f = Some((out.len(), None, here.cx.mult[3]));
+        }
         if !inh.mask
             && !ghosting()
             && !ssx_core::rider_showcase::slot_found()
@@ -653,7 +666,14 @@ impl Renderer {
             let b = player.local_bounds(lib, id);
             if !b.is_empty() {
                 let w = b.transform(&here.xf);
-                ssx_core::rider_showcase::found_slot(grown_slot([w.x0, w.y0, w.x1, w.y1]));
+                let slot = grown_slot([w.x0, w.y0, w.x1, w.y1]);
+                ssx_core::rider_showcase::found_slot(slot);
+                // (the rider's view in the highlighted card: its backing (the options' blue) where its portrait was)
+                if ssx_core::rider_showcase::portrait_hidden()
+                    && let Ok(mut f) = VIEW_FILL_AT.lock()
+                {
+                    *f = Some((out.len(), Some(slot), here.cx.mult[3]));
+                }
             }
             if ssx_core::rider_showcase::portrait_hidden() {
                 return;
@@ -2790,6 +2810,42 @@ fn gear_frame(out: &mut Vec<Command>) {
         Err(_) => alpha,
     };
     draw_frame(out, rect, alpha, inner, now);
+}
+
+/// The rider's view's backing to draw this frame: where among the draws (under the card's parts drawn after it), where
+/// (window pixels: the highlighted card's view; None, the gear steps' view, where its frame is drawn) and how shown.
+static VIEW_FILL_AT: std::sync::Mutex<Option<(usize, Option<[f32; 4]>, f32)>> = std::sync::Mutex::new(None);
+
+/// The rider's view's backing (the 3D Rider Select mod): the options' see-through blue (as the event tab's box) behind
+/// the 3D rider, put in among the draws where its card's drawn.
+fn view_fill(out: &mut Vec<Command>) {
+    let Some((at, rect, shown)) = VIEW_FILL_AT.lock().ok().and_then(|mut f| f.take()) else { return };
+    let (rect, alpha) = match rect {
+        Some(r) => (r, shown),
+        None => {
+            let Some(r) = FRAME_NOW.lock().ok().and_then(|f| f.map(|s| s.0)) else { return };
+            (r, FRAME_ALPHA.lock().map_or(shown, |a| *a))
+        }
+    };
+    let [x0, y0, x1, y1] = rect;
+    if alpha <= 0.001 || x1 - x0 < 4.0 || y1 - y0 < 4.0 || at > out.len() {
+        return;
+    }
+    let [r, g, b, a] = EVENT_BOX_FILL;
+    out.insert(
+        at,
+        Command::Draw(DrawItem {
+            mesh: Arc::new(Mesh {
+                vertices: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                indices: vec![0, 1, 2, 0, 2, 3],
+                paint: Vec::new(),
+            }),
+            paint: Paint::Solid([r, g, b, a * alpha.clamp(0.0, 1.0)]),
+            transform: Mat2d::IDENTITY,
+            cxform: Cxform::IDENTITY,
+            blend: BlendMode::Normal,
+        }),
+    );
 }
 
 /// How quickly the rider's view's frame may fade out (per second).
