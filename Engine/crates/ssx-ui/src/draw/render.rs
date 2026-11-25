@@ -9462,9 +9462,13 @@ pub fn relayout_view_more(lib: &Library, player: &mut Player) {
         }
         let info = at(&["mcInfoPanel", "mcGearItemInfo"]);
         let info_backer = info.and_then(|i| find_below(player, i, "mcBacker", 1));
-        let backer_right = info_backer.and_then(|b| in_grid(b)).map(|b| b.x1);
+        // (the item's information as wide as the window's list panel, its right edge on the panel's, whatever the
+        // menus have made its backing for this item (an item without stats, a suit's, has a shorter one))
+        let info_right = black_right + wider;
+        let backer_right = Some(info_right);
         for part in [info_backer, info.and_then(|i| find_below(player, i, "mcStatsDimmer", 1))].into_iter().flatten() {
-            stretch(part, wider, 0.0);
+            let more = in_grid(part).map_or(wider, |g| info_right - g.x1);
+            stretch(part, more, 0.0);
         }
         // (the name bar: the level's long backing, not its badge or text)
         if let Some(level) = info.and_then(|i| find_below(player, i, "mcLevel", 1)) {
@@ -9483,7 +9487,7 @@ pub fn relayout_view_more(lib: &Library, player: &mut Player) {
             // swap the bar for another quality's keeping its place, as moved, and it isn't made wider twice)
             for bar in bars {
                 let more = match (backer_right, in_grid(bar)) {
-                    (Some(r), Some(g)) => r + wider - NAME_BAR_INSET * TW - g.x1,
+                    (Some(r), Some(g)) => r - NAME_BAR_INSET * TW - g.x1,
                     _ => wider,
                 };
                 stretch(bar, more, 0.0);
