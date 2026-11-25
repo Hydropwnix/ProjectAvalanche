@@ -366,6 +366,28 @@ pub fn suit_name(stem: &str, glowing: bool) -> String {
     }
 }
 
+/// A bought custom suit's name: the game's name for it with "Custom" before its "Suit" (and before "Glowing", if it
+/// glows: "Mac's Legendary Custom Glowing Suit (#95)"); "Glowing" put in if its look has a glow of its own.
+pub fn custom_name(name: &str, glowing: bool) -> String {
+    let mut words: Vec<String> = name.split(' ').map(str::to_string).collect();
+    if words.iter().any(|w| w.eq_ignore_ascii_case("custom")) {
+        return name.to_string();
+    }
+    let Some(suit) = words.iter().rposition(|w| w.eq_ignore_ascii_case("suit")) else {
+        return format!("Custom {name}");
+    };
+    let glow_at = suit.checked_sub(1).filter(|&i| words[i].eq_ignore_ascii_case("glowing"));
+    match glow_at {
+        Some(g) => words.insert(g, "Custom".into()),
+        None if glowing => {
+            words.insert(suit, "Glowing".into());
+            words.insert(suit, "Custom".into());
+        }
+        None => words.insert(suit, "Custom".into()),
+    }
+    words.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +405,14 @@ mod tests {
         assert_eq!(decode(&encode(&Look::default())), Some(Look::default()));
         let t = tag(&l);
         assert_eq!(parse_tag(&t[1..]), Some(l));
+    }
+
+    #[test]
+    fn custom_names() {
+        assert_eq!(custom_name("Mac's Legendary Glowing Suit (#95)", false), "Mac's Legendary Custom Glowing Suit (#95)");
+        assert_eq!(custom_name("Mac's Rare Suit (#12)", false), "Mac's Rare Custom Suit (#12)");
+        assert_eq!(custom_name("Mac's Rare Suit (#12)", true), "Mac's Rare Custom Glowing Suit (#12)");
+        assert_eq!(custom_name("Mac's Rare Custom Suit (#12)", true), "Mac's Rare Custom Suit (#12)");
     }
 
     #[test]

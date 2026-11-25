@@ -169,9 +169,14 @@ impl Inventory {
             kind: r.kind,
             // (the Custom Event Menus mod: a board bought with its type (and glow) picked: its own name, saying so)
             // (a board's only: a name left by a sold board whose key went to another kind of item isn't this one's)
-            name: ssx_core::board_glow::name(key, 1)
-                .filter(|_| r.kind == 1)
-                .unwrap_or_else(|| generated_name(db, loc, &GenLook::of_row(r))),
+            name: ssx_core::board_glow::name(key, 1).filter(|_| r.kind == 1).unwrap_or_else(|| {
+                let name = generated_name(db, loc, &GenLook::of_row(r));
+                // (a custom suit: "Custom" in its name, before its "Glowing Suit" or "Suit")
+                match ssx_core::custom_suits::owned(key, 1).filter(|_| r.kind == 0) {
+                    Some(look) => ssx_core::custom_suits::custom_name(&name, look.glow.is_some()),
+                    None => name,
+                }
+            }),
             slot: r.slot,
             stats: r.stats,
             ..Default::default()

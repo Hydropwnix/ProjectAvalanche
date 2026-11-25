@@ -2099,8 +2099,9 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
                 crate::render::set_colour_wheel(None);
                 cs::set_preview(None);
                 crate::render::gear_goto(index);
-                let SuitForm { name, item, look } = form;
-                shop_purchase_named(fe, env, item, None, Some(name), None, Some(look));
+                // (its name the game's for it, "Custom" in it (its rider's, its rarity, its number kept))
+                let SuitForm { item, look, .. } = form;
+                shop_purchase_named(fe, env, item, None, None, None, Some(look));
             }
         }
         FormPart::SuitWheel(p) => {
