@@ -582,15 +582,32 @@ pub(super) fn showcase_system(
         if state.view.is_none() {
             state.view_move = None;
         }
-        let want = state.view.and_then(|[x0, y0, x1, y1]| {
+        let full = state.view.and_then(|[x0, y0, x1, y1]| {
             let (px, py) = ((x0.clamp(0.0, 1.0) * ww) as u32, (y0.clamp(0.0, 1.0) * wh) as u32);
             let (qx, qy) = ((x1.clamp(0.0, 1.0) * ww) as u32, (y1.clamp(0.0, 1.0) * wh) as u32);
-            (qx > px + 1 && qy > py + 1).then(|| Viewport {
-                physical_position: UVec2::new(px, py),
-                physical_size: UVec2::new(qx - px, qy - py),
-                ..default()
-            })
+            (qx > px + 1 && qy > py + 1).then_some((px, py, qx, qy))
         });
+        // (on the rider step, only the part within the highlighted card's inner frame drawn: the view cut to it, the
+        // camera's picture cut the same (the rider where it would be, not squeezed in))
+        let clip = if gear { None } else { ssx_core::rider_showcase::clip() };
+        let cut = full.zip(clip).and_then(|((px, py, qx, qy), [c0, d0, c1, d1])| {
+            let (cx, cy) = (((c0 * ww).max(0.0) as u32).max(px), ((d0 * wh).max(0.0) as u32).max(py));
+            let (ex, ey) = (((c1 * ww).max(0.0) as u32).min(qx), ((d1 * wh).max(0.0) as u32).min(qy));
+            (ex > cx + 1 && ey > cy + 1 && (cx, cy, ex, ey) != (px, py, qx, qy)).then_some((cx, cy, ex, ey))
+        });
+        let want = full.map(|(px, py, qx, qy)| {
+            let (vx, vy, wx, wy) = cut.unwrap_or((px, py, qx, qy));
+            Viewport { physical_position: UVec2::new(vx, vy), physical_size: UVec2::new(wx - vx, wy - vy), ..default() }
+        });
+        let sub = full.zip(cut).map(|((px, py, qx, qy), (vx, vy, wx, wy))| bevy::camera::SubCameraView {
+            full_size: UVec2::new(qx - px, qy - py),
+            offset: Vec2::new((vx - px) as f32, (vy - py) as f32),
+            size: UVec2::new(wx - vx, wy - vy),
+        });
+        let key = |v: &Option<bevy::camera::SubCameraView>| v.as_ref().map(|s| (s.full_size, s.offset, s.size));
+        if key(&cam.sub_camera_view) != key(&sub) {
+            cam.sub_camera_view = sub;
+        }
         cam.is_active = want.is_some();
         if let Some(want) = want
             && cam.viewport.as_ref().is_none_or(|v| {

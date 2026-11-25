@@ -668,6 +668,12 @@ impl Renderer {
                 let w = b.transform(&here.xf);
                 let slot = grown_slot([w.x0, w.y0, w.x1, w.y1]);
                 ssx_core::rider_showcase::found_slot(slot);
+                // (the rider and its snow shown within the card's inner frame only (inside its line))
+                if ssx_core::rider_showcase::portrait_hidden()
+                    && let Some(([i0, j0, i1, j1], _)) = INNER_LAST.lock().ok().and_then(|f| *f)
+                {
+                    ssx_core::rider_showcase::found_clip([i0 + 3.0, j0 + 3.0, i1 - 3.0, j1 - 3.0]);
+                }
                 // (the rider's view in the highlighted card: its backing (the options' blue) where its portrait was)
                 if ssx_core::rider_showcase::portrait_hidden()
                     && let Ok(mut f) = VIEW_FILL_AT.lock()

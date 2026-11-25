@@ -52,6 +52,27 @@ pub fn begin_frame(width: u32, height: u32) {
     if let Ok(mut c) = CARDS_FOUND.lock() {
         *c = Cards::default();
     }
+    if let Ok(mut c) = CLIP_FOUND.lock() {
+        *c = None;
+    }
+}
+
+/// The part of the rider's view to show (fractions of the screen; none: all of it): found while drawing, kept once the
+/// drawing's done.
+static CLIP_FOUND: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+static CLIP: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+
+/// The rider's view shown only within this (in the drawing's pixels: the highlighted card's inner frame).
+pub fn found_clip(rect: [f32; 4]) {
+    let (w, h) = FOUND.lock().map_or((1.0, 1.0), |f| f.1);
+    if let Ok(mut c) = CLIP_FOUND.lock() {
+        *c = Some([rect[0] / w, rect[1] / h, rect[2] / w, rect[3] / h]);
+    }
+}
+
+/// Where the rider's view is shown, if not all of it (fractions of the screen).
+pub fn clip() -> Option<[f32; 4]> {
+    CLIP.lock().ok().and_then(|c| *c)
 }
 
 /// The rider step's cards as drawn (fractions of the screen): the highlighted one, the others, and the level for
@@ -275,6 +296,10 @@ pub fn end_frame() {
     let found = FOUND.lock().ok().and_then(|f| f.0);
     if let Ok(mut s) = SLOT.lock() {
         *s = found;
+    }
+    let clip = CLIP_FOUND.lock().ok().and_then(|c| *c);
+    if let Ok(mut c) = CLIP.lock() {
+        *c = clip;
     }
     let cards = CARDS_FOUND.lock().map(|c| c.clone()).unwrap_or_default();
     if let Ok(mut c) = CARDS_SHOWN.lock() {
