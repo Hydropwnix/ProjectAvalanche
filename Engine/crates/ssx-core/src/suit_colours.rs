@@ -47,6 +47,8 @@ pub fn luma(p: &[u8]) -> f32 {
     (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])) / 255.0
 }
 
+/// How soft a part's edge is (`distance`): a pixel this much nearer one part than another is about three quarters it.
+const EDGE_SOFTNESS: f32 = 3.0;
 /// Parts closer than this (`distance`) are one part.
 const SAME_PART: f32 = 22.0;
 /// A part less than this share of the picture is part of the one nearest it.
@@ -181,11 +183,17 @@ pub fn weights(px: &[u8], regions: &Regions) -> Vec<u8> {
             o[0] = 255;
             continue;
         }
+        // (each part's share by how much farther it is than the nearest: a pixel on a part's colour all that part's
+        // (none of the others' tint), one halfway between two parts half each (their edges soft))
         let c = lab([p[0], p[1], p[2]]);
+        let mut d = [0.0f32; REGIONS];
+        for k in 0..n {
+            d[k] = distance(regions.centres[k], c);
+        }
+        let nearest = d[..n].iter().copied().fold(f32::MAX, f32::min);
         let mut sum = 0.0;
         for k in 0..n {
-            let d = distance(regions.centres[k], c) / SAME_PART;
-            w[k] = 1.0 / (1.0 + d * d * d * d);
+            w[k] = (-(d[k] - nearest) / EDGE_SOFTNESS).exp();
             sum += w[k];
         }
         for k in 0..n {
