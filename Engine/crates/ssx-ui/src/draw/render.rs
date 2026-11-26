@@ -10279,7 +10279,8 @@ impl Renderer {
         };
         let side_of = (size * PERK_ROW) * 0.62;
         let swatch_room = side_of * 1.6;
-        let swatches_room = |n: usize| if n <= 1 { swatch_room } else { n as f32 * side_of * 1.1 + (n - 1) as f32 * side_of * 0.35 };
+        // (each the size of one: side by side, a little room between)
+        let swatches_room = |n: usize| n.max(1) as f32 * swatch_room + n.saturating_sub(1) as f32 * side_of * 0.35;
         let price_w = rows
             .iter()
             .map(|r| match swatches_of(&r.1) {
@@ -10588,11 +10589,12 @@ impl Renderer {
             let swatch = swatches_of(price);
             if let Some((list, marked)) = &swatch {
                 let side = row_h * 0.62;
-                let (wide, step) = if list.len() <= 1 { (side * 1.6, 0.0) } else { (side * 1.1, side * 1.45) };
-                let room = swatches_room(list.len());
+                let (wide, step) = (side * 1.6, side * 1.6 + side * 0.35);
+                // (left-aligned: every row's swatches from the values' column's left)
                 let sy0 = row.y0 + (row_h - side) * 0.5;
+                let left = row.x1 - pad - price_w.max(swatches_room(list.len()));
                 for (k, g) in list.iter().enumerate() {
-                    let sx0 = row.x1 - pad - room + step * k as f32;
+                    let sx0 = left + step * k as f32;
                     let sw = RectF::new(sx0, sy0, sx0 + wide, sy0 + side);
                     let c = [f32::from(g[0]) / 255.0, f32::from(g[1]) / 255.0, f32::from(g[2]) / 255.0];
                     let strength = f32::from(g[3]) / 255.0;
@@ -10618,7 +10620,7 @@ impl Renderer {
             }
             let price: &str = if swatch.is_some() { "" } else { price };
             let price_room = match &swatch {
-                Some((list, _)) => swatches_room(list.len()),
+                Some((list, _)) => price_w.max(swatches_room(list.len())),
                 None => perk_text_width(&fonts, price, size),
             };
             let name = perk_fit(&fonts, name, size, (row.width() - pad * 2.0 - gap - price_room).max(size));
