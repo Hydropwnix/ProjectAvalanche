@@ -111,8 +111,26 @@ fn follow_player_suit(
     uploads: Option<Res<crate::render::uploads::LevelUploads>>,
     mut characters: ResMut<Assets<CharacterMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut frames: bevy::prelude::Local<u32>,
 ) {
     let Some(look) = ssx_core::custom_suits::player() else { return };
+    if rig.is_added() {
+        *frames = 0;
+    }
+    *frames += 1;
+    // (how it's going, now and then while the level comes in: the pictures wanted, there, kept)
+    if *frames == 1 || (*frames <= 600 && *frames % 60 == 0) {
+        let wanted = suit_picture_ids(&characters, &rig.character_materials, &rig.character_slots);
+        let there = wanted.iter().filter(|id| images.get(**id).is_some()).count();
+        let with_data = wanted.iter().filter(|id| images.get(**id).is_some_and(|i| i.data.is_some())).count();
+        let queued = uploads.as_ref().map_or(0, |u| u.queued_images().filter(|(id, _)| wanted.contains(id)).count());
+        let kept = SUIT_SOURCES.lock().ok().and_then(|k| k.as_ref().map(|k| wanted.iter().filter(|id| k.contains_key(id)).count())).unwrap_or(0);
+        info!(
+            "custom suit (run, frame {}): {} pictures wanted, {there} there ({with_data} with their data), {queued} waiting to go in, {kept} kept",
+            *frames,
+            wanted.len()
+        );
+    }
     // (its pictures still waiting to go in (a level's loading: they go in a few a frame, and are let go of as they
     // do): kept from the queue)
     if let Some(u) = uploads.as_ref() {
@@ -668,7 +686,26 @@ fn analyse_suit_part(images: &Assets<Image>, original: &Handle<Image>, picture: 
     {
         return Some(found.1.clone());
     }
-    let (w, h, mut px, srgb, sampler) = source_rgba(images, original)?;
+    let Some((w, h, mut px, srgb, sampler)) = source_rgba(images, original) else {
+        let why = match images.get(original) {
+            None => "not there yet".to_string(),
+            Some(i) => format!(
+                "{:?} {}x{}, its data {}",
+                i.texture_descriptor.format,
+                i.texture_descriptor.size.width,
+                i.texture_descriptor.size.height,
+                i.data.as_ref().map_or("let go of".to_string(), |d| format!("{} bytes", d.len()))
+            ),
+        };
+        static SAID: std::sync::Mutex<Vec<bevy::asset::AssetId<Image>>> = std::sync::Mutex::new(Vec::new());
+        if let Ok(mut s) = SAID.lock()
+            && !s.contains(&original.id())
+        {
+            s.push(original.id());
+            info!("custom suit: a part's picture ({:?}) not to be had: {why}", original.id());
+        }
+        return None;
+    };
     if let Some(file) = picture
         && let Some(path) = ssx_core::custom_suits::path(file)
     {
