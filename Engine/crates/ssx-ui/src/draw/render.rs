@@ -9736,6 +9736,9 @@ fn solid(out: &mut Vec<Command>, mesh: Mesh, c: [f32; 3], a: f32) {
     }));
 }
 
+/// A colour wheel chosen (its keys moving its mark), as its drop-down's `focus` says (0: only highlighted).
+pub const WHEEL_ACTIVE: u8 = 30;
+
 /// A rectangle on whole pixels (its edges sharp, not smeared across two).
 fn crisp(r: RectF) -> RectF {
     RectF::new(r.x0.round(), r.y0.round(), r.x1.round(), r.y1.round())
@@ -10507,9 +10510,14 @@ impl Renderer {
             let (cx, cy, rad) = (full.x0 + w * 0.5, full.y0 + head_h + pad * 0.5 + wheel_d * 0.5, wheel_d * 0.5);
             if r.y1 >= cy + rad {
                 // (the keys and pad on it: a lit ring round it)
-                if focus == 0 {
-                    let ring = px.max(1.0) * 3.0;
-                    solid(out, ellipse_fill(cx, cy, rad + ring, rad + ring), OPTION_LIT_EDGE, alpha);
+                // (highlighted: a lit ring round it, pulsing as the slots' highlight does; chosen (the keys moving its
+                // mark): the ring steady and brighter)
+                if focus == 0 || focus == WHEEL_ACTIVE {
+                    let t = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
+                    let pulse = if focus == WHEEL_ACTIVE { 1.0 } else { 0.7 + 0.3 * (0.5 + 0.5 * (t * std::f32::consts::TAU / 1.6).sin()) };
+                    let ring = px.max(1.0) * if focus == WHEEL_ACTIVE { 4.0 } else { 3.0 };
+                    let lit = if focus == WHEEL_ACTIVE { [1.0, 1.0, 1.0] } else { OPTION_LIT_EDGE };
+                    solid(out, ellipse_fill(cx, cy, rad + ring, rad + ring), lit, alpha * pulse);
                     solid(out, ellipse_fill(cx, cy, rad + ring * 0.4, rad + ring * 0.4), OPTION_FILL, alpha);
                 }
                 hue_wheel(out, cx, cy, rad, alpha);
@@ -10657,9 +10665,8 @@ impl Renderer {
                     quad(&mut m, [at.x0, at.y0, at.x1, at.y1]);
                     solid(out, m, rgb, alpha);
                     if usize::from(focus) == i + 3 {
-                        let d = px.max(1.0) * 2.5;
-                        let edge = RectF::new(at.x0 - d, at.y0 - d, at.x1 + d, at.y1 + d);
-                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 2.0), OPTION_LIT_EDGE, alpha);
+                        // (the equipment slots' highlight: its pulsing line and glow round it)
+                        draw_frame(out, [at.x0, at.y0, at.x1, at.y1], alpha, None, std::time::Instant::now());
                     } else {
                         solid(out, inner_ring(at, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
                     }
@@ -10755,10 +10762,9 @@ impl Renderer {
                     quad(&mut m, [sw.x0, sw.y0, sw.x1, sw.y1]);
                     solid(out, m, c, alpha);
                     if *marked == Some(k) {
-                        let d = px.max(1.0) * 2.5;
-                        let edge = RectF::new(sw.x0 - d, sw.y0 - d, sw.x1 + d, sw.y1 + d);
-                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 2.0), OPTION_LIT_EDGE, alpha);
+                        // (the equipment slots' highlight: its pulsing line and glow round it)
                         solid(out, inner_ring(sw, 0.0, px.max(1.0)), [0.05, 0.08, 0.1], alpha);
+                        draw_frame(out, [sw.x0, sw.y0, sw.x1, sw.y1], alpha, None, std::time::Instant::now());
                     } else {
                         solid(out, inner_ring(sw, 0.0, px.max(1.0)), OPTION_LIT_INK, alpha);
                     }

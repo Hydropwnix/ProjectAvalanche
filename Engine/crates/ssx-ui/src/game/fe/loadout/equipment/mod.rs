@@ -172,6 +172,9 @@ const ALL_PARTS: usize = usize::MAX;
 pub const GLOSS_FOCUS: u8 = 20;
 pub const METAL_FOCUS: u8 = 21;
 
+/// A colour wheel chosen (A on it): the keys move its mark (`focus` 0: only highlighted).
+const WHEEL_ACTIVE: u8 = crate::render::WHEEL_ACTIVE;
+
 /// Whether a wheel's keys are on its recent colours (from 3 on, below the finish's sliders').
 fn is_recent(focus: u8) -> bool {
     (3..GLOSS_FOCUS).contains(&focus)
@@ -868,7 +871,14 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     *focus = first_recent;
                     *cursor = 0;
                 }
-                (Button::DpadLeft | Button::DpadRight | Button::DpadUp | Button::DpadDown, 0) => {
+                // (the wheel highlighted (not chosen): A chooses it (the keys then move its mark), down goes on past it)
+                (Button::DigitalOne, 0) => *focus = WHEEL_ACTIVE,
+                (Button::DpadDown, 0) => {
+                    *focus = after_wheel;
+                    *cursor = 0;
+                }
+                (Button::DpadUp | Button::DpadLeft | Button::DpadRight, 0) => moved = false,
+                (Button::DpadLeft | Button::DpadRight | Button::DpadUp | Button::DpadDown, WHEEL_ACTIVE) => {
                     // (the mark's place on the wheel (across, down; its edge 1 out), moved a step)
                     const STEP: f32 = 0.05;
                     let t = *hue * std::f32::consts::TAU;
@@ -887,7 +897,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                         *hue = (y.atan2(x) / std::f32::consts::TAU).rem_euclid(1.0);
                     }
                 }
-                (Button::DigitalOne, 0) => {
+                // (chosen: A takes its colour and goes on past it)
+                (Button::DigitalOne, WHEEL_ACTIVE) => {
                     *focus = after_wheel;
                     *cursor = 0;
                     remember = true;
@@ -934,11 +945,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     perk_menu_choose(fe, 1);
                     return true;
                 }
-                // (B on the wheel: off it (its colour as it is), onto what's under it)
-                (Button::DigitalTwo, 0) => {
-                    *focus = after_wheel;
-                    *cursor = 0;
-                }
+                // (B on the chosen wheel: let go of it (its colour as it is), highlighted again)
+                (Button::DigitalTwo, WHEEL_ACTIVE) => *focus = 0,
                 (Button::DigitalTwo, _) => {
                     perk_menu_back(fe);
                     return true;
