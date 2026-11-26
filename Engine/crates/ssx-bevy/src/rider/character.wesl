@@ -185,11 +185,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let b = 0.3 + 0.7 * (1.0 - exp(-strength / 12.0));
                 // (its share cubed: across the top's and base's triangles that reach a rail, it falls away at once)
                 let sides = board_sides * board_sides * board_sides;
-                // (a bloom: a soft light of its colour well onto the top and base round the rails, wider and brighter
-                // the stronger it is; a tighter, brighter part close to the rail and a wide faint one further out)
-                let near = pow(board_sides, mix(2.0, 1.4, b));
-                let far = pow(board_sides, mix(1.4, 1.0, b));
-                let halo = (0.65 * near + 0.35 * far) * (1.0 - sides);
+                // (a bloom: a soft light of its colour a little way onto the top and base round the rails, a little wider
+                // and brighter the stronger it is (only just onto them: the share the rail's light comes from isn't
+                // even across the top's and base's triangles, so further out it would show their shapes))
+                let halo = pow(board_sides, mix(2.4, 1.7, b)) * (1.0 - sides);
                 let tm = glow_tonemap;
                 let k = tm.exposure.x * tm.exposure.y;
                 if params.board.w > 0.0 && k > 0.0 && tm.hable_b.z > 0.0 {
@@ -200,7 +199,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     let shown = srgb / max(max(srgb.r, srgb.g), max(srgb.b, 1e-4)) * min(pow(b, 1.0 / 2.2), 0.98);
                     let want = shown * shown;
                     col = mix(col, tonemap_inverse(want, tm) / k, sides);
-                    col += tonemap_inverse(want * (0.85 * halo), tm) / k;
+                    col += tonemap_inverse(want * (0.5 * halo), tm) / k;
                 } else if params.board.w > 0.0 {
                     // (no tone map known yet (its first frame): as strong as picked, its weaker parts held back)
                     let edge = pow(srgb, vec3(2.2 + 0.12 * min(strength, 10.0)));
@@ -209,7 +208,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     // (the menus' 3-D view: no bloom, no tone mapping (each channel stopping at white), so its colour
                     // drawn as picked, its brightest channel as bright as the slider says)
                     col = mix(col, hue * b, sides);
-                    col += hue * (0.7 * b) * halo;
+                    col += hue * (0.35 * b) * halo;
                 }
             }
         }

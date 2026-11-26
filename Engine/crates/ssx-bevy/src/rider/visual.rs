@@ -691,10 +691,32 @@ struct SuitAnalysis {
 static SUIT_ANALYSED: std::sync::Mutex<Vec<(String, std::sync::Arc<SuitAnalysis>)>> = std::sync::Mutex::new(Vec::new());
 const SUIT_ANALYSED_KEPT: usize = 16;
 
+/// Which picture a part's is (its size, format and a sample of its bytes): the same picture loaded again (the rider
+/// made anew, as each board's tried on in the menus) known for it, its colours not worked out again.
+fn suit_print(images: &Assets<Image>, original: &Handle<Image>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let img = images.get(original)?;
+    let kept;
+    let (w, h, format, data): (u32, u32, _, &[u8]) = match img.data.as_ref() {
+        Some(d) => (img.texture_descriptor.size.width, img.texture_descriptor.size.height, img.texture_descriptor.format, d.as_slice()),
+        None => {
+            kept = SUIT_SOURCES.lock().ok()?.as_ref()?.get(&original.id()).cloned()?;
+            (kept.0, kept.1, kept.2, kept.3.as_slice())
+        }
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (w, h, format!("{format:?}"), data.len()).hash(&mut hasher);
+    let step = (data.len() / 65536).max(1);
+    for chunk in data.iter().step_by(step) {
+        chunk.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
 fn analyse_suit_part(images: &Assets<Image>, original: &Handle<Image>, picture: Option<&str>) -> Option<std::sync::Arc<SuitAnalysis>> {
     let key = format!(
-        "{:?}|{}|{}",
-        original.id(),
+        "{:016x}|{}|{}",
+        suit_print(images, original).unwrap_or(0),
         picture.unwrap_or_default(),
         picture.map(ssx_core::custom_suits::version).unwrap_or_default()
     );
@@ -758,7 +780,7 @@ static SUIT_DRAWN: std::sync::Mutex<Option<std::collections::HashMap<bevy::asset
     std::sync::Mutex::new(None);
 /// The pictures made for the looks (a part's own picture, the look): kept, the last few.
 #[allow(clippy::type_complexity)]
-static SUIT_MADE: std::sync::Mutex<Vec<(bevy::asset::AssetId<Image>, String, Handle<Image>)>> = std::sync::Mutex::new(Vec::new());
+static SUIT_MADE: std::sync::Mutex<Vec<(u64, String, Handle<Image>)>> = std::sync::Mutex::new(Vec::new());
 const SUIT_MADE_KEPT: usize = 32;
 
 /// The Custom Event Menus mod: a rider's suit's pieces (its hat, goggles, jacket, pants, gloves, boots and backpack:
@@ -1056,8 +1078,11 @@ fn suit_picture(
 ) -> Option<Handle<Image>> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    // (known by which picture it is, not its asset: the same picture loaded again (the rider made anew) given the same
+    // one, not made and sent to the graphics card again)
+    let print = suit_print(images, original)?;
     if let Ok(made) = SUIT_MADE.lock()
-        && let Some(h) = made.iter().find(|(o, k, _)| *o == original.id() && k == want).map(|m| m.2.clone())
+        && let Some(h) = made.iter().find(|(o, k, _)| *o == print && k == want).map(|m| m.2.clone())
         && images.get(&h).is_some()
     {
         return Some(h);
@@ -1079,7 +1104,7 @@ fn suit_picture(
         if made.len() >= SUIT_MADE_KEPT {
             made.remove(0);
         }
-        made.push((original.id(), want.to_string(), added.clone()));
+        made.push((print, want.to_string(), added.clone()));
     }
     Some(added)
 }
