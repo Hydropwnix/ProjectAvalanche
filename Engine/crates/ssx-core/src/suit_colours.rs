@@ -251,7 +251,10 @@ pub fn recolour(px: &mut [u8], regions: &Regions, colours: &[Option<[u8; 3]>; RE
 /// A rider's part's picture known by its pixels (`fingerprint`), with places on it (rectangles, 0 to 1 across and
 /// down) that are a part of its design of their own whatever their colour (Mac's pads' woven straps: the same grey as
 /// the pads, but straps). Each such place's pixels are a part after the picture's colours' parts.
-pub const PLACED_PARTS: [(u64, &[[f32; 4]]); 1] = [(
+pub const PLACED_PARTS: [(u64, &[[f32; 4]]); 0] = [];
+/// (Mac's pads' woven straps, were they to be a part of their own: kept, not used (his pads all one part).)
+#[allow(dead_code)]
+const MAC_PADS_STRAPS: (u64, &[[f32; 4]]) = (
     MAC_PADS,
     &[
         [40.0 / 1024.0, 266.0 / 1024.0, 444.0 / 1024.0, 332.0 / 1024.0],
@@ -259,7 +262,7 @@ pub const PLACED_PARTS: [(u64, &[[f32; 4]]); 1] = [(
         [270.0 / 1024.0, 326.0 / 1024.0, 664.0 / 1024.0, 396.0 / 1024.0],
         [396.0 / 1024.0, 396.0 / 1024.0, 714.0 / 1024.0, 460.0 / 1024.0],
     ],
-)];
+);
 /// Mac's default pads' picture's fingerprint.
 const MAC_PADS: u64 = 0x2e23_b11b_5a7a_d601;
 

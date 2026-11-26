@@ -738,6 +738,9 @@ pub(super) fn showcase_system(
         } else {
             state.spin += Vec2::new(stick.x, -stick.y) * STICK_RADIANS_PER_SECOND * dt;
         }
+    } else if controls && stick.x.abs() > STICK_DEAD_ZONE && stick.x.abs() >= stick.y.abs() {
+        // (RB not held: the stick left or right turns the model all the same (up and down scroll the list))
+        state.spin.x += stick.x * STICK_RADIANS_PER_SECOND * dt;
     }
     let zoom_in = pad(&|p| p.get(GamepadButton::RightTrigger2).unwrap_or(0.0));
     let zoom_out = pad(&|p| p.get(GamepadButton::LeftTrigger2).unwrap_or(0.0));
