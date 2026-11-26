@@ -557,19 +557,22 @@ pub fn capture_suit_sources(
         if ssx_core::custom_suits::piece_of(slot).is_none() {
             continue;
         }
-        let Some(t) = characters.get(m).and_then(|c| c.base.base_color_texture.clone()) else { continue };
-        if kept.contains_key(&t.id()) {
-            continue;
+        // (its picture, and its specular map (its finish made from it))
+        let Some(c) = characters.get(m) else { continue };
+        for t in [c.base.base_color_texture.clone(), Some(c.extension.specular.clone())].into_iter().flatten() {
+            if kept.contains_key(&t.id()) {
+                continue;
+            }
+            let Some(img) = images.get(&t) else { continue };
+            let Some(data) = img.data.as_ref() else { continue };
+            let (w, h) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
+            let format = img.texture_descriptor.format;
+            let top = match format.block_dimensions() {
+                (1, 1) => (w * h * format.block_copy_size(None).unwrap_or(4)) as usize,
+                (bw, bh) => (w.div_ceil(bw) * h.div_ceil(bh) * format.block_copy_size(None).unwrap_or(16)) as usize,
+            };
+            kept.insert(t.id(), std::sync::Arc::new((w, h, format, data[..top.min(data.len())].to_vec())));
         }
-        let Some(img) = images.get(&t) else { continue };
-        let Some(data) = img.data.as_ref() else { continue };
-        let (w, h) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
-        let format = img.texture_descriptor.format;
-        let top = match format.block_dimensions() {
-            (1, 1) => (w * h * format.block_copy_size(None).unwrap_or(4)) as usize,
-            (bw, bh) => (w.div_ceil(bw) * h.div_ceil(bh) * format.block_copy_size(None).unwrap_or(16)) as usize,
-        };
-        kept.insert(t.id(), std::sync::Arc::new((w, h, format, data[..top.min(data.len())].to_vec())));
     }
 }
 
@@ -753,10 +756,134 @@ pub fn set_suit_look(
             None => base,
         };
         if let Some(mut c) = characters.get_mut(m) {
-            c.extension.params.glow = glow;
+            // (its `w` (a custom suit's finish's flag) as it is)
+            c.extension.params.glow = glow.truncate().extend(now.w);
         }
         glows.insert(id, (base, want_glow));
     }
+    // (each part's finish (its gloss, its metal): a specular map made for it, the shader told it's one)
+    let Ok(mut specs) = SUIT_SPEC.lock() else { return };
+    let specs = specs.get_or_insert_with(std::collections::HashMap::new);
+    if specs.len() > 512 {
+        specs.retain(|id, _| characters.get(*id).is_some());
+    }
+    for (m, slot) in materials.iter().zip(slots) {
+        let Some(piece) = cs::piece_of(slot) else { continue };
+        let finish = look.map(|l| l.finish[piece]).unwrap_or_default();
+        let picture = look.and_then(|l| l.picture.as_deref()).and_then(|p| suit_piece_picture(p, piece));
+        let want = if finish.iter().all(|f| *f == (0, 0)) { String::new() } else { format!("{finish:?}|{picture:?}") };
+        let id = m.id();
+        let original = match specs.get(&id) {
+            Some((_, now)) if *now == want => continue,
+            Some((orig, _)) => orig.clone(),
+            None if want.is_empty() => continue,
+            None => match characters.get(m) {
+                Some(c) => c.extension.specular.clone(),
+                None => continue,
+            },
+        };
+        let base = drawn.get(&id).map(|d| d.0.clone()).or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()));
+        let made = if want.is_empty() {
+            Some(original.clone())
+        } else {
+            base.and_then(|b| finish_map(images, &b, &original, &want, &finish, picture.as_deref()))
+        };
+        let Some(made) = made else {
+            warn!("custom suit: the {slot}'s finish can't be made: as it is");
+            specs.insert(id, (original, want));
+            continue;
+        };
+        if let Some(mut c) = characters.get_mut(m) {
+            c.extension.specular = made;
+            c.extension.params.glow.w = if want.is_empty() { 0.0 } else { 1.0 };
+        }
+        info!("custom suit: the {slot}'s finish {}", if want.is_empty() { "as it is" } else { want.as_str() });
+        specs.insert(id, (original, want));
+    }
+}
+
+/// Each rider's part's specular map before a custom suit's finish replaced it, and the finish it's in now.
+#[allow(clippy::type_complexity)]
+static SUIT_SPEC: std::sync::Mutex<Option<std::collections::HashMap<bevy::asset::AssetId<CharacterMaterial>, (Handle<Image>, String)>>> =
+    std::sync::Mutex::new(None);
+/// The specular maps made for finishes (a part's own map, the finish): kept, the last few.
+#[allow(clippy::type_complexity)]
+static SUIT_SPEC_MADE: std::sync::Mutex<Vec<(bevy::asset::AssetId<Image>, String, Handle<Image>)>> = std::sync::Mutex::new(Vec::new());
+
+/// A part's specular map in a finish (`want` its key): its own map's (`spec`, at its picture's size), each part of its
+/// design (its picture's: `base`) as glossy or matte as picked (its green: the highlights' strength) and as metallic
+/// (its blue, read by the shader). Made once, kept.
+fn finish_map(
+    images: &mut Assets<Image>,
+    base: &Handle<Image>,
+    spec: &Handle<Image>,
+    want: &str,
+    finish: &[(i8, u8); ssx_core::custom_suits::REGIONS],
+    picture: Option<&str>,
+) -> Option<Handle<Image>> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    use ssx_core::custom_suits::REGIONS;
+    if let Ok(made) = SUIT_SPEC_MADE.lock()
+        && let Some(h) = made.iter().find(|(o, k, _)| *o == spec.id() && k == want).map(|m| m.2.clone())
+        && images.get(&h).is_some()
+    {
+        return Some(h);
+    }
+    let a = analyse_suit_part(images, base, picture)?;
+    let (w, h) = (a.w, a.h);
+    // (its own map (any size: read where each pixel of the picture falls on it); none to be had, a middling one)
+    let own = source_rgba(images, spec);
+    let sampler = images.get(spec).map(|i| i.sampler.clone()).unwrap_or_default();
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            let s = match &own {
+                Some((sw, sh, sp, ..)) => {
+                    let (sx, sy) = ((x * sw / w).min(sw - 1), (y * sh / h).min(sh - 1));
+                    let j = ((sy * sw + sx) * 4) as usize;
+                    [sp[j], sp[j + 1], sp[j + 2], sp[j + 3]]
+                }
+                None => [128, 128, 128, 255],
+            };
+            let wt = &a.weights[i * REGIONS..i * REGIONS + REGIONS];
+            let (mut gloss, mut metal, mut total) = (0.0f32, 0.0f32, 0.0f32);
+            for k in 0..REGIONS {
+                let f = f32::from(wt[k]);
+                total += f;
+                gloss += f * f32::from(finish[k].0) / 100.0;
+                metal += f * f32::from(finish[k].1) / 100.0;
+            }
+            if total > 0.0 {
+                gloss /= total;
+                metal /= total;
+            }
+            let g = f32::from(s[1]) / 255.0;
+            // (glossy (below 0): toward full highlights; matte (above): toward none)
+            let g = if gloss < 0.0 { g + (1.0 - g) * (-gloss) * 0.85 } else { g * (1.0 - gloss) };
+            px[i * 4] = s[0];
+            px[i * 4 + 1] = (g.clamp(0.0, 1.0) * 255.0).round() as u8;
+            px[i * 4 + 2] = (metal.clamp(0.0, 1.0) * 255.0).round() as u8;
+            px[i * 4 + 3] = s[3];
+        }
+    }
+    let mut image = Image::new(
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = sampler;
+    let added = images.add(image);
+    if let Ok(mut made) = SUIT_SPEC_MADE.lock() {
+        if made.len() >= 16 {
+            made.remove(0);
+        }
+        made.push((spec.id(), want.to_string(), added.clone()));
+    }
+    Some(added)
 }
 
 /// Each rider's part's glow before a custom suit's glow coloured it (to go back to), and the colour it's in now.
@@ -887,7 +1014,9 @@ pub fn write_suit_templates(
     rider: &str,
 ) {
     use ssx_core::custom_suits as cs;
-    for (part, want) in [("jacket", cs::JACKET), ("pants", cs::PANTS)] {
+    for (want, name) in cs::PIECES.iter().enumerate() {
+        let part = name.to_lowercase();
+        let part = part.as_str();
         let Some(path) = cs::template_path(rider, part) else { return };
         if path.exists() {
             continue;

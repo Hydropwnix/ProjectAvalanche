@@ -147,8 +147,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if effect == BOARD {
             rim_light = rim * params.board.x;
         }
-        col = albedo * tint * (lit.rgb + rim_light * preset.rim_color.rgb + fill * preset.fill_color.rgb)
-            + spec * spec_light * dyn_ao;
+        // (the Custom Event Menus mod: a custom suit's finish: its specular map's blue its parts' metal (its green
+        // already their gloss), when the map's its (`params.glow.w`): a metal's light its own colour, its shading
+        // darker, its highlights stronger)
+        var metal = 0.0;
+        if params.glow.w > 0.5 {
+            metal = s.b;
+        }
+        let peak = max(albedo.r, max(albedo.g, albedo.b));
+        let metal_tint = mix(vec3(1.0), albedo / max(peak, 1e-4), metal);
+        col = albedo * (1.0 - 0.7 * metal) * tint * (lit.rgb + rim_light * preset.rim_color.rgb + fill * preset.fill_color.rgb)
+            + spec * spec_light * dyn_ao * metal_tint * (1.0 + 3.0 * metal)
+            + rim_light * preset.rim_color.rgb * metal_tint * metal * 0.6;
         if effect == APPAREL {
             // A port change: the glow reads as light from the cloth, not a coat of neon paint: it follows the cloth's
             // own pattern (brighter where its picture's lighter) and softens at grazing angles; a little less of it,

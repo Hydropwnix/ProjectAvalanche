@@ -328,7 +328,20 @@ impl GameUi {
             } else if left_down && crate::draw::render::colour_slider_at(raw, false).is_some() {
                 SLIDER_HELD.store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            if SLIDER_HELD.load(std::sync::atomic::Ordering::Relaxed) {
+            // (a piece's colour's finish's sliders (gloss, metal): pressed on one, it follows the mouse across till let go)
+            static FINISH_HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+            if !wheel || (!left_down && !latch.down[0]) {
+                FINISH_HELD.store(0, std::sync::atomic::Ordering::Relaxed);
+            } else if left_down && let Some((which, _)) = crate::draw::render::finish_slider_at(raw, None) {
+                FINISH_HELD.store(which, std::sync::atomic::Ordering::Relaxed);
+            }
+            let finish_held = FINISH_HELD.load(std::sync::atomic::Ordering::Relaxed);
+            if finish_held != 0 {
+                if let Some((which, at)) = crate::draw::render::finish_slider_at(raw, Some(finish_held)) {
+                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_finish(fe, which, at));
+                }
+                left_down = false;
+            } else if SLIDER_HELD.load(std::sync::atomic::Ordering::Relaxed) {
                 if let Some(at) = crate::draw::render::colour_slider_at(raw, true) {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_brightness(fe, at));
                 }

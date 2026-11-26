@@ -22,6 +22,29 @@ pub const PIECES: [&str; 8] = ["Hat", "Goggles", "Jacket", "Pants", "Gloves", "B
 pub const SHOWN_ORDER: [usize; 8] = [0, 1, 2, 3, 4, 7, 5, 6];
 pub const JACKET: usize = 2;
 pub const PANTS: usize = 3;
+pub const PADS: usize = 7;
+
+/// Parts of one piece's design that are another's (a rider's default suit's): coloured (and finished) with it, not
+/// listed with their own piece. Each: the rider, the piece and its part (0 the first), and the piece and part it's
+/// coloured with. (Mac's jacket's third colour: the straps of his pads.)
+pub const LINKS: [(&str, usize, usize, usize, usize); 1] = [("mac", JACKET, 2, PADS, 1)];
+
+/// The parts coloured with a piece's part (its own first), for a rider.
+pub fn linked(rider: &str, piece: usize, part: usize) -> Vec<(usize, usize)> {
+    let mut out = vec![(piece, part)];
+    out.extend(
+        LINKS
+            .iter()
+            .filter(|l| l.0.eq_ignore_ascii_case(rider) && (l.3, l.4) == (piece, part))
+            .map(|l| (l.1, l.2)),
+    );
+    out
+}
+
+/// Whether a piece's part is coloured with another's (not listed with its own piece), for a rider.
+pub fn is_linked(rider: &str, piece: usize, part: usize) -> bool {
+    LINKS.iter().any(|l| l.0.eq_ignore_ascii_case(rider) && (l.1, l.2) == (piece, part))
+}
 
 /// A rider's model's part (its boarder slot's name) as a suit's piece, if it's one.
 pub fn piece_of(slot: &str) -> Option<usize> {
@@ -48,6 +71,8 @@ pub const REGIONS: usize = 4;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Look {
     pub colours: [[Option<[u8; 3]>; REGIONS]; 8],
+    /// Each piece's parts' finish: how glossy (-100, glossy, to 100, matte; 0 as it is) and how metallic (0 to 100).
+    pub finish: [[(i8, u8); REGIONS]; 8],
     pub glow: Option<[u8; 3]>,
     pub picture: Option<String>,
 }
@@ -76,9 +101,16 @@ pub fn encode(look: &Look) -> String {
         .map(|p| p.iter().map(one).collect::<Vec<_>>().join("/"))
         .chain(std::iter::once(format!("g={}", one(&look.glow))))
         .collect();
+    let mut colours = colours.join(",");
+    // (its finish, if it has one: `f=` each piece's parts' `gloss.metal` (a `/` between them, a `;` between pieces))
+    if look.finish.iter().flatten().any(|f| *f != (0, 0)) {
+        let f: Vec<String> =
+            look.finish.iter().map(|p| p.iter().map(|(g, m)| format!("{g}.{m}")).collect::<Vec<_>>().join("/")).collect();
+        colours.push_str(&format!(",f={}", f.join(";")));
+    }
     match &look.picture {
-        Some(p) => format!("{}|{p}", colours.join(",")),
-        None => colours.join(","),
+        Some(p) => format!("{colours}|{p}"),
+        None => colours,
     }
 }
 
@@ -88,7 +120,17 @@ pub fn decode(s: &str) -> Option<Look> {
         None => (s, None),
     };
     let mut look = Look { picture, ..Look::default() };
-    let tokens: Vec<&str> = colours.split(',').collect();
+    let mut tokens: Vec<&str> = colours.split(',').collect();
+    if let Some(at) = tokens.iter().position(|t| t.starts_with("f=")) {
+        let f = tokens.remove(at).trim_start_matches("f=");
+        for (i, piece) in f.split(';').enumerate().take(PIECES.len()) {
+            for (r, part) in piece.split('/').enumerate().take(REGIONS) {
+                if let Some((g, m)) = part.split_once('.') {
+                    look.finish[i][r] = (g.parse().unwrap_or(0), m.parse().unwrap_or(0));
+                }
+            }
+        }
+    }
     // (an older look's: seven pieces, then its glow, no `g=`)
     let old = tokens.len() == 8 && !tokens.iter().any(|t| t.starts_with("g="));
     for (i, c) in tokens.into_iter().enumerate() {
@@ -256,18 +298,24 @@ pub fn shop(key: u32) -> Option<Look> {
 
 /// The 3-D rider's suit's pieces' colours as it's shown (each piece's design's parts' own colours, the most of it
 /// first; none for a piece it hasn't): told by the showcase, for the shop's custom suit's rows.
-static SHOWN_REGIONS: Mutex<Vec<Vec<[u8; 3]>>> = Mutex::new(Vec::new());
+static SHOWN_REGIONS: Mutex<(String, Vec<Vec<[u8; 3]>>)> = Mutex::new((String::new(), Vec::new()));
 
-pub fn set_regions(regions: Vec<Vec<[u8; 3]>>) {
+/// The 3-D rider's (its name's) suit's pieces' colours, as shown.
+pub fn set_regions(rider: &str, regions: Vec<Vec<[u8; 3]>>) {
     if let Ok(mut r) = SHOWN_REGIONS.lock()
-        && *r != regions
+        && (r.0 != rider || r.1 != regions)
     {
-        *r = regions;
+        *r = (rider.to_string(), regions);
     }
 }
 
 pub fn regions() -> Vec<Vec<[u8; 3]>> {
-    SHOWN_REGIONS.lock().map(|r| r.clone()).unwrap_or_default()
+    SHOWN_REGIONS.lock().map(|r| r.1.clone()).unwrap_or_default()
+}
+
+/// The 3-D rider whose suit's colours those are.
+pub fn regions_rider() -> String {
+    SHOWN_REGIONS.lock().map(|r| r.0.clone()).unwrap_or_default()
 }
 
 /// The folder changed by the game itself (a picture deleted): looked at again at once.
@@ -462,6 +510,8 @@ mod tests {
         l.colours[2][0] = Some([0x12, 0xab, 0xff]);
         l.colours[2][3] = Some([0x10, 0xab, 0xff]);
         l.colours[6][1] = Some([0, 0, 0]);
+        l.finish[2][1] = (-40, 70);
+        l.finish[7][3] = (100, 0);
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
         l.glow = Some([1, 2, 3]);
         assert_eq!(decode(&encode(&l)), Some(l.clone()));

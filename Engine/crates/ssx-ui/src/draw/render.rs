@@ -10026,6 +10026,35 @@ static COLOUR_WHEEL: std::sync::Mutex<Option<(f32, f32, f32, u8)>> = std::sync::
 static WHEEL_DRAWN: std::sync::Mutex<Option<(f32, f32, f32)>> = std::sync::Mutex::new(None);
 /// Its brightness slider (under the wheel) as drawn (window pixels).
 static SLIDER_DRAWN: std::sync::Mutex<Option<RectF>> = std::sync::Mutex::new(None);
+/// A piece's colour's finish (its gloss, -1 glossy to 1 matte; its metal, 0 to 1): its sliders shown under the
+/// brightness's while it's set.
+static FINISH_SLIDERS: std::sync::Mutex<Option<(f32, f32)>> = std::sync::Mutex::new(None);
+/// Those sliders as drawn (the gloss's, the metal's; window pixels).
+static FINISH_DRAWN: std::sync::Mutex<[Option<RectF>; 2]> = std::sync::Mutex::new([None, None]);
+
+pub fn set_finish_sliders(finish: Option<(f32, f32)>) {
+    if let Ok(mut f) = FINISH_SLIDERS.lock() {
+        *f = finish;
+    }
+}
+
+/// The finish's slider under the mouse (20 the gloss's, 21 the metal's) and its place on it (0 its left end, 1 its
+/// right); `held` (the one pressed on, the left button held since): it, wherever the mouse is across.
+pub fn finish_slider_at(at: (f32, f32), held: Option<u8>) -> Option<(u8, f32)> {
+    let stage = POINTER_MAP.lock().ok().and_then(|m| m.as_ref().map(|m| m.stage))?;
+    let (x, y) = stage.apply(at.0, at.1);
+    let drawn = *FINISH_DRAWN.lock().ok()?;
+    for (k, r) in drawn.iter().enumerate() {
+        let Some(r) = *r else { continue };
+        let which = 20 + k as u8;
+        let reach = r.height() * 0.6;
+        let near = x >= r.x0 - reach && x <= r.x1 + reach && y >= r.y0 - reach && y <= r.y1 + reach;
+        if r.width() > 1.0 && (held == Some(which) || (held.is_none() && near)) {
+            return Some((which, ((x - r.x0) / r.width()).clamp(0.0, 1.0)));
+        }
+    }
+    None
+}
 /// The recent colours' swatches (under the wheel) as drawn (window pixels).
 static RECENT_DRAWN: std::sync::Mutex<Vec<RectF>> = std::sync::Mutex::new(Vec::new());
 
@@ -10048,6 +10077,9 @@ pub fn set_colour_wheel(wheel: Option<(f32, f32, f32, u8)>) {
         }
         if let Ok(mut d) = RECENT_DRAWN.lock() {
             d.clear();
+        }
+        if let Ok(mut d) = FINISH_DRAWN.lock() {
+            *d = [None, None];
         }
     }
     if let Ok(mut w) = COLOUR_WHEEL.lock() {
@@ -10314,7 +10346,9 @@ impl Renderer {
         let label_h = (head_size * 1.5).round();
         // (a colour's brightness slider (a glow's none: always at full strength), then the recent colours, under the
         // wheel)
-        let slider_room = if glow_wheel { 0.0 } else { label_h + slider_h + pad * 0.8 };
+        let finish = if wheel.is_some() { FINISH_SLIDERS.lock().ok().and_then(|f| *f) } else { None };
+        let one_slider = label_h + slider_h + pad * 0.8;
+        let slider_room = if glow_wheel { 0.0 } else { one_slider } + if finish.is_some() { one_slider * 2.0 } else { 0.0 };
         let recents = if wheel.is_some() { ssx_core::board_glow::recent() } else { Vec::new() };
         let chip = (row_h * 0.62).round();
         let recent_room = if recents.is_empty() { 0.0 } else { label_h + chip + pad * 0.8 };
@@ -10486,6 +10520,77 @@ impl Renderer {
                         *d = Some(bar);
                     }
                 }
+            }
+            // (its finish: "Gloss  Normal  Matte" over a slider (normal at its middle), then "Metallic" over one from
+            // none to all; each a handle where it's set)
+            let mut finish_drawn = [None, None];
+            if let Some((gloss, metal)) = finish {
+                let text_at = |this: &mut Self, layers: &mut TextLayers, text: &str, x: f32, base: f32| {
+                    if r.y1 < base {
+                        return;
+                    }
+                    let ink = [OPTION_INK[0] * 1.6, OPTION_INK[1] * 1.4, OPTION_INK[2] * 1.3, alpha];
+                    let mut x = x;
+                    for c in text.chars() {
+                        if let Some((f, g)) = fonts.glyph(c) {
+                            let glyph = TextGlyph { font: f, index: g, size: head_size, at: (x, base), color: ink };
+                            this.text_glyph(&glyph, &Mat2d::IDENTITY, &plain, None, layers);
+                        }
+                        x += fonts.advance(c, head_size);
+                    }
+                };
+                for (k, value) in [(gloss + 1.0) * 0.5, metal].into_iter().enumerate() {
+                    let top = below + one_slider * (1 + k) as f32;
+                    let base = top + head_size;
+                    if k == 0 {
+                        text_at(self, &mut layers, "Gloss", cx - rad, base);
+                        let w_n = perk_text_width(&fonts, "Normal", head_size);
+                        text_at(self, &mut layers, "Normal", cx - w_n * 0.5, base);
+                        let w_m = perk_text_width(&fonts, "Matte", head_size);
+                        text_at(self, &mut layers, "Matte", cx + rad - w_m, base);
+                    } else {
+                        label(self, &mut layers, "Metallic", base);
+                    }
+                    let sy0 = top + label_h;
+                    let bar = RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55);
+                    if r.y1 < bar.y1 + slider_h * 0.3 {
+                        continue;
+                    }
+                    const STEPS: u32 = 24;
+                    for st in 0..STEPS {
+                        let (f0, f1) = (st as f32 / STEPS as f32, (st + 1) as f32 / STEPS as f32);
+                        let f = (f0 + f1) * 0.5;
+                        let (x0, x1) = (bar.x0 + bar.width() * f0, bar.x0 + bar.width() * f1 + 0.5);
+                        // (gloss: bright and shiny at its left to flat at its right; metal: dull grey to silver)
+                        let v = if k == 0 { 0.75 - 0.5 * f } else { 0.22 + 0.6 * f };
+                        let mut m = Mesh::default();
+                        quad(&mut m, [x0, bar.y0, x1, bar.y1]);
+                        solid(out, m, [v, v * 1.02, v * 1.06], alpha);
+                    }
+                    solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
+                    // (the gloss's middle (normal) marked)
+                    if k == 0 {
+                        let mut m = Mesh::default();
+                        quad(&mut m, [cx - px.max(1.0), bar.y0, cx + px.max(1.0), bar.y1]);
+                        solid(out, m, [1.0, 1.0, 1.0], alpha * 0.8);
+                    }
+                    if focus == 20 + k as u8 {
+                        let d = px.max(1.0) * 3.0;
+                        let edge = RectF::new(bar.x0 - d, bar.y0 - d - slider_h * 0.22, bar.x1 + d, bar.y1 + d + slider_h * 0.22);
+                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 1.5), OPTION_LIT_EDGE, alpha);
+                    }
+                    let hx = bar.x0 + bar.width() * value.clamp(0.0, 1.0);
+                    let (hw, hy0, hy1) = (slider_h * 0.22, bar.y0 - slider_h * 0.22, bar.y1 + slider_h * 0.22);
+                    let handle = RectF::new(hx - hw, hy0, hx + hw, hy1);
+                    let mut m = Mesh::default();
+                    quad(&mut m, [handle.x0, handle.y0, handle.x1, handle.y1]);
+                    solid(out, m, [0.05, 0.08, 0.1], alpha);
+                    solid(out, inner_ring(handle, 0.0, px.max(1.0)), [1.0, 1.0, 1.0], alpha);
+                    finish_drawn[k] = Some(bar);
+                }
+            }
+            if let Ok(mut d) = FINISH_DRAWN.lock() {
+                *d = finish_drawn;
             }
             // (the recent colours: "Recent" over a row of swatches, the latest first; the one the keys (or the mouse)
             // are on edged)

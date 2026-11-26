@@ -540,7 +540,7 @@ pub(super) fn showcase_system(
                 &s.rig.character_slots,
                 l.picture.as_deref(),
             );
-            ssx_core::custom_suits::set_regions(regions);
+            ssx_core::custom_suits::set_regions(&r.name, regions);
         }
     }
 

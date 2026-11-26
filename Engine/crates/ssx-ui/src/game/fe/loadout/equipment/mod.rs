@@ -158,13 +158,21 @@ pub struct SuitForm {
     pub name: String,
     pub item: ssx_assets::career::store::StoreItem,
     pub look: ssx_core::custom_suits::Look,
-    /// Its rows' pieces, and how many parts (colours) each piece's design has (0: not known, the whole piece), as
-    /// shown.
-    pub rows: Vec<(usize, usize)>,
+    /// Its rows' pieces, and the parts (colours) of each piece's design listed in its row (none: not known, the whole
+    /// piece), as shown.
+    pub rows: Vec<(usize, Vec<usize>)>,
 }
 
 /// A custom suit's row for a whole piece (its design's parts not known: all of them).
 const ALL_PARTS: usize = usize::MAX;
+/// A piece's colour's wheel's finish's sliders (where the keys are on them): its gloss (glossy to matte), its metal.
+pub const GLOSS_FOCUS: u8 = 20;
+pub const METAL_FOCUS: u8 = 21;
+
+/// Whether a wheel's keys are on its recent colours (from 3 on, below the finish's sliders').
+fn is_recent(focus: u8) -> bool {
+    (3..GLOSS_FOCUS).contains(&focus)
+}
 
 /// What a board's drop-down is (the Custom Event Menus mod): its own rows, or the list one of them opened.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -817,17 +825,44 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             // (a piece's colour has a brightness slider under its wheel; a glow's not (always at full strength). The
             // recent colours under them (`focus` 3 on): left and right between them (each shown on the 3-D rider as
             // it's highlighted), A to take it)
+            // (a piece's has its finish's sliders under that too (gloss to matte, metal): `GLOSS_FOCUS`,
+            // `METAL_FOCUS`)
             let slider = matches!(menu.part, FormPart::SuitWheel(..));
             let recents = ssx_core::board_glow::recent();
             let first_recent = if recents.is_empty() { 2 } else { 3 };
             let after_wheel = if slider { 1 } else { first_recent };
-            let above_recents = if slider { 1 } else { 0 };
+            let above_recents = if slider { METAL_FOCUS } else { 0 };
             let above_rows = if recents.is_empty() { above_recents } else { 3 };
+            let finish_of = match menu.part {
+                FormPart::SuitWheel(p, r) => Some((p, r)),
+                _ => None,
+            };
             let Some((hue, sat, bright)) = menu.wheel.as_mut() else { return true };
             let focus = &mut menu.focus;
             let cursor = &mut menu.cursor;
+            let mut look = menu.suit.as_mut().map(|f| &mut f.look);
             let mut moved = true;
+            // (a finish's slider moved a step: the part's (and every part coloured with it))
+            let mut bump = |which: u8, step: i32| {
+                let (Some((p, r)), Some(look)) = (finish_of, look.as_deref_mut()) else { return };
+                let (g, m) = part_finish(look, p, r);
+                let f = if which == GLOSS_FOCUS {
+                    ((i32::from(g) + step).clamp(-100, 100) as i8, m)
+                } else {
+                    (g, (i32::from(m) + step).clamp(0, 100) as u8)
+                };
+                set_part_finish(look, p, r, f);
+            };
             match (button, *focus) {
+                (Button::DpadLeft, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, -5),
+                (Button::DpadRight, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, 5),
+                (Button::DpadUp, f) if f == GLOSS_FOCUS => *focus = 1,
+                (Button::DpadUp, f) if f == METAL_FOCUS => *focus = GLOSS_FOCUS,
+                (Button::DpadDown | Button::DigitalOne, f) if f == GLOSS_FOCUS => *focus = METAL_FOCUS,
+                (Button::DpadDown | Button::DigitalOne, f) if f == METAL_FOCUS => {
+                    *focus = first_recent;
+                    *cursor = 0;
+                }
                 (Button::LeftBumper | Button::LeftTrigger, _) if slider => *bright = (*bright - 0.03).max(0.0),
                 (Button::RightBumper | Button::RightTrigger, _) if slider => *bright = (*bright + 0.03).min(1.0),
                 (Button::DpadLeft | Button::DpadRight | Button::DpadUp | Button::DpadDown, 0) => {
@@ -856,19 +891,16 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (Button::DpadLeft, 1) => *bright = (*bright - 0.02).max(0.0),
                 (Button::DpadRight, 1) => *bright = (*bright + 0.02).min(1.0),
                 (Button::DpadUp, 1) => *focus = 0,
-                (Button::DpadDown | Button::DigitalOne, 1) => {
-                    *focus = first_recent;
-                    *cursor = 0;
-                }
+                (Button::DpadDown | Button::DigitalOne, 1) => *focus = GLOSS_FOCUS,
                 // (the recent colours)
-                (Button::DpadLeft, f) if f >= 3 => *focus = (f - 1).max(3),
-                (Button::DpadRight, f) if f >= 3 => *focus = (f + 1).min(2 + recents.len() as u8),
-                (Button::DpadUp, f) if f >= 3 => *focus = above_recents,
-                (Button::DpadDown, f) if f >= 3 => {
+                (Button::DpadLeft, f) if is_recent(f) => *focus = (f - 1).max(3),
+                (Button::DpadRight, f) if is_recent(f) => *focus = (f + 1).min(2 + recents.len() as u8),
+                (Button::DpadUp, f) if is_recent(f) => *focus = above_recents,
+                (Button::DpadDown, f) if is_recent(f) => {
                     *focus = 2;
                     *cursor = 0;
                 }
-                (Button::DigitalOne, f) if f >= 3 => {
+                (Button::DigitalOne, f) if is_recent(f) => {
                     // (taken: the wheel at it, onto Confirm)
                     if let Some(&c) = recents.get(usize::from(f - 3)) {
                         let (h, sv, v) = ssx_core::custom_suits::to_hsv(c);
@@ -909,7 +941,7 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
         // (a custom suit's rows: left and right between a piece's swatches (each part of its design's colour); up and
         // down onto another piece, on its swatch as near as it has)
         if menu.part == FormPart::Suit {
-            let parts = |m: &PerkMenu, row: usize| m.suit.as_ref().and_then(|f| f.rows.get(row)).map_or(1, |r| r.1.max(1));
+            let parts = |m: &PerkMenu, row: usize| m.suit.as_ref().and_then(|f| f.rows.get(row)).map_or(1, |r| r.1.len().max(1));
             match button {
                 Button::DpadLeft | Button::DpadRight => {
                     let most = parts(menu, menu.cursor) as u8 - 1;
@@ -1640,6 +1672,21 @@ fn sync_perk_menu(fe: &FrontEnd) {
         .and_then(|m| m.wheel.map(|(h, s, b)| (h, s, b, m.focus)));
     crate::render::set_perk_menu(menu);
     crate::render::set_colour_wheel(wheel);
+    // (a piece's colour's wheel: its finish's sliders (its gloss, -1 glossy to 1 matte; its metal, 0 to 1))
+    let finish = fe
+        .equipment
+        .shop
+        .as_ref()
+        .filter(|_| shop_window_open(fe))
+        .and_then(|s| s.perk_menu.as_ref())
+        .and_then(|m| match (m.part, m.suit.as_ref()) {
+            (FormPart::SuitWheel(p, r), Some(f)) => {
+                let (g, mt) = part_finish(&f.look, p, r);
+                Some((f32::from(g) / 100.0, f32::from(mt) / 100.0))
+            }
+            _ => None,
+        });
+    crate::render::set_finish_sliders(finish);
     // (a board's glow as it's picked (the wheel's as it moves), shown on the 3-D rider's board)
     let glow = fe
         .equipment
@@ -1677,7 +1724,7 @@ fn sync_perk_menu(fe: &FrontEnd) {
 /// wheel's (its hue, saturation and brightness; a glow's always full).
 fn wheel_shown(m: &PerkMenu) -> Option<(f32, f32, f32)> {
     let slider = matches!(m.part, FormPart::SuitWheel(..));
-    let recent = (m.focus >= 3).then(|| ssx_core::board_glow::recent().get(usize::from(m.focus - 3)).copied()).flatten();
+    let recent = is_recent(m.focus).then(|| ssx_core::board_glow::recent().get(usize::from(m.focus - 3)).copied()).flatten();
     let (h, s, b) = match recent {
         Some(c) => ssx_core::custom_suits::to_hsv(c),
         None => m.wheel?,
@@ -1741,6 +1788,37 @@ pub fn perk_menu_brightness(fe: &mut FrontEnd, at: f32) {
     if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.focus != 1) {
         menu.focus = 1;
         moved = true;
+    }
+    if moved {
+        sync_perk_menu(fe);
+    }
+}
+
+/// A piece's colour's wheel's finish's slider (`which`: `GLOSS_FOCUS`, `METAL_FOCUS`) under the mouse at `at` (0 to 1
+/// across it): its gloss (glossy at its left, matte at its right) or metal set so.
+pub fn perk_menu_finish(fe: &mut FrontEnd, which: u8, at: f32) {
+    let mut moved = false;
+    if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut())
+        && let FormPart::SuitWheel(p, r) = menu.part
+        && let Some(f) = menu.suit.as_mut()
+    {
+        let at = at.clamp(0.0, 1.0);
+        let (g, m) = part_finish(&f.look, p, r);
+        let to = if which == GLOSS_FOCUS {
+            // (a little either side of the middle: normal)
+            let v = at * 2.0 - 1.0;
+            (if v.abs() < 0.05 { 0 } else { (v * 100.0).round() as i8 }, m)
+        } else {
+            (g, (at * 100.0).round() as u8)
+        };
+        if to != (g, m) {
+            set_part_finish(&mut f.look, p, r, to);
+            moved = true;
+        }
+        if menu.focus != which {
+            menu.focus = which;
+            moved = true;
+        }
     }
     if moved {
         sync_perk_menu(fe);
@@ -2064,16 +2142,21 @@ fn suit_choice_menu(index: usize, form: SuitForm) -> PerkMenu {
     suit_perk_menu(index, "Custom Suit".into(), labels, 0, FormPart::SuitChoice, form, None, None)
 }
 
-/// A custom suit's rows: each piece the 3-D rider has (in the shop's order), with how many parts (colours) its
-/// design has (a jacket's green, its white pattern, its orange zip: a swatch each in its row); not known yet, a row for
-/// each whole piece.
-fn suit_rows() -> Vec<(usize, usize)> {
+/// A custom suit's rows: each piece the 3-D rider has (in the shop's order), with the parts (colours) of its design
+/// listed in its row (a jacket's green, its white pattern, its orange zip: a swatch each; not a part that's another
+/// piece's (`custom_suits::LINKS`)); not known yet, a row for each whole piece.
+fn suit_rows() -> Vec<(usize, Vec<usize>)> {
     use ssx_core::custom_suits as cs;
     let regions = cs::regions();
+    let rider = cs::regions_rider();
     if regions.len() != cs::PIECES.len() || regions.iter().all(Vec::is_empty) {
-        return cs::SHOWN_ORDER.iter().map(|&p| (p, 0)).collect();
+        return cs::SHOWN_ORDER.iter().map(|&p| (p, Vec::new())).collect();
     }
-    cs::SHOWN_ORDER.iter().filter(|&&p| !regions[p].is_empty()).map(|&p| (p, regions[p].len().min(cs::REGIONS))).collect()
+    cs::SHOWN_ORDER
+        .iter()
+        .map(|&p| (p, (0..regions[p].len().min(cs::REGIONS)).filter(|&k| !cs::is_linked(&rider, p, k)).collect::<Vec<_>>()))
+        .filter(|(_, parts)| !parts.is_empty())
+        .collect()
 }
 
 /// A part's colour as picked (a whole piece's: its first part's).
@@ -2081,12 +2164,34 @@ fn part_colour(look: &ssx_core::custom_suits::Look, piece: usize, part: usize) -
     look.colours[piece][if part == ALL_PARTS { 0 } else { part }]
 }
 
-/// A part's colour picked (a whole piece's: every part of it).
+/// A part's colour picked (a whole piece's: every part of it), and every part coloured with it (another piece's).
 fn set_part_colour(look: &mut ssx_core::custom_suits::Look, piece: usize, part: usize, colour: Option<[u8; 3]>) {
     if part == ALL_PARTS {
         look.colours[piece] = [colour; ssx_core::custom_suits::REGIONS];
-    } else if let Some(c) = look.colours[piece].get_mut(part) {
-        *c = colour;
+        return;
+    }
+    for (p, r) in ssx_core::custom_suits::linked(&ssx_core::custom_suits::regions_rider(), piece, part) {
+        if let Some(c) = look.colours[p].get_mut(r) {
+            *c = colour;
+        }
+    }
+}
+
+/// A part's finish (gloss: -100 glossy to 100 matte; metal: 0 to 100) as picked (a whole piece's: its first part's).
+fn part_finish(look: &ssx_core::custom_suits::Look, piece: usize, part: usize) -> (i8, u8) {
+    look.finish[piece][if part == ALL_PARTS { 0 } else { part }]
+}
+
+/// A part's finish picked (a whole piece's: every part of it), and every part coloured with it.
+fn set_part_finish(look: &mut ssx_core::custom_suits::Look, piece: usize, part: usize, finish: (i8, u8)) {
+    if part == ALL_PARTS {
+        look.finish[piece] = [finish; ssx_core::custom_suits::REGIONS];
+        return;
+    }
+    for (p, r) in ssx_core::custom_suits::linked(&ssx_core::custom_suits::regions_rider(), piece, part) {
+        if let Some(f) = look.finish[p].get_mut(r) {
+            *f = finish;
+        }
     }
 }
 
@@ -2096,18 +2201,22 @@ fn part_own_colour(piece: usize, part: usize) -> Option<[u8; 3]> {
 }
 
 /// A row's part (`focus`, the swatch the keys are on) as a part of its piece (`ALL_PARTS`: the whole piece).
-fn row_part(parts: usize, focus: u8) -> usize {
-    if parts == 0 { ALL_PARTS } else { usize::from(focus).min(parts - 1) }
+fn row_part(parts: &[usize], focus: u8) -> usize {
+    match parts.len() {
+        0 => ALL_PARTS,
+        n => parts[usize::from(focus).min(n - 1)],
+    }
 }
 
 /// A piece's row: its name, and its parts' colours' swatches (as picked, else their own) in a row; its design not
 /// known, one swatch (as picked) or "Original" (an imported suit's jacket "Picture").
-fn suit_row_label(look: &ssx_core::custom_suits::Look, piece: usize, parts: usize) -> (String, String) {
+fn suit_row_label(look: &ssx_core::custom_suits::Look, piece: usize, parts: &[usize]) -> (String, String) {
     use ssx_core::custom_suits as cs;
     let name = cs::PIECES[piece].to_string();
-    if parts > 0 {
-        let value: String = (0..parts)
-            .map(|k| part_colour(look, piece, k).or_else(|| part_own_colour(piece, k)).unwrap_or([128, 128, 128]))
+    if !parts.is_empty() {
+        let value: String = parts
+            .iter()
+            .map(|&k| part_colour(look, piece, k).or_else(|| part_own_colour(piece, k)).unwrap_or([128, 128, 128]))
             .map(|c| format!("{SWATCH}{}00", cs::hex(c)))
             .collect();
         return (name, value);
@@ -2126,7 +2235,7 @@ fn suit_row_label(look: &ssx_core::custom_suits::Look, piece: usize, parts: usiz
 /// `cursor` the row highlighted. Made from the "+" tile, B goes back to what to make.
 fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, part: usize, env: &mut FeEnv) -> PerkMenu {
     form.rows = suit_rows();
-    let mut labels: Vec<(String, String)> = form.rows.iter().map(|&(p, n)| suit_row_label(&form.look, p, n)).collect();
+    let mut labels: Vec<(String, String)> = form.rows.iter().map(|(p, parts)| suit_row_label(&form.look, *p, parts)).collect();
     let glow = form.look.glow.map_or_else(|| "Original".to_string(), |c| format!("{SWATCH}{}ff", ssx_core::custom_suits::hex(c)));
     labels.push(("Glow".to_string(), glow));
     labels.push(("Purchase".to_string(), env.loc.currency(form.item.cost, true)));
@@ -2146,14 +2255,17 @@ fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, part: usize, env: 
 fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, env: &mut FeEnv) -> PerkMenu {
     use ssx_core::custom_suits as cs;
     let (row, focus) = match part {
-        Some((p, r)) => (form.rows.iter().position(|x| x.0 == p).unwrap_or(0), if r == ALL_PARTS { 0 } else { r }),
+        Some((p, r)) => {
+            let at = form.rows.iter().position(|x| x.0 == p).unwrap_or(0);
+            (at, form.rows.get(at).and_then(|x| x.1.iter().position(|&k| k == r)).unwrap_or(0))
+        }
         None => (form.rows.len(), 0),
     };
     let (now, title, kind) = match part {
         Some((p, r)) => {
-            let parts = form.rows.iter().find(|x| x.0 == p).map_or(0, |x| x.1);
+            let parts = form.rows.iter().find(|x| x.0 == p).map_or(0, |x| x.1.len());
             let title =
-                if parts > 1 { format!("{} Colour {}", cs::PIECES[p], r + 1) } else { format!("{} Colour", cs::PIECES[p]) };
+                if parts > 1 { format!("{} Colour {}", cs::PIECES[p], focus + 1) } else { format!("{} Colour", cs::PIECES[p]) };
             // (at its colour as picked, else its own)
             (part_colour(&form.look, p, r).or_else(|| part_own_colour(p, r)), title, FormPart::SuitWheel(p, r))
         }
@@ -2227,9 +2339,9 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             }
         }
         FormPart::Suit => {
-            if let Some(&(p, n)) = form.rows.get(row) {
+            if let Some((p, parts)) = form.rows.get(row) {
                 // (the part the keys are on in the row (its swatch))
-                let r = row_part(n, menu.focus);
+                let (p, r) = (*p, row_part(parts, menu.focus));
                 let wheel = suit_wheel_menu(index, form, Some((p, r)), env);
                 open(fe, wheel);
             } else if row == form.rows.len() {
@@ -2252,11 +2364,16 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
                 _ => None,
             };
             set_part_colour(&mut form.look, p, r, colour);
+            // (Original: its finish as it was too)
+            if colour.is_none() {
+                set_part_finish(&mut form.look, p, r, (0, 0));
+            }
             if let Some(c) = colour {
                 ssx_core::board_glow::add_recent(c);
             }
             let at = form.rows.iter().position(|x| x.0 == p).unwrap_or(0);
-            let rows = suit_menu(index, form, at, if r == ALL_PARTS { 0 } else { r }, env);
+            let focus = form.rows.get(at).and_then(|x| x.1.iter().position(|&k| k == r)).unwrap_or(0);
+            let rows = suit_menu(index, form, at, focus, env);
             open(fe, rows);
         }
         FormPart::SuitGlow => {
