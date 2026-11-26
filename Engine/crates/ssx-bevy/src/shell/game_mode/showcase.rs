@@ -573,8 +573,13 @@ pub(super) fn showcase_system(
     }
     // (the highlighted rider not loaded in its new gear yet: the same rider in its old gear shown meanwhile)
     let mut ready = matches!(state.slots.get(highlighted), Some(Slot::Ready(_)));
-    let stale_at =
-        if ready { None } else { state.stale.iter().rposition(|(r, _)| r.key == state.riders[highlighted].key) };
+    // (only once a rider's been shown since the screen came up: coming onto it, a rider in gear it no longer has
+    // (loaded ahead, or kept from before) is never shown, not even for a moment; the card empty till it's loaded)
+    let stale_at = if ready || state.view.is_none() {
+        None
+    } else {
+        state.stale.iter().rposition(|(r, _)| r.key == state.riders[highlighted].key)
+    };
     ready |= stale_at.is_some();
     let slot = ssx_core::rider_showcase::slot();
     // (the highlighted card's portrait never shown: the card shows the rider in 3-D only, empty for the moment its
