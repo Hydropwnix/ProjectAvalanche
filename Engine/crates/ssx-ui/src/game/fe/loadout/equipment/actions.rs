@@ -349,6 +349,7 @@ pub(super) fn sell_hovered(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note(format!("equipment: sold {:#010x}/{} for {p} (the suit window, all its items shown)", item.key, item.src));
     fe.play_sound(2);
     set_category(fe, env, fe.equipment.category);
+    super::wear_another(fe, env, (item.key, item.src));
     if let Some(s) = survival {
         if let Some(inv) = fe.equipment.inv.as_mut() {
             inv.survival = s;

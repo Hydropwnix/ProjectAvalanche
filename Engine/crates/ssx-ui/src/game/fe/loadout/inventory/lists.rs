@@ -483,6 +483,11 @@ impl Inventory {
                 worn.flags |= flag::EQUIPPED;
                 worn.flags &= !flag::SELLABLE;
                 self.owned_list.retain(|u| (u.key, u.src) != (key, src));
+                // (sold all the same if the rider has another to put on (he does, sold): one bought, not a favourite)
+                let others = self.owned_list.iter().any(|u| !Self::is_empty_item(kind, u.key, u.src));
+                if rec.owned && rec.cost > 0 && others && !super::favorites::is_favourite(&worn) {
+                    worn.flags |= flag::SELLABLE;
+                }
                 self.owned_list.insert(0, worn);
             }
             let with_empty = matches!(kind, 2..=4);
@@ -514,9 +519,19 @@ impl Inventory {
             }
             self.store_list.truncate(4);
             let equipped = self.equipped[kind as usize].clone();
+            // (the Custom Event Menus mod: a worn suit or board sold too, if there's another to put on)
+            let others = self.inventory_list.iter().filter(|u| !Self::is_empty_item(kind, u.key, u.src)).count() > 1;
             for it in &mut self.inventory_list {
                 if equipped.contains(&(it.key, it.src)) {
                     it.flags |= flag::EQUIPPED;
+                    if matches!(kind, 0 | 1)
+                        && ssx_core::rider_showcase::enabled()
+                        && others
+                        && it.cost > 0
+                        && !super::favorites::is_favourite(it)
+                    {
+                        it.flags |= flag::SELLABLE;
+                    }
                 }
             }
         } else if !ssx_core::rider_showcase::enabled() {

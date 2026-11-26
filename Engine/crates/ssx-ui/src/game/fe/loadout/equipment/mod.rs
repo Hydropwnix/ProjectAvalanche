@@ -536,6 +536,29 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     );
 }
 
+/// The Custom Event Menus mod: the suit or board the rider wore sold: he puts on the first of the others he has (the
+/// lists made again after).
+pub(super) fn wear_another(fe: &mut FrontEnd, env: &mut FeEnv, sold: (u32, u8)) {
+    let kind = kind_of(fe.equipment.category);
+    if !matches!(kind, 0 | 1) {
+        return;
+    }
+    let worn = fe.equipment.inv.as_ref().and_then(|i| i.equipped.get(kind as usize)).and_then(|l| l.first().copied());
+    if worn != Some(sold) {
+        return;
+    }
+    let next = fe.equipment.inv.as_ref().and_then(|i| {
+        i.owned_list.iter().chain(&i.inventory_list).find(|u| (u.key, u.src) != sold && !u.has(flag::EMPTY)).cloned()
+    });
+    let Some(next) = next else { return };
+    let slot = fe.equipment.slot;
+    fe.equipment.slot = 0;
+    equip(fe, env, &next);
+    fe.equipment.slot = slot;
+    fe.note(format!("equipment: the worn one sold: {:#010x}/{} put on", next.key, next.src));
+    set_category(fe, env, fe.equipment.category);
+}
+
 fn equip(fe: &mut FrontEnd, env: &mut FeEnv, item: &UiItem) {
     let mut inv = inv(fe);
     let kind = kind_of(fe.equipment.category);
@@ -3537,6 +3560,9 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
                     fe.note(format!("equipment: sold {:#010x}/{} for {p}", item.key, item.src));
                 }
                 set_category(fe, env, fe.equipment.category);
+                if price.is_some() {
+                    wear_another(fe, env, (item.key, item.src));
+                }
                 fe.equipment.inventory_sold();
                 publish_list(fe, "dp_inventory_items");
                 fe.publish.push("dp_inventory_items_index".into());
