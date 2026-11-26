@@ -9736,6 +9736,79 @@ fn solid(out: &mut Vec<Command>, mesh: Mesh, c: [f32; 3], a: f32) {
     }));
 }
 
+/// A rectangle on whole pixels (its edges sharp, not smeared across two).
+fn crisp(r: RectF) -> RectF {
+    RectF::new(r.x0.round(), r.y0.round(), r.x1.round(), r.y1.round())
+}
+
+/// A bar filled smoothly from one colour at its left to another at its right (one gradient, no steps).
+fn gradient_bar(out: &mut Vec<Command>, bar: RectF, left: [f32; 3], right: [f32; 3], a: f32) {
+    let paint = shape::GradientPaint {
+        kind: shape::GradientKind::Linear,
+        matrix: Mat2d::translate((bar.x0 + bar.x1) * 0.5, (bar.y0 + bar.y1) * 0.5).mul(&Mat2d::scale(bar.width() / 32768.0, 1.0)),
+        spread: 0,
+        interpolation: 0,
+        stops: vec![(0.0, [left[0], left[1], left[2], a]), (1.0, [right[0], right[1], right[2], a])],
+    };
+    let mut m = Mesh::default();
+    quad(&mut m, [bar.x0, bar.y0, bar.x1, bar.y1]);
+    out.push(Command::Draw(DrawItem {
+        mesh: Arc::new(m),
+        paint: Paint::Gradient(Arc::new(paint)),
+        transform: Mat2d::IDENTITY,
+        cxform: Cxform::IDENTITY,
+        blend: BlendMode::Normal,
+    }));
+}
+
+/// A colour wheel: its hues round it, white at its middle to each hue's full colour at its edge, smooth (each of
+/// many thin slices a gradient out from the middle).
+fn hue_wheel(out: &mut Vec<Command>, cx: f32, cy: f32, rad: f32, a: f32) {
+    const SLICES: u32 = 180;
+    for k in 0..SLICES {
+        let (a0, a1) = (k as f32 / SLICES as f32, (k + 1) as f32 / SLICES as f32);
+        let c = wheel_rgb((a0 + a1) * 0.5, 1.0);
+        let at = |f: f32| {
+            let t = f * std::f32::consts::TAU;
+            [cx + t.cos() * rad, cy + t.sin() * rad]
+        };
+        let mut m = Mesh::default();
+        // (a hair past its neighbours, so no seams show between them)
+        m.vertices.extend([[cx, cy], at(a0 - 0.0008), at(a1 + 0.0008)]);
+        m.indices.extend([0, 1, 2]);
+        let paint = shape::GradientPaint {
+            kind: shape::GradientKind::Radial,
+            matrix: Mat2d::translate(cx, cy).mul(&Mat2d::scale(rad / 16384.0, rad / 16384.0)),
+            spread: 0,
+            interpolation: 0,
+            stops: vec![(0.0, [1.0, 1.0, 1.0, a]), (1.0, [c[0], c[1], c[2], a])],
+        };
+        out.push(Command::Draw(DrawItem {
+            mesh: Arc::new(m),
+            paint: Paint::Gradient(Arc::new(paint)),
+            transform: Mat2d::IDENTITY,
+            cxform: Cxform::IDENTITY,
+            blend: BlendMode::Normal,
+        }));
+    }
+}
+
+/// A ring `w` wide just inside a circle's edge.
+fn ellipse_ring(cx: f32, cy: f32, rad: f32, w: f32) -> Mesh {
+    const N: u32 = 180;
+    let mut m = Mesh::default();
+    for k in 0..N {
+        let t = k as f32 / N as f32 * std::f32::consts::TAU;
+        m.vertices.push([cx + t.cos() * rad, cy + t.sin() * rad]);
+        m.vertices.push([cx + t.cos() * (rad - w), cy + t.sin() * (rad - w)]);
+    }
+    for k in 0..N {
+        let (a, b, c, d) = (2 * k, 2 * k + 1, 2 * ((k + 1) % N), 2 * ((k + 1) % N) + 1);
+        m.indices.extend([a, c, b, b, c, d]);
+    }
+    m
+}
+
 /// A frame `w` wide just inside a rectangle, `d` in from its edge.
 fn inner_ring(r: RectF, d: f32, w: f32) -> Mesh {
     let (a0, b0, a1, b1) = (r.x0 + d, r.y0 + d, r.x1 - d, r.y1 - d);
@@ -10439,24 +10512,9 @@ impl Renderer {
                     solid(out, ellipse_fill(cx, cy, rad + ring, rad + ring), OPTION_LIT_EDGE, alpha);
                     solid(out, ellipse_fill(cx, cy, rad + ring * 0.4, rad + ring * 0.4), OPTION_FILL, alpha);
                 }
-                const SECTORS: u32 = 48;
-                const RINGS: u32 = 8;
-                for j in 0..RINGS {
-                    let (s0, s1) = (j as f32 / RINGS as f32, (j + 1) as f32 / RINGS as f32);
-                    for k in 0..SECTORS {
-                        let (a0, a1) = (k as f32 / SECTORS as f32, (k + 1) as f32 / SECTORS as f32);
-                        let at = |a: f32, s: f32| {
-                            let t = a * std::f32::consts::TAU;
-                            [cx + t.cos() * rad * s, cy + t.sin() * rad * s]
-                        };
-                        let mut m = Mesh::default();
-                        // (a little past its neighbours, so no seams show between them)
-                        let (e0, e1) = (a0 - 0.002, a1 + 0.002);
-                        m.vertices.extend([at(e0, s0), at(e1, s0), at(e1, s1 + 0.004), at(e0, s1 + 0.004)]);
-                        m.indices.extend([0, 1, 2, 0, 2, 3]);
-                        solid(out, m, wheel_rgb((a0 + a1) * 0.5, (s0 + s1) * 0.5), alpha);
-                    }
-                }
+                hue_wheel(out, cx, cy, rad, alpha);
+                // (a fine edge round it: crisp against the panel)
+                solid(out, ellipse_ring(cx, cy, rad, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
                 let t = hue * std::f32::consts::TAU;
                 let (mx, my) = (cx + t.cos() * rad * sat, cy + t.sin() * rad * sat);
                 let mark = (size * 0.45).max(5.0);
@@ -10491,17 +10549,9 @@ impl Renderer {
             if !glow_wheel {
                 label(self, &mut layers, "Brightness", below + head_size);
                 let sy0 = below + label_h;
-                let bar = RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55);
+                let bar = crisp(RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55));
                 if r.y1 >= bar.y1 + slider_h * 0.3 {
-                    const STEPS: u32 = 32;
-                    for k in 0..STEPS {
-                        let (f0, f1) = (k as f32 / STEPS as f32, (k + 1) as f32 / STEPS as f32);
-                        let f = (f0 + f1) * 0.5;
-                        let (x0, x1) = (bar.x0 + bar.width() * f0, bar.x0 + bar.width() * f1 + 0.5);
-                        let mut m = Mesh::default();
-                        quad(&mut m, [x0, bar.y0, x1, bar.y1]);
-                        solid(out, m, picked_rgb(hue, sat, f), alpha);
-                    }
+                    gradient_bar(out, bar, [0.0, 0.0, 0.0], picked_rgb(hue, sat, 1.0), alpha);
                     solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
                     // (the keys and pad on it: a lit edge round it)
                     if focus == 1 {
@@ -10511,7 +10561,7 @@ impl Renderer {
                     }
                     let hx = bar.x0 + bar.width() * bright;
                     let (hw, hy0, hy1) = (slider_h * 0.22, bar.y0 - slider_h * 0.22, bar.y1 + slider_h * 0.22);
-                    let handle = RectF::new(hx - hw, hy0, hx + hw, hy1);
+                    let handle = crisp(RectF::new(hx - hw, hy0, hx + hw, hy1));
                     let mut m = Mesh::default();
                     quad(&mut m, [handle.x0, handle.y0, handle.x1, handle.y1]);
                     solid(out, m, [0.05, 0.08, 0.1], alpha);
@@ -10552,21 +10602,13 @@ impl Renderer {
                         label(self, &mut layers, "Metallic", base);
                     }
                     let sy0 = top + label_h;
-                    let bar = RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55);
+                    let bar = crisp(RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55));
                     if r.y1 < bar.y1 + slider_h * 0.3 {
                         continue;
                     }
-                    const STEPS: u32 = 24;
-                    for st in 0..STEPS {
-                        let (f0, f1) = (st as f32 / STEPS as f32, (st + 1) as f32 / STEPS as f32);
-                        let f = (f0 + f1) * 0.5;
-                        let (x0, x1) = (bar.x0 + bar.width() * f0, bar.x0 + bar.width() * f1 + 0.5);
-                        // (gloss: bright and shiny at its left to flat at its right; metal: dull grey to silver)
-                        let v = if k == 0 { 0.75 - 0.5 * f } else { 0.22 + 0.6 * f };
-                        let mut m = Mesh::default();
-                        quad(&mut m, [x0, bar.y0, x1, bar.y1]);
-                        solid(out, m, [v, v * 1.02, v * 1.06], alpha);
-                    }
+                    // (gloss: bright and shiny at its left to flat at its right; metal: dull grey to silver)
+                    let (a, b) = if k == 0 { (0.75, 0.25) } else { (0.22, 0.82) };
+                    gradient_bar(out, bar, [a, a * 1.02, a * 1.06], [b, b * 1.02, b * 1.06], alpha);
                     solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
                     // (the gloss's middle (normal) marked)
                     if k == 0 {
@@ -10581,7 +10623,7 @@ impl Renderer {
                     }
                     let hx = bar.x0 + bar.width() * value.clamp(0.0, 1.0);
                     let (hw, hy0, hy1) = (slider_h * 0.22, bar.y0 - slider_h * 0.22, bar.y1 + slider_h * 0.22);
-                    let handle = RectF::new(hx - hw, hy0, hx + hw, hy1);
+                    let handle = crisp(RectF::new(hx - hw, hy0, hx + hw, hy1));
                     let mut m = Mesh::default();
                     quad(&mut m, [handle.x0, handle.y0, handle.x1, handle.y1]);
                     solid(out, m, [0.05, 0.08, 0.1], alpha);

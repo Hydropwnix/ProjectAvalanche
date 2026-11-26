@@ -161,6 +161,9 @@ pub struct SuitForm {
     /// Its rows' pieces, and the parts (colours) of each piece's design listed in its row (none: not known, the whole
     /// piece), as shown.
     pub rows: Vec<(usize, Vec<usize>)>,
+    /// The colour's wheel as it opened (its hue, saturation, brightness): confirmed as it is, a part left as it was
+    /// (its own colour) stays so.
+    pub wheel_start: Option<(f32, f32, f32)>,
 }
 
 /// A custom suit's row for a whole piece (its design's parts not known: all of them).
@@ -863,8 +866,6 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     *focus = first_recent;
                     *cursor = 0;
                 }
-                (Button::LeftBumper | Button::LeftTrigger, _) if slider => *bright = (*bright - 0.03).max(0.0),
-                (Button::RightBumper | Button::RightTrigger, _) if slider => *bright = (*bright + 0.03).min(1.0),
                 (Button::DpadLeft | Button::DpadRight | Button::DpadUp | Button::DpadDown, 0) => {
                     // (the mark's place on the wheel (across, down; its edge 1 out), moved a step)
                     const STEP: f32 = 0.05;
@@ -926,6 +927,11 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (Button::DigitalThree, _) => {
                     perk_menu_choose(fe, 1);
                     return true;
+                }
+                // (B on the wheel: off it (its colour as it is), onto what's under it)
+                (Button::DigitalTwo, 0) => {
+                    *focus = after_wheel;
+                    *cursor = 0;
                 }
                 (Button::DigitalTwo, _) => {
                     perk_menu_back(fe);
@@ -2133,7 +2139,7 @@ fn suit_form(fe: &FrontEnd, index: usize, look: ssx_core::custom_suits::Look) ->
         None if glowing => "Custom Glowing Suit".to_string(),
         None => "Custom Suit".to_string(),
     };
-    Some(SuitForm { name, item, look, rows: suit_rows() })
+    Some(SuitForm { name, item, look, rows: suit_rows(), wheel_start: None })
 }
 
 /// The suits' "+" tile's drop-down: what to make.
@@ -2276,8 +2282,11 @@ fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, e
     if part.is_none() {
         wheel.2 = 1.0;
     }
-    let labels = vec![("Confirm".to_string(), String::new()), ("Original".to_string(), String::new())];
+    // (Confirm only: left as it opened (its own colour), it stays its own)
+    let labels = vec![("Confirm".to_string(), String::new())];
     let back = Some(Box::new(suit_menu(index, form.clone(), row, focus, env)));
+    let mut form = form;
+    form.wheel_start = Some(wheel);
     suit_perk_menu(index, title, labels, 0, kind, form, back, Some(wheel))
 }
 
@@ -2359,15 +2368,13 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             }
         }
         FormPart::SuitWheel(p, r) => {
+            // (the wheel as it opened, on a part left as it was: still as it was)
+            let untouched = part_colour(&form.look, p, r).is_none() && menu.wheel == form.wheel_start;
             let colour = match (row, menu.wheel) {
-                (0, Some((h, s, b))) => Some(ssx_core::board_glow::from_hsv(h, s, b)),
+                (0, Some((h, s, b))) if !untouched => Some(ssx_core::board_glow::from_hsv(h, s, b)),
                 _ => None,
             };
             set_part_colour(&mut form.look, p, r, colour);
-            // (Original: its finish as it was too)
-            if colour.is_none() {
-                set_part_finish(&mut form.look, p, r, (0, 0));
-            }
             if let Some(c) = colour {
                 ssx_core::board_glow::add_recent(c);
             }
@@ -2377,8 +2384,9 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             open(fe, rows);
         }
         FormPart::SuitGlow => {
+            let untouched = form.look.glow.is_none() && menu.wheel == form.wheel_start;
             form.look.glow = match (row, menu.wheel) {
-                (0, Some((h, s, _))) => Some(ssx_core::board_glow::from_hsv(h, s, 1.0)),
+                (0, Some((h, s, _))) if !untouched => Some(ssx_core::board_glow::from_hsv(h, s, 1.0)),
                 _ => None,
             };
             if let Some(c) = form.look.glow {
