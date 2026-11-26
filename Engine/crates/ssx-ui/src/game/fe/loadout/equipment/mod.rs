@@ -158,7 +158,8 @@ pub struct SuitForm {
     pub name: String,
     pub item: ssx_assets::career::store::StoreItem,
     pub look: ssx_core::custom_suits::Look,
-    /// Its rows' pieces, and the part of each piece's design each is (`ALL_PARTS`: the whole piece), as shown.
+    /// Its rows' pieces, and how many parts (colours) each piece's design has (0: not known, the whole piece), as
+    /// shown.
     pub rows: Vec<(usize, usize)>,
 }
 
@@ -905,6 +906,33 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             }
             return true;
         }
+        // (a custom suit's rows: left and right between a piece's swatches (each part of its design's colour); up and
+        // down onto another piece, on its swatch as near as it has)
+        if menu.part == FormPart::Suit {
+            let parts = |m: &PerkMenu, row: usize| m.suit.as_ref().and_then(|f| f.rows.get(row)).map_or(1, |r| r.1.max(1));
+            match button {
+                Button::DpadLeft | Button::DpadRight => {
+                    let most = parts(menu, menu.cursor) as u8 - 1;
+                    let f = menu.focus.min(most);
+                    let to = if button == Button::DpadLeft { f.saturating_sub(1) } else { (f + 1).min(most) };
+                    if to != menu.focus {
+                        menu.focus = to;
+                        fe.play_sound(0);
+                        sync_perk_menu(fe);
+                    }
+                    return true;
+                }
+                Button::DpadUp | Button::DpadDown => {
+                    menu.cursor = if button == Button::DpadUp { (menu.cursor + n - 1) % n } else { (menu.cursor + 1) % n };
+                    let most = parts(menu, menu.cursor) as u8 - 1;
+                    menu.focus = menu.focus.min(most);
+                    fe.play_sound(0);
+                    sync_perk_menu(fe);
+                    return true;
+                }
+                _ => {}
+            }
+        }
         match button {
             Button::DpadUp => menu.cursor = (menu.cursor + n - 1) % n,
             Button::DpadDown => menu.cursor = (menu.cursor + 1) % n,
@@ -1582,7 +1610,26 @@ fn sync_perk_menu(fe: &FrontEnd) {
         .map(|m| {
             // (the colour wheel's rows lit only while the keys are on them, not on the wheel or the slider)
             let cursor = if m.wheel.is_some() && m.focus != 2 { usize::MAX } else { m.cursor };
-            (m.index, m.title.clone(), m.step.clone(), m.labels.clone(), cursor)
+            let mut labels = m.labels.clone();
+            // (a custom suit's highlighted piece: the swatch the keys are on marked)
+            if m.part == FormPart::Suit
+                && let Some(l) = labels.get_mut(m.cursor)
+                && l.1.matches(SWATCH).count() > 1
+            {
+                let mut k = 0;
+                l.1 = l
+                    .1
+                    .chars()
+                    .map(|c| {
+                        if c != SWATCH {
+                            return c;
+                        }
+                        k += 1;
+                        if k - 1 == usize::from(m.focus) { '\u{2}' } else { c }
+                    })
+                    .collect();
+            }
+            (m.index, m.title.clone(), m.step.clone(), labels, cursor)
         });
     let wheel = fe
         .equipment
@@ -1744,9 +1791,30 @@ pub fn perk_menu_hover(fe: &mut FrontEnd, row: usize) {
     if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| row < m.items.len()) {
         moved = menu.cursor != row || (menu.wheel.is_some() && menu.focus != 2);
         menu.cursor = row;
-        menu.focus = 2;
+        // (a custom suit's rows: their swatch the keys are on kept (the mouse moves it by pointing at a swatch))
+        if menu.part != FormPart::Suit {
+            menu.focus = 2;
+        }
     }
     if moved {
+        fe.play_sound(0);
+        sync_perk_menu(fe);
+    }
+}
+
+/// A custom suit's piece's swatch under the mouse (its row, its place in it): highlighted; clicked (`take`), its
+/// colour's wheel opened.
+pub fn perk_menu_swatch(fe: &mut FrontEnd, row: usize, part: usize, take: bool) {
+    let mut moved = false;
+    if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.part == FormPart::Suit && row < m.items.len()) {
+        let f = part.min(usize::from(u8::MAX)) as u8;
+        moved = menu.cursor != row || menu.focus != f;
+        menu.cursor = row;
+        menu.focus = f;
+    }
+    if take {
+        perk_menu_choose(fe, row);
+    } else if moved {
         fe.play_sound(0);
         sync_perk_menu(fe);
     }
@@ -1996,20 +2064,16 @@ fn suit_choice_menu(index: usize, form: SuitForm) -> PerkMenu {
     suit_perk_menu(index, "Custom Suit".into(), labels, 0, FormPart::SuitChoice, form, None, None)
 }
 
-/// A custom suit's rows: each piece the 3-D rider has, each part of its design (its colours told apart: a jacket's
-/// green, its white pattern, its orange zip) a row of its own; not known yet, a row for each whole piece.
+/// A custom suit's rows: each piece the 3-D rider has (in the shop's order), with how many parts (colours) its
+/// design has (a jacket's green, its white pattern, its orange zip: a swatch each in its row); not known yet, a row for
+/// each whole piece.
 fn suit_rows() -> Vec<(usize, usize)> {
-    let regions = ssx_core::custom_suits::regions();
-    if regions.len() != ssx_core::custom_suits::PIECES.len() || regions.iter().all(Vec::is_empty) {
-        return (0..ssx_core::custom_suits::PIECES.len()).map(|p| (p, ALL_PARTS)).collect();
+    use ssx_core::custom_suits as cs;
+    let regions = cs::regions();
+    if regions.len() != cs::PIECES.len() || regions.iter().all(Vec::is_empty) {
+        return cs::SHOWN_ORDER.iter().map(|&p| (p, 0)).collect();
     }
-    let mut rows = Vec::new();
-    for (p, r) in regions.iter().enumerate() {
-        for k in 0..r.len().min(ssx_core::custom_suits::REGIONS) {
-            rows.push((p, k));
-        }
-    }
-    rows
+    cs::SHOWN_ORDER.iter().filter(|&&p| !regions[p].is_empty()).map(|&p| (p, regions[p].len().min(cs::REGIONS))).collect()
 }
 
 /// A part's colour as picked (a whole piece's: its first part's).
@@ -2031,13 +2095,24 @@ fn part_own_colour(piece: usize, part: usize) -> Option<[u8; 3]> {
     ssx_core::custom_suits::regions().get(piece)?.get(if part == ALL_PARTS { 0 } else { part }).copied()
 }
 
-/// A part's row: its name ("Jacket", or "Jacket 2" for a piece of more than one colour), and its colour's swatch (as
-/// picked, else its own; not known, "Original" (an imported suit's jacket "Picture")).
-fn suit_row_label(look: &ssx_core::custom_suits::Look, rows: &[(usize, usize)], piece: usize, part: usize) -> (String, String) {
+/// A row's part (`focus`, the swatch the keys are on) as a part of its piece (`ALL_PARTS`: the whole piece).
+fn row_part(parts: usize, focus: u8) -> usize {
+    if parts == 0 { ALL_PARTS } else { usize::from(focus).min(parts - 1) }
+}
+
+/// A piece's row: its name, and its parts' colours' swatches (as picked, else their own) in a row; its design not
+/// known, one swatch (as picked) or "Original" (an imported suit's jacket "Picture").
+fn suit_row_label(look: &ssx_core::custom_suits::Look, piece: usize, parts: usize) -> (String, String) {
     use ssx_core::custom_suits as cs;
-    let parts = rows.iter().filter(|r| r.0 == piece).count();
-    let name = if parts > 1 && part != ALL_PARTS { format!("{} {}", cs::PIECES[piece], part + 1) } else { cs::PIECES[piece].to_string() };
-    let value = match part_colour(look, piece, part).or_else(|| part_own_colour(piece, part)) {
+    let name = cs::PIECES[piece].to_string();
+    if parts > 0 {
+        let value: String = (0..parts)
+            .map(|k| part_colour(look, piece, k).or_else(|| part_own_colour(piece, k)).unwrap_or([128, 128, 128]))
+            .map(|c| format!("{SWATCH}{}00", cs::hex(c)))
+            .collect();
+        return (name, value);
+    }
+    let value = match part_colour(look, piece, ALL_PARTS) {
         Some(c) => format!("{SWATCH}{}00", cs::hex(c)),
         None => {
             let drawn = look.picture.as_deref().is_some_and(|p| piece == cs::JACKET || (piece == cs::PANTS && cs::pants_of(p).is_some()));
@@ -2049,9 +2124,9 @@ fn suit_row_label(look: &ssx_core::custom_suits::Look, rows: &[(usize, usize)], 
 
 /// A custom suit's own rows: each piece's (each part of its design's) colour, its glow's, and Purchase (its price);
 /// `cursor` the row highlighted. Made from the "+" tile, B goes back to what to make.
-fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, env: &mut FeEnv) -> PerkMenu {
+fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, part: usize, env: &mut FeEnv) -> PerkMenu {
     form.rows = suit_rows();
-    let mut labels: Vec<(String, String)> = form.rows.iter().map(|&(p, r)| suit_row_label(&form.look, &form.rows, p, r)).collect();
+    let mut labels: Vec<(String, String)> = form.rows.iter().map(|&(p, n)| suit_row_label(&form.look, p, n)).collect();
     let glow = form.look.glow.map_or_else(|| "Original".to_string(), |c| format!("{SWATCH}{}ff", ssx_core::custom_suits::hex(c)));
     labels.push(("Glow".to_string(), glow));
     labels.push(("Purchase".to_string(), env.loc.currency(form.item.cost, true)));
@@ -2060,22 +2135,27 @@ fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, env: &mut FeEnv) -
         Box::new(suit_choice_menu(index, plain))
     });
     let title = form.name.clone();
-    suit_perk_menu(index, title, labels, cursor, FormPart::Suit, form, back, None)
+    let mut menu = suit_perk_menu(index, title, labels, cursor, FormPart::Suit, form, back, None);
+    // (the swatch the keys are on in its row: `focus`)
+    menu.focus = part.min(usize::from(u8::MAX)) as u8;
+    menu
 }
 
 /// A part's colour picked on the wheel (its brightness on the slider under it), or its glow's (`part` none: the
 /// wheel alone, at full brightness); its rows Confirm and Original.
 fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, env: &mut FeEnv) -> PerkMenu {
     use ssx_core::custom_suits as cs;
-    let row = |form: &SuitForm| match part {
-        Some(pr) => form.rows.iter().position(|r| *r == pr).unwrap_or(0),
-        None => form.rows.len(),
+    let (row, focus) = match part {
+        Some((p, r)) => (form.rows.iter().position(|x| x.0 == p).unwrap_or(0), if r == ALL_PARTS { 0 } else { r }),
+        None => (form.rows.len(), 0),
     };
     let (now, title, kind) = match part {
         Some((p, r)) => {
-            let (name, _) = suit_row_label(&form.look, &form.rows, p, r);
+            let parts = form.rows.iter().find(|x| x.0 == p).map_or(0, |x| x.1);
+            let title =
+                if parts > 1 { format!("{} Colour {}", cs::PIECES[p], r + 1) } else { format!("{} Colour", cs::PIECES[p]) };
             // (at its colour as picked, else its own)
-            (part_colour(&form.look, p, r).or_else(|| part_own_colour(p, r)), format!("{name} Colour"), FormPart::SuitWheel(p, r))
+            (part_colour(&form.look, p, r).or_else(|| part_own_colour(p, r)), title, FormPart::SuitWheel(p, r))
         }
         None => (form.look.glow, "Glow Colour".to_string(), FormPart::SuitGlow),
     };
@@ -2085,8 +2165,7 @@ fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, e
         wheel.2 = 1.0;
     }
     let labels = vec![("Confirm".to_string(), String::new()), ("Original".to_string(), String::new())];
-    let at = row(&form);
-    let back = Some(Box::new(suit_menu(index, form.clone(), at, env)));
+    let back = Some(Box::new(suit_menu(index, form.clone(), row, focus, env)));
     suit_perk_menu(index, title, labels, 0, kind, form, back, Some(wheel))
 }
 
@@ -2106,7 +2185,7 @@ fn suit_choose(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) {
 fn suit_open(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, look: ssx_core::custom_suits::Look) {
     let Some(form) = suit_form(fe, index, look) else { return };
     fe.note(format!("equipment: the shop: custom suit {:?} dropped down over item {index}", form.name));
-    let menu = suit_menu(index, form, 0, env);
+    let menu = suit_menu(index, form, 0, 0, env);
     if let Some(shop) = fe.equipment.shop.as_mut() {
         shop.perk_menu = Some(menu);
     }
@@ -2130,7 +2209,7 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
     match menu.part {
         FormPart::SuitChoice => {
             if row == 0 {
-                let rows = suit_menu(index, form, 0, env);
+                let rows = suit_menu(index, form, 0, 0, env);
                 open(fe, rows);
             } else {
                 // (a picture asked for (a file picker, in the player's own suits' folder); the picture picked, its suit
@@ -2148,7 +2227,9 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             }
         }
         FormPart::Suit => {
-            if let Some(&(p, r)) = form.rows.get(row) {
+            if let Some(&(p, n)) = form.rows.get(row) {
+                // (the part the keys are on in the row (its swatch))
+                let r = row_part(n, menu.focus);
                 let wheel = suit_wheel_menu(index, form, Some((p, r)), env);
                 open(fe, wheel);
             } else if row == form.rows.len() {
@@ -2174,8 +2255,8 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             if let Some(c) = colour {
                 ssx_core::board_glow::add_recent(c);
             }
-            let at = form.rows.iter().position(|x| *x == (p, r)).unwrap_or(0);
-            let rows = suit_menu(index, form, at, env);
+            let at = form.rows.iter().position(|x| x.0 == p).unwrap_or(0);
+            let rows = suit_menu(index, form, at, if r == ALL_PARTS { 0 } else { r }, env);
             open(fe, rows);
         }
         FormPart::SuitGlow => {
@@ -2187,7 +2268,7 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
                 ssx_core::board_glow::add_recent(c);
             }
             let at = form.rows.len();
-            let rows = suit_menu(index, form, at, env);
+            let rows = suit_menu(index, form, at, 0, env);
             open(fe, rows);
         }
         _ => {}

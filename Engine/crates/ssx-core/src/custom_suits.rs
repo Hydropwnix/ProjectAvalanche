@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// A suit's pieces, as the shop names them.
-pub const PIECES: [&str; 7] = ["Hat", "Goggles", "Jacket", "Pants", "Gloves", "Boots", "Backpack"];
+/// (kept in this order: a look's kept so; the shop shows them in `SHOWN_ORDER`)
+pub const PIECES: [&str; 8] = ["Hat", "Goggles", "Jacket", "Pants", "Gloves", "Boots", "Backpack", "Pads"];
+/// The pieces as the shop lists them (the pads between the gloves and the boots).
+pub const SHOWN_ORDER: [usize; 8] = [0, 1, 2, 3, 4, 7, 5, 6];
 pub const JACKET: usize = 2;
 pub const PANTS: usize = 3;
 
@@ -30,6 +33,7 @@ pub fn piece_of(slot: &str) -> Option<usize> {
         "gloves" => 4,
         "boots" => 5,
         "oxygentank" | "thermal" => 6,
+        "protection" => 7,
         _ => return None,
     })
 }
@@ -43,7 +47,7 @@ pub const REGIONS: usize = 4;
 /// folder), if it's an imported suit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Look {
-    pub colours: [[Option<[u8; 3]>; REGIONS]; 7],
+    pub colours: [[Option<[u8; 3]>; REGIONS]; 8],
     pub glow: Option<[u8; 3]>,
     pub picture: Option<String>,
 }
@@ -62,15 +66,15 @@ fn parse_rgb(s: &str) -> Option<[u8; 3]> {
     Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
-/// A look as kept: each piece's colours (each `rrggbb`, or `-`, a `/` between them), its glow's, then its picture's
-/// file after a `|`.
+/// A look as kept: each piece's colours (each `rrggbb`, or `-`, a `/` between them), its glow's (`g=rrggbb`), then
+/// its picture's file after a `|`.
 pub fn encode(look: &Look) -> String {
     let one = |c: &Option<[u8; 3]>| c.map_or_else(|| "-".to_string(), hex);
     let colours: Vec<String> = look
         .colours
         .iter()
         .map(|p| p.iter().map(one).collect::<Vec<_>>().join("/"))
-        .chain(std::iter::once(one(&look.glow)))
+        .chain(std::iter::once(format!("g={}", one(&look.glow))))
         .collect();
     match &look.picture {
         Some(p) => format!("{}|{p}", colours.join(",")),
@@ -84,7 +88,18 @@ pub fn decode(s: &str) -> Option<Look> {
         None => (s, None),
     };
     let mut look = Look { picture, ..Look::default() };
-    for (i, c) in colours.split(',').enumerate() {
+    let tokens: Vec<&str> = colours.split(',').collect();
+    // (an older look's: seven pieces, then its glow, no `g=`)
+    let old = tokens.len() == 8 && !tokens.iter().any(|t| t.starts_with("g="));
+    for (i, c) in tokens.into_iter().enumerate() {
+        if let Some(g) = c.strip_prefix("g=") {
+            look.glow = parse_rgb(g);
+            continue;
+        }
+        if old && i == 7 {
+            look.glow = parse_rgb(c);
+            continue;
+        }
         match i {
             // (an older look's piece one colour (no `/`): every part of it that colour)
             i if i < PIECES.len() && !c.contains('/') => look.colours[i] = [parse_rgb(c); REGIONS],
@@ -93,7 +108,6 @@ pub fn decode(s: &str) -> Option<Look> {
                     look.colours[i][r] = parse_rgb(one);
                 }
             }
-            i if i == PIECES.len() => look.glow = parse_rgb(c),
             _ => {}
         }
     }

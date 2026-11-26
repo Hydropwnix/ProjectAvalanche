@@ -10005,6 +10005,9 @@ pub fn list_bar_drag(at: (f32, f32)) {
 static PERK_MENU: std::sync::Mutex<Option<(usize, String, String, Vec<(String, String)>, usize)>> = std::sync::Mutex::new(None);
 /// Its rows as drawn (window pixels), and the whole of it.
 static PERK_ROWS_DRAWN: std::sync::Mutex<(Vec<RectF>, Option<RectF>)> = std::sync::Mutex::new((Vec::new(), None));
+/// Its rows' swatches as drawn (a row of them: a custom suit's piece's parts): each one's row, its place in the row,
+/// and where (window pixels).
+static PERK_SWATCHES_DRAWN: std::sync::Mutex<Vec<(usize, usize, RectF)>> = std::sync::Mutex::new(Vec::new());
 /// The menus' own fonts (those text fields drew with, the first few): the drop-down's text in the first, a letter it
 /// hasn't (the credits' symbol, say) in the next that has it.
 static PERK_FONT: std::sync::Mutex<Vec<Arc<Font>>> = std::sync::Mutex::new(Vec::new());
@@ -10092,6 +10095,9 @@ pub fn set_perk_menu(menu: Option<(usize, String, String, Vec<(String, String)>,
         if let Ok(mut d) = PERK_ROWS_DRAWN.lock() {
             *d = (Vec::new(), None);
         }
+        if let Ok(mut d) = PERK_SWATCHES_DRAWN.lock() {
+            d.clear();
+        }
         if let Ok(mut o) = PERK_OPENED.lock() {
             *o = None;
         }
@@ -10155,6 +10161,13 @@ pub fn perk_menu_row_at(at: (f32, f32)) -> Option<usize> {
     let stage = POINTER_MAP.lock().ok().and_then(|m| m.as_ref().map(|m| m.stage))?;
     let (x, y) = stage.apply(at.0, at.1);
     PERK_ROWS_DRAWN.lock().ok()?.0.iter().position(|r| r.contains(x, y))
+}
+
+/// The drop-down's swatch under the mouse (its row, its place in the row), if any.
+pub fn perk_menu_swatch_at(at: (f32, f32)) -> Option<(usize, usize)> {
+    let stage = POINTER_MAP.lock().ok().and_then(|m| m.as_ref().map(|m| m.stage))?;
+    let (x, y) = stage.apply(at.0, at.1);
+    PERK_SWATCHES_DRAWN.lock().ok()?.iter().find(|s| s.2.contains(x, y)).map(|s| (s.0, s.1))
 }
 
 /// Whether the mouse is over the drop-down (a row of it or not).
@@ -10241,11 +10254,38 @@ impl Renderer {
         let gap = (size * 1.4).round();
         let name_w = rows.iter().map(|r| perk_text_width(&fonts, &r.0, size)).fold(0.0f32, f32::max);
         // (a value that's a glow's swatch (a board's Glow row): a swatch's width, not its text's)
-        let swatch_of = |v: &str| v.strip_prefix('\u{1}').and_then(ssx_core::board_glow::parse_hex);
-        let swatch_room = (size * PERK_ROW) * 0.62 * 1.6;
+        // (or a row of them (a custom suit's piece: each part of its design's colour), the one marked `\u{2}` the
+        // one the keys are on)
+        let swatches_of = |v: &str| -> Option<(Vec<ssx_core::board_glow::Glow>, Option<usize>)> {
+            if !v.starts_with(['\u{1}', '\u{2}']) {
+                return None;
+            }
+            let mut out = Vec::new();
+            let mut marked = None;
+            let mut rest = v;
+            while let Some(c) = rest.chars().next() {
+                if c != '\u{1}' && c != '\u{2}' {
+                    return None;
+                }
+                if c == '\u{2}' {
+                    marked = Some(out.len());
+                }
+                let body = &rest[c.len_utf8()..];
+                let end = body.find(['\u{1}', '\u{2}']).unwrap_or(body.len());
+                out.push(ssx_core::board_glow::parse_hex(&body[..end])?);
+                rest = &body[end..];
+            }
+            (!out.is_empty()).then_some((out, marked))
+        };
+        let side_of = (size * PERK_ROW) * 0.62;
+        let swatch_room = side_of * 1.6;
+        let swatches_room = |n: usize| if n <= 1 { swatch_room } else { n as f32 * side_of * 1.1 + (n - 1) as f32 * side_of * 0.35 };
         let price_w = rows
             .iter()
-            .map(|r| if swatch_of(&r.1).is_some() { swatch_room } else { perk_text_width(&fonts, &r.1, size) })
+            .map(|r| match swatches_of(&r.1) {
+                Some((g, _)) => swatches_room(g.len()),
+                None => perk_text_width(&fonts, &r.1, size),
+            })
             .fold(0.0f32, f32::max);
         let most = panel.width() - 2.0;
         let head_size = (size * 0.8).round().max(10.0);
@@ -10330,6 +10370,7 @@ impl Renderer {
         quad(&mut fill, [r.x0, r.y0, r.x1, r.y1]);
         solid(out, fill, OPTION_FILL, 0.97 * alpha);
         let mut drawn = Vec::with_capacity(rows.len());
+        let mut swatch_rects: Vec<(usize, usize, RectF)> = Vec::new();
         let mut layers = TextLayers::default();
         // (its text drawn in window pixels, its alpha its colour's)
         let plain = Inherited { xf: Mat2d::IDENTITY, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
@@ -10542,27 +10583,44 @@ impl Renderer {
             let ink = if lit { OPTION_LIT_INK } else { OPTION_SHOWN_INK };
             let color = [ink[0], ink[1], ink[2], alpha];
             let baseline = row.y0 + (row_h - (ascent + descent)) * 0.5 + ascent;
-            // (a glow's swatch for a value: drawn, its colour, a glow round it as strong as it is)
-            let swatch = swatch_of(price);
-            if let Some(g) = swatch {
+            // (a glow's swatch for a value: drawn, its colour, a glow round it as strong as it is; a row of them, each
+            // its own, the marked one edged)
+            let swatch = swatches_of(price);
+            if let Some((list, marked)) = &swatch {
                 let side = row_h * 0.62;
-                let (sx1, sy0) = (row.x1 - pad, row.y0 + (row_h - side) * 0.5);
-                let sw = RectF::new(sx1 - side * 1.6, sy0, sx1, sy0 + side);
-                let c = [f32::from(g[0]) / 255.0, f32::from(g[1]) / 255.0, f32::from(g[2]) / 255.0];
-                let strength = f32::from(g[3]) / 255.0;
-                for l in (1..=5).rev() {
-                    let d = l as f32 * side * 0.07;
+                let (wide, step) = if list.len() <= 1 { (side * 1.6, 0.0) } else { (side * 1.1, side * 1.45) };
+                let room = swatches_room(list.len());
+                let sy0 = row.y0 + (row_h - side) * 0.5;
+                for (k, g) in list.iter().enumerate() {
+                    let sx0 = row.x1 - pad - room + step * k as f32;
+                    let sw = RectF::new(sx0, sy0, sx0 + wide, sy0 + side);
+                    let c = [f32::from(g[0]) / 255.0, f32::from(g[1]) / 255.0, f32::from(g[2]) / 255.0];
+                    let strength = f32::from(g[3]) / 255.0;
+                    for l in (1..=5).rev().filter(|_| strength > 0.0) {
+                        let d = l as f32 * side * 0.07;
+                        let mut m = Mesh::default();
+                        quad(&mut m, [sw.x0 - d, sw.y0 - d, sw.x1 + d, sw.y1 + d]);
+                        solid(out, m, c, 0.12 * strength * (1.0 - (l - 1) as f32 / 5.0) * alpha);
+                    }
                     let mut m = Mesh::default();
-                    quad(&mut m, [sw.x0 - d, sw.y0 - d, sw.x1 + d, sw.y1 + d]);
-                    solid(out, m, c, 0.12 * strength * (1.0 - (l - 1) as f32 / 5.0) * alpha);
+                    quad(&mut m, [sw.x0, sw.y0, sw.x1, sw.y1]);
+                    solid(out, m, c, alpha);
+                    if *marked == Some(k) {
+                        let d = px.max(1.0) * 2.5;
+                        let edge = RectF::new(sw.x0 - d, sw.y0 - d, sw.x1 + d, sw.y1 + d);
+                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 2.0), OPTION_LIT_EDGE, alpha);
+                        solid(out, inner_ring(sw, 0.0, px.max(1.0)), [0.05, 0.08, 0.1], alpha);
+                    } else {
+                        solid(out, inner_ring(sw, 0.0, px.max(1.0)), OPTION_LIT_INK, alpha);
+                    }
+                    swatch_rects.push((i, k, sw));
                 }
-                let mut m = Mesh::default();
-                quad(&mut m, [sw.x0, sw.y0, sw.x1, sw.y1]);
-                solid(out, m, c, alpha);
-                solid(out, inner_ring(sw, 0.0, px.max(1.0)), OPTION_LIT_INK, alpha);
             }
             let price: &str = if swatch.is_some() { "" } else { price };
-            let price_room = if swatch.is_some() { swatch_room } else { perk_text_width(&fonts, price, size) };
+            let price_room = match &swatch {
+                Some((list, _)) => swatches_room(list.len()),
+                None => perk_text_width(&fonts, price, size),
+            };
             let name = perk_fit(&fonts, name, size, (row.width() - pad * 2.0 - gap - price_room).max(size));
             let gold = if lit { OPTION_LIT_INK } else { [0.95, 0.80, 0.42] };
             let pcolor = [gold[0], gold[1], gold[2], alpha];
@@ -10591,6 +10649,9 @@ impl Renderer {
         self.perk_overlay = local;
         if let Ok(mut d) = PERK_ROWS_DRAWN.lock() {
             *d = (drawn, Some(r));
+        }
+        if let Ok(mut d) = PERK_SWATCHES_DRAWN.lock() {
+            *d = swatch_rects;
         }
     }
 }

@@ -352,6 +352,16 @@ impl GameUi {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_recent(fe, i, false));
                 }
             }
+            // (a custom suit's piece's swatches (each part of its design's colour): one pointed at highlighted, clicked
+            // its colour's wheel opened)
+            if let Some((r, k)) = crate::draw::render::perk_menu_swatch_at(raw) {
+                if left_down {
+                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_swatch(fe, r, k, true));
+                    left_down = false;
+                } else if moved {
+                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_swatch(fe, r, k, false));
+                }
+            }
             let row = crate::draw::render::perk_menu_row_at(raw);
             if moved && let Some(r) = row {
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_hover(fe, r));
