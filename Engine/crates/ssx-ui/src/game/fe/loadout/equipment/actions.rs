@@ -118,6 +118,9 @@ pub(super) fn close_window(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionParam) {
     let index = usize::try_from(fctiwz(param.number)).unwrap_or(usize::MAX);
+    if action == "A_EquipmentCategoryHighlight" {
+        super::gear_steps_moved();
+    }
     match action {
         "A_GameAdvanceFlow" => advance(fe, env),
         // (the Custom Event Menus mod: back in the shop's window: the shop shut)
@@ -194,6 +197,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                 purchase(fe, env, List::Items, index);
                 return;
             }
+            super::gear_steps_entered();
             select(fe, env, List::Items, index);
         }
         _ => highlight_action(fe, env, action, param, index),

@@ -275,6 +275,17 @@ pub fn player() -> Option<Look> {
     PLAYER.lock().ok().and_then(|p| p.clone())
 }
 
+/// Whether the suit the player rides in this run glows (a glowing suit, or one of theirs with a glow of its own).
+static PLAYER_GLOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_player_glowing(on: bool) {
+    PLAYER_GLOWING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn player_glowing() -> bool {
+    PLAYER_GLOWING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A suit being made in the shop (its look as picked so far), shown on the 3-D rider meanwhile.
 pub fn set_preview(look: Option<Look>) {
     if let Ok(mut p) = PREVIEW.lock() {

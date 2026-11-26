@@ -638,6 +638,14 @@ impl GameUi {
 
     fn pointer_press(&mut self, b: Button, why: &str) {
         self.pointer.note(format!("pointer: {why} → {b:?}"));
+        // (A on Start Run as the gear steps come up (the menu has nothing chosen yet): put in as down, up, A)
+        if b == Button::DigitalOne {
+            let mut taken = false;
+            self.fe_call(|fe, _| taken = crate::game::fe::equipment::take_start_press(fe, b, KEYBOARD_DEVICE));
+            if taken {
+                return;
+            }
+        }
         // (the Custom Event Menus mod: B (the right button) in a suit window with no items shuts it (the menu doesn't))
         if b == Button::DigitalTwo {
             let mut taken = false;

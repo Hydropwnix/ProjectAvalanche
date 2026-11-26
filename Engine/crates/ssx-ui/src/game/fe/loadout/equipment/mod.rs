@@ -750,6 +750,51 @@ pub fn take_shop_right_click(fe: &mut FrontEnd) -> bool {
     true
 }
 
+/// The gear steps just come up (a rider chosen), nothing moved to on them yet: the menu has none of its options chosen
+/// (Start Run's drawn highlighted, as it's where the highlight is), so A does nothing there till a direction's pressed.
+static GEAR_STEPS_FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Presses put in for the player, one a frame (each with the device it came from).
+static QUEUED_PRESSES: std::sync::Mutex<std::collections::VecDeque<(crate::game::input::Button, u8)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// The gear steps come up (a rider chosen): nothing chosen on them yet.
+pub fn gear_steps_entered() {
+    GEAR_STEPS_FRESH.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// An option highlighted on the gear steps: the menu has one chosen.
+pub fn gear_steps_moved() {
+    GEAR_STEPS_FRESH.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A (a key, the pad or a click) on Start Run as the gear steps come up, before anything's been moved to: the menu
+/// takes no A then, so the highlight's moved down and back up onto Start Run first (one press a frame), then A.
+pub fn take_start_press(fe: &mut FrontEnd, button: crate::game::input::Button, device: u8) -> bool {
+    use crate::game::input::Button;
+    if button != Button::DigitalOne
+        || !GEAR_STEPS_FRESH.load(std::sync::atomic::Ordering::Relaxed)
+        || fe.screen != screens::id::EQUIPMENT
+        || !matches!(fe.equipment.state, state::READY | state::READY_CATEGORY | state::HINT)
+        || fe.equipment.shop_focus
+        || fe.equipment.shop.is_some()
+        || !crate::render::start_run_lit()
+    {
+        return false;
+    }
+    gear_steps_moved();
+    fe.note("equipment: A on Start Run with nothing chosen yet: down, up onto it, then A");
+    if let Ok(mut q) = QUEUED_PRESSES.lock() {
+        q.extend([(Button::DpadDown, device), (Button::DpadUp, device), (Button::DigitalOne, device)]);
+    }
+    true
+}
+
+/// The next press put in for the player (one a frame).
+pub fn next_queued_press() -> Option<(crate::game::input::Button, u8)> {
+    QUEUED_PRESSES.lock().ok().and_then(|mut q| q.pop_front())
+}
+
 /// The Custom Event Menus mod: the shop button highlighted (or not); the drawing told.
 pub fn set_shop_focus(fe: &mut FrontEnd, on: bool) {
     if fe.equipment.shop_focus != on {

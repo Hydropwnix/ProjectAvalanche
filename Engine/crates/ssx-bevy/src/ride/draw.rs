@@ -91,6 +91,10 @@ pub(super) fn shade_rider(
     {
         shading.glow = v[1];
     }
+    // (a glowing suit (or the player's own with a glow): its glowing parts lit all run, as on the equipment screen)
+    if ssx_core::custom_suits::player_glowing() {
+        shading.glow = shading.glow.max(1.0);
+    }
     shading.apply(ride.render.traj, &mut materials);
 }
 

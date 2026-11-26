@@ -146,6 +146,10 @@ pub(super) fn shell_input(
     // (a port addition: a pop-up up (on any screen): the keyboard's arrows, Space / Enter (A) and Backspace (B)
     // work in it)
     let popup_keys = ui.fe.as_ref().is_some_and(popup_up);
+    // (presses put in for the player (A on Start Run as the gear steps come up: down, up onto it, A), one a frame)
+    if let Some((b, device)) = ssx_ui::game::fe::equipment::next_queued_press() {
+        s.host.press_from(&mut ui, b, device);
+    }
     for (b, device) in pad_presses(&keys, &pads, &slots, &mut s.stick_dpad, search) {
         use ssx_ui::game::input::Button;
         // (and on the rider step (the Custom Event Menus mod): left, right, Space / Enter (A), Backspace (B) and X
@@ -178,6 +182,12 @@ pub(super) fn shell_input(
             continue;
         }
         if (focused || pad_only) && device == keyboard && !(peak_key && !focused) {
+            continue;
+        }
+        // (A on Start Run as the gear steps come up (the menu has nothing chosen yet): put in as down, up, A)
+        if let Some(fe) = ui.fe.as_mut()
+            && ssx_ui::game::fe::equipment::take_start_press(fe, b, device)
+        {
             continue;
         }
         // (the 3D Rider Select mod: Y on a suit opens its menu (a favourite, its full portrait), which then takes the

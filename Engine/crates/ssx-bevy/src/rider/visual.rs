@@ -518,6 +518,23 @@ fn spawn_rider(
         set_board_texture(&mut characters, &mut images, &materials, ssx_core::custom_boards::player().as_deref());
         // (and the suit in the player's own look, if it is)
         capture_suit_sources(&characters, &images, &rig.character_materials, &rig.character_slots);
+        // (a glowing suit glows all run: a part whose picture marks no glow (a glowing suit's plain pants) would glow
+        // all over, so it doesn't; as on the equipment screen)
+        if ssx_core::custom_suits::player_glowing() {
+            remember_glows(&characters, &rig.character_materials);
+            for handle in &rig.character_materials {
+                let plain = characters
+                    .get(handle)
+                    .and_then(|m| m.base.base_color_texture.as_ref())
+                    .and_then(|t| images.get(t))
+                    .is_some_and(|img| !glow_mask(img));
+                if plain && let Some(mut m) = characters.get_mut(handle) {
+                    let w = m.extension.params.glow.w;
+                    m.extension.params.glow = bevy::math::Vec4::new(0.0, 0.0, 0.0, w);
+                }
+            }
+            info!("Ride: a glowing suit: its glowing parts lit");
+        }
         set_suit_look(
             &mut characters,
             &mut images,
