@@ -638,8 +638,8 @@ fn analyse_suit_part(images: &Assets<Image>, original: &Handle<Image>, picture: 
             Err(e) => warn!("custom suit {file}: not read: {e}"),
         }
     }
-    let regions = ssx_core::suit_colours::regions(&px);
-    let weights = ssx_core::suit_colours::weights(&px, &regions);
+    // (its colours' parts, and its places of their own if it's a picture known for them (Mac's pads' straps))
+    let (regions, weights) = ssx_core::suit_colours::regions_and_weights(&px, w, h);
     info!("custom suit: a {w}x{h} part's colours {:?}", regions.colours.iter().map(|c| ssx_core::custom_suits::hex(*c)).collect::<Vec<_>>());
     let done = std::sync::Arc::new(SuitAnalysis { w, h, srgb, sampler, px, regions, weights });
     if let Ok(mut a) = SUIT_ANALYSED.lock() {

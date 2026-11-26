@@ -248,6 +248,94 @@ pub fn recolour(px: &mut [u8], regions: &Regions, colours: &[Option<[u8; 3]>; RE
     recolour_with(px, regions, &w, colours);
 }
 
+/// A rider's part's picture known by its pixels (`fingerprint`), with places on it (rectangles, 0 to 1 across and
+/// down) that are a part of its design of their own whatever their colour (Mac's pads' woven straps: the same grey as
+/// the pads, but straps). Each such place's pixels are a part after the picture's colours' parts.
+pub const PLACED_PARTS: [(u64, &[[f32; 4]]); 1] = [(
+    MAC_PADS,
+    &[
+        [40.0 / 1024.0, 266.0 / 1024.0, 444.0 / 1024.0, 332.0 / 1024.0],
+        [456.0 / 1024.0, 258.0 / 1024.0, 770.0 / 1024.0, 322.0 / 1024.0],
+        [270.0 / 1024.0, 326.0 / 1024.0, 664.0 / 1024.0, 396.0 / 1024.0],
+        [396.0 / 1024.0, 396.0 / 1024.0, 714.0 / 1024.0, 460.0 / 1024.0],
+    ],
+)];
+/// Mac's default pads' picture's fingerprint.
+const MAC_PADS: u64 = 0x2e23_b11b_5a7a_d601;
+
+/// A picture's (RGBA, `w` by `h`) fingerprint: its colours at a 16 by 16 grid of places.
+pub fn fingerprint(px: &[u8], w: u32, h: u32) -> u64 {
+    let mut f: u64 = 0xcbf2_9ce4_8422_2325;
+    for gy in 0..16u32 {
+        for gx in 0..16u32 {
+            let (x, y) = (gx * w / 16 + w / 32, gy * h / 16 + h / 32);
+            let i = ((y * w + x) * 4) as usize;
+            for b in px.get(i..i + 3).unwrap_or(&[0, 0, 0]) {
+                f ^= u64::from(*b);
+                f = f.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    f
+}
+
+/// A picture's places of their own (`PLACED_PARTS`), if it's one known: each pixel in one, whether it is.
+fn placed(px: &[u8], w: u32, h: u32) -> Option<Vec<bool>> {
+    let f = fingerprint(px, w, h);
+    let rects = PLACED_PARTS.iter().find(|p| p.0 == f && p.0 != 0)?.1;
+    let mut inside = vec![false; (w * h) as usize];
+    for r in rects {
+        let (x0, y0) = ((r[0] * w as f32) as u32, (r[1] * h as f32) as u32);
+        let (x1, y1) = (((r[2] * w as f32) as u32).min(w), ((r[3] * h as f32) as u32).min(h));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                inside[(y * w + x) as usize] = true;
+            }
+        }
+    }
+    Some(inside)
+}
+
+/// A picture's design's parts and each pixel's shares of them: its colours' parts (`regions`, `weights`), and, if it's
+/// a picture with places of their own (`PLACED_PARTS`), one more part after them for those places.
+pub fn regions_and_weights(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>) {
+    let Some(inside) = placed(px, w, h) else {
+        let r = regions(px);
+        let wt = weights(px, &r);
+        return (r, wt);
+    };
+    // (its colours' parts from the pixels outside the places)
+    let outside: Vec<u8> = px.chunks_exact(4).zip(&inside).filter(|(_, i)| !**i).flat_map(|(p, _)| p.iter().copied()).collect();
+    let mut r = regions(&outside);
+    r.centres.truncate(REGIONS - 1);
+    r.colours.truncate(REGIONS - 1);
+    r.lightness.truncate(REGIONS - 1);
+    r.shares.truncate(REGIONS - 1);
+    let mut wt = weights(px, &r);
+    // (the places' part: its colour and lightness from its pixels that aren't the black round them)
+    let lit: Vec<[u8; 3]> = px
+        .chunks_exact(4)
+        .zip(&inside)
+        .filter(|(p, i)| **i && luma(p) > 0.08)
+        .map(|(p, _)| [p[0], p[1], p[2]])
+        .collect();
+    let n = lit.len().max(1) as f32;
+    let sum = lit.iter().fold([0.0f32; 3], |a, p| [a[0] + f32::from(p[0]), a[1] + f32::from(p[1]), a[2] + f32::from(p[2])]);
+    let colour = sum.map(|v| (v / n).round().clamp(0.0, 255.0) as u8);
+    let k = r.centres.len();
+    r.centres.push(lab(colour));
+    r.colours.push(colour);
+    r.lightness.push(lit.iter().map(|p| luma(p)).sum::<f32>() / n);
+    r.shares.push(inside.iter().filter(|i| **i).count() as f32 / inside.len().max(1) as f32);
+    for (o, i) in wt.chunks_exact_mut(REGIONS).zip(&inside) {
+        if *i {
+            o.fill(0);
+            o[k] = 255;
+        }
+    }
+    (r, wt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
