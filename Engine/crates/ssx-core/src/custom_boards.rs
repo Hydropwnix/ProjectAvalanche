@@ -16,13 +16,6 @@ pub const LAYOUT: &str = "_template_blank.png";
 /// The layout as the mod ships it. (`TEMPLATE`, a board's own picture, is no longer made: the layout is all that's
 /// needed; one left in the folder is taken away.)
 const LAYOUT_PNG: &[u8] = include_bytes!("../assets/custom_boards/_template_blank.png");
-/// A board the mod comes with (the Project Avalanche board: its logo and name along the base, a mountain range along
-/// both sides): put in the folder once (a marker kept beside it), so it's in the shop; taken out, it stays out.
-const SHIPPED: [(&str, &str, &[u8]); 1] = [(
-    "Project Avalanche.png",
-    ".shipped_project_avalanche",
-    include_bytes!("../assets/custom_boards/project_avalanche.png"),
-)];
 const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "tga", "webp"];
 
 pub fn dir() -> Option<PathBuf> {
@@ -41,7 +34,6 @@ pub fn ensure_dir() -> Option<PathBuf> {
         let _ = std::fs::write(at, LAYOUT_PNG);
     }
     let _ = std::fs::remove_file(d.join(TEMPLATE));
-    put_shipped(&d);
     let note = d.join("README.txt");
     if std::fs::read_to_string(&note).map_or(true, |t| !t.contains("Import Board") || t.contains("_template.png:")) {
         let _ = std::fs::write(
@@ -192,16 +184,6 @@ pub fn exists(name: &str) -> bool {
     path(name).is_some_and(|p| p.is_file())
 }
 
-/// The boards the mod comes with put in the folder, each once (its marker kept): one taken out stays out.
-fn put_shipped(d: &Path) {
-    for (name, marker, png) in SHIPPED {
-        let marker = d.join(marker);
-        if !marker.exists() && std::fs::write(d.join(name), png).is_ok() {
-            let _ = std::fs::write(marker, "");
-        }
-    }
-}
-
 /// Whether the layout is still to be made (it isn't there: made from the white carbon fibre board's picture when it's
 /// next seen).
 pub fn wants_template() -> bool {
@@ -215,10 +197,6 @@ pub fn list() -> Vec<String> {
     static TIDIED: std::sync::Once = std::sync::Once::new();
     TIDIED.call_once(|| {
         let _ = std::fs::remove_file(d.join(TEMPLATE));
-        // (and the boards the mod comes with put in, the folder made for them if it isn't there)
-        if std::fs::create_dir_all(&d).is_ok() {
-            put_shipped(&d);
-        }
     });
     let Ok(read) = std::fs::read_dir(&d) else { return Vec::new() };
     let mut found: Vec<(std::time::SystemTime, String)> = read
