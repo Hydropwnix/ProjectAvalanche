@@ -249,6 +249,62 @@ pub fn recent() -> Vec<[u8; 3]> {
     with_recent(|v| v.clone())
 }
 
+/// The colours marked favourite on the shop's colour wheels (Y on a swatch), in the order they were marked: shown
+/// under the recent ones to pick again. Kept in %LOCALAPPDATA%\Project Avalanche\favourite_colours.txt.
+pub const FAVOURITES_KEPT: usize = 10;
+static FAVOURITES: Mutex<Option<Vec<[u8; 3]>>> = Mutex::new(None);
+
+fn favourites_path() -> Option<std::path::PathBuf> {
+    let dir = std::env::var_os("LOCALAPPDATA")?;
+    Some(std::path::Path::new(&dir).join("Project Avalanche").join("favourite_colours.txt"))
+}
+
+fn with_favourites<R>(f: impl FnOnce(&mut Vec<[u8; 3]>) -> R) -> R {
+    let mut g = FAVOURITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let v = g.get_or_insert_with(|| {
+        let text = favourites_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        text.split_whitespace()
+            .filter_map(|w| u32::from_str_radix(w.trim_start_matches('#'), 16).ok().filter(|_| w.len() >= 6))
+            .map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+            .take(FAVOURITES_KEPT)
+            .collect()
+    });
+    f(v)
+}
+
+/// The favourite colours, in the order they were marked.
+pub fn favourites() -> Vec<[u8; 3]> {
+    with_favourites(|v| v.clone())
+}
+
+pub fn is_favourite(c: [u8; 3]) -> bool {
+    with_favourites(|v| v.contains(&c))
+}
+
+/// A colour marked favourite, or no longer (it was): whether it's one now. Past the most kept, the oldest gives way.
+pub fn toggle_favourite(c: [u8; 3]) -> bool {
+    with_favourites(|v| {
+        let now = if v.contains(&c) {
+            v.retain(|x| *x != c);
+            false
+        } else {
+            v.push(c);
+            if v.len() > FAVOURITES_KEPT {
+                v.remove(0);
+            }
+            true
+        };
+        if let Some(p) = favourites_path() {
+            let text: String = v.iter().map(|c| format!("{:02x}{:02x}{:02x}\n", c[0], c[1], c[2])).collect();
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(p, text);
+        }
+        now
+    })
+}
+
 /// A colour picked: first among the recent ones (once).
 pub fn add_recent(c: [u8; 3]) {
     with_recent(|v| {

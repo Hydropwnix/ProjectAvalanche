@@ -9742,19 +9742,6 @@ fn highlight_pulse() -> f32 {
     0.7 + 0.3 * (0.5 + 0.5 * (t * std::f32::consts::TAU / 1.6).sin())
 }
 
-/// A rounded rectangle's outline: `r` grown by `o` all round, its corners round (radius `o`), `n` points a corner.
-fn grown_outline(r: RectF, o: f32, n: u32) -> Vec<[f32; 2]> {
-    let corners = [(r.x1, r.y1, 0.0f32), (r.x0, r.y1, 0.25), (r.x0, r.y0, 0.5), (r.x1, r.y0, 0.75)];
-    let mut pts = Vec::with_capacity((4 * (n + 1)) as usize);
-    for (cx, cy, start) in corners {
-        for k in 0..=n {
-            let t = (start + 0.25 * k as f32 / n as f32) * std::f32::consts::TAU;
-            pts.push([cx + t.cos() * o, cy + t.sin() * o]);
-        }
-    }
-    pts
-}
-
 /// The band between two closed outlines of the same number of points.
 fn band(inner: &[[f32; 2]], outer: &[[f32; 2]]) -> Mesh {
     let n = inner.len() as u32;
@@ -9768,16 +9755,33 @@ fn band(inner: &[[f32; 2]], outer: &[[f32; 2]]) -> Mesh {
     m
 }
 
-/// A glow's fade (0 at its inner edge to 1 at its outer) as its stops: its brightness easing smoothly to nothing.
-fn glow_stops(colour: [f32; 3], a: f32, map: impl Fn(f32) -> f32) -> Vec<(f32, [f32; 4])> {
-    (0..=8)
-        .map(|i| {
-            let x = i as f32 / 8.0;
-            // (smooth at both ends: full at the line, easing out to none with no edge)
-            let k = (1.0 - x) * (1.0 - x) * (1.0 - x * 0.35);
-            (map(x), [colour[0], colour[1], colour[2], a * k.max(0.0)])
-        })
-        .collect()
+/// A glow's strength across it (0 at its inner edge, 1 at its outer): a bell's fall (strong near the line, a long soft
+/// tail), reaching nothing exactly at its end, with no kink anywhere.
+fn glow_falloff(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    let e = (-4.0 * x * x).exp();
+    let end = (-4.0f32).exp();
+    ((e - end) / (1.0 - end)).max(0.0)
+}
+
+/// A highlight's stops from its shape's edge out (`x` 0 to 1 across `line + reach`): its line (`line_colour`), soft
+/// at both its sides, then its glow (`glow`) fading out from it.
+fn highlight_stops(line_colour: [f32; 3], line_a: f32, glow: [f32; 3], glow_a: f32, line: f32, reach: f32) -> Vec<(f32, [f32; 4])> {
+    let outer = line + reach;
+    let at = |d: f32| (d / outer).clamp(0.0, 1.0);
+    let mut stops = vec![
+        // (its inner side: a pixel's soft edge against the shape)
+        (0.0, [line_colour[0], line_colour[1], line_colour[2], line_a * 0.55]),
+        (at(0.8), [line_colour[0], line_colour[1], line_colour[2], line_a]),
+        (at(line - 0.6), [line_colour[0], line_colour[1], line_colour[2], line_a]),
+    ];
+    // (then out into the glow over a pixel, and the glow's fall)
+    for i in 0..=16 {
+        let x = i as f32 / 16.0;
+        let d = line + 0.4 + x * (reach - 0.4);
+        stops.push((at(d), [glow[0], glow[1], glow[2], glow_a * glow_falloff(x)]));
+    }
+    stops
 }
 
 /// A mesh painted with a gradient (its matrix taking the gradient's square to where it's drawn).
@@ -9793,60 +9797,59 @@ fn gradient_mesh(out: &mut Vec<Command>, m: Mesh, kind: shape::GradientKind, mat
 }
 
 /// How far the highlights' glow reaches out from their line (pixels), and how wide that line is.
-const HIGHLIGHT_REACH: f32 = 14.0;
+const HIGHLIGHT_REACH: f32 = 16.0;
 const HIGHLIGHT_LINE: f32 = 2.5;
+/// The highlights' line's colour (the equipment slots' green) and its glow's.
+const HIGHLIGHT_INK: [f32; 3] = [0.30, 0.90, 0.66];
 
-/// The slots' highlight round a rectangle (a swatch, a slider): its line (rounded at the corners) and a soft glow
-/// fading smoothly out from it (each side one gradient across it, each corner one round it: no steps, no seams),
-/// pulsing.
+/// A rectangle's soft ring out from its edge: each side one gradient across it, each corner one round it (so its
+/// corners are round and there are no steps or seams), its stops from the edge (0) out to `outer` (1).
+fn soft_ring(out: &mut Vec<Command>, r: RectF, outer: f32, stops: &[(f32, [f32; 4])]) {
+    let sides = [
+        // (its strip, the way out, the middle of its inner edge)
+        ([r.x0, r.y0 - outer, r.x1, r.y0], [0.0f32, -1.0f32], [(r.x0 + r.x1) * 0.5, r.y0]),
+        ([r.x0, r.y1, r.x1, r.y1 + outer], [0.0, 1.0], [(r.x0 + r.x1) * 0.5, r.y1]),
+        ([r.x0 - outer, r.y0, r.x0, r.y1], [-1.0, 0.0], [r.x0, (r.y0 + r.y1) * 0.5]),
+        ([r.x1, r.y0, r.x1 + outer, r.y1], [1.0, 0.0], [r.x1, (r.y0 + r.y1) * 0.5]),
+    ];
+    for (q, u, at) in sides {
+        let mut m = Mesh::default();
+        quad(&mut m, q);
+        // (the gradient's square: its x along the way out, from the edge (-16384) to the ring's end (16384))
+        let k = outer / 32768.0;
+        let (mx, my) = (at[0] + u[0] * outer * 0.5, at[1] + u[1] * outer * 0.5);
+        let matrix = Mat2d { a: u[0] * k, b: u[1] * k, c: -u[1] * k, d: u[0] * k, tx: mx, ty: my };
+        gradient_mesh(out, m, shape::GradientKind::Linear, matrix, stops.to_vec());
+    }
+    let corners = [(r.x1, r.y1, 0.0f32), (r.x0, r.y1, 0.25), (r.x0, r.y0, 0.5), (r.x1, r.y0, 0.75)];
+    for (cx, cy, start) in corners {
+        const N: u32 = 24;
+        let mut m = Mesh::default();
+        m.vertices.push([cx, cy]);
+        for k in 0..=N {
+            let t = (start + 0.25 * k as f32 / N as f32) * std::f32::consts::TAU;
+            m.vertices.push([cx + t.cos() * outer, cy + t.sin() * outer]);
+        }
+        for k in 0..N {
+            m.indices.extend([0, k + 1, k + 2]);
+        }
+        let matrix = Mat2d::translate(cx, cy).mul(&Mat2d::scale(outer / 16384.0, outer / 16384.0));
+        gradient_mesh(out, m, shape::GradientKind::Radial, matrix, stops.to_vec());
+    }
+}
+
+/// The slots' highlight round a rectangle (a swatch, a slider): its line (round at the corners, soft-edged) and a soft
+/// glow falling smoothly away from it, pulsing.
 fn highlight_rect(out: &mut Vec<Command>, r: RectF, alpha: f32) {
     if alpha <= 0.0 {
         return;
     }
     let pulse = highlight_pulse();
-    let a = 0.55 * alpha * pulse;
-    let (s, reach) = (HIGHLIGHT_LINE, HIGHLIGHT_REACH);
-    // (the sides: each a strip out from the line, its gradient running outward)
-    let sides = [
-        // (its strip, the way out, the middle of its inner edge)
-        ([r.x0, r.y0 - s - reach, r.x1, r.y0 - s], [0.0f32, -1.0f32], [(r.x0 + r.x1) * 0.5, r.y0 - s]),
-        ([r.x0, r.y1 + s, r.x1, r.y1 + s + reach], [0.0, 1.0], [(r.x0 + r.x1) * 0.5, r.y1 + s]),
-        ([r.x0 - s - reach, r.y0, r.x0 - s, r.y1], [-1.0, 0.0], [r.x0 - s, (r.y0 + r.y1) * 0.5]),
-        ([r.x1 + s, r.y0, r.x1 + s + reach, r.y1], [1.0, 0.0], [r.x1 + s, (r.y0 + r.y1) * 0.5]),
-    ];
-    for (q, u, at) in sides {
-        let mut m = Mesh::default();
-        quad(&mut m, q);
-        // (the gradient's square: its x along the way out, from the line (-16384) to the glow's end (16384))
-        let k = reach / 32768.0;
-        let (mx, my) = (at[0] + u[0] * reach * 0.5, at[1] + u[1] * reach * 0.5);
-        let matrix = Mat2d { a: u[0] * k, b: u[1] * k, c: -u[1] * k, d: u[0] * k, tx: mx, ty: my };
-        gradient_mesh(out, m, shape::GradientKind::Linear, matrix, glow_stops(CARD_GLOW, a, |x| x));
-    }
-    // (the corners: each a quarter ring round the corner, its gradient round it from the line out)
-    let corners = [(r.x1, r.y1, 0.0f32), (r.x0, r.y1, 0.25), (r.x0, r.y0, 0.5), (r.x1, r.y0, 0.75)];
-    let outer = s + reach;
-    for (cx, cy, start) in corners {
-        const N: u32 = 16;
-        let mut m = Mesh::default();
-        for k in 0..=N {
-            let t = (start + 0.25 * k as f32 / N as f32) * std::f32::consts::TAU;
-            m.vertices.push([cx + t.cos() * s, cy + t.sin() * s]);
-            m.vertices.push([cx + t.cos() * outer, cy + t.sin() * outer]);
-        }
-        for k in 0..N {
-            let (i0, o0, i1, o1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
-            m.indices.extend([i0, i1, o0, i1, o1, o0]);
-        }
-        let matrix = Mat2d::translate(cx, cy).mul(&Mat2d::scale(outer / 16384.0, outer / 16384.0));
-        gradient_mesh(out, m, shape::GradientKind::Radial, matrix, glow_stops(CARD_GLOW, a, |x| (s + x * reach) / outer));
-    }
-    // (the line: round it, rounded at the corners)
-    let m = band(&grown_outline(r, 0.0, 6), &grown_outline(r, s, 6));
-    solid(out, m, [0.25, 0.85, 0.6], alpha * pulse);
+    let stops = highlight_stops(HIGHLIGHT_INK, alpha * pulse, CARD_GLOW, 0.6 * alpha * pulse, HIGHLIGHT_LINE, HIGHLIGHT_REACH);
+    soft_ring(out, r, HIGHLIGHT_LINE + HIGHLIGHT_REACH, &stops);
 }
 
-/// The slots' highlight round a circle (the colour wheel): its line and a soft glow fading smoothly out from it (one
+/// The slots' highlight round a circle (the colour wheel): its line and a soft glow falling smoothly away from it (one
 /// gradient round it), pulsing; the wheel chosen (`active`), its line white and steady.
 fn highlight_circle(out: &mut Vec<Command>, cx: f32, cy: f32, rad: f32, alpha: f32, active: bool) {
     if alpha <= 0.0 {
@@ -9854,20 +9857,77 @@ fn highlight_circle(out: &mut Vec<Command>, cx: f32, cy: f32, rad: f32, alpha: f
     }
     let pulse = if active { 1.0 } else { highlight_pulse() };
     let circle = |r: f32| -> Vec<[f32; 2]> {
-        (0..180)
+        (0..240)
             .map(|k| {
-                let t = k as f32 / 180.0 * std::f32::consts::TAU;
+                let t = k as f32 / 240.0 * std::f32::consts::TAU;
                 [cx + t.cos() * r, cy + t.sin() * r]
             })
             .collect()
     };
     let line = 3.0;
-    let (inner, outer) = (rad + line, rad + line + HIGHLIGHT_REACH);
+    let outer = rad + line + HIGHLIGHT_REACH;
+    let colour = if active { [1.0, 1.0, 1.0] } else { HIGHLIGHT_INK };
+    let ring = highlight_stops(colour, alpha * pulse, CARD_GLOW, 0.6 * alpha * pulse, line, HIGHLIGHT_REACH);
+    // (its stops from the wheel's edge out, as shares of the gradient's radius)
+    let stops = ring.into_iter().map(|(x, c)| ((rad + x * (line + HIGHLIGHT_REACH)) / outer, c)).collect();
     let matrix = Mat2d::translate(cx, cy).mul(&Mat2d::scale(outer / 16384.0, outer / 16384.0));
-    let stops = glow_stops(CARD_GLOW, 0.55 * alpha * pulse, |x| (inner + x * HIGHLIGHT_REACH) / outer);
-    gradient_mesh(out, band(&circle(inner), &circle(outer)), shape::GradientKind::Radial, matrix, stops);
-    let colour = if active { [1.0, 1.0, 1.0] } else { [0.25, 0.85, 0.6] };
-    solid(out, band(&circle(rad), &circle(inner)), colour, alpha * pulse);
+    gradient_mesh(out, band(&circle(rad), &circle(outer)), shape::GradientKind::Radial, matrix, stops);
+}
+
+/// A drop-down's highlighted row: lit, a soft glow inside along its edges and its line round it, its glow out past it
+/// (as the slots' highlight, softer), pulsing.
+fn highlight_row(out: &mut Vec<Command>, row: RectF, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let pulse = highlight_pulse();
+    let mut m = Mesh::default();
+    quad(&mut m, [row.x0, row.y0, row.x1, row.y1]);
+    solid(out, m, OPTION_LIT_FILL, alpha);
+    // (inside: a light from its edges in, fading smoothly towards its middle (one gradient each way))
+    let reach = (row.height() * 0.45).min(row.width() * 0.45);
+    let inner = [
+        ([row.x0, row.y0, row.x1, row.y0 + reach], [0.0f32, 1.0f32], [(row.x0 + row.x1) * 0.5, row.y0]),
+        ([row.x0, row.y1 - reach, row.x1, row.y1], [0.0, -1.0], [(row.x0 + row.x1) * 0.5, row.y1]),
+    ];
+    let stops: Vec<(f32, [f32; 4])> = (0..=12)
+        .map(|i| {
+            let x = i as f32 / 12.0;
+            (x, [OPTION_LIT_EDGE[0], OPTION_LIT_EDGE[1], OPTION_LIT_EDGE[2], 0.35 * alpha * pulse * glow_falloff(x)])
+        })
+        .collect();
+    for (q, u, at) in inner {
+        let mut m = Mesh::default();
+        quad(&mut m, q);
+        let k = reach / 32768.0;
+        let (mx, my) = (at[0] + u[0] * reach * 0.5, at[1] + u[1] * reach * 0.5);
+        let matrix = Mat2d { a: u[0] * k, b: u[1] * k, c: -u[1] * k, d: u[0] * k, tx: mx, ty: my };
+        gradient_mesh(out, m, shape::GradientKind::Linear, matrix, stops.clone());
+    }
+    let line = 2.0;
+    let glow = (HIGHLIGHT_REACH * 0.75).round();
+    let ring = highlight_stops(OPTION_LIT_EDGE, alpha * (0.75 + 0.25 * pulse), OPTION_LIT_EDGE, 0.45 * alpha * pulse, line, glow);
+    soft_ring(out, row, line + glow, &ring);
+}
+
+/// A small five-pointed star (a favourite's mark).
+fn star(out: &mut Vec<Command>, cx: f32, cy: f32, r: f32, colour: [f32; 3], a: f32) {
+    let mut m = Mesh::default();
+    m.vertices.push([cx, cy]);
+    for k in 0..10 {
+        let t = (k as f32 / 10.0 - 0.25) * std::f32::consts::TAU;
+        let rr = if k % 2 == 0 { r } else { r * 0.45 };
+        m.vertices.push([cx + t.cos() * rr, cy + t.sin() * rr]);
+    }
+    for k in 0..10u32 {
+        m.indices.extend([0, k + 1, (k + 1) % 10 + 1]);
+    }
+    // (a dark edge under it, to read on any colour)
+    let mut shadow = Mesh::default();
+    shadow.vertices = m.vertices.iter().map(|p| [cx + (p[0] - cx) * 1.35, cy + (p[1] - cy) * 1.35]).collect();
+    shadow.indices = m.indices.clone();
+    solid(out, shadow, [0.0, 0.0, 0.0], a * 0.7);
+    solid(out, m, colour, a);
 }
 
 /// A colour wheel chosen (its keys moving its mark), as its drop-down's `focus` says (0: only highlighted).
@@ -10268,6 +10328,19 @@ pub fn finish_slider_at(at: (f32, f32), held: Option<u8>) -> Option<(u8, f32)> {
 /// The recent colours' swatches (under the wheel) as drawn (window pixels).
 static RECENT_DRAWN: std::sync::Mutex<Vec<RectF>> = std::sync::Mutex::new(Vec::new());
 
+/// The favourite colours' swatches (under the recent ones) as drawn (window pixels).
+static FAVOURITE_DRAWN: std::sync::Mutex<Vec<RectF>> = std::sync::Mutex::new(Vec::new());
+
+/// A colour wheel's favourite colours: the keys on the first of them, and on from it (its drop-down's `focus`).
+pub const FAVOURITE_FOCUS: u8 = 50;
+
+/// The favourite colour under the mouse (which), if any.
+pub fn colour_favourite_at(at: (f32, f32)) -> Option<usize> {
+    let stage = POINTER_MAP.lock().ok().and_then(|m| m.as_ref().map(|m| m.stage))?;
+    let (x, y) = stage.apply(at.0, at.1);
+    FAVOURITE_DRAWN.lock().ok()?.iter().position(|r| r.contains(x, y))
+}
+
 /// The recent colour under the mouse (which), if any.
 pub fn colour_recent_at(at: (f32, f32)) -> Option<usize> {
     let stage = POINTER_MAP.lock().ok().and_then(|m| m.as_ref().map(|m| m.stage))?;
@@ -10286,6 +10359,9 @@ pub fn set_colour_wheel(wheel: Option<(f32, f32, f32, u8)>) {
             *d = None;
         }
         if let Ok(mut d) = RECENT_DRAWN.lock() {
+            d.clear();
+        }
+        if let Ok(mut d) = FAVOURITE_DRAWN.lock() {
             d.clear();
         }
         if let Ok(mut d) = FINISH_DRAWN.lock() {
@@ -10532,9 +10608,11 @@ impl Renderer {
             .fold(0.0f32, f32::max);
         let most = panel.width() - 2.0;
         let head_size = (size * 0.8).round().max(10.0);
-        let head_h = if title.is_empty() { 0.0 } else { (head_size * 1.6).round() };
-        let step_w = perk_text_width(&fonts, &step, head_size);
-        let head_w = perk_text_width(&fonts, &title, head_size) + if step.is_empty() { 0.0 } else { gap + step_w };
+        // (its title larger than its rows' text)
+        let title_size = (size * 1.3).round().max(14.0);
+        let head_h = if title.is_empty() { 0.0 } else { (title_size * 1.55).round() };
+        let step_w = perk_text_width(&fonts, &step, title_size);
+        let head_w = perk_text_width(&fonts, &title, title_size) + if step.is_empty() { 0.0 } else { gap + step_w };
         // (the glow's colour wheel, when it's that: the wheel over its row, the colour taken shown in that row)
         let wheel_now = COLOUR_WHEEL.lock().ok().and_then(|w| *w);
         let wheel = wheel_now.map(|w| (w.0, w.1, w.2));
@@ -10562,7 +10640,10 @@ impl Renderer {
         let recents = if wheel.is_some() { ssx_core::board_glow::recent() } else { Vec::new() };
         let chip = (row_h * 0.62).round();
         let recent_room = if recents.is_empty() { 0.0 } else { label_h + chip + pad * 0.8 };
-        let wheel_h = if wheel.is_some() { wheel_d + pad * 1.5 + slider_room + recent_room } else { 0.0 };
+        // (and the favourite ones under those (Y on a swatch marks one))
+        let favourites = if wheel.is_some() { ssx_core::board_glow::favourites() } else { Vec::new() };
+        let favourite_room = if favourites.is_empty() { 0.0 } else { label_h + chip + pad * 0.8 };
+        let wheel_h = if wheel.is_some() { wheel_d + pad * 1.5 + slider_room + recent_room + favourite_room } else { 0.0 };
         let swatch_w = if wheel.is_some() { row_h * 1.2 } else { 0.0 };
         let w = (pad * 2.0 + name_w + gap + price_w.max(swatch_w))
             .max(pad * 2.0 + head_w)
@@ -10613,7 +10694,8 @@ impl Renderer {
         }
         let mut fill = Mesh::default();
         quad(&mut fill, [r.x0, r.y0, r.x1, r.y1]);
-        solid(out, fill, OPTION_FILL, 0.97 * alpha);
+        // (black: its colours and swatches clear against it)
+        solid(out, fill, [0.0, 0.0, 0.0], 0.97 * alpha);
         let mut drawn = Vec::with_capacity(rows.len());
         let mut swatch_rects: Vec<(usize, usize, RectF)> = Vec::new();
         let mut layers = TextLayers::default();
@@ -10623,7 +10705,7 @@ impl Renderer {
         let descent = font.layout.as_ref().map_or(size * 0.2, |l| f32::from(l.descent) * size / crate::text::em_units(&font));
         // (what it picks, over its rows)
         if head_h > 0.0 && r.y1 >= full.y0 + head_h {
-            let baseline = full.y0 + (head_h - (ascent + descent) * head_size / size) * 0.5 + ascent * head_size / size + pad * 0.15;
+            let baseline = full.y0 + (head_h - (ascent + descent) * title_size / size) * 0.5 + ascent * title_size / size + pad * 0.1;
             let color = [OPTION_INK[0] * 1.6, OPTION_INK[1] * 1.4, OPTION_INK[2] * 1.3, alpha];
             // (its name left; which drop-down it is, of how many, right)
             let lit = [OPTION_LIT_INK[0], OPTION_LIT_INK[1], OPTION_LIT_INK[2], alpha];
@@ -10631,10 +10713,10 @@ impl Renderer {
                 let mut x = x0;
                 for c in text.chars() {
                     if let Some((f, g)) = fonts.glyph(c) {
-                        let glyph = TextGlyph { font: f, index: g, size: head_size, at: (x, baseline), color };
+                        let glyph = TextGlyph { font: f, index: g, size: title_size, at: (x, baseline), color };
                         self.text_glyph(&glyph, &Mat2d::IDENTITY, &plain, None, &mut layers);
                     }
-                    x += fonts.advance(c, head_size);
+                    x += fonts.advance(c, title_size);
                 }
             }
         }
@@ -10767,20 +10849,23 @@ impl Renderer {
             if let Ok(mut d) = FINISH_DRAWN.lock() {
                 *d = finish_drawn;
             }
-            // (the recent colours: "Recent" over a row of swatches, the latest first; the one the keys (or the mouse)
-            // are on edged)
-            let mut chips = Vec::with_capacity(recents.len());
-            if !recents.is_empty() {
-                let top = below + slider_room;
-                label(self, &mut layers, "Recent", top + head_size);
+            // (the recent colours: "Recent" over a row of swatches, the latest first; then the favourite ones:
+            // "Favorites" over theirs. The one the keys (or the mouse) are on edged; a favourite among the recent
+            // ones marked with a small star at its corner)
+            let mut swatch_row = |this: &mut Self, layers: &mut TextLayers, name: &str, list: &[[u8; 3]], top: f32, base_focus: usize, marks: bool| {
+                let mut chips = Vec::with_capacity(list.len());
+                if list.is_empty() {
+                    return chips;
+                }
+                label(this, layers, name, top + head_size);
                 let gap = (chip * 0.3).round();
-                let n = recents.len() as f32;
+                let n = list.len() as f32;
                 let span = (n * chip + (n - 1.0) * gap).min(w - pad * 2.0);
                 let step = if n > 1.0 { (span - chip) / (n - 1.0) } else { 0.0 };
                 let x0 = cx - span * 0.5;
                 let y0 = top + label_h;
-                for (i, c) in recents.iter().enumerate() {
-                    let at = RectF::new(x0 + step * i as f32, y0, x0 + step * i as f32 + chip, y0 + chip);
+                for (i, c) in list.iter().enumerate() {
+                    let at = crisp(RectF::new(x0 + step * i as f32, y0, x0 + step * i as f32 + chip, y0 + chip));
                     if r.y1 < at.y1 {
                         chips.push(RectF::EMPTY);
                         continue;
@@ -10789,17 +10874,29 @@ impl Renderer {
                     let mut m = Mesh::default();
                     quad(&mut m, [at.x0, at.y0, at.x1, at.y1]);
                     solid(out, m, rgb, alpha);
-                    if usize::from(focus) == i + 3 {
+                    if usize::from(focus) == i + base_focus {
                         // (the equipment slots' highlight: its pulsing line and glow round it)
                         highlight_rect(out, at, alpha);
                     } else {
                         solid(out, inner_ring(at, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
                     }
+                    if marks && ssx_core::board_glow::is_favourite(*c) {
+                        let st = (chip * 0.42).max(6.0);
+                        star(out, at.x1 - st * 0.35, at.y0 + st * 0.35, st * 0.5, [1.0, 0.86, 0.35], alpha);
+                    }
                     chips.push(at);
                 }
-            }
+                chips
+            };
+            let top = below + slider_room;
+            let chips = swatch_row(self, &mut layers, "Recent", &recents, top, 3, true);
+            let favourite_chips =
+                swatch_row(self, &mut layers, "Favorites", &favourites, top + recent_room, usize::from(FAVOURITE_FOCUS), false);
             if let Ok(mut d) = RECENT_DRAWN.lock() {
                 *d = chips;
+            }
+            if let Ok(mut d) = FAVOURITE_DRAWN.lock() {
+                *d = favourite_chips;
             }
         }
         // (scrolled: a mark at the top (rows above) or the bottom (rows below), at its right)
@@ -10828,14 +10925,7 @@ impl Renderer {
             }
             let lit = i == cursor;
             if lit {
-                let mut m = Mesh::default();
-                quad(&mut m, [row.x0, row.y0, row.x1, row.y1]);
-                solid(out, m, OPTION_LIT_FILL, alpha);
-                for l in 0..6 {
-                    let f = 1.0 - l as f32 / 6.0;
-                    solid(out, inner_ring(row, l as f32 * px, px), OPTION_LIT_EDGE, 0.5 * f * f * alpha);
-                }
-                solid(out, inner_ring(row, 0.0, px), OPTION_LIT_EDGE, alpha);
+                highlight_row(out, row, alpha);
             } else if i > 0 || head_h > 0.0 {
                 // (a faint line between rows)
                 let mut m = Mesh::default();

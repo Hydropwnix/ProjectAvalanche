@@ -183,6 +183,24 @@ fn is_recent(focus: u8) -> bool {
     (3..GLOSS_FOCUS).contains(&focus)
 }
 
+/// A colour wheel's favourite colours (under the recent ones): the keys on the first, and on from it.
+pub const FAVOURITE_FOCUS: u8 = crate::render::FAVOURITE_FOCUS;
+
+fn is_favourite_focus(focus: u8) -> bool {
+    (FAVOURITE_FOCUS..FAVOURITE_FOCUS + ssx_core::board_glow::FAVOURITES_KEPT as u8).contains(&focus)
+}
+
+/// The colour of the swatch the keys are on (a recent or favourite one), if they're on one.
+fn swatch_focused(focus: u8) -> Option<[u8; 3]> {
+    if is_recent(focus) {
+        ssx_core::board_glow::recent().get(usize::from(focus - 3)).copied()
+    } else if is_favourite_focus(focus) {
+        ssx_core::board_glow::favourites().get(usize::from(focus - FAVOURITE_FOCUS)).copied()
+    } else {
+        None
+    }
+}
+
 /// What a board's drop-down is (the Custom Event Menus mod): its own rows, or the list one of them opened.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FormPart {
@@ -716,6 +734,10 @@ pub(crate) fn preview_kinds(category: i32) -> bool {
 pub fn take_suit_press(fe: &mut FrontEnd, button: crate::game::input::Button) -> bool {
     // (the shop: Y glowing suits or not (suits only); a board in its list marked favourite (or not))
     if button == crate::game::input::Button::DigitalThree && shop_window_open(fe) {
+        // (a drop-down open (a colour wheel's: Y marks a favourite colour): its own)
+        if fe.equipment.shop.as_ref().is_some_and(|s| s.perk_menu.is_some()) {
+            return false;
+        }
         if fe.equipment.shop.as_ref().is_some_and(|s| s.kind == 0 && s.rarity == inventory::SHOP_LEGENDARY) {
             fe.equipment.shop_presses.push(ShopPress::Glow);
         } else if fe.equipment.shop.as_ref().is_some_and(|s| s.kind == 1 && !s.on_buttons && s.perk_menu.is_none()) {
@@ -906,10 +928,16 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             // `METAL_FOCUS`)
             let slider = matches!(menu.part, FormPart::SuitWheel(..));
             let recents = ssx_core::board_glow::recent();
-            let first_recent = if recents.is_empty() { 2 } else { 3 };
+            let favourites = ssx_core::board_glow::favourites();
+            // (under the sliders: the recent colours, then the favourite ones, then the rows; each there only if it
+            // has any)
+            let first_favourite = if favourites.is_empty() { 2 } else { FAVOURITE_FOCUS };
+            let first_recent = if recents.is_empty() { first_favourite } else { 3 };
             let after_wheel = if slider { 1 } else { first_recent };
             let above_recents = if slider { METAL_FOCUS } else { 0 };
-            let above_rows = if recents.is_empty() { above_recents } else { 3 };
+            let above_favourites = if recents.is_empty() { above_recents } else { 3 };
+            let above_rows = if favourites.is_empty() { above_favourites } else { FAVOURITE_FOCUS };
+            let wheel_colour = menu.wheel.map(|(h, s, b)| ssx_core::board_glow::from_hsv(h, s, if slider { b } else { 1.0 }));
             let finish_of = match menu.part {
                 FormPart::SuitWheel(p, r) => Some((p, r)),
                 _ => None,
@@ -919,6 +947,7 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             let cursor = &mut menu.cursor;
             let mut look = menu.suit.as_mut().map(|f| &mut f.look);
             let mut moved = true;
+            let mut toggled: Option<([u8; 3], bool)> = None;
             // (a finish's slider moved a step: the part's (and every part coloured with it))
             let mut bump = |which: u8, step: i32| {
                 let (Some((p, r)), Some(look)) = (finish_of, look.as_deref_mut()) else { return };
@@ -982,12 +1011,40 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (Button::DpadRight, f) if is_recent(f) => *focus = (f + 1).min(2 + recents.len() as u8),
                 (Button::DpadUp, f) if is_recent(f) => *focus = above_recents,
                 (Button::DpadDown, f) if is_recent(f) => {
+                    *focus = first_favourite;
+                    *cursor = 0;
+                }
+                // (the favourite colours)
+                (Button::DpadLeft, f) if is_favourite_focus(f) => *focus = (f - 1).max(FAVOURITE_FOCUS),
+                (Button::DpadRight, f) if is_favourite_focus(f) => {
+                    *focus = (f + 1).min(FAVOURITE_FOCUS + favourites.len().saturating_sub(1) as u8)
+                }
+                (Button::DpadUp, f) if is_favourite_focus(f) => *focus = above_favourites,
+                (Button::DpadDown, f) if is_favourite_focus(f) => {
                     *focus = 2;
                     *cursor = 0;
                 }
-                (Button::DigitalOne, f) if is_recent(f) => {
+                // (Y on a recent or favourite colour: a favourite, or no longer; on the wheel, its colour as picked)
+                (Button::DigitalThree, f) if is_recent(f) || is_favourite_focus(f) || f == 0 || f == WHEEL_ACTIVE => {
+                    let c = if f == 0 || f == WHEEL_ACTIVE { wheel_colour } else { swatch_focused(f) };
+                    if let Some(c) = c {
+                        let now = ssx_core::board_glow::toggle_favourite(c);
+                        toggled = Some((c, now));
+                        // (the last favourite taken out from under the keys: onto the one before, or out of the row)
+                        if is_favourite_focus(f) {
+                            let left = ssx_core::board_glow::favourites().len();
+                            if left == 0 {
+                                *focus = 2;
+                                *cursor = 0;
+                            } else if usize::from(f - FAVOURITE_FOCUS) >= left {
+                                *focus = FAVOURITE_FOCUS + left as u8 - 1;
+                            }
+                        }
+                    }
+                }
+                (Button::DigitalOne, f) if is_recent(f) || is_favourite_focus(f) => {
                     // (taken: the wheel at it, onto Confirm)
-                    if let Some(&c) = recents.get(usize::from(f - 3)) {
+                    if let Some(c) = swatch_focused(f) {
                         let (h, sv, v) = ssx_core::custom_suits::to_hsv(c);
                         (*hue, *sat) = (h, sv);
                         if slider {
@@ -1019,6 +1076,14 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     return true;
                 }
                 _ => return true,
+            }
+            if let Some((c, now)) = toggled {
+                fe.note(format!(
+                    "equipment: colour #{} {}",
+                    ssx_core::custom_suits::hex(c),
+                    if now { "a favourite" } else { "no longer a favourite" }
+                ));
+                fe.play_sound(if now { 2 } else { 0 });
             }
             if moved {
                 sync_perk_menu(fe);
@@ -1811,7 +1876,7 @@ fn sync_perk_menu(fe: &FrontEnd) {
 /// wheel's (its hue, saturation and brightness; a glow's always full).
 fn wheel_shown(m: &PerkMenu) -> Option<(f32, f32, f32)> {
     let slider = matches!(m.part, FormPart::SuitWheel(..));
-    let recent = is_recent(m.focus).then(|| ssx_core::board_glow::recent().get(usize::from(m.focus - 3)).copied()).flatten();
+    let recent = swatch_focused(m.focus);
     let (h, s, b) = match recent {
         Some(c) => ssx_core::custom_suits::to_hsv(c),
         None => m.wheel?,
@@ -1843,6 +1908,49 @@ pub fn perk_menu_recent(fe: &mut FrontEnd, i: usize, take: bool) {
         } else {
             fe.play_sound(0);
         }
+        sync_perk_menu(fe);
+    }
+}
+
+/// A colour made a favourite, or no longer (right-clicked): the keys kept on a favourite that's still there.
+pub fn perk_menu_toggle_favourite(fe: &mut FrontEnd, c: [u8; 3]) {
+    let now = ssx_core::board_glow::toggle_favourite(c);
+    let left = ssx_core::board_glow::favourites().len();
+    if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut())
+        && is_favourite_focus(menu.focus)
+        && usize::from(menu.focus - FAVOURITE_FOCUS) >= left
+    {
+        menu.focus = NO_FOCUS;
+    }
+    fe.note(format!(
+        "equipment: colour #{} {}",
+        ssx_core::custom_suits::hex(c),
+        if now { "a favourite" } else { "no longer a favourite" }
+    ));
+    fe.play_sound(if now { 2 } else { 0 });
+    sync_perk_menu(fe);
+}
+
+/// A favourite colour under the mouse (`i`th): highlighted (shown on the 3-D rider); clicked (`take`), the wheel at it.
+pub fn perk_menu_favourite(fe: &mut FrontEnd, i: usize, take: bool) {
+    let Some(&c) = ssx_core::board_glow::favourites().get(i) else { return };
+    let mut changed = false;
+    if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.wheel.is_some()) {
+        let slider = matches!(menu.part, FormPart::SuitWheel(..));
+        let f = FAVOURITE_FOCUS + i.min(ssx_core::board_glow::FAVOURITES_KEPT - 1) as u8;
+        if take {
+            let (h, s, v) = ssx_core::custom_suits::to_hsv(c);
+            menu.wheel = Some((h, s, if slider { v } else { 1.0 }));
+            menu.focus = 2;
+            menu.cursor = 0;
+            changed = true;
+        } else if menu.focus != f {
+            menu.focus = f;
+            changed = true;
+        }
+    }
+    if changed {
+        fe.play_sound(if take { 2 } else { 0 });
         sync_perk_menu(fe);
     }
 }
@@ -1926,7 +2034,7 @@ pub fn perk_menu_remember(fe: &mut FrontEnd) {
 pub fn perk_menu_unhover(fe: &mut FrontEnd) {
     let mut moved = false;
     if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.wheel.is_some())
-        && (menu.focus == 2 || is_recent(menu.focus))
+        && (menu.focus == 2 || is_recent(menu.focus) || is_favourite_focus(menu.focus))
     {
         menu.focus = NO_FOCUS;
         moved = true;
