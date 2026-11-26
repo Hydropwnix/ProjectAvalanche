@@ -158,6 +158,20 @@ impl LoadedRider {
     pub fn queue_images(&mut self, uploads: &mut crate::render::uploads::LevelUploads, images: &mut Assets<Image>) {
         for p in &mut self.parts {
             p.part.queue_images(uploads, images);
+            // A suit piece's pictures are let go of in the main world once they're on the GPU, and a run's go up
+            // before its rider is made: their colours are kept now, while they're still here, for a custom suit.
+            if ssx_core::custom_suits::piece_of(&p.slot).is_some() {
+                let ids = p.part.queued_image_ids();
+                for (id, image) in uploads.queued_images().filter(|(id, _)| ids.contains(id)) {
+                    crate::rider::visual::keep_suit_source(id, image);
+                }
+                for id in &ids {
+                    if let Some(image) = images.get(*id) {
+                        crate::rider::visual::keep_suit_source(*id, image);
+                    }
+                }
+                bevy::prelude::info!("custom suit: {} kept {} picture(s) as they went up", p.slot, ids.len());
+            }
         }
     }
 

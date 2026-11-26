@@ -624,7 +624,7 @@ fn suit_picture_ids(
 }
 
 /// A picture's data kept (its top level), if it's still there and isn't kept already.
-fn keep_suit_source(id: bevy::asset::AssetId<Image>, img: &Image) {
+pub(crate) fn keep_suit_source(id: bevy::asset::AssetId<Image>, img: &Image) {
     let Ok(mut kept) = SUIT_SOURCES.lock() else { return };
     let kept = kept.get_or_insert_with(std::collections::HashMap::new);
     if kept.contains_key(&id) {

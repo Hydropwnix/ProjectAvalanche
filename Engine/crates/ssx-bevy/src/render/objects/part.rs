@@ -67,6 +67,13 @@ impl LoadedPart {
         self.images.queue(uploads, images);
     }
 
+    pub fn queued_image_ids(&self) -> Vec<bevy::asset::AssetId<Image>> {
+        match &self.images {
+            crate::render::uploads::PartImages::Queued(handles) => handles.iter().map(|h| h.id()).collect(),
+            crate::render::uploads::PartImages::Built(_) => Vec::new(),
+        }
+    }
+
     pub fn with_skin(mut self, mut joints: Vec<[u16; 4]>, mut weights: Vec<[f32; 4]>) -> Result<Self> {
         // (a board's sides' corners, copied: skinned as the corners they're copies of)
         for &i in &self.copied {
