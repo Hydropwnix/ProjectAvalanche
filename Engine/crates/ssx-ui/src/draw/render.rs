@@ -9736,6 +9736,85 @@ fn solid(out: &mut Vec<Command>, mesh: Mesh, c: [f32; 3], a: f32) {
     }));
 }
 
+/// The slots' highlight's pulse now (0.7 to 1, a slow beat).
+fn highlight_pulse() -> f32 {
+    let t = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
+    0.7 + 0.3 * (0.5 + 0.5 * (t * std::f32::consts::TAU / 1.6).sin())
+}
+
+/// A rounded rectangle's outline: `r` grown by `o` all round, its corners round (radius `o`), `n` points a corner.
+fn grown_outline(r: RectF, o: f32, n: u32) -> Vec<[f32; 2]> {
+    let corners = [(r.x1, r.y1, 0.0f32), (r.x0, r.y1, 0.25), (r.x0, r.y0, 0.5), (r.x1, r.y0, 0.75)];
+    let mut pts = Vec::with_capacity((4 * (n + 1)) as usize);
+    for (cx, cy, start) in corners {
+        for k in 0..=n {
+            let t = (start + 0.25 * k as f32 / n as f32) * std::f32::consts::TAU;
+            pts.push([cx + t.cos() * o, cy + t.sin() * o]);
+        }
+    }
+    pts
+}
+
+/// The band between two closed outlines of the same number of points.
+fn band(inner: &[[f32; 2]], outer: &[[f32; 2]]) -> Mesh {
+    let n = inner.len() as u32;
+    let mut m = Mesh::default();
+    m.vertices.extend_from_slice(inner);
+    m.vertices.extend_from_slice(outer);
+    for k in 0..n {
+        let j = (k + 1) % n;
+        m.indices.extend([k, j, n + k, j, n + j, n + k]);
+    }
+    m
+}
+
+/// The slots' highlight round a rectangle (a swatch, a slider): its line (rounded at the corners) and a soft glow
+/// fading out from it, pulsing.
+fn highlight_rect(out: &mut Vec<Command>, r: RectF, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let pulse = highlight_pulse();
+    const CORNER: u32 = 6;
+    // (the glow: many thin bands, each fainter out from the line, smoothly)
+    const GLOW: u32 = 24;
+    const REACH: f32 = 12.0;
+    for i in (0..GLOW).rev() {
+        let (o0, o1) = (2.5 + REACH * i as f32 / GLOW as f32, 2.5 + REACH * (i + 1) as f32 / GLOW as f32);
+        let f = 1.0 - (i as f32 + 0.5) / GLOW as f32;
+        let m = band(&grown_outline(r, o0, CORNER), &grown_outline(r, o1, CORNER));
+        solid(out, m, CARD_GLOW, 0.42 * f * f * f * alpha * pulse);
+    }
+    // (the line: two and a half pixels round it, rounded)
+    let m = band(&grown_outline(r, 0.0, CORNER), &grown_outline(r, 2.5, CORNER));
+    solid(out, m, [0.25, 0.85, 0.6], alpha * pulse);
+}
+
+/// The slots' highlight round a circle (the colour wheel): its line and a soft glow fading out from it, pulsing; the
+/// wheel chosen (`active`), its line white and steady.
+fn highlight_circle(out: &mut Vec<Command>, cx: f32, cy: f32, rad: f32, alpha: f32, active: bool) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let pulse = if active { 1.0 } else { highlight_pulse() };
+    let circle = |r: f32| -> Vec<[f32; 2]> {
+        (0..180).map(|k| {
+            let t = k as f32 / 180.0 * std::f32::consts::TAU;
+            [cx + t.cos() * r, cy + t.sin() * r]
+        })
+        .collect()
+    };
+    const GLOW: u32 = 24;
+    const REACH: f32 = 14.0;
+    for i in (0..GLOW).rev() {
+        let (o0, o1) = (3.0 + REACH * i as f32 / GLOW as f32, 3.0 + REACH * (i + 1) as f32 / GLOW as f32);
+        let f = 1.0 - (i as f32 + 0.5) / GLOW as f32;
+        solid(out, band(&circle(rad + o0), &circle(rad + o1)), CARD_GLOW, 0.42 * f * f * f * alpha * pulse);
+    }
+    let line = if active { [1.0, 1.0, 1.0] } else { [0.25, 0.85, 0.6] };
+    solid(out, band(&circle(rad), &circle(rad + 3.0)), line, alpha * pulse);
+}
+
 /// A colour wheel chosen (its keys moving its mark), as its drop-down's `focus` says (0: only highlighted).
 pub const WHEEL_ACTIVE: u8 = 30;
 
@@ -10513,12 +10592,7 @@ impl Renderer {
                 // (highlighted: a lit ring round it, pulsing as the slots' highlight does; chosen (the keys moving its
                 // mark): the ring steady and brighter)
                 if focus == 0 || focus == WHEEL_ACTIVE {
-                    let t = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
-                    let pulse = if focus == WHEEL_ACTIVE { 1.0 } else { 0.7 + 0.3 * (0.5 + 0.5 * (t * std::f32::consts::TAU / 1.6).sin()) };
-                    let ring = px.max(1.0) * if focus == WHEEL_ACTIVE { 4.0 } else { 3.0 };
-                    let lit = if focus == WHEEL_ACTIVE { [1.0, 1.0, 1.0] } else { OPTION_LIT_EDGE };
-                    solid(out, ellipse_fill(cx, cy, rad + ring, rad + ring), lit, alpha * pulse);
-                    solid(out, ellipse_fill(cx, cy, rad + ring * 0.4, rad + ring * 0.4), OPTION_FILL, alpha);
+                    highlight_circle(out, cx, cy, rad, alpha, focus == WHEEL_ACTIVE);
                 }
                 hue_wheel(out, cx, cy, rad, alpha);
                 // (a fine edge round it: crisp against the panel)
@@ -10563,9 +10637,7 @@ impl Renderer {
                     solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
                     // (the keys and pad on it: a lit edge round it)
                     if focus == 1 {
-                        let d = px.max(1.0) * 3.0;
-                        let edge = RectF::new(bar.x0 - d, bar.y0 - d - slider_h * 0.22, bar.x1 + d, bar.y1 + d + slider_h * 0.22);
-                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 1.5), OPTION_LIT_EDGE, alpha);
+                        highlight_rect(out, bar, alpha);
                     }
                     let hx = bar.x0 + bar.width() * bright;
                     let (hw, hy0, hy1) = (slider_h * 0.22, bar.y0 - slider_h * 0.22, bar.y1 + slider_h * 0.22);
@@ -10625,9 +10697,7 @@ impl Renderer {
                         solid(out, m, [1.0, 1.0, 1.0], alpha * 0.8);
                     }
                     if focus == 20 + k as u8 {
-                        let d = px.max(1.0) * 3.0;
-                        let edge = RectF::new(bar.x0 - d, bar.y0 - d - slider_h * 0.22, bar.x1 + d, bar.y1 + d + slider_h * 0.22);
-                        solid(out, inner_ring(edge, 0.0, px.max(1.0) * 1.5), OPTION_LIT_EDGE, alpha);
+                        highlight_rect(out, bar, alpha);
                     }
                     let hx = bar.x0 + bar.width() * value.clamp(0.0, 1.0);
                     let (hw, hy0, hy1) = (slider_h * 0.22, bar.y0 - slider_h * 0.22, bar.y1 + slider_h * 0.22);
@@ -10666,7 +10736,7 @@ impl Renderer {
                     solid(out, m, rgb, alpha);
                     if usize::from(focus) == i + 3 {
                         // (the equipment slots' highlight: its pulsing line and glow round it)
-                        draw_frame(out, [at.x0, at.y0, at.x1, at.y1], alpha, None, std::time::Instant::now());
+                        highlight_rect(out, at, alpha);
                     } else {
                         solid(out, inner_ring(at, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
                     }
@@ -10764,7 +10834,7 @@ impl Renderer {
                     if *marked == Some(k) {
                         // (the equipment slots' highlight: its pulsing line and glow round it)
                         solid(out, inner_ring(sw, 0.0, px.max(1.0)), [0.05, 0.08, 0.1], alpha);
-                        draw_frame(out, [sw.x0, sw.y0, sw.x1, sw.y1], alpha, None, std::time::Instant::now());
+                        highlight_rect(out, sw, alpha);
                     } else {
                         solid(out, inner_ring(sw, 0.0, px.max(1.0)), OPTION_LIT_INK, alpha);
                     }
