@@ -172,6 +172,9 @@ const ALL_PARTS: usize = usize::MAX;
 pub const GLOSS_FOCUS: u8 = 20;
 pub const METAL_FOCUS: u8 = 21;
 
+/// A colour wheel's drop-down with nothing highlighted (the mouse moved off what it was on): its colour the wheel's.
+const NO_FOCUS: u8 = 40;
+
 /// A colour wheel chosen (A on it): the keys move its mark (`focus` 0: only highlighted).
 const WHEEL_ACTIVE: u8 = crate::render::WHEEL_ACTIVE;
 
@@ -871,6 +874,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     *focus = first_recent;
                     *cursor = 0;
                 }
+                // (nothing highlighted (the mouse moved off): any key back onto the wheel)
+                (_, NO_FOCUS) => *focus = 0,
                 // (the wheel highlighted (not chosen): A chooses it (the keys then move its mark), down goes on past it)
                 (Button::DigitalOne, 0) => *focus = WHEEL_ACTIVE,
                 (Button::DpadDown, 0) => {
@@ -1855,6 +1860,21 @@ pub fn perk_menu_remember(fe: &mut FrontEnd) {
     let Some((h, s, b)) = m.wheel else { return };
     let bright = if matches!(m.part, FormPart::SuitWheel(..)) { b } else { 1.0 };
     ssx_core::board_glow::add_recent(ssx_core::board_glow::from_hsv(h, s, bright));
+}
+
+/// The mouse over none of a colour wheel's drop-down's rows or recent colours: whichever was highlighted no longer is
+/// (the 3-D rider back in the wheel's colour, as Confirm shows it).
+pub fn perk_menu_unhover(fe: &mut FrontEnd) {
+    let mut moved = false;
+    if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.wheel.is_some())
+        && (menu.focus == 2 || is_recent(menu.focus))
+    {
+        menu.focus = NO_FOCUS;
+        moved = true;
+    }
+    if moved {
+        sync_perk_menu(fe);
+    }
 }
 
 /// Whether the drop-down is the glow's colour wheel.

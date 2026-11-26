@@ -387,6 +387,15 @@ impl GameUi {
                 }
             }
             let row = crate::draw::render::perk_menu_row_at(raw);
+            // (a colour wheel's drop-down: the mouse off its rows and recent colours, nothing there highlighted)
+            if moved
+                && wheel
+                && !latch.down[0]
+                && row.is_none()
+                && crate::draw::render::colour_recent_at(raw).is_none()
+            {
+                self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_unhover(fe));
+            }
             if moved && let Some(r) = row {
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_hover(fe, r));
             }
