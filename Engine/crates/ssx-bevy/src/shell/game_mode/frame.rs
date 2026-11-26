@@ -31,8 +31,8 @@ const RIDER_REPEAT_EVERY: f32 = 0.22;
 const LIST_REPEAT_DELAY: f32 = 0.4;
 const LIST_REPEAT_EVERY: f32 = 0.13;
 /// On the shop's glow colour wheel: held this long, then a step this often (its mark gliding round the wheel).
-const WHEEL_REPEAT_DELAY: f32 = 0.18;
-const WHEEL_REPEAT_EVERY: f32 = 0.025;
+const WHEEL_REPEAT_DELAY: f32 = 0.15;
+const WHEEL_REPEAT_EVERY: f32 = 0.016;
 /// The left stick held this far over counts as held that way.
 const REPEAT_STICK: f32 = 0.4;
 
@@ -63,8 +63,12 @@ fn hold_repeat(ui: &GameUiRes, b: ssx_ui::game::input::Button) -> Option<(f32, f
         return horizontal.then_some((RIDER_REPEAT_DELAY, RIDER_REPEAT_EVERY));
     }
     // (the shop's glow colour wheel: its mark and its slider move smoothly while held; its other drop-downs as lists)
+    // (its chosen wheel's mark and its sliders' handles glide; moving between its parts steps as a list does)
     if ssx_ui::game::fe::equipment::perk_menu_wheel(fe) {
-        return (horizontal || vertical).then_some((WHEEL_REPEAT_DELAY, WHEEL_REPEAT_EVERY));
+        if ssx_ui::game::fe::equipment::perk_menu_glides(fe, b) {
+            return Some((WHEEL_REPEAT_DELAY, WHEEL_REPEAT_EVERY));
+        }
+        return (horizontal || vertical).then_some((LIST_REPEAT_DELAY, LIST_REPEAT_EVERY));
     }
     let lists = fe.screen == ssx_ui::game::fe::screens::id::EQUIPMENT || fe.screen == 0x31;
     (lists && (horizontal || vertical)).then_some((LIST_REPEAT_DELAY, LIST_REPEAT_EVERY))

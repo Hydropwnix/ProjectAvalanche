@@ -863,8 +863,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 set_part_finish(look, p, r, f);
             };
             match (button, *focus) {
-                (Button::DpadLeft, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, -5),
-                (Button::DpadRight, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, 5),
+                (Button::DpadLeft, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, -2),
+                (Button::DpadRight, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, 2),
                 (Button::DpadUp, f) if f == GLOSS_FOCUS => *focus = 1,
                 (Button::DpadUp, f) if f == METAL_FOCUS => *focus = GLOSS_FOCUS,
                 (Button::DpadDown | Button::DigitalOne, f) if f == GLOSS_FOCUS => *focus = METAL_FOCUS,
@@ -883,7 +883,7 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (Button::DpadUp | Button::DpadLeft | Button::DpadRight, 0) => moved = false,
                 (Button::DpadLeft | Button::DpadRight | Button::DpadUp | Button::DpadDown, WHEEL_ACTIVE) => {
                     // (the mark's place on the wheel (across, down; its edge 1 out), moved a step)
-                    const STEP: f32 = 0.05;
+                    const STEP: f32 = 0.025;
                     let t = *hue * std::f32::consts::TAU;
                     let (mut x, mut y) = (t.cos() * *sat, t.sin() * *sat);
                     match button {
@@ -905,8 +905,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     *focus = after_wheel;
                     *cursor = 0;
                 }
-                (Button::DpadLeft, 1) => *bright = (*bright - 0.02).max(0.0),
-                (Button::DpadRight, 1) => *bright = (*bright + 0.02).min(1.0),
+                (Button::DpadLeft, 1) => *bright = (*bright - 0.015).max(0.0),
+                (Button::DpadRight, 1) => *bright = (*bright + 0.015).min(1.0),
                 (Button::DpadUp, 1) => *focus = 0,
                 (Button::DpadDown | Button::DigitalOne, 1) => *focus = GLOSS_FOCUS,
                 // (the recent colours)
@@ -1866,6 +1866,18 @@ pub fn perk_menu_unhover(fe: &mut FrontEnd) {
     if moved {
         sync_perk_menu(fe);
     }
+}
+
+/// Whether a held direction glides (repeats fast, a small step at a time) in a colour wheel's drop-down: the chosen
+/// wheel's mark every way, a slider's handle left and right; else (between its parts, its rows, its recent colours) it
+/// steps as a list does.
+pub fn perk_menu_glides(fe: &FrontEnd, b: crate::game::input::Button) -> bool {
+    use crate::game::input::Button;
+    let Some(m) = fe.equipment.shop.as_ref().and_then(|s| s.perk_menu.as_ref()).filter(|m| m.wheel.is_some()) else {
+        return false;
+    };
+    let across = matches!(b, Button::DpadLeft | Button::DpadRight);
+    m.focus == WHEEL_ACTIVE || (across && matches!(m.focus, 1 | GLOSS_FOCUS | METAL_FOCUS))
 }
 
 /// Whether the drop-down is the glow's colour wheel.

@@ -100,6 +100,20 @@ pub fn register(app: &mut App) {
     crate::shell::level::scoped::<PendingRider>(app);
     crate::shell::level::scoped::<RiderShading>(app);
     crate::shell::level::scoped::<crate::rider::skin::RiderRig>(app);
+    app.add_systems(bevy::prelude::Update, follow_player_suit.run_if(resource_exists::<crate::rider::skin::RiderRig>));
+}
+
+/// The Custom Event Menus mod: the player's suit in their own look in a run, kept to it each frame (cheap once it's
+/// drawn): the rider's pictures come in over a few frames as the level loads (each one's data kept as it does, before
+/// it's let go of), each part drawn in the look once its picture's there.
+fn follow_player_suit(
+    rig: Res<crate::rider::skin::RiderRig>,
+    mut characters: ResMut<Assets<CharacterMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(look) = ssx_core::custom_suits::player() else { return };
+    capture_suit_sources(&characters, &images, &rig.character_materials, &rig.character_slots);
+    set_suit_look(&mut characters, &mut images, &rig.character_materials, &rig.character_slots, Some(&look));
 }
 
 /// The Custom Event Menus mod: a rider's board's parts (those of its materials shaded as a board's) given a glow round
@@ -707,10 +721,9 @@ pub fn set_suit_look(
         } else {
             suit_picture(images, &original, &want, &colours, picture.as_deref())
         };
-        // (its picture not to be had: drawn as it is (not tried again till the look changes))
+        // (its picture not to be had yet (still coming in): drawn as it is meanwhile, tried again next time)
         let Some(texture) = texture else {
-            warn!("custom suit: the {slot}'s picture can't be read: drawn as it is");
-            drawn.insert(id, (original, want));
+            warn_once_for(id, || warn!("custom suit: the {slot}'s picture can't be read (yet): drawn as it is"));
             continue;
         };
         if let Some(mut c) = characters.get_mut(m) {
@@ -789,8 +802,7 @@ pub fn set_suit_look(
             base.and_then(|b| finish_map(images, &b, &original, &want, &finish, picture.as_deref()))
         };
         let Some(made) = made else {
-            warn!("custom suit: the {slot}'s finish can't be made: as it is");
-            specs.insert(id, (original, want));
+            warn_once_for(id, || warn!("custom suit: the {slot}'s finish can't be made (yet): as it is"));
             continue;
         };
         if let Some(mut c) = characters.get_mut(m) {
@@ -799,6 +811,20 @@ pub fn set_suit_look(
         }
         info!("custom suit: the {slot}'s finish {}", if want.is_empty() { "as it is" } else { want.as_str() });
         specs.insert(id, (original, want));
+    }
+}
+
+/// A warning for a part said once (its look tried again every frame till it can be drawn).
+fn warn_once_for(id: bevy::asset::AssetId<CharacterMaterial>, say: impl FnOnce()) {
+    static SAID: std::sync::Mutex<Vec<bevy::asset::AssetId<CharacterMaterial>>> = std::sync::Mutex::new(Vec::new());
+    if let Ok(mut s) = SAID.lock()
+        && !s.contains(&id)
+    {
+        if s.len() > 256 {
+            s.clear();
+        }
+        s.push(id);
+        say();
     }
 }
 
