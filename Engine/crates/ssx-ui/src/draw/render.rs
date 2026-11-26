@@ -9768,51 +9768,106 @@ fn band(inner: &[[f32; 2]], outer: &[[f32; 2]]) -> Mesh {
     m
 }
 
+/// A glow's fade (0 at its inner edge to 1 at its outer) as its stops: its brightness easing smoothly to nothing.
+fn glow_stops(colour: [f32; 3], a: f32, map: impl Fn(f32) -> f32) -> Vec<(f32, [f32; 4])> {
+    (0..=8)
+        .map(|i| {
+            let x = i as f32 / 8.0;
+            // (smooth at both ends: full at the line, easing out to none with no edge)
+            let k = (1.0 - x) * (1.0 - x) * (1.0 - x * 0.35);
+            (map(x), [colour[0], colour[1], colour[2], a * k.max(0.0)])
+        })
+        .collect()
+}
+
+/// A mesh painted with a gradient (its matrix taking the gradient's square to where it's drawn).
+fn gradient_mesh(out: &mut Vec<Command>, m: Mesh, kind: shape::GradientKind, matrix: Mat2d, stops: Vec<(f32, [f32; 4])>) {
+    let paint = shape::GradientPaint { kind, matrix, spread: 0, interpolation: 0, stops };
+    out.push(Command::Draw(DrawItem {
+        mesh: Arc::new(m),
+        paint: Paint::Gradient(Arc::new(paint)),
+        transform: Mat2d::IDENTITY,
+        cxform: Cxform::IDENTITY,
+        blend: BlendMode::Normal,
+    }));
+}
+
+/// How far the highlights' glow reaches out from their line (pixels), and how wide that line is.
+const HIGHLIGHT_REACH: f32 = 14.0;
+const HIGHLIGHT_LINE: f32 = 2.5;
+
 /// The slots' highlight round a rectangle (a swatch, a slider): its line (rounded at the corners) and a soft glow
-/// fading out from it, pulsing.
+/// fading smoothly out from it (each side one gradient across it, each corner one round it: no steps, no seams),
+/// pulsing.
 fn highlight_rect(out: &mut Vec<Command>, r: RectF, alpha: f32) {
     if alpha <= 0.0 {
         return;
     }
     let pulse = highlight_pulse();
-    const CORNER: u32 = 6;
-    // (the glow: many thin bands, each fainter out from the line, smoothly)
-    const GLOW: u32 = 24;
-    const REACH: f32 = 12.0;
-    for i in (0..GLOW).rev() {
-        let (o0, o1) = (2.5 + REACH * i as f32 / GLOW as f32, 2.5 + REACH * (i + 1) as f32 / GLOW as f32);
-        let f = 1.0 - (i as f32 + 0.5) / GLOW as f32;
-        let m = band(&grown_outline(r, o0, CORNER), &grown_outline(r, o1, CORNER));
-        solid(out, m, CARD_GLOW, 0.42 * f * f * f * alpha * pulse);
+    let a = 0.55 * alpha * pulse;
+    let (s, reach) = (HIGHLIGHT_LINE, HIGHLIGHT_REACH);
+    // (the sides: each a strip out from the line, its gradient running outward)
+    let sides = [
+        // (its strip, the way out, the middle of its inner edge)
+        ([r.x0, r.y0 - s - reach, r.x1, r.y0 - s], [0.0f32, -1.0f32], [(r.x0 + r.x1) * 0.5, r.y0 - s]),
+        ([r.x0, r.y1 + s, r.x1, r.y1 + s + reach], [0.0, 1.0], [(r.x0 + r.x1) * 0.5, r.y1 + s]),
+        ([r.x0 - s - reach, r.y0, r.x0 - s, r.y1], [-1.0, 0.0], [r.x0 - s, (r.y0 + r.y1) * 0.5]),
+        ([r.x1 + s, r.y0, r.x1 + s + reach, r.y1], [1.0, 0.0], [r.x1 + s, (r.y0 + r.y1) * 0.5]),
+    ];
+    for (q, u, at) in sides {
+        let mut m = Mesh::default();
+        quad(&mut m, q);
+        // (the gradient's square: its x along the way out, from the line (-16384) to the glow's end (16384))
+        let k = reach / 32768.0;
+        let (mx, my) = (at[0] + u[0] * reach * 0.5, at[1] + u[1] * reach * 0.5);
+        let matrix = Mat2d { a: u[0] * k, b: u[1] * k, c: -u[1] * k, d: u[0] * k, tx: mx, ty: my };
+        gradient_mesh(out, m, shape::GradientKind::Linear, matrix, glow_stops(CARD_GLOW, a, |x| x));
     }
-    // (the line: two and a half pixels round it, rounded)
-    let m = band(&grown_outline(r, 0.0, CORNER), &grown_outline(r, 2.5, CORNER));
+    // (the corners: each a quarter ring round the corner, its gradient round it from the line out)
+    let corners = [(r.x1, r.y1, 0.0f32), (r.x0, r.y1, 0.25), (r.x0, r.y0, 0.5), (r.x1, r.y0, 0.75)];
+    let outer = s + reach;
+    for (cx, cy, start) in corners {
+        const N: u32 = 16;
+        let mut m = Mesh::default();
+        for k in 0..=N {
+            let t = (start + 0.25 * k as f32 / N as f32) * std::f32::consts::TAU;
+            m.vertices.push([cx + t.cos() * s, cy + t.sin() * s]);
+            m.vertices.push([cx + t.cos() * outer, cy + t.sin() * outer]);
+        }
+        for k in 0..N {
+            let (i0, o0, i1, o1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
+            m.indices.extend([i0, i1, o0, i1, o1, o0]);
+        }
+        let matrix = Mat2d::translate(cx, cy).mul(&Mat2d::scale(outer / 16384.0, outer / 16384.0));
+        gradient_mesh(out, m, shape::GradientKind::Radial, matrix, glow_stops(CARD_GLOW, a, |x| (s + x * reach) / outer));
+    }
+    // (the line: round it, rounded at the corners)
+    let m = band(&grown_outline(r, 0.0, 6), &grown_outline(r, s, 6));
     solid(out, m, [0.25, 0.85, 0.6], alpha * pulse);
 }
 
-/// The slots' highlight round a circle (the colour wheel): its line and a soft glow fading out from it, pulsing; the
-/// wheel chosen (`active`), its line white and steady.
+/// The slots' highlight round a circle (the colour wheel): its line and a soft glow fading smoothly out from it (one
+/// gradient round it), pulsing; the wheel chosen (`active`), its line white and steady.
 fn highlight_circle(out: &mut Vec<Command>, cx: f32, cy: f32, rad: f32, alpha: f32, active: bool) {
     if alpha <= 0.0 {
         return;
     }
     let pulse = if active { 1.0 } else { highlight_pulse() };
     let circle = |r: f32| -> Vec<[f32; 2]> {
-        (0..180).map(|k| {
-            let t = k as f32 / 180.0 * std::f32::consts::TAU;
-            [cx + t.cos() * r, cy + t.sin() * r]
-        })
-        .collect()
+        (0..180)
+            .map(|k| {
+                let t = k as f32 / 180.0 * std::f32::consts::TAU;
+                [cx + t.cos() * r, cy + t.sin() * r]
+            })
+            .collect()
     };
-    const GLOW: u32 = 24;
-    const REACH: f32 = 14.0;
-    for i in (0..GLOW).rev() {
-        let (o0, o1) = (3.0 + REACH * i as f32 / GLOW as f32, 3.0 + REACH * (i + 1) as f32 / GLOW as f32);
-        let f = 1.0 - (i as f32 + 0.5) / GLOW as f32;
-        solid(out, band(&circle(rad + o0), &circle(rad + o1)), CARD_GLOW, 0.42 * f * f * f * alpha * pulse);
-    }
-    let line = if active { [1.0, 1.0, 1.0] } else { [0.25, 0.85, 0.6] };
-    solid(out, band(&circle(rad), &circle(rad + 3.0)), line, alpha * pulse);
+    let line = 3.0;
+    let (inner, outer) = (rad + line, rad + line + HIGHLIGHT_REACH);
+    let matrix = Mat2d::translate(cx, cy).mul(&Mat2d::scale(outer / 16384.0, outer / 16384.0));
+    let stops = glow_stops(CARD_GLOW, 0.55 * alpha * pulse, |x| (inner + x * HIGHLIGHT_REACH) / outer);
+    gradient_mesh(out, band(&circle(inner), &circle(outer)), shape::GradientKind::Radial, matrix, stops);
+    let colour = if active { [1.0, 1.0, 1.0] } else { [0.25, 0.85, 0.6] };
+    solid(out, band(&circle(rad), &circle(inner)), colour, alpha * pulse);
 }
 
 /// A colour wheel chosen (its keys moving its mark), as its drop-down's `focus` says (0: only highlighted).
