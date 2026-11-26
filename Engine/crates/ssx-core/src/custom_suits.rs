@@ -49,7 +49,8 @@ pub fn is_linked(rider: &str, piece: usize, part: usize) -> bool {
 /// A rider's model's part (its boarder slot's name) as a suit's piece, if it's one.
 pub fn piece_of(slot: &str) -> Option<usize> {
     Some(match slot {
-        "headgear" => 0,
+        // (a hat: its headgear, or its hair (a rider's hat is often their hair's model: a beanie over it))
+        "headgear" | "hair" => 0,
         "goggles" => 1,
         "jackets" => 2,
         "pants" => 3,
