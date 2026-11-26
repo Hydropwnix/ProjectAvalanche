@@ -114,7 +114,7 @@ fn follow_player_suit(
     mut frames: bevy::prelude::Local<u32>,
 ) {
     let Some(look) = ssx_core::custom_suits::player() else { return };
-    if rig.is_added() {
+    if bevy::ecs::change_detection::DetectChanges::is_added(&rig) {
         *frames = 0;
     }
     *frames += 1;
