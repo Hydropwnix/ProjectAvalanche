@@ -223,7 +223,7 @@ pub fn set_name(key: u32, src: u8, name: Option<String>) {
 
 /// The colours last picked on the shop's colour wheels (a board's glow, a custom suit's piece or glow), the latest
 /// first: shown under the wheel to pick again. Kept in %LOCALAPPDATA%\Project Avalanche\recent_colours.txt.
-pub const RECENT_KEPT: usize = 8;
+pub const RECENT_KEPT: usize = 5;
 static RECENT: Mutex<Option<Vec<[u8; 3]>>> = Mutex::new(None);
 
 fn recent_path() -> Option<std::path::PathBuf> {

@@ -717,8 +717,9 @@ pub(super) fn showcase_system(
     let pad = |f: &dyn Fn(&Gamepad) -> f32| pads.iter().map(f).fold(0.0f32, |a, v| if v.abs() > a.abs() { v } else { a });
     let stick = pads.iter().map(|p| p.right_stick()).fold(Vec2::ZERO, |a, s| if s.length() > a.length() { s } else { a });
     let panning = pads.iter().any(|p| p.pressed(GamepadButton::LeftTrigger));
-    let holding = pads.iter().any(|p| p.pressed(GamepadButton::RightTrigger));
-    // (RB not held: the stick up or down scrolls the list all shown a row at a time, its highlighted item kept)
+    // (the stick turns the model every way, RB held or not (the d-pad moves through the list): the stick no longer
+    // scrolls it)
+    let holding = true;
     if controls && !holding && stick.y.abs() > LIST_STICK && stick.y.abs() > stick.x.abs() {
         state.list_wait -= dt;
         if state.list_wait <= 0.0 {
@@ -738,9 +739,6 @@ pub(super) fn showcase_system(
         } else {
             state.spin += Vec2::new(stick.x, -stick.y) * STICK_RADIANS_PER_SECOND * dt;
         }
-    } else if controls && stick.x.abs() > STICK_DEAD_ZONE && stick.x.abs() >= stick.y.abs() {
-        // (RB not held: the stick left or right turns the model all the same (up and down scroll the list))
-        state.spin.x += stick.x * STICK_RADIANS_PER_SECOND * dt;
     }
     let zoom_in = pad(&|p| p.get(GamepadButton::RightTrigger2).unwrap_or(0.0));
     let zoom_out = pad(&|p| p.get(GamepadButton::LeftTrigger2).unwrap_or(0.0));
