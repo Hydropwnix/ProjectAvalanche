@@ -108,10 +108,21 @@ pub fn register(app: &mut App) {
 /// it's let go of), each part drawn in the look once its picture's there.
 fn follow_player_suit(
     rig: Res<crate::rider::skin::RiderRig>,
+    uploads: Option<Res<crate::render::uploads::LevelUploads>>,
     mut characters: ResMut<Assets<CharacterMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let Some(look) = ssx_core::custom_suits::player() else { return };
+    // (its pictures still waiting to go in (a level's loading: they go in a few a frame, and are let go of as they
+    // do): kept from the queue)
+    if let Some(u) = uploads.as_ref() {
+        let wanted = suit_picture_ids(&characters, &rig.character_materials, &rig.character_slots);
+        if !wanted.is_empty() {
+            for (id, image) in u.queued_images().filter(|(id, _)| wanted.contains(id)) {
+                keep_suit_source(id, image);
+            }
+        }
+    }
     capture_suit_sources(&characters, &images, &rig.character_materials, &rig.character_slots);
     set_suit_look(&mut characters, &mut images, &rig.character_materials, &rig.character_slots, Some(&look));
 }
@@ -562,32 +573,53 @@ pub fn capture_suit_sources(
     materials: &[Handle<CharacterMaterial>],
     slots: &[String],
 ) {
-    let Ok(mut kept) = SUIT_SOURCES.lock() else { return };
-    let kept = kept.get_or_insert_with(std::collections::HashMap::new);
-    if kept.len() > 96 {
+    // (those of riders gone let go of, past a few riders' worth (the lock let go before more are kept))
+    if let Ok(mut kept) = SUIT_SOURCES.lock()
+        && let Some(kept) = kept.as_mut()
+        && kept.len() > 96
+    {
         kept.retain(|id, _| images.get(*id).is_some());
     }
+    for id in suit_picture_ids(characters, materials, slots) {
+        if let Some(img) = images.get(id) {
+            keep_suit_source(id, img);
+        }
+    }
+}
+
+/// A rider's suit's pieces' pictures and specular maps (their finishes made from them): their ids.
+fn suit_picture_ids(
+    characters: &Assets<CharacterMaterial>,
+    materials: &[Handle<CharacterMaterial>],
+    slots: &[String],
+) -> Vec<bevy::asset::AssetId<Image>> {
+    let mut out = Vec::new();
     for (m, slot) in materials.iter().zip(slots) {
         if ssx_core::custom_suits::piece_of(slot).is_none() {
             continue;
         }
-        // (its picture, and its specular map (its finish made from it))
         let Some(c) = characters.get(m) else { continue };
-        for t in [c.base.base_color_texture.clone(), Some(c.extension.specular.clone())].into_iter().flatten() {
-            if kept.contains_key(&t.id()) {
-                continue;
-            }
-            let Some(img) = images.get(&t) else { continue };
-            let Some(data) = img.data.as_ref() else { continue };
-            let (w, h) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
-            let format = img.texture_descriptor.format;
-            let top = match format.block_dimensions() {
-                (1, 1) => (w * h * format.block_copy_size(None).unwrap_or(4)) as usize,
-                (bw, bh) => (w.div_ceil(bw) * h.div_ceil(bh) * format.block_copy_size(None).unwrap_or(16)) as usize,
-            };
-            kept.insert(t.id(), std::sync::Arc::new((w, h, format, data[..top.min(data.len())].to_vec())));
-        }
+        out.extend(c.base.base_color_texture.as_ref().map(|t| t.id()));
+        out.push(c.extension.specular.id());
     }
+    out
+}
+
+/// A picture's data kept (its top level), if it's still there and isn't kept already.
+fn keep_suit_source(id: bevy::asset::AssetId<Image>, img: &Image) {
+    let Ok(mut kept) = SUIT_SOURCES.lock() else { return };
+    let kept = kept.get_or_insert_with(std::collections::HashMap::new);
+    if kept.contains_key(&id) {
+        return;
+    }
+    let Some(data) = img.data.as_ref() else { return };
+    let (w, h) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
+    let format = img.texture_descriptor.format;
+    let top = match format.block_dimensions() {
+        (1, 1) => (w * h * format.block_copy_size(None).unwrap_or(4)) as usize,
+        (bw, bh) => (w.div_ceil(bw) * h.div_ceil(bh) * format.block_copy_size(None).unwrap_or(16)) as usize,
+    };
+    kept.insert(id, std::sync::Arc::new((w, h, format, data[..top.min(data.len())].to_vec())));
 }
 
 /// A part's picture's pixels (RGBA), its size, whether it's sRGB and its sampler: from its data (if it's still
