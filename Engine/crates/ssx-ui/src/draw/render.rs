@@ -9804,7 +9804,7 @@ const HIGHLIGHT_INK: [f32; 3] = [0.30, 0.90, 0.66];
 
 /// A rectangle's soft ring out from its edge: each side one gradient across it, each corner one round it (so its
 /// corners are round and there are no steps or seams), its stops from the edge (0) out to `outer` (1).
-fn soft_ring(out: &mut Vec<Command>, r: RectF, outer: f32, stops: &[(f32, [f32; 4])]) {
+fn gradient_ring(out: &mut Vec<Command>, r: RectF, outer: f32, stops: &[(f32, [f32; 4])]) {
     let sides = [
         // (its strip, the way out, the middle of its inner edge)
         ([r.x0, r.y0 - outer, r.x1, r.y0], [0.0f32, -1.0f32], [(r.x0 + r.x1) * 0.5, r.y0]),
@@ -9846,7 +9846,7 @@ fn highlight_rect(out: &mut Vec<Command>, r: RectF, alpha: f32) {
     }
     let pulse = highlight_pulse();
     let stops = highlight_stops(HIGHLIGHT_INK, alpha * pulse, CARD_GLOW, 0.6 * alpha * pulse, HIGHLIGHT_LINE, HIGHLIGHT_REACH);
-    soft_ring(out, r, HIGHLIGHT_LINE + HIGHLIGHT_REACH, &stops);
+    gradient_ring(out, r, HIGHLIGHT_LINE + HIGHLIGHT_REACH, &stops);
 }
 
 /// The slots' highlight round a circle (the colour wheel): its line and a soft glow falling smoothly away from it (one
@@ -9907,7 +9907,7 @@ fn highlight_row(out: &mut Vec<Command>, row: RectF, alpha: f32) {
     let line = 2.0;
     let glow = (HIGHLIGHT_REACH * 0.75).round();
     let ring = highlight_stops(OPTION_LIT_EDGE, alpha * (0.75 + 0.25 * pulse), OPTION_LIT_EDGE, 0.45 * alpha * pulse, line, glow);
-    soft_ring(out, row, line + glow, &ring);
+    gradient_ring(out, row, line + glow, &ring);
 }
 
 /// A small five-pointed star (a favourite's mark).
