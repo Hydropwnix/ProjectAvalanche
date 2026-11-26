@@ -851,8 +851,6 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             let cursor = &mut menu.cursor;
             let mut look = menu.suit.as_mut().map(|f| &mut f.look);
             let mut moved = true;
-            // (a colour picked (A on the wheel, or past its brightness): first among the recent ones at once)
-            let mut remember = false;
             // (a finish's slider moved a step: the part's (and every part coloured with it))
             let mut bump = |which: u8, step: i32| {
                 let (Some((p, r)), Some(look)) = (finish_of, look.as_deref_mut()) else { return };
@@ -906,15 +904,11 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (Button::DigitalOne, WHEEL_ACTIVE) => {
                     *focus = after_wheel;
                     *cursor = 0;
-                    remember = true;
                 }
                 (Button::DpadLeft, 1) => *bright = (*bright - 0.02).max(0.0),
                 (Button::DpadRight, 1) => *bright = (*bright + 0.02).min(1.0),
                 (Button::DpadUp, 1) => *focus = 0,
-                (Button::DpadDown | Button::DigitalOne, 1) => {
-                    *focus = GLOSS_FOCUS;
-                    remember = true;
-                }
+                (Button::DpadDown | Button::DigitalOne, 1) => *focus = GLOSS_FOCUS,
                 // (the recent colours)
                 (Button::DpadLeft, f) if is_recent(f) => *focus = (f - 1).max(3),
                 (Button::DpadRight, f) if is_recent(f) => *focus = (f + 1).min(2 + recents.len() as u8),
@@ -957,9 +951,6 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     return true;
                 }
                 _ => return true,
-            }
-            if remember {
-                perk_menu_remember(fe);
             }
             if moved {
                 sync_perk_menu(fe);

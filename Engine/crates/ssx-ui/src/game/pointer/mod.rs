@@ -322,18 +322,7 @@ impl GameUi {
             // the mouse)
             // (its brightness slider under it: pressed on, the glow's brightness follows the mouse across till let go)
             static SLIDER_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            // (the wheel or the brightness's slider pressed on: let go, its colour first among the recent ones)
-            static PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             let wheel = self.fe.as_ref().is_some_and(crate::game::fe::equipment::perk_menu_wheel);
-            if !latch.down[0] && !left_down && PICKING.swap(false, std::sync::atomic::Ordering::Relaxed) && wheel {
-                self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_remember(fe));
-            }
-            if wheel
-                && left_down
-                && (crate::draw::render::colour_wheel_at(raw).is_some() || crate::draw::render::colour_slider_at(raw, false).is_some())
-            {
-                PICKING.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
             if !wheel || (!left_down && !latch.down[0]) {
                 SLIDER_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
             } else if left_down && crate::draw::render::colour_slider_at(raw, false).is_some() {
