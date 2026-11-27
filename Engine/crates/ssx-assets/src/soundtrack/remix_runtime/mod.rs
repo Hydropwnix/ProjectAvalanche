@@ -166,11 +166,18 @@ pub struct Remix {
     remix_dirty: bool,
     handles: Vec<usize>,
     pitch_var: Option<VarRef>,
+    /// Ticks the pitch remix still reaches the music after a rewind (a port change, see `tick`).
+    rewind_tail: u32,
+    /// The pitch remix's own output (before the port's hold outside rewinds).
+    pub patch_pitch: f64,
     pub trace: Vec<String>,
     ticks: u64,
 }
 
 const DT: f32 = crate::remix::TICK;
+/// How long after a rewind its pitch remix still reaches the music (the tape coming back up to speed takes about a
+/// second): 3 s.
+const REWIND_TAIL_TICKS: u32 = 90;
 
 impl Remix {
     pub fn load(big_root: &Path, g: &mut Graph) -> Result<Self> {
@@ -206,6 +213,8 @@ impl Remix {
             remix_dirty: false,
             handles: Vec::new(),
             pitch_var: None,
+            rewind_tail: 0,
+            patch_pitch: 1.0,
             trace: Vec::new(),
             ticks: 0,
         };
@@ -401,6 +410,19 @@ mod tests {
         g.frame(&f);
         g.events_frame(33.0);
         assert_eq!(g.events, ["Rewind Stop"], "the death post waits for the flag to clear");
+    }
+
+    #[test]
+    fn a_rewinds_stop_is_posted_with_the_posts_closed() {
+        let mut g = GameInputs { enabled: true, armed: true, ..GameInputs::default() };
+        let mut f = FrameInputs { rewinding: true, ..FrameInputs::default() };
+        g.frame(&f);
+        assert!(g.rewinding());
+        g.enabled = false;
+        f.rewinding = false;
+        g.frame(&f);
+        assert_eq!(g.events, ["Rewind Start", "Rewind Stop"]);
+        assert!(!g.rewinding());
     }
 
     #[test]

@@ -64,6 +64,9 @@ pub struct SfxEngine {
     pub ui_goals: [i32; 2],
     pub launch_block: Option<speech::launch::LaunchBlock>,
     pub script_song: bool,
+    /// A script's song: the remix held off until this audio time (through Super Tricky and a moment after it).
+    script_remix_hold_ms: f64,
+    remix_pitch_held: bool,
     pub settings: settings::AudioSettings,
     pub ranges: settings::FeRanges,
     faders: settings::FeFaders,
@@ -82,6 +85,9 @@ pub const UPDATE_PERIOD: f32 = 1.0 / 60.0;
 
 pub const PAUSE_CLASSES: [&str; 8] =
     ["Ant_Tags", "Helicopter", "Tricks", "Avalanche", "Awesome", "Environment", "Gear", "Boards"];
+
+/// How long after Super Tricky the remix stays off under a script's song (see `audio_manager_update`).
+const SCRIPT_REMIX_TAIL_MS: f64 = 3000.0;
 
 impl SfxEngine {
     pub fn load(big_root: &Path, banks: &[&str]) -> Result<Self> {
@@ -134,6 +140,8 @@ impl SfxEngine {
             audio_ms: 0.0,
             remix_clock: crate::remix::TICK,
             script_song: false,
+            script_remix_hold_ms: 0.0,
+            remix_pitch_held: false,
             update_period: UPDATE_PERIOD,
             block6: vec![0.0; crate::sfx_bus::DAC_CHANNELS * FRAME_SAMPLES],
             block,
@@ -508,6 +516,21 @@ impl SfxEngine {
                 self.remix_clock = (self.remix_clock - crate::remix::TICK).min(crate::remix::TICK);
                 if let Some(r) = self.remix.as_mut() {
                     r.tick(&mut self.mixer.graph);
+                    // (the pitch remix held outside a rewind (a port change): noted when it starts and ends)
+                    let held = !r.inputs.rewinding() && (r.patch_pitch - 1.0).abs() >= 1e-3;
+                    if held != self.remix_pitch_held {
+                        self.remix_pitch_held = held;
+                        let text = if held {
+                            format!(
+                                "remix: the pitch remix at {:.3} outside a rewind: the music kept at its speed",
+                                r.patch_pitch
+                            )
+                        } else {
+                            "remix: the pitch remix back at 1".to_string()
+                        };
+                        let ms = self.aems.now_ms;
+                        self.aems.log.push(crate::sfx_aems::LogLine { ms, text });
+                    }
                 }
             }
             self.mixer.graph.controller_update(self.since_update);
@@ -551,15 +574,20 @@ impl SfxEngine {
         let (tricky, menu_sfx) =
             (self.settings.get(settings::TRICKY_STATE), self.settings.get(settings::MENU_SFX_VOLUME));
         let ducker = self.tricky.frame(&mut self.aems, tricky, menu_sfx);
+        // PORT(choice): for music mods — while a client script's song plays the remix is held off through Super Tricky
+        // and a moment after it (`remix_setting` false), since its re-mix doubled the song when Super Tricky ended (PR
+        // #53's report); the rest of the time the remix is on as for the game's songs (the wingsuit's echo, the
+        // filters). The game ships no script songs, so the executable has no case to compare with (the mod music
+        // contract).
+        if self.script_song && self.tricky.super_tricky() {
+            self.script_remix_hold_ms = self.audio_ms + SCRIPT_REMIX_TAIL_MS;
+        }
+        let script_held = self.script_song && self.audio_ms < self.script_remix_hold_ms;
         if let Some(r) = self.remix.as_mut() {
             if let Some(on) = ducker {
                 r.inputs.music_ducker(on);
             }
-            // PORT(choice): for music mods — while a client script's song plays the remix is held off (`remix_setting`
-            // false), since the remix patches re-mix the level's own stems and doubled the song when Super Tricky ended
-            // (PR #53's report); the game ships no script songs, so the executable has no case to compare with (the mod
-            // music contract).
-            r.remix_setting = self.settings.get(settings::MUSIC_REMIX) != 0 && !self.script_song;
+            r.remix_setting = self.settings.get(settings::MUSIC_REMIX) != 0 && !script_held;
         }
         let ms = self.aems.now_ms;
         for text in self.tricky.log.drain(..) {
