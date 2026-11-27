@@ -11252,11 +11252,25 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
     let elapsed = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
     // (the shine: a slanted band crossing the title and its coin, then a rest)
     let t = elapsed % SHOP_TITLE_SHINE_EVERY;
+    let h = b.height() * SHOP_TITLE_SCALE * 1.4;
+    let width = (coin_x + coin_r - b.x0) + h * 2.0;
+    let x = b.x0 - h + width * (t.min(SHOP_TITLE_SHINE_SWEEP) / SHOP_TITLE_SHINE_SWEEP);
+    let band = h * 0.45;
+    // (the glint flaring as the shine reaches it: as it comes up, and dying away a while after it's gone past)
+    let (gx, gy) = (coin_x + coin_r * 0.62, cy - coin_r * 0.62);
+    let flare = {
+        // (the band's middle at the glint's height (it slants: further right higher up), how far past the glint)
+        let past = x + (cy - gy) * 0.5 - gx;
+        let reach = band * 0.9;
+        if past < 0.0 {
+            (-(past / reach).powi(2)).exp()
+        } else {
+            // (gone past: fading by the time since (the band's speed; after the sweep, the rest added))
+            let since = past / (width / SHOP_TITLE_SHINE_SWEEP) + (t - SHOP_TITLE_SHINE_SWEEP).max(0.0);
+            (-since / 0.35).exp()
+        }
+    };
     if t < SHOP_TITLE_SHINE_SWEEP {
-        let h = b.height() * SHOP_TITLE_SCALE * 1.4;
-        let width = (coin_x + coin_r - b.x0) + h * 2.0;
-        let x = b.x0 - h + width * (t / SHOP_TITLE_SHINE_SWEEP);
-        let band = h * 0.45;
         let (top, bottom) = (cy - h, cy + h);
         let mut mesh = Mesh::default();
         mesh.vertices.extend([[x - band + h * 0.5, top], [x + band + h * 0.5, top], [x + band - h * 0.5, bottom], [x - band - h * 0.5, bottom]]);
@@ -11278,9 +11292,8 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
     // (a glint at the coin's top right: a four-pointed star turning, shrinking and growing as it turns)
     let spin = elapsed * 2.2;
     let beat = 0.5 + 0.5 * (elapsed * 3.3).sin();
-    let size = coin_r * (0.28 + 0.42 * beat);
-    let (gx, gy) = (coin_x + coin_r * 0.62, cy - coin_r * 0.62);
-    glint(out, gx, gy, size, spin, alpha * (0.55 + 0.45 * beat));
+    let size = coin_r * (0.28 + 0.42 * beat) * (1.0 + 1.3 * flare);
+    glint(out, gx, gy, size, spin, (alpha * (0.55 + 0.45 * beat + 0.45 * flare)).min(alpha));
 }
 
 /// The credit symbol: a coin (`r` its radius) in a colour, a rim inset round its face and a "C" struck on it in a
