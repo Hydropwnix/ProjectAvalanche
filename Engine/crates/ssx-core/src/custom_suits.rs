@@ -299,10 +299,10 @@ pub fn line_parts(piece: usize) -> bool {
 }
 
 /// Whether a piece's design may be a rider's own known one (`suit_designs`: worked out from all its colours where it
-/// has several (jackets, pants, oxygen tanks), else from its one picture): every piece but goggles (their lens and frame
-/// found as solid areas of their picture, their lens's glare by their specular map: `solid_parts`).
+/// has several (jackets, pants, oxygen tanks), else from its one picture): every piece (goggles only Griff's (his lens's
+/// many colours not told apart from his frame's by their colours): others' found as solid areas of their picture).
 pub fn known_designs(piece: usize) -> bool {
-    piece < PIECES.len() && piece != GOGGLES
+    piece < PIECES.len()
 }
 
 /// A rider's part's piece (`piece_of`), its others' slots known. (A head is none: its hair barely seen under a hat
@@ -329,17 +329,13 @@ pub fn set_head_names(names: (&'static str, &'static str)) {
 
 /// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
 const HAIR_HATS: [&str; 3] = ["moby_hair", "dlcmoby_hair", "dlckaori_hair"];
-/// Headlamps that are helmets, by their known designs (others: a hat, or the lamp on its strap round the head).
-const HEADLAMP_HELMETS: [&str; 2] = ["griff_headlamp", "kaori_headlamp"];
-
 /// A rider's hat's and helmet's rows' names: its hat's (its headgear's or its hair's (`hat_slot`), its known design
-/// `hat_design`) Hair if it's hair, else Hat (a headgear, or hair that's a hat: Moby's beanie); its headlamp's (known
-/// design `helmet_design`) Helmet if it's one (or the rider's Hat row is a hat already), else Hat.
-pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, helmet_design: Option<&str>) -> (&'static str, &'static str) {
+/// `hat_design`) Hair if it's hair, else Hat (a headgear, or hair that's a hat: Moby's beanie); its headlamp's always
+/// Helmet.
+pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, _helmet_design: Option<&str>) -> (&'static str, &'static str) {
     let starts = |d: Option<&str>, list: &[&str]| d.is_some_and(|d| list.iter().any(|l| d.starts_with(l)));
     let hat = if hat_slot == Some("hair") && !starts(hat_design, &HAIR_HATS) { "Hair" } else { "Hat" };
-    let helmet = if starts(helmet_design, &HEADLAMP_HELMETS) || (hat_slot.is_some() && hat == "Hat") { "Helmet" } else { "Hat" };
-    (hat, helmet)
+    (hat, "Helmet")
 }
 
 /// A piece's name as the shop shows it (the hat's and the helmet's as the rider shown has them: `head_names`).
