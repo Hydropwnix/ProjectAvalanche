@@ -9429,6 +9429,10 @@ fn draw_purchase_pulses(out: &mut Vec<Command>, player: &Player) {
         let Some(r) = HIGHLIGHTS_DRAWN.lock().ok().and_then(|h| h.as_ref().and_then(|h| h.get(&grid).copied())) else {
             continue;
         };
+        // (its green edge: its box reaches out past it for its glow (as measured: about a seventh of its width each
+        // side, a little more on the left, and a sixth of its height above and below))
+        let (w, h) = (r.x1 - r.x0, r.y1 - r.y0);
+        let r = RectF::new(r.x0 + w * 0.145, r.y0 + h * 0.172, r.x1 - w * 0.125, r.y1 - h * 0.168);
         for i in 0..3 {
             let k = (t - i as f32 * PULSE_APART) / PULSE_TIME;
             if !(0.0..1.0).contains(&k) {
