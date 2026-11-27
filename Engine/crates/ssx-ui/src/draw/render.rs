@@ -5029,33 +5029,54 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
                 longer_rows.push((tb.y0, tb.y1, target - now_w, now_w));
             }
         }
-        if let (Some(gear_opt), Some(mods_opt)) = (option("clipInstance_2"), option("clipInstance_3"))
-            && let (Some(gear_box), Some(mods_box)) =
-                (option_part(gear_opt, "mcBackerContainer"), option_part(mods_opt, "mcBackerContainer"))
-            && let (Some(gb), Some(mb)) = (win(gear_box), win(mods_box))
-            && let (Some(gear_title), Some(mods_title)) =
-                (option_part(gear_opt, "mcTitle"), option_part(mods_opt, "mcTitle"))
-            && let (Some(gt), Some(mt)) = (win(gear_title), win(mods_title))
+        // (the Mods option: its box, where it ends plain, and its title's place in its box; with none shown (a World
+        // Tour event's equipment screen has no Mods), as it would be: the Gear option one of its slots longer)
+        let mods_opt_shown = option("clipInstance_3").filter(|&o| player.get(o).is_some_and(|i| i.visible));
+        let gear_step = option("clipInstance_2").and_then(|g| option_part(g, "mcSlots")).and_then(|sl| {
+            let a = child(sl, "mcSlot0").and_then(|s| win(s))?;
+            let b = child(sl, "mcSlot1").and_then(|s| win(s))?;
+            (b.x0 - a.x0 > 1.0).then_some(b.x0 - a.x0)
+        });
+        let mods_plain_w = match mods_opt_shown {
+            Some(_) => plain_width("clipInstance_3"),
+            None => plain_width("clipInstance_2").zip(gear_step).map(|(w, s)| w + s),
+        };
+        if let Some(gear_opt) = option("clipInstance_2")
+            && let Some(gear_box) = option_part(gear_opt, "mcBackerContainer")
+            && let Some(gb) = win(gear_box)
+            && let Some(gear_title) = option_part(gear_opt, "mcTitle")
+            && let Some(gt) = win(gear_title)
+            && let Some((mods, right, mods_title_at)) = match mods_opt_shown {
+                Some(mods_opt) => (|| {
+                    let mods_box = option_part(mods_opt, "mcBackerContainer")?;
+                    let mb = win(mods_box)?;
+                    let mt = win(option_part(mods_opt, "mcTitle")?)?;
+                    Some((Some((mods_opt, mods_box, mb)), plain_right("clipInstance_3", mods_opt, mb), mt.x0 - mb.x0))
+                })(),
+                None => gear_step
+                    .map(|step| (None, plain_right("clipInstance_2", gear_opt, gb) + step, (gt.x0 - gb.x0) + step)),
+            }
         {
             // (both ending where the Mods option does plain, and highlighted further right by as much as the Suit or
             // the Board)
-            let right = plain_right("clipInstance_3", mods_opt, mb);
             mods_right_plain = Some(right);
-            let (gear_lit, mods_lit) = (lit_option(gear_opt), lit_option(mods_opt));
+            let gear_lit = lit_option(gear_opt);
             let now_w = (gb.x1 - gb.x0).max(1.0);
             let gear_target = right + (if gear_lit { suit_extra } else { 0.0 }) - gb.x0;
-            let mods_now = (mb.x1 - mb.x0).max(1.0);
-            if mods_lit {
-                let mods_target = right + suit_extra - mb.x0;
-                moved.push((backing(mods_box), 0.0, 0.0, mods_target / mods_now, 1.0));
-                longer_rows.push((mb.y0, mb.y1, mods_target - mods_now, mods_now));
+            let mut mods_note = String::from("none shown");
+            if let Some((mods_opt, mods_box, mb)) = mods {
+                let mods_lit = lit_option(mods_opt);
+                let mods_now = (mb.x1 - mb.x0).max(1.0);
+                if mods_lit {
+                    let mods_target = right + suit_extra - mb.x0;
+                    moved.push((backing(mods_box), 0.0, 0.0, mods_target / mods_now, 1.0));
+                    longer_rows.push((mb.y0, mb.y1, mods_target - mods_now, mods_now));
+                }
+                mods_note = format!("now {:.1}..{:.1}{}", mb.x0, mb.x1, if mods_lit { " highlighted" } else { "" });
             }
             note = format!(
-                "options: Mods plain ends {right:.1}, now {:.1}..{:.1}{}; Gear now {:.1}..{:.1}{} drawn to {:.1}; \
+                "options: Mods plain ends {right:.1}, {mods_note}; Gear now {:.1}..{:.1}{} drawn to {:.1}; \
                  highlighted further by {suit_extra:.1} (px)",
-                mb.x0,
-                mb.x1,
-                if mods_lit { " highlighted" } else { "" },
                 gb.x0,
                 gb.x1,
                 if gear_lit { " highlighted" } else { "" },
@@ -5063,7 +5084,7 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
             );
             if gear_target > 1.0 {
                 moved.push((backing(gear_box), 0.0, 0.0, gear_target / now_w, 1.0));
-                let title_dx = (mt.x0 - mb.x0) - (gt.x0 - gb.x0);
+                let title_dx = mods_title_at - (gt.x0 - gb.x0);
                 moved.push((gear_title, title_dx, 0.0, 1.0, 1.0));
                 longer_rows.push((gb.y0, gb.y1, gear_target - now_w, now_w));
                 // (the Survival box in the space: as large as fits, in its middle, drawn over the option)
@@ -5170,7 +5191,7 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         }
         // (Start Run: from its left end as last seen plain, half the Mods option's length)
         static START_X0: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
-        let start_target = start_box.zip(plain_width("clipInstance_3")).map(|((_, b), mods_w)| {
+        let start_target = start_box.zip(mods_plain_w).map(|((_, b), mods_w)| {
             let x0 = match START_X0.lock() {
                 Ok(mut kept) => {
                     if !start_lit || kept.is_none() {
@@ -5199,7 +5220,7 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
             Err(_) => (b.y0, b.y1),
         });
         let start_rect = start_y
-            .zip(plain_width("clipInstance_3"))
+            .zip(mods_plain_w)
             .map(|((y0, y1), mods_w)| RectF::new(options_x0, y0, options_x0 + mods_w * 0.5, y1));
         if let Ok(mut d) = START_DRAWN.lock() {
             *d = start_rect;
