@@ -305,10 +305,11 @@ pub fn known_designs(piece: usize) -> bool {
     piece < PIECES.len()
 }
 
-/// A rider's part's piece (`piece_of`), its others' slots known. (A head is none: its hair barely seen under a hat
-/// (Mac's, Travis'), its face never coloured.)
-pub fn piece_in(slot: &str, _slots: &[String]) -> Option<usize> {
-    piece_of(slot)
+/// A rider's part's piece (`piece_of`), its others' slots known: a rider with no hair or headgear has their hat drawn
+/// on their head (Mac's black hat under his hood, Travis' beanie): its head the Hat (only its hat coloured, as its
+/// known design has it: its face never).
+pub fn piece_in(slot: &str, slots: &[String]) -> Option<usize> {
+    piece_of(slot).or_else(|| (slot == "head" && !slots.iter().any(|s| piece_of(s) == Some(HAT))).then_some(HAT))
 }
 
 /// Whether a piece's design's parts are solid areas of its picture (goggles: their lens, their frame): thin lines and
