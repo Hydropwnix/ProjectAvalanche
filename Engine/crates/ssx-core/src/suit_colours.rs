@@ -227,6 +227,9 @@ pub fn recolour_with(px: &mut [u8], regions: &Regions, weights: &[u8], colours: 
         }
         let l = luma(p);
         let mut out = [0.0f32; 3];
+        // (each pixel as much lighter or darker than its part's own lightness (`mid`) as it was: darker, the colour
+        // that much darker; lighter, toward white by as much (as quickly as it darkens below, at least: a light colour
+        // keeps its folds' and seams' highlights, not washed out where there's little room above it))
         let mut total = 0.0;
         for k in 0..n {
             if w[k] == 0 {
@@ -236,9 +239,16 @@ pub fn recolour_with(px: &mut [u8], regions: &Regions, weights: &[u8], colours: 
             total += wk;
             match targets[k] {
                 Some(t) => {
-                    let mid = mids[k];
+                    let tl = (0.299 * t[0] + 0.587 * t[1] + 0.114 * t[2]).clamp(0.02, 0.98);
+                    // (a light colour on a part's lighter shades, not its middling ones: its middling shades a little
+                    // darker than it, its lightest it, room left above it for its highlights)
+                    let w = ((tl - 0.45) / 0.5).clamp(0.0, 1.0);
+                    let mid = mids[k] + (1.0 - mids[k]) * w * w * (3.0 - 2.0 * w) * 0.45;
+                    let r = l / mid;
+                    let up = (tl / (1.0 - tl)).max(0.55 * mid / (1.0 - mid));
+                    let toward = if r <= 1.0 { 0.0 } else { (1.0 - r.powf(-up)).max((l - mid) / (1.0 - mid) * 0.55) };
                     for j in 0..3 {
-                        let v = if l <= mid { t[j] * (l / mid) } else { t[j] + (1.0 - t[j]) * (l - mid) / (1.0 - mid) * 0.55 };
+                        let v = if r <= 1.0 { t[j] * r } else { t[j] + (1.0 - t[j]) * toward };
                         out[j] += wk * v;
                     }
                 }

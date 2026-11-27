@@ -30,9 +30,9 @@ pub const HELMET: usize = 8;
 
 /// Parts of one piece's design that are another's (a rider's default suit's): coloured (and finished) with it, not
 /// listed with their own piece. Each: the rider, the piece and its part (0 the first), and the piece and part it's
-/// coloured with. None now: each piece's parts are its design's own (`suit_designs`; Mac's jacket's third its collar,
-/// cuffs and straps, a swatch of its own).
-pub const LINKS: [(&str, usize, usize, usize, usize); 0] = [];
+/// coloured with. (Eddie's pants' pads: his pants' second and third colours, his Pads' first and second (he has no pads
+/// of his own: his Pads row made of them, `set_regions`).)
+pub const LINKS: [(&str, usize, usize, usize, usize); 2] = [("eddie", PANTS, 1, PADS, 0), ("eddie", PANTS, 2, PADS, 1)];
 
 /// The parts coloured with a piece's part (its own first), for a rider.
 pub fn linked(rider: &str, piece: usize, part: usize) -> Vec<(usize, usize)> {
@@ -390,7 +390,18 @@ pub fn shop(key: u32) -> Option<Look> {
 static SHOWN_REGIONS: Mutex<(String, Vec<Vec<[u8; 3]>>)> = Mutex::new((String::new(), Vec::new()));
 
 /// The 3-D rider's (its name's) suit's pieces' colours, as shown.
-pub fn set_regions(rider: &str, regions: Vec<Vec<[u8; 3]>>) {
+pub fn set_regions(rider: &str, mut regions: Vec<Vec<[u8; 3]>>) {
+    // (a piece the rider hasn't of their own, made of the parts of another coloured with it (`LINKS`): Eddie's Pads,
+    // his pants' pads)
+    for &(who, from, part, to, to_part) in &LINKS {
+        if !who.eq_ignore_ascii_case(rider) || regions.get(to).is_none_or(|t| t.len() > to_part) {
+            continue;
+        }
+        let Some(c) = regions.get(from).and_then(|f| f.get(part)).copied() else { continue };
+        if regions[to].len() == to_part {
+            regions[to].push(c);
+        }
+    }
     if let Ok(mut r) = SHOWN_REGIONS.lock()
         && (r.0 != rider || r.1 != regions)
     {
