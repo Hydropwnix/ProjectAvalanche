@@ -206,8 +206,13 @@ impl Renderer {
             gear_frame(&mut out.commands);
             view_fill(&mut out.commands);
             hover_glows(&mut out.commands);
+            // (a shop item just bought: switching off, over its cell and anything drawn over it)
+            draw_switch_offs(&mut out.commands);
             // (the suit window opening or shutting: over all the menus' parts)
             draw_window_grow(&mut out.commands);
+        }
+        if let Ok(mut p) = SWITCH_OFFS.lock() {
+            p.clear();
         }
         // (the highlighted card as drawn this frame, for the mouse)
         if let Some(r) = CARD_NOW.lock().ok().and_then(|c| *c) {
@@ -676,7 +681,7 @@ impl Renderer {
         if !inh.mask && inst.name == "mcCell" {
             let bought = timeline_section(player, id).as_deref() == Some("purchased");
             if bought {
-                purchase_switch_off(lib, player, id, &here, out);
+                purchase_switch_off(lib, player, id, &here);
                 return;
             }
             bought_cell_seen(lib, player, id, &here);
@@ -9289,9 +9294,14 @@ fn view_more_cell() -> Option<ViewMoreCell> {
     VIEW_MORE.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.cell))
 }
 
-/// The shop's cells as last seen before they play "purchased" (each one's box, its own units), and when each began it.
-static BOUGHT_CELLS: std::sync::Mutex<Option<HashMap<InstanceId, (RectF, Option<std::time::Instant>)>>> =
+/// The shop's cells as last seen before they play "purchased" (each one's box, its own units), and when each began it
+/// and the frame of its timeline it was on last (back to an earlier one: begun again).
+#[allow(clippy::type_complexity)]
+static BOUGHT_CELLS: std::sync::Mutex<Option<HashMap<InstanceId, (RectF, Option<(std::time::Instant, u16)>)>>> =
     std::sync::Mutex::new(None);
+/// The cells switching off this frame: where (window pixels), how long since they began, how faded. Drawn over all the
+/// menus' parts at the frame's end (a cell's picture can be drawn over it again: the list's kept draws of its item).
+static SWITCH_OFFS: std::sync::Mutex<Vec<(RectF, f32, f32)>> = std::sync::Mutex::new(Vec::new());
 
 /// A cell not (or no longer) playing "purchased": its box kept (for when it does), its start forgotten.
 fn bought_cell_seen(lib: &Library, player: &Player, id: InstanceId, here: &Inherited) {
@@ -9311,77 +9321,101 @@ fn bought_cell_seen(lib: &Library, player: &Player, id: InstanceId, here: &Inher
     }
 }
 
-/// A cell playing "purchased" (an item just bought): an old television switching off in its place. Its picture, lit
-/// up, squashes down to a bright line across it; the line pulls in to a dot; the dot glows a moment and fades. (Over
-/// in under half a second: nothing drawn for the rest of the cell's play.)
-fn purchase_switch_off(lib: &Library, player: &Player, id: InstanceId, here: &Inherited, out: &mut Vec<Command>) {
+/// When the bought item's picture's squashed to a line, when the line's a dot, when the dot's gone (seconds).
+const SWITCH_SQUASHED: f32 = 0.13;
+const SWITCH_DOT: f32 = 0.27;
+const SWITCH_GONE: f32 = 0.45;
+
+/// A cell playing "purchased" (an item just bought): noted to switch off as an old television, drawn at the frame's
+/// end ([`draw_switch_offs`]).
+fn purchase_switch_off(lib: &Library, player: &Player, id: InstanceId, here: &Inherited) {
+    let frame = player.get(id).and_then(Instance::sprite).map_or(0, |s| s.current_frame);
     let (local, start) = {
         let Ok(mut cells) = BOUGHT_CELLS.lock() else { return };
         let cells = cells.get_or_insert_with(HashMap::new);
         let e = cells.entry(id).or_insert_with(|| (player.local_bounds(lib, id), None));
-        let start = *e.1.get_or_insert_with(std::time::Instant::now);
+        // (begun now, or again (its timeline back to an earlier frame: bought again))
+        let start = match e.1 {
+            Some((t, last)) if frame >= last => t,
+            _ => std::time::Instant::now(),
+        };
+        e.1 = Some((start, frame));
         (e.0, start)
     };
     if local.is_empty() {
         return;
     }
     let t = start.elapsed().as_secs_f32();
-    let r = local.transform(&here.xf);
-    let (w0, h0) = ((r.x1 - r.x0).abs(), (r.y1 - r.y0).abs());
-    // (a little inside its box: its picture, not its edge)
-    let (w0, h0) = (w0 * 0.9, h0 * 0.88);
-    let (cx, cy) = ((r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5);
     let fade = here.cx.mult[3].clamp(0.0, 1.0);
-    /// When the picture's squashed to a line, when the line's a dot, when the dot's gone (seconds).
-    const SQUASHED: f32 = 0.13;
-    const DOT: f32 = 0.27;
-    const GONE: f32 = 0.45;
-    if t >= GONE || fade <= 0.0 {
+    if t >= SWITCH_GONE || fade <= 0.0 {
         return;
     }
-    let ease_in = |x: f32| x.clamp(0.0, 1.0).powi(2);
-    let ease_out = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(2);
-    let line = (h0 * 0.035).max(2.0);
-    let dot = line * 1.6;
-    let teal = [0.55, 0.95, 0.88];
-    let white = [1.0, 1.0, 1.0];
-    let mix3 = |a: [f32; 3], b: [f32; 3], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-    // (the bright shape's size, its colour and strength, and its glow's reach and strength)
-    let (w, h, colour, a, reach, glow_a) = if t < SQUASHED {
-        let k = ease_in(t / SQUASHED);
-        (w0 * (1.0 + 0.06 * k), h0 + (line - h0) * k, mix3(teal, white, k), 0.75 + 0.25 * k, 6.0 + 10.0 * k, 0.35 + 0.35 * k)
-    } else if t < DOT {
-        let k = ease_in((t - SQUASHED) / (DOT - SQUASHED));
-        let w = w0 * 1.06 + (dot - w0 * 1.06) * k;
-        (w, line + (dot - line) * k, white, 1.0, 16.0 - 4.0 * k, 0.7 + 0.2 * k)
-    } else {
-        let k = ease_out((t - DOT) / (GONE - DOT));
-        let d = dot * (1.0 - 0.7 * k);
-        (d, d, white, 1.0 - k, 12.0 * (1.0 - 0.5 * k), 0.9 * (1.0 - k))
-    };
-    let rect = RectF::new(cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5);
-    // (its glow: soft, falling away from the shape, added as light)
-    let glow = mix3(teal, white, 0.35);
-    let mut stops = Vec::with_capacity(17);
-    for i in 0..=16 {
-        let x = i as f32 / 16.0;
-        stops.push((x, [glow[0], glow[1], glow[2], glow_a * fade * glow_falloff(x)]));
+    let r = local.transform(&here.xf);
+    if let Ok(mut p) = SWITCH_OFFS.lock()
+        && !p.iter().any(|q| (q.0.x0 - r.x0).abs() < 0.5 && (q.0.y0 - r.y0).abs() < 0.5)
+    {
+        p.push((r, t, fade));
     }
-    let from = out.len();
-    gradient_ring(out, rect, reach, &stops);
-    let mut m = Mesh::default();
-    quad(&mut m, [rect.x0, rect.y0, rect.x1, rect.y1]);
-    solid(out, m, colour, a * fade);
-    // (its core: a hotter middle along the line and in the dot)
-    if t >= SQUASHED * 0.6 {
-        let core = RectF::new(cx - w * 0.42, cy - h * 0.3, cx + w * 0.42, cy + h * 0.3);
+}
+
+/// The cells switching off: each an old television switching off in its place. Its picture covered, a lit panel in
+/// its place squashes down to a bright line across it; the line pulls in to a dot; the dot glows a moment and fades.
+fn draw_switch_offs(out: &mut Vec<Command>) {
+    let list = SWITCH_OFFS.lock().map(|p| p.clone()).unwrap_or_default();
+    for (r, t, fade) in list {
+        let (w0, h0) = ((r.x1 - r.x0).abs(), (r.y1 - r.y0).abs());
+        // (a little inside its box: its picture, not its edge (the highlight's frame round it left as it is))
+        let (w0, h0) = (w0 * 0.9, h0 * 0.88);
+        let (cx, cy) = ((r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5);
+        let ease_in = |x: f32| x.clamp(0.0, 1.0).powi(2);
+        let ease_out = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(2);
+        let line = (h0 * 0.035).max(2.0);
+        let dot = line * 1.6;
+        let teal = [0.55, 0.95, 0.88];
+        let white = [1.0, 1.0, 1.0];
+        let mix3 = |a: [f32; 3], b: [f32; 3], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+        // (the screen gone dark behind it: its picture covered (fading back in at the very end, where the next item
+        // shows))
+        let dark = if t < SWITCH_GONE - 0.06 { 1.0 } else { ((SWITCH_GONE - t) / 0.06).clamp(0.0, 1.0) };
         let mut m = Mesh::default();
-        quad(&mut m, [core.x0, core.y0, core.x1, core.y1]);
-        solid(out, m, white, a * fade);
-    }
-    for c in &mut out[from..] {
-        if let Command::Draw(d) = c {
-            d.blend = BlendMode::Add;
+        quad(&mut m, [cx - w0 * 0.5, cy - h0 * 0.5, cx + w0 * 0.5, cy + h0 * 0.5]);
+        solid(out, m, [0.02, 0.07, 0.07], 0.97 * dark * fade);
+        // (the bright shape's size, its colour and strength, and its glow's reach and strength)
+        let (w, h, colour, a, reach, glow_a) = if t < SWITCH_SQUASHED {
+            let k = ease_in(t / SWITCH_SQUASHED);
+            (w0 * (1.0 + 0.06 * k), h0 + (line - h0) * k, mix3(teal, white, k), 0.6 + 0.4 * k, 6.0 + 10.0 * k, 0.35 + 0.35 * k)
+        } else if t < SWITCH_DOT {
+            let k = ease_in((t - SWITCH_SQUASHED) / (SWITCH_DOT - SWITCH_SQUASHED));
+            let w = w0 * 1.06 + (dot - w0 * 1.06) * k;
+            (w, line + (dot - line) * k, white, 1.0, 16.0 - 4.0 * k, 0.7 + 0.2 * k)
+        } else {
+            let k = ease_out((t - SWITCH_DOT) / (SWITCH_GONE - SWITCH_DOT));
+            let d = dot * (1.0 - 0.7 * k);
+            (d, d, white, 1.0 - k, 12.0 * (1.0 - 0.5 * k), 0.9 * (1.0 - k))
+        };
+        let rect = RectF::new(cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5);
+        // (its glow: soft, falling away from the shape, added as light)
+        let glow = mix3(teal, white, 0.35);
+        let mut stops = Vec::with_capacity(17);
+        for i in 0..=16 {
+            let x = i as f32 / 16.0;
+            stops.push((x, [glow[0], glow[1], glow[2], glow_a * fade * glow_falloff(x)]));
+        }
+        let from = out.len();
+        gradient_ring(out, rect, reach, &stops);
+        let mut m = Mesh::default();
+        quad(&mut m, [rect.x0, rect.y0, rect.x1, rect.y1]);
+        solid(out, m, colour, a * fade);
+        // (its core: a hotter middle along the line and in the dot)
+        if t >= SWITCH_SQUASHED * 0.6 {
+            let mut m = Mesh::default();
+            quad(&mut m, [cx - w * 0.42, cy - h * 0.3, cx + w * 0.42, cy + h * 0.3]);
+            solid(out, m, white, a * fade);
+        }
+        for c in &mut out[from..] {
+            if let Command::Draw(d) = c {
+                d.blend = BlendMode::Add;
+            }
         }
     }
 }
