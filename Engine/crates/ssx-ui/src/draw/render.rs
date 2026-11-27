@@ -238,6 +238,19 @@ impl Renderer {
     }
 
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
+        // (a shop item's picture: drawn, and where its pictures landed (window pixels) kept for its cell's switching
+        // off when it's bought)
+        if !inh.mask
+            && !ICON_MEASURING.load(std::sync::atomic::Ordering::Relaxed)
+            && let Some(cell) = icon_cell(player, id)
+        {
+            let from = out.len();
+            ICON_MEASURING.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.instance(lib, player, id, inh, out);
+            ICON_MEASURING.store(false, std::sync::atomic::Ordering::Relaxed);
+            icon_drawn(cell, &out[from..]);
+            return;
+        }
         // (the highlighted card while the rider's view's frame shrinks back into it, and a moment after: unseen, then
         // fading in round the rider once the frame's there, so the card doesn't show under the moving frame)
         // (a card of the list (a cell in a cell) drawn, then, should it be the one grown as the highlighted card (found
@@ -685,10 +698,6 @@ impl Renderer {
                 return;
             }
             bought_cell_seen(lib, player, id, &here);
-        }
-        // (a shop item's picture: where it's drawn (window pixels), for its cell's switching off when it's bought)
-        if !inh.mask && inst.name == "mcIcon" && here.cx.mult[3] > 0.01 {
-            icon_drawn(lib, player, id, &here);
         }
         if !inh.mask && inst.name == "mcInnerframe" && in_grown_cell(inst) {
             self.square_frame(lib, player, id, inst, &inh, &matrix, &here, out);
@@ -9328,27 +9337,51 @@ fn bought_cell_seen(lib: &Library, player: &Player, id: InstanceId, here: &Inher
 /// Each shop cell's item's picture where it was last drawn (window pixels), by the cell's `mcCell`.
 static ICONS_DRAWN: std::sync::Mutex<Option<HashMap<InstanceId, RectF>>> = std::sync::Mutex::new(None);
 
-/// An item's picture drawn: where, kept by its cell's `mcCell` (a few levels up, in a grid's `clipInstance_<n>`).
-fn icon_drawn(lib: &Library, player: &Player, id: InstanceId, here: &Inherited) {
-    let mut at = player.get(id).and_then(|i| i.parent);
-    let mut cell = None;
+/// An item's picture being drawn now (an `mcIcon` of a cell of a grid).
+static ICON_MEASURING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// An item's picture's cell's `mcCell` (a few levels up, in a grid's `clipInstance_<n>`), if `id` is one's picture.
+fn icon_cell(player: &Player, id: InstanceId) -> Option<InstanceId> {
+    let inst = player.get(id)?;
+    if inst.name != "mcIcon" {
+        return None;
+    }
+    let mut at = inst.parent;
     for _ in 0..5 {
-        let Some(a) = at else { break };
-        let Some(i) = player.get(a) else { break };
+        let a = at?;
+        let i = player.get(a)?;
         if i.name == "mcCell" {
-            if i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_")) {
-                cell = Some(a);
-            }
-            break;
+            let in_grid = i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_"));
+            return in_grid.then_some(a);
         }
         at = i.parent;
     }
-    let Some(cell) = cell else { return };
-    let b = player.local_bounds(lib, id);
-    if b.is_empty() {
-        return;
-    }
-    let r = b.transform(&here.xf);
+    None
+}
+
+/// An item's picture drawn: where its pictures (its bitmaps; else all it drew) landed, kept by its cell's `mcCell`.
+fn icon_drawn(cell: InstanceId, drawn: &[Command]) {
+    let bounds = |pictures: bool| {
+        let mut r: Option<RectF> = None;
+        for c in drawn {
+            let Command::Draw(d) = c else { continue };
+            if pictures && !matches!(d.paint, Paint::Bitmap { .. }) {
+                continue;
+            }
+            if d.cxform.mult[3] <= 0.01 {
+                continue;
+            }
+            for v in &d.mesh.vertices {
+                let (x, y) = d.transform.apply(v[0], v[1]);
+                r = Some(match r {
+                    Some(r) => RectF::new(r.x0.min(x), r.y0.min(y), r.x1.max(x), r.y1.max(y)),
+                    None => RectF::new(x, y, x, y),
+                });
+            }
+        }
+        r.filter(|r| r.x1 - r.x0 > 2.0 && r.y1 - r.y0 > 2.0)
+    };
+    let Some(r) = bounds(true).or_else(|| bounds(false)) else { return };
     if let Ok(mut d) = ICONS_DRAWN.lock() {
         let d = d.get_or_insert_with(HashMap::new);
         if d.len() > 256 {
