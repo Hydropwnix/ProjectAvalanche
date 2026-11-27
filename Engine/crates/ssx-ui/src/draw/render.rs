@@ -11296,24 +11296,24 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
     glint(out, gx, gy, size, spin, (alpha * (0.55 + 0.45 * beat + 0.45 * flare)).min(alpha));
 }
 
-/// The credit symbol: a coin (`r` its radius) in a colour, a rim inset round its face and a "C" struck on it in a
-/// darker shade (`flat`: one colour, for the shine over it).
+/// The credit symbol: a coin (`r` its radius) in a colour, the credits' symbol struck on it in a darker shade, as the
+/// game's own (and the shop button's coins') have it: a bold half ring round its left side, a little in from its edge,
+/// its ends cut straight just left of its middle (`flat`: one colour, for the shine over it).
 fn credit_coin(out: &mut Vec<Command>, cx: f32, cy: f32, r: f32, colour: [f32; 3], a: f32, flat: bool) {
     let dark = if flat { colour } else { [colour[0] * 0.62, colour[1] * 0.55, colour[2] * 0.35] };
-    let light = if flat { colour } else { [1.0, (colour[1] * 1.18).min(1.0), (colour[2] * 1.9).min(1.0)] };
     solid(out, ellipse_fill(cx, cy, r, r), colour, a);
-    // (its face's rim: a thin dark ring in from its edge, a light one inside it)
-    solid(out, ellipse_ring(cx, cy, r * 0.86, r * 0.09), dark, a);
-    solid(out, ellipse_ring(cx, cy, r * 0.77, r * 0.05), light, a * 0.8);
-    // (the "C": a thick arc open to the right, its ends cut square)
-    let (outer, inner) = (r * 0.56, r * 0.32);
-    let (from, to) = (0.17 * std::f32::consts::TAU, 0.83 * std::f32::consts::TAU);
-    const N: u32 = 48;
+    // (the band: 0.533 to 0.757 of the coin's radius out, its ends on the line 0.043 of it left of the middle)
+    let (outer, inner, cut) = (r * 0.757, r * 0.533, r * 0.043);
+    let end_o = (-cut / outer).acos();
+    let end_i = (-cut / inner).acos();
+    const N: u32 = 64;
     let mut m = Mesh::default();
     for k in 0..=N {
-        let t = from + (to - from) * k as f32 / N as f32;
-        m.vertices.push([cx + t.cos() * outer, cy + t.sin() * outer]);
-        m.vertices.push([cx + t.cos() * inner, cy + t.sin() * inner]);
+        let f = k as f32 / N as f32;
+        let to = end_o + (std::f32::consts::TAU - 2.0 * end_o) * f;
+        let ti = end_i + (std::f32::consts::TAU - 2.0 * end_i) * f;
+        m.vertices.push([cx + to.cos() * outer, cy + to.sin() * outer]);
+        m.vertices.push([cx + ti.cos() * inner, cy + ti.sin() * inner]);
     }
     for k in 0..N {
         let (o0, i0, o1, i1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
