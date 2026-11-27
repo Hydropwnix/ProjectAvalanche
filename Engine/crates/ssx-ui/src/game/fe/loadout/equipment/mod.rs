@@ -3528,6 +3528,9 @@ fn purchase(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
 }
 
 fn after_purchase(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64, bought: (u32, u8)) {
+    // (the Custom Event Menus mod: an item really bought (not a cell's "purchased" play seen otherwise, as the list's
+    // made again when a rider's level changes): its highlight's border pulses)
+    crate::render::purchase_made();
     let mut inv = inv(fe);
     let drop = drop_info(fe);
     let ctx = inv.store_context(&fe.career, &fe.profile, drop.as_ref());

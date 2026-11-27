@@ -240,18 +240,22 @@ impl Renderer {
         // pulsing out three times ([`draw_purchase_pulses`]))
         if !inh.mask && !CELL_TAKING.load(std::sync::atomic::Ordering::Relaxed) && store_cell(player, id) {
             let frame = player.get(id).and_then(Instance::sprite).map_or(0, |s| s.current_frame);
-            if timeline_section(player, id).as_deref() == Some("purchased") {
+            let bought = timeline_section(player, id).as_deref() == Some("purchased");
+            if bought
+                && let Some(kept) = CELL_KEPT.lock().ok().and_then(|k| k.as_ref().and_then(|k| k.get(&id).cloned()))
+            {
                 bought_now(player, id, frame);
-                if let Some(kept) = CELL_KEPT.lock().ok().and_then(|k| k.as_ref().and_then(|k| k.get(&id).cloned())) {
-                    out.extend(kept);
-                }
+                out.extend(kept);
                 return;
             }
             let from = out.len();
             CELL_TAKING.store(true, std::sync::atomic::Ordering::Relaxed);
             self.instance(lib, player, id, inh, out);
             CELL_TAKING.store(false, std::sync::atomic::Ordering::Relaxed);
-            if let Ok(mut k) = CELL_KEPT.lock() {
+            // (kept as it is when it isn't playing "purchased" (one first seen playing it: drawn as the game has it))
+            if !bought
+                && let Ok(mut k) = CELL_KEPT.lock()
+            {
                 let k = k.get_or_insert_with(HashMap::new);
                 if k.len() > 256 {
                     k.clear();
@@ -9334,7 +9338,9 @@ static CELL_KEPT: std::sync::Mutex<Option<HashMap<InstanceId, Vec<Command>>>> = 
 static CELL_TAKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The shop's cells playing "purchased": when each began, and the frame of its timeline it was on last (back to an
 /// earlier one: bought again, begun again).
-static BOUGHT: std::sync::Mutex<Option<HashMap<InstanceId, (std::time::Instant, u16)>>> = std::sync::Mutex::new(None);
+#[allow(clippy::type_complexity)]
+static BOUGHT: std::sync::Mutex<Option<HashMap<InstanceId, (Option<std::time::Instant>, u16, std::time::Instant)>>> =
+    std::sync::Mutex::new(None);
 /// Each grid's highlight (its border) where it was last drawn (window pixels), by the grid.
 static HIGHLIGHTS_DRAWN: std::sync::Mutex<Option<HashMap<InstanceId, RectF>>> = std::sync::Mutex::new(None);
 
@@ -9346,16 +9352,40 @@ fn store_cell(player: &Player, id: InstanceId) -> bool {
     })
 }
 
-/// A cell playing "purchased" seen: begun now if it wasn't (or if its timeline went back: bought again).
+/// When an item was last really bought, not yet shown (its pulses not begun).
+static PURCHASE_MADE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// An item really bought (the shop's, the equipment's): the next cell seen beginning its "purchased" play pulses.
+pub fn purchase_made() {
+    if let Ok(mut p) = PURCHASE_MADE.lock() {
+        *p = Some(std::time::Instant::now());
+    }
+}
+
+/// A purchase just made, not yet shown: taken (shown now).
+fn take_purchase() -> bool {
+    PURCHASE_MADE.lock().is_ok_and(|mut p| p.take().is_some_and(|t| t.elapsed().as_secs_f32() < 2.0))
+}
+
+/// A cell playing "purchased" seen: begun now if it wasn't (or if its timeline went back: bought again), pulsing
+/// only for an item really bought (a cell's "purchased" play is seen otherwise too: the lists made again as a rider's
+/// level changes)
 fn bought_now(player: &Player, id: InstanceId, frame: u16) {
     let _ = player;
     let Ok(mut b) = BOUGHT.lock() else { return };
     let b = b.get_or_insert_with(HashMap::new);
-    let e = b.entry(id).or_insert((std::time::Instant::now(), frame));
-    if frame < e.1 {
-        e.0 = std::time::Instant::now();
-    }
-    e.1 = frame;
+    let now = std::time::Instant::now();
+    let (start, seen) = match b.get(&id) {
+        // (begun again: its timeline back to an earlier frame)
+        Some(e) if frame >= e.1 => (e.0, e.2),
+        _ => (None, now),
+    };
+    // (its pulses begun once the purchase is known (it may be told a moment after the cell begins its play))
+    let start = match start {
+        None if seen.elapsed().as_secs_f32() < 1.0 && take_purchase() => Some(now),
+        s => s,
+    };
+    b.insert(id, (start, frame, seen));
 }
 
 /// How long each of the border's pulses takes (seconds), how far apart they begin, and how far out each goes (pixels
@@ -9370,7 +9400,9 @@ fn draw_purchase_pulses(out: &mut Vec<Command>, player: &Player) {
     let begun: Vec<(InstanceId, f32)> = BOUGHT
         .lock()
         .ok()
-        .and_then(|b| b.as_ref().map(|b| b.iter().map(|(id, e)| (*id, e.0.elapsed().as_secs_f32())).collect()))
+        .and_then(|b| {
+            b.as_ref().map(|b| b.iter().filter_map(|(id, e)| e.0.map(|t| (*id, t.elapsed().as_secs_f32()))).collect())
+        })
         .unwrap_or_default();
     let last = PULSE_APART * 2.0 + PULSE_TIME;
     let scale = FRAME_SIZE.lock().ok().and_then(|f| *f).map_or(1.0, |f| (f.1 / 1080.0).max(0.5));
