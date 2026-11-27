@@ -20,6 +20,8 @@ use std::sync::Mutex;
 pub const PIECES: [&str; 8] = ["Hat", "Goggles", "Jacket", "Pants", "Gloves", "Boots", "Backpack", "Pads"];
 /// The pieces as the shop lists them (the pads between the gloves and the boots).
 pub const SHOWN_ORDER: [usize; 8] = [0, 1, 2, 3, 4, 7, 5, 6];
+pub const HAT: usize = 0;
+pub const GOGGLES: usize = 1;
 pub const JACKET: usize = 2;
 pub const PANTS: usize = 3;
 pub const PADS: usize = 7;
@@ -273,6 +275,27 @@ pub fn set_player(look: Option<Look>) {
 
 pub fn player() -> Option<Look> {
     PLAYER.lock().ok().and_then(|p| p.clone())
+}
+
+/// How many parts of its design a piece has at least: goggles two (their lens, and the rest of them), however near
+/// their colours are; others one.
+pub fn least_parts(piece: usize) -> usize {
+    if piece == GOGGLES { 2 } else { 1 }
+}
+
+/// Whether the rider shown has hair where a hat would be (its Hat row named Hair).
+static HAT_IS_HAIR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_hat_is_hair(on: bool) {
+    HAT_IS_HAIR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A piece's name as the shop shows it (the hat's "Hair" if the rider has hair there).
+pub fn piece_name(piece: usize) -> &'static str {
+    if piece == HAT && HAT_IS_HAIR.load(std::sync::atomic::Ordering::Relaxed) {
+        return "Hair";
+    }
+    PIECES.get(piece).copied().unwrap_or("")
 }
 
 /// Whether the suit the player rides in this run glows (a glowing suit, or one of theirs with a glow of its own).

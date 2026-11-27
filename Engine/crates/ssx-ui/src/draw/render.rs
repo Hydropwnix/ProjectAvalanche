@@ -10694,8 +10694,13 @@ impl Renderer {
         }
         let mut fill = Mesh::default();
         quad(&mut fill, [r.x0, r.y0, r.x1, r.y1]);
-        // (black: its colours and swatches clear against it)
-        solid(out, fill, [0.0, 0.0, 0.0], 0.97 * alpha);
+        solid(out, fill, OPTION_FILL, 0.97 * alpha);
+        // (its title's row black)
+        if head_h > 0.0 {
+            let mut m = Mesh::default();
+            quad(&mut m, [r.x0, r.y0, r.x1, (r.y0 + head_h).min(r.y1)]);
+            solid(out, m, [0.0, 0.0, 0.0], alpha);
+        }
         let mut drawn = Vec::with_capacity(rows.len());
         let mut swatch_rects: Vec<(usize, usize, RectF)> = Vec::new();
         let mut layers = TextLayers::default();

@@ -713,9 +713,14 @@ fn suit_print(images: &Assets<Image>, original: &Handle<Image>) -> Option<u64> {
     Some(hasher.finish())
 }
 
-fn analyse_suit_part(images: &Assets<Image>, original: &Handle<Image>, picture: Option<&str>) -> Option<std::sync::Arc<SuitAnalysis>> {
+fn analyse_suit_part(
+    images: &Assets<Image>,
+    original: &Handle<Image>,
+    picture: Option<&str>,
+    least: usize,
+) -> Option<std::sync::Arc<SuitAnalysis>> {
     let key = format!(
-        "{:016x}|{}|{}",
+        "{:016x}|{least}|{}|{}",
         suit_print(images, original).unwrap_or(0),
         picture.unwrap_or_default(),
         picture.map(ssx_core::custom_suits::version).unwrap_or_default()
@@ -761,7 +766,7 @@ fn analyse_suit_part(images: &Assets<Image>, original: &Handle<Image>, picture: 
         }
     }
     // (its colours' parts, and its places of their own if it's a picture known for them (Mac's pads' straps))
-    let (regions, weights) = ssx_core::suit_colours::regions_and_weights(&px, w, h);
+    let (regions, weights) = ssx_core::suit_colours::regions_and_weights_least(&px, w, h, least);
     info!("custom suit: a {w}x{h} part's colours {:?}", regions.colours.iter().map(|c| ssx_core::custom_suits::hex(*c)).collect::<Vec<_>>());
     let done = std::sync::Arc::new(SuitAnalysis { w, h, srgb, sampler, px, regions, weights });
     if let Ok(mut a) = SUIT_ANALYSED.lock() {
@@ -827,7 +832,7 @@ pub fn set_suit_look(
         let texture = if want.is_empty() {
             Some(original.clone())
         } else {
-            suit_picture(images, &original, &want, &colours, picture.as_deref())
+            suit_picture(images, &original, &want, &colours, picture.as_deref(), cs::least_parts(piece))
         };
         // (its picture not to be had yet (still coming in): drawn as it is meanwhile, tried again next time)
         let Some(texture) = texture else {
@@ -907,7 +912,7 @@ pub fn set_suit_look(
         let made = if want.is_empty() {
             Some(original.clone())
         } else {
-            base.and_then(|b| finish_map(images, &b, &original, &want, &finish, picture.as_deref()))
+            base.and_then(|b| finish_map(images, &b, &original, &want, &finish, picture.as_deref(), cs::least_parts(piece)))
         };
         let Some(made) = made else {
             warn_once_for(id, || warn!("custom suit: the {slot}'s finish can't be made (yet): as it is"));
@@ -954,6 +959,7 @@ fn finish_map(
     want: &str,
     finish: &[(i8, u8); ssx_core::custom_suits::REGIONS],
     picture: Option<&str>,
+    least: usize,
 ) -> Option<Handle<Image>> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -964,7 +970,7 @@ fn finish_map(
     {
         return Some(h);
     }
-    let a = analyse_suit_part(images, base, picture)?;
+    let a = analyse_suit_part(images, base, picture, least)?;
     let (w, h) = (a.w, a.h);
     // (its own map (any size: read where each pixel of the picture falls on it); none to be had, a middling one)
     let own = source_rgba(images, spec);
@@ -1075,6 +1081,7 @@ fn suit_picture(
     want: &str,
     colours: &[Option<[u8; 3]>; ssx_core::custom_suits::REGIONS],
     picture: Option<&str>,
+    least: usize,
 ) -> Option<Handle<Image>> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -1087,7 +1094,7 @@ fn suit_picture(
     {
         return Some(h);
     }
-    let a = analyse_suit_part(images, original, picture)?;
+    let a = analyse_suit_part(images, original, picture, least)?;
     let mut px = a.px.clone();
     ssx_core::suit_colours::recolour_with(&mut px, &a.regions, &a.weights, colours);
     let mut image = Image::new(
@@ -1121,6 +1128,8 @@ pub fn suit_regions(
 ) -> Vec<Vec<[u8; 3]>> {
     use ssx_core::custom_suits as cs;
     let mut out = vec![Vec::new(); cs::PIECES.len()];
+    // (hair where a hat would be: its row named so)
+    cs::set_hat_is_hair(slots.iter().any(|s| s.to_ascii_lowercase().contains("hair")) && !slots.iter().any(|s| s.to_ascii_lowercase().contains("headgear")));
     for (m, slot) in materials.iter().zip(slots) {
         let Some(piece) = cs::piece_of(slot) else { continue };
         if !out[piece].is_empty() {
@@ -1133,7 +1142,7 @@ pub fn suit_regions(
             .or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()));
         let Some(own) = own else { continue };
         let pic = picture.and_then(|p| suit_piece_picture(p, piece));
-        if let Some(a) = analyse_suit_part(images, &own, pic.as_deref()) {
+        if let Some(a) = analyse_suit_part(images, &own, pic.as_deref(), cs::least_parts(piece)) {
             out[piece] = a.regions.colours.clone();
         }
     }

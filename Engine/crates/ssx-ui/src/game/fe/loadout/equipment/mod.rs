@@ -2443,7 +2443,7 @@ fn row_part(parts: &[usize], focus: u8) -> usize {
 /// known, one swatch (as picked) or "Original" (an imported suit's jacket "Picture").
 fn suit_row_label(look: &ssx_core::custom_suits::Look, piece: usize, parts: &[usize]) -> (String, String) {
     use ssx_core::custom_suits as cs;
-    let name = cs::PIECES[piece].to_string();
+    let name = cs::piece_name(piece).to_string();
     if !parts.is_empty() {
         let value: String = parts
             .iter()
@@ -2496,7 +2496,7 @@ fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, e
         Some((p, r)) => {
             let parts = form.rows.iter().find(|x| x.0 == p).map_or(0, |x| x.1.len());
             let title =
-                if parts > 1 { format!("{} Colour {}", cs::PIECES[p], focus + 1) } else { format!("{} Colour", cs::PIECES[p]) };
+                if parts > 1 { format!("{} Colour {}", cs::piece_name(p), focus + 1) } else { format!("{} Colour", cs::piece_name(p)) };
             // (at its colour as picked, else its own)
             (part_colour(&form.look, p, r).or_else(|| part_own_colour(p, r)), title, FormPart::SuitWheel(p, r))
         }

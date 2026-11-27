@@ -57,6 +57,12 @@ const SAMPLES: usize = 40_000;
 
 /// A picture's (RGBA) design's parts, told apart by their colours: at most `REGIONS`, the most of it first.
 pub fn regions(px: &[u8]) -> Regions {
+    regions_least(px, 1)
+}
+
+/// `regions`, with at least `least` parts (as many as it can tell apart at all: its most different colours split
+/// however near they are), for a piece that always has that many (goggles: their lens and the rest).
+pub fn regions_least(px: &[u8], least: usize) -> Regions {
     let n = px.len() / 4;
     if n == 0 {
         return Regions::default();
@@ -87,6 +93,8 @@ pub fn regions(px: &[u8]) -> Regions {
             .max_by(|a, b| a.1.total_cmp(&b.1));
         match far {
             Some((i, d)) if d > SAME_PART * 0.5 => centres.push(samples[i].1),
+            // (fewer than it must have: its farthest colour another part all the same, if it has another at all)
+            Some((i, d)) if centres.len() < least && d > 1.0 => centres.push(samples[i].1),
             _ => break,
         }
     }
@@ -119,7 +127,7 @@ pub fn regions(px: &[u8]) -> Regions {
     let total = samples.len() as f32;
     loop {
         let live: Vec<usize> = (0..centres.len()).filter(|&k| counts[k] > 0).collect();
-        if live.len() <= 1 {
+        if live.len() <= least.max(1) {
             break;
         }
         let mut merge: Option<(usize, usize)> = None;
@@ -310,8 +318,13 @@ fn placed(px: &[u8], w: u32, h: u32) -> Option<Vec<bool>> {
 /// A picture's design's parts and each pixel's shares of them: its colours' parts (`regions`, `weights`), and, if it's
 /// a picture with places of their own (`PLACED_PARTS`), one more part after them for those places.
 pub fn regions_and_weights(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>) {
+    regions_and_weights_least(px, w, h, 1)
+}
+
+/// `regions_and_weights` with at least `least` parts (`regions_least`).
+pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Regions, Vec<u8>) {
     let Some(inside) = placed(px, w, h) else {
-        let r = regions(px);
+        let r = regions_least(px, least);
         let wt = weights(px, &r);
         return (r, wt);
     };
