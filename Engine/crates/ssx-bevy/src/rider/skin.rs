@@ -160,7 +160,7 @@ impl LoadedRider {
             p.part.queue_images(uploads, images);
             // A suit piece's pictures are let go of in the main world once they're on the GPU, and a run's go up
             // before its rider is made: their colours are kept now, while they're still here, for a custom suit.
-            if ssx_core::custom_suits::piece_of(&p.slot).is_some() {
+            if ssx_core::custom_suits::piece_of(&p.slot).is_some() || p.slot == "head" {
                 let ids = p.part.queued_image_ids();
                 for (id, image) in uploads.queued_images().filter(|(id, _)| ids.contains(id)) {
                     crate::rider::visual::keep_suit_source(id, image);
@@ -304,6 +304,9 @@ pub(super) fn spawn_parts(
                 (a.meshes.get(&mesh), a.characters.get(&material).and_then(|c| c.base.base_color_texture.clone()))
             {
                 crate::rider::visual::note_suit_coverage(m, &picture);
+                if p.slot == "head" {
+                    crate::rider::visual::note_head_picture(&picture);
+                }
             }
             if p.wingsuit {
                 if let Some(mut m) = a.characters.get_mut(&material) {

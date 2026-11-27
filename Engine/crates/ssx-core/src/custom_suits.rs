@@ -290,10 +290,18 @@ pub fn line_parts(piece: usize) -> bool {
     piece == PANTS
 }
 
-/// Whether a piece's design may be a rider's own known one (`suit_designs`: worked out from all its colours): jackets
-/// and pants.
+/// Whether a piece's design may be a rider's own known one (`suit_designs`: worked out from all its colours where it
+/// has several (jackets, pants, oxygen tanks), else from its one picture): every piece but goggles (their lens and frame
+/// found as solid areas of their picture, their lens's glare by their specular map: `solid_parts`).
 pub fn known_designs(piece: usize) -> bool {
-    piece == JACKET || piece == PANTS
+    piece < PIECES.len() && piece != GOGGLES
+}
+
+/// A rider's part's piece (`piece_of`), its others' slots known: a rider with no hair or headgear has their hat drawn
+/// on their head (Mac's beanie, Travis' cap): its head the Hat (only its hat's parts coloured, as its known design has
+/// them: its face none).
+pub fn piece_in(slot: &str, slots: &[String]) -> Option<usize> {
+    piece_of(slot).or_else(|| (slot == "head" && !slots.iter().any(|s| piece_of(s) == Some(HAT))).then_some(HAT))
 }
 
 /// Whether a piece's design's parts are solid areas of its picture (goggles: their lens, their frame): thin lines and

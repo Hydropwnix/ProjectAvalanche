@@ -625,6 +625,22 @@ pub fn note_suit_coverage(mesh: &Mesh, picture: &Handle<Image>) {
     }
 }
 
+/// The riders' heads' pictures (a hat drawn on a head, its Hat: coloured only as its known design has it, its face
+/// never).
+static HEAD_PICTURES: std::sync::Mutex<Vec<bevy::asset::AssetId<Image>>> = std::sync::Mutex::new(Vec::new());
+
+/// A rider's head's picture noted (`HEAD_PICTURES`), as it's made.
+pub fn note_head_picture(picture: &Handle<Image>) {
+    if let Ok(mut h) = HEAD_PICTURES.lock()
+        && !h.contains(&picture.id())
+    {
+        if h.len() >= 256 {
+            h.clear();
+        }
+        h.push(picture.id());
+    }
+}
+
 /// A picture's pixels (`w` by `h`) seen on the rider (`SUIT_COVERAGE`), if its triangles were noted.
 fn suit_coverage(picture: &Handle<Image>, w: u32, h: u32) -> Option<Vec<bool>> {
     let c = SUIT_COVERAGE.lock().ok()?;
@@ -633,9 +649,11 @@ fn suit_coverage(picture: &Handle<Image>, w: u32, h: u32) -> Option<Vec<bool>> {
     Some((0..w * h).map(|i| m[(i / w * ch / h) * cw + (i % w) * cw / w]).collect())
 }
 
-/// The riders' jackets' and pants' designs (`suit_designs.bin`), worked out from all sixteen of each one's colours: how
-/// each of its colours looks (a 16 by 16 picture of it), and each pixel's part of its design (a picture, 255 for
-/// none). Made by comparing the colours: the pixels that change together are a part.
+/// The riders' (and the Retro riders') suits' pieces' designs (`suit_designs.bin`): how each of a piece's colours looks
+/// (a 16 by 16 picture of it), and each pixel's part of its design (a picture, 255 for none). Jackets, pants and oxygen
+/// tanks worked out by comparing their colours (the pixels that change together a part; what never changes none);
+/// gloves, boots, pads, packs, hair and hats from their one picture (its colours apart, its shading not); Mac's and
+/// Travis' heads their hair alone (their faces none).
 static SUIT_DESIGNS: &[u8] = include_bytes!("suit_designs.bin");
 
 /// A known design's (`SUIT_DESIGNS`) parts for a picture (`w` by `h`), if it's one of its colours: its name and each
@@ -699,6 +717,7 @@ fn known_design(px: &[u8], w: u32, h: u32) -> Option<(String, Vec<u8>)> {
     let labels = image::load_from_memory(&SUIT_DESIGNS[best.2.clone()]).ok()?.to_luma8();
     let (lw, lh) = (labels.width() as usize, labels.height() as usize);
     let raw = labels.as_raw();
+    info!("custom suit: a {w}x{h} picture's design {} (as near as {:.2})", best.1, best.0);
     Some((best.1.clone(), (0..wu * hu).map(|i| raw[(i / wu * lh / hu) * lw + (i % wu) * lw / wu]).collect()))
 }
 /// How near (each colour's mean difference, of 255) a picture must look to one of a known design's colours to be it.
@@ -740,7 +759,7 @@ fn suit_picture_ids(
 ) -> Vec<bevy::asset::AssetId<Image>> {
     let mut out = Vec::new();
     for (m, slot) in materials.iter().zip(slots) {
-        if ssx_core::custom_suits::piece_of(slot).is_none() {
+        if ssx_core::custom_suits::piece_in(slot, slots).is_none() {
             continue;
         }
         let Some(c) = characters.get(m) else { continue };
@@ -885,9 +904,12 @@ fn analyse_suit_part(
     // its places of their own if it's a picture known for them (Mac's pads' straps), pants' lines on their cloth a
     // part of their own)
     let known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) { known_design(&px, w, h) } else { None };
-    let (regions, mut weights) = if let Some((name, labels)) = &known {
-        info!("custom suit: a {w}x{h} part's design known ({name})");
+    // (a head (its hat drawn on it): no parts at all unless its design is known (its face never coloured))
+    let head = HEAD_PICTURES.lock().is_ok_and(|h| h.contains(&original.id()));
+    let (regions, mut weights) = if let Some((_, labels)) = &known {
         ssx_core::suit_colours::regions_from_labels(&px, labels, seen.as_deref())
+    } else if head {
+        (ssx_core::suit_colours::Regions::default(), vec![0; (w * h) as usize * ssx_core::custom_suits::REGIONS])
     } else if lines {
         ssx_core::suit_colours::regions_and_weights_lines(&px, w, h)
     } else {
@@ -970,7 +992,7 @@ fn suit_look(
         drawn.retain(|id, _| characters.get(*id).is_some());
     }
     for (m, slot) in materials.iter().zip(slots) {
-        let Some(piece) = cs::piece_of(slot) else { continue };
+        let Some(piece) = cs::piece_in(slot, slots) else { continue };
         let colours = look.map(|l| l.colours[piece]).unwrap_or_default();
         let picture = look.and_then(|l| l.picture.as_deref()).and_then(|p| suit_piece_picture(p, piece));
         let want = match (colours.iter().all(Option::is_none), &picture) {
@@ -1026,7 +1048,7 @@ fn suit_look(
         glows.retain(|id, _| characters.get(*id).is_some());
     }
     for (m, slot) in materials.iter().zip(slots) {
-        if cs::piece_of(slot).is_none() {
+        if cs::piece_in(slot, slots).is_none() {
             continue;
         }
         let id = m.id();
@@ -1070,7 +1092,7 @@ fn suit_look(
         specs.retain(|id, _| characters.get(*id).is_some());
     }
     for (m, slot) in materials.iter().zip(slots) {
-        let Some(piece) = cs::piece_of(slot) else { continue };
+        let Some(piece) = cs::piece_in(slot, slots) else { continue };
         let finish = look.map(|l| l.finish[piece]).unwrap_or_default();
         let picture = look.and_then(|l| l.picture.as_deref()).and_then(|p| suit_piece_picture(p, piece));
         let want = if finish.iter().all(|f| *f == (0, 0)) { String::new() } else { format!("{finish:?}|{picture:?}") };
@@ -1104,7 +1126,7 @@ fn suit_look(
     }
     // (each part told whether it's in a run (its glow drawn through the screen's tone map) or the menus' 3-D view)
     for (m, slot) in materials.iter().zip(slots) {
-        if cs::piece_of(slot).is_none() {
+        if cs::piece_in(slot, slots).is_none() {
             continue;
         }
         let Some(now) = characters.get(m).map(|c| c.extension.params.glow.w) else { continue };
@@ -1368,9 +1390,10 @@ pub fn suit_regions(
     use ssx_core::custom_suits as cs;
     let mut out = vec![Vec::new(); cs::PIECES.len()];
     // (hair where a hat would be: its row named so)
-    cs::set_hat_is_hair(slots.iter().any(|s| s.to_ascii_lowercase().contains("hair")) && !slots.iter().any(|s| s.to_ascii_lowercase().contains("headgear")));
+    // (hair where a hat would be: its row named so (its hair's model, or its head's hair (Mac's, Travis')))
+    cs::set_hat_is_hair(!slots.iter().any(|s| s.to_ascii_lowercase().contains("headgear")));
     for (m, slot) in materials.iter().zip(slots) {
-        let Some(piece) = cs::piece_of(slot) else { continue };
+        let Some(piece) = cs::piece_in(slot, slots) else { continue };
         if !out[piece].is_empty() {
             continue;
         }
@@ -1416,7 +1439,7 @@ pub fn write_suit_templates(
         let Some((w, h, mut px, ..)) = materials
             .iter()
             .zip(slots)
-            .filter(|(_, s)| cs::piece_of(s) == Some(want))
+            .filter(|(_, s)| cs::piece_in(s, slots) == Some(want))
             .find_map(|(m, _)| own(m).and_then(|t| source_rgba(images, &t)))
         else {
             continue;
