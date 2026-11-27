@@ -671,6 +671,16 @@ impl Renderer {
                 d.0.insert(id, r);
             }
         }
+        // (a shop item just bought: its cell's own "purchased" play (its picture squashed to a line that lingers, a cross
+        // over it) drawn instead as an old television switching off)
+        if !inh.mask && inst.name == "mcCell" {
+            let bought = timeline_section(player, id).as_deref() == Some("purchased");
+            if bought {
+                purchase_switch_off(lib, player, id, &here, out);
+                return;
+            }
+            bought_cell_seen(lib, player, id, &here);
+        }
         if !inh.mask && inst.name == "mcInnerframe" && in_grown_cell(inst) {
             self.square_frame(lib, player, id, inst, &inh, &matrix, &here, out);
             return;
@@ -9277,6 +9287,103 @@ struct ViewMoreCell {
 
 fn view_more_cell() -> Option<ViewMoreCell> {
     VIEW_MORE.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.cell))
+}
+
+/// The shop's cells as last seen before they play "purchased" (each one's box, its own units), and when each began it.
+static BOUGHT_CELLS: std::sync::Mutex<Option<HashMap<InstanceId, (RectF, Option<std::time::Instant>)>>> =
+    std::sync::Mutex::new(None);
+
+/// A cell not (or no longer) playing "purchased": its box kept (for when it does), its start forgotten.
+fn bought_cell_seen(lib: &Library, player: &Player, id: InstanceId, here: &Inherited) {
+    // (only a store's cells: an item of a grid's (`clipInstance_<n>`), seen drawn)
+    let in_grid = player.get(id).and_then(|i| i.parent).and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_"));
+    if !in_grid || here.cx.mult[3] <= 0.01 {
+        return;
+    }
+    let Ok(mut cells) = BOUGHT_CELLS.lock() else { return };
+    let cells = cells.get_or_insert_with(HashMap::new);
+    if cells.len() > 256 {
+        cells.clear();
+    }
+    let b = player.local_bounds(lib, id);
+    if !b.is_empty() {
+        cells.insert(id, (b, None));
+    }
+}
+
+/// A cell playing "purchased" (an item just bought): an old television switching off in its place. Its picture, lit
+/// up, squashes down to a bright line across it; the line pulls in to a dot; the dot glows a moment and fades. (Over
+/// in under half a second: nothing drawn for the rest of the cell's play.)
+fn purchase_switch_off(lib: &Library, player: &Player, id: InstanceId, here: &Inherited, out: &mut Vec<Command>) {
+    let (local, start) = {
+        let Ok(mut cells) = BOUGHT_CELLS.lock() else { return };
+        let cells = cells.get_or_insert_with(HashMap::new);
+        let e = cells.entry(id).or_insert_with(|| (player.local_bounds(lib, id), None));
+        let start = *e.1.get_or_insert_with(std::time::Instant::now);
+        (e.0, start)
+    };
+    if local.is_empty() {
+        return;
+    }
+    let t = start.elapsed().as_secs_f32();
+    let r = local.transform(&here.xf);
+    let (w0, h0) = ((r.x1 - r.x0).abs(), (r.y1 - r.y0).abs());
+    // (a little inside its box: its picture, not its edge)
+    let (w0, h0) = (w0 * 0.9, h0 * 0.88);
+    let (cx, cy) = ((r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5);
+    let fade = here.cx.mult[3].clamp(0.0, 1.0);
+    /// When the picture's squashed to a line, when the line's a dot, when the dot's gone (seconds).
+    const SQUASHED: f32 = 0.13;
+    const DOT: f32 = 0.27;
+    const GONE: f32 = 0.45;
+    if t >= GONE || fade <= 0.0 {
+        return;
+    }
+    let ease_in = |x: f32| x.clamp(0.0, 1.0).powi(2);
+    let ease_out = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(2);
+    let line = (h0 * 0.035).max(2.0);
+    let dot = line * 1.6;
+    let teal = [0.55, 0.95, 0.88];
+    let white = [1.0, 1.0, 1.0];
+    let mix3 = |a: [f32; 3], b: [f32; 3], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    // (the bright shape's size, its colour and strength, and its glow's reach and strength)
+    let (w, h, colour, a, reach, glow_a) = if t < SQUASHED {
+        let k = ease_in(t / SQUASHED);
+        (w0 * (1.0 + 0.06 * k), h0 + (line - h0) * k, mix3(teal, white, k), 0.75 + 0.25 * k, 6.0 + 10.0 * k, 0.35 + 0.35 * k)
+    } else if t < DOT {
+        let k = ease_in((t - SQUASHED) / (DOT - SQUASHED));
+        let w = w0 * 1.06 + (dot - w0 * 1.06) * k;
+        (w, line + (dot - line) * k, white, 1.0, 16.0 - 4.0 * k, 0.7 + 0.2 * k)
+    } else {
+        let k = ease_out((t - DOT) / (GONE - DOT));
+        let d = dot * (1.0 - 0.7 * k);
+        (d, d, white, 1.0 - k, 12.0 * (1.0 - 0.5 * k), 0.9 * (1.0 - k))
+    };
+    let rect = RectF::new(cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5);
+    // (its glow: soft, falling away from the shape, added as light)
+    let glow = mix3(teal, white, 0.35);
+    let mut stops = Vec::with_capacity(17);
+    for i in 0..=16 {
+        let x = i as f32 / 16.0;
+        stops.push((x, [glow[0], glow[1], glow[2], glow_a * fade * glow_falloff(x)]));
+    }
+    let from = out.len();
+    gradient_ring(out, rect, reach, &stops);
+    let mut m = Mesh::default();
+    quad(&mut m, [rect.x0, rect.y0, rect.x1, rect.y1]);
+    solid(out, m, colour, a * fade);
+    // (its core: a hotter middle along the line and in the dot)
+    if t >= SQUASHED * 0.6 {
+        let core = RectF::new(cx - w * 0.42, cy - h * 0.3, cx + w * 0.42, cy + h * 0.3);
+        let mut m = Mesh::default();
+        quad(&mut m, [core.x0, core.y0, core.x1, core.y1]);
+        solid(out, m, white, a * fade);
+    }
+    for c in &mut out[from..] {
+        if let Command::Draw(d) = c {
+            d.blend = BlendMode::Add;
+        }
+    }
 }
 
 /// The label of the part of its timeline a clip is in.
