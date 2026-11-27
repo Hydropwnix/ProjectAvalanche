@@ -277,10 +277,11 @@ pub fn player() -> Option<Look> {
     PLAYER.lock().ok().and_then(|p| p.clone())
 }
 
-/// How many parts of its design a piece has at least: goggles two (their lens, and the rest of them), however near
-/// their colours are; others one.
+/// How many parts of its design a piece has at least: goggles two (their lens, and the rest of them), pants two (their
+/// cloth, and the design on it: Mac's pants' lines, lighter than the cloth, washed out with it in a bright colour unless
+/// coloured on their own), however near their colours are; others one.
 pub fn least_parts(piece: usize) -> usize {
-    if piece == GOGGLES { 2 } else { 1 }
+    if piece == GOGGLES || piece == PANTS { 2 } else { 1 }
 }
 
 /// Whether the rider shown has hair where a hat would be (its Hat row named Hair).
