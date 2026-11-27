@@ -221,6 +221,8 @@ pub enum FormPart {
     SuitWheel(usize, usize),
     /// Its glow's colour on the wheel (its rows Confirm and Original).
     SuitGlow,
+    /// Its perks (Confirm chosen on its rows): it with each, and with none first; one chosen, it's bought so.
+    SuitPerks,
 }
 
 /// A board being bought, as picked so far: its name as listed (no type), its types (the board made each) and the
@@ -2462,14 +2464,15 @@ fn suit_row_label(look: &ssx_core::custom_suits::Look, piece: usize, parts: &[us
     (name, value)
 }
 
-/// A custom suit's own rows: each piece's (each part of its design's) colour, its glow's, and Purchase (its price);
+/// A custom suit's own rows: each piece's (each part of its design's) colour, its glow's, and Confirm (on to its perks);
 /// `cursor` the row highlighted. Made from the "+" tile, B goes back to what to make.
 fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, part: usize, env: &mut FeEnv) -> PerkMenu {
     form.rows = suit_rows();
     let mut labels: Vec<(String, String)> = form.rows.iter().map(|(p, parts)| suit_row_label(&form.look, *p, parts)).collect();
     let glow = form.look.glow.map_or_else(|| "Original".to_string(), |c| format!("{SWATCH}{}ff", ssx_core::custom_suits::hex(c)));
     labels.push(("Glow".to_string(), glow));
-    labels.push(("Purchase".to_string(), env.loc.currency(form.item.cost, true)));
+    let _ = &env;
+    labels.push(("Confirm".to_string(), String::new()));
     let back = form.look.picture.is_none().then(|| {
         let plain = SuitForm { look: ssx_core::custom_suits::Look::default(), ..form.clone() };
         Box::new(suit_choice_menu(index, plain))
@@ -2582,15 +2585,33 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
                 let wheel = suit_wheel_menu(index, form, None, env);
                 open(fe, wheel);
             } else {
-                // (Purchase: the suit as picked, in its look)
-                crate::render::set_perk_menu(None);
-                crate::render::set_colour_wheel(None);
-                cs::set_preview(None);
-                crate::render::gear_goto(index);
-                // (its name the game's for it, "Custom" in it (its rider's, its rarity, its number kept))
-                let SuitForm { item, look, .. } = form;
-                shop_purchase_named(fe, env, item, None, None, None, Some(look));
+                // (Confirm: its perks dropped down (it with each, and with none), to buy it with one; none to pick,
+                // bought as it is)
+                let variants = fe
+                    .equipment
+                    .inv
+                    .as_ref()
+                    .map(|inv| inv.shop_perks(&fe.career, &fe.profile, env.loc, &form.item))
+                    .unwrap_or_default();
+                for n in inventory::take_type_notes() {
+                    fe.note(format!("equipment: {n}"));
+                }
+                match perk_menu_of(variants, index, env.loc) {
+                    Some(mut perks) => {
+                        fe.note(format!("equipment: the shop: custom suit {:?}: its perks ({} choices)", form.name, perks.items.len()));
+                        perks.back = Some(Box::new(suit_menu(index, form.clone(), row, 0, env)));
+                        perks.part = FormPart::SuitPerks;
+                        perks.suit = Some(Box::new(form));
+                        open(fe, perks);
+                    }
+                    None => suit_buy(fe, env, index, form.item.clone(), form.look),
+                }
             }
+        }
+        FormPart::SuitPerks => {
+            // (the perk chosen: the suit bought with it, in its look)
+            let Some(item) = menu.items.get(row).cloned() else { return };
+            suit_buy(fe, env, index, item, form.look);
         }
         FormPart::SuitWheel(p, r) => {
             // (the wheel as it opened, on a part left as it was: still as it was)
@@ -2623,6 +2644,16 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
         }
         _ => {}
     }
+}
+
+/// A custom suit bought (`item`: with the perk picked, if any), in its look; the drop-down shut.
+fn suit_buy(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, item: ssx_assets::career::store::StoreItem, look: ssx_core::custom_suits::Look) {
+    crate::render::set_perk_menu(None);
+    crate::render::set_colour_wheel(None);
+    ssx_core::custom_suits::set_preview(None);
+    crate::render::gear_goto(index);
+    // (its name the game's for it, "Custom" in it (its rider's, its rarity, its number kept))
+    shop_purchase_named(fe, env, item, None, None, None, Some(look));
 }
 
 /// The custom suits' last look at their folder.
