@@ -2787,8 +2787,8 @@ fn gear_steps_settling(view: [f32; 4]) -> bool {
     type Settling = (std::time::Instant, std::time::Instant, [f32; 4], std::time::Instant, bool);
     static SETTLING: std::sync::Mutex<Option<Settling>> = std::sync::Mutex::new(None);
     /// How long after coming up, and how long the view stays put, before they're shown (seconds).
-    const UP_FOR: f32 = 0.25;
-    const STILL_FOR: f32 = 0.1;
+    const UP_FOR: f32 = 0.1;
+    const STILL_FOR: f32 = 0.05;
     let now = std::time::Instant::now();
     let Ok(mut s) = SETTLING.lock() else { return false };
     let mut e = match *s {
@@ -5634,8 +5634,8 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         if let Ok(mut a) = OPTIONS_ALPHA.lock() {
             *a = (Some(options_alpha), Some(survival));
         }
-        // (the event's tab not over the suit window and its lists)
-        if panel_open && let Some(t) = tab {
+        // (the event's tab not over the suit window and its lists; nor while the steps settle, as they come up)
+        if (panel_open || held) && let Some(t) = tab {
             hidden.push(t);
         }
         // (the locked slots where they're drawn: each option's slots past the rider's own)
@@ -5668,7 +5668,7 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
             *b = event_backing;
         }
         if let Ok(mut b) = SHOP_BUTTON.lock() {
-            *b = shop_rect.filter(|_| !panel_open).map(|rect| ShopButton {
+            *b = shop_rect.filter(|_| !panel_open && !held).map(|rect| ShopButton {
                 rect,
                 alpha: shown_alpha(player, root).min(options_alpha),
                 backing: shop_backing,
