@@ -529,6 +529,9 @@ impl GameUi {
         let reach = lists::reach(cx, &subscribers, &order);
         // (the entries whose drawn places the drawing notes, for the next read)
         crate::draw::render::pointer_watch(reach.lists.iter().flat_map(|l| l.cells.iter().map(|c| c.clip)));
+        // (the Custom Event Menus mod: the suit and shop windows' bottom prompts too: where they're drawn)
+        let gear_prompts = crate::draw::render::gear_prompt_clips();
+        crate::draw::render::pointer_watch_more(gear_prompts.iter().map(|p| p.0));
         let globe = self.globe_level().map(|level| (level, self.globe_nodes()));
         let mut under = under(cx, &order, &reach, raw);
         if let Some((level, nodes)) = &globe {
@@ -613,9 +616,24 @@ impl GameUi {
                 _ => {}
             }
         }
+        // (the Custom Event Menus mod: a click on one of the suit or shop window's bottom prompts ("(A) Equip",
+        // "(X) Sell", "(Y) Favorite", "(A) Purchase", "(X) Legendary", ...) where it's drawn is its button)
+        let gear_prompt = gear_prompts.iter().find_map(|&(id, b)| {
+            let (r, p) = crate::draw::render::pointer_drawn(id, raw)?;
+            let inside = (r.x0..=r.x1).contains(&p.0) && (r.y0..=r.y1).contains(&p.1) && lists::drawn(cx, id);
+            inside.then_some(match b {
+                0 => Button::DigitalOne,
+                1 => Button::DigitalFour,
+                2 => Button::DigitalThree,
+                _ => Button::RightBumper,
+            })
+        });
         if left_down && !dragging {
             cx.vm.pointer_event(PointerEvent::Button { down: true });
-            self.click_at(cx, stage, &under, &reach, &order);
+            match gear_prompt {
+                Some(b) => self.pointer_press(b, "a click on the gear window's bottom prompt"),
+                None => self.click_at(cx, stage, &under, &reach, &order),
+            }
         }
         if left_up {
             cx.vm.pointer_event(PointerEvent::Button { down: false });

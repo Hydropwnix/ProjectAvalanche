@@ -8083,6 +8083,21 @@ pub fn set_gear_prompts(sell: Option<String>, favourite: Option<String>, delete:
     }
 }
 
+/// The suit and shop windows' bottom prompts as last laid out (the Custom Event Menus mod): each one's clip and its
+/// button (0 A (Equip / Purchase), 1 X, 2 Y, 3 RB), for the mouse: a click on one where it's drawn is its button.
+static GEAR_PROMPT_CLIPS: std::sync::Mutex<Vec<(InstanceId, u8)>> = std::sync::Mutex::new(Vec::new());
+
+/// The bottom prompts' clips and buttons (see [`GEAR_PROMPT_CLIPS`]).
+pub fn gear_prompt_clips() -> Vec<(InstanceId, u8)> {
+    GEAR_PROMPT_CLIPS.lock().map(|c| c.clone()).unwrap_or_default()
+}
+
+fn gear_prompt_clip(id: Option<InstanceId>, button: u8) {
+    if let (Some(id), Ok(mut c)) = (id, GEAR_PROMPT_CLIPS.lock()) {
+        c.push((id, button));
+    }
+}
+
 /// The prompts beside "(A) Equip" in the suit window's item information (`mcGearItemInfo.mcPrompt`): copies of it
 /// (`duplicateMovieClip`), put in its Equip look (as `Equipment.SetCalloutToState` does: its green box played in, its
 /// title set) with their own title and button (X, Y), each just right of the one before. Their buttons are the menus'
@@ -8102,6 +8117,9 @@ fn gear_prompts(cx: &mut crate::avm1::Ctx, grid: &crate::avm1::value::Value) {
     /// middle kept as it's made smaller).
     const PRICE_ROOM: f64 = 10.0;
     const PROMPT_HALF_H: f64 = 17.0;
+    if let Ok(mut c) = GEAR_PROMPT_CLIPS.lock() {
+        c.clear();
+    }
     let want = GEAR_PROMPTS.lock().map(|p| p.clone()).unwrap_or_default();
     let member = |cx: &mut crate::avm1::Ctx, o: &Value, k: &str| cx.get_member(o, k).ok().filter(|v| !v.is_nullish());
     let path = |cx: &mut crate::avm1::Ctx, o: &Value, ks: &[&str]| {
@@ -8209,6 +8227,9 @@ fn gear_prompts(cx: &mut crate::avm1::Ctx, grid: &crate::avm1::value::Value) {
         bx + ex.max(w + MARGIN) + ew
     };
     let equip_shown = cx.get_member(&prompt, "_visible").map(|v| cx.to_bool(&v)).unwrap_or(true);
+    if equip_shown {
+        gear_prompt_clip(cx.display_of(&prompt), 0);
+    }
     let mut x = if equip_shown { px + right_edge(cx, &prompt, equip_w) * sx + GAP } else { px };
     let mut placed: Vec<(Value, f64)> = Vec::new();
     // (the room kept past the last prompt for its longer words ("Confirm Delete" for "Delete"): the prompts the same
@@ -8294,6 +8315,7 @@ fn gear_prompts(cx: &mut crate::avm1::Ctx, grid: &crate::avm1::value::Value) {
         for (k, v) in [("_x", Value::Number(x)), ("_y", Value::Number(py)), ("_visible", Value::Bool(true))] {
             let _ = cx.set_member(&p, k, v);
         }
+        gear_prompt_clip(cx.display_of(&p), i as u8 + 1);
         // (the next just past this one's title: it has no box, so none of a box's room past its words (they ran off the
         // window's right edge so))
         let end = title(cx, &p).map_or_else(|| right_edge(cx, &p, w), |(_, l, tw)| l + tw + WORDS_GAP);
