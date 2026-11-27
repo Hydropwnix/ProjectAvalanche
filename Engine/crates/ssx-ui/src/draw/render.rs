@@ -2779,6 +2779,33 @@ const SURVIVAL_UP_PX: f32 = 5.0;
 /// shown (the screen's fading).
 static GEAR_FRAME: std::sync::Mutex<Option<([f32; 4], f32)>> = std::sync::Mutex::new(None);
 
+/// The gear steps just come up (with no rider step before them): still settling, so not shown yet. They've settled
+/// a moment after coming up, once the rider's view's place has stayed put a moment.
+fn gear_steps_settling(view: [f32; 4]) -> bool {
+    /// When the steps were last laid out, when they came up, the view's place last time, since when it's been there,
+    /// and whether they've been shown since they came up (then shown till they next come up).
+    type Settling = (std::time::Instant, std::time::Instant, [f32; 4], std::time::Instant, bool);
+    static SETTLING: std::sync::Mutex<Option<Settling>> = std::sync::Mutex::new(None);
+    /// How long after coming up, and how long the view stays put, before they're shown (seconds).
+    const UP_FOR: f32 = 0.25;
+    const STILL_FOR: f32 = 0.1;
+    let now = std::time::Instant::now();
+    let Ok(mut s) = SETTLING.lock() else { return false };
+    let mut e = match *s {
+        Some(e) if e.0.elapsed().as_secs_f32() < 0.5 => e,
+        _ => (now, now, view, now, false),
+    };
+    if e.2.iter().zip(view).any(|(a, b)| (a - b).abs() > 0.5) {
+        e.3 = now;
+    }
+    e.0 = now;
+    e.2 = view;
+    let settling = !e.4 && (e.1.elapsed().as_secs_f32() < UP_FOR || e.3.elapsed().as_secs_f32() < STILL_FOR);
+    e.4 = !settling;
+    *s = Some(e);
+    settling
+}
+
 fn set_gear_frame(rect: [f32; 4], alpha: f32) {
     if let Ok(mut f) = GEAR_FRAME.lock() {
         *f = Some((rect, alpha));
@@ -5581,11 +5608,19 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         {
             view = kept;
         }
-        ssx_core::rider_showcase::found_slot(view);
+        // (an equipment screen with no rider step (a World Tour event's) just opened: nothing of the steps shown till
+        // the menus have come on and settled (the rider's view not growing with them as they do, its options' slots
+        // not showing their pictures' "new" marks before the items are in))
+        let held = ssx_core::rider_showcase::no_rider_step() && gear_steps_settling(view);
+        if held {
+            hidden.extend([slots, survival, cell]);
+        } else {
+            ssx_core::rider_showcase::found_slot(view);
+            set_gear_frame(view, shown_alpha(player, root));
+        }
         if let Ok(mut v) = GEAR_VIEW_RECT.lock() {
             *v = Some(view);
         }
-        set_gear_frame(view, shown_alpha(player, root));
         if let Ok(mut l) = DRAWN_LATE.lock() {
             *l = late;
         }
