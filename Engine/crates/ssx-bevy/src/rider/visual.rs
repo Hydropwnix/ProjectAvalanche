@@ -871,7 +871,17 @@ fn suit_look(
         let texture = if want.is_empty() {
             Some(original.clone())
         } else {
-            suit_picture(images, &original, &want, &colours, picture.as_deref(), piece)
+            // (goggles: their own specular map (as it was before a finish made another), where their lens is)
+            let spec = if cs::solid_parts(piece) {
+                SUIT_SPEC
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.as_ref().and_then(|s| s.get(&id).map(|e| e.0.clone())))
+                    .or_else(|| characters.get(m).map(|c| c.extension.specular.clone()))
+            } else {
+                None
+            };
+            suit_picture(images, &original, &want, &colours, picture.as_deref(), piece, spec.as_ref())
         };
         // (its picture not to be had yet (still coming in): drawn as it is meanwhile, tried again next time)
         let Some(texture) = texture else {
@@ -1138,6 +1148,7 @@ fn suit_picture(
     colours: &[Option<[u8; 3]>; ssx_core::custom_suits::REGIONS],
     picture: Option<&str>,
     piece: usize,
+    spec: Option<&Handle<Image>>,
 ) -> Option<Handle<Image>> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -1153,6 +1164,10 @@ fn suit_picture(
     let a = analyse_suit_part(images, original, picture, piece)?;
     let mut px = a.px.clone();
     ssx_core::suit_colours::recolour_with(&mut px, &a.regions, &a.weights, colours);
+    // (goggles: their lens coloured flat, none of the glare drawn into their picture)
+    if let Some(spec) = spec.and_then(|s| source_rgba(images, s)) {
+        flat_lens(&mut px, &a, (spec.0, spec.1, &spec.2), colours);
+    }
     let mut image = Image::new(
         Extent3d { width: a.w, height: a.h, depth_or_array_layers: 1 },
         TextureDimension::D2,
@@ -1170,6 +1185,50 @@ fn suit_picture(
         made.push((print, want.to_string(), added.clone()));
     }
     Some(added)
+}
+
+/// Goggles' lens coloured flat (the glare and shading drawn into its picture gone): the part of their design most
+/// glossy on their specular map (`spec`: its width, height, pixels) is their lens, and where it's glossy (not a
+/// strap or a buckle the same colour) it's drawn in its colour as chosen, if one is.
+fn flat_lens(px: &mut [u8], a: &SuitAnalysis, spec: (u32, u32, &[u8]), colours: &[Option<[u8; 3]>; ssx_core::custom_suits::REGIONS]) {
+    use ssx_core::custom_suits::REGIONS;
+    let (sw, sh, sp) = spec;
+    let (w, h) = (a.w, a.h);
+    let n = a.regions.centres.len().min(REGIONS);
+    if n < 2 || sw == 0 || sh == 0 || sp.len() < (sw * sh * 4) as usize || a.weights.len() != (w * h) as usize * REGIONS {
+        return;
+    }
+    let gloss = |x: u32, y: u32| -> f32 {
+        let (sx, sy) = ((x * sw / w).min(sw - 1), (y * sh / h).min(sh - 1));
+        let j = ((sy * sw + sx) * 4) as usize;
+        (f32::from(sp[j]) * 0.299 + f32::from(sp[j + 1]) * 0.587 + f32::from(sp[j + 2]) * 0.114) / 255.0
+    };
+    let owner = |i: usize| (0..n).max_by_key(|&k| a.weights[i * REGIONS + k]).unwrap_or(0);
+    let mut sum = [0.0f32; REGIONS];
+    let mut count = [0usize; REGIONS];
+    for y in 0..h {
+        for x in 0..w {
+            let k = owner((y * w + x) as usize);
+            sum[k] += gloss(x, y);
+            count[k] += 1;
+        }
+    }
+    let Some(lens) = (0..n).filter(|&k| count[k] > 0).max_by(|&p, &q| {
+        (sum[p] / count[p] as f32).total_cmp(&(sum[q] / count[q] as f32))
+    }) else {
+        return;
+    };
+    let Some(c) = colours[lens] else { return };
+    let mean = sum[lens] / count[lens].max(1) as f32;
+    let least = (mean * 0.6).max(0.35);
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            if owner(i) == lens && gloss(x, y) >= least {
+                px[i * 4..i * 4 + 3].copy_from_slice(&c);
+            }
+        }
+    }
 }
 
 /// The Custom Event Menus mod: a rider's suit's pieces' colours as it's shown (each piece's design's parts' own
