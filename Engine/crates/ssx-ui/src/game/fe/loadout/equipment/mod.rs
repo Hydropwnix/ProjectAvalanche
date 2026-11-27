@@ -247,8 +247,8 @@ fn glow_of((h, s, _): (f32, f32, f32)) -> ssx_core::board_glow::Glow {
     [r, g, bl, ssx_core::board_glow::brightness(1.0)]
 }
 
-/// A board's name with its type and glow in it: before its last word ("Board"; "Legendary Board" becomes "Legendary
-/// Speed Glowing Board"), its number (if any) kept after it.
+/// A board's name with its glow and type in it: before its last word ("Board"; "Legendary Board" becomes "Legendary
+/// Glowing Speed Board"), its number (if any) kept after it.
 /// A custom board's name from its picture's: "Board" after it, unless it already says "board" (a picture named
 /// "Custom Board", or "Custom Board (2)": not "Custom Board Board").
 pub fn custom_board_name(stem: &str) -> String {
@@ -271,11 +271,11 @@ pub fn board_name(name: &str, kind: Option<&str>, glowing: bool) -> String {
     let mut words: Vec<String> = head.split_whitespace().map(str::to_string).collect();
     let at = words.iter().rposition(|w| w.eq_ignore_ascii_case("board")).unwrap_or(words.len());
     let mut add: Vec<String> = Vec::new();
-    if let Some(k) = kind {
-        add.push(k.to_string());
-    }
     if glowing {
         add.push("Glowing".to_string());
+    }
+    if let Some(k) = kind {
+        add.push(k.to_string());
     }
     for (k, w) in add.into_iter().enumerate() {
         words.insert(at + k, w);
