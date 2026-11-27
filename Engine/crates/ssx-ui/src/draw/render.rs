@@ -206,6 +206,8 @@ impl Renderer {
             gear_frame(&mut out.commands);
             view_fill(&mut out.commands);
             hover_glows(&mut out.commands);
+            // (a shop item just bought: its highlight's border pulsing out)
+            draw_purchase_pulses(&mut out.commands, player);
             // (the suit window opening or shutting: over all the menus' parts)
             draw_window_grow(&mut out.commands);
         }
@@ -233,6 +235,36 @@ impl Renderer {
     }
 
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
+        // (the Custom Event Menus mod: a shop cell's item just bought: its cell's own "purchased" play (its picture
+        // squashed to a line, a cross over it) not shown: the cell drawn as it last was, and its highlight's border
+        // pulsing out three times ([`draw_purchase_pulses`]))
+        if !inh.mask && !CELL_TAKING.load(std::sync::atomic::Ordering::Relaxed) && store_cell(player, id) {
+            let frame = player.get(id).and_then(Instance::sprite).map_or(0, |s| s.current_frame);
+            if timeline_section(player, id).as_deref() == Some("purchased") {
+                bought_now(player, id, frame);
+                if let Some(kept) = CELL_KEPT.lock().ok().and_then(|k| k.as_ref().and_then(|k| k.get(&id).cloned())) {
+                    out.extend(kept);
+                }
+                return;
+            }
+            let from = out.len();
+            CELL_TAKING.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.instance(lib, player, id, inh, out);
+            CELL_TAKING.store(false, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut k) = CELL_KEPT.lock() {
+                let k = k.get_or_insert_with(HashMap::new);
+                if k.len() > 256 {
+                    k.clear();
+                }
+                k.insert(id, out[from..].to_vec());
+            }
+            if let Ok(mut b) = BOUGHT.lock()
+                && let Some(b) = b.as_mut()
+            {
+                b.remove(&id);
+            }
+            return;
+        }
         // (the highlighted card while the rider's view's frame shrinks back into it, and a moment after: unseen, then
         // fading in round the rider once the frame's there, so the card doesn't show under the moving frame)
         // (a card of the list (a cell in a cell) drawn, then, should it be the one grown as the highlighted card (found
@@ -669,6 +701,23 @@ impl Renderer {
                 && let Ok(mut d) = POINTER_DRAWN.lock()
             {
                 d.0.insert(id, r);
+            }
+        }
+        // (a grid's highlight (its border): where it's drawn, for its pulses as an item's bought)
+        if !inh.mask
+            && inst.name == "mcHighlight"
+            && here.cx.mult[3] > 0.01
+            && let Some(grid) = inst.parent
+        {
+            let b = player.local_bounds(lib, id);
+            if !b.is_empty()
+                && let Ok(mut h) = HIGHLIGHTS_DRAWN.lock()
+            {
+                let h = h.get_or_insert_with(HashMap::new);
+                if h.len() > 64 {
+                    h.clear();
+                }
+                h.insert(grid, b.transform(&here.xf));
             }
         }
         if !inh.mask && inst.name == "mcInnerframe" && in_grown_cell(inst) {
@@ -9277,6 +9326,89 @@ struct ViewMoreCell {
 
 fn view_more_cell() -> Option<ViewMoreCell> {
     VIEW_MORE.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.cell))
+}
+
+/// The shop's cells (their `mcCell`) as last drawn before an item's bought: drawn so while it plays "purchased".
+static CELL_KEPT: std::sync::Mutex<Option<HashMap<InstanceId, Vec<Command>>>> = std::sync::Mutex::new(None);
+/// A shop cell being drawn to be kept.
+static CELL_TAKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The shop's cells playing "purchased": when each began, and the frame of its timeline it was on last (back to an
+/// earlier one: bought again, begun again).
+static BOUGHT: std::sync::Mutex<Option<HashMap<InstanceId, (std::time::Instant, u16)>>> = std::sync::Mutex::new(None);
+/// Each grid's highlight (its border) where it was last drawn (window pixels), by the grid.
+static HIGHLIGHTS_DRAWN: std::sync::Mutex<Option<HashMap<InstanceId, RectF>>> = std::sync::Mutex::new(None);
+
+/// A shop grid's cell's `mcCell` (in its `clipInstance_<n>`).
+fn store_cell(player: &Player, id: InstanceId) -> bool {
+    player.get(id).is_some_and(|i| {
+        i.name == "mcCell" && i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_"))
+    })
+}
+
+/// A cell playing "purchased" seen: begun now if it wasn't (or if its timeline went back: bought again).
+fn bought_now(player: &Player, id: InstanceId, frame: u16) {
+    let _ = player;
+    let Ok(mut b) = BOUGHT.lock() else { return };
+    let b = b.get_or_insert_with(HashMap::new);
+    let e = b.entry(id).or_insert((std::time::Instant::now(), frame));
+    if frame < e.1 {
+        e.0 = std::time::Instant::now();
+    }
+    e.1 = frame;
+}
+
+/// How long each of the border's pulses takes (seconds), how far apart they begin, and how far out each goes (pixels
+/// of a 1080-line window).
+const PULSE_TIME: f32 = 0.32;
+const PULSE_APART: f32 = 0.14;
+const PULSE_REACH: f32 = 16.0;
+
+/// The highlight's border of each grid with an item just bought pulsing out three times, quickly: each a copy of its
+/// border's line growing out from it and fading, with a soft glow; the border itself left as it is.
+fn draw_purchase_pulses(out: &mut Vec<Command>, player: &Player) {
+    let begun: Vec<(InstanceId, f32)> = BOUGHT
+        .lock()
+        .ok()
+        .and_then(|b| b.as_ref().map(|b| b.iter().map(|(id, e)| (*id, e.0.elapsed().as_secs_f32())).collect()))
+        .unwrap_or_default();
+    let last = PULSE_APART * 2.0 + PULSE_TIME;
+    let scale = FRAME_SIZE.lock().ok().and_then(|f| *f).map_or(1.0, |f| (f.1 / 1080.0).max(0.5));
+    let mut done = std::collections::HashSet::new();
+    for (cell, t) in begun {
+        if t >= last {
+            continue;
+        }
+        // (its grid's highlight: the cell's `clipInstance_<n>`'s grid's)
+        let Some(grid) = player.get(cell).and_then(|c| c.parent).and_then(|c| player.get(c)).and_then(|c| c.parent) else {
+            continue;
+        };
+        if !done.insert(grid) {
+            continue;
+        }
+        let Some(r) = HIGHLIGHTS_DRAWN.lock().ok().and_then(|h| h.as_ref().and_then(|h| h.get(&grid).copied())) else {
+            continue;
+        };
+        for i in 0..3 {
+            let k = (t - i as f32 * PULSE_APART) / PULSE_TIME;
+            if !(0.0..1.0).contains(&k) {
+                continue;
+            }
+            // (out fast, slowing; fading as it goes)
+            let grow = 1.0 - (1.0 - k) * (1.0 - k);
+            let d = PULSE_REACH * scale * grow;
+            let a = (1.0 - k).powf(1.4);
+            let ring = RectF::new(r.x0 - d, r.y0 - d, r.x1 + d, r.y1 + d);
+            let line = (2.5 - 1.2 * k) * scale;
+            let stops = highlight_stops([0.65, 1.0, 0.8], a, HIGHLIGHT_INK, a * 0.55, line, 8.0 * scale);
+            let from = out.len();
+            gradient_ring(out, ring, line + 8.0 * scale, &stops);
+            for c in &mut out[from..] {
+                if let Command::Draw(d) = c {
+                    d.blend = BlendMode::Add;
+                }
+            }
+        }
+    }
 }
 
 /// The label of the part of its timeline a clip is in.
