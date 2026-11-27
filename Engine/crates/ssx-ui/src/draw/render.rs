@@ -11244,7 +11244,22 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>, pictures: Option<[cra
     // (its middle level with the capitals' middle, not the drawn letters' (the "p" reaching below the line), as big
     // as a capital a little under its height, just after the last letter)
     let letters = b.height() * SHOP_TITLE_SCALE;
-    let caps_mid = cy + (b.y0 + b.height() * 0.385 - cy) * SHOP_TITLE_SCALE;
+    // (the first letter's ("S": a capital, no descender) own middle, as drawn grown: the capitals' middle)
+    let first = drawn.iter().find_map(|c| match c {
+        Command::Draw(d) if matches!(d.paint, Paint::Glyph { .. }) => {
+            let mut g = RectF::EMPTY;
+            for v in &d.mesh.vertices {
+                let (x, y) = d.transform.apply(v[0], v[1]);
+                g.add_point(x, y);
+            }
+            (!g.is_empty()).then_some(g)
+        }
+        _ => None,
+    });
+    let caps_mid = match first {
+        Some(g) => cy + ((g.y0 + g.y1) * 0.5 - cy) * SHOP_TITLE_SCALE,
+        None => cy + (b.y0 + b.height() * 0.385 - cy) * SHOP_TITLE_SCALE,
+    };
     let coin_r = letters * 0.3;
     let coin_x = b.x0 + b.width() * SHOP_TITLE_SCALE + w + letters * 0.18 + coin_r;
     let cy = caps_mid;
