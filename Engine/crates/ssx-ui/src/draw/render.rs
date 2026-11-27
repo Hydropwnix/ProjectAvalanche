@@ -214,6 +214,7 @@ impl Renderer {
             ssx_core::rider_showcase::found_card([r.x0, r.y0, r.x1, r.y1], true);
         }
         ssx_core::rider_showcase::end_frame();
+        swap_button_icons(&mut out.commands);
         out
     }
 
@@ -226,7 +227,9 @@ impl Renderer {
         out: &mut Vec<Command>,
     ) {
         let inh = Inherited { xf, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
+        let from = out.len();
         self.instance(lib, player, id, inh, out);
+        swap_button_icons(&mut out[from..]);
     }
 
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
@@ -4217,6 +4220,101 @@ const SHOP_GLOW_PX: (u32, u32) = (SHOP_ICON_PX.0 + 2 * SHOP_GLOW_REACH, SHOP_ICO
 const SHOP_GLOW_BLUR: f32 = 10.0;
 const SHOP_GLOW_STRENGTH: f32 = 0.8;
 
+/// A port addition: a PlayStation controller the one last pressed: the controller's button pictures the game shows
+/// (the Xbox 360's) drawn as the PlayStation 3's the disc has too (`button_icons/button_ps3_*`), each in its place.
+static PLAYSTATION_PROMPTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_playstation_prompts(on: bool) {
+    PLAYSTATION_PROMPTS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn playstation_prompts() -> bool {
+    PLAYSTATION_PROMPTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The library's Xbox button pictures' PlayStation ones (their ids), and how many of its pictures have been looked at.
+#[allow(clippy::type_complexity)]
+static PLAYSTATION_ICONS: std::sync::Mutex<(usize, std::collections::HashMap<crate::library::ImageId, crate::library::ImageId>)> =
+    std::sync::Mutex::new((0, std::collections::HashMap::new()));
+
+/// An Xbox 360 button picture's name's PlayStation 3 one (`button_xbox_a` → `button_ps3_x`, the bumpers L1 and R1,
+/// the triggers L2 and R2, the sticks L and R, Back Select).
+fn playstation_icon_name(xbox: &str) -> Option<String> {
+    let rest = xbox.strip_prefix("button_xbox_")?;
+    let (head, tail) = rest.split_once('_').map_or((rest, ""), |(h, t)| (h, t));
+    let ps = match head {
+        "a" => "x",
+        "b" => "circle",
+        "x" => "square",
+        "y" => "triangle",
+        "back" => "select",
+        "start" => "start",
+        "lb" => "l1",
+        "rb" => "r1",
+        "lt" => "l2",
+        "rt" => "r2",
+        "ls" => "l",
+        "rs" => "r",
+        "dpad" => "dpad",
+        _ => return None,
+    };
+    Some(if tail.is_empty() { format!("button_ps3_{ps}") } else { format!("button_ps3_{ps}_{tail}") })
+}
+
+/// The PlayStation button pictures for the library's Xbox ones put in it (the pictures new since last looked at, while
+/// a PlayStation controller's in use).
+fn ensure_playstation_icons(lib: &mut Library) {
+    if !playstation_prompts() {
+        return;
+    }
+    let Ok(mut kept) = PLAYSTATION_ICONS.lock() else { return };
+    let n = lib.images().len();
+    if kept.0 >= n {
+        return;
+    }
+    let mut found = Vec::new();
+    for id in kept.0..n {
+        let source = lib.images()[id].source.to_ascii_lowercase();
+        let Some(at) = source.find("button_icons/button_xbox_") else { continue };
+        let file = &source[at + "button_icons/".len()..];
+        let (stem, ext) = file.rsplit_once('.').unwrap_or((file, "dds"));
+        if let Some(ps) = playstation_icon_name(stem) {
+            found.push((id, format!("{}button_icons/{ps}.{ext}", &source[..at])));
+        }
+    }
+    kept.0 = n;
+    for (id, path) in found {
+        match crate::image::load(lib.files(), &path) {
+            Ok(img) => {
+                let ps = lib.insert_image(img);
+                kept.1.insert(id, ps);
+            }
+            Err(e) => eprintln!("playstation prompts: {path}: {e:#}"),
+        }
+    }
+    // (the ones just put in looked at too: not Xbox pictures)
+    kept.0 = lib.images().len();
+}
+
+/// The frame's Xbox button pictures drawn as the PlayStation ones (while a PlayStation controller's in use).
+fn swap_button_icons(commands: &mut [Command]) {
+    if !playstation_prompts() {
+        return;
+    }
+    let Ok(kept) = PLAYSTATION_ICONS.lock() else { return };
+    if kept.1.is_empty() {
+        return;
+    }
+    for c in commands {
+        if let Command::Draw(d) = c
+            && let Paint::Bitmap { bitmap, .. } = &mut d.paint
+            && let Some(&ps) = kept.1.get(&bitmap.image)
+        {
+            bitmap.image = ps;
+        }
+    }
+}
+
 /// The icon's picture and its glow's in the library (and the pictures they were, to know they're still there).
 static SHOP_ICON: std::sync::Mutex<Option<[(crate::library::ImageId, usize); 2]>> = std::sync::Mutex::new(None);
 
@@ -4231,6 +4329,7 @@ fn shop_icon_images(lib: &Library) -> Option<(crate::library::ImageId, crate::li
 /// The shop button's icon and its glow put in the library, if they aren't there (each frame: once, and again if the
 /// library's rebuilt).
 pub fn ensure_shop_icon(lib: &mut Library) {
+    ensure_playstation_icons(lib);
     if lock_image(lib).is_none() {
         let id = lib.insert_image(lock_picture());
         let key = Arc::as_ptr(&lib.images()[id]) as usize;
