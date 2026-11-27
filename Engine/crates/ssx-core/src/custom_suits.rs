@@ -290,6 +290,12 @@ pub fn line_parts(piece: usize) -> bool {
     piece == PANTS
 }
 
+/// Whether a piece's design may be a rider's own known one (`suit_designs`: worked out from all its colours): jackets
+/// and pants.
+pub fn known_designs(piece: usize) -> bool {
+    piece == JACKET || piece == PANTS
+}
+
 /// Whether a piece's design's parts are solid areas of its picture (goggles: their lens, their frame): thin lines and
 /// specks of one part's colour within another (a frame's light bevels, the colour of a light lens) are that other's
 /// (`suit_colours::solidify`).

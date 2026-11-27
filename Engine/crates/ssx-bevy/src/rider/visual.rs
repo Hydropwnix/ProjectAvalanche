@@ -594,6 +594,116 @@ fn decode_rgba(w: u32, h: u32, format: bevy::render::render_resource::TextureFor
 /// A picture's top level's data as kept (its size, its format, its bytes).
 type SuitSource = std::sync::Arc<(u32, u32, bevy::render::render_resource::TextureFormat, Vec<u8>)>;
 
+/// Which pixels of each rider's piece's picture its triangles cover (by the picture's own asset; `COVERAGE_SIZE` square
+/// (small: every rider's every piece's kept): those seen on the rider, the colour round its pieces not.
+#[allow(clippy::type_complexity)]
+static SUIT_COVERAGE: std::sync::Mutex<Option<std::collections::HashMap<bevy::asset::AssetId<Image>, (usize, usize, Vec<bool>)>>> =
+    std::sync::Mutex::new(None);
+const COVERAGE_SIZE: usize = 256;
+
+/// A rider's piece's mesh's triangles noted on its picture (`SUIT_COVERAGE`), as it's made; with any other mesh's
+/// drawn in the same picture.
+pub fn note_suit_coverage(mesh: &Mesh, picture: &Handle<Image>) {
+    use bevy::mesh::{Indices, VertexAttributeValues};
+    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { return };
+    let triangles: Vec<u32> = match mesh.indices() {
+        Some(Indices::U32(i)) => i.clone(),
+        Some(Indices::U16(i)) => i.iter().map(|&i| u32::from(i)).collect(),
+        None => (0..uvs.len() as u32).collect(),
+    };
+    let covered = ssx_core::suit_colours::uv_coverage(uvs, &triangles, COVERAGE_SIZE, COVERAGE_SIZE, 1);
+    if let Ok(mut c) = SUIT_COVERAGE.lock() {
+        let map = c.get_or_insert_with(Default::default);
+        // (riders loaded again and again: the oldest let go of, all at once, now and then)
+        if map.len() >= 512 && !map.contains_key(&picture.id()) {
+            map.clear();
+        }
+        let e = map.entry(picture.id()).or_insert_with(|| (COVERAGE_SIZE, COVERAGE_SIZE, vec![false; COVERAGE_SIZE * COVERAGE_SIZE]));
+        for (a, b) in e.2.iter_mut().zip(&covered) {
+            *a |= *b;
+        }
+    }
+}
+
+/// A picture's pixels (`w` by `h`) seen on the rider (`SUIT_COVERAGE`), if its triangles were noted.
+fn suit_coverage(picture: &Handle<Image>, w: u32, h: u32) -> Option<Vec<bool>> {
+    let c = SUIT_COVERAGE.lock().ok()?;
+    let (cw, ch, m) = c.as_ref()?.get(&picture.id())?;
+    let (w, h) = (w as usize, h as usize);
+    Some((0..w * h).map(|i| m[(i / w * ch / h) * cw + (i % w) * cw / w]).collect())
+}
+
+/// The riders' jackets' and pants' designs (`suit_designs.bin`), worked out from all sixteen of each one's colours: how
+/// each of its colours looks (a 16 by 16 picture of it), and each pixel's part of its design (a picture, 255 for
+/// none). Made by comparing the colours: the pixels that change together are a part.
+static SUIT_DESIGNS: &[u8] = include_bytes!("suit_designs.bin");
+
+/// A known design's (`SUIT_DESIGNS`) parts for a picture (`w` by `h`), if it's one of its colours: its name and each
+/// pixel's part.
+fn known_design(px: &[u8], w: u32, h: u32) -> Option<(String, Vec<u8>)> {
+    static READ: std::sync::OnceLock<Vec<(String, Vec<[u8; 768]>, std::ops::Range<usize>)>> = std::sync::OnceLock::new();
+    let designs = READ.get_or_init(|| {
+        let d = SUIT_DESIGNS;
+        let mut out = Vec::new();
+        if d.get(..5) != Some(b"SSXD1".as_slice()) {
+            return out;
+        }
+        let count = u16::from_le_bytes([d[5], d[6]]);
+        let mut at = 7usize;
+        for _ in 0..count {
+            let Some(&len) = d.get(at) else { break };
+            let name = String::from_utf8_lossy(&d[at + 1..at + 1 + usize::from(len)]).into_owned();
+            at += 1 + usize::from(len);
+            let looks = usize::from(d[at]);
+            at += 1;
+            let thumbs = (0..looks).map(|i| d[at + i * 768..at + (i + 1) * 768].try_into().unwrap_or([0; 768])).collect();
+            at += looks * 768;
+            let size = u32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]) as usize;
+            at += 4;
+            out.push((name, thumbs, at..at + size));
+            at += size;
+        }
+        out
+    });
+    let (wu, hu) = (w as usize, h as usize);
+    if wu < 16 || hu < 16 || px.len() != wu * hu * 4 {
+        return None;
+    }
+    // (the picture as 16 by 16, each square its pixels' mean)
+    let mut thumb = [0f32; 768];
+    let (bw, bh) = (wu / 16, hu / 16);
+    for ty in 0..16 {
+        for tx in 0..16 {
+            let mut s = [0f32; 3];
+            for y in ty * bh..(ty + 1) * bh {
+                for x in tx * bw..(tx + 1) * bw {
+                    let p = &px[(y * wu + x) * 4..];
+                    for j in 0..3 {
+                        s[j] += f32::from(p[j]);
+                    }
+                }
+            }
+            for j in 0..3 {
+                thumb[(ty * 16 + tx) * 3 + j] = s[j] / (bw * bh) as f32;
+            }
+        }
+    }
+    let best = designs
+        .iter()
+        .flat_map(|(name, thumbs, at)| thumbs.iter().map(move |t| (name, t, at)))
+        .map(|(name, t, at)| (thumb.iter().zip(t).map(|(a, b)| (a - f32::from(*b)).abs()).sum::<f32>() / 768.0, name, at))
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    if best.0 > DESIGN_NEAR {
+        return None;
+    }
+    let labels = image::load_from_memory(&SUIT_DESIGNS[best.2.clone()]).ok()?.to_luma8();
+    let (lw, lh) = (labels.width() as usize, labels.height() as usize);
+    let raw = labels.as_raw();
+    Some((best.1.clone(), (0..wu * hu).map(|i| raw[(i / wu * lh / hu) * lw + (i % wu) * lw / wu]).collect()))
+}
+/// How near (each colour's mean difference, of 255) a picture must look to one of a known design's colours to be it.
+const DESIGN_NEAR: f32 = 3.0;
+
 /// The suits' pieces' pictures' data, kept as they're made: the game hands a part's picture's data to the graphics
 /// card and lets go of it, so a custom suit's colours can't be made from it later (the shop's, as they're picked).
 #[allow(clippy::type_complexity)]
@@ -723,8 +833,9 @@ fn analyse_suit_part(
     let solid = ssx_core::custom_suits::solid_parts(piece);
     let lines = ssx_core::custom_suits::line_parts(piece);
     let key = format!(
-        "{:016x}|{least}|{solid}|{lines}|{}|{}",
+        "{:016x}|{least}|{solid}|{lines}|{}|{}|{}",
         suit_print(images, original).unwrap_or(0),
+        SUIT_COVERAGE.lock().ok().and_then(|c| c.as_ref().map(|c| c.contains_key(&original.id()))).unwrap_or(false),
         picture.unwrap_or_default(),
         picture.map(ssx_core::custom_suits::version).unwrap_or_default()
     );
@@ -768,12 +879,19 @@ fn analyse_suit_part(
             Err(e) => warn!("custom suit {file}: not read: {e}"),
         }
     }
-    // (its colours' parts, and its places of their own if it's a picture known for them (Mac's pads' straps))
-    // (pants: the lines on their cloth a part of their own)
-    let (regions, mut weights) = if lines {
+    // (the pixels seen on the rider: the colour round its pieces not a part)
+    let seen = suit_coverage(original, w, h);
+    // (a rider's own jacket or pants: its design's parts as known from all its colours; else its colours' parts, and
+    // its places of their own if it's a picture known for them (Mac's pads' straps), pants' lines on their cloth a
+    // part of their own)
+    let known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) { known_design(&px, w, h) } else { None };
+    let (regions, mut weights) = if let Some((name, labels)) = &known {
+        info!("custom suit: a {w}x{h} part's design known ({name})");
+        ssx_core::suit_colours::regions_from_labels(&px, labels, seen.as_deref())
+    } else if lines {
         ssx_core::suit_colours::regions_and_weights_lines(&px, w, h)
     } else {
-        ssx_core::suit_colours::regions_and_weights_least(&px, w, h, least)
+        ssx_core::suit_colours::regions_and_weights_seen(&px, w, h, least, seen.as_deref())
     };
     // (goggles: their lens and their frame solid areas, not the frame's light bevels the lens's)
     if solid {

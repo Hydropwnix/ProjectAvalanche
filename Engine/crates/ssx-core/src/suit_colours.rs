@@ -443,7 +443,7 @@ const SOLID_PIECE: f32 = 0.15;
 /// A picture whose design has thin lines drawn on its cloth (Mac's pants' stitched lines, a colour or a lighter or
 /// darker shade of the cloth's): its cloth's colours' parts (`regions`), and one more part after them for its lines,
 /// its pixels standing out from the cloth just round them (`LINE_RADIUS` of the picture's size; the cloth's folds,
-/// wider than that, not lines), whole lines of them (`known_lines`, `clean_lines`), their edges soft. No lines found (fewer than `LINE_LEAST` of its cloth), its colours'
+/// wider than that, not lines), whole lines of them (`clean_lines`), their edges soft. No lines found (fewer than `LINE_LEAST` of its cloth), its colours'
 /// parts alone (`regions_and_weights`).
 pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>) {
     let (wu, hu) = (w as usize, h as usize);
@@ -497,9 +497,8 @@ pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>
             line[i] = t * t * (3.0 - 2.0 * t) * edge;
         }
     }
-    // (which pixels are lines, whole: a known picture's lines as drawn for it (`KNOWN_LINES`), else those standing out
-    // most, joined up, their specks dropped)
-    let lines = known_lines(&line, &cloth, wu, hu).unwrap_or_else(|| clean_lines(&line, wu, hu));
+    // (which pixels are lines, whole: those standing out most, joined up, their specks dropped)
+    let lines = clean_lines(&line, wu, hu);
     // (their edges soft: each pixel as much a line's as the lines round it are, a little past the line's own)
     let soft = soften(&lines, wu, hu);
     for i in 0..n {
@@ -554,59 +553,6 @@ pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>
         o[k] = (l * 255.0).round() as u8;
     }
     (rg, wt)
-}
-
-/// Pictures whose lines are known, drawn for them: each one's lines (as `lines_drawn` reads them), how large they were
-/// drawn. Mac's pants' lines (the same on all his pants: found from all of them together, cleaner than any one's).
-const KNOWN_LINES: [(&[u8], usize, usize); 1] = [(include_bytes!("suit_lines/mac_pants.bin"), 1024, 1024)];
-
-/// Lines drawn: for each row, how many runs it has (2 bytes), then each run's length (2 bytes each), off and on in
-/// turn from off.
-fn lines_drawn(bytes: &[u8], w: usize, h: usize) -> Option<Vec<bool>> {
-    let mut out = vec![false; w * h];
-    let mut at = 0usize;
-    let mut next = || -> Option<usize> {
-        let v = u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]);
-        at += 2;
-        Some(usize::from(v))
-    };
-    for y in 0..h {
-        let runs = next()?;
-        let (mut x, mut on) = (0usize, false);
-        for _ in 0..runs {
-            let r = next()?;
-            if on {
-                out[y * w + x.min(w)..y * w + (x + r).min(w)].fill(true);
-            }
-            x += r;
-            on = !on;
-        }
-    }
-    Some(out)
-}
-
-/// A picture's lines, if they're ones known (`KNOWN_LINES`): its pixels standing out (`line`) far more on a known
-/// picture's lines than off them (its cloth).
-fn known_lines(line: &[f32], cloth: &[f32], w: usize, h: usize) -> Option<Vec<bool>> {
-    for &(bytes, kw, kh) in &KNOWN_LINES {
-        let Some(drawn) = lines_drawn(bytes, kw, kh) else { continue };
-        let at: Vec<bool> = (0..w * h).map(|i| drawn[(i / w * kh / h) * kw + (i % w) * kw / w]).collect();
-        let (mut on, mut on_n, mut off, mut off_n) = (0f32, 0f32, 0f32, 0f32);
-        for i in 0..w * h {
-            if at[i] {
-                on += line[i];
-                on_n += 1.0;
-            } else if cloth[i] > 0.0 {
-                off += line[i];
-                off_n += 1.0;
-            }
-        }
-        let (on, off) = (on / on_n.max(1.0), off / off_n.max(1.0));
-        if on > 0.15 && on > off.max(0.001) * 4.0 {
-            return Some(at);
-        }
-    }
-    None
 }
 
 /// A picture's lines found: its pixels standing out (`line`) much, and those beside them standing out some; pieces
@@ -714,6 +660,155 @@ const LINE_TO: f32 = 10.0;
 const LINE_LEAST: f32 = 0.015;
 const LINE_MOST: f32 = 0.3;
 
+/// A picture whose design's parts are known (`labels`: each pixel's part, 255 for none: a part of it no colour is put
+/// on, its buckles and prints), and which of its pixels are seen on the rider (`seen`; all, if not known): its parts
+/// as `REGIONS` at most, those most seen first; a part hardly seen (the colour round the picture's pieces, off the
+/// rider) one of none, its pixels the first part's; past `REGIONS`, the least seen into the one it's most like. Each
+/// pixel all its part's (none of any, for a part of none).
+pub fn regions_from_labels(px: &[u8], labels: &[u8], seen: Option<&[bool]>) -> (Regions, Vec<u8>) {
+    let n = px.len() / 4;
+    if labels.len() != n || n == 0 {
+        return (regions(px), weights(px, &regions(px)));
+    }
+    let is_seen = |i: usize| seen.is_none_or(|s| s.get(i).copied().unwrap_or(true));
+    let mut counts = [0usize; 256];
+    let mut total = 0usize;
+    for (i, &l) in labels.iter().enumerate() {
+        if is_seen(i) {
+            counts[usize::from(l)] += 1;
+            total += 1;
+        }
+    }
+    let total = total.max(1);
+    // (the parts seen enough, most first)
+    let mut parts: Vec<u8> = (0..255u8)
+        .filter(|&l| counts[usize::from(l)] as f32 >= (total as f32 * LABEL_LEAST).max(16.0))
+        .collect();
+    parts.sort_by(|a, b| counts[usize::from(*b)].cmp(&counts[usize::from(*a)]).then(a.cmp(b)));
+    let mean = |which: &dyn Fn(u8) -> bool| -> Option<([u8; 3], f32)> {
+        let (mut s, mut l, mut c) = ([0f64; 3], 0f64, 0f64);
+        for (i, p) in px.chunks_exact(4).enumerate() {
+            if is_seen(i) && which(labels[i]) {
+                for j in 0..3 {
+                    s[j] += f64::from(p[j]);
+                }
+                l += f64::from(luma(p));
+                c += 1.0;
+            }
+        }
+        (c > 0.0).then(|| (s.map(|v| (v / c).round().clamp(0.0, 255.0) as u8), (l / c) as f32))
+    };
+    // (past `REGIONS`: the least seen into the kept one its colour is nearest)
+    let mut into: [Option<usize>; 256] = [None; 256];
+    let kept = parts.len().min(REGIONS);
+    for (k, &l) in parts.iter().enumerate().take(kept) {
+        into[usize::from(l)] = Some(k);
+    }
+    let colour_of: Vec<[f32; 3]> = parts.iter().map(|&l| mean(&|x| x == l).map_or([0.0; 3], |m| lab(m.0))).collect();
+    for k in kept..parts.len() {
+        let to = (0..kept).min_by(|&a, &b| distance(colour_of[a], colour_of[k]).total_cmp(&distance(colour_of[b], colour_of[k])));
+        into[usize::from(parts[k])] = to;
+    }
+    // (parts hardly seen: the first part's; none at all (255): none)
+    for l in 0..255usize {
+        if into[l].is_none() && counts[l] > 0 || into[l].is_none() && seen.is_some() {
+            into[l] = Some(0);
+        }
+    }
+    if kept == 0 {
+        return (regions(px), weights(px, &regions(px)));
+    }
+    let mut out = Regions::default();
+    for k in 0..kept {
+        let members: Vec<u8> = (0..255u8).filter(|&l| into[usize::from(l)] == Some(k) && counts[usize::from(l)] > 0).collect();
+        let Some((colour, light)) = mean(&|x| members.contains(&x)) else {
+            continue;
+        };
+        out.centres.push(lab(colour));
+        out.colours.push(colour);
+        out.lightness.push(light);
+        out.shares.push(members.iter().map(|&l| counts[usize::from(l)]).sum::<usize>() as f32 / total as f32);
+    }
+    let mut wt = vec![0u8; n * REGIONS];
+    for (o, &l) in wt.chunks_exact_mut(REGIONS).zip(labels) {
+        if l == 255 {
+            continue;
+        }
+        if let Some(k) = into[usize::from(l)].filter(|&k| k < out.centres.len()) {
+            o[k] = 255;
+        }
+    }
+    (out, wt)
+}
+
+/// A part seen less than this share of a picture's seen pixels is one of none (`regions_from_labels`).
+const LABEL_LEAST: f32 = 0.002;
+
+/// `regions_and_weights_least`, its colours' parts from its pixels seen on the rider alone (`seen`; all, if not
+/// known): the colour round its pieces (off the rider) not a part.
+pub fn regions_and_weights_seen(px: &[u8], w: u32, h: u32, least: usize, seen: Option<&[bool]>) -> (Regions, Vec<u8>) {
+    let Some(seen) = seen.filter(|s| s.len() == px.len() / 4 && s.iter().any(|v| *v)) else {
+        return regions_and_weights_least(px, w, h, least);
+    };
+    if placed(px, w, h).is_some() {
+        return regions_and_weights_least(px, w, h, least);
+    }
+    let shown: Vec<u8> = px.chunks_exact(4).zip(seen).filter(|(_, s)| **s).flat_map(|(p, _)| p.iter().copied()).collect();
+    let r = regions_least(&shown, least);
+    let wt = weights(px, &r);
+    (r, wt)
+}
+
+/// Which pixels of a picture (`w` by `h`) its pieces' triangles (`uvs`, by `triangles`' corners) cover: drawn on the
+/// rider, and `grow` pixels round them (what the picture's smoothing reads).
+pub fn uv_coverage(uvs: &[[f32; 2]], triangles: &[u32], w: usize, h: usize, grow: usize) -> Vec<bool> {
+    let mut out = vec![false; w * h];
+    if w == 0 || h == 0 {
+        return out;
+    }
+    for t in triangles.chunks_exact(3) {
+        let Some(p) = (0..3).map(|j| uvs.get(t[j] as usize).copied()).collect::<Option<Vec<_>>>() else { continue };
+        let p: Vec<[f32; 2]> = p.iter().map(|q| [q[0].rem_euclid(1.0) * w as f32, q[1].rem_euclid(1.0) * h as f32]).collect();
+        // (a triangle across the picture's edge (its corners wrapped apart): left)
+        let (x0, x1) = (p.iter().map(|q| q[0]).fold(f32::MAX, f32::min), p.iter().map(|q| q[0]).fold(f32::MIN, f32::max));
+        let (y0, y1) = (p.iter().map(|q| q[1]).fold(f32::MAX, f32::min), p.iter().map(|q| q[1]).fold(f32::MIN, f32::max));
+        if x1 - x0 > w as f32 * 0.5 || y1 - y0 > h as f32 * 0.5 {
+            continue;
+        }
+        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        let edge = |a: [f32; 2], b: [f32; 2], x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+        for y in (y0.floor().max(0.0) as usize)..=(y1.ceil() as usize).min(h - 1) {
+            for x in (x0.floor().max(0.0) as usize)..=(x1.ceil() as usize).min(w - 1) {
+                let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let e = [edge(p[0], p[1], cx, cy), edge(p[1], p[2], cx, cy), edge(p[2], p[0], cx, cy)];
+                let inside = if area >= 0.0 { e.iter().all(|v| *v >= 0.0) } else { e.iter().all(|v| *v <= 0.0) };
+                if inside {
+                    out[y * w + x] = true;
+                }
+            }
+        }
+    }
+    // (`grow` pixels round them)
+    for _ in 0..grow {
+        let was = out.clone();
+        for y in 0..h {
+            for x in 0..w {
+                if was[y * w + x] {
+                    continue;
+                }
+                let near = (x > 0 && was[y * w + x - 1])
+                    || (x + 1 < w && was[y * w + x + 1])
+                    || (y > 0 && was[(y - 1) * w + x])
+                    || (y + 1 < h && was[(y + 1) * w + x]);
+                if near {
+                    out[y * w + x] = true;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `regions_and_weights` with at least `least` parts (`regions_least`).
 pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Regions, Vec<u8>) {
     let Some(inside) = placed(px, w, h) else {
@@ -808,6 +903,37 @@ mod tests {
         let at = |x: u32, y: u32| &wt[((y * w + x) as usize) * REGIONS..][..REGIONS];
         assert!(at(20, 10)[1] > 200, "{:?}", at(20, 10));
         assert!(at(50, 10)[1] < 20, "{:?}", at(50, 10));
+    }
+
+    #[test]
+    fn a_known_designs_parts() {
+        // (cloth, a line on it, a buckle (none), and the colour round the pieces (not seen))
+        let mut px = Vec::new();
+        let mut labels = Vec::new();
+        let mut seen = Vec::new();
+        for i in 0..1000 {
+            let (c, l, s) = match i {
+                0..600 => ([90u8, 90, 95], 0u8, true),
+                600..640 => ([30, 60, 200], 2, true),
+                640..700 => ([20, 20, 20], 255, true),
+                _ => ([10, 80, 10], 1, false),
+            };
+            px.extend([c[0], c[1], c[2], 255]);
+            labels.push(l);
+            seen.push(s);
+        }
+        let (r, wt) = regions_from_labels(&px, &labels, Some(&seen));
+        assert_eq!(r.colours.len(), 2, "{r:?}");
+        assert_eq!(r.colours[1], [30, 60, 200]);
+        assert_eq!(&wt[610 * REGIONS..611 * REGIONS], &[0, 255, 0, 0]);
+        assert_eq!(&wt[650 * REGIONS..651 * REGIONS], &[0, 0, 0, 0]);
+        assert_eq!(&wt[800 * REGIONS..801 * REGIONS], &[255, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_triangles_coverage() {
+        let c = uv_coverage(&[[0.1, 0.1], [0.5, 0.1], [0.1, 0.5]], &[0, 1, 2], 20, 20, 0);
+        assert!(c[3 * 20 + 3] && !c[15 * 20 + 15] && !c[9 * 20 + 9]);
     }
 
     #[test]

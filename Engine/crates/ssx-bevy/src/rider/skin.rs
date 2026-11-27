@@ -299,6 +299,12 @@ pub(super) fn spawn_parts(
         );
         if p.part.is_character() {
             let (mesh, material) = p.part.add_character(a.meshes, a.images, a.light, a.characters);
+            // (which of its picture's pixels its triangles cover: a custom suit's colours from those alone)
+            if let (Some(m), Some(picture)) =
+                (a.meshes.get(&mesh), a.characters.get(&material).and_then(|c| c.base.base_color_texture.clone()))
+            {
+                crate::rider::visual::note_suit_coverage(m, &picture);
+            }
             if p.wingsuit {
                 if let Some(mut m) = a.characters.get_mut(&material) {
                     m.base.alpha_mode = AlphaMode::Mask(0.25);
