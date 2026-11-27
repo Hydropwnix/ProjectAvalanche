@@ -284,6 +284,13 @@ pub fn least_parts(piece: usize) -> usize {
     if piece == GOGGLES || piece == PANTS { 2 } else { 1 }
 }
 
+/// Whether a piece's design's parts are solid areas of its picture (goggles: their lens, their frame): thin lines and
+/// specks of one part's colour within another (a frame's light bevels, the colour of a light lens) are that other's
+/// (`suit_colours::solidify`).
+pub fn solid_parts(piece: usize) -> bool {
+    piece == GOGGLES
+}
+
 /// Whether the rider shown has hair where a hat would be (its Hat row named Hair).
 static HAT_IS_HAIR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

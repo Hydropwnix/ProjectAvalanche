@@ -717,10 +717,12 @@ fn analyse_suit_part(
     images: &Assets<Image>,
     original: &Handle<Image>,
     picture: Option<&str>,
-    least: usize,
+    piece: usize,
 ) -> Option<std::sync::Arc<SuitAnalysis>> {
+    let least = ssx_core::custom_suits::least_parts(piece);
+    let solid = ssx_core::custom_suits::solid_parts(piece);
     let key = format!(
-        "{:016x}|{least}|{}|{}",
+        "{:016x}|{least}|{solid}|{}|{}",
         suit_print(images, original).unwrap_or(0),
         picture.unwrap_or_default(),
         picture.map(ssx_core::custom_suits::version).unwrap_or_default()
@@ -766,7 +768,11 @@ fn analyse_suit_part(
         }
     }
     // (its colours' parts, and its places of their own if it's a picture known for them (Mac's pads' straps))
-    let (regions, weights) = ssx_core::suit_colours::regions_and_weights_least(&px, w, h, least);
+    let (regions, mut weights) = ssx_core::suit_colours::regions_and_weights_least(&px, w, h, least);
+    // (goggles: their lens and their frame solid areas, not the frame's light bevels the lens's)
+    if solid {
+        ssx_core::suit_colours::solidify(&px, w, h, &regions, &mut weights);
+    }
     info!("custom suit: a {w}x{h} part's colours {:?}", regions.colours.iter().map(|c| ssx_core::custom_suits::hex(*c)).collect::<Vec<_>>());
     let done = std::sync::Arc::new(SuitAnalysis { w, h, srgb, sampler, px, regions, weights });
     if let Ok(mut a) = SUIT_ANALYSED.lock() {
@@ -865,7 +871,7 @@ fn suit_look(
         let texture = if want.is_empty() {
             Some(original.clone())
         } else {
-            suit_picture(images, &original, &want, &colours, picture.as_deref(), cs::least_parts(piece))
+            suit_picture(images, &original, &want, &colours, picture.as_deref(), piece)
         };
         // (its picture not to be had yet (still coming in): drawn as it is meanwhile, tried again next time)
         let Some(texture) = texture else {
@@ -948,7 +954,7 @@ fn suit_look(
         let made = if want.is_empty() {
             Some(original.clone())
         } else {
-            base.and_then(|b| finish_map(images, &b, &original, &want, &finish, picture.as_deref(), cs::least_parts(piece)))
+            base.and_then(|b| finish_map(images, &b, &original, &want, &finish, picture.as_deref(), piece))
         };
         let Some(made) = made else {
             warn_once_for(id, || warn!("custom suit: the {slot}'s finish can't be made (yet): as it is"));
@@ -1009,7 +1015,7 @@ fn finish_map(
     want: &str,
     finish: &[(i8, u8); ssx_core::custom_suits::REGIONS],
     picture: Option<&str>,
-    least: usize,
+    piece: usize,
 ) -> Option<Handle<Image>> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -1020,7 +1026,7 @@ fn finish_map(
     {
         return Some(h);
     }
-    let a = analyse_suit_part(images, base, picture, least)?;
+    let a = analyse_suit_part(images, base, picture, piece)?;
     let (w, h) = (a.w, a.h);
     // (its own map (any size: read where each pixel of the picture falls on it); none to be had, a middling one)
     let own = source_rgba(images, spec);
@@ -1131,7 +1137,7 @@ fn suit_picture(
     want: &str,
     colours: &[Option<[u8; 3]>; ssx_core::custom_suits::REGIONS],
     picture: Option<&str>,
-    least: usize,
+    piece: usize,
 ) -> Option<Handle<Image>> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -1144,7 +1150,7 @@ fn suit_picture(
     {
         return Some(h);
     }
-    let a = analyse_suit_part(images, original, picture, least)?;
+    let a = analyse_suit_part(images, original, picture, piece)?;
     let mut px = a.px.clone();
     ssx_core::suit_colours::recolour_with(&mut px, &a.regions, &a.weights, colours);
     let mut image = Image::new(
@@ -1192,7 +1198,7 @@ pub fn suit_regions(
             .or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()));
         let Some(own) = own else { continue };
         let pic = picture.and_then(|p| suit_piece_picture(p, piece));
-        if let Some(a) = analyse_suit_part(images, &own, pic.as_deref(), cs::least_parts(piece)) {
+        if let Some(a) = analyse_suit_part(images, &own, pic.as_deref(), piece) {
             out[piece] = a.regions.colours.clone();
         }
     }

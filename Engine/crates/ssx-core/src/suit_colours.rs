@@ -321,6 +321,125 @@ pub fn regions_and_weights(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>) {
     regions_and_weights_least(px, w, h, 1)
 }
 
+/// A picture whose design's parts are solid areas of it (goggles: their lens, and their frame and strap round it), its
+/// shares made so: a part's pixels away from its solid areas (thin lines and specks of its colour elsewhere: the
+/// frame's light bevels the colour of a light lens) are the part's they lie in, the nearest other part by colour (the
+/// frame's bevels the frame's, so a lens coloured doesn't colour them too); and every pixel all one part's. Its solid areas: what's left of each part
+/// once a ring of `SOLID_EDGE` of the picture's size is taken off its edges (a thin line gone), its largest piece and
+/// any others at least `SOLID_PIECE` of that, grown back as far.
+pub fn solidify(px: &[u8], w: u32, h: u32, regions: &Regions, weights: &mut [u8]) {
+    let n = regions.centres.len().min(REGIONS);
+    let (w, h) = (w as usize, h as usize);
+    if n < 2 || w == 0 || h == 0 || weights.len() != w * h * REGIONS || px.len() != w * h * 4 {
+        return;
+    }
+    let owner: Vec<u8> = weights
+        .chunks_exact(REGIONS)
+        .map(|o| (0..n).max_by_key(|&k| o[k]).unwrap_or(0) as u8)
+        .collect();
+    let r = ((w.min(h) as f32 * SOLID_EDGE).round() as usize).max(1);
+    // (a mask's count of set pixels in each square of side 2r+1 round each pixel, by its sums from the corner)
+    let window = |mask: &[bool], r: usize| -> Vec<u32> {
+        let mut sum = vec![0u32; (w + 1) * (h + 1)];
+        for y in 0..h {
+            let mut row = 0u32;
+            for x in 0..w {
+                row += u32::from(mask[y * w + x]);
+                sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
+            }
+        }
+        let mut out = vec![0u32; w * h];
+        for y in 0..h {
+            let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
+            for x in 0..w {
+                let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
+                out[y * w + x] =
+                    sum[y1 * (w + 1) + x1] + sum[y0 * (w + 1) + x0] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0];
+            }
+        }
+        out
+    };
+    let full = ((2 * r + 1) * (2 * r + 1)) as u32;
+    let mut stray = vec![false; w * h];
+    for k in 0..n as u8 {
+        let mask: Vec<bool> = owner.iter().map(|&o| o == k).collect();
+        let eroded: Vec<bool> = window(&mask, r).into_iter().map(|c| c == full).collect();
+        // (its pieces (side by side, not corner to corner) and their sizes)
+        let mut label = vec![0u32; w * h];
+        let mut sizes: Vec<usize> = vec![0];
+        let mut stack = Vec::new();
+        for start in 0..w * h {
+            if !eroded[start] || label[start] != 0 {
+                continue;
+            }
+            let id = sizes.len() as u32;
+            sizes.push(0);
+            label[start] = id;
+            stack.push(start);
+            while let Some(i) = stack.pop() {
+                sizes[id as usize] += 1;
+                let (x, y) = (i % w, i / w);
+                let mut visit = |j: usize| {
+                    if eroded[j] && label[j] == 0 {
+                        label[j] = id;
+                        stack.push(j);
+                    }
+                };
+                if x > 0 {
+                    visit(i - 1);
+                }
+                if x + 1 < w {
+                    visit(i + 1);
+                }
+                if y > 0 {
+                    visit(i - w);
+                }
+                if y + 1 < h {
+                    visit(i + w);
+                }
+            }
+        }
+        let largest = sizes.iter().copied().max().unwrap_or(0);
+        if largest == 0 {
+            // (no solid area at all: left as it is)
+            continue;
+        }
+        let kept: Vec<bool> = label.iter().map(|&l| l != 0 && sizes[l as usize] as f32 >= largest as f32 * SOLID_PIECE).collect();
+        let core = window(&kept, r + 1);
+        for i in 0..w * h {
+            if mask[i] && core[i] == 0 {
+                stray[i] = true;
+            }
+        }
+    }
+    // (every pixel all one part's: a shade between two parts' colours (a frame's mid-grey bevel, between a dark frame
+    // and a light lens) is the part it's in, none of the other's colour on it)
+    for i in 0..w * h {
+        if !stray[i] {
+            let k = usize::from(owner[i]);
+            let o = &mut weights[i * REGIONS..(i + 1) * REGIONS];
+            o.fill(0);
+            o[k] = 255;
+            continue;
+        }
+        let k = usize::from(owner[i]);
+        let c = lab([px[i * 4], px[i * 4 + 1], px[i * 4 + 2]]);
+        let Some(to) = (0..n).filter(|&j| j != k).min_by(|&a, &b| {
+            distance(regions.centres[a], c).total_cmp(&distance(regions.centres[b], c))
+        }) else {
+            continue;
+        };
+        let o = &mut weights[i * REGIONS..(i + 1) * REGIONS];
+        o.fill(0);
+        o[to] = 255;
+    }
+}
+
+/// How much is taken off a part's edges to find its solid areas (of the picture's size), and how large another piece
+/// of it must be (of its largest) to be one of them.
+const SOLID_EDGE: f32 = 0.012;
+const SOLID_PIECE: f32 = 0.15;
+
 /// `regions_and_weights` with at least `least` parts (`regions_least`).
 pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Regions, Vec<u8>) {
     let Some(inside) = placed(px, w, h) else {
