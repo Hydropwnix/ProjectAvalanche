@@ -10818,15 +10818,14 @@ impl Renderer {
                         x += fonts.advance(c, head_size);
                     }
                 };
-                for (k, value) in [(gloss + 1.0) * 0.5, metal].into_iter().enumerate() {
+                // (the gloss: normal at its left to glossy at its right (its value 0 down to -1))
+                for (k, value) in [(-gloss).clamp(0.0, 1.0), metal].into_iter().enumerate() {
                     let top = below + one_slider * (1 + k) as f32;
                     let base = top + head_size;
                     if k == 0 {
-                        text_at(self, &mut layers, "Gloss", cx - rad, base);
-                        let w_n = perk_text_width(&fonts, "Normal", head_size);
-                        text_at(self, &mut layers, "Normal", cx - w_n * 0.5, base);
-                        let w_m = perk_text_width(&fonts, "Matte", head_size);
-                        text_at(self, &mut layers, "Matte", cx + rad - w_m, base);
+                        text_at(self, &mut layers, "Normal", cx - rad, base);
+                        let w_g = perk_text_width(&fonts, "Gloss", head_size);
+                        text_at(self, &mut layers, "Gloss", cx + rad - w_g, base);
                     } else {
                         label(self, &mut layers, "Metallic", base);
                     }
@@ -10835,16 +10834,10 @@ impl Renderer {
                     if r.y1 < bar.y1 + slider_h * 0.3 {
                         continue;
                     }
-                    // (gloss: bright and shiny at its left to flat at its right; metal: dull grey to silver)
-                    let (a, b) = if k == 0 { (0.75, 0.25) } else { (0.22, 0.82) };
+                    // (gloss: flat at its left to bright and shiny at its right; metal: dull grey to silver)
+                    let (a, b) = if k == 0 { (0.25, 0.75) } else { (0.22, 0.82) };
                     gradient_bar(out, bar, [a, a * 1.02, a * 1.06], [b, b * 1.02, b * 1.06], alpha);
                     solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
-                    // (the gloss's middle (normal) marked)
-                    if k == 0 {
-                        let mut m = Mesh::default();
-                        quad(&mut m, [cx - px.max(1.0), bar.y0, cx + px.max(1.0), bar.y1]);
-                        solid(out, m, [1.0, 1.0, 1.0], alpha * 0.8);
-                    }
                     if focus == 20 + k as u8 {
                         highlight_rect(out, bar, alpha);
                     }

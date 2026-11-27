@@ -955,7 +955,9 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 let (Some((p, r)), Some(look)) = (finish_of, look.as_deref_mut()) else { return };
                 let (g, m) = part_finish(look, p, r);
                 let f = if which == GLOSS_FOCUS {
-                    ((i32::from(g) + step).clamp(-100, 100) as i8, m)
+                    // (normal at the slider's left, glossy to its right: its value from 0 down to -100 (a matte one
+                    // from before taken as normal))
+                    ((i32::from(g).min(0) - step).clamp(-100, 0) as i8, m)
                 } else {
                     (g, (i32::from(m) + step).clamp(0, 100) as u8)
                 };
@@ -2002,9 +2004,8 @@ pub fn perk_menu_finish(fe: &mut FrontEnd, which: u8, at: f32) {
         let at = at.clamp(0.0, 1.0);
         let (g, m) = part_finish(&f.look, p, r);
         let to = if which == GLOSS_FOCUS {
-            // (a little either side of the middle: normal)
-            let v = at * 2.0 - 1.0;
-            (if v.abs() < 0.05 { 0 } else { (v * 100.0).round() as i8 }, m)
+            // (normal at its left, glossy to its right)
+            (-(at * 100.0).round() as i8, m)
         } else {
             (g, (at * 100.0).round() as u8)
         };

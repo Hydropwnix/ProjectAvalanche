@@ -415,9 +415,7 @@ impl GameUi {
                         self.pointer.note(format!("pointer: a click on the shop's perk {r}"));
                         self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_choose(fe, r));
                     }
-                    None if !crate::draw::render::perk_menu_over(raw) => {
-                        self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_shut(fe, true));
-                    }
+                    // (a click off it doesn't shut it: B (or a right-click) goes back out of it)
                     None => {}
                 }
             }
