@@ -212,7 +212,7 @@ pub enum FormPart {
     Perks,
     /// The glow's colour wheel and strength (its rows Confirm and None).
     Palette,
-    /// A custom suit's: what to make (Create Custom Suit, Import Suit).
+    /// A custom suit's: what to make (Create Suit, Import Suit).
     SuitChoice,
     /// Its rows: each piece's colour, and Purchase.
     Suit,
@@ -2372,7 +2372,7 @@ fn suit_form(fe: &FrontEnd, index: usize, look: ssx_core::custom_suits::Look) ->
 
 /// The suits' "+" tile's drop-down: what to make.
 fn suit_choice_menu(index: usize, form: SuitForm) -> PerkMenu {
-    let labels = vec![("Create Custom Suit".to_string(), String::new()), ("Import Suit".to_string(), String::new())];
+    let labels = vec![("Create Suit".to_string(), String::new()), ("Import Suit".to_string(), String::new())];
     suit_perk_menu(index, "Custom Suit".into(), labels, 0, FormPart::SuitChoice, form, None, None)
 }
 

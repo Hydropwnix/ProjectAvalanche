@@ -1,6 +1,6 @@
 //! A port addition (the Custom Event Menus mod): suits of the player's own. The shop's suits list (its jackets) starts
 //! with a "+" tile, which asks what to make:
-//! - "Create Custom Suit": the rider's default suit, each piece of it (hat, goggles, jacket, pants, gloves, boots,
+//! - "Create Suit": the rider's default suit, each piece of it (hat, goggles, jacket, pants, gloves, boots,
 //!   backpack) in a colour picked on a colour wheel (its brightness on a slider), or left as it is; its glowing parts'
 //!   glow in a colour picked too.
 //! - "Import Suit": a picture for its jacket, picked in %LOCALAPPDATA%\Project Avalanche\CustomSuits (made if it isn't
@@ -398,7 +398,7 @@ pub fn ensure_dir() -> Option<PathBuf> {
              _template_<rider>_jacket.png and _template_<rider>_pants.png: the rider's default suit's own pictures,\r\n\
              written here once the rider's been shown in a custom suit (hover the + tile in the shop). Paint over a\r\n\
              copy of one (same size: the parts sit where they are in it) and save it here under a name of its own.\r\n\r\n\
-             \"Create Custom Suit\" needs no picture: it's the rider's default suit with each piece (hat, goggles,\r\n\
+             \"Create Suit\" needs no picture: it's the rider's default suit with each piece (hat, goggles,\r\n\
              jacket, pants, gloves, boots, backpack) in a colour you pick.\r\n",
         );
     }
