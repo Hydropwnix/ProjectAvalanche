@@ -686,6 +686,10 @@ impl Renderer {
             }
             bought_cell_seen(lib, player, id, &here);
         }
+        // (a shop item's picture: where it's drawn (window pixels), for its cell's switching off when it's bought)
+        if !inh.mask && inst.name == "mcIcon" && here.cx.mult[3] > 0.01 {
+            icon_drawn(lib, player, id, &here);
+        }
         if !inh.mask && inst.name == "mcInnerframe" && in_grown_cell(inst) {
             self.square_frame(lib, player, id, inst, &inh, &matrix, &here, out);
             return;
@@ -9321,6 +9325,39 @@ fn bought_cell_seen(lib: &Library, player: &Player, id: InstanceId, here: &Inher
     }
 }
 
+/// Each shop cell's item's picture where it was last drawn (window pixels), by the cell's `mcCell`.
+static ICONS_DRAWN: std::sync::Mutex<Option<HashMap<InstanceId, RectF>>> = std::sync::Mutex::new(None);
+
+/// An item's picture drawn: where, kept by its cell's `mcCell` (a few levels up, in a grid's `clipInstance_<n>`).
+fn icon_drawn(lib: &Library, player: &Player, id: InstanceId, here: &Inherited) {
+    let mut at = player.get(id).and_then(|i| i.parent);
+    let mut cell = None;
+    for _ in 0..5 {
+        let Some(a) = at else { break };
+        let Some(i) = player.get(a) else { break };
+        if i.name == "mcCell" {
+            if i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_")) {
+                cell = Some(a);
+            }
+            break;
+        }
+        at = i.parent;
+    }
+    let Some(cell) = cell else { return };
+    let b = player.local_bounds(lib, id);
+    if b.is_empty() {
+        return;
+    }
+    let r = b.transform(&here.xf);
+    if let Ok(mut d) = ICONS_DRAWN.lock() {
+        let d = d.get_or_insert_with(HashMap::new);
+        if d.len() > 256 {
+            d.clear();
+        }
+        d.insert(cell, r);
+    }
+}
+
 /// When the bought item's picture's squashed to a line, when the line's a dot, when the dot's gone (seconds).
 const SWITCH_SQUASHED: f32 = 0.13;
 const SWITCH_DOT: f32 = 0.27;
@@ -9350,7 +9387,17 @@ fn purchase_switch_off(lib: &Library, player: &Player, id: InstanceId, here: &In
     if t >= SWITCH_GONE || fade <= 0.0 {
         return;
     }
-    let r = local.transform(&here.xf);
+    // (where its picture was last drawn; else its box)
+    let icon = ICONS_DRAWN.lock().ok().and_then(|d| d.as_ref().and_then(|d| d.get(&id).copied()));
+    let (r, inset) = match icon {
+        Some(r) => (r, 1.0),
+        None => (local.transform(&here.xf), 0.9),
+    };
+    let r = {
+        let (cx, cy) = ((r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5);
+        let (hw, hh) = ((r.x1 - r.x0).abs() * 0.5 * inset, (r.y1 - r.y0).abs() * 0.5 * inset);
+        RectF::new(cx - hw, cy - hh, cx + hw, cy + hh)
+    };
     if let Ok(mut p) = SWITCH_OFFS.lock()
         && !p.iter().any(|q| (q.0.x0 - r.x0).abs() < 0.5 && (q.0.y0 - r.y0).abs() < 0.5)
     {
@@ -9363,9 +9410,8 @@ fn purchase_switch_off(lib: &Library, player: &Player, id: InstanceId, here: &In
 fn draw_switch_offs(out: &mut Vec<Command>) {
     let list = SWITCH_OFFS.lock().map(|p| p.clone()).unwrap_or_default();
     for (r, t, fade) in list {
+        // (its picture's place)
         let (w0, h0) = ((r.x1 - r.x0).abs(), (r.y1 - r.y0).abs());
-        // (a little inside its box: its picture, not its edge (the highlight's frame round it left as it is))
-        let (w0, h0) = (w0 * 0.9, h0 * 0.88);
         let (cx, cy) = ((r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5);
         let ease_in = |x: f32| x.clamp(0.0, 1.0).powi(2);
         let ease_out = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(2);
