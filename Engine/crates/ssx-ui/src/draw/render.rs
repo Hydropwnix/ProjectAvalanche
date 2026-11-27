@@ -5235,14 +5235,31 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         let options_x0 = rows.iter().find(|(n, _)| n == "clipInstance_2").map_or(column, |(_, g)| g.x0 + menu_dx);
         // (its top and bottom as plain: highlighted, its box's picture is a little taller; what's placed by it (the
         // event's tab) stays put)
-        static START_Y: std::sync::Mutex<Option<(f32, f32)>> = std::sync::Mutex::new(None);
+        // (a highlighted box, taller, is never taken for its plain one (coming onto the steps, Start Run highlighted before
+        // it's ever been seen plain, the shop button under it would start lower, then jump up): its plain one is the
+        // shortest seen (for this size of screen); none seen yet, its plain height worked out from its highlighted one)
+        #[allow(clippy::type_complexity)]
+        static START_Y: std::sync::Mutex<Option<((i32, i32), f32, f32)>> = std::sync::Mutex::new(None);
         let start_y = start_box.map(|(_, b)| match START_Y.lock() {
             Ok(mut kept) => {
                 let lit_now = START_RUN_LIT.load(std::sync::atomic::Ordering::Relaxed) || start_lit;
-                if !lit_now || kept.is_none() {
-                    *kept = Some((b.y0, b.y1));
+                let h = b.y1 - b.y0;
+                let mine = kept.filter(|k| k.0 == key);
+                let take = match mine {
+                    // (within half the highlighted one's extra height: plain)
+                    Some(k) => h <= (k.2 - k.1) * (1.0 + (START_LIT_TALLER - 1.0) * 0.5),
+                    None => true,
+                };
+                if take {
+                    let (y0, y1) = if mine.is_none() && lit_now {
+                        let (mid, half) = ((b.y0 + b.y1) * 0.5, h * 0.5 / START_LIT_TALLER);
+                        (mid - half, mid + half)
+                    } else {
+                        (b.y0, b.y1)
+                    };
+                    *kept = Some((key, y0, y1));
                 }
-                kept.unwrap_or((b.y0, b.y1))
+                kept.map_or((b.y0, b.y1), |k| (k.1, k.2))
             }
             Err(_) => (b.y0, b.y1),
         });
