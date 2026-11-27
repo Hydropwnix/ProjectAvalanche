@@ -5,6 +5,7 @@ use ssx_formats::attrib::fnv1;
 
 use crate::game::loc::Localization;
 
+pub mod board_designs;
 mod drop_info;
 mod equip;
 pub mod event_loadouts;

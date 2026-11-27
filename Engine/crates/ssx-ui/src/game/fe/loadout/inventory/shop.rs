@@ -307,7 +307,20 @@ impl Inventory {
                     u.asset = format!("{base}~fadepants3.dds");
                 }
                 if untyped {
-                    let name = untyped_name(loc, &s, &r.name);
+                    let mut name = untyped_name(loc, &s, &r.name);
+                    // (a board: its design's name before it ("Caravan Legendary Board"); kept when it's bought, its
+                    // glow and type put in before its "Board")
+                    if kind == 1
+                        && let Some(design) = self
+                            .data
+                            .descriptions
+                            .iter()
+                            .find(|d| d.key == s.descriptions[0])
+                            .and_then(|d| super::board_designs::design_name(&d.icon))
+                        && !name.starts_with(design)
+                    {
+                        name = format!("{design} {name}");
+                    }
                     if name != r.name {
                         r.name = name;
                         u = self.ui_item(db, profile, loc, None, &r);
