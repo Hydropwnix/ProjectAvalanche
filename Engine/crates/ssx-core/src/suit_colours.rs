@@ -440,6 +440,127 @@ pub fn solidify(px: &[u8], w: u32, h: u32, regions: &Regions, weights: &mut [u8]
 const SOLID_EDGE: f32 = 0.012;
 const SOLID_PIECE: f32 = 0.15;
 
+/// A picture whose design has thin lines drawn on its cloth (Mac's pants' stitched lines, a colour or a lighter or
+/// darker shade of the cloth's): its cloth's colours' parts (`regions`), and one more part after them for its lines,
+/// each pixel as much a line's as it stands out from the cloth just round it (`LINE_RADIUS` of the picture's size; the
+/// cloth's folds, wider than that, not lines). No lines found (fewer than `LINE_LEAST` of its cloth), its colours'
+/// parts alone (`regions_and_weights`).
+pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>) {
+    let (wu, hu) = (w as usize, h as usize);
+    let n = wu * hu;
+    if n == 0 || px.len() != n * 4 {
+        return regions_and_weights(px, w, h);
+    }
+    let labs: Vec<[f32; 3]> = px.chunks_exact(4).map(|p| lab([p[0], p[1], p[2]])).collect();
+    let cloth: Vec<f32> = px.chunks_exact(4).map(|p| if luma(p) > 0.03 { 1.0 } else { 0.0 }).collect();
+    // (a value's mean over each square of side 2r+1 round each pixel (its sum, and the pixels counted), by its sums
+    // from the corner)
+    let window = |v: &dyn Fn(usize) -> f32, r: usize| -> Vec<f32> {
+        let mut sum = vec![0f64; (wu + 1) * (hu + 1)];
+        for y in 0..hu {
+            let mut row = 0f64;
+            for x in 0..wu {
+                row += f64::from(v(y * wu + x));
+                sum[(y + 1) * (wu + 1) + x + 1] = sum[y * (wu + 1) + x + 1] + row;
+            }
+        }
+        let mut out = vec![0f32; n];
+        for y in 0..hu {
+            let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(hu));
+            for x in 0..wu {
+                let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(wu));
+                let s = sum[y1 * (wu + 1) + x1] + sum[y0 * (wu + 1) + x0] - sum[y0 * (wu + 1) + x1] - sum[y1 * (wu + 1) + x0];
+                out[y * wu + x] = (s / ((y1 - y0) * (x1 - x0)) as f64) as f32;
+            }
+        }
+        out
+    };
+    let r = ((wu.min(hu) as f32 * LINE_RADIUS).round() as usize).max(1);
+    // (twice: the cloth round a pixel the second time without the lines found the first (a line not making the cloth
+    // beside it stand out from a mean with the line in it))
+    let mut line = vec![0f32; n];
+    for _ in 0..2 {
+        let counted: Vec<f32> = (0..n).map(|i| cloth[i] * (1.0 - line[i])).collect();
+        let near_cloth = window(&|i| cloth[i], r);
+        let near_counted = window(&|i| counted[i], r);
+        let round: Vec<Vec<f32>> = (0..3).map(|j| window(&|i| labs[i][j] * counted[i], r)).collect();
+        for i in 0..n {
+            line[i] = 0.0;
+            // (not on the cloth, or at its edge (the black round it no cloth to stand out from): no line)
+            let edge = ((near_cloth[i] - 0.9) / 0.07).clamp(0.0, 1.0);
+            if cloth[i] == 0.0 || edge == 0.0 || near_counted[i] < 0.2 {
+                continue;
+            }
+            let c = near_counted[i];
+            let d: f32 = (0..3).map(|j| (labs[i][j] - round[j][i] / c).powi(2)).sum::<f32>().sqrt();
+            let t = ((d - LINE_FROM) / (LINE_TO - LINE_FROM)).clamp(0.0, 1.0);
+            line[i] = t * t * (3.0 - 2.0 * t) * edge;
+        }
+    }
+    // (a line's specks joined up: each pixel at least as much a line's as the pixels just round it are on the whole)
+    let joined = window(&|i| line[i], 1);
+    for i in 0..n {
+        line[i] = line[i].max(joined[i] * cloth[i]).min(1.0);
+    }
+    let cloth_n = cloth.iter().sum::<f32>().max(1.0);
+    let share = line.iter().sum::<f32>() / cloth_n;
+    if !(LINE_LEAST..=LINE_MOST).contains(&share) || cloth_n < n as f32 * 0.05 {
+        return regions_and_weights(px, w, h);
+    }
+    // (the cloth's parts from its pixels that aren't lines (nor the black round it, not drawn on the rider))
+    let plain: Vec<u8> = px
+        .chunks_exact(4)
+        .zip(&line)
+        .zip(&cloth)
+        .filter(|((_, l), c)| **l < 0.25 && **c > 0.0)
+        .flat_map(|((p, _), _)| p.iter().copied())
+        .collect();
+    let mut rg = regions(&plain);
+    rg.centres.truncate(REGIONS - 1);
+    rg.colours.truncate(REGIONS - 1);
+    rg.lightness.truncate(REGIONS - 1);
+    rg.shares.truncate(REGIONS - 1);
+    let mut wt = weights(px, &rg);
+    // (the lines' part: its colour and lightness from its pixels most a line's)
+    let mut sum = [0f32; 3];
+    let (mut light, mut count) = (0f32, 0f32);
+    for (p, l) in px.chunks_exact(4).zip(&line) {
+        if *l >= 0.5 {
+            for j in 0..3 {
+                sum[j] += f32::from(p[j]) * l;
+            }
+            light += luma(p) * l;
+            count += l;
+        }
+    }
+    let count = count.max(1e-3);
+    let colour = sum.map(|v| (v / count).round().clamp(0.0, 255.0) as u8);
+    let k = rg.centres.len();
+    rg.centres.push(lab(colour));
+    rg.colours.push(colour);
+    rg.lightness.push(light / count);
+    rg.shares.push(share);
+    for (o, l) in wt.chunks_exact_mut(REGIONS).zip(&line) {
+        if *l <= 0.0 {
+            continue;
+        }
+        let keep = 1.0 - l;
+        for v in o.iter_mut() {
+            *v = (f32::from(*v) * keep).round() as u8;
+        }
+        o[k] = (l * 255.0).round() as u8;
+    }
+    (rg, wt)
+}
+
+/// How far round a pixel the cloth it's on is (of the picture's size), how much a pixel stands out from it (Lab) to
+/// start being a line and to be all a line, and the least and most of the cloth that are lines for it to have them.
+const LINE_RADIUS: f32 = 3.0 / 1024.0;
+const LINE_FROM: f32 = 4.0;
+const LINE_TO: f32 = 10.0;
+const LINE_LEAST: f32 = 0.015;
+const LINE_MOST: f32 = 0.3;
+
 /// `regions_and_weights` with at least `least` parts (`regions_least`).
 pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Regions, Vec<u8>) {
     let Some(inside) = placed(px, w, h) else {
@@ -514,6 +635,26 @@ mod tests {
         let o = 9000 * 4;
         assert!((i32::from(out[o]) - i32::from(px[o])).abs() <= 2);
         assert_eq!(out[3], 255);
+    }
+
+    #[test]
+    fn a_pants_lines_their_own_part() {
+        let (w, h) = (256u32, 256u32);
+        let mut px = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                // (grey cloth, a little shading across it; a blue line down it and one across it)
+                let s = (x / 32) as u8 * 4;
+                let c = if x % 64 == 20 || y % 80 == 40 { [40, 90, 200] } else { [90 + s, 92 + s, 95 + s] };
+                px.extend([c[0], c[1], c[2], 255]);
+            }
+        }
+        let (r, wt) = regions_and_weights_lines(&px, w, h);
+        assert_eq!(r.colours.len(), 2, "{r:?}");
+        assert!(r.colours[1][2] > 150, "the line's blue: {r:?}");
+        let at = |x: u32, y: u32| &wt[((y * w + x) as usize) * REGIONS..][..REGIONS];
+        assert!(at(20, 10)[1] > 200, "{:?}", at(20, 10));
+        assert!(at(50, 10)[1] < 20, "{:?}", at(50, 10));
     }
 
     #[test]

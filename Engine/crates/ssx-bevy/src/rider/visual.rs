@@ -721,8 +721,9 @@ fn analyse_suit_part(
 ) -> Option<std::sync::Arc<SuitAnalysis>> {
     let least = ssx_core::custom_suits::least_parts(piece);
     let solid = ssx_core::custom_suits::solid_parts(piece);
+    let lines = ssx_core::custom_suits::line_parts(piece);
     let key = format!(
-        "{:016x}|{least}|{solid}|{}|{}",
+        "{:016x}|{least}|{solid}|{lines}|{}|{}",
         suit_print(images, original).unwrap_or(0),
         picture.unwrap_or_default(),
         picture.map(ssx_core::custom_suits::version).unwrap_or_default()
@@ -768,7 +769,12 @@ fn analyse_suit_part(
         }
     }
     // (its colours' parts, and its places of their own if it's a picture known for them (Mac's pads' straps))
-    let (regions, mut weights) = ssx_core::suit_colours::regions_and_weights_least(&px, w, h, least);
+    // (pants: the lines on their cloth a part of their own)
+    let (regions, mut weights) = if lines {
+        ssx_core::suit_colours::regions_and_weights_lines(&px, w, h)
+    } else {
+        ssx_core::suit_colours::regions_and_weights_least(&px, w, h, least)
+    };
     // (goggles: their lens and their frame solid areas, not the frame's light bevels the lens's)
     if solid {
         ssx_core::suit_colours::solidify(&px, w, h, &regions, &mut weights);

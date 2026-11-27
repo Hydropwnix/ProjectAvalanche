@@ -277,11 +277,17 @@ pub fn player() -> Option<Look> {
     PLAYER.lock().ok().and_then(|p| p.clone())
 }
 
-/// How many parts of its design a piece has at least: goggles two (their lens, and the rest of them), pants two (their
-/// cloth, and the design on it: Mac's pants' lines, lighter than the cloth, washed out with it in a bright colour unless
-/// coloured on their own), however near their colours are; others one.
+/// How many parts of its design a piece has at least: goggles two (their lens, and the rest of them), however near
+/// their colours are; others one.
 pub fn least_parts(piece: usize) -> usize {
-    if piece == GOGGLES || piece == PANTS { 2 } else { 1 }
+    if piece == GOGGLES { 2 } else { 1 }
+}
+
+/// Whether a piece's design has thin lines on it of a part of their own (pants: Mac's pants' lines, a colour or a
+/// lighter shade of the cloth's, washed out with it in a bright colour unless coloured on their own)
+/// (`suit_colours::regions_and_weights_lines`).
+pub fn line_parts(piece: usize) -> bool {
+    piece == PANTS
 }
 
 /// Whether a piece's design's parts are solid areas of its picture (goggles: their lens, their frame): thin lines and

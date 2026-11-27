@@ -2476,11 +2476,11 @@ fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, e
         Some((p, r)) => {
             let parts = form.rows.iter().find(|x| x.0 == p).map_or(0, |x| x.1.len());
             let title =
-                if parts > 1 { format!("{} Colour {}", cs::piece_name(p), focus + 1) } else { format!("{} Colour", cs::piece_name(p)) };
+                if parts > 1 { format!("{} Color {}", cs::piece_name(p), focus + 1) } else { format!("{} Color", cs::piece_name(p)) };
             // (at its colour as picked, else its own)
             (part_colour(&form.look, p, r).or_else(|| part_own_colour(p, r)), title, FormPart::SuitWheel(p, r))
         }
-        None => (form.look.glow, "Glow Colour".to_string(), FormPart::SuitGlow),
+        None => (form.look.glow, "Glow Color".to_string(), FormPart::SuitGlow),
     };
     // (a blue to start from, not known; a glow's at full brightness)
     let mut wheel = now.map_or((0.6, 0.75, 0.8), cs::to_hsv);
@@ -2774,7 +2774,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                             items: vec![item.clone(), item],
                             labels: vec![("Confirm".to_string(), String::new()), ("None".to_string(), String::new())],
                             cursor: 0,
-                            title: "Glow Colour".into(),
+                            title: "Glow Color".into(),
                             step: String::new(),
                             types: false,
                             back: back(&form, row, env),
