@@ -254,7 +254,8 @@ impl Renderer {
                 && a >= from
                 && b <= out.len()
             {
-                icon_drawn(id, &out[from..], a - from, b - from);
+                // (all drawn so far: the masks over it may have been begun by the parts it's in)
+                icon_drawn(id, &out[..b], a, b);
             }
             return;
         }
@@ -265,6 +266,9 @@ impl Renderer {
         {
             let from = out.len();
             ICON_DRAWING.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut l) = ICON_LAID.lock() {
+                *l = None;
+            }
             self.instance(lib, player, id, inh, out);
             ICON_DRAWING.store(false, std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut r) = ICON_RANGE.lock() {
@@ -712,6 +716,16 @@ impl Renderer {
         }
         // (a shop item just bought: its cell's own "purchased" play (its picture squashed to a line that lingers, a cross
         // over it) drawn instead as an old television switching off)
+        // (a shop item's picture being measured: its box as laid out, where it's drawn)
+        if !inh.mask && inst.name == "mcIcon" && ICON_DRAWING.load(std::sync::atomic::Ordering::Relaxed) {
+            let b = player.local_bounds(lib, id);
+            if !b.is_empty()
+                && let Ok(mut l) = ICON_LAID.lock()
+                && l.is_none()
+            {
+                *l = Some(b.transform(&here.xf));
+            }
+        }
         if !inh.mask && inst.name == "mcCell" {
             let bought = timeline_section(player, id).as_deref() == Some("purchased");
             if bought {
@@ -9363,6 +9377,8 @@ static ICON_MEASURING: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 /// The draws of the cell's picture (`mcIcon`) among the commands, as the cell being measured is drawn.
 static ICON_RANGE: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+/// The picture being measured: its box as laid out (window pixels).
+static ICON_LAID: std::sync::Mutex<Option<RectF>> = std::sync::Mutex::new(None);
 /// The picture being drawn (not measured again).
 static ICON_DRAWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -9437,7 +9453,18 @@ fn icon_drawn(cell: InstanceId, drawn: &[Command], a: usize, b: usize) {
         }
         r.filter(|r| r.x1 - r.x0 > 2.0 && r.y1 - r.y0 > 2.0)
     };
-    let Some(r) = bounds(true).or_else(|| bounds(false)) else { return };
+    let drawn_at = bounds(true).or_else(|| bounds(false));
+    // (and no bigger than its box as laid out (the cell's picture's place: its picture may be drawn bigger, cut))
+    let laid = ICON_LAID.lock().ok().and_then(|l| *l);
+    let r = match (drawn_at, laid) {
+        (Some(d), Some(l)) => {
+            let c = cut(d, l);
+            if c.x1 - c.x0 > 2.0 && c.y1 - c.y0 > 2.0 { c } else { l }
+        }
+        (Some(d), None) => d,
+        (None, Some(l)) => l,
+        (None, None) => return,
+    };
     if let Ok(mut d) = ICONS_DRAWN.lock() {
         let d = d.get_or_insert_with(HashMap::new);
         if d.len() > 256 {
