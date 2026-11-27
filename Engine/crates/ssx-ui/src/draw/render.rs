@@ -11225,11 +11225,32 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
     for dx in [-w, w, 0.0] {
         out.extend(tinted(SHOP_TITLE_GOLD, dx));
     }
-    // (the shine: a slanted band crossing the title, then a rest)
-    let t = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32() % SHOP_TITLE_SHINE_EVERY;
+    // (a credit coin after it, in its gold, as tall as its letters: its title's alpha)
+    let alpha = drawn
+        .iter()
+        .find_map(|c| match c {
+            Command::Draw(d) => Some(
+                d.cxform.mult[3]
+                    * match &d.paint {
+                        Paint::Glyph { color, .. } => color[3],
+                        Paint::Solid(p) => p[3],
+                        _ => 1.0,
+                    },
+            ),
+            _ => None,
+        })
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
+    let letters = b.height() * SHOP_TITLE_SCALE;
+    let coin_r = letters * 0.46;
+    let coin_x = b.x0 + b.width() * SHOP_TITLE_SCALE + w + letters * 0.32 + coin_r;
+    credit_coin(out, coin_x, cy, coin_r, SHOP_TITLE_GOLD, alpha, false);
+    let elapsed = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
+    // (the shine: a slanted band crossing the title and its coin, then a rest)
+    let t = elapsed % SHOP_TITLE_SHINE_EVERY;
     if t < SHOP_TITLE_SHINE_SWEEP {
         let h = b.height() * SHOP_TITLE_SCALE * 1.4;
-        let width = (b.width() * SHOP_TITLE_SCALE) + h * 2.0;
+        let width = (coin_x + coin_r - b.x0) + h * 2.0;
         let x = b.x0 - h + width * (t / SHOP_TITLE_SHINE_SWEEP);
         let band = h * 0.45;
         let (top, bottom) = (cy - h, cy + h);
@@ -11247,8 +11268,74 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
         for dx in [-w, w, 0.0] {
             out.extend(tinted(SHOP_TITLE_SHINE, dx));
         }
+        credit_coin(out, coin_x, cy, coin_r, SHOP_TITLE_SHINE, alpha, true);
         out.extend([Command::MaskPopBegin, Command::Draw(clip), Command::MaskPopEnd]);
     }
+    // (a glint at the coin's top right: a four-pointed star turning, shrinking and growing as it turns)
+    let spin = elapsed * 2.2;
+    let beat = 0.5 + 0.5 * (elapsed * 3.3).sin();
+    let size = coin_r * (0.28 + 0.42 * beat);
+    let (gx, gy) = (coin_x + coin_r * 0.62, cy - coin_r * 0.62);
+    glint(out, gx, gy, size, spin, alpha * (0.55 + 0.45 * beat));
+}
+
+/// The credit symbol: a coin (`r` its radius) in a colour, a rim inset round its face and a "C" struck on it in a
+/// darker shade (`flat`: one colour, for the shine over it).
+fn credit_coin(out: &mut Vec<Command>, cx: f32, cy: f32, r: f32, colour: [f32; 3], a: f32, flat: bool) {
+    let dark = if flat { colour } else { [colour[0] * 0.62, colour[1] * 0.55, colour[2] * 0.35] };
+    let light = if flat { colour } else { [1.0, (colour[1] * 1.18).min(1.0), (colour[2] * 1.9).min(1.0)] };
+    solid(out, ellipse_fill(cx, cy, r, r), colour, a);
+    // (its face's rim: a thin dark ring in from its edge, a light one inside it)
+    solid(out, ellipse_ring(cx, cy, r * 0.86, r * 0.09), dark, a);
+    solid(out, ellipse_ring(cx, cy, r * 0.77, r * 0.05), light, a * 0.8);
+    // (the "C": a thick arc open to the right, its ends cut square)
+    let (outer, inner) = (r * 0.56, r * 0.32);
+    let (from, to) = (0.17 * std::f32::consts::TAU, 0.83 * std::f32::consts::TAU);
+    const N: u32 = 48;
+    let mut m = Mesh::default();
+    for k in 0..=N {
+        let t = from + (to - from) * k as f32 / N as f32;
+        m.vertices.push([cx + t.cos() * outer, cy + t.sin() * outer]);
+        m.vertices.push([cx + t.cos() * inner, cy + t.sin() * inner]);
+    }
+    for k in 0..N {
+        let (o0, i0, o1, i1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
+        m.indices.extend([o0, o1, i0, i0, o1, i1]);
+    }
+    solid(out, m, dark, a);
+}
+
+/// A glint: a four-pointed star (`size` its points' reach) turned `angle`, a soft light round its middle.
+fn glint(out: &mut Vec<Command>, cx: f32, cy: f32, size: f32, angle: f32, a: f32) {
+    if size <= 0.0 || a <= 0.0 {
+        return;
+    }
+    let glow = shape::GradientPaint {
+        kind: shape::GradientKind::Radial,
+        matrix: Mat2d::translate(cx, cy).mul(&Mat2d::scale(size * 0.9 / 16384.0, size * 0.9 / 16384.0)),
+        spread: 0,
+        interpolation: 0,
+        stops: vec![(0.0, [1.0, 0.97, 0.85, a * 0.55]), (0.4, [1.0, 0.92, 0.6, a * 0.2]), (1.0, [1.0, 0.9, 0.5, 0.0])],
+    };
+    out.push(Command::Draw(DrawItem {
+        mesh: Arc::new(ellipse_fill(cx, cy, size * 0.9, size * 0.9)),
+        paint: Paint::Gradient(Arc::new(glow)),
+        transform: Mat2d::IDENTITY,
+        cxform: Cxform::IDENTITY,
+        blend: BlendMode::Normal,
+    }));
+    // (its four points: long and thin, pinched in between them)
+    let mut m = Mesh::default();
+    m.vertices.push([cx, cy]);
+    for k in 0..8 {
+        let t = angle + k as f32 * std::f32::consts::TAU / 8.0;
+        let reach = if k % 2 == 0 { size } else { size * 0.16 };
+        m.vertices.push([cx + t.cos() * reach, cy + t.sin() * reach]);
+    }
+    for k in 0..8u32 {
+        m.indices.extend([0, k + 1, (k + 1) % 8 + 1]);
+    }
+    solid(out, m, [1.0, 1.0, 0.96], a);
 }
 
 /// The shop's suits button's picture: a hooded zip jacket (x and y 0 to 1): its pieces, filled together; then its
