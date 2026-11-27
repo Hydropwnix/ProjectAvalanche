@@ -442,7 +442,7 @@ impl Renderer {
             SHOP_TITLE_DRAWING.store(true, std::sync::atomic::Ordering::Relaxed);
             self.instance_drawn(lib, player, id, inh, &mut drawn);
             SHOP_TITLE_DRAWING.store(false, std::sync::atomic::Ordering::Relaxed);
-            gold_title(drawn, out);
+            gold_title(drawn, out, credit_images(lib));
             return;
         }
         // (the full list's grid (the 3D Rider Select mod): only the cells over the list's own width drawn, not those
@@ -4236,6 +4236,13 @@ pub fn ensure_shop_icon(lib: &mut Library) {
         let key = Arc::as_ptr(&lib.images()[id]) as usize;
         if let Ok(mut s) = LOCK_ICON.lock() {
             *s = Some((id, key));
+        }
+    }
+    if credit_images(lib).is_none() {
+        let ids = [credit_coin_picture(false), credit_coin_picture(true), glint_picture()].map(|p| lib.insert_image(p));
+        let kept = ids.map(|id| (id, Arc::as_ptr(&lib.images()[id]) as usize));
+        if let Ok(mut s) = CREDIT_ICONS.lock() {
+            *s = Some(kept);
         }
     }
     if shop_icon_images(lib).is_some() {
@@ -11178,7 +11185,7 @@ const SHOP_TITLE_SHINE_SWEEP: f32 = 0.8;
 /// The shop's title as drawn (its draws, as the window has them) made gold, larger (from its left edge, about its
 /// middle) and bold (drawn again a little either side), and a bright band sweeping across it (the title drawn again
 /// in the shine's colour, inside the band).
-fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
+fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>, pictures: Option<[crate::library::ImageId; 3]>) {
     let mut b = RectF::EMPTY;
     for c in &drawn {
         if let Command::Draw(d) = c {
@@ -11248,7 +11255,7 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
     let coin_r = letters * 0.3;
     let coin_x = b.x0 + b.width() * SHOP_TITLE_SCALE + w + letters * 0.18 + coin_r;
     let cy = caps_mid;
-    credit_coin(out, coin_x, cy, coin_r, SHOP_TITLE_GOLD, alpha, false);
+    credit_coin(out, pictures, coin_x, cy, coin_r, SHOP_TITLE_GOLD, alpha, false);
     let elapsed = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
     // (the shine: a slanted band crossing the title and its coin, then a rest)
     let t = elapsed % SHOP_TITLE_SHINE_EVERY;
@@ -11286,73 +11293,171 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
         for dx in [-w, w, 0.0] {
             out.extend(tinted(SHOP_TITLE_SHINE, dx));
         }
-        credit_coin(out, coin_x, cy, coin_r, SHOP_TITLE_SHINE, alpha, true);
+        credit_coin(out, pictures, coin_x, cy, coin_r, SHOP_TITLE_SHINE, alpha, true);
         out.extend([Command::MaskPopBegin, Command::Draw(clip), Command::MaskPopEnd]);
     }
     // (a glint at the coin's top right: a four-pointed star turning, shrinking and growing as it turns)
     let spin = elapsed * 2.2;
     let beat = 0.5 + 0.5 * (elapsed * 3.3).sin();
-    let size = coin_r * (0.28 + 0.42 * beat) * (1.0 + 1.3 * flare);
-    glint(out, gx, gy, size, spin, (alpha * (0.55 + 0.45 * beat + 0.45 * flare)).min(alpha));
+    let size = coin_r * (0.42 + 0.5 * beat) * (1.0 + 1.2 * flare);
+    glint(out, pictures, gx, gy, size, spin, (alpha * (0.55 + 0.45 * beat + 0.45 * flare)).min(alpha));
 }
 
-/// The credit symbol: a coin (`r` its radius) in a colour, the credits' symbol struck on it in a darker shade, as the
-/// game's own (and the shop button's coins') have it: a bold half ring round its left side, a little in from its edge,
-/// its ends cut straight just left of its middle (`flat`: one colour, for the shine over it).
-fn credit_coin(out: &mut Vec<Command>, cx: f32, cy: f32, r: f32, colour: [f32; 3], a: f32, flat: bool) {
-    let dark = if flat { colour } else { [colour[0] * 0.62, colour[1] * 0.55, colour[2] * 0.35] };
+/// The credit coin's pictures (its colours; its shape alone, for the shine), and the glint's, in the library (and the
+/// pictures they were, to know they're still there).
+static CREDIT_ICONS: std::sync::Mutex<Option<[(crate::library::ImageId, usize); 3]>> = std::sync::Mutex::new(None);
+const CREDIT_PX: u32 = 192;
+const GLINT_PX: u32 = 160;
+
+fn credit_images(lib: &Library) -> Option<[crate::library::ImageId; 3]> {
+    let kept = CREDIT_ICONS.lock().ok().and_then(|s| *s)?;
+    let here = |(id, key): (crate::library::ImageId, usize)| lib.images().get(id).is_some_and(|i| Arc::as_ptr(i) as usize == key);
+    kept.iter().all(|k| here(*k)).then(|| kept.map(|k| k.0))
+}
+
+/// The credit coin as a picture, drawn smooth (each pixel 6 by 6 points): a gold face lit from its top left, a fine
+/// darker edge round it, the credits' symbol struck in it (a bold half ring round its left, its ends cut straight just
+/// left of its middle) in a deeper gold with a light edge under it. `shape`: white, its shape alone.
+fn credit_coin_picture(shape: bool) -> crate::image::ImageData {
+    let n = CREDIT_PX;
+    const SS: u32 = 6;
+    let mut rgba = vec![0u8; (n * n * 4) as usize];
+    let gold = SHOP_TITLE_GOLD;
+    for py in 0..n {
+        for px in 0..n {
+            let (mut sum, mut cover) = ([0.0f32; 3], 0u32);
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    // (-1 to 1 across the picture; the coin's edge at 0.96)
+                    let u = ((px as f32 + (sx as f32 + 0.5) / SS as f32) / n as f32) * 2.0 - 1.0;
+                    let v = ((py as f32 + (sy as f32 + 0.5) / SS as f32) / n as f32) * 2.0 - 1.0;
+                    let rho = u.hypot(v) / 0.96;
+                    if rho > 1.0 {
+                        continue;
+                    }
+                    cover += 1;
+                    let c = if shape {
+                        [1.0, 1.0, 1.0]
+                    } else {
+                        // (lit from the top left: lighter there, deeper to the bottom right)
+                        let lit = 1.0 + 0.16 * (-(u + v) * 0.7071);
+                        let mut c = gold.map(|g| (g * lit).min(1.0));
+                        let (cu, cv) = (u / 0.96, v / 0.96);
+                        if rho > 0.9 {
+                            // (its edge: a darker band)
+                            c = [c[0] * 0.78, c[1] * 0.68, c[2] * 0.5];
+                        } else if (0.533..=0.757).contains(&rho) && cu <= -0.043 {
+                            // (the symbol: struck deeper)
+                            c = [gold[0] * 0.66, gold[1] * 0.56, gold[2] * 0.32];
+                        } else if (0.757..=0.80).contains(&rho) && cu <= -0.043 && cv > 0.0 {
+                            // (the light edge of its cut, below it)
+                            c = [1.0, 0.92, 0.6];
+                        }
+                        c
+                    };
+                    for k in 0..3 {
+                        sum[k] += c[k];
+                    }
+                }
+            }
+            if cover == 0 {
+                continue;
+            }
+            let i = ((py * n + px) * 4) as usize;
+            for k in 0..3 {
+                rgba[i + k] = (sum[k] / cover as f32 * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+            rgba[i + 3] = (cover * 255 / (SS * SS)) as u8;
+        }
+    }
+    crate::image::ImageData { width: n, height: n, rgba, source: "port: credit coin".into() }
+}
+
+/// The glint as a picture: a white four-pointed star, its points long and fine, a soft light round its middle; smooth.
+fn glint_picture() -> crate::image::ImageData {
+    let n = GLINT_PX;
+    let mut rgba = vec![0u8; (n * n * 4) as usize];
+    for py in 0..n {
+        for px in 0..n {
+            let u = (px as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let v = (py as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            // (each point: bright along its axis, thinning to nothing at its tip)
+            let ray = |along: f32, across: f32| -> f32 {
+                let a = along.abs();
+                if a >= 1.0 {
+                    return 0.0;
+                }
+                let width = 0.075 * (1.0 - a).powf(1.4) + 0.004;
+                (1.0 - (across.abs() / width)).clamp(0.0, 1.0).powf(0.8) * (1.0 - a).powf(0.35)
+            };
+            let star = ray(u, v).max(ray(v, u));
+            let r = u.hypot(v);
+            let glow = (1.0 - r / 0.55).clamp(0.0, 1.0).powi(2) * 0.6;
+            let core = (1.0 - r / 0.12).clamp(0.0, 1.0);
+            let a = star.max(glow).max(core).clamp(0.0, 1.0);
+            let i = ((py * n + px) * 4) as usize;
+            // (white at its middle and along its points, a warm light round it)
+            let warm = (glow * (1.0 - star.max(core))).clamp(0.0, 1.0);
+            rgba[i] = 255;
+            rgba[i + 1] = (255.0 * (1.0 - 0.06 * warm)) as u8;
+            rgba[i + 2] = (255.0 * (1.0 - 0.35 * warm)) as u8;
+            rgba[i + 3] = (a * 255.0).round() as u8;
+        }
+    }
+    crate::image::ImageData { width: n, height: n, rgba, source: "port: glint".into() }
+}
+
+/// A picture of the library's (`px` its size) drawn smooth, its middle at (`cx`, `cy`), `size` across, turned `angle`,
+/// tinted (`tint`, its alpha with it).
+fn picture_at(out: &mut Vec<Command>, image: crate::library::ImageId, px: u32, cx: f32, cy: f32, size: f32, angle: f32, tint: [f32; 4]) {
+    let k = size / px as f32;
+    let (c, s) = (angle.cos(), angle.sin());
+    let rot = Mat2d { a: c, b: s, c: -s, d: c, tx: 0.0, ty: 0.0 };
+    let matrix = Mat2d::translate(cx, cy).mul(&rot).mul(&Mat2d::scale(k, k)).mul(&Mat2d::translate(-(px as f32) * 0.5, -(px as f32) * 0.5));
+    let p = px as f32;
+    let corners = [(0.0, 0.0), (p, 0.0), (p, p), (0.0, p)].map(|(x, y)| {
+        let (x, y) = matrix.apply(x, y);
+        [x, y]
+    });
+    let mesh = Mesh { vertices: corners.to_vec(), indices: vec![0, 1, 2, 0, 2, 3], paint: Vec::new() };
+    out.push(Command::Draw(DrawItem {
+        mesh: Arc::new(mesh),
+        paint: Paint::Bitmap { bitmap: crate::library::BitmapDef::of_rect(image, [0, 0, px, px]), matrix, repeat: false, smooth: true },
+        transform: Mat2d::IDENTITY,
+        cxform: Cxform { mult: tint, add: [0.0; 4] },
+        blend: BlendMode::Normal,
+    }));
+}
+
+/// The credit symbol on a coin (`r` its radius), as its picture (smooth); the shine's (`flat`) its shape alone in the
+/// shine's colour. No pictures yet: plain shapes meanwhile.
+#[allow(clippy::too_many_arguments)]
+fn credit_coin(
+    out: &mut Vec<Command>,
+    pictures: Option<[crate::library::ImageId; 3]>,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    colour: [f32; 3],
+    a: f32,
+    flat: bool,
+) {
+    // (the picture's coin 0.96 of it across)
+    if let Some(p) = pictures {
+        let (image, tint) = if flat { (p[1], [colour[0], colour[1], colour[2], a]) } else { (p[0], [1.0, 1.0, 1.0, a]) };
+        picture_at(out, image, CREDIT_PX, cx, cy, r * 2.0 / 0.96, 0.0, tint);
+        return;
+    }
     solid(out, ellipse_fill(cx, cy, r, r), colour, a);
-    // (the band: 0.533 to 0.757 of the coin's radius out, its ends on the line 0.043 of it left of the middle)
-    let (outer, inner, cut) = (r * 0.757, r * 0.533, r * 0.043);
-    let end_o = (-cut / outer).acos();
-    let end_i = (-cut / inner).acos();
-    const N: u32 = 64;
-    let mut m = Mesh::default();
-    for k in 0..=N {
-        let f = k as f32 / N as f32;
-        let to = end_o + (std::f32::consts::TAU - 2.0 * end_o) * f;
-        let ti = end_i + (std::f32::consts::TAU - 2.0 * end_i) * f;
-        m.vertices.push([cx + to.cos() * outer, cy + to.sin() * outer]);
-        m.vertices.push([cx + ti.cos() * inner, cy + ti.sin() * inner]);
-    }
-    for k in 0..N {
-        let (o0, i0, o1, i1) = (2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3);
-        m.indices.extend([o0, o1, i0, i0, o1, i1]);
-    }
-    solid(out, m, dark, a);
 }
 
-/// A glint: a four-pointed star (`size` its points' reach) turned `angle`, a soft light round its middle.
-fn glint(out: &mut Vec<Command>, cx: f32, cy: f32, size: f32, angle: f32, a: f32) {
+/// A glint (`size` its points' reach) turned `angle`: its picture, smooth.
+fn glint(out: &mut Vec<Command>, pictures: Option<[crate::library::ImageId; 3]>, cx: f32, cy: f32, size: f32, angle: f32, a: f32) {
     if size <= 0.0 || a <= 0.0 {
         return;
     }
-    let glow = shape::GradientPaint {
-        kind: shape::GradientKind::Radial,
-        matrix: Mat2d::translate(cx, cy).mul(&Mat2d::scale(size * 0.9 / 16384.0, size * 0.9 / 16384.0)),
-        spread: 0,
-        interpolation: 0,
-        stops: vec![(0.0, [1.0, 0.97, 0.85, a * 0.55]), (0.4, [1.0, 0.92, 0.6, a * 0.2]), (1.0, [1.0, 0.9, 0.5, 0.0])],
-    };
-    out.push(Command::Draw(DrawItem {
-        mesh: Arc::new(ellipse_fill(cx, cy, size * 0.9, size * 0.9)),
-        paint: Paint::Gradient(Arc::new(glow)),
-        transform: Mat2d::IDENTITY,
-        cxform: Cxform::IDENTITY,
-        blend: BlendMode::Normal,
-    }));
-    // (its four points: long and thin, pinched in between them)
-    let mut m = Mesh::default();
-    m.vertices.push([cx, cy]);
-    for k in 0..8 {
-        let t = angle + k as f32 * std::f32::consts::TAU / 8.0;
-        let reach = if k % 2 == 0 { size } else { size * 0.16 };
-        m.vertices.push([cx + t.cos() * reach, cy + t.sin() * reach]);
-    }
-    for k in 0..8u32 {
-        m.indices.extend([0, k + 1, (k + 1) % 8 + 1]);
-    }
-    solid(out, m, [1.0, 1.0, 0.96], a);
+    let Some(p) = pictures else { return };
+    picture_at(out, p[2], GLINT_PX, cx, cy, size * 2.0, angle, [1.0, 1.0, 1.0, a]);
 }
 
 /// The shop's suits button's picture: a hooded zip jacket (x and y 0 to 1): its pieces, filled together; then its
