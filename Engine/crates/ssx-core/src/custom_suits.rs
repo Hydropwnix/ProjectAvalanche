@@ -305,11 +305,10 @@ pub fn known_designs(piece: usize) -> bool {
     piece < PIECES.len() && piece != GOGGLES
 }
 
-/// A rider's part's piece (`piece_of`), its others' slots known: a rider with no hair or headgear has their hat drawn
-/// on their head (Mac's beanie, Travis' cap): its head the Hat (only its hat's parts coloured, as its known design has
-/// them: its face none).
-pub fn piece_in(slot: &str, slots: &[String]) -> Option<usize> {
-    piece_of(slot).or_else(|| (slot == "head" && !slots.iter().any(|s| piece_of(s) == Some(HAT))).then_some(HAT))
+/// A rider's part's piece (`piece_of`), its others' slots known. (A head is none: its hair barely seen under a hat
+/// (Mac's, Travis'), its face never coloured.)
+pub fn piece_in(slot: &str, _slots: &[String]) -> Option<usize> {
+    piece_of(slot)
 }
 
 /// Whether a piece's design's parts are solid areas of its picture (goggles: their lens, their frame): thin lines and
@@ -330,28 +329,16 @@ pub fn set_head_names(names: (&'static str, &'static str)) {
 
 /// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
 const HAIR_HATS: [&str; 3] = ["moby_hair", "dlcmoby_hair", "dlckaori_hair"];
-/// Headlamps that are caps, hats (a beanie with the lamp on it) and helmets, by their known designs (others: the lamp
-/// on its strap alone).
-const HEADLAMP_CAPS: [&str; 2] = ["travis_headlamp", "tyler_headlamp"];
-const HEADLAMP_HATS: [&str; 3] = ["alex_headlamp", "elise_headlamp", "dlcmoby_headlamp"];
+/// Headlamps that are helmets, by their known designs (others: a hat, or the lamp on its strap round the head).
 const HEADLAMP_HELMETS: [&str; 2] = ["griff_headlamp", "kaori_headlamp"];
 
-/// A rider's hat's and helmet's rows' names: its hat's (its headgear's, its hair's or its head's (`hat_slot`), its
-/// known design `hat_design`) Hair if it's hair, else Hat (a headgear, hair that's a hat, and a hat drawn on the head:
-/// Mac's, Travis'); its headlamp's (known design `helmet_design`) Cap, Hat, Helmet or Headlamp as it is (Headwear if
-/// its hat's row is a Hat already).
+/// A rider's hat's and helmet's rows' names: its hat's (its headgear's or its hair's (`hat_slot`), its known design
+/// `hat_design`) Hair if it's hair, else Hat (a headgear, or hair that's a hat: Moby's beanie); its headlamp's (known
+/// design `helmet_design`) Helmet if it's one (or the rider's Hat row is a hat already), else Hat.
 pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, helmet_design: Option<&str>) -> (&'static str, &'static str) {
     let starts = |d: Option<&str>, list: &[&str]| d.is_some_and(|d| list.iter().any(|l| d.starts_with(l)));
     let hat = if hat_slot == Some("hair") && !starts(hat_design, &HAIR_HATS) { "Hair" } else { "Hat" };
-    let helmet = if starts(helmet_design, &HEADLAMP_HELMETS) {
-        "Helmet"
-    } else if starts(helmet_design, &HEADLAMP_CAPS) {
-        "Cap"
-    } else if starts(helmet_design, &HEADLAMP_HATS) {
-        if hat == "Hat" { "Headwear" } else { "Hat" }
-    } else {
-        "Headlamp"
-    };
+    let helmet = if starts(helmet_design, &HEADLAMP_HELMETS) || (hat_slot.is_some() && hat == "Hat") { "Helmet" } else { "Hat" };
     (hat, helmet)
 }
 

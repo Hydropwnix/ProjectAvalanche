@@ -652,8 +652,8 @@ fn suit_coverage(picture: &Handle<Image>, w: u32, h: u32) -> Option<Vec<bool>> {
 /// The riders' (and the Retro riders') suits' pieces' designs (`suit_designs.bin`): how each of a piece's colours looks
 /// (a 16 by 16 picture of it), and each pixel's part of its design (a picture, 255 for none). Jackets, pants and oxygen
 /// tanks worked out by comparing their colours (the pixels that change together a part; what never changes none);
-/// gloves, boots, pads, packs, hair and hats from their one picture (its colours apart, its shading not); Mac's and
-/// Travis' heads their hair alone (their faces none).
+/// gloves, boots, pads, packs, hair, hats and headlamps from their one picture (its colours apart, its shading not);
+/// Travis' printed jacket and pants their print's black and white a part too.
 static SUIT_DESIGNS: &[u8] = include_bytes!("suit_designs.bin");
 
 /// A known design's (`SUIT_DESIGNS`) parts for a picture (`w` by `h`), if it's one of its colours: its name and each
