@@ -328,7 +328,7 @@ impl Library {
             }
             match image::load(self.fs.as_ref(), &source) {
                 Ok(img) => {
-                    self.images[i] = Arc::new(img);
+                    self.images[i] = Arc::new(sharpen_button_icon(img));
                     n += 1;
                 }
                 Err(e) => self.log.push(format!("reloading {source}: {e:#}")),
@@ -464,7 +464,7 @@ impl Library {
         match loaded {
             Ok(img) => {
                 let id = self.images.len();
-                self.images.push(Arc::new(img));
+                self.images.push(Arc::new(sharpen_button_icon(img)));
                 self.image_by_path.insert(path.to_string(), id);
                 Some(id)
             }
@@ -517,6 +517,8 @@ impl Library {
         } else {
             (w, h)
         };
+        // (a controller button's picture: drawn from one made finer, at its own size)
+        let img = sharpen_button_icon(img);
         // A port addition (the HD Icons mod): the equipment's small icons drawn from a picture made finer (each texel
         // four, smoothly, its edges sharpened): drawn larger than they are, they're smooth, not blocky, till the one
         // rendered from the 3-D model takes their place.
@@ -874,7 +876,8 @@ impl Library {
                     };
                     let Some(img) = self.image_file(&path) else { continue };
                     let (w, h) = (self.images[img].width, self.images[img].height);
-                    if (w, h) != (u32::from(e.target_width), u32::from(e.target_height)) {
+                    let target = (u32::from(e.target_width), u32::from(e.target_height));
+                    if (w, h) != target && (w, h) != (target.0 * BUTTON_FINER, target.1 * BUTTON_FINER) {
                         self.log.push(format!(
                             "{key}: image {} is {w}×{h}, the tag says {}×{}",
                             e.file_name, e.target_width, e.target_height
@@ -936,6 +939,19 @@ impl Library {
 
 /// How many times finer an equipment icon is drawn from (see `finer`).
 const ICON_FINER: u32 = 2;
+/// A controller button's picture's texels made this many each way (the disc's are small: drawn larger than they are,
+/// they were blocky and soft).
+const BUTTON_FINER: u32 = 4;
+
+/// A port addition: a controller button's picture (`button_icons/`, the Xbox's and the PlayStation's) made finer
+/// (smoothly, its edges sharpened), to draw at its own size clean and sharp; any other picture as it is.
+pub fn sharpen_button_icon(img: ImageData) -> ImageData {
+    let is_button = img.source.to_ascii_lowercase().replace('\\', "/").contains("button_icons/");
+    if !is_button || img.width == 0 || img.height == 0 || img.width > 256 || img.height > 256 {
+        return img;
+    }
+    finer(&img, BUTTON_FINER)
+}
 
 /// A picture `k` times finer: each new texel from the 16 old ones round it (Catmull-Rom; colours weighed by their
 /// alpha, so edges don't darken), then sharpened a little (an unsharp mask), as smooth as the old picture can give.

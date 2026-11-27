@@ -4286,7 +4286,7 @@ fn ensure_playstation_icons(lib: &mut Library) {
     for (id, path) in found {
         match crate::image::load(lib.files(), &path) {
             Ok(img) => {
-                let ps = lib.insert_image(img);
+                let ps = lib.insert_image(crate::library::sharpen_button_icon(img));
                 kept.1.insert(id, ps);
             }
             Err(e) => eprintln!("playstation prompts: {path}: {e:#}"),
