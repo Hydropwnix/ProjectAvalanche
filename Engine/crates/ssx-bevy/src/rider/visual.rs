@@ -1408,7 +1408,8 @@ pub fn suit_regions(
         let pic = picture.and_then(|p| suit_piece_picture(p, piece));
         if let Some(a) = analyse_suit_part(images, &own, pic.as_deref(), piece) {
             out[piece] = a.regions.colours.clone();
-            if piece == cs::HAT {
+            // (a hat row only if it has colours: a head without its hat known (Travis') no Hat row)
+            if piece == cs::HAT && !a.regions.colours.is_empty() {
                 hat_slot = Some(slot.as_str());
                 hat_design = a.design.clone();
             } else if piece == cs::HELMET {
