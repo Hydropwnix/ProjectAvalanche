@@ -471,6 +471,8 @@ pub(super) fn showcase_system(
         state.previews_key.clear();
         None
     };
+    // (the gear steps themselves, not on the way between)
+    let gear_steps = gear;
     let gear = gear || between;
     let keys = sc::keys(fe);
     let highlighted = sc::highlighted(&fe.equipment);
@@ -563,7 +565,13 @@ pub(super) fn showcase_system(
     }
     // In the highlighted card's portrait (where the menus drew it last), when the rider there is ready.
     // (on the gear steps the menus draw the chosen rider's view where its card was: no list to lay out)
-    if gear {
+    // (the gear steps themselves (no list shown there): the chosen rider's card kept as the highlighted one, its
+    // portrait hidden, so the first frame back on the rider step (drawn before this runs again) draws its card with
+    // the rider's view in it, not its portrait for a moment)
+    if gear_steps {
+        ssx_core::rider_showcase::set_highlight_portrait(&state.riders[highlighted].portrait);
+        ssx_core::rider_showcase::set_list_order(Vec::new());
+    } else if gear {
         ssx_core::rider_showcase::set_highlight_portrait("");
         ssx_core::rider_showcase::set_list_order(Vec::new());
     } else {
@@ -584,7 +592,7 @@ pub(super) fn showcase_system(
     let slot = ssx_core::rider_showcase::slot();
     // (the highlighted card's portrait never shown: the card shows the rider in 3-D only, empty for the moment its
     // model takes to load (back from a run, say))
-    ssx_core::rider_showcase::set_portrait_hidden(!gear);
+    ssx_core::rider_showcase::set_portrait_hidden(!gear || gear_steps);
     if let (Some(c), Ok(w)) = (state.camera, windows.single())
         && let Ok(mut cam) = cameras.get_mut(c)
     {
