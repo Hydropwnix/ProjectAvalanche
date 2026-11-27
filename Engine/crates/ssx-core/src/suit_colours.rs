@@ -442,8 +442,8 @@ const SOLID_PIECE: f32 = 0.15;
 
 /// A picture whose design has thin lines drawn on its cloth (Mac's pants' stitched lines, a colour or a lighter or
 /// darker shade of the cloth's): its cloth's colours' parts (`regions`), and one more part after them for its lines,
-/// each pixel as much a line's as it stands out from the cloth just round it (`LINE_RADIUS` of the picture's size; the
-/// cloth's folds, wider than that, not lines). No lines found (fewer than `LINE_LEAST` of its cloth), its colours'
+/// its pixels standing out from the cloth just round them (`LINE_RADIUS` of the picture's size; the cloth's folds,
+/// wider than that, not lines), whole lines of them (`known_lines`, `clean_lines`), their edges soft. No lines found (fewer than `LINE_LEAST` of its cloth), its colours'
 /// parts alone (`regions_and_weights`).
 pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>) {
     let (wu, hu) = (w as usize, h as usize);
@@ -497,10 +497,13 @@ pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>
             line[i] = t * t * (3.0 - 2.0 * t) * edge;
         }
     }
-    // (a line's specks joined up: each pixel at least as much a line's as the pixels just round it are on the whole)
-    let joined = window(&|i| line[i], 1);
+    // (which pixels are lines, whole: a known picture's lines as drawn for it (`KNOWN_LINES`), else those standing out
+    // most, joined up, their specks dropped)
+    let lines = known_lines(&line, &cloth, wu, hu).unwrap_or_else(|| clean_lines(&line, wu, hu));
+    // (their edges soft: each pixel as much a line's as the lines round it are, a little past the line's own)
+    let soft = soften(&lines, wu, hu);
     for i in 0..n {
-        line[i] = line[i].max(joined[i] * cloth[i]).min(1.0);
+        line[i] = (soft[i] * 1.6).min(1.0) * cloth[i];
     }
     let cloth_n = cloth.iter().sum::<f32>().max(1.0);
     let share = line.iter().sum::<f32>() / cloth_n;
@@ -551,6 +554,156 @@ pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>
         o[k] = (l * 255.0).round() as u8;
     }
     (rg, wt)
+}
+
+/// Pictures whose lines are known, drawn for them: each one's lines (as `lines_drawn` reads them), how large they were
+/// drawn. Mac's pants' lines (the same on all his pants: found from all of them together, cleaner than any one's).
+const KNOWN_LINES: [(&[u8], usize, usize); 1] = [(include_bytes!("suit_lines/mac_pants.bin"), 1024, 1024)];
+
+/// Lines drawn: for each row, how many runs it has (2 bytes), then each run's length (2 bytes each), off and on in
+/// turn from off.
+fn lines_drawn(bytes: &[u8], w: usize, h: usize) -> Option<Vec<bool>> {
+    let mut out = vec![false; w * h];
+    let mut at = 0usize;
+    let mut next = || -> Option<usize> {
+        let v = u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]);
+        at += 2;
+        Some(usize::from(v))
+    };
+    for y in 0..h {
+        let runs = next()?;
+        let (mut x, mut on) = (0usize, false);
+        for _ in 0..runs {
+            let r = next()?;
+            if on {
+                out[y * w + x.min(w)..y * w + (x + r).min(w)].fill(true);
+            }
+            x += r;
+            on = !on;
+        }
+    }
+    Some(out)
+}
+
+/// A picture's lines, if they're ones known (`KNOWN_LINES`): its pixels standing out (`line`) far more on a known
+/// picture's lines than off them (its cloth).
+fn known_lines(line: &[f32], cloth: &[f32], w: usize, h: usize) -> Option<Vec<bool>> {
+    for &(bytes, kw, kh) in &KNOWN_LINES {
+        let Some(drawn) = lines_drawn(bytes, kw, kh) else { continue };
+        let at: Vec<bool> = (0..w * h).map(|i| drawn[(i / w * kh / h) * kw + (i % w) * kw / w]).collect();
+        let (mut on, mut on_n, mut off, mut off_n) = (0f32, 0f32, 0f32, 0f32);
+        for i in 0..w * h {
+            if at[i] {
+                on += line[i];
+                on_n += 1.0;
+            } else if cloth[i] > 0.0 {
+                off += line[i];
+                off_n += 1.0;
+            }
+        }
+        let (on, off) = (on / on_n.max(1.0), off / off_n.max(1.0));
+        if on > 0.15 && on > off.max(0.001) * 4.0 {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// A picture's lines found: its pixels standing out (`line`) much, and those beside them standing out some; pieces
+/// of them too small to be lines (specks of the cloth's weave) dropped; small gaps in them filled.
+fn clean_lines(line: &[f32], w: usize, h: usize) -> Vec<bool> {
+    let n = w * h;
+    let least = ((n as f32 / (1024.0 * 1024.0)) * 60.0).max(8.0) as usize;
+    let mut piece = vec![0u32; n];
+    let mut out = vec![false; n];
+    let mut stack = Vec::new();
+    let mut members = Vec::new();
+    let mut id = 0u32;
+    for start in 0..n {
+        if line[start] <= 0.3 || piece[start] != 0 {
+            continue;
+        }
+        id += 1;
+        piece[start] = id;
+        stack.push(start);
+        members.clear();
+        let mut strong = false;
+        while let Some(i) = stack.pop() {
+            members.push(i);
+            strong |= line[i] >= 0.8;
+            let (x, y) = (i % w, i / w);
+            for (dx, dy) in [(-1i32, -1i32), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                    continue;
+                }
+                let j = ny as usize * w + nx as usize;
+                if line[j] > 0.3 && piece[j] == 0 {
+                    piece[j] = id;
+                    stack.push(j);
+                }
+            }
+        }
+        if strong && members.len() >= least {
+            for &i in &members {
+                out[i] = true;
+            }
+        }
+    }
+    // (gaps filled: grown a pixel, then a pixel taken back off)
+    let grow = |m: &[bool], to: bool| -> Vec<bool> {
+        (0..n)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let mut any = false;
+                let mut all = true;
+                for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                    for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                        any |= m[ny * w + nx];
+                        all &= m[ny * w + nx];
+                    }
+                }
+                if to { any } else { all }
+            })
+            .collect()
+    };
+    grow(&grow(&out, true), false)
+}
+
+/// Lines' edges soft: each pixel the lines' share of the pixels round it, the nearer ones counted more.
+fn soften(lines: &[bool], w: usize, h: usize) -> Vec<f32> {
+    let k = [1.0f32, 2.0, 1.0];
+    let mut across = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut s = 0.0;
+            let mut t = 0.0;
+            for (j, kv) in k.iter().enumerate() {
+                let nx = x as i32 + j as i32 - 1;
+                if nx >= 0 && (nx as usize) < w {
+                    s += kv * f32::from(u8::from(lines[y * w + nx as usize]));
+                    t += kv;
+                }
+            }
+            across[y * w + x] = s / t;
+        }
+    }
+    let mut out = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut s = 0.0;
+            let mut t = 0.0;
+            for (j, kv) in k.iter().enumerate() {
+                let ny = y as i32 + j as i32 - 1;
+                if ny >= 0 && (ny as usize) < h {
+                    s += kv * across[ny as usize * w + x];
+                    t += kv;
+                }
+            }
+            out[y * w + x] = s / t;
+        }
+    }
+    out
 }
 
 /// How far round a pixel the cloth it's on is (of the picture's size), how much a pixel stands out from it (Lab) to
