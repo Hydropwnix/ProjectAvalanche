@@ -3371,12 +3371,15 @@ fn shop_button() -> Option<ShopButton> {
     SHOP_BUTTON.lock().ok().and_then(|b| *b)
 }
 
-/// Whether the mouse (a point of the stage, twips) is on the shop button.
-pub fn shop_button_at(at: (f32, f32)) -> bool {
+/// Whether the mouse (a point of the stage, twips) is on the shop button. While it has the highlight (`held`), a little
+/// way past its edges too, so the mouse resting on its edge doesn't pass the highlight back and forth between it and
+/// the option beside it.
+pub fn shop_button_at(at: (f32, f32), held: bool) -> bool {
     let Some(ShopButton { rect: r, alpha, .. }) = shop_button() else { return false };
     let Some(stage) = POINTER_MAP.lock().ok().and_then(|m| m.as_ref().map(|m| m.stage)) else { return false };
     let (x, y) = stage.apply(at.0, at.1);
-    alpha > 0.5 && r.contains(x, y)
+    let m = if held { (r.x1 - r.x0).min(r.y1 - r.y0) * 0.08 } else { 0.0 };
+    alpha > 0.5 && RectF::new(r.x0 - m, r.y0 - m, r.x1 + m, r.y1 + m).contains(x, y)
 }
 
 /// The shop's window's item information to be drawn again (the options' menu's chosen option put right for it).
@@ -5643,9 +5646,13 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         }
         // (the shop button, the event's tab and the Survival box shown no more than the options are: they fade in
         // with them)
-        let options_alpha = option("clipInstance_0")
-            .and_then(|o| option_part(o, "mcBackerContainer"))
-            .map_or(0.0, |b| shown_alpha(player, b));
+        // (the most shown of them: the highlighted one's box can be on its fading frames, the shop button not faded
+        // (nor out of the mouse's reach) as the highlight comes onto the Suit)
+        let options_alpha = ["clipInstance_0", "clipInstance_1", "clipInstance_2", "clipInstance_3"]
+            .into_iter()
+            .filter_map(|n| option(n).and_then(|o| option_part(o, "mcBackerContainer")))
+            .map(|b| shown_alpha(player, b))
+            .fold(0.0f32, f32::max);
         let faded = Vec::new();
         let tab = TAB.lock().ok().and_then(|t| *t);
         if let Ok(mut a) = OPTIONS_ALPHA.lock() {

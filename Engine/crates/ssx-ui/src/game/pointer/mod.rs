@@ -471,11 +471,16 @@ impl GameUi {
         }
         // (the Custom Event Menus mod: the shop button left of the Suit and the Board: highlighted under the mouse, a
         // click the shop; not the menus')
-        if crate::draw::render::shop_button_at(raw) {
-            let focused = self.fe.as_ref().is_some_and(|fe| fe.equipment.shop_focus);
+        let focused = self.fe.as_ref().is_some_and(|fe| fe.equipment.shop_focus);
+        if crate::draw::render::shop_button_at(raw, focused) {
             if moved && !focused {
                 self.fe_call(|fe, _| super::fe::equipment::set_shop_focus(fe, true));
             }
+            // (the options the mouse was last on let go of: their highlight isn't stepped back onto one of them (off the
+            // shop button) while the mouse is on it)
+            self.pointer.focus = None;
+            self.pointer.click = None;
+            self.pointer.slot = None;
             if left_down {
                 self.pointer.note("pointer: a click on the shop button".into());
                 self.fe_call(|fe, _| super::fe::equipment::open_shop(fe));
