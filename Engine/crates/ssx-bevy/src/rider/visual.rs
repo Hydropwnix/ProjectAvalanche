@@ -142,7 +142,7 @@ fn follow_player_suit(
         }
     }
     capture_suit_sources(&characters, &images, &rig.character_materials, &rig.character_slots);
-    set_suit_look(&mut characters, &mut images, &rig.character_materials, &rig.character_slots, Some(&look));
+    set_suit_look_run(&mut characters, &mut images, &rig.character_materials, &rig.character_slots, Some(&look));
 }
 
 /// The Custom Event Menus mod: a rider's board's parts (those of its materials shaded as a board's) given a glow round
@@ -535,7 +535,7 @@ fn spawn_rider(
             }
             info!("Ride: a glowing suit: its glowing parts lit");
         }
-        set_suit_look(
+        set_suit_look_run(
             &mut characters,
             &mut images,
             &rig.character_materials,
@@ -799,6 +799,39 @@ pub fn set_suit_look(
     slots: &[String],
     look: Option<&ssx_core::custom_suits::Look>,
 ) {
+    suit_look(characters, images, materials, slots, look, false);
+}
+
+/// `set_suit_look` for a run (the screen tone mapped: a glow in the look's colour drawn to reach the screen in that
+/// colour, as a board's is).
+pub fn set_suit_look_run(
+    characters: &mut Assets<CharacterMaterial>,
+    images: &mut Assets<Image>,
+    materials: &[Handle<CharacterMaterial>],
+    slots: &[String],
+    look: Option<&ssx_core::custom_suits::Look>,
+) {
+    suit_look(characters, images, materials, slots, look, true);
+}
+
+/// A suit part's flags (its material's `params.glow.w`): 1 its finish's specular map, 2 its glow in a look's colour
+/// (drawn as a board's glow is: on the screen in that colour), 4 in a run (the screen tone mapped).
+const SUIT_FINISH: u32 = 1;
+const SUIT_GLOW_COLOUR: u32 = 2;
+const SUIT_IN_RUN: u32 = 4;
+
+fn suit_flags(w: f32) -> u32 {
+    if w.is_finite() && w > 0.0 { w.round() as u32 } else { 0 }
+}
+
+fn suit_look(
+    characters: &mut Assets<CharacterMaterial>,
+    images: &mut Assets<Image>,
+    materials: &[Handle<CharacterMaterial>],
+    slots: &[String],
+    look: Option<&ssx_core::custom_suits::Look>,
+    run: bool,
+) {
     use ssx_core::custom_suits as cs;
     let Ok(mut drawn) = SUIT_DRAWN.lock() else { return };
     let drawn = drawn.get_or_insert_with(std::collections::HashMap::new);
@@ -863,6 +896,7 @@ pub fn set_suit_look(
         }
         let Some(now) = characters.get(m).map(|c| c.extension.params.glow) else { continue };
         let base = entry.map_or(now, |e| e.0);
+        let mut coloured = false;
         let glow = match want_glow {
             Some(c) => {
                 // (as strong as the part glowed when it was made (before a suit that doesn't glow turned it off))
@@ -874,6 +908,7 @@ pub fn set_suit_look(
                 if strength <= 0.0 || !masked {
                     base
                 } else {
+                    coloured = true;
                     let lin = c.map(|v| (f32::from(v) / 255.0).powf(2.2));
                     let top = lin[0].max(lin[1]).max(lin[2]).max(1e-4);
                     bevy::math::Vec4::new(lin[0] / top * strength, lin[1] / top * strength, lin[2] / top * strength, base.w)
@@ -883,7 +918,8 @@ pub fn set_suit_look(
         };
         if let Some(mut c) = characters.get_mut(m) {
             // (its `w` (a custom suit's finish's flag) as it is)
-            c.extension.params.glow = glow.truncate().extend(now.w);
+            let flags = (suit_flags(now.w) & !SUIT_GLOW_COLOUR) | if coloured { SUIT_GLOW_COLOUR } else { 0 };
+            c.extension.params.glow = glow.truncate().extend(flags as f32);
         }
         glows.insert(id, (base, want_glow));
     }
@@ -920,10 +956,24 @@ pub fn set_suit_look(
         };
         if let Some(mut c) = characters.get_mut(m) {
             c.extension.specular = made;
-            c.extension.params.glow.w = if want.is_empty() { 0.0 } else { 1.0 };
+            let flags = (suit_flags(c.extension.params.glow.w) & !SUIT_FINISH) | if want.is_empty() { 0 } else { SUIT_FINISH };
+            c.extension.params.glow.w = flags as f32;
         }
         info!("custom suit: the {slot}'s finish {}", if want.is_empty() { "as it is" } else { want.as_str() });
         specs.insert(id, (original, want));
+    }
+    // (each part told whether it's in a run (its glow drawn through the screen's tone map) or the menus' 3-D view)
+    for (m, slot) in materials.iter().zip(slots) {
+        if cs::piece_of(slot).is_none() {
+            continue;
+        }
+        let Some(now) = characters.get(m).map(|c| c.extension.params.glow.w) else { continue };
+        let flags = (suit_flags(now) & !SUIT_IN_RUN) | if run { SUIT_IN_RUN } else { 0 };
+        if suit_flags(now) != flags
+            && let Some(mut c) = characters.get_mut(m)
+        {
+            c.extension.params.glow.w = flags as f32;
+        }
     }
 }
 

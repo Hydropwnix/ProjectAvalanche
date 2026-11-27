@@ -365,26 +365,6 @@ impl GameUi {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_recent(fe, i, false));
                 }
             }
-            // (the favourite colours under them: the same)
-            if wheel && let Some(i) = crate::draw::render::colour_favourite_at(raw) {
-                if left_down {
-                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_favourite(fe, i, true));
-                    left_down = false;
-                } else if moved {
-                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_favourite(fe, i, false));
-                }
-            }
-            // (right-clicked, a recent or favourite colour: a favourite, or no longer (as Y does), not back)
-            let mut right_down = right_down;
-            if wheel && right_down {
-                let recent = crate::draw::render::colour_recent_at(raw).and_then(|i| ssx_core::board_glow::recent().get(i).copied());
-                let favourite =
-                    crate::draw::render::colour_favourite_at(raw).and_then(|i| ssx_core::board_glow::favourites().get(i).copied());
-                if let Some(c) = recent.or(favourite) {
-                    self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_toggle_favourite(fe, c));
-                    right_down = false;
-                }
-            }
             // (a custom suit's piece's swatches (each part of its design's colour): one pointed at highlighted, clicked
             // its colour's wheel opened)
             if let Some((r, k)) = crate::draw::render::perk_menu_swatch_at(raw) {
@@ -402,7 +382,6 @@ impl GameUi {
                 && !latch.down[0]
                 && row.is_none()
                 && crate::draw::render::colour_recent_at(raw).is_none()
-                && crate::draw::render::colour_favourite_at(raw).is_none()
             {
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_unhover(fe));
             }

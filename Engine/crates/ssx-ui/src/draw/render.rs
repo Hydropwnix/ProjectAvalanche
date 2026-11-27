@@ -10768,8 +10768,8 @@ impl Renderer {
         let recents = if wheel.is_some() { ssx_core::board_glow::recent() } else { Vec::new() };
         let chip = (row_h * 0.62).round();
         let recent_room = if recents.is_empty() { 0.0 } else { label_h + chip + pad * 0.8 };
-        // (and the favourite ones under those (Y on a swatch marks one))
-        let favourites = if wheel.is_some() { ssx_core::board_glow::favourites() } else { Vec::new() };
+        // (no favourite colours' row any more: taken out)
+        let favourites: Vec<[u8; 3]> = Vec::new();
         let favourite_room = if favourites.is_empty() { 0.0 } else { label_h + chip + pad * 0.8 };
         let wheel_h = if wheel.is_some() { wheel_d + pad * 1.5 + slider_room + recent_room + favourite_room } else { 0.0 };
         let swatch_w = if wheel.is_some() { row_h * 1.2 } else { 0.0 };
@@ -10978,10 +10978,9 @@ impl Renderer {
             if let Ok(mut d) = FINISH_DRAWN.lock() {
                 *d = finish_drawn;
             }
-            // (the recent colours: "Recent" over a row of swatches, the latest first; then the favourite ones:
-            // "Favorites" over theirs. The one the keys (or the mouse) are on edged; a favourite among the recent
-            // ones marked with a small star at its corner)
-            let mut swatch_row = |this: &mut Self, layers: &mut TextLayers, name: &str, list: &[[u8; 3]], top: f32, base_focus: usize, marks: bool| {
+            // (the recent colours: "Recent" over a row of swatches, the latest first. The one the keys (or the mouse)
+            // are on edged)
+            let mut swatch_row = |this: &mut Self, layers: &mut TextLayers, name: &str, list: &[[u8; 3]], top: f32, base_focus: usize, _marks: bool| {
                 let mut chips = Vec::with_capacity(list.len());
                 if list.is_empty() {
                     return chips;
@@ -11008,10 +11007,6 @@ impl Renderer {
                         highlight_rect(out, at, alpha);
                     } else {
                         solid(out, inner_ring(at, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
-                    }
-                    if marks && ssx_core::board_glow::is_favourite(*c) {
-                        let st = (chip * 0.42).max(6.0);
-                        star(out, at.x1 - st * 0.35, at.y0 + st * 0.35, st * 0.5, [1.0, 0.86, 0.35], alpha);
                     }
                     chips.push(at);
                 }

@@ -930,7 +930,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             // `METAL_FOCUS`)
             let slider = matches!(menu.part, FormPart::SuitWheel(..));
             let recents = ssx_core::board_glow::recent();
-            let favourites = ssx_core::board_glow::favourites();
+            // (no favourite colours' row any more: taken out)
+            let favourites: Vec<[u8; 3]> = Vec::new();
             // (under the sliders: the recent colours, then the favourite ones, then the rows; each there only if it
             // has any)
             let first_favourite = if favourites.is_empty() { 2 } else { FAVOURITE_FOCUS };
@@ -949,7 +950,6 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             let cursor = &mut menu.cursor;
             let mut look = menu.suit.as_mut().map(|f| &mut f.look);
             let mut moved = true;
-            let mut toggled: Option<([u8; 3], bool)> = None;
             // (a finish's slider moved a step: the part's (and every part coloured with it))
             let mut bump = |which: u8, step: i32| {
                 let (Some((p, r)), Some(look)) = (finish_of, look.as_deref_mut()) else { return };
@@ -1028,24 +1028,6 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     *focus = 2;
                     *cursor = 0;
                 }
-                // (Y on a recent or favourite colour: a favourite, or no longer; on the wheel, its colour as picked)
-                (Button::DigitalThree, f) if is_recent(f) || is_favourite_focus(f) || f == 0 || f == WHEEL_ACTIVE => {
-                    let c = if f == 0 || f == WHEEL_ACTIVE { wheel_colour } else { swatch_focused(f) };
-                    if let Some(c) = c {
-                        let now = ssx_core::board_glow::toggle_favourite(c);
-                        toggled = Some((c, now));
-                        // (the last favourite taken out from under the keys: onto the one before, or out of the row)
-                        if is_favourite_focus(f) {
-                            let left = ssx_core::board_glow::favourites().len();
-                            if left == 0 {
-                                *focus = 2;
-                                *cursor = 0;
-                            } else if usize::from(f - FAVOURITE_FOCUS) >= left {
-                                *focus = FAVOURITE_FOCUS + left as u8 - 1;
-                            }
-                        }
-                    }
-                }
                 (Button::DigitalOne, f) if is_recent(f) || is_favourite_focus(f) => {
                     // (taken: the wheel at it, onto Confirm)
                     if let Some(c) = swatch_focused(f) {
@@ -1080,14 +1062,6 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     return true;
                 }
                 _ => return true,
-            }
-            if let Some((c, now)) = toggled {
-                fe.note(format!(
-                    "equipment: colour #{} {}",
-                    ssx_core::custom_suits::hex(c),
-                    if now { "a favourite" } else { "no longer a favourite" }
-                ));
-                fe.play_sound(if now { 2 } else { 0 });
             }
             if moved {
                 sync_perk_menu(fe);

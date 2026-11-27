@@ -150,8 +150,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // (the Custom Event Menus mod: a custom suit's finish: its specular map's blue its parts' metal (its green
         // already their gloss), when the map's its (`params.glow.w`): a metal's light its own colour, its shading
         // darker, its highlights stronger)
+        // (its flags (`params.glow.w`): 1 its finish's map, 2 its glow in a colour picked, 4 in a run)
+        let suit_flags = u32(round(max(params.glow.w, 0.0)));
         var metal = 0.0;
-        if params.glow.w > 0.5 {
+        if (suit_flags & 1u) != 0u {
             metal = s.b;
         }
         let peak = max(albedo.r, max(albedo.g, albedo.b));
@@ -168,7 +170,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let lum = dot(d.rgb, vec3(0.299, 0.587, 0.114));
             let pattern = 0.35 + 1.3 * lum;
             let facing = 0.55 + 0.45 * abs(dot(n, v));
-            col += e * pattern * facing * 0.7;
+            // (the Custom Event Menus mod: a glow in a colour picked from the wheel drawn as a board's sides' glow is:
+            // on the screen in its colour as picked (the tone map's pull of each channel towards white undone in a
+            // run; in the menus' 3-D view each channel no further than its share of the brightest), still following
+            // the cloth's pattern)
+            let peak = max(params.glow.r, max(params.glow.g, params.glow.b));
+            let tm = glow_tonemap;
+            let k = tm.exposure.x * tm.exposure.y;
+            let run = (suit_flags & 4u) != 0u;
+            if (suit_flags & 2u) != 0u && peak > 0.0 && (!run || (k > 0.0 && tm.hable_b.z > 0.0)) {
+                let hue = params.glow.rgb / peak;
+                let lit = clamp(pattern * facing * 0.8, 0.3, 1.0);
+                let amount = clamp(glow_mask * rider_dynamic().y, 0.0, 1.0);
+                if run {
+                    let shown = pow(hue, vec3(1.0 / 2.2)) * min(pow(lit, 1.0 / 2.2), 0.98);
+                    col = mix(col, tonemap_inverse(shown * shown, tm) / k, amount);
+                } else {
+                    col = mix(col, hue * lit, amount);
+                }
+            } else {
+                col += e * pattern * facing * 0.7;
+            }
         } else if effect == BOARD {
             col += params.board.y * glow_mask * rider_dynamic().y * albedo / max(light.misc.y, 1e-6);
             // (the Custom Event Menus mod: a glow round its sides, in the colour it was bought with (packed in
