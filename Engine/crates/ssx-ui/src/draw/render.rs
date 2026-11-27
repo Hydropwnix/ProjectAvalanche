@@ -240,15 +240,36 @@ impl Renderer {
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
         // (a shop item's picture: drawn, and where its pictures landed (window pixels) kept for its cell's switching
         // off when it's bought)
-        if !inh.mask
-            && !ICON_MEASURING.load(std::sync::atomic::Ordering::Relaxed)
-            && let Some(cell) = icon_cell(player, id)
-        {
+        // (the cell drawn whole (its masks too), its picture's draws among them marked)
+        if !inh.mask && !ICON_MEASURING.load(std::sync::atomic::Ordering::Relaxed) && store_cell(player, id) {
             let from = out.len();
             ICON_MEASURING.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut r) = ICON_RANGE.lock() {
+                *r = None;
+            }
             self.instance(lib, player, id, inh, out);
             ICON_MEASURING.store(false, std::sync::atomic::Ordering::Relaxed);
-            icon_drawn(cell, &out[from..]);
+            let range = ICON_RANGE.lock().ok().and_then(|mut r| r.take());
+            if let Some((a, b)) = range
+                && a >= from
+                && b <= out.len()
+            {
+                icon_drawn(id, &out[from..], a - from, b - from);
+            }
+            return;
+        }
+        if !inh.mask
+            && ICON_MEASURING.load(std::sync::atomic::Ordering::Relaxed)
+            && !ICON_DRAWING.load(std::sync::atomic::Ordering::Relaxed)
+            && player.get(id).is_some_and(|i| i.name == "mcIcon")
+        {
+            let from = out.len();
+            ICON_DRAWING.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.instance(lib, player, id, inh, out);
+            ICON_DRAWING.store(false, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut r) = ICON_RANGE.lock() {
+                *r = Some((from, out.len()));
+            }
             return;
         }
         // (the highlighted card while the rider's view's frame shrinks back into it, and a moment after: unseen, then
@@ -9340,43 +9361,78 @@ static ICONS_DRAWN: std::sync::Mutex<Option<HashMap<InstanceId, RectF>>> = std::
 /// An item's picture being drawn now (an `mcIcon` of a cell of a grid).
 static ICON_MEASURING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// An item's picture's cell's `mcCell` (a few levels up, in a grid's `clipInstance_<n>`), if `id` is one's picture.
-fn icon_cell(player: &Player, id: InstanceId) -> Option<InstanceId> {
-    let inst = player.get(id)?;
-    if inst.name != "mcIcon" {
-        return None;
-    }
-    let mut at = inst.parent;
-    for _ in 0..5 {
-        let a = at?;
-        let i = player.get(a)?;
-        if i.name == "mcCell" {
-            let in_grid = i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_"));
-            return in_grid.then_some(a);
-        }
-        at = i.parent;
-    }
-    None
+/// The draws of the cell's picture (`mcIcon`) among the commands, as the cell being measured is drawn.
+static ICON_RANGE: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+/// The picture being drawn (not measured again).
+static ICON_DRAWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A shop grid's cell's `mcCell` (in its `clipInstance_<n>`).
+fn store_cell(player: &Player, id: InstanceId) -> bool {
+    player.get(id).is_some_and(|i| {
+        i.name == "mcCell" && i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_"))
+    })
 }
 
-/// An item's picture drawn: where its pictures (its bitmaps; else all it drew) landed, kept by its cell's `mcCell`.
-fn icon_drawn(cell: InstanceId, drawn: &[Command]) {
+/// A draw's bounds (window pixels).
+fn draw_bounds(d: &DrawItem) -> Option<RectF> {
+    let mut r: Option<RectF> = None;
+    for v in &d.mesh.vertices {
+        let (x, y) = d.transform.apply(v[0], v[1]);
+        r = Some(match r {
+            Some(r) => RectF::new(r.x0.min(x), r.y0.min(y), r.x1.max(x), r.y1.max(y)),
+            None => RectF::new(x, y, x, y),
+        });
+    }
+    r
+}
+
+/// A cell drawn: where its picture shows (its draws `a..b` among them: their bounds, each cut to the masks over it
+/// (the picture's square cut to the cell's shape)), kept by the cell's `mcCell`.
+fn icon_drawn(cell: InstanceId, drawn: &[Command], a: usize, b: usize) {
+    let cut = |r: RectF, m: RectF| RectF::new(r.x0.max(m.x0), r.y0.max(m.y0), r.x1.min(m.x1), r.y1.min(m.y1));
+    let union = |r: Option<RectF>, n: RectF| match r {
+        Some(r) => RectF::new(r.x0.min(n.x0), r.y0.min(n.y0), r.x1.max(n.x1), r.y1.max(n.y1)),
+        None => n,
+    };
     let bounds = |pictures: bool| {
+        // (the masks in force: each its shapes' bounds; one being made, one being taken off)
+        let mut masks: Vec<RectF> = Vec::new();
+        let mut making: Option<Option<RectF>> = None;
+        let mut popping = false;
         let mut r: Option<RectF> = None;
-        for c in drawn {
-            let Command::Draw(d) = c else { continue };
-            if pictures && !matches!(d.paint, Paint::Bitmap { .. }) {
-                continue;
-            }
-            if d.cxform.mult[3] <= 0.01 {
-                continue;
-            }
-            for v in &d.mesh.vertices {
-                let (x, y) = d.transform.apply(v[0], v[1]);
-                r = Some(match r {
-                    Some(r) => RectF::new(r.x0.min(x), r.y0.min(y), r.x1.max(x), r.y1.max(y)),
-                    None => RectF::new(x, y, x, y),
-                });
+        for (i, c) in drawn.iter().enumerate() {
+            match c {
+                Command::MaskBegin => making = Some(None),
+                Command::MaskEnd => {
+                    if let Some(m) = making.take() {
+                        masks.push(m.unwrap_or(RectF::new(0.0, 0.0, 0.0, 0.0)));
+                    }
+                }
+                Command::MaskPopBegin => popping = true,
+                Command::MaskPopEnd => {
+                    popping = false;
+                    masks.pop();
+                }
+                Command::Draw(d) => {
+                    if popping {
+                        continue;
+                    }
+                    let Some(db) = draw_bounds(d) else { continue };
+                    if let Some(m) = making.as_mut() {
+                        *m = Some(union(*m, db));
+                        continue;
+                    }
+                    if i < a || i >= b || d.cxform.mult[3] <= 0.01 {
+                        continue;
+                    }
+                    if pictures && !matches!(d.paint, Paint::Bitmap { .. }) {
+                        continue;
+                    }
+                    let shown = masks.iter().fold(db, |r, m| cut(r, *m));
+                    if shown.x1 - shown.x0 > 1.0 && shown.y1 - shown.y0 > 1.0 {
+                        r = Some(union(r, shown));
+                    }
+                }
             }
         }
         r.filter(|r| r.x1 - r.x0 > 2.0 && r.y1 - r.y0 > 2.0)
