@@ -11241,9 +11241,13 @@ fn gold_title(drawn: Vec<Command>, out: &mut Vec<Command>) {
         })
         .unwrap_or(1.0)
         .clamp(0.0, 1.0);
+    // (its middle level with the capitals' middle, not the drawn letters' (the "p" reaching below the line), as big
+    // as a capital a little under its height, just after the last letter)
     let letters = b.height() * SHOP_TITLE_SCALE;
-    let coin_r = letters * 0.46;
-    let coin_x = b.x0 + b.width() * SHOP_TITLE_SCALE + w + letters * 0.32 + coin_r;
+    let caps_mid = cy + (b.y0 + b.height() * 0.385 - cy) * SHOP_TITLE_SCALE;
+    let coin_r = letters * 0.3;
+    let coin_x = b.x0 + b.width() * SHOP_TITLE_SCALE + w + letters * 0.18 + coin_r;
+    let cy = caps_mid;
     credit_coin(out, coin_x, cy, coin_r, SHOP_TITLE_GOLD, alpha, false);
     let elapsed = PULSE_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
     // (the shine: a slanted band crossing the title and its coin, then a rest)
