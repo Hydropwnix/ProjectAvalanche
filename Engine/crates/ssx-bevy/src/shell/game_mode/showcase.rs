@@ -351,7 +351,10 @@ pub(super) fn showcase_system(
         && state.spin_for.is_some()
         && ui.fe.as_ref().is_some_and(|fe| fe.screen == ssx_ui::game::fe::screens::id::EQUIPMENT);
     ssx_core::rider_showcase::set_gear_view(gear || between);
-    let active = gear || rider_step || between;
+    // (a movie playing over the menus, the pre-launch stinger on the equipment screen say: the rider out of sight, its
+    // camera drawn over the movie's otherwise)
+    let movie = shell.movie.is_some();
+    let active = (gear || rider_step || between) && !movie;
     if !active {
         ssx_core::rider_showcase::set_portrait_hidden(false);
         ssx_core::rider_showcase::set_highlight_portrait("");
