@@ -17,14 +17,16 @@ use std::sync::Mutex;
 
 /// A suit's pieces, as the shop names them.
 /// (kept in this order: a look's kept so; the shop shows them in `SHOWN_ORDER`)
-pub const PIECES: [&str; 8] = ["Hat", "Goggles", "Jacket", "Pants", "Gloves", "Boots", "Backpack", "Pads"];
-/// The pieces as the shop lists them (the pads between the gloves and the boots).
-pub const SHOWN_ORDER: [usize; 8] = [0, 1, 2, 3, 4, 7, 5, 6];
+pub const PIECES: [&str; 9] = ["Hat", "Goggles", "Jacket", "Pants", "Gloves", "Boots", "Backpack", "Pads", "Helmet"];
+/// The pieces as the shop lists them (a helmet after the hat, the pads between the gloves and the boots).
+pub const SHOWN_ORDER: [usize; 9] = [0, 8, 1, 2, 3, 4, 7, 5, 6];
 pub const HAT: usize = 0;
 pub const GOGGLES: usize = 1;
 pub const JACKET: usize = 2;
 pub const PANTS: usize = 3;
 pub const PADS: usize = 7;
+/// A rider's helmet (their headlamp gear: a helmet or hat with a lamp on it), worn over their hair or hat.
+pub const HELMET: usize = 8;
 
 /// Parts of one piece's design that are another's (a rider's default suit's): coloured (and finished) with it, not
 /// listed with their own piece. Each: the rider, the piece and its part (0 the first), and the piece and part it's
@@ -61,6 +63,7 @@ pub fn piece_of(slot: &str) -> Option<usize> {
         "boots" => 5,
         "oxygentank" | "thermal" => 6,
         "protection" => 7,
+        "headlamp" => 8,
         _ => return None,
     })
 }
@@ -74,9 +77,9 @@ pub const REGIONS: usize = 4;
 /// folder), if it's an imported suit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Look {
-    pub colours: [[Option<[u8; 3]>; REGIONS]; 8],
+    pub colours: [[Option<[u8; 3]>; REGIONS]; 9],
     /// Each piece's parts' finish: how glossy (-100, glossy, to 100, matte; 0 as it is) and how metallic (0 to 100).
-    pub finish: [[(i8, u8); REGIONS]; 8],
+    pub finish: [[(i8, u8); REGIONS]; 9],
     pub glow: Option<[u8; 3]>,
     pub picture: Option<String>,
 }
@@ -99,8 +102,9 @@ fn parse_rgb(s: &str) -> Option<[u8; 3]> {
 /// its picture's file after a `|`.
 pub fn encode(look: &Look) -> String {
     let one = |c: &Option<[u8; 3]>| c.map_or_else(|| "-".to_string(), hex);
-    let colours: Vec<String> = look
-        .colours
+    // (the helmet's only if it has colours: a look without one kept as it was before there were helmets)
+    let pieces = if look.colours[HELMET].iter().all(Option::is_none) { HELMET } else { PIECES.len() };
+    let colours: Vec<String> = look.colours[..pieces]
         .iter()
         .map(|p| p.iter().map(one).collect::<Vec<_>>().join("/"))
         .chain(std::iter::once(format!("g={}", one(&look.glow))))
@@ -108,8 +112,11 @@ pub fn encode(look: &Look) -> String {
     let mut colours = colours.join(",");
     // (its finish, if it has one: `f=` each piece's parts' `gloss.metal` (a `/` between them, a `;` between pieces))
     if look.finish.iter().flatten().any(|f| *f != (0, 0)) {
-        let f: Vec<String> =
-            look.finish.iter().map(|p| p.iter().map(|(g, m)| format!("{g}.{m}")).collect::<Vec<_>>().join("/")).collect();
+        let pieces = if look.finish[HELMET].iter().all(|f| *f == (0, 0)) { HELMET } else { PIECES.len() };
+        let f: Vec<String> = look.finish[..pieces]
+            .iter()
+            .map(|p| p.iter().map(|(g, m)| format!("{g}.{m}")).collect::<Vec<_>>().join("/"))
+            .collect();
         colours.push_str(&format!(",f={}", f.join(";")));
     }
     match &look.picture {
@@ -312,19 +319,50 @@ pub fn solid_parts(piece: usize) -> bool {
     piece == GOGGLES
 }
 
-/// Whether the rider shown has hair where a hat would be (its Hat row named Hair).
-static HAT_IS_HAIR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The hat's and the helmet's rows' names for the rider shown (`head_names`).
+static HEAD_NAMES: Mutex<(&str, &str)> = Mutex::new(("Hat", "Helmet"));
 
-pub fn set_hat_is_hair(on: bool) {
-    HAT_IS_HAIR.store(on, std::sync::atomic::Ordering::Relaxed);
+pub fn set_head_names(names: (&'static str, &'static str)) {
+    if let Ok(mut n) = HEAD_NAMES.lock() {
+        *n = names;
+    }
 }
 
-/// A piece's name as the shop shows it (the hat's "Hair" if the rider has hair there).
+/// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
+const HAIR_HATS: [&str; 3] = ["moby_hair", "dlcmoby_hair", "dlckaori_hair"];
+/// Headlamps that are caps, hats (a beanie with the lamp on it) and helmets, by their known designs (others: the lamp
+/// on its strap alone).
+const HEADLAMP_CAPS: [&str; 2] = ["travis_headlamp", "tyler_headlamp"];
+const HEADLAMP_HATS: [&str; 3] = ["alex_headlamp", "elise_headlamp", "dlcmoby_headlamp"];
+const HEADLAMP_HELMETS: [&str; 2] = ["griff_headlamp", "kaori_headlamp"];
+
+/// A rider's hat's and helmet's rows' names: its hat's (its headgear's, its hair's or its head's (`hat_slot`), its
+/// known design `hat_design`) Hair if it's hair, else Hat (a headgear, hair that's a hat, and a hat drawn on the head:
+/// Mac's, Travis'); its headlamp's (known design `helmet_design`) Cap, Hat, Helmet or Headlamp as it is (Headwear if
+/// its hat's row is a Hat already).
+pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, helmet_design: Option<&str>) -> (&'static str, &'static str) {
+    let starts = |d: Option<&str>, list: &[&str]| d.is_some_and(|d| list.iter().any(|l| d.starts_with(l)));
+    let hat = if hat_slot == Some("hair") && !starts(hat_design, &HAIR_HATS) { "Hair" } else { "Hat" };
+    let helmet = if starts(helmet_design, &HEADLAMP_HELMETS) {
+        "Helmet"
+    } else if starts(helmet_design, &HEADLAMP_CAPS) {
+        "Cap"
+    } else if starts(helmet_design, &HEADLAMP_HATS) {
+        if hat == "Hat" { "Headwear" } else { "Hat" }
+    } else {
+        "Headlamp"
+    };
+    (hat, helmet)
+}
+
+/// A piece's name as the shop shows it (the hat's and the helmet's as the rider shown has them: `head_names`).
 pub fn piece_name(piece: usize) -> &'static str {
-    if piece == HAT && HAT_IS_HAIR.load(std::sync::atomic::Ordering::Relaxed) {
-        return "Hair";
+    let names = HEAD_NAMES.lock().map(|n| *n).unwrap_or(("Hat", "Helmet"));
+    match piece {
+        HAT => names.0,
+        HELMET => names.1,
+        _ => PIECES.get(piece).copied().unwrap_or(""),
     }
-    PIECES.get(piece).copied().unwrap_or("")
 }
 
 /// Whether the suit the player rides in this run glows (a glowing suit, or one of theirs with a glow of its own).

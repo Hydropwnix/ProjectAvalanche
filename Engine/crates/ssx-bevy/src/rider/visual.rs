@@ -814,6 +814,8 @@ struct SuitAnalysis {
     px: Vec<u8>,
     regions: ssx_core::suit_colours::Regions,
     weights: Vec<u8>,
+    /// Its known design's name (`known_design`), if it's one.
+    design: Option<String>,
 }
 
 /// The parts' pictures made ready (by their own picture, and the imported picture drawn on them): the last few kept.
@@ -920,7 +922,8 @@ fn analyse_suit_part(
         ssx_core::suit_colours::solidify(&px, w, h, &regions, &mut weights);
     }
     info!("custom suit: a {w}x{h} part's colours {:?}", regions.colours.iter().map(|c| ssx_core::custom_suits::hex(*c)).collect::<Vec<_>>());
-    let done = std::sync::Arc::new(SuitAnalysis { w, h, srgb, sampler, px, regions, weights });
+    let design = known.map(|k| k.0);
+    let done = std::sync::Arc::new(SuitAnalysis { w, h, srgb, sampler, px, regions, weights, design });
     if let Ok(mut a) = SUIT_ANALYSED.lock() {
         if a.len() >= SUIT_ANALYSED_KEPT {
             a.remove(0);
@@ -1389,9 +1392,8 @@ pub fn suit_regions(
 ) -> Vec<Vec<[u8; 3]>> {
     use ssx_core::custom_suits as cs;
     let mut out = vec![Vec::new(); cs::PIECES.len()];
-    // (hair where a hat would be: its row named so)
-    // (hair where a hat would be: its row named so (its hair's model, or its head's hair (Mac's, Travis')))
-    cs::set_hat_is_hair(!slots.iter().any(|s| s.to_ascii_lowercase().contains("headgear")));
+    // (its hat's and helmet's rows named as they are: hair or a hat, a hat, a helmet or a headlamp)
+    let (mut hat_slot, mut hat_design, mut helmet_design) = (None, None, None);
     for (m, slot) in materials.iter().zip(slots) {
         let Some(piece) = cs::piece_in(slot, slots) else { continue };
         if !out[piece].is_empty() {
@@ -1406,8 +1408,15 @@ pub fn suit_regions(
         let pic = picture.and_then(|p| suit_piece_picture(p, piece));
         if let Some(a) = analyse_suit_part(images, &own, pic.as_deref(), piece) {
             out[piece] = a.regions.colours.clone();
+            if piece == cs::HAT {
+                hat_slot = Some(slot.as_str());
+                hat_design = a.design.clone();
+            } else if piece == cs::HELMET {
+                helmet_design = a.design.clone();
+            }
         }
     }
+    cs::set_head_names(cs::head_names(hat_slot, hat_design.as_deref(), helmet_design.as_deref()));
     out
 }
 
