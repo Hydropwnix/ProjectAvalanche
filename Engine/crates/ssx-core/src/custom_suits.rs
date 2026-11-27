@@ -329,13 +329,19 @@ pub fn set_head_names(names: (&'static str, &'static str)) {
 
 /// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
 const HAIR_HATS: [&str; 3] = ["moby_hair", "dlcmoby_hair", "dlckaori_hair"];
+/// Headlamps that are hats (a cap or beanie with the lamp on it), by their known designs (others: a helmet, or the
+/// lamp on its strap round the head, a Helmet).
+const HEADLAMP_HATS: [&str; 5] = ["alex_headlamp", "travis_headlamp", "tyler_headlamp", "elise_headlamp", "dlcmoby_headlamp"];
+
 /// A rider's hat's and helmet's rows' names: its hat's (its headgear's or its hair's (`hat_slot`), its known design
-/// `hat_design`) Hair if it's hair, else Hat (a headgear, or hair that's a hat: Moby's beanie); its headlamp's always
-/// Helmet.
-pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, _helmet_design: Option<&str>) -> (&'static str, &'static str) {
+/// `hat_design`) Hair if it's hair, else Hat (a headgear, or hair that's a hat: Moby's beanie); its headlamp's (known
+/// design `helmet_design`) Hat if it's a hat or cap (and the rider's other row isn't a Hat already), else Helmet.
+pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, helmet_design: Option<&str>) -> (&'static str, &'static str) {
     let starts = |d: Option<&str>, list: &[&str]| d.is_some_and(|d| list.iter().any(|l| d.starts_with(l)));
     let hat = if hat_slot == Some("hair") && !starts(hat_design, &HAIR_HATS) { "Hair" } else { "Hat" };
-    (hat, "Helmet")
+    let hat_row = hat_slot.is_some() && hat == "Hat";
+    let helmet = if starts(helmet_design, &HEADLAMP_HATS) && !hat_row { "Hat" } else { "Helmet" };
+    (hat, helmet)
 }
 
 /// A piece's name as the shop shows it (the hat's and the helmet's as the rider shown has them: `head_names`).
