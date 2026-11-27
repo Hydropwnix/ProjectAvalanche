@@ -9338,10 +9338,11 @@ static BOUGHT: std::sync::Mutex<Option<HashMap<InstanceId, (std::time::Instant, 
 /// Each grid's highlight (its border) where it was last drawn (window pixels), by the grid.
 static HIGHLIGHTS_DRAWN: std::sync::Mutex<Option<HashMap<InstanceId, RectF>>> = std::sync::Mutex::new(None);
 
-/// A shop grid's cell's `mcCell` (in its `clipInstance_<n>`).
+/// An equipment list's cell's `mcCell` (an `EquipmentMenuCell`'s: its timeline has a "purchased" part).
 fn store_cell(player: &Player, id: InstanceId) -> bool {
     player.get(id).is_some_and(|i| {
-        i.name == "mcCell" && i.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name.starts_with("clipInstance_"))
+        i.name == "mcCell"
+            && i.sprite().is_some_and(|s| s.timeline.frames.iter().any(|f| f.labels.iter().any(|l| l == "purchased")))
     })
 }
 
@@ -9378,10 +9379,18 @@ fn draw_purchase_pulses(out: &mut Vec<Command>, player: &Player) {
         if t >= last {
             continue;
         }
-        // (its grid's highlight: the cell's `clipInstance_<n>`'s grid's)
-        let Some(grid) = player.get(cell).and_then(|c| c.parent).and_then(|c| player.get(c)).and_then(|c| c.parent) else {
-            continue;
-        };
+        // (its grid's highlight: the nearest of the parts it's in with one)
+        let mut at = player.get(cell).and_then(|c| c.parent);
+        let mut grid = None;
+        for _ in 0..8 {
+            let Some(a) = at else { break };
+            if player.child_by_name(a, "mcHighlight", false).is_some() {
+                grid = Some(a);
+                break;
+            }
+            at = player.get(a).and_then(|i| i.parent);
+        }
+        let Some(grid) = grid else { continue };
         if !done.insert(grid) {
             continue;
         }
