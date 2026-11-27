@@ -237,7 +237,7 @@ impl Renderer {
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
         // (the Custom Event Menus mod: a shop cell's item just bought: its cell's own "purchased" play (its picture
         // squashed to a line, a cross over it) not shown: the cell drawn as it last was, and its highlight's border
-        // pulsing out three times ([`draw_purchase_pulses`]))
+        // pulsing out once ([`draw_purchase_pulses`]))
         if !inh.mask && !CELL_TAKING.load(std::sync::atomic::Ordering::Relaxed) && store_cell(player, id) {
             let frame = player.get(id).and_then(Instance::sprite).map_or(0, |s| s.current_frame);
             let bought = timeline_section(player, id).as_deref() == Some("purchased");
@@ -2843,6 +2843,23 @@ fn gear_frame(out: &mut Vec<Command>) {
         ssx_core::rider_showcase::view_step(from, to, dt, 40.0, 9.0, &mut mv)
     };
     let back = ssx_core::rider_showcase::enabled() && !ssx_core::rider_showcase::highlight_portrait().is_empty();
+    // (no rider step (a World Tour event's equipment screen): the view not grown out of a card as the screen opens, and
+    // gone at once as it closes (no card to go back into))
+    let no_card = ssx_core::rider_showcase::no_rider_step();
+    let inner = if no_card { None } else { inner };
+    if no_card && target.is_none() && !ssx_core::rider_showcase::gear_view() {
+        *state = None;
+        if let Ok(mut m) = FRAME_MOVE.lock() {
+            *m = None;
+        }
+        if let Ok(mut a) = FRAME_ALPHA.lock() {
+            *a = 0.0;
+        }
+        if let Ok(mut kept) = KEPT_SINCE.lock() {
+            *kept = None;
+        }
+        return;
+    }
     let (rect, alpha) = match (target, (*state).map(|s| s.0), inner) {
         (Some((to, a)), Some(cur), _) => (ease(cur, to), a),
         (Some((_, a)), None, Some((from, _))) => (from, a),
@@ -9388,14 +9405,12 @@ fn bought_now(player: &Player, id: InstanceId, frame: u16) {
     b.insert(id, (start, frame, seen));
 }
 
-/// How long each of the border's pulses takes (seconds), how far apart they begin, and how far out each goes (pixels
-/// of a 1080-line window).
+/// How long the border's pulse takes (seconds), and how far out it goes (pixels of a 1080-line window).
 const PULSE_TIME: f32 = 0.32;
-const PULSE_APART: f32 = 0.14;
 const PULSE_REACH: f32 = 16.0;
 
-/// The highlight's border of each grid with an item just bought pulsing out three times, quickly: each a copy of its
-/// border's line growing out from it and fading, with a soft glow; the border itself left as it is.
+/// The highlight's border of each grid with an item just bought pulsing out once, quickly: a copy of its border's line
+/// growing out from it and fading, with a soft glow; the border itself left as it is.
 fn draw_purchase_pulses(out: &mut Vec<Command>, player: &Player) {
     let begun: Vec<(InstanceId, f32)> = BOUGHT
         .lock()
@@ -9404,7 +9419,7 @@ fn draw_purchase_pulses(out: &mut Vec<Command>, player: &Player) {
             b.as_ref().map(|b| b.iter().filter_map(|(id, e)| e.0.map(|t| (*id, t.elapsed().as_secs_f32()))).collect())
         })
         .unwrap_or_default();
-    let last = PULSE_APART * 2.0 + PULSE_TIME;
+    let last = PULSE_TIME;
     let scale = FRAME_SIZE.lock().ok().and_then(|f| *f).map_or(1.0, |f| (f.1 / 1080.0).max(0.5));
     let mut done = std::collections::HashSet::new();
     for (cell, t) in begun {
@@ -9433,8 +9448,8 @@ fn draw_purchase_pulses(out: &mut Vec<Command>, player: &Player) {
         // side, a little more on the left, and a sixth of its height above and below))
         let (w, h) = (r.x1 - r.x0, r.y1 - r.y0);
         let r = RectF::new(r.x0 + w * 0.145, r.y0 + h * 0.172, r.x1 - w * 0.125, r.y1 - h * 0.168);
-        for i in 0..3 {
-            let k = (t - i as f32 * PULSE_APART) / PULSE_TIME;
+        {
+            let k = t / PULSE_TIME;
             if !(0.0..1.0).contains(&k) {
                 continue;
             }

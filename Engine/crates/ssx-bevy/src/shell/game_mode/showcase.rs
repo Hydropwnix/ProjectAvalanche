@@ -600,6 +600,20 @@ pub(super) fn showcase_system(
         // (the view moves smoothly to where the menus have it now: from the list's card to the gear view's place and
         // back; between the steps, where the menus have no place for it, it stays where it was)
         let target = slot.filter(|_| ready);
+        // (the Custom Event Menus mod: an equipment screen with no rider step (a World Tour event's) just opened: the
+        // view put straight in its place, not moved there from where it was last (no card to grow out of))
+        static LAST_TARGET: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let fresh = LAST_TARGET.lock().ok().is_some_and(|mut l| {
+            let fresh = l.is_none_or(|t| t.elapsed().as_secs_f32() > 0.3);
+            if target.is_some() {
+                *l = Some(std::time::Instant::now());
+            }
+            fresh
+        });
+        if target.is_some() && fresh && ssx_core::rider_showcase::no_rider_step() {
+            state.view = None;
+            state.view_move = None;
+        }
         state.view = match (state.view, target) {
             (Some(v), Some(t)) => {
                 let mut mv = state.view_move;

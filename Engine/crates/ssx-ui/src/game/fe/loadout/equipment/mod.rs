@@ -535,9 +535,11 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
             .map(String::from),
         );
         if fe.equipment.rider_count == 1 {
+            ssx_core::rider_showcase::set_no_rider_step(true);
             select(fe, env, List::Items, 0);
             return;
         }
+        ssx_core::rider_showcase::set_no_rider_step(false);
         fe.equipment.state = state::RIDER;
         fe.equipment.highlight = None;
         fe.publish.push("dp_screen_state".into());

@@ -355,6 +355,18 @@ pub fn gear_view() -> bool {
     GEAR_VIEW.load(Ordering::Relaxed)
 }
 
+/// The equipment screen opened straight on its gear steps, with no rider step (a World Tour event's: its one rider):
+/// the rider's view isn't grown out of a card as it opens, nor shrunk back into one as it closes.
+static NO_RIDER_STEP: AtomicBool = AtomicBool::new(false);
+
+pub fn set_no_rider_step(on: bool) {
+    NO_RIDER_STEP.store(on, Ordering::Relaxed);
+}
+
+pub fn no_rider_step() -> bool {
+    NO_RIDER_STEP.load(Ordering::Relaxed)
+}
+
 /// The favourite suits' items (the 3D Rider Select mod), by their cells: the gear list's and the full list's (as
 /// shown now). Their items show a star.
 /// (the full list's: each of its items, and the highlighted one's place in it: its scrolling grid's cells are known by
