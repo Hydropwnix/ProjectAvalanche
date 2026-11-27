@@ -4234,8 +4234,8 @@ pub fn playstation_prompts() -> bool {
 
 /// The library's Xbox button pictures' PlayStation ones (their ids), and how many of its pictures have been looked at.
 #[allow(clippy::type_complexity)]
-static PLAYSTATION_ICONS: std::sync::Mutex<(usize, std::collections::HashMap<crate::library::ImageId, crate::library::ImageId>)> =
-    std::sync::Mutex::new((0, std::collections::HashMap::new()));
+static PLAYSTATION_ICONS: std::sync::Mutex<(usize, std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>)> =
+    std::sync::Mutex::new((0, std::collections::BTreeMap::new()));
 
 /// An Xbox 360 button picture's name's PlayStation 3 one (`button_xbox_a` → `button_ps3_x`, the bumpers L1 and R1,
 /// the triggers L2 and R2, the sticks L and R, Back Select).
