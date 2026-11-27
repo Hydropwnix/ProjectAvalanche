@@ -28,8 +28,9 @@ pub const PADS: usize = 7;
 
 /// Parts of one piece's design that are another's (a rider's default suit's): coloured (and finished) with it, not
 /// listed with their own piece. Each: the rider, the piece and its part (0 the first), and the piece and part it's
-/// coloured with. (Mac's jacket's third colour: his pads' straps, coloured with his pads.)
-pub const LINKS: [(&str, usize, usize, usize, usize); 1] = [("mac", JACKET, 2, PADS, 0)];
+/// coloured with. None now: each piece's parts are its design's own (`suit_designs`; Mac's jacket's third its collar,
+/// cuffs and straps, a swatch of its own).
+pub const LINKS: [(&str, usize, usize, usize, usize); 0] = [];
 
 /// The parts coloured with a piece's part (its own first), for a rider.
 pub fn linked(rider: &str, piece: usize, part: usize) -> Vec<(usize, usize)> {
