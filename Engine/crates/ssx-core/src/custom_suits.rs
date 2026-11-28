@@ -32,14 +32,9 @@ pub const HELMET: usize = 8;
 /// listed with their own piece. Each: the rider, the piece and its part (0 the first), and the piece and part it's
 /// coloured with. (Eddie's pants' pads: his pants' second and third colours, his Pads' first and second (he has no pads
 /// of his own: his Pads row made of them, `set_regions`). Mac's black hat under his hood: his jacket's fourth colour,
-/// his Hat. Alex's pads' shoulder discs: her Pads' second colour, her jacket's second (its shoulder pads, the discs
-/// worn over them: one shoulder pad).)
-pub const LINKS: [(&str, usize, usize, usize, usize); 4] = [
-    ("eddie", PANTS, 1, PADS, 0),
-    ("eddie", PANTS, 2, PADS, 1),
-    ("mac", JACKET, 3, HAT, 0),
-    ("alex", PADS, 1, JACKET, 1),
-];
+/// his Hat.)
+pub const LINKS: [(&str, usize, usize, usize, usize); 3] =
+    [("eddie", PANTS, 1, PADS, 0), ("eddie", PANTS, 2, PADS, 1), ("mac", JACKET, 3, HAT, 0)];
 
 /// The parts coloured with a piece's part (its own first), for a rider.
 pub fn linked(rider: &str, piece: usize, part: usize) -> Vec<(usize, usize)> {
