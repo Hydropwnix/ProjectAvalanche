@@ -1453,8 +1453,8 @@ pub fn suit_regions(
     let mut out = vec![Vec::new(); cs::PIECES.len()];
     // (its hat's and helmet's rows named as they are: hair or a hat, a hat, a helmet or a headlamp)
     let (mut hat_slot, mut hat_design, mut helmet_design) = (None, None, None);
-    // (its jacket's row named as it is: a jacket or a shirt)
-    let mut jacket_design = None;
+    // (its jacket's and goggles' rows named as they are: a jacket or a shirt, goggles or glasses)
+    let (mut jacket_design, mut goggles_design) = (None, None);
     for (m, slot) in materials.iter().zip(slots) {
         let Some(piece) = cs::piece_in(slot, slots) else { continue };
         if !out[piece].is_empty() {
@@ -1477,11 +1477,13 @@ pub fn suit_regions(
                 helmet_design = a.design.clone();
             } else if piece == cs::JACKET {
                 jacket_design = a.design.clone();
+            } else if piece == cs::GOGGLES {
+                goggles_design = a.design.clone();
             }
         }
     }
     cs::set_head_names(cs::head_names(hat_slot, hat_design.as_deref(), helmet_design.as_deref()));
-    cs::set_jacket_name(cs::jacket_name(jacket_design.as_deref()));
+    cs::set_worn_names((cs::jacket_name(jacket_design.as_deref()), cs::goggles_name(goggles_design.as_deref())));
     out
 }
 

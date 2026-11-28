@@ -358,21 +358,28 @@ pub fn set_head_names(names: (&'static str, &'static str)) {
     }
 }
 
-/// The jacket's row's name for the rider shown (`jacket_name`).
-static JACKET_NAME: Mutex<&str> = Mutex::new("Jacket");
+/// The jacket's and the goggles' rows' names for the rider shown (`jacket_name`, `goggles_name`).
+static WORN_NAMES: Mutex<(&str, &str)> = Mutex::new(("Jacket", "Goggles"));
 
-pub fn set_jacket_name(name: &'static str) {
-    if let Ok(mut n) = JACKET_NAME.lock() {
-        *n = name;
+pub fn set_worn_names(names: (&'static str, &'static str)) {
+    if let Ok(mut n) = WORN_NAMES.lock() {
+        *n = names;
     }
 }
 
-/// Jackets that are shirts (Retro Zoe's), by their known designs.
-const SHIRT_JACKETS: [&str; 1] = ["dlczoe_jacket"];
+/// Jackets that are shirts (Retro Zoe's, Retro Elise's), by their known designs.
+const SHIRT_JACKETS: [&str; 2] = ["dlczoe_jacket", "dlcelise_jacket"];
+/// Goggles that are glasses (Retro Elise's), by their known designs.
+const GLASSES_GOGGLES: [&str; 1] = ["dlcelise_goggles"];
 
 /// A rider's jacket's row's name: Shirt if its known design `jacket_design` is a shirt's, else Jacket.
 pub fn jacket_name(jacket_design: Option<&str>) -> &'static str {
     if jacket_design.is_some_and(|d| SHIRT_JACKETS.iter().any(|s| d.starts_with(s))) { "Shirt" } else { "Jacket" }
+}
+
+/// A rider's goggles' row's name: Glasses if its known design `goggles_design` is glasses', else Goggles.
+pub fn goggles_name(goggles_design: Option<&str>) -> &'static str {
+    if goggles_design.is_some_and(|d| GLASSES_GOGGLES.iter().any(|s| d.starts_with(s))) { "Glasses" } else { "Goggles" }
 }
 
 /// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
@@ -424,7 +431,8 @@ pub fn piece_name(piece: usize) -> &'static str {
     match piece {
         HAT => names.0,
         HELMET => names.1,
-        JACKET => JACKET_NAME.lock().map(|n| *n).unwrap_or("Jacket"),
+        JACKET => WORN_NAMES.lock().map(|n| n.0).unwrap_or("Jacket"),
+        GOGGLES => WORN_NAMES.lock().map(|n| n.1).unwrap_or("Goggles"),
         _ => PIECES.get(piece).copied().unwrap_or(""),
     }
 }
@@ -689,6 +697,9 @@ mod tests {
         assert_eq!(jacket_name(Some("dlczoe_jacket")), "Shirt");
         assert_eq!(jacket_name(Some("zoe_jacket")), "Jacket");
         assert_eq!(jacket_name(None), "Jacket");
+        assert_eq!(jacket_name(Some("dlcelise_jacket")), "Shirt");
+        assert_eq!(goggles_name(Some("dlcelise_goggles")), "Glasses");
+        assert_eq!(goggles_name(Some("elise_goggles_00")), "Goggles");
         assert_eq!(head_names(Some("hair"), Some("alex_hair"), Some("alex_headlamp_hat")), ("Hair", "Hat"));
         assert_eq!(head_names(Some("hair"), Some("dlceddie_hair"), Some("dlceddie_headlamp_05")), ("Hair", "Hat"));
     }
