@@ -11006,6 +11006,9 @@ impl Renderer {
                 None => perk_text_width(&fonts, &r.1, size),
             })
             .fold(0.0f32, f32::max);
+        // (a row of several swatches anywhere (a custom suit's pieces): every row's swatches from the values' column's
+        // left; else (a board's Glow) a swatch at the right, as the other rows' values are)
+        let swatch_rows = rows.iter().any(|r| swatches_of(&r.1).is_some_and(|(g, _)| g.len() > 1));
         let most = panel.width() - 2.0;
         let head_size = (size * 0.8).round().max(10.0);
         // (its title larger than its rows' text)
@@ -11385,9 +11388,11 @@ impl Renderer {
             if let Some((list, marked)) = &swatch {
                 let side = row_h * 0.62;
                 let (wide, step) = (side * 1.6, side * 1.6 + side * 0.35);
-                // (left-aligned: every row's swatches from the values' column's left)
+                // (left-aligned among rows of several (every row's swatches from the values' column's left); else
+                // right-aligned)
                 let sy0 = row.y0 + (row_h - side) * 0.5;
-                let left = row.x1 - pad - price_w.max(swatches_room(list.len()));
+                let room = swatches_room(list.len());
+                let left = row.x1 - pad - if swatch_rows { price_w.max(room) } else { room };
                 for (k, g) in list.iter().enumerate() {
                     let sx0 = left + step * k as f32;
                     let sw = RectF::new(sx0, sy0, sx0 + wide, sy0 + side);
