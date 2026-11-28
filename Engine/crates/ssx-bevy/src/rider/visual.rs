@@ -767,7 +767,8 @@ fn suit_picture_ids(
 ) -> Vec<bevy::asset::AssetId<Image>> {
     let mut out = Vec::new();
     for (m, slot) in materials.iter().zip(slots) {
-        if ssx_core::custom_suits::piece_in(slot, slots).is_none() {
+        use ssx_core::custom_suits as cs;
+        if cs::piece_in(slot, slots).or_else(|| cs::hair_head(slot, slots)).is_none() {
             continue;
         }
         let Some(c) = characters.get(m) else { continue };
@@ -913,9 +914,14 @@ fn analyse_suit_part(
     // (a rider's own jacket or pants: its design's parts as known from all its colours; else its colours' parts, and
     // its places of their own if it's a picture known for them (Mac's pads' straps), pants' lines on their cloth a
     // part of their own)
-    let known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) { known_design(&px, w, h, piece) } else { None };
-    // (a head (its hat drawn on it): no parts at all unless its design is known (its face never coloured))
+    // (a head (its hat or hair drawn on it): no parts at all unless its design is known (its face never coloured))
     let head = HEAD_PICTURES.lock().is_ok_and(|h| h.contains(&original.id()));
+    // (a head's design a head's, a piece's a piece's)
+    let known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) {
+        known_design(&px, w, h, piece).filter(|(name, _)| (name.split('_').nth(1) == Some("head")) == head)
+    } else {
+        None
+    };
     let (regions, mut weights) = if let Some((_, labels)) = &known {
         ssx_core::suit_colours::regions_from_labels(&px, labels, seen.as_deref())
     } else if head {
@@ -1003,7 +1009,8 @@ fn suit_look(
         drawn.retain(|id, _| characters.get(*id).is_some());
     }
     for (m, slot) in materials.iter().zip(slots) {
-        let Some(piece) = cs::piece_in(slot, slots) else { continue };
+        // (a head under hair: its hair painted on it coloured as the hair is)
+        let Some(piece) = cs::piece_in(slot, slots).or_else(|| cs::hair_head(slot, slots)) else { continue };
         let colours = look.map(|l| l.colours[piece]).unwrap_or_default();
         let picture = look.and_then(|l| l.picture.as_deref()).and_then(|p| suit_piece_picture(p, piece));
         let want = match (colours.iter().all(Option::is_none), &picture) {

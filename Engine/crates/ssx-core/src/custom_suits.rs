@@ -314,6 +314,13 @@ pub fn piece_in(slot: &str, slots: &[String]) -> Option<usize> {
     piece_of(slot).or_else(|| (slot == "head" && !slots.iter().any(|s| piece_of(s) == Some(HAT))).then_some(HAT))
 }
 
+/// A rider's head drawn in a look as well as their hair (`piece_in` its piece none: their hair the Hat): their hair
+/// painted on it too, under its strands (Zoe's), coloured as their hair (only its places, as its known design has
+/// them; a head not known, as it is).
+pub fn hair_head(slot: &str, slots: &[String]) -> Option<usize> {
+    (slot == "head" && slots.iter().any(|s| s == "hair")).then_some(HAT)
+}
+
 /// Whether a piece's design's parts are solid areas of its picture (goggles: their lens, their frame): thin lines and
 /// specks of one part's colour within another (a frame's light bevels, the colour of a light lens) are that other's
 /// (`suit_colours::solidify`).
@@ -621,6 +628,8 @@ mod tests {
     #[test]
     fn kaoris_headlamp_is_headphones() {
         assert_eq!(head_names(Some("hair"), Some("kaori_hair"), Some("kaori_headlamp")), ("Hair", "Headphones"));
+        let zoe = ["head".to_string(), "hair".to_string(), "jackets".to_string()];
+        assert_eq!((piece_in("head", &zoe), hair_head("head", &zoe), hair_head("hair", &zoe)), (None, Some(HAT), None));
         assert_eq!(head_names(Some("hair"), Some("dlckaori_hair"), Some("dlckaori_headlamp")), ("Hat", "Helmet"));
         assert_eq!(head_names(None, None, Some("travis_headlamp")), ("Hat", "Hat"));
         assert_eq!(head_names(Some("hair"), Some("alex_hair"), Some("alex_headlamp_hat")), ("Hair", "Hat"));
