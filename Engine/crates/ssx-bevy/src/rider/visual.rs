@@ -942,8 +942,9 @@ fn analyse_suit_part(
     } else {
         ssx_core::suit_colours::regions_and_weights_seen(&px, w, h, least, seen.as_deref())
     };
-    // (goggles: their lens and their frame solid areas, not the frame's light bevels the lens's)
-    if solid {
+    // (goggles: their lens and their frame solid areas, not the frame's light bevels the lens's; a known design's
+    // parts drawn as they are (a thin frame round its lens not taken for a stray))
+    if solid && known.is_none() {
         ssx_core::suit_colours::solidify(&px, w, h, &regions, &mut weights);
     }
     info!("custom suit: a {w}x{h} part's colours {:?}", regions.colours.iter().map(|c| ssx_core::custom_suits::hex(*c)).collect::<Vec<_>>());
