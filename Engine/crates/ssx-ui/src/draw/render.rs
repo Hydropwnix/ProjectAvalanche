@@ -11179,12 +11179,14 @@ impl Renderer {
                 }
             };
             let below = cy + rad + pad * 0.9;
+            // (the sliders as wide as the box less its padding (the recent colours' row), else as the wheel)
+            let sl = (w * 0.5 - pad).max(rad);
             // (a colour's brightness: "Brightness" over a slider from black at its left to the colour at its right, a
             // handle where it's set)
             if !glow_wheel {
                 label(self, &mut layers, "Brightness", below + head_size);
                 let sy0 = below + label_h;
-                let bar = crisp(RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55));
+                let bar = crisp(RectF::new(cx - sl, sy0, cx + sl, sy0 + slider_h * 0.55));
                 if r.y1 >= bar.y1 + slider_h * 0.3 {
                     gradient_bar(out, bar, [0.0, 0.0, 0.0], picked_rgb(hue, sat, 1.0), alpha);
                     solid(out, inner_ring(bar, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha);
@@ -11227,14 +11229,14 @@ impl Renderer {
                     let top = below + one_slider * (1 + k) as f32;
                     let base = top + head_size;
                     if k == 0 {
-                        text_at(self, &mut layers, "Normal", cx - rad, base);
+                        text_at(self, &mut layers, "Normal", cx - sl, base);
                         let w_g = perk_text_width(&fonts, "Gloss", head_size);
-                        text_at(self, &mut layers, "Gloss", cx + rad - w_g, base);
+                        text_at(self, &mut layers, "Gloss", cx + sl - w_g, base);
                     } else {
                         label(self, &mut layers, "Metallic", base);
                     }
                     let sy0 = top + label_h;
-                    let bar = crisp(RectF::new(cx - rad, sy0, cx + rad, sy0 + slider_h * 0.55));
+                    let bar = crisp(RectF::new(cx - sl, sy0, cx + sl, sy0 + slider_h * 0.55));
                     if r.y1 < bar.y1 + slider_h * 0.3 {
                         continue;
                     }
@@ -11260,14 +11262,23 @@ impl Renderer {
             }
             // (the recent colours: "Recent" over a row of swatches, the latest first. The one the keys (or the mouse)
             // are on edged)
-            let mut swatch_row = |this: &mut Self, layers: &mut TextLayers, name: &str, list: &[[u8; 3]], top: f32, base_focus: usize, _marks: bool| {
+            let mut swatch_row = |this: &mut Self,
+                                  layers: &mut TextLayers,
+                                  name: &str,
+                                  list: &[[u8; 3]],
+                                  kept: usize,
+                                  top: f32,
+                                  base_focus: usize,
+                                  _marks: bool| {
                 let mut chips = Vec::with_capacity(list.len());
                 if list.is_empty() {
                     return chips;
                 }
                 label(this, layers, name, top + head_size);
                 let gap = (chip * 0.3).round();
-                let n = list.len() as f32;
+                // (laid out for as many as are kept: the ones not picked yet empty slots, only edged)
+                let slots = list.len().max(kept);
+                let n = slots as f32;
                 let span = (n * chip + (n - 1.0) * gap).min(w - pad * 2.0);
                 let step = if n > 1.0 { (span - chip) / (n - 1.0) } else { 0.0 };
                 let x0 = cx - span * 0.5;
@@ -11290,12 +11301,21 @@ impl Renderer {
                     }
                     chips.push(at);
                 }
+                for i in list.len()..slots {
+                    let at = crisp(RectF::new(x0 + step * i as f32, y0, x0 + step * i as f32 + chip, y0 + chip));
+                    if r.y1 >= at.y1 {
+                        solid(out, inner_ring(at, 0.0, px.max(1.0)), OPTION_SHOWN_EDGE, alpha * 0.45);
+                    }
+                }
                 chips
             };
             let top = below + slider_room;
-            let chips = swatch_row(self, &mut layers, "Recent", &recents, top, 3, true);
+            let kept = ssx_core::board_glow::RECENT_KEPT;
+            let chips = swatch_row(self, &mut layers, "Recent", &recents, kept, top, 3, true);
+            let favourite_top = top + recent_room;
+            let favourite_focus = usize::from(FAVOURITE_FOCUS);
             let favourite_chips =
-                swatch_row(self, &mut layers, "Favorites", &favourites, top + recent_room, usize::from(FAVOURITE_FOCUS), false);
+                swatch_row(self, &mut layers, "Favorites", &favourites, 0, favourite_top, favourite_focus, false);
             if let Ok(mut d) = RECENT_DRAWN.lock() {
                 *d = chips;
             }
