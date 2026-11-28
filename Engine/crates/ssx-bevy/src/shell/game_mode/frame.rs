@@ -49,6 +49,12 @@ pub(super) fn gear_screen(fe: &ssx_ui::game::fe::FrontEnd) -> bool {
         && !ssx_ui::game::fe::equipment::showcase::active(fe)
 }
 
+/// The equipment screen (its every step) and its full list as the game has them (the Custom Event Menus' menus off):
+/// the keyboard works there.
+fn plain_gear_screen(fe: &ssx_ui::game::fe::FrontEnd) -> bool {
+    !ssx_core::rider_showcase::enabled() && (fe.screen == ssx_ui::game::fe::screens::id::EQUIPMENT || fe.screen == 0x31)
+}
+
 /// Where a held direction scrolls on its own (the Custom Event Menus mod): the rider list (left and right), and the
 /// equipment screen's other lists and its full list (every way); the first delay and then how often.
 fn hold_repeat(ui: &GameUiRes, b: ssx_ui::game::input::Button) -> Option<(f32, f32)> {
@@ -142,7 +148,9 @@ pub(super) fn shell_input(
     // (and on the globe of ranges: Space / Enter (A) choose the range highlighted, Backspace (B) goes back)
     let range_keys = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::globe::range_screen);
     let drop_keys = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::globe::drop_screen);
-    let gear_keys = ui.fe.as_ref().is_some_and(gear_screen);
+    // (and the equipment screen as the game has it (the Custom Event Menus' menus off: the Cheat Menu alone, say):
+    // every key, as on the gear steps)
+    let gear_keys = ui.fe.as_ref().is_some_and(|fe| gear_screen(fe) || plain_gear_screen(fe));
     // (a port addition: a pop-up up (on any screen): the keyboard's arrows, Space / Enter (A) and Backspace (B)
     // work in it)
     let popup_keys = ui.fe.as_ref().is_some_and(popup_up);
