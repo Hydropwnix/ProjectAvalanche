@@ -394,8 +394,8 @@ pub fn goggles_name(goggles_design: Option<&str>) -> &'static str {
     if goggles_design.is_some_and(|d| GLASSES_GOGGLES.iter().any(|s| d.starts_with(s))) { "Glasses" } else { "Goggles" }
 }
 
-/// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's), by its known design.
-const HAIR_HATS: [&str; 2] = ["moby_hair", "dlcmoby_hair"];
+/// Hair that's a hat (its model a beanie over the hair: Moby's), by its known design.
+const HAIR_HATS: [&str; 1] = ["moby_hair"];
 /// Headlamps that are hats (a cap or beanie with the lamp on it), by their known designs (Alex's drawn with her
 /// headgear's picture: its design alex_headlamp_hat; Retro Eddie's cap; others: a helmet, or the lamp on its strap
 /// round the head, a Helmet).
@@ -705,6 +705,7 @@ mod tests {
         let zoe = ["head".to_string(), "hair".to_string(), "jackets".to_string()];
         assert_eq!((piece_in("head", &zoe), hair_head("head", &zoe), hair_head("hair", &zoe)), (None, Some(HAT), None));
         assert_eq!(head_names(Some("hair"), Some("dlckaori_hair"), None), ("Hair", "Helmet"));
+        assert_eq!(head_names(Some("hair"), Some("dlcmoby_hair"), Some("dlcmoby_headlamp_05")), ("Hair", "Hat"));
         assert_eq!(head_names(None, None, Some("travis_headlamp")), ("Hat", "Hat"));
         assert_eq!(jacket_name(Some("dlczoe_jacket")), "Shirt");
         assert_eq!(jacket_name(Some("zoe_jacket")), "Jacket");
