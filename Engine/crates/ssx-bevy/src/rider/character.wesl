@@ -29,6 +29,10 @@ struct GlowTonemap {
 
 // The scene's value that the screen's tone map takes to `want` (each channel, as the tone map writes it before its
 // square root): its curve run backwards (its fraction solved as a quadratic), before the exposure.
+// (a custom suit's metal part's shine: its colour times this (a full-bright colour, after its shading, about this
+// much under white))
+const METAL_GAIN: f32 = 1.6;
+
 fn tonemap_inverse(want: vec3<f32>, h: GlowTonemap) -> vec3<f32> {
     let y = min(want, vec3(0.985)) / h.hable_b.z + h.hable_b.y;
     let p = min(h.hable_a.x * (y - 1.0), vec3(-1e-6));
@@ -169,7 +173,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             matte = saturate(1.0 - s_gloss * 2.0);
         }
         let peak = max(albedo.r, max(albedo.g, albedo.b));
-        let metal_tint = mix(vec3(1.0), albedo / max(peak, 1e-4), metal);
+        // (a metal's light its colour as bright as the colour is (its brightness slider darkening its shine as steadily
+        // as its colour), lifted so a full-bright colour shines as strongly as a plain metal; a gloss's coat reflecting
+        // its surroundings less on a dark colour)
+        let metal_tint = mix(vec3(1.0), albedo * METAL_GAIN, metal);
+        let coat_env = mix(0.35, 1.0, saturate(peak * METAL_GAIN));
         col = albedo * (1.0 - 0.7 * metal) * tint * (lit.rgb + rim_light * preset.rim_color.rgb + fill * preset.fill_color.rgb)
             + spec * spec_light * dyn_ao * metal_tint * (1.0 + 3.0 * metal)
             + rim_light * preset.rim_color.rgb * metal_tint * metal * 0.6;
@@ -181,7 +189,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let env = mix(light.ramp_shade.rgb, light.ramp_lit.rgb, smoothstep(-0.4, 0.6, refl.y)) * dyn_ao;
             // (glossy: a clear coat's sharp highlight (the sun's own small spot on it) and its surroundings on it)
             let sun = pow(saturate(dot(v, reflect(-light.light_dir.xyz, n))), mix(60.0, 600.0, glossy));
-            let coat = sun * light.light_dir.w * shadow * light.specular.rgb * 2.5 + env * (0.04 + 0.5 * fres) * 0.6;
+            let coat = sun * light.light_dir.w * shadow * light.specular.rgb * 2.5
+                + env * (0.04 + 0.5 * fres) * 0.6 * coat_env;
             // (metal: its surroundings on it in its own colour, a chrome's sky and ground, a little blurred by its
             // gloss)
             let chrome = env * metal_tint * (0.25 + 0.55 * fres + 0.35 * glossy);
