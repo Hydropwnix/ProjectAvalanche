@@ -219,7 +219,7 @@ pub enum FormPart {
     /// A piece's colour on the wheel (one part of its design's, or all of it: `ALL_PARTS`), its brightness on the
     /// slider (its rows Confirm and Original).
     SuitWheel(usize, usize),
-    /// Its glow's colour on the wheel (its rows Confirm and Original).
+    /// Its glow's colour on the wheel (its rows Confirm and None).
     SuitGlow,
     /// Its perks (Confirm chosen on its rows): it with each, and with none first; one chosen, it's bought so.
     SuitPerks,
@@ -1847,6 +1847,8 @@ fn sync_perk_menu(fe: &FrontEnd) {
                 (FormPart::SuitWheel(p, r), Some((h, s, b))) => {
                     set_part_colour(&mut look, p, r, Some(ssx_core::board_glow::from_hsv(h, s, b)));
                 }
+                // (a glow's None highlighted: none shown)
+                (FormPart::SuitGlow, _) if m.focus == 2 && m.cursor == 1 => look.glow = None,
                 (FormPart::SuitGlow, Some((h, s, _))) => look.glow = Some(ssx_core::board_glow::from_hsv(h, s, 1.0)),
                 _ => {}
             }
@@ -2543,7 +2545,7 @@ fn suit_menu(index: usize, mut form: SuitForm, cursor: usize, part: usize, env: 
 }
 
 /// A part's colour picked on the wheel (its brightness on the slider under it), or its glow's (`part` none: the
-/// wheel alone, at full brightness); its rows Confirm and Original.
+/// wheel alone, at full brightness); its rows Confirm (and a glow's None).
 fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, env: &mut FeEnv) -> PerkMenu {
     use ssx_core::custom_suits as cs;
     let (row, focus) = match part {
@@ -2577,6 +2579,10 @@ fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, e
         labels.push(("Glow".to_string(), if part_glows(&form.look, p, r) { "On" } else { "Off" }.to_string()));
     }
     labels.push(("Confirm".to_string(), String::new()));
+    // (a glow's: None under Confirm (no glow; X too))
+    if part.is_none() {
+        labels.push(("None".to_string(), String::new()));
+    }
     let back = Some(Box::new(suit_menu(index, form.clone(), row, focus, env)));
     let mut form = form;
     form.wheel_start = Some(wheel);
