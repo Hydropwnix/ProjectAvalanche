@@ -1017,13 +1017,16 @@ fn suit_look(
         let Some(piece) = cs::piece_in(slot, slots).or_else(|| cs::hair_head(slot, slots)) else { continue };
         let colours = look.map(|l| l.colours[piece]).unwrap_or_default();
         let picture = look.and_then(|l| l.picture.as_deref()).and_then(|p| suit_piece_picture(p, piece));
-        let want = match (colours.iter().all(Option::is_none), &picture) {
+        // (its parts set to glow: their places marked to glow in its picture)
+        let glowing = cs::glowing_parts(look, piece);
+        let want = match (colours.iter().all(Option::is_none) && !glowing.contains(&true), &picture) {
             (true, None) => String::new(),
             _ => format!(
-                "{}|{}|{}",
+                "{}|{}|{}|{}",
                 colours.iter().map(|c| c.map(cs::hex).unwrap_or_default()).collect::<Vec<_>>().join("/"),
                 picture.as_deref().unwrap_or_default(),
-                picture.as_deref().map(cs::version).unwrap_or_default()
+                picture.as_deref().map(cs::version).unwrap_or_default(),
+                glowing.iter().map(|g| if *g { '1' } else { '0' }).collect::<String>()
             ),
         };
         let id = m.id();
@@ -1049,7 +1052,7 @@ fn suit_look(
             } else {
                 None
             };
-            suit_picture(images, &original, &want, &colours, picture.as_deref(), piece, spec.as_ref())
+            suit_picture(images, &original, &want, &colours, &glowing, picture.as_deref(), piece, spec.as_ref())
         };
         // (its picture not to be had yet (still coming in): drawn as it is meanwhile, tried again next time)
         let Some(texture) = texture else {
@@ -1074,8 +1077,10 @@ fn suit_look(
             continue;
         }
         let id = m.id();
+        // (its parts set to glow: glowing in the glow's colour, even if it had no glow of its own)
+        let toggled = cs::glowing_parts(look, cs::piece_in(slot, slots).unwrap_or(usize::MAX)).contains(&true);
         let entry = glows.get(&id).copied();
-        if entry.map_or(want_glow.is_none(), |e| e.1 == want_glow) {
+        if entry.map_or(want_glow.is_none(), |e| e.1 == want_glow && e.2 == toggled) {
             continue;
         }
         let Some(now) = characters.get(m).map(|c| c.extension.params.glow) else { continue };
@@ -1089,9 +1094,10 @@ fn suit_look(
                 // (a part whose picture marks no glow would glow all over: left as it is)
                 let own = drawn.get(&id).map(|d| d.0.clone()).or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()));
                 let masked = own.and_then(|t| images.get(&t)).is_some_and(glow_mask);
-                if strength <= 0.0 || !masked {
+                if (strength <= 0.0 || !masked) && !toggled {
                     base
                 } else {
+                    let strength = if strength > 0.0 { strength } else { 1.0 };
                     coloured = true;
                     let lin = c.map(|v| (f32::from(v) / 255.0).powf(2.2));
                     let top = lin[0].max(lin[1]).max(lin[2]).max(1e-4);
@@ -1105,7 +1111,7 @@ fn suit_look(
             let flags = (suit_flags(now.w) & !SUIT_GLOW_COLOUR) | if coloured { SUIT_GLOW_COLOUR } else { 0 };
             c.extension.params.glow = glow.truncate().extend(flags as f32);
         }
-        glows.insert(id, (base, want_glow));
+        glows.insert(id, (base, want_glow, toggled));
     }
     // (each part's finish (its gloss, its metal): a specular map made for it, the shader told it's one)
     let Ok(mut specs) = SUIT_SPEC.lock() else { return };
@@ -1260,11 +1266,12 @@ fn finish_map(
     Some(added)
 }
 
-/// Each rider's part's glow before a custom suit's glow coloured it (to go back to), and the colour it's in now.
+/// Each rider's part's glow before a custom suit's glow coloured it (to go back to), the colour it's in now, and
+/// whether its parts set to glow do.
 #[allow(clippy::type_complexity)]
-static SUIT_GLOW: std::sync::Mutex<
-    Option<std::collections::HashMap<bevy::asset::AssetId<CharacterMaterial>, (bevy::math::Vec4, Option<[u8; 3]>)>>,
-> = std::sync::Mutex::new(None);
+type SuitGlows =
+    std::collections::HashMap<bevy::asset::AssetId<CharacterMaterial>, (bevy::math::Vec4, Option<[u8; 3]>, bool)>;
+static SUIT_GLOW: std::sync::Mutex<Option<SuitGlows>> = std::sync::Mutex::new(None);
 /// Each rider's part's glow as it was made (the showcase turns a suit's glow off if it isn't a glowing suit: a custom
 /// suit's glow as strong as the part's own).
 #[allow(clippy::type_complexity)]
@@ -1314,6 +1321,7 @@ fn suit_picture(
     original: &Handle<Image>,
     want: &str,
     colours: &[Option<[u8; 3]>; ssx_core::custom_suits::REGIONS],
+    glowing: &[bool; ssx_core::custom_suits::REGIONS],
     picture: Option<&str>,
     piece: usize,
     spec: Option<&Handle<Image>>,
@@ -1334,6 +1342,19 @@ fn suit_picture(
     match &a.shade {
         Some(shade) => ssx_core::suit_colours::recolour_shaded(&mut px, shade, &a.regions, &a.weights, colours),
         None => ssx_core::suit_colours::recolour_with(&mut px, &a.regions, &a.weights, colours),
+    }
+    // (its parts set to glow: their places marked to glow in its alpha (its glow mask); a picture with no glowing
+    // places of its own none elsewhere, one with some its own kept)
+    if glowing.contains(&true) {
+        let n = a.regions.centres.len().min(ssx_core::custom_suits::REGIONS);
+        let own_mask = a.px.chunks_exact(4).any(|p| p[3] < 240);
+        for (p, w) in px.chunks_exact_mut(4).zip(a.weights.chunks_exact(ssx_core::custom_suits::REGIONS)) {
+            if (0..n).any(|k| glowing[k] && w[k] >= 128) {
+                p[3] = 255;
+            } else if !own_mask {
+                p[3] = 0;
+            }
+        }
     }
     // (goggles: their lens coloured flat, none of the glare drawn into their picture)
     if let Some(spec) = spec.and_then(|s| source_rgba(images, s)) {

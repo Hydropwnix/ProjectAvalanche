@@ -83,6 +83,9 @@ pub struct Look {
     /// Each piece's parts' finish: how glossy (-100, glossy, to 100, matte; 0 as it is) and how metallic (0 to 100).
     pub finish: [[(i8, u8); REGIONS]; 9],
     pub glow: Option<[u8; 3]>,
+    /// Each piece's parts that glow (in its glow's colour, `glow`, if it has one) as well as any glowing places of
+    /// their own.
+    pub glows: [[bool; REGIONS]; 9],
     pub picture: Option<String>,
 }
 
@@ -121,6 +124,15 @@ pub fn encode(look: &Look) -> String {
             .collect();
         colours.push_str(&format!(",f={}", f.join(";")));
     }
+    // (its glowing parts, if any: `e=` each piece's parts as a hex digit (its first part 1, its second 2, ...))
+    if look.glows.iter().flatten().any(|g| *g) {
+        let e: Vec<String> = look
+            .glows
+            .iter()
+            .map(|p| format!("{:x}", p.iter().enumerate().fold(0u8, |b, (k, g)| b | (u8::from(*g) << k))))
+            .collect();
+        colours.push_str(&format!(",e={}", e.join(";")));
+    }
     match &look.picture {
         Some(p) => format!("{colours}|{p}"),
         None => colours,
@@ -141,6 +153,15 @@ pub fn decode(s: &str) -> Option<Look> {
                 if let Some((g, m)) = part.split_once('.') {
                     look.finish[i][r] = (g.parse().unwrap_or(0), m.parse().unwrap_or(0));
                 }
+            }
+        }
+    }
+    if let Some(at) = tokens.iter().position(|t| t.starts_with("e=")) {
+        let e = tokens.remove(at).trim_start_matches("e=");
+        for (i, piece) in e.split(';').enumerate().take(PIECES.len()) {
+            let bits = u8::from_str_radix(piece, 16).unwrap_or(0);
+            for k in 0..REGIONS {
+                look.glows[i][k] = bits & (1 << k) != 0;
             }
         }
     }
@@ -366,6 +387,16 @@ pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, helmet_desig
 }
 
 /// A piece's name as the shop shows it (the hat's and the helmet's as the rider shown has them: `head_names`).
+/// Whether a piece's parts can be set to glow (its colour wheel's glow toggle) for the rider shown: hair can't.
+pub fn can_glow(piece: usize) -> bool {
+    has_finish(piece)
+}
+
+/// A piece's parts that glow in a look: those set to, if it has a glow's colour.
+pub fn glowing_parts(look: Option<&Look>, piece: usize) -> [bool; REGIONS] {
+    look.filter(|l| l.glow.is_some()).and_then(|l| l.glows.get(piece).copied()).unwrap_or_default()
+}
+
 /// Whether a piece's colours have a finish (its gloss's and metal's sliders) for the rider shown: hair none.
 pub fn has_finish(piece: usize) -> bool {
     !(piece == HAT && piece_name(HAT) == "Hair")
@@ -653,6 +684,8 @@ mod tests {
         l.finish[7][3] = (100, 0);
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
         l.glow = Some([1, 2, 3]);
+        l.glows[2][1] = true;
+        l.glows[5] = [true, false, true, false];
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
         l.picture = Some("My Suit.png".into());
         assert_eq!(decode(&encode(&l)), Some(l.clone()));

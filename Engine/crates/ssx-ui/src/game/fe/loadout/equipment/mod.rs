@@ -1062,8 +1062,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     perk_menu_choose(fe, at);
                     return true;
                 }
-                // (X: none (Original))
-                (Button::DigitalThree, _) => {
+                // (X: none (Original); a part's wheel none (its second row its glow's toggle))
+                (Button::DigitalThree, _) if !slider => {
                     perk_menu_choose(fe, 1);
                     return true;
                 }
@@ -2398,6 +2398,27 @@ fn set_part_colour(look: &mut ssx_core::custom_suits::Look, piece: usize, part: 
     }
 }
 
+/// A part's colour wheel's glow toggle's row (under Confirm).
+const SUIT_GLOW_ROW: usize = 1;
+
+/// Whether a part is set to glow (a whole piece's: its first part).
+fn part_glows(look: &ssx_core::custom_suits::Look, piece: usize, part: usize) -> bool {
+    look.glows[piece][if part == ALL_PARTS { 0 } else { part }]
+}
+
+/// A part set to glow or not (a whole piece's: every part of it), and every part coloured with it.
+fn set_part_glows(look: &mut ssx_core::custom_suits::Look, piece: usize, part: usize, on: bool) {
+    if part == ALL_PARTS {
+        look.glows[piece] = [on; ssx_core::custom_suits::REGIONS];
+        return;
+    }
+    for (p, r) in ssx_core::custom_suits::linked(&ssx_core::custom_suits::regions_rider(), piece, part) {
+        if let Some(g) = look.glows[p].get_mut(r) {
+            *g = on;
+        }
+    }
+}
+
 /// A part's finish (gloss: -100 glossy to 100 matte; metal: 0 to 100) as picked (a whole piece's: its first part's).
 fn part_finish(look: &ssx_core::custom_suits::Look, piece: usize, part: usize) -> (i8, u8) {
     look.finish[piece][if part == ALL_PARTS { 0 } else { part }]
@@ -2498,8 +2519,14 @@ fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, e
     if part.is_none() {
         wheel.2 = 1.0;
     }
-    // (Confirm only: left as it opened (its own colour), it stays its own)
-    let labels = vec![("Confirm".to_string(), String::new())];
+    // (Confirm (left as it opened (its own colour), it stays its own); a part (not hair's) its glow's toggle under it:
+    // on, it glows in the suit's glow's colour when the suit has one)
+    let mut labels = vec![("Confirm".to_string(), String::new())];
+    if let Some((p, r)) = part
+        && cs::can_glow(p)
+    {
+        labels.push(("Glow".to_string(), if part_glows(&form.look, p, r) { "On" } else { "Off" }.to_string()));
+    }
     let back = Some(Box::new(suit_menu(index, form.clone(), row, focus, env)));
     let mut form = form;
     form.wheel_start = Some(wheel);
@@ -2600,6 +2627,21 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             // (the perk chosen: the suit bought with it, in its look)
             let Some(item) = menu.items.get(row).cloned() else { return };
             suit_buy(fe, env, index, item, form.look);
+        }
+        FormPart::SuitWheel(p, r) if row == SUIT_GLOW_ROW => {
+            // (its glow toggled: the wheel kept as it is, the toggle still highlighted)
+            let on = !part_glows(&form.look, p, r);
+            set_part_glows(&mut form.look, p, r, on);
+            let (wheel, start) = (menu.wheel, form.wheel_start);
+            let mut sub = suit_wheel_menu(index, form, Some((p, r)), env);
+            sub.wheel = wheel;
+            if let Some(f) = sub.suit.as_mut() {
+                f.wheel_start = start;
+            }
+            sub.cursor = SUIT_GLOW_ROW;
+            sub.focus = menu.focus;
+            fe.note(format!("equipment: the shop: a custom suit's part's glow {}", if on { "on" } else { "off" }));
+            open(fe, sub);
         }
         FormPart::SuitWheel(p, r) => {
             // (the wheel as it opened, on a part left as it was: still as it was)
