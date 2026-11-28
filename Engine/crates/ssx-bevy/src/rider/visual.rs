@@ -656,9 +656,16 @@ fn suit_coverage(picture: &Handle<Image>, w: u32, h: u32) -> Option<Vec<bool>> {
 /// Travis' printed jacket and pants their print's black and white a part too.
 static SUIT_DESIGNS: &[u8] = include_bytes!("suit_designs.bin");
 
-/// A known design's (`SUIT_DESIGNS`) parts for a picture (`w` by `h`), if it's one of its colours: its name and each
-/// pixel's part.
-fn known_design(px: &[u8], w: u32, h: u32) -> Option<(String, Vec<u8>)> {
+/// The piece a known design (`SUIT_DESIGNS`, named rider_slot...: eddie_jacket, dlceddie_headlamp_05) is for.
+fn design_piece(name: &str) -> Option<usize> {
+    let slot = name.split('_').nth(1)?;
+    ssx_core::custom_suits::piece_of(if slot == "jacket" { "jackets" } else { slot })
+}
+
+/// A known design's (`SUIT_DESIGNS`) parts for a picture (`w` by `h`) of a piece, if it's one of the colours of a design
+/// for that piece: its name and each pixel's part. (Only that piece's designs: some pictures are drawn for two pieces
+/// (Retro Eddie's jacket and pants one picture), each with its own design.)
+fn known_design(px: &[u8], w: u32, h: u32, piece: usize) -> Option<(String, Vec<u8>)> {
     static READ: std::sync::OnceLock<Vec<(String, Vec<[u8; 768]>, std::ops::Range<usize>)>> = std::sync::OnceLock::new();
     let designs = READ.get_or_init(|| {
         let d = SUIT_DESIGNS;
@@ -708,6 +715,7 @@ fn known_design(px: &[u8], w: u32, h: u32) -> Option<(String, Vec<u8>)> {
     }
     let best = designs
         .iter()
+        .filter(|(name, ..)| design_piece(name).is_none_or(|p| p == piece))
         .flat_map(|(name, thumbs, at)| thumbs.iter().map(move |t| (name, t, at)))
         .map(|(name, t, at)| (thumb.iter().zip(t).map(|(a, b)| (a - f32::from(*b)).abs()).sum::<f32>() / 768.0, name, at))
         .min_by(|a, b| a.0.total_cmp(&b.0))?;
@@ -905,7 +913,7 @@ fn analyse_suit_part(
     // (a rider's own jacket or pants: its design's parts as known from all its colours; else its colours' parts, and
     // its places of their own if it's a picture known for them (Mac's pads' straps), pants' lines on their cloth a
     // part of their own)
-    let known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) { known_design(&px, w, h) } else { None };
+    let known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) { known_design(&px, w, h, piece) } else { None };
     // (a head (its hat drawn on it): no parts at all unless its design is known (its face never coloured))
     let head = HEAD_PICTURES.lock().is_ok_and(|h| h.contains(&original.id()));
     let (regions, mut weights) = if let Some((_, labels)) = &known {

@@ -333,9 +333,10 @@ pub fn set_head_names(names: (&'static str, &'static str)) {
 /// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
 const HAIR_HATS: [&str; 3] = ["moby_hair", "dlcmoby_hair", "dlckaori_hair"];
 /// Headlamps that are hats (a cap or beanie with the lamp on it), by their known designs (Alex's drawn with her
-/// headgear's picture; others: a helmet, or the lamp on its strap round the head, a Helmet).
+/// headgear's picture: its design alex_headlamp_hat; Retro Eddie's cap; others: a helmet, or the lamp on its strap
+/// round the head, a Helmet).
 const HEADLAMP_HATS: [&str; 6] =
-    ["alex_headlamp", "alex_headgear", "travis_headlamp", "tyler_headlamp", "elise_headlamp", "dlcmoby_headlamp"];
+    ["alex_headlamp", "travis_headlamp", "tyler_headlamp", "elise_headlamp", "dlcmoby_headlamp", "dlceddie_headlamp"];
 /// Headlamps that are headphones (Kaori's, with the lamp on them), by their known designs.
 const HEADLAMP_HEADPHONES: [&str; 1] = ["kaori_headlamp"];
 
@@ -622,7 +623,8 @@ mod tests {
         assert_eq!(head_names(Some("hair"), Some("kaori_hair"), Some("kaori_headlamp")), ("Hair", "Headphones"));
         assert_eq!(head_names(Some("hair"), Some("dlckaori_hair"), Some("dlckaori_headlamp")), ("Hat", "Helmet"));
         assert_eq!(head_names(None, None, Some("travis_headlamp")), ("Hat", "Hat"));
-        assert_eq!(head_names(Some("hair"), Some("alex_hair"), Some("alex_headgear")), ("Hair", "Hat"));
+        assert_eq!(head_names(Some("hair"), Some("alex_hair"), Some("alex_headlamp_hat")), ("Hair", "Hat"));
+        assert_eq!(head_names(Some("hair"), Some("dlceddie_hair"), Some("dlceddie_headlamp_05")), ("Hair", "Hat"));
     }
 
     use super::*;
