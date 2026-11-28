@@ -358,6 +358,23 @@ pub fn set_head_names(names: (&'static str, &'static str)) {
     }
 }
 
+/// The jacket's row's name for the rider shown (`jacket_name`).
+static JACKET_NAME: Mutex<&str> = Mutex::new("Jacket");
+
+pub fn set_jacket_name(name: &'static str) {
+    if let Ok(mut n) = JACKET_NAME.lock() {
+        *n = name;
+    }
+}
+
+/// Jackets that are shirts (Retro Zoe's), by their known designs.
+const SHIRT_JACKETS: [&str; 1] = ["dlczoe_jacket"];
+
+/// A rider's jacket's row's name: Shirt if its known design `jacket_design` is a shirt's, else Jacket.
+pub fn jacket_name(jacket_design: Option<&str>) -> &'static str {
+    if jacket_design.is_some_and(|d| SHIRT_JACKETS.iter().any(|s| d.starts_with(s))) { "Shirt" } else { "Jacket" }
+}
+
 /// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
 const HAIR_HATS: [&str; 3] = ["moby_hair", "dlcmoby_hair", "dlckaori_hair"];
 /// Headlamps that are hats (a cap or beanie with the lamp on it), by their known designs (Alex's drawn with her
@@ -407,6 +424,7 @@ pub fn piece_name(piece: usize) -> &'static str {
     match piece {
         HAT => names.0,
         HELMET => names.1,
+        JACKET => JACKET_NAME.lock().map(|n| *n).unwrap_or("Jacket"),
         _ => PIECES.get(piece).copied().unwrap_or(""),
     }
 }
@@ -668,6 +686,9 @@ mod tests {
         assert_eq!((piece_in("head", &zoe), hair_head("head", &zoe), hair_head("hair", &zoe)), (None, Some(HAT), None));
         assert_eq!(head_names(Some("hair"), Some("dlckaori_hair"), Some("dlckaori_headlamp")), ("Hat", "Helmet"));
         assert_eq!(head_names(None, None, Some("travis_headlamp")), ("Hat", "Hat"));
+        assert_eq!(jacket_name(Some("dlczoe_jacket")), "Shirt");
+        assert_eq!(jacket_name(Some("zoe_jacket")), "Jacket");
+        assert_eq!(jacket_name(None), "Jacket");
         assert_eq!(head_names(Some("hair"), Some("alex_hair"), Some("alex_headlamp_hat")), ("Hair", "Hat"));
         assert_eq!(head_names(Some("hair"), Some("dlceddie_hair"), Some("dlceddie_headlamp_05")), ("Hair", "Hat"));
     }

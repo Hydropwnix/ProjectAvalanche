@@ -870,8 +870,9 @@ fn analyse_suit_part(
     let least = ssx_core::custom_suits::least_parts(piece);
     let solid = ssx_core::custom_suits::solid_parts(piece);
     let lines = ssx_core::custom_suits::line_parts(piece);
+    // (its piece too: one picture drawn on two pieces (Retro Zoe's boots' and pads') each its piece's design)
     let key = format!(
-        "{:016x}|{least}|{solid}|{lines}|{}|{}|{}",
+        "{:016x}|{piece}|{least}|{solid}|{lines}|{}|{}|{}",
         suit_print(images, original).unwrap_or(0),
         SUIT_COVERAGE.lock().ok().and_then(|c| c.as_ref().map(|c| c.contains_key(&original.id()))).unwrap_or(false),
         picture.unwrap_or_default(),
@@ -1452,6 +1453,8 @@ pub fn suit_regions(
     let mut out = vec![Vec::new(); cs::PIECES.len()];
     // (its hat's and helmet's rows named as they are: hair or a hat, a hat, a helmet or a headlamp)
     let (mut hat_slot, mut hat_design, mut helmet_design) = (None, None, None);
+    // (its jacket's row named as it is: a jacket or a shirt)
+    let mut jacket_design = None;
     for (m, slot) in materials.iter().zip(slots) {
         let Some(piece) = cs::piece_in(slot, slots) else { continue };
         if !out[piece].is_empty() {
@@ -1472,10 +1475,13 @@ pub fn suit_regions(
                 hat_design = a.design.clone();
             } else if piece == cs::HELMET {
                 helmet_design = a.design.clone();
+            } else if piece == cs::JACKET {
+                jacket_design = a.design.clone();
             }
         }
     }
     cs::set_head_names(cs::head_names(hat_slot, hat_design.as_deref(), helmet_design.as_deref()));
+    cs::set_jacket_name(cs::jacket_name(jacket_design.as_deref()));
     out
 }
 
