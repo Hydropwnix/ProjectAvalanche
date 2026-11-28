@@ -2,7 +2,7 @@
 //! their colours (a jacket's green, its white pattern, its orange zip), and each part coloured anew, its shading and
 //! pattern kept (each pixel as much lighter or darker than its part's own colour as it was).
 
-use crate::custom_suits::REGIONS;
+use crate::custom_suits::{FOUND_REGIONS, REGIONS};
 
 /// A picture's design's parts: each one's colour (in Lab), its colour as seen (sRGB) and its lightness (0 to 1, as
 /// `luma` has it), and its share of the picture; the most of it first.
@@ -119,7 +119,7 @@ pub fn regions_least(px: &[u8], least: usize) -> Regions {
         }
     }
     // (parts as near as one part's colours merged; too small ones into the nearest; the most of it first, at most
-    // `REGIONS`)
+    // `FOUND_REGIONS`)
     let mut counts = vec![0usize; centres.len()];
     for &o in &owner {
         counts[o] += 1;
@@ -131,9 +131,9 @@ pub fn regions_least(px: &[u8], least: usize) -> Regions {
             break;
         }
         let mut merge: Option<(usize, usize)> = None;
-        // (the smallest part under its least share, or past `REGIONS`: into its nearest)
+        // (the smallest part under its least share, or past `FOUND_REGIONS`: into its nearest)
         let smallest = live.iter().copied().min_by_key(|&k| counts[k]).unwrap_or(0);
-        if (counts[smallest] as f32) < total * LEAST_SHARE || live.len() > REGIONS {
+        if (counts[smallest] as f32) < total * LEAST_SHARE || live.len() > FOUND_REGIONS {
             let to = live
                 .iter()
                 .copied()
@@ -396,9 +396,13 @@ pub fn solidify(px: &[u8], w: u32, h: u32, regions: &Regions, weights: &mut [u8]
     if n < 2 || w == 0 || h == 0 || weights.len() != w * h * REGIONS || px.len() != w * h * 4 {
         return;
     }
+    // (a pixel of no part (its design's none: off the goggles) none's: not the last part's, which would make that
+    // part's largest piece the picture's empty rest and its own true place a stray)
     let owner: Vec<u8> = weights
         .chunks_exact(REGIONS)
-        .map(|o| (0..n).max_by_key(|&k| o[k]).unwrap_or(0) as u8)
+        .map(|o| {
+            if o[..n].iter().all(|&v| v == 0) { NO_OWNER } else { (0..n).max_by_key(|&k| o[k]).unwrap_or(0) as u8 }
+        })
         .collect();
     let r = ((w.min(h) as f32 * SOLID_EDGE).round() as usize).max(1);
     // (a mask's count of set pixels in each square of side 2r+1 round each pixel, by its sums from the corner)
@@ -478,6 +482,9 @@ pub fn solidify(px: &[u8], w: u32, h: u32, regions: &Regions, weights: &mut [u8]
     // (every pixel all one part's: a shade between two parts' colours (a frame's mid-grey bevel, between a dark frame
     // and a light lens) is the part it's in, none of the other's colour on it)
     for i in 0..w * h {
+        if owner[i] == NO_OWNER {
+            continue;
+        }
         if !stray[i] {
             let k = usize::from(owner[i]);
             let o = &mut weights[i * REGIONS..(i + 1) * REGIONS];
@@ -501,6 +508,8 @@ pub fn solidify(px: &[u8], w: u32, h: u32, regions: &Regions, weights: &mut [u8]
 /// How much is taken off a part's edges to find its solid areas (of the picture's size), and how large another piece
 /// of it must be (of its largest) to be one of them.
 const SOLID_EDGE: f32 = 0.012;
+/// `solidify`'s owner of a pixel of no part.
+const NO_OWNER: u8 = u8::MAX;
 const SOLID_PIECE: f32 = 0.15;
 
 /// A picture whose design has thin lines drawn on its cloth (Mac's pants' stitched lines, a colour or a lighter or
@@ -581,10 +590,10 @@ pub fn regions_and_weights_lines(px: &[u8], w: u32, h: u32) -> (Regions, Vec<u8>
         .flat_map(|((p, _), _)| p.iter().copied())
         .collect();
     let mut rg = regions(&plain);
-    rg.centres.truncate(REGIONS - 1);
-    rg.colours.truncate(REGIONS - 1);
-    rg.lightness.truncate(REGIONS - 1);
-    rg.shares.truncate(REGIONS - 1);
+    rg.centres.truncate(FOUND_REGIONS - 1);
+    rg.colours.truncate(FOUND_REGIONS - 1);
+    rg.lightness.truncate(FOUND_REGIONS - 1);
+    rg.shares.truncate(FOUND_REGIONS - 1);
     let mut wt = weights(px, &rg);
     // (the lines' part: its colour and lightness from its pixels most a line's)
     let mut sum = [0f32; 3];
@@ -882,10 +891,10 @@ pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Re
     // (its colours' parts from the pixels outside the places)
     let outside: Vec<u8> = px.chunks_exact(4).zip(&inside).filter(|(_, i)| !**i).flat_map(|(p, _)| p.iter().copied()).collect();
     let mut r = regions(&outside);
-    r.centres.truncate(REGIONS - 1);
-    r.colours.truncate(REGIONS - 1);
-    r.lightness.truncate(REGIONS - 1);
-    r.shares.truncate(REGIONS - 1);
+    r.centres.truncate(FOUND_REGIONS - 1);
+    r.colours.truncate(FOUND_REGIONS - 1);
+    r.lightness.truncate(FOUND_REGIONS - 1);
+    r.shares.truncate(FOUND_REGIONS - 1);
     let mut wt = weights(px, &r);
     // (the places' part: its colour and lightness from its pixels that aren't the black round them)
     let lit: Vec<[u8; 3]> = px
@@ -913,6 +922,35 @@ pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Re
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_small_lens_in_a_picture_mostly_of_no_part_stays_the_lens() {
+        // (64 by 64: a frame (part 0) round a lens (part 1) in one corner, the rest no part's)
+        let (w, h) = (64u32, 64u32);
+        let mut px = vec![0u8; 64 * 64 * 4];
+        let mut wt = vec![0u8; 64 * 64 * super::REGIONS];
+        for y in 0..24 {
+            for x in 0..24 {
+                let i = y * 64 + x;
+                let lens = (4..20).contains(&x) && (4..20).contains(&y);
+                px[i * 4..i * 4 + 3].copy_from_slice(if lens { &[40, 90, 200] } else { &[220, 30, 120] });
+                wt[i * super::REGIONS + usize::from(lens)] = 255;
+            }
+        }
+        let regions = Regions {
+            centres: vec![lab([220, 30, 120]), lab([40, 90, 200])],
+            colours: vec![[220, 30, 120], [40, 90, 200]],
+            lightness: vec![0.5, 0.5],
+            shares: vec![0.5, 0.5],
+        };
+        solidify(&px, w, h, &regions, &mut wt);
+        let i = 12 * 64 + 12;
+        assert_eq!(wt[i * super::REGIONS + 1], 255);
+        assert_eq!(wt[i * super::REGIONS], 0);
+        // (no part's pixels left none's)
+        let j = 50 * 64 + 50;
+        assert!(wt[j * super::REGIONS..(j + 1) * super::REGIONS].iter().all(|&v| v == 0));
+    }
+
     use super::*;
 
     #[test]
@@ -926,7 +964,7 @@ mod tests {
         assert_eq!(&shade[16..19], &[200, 200, 200]);
         let (regions, weights) = regions_from_labels(&shade, &labels, None);
         let mut out = px.clone();
-        recolour_shaded(&mut out, &shade, &regions, &weights, &[Some([200, 0, 0]), None, None, None]);
+        recolour_shaded(&mut out, &shade, &regions, &weights, &[Some([200, 0, 0]), None, None, None, None]);
         assert_eq!(&out[0..3], &out[16..19]);
         let mut same = px.clone();
         recolour_shaded(&mut same, &shade, &regions, &weights, &[None; REGIONS]);
@@ -957,7 +995,7 @@ mod tests {
         assert!(r.colours[0][1] > r.colours[0][0], "green first: {r:?}");
         assert!(r.colours[1][0] > 200, "white second: {r:?}");
         let mut out = px.clone();
-        recolour(&mut out, &r, &[Some([200, 20, 20]), None, None, None]);
+        recolour(&mut out, &r, &[Some([200, 20, 20]), None, None, None, None]);
         // (the green now red, the white and orange as they were)
         assert!(out[0] > out[1] && out[0] > 100, "{:?}", &out[..4]);
         let w = 6000 * 4;
@@ -1007,9 +1045,9 @@ mod tests {
         let (r, wt) = regions_from_labels(&px, &labels, Some(&seen));
         assert_eq!(r.colours.len(), 2, "{r:?}");
         assert_eq!(r.colours[1], [30, 60, 200]);
-        assert_eq!(&wt[610 * REGIONS..611 * REGIONS], &[0, 255, 0, 0]);
-        assert_eq!(&wt[650 * REGIONS..651 * REGIONS], &[0, 0, 0, 0]);
-        assert_eq!(&wt[800 * REGIONS..801 * REGIONS], &[255, 0, 0, 0]);
+        assert_eq!(&wt[610 * REGIONS..611 * REGIONS], &[0, 255, 0, 0, 0]);
+        assert_eq!(&wt[650 * REGIONS..651 * REGIONS], &[0, 0, 0, 0, 0]);
+        assert_eq!(&wt[800 * REGIONS..801 * REGIONS], &[255, 0, 0, 0, 0]);
     }
 
     #[test]

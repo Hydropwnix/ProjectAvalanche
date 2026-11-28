@@ -71,8 +71,10 @@ pub fn piece_of(slot: &str) -> Option<usize> {
 }
 
 /// How many colours (its design's parts, each its own colour: a jacket's green, its white pattern, its orange zip) a
-/// piece is told apart into, at most.
-pub const REGIONS: usize = 4;
+/// piece is told apart into, at most: a known design's (Retro Kaori's jacket: its cloth, its panels, their lines,
+/// the shirt under it and its words); `FOUND_REGIONS` worked out from its colours alone.
+pub const REGIONS: usize = 5;
+pub const FOUND_REGIONS: usize = 4;
 
 /// A suit's look: each piece's colours, one for each part of its design (its first, its second, ...; none, as it
 /// is), its glowing parts' glow's colour (none, as they are), and the picture its jacket's drawn in (its file in the
@@ -109,9 +111,13 @@ pub fn encode(look: &Look) -> String {
     let one = |c: &Option<[u8; 3]>| c.map_or_else(|| "-".to_string(), hex);
     // (the helmet's only if it has colours: a look without one kept as it was before there were helmets)
     let pieces = if look.colours[HELMET].iter().all(Option::is_none) { HELMET } else { PIECES.len() };
+    // (a piece's parts past `FOUND_REGIONS` only if it has them: a look without kept as it was before)
+    let parts = |n: usize, extra: bool| if extra { n } else { n.min(FOUND_REGIONS) };
     let colours: Vec<String> = look.colours[..pieces]
         .iter()
-        .map(|p| p.iter().map(one).collect::<Vec<_>>().join("/"))
+        .map(|p| {
+            p[..parts(REGIONS, p[FOUND_REGIONS..].iter().any(Option::is_some))].iter().map(one).collect::<Vec<_>>().join("/")
+        })
         .chain(std::iter::once(format!("g={}", one(&look.glow))))
         .collect();
     let mut colours = colours.join(",");
@@ -120,7 +126,13 @@ pub fn encode(look: &Look) -> String {
         let pieces = if look.finish[HELMET].iter().all(|f| *f == (0, 0)) { HELMET } else { PIECES.len() };
         let f: Vec<String> = look.finish[..pieces]
             .iter()
-            .map(|p| p.iter().map(|(g, m)| format!("{g}.{m}")).collect::<Vec<_>>().join("/"))
+            .map(|p| {
+                p[..parts(REGIONS, p[FOUND_REGIONS..].iter().any(|f| *f != (0, 0)))]
+                    .iter()
+                    .map(|(g, m)| format!("{g}.{m}"))
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
             .collect();
         colours.push_str(&format!(",f={}", f.join(";")));
     }
@@ -382,8 +394,8 @@ pub fn goggles_name(goggles_design: Option<&str>) -> &'static str {
     if goggles_design.is_some_and(|d| GLASSES_GOGGLES.iter().any(|s| d.starts_with(s))) { "Glasses" } else { "Goggles" }
 }
 
-/// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's, Retro Kaori's), by its known design.
-const HAIR_HATS: [&str; 3] = ["moby_hair", "dlcmoby_hair", "dlckaori_hair"];
+/// Hair that's a hat (its model a beanie over the hair: Moby's, Retro Moby's), by its known design.
+const HAIR_HATS: [&str; 2] = ["moby_hair", "dlcmoby_hair"];
 /// Headlamps that are hats (a cap or beanie with the lamp on it), by their known designs (Alex's drawn with her
 /// headgear's picture: its design alex_headlamp_hat; Retro Eddie's cap; others: a helmet, or the lamp on its strap
 /// round the head, a Helmet).
@@ -692,7 +704,7 @@ mod tests {
         assert_eq!(head_names(Some("hair"), Some("kaori_hair"), Some("kaori_headlamp")), ("Hair", "Headphones"));
         let zoe = ["head".to_string(), "hair".to_string(), "jackets".to_string()];
         assert_eq!((piece_in("head", &zoe), hair_head("head", &zoe), hair_head("hair", &zoe)), (None, Some(HAT), None));
-        assert_eq!(head_names(Some("hair"), Some("dlckaori_hair"), Some("dlckaori_headlamp")), ("Hat", "Helmet"));
+        assert_eq!(head_names(Some("hair"), Some("dlckaori_hair"), None), ("Hair", "Helmet"));
         assert_eq!(head_names(None, None, Some("travis_headlamp")), ("Hat", "Hat"));
         assert_eq!(jacket_name(Some("dlczoe_jacket")), "Shirt");
         assert_eq!(jacket_name(Some("zoe_jacket")), "Jacket");
@@ -717,10 +729,15 @@ mod tests {
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
         l.glow = Some([1, 2, 3]);
         l.glows[2][1] = true;
-        l.glows[5] = [true, false, true, false];
+        l.glows[5] = [true, false, true, false, true];
+        l.colours[2][4] = Some([9, 8, 7]);
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
         l.picture = Some("My Suit.png".into());
         assert_eq!(decode(&encode(&l)), Some(l.clone()));
+        // (a look with no fifth parts kept as before them: four a piece)
+        let mut four = Look::default();
+        four.colours[2][0] = Some([1, 2, 3]);
+        assert!(encode(&four).starts_with("-/-/-/-,-/-/-/-,010203/-/-/-,"), "{}", encode(&four));
         assert_eq!(decode(&encode(&Look::default())), Some(Look::default()));
         let t = tag(&l);
         assert_eq!(parse_tag(&t[1..]), Some(l));

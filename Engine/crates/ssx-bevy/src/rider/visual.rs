@@ -1411,12 +1411,16 @@ fn flat_lens(px: &mut [u8], a: &SuitAnalysis, spec: (u32, u32, &[u8]), colours: 
         let j = ((sy * sw + sx) * 4) as usize;
         (f32::from(sp[j]) * 0.299 + f32::from(sp[j + 1]) * 0.587 + f32::from(sp[j + 2]) * 0.114) / 255.0
     };
-    let owner = |i: usize| (0..n).max_by_key(|&k| a.weights[i * REGIONS + k]).unwrap_or(0);
+    // (a pixel of no part none's: off the goggles, not counted for their last part)
+    let owner = |i: usize| {
+        let o = &a.weights[i * REGIONS..i * REGIONS + n];
+        if o.iter().all(|&v| v == 0) { None } else { (0..n).max_by_key(|&k| o[k]) }
+    };
     let mut sum = [0.0f32; REGIONS];
     let mut count = [0usize; REGIONS];
     for y in 0..h {
         for x in 0..w {
-            let k = owner((y * w + x) as usize);
+            let Some(k) = owner((y * w + x) as usize) else { continue };
             sum[k] += gloss(x, y);
             count[k] += 1;
         }
@@ -1432,7 +1436,7 @@ fn flat_lens(px: &mut [u8], a: &SuitAnalysis, spec: (u32, u32, &[u8]), colours: 
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) as usize;
-            if owner(i) == lens && gloss(x, y) >= least {
+            if owner(i) == Some(lens) && gloss(x, y) >= least {
                 px[i * 4..i * 4 + 3].copy_from_slice(&c);
             }
         }
