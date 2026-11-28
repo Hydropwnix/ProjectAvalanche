@@ -1458,7 +1458,9 @@ pub fn write_suit_templates(
         let part = name.to_lowercase();
         let part = part.as_str();
         let Some(path) = cs::template_path(rider, part) else { return };
-        if path.exists() {
+        // (and which of its pixels are seen on the rider: white those, black the rest)
+        let Some(cover_path) = cs::template_path(rider, &format!("{part}_coverage")) else { return };
+        if path.exists() && cover_path.exists() {
             continue;
         }
         let own = |m: &Handle<CharacterMaterial>| {
@@ -1468,22 +1470,35 @@ pub fn write_suit_templates(
                 .and_then(|d| d.as_ref().and_then(|d| d.get(&m.id()).map(|e| e.0.clone())))
                 .or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()))
         };
-        let Some((w, h, mut px, ..)) = materials
+        let Some((handle, (w, h, mut px, ..))) = materials
             .iter()
             .zip(slots)
             .filter(|(_, s)| cs::piece_in(s, slots) == Some(want))
-            .find_map(|(m, _)| own(m).and_then(|t| source_rgba(images, &t)))
+            .find_map(|(m, _)| own(m).and_then(|t| source_rgba(images, &t).map(|r| (t, r))))
         else {
             continue;
         };
+        if cs::ensure_dir().is_none() {
+            return;
+        }
+        if !cover_path.exists()
+            && let Some(seen) = suit_coverage(&handle, w, h)
+            && let Some(cover) =
+                image::GrayImage::from_raw(w, h, seen.iter().map(|s| if *s { 255 } else { 0 }).collect())
+        {
+            match cover.save_with_format(&cover_path, image::ImageFormat::Png) {
+                Ok(()) => info!("custom suits: {rider}'s {part} coverage written ({w}x{h})"),
+                Err(e) => warn!("custom suits: {rider}'s {part} coverage not written: {e}"),
+            }
+        }
+        if path.exists() {
+            continue;
+        }
         // (its alpha (where a glowing suit glows) left out: the picture as it looks)
         for p in px.chunks_exact_mut(4) {
             p[3] = 255;
         }
         let Some(picture) = image::RgbaImage::from_raw(w, h, px) else { continue };
-        if cs::ensure_dir().is_none() {
-            return;
-        }
         match picture.save_with_format(&path, image::ImageFormat::Png) {
             Ok(()) => info!("custom suits: {rider}'s {part} template written ({w}x{h})"),
             Err(e) => warn!("custom suits: {rider}'s {part} template not written: {e}"),
