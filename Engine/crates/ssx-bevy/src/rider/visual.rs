@@ -659,7 +659,13 @@ static SUIT_DESIGNS: &[u8] = include_bytes!("suit_designs.bin");
 /// The piece a known design (`SUIT_DESIGNS`, named rider_slot...: eddie_jacket, dlceddie_headlamp_05) is for.
 fn design_piece(name: &str) -> Option<usize> {
     let slot = name.split('_').nth(1)?;
-    ssx_core::custom_suits::piece_of(if slot == "jacket" { "jackets" } else { slot })
+    // (a head's pieces one: a hat's headgear can be worn as a helmet (Griff's), a headlamp as a hat)
+    ssx_core::custom_suits::piece_of(if slot == "jacket" { "jackets" } else { slot }).map(head_as_one)
+}
+
+/// A piece, the head's (its Hat and its Helmet) as one (its Helmet), to tell designs apart by.
+fn head_as_one(piece: usize) -> usize {
+    if piece == ssx_core::custom_suits::HAT { 8 } else { piece }
 }
 
 /// A known design's (`SUIT_DESIGNS`) parts for a picture (`w` by `h`) of a piece, if it's one of the colours of a design
@@ -715,7 +721,7 @@ fn known_design(px: &[u8], w: u32, h: u32, piece: usize) -> Option<(String, Vec<
     }
     let best = designs
         .iter()
-        .filter(|(name, ..)| design_piece(name).is_none_or(|p| p == piece))
+        .filter(|(name, ..)| design_piece(name).is_none_or(|p| p == head_as_one(piece)))
         .flat_map(|(name, thumbs, at)| thumbs.iter().map(move |t| (name, t, at)))
         .map(|(name, t, at)| (thumb.iter().zip(t).map(|(a, b)| (a - f32::from(*b)).abs()).sum::<f32>() / 768.0, name, at))
         .min_by(|a, b| a.0.total_cmp(&b.0))?;
