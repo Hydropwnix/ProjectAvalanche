@@ -94,11 +94,15 @@ fn sony_pad_present() -> bool {
     {
         return present;
     }
-    let present = hid_ids().iter().any(|id| {
+    let ids = hid_ids();
+    let present = ids.iter().any(|id| {
         let id = id.to_ascii_uppercase();
         // (USB: VID_054C; Bluetooth: VID&0002054C)
         id.contains("VID_054C") || id.contains("VID&0002054C")
     });
+    if seen.is_none_or(|(_, was)| was != present) {
+        info!("shell: a Sony controller connected: {present} ({} HID devices seen)", ids.len());
+    }
     *seen = Some((std::time::Instant::now(), present));
     present
 }
