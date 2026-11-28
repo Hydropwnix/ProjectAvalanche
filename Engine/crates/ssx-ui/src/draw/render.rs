@@ -11045,12 +11045,20 @@ impl Renderer {
         let favourite_room = if favourites.is_empty() { 0.0 } else { label_h + chip + pad * 0.8 };
         let wheel_h = if wheel.is_some() { wheel_d + pad * 1.5 + slider_room + recent_room + favourite_room } else { 0.0 };
         let swatch_w = if wheel.is_some() { row_h * 1.2 } else { 0.0 };
+        // (wide enough for the most recent colours kept side by side, a gap between each (as `swatch_row` lays them))
+        let recents_w = if recents.is_empty() {
+            0.0
+        } else {
+            let n = ssx_core::board_glow::RECENT_KEPT as f32;
+            n * chip + (n - 1.0) * (chip * 0.3).round()
+        };
         // (room for each row's whole name: its row is inside the box's edge (a few pixels each side), and the name's
         // fitted to the row less its padding and the gap before its value)
         let edge_room = (size / 14.0).clamp(1.0, 3.0) * 2.0 + (size * 0.25).ceil();
         let w = (pad * 2.0 + name_w + gap + price_w.max(swatch_w) + edge_room)
             .max(pad * 2.0 + head_w)
             .max(pad * 2.0 + wheel_d)
+            .max(pad * 2.0 + recents_w)
             .max(cell.width())
             .min(most);
         // (rows past what fits in the window: as many shown as fit, scrolled to keep the highlighted one shown)
