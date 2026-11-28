@@ -11306,6 +11306,7 @@ impl Renderer {
             m.indices.extend([0, 1, 2]);
             solid(out, m, OPTION_LIT_EDGE, alpha);
         };
+        let confirm_row = rows.iter().position(|(name, _)| name == "Confirm").unwrap_or(0);
         for (i, (name, price)) in rows.iter().enumerate() {
             // (scrolled out of the window: not drawn)
             if i < first || i >= first + fit {
@@ -11328,8 +11329,9 @@ impl Renderer {
                 quad(&mut m, [row.x0 + pad * 0.5, row.y0, row.x1 - pad * 0.5, row.y0 + px.max(1.0) * 0.75]);
                 solid(out, m, OPTION_EDGE, 0.6 * alpha);
             }
-            // (the wheel's row: the colour taken, a swatch at its right)
-            if let Some((hue, sat, bright)) = wheel.filter(|_| i == 0) {
+            // (the wheel's Confirm row (under a part's Glow toggle, if it has one): the colour taken, a swatch at its
+            // right)
+            if let Some((hue, sat, bright)) = wheel.filter(|_| i == confirm_row) {
                 let side = row_h * 0.62;
                 let (sx1, sy0) = (row.x1 - pad, row.y0 + (row_h - side) * 0.5);
                 let sw = RectF::new(sx1 - side * 1.6, sy0, sx1, sy0 + side);
