@@ -366,6 +366,11 @@ pub fn head_names(hat_slot: Option<&str>, hat_design: Option<&str>, helmet_desig
 }
 
 /// A piece's name as the shop shows it (the hat's and the helmet's as the rider shown has them: `head_names`).
+/// Whether a piece's colours have a finish (its gloss's and metal's sliders) for the rider shown: hair none.
+pub fn has_finish(piece: usize) -> bool {
+    !(piece == HAT && piece_name(HAT) == "Hair")
+}
+
 pub fn piece_name(piece: usize) -> &'static str {
     let names = HEAD_NAMES.lock().map(|n| *n).unwrap_or(("Hat", "Helmet"));
     match piece {

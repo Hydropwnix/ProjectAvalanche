@@ -931,6 +931,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             // (a piece's has its finish's sliders under that too (gloss to matte, metal): `GLOSS_FOCUS`,
             // `METAL_FOCUS`)
             let slider = matches!(menu.part, FormPart::SuitWheel(..));
+            // (hair's colour no finish's sliders: its brightness's alone)
+            let finishes = matches!(menu.part, FormPart::SuitWheel(p, _) if ssx_core::custom_suits::has_finish(p));
             let recents = ssx_core::board_glow::recent();
             // (no favourite colours' row any more: taken out)
             let favourites: Vec<[u8; 3]> = Vec::new();
@@ -939,7 +941,11 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             let first_favourite = if favourites.is_empty() { 2 } else { FAVOURITE_FOCUS };
             let first_recent = if recents.is_empty() { first_favourite } else { 3 };
             let after_wheel = if slider { 1 } else { first_recent };
-            let above_recents = if slider { METAL_FOCUS } else { 0 };
+            let above_recents = match (slider, finishes) {
+                (true, true) => METAL_FOCUS,
+                (true, false) => 1,
+                _ => 0,
+            };
             let above_favourites = if recents.is_empty() { above_recents } else { 3 };
             let above_rows = if favourites.is_empty() { above_favourites } else { FAVOURITE_FOCUS };
             let wheel_colour = menu.wheel.map(|(h, s, b)| ssx_core::board_glow::from_hsv(h, s, if slider { b } else { 1.0 }));
@@ -1011,7 +1017,11 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (Button::DpadLeft, 1) => *bright = (*bright - 0.015).max(0.0),
                 (Button::DpadRight, 1) => *bright = (*bright + 0.015).min(1.0),
                 (Button::DpadUp, 1) => *focus = 0,
-                (Button::DpadDown | Button::DigitalOne, 1) => *focus = GLOSS_FOCUS,
+                (Button::DpadDown | Button::DigitalOne, 1) if finishes => *focus = GLOSS_FOCUS,
+                (Button::DpadDown | Button::DigitalOne, 1) => {
+                    *focus = first_recent;
+                    *cursor = 0;
+                }
                 // (the recent colours)
                 (Button::DpadLeft, f) if is_recent(f) => *focus = (f - 1).max(3),
                 (Button::DpadRight, f) if is_recent(f) => *focus = (f + 1).min(2 + recents.len() as u8),
@@ -1812,7 +1822,7 @@ fn sync_perk_menu(fe: &FrontEnd) {
         .filter(|_| shop_window_open(fe))
         .and_then(|s| s.perk_menu.as_ref())
         .and_then(|m| match (m.part, m.suit.as_ref()) {
-            (FormPart::SuitWheel(p, r), Some(f)) => {
+            (FormPart::SuitWheel(p, r), Some(f)) if ssx_core::custom_suits::has_finish(p) => {
                 let (g, mt) = part_finish(&f.look, p, r);
                 Some((f32::from(g) / 100.0, f32::from(mt) / 100.0))
             }
@@ -1975,6 +1985,7 @@ pub fn perk_menu_finish(fe: &mut FrontEnd, which: u8, at: f32) {
     let mut moved = false;
     if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut())
         && let FormPart::SuitWheel(p, r) = menu.part
+        && ssx_core::custom_suits::has_finish(p)
         && let Some(f) = menu.suit.as_mut()
     {
         let at = at.clamp(0.0, 1.0);
