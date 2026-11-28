@@ -60,11 +60,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var tex_n = vec2(0.5);
     var s = vec3(1.0);
+    // (a custom suit's finish's gloss (its specular map's alpha: 0.5 as it is), `finish_map`)
+    var s_gloss = 0.5;
     var ao_map = 1.0;
     var glow_mask = pbr_input.material.base_color.a;
 @if(VERTEX_UVS_A) {
     tex_n = textureSampleBias(normal_map, character_sampler, in.uv, params.lod_bias.y).xy;
-    s = textureSampleBias(specular_map, character_sampler, in.uv, params.lod_bias.z).rgb;
+    let s4 = textureSampleBias(specular_map, character_sampler, in.uv, params.lod_bias.z);
+    s = s4.rgb;
+    s_gloss = s4.a;
     let ao_uv0 = textureSampleBias(ambient_map, character_sampler, in.uv, params.lod_bias.w).y;
     if effect == EYE {
         ao_map = ao_uv0;
@@ -157,14 +161,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             glow_mask = smoothstep(0.985, 0.997, glow_mask);
         }
         var metal = 0.0;
+        var glossy = 0.0;
+        var matte = 0.0;
         if (suit_flags & 1u) != 0u {
             metal = s.b;
+            glossy = saturate(s_gloss * 2.0 - 1.0);
+            matte = saturate(1.0 - s_gloss * 2.0);
         }
         let peak = max(albedo.r, max(albedo.g, albedo.b));
         let metal_tint = mix(vec3(1.0), albedo / max(peak, 1e-4), metal);
         col = albedo * (1.0 - 0.7 * metal) * tint * (lit.rgb + rim_light * preset.rim_color.rgb + fill * preset.fill_color.rgb)
             + spec * spec_light * dyn_ao * metal_tint * (1.0 + 3.0 * metal)
             + rim_light * preset.rim_color.rgb * metal_tint * metal * 0.6;
+        if (suit_flags & 1u) != 0u {
+            // (its surroundings as a glossy or metal part sees them: the lit sky above, the shade below, more of them
+            // at grazing angles)
+            let refl = reflect(-v, n);
+            let fres = pow(1.0 - saturate(dot(n, v)), 5.0);
+            let env = mix(light.ramp_shade.rgb, light.ramp_lit.rgb, smoothstep(-0.4, 0.6, refl.y)) * dyn_ao;
+            // (glossy: a clear coat's sharp highlight (the sun's own small spot on it) and its surroundings on it)
+            let sun = pow(saturate(dot(v, reflect(-light.light_dir.xyz, n))), mix(60.0, 600.0, glossy));
+            let coat = sun * light.light_dir.w * shadow * light.specular.rgb * 2.5 + env * (0.04 + 0.5 * fres) * 0.6;
+            // (metal: its surroundings on it in its own colour, a chrome's sky and ground, a little blurred by its
+            // gloss)
+            let chrome = env * metal_tint * (0.25 + 0.55 * fres + 0.35 * glossy);
+            col = col + coat * glossy * (1.0 - 0.5 * metal) + chrome * metal;
+            // (matte: no shine at all, only a soft sheen of light at its edges, like cloth or rubber)
+            col = col + albedo * rim_light * preset.rim_color.rgb * matte * 0.35 - spec * spec_light * matte * 0.5;
+            col = max(col, vec3(0.0));
+        }
         if effect == APPAREL {
             // A port change: the glow reads as light from the cloth, not a coat of neon paint: it follows the cloth's
             // own pattern (brighter where its picture's lighter) and softens at grazing angles; a little less of it,

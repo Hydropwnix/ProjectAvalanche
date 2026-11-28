@@ -1050,7 +1050,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                         }
                     }
                     *focus = 2;
-                    *cursor = 0;
+                    // (Confirm: the last row, under a part's glow's toggle)
+                    *cursor = n - 1;
                 }
                 // (the rows)
                 (Button::DpadUp, _) if *cursor == 0 => *focus = above_rows,
@@ -2399,7 +2400,12 @@ fn set_part_colour(look: &mut ssx_core::custom_suits::Look, piece: usize, part: 
 }
 
 /// A part's colour wheel's glow toggle's row (under Confirm).
-const SUIT_GLOW_ROW: usize = 1;
+const SUIT_GLOW_ROW: usize = 0;
+
+/// A part's colour's wheel's Confirm row: under its glow's toggle, if it has one.
+fn suit_confirm_row(piece: usize) -> usize {
+    usize::from(ssx_core::custom_suits::can_glow(piece))
+}
 
 /// Whether a part is set to glow (a whole piece's: its first part).
 fn part_glows(look: &ssx_core::custom_suits::Look, piece: usize, part: usize) -> bool {
@@ -2519,14 +2525,15 @@ fn suit_wheel_menu(index: usize, form: SuitForm, part: Option<(usize, usize)>, e
     if part.is_none() {
         wheel.2 = 1.0;
     }
-    // (Confirm (left as it opened (its own colour), it stays its own); a part (not hair's) its glow's toggle under it:
-    // on, it glows in the suit's glow's colour when the suit has one)
-    let mut labels = vec![("Confirm".to_string(), String::new())];
+    // (a part (not hair's) its glow's toggle (on, it glows in the suit's glow's colour when the suit has one), then
+    // Confirm (left as it opened (its own colour), it stays its own))
+    let mut labels = Vec::new();
     if let Some((p, r)) = part
         && cs::can_glow(p)
     {
         labels.push(("Glow".to_string(), if part_glows(&form.look, p, r) { "On" } else { "Off" }.to_string()));
     }
+    labels.push(("Confirm".to_string(), String::new()));
     let back = Some(Box::new(suit_menu(index, form.clone(), row, focus, env)));
     let mut form = form;
     form.wheel_start = Some(wheel);
@@ -2628,7 +2635,7 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             let Some(item) = menu.items.get(row).cloned() else { return };
             suit_buy(fe, env, index, item, form.look);
         }
-        FormPart::SuitWheel(p, r) if row == SUIT_GLOW_ROW => {
+        FormPart::SuitWheel(p, r) if row == SUIT_GLOW_ROW && suit_confirm_row(p) > SUIT_GLOW_ROW => {
             // (its glow toggled: the wheel kept as it is, the toggle still highlighted)
             let on = !part_glows(&form.look, p, r);
             set_part_glows(&mut form.look, p, r, on);
@@ -2647,7 +2654,9 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
             // (the wheel as it opened, on a part left as it was: still as it was)
             let untouched = part_colour(&form.look, p, r).is_none() && menu.wheel == form.wheel_start;
             let colour = match (row, menu.wheel) {
-                (0, Some((h, s, b))) if !untouched => Some(ssx_core::board_glow::from_hsv(h, s, b)),
+                (row, Some((h, s, b))) if row == suit_confirm_row(p) && !untouched => {
+                    Some(ssx_core::board_glow::from_hsv(h, s, b))
+                }
                 _ => None,
             };
             set_part_colour(&mut form.look, p, r, colour);

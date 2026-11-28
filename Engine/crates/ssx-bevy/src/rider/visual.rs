@@ -1261,7 +1261,9 @@ fn finish_map(
             px[i * 4] = s[0];
             px[i * 4 + 1] = (g.clamp(0.0, 1.0) * 255.0).round() as u8;
             px[i * 4 + 2] = (metal.clamp(0.0, 1.0) * 255.0).round() as u8;
-            px[i * 4 + 3] = s[3];
+            // (its alpha the finish's gloss for the shader (128 as it is, up to 255 glossy, down to 0 matte): a glossy
+            // part's sharp highlight and reflection, a matte one's sheen)
+            px[i * 4 + 3] = (128.0 - gloss.clamp(-1.0, 1.0) * if gloss < 0.0 { 127.0 } else { 128.0 }).round() as u8;
         }
     }
     let mut image = Image::new(

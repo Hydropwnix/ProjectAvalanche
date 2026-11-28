@@ -280,9 +280,6 @@ pub fn recolour_shaded(
         }
         let l = luma(sh);
         let mut out = [0.0f32; 3];
-        // (each pixel as much lighter or darker than its part's own lightness (`mid`) as it was: darker, the colour
-        // that much darker; lighter, toward white by as much (as quickly as it darkens below, at least: a light colour
-        // keeps its folds' and seams' highlights, not washed out where there's little room above it))
         let mut total = 0.0;
         for k in 0..n {
             if w[k] == 0 {
@@ -292,17 +289,9 @@ pub fn recolour_shaded(
             total += wk;
             match targets[k] {
                 Some(t) => {
-                    let tl = (0.299 * t[0] + 0.587 * t[1] + 0.114 * t[2]).clamp(0.02, 0.98);
-                    // (a light colour on a part's lighter shades, not its middling ones: its middling shades a little
-                    // darker than it, its lightest it, room left above it for its highlights)
-                    let w = ((tl - 0.45) / 0.5).clamp(0.0, 1.0);
-                    let mid = mids[k] + (1.0 - mids[k]) * w * w * (3.0 - 2.0 * w) * 0.45;
-                    let r = l / mid;
-                    let up = (tl / (1.0 - tl)).max(0.55 * mid / (1.0 - mid));
-                    let toward = if r <= 1.0 { 0.0 } else { (1.0 - r.powf(-up)).max((l - mid) / (1.0 - mid) * 0.55) };
+                    let v = shaded(t, l / mids[k]);
                     for j in 0..3 {
-                        let v = if r <= 1.0 { t[j] * r } else { t[j] + (1.0 - t[j]) * toward };
-                        out[j] += wk * v;
+                        out[j] += wk * v[j];
                     }
                 }
                 None => {
@@ -319,6 +308,36 @@ pub fn recolour_shaded(
             p[j] = (out[j] / total * 255.0).clamp(0.0, 255.0).round() as u8;
         }
     }
+}
+
+/// Where a lightness starts rolling off toward white (`shaded`): below it as it is, above it ever slower.
+const SHADE_KNEE: f32 = 0.55;
+
+/// A colour (`t`, 0 to 1) on a pixel `r` times as light as its part's own middle (its shading): its lightness `t`'s
+/// times `r`, rolled off softly above `SHADE_KNEE` (a light colour keeps its folds' and highlights' detail, never
+/// flat white); darker than the colour, the colour darker; lighter than it can be in its own hue, toward white. The
+/// lighter the colour picked, the lighter every pixel (no step back anywhere along a brightness slider).
+pub fn shaded(t: [f32; 3], r: f32) -> [f32; 3] {
+    let tl = 0.299 * t[0] + 0.587 * t[1] + 0.114 * t[2];
+    if tl <= 1e-5 {
+        return [0.0; 3];
+    }
+    let x = tl * r.max(0.0);
+    let want = if x <= SHADE_KNEE {
+        x
+    } else {
+        SHADE_KNEE + (1.0 - SHADE_KNEE) * (1.0 - (-(x - SHADE_KNEE) / (1.0 - SHADE_KNEE)).exp())
+    };
+    // (the colour scaled to that lightness; past its brightest in its own hue, its brightest mixed toward white)
+    let peak = t[0].max(t[1]).max(t[2]).max(1e-5);
+    let scaled = want / tl;
+    if scaled * peak <= 1.0 {
+        return t.map(|c| c * scaled);
+    }
+    let top = t.map(|c| c / peak);
+    let tl_top = (0.299 * top[0] + 0.587 * top[1] + 0.114 * top[2]).min(0.9999);
+    let a = ((want - tl_top) / (1.0 - tl_top)).clamp(0.0, 1.0);
+    top.map(|c| c + (1.0 - c) * a)
 }
 
 /// `recolour_with`, its shares worked out for it.
@@ -922,6 +941,26 @@ pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Re
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_brighter_colour_is_never_darker_anywhere() {
+        for &(h, sat) in &[(0.0f32, 1.0f32), (0.6, 0.5), (0.3, 0.0), (0.15, 0.8)] {
+            for &r in &[0.2f32, 0.6, 1.0, 1.4, 2.5] {
+                let mut last = [0.0f32; 3];
+                for step in 1..=50 {
+                    let v = step as f32 / 50.0;
+                    let c = crate::board_glow::from_hsv(h, sat, v).map(|x| f32::from(x) / 255.0);
+                    let o = shaded(c, r);
+                    for j in 0..3 {
+                        assert!(o[j] + 0.004 >= last[j], "h {h} s {sat} r {r} v {v}: {o:?} after {last:?}");
+                    }
+                    last = o;
+                }
+                // (white on the part's middle short of flat white: room left for its highlights)
+                assert!(shaded([1.0; 3], 1.0)[0] < 0.9);
+            }
+        }
+    }
+
     #[test]
     fn a_small_lens_in_a_picture_mostly_of_no_part_stays_the_lens() {
         // (64 by 64: a frame (part 0) round a lens (part 1) in one corner, the rest no part's)
