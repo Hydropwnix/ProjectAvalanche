@@ -62,7 +62,7 @@ pub fn pad_presses(
         // (a button pressed on a PlayStation controller (Sony's): the game's button pictures the PlayStation's; on
         // another, the Xbox's)
         if out.len() > before {
-            ssx_ui::render::set_playstation_prompts(pad.vendor_id() == Some(0x054c));
+            ssx_ui::render::set_playstation_prompts(playstation_pad(pad.vendor_id(), pad.product_id()));
         }
         if search && pad.just_pressed(GamepadButton::RightThumb) {
             out.push((Button::Ras, device));
@@ -73,6 +73,63 @@ pub fn pad_presses(
         sticks.presses.extend(presses.into_iter().map(|b| (b, device)));
     }
     out
+}
+
+/// Sony's USB vendor id (a PlayStation controller's).
+const SONY: u16 = 0x054c;
+
+/// Whether a controller is a PlayStation one: Sony's, or the Xbox 360 one DS4Windows, DSX or Steam make of one (an
+/// Xbox 360 controller to the game) while a Sony controller is plugged in or paired.
+fn playstation_pad(vendor: Option<u16>, product: Option<u16>) -> bool {
+    vendor == Some(SONY) || ((vendor, product) == (Some(0x045e), Some(0x028e)) && sony_pad_present())
+}
+
+/// Whether a Sony controller is connected to the PC (by USB or Bluetooth), whatever the game sees of it: looked up
+/// at most every few seconds.
+fn sony_pad_present() -> bool {
+    static SEEN: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let Ok(mut seen) = SEEN.lock() else { return false };
+    if let Some((at, present)) = *seen
+        && at.elapsed() < std::time::Duration::from_secs(3)
+    {
+        return present;
+    }
+    let present = hid_ids().iter().any(|id| {
+        let id = id.to_ascii_uppercase();
+        // (USB: VID_054C; Bluetooth: VID&0002054C)
+        id.contains("VID_054C") || id.contains("VID&0002054C")
+    });
+    *seen = Some((std::time::Instant::now(), present));
+    present
+}
+
+/// The ids of the HID devices connected now (Windows' device manager's).
+#[cfg(windows)]
+fn hid_ids() -> Vec<String> {
+    #[link(name = "cfgmgr32")]
+    unsafe extern "system" {
+        fn CM_Get_Device_ID_List_SizeW(len: *mut u32, filter: *const u16, flags: u32) -> u32;
+        fn CM_Get_Device_ID_ListW(filter: *const u16, buffer: *mut u16, len: u32, flags: u32) -> u32;
+    }
+    // (CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT; CR_SUCCESS)
+    const FLAGS: u32 = 0x1 | 0x100;
+    let filter: Vec<u16> = "HID".encode_utf16().chain(Some(0)).collect();
+    let mut len = 0u32;
+    // SAFETY: `len` and `filter` (nul-ended) live through the call.
+    if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, filter.as_ptr(), FLAGS) } != 0 || len == 0 {
+        return Vec::new();
+    }
+    let mut buffer = vec![0u16; len as usize];
+    // SAFETY: `buffer` holds `len` units, as the call is told.
+    if unsafe { CM_Get_Device_ID_ListW(filter.as_ptr(), buffer.as_mut_ptr(), len, FLAGS) } != 0 {
+        return Vec::new();
+    }
+    buffer.split(|c| *c == 0).filter(|id| !id.is_empty()).map(String::from_utf16_lossy).collect()
+}
+
+#[cfg(not(windows))]
+fn hid_ids() -> Vec<String> {
+    Vec::new()
 }
 
 fn value_axis(pad: &Gamepad, axis: GamepadAxis) -> f32 {
