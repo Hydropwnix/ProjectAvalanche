@@ -991,23 +991,15 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 }
                 (Button::DpadUp | Button::DpadLeft | Button::DpadRight, 0) => moved = false,
                 (Button::DpadLeft | Button::DpadRight | Button::DpadUp | Button::DpadDown, WHEEL_ACTIVE) => {
-                    // (the mark's place on the wheel (across, down; its edge 1 out), moved a step)
+                    // (a tap: the mark's place moved a small step (held, it glides: `perk_wheel_glide`))
                     const STEP: f32 = 0.025;
-                    let t = *hue * std::f32::consts::TAU;
-                    let (mut x, mut y) = (t.cos() * *sat, t.sin() * *sat);
-                    match button {
-                        Button::DpadLeft => x -= STEP,
-                        Button::DpadRight => x += STEP,
-                        Button::DpadUp => y -= STEP,
-                        _ => y += STEP,
-                    }
-                    // (kept on the wheel: at its edge, along it)
-                    let len = (x * x + y * y).sqrt();
-                    let (x, y) = if len > 1.0 { (x / len, y / len) } else { (x, y) };
-                    *sat = (x * x + y * y).sqrt().min(1.0);
-                    if *sat > 0.001 {
-                        *hue = (y.atan2(x) / std::f32::consts::TAU).rem_euclid(1.0);
-                    }
+                    let (dx, dy) = match button {
+                        Button::DpadLeft => (-STEP, 0.0),
+                        Button::DpadRight => (STEP, 0.0),
+                        Button::DpadUp => (0.0, -STEP),
+                        _ => (0.0, STEP),
+                    };
+                    (*hue, *sat) = wheel_moved(*hue, *sat, dx, dy);
                 }
                 // (chosen: A takes its colour and goes on past it)
                 (Button::DigitalOne, WHEEL_ACTIVE) => {
@@ -2020,12 +2012,16 @@ pub fn perk_menu_remember(fe: &mut FrontEnd) {
     ssx_core::board_glow::add_recent(ssx_core::board_glow::from_hsv(h, s, bright));
 }
 
-/// The mouse over none of a colour wheel's drop-down's rows or recent colours: whichever was highlighted no longer is
-/// (the 3-D rider back in the wheel's colour, as Confirm shows it).
+/// The mouse over none of a colour wheel's drop-down's rows, recent colours, wheel or sliders: whichever was
+/// highlighted no longer is (the 3-D rider back in the wheel's colour, as Confirm shows it); the wheel chosen (the keys
+/// moving its mark) stays so.
 pub fn perk_menu_unhover(fe: &mut FrontEnd) {
     let mut moved = false;
     if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.wheel.is_some())
-        && (menu.focus == 2 || is_recent(menu.focus) || is_favourite_focus(menu.focus))
+        && (menu.focus == 2
+            || is_recent(menu.focus)
+            || is_favourite_focus(menu.focus)
+            || matches!(menu.focus, 0 | 1 | GLOSS_FOCUS | METAL_FOCUS))
     {
         menu.focus = NO_FOCUS;
         moved = true;
@@ -2035,16 +2031,46 @@ pub fn perk_menu_unhover(fe: &mut FrontEnd) {
     }
 }
 
-/// Whether a held direction glides (repeats fast, a small step at a time) in a colour wheel's drop-down: the chosen
-/// wheel's mark every way, a slider's handle left and right; else (between its parts, its rows, its recent colours) it
-/// steps as a list does.
+/// A colour wheel's mark (its hue and saturation) moved by `dx` across and `dy` down (the wheel's edge 1 out from its
+/// middle), kept on the wheel (past its edge: at its edge, along it).
+fn wheel_moved(hue: f32, sat: f32, dx: f32, dy: f32) -> (f32, f32) {
+    let t = hue * std::f32::consts::TAU;
+    let (x, y) = (t.cos() * sat + dx, t.sin() * sat + dy);
+    let len = (x * x + y * y).sqrt();
+    let (x, y) = if len > 1.0 { (x / len, y / len) } else { (x, y) };
+    let sat = (x * x + y * y).sqrt().min(1.0);
+    let hue = if sat > 0.001 { (y.atan2(x) / std::f32::consts::TAU).rem_euclid(1.0) } else { hue };
+    (hue, sat)
+}
+
+/// Whether a colour wheel's mark is chosen (A on the wheel): held directions glide it any way (`perk_wheel_glide`).
+pub fn perk_wheel_active(fe: &FrontEnd) -> bool {
+    perk_menu_wheel(fe)
+        && fe.equipment.shop.as_ref().and_then(|s| s.perk_menu.as_ref()).is_some_and(|m| m.focus == WHEEL_ACTIVE)
+}
+
+/// A chosen colour wheel's mark glided by `dx` across and `dy` down (the wheel's edge 1 out from its middle): the
+/// left stick's tilt, the D-pad's and the arrows' held directions together (diagonals too), each frame.
+pub fn perk_wheel_glide(fe: &mut FrontEnd, dx: f32, dy: f32) {
+    if !perk_wheel_active(fe) || (dx == 0.0 && dy == 0.0) {
+        return;
+    }
+    let menu = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut());
+    let Some((hue, sat, _)) = menu.and_then(|m| m.wheel.as_mut()) else { return };
+    (*hue, *sat) = wheel_moved(*hue, *sat, dx, dy);
+    sync_perk_menu(fe);
+}
+
+/// Whether a held direction glides (repeats fast, a small step at a time) in a colour wheel's drop-down: a slider's
+/// handle left and right; else (between its parts, its rows, its recent colours) it steps as a list does. (The chosen
+/// wheel's mark glides on its own: `perk_wheel_glide`.)
 pub fn perk_menu_glides(fe: &FrontEnd, b: crate::game::input::Button) -> bool {
     use crate::game::input::Button;
     let Some(m) = fe.equipment.shop.as_ref().and_then(|s| s.perk_menu.as_ref()).filter(|m| m.wheel.is_some()) else {
         return false;
     };
     let across = matches!(b, Button::DpadLeft | Button::DpadRight);
-    m.focus == WHEEL_ACTIVE || (across && matches!(m.focus, 1 | GLOSS_FOCUS | METAL_FOCUS))
+    across && matches!(m.focus, 1 | GLOSS_FOCUS | METAL_FOCUS)
 }
 
 /// Whether the drop-down is the glow's colour wheel.
@@ -2082,6 +2108,23 @@ pub fn perk_menu_back(fe: &mut FrontEnd) {
             sync_perk_menu(fe);
         }
         None => perk_menu_shut(fe, true),
+    }
+}
+
+/// The mouse over a colour wheel's drop-down's wheel (0), its brightness slider (1) or a finish's (`GLOSS_FOCUS`,
+/// `METAL_FOCUS`): highlighted (not while the wheel's chosen: the keys moving its mark).
+pub fn perk_menu_hover_control(fe: &mut FrontEnd, which: u8) {
+    let mut moved = false;
+    if let Some(menu) = fe.equipment.shop.as_mut().and_then(|s| s.perk_menu.as_mut()).filter(|m| m.wheel.is_some())
+        && menu.focus != WHEEL_ACTIVE
+        && menu.focus != which
+    {
+        menu.focus = which;
+        moved = true;
+    }
+    if moved {
+        fe.play_sound(0);
+        sync_perk_menu(fe);
     }
 }
 

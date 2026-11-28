@@ -35,6 +35,16 @@ const WHEEL_REPEAT_DELAY: f32 = 0.15;
 const WHEEL_REPEAT_EVERY: f32 = 0.016;
 /// The left stick held this far over counts as held that way.
 const REPEAT_STICK: f32 = 0.4;
+/// A chosen colour wheel's mark gliding (the D-pad or the arrows held, or the left stick tilted all the way): this many
+/// of the wheel's radii a second, then faster (up to `WHEEL_FAST`) held a while; the D-pad's and the arrows' after
+/// `WHEEL_HOLD` held (a tap a small step), the stick's at once, slower as it's tilted less.
+const WHEEL_SPEED: f32 = 1.4;
+const WHEEL_FAST: f32 = 2.8;
+const WHEEL_HOLD: f32 = 0.12;
+/// The left stick tilted less than this: not moving the wheel's mark.
+const WHEEL_STICK_DEAD: f32 = 0.15;
+/// A chosen colour wheel's mark gliding: the last frame it moved, and since when it's been held.
+static WHEEL_GLIDE: std::sync::Mutex<Option<(Instant, Instant)>> = std::sync::Mutex::new(None);
 
 /// A pop-up is up (a question, a message): the mouse and the keyboard work in it on any screen.
 pub(crate) fn popup_up(fe: &ssx_ui::game::fe::FrontEnd) -> bool {
@@ -68,6 +78,10 @@ fn hold_repeat(ui: &GameUiRes, b: ssx_ui::game::input::Button) -> Option<(f32, f
     if ssx_ui::game::fe::equipment::showcase::active(fe) {
         return horizontal.then_some((RIDER_REPEAT_DELAY, RIDER_REPEAT_EVERY));
     }
+    // (a chosen colour wheel: its mark glides itself (`glide_wheel`), not by repeated presses)
+    if ssx_ui::game::fe::equipment::perk_wheel_active(fe) {
+        return None;
+    }
     // (the shop's glow colour wheel: its mark and its slider move smoothly while held; its other drop-downs as lists)
     // (its chosen wheel's mark and its sliders' handles glide; moving between its parts steps as a list does)
     if ssx_ui::game::fe::equipment::perk_menu_wheel(fe) {
@@ -78,6 +92,54 @@ fn hold_repeat(ui: &GameUiRes, b: ssx_ui::game::input::Button) -> Option<(f32, f
     }
     let lists = fe.screen == ssx_ui::game::fe::screens::id::EQUIPMENT || fe.screen == 0x31;
     (lists && (horizontal || vertical)).then_some((LIST_REPEAT_DELAY, LIST_REPEAT_EVERY))
+}
+
+/// A chosen colour wheel's mark glided any way (diagonals too) while the D-pad, the arrows or the left stick are
+/// held: the stick's tilt its speed, the D-pad's and the arrows' after a moment held (a tap its own small step).
+fn glide_wheel(keys: &ButtonInput<KeyCode>, pads: &Query<(Entity, &Gamepad)>, no_keys: bool, ui: &mut GameUiRes) {
+    let active = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::equipment::perk_wheel_active);
+    let Ok(mut glide) = WHEEL_GLIDE.lock() else { return };
+    // (across, down)
+    let (mut digital, mut analog) = (Vec2::ZERO, Vec2::ZERO);
+    if active {
+        let on = |b: bool| if b { 1.0 } else { 0.0 };
+        for (_, p) in pads {
+            digital += Vec2::new(
+                on(p.pressed(GamepadButton::DPadRight)) - on(p.pressed(GamepadButton::DPadLeft)),
+                on(p.pressed(GamepadButton::DPadDown)) - on(p.pressed(GamepadButton::DPadUp)),
+            );
+            let axis = |a: GamepadAxis| p.get(a).unwrap_or(0.0);
+            let s = Vec2::new(axis(GamepadAxis::LeftStickX), -axis(GamepadAxis::LeftStickY));
+            let tilt = s.length().min(1.0);
+            if tilt > WHEEL_STICK_DEAD {
+                // (eased: a small tilt for a fine move)
+                let t = (tilt - WHEEL_STICK_DEAD) / (1.0 - WHEEL_STICK_DEAD);
+                analog += s / s.length() * t.powf(1.6);
+            }
+        }
+        if !no_keys {
+            let k = |c: KeyCode| on(keys.pressed(c));
+            digital += Vec2::new(
+                k(KeyCode::ArrowRight) - k(KeyCode::ArrowLeft),
+                k(KeyCode::ArrowDown) - k(KeyCode::ArrowUp),
+            );
+        }
+    }
+    if digital == Vec2::ZERO && analog == Vec2::ZERO {
+        *glide = None;
+        return;
+    }
+    let now = Instant::now();
+    let (last, since) = glide.unwrap_or((now, now));
+    *glide = Some((now, since));
+    let dt = (now - last).as_secs_f32().min(0.05);
+    let held = (now - since).as_secs_f32();
+    let speed = WHEEL_SPEED + (WHEEL_FAST - WHEEL_SPEED) * ((held - 0.5) / 0.7).clamp(0.0, 1.0);
+    let digital = if held >= WHEEL_HOLD { digital.clamp_length_max(1.0) } else { Vec2::ZERO };
+    let v = (digital + analog).clamp_length_max(1.0) * speed * dt;
+    if let Some(fe) = ui.fe.as_mut() {
+        ssx_ui::game::fe::equipment::perk_wheel_glide(fe, v.x, v.y);
+    }
 }
 
 /// The rider list's left and right swapped (the 3D Rider Select mod: its list runs from the highlighted card rightwards,
@@ -253,6 +315,18 @@ pub(super) fn shell_input(
     }
     // (the left stick's D-pad presses, as the D-pad's on the rider list)
     for (b, device) in s.stick_dpad.take() {
+        // (a chosen colour wheel: the stick glides its mark (`glide_wheel`), no steps as the D-pad's)
+        if ui.fe.as_ref().is_some_and(ssx_ui::game::fe::equipment::perk_wheel_active)
+            && matches!(
+                b,
+                ssx_ui::game::input::Button::DpadUp
+                    | ssx_ui::game::input::Button::DpadDown
+                    | ssx_ui::game::input::Button::DpadLeft
+                    | ssx_ui::game::input::Button::DpadRight
+            )
+        {
+            continue;
+        }
         // (the right stick having scrolled the gear list: the next direction (or A) highlights its top left item)
         if ssx_ui::render::take_gear_view_nav(b) {
             continue;
@@ -319,6 +393,7 @@ pub(super) fn shell_input(
             None => {}
         }
     }
+    glide_wheel(&keys, &pads, focused, &mut ui);
     let mut stick = Vec2::ZERO;
     for (_, pad) in &pads {
         stick +=

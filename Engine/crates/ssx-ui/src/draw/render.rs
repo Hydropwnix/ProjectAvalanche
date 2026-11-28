@@ -11028,7 +11028,7 @@ impl Renderer {
             }
         };
         let focus = wheel_now.map_or(2, |w| w.3);
-        let wheel_d = if wheel.is_some() { (size * 7.0).round() } else { 0.0 };
+        let wheel_d = if wheel.is_some() { (size * 8.0).round() } else { 0.0 };
         // (and its strength's slider under it, named over it)
         let slider_h = (size * 0.8).round();
         let label_h = (head_size * 1.5).round();
