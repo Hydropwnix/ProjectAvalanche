@@ -215,17 +215,70 @@ pub fn weights(px: &[u8], regions: &Regions) -> Vec<u8> {
 /// colour (none, as it is), each pixel as much lighter or darker than its part's own lightness as it was (its
 /// shading and pattern kept). Its alpha as it is.
 pub fn recolour_with(px: &mut [u8], regions: &Regions, weights: &[u8], colours: &[Option<[u8; 3]>; REGIONS]) {
+    let shade = px.to_vec();
+    recolour_shaded(px, &shade, regions, weights, colours);
+}
+
+/// A known design's label for a place drawn darker or lighter than the rest of its part (`MATCHED` + the part: Alex's
+/// kneepads, much darker than her pads' other places): coloured as that part, as light as the rest of it.
+pub const MATCHED: u8 = 128;
+
+/// A known design's places drawn darker or lighter than the rest of their part (labelled `MATCHED` + the part): its
+/// picture's shading (a copy of `px`) with them made as light on average as the rest of their part, so a colour on
+/// the part comes out alike on them; their labels then the part's. None if it has no such places.
+pub fn match_lightness(px: &[u8], labels: &mut [u8]) -> Option<Vec<u8>> {
+    let n = px.len() / 4;
+    if labels.len() != n || !labels.iter().any(|&l| (MATCHED..MATCHED + 64).contains(&l)) {
+        return None;
+    }
+    let mut sums = [(0f64, 0usize); 256];
+    for (p, &l) in px.chunks_exact(4).zip(labels.iter()) {
+        sums[usize::from(l)].0 += f64::from(luma(p));
+        sums[usize::from(l)].1 += 1;
+    }
+    let mean = |l: usize| (sums[l].1 > 0).then(|| sums[l].0 / sums[l].1 as f64);
+    let mut shade = px.to_vec();
+    for (i, l) in labels.iter_mut().enumerate() {
+        if !(MATCHED..MATCHED + 64).contains(l) {
+            continue;
+        }
+        let part = *l - MATCHED;
+        if let (Some(want), Some(has)) = (mean(usize::from(part)), mean(usize::from(*l)))
+            && has > 0.0
+        {
+            let gain = (want / has).clamp(0.33, 3.0) as f32;
+            for v in &mut shade[i * 4..i * 4 + 3] {
+                *v = (f32::from(*v) * gain).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        *l = part;
+    }
+    Some(shade)
+}
+
+/// `recolour_with`, each pixel's lightness taken from its shading (`shade`, as `px` but some places made lighter or
+/// darker: `match_lightness`) where it's coloured; where it isn't, as it is.
+pub fn recolour_shaded(
+    px: &mut [u8],
+    shade: &[u8],
+    regions: &Regions,
+    weights: &[u8],
+    colours: &[Option<[u8; 3]>; REGIONS],
+) {
     let n = regions.centres.len().min(REGIONS);
     if n == 0 || colours.iter().take(n).all(Option::is_none) || weights.len() != px.len() / 4 * REGIONS {
         return;
     }
     let targets: Vec<Option<[f32; 3]>> = (0..n).map(|k| colours[k].map(|c| c.map(|v| f32::from(v) / 255.0))).collect();
     let mids: Vec<f32> = regions.lightness.iter().map(|l| l.clamp(0.06, 0.94)).collect();
-    for (p, w) in px.chunks_exact_mut(4).zip(weights.chunks_exact(REGIONS)) {
+    if shade.len() != px.len() {
+        return;
+    }
+    for ((p, w), sh) in px.chunks_exact_mut(4).zip(weights.chunks_exact(REGIONS)).zip(shade.chunks_exact(4)) {
         if (0..n).all(|k| targets[k].is_none() || w[k] == 0) {
             continue;
         }
-        let l = luma(p);
+        let l = luma(sh);
         let mut out = [0.0f32; 3];
         // (each pixel as much lighter or darker than its part's own lightness (`mid`) as it was: darker, the colour
         // that much darker; lighter, toward white by as much (as quickly as it darkens below, at least: a light colour
@@ -861,6 +914,25 @@ pub fn regions_and_weights_least(px: &[u8], w: u32, h: u32, least: usize) -> (Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matched_places_as_light_as_their_part() {
+        // (a part's light places and its dark ones (labelled to be matched to it): coloured alike, as it is if not)
+        let (light, dark) = ([[200u8, 200, 200, 255]; 4], [[80u8, 80, 80, 255]; 4]);
+        let px: Vec<u8> = light.iter().chain(dark.iter()).flatten().copied().collect();
+        let mut labels = vec![0, 0, 0, 0, MATCHED, MATCHED, MATCHED, MATCHED];
+        let shade = match_lightness(&px, &mut labels).expect("matched places");
+        assert_eq!(labels, vec![0; 8]);
+        assert_eq!(&shade[16..19], &[200, 200, 200]);
+        let (regions, weights) = regions_from_labels(&shade, &labels, None);
+        let mut out = px.clone();
+        recolour_shaded(&mut out, &shade, &regions, &weights, &[Some([200, 0, 0]), None, None, None]);
+        assert_eq!(&out[0..3], &out[16..19]);
+        let mut same = px.clone();
+        recolour_shaded(&mut same, &shade, &regions, &weights, &[None; REGIONS]);
+        assert_eq!(same, px);
+        assert!(match_lightness(&px, &mut vec![0; 8]).is_none());
+    }
 
     fn picture(parts: &[([u8; 3], usize)]) -> Vec<u8> {
         let mut px = Vec::new();

@@ -821,6 +821,8 @@ struct SuitAnalysis {
     srgb: bool,
     sampler: bevy::image::ImageSampler,
     px: Vec<u8>,
+    /// Its shading with some places made as light as the rest of their part (`match_lightness`), if it has any.
+    shade: Option<Vec<u8>>,
     regions: ssx_core::suit_colours::Regions,
     weights: Vec<u8>,
     /// Its known design's name (`known_design`), if it's one.
@@ -917,13 +919,15 @@ fn analyse_suit_part(
     // (a head (its hat or hair drawn on it): no parts at all unless its design is known (its face never coloured))
     let head = HEAD_PICTURES.lock().is_ok_and(|h| h.contains(&original.id()));
     // (a head's design a head's, a piece's a piece's)
-    let known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) {
+    let mut known = if picture.is_none() && ssx_core::custom_suits::known_designs(piece) {
         known_design(&px, w, h, piece).filter(|(name, _)| (name.split('_').nth(1) == Some("head")) == head)
     } else {
         None
     };
+    // (places of its design drawn darker or lighter than the rest of their part: coloured as light as it)
+    let shade = known.as_mut().and_then(|(_, labels)| ssx_core::suit_colours::match_lightness(&px, labels));
     let (regions, mut weights) = if let Some((_, labels)) = &known {
-        ssx_core::suit_colours::regions_from_labels(&px, labels, seen.as_deref())
+        ssx_core::suit_colours::regions_from_labels(shade.as_deref().unwrap_or(&px), labels, seen.as_deref())
     } else if head {
         (ssx_core::suit_colours::Regions::default(), vec![0; (w * h) as usize * ssx_core::custom_suits::REGIONS])
     } else if lines {
@@ -937,7 +941,7 @@ fn analyse_suit_part(
     }
     info!("custom suit: a {w}x{h} part's colours {:?}", regions.colours.iter().map(|c| ssx_core::custom_suits::hex(*c)).collect::<Vec<_>>());
     let design = known.map(|k| k.0);
-    let done = std::sync::Arc::new(SuitAnalysis { w, h, srgb, sampler, px, regions, weights, design });
+    let done = std::sync::Arc::new(SuitAnalysis { w, h, srgb, sampler, px, shade, regions, weights, design });
     if let Ok(mut a) = SUIT_ANALYSED.lock() {
         if a.len() >= SUIT_ANALYSED_KEPT {
             a.remove(0);
@@ -1327,7 +1331,10 @@ fn suit_picture(
     }
     let a = analyse_suit_part(images, original, picture, piece)?;
     let mut px = a.px.clone();
-    ssx_core::suit_colours::recolour_with(&mut px, &a.regions, &a.weights, colours);
+    match &a.shade {
+        Some(shade) => ssx_core::suit_colours::recolour_shaded(&mut px, shade, &a.regions, &a.weights, colours),
+        None => ssx_core::suit_colours::recolour_with(&mut px, &a.regions, &a.weights, colours),
+    }
     // (goggles: their lens coloured flat, none of the glare drawn into their picture)
     if let Some(spec) = spec.and_then(|s| source_rgba(images, s)) {
         flat_lens(&mut px, &a, (spec.0, spec.1, &spec.2), colours);
