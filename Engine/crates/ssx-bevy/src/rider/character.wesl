@@ -152,6 +152,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // darker, its highlights stronger)
         // (its flags (`params.glow.w`): 1 its finish's map, 2 its glow in a colour picked, 4 in a run)
         let suit_flags = u32(round(max(params.glow.w, 0.0)));
+        // (8: its glow only where its picture's quite solid: its parts set to glow (the rest a little under solid))
+        if (suit_flags & 8u) != 0u {
+            glow_mask = smoothstep(0.985, 0.997, glow_mask);
+        }
         var metal = 0.0;
         if (suit_flags & 1u) != 0u {
             metal = s.b;

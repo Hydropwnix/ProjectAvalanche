@@ -992,6 +992,10 @@ pub fn set_suit_look_run(
 const SUIT_FINISH: u32 = 1;
 const SUIT_GLOW_COLOUR: u32 = 2;
 const SUIT_IN_RUN: u32 = 4;
+/// 8 its glow only where its picture's quite solid (its parts set to glow; the rest `GLOW_MARK`).
+const SUIT_GLOW_PICKED: u32 = 8;
+/// A picture with no glow of its own, its parts set to glow: its other places' alpha (solid enough not to be cut out).
+const GLOW_MARK: u8 = 250;
 
 fn suit_flags(w: f32) -> u32 {
     if w.is_finite() && w > 0.0 { w.round() as u32 } else { 0 }
@@ -1086,6 +1090,7 @@ fn suit_look(
         let Some(now) = characters.get(m).map(|c| c.extension.params.glow) else { continue };
         let base = entry.map_or(now, |e| e.0);
         let mut coloured = false;
+        let mut picked = false;
         let glow = match want_glow {
             Some(c) => {
                 // (as strong as the part glowed when it was made (before a suit that doesn't glow turned it off))
@@ -1094,6 +1099,7 @@ fn suit_look(
                 // (a part whose picture marks no glow would glow all over: left as it is)
                 let own = drawn.get(&id).map(|d| d.0.clone()).or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()));
                 let masked = own.and_then(|t| images.get(&t)).is_some_and(glow_mask);
+                picked = toggled && !masked;
                 if (strength <= 0.0 || !masked) && !toggled {
                     base
                 } else {
@@ -1108,7 +1114,9 @@ fn suit_look(
         };
         if let Some(mut c) = characters.get_mut(m) {
             // (its `w` (a custom suit's finish's flag) as it is)
-            let flags = (suit_flags(now.w) & !SUIT_GLOW_COLOUR) | if coloured { SUIT_GLOW_COLOUR } else { 0 };
+            let flags = (suit_flags(now.w) & !(SUIT_GLOW_COLOUR | SUIT_GLOW_PICKED))
+                | if coloured { SUIT_GLOW_COLOUR } else { 0 }
+                | if picked { SUIT_GLOW_PICKED } else { 0 };
             c.extension.params.glow = glow.truncate().extend(flags as f32);
         }
         glows.insert(id, (base, want_glow, toggled));
@@ -1343,8 +1351,9 @@ fn suit_picture(
         Some(shade) => ssx_core::suit_colours::recolour_shaded(&mut px, shade, &a.regions, &a.weights, colours),
         None => ssx_core::suit_colours::recolour_with(&mut px, &a.regions, &a.weights, colours),
     }
-    // (its parts set to glow: their places marked to glow in its alpha (its glow mask); a picture with no glowing
-    // places of its own none elsewhere, one with some its own kept)
+    // (its parts set to glow: their places marked to glow in its alpha (its glow mask). A picture with glowing places
+    // of its own: those kept. One with none (its alpha its cut-out's, all solid): its other places a little under
+    // solid (`GLOW_MARK`: still solid, the shader told to glow only where it's quite solid, `SUIT_GLOW_PICKED`))
     if glowing.contains(&true) {
         let n = a.regions.centres.len().min(ssx_core::custom_suits::REGIONS);
         let own_mask = a.px.chunks_exact(4).any(|p| p[3] < 240);
@@ -1352,7 +1361,7 @@ fn suit_picture(
             if (0..n).any(|k| glowing[k] && w[k] >= 128) {
                 p[3] = 255;
             } else if !own_mask {
-                p[3] = 0;
+                p[3] = p[3].min(GLOW_MARK);
             }
         }
     }
