@@ -36,9 +36,9 @@ pub const HELMET: usize = 8;
 pub const LINKS: [(&str, usize, usize, usize, usize); 5] = [
     ("eddie", PANTS, 1, PADS, 0),
     ("eddie", PANTS, 2, PADS, 1),
-    ("mac", JACKET, 3, HAT, 0),
+    ("mac", JACKET, 4, HAT, 0),
     ("elise", PANTS, 2, PADS, 1),
-    ("mac", JACKET, 4, PADS, 1),
+    ("mac", JACKET, 3, PADS, 1),
 ];
 
 /// The parts coloured with a piece's part (its own first), for a rider.
