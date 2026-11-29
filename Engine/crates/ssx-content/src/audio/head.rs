@@ -14,13 +14,15 @@ pub fn probe_head(name: &str, size: u64, read: &mut ReadRange<'_>, limits: &Limi
         return Err(fail(format!("{size} bytes: no {} header", format.name())));
     }
     let head = read(0, size.min(4096)).map_err(|e| fail(e.clone()))?;
-    if !head.starts_with(format.magic()) {
+    if !format.starts(&head) {
         return Err(fail(format!("named {}, but its content is {}", format.name(), super::sniff(&head))));
     }
     let (channels, rate, frames) = match format {
         Format::Wav => wav_head(size, &head, read),
         Format::Flac => flac_head(size, read),
         Format::OggVorbis => ogg_head(size, read),
+        // (an MP3 states no length: its frames walked, the whole file read)
+        Format::Mp3 => read(0, size).and_then(|b| super::mp3::walk(&b).map(|m| (m.channels, m.rate, m.frames))),
     }
     .map_err(fail)?;
     let info = AudioInfo { format, channels, rate, frames, file_bytes: size };

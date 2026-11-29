@@ -140,7 +140,7 @@ impl Kind {
             Kind::Postfx => &["toml", "png"],
             Kind::Particles => &["toml", "png", "dds", "ktx2"],
             Kind::Sound => &["ogg", "flac", "wav", "toml"],
-            Kind::Music => &["ogg", "flac", "wav", "toml"],
+            Kind::Music => &["ogg", "flac", "wav", "mp3", "toml"],
             Kind::Ui => &["swf", "gfx", "json"],
             Kind::Font => &["ttf", "otf"],
             Kind::Script => &["luau"],

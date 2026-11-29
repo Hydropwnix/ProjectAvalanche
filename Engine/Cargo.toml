@@ -123,7 +123,7 @@ gltf-json = { version = "=1.4.1", default-features = false, features = ["names",
 bevy_mikktspace = { version = "=1.0.0", default-features = false, features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["hdr"] }
 exr = { version = "=1.74.2", default-features = false }
-symphonia = { version = "=0.6.1", default-features = false, features = ["ogg", "vorbis", "flac", "wav", "pcm"] }
+symphonia = { version = "=0.6.1", default-features = false, features = ["ogg", "vorbis", "flac", "wav", "pcm", "mp3"] }
 half = "2.7.1"
 naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
 wesl = { version = "=0.6.0", default-features = false }

@@ -5,8 +5,8 @@ use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::default::codecs::{FlacDecoder, PcmDecoder, VorbisDecoder};
-use symphonia::default::formats::{FlacReader, OggReader, WavReader};
+use symphonia::default::codecs::{FlacDecoder, MpaDecoder, PcmDecoder, VorbisDecoder};
+use symphonia::default::formats::{FlacReader, MpaReader, OggReader, WavReader};
 
 use super::{AudioError, AudioInfo, Format, Limits, MAX_ABS_SAMPLE, Pcm, probe};
 
@@ -81,6 +81,11 @@ impl Decoder {
             if frames == 0 {
                 continue;
             }
+            // (a length that's near (an MP3's): no more than it, the rest of a last packet left out)
+            let near = !self.info.format.exact_length();
+            if near && at >= self.info.frames {
+                return self.end();
+            }
             let want = usize::from(self.info.channels);
             let problem = if channels != want || rate != self.info.rate {
                 Some(format!(
@@ -89,7 +94,7 @@ impl Decoder {
                 ))
             } else if frames > MAX_PACKET_FRAMES {
                 Some(format!("a packet of {frames} frames (at most {MAX_PACKET_FRAMES})"))
-            } else if at + frames as u64 > self.info.frames {
+            } else if !near && at + frames as u64 > self.info.frames {
                 Some(format!("decodes past its stated length of {} frames", self.info.frames))
             } else {
                 None
@@ -111,7 +116,8 @@ impl Decoder {
                     "damaged at frame {frame}: it decodes to {v} (audio stays within ±{MAX_ABS_SAMPLE})"
                 )));
             }
-            out.extend_from_slice(&self.packet);
+            let frames = if near { frames.min((self.info.frames - at) as usize) } else { frames };
+            out.extend_from_slice(&self.packet[..frames * want]);
             self.decoded += frames as u64;
             return Ok(true);
         }
@@ -119,6 +125,11 @@ impl Decoder {
 
     fn end(&mut self) -> Result<bool, AudioError> {
         self.finished = true;
+        // (a length that's near (an MP3's): ending a little short of it, its last frames are silence)
+        if !self.info.format.exact_length() {
+            self.decoded = self.info.frames;
+            return Ok(false);
+        }
         if self.decoded != self.info.frames {
             return Err(self.fail(format!(
                 "ends after {} frames, its header states {} (cut short or damaged)",
@@ -153,6 +164,7 @@ fn build(name: &str, info: &AudioInfo, bytes: Arc<[u8]>) -> Result<Built, AudioE
         Format::OggVorbis => Box::new(OggReader::try_new(mss, opts).map_err(|e| fail(format!("OGG: {e}")))?),
         Format::Flac => Box::new(FlacReader::try_new(mss, opts).map_err(|e| fail(format!("FLAC: {e}")))?),
         Format::Wav => Box::new(WavReader::try_new(mss, opts).map_err(|e| fail(format!("WAV: {e}")))?),
+        Format::Mp3 => Box::new(MpaReader::try_new(mss, opts).map_err(|e| fail(format!("MP3: {e}")))?),
     };
     let audio_tracks = reader.tracks().iter().filter(|t| matches!(t.codec_params, Some(CodecParameters::Audio(_))));
     if audio_tracks.count() != 1 {
@@ -170,6 +182,7 @@ fn build(name: &str, info: &AudioInfo, bytes: Arc<[u8]>) -> Result<Built, AudioE
         }
         Format::Flac => Box::new(FlacDecoder::try_new(params, &dopts).map_err(|e| fail(format!("FLAC: {e}")))?),
         Format::Wav => Box::new(PcmDecoder::try_new(params, &dopts).map_err(|e| fail(format!("WAV: {e}")))?),
+        Format::Mp3 => Box::new(MpaDecoder::try_new(params, &dopts).map_err(|e| fail(format!("MP3: {e}")))?),
     };
     Ok(Built { reader, decoder, track: id })
 }
