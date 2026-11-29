@@ -309,7 +309,8 @@ pub struct Orders {
 pub enum PlayerOrder {
     /// Play this song now: in a ride the level's music gives way to it (as `playMusic`), in the menus it takes over
     /// from the menus' music (as RiderNet's music menu plays a song).
-    Play { package: String, id: ContentId },
+    /// (`from`: seconds into it to start, `musicPlayer("play", id, seconds)`; 0 its start.)
+    Play { package: String, id: ContentId, from: f32 },
     /// Hold the music where it is (true) or carry on (false).
     Pause(bool),
     /// Stop the music that plays.

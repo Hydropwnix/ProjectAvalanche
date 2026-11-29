@@ -422,6 +422,32 @@ static SCRIPT_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 /// f64's bits; u64::MAX for none), taken by the player whose song it can move.
 static SEEK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
+/// A port addition for mods (`musicPlayer("play", id, seconds)`): a package song (its key) to start this many seconds
+/// in, taken by the player that opens it next (within a few seconds of the asking), not by another song's player: a
+/// song carried from the menus into a ride (or back) goes on from where it was, while the player it leaves still plays.
+type StartAt = Option<(ssx_content::ContentId, f64, std::time::Instant)>;
+static START_AT: std::sync::Mutex<StartAt> = std::sync::Mutex::new(None);
+
+pub fn request_start(key: ssx_content::ContentId, secs: f32) {
+    if let Ok(mut s) = START_AT.lock() {
+        *s = (secs.is_finite() && secs > 0.0).then(|| (key, f64::from(secs), std::time::Instant::now()));
+    }
+}
+
+/// Where a package song being opened starts (0: its start; asked for it, and not long ago: there).
+fn take_start(key: Option<&ssx_content::ContentId>) -> f64 {
+    let Some(key) = key else { return 0.0 };
+    let Ok(mut s) = START_AT.lock() else { return 0.0 };
+    match s.as_ref() {
+        Some((k, secs, at)) if k == key && at.elapsed().as_secs_f32() < 15.0 => {
+            let secs = *secs;
+            *s = None;
+            secs
+        }
+        _ => 0.0,
+    }
+}
+
 pub fn request_seek(secs: f32) {
     let secs = if secs.is_finite() { f64::from(secs.max(0.0)) } else { 0.0 };
     SEEK.store(secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -670,7 +696,11 @@ impl LicensedMusic {
         if let Some(a) = self.mb.package_audio(id).cloned() {
             ssx_core::eprintln!("musicbox: {label}: {} from {}", a.file.rel, a.label);
             self.played.push((id, label));
-            let stream = crate::content::audio::stream::MusicStream::open(a.file, a.looping);
+            let from = take_start(self.mb.package.keys.get(&id));
+            if from > 0.0 {
+                ssx_core::eprintln!("musicbox: {label}: from {from:.1} s");
+            }
+            let stream = crate::content::audio::stream::MusicStream::open_from(a.file, a.looping, from);
             // PORT(choice): a package's song (read by the port's worker, not through a pool slot) holds the MusicBox
             // player's `Music` slot for its length, as the disc's song it plays in place of does, so the Tricky voices
             // and Pathfinder find the pool as with the disc's songs; the console's songs are all the disc's.

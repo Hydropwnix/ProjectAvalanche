@@ -494,8 +494,9 @@ fn frame(
                 use ssx_script::host::game::PlayerOrder;
                 match order {
                     // In a ride: the level's music gives way to the song, as playMusic.
-                    PlayerOrder::Play { package, id } if in_ride => {
+                    PlayerOrder::Play { package, id, from } if in_ride => {
                         ssx_assets::musicbox::set_script_paused(false);
+                        ssx_assets::musicbox::request_start(id.clone(), from);
                         out.report.orders.music = Some((package, id));
                     }
                     PlayerOrder::Pause(on) => ssx_assets::musicbox::set_script_paused(on),
@@ -522,8 +523,9 @@ fn frame(
                 use ssx_ui::game::fe::music::MusicRequest;
                 for order in menu_player {
                     match order {
-                        ssx_script::host::game::PlayerOrder::Play { id, .. } => {
+                        ssx_script::host::game::PlayerOrder::Play { id, from, .. } => {
                             ssx_assets::musicbox::set_script_paused(false);
+                            ssx_assets::musicbox::request_start(id.clone(), from);
                             let licensed = (id.namespace() == ssx_content::BASE_NAMESPACE)
                                 .then(|| id.path().strip_prefix("licensed/").and_then(|n| n.parse::<u32>().ok()))
                                 .flatten();
