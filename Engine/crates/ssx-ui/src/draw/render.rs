@@ -4543,7 +4543,7 @@ fn fitted(img: &crate::image::ImageData, to: &crate::image::ImageData) -> crate:
 }
 
 /// How tall PlayStation Select's pill is drawn, of the Xbox Back button's height.
-const SELECT_PILL: f64 = 1.3;
+const SELECT_PILL: f64 = 1.17;
 
 /// A picture with a body under a top part (Select's pill under its rays) fitted to another's: the body's middle on the
 /// middle of the other's button, the whole as big as fits in the picture so (the top part's room above the middle
