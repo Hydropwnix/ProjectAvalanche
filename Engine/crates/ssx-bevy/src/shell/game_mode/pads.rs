@@ -245,6 +245,24 @@ impl PadSlots {
         self.update_with(&gamepads)
     }
 
+    /// The pads on devices `to` and `from` swapped (another gamepad the player's), and the devices whose connection
+    /// changed by it.
+    fn hand_over(&mut self, to: usize, from: usize, live: impl Fn(Entity) -> bool) -> Vec<(usize, bool)> {
+        if to == from || to >= PADS || from >= PADS {
+            return Vec::new();
+        }
+        self.slots.swap(to, from);
+        let mut changes = Vec::new();
+        for d in [to, from] {
+            let c = self.slots[d].is_some_and(&live);
+            if c != self.reported[d] {
+                self.reported[d] = c;
+                changes.push((d, c));
+            }
+        }
+        changes
+    }
+
     fn update_with(&mut self, gamepads: &[(Entity, bool, bool)]) -> Vec<(usize, bool)> {
         let first = usize::from(self.script_pad);
         let connected = |e: Option<Entity>| e.is_some_and(|e| gamepads.iter().any(|&(g, c, _)| g == e && c));
@@ -304,6 +322,35 @@ pub fn pads_frame(
                 if ev.focused { "closes" } else { "opens" }
             );
             ui.system_ui(!ev.focused);
+        }
+    }
+    // PORT(choice): the player's pad (the device the game reads, signed in at the title) is whichever gamepad was
+    // last used: a button pressed or the left stick pushed on another one hands that one the device (the two swap
+    // devices), and one plugged in while the player's is gone takes it, so a controller switched for another (or
+    // one that came back on another device) is read at once; the console reads its signed-in pad only.
+    if let Some(active) = ui.active_pad().filter(|&a| a < PADS && !slots.script_pad) {
+        let live = |e: Entity| gamepads.get(e).is_ok_and(|(_, c, _)| c);
+        let players = slots.slots.get(active).copied().flatten().filter(|&e| live(e));
+        let in_use = |pad: &Gamepad| pad.get_just_pressed().next().is_some() || pad.left_stick().length() > 0.5;
+        // (not while the player's own is used too: one controller seen twice (DS4Windows' and its own) stays put)
+        let players_used = players.and_then(|p| states.get(p).ok()).is_some_and(|(_, pad)| in_use(pad));
+        let used = states
+            .iter()
+            .find(|(e, pad)| Some(*e) != players && slots.device(*e).is_some() && live(*e) && in_use(pad))
+            .map(|(e, _)| e)
+            .filter(|_| !players_used);
+        let next = used.or_else(|| match players {
+            None => slots.slots.iter().flatten().copied().find(|&e| live(e)),
+            Some(_) => None,
+        });
+        if let Some(e) = next
+            && let Some(d) = slots.device(e)
+        {
+            info!("shell: gamepad {e} is the player's pad (device {active}; it was device {d})");
+            for (dev, c) in slots.hand_over(active, d, live) {
+                info!("shell: pad device {dev} {}", if c { "connected" } else { "disconnected" });
+                ui.pad_connection(dev, c);
+            }
         }
     }
     if let Some(active) = ui.active_pad() {
@@ -369,6 +416,19 @@ mod tests {
         let mut t = PadSlots { script_pad: true, synced: true, ..Default::default() };
         assert_eq!(t.update_with(&[(a, true, false)]), vec![(1, true)]);
         assert_eq!(t.device(a), Some(1));
+    }
+
+    #[test]
+    fn another_gamepad_used_takes_the_players_device() {
+        let (a, b) = (Entity::from_raw_u32(10).unwrap(), Entity::from_raw_u32(11).unwrap());
+        let mut s = PadSlots { synced: true, ..Default::default() };
+        s.update_with(&[(a, true, false), (b, true, false)]);
+        assert_eq!(s.hand_over(0, 1, |_| true), vec![]);
+        assert_eq!((s.device(b), s.device(a)), (Some(0), Some(1)));
+        // (the player's gone, the other one plugged in on device 1: it takes device 0)
+        s.update_with(&[(b, false, false), (a, true, false)]);
+        assert_eq!(s.hand_over(0, 1, |e| e == a), vec![(0, true), (1, false)]);
+        assert_eq!(s.device(a), Some(0));
     }
 
     #[test]
