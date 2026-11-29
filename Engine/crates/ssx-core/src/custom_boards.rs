@@ -19,8 +19,7 @@ const LAYOUT_PNG: &[u8] = include_bytes!("../assets/custom_boards/_template_blan
 const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "tga", "webp"];
 
 pub fn dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(Path::new(&dir).join("Project Avalanche").join("CustomBoards"))
+    Some(crate::app_dir().join("CustomBoards"))
 }
 
 /// The folder, made if it isn't there (with a note on what to put in it).
@@ -87,7 +86,14 @@ pub fn take_picked() -> Option<Option<String>> {
     PICKED.lock().ok()?.take()
 }
 
+/// The system's file picker (the desktop portal's, through rfd), for PNGs, opened in the folder: not on Windows.
+#[cfg(not(windows))]
+pub(crate) fn run_picker(dir: &Path, title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).set_directory(dir).add_filter("PNG pictures", &["png"]).pick_file()
+}
+
 /// Windows' own file picker (PowerShell's), for PNGs, opened in the folder and kept above the game (its title over it).
+#[cfg(windows)]
 pub(crate) fn run_picker(dir: &Path, title: &str) -> Option<PathBuf> {
     let dir = dir.to_string_lossy().replace('\'', "''");
     let title = title.replace('\'', "''");
@@ -100,7 +106,6 @@ pub(crate) fn run_picker(dir: &Path, title: &str) -> Option<PathBuf> {
     );
     let mut c = std::process::Command::new("powershell");
     c.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
-    #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // (CREATE_NO_WINDOW: no console flashed up; the picker's own window still shows)
@@ -160,23 +165,31 @@ pub fn recycle(name: &str) -> bool {
 /// A file sent to the Recycle Bin on a thread of its own; `changed` set once it's gone.
 pub(crate) fn recycle_path(p: PathBuf, changed: &'static std::sync::atomic::AtomicBool) -> bool {
     std::thread::spawn(move || {
-        let at = p.to_string_lossy().replace('\'', "''");
-        let script = format!(
-            "Add-Type -AssemblyName Microsoft.VisualBasic; \
-             [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{at}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
-        );
-        let mut c = std::process::Command::new("powershell");
-        c.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c.creation_flags(0x0800_0000);
-        }
-        // (only ever to the Recycle Bin: not there, the picture's left as it is)
-        let _ = c.status();
+        to_trash(&p);
         changed.store(true, std::sync::atomic::Ordering::SeqCst);
     });
     true
+}
+
+/// To the desktop's trash (the freedesktop.org trash on Linux): not there, the picture's left as it is.
+#[cfg(not(windows))]
+fn to_trash(p: &Path) {
+    let _ = trash::delete(p);
+}
+
+/// To the Recycle Bin (PowerShell's): not there, the picture's left as it is.
+#[cfg(windows)]
+fn to_trash(p: &Path) {
+    use std::os::windows::process::CommandExt;
+    let at = p.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName Microsoft.VisualBasic; \
+         [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{at}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+    );
+    let mut c = std::process::Command::new("powershell");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    c.creation_flags(0x0800_0000);
+    let _ = c.status();
 }
 
 /// Whether a picture is (still) in the folder.
@@ -259,8 +272,7 @@ static PLAYER: Mutex<Option<String>> = Mutex::new(None);
 static SHOP: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
 
 fn owned_path() -> Option<PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(Path::new(&dir).join("Project Avalanche").join("custom_boards.txt"))
+    Some(crate::app_dir().join("custom_boards.txt"))
 }
 
 fn with_owned<R>(f: impl FnOnce(&mut BTreeMap<(u32, u8), String>) -> R) -> R {

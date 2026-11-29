@@ -259,8 +259,7 @@ static PREVIEW: Mutex<Option<Look>> = Mutex::new(None);
 static SHOP: Mutex<Vec<(u32, Look)>> = Mutex::new(Vec::new());
 
 fn owned_path() -> Option<PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(Path::new(&dir).join("Project Avalanche").join("custom_suits.txt"))
+    Some(crate::app_dir().join("custom_suits.txt"))
 }
 
 fn with_owned<R>(f: impl FnOnce(&mut BTreeMap<(u32, u8), Look>) -> R) -> R {
@@ -546,8 +545,7 @@ const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "tga", "webp"];
 const PANTS_SUFFIX: &str = "_pants";
 
 pub fn dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(Path::new(&dir).join("Project Avalanche").join("CustomSuits"))
+    Some(crate::app_dir().join("CustomSuits"))
 }
 
 /// A rider's folder's name in the folder ("mac" "Mac", "dlcmac" "Retro Mac": the rider as the game names them).

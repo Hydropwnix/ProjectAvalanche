@@ -9051,8 +9051,10 @@ dependencies = [
 name = "ssx-core"
 version = "0.4.2"
 dependencies = [
+ "rfd",
  "tracing",
  "tracing-subscriber",
+ "trash",
 ]
 
 [[package]]

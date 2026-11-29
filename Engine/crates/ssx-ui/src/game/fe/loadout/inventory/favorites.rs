@@ -20,8 +20,7 @@ struct Favourites {
 static FAVOURITES: Mutex<Option<Favourites>> = Mutex::new(None);
 
 fn path() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::Path::new(&dir).join("Project Avalanche").join("suit_favorites.txt"))
+    Some(ssx_core::app_dir().join("suit_favorites.txt"))
 }
 
 fn escape(s: &str) -> String {

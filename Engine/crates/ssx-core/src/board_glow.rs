@@ -21,8 +21,7 @@ static GLOWS: Mutex<Option<BTreeMap<(u32, u8), Glow>>> = Mutex::new(None);
 static PLAYER: Mutex<Option<Glow>> = Mutex::new(None);
 
 fn path() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::Path::new(&dir).join("Project Avalanche").join("board_glow.txt"))
+    Some(crate::app_dir().join("board_glow.txt"))
 }
 
 fn load() -> BTreeMap<(u32, u8), Glow> {
@@ -161,8 +160,7 @@ pub fn from_hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
 static NAMES: Mutex<Option<BTreeMap<(u32, u8), String>>> = Mutex::new(None);
 
 fn names_path() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::Path::new(&dir).join("Project Avalanche").join("board_names.txt"))
+    Some(crate::app_dir().join("board_names.txt"))
 }
 
 fn with_names<R>(f: impl FnOnce(&mut BTreeMap<(u32, u8), String>) -> R) -> R {
@@ -227,8 +225,7 @@ pub const RECENT_KEPT: usize = 8;
 static RECENT: Mutex<Option<Vec<[u8; 3]>>> = Mutex::new(None);
 
 fn recent_path() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::Path::new(&dir).join("Project Avalanche").join("recent_colours.txt"))
+    Some(crate::app_dir().join("recent_colours.txt"))
 }
 
 fn with_recent<R>(f: impl FnOnce(&mut Vec<[u8; 3]>) -> R) -> R {
@@ -255,8 +252,7 @@ pub const FAVOURITES_KEPT: usize = 10;
 static FAVOURITES: Mutex<Option<Vec<[u8; 3]>>> = Mutex::new(None);
 
 fn favourites_path() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::Path::new(&dir).join("Project Avalanche").join("favourite_colours.txt"))
+    Some(crate::app_dir().join("favourite_colours.txt"))
 }
 
 fn with_favourites<R>(f: impl FnOnce(&mut Vec<[u8; 3]>) -> R) -> R {

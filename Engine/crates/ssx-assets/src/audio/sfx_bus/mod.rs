@@ -413,10 +413,9 @@ fn meter_blocks() -> usize {
 const DAC: &str = "Master_DAC";
 
 /// The SFX's level meter also on while `sfx_meter.txt` is in the game's data folder (%LOCALAPPDATA%\Project
-/// Avalanche): each voice's level logged about once a second, to find sounds that play silent.
+/// Avalanche; on Linux ~/.local/share/project-avalanche): each voice's level logged about once a second, to find sounds that play silent.
 fn meter_file() -> bool {
-    std::env::var_os("LOCALAPPDATA")
-        .is_some_and(|d| std::path::Path::new(&d).join("Project Avalanche").join("sfx_meter.txt").is_file())
+    ssx_core::app_dir().join("sfx_meter.txt").is_file()
 }
 
 impl Graph {

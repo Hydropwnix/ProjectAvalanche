@@ -1,3 +1,4 @@
+mod app_dir;
 pub mod board_glow;
 pub mod custom_boards;
 pub mod custom_suits;
@@ -11,6 +12,7 @@ pub mod output;
 pub mod print;
 pub mod text;
 
+pub use app_dir::app_dir;
 pub use master::OFFICIAL_MASTER;
 
 pub const WORLD_UP: [f32; 3] = [0.0, 1.0, 0.0];

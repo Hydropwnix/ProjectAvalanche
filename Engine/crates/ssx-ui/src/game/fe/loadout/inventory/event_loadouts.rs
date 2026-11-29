@@ -12,8 +12,7 @@ type Loadouts = BTreeMap<(u32, String, usize, usize), (u32, u8)>;
 static LOADOUTS: Mutex<Option<Loadouts>> = Mutex::new(None);
 
 fn path() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::Path::new(&dir).join("Project Avalanche").join("event_loadouts.txt"))
+    Some(ssx_core::app_dir().join("event_loadouts.txt"))
 }
 
 fn load() -> Loadouts {
@@ -78,8 +77,7 @@ pub fn kinds_for(rider: u32) -> Vec<String> {
 }
 
 fn last_rider_path() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::Path::new(&dir).join("Project Avalanche").join("last_rider.txt"))
+    Some(ssx_core::app_dir().join("last_rider.txt"))
 }
 
 /// The rider last chosen (a port addition: kept on disk at once, so the character select opens on them next launch
