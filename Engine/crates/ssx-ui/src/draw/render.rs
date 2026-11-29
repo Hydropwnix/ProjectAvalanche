@@ -11435,9 +11435,11 @@ impl Renderer {
                 let mut m = Mesh::default();
                 quad(&mut m, [track.x0, track.y0, track.x1, track.y1]);
                 solid(out, m, if on { OPTION_LIT_EDGE } else { OPTION_FILL }, alpha);
-                // (the light blue edge round it, on and off: the knob the same size either way)
-                solid(out, inner_ring(track, 0.0, (h * 0.08).round().max(1.0)), OPTION_SHOWN_INK, alpha);
-                let inset = (h * 0.15).round().max(2.0);
+                // (the light blue edge round it, on and off; on, the black knob out to the edge's inside: dark on the
+                // bright track it looks smaller)
+                let edge = (h * 0.08).round().max(1.0);
+                solid(out, inner_ring(track, 0.0, edge), OPTION_SHOWN_INK, alpha);
+                let inset = if on { edge } else { (h * 0.15).round().max(2.0) };
                 let d = h - inset * 2.0;
                 let kx = if on { track.x1 - inset - d } else { track.x0 + inset };
                 let mut k = Mesh::default();
