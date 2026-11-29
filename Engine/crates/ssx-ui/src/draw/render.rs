@@ -4336,8 +4336,9 @@ pub fn playstation_prompts() -> bool {
 struct ButtonIcons {
     xbox: std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>,
     ps: std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>,
-    // (PlayStation pictures drawn bigger than the one they stand in for, about their middle: Select's)
-    grown: std::collections::BTreeMap<crate::library::ImageId, f32>,
+    // (PlayStation pictures drawn bigger than the one they stand in for, and the height (of the picture's, from its
+    // top) they grow about: Select's, about its pill's middle)
+    grown: std::collections::BTreeMap<crate::library::ImageId, (f32, f32)>,
     seen: usize,
     first: usize,
 }
@@ -4503,15 +4504,15 @@ fn ensure_button_icons(lib: &mut Library) {
                 // (Select (PS5's Create): its pill, not its rays above it, on the Xbox Back's button's middle, so it
                 // lines up with its word (RiderNet's) beside it; the rays over it need more room than the picture
                 // has, so it's drawn bigger than the picture it stands in for, about its middle)
-                let (img, grow) = if ps == "button_ps3_select" {
+                let (img, grow, about) = if ps == "button_ps3_select" {
                     centred_body(&img, &lib.images()[id], SELECT_PILL)
                 } else {
-                    (fitted(&img, &lib.images()[id]), 1.0)
+                    (fitted(&img, &lib.images()[id]), 1.0, 0.5)
                 };
                 let ps = lib.insert_image(img);
                 kept.ps.insert(id, ps);
                 if grow > 1.001 {
-                    kept.grown.insert(ps, grow);
+                    kept.grown.insert(ps, (grow, about));
                 }
             }
             Err(e) => eprintln!("playstation prompts: {path}: {e:#}"),
@@ -4542,16 +4543,16 @@ fn fitted(img: &crate::image::ImageData, to: &crate::image::ImageData) -> crate:
 }
 
 /// How tall PlayStation Select's pill is drawn, of the Xbox Back button's height.
-const SELECT_PILL: f64 = 1.0;
+const SELECT_PILL: f64 = 1.3;
 
 /// A picture with a body under a top part (Select's pill under its rays) fitted to another's: the body's middle on the
 /// middle of the other's button, the whole as big as fits in the picture so (the top part's room above the middle
 /// kept below it too); and how much bigger to draw it, about the picture's middle, for its body to be `body` as tall
 /// as the other's button.
-fn centred_body(img: &crate::image::ImageData, to: &crate::image::ImageData, body: f64) -> (crate::image::ImageData, f32) {
+fn centred_body(img: &crate::image::ImageData, to: &crate::image::ImageData, body: f64) -> (crate::image::ImageData, f32, f32) {
     let (w, h) = (to.width.max(1), to.height.max(1));
     if img.width == 0 || img.height == 0 || img.rgba.len() != (img.width * img.height * 4) as usize {
-        return (resized(img, w, h), 1.0);
+        return (resized(img, w, h), 1.0, 0.5);
     }
     let [sx0, sy0, sx1, sy1] = solid_bounds(img);
     let [tx0, ty0, tx1, ty1] = if to.rgba.len() == (w * h * 4) as usize { solid_bounds(to) } else { [0, 0, w, h] };
@@ -4583,8 +4584,10 @@ fn centred_body(img: &crate::image::ImageData, to: &crate::image::ImageData, bod
         rgba[o..o + (part.width * 4) as usize].copy_from_slice(&part.rgba[i..i + (part.width * 4) as usize]);
     }
     let drawn = (b1 - b0) * scale;
-    let grow = (f64::from(ty1 - ty0) * body / drawn.max(1.0)).clamp(1.0, 2.0) as f32;
-    (crate::image::ImageData { width: w, height: h, rgba, source: img.source.clone() }, grow)
+    let grow = (f64::from(ty1 - ty0) * body / drawn.max(1.0)).clamp(1.0, 2.5) as f32;
+    // (grown about the pill's middle, so it stays on the Xbox button's middle, in line with its word)
+    let about = ((f64::from(py0) + mid_c * scale) / f64::from(h)) as f32;
+    (crate::image::ImageData { width: w, height: h, rgba, source: img.source.clone() }, grow, about)
 }
 
 /// As `fitted`; with `body`, the picture's lower part (under its last see-through row: Select's pill under its rays)
@@ -4679,10 +4682,10 @@ fn swap_button_icons(commands: &mut [Command]) {
             && let Some(&to) = map.get(&bitmap.image)
         {
             bitmap.image = to;
-            // (one drawn bigger: about its picture's middle)
-            if let Some(&k) = kept.grown.get(&to) {
+            // (one drawn bigger: about its picture's middle across, and the height it says down)
+            if let Some(&(k, about)) = kept.grown.get(&to) {
                 let [x0, y0, x1, y1] = bitmap.rect.map(|v| v as f32);
-                let (cx, cy) = matrix.apply((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                let (cx, cy) = matrix.apply((x0 + x1) * 0.5, y0 + (y1 - y0) * about);
                 d.transform = d
                     .transform
                     .mul(&Mat2d::translate(cx, cy))
