@@ -11420,7 +11420,8 @@ impl Renderer {
                 }
             }
             // (a Glow row's On / Off (a suit part's glow in the colour window): a slide switch, as the mods' menus' on
-            // / off rows: on, the highlight's green with a black knob at its right; off, dark and edged, its knob left)
+            // / off rows: on, the highlight's green with a black knob at its right; off, dark, its knob left; both
+            // edged light blue)
             let toggle = match (name.as_str(), price.as_str()) {
                 ("Glow", "On") => Some(true),
                 ("Glow", "Off") => Some(false),
@@ -11434,13 +11435,9 @@ impl Renderer {
                 let mut m = Mesh::default();
                 quad(&mut m, [track.x0, track.y0, track.x1, track.y1]);
                 solid(out, m, if on { OPTION_LIT_EDGE } else { OPTION_FILL }, alpha);
-                let edge = (h * 0.08).round().max(1.0);
-                if !on {
-                    solid(out, inner_ring(track, 0.0, edge), OPTION_SHOWN_INK, alpha);
-                }
-                // (on, the black knob as big as the off one with its edge's width round it: on the bright track the
-                // same size looks smaller)
-                let inset = (h * 0.15).round().max(2.0) - if on { edge } else { 0.0 };
+                // (the light blue edge round it, on and off: the knob the same size either way)
+                solid(out, inner_ring(track, 0.0, (h * 0.08).round().max(1.0)), OPTION_SHOWN_INK, alpha);
+                let inset = (h * 0.15).round().max(2.0);
                 let d = h - inset * 2.0;
                 let kx = if on { track.x1 - inset - d } else { track.x0 + inset };
                 let mut k = Mesh::default();
