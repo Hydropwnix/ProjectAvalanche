@@ -98,6 +98,7 @@ pub static SPECS: &[Spec] = &[
             p("action", Ty::Str { max: 16 }),
             p("id", Ty::Opt(&Ty::Str { max: 256 })),
             p("from", Ty::Opt(&Ty::Str { max: 32 })),
+            p("fade", Ty::Opt(&Ty::Str { max: 32 })),
         ],
         &[Ty::Bool],
         music_player,
@@ -270,9 +271,9 @@ fn profile(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
     Ok(vec![Ret::Value(v)])
 }
 
-// A port addition, not the game's: a music player for mods. "play" (with a music id, and seconds into it to start
-// from if not its start) starts that song now, in a ride or in the menus; "pause" holds the music where it is,
-// "resume" carries on; "stop" stops it.
+// A port addition, not the game's: a music player for mods. "play" (with a music id, then optionally seconds into
+// it to start from and seconds to fade it in over) starts that song now, in a ride or in the menus; "pause" holds the
+// music where it is, "resume" carries on; "stop" stops it.
 fn music_player(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     use crate::host::game::PlayerOrder;
     let action = a.str(0).ok_or("no action")?;
@@ -289,8 +290,16 @@ fn music_player(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
                 return Err(format!("{id}: no source provides it").into());
             }
             // (and where in it to start: seconds, a song carried on from where it was)
-            let from = a.str(2).and_then(|s| s.trim().parse::<f32>().ok()).filter(|s| s.is_finite() && *s > 0.0);
-            PlayerOrder::Play { package: ctx.package.clone(), id, from: from.unwrap_or(0.0) }
+            let secs = |i: usize| {
+                a.str(i).and_then(|s| s.trim().parse::<f32>().ok()).filter(|s| s.is_finite() && *s > 0.0)
+            };
+            // (and how long it fades in over: a song taking over as a ride starts or ends)
+            PlayerOrder::Play {
+                package: ctx.package.clone(),
+                id,
+                from: secs(2).unwrap_or(0.0),
+                fade: secs(3).unwrap_or(0.0).min(10.0),
+            }
         }
         "pause" => PlayerOrder::Pause(true),
         "resume" => PlayerOrder::Pause(false),

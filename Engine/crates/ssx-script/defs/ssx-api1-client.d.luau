@@ -107,7 +107,7 @@ declare function isPaused(): boolean
 declare function setRiderShowcase(on: boolean): boolean
 declare function drawOnTop(): boolean
 declare function getMainMenu(): MainMenu?
-declare function musicPlayer(action: string, id: string?, from: string?): boolean
+declare function musicPlayer(action: string, id: string?, from: string?, fade: string?): boolean
 declare function musicVolume(level: number): boolean
 declare function openFolder(path: string): boolean
 declare function chooseMenuBackground(): boolean

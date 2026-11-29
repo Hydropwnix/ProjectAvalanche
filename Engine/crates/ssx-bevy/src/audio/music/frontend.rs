@@ -38,9 +38,15 @@ impl MusicSource for FeMusicBus {
                 out.fill(0.0);
             }
         }
+        // (a script's song started in a ride: the menus' song still fading out under it goes in a moment)
+        let cut = ssx_assets::musicbox::take_menu_cut();
         if let Ok(mut p) = self.1.lock()
             && let Some(pv) = p.as_mut()
         {
+            if cut && !pv.stopped {
+                let samples = MENU_CUT_SAMPLES.min(pv.fade.map_or(u32::MAX, |(_, left)| left)).max(1);
+                pv.fade = Some((pv.level / samples as f32, samples));
+            }
             pv.render_add(out);
             if pv.stopped {
                 self.3.fetch_max(pv.id, Relaxed);
@@ -96,6 +102,9 @@ struct Preview {
 }
 
 const PREVIEW_FADE_SAMPLES: u32 = 22_050;
+/// A port addition for mods: how quickly the menus' song still fading out as a ride begins goes once a script's song
+/// starts in the ride (0.35 s), so the two don't play over each other.
+const MENU_CUT_SAMPLES: u32 = 16_800;
 
 // TODO(guess): a port choice — how long the menus' music waits after a mod's song ends for the mod's next one
 // (the Custom Music Player starts it within a second); settle: none (port feature).

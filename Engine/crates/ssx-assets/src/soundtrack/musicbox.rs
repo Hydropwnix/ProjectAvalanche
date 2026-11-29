@@ -422,30 +422,49 @@ static SCRIPT_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 /// f64's bits; u64::MAX for none), taken by the player whose song it can move.
 static SEEK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
-/// A port addition for mods (`musicPlayer("play", id, seconds)`): a package song (its key) to start this many seconds
-/// in, taken by the player that opens it next (within a few seconds of the asking), not by another song's player: a
-/// song carried from the menus into a ride (or back) goes on from where it was, while the player it leaves still plays.
-type StartAt = Option<(ssx_content::ContentId, f64, std::time::Instant)>;
+/// A port addition for mods (`musicPlayer("play", id, seconds, fade)`): a package song (its key) to start this many
+/// seconds in, and to fade in over so many seconds, taken by the player that opens it next (within a few seconds of the
+/// asking), not by another song's player: a song carried from the menus into a ride (or back) goes on from where it
+/// was, while the player it leaves still plays; a song taking over as a ride starts or ends comes in smoothly.
+type StartAt = Option<(ssx_content::ContentId, f64, f32, std::time::Instant)>;
 static START_AT: std::sync::Mutex<StartAt> = std::sync::Mutex::new(None);
 
-pub fn request_start(key: ssx_content::ContentId, secs: f32) {
+pub fn request_start(key: ssx_content::ContentId, secs: f32, fade: f32) {
+    let secs = if secs.is_finite() { secs.max(0.0) } else { 0.0 };
+    let fade = if fade.is_finite() { fade.clamp(0.0, 10.0) } else { 0.0 };
     if let Ok(mut s) = START_AT.lock() {
-        *s = (secs.is_finite() && secs > 0.0).then(|| (key, f64::from(secs), std::time::Instant::now()));
+        *s = (secs > 0.0 || fade > 0.0).then(|| (key, f64::from(secs), fade, std::time::Instant::now()));
     }
 }
 
-/// Where a package song being opened starts (0: its start; asked for it, and not long ago: there).
-fn take_start(key: Option<&ssx_content::ContentId>) -> f64 {
-    let Some(key) = key else { return 0.0 };
-    let Ok(mut s) = START_AT.lock() else { return 0.0 };
+/// Where a package song being opened starts and how long it fades in (0 and 0: its start, at once; asked for it, and
+/// not long ago: as asked).
+fn take_start(key: Option<&ssx_content::ContentId>) -> (f64, f32) {
+    let Some(key) = key else { return (0.0, 0.0) };
+    let Ok(mut s) = START_AT.lock() else { return (0.0, 0.0) };
     match s.as_ref() {
-        Some((k, secs, at)) if k == key && at.elapsed().as_secs_f32() < 15.0 => {
-            let secs = *secs;
+        Some((k, secs, fade, at)) if k == key && at.elapsed().as_secs_f32() < 15.0 => {
+            let got = (*secs, *fade);
             *s = None;
-            secs
+            got
         }
-        _ => 0.0,
+        _ => (0.0, 0.0),
     }
+}
+
+/// A port addition for mods: a script's song started in a ride, so the menus' song still fading out under it (the
+/// front end's music left playing as the ride began) goes quickly, not over the song (when it was asked: taken within
+/// a second, or not at all).
+static MENU_CUT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn request_menu_cut() {
+    if let Ok(mut c) = MENU_CUT.lock() {
+        *c = Some(std::time::Instant::now());
+    }
+}
+
+pub fn take_menu_cut() -> bool {
+    MENU_CUT.lock().ok().and_then(|mut c| c.take()).is_some_and(|at| at.elapsed().as_secs_f32() < 1.0)
 }
 
 pub fn request_seek(secs: f32) {
@@ -508,6 +527,9 @@ struct SongStream {
     buf: Vec<f32>,
     pos: usize,
     gain: f32,
+    /// Its level as it fades in (1: full), and how much it rises a frame (a script's song fading in: `request_start`).
+    ramp: f32,
+    ramp_step: f32,
 }
 
 enum SongSource {
@@ -686,7 +708,15 @@ impl LicensedMusic {
                 // records 0x83831310) < the player's +0x1C) keeps reporting the song; tried: no reader of
                 // +0x1AC…+0x1B8 outside the process in 0x82A38800…0x82A3A400; settle: which SndPlayer1 fields feed
                 // that attribute and those read-backs.
-                return Some(SongStream { id, source: SongSource::Refused, buf: Vec::new(), pos: 0, gain: 1.0 });
+                return Some(SongStream {
+                    id,
+                    source: SongSource::Refused,
+                    buf: Vec::new(),
+                    pos: 0,
+                    gain: 1.0,
+                    ramp: 1.0,
+                    ramp_step: 0.0,
+                });
             }
             Err(e) => {
                 ssx_core::eprintln!("musicbox: {label}: {e:#}");
@@ -695,17 +725,22 @@ impl LicensedMusic {
         };
         if let Some(a) = self.mb.package_audio(id).cloned() {
             ssx_core::eprintln!("musicbox: {label}: {} from {}", a.file.rel, a.label);
-            let from = take_start(self.mb.package.keys.get(&id));
-            if from > 0.0 {
-                ssx_core::eprintln!("musicbox: {label}: from {from:.1} s");
+            let (from, fade) = take_start(self.mb.package.keys.get(&id));
+            if from > 0.0 || fade > 0.0 {
+                ssx_core::eprintln!("musicbox: {label}: from {from:.1} s, fading in over {fade:.2} s");
             }
+            let (ramp, ramp_step) = if fade > 0.0 {
+                (0.0, 1.0 / (fade * crate::pathfinder::SAMPLE_RATE as f32))
+            } else {
+                (1.0, 0.0)
+            };
             self.played.push((id, label));
             let stream = crate::content::audio::stream::MusicStream::open_from(a.file, a.looping, from);
             // PORT(choice): a package's song (read by the port's worker, not through a pool slot) holds the MusicBox
             // player's `Music` slot for its length, as the disc's song it plays in place of does, so the Tricky voices
             // and Pathfinder find the pool as with the disc's songs; the console's songs are all the disc's.
             let source = SongSource::Package { stream: Box::new(stream), _hold: lease };
-            return Some(SongStream { id, source, buf: Vec::new(), pos: 0, gain: a.gain });
+            return Some(SongStream { id, source, buf: Vec::new(), pos: 0, gain: a.gain, ramp, ramp_step });
         }
         let opened = self.mb.sps_offset(id).and_then(|(bank, o)| {
             let b = self.mb.banks.get(bank).context("bank gone")?;
@@ -715,7 +750,7 @@ impl LicensedMusic {
             Ok(_) => {
                 self.played.push((id, label));
                 let source = SongSource::Disc(Box::new(DiscSong { lease, channels: 0, dec: None }));
-                Some(SongStream { id, source, buf: Vec::new(), pos: 0, gain: 1.0 })
+                Some(SongStream { id, source, buf: Vec::new(), pos: 0, gain: 1.0, ramp: 1.0, ramp_step: 0.0 })
             }
             Err(e) => {
                 ssx_core::eprintln!("musicbox: {label}: {e:#}");
@@ -904,9 +939,12 @@ impl LicensedMusic {
                 }
                 continue;
             }
-            let g = gain * s.gain;
+            let g = gain * s.gain * s.ramp * s.ramp;
             out[2 * f] = s.buf[2 * s.pos] * g;
             out[2 * f + 1] = s.buf[2 * s.pos + 1] * g;
+            if s.ramp < 1.0 {
+                s.ramp = (s.ramp + s.ramp_step).min(1.0);
+            }
             s.pos += 1;
             f += 1;
         }
