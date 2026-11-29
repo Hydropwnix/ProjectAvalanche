@@ -5355,7 +5355,8 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
                         && ty1 - ty0 > 4.0
                     {
                         // (no box, and no Optimize button (X does nothing here))
-                        for part in ["mcBacker", "mcSurvivalFrame", "mcSurvivalAction"] {
+                        // (and no low-survival warning under it)
+                        for part in ["mcBacker", "mcSurvivalFrame", "mcSurvivalAction", "mcWarning"] {
                             if let Some(b) = child(survival, part) {
                                 hidden.push(b);
                             }
@@ -11708,7 +11709,13 @@ impl Renderer {
                     solid(out, g, c, 0.12 * bright * (1.0 - (l - 1) as f32 / 5.0) * alpha);
                 }
                 solid(out, m, c, alpha);
-                solid(out, inner_ring(sw, 0.0, px.max(1.0)), OPTION_LIT_INK, alpha);
+                if lit {
+                    // (highlighted: the gear list's swatches' highlight, its pulsing line and glow round it)
+                    solid(out, inner_ring(sw, 0.0, px.max(1.0)), [0.05, 0.08, 0.1], alpha);
+                    highlight_rect(out, sw, alpha);
+                } else {
+                    solid(out, inner_ring(sw, 0.0, px.max(1.0)), OPTION_LIT_INK, alpha);
+                }
             }
             let ink = if lit { OPTION_LIT_INK } else { OPTION_SHOWN_INK };
             let color = [ink[0], ink[1], ink[2], alpha];
