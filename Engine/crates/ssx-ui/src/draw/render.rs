@@ -4336,6 +4336,8 @@ pub fn playstation_prompts() -> bool {
 struct ButtonIcons {
     xbox: std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>,
     ps: std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>,
+    // (PlayStation pictures drawn bigger than the one they stand in for, about their middle: Select's)
+    grown: std::collections::BTreeMap<crate::library::ImageId, f32>,
     seen: usize,
     first: usize,
 }
@@ -4343,6 +4345,7 @@ struct ButtonIcons {
 static BUTTON_ICONS: std::sync::Mutex<ButtonIcons> = std::sync::Mutex::new(ButtonIcons {
     xbox: std::collections::BTreeMap::new(),
     ps: std::collections::BTreeMap::new(),
+    grown: std::collections::BTreeMap::new(),
     seen: 0,
     first: 0,
 });
@@ -4497,9 +4500,19 @@ fn ensure_button_icons(lib: &mut Library) {
         };
         match img {
             Ok(img) => {
-                let img = fitted(&img, &lib.images()[id]);
+                // (Select (PS5's Create): its pill, not its rays above it, on the Xbox Back's button's middle, so it
+                // lines up with its word (RiderNet's) beside it; the rays over it need more room than the picture
+                // has, so it's drawn bigger than the picture it stands in for, about its middle)
+                let (img, grow) = if ps == "button_ps3_select" {
+                    centred_body(&img, &lib.images()[id], SELECT_PILL)
+                } else {
+                    (fitted(&img, &lib.images()[id]), 1.0)
+                };
                 let ps = lib.insert_image(img);
                 kept.ps.insert(id, ps);
+                if grow > 1.001 {
+                    kept.grown.insert(ps, grow);
+                }
             }
             Err(e) => eprintln!("playstation prompts: {path}: {e:#}"),
         }
@@ -4525,6 +4538,58 @@ fn solid_bounds(img: &crate::image::ImageData) -> [u32; 4] {
 /// A button picture fitted to another's: the same size, its button (where it isn't see-through) resized onto where
 /// the other's is.
 fn fitted(img: &crate::image::ImageData, to: &crate::image::ImageData) -> crate::image::ImageData {
+    fitted_body(img, to, None)
+}
+
+/// How tall PlayStation Select's pill is drawn, of the Xbox Back button's height.
+const SELECT_PILL: f64 = 1.0;
+
+/// A picture with a body under a top part (Select's pill under its rays) fitted to another's: the body's middle on the
+/// middle of the other's button, the whole as big as fits in the picture so (the top part's room above the middle
+/// kept below it too); and how much bigger to draw it, about the picture's middle, for its body to be `body` as tall
+/// as the other's button.
+fn centred_body(img: &crate::image::ImageData, to: &crate::image::ImageData, body: f64) -> (crate::image::ImageData, f32) {
+    let (w, h) = (to.width.max(1), to.height.max(1));
+    if img.width == 0 || img.height == 0 || img.rgba.len() != (img.width * img.height * 4) as usize {
+        return (resized(img, w, h), 1.0);
+    }
+    let [sx0, sy0, sx1, sy1] = solid_bounds(img);
+    let [tx0, ty0, tx1, ty1] = if to.rgba.len() == (w * h * 4) as usize { solid_bounds(to) } else { [0, 0, w, h] };
+    let (cw, ch) = (sx1 - sx0, sy1 - sy0);
+    let mut crop = Vec::with_capacity((cw * ch * 4) as usize);
+    for y in sy0..sy1 {
+        let i = ((y * img.width + sx0) * 4) as usize;
+        crop.extend_from_slice(&img.rgba[i..i + (cw * 4) as usize]);
+    }
+    let crop = crate::image::ImageData { width: cw, height: ch, rgba: crop, source: img.source.clone() };
+    // (the body's rows in the crop: from the row after its last see-through one)
+    let clear = |y: u32| (0..cw).all(|x| crop.rgba[((y * cw + x) * 4 + 3) as usize] <= 24);
+    let b0 = f64::from((0..ch).rev().find(|&y| clear(y)).map_or(0, |y| y + 1));
+    let b1 = f64::from(ch);
+    let mid_c = (b0 + b1) / 2.0;
+    // (the body's middle on the picture's middle: the room above it or below it, whichever's more, fits in half the
+    // picture's height)
+    let mid = f64::from(ty0 + ty1) / 2.0;
+    let half = mid.min(f64::from(h) - mid);
+    let scale = (half / mid_c.max(f64::from(ch) - mid_c)).min(f64::from(w) / f64::from(cw));
+    let (pw, ph) = (((f64::from(cw) * scale).round() as u32).clamp(1, w), ((f64::from(ch) * scale).round() as u32).clamp(1, h));
+    let px0 = ((tx0 + tx1) / 2).saturating_sub(pw / 2).min(w - pw);
+    let py0 = ((mid - mid_c * scale).round().max(0.0) as u32).min(h - ph);
+    let part = resized(&crop, pw, ph);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 0..part.height {
+        let o = (((py0 + y) * w + px0) * 4) as usize;
+        let i = (y * part.width * 4) as usize;
+        rgba[o..o + (part.width * 4) as usize].copy_from_slice(&part.rgba[i..i + (part.width * 4) as usize]);
+    }
+    let drawn = (b1 - b0) * scale;
+    let grow = (f64::from(ty1 - ty0) * body / drawn.max(1.0)).clamp(1.0, 2.0) as f32;
+    (crate::image::ImageData { width: w, height: h, rgba, source: img.source.clone() }, grow)
+}
+
+/// As `fitted`; with `body`, the picture's lower part (under its last see-through row: Select's pill under its rays)
+/// that high of the other's button, and on its middle (the whole made smaller if it would run out of the picture).
+fn fitted_body(img: &crate::image::ImageData, to: &crate::image::ImageData, body: Option<f64>) -> crate::image::ImageData {
     let (w, h) = (to.width.max(1), to.height.max(1));
     if img.width == 0 || img.height == 0 || img.rgba.len() != (img.width * img.height * 4) as usize {
         return resized(img, w, h);
@@ -4539,10 +4604,27 @@ fn fitted(img: &crate::image::ImageData, to: &crate::image::ImageData) -> crate:
     let crop = crate::image::ImageData { width: sx1 - sx0, height: sy1 - sy0, rgba: crop, source: img.source.clone() };
     // (its shape kept: as tall as the Xbox one's button (narrower if the picture's width runs out), centred on it)
     let (cw, ch) = (f64::from(sx1 - sx0), f64::from(sy1 - sy0));
-    let scale = (f64::from(ty1 - ty0) / ch).min(f64::from(w) / cw);
+    // (the body's rows in the crop: from the row after its last see-through one)
+    let body_rows = body.map(|_| {
+        let clear = |y: u32| (0..crop.width).all(|x| crop.rgba[((y * crop.width + x) * 4 + 3) as usize] <= 24);
+        let top = (0..crop.height).rev().find(|&y| clear(y)).map_or(0, |y| y + 1);
+        (f64::from(top), ch)
+    });
+    let scale = match (body, body_rows) {
+        (Some(k), Some((b0, b1))) if b1 - b0 > 1.0 => f64::from(ty1 - ty0) * k / (b1 - b0),
+        _ => f64::from(ty1 - ty0) / ch,
+    }
+    .min(f64::from(w) / cw)
+    .min(f64::from(h) / ch);
     let (pw, ph) = (((cw * scale).round() as u32).clamp(1, w), ((ch * scale).round() as u32).clamp(1, h));
     let px0 = ((tx0 + tx1) / 2).saturating_sub(pw / 2).min(w - pw);
-    let py0 = ((ty0 + ty1) / 2).saturating_sub(ph / 2).min(h - ph);
+    // (centred on the other's button: the whole, or its body)
+    let mid = f64::from(ty0 + ty1) / 2.0;
+    let top = match body_rows {
+        Some((b0, b1)) => mid - (b0 + b1) / 2.0 * scale,
+        None => mid - f64::from(ph) / 2.0,
+    };
+    let py0 = (top.round().max(0.0) as u32).min(h - ph);
     let part = resized(&crop, pw, ph);
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     for y in 0..part.height {
@@ -4593,10 +4675,20 @@ fn swap_button_icons(commands: &mut [Command]) {
     }
     for c in commands {
         if let Command::Draw(d) = c
-            && let Paint::Bitmap { bitmap, .. } = &mut d.paint
+            && let Paint::Bitmap { bitmap, matrix, .. } = &mut d.paint
             && let Some(&to) = map.get(&bitmap.image)
         {
             bitmap.image = to;
+            // (one drawn bigger: about its picture's middle)
+            if let Some(&k) = kept.grown.get(&to) {
+                let [x0, y0, x1, y1] = bitmap.rect.map(|v| v as f32);
+                let (cx, cy) = matrix.apply((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                d.transform = d
+                    .transform
+                    .mul(&Mat2d::translate(cx, cy))
+                    .mul(&Mat2d::scale(k, k))
+                    .mul(&Mat2d::translate(-cx, -cy));
+            }
         }
     }
 }
