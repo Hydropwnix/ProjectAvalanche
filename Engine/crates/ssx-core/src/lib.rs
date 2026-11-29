@@ -9,6 +9,7 @@ pub mod master;
 pub mod menu_background;
 pub mod rider_showcase;
 pub mod output;
+pub mod pad_style;
 pub mod print;
 pub mod text;
 

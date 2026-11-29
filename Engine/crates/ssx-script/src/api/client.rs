@@ -89,6 +89,7 @@ pub static SPECS: &[Spec] = &[
     spec("isMultiplayer", &[], &[Ty::Bool], is_multiplayer),
     spec("isMainMenu", &[], &[Ty::Bool], is_main_menu),
     spec("isPaused", &[], &[Ty::Bool], is_paused),
+    spec("isPlayStationController", &[], &[Ty::Bool], is_playstation_controller),
     spec("setRiderShowcase", &[p("on", Ty::Bool)], &[Ty::Bool], set_rider_showcase),
     spec("drawOnTop", &[], &[Ty::Bool], draw_on_top),
     spec("getMainMenu", &[], &[Ty::Opt(&Ty::Record("MainMenu"))], main_menu),
@@ -469,6 +470,12 @@ fn is_paused(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
     let host = ctx.host()?;
     let w = host.lock();
     Ok(vec![Ret::Bool(w.game.frame.paused)])
+}
+
+// A port addition for mods: whether the controller last pressed is a PlayStation one (Sony's, or the Xbox one Steam
+// or DS4Windows make of it), so a mod's menu can show the PlayStation's button pictures as the game's menus do.
+fn is_playstation_controller(_: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    Ok(vec![Ret::Bool(ssx_core::pad_style::playstation())])
 }
 
 // A port addition for mods (`getMainMenu`): on the port's hub, where its menu panel is (stage units), so a mod can

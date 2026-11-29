@@ -4322,14 +4322,12 @@ const SHOP_GLOW_STRENGTH: f32 = 0.8;
 
 /// A port addition: a PlayStation controller the one last pressed: the controller's button pictures the game shows
 /// (the Xbox 360's) drawn as the PlayStation 3's the disc has too (`button_icons/button_ps3_*`), each in its place.
-static PLAYSTATION_PROMPTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 pub fn set_playstation_prompts(on: bool) {
-    PLAYSTATION_PROMPTS.store(on, std::sync::atomic::Ordering::Relaxed);
+    ssx_core::pad_style::set_playstation(on);
 }
 
 pub fn playstation_prompts() -> bool {
-    PLAYSTATION_PROMPTS.load(std::sync::atomic::Ordering::Relaxed)
+    ssx_core::pad_style::playstation()
 }
 
 /// The library's Xbox button pictures' PlayStation ones (their ids), and how many of its pictures have been looked at.
@@ -4386,7 +4384,10 @@ fn ensure_playstation_icons(lib: &mut Library) {
     for (id, path) in found {
         match crate::image::load(lib.files(), &path) {
             Ok(img) => {
-                let ps = lib.insert_image(crate::library::sharpen_button_icon(img));
+                // (fitted to the Xbox picture it stands in for (a mod's sharper one, say): its button as big as the
+                // Xbox one's, in the same place)
+                let img = fitted(&crate::library::sharpen_button_icon(img), &lib.images()[id]);
+                let ps = lib.insert_image(img);
                 kept.1.insert(id, ps);
             }
             Err(e) => eprintln!("playstation prompts: {path}: {e:#}"),
@@ -4394,6 +4395,76 @@ fn ensure_playstation_icons(lib: &mut Library) {
     }
     // (the ones just put in looked at too: not Xbox pictures)
     kept.0 = lib.images().len();
+}
+
+/// Where a picture isn't see-through (its texels' x0, y0, x1, y1, ends excluded): all of it if it's all see-through.
+fn solid_bounds(img: &crate::image::ImageData) -> [u32; 4] {
+    let (w, h) = (img.width, img.height);
+    let mut b = [w, h, 0, 0];
+    for y in 0..h {
+        for x in 0..w {
+            if img.rgba[((y * w + x) * 4 + 3) as usize] > 24 {
+                b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+            }
+        }
+    }
+    if b[2] <= b[0] || b[3] <= b[1] { [0, 0, w, h] } else { b }
+}
+
+/// A button picture fitted to another's: the same size, its button (where it isn't see-through) resized onto where
+/// the other's is.
+fn fitted(img: &crate::image::ImageData, to: &crate::image::ImageData) -> crate::image::ImageData {
+    let (w, h) = (to.width.max(1), to.height.max(1));
+    if img.width == 0 || img.height == 0 || img.rgba.len() != (img.width * img.height * 4) as usize {
+        return resized(img, w, h);
+    }
+    let [sx0, sy0, sx1, sy1] = solid_bounds(img);
+    let [tx0, ty0, tx1, ty1] = if to.rgba.len() == (w * h * 4) as usize { solid_bounds(to) } else { [0, 0, w, h] };
+    let mut crop = Vec::with_capacity(((sx1 - sx0) * (sy1 - sy0) * 4) as usize);
+    for y in sy0..sy1 {
+        let i = ((y * img.width + sx0) * 4) as usize;
+        crop.extend_from_slice(&img.rgba[i..i + ((sx1 - sx0) * 4) as usize]);
+    }
+    let crop = crate::image::ImageData { width: sx1 - sx0, height: sy1 - sy0, rgba: crop, source: img.source.clone() };
+    let part = resized(&crop, tx1 - tx0, ty1 - ty0);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 0..part.height {
+        let o = (((ty0 + y) * w + tx0) * 4) as usize;
+        let i = (y * part.width * 4) as usize;
+        rgba[o..o + (part.width * 4) as usize].copy_from_slice(&part.rgba[i..i + (part.width * 4) as usize]);
+    }
+    crate::image::ImageData { width: w, height: h, rgba, source: img.source.clone() }
+}
+
+/// A picture resized to `w` × `h` (each new texel the old ones under it, averaged; colours weighed by their alpha).
+fn resized(img: &crate::image::ImageData, w: u32, h: u32) -> crate::image::ImageData {
+    let (ow, oh) = (img.width.max(1), img.height.max(1));
+    let (w, h) = (w.max(1), h.max(1));
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let (y0, y1) = (y * oh / h, ((y + 1) * oh).div_ceil(h).max(y * oh / h + 1).min(oh));
+        for x in 0..w {
+            let (x0, x1) = (x * ow / w, ((x + 1) * ow).div_ceil(w).max(x * ow / w + 1).min(ow));
+            let mut sum = [0f32; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = ((sy * ow + sx) * 4) as usize;
+                    let a = f32::from(img.rgba[i + 3]);
+                    for c in 0..3 {
+                        sum[c] += f32::from(img.rgba[i + c]) * a;
+                    }
+                    sum[3] += a;
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as f32;
+            let o = ((y * w + x) * 4) as usize;
+            for c in 0..3 {
+                rgba[o + c] = if sum[3] > 0.0 { (sum[c] / sum[3]).round().clamp(0.0, 255.0) as u8 } else { 0 };
+            }
+            rgba[o + 3] = (sum[3] / n).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    crate::image::ImageData { width: w, height: h, rgba, source: img.source.clone() }
 }
 
 /// The frame's Xbox button pictures drawn as the PlayStation ones (while a PlayStation controller's in use).

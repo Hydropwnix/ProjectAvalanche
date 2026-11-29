@@ -104,6 +104,7 @@ declare function getCursor(): Cursor?
 declare function isMultiplayer(): boolean
 declare function isMainMenu(): boolean
 declare function isPaused(): boolean
+declare function isPlayStationController(): boolean
 declare function setRiderShowcase(on: boolean): boolean
 declare function drawOnTop(): boolean
 declare function getMainMenu(): MainMenu?
