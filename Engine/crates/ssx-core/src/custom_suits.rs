@@ -8,8 +8,8 @@
 //!   picture picked elsewhere copied in). Each picture there is a suit the shop lists for that rider (the newest first,
 //!   after the "+"; one in CustomSuits itself, as before, for every rider), its pieces' colours picked as it's bought;
 //!   a picture beside it named `<name>_pants.png` draws its pants. The rider's pieces' own pictures are written in its
-//!   folder as templates (`_template_<rider>_jacket.png`, `..._pants.png`, ...) once the rider's shown in a custom
-//!   suit.
+//!   folder's Templates folder as templates (`_template_<rider>_jacket.png`, `..._pants.png`, ...) once the rider's
+//!   shown in a custom suit.
 //!
 //! A bought suit's look (its pieces' colours, its picture) is kept with its item's key and source in custom_suits.txt.
 
@@ -577,8 +577,8 @@ pub fn ensure_dir() -> Option<PathBuf> {
     std::fs::create_dir_all(&d).ok()?;
     let note = d.join("README.txt");
     let text = "Custom suits for the SSX shop (the Custom Event Menus mod).\r\n\r\n\
-             Each rider has a folder of their own here (Mac, Retro Mac, ...): their default suit's templates, and\r\n\
-             their imported suits' pictures.\r\n\r\n\
+             Each rider has a folder of their own here (Mac, Retro Mac, ...): their imported suits' pictures, and\r\n\
+             a Templates folder in it with their default suit's templates.\r\n\r\n\
              In the shop's suits list, choose the + tile, then \"Import Suit\": the picker opens in that rider's\r\n\
              folder. Pick a PNG: it's copied there (if it isn't there already) and its suit shows up first in the\r\n\
              rider's list, its pieces' colours to pick and to buy. Pictures put in a rider's folder (PNG, JPG, BMP,\r\n\
@@ -586,9 +586,10 @@ pub fn ensure_dir() -> Option<PathBuf> {
              rider's. The picture's name (without its extension) is the suit's name. Delete a picture and its suits\r\n\
              go back to the rider's own jacket.\r\n\r\n\
              The picture draws the suit's jacket. A picture beside it named <name>_pants.png draws its pants.\r\n\r\n\
-             _template_<rider>_<piece>.png in a rider's folder: the rider's default suit's own pictures (jacket,\r\n\
-             pants, gloves, ...). Paint over a copy of one (same size: the parts sit where they are in it) and save\r\n\
-             it in the folder under a name of its own (picking a template itself copies it as \"Custom Suit\").\r\n\
+             _template_<rider>_<piece>.png in a rider's Templates folder: the rider's default suit's own pictures\r\n\
+             (jacket, pants, gloves, ...). Paint over a copy of one (same size: the parts sit where they are in it)\r\n\
+             and save it in the rider's folder under a name of its own (picking a template itself copies it there\r\n\
+             as \"Custom Suit\").\r\n\
              _template_<rider>_<piece>_coverage.png: white where that picture's seen on the rider.\r\n\r\n\
              \"Create Suit\" needs no picture: it's the rider's default suit with each piece (hat, goggles,\r\n\
              jacket, pants, gloves, boots, backpack) in a colour you pick.\r\n";
@@ -599,22 +600,32 @@ pub fn ensure_dir() -> Option<PathBuf> {
     Some(d)
 }
 
-/// The templates written in the folder itself from before (`_template_<rider>_<piece>.png`) moved into their riders'
-/// own folders (once: none left there after).
+/// A rider's folder's folder of its templates.
+const TEMPLATES: &str = "Templates";
+
+/// The templates written from before, in the folder itself or in a rider's own folder
+/// (`_template_<rider>_<piece>.png`), moved into their riders' Templates folders (once: none left there after).
 fn move_templates_in(d: &Path) {
-    let Ok(read) = std::fs::read_dir(d) else { return };
-    for e in read.flatten() {
-        if !e.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let name = e.file_name().to_string_lossy().to_string();
-        let Some(rider) = name.strip_prefix("_template_").and_then(|r| r.split('_').next()).filter(|r| !r.is_empty())
-        else {
-            continue;
-        };
-        let to = d.join(rider_folder(rider));
-        if std::fs::create_dir_all(&to).is_ok() && !to.join(&name).exists() {
-            let _ = std::fs::rename(e.path(), to.join(&name));
+    let mut places = vec![d.to_path_buf()];
+    if let Ok(read) = std::fs::read_dir(d) {
+        places.extend(read.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+    }
+    for at in places {
+        let Ok(read) = std::fs::read_dir(&at) else { continue };
+        for e in read.flatten() {
+            if !e.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(rider) =
+                name.strip_prefix("_template_").and_then(|r| r.split('_').next()).filter(|r| !r.is_empty())
+            else {
+                continue;
+            };
+            let to = d.join(rider_folder(rider)).join(TEMPLATES);
+            if std::fs::create_dir_all(&to).is_ok() && !to.join(&name).exists() {
+                let _ = std::fs::rename(e.path(), to.join(&name));
+            }
         }
     }
 }
@@ -715,16 +726,22 @@ pub fn version(name: &str) -> String {
     format!("{stamp:x}")
 }
 
-/// A rider's template of a piece ("jacket", "pants"): its path in the rider's own folder (one from before, in the
-/// folder itself, moved in).
+/// A rider's template of a piece ("jacket", "pants"): its path in the rider's Templates folder (made if it isn't there;
+/// one from before, in the folder itself or the rider's own, moved in).
 pub fn template_path(rider: &str, part: &str) -> Option<PathBuf> {
     let file: String = rider.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').collect();
     let file = format!("_template_{}_{part}.png", file.trim().replace(' ', "_"));
     let d = dir()?;
-    let to = d.join(rider_folder(rider)).join(&file);
-    let old = d.join(&file);
-    if !to.exists() && old.is_file() && ensure_rider_dir(rider).is_some() {
-        let _ = std::fs::rename(&old, &to);
+    let own = d.join(rider_folder(rider));
+    let templates = own.join(TEMPLATES);
+    let to = templates.join(&file);
+    if !to.exists() && std::fs::create_dir_all(&templates).is_ok() {
+        for old in [own.join(&file), d.join(&file)] {
+            if old.is_file() {
+                let _ = std::fs::rename(&old, &to);
+                break;
+            }
+        }
     }
     Some(to)
 }
