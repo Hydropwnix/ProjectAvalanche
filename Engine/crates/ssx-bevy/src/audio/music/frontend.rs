@@ -99,7 +99,16 @@ struct Preview {
     /// When the mod's song (`held`) was first seen ended (`MOD_SONG_GAP`).
     ended_at: Option<std::time::Instant>,
     buf: Vec<f32>,
+    /// A mod's song as a ride starts: the samples it plays on at full before its fade (`HELD_FADE_WAIT`).
+    fade_wait: u32,
 }
+
+/// A port addition for mods: a mod's song playing as a ride starts plays on at full this long before it fades (0.9 s),
+/// so a music player carrying it on into the ride (its Continuous setting) takes it over at full, not as it fades.
+const HELD_FADE_WAIT: u32 = 43_200;
+/// After the same song is carried on from the ride's music into the menus, the ride's music is let go this long
+/// later (once it has crossed over: `musicbox::continuing`).
+const TAIL_KEPT: std::time::Duration = std::time::Duration::from_millis(2000);
 
 const PREVIEW_FADE_SAMPLES: u32 = 22_050;
 /// A port addition for mods: how quickly the menus' song still fading out as a ride begins goes once a script's song
@@ -131,6 +140,12 @@ impl Preview {
         let (ins, _) = self.buf.as_chunks::<2>();
         for (o, x) in out.as_chunks_mut::<2>().0.iter_mut().zip(ins) {
             if let Some((step, left)) = self.fade.as_mut() {
+                if self.fade_wait > 0 {
+                    self.fade_wait -= 1;
+                    o[0] += x[0] * self.level;
+                    o[1] += x[1] * self.level;
+                    continue;
+                }
                 if *left == 0 {
                     self.stopped = true;
                     break;
@@ -174,6 +189,8 @@ pub struct FrontEndAudio {
     preview: Arc<Mutex<Option<Preview>>>,
     preview_asked: u64,
     preview_stopped: Arc<AtomicU64>,
+    /// The ride's music kept after the same song was carried on from it into the menus, till then.
+    tail_until: Arc<Mutex<Option<std::time::Instant>>>,
     plugged: bool,
     flow: FlowState,
     beat: Option<BeatStatus>,
@@ -262,6 +279,7 @@ pub fn start(world: &mut World, data: Option<FrontEndAudioData>) {
         preview: Arc::new(Mutex::new(None)),
         preview_asked: 0,
         preview_stopped: Arc::new(AtomicU64::new(0)),
+        tail_until: Arc::new(Mutex::new(None)),
         plugged: false,
         flow: FlowState::default(),
         beat: None,
@@ -502,7 +520,13 @@ impl FrontEndAudio {
             held,
             ended_at: None,
             buf: Vec::new(),
+            fade_wait: 0,
         };
+        // (the same song carried on from the ride's music: that left to cross over to it, let go a moment later)
+        let carried = key.is_some_and(ssx_assets::musicbox::continuing);
+        if carried && let Ok(mut t) = self.tail_until.lock() {
+            *t = Some(std::time::Instant::now() + TAIL_KEPT);
+        }
         let (menu, slot) = (self.menu.clone(), self.preview.clone());
         self.game.post(move |m, back| {
             if let Ok(mut m) = menu.lock()
@@ -513,7 +537,9 @@ impl FrontEndAudio {
             if let Ok(mut p) = slot.lock() {
                 discard(p.replace(preview));
             }
-            if let Some(tail) = m.music_tail.take() {
+            if carried {
+                back_log!(back, info, "music: the ride's song carried on into the menus (crossing over)");
+            } else if let Some(tail) = m.music_tail.take() {
                 discard(tail);
                 back_log!(back, info, "music: the ride's song left playing stops for the preview (StopMusic)");
             }
@@ -521,10 +547,11 @@ impl FrontEndAudio {
     }
 
     pub fn stop_preview(&mut self) {
-        self.stop_preview_over(PREVIEW_FADE_SAMPLES);
+        self.stop_preview_over(PREVIEW_FADE_SAMPLES, 0);
     }
 
-    fn stop_preview_over(&mut self, samples: u32) {
+    /// The preview fades out over `samples` (a mod's song after `held_wait` samples at full).
+    fn stop_preview_over(&mut self, samples: u32, held_wait: u32) {
         let slot = self.preview.clone();
         self.game.post(move |_, back| {
             if let Ok(mut p) = slot.lock()
@@ -533,6 +560,7 @@ impl FrontEndAudio {
             {
                 let samples = samples.max(1);
                 pv.fade = Some((pv.level / samples as f32, samples));
+                pv.fade_wait = if pv.held { held_wait } else { 0 };
                 let secs = samples as f32 / ssx_assets::pathfinder::SAMPLE_RATE as f32;
                 back_log!(back, info, "music: preview stop ({secs:.1} s fade)");
             }
@@ -545,7 +573,7 @@ impl FrontEndAudio {
 
     pub fn gameplay_start(&mut self) {
         let secs = ssx_assets::sfx_game::tuning::MUSIC_LEVEL_START_FADE;
-        self.stop_preview_over((secs * ssx_assets::pathfinder::SAMPLE_RATE as f32).round() as u32);
+        self.stop_preview_over((secs * ssx_assets::pathfinder::SAMPLE_RATE as f32).round() as u32, HELD_FADE_WAIT);
         let (menu, music) = (self.menu.clone(), self.music.clone());
         self.game.post(move |_, _| {
             if let Ok(mut m) = menu.lock()
@@ -615,7 +643,15 @@ impl FrontEndAudio {
         // audio object a game frame later than in the game: the port's front-end music runs on the mixer thread, in
         // this command, and the game thread takes its result with the next frame's replies; the game reads the music
         // under the system's lock (0x82A1AE90) on its game thread in the same frame.
+        let tail_until = self.tail_until.clone();
         self.post(move |m, side, back| {
+            // (the ride's music kept while the same song crossed over from it into the menus: let go now)
+            if let Ok(mut t) = tail_until.lock()
+                && t.is_some_and(|t| std::time::Instant::now() >= t)
+            {
+                *t = None;
+                discard(m.music_tail.take());
+            }
             if movie_ended && let Some(e) = m.sfx.as_mut() {
                 e.set_loop_rate(1.0 / ssx_assets::sfx::UPDATE_PERIOD);
             }

@@ -497,8 +497,11 @@ fn frame(
                     PlayerOrder::Play { package, id, from, fade } if in_ride => {
                         ssx_assets::musicbox::set_script_paused(false);
                         ssx_assets::musicbox::request_start(id.clone(), from, fade);
-                        // (the menus' song still fading out as the ride began goes, not over this one)
-                        ssx_assets::musicbox::request_menu_cut();
+                        // (the menus' song still fading out as the ride began goes, not over this one; the same song
+                        // carried on from the menus crosses over from it instead)
+                        if !ssx_assets::musicbox::continuing(&id) {
+                            ssx_assets::musicbox::request_menu_cut();
+                        }
                         out.report.orders.music = Some((package, id));
                     }
                     PlayerOrder::Pause(on) => ssx_assets::musicbox::set_script_paused(on),
