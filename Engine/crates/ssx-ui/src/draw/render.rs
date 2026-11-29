@@ -10686,6 +10686,27 @@ const PERK_FONTS: usize = 12;
 static PERK_FONT_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The drop-down as last drawn: when (it opens growing out of the item).
 static PERK_OPENED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// The colour window's Glow switch: how far across its knob is (0 off, 1 on) and when it was last drawn. It slides
+/// across in GLOW_SWITCH_SECS as it's switched (the mods' switches' time); drawn again after a while (the window
+/// opened again), it's straight where it belongs.
+static GLOW_SWITCH_SLIDE: std::sync::Mutex<Option<(f32, std::time::Instant)>> = std::sync::Mutex::new(None);
+const GLOW_SWITCH_SECS: f32 = 0.12;
+
+fn glow_switch_slide(on: bool) -> f32 {
+    let target = if on { 1.0 } else { 0.0 };
+    let now = std::time::Instant::now();
+    let Ok(mut s) = GLOW_SWITCH_SLIDE.lock() else { return target };
+    let t = match *s {
+        Some((t, at)) if now.duration_since(at).as_secs_f32() < 0.25 => {
+            let step = now.duration_since(at).as_secs_f32() / GLOW_SWITCH_SECS;
+            if t < target { (t + step).min(target) } else { (t - step).max(target) }
+        }
+        _ => target,
+    };
+    *s = Some((t, now));
+    t
+}
 /// A long drop-down (more rows than fit in the window: a custom suit's colours): its first row shown (it scrolls with
 /// its highlight).
 static PERK_FIRST: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
@@ -11439,9 +11460,14 @@ impl Renderer {
                 // bright track it looks smaller)
                 let edge = (h * 0.08).round().max(1.0);
                 solid(out, inner_ring(track, 0.0, edge), OPTION_SHOWN_INK, alpha);
-                let inset = if on { edge } else { (h * 0.15).round().max(2.0) };
+                // (the knob slides across as it's switched, as the mods' switches' do: `GLOW_SWITCH_SLIDE`)
+                let t = glow_switch_slide(on);
+                let (off_inset, on_inset) = ((h * 0.15).round().max(2.0), edge);
+                let inset = off_inset + (on_inset - off_inset) * t;
                 let d = h - inset * 2.0;
-                let kx = if on { track.x1 - inset - d } else { track.x0 + inset };
+                // (its middle from h/2 in from the left end to h/2 in from the right, growing as it goes)
+                let mid = track.x0 + h * 0.5 + (track.width() - h) * t;
+                let kx = mid - d * 0.5;
                 let mut k = Mesh::default();
                 quad(&mut k, [kx, y0 + inset, kx + d, y0 + inset + d]);
                 solid(out, k, if on { [0.05, 0.08, 0.1] } else { OPTION_SHOWN_INK }, alpha);
