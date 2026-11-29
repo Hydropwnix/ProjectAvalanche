@@ -18,9 +18,11 @@ const SESSION_TICKS: f32 = 60.0;
 pub const UNLIMITED_REWIND_SNAPSHOTS: usize = 30 * 60 * 30;
 /// How much the buffer grows at a time (unlimited rewind).
 const GROW_BY: usize = N;
-/// Unlimited rewind: held this long (seconds), the rewind speeds up, to this many times the game's speed at most.
+/// Unlimited rewind: held this long (seconds), the rewind speeds up (by FAST_RISE a second), to FAST_MOST times its
+/// own speed at most (the rewind's own is twice the game's: 6 times the game's speed at most).
 const FAST_AFTER_S: f32 = 2.0;
-const FAST_MOST: f32 = 16.0;
+const FAST_RISE: f32 = 1.0;
+const FAST_MOST: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RecordFlags {
@@ -628,7 +630,7 @@ impl RewindManager {
         } else if stepping {
             // (unlimited rewind: held a while, the rewind speeds up, or a long run takes minutes to rewind)
             let fast = if buf.unlimited && self.state == Rewinding {
-                (1.0 + (secs - FAST_AFTER_S).max(0.0) * 5.0).min(FAST_MOST)
+                (1.0 + (secs - FAST_AFTER_S).max(0.0) * FAST_RISE).min(FAST_MOST)
             } else {
                 1.0
             };
