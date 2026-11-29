@@ -448,10 +448,11 @@ impl Profile {
     }
 
     /// A port addition for mods (Custom Event Menus): each retro rider (the classic riders, `dlc…`: the game's data
-    /// gives them no suit or board to start in) given a default suit of its own, made as the store makes suits (its
-    /// first jacket and the pants that go with it, no perks, free), alongside any bought for it; dressed in it, and in
-    /// the default board of the rider it's a retro version of (which its board list shows), when it wears neither a
-    /// suit nor a board. Kept in the profile (saved with it). The notes of what was given.
+    /// gives them no suit or board to start in) dressed in its signature suit (the career's suit for it), and in the
+    /// default board of the rider it's a retro version of (which its board list shows), when it wears neither a suit
+    /// nor a board. The plain suit an earlier version gave it ("#1") is taken back; a rider with no signature suit
+    /// is given that plain suit still, made as the store makes suits (its first jacket and the pants that go with it,
+    /// no perks, free). Kept in the profile (saved with it). The notes of what was given.
     pub fn give_retro_defaults(&mut self, db: &CareerDb) -> Vec<String> {
         use super::store::{KIND_SUIT, SLOT_SUIT_BOTTOM, SLOT_SUIT_TOP};
         let mut lines = Vec::new();
@@ -467,8 +468,30 @@ impl Profile {
                 v.sort_by_key(|d| (d.id, d.key));
                 v
             };
+            // (its signature suit, the career's own for it: that's its suit; the plain suit an earlier version gave it
+            // (its first design, "#1") taken back)
+            let suits = || db.items.iter().filter(|i| i.kind == KIND_SUIT && i.rider == r.key);
+            let signature = suits().find(|i| i.default).or_else(|| suits().next()).map(|i| i.key);
+            if signature.is_some() {
+                let given: Vec<u32> = self
+                    .generated
+                    .iter()
+                    .filter(|(_, g)| {
+                        g.kind == KIND_SUIT
+                            && g.charlock == r.key
+                            && (g.cost, g.rarity, g.level, g.wall_id, g.sponsor) == (0, 0, 0, -1, 0)
+                            && g.name_format == [0; 4]
+                            && g.stats.iter().all(|s| s.0 == -1)
+                    })
+                    .map(|(&k, _)| k)
+                    .collect();
+                for k in given {
+                    self.generated.remove(&k);
+                    lines.push(format!("retro riders: {}'s plain suit ({k:#x}) taken back", r.name));
+                }
+            }
             let (tops, bottoms) = (parts(SLOT_SUIT_TOP), parts(SLOT_SUIT_BOTTOM));
-            let pair = tops.first().map(|top| {
+            let pair = tops.first().filter(|_| signature.is_none()).map(|top| {
                 let bottom = bottoms.iter().find(|b| b.id == top.id).or(bottoms.first()).map_or(0, |b| b.key);
                 [top.key, bottom]
             });
@@ -515,7 +538,10 @@ impl Profile {
                 (k, 1) => self.generated.contains_key(&k),
                 _ => false,
             };
-            if !suit_ok && let Some(k) = suit {
+            if !suit_ok && let Some(k) = signature {
+                stats.last_suit = (k, 0);
+                lines.push(format!("retro riders: {} dressed in its signature suit", r.name));
+            } else if !suit_ok && let Some(k) = suit {
                 stats.last_suit = (k, 1);
                 lines.push(format!("retro riders: {} dressed in its suit", r.name));
             }
