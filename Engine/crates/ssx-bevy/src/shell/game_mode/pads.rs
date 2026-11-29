@@ -347,7 +347,7 @@ pub fn pads_frame(
             && let Some(d) = slots.device(e)
         {
             info!("shell: gamepad {e} is the player's pad (device {active}; it was device {d})");
-            for (dev, c) in slots.hand_over(active, d, live) {
+            for (dev, c) in slots.hand_over(active, usize::from(d), live) {
                 info!("shell: pad device {dev} {}", if c { "connected" } else { "disconnected" });
                 ui.pad_connection(dev, c);
             }
