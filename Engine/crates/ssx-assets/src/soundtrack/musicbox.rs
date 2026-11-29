@@ -695,11 +695,11 @@ impl LicensedMusic {
         };
         if let Some(a) = self.mb.package_audio(id).cloned() {
             ssx_core::eprintln!("musicbox: {label}: {} from {}", a.file.rel, a.label);
-            self.played.push((id, label));
             let from = take_start(self.mb.package.keys.get(&id));
             if from > 0.0 {
                 ssx_core::eprintln!("musicbox: {label}: from {from:.1} s");
             }
+            self.played.push((id, label));
             let stream = crate::content::audio::stream::MusicStream::open_from(a.file, a.looping, from);
             // PORT(choice): a package's song (read by the port's worker, not through a pool slot) holds the MusicBox
             // player's `Music` slot for its length, as the disc's song it plays in place of does, so the Tricky voices
