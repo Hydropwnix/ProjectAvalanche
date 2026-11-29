@@ -464,14 +464,14 @@ fn a_mods_level_cap_adds_free_levels_past_the_games() {
 #[test]
 fn infinite_credits_hold_the_bank_and_never_go_down() {
     let mut p = Profile::new();
+    let start = p.credits();
     p.set_infinite_credits(true);
     assert_eq!(p.credits(), INFINITE_CREDITS_BANK);
     p.add_credits(-250_000, true);
     p.add_credits(1_000, true);
     assert_eq!(p.credits(), INFINITE_CREDITS_BANK);
     p.set_infinite_credits(false);
-    p.add_credits(-250_000, true);
-    assert_eq!(p.credits(), INFINITE_CREDITS_BANK - 250_000);
+    assert_eq!(p.credits(), start + 1_000, "off: the bank from before, and what was earned meanwhile");
 }
 
 #[test]
@@ -489,6 +489,19 @@ fn credits_earned_while_infinite_are_kept_apart() {
     p.set_infinite_credits(false);
     p.set_infinite_credits(true);
     assert_eq!(p.infinite_earnings, 0, "a fresh start each time they go on");
+}
+
+#[test]
+fn a_save_with_infinite_credits_on_keeps_the_real_bank() {
+    let mut p = Profile::new();
+    p.attribs.insert(ATTRIB_CREDITS, 120_000);
+    p.set_infinite_credits(true);
+    p.add_credits(-90_000, true); // spending takes nothing
+    p.add_credits(30_000, true);
+    assert_eq!(p.credits(), INFINITE_CREDITS_BANK);
+    assert_eq!(p.saved_credits(), 150_000, "the bank from before and what was earned, not the infinite one");
+    p.set_infinite_credits(false);
+    assert_eq!(p.credits(), 150_000, "off: the bank and what was earned meanwhile");
 }
 
 fn package_rider(name: &str) -> super::Rider {

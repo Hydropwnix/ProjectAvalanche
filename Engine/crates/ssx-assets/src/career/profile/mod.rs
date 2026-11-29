@@ -317,6 +317,10 @@ pub struct Profile {
     /// A port addition for mods, not saved: the credits earned since infinite credits went on (the bank doesn't move
     /// while they're on), so a mod turning them off can put them in the bank.
     pub infinite_earnings: i64,
+    /// A port addition for mods, not saved: the bank as it was when infinite credits went on. The save holds that
+    /// and the earnings since ([`Profile::saved_credits`]), not the infinite bank, so a start without them on (the mod
+    /// not there yet, or gone) finds the real bank.
+    pub infinite_bank_before: i64,
     /// A port addition for mods, not saved: the shops offer items of at least this rarity (0 = every item).
     pub shop_min_rarity: i64,
     /// A port addition for mods, not saved: the gear that never wears out or runs down on a drop, one bit each
@@ -534,13 +538,29 @@ impl Profile {
 
     /// A port addition for mods: infinite credits on (the bank is held at [`INFINITE_CREDITS_BANK`]) or off (the
     /// bank stays where it is; the caller restores what it wants).
+    /// Turned off, the bank is what it was with what was earned meanwhile (a mod may set it otherwise after).
     pub fn set_infinite_credits(&mut self, on: bool) {
         if on && !self.infinite_credits {
             self.infinite_earnings = 0;
+            self.infinite_bank_before = self.credits();
+        }
+        if !on && self.infinite_credits {
+            let bank = self.saved_credits();
+            self.attribs.insert(ATTRIB_CREDITS, bank);
         }
         self.infinite_credits = on;
         if on {
             self.attribs.insert(ATTRIB_CREDITS, INFINITE_CREDITS_BANK);
+        }
+    }
+
+    /// The credits a save holds: with infinite credits on, the bank from before they went on and what's been earned
+    /// since (not the infinite bank, which would become real credits at the next start without them).
+    pub fn saved_credits(&self) -> i64 {
+        if self.infinite_credits {
+            (self.infinite_bank_before + self.infinite_earnings).clamp(0, i64::from(i32::MAX))
+        } else {
+            self.credits()
         }
     }
 
