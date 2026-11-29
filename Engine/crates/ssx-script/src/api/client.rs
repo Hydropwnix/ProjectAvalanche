@@ -94,7 +94,11 @@ pub static SPECS: &[Spec] = &[
     spec("getMainMenu", &[], &[Ty::Opt(&Ty::Record("MainMenu"))], main_menu),
     spec(
         "musicPlayer",
-        &[p("action", Ty::Str { max: 16 }), p("id", Ty::Opt(&Ty::Str { max: 256 }))],
+        &[
+            p("action", Ty::Str { max: 16 }),
+            p("id", Ty::Opt(&Ty::Str { max: 256 })),
+            p("from", Ty::Opt(&Ty::Str { max: 32 })),
+        ],
         &[Ty::Bool],
         music_player,
     ),
