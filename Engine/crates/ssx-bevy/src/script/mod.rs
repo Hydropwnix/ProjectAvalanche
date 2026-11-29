@@ -541,6 +541,8 @@ fn frame(
                             ssx_assets::musicbox::set_script_paused(false);
                             fe.music.requests.push(MusicRequest::StopPreview);
                         }
+                        // (the menus' sounds: in a ride too, where the game's menus are up)
+                        ssx_script::host::game::PlayerOrder::MenuSound(id) => fe.play_sound(id),
                         ssx_script::host::game::PlayerOrder::Pause(_)
                         | ssx_script::host::game::PlayerOrder::Volume(_)
                         | ssx_script::host::game::PlayerOrder::Seek(_)

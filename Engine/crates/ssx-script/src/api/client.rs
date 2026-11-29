@@ -104,6 +104,7 @@ pub static SPECS: &[Spec] = &[
         music_player,
     ),
     spec("musicVolume", &[p("level", Ty::Number { min: 0.0, max: 1.0 })], &[Ty::Bool], music_volume),
+    spec("playMenuSound", &[p("sound", Ty::Enum(&["move", "select", "back"]))], &[Ty::Bool], play_menu_sound),
     spec("openFolder", &[p("path", Ty::Str { max: 1024 })], &[Ty::Bool], open_folder),
     spec("chooseMenuBackground", &[], &[Ty::Bool], choose_menu_background),
     spec("clearMenuBackground", &[], &[Ty::Bool], clear_menu_background),
@@ -338,6 +339,25 @@ fn music_volume(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
         return Err("at most 8 musicPlayer calls a frame".into());
     }
     w.game.orders.player.push(PlayerOrder::Volume(level as f32));
+    Ok(vec![Ret::Bool(true)])
+}
+
+// A port addition, not the game's: one of the menus' own sounds, as the equipment menus make them: "move" (to another
+// row), "select" (a row chosen) or "back" (a menu shut, a step back). Only where the game's menus are up.
+fn play_menu_sound(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    use crate::host::game::PlayerOrder;
+    let id = match a.str(0) {
+        Some("move") => 0,
+        Some("select") => 2,
+        Some("back") => 4,
+        _ => return Err("playMenuSound: \"move\", \"select\" or \"back\"".into()),
+    };
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if w.game.orders.player.iter().filter(|o| matches!(o, PlayerOrder::MenuSound(_))).count() >= 4 {
+        return Err("at most 4 playMenuSound calls a frame".into());
+    }
+    w.game.orders.player.push(PlayerOrder::MenuSound(id));
     Ok(vec![Ret::Bool(true)])
 }
 

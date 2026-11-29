@@ -323,6 +323,8 @@ pub enum PlayerOrder {
     /// The menus' own music on (true) or off (false: only the scripts' songs play in the menus)
     /// (`musicPlayer("menuMusic", "on" | "off")`).
     MenuMusic(bool),
+    /// One of the menus' own sounds (the game's UI sound: 0 a move, 2 a choice, 4 back) (`playMenuSound`).
+    MenuSound(i32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
