@@ -11003,6 +11003,8 @@ impl Renderer {
             .iter()
             .map(|r| match swatches_of(&r.1) {
                 Some((g, _)) => swatches_room(g.len()),
+                // (a Glow row's On / Off: its switch, below)
+                None if r.0 == "Glow" && (r.1 == "On" || r.1 == "Off") => ((size * PERK_ROW).round() * 0.56).round() * 2.0,
                 None => perk_text_width(&fonts, &r.1, size),
             })
             .fold(0.0f32, f32::max);
@@ -11417,9 +11419,35 @@ impl Renderer {
                     swatch_rects.push((i, k, sw));
                 }
             }
-            let price: &str = if swatch.is_some() { "" } else { price };
+            // (a Glow row's On / Off (a suit part's glow in the colour window): a slide switch, as the mods' menus' on
+            // / off rows: on, the highlight's green with a black knob at its right; off, dark and edged, its knob left)
+            let toggle = match (name.as_str(), price.as_str()) {
+                ("Glow", "On") => Some(true),
+                ("Glow", "Off") => Some(false),
+                _ => None,
+            };
+            let switch_w = (row_h * 0.56).round() * 2.0;
+            if let Some(on) = toggle {
+                let h = (row_h * 0.56).round();
+                let (x1, y0) = (row.x1 - pad, (row.y0 + (row_h - h) * 0.5).round());
+                let track = RectF::new(x1 - switch_w, y0, x1, y0 + h);
+                let mut m = Mesh::default();
+                quad(&mut m, [track.x0, track.y0, track.x1, track.y1]);
+                solid(out, m, if on { OPTION_LIT_EDGE } else { OPTION_FILL }, alpha);
+                if !on {
+                    solid(out, inner_ring(track, 0.0, (h * 0.08).round().max(1.0)), OPTION_SHOWN_INK, alpha);
+                }
+                let inset = (h * 0.15).round().max(2.0);
+                let d = h - inset * 2.0;
+                let kx = if on { track.x1 - inset - d } else { track.x0 + inset };
+                let mut k = Mesh::default();
+                quad(&mut k, [kx, y0 + inset, kx + d, y0 + inset + d]);
+                solid(out, k, if on { [0.05, 0.08, 0.1] } else { OPTION_SHOWN_INK }, alpha);
+            }
+            let price: &str = if swatch.is_some() || toggle.is_some() { "" } else { price };
             let price_room = match &swatch {
                 Some((list, _)) => price_w.max(swatches_room(list.len())),
+                None if toggle.is_some() => switch_w,
                 None => perk_text_width(&fonts, price, size),
             };
             let name = perk_fit(&fonts, name, size, (row.width() - pad * 2.0 - gap - price_room).max(size));
