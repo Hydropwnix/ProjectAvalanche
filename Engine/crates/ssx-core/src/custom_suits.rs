@@ -3,11 +3,13 @@
 //! - "Create Suit": the rider's default suit, each piece of it (hat, goggles, jacket, pants, gloves, boots,
 //!   backpack) in a colour picked on a colour wheel (its brightness on a slider), or left as it is; its glowing parts'
 //!   glow in a colour picked too.
-//! - "Import Suit": a picture for its jacket, picked in %LOCALAPPDATA%\Project Avalanche\CustomSuits (made if it isn't
-//!   there, with a note on how; a picture picked elsewhere copied in). Each picture there is a suit the shop lists (the
-//!   newest first, after the "+"), its pieces' colours picked as it's bought; a picture beside it named
-//!   `<name>_pants.png` draws its pants. The rider's jacket's and pants' own pictures are written there as templates
-//!   (`_template_<rider>_jacket.png`, `..._pants.png`) once the rider's shown in a custom suit.
+//! - "Import Suit": a picture for its jacket, picked in the rider's own folder in
+//!   %LOCALAPPDATA%\Project Avalanche\CustomSuits ("Mac", "Retro Mac": made if it isn't there, with a note on how; a
+//!   picture picked elsewhere copied in). Each picture there is a suit the shop lists for that rider (the newest first,
+//!   after the "+"; one in CustomSuits itself, as before, for every rider), its pieces' colours picked as it's bought;
+//!   a picture beside it named `<name>_pants.png` draws its pants. The rider's pieces' own pictures are written in its
+//!   folder as templates (`_template_<rider>_jacket.png`, `..._pants.png`, ...) once the rider's shown in a custom
+//!   suit.
 //!
 //! A bought suit's look (its pieces' colours, its picture) is kept with its item's key and source in custom_suits.txt.
 
@@ -548,47 +550,95 @@ pub fn dir() -> Option<PathBuf> {
     Some(Path::new(&dir).join("Project Avalanche").join("CustomSuits"))
 }
 
+/// A rider's folder's name in the folder ("mac" "Mac", "dlcmac" "Retro Mac": the rider as the game names them).
+pub fn rider_folder(rider: &str) -> String {
+    let clean: String = rider.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-' || *c == '_').collect();
+    let clean = clean.trim().to_lowercase();
+    let (retro, base) = match clean.strip_prefix("dlc") {
+        Some(b) if !b.is_empty() => (true, b.to_string()),
+        _ => (false, clean),
+    };
+    let mut c = base.chars();
+    let name = c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect());
+    let name = if name.is_empty() { "Rider".to_string() } else { name };
+    if retro { format!("Retro {name}") } else { name }
+}
+
+/// A rider's own folder (its templates, its suits' pictures), made if it isn't there (the folder too, with its note).
+pub fn ensure_rider_dir(rider: &str) -> Option<PathBuf> {
+    let d = ensure_dir()?.join(rider_folder(rider));
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d)
+}
+
 /// The folder, made if it isn't there (with a note on what to put in it).
 pub fn ensure_dir() -> Option<PathBuf> {
     let d = dir()?;
     std::fs::create_dir_all(&d).ok()?;
     let note = d.join("README.txt");
-    if !note.exists() {
-        let _ = std::fs::write(
-            &note,
-            "Custom suits for the SSX shop (the Custom Event Menus mod).\r\n\r\n\
-             In the shop's suits list, choose the + tile, then \"Import Suit\", and pick a PNG: it's copied here (if it\r\n\
-             isn't here already) and its suit shows up first in the list, its pieces' colours to pick and to buy.\r\n\
-             Pictures put here (PNG, JPG, BMP, TGA or WebP) show up there too. The picture's name (without its\r\n\
-             extension) is the suit's name. Delete a picture and its suits go back to the rider's own jacket.\r\n\r\n\
+    let text = "Custom suits for the SSX shop (the Custom Event Menus mod).\r\n\r\n\
+             Each rider has a folder of their own here (Mac, Retro Mac, ...): their default suit's templates, and\r\n\
+             their imported suits' pictures.\r\n\r\n\
+             In the shop's suits list, choose the + tile, then \"Import Suit\": the picker opens in that rider's\r\n\
+             folder. Pick a PNG: it's copied there (if it isn't there already) and its suit shows up first in the\r\n\
+             rider's list, its pieces' colours to pick and to buy. Pictures put in a rider's folder (PNG, JPG, BMP,\r\n\
+             TGA or WebP) show up in that rider's list; pictures put here, outside the riders' folders, in every\r\n\
+             rider's. The picture's name (without its extension) is the suit's name. Delete a picture and its suits\r\n\
+             go back to the rider's own jacket.\r\n\r\n\
              The picture draws the suit's jacket. A picture beside it named <name>_pants.png draws its pants.\r\n\r\n\
-             _template_<rider>_jacket.png and _template_<rider>_pants.png: the rider's default suit's own pictures,\r\n\
-             written here once the rider's been shown in a custom suit (hover the + tile in the shop). Paint over a\r\n\
-             copy of one (same size: the parts sit where they are in it) and save it here under a name of its own.\r\n\r\n\
+             _template_<rider>_<piece>.png in a rider's folder: the rider's default suit's own pictures (jacket,\r\n\
+             pants, gloves, ...). Paint over a copy of one (same size: the parts sit where they are in it) and save\r\n\
+             it in the folder under a name of its own (picking a template itself copies it as \"Custom Suit\").\r\n\
+             _template_<rider>_<piece>_coverage.png: white where that picture's seen on the rider.\r\n\r\n\
              \"Create Suit\" needs no picture: it's the rider's default suit with each piece (hat, goggles,\r\n\
-             jacket, pants, gloves, boots, backpack) in a colour you pick.\r\n",
-        );
+             jacket, pants, gloves, boots, backpack) in a colour you pick.\r\n";
+    if std::fs::read_to_string(&note).ok().as_deref() != Some(text) {
+        let _ = std::fs::write(&note, text);
     }
+    move_templates_in(&d);
     Some(d)
+}
+
+/// The templates written in the folder itself from before (`_template_<rider>_<piece>.png`) moved into their riders'
+/// own folders (once: none left there after).
+fn move_templates_in(d: &Path) {
+    let Ok(read) = std::fs::read_dir(d) else { return };
+    for e in read.flatten() {
+        if !e.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(rider) = name.strip_prefix("_template_").and_then(|r| r.split('_').next()).filter(|r| !r.is_empty())
+        else {
+            continue;
+        };
+        let to = d.join(rider_folder(rider));
+        if std::fs::create_dir_all(&to).is_ok() && !to.join(&name).exists() {
+            let _ = std::fs::rename(e.path(), to.join(&name));
+        }
+    }
 }
 
 static PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PICKED: Mutex<Option<Option<String>>> = Mutex::new(None);
 
-/// A picture asked for: a file picker opened in the folder (made first if it isn't there), over the game. False if
-/// it couldn't be (or already is).
-pub fn pick_picture() -> bool {
+/// A picture asked for: a file picker opened in the rider's folder (made first if it isn't there), over the game.
+/// False if it couldn't be (or already is).
+pub fn pick_picture(rider: &str) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
     if PICKING.swap(true, SeqCst) {
         return false;
     }
-    let Some(d) = ensure_dir() else {
+    let Some(d) = ensure_rider_dir(rider) else {
         PICKING.store(false, SeqCst);
         return false;
     };
+    let folder = rider_folder(rider);
     let spawned = std::thread::Builder::new().name("custom-suit-picker".into()).spawn(move || {
+        // (its name as the shop knows it: in the rider's folder)
         let got = crate::custom_boards::run_picker(&d, "Pick a picture for your suit's jacket")
-            .and_then(|p| crate::custom_boards::import_into(&d, &p, "Custom Suit"));
+            .and_then(|p| crate::custom_boards::import_into(&d, &p, "Custom Suit"))
+            .map(|f| format!("{folder}/{f}"));
         if let Ok(mut p) = PICKED.lock() {
             *p = Some(got);
         }
@@ -606,14 +656,19 @@ pub fn take_picked() -> Option<Option<String>> {
     PICKED.lock().ok()?.take()
 }
 
-/// The suits' pictures in the folder (their file names), the newest first: not the templates, nor a picture's
-/// pants'.
-pub fn list() -> Vec<String> {
+/// A rider's suits' pictures (their names in the folder: in the rider's own folder `<folder>/<file>`, and the
+/// folder's own (every rider's)), the newest first: not the templates, nor a picture's pants'.
+pub fn list(rider: &str) -> Vec<String> {
     let Some(d) = dir() else { return Vec::new() };
-    let Ok(read) = std::fs::read_dir(&d) else { return Vec::new() };
-    let mut found: Vec<(std::time::SystemTime, String)> = read
-        .flatten()
-        .filter_map(|e| {
+    move_templates_in(&d);
+    let folder = rider_folder(rider);
+    let mut found: Vec<(std::time::SystemTime, String)> = Vec::new();
+    for (at, prefix) in [(d.join(&folder), format!("{folder}/")), (d.clone(), String::new())] {
+        let Ok(read) = std::fs::read_dir(&at) else { continue };
+        found.extend(read.flatten().filter_map(|e| {
+            if !e.file_type().is_ok_and(|t| t.is_file()) {
+                return None;
+            }
             let name = e.file_name().to_string_lossy().to_string();
             let ext = Path::new(&name).extension()?.to_string_lossy().to_lowercase();
             if name.starts_with("_template")
@@ -623,9 +678,9 @@ pub fn list() -> Vec<String> {
                 return None;
             }
             let when = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-            Some((when, name))
-        })
-        .collect();
+            Some((when, format!("{prefix}{name}")))
+        }));
+    }
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     found.into_iter().map(|f| f.1).collect()
 }
@@ -647,7 +702,9 @@ pub fn stem(name: &str) -> String {
 /// The picture drawing a picture's suit's pants (`<its name>_pants.<any picture's extension>`), if there's one.
 pub fn pants_of(name: &str) -> Option<String> {
     let s = stem(name);
-    EXTENSIONS.iter().map(|e| format!("{s}{PANTS_SUFFIX}.{e}")).find(|n| exists(n))
+    // (beside it: in its rider's folder if it's in one)
+    let folder = name.rfind(['/', '\\']).map_or("", |at| &name[..=at]);
+    EXTENSIONS.iter().map(|e| format!("{folder}{s}{PANTS_SUFFIX}.{e}")).find(|n| exists(n))
 }
 
 /// Which picture a name's file is now (its last change and size).
@@ -658,11 +715,18 @@ pub fn version(name: &str) -> String {
     format!("{stamp:x}")
 }
 
-/// A rider's template of a piece ("jacket", "pants"): its path in the folder.
+/// A rider's template of a piece ("jacket", "pants"): its path in the rider's own folder (one from before, in the
+/// folder itself, moved in).
 pub fn template_path(rider: &str, part: &str) -> Option<PathBuf> {
-    let rider: String = rider.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').collect();
-    let rider = rider.trim().replace(' ', "_");
-    Some(dir()?.join(format!("_template_{rider}_{part}.png")))
+    let file: String = rider.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').collect();
+    let file = format!("_template_{}_{part}.png", file.trim().replace(' ', "_"));
+    let d = dir()?;
+    let to = d.join(rider_folder(rider)).join(&file);
+    let old = d.join(&file);
+    if !to.exists() && old.is_file() && ensure_rider_dir(rider).is_some() {
+        let _ = std::fs::rename(&old, &to);
+    }
+    Some(to)
 }
 
 /// A suit's name from its picture's: "Suit" after it, unless it already says "suit"; "Glowing" before that, if it's

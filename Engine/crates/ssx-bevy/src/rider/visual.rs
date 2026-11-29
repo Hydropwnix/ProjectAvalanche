@@ -1494,9 +1494,9 @@ pub fn suit_regions(
     out
 }
 
-/// The Custom Event Menus mod: a rider's default suit's jacket's and pants' own pictures written to the custom suits'
-/// folder as templates (`_template_<rider>_jacket.png`, `..._pants.png`), if they aren't there yet (its parts as
-/// they are, before any look's drawn on them).
+/// The Custom Event Menus mod: a rider's default suit's pieces' own pictures written to the rider's own folder in the
+/// custom suits' folder as templates (`_template_<rider>_jacket.png`, `..._pants.png`), if they aren't there yet (its
+/// parts as they are, before any look's drawn on them).
 pub fn write_suit_templates(
     characters: &Assets<CharacterMaterial>,
     images: &Assets<Image>,
@@ -1529,7 +1529,7 @@ pub fn write_suit_templates(
         else {
             continue;
         };
-        if cs::ensure_dir().is_none() {
+        if cs::ensure_rider_dir(rider).is_none() {
             return;
         }
         if !cover_path.exists()

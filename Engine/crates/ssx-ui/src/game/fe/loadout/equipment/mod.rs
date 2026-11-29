@@ -1406,7 +1406,7 @@ fn shop_fill(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64) {
     // in each of the player's own pictures (the newest first): each the rider's default suit (the list's first);
     // the list's keys again, in its new order)
     let suit_plus = kind == 0 && pick == inventory::SuitPick::Tops && !list.is_empty();
-    let custom_suits = if suit_plus { ssx_core::custom_suits::list() } else { Vec::new() };
+    let custom_suits = if suit_plus { ssx_core::custom_suits::list(&fe.equipment.rider_name(fe)) } else { Vec::new() };
     if suit_plus && let Some(base) = list.first().cloned() {
         let glowing = base.2.name.to_lowercase().contains("glowing suit");
         let mut front = Vec::with_capacity(custom_suits.len() + 1 + list.len());
@@ -2638,11 +2638,12 @@ fn suit_row(fe: &mut FrontEnd, env: &mut FeEnv, mut menu: PerkMenu, row: usize) 
                 crate::render::set_colour_wheel(None);
                 cs::set_preview(None);
                 crate::render::gear_goto(index);
-                let opened = cs::pick_picture();
+                let rider = fe.equipment.rider_name(fe);
+                let opened = cs::pick_picture(&rider);
                 fe.note(format!(
                     "equipment: the shop: a custom suit's picture asked for ({}, {:?})",
                     if opened { "the picker opened" } else { "the picker not opened" },
-                    cs::dir()
+                    cs::dir().map(|d| d.join(cs::rider_folder(&rider)))
                 ));
             }
         }
@@ -2783,7 +2784,7 @@ fn custom_suit_watch(fe: &mut FrontEnd, env: &mut FeEnv) {
         }
         *w = Some(std::time::Instant::now());
     }
-    let now = ssx_core::custom_suits::list();
+    let now = ssx_core::custom_suits::list(&fe.equipment.rider_name(fe));
     if fe.equipment.shop.as_ref().is_some_and(|s| s.custom_suits == now) {
         return;
     }
