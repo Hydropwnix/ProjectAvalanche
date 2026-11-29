@@ -4630,6 +4630,13 @@ pub fn ensure_shop_icon(lib: &mut Library) {
             *s = Some(kept);
         }
     }
+    if switch_glow_image(lib).is_none() {
+        let id = lib.insert_image(switch_glow_picture());
+        let key = Arc::as_ptr(&lib.images()[id]) as usize;
+        if let Ok(mut s) = SWITCH_GLOW.lock() {
+            *s = Some((id, key));
+        }
+    }
     if shop_icon_images(lib).is_some() {
         return;
     }
@@ -10893,19 +10900,98 @@ fn glow_switch_w(row_h: f32) -> f32 {
     (row_h * 0.56).round() * 2.0
 }
 
-/// The Glow switch at the right of its row (`pad` in), as the mods' menus' switches look: on, the highlight's green
-/// with a black knob at its right; off, dark, its knob at its left; edged light blue either way. On, the knob reaches
-/// to the edge's inside (dark on the bright track, the same size looks smaller); it slides across as it's switched.
+/// The Glow switch's on green (the mods' menus' switches': brighter than the highlight's lit edge) and its glow's.
+const SWITCH_ON: [f32; 3] = [0x74 as f32 / 255.0, 0xE6 as f32 / 255.0, 0xB4 as f32 / 255.0];
+const SWITCH_GLOW_RGB: [f32; 3] = [0x80 as f32 / 255.0, 1.0, 0xC8 as f32 / 255.0];
+/// The glow's picture: the track (2 by 1) blurred, `SWITCH_GLOW_REACH` of its height round it each way; its pixels.
+const SWITCH_GLOW_REACH: f32 = 0.75;
+const SWITCH_GLOW_PX: (u32, u32) = (224, 160);
+/// The glow's picture in the library (and the picture it was).
+static SWITCH_GLOW: std::sync::Mutex<Option<(crate::library::ImageId, usize)>> = std::sync::Mutex::new(None);
+
+fn switch_glow_image(lib: &Library) -> Option<crate::library::ImageId> {
+    let (id, key) = SWITCH_GLOW.lock().ok().and_then(|s| *s)?;
+    lib.images().get(id).is_some_and(|i| Arc::as_ptr(i) as usize == key).then_some(id)
+}
+
+/// The switch's glow (white, its alpha the light): the track (64 by 128 of its pixels, in its middle) blurred (a
+/// Gaussian), as the mods' menus' `switch_glow.png`.
+fn switch_glow_picture() -> crate::image::ImageData {
+    let (w, h) = SWITCH_GLOW_PX;
+    let (tw, th) = (128i32, 64i32);
+    let (x0, y0) = ((w as i32 - tw) / 2, (h as i32 - th) / 2);
+    let sigma = th as f32 * 0.26;
+    let radius = (sigma * 3.0).ceil() as i32;
+    let kernel: Vec<f32> = {
+        let k: Vec<f32> = (-radius..=radius).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+        let sum: f32 = k.iter().sum();
+        k.into_iter().map(|v| v / sum).collect()
+    };
+    // (the box's blur is its two sides' blurs multiplied: across, then down)
+    let along = |n: u32, from: i32, len: i32| -> Vec<f32> {
+        (0..n as i32)
+            .map(|p| {
+                kernel
+                    .iter()
+                    .enumerate()
+                    .filter(|&(k, _)| (from..from + len).contains(&(p + k as i32 - radius)))
+                    .map(|(_, v)| v)
+                    .sum()
+            })
+            .collect()
+    };
+    let (gx, gy) = (along(w, x0, tw), along(h, y0, th));
+    let mut rgba = vec![255u8; (w * h * 4) as usize];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let a = (gx[x] * gy[y] * 1.9).clamp(0.0, 1.0).powf(1.15);
+            rgba[(y * w as usize + x) * 4 + 3] = (a * 255.0).round() as u8;
+        }
+    }
+    crate::image::ImageData { width: w, height: h, rgba, source: "port: switch glow".into() }
+}
+
+/// The Glow switch at the right of its row (`pad` in), as the mods' menus' switches look: on, a bright green with a
+/// black knob at its right and a soft green glow round it; off, dark, its knob at its left; edged light blue either
+/// way. On, the knob reaches to the edge's inside (dark on the bright track, the same size looks smaller); it slides
+/// across as it's switched, the glow fading in and out with it.
 fn draw_glow_switch(out: &mut Vec<Command>, row: RectF, pad: f32, on: bool, alpha: f32) {
     let h = (row.height() * 0.56).round();
     let (x1, y0) = (row.x1 - pad, (row.y0 + (row.height() - h) * 0.5).round());
     let track = RectF::new(x1 - glow_switch_w(row.height()), y0, x1, y0 + h);
+    let t = glow_switch_slide(on);
+    if t > 0.0
+        && let Some(glow) = SWITCH_GLOW.lock().ok().and_then(|g| *g).map(|g| g.0)
+    {
+        let r = h * SWITCH_GLOW_REACH;
+        let (pw, ph) = SWITCH_GLOW_PX;
+        let to = [track.x0 - r, track.y0 - r, track.x1 + r, track.y1 + r];
+        let matrix =
+            Mat2d::translate(to[0], to[1]).mul(&Mat2d::scale((to[2] - to[0]) / pw as f32, (to[3] - to[1]) / ph as f32));
+        let mesh = Mesh {
+            vertices: vec![[to[0], to[1]], [to[2], to[1]], [to[2], to[3]], [to[0], to[3]]],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            paint: Vec::new(),
+        };
+        let c = SWITCH_GLOW_RGB;
+        out.push(Command::Draw(DrawItem {
+            mesh: Arc::new(mesh),
+            paint: Paint::Bitmap {
+                bitmap: crate::library::BitmapDef::of_rect(glow, [0, 0, pw, ph]),
+                matrix,
+                repeat: false,
+                smooth: true,
+            },
+            transform: Mat2d::IDENTITY,
+            cxform: Cxform { mult: [c[0], c[1], c[2], t * alpha], add: [0.0; 4] },
+            blend: BlendMode::Normal,
+        }));
+    }
     let mut m = Mesh::default();
     quad(&mut m, [track.x0, track.y0, track.x1, track.y1]);
-    solid(out, m, if on { OPTION_LIT_EDGE } else { OPTION_FILL }, alpha);
+    solid(out, m, if on { SWITCH_ON } else { OPTION_FILL }, alpha);
     let edge = (h * 0.08).round().max(1.0);
     solid(out, inner_ring(track, 0.0, edge), OPTION_SHOWN_INK, alpha);
-    let t = glow_switch_slide(on);
     let (off_inset, on_inset) = ((h * 0.15).round().max(2.0), edge);
     let inset = off_inset + (on_inset - off_inset) * t;
     let d = h - inset * 2.0;

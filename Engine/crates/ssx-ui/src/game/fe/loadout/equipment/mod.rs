@@ -1778,10 +1778,10 @@ fn sync_perk_menu(fe: &FrontEnd) {
             // (the colour wheel's rows lit only while the keys are on them, not on the wheel or the slider)
             let cursor = if m.wheel.is_some() && m.focus != 2 { usize::MAX } else { m.cursor };
             let mut labels = m.labels.clone();
-            // (a custom suit's highlighted piece: the swatch the keys are on marked)
+            // (a custom suit's highlighted piece: the swatch the keys are on marked, its only one too)
             if m.part == FormPart::Suit
                 && let Some(l) = labels.get_mut(m.cursor)
-                && l.1.matches(SWATCH).count() > 1
+                && l.1.contains(SWATCH)
             {
                 let mut k = 0;
                 l.1 = l
