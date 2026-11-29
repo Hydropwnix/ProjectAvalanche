@@ -4359,6 +4359,25 @@ fn playstation_icon_name(xbox: &str) -> Option<String> {
     Some(if tail.is_empty() { format!("button_ps3_{ps}") } else { format!("button_ps3_{ps}_{tail}") })
 }
 
+/// A port addition: the PlayStation 4's (and 5's) own buttons for the two the PlayStation 3's don't match: Back as
+/// SHARE (the PS3's SELECT is a bare box), Start as OPTIONS; the pictures the port carries (`playstation/`).
+fn playstation_4_icon(path: &str) -> Option<crate::image::ImageData> {
+    let (name, bytes): (&str, &[u8]) = if path.ends_with("button_ps3_select.dds") {
+        ("button_ps4_share.png", include_bytes!("playstation/button_ps4_share.png"))
+    } else if path.ends_with("button_ps3_start.dds") {
+        ("button_ps4_options.png", include_bytes!("playstation/button_ps4_options.png"))
+    } else {
+        return None;
+    };
+    use ssx_content::texture::{Limits, TextureSettings, decode_file};
+    let texture = decode_file(name, bytes, &TextureSettings::default(), &Limits::default())
+        .map_err(|e| eprintln!("playstation prompts: {name}: {}", e.message))
+        .ok()?;
+    let level = texture.levels.into_iter().next()?;
+    let rgba = level.images.into_iter().next()?;
+    Some(crate::image::ImageData { width: level.width, height: level.height, rgba, source: format!("port: {name}") })
+}
+
 /// The PlayStation button pictures for the library's Xbox ones put in it (the pictures new since last looked at, while
 /// a PlayStation controller's in use).
 fn ensure_playstation_icons(lib: &mut Library) {
@@ -4382,11 +4401,15 @@ fn ensure_playstation_icons(lib: &mut Library) {
     }
     kept.0 = n;
     for (id, path) in found {
-        match crate::image::load(lib.files(), &path) {
+        let img = match playstation_4_icon(&path) {
+            Some(img) => Ok(img),
+            None => crate::image::load(lib.files(), &path).map(crate::library::sharpen_button_icon),
+        };
+        match img {
             Ok(img) => {
                 // (fitted to the Xbox picture it stands in for (a mod's sharper one, say): its button as big as the
                 // Xbox one's, in the same place)
-                let img = fitted(&crate::library::sharpen_button_icon(img), &lib.images()[id]);
+                let img = fitted(&img, &lib.images()[id]);
                 let ps = lib.insert_image(img);
                 kept.1.insert(id, ps);
             }
@@ -4426,10 +4449,16 @@ fn fitted(img: &crate::image::ImageData, to: &crate::image::ImageData) -> crate:
         crop.extend_from_slice(&img.rgba[i..i + ((sx1 - sx0) * 4) as usize]);
     }
     let crop = crate::image::ImageData { width: sx1 - sx0, height: sy1 - sy0, rgba: crop, source: img.source.clone() };
-    let part = resized(&crop, tx1 - tx0, ty1 - ty0);
+    // (its shape kept: as tall as the Xbox one's button (narrower if the picture's width runs out), centred on it)
+    let (cw, ch) = (f64::from(sx1 - sx0), f64::from(sy1 - sy0));
+    let scale = (f64::from(ty1 - ty0) / ch).min(f64::from(w) / cw);
+    let (pw, ph) = (((cw * scale).round() as u32).clamp(1, w), ((ch * scale).round() as u32).clamp(1, h));
+    let px0 = ((tx0 + tx1) / 2).saturating_sub(pw / 2).min(w - pw);
+    let py0 = ((ty0 + ty1) / 2).saturating_sub(ph / 2).min(h - ph);
+    let part = resized(&crop, pw, ph);
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     for y in 0..part.height {
-        let o = (((ty0 + y) * w + tx0) * 4) as usize;
+        let o = (((py0 + y) * w + px0) * 4) as usize;
         let i = (y * part.width * 4) as usize;
         rgba[o..o + (part.width * 4) as usize].copy_from_slice(&part.rgba[i..i + (part.width * 4) as usize]);
     }
