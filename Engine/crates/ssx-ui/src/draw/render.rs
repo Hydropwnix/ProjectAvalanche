@@ -10693,6 +10693,43 @@ static PERK_OPENED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mu
 static GLOW_SWITCH_SLIDE: std::sync::Mutex<Option<(f32, std::time::Instant)>> = std::sync::Mutex::new(None);
 const GLOW_SWITCH_SECS: f32 = 0.12;
 
+/// A row of the drop-down that's the Glow switch (its value On or Off): whether it's on.
+fn glow_toggle(name: &str, value: &str) -> Option<bool> {
+    match (name, value) {
+        ("Glow", "On") => Some(true),
+        ("Glow", "Off") => Some(false),
+        _ => None,
+    }
+}
+
+/// The Glow switch's width in a row `row_h` tall (twice its height).
+fn glow_switch_w(row_h: f32) -> f32 {
+    (row_h * 0.56).round() * 2.0
+}
+
+/// The Glow switch at the right of its row (`pad` in), as the mods' menus' switches look: on, the highlight's green
+/// with a black knob at its right; off, dark, its knob at its left; edged light blue either way. On, the knob reaches
+/// to the edge's inside (dark on the bright track, the same size looks smaller); it slides across as it's switched.
+fn draw_glow_switch(out: &mut Vec<Command>, row: RectF, pad: f32, on: bool, alpha: f32) {
+    let h = (row.height() * 0.56).round();
+    let (x1, y0) = (row.x1 - pad, (row.y0 + (row.height() - h) * 0.5).round());
+    let track = RectF::new(x1 - glow_switch_w(row.height()), y0, x1, y0 + h);
+    let mut m = Mesh::default();
+    quad(&mut m, [track.x0, track.y0, track.x1, track.y1]);
+    solid(out, m, if on { OPTION_LIT_EDGE } else { OPTION_FILL }, alpha);
+    let edge = (h * 0.08).round().max(1.0);
+    solid(out, inner_ring(track, 0.0, edge), OPTION_SHOWN_INK, alpha);
+    let t = glow_switch_slide(on);
+    let (off_inset, on_inset) = ((h * 0.15).round().max(2.0), edge);
+    let inset = off_inset + (on_inset - off_inset) * t;
+    let d = h - inset * 2.0;
+    // (its middle from h/2 in from the left end to h/2 in from the right, growing as it goes)
+    let kx = track.x0 + h * 0.5 + (track.width() - h) * t - d * 0.5;
+    let mut k = Mesh::default();
+    quad(&mut k, [kx, y0 + inset, kx + d, y0 + inset + d]);
+    solid(out, k, if on { [0.05, 0.08, 0.1] } else { OPTION_SHOWN_INK }, alpha);
+}
+
 fn glow_switch_slide(on: bool) -> f32 {
     let target = if on { 1.0 } else { 0.0 };
     let now = std::time::Instant::now();
@@ -11024,8 +11061,8 @@ impl Renderer {
             .iter()
             .map(|r| match swatches_of(&r.1) {
                 Some((g, _)) => swatches_room(g.len()),
-                // (a Glow row's On / Off: its switch, below)
-                None if r.0 == "Glow" && (r.1 == "On" || r.1 == "Off") => ((size * PERK_ROW).round() * 0.56).round() * 2.0,
+                // (a Glow row's On / Off: its switch)
+                None if glow_toggle(&r.0, &r.1).is_some() => glow_switch_w((size * PERK_ROW).round()),
                 None => perk_text_width(&fonts, &r.1, size),
             })
             .fold(0.0f32, f32::max);
@@ -11441,41 +11478,15 @@ impl Renderer {
                 }
             }
             // (a Glow row's On / Off (a suit part's glow in the colour window): a slide switch, as the mods' menus' on
-            // / off rows: on, the highlight's green with a black knob at its right; off, dark, its knob left; both
-            // edged light blue)
-            let toggle = match (name.as_str(), price.as_str()) {
-                ("Glow", "On") => Some(true),
-                ("Glow", "Off") => Some(false),
-                _ => None,
-            };
-            let switch_w = (row_h * 0.56).round() * 2.0;
+            // / off rows)
+            let toggle = glow_toggle(name, price);
             if let Some(on) = toggle {
-                let h = (row_h * 0.56).round();
-                let (x1, y0) = (row.x1 - pad, (row.y0 + (row_h - h) * 0.5).round());
-                let track = RectF::new(x1 - switch_w, y0, x1, y0 + h);
-                let mut m = Mesh::default();
-                quad(&mut m, [track.x0, track.y0, track.x1, track.y1]);
-                solid(out, m, if on { OPTION_LIT_EDGE } else { OPTION_FILL }, alpha);
-                // (the light blue edge round it, on and off; on, the black knob out to the edge's inside: dark on the
-                // bright track it looks smaller)
-                let edge = (h * 0.08).round().max(1.0);
-                solid(out, inner_ring(track, 0.0, edge), OPTION_SHOWN_INK, alpha);
-                // (the knob slides across as it's switched, as the mods' switches' do: `GLOW_SWITCH_SLIDE`)
-                let t = glow_switch_slide(on);
-                let (off_inset, on_inset) = ((h * 0.15).round().max(2.0), edge);
-                let inset = off_inset + (on_inset - off_inset) * t;
-                let d = h - inset * 2.0;
-                // (its middle from h/2 in from the left end to h/2 in from the right, growing as it goes)
-                let mid = track.x0 + h * 0.5 + (track.width() - h) * t;
-                let kx = mid - d * 0.5;
-                let mut k = Mesh::default();
-                quad(&mut k, [kx, y0 + inset, kx + d, y0 + inset + d]);
-                solid(out, k, if on { [0.05, 0.08, 0.1] } else { OPTION_SHOWN_INK }, alpha);
+                draw_glow_switch(out, row, pad, on, alpha);
             }
             let price: &str = if swatch.is_some() || toggle.is_some() { "" } else { price };
             let price_room = match &swatch {
                 Some((list, _)) => price_w.max(swatches_room(list.len())),
-                None if toggle.is_some() => switch_w,
+                None if toggle.is_some() => glow_switch_w(row_h),
                 None => perk_text_width(&fonts, price, size),
             };
             let name = perk_fit(&fonts, name, size, (row.width() - pad * 2.0 - gap - price_room).max(size));

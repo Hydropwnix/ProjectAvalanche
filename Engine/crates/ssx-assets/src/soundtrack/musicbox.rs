@@ -457,6 +457,8 @@ static HANDOFF: std::sync::Mutex<Handoff> = std::sync::Mutex::new(None);
 
 /// How long the same song carried on crosses over from the player it leaves to the new one (seconds).
 const HANDOFF_SECS: f32 = 0.08;
+/// How lately a player must have said where its song is for another to carry it on from there (seconds).
+const NOW_PLAYING_FRESH: f32 = 0.5;
 
 /// Where the song with this key plays now, in another player than `owner` (seconds, at a block's start `at_frame`
 /// frames into it), if it said so lately.
@@ -465,7 +467,7 @@ fn playing_at(key: &ssx_content::ContentId, owner: u64, at_frame: usize) -> Opti
     let n = n.as_ref().filter(|n| &n.key == key && n.owner != owner)?;
     let rate = f64::from(crate::pathfinder::SAMPLE_RATE);
     let age = n.at.elapsed().as_secs_f64();
-    if age > 0.5 {
+    if age > f64::from(NOW_PLAYING_FRESH) {
         return None;
     }
     // (said this very block (the players render one after the other): the place at this block's start, as the new
@@ -479,12 +481,12 @@ fn playing_at(key: &ssx_content::ContentId, owner: u64, at_frame: usize) -> Opti
 /// now: the player it leaves is then left to fade it out as the new one fades it in (not cut, nor stopped).
 pub fn continuing(key: &ssx_content::ContentId) -> bool {
     let asked = START_AT.lock().ok().and_then(|s| s.as_ref().filter(|s| &s.0 == key).map(|s| s.1));
-    let playing = NOW_PLAYING.lock().ok().and_then(|n| {
-        n.as_ref().filter(|n| &n.key == key && n.at.elapsed().as_secs_f32() < 0.5).map(|n| n.secs)
-    });
+    let playing = NOW_PLAYING
+        .lock()
+        .is_ok_and(|n| n.as_ref().is_some_and(|n| &n.key == key && n.at.elapsed().as_secs_f32() < NOW_PLAYING_FRESH));
     // (asked for from somewhere in it, not its start: carried on, from wherever it really is (the asker's count of its
     // time can be off: the game holding the music in its pause menu, say))
-    matches!((asked, playing), (Some(a), Some(_)) if a > 0.0)
+    playing && asked.is_some_and(|a| a > 0.0)
 }
 
 /// Where a package song being opened starts and how long it fades in (0 and 0: its start, at once; asked for it, and
