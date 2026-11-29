@@ -457,8 +457,6 @@ static HANDOFF: std::sync::Mutex<Handoff> = std::sync::Mutex::new(None);
 
 /// How long the same song carried on crosses over from the player it leaves to the new one (seconds).
 const HANDOFF_SECS: f32 = 0.08;
-/// How far the place asked for may be from where the song plays and still be the same song carried on (seconds).
-const HANDOFF_NEAR: f64 = 3.0;
 
 /// Where the song with this key plays now, in another player than `owner` (seconds, at a block's start `at_frame`
 /// frames into it), if it said so lately.
@@ -484,7 +482,9 @@ pub fn continuing(key: &ssx_content::ContentId) -> bool {
     let playing = NOW_PLAYING.lock().ok().and_then(|n| {
         n.as_ref().filter(|n| &n.key == key && n.at.elapsed().as_secs_f32() < 0.5).map(|n| n.secs)
     });
-    matches!((asked, playing), (Some(a), Some(p)) if (a - p).abs() < HANDOFF_NEAR)
+    // (asked for from somewhere in it, not its start: carried on, from wherever it really is (the asker's count of its
+    // time can be off: the game holding the music in its pause menu, say))
+    matches!((asked, playing), (Some(a), Some(_)) if a > 0.0)
 }
 
 /// Where a package song being opened starts and how long it fades in (0 and 0: its start, at once; asked for it, and
@@ -499,7 +499,7 @@ fn take_start(key: Option<&ssx_content::ContentId>, owner: u64, at_frame: usize)
             *s = None;
             drop(s);
             match playing_at(key, owner, at_frame) {
-                Some(p) if (p - got.0).abs() < HANDOFF_NEAR => (p, HANDOFF_SECS, true),
+                Some(p) if got.0 > 0.0 => (p, HANDOFF_SECS, true),
                 _ => (got.0, got.1, false),
             }
         }
