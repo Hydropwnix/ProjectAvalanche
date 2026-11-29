@@ -433,6 +433,13 @@ impl RiderSounds {
             sfx.fire_event("Stop_Signature_Trick", &[]);
             sfx.fire_event("Stop_Spin_Trick", &[]);
         }
+        // A port addition: a trick's own sounds (a long uber's board flips and spins, its animation's) stopped as the
+        // rider lands, on snow or a rail, as they are at a crash: the trick's animation, cut short by the landing,
+        // never reaches its own stop, and they played on over the landing.
+        if !crashing && (bit(f, 0) || bit(f, 14)) && bit(self.prev, 1) {
+            sfx.fire_event("Stop_Signature_Trick", &[]);
+            sfx.fire_event("Stop_Spin_Trick", &[]);
+        }
         if !crashing && self.crash {
             self.crash = false;
             self.impact_sent = false;
