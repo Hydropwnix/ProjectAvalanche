@@ -4330,10 +4330,22 @@ pub fn playstation_prompts() -> bool {
     ssx_core::pad_style::playstation()
 }
 
-/// The library's Xbox button pictures' PlayStation ones (their ids), and how many of its pictures have been looked at.
-#[allow(clippy::type_complexity)]
-static PLAYSTATION_ICONS: std::sync::Mutex<(usize, std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>)> =
-    std::sync::Mutex::new((0, std::collections::BTreeMap::new()));
+/// The library's Xbox button pictures' stand-ins (their ids): the port's Xbox ones and the PlayStation ones; how many of
+/// its pictures have been looked at, and its first (to know it's the same library).
+#[derive(Default)]
+struct ButtonIcons {
+    xbox: std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>,
+    ps: std::collections::BTreeMap<crate::library::ImageId, crate::library::ImageId>,
+    seen: usize,
+    first: usize,
+}
+
+static BUTTON_ICONS: std::sync::Mutex<ButtonIcons> = std::sync::Mutex::new(ButtonIcons {
+    xbox: std::collections::BTreeMap::new(),
+    ps: std::collections::BTreeMap::new(),
+    seen: 0,
+    first: 0,
+});
 
 /// An Xbox 360 button picture's name's PlayStation 3 one (`button_xbox_a` → `button_ps3_x`, the bumpers L1 and R1,
 /// the triggers L2 and R2, the sticks L and R, Back Select).
@@ -4359,65 +4371,141 @@ fn playstation_icon_name(xbox: &str) -> Option<String> {
     Some(if tail.is_empty() { format!("button_ps3_{ps}") } else { format!("button_ps3_{ps}_{tail}") })
 }
 
-/// A port addition: the PlayStation 4's (and 5's) own buttons for the two the PlayStation 3's don't match: Back as
-/// SHARE (the PS3's SELECT is a bare box), Start as OPTIONS; the pictures the port carries (`playstation/`).
-fn playstation_4_icon(path: &str) -> Option<crate::image::ImageData> {
-    let (name, bytes): (&str, &[u8]) = if path.ends_with("button_ps3_select.dds") {
-        ("button_ps4_share.png", include_bytes!("playstation/button_ps4_share.png"))
-    } else if path.ends_with("button_ps3_start.dds") {
-        ("button_ps4_options.png", include_bytes!("playstation/button_ps4_options.png"))
-    } else {
-        return None;
+/// A port addition: the controller button pictures the port draws (Zacksly's "Xbox Series" and "PS5 Button Icons and
+/// Controls", CC BY 3.0, zacksly.itch.io; cut from their sheets, the D-pad's both-ways ones made of its one-way
+/// ones): the PNG for a picture of the game's (`button_xbox_<name>`, `button_ps3_<name>`), if there's one.
+fn zacksly_png(set: &str, name: &str) -> Option<&'static [u8]> {
+    Some(match (set, name) {
+        ("xbox", "a") => include_bytes!("buttons/xbox/a.png"),
+        ("xbox", "b") => include_bytes!("buttons/xbox/b.png"),
+        ("xbox", "back") => include_bytes!("buttons/xbox/back.png"),
+        ("xbox", "dpad") => include_bytes!("buttons/xbox/dpad.png"),
+        ("xbox", "dpad_down") => include_bytes!("buttons/xbox/dpad_down.png"),
+        ("xbox", "dpad_horizontal") => include_bytes!("buttons/xbox/dpad_horizontal.png"),
+        ("xbox", "dpad_left") => include_bytes!("buttons/xbox/dpad_left.png"),
+        ("xbox", "dpad_right") => include_bytes!("buttons/xbox/dpad_right.png"),
+        ("xbox", "dpad_up") => include_bytes!("buttons/xbox/dpad_up.png"),
+        ("xbox", "dpad_vertical") => include_bytes!("buttons/xbox/dpad_vertical.png"),
+        ("xbox", "lb") => include_bytes!("buttons/xbox/lb.png"),
+        ("xbox", "ls") => include_bytes!("buttons/xbox/ls.png"),
+        ("xbox", "ls_down") => include_bytes!("buttons/xbox/ls_down.png"),
+        ("xbox", "ls_horizontal") => include_bytes!("buttons/xbox/ls_horizontal.png"),
+        ("xbox", "ls_left") => include_bytes!("buttons/xbox/ls_left.png"),
+        ("xbox", "ls_right") => include_bytes!("buttons/xbox/ls_right.png"),
+        ("xbox", "ls_up") => include_bytes!("buttons/xbox/ls_up.png"),
+        ("xbox", "ls_vertical") => include_bytes!("buttons/xbox/ls_vertical.png"),
+        ("xbox", "lt") => include_bytes!("buttons/xbox/lt.png"),
+        ("xbox", "rb") => include_bytes!("buttons/xbox/rb.png"),
+        ("xbox", "rs") => include_bytes!("buttons/xbox/rs.png"),
+        ("xbox", "rs_down") => include_bytes!("buttons/xbox/rs_down.png"),
+        ("xbox", "rs_horizontal") => include_bytes!("buttons/xbox/rs_horizontal.png"),
+        ("xbox", "rs_left") => include_bytes!("buttons/xbox/rs_left.png"),
+        ("xbox", "rs_right") => include_bytes!("buttons/xbox/rs_right.png"),
+        ("xbox", "rs_up") => include_bytes!("buttons/xbox/rs_up.png"),
+        ("xbox", "rs_vertical") => include_bytes!("buttons/xbox/rs_vertical.png"),
+        ("xbox", "rt") => include_bytes!("buttons/xbox/rt.png"),
+        ("xbox", "start") => include_bytes!("buttons/xbox/start.png"),
+        ("xbox", "x") => include_bytes!("buttons/xbox/x.png"),
+        ("xbox", "y") => include_bytes!("buttons/xbox/y.png"),
+        ("ps", "circle") => include_bytes!("buttons/ps/circle.png"),
+        ("ps", "dpad") => include_bytes!("buttons/ps/dpad.png"),
+        ("ps", "dpad_down") => include_bytes!("buttons/ps/dpad_down.png"),
+        ("ps", "dpad_horizontal") => include_bytes!("buttons/ps/dpad_horizontal.png"),
+        ("ps", "dpad_left") => include_bytes!("buttons/ps/dpad_left.png"),
+        ("ps", "dpad_right") => include_bytes!("buttons/ps/dpad_right.png"),
+        ("ps", "dpad_up") => include_bytes!("buttons/ps/dpad_up.png"),
+        ("ps", "dpad_vertical") => include_bytes!("buttons/ps/dpad_vertical.png"),
+        ("ps", "l") => include_bytes!("buttons/ps/l.png"),
+        ("ps", "l1") => include_bytes!("buttons/ps/l1.png"),
+        ("ps", "l2") => include_bytes!("buttons/ps/l2.png"),
+        ("ps", "l3") => include_bytes!("buttons/ps/l3.png"),
+        ("ps", "l_down") => include_bytes!("buttons/ps/l_down.png"),
+        ("ps", "l_horizontal") => include_bytes!("buttons/ps/l_horizontal.png"),
+        ("ps", "l_left") => include_bytes!("buttons/ps/l_left.png"),
+        ("ps", "l_right") => include_bytes!("buttons/ps/l_right.png"),
+        ("ps", "l_up") => include_bytes!("buttons/ps/l_up.png"),
+        ("ps", "l_vertical") => include_bytes!("buttons/ps/l_vertical.png"),
+        ("ps", "r") => include_bytes!("buttons/ps/r.png"),
+        ("ps", "r1") => include_bytes!("buttons/ps/r1.png"),
+        ("ps", "r2") => include_bytes!("buttons/ps/r2.png"),
+        ("ps", "r3") => include_bytes!("buttons/ps/r3.png"),
+        ("ps", "r_down") => include_bytes!("buttons/ps/r_down.png"),
+        ("ps", "r_horizontal") => include_bytes!("buttons/ps/r_horizontal.png"),
+        ("ps", "r_left") => include_bytes!("buttons/ps/r_left.png"),
+        ("ps", "r_right") => include_bytes!("buttons/ps/r_right.png"),
+        ("ps", "r_up") => include_bytes!("buttons/ps/r_up.png"),
+        ("ps", "r_vertical") => include_bytes!("buttons/ps/r_vertical.png"),
+        ("ps", "select") => include_bytes!("buttons/ps/select.png"),
+        ("ps", "square") => include_bytes!("buttons/ps/square.png"),
+        ("ps", "start") => include_bytes!("buttons/ps/start.png"),
+        ("ps", "triangle") => include_bytes!("buttons/ps/triangle.png"),
+        ("ps", "x") => include_bytes!("buttons/ps/x.png"),
+        _ => return None,
+    })
+}
+
+/// The port's picture for a game's button picture's name (`button_xbox_a`, `button_ps3_circle`), decoded.
+fn zacksly_icon(stem: &str) -> Option<crate::image::ImageData> {
+    let (set, name) = match stem.strip_prefix("button_xbox_") {
+        Some(name) => ("xbox", name),
+        None => ("ps", stem.strip_prefix("button_ps3_")?),
     };
+    let bytes = zacksly_png(set, name)?;
     use ssx_content::texture::{Limits, TextureSettings, decode_file};
-    let texture = decode_file(name, bytes, &TextureSettings::default(), &Limits::default())
-        .map_err(|e| eprintln!("playstation prompts: {name}: {}", e.message))
+    let file = format!("{set}/{name}.png");
+    let texture = decode_file(&file, bytes, &TextureSettings::default(), &Limits::default())
+        .map_err(|e| eprintln!("button pictures: {file}: {}", e.message))
         .ok()?;
     let level = texture.levels.into_iter().next()?;
     let rgba = level.images.into_iter().next()?;
-    Some(crate::image::ImageData { width: level.width, height: level.height, rgba, source: format!("port: {name}") })
+    Some(crate::image::ImageData { width: level.width, height: level.height, rgba, source: format!("port: {file}") })
 }
 
-/// The PlayStation button pictures for the library's Xbox ones put in it (the pictures new since last looked at, while
-/// a PlayStation controller's in use).
-fn ensure_playstation_icons(lib: &mut Library) {
-    if !playstation_prompts() {
-        return;
-    }
-    let Ok(mut kept) = PLAYSTATION_ICONS.lock() else { return };
+/// The port's button pictures for the library's (the game's Xbox ones): the Xbox one each is drawn as, and the
+/// PlayStation one while a PlayStation controller's in use (the port's, else the disc's PlayStation 3 one), each
+/// fitted to the picture it stands in for: its button as big as that one's, in the same place.
+fn ensure_button_icons(lib: &mut Library) {
+    let Ok(mut kept) = BUTTON_ICONS.lock() else { return };
     let n = lib.images().len();
-    if kept.0 >= n {
+    // (a library rebuilt: its pictures looked at afresh)
+    let first = lib.images().first().map_or(0, |i| Arc::as_ptr(i) as usize);
+    if kept.first != first || kept.seen > n {
+        *kept = ButtonIcons { first, ..Default::default() };
+    }
+    if kept.seen >= n {
         return;
     }
     let mut found = Vec::new();
-    for id in kept.0..n {
+    for id in kept.seen..n {
         let source = lib.images()[id].source.to_ascii_lowercase();
         let Some(at) = source.find("button_icons/button_xbox_") else { continue };
         let file = &source[at + "button_icons/".len()..];
         let (stem, ext) = file.rsplit_once('.').unwrap_or((file, "dds"));
-        if let Some(ps) = playstation_icon_name(stem) {
-            found.push((id, format!("{}button_icons/{ps}.{ext}", &source[..at])));
-        }
+        let ps = playstation_icon_name(stem).map(|ps| (format!("{}button_icons/{ps}.{ext}", &source[..at]), ps));
+        found.push((id, stem.to_string(), ps));
     }
-    kept.0 = n;
-    for (id, path) in found {
-        let img = match playstation_4_icon(&path) {
+    for (id, stem, ps) in found {
+        if let Some(img) = zacksly_icon(&stem) {
+            let img = fitted(&img, &lib.images()[id]);
+            let xbox = lib.insert_image(img);
+            kept.xbox.insert(id, xbox);
+        }
+        let Some((path, ps)) = ps else { continue };
+        let img = match zacksly_icon(&ps) {
             Some(img) => Ok(img),
             None => crate::image::load(lib.files(), &path).map(crate::library::sharpen_button_icon),
         };
         match img {
             Ok(img) => {
-                // (fitted to the Xbox picture it stands in for (a mod's sharper one, say): its button as big as the
-                // Xbox one's, in the same place)
                 let img = fitted(&img, &lib.images()[id]);
                 let ps = lib.insert_image(img);
-                kept.1.insert(id, ps);
+                kept.ps.insert(id, ps);
             }
             Err(e) => eprintln!("playstation prompts: {path}: {e:#}"),
         }
     }
-    // (the ones just put in looked at too: not Xbox pictures)
-    kept.0 = lib.images().len();
+    // (the ones just put in looked at too: not the game's pictures)
+    kept.seen = lib.images().len();
 }
 
 /// Where a picture isn't see-through (its texels' x0, y0, x1, y1, ends excluded): all of it if it's all see-through.
@@ -4496,21 +4584,19 @@ fn resized(img: &crate::image::ImageData, w: u32, h: u32) -> crate::image::Image
     crate::image::ImageData { width: w, height: h, rgba, source: img.source.clone() }
 }
 
-/// The frame's Xbox button pictures drawn as the PlayStation ones (while a PlayStation controller's in use).
+/// The frame's Xbox button pictures drawn as the port's (the PlayStation ones while a PlayStation controller's in use).
 fn swap_button_icons(commands: &mut [Command]) {
-    if !playstation_prompts() {
-        return;
-    }
-    let Ok(kept) = PLAYSTATION_ICONS.lock() else { return };
-    if kept.1.is_empty() {
+    let Ok(kept) = BUTTON_ICONS.lock() else { return };
+    let map = if playstation_prompts() { &kept.ps } else { &kept.xbox };
+    if map.is_empty() {
         return;
     }
     for c in commands {
         if let Command::Draw(d) = c
             && let Paint::Bitmap { bitmap, .. } = &mut d.paint
-            && let Some(&ps) = kept.1.get(&bitmap.image)
+            && let Some(&to) = map.get(&bitmap.image)
         {
-            bitmap.image = ps;
+            bitmap.image = to;
         }
     }
 }
@@ -4529,7 +4615,7 @@ fn shop_icon_images(lib: &Library) -> Option<(crate::library::ImageId, crate::li
 /// The shop button's icon and its glow put in the library, if they aren't there (each frame: once, and again if the
 /// library's rebuilt).
 pub fn ensure_shop_icon(lib: &mut Library) {
-    ensure_playstation_icons(lib);
+    ensure_button_icons(lib);
     if lock_image(lib).is_none() {
         let id = lib.insert_image(lock_picture());
         let key = Arc::as_ptr(&lib.images()[id]) as usize;
