@@ -10953,8 +10953,7 @@ fn switch_glow_picture() -> crate::image::ImageData {
 
 /// The Glow switch at the right of its row (`pad` in), as the mods' menus' switches look: on, a bright green with a
 /// black knob at its right and a soft green glow round it; off, dark, its knob at its left; edged light blue either
-/// way. On, the knob reaches to the edge's inside (dark on the bright track, the same size looks smaller); it slides
-/// across as it's switched, the glow fading in and out with it.
+/// way; its knob the same size either way. It slides across as it's switched, the glow fading in and out with it.
 fn draw_glow_switch(out: &mut Vec<Command>, row: RectF, pad: f32, on: bool, alpha: f32) {
     let h = (row.height() * 0.56).round();
     let (x1, y0) = (row.x1 - pad, (row.y0 + (row.height() - h) * 0.5).round());
@@ -10992,10 +10991,10 @@ fn draw_glow_switch(out: &mut Vec<Command>, row: RectF, pad: f32, on: bool, alph
     solid(out, m, if on { SWITCH_ON } else { OPTION_FILL }, alpha);
     let edge = (h * 0.08).round().max(1.0);
     solid(out, inner_ring(track, 0.0, edge), OPTION_SHOWN_INK, alpha);
-    let (off_inset, on_inset) = ((h * 0.15).round().max(2.0), edge);
-    let inset = off_inset + (on_inset - off_inset) * t;
+    // (the knob the same size on and off)
+    let inset = (h * 0.15).round().max(2.0);
     let d = h - inset * 2.0;
-    // (its middle from h/2 in from the left end to h/2 in from the right, growing as it goes)
+    // (its middle from h/2 in from the left end to h/2 in from the right)
     let kx = track.x0 + h * 0.5 + (track.width() - h) * t - d * 0.5;
     let mut k = Mesh::default();
     quad(&mut k, [kx, y0 + inset, kx + d, y0 + inset + d]);
