@@ -168,7 +168,20 @@ pub(super) struct ShowcaseState {
     list_len: usize,
     /// The snow the shown rider stands on.
     ground: Option<Entity>,
+    /// Coming onto the rider step with the highlighted rider not loaded yet (a fresh start: its card's model loads
+    /// as the screen comes in): it waits to be shown till the screen has come in (its card still for a few frames),
+    /// not shown for a moment as the cards slide in (SETTLE_MOST_SECS at most). The card's place last frame, and for
+    /// how many frames it's been there.
+    settling: bool,
+    settle_since: f64,
+    settle_at: Option<[f32; 4]>,
+    settle_frames: u32,
 }
+
+/// Coming onto the rider step with its rider still loading: its card this many frames in one place before the rider
+/// shows in it (the screen's cards come in moving).
+const SETTLE_FRAMES: u32 = 8;
+const SETTLE_MOST_SECS: f64 = 1.5;
 
 #[derive(SystemParam)]
 pub(super) struct ShowcaseAssets<'w> {
@@ -584,15 +597,36 @@ pub(super) fn showcase_system(
     }
     // (the highlighted rider not loaded in its new gear yet: the same rider in its old gear shown meanwhile)
     let mut ready = matches!(state.slots.get(highlighted), Some(Slot::Ready(_)));
+    let slot = ssx_core::rider_showcase::slot();
+    // (coming onto the rider step with the rider still loading (a fresh start): not shown till the screen has come
+    // in, its card still a few frames; on the gear steps, or once shown, as it is)
+    let now = time.elapsed_secs_f64();
+    if entering {
+        state.settling = !ready && !gear;
+        state.settle_since = now;
+        state.settle_at = None;
+        state.settle_frames = 0;
+    }
+    if state.settling {
+        let still = matches!((state.settle_at, slot), (Some(a), Some(b))
+            if a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 0.0005));
+        state.settle_frames = if still { state.settle_frames + 1 } else { 0 };
+        state.settle_at = slot;
+        let waited = now - state.settle_since >= SETTLE_MOST_SECS;
+        if gear || (ready && (state.settle_frames >= SETTLE_FRAMES || waited)) {
+            state.settling = false;
+        } else {
+            ready = false;
+        }
+    }
     // (only once a rider's been shown since the screen came up: coming onto it, a rider in gear it no longer has
     // (loaded ahead, or kept from before) is never shown, not even for a moment; the card empty till it's loaded)
-    let stale_at = if ready || state.view.is_none() {
+    let stale_at = if ready || state.view.is_none() || state.settling {
         None
     } else {
         state.stale.iter().rposition(|(r, _)| r.key == state.riders[highlighted].key)
     };
     ready |= stale_at.is_some();
-    let slot = ssx_core::rider_showcase::slot();
     // (the highlighted card's portrait never shown: the card shows the rider in 3-D only, empty for the moment its
     // model takes to load (back from a run, say))
     ssx_core::rider_showcase::set_portrait_hidden(!gear || gear_steps);
