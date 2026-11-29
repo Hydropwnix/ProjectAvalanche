@@ -29,6 +29,8 @@ const MAX_SECONDS: f64 = 120.0;
 /// A preview's size (16:9; the picture is cropped to fill it).
 const THUMB: (u32, u32) = (192, 108);
 const CHOICE: &str = "choice.txt";
+/// Whether a video background was left paused (`setMenuBackgroundPaused`), for the next start.
+const PAUSED: &str = "paused.txt";
 const INDEX: &str = "index.tsv";
 
 enum Done {
@@ -106,14 +108,25 @@ impl UserBackground {
             self.started = true;
             let dir = folder(big_root);
             bg::set_thumb_dir(library_dir(&dir));
+            bg::set_paused(std::fs::read_to_string(dir.join(PAUSED)).is_ok_and(|t| t.trim() == "paused"));
             self.spawn(move || load_saved(&dir));
         }
         for order in bg::take_orders() {
+            // (paused or playing: at once, kept for the next start)
+            if let Order::Pause(on) = order {
+                bg::set_paused(on);
+                let dir = folder(big_root);
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(dir.join(PAUSED), if on { "paused\n" } else { "playing\n" });
+                info!("shell: the menus' own background video {}", if on { "paused" } else { "playing" });
+                continue;
+            }
             if self.work.is_some() {
                 continue; // (one thing at a time)
             }
             let dir = folder(big_root);
             match order {
+                Order::Pause(_) => {}
                 Order::Choose => self.spawn(move || choose(&dir)),
                 Order::Clear => self.spawn(move || clear(&dir)),
                 Order::Use(id) => self.spawn(move || use_kept(&dir, &id)),
@@ -141,6 +154,10 @@ impl UserBackground {
         let path = self.video.clone()?;
         if !wanted {
             self.movie = None; // (it starts again when the globe shows)
+            return self.shown.clone();
+        }
+        // (paused: held on the picture it was on, once it has one; it goes on from there when played again)
+        if bg::paused() && self.shown.is_some() {
             return self.shown.clone();
         }
         if let Some(m) = self.movie.as_mut()
@@ -247,6 +264,9 @@ struct Kept {
     kind: &'static str,
     file: String,
     name: String,
+    /// The picked file's fingerprint (`fingerprint`), so the same file isn't kept twice (empty: kept before there
+    /// were any).
+    src: String,
 }
 
 fn read_index(lib: &Path) -> Vec<Kept> {
@@ -255,6 +275,7 @@ fn read_index(lib: &Path) -> Vec<Kept> {
         .filter_map(|l| {
             let mut f = l.split('\t');
             let (id, kind, file, name) = (f.next()?, f.next()?, f.next()?, f.next().unwrap_or(""));
+            let src = f.next().unwrap_or("").to_string();
             let kind = match kind {
                 "image" => "image",
                 "video" => "video",
@@ -266,6 +287,7 @@ fn read_index(lib: &Path) -> Vec<Kept> {
                 kind,
                 file: file.to_string(),
                 name: name.to_string(),
+                src,
             })
         })
         .collect()
@@ -276,7 +298,7 @@ fn write_index(lib: &Path, list: &[Kept]) {
         .iter()
         .map(|k| {
             let clean = |s: &str| s.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect::<String>();
-            format!("{}\t{}\t{}\t{}\n", k.id, k.kind, clean(&k.file), clean(&k.name))
+            format!("{}\t{}\t{}\t{}\t{}\n", k.id, k.kind, clean(&k.file), clean(&k.name), clean(&k.src))
         })
         .collect();
     let _ = std::fs::create_dir_all(lib);
@@ -372,7 +394,8 @@ fn load_saved(dir: &Path) -> Done {
             {
                 save_thumb(&img, &lib.join(format!("{id}.thumb.png")));
             }
-            add_kept(&lib, Kept { id: id.clone(), kind, file, name: lines.get(2).unwrap_or(&"").to_string() });
+            let name = lines.get(2).unwrap_or(&"").to_string();
+            add_kept(&lib, Kept { id: id.clone(), kind, file, name, src: String::new() });
             chosen = id;
         } else {
             chosen.clear();
@@ -439,11 +462,23 @@ fn choose(dir: &Path) -> Done {
     };
     let name = name_of(&path);
     let ext = ext_of(&path);
-    let _ = std::fs::create_dir_all(library_dir(dir));
-    let done = if PICTURES.contains(&ext.as_str()) {
-        choose_picture(dir, &path, &name, &ext)
+    let lib = library_dir(dir);
+    let _ = std::fs::create_dir_all(&lib);
+    let picture = PICTURES.contains(&ext.as_str());
+    let src = fingerprint(&path).unwrap_or_default();
+    // (a file already kept: not kept again, it's shown)
+    if let Some(k) = already_kept(&lib, &src, &name, picture) {
+        info!("shell: the menus' own background: {name} is already kept ({})", k.id);
+        let done = show(dir, &k);
+        if !matches!(done, Done::Nothing) {
+            status_of(&k, "ready", format!("{} is already in your saved backgrounds: showing it", k.name));
+        }
+        return done;
+    }
+    let done = if picture {
+        choose_picture(dir, &path, &name, &ext, &src)
     } else {
-        choose_video(dir, &path, &name)
+        choose_video(dir, &path, &name, &src)
     };
     if matches!(done, Done::Nothing) {
         // (failed: what showed before still shows)
@@ -465,7 +500,47 @@ fn read_picture(path: &Path) -> anyhow::Result<(Vec<u8>, u32, u32)> {
     Ok((rgba.into_raw(), width, height))
 }
 
-fn choose_picture(dir: &Path, path: &Path, name: &str, ext: &str) -> Done {
+/// A file's fingerprint: its size and a hash of its first and last 4 MiB (quick for a big video, and the same file
+/// whatever it's named or wherever it is).
+fn fingerprint(path: &Path) -> Option<String> {
+    use std::hash::Hasher;
+    use std::io::{Read, Seek, SeekFrom};
+    const PART: u64 = 4 << 20;
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut h = std::hash::DefaultHasher::new();
+    h.write_u64(len);
+    let mut buf = Vec::new();
+    (&mut f).take(PART).read_to_end(&mut buf).ok()?;
+    h.write(&buf);
+    if len > PART {
+        buf.clear();
+        f.seek(SeekFrom::Start(len.saturating_sub(PART).max(PART))).ok()?;
+        f.take(PART).read_to_end(&mut buf).ok()?;
+        h.write(&buf);
+    }
+    Some(format!("{len:x}-{:016x}", h.finish()))
+}
+
+/// The kept entry of a picked file, if it's kept already: by its fingerprint; one kept before there were any, a
+/// picture by its kept copy's (the same bytes), a video by its name.
+fn already_kept(lib: &Path, src: &str, name: &str, picture: bool) -> Option<Kept> {
+    if src.is_empty() {
+        return None;
+    }
+    read_index(lib).into_iter().find(|k| {
+        if !k.src.is_empty() {
+            return k.src == src;
+        }
+        match (k.kind, picture) {
+            ("image", true) => fingerprint(&lib.join(&k.file)).as_deref() == Some(src),
+            ("video", false) => k.name == name,
+            _ => false,
+        }
+    })
+}
+
+fn choose_picture(dir: &Path, path: &Path, name: &str, ext: &str, src: &str) -> Done {
     let lib = library_dir(dir);
     let img = match image::ImageReader::open(path).map_err(anyhow::Error::from).and_then(|r| {
         r.with_guessed_format().map_err(anyhow::Error::from)?.decode().map_err(anyhow::Error::from)
@@ -483,19 +558,20 @@ fn choose_picture(dir: &Path, path: &Path, name: &str, ext: &str) -> Done {
         return Done::Nothing;
     }
     save_thumb(&img, &lib.join(format!("{id}.thumb.png")));
-    let k = Kept { id, kind: "image", file, name: name.to_string() };
+    let k = Kept { id, kind: "image", file, name: name.to_string(), src: src.to_string() };
     add_kept(&lib, k.clone());
     show(dir, &k)
 }
 
-fn choose_video(dir: &Path, path: &Path, name: &str) -> Done {
+fn choose_video(dir: &Path, path: &Path, name: &str, src: &str) -> Done {
     let lib = library_dir(dir);
     let id = new_id();
     let file = format!("{id}.webm");
     let out = lib.join(&file);
     let part = lib.join(format!("{id}.webm.part"));
     let keep = |dir: &Path| -> Done {
-        let k = Kept { id: id.clone(), kind: "video", file: file.clone(), name: name.to_string() };
+        let (name, src) = (name.to_string(), src.to_string());
+        let k = Kept { id: id.clone(), kind: "video", file: file.clone(), name, src };
         add_kept(&library_dir(dir), k.clone());
         show(dir, &k)
     };

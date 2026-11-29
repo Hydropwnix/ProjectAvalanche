@@ -26,7 +26,7 @@ type Profile = { credits: number, infiniteCredits: boolean, infiniteEarnings: nu
 type Screen = { width: number, height: number, left: number, top: number, right: number, bottom: number }
 type Cursor = { x: number, y: number }
 type MainMenu = { x: number, y: number, width: number, height: number }
-type MenuBackground = { state: "none" | "picking" | "converting" | "ready" | "failed", kind: ("image" | "video")?, name: string, progress: number, message: string, id: string? }
+type MenuBackground = { state: "none" | "picking" | "converting" | "ready" | "failed", kind: ("image" | "video")?, name: string, progress: number, message: string, id: string?, paused: boolean }
 type MenuBackgroundEntry = { id: string, kind: "image" | "video", name: string, thumb: string? }
 type CustomMusic = { state: "off" | "watching" | "updating" | "failed", serial: number, message: string }
 type OnClientResourceStartHandler = () -> ()
@@ -117,6 +117,7 @@ declare function isGlobeZoomedOut(): boolean
 declare function getMenuBackgrounds(): { MenuBackgroundEntry }
 declare function useMenuBackground(id: string): boolean
 declare function deleteMenuBackground(id: string): boolean
+declare function setMenuBackgroundPaused(paused: boolean): boolean
 declare function getCustomMusic(): CustomMusic
 declare function getCustomMusicSongs(): { string }
 declare function createMarker(id: string, position: Vec3, options: MarkerOptions?): Element

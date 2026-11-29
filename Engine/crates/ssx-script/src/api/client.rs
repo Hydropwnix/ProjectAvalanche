@@ -112,6 +112,7 @@ pub static SPECS: &[Spec] = &[
     spec("getMenuBackgrounds", &[], &[Ty::List(&Ty::Record("MenuBackgroundEntry"))], get_menu_backgrounds),
     spec("useMenuBackground", &[p("id", Ty::Str { max: 64 })], &[Ty::Bool], use_menu_background),
     spec("deleteMenuBackground", &[p("id", Ty::Str { max: 64 })], &[Ty::Bool], delete_menu_background),
+    spec("setMenuBackgroundPaused", &[p("paused", Ty::Bool)], &[Ty::Bool], set_menu_background_paused),
     spec("getCustomMusic", &[], &[Ty::Record("CustomMusic")], get_custom_music),
     spec("getCustomMusicSongs", &[], &[Ty::List(&Ty::Str { max: CUSTOM_MUSIC_LINE })], get_custom_music_songs),
 ];
@@ -657,6 +658,15 @@ fn delete_menu_background(_ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiE
     Ok(vec![Ret::Bool(bg::order(bg::Order::Delete(id)))])
 }
 
+// A port addition for mods (`setMenuBackgroundPaused`): a video background held where it is (true) or playing again
+// (false), remembered for the next start.
+fn set_menu_background_paused(_ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    use ssx_core::menu_background as bg;
+    bg::mark_in_use();
+    let on = a.bool(0).ok_or("no paused")?;
+    Ok(vec![Ret::Bool(bg::order(bg::Order::Pause(on)))])
+}
+
 // A port addition for mods (`isGlobeZoomedOut`): the menus' globe is up and zoomed out (the main menu's view), so a
 // background behind it shows.
 fn is_globe_zoomed_out(_ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
@@ -665,7 +675,7 @@ fn is_globe_zoomed_out(_ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiErro
 
 // A port addition for mods (`getMenuBackground`): the menus' own background: its state ("none", "picking",
 // "converting", "ready" or "failed"), its kind ("image" or "video"), the picked file's name, how far a video's
-// making ready has got (0 to 1), and a message (what went wrong).
+// making ready has got (0 to 1), a message (what went wrong), and whether a video is paused.
 fn get_menu_background(_ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
     use ssx_core::menu_background as bg;
     bg::mark_in_use();
@@ -678,6 +688,7 @@ fn get_menu_background(_ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiErro
         ("progress", Some(NetValue::Number(f64::from(s.progress.clamp(0.0, 1.0))))),
         ("message", Some(text(&clip(&s.message, 500)))),
         ("id", (!s.id.is_empty()).then(|| text(&s.id))),
+        ("paused", Some(NetValue::Bool(bg::paused()))),
     ]);
     Ok(vec![Ret::Value(v)])
 }

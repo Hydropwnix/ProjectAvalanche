@@ -21,6 +21,8 @@ pub enum Order {
     Use(String),
     /// A library entry is deleted (its files too).
     Delete(String),
+    /// A video background held where it is (true) or playing again (false); remembered for the next start.
+    Pause(bool),
 }
 
 /// How the background is.
@@ -38,6 +40,17 @@ pub struct Status {
     pub message: String,
     /// The library entry showing (empty with none).
     pub id: String,
+}
+
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a video background is held where it is (set by the game from what was remembered, and as a script asks).
+pub fn set_paused(on: bool) {
+    PAUSED.store(on, Ordering::Relaxed);
+}
+
+pub fn paused() -> bool {
+    PAUSED.load(Ordering::Relaxed)
 }
 
 /// One kept background.

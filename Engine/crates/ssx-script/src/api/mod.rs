@@ -405,6 +405,7 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("progress", Ty::Number { min: 0.0, max: 1.0 }),
             ("message", Ty::Str { max: 2048 }),
             ("id", Ty::Opt(&Ty::Str { max: 64 })),
+            ("paused", Ty::Bool),
         ],
     ),
     (
