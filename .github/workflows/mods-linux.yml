@@ -1,0 +1,66 @@
+name: mods-linux
+
+# The Linux version's game with Hydropwnix's mods (branch mods-v0.4.2): avalanche-game, for the mod packages'
+# game update (make-packages.ps1 puts it in each package's _installer/game-update/linux). Built on each push of the
+# branch that changes the engine, or by hand (Actions, mods-linux, Run workflow).
+on:
+  push:
+    branches: [mods-v0.4.2]
+    paths: ["Engine/**", ".github/workflows/mods-linux.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: mods-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    working-directory: Engine
+
+jobs:
+  game:
+    name: Linux game (avalanche-game)
+    # Ubuntu 24.04, as the official Linux build: it runs where the official one does (that glibc or newer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: System libraries for Bevy
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libgtk-3-dev nasm
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Engine
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release -p avalanche-game
+      - name: The release game has no development master
+        run: |
+          if grep -aq SSX_DEV_MASTER target/release/avalanche-game; then
+            echo "avalanche-game carries the development master's switch"; exit 1
+          fi
+      - name: Package
+        run: |
+          mkdir -p ../dist
+          cp target/release/avalanche-game ../dist/
+          echo "$GITHUB_SHA" > ../dist/avalanche-game.commit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: avalanche-game-linux
+          path: |
+            dist/avalanche-game
+            dist/avalanche-game.commit
+          if-no-files-found: error
+          retention-days: 90

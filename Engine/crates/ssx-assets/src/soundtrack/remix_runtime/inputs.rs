@@ -140,6 +140,11 @@ impl GameInputs {
         self.rewind_latch = false;
     }
 
+    /// In a rewind (its start posted, its stop not yet).
+    pub fn rewinding(&self) -> bool {
+        self.rewind_latch
+    }
+
     fn open(&self) -> bool {
         self.enabled && !self.skydrop
     }
@@ -200,10 +205,13 @@ impl GameInputs {
             if f.rewinding && !self.rewind_latch {
                 self.flag("Rewind Start");
                 self.rewind_latch = true;
-            } else if !f.rewinding && self.rewind_latch {
-                self.flag("Rewind Stop");
-                self.rewind_latch = false;
             }
+        }
+        // A port change: the rewind's end is posted whether the posts are open or not (closed during a rewind, its
+        // stop was lost and the pitch remix held the music at a standstill).
+        if !f.rewinding && self.rewind_latch {
+            self.flag("Rewind Stop");
+            self.rewind_latch = false;
         }
         (self.dead_flag, self.ended_flag) = (f.dead_by_death_plane, f.ended_by_death);
     }

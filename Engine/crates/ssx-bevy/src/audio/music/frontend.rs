@@ -30,17 +30,31 @@ type MenuSongs = Arc<Mutex<Option<(LicensedMusic, Vec<f32>)>>>;
 impl MusicSource for FeMusicBus {
     fn render(&mut self, out: &mut [f32]) {
         out.fill(0.0);
+        // (a script has the menus' own music off: their score and songs silent, only its songs heard)
+        let off = ssx_assets::musicbox::menu_music_off();
         if let Ok(mut m) = self.0.lock() {
             m.music.render(out);
+            if off {
+                out.fill(0.0);
+            }
         }
+        // (a script's song started in a ride: the menus' song still fading out under it goes in a moment)
+        let cut = ssx_assets::musicbox::take_menu_cut();
         if let Ok(mut p) = self.1.lock()
             && let Some(pv) = p.as_mut()
         {
+            if cut && !pv.stopped {
+                let samples = MENU_CUT_SAMPLES.min(pv.fade.map_or(u32::MAX, |(_, left)| left)).max(1);
+                pv.fade = Some((pv.level / samples as f32, samples));
+            }
             pv.render_add(out);
             if pv.stopped {
                 self.3.fetch_max(pv.id, Relaxed);
                 *p = None;
             }
+        }
+        if off && let Ok(mut menu) = self.2.lock() {
+            *menu = None;
         }
         if let Ok(mut menu) = self.2.lock()
             && let Some((lm, buf)) = menu.as_mut()
@@ -52,6 +66,14 @@ impl MusicSource for FeMusicBus {
             }
             if lm.finished() {
                 *menu = None;
+            }
+        }
+        // The `skip-intros` mod's startup: all of the menus' music silent, then fading in with the picture.
+        let start = ssx_assets::musicbox::startup_gain();
+        if start < 1.0 {
+            let g = start * start;
+            for x in out.iter_mut() {
+                *x *= g;
             }
         }
     }
@@ -69,12 +91,46 @@ struct Preview {
     level: f32,
     fade: Option<(f32, u32)>,
     stopped: bool,
+    /// The song played to its end (not stopped).
+    ended: bool,
+    /// A mod's song (a music player's): when it ends, the menus' music stays away for `MOD_SONG_GAP`, so the mod's
+    /// next song follows on without the menus' music between them.
+    held: bool,
+    /// When the mod's song (`held`) was first seen ended (`MOD_SONG_GAP`).
+    ended_at: Option<std::time::Instant>,
     buf: Vec<f32>,
+    /// A mod's song as a ride starts: the samples it plays on at full before its fade (`HELD_FADE_WAIT`).
+    fade_wait: u32,
 }
 
+/// A port addition for mods: a mod's song playing as a ride starts plays on at full this long before it fades (0.9 s),
+/// so a music player carrying it on into the ride (its Continuous setting) takes it over at full, not as it fades.
+const HELD_FADE_WAIT: u32 = 43_200;
+/// After the same song is carried on from the ride's music into the menus, the ride's music is let go this long
+/// later (once it has crossed over: `musicbox::continuing`).
+const TAIL_KEPT: std::time::Duration = std::time::Duration::from_millis(2000);
+
 const PREVIEW_FADE_SAMPLES: u32 = 22_050;
+/// A port addition for mods: how quickly the menus' song still fading out as a ride begins goes once a script's song
+/// starts in the ride (0.35 s), so the two don't play over each other.
+const MENU_CUT_SAMPLES: u32 = 16_800;
+
+// TODO(guess): a port choice — how long the menus' music waits after a mod's song ends for the mod's next one
+// (the Custom Music Player starts it within a second); settle: none (port feature).
+const MOD_SONG_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl Preview {
+    /// Whether the song holds the menus' music back: playing, or a mod's that ended within `MOD_SONG_GAP`.
+    fn holds(&mut self) -> bool {
+        if !self.stopped {
+            return true;
+        }
+        if !(self.ended && self.held) {
+            return false;
+        }
+        self.ended_at.get_or_insert_with(std::time::Instant::now).elapsed() < MOD_SONG_GAP
+    }
+
     fn render_add(&mut self, out: &mut [f32]) {
         if self.stopped {
             return;
@@ -84,6 +140,12 @@ impl Preview {
         let (ins, _) = self.buf.as_chunks::<2>();
         for (o, x) in out.as_chunks_mut::<2>().0.iter_mut().zip(ins) {
             if let Some((step, left)) = self.fade.as_mut() {
+                if self.fade_wait > 0 {
+                    self.fade_wait -= 1;
+                    o[0] += x[0] * self.level;
+                    o[1] += x[1] * self.level;
+                    continue;
+                }
                 if *left == 0 {
                     self.stopped = true;
                     break;
@@ -95,6 +157,7 @@ impl Preview {
             o[1] += x[1] * self.level;
         }
         if !self.player.playing() {
+            self.ended |= self.fade.is_none();
             self.stopped = true;
         }
     }
@@ -126,6 +189,8 @@ pub struct FrontEndAudio {
     preview: Arc<Mutex<Option<Preview>>>,
     preview_asked: u64,
     preview_stopped: Arc<AtomicU64>,
+    /// The ride's music kept after the same song was carried on from it into the menus, till then.
+    tail_until: Arc<Mutex<Option<std::time::Instant>>>,
     plugged: bool,
     flow: FlowState,
     beat: Option<BeatStatus>,
@@ -214,6 +279,7 @@ pub fn start(world: &mut World, data: Option<FrontEndAudioData>) {
         preview: Arc::new(Mutex::new(None)),
         preview_asked: 0,
         preview_stopped: Arc::new(AtomicU64::new(0)),
+        tail_until: Arc::new(Mutex::new(None)),
         plugged: false,
         flow: FlowState::default(),
         beat: None,
@@ -415,7 +481,8 @@ impl FrontEndAudio {
         self.reset_pauses();
     }
 
-    pub fn preview(&mut self, big_root: &Path, id: u32, key: Option<&ssx_content::ContentId>) {
+    /// A song in the menus: the music menu's preview, or a mod's song (`held`: see `MOD_SONG_GAP`).
+    pub fn preview(&mut self, big_root: &Path, id: u32, key: Option<&ssx_content::ContentId>, held: bool) {
         if self.music.is_none() {
             return;
         }
@@ -449,8 +516,17 @@ impl FrontEndAudio {
             level: MUSIC_SUBMIX_LEVEL,
             fade: None,
             stopped: false,
+            ended: false,
+            held,
+            ended_at: None,
             buf: Vec::new(),
+            fade_wait: 0,
         };
+        // (the same song carried on from the ride's music: that left to cross over to it, let go a moment later)
+        let carried = key.is_some_and(ssx_assets::musicbox::continuing);
+        if carried && let Ok(mut t) = self.tail_until.lock() {
+            *t = Some(std::time::Instant::now() + TAIL_KEPT);
+        }
         let (menu, slot) = (self.menu.clone(), self.preview.clone());
         self.game.post(move |m, back| {
             if let Ok(mut m) = menu.lock()
@@ -461,7 +537,9 @@ impl FrontEndAudio {
             if let Ok(mut p) = slot.lock() {
                 discard(p.replace(preview));
             }
-            if let Some(tail) = m.music_tail.take() {
+            if carried {
+                back_log!(back, info, "music: the ride's song carried on into the menus (crossing over)");
+            } else if let Some(tail) = m.music_tail.take() {
                 discard(tail);
                 back_log!(back, info, "music: the ride's song left playing stops for the preview (StopMusic)");
             }
@@ -469,10 +547,11 @@ impl FrontEndAudio {
     }
 
     pub fn stop_preview(&mut self) {
-        self.stop_preview_over(PREVIEW_FADE_SAMPLES);
+        self.stop_preview_over(PREVIEW_FADE_SAMPLES, 0);
     }
 
-    fn stop_preview_over(&mut self, samples: u32) {
+    /// The preview fades out over `samples` (a mod's song after `held_wait` samples at full).
+    fn stop_preview_over(&mut self, samples: u32, held_wait: u32) {
         let slot = self.preview.clone();
         self.game.post(move |_, back| {
             if let Ok(mut p) = slot.lock()
@@ -481,6 +560,7 @@ impl FrontEndAudio {
             {
                 let samples = samples.max(1);
                 pv.fade = Some((pv.level / samples as f32, samples));
+                pv.fade_wait = if pv.held { held_wait } else { 0 };
                 let secs = samples as f32 / ssx_assets::pathfinder::SAMPLE_RATE as f32;
                 back_log!(back, info, "music: preview stop ({secs:.1} s fade)");
             }
@@ -493,7 +573,7 @@ impl FrontEndAudio {
 
     pub fn gameplay_start(&mut self) {
         let secs = ssx_assets::sfx_game::tuning::MUSIC_LEVEL_START_FADE;
-        self.stop_preview_over((secs * ssx_assets::pathfinder::SAMPLE_RATE as f32).round() as u32);
+        self.stop_preview_over((secs * ssx_assets::pathfinder::SAMPLE_RATE as f32).round() as u32, HELD_FADE_WAIT);
         let (menu, music) = (self.menu.clone(), self.music.clone());
         self.game.post(move |_, _| {
             if let Ok(mut m) = menu.lock()
@@ -563,17 +643,26 @@ impl FrontEndAudio {
         // audio object a game frame later than in the game: the port's front-end music runs on the mixer thread, in
         // this command, and the game thread takes its result with the next frame's replies; the game reads the music
         // under the system's lock (0x82A1AE90) on its game thread in the same frame.
+        let tail_until = self.tail_until.clone();
         self.post(move |m, side, back| {
+            // (the ride's music kept while the same song crossed over from it into the menus: let go now)
+            if let Ok(mut t) = tail_until.lock()
+                && t.is_some_and(|t| std::time::Instant::now() >= t)
+            {
+                *t = None;
+                discard(m.music_tail.take());
+            }
             if movie_ended && let Some(e) = m.sfx.as_mut() {
                 e.set_loop_rate(1.0 / ssx_assets::sfx::UPDATE_PERIOD);
             }
             side.ui.frame();
             let level_song = m.music_tail.as_ref().is_some_and(|t| !t.finished());
-            let preview_on = preview.lock().is_ok_and(|p| p.as_ref().is_some_and(|pv| !pv.stopped));
+            // (a mod's song that just ended holds the menus' music back a moment for its next one: `MOD_SONG_GAP`)
+            let preview_on = preview.lock().is_ok_and(|mut p| p.as_mut().is_some_and(Preview::holds));
             if let Ok(mut menu) = menu.lock()
                 && let Some((lm, _)) = menu.as_mut()
             {
-                lm.hold_posts(level_song || preview_on || level_loading);
+                lm.hold_posts(level_song || preview_on || level_loading || ssx_assets::musicbox::menu_music_off());
             }
             let Some(e) = m.sfx.as_mut() else { return };
             if plugged {

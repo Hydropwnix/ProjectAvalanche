@@ -42,20 +42,7 @@ pub fn disc_root(out: &Path) -> PathBuf {
 }
 
 pub fn app_dir() -> PathBuf {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(home) = env("PROJECT_AVALANCHE_HOME") {
-        return home;
-    }
-    if cfg!(windows) {
-        let base = env("LOCALAPPDATA").or_else(|| env("USERPROFILE").map(|h| h.join("AppData").join("Local")));
-        return base.unwrap_or_else(|| PathBuf::from(".")).join("Project Avalanche");
-    }
-    if cfg!(target_os = "macos") {
-        let home = env("HOME").unwrap_or_else(|| PathBuf::from("."));
-        return home.join("Library").join("Application Support").join("Project Avalanche");
-    }
-    let base = env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local").join("share")));
-    base.unwrap_or_else(|| PathBuf::from(".")).join("project-avalanche")
+    ssx_core::app_dir()
 }
 
 pub fn default_data_dir() -> PathBuf {

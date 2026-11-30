@@ -1,6 +1,7 @@
 mod decode;
 mod flac;
 mod head;
+mod mp3;
 pub mod music;
 mod music_score;
 mod ogg;
@@ -11,7 +12,7 @@ mod wav;
 pub use decode::{Decoder, decode_file};
 pub use head::{ReadRange, probe_head};
 
-pub const FORMATS: [&str; 3] = ["ogg", "flac", "wav"];
+pub const FORMATS: [&str; 4] = ["ogg", "flac", "wav", "mp3"];
 
 pub const MAX_ABS_SAMPLE: f32 = 4.0;
 
@@ -20,6 +21,8 @@ pub enum Format {
     OggVorbis,
     Flac,
     Wav,
+    /// A port addition for mods: MPEG audio layer III (songs played as they are, not converted).
+    Mp3,
 }
 
 impl Format {
@@ -28,6 +31,7 @@ impl Format {
             Format::OggVorbis => "OGG Vorbis",
             Format::Flac => "FLAC",
             Format::Wav => "WAV",
+            Format::Mp3 => "MP3",
         }
     }
 
@@ -37,23 +41,35 @@ impl Format {
             "ogg" => Ok(Format::OggVorbis),
             "flac" => Ok(Format::Flac),
             "wav" => Ok(Format::Wav),
-            _ => Err(AudioError::new(name, "not .ogg, .flac or .wav: an audio file is OGG Vorbis, FLAC or WAV")),
+            "mp3" => Ok(Format::Mp3),
+            _ => Err(AudioError::new(
+                name,
+                "not .ogg, .flac, .wav or .mp3: an audio file is OGG Vorbis, FLAC, WAV or MP3",
+            )),
         }
     }
 
-    fn magic(self) -> &'static [u8] {
+    /// Whether a file's first bytes are this format's.
+    fn starts(self, bytes: &[u8]) -> bool {
         match self {
-            Format::OggVorbis => b"OggS",
-            Format::Flac => b"fLaC",
-            Format::Wav => b"RIFF",
+            Format::OggVorbis => bytes.starts_with(b"OggS"),
+            Format::Flac => bytes.starts_with(b"fLaC"),
+            Format::Wav => bytes.starts_with(b"RIFF"),
+            Format::Mp3 => mp3::starts(bytes),
         }
+    }
+
+    /// Whether its length as measured is exactly what it decodes to (an MP3's is near: its decoder's trimming of its
+    /// encoder's delay and padding can differ from its LAME tag's by a little).
+    pub fn exact_length(self) -> bool {
+        self != Format::Mp3
     }
 }
 
 fn sniff(bytes: &[u8]) -> &'static str {
-    [Format::OggVorbis, Format::Flac, Format::Wav]
+    [Format::OggVorbis, Format::Flac, Format::Wav, Format::Mp3]
         .into_iter()
-        .find(|f| bytes.starts_with(f.magic()))
+        .find(|f| f.starts(bytes))
         .map_or("of no audio format", Format::name)
 }
 
@@ -177,7 +193,7 @@ pub fn probe(name: &str, bytes: &[u8], limits: &Limits) -> Result<AudioInfo, Aud
 
 pub fn walk(name: &str, bytes: &[u8]) -> Result<AudioInfo, AudioError> {
     let format = Format::from_name(name)?;
-    if !bytes.starts_with(format.magic()) {
+    if !format.starts(bytes) {
         let what = sniff(bytes);
         return Err(AudioError::new(name, format!("named {}, but its content is {what}", format.name())));
     }
@@ -186,6 +202,7 @@ pub fn walk(name: &str, bytes: &[u8]) -> Result<AudioInfo, AudioError> {
         Format::Wav => wav::walk(bytes).map(|w| (w.channels, w.rate, w.frames)),
         Format::Flac => flac::walk(bytes).map(|f| (f.channels, f.rate, f.frames)),
         Format::OggVorbis => ogg::walk(bytes).map(|o| (o.channels, o.rate, o.frames)),
+        Format::Mp3 => mp3::walk(bytes).map(|m| (m.channels, m.rate, m.frames)),
     }
     .map_err(|m| AudioError::new(name, m))?;
     Ok(AudioInfo { format, channels, rate, frames, file_bytes })

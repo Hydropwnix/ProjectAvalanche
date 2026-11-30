@@ -91,6 +91,11 @@ impl LevelUploads {
         self.totals.image_bytes += bytes;
     }
 
+    /// The images waiting to go in (each one's id and image: its data still there).
+    pub fn queued_images(&self) -> impl Iterator<Item = (AssetId<Image>, &Image)> {
+        self.images.iter().map(|(id, image, _)| (*id, image))
+    }
+
     pub fn pending(&self) -> bool {
         !self.meshes.is_empty() || !self.images.is_empty() || self.since_insert < SETTLE_FRAMES
     }

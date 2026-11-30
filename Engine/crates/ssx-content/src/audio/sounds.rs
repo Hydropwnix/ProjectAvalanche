@@ -144,7 +144,8 @@ pub fn parse_toml(bytes: &[u8], class: SoundClass) -> Result<SoundDef, Vec<Probl
         let p = f.get_ref();
         if let Err(e) = crate::path::check_package_path(p, false) {
             at(f.span(), e.to_string());
-        } else if super::Format::from_name(p).is_err() {
+        } else if matches!(super::Format::from_name(p), Err(_) | Ok(super::Format::Mp3)) {
+            // (a sound's files OGG, FLAC or WAV: MP3 is for songs)
             at(f.span(), format!("{}: not .ogg, .flac or .wav", ssx_core::text::quoted(p)));
         } else {
             def.files.push(p.clone());

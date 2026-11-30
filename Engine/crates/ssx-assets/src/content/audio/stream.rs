@@ -76,6 +76,12 @@ pub struct MusicStream {
 
 impl MusicStream {
     pub fn open(file: MusicFile, region: Option<LoopRegion>) -> Self {
+        Self::open_from(file, region, 0.0)
+    }
+
+    /// A port addition for mods (`musicPlayer("seek")`): the stream from `from` seconds into the file (a song without a
+    /// loop region; one with a region starts at its start as ever).
+    pub fn open_from(file: MusicFile, region: Option<LoopRegion>, from: f64) -> Self {
         let (tx, rx) = queue();
         let room = Arc::new(Room {
             queued: AtomicUsize::new(0),
@@ -89,7 +95,7 @@ impl MusicStream {
         let started = crate::sfx_stream::spawn("ssx_music_stream", move || {
             let _ = theirs.worker.set(std::thread::current());
             fence(Ordering::SeqCst);
-            let end = run(&file, region, &tx, &theirs);
+            let end = run(&file, region, from, &tx, &theirs);
             if theirs.wait() {
                 theirs.sent();
                 let _ = tx.send(Block::End(end));
@@ -158,7 +164,13 @@ impl Drop for MusicStream {
     }
 }
 
-fn run(file: &MusicFile, region: Option<LoopRegion>, tx: &Sender<Block>, room: &Room) -> Result<(), String> {
+fn run(
+    file: &MusicFile,
+    region: Option<LoopRegion>,
+    from: f64,
+    tx: &Sender<Block>,
+    room: &Room,
+) -> Result<(), String> {
     let bytes = file.read()?;
     let limits = Limits::music();
     let mut dec = Decoder::open(&file.rel, bytes, &limits).map_err(|e| e.to_string())?;
@@ -178,6 +190,8 @@ fn run(file: &MusicFile, region: Option<LoopRegion>, tx: &Sender<Block>, room: &
     if region.is_some() && loop_end <= loop_start {
         return Err(format!("{}: the loop region holds no frames of the file", file.rel));
     }
+    // Frames before `from` are decoded and dropped (a song without a loop region).
+    let skip = if region.is_none() && from > 0.0 { at(from).min(info.frames) } else { 0 };
     let mut conv = (info.rate != MUSIC_RATE).then(|| Resampler::with_channels(info.rate, MUSIC_RATE, 2));
     let mut packet = Vec::new();
     let mut stereo: Vec<f32> = Vec::with_capacity(2 * BLOCK_FRAMES);
@@ -196,7 +210,7 @@ fn run(file: &MusicFile, region: Option<LoopRegion>, tx: &Sender<Block>, room: &
         let (from, to) = if region.is_some() {
             (loop_start.saturating_sub(start).min(n), loop_end.saturating_sub(start).min(n))
         } else {
-            (0, n)
+            (skip.saturating_sub(start).min(n), n)
         };
         for f in from..to {
             let k = f as usize * ch;

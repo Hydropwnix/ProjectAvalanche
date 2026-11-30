@@ -20,7 +20,7 @@ use load::ObjectLod;
 pub use load::{ObjectsSource, load, load_from};
 pub use lods::{ObjectLods, placement_transform};
 use lods::{follow_bodies, respawn_objects, spawn_objects, update_object_lods};
-pub use part::{LoadedPart, load_part, part_from_mesh};
+pub use part::{BOARD_UVS, LoadedPart, load_part, part_from_mesh};
 pub use specs::MaterialHandle;
 use specs::MaterialSpec;
 

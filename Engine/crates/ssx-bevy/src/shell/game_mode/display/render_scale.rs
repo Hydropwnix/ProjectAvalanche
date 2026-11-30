@@ -83,7 +83,11 @@ fn follow(
     display: Res<DisplayState>,
     mut scale: ResMut<RenderScale>,
     mut images: ResMut<Assets<Image>>,
-    mut targets: Query<&mut RenderTarget, (Without<PresentCamera>, Without<ScaledScene>)>,
+    // (the equipment icons' studio camera draws to a picture of its own)
+    mut targets: Query<
+        &mut RenderTarget,
+        (Without<PresentCamera>, Without<ScaledScene>, Without<super::super::icon_studio::IconStudioCamera>),
+    >,
     mut present: Query<&mut Camera, With<PresentCamera>>,
     mut sprites: Query<(&mut Sprite, &mut Visibility), With<PresentSprite>>,
 ) {

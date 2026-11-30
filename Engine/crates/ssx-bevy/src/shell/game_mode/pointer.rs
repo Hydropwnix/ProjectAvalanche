@@ -21,7 +21,45 @@ pub(super) struct PointerShell {
     last: Option<Vec2>,
     scroll: f32,
     applied: Option<(bool, bool)>,
+    held: bool,
+    /// The left or right button went down on the 3-D rider (the rider showcase): held back from the menus until it's
+    /// up, then given to them as a click unless it turned or moved the rider (a drag).
+    held_on_model: [bool; 2],
+    /// The rider step's list being moved by the mouse (a click on a card, the wheel): cards still to go (right of 0,
+    /// as the list shows them), and when the next goes.
+    rider_steps: i32,
+    rider_next: Option<std::time::Instant>,
+    /// The moves under way are quick ones (more than one card to go when they started).
+    rider_quick: bool,
+    /// The rider a click asked for, and how many moves have gone toward it (the list moves till it's highlighted).
+    rider_target: Option<(String, u32)>,
+    /// Where the asked-for card was drawn before the last move toward it (cards from the highlighted one), and
+    /// whether the list's moves go the other way from the button's side (a move that took it further away turns
+    /// them round).
+    rider_last_offset: Option<i32>,
+    rider_flip: bool,
+    /// The rider whose card the pointer was last on (or the highlighted card, or the level's X button), for its
+    /// sound.
+    hovered_rider: Option<String>,
 }
+
+/// The sound as the pointer comes onto a card: the menus' own highlight (`menu_highlight`, the FE sounds' first).
+const HOVER_SOUND: i32 = 0;
+
+/// The most moves toward a clicked card before giving up (it's never more than half the list).
+const MAX_TARGET_MOVES: u32 = 40;
+
+/// The rider step (the Custom Event Menus mod), by the mouse: a button for the menus, or cards to move the list.
+enum RiderMouse {
+    Press(ssx_ui::game::input::Button),
+    Steps(i32),
+    /// A card clicked: its rider (its portrait's name) brought to the highlighted place, the shorter way round.
+    Target(String),
+}
+
+/// The rider list's moves for the mouse: one at most this often (seconds), and each only once the last card's slide
+/// is done.
+const RIDER_STEP_EVERY: f32 = 0.1;
 
 #[derive(SystemParam)]
 pub(super) struct PointerInput<'w, 's> {
@@ -48,6 +86,13 @@ pub fn window_to_stage(physical: Vec2, viewport: URect, stage: RectF, mode: Scal
     let local = physical - viewport.min.as_vec2();
     let (x, y) = inv.apply(local.x, local.y);
     (x.is_finite() && y.is_finite()).then_some((x / 20.0, y / 20.0))
+}
+
+/// Whether the cursor (window pixels) is on the 3-D rider (the rider showcase).
+fn on_model(at: Option<Vec2>, size: Option<Vec2>) -> bool {
+    at.zip(size).is_some_and(|(at, size)| {
+        size.x > 0.0 && size.y > 0.0 && ssx_core::rider_showcase::over_model(at.x / size.x, at.y / size.y)
+    })
 }
 
 fn on_viewport(point: Vec2, window: Vec2, viewport: URect) -> Vec2 {
@@ -82,20 +127,38 @@ pub(super) fn pointer_system(
     mut shell: ResMut<super::Shell>,
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<crate::shell::game_level::LevelGame>>,
+    capture: Option<Res<crate::script::MenuCapture>>,
 ) {
     if shell.exiting.is_some() {
         return;
     }
+    let captured = capture.is_some_and(|c| c.0);
     let riding =
         level.as_ref().is_some_and(|l| l.takes_input()) && !ui.fe.as_ref().is_some_and(|f| f.game_pause.paused);
-    let other_input = p.keys.get_just_pressed().len() > 0
+    // (Alt not: held in a list, it keeps the mouse's highlight where it is (the Custom Event Menus mod), the cursor shown)
+    let alt = |k: &KeyCode| matches!(k, KeyCode::AltLeft | KeyCode::AltRight);
+    let other_input = p.keys.get_just_pressed().any(|k| !alt(k))
         || p.pads.iter().any(|g| g.get_just_pressed().next().is_some() || g.left_stick().length() > 0.5)
         || std::mem::take(&mut shell.host.script_pad);
     if std::mem::take(&mut shell.host.script_pointer) {
         p.state.shown = true;
     }
     let scale = p.window.single().map_or(1.0, |w| w.scale_factor());
-    let active = shell.started && !riding;
+    // (a port addition: the ranges' globe takes the mouse too (not the keyboard))
+    // (and the gear steps and their full list (the Custom Event Menus mod): the mouse, laid out as they're drawn)
+    let pad_only = ui.fe.as_ref().is_some_and(|fe| {
+        ssx_ui::game::fe::screens::pad_only(fe.screen)
+            && !ssx_ui::game::fe::globe::mouse_screen(fe)
+            && !super::frame::gear_screen(fe)
+            && !super::frame::popup_up(fe)
+    });
+    let active = shell.started && !riding && !pad_only;
+    // (the Custom Event Menus mod: the rider step's own mouse: cards clicked, the wheel, the level's X)
+    let rider_step = shell.started
+        && !riding
+        && !captured
+        && ssx_core::rider_showcase::enabled()
+        && ui.fe.as_ref().is_some_and(|fe| ssx_ui::game::fe::equipment::showcase::active(fe) && !super::frame::popup_up(fe));
     for (x, y) in std::mem::take(&mut shell.host.window_moves) {
         match p.script_point(Vec2::new(x, y)) {
             Some((sx, sy)) => {
@@ -105,25 +168,159 @@ pub(super) fn pointer_system(
             None => warn!("shell: pointer at window ({x}, {y}): no UI viewport to map it to (script)"),
         }
     }
-    pointer_frame(&mut p, &mut ui, scale, active, other_input);
+    ui.pointer_hold(p.keys.pressed(KeyCode::AltLeft) || p.keys.pressed(KeyCode::AltRight));
+    let device = ssx_ui::game::input::KEYBOARD_DEVICE;
+    // (a pop-up up, or the run paused: the cursor shows for its choices)
+    let menu_up = active && ui.fe.as_ref().is_some_and(|f| f.game_pause.paused || super::frame::popup_up(f));
+    for m in pointer_frame(&mut p, &mut ui, scale, active, other_input, captured, rider_step, menu_up) {
+        match m {
+            RiderMouse::Press(b) => shell.host.press_from(&mut ui, b, device),
+            RiderMouse::Steps(n) => {
+                p.state.rider_target = None;
+                p.state.rider_steps = (p.state.rider_steps + n).clamp(-32, 32);
+                p.state.rider_next.get_or_insert_with(std::time::Instant::now);
+            }
+            RiderMouse::Target(r) => {
+                p.state.rider_steps = 0;
+                p.state.rider_last_offset = None;
+                p.state.rider_target = Some((r, 0));
+                p.state.rider_next.get_or_insert_with(std::time::Instant::now);
+            }
+        }
+    }
+    if !rider_step {
+        (p.state.rider_steps, p.state.rider_next, p.state.rider_target) = (0, None, None);
+    }
+    // (a clicked card: the list moves the shorter way till its rider's highlighted, a move at a time, looking again
+    // after each)
+    if let Some((rider, moves)) = p.state.rider_target.clone()
+        && p.state.rider_steps == 0
+        && !ssx_core::rider_showcase::menu_animating()
+        && p.state.rider_next.is_none_or(|t| std::time::Instant::now() >= t)
+    {
+        // (where its card is drawn now: the way to move is toward it; a move that took it further away means the
+        // list goes the other way from the button's side, and the moves turn round)
+        let offset = ssx_core::rider_showcase::rider_offset(&rider)
+            .or_else(|| ssx_core::rider_showcase::steps_to(&rider));
+        if let (Some(now), Some(before)) = (offset, p.state.rider_last_offset)
+            && now.abs() > before.abs()
+        {
+            p.state.rider_flip = !p.state.rider_flip;
+        }
+        match offset {
+            Some(n) if n != 0 && moves < MAX_TARGET_MOVES => {
+                p.state.rider_quick = n.abs() > 1 || moves > 0;
+                // (a card to the right comes in with the left move (the list's moves, as the game makes them, go the
+                // other way from the cards' side); turned round should a move ever take it further away)
+                p.state.rider_steps = if p.state.rider_flip { n.signum() } else { -n.signum() };
+                p.state.rider_last_offset = Some(n);
+                p.state.rider_target = Some((rider, moves + 1));
+                p.state.rider_next = Some(std::time::Instant::now());
+            }
+            _ => {
+                p.state.rider_target = None;
+                p.state.rider_last_offset = None;
+            }
+        }
+    }
+    // (where the pointer is on the rider step: the card under it shows it)
+    let size = p.window.single().map(|w| Vec2::new(w.width(), w.height())).ok();
+    let at = p
+        .state
+        .last
+        .zip(size)
+        .filter(|(_, s)| rider_step && p.state.shown && s.x > 0.0 && s.y > 0.0)
+        .map(|(a, s)| (a.x / s.x, a.y / s.y));
+    ssx_core::rider_showcase::set_pointer(at);
+    // (a soft sound (the menus' highlight) as the pointer comes onto another card; not while the list's moving under
+    // it on its own)
+    // (the highlighted card and the level's X button too)
+    let hovered = at.and_then(|(x, y)| {
+        if ssx_core::rider_showcase::on_prompt(x, y) {
+            Some("\u{1}x-button".to_string())
+        } else if ssx_core::rider_showcase::on_highlighted(x, y) {
+            Some("\u{1}highlighted".to_string())
+        } else {
+            ssx_core::rider_showcase::hovered_rider()
+        }
+    });
+    let moving = p.state.rider_target.is_some() || p.state.rider_steps != 0 || ssx_core::rider_showcase::menu_animating();
+    if hovered != p.state.hovered_rider {
+        if hovered.is_some()
+            && !moving
+            && let Some(fe) = ui.fe.as_mut()
+        {
+            fe.play_sound(HOVER_SOUND);
+        }
+        p.state.hovered_rider = hovered;
+    }
+    let now = std::time::Instant::now();
+    // (several cards to go: the slides quick, each move as soon as the last slide's done)
+    let far = p
+        .state
+        .rider_target
+        .as_ref()
+        .and_then(|(r, _)| ssx_core::rider_showcase::rider_offset(r))
+        .is_some_and(|n| n.abs() > 1);
+    ssx_core::rider_showcase::set_quick_scroll(p.state.rider_steps.abs() > 1 || p.state.rider_quick || far);
+    if p.state.rider_steps != 0
+        && p.state.rider_next.is_some_and(|t| now >= t)
+        && !ssx_core::rider_showcase::menu_animating()
+    {
+        use ssx_ui::game::input::Button;
+        let right = p.state.rider_steps > 0;
+        let shown = if right { Button::DpadRight } else { Button::DpadLeft };
+        shell.host.press_from(&mut ui, super::frame::rider_list_turned(shown), device);
+        p.state.rider_quick = p.state.rider_steps.abs() > 1 || (p.state.rider_quick && p.state.rider_steps != 0);
+        p.state.rider_steps -= if right { 1 } else { -1 };
+        p.state.rider_next = Some(now + std::time::Duration::from_secs_f32(RIDER_STEP_EVERY));
+    } else if p.state.rider_steps == 0 && p.state.rider_target.is_none() {
+        p.state.rider_next = None;
+        if !ssx_core::rider_showcase::menu_animating() {
+            p.state.rider_quick = false;
+        }
+    }
     for line in std::mem::take(&mut ui.pointer.log) {
         info!("{line}");
     }
 }
 
-fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: bool, other_input: bool) {
+/// `captured`: a mod's menu holds the menu keys (port addition): the mouse is its, so the game's screens get no
+/// moves, clicks or wheel, and the cursor shows (in a ride too). When the menu lets go, the game's pointer catches up
+/// with the cursor.
+fn pointer_frame(
+    p: &mut PointerInput,
+    ui: &mut GameUiRes,
+    scale: f32,
+    active: bool,
+    other_input: bool,
+    captured: bool,
+    rider_step: bool,
+    menu_up: bool,
+) -> Vec<RiderMouse> {
+    let mut rider = Vec::new();
     if other_input {
         p.state.shown = false;
     }
     let moved: Vec<Vec2> = p.moved.read().map(|m| m.position).collect();
+    let released = std::mem::replace(&mut p.state.held, captured) && !captured;
     if let Some(&pos) = moved.last()
         && p.state.last != Some(pos)
     {
         p.state.last = Some(pos);
         p.state.shown = true;
-        if active && let Some((x, y)) = p.stage_point(pos, scale) {
+        if active
+            && !captured
+            && let Some((x, y)) = p.stage_point(pos, scale)
+        {
             ui.pointer_move(x, y);
         }
+    } else if released
+        && active
+        && let Some(pos) = p.state.last
+        && let Some((x, y)) = p.stage_point(pos, scale)
+    {
+        ui.pointer_move(x, y);
     }
     let buttons: Vec<(UiButton, bool)> = p
         .buttons
@@ -138,11 +335,75 @@ fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: b
             Some((ui_button, b.state == ButtonState::Pressed))
         })
         .collect();
+    let size = p.window.single().map(|w| Vec2::new(w.width(), w.height())).ok();
     for (b, down) in buttons {
         if down {
             p.state.shown = true;
         }
-        if active || !down {
+        // (the rider step: the 3-D rider turned as before (a click on it, the highlighted card, picks the rider), a
+        // click on another card brings it to the highlighted place, on the level's X prompt buys it; the right button
+        // is back)
+        if rider_step {
+            use ssx_ui::game::input::Button as Pad;
+            let k = match b {
+                UiButton::Left => 0,
+                UiButton::Right => 1,
+                _ => continue,
+            };
+            if down && on_model(p.state.last, size) {
+                p.state.held_on_model[k] = true;
+                continue;
+            }
+            if !down {
+                if std::mem::take(&mut p.state.held_on_model[k]) && !ssx_core::rider_showcase::dragged() {
+                    rider.push(RiderMouse::Press(if k == 0 { Pad::DigitalOne } else { Pad::DigitalTwo }));
+                }
+                continue;
+            }
+            if k == 1 {
+                rider.push(RiderMouse::Press(Pad::DigitalTwo));
+                continue;
+            }
+            let at = p.state.last.zip(size).filter(|(_, s)| s.x > 0.0 && s.y > 0.0).map(|(a, s)| (a.x / s.x, a.y / s.y));
+            if let Some((x, y)) = at {
+                if ssx_core::rider_showcase::on_prompt(x, y) {
+                    rider.push(RiderMouse::Press(Pad::DigitalFour));
+                } else if ssx_core::rider_showcase::on_highlighted(x, y) {
+                    rider.push(RiderMouse::Press(Pad::DigitalOne));
+                } else if let Some(r) = ssx_core::rider_showcase::rider_at(x, y) {
+                    rider.push(RiderMouse::Target(r));
+                } else {
+                    match ssx_core::rider_showcase::card_at(x, y) {
+                        Some(0) => rider.push(RiderMouse::Press(Pad::DigitalOne)),
+                        Some(n) => rider.push(RiderMouse::Steps(n)),
+                        None => {}
+                    }
+                }
+            }
+            continue;
+        }
+        let which = match b {
+            UiButton::Left => Some(0),
+            UiButton::Right => Some(1),
+            _ => None,
+        };
+        if let Some(k) = which
+            && active
+            && !captured
+        {
+            if down && on_model(p.state.last, size) {
+                p.state.held_on_model[k] = true;
+                continue;
+            }
+            if !down && std::mem::take(&mut p.state.held_on_model[k]) {
+                if !ssx_core::rider_showcase::dragged() {
+                    ui.pointer_button(b, true);
+                    ui.pointer_button(b, false);
+                }
+                continue;
+            }
+        }
+        if (active && !captured) || !down {
             ui.pointer_button(b, down);
         }
     }
@@ -158,16 +419,21 @@ fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: b
             }
         }
     }
-    if active && notches != 0 {
+    // (the wheel over the 3-D rider zooms it, not the menus)
+    if active && !captured && notches != 0 && !on_model(p.state.last, size) {
         ui.pointer_wheel(notches);
+    }
+    // (the rider step: the wheel moves the list, down to the right, up to the left)
+    if rider_step && notches != 0 && !on_model(p.state.last, size) {
+        rider.push(RiderMouse::Steps(-notches));
     }
     let scene = p.scene.as_deref_mut().and_then(UiScene::state);
     let kind = match scene.and_then(|s| s.vm.as_mut().map(|vm| (vm, &mut s.lib, &mut s.player))) {
         Some((vm, lib, player)) => vm.pointer_cursor(lib, player),
         None => Cursor::Arrow,
     };
-    let visible = p.state.shown && active && kind != Cursor::Hidden;
-    let hand = kind == Cursor::Hand;
+    let visible = p.state.shown && (captured || rider_step || menu_up || (active && kind != Cursor::Hidden));
+    let hand = !captured && kind == Cursor::Hand;
     if p.state.applied != Some((visible, hand)) {
         p.state.applied = Some((visible, hand));
         info!(
@@ -186,6 +452,7 @@ fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: b
             }
         }
     }
+    rider
 }
 
 #[cfg(test)]

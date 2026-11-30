@@ -390,6 +390,167 @@ pub fn set_paused(on: bool) {
     PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// A port addition for mods (`musicPlayer("pause")`): a script holds the licensed music where it is. Kept apart from
+/// the game's own pause (the pause menu's), so neither undoes the other.
+static SCRIPT_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn script_paused() -> bool {
+    SCRIPT_PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_script_paused(on: bool) {
+    SCRIPT_PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A port addition for mods (`musicPlayer("menuMusic", "off")`): the menus' own music (their score and their
+/// songs) silenced and held back, so only a script's songs play there, with silence between them.
+static MENU_MUSIC_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn menu_music_off() -> bool {
+    MENU_MUSIC_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_menu_music_off(on: bool) {
+    MENU_MUSIC_OFF.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A port addition for mods (`musicVolume`): a script's level for the licensed music, 0 to 1 (the f32's bits; 1 at
+/// the start). On top of the game's own music volume.
+static SCRIPT_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+/// A port addition for mods (`musicPlayer("seek")`): a point to move the playing package song to, in seconds (the
+/// f64's bits; u64::MAX for none), taken by the player whose song it can move.
+static SEEK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// A port addition for mods (`musicPlayer("play", id, seconds, fade)`): a package song (its key) to start this many
+/// seconds in, and to fade in over so many seconds, taken by the player that opens it next (within a few seconds of the
+/// asking), not by another song's player: a song carried from the menus into a ride (or back) goes on from where it
+/// was, while the player it leaves still plays; a song taking over as a ride starts or ends comes in smoothly.
+type StartAt = Option<(ssx_content::ContentId, f64, f32, std::time::Instant)>;
+static START_AT: std::sync::Mutex<StartAt> = std::sync::Mutex::new(None);
+
+pub fn request_start(key: ssx_content::ContentId, secs: f32, fade: f32) {
+    let secs = if secs.is_finite() { secs.max(0.0) } else { 0.0 };
+    let fade = if fade.is_finite() { fade.clamp(0.0, 10.0) } else { 0.0 };
+    if let Ok(mut s) = START_AT.lock() {
+        *s = (secs > 0.0 || fade > 0.0).then(|| (key, f64::from(secs), fade, std::time::Instant::now()));
+    }
+}
+
+/// A port addition for mods: the package song a player is playing (its key), where it is (seconds, at the end of the
+/// player's last block, `block` frames long), when that was, and the player (its owner). Each player playing a
+/// package song says so after each block; one carrying the same song on (from the menus into a ride, or back) starts
+/// it at the very same place, so the two cross over with no join heard (`HANDOFF_SECS`).
+struct NowPlaying {
+    key: ssx_content::ContentId,
+    secs: f64,
+    block: usize,
+    at: std::time::Instant,
+    owner: u64,
+}
+static NOW_PLAYING: std::sync::Mutex<Option<NowPlaying>> = std::sync::Mutex::new(None);
+
+/// The same song carried on: its new player's first sound (the key, that player, when): the player it leaves fades it
+/// out as the new one fades it in, over `HANDOFF_SECS`, the two at the same place in it.
+type Handoff = Option<(ssx_content::ContentId, u64, std::time::Instant)>;
+static HANDOFF: std::sync::Mutex<Handoff> = std::sync::Mutex::new(None);
+
+/// How long the same song carried on crosses over from the player it leaves to the new one (seconds).
+const HANDOFF_SECS: f32 = 0.08;
+/// How lately a player must have said where its song is for another to carry it on from there (seconds).
+const NOW_PLAYING_FRESH: f32 = 0.5;
+
+/// Where the song with this key plays now, in another player than `owner` (seconds, at a block's start `at_frame`
+/// frames into it), if it said so lately.
+fn playing_at(key: &ssx_content::ContentId, owner: u64, at_frame: usize) -> Option<f64> {
+    let n = NOW_PLAYING.lock().ok()?;
+    let n = n.as_ref().filter(|n| &n.key == key && n.owner != owner)?;
+    let rate = f64::from(crate::pathfinder::SAMPLE_RATE);
+    let age = n.at.elapsed().as_secs_f64();
+    if age > f64::from(NOW_PLAYING_FRESH) {
+        return None;
+    }
+    // (said this very block (the players render one after the other): the place at this block's start, as the new
+    // player's; said the block before: where that block ended)
+    let this_block = age < n.block as f64 / rate * 0.5;
+    let start = if this_block { n.secs - n.block as f64 / rate } else { n.secs };
+    Some((start + at_frame as f64 / rate).max(0.0))
+}
+
+/// Whether a song asked to start (`request_start`) is the same song carried on from another player, where it plays
+/// now: the player it leaves is then left to fade it out as the new one fades it in (not cut, nor stopped).
+pub fn continuing(key: &ssx_content::ContentId) -> bool {
+    let asked = START_AT.lock().ok().and_then(|s| s.as_ref().filter(|s| &s.0 == key).map(|s| s.1));
+    let playing = NOW_PLAYING
+        .lock()
+        .is_ok_and(|n| n.as_ref().is_some_and(|n| &n.key == key && n.at.elapsed().as_secs_f32() < NOW_PLAYING_FRESH));
+    // (asked for from somewhere in it, not its start: carried on, from wherever it really is (the asker's count of its
+    // time can be off: the game holding the music in its pause menu, say))
+    playing && asked.is_some_and(|a| a > 0.0)
+}
+
+/// Where a package song being opened starts and how long it fades in (0 and 0: its start, at once; asked for it, and
+/// not long ago: as asked), and whether it carries on the same song another player plays (then from just where that
+/// one is, crossing over quickly).
+fn take_start(key: Option<&ssx_content::ContentId>, owner: u64, at_frame: usize) -> (f64, f32, bool) {
+    let Some(key) = key else { return (0.0, 0.0, false) };
+    let Ok(mut s) = START_AT.lock() else { return (0.0, 0.0, false) };
+    match s.as_ref() {
+        Some((k, secs, fade, at)) if k == key && at.elapsed().as_secs_f32() < 15.0 => {
+            let got = (*secs, *fade);
+            *s = None;
+            drop(s);
+            match playing_at(key, owner, at_frame) {
+                Some(p) if got.0 > 0.0 => (p, HANDOFF_SECS, true),
+                _ => (got.0, got.1, false),
+            }
+        }
+        _ => (0.0, 0.0, false),
+    }
+}
+
+/// A port addition for mods: a script's song started in a ride, so the menus' song still fading out under it (the
+/// front end's music left playing as the ride began) goes quickly, not over the song (when it was asked: taken within
+/// a second, or not at all).
+static MENU_CUT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn request_menu_cut() {
+    if let Ok(mut c) = MENU_CUT.lock() {
+        *c = Some(std::time::Instant::now());
+    }
+}
+
+pub fn take_menu_cut() -> bool {
+    MENU_CUT.lock().ok().and_then(|mut c| c.take()).is_some_and(|at| at.elapsed().as_secs_f32() < 1.0)
+}
+
+pub fn request_seek(secs: f32) {
+    let secs = if secs.is_finite() { f64::from(secs.max(0.0)) } else { 0.0 };
+    SEEK.store(secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn script_volume() -> f32 {
+    f32::from_bits(SCRIPT_VOLUME.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// A port addition (the `skip-intros` mod): the menus' music gain while the game fades in from black at startup, 0
+/// to 1 (the f32's bits), so the menus' first moments are quiet; the front end's music bus applies it.
+static STARTUP_GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+pub fn set_startup_gain(level: f32) {
+    let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+    STARTUP_GAIN.store(level.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn startup_gain() -> f32 {
+    f32::from_bits(STARTUP_GAIN.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_script_volume(level: f32) {
+    let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+    SCRIPT_VOLUME.store(level.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static STOPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -423,6 +584,40 @@ struct SongStream {
     buf: Vec<f32>,
     pos: usize,
     gain: f32,
+    /// Its level as it fades in (1: full), and how much it rises a frame (a script's song fading in: `request_start`).
+    ramp: f32,
+    ramp_step: f32,
+    /// A package song: its key, where it was opened from (seconds) and how many frames it has played since, so its
+    /// place is known (`NOW_PLAYING`).
+    key: Option<ssx_content::ContentId>,
+    from: f64,
+    played: u64,
+    /// The same song carried on from another player (`HANDOFF`): till its first sound, the frames it was silent
+    /// (its stream starting), skipped when it sounds, so it stays at the other player's place.
+    joining: bool,
+    late: u64,
+    /// Leaving to another player carrying it on: how far through its fade out it is (0 to 1), and the step a frame.
+    leaving: Option<(f32, f32)>,
+}
+
+impl SongStream {
+    fn new(id: u32, source: SongSource, gain: f32) -> Self {
+        Self {
+            id,
+            source,
+            buf: Vec::new(),
+            pos: 0,
+            gain,
+            ramp: 1.0,
+            ramp_step: 0.0,
+            key: None,
+            from: 0.0,
+            played: 0,
+            joining: false,
+            late: 0,
+            leaving: None,
+        }
+    }
 }
 
 enum SongSource {
@@ -458,6 +653,8 @@ pub struct LicensedMusic {
     fade: Option<(f32, f32, u64)>,
     owner: u64,
     pool: Pool,
+    /// The frame of the block being rendered a song is opened at (where a song carried on starts: `take_start`).
+    opening_at: usize,
 }
 
 impl Drop for LicensedMusic {
@@ -482,6 +679,7 @@ impl LicensedMusic {
             fade: None,
             owner,
             pool: music_pool().clone(),
+            opening_at: 0,
         }
     }
 
@@ -531,12 +729,23 @@ impl LicensedMusic {
     }
 
     pub fn replace_packages(&mut self, plan: &crate::content::audio::MusicPlan, race: Option<RaceType>) {
-        let playing_package = self.cur.as_ref().is_some_and(|s| matches!(s.source, SongSource::Package { .. }));
+        let playing = self.cur.as_ref().filter(|s| matches!(s.source, SongSource::Package { .. })).map(|s| s.id);
+        // A port addition for mods: the playing package song carries on when the new songs still have it (the same
+        // id from the same package: the Custom Music Player's songs folder taken in while it plays), under its new
+        // number; it stops when it's gone.
+        let label = playing.and_then(|id| self.mb.package_audio(id)).map(|a| a.label.clone());
         self.mb.clear_packages();
         self.mb.add_packages(plan);
         self.mb.set_event_class(race);
-        if playing_package {
-            self.stop(0.5);
+        if playing.is_some() {
+            match label.and_then(|l| self.mb.package_song_labelled(&l)) {
+                Some(id) => {
+                    if let Some(s) = self.cur.as_mut() {
+                        s.id = id;
+                    }
+                }
+                None => self.stop(0.5),
+            }
         }
     }
 
@@ -590,7 +799,7 @@ impl LicensedMusic {
                 // records 0x83831310) < the player's +0x1C) keeps reporting the song; tried: no reader of
                 // +0x1AC…+0x1B8 outside the process in 0x82A38800…0x82A3A400; settle: which SndPlayer1 fields feed
                 // that attribute and those read-backs.
-                return Some(SongStream { id, source: SongSource::Refused, buf: Vec::new(), pos: 0, gain: 1.0 });
+                return Some(SongStream::new(id, SongSource::Refused, 1.0));
             }
             Err(e) => {
                 ssx_core::eprintln!("musicbox: {label}: {e:#}");
@@ -599,13 +808,27 @@ impl LicensedMusic {
         };
         if let Some(a) = self.mb.package_audio(id).cloned() {
             ssx_core::eprintln!("musicbox: {label}: {} from {}", a.file.rel, a.label);
+            let key = self.mb.package.keys.get(&id).cloned();
+            let (from, fade, joining) = take_start(key.as_ref(), self.owner, self.opening_at);
+            if joining {
+                ssx_core::eprintln!("musicbox: {label}: carried on from {from:.2} s (crossing over {fade:.2} s)");
+            } else if from > 0.0 || fade > 0.0 {
+                ssx_core::eprintln!("musicbox: {label}: from {from:.1} s, fading in over {fade:.2} s");
+            }
+            let (ramp, ramp_step) = if fade > 0.0 {
+                (0.0, 1.0 / (fade * crate::pathfinder::SAMPLE_RATE as f32))
+            } else {
+                (1.0, 0.0)
+            };
             self.played.push((id, label));
-            let stream = crate::content::audio::stream::MusicStream::open(a.file, a.looping);
+            let stream = crate::content::audio::stream::MusicStream::open_from(a.file, a.looping, from);
             // PORT(choice): a package's song (read by the port's worker, not through a pool slot) holds the MusicBox
             // player's `Music` slot for its length, as the disc's song it plays in place of does, so the Tricky voices
             // and Pathfinder find the pool as with the disc's songs; the console's songs are all the disc's.
             let source = SongSource::Package { stream: Box::new(stream), _hold: lease };
-            return Some(SongStream { id, source, buf: Vec::new(), pos: 0, gain: a.gain });
+            let mut s = SongStream::new(id, source, a.gain);
+            (s.ramp, s.ramp_step, s.key, s.from, s.joining) = (ramp, ramp_step, key, from, joining);
+            return Some(s);
         }
         let opened = self.mb.sps_offset(id).and_then(|(bank, o)| {
             let b = self.mb.banks.get(bank).context("bank gone")?;
@@ -615,7 +838,7 @@ impl LicensedMusic {
             Ok(_) => {
                 self.played.push((id, label));
                 let source = SongSource::Disc(Box::new(DiscSong { lease, channels: 0, dec: None }));
-                Some(SongStream { id, source, buf: Vec::new(), pos: 0, gain: 1.0 })
+                Some(SongStream::new(id, source, 1.0))
             }
             Err(e) => {
                 ssx_core::eprintln!("musicbox: {label}: {e:#}");
@@ -718,12 +941,37 @@ impl LicensedMusic {
         self.cur.is_none() && self.game.is_none() && self.fade.is_none() && self.playlist.ids.is_empty()
     }
 
+    /// Moves the playing package song to the seek point asked for, if any (its stream opened again from there).
+    fn take_seek(&mut self) {
+        let Some(s) = self.cur.as_mut() else { return };
+        if !matches!(s.source, SongSource::Package { .. }) {
+            return;
+        }
+        let bits = SEEK.swap(u64::MAX, std::sync::atomic::Ordering::Relaxed);
+        if bits == u64::MAX {
+            return;
+        }
+        let secs = f64::from_bits(bits);
+        let Some(a) = self.mb.package_audio(s.id).cloned() else { return };
+        ssx_core::eprintln!("musicbox: seek to {secs:.1} s in {}", a.file.rel);
+        let stream = crate::content::audio::stream::MusicStream::open_from(a.file, a.looping, secs);
+        // (the song's hold on the music slot kept: the same song, from another point)
+        if let SongSource::Package { stream: playing, .. } = &mut s.source {
+            **playing = stream;
+        }
+        s.buf.clear();
+        s.pos = 0;
+        (s.from, s.played, s.joining, s.late) = (secs, 0, false, 0);
+    }
+
     pub fn render(&mut self, out: &mut [f32], gain: f32) {
-        if paused() {
+        self.take_seek();
+        if paused() || script_paused() {
             out.fill(0.0);
             return;
         }
-        self.render_songs(out, gain);
+        let v = script_volume();
+        self.render_songs(out, gain * v * v); // squared: a slider's steps sound even
         let Some((mut level, step, mut left)) = self.fade else { return };
         let (frames, _) = out.as_chunks_mut::<2>();
         let fading = frames.len().min(usize::try_from(left).unwrap_or(usize::MAX));
@@ -749,9 +997,20 @@ impl LicensedMusic {
         if let Some(g) = self.game.as_mut() {
             g.clock += frames as u64;
         }
+        // (the same song carried on by another player: this one's fades out as that one's fades in)
+        if let Some(s) = self.cur.as_mut()
+            && s.leaving.is_none()
+            && let Some(key) = s.key.as_ref()
+            && HANDOFF.lock().ok().is_some_and(|h| {
+                h.as_ref().is_some_and(|(k, o, at)| k == key && *o != self.owner && at.elapsed().as_secs_f32() < 1.0)
+            })
+        {
+            s.leaving = Some((0.0, 1.0 / (HANDOFF_SECS * crate::pathfinder::SAMPLE_RATE as f32)));
+        }
         let mut f = 0;
         while f < frames {
             if self.cur.is_none() {
+                self.opening_at = f;
                 if self.game.is_some() {
                     if let Err(wait) = self.poll(start + f as u64) {
                         let n = wait.min((frames - f) as u64) as usize;
@@ -774,17 +1033,64 @@ impl LicensedMusic {
                     Refill::More => {}
                     Refill::Behind => {
                         out[f * 2..].fill(0.0);
+                        // (a song carried on, its stream not started yet: the time it's silent skipped when it is)
+                        if s.joining {
+                            s.late += (frames - f) as u64;
+                        }
                         return;
                     }
                     Refill::End => self.cur = None,
                 }
                 continue;
             }
-            let g = gain * s.gain;
+            if s.joining {
+                // (its first sound: on at the other player's place (the frames it was late skipped), the other told
+                // to fade it out as this fades it in)
+                let skip = (s.late as usize).min(s.buf.len() / 2 - s.pos);
+                if skip > 0 {
+                    (s.pos, s.played, s.late) = (s.pos + skip, s.played + skip as u64, s.late - skip as u64);
+                    continue;
+                }
+                s.joining = false;
+                if let (Some(key), Ok(mut h)) = (s.key.clone(), HANDOFF.lock()) {
+                    *h = Some((key, self.owner, std::time::Instant::now()));
+                }
+            }
+            let mut g = gain * s.gain * s.ramp * s.ramp;
+            if let Some((t, step)) = s.leaving.as_mut() {
+                // (fading out as the other fades in: the two together as loud as one)
+                g *= 1.0 - *t * *t;
+                *t += *step;
+                if *t >= 1.0 {
+                    out[f * 2..].fill(0.0);
+                    self.cur = None;
+                    if self.once {
+                        self.playlist.ids.clear();
+                    }
+                    return;
+                }
+            }
             out[2 * f] = s.buf[2 * s.pos] * g;
             out[2 * f + 1] = s.buf[2 * s.pos + 1] * g;
+            if s.ramp < 1.0 {
+                s.ramp = (s.ramp + s.ramp_step).min(1.0);
+            }
             s.pos += 1;
+            s.played += 1;
             f += 1;
+        }
+        self.publish_block(frames);
+    }
+
+    /// Says where its package song is (`NOW_PLAYING`), after a block `frames` long (not while it's leaving, or not
+    /// sounding yet).
+    fn publish_block(&self, frames: usize) {
+        let Some(s) = self.cur.as_ref() else { return };
+        let Some(key) = s.key.as_ref().filter(|_| s.leaving.is_none() && !s.joining && frames > 0) else { return };
+        let secs = s.from + s.played as f64 / f64::from(crate::pathfinder::SAMPLE_RATE);
+        if let Ok(mut n) = NOW_PLAYING.lock() {
+            let at = std::time::Instant::now();
+            *n = Some(NowPlaying { key: key.clone(), secs, block: frames, at, owner: self.owner });
         }
     }
 

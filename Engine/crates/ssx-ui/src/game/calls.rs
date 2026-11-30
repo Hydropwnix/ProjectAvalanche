@@ -210,6 +210,10 @@ impl GameUi {
     }
 
     fn resource_text(&mut self, tag: &str) -> String {
+        // (the Custom Event Menus mod: the suit window's owned items titled Inventory)
+        if tag == "TXT_INV_OWNED" {
+            return "Inventory".into();
+        }
         #[cfg(feature = "net")]
         if tag == "TXT_LE_RESULTS_ADVANCE" && self.fe.as_ref().is_some_and(|f| f.ava.session.rounds.is_some()) {
             return self.loc.text("TXT_AVA_RESULTS_PLAYERS");

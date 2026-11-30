@@ -420,6 +420,90 @@ fn a_modded_best_is_kept_only_with_its_sim_content_id() {
     assert_eq!(p.explore_scores[&key("x")].attempts, 6);
 }
 
+#[test]
+fn a_mod_sets_a_rider_to_a_level_past_its_price_gates() {
+    let thresholds = [1000, 2000, 4000, 8000, 16000];
+    let prices = [0, 0, 500, 0, 900];
+    let mut s = RiderStats { money_earned: 50, ..RiderStats::default() };
+    assert_eq!(update_rider_level(&mut s.clone(), &thresholds, &prices).0, 0);
+    assert_eq!(set_rider_level(&mut s, 3, &thresholds, &prices), 3, "the gate before level 2 is bought");
+    assert_eq!((s.money_earned, s.max_purchased_level, s.max_achieved_level), (8000, 3, 3));
+    assert_eq!(update_rider_level(&mut s.clone(), &thresholds, &prices).0, 3, "it stays");
+    assert_eq!(set_rider_level(&mut s, 99, &thresholds, &prices), 4, "at most the last level");
+    assert_eq!(set_rider_level(&mut s, 1, &thresholds, &prices), 1, "and back down");
+    assert_eq!(s.max_purchased_level, 1, "the levels past it not bought");
+}
+
+#[test]
+fn a_rider_set_to_level_ten_can_buy_the_next() {
+    let thr: Vec<i64> = (1..=15).map(|i| i * 1000).collect();
+    let mut prices = vec![0i64; 15];
+    prices[10..].copy_from_slice(&[1_000_000, 2_500_000, 5_000_000, 7_500_000, 10_000_000]);
+    let rules = Rules { level_thresholds: thr.clone(), level_prices: prices.clone(), ..Default::default() };
+    let mut s = RiderStats::default();
+    assert_eq!(set_rider_level(&mut s, 14, &thr, &prices), 14);
+    assert_eq!(level_purchase(&rules, &s), None, "level 15: none left");
+    assert_eq!(set_rider_level(&mut s, 9, &thr, &prices), 9, "level 10, after 15");
+    assert_eq!(level_purchase(&rules, &s), Some((10, 1_000_000)), "level 11 for sale");
+}
+
+#[test]
+fn a_mods_level_cap_adds_free_levels_past_the_games() {
+    let thresholds = [1000, 2000, 4000, 8000, 12000];
+    let prices = [0, 0, 500, 0, 0];
+    assert_eq!(extended_thresholds(&thresholds, 5), None, "no more than the game's");
+    assert_eq!(extended_thresholds(&thresholds, 7).unwrap(), [1000, 2000, 4000, 8000, 12000, 16000, 20000]);
+    let mut s = RiderStats::default();
+    assert_eq!(set_rider_level_capped(&mut s, 6, &thresholds, &prices, 7), 6, "level 7 as the game shows it");
+    assert_eq!(s.money_earned, 20000);
+    assert_eq!(update_rider_level_capped(&mut s.clone(), &thresholds, &prices, 7).0, 6, "it stays");
+    assert_eq!(update_rider_level_capped(&mut s.clone(), &thresholds, &prices, 0).0, 4, "without the cap, the last");
+    assert_eq!(set_rider_level_capped(&mut s, 99, &thresholds, &prices, 99), LEVEL_CAP_MAX - 1, "at most 20");
+}
+
+#[test]
+fn infinite_credits_hold_the_bank_and_never_go_down() {
+    let mut p = Profile::new();
+    let start = p.credits();
+    p.set_infinite_credits(true);
+    assert_eq!(p.credits(), INFINITE_CREDITS_BANK);
+    p.add_credits(-250_000, true);
+    p.add_credits(1_000, true);
+    assert_eq!(p.credits(), INFINITE_CREDITS_BANK);
+    p.set_infinite_credits(false);
+    assert_eq!(p.credits(), start + 1_000, "off: the bank from before, and what was earned meanwhile");
+}
+
+#[test]
+fn credits_earned_while_infinite_are_kept_apart() {
+    let mut p = Profile::new();
+    p.set_infinite_credits(true);
+    p.add_credits(4_800, true); // a geotag, paid as it's collected
+    p.add_credits(-250_000, true); // spending takes nothing
+    p.take_back_credits(4_800); // the ride's results take the geotag back...
+    p.add_credits(10_000, true); // ...and pay it again in the total
+    p.add_credits(500, false); // not earned (a mod's change)
+    assert_eq!((p.credits(), p.infinite_earnings), (INFINITE_CREDITS_BANK, 10_000));
+    p.set_infinite_credits(true);
+    assert_eq!(p.infinite_earnings, 10_000, "turning them on again while on keeps the count");
+    p.set_infinite_credits(false);
+    p.set_infinite_credits(true);
+    assert_eq!(p.infinite_earnings, 0, "a fresh start each time they go on");
+}
+
+#[test]
+fn a_save_with_infinite_credits_on_keeps_the_real_bank() {
+    let mut p = Profile::new();
+    p.attribs.insert(ATTRIB_CREDITS, 120_000);
+    p.set_infinite_credits(true);
+    p.add_credits(-90_000, true); // spending takes nothing
+    p.add_credits(30_000, true);
+    assert_eq!(p.credits(), INFINITE_CREDITS_BANK);
+    assert_eq!(p.saved_credits(), 150_000, "the bank from before and what was earned, not the infinite one");
+    p.set_infinite_credits(false);
+    assert_eq!(p.credits(), 150_000, "off: the bank and what was earned meanwhile");
+}
+
 fn package_rider(name: &str) -> super::Rider {
     super::Rider {
         key: key(name),

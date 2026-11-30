@@ -140,7 +140,7 @@ pub(super) fn read_menu(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
     menu_cells(cx, clip)
 }
 
-fn menu_cells(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
+pub(super) fn menu_cells(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
     let obj = Value::Object(cx.object_for(clip));
     let first = number(cx, &obj, "mFirstVisibleItemIndex")?.clamp(0.0, f64::from(i32::MAX)) as i32;
     let selected_index = number(cx, &obj, "mSelectedCellIndex")?.clamp(-1.0, f64::from(MAX_CELLS)) as i32;
@@ -277,12 +277,33 @@ pub(super) fn read_equipment(cx: &mut Ctx, view: InstanceId) -> Option<(List, Ve
     }
     let start = cx.get_member(&slots, "mcAdvance").ok().and_then(|a| cx.display_of(&a))?;
     let menu_obj = Value::Object(cx.object_for(menu));
-    if !flag(cx, &menu_obj, "mIsActive") {
+    // (a port mod: with Start Run selected the options' menu isn't active, but its options are still the pointer's:
+    // a step from Start Run goes into them)
+    if !flag(cx, &menu_obj, "mIsActive") && !cx.to_bool(&selected_start) {
         return None;
     }
     let mut list = menu_cells(cx, menu)?;
     let m = cx.player.get(start).map(|i| i.matrix)?;
-    let slot = crate::display::hit::drawn_bounds(cx.player, cx.lib, start).transform(&m);
+    // (a port mod: Start Run's box only (its backing), not all it draws (its button and glow reach down over the
+    // options under it))
+    let backer = cx.player.child_by_name(start, "mcBackerContainer", true).and_then(|b| {
+        let bm = cx.player.get(b)?.matrix;
+        let r = crate::display::hit::drawn_bounds(cx.player, cx.lib, b);
+        if r.is_empty() {
+            return None;
+        }
+        let mut r = r.transform(&bm);
+        // (as wide as it's drawn: the 3D Rider Select mod draws it as wide as an option)
+        let k = crate::draw::render::pointer_stretch(b);
+        r.x1 = r.x0 + (r.x1 - r.x0) * k;
+        Some(r.transform(&m))
+    });
+    let slot = backer.unwrap_or_else(|| crate::display::hit::drawn_bounds(cx.player, cx.lib, start).transform(&m));
+    // (a port mod: the options are a plain list, every one of them the pointer's: none outside a carousel's band (with
+    // Start Run selected the menu's own selection is off it, and its first option was counted outside))
+    for c in &mut list.cells {
+        c.preview = false;
+    }
     list.cells.insert(0, Cell { item: -1, clip: start, slot, preview: false });
     if cx.to_bool(&selected_start) {
         list.selected = -1;
@@ -325,6 +346,43 @@ fn read_gear_grids(
     let mut cells = gear_list.cells;
     cells.extend(store_list.cells.into_iter().map(|c| Cell { item: shifted(c.item), ..c }));
     Some((List { clip: view, selected, cells, selected_cell }, vec![gear, store, category]))
+}
+
+/// The suit window (the equipment screen's gear step): an item of the grid already selected (its owned items' or its
+/// store's) selected straight away. Whether it was asked of the grid.
+pub(super) fn gear_grid_select(cx: &mut Ctx, list: &List, item: i32) -> bool {
+    (|| {
+        let obj = Value::Object(cx.object_for(list.clip));
+        let class = global_path(cx, "Equipment");
+        let gear_state = number(cx, &class, "SCREEN_STATE_GEAR_SELECT")?;
+        let fsm = cx.get_member(&obj, "mScreenFSM").ok()?;
+        if number(cx, &fsm, "mCurrentStateId")? != gear_state {
+            return None;
+        }
+        let root = cx.get_member(&obj, "mcEquipmentRoot").ok()?;
+        let container = cx.get_member(&root, "mcSelectionPanelContainer").ok()?;
+        let panel = cx.get_member(&container, "mcSelectionPanel").ok()?;
+        let menus = cx.get_member(&panel, "mcGearMenus").ok()?;
+        let gear = cx.get_member(&menus, "mcGearMenu").ok().and_then(|m| cx.display_of(&m))?;
+        let store = cx.get_member(&menus, "mcStoreMenu").ok().and_then(|m| cx.display_of(&m))?;
+        let current = cx.get_member(&obj, "mcCurrentMenu").ok().and_then(|m| cx.display_of(&m))?;
+        let gear_obj = Value::Object(cx.object_for(gear));
+        let gear_total = count(cx, &gear_obj, "mNumTotalItems", i32::MAX)?;
+        let (menu, index) = if current == gear && (0..gear_total).contains(&item) && list.selected < gear_total {
+            (gear_obj, item)
+        } else if current == store && item >= gear_total && list.selected >= gear_total {
+            (Value::Object(cx.object_for(store)), item - gear_total)
+        } else {
+            return None;
+        };
+        let (set, _) = cx.get_method(&menu, "SetSelectedIndex").ok()?;
+        if !cx.is_function(&set) {
+            return None;
+        }
+        cx.call_top(&set, menu, &[Value::Number(f64::from(index))]);
+        Some(())
+    })()
+    .is_some()
 }
 
 fn row_cells(cx: &mut Ctx, panel: &Value, prefix: &str, n: i32) -> Vec<Cell> {
@@ -554,6 +612,14 @@ pub(super) fn prompt_button(cx: &mut Ctx, label: InstanceId) -> Option<Button> {
 }
 
 pub(super) fn step_ways(cx: &Ctx, list: &List, item: i32) -> Vec<Button> {
+    // (a port mod: the equipment screen's Start Run (-1) is over its options as the 3D Rider Select mod draws them:
+    // down from it into them, up to it from them)
+    if list.selected < 0 && item >= 0 {
+        return vec![Button::DpadDown, Button::DpadRight];
+    }
+    if item < 0 && list.selected >= 0 {
+        return vec![Button::DpadUp, Button::DpadLeft];
+    }
     let at = match list.selected_cell {
         Some(clip) => list.cells.iter().find(|c| c.clip == clip),
         None => list.cells.iter().find(|c| c.item == list.selected),

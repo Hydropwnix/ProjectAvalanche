@@ -13,14 +13,16 @@ pub const REWIND_SNAPSHOTS: usize = 450;
 const N: usize = REWIND_SNAPSHOTS;
 const LIMIT_AFTER_OLDEST: usize = 1;
 const SESSION_TICKS: f32 = 60.0;
-
-fn prev(i: usize) -> usize {
-    (i + N - 1) % N
-}
-
-fn next(i: usize) -> usize {
-    (i + 1) % N
-}
+/// A port addition for mods (unlimited rewind): the most snapshots the buffer grows to, 30 minutes of a run at the
+/// simulation's 30 a second (past it, the oldest go as they do in the game's 15 seconds).
+pub const UNLIMITED_REWIND_SNAPSHOTS: usize = 30 * 60 * 30;
+/// How much the buffer grows at a time (unlimited rewind).
+const GROW_BY: usize = N;
+/// Unlimited rewind: held this long (seconds), the rewind speeds up (by FAST_RISE a second), to FAST_MOST times its
+/// own speed at most (the rewind's own is twice the game's: 6 times the game's speed at most).
+const FAST_AFTER_S: f32 = 2.0;
+const FAST_RISE: f32 = 1.0;
+const FAST_MOST: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RecordFlags {
@@ -70,6 +72,9 @@ pub struct RewindBuffer {
     dilation: f32,
     grounded_since_start: bool,
     janked_latch: bool,
+    /// A port addition for mods (unlimited rewind): the buffer grows instead of letting its oldest go (to
+    /// [`UNLIMITED_REWIND_SNAPSHOTS`]), so a rewind reaches back to the run's start; no count limits it.
+    unlimited: bool,
 }
 
 impl Default for RewindBuffer {
@@ -96,11 +101,34 @@ impl RewindBuffer {
             dilation: 1.0,
             grounded_since_start: false,
             janked_latch: false,
+            unlimited: false,
         }
     }
 
+    /// A port addition for mods: unlimited rewind on or off (from the next snapshot; a ring that already let its
+    /// oldest go keeps what it has).
+    pub fn set_unlimited(&mut self, on: bool) {
+        self.unlimited = on;
+    }
+
+    pub fn is_unlimited(&self) -> bool {
+        self.unlimited
+    }
+
+    fn cap(&self) -> usize {
+        self.snaps.len()
+    }
+
+    fn prev(&self, i: usize) -> usize {
+        (i + self.cap() - 1) % self.cap()
+    }
+
+    fn next(&self, i: usize) -> usize {
+        (i + 1) % self.cap()
+    }
+
     pub fn len(&self) -> usize {
-        (self.newest + 1 + N - self.oldest) % N
+        (self.newest + 1 + self.cap() - self.oldest) % self.cap()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -185,9 +213,15 @@ impl RewindBuffer {
             x.state.grind.sa = None;
         }
         self.newest = w;
-        let n = next(w);
+        // (unlimited rewind: grown at the end before it wraps, while the oldest is at or before this one, so no
+        // snapshot moves: the rewound animation's and the camera's records keep their slots)
+        if self.unlimited && w + 1 == self.cap() && self.oldest <= w && self.cap() < UNLIMITED_REWIND_SNAPSHOTS {
+            let grown = (self.cap() + GROW_BY).min(UNLIMITED_REWIND_SNAPSHOTS);
+            self.snaps.resize(grown, None);
+        }
+        let n = self.next(w);
         if n == self.oldest {
-            self.oldest = next(self.oldest);
+            self.oldest = self.next(self.oldest);
         }
         if !self.grounded_since_start {
             self.oldest = n;
@@ -213,12 +247,12 @@ impl RewindBuffer {
         let newest = self.snap(self.newest)?.time;
         let mut k = self.newest;
         while k != self.oldest && newest - self.time_of(k) < ticks {
-            k = prev(k);
+            k = self.prev(k);
         }
         let snap = self.snap(k)?.clone();
         restore(s, &snap.state);
         terminate_playback(s);
-        (self.newest, self.cur, self.time, self.janked_latch) = (k, next(k), snap.time, false);
+        (self.newest, self.cur, self.time, self.janked_latch) = (k, self.next(k), snap.time, false);
         (self.active, self.terminating, self.speed) = (false, false, 0.0);
         Some(newest - snap.time)
     }
@@ -461,8 +495,15 @@ impl RewindManager {
         (self.count.rewinds_left, self.count.initial, self.count_initialised) = (n, n, true);
     }
 
+    /// Whether a rewind may start here: the count's rule, or (unlimited rewind) only whether rewinding is on.
+    fn may_rewind(&self, buf: &RewindBuffer, t: f32, janked: bool) -> bool {
+        if buf.unlimited { self.count.enabled || janked } else { self.count.can_rewind(t, janked) }
+    }
+
     pub fn restart(&mut self, buf: &mut RewindBuffer) {
+        let unlimited = buf.unlimited;
         *buf = RewindBuffer::new();
+        buf.unlimited = unlimited;
         *self = Self { live_rule: self.live_rule, ..Self::new(self.tuning.clone()) };
         self.apply_live_rule();
     }
@@ -499,15 +540,17 @@ impl RewindManager {
                 if secs <= k.pre_time {
                     curve_factor(&k.pre_curve, secs / k.pre_time, &mut factor, &mut dilate);
                 } else {
-                    let n = prev(buf.cur);
+                    let n = buf.prev(buf.cur);
                     if janked && (self.count.rewinds_left == 0 || !self.count.enabled) {
                         self.count.rewinds_left = 1;
                     }
-                    if btn && self.count.can_rewind(buf.time_of(n), janked) {
+                    if btn && self.may_rewind(buf, buf.time_of(n), janked) {
                         if buf.valid(n) {
                             buf.target_time = buf.time_of(n);
                             go(&mut self.state, &mut self.timer, Enter);
-                            self.count.consume(buf.target_time);
+                            if !buf.unlimited {
+                                self.count.consume(buf.target_time);
+                            }
                             (cur, stepping) = (n, true);
                         }
                     } else {
@@ -524,7 +567,7 @@ impl RewindManager {
                 }
             }
             Rewinding => {
-                if !btn || cur == (buf.oldest + LIMIT_AFTER_OLDEST) % N {
+                if !btn || cur == (buf.oldest + LIMIT_AFTER_OLDEST) % buf.cap() {
                     go(&mut self.state, &mut self.timer, Decelerate);
                 }
             }
@@ -546,10 +589,12 @@ impl RewindManager {
                 }
             }
             Replay => {
-                if btn && self.count.can_rewind(buf.time_of(cur), janked) {
+                if btn && self.may_rewind(buf, buf.time_of(cur), janked) {
                     buf.time = buf.time_of(cur);
                     go(&mut self.state, &mut self.timer, Enter);
-                    self.count.consume(buf.target_time);
+                    if !buf.unlimited {
+                        self.count.consume(buf.target_time);
+                    }
                 }
             }
             Abort => {
@@ -572,23 +617,31 @@ impl RewindManager {
                 go(&mut self.state, &mut self.timer, Idle);
             } else {
                 buf.time += step;
-                if buf.time >= buf.time_of(next(cur)) {
-                    cur = next(cur);
+                if buf.time >= buf.time_of(buf.next(cur)) {
+                    cur = buf.next(cur);
                 }
-                (buf.nb, buf.alpha) = (next(cur), buf.blend(cur, next(cur)));
+                let nb = buf.next(cur);
+                (buf.nb, buf.alpha) = (nb, buf.blend(cur, nb));
             }
             if self.state == Replay && pad.takeover {
                 (stepping, terminating) = (false, true);
                 go(&mut self.state, &mut self.timer, Idle);
             }
         } else if stepping {
-            (dilate, step, factor) = (false, -2.0 * factor, 1.0);
+            // (unlimited rewind: held a while, the rewind speeds up, or a long run takes minutes to rewind)
+            let fast = if buf.unlimited && self.state == Rewinding {
+                (1.0 + (secs - FAST_AFTER_S).max(0.0) * FAST_RISE).min(FAST_MOST)
+            } else {
+                1.0
+            };
+            (dilate, step, factor) = (false, -2.0 * factor * fast, 1.0);
             if cur != buf.oldest {
                 buf.time += step;
-                while cur != buf.oldest && buf.valid(prev(cur)) && buf.time <= buf.time_of(prev(cur)) {
-                    cur = prev(cur);
+                while cur != buf.oldest && buf.valid(buf.prev(cur)) && buf.time <= buf.time_of(buf.prev(cur)) {
+                    cur = buf.prev(cur);
                 }
-                (buf.nb, buf.alpha) = (prev(cur), buf.blend(cur, prev(cur)));
+                let nb = buf.prev(cur);
+                (buf.nb, buf.alpha) = (nb, buf.blend(cur, nb));
             } else {
                 buf.alpha = 0.0;
             }

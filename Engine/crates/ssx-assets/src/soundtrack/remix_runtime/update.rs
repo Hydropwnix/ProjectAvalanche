@@ -105,6 +105,16 @@ impl Remix {
             Some(l) if self.remix_on => as_f64(self.mem.read(l)),
             _ => 1.0,
         };
+        // A port change: the pitch remix (the rewind's tape effect: its only input that moves it) reaches the music
+        // only in a rewind and for a moment after it, while it comes back up to speed; otherwise the music plays at
+        // its own speed (after a bail in a Deadly Descent the music stood still at pitch 0 for the rest of the run).
+        if self.inputs.rewinding() {
+            self.rewind_tail = REWIND_TAIL_TICKS;
+        } else {
+            self.rewind_tail = self.rewind_tail.saturating_sub(1);
+        }
+        self.patch_pitch = pitch;
+        let pitch = if self.rewind_tail > 0 || (pitch - 1.0).abs() < 1e-3 { pitch } else { 1.0 };
         if let Some(v) = self.pitch_var {
             g.vars.set_number(v, pitch);
         }

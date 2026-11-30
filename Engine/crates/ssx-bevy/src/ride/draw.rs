@@ -36,7 +36,14 @@ pub(super) fn outro_fade(
     fade.0 = Color::srgba(1.0, 1.0, 1.0, a);
 }
 
-pub(super) fn world_render(ride: Option<Res<Ride>>, mut cameras: Query<&mut RenderLayers, With<Camera3d>>) {
+pub(super) fn world_render(
+    ride: Option<Res<Ride>>,
+    // (the equipment icons' studio camera sees its own layer only)
+    mut cameras: Query<
+        &mut RenderLayers,
+        (With<Camera3d>, Without<crate::shell::game_mode::icon_studio::IconStudioCamera>),
+    >,
+) {
     let hidden = ride.is_some_and(|r| r.world_hidden);
     let want = if hidden {
         RenderLayers::from_layers(&[crate::render::shadows::CHARACTER_LAYER, crate::ride::helicopter::HELI_LAYER])
@@ -83,6 +90,10 @@ pub(super) fn shade_rider(
         && let Some(v) = ride.session.controllers.as_ref().and_then(|c| c.fx.render_attribute("dynamicGlowMult"))
     {
         shading.glow = v[1];
+    }
+    // (a glowing suit (or the player's own with a glow): its glowing parts lit all run, as on the equipment screen)
+    if ssx_core::custom_suits::player_glowing() {
+        shading.glow = shading.glow.max(1.0);
     }
     shading.apply(ride.render.traj, &mut materials);
 }

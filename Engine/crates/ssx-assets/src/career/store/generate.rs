@@ -7,6 +7,65 @@ fn scale(value: i64, factor: f32) -> i64 {
     ((value as f32) * factor).floor() as i64
 }
 
+/// A port addition for mods (levels past the game's, `setMaxLevel`): a per-level (min, max) row. Within the table it is
+/// the game's row; past its last row each level adds the step between the last two rows once more, so gear keeps
+/// scaling with the rider.
+pub fn level_row(rows: &[(i64, i64)], level: i64) -> (i64, i64) {
+    let Some(&last) = rows.last() else { return (0, 0) };
+    let n = rows.len() as i64;
+    let level = level.max(0);
+    if level < n {
+        return rows[level as usize];
+    }
+    let prev = if n >= 2 { rows[rows.len() - 2] } else { last };
+    let extra = level - (n - 1);
+    let step = |a: i64, b: i64| (b - a).max(0).saturating_mul(extra);
+    (last.0.saturating_add(step(prev.0, last.0)), last.1.saturating_add(step(prev.1, last.1)))
+}
+
+// A port change: the shops' offers lean towards what the event they're opened for rewards, and away from the joke
+// perks (big head, big hands). The game picks a design, a perk and the stat that gets the most points evenly; here
+// each is weighed: a stat the event rewards counts `EVENT_WEIGHT`, an ordinary one `BASE_WEIGHT`, a joke one
+// `JOKE_WEIGHT`.
+const BASE_WEIGHT: i64 = 100;
+const EVENT_WEIGHT: i64 = 450;
+const JOKE_WEIGHT: i64 = 15;
+
+/// The stats (`GEAR_STAT_NAMES`) an event of this type rewards.
+fn event_stats(event_type: i64) -> &'static [i64] {
+    match event_type {
+        // trick: the board's tricks, uber tricks, trick points, Tricky
+        0..=2 => &[2, 27, 28, 33],
+        // survive: the survival gear (wingsuit durability, ice axe, armour, thermal, oxygen, head lamp, pulse
+        // goggles), the board's stability, night vision, rewinds
+        3 | 4 => &[3, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 32],
+        // race: the board's speed, boost, stability and carving, the wingsuit's speed and lift, boost bonus
+        5..=7 => &[0, 1, 3, 4, 5, 6, 31],
+        _ => &[],
+    }
+}
+
+fn stat_weight(stat: i64, event_type: i64) -> i64 {
+    if (34..=36).contains(&stat) {
+        JOKE_WEIGHT
+    } else if event_stats(event_type).contains(&stat) {
+        EVENT_WEIGHT
+    } else {
+        BASE_WEIGHT
+    }
+}
+
+/// A design's weight: by its best stat or perk for the event, and down when its only perks are the joke ones.
+fn template_weight(t: &crate::career::StoreTemplate, event_type: i64) -> i64 {
+    let rewarded = t.stats.iter().chain(&t.bonus_stats).any(|s| event_stats(event_type).contains(s));
+    let jokes_only = !t.bonus_stats.is_empty() && t.bonus_stats.iter().all(|s| (34..=36).contains(s));
+    match (rewarded, jokes_only) {
+        (true, _) => EVENT_WEIGHT,
+        (false, true) => BASE_WEIGHT / 3,
+        (false, false) => BASE_WEIGHT,
+    }
+}
+
 pub fn score(data: &StoreData, item: &StoreItem) -> i64 {
     let s = match item.kind {
         KIND_SUIT => data.tables.suit_score,
@@ -22,7 +81,170 @@ pub fn score(data: &StoreData, item: &StoreItem) -> i64 {
     s.clamp(0, 100)
 }
 
+/// A port addition (the Custom Event Menus mod's shop: a board bought as a type): a design's stats as the store makes
+/// them at an item's level and rarity, the stat `lead` its favourite (none: all alike). The store gives its points (the
+/// middle of the rarity's at the level, as `Store::design`) out one at a time by shares of 100: each stat 100 / n, its
+/// favourite's 5 more for each of the design's stats and the others' 5 less (the rest of 100 to the favourite, or with
+/// none to the last); a stat at the cap gets no more, its share the others'. Here each gets the points its share
+/// comes to (the store's draws on the average). None if the design hasn't the stat.
+pub fn typed_stats(data: &StoreData, template: u32, rarity: i64, level: i64, lead: Option<i64>) -> Option<Vec<(i64, u8)>> {
+    let tb = &data.tables;
+    let t = data.templates.get(&template)?;
+    let (min, max) = level_row(&tb.stat_points, level.max(0));
+    let (mut lo, mut hi) = (min, min);
+    for (i, &b) in tb.rarity_bands.iter().enumerate().take(5) {
+        let part = b * (max - min + 1) / 100;
+        hi += part;
+        if i as i64 == rarity {
+            break;
+        }
+        lo += part;
+    }
+    let lo = lo.max(min).min(max);
+    let hi = hi.max(lo).min(max);
+    let fixed = t.fixed_points > 0;
+    let points = if fixed { t.fixed_points } else { (lo + hi) / 2 };
+    let stats: Vec<i64> = t.stats.iter().copied().filter(|&s| s >= 0).take(6).collect();
+    let n = stats.len();
+    if n == 0 {
+        return lead.is_none().then(Vec::new);
+    }
+    let fav = match lead {
+        Some(l) => Some(stats.iter().position(|&s| s == l)?),
+        None => None,
+    };
+    let ni = n as i64;
+    let bump = if fav.is_some() { 5 } else { 0 };
+    let per = (100 / ni - bump).max(0);
+    let mut w: Vec<i64> = (0..n).map(|i| if Some(i) == fav { per + ni * bump } else { per }).collect();
+    let sum: i64 = w.iter().sum();
+    if sum < 100 {
+        w[fav.unwrap_or(n - 1)] += 100 - sum;
+    }
+    let cap = tb.stat_cap.clamp(1, 100);
+    // (past the points a favourite's share brings to the cap (a high level's, past the game's levels, or a legendary
+    // one's), every stat would be at the cap, each type the same: held there, the same for each type and all-around,
+    // so a type keeps its shape (its favourite at the cap, the others their shares of it))
+    let typed_share = 100 - (ni - 1) * (100 / ni - 5).max(0);
+    let most = cap * 100 / typed_share.max(1);
+    let mut left = (if fixed { points } else { ni * points / 3 }).min(most);
+    let mut got = vec![0i64; n];
+    let mut open = vec![true; n];
+    while left > 0 {
+        let wsum: i64 = (0..n).filter(|&i| open[i]).map(|i| w[i]).sum();
+        if wsum <= 0 {
+            break;
+        }
+        let mut add = vec![0i64; n];
+        let mut rest: Vec<(i64, usize)> = Vec::new();
+        for i in (0..n).filter(|&i| open[i]) {
+            let q = left * w[i];
+            add[i] = q / wsum;
+            rest.push((q % wsum, i));
+        }
+        let given: i64 = add.iter().sum();
+        // (the points the shares leave over: to the largest remainders, the favourite first on a tie)
+        rest.sort_by_key(|&(r, i)| (-r, usize::from(Some(i) != fav), i));
+        for &(_, i) in rest.iter().take((left - given).max(0) as usize) {
+            add[i] += 1;
+        }
+        left = 0;
+        for i in 0..n {
+            got[i] += add[i];
+            if open[i] && got[i] >= cap {
+                left += got[i] - cap;
+                got[i] = cap;
+                open[i] = false;
+            }
+        }
+    }
+    Some(stats.into_iter().zip(got).map(|(s, g)| (s, g.clamp(0, cap) as u8)).collect())
+}
+
 impl Store {
+    /// The Custom Event Menus mod's shop: an item of a chosen design (its template, rarity, level and pictures), made
+    /// as the store makes an offer but the same every time: its stats the middle of its rarity's points, shared
+    /// evenly (no bonus; or one of them, `lead`, made the most, plainly), and its price the middle of its price range.
+    /// Not stocked (its id is the caller's).
+    pub fn design(
+        data: &StoreData,
+        template: u32,
+        rarity: i64,
+        level: i64,
+        descriptions: [u32; 2],
+        charlock: u32,
+        lead: Option<usize>,
+    ) -> Option<StoreItem> {
+        let tb = &data.tables;
+        let t = data.templates.get(&template)?;
+        let mut item = StoreItem {
+            template,
+            kind: t.kind,
+            slot: t.slot,
+            level: level.max(0),
+            rarity,
+            charlock,
+            descriptions,
+            wall_id: -1,
+            stats: [(-1, 0); 6],
+            ..Default::default()
+        };
+        let (min, max) = level_row(&tb.stat_points, item.level);
+        let (mut lo, mut hi) = (min, min);
+        for (i, &b) in tb.rarity_bands.iter().enumerate().take(5) {
+            let part = b * (max - min + 1) / 100;
+            hi += part;
+            if i as i64 == item.rarity {
+                break;
+            }
+            lo += part;
+        }
+        let lo = lo.max(min).min(max);
+        let hi = hi.max(lo).min(max);
+        let fixed = t.fixed_points > 0;
+        let points = if fixed { t.fixed_points } else { (lo + hi) / 2 };
+        let stats: Vec<i64> = t.stats.iter().copied().filter(|&s| s >= 0).take(6).collect();
+        let n = stats.len() as i64;
+        if n > 0 {
+            let cap = tb.stat_cap.clamp(1, 100);
+            let total = if fixed { points } else { n * points / 3 };
+            let mut shares: Vec<i64> = (0..n).map(|i| total / n + i64::from(i == 0) * (total % n)).collect();
+            // (the lead stat the most by more than the name's margin: points from each of the others)
+            if let Some(l) = lead.filter(|&l| (l as i64) < n && n > 1) {
+                let each = (7 + n - 2) / (n - 1);
+                for j in 0..shares.len() {
+                    if j != l {
+                        let d = each.min(shares[j]);
+                        shares[j] -= d;
+                        shares[l] += d;
+                    }
+                }
+            }
+            for (i, &s) in stats.iter().enumerate() {
+                item.stats[i] = (s, shares[i].clamp(0, cap) as u8);
+            }
+        }
+        // (the price: the middle of the store's range for its score, scaled as the store scales it)
+        let sc = score(data, &item);
+        let np = tb.prices.len().max(1) as i64;
+        let idx = (np * sc / 100).min(np - 1);
+        let lo_pct = (100 / np) * idx;
+        let hi_pct = ((idx + 1) * (100 / np)).min(100);
+        let (pmin, pmax) = tb.prices.get(idx as usize).copied().unwrap_or((0, 0));
+        let mut price = ((pmax - pmin) * (sc - lo_pct) / (hi_pct - lo_pct).max(1) + pmin).clamp(pmin, pmax.max(pmin)).max(100);
+        if item.kind != KIND_GEOTAG {
+            price = scale(price, t.price_scale);
+            if item.kind != KIND_SUIT {
+                price = scale(price, tb.rarity_price.get(item.rarity as usize).copied().unwrap_or(1.0));
+            }
+        }
+        item.cost = (price / 100 * 100).max(100);
+        if item.kind == KIND_SUIT {
+            item.level = 0;
+        }
+        Some(item)
+    }
+
     fn choose_template(
         &mut self,
         data: &StoreData,
@@ -31,6 +253,7 @@ impl Store {
         slot: i64,
         level: i64,
         rarity: i64,
+        any_lower: bool,
     ) -> Option<u32> {
         let mut slot = slot;
         if kind == KIND_GEAR && slot == SLOT_ANY {
@@ -39,6 +262,10 @@ impl Store {
             let free: Vec<i64> = (0..15).filter(|&s| blocked & (1 << s) == 0 && have & (1 << s) != 0).collect();
             slot = if free.is_empty() { 3 } else { free[self.rng.pick(free.len())] };
         }
+        // A port addition for mods: past the highest level any template reaches (a mod's levels past the game's), the
+        // templates of that level; the stats still scale with the item's whole level (`level_row`).
+        let top = data.group(kind).iter().filter_map(|k| data.templates.get(k)).map(|t| t.max_level).max();
+        let level = top.map_or(level, |top| level.min(top));
         let mut candidates = Vec::new();
         for key in data.group(kind) {
             let Some(t) = data.templates.get(key) else { continue };
@@ -46,7 +273,7 @@ impl Store {
                 && level <= t.max_level
                 && (slot == SLOT_ANY || t.slot == slot)
                 && t.min_rarity <= rarity
-                && rarity <= t.max_rarity;
+                && (any_lower || rarity <= t.max_rarity);
             let gear_ok = kind != KIND_BOOST
                 || t.stats.iter().find_map(|&s| stat_gear_type(s)).is_none_or(|g| ctx.equipped_gear & (1 << g) != 0);
             if fits && gear_ok {
@@ -56,7 +283,26 @@ impl Store {
         if candidates.is_empty() {
             return None;
         }
-        Some(candidates[self.rng.pick(candidates.len())])
+        let weights: Vec<i64> =
+            candidates.iter().map(|k| data.templates.get(k).map_or(BASE_WEIGHT, |t| template_weight(t, ctx.event_type))).collect();
+        Some(candidates[self.weighted(&weights)])
+    }
+
+    /// An index picked with these weights (evenly when they're all 0).
+    fn weighted(&mut self, weights: &[i64]) -> usize {
+        let total: i64 = weights.iter().map(|w| (*w).max(0)).sum();
+        if total <= 0 {
+            return self.rng.pick(weights.len());
+        }
+        let mut r = self.rng.below_i(total);
+        for (i, w) in weights.iter().enumerate() {
+            let w = (*w).max(0);
+            if r < w {
+                return i;
+            }
+            r -= w;
+        }
+        weights.len().saturating_sub(1)
     }
 
     fn choose_descriptions(&mut self, data: &StoreData, ctx: &StoreContext, item: &mut StoreItem) {
@@ -120,8 +366,12 @@ impl Store {
                 break;
             }
         }
-        item.rarity = item.rarity.max(req.min_rarity);
-        item.template = self.choose_template(data, ctx, kind as i64, req.slot, item.level, item.rarity)?;
+        item.rarity = item.rarity.max(req.min_rarity).max(ctx.min_rarity);
+        // A port addition for mods: under a shop rarity floor (`ctx.min_rarity`, a mod's "Legendary only") the design
+        // is any made at the item's rarity or below, so the shop keeps the game's mix of designs (few, such as the
+        // all-around boards, are made at the top rarity).
+        let any_lower = ctx.min_rarity > 0;
+        item.template = self.choose_template(data, ctx, kind as i64, req.slot, item.level, item.rarity, any_lower)?;
         let t = data.templates.get(&item.template)?;
         item.id = self.next_id;
         self.next_id += 1;
@@ -138,7 +388,7 @@ impl Store {
         item.duration_ms = tb.durations.get(d).copied().unwrap_or(0) * 60_000;
         item.expires_ms = now_ms + item.duration_ms;
         let li = (item.level.max(0) as usize).min(tb.stat_points.len().saturating_sub(1));
-        let (min, max) = tb.stat_points.get(li).copied().unwrap_or((0, 0));
+        let (min, max) = level_row(&tb.stat_points, item.level);
         let (mut lo, mut hi) = (min, min);
         for (i, &b) in tb.rarity_bands.iter().enumerate().take(5) {
             let part = b * (max - min + 1) / 100;
@@ -158,7 +408,10 @@ impl Store {
         }
         let cap = tb.stat_cap.min(100);
         if n >= 1 {
-            let fav = self.rng.below_i(n as i64 + 1) as usize;
+            // (the stat that gets the most points: one the event rewards, more likely; or none, as the game)
+            let mut fav_w: Vec<i64> = item.stats[..n].iter().map(|s| stat_weight(s.0, ctx.event_type)).collect();
+            fav_w.push(BASE_WEIGHT);
+            let fav = self.weighted(&fav_w);
             let bump = if fav != n { 5 } else { 0 };
             let per = (100 / n as i64 - bump).max(0);
             let mut w: Vec<i64> = (0..n).map(|i| if i == fav { per + n as i64 * bump } else { per }).collect();
@@ -196,10 +449,12 @@ impl Store {
         let mut bonus = false;
         if item.rarity >= tb.bonus_min_rarity && self.rng.below_i(100) < t.bonus_chance {
             if !t.bonus_stats.is_empty() {
-                item.stats[5].0 = t.bonus_stats[self.rng.pick(t.bonus_stats.len())];
+                let w: Vec<i64> = t.bonus_stats.iter().map(|&s| stat_weight(s, ctx.event_type)).collect();
+                item.stats[5].0 = t.bonus_stats[self.weighted(&w)];
             }
             if item.stats[5].0 != -1 {
-                let (bmin, bmax) = tb.bonus_points.get(li).copied().unwrap_or((0, 0));
+                let (bmin, bmax) = level_row(&tb.bonus_points, item.level);
+                let (bmin, bmax) = (bmin.clamp(0, 100), bmax.clamp(0, 100));
                 item.stats[5].1 = self.rng.range(bmin, bmax) as u8;
                 bonus = item.stats[5].1 != 0;
                 if !bonus {

@@ -546,6 +546,8 @@ impl Ride {
             go_step: None,
             stream_start,
             stream_from_start: true,
+            unlimited_gear: 0,
+            wingsuit_hold: None,
         })
     }
 }

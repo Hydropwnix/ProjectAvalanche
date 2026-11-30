@@ -75,6 +75,11 @@ pub struct StoreContext {
     pub required_gear: u32,
     pub blocked: [bool; KINDS],
     pub geotags_online: bool,
+    /// A port addition for mods: the lowest rarity the store offers (0, the game's, offers every rarity).
+    pub min_rarity: i64,
+    /// A port addition: the kind of event the shop is opened for (the event's type, `TXT_EVENTTYPE_*`'s order: 0..=2
+    /// trick, 3..=4 survive, 5..=7 race, 8 freeride; -1 none): its offers lean towards the perks that event rewards.
+    pub event_type: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -200,6 +205,11 @@ impl Store {
         if ctx.rider == 0 {
             return;
         }
+        if ctx.min_rarity > 0 {
+            for list in &mut self.stock {
+                list.retain(|i| i.rarity >= ctx.min_rarity);
+            }
+        }
         let blocked = |k: usize| ctx.blocked[k] || (k == KIND_GEOTAG as usize && !ctx.geotags_online);
         for k in 0..KINDS {
             if blocked(k) {
@@ -262,4 +272,4 @@ pub fn fits_rider(data: &StoreData, item: &mut StoreItem, rider: u32) -> bool {
 }
 
 mod generate;
-pub use generate::score;
+pub use generate::{score, typed_stats};

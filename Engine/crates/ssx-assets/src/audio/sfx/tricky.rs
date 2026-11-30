@@ -36,6 +36,11 @@ impl Default for TrickySong {
 }
 
 impl TrickySong {
+    /// In Super Tricky (its start posted, its stop not yet).
+    pub fn super_tricky(&self) -> bool {
+        self.super_tricky
+    }
+
     pub fn clip_playing(&self) -> bool {
         matches!(self.playing, 1 | 3 | 5)
     }

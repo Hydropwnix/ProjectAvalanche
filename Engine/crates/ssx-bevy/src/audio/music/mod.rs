@@ -188,6 +188,19 @@ impl Music {
         });
     }
 
+    /// A port addition for mods (`musicPlayer("stop")`): the level's licensed music (a script's song or the
+    /// game's own) fades out and stops.
+    pub(crate) fn stop_licensed(&self) {
+        let shared = self.shared.clone();
+        self.game.post(move |_, _| {
+            if let Ok(mut shared) = shared.lock()
+                && let Engine::Licensed(lm) = &mut shared.engine
+            {
+                lm.stop(0.5);
+            }
+        });
+    }
+
     pub(crate) fn scope(&self) -> &AudioScope {
         &self.scope
     }
@@ -405,9 +418,15 @@ impl Music {
         }
         let shared = self.shared.clone();
         self.game.post(move |_, _| {
-            if let Ok(mut shared) = shared.lock()
-                && let Engine::Licensed(lm) = &mut shared.engine
-            {
+            let Ok(mut shared) = shared.lock() else { return };
+            // A port change for mods: a script's song playing (the Custom Music Player's) carries on over the restart.
+            // (The restart stopped it, but the script knows nothing of that: it waited out the song's length in
+            // silence before its next one; the level's own music, held behind the song, stays held.)
+            #[cfg(feature = "scripts")]
+            if shared.level.is_some() {
+                return;
+            }
+            if let Engine::Licensed(lm) = &mut shared.engine {
                 lm.restart();
             }
         });

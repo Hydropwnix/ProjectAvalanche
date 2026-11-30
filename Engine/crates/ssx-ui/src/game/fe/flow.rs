@@ -137,6 +137,19 @@ fn commit_setup(fe: &mut FrontEnd, env: &mut FeEnv, l: &mut Launch) -> String {
     let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(super::inventory::Inventory::new(&fe.career)));
     inv.store.clear_shown_special();
     l.setup = super::setup::commit(&inv, &fe.career, &fe.profile, env.loc);
+    // (the Custom Event Menus mod: the board ridden with, its glow round its sides if it was bought with one)
+    let board = inv.equipped.get(1).and_then(|b| b.first()).copied();
+    ssx_core::board_glow::set_player(board.and_then(|(key, src)| ssx_core::board_glow::colour(key, src)));
+    ssx_core::custom_boards::set_player(board.and_then(|(key, src)| ssx_core::custom_boards::owned(key, src)));
+    // (and the suit ridden in, in the player's own look if it is)
+    let suit = inv.equipped.first().and_then(|s| s.first()).copied();
+    let look = suit.and_then(|(key, src)| ssx_core::custom_suits::owned(key, src));
+    // (a glowing suit (its name says so) or the player's own with a glow: its glowing parts lit in the run)
+    let named_glowing = suit
+        .and_then(|(key, src)| inv.record(&fe.career, &fe.profile, env.loc, key, src))
+        .is_some_and(|rec| rec.name.to_string().to_lowercase().contains("glowing suit"));
+    ssx_core::custom_suits::set_player_glowing(named_glowing || look.as_ref().is_some_and(|l| l.glow.is_some()));
+    ssx_core::custom_suits::set_player(look);
     fe.equipment.inv = Some(inv);
     l.rider = match fe.career.riders.iter().find(|r| r.key == l.setup.character && l.setup.character != 0) {
         Some(r) => r.name.clone(),
@@ -330,7 +343,12 @@ pub fn do_continue(fe: &mut FrontEnd, _env: &mut FeEnv) {
 fn consume_mods(fe: &mut FrontEnd, env: &mut FeEnv) {
     use crate::game::values::{UiValue, id};
     let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(super::inventory::Inventory::new(&fe.career)));
-    let consumed = inv.consume_mods(&mut fe.profile);
+    // (a port addition for mods: the Cheat Menu's "Keep mods after a run" leaves them equipped and owned)
+    let keep = fe.profile.unlimited_gear & ssx_assets::career::profile::unlimited_gear::KEEP_MODS != 0;
+    let consumed = if keep { Vec::new() } else { inv.consume_mods(&mut fe.profile) };
+    if keep {
+        fe.note("the mods kept after the drop (a mod's Keep mods after a run)");
+    }
     if !inv.equipped[3].is_empty() && !inv.equipped[0].is_empty() {
         let drop = super::inventory::DropInfo::of(&fe.career, &fe.profile, fe.equipment.drop);
         inv.survival = inv.survival_score(&fe.career, &fe.profile, drop.as_ref());

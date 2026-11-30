@@ -31,6 +31,10 @@ impl Graph {
             let slot = self.order[k];
             let Some(mut v) = self.voices[slot].take() else { continue };
             if Self::paused(&v) {
+                // (the meter on: paused voices named in its line, to find sounds held silent)
+                if let Some((_, m)) = self.meter.as_mut() {
+                    m.entry(format!("[paused] {}", v.name)).or_default().1 += BLOCK;
+                }
                 self.voices[slot] = Some(v);
                 continue;
             }
@@ -56,7 +60,7 @@ impl Graph {
             if *n % self.meter_blocks == 0 {
                 let line: Vec<String> = m
                     .iter()
-                    .filter(|e| e.1.0 > 0.0)
+                    .filter(|e| e.1.0 > 0.0 || e.0.starts_with("[paused]") || e.0.starts_with("[send]"))
                     .map(|(k, (s, c))| format!("{k} {:.4}", (s / *c as f64).sqrt()))
                     .collect();
                 self.log.push(format!("meter {}", line.join(", ")));
@@ -74,6 +78,19 @@ impl Graph {
             *target = self.accs.iter().position(|a| &a.key == key);
         }
         *target
+    }
+
+    /// The meter on: a board's or a grind's voice's send (where to, found or not, its gain) in the meter's line.
+    fn meter_send(&mut self, voice: &str, key: &(String, u8), found: bool, gain: f32) {
+        let Some((_, m)) = self.meter.as_mut() else { return };
+        let n = voice.to_ascii_lowercase();
+        if !["board", "grind", "sweet", "rail"].iter().any(|w| n.contains(w)) {
+            return;
+        }
+        let to = if found { format!("{}#{}", key.0, key.1) } else { format!("{}#{} NOT FOUND", key.0, key.1) };
+        let e = m.entry(format!("[send] {voice} -> {to}")).or_default();
+        e.0 += f64::from(gain * gain) * BLOCK as f64;
+        e.1 += BLOCK;
     }
 
     fn run_voice(&mut self, v: &mut MixVoice, host: &mut dyn SourceHost) -> bool {
@@ -143,7 +160,9 @@ impl Graph {
                     let new = p.attrs[0] as f32;
                     let old = if first { new } else { last.unwrap_or(new) };
                     *last = Some(new);
-                    if let Some(t) = self.resolve_target(key, target) {
+                    let to = self.resolve_target(key, target);
+                    self.meter_send(&v.name, key, to.is_some(), new);
+                    if let Some(t) = to {
                         if !still {
                             dsp::send_into(&buf, &mut self.accs[t].chans, old, new);
                             self.accs[t].dirty = true;
@@ -155,7 +174,9 @@ impl Graph {
                     let new = p.attrs[0] as f32;
                     let old = if first { new } else { last.unwrap_or(new) };
                     *last = Some(new);
-                    if let Some(t) = self.resolve_target(key, target) {
+                    let to = self.resolve_target(key, target);
+                    self.meter_send(&v.name, key, to.is_some(), new);
+                    if let Some(t) = to {
                         if !still {
                             dsp::route_into(&buf, &mut self.accs[t].chans, *window, old, new);
                             self.accs[t].dirty = true;

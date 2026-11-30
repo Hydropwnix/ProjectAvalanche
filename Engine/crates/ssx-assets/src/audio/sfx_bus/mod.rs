@@ -412,6 +412,12 @@ fn meter_blocks() -> usize {
 
 const DAC: &str = "Master_DAC";
 
+/// The SFX's level meter also on while `sfx_meter.txt` is in the game's data folder (%LOCALAPPDATA%\Project
+/// Avalanche; on Linux ~/.local/share/project-avalanche): each voice's level logged about once a second, to find sounds that play silent.
+fn meter_file() -> bool {
+    ssx_core::app_dir().join("sfx_meter.txt").is_file()
+}
+
 impl Graph {
     pub fn new(set: Arc<PatchSet>) -> Self {
         let mut vars = VarStore::default();
@@ -426,7 +432,7 @@ impl Graph {
             selectors: snapshot_selectors(),
             dac: 0,
             log: Vec::new(),
-            meter: std::env::var_os("SSX_SFX_METER").map(|_| (0, Default::default())),
+            meter: (std::env::var_os("SSX_SFX_METER").is_some() || meter_file()).then(|| (0, Default::default())),
             meter_blocks: meter_blocks(),
             profile: std::env::var("SSX_SFX_PROFILE").is_ok_and(|v| v == "1").then(Default::default),
             rest: !std::env::var("SSX_SFX_REST").is_ok_and(|v| matches!(v.as_str(), "off" | "0")),

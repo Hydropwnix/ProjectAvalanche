@@ -146,7 +146,7 @@ fn a_music_record_is_the_type_its_id_takes() {
     }
     let text = br#"type = "playlist"
 [[song]]
-file = "a.mp3"
+file = "a.aac"
 Title = ""
 gain = 7.0
 loop = [9.0, 3.0]
@@ -154,7 +154,7 @@ drops = ["ssx:sound/x/y", "nonsense"]
 "#;
     let ps = problems(music::parse_toml(text, None));
     for (line, text) in
-        [(3, "not .ogg, .flac or .wav"), (4, "Title: 1 to 256"), (5, "gain"), (6, "loop"), (7, "a drop id")]
+        [(3, "not .ogg, .flac, .wav or .mp3"), (4, "Title: 1 to 256"), (5, "gain"), (6, "loop"), (7, "a drop id")]
     {
         assert!(has(&ps, line, text), "line {line} {text:?} in {ps:?}");
     }

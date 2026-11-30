@@ -554,12 +554,14 @@ fn post_chain(
     let tonemap_bg = final_bg("ssx_post_tonemap", post.source);
     let composite_bg = final_bg("ssx_post_composite", if levels.fxaa_drawn() { &t.frame_aa } else { &t.frame });
     fullscreen_pass(&mut ctx, "ssx_post_tonemap", &t.frame, tonemap, &tonemap_bg);
-    if let Some(tonemap_buffer) = shader_buffers.get(&LDR_TONEMAP_BUFFER)
-        && !ldr.pre.items.is_empty()
-    {
+    if let Some(tonemap_buffer) = shader_buffers.get(&LDR_TONEMAP_BUFFER) {
+        // (the exposure copied every frame (the riders' boards' glows read it, a frame later), not only for the LDR
+        // translucents)
         let tonemap = &tonemap_buffer.buffer;
         ctx.command_encoder().copy_buffer_to_buffer(&t.exposure, 8, tonemap, LDR_TONEMAP_EXPOSURE_OFFSET, 4);
-        draw_ldr_translucents(world, &mut ctx, &ldr.pre, LDR_PIPELINE_LABEL, view_entity, depth, &t.frame);
+        if !ldr.pre.items.is_empty() {
+            draw_ldr_translucents(world, &mut ctx, &ldr.pre, LDR_PIPELINE_LABEL, view_entity, depth, &t.frame);
+        }
     }
     let fxaa = levels.fxaa_drawn().then(|| {
         let bind = binds.get(

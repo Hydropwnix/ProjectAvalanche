@@ -7,7 +7,9 @@ pub use super::glyph_cache::{AtlasRect, CachedGlyph, GlyphAtlas, GlyphCache, Ras
 use crate::geom::Mat2d;
 
 pub const TEXTURE_SIZE: u32 = 1024;
-pub const MAX_SLOT_HEIGHT: u32 = 48;
+// PORT(choice) (the Custom Event Menus mod): glyphs up to 192 pixels tall are drawn smoothed from the cache (the game's
+// 48 left big menu text at high resolutions to the unsmoothed outlines: jagged).
+pub const MAX_SLOT_HEIGHT: u32 = 192;
 pub const SLOT_PADDING: u32 = 2;
 pub const MAX_RASTER_SCALE: f32 = 1.0;
 pub const SIZE_CLASSES: [u32; 27] =
