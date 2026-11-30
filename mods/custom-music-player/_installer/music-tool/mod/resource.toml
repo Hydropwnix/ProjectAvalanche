@@ -1,0 +1,46 @@
+[resource]
+name = "custom-music"
+version = "2.5.0"
+title = "Custom Music Player"
+authors = ["Hydropwnix"]
+description = "Your own songs in the game's soundtrack, from a folder on your PC, with an in-game music player (F2): previous / play-pause / stop / next, shuffle and repeat, a volume slider, favorites, playlists, the game's own soundtrack on or off, and your songs or the game's in the menus. Songs added to the folder, removed from it or renamed come in by themselves while the game runs."
+api = 1
+type = "mod"
+
+[scripts]
+client = ["client/*.luau"]
+
+[files]
+include = ["lib/**"]
+
+[settings]
+# The overlay's size: 0.7 is 70% of the game's own full-size screens (0.3 to 1.5).
+menu_scale = 0.7
+# The player's switches as the game starts (all of them can be changed in the overlay).
+# game_soundtrack is written by Update Custom Music from its settings.txt.
+game_soundtrack = true
+shuffle = true
+# The "now playing" card while riding (it always shows in the menus; the player's setting remembers yours).
+popups_in_run = true
+# RACE IT! / TRICK IT! / SURVIVE IT! playlists play in their runs (the player's setting remembers yours).
+event_playlists = true
+# Your songs replace the game's music in the menus (needs music-player.patch in the game build).
+menu_music = true
+# The music's volume as the game first starts, 0 to 100 (needs music-volume.patch; the slider remembers yours).
+volume = 100
+
+[settings.keys]
+toggle = ["f2", "pad_rs"]
+up = ["up", "dp_up", "num_8"]
+down = ["down", "dp_down", "num_2"]
+decrease = ["left", "dp_left", "num_4"]
+increase = ["right", "dp_right", "num_6"]
+select = ["enter", "pad_a", "num_5"]
+back = ["bksp", "pad_b", "num_0"]
+# Removes the selected song from the player (it asks first). num_dec is the numpad's Del key, for builds without delete-key.patch.
+remove = ["del", "num_dec"]
+# A song's options (add to a playlist, a new playlist, favorite, delete): \ or Y on a song, or a right click.
+context = ["\\", "pad_y"]
+# The songs list's tabs (all songs, each playlist, then + New): [ and ], or LB and RB.
+prev_tab = ["[", "pad_lb"]
+next_tab = ["]", "pad_rb"]
