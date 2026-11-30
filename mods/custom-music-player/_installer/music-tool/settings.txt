@@ -1,0 +1,23 @@
+# Custom Music settings. Lines are  name = value ; # starts a comment.
+
+# The folder your songs are in (subfolders too). %USERPROFILE% and the like are filled in.
+songs_folder = %USERPROFILE%\Music\SSX Custom Music
+
+# When the game may draw your songs: races, trick events, survive events.
+race_it = yes
+trick_it = yes
+survive_it = yes
+
+# Also play them as the menus' music (after the first ride).
+menu = yes
+
+# Volume against the game's own songs (1.0 = the same).
+gain = 1.0
+
+# The sound quality songs are converted at, in kbit/s: 64 to 320 (320 = the best; M4A, AAC and the like are
+# converted to OGG; OGG, FLAC, WAV and MP3 play as they are). Lowered by itself (and MP3s converted too) when your
+# songs wouldn't fit in the game's mod music.
+quality = 320
+
+# How much mod music the game takes, in GB: 4 with the mod pack's game update, 1 without it.
+music_budget_gb = 4
