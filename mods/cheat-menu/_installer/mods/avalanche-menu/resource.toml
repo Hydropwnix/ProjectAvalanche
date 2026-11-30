@@ -1,0 +1,105 @@
+[resource]
+name = "avalanche-menu"
+version = "1.5.0"
+title = "Cheat Menu"
+authors = ["Hydropwnix"]
+description = "A single-player in-game cheat menu (F1 / L3): infinite credits, unlimited gear, unlimited rewind, keeping mods after a run, and any rider (or all of them) at any level from 1 to 15. Needs the game update that comes with it (run INSTALL.bat)."
+api = 1
+type = "mod"
+
+[scripts]
+client = ["client/*.luau"]
+
+[files]
+include = ["lib/**"]
+
+[settings]
+# The most credits given back when infinite credits is turned off (the game's limit).
+credit_limit = 999979999
+# Sets your credits to this, once (again whenever you change the number here); with infinite credits on, the credits
+# you get back when you turn them off. Leave it out (or comment it out) to keep your credits as they are.
+# set_credits = 10000
+# The highest level the level editor sets. Past the game's 10 (up to 20), the mod adds the extra levels.
+target_level = 15
+# The menu's size: 0.7 is 70% of the game's own full-size screens (0.3 to 1.5). It keeps to the window's height at any
+# resolution and sits against the window's right edge, ultrawide included.
+menu_scale = 0.7
+
+# Key bindings, keyboard and gamepad. The hints show the first keyboard key of each action, or the first gamepad
+# button once you press one on a gamepad.
+# up / down / left / right / space / enter / bksp, and on a gamepad the D-pad (the left stick works as the D-pad), A, B and
+# R3 (right stick click), are held from the game while the menu is open.
+# The mouse works too: point at an option to pick it, left click to choose or flip it, right click to go back, and
+# the wheel to scroll.
+# Other usable keys: f1-f8 f10-f12, num_0-num_9, num_add num_sub num_mul num_div num_dec,
+# b m o p u , . / ; ' [ ] - = ` \ insert pause scroll
+# Gamepad: dp_up dp_down dp_left dp_right pad_a pad_b pad_x pad_y pad_lb pad_rb pad_view pad_menu pad_ls pad_rs
+# The top-row digits 0-9 type an exact value on a number row, so don't map them here.
+[settings.keys]
+toggle = ["f1", "pad_ls"]
+up = ["up", "dp_up"]
+down = ["down", "dp_down"]
+decrease = ["left", "dp_left"]
+increase = ["right", "dp_right"]
+select = ["enter", "pad_a"]
+back = ["bksp", "pad_b"]
+
+# The slide switches' and the arrows' pictures.
+[add]
+"texture/switch_knob" = "icons/switch_knob.png"
+"texture/switch_line" = "icons/switch_line.png"
+"texture/switch_glow" = "icons/switch_glow.png"
+"texture/switch_track" = "icons/switch_track.png"
+"texture/arrow_up" = "icons/arrow_up.png"
+"texture/arrow_down" = "icons/arrow_down.png"
+"texture/arrow_left" = "icons/arrow_left.png"
+"texture/arrow_right" = "icons/arrow_right.png"
+"texture/glow_t" = "icons/glow_t.png"
+"texture/glow_b" = "icons/glow_b.png"
+"texture/glow_l" = "icons/glow_l.png"
+"texture/glow_r" = "icons/glow_r.png"
+"texture/glow_tl" = "icons/glow_tl.png"
+"texture/glow_tr" = "icons/glow_tr.png"
+"texture/glow_bl" = "icons/glow_bl.png"
+"texture/glow_br" = "icons/glow_br.png"
+"texture/hl_lines" = "icons/hl_lines.png"
+"texture/hl_smoke" = "icons/hl_smoke.png"
+# (the controller's buttons and the arrow keys in the key hints)
+"texture/btn_a" = "icons/btn_a.png"
+"texture/btn_b" = "icons/btn_b.png"
+"texture/btn_x" = "icons/btn_x.png"
+"texture/btn_y" = "icons/btn_y.png"
+"texture/btn_dpad" = "icons/btn_dpad.png"
+"texture/btn_ls" = "icons/btn_ls.png"
+"texture/btn_rs" = "icons/btn_rs.png"
+"texture/btn_plus" = "icons/btn_plus.png"
+"texture/btn_ps_circle" = "icons/btn_ps_circle.png"
+"texture/btn_ps_cross" = "icons/btn_ps_cross.png"
+"texture/btn_ps_dpad" = "icons/btn_ps_dpad.png"
+"texture/btn_ps_l3" = "icons/btn_ps_l3.png"
+"texture/btn_ps_r3" = "icons/btn_ps_r3.png"
+"texture/btn_ps_l1" = "icons/btn_ps_l1.png"
+"texture/btn_ps_r1" = "icons/btn_ps_r1.png"
+"texture/btn_ps_square" = "icons/btn_ps_square.png"
+"texture/btn_ps_triangle" = "icons/btn_ps_triangle.png"
+"texture/btn_lb" = "icons/btn_lb.png"
+"texture/btn_rb" = "icons/btn_rb.png"
+"texture/btn_lbracket" = "icons/btn_lbracket.png"
+"texture/btn_rbracket" = "icons/btn_rbracket.png"
+"texture/btn_bslash" = "icons/btn_bslash.png"
+"texture/btn_del" = "icons/btn_del.png"
+"texture/btn_arrows" = "icons/btn_arrows.png"
+"texture/btn_enter" = "icons/btn_enter.png"
+"texture/btn_bksp" = "icons/btn_bksp.png"
+"texture/btn_f1" = "icons/btn_f1.png"
+"texture/btn_f2" = "icons/btn_f2.png"
+"texture/btn_f3" = "icons/btn_f3.png"
+"texture/btn_f4" = "icons/btn_f4.png"
+"texture/btn_f5" = "icons/btn_f5.png"
+"texture/btn_f6" = "icons/btn_f6.png"
+"texture/btn_f7" = "icons/btn_f7.png"
+"texture/btn_f8" = "icons/btn_f8.png"
+"texture/btn_f9" = "icons/btn_f9.png"
+"texture/btn_f10" = "icons/btn_f10.png"
+"texture/btn_f11" = "icons/btn_f11.png"
+"texture/btn_f12" = "icons/btn_f12.png"
