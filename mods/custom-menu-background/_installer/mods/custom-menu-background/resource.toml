@@ -1,0 +1,88 @@
+[resource]
+name = "custom-menu-background"
+version = "1.3.0"
+title = "Custom Menu Background"
+authors = ["Hydropwnix"]
+description = "Your own picture or video behind the globe in the game's menus: press F3 on the main menu (the globe zoomed out), choose a file in Windows' file picker, and it shows at once (and every time the game starts). Every pick is saved, with a preview, in a list on the left to go back to. Videos are converted with ffmpeg when needed. Needs the game update that comes with it (run INSTALL.bat)."
+api = 1
+type = "mod"
+
+[scripts]
+client = ["client/*.luau"]
+
+[files]
+include = ["lib/**"]
+
+[settings]
+# The menu's size: 0.7 is 70% of the game's own full-size screens (0.3 to 1.5).
+menu_scale = 0.7
+
+# Key bindings, keyboard and gamepad. The hints show the first keyboard key of each action, or the first gamepad
+# button once you press one on a gamepad. The mouse works too: point, left click to choose, right click to go back.
+# Other usable keys: f1-f8 f10-f12, num_0-num_9, num_add num_sub num_mul num_div num_dec,
+# b m o p u , . / ; ' [ ] - = ` \ insert pause scroll
+# Two sticks together: "pad_ls+pad_rs" (L3+R3).
+# Gamepad: dp_up dp_down dp_left dp_right pad_a pad_b pad_x pad_y pad_lb pad_rb pad_view pad_menu pad_ls pad_rs
+[settings.keys]
+toggle = ["f3", "pad_ls+pad_rs"] # (L3+R3: both sticks clicked together)
+up = ["up", "dp_up"]
+down = ["down", "dp_down"]
+decrease = ["left", "dp_left"]
+increase = ["right", "dp_right"]
+select = ["enter", "pad_a"]
+back = ["bksp", "pad_b"]
+# A saved background's options (delete it); a right click works too.
+context = ["\\", "pad_y"]
+
+# The menu's pictures (its highlight, its switches and arrows).
+[add]
+"texture/hl_lines" = "icons/hl_lines.png"
+"texture/hl_smoke" = "icons/hl_smoke.png"
+"texture/arrow_up" = "icons/arrow_up.png"
+"texture/arrow_down" = "icons/arrow_down.png"
+"texture/switch_knob" = "icons/switch_knob.png"
+"texture/switch_line" = "icons/switch_line.png"
+"texture/switch_glow" = "icons/switch_glow.png"
+"texture/switch_track" = "icons/switch_track.png"
+"texture/check" = "icons/check.png"
+"texture/play" = "icons/play.png"
+"texture/pause" = "icons/pause.png"
+# (the controller's buttons and the arrow keys in the key hints)
+"texture/btn_a" = "icons/btn_a.png"
+"texture/btn_b" = "icons/btn_b.png"
+"texture/btn_x" = "icons/btn_x.png"
+"texture/btn_y" = "icons/btn_y.png"
+"texture/btn_dpad" = "icons/btn_dpad.png"
+"texture/btn_ls" = "icons/btn_ls.png"
+"texture/btn_rs" = "icons/btn_rs.png"
+"texture/btn_plus" = "icons/btn_plus.png"
+"texture/btn_ps_circle" = "icons/btn_ps_circle.png"
+"texture/btn_ps_cross" = "icons/btn_ps_cross.png"
+"texture/btn_ps_dpad" = "icons/btn_ps_dpad.png"
+"texture/btn_ps_l3" = "icons/btn_ps_l3.png"
+"texture/btn_ps_r3" = "icons/btn_ps_r3.png"
+"texture/btn_ps_l1" = "icons/btn_ps_l1.png"
+"texture/btn_ps_r1" = "icons/btn_ps_r1.png"
+"texture/btn_ps_square" = "icons/btn_ps_square.png"
+"texture/btn_ps_triangle" = "icons/btn_ps_triangle.png"
+"texture/btn_lb" = "icons/btn_lb.png"
+"texture/btn_rb" = "icons/btn_rb.png"
+"texture/btn_lbracket" = "icons/btn_lbracket.png"
+"texture/btn_rbracket" = "icons/btn_rbracket.png"
+"texture/btn_bslash" = "icons/btn_bslash.png"
+"texture/btn_del" = "icons/btn_del.png"
+"texture/btn_arrows" = "icons/btn_arrows.png"
+"texture/btn_enter" = "icons/btn_enter.png"
+"texture/btn_bksp" = "icons/btn_bksp.png"
+"texture/btn_f1" = "icons/btn_f1.png"
+"texture/btn_f2" = "icons/btn_f2.png"
+"texture/btn_f3" = "icons/btn_f3.png"
+"texture/btn_f4" = "icons/btn_f4.png"
+"texture/btn_f5" = "icons/btn_f5.png"
+"texture/btn_f6" = "icons/btn_f6.png"
+"texture/btn_f7" = "icons/btn_f7.png"
+"texture/btn_f8" = "icons/btn_f8.png"
+"texture/btn_f9" = "icons/btn_f9.png"
+"texture/btn_f10" = "icons/btn_f10.png"
+"texture/btn_f11" = "icons/btn_f11.png"
+"texture/btn_f12" = "icons/btn_f12.png"
