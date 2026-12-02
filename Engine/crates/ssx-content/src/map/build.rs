@@ -296,7 +296,7 @@ impl Builder<'_> {
                         "an object moves as its record says; only an own mesh takes ava_motion",
                     ));
                 }
-                if a.sound.is_some() && motion == PropMotion::Fixed {
+                if a.sound.is_some() && !matches!(motion, PropMotion::Knock | PropMotion::Break) {
                     return Err(self.err(
                         i,
                         "ava_sound",

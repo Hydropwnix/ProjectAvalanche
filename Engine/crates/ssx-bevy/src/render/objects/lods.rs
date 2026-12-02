@@ -119,6 +119,37 @@ pub(super) fn follow_map_props(
     }
 }
 
+// PORT(choice): a map's sky prop (ava_motion "sky") is drawn around the camera, as SSX Tricky draws its skybox.
+pub(super) fn follow_sky_props(
+    ride: Option<Res<crate::ride::Ride>>,
+    lods: Option<ResMut<ObjectLods>>,
+    cameras: Query<(&GlobalTransform, &Camera), With<Camera3d>>,
+    mut transforms: Query<&mut Transform, Without<Camera3d>>,
+) {
+    let (Some(ride), Some(mut lods)) = (ride, lods) else { return };
+    let Some(m) = ride.map.as_ref() else { return };
+    let Some(eye) =
+        cameras.iter().filter(|(_, c)| c.is_active).min_by_key(|(_, c)| c.order).map(|(g, _)| g.translation())
+    else {
+        return;
+    };
+    let lods = &mut *lods;
+    for p in m.moving.iter().filter(|p| p.motion == ssx_content::map::PropMotion::Sky) {
+        let Some(slots) = lods.by_position.get(&p.key) else { continue };
+        let pose = Transform { translation: eye + p.home.translation, ..p.home };
+        for &i in slots {
+            let slot = &mut lods.slots[i];
+            slot.current = pose;
+            (slot.centre, slot.radius) = transform_bounds(&lods.objects[slot.object], &slot.current);
+            for &(entity, _) in slot.entities.iter().flatten() {
+                if let Ok(mut t) = transforms.get_mut(entity) {
+                    *t = pose;
+                }
+            }
+        }
+    }
+}
+
 pub fn placement_transform(p: &Placement) -> Transform {
     let [x, y, z, w] = p.rotation;
     Transform {

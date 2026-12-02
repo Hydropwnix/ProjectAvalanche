@@ -430,6 +430,12 @@ fn own_mesh_props_are_knocked_or_broken_with_their_sound() {
                  \"ava_motion\":\"break\"}}}}"
             )),
             g.node(&format!("{{\"name\":\"post\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\"}}}}")),
+            g.node(&format!(
+                "{{\"name\":\"bar\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"gate\"}}}}"
+            )),
+            g.node(&format!(
+                "{{\"name\":\"sky\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"sky\"}}}}"
+            )),
         ]
     });
     let m = read(RACE, &scene).expect("reads");
@@ -440,7 +446,9 @@ fn own_mesh_props_are_knocked_or_broken_with_their_sound() {
         vec![
             (PropMotion::Knock, Some("pack:sound/bump".to_string())),
             (PropMotion::Break, None),
-            (PropMotion::Fixed, None)
+            (PropMotion::Fixed, None),
+            (PropMotion::Gate, None),
+            (PropMotion::Sky, None)
         ]
     );
     assert!(m.definition.ids().iter().any(|id| id.to_string() == "pack:sound/bump"));
@@ -456,7 +464,7 @@ fn own_mesh_props_are_knocked_or_broken_with_their_sound() {
             "{{\"name\":\"p\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"spin\"}}}}"
         ))]
     });
-    refused(RACE, &unknown, "one of fixed, knock, break");
+    refused(RACE, &unknown, "one of fixed, knock, break, gate, sky");
     let silent = race(|g| {
         let q = g.quad(1.0, 0.0);
         vec![g.node(&format!(

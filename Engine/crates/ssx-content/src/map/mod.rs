@@ -104,16 +104,20 @@ pub enum PropMotion {
     Fixed,
     Knock,
     Break,
+    Gate,
+    Sky,
 }
 
 impl PropMotion {
-    pub const NAMES: [&str; 3] = ["fixed", "knock", "break"];
+    pub const NAMES: [&str; 5] = ["fixed", "knock", "break", "gate", "sky"];
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "fixed" => Some(PropMotion::Fixed),
             "knock" => Some(PropMotion::Knock),
             "break" => Some(PropMotion::Break),
+            "gate" => Some(PropMotion::Gate),
+            "sky" => Some(PropMotion::Sky),
             _ => None,
         }
     }

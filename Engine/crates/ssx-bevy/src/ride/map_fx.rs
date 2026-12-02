@@ -11,6 +11,8 @@ use super::live::StartGate;
 const GO_SHOWN_S: f32 = 0.9;
 const LEAD_IN_S: f32 = 1.0;
 const VOICE: &str = "FE_Button_SFX_Voice";
+const FALLBACK_VOICES: [(&str, &str); 2] =
+    [("rider_speech_patch", "Rider_Speech_Voice"), ("chopper_speech_patch", "Chopper_Speech_Voice")];
 const RIDER_RADIUS: f32 = 0.6;
 const GRAVITY: f32 = 9.81;
 const KNOCK_COOL_DOWN_S: f32 = 0.35;
@@ -255,14 +257,28 @@ pub fn show_countdown(
 }
 
 fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: f32) {
-    let Some(draw) = sound.draw() else { return };
+    let Some(draw) = sound.draw() else {
+        warn!("map sound {}: nothing to draw", sound.id);
+        return;
+    };
     let volume = sound.volume * gain.clamp(0.0, 1.0);
+    let id = sound.id.clone();
     game.post(move |out, _| {
-        let Some(engine) = out.sfx.as_mut() else { return };
-        let Some((patch, v)) = engine.mixer.voice_table().values().find(|(_, v)| v == VOICE).cloned() else { return };
-        if let Some(h) = engine.mixer.start_package(&patch, &v, draw.sample, draw.pitch, volume, "map prop".into()) {
-            engine.mixer.release_when_ended(h);
+        let Some(engine) = out.sfx.as_mut() else {
+            warn!("map sound {id}: no sound effects engine");
+            return;
+        };
+        let table = engine.mixer.voice_table().values().find(|(_, v)| v == VOICE).cloned();
+        let tries = table.into_iter().chain(FALLBACK_VOICES.iter().map(|(p, v)| ((*p).to_string(), (*v).to_string())));
+        for (patch, v) in tries {
+            let label = format!("map {id}");
+            if let Some(h) = engine.mixer.start_package(&patch, &v, draw.sample.clone(), draw.pitch, volume, label) {
+                engine.mixer.release_when_ended(h);
+                info!("map sound {id}: playing on {patch}/{v} at {volume:.2}");
+                return;
+            }
         }
+        warn!("map sound {id}: no voice to play it on");
     });
 }
 
@@ -332,6 +348,17 @@ pub fn props(
     let MapProps { bodies, seed, .. } = &mut *props;
     for (b, p) in bodies.iter_mut().zip(&m.moving) {
         b.cool_down = (b.cool_down - dt).max(0.0);
+        match p.motion {
+            PropMotion::Gate => {
+                if b.broken == at_start {
+                    b.broken = !at_start;
+                    b.changed = true;
+                }
+                continue;
+            }
+            PropMotion::Sky | PropMotion::Fixed => continue,
+            PropMotion::Knock | PropMotion::Break => {}
+        }
         if b.broken {
             continue;
         }
@@ -356,8 +383,9 @@ pub fn props(
                     let floor = ground(centre).unwrap_or(centre.y - 3.0);
                     shards.orders.push((centre, p.half * p.home.scale, rider_v, floor));
                 }
-                PropMotion::Fixed => {}
+                PropMotion::Fixed | PropMotion::Gate | PropMotion::Sky => {}
             }
+            info!("map prop {} hit at {speed:.1} m/s ({:?})", p.node, p.motion);
             if let (Some(g), Some(s)) = (game.as_deref(), p.sound.clone())
                 && gain > 0.0
             {
@@ -400,6 +428,9 @@ pub fn props(
     let mut out = Vec::new();
     for (b, p) in bodies.iter_mut().zip(&m.moving) {
         b.changed = false;
+        if p.motion == PropMotion::Sky {
+            continue;
+        }
         let t = if b.broken {
             Transform { translation: p.home.translation, rotation: p.home.rotation, scale: Vec3::splat(1.0e-4) }
         } else {
