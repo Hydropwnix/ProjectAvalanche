@@ -10,6 +10,11 @@ use super::live::StartGate;
 
 const GO_SHOWN_S: f32 = 0.9;
 const LEAD_IN_S: f32 = 1.0;
+// a restart counts again almost at once (the first run's lead-in lets the level settle on screen)
+const RESTART_LEAD_IN_S: f32 = 0.35;
+// the push off the gate's handles at GO: a little speed along the start's heading
+const PUSH_OFF_SPEED: f32 = 4.5;
+const PUSH_OFF_S: f32 = 0.25;
 const VOICE: &str = "FE_Button_SFX_Voice";
 const FALLBACK_VOICES: [(&str, &str); 2] =
     [("rider_speech_patch", "Rider_Speech_Voice"), ("chopper_speech_patch", "Chopper_Speech_Voice")];
@@ -18,7 +23,7 @@ const GRAVITY: f32 = 9.81;
 const KNOCK_COOL_DOWN_S: f32 = 0.35;
 const REST_SPEED: f32 = 0.4;
 const SHARDS: usize = 28;
-const SHARD_LIFE_S: f32 = 1.8;
+const SHARD_LIFE_S: f32 = 4.0;
 const HEAR_M: f32 = 120.0;
 const LOST_BELOW_M: f32 = 300.0;
 const GATE_TIP_S: f32 = 0.35;
@@ -86,6 +91,10 @@ enum CountPhase {
 #[derive(Resource, Default)]
 pub struct CountdownState {
     phase: CountPhase,
+    /// The ride's step count last seen: it drops when the rider is put back at the start (a restart).
+    steps: u64,
+    /// The push off the gate still to give after GO (seconds of it left).
+    push: f32,
 }
 
 #[derive(Component)]
@@ -125,6 +134,8 @@ pub struct Shard {
     ground: f32,
     age: f32,
     material: Handle<StandardMaterial>,
+    resting: bool,
+    alpha: f32,
 }
 
 #[derive(Resource, Default)]
@@ -175,7 +186,25 @@ pub fn countdown(
         return;
     }
     let dt = time.delta_secs();
+    let restarted = ride.steps < state.steps;
+    state.steps = ride.steps;
+    if restarted && ride.state.start.is_some() {
+        info!("map countdown: a restart, counting again");
+        state.phase = CountPhase::Counting { elapsed: LEAD_IN_S - RESTART_LEAD_IN_S, said: -1 };
+        state.push = 0.0;
+    }
     if ride.state.start.is_none() {
+        if state.push > 0.0 {
+            // PORT(choice): the rider pushes off the start gate at GO: the countdown adds a little speed along the
+            // start's heading over its first moments (Tricky's riders pull themselves out of the gate).
+            let f = ride.state.traj_orientation * Vec3::Z;
+            let flat = Vec3::new(f.x, 0.0, f.z).normalize_or_zero();
+            let share = dt.min(state.push) / PUSH_OFF_S;
+            let add = flat * PUSH_OFF_SPEED * share;
+            ride.state.velocity += add;
+            ride.state.traj_velocity += add;
+            state.push -= dt;
+        }
         state.phase = match state.phase {
             CountPhase::Released { since } if since < GO_SHOWN_S => CountPhase::Released { since: since + dt },
             CountPhase::Released { .. } => CountPhase::Idle,
@@ -194,6 +223,7 @@ pub fn countdown(
                     play(g, s, 1.0);
                 }
                 info!("map countdown: GO after {:.1} s", setup.seconds);
+                state.push = PUSH_OFF_S;
                 CountPhase::Released { since: 0.0 }
             } else {
                 let whole = left.ceil() as i32;
@@ -207,7 +237,8 @@ pub fn countdown(
                 CountPhase::Counting { elapsed, said }
             }
         }
-        CountPhase::Released { since } => CountPhase::Released { since: since + dt },
+        CountPhase::Released { since } if since < 2.0 => CountPhase::Released { since: since + dt },
+        CountPhase::Released { .. } => CountPhase::Counting { elapsed: LEAD_IN_S - RESTART_LEAD_IN_S, said: -1 },
     };
     match state.phase {
         CountPhase::Counting { .. } => ride.start_gate = StartGate::Hold,
@@ -444,13 +475,17 @@ pub fn props(
             if spin.length_squared() > 0.0 {
                 b.rotation = (Quat::from_scaled_axis(spin) * b.rotation).normalize();
             }
+            // the body's lowest corner, not its origin, meets the ground: nothing is left hanging in the air
+            let low = lowest_corner(b.rotation, p.home.scale, p.centre, p.half);
+            let at = b.position + Vec3::Y * low.min(0.0);
             if b.position.y < p.home.translation.y - LOST_BELOW_M {
                 b.moving = false;
                 b.velocity = Vec3::ZERO;
-            } else if let Some(g) = ground(b.position)
-                && b.position.y < g
+            } else if let Some(g) =
+                ground(b.position.with_y(b.position.y + (p.half * p.home.scale).abs().max_element()))
+                && at.y < g
             {
-                b.position.y = g;
+                b.position.y += g - at.y;
                 if b.velocity.y < 0.0 {
                     b.velocity.y = -b.velocity.y * 0.35;
                 }
@@ -486,6 +521,20 @@ pub fn props(
         poses.version += 1;
         poses.poses = out;
     }
+}
+
+/// The height of a body's lowest bounding-box corner over its origin.
+fn lowest_corner(rotation: Quat, scale: Vec3, centre: Vec3, half: Vec3) -> f32 {
+    let mut low = f32::INFINITY;
+    for i in 0..8 {
+        let sign = Vec3::new(
+            if i & 1 == 0 { -1.0 } else { 1.0 },
+            if i & 2 == 0 { -1.0 } else { 1.0 },
+            if i & 4 == 0 { -1.0 } else { 1.0 },
+        );
+        low = low.min((rotation * (scale * (centre + half * sign))).y);
+    }
+    low
 }
 
 fn shard_mesh() -> Mesh {
@@ -528,7 +577,15 @@ pub fn spawn_shards(
             let rotation = Quat::from_scaled_axis(spread(s) * std::f32::consts::PI);
             commands.spawn((
                 Name::new("glass shard"),
-                Shard { velocity, spin: spread(s) * 12.0, ground, age: 0.0, material: material.clone() },
+                Shard {
+                    velocity,
+                    spin: spread(s) * 12.0,
+                    ground,
+                    age: 0.0,
+                    material: material.clone(),
+                    resting: false,
+                    alpha: 0.75,
+                },
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(material),
                 Transform { translation: centre + local, rotation, scale: Vec3::splat(size) },
@@ -545,10 +602,11 @@ pub fn move_shards(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut q: Query<(Entity, &mut Shard, &mut Transform)>,
 ) {
-    if ride.is_some_and(|r| r.paused) {
+    if ride.as_ref().is_some_and(|r| r.paused) {
         return;
     }
     let dt = time.delta_secs().min(0.05);
+    let world = ride.as_deref().map(Ride::world);
     for (e, mut s, mut t) in &mut q {
         s.age += dt;
         if s.age >= SHARD_LIFE_S {
@@ -556,20 +614,39 @@ pub fn move_shards(
             commands.entity(e).despawn();
             continue;
         }
-        s.velocity.y -= GRAVITY * dt;
-        t.translation += s.velocity * dt;
-        if t.translation.y < s.ground {
-            t.translation.y = s.ground;
-            s.velocity.y = -s.velocity.y * 0.3;
-            s.velocity.x *= 0.6;
-            s.velocity.z *= 0.6;
-            s.spin *= 0.5;
+        if s.resting {
+            // lying on the snow: only the fade goes on
+        } else {
+            s.velocity.y -= GRAVITY * dt;
+            s.velocity *= 1.0 - (0.4 * dt).min(0.5);
+            t.translation += s.velocity * dt;
+            // each piece finds the ground under itself (the break's own floor is only the first guess)
+            if let Some(w) = world.as_ref()
+                && let Some(h) = w.collision.ray_cast(t.translation + Vec3::Y * 1.5, Vec3::NEG_Y, 40.0)
+            {
+                s.ground = h.point.y + 0.02;
+            }
+            if t.translation.y < s.ground {
+                t.translation.y = s.ground;
+                s.velocity.y = -s.velocity.y * 0.25;
+                s.velocity.x *= 0.55;
+                s.velocity.z *= 0.55;
+                s.spin *= 0.4;
+                if s.velocity.length() < 0.8 {
+                    // settle flat on the ground, turned only about the vertical
+                    let (yaw, _, _) = t.rotation.to_euler(EulerRot::YXZ);
+                    t.rotation = Quat::from_rotation_y(yaw);
+                    s.resting = true;
+                }
+            }
+            if !s.resting {
+                let spin = s.spin * dt;
+                t.rotation = (Quat::from_scaled_axis(spin) * t.rotation).normalize();
+            }
         }
-        let spin = s.spin * dt;
-        t.rotation = (Quat::from_scaled_axis(spin) * t.rotation).normalize();
         let fade = (1.0 - (s.age - SHARD_LIFE_S * 0.5).max(0.0) / (SHARD_LIFE_S * 0.5)).clamp(0.0, 1.0);
         if let Some(mut m) = materials.get_mut(&s.material) {
-            m.base_color.set_alpha(0.75 * fade);
+            m.base_color.set_alpha(s.alpha * fade);
         }
     }
 }
