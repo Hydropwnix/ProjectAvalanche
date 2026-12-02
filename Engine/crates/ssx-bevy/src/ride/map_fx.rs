@@ -1,0 +1,517 @@
+use std::sync::Arc;
+
+use bevy::prelude::*;
+use bevy::text::FontSize;
+use ssx_assets::sfx_override::OverrideSound;
+use ssx_content::map::PropMotion;
+
+use super::Ride;
+use super::live::StartGate;
+
+const GO_SHOWN_S: f32 = 0.9;
+const LEAD_IN_S: f32 = 1.0;
+const VOICE: &str = "FE_Button_SFX_Voice";
+const RIDER_RADIUS: f32 = 0.6;
+const GRAVITY: f32 = 9.81;
+const KNOCK_COOL_DOWN_S: f32 = 0.35;
+const REST_SPEED: f32 = 0.4;
+const SHARDS: usize = 28;
+const SHARD_LIFE_S: f32 = 1.8;
+const HEAR_M: f32 = 120.0;
+const LOST_BELOW_M: f32 = 300.0;
+
+#[derive(Clone)]
+pub struct MapCountdown {
+    pub seconds: f32,
+    pub tick: Option<Arc<OverrideSound>>,
+    pub go: Option<Arc<OverrideSound>>,
+}
+
+impl std::fmt::Debug for MapCountdown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapCountdown")
+            .field("seconds", &self.seconds)
+            .field("tick", &self.tick.as_ref().map(|s| s.id.as_str()))
+            .field("go", &self.go.as_ref().map(|s| s.id.as_str()))
+            .finish()
+    }
+}
+
+#[derive(Clone)]
+pub struct MovingProp {
+    pub node: String,
+    pub motion: PropMotion,
+    pub key: [u32; 3],
+    pub home: Transform,
+    pub centre: Vec3,
+    pub radius: f32,
+    pub half: Vec3,
+    pub sound: Option<Arc<OverrideSound>>,
+}
+
+impl std::fmt::Debug for MovingProp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MovingProp")
+            .field("node", &self.node)
+            .field("motion", &self.motion)
+            .field("home", &self.home)
+            .field("radius", &self.radius)
+            .field("sound", &self.sound.as_ref().map(|s| s.id.as_str()))
+            .finish()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum CountPhase {
+    #[default]
+    Idle,
+    Counting {
+        elapsed: f32,
+        said: i32,
+    },
+    Released {
+        since: f32,
+    },
+}
+
+#[derive(Resource, Default)]
+pub struct CountdownState {
+    phase: CountPhase,
+}
+
+#[derive(Component)]
+pub struct CountdownText;
+
+#[derive(Clone, Copy, Debug)]
+struct PropBody {
+    position: Vec3,
+    rotation: Quat,
+    velocity: Vec3,
+    spin: Vec3,
+    moving: bool,
+    broken: bool,
+    cool_down: f32,
+    changed: bool,
+}
+
+#[derive(Resource, Default)]
+pub struct MapProps {
+    map: Option<(ssx_content::ContentId, usize)>,
+    bodies: Vec<PropBody>,
+    at_start: bool,
+    seed: u64,
+}
+
+#[derive(Resource, Default)]
+pub struct MapPropPoses {
+    pub version: u64,
+    pub poses: Vec<([u32; 3], Transform)>,
+}
+
+#[derive(Component)]
+pub struct Shard {
+    velocity: Vec3,
+    spin: Vec3,
+    ground: f32,
+    age: f32,
+    material: Handle<StandardMaterial>,
+}
+
+#[derive(Resource, Default)]
+pub struct ShardOrders {
+    orders: Vec<(Vec3, Vec3, Vec3, f32)>,
+    mesh: Option<Handle<Mesh>>,
+}
+
+fn rider_is_online(live: &Option<Res<crate::shell::live::LiveSession>>) -> bool {
+    live.is_some()
+}
+
+// PORT(choice): a map may hold its riders at the start for a countdown (map.toml countdown_s) and then give the GO
+// itself, the way an online round's start does; the console's disc events start with the helicopter or the player's
+// own GO and have no counted start; online rounds keep the server's start.
+pub fn hold(
+    ride: Option<ResMut<Ride>>,
+    live: Option<Res<crate::shell::live::LiveSession>>,
+    state: Res<CountdownState>,
+) {
+    let Some(mut ride) = ride else { return };
+    if rider_is_online(&live) || ride.state.start.is_none() {
+        return;
+    }
+    if ride.map.as_ref().is_some_and(|m| m.countdown.is_some())
+        && matches!(state.phase, CountPhase::Idle | CountPhase::Counting { .. })
+    {
+        ride.start_gate = StartGate::Hold;
+    }
+}
+
+pub fn countdown(
+    ride: Option<ResMut<Ride>>,
+    live: Option<Res<crate::shell::live::LiveSession>>,
+    mut state: ResMut<CountdownState>,
+    time: Res<Time>,
+    game: Option<Res<crate::audio::music::GameAudio>>,
+) {
+    let Some(mut ride) = ride else { return };
+    if ride.is_added() {
+        state.phase = CountPhase::Idle;
+    }
+    if rider_is_online(&live) {
+        return;
+    }
+    let Some(setup) = ride.map.as_ref().and_then(|m| m.countdown.clone()) else { return };
+    let dt = time.delta_secs();
+    if ride.state.start.is_none() {
+        state.phase = match state.phase {
+            CountPhase::Released { since } if since < GO_SHOWN_S => CountPhase::Released { since: since + dt },
+            CountPhase::Released { .. } => CountPhase::Idle,
+            _ => CountPhase::Idle,
+        };
+        return;
+    }
+    let total = LEAD_IN_S + setup.seconds;
+    state.phase = match state.phase {
+        CountPhase::Idle => CountPhase::Counting { elapsed: 0.0, said: -1 },
+        CountPhase::Counting { elapsed, said } => {
+            let elapsed = elapsed + dt;
+            let left = total - elapsed;
+            if left <= 0.0 {
+                if let (Some(g), Some(s)) = (game.as_deref(), setup.go.clone()) {
+                    play(g, s, 1.0);
+                }
+                info!("map countdown: GO after {:.1} s", setup.seconds);
+                CountPhase::Released { since: 0.0 }
+            } else {
+                let whole = left.ceil() as i32;
+                let mut said = said;
+                if elapsed >= LEAD_IN_S && whole != said && whole <= setup.seconds.ceil() as i32 {
+                    if let (Some(g), Some(s)) = (game.as_deref(), setup.tick.clone()) {
+                        play(g, s, 1.0);
+                    }
+                    said = whole;
+                }
+                CountPhase::Counting { elapsed, said }
+            }
+        }
+        CountPhase::Released { since } => CountPhase::Released { since: since + dt },
+    };
+    match state.phase {
+        CountPhase::Counting { .. } => ride.start_gate = StartGate::Hold,
+        CountPhase::Released { .. } if ride.go_step.is_none() && ride.start_gate == StartGate::Hold => {
+            ride.start_gate = StartGate::Go { pressed: false };
+        }
+        _ => {}
+    }
+}
+
+pub fn spawn_countdown_text(mut commands: Commands) {
+    commands.spawn((
+        CountdownText,
+        Text::default(),
+        TextFont { font_size: FontSize::Px(150.0), ..default() },
+        TextLayout::no_wrap().with_justify(Justify::Center),
+        TextColor(Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            top: percent(30),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        GlobalZIndex(i32::MAX - 1),
+        Pickable::IGNORE,
+        Visibility::Hidden,
+    ));
+}
+
+pub fn show_countdown(
+    ride: Option<Res<Ride>>,
+    state: Res<CountdownState>,
+    mut q: Query<(&mut Text, &mut TextFont, &mut TextColor, &mut Visibility), With<CountdownText>>,
+) {
+    let Ok((mut text, mut font, mut colour, mut vis)) = q.single_mut() else { return };
+    let seconds = ride.as_deref().and_then(|r| r.map.as_ref()).and_then(|m| m.countdown.as_ref()).map(|c| c.seconds);
+    let (shown, scale, tint) = match (state.phase, seconds) {
+        (CountPhase::Counting { elapsed, .. }, Some(s)) if elapsed >= LEAD_IN_S => {
+            let left = LEAD_IN_S + s - elapsed;
+            let frac = left - left.floor();
+            (format!("{}", left.ceil() as i32), 1.0 + 0.35 * frac, Color::srgb(1.0, 0.85, 0.2))
+        }
+        (CountPhase::Released { since }, Some(_)) if since < GO_SHOWN_S => {
+            ("GO!".to_string(), 1.2 + 0.4 * (1.0 - since / GO_SHOWN_S), Color::srgb(0.3, 1.0, 0.4))
+        }
+        _ => (String::new(), 1.0, Color::WHITE),
+    };
+    let want = if shown.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+    if *vis != want {
+        *vis = want;
+    }
+    if text.0 != shown {
+        text.0 = shown;
+    }
+    font.font_size = FontSize::Px(120.0 * scale);
+    colour.0 = tint;
+}
+
+fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: f32) {
+    let Some(draw) = sound.draw() else { return };
+    let volume = sound.volume * gain.clamp(0.0, 1.0);
+    game.post(move |out, _| {
+        let Some(engine) = out.sfx.as_mut() else { return };
+        let Some((patch, v)) = engine.mixer.voice_table().values().find(|(_, v)| v == VOICE).cloned() else { return };
+        if let Some(h) = engine.mixer.start_package(&patch, &v, draw.sample, draw.pitch, volume, "map prop".into()) {
+            engine.mixer.release_when_ended(h);
+        }
+    });
+}
+
+fn hash01(seed: &mut u64) -> f32 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    (*seed >> 40) as f32 / (1u64 << 24) as f32
+}
+
+fn spread(seed: &mut u64) -> Vec3 {
+    Vec3::new(hash01(seed) * 2.0 - 1.0, hash01(seed) * 2.0 - 1.0, hash01(seed) * 2.0 - 1.0)
+}
+
+fn body_of(p: &MovingProp) -> PropBody {
+    PropBody {
+        position: p.home.translation,
+        rotation: p.home.rotation,
+        velocity: Vec3::ZERO,
+        spin: Vec3::ZERO,
+        moving: false,
+        broken: false,
+        cool_down: 0.0,
+        changed: true,
+    }
+}
+
+// PORT(choice): a map's knocked and broken props move on the client only, outside the deterministic simulation (a
+// rewind or a ghost does not replay them, and the rider is not slowed); the console's knockable objects are disc
+// rigid bodies driven by their controllers.
+#[allow(clippy::too_many_arguments)]
+pub fn props(
+    ride: Option<Res<Ride>>,
+    mut props: ResMut<MapProps>,
+    mut poses: ResMut<MapPropPoses>,
+    mut shards: ResMut<ShardOrders>,
+    time: Res<Time>,
+    game: Option<Res<crate::audio::music::GameAudio>>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+) {
+    let Some(ride) = ride else { return };
+    let Some(m) = ride.map.as_ref() else { return };
+    if m.moving.is_empty() {
+        return;
+    }
+    let key = (m.id.clone(), m.moving.len());
+    if ride.is_added() || props.map.as_ref() != Some(&key) {
+        props.bodies = m.moving.iter().map(body_of).collect();
+        props.map = Some(key);
+        props.seed = 0x9E37_79B9_7F4A_7C15;
+    }
+    let dt = time.delta_secs().min(0.05);
+    let at_start = ride.state.start.is_some();
+    if at_start && !props.at_start {
+        for (b, p) in props.bodies.iter_mut().zip(&m.moving) {
+            if b.moving || b.broken || b.position != p.home.translation {
+                *b = body_of(p);
+            }
+        }
+    }
+    props.at_start = at_start;
+    let rider = ride.state.traj;
+    let rider_v = ride.state.velocity;
+    let ear = cameras.iter().next().map_or(rider, GlobalTransform::translation);
+    let world = ride.world();
+    let ground = |p: Vec3| world.collision.ray_cast(p + Vec3::Y * 2.0, Vec3::NEG_Y, 60.0).map(|h| h.point.y);
+    let MapProps { bodies, seed, .. } = &mut *props;
+    for (b, p) in bodies.iter_mut().zip(&m.moving) {
+        b.cool_down = (b.cool_down - dt).max(0.0);
+        if b.broken {
+            continue;
+        }
+        let centre = b.position + b.rotation * (p.home.scale * p.centre);
+        let local = b.rotation.inverse() * (rider - centre);
+        let reach = (p.half * p.home.scale).abs() + Vec3::splat(RIDER_RADIUS);
+        let near = rider.distance(centre) <= p.radius + RIDER_RADIUS && local.abs().cmple(reach).all();
+        if near && !ride.rewinding && !at_start && b.cool_down == 0.0 {
+            let speed = rider_v.length();
+            let gain = (speed / 15.0).clamp(0.25, 1.0) * (1.0 - ear.distance(centre) / HEAR_M).clamp(0.0, 1.0);
+            match p.motion {
+                PropMotion::Knock => {
+                    let away = (centre - rider).with_y(0.0).normalize_or(rider_v.with_y(0.0).normalize_or(Vec3::X));
+                    b.velocity = rider_v * 0.8 + away * (3.0 + 0.2 * speed) + Vec3::Y * (2.5 + 0.12 * speed);
+                    b.spin = spread(seed) * (2.0 + 0.2 * speed);
+                    b.moving = true;
+                    b.cool_down = KNOCK_COOL_DOWN_S;
+                }
+                PropMotion::Break => {
+                    b.broken = true;
+                    b.changed = true;
+                    let floor = ground(centre).unwrap_or(centre.y - 3.0);
+                    shards.orders.push((centre, p.half * p.home.scale, rider_v, floor));
+                }
+                PropMotion::Fixed => {}
+            }
+            if let (Some(g), Some(s)) = (game.as_deref(), p.sound.clone())
+                && gain > 0.0
+            {
+                play(g, s, gain);
+            }
+        }
+        if b.moving {
+            b.velocity.y -= GRAVITY * dt;
+            b.velocity *= 1.0 - (0.6 * dt).min(0.5);
+            b.position += b.velocity * dt;
+            let spin = b.spin * dt;
+            if spin.length_squared() > 0.0 {
+                b.rotation = (Quat::from_scaled_axis(spin) * b.rotation).normalize();
+            }
+            if b.position.y < p.home.translation.y - LOST_BELOW_M {
+                b.moving = false;
+                b.velocity = Vec3::ZERO;
+            } else if let Some(g) = ground(b.position)
+                && b.position.y < g
+            {
+                b.position.y = g;
+                if b.velocity.y < 0.0 {
+                    b.velocity.y = -b.velocity.y * 0.35;
+                }
+                b.velocity.x *= 0.82;
+                b.velocity.z *= 0.82;
+                b.spin *= 0.75;
+                if b.velocity.length() < REST_SPEED {
+                    b.moving = false;
+                    b.velocity = Vec3::ZERO;
+                    b.spin = Vec3::ZERO;
+                }
+            }
+            b.changed = true;
+        }
+    }
+    if !bodies.iter().any(|b| b.changed) {
+        return;
+    }
+    let mut out = Vec::new();
+    for (b, p) in bodies.iter_mut().zip(&m.moving) {
+        b.changed = false;
+        let t = if b.broken {
+            Transform { translation: p.home.translation, rotation: p.home.rotation, scale: Vec3::splat(1.0e-4) }
+        } else {
+            Transform { translation: b.position, rotation: b.rotation, scale: p.home.scale }
+        };
+        out.push((p.key, t));
+    }
+    if !out.is_empty() {
+        poses.version += 1;
+        poses.poses = out;
+    }
+}
+
+fn shard_mesh() -> Mesh {
+    let positions = vec![[-0.5, 0.0, -0.3], [0.5, 0.0, -0.4], [0.0, 0.0, 0.6]];
+    Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 3])
+        .with_inserted_indices(bevy::mesh::Indices::U32(vec![0, 1, 2]))
+}
+
+pub fn spawn_shards(
+    mut commands: Commands,
+    mut orders: ResMut<ShardOrders>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut seed: Local<u64>,
+) {
+    if orders.orders.is_empty() {
+        return;
+    }
+    if *seed == 0 {
+        *seed = 0x2545_F491_4F6C_DD1D;
+    }
+    let mesh = orders.mesh.get_or_insert_with(|| meshes.add(shard_mesh())).clone();
+    for (centre, half, rider_v, ground) in std::mem::take(&mut orders.orders) {
+        for _ in 0..SHARDS {
+            let s = &mut *seed;
+            let local = spread(s) * half.max(Vec3::splat(0.2));
+            let velocity = rider_v * (0.45 + 0.3 * hash01(s)) + spread(s) * 4.0 + Vec3::Y * (1.5 + 3.0 * hash01(s));
+            let size = 0.15 + 0.45 * hash01(s);
+            let tint = 0.75 + 0.25 * hash01(s);
+            let material = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.7 * tint, 0.88 * tint, 1.0, 0.75),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                double_sided: true,
+                ..default()
+            });
+            let rotation = Quat::from_scaled_axis(spread(s) * std::f32::consts::PI);
+            commands.spawn((
+                Name::new("glass shard"),
+                Shard { velocity, spin: spread(s) * 12.0, ground, age: 0.0, material: material.clone() },
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                Transform { translation: centre + local, rotation, scale: Vec3::splat(size) },
+                Visibility::Inherited,
+            ));
+        }
+    }
+}
+
+pub fn move_shards(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(Entity, &mut Shard, &mut Transform)>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    for (e, mut s, mut t) in &mut q {
+        s.age += dt;
+        if s.age >= SHARD_LIFE_S {
+            materials.remove(&s.material);
+            commands.entity(e).despawn();
+            continue;
+        }
+        s.velocity.y -= GRAVITY * dt;
+        t.translation += s.velocity * dt;
+        if t.translation.y < s.ground {
+            t.translation.y = s.ground;
+            s.velocity.y = -s.velocity.y * 0.3;
+            s.velocity.x *= 0.6;
+            s.velocity.z *= 0.6;
+            s.spin *= 0.5;
+        }
+        let spin = s.spin * dt;
+        t.rotation = (Quat::from_scaled_axis(spin) * t.rotation).normalize();
+        let fade = (1.0 - (s.age - SHARD_LIFE_S * 0.5).max(0.0) / (SHARD_LIFE_S * 0.5)).clamp(0.0, 1.0);
+        if let Some(mut m) = materials.get_mut(&s.material) {
+            m.base_color.set_alpha(0.75 * fade);
+        }
+    }
+}
+
+pub fn clear_shards(mut commands: Commands, q: Query<Entity, With<Shard>>) {
+    for e in &q {
+        commands.entity(e).despawn();
+    }
+}
+
+pub fn register(app: &mut App) {
+    let riding = resource_exists::<Ride>;
+    app.init_resource::<CountdownState>()
+        .init_resource::<MapProps>()
+        .init_resource::<MapPropPoses>()
+        .init_resource::<ShardOrders>()
+        .add_systems(FixedUpdate, hold.before(super::RideStepSet).run_if(riding))
+        .add_systems(Update, countdown.before(super::RideStepSet).run_if(riding))
+        .add_systems(FixedUpdate, props.after(super::RideStepSet).run_if(riding))
+        .add_systems(Update, (spawn_shards, move_shards).chain().after(super::RideStepSet).run_if(riding))
+        .add_systems(Update, show_countdown.after(super::RideStepSet).run_if(riding))
+        .add_systems(Update, clear_shards.run_if(not(riding)))
+        .add_systems(crate::shell::level::LevelStartup, spawn_countdown_text.run_if(riding));
+}

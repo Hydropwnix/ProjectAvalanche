@@ -38,10 +38,12 @@ struct Ava {
     marker: Option<ContentId>,
     ao: Option<f32>,
     material: Option<ContentId>,
+    motion: Option<PropMotion>,
+    sound: Option<ContentId>,
     keys: Vec<&'static str>,
 }
 
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 14] = [
     "ava_type",
     "ava_surface",
     "ava_group",
@@ -54,6 +56,8 @@ const KEYS: [&str; 12] = [
     "ava_marker",
     "ava_ao",
     "ava_material",
+    "ava_motion",
+    "ava_sound",
 ];
 
 fn name_of(v: &Value) -> Result<String, String> {
@@ -125,6 +129,11 @@ fn ava(text: Option<&str>) -> Result<Ava, (String, String)> {
             "ava_marker" => a.marker = Some(id_value(v, crate::id::Kind::Marker).map_err(field)?),
             "ava_ao" => a.ao = Some(float_in(v, 0.0, MAX_AO).map_err(field)?),
             "ava_material" => a.material = Some(id_value(v, crate::id::Kind::Material).map_err(field)?),
+            "ava_motion" => match v.as_str().and_then(PropMotion::parse) {
+                Some(m) => a.motion = Some(m),
+                None => return Err(field(format!("one of {}", PropMotion::NAMES.join(", ")))),
+            },
+            "ava_sound" => a.sound = Some(id_value(v, crate::id::Kind::Sound).map_err(field)?),
             _ => {}
         }
         a.keys.push(key);
@@ -135,7 +144,7 @@ fn ava(text: Option<&str>) -> Result<Ava, (String, String)> {
 fn reads(ty: &str) -> &'static [&'static str] {
     match ty {
         "terrain" => &["ava_surface", "ava_material"],
-        "prop" => &["ava_object", "ava_ao", "ava_material"],
+        "prop" => &["ava_object", "ava_ao", "ava_material", "ava_motion", "ava_sound"],
         "collision" => &["ava_surface", "ava_group"],
         "rail" => &["ava_surface", "ava_hidden", "ava_material"],
         "spawn" => &["ava_slot"],
@@ -279,9 +288,25 @@ impl Builder<'_> {
                         "an object's materials are its record's (only an own mesh takes one)",
                     ));
                 }
+                let motion = a.motion.unwrap_or_default();
+                if motion != PropMotion::Fixed && matches!(look, PropLook::Object(_)) {
+                    return Err(self.err(
+                        i,
+                        "ava_motion",
+                        "an object moves as its record says; only an own mesh takes ava_motion",
+                    ));
+                }
+                if a.sound.is_some() && motion == PropMotion::Fixed {
+                    return Err(self.err(
+                        i,
+                        "ava_sound",
+                        "a prop's sound plays when it is knocked or broken (ava_motion)",
+                    ));
+                }
                 let placement = place(self)?;
                 let (ao, gltf_node, material) = (a.ao.unwrap_or(1.0), n.index, a.material.clone());
-                self.def.props.push(Prop { node: path, look, placement, ao, gltf_node, material });
+                let sound = a.sound.clone();
+                self.def.props.push(Prop { node: path, look, placement, ao, gltf_node, material, motion, sound });
             }
             "spawn" => {
                 let slot =

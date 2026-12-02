@@ -94,6 +94,29 @@ pub struct Prop {
     pub ao: f32,
     pub gltf_node: usize,
     pub material: Option<ContentId>,
+    pub motion: PropMotion,
+    pub sound: Option<ContentId>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PropMotion {
+    #[default]
+    Fixed,
+    Knock,
+    Break,
+}
+
+impl PropMotion {
+    pub const NAMES: [&str; 3] = ["fixed", "knock", "break"];
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "fixed" => Some(PropMotion::Fixed),
+            "knock" => Some(PropMotion::Knock),
+            "break" => Some(PropMotion::Break),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,7 +189,8 @@ impl MapDefinition {
         let materials = self.terrain.iter().filter_map(|t| t.material.clone());
         let materials = materials.chain(self.props.iter().filter_map(|p| p.material.clone()));
         let materials = materials.chain(self.rails.iter().filter_map(|r| r.material.clone()));
-        objects.chain(self.markers.iter().map(|m| m.marker.clone())).chain(materials).collect()
+        let sounds = self.props.iter().filter_map(|p| p.sound.clone());
+        objects.chain(self.markers.iter().map(|m| m.marker.clone())).chain(materials).chain(sounds).collect()
     }
 
     pub fn volume_count(&self) -> usize {

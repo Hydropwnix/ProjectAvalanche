@@ -78,6 +78,8 @@ fn the_triangle_cap_counts_the_placed_objects() {
         ao: 1.0,
         gltf_node: 0,
         material: None,
+        motion: ssx_content::map::PropMotion::Fixed,
+        sound: None,
     });
     let mut c = CollisionWorld::default();
     let err = add_map_collision(&mut c, &map.definition, &template_objects()).expect_err("unresolved");
@@ -263,6 +265,8 @@ fn map_entities_are_placed_as_scene_instances_and_hostile_ones_refused() {
         ao: 1.0,
         gltf_node: i,
         material: None,
+        motion: ssx_content::map::PropMotion::Fixed,
+        sound: None,
     };
     let objects: BTreeMap<_, _> = [
         object("pack:object/flare", Some("ssx:script/scripts/ok"), Some(body)),

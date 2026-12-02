@@ -31,6 +31,7 @@ mod hud;
 mod key_player;
 mod latch;
 pub mod live;
+pub mod map_fx;
 mod map_intro;
 pub mod rumble;
 mod scripted;
@@ -97,6 +98,8 @@ pub struct MapRide {
     pub mode: Option<MapRideMode>,
     pub heli: Option<std::sync::Arc<ssx_physics::map::MapHeli>>,
     pub placed: Vec<(u32, u32, ssx_assets::track_objects::Placement)>,
+    pub countdown: Option<map_fx::MapCountdown>,
+    pub moving: Vec<map_fx::MovingProp>,
 }
 
 #[derive(Clone, Debug)]
@@ -148,6 +151,8 @@ impl MapRide {
             mode: None,
             heli: None,
             placed: Vec::new(),
+            countdown: None,
+            moving: Vec::new(),
         }
     }
 
@@ -654,6 +659,7 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(Update, world_render.after(place_rider))
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
         .add_systems(Update, outro_fade.after(place_rider).run_if(riding));
+    map_fx::register(app);
     crate::camera::chase::register(app);
     crate::render::avalanche::register(app);
     rider_visual::register(app);

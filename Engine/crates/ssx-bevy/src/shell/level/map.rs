@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use bevy::prelude::{info, warn};
+use bevy::prelude::{Quat, Transform, Vec3, info, warn};
 use ssx_assets::content::GameContent;
 use ssx_assets::content::track_packages::Usage;
 use ssx_content::ContentId;
@@ -279,6 +279,7 @@ fn map_ride(
             _ => None,
         })
         .collect();
+    (map_ride.countdown, map_ride.moving) = map_fx_setup(&content, m);
     let track_name = m.base.as_ref().map_or_else(|| m.map.id.path().to_string(), |b| b.track.clone());
     let w = RideWorld {
         world: level.world,
@@ -294,6 +295,80 @@ fn map_ride(
     let (setup, decision) = ride_setup(cli, character, big_root, Some(&lighting.level), w)?;
     let load = ride::prepare(setup, big_root, Some(lighting))?;
     Ok((load, decision))
+}
+
+fn map_sound(
+    content: &GameContent,
+    map: &ssx_content::ContentId,
+    id: &Option<ssx_content::ContentId>,
+) -> Option<std::sync::Arc<ssx_assets::sfx_override::OverrideSound>> {
+    let id = id.as_ref()?;
+    content.script_sound(id).inspect_err(|e| warn!("map {map}: the sound {id} does not play: {e}")).ok()
+}
+
+fn map_fx_setup(
+    content: &GameContent,
+    m: &ResolvedMap,
+) -> (Option<ride::map_fx::MapCountdown>, Vec<ride::map_fx::MovingProp>) {
+    let id = &m.map.id;
+    let value = &m.map.value;
+    let countdown = value.toml.countdown.as_ref().map(|c| {
+        info!("map {id}: a countdown of {} s at the start", c.seconds);
+        ride::map_fx::MapCountdown {
+            seconds: c.seconds,
+            tick: map_sound(content, id, &c.tick_sound),
+            go: map_sound(content, id, &c.go_sound),
+        }
+    });
+    let mut moving = Vec::new();
+    let mut own = 0;
+    for p in &value.definition.props {
+        let k = own;
+        if matches!(p.look, ssx_content::map::PropLook::Mesh { .. }) {
+            own += 1;
+        } else {
+            continue;
+        }
+        if p.motion == ssx_content::map::PropMotion::Fixed {
+            continue;
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+        if let Some(meshes) = &value.props {
+            let range = meshes.ranges.get(k).cloned().unwrap_or_default();
+            let parts = meshes.model.lods.first().map(|l| &l.parts[..]).unwrap_or_default();
+            for part in parts.iter().enumerate().filter(|(i, _)| range.contains(i)).map(|(_, part)| part) {
+                for v in &part.mesh.positions {
+                    (lo, hi) = (lo.min(Vec3::from_array(*v)), hi.max(Vec3::from_array(*v)));
+                }
+            }
+        }
+        if !lo.is_finite() || !hi.is_finite() {
+            warn!("map {id}: the moving prop {} has no vertices", p.node);
+            continue;
+        }
+        let [x, y, z, w] = p.placement.rotation;
+        let home = Transform {
+            translation: Vec3::from_array(p.placement.position),
+            rotation: Quat::from_xyzw(x, y, z, w).normalize(),
+            scale: Vec3::from_array(p.placement.scale),
+        };
+        let half = (hi - lo) / 2.0;
+        let radius = (half * home.scale).length().max(0.3);
+        moving.push(ride::map_fx::MovingProp {
+            node: p.node.clone(),
+            motion: p.motion,
+            key: p.placement.position.map(f32::to_bits),
+            home,
+            centre: (lo + hi) / 2.0,
+            radius,
+            half,
+            sound: map_sound(content, id, &p.sound),
+        });
+    }
+    if !moving.is_empty() {
+        info!("map {id}: {} props that are knocked or broken", moving.len());
+    }
+    (countdown, moving)
 }
 
 fn map_markers(content: &GameContent, def: &ssx_content::map::MapDefinition) -> Result<Vec<ride::MapMarker>> {

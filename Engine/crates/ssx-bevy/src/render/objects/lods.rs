@@ -92,6 +92,33 @@ pub(super) fn follow_bodies(
     }
 }
 
+pub(super) fn follow_map_props(
+    poses: Option<Res<crate::ride::map_fx::MapPropPoses>>,
+    lods: Option<ResMut<ObjectLods>>,
+    mut transforms: Query<&mut Transform>,
+    mut seen: Local<u64>,
+) {
+    let (Some(poses), Some(mut lods)) = (poses, lods) else { return };
+    if poses.version == *seen {
+        return;
+    }
+    *seen = poses.version;
+    let lods = &mut *lods;
+    for (key, pose) in &poses.poses {
+        let Some(slots) = lods.by_position.get(key) else { continue };
+        for &i in slots {
+            let slot = &mut lods.slots[i];
+            slot.current = *pose;
+            (slot.centre, slot.radius) = transform_bounds(&lods.objects[slot.object], &slot.current);
+            for &(entity, _) in slot.entities.iter().flatten() {
+                if let Ok(mut t) = transforms.get_mut(entity) {
+                    *t = slot.current;
+                }
+            }
+        }
+    }
+}
+
 pub fn placement_transform(p: &Placement) -> Transform {
     let [x, y, z, w] = p.rotation;
     Transform {

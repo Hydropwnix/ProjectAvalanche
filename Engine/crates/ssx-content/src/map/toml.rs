@@ -66,17 +66,27 @@ pub struct MapToml {
     pub time_limit_s: Option<f32>,
     pub intro: Intro,
     pub midground: Option<ContentId>,
+    pub countdown: Option<Countdown>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Countdown {
+    pub seconds: f32,
+    pub tick_sound: Option<ContentId>,
+    pub go_sound: Option<ContentId>,
 }
 
 impl MapToml {
     pub fn ids(&self) -> Vec<ContentId> {
         let ids = [&self.base, &self.lighting, &self.sky, &self.postfx, &self.music, &self.midground];
-        ids.into_iter().flatten().cloned().collect()
+        let sounds = self.countdown.iter().flat_map(|c| [&c.tick_sound, &c.go_sound]);
+        ids.into_iter().chain(sounds).flatten().cloned().collect()
     }
 }
 
 pub const MAX_TIME_LIMIT_S: f64 = 3_599.999;
 pub const MAX_TITLE_CHARS: usize = 64;
+pub const MAX_COUNTDOWN_S: f64 = 10.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,6 +102,9 @@ pub struct RawMapTable {
     pub(crate) time_limit_s: Option<toml::Spanned<f64>>,
     pub(crate) intro: Option<toml::Spanned<String>>,
     pub(crate) midground: Option<toml::Spanned<String>>,
+    pub(crate) countdown_s: Option<toml::Spanned<f64>>,
+    pub(crate) countdown_sound: Option<toml::Spanned<String>>,
+    pub(crate) go_sound: Option<toml::Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -253,8 +266,44 @@ pub fn parse_toml(bytes: &[u8]) -> Result<MapToml, Vec<Problem>> {
         }
         Some(id)
     });
+    let countdown_seconds = match &m.countdown_s {
+        Some(t) if t.get_ref().is_finite() && *t.get_ref() >= 1.0 && *t.get_ref() <= MAX_COUNTDOWN_S => {
+            Some(*t.get_ref() as f32)
+        }
+        Some(t) => {
+            at(t.span(), format!("countdown_s: 1 to {MAX_COUNTDOWN_S} seconds"));
+            None
+        }
+        None => None,
+    };
+    let tick_sound = m.countdown_sound.as_ref().and_then(|s| id_of(s, Kind::Sound, "countdown_sound", &mut at));
+    let go_sound = m.go_sound.as_ref().and_then(|s| id_of(s, Kind::Sound, "go_sound", &mut at));
+    if m.countdown_s.is_none()
+        && let Some(s) = m.countdown_sound.as_ref().or(m.go_sound.as_ref())
+    {
+        at(s.span(), "countdown_sound and go_sound play with a countdown: set countdown_s".into());
+    }
+    if intro == Intro::Heli
+        && let Some(t) = &m.countdown_s
+    {
+        at(t.span(), "countdown_s: a map starting in the helicopter has the drop, not a countdown".into());
+    }
+    let countdown = countdown_seconds.map(|seconds| Countdown { seconds, tick_sound, go_sound });
     if problems.is_empty() {
-        Ok(MapToml { title, scene, base, modes, lighting, sky, postfx, music, time_limit_s, intro, midground })
+        Ok(MapToml {
+            title,
+            scene,
+            base,
+            modes,
+            lighting,
+            sky,
+            postfx,
+            music,
+            time_limit_s,
+            intro,
+            midground,
+            countdown,
+        })
     } else {
         problems.sort();
         Err(problems)
