@@ -106,10 +106,12 @@ pub enum PropMotion {
     Break,
     Gate,
     Sky,
+    /// A countdown lamp: hidden until the map's countdown reaches its stage (1 at the first count, the last at GO).
+    Lamp(u8),
 }
 
 impl PropMotion {
-    pub const NAMES: [&str; 5] = ["fixed", "knock", "break", "gate", "sky"];
+    pub const NAMES: [&str; 9] = ["fixed", "knock", "break", "gate", "sky", "lamp1", "lamp2", "lamp3", "lamp4"];
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -118,6 +120,10 @@ impl PropMotion {
             "break" => Some(PropMotion::Break),
             "gate" => Some(PropMotion::Gate),
             "sky" => Some(PropMotion::Sky),
+            "lamp1" => Some(PropMotion::Lamp(1)),
+            "lamp2" => Some(PropMotion::Lamp(2)),
+            "lamp3" => Some(PropMotion::Lamp(3)),
+            "lamp4" => Some(PropMotion::Lamp(4)),
             _ => None,
         }
     }

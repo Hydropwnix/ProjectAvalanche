@@ -25,6 +25,9 @@ const GATE_TIP_S: f32 = 0.35;
 const GATE_TIP_RAD: f32 = 1.48;
 const GATE_GONE_S: f32 = 1.2;
 const SOUND_GAIN: f32 = 3.0;
+// a hit is the rider's own, so it is heard at nearly full strength whatever the speed or the camera's distance
+const HIT_GAIN: f32 = 7.0;
+const HIT_FLOOR: f32 = 0.7;
 
 #[derive(Clone)]
 pub struct MapCountdown {
@@ -269,7 +272,7 @@ fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: 
         warn!("map sound {}: nothing to draw", sound.id);
         return;
     };
-    let volume = sound.volume * gain.clamp(0.0, 1.0) * SOUND_GAIN;
+    let volume = sound.volume * gain.max(0.0) * SOUND_GAIN;
     let id = sound.id.clone();
     game.post(move |out, _| {
         let Some(engine) = out.sfx.as_mut() else {
@@ -288,6 +291,19 @@ fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: 
         }
         warn!("map sound {id}: no voice to play it on");
     });
+}
+
+/// How many of the countdown's lamps are lit: one more at each count, the last at GO; all of them once the riders are
+/// away, none before the count.
+fn lamp_stage(phase: CountPhase, seconds: Option<f32>, at_start: bool) -> u8 {
+    let Some(seconds) = seconds else { return 4 };
+    match phase {
+        CountPhase::Counting { said, .. } if said > 0 => (seconds.ceil() as i32 - said + 1).clamp(0, 3) as u8,
+        CountPhase::Counting { .. } => 0,
+        CountPhase::Released { .. } => 4,
+        CountPhase::Idle if at_start => 0,
+        CountPhase::Idle => 4,
+    }
 }
 
 fn hash01(seed: &mut u64) -> f32 {
@@ -327,6 +343,7 @@ pub fn props(
     time: Res<Time>,
     game: Option<Res<crate::audio::music::GameAudio>>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
+    count: Res<CountdownState>,
 ) {
     let Some(ride) = ride else { return };
     let Some(m) = ride.map.as_ref() else { return };
@@ -357,10 +374,19 @@ pub fn props(
     let ear = cameras.iter().next().map_or(rider, GlobalTransform::translation);
     let world = ride.world();
     let ground = |p: Vec3| world.collision.ray_cast(p + Vec3::Y * 2.0, Vec3::NEG_Y, 60.0).map(|h| h.point.y);
+    let lit = lamp_stage(count.phase, m.countdown.as_ref().map(|c| c.seconds), at_start);
     let MapProps { bodies, seed, .. } = &mut *props;
     for (b, p) in bodies.iter_mut().zip(&m.moving) {
         b.cool_down = (b.cool_down - dt).max(0.0);
         match p.motion {
+            PropMotion::Lamp(stage) => {
+                let off = stage > lit;
+                if b.broken != off {
+                    b.broken = off;
+                    b.changed = true;
+                }
+                continue;
+            }
             PropMotion::Gate => {
                 if at_start || b.broken {
                     continue;
@@ -385,7 +411,8 @@ pub fn props(
         let near = rider.distance(centre) <= p.radius + RIDER_RADIUS && local.abs().cmple(reach).all();
         if near && !ride.rewinding && !at_start && b.cool_down == 0.0 {
             let speed = rider_v.length();
-            let gain = (speed / 15.0).clamp(0.25, 1.0) * (1.0 - ear.distance(centre) / HEAR_M).clamp(0.0, 1.0);
+            let near_ear = (1.0 - ear.distance(centre) / HEAR_M).clamp(0.0, 1.0);
+            let gain = ((speed / 12.0).clamp(HIT_FLOOR, 1.0) * near_ear.max(HIT_FLOOR)).min(1.0);
             match p.motion {
                 PropMotion::Knock => {
                     let away = (centre - rider).with_y(0.0).normalize_or(rider_v.with_y(0.0).normalize_or(Vec3::X));
@@ -400,13 +427,13 @@ pub fn props(
                     let floor = ground(centre).unwrap_or(centre.y - 3.0);
                     shards.orders.push((centre, p.half * p.home.scale, rider_v, floor));
                 }
-                PropMotion::Fixed | PropMotion::Gate | PropMotion::Sky => {}
+                PropMotion::Fixed | PropMotion::Gate | PropMotion::Sky | PropMotion::Lamp(_) => {}
             }
             info!("map prop {} hit at {speed:.1} m/s ({:?})", p.node, p.motion);
             if let (Some(g), Some(s)) = (game.as_deref(), p.sound.clone())
                 && gain > 0.0
             {
-                play(g, s, gain);
+                play(g, s, gain * HIT_GAIN / SOUND_GAIN);
             }
         }
         if b.moving {

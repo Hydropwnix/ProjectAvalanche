@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use ssx_physics::collision::{CollisionWorld, Hit};
 
 use super::collision::sweep_hits;
-use super::{CAMERA_TYPE_NORMAL, Chase, Snapshot, StepContext};
+use super::{CAMERA_TYPE_NORMAL, Chase, Snapshot, StepContext, WARP_HINGE_OFFSET};
 use crate::camera::graph::Inputs;
 use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 
@@ -64,7 +64,15 @@ impl ReplayCamera {
         let ctx = StepContext { collision, steps: 0, exec: None, playback: None };
         let view =
             Snapshot { position: view.position, rotation: view.rotation, fov_deg: view.fov_deg, near: view.near };
-        let chase = Chase::without_nis(ctx, level_start, CAMERA_TYPE_NORMAL, &first.inputs(), view, 0.0, None);
+        let chase = Chase::without_nis(
+            ctx,
+            level_start + WARP_HINGE_OFFSET,
+            CAMERA_TYPE_NORMAL,
+            &first.inputs(),
+            view,
+            0.0,
+            None,
+        );
         Self { chase }
     }
 

@@ -436,6 +436,9 @@ fn own_mesh_props_are_knocked_or_broken_with_their_sound() {
             g.node(&format!(
                 "{{\"name\":\"sky\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"sky\"}}}}"
             )),
+            g.node(&format!(
+                "{{\"name\":\"lamp\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"lamp2\"}}}}"
+            )),
         ]
     });
     let m = read(RACE, &scene).expect("reads");
@@ -448,7 +451,8 @@ fn own_mesh_props_are_knocked_or_broken_with_their_sound() {
             (PropMotion::Break, None),
             (PropMotion::Fixed, None),
             (PropMotion::Gate, None),
-            (PropMotion::Sky, None)
+            (PropMotion::Sky, None),
+            (PropMotion::Lamp(2), None)
         ]
     );
     assert!(m.definition.ids().iter().any(|id| id.to_string() == "pack:sound/bump"));
