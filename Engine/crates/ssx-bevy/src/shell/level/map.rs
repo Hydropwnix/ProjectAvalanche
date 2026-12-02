@@ -55,8 +55,15 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
         Some(ShadingArg::Material) => terrain::Shading::Vertex(terrain::ColorMode::Material),
         _ => terrain::Shading::Textured(terrain::map_textured(&big_root, base_track.as_deref(), &materials)?),
     };
+    let behind_spawn =
+        map.value.definition.spawns.iter().find(|s| s.slot == 0).filter(|_| spec.camera.is_none()).map(|s| {
+            let at = Vec3::from_array(s.position);
+            let ahead = (Quat::from_array(s.rotation).normalize() * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+            (at - ahead * START_CAMERA_BACK + Vec3::Y * START_CAMERA_UP, at + ahead * START_CAMERA_AHEAD)
+        });
+    let (start_eye, start_look) = behind_spawn.map_or((spec.camera, spec.look_at), |(e, l)| (Some(e), Some(l)));
     let camera = camera::CameraStart {
-        pose: camera::initial_pose(&track, spec.camera, spec.look_at, spec.aspect),
+        pose: camera::initial_pose(&track, start_eye, start_look, spec.aspect),
         bounds: track.bounds,
     };
     let lighting = map_lighting(&big_root, &content, &resolved, &name)?;
@@ -296,6 +303,10 @@ fn map_ride(
     let load = ride::prepare(setup, big_root, Some(lighting))?;
     Ok((load, decision))
 }
+
+const START_CAMERA_BACK: f32 = 5.5;
+const START_CAMERA_UP: f32 = 2.2;
+const START_CAMERA_AHEAD: f32 = 12.0;
 
 fn map_sound(
     content: &GameContent,

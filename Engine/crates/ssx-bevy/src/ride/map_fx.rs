@@ -21,6 +21,10 @@ const SHARDS: usize = 28;
 const SHARD_LIFE_S: f32 = 1.8;
 const HEAR_M: f32 = 120.0;
 const LOST_BELOW_M: f32 = 300.0;
+const GATE_TIP_S: f32 = 0.35;
+const GATE_TIP_RAD: f32 = 1.48;
+const GATE_GONE_S: f32 = 1.2;
+const SOUND_GAIN: f32 = 3.0;
 
 #[derive(Clone)]
 pub struct MapCountdown {
@@ -94,6 +98,7 @@ struct PropBody {
     broken: bool,
     cool_down: f32,
     changed: bool,
+    opening: f32,
 }
 
 #[derive(Resource, Default)]
@@ -264,7 +269,7 @@ fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: 
         warn!("map sound {}: nothing to draw", sound.id);
         return;
     };
-    let volume = sound.volume * gain.clamp(0.0, 1.0);
+    let volume = sound.volume * gain.clamp(0.0, 1.0) * SOUND_GAIN;
     let id = sound.id.clone();
     game.post(move |out, _| {
         let Some(engine) = out.sfx.as_mut() else {
@@ -306,6 +311,7 @@ fn body_of(p: &MovingProp) -> PropBody {
         broken: false,
         cool_down: 0.0,
         changed: true,
+        opening: -1.0,
     }
 }
 
@@ -340,7 +346,7 @@ pub fn props(
     let at_start = ride.state.start.is_some();
     if at_start && !props.at_start {
         for (b, p) in props.bodies.iter_mut().zip(&m.moving) {
-            if b.moving || b.broken || b.position != p.home.translation {
+            if b.moving || b.broken || b.position != p.home.translation || b.rotation != p.home.rotation {
                 *b = body_of(p);
             }
         }
@@ -356,10 +362,15 @@ pub fn props(
         b.cool_down = (b.cool_down - dt).max(0.0);
         match p.motion {
             PropMotion::Gate => {
-                if b.broken == at_start {
-                    b.broken = !at_start;
-                    b.changed = true;
+                if at_start || b.broken {
+                    continue;
                 }
+                b.opening = b.opening.max(0.0) + dt;
+                let tip = (b.opening / GATE_TIP_S).min(1.0);
+                let eased = 1.0 - (1.0 - tip) * (1.0 - tip);
+                b.rotation = p.home.rotation * Quat::from_rotation_x(-GATE_TIP_RAD * eased);
+                b.broken = b.opening >= GATE_GONE_S;
+                b.changed = true;
                 continue;
             }
             PropMotion::Sky | PropMotion::Fixed => continue,
@@ -550,7 +561,7 @@ pub fn register(app: &mut App) {
         .init_resource::<ShardOrders>()
         .add_systems(FixedUpdate, hold.before(super::RideStepSet).run_if(riding))
         .add_systems(Update, countdown.before(super::RideStepSet).run_if(riding))
-        .add_systems(FixedUpdate, props.after(super::RideStepSet).run_if(riding))
+        .add_systems(Update, props.after(super::RideStepSet).run_if(riding))
         .add_systems(Update, (spawn_shards, move_shards).chain().after(super::RideStepSet).run_if(riding))
         .add_systems(Update, show_countdown.after(super::RideStepSet).run_if(riding))
         .add_systems(Update, clear_shards.run_if(not(riding)))
