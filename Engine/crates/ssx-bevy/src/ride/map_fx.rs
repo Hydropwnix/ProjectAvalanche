@@ -163,6 +163,9 @@ pub fn countdown(
         return;
     }
     let Some(setup) = ride.map.as_ref().and_then(|m| m.countdown.clone()) else { return };
+    if ride.paused {
+        return;
+    }
     let dt = time.delta_secs();
     if ride.state.start.is_none() {
         state.phase = match state.phase {
@@ -330,6 +333,9 @@ pub fn props(
         props.map = Some(key);
         props.seed = 0x9E37_79B9_7F4A_7C15;
     }
+    if ride.paused {
+        return;
+    }
     let dt = time.delta_secs().min(0.05);
     let at_start = ride.state.start.is_some();
     if at_start && !props.at_start {
@@ -496,10 +502,14 @@ pub fn spawn_shards(
 
 pub fn move_shards(
     mut commands: Commands,
+    ride: Option<Res<Ride>>,
     time: Res<Time>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut q: Query<(Entity, &mut Shard, &mut Transform)>,
 ) {
+    if ride.is_some_and(|r| r.paused) {
+        return;
+    }
     let dt = time.delta_secs().min(0.05);
     for (e, mut s, mut t) in &mut q {
         s.age += dt;
