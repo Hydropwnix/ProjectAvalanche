@@ -123,11 +123,13 @@ pub(super) fn animate_rider(
         Option<Res<super::map_fx::CountdownState>>,
         Option<ResMut<super::gate_hold::GateRock>>,
     ),
+    (pads, keys): (Query<&Gamepad>, Res<ButtonInput<KeyCode>>),
 ) {
     let Some(mut rig) = rig else { return };
     let frac = (ride.render_time * SIM_HZ - (ride.steps as f32 - 1.0)).clamp(0.0, 1.0);
     let input = AnimInput { state: &ride.state, frac, roots: (ride.prev.traj, ride.curr.traj) };
-    let hold = super::gate_hold::frame_hold(&ride, count.as_ref(), rock.as_mut(), &time);
+    let stick = super::gate_hold::rock_stick(&pads, &keys);
+    let hold = super::gate_hold::frame_hold(&ride, count.as_ref(), rock.as_mut(), &time, stick);
     rider_skin::animate(&mut rig, &input, &mut transforms, hold.as_ref());
 }
 

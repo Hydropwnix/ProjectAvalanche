@@ -1,10 +1,11 @@
-//! A map's start gate held through the countdown (`gate_handles` in its map.toml): the rider is drawn with the
-//! board pointing out of the gate, the upper body turned down the lanes and both hands on the gate's handles; the
-//! stick rocks the rider back and forth in the booth, and at GO the hands let go as the rider pushes out.
+//! A map's start gate held through the countdown (`gate_handles` in its map.toml): the rider is drawn standing on
+//! the snow with the board pointing out of the gate, the upper body leaning down the lanes and both hands on the
+//! gate's handles; the stick rocks the rider back and forth in the booth, and at GO the hands let go as the rider
+//! pushes out (the countdown's push, map_fx).
 //!
-// PORT(choice): drawn only, over the game's own level-start pose (its ready loop and GO clip), for a map that names
-// its gate's handles: SSX 2012 starts every drop from the helicopter or standing, and has no gate start; the ride
-// itself (its start, the GO clip, the push) is the game's, so a replay, a ghost or another rider is not changed.
+// PORT(choice): the hold is drawn over the game's own level-start pose (its ready loop), for a map that names its
+// gate's handles: SSX 2012 starts every drop from the helicopter or standing and has no gate start. The ride's own
+// part is in map_fx: the ready loop turned to point the board out of the gate, and the GO handed straight to riding.
 use bevy::math::{Quat, Vec3};
 use bevy::prelude::{Res, ResMut, Resource, Time};
 use ssx_formats::crsf::SceneGraph;
@@ -19,6 +20,10 @@ const ROCK_M: f32 = 0.22;
 const ROCK_FOLLOW: f32 = 7.0;
 /// The upper body's most turn towards the lanes (radians), shared down the spine.
 const MAX_TWIST: f32 = 1.35;
+/// The upper body's lean towards the handles (radians, about the hips' side to side).
+const LEAN: f32 = 0.3;
+/// How far the drawn board may be put down onto (or up out of) the snow under it (metres).
+const MAX_SNAP_M: f32 = 0.8;
 /// After GO: the hands let go over this window (s, from GO), the body's turn over the later one.
 const HANDS_GO: (f32, f32) = (0.08, 0.3);
 const BODY_GO: (f32, f32) = (0.2, 0.75);
@@ -42,6 +47,8 @@ pub struct HoldPose {
     pub hands: f32,
     /// Along `heading`, metres.
     pub rock: f32,
+    /// The snow under the spawn: the board is drawn on it.
+    pub ground: Option<f32>,
 }
 
 #[derive(Resource, Default)]
@@ -51,7 +58,7 @@ pub struct GateRock {
 }
 
 /// This frame's hold, if the player's ride is at a gate start (or just leaving it).
-pub fn hold_pose(ride: &Ride, count: &CountdownState, rock: &mut GateRock, dt: f32) -> Option<HoldPose> {
+pub fn hold_pose(ride: &Ride, count: &CountdownState, rock: &mut GateRock, stick: f32, dt: f32) -> Option<HoldPose> {
     let handles = ride.map.as_ref()?.gate?;
     let heading = flat(ride.spawn_heading())?;
     let (body, hands) = match (ride.state.start.is_some(), count.released_for()) {
@@ -65,13 +72,14 @@ pub fn hold_pose(ride: &Ride, count: &CountdownState, rock: &mut GateRock, dt: f
     }
     let dt = if ride.paused { 0.0 } else { dt };
     rock.clock += dt;
-    let stick = ssx_physics::graph::stick_axes(ride.state.stick_prev).y;
     let target = if ride.state.start.is_some() { stick.clamp(-1.0, 1.0) * ROCK_M } else { 0.0 };
     rock.rock += (target - rock.rock) * (dt * ROCK_FOLLOW).min(1.0);
     let sway = SWAY.0 * (rock.clock * SWAY.1 * std::f32::consts::TAU).sin();
     let left = Vec3::Y.cross(heading);
     let at = ride.spawn.0;
-    let place = |h: [f32; 3]| at + left * h[0] + Vec3::Y * h[1] + heading * h[2];
+    let ground = ride.world().collision.ray_cast(at + Vec3::Y * 1.5, Vec3::NEG_Y, 6.0).map(|h| h.point.y);
+    let floor = ground.unwrap_or(at.y);
+    let place = |h: [f32; 3]| Vec3::new(at.x, floor, at.z) + left * h[0] + Vec3::Y * h[1] + heading * h[2];
     Some(HoldPose {
         heading,
         board: flat(ride.state.heading).unwrap_or(heading),
@@ -79,6 +87,7 @@ pub fn hold_pose(ride: &Ride, count: &CountdownState, rock: &mut GateRock, dt: f
         body,
         hands,
         rock: rock.rock + sway * body,
+        ground,
     })
 }
 
@@ -90,6 +99,12 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
     let pivot = records[hips].p;
     let turn = Quat::from_rotation_y(yaw);
     let shift = pose.heading * pose.rock * pose.body;
+    // stood on the snow: the ready loop's root is the helicopter's, a little off the ground
+    let snap = match (pose.ground, rig.find("Board").and_then(|b| records.get(b))) {
+        (Some(g), Some(b)) if (g - b.p.y).abs() < MAX_SNAP_M => (g - b.p.y) * pose.body,
+        _ => 0.0,
+    };
+    let shift = shift + Vec3::Y * snap;
     for r in records.iter_mut() {
         r.p = pivot + turn * (r.p - pivot) + shift;
         r.q = (turn * r.q).normalize();
@@ -103,6 +118,11 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
         let spine: Vec<usize> = SPINE.iter().filter_map(|n| rig.find(n)).filter(|&i| i < records.len()).collect();
         for &j in &spine {
             let q = Quat::from_rotation_y(twist / spine.len() as f32);
+            rotate_subtree(rig, records, j, records[j].p, q);
+        }
+        // and leaning down the lanes, towards the handles
+        if let Some(&j) = spine.first() {
+            let q = Quat::from_axis_angle(Vec3::Y.cross(pose.heading), LEAN * pose.body);
             rotate_subtree(rig, records, j, records[j].p, q);
         }
     }
@@ -166,7 +186,7 @@ fn flat(v: Vec3) -> Option<Vec3> {
 }
 
 /// The turn about +Y from a to b (flat), -π..π.
-fn signed_yaw(a: Vec3, b: Vec3) -> f32 {
+pub(crate) fn signed_yaw(a: Vec3, b: Vec3) -> f32 {
     let (a, b) = (Vec3::new(a.x, 0.0, a.z), Vec3::new(b.x, 0.0, b.z));
     a.cross(b).y.atan2(a.dot(b))
 }
@@ -182,9 +202,24 @@ pub(super) fn frame_hold(
     count: Option<&Res<CountdownState>>,
     rock: Option<&mut ResMut<GateRock>>,
     time: &Time,
+    stick: f32,
 ) -> Option<HoldPose> {
     let (count, rock) = (count?, rock?);
-    hold_pose(ride, count, rock, time.delta_secs())
+    hold_pose(ride, count, rock, stick, time.delta_secs())
+}
+
+/// The rocking's stick: the pads' left stick forward and back, or W / S and the arrow keys (the ride's own input is
+/// held at the start).
+pub(super) fn rock_stick(
+    pads: &bevy::prelude::Query<&bevy::input::gamepad::Gamepad>,
+    keys: &bevy::input::ButtonInput<bevy::prelude::KeyCode>,
+) -> f32 {
+    use bevy::prelude::KeyCode;
+    let pad = pads.iter().map(|p| p.left_stick().y).fold(0.0f32, |a, y| if y.abs() > a.abs() { y } else { a });
+    let key = f32::from(u8::from(keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)))
+        - f32::from(u8::from(keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)));
+    let s = if pad.abs() > 0.2 { pad } else { key };
+    s.clamp(-1.0, 1.0)
 }
 
 #[cfg(test)]
@@ -198,6 +233,54 @@ mod tests {
         assert!((q * a).distance(b) < 1e-5, "{:?}", q * a);
         let q = Quat::from_rotation_y(signed_yaw(b, a));
         assert!((q * b).distance(a) < 1e-5);
+    }
+
+    fn rig() -> (SceneGraph, Vec<JointRecord>) {
+        use ssx_formats::crsf::{NodeKind, SceneNode};
+        let mut nodes = Vec::new();
+        let mut recs = Vec::new();
+        let mut node = |name: &str, parent: Option<usize>, p: [f32; 3]| {
+            nodes.push(SceneNode {
+                parent,
+                child_count: 0,
+                name: name.into(),
+                unk_a: 0,
+                flags: 0,
+                attributes: None,
+                unk_group_flag: 1,
+                kind: NodeKind::Group,
+            });
+            recs.push(JointRecord { s: Vec3::ONE, q: Quat::IDENTITY, p: Vec3::from_array(p) });
+            nodes.len() - 1
+        };
+        let hips = node("Hips", None, [0.0, 1.0, 0.0]);
+        let s = node("Spine", Some(hips), [0.0, 1.2, 0.0]);
+        for (side, x) in [("Left", 1.0f32), ("Right", -1.0)] {
+            let a = node(&format!("{side}Arm"), Some(s), [0.2 * x, 1.45, 0.0]);
+            let b = node(&format!("{side}ForeArm"), Some(a), [0.25 * x, 1.2, 0.0]);
+            let c = node(&format!("{side}Hand"), Some(b), [0.28 * x, 0.95, 0.0]);
+            node(&format!("{side}Finger"), Some(c), [0.29 * x, 0.88, 0.0]);
+        }
+        (SceneGraph { nodes }, recs)
+    }
+
+    #[test]
+    fn the_hands_reach_the_handles() {
+        let (rig, mut recs) = rig();
+        let handles = [Vec3::new(0.3, 1.15, 0.3), Vec3::new(-0.3, 1.15, 0.3)];
+        let pose =
+            HoldPose { heading: Vec3::Z, board: Vec3::Z, handles, body: 1.0, hands: 1.0, rock: 0.0, ground: None };
+        let before = recs.clone();
+        apply(&rig, &mut recs, &pose);
+        for (k, n) in ["LeftHand", "RightHand"].into_iter().enumerate() {
+            let i = rig.find(n).unwrap();
+            assert!(recs[i].p.distance(handles[k]) < 0.02, "{n} at {:?}, not {:?}", recs[i].p, handles[k]);
+            let (a, b) =
+                (rig.find(&n.replace("Hand", "Arm")).unwrap(), rig.find(&n.replace("Hand", "ForeArm")).unwrap());
+            let len = |r: &[JointRecord], x: usize, y: usize| r[x].p.distance(r[y].p);
+            assert!((len(&recs, a, b) - len(&before, a, b)).abs() < 1e-4, "the upper arm keeps its length");
+            assert!((len(&recs, b, i) - len(&before, b, i)).abs() < 1e-4, "the forearm keeps its length");
+        }
     }
 
     #[test]

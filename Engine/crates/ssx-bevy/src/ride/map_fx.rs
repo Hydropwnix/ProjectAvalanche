@@ -14,7 +14,7 @@ const LEAD_IN_S: f32 = 1.0;
 const RESTART_LEAD_IN_S: f32 = 0.35;
 // the push off the gate's handles at GO: a little speed along the start's heading (km/h; the rider's velocity is in
 // metres per step)
-const PUSH_OFF_KMH: f32 = 8.0;
+const PUSH_OFF_KMH: f32 = 10.0;
 const PUSH_OFF_S: f32 = 0.25;
 const VOICE: &str = "FE_Button_SFX_Voice";
 const FALLBACK_VOICES: [(&str, &str); 2] =
@@ -171,6 +171,16 @@ pub fn hold(
     if rider_is_online(&live) || ride.state.start.is_none() {
         return;
     }
+    // PORT(choice): at a map's start gate (gate_handles) the ready loop is turned so the board points out of the
+    // gate (the game's ready loop stands it across the slope, for the GO clip's turn and jump off the helicopter)
+    if ride.map.as_ref().is_some_and(|m| m.gate.is_some()) {
+        let yaw = super::gate_hold::signed_yaw(ride.state.heading, ride.spawn_heading());
+        if let Some(ls) = ride.state.start.as_mut().filter(|l| l.idle() && l.intro.is_none())
+            && yaw.abs() > 0.005
+        {
+            ls.orientation = (Quat::from_rotation_y(yaw) * ls.orientation).normalize();
+        }
+    }
     if ride.map.as_ref().is_some_and(|m| m.countdown.is_some())
         && matches!(state.phase, CountPhase::Idle | CountPhase::Counting { .. })
     {
@@ -251,8 +261,17 @@ pub fn countdown(
         CountPhase::Released { since } if since < 2.0 => CountPhase::Released { since: since + dt },
         CountPhase::Released { .. } => CountPhase::Counting { elapsed: LEAD_IN_S - RESTART_LEAD_IN_S, said: -1 },
     };
+    let gate = ride.map.as_ref().is_some_and(|m| m.gate.is_some());
     match state.phase {
         CountPhase::Counting { .. } => ride.start_gate = StartGate::Hold,
+        // PORT(choice): out of a start gate the rider goes straight to riding from the ready loop, board first, with
+        // the push; the GO clip is the helicopter's jump, turning the board across the run in the air
+        CountPhase::Released { .. } if gate && ride.go_step.is_none() => {
+            ride.start_gate = StartGate::Free;
+            if let Some(ls) = ride.state.start.as_mut().filter(|l| l.idle()) {
+                ls.request_stop = true;
+            }
+        }
         CountPhase::Released { .. } if ride.go_step.is_none() && ride.start_gate == StartGate::Hold => {
             ride.start_gate = StartGate::Go { pressed: false };
         }

@@ -128,3 +128,18 @@ fn the_level_starts_ballistic_ray_is_the_airs() {
     assert_ne!(air, ground, "the test world's air and ground models differ");
     assert_eq!(s.ballistic, air);
 }
+
+#[test]
+fn a_stop_requested_in_the_ready_loop_hands_over_to_riding() {
+    // a map's start gate: the GO goes straight from the ready loop to riding, without the GO clip's jump
+    let (w, mut s) = in_level_start(0.0);
+    step_with(&mut s, &w, &Input::default(), &TrickInput::default(), DT_TICKS);
+    assert!(s.start.as_ref().is_some_and(LevelStart::idle));
+    s.start.as_mut().expect("the level start").request_stop = true;
+    step_with(&mut s, &w, &Input::default(), &TrickInput::default(), DT_TICKS);
+    assert!(s.start.is_none() && s.gameplay.is_some(), "riding from the ready loop");
+    for _ in 0..30 {
+        step_with(&mut s, &w, &Input::default(), &TrickInput::default(), DT_TICKS);
+    }
+    assert!(!s.in_air(), "on the ground, not jumping");
+}
