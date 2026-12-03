@@ -458,7 +458,8 @@ fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: 
 fn lamp_stage(phase: CountPhase, seconds: Option<f32>, at_start: bool) -> u8 {
     let Some(seconds) = seconds else { return 4 };
     match phase {
-        CountPhase::Counting { said, .. } if said > 0 => (seconds.ceil() as i32 - said + 1).clamp(0, 3) as u8,
+        // the lamps light on the last three counts (3, 2, 1) whatever the count starts from, all at GO
+        CountPhase::Counting { said, .. } if said > 0 => (4 - said.min(seconds.ceil() as i32)).clamp(0, 3) as u8,
         CountPhase::Counting { .. } => 0,
         CountPhase::Released { .. } => 4,
         CountPhase::Idle if at_start => 0,

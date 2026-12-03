@@ -21,10 +21,10 @@ const ROCK_M: f32 = 0.22;
 const LEAN_FORWARD: (f32, f32, f32) = (0.16, 0.14, 0.5);
 /// Leaning back (the stick pulled): a sprinter's set, the hips back and only a little down, away from the bars on
 /// straight arms, the chest still over the board.
-const LEAN_BACK: (f32, f32, f32) = (0.24, 0.05, -0.1);
+const LEAN_BACK: (f32, f32, f32) = (0.36, 0.02, -0.08);
 /// How much of the lean back the board slides back with the rider (the rest the legs reach): most of it, so the
 /// legs stay nearly straight.
-const BOARD_BACK_FOLLOW: f32 = 0.85;
+const BOARD_BACK_FOLLOW: f32 = 0.95;
 /// How quickly the rocking follows the stick (per second).
 const ROCK_FOLLOW: f32 = 7.0;
 /// The upper body's most turn towards the lanes (radians), shared down the spine.
