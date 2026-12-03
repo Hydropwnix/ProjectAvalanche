@@ -89,6 +89,16 @@ enum CountPhase {
     },
 }
 
+impl CountdownState {
+    /// Seconds since GO, while the GO is still on screen.
+    pub fn released_for(&self) -> Option<f32> {
+        match self.phase {
+            CountPhase::Released { since } => Some(since),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct CountdownState {
     phase: CountPhase,
@@ -661,6 +671,7 @@ pub fn clear_shards(mut commands: Commands, q: Query<Entity, With<Shard>>) {
 pub fn register(app: &mut App) {
     let riding = resource_exists::<Ride>;
     app.init_resource::<CountdownState>()
+        .init_resource::<super::gate_hold::GateRock>()
         .init_resource::<MapProps>()
         .init_resource::<MapPropPoses>()
         .init_resource::<ShardOrders>()

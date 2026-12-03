@@ -26,6 +26,7 @@ pub mod bots;
 mod clock;
 mod controls;
 mod draw;
+pub mod gate_hold;
 pub mod helicopter;
 mod hud;
 mod key_player;
@@ -100,6 +101,10 @@ pub struct MapRide {
     pub placed: Vec<(u32, u32, ssx_assets::track_objects::Placement)>,
     pub countdown: Option<map_fx::MapCountdown>,
     pub moving: Vec<map_fx::MovingProp>,
+    /// The map's `music_carve`: the race music's remix pans with the rider's carve.
+    pub music_carve: bool,
+    /// The map's `gate_handles` (each spawn's frame): the start gate the rider is drawn holding.
+    pub gate: Option<[[f32; 3]; 2]>,
 }
 
 #[derive(Clone, Debug)]
@@ -152,6 +157,8 @@ impl MapRide {
             heli: None,
             placed: Vec::new(),
             countdown: None,
+            music_carve: true,
+            gate: None,
             moving: Vec::new(),
         }
     }

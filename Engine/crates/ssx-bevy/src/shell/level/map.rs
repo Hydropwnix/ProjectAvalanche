@@ -287,6 +287,14 @@ fn map_ride(
         })
         .collect();
     (map_ride.countdown, map_ride.moving) = map_fx_setup(&content, m);
+    map_ride.music_carve = m.map.value.toml.music_carve;
+    map_ride.gate = m.map.value.toml.gate_handles;
+    if map_ride.gate.is_some() {
+        info!("map {}: the riders hold the start gate's handles through the countdown", m.map.id);
+    }
+    if !map_ride.music_carve {
+        info!("map {}: the music stays centred (music_carve = false)", m.map.id);
+    }
     let track_name = m.base.as_ref().map_or_else(|| m.map.id.path().to_string(), |b| b.track.clone());
     let w = RideWorld {
         world: level.world,

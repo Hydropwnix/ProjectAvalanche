@@ -417,10 +417,18 @@ pub fn spawn(
     }
 }
 
-pub fn animate(rig: &mut RiderRig, input: &crate::rider::anim::AnimInput, transforms: &mut Query<&mut Transform>) {
+pub fn animate(
+    rig: &mut RiderRig,
+    input: &crate::rider::anim::AnimInput,
+    transforms: &mut Query<&mut Transform>,
+    hold: Option<&crate::ride::gate_hold::HoldPose>,
+) {
     let start = Instant::now();
     let mut records = rig.anim.update(input).to_vec();
     props_in_hands(rig, &mut records, input.state);
+    if let Some(h) = hold {
+        crate::ride::gate_hold::apply(&rig.rig, &mut records, h);
+    }
     rig.drawn_gear_lights = rig.gear_lights.iter().map(|g| compose(&records[g.joint], &g.local)).collect();
     for (&entity, r) in rig.nodes.iter().zip(&records) {
         if let Ok(mut t) = transforms.get_mut(entity) {

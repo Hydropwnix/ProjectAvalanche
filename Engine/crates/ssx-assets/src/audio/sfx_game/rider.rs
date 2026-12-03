@@ -456,7 +456,7 @@ impl RiderSounds {
         let latch = self.remix_latch;
         let out = &mut self.remix;
         let mut ev = |name: &'static str, value: f32| out.push(RemixEvent { name, value });
-        ev("UpdateCarve", if bit(f, 0) { r.lean } else { 0.0 });
+        ev("UpdateCarve", if bit(f, 0) && !r.centred_music { r.lean } else { 0.0 });
         for &(b, on, off) in &REMIX_EDGES {
             match (bit(f, b), bit(latch, b)) {
                 (true, false) => ev(on, 0.0),

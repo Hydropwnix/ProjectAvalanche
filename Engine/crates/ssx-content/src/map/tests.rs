@@ -482,6 +482,16 @@ fn own_mesh_props_are_knocked_or_broken_with_their_sound() {
 fn a_countdown_names_its_seconds_and_sounds() {
     let scene = race(|_| Vec::new());
     let toml = format!("{RACE}countdown_s = 3\ncountdown_sound = \"pack:sound/beep\"\ngo_sound = \"pack:sound/go\"\n");
+    let calm = read(&format!("{RACE}music_carve = false\n"), &scene).expect("music_carve");
+    assert!(!calm.toml.music_carve);
+    let gate = format!("{RACE}countdown_s = 3\ngate_handles = [[0.55, 0.6, 0.5], [-0.55, 0.6, 0.5]]\n");
+    let held = read(&gate, &scene).expect("gate_handles");
+    assert_eq!(held.toml.gate_handles, Some([[0.55, 0.6, 0.5], [-0.55, 0.6, 0.5]]));
+    assert!(
+        read(&format!("{RACE}gate_handles = [[0.5, 0.6, 0.5], [-0.5, 0.6, 0.5]]\n"), &scene).is_err(),
+        "no countdown"
+    );
+    assert!(read(&format!("{RACE}countdown_s = 3\ngate_handles = [[0.5, 0.6, 0.5]]\n"), &scene).is_err(), "one handle");
     let m = read(&toml, &scene).expect("reads");
     let c = m.toml.countdown.as_ref().expect("a countdown");
     assert_eq!(c.seconds, 3.0);

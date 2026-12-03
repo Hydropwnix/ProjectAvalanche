@@ -67,6 +67,12 @@ pub struct MapToml {
     pub intro: Intro,
     pub midground: Option<ContentId>,
     pub countdown: Option<Countdown>,
+    /// Whether the race music's remix follows the rider's carving (its "Carve Amount", which pans the music left and
+    /// right with the turns); `music_carve = false` keeps the music centred. On unless turned off.
+    pub music_carve: bool,
+    /// A start gate's two handles the riders hold through the countdown (`gate_handles`), each in its spawn's frame:
+    /// metres to its left (x), up (y) and ahead (z) of the spawn. Drawn only: the riders' poses, not the ride.
+    pub gate_handles: Option<[[f32; 3]; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +93,7 @@ impl MapToml {
 pub const MAX_TIME_LIMIT_S: f64 = 3_599.999;
 pub const MAX_TITLE_CHARS: usize = 64;
 pub const MAX_COUNTDOWN_S: f64 = 10.0;
+pub const MAX_GATE_HANDLE_M: f64 = 3.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +112,8 @@ pub struct RawMapTable {
     pub(crate) countdown_s: Option<toml::Spanned<f64>>,
     pub(crate) countdown_sound: Option<toml::Spanned<String>>,
     pub(crate) go_sound: Option<toml::Spanned<String>>,
+    pub(crate) music_carve: Option<bool>,
+    pub(crate) gate_handles: Option<toml::Spanned<Vec<[f64; 3]>>>,
 }
 
 #[derive(Deserialize)]
@@ -289,6 +298,23 @@ pub fn parse_toml(bytes: &[u8]) -> Result<MapToml, Vec<Problem>> {
         at(t.span(), "countdown_s: a map starting in the helicopter has the drop, not a countdown".into());
     }
     let countdown = countdown_seconds.map(|seconds| Countdown { seconds, tick_sound, go_sound });
+    let gate_handles = m.gate_handles.as_ref().and_then(|h| {
+        let ok = h.get_ref().len() == 2
+            && h.get_ref().iter().flatten().all(|v| v.is_finite() && v.abs() <= MAX_GATE_HANDLE_M);
+        if !ok {
+            at(
+                h.span(),
+                format!("gate_handles: two [left, up, ahead] points within {MAX_GATE_HANDLE_M} m of the spawn"),
+            );
+            return None;
+        }
+        if countdown.is_none() {
+            at(h.span(), "gate_handles: the riders hold a gate through a countdown: set countdown_s".into());
+            return None;
+        }
+        let p = |k: usize| h.get_ref()[k].map(|v| v as f32);
+        Some([p(0), p(1)])
+    });
     if problems.is_empty() {
         Ok(MapToml {
             title,
@@ -303,6 +329,8 @@ pub fn parse_toml(bytes: &[u8]) -> Result<MapToml, Vec<Problem>> {
             intro,
             midground,
             countdown,
+            music_carve: m.music_carve.unwrap_or(true),
+            gate_handles,
         })
     } else {
         problems.sort();
