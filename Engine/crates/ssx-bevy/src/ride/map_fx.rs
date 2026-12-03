@@ -198,7 +198,7 @@ pub fn countdown(
         if state.push > 0.0 {
             // PORT(choice): the rider pushes off the start gate at GO: the countdown adds a little speed along the
             // start's heading over its first moments (Tricky's riders pull themselves out of the gate).
-            let f = ride.state.heading;
+            let f = ride.spawn_heading();
             let flat = Vec3::new(f.x, 0.0, f.z).normalize_or_zero();
             let share = dt.min(state.push) / PUSH_OFF_S;
             let add = flat * (PUSH_OFF_KMH / ssx_physics::KMH_PER_M_PER_TICK) * share;

@@ -352,6 +352,12 @@ impl Ride {
         self.world.clone()
     }
 
+    /// The start's heading (flat): where the run goes from the spawn. The rider's own heading at the start is its
+    /// board's, which stands across it until the GO clip turns it down the run.
+    pub fn spawn_heading(&self) -> Vec3 {
+        self.spawn.1
+    }
+
     pub fn step(&self) -> (&Pose, f32) {
         (&self.curr, self.step_ticks)
     }
