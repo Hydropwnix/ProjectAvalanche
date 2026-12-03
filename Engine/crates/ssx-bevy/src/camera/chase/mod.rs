@@ -438,7 +438,8 @@ fn start_hinge(ride: &Ride) -> Vec3 {
     if ride.map.is_none() || ride.intro.is_some() {
         return at + WARP_HINGE_OFFSET;
     }
-    let f = ride.step().0.traj_rot * Vec3::Z;
+    // the rider's heading (its trajectory frame's +X), not the frame's +Z, which points across the board
+    let f = ride.state.heading;
     let yaw =
         Vec3::new(f.x, 0.0, f.z).try_normalize().map_or(Quat::IDENTITY, |f| Quat::from_rotation_y(f.x.atan2(f.z)));
     at + yaw * MAP_START_HINGE

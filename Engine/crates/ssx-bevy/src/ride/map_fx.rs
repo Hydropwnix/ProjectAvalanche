@@ -12,8 +12,9 @@ const GO_SHOWN_S: f32 = 0.9;
 const LEAD_IN_S: f32 = 1.0;
 // a restart counts again almost at once (the first run's lead-in lets the level settle on screen)
 const RESTART_LEAD_IN_S: f32 = 0.35;
-// the push off the gate's handles at GO: a little speed along the start's heading
-const PUSH_OFF_SPEED: f32 = 4.5;
+// the push off the gate's handles at GO: a little speed along the start's heading (km/h; the rider's velocity is in
+// metres per step)
+const PUSH_OFF_KMH: f32 = 8.0;
 const PUSH_OFF_S: f32 = 0.25;
 const VOICE: &str = "FE_Button_SFX_Voice";
 const FALLBACK_VOICES: [(&str, &str); 2] =
@@ -197,10 +198,10 @@ pub fn countdown(
         if state.push > 0.0 {
             // PORT(choice): the rider pushes off the start gate at GO: the countdown adds a little speed along the
             // start's heading over its first moments (Tricky's riders pull themselves out of the gate).
-            let f = ride.state.traj_orientation * Vec3::Z;
+            let f = ride.state.heading;
             let flat = Vec3::new(f.x, 0.0, f.z).normalize_or_zero();
             let share = dt.min(state.push) / PUSH_OFF_S;
-            let add = flat * PUSH_OFF_SPEED * share;
+            let add = flat * (PUSH_OFF_KMH / ssx_physics::KMH_PER_M_PER_TICK) * share;
             ride.state.velocity += add;
             ride.state.traj_velocity += add;
             state.push -= dt;
