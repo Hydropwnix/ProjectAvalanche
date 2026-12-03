@@ -1,3 +1,4 @@
+mod flipbook;
 pub mod foreground;
 mod gather;
 mod load;
@@ -154,6 +155,7 @@ impl ReloadedObjects {
 pub fn register(app: &mut App) {
     app.add_systems(crate::shell::level::LevelStartup, spawn_objects.run_if(resource_exists::<PendingObjects>))
         .add_systems(Update, respawn_objects.run_if(resource_exists::<ReloadedObjects>))
+        .add_systems(Update, flipbook::turn_pages)
         .add_systems(
             PostUpdate,
             update_object_lods

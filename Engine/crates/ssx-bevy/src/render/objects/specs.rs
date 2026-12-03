@@ -40,6 +40,7 @@ pub(super) struct MaterialSpec {
     pub(super) character: Option<CharacterParams>,
     pub(super) params: ObjectParams,
     uv_scale: Vec2,
+    pub(super) flipbook: Option<(f32, f32)>,
     foreground: Option<ForegroundSpec>,
     base_colour: Option<[f32; 4]>,
     pub(super) tangent_sign: bool,
@@ -79,6 +80,7 @@ struct MaterialFiles {
     foreground_params: ForegroundParams,
     params: ObjectParams,
     uv_scale: Vec2,
+    flipbook: Option<(f32, f32)>,
     base_colour: Option<[f32; 4]>,
     hook: Option<u64>,
 }
@@ -246,6 +248,10 @@ impl MaterialFiles {
             foreground_params,
             params,
             uv_scale,
+            flipbook: match m.vectors.get(ssx_content::material::FLIPBOOK_VECTOR).map(Vec::as_slice) {
+                Some(&[n, fps]) if n >= 2.0 && fps > 0.0 => Some((n, fps)),
+                _ => None,
+            },
             base_colour: m.base_colour,
             hook: request_hook(m, problems),
         };
@@ -411,6 +417,7 @@ pub(super) fn prepare_materials(
             }),
             params,
             uv_scale: if foreground.is_some() { Vec2::ONE } else { f.uv_scale },
+            flipbook: if foreground.is_some() { None } else { f.flipbook },
             foreground,
             base_colour: f.base_colour,
             tangent_sign: input.tangent_sign,
@@ -434,7 +441,10 @@ impl MaterialSpec {
             alpha_mode: if cutout { AlphaMode::Mask(ALPHA_CUTOFF) } else { AlphaMode::Opaque },
             double_sided: self.cull.is_none(),
             cull_mode: self.cull,
-            uv_transform: Affine2::from_scale(self.uv_scale),
+            // a flipbook shows its first frame (of its frames side by side) until flipbook.rs turns the page
+            uv_transform: Affine2::from_scale(
+                self.uv_scale * self.flipbook.map_or(Vec2::ONE, |(n, _)| Vec2::new(1.0 / n, 1.0)),
+            ),
             ..default()
         }
     }
@@ -484,7 +494,11 @@ impl MaterialSpec {
             material.base.alpha_mode = AlphaMode::Blend;
             material.extension.ldr = ldr;
         }
-        Some(objects.add(material))
+        let handle = objects.add(material);
+        if let Some((n, fps)) = self.flipbook {
+            super::flipbook::track(&handle, n, fps, self.uv_scale);
+        }
+        Some(handle)
     }
 
     pub(super) fn add(
@@ -497,7 +511,11 @@ impl MaterialSpec {
         let image_or =
             |i: Option<usize>, fallback: &Handle<Image>| i.map_or_else(|| fallback.clone(), |i| images[i].clone());
         let Some(fg) = &self.foreground else {
-            return MaterialHandle::Object(objects.add(self.object_material(images, light)));
+            let handle = objects.add(self.object_material(images, light));
+            if let Some((n, fps)) = self.flipbook {
+                super::flipbook::track(&handle, n, fps, self.uv_scale);
+            }
+            return MaterialHandle::Object(handle);
         };
         let [mask, base, red, green] = fg.textures.map(|i| images[i].clone());
         let material = ForegroundMaterial {

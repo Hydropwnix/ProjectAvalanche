@@ -14,11 +14,16 @@ const LEAD_IN_S: f32 = 1.0;
 const RESTART_LEAD_IN_S: f32 = 0.35;
 // the push off the gate's handles at GO: a little speed along the start's heading (km/h; the rider's velocity is in
 // metres per step)
-const PUSH_OFF_KMH: f32 = 10.0;
-const PUSH_OFF_S: f32 = 0.25;
+const PUSH_OFF_KMH: f32 = 16.0;
+const PUSH_OFF_S: f32 = 0.6;
+/// The boost meter at the push off a start gate: half full.
+const PUSH_OFF_BOOST: f32 = 0.5;
 const VOICE: &str = "FE_Button_SFX_Voice";
 const FALLBACK_VOICES: [(&str, &str); 2] =
     [("rider_speech_patch", "Rider_Speech_Voice"), ("chopper_speech_patch", "Chopper_Speech_Voice")];
+/// The plain sound-effects path a map sound is sent down: the front end's voice goes through the music's remix
+/// (its frequency shift and filters), which made the hits and the countdown sound robotic.
+const DRY_BUSES: [&str; 2] = ["SFX_Dry", "SFX_BUS"];
 const RIDER_RADIUS: f32 = 0.6;
 const GRAVITY: f32 = 9.81;
 const KNOCK_COOL_DOWN_S: f32 = 0.35;
@@ -268,8 +273,11 @@ pub fn countdown(
         // the push; the GO clip is the helicopter's jump, turning the board across the run in the air
         CountPhase::Released { .. } if gate && ride.go_step.is_none() => {
             ride.start_gate = StartGate::Free;
+            let half = ride.world().tuning.scoring.max_boost * PUSH_OFF_BOOST;
             if let Some(ls) = ride.state.start.as_mut().filter(|l| l.idle()) {
                 ls.request_stop = true;
+                // the push off the gate's handles fills half the boost meter
+                ride.state.score.boost = ride.state.score.boost.max(half);
             }
         }
         CountPhase::Released { .. } if ride.go_step.is_none() && ride.start_gate == StartGate::Hold => {
@@ -346,7 +354,11 @@ fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: 
             let label = format!("map {id}");
             if let Some(h) = engine.mixer.start_package(&patch, &v, draw.sample.clone(), draw.pitch, volume, label) {
                 engine.mixer.release_when_ended(h);
-                info!("map sound {id}: playing on {patch}/{v} at {volume:.2}");
+                let bus = DRY_BUSES.iter().find(|b| engine.mixer.route_pcm(h, b));
+                info!(
+                    "map sound {id}: playing on {patch}/{v} at {volume:.2}, sent to {}",
+                    bus.copied().unwrap_or("its own bus")
+                );
                 return;
             }
         }

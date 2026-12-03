@@ -22,6 +22,8 @@ const LEAN_FORWARD: (f32, f32, f32) = (0.16, 0.14, 0.5);
 /// Leaning back (the stick pulled): the hips back and down, sitting away from the bars on straight arms, the chest
 /// upright.
 const LEAN_BACK: (f32, f32, f32) = (0.22, 0.18, -0.3);
+/// How much of the lean back the board slides back with the rider (the rest the legs reach).
+const BOARD_BACK_FOLLOW: f32 = 0.6;
 /// How quickly the rocking follows the stick (per second).
 const ROCK_FOLLOW: f32 = 7.0;
 /// The upper body's most turn towards the lanes (radians), shared down the spine.
@@ -125,7 +127,9 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
         (-LEAN_BACK.0 * -lean, LEAN_BACK.1 * -lean, LEAN_BACK.2 * -lean)
     };
     if ahead != 0.0 || down != 0.0 {
-        stay_on_board(rig, records, pose.heading * ahead - Vec3::Y * down);
+        // leaning back the board slides back under the rider a little as they crouch; leaning forward it stays
+        let follow = if lean < 0.0 { BOARD_BACK_FOLLOW } else { 0.0 };
+        stay_on_board(rig, records, pose.heading * ahead - Vec3::Y * down, pose.heading * ahead * follow);
     }
     // the upper body turned down the lanes, shared down the spine
     let arm = |k: usize| rig.find(ARMS[k][0]).and_then(|i| records.get(i)).map(|r| r.p);
@@ -170,7 +174,7 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
 
 /// Moves the body by `by` with the board and the feet left where they stand: the legs bend (or straighten) to reach
 /// the feet, which keep their turn.
-fn stay_on_board(rig: &SceneGraph, records: &mut [JointRecord], by: Vec3) {
+fn stay_on_board(rig: &SceneGraph, records: &mut [JointRecord], by: Vec3, slide: Vec3) {
     let board = rig.find("Board").filter(|&b| b < records.len());
     let board_at = board.map(|b| records[b]);
     let legs: Vec<([usize; 3], JointRecord)> = LEGS
@@ -185,15 +189,16 @@ fn stay_on_board(rig: &SceneGraph, records: &mut [JointRecord], by: Vec3) {
         r.p += by;
     }
     for ([a, b, c], foot) in legs {
-        two_bone(rig, records, (a, b, c), foot.p, None);
+        let at = foot.p + slide;
+        two_bone(rig, records, (a, b, c), at, None);
         let now = records[c];
         rotate_subtree(rig, records, c, now.p, (foot.q * now.q.inverse()).normalize());
-        let off = foot.p - records[c].p;
+        let off = at - records[c].p;
         move_subtree(rig, records, c, off);
     }
     // the board back where it was, if it is not under a foot
     if let (Some(b), Some(at)) = (board, board_at) {
-        let off = at.p - records[b].p;
+        let off = at.p + slide - records[b].p;
         if off.length() > 1e-4 {
             move_subtree(rig, records, b, off);
         }
@@ -423,9 +428,12 @@ mod tests {
                 let i = rig.find(n).unwrap();
                 assert!(recs[i].p.distance(handles[k]) < 0.03, "rock {rock}: {n} at {:?}", recs[i].p);
             }
+            // leaning forward the board stays; leaning back it slides back with the rider
+            let slid = if rock < 0.0 { -LEAN_BACK.0 * BOARD_BACK_FOLLOW } else { 0.0 };
             for n in ["LeftFoot", "RightFoot", "Board"] {
                 let i = rig.find(n).unwrap();
-                assert!(recs[i].p.distance(before[i].p) < 0.01, "rock {rock}: {n} moved to {:?}", recs[i].p);
+                let want = before[i].p + Vec3::Z * slid;
+                assert!(recs[i].p.distance(want) < 0.01, "rock {rock}: {n} at {:?}, not {want:?}", recs[i].p);
             }
         }
     }

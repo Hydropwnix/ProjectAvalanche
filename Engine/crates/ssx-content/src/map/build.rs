@@ -43,7 +43,7 @@ struct Ava {
     keys: Vec<&'static str>,
 }
 
-const KEYS: [&str; 14] = [
+const KEYS: [&str; 15] = [
     "ava_type",
     "ava_surface",
     "ava_group",
@@ -58,6 +58,7 @@ const KEYS: [&str; 14] = [
     "ava_material",
     "ava_motion",
     "ava_sound",
+    "ava_flipbook",
 ];
 
 fn name_of(v: &Value) -> Result<String, String> {
@@ -171,11 +172,17 @@ pub fn build(scene: &Scene, toml: &MapToml, file: &str) -> Result<MapDefinition,
     for (what, list) in [("meshes", &scene.mesh_extras), ("materials", &scene.material_extras)] {
         for (k, text) in list.iter().enumerate() {
             let a = ava(text.as_deref()).map_err(|(f, m)| MapError::new(file, format!("{what}[{k}] {f}"), m))?;
-            if let Some(key) = a.keys.iter().find(|k| **k != "ava_surface") {
+            let allowed: &[&str] =
+                if what == "materials" { &["ava_surface", "ava_flipbook"] } else { &["ava_surface"] };
+            if let Some(key) = a.keys.iter().find(|k| !allowed.contains(k)) {
                 return Err(MapError::new(
                     file,
                     format!("{what}[{k}] {key}"),
-                    "a mesh or material carries only ava_surface",
+                    if what == "materials" {
+                        "a material carries only ava_surface and ava_flipbook"
+                    } else {
+                        "a mesh carries only ava_surface"
+                    },
                 ));
             }
         }

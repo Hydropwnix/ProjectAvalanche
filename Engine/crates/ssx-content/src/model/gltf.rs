@@ -74,6 +74,26 @@ fn extras(raw: &gltf_json::extras::Extras, at: &str) -> Result<Extras, String> {
             _ => return Err(format!("{at}.extras.ava_slot: a slot name of 1 to 32 characters [a-z0-9_]")),
         }
     }
+    if let Some(v) = m.flipbook {
+        // frames may come as 3.0 (a tool that writes number arrays as floats); a whole number either way
+        let ok = serde_json::from_str::<(f64, f64)>(v.get())
+            .ok()
+            .filter(|(n, _)| n.fract() == 0.0)
+            .map(|(n, fps)| (n as u32, fps))
+            .filter(|(n, fps)| {
+                (2..=super::MAX_FLIPBOOK_FRAMES).contains(n)
+                    && (super::FLIPBOOK_FPS.0..=super::FLIPBOOK_FPS.1).contains(fps)
+            });
+        let (n, fps) = ok.ok_or_else(|| {
+            format!(
+                "{at}.extras.ava_flipbook: [frames 2 to {}, frames per second {} to {}]",
+                super::MAX_FLIPBOOK_FRAMES,
+                super::FLIPBOOK_FPS.0,
+                super::FLIPBOOK_FPS.1
+            )
+        })?;
+        out.flipbook = Some((n, (fps * 1000.0).round() as u32));
+    }
     if let Some(v) = m.surface {
         let s =
             serde_json::from_str::<String>(v.get()).map_err(|_| format!("{at}.extras.ava_surface: not a string"))?;
@@ -88,6 +108,7 @@ struct AvaMembers<'a> {
     group: Option<&'a serde_json::value::RawValue>,
     slot: Option<&'a serde_json::value::RawValue>,
     surface: Option<&'a serde_json::value::RawValue>,
+    flipbook: Option<&'a serde_json::value::RawValue>,
 }
 
 impl<'de> serde::Deserialize<'de> for AvaMembers<'de> {
@@ -112,6 +133,7 @@ impl<'de> serde::de::Visitor<'de> for AvaVisitor {
                 AvaKey::Group => &mut out.group,
                 AvaKey::Slot => &mut out.slot,
                 AvaKey::Surface => &mut out.surface,
+                AvaKey::Flipbook => &mut out.flipbook,
                 AvaKey::Other => {
                     map.next_value::<serde::de::IgnoredAny>()?;
                     continue;
@@ -156,6 +178,7 @@ enum AvaKey {
     Group,
     Slot,
     Surface,
+    Flipbook,
     Other,
 }
 
@@ -172,6 +195,7 @@ impl<'de> serde::Deserialize<'de> for AvaKey {
                     "ava_group" => AvaKey::Group,
                     "ava_slot" => AvaKey::Slot,
                     "ava_surface" => AvaKey::Surface,
+                    "ava_flipbook" => AvaKey::Flipbook,
                     _ => AvaKey::Other,
                 })
             }
