@@ -14,8 +14,14 @@ use super::Ride;
 use super::map_fx::CountdownState;
 use crate::rider::anim::JointRecord;
 
-/// How far the stick rocks the rider back and forth in the booth (metres).
+/// How far the stick rocks the rider back and forth in the booth (metres): full stick is the whole lean.
 const ROCK_M: f32 = 0.22;
+/// Leaning forward (the stick pushed): the hips forward and down over the board, the chest over the bars (metres,
+/// metres, radians).
+const LEAN_FORWARD: (f32, f32, f32) = (0.16, 0.14, 0.5);
+/// Leaning back (the stick pulled): the hips back and down, sitting away from the bars on straight arms, the chest
+/// upright.
+const LEAN_BACK: (f32, f32, f32) = (0.22, 0.18, -0.3);
 /// How quickly the rocking follows the stick (per second).
 const ROCK_FOLLOW: f32 = 7.0;
 /// The upper body's most turn towards the lanes (radians), shared down the spine.
@@ -32,6 +38,7 @@ const SWAY: (f32, f32) = (0.025, 0.45);
 
 const SPINE: [&str; 4] = ["Spine", "Spine1", "Spine2", "Spine3"];
 const ARMS: [[&str; 3]; 2] = [["LeftArm", "LeftForeArm", "LeftHand"], ["RightArm", "RightForeArm", "RightHand"]];
+const LEGS: [[&str; 3]; 2] = [["LeftUpLeg", "LeftLeg", "LeftFoot"], ["RightUpLeg", "RightLeg", "RightFoot"]];
 
 /// The hold drawn this frame.
 #[derive(Clone, Copy, Debug)]
@@ -98,16 +105,25 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
     let yaw = signed_yaw(pose.board, pose.heading) * pose.body;
     let pivot = records[hips].p;
     let turn = Quat::from_rotation_y(yaw);
-    let shift = pose.heading * pose.rock * pose.body;
     // stood on the snow: the ready loop's root is the helicopter's, a little off the ground
     let snap = match (pose.ground, rig.find("Board").and_then(|b| records.get(b))) {
         (Some(g), Some(b)) if (g - b.p.y).abs() < MAX_SNAP_M => (g - b.p.y) * pose.body,
         _ => 0.0,
     };
-    let shift = shift + Vec3::Y * snap;
+    let shift = Vec3::Y * snap;
     for r in records.iter_mut() {
         r.p = pivot + turn * (r.p - pivot) + shift;
         r.q = (turn * r.q).normalize();
+    }
+    // the lean, forward or back: the body moves over the board, which stays on the snow with the feet on it
+    let lean = (pose.rock / ROCK_M).clamp(-1.0, 1.0) * pose.body;
+    let (ahead, down, pitch) = if lean >= 0.0 {
+        (LEAN_FORWARD.0 * lean, LEAN_FORWARD.1 * lean, LEAN_FORWARD.2 * lean)
+    } else {
+        (-LEAN_BACK.0 * -lean, LEAN_BACK.1 * -lean, LEAN_BACK.2 * -lean)
+    };
+    if ahead != 0.0 || down != 0.0 {
+        stay_on_board(rig, records, pose.heading * ahead - Vec3::Y * down);
     }
     // the upper body turned down the lanes, shared down the spine
     let arm = |k: usize| rig.find(ARMS[k][0]).and_then(|i| records.get(i)).map(|r| r.p);
@@ -120,15 +136,17 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
             let q = Quat::from_rotation_y(twist / spine.len() as f32);
             rotate_subtree(rig, records, j, records[j].p, q);
         }
-        // and leaning down the lanes, towards the handles
+        // and leaning down the lanes, towards the handles (further over them leaning forward, upright leaning back)
         if let Some(&j) = spine.first() {
-            let q = Quat::from_axis_angle(Vec3::Y.cross(pose.heading), LEAN * pose.body);
+            let q = Quat::from_axis_angle(Vec3::Y.cross(pose.heading), LEAN * pose.body + pitch);
             rotate_subtree(rig, records, j, records[j].p, q);
         }
     }
     if pose.hands <= 0.0 {
         return;
     }
+    // the grip held whatever the lean: the chest comes over until both hands reach their bars on straight arms
+    keep_in_reach(rig, records, pose);
     // each hand to the handle nearer its shoulder
     let mut taken = [false; 2];
     for names in ARMS {
@@ -139,6 +157,78 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
         taken[k] = true;
         let target = records[c].p.lerp(pose.handles[k], pose.hands);
         two_bone(rig, records, (a, b, c), target);
+    }
+}
+
+/// Moves the body by `by` with the board and the feet left where they stand: the legs bend (or straighten) to reach
+/// the feet, which keep their turn.
+fn stay_on_board(rig: &SceneGraph, records: &mut [JointRecord], by: Vec3) {
+    let board = rig.find("Board").filter(|&b| b < records.len());
+    let board_at = board.map(|b| records[b]);
+    let legs: Vec<([usize; 3], JointRecord)> = LEGS
+        .iter()
+        .filter_map(|names| {
+            let j = names.map(|n| rig.find(n).filter(|&i| i < records.len()));
+            let [Some(a), Some(b), Some(c)] = j else { return None };
+            Some(([a, b, c], records[c]))
+        })
+        .collect();
+    for r in records.iter_mut() {
+        r.p += by;
+    }
+    for ([a, b, c], foot) in legs {
+        two_bone(rig, records, (a, b, c), foot.p);
+        let now = records[c];
+        rotate_subtree(rig, records, c, now.p, (foot.q * now.q.inverse()).normalize());
+        let off = foot.p - records[c].p;
+        move_subtree(rig, records, c, off);
+    }
+    // the board back where it was, if it is not under a foot
+    if let (Some(b), Some(at)) = (board, board_at) {
+        let off = at.p - records[b].p;
+        if off.length() > 1e-4 {
+            move_subtree(rig, records, b, off);
+        }
+    }
+}
+
+/// Pitches the upper body towards the handles (about the spine's base) until both shoulders are within reach of
+/// their handles.
+fn keep_in_reach(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
+    let Some(base) = SPINE.iter().find_map(|n| rig.find(n)).filter(|&i| i < records.len()) else { return };
+    let arms: Vec<[usize; 3]> = ARMS
+        .iter()
+        .filter_map(|names| {
+            let j = names.map(|n| rig.find(n).filter(|&i| i < records.len()));
+            let [Some(a), Some(b), Some(c)] = j else { return None };
+            Some([a, b, c])
+        })
+        .collect();
+    let side = Vec3::Y.cross(pose.heading);
+    for _ in 0..24 {
+        let short = arms.iter().any(|&[a, b, c]| {
+            let reach = (records[a].p.distance(records[b].p) + records[b].p.distance(records[c].p)) * 0.97;
+            let near = pose.handles.iter().map(|h| records[a].p.distance(*h)).fold(f32::INFINITY, f32::min);
+            near > reach
+        });
+        if !short {
+            return;
+        }
+        let q = Quat::from_axis_angle(side, 0.04 * pose.hands);
+        rotate_subtree(rig, records, base, records[base].p, q);
+    }
+}
+
+/// Moves joint j and everything under it by `by`.
+fn move_subtree(rig: &SceneGraph, records: &mut [JointRecord], j: usize, by: Vec3) {
+    let mut inside = vec![false; records.len()];
+    for i in j..records.len() {
+        let under =
+            i == j || rig.nodes.get(i).and_then(|n| n.parent).is_some_and(|p| inside.get(p).copied().unwrap_or(false));
+        if under {
+            inside[i] = true;
+            records[i].p += by;
+        }
     }
 }
 
@@ -261,6 +351,12 @@ mod tests {
             let c = node(&format!("{side}Hand"), Some(b), [0.28 * x, 0.95, 0.0]);
             node(&format!("{side}Finger"), Some(c), [0.29 * x, 0.88, 0.0]);
         }
+        for (side, x) in [("Left", 1.0f32), ("Right", -1.0)] {
+            let up = node(&format!("{side}UpLeg"), Some(hips), [0.1 * x, 0.95, 0.0]);
+            let knee = node(&format!("{side}Leg"), Some(up), [0.1 * x, 0.5, 0.08]);
+            node(&format!("{side}Foot"), Some(knee), [0.1 * x, 0.06, 0.0]);
+        }
+        node("Board", Some(hips), [0.0, 0.0, 0.0]);
         (SceneGraph { nodes }, recs)
     }
 
@@ -280,6 +376,26 @@ mod tests {
             let len = |r: &[JointRecord], x: usize, y: usize| r[x].p.distance(r[y].p);
             assert!((len(&recs, a, b) - len(&before, a, b)).abs() < 1e-4, "the upper arm keeps its length");
             assert!((len(&recs, b, i) - len(&before, b, i)).abs() < 1e-4, "the forearm keeps its length");
+        }
+    }
+
+    #[test]
+    fn leaning_back_or_forward_keeps_the_hands_on_the_handles() {
+        for rock in [-ROCK_M, ROCK_M] {
+            let (rig, mut recs) = rig();
+            let handles = [Vec3::new(0.3, 1.15, 0.35), Vec3::new(-0.3, 1.15, 0.35)];
+            let pose =
+                HoldPose { heading: Vec3::Z, board: Vec3::Z, handles, body: 1.0, hands: 1.0, rock, ground: None };
+            let before = recs.clone();
+            apply(&rig, &mut recs, &pose);
+            for (k, n) in ["LeftHand", "RightHand"].into_iter().enumerate() {
+                let i = rig.find(n).unwrap();
+                assert!(recs[i].p.distance(handles[k]) < 0.03, "rock {rock}: {n} at {:?}", recs[i].p);
+            }
+            for n in ["LeftFoot", "RightFoot", "Board"] {
+                let i = rig.find(n).unwrap();
+                assert!(recs[i].p.distance(before[i].p) < 0.01, "rock {rock}: {n} moved to {:?}", recs[i].p);
+            }
         }
     }
 
