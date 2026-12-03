@@ -325,6 +325,24 @@ fn map_sound(
     content.script_sound(id).inspect_err(|e| warn!("map {map}: the sound {id} does not play: {e}")).ok()
 }
 
+/// One of the countdown's pictures, read from the map's package (or left out, with a warning, as text).
+fn count_image(
+    content: &GameContent,
+    map: &ssx_content::ContentId,
+    id: &ssx_content::ContentId,
+) -> Option<ride::map_fx::CountImage> {
+    let got = content.texture(id, &ssx_content::texture::Want::PLANE).map_err(|e| e.to_string()).and_then(|found| {
+        let t = &found.texture;
+        let (width, height) = (t.width(), t.height());
+        let texels = t.levels.first().and_then(|l| l.images.first()).ok_or("no texels")?;
+        if width == 0 || height == 0 || texels.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return Err(format!("{width} × {height}: not 8-bit RGBA texels"));
+        }
+        Ok(ride::map_fx::CountImage { width, height, rgba: std::sync::Arc::new(texels.clone()) })
+    });
+    got.inspect_err(|e| warn!("map {map}: the countdown picture {id} is drawn as text: {e}")).ok()
+}
+
 fn map_fx_setup(
     content: &GameContent,
     m: &ResolvedMap,
@@ -337,6 +355,7 @@ fn map_fx_setup(
             seconds: c.seconds,
             tick: map_sound(content, id, &c.tick_sound),
             go: map_sound(content, id, &c.go_sound),
+            images: c.images.iter().map(|i| count_image(content, id, i)).collect(),
         }
     });
     let mut moving = Vec::new();

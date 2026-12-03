@@ -501,6 +501,13 @@ fn a_countdown_names_its_seconds_and_sounds() {
     assert!(read(&format!("{RACE}countdown_s = 0.5\n"), &scene).is_err());
     assert!(read(&format!("{RACE}go_sound = \"pack:sound/go\"\n"), &scene).is_err());
     assert!(read(&format!("{RACE}countdown_s = 3\ngo_sound = \"pack:music/go\"\n"), &scene).is_err());
+    let pictured = format!("{RACE}countdown_s = 3\ncountdown_images = [\"pack:texture/go\", \"pack:texture/one\"]\n");
+    let p = read(&pictured, &scene).expect("countdown_images");
+    let shown: Vec<String> = p.toml.countdown.as_ref().unwrap().images.iter().map(ToString::to_string).collect();
+    assert_eq!(shown, ["pack:texture/go", "pack:texture/one"]);
+    assert!(p.toml.ids().iter().any(|id| id.to_string() == "pack:texture/one"));
+    assert!(read(&format!("{RACE}countdown_images = [\"pack:texture/go\"]\n"), &scene).is_err(), "no countdown");
+    assert!(read(&format!("{RACE}countdown_s = 3\ncountdown_images = [\"pack:sound/go\"]\n"), &scene).is_err());
 }
 
 #[test]

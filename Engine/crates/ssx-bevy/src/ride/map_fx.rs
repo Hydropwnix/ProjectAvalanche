@@ -45,6 +45,16 @@ pub struct MapCountdown {
     pub seconds: f32,
     pub tick: Option<Arc<OverrideSound>>,
     pub go: Option<Arc<OverrideSound>>,
+    /// The count's pictures from the map (GO first, then 1, 2, 3 and on); a count with none is drawn as text.
+    pub images: Vec<Option<CountImage>>,
+}
+
+/// One of a countdown's pictures, decoded: 8-bit RGBA texels, row by row.
+#[derive(Clone)]
+pub struct CountImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Arc<Vec<u8>>,
 }
 
 impl std::fmt::Debug for MapCountdown {
@@ -53,6 +63,7 @@ impl std::fmt::Debug for MapCountdown {
             .field("seconds", &self.seconds)
             .field("tick", &self.tick.as_ref().map(|s| s.id.as_str()))
             .field("go", &self.go.as_ref().map(|s| s.id.as_str()))
+            .field("images", &self.images.iter().map(Option::is_some).collect::<Vec<_>>())
             .finish()
     }
 }
@@ -115,6 +126,22 @@ pub struct CountdownState {
 
 #[derive(Component)]
 pub struct CountdownText;
+
+/// The countdown's picture, drawn in place of the text where the map gives one for the count.
+#[derive(Component)]
+pub struct CountdownImage;
+
+/// How high on the screen the count is centred (percent from the top): above the rider.
+const COUNT_CENTRE_PCT: f32 = 22.0;
+/// The tallest a count's picture is drawn (percent of the screen's height), before its pop.
+const COUNT_IMAGE_PCT: f32 = 16.0;
+
+/// The count's pictures made into images once, by their place in the map's list.
+#[derive(Default)]
+pub struct CountImages {
+    handles: Vec<Option<(Handle<Image>, f32)>>,
+    made_for: Option<usize>,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct PropBody {
@@ -297,7 +324,7 @@ pub fn spawn_countdown_text(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            top: percent(30),
+            top: percent(COUNT_CENTRE_PCT - 9.0),
             justify_content: JustifyContent::Center,
             ..default()
         },
@@ -305,25 +332,71 @@ pub fn spawn_countdown_text(mut commands: Commands) {
         Pickable::IGNORE,
         Visibility::Hidden,
     ));
+    commands.spawn((
+        CountdownImage,
+        ImageNode::default(),
+        Node { position_type: PositionType::Absolute, ..default() },
+        GlobalZIndex(i32::MAX - 1),
+        Pickable::IGNORE,
+        Visibility::Hidden,
+    ));
 }
 
+#[allow(clippy::type_complexity)]
 pub fn show_countdown(
     ride: Option<Res<Ride>>,
     state: Res<CountdownState>,
     mut q: Query<(&mut Text, &mut TextFont, &mut TextColor, &mut Visibility), With<CountdownText>>,
+    mut pics: Query<(&mut ImageNode, &mut Node, &mut Visibility), (With<CountdownImage>, Without<CountdownText>)>,
+    mut made: Local<CountImages>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let Ok((mut text, mut font, mut colour, mut vis)) = q.single_mut() else { return };
-    let seconds = ride.as_deref().and_then(|r| r.map.as_ref()).and_then(|m| m.countdown.as_ref()).map(|c| c.seconds);
-    let (shown, scale, tint) = match (state.phase, seconds) {
+    let countdown = ride.as_deref().and_then(|r| r.map.as_ref()).and_then(|m| m.countdown.as_ref());
+    let seconds = countdown.map(|c| c.seconds);
+    // the map's pictures made into images once per map
+    let key = countdown.map_or(0, |c| c.images.as_ptr() as usize);
+    if made.made_for != Some(key) {
+        made.handles = countdown.map_or_else(Vec::new, |c| {
+            c.images.iter().map(|i| i.as_ref().map(|i| count_image(i, &mut images))).collect()
+        });
+        made.made_for = Some(key);
+    }
+    let (count, scale, tint) = match (state.phase, seconds) {
         (CountPhase::Counting { elapsed, .. }, Some(s)) if elapsed >= LEAD_IN_S => {
             let left = LEAD_IN_S + s - elapsed;
             let frac = left - left.floor();
-            (format!("{}", left.ceil() as i32), 1.0 + 0.35 * frac, Color::srgb(1.0, 0.85, 0.2))
+            (Some(left.ceil() as usize), 1.0 + 0.35 * frac, Color::srgb(1.0, 0.85, 0.2))
         }
         (CountPhase::Released { since }, Some(_)) if since < GO_SHOWN_S => {
-            ("GO!".to_string(), 1.2 + 0.4 * (1.0 - since / GO_SHOWN_S), Color::srgb(0.3, 1.0, 0.4))
+            (Some(0), 1.2 + 0.4 * (1.0 - since / GO_SHOWN_S), Color::srgb(0.3, 1.0, 0.4))
         }
-        _ => (String::new(), 1.0, Color::WHITE),
+        _ => (None, 1.0, Color::WHITE),
+    };
+    let picture = count.and_then(|k| made.handles.get(k).cloned().flatten());
+    if let Ok((mut node_image, mut node, mut pic_vis)) = pics.single_mut() {
+        let want = if picture.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        if *pic_vis != want {
+            *pic_vis = want;
+        }
+        if let Some((handle, aspect)) = &picture {
+            if node_image.image != *handle {
+                node_image.image = handle.clone();
+            }
+            // centred across the screen, a little above the rider, popping in as each count lands
+            let h = COUNT_IMAGE_PCT * scale / 1.2;
+            node.height = Val::Vh(h);
+            node.width = Val::Vh(h * aspect);
+            node.left = Val::Percent(50.0);
+            node.top = Val::Percent(COUNT_CENTRE_PCT);
+            node.margin = UiRect { left: Val::Vh(-h * aspect / 2.0), top: Val::Vh(-h / 2.0), ..default() };
+        }
+    }
+    let shown = match count {
+        _ if picture.is_some() => String::new(),
+        Some(0) => "GO!".to_string(),
+        Some(k) => k.to_string(),
+        None => String::new(),
     };
     let want = if shown.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
     if *vis != want {
@@ -334,6 +407,20 @@ pub fn show_countdown(
     }
     font.font_size = FontSize::Px(120.0 * scale);
     colour.0 = tint;
+}
+
+fn count_image(i: &CountImage, images: &mut Assets<Image>) -> (Handle<Image>, f32) {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let size = Extent3d { width: i.width, height: i.height, depth_or_array_layers: 1 };
+    let image = Image::new(
+        size,
+        TextureDimension::D2,
+        i.rgba.as_ref().clone(),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    (images.add(image), i.width as f32 / i.height.max(1) as f32)
 }
 
 fn play(game: &crate::audio::music::GameAudio, sound: Arc<OverrideSound>, gain: f32) {

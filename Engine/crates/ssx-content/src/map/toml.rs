@@ -80,13 +80,17 @@ pub struct Countdown {
     pub seconds: f32,
     pub tick_sound: Option<ContentId>,
     pub go_sound: Option<ContentId>,
+    /// Pictures shown for the count (`countdown_images`): GO first, then 1, 2, 3 and on; a count with no picture is
+    /// drawn as text.
+    pub images: Vec<ContentId>,
 }
 
 impl MapToml {
     pub fn ids(&self) -> Vec<ContentId> {
         let ids = [&self.base, &self.lighting, &self.sky, &self.postfx, &self.music, &self.midground];
         let sounds = self.countdown.iter().flat_map(|c| [&c.tick_sound, &c.go_sound]);
-        ids.into_iter().chain(sounds).flatten().cloned().collect()
+        let images = self.countdown.iter().flat_map(|c| c.images.iter());
+        ids.into_iter().chain(sounds).flatten().chain(images).cloned().collect()
     }
 }
 
@@ -94,6 +98,8 @@ pub const MAX_TIME_LIMIT_S: f64 = 3_599.999;
 pub const MAX_TITLE_CHARS: usize = 64;
 pub const MAX_COUNTDOWN_S: f64 = 10.0;
 pub const MAX_GATE_HANDLE_M: f64 = 3.0;
+/// GO and one picture for each second of the longest countdown.
+pub const MAX_COUNTDOWN_IMAGES: usize = MAX_COUNTDOWN_S as usize + 1;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +118,7 @@ pub struct RawMapTable {
     pub(crate) countdown_s: Option<toml::Spanned<f64>>,
     pub(crate) countdown_sound: Option<toml::Spanned<String>>,
     pub(crate) go_sound: Option<toml::Spanned<String>>,
+    pub(crate) countdown_images: Option<toml::Spanned<Vec<toml::Spanned<String>>>>,
     pub(crate) music_carve: Option<bool>,
     pub(crate) gate_handles: Option<toml::Spanned<Vec<[f64; 3]>>>,
 }
@@ -292,12 +299,23 @@ pub fn parse_toml(bytes: &[u8]) -> Result<MapToml, Vec<Problem>> {
     {
         at(s.span(), "countdown_sound and go_sound play with a countdown: set countdown_s".into());
     }
+    let mut images = Vec::new();
+    if let Some(list) = &m.countdown_images {
+        if m.countdown_s.is_none() {
+            at(list.span(), "countdown_images show with a countdown: set countdown_s".into());
+        } else if list.get_ref().len() > MAX_COUNTDOWN_IMAGES {
+            at(list.span(), format!("countdown_images: at most {MAX_COUNTDOWN_IMAGES} (GO, then 1, 2, 3 and on)"));
+        } else {
+            images =
+                list.get_ref().iter().filter_map(|s| id_of(s, Kind::Texture, "countdown_images", &mut at)).collect();
+        }
+    }
     if intro == Intro::Heli
         && let Some(t) = &m.countdown_s
     {
         at(t.span(), "countdown_s: a map starting in the helicopter has the drop, not a countdown".into());
     }
-    let countdown = countdown_seconds.map(|seconds| Countdown { seconds, tick_sound, go_sound });
+    let countdown = countdown_seconds.map(|seconds| Countdown { seconds, tick_sound, go_sound, images });
     let gate_handles = m.gate_handles.as_ref().and_then(|h| {
         let ok = h.get_ref().len() == 2
             && h.get_ref().iter().flatten().all(|v| v.is_finite() && v.abs() <= MAX_GATE_HANDLE_M);
