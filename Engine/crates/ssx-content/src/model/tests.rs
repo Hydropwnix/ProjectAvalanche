@@ -606,3 +606,17 @@ fn a_buffer_file_longer_than_its_byte_length_is_refused() {
     let short = Counted::new([("models/m.bin", bin[..40].to_vec())]);
     refused(decode_file("models/m.gltf", &text, &short, &Limits::default()), "its data has 40");
 }
+
+#[test]
+fn a_material_names_its_flipbook() {
+    let (doc, bin) = triangle();
+    let mut v = doc.clone();
+    v["materials"] = json!([{"name": "sign", "extras": {"ava_flipbook": [3.0, 6.0]}}]);
+    v["meshes"][0]["primitives"][0]["material"] = json!(0);
+    let m = decode(&v, &bin).expect("a flipbook of 3 frames at 6 a second");
+    assert_eq!(m.materials[0].extras.flipbook, Some((3, 6000)));
+    for bad in [json!([1, 6.0]), json!([2.5, 6.0]), json!([3, 0.0]), json!("3")] {
+        v["materials"][0]["extras"] = json!({ "ava_flipbook": bad });
+        refused(decode(&v, &bin), "ava_flipbook");
+    }
+}

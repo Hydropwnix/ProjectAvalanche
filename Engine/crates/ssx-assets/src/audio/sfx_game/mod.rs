@@ -87,6 +87,9 @@ impl SurfaceSummary {
 #[derive(Clone, Debug, Default)]
 pub struct RideAudio {
     pub paused: bool,
+    /// The music's remix is not told the rider's carve (a map's `music_carve = false`): the race remix's
+    /// "Carve Amount" pans the music with the turns.
+    pub centred_music: bool,
     pub grounded: bool,
     pub wingsuit: bool,
     pub awesome: bool,

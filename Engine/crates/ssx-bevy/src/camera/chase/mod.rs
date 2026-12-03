@@ -362,19 +362,19 @@ impl Chase {
 
     fn new(ride: &Ride, i: &Inputs, view: Snapshot, clip: Option<&CameraNoise>) -> Self {
         let dt = if ride.steps == 0 { 0.0 } else { ride.step().1 };
-        Self::without_nis(StepContext::of(ride), ride.state.level_start, initial_type(ride), i, view, dt, clip)
+        let hinge = start_hinge(ride);
+        Self::without_nis(StepContext::of(ride), hinge, initial_type(ride), i, view, dt, clip)
     }
 
     fn without_nis(
         ctx: StepContext,
-        level_start: Vec3,
+        hinge: Vec3,
         ty: i32,
         i: &Inputs,
         view: Snapshot,
         dt: f32,
         clip: Option<&CameraNoise>,
     ) -> Self {
-        let hinge = level_start + WARP_HINGE_OFFSET;
         let rig = Channels {
             position: view.position,
             rotation: view.rotation,
@@ -425,6 +425,24 @@ impl Chase {
         c.prev = last;
         c
     }
+}
+
+/// Where the chase camera's hinge starts on a ride without an intro NIS before it.
+// PORT(choice): a map's ride starts without the game's start clip (`snow_start_ready_loop_camera`, not ported), so
+// its hinge sits behind the rider along the spawn's heading, where a moving rider would leave it; the game's own
+// warp offset (2 km above the level start) holds the 3P camera at its hinge clamp, looking down at a standing rider.
+const MAP_START_HINGE: Vec3 = Vec3::new(0.0, 3.0, -13.0);
+
+fn start_hinge(ride: &Ride) -> Vec3 {
+    let at = ride.state.level_start;
+    if ride.map.is_none() || ride.intro.is_some() {
+        return at + WARP_HINGE_OFFSET;
+    }
+    // the start's heading: the rider's own (its board's) stands across the run until the GO clip turns it
+    let f = ride.spawn_heading();
+    let yaw =
+        Vec3::new(f.x, 0.0, f.z).try_normalize().map_or(Quat::IDENTITY, |f| Quat::from_rotation_y(f.x.atan2(f.z)));
+    at + yaw * MAP_START_HINGE
 }
 
 fn initial_type(ride: &Ride) -> i32 {

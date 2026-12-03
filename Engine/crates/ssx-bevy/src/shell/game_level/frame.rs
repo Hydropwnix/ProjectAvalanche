@@ -154,6 +154,11 @@ pub fn level_frame(
         {
             a.game_pause(false);
         }
+        // the pause menu's restart ends the ride's pause too (its hold is let go below); a ride left paused keeps the
+        // systems that wait out a pause (a map's countdown) waiting
+        if ride.paused {
+            ride.resume();
+        }
         ride.respawn();
         if l.ghost_pending() {
             info!("level: the restart leaves the kept run's ghost save waiting: it takes the next halt's recording");

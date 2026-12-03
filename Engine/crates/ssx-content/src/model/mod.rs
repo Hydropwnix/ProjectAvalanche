@@ -147,7 +147,14 @@ pub struct Extras {
     pub surface: Option<String>,
     pub group: Option<u32>,
     pub slot: Option<String>,
+    /// A material's `ava_flipbook: [frames, fps]`: its base colour texture is that many frames side by side, shown
+    /// one after another (frames per second in thousandths).
+    pub flipbook: Option<(u32, u32)>,
 }
+
+/// The most frames a flipbook material may hold, and its frame rate's range (per second).
+pub const MAX_FLIPBOOK_FRAMES: u32 = 16;
+pub const FLIPBOOK_FPS: (f64, f64) = (0.1, 60.0);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelSkin {

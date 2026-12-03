@@ -824,6 +824,7 @@ fn drive_sfx(
             None => {
                 let mut r = ride_audio(&ride.state, sfx.max_boost, ride.rewind_backwards, ev, &mut sfx.track);
                 r.trick_update = trick_update.take();
+                r.centred_music = ride.map.as_ref().is_some_and(|m| !m.music_carve);
                 let (state, inside) = sfx.intro.as_ref().map_or((0, false), |i| i.reported());
                 let audio_type = sfx.intro.as_ref().map_or(0, |i| i.audio_type);
                 (r.nis, r.inside_heli, r.nis_audio_type, r.kind) = (state, inside, audio_type, kind);

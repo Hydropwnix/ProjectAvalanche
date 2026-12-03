@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use bevy::prelude::{info, warn};
+use bevy::prelude::{Quat, Transform, Vec3, info, warn};
 use ssx_assets::content::GameContent;
 use ssx_assets::content::track_packages::Usage;
 use ssx_content::ContentId;
@@ -55,8 +55,15 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
         Some(ShadingArg::Material) => terrain::Shading::Vertex(terrain::ColorMode::Material),
         _ => terrain::Shading::Textured(terrain::map_textured(&big_root, base_track.as_deref(), &materials)?),
     };
+    let behind_spawn =
+        map.value.definition.spawns.iter().find(|s| s.slot == 0).filter(|_| spec.camera.is_none()).map(|s| {
+            let at = Vec3::from_array(s.position);
+            let ahead = (Quat::from_array(s.rotation).normalize() * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+            (at - ahead * START_CAMERA_BACK + Vec3::Y * START_CAMERA_UP, at + ahead * START_CAMERA_AHEAD)
+        });
+    let (start_eye, start_look) = behind_spawn.map_or((spec.camera, spec.look_at), |(e, l)| (Some(e), Some(l)));
     let camera = camera::CameraStart {
-        pose: camera::initial_pose(&track, spec.camera, spec.look_at, spec.aspect),
+        pose: camera::initial_pose(&track, start_eye, start_look, spec.aspect),
         bounds: track.bounds,
     };
     let lighting = map_lighting(&big_root, &content, &resolved, &name)?;
@@ -279,6 +286,15 @@ fn map_ride(
             _ => None,
         })
         .collect();
+    (map_ride.countdown, map_ride.moving) = map_fx_setup(&content, m);
+    map_ride.music_carve = m.map.value.toml.music_carve;
+    map_ride.gate = m.map.value.toml.gate_handles;
+    if map_ride.gate.is_some() {
+        info!("map {}: the riders hold the start gate's handles through the countdown", m.map.id);
+    }
+    if !map_ride.music_carve {
+        info!("map {}: the music stays centred (music_carve = false)", m.map.id);
+    }
     let track_name = m.base.as_ref().map_or_else(|| m.map.id.path().to_string(), |b| b.track.clone());
     let w = RideWorld {
         world: level.world,
@@ -294,6 +310,103 @@ fn map_ride(
     let (setup, decision) = ride_setup(cli, character, big_root, Some(&lighting.level), w)?;
     let load = ride::prepare(setup, big_root, Some(lighting))?;
     Ok((load, decision))
+}
+
+const START_CAMERA_BACK: f32 = 5.5;
+const START_CAMERA_UP: f32 = 2.2;
+const START_CAMERA_AHEAD: f32 = 12.0;
+
+fn map_sound(
+    content: &GameContent,
+    map: &ssx_content::ContentId,
+    id: &Option<ssx_content::ContentId>,
+) -> Option<std::sync::Arc<ssx_assets::sfx_override::OverrideSound>> {
+    let id = id.as_ref()?;
+    content.script_sound(id).inspect_err(|e| warn!("map {map}: the sound {id} does not play: {e}")).ok()
+}
+
+/// One of the countdown's pictures, read from the map's package (or left out, with a warning, as text).
+fn count_image(
+    content: &GameContent,
+    map: &ssx_content::ContentId,
+    id: &ssx_content::ContentId,
+) -> Option<ride::map_fx::CountImage> {
+    let got = content.texture(id, &ssx_content::texture::Want::PLANE).map_err(|e| e.to_string()).and_then(|found| {
+        let t = &found.texture;
+        let (width, height) = (t.width(), t.height());
+        let texels = t.levels.first().and_then(|l| l.images.first()).ok_or("no texels")?;
+        if width == 0 || height == 0 || texels.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return Err(format!("{width} × {height}: not 8-bit RGBA texels"));
+        }
+        Ok(ride::map_fx::CountImage { width, height, rgba: std::sync::Arc::new(texels.clone()) })
+    });
+    got.inspect_err(|e| warn!("map {map}: the countdown picture {id} is drawn as text: {e}")).ok()
+}
+
+fn map_fx_setup(
+    content: &GameContent,
+    m: &ResolvedMap,
+) -> (Option<ride::map_fx::MapCountdown>, Vec<ride::map_fx::MovingProp>) {
+    let id = &m.map.id;
+    let value = &m.map.value;
+    let countdown = value.toml.countdown.as_ref().map(|c| {
+        info!("map {id}: a countdown of {} s at the start", c.seconds);
+        ride::map_fx::MapCountdown {
+            seconds: c.seconds,
+            tick: map_sound(content, id, &c.tick_sound),
+            go: map_sound(content, id, &c.go_sound),
+            images: c.images.iter().map(|i| count_image(content, id, i)).collect(),
+        }
+    });
+    let mut moving = Vec::new();
+    let mut own = 0;
+    for p in &value.definition.props {
+        let k = own;
+        if matches!(p.look, ssx_content::map::PropLook::Mesh { .. }) {
+            own += 1;
+        } else {
+            continue;
+        }
+        if p.motion == ssx_content::map::PropMotion::Fixed {
+            continue;
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+        if let Some(meshes) = &value.props {
+            let range = meshes.ranges.get(k).cloned().unwrap_or_default();
+            let parts = meshes.model.lods.first().map(|l| &l.parts[..]).unwrap_or_default();
+            for part in parts.iter().enumerate().filter(|(i, _)| range.contains(i)).map(|(_, part)| part) {
+                for v in &part.mesh.positions {
+                    (lo, hi) = (lo.min(Vec3::from_array(*v)), hi.max(Vec3::from_array(*v)));
+                }
+            }
+        }
+        if !lo.is_finite() || !hi.is_finite() {
+            warn!("map {id}: the moving prop {} has no vertices", p.node);
+            continue;
+        }
+        let [x, y, z, w] = p.placement.rotation;
+        let home = Transform {
+            translation: Vec3::from_array(p.placement.position),
+            rotation: Quat::from_xyzw(x, y, z, w).normalize(),
+            scale: Vec3::from_array(p.placement.scale),
+        };
+        let half = (hi - lo) / 2.0;
+        let radius = (half * home.scale).length().max(0.3);
+        moving.push(ride::map_fx::MovingProp {
+            node: p.node.clone(),
+            motion: p.motion,
+            key: p.placement.position.map(f32::to_bits),
+            home,
+            centre: (lo + hi) / 2.0,
+            radius,
+            half,
+            sound: map_sound(content, id, &p.sound),
+        });
+    }
+    if !moving.is_empty() {
+        info!("map {id}: {} props that are knocked or broken", moving.len());
+    }
+    (countdown, moving)
 }
 
 fn map_markers(content: &GameContent, def: &ssx_content::map::MapDefinition) -> Result<Vec<ride::MapMarker>> {

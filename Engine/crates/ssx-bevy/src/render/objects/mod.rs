@@ -1,3 +1,4 @@
+mod flipbook;
 pub mod foreground;
 mod gather;
 mod load;
@@ -19,7 +20,7 @@ use ssx_assets::track_objects::Placement;
 use load::ObjectLod;
 pub use load::{ObjectsSource, load, load_from};
 pub use lods::{ObjectLods, placement_transform};
-use lods::{follow_bodies, respawn_objects, spawn_objects, update_object_lods};
+use lods::{follow_bodies, follow_map_props, follow_sky_props, respawn_objects, spawn_objects, update_object_lods};
 pub use part::{LoadedPart, load_part, part_from_mesh};
 pub use specs::MaterialHandle;
 use specs::MaterialSpec;
@@ -154,6 +155,7 @@ impl ReloadedObjects {
 pub fn register(app: &mut App) {
     app.add_systems(crate::shell::level::LevelStartup, spawn_objects.run_if(resource_exists::<PendingObjects>))
         .add_systems(Update, respawn_objects.run_if(resource_exists::<ReloadedObjects>))
+        .add_systems(Update, flipbook::turn_pages)
         .add_systems(
             PostUpdate,
             update_object_lods
@@ -161,8 +163,11 @@ pub fn register(app: &mut App) {
                 .after(CameraUpdateSystems)
                 .before(VisibilitySystems::VisibilityPropagate),
         );
-    app.add_systems(PostUpdate, follow_bodies.before(TransformSystems::Propagate))
-        .add_systems(PostUpdate, crate::render::warm_up::end.before(VisibilitySystems::VisibilityPropagate));
+    app.add_systems(
+        PostUpdate,
+        (follow_bodies, follow_map_props, follow_sky_props).before(TransformSystems::Propagate),
+    )
+    .add_systems(PostUpdate, crate::render::warm_up::end.before(VisibilitySystems::VisibilityPropagate));
     crate::shell::level::scoped::<PendingObjects>(app);
     crate::shell::level::scoped::<ObjectStats>(app);
     crate::shell::level::scoped::<ObjectLods>(app);

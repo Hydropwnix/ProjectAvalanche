@@ -413,6 +413,9 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<MaterialDef, Vec<Problem>>
     })
 }
 
+/// A glTF material's `ava_flipbook` in its definition: [frames, frames per second].
+pub const FLIPBOOK_VECTOR: &str = "avaFlipbook";
+
 pub fn from_gltf(model: &ContentId, m: &ModelMaterial, slot: usize) -> (MaterialDef, Vec<String>) {
     let name = m.name.clone().unwrap_or_else(|| format!("material {slot}"));
     let mut notes = Vec::new();
@@ -470,6 +473,10 @@ pub fn from_gltf(model: &ContentId, m: &ModelMaterial, slot: usize) -> (Material
         if textures.contains_key(texture) {
             vectors.insert(tile.to_string(), vec![1.0, 1.0]);
         }
+    }
+    if let Some((frames, fps_milli)) = m.extras.flipbook {
+        // the base colour texture's frames side by side, shown in turn (render/objects/flipbook.rs)
+        vectors.insert(FLIPBOOK_VECTOR.to_string(), vec![frames as f32, fps_milli as f32 / 1000.0]);
     }
     let mut floats = BTreeMap::new();
     // PORT(choice): a glTF metallic-roughness material on the game's Phong family: roughness r → α = r², the Blinn

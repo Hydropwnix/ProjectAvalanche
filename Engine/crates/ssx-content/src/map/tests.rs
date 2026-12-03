@@ -417,6 +417,100 @@ fn an_object_prop_takes_no_material() {
 }
 
 #[test]
+fn own_mesh_props_are_knocked_or_broken_with_their_sound() {
+    let scene = race(|g| {
+        let q = g.quad(1.0, 0.0);
+        vec![
+            g.node(&format!(
+                "{{\"name\":\"pad\",\"mesh\":{q},\"translation\":[2,0,0],\"extras\":{{\"ava_type\":\"prop\",\
+                 \"ava_motion\":\"knock\",\"ava_sound\":\"pack:sound/bump\"}}}}"
+            )),
+            g.node(&format!(
+                "{{\"name\":\"glass\",\"mesh\":{q},\"translation\":[4,0,0],\"extras\":{{\"ava_type\":\"prop\",\
+                 \"ava_motion\":\"break\"}}}}"
+            )),
+            g.node(&format!("{{\"name\":\"post\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\"}}}}")),
+            g.node(&format!(
+                "{{\"name\":\"bar\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"gate\"}}}}"
+            )),
+            g.node(&format!(
+                "{{\"name\":\"sky\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"sky\"}}}}"
+            )),
+            g.node(&format!(
+                "{{\"name\":\"lamp\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"lamp2\"}}}}"
+            )),
+        ]
+    });
+    let m = read(RACE, &scene).expect("reads");
+    let motions: Vec<(PropMotion, Option<String>)> =
+        m.definition.props.iter().map(|p| (p.motion, p.sound.as_ref().map(ToString::to_string))).collect();
+    assert_eq!(
+        motions,
+        vec![
+            (PropMotion::Knock, Some("pack:sound/bump".to_string())),
+            (PropMotion::Break, None),
+            (PropMotion::Fixed, None),
+            (PropMotion::Gate, None),
+            (PropMotion::Sky, None),
+            (PropMotion::Lamp(2), None)
+        ]
+    );
+    assert!(m.definition.ids().iter().any(|id| id.to_string() == "pack:sound/bump"));
+    let object = race(|g| {
+        vec![g.node(
+            "{\"name\":\"p\",\"extras\":{\"ava_type\":\"prop\",\"ava_object\":\"ssx:object/x\",\"ava_motion\":\"knock\"}}",
+        )]
+    });
+    refused(RACE, &object, "only an own mesh takes ava_motion");
+    let unknown = race(|g| {
+        let q = g.quad(1.0, 0.0);
+        vec![g.node(&format!(
+            "{{\"name\":\"p\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_motion\":\"spin\"}}}}"
+        ))]
+    });
+    refused(RACE, &unknown, "one of fixed, knock, break, gate, sky");
+    let silent = race(|g| {
+        let q = g.quad(1.0, 0.0);
+        vec![g.node(&format!(
+            "{{\"name\":\"p\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\",\"ava_sound\":\"pack:sound/x\"}}}}"
+        ))]
+    });
+    refused(RACE, &silent, "plays when it is knocked or broken");
+}
+
+#[test]
+fn a_countdown_names_its_seconds_and_sounds() {
+    let scene = race(|_| Vec::new());
+    let toml = format!("{RACE}countdown_s = 3\ncountdown_sound = \"pack:sound/beep\"\ngo_sound = \"pack:sound/go\"\n");
+    let calm = read(&format!("{RACE}music_carve = false\n"), &scene).expect("music_carve");
+    assert!(!calm.toml.music_carve);
+    let gate = format!("{RACE}countdown_s = 3\ngate_handles = [[0.55, 0.6, 0.5], [-0.55, 0.6, 0.5]]\n");
+    let held = read(&gate, &scene).expect("gate_handles");
+    assert_eq!(held.toml.gate_handles, Some([[0.55, 0.6, 0.5], [-0.55, 0.6, 0.5]]));
+    assert!(
+        read(&format!("{RACE}gate_handles = [[0.5, 0.6, 0.5], [-0.5, 0.6, 0.5]]\n"), &scene).is_err(),
+        "no countdown"
+    );
+    assert!(read(&format!("{RACE}countdown_s = 3\ngate_handles = [[0.5, 0.6, 0.5]]\n"), &scene).is_err(), "one handle");
+    let m = read(&toml, &scene).expect("reads");
+    let c = m.toml.countdown.as_ref().expect("a countdown");
+    assert_eq!(c.seconds, 3.0);
+    assert_eq!(c.tick_sound.as_ref().map(ToString::to_string).as_deref(), Some("pack:sound/beep"));
+    assert!(m.toml.ids().iter().any(|id| id.to_string() == "pack:sound/go"));
+    assert_eq!(sim_hash(&m), sim_hash(&read(RACE, &scene).expect("reads")), "the countdown is the client's start");
+    assert!(read(&format!("{RACE}countdown_s = 0.5\n"), &scene).is_err());
+    assert!(read(&format!("{RACE}go_sound = \"pack:sound/go\"\n"), &scene).is_err());
+    assert!(read(&format!("{RACE}countdown_s = 3\ngo_sound = \"pack:music/go\"\n"), &scene).is_err());
+    let pictured = format!("{RACE}countdown_s = 3\ncountdown_images = [\"pack:texture/go\", \"pack:texture/one\"]\n");
+    let p = read(&pictured, &scene).expect("countdown_images");
+    let shown: Vec<String> = p.toml.countdown.as_ref().unwrap().images.iter().map(ToString::to_string).collect();
+    assert_eq!(shown, ["pack:texture/go", "pack:texture/one"]);
+    assert!(p.toml.ids().iter().any(|id| id.to_string() == "pack:texture/one"));
+    assert!(read(&format!("{RACE}countdown_images = [\"pack:texture/go\"]\n"), &scene).is_err(), "no countdown");
+    assert!(read(&format!("{RACE}countdown_s = 3\ncountdown_images = [\"pack:sound/go\"]\n"), &scene).is_err());
+}
+
+#[test]
 fn the_helicopter_grid_holds_each_cells_highest_terrain() {
     use super::heli::{HELI_CELL, HELI_FILL_BELOW, MAX_HELI_GRID_CELLS, MAX_HELI_GRID_VISITS, check, heli_grid};
     type Mesh = (Vec<[f32; 3]>, Vec<[u32; 3]>);

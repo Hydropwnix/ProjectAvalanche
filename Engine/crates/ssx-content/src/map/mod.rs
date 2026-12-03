@@ -94,6 +94,39 @@ pub struct Prop {
     pub ao: f32,
     pub gltf_node: usize,
     pub material: Option<ContentId>,
+    pub motion: PropMotion,
+    pub sound: Option<ContentId>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PropMotion {
+    #[default]
+    Fixed,
+    Knock,
+    Break,
+    Gate,
+    Sky,
+    /// A countdown lamp: hidden until the map's countdown reaches its stage (1 at the first count, the last at GO).
+    Lamp(u8),
+}
+
+impl PropMotion {
+    pub const NAMES: [&str; 9] = ["fixed", "knock", "break", "gate", "sky", "lamp1", "lamp2", "lamp3", "lamp4"];
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "fixed" => Some(PropMotion::Fixed),
+            "knock" => Some(PropMotion::Knock),
+            "break" => Some(PropMotion::Break),
+            "gate" => Some(PropMotion::Gate),
+            "sky" => Some(PropMotion::Sky),
+            "lamp1" => Some(PropMotion::Lamp(1)),
+            "lamp2" => Some(PropMotion::Lamp(2)),
+            "lamp3" => Some(PropMotion::Lamp(3)),
+            "lamp4" => Some(PropMotion::Lamp(4)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,7 +199,8 @@ impl MapDefinition {
         let materials = self.terrain.iter().filter_map(|t| t.material.clone());
         let materials = materials.chain(self.props.iter().filter_map(|p| p.material.clone()));
         let materials = materials.chain(self.rails.iter().filter_map(|r| r.material.clone()));
-        objects.chain(self.markers.iter().map(|m| m.marker.clone())).chain(materials).collect()
+        let sounds = self.props.iter().filter_map(|p| p.sound.clone());
+        objects.chain(self.markers.iter().map(|m| m.marker.clone())).chain(materials).chain(sounds).collect()
     }
 
     pub fn volume_count(&self) -> usize {
