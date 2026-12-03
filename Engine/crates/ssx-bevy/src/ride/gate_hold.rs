@@ -30,6 +30,8 @@ const MAX_TWIST: f32 = 1.35;
 const LEAN: f32 = 0.3;
 /// How far the drawn board may be put down onto (or up out of) the snow under it (metres).
 const MAX_SNAP_M: f32 = 0.8;
+/// The most the upper body comes over to keep the grip (radians).
+const MAX_REACH_PITCH: f32 = 1.0;
 /// After GO: the hands let go over this window (s, from GO), the body's turn over the later one.
 const HANDS_GO: (f32, f32) = (0.08, 0.3);
 const BODY_GO: (f32, f32) = (0.2, 0.75);
@@ -148,6 +150,9 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
     // the grip held whatever the lean: the chest comes over until both hands reach their bars on straight arms
     keep_in_reach(rig, records, pose);
     // each hand to the handle nearer its shoulder
+    let shoulders: Vec<Vec3> =
+        ARMS.iter().filter_map(|n| rig.find(n[0]).and_then(|i| records.get(i)).map(|r| r.p)).collect();
+    let chest = shoulders.iter().copied().sum::<Vec3>() / shoulders.len().max(1) as f32;
     let mut taken = [false; 2];
     for names in ARMS {
         let [Some(a), Some(b), Some(c)] = names.map(|n| rig.find(n).filter(|&i| i < records.len())) else { continue };
@@ -156,7 +161,10 @@ pub fn apply(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose) {
         );
         taken[k] = true;
         let target = records[c].p.lerp(pose.handles[k], pose.hands);
-        two_bone(rig, records, (a, b, c), target);
+        // the elbow out to the side, down and a little back: a steady bend, not the ready loop's from frame to frame
+        let out = flat(records[a].p - chest).unwrap_or(Vec3::ZERO);
+        let pole = out * 0.7 - Vec3::Y * 0.5 - pose.heading * 0.3;
+        two_bone(rig, records, (a, b, c), target, Some(pole));
     }
 }
 
@@ -177,7 +185,7 @@ fn stay_on_board(rig: &SceneGraph, records: &mut [JointRecord], by: Vec3) {
         r.p += by;
     }
     for ([a, b, c], foot) in legs {
-        two_bone(rig, records, (a, b, c), foot.p);
+        two_bone(rig, records, (a, b, c), foot.p, None);
         let now = records[c];
         rotate_subtree(rig, records, c, now.p, (foot.q * now.q.inverse()).normalize());
         let off = foot.p - records[c].p;
@@ -205,18 +213,34 @@ fn keep_in_reach(rig: &SceneGraph, records: &mut [JointRecord], pose: &HoldPose)
         })
         .collect();
     let side = Vec3::Y.cross(pose.heading);
-    for _ in 0..24 {
-        let short = arms.iter().any(|&[a, b, c]| {
-            let reach = (records[a].p.distance(records[b].p) + records[b].p.distance(records[c].p)) * 0.97;
-            let near = pose.handles.iter().map(|h| records[a].p.distance(*h)).fold(f32::INFINITY, f32::min);
-            near > reach
-        });
-        if !short {
-            return;
-        }
-        let q = Quat::from_axis_angle(side, 0.04 * pose.hands);
-        rotate_subtree(rig, records, base, records[base].p, q);
+    let short = |r: &[JointRecord]| {
+        arms.iter().any(|&[a, b, c]| {
+            let reach = (r[a].p.distance(r[b].p) + r[b].p.distance(r[c].p)) * 0.97;
+            pose.handles.iter().map(|h| r[a].p.distance(*h)).fold(f32::INFINITY, f32::min) > reach
+        })
+    };
+    if !short(records) {
+        return;
     }
+    // the least pitch that brings both in reach, found by halving (smooth from frame to frame, not in steps)
+    let pitched = |angle: f32| {
+        let mut r = records.to_vec();
+        let at = r[base].p;
+        rotate_subtree(rig, &mut r, base, at, Quat::from_axis_angle(side, angle));
+        r
+    };
+    let (mut lo, mut hi) = (0.0f32, MAX_REACH_PITCH);
+    if short(&pitched(hi)) {
+        lo = hi;
+    } else {
+        for _ in 0..14 {
+            let mid = 0.5 * (lo + hi);
+            if short(&pitched(mid)) { lo = mid } else { hi = mid }
+        }
+    }
+    let angle = if lo >= MAX_REACH_PITCH { MAX_REACH_PITCH } else { hi } * pose.hands;
+    let at = records[base].p;
+    rotate_subtree(rig, records, base, at, Quat::from_axis_angle(side, angle));
 }
 
 /// Moves joint j and everything under it by `by`.
@@ -233,7 +257,13 @@ fn move_subtree(rig: &SceneGraph, records: &mut [JointRecord], j: usize, by: Vec
 }
 
 /// Reaches joint c (a hand) to `target` by turning a (the upper arm) and b (the forearm), the elbow kept on its side.
-fn two_bone(rig: &SceneGraph, records: &mut [JointRecord], (a, b, c): (usize, usize, usize), target: Vec3) {
+fn two_bone(
+    rig: &SceneGraph,
+    records: &mut [JointRecord],
+    (a, b, c): (usize, usize, usize),
+    target: Vec3,
+    pole_hint: Option<Vec3>,
+) {
     let (pa, pb, pc) = (records[a].p, records[b].p, records[c].p);
     let (l1, l2) = (pa.distance(pb), pb.distance(pc));
     if l1 < 1e-4 || l2 < 1e-4 {
@@ -242,8 +272,9 @@ fn two_bone(rig: &SceneGraph, records: &mut [JointRecord], (a, b, c): (usize, us
     let to = target - pa;
     let Some(dir) = to.try_normalize() else { return };
     let dist = to.length().clamp((l1 - l2).abs() + 1e-3, (l1 + l2) * 0.999);
-    let bend = pb - pa - dir * (pb - pa).dot(dir);
-    let pole = bend.try_normalize().unwrap_or(Vec3::NEG_Y);
+    // the bend's side: the hint (steady from frame to frame) or the joint's own bend, either square to the reach
+    let square = |v: Vec3| (v - dir * v.dot(dir)).try_normalize();
+    let pole = pole_hint.and_then(square).or_else(|| square(pb - pa)).unwrap_or(Vec3::NEG_Y);
     let cos = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
     let elbow = pa + dir * (l1 * cos) + pole * (l1 * (1.0 - cos * cos).sqrt());
     if let (Some(from), Some(to)) = ((pb - pa).try_normalize(), (elbow - pa).try_normalize()) {

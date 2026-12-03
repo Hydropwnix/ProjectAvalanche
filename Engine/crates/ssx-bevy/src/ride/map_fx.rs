@@ -203,12 +203,12 @@ pub fn countdown(
         return;
     }
     let Some(setup) = ride.map.as_ref().and_then(|m| m.countdown.clone()) else { return };
-    if ride.paused {
-        return;
-    }
-    let dt = time.delta_secs();
     let restarted = ride.steps < state.steps;
     state.steps = ride.steps;
+    if ride.paused && !restarted {
+        return;
+    }
+    let dt = if ride.paused { 0.0 } else { time.delta_secs() };
     if restarted && ride.state.start.is_some() {
         info!("map countdown: a restart, counting again");
         state.phase = CountPhase::Counting { elapsed: LEAD_IN_S - RESTART_LEAD_IN_S, said: -1 };
