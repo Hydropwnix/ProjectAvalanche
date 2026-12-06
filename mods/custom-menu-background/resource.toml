@@ -1,0 +1,21 @@
+# Custom Menu Background for Project Avalanche v0.4.3 (Script API level 2). No game update, installer or ffmpeg
+# needed: install the folder (or its .zip) from the launcher's Content > Mods page.
+# Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
+
+[resource]
+name = "custom-menu-background"
+version = "2.0.0"
+title = "Custom Menu Background"
+authors = ["Hydropwnix"]
+description = "Your own picture (PNG, JPG) or video (WEBM, looped without sound) behind the globe in the game's menus. Every pick is kept in a list to go back to; Use the game's background brings the original back."
+api = 2
+type = "mod"
+priority = 0
+
+[scripts]
+client = ["client/init.luau"]
+
+# The pictures and videos the player gives it (kept by the game in this mod's own folder; the originals are copied,
+# never changed).
+[permissions]
+files = ["image", "movie"]

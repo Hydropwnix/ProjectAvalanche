@@ -1,0 +1,50 @@
+# Custom Music Player for Project Avalanche v0.4.3 (Script API level 2). No game update, installer, Python or ffmpeg
+# needed: install the folder (or its .zip) from the launcher's Content > Mods page.
+# Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
+
+[resource]
+name = "custom-music"
+version = "3.0.0"
+title = "Custom Music Player"
+authors = ["Hydropwnix"]
+description = "Your own songs in the game (MP3, M4A, OGG, FLAC, WAV) with a music player: previous / play-pause / next, a time bar, volume, shuffle and repeat, favourites, playlists (RACE IT!, TRICK IT! and SURVIVE IT! play in their runs), search, rename and remove. Songs go in its songs folder, opened from the player."
+api = 2
+type = "mod"
+priority = 0
+
+[scripts]
+client = ["client/init.luau"]
+
+# The songs the player gives it: the player's own audio files, kept by the game in this mod's songs folder.
+[permissions]
+files = ["audio"]
+
+# The player's settings (the Mods page, and the player's Settings row).
+[settings]
+in_menus = true
+in_rides = true
+event_playlists = true
+now_playing = true
+
+[settings.ui]
+in_menus = { label = "Your songs in the menus", kind = "toggle" }
+in_rides = { label = "Your songs in rides", kind = "toggle" }
+event_playlists = { label = "RACE IT! / TRICK IT! / SURVIVE IT! playlists in their runs", kind = "toggle" }
+now_playing = { label = "Show the Now Playing card", kind = "toggle" }
+
+# Controls in a run (the player binds them on the mod's Controls page). The player opens the menu itself with the
+# key they give it in Options > Mods (F2 or R3, as before).
+[actions.play_pause]
+title = "Play / pause"
+description = "Pauses your song, or plays it again."
+key = "f6"
+
+[actions.next]
+title = "Next song"
+description = "Skips to the next song."
+key = "f8"
+
+[actions.previous]
+title = "Previous song"
+description = "The song before (or the start of this one, past its first 3 seconds)."
+key = "f7"

@@ -1,0 +1,21 @@
+# Test Plane: a Trick It event on the disc's test track (no rivals).
+title = "enhanced-menus:string/dev_test_plane"
+0x0e24143e = ["common/track_environment/drop_event_type.lua", "eventtype_trick.lua", "outro_standard_celebration.lua"]
+0x12bccfb5 = 32767
+0x2a38bb0c = false
+0x2aacc36e = 0
+0x37672e94 = [13000, 14000, 15000]
+0x4375dfca = "TXT_DROP_GOAL_BODY_EXP_101"
+0x6225684a = 1
+0x63180fcc = true
+0x7e5eed53 = ["", "", "", "", "", ""]
+0x89d02fa4 = false
+0xafd5ef64 = "TXT_DROP_GOAL_TITLE_EXP_101"
+0xb1c01f64 = ["common/avalanche/avalanche_default.lua"]
+0xb683b553 = [10]
+0xb6939ded = 0
+0xc211ff58 = []
+0xd4d58427 = [7]
+0xf1fac946 = 0
+CustomEventStatus = 0
+EventType = 2

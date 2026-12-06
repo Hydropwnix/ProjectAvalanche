@@ -1,0 +1,11 @@
+# Test Online's drop: the disc's ge_drop on Test Peak.
+0x45b5f74a = [0.0, 0.0, 0.0]
+0xb9c2cfc5 = "ge_drop/0x6c85b3e7"
+0xc8b48ed3 = "topright_trick"
+0xe5fa2b74 = "ssx_explore"
+0xf2c43d5f = "test_peak"
+DropTimeOfDay = 1
+DropType = 0
+DropWarning = 0
+0x8296da5a = "enhanced-menus:peak/test_peak"
+0x5a0bdb1e = [574.0, 294.0]

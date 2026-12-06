@@ -1,0 +1,21 @@
+# Cheat Menu for Project Avalanche v0.4.3 (Script API level 2). No game update or installer needed: install the
+# folder (or its .zip) from the launcher's Content > Mods page.
+# Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
+
+[resource]
+name = "avalanche-menu"
+version = "2.0.0"
+title = "Cheat Menu"
+authors = ["Hydropwnix"]
+description = "A single-player cheat menu: set your credits, infinite credits, unlimited rewinds, keep mods after a run, gear that never wears out, the store's lowest rarity, and any rider (or all of them) at any level from 1 to 15."
+api = 2
+type = "mod"
+priority = 0
+
+[scripts]
+client = ["client/init.luau"]
+
+# Single player only. The game tells the player what these allow on the Mods page.
+[permissions]
+career = true
+rules = true
