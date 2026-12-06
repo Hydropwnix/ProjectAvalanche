@@ -61,8 +61,10 @@ impl SurvivalState {
                 self.ticks_since_damaged = 0.0;
                 let dmg = laps * d.per_level.impact_damage * damage;
                 if self.armour > 0.0 {
-                    let k = r.physical_damage_modifier * t.base_armour_damage_modifier;
-                    self.armour = (self.armour - k * dmg).max(0.0);
+                    if !f.gear_never_wears {
+                        let k = r.physical_damage_modifier * t.base_armour_damage_modifier;
+                        self.armour = (self.armour - k * dmg).max(0.0);
+                    }
                 } else {
                     self.health -= dmg;
                     self.total_damage_taken += dmg;
@@ -125,7 +127,7 @@ impl SurvivalState {
         dt: f32,
     ) {
         let thr = t.ice_axe_damage_threshold;
-        if !f.running() || chop <= thr {
+        if !f.running() || f.gear_never_wears || chop <= thr {
             return;
         }
         let rate = t.base_ice_axe_damage_rate / r.ice_axe_durability_modifier;
@@ -205,7 +207,8 @@ impl SurvivalState {
             if self.oxygen_use_requested && self.oxygen_tank > 0.0 && usage > 0.0 {
                 let used = t.base_oxygen_tank_usage_rate * dt * usage;
                 let mut frac = 1.0;
-                if used > self.oxygen_tank {
+                if f.gear_never_wears {
+                } else if used > self.oxygen_tank {
                     frac = self.oxygen_tank / used;
                     self.oxygen_tank = 0.0;
                 } else {
@@ -243,7 +246,7 @@ impl SurvivalState {
     }
 
     pub fn update_batteries(&mut self, t: &SurvivalTuning, r: &ResolvedCharacterProperties, f: RunFlags, dt: f32) {
-        if !f.running() {
+        if !f.running() || f.gear_never_wears {
             return;
         }
         let laps = (self.lap_count + 1) as f32;

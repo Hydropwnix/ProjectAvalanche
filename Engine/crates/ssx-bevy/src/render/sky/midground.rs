@@ -351,7 +351,10 @@ pub(super) mod gpu {
         images: Res<RenderAssets<GpuImage>>,
         device: Res<RenderDevice>,
         queue: Res<RenderQueue>,
-        views: Query<(Entity, &ExtractedView, &ViewTarget, &ViewDepthStencilTexture, &Msaa)>,
+        views: Query<
+            (Entity, &ExtractedView, &ViewTarget, &ViewDepthStencilTexture, &Msaa),
+            Without<crate::model_view::ModelViewCamera>,
+        >,
     ) {
         let mg = settings.as_ref().and_then(|s| s.midground.as_ref());
         let (Some(mg), Some(pipeline)) = (mg, pipeline) else {

@@ -97,7 +97,7 @@ pub fn export(big_root: &Path, id: &ContentId, out_dir: &Path, app_dir: &Path, p
             def.face = Some(id.clone());
             def.materials = bound;
             let head = format!(
-                "# {id} as the disc defines it (an export for your own use; content.md §17.4). As an override of \
+                "# {id} as the disc defines it (an export for your own use; https://github.com/MnkyArts/ProjectAvalanche/wiki/Riders-Gear-and-Boards). As an override of \
                  {id}: [career] may go (the disc's record stays). As an added rider: set stands_in_for, and its own \
                  title, display_name, portraits."
             );
@@ -114,7 +114,9 @@ pub fn export(big_root: &Path, id: &ContentId, out_dir: &Path, app_dir: &Path, p
             let mut item = item;
             item.materials = bound;
             let file = if id.kind() == Kind::Board { "board.toml" } else { "gear.toml" };
-            let head = format!("# {id} as the disc defines it (an export for your own use; content.md §17.5)");
+            let head = format!(
+                "# {id} as the disc defines it (an export for your own use; https://github.com/MnkyArts/ProjectAvalanche/wiki/Riders-Gear-and-Boards)"
+            );
             files.push((file.into(), record_text(&head, &ItemDef::to_table(&item))?.into_bytes()));
             files
         }

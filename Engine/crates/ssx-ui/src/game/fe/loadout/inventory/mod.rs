@@ -19,6 +19,7 @@ pub use lists::level_purchase_description;
 
 pub const KINDS: usize = 5;
 pub const RIDER: i64 = 5;
+pub const NEW_ITEMS: usize = 50;
 pub const EMPTY: [&str; KINDS] = ["suit_empty", "board_empty", "gear_empty", "boost_empty", "geotag_empty"];
 
 pub mod flag {
@@ -111,6 +112,8 @@ pub struct Inventory {
     pub survival: i32,
     pub inventory_size: i32,
     pub bio: RiderBio,
+    pub boosts: Vec<crate::game::values::BoostEntry>,
+    pub boosts_marked: bool,
 }
 
 impl Inventory {
@@ -150,7 +153,17 @@ impl Inventory {
             survival: 0,
             inventory_size: 0,
             bio: RiderBio::default(),
+            boosts: Vec::new(),
+            boosts_marked: false,
         }
+    }
+
+    pub fn mark_new(&mut self, kind: usize, item: (u32, u8)) {
+        let Some(list) = self.new_items.get_mut(kind) else { return };
+        if list.len() >= NEW_ITEMS {
+            list.remove(0);
+        }
+        list.push(item);
     }
 
     pub fn rider_level(db: &CareerDb, profile: &Profile, rider: u32) -> (i64, i64) {
@@ -169,10 +182,21 @@ impl Inventory {
             required_gear: drop.map_or(0, DropInfo::required_gear),
             blocked: drop.map_or([false; KINDS], DropInfo::forced_kinds),
             geotags_online: false,
+            rarity_floor: ssx_assets::career::switches::current().store_rarity_floor,
         }
     }
 
     pub fn fixed_record(&self, db: &CareerDb, profile: &Profile, loc: &mut Localization, key: u32) -> Option<Record> {
+        self.fixed_record_named(db, profile, key, |title| loc.text(title))
+    }
+
+    fn fixed_record_named(
+        &self,
+        db: &CareerDb,
+        profile: &Profile,
+        key: u32,
+        mut name: impl FnMut(&str) -> String,
+    ) -> Option<Record> {
         let owned = |k: u32| self.catalog.entries.get(&k).is_some_and(|e| profile.offered(k, e));
         if let Some(i) = db.items.iter().find(|i| i.key == key) {
             let mut stats = [(-1i64, 0u8); 6];
@@ -192,7 +216,7 @@ impl Inventory {
                 key,
                 src: 0,
                 kind: i.kind,
-                name: if i.title.is_empty() { String::new() } else { loc.text(&i.title) },
+                name: if i.title.is_empty() { String::new() } else { name(&i.title) },
                 slot: i.slot,
                 stats,
                 ..Default::default()
@@ -206,7 +230,7 @@ impl Inventory {
             key,
             src: 0,
             kind: RIDER,
-            name: loc.text(&r.title),
+            name: name(&r.title),
             slot: -1,
             stats: [(-1, 0); 6],
             ..Default::default()

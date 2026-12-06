@@ -16,10 +16,12 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use ssx_assets::track_objects::Placement;
 
+pub use gather::gltf_default;
 use load::ObjectLod;
 pub use load::{ObjectsSource, load, load_from};
 pub use lods::{ObjectLods, placement_transform};
 use lods::{follow_bodies, respawn_objects, spawn_objects, update_object_lods};
+pub(crate) use lods::{game_object_bounds, metric_view, model_box, select_lod, size_metric};
 pub use part::{LoadedPart, load_part, part_from_mesh};
 pub use specs::MaterialHandle;
 use specs::MaterialSpec;

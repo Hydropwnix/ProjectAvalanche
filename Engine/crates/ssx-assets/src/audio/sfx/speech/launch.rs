@@ -105,6 +105,10 @@ impl LaunchBlock {
         self.gear[1] != 0
     }
 
+    pub fn oxygen_audio(&self) -> bool {
+        self.gear[5] != 0
+    }
+
     pub fn new(
         campaign: CampaignWords,
         required: [bool; 7],

@@ -168,6 +168,10 @@ impl GhostRecorder {
         self.incomplete
     }
 
+    pub fn node_block(&self) -> Option<&PoseBlock> {
+        self.rewind_block.as_ref()
+    }
+
     pub fn wants_block(&self) -> bool {
         self.pending_pose.is_some()
     }

@@ -5,8 +5,9 @@ use crate::join::MAX_BUILD_BYTES;
 use crate::keys::ServerKey;
 use crate::name::server_name;
 use crate::resources::ResourceSummary;
+use crate::title_update::TitleUpdate;
 
-pub const INFO_VERSION: u32 = 6;
+pub const INFO_VERSION: u32 = 7;
 
 pub const MAX_INFO_BYTES: usize = 4096;
 
@@ -51,6 +52,8 @@ pub struct ServerInfo {
     pub region: String,
     pub tags: Vec<String>,
     pub icon: String,
+    #[serde(deserialize_with = "present")]
+    pub title_update: Option<TitleUpdate>,
 }
 
 pub fn icon_hash(text: &str) -> Result<Option<[u8; 32]>, String> {

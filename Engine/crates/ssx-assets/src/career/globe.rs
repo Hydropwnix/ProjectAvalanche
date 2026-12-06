@@ -131,6 +131,10 @@ fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 const DEG: f32 = 0.017_453_29;
 
+fn range_node(globe_reference: u32) -> bool {
+    globe_reference != 0
+}
+
 impl GlobeData {
     pub fn load(big_root: &Path) -> Result<Self> {
         let v = Vaults::load(big_root)?;
@@ -160,8 +164,7 @@ impl GlobeData {
         let mut ranges = Vec::new();
         for key in v.keys_of(CLASS_RANGE) {
             let r = v.rec(CLASS_RANGE, key)?;
-            // TODO(guess): the scene's range nodes come from a "ranges" node list (0x8249C918 → 0x8249C168) whose data is not traced; the port takes the Earth's `range` collections with index 0x2AACC36E set (1…9); settle: the source of 0x8249C168's "ranges" node.
-            if r.reference(0x4963_5FFF) != EARTH || r.int(0x2AAC_C36E).unwrap_or(0) == 0 {
+            if !range_node(r.reference(0x4963_5FFF)) {
                 continue;
             }
             let ll = r.vector(0x5A70_806E).unwrap_or_default();
@@ -231,8 +234,19 @@ impl GlobeData {
                 custom_status: r.int(0xB29D_587A).unwrap_or(0),
                 event_type: r.int(0x146B_5937).unwrap_or(-1),
                 position,
-                title: ge.as_ref().and_then(|g| g.text(0x1A32_9A87)).unwrap_or_default(),
-                selectable: ge.as_ref().and_then(|g| g.int(fnv1(b"Selectable"))) == Some(1),
+                title: match v.titles.get(&key) {
+                    Some(t) => t.clone(),
+                    None => ge.as_ref().and_then(|g| g.text(0x1A32_9A87)).unwrap_or_default(),
+                },
+                selectable: match &ge {
+                    Some(g) => g.int(fnv1(b"Selectable")) == Some(1),
+                    // PORT(choice): an added event ridden on a package's map has no ge_drop record (its reference
+                    // is the map's key) whose Selectable byte (+0x34, read through 0x82365400 by 0x82EAC438 for the
+                    // globe's drop nodes, 0x8249FE00, and the drop list, 0x82551DF0) the game reads; it is
+                    // selectable, as all 205 of the disc's ge_drops are (Selectable 1 on each). The console's events
+                    // are all ridden on a ge_drop.
+                    None => v.map_events.contains(&key),
+                },
             });
         }
         let capacity = schema_class(big_root, CLASS_UI_DROP)?.map_or(0, |c| c.unk_collection_capacity);
@@ -295,7 +309,7 @@ impl GlobeData {
     }
 }
 
-fn schema_class(big_root: &Path, class: u32) -> Result<Option<ssx_formats::attrib::schema::Class>> {
+pub(crate) fn schema_class(big_root: &Path, class: u32) -> Result<Option<ssx_formats::attrib::schema::Class>> {
     let dir = big_root.join("bootcache/data/xenon/attribdb");
     let read = |n: &str| std::fs::read(dir.join(n)).with_context(|| format!("reading {n}"));
     let (vlt, bin) = (read("attribdb_schema.vlt")?, read("attribdb_schema.bin")?);
@@ -391,4 +405,15 @@ fn preset(db: &Db, key: u32) -> Result<LightingPreset> {
         }
     }
     Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_range_is_a_node_when_its_globe_reference_is_set() {
+        assert!(range_node(EARTH), "a range on the Earth, whatever its online index");
+        assert!(!range_node(0), "`default`: no globe, no node");
+    }
 }

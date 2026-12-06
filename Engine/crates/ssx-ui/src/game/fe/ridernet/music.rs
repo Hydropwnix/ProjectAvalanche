@@ -449,6 +449,11 @@ fn heading(m: &mut Music, env: &mut FeEnv) -> String {
     env.loc.format("TXT_PERSONALIZE_MUSIC_HEADING", &[m.source_name.as_str(), m.category_name.as_str()])
 }
 
+pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let event = if fe.music.exit_after_save { "close_activity_feed" } else { "go_to_activity_feed_music_menu" };
+    env.nav_events.push(event.into());
+}
+
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionParam) {
     let screen = fe.music.last_screen;
     match action {
@@ -489,9 +494,8 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
         }
         "A_ActivityFeedMusicSaveChanges" => {
             fe.music.exit_after_save = param.number != 0.0;
-            fe.requests.push(crate::game::fe::pause::GameRequest::Save);
-            let event = if fe.music.exit_after_save { "close_activity_feed" } else { "go_to_activity_feed_music_menu" };
-            env.nav_events.push(event.into());
+            fe.savemgr.listen(crate::game::fe::savemgr::Listener::Music);
+            crate::game::fe::savemgr::fe_manager_save(fe, env);
         }
         _ => {}
     }

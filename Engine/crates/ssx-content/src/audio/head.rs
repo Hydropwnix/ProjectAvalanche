@@ -14,13 +14,15 @@ pub fn probe_head(name: &str, size: u64, read: &mut ReadRange<'_>, limits: &Limi
         return Err(fail(format!("{size} bytes: no {} header", format.name())));
     }
     let head = read(0, size.min(4096)).map_err(|e| fail(e.clone()))?;
-    if !head.starts_with(format.magic()) {
+    if !format.sniffs(&head) {
         return Err(fail(format!("named {}, but its content is {}", format.name(), super::sniff(&head))));
     }
     let (channels, rate, frames) = match format {
         Format::Wav => wav_head(size, &head, read),
         Format::Flac => flac_head(size, read),
         Format::OggVorbis => ogg_head(size, read),
+        Format::Mp3 => mp3_head(size, &head, read),
+        Format::M4a => m4a_head(size, read),
     }
     .map_err(fail)?;
     let info = AudioInfo { format, channels, rate, frames, file_bytes: size };
@@ -129,4 +131,53 @@ fn ogg_head(size: u64, read: &mut ReadRange<'_>) -> Result<(u16, u32, u64), Stri
         }
         k -= 1;
     }
+}
+
+fn mp3_head(size: u64, head: &[u8], read: &mut ReadRange<'_>) -> Result<(u16, u32, u64), String> {
+    let tag = super::mp3::id3v2_len(head)? as u64;
+    if tag >= size {
+        return Err("an ID3v2 tag past the file's end, or no audio after it".into());
+    }
+    match super::mp3::stated(&read(tag, (size - tag).min(4096))?)? {
+        Some(stated) => Ok(stated),
+        None => super::mp3::walk_ranged(size, read),
+    }
+}
+
+fn m4a_head(size: u64, read: &mut ReadRange<'_>) -> Result<(u16, u32, u64), String> {
+    let (mut at, mut mdat, mut moov) = (0u64, Vec::new(), None);
+    for k in 0.. {
+        if at >= size {
+            break;
+        }
+        if k == 1024 || size - at < 8 {
+            return Err(format!("a box header cut short at byte {at}, or more than 1024 boxes"));
+        }
+        let h = read(at, (size - at).min(16))?;
+        let kind = [h[4], h[5], h[6], h[7]];
+        let (body, len) = match u64::from(u32::from_be_bytes([h[0], h[1], h[2], h[3]])) {
+            0 => (at + 8, size - at),
+            1 if h.len() == 16 => (at + 16, u64::from_be_bytes(h[8..16].try_into().unwrap_or([0; 8]))),
+            1 => return Err(format!("a large box header cut short at byte {at}")),
+            l => (at + 8, l),
+        };
+        let end = at.checked_add(len).filter(|&e| e <= size && e >= body);
+        let end = end.ok_or_else(|| format!("the box at byte {at} states {len} bytes, past the file's end"))?;
+        if k == 0 && &kind != b"ftyp" {
+            return Err("its first box is not ftyp".into());
+        }
+        if super::mp4::top_level(&kind).map_err(|e| format!("{e} at byte {at}"))? {
+            mdat.push((body, end));
+        }
+        if &kind == b"moov" && moov.replace((at, len)).is_some() {
+            return Err("more than one moov box".into());
+        }
+        at = end;
+    }
+    let (start, len) = moov.ok_or("no moov box")?;
+    if len > super::mp4::MAX_MOOV {
+        return Err(format!("a moov box of {len} bytes (at most {})", super::mp4::MAX_MOOV));
+    }
+    let m = super::mp4::walk_moov(&read(start, len)?, &mdat)?;
+    Ok((m.channels, m.rate, m.frames))
 }

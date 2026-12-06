@@ -95,6 +95,7 @@ fn one_random_row_per_rival_character() {
     let reqs = bot_requests(&[fnv1(b"zoe")], &rows, |c| c != griff, |_| 0);
     assert_eq!(reqs.iter().map(|r| r.ghost_id).collect::<Vec<_>>(), [4]);
     assert_eq!((reqs[0].character, reqs[0].tint), (GENERIC_CHARACTER, GENERIC_TINT));
+    assert_eq!((reqs[0].racer_type, reqs[0].catchup, reqs[0].collision, reqs[0].racer_kind), (0, 0, false, 1));
 }
 
 #[test]
@@ -107,6 +108,24 @@ fn the_query_hands_over_the_bots_velocity_within_reach() {
     clock.advance(1.5, None, 1.0 / 30.0);
     clock.advance(1.5, Some(0.5), 1.0 / 30.0);
     assert!((clock.seconds - 0.075).abs() < 1e-6);
+}
+
+#[test]
+fn the_drawn_clock_moves_on_between_two_updates() {
+    let mut clock = BotClock::default();
+    let mut last = 0.0;
+    for (k, dilation) in [1.0, 1.0, 0.2, 0.2, 0.05, 0.5, 1.0].into_iter().enumerate() {
+        let before = clock.seconds;
+        clock.advance(1.2, None, dilation / 30.0);
+        for behind in [1.0, 0.75, 0.5, 0.25, 0.0] {
+            let t = clock.drawn(behind);
+            assert!(t >= last - 1e-7, "update {k}: {t} after {last}");
+            assert!(t >= before - 1e-7 && t <= clock.seconds + 1e-7);
+            last = t;
+        }
+        assert!((clock.drawn(1.0) - before).abs() < 1e-6, "a whole update behind: the clock before it");
+    }
+    assert_eq!(clock.drawn(2.0), clock.drawn(1.0), "at most one update behind");
 }
 
 #[test]
@@ -264,4 +283,60 @@ fn the_ghost_managers_latches_follow_the_ready_loop_race_start_and_results() {
     let mut r = BotRace { ready_gate: true, running: true, ..BotRace::default() };
     r.reset();
     assert!(!r.ready_gate && !r.running);
+}
+
+fn own_replay(slot: u32, score: u32) -> ssx_assets::ghosts::GhostReplay {
+    let header = ssx_formats::ghost::UserHeader { gamertag: "Rider".into(), gear_flags: 0, score, build: 0 };
+    let (times, positions, scores) = (vec![0.0], vec![[0.0; 3]], vec![0.0]);
+    ssx_assets::ghosts::GhostReplay { id: slot, header, times, positions, scores, poses: Vec::new(), rejected: 0 }
+}
+
+fn medal_bot(id: i32) -> Bot {
+    let request = BotRequest { ghost_id: id, ghost_type: GHOST_TYPE_DISC, start_slot: 1, ..own_ghost_request(0) };
+    Bot::new(request, None, own_replay(0, 0), None)
+}
+
+#[test]
+fn a_restart_reloads_the_own_ghost_from_its_slot() {
+    let mut race = BotRace { bots: vec![medal_bot(11), medal_bot(22)], ..BotRace::default() };
+    assert_eq!(race.own_ghost_slot(), None);
+    race.reload_own_ghost(Some(own_replay(3, 1)));
+    assert_eq!(race.bots.len(), 2, "no request: nothing is loaded");
+    race.add_own_ghost(own_ghost_request(3), own_replay(3, 50_366));
+    assert_eq!(race.own_ghost_slot(), Some(3));
+    race.reset();
+    race.reload_own_ghost(Some(own_replay(3, 141_000)));
+    let ids: Vec<(i32, u32)> = race.bots.iter().map(|b| (b.request.ghost_id, b.replay.header.score)).collect();
+    assert_eq!(ids, [(3, 141_000), (11, 0), (22, 0)]);
+    assert_eq!(race.bots[0].request, own_ghost_request(3));
+    race.reload_own_ghost(None);
+    assert_eq!(race.bots.iter().map(|b| b.request.ghost_id).collect::<Vec<_>>(), [11, 22]);
+    assert_eq!(race.own_ghost_slot(), Some(3), "the request stands");
+    race.reload_own_ghost(Some(own_replay(3, 141_000)));
+    assert_eq!(race.bots.iter().map(|b| b.request.ghost_id).collect::<Vec<_>>(), [3, 11, 22]);
+    let mut race = BotRace { bots: vec![medal_bot(11)], ..BotRace::default() };
+    race.request_own_ghost(own_ghost_request(5));
+    assert_eq!((race.bots.len(), race.own_ghost_slot()), (1, Some(5)));
+    race.reload_own_ghost(Some(own_replay(5, 9_000)));
+    assert_eq!(race.bots.iter().map(|b| b.request.ghost_id).collect::<Vec<_>>(), [5, 11]);
+}
+
+#[test]
+fn the_requests_keep_their_order_whether_the_own_ghost_loaded() {
+    let mut race = BotRace { bots: vec![medal_bot(11), medal_bot(22)], ..BotRace::default() };
+    let ids = |race: &BotRace| race.requests().iter().map(|r| r.ghost_id).collect::<Vec<_>>();
+    let racers = |race: &BotRace| -> Vec<Option<(usize, i32)>> {
+        (0..4).map(|k| race.request_racer(k).map(|(i, b)| (i, b.request.ghost_id))).collect()
+    };
+    assert_eq!(ids(&race), [11, 22]);
+    assert_eq!(racers(&race), vec![Some((0, 11)), Some((1, 22)), None, None]);
+    race.request_own_ghost(own_ghost_request(3));
+    assert_eq!(ids(&race), [3, 11, 22]);
+    assert_eq!(racers(&race), vec![None, Some((0, 11)), Some((1, 22)), None]);
+    race.reload_own_ghost(Some(own_replay(3, 5)));
+    assert_eq!(ids(&race), [3, 11, 22]);
+    assert_eq!(racers(&race), vec![Some((0, 3)), Some((1, 11)), Some((2, 22)), None]);
+    race.reload_own_ghost(None);
+    assert_eq!(ids(&race), [3, 11, 22]);
+    assert_eq!(racers(&race), vec![None, Some((0, 11)), Some((1, 22)), None]);
 }

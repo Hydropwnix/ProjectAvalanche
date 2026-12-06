@@ -68,7 +68,7 @@ pub fn selected(b: &Browser) -> Option<&Entry> {
 
 pub fn drop_title(fe: &FrontEnd, loc: &mut Localization, drop: &str) -> String {
     let Some(e) = fe.career.event_named(drop) else { return drop.to_string() };
-    let title = fe.career.drop(e.drop).map(|d| loc.text(&d.title)).unwrap_or_default();
+    let title = fe.career.title_of(e).map(|t| loc.text(t)).unwrap_or_default();
     let (peak, _) = fe.career.peak_and_range(e);
     let peak = fe.career.peak(peak).map(|p| loc.text(&p.title)).unwrap_or_default();
     match (peak.is_empty(), title.is_empty()) {
@@ -150,15 +150,6 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
 
 const LOCK_ICON: &str = "assets\\drop_selector_icons\\drop_locked.dds";
 
-fn mode_icon(mode: &str) -> &'static str {
-    match mode {
-        "race" => "assets\\drop_selector_icons\\race_icon.dds",
-        "trick" => "assets\\drop_selector_icons\\trick_icon.dds",
-        "survive" => "assets\\drop_selector_icons\\survive_icon.dds",
-        _ => "",
-    }
-}
-
 pub fn mode_name(loc: &mut Localization, mode: &str) -> String {
     match mode {
         "freeride" => loc.text("TXT_AVA_BROWSER_MODE_FREERIDE"),
@@ -200,35 +191,36 @@ fn row(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, e: &Entry, at: usize
     let set = |cx: &mut Ctx, k: &str, v: Value| {
         let _ = cx.set_member(&o, k, v);
     };
-    let (mode, icon, drop, players, enabled) = match (&e.state, e.summary()) {
+    // PORT(choice): the Mode column names every row's mode in words (one kind of content per column, as the disc's
+    // tables hold): the drop selector's mode icons (`assets\drop_selector_icons\race_icon.dds`, `trick_icon`,
+    // `survive_icon`) have no freeride, death or gamemode counterpart on the disc, and a column of icons and words
+    // mixed read as two columns; the drop's panel in the details shows the event's own icon. A row without a summary
+    // says why in the wider drop column (the mode one fits "Freeride", 52 px of DIN Engschrift 20, not "Other
+    // version", 80 px); the disc has no server list.
+    let (mode, drop, players, enabled) = match (&e.state, e.summary()) {
         (State::Incompatible { .. }, _) => {
-            (loc.text("TXT_AVA_BROWSER_INCOMPATIBLE"), "", String::new(), String::new(), false)
+            (String::new(), loc.text("TXT_AVA_BROWSER_INCOMPATIBLE"), String::new(), false)
         }
         (_, Some(s)) if s.map.is_some() => {
             let mode = s.map.as_ref().map(|m| map_mode_name(loc, m)).unwrap_or_default();
             let title = s.level_title(&|d| d.to_string());
-            (mode, "", title, format!("{}/{}", s.players, s.max_players), true)
+            (mode, title, format!("{}/{}", s.players, s.max_players), true)
         }
         (_, Some(s)) => {
-            let icon = mode_icon(&s.mode);
-            let mode = if icon.is_empty() { mode_name(loc, &s.mode) } else { String::new() };
             let on_disc = fe.career.event_named(&s.drop).is_some();
-            (mode, icon, drop_title(fe, loc, &s.drop), format!("{}/{}", s.players, s.max_players), on_disc)
+            (mode_name(loc, &s.mode), drop_title(fe, loc, &s.drop), format!("{}/{}", s.players, s.max_players), on_disc)
         }
-        (State::Failed(_), None) => (loc.text("TXT_AVA_BROWSER_NO_ANSWER"), "", String::new(), String::new(), true),
-        (_, None) => (loc.text("TXT_AVA_BROWSER_ASKING"), "", String::new(), String::new(), true),
+        (State::Failed(_), None) => (String::new(), loc.text("TXT_AVA_BROWSER_NO_ANSWER"), String::new(), true),
+        (_, None) => (String::new(), loc.text("TXT_AVA_BROWSER_ASKING"), String::new(), true),
     };
-    let download = e.summary().map(|s| download_cell(loc, e, &s.resources)).unwrap_or_default();
-    let enabled = enabled && super::resources_refusal(fe, loc, e).is_none();
+    let enabled = enabled && super::join_refusal(fe, loc, e).is_none();
     let lock = e.summary().is_some_and(|s| s.password);
     let shown = |t: &str| crate::game::fe::ava::shown(t, fe.ava.glyphs.as_ref());
     set(cx, "strName", Value::str(&shown(&e.name())));
     set(cx, "strMode", Value::str(&shown(&mode)));
-    set(cx, "strModeIcon", Value::str(icon));
     set(cx, "strLock", Value::str(if lock { LOCK_ICON } else { "" }));
     set(cx, "strDrop", Value::str(&shown(&drop)));
     set(cx, "strPlayers", Value::str(&players));
-    set(cx, "strDownload", Value::str(&download));
     let ping = e.ping.map_or_else(String::new, |d| d.as_millis().min(9999).to_string());
     set(cx, "strPing", Value::str(&ping));
     set(cx, "bEnabled", Value::Bool(enabled));
@@ -257,21 +249,11 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> V
 
 const TAB_GAP: &str = "    ";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TabPart {
-    Bumper(crate::game::input::Button),
-    Tab(super::Tab),
-}
-
-pub fn tab_parts(loc: &mut Localization) -> Vec<(TabPart, std::ops::Range<u32>)> {
-    use crate::game::input::Button;
-    let mut names: Vec<(TabPart, String)> = vec![(TabPart::Bumper(Button::LeftBumper), "LB".into())];
-    names.extend(TABS.iter().map(|(t, key)| (TabPart::Tab(*t), loc.text(key))));
-    names.push((TabPart::Bumper(Button::RightBumper), "RB".into()));
+pub fn tab_parts(loc: &mut Localization) -> Vec<(super::Tab, std::ops::Range<u32>)> {
     let gap = TAB_GAP.chars().count() as u32;
     let mut at = 0u32;
     let mut out = Vec::new();
-    for (part, name) in names {
+    for (part, name) in TABS.iter().map(|(t, key)| (*t, loc.text(key))) {
         let n = name.chars().count().min(u32::MAX as usize) as u32;
         out.push((part, at..at.saturating_add(n)));
         at = at.saturating_add(n).saturating_add(gap);
@@ -282,12 +264,14 @@ pub fn tab_parts(loc: &mut Localization) -> Vec<(TabPart, std::ops::Range<u32>)>
 pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     let b = &fe.ava.browser;
     let o = Value::Object(cx.new_object());
-    let mut tabs = format!("<font color=\"#5F8C99\">LB</font>{TAB_GAP}");
-    for (tab, key) in TABS {
+    let mut tabs = String::new();
+    for (k, (tab, key)) in TABS.into_iter().enumerate() {
         let colour = if tab == b.tab { "#FFFFFF" } else { "#5F8C99" };
-        tabs.push_str(&format!("<font color=\"{colour}\">{}</font>{TAB_GAP}", crate::author::escape(&loc.text(key))));
+        if k > 0 {
+            tabs.push_str(TAB_GAP);
+        }
+        tabs.push_str(&format!("<font color=\"{colour}\">{}</font>", crate::author::escape(&loc.text(key))));
     }
-    tabs.push_str("<font color=\"#5F8C99\">RB</font>");
     let sort = match b.filters.sort {
         SortKey::Name => "TXT_AVA_BROWSER_COL_NAME",
         SortKey::Players => "TXT_AVA_BROWSER_COL_PLAYERS",
@@ -335,19 +319,35 @@ pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
         ("colDrop", loc.text("TXT_AVA_BROWSER_COL_DROP")),
         ("colPlayers", loc.text("TXT_AVA_BROWSER_COL_PLAYERS")),
         ("colPing", loc.text("TXT_AVA_BROWSER_COL_PING")),
-        ("colDownload", loc.text("TXT_AVA_BROWSER_COL_DOWNLOAD")),
         ("status", status),
         ("empty", empty),
         ("pingHelp", loc.text("TXT_AVA_BROWSER_PING_HELP")),
     ] {
         let _ = cx.set_member(&o, k, Value::str(&v));
     }
+    let _ = cx.set_member(&o, "bRow", Value::Bool(!b.view.is_empty()));
+    let _ = cx.set_member(&o, "bPages", Value::Bool(b.view.len() > b.window.rows));
     o
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tab_line_is_the_tabs_names_alone() {
+        let mut loc = Localization::empty(crate::game::loc::Language::English);
+        let parts = tab_parts(&mut loc);
+        assert_eq!(parts.iter().map(|(t, _)| *t).collect::<Vec<_>>(), TABS.iter().map(|(t, _)| *t).collect::<Vec<_>>());
+        let line = TABS.iter().map(|(_, key)| loc.text(key)).collect::<Vec<_>>().join(TAB_GAP);
+        let chars: Vec<char> = line.chars().collect();
+        for ((_, r), (_, key)) in parts.iter().zip(TABS.iter()) {
+            let name: String = chars[r.start as usize..r.end as usize].iter().collect();
+            assert_eq!(name, loc.text(key));
+        }
+        assert_eq!(parts.first().map(|(_, r)| r.start), Some(0), "nothing before the first tab");
+        assert_eq!(parts.last().map(|(_, r)| r.end as usize), Some(chars.len()), "nothing after the last");
+    }
 
     #[test]
     fn the_window_steps_as_the_inventory_and_stays_inside_the_view() {

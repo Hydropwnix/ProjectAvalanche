@@ -1,5 +1,8 @@
 mod campaign;
+pub mod made;
+pub mod mod_events;
 pub mod mod_state;
+pub mod ops;
 pub mod range_movies;
 mod results;
 
@@ -273,6 +276,10 @@ pub const ATTRIB_CTYP: u32 = u32::from_be_bytes(*b"CTYP");
 pub const ATTRIB_LAST_RIDER: u32 = u32::from_be_bytes(*b"LURI");
 pub const ATTRIB_FLAGS: u32 = u32::from_be_bytes(*b"GLFG");
 
+pub const STAT_CURRENT_FUNDS: &str = "CurrentFunds";
+pub const STAT_LIFETIME_EARNINGS: &str = "LifetimeEarnings";
+pub const STAT_LIFETIME_SPENDING: &str = "LifetimeSpending";
+
 pub const START_CREDITS: i64 = 4500;
 pub const START_FLAG_BIT: u32 = 3;
 pub const CAMPAIGN_REPLAY_CAP: i64 = 3000;
@@ -305,12 +312,18 @@ pub struct Profile {
     pub globe_progressions: Vec<GlobeProgression>,
     pub movie_queue: Vec<String>,
     pub game_mode: i64,
+    pub rows_at_open: ops::TableRows,
+    pub package_record: super::save::packages::PackageRecord,
+    pub package_wrote: bool,
     pub stats: PersistentStats,
     pub recent_badges: Vec<u32>,
     pub named_flags: BTreeSet<u32>,
     pub mod_state: ssx_content::profile_state::ModState,
     pub mod_keys: BTreeMap<u32, mod_state::ModKey>,
     pub mod_disc_riders: BTreeMap<u32, String>,
+    pub made: BTreeMap<ssx_content::item::ItemId, made::MadeItem>,
+    pub made_problems: Vec<String>,
+    pub released_copies: std::collections::BTreeSet<ssx_content::hash::ContentHash>,
 }
 
 pub const RECENT_BADGES: usize = 5;
@@ -331,7 +344,7 @@ impl Profile {
     pub fn new() -> Self {
         let mut p = Profile::default();
         p.attribs.insert(ATTRIB_CREDITS, START_CREDITS);
-        p.attribs.insert(ATTRIB_LAST_RIDER, i64::from(fnv1(world_tour::NEW_GAME_RIDER.as_bytes())));
+        p.set_last_rider(fnv1(world_tour::NEW_GAME_RIDER.as_bytes()));
         p.attribs.insert(ATTRIB_FLAGS, 1 << START_FLAG_BIT);
         p
     }
@@ -442,6 +455,14 @@ impl Profile {
         self.attribs.get(&ATTRIB_EARNED).copied().unwrap_or(0)
     }
 
+    pub fn last_rider(&self) -> Option<u32> {
+        self.attribs.get(&ATTRIB_LAST_RIDER).and_then(|&v| i32::try_from(v).ok()).map(|v| v as u32)
+    }
+
+    pub fn set_last_rider(&mut self, key: u32) {
+        self.attribs.insert(ATTRIB_LAST_RIDER, i64::from(key as i32));
+    }
+
     pub fn camera_type(&self) -> i32 {
         self.attribs.get(&ATTRIB_CTYP).map_or(-1, |&v| v as i32)
     }
@@ -462,6 +483,9 @@ impl Profile {
     }
 
     pub fn add_credits(&mut self, amount: i64, earned: bool) {
+        // PORT(choice): the port's callers pass an i64; it is saturated to i32's range first. The console's parameter
+        // is a 32-bit int, so none of its callers can pass more; the balance's clamp gives the same result either way.
+        let amount = amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
         let max = i64::from(i32::MAX);
         let bill = match self.attribs.get(&ATTRIB_CREDITS) {
             None => amount.max(0),
@@ -473,7 +497,26 @@ impl Profile {
             let earn =
                 self.attribs.get(&ATTRIB_EARNED).map_or(amount, |&e| if max - amount <= e { max } else { e + amount });
             self.attribs.insert(ATTRIB_EARNED, earn);
+            self.add_persistent_stat(STAT_LIFETIME_EARNINGS, u32::try_from(amount).unwrap_or(u32::MAX));
+        } else if amount < 0 {
+            self.add_persistent_stat(STAT_LIFETIME_SPENDING, u32::try_from(-amount).unwrap_or(u32::MAX));
         }
+        self.add_persistent_stat(STAT_CURRENT_FUNDS, u32::try_from(bill).unwrap_or(u32::MAX));
+    }
+
+    pub fn spend(&mut self, cost: i64) -> i64 {
+        self.spend_under(cost, &super::switches::current())
+    }
+
+    pub fn spend_under(&mut self, cost: i64, switches: &super::switches::RuleSwitches) -> i64 {
+        // PORT(choice): a package's `credits_never_spent` skips the spend's `Profile_AddCredits(−cost)` itself (the
+        // balance check before it stays the caller's), so neither `BILL` nor the stats 44 / 0 move; the purchase's
+        // own writes (the item, the purchased flags and levels, the stats 45–47) stay. The console always spends.
+        if switches.credits_never_spent {
+            return 0;
+        }
+        self.add_credits(-cost, true);
+        cost
     }
 
     pub fn new_game(rules: &Rules) -> (Self, Vec<Notice>) {

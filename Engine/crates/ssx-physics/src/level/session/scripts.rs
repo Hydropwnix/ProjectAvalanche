@@ -16,7 +16,7 @@ impl Session {
         g.update(dt_s, s.traj, hidden);
         if let Some(o) = self.objectives.as_mut() {
             for e in &g.events {
-                if let geotags::GeotagEvent::Collected { .. } = e {
+                if let geotags::GeotagEvent::Collected { .. } | geotags::GeotagEvent::CollectedAgain { .. } = e {
                     o.runner.events.post(crate::objectives::Name::new("OfflineGeoCacheCollected"), None);
                 }
             }
@@ -24,6 +24,8 @@ impl Session {
     }
 
     pub(super) fn update_objective_sets(&mut self, s: &mut RiderState, w: &World, nis_active: bool, dt_s: f32) {
+        let update = self.scripting_updates;
+        self.scripting_updates = self.scripting_updates.saturating_add(1);
         let Some(o) = self.objectives.as_mut() else { return };
         let fresh = std::mem::take(&mut self.effects_fresh);
         if o.runner.time > 0.0 && fresh {
@@ -52,6 +54,7 @@ impl Session {
             stats: &mut self.stats,
             ui_flags: &self.ui_flags,
             presentation: &mut self.presentation,
+            camera: &mut self.camera,
         };
         o.runner.update(dt_s, &mut world);
         for (name, v) in &self.flag_overrides {
@@ -63,6 +66,17 @@ impl Session {
             c.update(dt_s, &mut ctx);
         }
         self.screen.update(&o.effects[self.effects_from..], dt_s);
+        let rider_position = s.traj;
+        self.audio_posts.extend(o.effects[self.effects_from..].iter().filter_map(|(_, e)| match e {
+            crate::objectives::Effect::AudioPostEvent { entity, event, parameter } => Some(super::AudioPost {
+                entity: entity.clone(),
+                event: event.clone(),
+                parameter: parameter.clone(),
+                update,
+                rider_position,
+            }),
+            _ => None,
+        }));
     }
 
     pub(super) fn new_effects(&self) -> &[(String, crate::objectives::Effect)] {
@@ -89,6 +103,12 @@ impl Session {
             {
                 objectives.report.problems.push(format!("the heli grab's outros: {e:#}"));
             }
+            if let Some(n) = self.sequence_nis.as_ref()
+                && objectives.nis_built.contains(&n.binding)
+                && let Err(e) = n.read_ahead()
+            {
+                objectives.report.problems.push(format!("{}: {e:#}", n.binding));
+            }
             self.objectives = Some(objectives);
             if let Some((scripts, c)) = scripts {
                 self.controllers = Some(c);
@@ -105,7 +125,7 @@ impl Session {
         heli.ends_with_heli_jump = o.heli.ends_with_heli_jump;
         heli.reverse_cam = o.heli.reverse_cam;
         if let Some((p, q)) = o.heli.warp.take() {
-            heli.warp(p, q);
+            heli.request_warp(p, q);
         }
     }
 
@@ -158,9 +178,10 @@ impl Session {
         }
     }
 
-    pub fn interaction_toolkit(&self, heli: Option<&crate::helicopter::Helicopter>, s: &mut RiderState, dt: f32) {
+    pub fn interaction_toolkit(&mut self, heli: Option<&crate::helicopter::Helicopter>, s: &mut RiderState, dt: f32) {
         use crate::query::{Animatable, QueryTask, actor_type, find_heli};
         use std::f32::consts::FRAC_PI_2;
+        self.camera.relay();
         for task in std::mem::take(&mut s.queued_queries) {
             match task {
                 QueryTask::FindHeli => {
@@ -225,8 +246,58 @@ impl Session {
             stats: &mut self.stats,
             ui_flags: &self.ui_flags,
             presentation: &mut self.presentation,
+            camera: &mut self.camera,
         };
         o.runner.restart_set(crate::objectives::SetId::Level, &mut world);
+    }
+
+    pub(super) fn restart_controllers(&mut self, s: &mut RiderState, w: &World) {
+        self.with_controllers(s, w, |c, ctx| c.restart(ctx));
+    }
+
+    pub(super) fn reset_entities_in_place(&mut self, s: &mut RiderState, w: &World) {
+        self.with_controllers(s, w, |c, ctx| c.reset_in_place(ctx));
+        if let Some(g) = self.geotags.as_mut() {
+            g.reset_in_place(s.traj);
+        }
+        if let Some(t) = self.tombstones.as_mut() {
+            t.reset_in_place();
+        }
+    }
+
+    fn with_controllers(
+        &mut self,
+        s: &mut RiderState,
+        w: &World,
+        f: impl FnOnce(&mut crate::controllers::Controllers, &mut crate::controllers::Ctx<'_, '_>),
+    ) {
+        let (Some(o), Some(c)) = (self.objectives.as_mut(), self.controllers.as_mut()) else { return };
+        let nis_active = self.flow.nis_active || s.start.is_some();
+        let mut world = crate::objectives::SessionWorld {
+            s,
+            w,
+            tracker: &self.tracker,
+            event: &mut self.event,
+            rewind: &mut self.manager.count,
+            nis_active,
+            heli_contact: self.heli_jump.as_ref().map(|h| h.contact),
+            overlay: &mut o.overlay,
+            effects: &mut o.effects,
+            heli: &mut o.heli,
+            nis_starts: &o.nis_starts,
+            intercept: self.heli_jump.as_mut().map(|h| &mut h.intercept),
+            tutorial: self.tutorial.as_mut(),
+            unapplied: &mut o.unapplied,
+            nis: &self.nis_events,
+            postfx: &mut self.postfx,
+            backwards: self.rewind_backwards,
+            stats: &mut self.stats,
+            ui_flags: &self.ui_flags,
+            presentation: &mut self.presentation,
+            camera: &mut self.camera,
+        };
+        let mut ctx = crate::controllers::Ctx { sw: &mut world, flags: &mut o.runner.flags, events: &o.runner.events };
+        f(c, &mut ctx);
     }
 }
 

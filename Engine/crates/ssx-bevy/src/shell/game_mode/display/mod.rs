@@ -1,9 +1,11 @@
 mod alt_enter;
 mod keeper;
 mod list;
+mod refresh;
 mod render_scale;
 mod resolve;
 mod scene_scale;
+mod surface;
 pub use scene_scale::SceneScale;
 #[cfg(test)]
 mod tests;
@@ -27,6 +29,9 @@ use winit::raw_window_handle::HasDisplayHandle;
 pub(super) use alt_enter::AltEnter;
 pub use list::list_displays;
 use resolve::{Resolved, Screen, resolve, shown};
+use surface::{SURFACE_WAIT, Step, SurfaceSteps};
+
+use crate::render::surface_guard::{SurfaceRecovery, SurfaceReport};
 
 /// The display options (`Docs/architecture/game-shell.md` §5, §12); each overrides the launcher's `settings.json`.
 #[derive(clap::Args, Clone, Debug, Default)]
@@ -230,6 +235,8 @@ pub struct DisplayState {
     suspended: bool,
     changed_at: f64,
     requests: Vec<(DisplaySettings, &'static str)>,
+    steps: SurfaceSteps,
+    surface_wait: u32,
 }
 
 impl DisplayState {
@@ -239,6 +246,13 @@ impl DisplayState {
 
     pub fn effective(&self) -> Option<WindowMode> {
         self.applied.as_ref().map(|r| r.effective)
+    }
+
+    fn surface_mode(&self) -> WindowMode {
+        match self.effective() {
+            Some(m) if !self.suspended => m,
+            _ => WindowMode::Windowed,
+        }
     }
 
     pub(super) fn keep_at_exit(&mut self) {
@@ -285,11 +299,15 @@ pub fn register(
         suspended: false,
         changed_at: 0.0,
         requests: Vec::new(),
+        steps: SurfaceSteps::default(),
+        surface_wait: 0,
     });
+    app.init_resource::<SurfaceRecovery>();
     alt_enter::register(app);
     render_scale::register(app, &spec.display, (spec.width, spec.height));
     scene_scale::register(app, scale);
     app.add_systems(PreUpdate, display_frame.after(bevy::input::InputSystems)).add_systems(Last, display_exit);
+    app.add_systems(PreUpdate, refresh::follow_refresh.after(display_frame).before(super::pace::apply_pace));
 }
 
 #[derive(SystemParam)]
@@ -303,6 +321,8 @@ struct DisplayParams<'w, 's> {
     time: Res<'w, Time<Real>>,
     shell: Option<ResMut<'w, super::Shell>>,
     ui: Option<ResMut<'w, super::GameUiRes>>,
+    recovery: Option<ResMut<'w, SurfaceRecovery>>,
+    report: Option<Res<'w, SurfaceReport>>,
 }
 
 fn display_frame(_main_thread: bevy::ecs::system::NonSendMarker, mut p: DisplayParams) {
@@ -330,12 +350,33 @@ fn display_frame(_main_thread: bevy::ecs::system::NonSendMarker, mut p: DisplayP
             modes: &m.video_modes,
         })
         .collect();
+    let guard = p.report.is_some();
+    let passed =
+        surface_frame(state, p.recovery.as_deref_mut(), p.report.as_deref(), &mut window, &mut cursor, &screens, now);
     if state.applied.is_none() {
         if screens.is_empty() && state.waited < MONITOR_WAIT {
             state.waited += 1;
             return;
         }
         let s = state.settings.clone();
+        // PORT(choice): exclusive fullscreen is set at the start once the window's first surface has passed its first
+        // frame (two or three frames of the hidden window; at most `SURFACE_WAIT`, 30, unless a failure is being
+        // answered): its swap chain is made in the window, and the video mode's change resizes it (DXGI's
+        // `ResizeBuffers`, which Microsoft's swap-chain page asks for after a change between windowed and fullscreen)
+        // instead of making it after the change. A player's log (RX 9070, D3D12, a 3840 × 2160 144 Hz display): the
+        // window's first `CreateSwapChainForHwnd`, after winit 0.30.13's `ChangeDisplaySettingsExW`, failed 0x887A0001
+        // (DXGI_ERROR_INVALID_CALL) and wgpu 30.0.2 panicked; borderless fullscreen, which changes no video mode before
+        // the swap chain, worked. Borderless and the window are placed at once, as before. The console had one display.
+        let exclusive = resolve(&s, &screens, state.backend, state.steps.taken).effective == WindowMode::Exclusive;
+        if exclusive && guard && !passed {
+            if state.surface_wait < SURFACE_WAIT || state.steps.answering() {
+                state.surface_wait += 1;
+                return;
+            }
+            warn!(
+                "display: no surface has passed its first frame in {SURFACE_WAIT} frames: the start goes on without it"
+            );
+        }
         apply(state, &mut window, &mut cursor, &screens, &s, "the start", now);
         window.visible = true;
     }
@@ -354,8 +395,15 @@ fn display_frame(_main_thread: bevy::ecs::system::NonSendMarker, mut p: DisplayP
         keep(state);
     }
     if let Some(o) = options {
-        let exclusive = state.backend.is_none_or(Backend::exclusive);
-        o.host_window = Some(WindowChoice { settings: state.settings.clone(), exclusive });
+        let exclusive = state.backend.is_none_or(Backend::exclusive) && !state.steps.taken.exclusive;
+        let borderless = !state.steps.taken.borderless;
+        o.host_window = Some(WindowChoice { settings: state.settings.clone(), exclusive, borderless });
+    }
+    if let Some(ui) = p.ui.as_deref_mut().map(|u| &mut u.0)
+        && let Some(fe) = ui.fe.as_mut()
+        && let Some(m) = state.steps.notice.take()
+    {
+        ssx_ui::game::fe::notify::post_display_fallback(fe, &mut ui.loc, m == WindowMode::Borderless);
     }
     focus_frame(state, &mut p.focus, entity, &mut window, &mut cursor, &screens, now);
     let gone = state.applied.as_ref().and_then(|r| r.monitor.filter(|_| r.effective.fullscreen()));
@@ -430,7 +478,7 @@ fn apply(
     by: &str,
     now: f64,
 ) {
-    let r = resolve(s, screens, state.backend);
+    let r = resolve(s, screens, state.backend, state.steps.taken);
     for note in &r.notes {
         warn!("display: {note}");
     }
@@ -466,6 +514,14 @@ fn apply(
     );
     state.applied = Some(r);
     state.changed_at = now;
+}
+
+fn named(mode: WindowMode) -> &'static str {
+    match mode {
+        WindowMode::Windowed => "a window",
+        WindowMode::Borderless => "borderless fullscreen",
+        WindowMode::Exclusive => "exclusive fullscreen",
+    }
 }
 
 fn describe(mode: WindowMode, video: Option<VideoMode>) -> String {
@@ -525,6 +581,43 @@ fn size_frame(state: &mut DisplayState, entity: Entity, window: &Window, now: f6
     if ssx_assets::display::window_size_valid(size) && state.settings.window != Some(size) {
         state.settings.window = Some(size);
     }
+}
+
+fn surface_frame(
+    state: &mut DisplayState,
+    recovery: Option<&mut SurfaceRecovery>,
+    report: Option<&SurfaceReport>,
+    window: &mut Window,
+    cursor: &mut CursorOptions,
+    screens: &[Screen],
+    now: f64,
+) -> bool {
+    let (Some(recovery), Some(report)) = (recovery, report) else { return false };
+    let passed = state.steps.saw_passed(report.passed());
+    let failures = recovery.take_noted();
+    if failures > 0 {
+        let mode = state.surface_mode();
+        match state.steps.failed(mode, now) {
+            Step::Retry(m) => warn!(
+                "display: the window's surface failed in {} ({failures}×): made again once the window has settled \
+                 ({SETTLE} s)",
+                named(m)
+            ),
+            Step::TakeOut(m) => {
+                warn!("display: the window's surface failed again in {}: out for this session", named(m));
+                if state.applied.is_some() {
+                    let s = state.settings.clone();
+                    apply(state, window, cursor, screens, &s, "the window's surface failed", now);
+                }
+            }
+        }
+    }
+    if state.steps.ask_due(now, state.changed_at, SETTLE) {
+        info!("display: a new surface for the window in {}", named(state.surface_mode()));
+        recovery.ask_new_surfaces();
+    }
+    recovery.set_open(state.steps.open(state.surface_mode()));
+    passed
 }
 
 fn keep(state: &mut DisplayState) {

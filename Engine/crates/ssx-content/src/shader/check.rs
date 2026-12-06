@@ -9,17 +9,28 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Handle_ {
+enum Param {
+    Struct(&'static str),
     Texture,
     Sampler,
 }
 
-fn surface_handles(family: HookFamily) -> &'static [Handle_] {
+fn surface_params(family: HookFamily) -> &'static [Param] {
+    use Param::{Sampler, Struct, Texture};
     match family {
-        HookFamily::Object => {
-            &[Handle_::Texture, Handle_::Sampler, Handle_::Texture, Handle_::Texture, Handle_::Sampler]
-        }
-        HookFamily::Sky => &[Handle_::Texture, Handle_::Sampler],
+        HookFamily::Object => &[Struct("SurfaceIn"), Struct("Surface"), Texture, Sampler, Texture, Texture, Sampler],
+        HookFamily::Sky => &[Struct("SurfaceIn"), Struct("Surface"), Texture, Sampler],
+        HookFamily::Character => &[
+            Struct("SurfaceIn"),
+            Struct("Surface"),
+            Struct("Look"),
+            Texture,
+            Sampler,
+            Texture,
+            Texture,
+            Texture,
+            Sampler,
+        ],
     }
 }
 
@@ -290,27 +301,26 @@ fn struct_named(module: &Module, ty: Handle<Type>, name: &str) -> bool {
     t.name.as_deref() == Some(name) && matches!(t.inner, TypeInner::Struct { .. })
 }
 
-fn is_handle(module: &Module, ty: Handle<Type>, want: Handle_) -> bool {
+fn is_param(module: &Module, ty: Handle<Type>, want: Param) -> bool {
     use naga::{ImageClass, ImageDimension, ScalarKind};
-    matches!(
-        (&module.types[ty].inner, want),
-        (
+    match want {
+        Param::Struct(name) => struct_named(module, ty, name),
+        Param::Texture => matches!(
+            module.types[ty].inner,
             TypeInner::Image {
                 dim: ImageDimension::D2,
                 arrayed: false,
                 class: ImageClass::Sampled { kind: ScalarKind::Float, multi: false },
-            },
-            Handle_::Texture,
-        ) | (TypeInner::Sampler { comparison: false }, Handle_::Sampler)
-    )
+            }
+        ),
+        Param::Sampler => matches!(module.types[ty].inner, TypeInner::Sampler { comparison: false }),
+    }
 }
 
 fn surface_signature(module: &Module, f: &naga::Function, family: HookFamily) -> bool {
-    let handles = surface_handles(family);
-    f.arguments.len() == 2 + handles.len()
-        && struct_named(module, f.arguments[0].ty, "SurfaceIn")
-        && struct_named(module, f.arguments[1].ty, "Surface")
-        && f.arguments[2..].iter().zip(handles).all(|(a, h)| is_handle(module, a.ty, *h))
+    let params = surface_params(family);
+    f.arguments.len() == params.len()
+        && f.arguments.iter().zip(params).all(|(a, p)| is_param(module, a.ty, *p))
         && f.result.as_ref().is_some_and(|r| struct_named(module, r.ty, "Surface"))
 }
 

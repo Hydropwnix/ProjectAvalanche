@@ -1,13 +1,16 @@
 use std::sync::Arc;
 
-use crate::author::{InputDo, Logic, MenuKind, MenuOp, PanelHeight, TextFit};
+use crate::author::{InputDo, Logic, MenuKind, MenuOp, PanelHeight, TextFit, listing};
 use crate::avm1::Ctx;
 use crate::avm1::builtins::{R, arg};
 use crate::avm1::object::{ObjId, flags};
 use crate::avm1::value::Value;
+use crate::draw::geom::Cxform;
+use ssx_formats::gfx::types::ColorTransform;
 
 pub struct ViewClass {
     pub logic: Logic,
+    pub movie: String,
 }
 
 pub struct CellClass {
@@ -114,10 +117,11 @@ fn sd_layout(cx: &mut Ctx, this: &Value, sd: &crate::author::SdDef) -> R {
         call_method(cx, &view_util, "RepositionIfSD", &[clip, Value::Bool(*left)])?;
     }
     if let Some(k) = sd.scale {
-        // PORT(choice): a port screen wider than the 4:3 picture (the server browser, the maps: 93 … 1209 of the 1280
-        // stage pixels, where the 4:3 display keeps 160 … 1120) is scaled about the stage's middle there instead of an
-        // own 4:3 layout (the port's screens); the disc's screens move their edge clips by 136 (`RepositionIfSD`), and
-        // the badges' panel scales `SECONDARY_MENU_SD_XSCALE`.
+        // PORT(choice): a port screen wider than the 4:3 picture (the server browser, the maps and the mods' menu:
+        // 90 … 1170 of the 1280 stage pixels, the RiderNet manual's frame, where the 4:3 display keeps 160 … 1120) is
+        // scaled about the stage's middle there instead of an own 4:3 layout (the port's screens); the disc's screens
+        // move their edge clips by 136 (`RepositionIfSD`), the manual keeps its frame past the picture's edges and moves
+        // its page, and the badges' panel scales `SECONDARY_MENU_SD_XSCALE`.
         let centre = (f64::from(sd.centre.0), f64::from(sd.centre.1));
         crate::game::display_class::scale_if_sd(cx, this, f64::from(k), centre)?;
     }
@@ -194,9 +198,13 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     if let Some(c) = &logic.callouts {
         let bar = path_from(cx, &this, &c.target);
         let style = constant(cx, "components.ButtonWithLabel", "STYLE_NORMAL");
-        for (icon, _) in &c.buttons {
+        for ((icon, _), _) in c.buttons.iter().zip(&c.shown).filter(|(_, s)| s.is_none()) {
             let icon = constant(cx, "components.ButtonCallout", icon);
             call_method(cx, &bar, "AddButton", &[icon, Value::str(""), style.clone()])?;
+        }
+        let labels = Value::Object(cx.new_object());
+        if let Value::Object(this_obj) = &this {
+            hidden(cx, *this_obj, CALLOUT_LABELS, labels);
         }
         let view_class = global_path(cx, "ux.view.View");
         let kind = path_from(cx, &view_class, "ResourceType.LocalizedString");
@@ -206,6 +214,14 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
         }
         if !bar.is_nullish() {
             cx.set_member(&bar, "_visible", Value::Bool(true))?;
+        }
+    }
+    for i in &logic.icons {
+        let callout = path_from(cx, &this, &i.target);
+        if !callout.is_nullish() {
+            let icon = constant(cx, "components.ButtonCallout", i.icon);
+            let style = constant(cx, "components.ButtonCallout", "STYLE_NORMAL");
+            call_method(cx, &callout, "SetButtonIcon", &[icon, style])?;
         }
     }
     for t in logic.texts.iter().filter(|t| t.fit == TextFit::Shrink) {
@@ -322,6 +338,7 @@ pub fn view_publish(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
         cx.set_member(&loader, IMAGE_PATH, Value::str(&path))?;
     }
     super::scroll::publish_window(cx, &this, &class.logic, &name, &value)?;
+    publish_callouts(cx, &this, &class.logic, &name, &value)?;
     for d in class.logic.drop_panels.iter().filter(|d| *d.data == *name) {
         let panel = path_from(cx, &this, &d.target);
         if panel.is_nullish() {
@@ -382,16 +399,63 @@ fn fit_list(cx: &mut Ctx, target: &Value, data: &Value, head: &str, items: &str,
     Ok(Value::Undefined)
 }
 
+const CALLOUT_LABELS: &str = "__avaCalloutLabels";
+
 pub fn view_resource_acquired(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     let Some(class) = class_of::<ViewClass>(cx, &this) else { return Ok(Value::Undefined) };
     let Some(c) = &class.logic.callouts else { return Ok(Value::Undefined) };
     let tag = cx.to_string(&arg(args, 0))?;
     let text = cx.get_member(&arg(args, 1), "locString")?;
+    let labels = cx.get_member(&this, CALLOUT_LABELS)?;
+    if !labels.is_nullish() {
+        cx.set_member(&labels, &tag, text.clone())?;
+    }
     let bar = path_from(cx, &this, &c.target);
-    for (i, (_, label)) in c.buttons.iter().enumerate() {
+    for (icon, label) in &c.buttons {
         if **label == *tag {
-            call_method(cx, &bar, "SetButtonLabelByIndex", &[Value::Number(i as f64), text.clone()])?;
+            let icon = constant(cx, "components.ButtonCallout", icon);
+            call_method(cx, &bar, "SetButtonLabelById", &[icon, text.clone()])?;
         }
+    }
+    Ok(Value::Undefined)
+}
+
+fn publish_callouts(cx: &mut Ctx, this: &Value, logic: &Logic, name: &str, value: &Value) -> R {
+    let Some(c) = &logic.callouts else { return Ok(Value::Undefined) };
+    if !c.shown.iter().flatten().any(|(d, _)| **d == *name) {
+        return Ok(Value::Undefined);
+    }
+    let bar = path_from(cx, this, &c.target);
+    if bar.is_nullish() {
+        return Ok(Value::Undefined);
+    }
+    let style = constant(cx, "components.ButtonWithLabel", "STYLE_NORMAL");
+    let labels = cx.get_member(this, CALLOUT_LABELS)?;
+    let mut place = 0usize;
+    for ((icon, label), when) in c.buttons.iter().zip(&c.shown) {
+        let id = constant(cx, "components.ButtonCallout", icon);
+        let at = call_method(cx, &bar, "GetIndexByIconId", std::slice::from_ref(&id))?;
+        let present = cx.to_number(&at) >= 0.0;
+        let want = match when {
+            Some((d, f)) if **d == *name => {
+                let field = cx.get_member(value, f)?;
+                cx.to_bool(&field)
+            }
+            _ => present,
+        };
+        match (want, present) {
+            (true, false) => {
+                let text = if labels.is_nullish() { Value::Undefined } else { cx.get_member(&labels, label)? };
+                let text = if text.is_undefined() { Value::str("") } else { text };
+                let args = [id, text, style.clone(), Value::Undefined, Value::Undefined, Value::Number(place as f64)];
+                call_method(cx, &bar, "AddButton", &args)?;
+            }
+            (false, true) => {
+                call_method(cx, &bar, "RemoveButtonById", &[id])?;
+            }
+            _ => {}
+        }
+        place += usize::from(want);
     }
     Ok(Value::Undefined)
 }
@@ -463,6 +527,23 @@ pub fn view_handle_input(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
                 let param = param.map_or(Value::Null, Value::Number);
                 call_method(cx, &providers, "Action", &[Value::str(name), param])?;
             }
+            InputDo::Event { name, sound } => {
+                if let Some(s) = sound {
+                    play_sound(cx, s)?;
+                }
+                let dispatcher = global_path(cx, "Dispatcher");
+                let kind = Value::Number(f64::from(crate::avm1::runtime::nav::CHANGE_VIEW));
+                call_method(cx, &dispatcher, "DispatchEvent", &[kind, Value::str(name)])?;
+            }
+            InputDo::Call { name, sound, param } => {
+                if let Some(s) = sound {
+                    play_sound(cx, s)?;
+                }
+                if let Some(m) = cx.lib.movie_by_path(&class.movie) {
+                    let args = param.map(|p| vec![crate::avm1::bridge::BridgeValue::Number(p)]).unwrap_or_default();
+                    crate::avm1::bridge::view_call(cx, m, name, args);
+                }
+            }
         }
         if let Some(ms) = i.lock_ms {
             let until = Value::Number(cx.vm.timer_ms() + ms);
@@ -492,6 +573,10 @@ pub fn cell_ctor(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
 const PENDING: &str = "__avaPending";
 const ENABLED: &str = "__avaEnabled";
 const IMAGE_PATH: &str = "__avaImage_";
+const GLYPH_ICON: &str = "__avaGlyph_";
+const LOOK_STEP: &str = "__avaLookStep";
+const LOOK_ON: &str = "__avaLookOn";
+const LOOK_FIT: &str = "__avaLookFit";
 // PORT(choice): an own cell (the port's) dims as the disc's small text cell (100 / 50 %); the disc's `MainMenuCell`
 // uses 100 / 10, `ListMenuCellLarge` 100 / 10.
 const ALPHA_ENABLED: f64 = 100.0;
@@ -535,17 +620,35 @@ fn reach_child(cx: &mut Ctx, this: &Value, child: &str, method: &str, args: &[Va
 }
 
 pub fn cell_replay(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
+    let tinting = step_look(cx, &this)?;
+    let fitting = refit_look(cx, &this)?;
     let queue = cx.get_member(&this, PENDING)?;
-    let n = cx.get_member(&queue, "length")?;
+    if !queue.is_undefined() && !replay_calls(cx, &this, &queue)? {
+        return Ok(Value::Undefined);
+    }
+    if !tinting && !fitting {
+        cx.delete_member(&this, "onEnterFrame");
+        cx.set_member(&this, "onEnterFrame", Value::Null)?;
+    }
+    let highlight = cx.get_member(&this, "shouldHighlight")?;
+    if matches!(highlight, Value::Bool(true)) {
+        cx.set_member(&this, "shouldHighlight", Value::Undefined)?;
+        call_method(cx, &this, "Highlight", &[])?;
+    }
+    Ok(Value::Undefined)
+}
+
+fn replay_calls(cx: &mut Ctx, this: &Value, queue: &Value) -> Result<bool, crate::avm1::Fault> {
+    let n = cx.get_member(queue, "length")?;
     let n = cx.to_number(&n).clamp(0.0, 4096.0) as u32;
     let mut i = 0;
     while i < n {
-        let call = cx.get_member(&queue, &i.to_string())?;
+        let call = cx.get_member(queue, &i.to_string())?;
         let child = cx.get_member(&call, "c")?;
         let child = cx.to_string(&child)?;
         let method = cx.get_member(&call, "m")?;
         let method = cx.to_string(&method)?;
-        let inner = cx.get_member(&this, &child)?;
+        let inner = cx.get_member(this, &child)?;
         let f = if inner.is_nullish() { Value::Undefined } else { cx.get_member(&inner, &method)? };
         if !cx.is_function(&f) {
             break;
@@ -566,18 +669,100 @@ pub fn cell_replay(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
         i += 1;
     }
     if i < n {
-        call_method(cx, &queue, "splice", &[Value::Number(0.0), Value::Number(f64::from(i))])?;
-        return Ok(Value::Undefined);
+        call_method(cx, queue, "splice", &[Value::Number(0.0), Value::Number(f64::from(i))])?;
+        return Ok(false);
     }
-    cx.delete_member(&this, PENDING);
-    cx.delete_member(&this, "onEnterFrame");
-    cx.set_member(&this, "onEnterFrame", Value::Null)?;
-    let highlight = cx.get_member(&this, "shouldHighlight")?;
-    if matches!(highlight, Value::Bool(true)) {
-        cx.set_member(&this, "shouldHighlight", Value::Undefined)?;
-        call_method(cx, &this, "Highlight", &[])?;
+    cx.delete_member(this, PENDING);
+    Ok(true)
+}
+
+fn set_transform(cx: &mut Ctx, this: &Value, name: &str, ct: ColorTransform) -> Result<(), crate::avm1::Fault> {
+    let field = cx.get_member(this, name)?;
+    if let Some(id) = cx.display_of(&field) {
+        cx.player.set_cxform(id, Cxform::from_swf(&ct));
     }
-    Ok(Value::Undefined)
+    Ok(())
+}
+
+fn start_look(cx: &mut Ctx, this: &Value, texts: &[(String, String)], on: bool) -> Result<(), crate::avm1::Fault> {
+    let shown = cx.get_member(this, LOOK_ON)?;
+    if matches!(shown, Value::Bool(b) if b == on) || (shown.is_undefined() && !on) {
+        return Ok(());
+    }
+    for (text, _) in texts {
+        set_transform(cx, this, &listing::twin_name(text), listing::plain(if on { 256 } else { 0 }))?;
+    }
+    cx.set_member(this, LOOK_ON, Value::Bool(on))?;
+    cx.set_member(this, LOOK_STEP, Value::Number(1.0))?;
+    look_frames(cx, this)
+}
+
+fn look_frames(cx: &mut Ctx, this: &Value) -> Result<(), crate::avm1::Fault> {
+    let handler = cx.get_member(this, "onEnterFrame")?;
+    if !cx.is_function(&handler) {
+        let step = cx.new_native(cell_replay);
+        cx.set_member(this, "onEnterFrame", Value::Object(step))?;
+    }
+    Ok(())
+}
+
+// PORT(choice): the blurred copy of a text its field cuts stays empty. The disc's listing never cuts a text with the
+// look (the track listing's `mcLeftText` and `mcRightText` fields are 620 px wide); the player clips a cut text's
+// glyphs to the text rectangle (0x8271CFB8), the copy's 8-px blur with them, which draws the blur as a box over the
+// port's narrower columns (the browser's 162-px "mountain • drop").
+fn fit_look(cx: &mut Ctx, this: &Value, texts: &[(String, String)]) -> Result<bool, crate::avm1::Fault> {
+    let mut waiting = false;
+    for (text, _) in texts {
+        let twin = cx.get_member(this, &listing::twin_name(text))?;
+        let field = cx.get_member(this, text)?;
+        if twin.is_nullish() || field.is_nullish() {
+            continue;
+        }
+        let state = cx.display_of(&field).and_then(|id| cx.player.text_state(id));
+        let Some((cut, pending)) = state.map(|t| (t.layout.drawn().clip, t.layout.pending)) else { continue };
+        waiting |= pending;
+        let copy = if cut { Value::str("") } else { cx.get_member(&field, "text")? };
+        cx.set_member(&twin, "text", copy)?;
+    }
+    if waiting {
+        cx.set_member(this, LOOK_FIT, Value::Bool(true))?;
+        look_frames(cx, this)?;
+    } else {
+        cx.delete_member(this, LOOK_FIT);
+    }
+    Ok(waiting)
+}
+
+fn refit_look(cx: &mut Ctx, this: &Value) -> Result<bool, crate::avm1::Fault> {
+    if !matches!(cx.get_member(this, LOOK_FIT)?, Value::Bool(true)) {
+        return Ok(false);
+    }
+    let Some(crate::author::CellDef::Own { texts, .. }) = cell_def(cx, this) else { return Ok(false) };
+    fit_look(cx, this, &texts)
+}
+
+fn step_look(cx: &mut Ctx, this: &Value) -> Result<bool, crate::avm1::Fault> {
+    let at = cx.get_member(this, LOOK_STEP)?;
+    if at.is_undefined() {
+        return Ok(false);
+    }
+    let Some(crate::author::CellDef::Own { texts, .. }) = cell_def(cx, this) else { return Ok(false) };
+    let on = matches!(cx.get_member(this, LOOK_ON)?, Value::Bool(true));
+    let k = cx.to_number(&at);
+    let k = if k.is_finite() { k.clamp(1.0, 7.0) as usize } else { 7 };
+    let step = if on { &listing::HIGHLIGHT[k - 1] } else { &listing::UNHIGHLIGHT[k - 1] };
+    for (text, _) in &texts {
+        set_transform(cx, this, text, listing::transform(step, false, 256))?;
+        if on {
+            set_transform(cx, this, &listing::twin_name(text), listing::transform(step, true, 256))?;
+        }
+    }
+    if k == 7 {
+        cx.delete_member(this, LOOK_STEP);
+        return Ok(false);
+    }
+    cx.set_member(this, LOOK_STEP, Value::Number(k as f64 + 1.0))?;
+    Ok(true)
 }
 
 fn title_frames(cx: &mut Ctx, inner: &Value, method: &str, args: &[Value]) -> R {
@@ -651,12 +836,23 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
             "Update" | "Highlight" | "Unhighlight" => title_call(cx, &this, &child, method, args),
             _ => forward(cx, &this, &child, method, args),
         },
-        Some(CellDef::Own { texts, images, shrink, highlight, width, height }) => match method {
+        Some(CellDef::Own { texts, images, glyphs, shrink, highlight, width, height, look }) => match method {
             "Initialize" => {
                 for text in &shrink {
                     let field = cx.get_member(&this, text)?;
                     if !field.is_nullish() {
                         cx.set_member(&field, "textAutoSize", Value::str("shrink"))?;
+                    }
+                    if look.is_some() {
+                        let twin = cx.get_member(&this, &listing::twin_name(text))?;
+                        if !twin.is_nullish() {
+                            cx.set_member(&twin, "textAutoSize", Value::str("shrink"))?;
+                        }
+                    }
+                }
+                if look.is_some() {
+                    for (text, _) in &texts {
+                        set_transform(cx, &this, &listing::twin_name(text), listing::plain(0))?;
                     }
                 }
                 let (w, h) = (Value::Number(f64::from(width)), Value::Number(f64::from(height)));
@@ -674,6 +870,9 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
                         cx.set_member(&field, "text", item)?;
                     }
                 }
+                if look.is_some() {
+                    fit_look(cx, &this, &texts)?;
+                }
                 for (loader, name) in &images {
                     let path = cx.get_member(&data, name)?;
                     let path = if path.is_nullish() { String::new() } else { cx.to_string(&path)?.to_string() };
@@ -690,12 +889,39 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
                     }
                     cx.set_member(&this, &key, Value::str(&path))?;
                 }
+                for (callout, name) in &glyphs {
+                    let icon = cx.get_member(&data, name)?;
+                    let icon = if icon.is_nullish() { String::new() } else { cx.to_string(&icon)?.to_string() };
+                    let icon = crate::author::CELL_ICONS.iter().copied().find(|i| *i == icon);
+                    let clip = cx.get_member(&this, callout)?;
+                    if clip.is_nullish() {
+                        continue;
+                    }
+                    cx.set_member(&clip, "_visible", Value::Bool(icon.is_some()))?;
+                    let key = format!("{GLYPH_ICON}{callout}");
+                    let shown = cx.get_member(&this, &key)?;
+                    let same = match icon {
+                        Some(i) if !shown.is_undefined() => *cx.to_string(&shown)? == *i,
+                        _ => false,
+                    };
+                    if let (Some(i), false) = (icon, same) {
+                        let id = constant(cx, "components.ButtonCallout", i);
+                        let style = constant(cx, "components.ButtonCallout", "STYLE_NORMAL");
+                        child_call(cx, &this, callout, "SetButtonIcon", &[id, style])?;
+                    }
+                    cx.set_member(&this, &key, Value::str(icon.unwrap_or("")))?;
+                }
                 let on = cx.get_member(&data, "bEnabled")?;
                 let on = cx.to_bool(&on);
                 set_enabled(cx, &this, on)
             }
-            "Highlight" => child_call(cx, &this, &highlight, "SetHighlight", &[Value::Bool(true)]),
-            "Unhighlight" => child_call(cx, &this, &highlight, "SetHighlight", &[Value::Bool(false)]),
+            "Highlight" | "Unhighlight" => {
+                let on = method == "Highlight";
+                if look.is_some() {
+                    start_look(cx, &this, &texts, on)?;
+                }
+                child_call(cx, &this, &highlight, "SetHighlight", &[Value::Bool(on)])
+            }
             "Enable" => set_enabled(cx, &this, true),
             "Disable" => set_enabled(cx, &this, false),
             "IsEnabled" => {

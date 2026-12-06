@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use serde_json::{Map, Value as Json};
 use ssx_assets::display::{DisplaySettings, WindowMode};
 use ssx_assets::port_options::{
-    BootMovie, FrameLimit, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    BootMovie, Fps, FrameLimit, GraphicsLevers, GraphicsPreset, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
+    ShadowQuality, ViewDistance,
 };
 
 use crate::game::loc::Localization;
@@ -17,15 +17,6 @@ pub const MAX_FILE: u64 = ssx_assets::settings_file::MAX_FILE;
 pub const DEFAULT_PLAYER_NAME: &str = "Player";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Shading {
-    #[default]
-    Auto,
-    Textured,
-    Height,
-    Material,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Music {
     #[default]
     Auto,
@@ -34,18 +25,19 @@ pub enum Music {
     Off,
 }
 
-const SHADINGS: [(Shading, &str, &str); 4] = [
-    (Shading::Auto, "Auto", "TXT_AVA_OPT_SHADING_AUTO"),
-    (Shading::Textured, "Textured", "TXT_AVA_OPT_SHADING_TEXTURED"),
-    (Shading::Height, "Height", "TXT_AVA_OPT_SHADING_HEIGHT"),
-    (Shading::Material, "Material", "TXT_AVA_OPT_SHADING_MATERIAL"),
-];
 const RANGE_MOVIES: [(RangeMovies, &str); 2] = [
     (RangeMovies::EveryTime, "TXT_AVA_OPT_RANGE_MOVIES_EVERY_TIME"),
     (RangeMovies::FirstTimeOnly, "TXT_AVA_OPT_RANGE_MOVIES_FIRST_TIME_ONLY"),
 ];
 const BOOT_MOVIES: [(BootMovie, &str); 2] =
     [(BootMovie::EveryStart, "TXT_AVA_OPT_BOOT_MOVIE_EVERY_START"), (BootMovie::Skip, "TXT_AVA_OPT_BOOT_MOVIE_SKIP")];
+const PERF_OVERLAYS: [(PerfOverlay, &str); 4] = [
+    (PerfOverlay::Off, "TXT_OFF"),
+    (PerfOverlay::Fps, "TXT_AVA_OPT_PERF_OVERLAY_FPS"),
+    (PerfOverlay::FrameTime, "TXT_AVA_OPT_PERF_OVERLAY_FRAME_TIME"),
+    (PerfOverlay::Detailed, "TXT_AVA_OPT_PERF_OVERLAY_DETAILED"),
+];
+
 const MENU_FOCUS: [(MenuFocus, &str); 2] = [
     (MenuFocus::FirstItem, "TXT_AVA_OPT_MENU_FOCUS_FIRST_ITEM"),
     (MenuFocus::LastItem, "TXT_AVA_OPT_MENU_FOCUS_LAST_ITEM"),
@@ -79,14 +71,15 @@ const MUSICS: [(Music, &str, &str); 4] = [
 pub struct PortSettings {
     pub subdivide: u32,
     pub view_distance: ViewDistance,
-    pub shading: Shading,
     pub vsync: bool,
     pub frame_limit: FrameLimit,
+    pub frame_limit_custom: Option<Fps>,
+    pub refresh_mhz: Option<u32>,
+    pub perf_overlay: PerfOverlay,
     pub resolution_scale: ResolutionScale,
     pub shadow_quality: ShadowQuality,
     pub bloom: bool,
     pub fxaa: bool,
-    pub wireframe: bool,
     pub particles: bool,
     pub snow_tracks: bool,
     pub local_lights: bool,
@@ -110,6 +103,7 @@ pub struct PortSettings {
 pub struct WindowChoice {
     pub settings: DisplaySettings,
     pub exclusive: bool,
+    pub borderless: bool,
 }
 
 impl Default for PortSettings {
@@ -117,14 +111,15 @@ impl Default for PortSettings {
         PortSettings {
             subdivide: ssx_assets::subdiv::GAME_LEVELS as u32,
             view_distance: ViewDistance::ORIGINAL,
-            shading: Shading::Auto,
             vsync: true,
             frame_limit: FrameLimit::Off,
+            frame_limit_custom: None,
+            refresh_mhz: None,
+            perf_overlay: PerfOverlay::Off,
             resolution_scale: ResolutionScale::Native,
             shadow_quality: ShadowQuality::Original,
             bloom: true,
             fxaa: true,
-            wireframe: false,
             particles: true,
             snow_tracks: true,
             local_lights: true,
@@ -187,9 +182,15 @@ impl PortSettings {
             }
         }
         if let Some(x) = m.get(FrameLimit::MEMBER) {
-            match x.as_u64().and_then(FrameLimit::from_fps) {
+            match FrameLimit::from_json(x) {
                 Some(v) => s.frame_limit = v,
                 None => bad(FrameLimit::MEMBER),
+            }
+        }
+        if let Some(x) = m.get(FrameLimit::CUSTOM_MEMBER) {
+            match Fps::from_json(x) {
+                Some(v) => s.frame_limit_custom = Some(v),
+                None => bad(FrameLimit::CUSTOM_MEMBER),
             }
         }
         if let Some(x) = m.get(ResolutionScale::MEMBER) {
@@ -202,12 +203,6 @@ impl PortSettings {
             match x.as_str().and_then(ShadowQuality::from_name) {
                 Some(v) => s.shadow_quality = v,
                 None => bad(ShadowQuality::MEMBER),
-            }
-        }
-        if let Some(x) = m.get("shading") {
-            match SHADINGS.iter().find(|(_, n, _)| x.as_str() == Some(n)) {
-                Some(&(v, _, _)) => s.shading = v,
-                None => bad("shading"),
             }
         }
         if let Some(x) = m.get("music") {
@@ -228,6 +223,12 @@ impl PortSettings {
                 None => bad(BootMovie::MEMBER),
             }
         }
+        if let Some(x) = m.get(PerfOverlay::MEMBER) {
+            match x.as_str().and_then(PerfOverlay::from_name) {
+                Some(v) => s.perf_overlay = v,
+                None => bad(PerfOverlay::MEMBER),
+            }
+        }
         if let Some(x) = m.get(MenuFocus::MEMBER) {
             match x.as_str().and_then(MenuFocus::from_name) {
                 Some(v) => s.menu_focus = v,
@@ -238,7 +239,6 @@ impl PortSettings {
             ("vsync", &mut s.vsync),
             ("bloom", &mut s.bloom),
             ("fxaa", &mut s.fxaa),
-            ("wireframe", &mut s.wireframe),
             ("particles", &mut s.particles),
             ("snow_tracks", &mut s.snow_tracks),
             ("local_lights", &mut s.local_lights),
@@ -276,23 +276,24 @@ impl PortSettings {
     }
 
     pub fn write_json(&self, m: &mut Map<String, Json>) {
-        let shading = SHADINGS.iter().find(|x| x.0 == self.shading).map_or("Auto", |x| x.1);
         let music = MUSICS.iter().find(|x| x.0 == self.music).map_or("Auto", |x| x.1);
         m.insert("subdivide".into(), Json::from(self.subdivide));
         m.insert(ViewDistance::MEMBER.into(), Json::from(self.view_distance.meters()));
-        m.insert("shading".into(), Json::String(shading.into()));
         m.insert("music".into(), Json::String(music.into()));
         m.insert(RangeMovies::MEMBER.into(), Json::String(self.range_movies.name().into()));
         m.insert(BootMovie::MEMBER.into(), Json::String(self.boot_movie.name().into()));
         m.insert(MenuFocus::MEMBER.into(), Json::String(self.menu_focus.name().into()));
-        m.insert(FrameLimit::MEMBER.into(), Json::from(self.frame_limit.fps().unwrap_or(0)));
+        m.insert(PerfOverlay::MEMBER.into(), Json::String(self.perf_overlay.name().into()));
+        m.insert(FrameLimit::MEMBER.into(), self.frame_limit.to_json());
+        if let Some(c) = self.frame_limit_custom {
+            m.insert(FrameLimit::CUSTOM_MEMBER.into(), Json::from(c.get()));
+        }
         m.insert(ResolutionScale::MEMBER.into(), Json::String(self.resolution_scale.name().into()));
         m.insert(ShadowQuality::MEMBER.into(), Json::String(self.shadow_quality.name().into()));
         for (k, b) in [
             ("vsync", self.vsync),
             ("bloom", self.bloom),
             ("fxaa", self.fxaa),
-            ("wireframe", self.wireframe),
             ("particles", self.particles),
             ("snow_tracks", self.snow_tracks),
             ("local_lights", self.local_lights),
@@ -368,15 +369,14 @@ pub enum Item {
     RenderResolution,
     Subdivide,
     ViewDistance,
-    Shading,
     Vsync,
     FrameLimit,
+    PerfOverlay,
     Preset,
     ResolutionScale,
     ShadowQuality,
     Bloom,
     Fxaa,
-    Wireframe,
     Particles,
     SnowTracks,
     LocalLights,
@@ -400,6 +400,7 @@ pub enum Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Display,
+    Terrain,
     Graphics,
     Effects,
     Sound,
@@ -412,15 +413,10 @@ pub enum Page {
 impl Page {
     pub fn items(self) -> &'static [Item] {
         match self {
-            Page::Display => &[
-                Item::WindowMode,
-                Item::RenderResolution,
-                Item::Vsync,
-                Item::FrameLimit,
-                Item::Subdivide,
-                Item::Shading,
-                Item::Wireframe,
-            ],
+            Page::Display => {
+                &[Item::WindowMode, Item::RenderResolution, Item::Vsync, Item::FrameLimit, Item::PerfOverlay]
+            }
+            Page::Terrain => &[Item::Subdivide],
             Page::Graphics => {
                 &[Item::Preset, Item::ResolutionScale, Item::ViewDistance, Item::ShadowQuality, Item::Bloom, Item::Fxaa]
             }
@@ -439,20 +435,19 @@ const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::Se
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 25] = [
+const ALL: [Item; 24] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
     Item::ViewDistance,
-    Item::Shading,
     Item::Vsync,
     Item::FrameLimit,
+    Item::PerfOverlay,
     Item::Preset,
     Item::ResolutionScale,
     Item::ShadowQuality,
     Item::Bloom,
     Item::Fxaa,
-    Item::Wireframe,
     Item::Particles,
     Item::SnowTracks,
     Item::LocalLights,
@@ -485,15 +480,14 @@ impl Item {
             Item::RenderResolution => "ava_opt_render_resolution",
             Item::Subdivide => "ava_opt_subdivide",
             Item::ViewDistance => "ava_opt_view_distance",
-            Item::Shading => "ava_opt_shading",
             Item::Vsync => "ava_opt_vsync",
             Item::FrameLimit => "ava_opt_frame_limit",
+            Item::PerfOverlay => "ava_opt_perf_overlay",
             Item::Preset => "ava_opt_preset",
             Item::ResolutionScale => "ava_opt_resolution_scale",
             Item::ShadowQuality => "ava_opt_shadow_quality",
             Item::Bloom => "ava_opt_bloom",
             Item::Fxaa => "ava_opt_fxaa",
-            Item::Wireframe => "ava_opt_wireframe",
             Item::Particles => "ava_opt_particles",
             Item::SnowTracks => "ava_opt_snow_tracks",
             Item::LocalLights => "ava_opt_local_lights",
@@ -521,15 +515,14 @@ impl Item {
             Item::RenderResolution => "TXT_AVA_OPT_RENDER_RESOLUTION",
             Item::Subdivide => "TXT_AVA_OPT_SUBDIVIDE",
             Item::ViewDistance => "TXT_AVA_OPT_VIEW_DISTANCE",
-            Item::Shading => "TXT_AVA_OPT_SHADING",
             Item::Vsync => "TXT_AVA_OPT_VSYNC",
             Item::FrameLimit => "TXT_AVA_OPT_FRAME_LIMIT",
+            Item::PerfOverlay => "TXT_AVA_OPT_PERF_OVERLAY",
             Item::Preset => "TXT_AVA_OPT_PRESET",
             Item::ResolutionScale => "TXT_AVA_OPT_RESOLUTION_SCALE",
             Item::ShadowQuality => "TXT_AVA_OPT_SHADOW_QUALITY",
             Item::Bloom => "TXT_AVA_OPT_BLOOM",
             Item::Fxaa => "TXT_AVA_OPT_FXAA",
-            Item::Wireframe => "TXT_AVA_OPT_WIREFRAME",
             Item::Particles => "TXT_AVA_OPT_PARTICLES",
             Item::SnowTracks => "TXT_AVA_OPT_SNOW_TRACKS",
             Item::LocalLights => "TXT_AVA_OPT_LOCAL_LIGHTS",
@@ -560,7 +553,6 @@ impl Item {
             Item::Vsync => &mut s.vsync,
             Item::Bloom => &mut s.bloom,
             Item::Fxaa => &mut s.fxaa,
-            Item::Wireframe => &mut s.wireframe,
             Item::Particles => &mut s.particles,
             Item::SnowTracks => &mut s.snow_tracks,
             Item::LocalLights => &mut s.local_lights,
@@ -587,8 +579,8 @@ impl Item {
             }
             Item::Subdivide => s.subdivide = defaults.subdivide,
             Item::ViewDistance => s.view_distance = defaults.view_distance,
-            Item::Shading => s.shading = defaults.shading,
             Item::FrameLimit => s.frame_limit = defaults.frame_limit,
+            Item::PerfOverlay => s.perf_overlay = defaults.perf_overlay,
             Item::Preset => s.set_levers(defaults.levers()),
             Item::ResolutionScale => s.resolution_scale = defaults.resolution_scale,
             Item::ShadowQuality => s.shadow_quality = defaults.shadow_quality,
@@ -637,11 +629,8 @@ impl Item {
             Item::Subdivide => s.subdivide.to_string(),
             Item::ViewDistance if s.view_distance.is_original() => loc.text("TXT_AVA_OPT_VIEW_DISTANCE_ORIGINAL"),
             Item::ViewDistance => format!("{} m", s.view_distance.meters()),
-            Item::Shading => loc.text(SHADINGS.iter().find(|x| x.0 == s.shading).map_or("", |x| x.2)),
-            Item::FrameLimit => match s.frame_limit.fps() {
-                None => loc.text("TXT_OFF"),
-                Some(fps) => loc.text("TXT_AVA_OPT_FRAME_LIMIT_FPS").replace("%d", &fps.to_string()),
-            },
+            Item::FrameLimit => frame_limit_label(s.frame_limit, s.refresh_mhz, loc),
+            Item::PerfOverlay => loc.text(PERF_OVERLAYS.iter().find(|x| x.0 == s.perf_overlay).map_or("", |x| x.1)),
             Item::Preset => match GraphicsPreset::of(&s.levers()) {
                 Some(p) => loc.text(PRESETS.iter().find(|x| x.0 == p).map_or("", |x| x.1)),
                 None => loc.text("TXT_AVA_OPT_PRESET_CUSTOM"),
@@ -671,8 +660,11 @@ impl Item {
         match self {
             Item::WindowMode => {
                 let Some(w) = s.window.as_mut() else { return false };
-                let offered: Vec<WindowMode> =
-                    WindowMode::ALL.into_iter().filter(|&m| m != WindowMode::Exclusive || w.exclusive).collect();
+                let offered: Vec<WindowMode> = WindowMode::ALL
+                    .into_iter()
+                    .filter(|&m| m != WindowMode::Exclusive || w.exclusive)
+                    .filter(|&m| m != WindowMode::Borderless || w.borderless)
+                    .collect();
                 let to = wrap(&offered, w.settings.mode, next);
                 let moved = to != w.settings.mode;
                 w.settings = w.settings.with_mode(to);
@@ -698,13 +690,11 @@ impl Item {
                 s.view_distance = to;
                 moved
             }
-            Item::Shading => {
-                s.shading = wrap(&SHADINGS.map(|x| x.0), s.shading, next);
-                true
-            }
             Item::FrameLimit => {
-                s.frame_limit = wrap(&FrameLimit::ALL, s.frame_limit, next);
-                true
+                let to = wrap(&frame_limit_choices(s), s.frame_limit, next);
+                let moved = to != s.frame_limit;
+                s.frame_limit = to;
+                moved
             }
             Item::Preset => {
                 let to = match GraphicsPreset::of(&s.levers()) {
@@ -742,6 +732,10 @@ impl Item {
                 s.menu_focus = wrap(&MenuFocus::ALL, s.menu_focus, next);
                 true
             }
+            Item::PerfOverlay => {
+                s.perf_overlay = wrap(&PerfOverlay::ALL, s.perf_overlay, next);
+                true
+            }
             #[cfg(feature = "net")]
             Item::DownloadLimit => super::resource_settings::step(
                 &mut s.resources.download_limit_mib,
@@ -763,6 +757,41 @@ impl Item {
             },
         }
     }
+}
+
+// PORT(choice): the in-game Options offer the launcher's typed cap among the fixed ones (a number cannot be typed with
+// a pad); the console had no frame limit.
+pub fn frame_limit_choices(s: &PortSettings) -> Vec<FrameLimit> {
+    let mut caps: Vec<Fps> = FrameLimit::standard().filter_map(FrameLimit::cap).collect();
+    caps.extend(s.frame_limit_custom);
+    caps.extend(s.frame_limit.cap());
+    caps.sort_unstable();
+    caps.dedup();
+    [FrameLimit::Off, FrameLimit::RefreshRate].into_iter().chain(caps.into_iter().map(FrameLimit::Fps)).collect()
+}
+
+pub fn frame_limit_label(l: FrameLimit, refresh_mhz: Option<u32>, loc: &mut Localization) -> String {
+    match l {
+        FrameLimit::Off => loc.text("TXT_OFF"),
+        FrameLimit::RefreshRate => {
+            match refresh_mhz.filter(|r| ssx_assets::port_options::REFRESH_CAP_MHZ.contains(r)) {
+                Some(mhz) => loc.format("TXT_AVA_OPT_FRAME_LIMIT_REFRESH", &[&hz_number(mhz, loc)]),
+                None => loc.text("TXT_AVA_OPT_FRAME_LIMIT_REFRESH_NONE"),
+            }
+        }
+        FrameLimit::Fps(f) => loc.text("TXT_AVA_OPT_FRAME_LIMIT_FPS").replace("%d", &f.get().to_string()),
+    }
+}
+
+pub fn hz_number(mhz: u32, loc: &Localization) -> String {
+    let frac = mhz % 1000;
+    let decimals = match frac {
+        0 => 0,
+        f if f % 100 == 0 => 1,
+        f if f % 10 == 0 => 2,
+        _ => 3,
+    };
+    loc.number(f64::from(mhz) / 1000.0, decimals)
 }
 
 fn view_distance_step(v: ViewDistance, next: bool) -> ViewDistance {
@@ -800,8 +829,8 @@ mod tests {
             "range_movies": "FirstTimeOnly", "boot_movie": "Skip", "menu_focus": "LastItem"
         }));
         assert_eq!(
-            (s.subdivide, s.shading, s.vsync, s.music, s.particles, s.range_movies, s.boot_movie),
-            (1, Shading::Height, false, Music::Off, false, RangeMovies::FirstTimeOnly, BootMovie::Skip)
+            (s.subdivide, s.vsync, s.music, s.particles, s.range_movies, s.boot_movie),
+            (1, false, Music::Off, false, RangeMovies::FirstTimeOnly, BootMovie::Skip)
         );
         assert_eq!(s.menu_focus, MenuFocus::LastItem);
         assert!(s.sfx && problems.len() == 1 && problems[0].contains("`sfx`"));
@@ -812,7 +841,6 @@ mod tests {
         for bad in [
             serde_json::json!({"subdivide": -1}),
             serde_json::json!({"subdivide": 1e300}),
-            serde_json::json!({"shading": "textured"}),
             serde_json::json!({"music_volume": "1"}),
             serde_json::json!({"range_movies": "first-time-only"}),
             serde_json::json!({"range_movies": true}),
@@ -836,6 +864,28 @@ mod tests {
         PortSettings::default().write_json(&mut m);
         assert!(!m.contains_key("objects"), "{m:?}");
         assert_eq!(Item::of_dp("dp_ava_opt_objects"), None);
+    }
+
+    #[test]
+    fn the_viewers_debug_views_are_neither_read_nor_offered() {
+        for (shading, wireframe) in [
+            (serde_json::json!("Height"), serde_json::json!(true)),
+            (serde_json::json!("Material"), serde_json::json!(false)),
+            (serde_json::json!("Auto"), serde_json::json!(true)),
+            (serde_json::json!("textured"), serde_json::json!(1)),
+        ] {
+            let file = serde_json::json!({ "shading": shading, "wireframe": wireframe });
+            let (s, p) = PortSettings::from_json(&file);
+            assert!(s == PortSettings::default() && p.is_empty(), "{file}: {p:?}");
+            let mut m = file.as_object().cloned().expect("an object");
+            s.write_json(&mut m);
+            assert_eq!((m.get("shading"), m.get("wireframe")), (file.get("shading"), file.get("wireframe")));
+        }
+        let mut m = Map::new();
+        PortSettings::default().write_json(&mut m);
+        assert!(!m.contains_key("shading") && !m.contains_key("wireframe"), "{m:?}");
+        assert_eq!((Item::of_dp("dp_ava_opt_shading"), Item::of_dp("dp_ava_opt_wireframe")), (None, None));
+        assert_eq!(Page::Terrain.items(), &[Item::Subdivide]);
     }
 
     #[test]
@@ -875,18 +925,18 @@ mod tests {
         let mut s = PortSettings::default();
         assert!(Item::Subdivide.step(&mut s, true) && s.subdivide == 3);
         assert!(!Item::Subdivide.step(&mut s, true) && s.subdivide == 3);
-        assert!(Item::Shading.step(&mut s, false) && s.shading == Shading::Material);
         assert!(Item::Music.step(&mut s, false) && s.music == Music::Off && !Item::MusicVolume.enabled(&s));
         assert!(!Item::SfxVolume.step(&mut s, true) && s.sfx_volume == 1.0);
         s.sfx_volume = 0.37;
         assert!(Item::SfxVolume.step(&mut s, false) && s.sfx_volume == 0.3);
         assert!(Item::Vsync.step(&mut s, true) && !s.vsync);
-        for p in [Page::Display, Page::Graphics, Page::Effects, Page::Sound, Page::Movies, Page::Menus] {
+        for p in [Page::Display, Page::Terrain, Page::Graphics, Page::Effects, Page::Sound, Page::Movies, Page::Menus] {
             for i in p.items() {
                 assert_eq!(Item::of_dp(&format!("dp_{}", i.name())), Some(*i));
             }
         }
-        let pages = [Page::Display, Page::Graphics, Page::Effects, Page::Sound, Page::Movies, Page::Menus];
+        let pages =
+            [Page::Display, Page::Terrain, Page::Graphics, Page::Effects, Page::Sound, Page::Movies, Page::Menus];
         assert_eq!(ALL.len(), pages.iter().map(|p| p.items().len()).sum::<usize>());
         assert!(Item::RangeMovies.step(&mut s, true) && s.range_movies == RangeMovies::FirstTimeOnly);
         assert!(Item::RangeMovies.step(&mut s, true) && s.range_movies == RangeMovies::EveryTime);
@@ -922,7 +972,7 @@ mod tests {
         assert!(p.is_empty(), "{p:?}");
         assert_eq!(
             (s.frame_limit, s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa),
-            (FrameLimit::Fps144, ResolutionScale::Balanced, ShadowQuality::Medium, false, true)
+            (FrameLimit::at(144).unwrap(), ResolutionScale::Balanced, ShadowQuality::Medium, false, true)
         );
         let mut m = Map::new();
         s.write_json(&mut m);
@@ -932,9 +982,19 @@ mod tests {
             (Json::from(144), Json::from("Balanced"))
         );
         for (member, bad) in [
-            ("frame_limit", serde_json::json!(75)),
+            ("frame_limit", serde_json::json!(5)),
             ("frame_limit", serde_json::json!(-30)),
             ("frame_limit", serde_json::json!("60")),
+            ("frame_limit", serde_json::json!(1e99)),
+            ("frame_limit", serde_json::json!("refresh")),
+            ("frame_limit", serde_json::json!(null)),
+            ("frame_limit_custom", serde_json::json!(0)),
+            ("frame_limit_custom", serde_json::json!(-165)),
+            ("frame_limit_custom", serde_json::json!(4000)),
+            ("frame_limit_custom", serde_json::json!("165")),
+            ("frame_limit_custom", serde_json::json!(165.5)),
+            ("frame_limit_custom", serde_json::json!("RefreshRate")),
+            ("frame_limit_custom", serde_json::json!([165])),
             ("resolution_scale", serde_json::json!("quality")),
             ("shadow_quality", serde_json::json!(2)),
             ("bloom", serde_json::json!("off")),
@@ -953,8 +1013,9 @@ mod tests {
         assert!(Item::ViewDistance.step(&mut s, true) && GraphicsPreset::of(&s.levers()).is_none());
         Item::Preset.reset(&mut s, &PortSettings::default());
         assert_eq!(s.levers(), GraphicsPreset::Original.levers());
-        assert!(Item::FrameLimit.step(&mut s, false) && s.frame_limit == FrameLimit::Fps144);
+        assert!(Item::FrameLimit.step(&mut s, false) && s.frame_limit == FrameLimit::at(144).unwrap());
         assert!(Item::FrameLimit.step(&mut s, true) && s.frame_limit == FrameLimit::Off);
+        assert!(Item::FrameLimit.step(&mut s, true) && s.frame_limit == FrameLimit::RefreshRate);
         assert!(Item::ResolutionScale.step(&mut s, true) && s.resolution_scale == ResolutionScale::UltraQuality);
         assert!(Item::ShadowQuality.step(&mut s, false) && s.shadow_quality == ShadowQuality::Low);
         assert!(Item::Bloom.step(&mut s, true) && !s.bloom);
@@ -962,6 +1023,58 @@ mod tests {
             Item::reset(*i, &mut s, &PortSettings::default());
         }
         assert_eq!(s.levers(), PortSettings::default().levers());
+    }
+
+    #[test]
+    fn the_frame_limits_choices_and_labels() {
+        let fps = |n| FrameLimit::at(n).unwrap();
+        let (s, p) =
+            PortSettings::from_json(&serde_json::json!({"frame_limit": "RefreshRate", "frame_limit_custom": 165}));
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!((s.frame_limit, s.frame_limit_custom), (FrameLimit::RefreshRate, Fps::new(165)));
+        let mut m = Map::new();
+        s.write_json(&mut m);
+        assert_eq!(
+            (m["frame_limit"].clone(), m["frame_limit_custom"].clone()),
+            (Json::from("RefreshRate"), Json::from(165))
+        );
+        assert_eq!(PortSettings::from_json(&Json::Object(m)).0, s);
+        let mut m = Map::new();
+        PortSettings::default().write_json(&mut m);
+        assert!(m["frame_limit"] == 0 && !m.contains_key("frame_limit_custom"));
+        let mut s = PortSettings { frame_limit_custom: Fps::new(165), frame_limit: fps(90), ..PortSettings::default() };
+        let list = frame_limit_choices(&s);
+        let args: Vec<String> = list.iter().map(|l| l.arg()).collect();
+        assert_eq!(args, ["off", "refresh", "30", "60", "90", "120", "144", "165"]);
+        s.frame_limit = fps(144);
+        assert!(Item::FrameLimit.step(&mut s, true) && s.frame_limit == fps(165));
+        assert!(Item::FrameLimit.step(&mut s, true) && s.frame_limit == FrameLimit::Off);
+        assert_eq!(frame_limit_choices(&s).len(), 7);
+        s.frame_limit_custom = Fps::new(60);
+        assert_eq!(frame_limit_choices(&s).len(), 6);
+        let mut loc = Localization::empty(crate::game::loc::Language::English);
+        for (k, v) in [
+            ("TXT_OFF", "Off"),
+            ("TXT_AVA_OPT_FRAME_LIMIT_FPS", "%d fps"),
+            ("TXT_AVA_OPT_FRAME_LIMIT_REFRESH", "Refresh Rate (%1s Hz)"),
+            ("TXT_AVA_OPT_FRAME_LIMIT_REFRESH_NONE", "Refresh Rate (Not Reported)"),
+        ] {
+            loc.add_port_string(k, v).unwrap();
+        }
+        let label = |l, r, loc: &mut Localization| frame_limit_label(l, r, loc);
+        assert_eq!(label(FrameLimit::RefreshRate, Some(59_940), &mut loc), "Refresh Rate (59.94 Hz)");
+        assert_eq!(label(FrameLimit::RefreshRate, Some(180_000), &mut loc), "Refresh Rate (180 Hz)");
+        assert_eq!(label(FrameLimit::RefreshRate, Some(143_856), &mut loc), "Refresh Rate (143.856 Hz)");
+        assert_eq!(label(FrameLimit::RefreshRate, Some(74_500), &mut loc), "Refresh Rate (74.5 Hz)");
+        assert_eq!(label(FrameLimit::RefreshRate, None, &mut loc), "Refresh Rate (Not Reported)");
+        assert_eq!(label(FrameLimit::RefreshRate, Some(5_000), &mut loc), "Refresh Rate (Not Reported)");
+        assert_eq!(label(fps(165), Some(60_000), &mut loc), "165 fps");
+        assert_eq!(label(FrameLimit::Off, Some(60_000), &mut loc), "Off");
+        let german = Localization::empty(crate::game::loc::Language::German);
+        assert_eq!((hz_number(59_940, &german), hz_number(1_000_000, &german)), ("59,94".into(), "1.000".into()));
+        s.refresh_mhz = Some(180_000);
+        s.frame_limit = FrameLimit::RefreshRate;
+        assert_eq!(Item::FrameLimit.label(&s, &mut loc), "Refresh Rate (180 Hz)");
     }
 
     #[test]
@@ -1005,8 +1118,10 @@ mod tests {
             (&m["vsync"], &m["music_volume"], &m["future"]),
             (&Json::Bool(false), &Json::from(0.5), &Json::from(7))
         );
-        let w =
-            PortSettings { window: Some(WindowChoice { settings: Default::default(), exclusive: true }), ..s.clone() };
+        let w = PortSettings {
+            window: Some(WindowChoice { settings: Default::default(), exclusive: true, borderless: true }),
+            ..s.clone()
+        };
         save_file(&path, &s, &w).unwrap();
         assert_eq!(read_file(&path).unwrap(), m);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1016,7 +1131,7 @@ mod tests {
     fn the_window_mode_steps_through_what_is_offered() {
         let mut s = PortSettings::default();
         assert!(!Item::WindowMode.enabled(&s) && !Item::WindowMode.step(&mut s, true));
-        s.window = Some(WindowChoice { settings: Default::default(), exclusive: false });
+        s.window = Some(WindowChoice { settings: Default::default(), exclusive: false, borderless: true });
         let mode = |s: &PortSettings| s.window.as_ref().map(|w| (w.settings.mode, w.settings.fullscreen));
         assert!(Item::WindowMode.step(&mut s, true));
         assert_eq!(mode(&s), Some((WindowMode::Borderless, WindowMode::Borderless)));
@@ -1029,13 +1144,18 @@ mod tests {
         assert_eq!(mode(&s), Some((WindowMode::Exclusive, WindowMode::Exclusive)));
         Item::WindowMode.reset(&mut s, &PortSettings::default());
         assert_eq!(mode(&s), Some((WindowMode::Windowed, WindowMode::Exclusive)));
+        if let Some(w) = s.window.as_mut() {
+            (w.exclusive, w.borderless) = (false, false);
+        }
+        assert!(!Item::WindowMode.step(&mut s, true));
+        assert_eq!(mode(&s), Some((WindowMode::Windowed, WindowMode::Exclusive)));
     }
 
     #[test]
     fn the_render_resolution_steps_through_the_presets() {
         let mut s = PortSettings::default();
         assert!(!Item::RenderResolution.enabled(&s) && !Item::RenderResolution.step(&mut s, true));
-        s.window = Some(WindowChoice { settings: Default::default(), exclusive: false });
+        s.window = Some(WindowChoice { settings: Default::default(), exclusive: false, borderless: true });
         let height = |s: &PortSettings| s.window.as_ref().and_then(|w| w.settings.render_height);
         assert_eq!(height(&s), None);
         assert!(Item::RenderResolution.step(&mut s, false));

@@ -179,8 +179,10 @@ fn start(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
     env.values.set_int(0x229, device);
     env.values.set_bool(0x22A, true);
     fe.note(format!("message 0xDD9DA034; controller {device}"));
-    // PORT(choice): the local profile counts as signed in; no Live in the port: the Xbox Live / profile sign-in
-    // (0x8287CBF8: `profile_signin`, a popup) is not ported.
+    // PORT(choice): the profile the launcher started the game on counts as signed in on the pad that pressed START (a
+    // game always has one: `--profile`, the active one, or `--save FILE`'s); the console asks the dashboard's sign-in
+    // here (`XamUserGetSigninState` via 0x8287CBF8; none: the popup `profile_signin`, then the lead load's dialog 0xF
+    // with `XamShowSigninUI`), which the launcher's profiles stand in for, so neither is reached.
     fe.boot.signed_in = true;
     fe.note("FE manager event 10 (message 0xBA30389A)");
     crate::game::fe::flow::signed_in(fe, env, device);

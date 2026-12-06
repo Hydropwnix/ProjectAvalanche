@@ -3,6 +3,12 @@ use super::{
     StoreContext, StoreData, StoreDraws, StoreItem, fits_rider, stat_gear_type,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Roll<'a> {
+    pub rarity: i64,
+    pub stats: Option<&'a [(i64, u8)]>,
+}
+
 fn scale(value: i64, factor: f32) -> i64 {
     ((value as f32) * factor).floor() as i64
 }
@@ -29,8 +35,8 @@ impl Store {
         ctx: &StoreContext,
         kind: i64,
         slot: i64,
-        level: i64,
-        rarity: i64,
+        (level, rarity): (i64, i64),
+        given: Option<&[(i64, u8)]>,
     ) -> Option<u32> {
         let mut slot = slot;
         if kind == KIND_GEAR && slot == SLOT_ANY {
@@ -49,7 +55,8 @@ impl Store {
                 && rarity <= t.max_rarity;
             let gear_ok = kind != KIND_BOOST
                 || t.stats.iter().find_map(|&s| stat_gear_type(s)).is_none_or(|g| ctx.equipped_gear & (1 << g) != 0);
-            if fits && gear_ok {
+            let takes = given.is_none_or(|g| super::made::given_stats(data, t, level, rarity, g).is_ok());
+            if fits && gear_ok && takes {
                 candidates.push(*key);
             }
         }
@@ -105,26 +112,49 @@ impl Store {
         now_ms: i64,
     ) -> Option<u32> {
         let tb = &data.tables;
-        let mut item = StoreItem {
-            level: if req.level < 0 { ctx.level } else { req.level },
-            wall_id: -1,
-            stats: [(-1, 0); 6],
-            ..Default::default()
-        };
         let roll = self.rng.below_i(1000);
+        let mut rarity = 0;
         let mut cum = 0;
         for (i, w) in tb.rarity_weights.iter().enumerate() {
             cum += w;
             if roll < cum {
-                item.rarity = i as i64;
+                rarity = i as i64;
                 break;
             }
         }
-        item.rarity = item.rarity.max(req.min_rarity);
-        item.template = self.choose_template(data, ctx, kind as i64, req.slot, item.level, item.rarity)?;
-        let t = data.templates.get(&item.template)?;
+        // PORT(choice): a package's rarity floor raises the request's +0xC (`min_rarity`), which 0x82522FB8 already
+        // applies after its draw, so the draw and every later one stay the game's; the console's requests carry a
+        // normal offer's 0 or a special's `info` 0x48D83C1E = 4.
+        let rarity = rarity.max(req.min_rarity.max(ctx.rarity_floor));
+        let mut item = self.made_with(data, ctx, kind, req, Roll { rarity, stats: None }, now_ms)?;
         item.id = self.next_id;
         self.next_id += 1;
+        let id = item.id;
+        self.stock[kind].push(item);
+        self.offered[kind].push(id);
+        Some(id)
+    }
+
+    pub(super) fn made_with(
+        &mut self,
+        data: &StoreData,
+        ctx: &StoreContext,
+        kind: usize,
+        req: &Request,
+        roll: Roll<'_>,
+        now_ms: i64,
+    ) -> Option<StoreItem> {
+        let tb = &data.tables;
+        let mut item = StoreItem {
+            level: if req.level < 0 { ctx.level } else { req.level },
+            rarity: roll.rarity,
+            wall_id: -1,
+            stats: [(-1, 0); 6],
+            ..Default::default()
+        };
+        item.template =
+            self.choose_template(data, ctx, kind as i64, req.slot, (item.level, item.rarity), roll.stats)?;
+        let t = data.templates.get(&item.template)?;
         item.kind = t.kind;
         item.special = req.special;
         item.slot = t.slot;
@@ -207,6 +237,9 @@ impl Store {
                 }
             }
         }
+        if let Some(given) = roll.stats {
+            (item.stats, bonus) = super::made::given_stats(data, t, item.level, item.rarity, given).ok()?;
+        }
         let sc = score(data, &item);
         if item.kind < 5 {
             self.choose_descriptions(data, ctx, &mut item);
@@ -218,10 +251,7 @@ impl Store {
         if kind as i64 == KIND_SUIT {
             item.level = 0;
         }
-        let id = item.id;
-        self.stock[kind].push(item);
-        self.offered[kind].push(id);
-        Some(id)
+        Some(item)
     }
 
     fn price(&mut self, data: &StoreData, item: &StoreItem, score: i64, level_index: usize, bonus: bool) -> i64 {

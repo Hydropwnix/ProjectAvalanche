@@ -1,4 +1,5 @@
 use super::*;
+use ssx_formats::attrib::fnv1;
 
 pub(super) fn fctiwz(v: f64) -> i32 {
     if v.is_nan() { i32::MIN } else { v as i32 }
@@ -149,9 +150,44 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                 purchase(fe, env, List::Items, index);
                 return;
             }
+            let drop = fe.current_drop;
+            if crate::game::fe::globe::TUTORIAL_DROPS.contains(&drop) || drop == crate::game::fe::globe::FINAL_DROP {
+                scripted_drop_rider(fe, env, &item, drop);
+                return;
+            }
             select(fe, env, List::Items, index);
         }
         _ => highlight_action(fe, env, action, param, index),
+    }
+}
+
+fn scripted_drop_rider(fe: &mut FrontEnd, env: &mut FeEnv, item: &UiItem, drop: u32) {
+    fe.note("equipment: a scripted drop's rider (0x825FDC78): message 0x17D251BE, the rider and the drop's items");
+    fe.messages.push(crate::game::fe::FeMessage::LoadoutRefresh);
+    loadout_refresh(fe, env);
+    equip_entry(fe, env, item);
+    scripted_drop_items(fe, env, item.key, drop);
+    fe.equipment.state = state::ADVANCE;
+    advance_confirmed(fe, env);
+}
+
+pub(super) fn scripted_drop_items(fe: &mut FrontEnd, env: &mut FeEnv, rider: u32, drop: u32) {
+    let name = fe.career.riders.iter().find(|r| r.key == rider).map(|r| r.display_name.to_ascii_lowercase());
+    if let Some(name) = name {
+        flow_equip(fe, env, fnv1(format!("suit_default_{name}").as_bytes()), 0);
+    }
+    if drop == SKYBOARDING_DROP {
+        for key in TUTORIAL_ITEMS {
+            flow_equip(fe, env, key, 0);
+        }
+    } else if drop == GROUND_TUTORIAL_DROP {
+        flow_equip(fe, env, GROUND_TUTORIAL_BOARD, 0);
+    } else if drop == crate::game::fe::globe::FINAL_DROP {
+        fe.messages.push(crate::game::fe::FeMessage::LoadoutRefresh);
+        loadout_refresh(fe, env);
+        for &(key, slot) in &crate::game::fe::progression::FINAL_DROP_ITEMS[2..] {
+            flow_equip(fe, env, key, i64::from(slot));
+        }
     }
 }
 
@@ -179,6 +215,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
             inv.save_loadout(&fe.career, &mut fe.profile);
             env.values.set_int(0x6C, inv.survival);
             env.values.set_int(0x64, inv.inventory_size);
+            write_boosts(&mut inv, env.values);
             fe.equipment.inv = Some(inv);
             fe.equipment.score = env.values.int(0x6C);
             fe.publish.extend(["dp_equipment_score", "dp_equipment_categories"].map(String::from));

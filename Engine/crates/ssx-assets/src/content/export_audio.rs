@@ -103,7 +103,7 @@ fn write_text(out_dir: &Path, rel: &str, text: &str, written: &mut Vec<std::path
 
 fn header(id: &ContentId, what: &str) -> String {
     format!(
-        "# {id}: {what} — an export for your own use (Docs/architecture/content.md §16).\n\
+        "# {id}: {what} — an export for your own use (https://github.com/MnkyArts/ProjectAvalanche/wiki/Sounds, https://github.com/MnkyArts/ProjectAvalanche/wiki/Adding-Music).\n\
          # A package may not ship these files: `mod check` and `mod pack` refuse exported bytes. Make your own and\n\
          # name them here, then add this file to your package's [override].\n\n"
     )

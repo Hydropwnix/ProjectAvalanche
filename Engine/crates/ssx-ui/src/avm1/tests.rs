@@ -4,7 +4,7 @@ use std::sync::Arc;
 use ssx_formats::gfx::avm1::{self, Action};
 
 use super::value::{Value, format_g, number_to_radix, number_to_string, parse_number, to_int32};
-use super::{Ctx, Vm};
+use super::{ACTION_BUDGET, Ctx, NativeHost, Vm};
 use crate::display::Player;
 use crate::display::tests::{empty_lib, movie};
 use crate::library::{Library, MovieId};
@@ -758,4 +758,102 @@ fn a_peek_reads_data_only() {
     }
     assert_eq!(vm.display_objs.len(), objects, "no object made for b");
     assert!(vm.get_path(&mut lib, &mut player, "_global.ran").is_none(), "no getter and no __resolve ran");
+}
+
+#[derive(Default)]
+struct BindHost {
+    answered: Vec<String>,
+    then: Option<Value>,
+    budget: Option<(u64, u64)>,
+}
+
+impl NativeHost for BindHost {
+    fn call(&mut self, cx: &mut Ctx, object: &'static str, method: &'static str, args: &[Value]) -> bool {
+        if (object, method) != ("LocalDataStore", "BindData") {
+            return false;
+        }
+        assert!(cx.host.is_none(), "a call the answer makes is queued");
+        let name = args.get(1).and_then(|v| cx.to_string(v).ok()).map(|s| s.to_string()).unwrap_or_default();
+        let root = cx.player.levels[&0];
+        let obj = Value::Object(cx.object_for(root));
+        cx.set_member(&obj, "bound", Value::str(&name)).unwrap();
+        if let Some(f) = self.then.clone() {
+            let before = cx.vm.budget;
+            cx.call_top(&f, obj, &[]);
+            self.budget = Some((before, cx.vm.budget));
+        }
+        self.answered.push(name);
+        true
+    }
+}
+
+impl World {
+    fn run_hosted(&mut self, code: Asm, host: &mut BindHost) {
+        let movie = self.movie;
+        let mut cx = self.vm.hosted_ctx(&mut self.lib, &mut self.player, Some(host));
+        let root = cx.player.levels[&0];
+        let obj = cx.object_for(root);
+        cx.run_block(code.code(), obj, 8, movie);
+        cx.run_queue();
+    }
+}
+
+fn bind_then_read() -> Asm {
+    let c = call("r", "LocalDataStore", "BindData", &[P::S("_level0"), P::S("db_x")]);
+    let c = append(c, Asm::new().push(&[P::S("seen"), P::S("bound")]).op(0x1C).op(0x1D));
+    append(c, call("q", "Dispatcher", "Action", &[P::S("A_X"), P::I(0)]))
+}
+
+#[test]
+fn a_hosted_bind_is_answered_inside_the_call() {
+    let mut w = World::new();
+    let mut host = BindHost::default();
+    w.run_hosted(bind_then_read(), &mut host);
+    assert_eq!(host.answered, ["db_x"]);
+    assert_eq!(w.text("seen"), "db_x");
+    assert_eq!(w.text("r"), "undefined", "a handler returns nothing to the script");
+    let queued = w.vm.natives.take_queue();
+    assert_eq!(queued.iter().map(|q| (q.0, q.1)).collect::<Vec<_>>(), [("Dispatcher", "Action")]);
+    assert_eq!(w.vm.natives.calls[&("LocalDataStore", "BindData")].len(), 1, "a hosted call is recorded too");
+    assert_eq!(w.errors(), 0);
+    let mut w = World::new();
+    w.run(bind_then_read());
+    assert_eq!(w.text("seen"), "undefined");
+    let queued = w.vm.natives.take_queue();
+    assert_eq!(
+        queued.iter().map(|q| (q.0, q.1)).collect::<Vec<_>>(),
+        [("LocalDataStore", "BindData"), ("Dispatcher", "Action")]
+    );
+}
+
+#[test]
+fn a_script_the_host_calls_runs_on_the_callers_budget() {
+    let mut w = World::new();
+    w.run(Asm::new().func("f", &[], Asm::new().push(&[P::S("ran"), P::I(1)]).op(0x1D)));
+    let mut host = BindHost { then: Some(w.var("f")), ..BindHost::default() };
+    w.run_hosted(bind_then_read(), &mut host);
+    let (before, after) = host.budget.expect("the host called f");
+    assert!(before < ACTION_BUDGET);
+    assert!(after < before, "{before} → {after}");
+    assert_eq!(w.num("ran"), 1.0);
+    assert_eq!(w.vm.hosted, 0);
+}
+
+#[test]
+fn a_renewed_vm_keeps_the_hosts_switches_and_counts_only() {
+    let mut w = World::new();
+    w.vm.debug_stacks = true;
+    w.vm.watch = Some("_x".into());
+    w.vm.bridge.enabled = true;
+    w.vm.natives_total = 7;
+    w.vm.trace("OnAllSwfsLoaded");
+    let g = Value::Object(w.vm.global);
+    w.cx().set_member(&g, "kept", Value::Number(1.0)).expect("set");
+    let mut n = w.vm.renewed();
+    assert!(n.debug_stacks && n.watch.as_deref() == Some("_x") && n.bridge.enabled && n.natives_total == 7);
+    assert!(n.trace_log.is_empty() && n.classes.is_empty() && n.display_objs.is_empty());
+    let (mut lib, mut player) = (empty_lib(), Player::new());
+    let mut cx = n.ctx(&mut lib, &mut player);
+    let g = Value::Object(cx.vm.global);
+    assert!(matches!(cx.get_member(&g, "kept").expect("get"), Value::Undefined));
 }

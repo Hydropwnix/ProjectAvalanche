@@ -12,6 +12,8 @@ use crate::rider::anim::JointRecord;
 pub struct TombstoneSlots {
     node: Option<ParticleNode>,
     pub slots: Vec<EffectInstance>,
+    resets: u32,
+    start: f32,
 }
 
 impl TombstoneSlots {
@@ -31,11 +33,15 @@ impl TombstoneSlots {
             "tombstones: {TOMBSTONE_ENTITIES} entities of {} ({effect}; state {} {:?} / {:?}, mesh {})",
             a.game_object, a.state, a.on_start, a.on_end, a.has_mesh
         );
-        Ok((TombstoneSlots { node: Some(a.node), slots }, line))
+        Ok((TombstoneSlots { node: Some(a.node), slots, resets: 0, start: 0.0 }, line))
     }
 
-    pub fn records(&self, tombstones: Option<&Tombstones>, blend: &[(u8, f32)]) -> Vec<RecordView> {
+    pub fn records(&mut self, tombstones: Option<&Tombstones>, blend: &[(u8, f32)], clock: f32) -> Vec<RecordView> {
         let (Some(node), Some(t)) = (self.node.as_ref(), tombstones) else { return Vec::new() };
+        if t.loop_resets != self.resets {
+            (self.resets, self.start) = (t.loop_resets, clock);
+        }
+        let start = self.start;
         t.entities
             .iter()
             .take(self.slots.len())
@@ -46,7 +52,7 @@ impl TombstoneSlots {
                     scale,
                     rotation,
                     position,
-                    start: 0.0,
+                    start,
                     stop: -1.0,
                     instant_off: false,
                     ao: 1.0,

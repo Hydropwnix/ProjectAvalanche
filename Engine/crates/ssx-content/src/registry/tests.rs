@@ -155,3 +155,37 @@ fn lists_merge_sorted_and_unique() {
     assert!(r.list(Kind::Sky).is_empty());
     assert!(r.report().conflicts.is_empty());
 }
+
+#[test]
+fn a_source_beside_a_package_ranks_right_above_it() {
+    let rock = id("ssx:texture/worlds/textures/rock_02");
+    let snow = id("ssx:texture/worlds/textures/snow");
+    let mut r = Registry::new();
+    r.mount(Layer::Base, 0, Box::new(base()));
+    r.mount(Layer::ClientMods, 0, Box::new(MemorySource::new("low").with(snow.clone(), bytes("low snow"))));
+    r.mount(Layer::ClientMods, 5, Box::new(MemorySource::new("pkg").with(rock.clone(), bytes("pkg rock"))));
+    r.mount(Layer::ClientMods, 5, Box::new(MemorySource::new("later").with(rock.clone(), bytes("later rock"))));
+    r.mount(Layer::ClientMods, 1, Box::new(MemorySource::new("mid").with(snow.clone(), bytes("mid snow"))));
+    let run = |rock_text: &str| {
+        Box::new(
+            MemorySource::new("pkg (run time)")
+                .with(rock.clone(), bytes(rock_text))
+                .with(snow.clone(), bytes("run snow")),
+        )
+    };
+    assert!(!r.mount_beside(Layer::ClientMods, "nobody", run("x")));
+    assert!(r.mount_beside(Layer::ClientMods, "pkg", run("run rock")));
+    let winner = |r: &Registry, id: &ContentId| r.load(id).unwrap().source;
+    assert_eq!(winner(&r, &rock), "later", "a later mount of the package's priority still outranks it");
+    assert_eq!(winner(&r, &snow), "pkg (run time)", "over the packages of lower priority");
+    let names: Vec<&str> = r.mounts().map(|m| m.name).collect();
+    assert_eq!(names, ["ssx", "low", "mid", "pkg", "pkg (run time)", "later"]);
+    assert!(r.mount_beside(Layer::ClientMods, "pkg", run("run rock 2")));
+    assert_eq!(r.mounts().filter(|m| m.name == "pkg (run time)").count(), 1, "replaced, not doubled");
+    r.unmount_named(Layer::ClientMods, "later");
+    assert_eq!(r.load(&rock).unwrap().asset.bytes(), Some(&b"run rock 2"[..]), "over the package's own entry");
+    assert!(r.unmount_beside(Layer::ClientMods, "pkg (run time)"));
+    assert!(!r.unmount_beside(Layer::ClientMods, "pkg (run time)"));
+    assert_eq!(winner(&r, &rock), "pkg");
+    assert_eq!(winner(&r, &snow), "mid");
+}

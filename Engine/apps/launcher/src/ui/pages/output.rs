@@ -20,7 +20,8 @@ impl Launcher {
         self.started_line(ui);
         if self.show_command {
             let big = self.settings.big_root();
-            let (game, tool) = (command::game(&self.settings, &big), command::viewer(&self.settings, &big));
+            let profile = self.profiles.active().map(|(id, _)| id);
+            let (game, tool) = (command::game(&self.settings, &big, profile), command::viewer(&self.settings, &big));
             let mut text = format!("{}\n{}", game.display(), tool.display());
             ui.horizontal(|ui| {
                 if widgets::button(ui, "Copy", Kind::Plain, true).clicked() {

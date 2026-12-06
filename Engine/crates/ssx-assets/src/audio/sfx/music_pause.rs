@@ -35,6 +35,16 @@ pub struct MusicPause {
 }
 
 impl MusicPause {
+    fn set_paused(&mut self, on: bool) {
+        self.paused = on;
+        musicbox::set_controller_paused(on);
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+        musicbox::set_controller_paused(false);
+    }
+
     fn pause(&mut self, g: &mut impl Faders, secs: f32) {
         self.sync();
         let mut fading = true;
@@ -47,7 +57,8 @@ impl MusicPause {
             }
         }
         if secs > 0.0 && fading {
-            (self.pausing, self.paused) = (true, true);
+            self.pausing = true;
+            self.set_paused(true);
             return;
         }
         if !musicbox::paused() {
@@ -56,7 +67,8 @@ impl MusicPause {
         }
         g.fade_by_name(MASTER, 0.0, MASTER_OUT);
         self.log.push(format!("pause: {MASTER} out over {MASTER_OUT} s"));
-        (self.paused, self.pausing) = (true, false);
+        self.pausing = false;
+        self.set_paused(true);
     }
 
     fn resume(&mut self, g: &mut impl Faders, secs: f32) {
@@ -70,7 +82,8 @@ impl MusicPause {
             g.fade_by_name(SUBMIX, if self.level_set { SUBMIX_PLAYING } else { 0.0 }, secs);
         }
         self.log.push(format!("resume: {MASTER} in over {MASTER_IN} s"));
-        (self.pausing, self.paused) = (false, false);
+        self.pausing = false;
+        self.set_paused(false);
     }
 
     pub fn pause_event(&mut self, g: &mut impl Faders, tutorial: bool) {

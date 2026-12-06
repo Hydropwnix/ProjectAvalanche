@@ -70,7 +70,9 @@ pub(super) fn build(
             Err(e) => warn!("particles: snow spray unavailable: {e:#}"),
         }
     }
-    for _ in ride.as_ref().and_then(|r| r.session.bots.as_ref()).filter(|_| all).map_or(&[][..], |b| &b.bots[..]) {
+    let requests =
+        ride.as_ref().and_then(|r| r.session.bots.as_ref()).filter(|_| all).map_or(0, |b| b.requests().len());
+    for _ in 0..requests {
         match build_spray(root, &mut world.arena, &mut defs, &mut names, LOD_SNOW_SPRAY, true) {
             Ok(s) => world.bot_sprays.push(s),
             Err(e) => {

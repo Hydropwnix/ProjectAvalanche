@@ -225,7 +225,7 @@ pub fn step_physics(
     root: Quat,
     controllers: &[&str],
     aerial_layer: &[(&str, f32)],
-    ground: Option<(usize, Vec3)>,
+    ground: Option<(usize, Vec3, Quat)>,
 ) -> ssx_assets::anim_pose::StepPhysics {
     let j = traj * rig_frame();
     let (t, q) = (j.conjugate() * dp, (j.conjugate() * root * rig_frame()).normalize());
@@ -235,7 +235,7 @@ pub fn step_physics(
         controllers: controllers.iter().map(|c| c.to_string()).collect(),
         aerial_layer: aerial_layer.iter().map(|&(n, v)| (n.to_string(), v)).collect(),
         aerial_scripts: Vec::new(),
-        ground: ground.map(|(i, g)| (i, (trajectory_joint(root).conjugate() * g).to_array())),
+        ground: ground.map(|(i, g, frame)| (i, (trajectory_joint(frame).conjugate() * g).to_array())),
     }
 }
 

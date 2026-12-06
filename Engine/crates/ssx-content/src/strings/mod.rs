@@ -46,18 +46,21 @@ pub mod caps {
     pub const TAGS: usize = 64;
     pub const DEPTH: usize = 16;
     pub const TAG_BYTES: usize = 256;
+    pub const TITLE_CHARS: usize = 64;
+    pub const TITLE_BYTES: usize = 256;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     Base(ContentId),
     Added(ContentId),
+    Other(ContentId),
 }
 
 impl Key {
     pub fn id(&self) -> &ContentId {
         match self {
-            Key::Base(id) | Key::Added(id) => id,
+            Key::Base(id) | Key::Added(id) | Key::Other(id) => id,
         }
     }
 }
@@ -65,6 +68,9 @@ impl Key {
 pub fn key(namespace: &str, key: &str) -> Result<Key, String> {
     if key.len() > caps::KEY_BYTES {
         return Err(format!("a key of {} bytes (at most {})", key.len(), caps::KEY_BYTES));
+    }
+    if key.contains(':') {
+        return other_key(namespace, key);
     }
     if key.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("txt_")) {
         let lower = key.to_ascii_lowercase();
@@ -79,6 +85,23 @@ pub fn key(namespace: &str, key: &str) -> Result<Key, String> {
             ssx_core::text::quoted(key)
         )
     })
+}
+
+fn other_key(namespace: &str, key: &str) -> Result<Key, String> {
+    let shown = ssx_core::text::quoted(key);
+    let id: ContentId = key.parse().map_err(|e| {
+        format!("{shown}: another package's string is named by its id (`<namespace>:string/<key>`): {e}")
+    })?;
+    if id.kind() != Kind::String {
+        return Err(format!("{shown}: {id} is not a string id (`<namespace>:string/<key>`)"));
+    }
+    if id.namespace() == namespace {
+        return Err(format!("{shown}: the package's own string is written as its key alone ({:?})", id.path()));
+    }
+    if [crate::BASE_NAMESPACE, crate::PORT_NAMESPACE].contains(&id.namespace()) {
+        return Err(format!("{shown}: the game's and the port's strings are replaced by their `TXT_…` key"));
+    }
+    Ok(Key::Other(id))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +194,29 @@ pub fn check_text(text: &str) -> Result<(), String> {
         return Err(format!("the control character U+{:04X}", u32::from(c)));
     }
     check_markup(text)
+}
+
+pub fn check_title(text: &str) -> Result<(), String> {
+    let chars = text.chars().count();
+    if text.trim().is_empty() {
+        return Err("a title is not blank".into());
+    }
+    if chars > caps::TITLE_CHARS || text.len() > caps::TITLE_BYTES {
+        return Err(format!(
+            "a title is at most {} characters and {} bytes ({chars}, {})",
+            caps::TITLE_CHARS,
+            caps::TITLE_BYTES,
+            text.len()
+        ));
+    }
+    if let Some((i, c)) = text.char_indices().find(|(_, c)| ssx_core::text::is_hidden(*c)) {
+        return Err(format!("a title holds the control or format character U+{:04X} at byte {i}", u32::from(c)));
+    }
+    let tag = |i: &usize| text[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/');
+    if let Some(i) = text.match_indices('<').map(|(i, _)| i).find(tag) {
+        return Err(format!("a title is plain text: a markup tag at byte {i}"));
+    }
+    Ok(())
 }
 
 const TAGS: &[(&str, &[&str])] = &[

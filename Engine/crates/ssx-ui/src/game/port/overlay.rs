@@ -1,114 +1,23 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::Value as Json;
+use ssx_content::ui::flow::patch::{self, Patch, Replaced};
+use ssx_content::ui::flow::{caps, json};
 
 #[derive(Clone, Debug)]
-pub struct Overlay {
-    pub states: Vec<AddState>,
-    pub transitions: Vec<AddTransition>,
-}
-
-#[derive(Clone, Debug)]
-pub struct AddState {
-    pub parent: String,
-    pub state: Json,
-}
-
-#[derive(Clone, Debug)]
-pub struct AddTransition {
-    pub state: String,
-    pub transition: Json,
-}
-
-fn members<'a>(o: &'a Json, what: &str, allowed: &[&str]) -> Result<&'a serde_json::Map<String, Json>> {
-    let m = o.as_object().with_context(|| format!("{what}: not an object"))?;
-    if let Some(k) = m.keys().find(|k| !allowed.contains(&k.as_str())) {
-        bail!("{what}: unknown member `{k}`");
-    }
-    Ok(m)
-}
-
-fn string(m: &serde_json::Map<String, Json>, key: &str, what: &str) -> Result<String> {
-    m.get(key).and_then(Json::as_str).map(str::to_string).with_context(|| format!("{what}: `{key}` must be a string"))
-}
-
-const MAX_ADDS: usize = 64;
+pub struct Overlay(pub Patch);
 
 impl Overlay {
     pub fn parse(text: &str) -> Result<Overlay> {
-        let j: Json = serde_json::from_str(text).context("the nav overlay")?;
-        let m = members(&j, "the nav overlay", &["format", "states", "transitions"])?;
-        if m.get("format").and_then(Json::as_u64) != Some(1) {
-            bail!("the nav overlay: `format` must be 1");
-        }
-        let list = |key: &str| -> Result<Vec<Json>> {
-            match m.get(key) {
-                None => Ok(Vec::new()),
-                Some(Json::Array(a)) => Ok(a.clone()),
-                Some(_) => bail!("the nav overlay: `{key}` must be an array"),
-            }
-        };
-        let mut states = Vec::new();
-        for s in list("states")? {
-            let m = members(&s, "an added state", &["parent", "state"])?;
-            let state =
-                m.get("state").filter(|v| v.is_object()).context("an added state: `state` must be an object")?;
-            states.push(AddState { parent: string(m, "parent", "an added state")?, state: state.clone() });
-        }
-        let mut transitions = Vec::new();
-        for t in list("transitions")? {
-            let m = members(&t, "an added transition", &["state", "transition"])?;
-            let tr = m
-                .get("transition")
-                .filter(|v| v.is_object())
-                .context("an added transition: `transition` must be an object")?;
-            transitions
-                .push(AddTransition { state: string(m, "state", "an added transition")?, transition: tr.clone() });
-        }
-        if states.len() + transitions.len() > MAX_ADDS {
-            bail!("the nav overlay: more than {MAX_ADDS} additions");
-        }
-        Ok(Overlay { states, transitions })
+        let root = json::read(text.as_bytes(), &caps::NAV_PATCH, json::Read::Strict)
+            .map_err(anyhow::Error::msg)
+            .context("the nav overlay")?
+            .root;
+        Ok(Overlay(patch::port(&root).map_err(anyhow::Error::msg)?))
     }
 
     pub fn apply(&self, root: &Json) -> Result<Json> {
-        let mut root = root.clone();
-        for add in &self.states {
-            let name = add.state.get("name").and_then(Json::as_str).context("an added state without a name")?;
-            if find(&root, name).is_some() {
-                bail!("the nav overlay adds {name}, which the statechart has");
-            }
-            let parent = find_mut(&mut root, &add.parent).with_context(|| format!("no state {}", add.parent))?;
-            let obj = parent.as_object_mut().context("a state is not an object")?;
-            let states = obj.entry("states").or_insert_with(|| Json::Array(Vec::new()));
-            states.as_array_mut().context("`states` is not an array")?.push(add.state.clone());
-        }
-        for add in &self.transitions {
-            let state = find_mut(&mut root, &add.state).with_context(|| format!("no state {}", add.state))?;
-            let obj = state.as_object_mut().context("a state is not an object")?;
-            let list = obj.entry("transitions").or_insert_with(|| Json::Array(Vec::new()));
-            let list = list.as_array_mut().context("`transitions` is not an array")?;
-            let event = add.transition.get("event").and_then(Json::as_str).context("a transition without an event")?;
-            if list.iter().any(|t| t.get("event").and_then(Json::as_str) == Some(event)) {
-                bail!("the nav overlay adds {event} to {}, which has a transition on it", add.state);
-            }
-            list.push(add.transition.clone());
-        }
-        Ok(root)
+        self.0.apply(root, ssx_content::PORT_NAMESPACE, &mut Replaced::new()).map_err(anyhow::Error::msg)
     }
-}
-
-fn find<'a>(s: &'a Json, name: &str) -> Option<&'a Json> {
-    if s.get("name").and_then(Json::as_str) == Some(name) {
-        return Some(s);
-    }
-    s.get("states").and_then(Json::as_array)?.iter().find_map(|c| find(c, name))
-}
-
-fn find_mut<'a>(s: &'a mut Json, name: &str) -> Option<&'a mut Json> {
-    if s.get("name").and_then(Json::as_str) == Some(name) {
-        return Some(s);
-    }
-    s.get_mut("states").and_then(Json::as_array_mut)?.iter_mut().find_map(|c| find_mut(c, name))
 }
 
 #[cfg(test)]
@@ -167,7 +76,7 @@ mod tests {
                 {"name": "Gameplay", "states": [
                     {"name": "HUDLoaded", "states": [{"name": "HUD", "transitions": [
                         {"event": "go_to_quit_stage", "targets": ["QuitStaging"]}
-                    ]}]},
+                    ]}, {"name": "PauseMenu"}]},
                     {"name": "HUDUnloaded", "states": [{"name": "QuitStaging"}]}
                 ]}
             ]}

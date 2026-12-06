@@ -27,6 +27,8 @@ pub struct Listener {
     pub pos: V3,
     pub forward: V3,
     pub up: V3,
+    pub velocity: V3,
+    pub factor: f32,
 }
 
 impl Listener {
@@ -42,7 +44,7 @@ impl Listener {
         };
         let r = cross(u0, f);
         let r = scale(r, 1.0 / dot(r, r).sqrt());
-        Self { pos, forward: f, up: cross(f, r) }
+        Self { pos, forward: f, up: cross(f, r), velocity: [0.0; 3], factor: 1.0 }
     }
 }
 
@@ -70,10 +72,10 @@ pub const BOARD_CENTER: EmitterSettings = EmitterSettings {
     cut_distance: 200.0,
     offset: [0.0, -1.0, 0.0],
     max_delay: 0.2,
-    doppler: 1.0,
+    doppler: 0.0,
 };
 
-pub const RIDER_VOICE: EmitterSettings = EmitterSettings { center: 1.0, ..BOARD_CENTER };
+pub const RIDER_VOICE: EmitterSettings = EmitterSettings { center: 1.0, doppler: 1.0, ..BOARD_CENTER };
 
 pub const AVALANCHE: EmitterSettings = EmitterSettings {
     center: 0.3,
@@ -158,12 +160,11 @@ pub fn direct_path(l: &Listener, pos: V3, velocity: V3, s: &EmitterSettings) -> 
     } else {
         hf = 1.0;
     }
-    let (mut g, mut h) = if dist > s.cut_distance { (0.0, 0.0) } else { (gain, hf) };
-    // TODO(guess): the occlusion by the track's audio geometry (0x83575F88 on the `_3dGeometry` assets) is not ported — factor 1; settle: port the geometry and its rays.
-    (g, h) = (g.clamp(0.0, 1.0), h.clamp(0.0, 1.0));
+    let (g, h) = if dist > s.cut_distance { (0.0, 0.0) } else { (gain, hf) };
+    let (g, h) = (g.clamp(0.0, 1.0), h.clamp(0.0, 1.0));
     let (angle, distance) = pan(l, pos);
     let shelf = if a > dist { s.proximity.mul_add(1.0 - dist * (1.0 / a), 1.0) } else { 1.0 };
-    let (delay, delay_rate) = delay_path(d, dist, velocity, s);
+    let (delay, delay_rate) = delay_path(l, d, dist, velocity, s);
     Packet {
         center: s.center,
         angle,
@@ -177,16 +178,16 @@ pub fn direct_path(l: &Listener, pos: V3, velocity: V3, s: &EmitterSettings) -> 
     }
 }
 
-// TODO(guess): the listener record's factor (+0x64) and velocity (+0x30) taken as 1 and 0 (the emitter defaults 0x83571D34 / 0x8387F160; commit 0x835601B0, update 0x83560FE8 from +0x110, no writer found in 0x83550000…0x83580000 but 0x83560A80; camera listener 0x830B8480); settle: the listener's setter and the record's +0x64 initialiser.
-fn delay_path(d: V3, dist: f32, velocity: V3, s: &EmitterSettings) -> (f32, f32) {
-    let k = s.doppler;
+fn delay_path(l: &Listener, d: V3, dist: f32, velocity: V3, s: &EmitterSettings) -> (f32, f32) {
+    let k = l.factor * s.doppler;
     let inv_c = 1.0 / SPEED_OF_SOUND;
     let delay = (dist * inv_c * k).min(s.max_delay);
     if dist < 0.001 {
         return (delay, 0.0);
     }
     let n = scale(d, 1.0 / dist);
-    let rate = (dot(velocity, n) * inv_c * k).clamp(-0.99, 0.99);
+    let toward = scale(n, -1.0);
+    let rate = ((dot(velocity, n) + dot(l.velocity, toward)) * inv_c * k).clamp(-0.99, 0.99);
     (delay, rate)
 }
 
@@ -392,6 +393,66 @@ mod tests {
         assert!((away.delay_rate - 0.01).abs() < 1e-6, "{}", away.delay_rate);
         let fast = direct_path(&l, audio_frame([0.0, 0.0, -50.0]), audio_frame([0.0, 0.0, 5000.0]), &HELICOPTER);
         assert_eq!(fast.delay_rate, -0.99);
+    }
+
+    #[test]
+    fn the_board_centre_has_no_delay_or_doppler() {
+        let l = listener();
+        let (at, away) = (audio_frame([0.0, 0.0, -112.5]), audio_frame([0.0, 0.0, -11.25]));
+        let board = direct_path(&l, at, away, &BOARD_CENTER);
+        assert_eq!((board.delay, board.delay_rate), (0.0, 0.0));
+        let voice = direct_path(&l, at, away, &RIDER_VOICE);
+        assert!((voice.delay - 0.1).abs() < 1e-6 && (voice.delay_rate - 0.01).abs() < 1e-6, "{voice:?}");
+        assert_eq!((voice.gain, voice.cutoff, voice.angle), (board.gain, board.cutoff, board.angle));
+    }
+
+    #[test]
+    fn the_board_centre_factor_changes_packets_not_sound() {
+        let block = super::super::BLOCK;
+        let render = |settings: EmitterSettings| {
+            let (mut r, mut p) = (Renderer::default(), super::super::pan3d::Pan3d::new(6, 0.0, 30.0, 110.0));
+            let cam = Some(([0.0; 3], [0.0, 0.0, -1.0]));
+            let (mut out, mut packets) = (Vec::new(), Vec::new());
+            for k in 0..24 {
+                let e = Emitter {
+                    bus: "Board_Center_BUS",
+                    settings,
+                    base: [2.0, 0.0, -20.0 - 3.0 * k as f32],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    velocity: [0.0, 0.0, -3.0],
+                };
+                for (_, packet) in r.frame(cam, &[e], block as f32 / 48_000.0) {
+                    p.send(Some(&packet));
+                    packets.push(packet);
+                }
+                let mut buf = vec![(0..block).map(|i| ((k * block + i) as f32 * 0.07).sin()).collect::<Vec<f32>>()];
+                p.process(k == 0, 1.0, &mut buf);
+                out.push(buf);
+            }
+            (out, packets)
+        };
+        let (board, board_packets) = render(BOARD_CENTER);
+        let (delayed, delayed_packets) = render(EmitterSettings { doppler: 1.0, ..BOARD_CENTER });
+        assert!(board_packets.iter().all(|q| q.delay == 0.0 && q.delay_rate == 0.0));
+        assert!(delayed_packets.iter().all(|q| q.delay > 0.017 && q.delay_rate > 0.0026));
+        assert!(board.iter().flatten().flatten().any(|&v| v != 0.0));
+        assert_eq!(board, delayed);
+    }
+
+    #[test]
+    fn the_listener_factor_and_velocity() {
+        let l = listener();
+        assert_eq!((l.factor, l.velocity), (1.0, [0.0; 3]));
+        let at = audio_frame([0.0, 0.0, -112.5]);
+        let still = direct_path(&l, at, [0.0; 3], &HELICOPTER);
+        let with = Listener { velocity: audio_frame([0.0, 0.0, -11.25]), ..l };
+        let p = direct_path(&with, at, audio_frame([0.0, 0.0, -11.25]), &HELICOPTER);
+        assert!((p.delay - still.delay).abs() < 1e-9 && p.delay_rate.abs() < 1e-7, "{p:?}");
+        let p = direct_path(&with, at, [0.0; 3], &HELICOPTER);
+        assert!((p.delay_rate + 0.01).abs() < 1e-6, "{p:?}");
+        let off = Listener { factor: 0.0, ..with };
+        let p = direct_path(&off, at, [0.0; 3], &HELICOPTER);
+        assert_eq!((p.delay, p.delay_rate), (0.0, 0.0));
     }
 
     #[test]

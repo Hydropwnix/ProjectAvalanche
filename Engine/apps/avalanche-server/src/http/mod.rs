@@ -93,6 +93,7 @@ pub struct HttpState {
     pub(crate) region: String,
     pub(crate) tags: Vec<String>,
     pub(crate) held: held::HeldTickets,
+    pub(crate) title_update: Option<ssx_net_proto::TitleUpdate>,
 }
 
 impl HttpState {
@@ -134,6 +135,7 @@ impl HttpState {
             region: config.discovery.region.clone(),
             tags: config.discovery.tags.clone(),
             held: held::HeldTickets::default(),
+            title_update: None,
         }
     }
 
@@ -160,6 +162,7 @@ impl HttpState {
             region: self.region.clone(),
             tags: self.tags.clone(),
             icon: self.operation.get().map_or(String::new(), |o| o.icon_hash()),
+            title_update: self.title_update,
         }
     }
 

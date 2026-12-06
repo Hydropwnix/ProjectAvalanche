@@ -14,6 +14,7 @@ pub struct PoseRig {
     nodes: usize,
     floats: usize,
     pub trajectory: Option<usize>,
+    names: HashMap<String, usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +99,16 @@ impl PoseRig {
             nodes: rig.nodes.len(),
             floats: floats.len(),
             trajectory: rig.find("AITrajectory"),
+            names: rig.nodes.iter().enumerate().rev().map(|(i, n)| (n.name.clone(), i)).collect(),
         }
+    }
+
+    pub fn node(&self, name: &str) -> Option<usize> {
+        self.names.get(name).copied()
+    }
+
+    pub fn has_layout(&self, layout: &str) -> bool {
+        self.layout_dofs.contains_key(layout)
     }
 
     pub fn mask(&self, m: &Mask) -> PoseMask {
@@ -362,7 +372,7 @@ pub struct StepPhysics {
 impl Delta {
     pub const ZERO: Delta = Delta::Value { q: [0.0, 0.0, 0.0, 1.0], t: [0.0; 3] };
 
-    fn value(self, physics: Option<&StepPhysics>) -> Option<([f32; 4], [f32; 3])> {
+    pub(crate) fn value(self, physics: Option<&StepPhysics>) -> Option<([f32; 4], [f32; 3])> {
         match self {
             Delta::Value { q, t } => Some((q, t)),
             Delta::Physics => physics.map(|p| (p.q, p.t)),

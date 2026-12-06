@@ -44,6 +44,7 @@ impl Graph {
             name: name.to_string(),
             level,
             vars: 0,
+            tail: Tail::of(&list),
             plugins: list,
             mute: None,
             gain: VarRef { patch: 0, offset: 0, kind: 0 },

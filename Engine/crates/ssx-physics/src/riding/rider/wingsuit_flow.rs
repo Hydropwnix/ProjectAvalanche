@@ -1,10 +1,13 @@
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
-use super::{Input, RideState, RiderState, UBER_RECOVER_HOP_TICKS, UberRecovery, World, air};
+use super::{
+    Input, JUMP_END_WINDOW_TICKS, RideState, RiderState, World, air, carving_ctor, carving_first_update,
+    carving_trajectory, heli_trick, ride, transition as takes,
+};
 use crate::rootmotion::nlerp;
 use crate::wingsuit::{
-    ControllerGameState, ControllerInputs, FlowTransition, NodeBlend, OldNode, OldSide, WingsuitController,
-    ballistic_step, joint_of, traj_of,
+    AerialSlave, ControllerGameState, ControllerInputs, FlowTransition, LandSignal, NodeBlend, OldNode, OldSide,
+    RideBlend, WingsuitController, ballistic_step, joint_of, traj_of,
 };
 
 pub const WINGSUIT_CLASSES: &[&str] =
@@ -14,6 +17,14 @@ const MAX_ACTIVE_NODES: usize = 3;
 
 fn enter_allowed(s: &RiderState) -> bool {
     s.wingsuit.enabled && s.wingsuit.press()
+}
+
+struct Ctx<'a> {
+    w: &'a World,
+    input: &'a Input,
+    j0: Quat,
+    dt: f32,
+    in_air: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,79 +83,120 @@ fn ballistic_part(s: &mut RiderState, w: &World, j0: Quat, n0: f32, current: boo
     Part { dp: if dt.abs() <= super::TINY { Vec3::ZERO } else { v * dt }, q }
 }
 
-fn aerial_slave_part(s: &mut RiderState, w: &World, input: &Input, side: &mut OldSide, j0: Quat, dt: f32) -> Part {
-    let OldSide::Aerial { alignment, jump, first } = side else { return ZERO };
-    let saved = (s.state, s.alignment, s.goofy, s.air_jumped, s.first_air_tick, s.velocity);
-    let entity_outputs = s.air.outputs;
-    s.state = if *jump { RideState::Jump } else { RideState::Airborne };
-    (s.alignment, s.first_air_tick) = (*alignment, *first);
-    let dp = air(s, w, input, s.state, dt);
-    (*alignment, *first) = (s.alignment, false);
-    (s.wingsuit.aerial_layer, s.air.outputs) = (Some((s.air.outputs, s.goofy)), entity_outputs);
-    let q = j0.conjugate() * joint_of(*alignment);
-    (s.state, s.alignment, s.goofy, s.air_jumped, s.first_air_tick, s.velocity) = saved;
+fn aerial_slave_part(s: &mut RiderState, c: &Ctx, slave: &mut AerialSlave) -> Part {
+    if slave.jump && slave.first {
+        slave.jump_flow = Some(c.in_air);
+        if c.in_air {
+            s.state_airborne = true;
+        }
+    }
+    let entity = (s.state, s.goofy, s.air_jumped, s.velocity, s.last_launch, s.jump.trigger);
+    let entity_flags = (s.landing.uber_recovery, s.aerial_correction_pending);
+    let current = (s.alignment, s.first_air_tick, s.air, s.jump_ticks, s.jump_airborne);
+    s.state = if slave.jump { RideState::Jump } else { RideState::Airborne };
+    (s.alignment, s.first_air_tick, s.air, s.jump_ticks) = (slave.alignment, slave.first, slave.air, slave.jump_ticks);
+    let dp = air(s, c.w, c.input, c.dt);
+    (slave.alignment, slave.first, slave.air, slave.jump_ticks) = (s.alignment, false, s.air, s.jump_ticks);
+    s.wingsuit.aerial_layer = Some((s.air.outputs, s.goofy));
+    (s.alignment, s.first_air_tick, s.air, s.jump_ticks, s.jump_airborne) = current;
+    (s.state, s.goofy, s.air_jumped, s.velocity, s.last_launch, s.jump.trigger) = entity;
+    (s.landing.uber_recovery, s.aerial_correction_pending) = entity_flags;
+    if slave.jump_flow == Some(false) && JUMP_END_WINDOW_TICKS - (slave.jump_ticks - c.dt) < c.dt {
+        slave.jump_flow = Some(true);
+        s.state_airborne = true;
+    }
+    let q = c.j0.conjugate() * joint_of(slave.alignment);
     Part { dp, q: Some(q.normalize()) }
 }
 
-fn old_part(s: &mut RiderState, w: &World, input: &Input, node: &mut OldNode, depth: usize, j0: Quat, dt: f32) -> Part {
+fn old_part(s: &mut RiderState, c: &Ctx, node: &mut OldNode, depth: usize) -> Part {
     if depth >= MAX_ACTIVE_NODES {
         node.blend = None;
         return ZERO;
     }
     let new = match &mut node.side {
-        OldSide::Wingsuit(c) => wingsuit_part(s, w, input, c, j0, dt),
+        OldSide::Wingsuit(ctrl) => wingsuit_part(s, c.w, c.input, ctrl, c.j0, c.dt),
         OldSide::Ballistic { ticks } => {
             let n0 = *ticks;
-            *ticks += dt;
-            ballistic_part(s, w, j0, n0, false, dt)
+            *ticks += c.dt;
+            ballistic_part(s, c.w, c.j0, n0, false, c.dt)
         }
-        side @ OldSide::Aerial { .. } => aerial_slave_part(s, w, input, side, j0, dt),
+        OldSide::Aerial(slave) => aerial_slave_part(s, c, slave),
+        OldSide::Carving => ZERO,
     };
-    blend_with(s, w, input, &mut node.blend, new, depth, j0, dt)
+    blend_with(s, c, &mut node.blend, new, depth)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn blend_with(
-    s: &mut RiderState,
-    w: &World,
-    input: &Input,
-    blend: &mut Option<NodeBlend>,
-    new: Part,
-    depth: usize,
-    j0: Quat,
-    dt: f32,
-) -> Part {
+fn blend_with(s: &mut RiderState, c: &Ctx, blend: &mut Option<NodeBlend>, new: Part, depth: usize) -> Part {
     let Some(b) = blend.as_mut() else { return new };
-    match b.advance(dt) {
+    match b.advance(c.dt) {
         None => {
             *blend = None;
             new
         }
         Some(w_old) => {
-            let old = old_part(s, w, input, &mut b.old, depth + 1, j0, dt);
-            mix(old, new, 1.0 - w_old)
+            let old = old_part(s, c, &mut b.old, depth + 1);
+            match b.blend {
+                RideBlend::Curve(_) => mix(old, new, 1.0 - w_old),
+                RideBlend::TimeScale { .. } | RideBlend::Pivot { .. } => new,
+            }
         }
     }
 }
 
-fn node_part(s: &mut RiderState, w: &World, input: &Input, before: RideState, j0: Quat, dt: f32) -> Part {
+fn node_part(s: &mut RiderState, c: &Ctx) -> Part {
     let new = match s.state {
         RideState::WingsuitEnter | RideState::WingsuitFly => {
-            let mut c = s.wingsuit.controller.take().unwrap_or_else(|| WingsuitController::new(&w.tuning.wingsuit));
-            let p = wingsuit_part(s, w, input, &mut c, j0, dt);
-            s.wingsuit.controller = Some(c);
+            let mut ctrl =
+                s.wingsuit.controller.take().unwrap_or_else(|| WingsuitController::new(&c.w.tuning.wingsuit));
+            let p = wingsuit_part(s, c.w, c.input, &mut ctrl, c.j0, c.dt);
+            s.wingsuit.controller = Some(ctrl);
             p
         }
-        RideState::WingsuitExit => ballistic_part(s, w, j0, s.wingsuit.ticks, true, dt),
+        RideState::WingsuitExit => ballistic_part(s, c.w, c.j0, s.wingsuit.ticks, true, c.dt),
         _ => {
-            let dp = air(s, w, input, before, dt);
-            Part { dp, q: Some((j0.conjugate() * joint_of(s.alignment)).normalize()) }
+            let dp = air(s, c.w, c.input, c.dt);
+            Part { dp, q: Some((c.j0.conjugate() * joint_of(s.alignment)).normalize()) }
         }
     };
     let mut blend = s.wingsuit.blend.take();
-    let p = blend_with(s, w, input, &mut blend, new, 0, j0, dt);
+    let p = blend_with(s, c, &mut blend, new, 0);
     s.wingsuit.blend = blend;
     p
+}
+
+fn chain_part(s: &mut RiderState, c: &Ctx, new: Part) -> (Part, bool) {
+    let mut blend = s.wingsuit.blend.take();
+    let curve = blend.as_ref().is_some_and(|b| matches!(b.blend, RideBlend::Curve(_)));
+    let p = blend_with(s, c, &mut blend, new, 0);
+    let mixed = curve && blend.is_some();
+    s.wingsuit.blend = blend;
+    (p, mixed)
+}
+
+pub(super) fn update_chain(s: &mut RiderState, w: &World, input: &Input, in_air: bool, dt: f32) {
+    let c = Ctx { w, input, j0: joint_of(s.traj_orientation), dt, in_air };
+    chain_part(s, &c, ZERO);
+}
+
+pub(super) fn riding_chain(
+    s: &mut RiderState,
+    w: &World,
+    input: &Input,
+    in_air: bool,
+    dt: f32,
+    dp: Vec3,
+) -> Option<(Vec3, Quat)> {
+    let j0 = joint_of(s.traj_orientation);
+    let new = Part { dp, q: Some((j0.conjugate() * joint_of(carving_trajectory(s))).normalize()) };
+    let (p, mixed) = chain_part(s, &Ctx { w, input, j0, dt, in_air }, new);
+    mixed.then(|| (p.dp, traj_of(j0 * p.q.unwrap_or(Quat::IDENTITY))))
+}
+
+pub(super) fn blends_motion(s: &RiderState) -> bool {
+    s.state.is_wingsuit()
+        || (matches!(s.state, RideState::Airborne | RideState::Jump)
+            && s.wingsuit.blend.as_ref().is_some_and(|b| matches!(b.blend, RideBlend::Curve(_))))
 }
 
 fn old_node(s: &mut RiderState, w: &World) -> OldNode {
@@ -153,9 +205,49 @@ fn old_node(s: &mut RiderState, w: &World) -> OldNode {
             s.wingsuit.controller.take().unwrap_or_else(|| WingsuitController::new(&w.tuning.wingsuit)),
         ),
         RideState::WingsuitExit => OldSide::Ballistic { ticks: s.wingsuit.ticks },
-        state => OldSide::Aerial { alignment: s.alignment, jump: state == RideState::Jump, first: s.first_air_tick },
+        RideState::Riding => OldSide::Carving,
+        RideState::Airborne | RideState::Jump => OldSide::Aerial(Box::new(AerialSlave {
+            jump: s.state == RideState::Jump,
+            alignment: s.alignment,
+            air: s.air,
+            first: s.first_air_tick,
+            jump_ticks: s.jump_ticks,
+            jump_flow: None,
+        })),
     };
     OldNode { side, blend: s.wingsuit.blend.take() }
+}
+
+fn exit_node(s: &mut RiderState) {
+    if s.state == RideState::Airborne || s.state.is_wingsuit() || (s.state == RideState::Jump && s.jump_airborne) {
+        s.state_airborne = false;
+    }
+}
+
+impl RiderState {
+    pub fn state_jump(&self) -> bool {
+        self.state == RideState::Jump && !self.janked_in_air
+    }
+}
+
+pub(super) fn enter_node(s: &mut RiderState) {
+    if s.state == RideState::Airborne || s.state.is_wingsuit() {
+        s.state_airborne = true;
+    }
+}
+
+pub(super) fn chain(s: &mut RiderState, w: &World, blend: RideBlend) {
+    let old = old_node(s, w);
+    exit_node(s);
+    s.wingsuit.blend = Some(NodeBlend::new(old, blend));
+    let mut link = &mut s.wingsuit.blend;
+    for _ in 0..MAX_ACTIVE_NODES {
+        match link {
+            Some(b) => link = &mut b.old.blend,
+            None => return,
+        }
+    }
+    *link = None;
 }
 
 fn take_tags(s: &mut RiderState, tr: FlowTransition) {
@@ -167,50 +259,69 @@ fn take_tags(s: &mut RiderState, tr: FlowTransition) {
 fn enter(s: &mut RiderState, w: &World, to: RideState, tr: FlowTransition) {
     let from = s.state;
     take_tags(s, tr);
-    let old = old_node(s, w);
+    chain(s, w, tr.blend.into());
     if matches!(from, RideState::Airborne | RideState::Jump) {
         s.tricks.leave_air_node();
         s.jump_airborne = false;
     }
     s.state = to;
+    enter_node(s);
     s.wingsuit.signal = true;
     s.wingsuit.ticks = 0.0;
     s.wingsuit.controller = (to != RideState::WingsuitExit).then(|| WingsuitController::new(&w.tuning.wingsuit));
-    s.wingsuit.blend = Some(NodeBlend::new(old, tr.blend));
 }
 
 fn leave_to_airborne(s: &mut RiderState, w: &World) {
     let tr = w.tuning.wingsuit.flow.exit_to_airborne;
     take_tags(s, tr);
-    let old = old_node(s, w);
+    chain(s, w, tr.blend.into());
     (s.state, s.first_air_tick, s.jump_airborne) = (RideState::Airborne, true, false);
+    enter_node(s);
     s.tricks.enter_air_node(false);
     s.wingsuit.signal = false;
     s.wingsuit.ticks = 0.0;
-    s.wingsuit.blend = Some(NodeBlend::new(old, tr.blend));
 }
 
-pub(super) fn land(s: &mut RiderState) {
-    s.state = RideState::Riding;
-    s.wingsuit.signal = false;
-    (s.wingsuit.controller, s.wingsuit.blend, s.wingsuit.ticks) = (None, None, 0.0);
+fn land_signals(s: &RiderState) -> u8 {
+    [
+        (LandSignal::StateAirborne, s.state_airborne),
+        (LandSignal::VeryClose, s.close.is_very_close),
+        (LandSignal::UberTrigger, s.uber_trigger),
+        (LandSignal::SignatureTrick, s.tricks.is_signature),
+        (LandSignal::BoardParticle, s.board_particle.enabled),
+        (LandSignal::ImpactBail, s.survival.trigger_impact_bail),
+    ]
+    .iter()
+    .filter(|(_, on)| *on)
+    .fold(0, |m, (l, _)| m | l.bit())
 }
 
-pub(super) fn transition(s: &mut RiderState, w: &World, correcting: bool) -> bool {
-    let mut changed = false;
-    for _ in 0..25 {
-        if !transition_once(s, w, correcting) {
-            break;
-        }
-        changed = true;
-        if !s.state.is_wingsuit() {
-            break;
-        }
+pub(super) fn land(s: &mut RiderState, w: &World, early_open: bool, carving: &mut Option<bool>) -> bool {
+    let set = land_signals(s);
+    let Some(route) = w.tuning.wingsuit.flow.ride.land.iter().find(|r| r.passes(set, early_open)).copied() else {
+        return false;
+    };
+    if !route.to_riding {
+        return false;
     }
-    changed
+    let from = s.state;
+    chain(s, w, route.blend);
+    if from.is_wingsuit() {
+        (s.wingsuit.signal, s.wingsuit.ticks) = (false, 0.0);
+    }
+    s.state = RideState::Riding;
+    *carving = Some(carving_ctor(s, w));
+    s.tricks.land();
+    true
 }
 
-fn transition_once(s: &mut RiderState, w: &World, correcting: bool) -> bool {
+pub(super) fn transition_once(
+    s: &mut RiderState,
+    w: &World,
+    correcting: bool,
+    in_air: bool,
+    carving: &mut Option<bool>,
+) -> bool {
     let very_close = s.close.is_very_close;
     let f = &w.tuning.wingsuit.flow;
     match s.state {
@@ -223,11 +334,11 @@ fn transition_once(s: &mut RiderState, w: &World, correcting: bool) -> bool {
                 return false;
             }
         }
-        RideState::Jump if s.wingsuit.can_use() && enter_allowed(s) => {
+        RideState::Jump if in_air && s.wingsuit.can_use() && enter_allowed(s) => {
             enter(s, w, RideState::WingsuitEnter, f.jump_to_enter)
         }
-        RideState::WingsuitEnter | RideState::WingsuitFly if very_close => land(s),
-        RideState::WingsuitExit if very_close && !s.uber_trigger => land(s),
+        RideState::WingsuitEnter | RideState::WingsuitFly if very_close => return land(s, w, false, carving),
+        RideState::WingsuitExit if very_close && !s.uber_trigger => return land(s, w, false, carving),
         RideState::WingsuitFly if !s.wingsuit.hold => {
             let tr = if s.board_particle.enabled { f.fly_to_exit_board_particle } else { f.fly_to_exit };
             enter(s, w, RideState::WingsuitExit, tr)
@@ -237,14 +348,16 @@ fn transition_once(s: &mut RiderState, w: &World, correcting: bool) -> bool {
     true
 }
 
-pub(super) fn motion(
-    s: &mut RiderState,
-    w: &World,
-    input: &Input,
-    before: RideState,
-    flags: (bool, bool),
-    dt: f32,
-) -> (Vec3, Option<Quat>) {
+pub struct RestContext<'a> {
+    pub in_air: bool,
+    pub flags: (bool, bool),
+    pub stick: Vec2,
+    pub graph: bool,
+    pub running: Option<&'a [String]>,
+}
+
+pub(super) fn motion(s: &mut RiderState, w: &World, input: &Input, rc: &RestContext, dt: f32) -> (Vec3, Option<Quat>) {
+    let in_air = rc.in_air;
     let t0 = s.traj_orientation;
     let j0 = joint_of(t0);
     let f = &w.tuning.wingsuit.flow;
@@ -256,40 +369,24 @@ pub(super) fn motion(
     let due = window.map(|e| (e - s.wingsuit.ticks).max(0.0)).filter(|&d| d < dt);
     let part = match due {
         Some(due) => {
-            let first = node_part(s, w, input, before, j0, due);
+            let first = node_part(s, &Ctx { w, input, j0, dt: due, in_air });
             s.wingsuit.ticks += due;
             if s.state == RideState::WingsuitEnter {
                 take_tags(s, f.enter_to_fly);
-                let old = old_node(s, w);
+                chain(s, w, f.enter_to_fly.blend.into());
                 s.state = RideState::WingsuitFly;
+                enter_node(s);
                 (s.wingsuit.ticks, s.wingsuit.controller) = (0.0, Some(WingsuitController::new(&w.tuning.wingsuit)));
-                s.wingsuit.blend = Some(NodeBlend::new(old, f.enter_to_fly.blend));
-                transition(s, w, false);
             } else {
                 leave_to_airborne(s, w);
-                if s.close.is_very_close {
-                    land(s);
-                } else {
-                    let correcting =
-                        matches!(s.landing.uber_recovery, UberRecovery::Hop(h) if h < UBER_RECOVER_HOP_TICKS);
-                    transition(s, w, correcting);
-                }
             }
             let rest = dt - due;
-            let last = if s.state == RideState::Riding {
-                s.on_ground = true;
-                super::touchdown(s, w, rest);
-                let dp = super::ride(s, w, input, flags, rest);
-                Part { dp, q: Some((j0.conjugate() * joint_of(super::carving_trajectory(s))).normalize()) }
-            } else {
-                let p = node_part(s, w, input, RideState::WingsuitExit, j0, rest);
-                s.wingsuit.ticks = rest;
-                p
-            };
+            let (carving, _) = takes(s, w, rc.stick, rest, rc.graph);
+            let last = rest_part(s, w, input, rc, carving, j0, rest);
             accumulate(first, last, j0)
         }
         None => {
-            let p = node_part(s, w, input, before, j0, dt);
+            let p = node_part(s, &Ctx { w, input, j0, dt, in_air });
             s.wingsuit.ticks += dt;
             p
         }
@@ -302,4 +399,47 @@ pub(super) fn motion(
         s.velocity = part.dp / dt;
     }
     (part.dp, Some(root))
+}
+
+fn rest_part(
+    s: &mut RiderState,
+    w: &World,
+    input: &Input,
+    rc: &RestContext,
+    carving: Option<bool>,
+    j0: Quat,
+    rest: f32,
+) -> Part {
+    let in_air = rc.in_air;
+    let to_part =
+        |(dp, root): (Vec3, Option<Quat>)| Part { dp, q: root.map(|r| (j0.conjugate() * joint_of(r)).normalize()) };
+    if s.heli_trick.is_some() {
+        let (dp, root, _) = heli_trick::motion(s, w, input, rc, rest);
+        return to_part((dp, root));
+    }
+    if s.janked.janked && s.get_going.is_none() && !s.state.is_wingsuit() {
+        if let Some(uber) = carving {
+            carving_first_update(s, w, uber, rest);
+        }
+        s.on_ground = s.state == RideState::Riding;
+        let (dp, root, _) = super::node_motion(s, w, input, rc, rest);
+        return to_part((dp, root));
+    }
+    if s.state != RideState::Riding {
+        let p = node_part(s, &Ctx { w, input, j0, dt: rest, in_air });
+        s.wingsuit.ticks = rest;
+        return p;
+    }
+    s.on_ground = true;
+    if let Some(uber) = carving {
+        carving_first_update(s, w, uber, rest);
+    }
+    if s.get_going.is_some() {
+        let (dp, root, _) = super::get_going_motion(s, w, input, rc.flags, rest, rc.running);
+        update_chain(s, w, input, in_air, rest);
+        return to_part((dp, root));
+    }
+    let dp = ride(s, w, input, rc.flags, rest);
+    let p = Part { dp, q: Some((j0.conjugate() * joint_of(carving_trajectory(s))).normalize()) };
+    chain_part(s, &Ctx { w, input, j0, dt: rest, in_air }, p).0
 }

@@ -9,7 +9,7 @@ use super::objects::DiscRecords;
 
 fn header(id: &ContentId, what: &str) -> String {
     format!(
-        "# {id}: {what} as the disc defines it — an export for your own use (Docs/architecture/content.md §15).\n\
+        "# {id}: {what} as the disc defines it — an export for your own use (https://github.com/MnkyArts/ProjectAvalanche/wiki/Skies-Lighting-and-Shaders).\n\
          # A package may not ship it: `mod check` and `mod pack` refuse exported bytes. Change the fields you want and\n\
          # name it as a patch (only the fields you keep) or an override (the whole record).\n\n"
     )

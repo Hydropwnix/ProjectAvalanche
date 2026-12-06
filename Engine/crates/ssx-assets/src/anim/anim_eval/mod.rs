@@ -1,4 +1,5 @@
 mod animator;
+mod pivot;
 mod state_flow;
 
 use std::collections::HashMap;
@@ -9,6 +10,7 @@ use crate::anim_pose::{AnimPose, Delta, StepPhysics};
 use crate::rig_anim::{RigClip, RigPose};
 
 pub use animator::*;
+pub use pivot::{PivotCmd, PivotRun};
 pub use state_flow::*;
 
 #[derive(Debug)]
@@ -214,7 +216,7 @@ pub trait Controller: Send + Sync {
 pub fn blend_delta(env: &Env, blend: &Blend, elapsed: f32, old: Delta, new: Delta) -> Delta {
     match blend.class.as_str() {
         "AccelBlendAsset" => new,
-        "BlendCurveWithJointPivotAsset" | "DiffBlendAsset" => Delta::Untraced,
+        "DiffBlendAsset" => Delta::Untraced,
         "TimeScaleBlendAsset" if blend.dof_curves.is_some() => {
             let t = blend_new_weight(blend, elapsed);
             let set = blend.dof_curves.as_ref().and_then(|c| c.sets.iter().find(|s| s.layout == "DeltaTrajectory"));
@@ -240,6 +242,7 @@ pub struct BlendInst {
     pub blend: Blend,
     pub elapsed: f32,
     pub prev: Box<NodeInst>,
+    pub pivot: Option<PivotRun>,
 }
 
 pub fn blend_new_weight(blend: &Blend, elapsed: f32) -> f32 {
@@ -263,12 +266,23 @@ pub fn blend_new_weight(blend: &Blend, elapsed: f32) -> f32 {
 }
 
 impl BlendInst {
+    pub fn new(blend: Blend, prev: Box<NodeInst>) -> Self {
+        let pivot = blend.pivot.as_deref().map(PivotRun::new);
+        BlendInst { blend, elapsed: 0.0, prev, pivot }
+    }
+
     pub fn new_weight(&self) -> f32 {
-        blend_new_weight(&self.blend, self.elapsed)
+        match &self.pivot {
+            Some(p) => 1.0 - p.cmd.w_old,
+            None => blend_new_weight(&self.blend, self.elapsed),
+        }
     }
 
     fn done(&self, dt: f32) -> bool {
-        self.blend.blend_time - self.elapsed <= dt || self.new_weight() >= 0.99
+        match &self.pivot {
+            Some(p) => p.remaining(self.blend.blend_time) <= dt,
+            None => self.blend.blend_time - self.elapsed <= dt || self.new_weight() >= 0.99,
+        }
     }
 }
 

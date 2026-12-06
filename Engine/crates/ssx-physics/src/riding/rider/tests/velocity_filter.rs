@@ -103,3 +103,33 @@ fn a_bot_bounce_leaves_the_velocity_filters_state_alone() {
     assert!(s.traj_velocity != Vec3::Z * 0.5 && s.velocity == s.traj_velocity, "bounced: {:?}", s.traj_velocity);
     assert_eq!(s.filtered_velocity, f1);
 }
+
+#[test]
+fn a_pending_transition_correction_holds_the_cached_angular_velocity() {
+    let (w, mut s) = towards_a_wall(50.0, 0.1);
+    let step = |s: &mut RiderState, correction: Quat, angle: f32| {
+        s.transition_correction = correction;
+        let root = Quat::from_rotation_y(angle) * s.traj_orientation;
+        super::graph_io::rig_ops(s, &w, Vec3::ZERO, Some(root), DT_TICKS);
+    };
+    step(&mut s, Quat::IDENTITY, 0.2);
+    let cached = s.angular_velocity_q;
+    assert!((cached.to_scaled_axis().y - 0.1).abs() < 1e-4, "0.2 rad over 2 ticks reaches the cache: {cached:?}");
+    let filtered = s.filtered_angular_velocity;
+    step(&mut s, Quat::from_rotation_y(3.1), 0.6);
+    assert_eq!(s.angular_velocity_q, cached, "held while the correction is pending");
+    let expect = nlerp(nlerp(Quat::IDENTITY, Quat::from_rotation_y(0.6), 0.5), filtered, (-0.075 * DT_TICKS).exp());
+    assert!(
+        s.filtered_angular_velocity.angle_between(expect) < 1e-5,
+        "the filter runs on the component's 0.3 rad/tick"
+    );
+    step(&mut s, Quat::IDENTITY, 0.6);
+    assert!((s.angular_velocity_q.to_scaled_axis().y - 0.3).abs() < 1e-4, "copied again once the identity is back");
+    let tiny = f32::from_bits(0x3780_0000) * 0.5;
+    assert!(super::graph_io::transition_correction_clear(Quat::from_xyzw(tiny, 0.0, 0.0, 1.0)));
+    assert!(!super::graph_io::transition_correction_clear(Quat::from_xyzw(0.0, 0.0, 0.0, -1.0)), "−I is a turn");
+    assert!(
+        super::graph_io::transition_correction_clear(Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0)),
+        "NaN compares false"
+    );
+}

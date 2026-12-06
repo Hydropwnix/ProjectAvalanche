@@ -254,6 +254,39 @@ pub struct MixVoice {
     first: bool,
     meter: f64,
     rest: u16,
+    tail: Tail,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Tail {
+    samples: Option<f32>,
+    taken: f32,
+    silent: f32,
+    ended: bool,
+}
+
+impl Tail {
+    fn of(list: &[Plugin]) -> Self {
+        let samples = list.iter().map(|p| plugins::tail(&p.fourcc, &p.ctor)).sum();
+        Self { samples, taken: 0.0, silent: f32::MAX, ended: false }
+    }
+
+    fn produced(&mut self, index: usize) {
+        if index == 0 {
+            self.silent = 0.0;
+        }
+    }
+
+    fn ends(&mut self) -> bool {
+        let Some(samples) = self.samples else { return false };
+        self.taken = self.taken.max(samples);
+        if self.taken <= self.silent {
+            self.ended = true;
+            return true;
+        }
+        self.silent += BLOCK as f32;
+        false
+    }
 }
 
 struct Accumulator {
@@ -396,11 +429,12 @@ pub struct Graph {
     pub log: Vec<String>,
     meter: Option<(usize, Meter)>,
     meter_blocks: usize,
+    meter_attrs: Vec<(String, Vec<Vec<f64>>)>,
     profile: Option<std::collections::HashMap<String, (u64, u64)>>,
     rest: bool,
 }
 
-type Meter = std::collections::BTreeMap<String, (f64, usize)>;
+type Meter = std::collections::BTreeMap<String, (f64, usize, usize)>;
 
 fn meter_blocks() -> usize {
     std::env::var("SSX_SFX_METER_BLOCKS")
@@ -408,6 +442,14 @@ fn meter_blocks() -> usize {
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| (1..=11_280).contains(n))
         .unwrap_or(188)
+}
+
+fn meter_attrs() -> Vec<(String, Vec<Vec<f64>>)> {
+    if std::env::var_os("SSX_SFX_METER").is_none() {
+        return Vec::new();
+    }
+    let names = std::env::var("SSX_SFX_METER_ATTRS").unwrap_or_default();
+    names.split(',').map(str::trim).filter(|n| !n.is_empty()).map(|n| (n.to_string(), Vec::new())).collect()
 }
 
 const DAC: &str = "Master_DAC";
@@ -428,6 +470,7 @@ impl Graph {
             log: Vec::new(),
             meter: std::env::var_os("SSX_SFX_METER").map(|_| (0, Default::default())),
             meter_blocks: meter_blocks(),
+            meter_attrs: meter_attrs(),
             profile: std::env::var("SSX_SFX_PROFILE").is_ok_and(|v| v == "1").then(Default::default),
             rest: !std::env::var("SSX_SFX_REST").is_ok_and(|v| matches!(v.as_str(), "off" | "0")),
         };
@@ -531,6 +574,7 @@ impl Graph {
             name: def.name.clone(),
             level,
             vars,
+            tail: Tail::of(&plugins),
             plugins,
             mute,
             gain,
@@ -577,6 +621,95 @@ mod tests {
         assert!((l - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6 && r == 0.0);
         let (l, r) = fold(0.0, 1.0, 0.0, 0.0, 0.0);
         assert!((l - 0.5).abs() < 1e-6 && (r - 0.5).abs() < 1e-6, "the centre at −6 dB a side");
+    }
+
+    struct NoSources;
+    impl SourceHost for NoSources {
+        fn fill(&mut self, _: u32, _: f32, _: &mut [Vec<f32>]) -> bool {
+            false
+        }
+    }
+
+    fn fading_voice(kinds: &[&[u8; 4]]) -> (Graph, usize) {
+        let empty = |n: &str| PatchV1 { name: n.into(), variables: Vec::new(), data: Vec::new(), modules: Vec::new() };
+        let names = ["Global_patch", "buses_patch"].into_iter().map(|k| (k.to_string(), Names::default())).collect();
+        let set = PatchSet { global: empty("g"), buses: empty("b"), voices: HashMap::new(), names };
+        let mut g = Graph::new(Arc::new(set));
+        let list: Vec<CorePlugin> =
+            kinds.iter().map(|cc| CorePlugin { fourcc: **cc, channels: 2, ctor: Vec::new() }).collect();
+        let (_, input) = g.add_core_voice("v", 10, &list);
+        g.fade_by_name("v", 0.4545, 0.1);
+        (g, input.expect("the SubMix's input"))
+    }
+
+    fn fed_blocks_to_done(g: &mut Graph, input: usize) -> usize {
+        let mut ended = Vec::new();
+        let mut n = 0;
+        while g.fading("v") && n < 100 {
+            g.accs[input].fed = true;
+            g.process(&mut NoSources, &mut ended);
+            n += 1;
+        }
+        n
+    }
+
+    #[test]
+    fn an_unfed_submix_holds_the_fader_after_it() {
+        let (mut g, input) = fading_voice(&[b"Sub0", b"GaF0", b"Sen0"]);
+        let mut ended = Vec::new();
+        for _ in 0..40 {
+            g.process(&mut NoSources, &mut ended);
+        }
+        assert!(g.fading("v"), "unfed: the ramp holds");
+        assert_eq!(fed_blocks_to_done(&mut g, input), 19, "fed: 4800 samples in 19 blocks");
+    }
+
+    #[test]
+    fn a_tailed_voice_runs_its_tail_on_silence() {
+        let (mut g, input) = fading_voice(&[b"Sub0", b"LS20", b"GaF0", b"Sen0"]);
+        let mut ended = Vec::new();
+        for _ in 0..40 {
+            g.process(&mut NoSources, &mut ended);
+        }
+        assert_eq!(fed_blocks_to_done(&mut g, input), 19, "no block of the ramp ran before the first fed one");
+        g.fade_by_name("v", 1.0, 0.1);
+        for _ in 0..40 {
+            g.process(&mut NoSources, &mut ended);
+        }
+        let v = g.voices.iter().flatten().find(|v| v.name == "v").expect("the voice");
+        assert_eq!((v.tail.samples, v.tail.silent), (Some(700.0), 768.0));
+        assert_eq!(fed_blocks_to_done(&mut g, input), 16, "3 blocks of the ramp ran on silence");
+    }
+
+    #[test]
+    fn voice_tails_sum_the_plug_ins() {
+        assert_eq!(plugins::tail(b"Pn30", &[0.0]), Some(512.0));
+        assert_eq!(plugins::tail(b"Pn30", &[0.2]), Some(10_240.0));
+        assert_eq!(plugins::tail(b"VuM0", &[]), None);
+        let tail = |kinds: &[&[u8; 4]], pn30: f64| {
+            let list: Vec<Plugin> = kinds
+                .iter()
+                .map(|cc| Plugin {
+                    fourcc: **cc,
+                    outputs: 2,
+                    attrs: Vec::new(),
+                    ranges: &[],
+                    ctor: vec![pn30],
+                    stage: Stage::Pass,
+                    bypass: false,
+                })
+                .collect();
+            Tail::of(&list).samples
+        };
+        let music: [&[u8; 4]; 13] = [
+            b"Sub0", b"LS20", b"Uma0", b"GaF0", b"PI20", b"Co10", b"Rou0", b"Rou0", b"Gai0", b"Gai0", b"LF60", b"Rou0",
+            b"Rou0",
+        ];
+        assert_eq!(tail(&music, 0.0), Some(2264.0));
+        let rider: [&[u8; 4]; 10] =
+            [b"Sub0", b"HS20", b"LS20", b"Gai0", b"Co10", b"Gai0", b"Sen0", b"Sen0", b"Pn30", b"Sen0"];
+        assert_eq!(tail(&rider, 0.0), Some(1912.0));
+        assert_eq!(tail(&[b"Sub0", b"Scp0", b"GaF0", b"VuM0", b"Dac0"], 0.0), None);
     }
 
     #[test]

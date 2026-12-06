@@ -118,7 +118,9 @@ impl GameContent {
                 }
                 match src.load(id) {
                     Ok(Asset::Value(v)) => {
-                        if v.downcast_ref::<port::EmptySlot>().is_some() {
+                        if v.downcast_ref::<port::EmptySlot>().is_some()
+                            || v.downcast_ref::<ssx_content::runtime::SlotPicture>().is_some()
+                        {
                             return None;
                         }
                         if let Some(d) = v.downcast_ref::<DiscMovie>() {

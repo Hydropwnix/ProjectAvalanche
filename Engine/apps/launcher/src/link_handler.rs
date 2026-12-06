@@ -218,8 +218,8 @@ pub fn unregister() -> Result<String, String> {
 
 pub const MAX_LINK: usize = "avalanche://connect/".len() + 262;
 
-pub fn link_start_asked(words: &[String]) -> bool {
-    words.iter().any(|w| w == "--link")
+pub fn link_start_asked<S: AsRef<std::ffi::OsStr>>(words: &[S]) -> bool {
+    words.iter().any(|w| w.as_ref().to_str() == Some("--link"))
 }
 
 pub fn link_start(words: &[String]) -> Result<String, String> {
@@ -238,18 +238,30 @@ fn shown_words(words: &[String]) -> String {
     ssx_core::text::shown_max(&all, 400).to_string()
 }
 
-pub fn strict_link(link: &str) -> Result<(), String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link<'a> {
+    Connect(&'a str),
+    Mod(&'a str),
+}
+
+pub fn parse(link: &str) -> Result<Link<'_>, String> {
     if link.len() > MAX_LINK {
         return Err(format!("the link has more than {MAX_LINK} characters"));
     }
     if !link.is_ascii() {
         return Err("the link has a character outside ASCII".into());
     }
-    let address = match link.get(..12) {
-        Some(scheme) if scheme.eq_ignore_ascii_case("avalanche://") => link[12..].strip_prefix("connect/"),
-        _ => None,
+    let rest = match link.get(..12) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("avalanche://") => &link[12..],
+        _ => return Err("the link is not avalanche://connect/host:port or avalanche://mod/<name>".into()),
+    };
+    if let Some(name) = rest.strip_prefix("mod/") {
+        ssx_modindex::valid_package_name(name).map_err(|why| format!("the link's mod name {name:?}: {why}"))?;
+        return Ok(Link::Mod(name));
     }
-    .ok_or("the link is not avalanche://connect/host:port")?;
+    let address = rest
+        .strip_prefix("connect/")
+        .ok_or("the link is not avalanche://connect/host:port or avalanche://mod/<name>")?;
     if let Some(c) = address.chars().find(|&c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')))
     {
         return Err(format!("the link has {c:?} in its address (only host:port may follow connect/)"));
@@ -275,9 +287,13 @@ pub fn strict_link(link: &str) -> Result<(), String> {
     };
     let ok = !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()) && !port.starts_with('0');
     match ok.then(|| port.parse::<u16>().ok()).flatten() {
-        Some(_) => Ok(()),
+        Some(_) => Ok(Link::Connect(link)),
         None => Err(format!("the link's port {port:?} is not 1 to 65535")),
     }
+}
+
+pub fn strict_link(link: &str) -> Result<(), String> {
+    parse(link).map(|_| ())
 }
 
 #[cfg(test)]
@@ -497,6 +513,11 @@ mod tests {
             "avalanche://connect/a-b.example:65535",
         ] {
             assert_eq!(strict_link(good), Ok(()), "{good}");
+            assert!(matches!(parse(good), Ok(Link::Connect(_))), "{good}");
+        }
+        for (good, name) in [("avalanche://mod/neon-board", "neon-board"), ("AVALANCHE://mod/a.b_c-d", "a.b_c-d")] {
+            assert_eq!(strict_link(good), Ok(()), "{good}");
+            assert_eq!(parse(good), Ok(Link::Mod(name)), "{good}");
         }
         for bad in [
             "",
@@ -526,9 +547,21 @@ mod tests {
             "avalanche://connect/x]:1",
             "avalanche://connect/:1",
             "avalanche://connect/x:1:2",
+            "avalanche://mod/",
+            "avalanche://mod/Neon",
+            "avalanche://mod/a/b",
+            "avalanche://mod/a?x=1",
+            "avalanche://mod/..",
+            "avalanche://mod/con",
+            "avalanche://mod/maps",
+            "avalanche://mod/a#b",
+            "avalanche://mod/x:1",
+            "avalanche://mod/x:1\" --install",
+            "avalanche://mod/a b",
         ] {
             assert!(strict_link(bad).is_err(), "{bad:?}");
         }
         assert!(strict_link(&format!("avalanche://connect/{}:1", "a".repeat(MAX_LINK))).is_err());
+        assert!(strict_link(&format!("avalanche://mod/{}", "a".repeat(65))).is_err());
     }
 }

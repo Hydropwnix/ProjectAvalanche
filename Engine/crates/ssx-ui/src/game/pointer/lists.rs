@@ -140,7 +140,7 @@ pub(super) fn read_menu(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
     menu_cells(cx, clip)
 }
 
-fn menu_cells(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
+pub(super) fn menu_cells(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
     let obj = Value::Object(cx.object_for(clip));
     let first = number(cx, &obj, "mFirstVisibleItemIndex")?.clamp(0.0, f64::from(i32::MAX)) as i32;
     let selected_index = number(cx, &obj, "mSelectedCellIndex")?.clamp(-1.0, f64::from(MAX_CELLS)) as i32;

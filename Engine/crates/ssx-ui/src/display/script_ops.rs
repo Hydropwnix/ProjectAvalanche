@@ -66,6 +66,45 @@ impl Player {
         self.run_frame(lib, id, 1);
     }
 
+    pub fn unload_clip(&mut self, id: InstanceId) {
+        let Some(inst) = self.get(id) else { return };
+        let parent = inst.parent;
+        let old_owner = inst.owner;
+        let parent_movie = parent.and_then(|p| self.get(p)).map(|p| p.movie);
+        let owner = parent.map_or(old_owner, |p| self.owner_for(Some(p), None));
+        if owner != old_owner {
+            self.disown(old_owner);
+            if let Some(o) = owner {
+                *self.owned.entry(o).or_default() += 1;
+            }
+        }
+        let Some(inst) = self.get_mut(id) else { return };
+        inst.owner = owner;
+        let old = match parent_movie {
+            Some(movie) => {
+                let timeline = Arc::new(TimelineDef { movie, id: 0xFFFF, frames: vec![Default::default()] });
+                inst.movie = movie;
+                inst.character = None;
+                inst.scale9 = None;
+                let empty = SpriteState { timeline, current_frame: 1, playing: false, children: BTreeMap::new() };
+                std::mem::replace(&mut inst.kind, InstanceKind::Sprite(empty))
+            }
+            None => {
+                let children = inst.sprite_mut().map(|s| std::mem::take(&mut s.children)).unwrap_or_default();
+                for c in children.into_values() {
+                    self.free_tree(c);
+                }
+                self.stop(id);
+                return;
+            }
+        };
+        if let InstanceKind::Sprite(s) = old {
+            for c in s.children.into_values() {
+                self.free_tree(c);
+            }
+        }
+    }
+
     pub fn play(&mut self, id: InstanceId) {
         if let Some(s) = self.get_mut(id).and_then(Instance::sprite_mut) {
             s.playing = true;
@@ -315,22 +354,105 @@ impl Player {
         }
     }
 
-    pub fn set_text(&mut self, lib: &Library, id: InstanceId, source: &str, html: bool) {
+    pub fn set_text(&mut self, lib: &mut Library, id: InstanceId, source: &str, html: bool) {
+        let live = if html && mentions_image(source) { self.live_movies() } else { HashSet::new() };
         let Some(i) = self.get_mut(id) else { return };
         let movie = i.movie;
         if let InstanceKind::EditText(t) = &mut i.kind {
             t.source = source.to_string();
-            t.html = html && t.def.flags2 & EditText::HTML != 0;
-            relayout(lib, movie, t);
+            t.html = (html && t.html_flag) || t.style_sheet.is_some();
+            reparse(t);
+            lib.load_text_images(movie, t.images.iter().map(|r| r.0.src.as_str()));
+            relayout(lib, movie, t, &|m| live.contains(&m));
+            t.corner_stale = true;
+        }
+    }
+
+    fn live_for_images(&self, id: InstanceId) -> HashSet<MovieId> {
+        match self.get(id).and_then(Instance::text) {
+            Some(t) if !t.images.is_empty() || (t.html && mentions_image(&t.source)) => self.live_movies(),
+            _ => HashSet::new(),
+        }
+    }
+
+    pub fn set_text_size(&mut self, lib: &Library, id: InstanceId, vertical: bool, v: f64) -> bool {
+        let live = self.live_for_images(id);
+        let Some(i) = self.get_mut(id) else { return false };
+        let movie = i.movie;
+        let InstanceKind::EditText(t) = &mut i.kind else { return false };
+        set_size(lib, movie, t, vertical, v, &|m| live.contains(&m));
+        true
+    }
+
+    pub fn mark_text_corner(&mut self, id: InstanceId) {
+        if let Some(InstanceKind::EditText(t)) = self.get_mut(id).map(|i| &mut i.kind) {
+            t.corner_stale = true;
+        }
+    }
+
+    pub fn text_geom(&mut self, id: InstanceId) -> Option<GeomData> {
+        let i = self.get_mut(id)?;
+        let m = i.matrix;
+        let mut g = i.geom.unwrap_or_else(|| GeomData::from_matrix(&m));
+        let InstanceKind::EditText(t) = &mut i.kind else { return None };
+        if t.corner_stale {
+            (g.x, g.y) = corner(&m, &t.bounds);
+            t.corner_stale = false;
+            i.geom = Some(g);
+        }
+        Some(g)
+    }
+
+    pub(super) fn load_text(&mut self, id: InstanceId) {
+        let Some(i) = self.get_mut(id) else { return };
+        let m = i.matrix;
+        let InstanceKind::EditText(t) = &mut i.kind else { return };
+        if i.geom.is_none() {
+            let mut g = GeomData::from_matrix(&m);
+            (g.x, g.y) = corner(&m, &t.bounds);
+            t.corner_stale = false;
+            i.geom = Some(g);
+        } else {
+            t.corner_stale = true;
         }
     }
 
     pub fn update_text(&mut self, lib: &Library, id: InstanceId, f: impl FnOnce(&mut TextState)) {
+        let live = self.live_for_images(id);
         let Some(i) = self.get_mut(id) else { return };
         let movie = i.movie;
         if let InstanceKind::EditText(t) = &mut i.kind {
             f(t);
-            relayout(lib, movie, t);
+            reparse(t);
+            relayout(lib, movie, t, &|m| live.contains(&m));
+        }
+    }
+
+    pub fn restyle_text(&mut self, lib: &Library, id: InstanceId, f: impl FnOnce(&mut TextState)) {
+        let live = self.live_for_images(id);
+        let Some(i) = self.get_mut(id) else { return };
+        let movie = i.movie;
+        if let InstanceKind::EditText(t) = &mut i.kind {
+            f(t);
+            relayout(lib, movie, t, &|m| live.contains(&m));
+        }
+    }
+
+    pub fn text_state_mut(&mut self, id: InstanceId) -> Option<&mut TextState> {
+        match &mut self.get_mut(id)?.kind {
+            InstanceKind::EditText(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn set_style_sheet(&mut self, lib: &Library, id: InstanceId, sheet: Option<Arc<text::StyleSheet>>) {
+        self.restyle_text(lib, id, |t| set_style_sheet(t, sheet));
+    }
+
+    pub fn text_link_event(&mut self, lib: &Library, id: InstanceId, ev: LinkEvent, at: Option<std::ops::Range<u32>>) {
+        let changed = self.text_state_mut(id).is_some_and(|t| link_event(t, ev, at));
+        if changed {
+            self.restyle_text(lib, id, |_| {});
         }
     }
 

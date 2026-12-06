@@ -21,7 +21,7 @@ use crate::object_mesh::ObjectMesh;
 use crate::rig_anim::RigPose;
 use crate::rigamate::RigamateRig;
 use crate::track_objects::asset_file;
-use crate::vault_db::{Db, Material, fnv1, refs, single, single_text, with_track_db};
+use crate::vault_db::{Db, Material, fnv1, refs, single, single_text};
 
 pub use animation::*;
 pub use model::*;
@@ -39,6 +39,16 @@ pub fn tint_rgba(word: u32) -> [f32; 4] {
 
 pub fn replay_file(big_root: &Path, id: u32) -> Option<PathBuf> {
     crate::data_roots::find(big_root, &format!("{GHOST_DIR}/{id}.bin"))
+}
+
+pub fn disc_replay_ids(big_root: &Path) -> std::collections::BTreeSet<u32> {
+    let files = crate::data_roots::files_in(big_root, GHOST_DIR, "bin");
+    files.iter().filter_map(|p| p.file_stem()?.to_str()?.parse().ok()).collect()
+}
+
+pub fn read_replay(path: &Path) -> Result<GhostFile> {
+    let data = ssx_rules::read::read_file_at_most(path, ssx_formats::ghost::REPLAY_BUFFER_SIZE as u64)?;
+    GhostFile::from_container(&data).with_context(|| format!("parsing {}", path.display()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,10 +156,12 @@ pub struct GhostReplay {
 
 impl GhostReplay {
     pub fn load(big_root: &Path, id: u32) -> Result<Self> {
+        if let Some(file) = crate::content::GameContent::of(big_root).rival_replay(id) {
+            let file = file.map_err(|e| anyhow::anyhow!("the package replay {id}: {e}"))?;
+            return Self::from_file(id, &file);
+        }
         let path = replay_file(big_root, id).with_context(|| format!("{GHOST_DIR}/{id}.bin not found"))?;
-        let data = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let file = GhostFile::from_container(&data).with_context(|| format!("parsing {}", path.display()))?;
-        Self::from_file(id, &file)
+        Self::from_file(id, &read_replay(&path)?)
     }
 
     pub fn from_file(id: u32, file: &GhostFile) -> Result<Self> {
@@ -233,6 +245,29 @@ impl GhostReplay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replay_file_past_the_buffer_is_refused() {
+        use ssx_formats::ghost::{RECORDER_BUILD, RECORDER_STREAMS, REPLAY_BUFFER_SIZE, UserHeader, compress};
+        let dir = std::env::temp_dir().join(format!("ssx-ghost-replay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let header = UserHeader { gamertag: "Probe".into(), gear_flags: 0, score: 1, build: RECORDER_BUILD };
+        let gcmp = compress(&GhostFile::empty(header, &RECORDER_STREAMS).unwrap().write().unwrap()).unwrap();
+        let ok = dir.join("ok.bin");
+        std::fs::write(&ok, &gcmp).unwrap();
+        assert_eq!(read_replay(&ok).unwrap().header.score, 1);
+        let big = dir.join("big.bin");
+        let mut long = gcmp.clone();
+        long.resize(REPLAY_BUFFER_SIZE + 1, 0);
+        std::fs::write(&big, &long).unwrap();
+        let e = format!("{:#}", read_replay(&big).unwrap_err());
+        assert!(e.contains("larger than 290000 bytes"), "{e}");
+        long.resize(4 << 20, 0);
+        std::fs::write(&big, &long).unwrap();
+        assert!(read_replay(&big).is_err());
+        assert!(read_replay(&dir.join("missing.bin")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn auxiliary_pose() -> GhostPose {
         GhostPose {

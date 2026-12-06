@@ -108,6 +108,15 @@ impl Remix {
         if let Some(v) = self.pitch_var {
             g.vars.set_number(v, pitch);
         }
+        self.pitch = pitch;
+        if let Some(l) = self.member("JumpFilterEnvelopePatch", "Jump Filter DSP Out", "Taps") {
+            self.taps = as_f64(self.mem.read(l));
+        }
+        let debug =
+            |r: &Self, name| r.member("MainDspPatch", "Main DSP Debug Info", name).map(|l| as_f64(r.mem.read(l)));
+        if let (Some(pass), Some(mute)) = (debug(self, "Passthrough"), debug(self, "MuteSource")) {
+            self.sample_hold = (pass, mute);
+        }
         self.ticks += 1;
     }
 

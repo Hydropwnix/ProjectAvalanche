@@ -30,8 +30,9 @@ pub(super) fn check(c: &mut Checked, big: &Path, others: &[PathBuf], helper: Opt
             Ok(r) => r,
             Err(e) => {
                 let message = format!(
-                    "the start of the map {id} is checked by {} ({e}): build it with `cargo build --release -p \
-                     ssx-physics --bin ssx-map-check`, or name it with --map-check",
+                    "the start of the map {id} is checked by {} ({e}): it comes beside ssx-assets in the game's \
+                     folder (from source: `cargo build --release -p ssx-physics --bin ssx-map-check`); name another \
+                     with --map-check",
                     exe.display()
                 );
                 push(c, Severity::Error, "", (0, 0), message);

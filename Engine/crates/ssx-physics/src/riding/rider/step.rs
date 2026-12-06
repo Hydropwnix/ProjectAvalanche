@@ -91,6 +91,7 @@ pub fn particle_gather(s: &mut RiderState, w: &World, mut sim: Option<&mut crate
 pub struct StepEvents {
     pub rider_dead: Option<RiderDead>,
     pub race_start: bool,
+    pub rider_land: Option<f32>,
 }
 
 pub fn step_full(
@@ -131,22 +132,13 @@ pub fn step_with_trigger(
         Some(camera) => reverse_camera_stick(matched, camera, s.alignment_frame, s.kin.fwd, s.traj_velocity),
         None => matched,
     };
-    let input = &input.with_stick(s.pad_stick);
+    let mut input = input.with_stick(s.pad_stick);
+    if s.reverse_camera.is_some() && w.tuning.executable.reverse_camera_swaps_dpad() {
+        input.dpad = -input.dpad;
+    }
+    let input = &input;
     let stick = s.pad_stick;
-    let l2_last = s.grind.l2_hold;
-    let job = grind::dispatch(
-        &mut s.grind,
-        &grind::DispatchState {
-            r: &w.props,
-            traj: s.traj,
-            velocity: s.traj_velocity,
-            orientation: s.traj_orientation * Quat::from_rotation_y(-FRAC_PI_2),
-            in_air,
-            ballistic: &s.ballistic,
-            l2: l2_last,
-            dt,
-        },
-    );
+    let job = s.grind.feature.prepare(&surface_analysis_inputs(s, w, dt));
     let head = Head { input, raw_stick, stick, in_air, nis, r2, dt };
     let workers = x.workers;
     let (sa_next, (events, gather)) =
@@ -155,6 +147,22 @@ pub fn step_with_trigger(
         s.grind.sa = Some(std::sync::Arc::new(sa_next));
     }
     events
+}
+
+pub fn surface_analysis_inputs(s: &RiderState, w: &World, dt: f32) -> grind::surface_analysis::DispatchInputs {
+    grind::dispatch_inputs(
+        &s.grind,
+        &grind::DispatchState {
+            r: &w.props,
+            traj: s.traj,
+            velocity: s.traj_velocity,
+            orientation: s.traj_orientation * Quat::from_rotation_y(-FRAC_PI_2),
+            in_air: s.bln_in_air(),
+            ballistic: &s.ballistic,
+            l2: s.grind.l2_hold,
+            dt,
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -182,6 +190,7 @@ fn step_after_dispatch(
     s.grind.stick = crate::steering::stick_angle_and_magnitude(stick);
     let cached = (s.traj_velocity, s.traj_cached, s.traj_cached_prev);
     let start = StepStart { velocity: s.traj_velocity, wipeout: s.landing.tumbling, raw_stick };
+    s.warped_this_frame = false;
     if let Some(ls) = s.start.as_mut() {
         ls.nis_scene_op();
     }
@@ -248,7 +257,13 @@ fn step_after_dispatch(
     s.uber_trigger_seen = s.uber_trigger;
     s.uber_gate_timer -= dt;
     let running = s.track_started && !x.flow.track_finished && !nis;
-    let run_flags = crate::survival::RunFlags { started: s.track_started, finished: x.flow.track_finished, nis };
+    // PORT(choice): a package's `gear_never_wears` (single player, fixed at the run's start: `World::switches`) stops
+    // the five wear decrements: the wingsuit's (0x82CF4AA0), the ice axe's (0x82CF4B78), the armour's (0x82CF6A30;
+    // the armour still takes every damage), the batteries' (0x82CF4C88) and the oxygen tank's (0x82CF8788; its use
+    // still gives the oxygen). The console always wears them; the rates are data a patch can lower but never stop.
+    let gear_never_wears = w.switches.gear_never_wears;
+    let started = s.track_started;
+    let run_flags = crate::survival::RunFlags { started, finished: x.flow.track_finished, nis, gear_never_wears };
     let impact = crate::survival::ImpactInputs {
         this_frame: s.impact.impact_this_frame,
         speed: s.impact.impact_speed,
@@ -257,7 +272,7 @@ fn step_after_dispatch(
     };
     let (st, ds) = (&t.survival, &w.survival);
     s.survival.update_health(st, &w.props, ds, run_flags, impact, dt);
-    s.wingsuit.wear(&t.wingsuit, &w.props, running, dt * (s.survival.lap_count + 1) as f32);
+    s.wingsuit.wear(&t.wingsuit, &w.props, running && !gear_never_wears, dt * (s.survival.lap_count + 1) as f32);
     let tsd = s.death.time_since_death;
     s.survival.ice_axe_wear(st, &w.props, run_flags, s.ice_axe.chop(), dt);
     s.survival.update_temperature(st, &w.props, ds, run_flags, tsd, dt);
@@ -283,7 +298,7 @@ fn step_after_dispatch(
     let rider_dead = rider_dead.or(s.death.update_vitals(&vitals(s, w), dt));
     (s.wingsuit.race_proper_started, s.wingsuit.force_descent_in_air) =
         (x.flow.race_proper_started, x.flow.force_descent_in_air);
-    s.air_jumped = false;
+    (s.air_jumped, s.jump.take_off) = (false, false);
     let dt = x.rewind.as_ref().map_or(dt, |r| r.delta_ticks);
     if let Some(sim) = x.avalanche.as_deref_mut() {
         let i = avalanche_inputs(s, &prev_spray, sim.inputs.vel, false, dt);
@@ -301,7 +316,8 @@ fn step_after_dispatch(
                 right_stick: tricks.right_stick,
                 get_going: get_going(s.reverse_camera.is_some(), raw_stick, s.stick_prev),
             };
-            return level_start_step(s, w, (input, tricks, &go), &start, dt, x, rider_dead);
+            let scoring = (cached, raises_descent);
+            return level_start_step(s, w, (input, tricks, &go), (&start, scoring), dt, x, rider_dead);
         }
         None => false,
     };
@@ -319,45 +335,37 @@ fn step_after_dispatch(
         s.ice_axe.enter_gameplay();
     }
     let (before, goofy_before) = (s.state, s.goofy);
+    let in_air = s.in_air();
     s.reentry = None;
-    if enter_gameplay {
+    let (carving, taken) = if enter_gameplay {
         s.tricks.fresh_ride();
         conduit_init(s, w, dt);
+        (None, true)
     } else {
-        transition(s, w, raw_stick, dt, x.graph.is_some());
-    }
+        transition(s, w, raw_stick, dt, x.graph.is_some())
+    };
     let air_node = |st: RideState| matches!(st, RideState::Airborne | RideState::Jump);
-    if air_node(s.state) && s.heli_trick.is_none() && !s.janked.janked && (enter_gameplay || !air_node(before)) {
-        s.tricks.enter_air_node(s.state == RideState::Jump);
-    }
-    if s.janked.janked && air_node(s.state) && s.heli_trick.is_none() {
-        s.tricks.leave_air_node();
-    }
-    if s.state == RideState::Airborne && before != RideState::Airborne && !s.janked.janked && s.heli_trick.is_none() {
-        let correcting = matches!(s.landing.uber_recovery, UberRecovery::Hop(h) if h < UBER_RECOVER_HOP_TICKS);
-        wingsuit_flow::transition(s, w, correcting);
+    if enter_gameplay && air_node(s.state) && s.heli_trick.is_none() {
+        if s.janked.janked {
+            enter_janked_in_air(s);
+        } else {
+            s.tricks.enter_air_node(s.state == RideState::Jump);
+        }
     }
     s.on_ground = s.state == RideState::Riding;
-    if !enter_gameplay && !s.janked.janked && before != RideState::Riding && s.state == RideState::Riding {
-        touchdown(s, w, dt);
+    if let Some(uber) = carving {
+        carving_first_update(s, w, uber, dt);
     }
     let running = x.graph.as_deref().map(|g| g.running_nodes(dt));
-    let (dp, root, simulated) = if s.heli_trick.is_some() {
-        heli_trick::motion(s, w, input, before, dt, running.as_deref())
-    } else if s.janked.janked && !s.state.is_wingsuit() && s.get_going.is_none() {
-        janked_motion(s, w, input, before, dt, running.as_deref())
-    } else if s.state.is_wingsuit() || (s.state == RideState::Airborne && s.wingsuit.blend.is_some()) {
-        let (dp, root) = wingsuit_flow::motion(s, w, input, before, (recovery_input, x.flow.track_finished), dt);
-        (dp, root, wingsuit_flow::WINGSUIT_CLASSES)
-    } else if s.get_going.is_some() {
-        get_going_motion(s, w, input, (recovery_input, x.flow.track_finished), before, dt, running.as_deref())
-    } else {
-        match s.state {
-            RideState::Riding => (ride(s, w, input, (recovery_input, x.flow.track_finished), dt), None, CARVING),
-            RideState::Airborne | RideState::Jump => (air(s, w, input, before, dt), None, AERIAL),
-            RideState::WingsuitEnter | RideState::WingsuitFly | RideState::WingsuitExit => (Vec3::ZERO, None, AERIAL),
-        }
+    s.aerial_correction_pending = false;
+    let rc = wingsuit_flow::RestContext {
+        in_air,
+        flags: (recovery_input, x.flow.track_finished),
+        stick: raw_stick,
+        graph: x.graph.is_some(),
+        running: running.as_deref(),
     };
+    let (dp, root, simulated) = node_motion(s, w, input, &rc, dt);
     let riding_node = s.state == RideState::Riding && s.get_going.is_none();
     if !riding_node || s.reentry.is_some() {
         s.tricks.leave_riding_node();
@@ -365,18 +373,24 @@ fn step_after_dispatch(
     if riding_node {
         s.tricks.riding_node_update(dt);
     }
-    let mirror_rebuild =
-        s.goofy != goofy_before && air_node(before) && air_node(s.state) && !s.janked.janked && s.heli_trick.is_none();
+    let mirror_rebuild = s.goofy != goofy_before
+        && !taken
+        && air_node(before)
+        && air_node(s.state)
+        && !s.janked.janked
+        && s.heli_trick.is_none();
     if mirror_rebuild {
         s.tricks.mirror_rebuild(s.state == RideState::Jump);
     }
+    let jump_start_air =
+        s.state == RideState::Jump && s.jump.take_off && in_air && !s.jump_airborne && !s.janked.janked;
     let jump_end = JUMP_END_WINDOW_TICKS - (s.jump_ticks - dt) < dt;
-    if s.state == RideState::Jump && !s.jump_airborne && !mirror_rebuild && jump_end {
+    if s.state == RideState::Jump && !s.jump_airborne && !mirror_rebuild && (jump_end || jump_start_air) {
         s.tricks.enter_jump_airborne();
     }
-    let air_tricks_left = if mirror_rebuild { Some(dt) } else { air_tricks_ticks(s, dt) };
-    if s.state == RideState::Jump && (mirror_rebuild || jump_end) {
-        s.jump_airborne = true;
+    let air_tricks_left = if mirror_rebuild || jump_start_air { Some(dt) } else { air_tricks_ticks(s, dt) };
+    if s.state == RideState::Jump && (mirror_rebuild || jump_end || jump_start_air) {
+        (s.jump_airborne, s.state_airborne) = (true, true);
     }
     if !s.janked.janked && s.heli_trick.is_none() && air_node(s.state) {
         s.tricks.air_node_update(dt);
@@ -427,11 +441,14 @@ fn step_after_dispatch(
         Some(g) => {
             let layer = aerial_layer.as_deref().unwrap_or(&[]);
             let carving = simulated.contains(&"CarvingControllerAsset");
-            let ground =
-                g.ground_joint().filter(|_| carving).map(|j| (j, s.alignment * Vec3::Y * s.carving.riding_height));
+            let ground = g
+                .ground_joint()
+                .filter(|_| carving)
+                .map(|j| (j, s.alignment * Vec3::Y * s.carving.riding_height, carving_trajectory(s)));
             let physics = step_physics(s.traj_orientation, dp, rig_op_rotation(s, root), simulated, layer, ground);
             s.tricks.left_capture(&g.path_nodes());
             g.update_controllers(s, input, tricks, &start, dt, Some(physics));
+            s.transition_correction = g.transition_correction();
             s.tricks.left_step(Some(g.updated_nodes()), dt);
             audio_tags = g.take_audio_tags();
             resolve_root_motion(s, g.root_motion(), (dp, root), dt)
@@ -486,14 +503,7 @@ fn step_after_dispatch(
         }
         s.board_particle.recover_tag(s.graph.recover_ticks);
     }
-    let mut ctx = scoring_context(s, w, cached);
-    ctx.death_by_death_plane = !raises_descent;
-    ctx.force_descent_in_air = x.flow.force_descent_in_air;
-    ctx.track_finished = x.flow.track_finished;
-    if let Some(r) = &x.rewind {
-        r.apply_to(&mut ctx);
-    }
-    score(s, w, input, &ctx, dt);
+    scoring_op(s, w, input, (cached, raises_descent), &x, dt);
     if s.tricks.script_tags().bail_exit {
         on_bail_exit(s);
     }
@@ -505,7 +515,67 @@ fn step_after_dispatch(
     s.heading = (s.alignment * Vec3::X).try_normalize().unwrap_or(s.heading);
     s.position = s.board_point();
     s.stick_prev = raw_stick;
-    (StepEvents { rider_dead, race_start }, true)
+    let rider_land = s.msg_rider_land.take();
+    (StepEvents { rider_dead, race_start, rider_land }, true)
+}
+
+pub(super) fn node_motion(
+    s: &mut RiderState,
+    w: &World,
+    input: &Input,
+    rc: &wingsuit_flow::RestContext,
+    dt: f32,
+) -> (Vec3, Option<Quat>, &'static [&'static str]) {
+    if s.heli_trick.is_some() {
+        return heli_trick::motion(s, w, input, rc, dt);
+    }
+    if s.janked.janked && !s.state.is_wingsuit() && s.get_going.is_none() {
+        let out = janked_motion(s, w, input, dt, rc.running);
+        if s.state == RideState::Riding {
+            return match wingsuit_flow::riding_chain(s, w, input, rc.in_air, dt, out.0) {
+                Some((dp, root)) => (dp, Some(root), wingsuit_flow::WINGSUIT_CLASSES),
+                None => out,
+            };
+        }
+        return out;
+    }
+    if wingsuit_flow::blends_motion(s) {
+        let (dp, root) = wingsuit_flow::motion(s, w, input, rc, dt);
+        return (dp, root, wingsuit_flow::WINGSUIT_CLASSES);
+    }
+    let out = if s.get_going.is_some() {
+        get_going_motion(s, w, input, rc.flags, dt, rc.running)
+    } else {
+        match s.state {
+            RideState::Riding => (ride(s, w, input, rc.flags, dt), None, CARVING),
+            RideState::Airborne | RideState::Jump => (air(s, w, input, dt), None, AERIAL),
+            RideState::WingsuitEnter | RideState::WingsuitFly | RideState::WingsuitExit => (Vec3::ZERO, None, AERIAL),
+        }
+    };
+    if s.state == RideState::Riding && s.get_going.is_none() {
+        match wingsuit_flow::riding_chain(s, w, input, rc.in_air, dt, out.0) {
+            Some((dp, root)) => (dp, Some(root), wingsuit_flow::WINGSUIT_CLASSES),
+            None => out,
+        }
+    } else {
+        wingsuit_flow::update_chain(s, w, input, rc.in_air, dt);
+        out
+    }
+}
+
+pub(super) fn rest_motion(
+    s: &mut RiderState,
+    w: &World,
+    input: &Input,
+    rc: &wingsuit_flow::RestContext,
+    rest: f32,
+) -> (Vec3, Option<Quat>, &'static [&'static str]) {
+    let (carving, _) = transition(s, w, rc.stick, rest, rc.graph);
+    s.on_ground = s.state == RideState::Riding;
+    if let Some(uber) = carving {
+        carving_first_update(s, w, uber, rest);
+    }
+    node_motion(s, w, input, rc, rest)
 }
 
 fn on_bail_exit(s: &mut RiderState) {
@@ -533,12 +603,27 @@ pub fn finish_force_stop(s: &mut RiderState, t: &Tuning, track_finished: bool, d
     }
 }
 
+fn scoring_op(s: &mut RiderState, w: &World, input: &Input, at: ScoringAt, x: &StepContext, dt: f32) {
+    let (cached, raises_descent) = at;
+    let mut ctx = scoring_context(s, w, cached);
+    ctx.death_by_death_plane = !raises_descent;
+    ctx.force_descent_in_air = x.flow.force_descent_in_air;
+    ctx.track_finished = x.flow.track_finished;
+    ctx.nis_active = x.flow.nis_active || s.start.is_some();
+    if let Some(r) = &x.rewind {
+        r.apply_to(&mut ctx);
+    }
+    score(s, w, input, &ctx, dt);
+}
+
+type ScoringAt = ((Vec3, Vec3, Vec3), bool);
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn level_start_step(
     s: &mut RiderState,
     w: &World,
     (input, tricks, go): (&Input, &TrickInput, &GoInputs),
-    start: &StepStart,
+    (start, scoring): (&StepStart, ScoringAt),
     dt: f32,
     mut x: StepContext,
     rider_dead: Option<RiderDead>,
@@ -553,6 +638,10 @@ pub(super) fn level_start_step(
         .intro
         .as_ref()
         .map_or_else(Vec::new, |i| i.game_state_events().into_iter().map(|(t, e)| (t.clone(), e)).collect());
+    let mut warp_saved = s.warped_this_frame;
+    for &e in ls.idle_tag_events() {
+        crate::levelstart::IDLE_WARP_TAG.on(e, &mut s.warped_this_frame, &mut warp_saved);
+    }
     for (t, e) in tags {
         let w = match e {
             crate::tags::TagEvent::Apply(w) | crate::tags::TagEvent::Leave(w) => w,
@@ -560,6 +649,11 @@ pub(super) fn level_start_step(
         };
         let ws = &mut s.wingsuit;
         match (t.state.as_str(), t.float) {
+            ("BLN_WarpedThisFrame", false) => {
+                let reset = t.reset_on_leave.then_some(t.default != 0.0);
+                let tag = crate::tags::BoolTag { value: t.value != 0.0, mode: t.mode, reset };
+                tag.on(e, &mut s.warped_this_frame, &mut warp_saved);
+            }
             ("BLN_State_Wingsuit", false) => {
                 let reset = t.reset_on_leave.then_some(t.default != 0.0);
                 let tag = crate::tags::BoolTag { value: t.value != 0.0, mode: t.mode, reset };
@@ -603,6 +697,7 @@ pub(super) fn level_start_step(
     let (dp, root) = match x.graph.as_deref_mut() {
         Some(g) => {
             g.update_controllers(s, input, tricks, start, dt, None);
+            s.transition_correction = g.transition_correction();
             audio_tags = g.take_audio_tags();
             if matches!(phase, Phase::Idle { .. }) {
                 (dp, root)
@@ -628,6 +723,7 @@ pub(super) fn level_start_step(
     if let Some(ls) = s.start.as_mut() {
         ls.tags(go);
     }
+    scoring_op(s, w, input, scoring, &x, dt);
     spq(s, w, dt, None);
     s.traj_cached_prev = s.traj_cached;
     s.traj_cached = s.traj;

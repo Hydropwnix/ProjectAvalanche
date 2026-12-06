@@ -167,8 +167,8 @@ impl Launcher {
             let can_join = running && self.data_state.is_complete() && !self.running();
             if widgets::button(ui, "Join with the game", Kind::Plain, can_join).clicked() {
                 let server = Listen::join_address(self.settings.host.port);
-                let inv = command::game_joining(&self.settings, &self.settings.big_root(), server);
-                self.start(&ctx, &inv, crate::jobs::Program::Game);
+                let big = self.settings.big_root();
+                self.start_game(&ctx, |s, id| command::game_joining(s, &big, id, server));
             }
         });
         rows::group(ui, "Output", None);
@@ -215,10 +215,13 @@ impl Launcher {
         rows::text_field(ui, row("Server name"), &mut h.name, Field { chars: 40, password: false, hint: "" }, detail);
         match &drops {
             Some(Ok(list)) => {
-                let now = h.drop.clone();
+                let now = match list.title(&h.drop) {
+                    t if t == h.drop || t.ends_with(&format!("({})", h.drop)) => t.to_string(),
+                    t => format!("{t} ({})", h.drop),
+                };
                 let detail =
                     || Detail::new("Drop").text("The drop the server hosts.").now(now, None).applies(HOST_APPLIES);
-                rows::pick(ui, row("Drop"), &mut h.drop, list, |d| d.clone(), detail);
+                rows::pick(ui, row("Drop"), &mut h.drop, &list.ids, |d| list.title(d).to_string(), detail);
             }
             Some(Err(e)) => {
                 let text = format!("The drops do not read: {e}");
@@ -322,7 +325,8 @@ impl Launcher {
             }
         };
         let h = &self.settings.host;
-        let text = match host::config_text(h, map.as_ref()) {
+        let tu = host::title_update_folder(&crate::settings::app_dir());
+        let text = match host::config_text(h, map.as_ref(), tu.as_deref()) {
             Ok(t) => t,
             Err(e) => {
                 self.host.note = Some((false, e));

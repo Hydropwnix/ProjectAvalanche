@@ -6,7 +6,7 @@ const CLIENT_DEFS: &str = include_str!("../../../../ssx-script/defs/ssx-api1-cli
 
 fn manifest(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -35,7 +35,7 @@ include = ["lib/*.luau"]
     )
 }
 
-const GATE_TOML: &str = r##"# A gate of this package (every key: Docs/architecture/content.md §19.2): the port's built-in gate shape, 20 m wide.
+const GATE_TOML: &str = r##"# A gate of this package (every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Client-Script-API#marker-files): the port's built-in gate shape, 20 m wide.
 shape = "gate"
 size = 20.0
 color = "#FF6030E0"
@@ -54,7 +54,7 @@ fn main_luau(name: &str) -> String {
     format!(
         r#"-- A gate course laid ahead of the rider as it rides (lib/course.luau), timed on the HUD; each scored trick with its
 -- points, a big trick and a big landing in the HUD's message. The API: types/ssx-api1-client.d.luau (luau-lsp),
--- Docs/architecture/scripting.md. draw.text draws in the game's font (a character it lacks shows as ?).
+-- https://github.com/MnkyArts/ProjectAvalanche/wiki/Client-Script-API. draw.text draws in the game's font (a character it lacks shows as ?).
 local course = require("lib/course")
 
 local GATES = 10
@@ -177,7 +177,12 @@ end
 function M.passed(c, gate)
     if gate == c.current then
         c.passed += 1
-        advance(c, getRiderState(getLocalRider()))
+        -- the local rider raised the hit, so it has a state; the checker is told so
+        local rider = getLocalRider()
+        local s = if rider then getRiderState(rider) else nil
+        if s then
+            advance(c, s)
+        end
     end
 end
 
@@ -191,16 +196,20 @@ fn readme(name: &str) -> String {
 
 A client script for Project Avalanche: a gate course laid ahead of the rider as it rides, timed on the HUD.
 
-- client/main.luau: the events it handles (onClientRender draws the timer, onClientMarkerHit counts a gate,
+- client/init.luau: the events it handles (onClientRender draws the timer, onClientMarkerHit counts a gate,
   onClientTrick and onClientRiderLand show a trick and a big landing).
-- lib/course.luau: the course (a module the main script requires).
+- lib/course.luau: the course (a module the main script requires: `require("lib/course")`).
 - markers/gate.toml: the package's own gate (the port's gate shape, its colour and the sound it plays when passed).
 - types/ssx-api1-client.d.luau: the API's type definitions for your editor.
 
 Type checking is your editor's: the game compiles the scripts (syntax) but does not type-check them (Luau's type
 checker is not part of the game). With luau-lsp, check a script against the definitions:
 
-    luau-lsp analyze --platform=standard --definitions=@ssx=types/ssx-api1-client.d.luau client/main.luau
+    luau-lsp analyze --platform=standard --definitions=@ssx=types/ssx-api1-client.d.luau client/init.luau lib/course.luau
+
+The game finds a module from the package's root (`require("lib/course")` is lib/course.luau wherever the requiring
+script is); luau-lsp finds it from the requiring file's folder, except for a file named init.luau, whose folder's
+parent it starts from. A script that requires modules is therefore client/init.luau here: both find lib/course.luau.
 
 Check the package with `ssx-assets mod check <folder>` (it compiles every script and resolves every `require`), pack
 it with `ssx-assets mod pack <folder>`, install it from the launcher's Mods page. While you write it,
@@ -217,7 +226,7 @@ pub fn script(root: &Path, name: &str) -> Result<()> {
     for dir in ["client", "lib", "markers", "types"] {
         std::fs::create_dir(root.join(dir))?;
     }
-    std::fs::write(root.join("client/main.luau"), main_luau(name))?;
+    std::fs::write(root.join("client/init.luau"), main_luau(name))?;
     std::fs::write(root.join("lib/course.luau"), COURSE_LUAU)?;
     std::fs::write(root.join("markers/gate.toml"), GATE_TOML)?;
     std::fs::write(root.join("types/ssx-api1-client.d.luau"), CLIENT_DEFS)?;

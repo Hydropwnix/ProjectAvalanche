@@ -3,6 +3,7 @@ use std::sync::{Arc, Weak};
 
 use ssx_formats::gfx::text::Font;
 
+use super::faux::Faux;
 use super::glyph::{GlyphRaster, Rasterized, TEXTURE_SIZE, rasterize_glyph};
 use super::glyph_filter::{BlurRows, GlyphFilter, rasterize_filtered};
 use crate::tess::Mesh;
@@ -78,7 +79,7 @@ pub struct RasterGlyph {
 // game's cache is one 1024² texture (0x82726538), and a full cache ends the glyph run.
 pub const MAX_ATLAS_HEIGHT: u32 = 8192;
 
-type GlyphKey = (usize, usize, u16, Option<GlyphFilter>);
+type GlyphKey = (usize, usize, u16, Faux, Option<GlyphFilter>);
 
 #[derive(Clone, Debug, Default)]
 pub struct GlyphCache {
@@ -98,8 +99,9 @@ pub enum CachedGlyph {
 }
 
 impl GlyphCache {
-    pub fn glyph(&mut self, font: &Arc<Font>, index: usize, size: u16) -> CachedGlyph {
-        self.entry(font, (Arc::as_ptr(font) as usize, index, size, None), |_| (rasterize_glyph(font, index, size), 1.0))
+    pub fn glyph(&mut self, font: &Arc<Font>, index: usize, size: u16, faux: Faux) -> CachedGlyph {
+        let key = (Arc::as_ptr(font) as usize, index, size, faux, None);
+        self.entry(font, key, |_| (rasterize_glyph(font, index, size, faux), 1.0))
     }
 
     pub fn begin_frame(&mut self) {
@@ -120,7 +122,7 @@ impl GlyphCache {
         ratio: f32,
         screen: f32,
     ) -> CachedGlyph {
-        let key = (Arc::as_ptr(font) as usize, index, size, Some(filter));
+        let key = (Arc::as_ptr(font) as usize, index, size, filter.faux(), Some(filter));
         self.entry(font, key, |c| rasterize_filtered(font, index, size, &filter, ratio, screen, &mut c.blur))
     }
 

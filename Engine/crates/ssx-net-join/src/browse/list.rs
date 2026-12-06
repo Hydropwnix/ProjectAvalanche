@@ -43,6 +43,7 @@ pub struct Summary {
     pub tags: Vec<String>,
     pub region: String,
     pub resources: ssx_net_proto::resources::ResourceSummary,
+    pub title_update: Option<ssx_net_proto::TitleUpdate>,
 }
 
 impl Summary {
@@ -109,6 +110,7 @@ impl Entry {
                 tags: listed.map(|l| l.tags.clone()).unwrap_or_default(),
                 region: listed.map(|l| l.region.clone()).unwrap_or_default(),
                 resources: i.resources.clone(),
+                title_update: i.title_update,
             },
             (None, Some(l)) => Summary {
                 name: l.name.clone(),
@@ -121,6 +123,7 @@ impl Entry {
                 tags: l.tags.clone(),
                 region: l.region.clone(),
                 resources: l.resources.clone(),
+                title_update: l.title_update,
             },
             (None, None) => return None,
         };

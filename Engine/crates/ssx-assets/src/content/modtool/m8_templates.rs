@@ -9,7 +9,8 @@ const COURSE: &str = include_str!("../../../../../assets/templates/map/maps/cour
 
 fn manifest(name: &str, description: &str, map: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §22).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its map: https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Map
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -32,7 +33,7 @@ priority = 0
 const MAP_README: &str = r#"# A map
 
 `map.toml` names the scene `maps/course.gltf`; its nodes say what they are by their glTF `extras`
-(Docs/architecture/content.md §22.3, Docs/architecture/modding.md §6.2):
+(https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Map):
 
 - `slope` (`ava_type` "terrain", `ava_surface` "groomed"): the ground, 60 m wide, 360 m long, falling along +Z.
 - `rail` ("rail", "metal"): a grindable rail beside the line.
@@ -47,16 +48,17 @@ const MAP_README: &str = r#"# A map
   spawn from the first, a survive-to-death run's pickup lands at the second after the finish (survive to death needs
   it). With `intro = "spawn"` (as made) they are not flown.
 - `flare` ("prop", `ava_object` "ssx:object/markerflare_sml_red_gameobject"): a marker flare of the disc beside the
-  line, an entity: its controller pushes it away from a rider passing within 2.5 m (Docs/architecture/content.md §29).
+  line, an entity: its controller pushes it away from a rider passing within 2.5 m.
 
-How it is drawn in the game (Docs/architecture/content.md §24): terrain and rails with a terrain material of the
+How it is drawn in the game: terrain and rails with a terrain material of the
 disc (`ava_material` "ssx:material/<name>" on the node; `terrain_default_mat` by default, `terrain_rail_red_mat` on a
 rail), a prop with its own mesh with its glTF material or `ava_material` naming a material of the package or the
 disc; `midground` in `map.toml` shows a disc track's distant mountains around a new track. The game lists the map on
 its Maps page.
 
-Edit the scene in Blender (or any glTF 2.0 editor: keep the extras), then `ssx-assets mod check <folder>`. Ride it
-headless: `cargo run --release -p ssx-physics --example ride_sim -- <big root> --map <folder>`.
+Edit the scene in Blender (or any glTF 2.0 editor: keep the extras), then `ssx-assets mod check <folder>`. Ride it:
+start the game with `--mod-dev <folder>` (or install the package), open Maps on the Project Avalanche menu, pick the
+map and a mode.
 "#;
 
 pub(super) fn map(root: &Path, name: &str) -> Result<()> {
@@ -71,7 +73,8 @@ pub(super) fn map(root: &Path, name: &str) -> Result<()> {
 
 fn gamemode_manifest(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §26).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its gamemode: https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Gamemode
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -102,17 +105,16 @@ const GAMEMODE_README: &str = r#"# A gamemode
 `gamemodes/gully_race.toml` races the map of this package (`map.toml`, its scene `maps/course.gltf`: the map
 template's) against the clock for medals: its event type `race_ghosts` (the disc's Explore race), three targets in
 seconds (gold, silver, bronze: the medal board a run is ranked on) and a time limit. Every key:
-Docs/architecture/content.md §26.
+https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Gamemode
 
 The rules are data: the game and a server run them without a script. The Maps page lists the map with its built-in
 modes (`map.toml` `modes`) and this gamemode; left / right choose the mode, A rides it. The results show the medal and
 your best, kept in your profile (`<save>.mods.toml`).
 
-Edit the targets after riding the course: `cargo run --release -p ssx-physics --example ride_sim -- <big root> --map
-<folder> --mode <name>:gamemode/gully_race` prints the test player's time and the medal. Then `ssx-assets mod check
-<folder>`.
+Edit the targets after riding the course: start the game with `--mod-dev <folder>` (or install the package), ride
+the gamemode from the Maps page and read your time on the results. Then `ssx-assets mod check <folder>`.
 
-`server/main.luau` adds to the rules (Docs/architecture/scripting.md §16): each gate's time against your best run on
+`server/main.luau` adds to the rules (https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Gamemode): each gate's time against your best run on
 the HUD, a solo run that falls `give_up_s` seconds (`[settings]`) behind the best at a gate ended, a faster finish kept
 as the new best in the package's storage. In single player it runs in the game's local script host, on a server as one
 of its resources. The server API's definitions are in `types/`; the map's next gate is drawn by the game.
@@ -180,7 +182,7 @@ pub(super) fn layout(name: &str, drop: &str, big: &Path) -> Result<Vec<(String, 
         nodes.join(",")
     )?;
     let map_toml = format!(
-        "# A layout on the disc drop {id} ({} drop {}; every key: Docs/architecture/content.md §22.3).\n[map]\n\
+        "# A layout on the disc drop {id} ({} drop {}; every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Map).\n[map]\n\
          title = \"Layout on {}\"\nscene = \"maps/layout.gltf\"\nbase = \"{id}\"\nmodes = [\"race\", \"freeride\"]\n",
         base.track, base.index, base.ui_drop
     );
@@ -190,8 +192,9 @@ pub(super) fn layout(name: &str, drop: &str, big: &Path) -> Result<Vec<(String, 
          drop's start locator on {} — move them, or delete all but slot 0) and an empty where the drop's end locator \
          stands. Add collision (`ava_type` \"collision\" with `ava_surface`), placed objects (\"prop\" with \
          `ava_object`), checkpoints, named triggers, death volumes, markers; a \"finish\" replaces the drop's end \
-         (Docs/architecture/content.md §22.3). A layout adds no terrain and no boundary.\n\nRide it headless: \
-         `cargo run --release -p ssx-physics --example ride_sim -- <big root> --map <folder>`.\n",
+         (https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Map). A layout adds no terrain and no boundary.\n\nRide it: start the game with \
+         `--mod-dev <folder>` (or install the package), open Maps on the Project Avalanche menu, pick the map and a \
+         mode.\n",
         base.track
     );
     Ok(vec![

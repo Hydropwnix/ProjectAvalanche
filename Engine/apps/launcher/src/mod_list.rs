@@ -15,6 +15,8 @@ pub struct Snapshot {
     pub report: Option<ModsReport>,
     pub unknown: Vec<(String, ContentId)>,
     pub base: bool,
+    pub records: crate::mods_record::Records,
+    pub record_note: Option<String>,
     pub seconds: f64,
 }
 
@@ -97,12 +99,27 @@ fn snapshot(app_dir: &Path, big_root: Option<PathBuf>) -> Snapshot {
         unknown = found;
         report = Some(r);
     }
-    Snapshot { list, rows, report, unknown, base, seconds: start.elapsed().as_secs_f64() }
+    let (records, record_note) = crate::mods_record::Records::read(app_dir);
+    Snapshot { list, rows, report, unknown, base, records, record_note, seconds: start.elapsed().as_secs_f64() }
 }
 
 impl ModsPage {
     pub fn busy(&self) -> bool {
         self.job.is_some() || self.install.is_some()
+    }
+
+    pub fn installed(&self) -> crate::mods_plan::Installed {
+        let mut installed = crate::mods_plan::Installed::default();
+        for row in self.snapshot.as_ref().map(|s| s.rows.as_slice()).unwrap_or_default() {
+            if let Ok(m) = &row.package {
+                installed.insert(&m.resource.name, m.resource.version);
+            }
+        }
+        installed
+    }
+
+    pub fn records(&self) -> Option<&crate::mods_record::Records> {
+        self.snapshot.as_ref().map(|s| &s.records)
     }
 
     pub fn refresh(&mut self, ctx: &egui::Context, app_dir: PathBuf, big_root: Option<PathBuf>) {
@@ -195,7 +212,21 @@ impl ModsPage {
         if let Some(s) = self.snapshot.as_mut() {
             s.rows.retain(|r| r.folder != folder);
         }
+        self.drop_record(app_dir, folder);
         self.write(app_dir)
+    }
+
+    fn drop_record(&mut self, app_dir: &Path, folder: &str) {
+        let had = self.snapshot.as_ref().is_some_and(|s| s.records.get(folder).is_some());
+        if !had {
+            return;
+        }
+        if let Some(s) = self.snapshot.as_mut() {
+            s.records.remove(folder);
+        }
+        if let Err(e) = crate::mods_record::forget(app_dir, folder) {
+            self.message = Some((false, format!("where the mods came from was not written: {e}")));
+        }
     }
 
     pub fn remove(&mut self, app_dir: &Path, folder: &str, permanently: bool) -> bool {
@@ -203,7 +234,7 @@ impl ModsPage {
         let done = if permanently {
             std::fs::remove_dir_all(&path).map_err(|e| e.to_string())
         } else {
-            trash::delete(&path).map_err(|e| e.to_string())
+            crate::system_trash::delete(&path)
         };
         match done {
             Ok(()) => {
@@ -225,60 +256,76 @@ impl ModsPage {
     pub fn start_install(&mut self, ctx: &egui::Context, app_dir: PathBuf, package: PathBuf, replace: bool) {
         self.message = None;
         self.remarks = Remarks::default();
-        self.install =
-            Some(Background::spawn(ctx, move || match modtool::install(&package, &app_dir, replace, false) {
-                Ok(done) => {
-                    let r = &done.manifest.resource;
-                    let title = if r.title.is_empty() { r.name.clone() } else { r.title.clone() };
-                    let index = if done.indexed { "; its content index matched" } else { "" };
-                    let mut lines = vec![format!(
-                        "Installed {title} {} ({} files{index}) and switched it on.",
-                        r.version, done.files
-                    )];
-                    let notes = Remarks::of(&done.findings);
-                    lines.extend(notes.kept.iter().take(INLINE_REMARKS).cloned());
-                    if notes.count > INLINE_REMARKS {
-                        lines.push(format!(
-                            "… and {} more remarks (listed under \"Remarks of the install\" below)",
-                            notes.count - INLINE_REMARKS
-                        ));
-                    }
-                    if let Some((_, aside)) = &done.previous {
-                        if let Err(e) = trash::delete(aside) {
-                            match std::fs::remove_dir_all(aside) {
-                                Ok(()) => lines.push(format!("the replaced version was deleted (no trash: {e})")),
-                                Err(e2) => {
-                                    lines.push(format!("the replaced version stays in {}: {e2}", aside.display()))
-                                }
-                            }
-                        } else {
-                            lines.push("the replaced version is in the trash".into());
-                        }
-                    }
-                    InstallEnd::Done(lines, notes)
+        self.install = Some(Background::spawn(ctx, move || match install_now(&package, &app_dir, replace) {
+            Ok(done) => {
+                let mut lines = done.lines;
+                if let Err(e) = crate::mods_record::forget(&app_dir, &done.folder) {
+                    lines.push(format!("(where the mod came from is not forgotten: {e})"));
                 }
-                Err(e) => match e.downcast_ref::<InstallError>() {
-                    Some(InstallError::Exists { name, version, .. }) => InstallEnd::Exists {
-                        package,
-                        name: name.clone(),
-                        installed: version.map_or_else(|| "(unreadable)".to_string(), |v| v.to_string()),
-                    },
-                    _ => InstallEnd::Failed(format!("{e:#}")),
-                },
-            }));
+                InstallEnd::Done(lines, done.remarks)
+            }
+            Err(InstallFail::Exists { package, name, installed }) => InstallEnd::Exists { package, name, installed },
+            Err(InstallFail::Failed(e)) => InstallEnd::Failed(e),
+        }));
     }
 }
 
-pub fn open_folder(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let program = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
+pub struct InstalledNow {
+    pub lines: Vec<String>,
+    pub remarks: Remarks,
+    pub folder: String,
+}
+
+#[derive(Debug)]
+pub enum InstallFail {
+    Exists { package: PathBuf, name: String, installed: String },
+    Failed(String),
+}
+
+pub fn install_now(package: &Path, app_dir: &Path, replace: bool) -> Result<InstalledNow, InstallFail> {
+    let done = match modtool::install(package, app_dir, replace, false) {
+        Ok(done) => done,
+        Err(e) => {
+            return Err(match e.downcast_ref::<InstallError>() {
+                Some(InstallError::Exists { name, version, .. }) => InstallFail::Exists {
+                    package: package.to_path_buf(),
+                    name: name.clone(),
+                    installed: version.map_or_else(|| "(unreadable)".to_string(), |v| v.to_string()),
+                },
+                _ => InstallFail::Failed(format!("{e:#}")),
+            });
+        }
     };
-    std::process::Command::new(program).arg(dir).spawn().map(drop).map_err(|e| format!("{program}: {e}"))
+    let r = &done.manifest.resource;
+    let title = if r.title.is_empty() { r.name.clone() } else { r.title.clone() };
+    let index = if done.indexed { "; its content index matched" } else { "" };
+    let mut lines = vec![format!("Installed {title} {} ({} files{index}) and switched it on.", r.version, done.files)];
+    if let (Some(told), Some(key)) = (done.manifest.told(), done.manifest.told_key()) {
+        lines.push(format!("What it can do: {told}"));
+        let settings = app_dir.join("settings.json");
+        if let Err(e) = ssx_assets::mods_told::record(&settings, &r.name, &key) {
+            lines.push(format!("(the game will tell it again: {e})"));
+        }
+    }
+    let notes = Remarks::of(&done.findings);
+    lines.extend(notes.kept.iter().take(INLINE_REMARKS).cloned());
+    if notes.count > INLINE_REMARKS {
+        lines.push(format!(
+            "… and {} more remarks (listed under \"Remarks of the install\" below)",
+            notes.count - INLINE_REMARKS
+        ));
+    }
+    if let Some((_, aside)) = &done.previous {
+        if let Err(e) = crate::system_trash::delete(aside) {
+            match std::fs::remove_dir_all(aside) {
+                Ok(()) => lines.push(format!("the replaced version was deleted (no trash: {e})")),
+                Err(e2) => lines.push(format!("the replaced version stays in {}: {e2}", aside.display())),
+            }
+        } else {
+            lines.push("the replaced version is in the trash".into());
+        }
+    }
+    Ok(InstalledNow { lines, remarks: notes, folder: done.folder.clone() })
 }
 
 #[cfg(test)]
@@ -319,6 +366,41 @@ mod install_tests {
 
     use ssx_assets::content::modtool::{self, Template, new_package};
     use ssx_content::check::Severity;
+
+    #[test]
+    fn a_manual_install_over_an_index_folder_drops_its_record() {
+        use ssx_assets::content::modtool::{Template, new_package};
+
+        use super::ModsPage;
+        use crate::mods_record::{Record, Records};
+        let root = std::env::temp_dir().join(format!("avalanche-launcher-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let package = new_package("glow", Template::Shader, &root.join("src"), Path::new("")).expect("the template");
+        let app = root.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let mut records = Records::default();
+        records.insert(Record {
+            folder: "glow".into(),
+            name: "glow".into(),
+            repo_id: 7,
+            repo: "someone/glow".into(),
+            version: "0.1.0".into(),
+            sha256: "ab".repeat(32),
+            channel: "release".into(),
+        });
+        records.write(&app).unwrap();
+        let ctx = eframe::egui::Context::default();
+        let mut page = ModsPage::default();
+        page.start_install(&ctx, app.clone(), package, true);
+        let since = std::time::Instant::now();
+        while page.install.is_some() {
+            assert!(since.elapsed() < std::time::Duration::from_secs(120), "the install did not end");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            page.poll();
+        }
+        assert!(Records::read(&app).0.get("glow").is_none(), "a hand install is not the index's");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_shader_mod_installs_with_its_hook_checked() {

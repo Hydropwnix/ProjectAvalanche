@@ -128,6 +128,29 @@ pub struct Helicopter {
     blend: Option<(Option<MoveController>, HeliNode, f32)>,
     nis_last: Option<pose::NisLast>,
     nis_chain: Vec<(crate::nis::SceneRef, f32, f32, bool)>,
+    pub warp_state: WarpState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WarpState {
+    pub this_frame: bool,
+    pub count: u32,
+    request: Option<(Vec3, Quat)>,
+}
+
+impl WarpState {
+    pub fn request(&mut self, p: Vec3, q: Quat) {
+        self.request = Some((p, q));
+    }
+
+    pub fn game_loop(&mut self) -> Option<(Vec3, Quat)> {
+        self.this_frame = false;
+        self.request.take()
+    }
+
+    pub fn end_step(&mut self) {
+        self.count = self.count.wrapping_add(u32::from(self.this_frame));
+    }
 }
 
 impl Helicopter {
@@ -161,14 +184,26 @@ impl Helicopter {
             blend: None,
             nis_last: None,
             nis_chain: intro.chain(),
+            warp_state: WarpState::default(),
         }
     }
 
-    pub fn warp(&mut self, p: Vec3, q: Quat) {
+    pub fn request_warp(&mut self, p: Vec3, q: Quat) {
+        self.warp_state.request(p, q);
+    }
+
+    pub fn game_loop(&mut self) {
+        if let Some((p, q)) = self.warp_state.game_loop() {
+            self.warp(p, q);
+        }
+    }
+
+    fn warp(&mut self, p: Vec3, q: Quat) {
         // TODO(guess): the movement controller's own state (the PID's integral and last error, the facing spring) is kept — the warp writes the pose and game state, not the controller (0x82CFEF60 reaches no controller instance); settle: a read of `BLN_WarpedThisFrame` in `HeliMovementController` 0x82CC20F8 or its subject.
         crate::guess_hit!();
         self.traj = (q, p);
         (self.velocity, self.angular_velocity) = (Vec3::ZERO, Quat::IDENTITY);
+        self.warp_state.this_frame = true;
     }
 
     pub fn nis_active(&self) -> bool {
@@ -268,6 +303,26 @@ fn blend_delta(old: Option<(Vec3, Quat)>, new: Option<(Vec3, Quat)>, w: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warp_state_requests_and_counts() {
+        let mut w = WarpState::default();
+        let target = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_y(0.5));
+        w.request(target.0, target.1);
+        assert_eq!(w.count, 0);
+        w.this_frame = true;
+        assert_eq!(w.game_loop(), Some(target));
+        assert!(!w.this_frame);
+        w.this_frame = true;
+        w.end_step();
+        assert_eq!((w.game_loop(), w.this_frame), (None, false));
+        w.end_step();
+        assert_eq!(w.count, 1);
+        w.count = u32::MAX;
+        w.this_frame = true;
+        w.end_step();
+        assert_eq!(w.count, 0);
+    }
 
     fn grid(cells: Vec<f32>, w: usize, h: usize) -> HeightGrid {
         HeightGrid {

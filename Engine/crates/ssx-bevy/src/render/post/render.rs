@@ -243,6 +243,15 @@ fn quarter_size(size: UVec2) -> UVec2 {
     (size + UVec2::splat(3)) / 4
 }
 
+fn view_uniform(mut u: PostUniform, levels: PostLevels, size: UVec2) -> PostUniform {
+    let q = quarter_size(size);
+    u.sizes = UVec4::new(size.x, size.y, q.x, q.y);
+    if !levels.bloom_drawn() {
+        u.bloom.z = 0.0;
+    }
+    u
+}
+
 fn create_targets(device: &RenderDevice, size: UVec2) -> ViewTargets {
     let q = quarter_size(size);
     let sized = |label: &'static str, format: TextureFormat, q: UVec2| {
@@ -320,14 +329,7 @@ fn prepare_targets(
         }
         let Some(t) = targets.0.get_mut(&entity) else { continue };
         let q = quarter_size(size);
-        let mut u = settings.uniform;
-        u.sizes = UVec4::new(size.x, size.y, q.x, q.y);
-        if !levels.bloom_drawn() {
-            u.bloom.z = 0.0;
-        }
-        if !levels.post {
-            u.grade.x = 0.0;
-        }
+        let mut u = view_uniform(settings.uniform, levels, size);
         let base = adapt.begin(&device, &queue, q, &t.adapted, t.fresh);
         // TODO(guess): the port's view counts as "sky not ready" until it first draws a complete scene (no pipeline compiling, meshes spawned): the adaptation runs toward black (L = 1) as main.scrape's `ifnot skyrenderobj ready` draws black, later it adapts every frame (until 2026-10-21 the port cleared it on every frame with a pipeline compiling: a bright second mid-ride); settle: the sky render object's ready test and how long a level's loading frames run the scrape.
         let starting = loading && !t.complete;
@@ -555,12 +557,12 @@ fn post_chain(
     let composite_bg = final_bg("ssx_post_composite", if levels.fxaa_drawn() { &t.frame_aa } else { &t.frame });
     fullscreen_pass(&mut ctx, "ssx_post_tonemap", &t.frame, tonemap, &tonemap_bg);
     if let Some(tonemap_buffer) = shader_buffers.get(&LDR_TONEMAP_BUFFER)
-        && !ldr.pre.items.is_empty()
+        && !(ldr.pre.items.is_empty() && ldr.post.items.is_empty())
     {
         let tonemap = &tonemap_buffer.buffer;
         ctx.command_encoder().copy_buffer_to_buffer(&t.exposure, 8, tonemap, LDR_TONEMAP_EXPOSURE_OFFSET, 4);
-        draw_ldr_translucents(world, &mut ctx, &ldr.pre, LDR_PIPELINE_LABEL, view_entity, depth, &t.frame);
     }
+    draw_ldr_translucents(world, &mut ctx, &ldr.pre, LDR_PIPELINE_LABEL, view_entity, depth, &t.frame);
     let fxaa = levels.fxaa_drawn().then(|| {
         let bind = binds.get(
             &device,
@@ -793,5 +795,33 @@ fn draw_ldr_translucents(
     });
     if let Err(e) = phase.render(&mut pass, world, view_entity) {
         error!("{label} pass: {e:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loaded() -> PostUniform {
+        PostUniform {
+            exposure: Vec4::new(1.0, 0.18, 0.5, 0.0),
+            bloom: Vec4::new(-1.5, 0.3, 1.0, 0.0),
+            blur_h_samples: Vec4::new(0.4, 0.2, 0.1, 0.0),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn post_off_is_bloom_and_fxaa_off() {
+        let size = UVec2::new(1280, 720);
+        let post_off = PostLevels { bloom: true, fxaa: true, post: false };
+        let neither = PostLevels { bloom: false, fxaa: false, post: true };
+        assert!(!post_off.bloom_drawn() && !post_off.fxaa_drawn());
+        let off = view_uniform(loaded(), post_off, size);
+        assert_eq!(off, view_uniform(loaded(), neither, size));
+        let on = view_uniform(loaded(), PostLevels::default(), size);
+        assert_eq!((on.bloom.z, off.bloom.z), (1.0, 0.0));
+        assert_eq!(PostUniform { bloom: Vec4::new(on.bloom.x, on.bloom.y, 0.0, on.bloom.w), ..on }, off);
+        assert_eq!(off.sizes, UVec4::new(1280, 720, 320, 180));
     }
 }

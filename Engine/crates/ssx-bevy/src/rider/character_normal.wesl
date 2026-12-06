@@ -3,6 +3,8 @@ import bevy_pbr::render::{
     mesh_view_bindings::view,
 };
 import package::render::lighting::game_lighting as gl;
+@if(SSX_HOOK_SURFACE)
+import package::rider::hook_types::{Surface, Look};
 
 struct CharacterParams {
     shading: vec4<f32>,
@@ -29,6 +31,10 @@ struct CharacterFrame {
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var normal_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var character_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(121) var<storage, read> character_frame: CharacterFrame;
+@if(SSX_HOOK_SURFACE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var<uniform> look: Look;
+@if(SSX_HOOK_SURFACE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var part_mask: texture_2d<f32>;
 
 fn rider_dynamic() -> vec4<f32> {
     return select(rider.dynamic, character_frame.dynamic, rider.frame.x > 0.5);
@@ -82,4 +88,22 @@ fn holo_kill(nz: f32) {
     if y > 0.0 && 0.4 + nz - 1.4 * y < 0.0 {
         discard;
     }
+}
+
+@if(SSX_HOOK_SURFACE)
+fn base_surface(effect: u32, d: vec4<f32>, tex_n: vec2<f32>, s: vec3<f32>) -> Surface {
+    var rim = 1.0;
+    var glow = vec4(0.0);
+    if effect == APPAREL {
+        glow = vec4(params.glow.rgb, 0.0);
+    } else if effect == BOARD {
+        rim = params.board.x;
+        glow = vec4(vec3(params.board.y), 1.0);
+    }
+    return Surface(d, tex_n, s, params.shading.y, params.shading.z, rim, glow, rider_dynamic().y, vec3(0.0));
+}
+
+@if(SSX_HOOK_SURFACE)
+fn look_slot() -> u32 {
+    return u32(round(look.info.z));
 }

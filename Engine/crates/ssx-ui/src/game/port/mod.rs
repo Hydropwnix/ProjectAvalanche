@@ -1,4 +1,5 @@
 pub mod files;
+pub mod flow;
 pub mod overlay;
 pub mod scroll;
 #[cfg(feature = "net")]
@@ -9,12 +10,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 
-use crate::author::{Layout, json};
+use crate::author::{BuildLayout, Layout, json};
 use crate::avm1::object::{Kind, Object};
 use crate::avm1::value::Value;
 use crate::avm1::{Ctx, Vm};
 use crate::display::Player;
-use crate::fs::FileSource;
+use crate::fs::{FileSource, PackageOrigin};
 use crate::library::Library;
 use files::ROOT;
 
@@ -32,24 +33,65 @@ pub const FILES: &[(&str, &str)] = port_files![
     // always plays; six rows make a panel of 6 · 60 − 5 · 10 + 5 − 14 = 301 px (421 with 80-px rows, to y 639 of 720);
     // the disc has no such menu (its main menu shows a description under each of its items).
     "views/ava_hub.json",
-    // PORT(choice): the maps' list (9 rows of 36 px, 2 apart, at (101, 252), 730 wide) gets the disc's scroll bar 1 px
-    // right of its rows as globaldrop places its own (views/globaldrop.gfx: `ListMenu` at x -110, `ROW_WIDTH` 220, the
-    // bar at x 111): x 832, from the rows' top for their height, 340 = 9 · 36 + 8 · 2 (the track listing's bar,
-    // views/activityfeedtracklisting.gfx, is 275 long beside 8 rows of 34); the bar runs over the table panel's edge (x
-    // 839) and ends 1 px before the details panel (x 849); the disc has no such list.
+    // PORT(choice): the maps' list is laid out as the disc's track listing (views/activityfeedtracklisting.gfx): a
+    // header band (`components.Panel`, 38 high, at (90, 219), the listing's at (90, 183)) with its column labels in DIN
+    // Engschrift 20 #1b8299 12 / 7 px in (the listing's header text at (102, 190)); the rows' panel under it at
+    // (92, 257), 736 wide; rows of 34 px, their texts DIN Engschrift 20 #c3fdf9 10 / 7 px in (the listing's song rows:
+    // 34 apart, the text 7 below the row's top) with the song rows' look (`"look": "listing"`: the glow, the blurred
+    // copy and the highlight's tint), each cut at its field's edge as the listing's names are (neither
+    // textAutoSize nor an ellipsis there); the highlight 1.75 px above the row, given a height of 50, so its lines sit
+    // 3.45 and 36.4 px below the row's top as the listing's bar's (3.45 and 36.5, its own bar sprite: 34-px rows);
+    // 9 rows where the listing shows 8, the status line under them inside the panel; the listing's stripes under
+    // every other row (`mcListBackgroundContainer`'s shape: 36-px bands of #437e89 at alpha 17, 2 px under the even
+    // rows' tops, across the panel; a fifth for the ninth row); the disc's scroll bar at (833, 258), its track 8 px
+    // right of the panel's edge as the listing's (edge 897, track 905), 309 = 9 · 34 + 3 long (the listing's 275 =
+    // 8 · 34 + 3); a 314-px details panel at (856, 219), its texts 16 px in (the settings rows' label inset); the
+    // callouts at (90, 634) as every activity-feed screen's. The screen spans x 90 … 1170 as the RiderNet manual's
+    // frame does (views/activityfeedmanual.gfx: its two rules, sprite 34 of 64 px scaled 16.878998 at x 90, end at
+    // 1170.3; its panel, sprite 2 of 1 073 px scaled 0.99720764 at x 100, at 1170.0); the columns: the title 306 (the
+    // longest title of the port's test packages, 299.3 px), the modes 128 ("Überleben, Freeride", 123.0), the track
+    // 274 (the disc's longest mountain • drop, "Whitehorn Mountain • Curnoe's Moustache", 267.5 px in English and
+    // German). On 4:3 the manual keeps its frame (wider than the 960-px picture, 160 … 1120) and moves its page by 136;
+    // this view is scaled 0.75 about the stage's middle there (90 … 1170 → 227.5 … 1037.5, inside the 226 … 1048 the
+    // disc's edge clips reach on 4:3: 90 + 136 and the HUD frame's 1184 − 136); the disc has no such list.
     "views/ava_maps.json",
-    // PORT(choice): the port's Options list has 7 rows (9 with the network), where the disc's `SettingsMenu` (5 rows,
-    // `MAX_VISIBLE_MENU_ROWS`) places no scroll bar; the bar (`components.ScrollBar`, 16 px wide) is placed as
-    // globaldrop places its own (views/globaldrop.gfx: 1 px right of its rows, `ListMenu` at x -110 with `ROW_WIDTH`
-    // 220, the bar at x 111) at x 571 (the menu's x 90 + its width 480 + 1), from the panel's top (y 190) for the
-    // panel's height, 251 = `ListMenu.RedrawPanel`'s 5 · 60 − 4 · 10 + 5 − 14; the menu is set up at the view's
-    // `Initialize` and shown at once, where `SettingsMenu` (0x05da…0x09be) hides it until `settings_init` is published
-    // and sets it up then (the provider answers that subscription in the same update); the disc's list never scrolls.
-    // PORT(choice): the rows are 480 wide where `SettingsMenu`'s are `MENU_WIDTH` 350: the cell's title fields
-    // (`components.ListMenuCellLarge`, edit texts 14 and 16: 394 px from x 20, the right edge at 414) run 64 px past a
-    // 350-px panel, under the bar, and the port's rows fill them ("Player Name: " and up to 20 characters; the disc's
-    // labels are short); at 480 the fields end 66 px inside the panel. A longer label is still cut at the field's edge.
+    // PORT(choice): the port's Options list has 10 rows (12 with the network, one more while a package has a menu) and
+    // shows 8, where the disc's `SettingsMenu` (5 rows, `MAX_VISIBLE_MENU_ROWS`) places no scroll bar; 8 rows of the
+    // menu's 60-px cells, 10 overlapping, make `ListMenu.RedrawPanel`'s panel 8 · 60 − 7 · 10 + 5 − 14 = 401 px high,
+    // from y 190 to 591, above the callouts at 634; the bar (`components.ScrollBar`, 16 px wide) is the disc's, 2 px
+    // right of the panel as the track listing places its own (views/activityfeedtracklisting.gfx: the bar at x 904
+    // beside its panel): x 530 (the menu's x 90 + the rows' 438 + 2), from the panel's top for its height; the menu is
+    // set up at the view's `Initialize` and shown at once, where `SettingsMenu` (0x05da…0x09be) hides it until
+    // `settings_init` is published and sets it up then (the provider answers that subscription in the same update);
+    // the disc's list never scrolls. The rows hold the disc's cell (`components.ListMenuCellLarge`: `mcCell.mcTitle`
+    // at x 20, its `txt` at x 2, 394 wide, DIN Mittelschrift 30, no `autoSize`, so a label is cut at x 416 and the
+    // highlight follows the label's `textWidth`, at least `mMinTextWidth` 80, `RealignLabel` 0x06a2) and are 438 wide:
+    // the title field's 22 … 416 with its left inset of 22 on the right too, where `SettingsMenu` sets `MENU_WIDTH` 350
+    // (settingsmenu.gfx 0x0d6a) and a label longer than 328 px runs past its panel (the port's bar would cover it: a
+    // package's "Einstellungen der Tonausgabe" is 381 px); every row's label is a page's name (the Player Name row
+    // names the setting, `fe::ava::options`), the longest English one about 250 px.
     "views/ava_options.json",
+    // PORT(choice): the packages' menus are a screen of the port's own in the Maps page's frame (the track listing's:
+    // a title in DIN Engschrift 30 at (90, 181) with the tabs right of it; the header band at (90, 219) holding the
+    // page's subtitle; the rows' panel at (92, 257), 736 wide, 9 rows of 34 px or 5 × 3 tiles of 120 × 100 from the
+    // same top, the rows over the listing's stripes; the disc's scroll bar at (833, 258), 309 long, its track 8 px
+    // right of the panel's edge as the listing's; a 314 × 378 details panel at (856, 219), to x 1170 as the RiderNet
+    // manual's frame; the callouts at (90, 634); scaled 0.75 on 4:3 as the Maps page) with a label column of 376 and a
+    // value column of 336 whose focused row shows ‹ › and steps with left / right as the disc's settings rows do; the
+    // console has no mods and no such screen.
+    "views/ava_modmenu.json",
+    "viewmodels/avamodmenu.vm",
+    "viewmodels/avamodmenupause.vm",
+    "viewmodels/datadefinitions/avamodmenu.dd",
+    // PORT(choice): the pause menu's Mods item is the action of a provider the port adds to the disc's `pausemenu`
+    // view model (`avamodspause`, `viewmodels/extensions.json`); the console's pause menu has no such item.
+    "viewmodels/datadefinitions/avamodspause.dd",
+    "popups/ava_mods_confirm.pop",
+    "popups/ava_mods_message.pop",
+    // PORT(choice): what a newly found package may do is told once on the Project Avalanche menu in a one-button
+    // message (title Mods, the host's text, OK; raised as the nav event `ava_mods_notice`, closed by
+    // `ava_mods_notice_ok`), never in the way of the menu; the console has no mods.
+    "popups/ava_mods_notice.pop",
     "viewmodels/avakeyboard.vm",
     "viewmodels/avahub.vm",
     "viewmodels/avamaps.vm",
@@ -78,9 +120,16 @@ pub const FILES: &[(&str, &str)] = port_files![
 
 #[cfg(feature = "net")]
 pub const NET_FILES: &[(&str, &str)] = port_files![
-    // PORT(choice): the server browser's list (as the maps': 9 rows of 36 px at (101, 252), 730 wide) gets the disc's
-    // scroll bar 1 px right of its rows as globaldrop places its own (views/globaldrop.gfx: `ListMenu` at x -110,
-    // `ROW_WIDTH` 220, the bar at x 111): x 832, 340 long (9 · 36 + 8 · 2); the disc has no such list.
+    // PORT(choice): the server browser's list is laid out as the maps' (the track listing's frame: the header band at
+    // (90, 219), the rows' panel at (92, 257), 736 wide, rows of 34 px in DIN Engschrift 20 cut at their field's edge,
+    // the listing's stripes under every other row, the disc's scroll bar with the listing's clearance (its track 8 px
+    // right of the panel's edge); a 314-px details panel at (856, 219), to x 1170 as the RiderNet manual's frame; the
+    // callouts at (90, 634); scaled 0.75 on 4:3 as the Maps page) with 7 rows, 241 = 7 · 34 + 3 long, so that the
+    // status line and the ping's help sit inside the panel under them; the columns: the name 220 (the fake list's
+    // longest, "Backcountry Trick Masters 9999", 199.8 px; a name has at most 40 characters), the mode 78 (the
+    // German header "Spielmodus", 72.6), the mountain • drop 274 (the disc's longest, 267.5); the tab line between the
+    // bumpers' `components.ButtonCallout` glyphs at (90, 188) and (798, 188); the download a join needs is the
+    // details' resources line; the disc has no such list.
     "views/ava_browser.json",
     "viewmodels/avaserverbrowser.vm",
     "viewmodels/avabrowserfilters.vm",
@@ -94,9 +143,14 @@ pub const NET_FILES: &[(&str, &str)] = port_files![
     "popups/ava_options_message.pop",
     "popups/ava_name_refused.pop",
     "popups/ava_name_settings_broken.pop",
-    // PORT(choice): the Players screen's list (9 rows of 34 px, 2 apart, at (190, 298), 900 wide) gets the disc's
-    // scroll bar 1 px right of its rows as globaldrop places its own (views/globaldrop.gfx: the bar 1 px right of
-    // `ROW_WIDTH` 220): x 1091, 322 long (9 · 34 + 8 · 2); the disc has no such list.
+    // PORT(choice): the Players screen's list is laid out in the track listing's frame (a header band at (90, 219),
+    // the rows' panel at (92, 257), 826 wide, 8 rows of 34 px as the listing's over its 4 stripes, DIN Engschrift 20;
+    // the disc's scroll bar at (923, 258), its track 8 px right of the panel's edge, 275 = 8 · 34 + 3 long as the
+    // listing's; the note and the ping's help
+    // inside the panel under the rows; the callouts at (90, 634); moved by 136 on 4:3, none scaled); its Name column
+    // shrinks a name that does not fit as the disc's leaderboards shrink a gamertag beside the score
+    // (views/exploredrop.gfx 0x5c33 and socialbillboardexplore.gfx: `txtName.textAutoSize = "shrink"`), the other
+    // columns cut at their field's edge; the disc has no such list.
     "views/ava_players.json",
     "views/ava_chat.json",
     "views/ava_quickchat.json",
@@ -250,6 +304,7 @@ impl crate::game::GameUi {
             for (vm, providers) in parse_extensions(&path, &read_text(files, &path)?)? {
                 for p in providers {
                     self.store.extend_view_model(&vm, &p).with_context(|| format!("port file {path}"))?;
+                    fe.flow.extensions.push((vm.clone(), p));
                 }
             }
         }
@@ -314,7 +369,7 @@ impl crate::game::GameUi {
             return;
         }
         for l in &layouts {
-            match register_view(vm, lib, player, &app, l) {
+            match register_view(vm, lib, player, &app, l, None) {
                 Ok(()) => log.push(format!(
                     "view {} registered ({} on {})",
                     l.view,
@@ -409,6 +464,11 @@ impl crate::game::GameUi {
     }
 
     pub(crate) fn port_open(&mut self) {
+        #[cfg(feature = "net")]
+        if self.fe.as_ref().is_some_and(|f| f.ava.profile.waiting() || f.ava.options.refused.is_some()) {
+            let options_up = self.nav.is_active("AvaOptions") || self.nav.is_active("AvaOptionsPage");
+            self.fe_call(|fe, env| crate::game::fe::ava::profile::renamed(fe, env, options_up));
+        }
         let ready = self.nav.is_active(OPEN_FROM) && !self.views_loading();
         #[cfg(feature = "net")]
         if self.name_prompt_step(ready) {
@@ -471,20 +531,32 @@ fn install_classes(cx: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-fn register_view(vm: &mut Vm, lib: &mut Library, player: &mut Player, app: &str, l: &Layout) -> Result<()> {
+fn register_view(
+    vm: &mut Vm,
+    lib: &mut Library,
+    player: &mut Player,
+    app: &str,
+    l: &Layout,
+    origin: Option<PackageOrigin>,
+) -> Result<()> {
     let map = format!("{app}.mNavigator.mViewMapReference");
     if vm.get_path(lib, player, &map).is_none() {
         bail!("no ViewMap at {map}");
     }
-    let taken = vm.invoke(lib, player, &format!("{map}.GetViewById"), &[Value::str(&l.view)]);
-    if taken.is_some_and(|v| !v.is_nullish()) {
-        bail!("the ViewMap has a view {}", l.view);
+    let ids: Vec<(&str, &str)> = std::iter::once((l.view.as_str(), l.layer))
+        .chain(l.also.iter().map(|(id, layer)| (id.as_str(), *layer)))
+        .collect();
+    for (id, _) in &ids {
+        let taken = vm.invoke(lib, player, &format!("{map}.GetViewById"), &[Value::str(id)]);
+        if taken.is_some_and(|v| !v.is_nullish()) {
+            bail!("the ViewMap has a view {id}");
+        }
     }
     l.movie(lib).map_err(anyhow::Error::msg)?;
     let layout = l.clone();
     lib.add_builder(
         &crate::author::movie_url(&l.view),
-        Arc::new(move |lib| layout.build(lib).map_err(anyhow::Error::msg)),
+        Arc::new(move |lib| layout.build(lib, origin.clone()).map_err(anyhow::Error::msg)),
     )?;
     let view_base = match l.logic.base {
         crate::author::Base::View => "View",
@@ -496,7 +568,12 @@ fn register_view(vm: &mut Vm, lib: &mut Library, player: &mut Player, app: &str,
         .iter()
         .filter_map(|s| {
             if s.name == l.view_symbol {
-                Some((s.name.clone(), Arc::new(view::ViewClass { logic: l.logic.clone() }) as Arc<_>, view_base))
+                Some((
+                    s.name.clone(),
+                    Arc::new(view::ViewClass { logic: l.logic.clone(), movie: crate::author::movie_path(&l.view) })
+                        as Arc<_>,
+                    view_base,
+                ))
             } else {
                 s.cell
                     .as_ref()
@@ -522,10 +599,12 @@ fn register_view(vm: &mut Vm, lib: &mut Library, player: &mut Player, app: &str,
             bail!("Object.registerClass({export}) failed");
         }
     }
-    let layer = vm.get_path(lib, player, &format!("_global.ViewMap.{}", l.layer)).context("the layer's constant")?;
     let url = Value::str(&crate::author::movie_url(&l.view));
-    vm.invoke(lib, player, &format!("{map}.AddToViewMap"), &[Value::str(&l.view), layer, url])
-        .context("AddToViewMap")?;
+    for (id, layer) in ids {
+        let layer = vm.get_path(lib, player, &format!("_global.ViewMap.{layer}")).context("the layer's constant")?;
+        vm.invoke(lib, player, &format!("{map}.AddToViewMap"), &[Value::str(id), layer, url.clone()])
+            .context("AddToViewMap")?;
+    }
     Ok(())
 }
 
@@ -598,6 +677,8 @@ mod tests {
         {
             let net = read_text(&files, &format!("{ROOT}viewmodels/extensions_net.json")).unwrap();
             assert_eq!(parse_extensions("e", &net).unwrap(), [("pausemenu".into(), vec!["avapausemenu".into()])]);
+            let base = read_text(&files, &format!("{ROOT}viewmodels/extensions.json")).unwrap();
+            assert!(parse_extensions("e", &base).unwrap().contains(&("pausemenu".into(), vec!["avamodspause".into()])));
             overlay::Overlay::parse(&read_text(&files, &format!("{ROOT}nav/overlay_net.json")).unwrap()).unwrap();
         }
     }
@@ -617,6 +698,214 @@ mod tests {
         assert_eq!(loc.text("TXT_AVA_BEST_NOT_KEPT_TITLE"), "Best Not Saved");
         loc.strings.by_hash.insert(ssx_formats::t3db::loc_hash("TXT_AVA_X"), ("TXT_AVA_X".into(), None));
         assert!(loc.add_port_string("TXT_AVA_X", "x").is_err());
+    }
+
+    #[test]
+    fn the_mods_notice_opens_and_closes_on_the_menu() {
+        let files = files::PortFiles;
+        let pop = read_text(&files, &format!("{ROOT}popups/ava_mods_notice.pop")).unwrap();
+        let def = crate::game::fe::popup::parse("ava_mods_notice", &pop).unwrap();
+        assert!(def.use_override, "the host's text is the body");
+        assert_eq!(def.buttons, [("TXT_OK".to_string(), "ava_mods_notice_ok".to_string())]);
+        let overlay = overlay::Overlay::parse(&read_text(&files, &format!("{ROOT}nav/overlay.json")).unwrap()).unwrap();
+        let (_, hub) = overlay.0.states.iter().find(|(_, s)| s["name"] == "AvaHub").unwrap();
+        let on = |event: &str| {
+            let list = hub["transitions"].as_array().unwrap();
+            let t = list.iter().find(|t| t["event"] == event).unwrap();
+            (t["targets"].clone(), t["actions"].clone())
+        };
+        let none = serde_json::json!([]);
+        assert_eq!(on("ava_mods_notice"), (none.clone(), serde_json::json!([["pushPopup", ["ava_mods_notice"]]])));
+        assert_eq!(on("ava_mods_notice_ok"), (none.clone(), serde_json::json!([["popPopup", ["ava_mods_notice"]]])));
+        let (parent, region) = overlay.0.states.iter().find(|(_, s)| s["name"] == "AvaModsNotice").unwrap();
+        assert_eq!(parent, "root");
+        let close = &region["transitions"][0];
+        assert_eq!(close["event"], "ava_mods_notice_close");
+        assert_eq!(
+            (close["targets"].clone(), close["actions"].clone()),
+            (none, serde_json::json!([["popPopup", ["ava_mods_notice"]]]))
+        );
+    }
+
+    #[test]
+    fn the_mods_lists_callouts_name_their_buttons() {
+        let files = files::PortFiles;
+        let view: serde_json::Value =
+            serde_json::from_str(&read_text(&files, &format!("{ROOT}views/ava_modmenu.json")).unwrap()).unwrap();
+        let logic = &view["logic"];
+        let button_of = |label: &str| {
+            let buttons = logic["callouts"]["buttons"].as_array().unwrap();
+            let icon = buttons.iter().find(|b| b["label"] == label).unwrap()["icon"].as_str().unwrap().to_string();
+            match icon.as_str() {
+                "CALLOUT_FACE_BUTTON_TERTIARY" => "DIGITAL_FOUR",
+                "CALLOUT_FACE_BUTTON_QUATERNARY" => "DIGITAL_THREE",
+                other => panic!("{label}: the icon {other}"),
+            }
+        };
+        let action_of = |key: &str| {
+            let inputs = logic["inputs"].as_array().unwrap();
+            inputs.iter().find(|i| i["key"] == key).unwrap()["action"].as_str().unwrap().to_string()
+        };
+        assert_eq!(action_of(button_of("TXT_AVA_MODS_ASSIGN_KEY")), "A_AvaModsKey");
+        assert_eq!(action_of(button_of("TXT_AVA_MODS_CLEAR_KEY")), "A_AvaModsClearKey");
+    }
+
+    #[test]
+    fn the_port_views_keep_the_discs_text_roles_and_frame() {
+        use crate::author::{CellDef, ChildKind, MenuKind, TextFit};
+        let files = files::PortFiles;
+        for (path, _) in all_files() {
+            let Some(view) = path.strip_prefix("views/") else { continue };
+            let l = Layout::parse(view, &read_text(&files, &format!("{ROOT}{path}")).unwrap()).unwrap();
+            let at = |path: &str| -> Option<(f32, f32)> {
+                let mut sym = l.symbol(&l.view_symbol)?;
+                let (mut x, mut y) = (l.view_x, l.view_y);
+                let mut parts = path.split('.').peekable();
+                while let Some(p) = parts.next() {
+                    let c = sym.children.iter().find(|c| c.instance == p)?;
+                    (x, y) = (x + c.x, y + c.y);
+                    match (&c.kind, parts.peek()) {
+                        (_, None) => return Some((x, y)),
+                        (ChildKind::Symbol(r), Some(_)) => sym = l.symbol(r)?,
+                        _ => return None,
+                    }
+                }
+                None
+            };
+            let name = |target: &str| target.rsplit('.').next().is_some_and(|n| n.starts_with("txtName"));
+            for s in &l.symbols {
+                for c in &s.children {
+                    if let ChildKind::Text(t) = &c.kind {
+                        assert!(t.size >= 18.0, "{view} {}.{}: {} px", s.name, c.instance, t.size);
+                    }
+                }
+                if let Some(CellDef::Own { shrink, .. }) = &s.cell {
+                    assert!(shrink.iter().all(|t| name(t)), "{view} {}: {shrink:?}", s.name);
+                }
+            }
+            for t in l.logic.texts.iter().filter(|t| t.fit == TextFit::Shrink) {
+                assert!(name(&t.target), "{view} {}: shrinks", t.target);
+            }
+            let line = |t: &crate::author::TextDef| {
+                let units = match t.font.as_str() {
+                    "DIN Engschrift Std" => 959.0 + 256.0,
+                    "DIN Mittelschrift Std" => 961.0 + 256.0,
+                    other => panic!("no metrics for {other:?}"),
+                };
+                (units * t.size * 20.0 / 1024.0f32).round() as i32
+            };
+            let one_line = |t: &crate::author::TextDef, what: &str| {
+                let free = (t.height * 20.0) as i32 - 80 - line(t);
+                assert!((0..20).contains(&free), "{view} {what}: {free} twips free in its text rectangle");
+            };
+            for s in &l.symbols {
+                let Some(CellDef::Own { shrink, .. }) = &s.cell else { continue };
+                for name in shrink {
+                    let c = s.children.iter().find(|c| c.instance == *name).unwrap();
+                    let ChildKind::Text(t) = &c.kind else { panic!("{view} {}.{name}", s.name) };
+                    one_line(t, &format!("{}.{name}", s.name));
+                }
+            }
+            for target in l.logic.texts.iter().filter(|t| t.fit == TextFit::Shrink).map(|t| &t.target) {
+                let mut sym = l.symbol(&l.view_symbol).unwrap();
+                let mut parts = target.split('.').peekable();
+                while let Some(p) = parts.next() {
+                    let c = sym.children.iter().find(|c| c.instance == p).unwrap();
+                    match (&c.kind, parts.peek()) {
+                        (ChildKind::Text(t), None) => one_line(t, target),
+                        (ChildKind::Symbol(r), Some(_)) => sym = l.symbol(r).unwrap(),
+                        _ => panic!("{view} {target}"),
+                    }
+                }
+            }
+            let scale = l.logic.sd.as_ref().and_then(|sd| sd.scale);
+            if at("mcDetailsPanel").is_some() {
+                let edges = l.logic.panels.iter().filter_map(|p| at(&p.target).map(|(x, _)| (x, x + p.width)));
+                let (left, right) = edges.fold((f32::MAX, f32::MIN), |(a, b), (x0, x1)| (a.min(x0), b.max(x1)));
+                assert_eq!((left, right, scale), (90.0, 1170.0, Some(0.75)), "{view}");
+                let k = 0.75;
+                assert!(640.0 - (640.0 - left) * k >= 226.0 && 640.0 + (right - 640.0) * k <= 1048.0, "{view}");
+            } else {
+                assert_eq!(scale, None, "{view}");
+            }
+            if let Some(c) = &l.logic.callouts
+                && !["ava_keyboard", "ava_quickchat"].contains(&l.view.as_str())
+            {
+                assert_eq!(at(&c.target), Some((90.0, 634.0)), "{view}");
+            }
+            let table = at("mcTablePanel").is_some();
+            for b in &l.logic.scrollbars {
+                let menu = l.logic.menus.iter().find(|m| m.target == b.menu).unwrap();
+                let (width, rows) = match &menu.kind {
+                    MenuKind::List { cell_width, rows, .. } => (*cell_width, *rows),
+                    MenuKind::Grid { .. } => continue,
+                };
+                let right = at(&menu.target).map(|(x, _)| x + width + if table { 5.0 } else { 2.0 });
+                assert_eq!(at(&b.target).map(|(x, _)| x), right, "{view} {}", b.target);
+                if !table {
+                    continue;
+                }
+                assert_eq!(at("mcStripes"), at(&menu.target), "{view}");
+                let top =
+                    l.symbol(&l.view_symbol).unwrap().children.iter().find(|c| c.instance == "mcStripes").unwrap();
+                let ChildKind::Symbol(stripes) = &top.kind else { panic!("{view}: mcStripes") };
+                let stripes = &l.symbol(stripes).unwrap().children;
+                assert_eq!(stripes.len(), rows.div_ceil(2) as usize, "{view}");
+                for (k, c) in stripes.iter().enumerate() {
+                    let ChildKind::Rect(r) = &c.kind else { panic!("{view} {}: not a rect", c.instance) };
+                    assert_eq!((r.width, r.height, r.color), (width, 36.0, [0x43, 0x7e, 0x89, 17]), "{view}");
+                    assert!((c.y - 2.0 - 68.0 * k as f32).abs() < 0.06, "{view} {}: y {}", c.instance, c.y);
+                }
+            }
+            if table {
+                let menu = l.logic.menus.iter().find(|m| m.target == "mcRows").unwrap();
+                let (rows, band) = (at("mcRows").unwrap(), at("mcHeaderPanel").unwrap());
+                let cell = l.symbol(&menu.cell).unwrap();
+                for c in l.symbol(&l.view_symbol).unwrap().children.iter().filter(|c| c.instance.starts_with("txtCol"))
+                {
+                    let ChildKind::Text(h) = &c.kind else { panic!("{view} {}: not a text", c.instance) };
+                    let name = format!("txt{}", &c.instance["txtCol".len()..]);
+                    let r =
+                        cell.children.iter().find(|r| r.instance == name).unwrap_or_else(|| panic!("{view} {name}"));
+                    let ChildKind::Text(t) = &r.kind else { panic!("{view} {name}: not a text") };
+                    let (x, y) = at(&c.instance).unwrap();
+                    assert_eq!((x, h.width, h.align), (rows.0 + r.x, t.width, t.align), "{view} {}", c.instance);
+                    assert_eq!(y, band.1 + 7.0, "{view} {}", c.instance);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_own_cells_text_sits_centred_in_its_highlight() {
+        use crate::author::{CellDef, ChildKind};
+        const BAR_Y: f32 = 1.0 + 25.0 - 30.0 * 0.833_328_25;
+        let line = |font: &str| match font {
+            "DIN Engschrift Std" => (959.0 + 256.0) / 1024.0,
+            "DIN Mittelschrift Std" => (961.0 + 256.0) / 1024.0,
+            other => panic!("no metrics for {other:?}"),
+        };
+        let files = files::PortFiles;
+        let mut cells = 0;
+        for (path, _) in all_files() {
+            let Some(view) = path.strip_prefix("views/") else { continue };
+            let l = Layout::parse(view, &read_text(&files, &format!("{ROOT}{path}")).unwrap()).unwrap();
+            for s in &l.symbols {
+                let Some(CellDef::Own { texts, highlight, height, .. }) = &s.cell else { continue };
+                let hl = s.children.iter().find(|c| c.instance == *highlight).unwrap();
+                let (top, bottom) = (hl.y + BAR_Y, hl.y + BAR_Y + height * 0.833_328_25);
+                for (text, _) in texts {
+                    let c = s.children.iter().find(|c| c.instance == *text).unwrap();
+                    let ChildKind::Text(t) = &c.kind else { panic!("{view} {}.{text}: not a text", s.name) };
+                    let (t0, t1) = (c.y + 2.0, c.y + 2.0 + line(&t.font) * t.size);
+                    let off = (t0 + t1) / 2.0 - (top + bottom) / 2.0;
+                    assert!(off.abs() <= 1.0, "{view} {}.{text}: {off:+.2} px off the band's centre", s.name);
+                    assert!(top <= t0 && t1 <= bottom, "{view} {}.{text}: {t0}…{t1} out of {top}…{bottom}", s.name);
+                }
+                cells += 1;
+            }
+        }
+        assert_eq!(cells, if cfg!(feature = "net") { 7 } else { 4 }, "own cells");
     }
 
     #[test]
@@ -673,5 +962,22 @@ mod tests {
             }
         }
         assert!(checked > 0);
+    }
+
+    #[test]
+    fn the_flow_files_mod_check_knows_are_the_ports() {
+        let flow = |p: &str| ["views/", "viewmodels/", "popups/", "nav/"].iter().any(|d| p.starts_with(d));
+        let mut ours: Vec<(&str, &str, bool)> = FILES
+            .iter()
+            .map(|&(p, t)| (p, t, false))
+            .chain(NET_FILES.iter().map(|&(p, t)| (p, t, true)))
+            .filter(|(p, ..)| flow(p))
+            .collect();
+        ours.sort();
+        let mut theirs = ssx_content::ui::flow::port::FILES.to_vec();
+        theirs.retain(|&(_, _, net)| !net || cfg!(feature = "net"));
+        theirs.sort();
+        assert_eq!(ours.len(), theirs.len());
+        assert!(ours == theirs, "the lists differ");
     }
 }

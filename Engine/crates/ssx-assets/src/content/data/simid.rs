@@ -7,6 +7,7 @@ use ssx_content::data::{Class, SimContentId, SimRow};
 use ssx_content::{ContentHash, ContentId, ContentIndex, Kind, Layer};
 
 use super::super::store::GameContent;
+use crate::career::switches::SessionRules;
 
 const SERVER_FILES: &str = include_str!("../../../../../assets/server/server-files.tsv");
 
@@ -17,6 +18,41 @@ pub const GHOSTS: &str = "optional-ghosts";
 
 fn ui_drop_key(drop: &str) -> u32 {
     ssx_formats::attrib::fnv1(drop.as_bytes())
+}
+
+fn added_event(drop: &str) -> Option<ContentId> {
+    drop.contains(':')
+        .then(|| super::events::event_id(drop))
+        .flatten()
+        .filter(|id| id.namespace() != ssx_content::BASE_NAMESPACE)
+}
+
+fn drop_name_ok(drop: &str) -> bool {
+    super::super::segment(drop).is_some() || added_event(drop).is_some()
+}
+
+fn added_event_rows(
+    event: &ContentId,
+    records: (&toml::Table, &toml::Table),
+    fields: (&[ssx_content::data::vault::FieldSpec], &[ssx_content::data::vault::FieldSpec]),
+    layer: &dyn Fn(&ContentId) -> String,
+) -> Result<Vec<SimRow>> {
+    let mut rows = Vec::new();
+    for (kind, table, fields) in [(Kind::Drop, records.0, fields.0), (Kind::Event, records.1, fields.1)] {
+        let sim: toml::Table = table
+            .iter()
+            .filter(|(k, _)| *k == "rivals" || fields.iter().any(|f| f.name == **k && f.class == Class::Simulation))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let id = ContentId::new(event.namespace(), kind, event.path()).map_err(|e| anyhow::anyhow!("{e}"))?;
+        rows.push(SimRow {
+            id: id.to_string(),
+            class: "simulation".into(),
+            hash: record_hash(&sim),
+            layer: layer(&id),
+        });
+    }
+    Ok(rows)
 }
 
 pub fn file_id(path: &str) -> String {
@@ -96,7 +132,7 @@ impl GameContent {
         if !member_tracks().contains(track) {
             bail!("{}: no track of the member list", ssx_core::text::quoted(track));
         }
-        if super::super::segment(drop).is_none() {
+        if !drop_name_ok(drop) {
             bail!("{}: no ui_drop name", ssx_core::text::quoted(drop));
         }
         let index = crate::folder::content_index(data)?;
@@ -112,7 +148,7 @@ impl GameContent {
         if !member_tracks().contains(track) {
             bail!("{}: no track of the member list", ssx_core::text::quoted(track));
         }
-        if super::super::segment(drop).is_none() {
+        if !drop_name_ok(drop) {
             bail!("{}: no ui_drop name", ssx_core::text::quoted(drop));
         }
         let mut rows = Vec::new();
@@ -200,6 +236,18 @@ impl GameContent {
                     }
                 }
             }
+        }
+        if let Some(event) = drop.and_then(added_event) {
+            let shown = ssx_core::text::quoted(drop.unwrap_or_default());
+            let disc = self.disc_events().with_context(|| format!("{shown}: the disc's events cannot be read"))?;
+            let added = self.added_places();
+            let (d, e) = added
+                .events
+                .get(&ui_drop_key(drop.unwrap_or_default()))
+                .with_context(|| format!("{shown}: no added event of that name is mounted"))?;
+            rows.extend(added_event_rows(&event, (d, e), (&disc.drop_fields, &disc.event_fields), &|id| {
+                self.layer_of(id)
+            })?);
         }
         rows.extend(self.rider_stat_rows()?);
         if self.packages_provide(Kind::Anim) {
@@ -316,13 +364,63 @@ pub fn file_hashes(rows: &[SimRow]) -> BTreeMap<&str, ContentHash> {
     rows.iter().filter(|r| r.class == "file").map(|r| (r.id.as_str(), r.hash)).collect()
 }
 
-pub fn result_sim_id(big_root: &Path, track: &str, drop: &str) -> Option<String> {
+pub fn with_rules(mut session: SessionId, rules: &SessionRules) -> Result<SessionId> {
+    let rows = rules.switches.sim_rows();
+    if rows.is_empty() {
+        return Ok(session);
+    }
+    for (name, text) in rows {
+        let hash = ContentHash::of(text.as_bytes());
+        let layer = Layer::ClientMods.source_text(rules.by(name).unwrap_or_default());
+        session.rows.push(SimRow { id: format!("rule:{name}"), class: "rule".into(), hash, layer });
+    }
+    session.id = SimContentId::of(&session.rows).map_err(anyhow::Error::msg)?;
+    Ok(session)
+}
+
+impl GameContent {
+    pub fn map_event_rows(&self, key: u32) -> Result<Vec<SimRow>> {
+        let added = self.added_places();
+        let event = added
+            .id_of(super::events::CLASS_UI_DROP, key)
+            .with_context(|| format!("no added event 0x{key:08x} is mounted"))?;
+        let (d, e) = added.events.get(&key).with_context(|| format!("{event}: not added"))?;
+        let disc = self.disc_events().with_context(|| format!("{event}: the disc's events cannot be read"))?;
+        let fields = (&disc.drop_fields[..], &disc.event_fields[..]);
+        let mut rows = added_event_rows(event, (d, e), fields, &|id| self.layer_of(id))?;
+        let col = super::event_fields::RIVAL_COLUMNS.iter().position(|c| *c == "ghostid").unwrap_or(1);
+        let named: BTreeSet<u32> = added
+            .rivals
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.get(col).and_then(|&g| u32::try_from(g).ok()))
+            .collect();
+        for (gid, facts) in named.iter().filter_map(|k| added.ghosts.get(k)) {
+            rows.push(SimRow {
+                id: gid.to_string(),
+                class: "replay".into(),
+                hash: facts.hash,
+                layer: self.layer_of(gid),
+            });
+        }
+        Ok(rows)
+    }
+}
+
+pub fn with_rows(mut session: SessionId, extra: Vec<SimRow>) -> Result<SessionId> {
+    session.rows.extend(extra);
+    session.id = SimContentId::of(&session.rows).map_err(anyhow::Error::msg)?;
+    Ok(session)
+}
+
+pub fn result_sim_id(big_root: &Path, track: &str, drop: &str, rules: &SessionRules) -> Option<String> {
     let content = GameContent::of(big_root);
-    if !content.sim_changed() {
+    if !content.sim_changed() && !rules.switches.changes_sim() {
         return None;
     }
     let data = big_root.parent().unwrap_or(big_root);
-    match content.sim_content_id(data, track, drop) {
+    match content.sim_content_id(data, track, drop).and_then(|s| with_rules(s, rules)) {
         Ok(s) if s.rows.iter().any(|r| r.class != "file") => {
             content.info(format!("content: the session's sim content id {} ({} rows)", s.id, s.rows.len()));
             Some(s.id.to_string())
@@ -404,3 +502,6 @@ pub fn run_sim_id(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

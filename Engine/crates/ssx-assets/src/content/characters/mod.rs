@@ -83,6 +83,20 @@ impl GameContent {
             .clone()
     }
 
+    pub fn disc_riders_ready(&self) -> Option<Arc<DiscRiders>> {
+        self.riders.disc.get().cloned().flatten()
+    }
+
+    pub fn added_by_key(&self) -> std::collections::BTreeMap<u32, ContentId> {
+        let mut out = std::collections::BTreeMap::new();
+        for kind in [Kind::Character, Kind::Gear, Kind::Board] {
+            for id in self.added(kind) {
+                out.insert(career::content_key(&id), id);
+            }
+        }
+        out
+    }
+
     fn record_table(&self, id: &ContentId) -> Result<(toml::Table, String, Layer, Vec<String>), LoadError> {
         let (table, source, layer) = self.with_registry(|r| {
             for (m, s) in r.providers(id) {

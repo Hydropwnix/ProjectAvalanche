@@ -1,13 +1,16 @@
 use ssx_content::ContentId;
 use ssx_content::profile_state::{ModState, StateValue};
 
-use super::{ATTRIB_LAST_RIDER, Profile, RiderStats, SRC_NONE};
+use super::{Profile, RiderStats, SRC_NONE};
 use crate::career::CareerDb;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModKey {
     Rider { id: ContentId, stand_in: u32 },
     Item { id: ContentId, item: u32 },
+    Event { id: ContentId },
+    Peak { id: ContentId },
+    Range { id: ContentId, visits: Vec<u32> },
 }
 
 const SLOTS: [&str; 10] =
@@ -38,6 +41,7 @@ fn src_of(state: &ModState, id: &ContentId, field: &str) -> Option<u8> {
 
 impl Profile {
     pub fn adopt_mod_state(&mut self, db: &CareerDb) {
+        self.made_problems = self.adopt_made();
         self.mod_keys.clear();
         self.mod_disc_riders = db
             .riders
@@ -58,6 +62,7 @@ impl Profile {
                 self.mod_keys.insert(i.key, ModKey::Item { id: c.id.clone(), item: i.key });
             }
         }
+        self.record_added_places(db);
         let state = self.mod_state.clone();
         for (&key, m) in &self.mod_keys.clone() {
             match m {
@@ -86,7 +91,7 @@ impl Profile {
                         }
                     }
                     if state.bool(id, "last_rider") == Some(true) {
-                        self.attribs.insert(ATTRIB_LAST_RIDER, i64::from(key));
+                        self.set_last_rider(key);
                     }
                 }
                 ModKey::Item { id, item } => {
@@ -94,6 +99,7 @@ impl Profile {
                         self.owned_items.insert(key);
                     }
                 }
+                ModKey::Event { .. } | ModKey::Peak { .. } | ModKey::Range { .. } => self.adopt_place(key, m, &state),
             }
         }
         for (id, _) in state.entries.iter().filter(|(id, _)| id.namespace() == ssx_content::BASE_NAMESPACE) {
@@ -114,14 +120,15 @@ impl Profile {
     pub fn disc_view(&self) -> Profile {
         let mut p = self.clone();
         for (key, m) in &self.mod_keys {
+            p.remove_place(*key, m);
             p.owned_items.remove(key);
             p.unlocked_riders.remove(key);
             p.unlocked_items.remove(key);
             p.riders.remove(key);
             if let ModKey::Rider { stand_in, .. } = m
-                && p.attribs.get(&ATTRIB_LAST_RIDER).is_some_and(|&v| u32::try_from(v).ok() == Some(*key))
+                && p.last_rider() == Some(*key)
             {
-                p.attribs.insert(ATTRIB_LAST_RIDER, i64::from(*stand_in));
+                p.set_last_rider(*stand_in);
             }
         }
         for s in p.riders.values_mut() {
@@ -134,11 +141,14 @@ impl Profile {
         p.mod_state = ModState::default();
         p.mod_keys.clear();
         p.mod_disc_riders.clear();
+        p.made.clear();
+        p.made_problems.clear();
         p
     }
 
     pub fn state_to_write(&self) -> ModState {
         let mut st = self.mod_state.clone();
+        self.made_to_state(&mut st);
         for (&key, m) in &self.mod_keys {
             match m {
                 ModKey::Rider { id, .. } => {
@@ -162,7 +172,7 @@ impl Profile {
                             set(&format!("{slot}_src"), StateValue::Int(i64::from(src)));
                         }
                     }
-                    if self.attribs.get(&ATTRIB_LAST_RIDER).is_some_and(|&v| u32::try_from(v).ok() == Some(key)) {
+                    if self.last_rider() == Some(key) {
                         set("last_rider", StateValue::Bool(true));
                     }
                 }
@@ -173,6 +183,9 @@ impl Profile {
                             st.set(id, "owned", StateValue::Bool(true));
                         }
                     }
+                }
+                ModKey::Event { .. } | ModKey::Peak { .. } | ModKey::Range { .. } => {
+                    self.place_to_state(key, m, &mut st)
                 }
             }
         }
@@ -253,7 +266,7 @@ mod tests {
             cost: 0,
             locked: false,
             default: false,
-            unk_940b9b22: 0,
+            score: 0,
             stat_bonuses: Vec::new(),
             portrait: String::new(),
             description: String::new(),
@@ -327,11 +340,11 @@ owned = true
         assert_eq!((p.riders[&sam].money_earned, p.riders[&sam].max_achieved_level), (1200, 2));
         assert_eq!(p.riders[&sam].last_suit, (suit, 0));
         assert_eq!(p.riders[&elise].last_board, (suit, 0));
-        assert_eq!(p.attribs.get(&ATTRIB_LAST_RIDER), Some(&i64::from(sam)));
+        assert_eq!(p.last_rider(), Some(sam));
         let disc = p.disc_view();
         assert!(!disc.owned_items.contains(&sam) && !disc.owned_items.contains(&suit));
         assert!(!disc.unlocked_riders.contains(&sam) && !disc.riders.contains_key(&sam));
-        assert_eq!(disc.attribs.get(&ATTRIB_LAST_RIDER), Some(&i64::from(elise)));
+        assert_eq!(disc.last_rider(), Some(elise));
         assert_eq!(disc.riders[&elise].last_board, (0, SRC_NONE));
         assert!(disc.mod_state.entries.is_empty());
         let st = p.state_to_write();

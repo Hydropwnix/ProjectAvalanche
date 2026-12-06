@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bevy::prelude::{error, info, warn};
+use ssx_assets::career::save::packages::{self, PackageRecord};
 use ssx_content::profile_state::ModState;
 use ssx_files::writer::Asked;
 
@@ -13,9 +14,18 @@ pub(super) struct Job {
     pub(super) path: PathBuf,
     pub(super) bytes: Vec<u8>,
     pub(super) state: ModState,
+    pub(super) released: std::collections::BTreeSet<ssx_content::hash::ContentHash>,
     pub(super) summary: String,
     pub(super) asked: Instant,
     pub(super) made: Duration,
+    pub(super) ticket: u64,
+    pub(super) packages: Packages,
+}
+
+#[derive(Default)]
+pub(super) struct Packages {
+    pub(super) record: PackageRecord,
+    pub(super) wrote: bool,
 }
 
 pub(super) type Writer = ssx_files::writer::Writer<Job>;
@@ -24,6 +34,9 @@ pub(super) type Writer = ssx_files::writer::Writer<Job>;
 pub(super) struct Asides {
     pub(super) state_unread: Mutex<Option<String>>,
     pub(super) damaged: AtomicBool,
+    pub(super) finished: Mutex<(u64, bool)>,
+    pub(super) record_unread: AtomicBool,
+    pub(super) kept: AtomicBool,
 }
 
 pub(super) fn start(asides: Arc<Asides>) -> std::io::Result<Writer> {
@@ -44,6 +57,13 @@ pub(super) fn ask(writer: &Writer, job: Job) {
 pub(super) fn write_job(job: Job, asides: &Asides) {
     let started = Instant::now();
     let r = (|| -> Result<()> {
+        // PORT(choice): a profile file the reader would refuse (`ssx_formats::save::split`: a buffer longer than the
+        // group's 0x57800 bytes, which only a tail kept from a foreign file behind grown chunks makes) is not written,
+        // and the file on disk stays as it was, the log saying why. The console cannot make one: its save stream drops
+        // a write that would pass the group's end (0x82558550; the stream 0x825584D0, end = start + 0x57800).
+        ssx_formats::save::split(&job.bytes).with_context(|| {
+            format!("the profile file ({} bytes) would not read back; not written", job.bytes.len())
+        })?;
         if asides.damaged.load(Ordering::Acquire) {
             keep_damaged_aside(&job.path, &asides.state_unread)?;
             asides.damaged.store(false, Ordering::Release);
@@ -51,9 +71,31 @@ pub(super) fn write_job(job: Job, asides: &Asides) {
         if let Some(dir) = job.path.parent().filter(|d| !d.as_os_str().is_empty()) {
             ssx_files::create_dir_all(dir)?;
         }
+        if job.packages.wrote && !asides.kept.load(Ordering::Acquire) {
+            if let Some(keep) = packages::keep_aside(&job.path)? {
+                info!("save: kept as {} before a package's write is saved", keep.display());
+            }
+            asides.kept.store(true, Ordering::Release);
+        }
         ssx_files::replace(&job.path, &job.bytes, &ssx_files::Options::new())?;
-        write_mod_state(&job.path, &job.state, &asides.state_unread)
+        write_mod_state(&job.path, &job.state, &asides.state_unread)?;
+        let folder = ssx_content::item::copies::folder_of(&job.path);
+        let removed = ssx_content::item::copies::prune(&folder, &job.released, &job.state);
+        if !removed.is_empty() {
+            info!(
+                "save: {} run-time item texture copies no item names removed from {}",
+                removed.len(),
+                folder.display()
+            );
+        }
+        let unread = asides.record_unread.load(Ordering::Acquire);
+        if let Some(aside) = packages::write_record(&job.path, &job.packages.record, unread)? {
+            warn!("save: the unreadable packages' record is kept as {}", aside.display());
+        }
+        asides.record_unread.store(false, Ordering::Release);
+        Ok(())
     })();
+    *asides.finished.lock().unwrap_or_else(PoisonError::into_inner) = (job.ticket, r.is_ok());
     match r {
         Ok(()) => info!(
             "save ({}): {} ({} bytes): {}; made in {} ms, written in {} ms on the save writer ({} ms after the save \
@@ -79,6 +121,14 @@ fn keep_damaged_aside(path: &Path, unread: &Mutex<Option<String>>) -> Result<()>
         .map_err(|e| anyhow::anyhow!("the damaged {} could not be moved aside: {}", path.display(), e.io()))?
         .with_context(|| format!("a hundred damaged saves are kept already; {} stays", path.display()))?;
     info!("save: the damaged file is kept as {}", aside.display());
+    let items = ssx_content::item::copies::folder_of(path);
+    if items.is_dir() {
+        let to = ssx_content::item::copies::folder_of(&aside);
+        match ssx_files::rename_new(&items, &to) {
+            Ok(()) => info!("save: the damaged profile's item textures are kept as {}", to.display()),
+            Err(e) => error!("save: the damaged profile's item textures {} stay: {}", items.display(), e.io()),
+        }
+    }
     let state = ssx_content::profile_state::state_path(path);
     if !state.exists() {
         return Ok(());
@@ -120,7 +170,7 @@ fn write_mod_state(save: &Path, state: &ModState, unread: &Mutex<Option<String>>
             }
         }
     }
-    if state.entries.is_empty() && !path.exists() {
+    if state.is_empty() && !path.exists() {
         return Ok(());
     }
     state.write_file(&path).map_err(anyhow::Error::msg)

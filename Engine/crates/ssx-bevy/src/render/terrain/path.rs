@@ -143,7 +143,7 @@ impl Cull<'_> {
 pub(super) fn terrain_views(
     lods: Option<Res<TerrainLods>>,
     path: Option<ResMut<TerrainPath>>,
-    mut cameras: Query<(Entity, &Frustum, Has<NoCpuCulling>, &mut VisibleEntities), With<Camera3d>>,
+    mut cameras: Query<(Entity, &Frustum, Has<NoCpuCulling>, &mut VisibleEntities), crate::model_view::GameCamera3d>,
     mut lights: Query<(Entity, &CascadesFrusta, &mut CascadesVisibleEntities, Has<GameSun>)>,
 ) {
     let Some(mut path) = path else { return };
@@ -219,10 +219,14 @@ fn view_draws(
     draws
 }
 
-// PORT(choice): the terrain's wireframe drawn from entities of its own while the debug wireframe (F, the launcher's
-// "Wireframe" option) is on; Bevy 0.20's wireframe pass queues mesh entities with its own draw function, which the
-// carriers' parts list does not reach. The console had no wireframe view.
-fn terrain_wireframes(mut commands: Commands, config: Option<Res<WireframeConfig>>, path: Option<ResMut<TerrainPath>>) {
+// PORT(choice): the terrain's wireframe drawn from entities of its own while the asset viewer's debug wireframe (F,
+// `--wireframe`; the game has none) is on; Bevy 0.20's wireframe pass queues mesh entities with its own draw function,
+// which the carriers' parts list does not reach. The console had no wireframe view.
+pub(super) fn terrain_wireframes(
+    mut commands: Commands,
+    config: Option<Res<WireframeConfig>>,
+    path: Option<ResMut<TerrainPath>>,
+) {
     let Some(mut path) = path else { return };
     let on = config.is_some_and(|c| c.global);
     if on == !path.wireframes.is_empty() || (on && path.parts.is_empty()) {
@@ -246,7 +250,7 @@ fn terrain_wireframes(mut commands: Commands, config: Option<Res<WireframeConfig
 }
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(Update, terrain_wireframes.after(crate::render::scene::toggle_wireframe)).add_systems(
+    app.add_systems(
         PostUpdate,
         terrain_views
             .after(SimulationLightSystems::CheckLightVisibility)

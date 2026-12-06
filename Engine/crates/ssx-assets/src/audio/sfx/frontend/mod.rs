@@ -1,4 +1,5 @@
 mod fe_music;
+mod hud_gear;
 mod hud_pause;
 mod post;
 
@@ -12,6 +13,7 @@ use super::settings::{AudioSettings, FE_MUSIC_PICKS};
 use crate::career::random::{GameRandom, Source};
 use crate::music::PathfinderMusic;
 pub use fe_music::*;
+pub use hud_gear::*;
 pub use hud_pause::*;
 pub use post::*;
 
@@ -53,7 +55,7 @@ pub mod state {
     pub const STAGING: i32 = 0x11;
 }
 
-pub fn screen_state(screen: u32, kind: i32, boot_done: bool) -> i32 {
+pub fn screen_state(screen: u32, kind: i32, boot_done: bool, in_level: bool) -> i32 {
     match screen {
         0 | 1 => 1 + i32::from(boot_done),
         5 => 3,
@@ -64,6 +66,7 @@ pub fn screen_state(screen: u32, kind: i32, boot_done: bool) -> i32 {
         0xE | 0x11 | 0x44 => 8,
         0x2F..=0x33 => 9,
         0x1E | 0x25 => 0xA,
+        7..=9 if in_level => 0xA,
         0x3F | 0x40 => 0x11,
         _ => match kind {
             2 => 0xC,
@@ -99,6 +102,7 @@ pub struct FlowInputs {
     pub goal_complete: bool,
     pub setting_67: bool,
     pub wind: i32,
+    pub in_level: bool,
 }
 
 impl FlowState {
@@ -153,7 +157,7 @@ impl FlowState {
     pub fn frame(&mut self, i: &FlowInputs) -> StateMsg {
         let screen = if i.screen == 0x34 || self.boot_hold != 0 { self.last_screen } else { i.screen };
         self.last_screen = screen;
-        let mut st = screen_state(i.screen, i.kind, i.boot_done);
+        let mut st = screen_state(i.screen, i.kind, i.boot_done, i.in_level);
         if self.boot_hold != 0 && st == state::EQUIPMENT {
             st = state::BOOT;
             self.equipment_wait = 0;
@@ -320,19 +324,24 @@ mod tests {
 
     #[test]
     fn screens_map_to_states() {
-        assert_eq!(screen_state(1, 1, false), 1);
-        assert_eq!(screen_state(2, 1, true), 4);
-        assert_eq!(screen_state(0x44, 1, true), 8);
-        assert_eq!(screen_state(0x33, 1, true), 9);
-        assert_eq!(screen_state(0x1E, 2, true), 0xA);
-        assert_eq!(screen_state(0x37, 2, true), 0xC);
-        assert_eq!(screen_state(0x37, 4, true), 0xD);
-        assert_eq!(screen_state(0x3F, 1, true), 0x11);
+        assert_eq!(screen_state(1, 1, false, false), 1);
+        assert_eq!(screen_state(2, 1, true, false), 4);
+        assert_eq!(screen_state(0x44, 1, true, false), 8);
+        assert_eq!(screen_state(0x33, 1, true, false), 9);
+        assert_eq!(screen_state(0x1E, 2, true, false), 0xA);
+        assert_eq!(screen_state(0x37, 2, true, false), 0xC);
+        assert_eq!(screen_state(0x37, 4, true, false), 0xD);
+        assert_eq!(screen_state(0x3F, 1, true, false), 0x11);
         assert_eq!(screen_result(0x27, false, false), 3);
         assert_eq!(screen_result(0x23, false, true), 0);
         assert_eq!(screen_result(0x23, true, true), 1);
         assert_eq!(screen_result(0x26, true, false), 2);
         assert_eq!(screen_result(0x37, true, true), 0);
+        assert_eq!(screen_state(7, 2, true, true), 0xA);
+        assert_eq!(screen_state(8, 2, true, true), 0xA);
+        assert_eq!(screen_state(9, 4, true, true), 0xA);
+        assert_eq!(screen_state(7, 2, true, false), 0xC);
+        assert_eq!(screen_state(0xA, 2, true, true), 0xC);
     }
 
     #[test]

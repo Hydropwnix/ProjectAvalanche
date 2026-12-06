@@ -13,7 +13,7 @@ pub const HELI_PICKUP_Z: f32 = 355.0;
 pub const FLARE: &str = "ssx:object/markerflare_sml_red_gameobject";
 pub const FLARE_AT: [f32; 2] = [1.5, 150.0];
 
-pub const MAP_TOML: &str = r#"# A map of this package (every key: Docs/architecture/content.md §22.3).
+pub const MAP_TOML: &str = r#"# A map of this package (every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Making-a-Map).
 [map]
 title = "Template slope"
 # The scene: its nodes say what they are (extras ava_type: terrain, rail, spawn, checkpoint, finish, marker, death …).

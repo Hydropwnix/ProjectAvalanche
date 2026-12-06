@@ -37,6 +37,14 @@ pub fn stage_transform(stage: RectF, viewport: (u32, u32), mode: ScaleMode) -> M
     Mat2d::translate(ox, oy).mul(&Mat2d::scale(kx / 20.0, ky / 20.0)).mul(&Mat2d::translate(-stage.x0, -stage.y0))
 }
 
+pub fn stage_grid(stage: RectF, viewport: (u32, u32), mode: ScaleMode) -> Mat2d {
+    let (sw, sh) = ((stage.width() / 20.0).max(1.0), (stage.height() / 20.0).max(1.0));
+    let (vw, vh) = (viewport.0 as f32, viewport.1 as f32);
+    let (kx, ky) = stage_scale((sw, sh), (vw, vh), mode);
+    let (ox, oy) = ((vw - sw * kx) / 2.0, (vh - sh * ky) / 2.0);
+    Mat2d::scale(1.0 / kx, 1.0 / ky).mul(&Mat2d::translate(-ox, -oy))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -105,6 +105,7 @@ fn style(style: &mut egui::Style) {
     sp.menu_margin = egui::Margin::same(4);
     sp.scroll = egui::style::ScrollStyle {
         bar_width: 6.0,
+        bar_inner_margin: 12.0,
         foreground_color: true,
         dormant_background_opacity: 0.25,
         dormant_handle_opacity: 0.45,

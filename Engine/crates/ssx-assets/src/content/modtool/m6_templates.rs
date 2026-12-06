@@ -7,7 +7,8 @@ use ssx_content::ui::write::{Tags, TextField, movie};
 
 fn manifest(name: &str, body: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §18).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its screens, strings and fonts: https://github.com/MnkyArts/ProjectAvalanche/wiki/Screens-Strings-and-Fonts
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -362,7 +363,7 @@ game's data and makes the main menu's calls on A, B and up / down. Edit it in a 
 your own; `ssx-assets content export ssx:ui/views/<screen>` writes a screen of your disc as a starting point for your \
 own work (exports may not be shipped: `mod check` refuses them). A movie is a program: list every movie in \
 [actionscript] files; its ActionScript runs in the game's player within the sandbox's caps (a movie that passes one \
-is stopped and its screen plays the game's own from its next load).\n";
+is stopped and the game's own movie takes its place at once: a screen it showed comes back as the game's).\n";
 
 pub fn ui(root: &Path, name: &str) -> Result<()> {
     std::fs::create_dir(root.join("ui"))?;

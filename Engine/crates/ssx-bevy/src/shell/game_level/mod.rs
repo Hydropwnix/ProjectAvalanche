@@ -130,9 +130,10 @@ pub struct LevelGame {
     script_a_until: Option<f64>,
     script_back_until: Option<f64>,
     script_bumper_until: Option<(KeyCode, f64)>,
+    pub(crate) script_inputs: Vec<(String, bool)>,
     stick_dpad: game_mode::StickDpad,
     requests: Vec<GameRequest>,
-    restart_at: Option<u32>,
+    restart_at: Option<RestartSwitches>,
     restarts: u32,
     ui_frames: u32,
     script: Vec<(f64, Step)>,
@@ -143,6 +144,8 @@ pub struct LevelGame {
     ride_seconds: f32,
     save_due: bool,
     ghost_due: Vec<(u32, u32)>,
+    ghost_kept: Vec<KeptGhost>,
+    own_ghost_reload: OwnGhostReload,
     paused: bool,
     sim_hold: Option<ssx_ui::game::sim_hold::SimHold>,
     autoplay: bool,
@@ -156,6 +159,30 @@ pub struct LevelGame {
     bot_scores: Vec<u32>,
     live: bool,
     live_rounds: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RestartSwitches {
+    asked: u64,
+    out_done: bool,
+}
+
+impl RestartSwitches {
+    fn out_due(&self, updates: u64) -> bool {
+        !self.out_done && updates + 1 >= self.asked + frame::RESTART_SWITCH_OUT
+    }
+
+    fn in_due(&self, updates: u64) -> bool {
+        self.out_done && updates + 1 >= self.asked + frame::RESTART_SWITCH_IN
+    }
+}
+
+#[derive(Default)]
+enum OwnGhostReload {
+    #[default]
+    None,
+    Due(usize),
+    Loaded(Option<ssx_assets::ghosts::GhostReplay>),
 }
 
 pub struct KeptGhost {
@@ -181,16 +208,8 @@ fn header_gear(setup: &ssx_ui::game::fe::setup::GameSetup) -> u16 {
     u16::from(!setup.gear[HEAD_LAMP].is_cleared()) | u16::from(!setup.gear[ICE_AXE].is_cleared()) << 1
 }
 
-// PORT(choice): a restart never ends the wait: the kept run's save waits on into the restarted run and takes its
-// recording at that run's first halt (a pause, the failed results, the stop 3 s after its results) or at the level's
-// exit, under the first run's score. The console's task polls +0x3C every 1 ms on a worker (0x82540F80…0x82540F9C:
-// `FUN_82356C38` → SleepEx) while the restart (`GhostManager_OnRestart` 0x824B5B90) sets it to −1 (`FUN_82538200`) and
-// back to 0 within one handler (`FUN_82538150`, after clearing the streams); the port's frame has no such thread, so
-// the poll never lands between the two. Two kept runs waiting at once (the restarted run's own new best) take the same
-// halt's recording and are saved in the order kept. The console had a thread race whose rare other side deflates the
-// buffer while it is being cleared, and the two deflate jobs in its scheduler's (`[0x838AB2E4]`+4) worker order.
-fn ghost_saves_due(due: &mut Vec<(u32, u32)>, halted: bool, leaving: bool) -> Vec<(u32, u32)> {
-    if halted || leaving { std::mem::take(due) } else { Vec::new() }
+fn ghost_saves_due(due: &mut Vec<(u32, u32)>, halted: bool, ending: bool) -> Vec<(u32, u32)> {
+    if halted || ending { std::mem::take(due) } else { Vec::new() }
 }
 
 impl LevelGame {
@@ -229,7 +248,7 @@ impl LevelGame {
     }
 
     pub fn ghost_pending(&self) -> bool {
-        !self.ghost_due.is_empty()
+        !self.ghost_due.is_empty() || !self.ghost_kept.is_empty()
     }
 
     pub fn take_save(&mut self) -> bool {
@@ -237,18 +256,52 @@ impl LevelGame {
     }
 
     pub fn take_ghost(&mut self, ride: &Ride, gamertag: &str, leaving: bool) -> Vec<KeptGhost> {
-        let rec = &ride.session.recorder;
-        let due = ghost_saves_due(&mut self.ghost_due, rec.halted(), leaving);
-        if leaving && !rec.halted() && !due.is_empty() {
-            info!("level: the level is left before the ghost recorder stops: its recording is kept as it stands");
+        let mut out = std::mem::take(&mut self.ghost_kept);
+        out.extend(self.take_due_ghosts(ride, gamertag, leaving));
+        out
+    }
+
+    pub fn take_ghost_at_restart(&mut self, ride: &Ride, gamertag: &str) {
+        let taken = self.take_due_ghosts(ride, gamertag, true);
+        if !taken.is_empty() {
+            info!(
+                "level: the restart ends the kept run's ghost save's wait (the ghosts module's shutdown): its recording \
+                 is kept as it stands"
+            );
         }
+        self.ghost_kept.extend(taken);
+    }
+
+    pub fn own_ghost_reload_due(&self) -> Option<(u32, usize)> {
+        match self.own_ghost_reload {
+            OwnGhostReload::Due(slot) => Some((self.launch.drop, slot)),
+            _ => None,
+        }
+    }
+
+    pub fn own_ghost_reloaded(&mut self, replay: Option<ssx_assets::ghosts::GhostReplay>) {
+        if matches!(self.own_ghost_reload, OwnGhostReload::Due(_)) {
+            self.own_ghost_reload = OwnGhostReload::Loaded(replay);
+        }
+    }
+
+    fn take_due_ghosts(&mut self, ride: &Ride, gamertag: &str, ending: bool) -> Vec<KeptGhost> {
+        let rec = &ride.session.recorder;
+        let due = ghost_saves_due(&mut self.ghost_due, rec.halted(), ending);
+        if ending && !rec.halted() && !due.is_empty() {
+            info!("level: the ghost recorder had not stopped: the kept run's recording is taken as it stands");
+        }
+        // PORT(choice): an update package of another XEX version than 1.02 / 3.02 names no executable the port has an
+        // image of, so its ghosts carry the disc's build 0x6DA1D; the console has only the disc's build and the two
+        // updates' (0x6DB6A, 0x6E1B2).
+        let build = ride.world().tuning.executable.build_number().unwrap_or(ssx_formats::ghost::RECORDER_BUILD);
         due.into_iter()
             .map(|(drop, score)| {
                 let header = ssx_formats::ghost::UserHeader {
                     gamertag: header_gamertag(gamertag),
                     gear_flags: header_gear(&self.launch.setup),
                     score,
-                    build: ssx_formats::ghost::RECORDER_BUILD,
+                    build,
                 };
                 KeptGhost { drop, score, file: rec.recording(header) }
             })
@@ -387,19 +440,30 @@ pub fn start(world: &mut World, load: LevelLoad) {
         _ => rivals,
     };
     let mut feed = HudFeed::new(&opts.launch.rider);
+    let mut ghosts = ssx_ui::game::ride::RivalGhosts::new(rivals.replays, &rivals.rivals);
     feed.explore.rivals = rivals.rivals;
+    let mut no_drop_screen = false;
     if let Some(fe) = world.resource_mut::<GameUiRes>().0.fe.as_mut() {
         feed.explore.pictures = fe.career.riders.iter().map(|r| (r.title.clone(), r.icon.clone())).collect();
         // PORT(choice): a launch that passed no Explore drop screen (the hub's, a network session's round, the
         // `--launch` test option) has the game mode's leaderboard list built here as the drop screen builds it
-        // (0x82481A50: 0x8247C308 empties it, 0x82481540 the medal ghosts, 0x82480D70 the own best of 0x824A7B90);
-        // the console launches an Explore drop only from its drop screen, whose selection built the list for it.
+        // (0x82481A50: 0x8247C308 empties it, 0x82481540 the medal ghosts, 0x82480D70 the own best of 0x824A7B90), and
+        // outside a network session the rival panel (0x82480D70: UI 0x90, 0x85, 0x91, which the results' bonus
+        // and the race leaderboard's own picture read) in the Explore game mode, whose drop screen writes it
+        // (0x82481D10); the console launches an Explore drop only from its drop screen, whose selection built both.
         if fe.explore_list.drop != opts.launch.drop {
             fe.explore_list = ssx_ui::game::fe::explore::ExploreList::build(&fe.profile, opts.launch.drop);
+            no_drop_screen = fe.game_mode == 0;
         }
     }
+    if no_drop_screen && !in_session {
+        let drop = opts.launch.drop;
+        world
+            .resource_mut::<GameUiRes>()
+            .0
+            .fe_call(|fe, env| ssx_ui::game::fe::globe::write_rival_panel(fe, env, drop));
+    }
     feed.rider_titles = rivals.rider_titles;
-    let mut ghosts = ssx_ui::game::ride::RivalGhosts::new(rivals.replays);
     let board = world.get_resource::<Ride>().and_then(|r| r.map.as_ref()?.mode.as_ref()).and_then(|m| {
         (m.gamemode.is_some() && m.rules.rivals() != ssx_content::gamemode::Rivals::None)
             .then(|| m.rules.board_values())
@@ -417,7 +481,7 @@ pub fn start(world: &mut World, load: LevelLoad) {
     if world.contains_resource::<Ride>() {
         world.resource_scope(|world, mut ui: Mut<GameUiRes>| {
             let ride = world.resource::<Ride>();
-            feed.score_manager_feed(&mut ui.0, &ride.state, &ride.session, ride.world());
+            feed.score_manager_feed(&mut ui.0, &ride.state, &ride.session);
         });
     }
     world.resource_mut::<GameUiRes>().fe_call(|fe, _| ssx_ui::game::fe::flow::simulation_begins(fe));
@@ -467,6 +531,7 @@ pub fn start(world: &mut World, load: LevelLoad) {
         script_a_until: None,
         script_back_until: None,
         script_bumper_until: None,
+        script_inputs: Vec::new(),
         stick_dpad: Default::default(),
         requests: Vec::new(),
         restart_at: None,
@@ -480,6 +545,8 @@ pub fn start(world: &mut World, load: LevelLoad) {
         ride_seconds: 0.0,
         save_due: false,
         ghost_due: Vec::new(),
+        ghost_kept: Vec::new(),
+        own_ghost_reload: OwnGhostReload::None,
         paused: false,
         sim_hold: None,
         autoplay: opts.autoplay,
@@ -520,7 +587,7 @@ mod ghost_tests {
     use super::ghost_saves_due;
 
     #[test]
-    fn a_kept_ghost_waits_for_the_halt_through_a_restart() {
+    fn a_kept_ghosts_wait_ends_at_the_halt_the_exit_or_a_restart() {
         let mut due = vec![(0xA1, 500)];
         assert!(ghost_saves_due(&mut due, false, false).is_empty());
         assert_eq!(due, vec![(0xA1, 500)]);
@@ -530,5 +597,24 @@ mod ghost_tests {
         let mut due = vec![(0xB2, 9)];
         assert_eq!(ghost_saves_due(&mut due, false, true), vec![(0xB2, 9)]);
         assert!(ghost_saves_due(&mut due, true, true).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::RestartSwitches;
+
+    #[test]
+    fn a_restart_switches_out_after_the_last_step_and_back_in_two_iterations_later() {
+        let mut r = RestartSwitches { asked: 10, out_done: false };
+        assert!(!r.out_due(10) && !r.in_due(10), "the last BE step (11) is still to run");
+        assert!(r.out_due(11) && !r.in_due(11));
+        r.out_done = true;
+        assert!(!r.out_due(11), "once");
+        assert!(!r.in_due(12), "the loading state's step (13) is still to run");
+        assert!(r.in_due(13));
+        let r = RestartSwitches { asked: 10, out_done: false };
+        assert!(r.out_due(13));
+        assert!(RestartSwitches { out_done: true, ..r }.in_due(13));
     }
 }

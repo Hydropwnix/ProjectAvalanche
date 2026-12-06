@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ssx_formats::gfx::text::Font;
 
 use crate::display::TextFilter;
+use crate::faux::{Faux, faux_records};
 use crate::glyph::{MAX_SLOT_HEIGHT, Rasterized, SIZE_CLASSES, SLOT_PADDING, Slot, outline_cells, paths, table_bounds};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -23,9 +24,26 @@ impl GlyphFilter {
     pub const KNOCKOUT: u16 = 0x20;
     pub const HIDE_OBJECT: u16 = 0x40;
     pub const FINE_BLUR: u16 = 0x80;
+    pub const FAUX_BOLD: u16 = 0x08;
+    pub const FAUX_ITALIC: u16 = 0x10;
 
     pub fn blurred(&self) -> bool {
         self.blur_x != 0 || self.blur_y != 0
+    }
+
+    pub fn faux(&self) -> Faux {
+        Faux { bold: self.flags & Self::FAUX_BOLD != 0, italic: self.flags & Self::FAUX_ITALIC != 0 }
+    }
+
+    pub fn with_faux(mut self, faux: Faux) -> GlyphFilter {
+        self.flags &= !(Self::FAUX_BOLD | Self::FAUX_ITALIC);
+        if faux.bold {
+            self.flags |= Self::FAUX_BOLD;
+        }
+        if faux.italic {
+            self.flags |= Self::FAUX_ITALIC;
+        }
+        self
     }
 }
 
@@ -168,14 +186,18 @@ pub fn rasterize_filtered(
     rows: &mut BlurRows,
 ) -> (Rasterized, f32) {
     let Some(shape) = font.glyphs.get(index) else { return (Rasterized::Empty, 1.0) };
-    let paths = paths(&shape.records);
+    let plain = paths(&shape.records);
     let units = crate::text::em_units(font);
     let s = f32::from(size) * 0.0625;
     let per = s / screen;
     let mut k = s / units;
     let mut bx = ((f32::from(f.blur_x) * ratio) * per) * 0.0625;
     let mut by = ((f32::from(f.blur_y) * ratio) * per) * 0.0625;
-    let b = table_bounds(&paths, units);
+    let b = table_bounds(&plain, units);
+    let paths = match faux_records(&shape.records, font, f.faux()) {
+        Some(r) => paths(&r),
+        None => plain,
+    };
     let (y0, y1) = if b[1] < b[3] { (b[1], b[3]) } else { (0.0, 0.0) };
     let max_h = (MAX_SLOT_HEIGHT - 2 * SLOT_PADDING) as f32;
     let tall = y1.mul_add(k, by) - y0.mul_add(k, -by);

@@ -152,6 +152,10 @@ impl NisEvents {
         self.gs.get(&(entity.to_string(), name.to_string())).copied()
     }
 
+    pub fn player_bool(&self, intro: Option<&IntroState>, name: &str) -> bool {
+        intro.is_some_and(|i| i.signals().iter().any(|n| n == name)) || self.value("Player1", name) == Some(true)
+    }
+
     fn run(&mut self, ordinal: i64, owners: &[String]) {
         let Some(actions) = usize::try_from(ordinal).ok().and_then(|i| self.chunk.functions.get(i)).cloned() else {
             return;

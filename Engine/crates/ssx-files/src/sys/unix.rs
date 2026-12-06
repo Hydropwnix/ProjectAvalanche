@@ -114,6 +114,38 @@ fn native_noreplace(_from: &Path, _to: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+#[cfg(feature = "cap-std")]
+pub fn rename_noreplace_in(
+    dir: &impl std::os::fd::AsFd,
+    from: &std::ffi::OsStr,
+    to: &std::ffi::OsStr,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let c = |n: &std::ffi::OsStr| {
+        std::ffi::CString::new(n.as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL in a name"))
+    };
+    let (f, t, fd) = (c(from)?, c(to)?, dir.as_fd().as_raw_fd());
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let r = unsafe { libc::renameat2(fd, f.as_ptr(), fd, t.as_ptr(), libc::RENAME_NOREPLACE as _) };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) {
+            return Err(e);
+        }
+    }
+    if unsafe { libc::linkat(fd, f.as_ptr(), fd, t.as_ptr(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::unlinkat(fd, f.as_ptr(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub fn sync_folder(dir: &Path) -> io::Result<()> {
     OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(dir)?.sync_all()
 }

@@ -304,9 +304,53 @@ fn spawn(commands: &mut Commands, loaded: LoadedObjects, mut a: SpawnAssets) {
 }
 
 fn choose_lod(thresholds: &[f32], metric: f32) -> (Option<usize>, f32) {
-    let lod = if metric > VIEW_SIZE_CULL { thresholds.iter().position(|&t| t <= metric.max(0.0)) } else { None };
     let fade = thresholds.last().map_or(1.0, |&last| ((metric - last) * FADE_SLOPE).min(1.0));
-    (lod, fade)
+    (select_lod(thresholds, metric), fade)
+}
+
+pub(crate) fn select_lod(thresholds: &[f32], metric: f32) -> Option<usize> {
+    if metric > VIEW_SIZE_CULL { thresholds.iter().position(|&t| t <= metric.max(0.0)) } else { None }
+}
+
+pub(crate) fn metric_view(camera: &Camera, view: &GlobalTransform) -> Option<(Vec3, f32)> {
+    let clip = camera.clip_from_view();
+    let (tan_x, tan_y) = (1.0 / clip.x_axis.x.abs(), 1.0 / clip.y_axis.y.abs());
+    let narrower = tan_x < tan_y * crate::camera::GAME_ASPECT * (1.0 - 1e-4);
+    let tan_min =
+        if narrower { tan_x / crate::camera::GAME_ASPECT } else { 1.0 / clip.x_axis.x.abs().max(clip.y_axis.y.abs()) };
+    (tan_min.is_finite() && tan_min > 0.0).then(|| (view.translation(), tan_min))
+}
+
+pub(crate) fn size_metric(centre: Vec3, radius: f32, (eye, tan_min): (Vec3, f32)) -> f32 {
+    let distance = centre.distance(eye);
+    if distance > 0.0 { radius / (distance * tan_min) } else { f32::INFINITY }
+}
+
+pub(crate) fn game_object_bounds(
+    joints: impl IntoIterator<Item = Vec3>,
+    model_centre: Vec3,
+    model_half: Vec3,
+) -> (Vec3, f32) {
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    let mut any = false;
+    for p in joints {
+        (lo, hi, any) = (lo.min(p), hi.max(p), true);
+    }
+    let joint_centre = if any { (lo + hi) * 0.5 } else { Vec3::ZERO };
+    let centre = joint_centre + model_centre;
+    (lo, hi) = (lo.min(centre - model_half), hi.max(centre + model_half));
+    ((lo + hi) * 0.5, ((hi - lo) * 0.5).length())
+}
+
+pub(crate) fn model_box(boxes: impl IntoIterator<Item = ([f32; 3], [f32; 3])>) -> (Vec3, Vec3) {
+    let union = boxes
+        .into_iter()
+        .map(|(lo, hi)| (Vec3::from_array(lo), Vec3::from_array(hi)))
+        .reduce(|(lo, hi), (l, h)| (lo.min(l), hi.max(h)));
+    match union {
+        Some((lo, hi)) => ((lo + hi) * 0.5, (hi - lo) * 0.5),
+        None => (Vec3::ZERO, Vec3::splat(f32::EPSILON)),
+    }
 }
 
 fn fade_alpha(fade: f32) -> f32 {
@@ -315,7 +359,7 @@ fn fade_alpha(fade: f32) -> f32 {
 
 pub(super) fn update_object_lods(
     lods: Option<ResMut<ObjectLods>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
     mut visibility: Query<&mut Visibility>,
     mut object_materials: Query<&mut MeshMaterial3d<ObjectMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -323,23 +367,14 @@ pub(super) fn update_object_lods(
 ) {
     let Some(mut lods) = lods else { return };
     let Some((camera, view)) = cameras.iter().find(|(c, _)| c.is_active) else { return };
-    let clip = camera.clip_from_view();
-    let (tan_x, tan_y) = (1.0 / clip.x_axis.x.abs(), 1.0 / clip.y_axis.y.abs());
-    let narrower = tan_x < tan_y * crate::camera::GAME_ASPECT * (1.0 - 1e-4);
-    let tan_min =
-        if narrower { tan_x / crate::camera::GAME_ASPECT } else { 1.0 / clip.x_axis.x.abs().max(clip.y_axis.y.abs()) };
-    if !(tan_min.is_finite() && tan_min > 0.0) {
-        return;
-    }
-    let eye = view.translation();
+    let Some((eye, tan_min)) = metric_view(camera, view) else { return };
     let forward = view.forward().as_vec3();
     let lods = &mut *lods;
     let max_lods = lods.objects.iter().map(|o| o.thresholds.len()).max().unwrap_or(0);
     let mut counts = vec![0usize; max_lods + 3];
     let mut buffer_changed = false;
     for (i, slot) in lods.slots.iter_mut().enumerate() {
-        let distance = slot.centre.distance(eye);
-        let metric = if distance > 0.0 { slot.radius / (distance * tan_min) } else { f32::INFINITY };
+        let metric = size_metric(slot.centre, slot.radius, (eye, tan_min));
         let object = &lods.objects[slot.object];
         let (lod, fade) = choose_lod(&object.thresholds, metric);
         let lod = lod.filter(|&k| k < slot.entities.len());
@@ -452,6 +487,29 @@ mod tests {
             at(0, 40.0, [0.0, 0.0, 0.0, 1.0]),
         ];
         assert_eq!(drawn_last(&placements), [false, false, true, false, false, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn game_object_bounds_follow_0x829ca1b8() {
+        let joints = [Vec3::new(9.0, -1.0, 0.0), Vec3::new(11.0, 1.0, 0.0)];
+        let (c, r) = game_object_bounds(joints, Vec3::new(0.0, 1.0, 0.0), Vec3::new(2.0, 1.0, 3.0));
+        assert!(c.abs_diff_eq(Vec3::new(10.0, 0.5, 0.0), 1e-6));
+        assert!((r - Vec3::new(2.0, 1.5, 3.0).length()).abs() < 1e-6);
+        let (c, r) = game_object_bounds([Vec3::new(0.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0)], Vec3::ZERO, Vec3::ONE);
+        assert!(c.abs_diff_eq(Vec3::new(10.0, 0.0, 0.0), 1e-6));
+        assert!((r - Vec3::new(10.0, 1.0, 1.0).length()).abs() < 1e-5);
+        let (c, r) = game_object_bounds([], Vec3::new(0.0, 1.0, 0.0), Vec3::splat(2.0));
+        assert!(c.abs_diff_eq(Vec3::new(0.0, 1.0, 0.0), 1e-6));
+        assert!((r - Vec3::splat(2.0).length()).abs() < 1e-6);
+        let t = [1.6, 1.15, 0.02];
+        assert_eq!(size_metric(Vec3::new(0.0, 0.0, 100.0), 10.0, (Vec3::ZERO, 0.5)), 0.2);
+        assert_eq!(select_lod(&t, 2.0), Some(0));
+        assert_eq!(select_lod(&t, 1.15), Some(1));
+        assert_eq!(select_lod(&t, 0.2), Some(2));
+        assert_eq!(select_lod(&t, 0.0199), None);
+        let (c, h) = model_box([([-1.0, 0.0, -2.0], [1.0, 2.0, 0.0]), ([0.0, -1.0, 0.0], [3.0, 1.0, 2.0])]);
+        assert!(c.abs_diff_eq(Vec3::new(1.0, 0.5, 0.0), 1e-6) && h.abs_diff_eq(Vec3::new(2.0, 1.5, 2.0), 1e-6));
+        assert_eq!(model_box([]), (Vec3::ZERO, Vec3::splat(f32::EPSILON)));
     }
 
     #[test]

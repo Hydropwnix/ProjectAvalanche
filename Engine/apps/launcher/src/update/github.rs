@@ -144,6 +144,32 @@ pub(crate) fn agent(global: Duration, connect: Duration, redirects: u32) -> Resu
         .into())
 }
 
+// PORT(choice): 20 s, the website's own limit for the index (`index.ts` `TIMEOUT`), and 10 s to connect as for
+// GitHub; the console had no launcher and no mods index.
+const SITE_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub(crate) fn fetch_capped(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    let agent = agent(SITE_TIMEOUT, CONNECT_TIMEOUT, 0)?;
+    let mut response = agent.get(url).call().map_err(|e| format!("{url}: could not be fetched: {e}"))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(match status {
+            301..=308 => format!("{url}: the address moved (HTTP {status}); the launcher follows no redirect for it"),
+            _ => format!("{url}: answered HTTP {status}"),
+        });
+    }
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(max + 1)
+        .read_to_vec()
+        .map_err(|e| format!("{url}: the answer does not read: {e}"))?;
+    if body.len() as u64 > max {
+        return Err(format!("{url}: larger than {max} bytes"));
+    }
+    Ok(body)
+}
+
 fn system_roots() -> Arc<Vec<Certificate<'static>>> {
     static ROOTS: OnceLock<Arc<Vec<Certificate<'static>>>> = OnceLock::new();
     Arc::clone(ROOTS.get_or_init(|| {
@@ -161,6 +187,11 @@ pub(crate) fn check_final_url(uri: &ureq::http::Uri) -> Result<(), String> {
         Some(other) => Err(format!("the download came from an unexpected host: {other}")),
         None => Err("the download has no host".into()),
     }
+}
+
+pub(crate) fn check_final_url_str(url: &str) -> Result<(), String> {
+    let uri: ureq::http::Uri = url.parse().map_err(|_| format!("the download's final address does not read: {url}"))?;
+    check_final_url(&uri)
 }
 
 fn parse_tag(tag: &str) -> Option<Version> {

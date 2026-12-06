@@ -59,7 +59,7 @@ pub(super) fn shell_input(
         return;
     }
     let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
-    let search = ui.browser_active();
+    let search = ui.browser_active() || ui.mod_menu_search();
     for (b, device) in pad_presses(&keys, &pads, &slots, &mut s.stick_dpad, search) {
         if focused && device == keyboard {
             continue;
@@ -168,6 +168,8 @@ pub(super) struct Frame<'w, 's> {
     render_stopped: Option<Res<'w, crate::shell::device_loss::RenderStopped>>,
     benchmark_end: Option<Res<'w, crate::shell::benchmark::record::SceneEnd>>,
     render_stop_end: Option<ResMut<'w, crate::shell::device_loss::ShellEndsOnRenderStop>>,
+    #[cfg(feature = "scripts")]
+    script_inputs: Option<ResMut<'w, crate::script::test_input::ScriptInputs>>,
 }
 
 fn frame_clocks(time: &Time, real: &Time<Real>) -> (f64, f64) {
@@ -253,6 +255,15 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
                 "shell: --script display=…: the game's display follows its window (resize it or Alt+Enter); not taken"
             );
         }
+        let inputs = std::mem::take(&mut s.host.inputs);
+        #[cfg(feature = "scripts")]
+        let inputs = match f.script_inputs.as_deref_mut() {
+            Some(t) => t.take(inputs),
+            None => inputs,
+        };
+        if !inputs.is_empty() {
+            warn!("shell: --script down=… / up=…: {} steps not taken (no test input, or 256 wait)", inputs.len());
+        }
     }
     if f.level.as_ref().is_some_and(|l| l.results_shown()) {
         s.next_segment();
@@ -291,10 +302,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
                     ssx_ui::game::fe::progression::go_to_node(fe, key, 2);
                     if session {
                         ssx_ui::game::fe::flow::launch_session(fe, env, key);
-                    } else if free {
-                        ssx_ui::game::fe::flow::launch_free_ride(fe, env, key, true);
-                    } else if !ssx_ui::game::fe::globe::tutorial_launch(fe, env, key) {
-                        ssx_ui::game::fe::flow::launch(fe, env, key, true)
+                    } else {
+                        ssx_ui::game::fe::flow::test_launch(fe, env, key, free);
                     }
                 }),
                 None => error!("shell: --launch {name}: no such ui_drop"),
@@ -312,6 +321,7 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         }
     }
     s.maps_frame(&mut ui);
+    s.mod_menus_frame(&mut ui);
     #[cfg(feature = "net")]
     if s.name_prompt_after_launch && s.test_launch.is_none() && s.test_map.is_none() {
         s.name_prompt_after_launch = false;
@@ -324,15 +334,23 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         .map_or_else(|| f.windows.iter().next().map_or(Vec2::new(1280.0, 720.0), |w| w.size()), |r| r.size.as_vec2());
     s.play_movie(&mut ui, movie_dt, window, &mut f.images, &mut f.sprites, &mut f.cameras, f.audio.as_deref_mut());
     let backdrop_shown = s.movie.is_none() && f.globe.frame.as_ref().is_some_and(|g| g.visible);
-    f.globe.backdrop_movie = s.backdrop.frame(backdrop_shown, movie_dt, &mut f.images);
+    let backdrop_dt = if f.globe.backdrop_paused { 0.0 } else { movie_dt };
+    f.globe.backdrop_movie = s.backdrop.frame(backdrop_shown, backdrop_dt, &mut f.images);
     if s.stage == Stage::Level
         && let (Some(l), Some(ride)) = (f.level.as_mut(), f.ride.as_deref())
     {
         let leaving = ui.fe.as_ref().is_some_and(|fe| !fe.in_drop);
         let gamertag = ui.values.str(0x22B).to_string();
         for g in l.take_ghost(ride, &gamertag, leaving) {
-            s.keep_ghost(g);
+            s.keep_ghost(g, &mut ui);
         }
+    }
+    if s.stage == Stage::Level
+        && let Some(l) = f.level.as_mut()
+        && let Some((drop, slot)) = l.own_ghost_reload_due()
+        && let Some(replay) = s.own_slot_load(&mut ui, drop, slot)
+    {
+        l.own_ghost_reloaded(replay);
     }
     let was_loading = s.loading.is_some();
     s.stage_step(&mut ui, f.level.as_deref(), f.ride.as_deref(), f.live.as_deref_mut());
@@ -371,12 +389,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
             (GameRequest::ExitGame, _) => s.ask_exit(AppExit::Success, "the menu's Exit"),
             (GameRequest::SaveSettings, _) => {
                 s.save.front_end_from(&ui.values);
-                s.write_save(&mut ui, "settings", f.audio.as_deref(), f.ride.as_deref());
                 s.notes.push("shell: the audio settings applied".into());
                 s.op_audio = true;
-            }
-            (GameRequest::Save, _) => {
-                s.write_save(&mut ui, "the front end's save", f.audio.as_deref(), f.ride.as_deref())
             }
             (r, Some(l)) => l.request(r),
             _ => {}
@@ -399,19 +413,13 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         match r {
             Request::Load => {
                 if let Some(profile) = s.save.retry() {
-                    s.op_audio |= s.save.profile_into(&mut ui, profile).is_some();
+                    s.op_audio |= s.save.profile_into(&mut ui, profile, &s.big_root).is_some();
                 }
                 let error = s.save.damaged.then_some(LoadError::Corrupt);
                 ui.fe_call(|fe, env| saveload::loaded(fe, env, error));
             }
-            Request::SaveNew => {
-                s.save.replace_damaged();
-                s.write_save(&mut ui, "a new profile for the damaged one", f.audio.as_deref(), f.ride.as_deref());
-            }
-            Request::NoSaving => {
-                s.save.no_saving = true;
-                s.ghosts.not_loaded();
-            }
+            Request::SaveNew => s.save.replace_damaged(),
+            Request::NoSaving => s.ghosts.not_loaded(),
             Request::LoadGhosts(load) => {
                 let read = s.ghosts.reread(&s.save.schema, load == GhostsLoad::SignIn);
                 info!("shell: the ghosts file read again: {read:?}");
@@ -424,8 +432,9 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         }
     }
     if f.level.as_mut().is_some_and(|l| l.take_save()) {
-        s.write_save(&mut ui, "results", f.audio.as_deref(), f.ride.as_deref());
+        ui.fe_call(|fe, _| fe.savemgr.request(ssx_ui::game::fe::savemgr::SaveEnd::Results));
     }
+    s.device_frame(&mut ui, f.audio.as_deref(), f.ride.as_deref());
     s.update_save_icon(&mut ui);
     let sounds = ui.take_ui_sounds();
     let posts = ui.take_ui_posts();
@@ -442,6 +451,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         audio.set_level_loading(s.loading.is_some());
         if let Some(fe) = ui.fe.as_mut() {
             fe.music.controller_playing = audio.preview_playing();
+            fe.notifications.music_selections(ssx_assets::musicbox::selections());
+            fe.notifications.song = ssx_assets::musicbox::now_playing();
             if fe.music.take_switches_changed() {
                 audio.set_song_switches(&fe.music.switches());
             }

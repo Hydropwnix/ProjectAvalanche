@@ -115,6 +115,16 @@ const BINDINGS: &[&str] = &[
 ];
 
 impl Component for TrickIndicator {
+    fn view_gone(&mut self) {
+        *self = Self {
+            level: self.level,
+            last_list: std::mem::take(&mut self.last_list),
+            deposits: std::mem::take(&mut self.deposits),
+            pending: self.pending,
+            ..Self::default()
+        };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -212,7 +222,7 @@ fn clip_hidden(cx: &mut Ctx, c: &Clip) {
 }
 
 impl TrickIndicator {
-    pub fn banks_flushed(&mut self, cx: &mut Ctx, env: &mut HudEnv, captured: bool) {
+    pub fn banks_flushed(&mut self, cx: &mut Ctx, env: &mut HudEnv, captured: bool, duplicate: bool) {
         if self.grab.is_none() || self.capture {
             return;
         }
@@ -220,7 +230,7 @@ impl TrickIndicator {
             self.tier = 1;
             self.show_tier(cx, env, 1);
         } else {
-            if env.values.bool(id::TRICK_IS_DUPLICATE) {
+            if duplicate {
                 self.tier = 1;
             }
             let label = match self.tier {
@@ -533,5 +543,56 @@ mod tests {
         t.unbind("db_hud_trick_combo_name3_norm_txt");
         assert_eq!((t.names[3].last.as_deref(), t.fails[3].last.as_deref()), (None, Some("x")));
         t.unbind("db_hud_trick_combo_name9_norm_txt");
+    }
+
+    #[test]
+    fn a_capture_takes_the_duplicate_flag_of_its_dispatch() {
+        use std::sync::Arc;
+
+        use crate::avm1::Vm;
+        use crate::display::Player;
+        use crate::display::tests::{empty_lib, movie, po};
+        use crate::game::loc::{Language, Localization};
+        use crate::game::values::UiValues;
+        use crate::library::FrameTag;
+
+        let mut lib = empty_lib();
+        let mut p = po(1, Some(10), false, 0);
+        p.name = Some("mcGrab".into());
+        let m = movie(&mut lib, vec![vec![FrameTag::Place(Arc::new(p))]]);
+        let mut player = Player::new();
+        let mut vm = Vm::new();
+        vm.load_level(&mut lib, &mut player, m, 0);
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let mut values = UiValues::new();
+        let mut loc = Localization::empty(Language::English);
+        let (mut sounds, mut nav_events) = (Vec::new(), Vec::new());
+        let mut env = HudEnv {
+            values: &mut values,
+            loc: &mut loc,
+            event_type: 0,
+            sounds: &mut sounds,
+            nav_events: &mut nav_events,
+            gear: [false; 15],
+        };
+        let grab = Clip::resolve(&mut cx, "_level0.mcGrab").expect("the placed instance");
+        for (duplicate, table, tier) in [(true, false, 1), (false, true, 3)] {
+            let mut t = TrickIndicator { grab: Some(grab.clone()), tier: 3, ..Default::default() };
+            env.values.set_bool(id::TRICK_IS_DUPLICATE, table);
+            t.banks_flushed(&mut cx, &mut env, true, duplicate);
+            assert_eq!(
+                (t.tier, t.capture),
+                (tier, true),
+                "duplicate {duplicate} at the dispatch, {table} in the table"
+            );
+            assert_eq!(env.sounds.pop(), Some(0x4B));
+        }
+        let mut t = TrickIndicator { grab: Some(grab.clone()), tier: 3, ..Default::default() };
+        t.banks_flushed(&mut cx, &mut env, false, false);
+        assert_eq!((t.tier, t.capture), (1, false));
+        t.capture = true;
+        t.tier = 2;
+        t.banks_flushed(&mut cx, &mut env, true, true);
+        assert_eq!(t.tier, 2);
     }
 }

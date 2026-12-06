@@ -79,7 +79,8 @@ fn the_buffer_arms_on_the_first_grounded_execution() {
 
 #[test]
 fn rewinds_left_and_sessions() {
-    let mut c = RewindCount { rewinds_left: 1, initial: 1, session_start: 0.0, enabled: true, infinite: false };
+    let (enabled, infinite, held_infinite) = (true, false, false);
+    let mut c = RewindCount { rewinds_left: 1, initial: 1, session_start: 0.0, enabled, infinite, held_infinite };
     assert!(c.can_rewind(500.0, false));
     c.consume(500.0);
     assert_eq!((c.rewinds_left, c.session_start), (0, 500.0));
@@ -169,6 +170,23 @@ fn a_live_limit_replaces_the_resolved_count() {
 }
 
 #[test]
+fn unlimited_rewinds_hold_through_the_objectives_writes() {
+    let mut buf = RewindBuffer::new();
+    let mut m = RewindManager::new(RewindTuning::default());
+    m.count.write_infinite(false);
+    assert!(!m.count.infinite, "the game's write");
+    m.set_live_rule(LiveRewindRule::Unlimited);
+    assert!(m.count.infinite && m.count.held_infinite);
+    m.count.write_infinite(false);
+    assert!(m.count.infinite);
+    m.count.rewinds_left = 0;
+    assert!(m.count.can_rewind(10_000.0, false), "none left, unlimited all the same");
+    m.restart(&mut buf);
+    m.count.write_infinite(false);
+    assert!(m.count.infinite && m.count.held_infinite, "a restart's node gets the rule again");
+}
+
+#[test]
 fn the_legacy_record_and_rewind() {
     let w = world(plane(500.0, 0.0));
     let mut s = rider(&w);
@@ -184,6 +202,25 @@ fn the_legacy_record_and_rewind() {
     assert_eq!(buf.len(), 8);
     buf.record(&s, DT_TICKS);
     assert_eq!((buf.len(), buf.span_ticks()), (9, 16.0));
+}
+
+#[test]
+fn a_rewind_gives_the_batteries_back() {
+    let w = world(plane(500.0, 0.0));
+    let mut s = rider(&w);
+    let mut buf = RewindBuffer::new();
+    for i in 0..10 {
+        let drained = 0.01 * i as f32;
+        (s.position.z, s.survival.head_lamp_battery, s.survival.pulse_goggles_battery) =
+            (i as f32, 1.0 - drained, 0.5 - drained);
+        buf.record(&s, DT_TICKS);
+    }
+    assert_eq!(buf.rewind(&mut s, 4.0), Some(4.0));
+    let drained = 0.01 * 7.0;
+    assert_eq!(
+        (s.position.z, s.survival.head_lamp_battery, s.survival.pulse_goggles_battery),
+        (7.0, 1.0 - drained, 0.5 - drained)
+    );
 }
 
 #[test]
@@ -381,4 +418,108 @@ fn the_level_start_does_not_arm_the_buffer() {
     buf.record_with(&s, &RecordFlags::default());
     assert!(buf.race_proper_started());
     assert_eq!(buf.len(), 1);
+}
+
+impl Sim {
+    fn with(snapshots: usize, held: f32, records: usize) -> Self {
+        let mut sim = Self::new(0);
+        sim.buf = RewindBuffer::with_snapshots(snapshots).expect("the ring's memory");
+        sim.m.held_speed = held;
+        (0..records).for_each(|_| _ = sim.exec(OFF));
+        sim
+    }
+
+    fn hold_back(&mut self, max: usize) -> Vec<(RewindStep, f32, Option<f32>)> {
+        assert_eq!(self.press().state, Enter);
+        let mut out = Vec::new();
+        for _ in 0..max {
+            let r = self.exec(HELD);
+            out.push((r, self.s.position.z, self.m.held_steps()));
+            if r.state != Enter && r.state != Rewinding {
+                break;
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn a_longer_ring_rewinds_further_on_the_games_steps() {
+    assert_eq!(RewindBuffer::with_snapshots(10).map(|b| b.snapshots()).ok(), Some(REWIND_SNAPSHOTS), "never shorter");
+    let game = |records| {
+        let mut g = Sim::new(records);
+        let steps = g.hold_back(2000);
+        (g, steps)
+    };
+    let long = |records| {
+        let mut g = Sim::with(900, 1.0, records);
+        let steps = g.hold_back(2000);
+        (g, steps)
+    };
+    let ((_, a), (_, b)) = (game(300), long(300));
+    assert_eq!(a, b);
+    let ((mut g, a), (mut l, b)) = (game(1000), long(1000));
+    assert_eq!((g.buf.len(), l.buf.len()), (REWIND_SNAPSHOTS - 1, 899));
+    for steps in [&a, &b] {
+        let rewinding: Vec<_> = steps.iter().filter(|(r, ..)| r.state == Rewinding).collect();
+        assert!(rewinding.windows(2).all(|w| w[1].1 == w[0].1 - 1.0 && w[1].0.speed == -1.0));
+        assert!(rewinding.iter().all(|(.., h)| h.is_none()), "the game's step");
+    }
+    let end = |s: &[(RewindStep, f32, Option<f32>)]| s.last().map(|(r, z, _)| (r.state, r.stopped_at_start, *z));
+    assert_eq!(end(&a), Some((Decelerate, true, 560.0)));
+    assert_eq!(end(&b), Some((Decelerate, true, 110.0)));
+    for (sim, start) in [(&mut g, 1001.0), (&mut l, 1001.0)] {
+        let r = (0..3000).map(|_| sim.exec(OFF)).find(|r| r.terminating).expect("the replay ends");
+        assert_eq!((r.state, sim.s.position.z), (Idle, start + 1.0));
+    }
+}
+
+#[test]
+fn the_held_speed_walks_back_whole_and_fractional_steps_to_the_limit() {
+    for (held, per_exec) in [(3.0f32, 3.0f32), (0.5, 0.5), (0.25, 0.25), (40.0, 40.0)] {
+        let mut g = Sim::with(900, held, 1000);
+        let mut game = Sim::new(1000);
+        let steps = g.hold_back(4000);
+        let game_steps = game.hold_back(30);
+        let enter = |s: &[(RewindStep, f32, Option<f32>)]| s.iter().take_while(|(r, ..)| r.state == Enter).count();
+        assert_eq!(enter(&steps), enter(&game_steps), "held {held}");
+        assert_eq!(steps[..enter(&steps)], game_steps[..enter(&game_steps)], "held {held}");
+        let rewinding: Vec<_> = steps.iter().filter(|(r, ..)| r.state == Rewinding).collect();
+        let before_limit = &rewinding[..rewinding.len() - 1];
+        for (r, _, h) in before_limit {
+            assert!((r.speed + per_exec).abs() < 1e-4, "held {held}: speed {}", r.speed);
+            assert_eq!(*h, Some(per_exec), "held {held}");
+        }
+        let first = rewinding[0].1;
+        let k = before_limit.len() as f32;
+        let last = before_limit.last().map_or(first, |x| x.1);
+        assert!((first - last - (k - 1.0) * per_exec).abs() <= 1.0, "held {held}: {first} → {last} over {k}");
+        let (r, z, _) = *rewinding[rewinding.len() - 1];
+        assert_eq!(z, 111.0, "held {held}");
+        assert!(r.speed < 0.0 && r.speed >= -per_exec, "held {held}: {}", r.speed);
+        assert_eq!(steps.last().map(|(r, z, _)| (r.state, r.stopped_at_start, *z)), Some((Decelerate, true, 110.0)));
+        assert!(steps.iter().all(|(_, z, _)| *z >= 110.0), "held {held}");
+    }
+}
+
+#[test]
+fn a_held_speed_of_one_is_the_games() {
+    let mut a = Sim::new(500);
+    let mut b = Sim::with(REWIND_SNAPSHOTS, 1.0, 500);
+    let (x, y) = (a.hold_back(600), b.hold_back(600));
+    assert_eq!(x, y);
+    assert!(y.iter().all(|(.., h)| h.is_none()));
+    let score = |g: &Sim| (g.s.score.rewind_bank, g.s.score.time_rewinding_backwards);
+    assert_eq!(score(&a), score(&b));
+}
+
+#[test]
+fn a_restart_keeps_the_rides_ring_and_held_speed() {
+    let mut g = Sim::with(18_000, 4.0, 700);
+    let bytes = g.buf.ring_bytes();
+    assert_eq!((g.buf.snapshots(), g.buf.len()), (18_000, 700));
+    g.m.restart(&mut g.buf);
+    assert_eq!((g.buf.snapshots(), g.buf.len(), g.buf.ring_bytes()), (18_000, 0, bytes));
+    assert_eq!(g.m.held_speed, 4.0);
+    assert_eq!(bytes, 18_000 * std::mem::size_of::<Option<Snapshot>>());
 }

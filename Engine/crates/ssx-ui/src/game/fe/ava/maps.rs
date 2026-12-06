@@ -261,7 +261,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
     };
     if moved {
         fe.ava.maps.mode = 0;
-        fe.publish.extend([DP_ROWS.into(), DP_ROWS_INDEX.into(), DP_DETAILS.into(), DP_WINDOW.into()]);
+        fe.publish.extend([DP.into(), DP_ROWS.into(), DP_ROWS_INDEX.into(), DP_DETAILS.into(), DP_WINDOW.into()]);
     }
 }
 
@@ -309,11 +309,7 @@ fn mode_names(loc: &mut Localization, modes: &[ModeInfo], glyphs: Option<&std::c
 }
 
 fn measure_text(loc: &mut Localization, t: i64, v: u32) -> String {
-    match t {
-        5..=7 => loc.race_time(v),
-        3 | 4 | 8 => loc.distance_with_unit(f64::from(v) / 1000.0),
-        _ => loc.int(i64::from(v)),
-    }
+    crate::game::hud::results::value_text(loc, i32::try_from(t).unwrap_or(-1), v)
 }
 
 fn mode_details(fe: &FrontEnd, loc: &mut Localization, map: &str, modes: &[ModeInfo]) -> (String, Vec<String>) {
@@ -394,6 +390,11 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 n => format!("{count}  {}", loc.format("TXT_AVA_MAPS_MORE", &[&n.to_string()])),
             };
             set(cx, &o, "status", Value::str(&status));
+            let selected = m.rows.get(m.window.selected());
+            let modes = selected.and_then(|r| r.entry.as_ref().ok()).map_or(0, |i| i.modes.len());
+            set(cx, &o, "bRide", Value::Bool(selected.is_some()));
+            set(cx, &o, "bModes", Value::Bool(modes > 1));
+            set(cx, &o, "bPages", Value::Bool(m.rows.len() > m.window.rows));
             Some(o)
         }
         DP_ROWS_INDEX => Some(Value::Number(m.window.focus as f64)),

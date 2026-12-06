@@ -8,15 +8,27 @@ use ssx_physics::rider::{RideState, RiderState};
 use ssx_physics::session::Execution;
 use ssx_physics::survival::OxygenPad;
 
-use super::clock::{lerp_pose, pose_of};
+use super::clock::{playback_pose, pose_of};
 use super::controls::{PadLock, scheme_holds};
 use super::scripted::{AutoRewind, avalanche_override, back_script, forced_tricky};
 use super::start::level_start;
-use super::{Clock, OutroRun, Ride};
+use super::{CasterContact, Clock, OutroRun, Pose, Ride};
 use crate::rider::anim::RiderAnimation;
 
+#[derive(Default)]
+pub(super) struct HeadBind {
+    state: Option<RiderState>,
+    graph: Option<(&'static str, HeldGraph)>,
+    heli: Option<Option<ssx_physics::helicopter::Helicopter>>,
+}
+
+enum HeldGraph {
+    Nis(Option<std::sync::Arc<ssx_physics::nis::IntroAssets>>),
+    Assets(std::sync::Arc<ssx_physics::nis::IntroAssets>),
+}
+
 impl Ride {
-    fn outro_after_execution(&mut self, anim: Option<&mut RiderAnimation>) {
+    fn outro_after_head(&mut self) {
         use ssx_physics::outro::{OutroScript, game_mode, outro_of_scripts, track_end_reaction};
         if self.outro.is_none() {
             if !self.session.event.allow_outro {
@@ -66,16 +78,10 @@ impl Ride {
         run.playing = true;
         match ssx_physics::outro::start(&self.world, assets.clone()) {
             Ok(state) => {
-                if let Some(a) = anim
-                    && let Err(e) = a.graph_mut().set_intro(&self.big_root, Some(&assets.nis))
-                {
-                    warn!("outro: the rider's NIS graph failed ({e:#})");
-                }
                 info!("Ride step {}: outro NIS {} bound", self.steps + 1, assets.nis.binding);
                 self.intro_graph = false;
-                self.state = state;
-                self.curr = pose_of(&self.state);
-                self.prev = self.curr;
+                self.bind.state = Some(state);
+                self.bind.graph = Some(("outro", HeldGraph::Nis(Some(assets))));
             }
             Err(e) => {
                 warn!("outro: {e:#}");
@@ -85,17 +91,19 @@ impl Ride {
     }
 
     pub fn respawn(&mut self) {
+        self.bind = HeadBind::default();
         self.stream_from_start = true;
+        self.run = self.run.wrapping_add(1);
         if let Some(short) = self.intro_short.take() {
             info!("intro: a restart takes the short path");
             self.intro = Some(short);
             (self.intro_graph, self.cabin_seen) = (false, None);
         }
         if let Some(mut state) = level_start(&self.world, self.spawn, self.intro.as_ref()) {
-            state.score.boost = self.boost_meter.clamp(0.0, self.world.tuning.scoring.max_boost);
+            state.score.set_boost_meter(self.boost_meter, &self.world.tuning.scoring);
             state.tricks.classic = self.classic;
-            state.carry_controller_state(&self.state);
-            self.curr = pose_of(&state);
+            let hide = super::clock::hide_goggles(&state, &self.session.nis_events);
+            self.curr = Pose { snapshot: false, ..pose_of(&state, CasterContact::default(), 0, hide) };
             self.prev = self.curr;
             (self.render_lag, self.render_steps) = (0.0, 0);
             self.render = self.curr;
@@ -104,11 +112,12 @@ impl Ride {
                 .as_ref()
                 .and_then(|l| l.intro.as_ref())
                 .map(|i| ssx_physics::helicopter::Helicopter::with_flight(i, self.heli_flight.clone()));
-            self.state = state;
+            let mut old = std::mem::replace(&mut self.state, state);
             self.steps = 0;
             self.audio_tag_log.clear();
             self.distance = 0.0;
-            self.session.reset();
+            self.session.reset(&mut old, &self.world);
+            self.flare_pushes = 0;
             if let Some(m) = self.map.as_mut() {
                 m.gates.reset(&mut self.session);
                 m.player = m.player.new_run();
@@ -119,6 +128,7 @@ impl Ride {
             self.auto_rewind = AutoRewind::default();
             self.autoplay_waited = 0;
             self.autoplay_sat_out = false;
+            self.course_clock.restart();
             self.last_grind_capture = 0.0;
             self.rewind_backwards = false;
             self.last_exec = None;
@@ -145,18 +155,18 @@ impl Ride {
                     None,
                 )
             {
-                s.score.boost = self.state.score.boost;
+                s.score.carry_boost(&self.state.score);
                 s.tricks.classic = self.classic;
-                s.carry_controller_state(&self.state);
                 self.state = s;
                 self.intro = None;
-                self.curr = pose_of(&self.state);
+                self.curr = self.pose_now();
                 (self.prev, self.render) = (self.curr, self.curr);
             }
         }
     }
 
     pub(super) fn advance(&mut self, mut anim: Option<&mut RiderAnimation>, reverse_camera: Option<Quat>) {
+        let last_reverse_camera = self.state.reverse_camera.is_some();
         self.state.reverse_camera = reverse_camera;
         if let Some(i) = self.state.start.as_mut().and_then(|l| l.intro.as_mut())
             && i.held()
@@ -172,8 +182,6 @@ impl Ride {
             self.prev = self.curr;
             return;
         }
-        let (before, was_air) = (self.state.position, self.state.state != RideState::Riding);
-        let was_janked = self.state.janked.janked;
         let t0 = Instant::now();
         if self.steps == 0
             && let Some(a) = anim.as_deref_mut()
@@ -187,8 +195,6 @@ impl Ride {
             }
             a.reset();
         }
-        let graph = anim.as_deref_mut().map(RiderAnimation::graph_mut);
-        let was_in_area = self.state.avalanche.switches.carving_sensitivity > 0.0;
         if let Some(race) = self.session.bots.as_mut()
             && let Some((at, k)) = std::env::var("SSX_BOT_WIPEOUT").ok().and_then(|v| {
                 let mut it = v.split(',');
@@ -210,8 +216,34 @@ impl Ride {
                 }
             }
         }
+        if !self.session.objectives_loaded
+            && let Some(task) = self.scripts_task.take()
+        {
+            match bevy::tasks::block_on(task) {
+                Ok(build) => self.session.scripts_ahead = Some(build),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        let ahead = self.session.scripts_ahead.is_some();
+        let (was_in_area, loops) = (self.state.avalanche.switches.carving_sensitivity > 0.0, self.session.event.loops);
+        let head = self.session.begin_frame(&mut self.state, &self.world);
+        if ahead && self.session.scripts_ahead.is_none() {
+            if self.session.scripts_built_ahead {
+                info!("objectives: the first execution took the level's scripts built ahead");
+            } else {
+                warn!("objectives: the level's scripts built ahead had other inputs: built in the first execution");
+            }
+        }
+        self.log_messages();
+        self.bind_after_head(&head, anim.as_deref_mut());
+        self.state.reverse_camera = reverse_camera;
+        let (before, was_air) = (self.state.position, self.state.state != RideState::Riding);
+        let was_janked = self.state.janked.janked;
+        let in_gameplay = self.state.gameplay.is_some();
         let (input, tricks) = self.locked_controls();
         let at_start = self.state.start.is_some();
+        self.classic =
+            self.world.tuning.executable.classic_controls(self.scheme, self.state.track_started, last_reverse_camera);
         let (grind_held, wingsuit_held, rewind_held) =
             scheme_holds(self.classic, &input, &tricks, self.l2, self.r1, &self.rewind_pad);
         self.state.tricks.classic = self.classic;
@@ -264,6 +296,7 @@ impl Ride {
         let was_ready = ready(&self.state);
         let was_waiting = waiting(&self.state);
         if let Some(h) = self.heli.as_mut() {
+            h.game_loop();
             let (was, was_prepared) = (h.interaction.interact, h.interaction.prepare);
             self.session.heli_interaction(h, &mut self.state, &self.world, &tricks);
             if h.interaction.prepare != was_prepared {
@@ -311,24 +344,9 @@ impl Ride {
         };
         let held = self.pads_held || self.chat_held || gate != super::live::StartGate::Free;
         let r2 = if held { 0.0 } else { self.r2 };
-        let (in_gameplay, loops) = (self.state.gameplay.is_some(), self.session.event.loops);
-        if !self.session.objectives_loaded
-            && let Some(task) = self.scripts_task.take()
-        {
-            match bevy::tasks::block_on(task) {
-                Ok(build) => self.session.scripts_ahead = Some(build),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        let ahead = self.session.scripts_ahead.is_some();
-        let e = self.session.execute_with(&mut self.state, &self.world, &input, &tricks, r2, &pad, graph, &mut actors);
-        if ahead && self.session.scripts_ahead.is_none() {
-            if self.session.scripts_built_ahead {
-                info!("objectives: the first execution took the level's scripts built ahead");
-            } else {
-                warn!("objectives: the level's scripts built ahead had other inputs: built in the first execution");
-            }
-        }
+        let graph = anim.as_deref_mut().map(RiderAnimation::graph_mut);
+        let pads = ssx_physics::session::Pads { input, tricks, r2, rewind: pad };
+        let e = self.session.simulate_with(&mut self.state, &self.world, pads, graph, &mut actors);
         self.rumble.executed(&self.state.rumble, e.rewind.active);
         if self.session.event.loops != loops {
             self.stream_from_start = true;
@@ -336,7 +354,6 @@ impl Ride {
         if !in_gameplay && self.state.gameplay.is_some() {
             self.stream_from_start = false;
         }
-        self.log_messages();
         // PORT(choice): a test start only (unset in play): at a survive loop's race start the rider is replaced by one
         // placed on a rival's recording S s before its helicopter contact; the console starts every loop at the top.
         if e.race_start
@@ -354,11 +371,11 @@ impl Ride {
             )
         {
             s.carry_game_state(&self.state);
-            s.score.boost = self.state.score.boost;
+            s.score.carry_boost(&self.state.score);
             s.tricks.classic = self.classic;
             s.carry_controller_state(&self.state);
             self.state = s;
-            self.curr = pose_of(&self.state);
+            self.curr = self.pose_now();
             (self.prev, self.render) = (self.curr, self.curr);
             info!(
                 "Ride step {}: SSX_RIDE_FROM_GHOST_LOOPS: loop {} on the recording",
@@ -430,79 +447,6 @@ impl Ride {
             self.cabin_seen = i.cabin.map(|c| c.index);
             info!("Ride step {}: intro {} ({})", self.steps + 1, i.current().node, i.current().sequence);
         }
-        if e.survive != ssx_physics::session::survive::SurviveStep::None
-            && let Some(l) = self.session.survive.as_ref()
-        {
-            let nis = match e.survive {
-                ssx_physics::session::survive::SurviveStep::Outro => l.outro.clone(),
-                _ => l.intro.clone(),
-            };
-            if let Some(a) = anim.as_deref_mut()
-                && let Err(e) = a.graph_mut().set_intro(&self.big_root, nis.as_deref().map(|i| &i.nis))
-            {
-                warn!("survive loop: the rider's NIS graph failed ({e:#})");
-            }
-            self.heli = self
-                .state
-                .start
-                .as_ref()
-                .and_then(|l| l.intro.as_ref())
-                .map(|i| ssx_physics::helicopter::Helicopter::with_flight(i, self.heli_flight.clone()));
-            info!(
-                "Ride step {}: survive loop {:?} ({}; loops {}, lap {}, health {:.2})",
-                self.steps + 1,
-                e.survive,
-                nis.as_ref().map_or("the default level start", |i| i.nis.binding.as_str()),
-                self.session.event.loops,
-                self.state.survival.lap_count,
-                self.state.survival.health
-            );
-            self.curr = pose_of(&self.state);
-            self.prev = self.curr;
-        }
-        let end_nis = self.session.objectives.as_ref().and_then(|o| {
-            o.effects.iter().find_map(|(_, e)| match e {
-                ssx_physics::objectives::Effect::PlayNis(r) if r.name == ssx_assets::nis::TUTORIAL_END_BINDING => {
-                    Some(r.name.clone())
-                }
-                _ => None,
-            })
-        });
-        if let Some(binding) = end_nis.filter(|_| self.state.start.is_none()) {
-            let event = self.event_def.as_ref().map_or("", |d| d.name.as_str());
-            let (at, heading) = self.spawn;
-            let q = ssx_physics::spawn::level_start_orientation(&self.world, at, heading);
-            let ground = self.world.collision.ray_cast(at, -Vec3::Y, 20_000.0).map_or(at, |h| h.point + Vec3::Y);
-            let bound = ssx_physics::outro::prepare_sequence(&self.big_root, event, &self.character, "", &binding)
-                .and_then(|a| {
-                    let n = ssx_physics::outro::start_sequence(&self.world, &self.state, a.clone(), at, q, ground)?;
-                    Ok((a, n))
-                });
-            match bound {
-                Ok((assets, state)) => {
-                    if let Some(a) = anim.as_deref_mut()
-                        && let Err(e) = a.graph_mut().set_intro(&self.big_root, Some(&assets.nis))
-                    {
-                        warn!("end NIS: the rider's NIS graph failed ({e:#})");
-                    }
-                    self.intro_graph = false;
-                    info!(
-                        "Ride step {}: end NIS {} bound, the rider from {:.1} to {:.2}",
-                        self.steps + 1,
-                        assets.nis.binding,
-                        self.state.traj,
-                        state.traj
-                    );
-                    self.state = state;
-                    self.curr = pose_of(&self.state);
-                    self.prev = self.curr;
-                }
-                Err(e) => warn!("end NIS: {e:#}"),
-            }
-        }
-        if self.session.event_ended && self.session.heli_jump.as_ref().is_none_or(|h| h.outro.is_none()) {
-            self.outro_after_execution(anim.as_deref_mut());
-        }
         if self.world.survival.avalanche.objective_tuning_set.is_some()
             && !was_in_area
             && self.state.avalanche.switches.carving_sensitivity > 0.0
@@ -524,45 +468,7 @@ impl Ride {
         }
         if self.session.heli_jump.is_some() {
             let nodes = anim.as_deref().map(|a| a.graph().path());
-            match self.session.heli_jump_update(&mut self.state, &self.world, self.heli.as_mut(), nodes.as_deref()) {
-                Ok(u) => {
-                    if u.intercept_changed
-                        && let Some(h) = self.session.heli_jump.as_ref()
-                    {
-                        info!("Ride step {}: heli jump assistance {:?}", self.steps + 1, h.intercept);
-                    }
-                    if u.outro
-                        && let Some(assets) = self.session.heli_jump.as_ref().and_then(|h| h.outro.clone())
-                    {
-                        self.cabin_seen = (!assets.nis.cabin.is_empty()).then_some(0);
-                        if let Some(a) = anim.as_deref_mut()
-                            && let Err(e) = a.graph_mut().set_intro_assets(&self.big_root, Some(&assets))
-                        {
-                            warn!("heli jump: the rider's NIS graph failed ({e:#})");
-                        }
-                        let move_to = self.heli.as_ref().and_then(|h| h.move_to);
-                        self.heli = self.state.start.as_ref().and_then(|l| l.intro.as_ref()).map(|i| {
-                            let mut h = ssx_physics::helicopter::Helicopter::with_flight(i, self.heli_flight.clone());
-                            h.move_to = move_to.or(h.move_to);
-                            h
-                        });
-                        info!(
-                            "Ride step {}: heli jump — BLN_PlayerHeliContact, {} at worlds_heli_end_location ({} → {}), \
-                             BLN_AllowRaceEnd",
-                            self.steps + 1,
-                            assets.nis.binding,
-                            assets.nis.ready.node,
-                            assets.nis.jump.node
-                        );
-                        self.curr = pose_of(&self.state);
-                        self.prev = self.curr;
-                    }
-                }
-                Err(err) => warn!("heli jump: {err:#}"),
-            }
-        }
-        if let Some(h) = self.heli.as_mut() {
-            self.session.drive_helicopter(h);
+            self.session.heli_contact_query(&self.state, self.heli.as_ref(), nodes.as_deref());
         }
         let r = e.rewind;
         if self.autoplay && !self.autoplay_sat_out {
@@ -612,19 +518,23 @@ impl Ride {
         if let Some(a) = anim {
             a.after_step(&self.state);
             let landing = self.ghost_rumble.step(&self.state);
-            match e.recorded.map(|_| ssx_physics::graph::pose_source(&self.state, a.graph(), a.posed().0, landing)) {
-                Some(Ok(src)) => {
-                    self.session.recorder.after_execution(Some(ssx_formats::ghost::PoseBlock::record(&src)))
-                }
-                Some(Err(err)) => {
-                    if self.session.recorder.wants_block() && !self.session.recorder.incomplete() {
-                        warn!(
-                            "ghost recorder: the pose block was not packed ({err:#}): the run is not kept as a ghost"
-                        );
+            let sampled = self.session.recorder.wants_block() && !self.session.recorder.incomplete();
+            let (state, graph, posed) = (&self.state, a.graph(), a.posed().0);
+            let packed = self.session.hand_rider_block(&e, || {
+                ssx_physics::graph::pose_source(state, graph, posed, landing)
+                    .map(|src| ssx_formats::ghost::PoseBlock::record(&src))
+            });
+            if sampled && self.session.recorder.incomplete() {
+                match packed {
+                    Err(err) => {
+                        warn!("ghost recorder: the pose block was not packed ({err:#}): the run is not kept as a ghost")
                     }
-                    self.session.recorder.block_lost();
+                    Ok(()) if e.played.is_some() => warn!(
+                        "ghost recorder: the rewound snapshot's pose block was never packed: the run is not kept as a \
+                         ghost"
+                    ),
+                    Ok(()) => {}
                 }
-                None => self.session.recorder.after_execution(None),
             }
             if let Some(pb) = self.pose_blocks.as_mut()
                 && let Err(err) = pb.record(self.steps + 1, &self.state, a.graph(), a.posed().0, &e, r.active)
@@ -694,9 +604,154 @@ impl Ride {
         (self.back_press, self.back_was) = (self.back_held && !self.back_was, self.back_held);
         self.prev = self.curr;
         self.curr = match self.session.buffer.playback() {
-            Some((a, b, alpha)) => lerp_pose(&pose_of(a), &pose_of(b), alpha),
-            None => pose_of(&self.state),
+            Some((a, b, alpha)) => {
+                playback_pose(a, b, alpha, self.contact_now(), (self.warps_now(), self.hide_goggles_now()))
+            }
+            None => self.pose_now(),
         };
+    }
+
+    fn bind_after_head(&mut self, head: &ssx_physics::session::FrameHead, mut anim: Option<&mut RiderAnimation>) {
+        if head.survive != ssx_physics::session::survive::SurviveStep::None
+            && let Some(l) = self.session.survive.as_ref()
+        {
+            let nis = match head.survive {
+                ssx_physics::session::survive::SurviveStep::Outro => l.outro.clone(),
+                _ => l.intro.clone(),
+            };
+            let warps = self.heli.as_ref().map_or(0, |h| h.warp_state.count);
+            let heli = self.state.start.as_ref().and_then(|l| l.intro.as_ref()).map(|i| {
+                let mut h = ssx_physics::helicopter::Helicopter::with_flight(i, self.heli_flight.clone());
+                h.warp_state.count = warps;
+                h
+            });
+            info!(
+                "Ride step {}: survive loop {:?} ({}; loops {}, lap {}, health {:.2})",
+                self.steps + 1,
+                head.survive,
+                nis.as_ref().map_or("the default level start", |i| i.nis.binding.as_str()),
+                self.session.event.loops,
+                self.state.survival.lap_count,
+                self.state.survival.health
+            );
+            (self.bind.graph, self.bind.heli) = (Some(("survive loop", HeldGraph::Nis(nis))), Some(heli));
+            self.take_bind(anim.as_deref_mut());
+        }
+        let end_nis = self.session.objectives.as_ref().and_then(|o| {
+            o.effects.iter().find_map(|(_, e)| match e {
+                ssx_physics::objectives::Effect::PlayNis(r) if r.name == ssx_assets::nis::TUTORIAL_END_BINDING => {
+                    Some(r.name.clone())
+                }
+                _ => None,
+            })
+        });
+        if let Some(binding) = end_nis.filter(|_| self.state.start.is_none()) {
+            let event = self.event_def.as_ref().map_or("", |d| d.name.as_str());
+            let (at, heading) = self.spawn;
+            let q = ssx_physics::spawn::level_start_orientation(&self.world, at, heading);
+            let ground = self.world.collision.ray_cast(at, -Vec3::Y, 20_000.0).map_or(at, |h| h.point + Vec3::Y);
+            let ahead = self.session.sequence_nis.as_ref().filter(|n| n.binding == binding);
+            let read_ahead = ahead.is_some_and(|n| n.read_started());
+            let assets = match ahead {
+                Some(n) => n.take(),
+                None => ssx_physics::outro::prepare_sequence(&self.big_root, event, &self.character, "", &binding),
+            };
+            let bound = assets.and_then(|a| {
+                let n = ssx_physics::outro::start_sequence(&self.world, &self.state, a.clone(), at, q, ground)?;
+                Ok((a, n))
+            });
+            match bound {
+                Ok((assets, state)) => {
+                    self.intro_graph = false;
+                    info!(
+                        "Ride step {}: end NIS {} bound (read ahead: {read_ahead}), the rider from {:.1} to {:.2}",
+                        self.steps + 1,
+                        assets.nis.binding,
+                        self.state.traj,
+                        state.traj
+                    );
+                    self.bind.state = Some(state);
+                    self.bind.graph = Some(("end NIS", HeldGraph::Assets(assets)));
+                    self.take_bind(anim.as_deref_mut());
+                }
+                Err(e) => warn!("end NIS: {e:#}"),
+            }
+        }
+        if self.session.event_ended && self.session.heli_jump.as_ref().is_none_or(|h| h.outro.is_none()) {
+            self.outro_after_head();
+            self.take_bind(anim.as_deref_mut());
+        }
+        if self.session.heli_jump.is_some() {
+            if let Some(err) = &head.heli_jump_error {
+                warn!("heli jump: {err}");
+            }
+            let u = head.heli_jump;
+            if u.intercept_changed
+                && let Some(h) = self.session.heli_jump.as_ref()
+            {
+                info!("Ride step {}: heli jump assistance {:?}", self.steps + 1, h.intercept);
+            }
+            if u.outro
+                && let Some(assets) = self.session.heli_jump.as_ref().and_then(|h| h.outro.clone())
+            {
+                self.cabin_seen = (!assets.nis.cabin.is_empty()).then_some(0);
+                let (move_to, warps) = self.heli.as_ref().map_or((None, 0), |h| (h.move_to, h.warp_state.count));
+                let heli = self.state.start.as_ref().and_then(|l| l.intro.as_ref()).map(|i| {
+                    let mut h = ssx_physics::helicopter::Helicopter::with_flight(i, self.heli_flight.clone());
+                    h.move_to = move_to.or(h.move_to);
+                    h.warp_state.count = warps;
+                    h
+                });
+                (self.bind.graph, self.bind.heli) =
+                    (Some(("heli jump", HeldGraph::Assets(assets.clone()))), Some(heli));
+                self.take_bind(anim);
+                info!(
+                    "Ride step {}: heli jump — BLN_PlayerHeliContact, {} at worlds_heli_end_location ({} → {}), \
+                     BLN_AllowRaceEnd",
+                    self.steps + 1,
+                    assets.nis.binding,
+                    assets.nis.ready.node,
+                    assets.nis.jump.node
+                );
+            }
+        }
+        if let Some(h) = self.heli.as_mut() {
+            self.session.drive_helicopter(h);
+        }
+    }
+
+    fn take_bind(&mut self, anim: Option<&mut RiderAnimation>) {
+        let held = std::mem::take(&mut self.bind);
+        if let Some(state) = held.state {
+            self.state = state;
+        }
+        if let Some(heli) = held.heli {
+            self.heli = heli;
+        }
+        let (Some((site, graph)), Some(a)) = (held.graph, anim) else { return };
+        let set = match &graph {
+            HeldGraph::Nis(nis) => a.graph_mut().set_intro(&self.big_root, nis.as_deref().map(|i| &i.nis)),
+            HeldGraph::Assets(assets) => a.graph_mut().set_intro_assets(&self.big_root, Some(assets)),
+        };
+        if let Err(e) = set {
+            warn!("{site}: the rider's NIS graph failed ({e:#})");
+        }
+    }
+
+    fn contact_now(&self) -> CasterContact {
+        CasterContact::step(self.curr.contact, &self.state, self.rewind_backwards)
+    }
+
+    fn warps_now(&self) -> u32 {
+        self.curr.warps.wrapping_add(u32::from(self.state.warped_this_frame))
+    }
+
+    fn hide_goggles_now(&self) -> bool {
+        super::clock::hide_goggles(&self.state, &self.session.nis_events)
+    }
+
+    fn pose_now(&self) -> Pose {
+        pose_of(&self.state, self.contact_now(), self.warps_now(), self.hide_goggles_now())
     }
 
     fn log_messages(&mut self) {

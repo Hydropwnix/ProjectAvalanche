@@ -96,3 +96,35 @@ fn the_classic_prewind_needs_a_and_a_dpad_button() {
     }
     assert_eq!((crouch.prewind, crouch.prewind_analog), (0.0, 0.0), "the right stick's hold is standard-only");
 }
+
+#[test]
+fn title_update_3_02_gives_the_classic_scheme_the_standard_prewind() {
+    use crate::executable::Executable;
+    let twist = |exe: Executable, x: f32| {
+        let mut w = world(plane(4000.0, 0.0));
+        w.tuning.executable = exe;
+        let mut s = moving(&w, Vec3::new(x, 1.0, -3000.0), Vec3::Z, 60.0 / KMH_PER_M_PER_TICK);
+        s.tricks.classic = true;
+        let a = Input { jump: true, ..Input::default() };
+        for _ in 0..10 {
+            step_with(&mut s, &w, &a, &TrickInput::default(), DT_TICKS);
+        }
+        let held = (s.prewind, s.prewind_analog);
+        for _ in 0..10 {
+            step_with(&mut s, &w, &Input { dpad_held: true, dpad: Vec2::X, ..a }, &TrickInput::default(), DT_TICKS);
+        }
+        let built = s.prewind;
+        let release = Input { dpad_held: true, dpad: Vec2::X, ..Input::default() };
+        step_with(&mut s, &w, &release, &TrickInput::default(), DT_TICKS);
+        (held, built, s.prewind)
+    };
+    let (held, built, released) = twist(Executable::TITLE_UPDATE_3_02, 0.0);
+    assert!(held.0 > 0.5 && held.0 == held.1, "A alone builds both: {held:?}");
+    assert_eq!(released, built, "the release update keeps the natural rate 0 with the D-pad held");
+    let (disc_held, disc_built, disc_released) = twist(Executable::DISC, 100.0);
+    assert_eq!(disc_held.0, 0.0, "the disc's classic filter needs a D-pad button");
+    assert!(disc_built > 0.5, "{disc_built}");
+    assert!((disc_released - disc_built * (-0.4f32).exp()).abs() < 1e-5, "{disc_built} → {disc_released}");
+    let (one_held, _, one_released) = twist(Executable::TITLE_UPDATE_1_02, 200.0);
+    assert_eq!((one_held.0, one_released), (disc_held.0, disc_released), "1.02 is the disc's");
+}

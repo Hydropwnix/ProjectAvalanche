@@ -1,12 +1,15 @@
 use bevy::prelude::*;
 
-use crate::camera::graph::{Channels, Flow, Inputs, Lowpass, Shared};
+use crate::camera::graph::{
+    self as graph, CamTag, CameraNodeTags, Channels, Flow, Inputs, Lowpass, Shared, TutorialInputs,
+};
 use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 use crate::ride::Ride;
 use crate::rider::anim::player_speed;
 use crate::rider::skin::RiderRig;
 
 mod collision;
+mod entry;
 mod follow;
 mod meta;
 mod noise;
@@ -17,7 +20,7 @@ mod update;
 use collision::{Queries, TICKS_SINCE_COLLISION};
 use follow::step;
 pub use follow::{follow, toggle};
-use meta::TYPE_TRANSITION_SPEED_SET_DEFAULT;
+use meta::{TYPE_TRANSITION_SPEED_SET_DEFAULT, TutorialMetaFilters};
 use noise::CarvingNoise;
 pub use noise::{CameraNoise, load_noise};
 pub use spectate::SpectateTarget;
@@ -43,11 +46,9 @@ struct Snapshot {
 }
 
 const CAMERA_TYPE_15P: i32 = 4;
-const CAMERA_TYPE_REVERSE: i32 = 2;
+pub(crate) const CAMERA_TYPE_REVERSE: i32 = 2;
 const CAMERA_TYPE_TUTORIAL: i32 = 6;
 const MAX_TICKS_IN_INTRO_CAM: f32 = 5.0;
-const HANDBACK_TICKS: f32 = 30.0;
-const HANDBACK_CURVE: i64 = 1;
 
 #[derive(Clone, Copy, Debug)]
 struct MetaState {
@@ -61,6 +62,7 @@ struct MetaState {
     ideal_distance: f32,
     ticks_in_intro_cam: f32,
     camera_type: i32,
+    gs_camera_type: i32,
     camera_type_last: i32,
     fallback_type: i32,
     type_speed_set: f32,
@@ -90,6 +92,7 @@ impl Default for MetaState {
             ideal_distance: 4.0,
             ticks_in_intro_cam: 0.0,
             camera_type: 0,
+            gs_camera_type: 0,
             camera_type_last: 0,
             fallback_type: 0,
             type_speed_set: TYPE_TRANSITION_SPEED_SET_DEFAULT,
@@ -116,6 +119,92 @@ struct MetaFilters {
     pivot: Lowpass<Vec3>,
 }
 
+#[derive(Clone, Debug)]
+struct NodeGraph {
+    node: CamNode,
+    flow: Flow,
+    meta3p: MetaFilters,
+    meta15: MetaFilters,
+    meta_tutorial: TutorialMetaFilters,
+    shake_time: f32,
+    carving: CarvingNoise,
+    wipeout_time: f32,
+}
+
+impl NodeGraph {
+    fn entered(node: CamNode, carving_signal: f32) -> Self {
+        let flow = match node {
+            CamNode::Reverse => Flow::reverse(),
+            CamNode::P15 => Flow::cam15p(),
+            CamNode::Far => Flow::far(),
+            CamNode::Tutorial => Flow::tutorial(),
+            CamNode::Start | CamNode::Normal => Flow::default(),
+        };
+        Self {
+            node,
+            flow,
+            meta3p: MetaFilters::default(),
+            meta15: MetaFilters::default(),
+            meta_tutorial: TutorialMetaFilters::default(),
+            shake_time: 0.0,
+            carving: CarvingNoise::new(carving_signal),
+            wipeout_time: 0.0,
+        }
+    }
+}
+
+impl Default for NodeGraph {
+    fn default() -> Self {
+        Self::entered(CamNode::Start, 0.0)
+    }
+}
+
+const DEFAULT_TAKE_TICKS: f32 = 8.0;
+
+fn take_blend_curve(node: CamNode) -> (f32, i64) {
+    match node {
+        CamNode::Far => (6.0, 0),
+        CamNode::Reverse => (0.0, 0),
+        CamNode::Start | CamNode::Normal | CamNode::P15 | CamNode::Tutorial => (DEFAULT_TAKE_TICKS, 0),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TakePose {
+    channels: Channels,
+    eye: (Quat, Vec3),
+}
+
+impl TakePose {
+    fn blend(&self, old: &TakePose, w: f32) -> TakePose {
+        TakePose {
+            channels: graph::blend(&self.channels, &old.channels, w),
+            eye: noise::blend_eye(self.eye, old.eye, w),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct TakeBlend {
+    elapsed: f32,
+    ticks: f32,
+    curve: i64,
+    old: TakeOld,
+}
+
+#[derive(Clone, Debug)]
+enum TakeOld {
+    Left { graph: Box<NodeGraph>, blend: Option<Box<TakeBlend>>, ticks: f32, curve: i64 },
+    Frozen(TakePose),
+}
+
+impl TakeBlend {
+    fn weight_after(elapsed: f32, ticks: f32, curve: i64) -> f32 {
+        let t = if ticks <= 0.0 { 1.0 } else { elapsed / ticks };
+        ssx_assets::anim_eval::curve_weight(t, curve)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CamNode {
     Start,
@@ -123,6 +212,7 @@ enum CamNode {
     Reverse,
     P15,
     Far,
+    Tutorial,
 }
 
 const CAMERA_TYPE_NORMAL: i32 = 0;
@@ -151,6 +241,8 @@ struct NisRig {
     trajectory: (Quat, Vec3),
     eye: (Quat, Vec3),
     fov_deg: f32,
+    interest: Vec3,
+    near: Option<f32>,
     nis_orientation: Quat,
     start_position: Vec3,
 }
@@ -180,8 +272,17 @@ struct CamSnapshot {
     pose: Channels,
     eye: (Quat, Vec3),
     start: StartState,
-    camera_orientation: Quat,
     near: f32,
+}
+
+impl CamSnapshot {
+    fn blend_pose(&self, nb: &CamSnapshot, alpha: f32) -> (Channels, (Quat, Vec3)) {
+        let rig = crate::camera::graph::blend(&self.pose, &nb.pose, alpha);
+        let (q, t) = self.eye;
+        let to = if q.dot(nb.eye.0) > 0.0 { nb.eye.0 } else { -nb.eye.0 };
+        let eye = (Quat::from_vec4(Vec4::from(q).lerp(Vec4::from(to), alpha)).normalize(), t.lerp(nb.eye.1, alpha));
+        (rig, eye)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -203,7 +304,7 @@ struct StepContext<'a> {
     collision: &'a ssx_physics::collision::CollisionWorld,
     steps: u64,
     exec: Option<ssx_physics::session::Execution>,
-    playback: Option<usize>,
+    playback: Option<(usize, usize, f32)>,
 }
 
 impl<'a> StepContext<'a> {
@@ -212,7 +313,7 @@ impl<'a> StepContext<'a> {
             collision: &ride.world().collision,
             steps: ride.steps,
             exec: ride.last_exec,
-            playback: ride.session.buffer.playback_slots().map(|(cur, _, _)| cur),
+            playback: ride.session.buffer.playback_slots(),
         }
     }
 }
@@ -220,12 +321,10 @@ impl<'a> StepContext<'a> {
 pub struct Chase {
     shared: Shared,
     meta: MetaState,
-    flow: Flow,
-    meta3p: MetaFilters,
+    graph: NodeGraph,
+    take: Option<TakeBlend>,
     metac: MetaFilters,
-    camera_fade: Option<f32>,
-    camera_fade_ticks: f32,
-    handback: Option<(f32, Channels)>,
+    node_tags: CameraNodeTags,
     rig: Channels,
     near: f32,
     ticks_since_collision: f32,
@@ -238,16 +337,14 @@ pub struct Chase {
     steps: u64,
     prev: Snapshot,
     curr: Snapshot,
-    node: CamNode,
+    view_warps: (u32, u32),
     start: StartState,
-    camera_orientation: Quat,
-    meta15: MetaFilters,
+    camera_type_writes: u64,
     nis_rig: Option<NisRig>,
     eye: (Quat, Vec3),
-    shake_time: f32,
-    carving: CarvingNoise,
-    wipeout_time: f32,
     nis: bool,
+    entry: Option<entry::EntryBlend>,
+    exited: bool,
     spectating: Option<u16>,
     logs: Logs,
 }
@@ -258,7 +355,7 @@ pub struct ChaseCamera(Option<Chase>);
 impl ChaseCamera {
     pub fn reverse_camera(&self) -> Option<Quat> {
         let c = self.0.as_ref()?;
-        (c.node == CamNode::Reverse && !c.nis).then_some(c.camera_orientation)
+        (c.graph.node == CamNode::Reverse && !c.nis).then_some(c.shared.camera_orientation)
     }
 }
 
@@ -281,7 +378,7 @@ fn inputs(ride: &Ride, rig: Option<&mut RiderRig>) -> Inputs {
         speed,
         ground_normal: s.ground_normal,
         lean: s.kin.lean_norm,
-        airborne: !s.on_ground,
+        airborne: s.state_airborne || s.state_jump(),
         wipeout: s.landing.tumbling,
         boosting: s.boost.is_boosting,
         grinding: s.grind.is_grinding(),
@@ -294,12 +391,30 @@ fn inputs(ride: &Ride, rig: Option<&mut RiderRig>) -> Inputs {
         heli_interact: ride.heli.as_ref().is_some_and(|h| h.interaction.interact),
         heli_time: ride.heli.as_ref().map_or(0.0, |h| h.interaction.time),
         back_press: ride.back_press,
+        tutorial: TutorialInputs {
+            values: ride.session.camera.tutorial,
+            random_offset: ride.session.camera.random_offset,
+            jump_launch_velocity: s.jump.launch,
+            auto_upright: s.airborne_auto_upright,
+            goofy: s.goofy,
+            target_rotation: target_rot,
+        },
     }
 }
 
 const WARP_HINGE_OFFSET: Vec3 = Vec3::new(0.0, 2000.0, -100.0);
 
 impl Chase {
+    fn take_camera_type(&mut self, camera: &ssx_physics::session::camera::CameraActor) {
+        if camera.camera_type_writes != self.camera_type_writes {
+            self.camera_type_writes = camera.camera_type_writes;
+            if let Some(ty) = camera.camera_type {
+                info!("chase camera: the objectives' INT_CameraType {ty}");
+                self.meta.camera_type = ty;
+            }
+        }
+    }
+
     fn restore_fallback(&mut self, saved: i32) {
         if self.meta.camera_type != CAMERA_TYPE_REVERSE {
             info!("chase camera: the race start's INT_CameraFallbackType {saved} (the profile's camera type)");
@@ -310,21 +425,14 @@ impl Chase {
     fn base(steps: u64, shared: Shared, meta: MetaState, node: CamNode, rig: Channels, eye: (Quat, Vec3)) -> Self {
         let none =
             Snapshot { position: Vec3::ZERO, rotation: Quat::IDENTITY, fov_deg: GAME_REST_HFOV_DEG, near: GAME_NEAR };
-        let carving = CarvingNoise::new(shared.carving_weight);
+        let graph = NodeGraph::entered(node, shared.carving_weight);
         Self {
             shared,
             meta,
-            flow: match node {
-                CamNode::Reverse => Flow::reverse(),
-                CamNode::P15 => Flow::cam15p(),
-                CamNode::Far => Flow::far(),
-                CamNode::Start | CamNode::Normal => Flow::default(),
-            },
-            meta3p: MetaFilters::default(),
+            graph,
+            take: None,
             metac: MetaFilters::default(),
-            camera_fade: None,
-            camera_fade_ticks: 8.0,
-            handback: None,
+            node_tags: CameraNodeTags::entered(node.tags()),
             rig,
             near: GAME_NEAR,
             ticks_since_collision: TICKS_SINCE_COLLISION,
@@ -337,7 +445,7 @@ impl Chase {
             steps,
             prev: none,
             curr: none,
-            node,
+            view_warps: (0, 0),
             start: StartState {
                 iterations: -1.0,
                 state: true,
@@ -347,14 +455,12 @@ impl Chase {
                 nis_active: false,
                 in_procedural: false,
             },
-            camera_orientation: Quat::IDENTITY,
-            meta15: MetaFilters::default(),
+            camera_type_writes: 0,
             nis_rig: None,
             eye,
-            shake_time: 0.0,
-            carving,
-            wipeout_time: 0.0,
             nis: false,
+            entry: None,
+            exited: false,
             spectating: None,
             logs: Logs::from_env(),
         }
@@ -362,7 +468,10 @@ impl Chase {
 
     fn new(ride: &Ride, i: &Inputs, view: Snapshot, clip: Option<&CameraNoise>) -> Self {
         let dt = if ride.steps == 0 { 0.0 } else { ride.step().1 };
-        Self::without_nis(StepContext::of(ride), ride.state.level_start, initial_type(ride), i, view, dt, clip)
+        let mut c =
+            Self::without_nis(StepContext::of(ride), ride.state.level_start, initial_type(ride), i, view, dt, clip);
+        c.camera_type_writes = ride.session.camera.camera_type_writes;
+        c
     }
 
     fn without_nis(
@@ -392,6 +501,7 @@ impl Chase {
             ticks_in_intro_cam: 1000.0,
             trigger_blend_reset: true,
             camera_type: ty,
+            gs_camera_type: ty,
             camera_type_last: ty,
             fallback_type: ty,
             ..MetaState::default()
@@ -413,11 +523,18 @@ impl Chase {
         );
         let rig = Channels { position: p, rotation: q, interest: p, fov_deg: nis.fov_deg };
         let mut shared = Shared::new(nis.start_position + nis.nis_orientation * WARP_HINGE_OFFSET);
-        shared.camera_pos = p;
+        (shared.camera_pos, shared.camera_orientation) = (p, q);
         let ty = initial_type(ride);
-        let meta = MetaState { camera_type: ty, camera_type_last: ty, fallback_type: ty, ..MetaState::default() };
+        let meta = MetaState {
+            camera_type: ty,
+            gs_camera_type: ty,
+            camera_type_last: ty,
+            fallback_type: ty,
+            ..MetaState::default()
+        };
         let mut c = Self::base(ride.steps, shared, meta, CamNode::Start, rig, nis.eye);
-        (c.previous, c.camera_pos, c.camera_orientation) = (Some(p), Some(p), q);
+        c.camera_type_writes = ride.session.camera.camera_type_writes;
+        (c.previous, c.camera_pos) = (Some(p), Some(p));
         c.target = Some(ride.previous_step().traj);
         (c.start.in_nis, c.start.nis_active) = (true, true);
         let dt = if ride.steps == 0 { 0.0 } else { ride.step().1 };
@@ -428,7 +545,9 @@ impl Chase {
 }
 
 fn initial_type(ride: &Ride) -> i32 {
-    if ride.world().survival.avalanche.reverse_cam {
+    if let Some(ty) = ride.session.camera.camera_type {
+        ty
+    } else if ride.world().survival.avalanche.reverse_cam {
         CAMERA_TYPE_REVERSE
     } else if crate::render::post::env_is("SSX_CAMERA_TYPE", "15p") {
         CAMERA_TYPE_15P
@@ -439,13 +558,38 @@ fn initial_type(ride: &Ride) -> i32 {
     }
 }
 
+impl CamNode {
+    fn tags(self) -> &'static [CamTag] {
+        use crate::camera::graph::{
+            FAR_NODE_TAGS, NORMAL_NODE_TAGS, P15_NODE_TAGS, REVERSE_NODE_TAGS, TUTORIAL_NODE_TAGS,
+        };
+        match self {
+            CamNode::Start => &[],
+            CamNode::Normal => NORMAL_NODE_TAGS,
+            CamNode::Reverse => REVERSE_NODE_TAGS,
+            CamNode::P15 => P15_NODE_TAGS,
+            CamNode::Far => FAR_NODE_TAGS,
+            CamNode::Tutorial => TUTORIAL_NODE_TAGS,
+        }
+    }
+}
+
 fn camera_node(ty: i32) -> Option<CamNode> {
     match ty {
         CAMERA_TYPE_NORMAL => Some(CamNode::Normal),
         CAMERA_TYPE_REVERSE => Some(CamNode::Reverse),
         CAMERA_TYPE_15P => Some(CamNode::P15),
         CAMERA_TYPE_FAR => Some(CamNode::Far),
+        CAMERA_TYPE_TUTORIAL => Some(CamNode::Tutorial),
         _ => None,
+    }
+}
+
+fn view_fraction(same: bool, t: f32) -> f32 {
+    match (same, t > 0.5) {
+        (true, _) => t,
+        (false, false) => 0.0,
+        (false, true) => 1.0,
     }
 }
 
@@ -462,6 +606,14 @@ fn render_blend(a: &Snapshot, b: &Snapshot, t: f32) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_across_a_warp_takes_b_only_above_a_half() {
+        assert_eq!([0.0, 0.3, 0.5, 0.7].map(|t| view_fraction(true, t)), [0.0, 0.3, 0.5, 0.7]);
+        assert_eq!([0.0, 0.3, 0.5, 0.51, 1.0].map(|t| view_fraction(false, t)), [0.0, 0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(crate::ride::snapshot_fraction(false, 0.5), 1.0);
+    }
+
     #[test]
     fn view_blend_is_shortest_path_nlerp() {
         let a = Snapshot { position: Vec3::ZERO, rotation: Quat::IDENTITY, fov_deg: 80.0, near: 0.5 };

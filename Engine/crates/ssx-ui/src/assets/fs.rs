@@ -94,7 +94,24 @@ impl PackageMovies {
 
     fn movie(&self, path: &str, port: bool) -> Option<ssx_assets::content::m6::PackageMovie> {
         let id = ssx_content::ui::movie_id(&normalise(path), port)?;
+        if self.is_flow_file(&id) {
+            return None;
+        }
         self.content.package_movie(&id)
+    }
+
+    fn is_flow_file(&self, id: &ssx_content::ContentId) -> bool {
+        use ssx_content::ui::flow::{Flow, is_json};
+        match Flow::of(id) {
+            None => false,
+            Some(Flow::View) => self.content.with_registry(|r| {
+                r.providers(id).next().is_some_and(|(m, src)| {
+                    m.layer > ssx_content::Layer::Port
+                        && matches!(src.load(id), Ok(ssx_content::Asset::Bytes(b)) if is_json(&b))
+                })
+            }),
+            Some(_) => true,
+        }
     }
 }
 
@@ -121,12 +138,18 @@ impl FileSource for PackageMovies {
 
     fn package_origin(&self, path: &str) -> Option<PackageOrigin> {
         let id = ssx_content::ui::movie_id(&normalise(path), false)?;
+        if self.is_flow_file(&id) {
+            return None;
+        }
         self.content.package_movie(&id).map(|m| PackageOrigin { id, source: m.source })
     }
 
     fn port_override(&self, key: &str) -> Option<(Vec<u8>, PackageOrigin)> {
         let path = format!("{FE_ROOT}{key}");
         let id = ssx_content::ui::movie_id(&path, true)?;
+        if self.is_flow_file(&id) {
+            return None;
+        }
         self.content.package_movie(&id).map(|m| (m.bytes.to_vec(), PackageOrigin { id, source: m.source }))
     }
 }
@@ -242,7 +265,11 @@ impl FileSource for Disc {
         if !(full.ends_with(".xpr") || full.ends_with(".dds")) {
             bail!("{path}: no reader for this image type");
         }
-        if let Some(file) = ssx_assets::data_roots::overlay_only(&full) {
+        let id = ssx_assets::content::textures::ui_image_id(&full)
+            .or_else(|| ssx_assets::content::textures::common_texture_id(&full));
+        let content = ssx_assets::content::GameContent::of(&self.root);
+        let overlay = || ssx_assets::data_roots::overlay_only(&full);
+        if let Some(file) = overlay_file(id.as_ref().and_then(|id| content.winner_layer(id)), overlay) {
             let texture = ssx_assets::content::textures::decode_path(&file)
                 .with_context(|| format!("decoding {} ({path})", file.display()))?;
             let level = texture.levels.into_iter().next().with_context(|| format!("{path}: no level"))?;
@@ -253,17 +280,21 @@ impl FileSource for Disc {
                 source: path.to_string(),
             });
         }
-        let id = ssx_assets::content::textures::ui_image_id(&full)
-            .or_else(|| ssx_assets::content::textures::common_texture_id(&full))
-            .with_context(|| format!("{path}: not a texture id"))?;
-        let found = ssx_assets::content::GameContent::of(&self.root)
-            .texture(&id, &ssx_content::texture::Want::PLANE)
-            .with_context(|| format!("decoding {path}"))?;
+        let id = id.with_context(|| format!("{path}: not a texture id"))?;
+        let found =
+            content.texture(&id, &ssx_content::texture::Want::PLANE).with_context(|| format!("decoding {path}"))?;
         let level = found.texture.levels.into_iter().next().with_context(|| format!("{path}: no level"))?;
         let (width, height) = (level.width, level.height);
         let rgba = level.images.into_iter().next().with_context(|| format!("{path}: no image"))?;
         Ok(ImageData { width, height, rgba, source: path.to_string() })
     }
+}
+
+fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    if winner.is_some_and(|layer| layer > ssx_content::Layer::Base) {
+        return None;
+    }
+    overlay()
 }
 
 pub fn join(dir: &str, url: &str) -> String {
@@ -302,5 +333,80 @@ mod tests {
         for bad in ["../../etc/passwd", "data/../../x", "c:/windows/x", "data/a:b", "data/x\0y", "/../x"] {
             assert_eq!(contained(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_package_above_the_base_wins_over_an_overlay_file() {
+        use ssx_content::Layer;
+        let file = || Some(PathBuf::from("dlc/data/common/fe/x.dds"));
+        assert_eq!(overlay_file(Some(Layer::ClientMods), file), None);
+        assert_eq!(overlay_file(Some(Layer::Server), file), None);
+        assert_eq!(overlay_file(Some(Layer::Port), file), None);
+        assert_eq!(overlay_file(Some(Layer::Base), file), file());
+        assert_eq!(overlay_file(None, file), file());
+        assert_eq!(overlay_file(Some(Layer::Base), || None), None);
+    }
+
+    fn dds_dxt1(colour: u16) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend_from_slice(b"DDS ");
+        let mut header = [0u32; 31];
+        header[0] = 124;
+        header[1] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000;
+        header[2] = 4;
+        header[3] = 4;
+        header[4] = 8;
+        header[6] = 1;
+        header[18] = 32;
+        header[19] = 0x4;
+        header[20] = u32::from_le_bytes(*b"DXT1");
+        header[26] = 0x1000;
+        for v in header {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        d.extend_from_slice(&colour.to_le_bytes());
+        d.extend_from_slice(&0u16.to_le_bytes());
+        d.extend_from_slice(&[0; 4]);
+        d
+    }
+
+    fn png_rgba(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgba);
+        let mut writer = e.write_header().expect("a PNG header");
+        writer.write_image_data(&rgba.repeat((w * h) as usize)).expect("the PNG's pixels");
+        drop(writer);
+        out
+    }
+
+    #[test]
+    fn disc_image_takes_a_packages_override_over_a_dlc_file() {
+        let base = std::env::temp_dir().join(format!("ssx-ui-d1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (big, dlc, pkg) = (base.join("big"), base.join("dlc"), base.join("pkg"));
+        for dir in [big.join("data0"), dlc.join("data/common/fe"), pkg.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(dlc.join("data/common/fe/d1pic.dds"), dds_dxt1(0xf800)).unwrap();
+        std::fs::write(
+            pkg.join("resource.toml"),
+            "[resource]\nname = \"d1-test\"\nversion = \"1.0.0\"\napi = 1\n[override]\n\"ssx:texture/fe/d1pic\" = \"pic.png\"\n",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("pic.png"), png_rgba(4, 4, [0, 0, 255, 255])).unwrap();
+        ssx_assets::data_roots::set_overlays(vec![dlc.clone()]);
+        let disc = Disc::new(&big).unwrap();
+        let before = disc.image("data/common/fe/d1pic.dds").unwrap();
+        assert_eq!(&before.rgba[..4], &[255, 0, 0, 255], "the DLC's file without a package");
+        let content = ssx_assets::content::GameContent::of(&big);
+        let source = ssx_content::package::PackageSource::open(&pkg).unwrap();
+        let id: ssx_content::ContentId = "ssx:texture/fe/d1pic".parse().unwrap();
+        content.swap_dev_package(None, source, [id].into());
+        let after = disc.image("data/common/fe/d1pic.dds").unwrap();
+        assert_eq!((after.width, after.height), (4, 4));
+        assert_eq!(&after.rgba[..4], &[0, 0, 255, 255], "the package's override over the DLC's file");
+        ssx_assets::data_roots::set_overlays(Vec::new());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

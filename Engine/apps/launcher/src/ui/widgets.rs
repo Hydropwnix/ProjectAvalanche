@@ -33,9 +33,11 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind, enabled: bool) -> Response {
     let points = shapes::chamfered(rect, Cut::diagonal(CUT_BUTTON));
     let painter = ui.painter();
     let hot = enabled && (response.hovered() || response.has_focus());
+    let parked = !enabled && super::nav::parked(ui.ctx()) == Some(response.id);
     let down = enabled && response.is_pointer_button_down_on();
-    if hot {
-        shapes::glow(painter, &points, 8.0, theme::CYAN.gamma_multiply(0.30));
+    if hot || parked {
+        let dim = if parked { 0.40 } else { 1.0 };
+        shapes::glow(painter, &points, 8.0, theme::CYAN.gamma_multiply(0.30 * dim));
     }
     let fill = match (kind, hot, down) {
         (_, _, true) => Color32::from_rgb(0x0E, 0x76, 0x8A),
@@ -46,11 +48,15 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind, enabled: bool) -> Response {
     };
     let dim = if enabled { 1.0 } else { 0.40 };
     shapes::fill(painter, &points, fill.gamma_multiply(dim));
-    let line = if hot || kind == Kind::Primary { theme::CYAN } else { theme::LINE };
+    let line = if hot || parked || kind == Kind::Primary { theme::CYAN } else { theme::LINE };
     shapes::outline(painter, &points, (1.0 * ppp).round().max(1.0) / ppp, line.gamma_multiply(dim));
     let base = rect.center().y + size::SMALL * theme::CAP_HEIGHT / 2.0;
-    let colour = if hot || kind == Kind::Primary { theme::TEXT } else { theme::TEXT_SOFT };
-    let galley = text::layout(painter, &label.to_uppercase(), &style.color(colour.gamma_multiply(dim)), Fit::Free);
+    let colour = match (enabled, hot || kind == Kind::Primary) {
+        (true, true) => theme::TEXT,
+        (true, false) | (false, true) => theme::TEXT_SOFT,
+        (false, false) => theme::TEXT_DIM,
+    };
+    let galley = text::layout(painter, &label.to_uppercase(), &style.color(colour), Fit::Free);
     text::paint(painter, pos2(rect.left() + BUTTON_PAD, base), galley);
     response
 }

@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use glam::Vec3;
 use ssx_formats::attrib::collection::{self, FieldData};
-use ssx_formats::attrib::{Schema, Value, Vault, fnv1};
+use ssx_formats::attrib::{Value, Vault, fnv1};
 
 use ssx_assets::career::random::GameRandom;
 
@@ -159,10 +159,10 @@ pub fn bot_requests(
                 ghost_type: GHOST_TYPE_DISC,
                 start_slot: r.starting_idx,
                 character: if generic { GENERIC_CHARACTER } else { r.character },
-                catchup: r.catchup,
-                racer_type: 1,
+                catchup: if generic { 0 } else { r.catchup },
+                racer_type: if generic { 0 } else { 1 },
                 racer_kind: 1,
-                collision: true,
+                collision: !generic,
                 tint: if generic { GENERIC_TINT } else { BOT_TINT },
                 score: r.score,
                 name: RacerName::Character,
@@ -233,11 +233,17 @@ pub fn own_ghost_request(slot: usize) -> BotRequest {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BotClock {
     pub seconds: f32,
+    pub last_step: f32,
 }
 
 impl BotClock {
     pub fn advance(&mut self, factor: f32, time_scale_override: Option<f32>, dt_s: f32) {
-        self.seconds += factor * time_scale_override.unwrap_or(1.0) * dt_s;
+        self.last_step = factor * time_scale_override.unwrap_or(1.0) * dt_s;
+        self.seconds += self.last_step;
+    }
+
+    pub fn drawn(&self, behind: f32) -> f32 {
+        (self.seconds - self.last_step * behind.clamp(0.0, 1.0)).max(0.0)
     }
 }
 
@@ -297,14 +303,7 @@ pub struct BotData {
 impl BotData {
     pub fn load(big_root: &Path) -> Result<Self> {
         let dir = big_root.join("bootcache/data/xenon/attribdb");
-        let (vlt, bin) = read_pair(&dir.join("attribdb.vlt"))?;
-        let (svlt, sbin) = read_pair(&dir.join("attribdb_schema.vlt"))?;
-        let schema = Schema::from_vault(&Vault::parse(&svlt, &sbin)?).context("reading the schema")?;
-        let vault = Vault::parse(&vlt, &bin).context("parsing attribdb.vlt")?;
-        let cols = collection::collections(&vault)?;
-        let mut decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-        ssx_assets::content::data::events::route_ui_drops(big_root, &cols, &mut decoded);
-        let index = collection::index(&cols);
+        let (cols, decoded, index) = ssx_assets::content::data::events::read_attribdb(big_root)?;
         let mut out = Self::default();
         for (i, c) in cols.iter().enumerate() {
             if c.class == CLASS_CHARACTER {
@@ -362,6 +361,11 @@ pub struct Bot {
     pub lead: f32,
     pub finish_ms: Option<u32>,
     pub removed: bool,
+    pub kept: Option<racers::KeptPin>,
+    pub ended: Option<f32>,
+    pub entry: Option<racers::RacerEntry>,
+    pub fed: bool,
+    pub present: bool,
     pub trigger_wipeout: bool,
     pub player_is_grinding: bool,
     pub in_air: bool,
@@ -391,6 +395,11 @@ impl Bot {
             lead: 0.0,
             finish_ms: None,
             removed: false,
+            kept: None,
+            ended: None,
+            entry: None,
+            fed: false,
+            present: false,
             trigger_wipeout: false,
             in_air: false,
             player_is_grinding: false,
@@ -431,6 +440,7 @@ impl GhostLatches {
 #[derive(Clone, Debug, Default)]
 pub struct BotRace {
     pub bots: Vec<Bot>,
+    pub own_request: Option<BotRequest>,
     pub wipeout: Option<std::sync::Arc<wipeout::WipeoutFlow>>,
     pub course: Option<crate::event::Course>,
     pub running: bool,
@@ -475,8 +485,40 @@ impl BotRace {
     }
 
     pub fn add_own_ghost(&mut self, request: BotRequest, replay: ssx_assets::ghosts::GhostReplay) {
+        self.own_request = Some(request);
         let bot = Bot::new(request, None, replay, self.wipeout.as_deref());
         self.bots.insert(0, bot);
+    }
+
+    pub fn request_own_ghost(&mut self, request: BotRequest) {
+        self.own_request = Some(request);
+    }
+
+    pub fn requests(&self) -> Vec<BotRequest> {
+        let vacant = self.own_request.filter(|_| self.own_vacant());
+        vacant.into_iter().chain(self.bots.iter().map(|b| b.request)).collect()
+    }
+
+    pub fn request_racer(&self, k: usize) -> Option<(usize, &Bot)> {
+        let i = k.checked_sub(usize::from(self.own_vacant()))?;
+        self.bots.get(i).map(|b| (i, b))
+    }
+
+    fn own_vacant(&self) -> bool {
+        self.own_request.is_some_and(|r| self.bots.first().is_none_or(|b| b.request != r))
+    }
+
+    pub fn own_ghost_slot(&self) -> Option<usize> {
+        self.own_request.filter(|r| r.ghost_type == GHOST_TYPE_SAVED).and_then(|r| usize::try_from(r.ghost_id).ok())
+    }
+
+    pub fn reload_own_ghost(&mut self, replay: Option<ssx_assets::ghosts::GhostReplay>) {
+        let Some(request) = self.own_request else { return };
+        self.bots.retain(|b| b.request != request);
+        if let Some(replay) = replay {
+            let bot = Bot::new(request, None, replay, self.wipeout.as_deref());
+            self.bots.insert(0, bot);
+        }
     }
 
     pub fn load_requests(
@@ -522,16 +564,18 @@ impl BotRace {
         let grinding = s.grind.is_grinding();
         let mut contact = None;
         let forced = self.forced_wipeout.take();
-        for (k, b) in self.bots.iter_mut().enumerate().filter(|(_, b)| !b.removed) {
+        for (k, b) in self.bots.iter_mut().enumerate().filter(|(_, b)| b.playing()) {
             let (descent, height_left) = descent_and_height_left(course.start_y, course.end_y, b.position.y);
             b.lead = descent - player_descent;
             b.factor = catch_up_factor(b.curve.as_ref(), b.lead, height_left, b.finish_ms.is_some());
             let scale = b.wipeout.as_ref().and_then(wipeout::Wipeout::time_scale_override);
+            let before = b.clock.seconds;
             b.clock.advance(b.factor, scale, dt_s);
             if b.replay.finished(b.clock.seconds) {
-                b.removed = true;
+                b.end_playback(before);
                 continue;
             }
+            b.fed |= b.replay.times.first().is_some_and(|&first| b.clock.seconds > first);
             let pose = b.replay.pose(b.clock.seconds);
             b.position = Vec3::from_array(b.replay.position(b.clock.seconds));
             b.velocity = Vec3::from_array(pose.velocity);
@@ -577,6 +621,7 @@ impl BotRace {
             b.clock = BotClock::default();
             b.position = Vec3::from_array(b.replay.position(0.0));
             (b.velocity, b.factor, b.lead, b.finish_ms, b.removed) = (Vec3::ZERO, 1.0, 0.0, None, false);
+            (b.kept, b.ended, b.entry, b.fed, b.present) = (None, None, None, false, false);
             (b.trigger_wipeout, b.player_is_grinding, b.contacts) = (false, false, 0);
             (b.avoid_grind_collision, b.player_location, b.player_velocity) = (false, Vec3::ZERO, Vec3::ZERO);
             b.wipeout = self.wipeout.as_deref().map(wipeout::Wipeout::new);
@@ -616,7 +661,11 @@ impl BotRace {
 }
 
 pub mod live;
+pub mod racers;
+pub mod ribbon;
 pub mod wipeout;
+
+pub use racers::{FADE_STEP_S, KeptPin, RACER_POOL, RACER_SPHERE_RADIUS, RacerEntry, RacersView};
 
 #[cfg(test)]
 mod tests;

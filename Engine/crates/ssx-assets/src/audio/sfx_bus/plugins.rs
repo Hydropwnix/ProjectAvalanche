@@ -90,6 +90,25 @@ pub fn ctor_default(fourcc: &[u8; 4], i: usize) -> f64 {
     }
 }
 
+pub(super) fn tail(fourcc: &[u8; 4], ctor: &[f64]) -> Option<f32> {
+    Some(match fourcc {
+        b"LS20" | b"HS20" => 700.0,
+        b"PI20" => 1500.0,
+        b"HI20" | b"LI20" | b"HPB0" | b"LPB0" => 450.0,
+        b"LF60" | b"HF60" | b"BF60" => 64.0,
+        b"BI20" => 1000.0,
+        b"Pn30" => {
+            let x = 48_000.0 * ctor.first().copied().unwrap_or(0.2) as f32;
+            let d = if x >= 0.0 { (x + 0.5) as i32 } else { (x - 0.5) as i32 };
+            ((d.wrapping_add(0xFF) & !0xFF).wrapping_add(0x200)) as u32 as f32
+        }
+        b"Sub0" | b"Gai0" | b"GaF0" | b"Sen0" | b"Co10" | b"Rou0" | b"Li10" | b"DCl0" | b"Pn21" | b"MtP0" | b"Uma0" => {
+            0.0
+        }
+        _ => return None,
+    })
+}
+
 pub(super) fn make_stage(fourcc: &[u8; 4], outputs: usize, ctor: &[f64]) -> Stage {
     let c = |i: usize| ctor.get(i).copied().unwrap_or(0.0);
     match fourcc {

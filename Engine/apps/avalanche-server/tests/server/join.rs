@@ -17,7 +17,11 @@ fn from(c: u8) -> IpAddr {
 fn manifest_content(server: SocketAddr, local: IpAddr) -> ssx_net_proto::join::JoinContent {
     let (status, body) = get(server, local, "/resources");
     assert_eq!(status, 200, "the manifest");
-    ssx_net_proto::join::JoinContent { content_id: None, manifest: Some(ssx_content::ContentHash::of(&body).0) }
+    ssx_net_proto::join::JoinContent {
+        content_id: None,
+        manifest: Some(ssx_content::ContentHash::of(&body).0),
+        title_update: None,
+    }
 }
 
 fn request(server: SocketAddr, local: IpAddr, name: &str, password: &str) -> (JoinRequest, PlayerSecret, ReplySecret) {
@@ -236,6 +240,7 @@ fn a_cancelled_join_leaves_nothing_behind() {
         name: "Elise".into(),
         password: zeroize::Zeroizing::new(Vec::new()),
         app_dir: home.clone(),
+        title_update: ssx_net_join::browse::no_title_update(),
     };
     let wait = |task: &JoinTask| {
         let end = std::time::Instant::now() + Duration::from_secs(15);

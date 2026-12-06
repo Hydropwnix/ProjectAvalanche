@@ -1,6 +1,7 @@
 pub const MAX_MANIFEST_BYTES: usize = 256 << 10;
 pub const MAX_RECORD_BYTES: u64 = 4 << 20;
 pub const MAX_FILE_BYTES: u64 = 512 << 20;
+pub const MAX_GHOST_BYTES: u64 = ssx_formats::ghost::REPLAY_BUFFER_SIZE as u64;
 pub const MAX_TOML_DEPTH: usize = 32;
 pub const MAX_ENTRIES: usize = 16384;
 pub const MAX_LIST: usize = 1024;

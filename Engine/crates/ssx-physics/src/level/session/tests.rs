@@ -66,7 +66,7 @@ fn a_death_volume_kills_and_the_timer_ends_the_event() {
     }
     assert_eq!((a.1.position, a.1.traj, a.1.velocity), (b.1.position, b.1.traj, b.1.velocity));
     assert!(!a.0.rewinding() && a.0.buffer.playback().is_none(), "no rewind after the end");
-    x.reset();
+    x.reset(&mut s, &w);
     assert!(!x.pads_released, "a restart releases the latch");
 }
 
@@ -126,7 +126,7 @@ fn a_delayed_crossing_refuses_the_rewind_until_a_restart() {
     let (mut y, mut t) = start();
     let seen = ride(&mut y, &mut t, crossed - 30, crossed - 30 + 40);
     assert!(seen.contains(&RewindState::Enter), "granted before the line: {seen:?}");
-    x.reset();
+    x.reset(&mut s, &w);
     assert!(x.manager.count.enabled && x.event.saved_rewind_enabled.is_none());
 }
 
@@ -185,8 +185,10 @@ tr:AddCondition( NOT( TriggerVolumeCondition( "", "Player1", "Touch" ) ) )
         if c.weather.targets().0 == 0.5 {
             inside = true;
             assert!(flag, "the enter track set the flag");
-            forced |=
-                s.boundary.force_strength == 2.0 && (s.boundary.force_direction - rotation * Vec3::Z).length() < 1e-6;
+            let wind = s.boundary.wind.normalize_or_zero();
+            forced |= s.boundary.out_of_bounds
+                && s.boundary.force_strength == 0.0
+                && (wind - rotation * Vec3::Z).length() < 1e-5;
         } else if inside {
             left = true;
             break;
@@ -194,6 +196,78 @@ tr:AddCondition( NOT( TriggerVolumeCondition( "", "Player1", "Touch" ) ) )
     }
     assert!(inside && forced && left, "inside {inside}, forced {forced}, left {left}");
     assert_eq!(x.controllers.as_ref().unwrap().weather.targets().0, 0.0, "popped back to the default");
+}
+
+#[test]
+fn a_loop_resets_the_entities_in_place() {
+    use crate::objectives::Name;
+    use crate::triggers::TriggerEntity;
+    const SCRIPT: &str = r#"
+local s = CreateStateSet( "T" )
+local st = s:AddState( "First" )
+st:AddEnterTrack( SetNamedFlagTrack( "first", 1, TEMPORARY ) )
+local tr = st:AddTransition( "Later" )
+tr:AddCondition( StateTimeCondition( 0.2 ) )
+st = s:AddState( "Later" )
+st:AddExitTrack( SetNamedFlagTrack( "left", 1, TEMPORARY ) )
+"#;
+    let mut w = world(plane(400.0, 0.3));
+    let (object, instance) = (7, 9);
+    let (position, rotation) = (Vec3::new(3.0, 1.0, 12.0), glam::Quat::from_rotation_y(0.5));
+    w.triggers.entities.push(TriggerEntity {
+        object,
+        instance,
+        placement: 0,
+        scope: TriggerScope::Track,
+        position,
+        rotation,
+    });
+    w.triggers.scripts.insert(object, ("scripts\\t.lua".into(), std::sync::Arc::from(SCRIPT)));
+    let mut d = crate::objectives::DropScripts { list: vec!["o.lua".into()], ..Default::default() };
+    d.sources.insert("o.lua".into(), std::sync::Arc::from(&b"BeginObjective(\"X\") EndObjective()"[..]));
+    w.survival.objectives = Some(std::sync::Arc::new(d));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session::default();
+    for _ in 0..12 {
+        x.execute(&mut s, &w, &Input::default(), &TrickInput::default(), 0.0, &RewindPad::default(), None);
+    }
+    let flag = |x: &Session, n: &str| x.objectives.as_ref().is_some_and(|o| o.runner.flags.check(&Name::new(n)));
+    let c = x.controllers.as_mut().expect("controllers");
+    assert_eq!(c.entities[0].controller.states(), ["Later"]);
+    c.entities[0].fx.world_ao = 0.25;
+    let def = crate::rigid::RigidBodyDef {
+        offset: Vec3::ZERO,
+        axis: Vec3::X,
+        half_height: 0.18,
+        radius: 0.04,
+        fat: 0.0,
+        inv_mass: 1.0,
+        inv_inertia: Vec3::splat(100.0),
+        max_speed: 1e32,
+        max_angular_speed: 100.0,
+        linear_damping: 0.0,
+        angular_damping: 0.0,
+        material: [0.2, 0.2, 0.1],
+    };
+    let mut body = crate::rigid::Body::new(def, position + Vec3::Y * 5.0, glam::Quat::IDENTITY);
+    body.motion.velocity = Vec3::X;
+    body.motion.angular_velocity = Vec3::Y;
+    body.frozen = false;
+    c.rigid.bodies.push(body);
+    c.entities[0].body = Some(c.rigid.bodies.len() - 1);
+    c.entities[0].position = position + Vec3::Y * 5.0;
+    c.entities[0].fx.physics.frozen = false;
+    x.objectives.as_mut().expect("objectives").runner.flags.set(&Name::new("first"), false, true);
+    x.reset_entities_in_place(&mut s, &w);
+    assert!(flag(&x, "left") && flag(&x, "first"), "the exit, then the default state's enter");
+    let c = x.controllers.as_ref().expect("controllers");
+    let e = &c.entities[0];
+    assert_eq!(e.controller.states(), ["First"]);
+    assert_eq!((e.fx.world_ao, e.position, e.rotation), (1.0, position, rotation));
+    let b = &c.rigid.bodies[e.body.unwrap()];
+    assert!(b.frozen && e.fx.physics.frozen);
+    assert_eq!((b.motion.position, b.motion.orientation), (position, rotation));
+    assert_eq!((b.motion.velocity, b.motion.angular_velocity), (Vec3::ZERO, Vec3::ZERO));
 }
 
 #[test]
@@ -319,7 +393,8 @@ EndObjective()
     let flags = &s.objectives.as_ref().expect("objectives").runner.flags;
     assert!(flags.check(&temp) && !want.contains(&temp.hash));
     s.set_named_flag(seen.hash, false);
-    s.reset();
+    let (w, mut old) = old_rider();
+    s.reset(&mut old, &w);
     assert_eq!(s.permanent_named_flags(), [hint.hash], "a restart keeps the store");
 }
 
@@ -357,6 +432,54 @@ fn the_actors_run_after_the_step_once_per_execution() {
         let (traj, dt) = calls[0];
         assert!(traj != before && traj == s.traj && dt == e.dt, "{before} → {traj} (now {}), dt {dt}", s.traj);
     }
+}
+
+#[test]
+fn the_loops_fade_in_starts_after_its_heads_fader_step() {
+    let w = world(plane(400.0, 0.3));
+    let at = Vec3::new(0.0, 50.0, 0.0);
+    let mut s = RiderState::spawn(&w, at, Vec3::Z).expect("ground");
+    let mut l = survive::SurviveLoop::new(None, None, at, glam::Quat::IDENTITY);
+    let mut ev = crate::event::EventManager::default();
+    l.loop_message();
+    assert_eq!(l.fade(), 1.0, "covered at once");
+    let levels: Vec<f32> = (0..4)
+        .map(|_| {
+            assert_eq!(l.update(&mut s, &w, &mut ev, &[], 0.25), survive::SurviveStep::None);
+            l.fade()
+        })
+        .collect();
+    assert_eq!(levels[..3], [1.0, 1.0, 1.0], "{levels:?}");
+    assert!((levels[3] - (1.0 - 0.25 / survive::LOOP_FADE_IN_S)).abs() < 1e-6, "{levels:?}");
+}
+
+#[test]
+fn a_loop_binds_in_the_next_frames_head_before_its_step() {
+    let mut w = world(plane(400.0, 0.3));
+    let still = [(0, glam::Quat::IDENTITY, Vec3::ZERO), (60, glam::Quat::IDENTITY, Vec3::ZERO)];
+    w.tuning.root_motion.ready_loop = Some(crate::rootmotion::RootClip::from_keys(&still, 60.0));
+    let (at, q) = (Vec3::new(0.0, 50.0, 0.0), glam::Quat::IDENTITY);
+    let mut s = RiderState::spawn(&w, at, Vec3::Z).expect("ground");
+    s.velocity = Vec3::Z * 0.4;
+    s.track_started = true;
+    let mut x = Session { survive: Some(survive::SurviveLoop::new(None, None, at, q)), ..Session::default() };
+    let pads = Pads { input: Input { tuck: 1.0, ..Input::default() }, ..Pads::default() };
+    for _ in 0..3 {
+        assert_eq!(x.begin_frame(&mut s, &w).survive, survive::SurviveStep::None);
+        x.simulate(&mut s, &w, pads, None);
+    }
+    let stepped = s.clone();
+    x.event.request_loop_to_top = true;
+    let head = x.begin_frame(&mut s, &w);
+    assert_eq!(head.survive, survive::SurviveStep::Loop);
+    assert!(s.start.is_some() && s.traj != stepped.traj, "the session's rider is the level start's");
+    let mut restored = s.clone();
+    assert!(x.buffer.clone().rewind(&mut restored, 0.0).is_some(), "no snapshot recorded");
+    assert_eq!(restored.traj, stepped.traj);
+    let e = x.simulate(&mut s, &w, pads, None);
+    assert_eq!(e.survive, survive::SurviveStep::Loop, "the frame's execution reports its head's loop");
+    assert!(s.start.is_some(), "this frame's step stepped the level start's rider");
+    assert_eq!(x.begin_frame(&mut s, &w).survive, survive::SurviveStep::None, "the request consumed");
 }
 
 #[test]
@@ -403,7 +526,8 @@ fn a_restart_clears_the_heli_jump_of_the_run_before() {
     h.contact = true;
     h.intercept = heli_jump::Intercept { valid: true, position: Vec3::ONE, angle: 1.0, length_scale: 8.0 };
     x.heli_jump = Some(h);
-    x.reset();
+    let (w, mut old) = old_rider();
+    x.reset(&mut old, &w);
     let h = x.heli_jump.as_ref().expect("kept");
     assert!(!h.contact && h.outro.is_none());
     assert_eq!(h.intercept, heli_jump::Intercept::default());
@@ -427,6 +551,12 @@ fn the_tutorials_presentation_type_reaches_the_session_and_survives_a_restart() 
         x.restart_objectives(&mut s, &w, false);
         assert_eq!(x.presentation, want, "{constant}: a restart keeps it");
     }
+}
+
+fn old_rider() -> (crate::rider::World, RiderState) {
+    let w = world(plane(400.0, 0.3));
+    let s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    (w, s)
 }
 
 fn ride_with_objectives(
@@ -560,6 +690,7 @@ fn the_bodies_step_by_the_rider_s_restored_ticks() {
     let (mut restored, mut entered) = (0, false);
     for _ in 0..40 {
         let v = x.controllers.as_ref().unwrap().rigid.bodies[0].motion.velocity.y;
+        let live = crate::DT_TICKS * x.dilation;
         let e = x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &rewind, None);
         let stepped = (x.controllers.as_ref().unwrap().rigid.bodies[0].motion.velocity.y - v) / crate::rigid::GRAVITY.y;
         let ticks = stepped * crate::TICKS_PER_SECOND;
@@ -569,13 +700,44 @@ fn the_bodies_step_by_the_rider_s_restored_ticks() {
             e.rewind.delta_ticks
         );
         entered |= x.manager.state == RewindState::Enter;
-        let live = crate::DT_TICKS * x.executed_dilation.1;
         if (e.rewind.delta_ticks - live).abs() > 0.1 {
             restored += 1;
         }
     }
     assert!(entered, "the rewind entered");
     assert!(restored >= 8, "the enter phase restores the pre-rewind's ticks: {restored} executions differ");
+}
+
+#[test]
+fn the_playback_restores_the_shown_snapshot_s_time_dilation() {
+    use super::dilation::DilationState;
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    s.velocity = Vec3::Z * 0.4;
+    let mut x = Session::default();
+    x.event.on_trigger_race_start(&mut x.timer);
+    let input = Input { tuck: 1.0, ..Input::default() };
+    for _ in 0..200 {
+        x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &RewindPad::default(), None);
+    }
+    let rewind = RewindPad { rewind_held: true, takeover: false, flip_accel: 1.0 };
+    let (mut pre, mut played) = (Vec::new(), Vec::new());
+    for _ in 0..40 {
+        x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &rewind, None);
+        let g = x.executed_dilation;
+        if x.buffer.is_active() {
+            played.push(g);
+        } else if played.is_empty() && g.is_dilating() {
+            pre.push(g.factor);
+        }
+    }
+    assert!(pre.len() >= 5 && pre.windows(2).all(|p| p[1] < p[0]) && pre[0] < 1.0, "{pre:?}");
+    let first_plain = played.iter().position(|g| !g.is_dilating()).expect("the playback reaches the press");
+    let dilated: Vec<f32> = played[..first_plain].iter().map(|g| g.factor).collect();
+    assert!(!dilated.is_empty() && dilated.iter().all(|f| pre.contains(f)), "{dilated:?} not of {pre:?}");
+    assert!(dilated.windows(2).all(|p| p[1] >= p[0]), "back to front: {dilated:?}");
+    assert!(played[..first_plain].iter().all(|g| g.op.state == DilationState::Rewind));
+    assert!(played[first_plain..].iter().all(|g| !g.is_dilating() && g.factor == 1.0), "{played:?}");
 }
 
 #[test]
@@ -601,7 +763,8 @@ EndObjective()
     }
     assert_eq!(banner(&o), (true, 3.0));
     let mut s = Session { objectives: Some(o), ..Session::default() };
-    s.reset();
+    let (w, mut old) = old_rider();
+    s.reset(&mut old, &w);
     let o = s.objectives.as_ref().expect("objectives");
     assert_eq!(banner(o), (false, 0.0), "a new node");
     assert_eq!(o.runner.sets[1].len(), 1, "the batch's objective once");
@@ -618,7 +781,8 @@ fn a_restart_readies_the_hud_message() {
     t.message.request(HudMessage::SHOWING, 5.0);
     t.update(dt);
     assert_eq!(t.message.current, HudMessage::SHOWING, "the tip shows");
-    s.reset();
+    let (w, mut old) = old_rider();
+    s.reset(&mut old, &w);
     let t = s.tutorial.as_mut().expect("tutorial");
     t.update(dt);
     assert_eq!(t.message.current, HudMessage::READY, "the restart's request taken");
@@ -648,4 +812,447 @@ fn a_paused_frame_runs_the_hud_messages_seconds() {
         x.paused_frame(&mut s, &w);
     }
     assert_eq!(current(&x), HudMessage::READY, "run out under the pause");
+}
+
+#[test]
+fn the_playback_keeps_the_surface_analysis_running() {
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    s.velocity = Vec3::Z * 0.4;
+    let mut x = Session::default();
+    x.event.on_trigger_race_start(&mut x.timer);
+    let input = Input { tuck: 1.0, ..Input::default() };
+    for _ in 0..120 {
+        x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &RewindPad::default(), None);
+    }
+    let left = s.grind.feature;
+    let hold = RewindPad { rewind_held: true, takeover: false, flip_accel: 1.0 };
+    let (mut played, mut moved) = (0, false);
+    for _ in 0..60 {
+        let mut expected = s.grind.feature;
+        expected.prepare(&crate::rider::surface_analysis_inputs(&s, &w, crate::DT_TICKS * x.dilation));
+        let before = s.grind.sa.clone();
+        let e = x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &hold, None);
+        if !e.rewind.physics {
+            played += 1;
+            assert_eq!(s.grind.feature, expected, "dispatched from the rider the last execution left");
+            let same = matches!((&before, &s.grind.sa), (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b));
+            assert!(!same && s.grind.sa.is_some(), "the playback's data is published");
+            moved |= s.grind.feature != left;
+        }
+    }
+    assert!(played > 10 && moved, "{played} playback executions, the feature moved: {moved}");
+}
+
+const GOGGLES_SETS: &str = r#"
+currentStateSet = CreateStateSet( "Snowboarder" )
+currentState = currentStateSet:AddState( "Default" )
+	currentTrack = SubStateTrack( "PulseGogglesOff" )
+	currentState:AddUpdateTrack( currentTrack )
+currentState = currentStateSet:AddState( "PulseGogglesOff" )
+	currentTransition = currentState:AddTransition( "PulseGogglesOn" )
+		currentCondition = GearItemCondition( GearItem_PulseGoggles )
+		currentTransition:AddCondition( currentCondition )
+		currentCondition = GlobalPostedEventCondition( RaceStarted )
+		currentTransition:AddCondition( currentCondition )
+		currentCondition = NOT(GlobalPostedEventCondition( CrossedFinishLine ))
+		currentTransition:AddCondition( currentCondition )
+		currentCondition = NOT(GlobalPostedEventCondition( RaceEnded ))
+		currentTransition:AddCondition( currentCondition )
+currentState = currentStateSet:AddState( "PulseGogglesOn" )
+	currentTrack = PulseGogglesGearTrack( 1.0, 1.0, 0.4, 0.2, 0.35 )
+	currentState:AddUpdateTrack( currentTrack )
+	currentTransition = currentState:AddTransition( "PulseGogglesOff" )
+		currentCondition = NOT(GearItemCondition( GearItem_PulseGoggles ))
+		currentTransition:AddCondition( currentCondition )
+	currentTransition = currentState:AddTransition( "PulseGogglesOff" )
+		currentCondition = OR(GlobalPostedEventCondition( CrossedFinishLine ), GlobalPostedEventCondition( RaceEnded ))
+		currentTransition:AddCondition( currentCondition )
+"#;
+
+#[test]
+fn a_restart_turns_the_pulse_goggles_on_again_at_the_next_race_start() {
+    use crate::objectives::{DropScripts, SCENE_SCRIPT, SCHEMAS_SCRIPT, STATE_SETS_SCRIPT};
+    use std::sync::Arc;
+    let mut w = world(plane(400.0, 0.3));
+    w.survival.slots[7] = true;
+    let mut d = DropScripts { list: vec!["o.lua".into()], ..Default::default() };
+    d.sources.insert("o.lua".into(), Arc::from(&b"BeginObjective(\"X\") EndObjective()"[..]));
+    d.sources.insert(STATE_SETS_SCRIPT.into(), Arc::from(GOGGLES_SETS.as_bytes()));
+    let schema = "s = CreateWorldEntitySchema( \"Snowboarder\" )\ns:SetController( \"Snowboarder\" )";
+    d.sources.insert(SCHEMAS_SCRIPT.into(), Arc::from(schema.as_bytes()));
+    d.sources.insert(SCENE_SCRIPT.into(), Arc::from(&b"CreateWorldEntity( \"Snowboarder\", \"Player1\" )"[..]));
+    w.survival.objectives = Some(Arc::new(d));
+    let rider = || RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut s = rider();
+    let mut x = Session::default();
+    let run = |x: &mut Session, s: &mut RiderState| {
+        for _ in 0..3 {
+            x.execute(s, &w, &Input::default(), &TrickInput::default(), 0.0, &RewindPad::default(), None);
+        }
+        let c = x.controllers.as_ref().expect("controllers");
+        let states = c.player_states();
+        let on = states.iter().any(|n| n == "PulseGogglesOn");
+        assert_eq!(on, c.fx.goggles.is_some(), "the track runs in the on state: {states:?}");
+        on
+    };
+    fn events(x: &mut Session) -> &mut ssx_lua::game::events::PostedEvents {
+        &mut x.objectives.as_mut().expect("objectives").runner.events
+    }
+    assert!(!run(&mut x, &mut s), "off before the race start");
+    events(&mut x).on_race_started();
+    assert!(run(&mut x, &mut s), "on at the race start");
+    events(&mut x).on_crossed_finish_line();
+    events(&mut x).on_race_ended();
+    assert!(!run(&mut x, &mut s), "off at the finish");
+    let mut old = std::mem::replace(&mut s, rider());
+    x.reset(&mut old, &w);
+    assert_eq!(events(&mut x).flags, [false; 3], "the restart cleared RaceEnded with the others");
+    assert!(!run(&mut x, &mut s), "off in the restart's intro");
+    events(&mut x).on_race_started();
+    assert!(run(&mut x, &mut s), "on again at the restarted run's race start");
+    let mut old = std::mem::replace(&mut s, rider());
+    x.reset(&mut old, &w);
+    let c = x.controllers.as_ref().expect("controllers");
+    assert!(c.fx.goggles.is_none() && c.player_states().is_empty(), "the old controller exited, the new one not begun");
+    assert!(!run(&mut x, &mut s), "off until the next race start");
+    events(&mut x).on_race_started();
+    assert!(run(&mut x, &mut s), "on at it");
+}
+
+#[test]
+fn the_cameras_script_values_reach_the_camera_actor() {
+    let script = "BeginObjective(\"Cam\")\n\tDO_SetGameStateValue(\"TheCamera\", INT_CameraType, \
+                  CameraType_TutorialLocal)\n\tDO_SetGameStateValue(\"TheCamera\", FLT_CameraTutorialWorldPitch, -0.2)\
+                  \n\tDO_SetGameStateValue(\"TheCamera\", VEC_CameraTutorialSwayOffsetScale, 0.5, 0.6, 0.7)\n\t\
+                  DO_SetGameStateValue(\"TheCamera\", BLN_CameraTutorialFixedPanEnabled, true)\n\t\
+                  DO_SetGameStateValue(\"TheCamera\", FLT_CameraDistanceTutorial, 3)\nEndObjective()";
+    let (w, mut x, mut s) = ride_with_objectives(world(plane(400.0, 0.3)), script, 2);
+    let c = &x.camera;
+    assert_eq!((c.camera_type, c.camera_type_writes), (Some(6), 1));
+    assert_eq!(c.tutorial.world_pitch, -0.2);
+    assert_eq!(c.tutorial.sway_offset_scale, Vec3::new(0.5, 0.6, 0.7));
+    assert!(c.tutorial.fixed_pan);
+    assert_eq!(c.tutorial.distance, 3.0, "an integer written to a float value");
+    let o = x.objectives.as_ref().expect("objectives");
+    assert!(o.unapplied.iter().all(|u| !u.starts_with("TheCamera.")), "{:?}", o.unapplied);
+    use ssx_lua::game::objectives::{GsValue, game_state_name};
+    let id = 0x53;
+    assert_eq!(game_state_name(id), "INT_CameraType");
+    assert_eq!(o.overlay.get(&(crate::objectives::Name::new("TheCamera").hash, id)), Some(&GsValue::Int(6)));
+    x.camera = camera::CameraActor::with_seed(9);
+    let mut model = camera::RandomValue::seeded(9);
+    for _ in 0..3 {
+        x.interaction_toolkit(None, &mut s, 2.0);
+        assert_eq!(x.camera.random_offset, model.vector3(-1.0, 1.0));
+    }
+    x.camera.camera_type_writes = 4;
+    x.reset(&mut s, &w);
+    let c = &x.camera;
+    assert_eq!((c.camera_type, c.camera_type_writes), (None, 4));
+    assert_eq!(c.tutorial, camera::TutorialValues::default());
+}
+
+const CROSSING: usize = 4;
+
+fn crossing_ride<T>(script: &str, mut look: impl FnMut(&Session, &RiderState) -> T) -> Vec<T> {
+    let mut w = world(plane(400.0, 0.3));
+    let mut d = crate::objectives::DropScripts { list: vec!["t.lua".into()], ..Default::default() };
+    d.sources.insert("t.lua".into(), std::sync::Arc::from(script.as_bytes()));
+    w.survival.objectives = Some(std::sync::Arc::new(d));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session { tutorial: Some(tutorial::Tutorial::default()), ..Session::default() };
+    let mut out = Vec::new();
+    for k in 1..=CROSSING + 3 {
+        x.begin_frame(&mut s, &w);
+        let mut crossing = |_: &mut Session, st: &mut RiderState, _: f32| {
+            if k == CROSSING {
+                st.score.flight_distance = 16.0;
+            }
+        };
+        x.simulate_with(&mut s, &w, Pads::default(), None, &mut crossing);
+        out.push(look(&x, &s));
+    }
+    let o = x.objectives.as_ref().expect("objectives");
+    assert!(o.report.problems.is_empty(), "{:?}", o.report.problems);
+    out
+}
+
+fn after_crossing(actions: &str) -> String {
+    format!(
+        "BeginObjective(\"Crossing\")\n\tWAIT_GameStateValue(\"Player1\", FLT_ScoringFlightDistance, GreaterThan, \
+         15)\n{actions}\nEndObjective()"
+    )
+}
+
+#[test]
+fn the_camera_pans_in_the_frame_after_the_crossing() {
+    let script = after_crossing("\tDO_SetGameStateValue(\"TheCamera\", BLN_CameraTutorialFixedPanEnabled, true)");
+    let pan = crossing_ride(&script, |x, _| x.camera.tutorial.fixed_pan);
+    assert_eq!(pan.iter().position(|&p| p), Some(CROSSING), "{pan:?}");
+}
+
+#[test]
+fn the_hud_message_after_the_crossing_shows_one_frame_later() {
+    use tutorial::HudMessage;
+    let script = after_crossing("\tDO_TutorialMessage(\"TXT_T\", \"TXT_B\", 4)");
+    let shown =
+        crossing_ride(&script, |x, _| x.tutorial.as_ref().is_some_and(|t| t.message.current == HudMessage::SHOWING));
+    assert_eq!(shown.iter().position(|&p| p), Some(CROSSING + 1), "{shown:?}");
+}
+
+#[test]
+fn the_audio_post_after_the_crossing_is_the_next_frames() {
+    let script = after_crossing("\tDO_AudioPostEvent(\"Player1\", \"Play_Crossing\", \"\")");
+    let posts = crossing_ride(&script, |x, _| x.audio_posts.len());
+    assert_eq!(posts.iter().position(|&n| n > 0), Some(CROSSING), "{posts:?}");
+    assert_eq!(posts[CROSSING], 1);
+    assert_eq!(posts[CROSSING + 1], 0, "cleared at the next frame's head");
+}
+
+#[test]
+fn the_popup_after_the_crossing_comes_with_the_next_frames_step() {
+    let script = after_crossing("\tDO_TutorialPopup(\"TXT_POPUP\")");
+    let seen = crossing_ride(&script, |x, s| {
+        let popup =
+            x.tutorial.as_ref().is_some_and(|t| t.events.contains(&tutorial::TutorialEvent::Popup("TXT_POPUP".into())));
+        (popup, s.traj)
+    });
+    assert_eq!(seen.iter().position(|p| p.0), Some(CROSSING), "{seen:?}");
+    assert!(seen[CROSSING].1 != seen[CROSSING - 1].1, "the popup's frame stepped the rider");
+}
+
+#[test]
+fn the_screen_fade_after_the_crossing_starts_in_the_next_frame() {
+    let script = after_crossing("\tDO_FadeOut(1, 0)");
+    let level = crossing_ride(&script, |x, _| x.screen.level);
+    assert_eq!(level.iter().position(|&l| l > 0.0), Some(CROSSING + 1), "{level:?}");
+}
+
+#[test]
+fn a_volume_entered_in_a_step_is_paired_and_read_in_the_next_frame() {
+    use crate::triggers::{IG_TRIGGER, TriggerEntity};
+    const SCRIPT: &str = r#"
+local s = CreateStateSet( "T" )
+local st = s:AddState( "Wait" )
+local tr = st:AddTransition( "In" )
+tr:AddCondition( TriggerVolumeCondition( "", "Player1", "Touch" ) )
+st = s:AddState( "In" )
+st:AddUpdateTrack( PrecipitationTrack( 0.5 ) )
+"#;
+    let mut w = world(plane(400.0, 0.3));
+    let (object, instance, centre) = (7, 9, Vec3::new(0.0, 0.0, 60.0));
+    w.triggers.volumes.push(TriggerVolume {
+        name: "box".into(),
+        type_text: "trigger".into(),
+        groups: IG_TRIGGER,
+        interacts: crate::triggers::interaction_mask(IG_TRIGGER),
+        shape: VolumeShape::Box { half_extents: Vec3::new(50.0, 200.0, 4.0) },
+        centre,
+        rotation: glam::Quat::IDENTITY,
+        object,
+        instance,
+        placement: 0,
+        scope: TriggerScope::Track,
+    });
+    let rotation = glam::Quat::IDENTITY;
+    w.triggers.entities.push(TriggerEntity {
+        object,
+        instance,
+        placement: 0,
+        scope: TriggerScope::Track,
+        position: centre,
+        rotation,
+    });
+    w.triggers.scripts.insert(object, ("scripts\\t.lua".into(), std::sync::Arc::from(SCRIPT)));
+    let mut d = crate::objectives::DropScripts { list: vec!["o.lua".into()], ..Default::default() };
+    d.sources.insert("o.lua".into(), std::sync::Arc::from(&b"BeginObjective(\"X\") EndObjective()"[..]));
+    w.survival.objectives = Some(std::sync::Arc::new(d));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session::default();
+    let mut seen = Vec::new();
+    for k in 1..=CROSSING + 2 {
+        x.begin_frame(&mut s, &w);
+        let mut enter = |_: &mut Session, st: &mut RiderState, _: f32| {
+            if k == CROSSING {
+                let off = centre - st.traj;
+                (st.traj, st.position) = (st.traj + off, st.position + off);
+            }
+        };
+        x.simulate_with(&mut s, &w, Pads::default(), None, &mut enter);
+        let weather = x.controllers.as_ref().expect("controllers").weather.targets().0;
+        seen.push((x.tracker.touching_name(&w.triggers, "box"), weather));
+    }
+    assert_eq!(seen.iter().position(|p| p.0), Some(CROSSING), "paired by the next head: {seen:?}");
+    assert_eq!(seen.iter().position(|p| p.1 == 0.5), Some(CROSSING), "its controller in the same head: {seen:?}");
+}
+
+#[test]
+fn the_ui_flags_reach_the_next_frames_head_before_its_step() {
+    use crate::objectives::{Effect, UI_HUD_READY};
+    let mut w = world(plane(400.0, 0.3));
+    let src = b"BeginObjective(\"Msg\")\n\tWAIT_ObjectiveMessage(\"Player1\")\nEndObjective()";
+    let mut d = crate::objectives::DropScripts { list: vec!["t.lua".into()], ..Default::default() };
+    d.sources.insert("t.lua".into(), std::sync::Arc::from(&src[..]));
+    w.survival.objectives = Some(std::sync::Arc::new(d));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session { tutorial: Some(tutorial::Tutorial::default()), ..Session::default() };
+    x.event.setup.message = crate::objectives::DropMessage {
+        title: Some("TXT_TITLE".into()),
+        body: Some("TXT_BODY".into()),
+        parameter: 0,
+        kind: 1,
+    };
+    let shows = |x: &Session| {
+        x.objectives
+            .as_ref()
+            .is_some_and(|o| o.effects.iter().any(|(_, e)| matches!(e, Effect::ObjectiveMessage { .. })))
+    };
+    x.set_ui_flag(UI_HUD_READY, false);
+    for _ in 0..3 {
+        x.begin_frame(&mut s, &w);
+        assert!(!shows(&x));
+        x.simulate(&mut s, &w, Pads::default(), None);
+    }
+    x.set_ui_flag(UI_HUD_READY, true);
+    x.set_ui_flag(0x121, true);
+    x.begin_frame(&mut s, &w);
+    assert!(shows(&x), "the next frame's head, before its step");
+}
+
+#[test]
+fn the_ghost_feed_takes_the_race_start_in_the_next_frames_head() {
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session::default();
+    let e = x.execute(&mut s, &w, &Input::default(), &TrickInput::default(), 0.0, &RewindPad::default(), None);
+    assert_eq!((e.race_start, x.last_race_start), (false, false));
+    assert!(!x.ghost_manager.hud_list);
+    x.last_race_start = true;
+    x.begin_frame(&mut s, &w);
+    assert!(x.ghost_manager.hud_list, "written by the head after the race start");
+    let e = x.simulate(&mut s, &w, Pads::default(), None);
+    assert_eq!(x.last_race_start, e.race_start, "the next head takes this execution's");
+}
+
+#[test]
+fn one_head_per_frame_and_the_simulation_after_it() {
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session { tutorial: Some(tutorial::Tutorial::default()), ..Session::default() };
+    x.tutorial.as_mut().expect("tutorial").message.request(tutorial::HudMessage::SHOWING, 1.0);
+    let mut heads = x.tutorial.as_ref().expect("tutorial").message.clone();
+    let message = |x: &Session| x.tutorial.as_ref().expect("tutorial").message.clone();
+    x.simulate(&mut s, &w, Pads::default(), None);
+    heads.update(LOOP_STEP_S);
+    assert!(x.frame.is_none());
+    assert_eq!(message(&x).current, tutorial::HudMessage::SHOWING);
+    assert_eq!(message(&x), heads);
+    for k in 0..40 {
+        if k % 2 == 0 {
+            x.begin_frame(&mut s, &w);
+            x.simulate(&mut s, &w, Pads::default(), None);
+        } else {
+            x.execute(&mut s, &w, &Input::default(), &TrickInput::default(), 0.0, &RewindPad::default(), None);
+        }
+        heads.update(LOOP_STEP_S);
+        assert_eq!(message(&x), heads, "after {} heads", k + 2);
+    }
+    assert_eq!(message(&x).current, tutorial::HudMessage::READY, "a 1 s message is gone within 41 heads");
+}
+
+#[test]
+fn the_ghost_recorder_takes_the_played_snapshots_block() {
+    use ssx_formats::ghost::{POSE_BLOCK_SIZE, PoseBlock, pack_half, pack_vector};
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    s.velocity = Vec3::Z * 0.4;
+    let mut x = Session::default();
+    x.event.on_trigger_race_start(&mut x.timer);
+    let input = Input { tuck: 1.0, ..Input::default() };
+    let pack = |s: &RiderState| {
+        let mut b = PoseBlock::parse(&[0; POSE_BLOCK_SIZE]).expect("a pose block");
+        b.trajectory_position = s.traj.to_array();
+        b.velocity = pack_vector(s.velocity.to_array(), [2.0; 3]) | 0x4000_0000;
+        b.speed = pack_half(2.0) | 0x8000;
+        Ok::<_, ()>(b)
+    };
+    let mut blocks = std::collections::HashMap::new();
+    let (mut backwards, mut forwards) = (0, 0);
+    for i in 0..300 {
+        let pad = RewindPad { rewind_held: (150..190).contains(&i), takeover: false, flip_accel: 0.0 };
+        let e = x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &pad, None);
+        let packed = pack(&s).expect("packed");
+        x.hand_rider_block(&e, || pack(&s)).expect("packed");
+        let node = x.recorder.node_block().expect("the node's block").clone();
+        if let Some(slot) = e.recorded {
+            assert_eq!((e.played, &node), (None, &packed), "execution {i}: the packed block");
+            blocks.insert(slot, packed);
+        } else if let Some(slot) = e.played {
+            let shown = &blocks[&slot];
+            assert_eq!(node.trajectory_position, shown.trajectory_position, "execution {i}: the shown snapshot's");
+            if e.rewind.speed < 0.0 {
+                backwards += 1;
+                assert_eq!(node, crate::rewind::reversed_velocity(shown), "execution {i}: reversed");
+                let (v, r) = (shown.velocity(), node.velocity());
+                assert!(v.iter().zip(r).all(|(a, b)| (a + b).abs() <= 2.0 / 512.0), "{v:?} against {r:?}");
+                assert!(node.grinding());
+            } else {
+                forwards += 1;
+                assert_eq!(&node, shown, "execution {i}: as recorded");
+            }
+        }
+    }
+    assert!(backwards > 20 && forwards > 20, "{backwards} executions backwards, {forwards} forwards");
+}
+
+#[test]
+fn the_rewind_switches_size_the_rings_at_the_rides_start() {
+    use ssx_assets::career::switches::{RuleSwitches, RuleValue};
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut game = Session::default();
+    game.apply_rewind_switches(&RuleSwitches::OFF, None).expect("the game's ring");
+    assert_eq!((game.buffer.snapshots(), game.manager.held_speed, game.manager.live_rule), (450, 1.0, None));
+    let sw = RuleSwitches { unlimited_rewinds: true, ..RuleSwitches::OFF }
+        .with_rewind_history(60)
+        .and_then(|s| s.with("rewinds.heldSpeed", RuleValue::Number(4.0)))
+        .expect("values the switches take");
+    let mut x = Session::default();
+    x.apply_rewind_switches(&sw, None).expect("the memory of 1800 snapshots");
+    assert_eq!((x.buffer.snapshots(), x.manager.held_speed), (1800, 4.0));
+    assert_eq!(x.manager.live_rule, Some(LiveRewindRule::Unlimited));
+    let ring = x.buffer.ring_bytes();
+    let mut last = None;
+    for _ in 0..900 {
+        let e = x.execute(&mut s, &w, &Input::default(), &TrickInput::default(), 0.0, &RewindPad::default(), None);
+        assert_eq!(e.snapshots, 1800);
+        last = e.recorded.or(last);
+    }
+    assert!(x.buffer.len() > 450, "{} readable", x.buffer.len());
+    assert!(last.is_some_and(|k| k >= 450), "{last:?}");
+    let (w2, mut old) = old_rider();
+    x.reset(&mut old, &w2);
+    assert_eq!(
+        (x.buffer.snapshots(), x.buffer.len(), x.buffer.ring_bytes(), x.manager.held_speed),
+        (1800, 0, ring, 4.0)
+    );
+    assert!(crate::rewind::RewindBuffer::with_snapshots(usize::MAX).is_err());
+    assert!(crate::rewind::RewindBuffer::with_snapshots(usize::MAX / 8).is_err());
+}
+
+#[test]
+fn the_rings_reserved_before_the_ride_are_taken_once() {
+    use ssx_assets::career::switches::RuleSwitches;
+    let sw = RuleSwitches::OFF.with_rewind_history(600).expect("a history the switch takes");
+    let rings = RewindRings::reserve(sw.rewind_snapshots()).expect("the memory of 18 000 snapshots");
+    let at = rings.buffer.ring_at();
+    let mut x = Session::default();
+    x.apply_rewind_switches(&sw, Some(rings)).expect("taken, nothing reserved");
+    assert_eq!((x.buffer.snapshots(), x.buffer.ring_at()), (18_000, at), "the reserved ring, not a new one");
+    let other = RewindRings::reserve(1800).expect("the memory of 1800 snapshots");
+    let (other_at, mut y) = (other.buffer.ring_at(), Session::default());
+    y.apply_rewind_switches(&sw, Some(other)).expect("reserved here");
+    assert_eq!(y.buffer.snapshots(), 18_000);
+    assert_ne!(y.buffer.ring_at(), other_at);
 }

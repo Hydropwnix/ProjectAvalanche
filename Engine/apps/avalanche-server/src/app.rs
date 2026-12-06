@@ -114,6 +114,12 @@ pub fn run(options: ServerOptions) -> Result<(), StartError> {
 
 fn run_with(options: ServerOptions, on_started: impl FnOnce(&Started)) -> Result<(), StartError> {
     let mut config = options.config;
+    let title_update =
+        crate::title_update::load(&config, &options.data_dir, &crate::rules::folder(&config, &options.data_dir))
+            .map_err(StartError::Other)?;
+    if matches!(options.rules, crate::rules::RulesSource::Config) {
+        title_update.mount();
+    }
     let rules_folder = matches!(options.rules, crate::rules::RulesSource::Config)
         .then(|| crate::rules::folder(&config, &options.data_dir));
     let settled = crate::resources::Settled::default();
@@ -205,6 +211,9 @@ fn run_with(options: ServerOptions, on_started: impl FnOnce(&Started)) -> Result
     }
     for line in config.discovery.lines() {
         info!("{}", line.trim_start());
+    }
+    for line in title_update.lines() {
+        info!("{line}");
     }
     app.add_plugins((MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(tick_duration())), StatesPlugin));
     app.add_plugins(NetServerPlugin);
@@ -300,6 +309,16 @@ fn run_with(options: ServerOptions, on_started: impl FnOnce(&Started)) -> Result
         ServerSecret::from_bytes(keys.identity.to_bytes()).map_err(|e| StartError::Other(e.to_string()))?;
     let mut state = HttpState::new(&config, keys.identity, joins_tx, Arc::clone(&shared));
     state.resources = published;
+    state.title_update = match app.world_mut().remove_resource::<crate::title_update::Stated>() {
+        Some(crate::title_update::Stated(stated)) => {
+            info!(
+                "title update: the session plays with {} (the test's)",
+                ssx_net_proto::title_update::state_text(stated.as_ref())
+            );
+            stated
+        }
+        None => title_update.state,
+    };
     let state = Arc::new(state);
     {
         use crate::operation::http::OperationHttp;

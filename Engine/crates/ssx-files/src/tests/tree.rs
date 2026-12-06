@@ -92,3 +92,41 @@ fn a_write_inside_a_folder_handle_has_the_same_steps() {
         assert_eq!(s.names(), ["storage.bin", "storage.bin.partial", "victim"]);
     }
 }
+
+#[cfg(feature = "cap-std")]
+#[test]
+fn a_new_file_inside_a_folder_handle_never_replaces() {
+    use crate::{Error, Options, create_in, rename_new_in};
+    use cap_std::fs::Dir;
+    use std::io::Write;
+    let s = Scratch::new("cap-new");
+    let dir = Dir::open_ambient_dir(&s.0, cap_std::ambient_authority()).unwrap();
+    let write = |bytes: &'static [u8]| move |f: &mut std::fs::File| f.write_all(bytes).map_err(|e| Error::new("x", e));
+    create_in(&dir, "a.png", &Options::new(), write(b"one")).unwrap();
+    let e = create_in(&dir, "a.png", &Options::new(), write(b"two")).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(std::fs::read(s.join("a.png")).unwrap(), b"one");
+    for step in [Step::Write, Step::Sync, Step::Rename] {
+        assert!(failing_at(step, || create_in(&dir, "b.png", &Options::new(), write(b"x"))).is_err());
+    }
+    assert_eq!(s.names(), ["a.png"]);
+    for bad in ["", ".", "..", "a/b", "a\\b"] {
+        assert!(create_in(&dir, bad, &Options::new(), write(b"x")).is_err(), "{bad:?}");
+        assert!(rename_new_in(&dir, "a.png", bad).is_err(), "{bad:?}");
+    }
+    rename_new_in(&dir, "a.png", "c.png").unwrap();
+    create_in(&dir, "a.png", &Options::new(), write(b"three")).unwrap();
+    let e = rename_new_in(&dir, "a.png", "c.png").unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(std::fs::read(s.join("c.png")).unwrap(), b"one");
+    assert_eq!(std::fs::read(s.join("a.png")).unwrap(), b"three");
+    #[cfg(unix)]
+    {
+        std::fs::write(s.join("victim"), "elsewhere").unwrap();
+        std::os::unix::fs::symlink(s.join("victim"), s.join("d.png")).unwrap();
+        let e = create_in(&dir, "d.png", &Options::new(), write(b"four")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+        assert_eq!(std::fs::read(s.join("victim")).unwrap(), b"elsewhere");
+        assert_eq!(s.names(), ["a.png", "c.png", "d.png", "victim"]);
+    }
+}

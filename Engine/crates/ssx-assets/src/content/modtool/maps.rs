@@ -167,7 +167,7 @@ pub(super) fn check(c: &mut Checked, big: &Path, base: Option<&BTreeSet<ContentI
         if map.toml.base.is_none() && map.definition.deaths.is_empty() {
             let message = format!(
                 "{id}: a new track without a death volume: a rider who leaves the ground falls until the ride ends \
-                 (the game has no other floor: `content.md` §22.1 (c))"
+                 (the game has no other floor)"
             );
             push(c, Severity::Warning, &file, (0, 0), message);
         }

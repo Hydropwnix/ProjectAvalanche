@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use bevy::asset::AssetId;
 use bevy::shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ValidateShader};
 use naga::valid::ModuleInfo;
-use ssx_content::shader::{Accepted, HookFamily, Limits, check_composed, composed_source};
+use ssx_content::shader::{Accepted, HookFamily, INTERFACE_TYPES, Limits, check_composed, composed_source};
 use wesl::mangler::{EscapeMangler, Mangler};
 use wesl::syntax::{ModulePath, PathOrigin};
 
@@ -20,12 +20,23 @@ pub fn entries(family: HookFamily) -> &'static [(&'static str, Kind)] {
             ("render/objects/object_gbuffer.wesl", Kind::CameraPrepass),
         ],
         HookFamily::Sky => &[("render/sky/sky_dome.wesl", Kind::Own)],
+        HookFamily::Character => &[
+            ("rider/character.wesl", Kind::MainFragment),
+            ("render/lighting/game_vertex.wesl", Kind::MainVertex),
+            ("render/objects/object_prepass.wesl", Kind::ShadowPrepass),
+            ("render/objects/object_prepass.wesl", Kind::CameraPrepass),
+            ("rider/character_gbuffer.wesl", Kind::ShadowPrepass),
+            ("rider/character_gbuffer.wesl", Kind::CameraPrepass),
+        ],
     }
 }
 
 fn entry_hooks(entry: &str) -> &'static [&'static str] {
     match entry {
-        "render/objects/object.wesl" | "render/objects/object_gbuffer.wesl" => &["surface"],
+        "render/objects/object.wesl"
+        | "render/objects/object_gbuffer.wesl"
+        | "rider/character.wesl"
+        | "rider/character_gbuffer.wesl" => &["surface"],
         "render/lighting/game_vertex.wesl" | "render/objects/object_prepass.wesl" => &["vertex_offset"],
         _ => &["surface", "vertex_offset"],
     }
@@ -72,10 +83,14 @@ pub fn hook_item(family: HookFamily, hash: u64) -> impl Fn(&str) -> Option<Strin
     }
 }
 
-pub fn types_module(family: HookFamily) -> &'static str {
+pub fn hook_imports(family: HookFamily) -> &'static [(&'static str, &'static [&'static str])] {
     match family {
-        HookFamily::Object => "package::render::objects::hook_types",
-        HookFamily::Sky => "package::render::sky::hook_types",
+        HookFamily::Object => &[("package::render::objects::hook_types", &INTERFACE_TYPES)],
+        HookFamily::Sky => &[("package::render::sky::hook_types", &INTERFACE_TYPES)],
+        HookFamily::Character => &[
+            ("package::rider::hook_types", &["SurfaceIn", "Surface", "Look"]),
+            ("package::render::objects::hook_types", &["VertexIn"]),
+        ],
     }
 }
 
@@ -94,7 +109,7 @@ pub fn variant_modules(
     source_of: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<(String, String)>> {
     let mut out = Vec::new();
-    let hook = composed_source(types_module(family), text);
+    let hook = composed_source(hook_imports(family), text);
     let mut dirs = BTreeSet::new();
     for (entry, _) in entries(family) {
         let path = variant_path(hash, entry);

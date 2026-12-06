@@ -334,11 +334,14 @@ impl LevelObjectives {
         }
     }
 
-    pub fn restart_level(&mut self) {
+    pub fn shut_down_level(&mut self) {
         let mut world = LoadWorld::default();
         self.runner.restart_set(SetId::Level, &mut world);
         self.runner.unload_level(&mut world);
         self.effects.append(&mut world.effects);
+    }
+
+    pub fn load_level_again(&mut self) {
         let runner = std::mem::take(&mut self.runner);
         let (runner, lw, _) = load_batch(runner, SetId::Level, &self.level_batch, self.level_load.clone(), None);
         self.runner = runner;
@@ -413,6 +416,7 @@ pub struct SessionWorld<'a> {
     pub stats: &'a mut crate::stats::StatsStore,
     pub ui_flags: &'a BTreeMap<u16, bool>,
     pub presentation: &'a mut i32,
+    pub camera: &'a mut crate::session::camera::CameraActor,
 }
 
 pub const UI_HUD_READY: u16 = 0x124;
@@ -470,9 +474,7 @@ fn player_value(x: &SessionWorld, name: &str) -> Option<GsValue> {
         "BLN_ImpactThisFrame" => Bool(s.impact.impact_this_frame),
         "FLT_SurfaceWeightMetal" => Float(s.weights[9]),
         "FLT_SurfaceWeightSnowCoverage" => Float(s.weights[crate::surface::SNOW_COVERAGE]),
-        "BLN_HideGoggles" | "BLN_InsideHeli" => Bool(
-            intro.is_some_and(|i| i.signals().iter().any(|n| n == name)) || x.nis.value("Player1", name) == Some(true),
-        ),
+        "BLN_HideGoggles" | "BLN_InsideHeli" => Bool(x.nis.player_bool(intro, name)),
         "BLN_ForceDescentInAir" => Bool(x.event.setup.force_descent_in_air),
         "BLN_ForceCaptureScoring" => Bool(s.score.force_capture),
         "BLN_ForceResetScoring" => Bool(s.score.overrides.force_reset),
@@ -490,6 +492,9 @@ fn player_value(x: &SessionWorld, name: &str) -> Option<GsValue> {
 }
 
 fn camera_value(x: &SessionWorld, name: &str) -> Option<GsValue> {
+    if let Some(v) = x.camera.read(name) {
+        return Some(v);
+    }
     let intro = x.s.start.as_ref().and_then(|l| l.intro.as_ref());
     match name {
         // TODO(guess): the camera's flow is the rider's node's (one `IntroState` per binding, 0x82CDE0E0); settle: the camera actor's own transitions (its windows on its own sequence time).
@@ -632,8 +637,14 @@ impl ObjectiveWorld for SessionWorld<'_> {
 
 impl SessionWorld<'_> {
     pub(crate) fn write(&mut self, entity: &Name, id: u16, value: GsValue) {
+        if entity.is("TheCamera") && self.camera.write(game_state_name(id), value) {
+            if game_state_name(id) == "INT_CameraType" {
+                self.overlay.insert((entity.hash, id), value);
+            }
+            return;
+        }
         match (entity.is("Player1"), game_state_name(id), value) {
-            (true, "BLN_RewindCountInfinite", GsValue::Bool(b)) => self.rewind.infinite = b,
+            (true, "BLN_RewindCountInfinite", GsValue::Bool(b)) => self.rewind.write_infinite(b),
             (true, "BLN_RewindEnabled", GsValue::Bool(b)) => self.rewind.enabled = b,
             (true, "BLN_WingsuitEnabled", GsValue::Bool(b)) => self.s.wingsuit.enabled = b,
             (true, "BLN_EnableAirborneAutoUprighting", GsValue::Bool(b)) => self.s.airborne_auto_upright = b,

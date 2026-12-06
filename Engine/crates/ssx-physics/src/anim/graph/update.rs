@@ -108,14 +108,19 @@ impl RiderGraph {
             (st.running, st.elapsed) = (false, Some(0.0));
             self.animator.reset_with_random(st.current().gs.random.clone());
         }
-        if self.rewind.running {
-            self.rewind.running = false;
-            self.rewind.fade = self.rewind.assets.as_ref().map(|_| (0.0, self.pose.clone()));
+        let hand_back = std::mem::take(&mut self.rewind.running);
+        if hand_back {
             let random = self.animator.gs.random.clone();
             self.animator.reset_with_random(random);
-            (self.producers.carving_init, self.producers.last_state) = (false, None);
+            self.producers.carving_init = false;
         }
         self.write_signals(s, input, tricks, start, dt);
+        if hand_back && let Some(a) = &self.rewind.assets {
+            let actor = self.actor.as_ref().unwrap_or(&self.pose).clone();
+            self.rewind.pose_start = Some(ssx_assets::anim_pose::AnimPose::full(actor));
+            let weight = a.pose_layer.weight().to_string();
+            self.scripts_mut().set(&weight, 1.0);
+        }
         let physics = physics.map(|mut p| {
             if !p.aerial_layer.is_empty() {
                 p.aerial_scripts = self.layered_scripts(&p.aerial_layer);
@@ -149,13 +154,6 @@ impl RiderGraph {
                     None => st.animator.update(dt),
                 }
                 st.elapsed = Some(e + dt);
-            }
-        }
-        if let (Some((e, _)), Some(a)) = (&mut self.rewind.fade, &self.rewind.assets) {
-            if a.blend.blend_time - *e <= dt {
-                self.rewind.fade = None;
-            } else {
-                *e += dt;
             }
         }
     }
@@ -195,25 +193,23 @@ impl RiderGraph {
                         &mut old,
                         &st.anim_pose(),
                     );
-                    old.pose
+                    old
                 }
-                _ => st.anim_pose().pose,
+                _ => st.anim_pose(),
             },
             Some(st) if st.elapsed.is_some() => {
                 let mut old = st.anim_pose();
                 let w = ssx_assets::anim_eval::blend_new_weight(&st.blend, st.elapsed.unwrap_or(0.0));
                 old.blend(&self.animator.anim_pose(), w);
-                old.pose
+                old
             }
-            _ => match (&self.rewind.fade, &self.rewind.assets) {
-                (Some((e, old)), Some(a)) => {
-                    let mut old = ssx_assets::anim_pose::AnimPose::full(old.clone());
-                    old.blend(&self.animator.anim_pose(), ssx_assets::anim_eval::blend_new_weight(&a.blend, *e));
-                    old.pose
-                }
-                _ => self.animator.pose(),
-            },
+            _ => self.animator.anim_pose(),
         };
+        let w = self.pose_weight();
+        if let Some(a) = &self.rewind.assets {
+            a.pose_layer.apply(&mut pose, self.rewind.pose_start.as_ref(), w);
+        }
+        let mut pose = pose.pose;
         let rotation = self.trajectory_joint_rotation(s);
         if let Some(t) = self.trajectory {
             for &r in &self.roots {
@@ -222,9 +218,26 @@ impl RiderGraph {
             pose.nodes[t] = Srt { rotation: rotation.to_array(), ..SRT_IDENTITY };
         }
         self.pose = pose;
+        (self.actor, self.rewind.recorded) = (None, None);
         self.traj_rotation = rotation;
         self.updates += 1;
         self.feedback(&path, rotation)
+    }
+
+    pub fn pose_weight(&self) -> f32 {
+        let Some(a) = &self.rewind.assets else { return 0.0 };
+        let scripts = self.scripts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        scripts.get(a.pose_layer.weight()).unwrap_or(0.0)
+    }
+
+    pub fn set_actor_pose(&mut self, pose: &RigPose) {
+        match &mut self.actor {
+            Some(a) => a.clone_from(pose),
+            None => self.actor = Some(pose.clone()),
+        }
+        if let Some(slot) = self.rewind.recorded.take() {
+            self.pack_record(slot);
+        }
     }
 
     pub(super) fn feedback(&self, path: &[(String, f32)], rotation: Quat) -> GraphFeedback {
@@ -262,9 +275,18 @@ impl RiderGraph {
         }
     }
 
-    pub fn record_pose(&mut self, slot: usize) {
-        let nodes = &self.pose.nodes;
-        let values: Vec<u32> = self
+    pub fn record_pose(&mut self, slot: usize, ring: usize) {
+        if self.rewind.records.len() < ring {
+            self.rewind.records.resize(ring, None);
+        }
+        self.pack_record(slot);
+        self.rewind.recorded = Some(slot);
+    }
+
+    fn pack_record(&mut self, slot: usize) {
+        let pose_weight = self.pose_weight();
+        let nodes = &self.actor.as_ref().unwrap_or(&self.pose).nodes;
+        let words: Vec<u32> = self
             .rewind
             .channels
             .iter()
@@ -275,30 +297,33 @@ impl RiderGraph {
                 None => ghost::pack_vector([0.0; 3], [rewind_pack::TRANSLATION_RANGE; 3]),
             })
             .collect();
-        let records = &mut self.rewind.records;
-        if records.len() <= slot {
-            records.resize(crate::rewind::REWIND_SNAPSHOTS.max(slot + 1), None);
+        if let Some(r) = self.rewind.records.get_mut(slot) {
+            *r = Some(SnapshotPose { words, pose_weight });
         }
-        records[slot] = Some(values);
     }
 
     pub fn rewind_update(&mut self, s: &RiderState, slots: Option<(usize, usize, f32)>, dt: f32) -> GraphFeedback {
-        let entering = !self.rewind.running;
+        use ssx_assets::anim_pose::{AnimPose, VALID_Q, VALID_T};
         self.rewind.running = true;
-        self.rewind.fade = None;
-        if let Some(a) = &mut self.rewind.assets {
-            if entering {
-                a.animator.reset();
-            }
-            a.animator.set("deltaTicks", dt);
-            a.animator.update(dt);
-            self.pose = a.animator.pose();
+        let restored = slots.and_then(|(cur, _, _)| self.rewind.records.get(cur)?.as_ref().map(|r| r.pose_weight));
+        if let (Some(w), Some(a)) = (restored, &self.rewind.assets) {
+            let name = a.pose_layer.weight().to_string();
+            self.scripts_mut().set(&name, w);
         }
+        let mut out = match &mut self.rewind.assets {
+            Some(a) => {
+                a.animator.reset();
+                a.animator.set("deltaTicks", dt);
+                a.animator.update(dt);
+                a.animator.anim_pose()
+            }
+            None => AnimPose::full(self.pose.clone()),
+        };
         let get = |i: usize| self.rewind.records.get(i).and_then(Option::as_ref);
         let record = slots.and_then(|(cur, nb, t)| {
             let c = get(cur)?;
             Some(match get(nb) {
-                Some(n) => (self.rewind.channels.iter().zip(c.iter().zip(n)))
+                Some(n) => (self.rewind.channels.iter().zip(c.words.iter().zip(&n.words)))
                     .map(|(&(_, rotation), (&a, &b))| {
                         if rotation {
                             rewind_pack::blend_quaternion(a, b, t)
@@ -307,20 +332,28 @@ impl RiderGraph {
                         }
                     })
                     .collect(),
-                None => c.clone(),
+                None => c.words.clone(),
             })
         });
         if let Some(values) = &record {
             for (&(n, rotation), &word) in self.rewind.channels.iter().zip(values) {
-                if let Some(srt) = self.pose.nodes.get_mut(n) {
+                if let (Some(srt), Some(valid)) = (out.pose.nodes.get_mut(n), out.valid_nodes.get_mut(n)) {
                     if rotation {
                         srt.rotation = ghost::unpack_quaternion(word);
+                        *valid |= VALID_Q;
                     } else {
                         srt.translation = ghost::unpack_vector(word, [rewind_pack::TRANSLATION_RANGE; 3]);
+                        *valid |= VALID_T;
                     }
                 }
             }
         }
+        let w = self.pose_weight();
+        if let Some(a) = &self.rewind.assets {
+            a.pose_layer.apply(&mut out, self.rewind.pose_start.as_ref(), w);
+        }
+        self.pose = out.pose;
+        (self.actor, self.rewind.recorded) = (None, None);
         let rotation = s.traj_orientation * Quat::from_rotation_y(-FRAC_PI_2);
         if let Some(t) = self.trajectory {
             for &r in &self.roots {

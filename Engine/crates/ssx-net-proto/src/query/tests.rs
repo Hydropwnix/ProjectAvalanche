@@ -206,6 +206,7 @@ fn the_info_hash_ignores_the_players_only() {
         region: String::new(),
         tags: Vec::new(),
         icon: String::new(),
+        title_update: None,
     };
     let h = info_hash(&info);
     assert_eq!(h, info_hash(&ServerInfo { players: 15, ..info.clone() }));
@@ -220,6 +221,13 @@ fn the_info_hash_ignores_the_players_only() {
         gamemode: None,
     };
     assert_ne!(h, info_hash(&ServerInfo { drop: String::new(), map: Some(map), ..info.clone() }));
+    let tu = crate::TitleUpdate::new(0x0302, [1; 32]).expect("not 0");
+    let with = info_hash(&ServerInfo { title_update: Some(tu), ..info.clone() });
+    assert_ne!(h, with);
+    assert_ne!(
+        with,
+        info_hash(&ServerInfo { title_update: Some(crate::TitleUpdate { id: [2; 32], ..tu }), ..info.clone() })
+    );
     assert_ne!(h, info_hash(&ServerInfo { password: true, ..info }));
     assert_eq!(mode_code("freeride"), Some(1));
     assert_eq!(mode_code("survive"), Some(4));

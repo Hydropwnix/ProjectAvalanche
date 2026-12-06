@@ -197,7 +197,9 @@ fn the_finish_opens_after_the_gates_in_order() {
     assert_eq!(g.update(&mut rs, Vec3::new(0.0, 0.0, 60.0)).passed, None, "the loop's first gate first");
     assert!(!touches_end(&mut rs, &world) && g.next == 0, "closed again by the loop");
     assert_eq!(g.update(&mut rs, Vec3::new(0.0, 0.0, 22.0)).passed, Some(0));
-    rs.reset();
+    let ground = crate::testutil::world(crate::testutil::plane(400.0, 0.3));
+    let mut old = crate::rider::RiderState::spawn(&ground, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    rs.reset(&mut old, &world);
     g.reset(&mut rs);
     assert!(!touches_end(&mut rs, &world) && g.next == 0);
     run(&mut rs);
@@ -209,6 +211,30 @@ fn the_finish_opens_after_the_gates_in_order() {
     let out = rs.event.update(&mut timer, &crate::event::EventInputs::default());
     let r = rs.event.result.as_ref().expect("a result");
     assert!(out.results && r.failed && r.time_ms == 30_000 && !rs.event.time_up);
+}
+
+#[test]
+fn the_finish_a_gate_opens_is_paired_by_the_next_frames_head_before_its_step() {
+    let mut world = crate::testutil::world(crate::testutil::plane(400.0, 0.0));
+    let finish = ssx_content::map::Volume {
+        node: "finish".into(),
+        name: "end".into(),
+        order: 0,
+        shape: VolumeShape::Box { centre: [0.0, 0.0, 100.0], rotation: [0.0, 0.0, 0.0, 1.0], half_extents: [9.0; 3] },
+    };
+    world.triggers.volumes.push(trigger_volume(&finish, FINISH_GROUPS, 0));
+    let mut g = Gates::new(vec![trigger_volume(&checkpoint(20.0, 0), "", 0)], Some(0), None);
+    let mut rs = Session::default();
+    g.reset(&mut rs);
+    let mut s = crate::rider::RiderState::spawn(&world, Vec3::new(0.0, 2.0, 100.0), Vec3::Z).expect("ground");
+    assert!(world.triggers.volumes[0].overlaps_sphere(s.traj, 0.0), "the rider stands in the finish");
+    rs.begin_frame(&mut s, &world);
+    assert!(!rs.tracker.touching_name(&world.triggers, "end"), "closed while the gate is left");
+    rs.event.state = crate::event::EventState::Running;
+    rs.event.clock.running = true;
+    assert!(g.update(&mut rs, Vec3::new(0.0, 0.0, 22.0)).opened);
+    rs.begin_frame(&mut s, &world);
+    assert!(rs.tracker.touching_name(&world.triggers, "end"));
 }
 
 #[test]

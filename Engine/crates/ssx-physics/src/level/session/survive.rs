@@ -46,12 +46,11 @@ impl SurviveLoop {
         effects: &[(String, crate::objectives::Effect)],
         dt_s: f32,
     ) -> SurviveStep {
-        // TODO(guess): the loop's fade-in starts at the head of the frame after the loop, before the FE meta update's fader step (0x82399330, 0x82399544); settle: where `FMWorldManager`'s update 0x824D1998 (static 0x838C82D0 made by 0x8369FBF8, manager list 0x838F1E3C walked in dependency order 0x82896230 / 0x82896330) runs in the frame.
+        self.screen.step(dt_s);
         if std::mem::take(&mut self.fade_in_due) {
-            crate::guess_hit!();
             self.screen.start(false, LOOP_FADE_IN_S, LOOP_FADE_IN_DELAY_S);
         }
-        self.screen.update(effects, dt_s);
+        self.screen.start_fades(effects);
         if ev.request_loop_to_top {
             ev.request_loop_to_top = false;
             if let Some(n) = s.loop_to_top(w, self.at, self.q, self.intro.clone()) {

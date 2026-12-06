@@ -98,7 +98,7 @@ pub fn character() -> RecordSchema {
             ("round_icon", f(id(Kind::Texture), P, "")),
             ("icon", f(id(Kind::Texture), P, "")),
             ("default", f(s(Scalar::Bool), P, "")),
-            ("0x940b9b22", f(int(i64::MIN, i64::MAX), P, "not traced")),
+            ("0x940b9b22", f(int(i64::MIN, i64::MAX), P, "the rider's score: the rider list, highest first")),
         ],
     );
     for n in ["title", "display_name", "cost"] {

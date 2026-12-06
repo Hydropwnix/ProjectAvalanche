@@ -43,12 +43,16 @@ impl ScriptHost {
             return Err("the game's frame is a client's".into());
         }
         let events = std::mem::take(&mut f.events);
-        let keys = std::mem::take(&mut f.keys);
+        let mut keys = std::mem::take(&mut f.keys);
+        keys.retain(|k| super::keys::bindable(k.key).is_some());
+        let actions = std::mem::take(&mut f.actions.events);
         let typing = f.typing;
         let now = f.now;
         let generation_before;
         let mut hits: Vec<(ElementId, bool)> = Vec::new();
         let local_rider;
+        let state_change;
+        let song_end;
         {
             let mut w = self.shared.lock();
             generation_before = w.game.markers.generation;
@@ -145,6 +149,18 @@ impl ScriptHost {
             }
             w.game.frame = f;
             w.game.bound = Some(self.shared.limits.game.frame_bound);
+            let shell = w.game.frame.shell.clone();
+            state_change = match w.game.level2.last_shell.replace(shell.clone()) {
+                Some(old) if old.state != shell.state || old.view != shell.view => Some((shell.state, old.state)),
+                _ => None,
+            };
+            song_end = match w.game.frame.song_ended.take() {
+                Some((package, id)) if w.game.level2.music_owner.as_deref() == Some(package.as_str()) => {
+                    w.game.level2.music_owner = None;
+                    w.running(&package).map(|p| (package.clone(), p.root, id))
+                }
+                _ => None,
+            };
         }
         if !typing {
             for k in &keys {
@@ -171,6 +187,29 @@ impl ScriptHost {
                 self.raise_engine("onClientKey", ROOT, &[s(k.key), NetValue::Bool(k.down)]);
             }
         }
+        for a in &actions {
+            let Some(root) = self.shared.lock().running(&a.package).map(|p| p.root) else { continue };
+            let args = [s(&a.action), NetValue::Bool(a.down)];
+            let d =
+                Dispatch { name: "onClientAction", source: root, args: &args, only: Some(&a.package), client: None };
+            let _ = dispatch(&self.shared, &d);
+            self.settle();
+        }
+        if let Some((new, old)) = state_change {
+            self.raise_engine("onClientStateChange", ROOT, &[s(new), s(old)]);
+        }
+        if let Some((package, root, id)) = song_end {
+            let d = Dispatch {
+                name: "onClientSongEnd",
+                source: root,
+                args: &[s(id.as_str())],
+                only: Some(&package),
+                client: None,
+            };
+            let _ = dispatch(&self.shared, &d);
+            self.settle();
+        }
+        self.career_results();
         if let Some(rider) = local_rider {
             for e in &events {
                 match e {
@@ -188,14 +227,18 @@ impl ScriptHost {
                 self.raise_engine("onClientMarkerHit", *marker, &[NetValue::Element(rider), NetValue::Bool(*forward)]);
             }
         }
+        self.screen_events();
         self.shared.lock().game.drawing = Some(DrawList::default());
         self.raise_engine("onClientRender", ROOT, &[]);
+        self.ui_step();
+        self.screen_step();
         let drawn = self.shared.lock().game.drawing.take().map(|d| d.items).unwrap_or_default();
         self.shared.lock().game.bound = None;
         self.tick(now);
         let mut w = self.shared.lock();
         let mut orders = std::mem::take(&mut w.game.orders);
         orders.draws = Some(drawn);
+        orders.views = Some(w.game.views.sync());
         let markers = (w.game.markers.generation != generation_before).then(|| w.game.markers.list());
         Ok(FrameReport { orders, markers, skipped: w.game.skipped })
     }

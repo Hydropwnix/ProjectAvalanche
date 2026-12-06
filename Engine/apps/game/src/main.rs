@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use bevy::prelude::AppExit;
 use clap::Parser;
-use ssx_assets::port_options::{BootMovie, DiscordPresence, FrameLimit, MenuFocus, RangeMovies, ResolutionScale};
+use ssx_assets::port_options::{
+    BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
+};
 use ssx_bevy::{RenderArgs, game_mode, terrain_look};
 
 /// The game: the front end from the boot movie to a drop and back in one window, the profile loaded and saved. The
@@ -27,9 +29,14 @@ struct Cli {
     #[command(flatten)]
     render: RenderArgs,
 
-    /// The profile file (default `<app dir>/Saves/ssxvprofile`, the launcher's folder).
-    #[arg(long, value_name = "FILE")]
+    /// A save file to play with no profile (tests, tools); without it the profile's save
+    /// (`<app dir>/Profiles/<id>/ssxvprofile`).
+    #[arg(long, value_name = "FILE", conflicts_with = "profile")]
     save: Option<PathBuf>,
+
+    /// The profile to play (its id, the launcher's Play passes the active one); without it the active profile.
+    #[arg(long, value_name = "ID")]
+    profile: Option<String>,
 
     /// The text language (`eng_us`, `fre_fr`, `ger_de`, `ita_it`, `spa_es`, `jpn_jp`).
     #[arg(long, value_name = "LANG", default_value = "eng_us")]
@@ -58,15 +65,51 @@ struct Cli {
     discord_presence: DiscordPresence,
 
     /// The most frames a second the game draws: `off` (the default: as the present mode lets it, the display's
-    /// refresh rate with VSync), `30`, `60`, `120` or `144`. The launcher passes its setting.
-    #[arg(long, value_name = "FPS", default_value_t = FrameLimit::Off)]
+    /// refresh rate with VSync), `refresh` (the refresh rate of the monitor the window is on, followed as the window
+    /// moves; no cap while the system reports none) or a whole number from 10 to 1000 (`30`, `60`, `120`, `144`,
+    /// `165` …). The launcher passes its setting.
+    #[arg(long, value_name = "off|refresh|FPS", default_value_t = FrameLimit::Off)]
     frame_limit: FrameLimit,
+
+    /// The performance overlay in the window's bottom right corner: `off` (the default), `fps` (the frames a second),
+    /// `frame-time` (and the mean frame time), `detailed` (also the 1 % low and the worst frame, the GPU's frame time,
+    /// the process's CPU and memory, the frame limit and VSync). The Home key steps through them while the game runs.
+    /// The launcher passes its setting.
+    #[arg(long, value_name = "LEVEL", default_value_t = PerfOverlay::Off)]
+    perf_overlay: PerfOverlay,
 
     /// The 3-D scene's resolution: `native` (the default: the screen's), or rendered smaller and brought up to the
     /// screen by AMD FSR 1: `ultra-quality` (÷1.3 per side), `quality` (÷1.5), `balanced` (÷1.7), `performance` (÷2).
     /// The HUD and the menus stay at the screen's resolution. The launcher passes its setting.
     #[arg(long, value_name = "MODE", default_value_t = ResolutionScale::Native)]
     resolution_scale: ResolutionScale,
+
+    /// A test option: every frame of the run on a fixed clock (1/60 s of game time a frame, `--record-fps 30`: 1/30 s),
+    /// whatever the machine's speed, encoded as it goes by the system's `ffmpeg` (H.264 in Matroska) into FILE, which
+    /// must not exist; bound the run with --seconds. A row per frame goes to `FILE.frames.tsv` (or --record-map). The
+    /// sound device stays on the wall clock: record the sound from a real-time run of the same script
+    /// (`SSX_AUDIO_CAPTURE` with --record-map).
+    #[arg(long, value_name = "FILE")]
+    record: Option<PathBuf>,
+    /// `--record`'s frames a second: 60 (the default) or 30.
+    #[arg(long, value_name = "FPS", requires = "record")]
+    record_fps: Option<u32>,
+    /// `--record`'s x264 quality: 0 (lossless) to 51; default 10.
+    #[arg(long, value_name = "CRF", requires = "record")]
+    record_crf: Option<u8>,
+    /// `--record` writes the frames from this second of its clock on (default 0).
+    #[arg(long, value_name = "S", requires = "record")]
+    record_from: Option<f64>,
+    /// `--record`'s clock: `fixed` (the default) or `real`: the game on the wall clock, the frames the window draws
+    /// each on the video's frame nearest its time (a gap repeats the one before), the sound device's capture of the
+    /// same run under it — for a network session (--connect), whose server and other riders run in real time.
+    #[arg(long, value_name = "CLOCK", value_parser = ["fixed", "real"], requires = "record")]
+    record_clock: Option<String>,
+    /// A test option: a row per frame into FILE (must not exist) — the frame, the clocks, the ride's step, the sound
+    /// output's position (`video_frame app_frame clock_s wall_ms ride step audio_pulled audio_queued`). Without
+    /// --record the run keeps the wall clock: a sound pass whose `SSX_AUDIO_CAPTURE` the rows place step by step.
+    #[arg(long, value_name = "FILE")]
+    record_map: Option<PathBuf>,
 
     /// A test option: the window in pixels at scale factor 1 (e.g. `1280x720`), windowed; the launcher's display
     /// settings neither read nor kept.
@@ -106,8 +149,9 @@ struct Cli {
     #[arg(long, value_name = "DIR")]
     shot_dir: Option<PathBuf>,
 
-    /// A test option: launch this `ui_drop` directly (as the globe's tutorial branch does, without the equipment
-    /// screen) at this front-end second, e.g. `exp_alps_grandgolliat_drop_1_race@12`.
+    /// A test option: launch this `ui_drop` directly at this front-end second, e.g.
+    /// `exp_alps_grandgolliat_drop_1_race@12`: with the rider and items the globe's path to the drop equips (the
+    /// tutorial branch, the final drop's start or the equipment screen's rider), without its screens.
     #[arg(long, value_name = "UI_DROP@S")]
     launch: Option<String>,
 
@@ -130,6 +174,18 @@ struct Cli {
     /// tutorial HUD's buttons, the start message) and presses the keyboard keys they name.
     #[arg(long, conflicts_with = "autoplay")]
     follow_prompts: bool,
+
+    /// A test option: the rides' controls from a test pad (the scripts' pad, device 0) — `<step>:<control>=<value>`
+    /// entries, `+` between several controls of one step, `,` between the entries: from that ride step on (counted
+    /// from the ride's start, as the log names it) the control is at the value, the buttons `a b x y lb rb lt rt back
+    /// start ls rs up down left right` (0 or 1; `lt` / `rt` a travel 0 … 1) and the sticks' axes `lx ly rx ry` (−1 … 1).
+    #[arg(long, value_name = "SCRIPT", allow_hyphen_values = true, conflicts_with_all = ["autoplay", "follow_prompts"])]
+    pad_script: Option<String>,
+
+    /// A test option: one TSV row per ride step into FILE — the rider's rotation, travel and `FLT_Prewind`, what the step
+    /// read, the air rotation's spin (the columns of `ride_sim --twist-trace` and more).
+    #[arg(long, value_name = "FILE")]
+    ride_trace: Option<PathBuf>,
 
     /// A test option: a ride without a result after S ride seconds ends won — a result that beats every rival of the
     /// event (the window's counterpart of the example `fe_run --save IN --complete DROP`, for the front end's flow
@@ -180,6 +236,11 @@ struct Cli {
     #[arg(long, value_name = "VIEW", conflicts_with = "classic_front_end")]
     open_view: Option<String>,
 
+    /// A test option: the Mods screens (Options and pause menu) show the port's two sample menus, their events answered
+    /// as a package would (every kind of row, a sub-page, a confirmation, a list of 1 200 items with tabs and search).
+    #[arg(long, conflicts_with = "classic_front_end")]
+    mod_menu_sample: bool,
+
     /// A test option: a movie played by its id at the start, before the boot movie (`ssx:movie/<name>`, or a package's
     /// added movie `<package>:movie/<path>`).
     #[arg(long, value_name = "ID")]
@@ -219,9 +280,11 @@ struct Cli {
         num_args = 0..,
         value_delimiter = ',',
         conflicts_with_all = [
-            "script", "level_script", "launch", "launch_map", "launch_mode", "autoplay", "follow_prompts", "seconds",
-            "rides", "ride_limit", "ride_shots", "ride_win", "connect", "link", "play_movie", "open_view", "mod_dev",
-            "fade_shots", "benchmark_scene"
+            "script", "level_script", "launch", "launch_map", "launch_mode", "autoplay", "follow_prompts", "pad_script",
+            "ride_trace", "seconds",
+            "rides", "ride_limit", "ride_shots", "ride_win", "connect", "link", "play_movie", "open_view",
+            "mod_menu_sample", "mod_dev",
+            "fade_shots", "benchmark_scene", "record", "record_map"
         ]
     )]
     benchmark: Option<Vec<String>>,
@@ -239,10 +302,19 @@ struct Cli {
     benchmark_part: Option<PathBuf>,
 }
 
+const APP_FOLDER_EXIT: std::num::NonZero<u8> = std::num::NonZero::<u8>::MIN.saturating_add(2);
+
 fn main() -> AppExit {
     let cli = Cli::parse();
     if cli.display.list_displays {
         return game_mode::print_displays();
+    }
+    match ssx_assets::app_folder::checked() {
+        Ok(folder) => folder.ignored.iter().for_each(|note| ssx_core::eprintln!("note: {note}")),
+        Err(e) => {
+            ssx_core::eprintln!("error: {e}");
+            return AppExit::Error(APP_FOLDER_EXIT);
+        }
     }
     if let Some(scenes) = cli.benchmark {
         use ssx_bevy::benchmark::driver;
@@ -289,14 +361,28 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         let found = cwd.ancestors().map(|d| d.join("Game-Data/Converted/screenshots")).find(|p| p.is_dir());
         found.unwrap_or_else(|| ssx_assets::setup::app_dir().join("Screenshots"))
     });
+    let record = ssx_bevy::screenshot::record::Recording::from_options(
+        cli.record,
+        cli.record_fps.unwrap_or(60),
+        cli.record_crf.unwrap_or(10),
+        cli.record_from.unwrap_or(0.0),
+        match cli.record_clock.as_deref() {
+            Some("real") => ssx_bevy::screenshot::record::Clock::Real,
+            _ => ssx_bevy::screenshot::record::Clock::Fixed,
+        },
+        cli.record_map,
+    )
+    .map_err(anyhow::Error::msg)?;
     let benchmark = match (cli.benchmark_scene, cli.benchmark_part) {
         (Some(scene), Some(part)) => Some(ssx_bevy::benchmark::SceneRun::new(&scene, part)?),
         _ => None,
     };
     Ok(game_mode::GameArgs {
         benchmark,
+        record,
         big_root,
         save: cli.save,
+        profile: cli.profile,
         lang: cli.lang,
         range_movies: cli.range_movies,
         boot_movie: cli.boot_movie,
@@ -316,21 +402,26 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         shot_dir,
         autoplay: cli.autoplay,
         follow_prompts: cli.follow_prompts,
+        pad_script: match cli.pad_script.as_deref() {
+            Some(v) => Some(game_mode::PadScript::parse(v).map_err(|e| anyhow::anyhow!("--pad-script: {e}"))?),
+            None => None,
+        },
+        ride_trace: cli.ride_trace,
         ride_win: cli.ride_win,
         debug_hud: cli.debug_hud,
         fade_shots: cli.fade_shots.unwrap_or(0),
         subdivide: cli.render.subdivide,
-        shading: cli.render.shading,
         no_objects: cli.render.no_objects,
-        wireframe: cli.render.wireframe,
         view_distance: cli.render.view_distance,
         frame_limit: cli.frame_limit,
+        perf_overlay: cli.perf_overlay,
         resolution_scale: cli.resolution_scale,
         shadow_quality: cli.render.shadow_quality,
         post_levels: cli.render.post_levels(),
         mods: !cli.no_mods,
         classic_front_end,
         open_view: cli.open_view,
+        mod_menu_sample: cli.mod_menu_sample,
         play_movie: cli.play_movie,
         mod_dev: cli.mod_dev,
         dlc_root: cli.dlc_root,
@@ -380,4 +471,70 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
 
 fn ssx_ui_link(link: &str) -> Result<ssx_bevy::browser::ServerAddress> {
     ssx_bevy::browser::parse_link(link).map_err(anyhow::Error::msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+    use clap::{CommandFactory, Parser};
+
+    use super::Cli;
+
+    #[test]
+    fn help_is_the_usage_and_an_unknown_word_is_refused() {
+        Cli::command().debug_assert();
+        for help in ["--help", "-h"] {
+            let e = Cli::try_parse_from(["avalanche-game", help]).unwrap_err();
+            assert_eq!((e.kind(), e.exit_code()), (ErrorKind::DisplayHelp, 0), "{help}");
+            assert!(e.to_string().contains("--big-root <DIR>"), "{help}: {e}");
+        }
+        let refused: [&[&str]; 4] = [&["--bogus"], &["extra"], &["--save", "s.bin", "--Help"], &["--seconds=3", "-x"]];
+        for words in refused {
+            let e = Cli::try_parse_from(std::iter::once("avalanche-game").chain(words.iter().copied())).unwrap_err();
+            assert_eq!((e.kind(), e.exit_code()), (ErrorKind::UnknownArgument, 2), "{words:?}: {e}");
+            let word = words.last().expect("a word");
+            assert!(e.to_string().contains(&format!("'{word}'")), "{words:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_viewers_debug_views_are_refused() {
+        let refused: [&[&str]; 5] = [
+            &["--shading", "height"],
+            &["--shading=material"],
+            &["--shading", "textured"],
+            &["--color", "height"],
+            &["--wireframe"],
+        ];
+        for words in refused {
+            let e = Cli::try_parse_from(std::iter::once("avalanche-game").chain(words.iter().copied())).unwrap_err();
+            assert_eq!((e.kind(), e.exit_code()), (ErrorKind::UnknownArgument, 2), "{words:?}: {e}");
+        }
+        let help = Cli::command().render_long_help().to_string();
+        assert!(!help.contains("--shading") && !help.contains("--wireframe"), "{help}");
+        assert!(help.contains("--subdivide") && help.contains("--no-objects"), "the shared level options stay: {help}");
+    }
+
+    #[test]
+    fn the_record_settings_need_record() {
+        for words in [["--record-fps", "30"], ["--record-crf", "0"], ["--record-from", "5"], ["--record-clock", "real"]]
+        {
+            let e = Cli::try_parse_from(["avalanche-game"].into_iter().chain(words)).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::MissingRequiredArgument, "{words:?}: {e}");
+        }
+        let ok =
+            ["avalanche-game", "--record", "a.mkv", "--record-fps", "30", "--record-from", "12.5", "--seconds", "9"];
+        let cli = Cli::try_parse_from(ok).expect("a recording");
+        assert_eq!((cli.record_fps, cli.record_from), (Some(30), Some(12.5)));
+        let real =
+            Cli::try_parse_from(["avalanche-game", "--record", "a.mkv", "--record-clock", "real"]).expect("real");
+        assert_eq!(real.record_clock.as_deref(), Some("real"));
+        let e = Cli::try_parse_from(["avalanche-game", "--record", "a.mkv", "--record-clock", "wall"]).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidValue, "{e}");
+        assert!(Cli::try_parse_from(["avalanche-game", "--record-map", "m.tsv"]).is_ok(), "a sound pass's rows");
+        for other in ["--record", "--record-map"] {
+            let e = Cli::try_parse_from(["avalanche-game", "--benchmark", other, "a"]).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::ArgumentConflict, "{other}: {e}");
+        }
+    }
 }

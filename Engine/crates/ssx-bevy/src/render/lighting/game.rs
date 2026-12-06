@@ -14,7 +14,8 @@ use bevy::render::render_resource::{
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::load_shader_library;
 
-use crate::render::lighting::GameLighting;
+use crate::render::lighting::{Directions, GameLighting};
+use ssx_assets::track_lighting::LightingPreset;
 
 pub const LIGHTING_STATUS: &str = "\
 lighting (game formulas): key light prelighting PS3 (ramp/rim/bounce, Phong), material passes, AO = maxAOAttenuation, \
@@ -67,16 +68,36 @@ const VECTOR_FIELDS: [&str; 8] = [
     "fog_data",
 ];
 
+struct Fields<'a>(&'a LightingPreset);
+
+impl Fields<'_> {
+    fn f(&self, name: &str) -> f32 {
+        self.0.float(name).unwrap_or(0.0)
+    }
+
+    fn v(&self, name: &str) -> Vec4 {
+        self.0.vector(name).map_or(Vec4::ZERO, Vec4::from_array)
+    }
+}
+
 impl GameLightUniform {
     pub fn from_preset(l: &GameLighting) -> Self {
+        Self::of_fields(&Fields(&l.preset), l.sun_offset, l.bounce)
+    }
+
+    pub fn of_preset(p: &LightingPreset, d: &Directions) -> Self {
+        Self::of_fields(&Fields(p), d.sun_offset, d.bounce)
+    }
+
+    fn of_fields(l: &Fields, sun_offset: Vec3, bounce: Vec3) -> Self {
         let (f, v) = (|n: &str| l.f(n), |n: &str| l.v(n));
         let spec_strength = v("dirLight_Direction").w * v("dirLight_Colour").w;
         GameLightUniform {
             ramp_lit: v("rampColor0").truncate().extend(f("rampIntensity")),
             ramp_shade: v("rampColor1").truncate().extend(f("rampRimFalloff")),
             ramp_bounce: v("rampColor2").truncate().extend(f("rampBounceAtt")),
-            light_dir: l.sun_offset.extend(spec_strength),
-            bounce_dir: l.bounce.normalize_or_zero().extend(f("rampBounceSpread")),
+            light_dir: sun_offset.extend(spec_strength),
+            bounce_dir: bounce.normalize_or_zero().extend(f("rampBounceSpread")),
             rim_shadow: Vec4::new(
                 f("rampRimInLight"),
                 f("rampRimInShadow"),
@@ -123,14 +144,14 @@ struct RimFillUniform {
 }
 
 impl RimFillUniform {
-    fn from_preset(l: &GameLighting) -> Self {
+    fn of_fields(l: &Fields, rim_offset_dir: Vec3, fill: Vec3) -> Self {
         let (f, v) = (|n: &str| l.f(n), |n: &str| l.v(n));
         RimFillUniform {
             rim_color: v("rimColor").truncate().extend(f("rimIntensity")),
             rim: Vec4::new(f("rimFalloff"), f("rimSpread"), f("rimOffsetFalloff"), f("rimOffsetAmount")),
-            rim_dir: l.rim_offset_dir.extend(f("rimMaxShadowAttenuation")),
+            rim_dir: rim_offset_dir.extend(f("rimMaxShadowAttenuation")),
             fill_color: v("fillColor").truncate().extend(f("fillIntensity")),
-            fill_dir: l.fill.extend(f("fillMaxShadowAttenuation")),
+            fill_dir: fill.extend(f("fillMaxShadowAttenuation")),
         }
     }
 
@@ -157,7 +178,8 @@ impl LevelLightUniform {
                 rim_fill: RimFillUniform::viewer_default(),
             };
         };
-        LevelLightUniform { light: GameLightUniform::from_preset(l), rim_fill: RimFillUniform::from_preset(l) }
+        let rim_fill = RimFillUniform::of_fields(&Fields(&l.preset), l.rim_offset_dir, l.fill);
+        LevelLightUniform { light: GameLightUniform::from_preset(l), rim_fill }
     }
 
     fn bytes(&self) -> Vec<u8> {
@@ -179,6 +201,11 @@ impl LevelLightUniform {
 // through `ShaderParamScope_RegisterParameter` 0x82A90978).
 pub const LEVEL_LIGHT: Handle<ShaderBuffer> = uuid_handle!("2aec93a1-ab3f-4a77-827b-dbde04327d43");
 
+pub fn level_light_bytes(p: &LightingPreset, d: &Directions) -> Vec<u8> {
+    let rim_fill = RimFillUniform::of_fields(&Fields(p), d.rim_offset_dir, d.fill);
+    LevelLightUniform { light: GameLightUniform::of_preset(p, d), rim_fill }.bytes()
+}
+
 pub fn missing_fields(l: &GameLighting) -> Vec<&'static str> {
     let floats = FLOAT_FIELDS.into_iter().filter(|n| l.preset.float(n).is_none());
     floats.chain(VECTOR_FIELDS.into_iter().filter(|n| l.preset.vector(n).is_none())).collect()
@@ -192,6 +219,19 @@ pub struct GameLightAssets {
     pub flat_normal: Handle<Image>,
     pub neutral_rgb: Handle<Image>,
     pub summary: String,
+}
+
+impl GameLightAssets {
+    pub fn standalone(images: &mut Assets<Image>, uniform: GameLightUniform, summary: String) -> Self {
+        GameLightAssets {
+            uniform,
+            reflect_cube: images.add(solid_cube([0, 0, 0, 255])),
+            white: images.add(solid_2d([255; 4], TextureFormat::Rgba8Unorm)),
+            flat_normal: images.add(solid_2d([128, 128, 0, 0], TextureFormat::Rg8Unorm)),
+            neutral_rgb: images.add(solid_2d([128, 128, 128, 255], TextureFormat::Rgba8Unorm)),
+            summary,
+        }
+    }
 }
 
 pub const GAME_VERTEX_PATH: &str = "embedded://ssx_bevy/render/lighting/game_vertex.wesl";

@@ -2,7 +2,7 @@ use ssx_assets::port_options::MenuFocus;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
-use crate::game::fe::{FeEnv, FrontEnd, screens};
+use crate::game::fe::{FeEnv, FrontEnd, savemgr, screens};
 
 pub const PAUSE_IS_IN_PAUSE_MENU: u16 = 0x1B9;
 pub const PAUSE_IS_EXITING_BE: u16 = 0x1BA;
@@ -18,10 +18,9 @@ pub const FIRST_TUTORIAL: u32 = 0xE389_832F;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GameRequest {
-    Restart,
+    Restart { update: u64 },
     Quit,
     SaveSettings,
-    Save,
     ExitGame,
 }
 
@@ -99,6 +98,7 @@ pub struct Pause {
     pub settings: bool,
     pub restart_enabled: bool,
     pub players: bool,
+    pub mods: bool,
     pub last: Option<&'static str>,
 }
 
@@ -143,6 +143,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.pause.restart = false;
     fe.pause.settings = false;
     fe.pause.players = false;
+    fe.pause.mods = false;
     fe.pause.restart_enabled = restart_allowed(fe, env.values);
     env.values.set_bool(PAUSE_IS_IN_PAUSE_MENU, true);
     env.values.set_bool(PAUSE_IS_EXITING_BE, false);
@@ -158,7 +159,7 @@ pub fn deactivate(fe: &mut FrontEnd, env: &mut FeEnv) {
         return;
     }
     fe.pause.active = false;
-    if !fe.pause.settings && !fe.pause.players {
+    if !fe.pause.settings && !fe.pause.players && !fe.pause.mods {
         if fe.pause.leaving {
             fe.note("pause menu closed: FE manager event 0xD (0x329E66FA {3}, audio event 0x8BE0E597 {0, 1, 0})");
         } else {
@@ -248,11 +249,14 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
     true
 }
 
-// TODO(guess): the save (0x82405FB0 → 0x82457FE8, end 0x82405F50) ends at its request for the front end in the port (the shell's save writer writes the file meanwhile); settle: the save manager's job queue and its callback timing.
 fn save_and_leave(fe: &mut FrontEnd, env: &mut FeEnv) {
-    fe.note("pause menu: save (FE manager +0xC0, +0xC4)");
+    fe.note("pause menu: save (FE manager +0xC0, +0xC4), its end's handler 0x825D2830 registered");
+    fe.savemgr.listen(savemgr::Listener::Pause);
     crate::game::fe::flow::store_camera_type(fe);
-    fe.requests.push(GameRequest::Save);
+    savemgr::fe_manager_save(fe, env);
+}
+
+pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.pause.leaving = true;
     fe.game_pause.set(reason::LEAVING, true);
     fe.note("pause menu: FE manager +0x80(1) (0x34A67757 {1}: reason 0x10), SplashScreenDisplayMessage (0x576B3006)");
@@ -264,12 +268,23 @@ fn save_and_leave(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn do_restart(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("FENotificationRestartGameplay (0x5A5A5C39), FE manager +0x3C (0xB0E2239A)");
-    fe.requests.push(GameRequest::Restart);
+    fe.requests.push(GameRequest::Restart { update: fe.updates });
     fe.level_start.due = true;
     fe.level_start.streamed = false;
     crate::game::hud::level_start(env.values, fe.level_start.nis);
-    // TODO(guess): the reset comes at once here, the game's at the switch back into `FSGameSimulationBE` (the ride is held meanwhile); settle: the main loop's order of the frame-state request against the updates.
-    fe.game_pause.reset();
+}
+
+pub fn mods(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
+    if action != crate::game::fe::ava::mods::PAUSE_ACTION || !fe.pause.active || !mods_item(fe) {
+        return;
+    }
+    fe.pause.last = Some(crate::game::fe::ava::mods::PAUSE_ACTION);
+    fe.pause.mods = true;
+    crate::game::fe::ava::mods::open(fe, env, crate::game::fe::ava::mods::Origin::Pause);
+}
+
+pub fn mods_item(fe: &FrontEnd) -> bool {
+    fe.ava.hub.on && fe.ava.mods.listed()
 }
 
 fn items(fe: &FrontEnd) -> Vec<(&'static str, bool, &'static str)> {
@@ -282,6 +297,11 @@ fn items(fe: &FrontEnd) -> Vec<(&'static str, bool, &'static str)> {
         items.push((key, fe.pause.restart_enabled, "RestartStage"));
     }
     items.push(("TXT_PAUSE_MENU_SETTINGS", true, "A_GameSettings"));
+    // PORT(choice): with a package that has a menu, the pause menu lists Mods after Settings (the packages' menus,
+    // `ava::mods`); the game's list is Resume, Restart, Settings, the objective, Quit (0x825D1B48) and has no mods.
+    if mods_item(fe) {
+        items.push(("TXT_AVA_PAUSE_MODS", true, crate::game::fe::ava::mods::PAUSE_ACTION));
+    }
     if objective {
         items.push(("TXT_CAM_OBJECTIVE_TITLE", true, "ShowObjective"));
     }
@@ -304,7 +324,7 @@ fn menu_index(fe: &FrontEnd) -> usize {
 fn last_picked(fe: &FrontEnd, last: &str) -> Option<usize> {
     #[cfg(feature = "net")]
     if fe.network_session {
-        return crate::game::fe::ava::session::pause::ITEMS.iter().position(|(_, advance)| *advance == last);
+        return crate::game::fe::ava::session::pause::items(fe).iter().position(|(_, advance)| *advance == last);
     }
     items(fe).iter().position(|&(_, enabled, advance)| advance == last && enabled)
 }
@@ -313,7 +333,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut crate::game::loc::Localizati
     match dp {
         "dp_pause_menu_index" => Some(Value::Number(menu_index(fe) as f64)),
         #[cfg(feature = "net")]
-        "dp_pause_menu_data" if fe.network_session => Some(crate::game::fe::ava::session::pause::build(cx, loc)),
+        "dp_pause_menu_data" if fe.network_session => Some(crate::game::fe::ava::session::pause::build(fe, cx, loc)),
         "dp_pause_menu_data" => {
             let mut out = Vec::new();
             for (key, enabled, advance) in items(fe) {

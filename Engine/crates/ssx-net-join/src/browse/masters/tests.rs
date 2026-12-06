@@ -93,6 +93,7 @@ fn entry(address: &str, port: u16, key: &str, name: &str) -> ListedServer {
             manifest: "ab".repeat(32),
             manifest_bytes: 200,
         },
+        title_update: None,
     }
 }
 

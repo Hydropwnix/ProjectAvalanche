@@ -11,6 +11,7 @@ use crate::ui::movie::{LoopingMovie, LoopingStart};
 enum Decided {
     Empty,
     Started(Box<LoopingStart>),
+    Picture(Arc<ssx_content::texture::Texture>, String),
     Failed(String),
 }
 
@@ -18,6 +19,7 @@ enum State {
     Idle(Option<u64>),
     Deciding { generation: u64, rx: Mutex<Receiver<Decided>> },
     Playing { generation: u64, movie: LoopingMovie },
+    Still { generation: u64, image: Handle<Image> },
 }
 
 pub(super) struct BackdropMovie {
@@ -67,6 +69,22 @@ impl BackdropMovie {
                         self.state = State::Playing { generation, movie };
                         None
                     }
+                    Ok(Decided::Picture(texture, source)) => match still(&texture, images) {
+                        Ok(image) => {
+                            info!(
+                                "shell: the globe's backdrop shows a picture of {source} ({} × {})",
+                                texture.width(),
+                                texture.height()
+                            );
+                            self.state = State::Still { generation, image: image.clone() };
+                            Some(image)
+                        }
+                        Err(why) => {
+                            error!("shell: the globe's backdrop {}: {why}; the disc's picture instead", self.slot);
+                            self.state = State::Idle(Some(generation));
+                            None
+                        }
+                    },
                     Ok(Decided::Failed(why)) => {
                         error!("shell: the globe's backdrop {}: {why}; the disc's picture instead", self.slot);
                         self.state = State::Idle(Some(generation));
@@ -79,6 +97,7 @@ impl BackdropMovie {
                     }
                 }
             }
+            State::Still { image, .. } => Some(image.clone()),
             State::Playing { generation, movie } => {
                 if !movie.advance(dt, images) {
                     return movie.picture().cloned();
@@ -104,7 +123,10 @@ impl BackdropMovie {
 
     fn follow_changes(&mut self, now: u64) {
         let at = match &self.state {
-            State::Idle(Some(g)) | State::Deciding { generation: g, .. } | State::Playing { generation: g, .. } => *g,
+            State::Idle(Some(g))
+            | State::Deciding { generation: g, .. }
+            | State::Playing { generation: g, .. }
+            | State::Still { generation: g, .. } => *g,
             State::Idle(None) => return,
         };
         if at == now {
@@ -114,7 +136,8 @@ impl BackdropMovie {
             self.state = State::Idle(None);
         } else if let State::Idle(Some(g))
         | State::Deciding { generation: g, .. }
-        | State::Playing { generation: g, .. } = &mut self.state
+        | State::Playing { generation: g, .. }
+        | State::Still { generation: g, .. } = &mut self.state
         {
             *g = now;
         }
@@ -125,7 +148,10 @@ impl BackdropMovie {
         let (content, slot) = (self.content.clone(), self.slot.clone());
         let spawned = std::thread::Builder::new().name("ssx_backdrop_movie".into()).spawn(move || {
             let decided = match content.fmv(&slot) {
-                None => Decided::Empty,
+                None => match content.slot_picture(&slot) {
+                    Some((texture, source)) => Decided::Picture(texture, source),
+                    None => Decided::Empty,
+                },
                 Some(fmv) => match LoopingMovie::start(&fmv, &content) {
                     Ok(start) => Decided::Started(Box::new(start)),
                     Err(e) => Decided::Failed(format!("{e:#}")),
@@ -141,6 +167,20 @@ impl BackdropMovie {
             }
         };
     }
+}
+
+fn still(texture: &ssx_content::texture::Texture, images: &mut Assets<Image>) -> Result<Handle<Image>, String> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let (w, h) = (texture.width(), texture.height());
+    let texels = texture.levels.first().and_then(|l| l.images.first()).ok_or("the picture has no texels")?;
+    if w == 0 || h == 0 || texels.len() as u64 != u64::from(w) * u64::from(h) * 4 {
+        return Err(format!("the picture ({w} × {h}) is not decoded to 8-bit RGBA texels"));
+    }
+    let size = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+    let image =
+        Image::new(size, TextureDimension::D2, texels.clone(), TextureFormat::Rgba8Unorm, RenderAssetUsages::default());
+    Ok(images.add(image))
 }
 
 #[cfg(test)]

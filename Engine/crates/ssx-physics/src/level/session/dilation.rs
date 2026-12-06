@@ -58,6 +58,24 @@ pub struct TimeDilation {
     pub prev_heli: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DilationGameState {
+    pub op: TimeDilation,
+    pub factor: f32,
+}
+
+impl Default for DilationGameState {
+    fn default() -> Self {
+        Self { op: TimeDilation::default(), factor: 1.0 }
+    }
+}
+
+impl DilationGameState {
+    pub fn is_dilating(&self) -> bool {
+        self.op.state != DilationState::None
+    }
+}
+
 impl TimeDilation {
     pub fn update(&mut self, t: &TimeDilationTuning, heli: bool, rewind: Option<f32>, raw_dt: f32) -> f32 {
         let rising = heli && !self.prev_heli;

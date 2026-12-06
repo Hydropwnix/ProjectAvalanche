@@ -97,6 +97,7 @@ pub fn register(app: &mut App) {
         bevy::prelude::Update,
         crate::rider::reload::follow.run_if(resource_exists::<crate::render::reload::ContentReload>),
     );
+    app.add_systems(bevy::prelude::Update, crate::rider::look::fall_back);
     crate::shell::level::scoped::<PendingRider>(app);
     crate::shell::level::scoped::<RiderShading>(app);
     crate::shell::level::scoped::<crate::rider::skin::RiderRig>(app);

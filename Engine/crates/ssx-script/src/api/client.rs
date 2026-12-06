@@ -1,12 +1,12 @@
 use mlua::Lua;
 use ssx_content::{ContentId, Kind};
 
-use super::{ApiError, Args, Ctx, NameKind, Param, Ret, Sides, Spec, Ty, WORLD};
+use super::{ApiError, Args, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty, WORLD};
 use crate::host::game::{record, text, vec3_value};
 use crate::value::NetValue;
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
-    Spec { name, sides: Sides::Client, api: 1, params, rest: None, returns, any_results: false, call }
+    Spec { name, sides: Sides::Client, api: 1, params, rest: None, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {
@@ -42,6 +42,10 @@ pub const KIND_NAMES: &[&str] = &[
     "map",
     "gamemode",
     "trick",
+    "store",
+    "peak",
+    "range",
+    "ghost",
 ];
 
 pub const MAX_LIST_CONTENT: usize = 65_536;

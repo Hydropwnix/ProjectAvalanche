@@ -1,4 +1,4 @@
-use bevy::prelude::{Assets, Mat3, Mat4, Query, ResMut, Transform, Vec3, Visibility, debug, info};
+use bevy::prelude::{Assets, Mat4, Query, ResMut, Transform, Vec3, Visibility, debug, info};
 use bevy::render::storage::ShaderBuffer;
 use ssx_assets::character::model_matrix;
 use ssx_assets::ghosts::GhostRig;
@@ -45,9 +45,7 @@ impl RacerDraw<'_, '_> {
 
     pub(in crate::ride::bots) fn tint(&mut self, v: &mut BotVisual) {
         let Some(g) = v.ghost.as_mut() else { return };
-        let a = (v.alpha.clamp(0.0, 1.0) * 255.0) as u32;
-        let tint = bevy::prelude::Vec4::from_array(ssx_assets::ghosts::tint_rgba((v.tint & 0x00FF_FFFF) | (a << 24)));
-        g.set_tint(tint, &mut self.buffers);
+        g.set_tint(ssx_physics::session::bots::ribbon::tint_colour(v.tint, v.alpha), &mut self.buffers);
     }
 
     pub(in crate::ride::bots) fn place(
@@ -62,25 +60,14 @@ impl RacerDraw<'_, '_> {
         if let Ok(mut vis) = self.visibility.get_mut(v.root) {
             *vis = if shown { Visibility::Inherited } else { Visibility::Hidden };
         }
-        // TODO(guess): the bounds are the LOD-0 bind-pose box placed by the drawn `AITrajectory`. The game's (the
-        // render object's update 0x829CA1B8, `VisManager_SetBounds` 0x82D46048 type 1) are the min/max union of (a) the
-        // palette joints' world record positions over all LODs' meshes (0x829F2630) and (b) the game object's model box
-        // (its LOD set +0x40 centre, +0x50 half extents, +0x60 rotation) moved to (a)'s centre and placed by
-        // M(state +0x90 = entity +0x960, the transform the entity's +0x940 object gives, 0x829C83B0) · M(state +0x40 =
-        // the entity's own S/Q/P at +0x40/+0x30/+0x20, 0x829F06A0). Open: those two transforms for a racer's entity
-        // (`Racers_CreateEntity` 0x82503600) — with world joints, a non-identity one moves (b) away from the racer.
         let traj = v.rig.rig.find("AITrajectory").and_then(|i| records.get(i)).copied();
-        let metric = facts.view.zip(traj).map(|((eye, tan_min), t)| {
-            let (lo, hi) = v.bounds;
-            let (c, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
-            let m = Mat3::from_quat(t.q);
-            let h_world = Vec3::new(m.row(0).abs().dot(h), m.row(1).abs().dot(h), m.row(2).abs().dot(h));
-            let centre = t.p + t.q * c;
-            let d = centre.distance(eye);
-            if d > 0.0 { h_world.length() / (d * tan_min) } else { f32::INFINITY }
+        let metric = facts.view.map(|view| {
+            let joints = v.bound_joints.iter().filter_map(|&j| records.get(j)).map(|r| r.p);
+            let (centre, radius) = crate::render::objects::game_object_bounds(joints, v.model_box.0, v.model_box.1);
+            crate::render::objects::size_metric(centre, radius, view)
         });
         let lod = match metric {
-            Some(m) => (m > 0.002).then(|| v.thresholds.iter().position(|&th| th <= m.max(0.0))).flatten(),
+            Some(m) => crate::render::objects::select_lod(&v.thresholds, m),
             None => Some(0),
         };
         let lod = lod.filter(|&k| k < v.lods.len());

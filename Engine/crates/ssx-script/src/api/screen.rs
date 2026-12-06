@@ -1,0 +1,142 @@
+use mlua::Lua;
+
+use super::{ApiError, Args, Ctx, Need, Param, Ret, Sides, Spec, Ty};
+use crate::host::game::screen::{MAX_COORD, MAX_MOVIE, MAX_NAME, MAX_PATH, MAX_REASON, anchor_value};
+use crate::value::ValueLimits;
+
+const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
+    Spec { name, sides: Sides::Client, api: 2, params, rest: None, returns, needs: Need::None, call }
+}
+
+const fn p(name: &'static str, ty: Ty) -> Param {
+    Param { name, ty }
+}
+
+const MOVIE: Ty = Ty::Str { max: MAX_MOVIE };
+const PATH: Ty = Ty::Str { max: MAX_PATH };
+const ID: Ty = Ty::Int { min: 1, max: 1 << 53 };
+const REASON: Ty = Ty::Opt(&Ty::Str { max: MAX_REASON });
+const COORD: Ty = Ty::Number { min: -MAX_COORD, max: MAX_COORD };
+
+pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
+    ("ScreenRect", &[("x", COORD), ("y", COORD), ("width", COORD), ("height", COORD)]),
+    (
+        "ScreenAnchor",
+        &[
+            ("stage", Ty::Record("ScreenRect")),
+            ("window", Ty::Opt(&Ty::Record("ScreenRect"))),
+            ("visible", Ty::Bool),
+            ("alpha", Ty::Number { min: 0.0, max: 1.0 }),
+            ("kind", Ty::Enum(&["clip", "list", "grid", "text", "shape", "bitmap"])),
+            ("transition", Ty::Enum(&["entering", "shown", "leaving"])),
+            ("item", Ty::Opt(&Ty::Int { min: i32::MIN as i64, max: i32::MAX as i64 })),
+            ("cell", Ty::Opt(&Ty::Record("ScreenRect"))),
+        ],
+    ),
+];
+
+pub static SPECS: &[Spec] = &[
+    spec(
+        "screen.anchor",
+        &[p("movie", MOVIE), p("path", PATH)],
+        &[Ty::Opt(&Ty::Record("ScreenAnchor")), REASON],
+        anchor,
+    ),
+    spec("screen.forget", &[p("movie", MOVIE), p("path", PATH)], &[Ty::Bool], forget),
+    spec(
+        "screen.place",
+        &[p("movie", MOVIE), p("path", PATH), p("draw", Ty::Function)],
+        &[Ty::Opt(&ID), REASON],
+        place,
+    ),
+    spec("screen.unplace", &[p("id", ID)], &[Ty::Bool], unplace),
+    Spec {
+        rest: Some(Ty::Value),
+        ..spec("screen.call", &[p("movie", MOVIE), p("name", Ty::Str { max: MAX_NAME })], &[Ty::Opt(&ID), REASON], call)
+    },
+];
+
+fn refused(why: &str) -> Vec<Ret> {
+    vec![Ret::Nil, Ret::Str(crate::env::cap(why, MAX_REASON))]
+}
+
+fn key(a: &Args) -> Result<(String, String), ApiError> {
+    let movie = a.str(0).ok_or("no movie")?;
+    let path = a.str(1).ok_or("no path")?;
+    if !movie.parse::<ssx_content::ContentId>().is_ok_and(|id| id.kind() == ssx_content::Kind::Ui) {
+        return Err(format!("{movie} is no ui content id (ns:ui/path)").into());
+    }
+    ssx_content::ui::anchor::parse_path(path).map_err(|why| format!("the anchor path: {why}"))?;
+    Ok((movie.to_string(), path.to_string()))
+}
+
+fn anchor(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let k = key(&a)?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    let s = &mut w.game.screen_ui;
+    if let Err(why) = s.count_read(&ctx.package) {
+        return Ok(refused(&why));
+    }
+    Ok(match s.watch(&ctx.package, k) {
+        Err(why) => refused(&why),
+        Ok(None) => refused("not read yet: its state comes with onClientAnchorChange"),
+        Ok(Some(Ok(v))) => vec![Ret::Value(anchor_value(v)), Ret::Nil],
+        Ok(Some(Err(why))) => refused(why),
+    })
+}
+
+fn forget(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let k = key(&a)?;
+    Ok(vec![Ret::Bool(ctx.host()?.lock().game.screen_ui.forget(&ctx.package, &k))])
+}
+
+fn place(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let k = key(&a)?;
+    let f = a.func(2).ok_or("no draw function")?;
+    let cb = super::meta::callback(lua, f)?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    Ok(match w.game.screen_ui.place(&ctx.package, k, cb) {
+        Ok(id) => vec![Ret::Num(id as f64), Ret::Nil],
+        Err(why) => refused(&why),
+    })
+}
+
+fn unplace(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let id = a.int(0).ok_or("no id")?;
+    let id = u64::try_from(id).map_err(|_| "no placement id")?;
+    Ok(vec![Ret::Bool(ctx.host()?.lock().game.screen_ui.unplace(&ctx.package, id))])
+}
+
+// PORT(choice): `screen.call`'s values are copied as a remote event's are (64 KiB in all, strings of 64 KiB, tables
+// nested 16 deep: `ValueLimits::REMOTE`, equal to the movie side's cap on one call,
+// `ssx_ui::avm1::bridge::caps::CALL_BYTES`), without elements (a movie has nothing to take one into); the console had
+// no packages and no Luau.
+const CALL_LIMITS: ValueLimits = ValueLimits { elements: false, ..ValueLimits::REMOTE };
+
+fn call(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let movie = a.str(0).ok_or("no movie")?.to_string();
+    let name = a.str(1).ok_or("no name")?.to_string();
+    if name.is_empty() {
+        return Ok(refused("an empty name"));
+    }
+    let mut values = Vec::with_capacity(a.rest.len());
+    let mut bytes = 0;
+    for v in &a.rest {
+        let v = super::copy(v, &CALL_LIMITS)?;
+        bytes += v.encoded_len();
+        values.push(v);
+    }
+    if bytes > CALL_LIMITS.max_bytes {
+        return Ok(refused(&format!("{bytes} bytes of values (at most {})", CALL_LIMITS.max_bytes)));
+    }
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    let g = &mut w.game;
+    let movies = g.frame.screen_ui.movies.clone();
+    Ok(match g.screen_ui.call(&mut g.orders.screen_ui, &movies, &ctx.package, &movie, &name, values) {
+        Ok(id) => vec![Ret::Num(id as f64), Ret::Nil],
+        Err(why) => refused(&why),
+    })
+}

@@ -28,10 +28,13 @@ pub const QUICK_CLOSE: &str = "ava_quickchat_close";
 pub const LAYER: &str = "LAYER_EVENT_TIMER";
 
 // PORT(choice): six rows of the newest lines at the HUD's left (FiveM's chat shows about ten lines, MTA:SA's a
-// configurable box), small enough to leave the ride's view: a box of 470 × 212 px at (36, 382) of the 1280 × 720 stage,
-// below hud.gfx's time panel and notification (96, 54 / 61), above the ready loop's "(Y) Change Equipment" prompt
-// (measured at 636–664 px) and left of the score bar (from 472 px, 576 px down); tuning: what players of phase 4's
-// public servers ask for; the game has no chat.
+// configurable box), small enough to leave the ride's view: a box of 500 × 284 px at (96, 330) of the 1280 × 720 stage,
+// inside the HUD's frame (hud.gfx: `mcInGameNotification` at (96, 61), the prompts' container at (96, 666), the meters'
+// at (1184, 666)), below its time panel and notification, above the ready loop's "(Y) Change Equipment" prompt
+// (measured at 636–664 px) and ending above the score bar (from 472 px, 576 px down); its text DIN Engschrift 18, the
+// smallest of the HUD's notification texts (Engschrift 18–26), two lines a row: a name in 110 px (shrunk when it does
+// not fit, as the disc's leaderboards shrink a gamertag), its line in 368 px (a 100-character line measured 600–670 px
+// in the disc's Engschrift); tuning: what players of phase 4's public servers ask for; the game has no chat.
 pub const ROWS: usize = 6;
 // PORT(choice): 10 s (FiveM's and MTA:SA's chat boxes fade their lines after a few seconds); tuning: as [`ROWS`]; the
 // game has no chat.
@@ -65,11 +68,11 @@ pub struct Line {
 pub struct Row {
     pub name: String,
     pub text: String,
-    // PORT(choice): a notice has no sender, so it is drawn across the whole row (`txtNotice0`…5 at x 44, 456 px wide,
-    // the name's column included; a line's text has 330 px from x 170), two lines of the 15 px font: the low-survival
-    // warning's TXT_EQUIP_LOW_SURVIVAL_BODY is 95–112 characters in the disc's languages, which in the text's 330 px
-    // took three lines in German and Spanish and was scaled down to about 8 px by the field's `shrink` (round net3's
-    // pictures); the game has no chat.
+    // PORT(choice): a notice has no sender, so it is drawn across the whole row (`txtNotice0`…5 at x 104, 484 px wide,
+    // the name's column included; a line's text has 368 px from x 220), two lines of DIN Engschrift 18: the
+    // low-survival warning's TXT_EQUIP_LOW_SURVIVAL_BODY is 95–112 characters in the disc's languages (a German
+    // sentence of 115 measured 672 px in the disc's Engschrift 18, two lines of 484), cut at the field's edge beyond
+    // them; the game has no chat.
     pub notice: bool,
 }
 

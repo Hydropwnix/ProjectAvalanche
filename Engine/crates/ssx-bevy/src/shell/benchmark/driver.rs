@@ -219,7 +219,7 @@ pub fn forwarded(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
                     }
                 }
             }
-            "--out" | "--save" => {
+            "--out" | "--save" | "--profile" => {
                 if !with_value {
                     it.next();
                 }

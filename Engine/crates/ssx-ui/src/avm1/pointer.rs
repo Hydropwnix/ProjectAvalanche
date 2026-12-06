@@ -4,7 +4,7 @@ use super::object::{Kind, ObjId};
 use super::value::Value;
 use super::{Ctx, Vm};
 use crate::display::hit::{Hit, HitMeshes};
-use crate::display::{InstanceId, Player};
+use crate::display::{InstanceId, LinkEvent, Player, link_at};
 use crate::library::Library;
 
 pub const BUTTON_EVENTS: [&str; 7] =
@@ -27,6 +27,7 @@ pub struct Pointer {
     pressed_inside: bool,
     queue: VecDeque<PointerEvent>,
     pub hidden: bool,
+    pub link_field: Option<InstanceId>,
     pub meshes: HitMeshes,
 }
 
@@ -38,6 +39,13 @@ impl Pointer {
             None => self.hovered,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkMouse {
+    Move,
+    Down,
+    Up,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +73,9 @@ impl Vm {
             return Cursor::Hidden;
         }
         let Some(t) = self.pointer.target() else { return Cursor::Arrow };
+        if player.text_state(t).is_some() {
+            return Cursor::Hand;
+        }
         let mut cx = self.ctx(lib, player);
         let enabled = cx.clip_flag(t, "enabled");
         if enabled && cx.clip_flag(t, "useHandCursor") { Cursor::Hand } else { Cursor::Arrow }
@@ -78,7 +89,8 @@ impl Ctx<'_> {
                 PointerEvent::Move { x, y } => {
                     self.vm.pointer.position = (x * 20.0, y * 20.0);
                     self.broadcast_mouse("onMouseMove", &[]);
-                    self.pointer_update();
+                    let picked = self.pointer_update();
+                    self.link_mouse(picked, LinkMouse::Move);
                 }
                 PointerEvent::Button { down: true } => {
                     if self.vm.pointer.down {
@@ -86,7 +98,8 @@ impl Ctx<'_> {
                     }
                     self.vm.pointer.down = true;
                     self.broadcast_mouse("onMouseDown", &[]);
-                    self.pointer_update();
+                    let picked = self.pointer_update();
+                    self.link_mouse(picked, LinkMouse::Down);
                     if let Some(h) = self.vm.pointer.hovered {
                         self.vm.pointer.pressed = Some(h);
                         self.vm.pointer.pressed_inside = true;
@@ -99,6 +112,8 @@ impl Ctx<'_> {
                     }
                     self.vm.pointer.down = false;
                     self.broadcast_mouse("onMouseUp", &[]);
+                    let picked = self.pointer_pick();
+                    self.link_mouse(picked, LinkMouse::Up);
                     self.pointer_release();
                 }
             }
@@ -116,7 +131,7 @@ impl Ctx<'_> {
         picked
     }
 
-    fn pointer_update(&mut self) {
+    fn pointer_update(&mut self) -> Option<InstanceId> {
         let picked = self.pointer_pick();
         if let Some(p) = self.vm.pointer.pressed {
             let inside = picked == Some(p);
@@ -124,7 +139,7 @@ impl Ctx<'_> {
                 self.vm.pointer.pressed_inside = inside;
                 self.button_event(p, if inside { "onDragOver" } else { "onDragOut" });
             }
-            return;
+            return picked;
         }
         let old = self.vm.pointer.hovered;
         if old != picked {
@@ -136,6 +151,7 @@ impl Ctx<'_> {
                 self.button_event(n, "onRollOver");
             }
         }
+        picked
     }
 
     fn pointer_release(&mut self) {
@@ -154,7 +170,89 @@ impl Ctx<'_> {
         self.vm.pointer.pressed_inside = false;
     }
 
+    fn link_mouse(&mut self, picked: Option<InstanceId>, ev: LinkMouse) {
+        if let Some(f) = self.vm.pointer.link_field
+            && picked != Some(f)
+        {
+            self.link_events(f, &[LinkEvent::Release, LinkEvent::Out], None);
+            self.vm.pointer.link_field = None;
+        }
+        let Some(p) = picked.filter(|&p| self.player.text_state(p).is_some()) else { return };
+        self.vm.pointer.link_field = Some(p);
+        self.sync_text_sheet(p);
+        let Some(t) = self.player.text_state(p) else { return };
+        if t.style_sheet.is_none() || !t.html || !t.links {
+            return;
+        }
+        let at = self.player.to_local(p, self.vm.pointer.position).and_then(|(x, y)| link_at(t, x, y)).map(|l| l.0);
+        let down = self.vm.pointer.down;
+        match (ev, at) {
+            (LinkMouse::Move, Some(r)) => {
+                let other = t.link_table.as_ref().is_some_and(|tb| {
+                    tb.links
+                        .iter()
+                        .enumerate()
+                        .any(|(i, l)| l.range.start < r.end && r.start < l.range.end && tb.current != i + 1)
+                });
+                if other {
+                    self.link_events(p, &[LinkEvent::Release, LinkEvent::Out], None);
+                }
+                let e = if down { LinkEvent::Press } else { LinkEvent::Over };
+                self.link_events(p, &[e], Some(r));
+            }
+            (LinkMouse::Move, None) => self.link_events(p, &[LinkEvent::Release, LinkEvent::Out], None),
+            (LinkMouse::Down, Some(r)) if down => self.link_events(p, &[LinkEvent::Press], Some(r)),
+            (LinkMouse::Up, at) => {
+                if let Some(r) = at.filter(|_| !down) {
+                    self.link_events(p, &[LinkEvent::Release], Some(r));
+                }
+                self.link_events(p, &[LinkEvent::Release], None);
+            }
+            _ => {}
+        }
+    }
+
+    fn link_events(&mut self, id: InstanceId, evs: &[LinkEvent], at: Option<std::ops::Range<u32>>) {
+        self.sync_text_sheet(id);
+        for &e in evs {
+            self.player.text_link_event(self.lib, id, e, at.clone());
+        }
+    }
+
+    fn link_release(&mut self, id: InstanceId) {
+        let Some(t) = self.player.text_state(id) else { return };
+        let Some((_, url)) = self.player.to_local(id, self.vm.pointer.position).and_then(|(x, y)| link_at(t, x, y))
+        else {
+            return;
+        };
+        let Some((name, arg)) = asfunction(&url) else {
+            // PORT(choice): a link to anything else (a web address, a file, `event:`) does nothing — the console's
+            // release handler 0x8275AF60 returns without an action for it — and the port notes it in the movie's
+            // diagnostics; no browser, file or program is ever opened.
+            self.vm.diag.note("link refused", super::cut(&url, 64));
+            return;
+        };
+        let args: Vec<Value> = arg.map(Value::str).into_iter().collect();
+        let target = match self.player.get(id).and_then(|i| i.parent) {
+            Some(p) => Value::Object(self.object_for(p)),
+            None => Value::Object(self.vm.global),
+        };
+        let Ok((f, _)) = self.get_method(&target, name) else { return };
+        if self.is_function(&f) {
+            self.call_top(&f, target, &args);
+        }
+    }
+
     fn button_event(&mut self, clip: InstanceId, name: &str) {
+        if self.player.text_state(clip).is_some() {
+            match name {
+                "onRelease" => self.link_release(clip),
+                "onRollOut" => self.link_events(clip, &[LinkEvent::Release, LinkEvent::Out], None),
+                "onReleaseOutside" => self.link_events(clip, &[LinkEvent::Release], None),
+                _ => {}
+            }
+            return;
+        }
         if self.player.get(clip).is_none() || !self.clip_flag(clip, "enabled") {
             return;
         }
@@ -229,6 +327,17 @@ fn display_target(vm: &Vm, player: &Player, v: &Value) -> Option<InstanceId> {
         cur = player.child_by_name(cur, p, true)?;
     }
     Some(cur)
+}
+
+pub(crate) fn asfunction(url: &str) -> Option<(&str, Option<&str>)> {
+    if !url.get(..11)?.eq_ignore_ascii_case("asfunction:") {
+        return None;
+    }
+    let rest = &url[11..];
+    Some(match rest.split_once(',') {
+        Some((name, arg)) => (name, Some(arg)),
+        None => (rest, None),
+    })
 }
 
 #[cfg(test)]

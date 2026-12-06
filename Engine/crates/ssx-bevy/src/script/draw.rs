@@ -4,11 +4,13 @@ use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
 use ssx_content::ContentId;
+use ssx_content::live::{ImageRef, LiveId};
 use ssx_script::host::game::{Align, Draw};
 use ssx_ui::image::ImageData;
 use ssx_ui::render::overlay::{self, OverlayDraw};
 use ssx_ui::text;
 
+use super::level2::{self, view::LiveImage};
 use crate::ui::{UiOverlay, UiScene};
 
 const MAX_IMAGES: usize = 32;
@@ -52,6 +54,10 @@ impl Default for DrawPool {
 }
 
 impl DrawPool {
+    pub(super) fn image_count(&self) -> usize {
+        self.order.len()
+    }
+
     pub(super) fn set(&mut self, draws: Vec<(String, Draw)>) {
         self.pending = Some(draws);
     }
@@ -131,11 +137,42 @@ pub(super) fn colour(c: u32) -> [f32; 4] {
     [r, g, b, a].map(|v| f32::from(v) / 255.0)
 }
 
-fn overlay_draw(pool: &mut DrawPool, d: &Draw) -> Option<OverlayDraw> {
+fn live_image(
+    live: &level2::view::Views,
+    id: &LiveId,
+    (w, h): (f32, f32),
+    base: usize,
+    pictures: &mut Vec<Arc<ImageData>>,
+) -> Option<(usize, [u32; 2])> {
+    Some(match live.resolve(id)? {
+        LiveImage::View(index) => (index, [w.max(1.0) as u32, h.max(1.0) as u32]),
+        LiveImage::Picture(p) => {
+            let size = [p.width, p.height];
+            let k = match pictures.iter().position(|q| Arc::ptr_eq(q, &p)) {
+                Some(k) => k,
+                None => {
+                    pictures.push(p);
+                    pictures.len() - 1
+                }
+            };
+            (base + k, size)
+        }
+    })
+}
+
+pub(super) fn overlay_draw(
+    pool: &mut DrawPool,
+    live: &level2::view::Views,
+    pictures: &mut Vec<Arc<ImageData>>,
+    d: &Draw,
+) -> Option<OverlayDraw> {
     Some(match d {
         Draw::Rect { x, y, w, h, colour: c } => OverlayDraw::Rect { x: *x, y: *y, w: *w, h: *h, color: colour(*c) },
         Draw::Image { x, y, w, h, texture, colour: c } => {
-            let (image, texels) = pool.image(texture)?;
+            let (image, texels) = match texture {
+                ImageRef::Content(id) => pool.image(id)?,
+                ImageRef::Live(id) => live_image(live, id, (*w, *h), pool.order.len(), pictures)?,
+            };
             OverlayDraw::Image { x: *x, y: *y, w: *w, h: *h, image, texels, color: colour(*c) }
         }
         Draw::Text { text: t, x, y, colour: c, size, align, shadow } => OverlayDraw::Text {
@@ -158,9 +195,10 @@ pub(super) fn overlay(
     mut pool: ResMut<DrawPool>,
     mut out: ResMut<UiOverlay>,
     state: Res<super::orders::OrderState>,
+    level2: Res<level2::Level2>,
     scene: Res<super::markers::MarkerScene>,
     mut ui: Option<ResMut<UiScene>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
 ) {
     let ui = ui.as_deref_mut().and_then(UiScene::state);
     let p = &mut *pool;
@@ -202,9 +240,11 @@ pub(super) fn overlay(
         draws.push(OverlayDraw::Fill { color });
     }
     let list = std::mem::take(&mut p.list);
-    draws.extend(list.iter().filter_map(|(_, d)| overlay_draw(p, d)));
+    let mut pictures = Vec::new();
+    draws.extend(list.iter().filter_map(|(_, d)| overlay_draw(p, &level2.views, &mut pictures, d)));
     p.list = list;
     out.images = p.order.iter().filter_map(|id| p.images.get(id).cloned()).collect();
+    out.images.extend(pictures);
     out.draws = draws;
     if out.font.is_empty() {
         out.font = FONT.to_string();

@@ -74,7 +74,7 @@ fn key(n: &str) -> u32 {
 fn a_new_profile_has_the_game_defaults() {
     let p = Profile::new();
     assert_eq!(p.credits(), 4500);
-    assert_eq!(p.attribs[&ATTRIB_LAST_RIDER], i64::from(key("zoe")));
+    assert_eq!(p.last_rider(), Some(key("zoe")));
     assert_eq!(p.attribs[&ATTRIB_FLAGS], 8);
     let (g, notes) = Profile::new_game(&rules());
     assert_eq!(g.drop_state(key("chapter_2_drop_h2h")), DropState::Unlocked);
@@ -82,6 +82,22 @@ fn a_new_profile_has_the_game_defaults() {
     assert_eq!(g.attribs[&ATTRIB_FLAGS], 8);
     assert_eq!(notes[0], Notice::Movie("mainintro".into()));
     assert_eq!(g.peak_modes[&0x10], [0x10, 0, 1, 0, 0]);
+}
+
+#[test]
+fn the_last_rider_is_held_as_the_save_reads_it() {
+    let mut p = Profile::new();
+    let griff = key("griff");
+    assert_eq!(griff, 0xDA29_6FBF);
+    p.set_last_rider(griff);
+    assert_eq!(p.attribs[&ATTRIB_LAST_RIDER], i64::from(griff as i32), "the save's read of the 32-bit VALUE");
+    assert_eq!(p.last_rider(), Some(griff));
+    for (value, rider) in [(-1, Some(u32::MAX)), (i64::from(u32::MAX), None), (i64::from(i32::MIN) - 1, None)] {
+        p.attribs.insert(ATTRIB_LAST_RIDER, value);
+        assert_eq!(p.last_rider(), rider, "{value}");
+    }
+    p.attribs.remove(&ATTRIB_LAST_RIDER);
+    assert_eq!(p.last_rider(), None);
 }
 
 #[test]
@@ -118,6 +134,46 @@ fn credits_clamp_and_earnings() {
     p.add_credits(i64::from(i32::MAX), true);
     p.add_credits(5, true);
     assert_eq!((p.credits(), p.earned()), (i64::from(i32::MAX), i64::from(i32::MAX)));
+}
+
+#[test]
+fn credits_write_the_persistent_stats() {
+    let stats = |p: &Profile| {
+        (
+            p.persistent_stat(STAT_LIFETIME_EARNINGS),
+            p.persistent_stat(STAT_LIFETIME_SPENDING),
+            p.persistent_stat(STAT_CURRENT_FUNDS),
+        )
+    };
+    let mut p = Profile::new();
+    assert_eq!(p.credits(), START_CREDITS);
+    p.add_credits(1_000, true);
+    assert_eq!(stats(&p), (1_000, 0, 5_500));
+    p.add_credits(2_000, false);
+    assert_eq!(stats(&p), (1_000, 0, 5_500 + 7_500), "not earned: no earnings, the balance still added");
+    p.add_credits(-500, true);
+    assert_eq!(stats(&p), (1_000, 500, 13_000 + 7_000), "a spend counts whatever the earned flag");
+    p.add_credits(0, true);
+    assert_eq!(stats(&p), (1_000, 500, 20_000 + 7_000), "a zero amount adds the balance too");
+    p.add_credits(-100_000, false);
+    assert_eq!((p.credits(), stats(&p)), (0, (1_000, 100_500, 27_000)), "the spend is the amount, not the clamped one");
+    p.add_credits(i64::MIN, false);
+    assert_eq!(stats(&p).1, 100_500 + 0x8000_0000, "an i64 is the game's int first");
+    p.add_credits(i64::MAX, true);
+    assert_eq!((p.credits(), stats(&p).0), (i64::from(i32::MAX), 1_000 + 0x7FFF_FFFF));
+    p.add_credits(i64::from(i32::MAX), true);
+    assert_eq!(stats(&p).0, u32::MAX, "the stats saturate at 2³² − 1");
+    assert_eq!(p.persistent_stat(STAT_CURRENT_FUNDS), u32::MAX);
+}
+
+#[test]
+fn earned_credits_reach_the_lifetime_earnings_badge_thresholds() {
+    let mut p = Profile::new();
+    p.add_credits(24_999, true);
+    p.add_credits(50_000, false);
+    assert!(p.persistent_stat(STAT_LIFETIME_EARNINGS) < 25_000);
+    p.add_credits(1, true);
+    assert_eq!(p.persistent_stat(STAT_LIFETIME_EARNINGS), 25_000);
 }
 
 #[test]
@@ -264,6 +320,35 @@ fn explore_medals_pay_the_tier_and_rank_ties_to_the_player() {
     assert_eq!((rep.medal, rep.total), (None, 0));
     assert_eq!(p.explore_scores[&key("x")].attempts, 2);
     assert_eq!(p.explore_scores[&key("x")].score, 90_000);
+}
+
+#[test]
+fn a_beaten_rival_challenge_pays_its_reward() {
+    let r = rules();
+    let mut p = Profile::new();
+    let base = EventOutcome {
+        event: key("x"),
+        value: 90_000,
+        leaderboard: vec![77_532, 92_631, 120_965],
+        ..Default::default()
+    };
+    let _ = p.apply_result(&r, &base);
+    let rival = Some(RivalChallenge { target: 90_000, reward: 1200 });
+    let rep = p.apply_result(&r, &EventOutcome { rival, ..base.clone() });
+    assert_eq!((rep.rival_beaten, rep.bonus), (false, 0), "the target's own time is not better");
+    let rep = p.apply_result(&r, &EventOutcome { value: 95_000, rival, ..base.clone() });
+    assert_eq!((rep.rival_beaten, rep.bonus), (false, 0), "slower");
+    let before = p.credits();
+    let rep = p.apply_result(&r, &EventOutcome { value: 85_000, rival, ..base.clone() });
+    assert_eq!((rep.rival_beaten, rep.bonus), (true, 1200));
+    assert_eq!(p.credits(), before + rep.total);
+    let rep = p.apply_result(&r, &EventOutcome { value: 80_000, rival, failed: true, ..base.clone() });
+    assert_eq!((rep.rival_beaten, rep.bonus), (false, 0), "failed");
+    let rep = p.apply_result(&r, &EventOutcome { value: 99_000, ..base.clone() });
+    assert!(!rep.rival_beaten, "no challenge");
+    let none = Some(RivalChallenge { target: u32::MAX, reward: 300 });
+    let rep = p.apply_result(&r, &EventOutcome { value: 99_000, rival: none, ..base });
+    assert_eq!((rep.rival_beaten, rep.bonus), (true, 300), "any value beats no target");
 }
 
 #[test]
@@ -429,7 +514,7 @@ fn package_rider(name: &str) -> super::Rider {
         cost: 1000,
         locked: true,
         default: true,
-        unk_940b9b22: 0,
+        score: 0,
         stat_bonuses: Vec::new(),
         portrait: String::new(),
         description: String::new(),

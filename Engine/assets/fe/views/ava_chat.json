@@ -15,256 +15,256 @@
       "children": [
         {
           "instance": "mcBack",
-          "x": 36,
-          "y": 382,
+          "x": 96,
+          "y": 330,
           "rect": {
-            "width": 470,
-            "height": 212,
+            "width": 500,
+            "height": 284,
             "color": "#0617228c"
           }
         },
         {
           "instance": "txtName0",
-          "x": 44,
-          "y": 388,
+          "x": 104,
+          "y": 334,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#6eb7c6",
             "align": "right",
-            "width": 120,
-            "height": 22
+            "width": 110,
+            "height": 25.5
           }
         },
         {
           "instance": "txtText0",
-          "x": 170,
-          "y": 388,
+          "x": 220,
+          "y": 334,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 330,
-            "height": 34,
+            "width": 368,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtName1",
-          "x": 44,
-          "y": 422,
+          "x": 104,
+          "y": 380,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#6eb7c6",
             "align": "right",
-            "width": 120,
-            "height": 22
+            "width": 110,
+            "height": 25.5
           }
         },
         {
           "instance": "txtText1",
-          "x": 170,
-          "y": 422,
+          "x": 220,
+          "y": 380,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 330,
-            "height": 34,
+            "width": 368,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtName2",
-          "x": 44,
-          "y": 456,
+          "x": 104,
+          "y": 426,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#6eb7c6",
             "align": "right",
-            "width": 120,
-            "height": 22
+            "width": 110,
+            "height": 25.5
           }
         },
         {
           "instance": "txtText2",
-          "x": 170,
-          "y": 456,
+          "x": 220,
+          "y": 426,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 330,
-            "height": 34,
+            "width": 368,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtName3",
-          "x": 44,
-          "y": 490,
+          "x": 104,
+          "y": 472,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#6eb7c6",
             "align": "right",
-            "width": 120,
-            "height": 22
+            "width": 110,
+            "height": 25.5
           }
         },
         {
           "instance": "txtText3",
-          "x": 170,
-          "y": 490,
+          "x": 220,
+          "y": 472,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 330,
-            "height": 34,
+            "width": 368,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtName4",
-          "x": 44,
-          "y": 524,
+          "x": 104,
+          "y": 518,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#6eb7c6",
             "align": "right",
-            "width": 120,
-            "height": 22
+            "width": 110,
+            "height": 25.5
           }
         },
         {
           "instance": "txtText4",
-          "x": 170,
-          "y": 524,
+          "x": 220,
+          "y": 518,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 330,
-            "height": 34,
+            "width": 368,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtName5",
-          "x": 44,
-          "y": 558,
+          "x": 104,
+          "y": 564,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#6eb7c6",
             "align": "right",
-            "width": 120,
-            "height": 22
+            "width": 110,
+            "height": 25.5
           }
         },
         {
           "instance": "txtText5",
-          "x": 170,
-          "y": 558,
+          "x": 220,
+          "y": 564,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 330,
-            "height": 34,
+            "width": 368,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtNotice0",
-          "x": 44,
-          "y": 388,
+          "x": 104,
+          "y": 334,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 456,
-            "height": 34,
+            "width": 484,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtNotice1",
-          "x": 44,
-          "y": 422,
+          "x": 104,
+          "y": 380,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 456,
-            "height": 34,
+            "width": 484,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtNotice2",
-          "x": 44,
-          "y": 456,
+          "x": 104,
+          "y": 426,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 456,
-            "height": 34,
+            "width": 484,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtNotice3",
-          "x": 44,
-          "y": 490,
+          "x": 104,
+          "y": 472,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 456,
-            "height": 34,
+            "width": 484,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtNotice4",
-          "x": 44,
-          "y": 524,
+          "x": 104,
+          "y": 518,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 456,
-            "height": 34,
+            "width": 484,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
         },
         {
           "instance": "txtNotice5",
-          "x": 44,
-          "y": 558,
+          "x": 104,
+          "y": 564,
           "text": {
-            "font": "DIN Mittelschrift Std",
-            "size": 15,
+            "font": "DIN Engschrift Std",
+            "size": 18,
             "color": "#ffffff",
-            "width": 456,
-            "height": 34,
+            "width": 484,
+            "height": 46,
             "multiline": true,
             "wrap": true
           }
@@ -335,8 +335,7 @@
       {
         "target": "txtText0",
         "data": "ava_chat",
-        "field": "text0",
-        "fit": "shrink"
+        "field": "text0"
       },
       {
         "target": "txtName1",
@@ -347,8 +346,7 @@
       {
         "target": "txtText1",
         "data": "ava_chat",
-        "field": "text1",
-        "fit": "shrink"
+        "field": "text1"
       },
       {
         "target": "txtName2",
@@ -359,8 +357,7 @@
       {
         "target": "txtText2",
         "data": "ava_chat",
-        "field": "text2",
-        "fit": "shrink"
+        "field": "text2"
       },
       {
         "target": "txtName3",
@@ -371,8 +368,7 @@
       {
         "target": "txtText3",
         "data": "ava_chat",
-        "field": "text3",
-        "fit": "shrink"
+        "field": "text3"
       },
       {
         "target": "txtName4",
@@ -383,8 +379,7 @@
       {
         "target": "txtText4",
         "data": "ava_chat",
-        "field": "text4",
-        "fit": "shrink"
+        "field": "text4"
       },
       {
         "target": "txtName5",
@@ -395,50 +390,42 @@
       {
         "target": "txtText5",
         "data": "ava_chat",
-        "field": "text5",
-        "fit": "shrink"
+        "field": "text5"
       },
       {
         "target": "txtNotice0",
         "data": "ava_chat",
-        "field": "notice0",
-        "fit": "shrink"
+        "field": "notice0"
       },
       {
         "target": "txtNotice1",
         "data": "ava_chat",
-        "field": "notice1",
-        "fit": "shrink"
+        "field": "notice1"
       },
       {
         "target": "txtNotice2",
         "data": "ava_chat",
-        "field": "notice2",
-        "fit": "shrink"
+        "field": "notice2"
       },
       {
         "target": "txtNotice3",
         "data": "ava_chat",
-        "field": "notice3",
-        "fit": "shrink"
+        "field": "notice3"
       },
       {
         "target": "txtNotice4",
         "data": "ava_chat",
-        "field": "notice4",
-        "fit": "shrink"
+        "field": "notice4"
       },
       {
         "target": "txtNotice5",
         "data": "ava_chat",
-        "field": "notice5",
-        "fit": "shrink"
+        "field": "notice5"
       },
       {
         "target": "txtBanner",
         "data": "ava_chat",
-        "field": "banner",
-        "fit": "shrink"
+        "field": "banner"
       }
     ],
     "visibles": [

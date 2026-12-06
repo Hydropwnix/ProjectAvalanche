@@ -189,22 +189,36 @@ impl Localization {
         }
     }
 
-    fn decimal_mark(&self) -> char {
-        match self.setting(1) {
-            5..=8 => ',',
-            _ => '.',
+    pub fn number(&self, v: f64, decimals: u8) -> String {
+        let negative = v < 0.0;
+        let mut s = fixed(if negative { f64::from((-v) as f32) } else { v }, decimals).into_bytes();
+        let (mark, separator) = match self.setting(1) {
+            4 => (None, Some(b',')),
+            5 => (Some(b','), Some(b'.')),
+            6 => (Some(b','), Some(b' ')),
+            7 | 8 => (Some(b','), None),
+            9 => (Some(b'.'), Some(b' ')),
+            _ => (None, None),
+        };
+        let tail = if decimals == 0 { 0 } else { usize::from(decimals) + 1 };
+        if let Some(mark) = mark
+            && decimals > 0
+        {
+            // PORT(choice): the mark is stored only inside the text. 0x8256AD64 / 0x8256ADC0 / 0x8256AE1C / 0x8256AE38
+            // store it at the text's end − (decimals + 1) unchecked, which lies before the text's start only for `nan` /
+            // `inf` with 3 or more decimals (every caller passes 0 to 2): the console wrote outside the string there.
+            if let Some(c) = s.len().checked_sub(tail).and_then(|i| s.get_mut(i)) {
+                *c = mark;
+            }
         }
-    }
-
-    pub fn number(&self, v: f64, decimals: usize) -> String {
-        let s = format!("{:.*}", decimals, v.abs());
-        let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
-        let mut out = group(int, self.thousands());
-        if decimals > 0 {
-            out.push(self.decimal_mark());
-            out.push_str(frac);
+        if let Some(separator) = separator {
+            let int = s.len().saturating_sub(tail);
+            for at in (1..int).rev().filter(|at| (int - at) % 3 == 0) {
+                s.insert(at, separator);
+            }
         }
-        if v < 0.0 && out.chars().any(|c| c.is_ascii_digit() && c != '0') {
+        let mut out: String = s.into_iter().map(char::from).collect();
+        if negative {
             out.insert(0, '-');
         }
         out
@@ -220,24 +234,31 @@ impl Localization {
         self.text(key)
     }
 
-    pub fn distance(&self, metres: f64) -> String {
-        let v = if self.metric() { metres } else { (metres * 3.280_839_9) as f32 as f64 };
-        self.number(v, 0)
+    pub fn distance(&self, metres: f32, decimals: u8) -> String {
+        let v = match self.setting(6) {
+            0x25 => f64::from(metres),
+            0x23 | 0x24 => f64::from((f64::from(metres) * f64::from(FEET_PER_METRE)) as f32),
+            _ => 0.0,
+        };
+        self.number(v, decimals)
     }
 
-    pub fn distance_long(&mut self, metres: f64) -> String {
-        let n = self.distance(metres);
+    pub fn distance_long(&mut self, metres: f32, decimals: u8) -> String {
+        let n = self.distance(metres, decimals);
         match self.setting(6) {
             0x25 => self.format("TXT_METER_LONG_LOWER_CAPS", &[&n]),
             0x23 | 0x24 => self.format("TXT_FEET_LONG_LOWER_CAPS", &[&n]),
-            _ => n,
+            _ => String::new(),
         }
     }
 
-    pub fn distance_with_unit(&mut self, metres: f64) -> String {
-        let n = self.distance(metres);
-        let key = if self.metric() { "TXT_METER_SHORT_LOWER_CAPS" } else { "TXT_FEET_SHORT_LOWER_CAPS" };
-        self.format(key, &[&n])
+    pub fn distance_with_unit(&mut self, metres: f32, decimals: u8) -> String {
+        let n = self.distance(metres, decimals);
+        match self.setting(6) {
+            0x25 => self.format("TXT_METER_SHORT_LOWER_CAPS", &[&n]),
+            0x23 | 0x24 => self.format("TXT_FEET_SHORT_LOWER_CAPS", &[&n]),
+            _ => String::new(),
+        }
     }
 
     pub fn distance_unit(&mut self) -> String {
@@ -282,6 +303,96 @@ impl Localization {
             _ => format!("{m:02}:{s:02}.{c:02}"),
         }
     }
+}
+
+const FEET_PER_METRE: f32 = f32::from_bits(0x4051_F948);
+
+fn fixed(v: f64, decimals: u8) -> String {
+    let mut out = String::new();
+    if v.is_sign_negative() {
+        out.push('-');
+    }
+    if v.is_nan() {
+        out.push_str("nan");
+        return out;
+    }
+    if v.is_infinite() {
+        out.push_str("inf");
+        return out;
+    }
+    let (digits, decpt) = fcvt(v.abs(), decimals);
+    let len = digits.len() as i32;
+    let digit = |at: i32| usize::try_from(at).ok().and_then(|at| digits.get(at)).map_or('0', |&c| char::from(c));
+    if decpt <= 0 {
+        out.push('0');
+    } else {
+        out.extend((0..decpt).map(digit));
+    }
+    if decpt < len {
+        out.push('.');
+    }
+    out.extend((decpt..decpt + (len - decpt).min(i32::from(decimals))).map(digit));
+    out
+}
+
+fn fcvt(m: f64, decimals: u8) -> (Vec<u8>, i32) {
+    let (significant, mut decpt) = significant_digits(m);
+    let asked = i32::from(decimals).min(0x15B - decpt);
+    let mut digits = Vec::new();
+    if let Ok(n) = usize::try_from(decpt + asked) {
+        digits.extend((0..n).map(|i| significant.get(i).copied().unwrap_or(b'0')));
+        if significant.get(n).is_some_and(|&c| c >= b'5') && !increment(&mut digits) {
+            digits.insert(0, b'1');
+            decpt += 1;
+        }
+    }
+    (digits, decpt)
+}
+
+fn significant_digits(m: f64) -> (Vec<u8>, i32) {
+    if m == 0.0 {
+        return (vec![b'0'], 0);
+    }
+    let bits = m.to_bits();
+    let (biased, fraction) = (((bits >> 52) & 0x7FF) as i32, bits & ((1 << 52) - 1));
+    let (mantissa, e) = if biased == 0 { (fraction, -1074) } else { (fraction | 1 << 52, biased - 1075) };
+    let e = e + mantissa.trailing_zeros() as i32;
+    let precision = if e >= 0 { 18 + e as usize * 30_103 / 100_000 } else { 19 + (-e) as usize * 69_898 / 100_000 };
+    let (mut digits, mut exponent, mut negative, mut in_exponent) = (Vec::new(), 0i32, false, false);
+    for b in format!("{m:.precision$e}").bytes() {
+        match b {
+            b'e' => in_exponent = true,
+            b'-' => negative = true,
+            b'0'..=b'9' if in_exponent => exponent = exponent * 10 + i32::from(b - b'0'),
+            b'0'..=b'9' => digits.push(b),
+            _ => {}
+        }
+    }
+    let mut decpt = if negative { 1 - exponent } else { 1 + exponent };
+    if digits.len() > 17 {
+        let up = digits[17] >= b'5';
+        digits.truncate(17);
+        if up && !increment(&mut digits) {
+            digits = vec![b'1'];
+            decpt += 1;
+        }
+    }
+    while digits.len() > 1 && digits.last() == Some(&b'0') {
+        digits.pop();
+    }
+    (digits, decpt)
+}
+
+fn increment(digits: &mut [u8]) -> bool {
+    for d in digits.iter_mut().rev() {
+        if *d == b'9' {
+            *d = b'0';
+        } else {
+            *d += 1;
+            return true;
+        }
+    }
+    false
 }
 
 fn group(digits: &str, sep: Option<char>) -> String {
@@ -673,5 +784,90 @@ mod tests {
         let mut de = loc(Language::German);
         assert_eq!(de.abbreviated_int(1234), "1.234");
         assert_eq!(de.abbreviated_int(1_000_000_000), "1,0 TXT_CURRENCY_BILLIONS");
+    }
+
+    #[test]
+    fn numbers_as_the_crt_writes_them() {
+        let en = loc(Language::English);
+        assert_eq!(en.number(0.0, 0), "0");
+        assert_eq!(en.number(0.0, 2), "0.00");
+        assert_eq!(en.number(0.125, 2), "0.13");
+        assert_eq!(en.number(0.625, 2), "0.63");
+        assert_eq!(en.number(2.5, 0), "3");
+        assert_eq!(en.number(0.5, 0), "1");
+        assert_eq!(en.number(1.5, 0), "2");
+        assert_eq!(en.number(-2.5, 0), "-3");
+        assert_eq!(en.number(f64::from(999.995f32), 2), "999.99");
+        assert_eq!(en.number(999.995, 2), "1,000.00");
+        assert_eq!(en.number(0.4, 0), "0");
+        assert_eq!(en.number(0.1, 0), "0");
+        assert_eq!(en.number(0.05, 0), "0.");
+        assert_eq!(en.number(0.09, 0), "0.");
+        assert_eq!(en.number(-0.001, 2), "-0.00");
+        assert_eq!(en.number(-0.4, 0), "-0");
+        assert_eq!(en.number(-0.0, 2), "-0.00");
+        assert_eq!(en.number(-0.0, 0), "-0");
+        assert_eq!(en.number(f64::NAN, 2), "nan");
+        assert_eq!(en.number(f64::NEG_INFINITY, 2), "-inf");
+        assert_eq!(en.number(0.005_000_000_1, 2), "0.01");
+        assert_eq!(en.number(-0.005_000_000_1, 2), "-0.00");
+        assert_eq!(en.number(2f64.powi(40), 0), "1,099,511,627,776");
+        assert_eq!(en.number(123_456_789_012_345_678_901.0, 0), "123,456,789,012,345,680,000");
+    }
+
+    #[test]
+    fn number_marks_by_setting() {
+        let v = 1_234_567.891;
+        let mut l = loc(Language::English);
+        for (setting, two, none) in [
+            (4, "1,234,567.89", "1,234,568"),
+            (5, "1.234.567,89", "1.234.568"),
+            (6, "1 234 567,89", "1 234 568"),
+            (7, "1234567,89", "1234568"),
+            (8, "1234567,89", "1234568"),
+            (9, "1 234 567.89", "1 234 568"),
+            (3, "1234567.89", "1234568"),
+            (10, "1234567.89", "1234568"),
+        ] {
+            l.settings[1] = setting;
+            assert_eq!((l.number(v, 2), l.number(v, 0)), (two.to_string(), none.to_string()), "setting {setting}");
+        }
+        assert_eq!(loc(Language::German).number(-1234.5, 1), "-1.234,5");
+        assert_eq!(loc(Language::French).number(999.0, 2), "999,00");
+        assert_eq!(loc(Language::Spanish).number(1000.0, 2), "1 000,00");
+        assert_eq!(loc(Language::Italian).number(12.345, 1), "12,3");
+        assert_eq!(loc(Language::Japanese).number(4389.83, 2), "4,389.83");
+        assert_eq!(loc(Language::German).number(f64::NAN, 2), ",an");
+        assert_eq!(loc(Language::German).number(f64::NAN, 3), "nan");
+        assert_eq!(loc(Language::German).number(f64::INFINITY, 0), "inf");
+    }
+
+    #[test]
+    fn distances_by_unit() {
+        let mut l = loc(Language::English);
+        for (k, t) in [
+            ("TXT_METER_SHORT_LOWER_CAPS", "%1s m"),
+            ("TXT_METER_LONG_LOWER_CAPS", "%1s meters"),
+            ("TXT_FEET_SHORT_LOWER_CAPS", "%1s ft"),
+            ("TXT_FEET_LONG_LOWER_CAPS", "%1s feet"),
+        ] {
+            l.add_port_string(k, t).expect("a free key");
+        }
+        assert_eq!(l.distance(328.115, 2), "328.11");
+        assert_eq!(l.distance(328.115, 0), "328");
+        assert_eq!(l.distance_with_unit(55_468.37, 2), "55,468.37 m");
+        assert_eq!(l.distance_with_unit(2349.0, 0), "2,349 m");
+        assert_eq!(l.distance_long(1.125, 2), "1.13 meters");
+        for unit in [0x23, 0x24] {
+            l.settings[6] = unit;
+            assert_eq!(l.distance(1.0, 2), "3.28");
+            assert_eq!(l.distance(100.0, 0), "328");
+            assert_eq!(l.distance_with_unit(1000.0, 2), "3,280.84 ft");
+            assert_eq!(l.distance_long(0.0, 0), "0 feet");
+        }
+        l.settings[6] = 0x26;
+        assert_eq!(l.distance(328.115, 2), "0.00");
+        assert_eq!(l.distance_with_unit(328.115, 2), "");
+        assert_eq!(l.distance_long(328.115, 0), "");
     }
 }

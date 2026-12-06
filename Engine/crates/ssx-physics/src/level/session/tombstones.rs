@@ -65,6 +65,7 @@ pub struct Tombstones {
     pub entities: Vec<Tombstone>,
     pub race_started: bool,
     start_pool: Vec<TombstoneRecord>,
+    pub loop_resets: u32,
 }
 
 impl Tombstones {
@@ -79,6 +80,7 @@ impl Tombstones {
             entities: vec![Tombstone::default(); TOMBSTONE_ENTITIES],
             race_started: false,
             start_pool: Vec::new(),
+            loop_resets: 0,
         };
         t.start_drop(def, own);
         if t.pool.is_empty() {
@@ -144,6 +146,13 @@ impl Tombstones {
     pub fn on_loop(&mut self) {
         self.pool.clear();
         self.lap += 1;
+    }
+
+    pub fn reset_in_place(&mut self) {
+        for e in &mut self.entities {
+            e.position = [HIDDEN; 3];
+        }
+        self.loop_resets += 1;
     }
 
     pub fn on_run_ended(&mut self) {
@@ -239,8 +248,11 @@ mod tests {
         assert_eq!(t.entities.len(), TOMBSTONE_ENTITIES);
         assert_eq!(t.entities[2].position, [HIDDEN; 3]);
         t.on_loop();
+        t.reset_in_place();
         t.on_race_start();
-        assert_eq!((t.lap, t.pool.len(), t.shown().count()), (2, 0, 2));
+        assert_eq!((t.lap, t.pool.len(), t.shown().count(), t.loop_resets), (2, 0, 2, 1));
+        assert!(t.entities.iter().all(|e| e.position == [HIDDEN; 3]));
+        assert_eq!(t.shown().map(|e| (e.distance_m, e.id)).collect::<Vec<_>>(), [(2044, 2044), (909, 909)]);
         t.on_run_ended();
         assert!(!t.hud_running());
         t.reset();

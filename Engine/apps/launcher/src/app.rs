@@ -41,12 +41,15 @@ pub struct Launcher {
     pub enter_page: bool,
     pub nav: crate::input::NavState,
     pub mods: ModsPage,
+    pub browse: crate::mods_browse::Browse,
+    pub mod_link: Option<String>,
     pub dlc: DlcPage,
     pub tuner: TunerPage,
     pub tu: TuPage,
     pub app_dir: PathBuf,
-    pub save_path: PathBuf,
+    pub save_path: Option<PathBuf>,
     pub save_exists: bool,
+    pub profiles: crate::profile_list::ProfilesPage,
     pub files_frame: Option<u64>,
     pub save_synced: bool,
     pub dlc_root: PathBuf,
@@ -54,6 +57,7 @@ pub struct Launcher {
     pub tu_root: PathBuf,
     pub host: crate::host::HostPage,
     pub last_page: Page,
+    pub last_online_tab: OnlineTab,
     pub update: Update,
     pub program_missing: Vec<&'static str>,
     pub gallery: Gallery,
@@ -83,7 +87,7 @@ pub struct Launcher {
     pub link_status: Option<crate::link_handler::Status>,
     pub forced_hover: Option<String>,
     pub nav_dump: Option<PathBuf>,
-    pub scripted_keys: std::collections::VecDeque<(egui::Key, bool)>,
+    pub scripted_keys: std::collections::VecDeque<crate::args::KeyStep>,
     pub scripted_pad: std::collections::VecDeque<crate::pads::PadButton>,
     pub pads: crate::pads::Pads,
     pub scripted_clicks: std::collections::VecDeque<ui::titlebar::Click>,
@@ -96,7 +100,7 @@ pub struct Launcher {
 }
 
 fn program_missing() -> Vec<&'static str> {
-    if !crate::update::install::release_build() || crate::update::from_recomplauncher() {
+    if !crate::update::install::release_build() || crate::update::managed_by_recomplauncher() {
         return Vec::new();
     }
     crate::update::install::install_dir().map(|dir| crate::update::install::missing(&dir)).unwrap_or_default()
@@ -117,7 +121,6 @@ impl Launcher {
     ) -> Self {
         gallery.attach(ctx);
         let app_dir = crate::settings::app_dir();
-        let save_path = crate::command::save_path_in(&app_dir);
         let mut app = Self {
             saved: settings.clone(),
             data_state: ssx_assets::folder::State::Missing,
@@ -139,11 +142,14 @@ impl Launcher {
             enter_page: false,
             nav: crate::input::NavState::default(),
             mods: ModsPage::default(),
+            browse: crate::mods_browse::Browse::default(),
+            mod_link: None,
             dlc: DlcPage::default(),
             tuner: TunerPage::default(),
             tu: TuPage::default(),
-            save_exists: save_path.is_file(),
-            save_path,
+            save_exists: false,
+            save_path: None,
+            profiles: Default::default(),
             files_frame: None,
             save_synced: true,
             dlc_root: DlcPage::root(&app_dir),
@@ -152,6 +158,7 @@ impl Launcher {
             app_dir,
             host: crate::host::HostPage::default(),
             last_page: Page::Play,
+            last_online_tab: OnlineTab::default(),
             update: Update::Idle,
             program_missing: program_missing(),
             gallery,
@@ -193,6 +200,7 @@ impl Launcher {
             timing: None,
         };
         app.set_data_state(data_state);
+        app.profiles.refresh(ctx, &app.app_dir);
         app.refresh_mods(ctx);
         app.refresh_dlc(ctx);
         app.refresh_tuner(ctx);
@@ -208,8 +216,78 @@ impl Launcher {
         app
     }
 
+    pub fn profiles_read(&mut self) {
+        self.save_path = self.profiles.active_save(&self.app_dir);
+        self.save_exists = self.save_path.as_ref().is_some_and(|p| p.is_file());
+    }
+
     pub fn go(&mut self, page: Page) {
         (self.page, self.cursor) = (page, MenuItem::Page(page));
+    }
+
+    pub fn browse_shown(&self) -> bool {
+        self.page == Page::Content && self.content_tab == ContentTab::Mods && self.mods_view == ModsView::Browse
+    }
+
+    pub fn browse_crumbs(&self) -> Vec<String> {
+        let mut out = vec!["CONTENT".to_string(), "MODS".to_string(), "BROWSE".to_string()];
+        if let Some(p) = self.browse.current_project() {
+            out.push(crate::mods_entries::type_info(p.kind).1.to_uppercase());
+            out.push(ssx_core::text::shown_max(&p.title, 48).to_string());
+        }
+        out
+    }
+
+    pub fn browse_up_to(&mut self, level: usize) {
+        match level {
+            0 | 1 => {
+                self.browse.close_project();
+                self.mods_view = ModsView::Installed;
+            }
+            2 => {
+                self.browse.close_project();
+            }
+            3 => {
+                let kind = self.browse.current_project().map(|p| p.kind);
+                self.browse.close_project();
+                if let Some(kind) = kind {
+                    self.browse.list.set_kind(Some(kind));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn browse_back(&mut self) -> bool {
+        if self.browse.close_project() {
+            return true;
+        }
+        self.mods_view = ModsView::Installed;
+        true
+    }
+
+    pub fn browse_turn(&mut self, step: isize) -> bool {
+        if self.browse.current_project().is_some() {
+            let tabs = self.browse.project_tabs();
+            let current = self.browse.project().map(|p| p.tab).unwrap_or_default();
+            let at = tabs.iter().position(|t| *t == current).unwrap_or(0) as isize;
+            let next = tabs[(at + step).rem_euclid(tabs.len() as isize) as usize];
+            if let Some(p) = self.browse.project.as_mut() {
+                p.tab = next;
+                p.lightbox = None;
+            }
+            self.browse.focus_section = Some(next);
+            self.browse.turned = true;
+            return true;
+        }
+        let mut kinds: Vec<Option<ssx_modindex::ProjectType>> = vec![None];
+        kinds.extend(crate::mods_entries::type_tabs().into_iter().map(|(k, _)| Some(k)));
+        let at = kinds.iter().position(|k| *k == self.browse.list.kind).unwrap_or(0) as isize;
+        let next = kinds[(at + step).rem_euclid(kinds.len() as isize) as usize];
+        self.browse.list.set_kind(next);
+        self.browse.focus_kind = Some(next);
+        self.browse.turned = true;
+        true
     }
 
     pub fn go_to_setup(&mut self) {
@@ -224,6 +302,9 @@ impl Launcher {
             Page::Content if name.eq_ignore_ascii_case(ui::TAB_MOUNT) => {
                 (self.content_tab, self.mods_view) = (ContentTab::Mods, ModsView::Mount);
             }
+            Page::Content if name.eq_ignore_ascii_case(ui::TAB_BROWSE) => {
+                (self.content_tab, self.mods_view) = (ContentTab::Mods, ModsView::Browse);
+            }
             Page::Content => self.content_tab = ContentTab::parse(name).unwrap_or(self.content_tab),
             Page::Settings => self.settings_tab = SettingsTab::parse(name).unwrap_or(self.settings_tab),
             Page::Extras => self.extras_tab = ExtrasTab::parse(name).unwrap_or(self.extras_tab),
@@ -234,6 +315,7 @@ impl Launcher {
         match self.page {
             Page::Play => return false,
             Page::Online => self.online_tab = self.online_tab.turned(step),
+            Page::Content if self.browse_shown() => return self.browse_turn(step),
             Page::Content => self.content_tab = self.content_tab.turned(step),
             Page::Settings => self.settings_tab = self.settings_tab.turned(step),
             Page::Extras => self.extras_tab = self.extras_tab.turned(step),
@@ -302,8 +384,32 @@ impl Launcher {
         }
     }
 
+    pub fn play_profile(&self) -> Result<ssx_assets::profiles::ProfileId, String> {
+        if let Some((id, _)) = self.profiles.active() {
+            return Ok(id.clone());
+        }
+        match self.profiles.snapshot.as_ref().map(|s| &s.list) {
+            Some(Err(e)) => Err(format!("the profiles cannot be used: see Online, Profile & links ({e})")),
+            _ => Err("the profiles are still being read; try again".to_owned()),
+        }
+    }
+
+    pub fn start_game(
+        &mut self,
+        ctx: &egui::Context,
+        with: impl FnOnce(&Settings, &ssx_assets::profiles::ProfileId) -> Invocation,
+    ) {
+        match self.play_profile() {
+            Ok(id) => {
+                let game = with(&self.settings, &id);
+                self.start(ctx, &game, Program::Game);
+            }
+            Err(why) => self.launch_error = Some(format!("not started: {why}")),
+        }
+    }
+
     pub fn play(&mut self, ctx: &egui::Context) {
-        let game = command::game(&self.settings, &self.settings.big_root());
-        self.start(ctx, &game, Program::Game);
+        let big = self.settings.big_root();
+        self.start_game(ctx, |s, id| command::game(s, &big, Some(id)));
     }
 }

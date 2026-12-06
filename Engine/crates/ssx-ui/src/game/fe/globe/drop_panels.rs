@@ -253,14 +253,13 @@ pub(super) fn rival_value(loc: &mut crate::game::loc::Localization, kind: u32, v
     match kind {
         0 if flag => format!("{} {}", loc.race_time(value), loc.text("TXT_RANK_TIME_ABBR")),
         0 => loc.race_time(value),
-        1 => loc.int(i64::from(value)),
-        2 if flag => loc.distance_with_unit(f64::from(value as f32 / 1000.0)),
-        2 => loc.distance(f64::from(value as f32 / 1000.0)),
+        1 => loc.abbreviated_int(value),
+        2 => crate::game::leaderboard::distance_mm(loc, value, flag),
         _ => String::new(),
     }
 }
 
-pub(super) fn write_rival_panel(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
+pub fn write_rival_panel(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
     use crate::game::values::{RivalPanel, UiValue};
     let Some(e) = fe.career.event(drop) else { return };
     let own = fe.profile.explore_scores.get(&drop).map(|s| s.score).filter(|&s| s != u32::MAX);
@@ -282,6 +281,7 @@ pub(super) fn write_rival_panel(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
         reward_heading: loc.text("TXT_EXPLORE_REWARD_COLON"),
         reward_value: loc.currency(reward, true),
         rival_name: String::new(),
+        target: value,
         reward: reward as i32,
         visible: true,
         personal_best: true,
@@ -295,6 +295,20 @@ pub(super) fn write_rival_panel(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
 #[cfg(test)]
 mod tests {
     use super::point_of;
+
+    #[test]
+    fn the_score_to_beat_has_two_decimals() {
+        use super::rival_value;
+        use crate::game::loc::{Language, Localization};
+        let mut loc = Localization::empty(Language::English);
+        loc.add_port_string("TXT_METER_SHORT_LOWER_CAPS", "%1s m").expect("a free key");
+        assert_eq!(rival_value(&mut loc, 2, 328_110, true), "328.11 m");
+        assert_eq!(rival_value(&mut loc, 2, 55_468_370, true), "55,468.37 m");
+        assert_eq!(rival_value(&mut loc, 2, 100_005, false), "100.00");
+        assert_eq!(rival_value(&mut loc, 1, 123_456, true), "123,456");
+        assert_eq!(rival_value(&mut loc, 2, u32::MAX, true), "TXT_N_A");
+        assert_eq!(rival_value(&mut loc, 3, 328_110, true), "");
+    }
     use ssx_assets::career::data::Drop;
     use ssx_assets::career::{CareerDb, DropType, Event, Peak};
     use ssx_formats::attrib::fnv1;

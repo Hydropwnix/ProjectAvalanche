@@ -17,6 +17,8 @@ use crate::ride::Ride;
 pub mod device;
 pub mod frontend;
 pub mod map;
+#[cfg(feature = "scripts")]
+pub(crate) mod script_song;
 
 const RATE: u32 = ssx_assets::pathfinder::SAMPLE_RATE;
 
@@ -38,10 +40,49 @@ struct Shared {
 struct MusicBus {
     shared: Arc<Mutex<Shared>>,
     script_song: bool,
+    #[cfg(feature = "scripts")]
+    player: script_song::ScriptSlot,
+    #[cfg(feature = "scripts")]
+    dd: bool,
 }
 
 impl MusicSource for MusicBus {
     fn render(&mut self, out: &mut [f32]) {
+        #[cfg(feature = "scripts")]
+        {
+            let slot = self.player.clone();
+            let held = self.dd;
+            let had =
+                script_song::render_bus(&slot, script_song::Owner::Level, held, out, &mut |o| self.render_game(o));
+            self.script_song |= had;
+        }
+        #[cfg(not(feature = "scripts"))]
+        self.render_game(out);
+    }
+
+    fn render_pathfinder(&mut self, out: &mut [f32]) {
+        out.fill(0.0);
+        let Ok(mut s) = self.shared.lock() else { return };
+        let volume = s.volume;
+        if let Engine::Dd(dd) = &mut s.engine {
+            dd.music.render(out);
+            for x in out {
+                *x *= volume;
+            }
+        }
+    }
+
+    fn finished(&self) -> bool {
+        self.finished_game()
+    }
+
+    fn script_song(&self) -> bool {
+        self.script_song
+    }
+}
+
+impl MusicBus {
+    fn render_game(&mut self, out: &mut [f32]) {
         out.fill(0.0);
         let Ok(mut s) = self.shared.lock() else { return };
         #[cfg(feature = "scripts")]
@@ -49,16 +90,15 @@ impl MusicSource for MusicBus {
             self.script_song = s.level.is_some();
         }
         let volume = s.volume;
-        match &mut s.engine {
-            Engine::Dd(dd) => dd.music.render(out),
-            Engine::Licensed(lm) => lm.render(out, ssx_assets::musicbox::MUSIC_SUBMIX_LEVEL),
-        }
-        for x in out {
-            *x *= volume;
+        if let Engine::Licensed(lm) = &mut s.engine {
+            lm.render(out, ssx_assets::musicbox::MUSIC_SUBMIX_LEVEL);
+            for x in out {
+                *x *= volume;
+            }
         }
     }
 
-    fn finished(&self) -> bool {
+    fn finished_game(&self) -> bool {
         let Ok(s) = self.shared.lock() else { return true };
         #[cfg(feature = "scripts")]
         let mut s = s;
@@ -73,16 +113,14 @@ impl MusicSource for MusicBus {
         }
         done
     }
-
-    fn script_song(&self) -> bool {
-        self.script_song
-    }
 }
 
 #[derive(Resource, Clone)]
 pub struct GameAudio {
     queue: MixQueue,
     back: Back,
+    #[cfg(feature = "scripts")]
+    pub(crate) player: script_song::Player,
 }
 
 impl GameAudio {
@@ -134,7 +172,12 @@ pub fn output(app: &mut App) -> GameAudio {
     }
     let (queue, inbox) = mix_queue();
     let (tx, rx) = sfx_queue::queue();
-    let g = GameAudio { queue, back: Back(tx) };
+    let g = GameAudio {
+        queue,
+        back: Back(tx),
+        #[cfg(feature = "scripts")]
+        player: script_song::Player::new(),
+    };
     app.insert_resource(g.clone()).insert_resource(AudioReplies(Mutex::new(rx))).add_systems(First, apply_replies);
     match Output::start(OutputMix::new(None, RATE, None), inbox, None, Scheduling::Audio) {
         Ok(output) => {
@@ -154,6 +197,7 @@ pub struct Music {
     game: GameAudio,
     dd: bool,
     last_steps: u64,
+    set_up: bool,
     verbose: bool,
     scope: AudioScope,
     race: Option<RaceType>,
@@ -277,13 +321,34 @@ pub fn start_level(world: &mut World, level: Option<MusicLevel>, drop_key: Optio
         restart_in: None,
         log_from: 0,
     }));
-    let (bus, remix_type) = (MusicBus { shared: shared.clone(), script_song: false }, l.remix_type);
+    let bus = MusicBus {
+        shared: shared.clone(),
+        script_song: false,
+        #[cfg(feature = "scripts")]
+        player: game.player.slot.clone(),
+        #[cfg(feature = "scripts")]
+        dd,
+    };
+    let remix_type = l.remix_type;
+    #[cfg(feature = "scripts")]
+    let player = game.player.clone();
     game.post(move |m, _| {
+        #[cfg(feature = "scripts")]
+        player.own(script_song::Owner::Level);
         discard(m.music.replace(Box::new(bus)));
         (m.remix_event_type, m.swapped) = (remix_type, true);
     });
     world.insert_resource(RemixEventType(remix_type));
-    world.insert_resource(Music { dd, shared, game, last_steps: 0, verbose: l.verbose, scope: l.scope, race: l.race });
+    world.insert_resource(Music {
+        dd,
+        shared,
+        game,
+        last_steps: 0,
+        set_up: false,
+        verbose: l.verbose,
+        scope: l.scope,
+        race: l.race,
+    });
 }
 
 pub fn end_level(world: &mut World) {
@@ -300,7 +365,11 @@ pub fn end_level(world: &mut World) {
     if !world.contains_resource::<frontend::FrontEndAudio>()
         && let Some(g) = world.get_resource::<GameAudio>()
     {
-        g.post(|m, _| {
+        #[cfg(feature = "scripts")]
+        let player = g.player.clone();
+        g.post(move |m, _| {
+            #[cfg(feature = "scripts")]
+            player.own(script_song::Owner::None);
             discard(m.music.take());
             m.remix_event_type = 1;
         });
@@ -490,7 +559,8 @@ fn drive_music(
     }
     let steps = ride.as_ref().map_or(0, |r| r.steps);
     let respawned = steps < music.last_steps;
-    let setup = steps > 0 && music.last_steps == 0;
+    let setup = ride.is_some() && (!music.set_up || respawned);
+    music.set_up |= setup;
     music.last_steps = steps;
     acc.0 += time.delta_secs();
     let shared = music.shared.clone();

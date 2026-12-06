@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "ssx-script-check"
+path = "src/bin/ssx_script_check.rs"
+
 [features]
 wire = ["dep:ssx-net-proto"]
 

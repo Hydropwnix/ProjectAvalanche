@@ -59,6 +59,7 @@ impl FrontEnd {
             ava::hub::DP_MENU | ava::hub::DP_INDEX if self.ava.hub.active => ava::hub::build(self, cx, dp),
             ava::credits::DP => Some(ava::credits::build(self, cx, loc)),
             d if d.starts_with("dp_ava_maps") && self.ava.maps.active => ava::maps::build(self, cx, loc, d),
+            d if d.starts_with("dp_ava_modmenu") && self.ava.mods.active => ava::mods::build(self, cx, loc, d),
             d if d.starts_with("dp_ava_opt") => ava::options::build(self, cx, loc, d),
             #[cfg(feature = "net")]
             d if d.starts_with("dp_ava_browser") && self.ava.browser.active => ava::browser::build(self, cx, loc, d),

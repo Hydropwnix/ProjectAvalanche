@@ -14,6 +14,14 @@ use crate::limits::{
 use crate::path::check_package_path;
 use crate::version::{Dependency, Version};
 
+pub mod actions;
+pub mod permissions;
+pub mod settings_ui;
+
+pub use actions::Action;
+pub use permissions::{DEFAULT_ABILITIES, DEFAULT_ABILITIES_1, Declarations, FileKind, Permissions};
+pub use settings_ui::{ControlKind, SettingControl, SettingsPage};
+
 pub const MANIFEST_FILE: &str = "resource.toml";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -96,13 +104,6 @@ pub struct Dependencies {
     pub provide: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Permissions {
-    #[serde(default)]
-    pub request: Vec<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub resource: Resource,
@@ -116,6 +117,8 @@ pub struct Manifest {
     pub dependencies: Dependencies,
     pub permissions: Permissions,
     pub settings: toml::Table,
+    pub settings_ui: Option<SettingsPage>,
+    pub actions: Vec<Action>,
     pub positions: Positions,
 }
 
@@ -129,6 +132,8 @@ pub struct Positions {
     pub files: (usize, usize),
     pub shaders: (usize, usize),
     pub actionscript: (usize, usize),
+    pub permissions: (usize, usize),
+    pub actions: (usize, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,8 +207,9 @@ struct RawManifest {
     shaders: Option<Spanned<Shaders>>,
     actionscript: Option<Spanned<ActionScript>>,
     dependencies: Option<RawDependencies>,
-    permissions: Option<Spanned<Permissions>>,
+    permissions: Option<Spanned<permissions::RawPermissions>>,
     settings: Option<Spanned<toml::Table>>,
+    actions: Option<Spanned<actions::RawActions>>,
 }
 
 pub fn line_col(text: &str, at: usize) -> (usize, usize) {
@@ -308,6 +314,67 @@ fn text_block(t: &str, max: usize) -> bool {
 
 fn rspan_of(a: &[Spanned<String>], b: &[Spanned<String>]) -> Range<usize> {
     a.first().or_else(|| b.first()).map_or(0..0, Spanned::span)
+}
+
+fn permissions_of(c: &mut Checker, p: Spanned<permissions::RawPermissions>, api: u32) -> Permissions {
+    let span = p.span();
+    let raw = p.into_inner();
+    if raw.request.len() > MAX_LIST || !raw.request.iter().all(|q| valid_permission(q)) {
+        let message = format!("[permissions] request: at most {MAX_LIST} names of `[A-Za-z0-9_.-]`, 1 to 128 bytes");
+        c.error(span.clone(), message);
+    }
+    let level2 = |c: &mut Checker, key: &str, at: Range<usize>| {
+        if api < 2 {
+            c.error(at, format!("[permissions] {key}: a declaration of API level 2 (this package states api = {api})"));
+        }
+    };
+    let mut files = Vec::new();
+    if let Some(list) = &raw.files {
+        level2(c, "files", list.span());
+        for k in list.get_ref() {
+            if files.contains(k.get_ref()) {
+                c.error(k.span(), format!("[permissions] files: {} is named twice", k.get_ref().name()));
+            } else {
+                files.push(*k.get_ref());
+            }
+        }
+        files.sort();
+    }
+    for (key, v) in [("career", &raw.career), ("rules", &raw.rules), ("textures", &raw.textures)] {
+        if let Some(v) = v {
+            level2(c, key, v.span());
+        }
+    }
+    Permissions {
+        request: raw.request,
+        files,
+        career: raw.career.is_some_and(|v| *v.get_ref()),
+        rules: raw.rules.is_some_and(|v| *v.get_ref()),
+        textures: raw.textures.is_some_and(|v| *v.get_ref()),
+    }
+}
+
+fn settings_page(c: &mut Checker, text: &str, settings: &mut toml::Table) -> Option<SettingsPage> {
+    let ui = settings.remove("ui");
+    let doc: settings_ui::UiDoc = match toml::from_str(text) {
+        Ok(d) => d,
+        Err(e) => {
+            let at = e.span().unwrap_or(0..0);
+            c.error(at, format!("[settings.ui]: {}", ssx_core::text::message(e.message())));
+            return None;
+        }
+    };
+    let raw = doc.settings.and_then(|s| s.ui);
+    let Some(raw) = raw else {
+        c.error(0..0, format!("[settings.ui]: expected a table of controls, got {:?}", ui.map(|v| v.type_str())));
+        return None;
+    };
+    let mut errors = Vec::new();
+    let page = settings_ui::build(&raw, settings, &mut |at, m| errors.push((at, m)));
+    for (at, m) in errors {
+        c.error(at, m);
+    }
+    Some(page)
 }
 
 fn valid_permission(p: &str) -> bool {
@@ -480,20 +547,27 @@ impl Manifest {
                 }
             }
         }
+        let api = *r.api.get_ref();
         let permissions = raw.permissions.map_or_else(Permissions::default, |p| {
-            let list = &p.get_ref().request;
-            if list.len() > MAX_LIST || !list.iter().all(|q| valid_permission(q)) {
-                let message =
-                    format!("[permissions] request: at most {MAX_LIST} names of `[A-Za-z0-9_.-]`, 1 to 128 bytes");
-                c.error(p.span(), message);
-            }
-            p.into_inner()
+            positions.permissions = at(p.span());
+            permissions_of(&mut c, p, api)
         });
-        let settings = raw.settings.map_or_else(toml::Table::new, |t| {
+        let mut settings = raw.settings.map_or_else(toml::Table::new, |t| {
             if table_depth(t.get_ref()) > MAX_TOML_DEPTH {
                 c.error(t.span(), format!("[settings]: nested deeper than {MAX_TOML_DEPTH}"));
             }
             t.into_inner()
+        });
+        let settings_ui =
+            if api >= 2 && settings.contains_key("ui") { settings_page(&mut c, text, &mut settings) } else { None };
+        let actions = raw.actions.as_ref().map_or_else(Vec::new, |a| {
+            positions.actions = at(a.span());
+            let mut errors = Vec::new();
+            let out = actions::build(a.get_ref(), a.span(), api, &mut |at, m| errors.push((at, m)));
+            for (at, m) in errors {
+                c.error(at, m);
+            }
+            out
         });
         let mut refs = std::mem::take(&mut c.refs);
         refs.sort_by_key(|(_, span)| span.start);
@@ -542,6 +616,8 @@ impl Manifest {
             dependencies,
             permissions,
             settings,
+            settings_ui,
+            actions,
             positions,
         })
     }

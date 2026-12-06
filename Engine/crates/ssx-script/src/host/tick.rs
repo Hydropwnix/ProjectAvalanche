@@ -35,6 +35,8 @@ impl ScriptHost {
         self.run_timers(now, budget);
         self.run_queues(budget);
         self.flush_stores(now);
+        self.files_tick(now);
+        self.look_tick(now);
         self.account();
         self.settle();
     }
@@ -124,6 +126,13 @@ impl ScriptHost {
 
     fn flush_stores(&self, now: Duration) {
         let mut w = self.shared.lock();
+        if let Some(book) = w.book.clone().filter(|_| w.own_book) {
+            for (name, line) in book.flush() {
+                if let Some(p) = w.packages.get(&name) {
+                    p.vm.note(line);
+                }
+            }
+        }
         let every = self.shared.limits.storage.flush_every;
         let World { packages, writer, .. } = &mut *w;
         let Some(writer) = writer else { return };

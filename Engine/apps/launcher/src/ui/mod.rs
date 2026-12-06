@@ -138,6 +138,7 @@ pub enum ModsView {
     #[default]
     Installed,
     Mount,
+    Browse,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,6 +202,7 @@ pub fn tab_names(page: Page) -> &'static [&'static str] {
 }
 
 pub const TAB_MOUNT: &str = "mount";
+pub const TAB_BROWSE: &str = "browse";
 
 #[cfg(test)]
 mod tests {

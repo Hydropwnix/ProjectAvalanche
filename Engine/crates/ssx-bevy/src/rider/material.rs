@@ -13,7 +13,9 @@ use bevy::render::view::ExtractedView;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 
+use crate::render::hooks::runtime::{HookedMaterial, PipelineEntries};
 use crate::render::shadows::{ShadowPassKey, specialize_shadow_pass};
+use ssx_content::shader::look::{ENTRIES, Look, NO_SLOT, UNIFORM_VECTORS};
 
 use crate::render::lighting::game::GameLightUniform;
 
@@ -65,7 +67,16 @@ impl Plugin for CharacterMaterialPlugin {
         embedded_asset!(app, "character.wesl");
         bevy::shader::load_shader_library!(app, "character_normal.wesl");
         embedded_asset!(app, "character_gbuffer.wesl");
-        app.add_plugins(MaterialPlugin::<CharacterMaterial>::default());
+        app.add_plugins(MaterialPlugin::<CharacterMaterial>::default())
+            .add_systems(Update, crate::render::hooks::runtime::follow_hooks::<CharacterMaterial>);
+        let no_mask = Image::new_fill(
+            bevy::render::render_resource::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            &[0, 0, 0, 255],
+            bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::default(),
+        );
+        let _ = app.world_mut().resource_mut::<Assets<Image>>().insert(NO_PART_MASK.id(), no_mask);
         let frame = CharacterFrame::default();
         let _ = app
             .world_mut()
@@ -146,6 +157,10 @@ impl Default for CharacterFrame {
     }
 }
 
+pub(crate) fn idle_frame_bytes() -> [u8; 48] {
+    CharacterFrame::default().bytes()
+}
+
 impl CharacterFrame {
     fn bytes(&self) -> [u8; 48] {
         let mut out = [0; 48];
@@ -214,8 +229,47 @@ fn upload_rider_frame(
     }
 }
 
+pub const NO_PART_MASK: Handle<Image> = uuid_handle!("6c1d8e42-3b9f-4a57-8e0d-2f7a91c4b6e3");
+
+#[derive(Clone, Copy, Debug, PartialEq, Reflect, ShaderType)]
+pub struct CharacterLook {
+    pub info: Vec4,
+    pub colour: [Vec4; ENTRIES],
+    pub finish: [Vec4; ENTRIES],
+    pub glow: [Vec4; ENTRIES],
+}
+
+impl CharacterLook {
+    pub fn of(u: &[[f32; 4]; UNIFORM_VECTORS]) -> Self {
+        let entries = |at: usize| std::array::from_fn(|k| Vec4::from_array(u[at + k]));
+        CharacterLook {
+            info: Vec4::from_array(u[0]),
+            colour: entries(1),
+            finish: entries(1 + ENTRIES),
+            glow: entries(1 + 2 * ENTRIES),
+        }
+    }
+
+    pub fn none(slot: u32) -> Self {
+        Self::of(&Look::default().uniform(false, &[[0.0; 4]; 3], slot))
+    }
+}
+
+impl Default for CharacterLook {
+    fn default() -> Self {
+        Self::none(NO_SLOT)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
+pub struct CharacterKey {
+    pub shadow: ShadowPassKey,
+    pub hook: Option<u64>,
+    pub hook_epoch: u64,
+}
+
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-#[bind_group_data(ShadowPassKey)]
+#[bind_group_data(CharacterKey)]
 pub struct CharacterExtension {
     #[uniform(100)]
     pub light: GameLightUniform,
@@ -242,13 +296,42 @@ pub struct CharacterExtension {
     #[storage(121, read_only)]
     pub frame: Handle<ShaderBuffer>,
     pub shadow_pass: ShadowPassKey,
+    #[uniform(108)]
+    pub look: CharacterLook,
+    #[texture(109)]
+    pub part_mask: Handle<Image>,
+    pub hook: Option<u64>,
+    pub hook_wanted: Option<(u64, String)>,
+    pub hook_epoch: u64,
 }
 
-impl From<&CharacterExtension> for ShadowPassKey {
+impl From<&CharacterExtension> for CharacterKey {
     fn from(e: &CharacterExtension) -> Self {
-        e.shadow_pass
+        CharacterKey { shadow: e.shadow_pass, hook: e.hook, hook_epoch: e.hook_epoch }
     }
 }
+
+impl HookedMaterial for CharacterMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.extension.hook_wanted.as_ref()
+    }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.extension.hook, self.extension.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.extension.hook = hook;
+        self.extension.hook_epoch = epoch;
+    }
+}
+
+const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
+    fragment: "rider/character.wesl",
+    vertex: "render/lighting/game_vertex.wesl",
+    prepass_vertex: "render/objects/object_prepass.wesl",
+    prepass_fragment: "rider/character_gbuffer.wesl",
+};
 
 impl MaterialExtension for CharacterExtension {
     fn vertex_shader() -> ShaderRef {
@@ -269,9 +352,12 @@ impl MaterialExtension for CharacterExtension {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        specialize_shadow_pass(descriptor, key.mesh_key, key.bind_group_data);
+        specialize_shadow_pass(descriptor, key.mesh_key, key.bind_group_data.shadow);
         crate::render::gbuffer::specialize_main_pass(descriptor);
         crate::render::lighting::game::specialize_game_vertex(descriptor, 100);
+        if let Some(hash) = key.bind_group_data.hook {
+            crate::render::hooks::runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
+        }
         Ok(())
     }
 }

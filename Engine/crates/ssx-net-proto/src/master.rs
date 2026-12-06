@@ -13,8 +13,8 @@ use crate::join::MAX_BUILD_BYTES;
 use crate::keys::{KEY_SIZE, ServerKey, ServerSecret, from_hex, to_hex};
 use crate::name::server_name;
 
-pub const HEARTBEAT_VERSION: u32 = 3;
-pub const LIST_VERSION: u32 = 3;
+pub const HEARTBEAT_VERSION: u32 = 4;
+pub const LIST_VERSION: u32 = 4;
 pub const BLOCKLIST_VERSION: u32 = 1;
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
@@ -173,6 +173,8 @@ pub struct Heartbeat {
     pub contact: String,
     pub leaving: bool,
     pub resources: crate::resources::ResourceSummary,
+    #[serde(deserialize_with = "crate::info::present")]
+    pub title_update: Option<crate::title_update::TitleUpdate>,
 }
 
 // PORT(choice): a region of 1 to 32 and up to 8 tags of 1 to 24 characters of a-z, 0-9 and `-` (FiveM's tags are free
@@ -384,7 +386,7 @@ pub fn address_text(ip: IpAddr) -> String {
 // PORT(choice): 10 000 servers (MTA's master lists a few thousand servers, FiveM's up to about 30 000); tuning: the
 // size of real masters' lists; the original has no master server.
 pub const MAX_LIST_SERVERS: usize = 10_000;
-pub const MAX_LIST_ENTRY_BYTES: usize = 2304;
+pub const MAX_LIST_ENTRY_BYTES: usize = 2432;
 pub const MAX_LIST_BYTES: usize = 64 + MAX_LIST_SERVERS * (MAX_LIST_ENTRY_BYTES + 1);
 pub const MAX_BLOCKLIST_ENTRIES: usize = 100_000;
 pub const MAX_BLOCKLIST_BYTES: usize = 8 * 1024 * 1024;
@@ -410,6 +412,8 @@ pub struct ListedServer {
     pub info_version: u32,
     pub info_hash: String,
     pub resources: crate::resources::ResourceSummary,
+    #[serde(deserialize_with = "crate::info::present")]
+    pub title_update: Option<crate::title_update::TitleUpdate>,
 }
 
 fn lower_hex(text: &str, what: &str) -> Result<[u8; KEY_SIZE], String> {
@@ -707,6 +711,10 @@ pub fn heartbeat_against_info(beat: &Heartbeat, key: &ServerKey, info: &ServerIn
     }
     if info.tags != beat.tags {
         return differs("tags", &info.tags, &beat.tags);
+    }
+    if info.title_update != beat.title_update {
+        let text = |s: &Option<crate::title_update::TitleUpdate>| crate::title_update::state_text(s.as_ref());
+        return differs("title update", &text(&info.title_update), &text(&beat.title_update));
     }
     None
 }

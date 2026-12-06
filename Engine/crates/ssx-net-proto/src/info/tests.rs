@@ -24,6 +24,7 @@ fn info() -> ServerInfo {
         region: "eu-central".into(),
         tags: vec!["race".into(), "no-rewinds".into()],
         icon: "ab".repeat(32),
+        title_update: None,
     }
 }
 
@@ -155,8 +156,33 @@ fn a_map_reads_with_an_empty_drop_and_its_rules() {
         gamemode: Some(wide_gamemode),
         ..map
     };
-    let wide = ServerInfo { map: Some(long), description: "ÿ".repeat(MAX_DESCRIPTION_CHARS), ..good };
+    let title_update = Some(crate::TitleUpdate::new(u32::MAX, [0xFF; 32]).unwrap());
+    let wide = ServerInfo { map: Some(long), description: "ÿ".repeat(MAX_DESCRIPTION_CHARS), title_update, ..good };
     let escaped = wide.to_json().replace('ÿ', "\\u00ff");
     assert!(escaped.len() <= MAX_INFO_BYTES, "{}", escaped.len());
     assert_eq!(ServerInfo::from_json(escaped.as_bytes()), Ok(wide));
+}
+
+#[test]
+fn the_title_update_is_stated_and_read_strictly() {
+    let tu = crate::TitleUpdate::new(0x0302, [0xA1; 32]).unwrap();
+    let good = ServerInfo { title_update: Some(tu), ..info() };
+    assert_eq!(ServerInfo::from_json(good.to_json().as_bytes()), Ok(good.clone()));
+    let json = good.to_json();
+    let member = format!("\"title_update\":{{\"version\":770,\"id\":\"{}\"}}", "a1".repeat(32));
+    assert!(json.contains(&member), "{json}");
+    let none = info().to_json();
+    assert!(none.contains("\"title_update\":null"), "{none}");
+    let cases = [
+        none.replacen(",\"title_update\":null", "", 1),
+        json.replacen("\"version\":770", "\"version\":0", 1),
+        json.replacen(&"a1".repeat(32), &"A1".repeat(32), 1),
+        json.replacen(&"a1".repeat(32), &"a1".repeat(33), 1),
+        json.replacen(&member, "\"title_update\":\"3.02\"", 1),
+        json.replacen(&member, "\"title_update\":false", 1),
+        json.replacen("\"version\":770", "\"version\":770,\"build\":1", 1),
+    ];
+    for bad in cases {
+        assert!(ServerInfo::from_json(bad.as_bytes()).is_err(), "{bad}");
+    }
 }

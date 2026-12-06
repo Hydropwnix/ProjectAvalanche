@@ -27,6 +27,7 @@ pub mod particles;
 pub mod presets;
 mod records;
 pub mod resolve;
+pub mod runtime;
 mod script_audio;
 pub mod server;
 pub mod store;
@@ -128,8 +129,11 @@ pub fn catalogue(dirs: &DataDirs<'_>, only: Option<Kind>) -> Result<Ids> {
         Kind::Track,
         Kind::Drop,
         Kind::Event,
+        Kind::Range,
+        Kind::Peak,
         Kind::Lighting,
         Kind::Postfx,
+        Kind::Store,
     ];
     if vault_kinds.iter().any(|&k| want(k)) {
         records::add(&mut c, dirs.big, &want)?;
@@ -157,7 +161,7 @@ impl Ids {
     }
 }
 
-pub fn run_ids(data: &Path, kind: Option<&str>, grep: Option<&str>, out: Option<&Path>) -> Result<()> {
+pub fn run_ids(data: &Path, kind: Option<&str>, grep: Option<&str>, out: Option<&Path>, detail: bool) -> Result<()> {
     let only = match kind {
         Some(k) => Some(Kind::parse(k).ok_or_else(|| anyhow::anyhow!("unknown kind {k:?}"))?),
         None => None,
@@ -180,12 +184,12 @@ pub fn run_ids(data: &Path, kind: Option<&str>, grep: Option<&str>, out: Option<
         }
     };
     writeln!(report, "{} ids in {:.1} s", ids.rows.len(), start.elapsed().as_secs_f32())?;
-    for i in &ids.info {
+    for i in ids.info.iter().filter(|_| detail) {
         writeln!(report, "  {i}")?;
     }
     for k in Kind::ALL.into_iter().filter(|&k| only.is_none_or(|o| o == k)) {
         writeln!(report, "  {:<10} {:>6}", k.as_str(), ids.count(k))?;
-        for n in ids.notes.get(&k).into_iter().flatten() {
+        for n in ids.notes.get(&k).into_iter().flatten().filter(|_| detail) {
             writeln!(report, "             {n}")?;
         }
     }

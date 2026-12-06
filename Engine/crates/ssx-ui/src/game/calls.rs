@@ -9,12 +9,21 @@ impl GameUi {
             }
         }
         let mut nav_events = Vec::new();
-        let mut env = fe::FeEnv { values: &mut self.values, loc: &mut self.loc, nav_events: &mut nav_events };
+        let mut env = fe::FeEnv {
+            values: &mut self.values,
+            loc: &mut self.loc,
+            nav_events: &mut nav_events,
+            nav_idle: self.nav.idle(),
+        };
         f(front, &mut env);
         self.game_actions(&mut nav_events);
         for e in nav_events {
             self.nav.raise(&e);
         }
+    }
+
+    pub(super) fn host(&mut self) -> Option<&mut dyn crate::avm1::NativeHost> {
+        Some(self)
     }
 
     pub(super) fn take_calls(&mut self, cx: &mut Ctx) {
@@ -23,41 +32,8 @@ impl GameUi {
                 args.iter().map(|v| cx.to_string(v).map(|s| s.to_string()).unwrap_or_default()).collect();
             let s = |i: usize| -> String { strings.get(i).cloned().unwrap_or_default() };
             match (object, method) {
-                ("LocalDataStore", "BindData") => {
-                    let (path, name) = (s(0), s(1));
-                    let Some(binding) = self.store.binding(&name) else {
-                        self.stats.binds.insert(name, String::new());
-                        continue;
-                    };
-                    self.stats.binds.insert(name, binding.clone());
-                    if binding == fe::boot::ESRB_BINDING {
-                        self.stats.taken.insert(binding, "bootflow".into());
-                        self.fe_call(|front, _| fe::boot::bind(front, true));
-                        continue;
-                    }
-                    let clip = Clip::bind(cx, &path);
-                    let mut nav_events = Vec::new();
-                    let mut env = HudEnv {
-                        values: &mut self.values,
-                        loc: &mut self.loc,
-                        event_type: self.event_type,
-                        sounds: &mut self.sounds,
-                        nav_events: &mut nav_events,
-                        gear: self.gear,
-                    };
-                    if self.hud.bind(cx, &mut env, &binding, clip) {
-                        self.stats.taken.insert(binding.clone(), "hud".into());
-                    }
-                }
-                ("LocalDataStore", "UnbindData") => {
-                    if let Some(binding) = self.store.binding_any(&s(1)) {
-                        if binding == fe::boot::ESRB_BINDING {
-                            self.fe_call(|front, _| fe::boot::bind(front, false));
-                        } else {
-                            self.hud.unbind(&binding);
-                        }
-                    }
-                }
+                ("LocalDataStore", "BindData") => self.bind_data(cx, &s(0), s(1)),
+                ("LocalDataStore", "UnbindData") => self.unbind_data(&s(1)),
                 ("LocalDataStore", "Subscribe") => {
                     let (path, name) = (s(0), s(1));
                     let ok = self.store.subscribe(&path, &name);
@@ -143,7 +119,44 @@ impl GameUi {
         }
     }
 
+    fn bind_data(&mut self, cx: &mut Ctx, path: &str, name: String) {
+        let Some(binding) = self.store.binding(&name) else {
+            self.stats.binds.insert(name, String::new());
+            return;
+        };
+        self.stats.binds.insert(name, binding.clone());
+        if binding == fe::boot::ESRB_BINDING {
+            self.stats.taken.insert(binding, "bootflow".into());
+            self.fe_call(|front, _| fe::boot::bind(front, true));
+            return;
+        }
+        let clip = Clip::bind(cx, path);
+        let mut nav_events = Vec::new();
+        let mut env = HudEnv {
+            values: &mut self.values,
+            loc: &mut self.loc,
+            event_type: self.event_type,
+            sounds: &mut self.sounds,
+            nav_events: &mut nav_events,
+            gear: self.gear,
+        };
+        if self.hud.bind(cx, &mut env, &binding, clip) {
+            self.stats.taken.insert(binding.clone(), "hud".into());
+        }
+    }
+
+    fn unbind_data(&mut self, name: &str) {
+        if let Some(binding) = self.store.binding_any(name) {
+            if binding == fe::boot::ESRB_BINDING {
+                self.fe_call(|front, _| fe::boot::bind(front, false));
+            } else {
+                self.hud.unbind(&binding);
+            }
+        }
+    }
+
     pub(super) fn hud_constructed(&mut self) {
+        self.hud.scoring = hud::scoring::Scoring::construct(&mut self.values);
         self.values.set_bool(fe::pause::PAUSE_IS_EXITING_BE, false);
         let drop = self.fe.as_ref().map_or(self.nav.drop_key, |f| f.current_drop);
         if drop == tutorial::TUTORIAL_HUD_DROP {
@@ -195,7 +208,8 @@ impl GameUi {
                 continue;
             };
             self.stats.actions.push(format!("game action {name} → {action} ({provider})"));
-            let mut fenv = fe::FeEnv { values: &mut self.values, loc: &mut self.loc, nav_events };
+            let mut fenv =
+                fe::FeEnv { values: &mut self.values, loc: &mut self.loc, nav_events, nav_idle: self.nav.idle() };
             fe.action(&mut fenv, &provider, &action, &param);
         }
     }
@@ -229,6 +243,26 @@ impl GameUi {
             let obj = Value::Object(cx.new_object());
             let _ = cx.set_member(&obj, "locString", Value::str(&text));
             invoke_path(cx, &format!("{}.ResourceAcquired", r.path), &[Value::str(&r.tag), obj]);
+        }
+    }
+}
+
+impl crate::avm1::NativeHost for GameUi {
+    fn call(&mut self, cx: &mut Ctx, object: &'static str, method: &'static str, args: &[Value]) -> bool {
+        let mut s =
+            |i: usize| args.get(i).and_then(|v| cx.to_string(v).ok()).map(|s| s.to_string()).unwrap_or_default();
+        match (object, method) {
+            ("LocalDataStore", "BindData") => {
+                let (path, name) = (s(0), s(1));
+                self.bind_data(cx, &path, name);
+                true
+            }
+            ("LocalDataStore", "UnbindData") => {
+                let name = s(1);
+                self.unbind_data(&name);
+                true
+            }
+            _ => false,
         }
     }
 }

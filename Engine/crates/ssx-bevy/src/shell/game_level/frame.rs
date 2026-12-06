@@ -4,8 +4,8 @@ use ssx_ui::game::fe::host::Step;
 use ssx_ui::game::fe::pause::GameRequest;
 use ssx_ui::game::input::{Button, Input};
 
-use super::LevelGame;
 use super::results::{RideOutcome, post_results, stats_from_ride, sync_named_flags};
+use super::{LevelGame, OwnGhostReload, RestartSwitches};
 use crate::audio::music::Music;
 use crate::audio::music::frontend::FrontEndAudio;
 use crate::ride::Ride;
@@ -16,8 +16,13 @@ const AUTOPLAY_POPUP_SECONDS: f64 = 2.0;
 
 const SCRIPT_A_HOLD: f64 = 0.1;
 
-// TODO(guess): one UI frame per link (gate update, loading switch + step, simulation switch); settle: the main loop's frame-state request reader (0x828954A8, `[0x838F1E24]`).
-const RESTART_FRAMES: u32 = 3;
+// PORT(choice): one loop and no streaming in the port: the switches come on the iterations above, the fewest the
+// console takes. The console's frame-state machine switches once both loop threads' clients have answered the request
+// (the render loop's 0x8236E158 answers 1 in its next 60 Hz frame; the simulation loop's is the master, 0x82895968
+// at 0x8236F1C8), and its loading state waits for the resource manager's pending reads (`[0x838F2298]+0x400A0`); the
+// port's level stays resident through a restart.
+pub(super) const RESTART_SWITCH_OUT: u64 = 2;
+pub(super) const RESTART_SWITCH_IN: u64 = 4;
 
 const DRAWN_FRAMES: u32 = 20;
 
@@ -124,17 +129,18 @@ pub fn level_frame(
     }
     for r in std::mem::take(&mut l.requests) {
         match r {
-            GameRequest::Restart => {
+            GameRequest::Restart { update } => {
                 ride.hold = true;
-                l.restart_at = Some(l.ui_frames + RESTART_FRAMES);
+                l.restart_at = Some(RestartSwitches { asked: update, out_done: false });
             }
             GameRequest::Quit => ride.hold = true,
             _ => {}
         }
     }
     l.ui_frames += 1;
-    if l.restart_at.is_some_and(|f| l.ui_frames >= f) {
-        l.restart_at = None;
+    let updates = ui.fe.as_ref().map_or(0, |fe| fe.updates);
+    if let Some(r) = l.restart_at.as_mut().filter(|r| r.out_due(updates)) {
+        r.out_done = true;
         if let Some(m) = music.as_deref() {
             m.restart();
         }
@@ -154,32 +160,26 @@ pub fn level_frame(
         {
             a.game_pause(false);
         }
-        ride.respawn();
-        if l.ghost_pending() {
-            info!("level: the restart leaves the kept run's ghost save waiting: it takes the next halt's recording");
+        let gamertag = ui.values.str(0x22B).to_string();
+        l.take_ghost_at_restart(&ride, &gamertag);
+    }
+    if l.restart_at.is_some_and(|r| r.in_due(updates)) {
+        l.restart_at = None;
+        if let Some(fe) = ui.fe.as_mut() {
+            fe.game_pause.reset();
         }
-        l.feed = l.feed0.clone();
-        l.feed.score_manager_feed(ui, &ride.state, &ride.session, ride.world());
-        l.sim_hold = None;
-        l.ghosts = l.ghosts0.clone();
-        l.result = None;
-        l.results_posted = false;
-        l.restarts += 1;
-        let launch = l.launch.clone();
-        let name = ui.fe.as_ref().and_then(|fe| ssx_ui::game::fe::flow::range_visit_name(fe, &launch));
-        if let Some(n) = ui.fe.as_mut().and_then(|fe| ssx_ui::game::fe::flow::count_range_visit(fe, &launch)) {
-            info!("level: the restart's game simulation counts visit {n} of the range by {}", launch.rider);
+        match ride.session.bots.as_ref().and_then(ssx_physics::session::bots::BotRace::own_ghost_slot) {
+            Some(slot) => {
+                info!("level: the restart loads the own ghost's request (slot {slot}) again");
+                l.own_ghost_reload = OwnGhostReload::Due(slot);
+            }
+            None => restart_level(l, &mut ride, ui, None),
         }
-        if let Some(name) = name {
-            let key = ssx_formats::attrib::fnv1(name.as_bytes());
-            ride.session.stats.add_int_key(key, ssx_physics::stats::PERSISTENT, 1, true);
-        }
-        ui.values.set_bool(ssx_ui::game::values::id::READY, true);
-        ui.fe_call(ssx_ui::game::fe::pads::hud_ready);
-        ui.fe_call(ssx_ui::game::fe::flow::hud_ready);
-        ui.fe_call(ssx_ui::game::fe::flow::stream_ready);
-        ride.hold = false;
-        info!("level: the event starts over");
+    }
+    if let OwnGhostReload::Loaded(_) = l.own_ghost_reload
+        && let OwnGhostReload::Loaded(replay) = std::mem::take(&mut l.own_ghost_reload)
+    {
+        restart_level(l, &mut ride, ui, Some(replay));
     }
     if !l.stopped && l.result.is_none() && l.stop_after.is_some_and(|s| secs >= s) {
         l.stopped = true;
@@ -213,7 +213,8 @@ pub fn level_frame(
                 gamemode: mode.gamemode.is_some(),
                 sim_content_id: ride.sim_content_id(),
             });
-            let posted = ssx_ui::game::ride::post_map_results(ui, event_type, &l.launch.rider, &r, run.as_ref());
+            let exe = ride.world().tuning.executable;
+            let posted = ssx_ui::game::ride::post_map_results(ui, event_type, &l.launch.rider, &r, run.as_ref(), exe);
             if r.failed {
                 ssx_ui::game::ride::post_death_body(ui, ride.session.event.setup.course, &r);
             }
@@ -235,6 +236,7 @@ pub fn level_frame(
                     bot_scores: l.bot_scores.clone(),
                     splits,
                     sim_content_id: ride.sim_content_id().map(str::to_string),
+                    executable: ride.world().tuning.executable,
                 },
             )
         };
@@ -257,6 +259,51 @@ pub fn level_frame(
         let death = r.failed;
         ui.fe_call(|fe, env| ssx_ui::game::fe::flow::results_posted(fe, env, death));
     }
+}
+
+fn restart_level(
+    l: &mut LevelGame,
+    ride: &mut Ride,
+    ui: &mut GameUi,
+    own: Option<Option<ssx_assets::ghosts::GhostReplay>>,
+) {
+    ride.respawn();
+    if let Some(replay) = own {
+        match &replay {
+            Some(g) => info!(
+                "level: the restart's own ghost: {} samples over {:.2} s (score {})",
+                g.times.len(),
+                g.duration(),
+                g.header.score
+            ),
+            None => info!("level: the restart's own ghost did not load: its request has no racer in this run"),
+        }
+        if let Some(race) = ride.session.bots.as_mut() {
+            race.reload_own_ghost(replay);
+        }
+    }
+    l.feed = l.feed0.clone();
+    l.feed.score_manager_feed(ui, &ride.state, &ride.session);
+    l.sim_hold = None;
+    l.ghosts = l.ghosts0.clone();
+    l.result = None;
+    l.results_posted = false;
+    l.restarts += 1;
+    let launch = l.launch.clone();
+    let name = ui.fe.as_ref().and_then(|fe| ssx_ui::game::fe::flow::range_visit_name(fe, &launch));
+    if let Some(n) = ui.fe.as_mut().and_then(|fe| ssx_ui::game::fe::flow::count_range_visit(fe, &launch)) {
+        info!("level: the restart's game simulation counts visit {n} of the range by {}", launch.rider);
+    }
+    if let Some(name) = name {
+        let key = ssx_formats::attrib::fnv1(name.as_bytes());
+        ride.session.stats.add_int_key(key, ssx_physics::stats::PERSISTENT, 1, true);
+    }
+    ui.values.set_bool(ssx_ui::game::values::id::READY, true);
+    ui.fe_call(ssx_ui::game::fe::pads::hud_ready);
+    ui.fe_call(ssx_ui::game::fe::flow::hud_ready);
+    ui.fe_call(ssx_ui::game::fe::flow::stream_ready);
+    ride.hold = false;
+    info!("level: the event starts over");
 }
 
 fn results_script(commands: &mut Commands, l: &mut LevelGame, ui: &mut GameUi) {
@@ -361,6 +408,14 @@ fn pause_input(
             step @ (Step::Pad(_) | Step::Focus(_)) => {
                 info!("level: {step:?} (script) at ride UI frame {}", l.ui_frames);
                 ssx_ui::game::fe::host::script_interrupt(ui, &step);
+            }
+            Step::Input { id, down } => {
+                info!(
+                    "level: {} {id} (script) at ride UI frame {}",
+                    if down { "press" } else { "release" },
+                    l.ui_frames
+                );
+                l.script_inputs.push((id, down));
             }
             _ => {}
         }

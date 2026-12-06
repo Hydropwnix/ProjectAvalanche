@@ -178,7 +178,7 @@ fn prepare_pipelines(
     mut pipelines: ResMut<SpecializedRenderPipelines<SkyPipeline>>,
     pipeline: Option<Res<SkyPipeline>>,
     settings: Option<Res<SkySettings>>,
-    views: Query<(Entity, &ExtractedView, &Msaa), With<ViewTarget>>,
+    views: Query<(Entity, &ExtractedView, &Msaa), crate::model_view::GameViewTargets>,
 ) {
     let Some(pipeline) = pipeline else {
         return;

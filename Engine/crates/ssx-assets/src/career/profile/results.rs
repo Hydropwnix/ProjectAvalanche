@@ -18,6 +18,13 @@ pub struct EventOutcome {
     pub geotag_credits: i64,
     pub event_id: Option<ssx_content::ContentId>,
     pub sim_content_id: Option<String>,
+    pub rival: Option<RivalChallenge>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RivalChallenge {
+    pub target: u32,
+    pub reward: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,6 +39,7 @@ pub struct ResultReport {
     pub notices: Vec<Notice>,
     pub best_not_kept: Option<BestNotKept>,
     pub keep_ghost: bool,
+    pub rival_beaten: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +125,12 @@ impl Profile {
                 r.bonus += REPEAT_BONUS;
             }
             r.bonus += o.geotag_credits;
+            if let Some(c) = o.rival
+                && is_better(rule.ascending(), o.value, c.target)
+            {
+                r.rival_beaten = true;
+                r.bonus += c.reward;
+            }
             if rule.drop_type != DropType::Campaign {
                 let per = rules.explore_rewards.get(rule.reward.clamp(0, 4) as usize).map_or(0, |t| t[3]);
                 r.leaderboard = per * i64::from(o.places_passed);

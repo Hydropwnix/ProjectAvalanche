@@ -105,7 +105,8 @@ fn the_containers_are_held_to_their_structure() {
     let msg = refused("cut.flac", f[..f.len() - 100].to_vec(), &Limits::sound());
     assert!(msg.contains("ends after") || msg.contains("MD5") || msg.contains("damaged"), "{msg}");
     assert!(refused("x.ogg", w.clone(), &Limits::sound()).contains("named OGG Vorbis, but its content is WAV"));
-    assert!(refused("x.mp3", w, &Limits::sound()).contains("not .ogg, .flac or .wav"));
+    assert!(refused("x.mp3", w.clone(), &Limits::sound()).contains("named MP3, but its content is WAV"));
+    assert!(refused("x.aac", w, &Limits::sound()).contains("not .ogg, .flac, .wav, .mp3 or .m4a"));
 }
 
 #[test]

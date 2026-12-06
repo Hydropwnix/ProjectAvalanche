@@ -79,3 +79,68 @@ fn placeholders_and_tokens_follow_the_base() {
     assert!(check_against("%1s", None).unwrap_err().contains("adds"));
     assert_eq!(check_against("50%", None), Ok(()));
 }
+
+#[test]
+fn keys_name_other_packages_strings() {
+    let t = parse("\"evtitle:string/race\" = \"Rennen\"\nrace = \"Eigenes\"\n").unwrap();
+    let ids: Vec<&str> = t.entries.keys().map(ContentId::as_str).collect();
+    assert_eq!(ids, ["evtitle:string/race", "pack:string/race"]);
+    assert_eq!(key("pack", "evtitle:string/race"), Ok(Key::Other("evtitle:string/race".parse().unwrap())));
+    for (bad, why) in [
+        ("pack:string/race", "written as its key alone"),
+        ("ssx:string/txt_nm_drp_alps_1_1", "`TXT_…` key"),
+        ("ava:string/txt_ava_hub_title", "`TXT_…` key"),
+        ("evtitle:event/race", "not a string id"),
+        ("evtitle:string/Race", "by its id"),
+        (":string/race", "by its id"),
+        ("evtitle:string/", "by its id"),
+    ] {
+        let e = key("pack", bad).unwrap_err();
+        assert!(e.contains(why), "{bad}: {e}");
+        let problems = parse(&format!("ok = \"x\"\n\"{bad}\" = \"y\"\n")).unwrap_err();
+        assert_eq!(problems.len(), 1, "{bad}");
+        assert_eq!((problems[0].0, problems[0].1), (2, 1), "{bad}");
+    }
+}
+
+#[test]
+fn titles_are_one_plain_line() {
+    for ok in ["Testlands Trick", "Canif ", "ベイカー山", "a < b", "<3 Peaks", &"x".repeat(caps::TITLE_CHARS)] {
+        assert_eq!(check_title(ok), Ok(()), "{ok:?}");
+    }
+    assert_eq!(check_title(&"𝄞".repeat(caps::TITLE_CHARS)), Ok(()));
+    for (bad, why) in [
+        ("", "not blank"),
+        ("   ", "not blank"),
+        ("line\nbreak", "U+000A"),
+        ("tab\tbed", "U+0009"),
+        ("bell\u{7}", "U+0007"),
+        ("\u{202E}reversed", "U+202E"),
+        ("zero\u{200B}width", "U+200B"),
+        ("<b>Bold</b>", "markup tag at byte 0"),
+        ("Big </font>", "markup tag at byte 4"),
+        ("<font color=\"#FF0000\">Red</font>", "markup tag"),
+    ] {
+        let e = check_title(bad).unwrap_err();
+        assert!(e.contains(why), "{bad:?}: {e}");
+    }
+    let long = "x".repeat(caps::TITLE_CHARS + 1);
+    assert!(check_title(&long).unwrap_err().contains("at most 64 characters and 256 bytes (65, 65)"));
+}
+
+#[test]
+fn other_package_keys_quote_hostile_text_escaped() {
+    let h = "\u{1b}]0;PWNED\u{7}\u{202e}evil\u{200b}\u{2028}\r\nforged";
+    for bad in [
+        format!("other:string/{h}"),
+        format!("{h}:string/x"),
+        format!("other:{h}/x"),
+        format!("other:event/{h}"),
+        format!("pack:string/{h}"),
+        format!("ssx:string/{h}"),
+    ] {
+        let e = key("pack", &bad).unwrap_err();
+        assert!(!e.chars().any(ssx_core::text::is_hidden), "{e:?}");
+        assert!(e.chars().count() <= ssx_core::text::LINE_CHARS, "{e:?}");
+    }
+}

@@ -9,7 +9,7 @@ use crate::render::objects::ObjectStats;
 use crate::render::terrain::material::TerrainFades;
 use crate::render::terrain::{ShadingLabel, TrackStats};
 
-const CONTROLS: &str = "WASD move | Q/E down/up | hold RMB look | Shift fast | wheel speed | F wireframe";
+const CONTROLS: &str = "WASD move | Q/E down/up | hold RMB look | Shift fast | wheel speed";
 
 #[derive(Component)]
 pub struct HudText;
@@ -49,7 +49,7 @@ fn update_hud(
     post: Option<Res<crate::render::post::PostStatus>>,
     light_assets: Option<Res<GameLightAssets>>,
     objects: Option<Res<ObjectStats>>,
-    wireframe: Res<WireframeConfig>,
+    wireframe: Option<Res<WireframeConfig>>,
     diagnostics: Res<DiagnosticsStore>,
     mut frames: Local<u32>,
     cameras: Query<Ref<FlyCam>>,
@@ -60,7 +60,8 @@ fn update_hud(
     };
     *frames = frames.wrapping_add(1);
     let fades_changed = fades.as_ref().is_some_and(|f| f.is_changed());
-    if !cam.is_changed() && !wireframe.is_changed() && !fades_changed && !(*frames).is_multiple_of(30) {
+    let wireframe_changed = wireframe.as_ref().is_some_and(|w| w.is_changed());
+    if !cam.is_changed() && !wireframe_changed && !fades_changed && !(*frames).is_multiple_of(30) {
         return;
     }
     let frame_ms = diagnostics.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.smoothed()).unwrap_or(0.0);
@@ -84,18 +85,14 @@ fn update_hud(
         },
     );
     let post = post.map_or_else(String::new, |p| format!("\n{}", p.0));
+    let (wireframe, wireframe_key) = match wireframe {
+        Some(w) => (format!(" | wireframe {}", if w.global { "on" } else { "off" }), " | F wireframe"),
+        None => (String::new(), ""),
+    };
     let lighting = format!("{lighting}\n{LIGHTING_STATUS}{post}");
     text.0 = format!(
         "{}\nsurface: {}\nshading: {}{fades}{lighting}\n{} files | {} meshes | {} vertices | {} triangles\n{objects}\n\
-         speed {:.0} m/s | wireframe {} | {frame_ms:.1} ms/frame\n{CONTROLS}",
-        stats.name,
-        stats.surface,
-        shading.0,
-        stats.files,
-        stats.meshes,
-        stats.vertices,
-        stats.triangles,
-        cam.speed,
-        if wireframe.global { "on" } else { "off" },
+         speed {:.0} m/s{wireframe} | {frame_ms:.1} ms/frame\n{CONTROLS}{wireframe_key}",
+        stats.name, stats.surface, shading.0, stats.files, stats.meshes, stats.vertices, stats.triangles, cam.speed,
     );
 }

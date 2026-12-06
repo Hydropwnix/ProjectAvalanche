@@ -53,6 +53,22 @@ impl Popups {
         Ok(())
     }
 
+    pub fn put(&mut self, name: &str, p: &ssx_content::ui::flow::files::Popup) {
+        let def = PopupDef {
+            name: name.to_string(),
+            title: p.title.clone(),
+            body: p.body.clone().unwrap_or_default(),
+            use_override: p.use_override,
+            show_objective: p.show_objective,
+            custom: p.custom,
+            default_button: i64::try_from(p.default_button).unwrap_or(0),
+            buttons: p.buttons.clone(),
+        };
+        self.defs.retain(|d| d.name != name);
+        self.defs.push(def);
+        self.defs.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
     pub fn def(&self, name: &str) -> Option<&PopupDef> {
         self.defs.iter().find(|d| d.name == name)
     }
@@ -125,8 +141,7 @@ impl Popups {
 }
 
 pub fn parse(name: &str, text: &str) -> Option<PopupDef> {
-    let cleaned = crate::game::store::drop_trailing_commas(text);
-    let v: serde_json::Value = serde_json::from_str(&cleaned).ok()?;
+    let (v, _) = crate::game::store::read_disc(&format!("{name}.pop"), text.as_bytes()).ok()?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let buttons = v
         .get("buttons")

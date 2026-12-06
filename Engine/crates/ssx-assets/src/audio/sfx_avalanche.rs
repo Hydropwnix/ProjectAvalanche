@@ -44,19 +44,8 @@ pub struct AvalancheSounds {
 
 pub fn ui_drop_warning(big_root: &std::path::Path, ui_drop: u32) -> anyhow::Result<i32> {
     use anyhow::Context as _;
-    use ssx_formats::attrib::{Schema, Vault, collection};
-    let dir = big_root.join("bootcache/data/xenon/attribdb");
-    let read = |stem: &str| -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
-        Ok((std::fs::read(dir.join(format!("{stem}.vlt")))?, std::fs::read(dir.join(format!("{stem}.bin")))?))
-    };
-    let (sv, sb) = read("attribdb_schema")?;
-    let schema = Schema::from_vault(&Vault::parse(&sv, &sb)?).context("reading the schema")?;
-    let (v, b) = read("attribdb")?;
-    let vault = Vault::parse(&v, &b)?;
-    let cols = collection::collections(&vault)?;
-    let mut decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-    crate::content::data::events::route_ui_drops(big_root, &cols, &mut decoded);
-    let index = collection::index(&cols);
+    use ssx_formats::attrib::collection;
+    let (cols, decoded, index) = crate::content::data::events::read_attribdb(big_root)?;
     let class = crate::vault_db::fnv1("ui_drop");
     let w = match index.get(&(class, ui_drop)) {
         Some(&i) => collection::with_inherited(&cols, &decoded, &index, i)?

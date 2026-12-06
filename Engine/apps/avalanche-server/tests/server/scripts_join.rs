@@ -69,7 +69,7 @@ fn from(c: u8) -> IpAddr {
 fn content(server: SocketAddr, local: IpAddr) -> JoinContent {
     let (status, body) = get(server, local, "/resources");
     assert_eq!(status, 200, "the manifest");
-    JoinContent { content_id: None, manifest: Some(ssx_content::ContentHash::of(&body).0) }
+    JoinContent { content_id: None, manifest: Some(ssx_content::ContentHash::of(&body).0), title_update: None }
 }
 
 fn join_by_hand(server: SocketAddr, key: &ServerKey, local: IpAddr, name: &str) -> (JoinAnswer, ReplySecret) {

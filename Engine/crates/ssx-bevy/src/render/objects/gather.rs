@@ -45,7 +45,7 @@ pub(super) struct ObjectParts {
     pub(super) thresholds: Vec<f32>,
 }
 
-pub(super) fn gltf_default() -> ModelMaterial {
+pub fn gltf_default() -> ModelMaterial {
     ModelMaterial {
         name: None,
         base_colour: [1.0; 4],

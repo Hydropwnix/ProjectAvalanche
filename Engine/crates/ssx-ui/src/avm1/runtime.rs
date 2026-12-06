@@ -5,7 +5,7 @@ use ssx_formats::gfx::avm1::Action;
 use super::interp::Frame;
 use super::object::{Kind, ObjId, Scope, ScopeKind, flags};
 use super::value::Value;
-use super::{ACTION_BUDGET, ClipEvent, Ctx, Fault, Job, Vm};
+use super::{ACTION_BUDGET, ClipEvent, Ctx, Fault, Job, NativeHost, Vm};
 use crate::display::{InstanceId, Player, QueuedAction};
 use crate::library::{Library, MovieId};
 
@@ -13,6 +13,7 @@ use crate::library::{Library, MovieId};
 pub enum LoadTarget {
     Clip(ObjId),
     Level(i32),
+    StyleSheet(ObjId),
 }
 
 #[derive(Clone, Debug)]
@@ -29,7 +30,22 @@ const GC_THRESHOLD: usize = 200_000;
 
 impl Vm {
     pub fn ctx<'a>(&'a mut self, lib: &'a mut Library, player: &'a mut Player) -> Ctx<'a> {
-        Ctx { vm: self, lib, player }
+        Ctx { vm: self, lib, player, host: None }
+    }
+
+    pub fn hosted_ctx<'a>(
+        &'a mut self,
+        lib: &'a mut Library,
+        player: &'a mut Player,
+        host: Option<&'a mut dyn NativeHost>,
+    ) -> Ctx<'a> {
+        Ctx { vm: self, lib, player, host }
+    }
+
+    fn fresh_budget(&mut self) {
+        if self.hosted == 0 {
+            self.budget = ACTION_BUDGET;
+        }
     }
 
     pub fn load_level(&mut self, lib: &mut Library, player: &mut Player, movie: MovieId, level: i32) -> InstanceId {
@@ -42,10 +58,20 @@ impl Vm {
     }
 
     pub fn advance(&mut self, lib: &mut Library, player: &mut Player, dt: f64) -> u32 {
+        self.advance_hosted(lib, player, dt, None)
+    }
+
+    pub fn advance_hosted(
+        &mut self,
+        lib: &mut Library,
+        player: &mut Player,
+        dt: f64,
+        host: Option<&mut dyn NativeHost>,
+    ) -> u32 {
         player.script_events = true;
         player.no_invisible_advance = self.global_flag("noInvisibleAdvance");
         self.time += dt.max(0.0);
-        let mut ctx = self.ctx(lib, player);
+        let mut ctx = self.hosted_ctx(lib, player, host.map(|h| h as &mut dyn NativeHost));
         ctx.run_pointer();
         ctx.run_intervals();
         let n = ctx.player.frames_due(ctx.lib, dt, 2);
@@ -110,15 +136,26 @@ impl Ctx<'_> {
         }
         let owning: Vec<MovieId> =
             self.vm.sandbox.stopped.keys().copied().filter(|&m| self.player.owned_by(m) > 0).collect();
+        let mut places: std::collections::HashMap<MovieId, Vec<String>> = std::collections::HashMap::new();
         for m in owning {
-            let n = self.player.unload_owned(m);
+            let at = places.entry(m).or_default();
+            let n = self.player.unload_owned(m, at, super::sandbox::caps::STOP_PLACES);
             let path = self.lib.movie(m).path.clone();
             self.vm.diag.note("package movie unloaded", &format!("{path}: {n} instances off the display list"));
+        }
+        for mut stop in std::mem::take(&mut self.vm.sandbox.new_stops) {
+            stop.places = places.remove(&stop.movie).unwrap_or_default();
+            let undone = self.vm.undo_globals(stop.movie);
+            if undone.any() {
+                let path = self.lib.movie(stop.movie).path.clone();
+                self.vm.diag.note("package movie's names undone", &format!("{path}: {undone}"));
+            }
+            self.vm.sandbox.settled.push(stop);
         }
     }
 
     pub fn call_top(&mut self, func: &Value, this: Value, args: &[Value]) -> Value {
-        self.vm.budget = ACTION_BUDGET;
+        self.vm.fresh_budget();
         let height = self.vm.stack.len();
         let r = self.call(func, this, args, Value::Undefined);
         self.vm.stack.truncate(height);
@@ -396,13 +433,23 @@ impl Ctx<'_> {
         let target = match req.target {
             LoadTarget::Clip(o) => self.display_of(&Value::Object(o)),
             LoadTarget::Level(_) => None,
+            LoadTarget::StyleSheet(sheet) => {
+                let _stopped = self.serve_css(sheet, &req.url, req.by);
+                return;
+            }
         };
         if req.url.is_empty() {
             if let Some(id) = target {
-                for (_, c) in self.player.children(id) {
-                    self.player.remove(c);
+                self.player.unload_clip(id);
+                if let Some(&o) = self.vm.display_objs.get(&id)
+                    && self.player.get(id).is_some_and(|i| i.parent.is_some())
+                {
+                    let proto = Value::Object(self.vm.protos.movieclip);
+                    if let Some(obj) = self.vm.heap.get_mut(o) {
+                        obj.props.clear();
+                        obj.proto = proto;
+                    }
                 }
-                self.player.stop(id);
             }
             return;
         }
@@ -500,6 +547,7 @@ impl Ctx<'_> {
     pub fn collect(&mut self) -> usize {
         let player = &*self.player;
         self.vm.display_objs.retain(|id, _| player.get(*id).is_some());
+        self.vm.text_sheets.retain(|id, _| player.get(*id).is_some());
         let mut roots: Vec<ObjId> = vec![self.vm.global];
         roots.extend(self.vm.class_data.keys().copied());
         let p = self.vm.protos;
@@ -524,7 +572,11 @@ impl Ctx<'_> {
             p.filter,
         ]);
         roots.extend(self.vm.display_objs.values().copied());
+        roots.extend(self.vm.text_sheets.values().copied());
         let mut vals: Vec<Value> = self.vm.classes.values().cloned().collect();
+        for j in self.vm.sandbox.journals.values() {
+            j.roots(&mut roots, &mut vals);
+        }
         vals.extend(self.vm.stack.iter().cloned());
         for iv in self.vm.intervals.values() {
             vals.push(iv.func.clone());
@@ -545,13 +597,16 @@ impl Ctx<'_> {
             }
         }
         for l in self.vm.loads.iter().chain(self.vm.package_loads.values()) {
-            if let LoadTarget::Clip(o) = l.target {
+            if let LoadTarget::Clip(o) | LoadTarget::StyleSheet(o) = l.target {
                 roots.push(o);
             }
             roots.extend(l.loader);
         }
         vals.extend(self.vm.natives.roots());
         roots.extend(vals.iter().filter_map(Value::as_object));
+        let (sandbox, player) = (&self.vm.sandbox, &*self.player);
+        self.vm.bridge.forget(|m| sandbox.is_stopped(m) || player.owned_by(m) == 0);
+        roots.extend(self.vm.bridge.roots());
         let freed = self.vm.heap.collect(roots);
         let live = self.vm.heap.live();
         let peaks = &mut self.vm.sandbox.peaks;
@@ -564,7 +619,7 @@ impl Ctx<'_> {
 impl LoadRequest {
     fn target_value(&self) -> Value {
         match self.target {
-            LoadTarget::Clip(o) => Value::Object(o),
+            LoadTarget::Clip(o) | LoadTarget::StyleSheet(o) => Value::Object(o),
             LoadTarget::Level(_) => Value::Undefined,
         }
     }
@@ -582,14 +637,25 @@ pub mod nav {
 
 impl Vm {
     pub fn invoke(&mut self, lib: &mut Library, player: &mut Player, path: &str, args: &[Value]) -> Option<Value> {
+        self.invoke_hosted(lib, player, path, args, None)
+    }
+
+    pub fn invoke_hosted(
+        &mut self,
+        lib: &mut Library,
+        player: &mut Player,
+        path: &str,
+        args: &[Value],
+        host: Option<&mut dyn NativeHost>,
+    ) -> Option<Value> {
         let (obj_path, method) = path.rsplit_once('.')?;
         let cur = self.get_path(lib, player, obj_path)?;
-        let mut cx = self.ctx(lib, player);
+        let mut cx = self.hosted_ctx(lib, player, host.map(|h| h as &mut dyn NativeHost));
         let (f, home) = cx.get_method(&cur, method).ok()?;
         if !cx.is_function(&f) {
             return None;
         }
-        cx.vm.budget = ACTION_BUDGET;
+        cx.vm.fresh_budget();
         cx.vm.call_names.push(path.to_string());
         let r = match cx.call(&f, cur, args, home) {
             Ok(v) => v,
@@ -653,8 +719,20 @@ impl Vm {
     }
 
     pub fn game_event(&mut self, lib: &mut Library, player: &mut Player, event: i32, data: Value) -> bool {
+        self.game_event_hosted(lib, player, event, data, None)
+    }
+
+    pub fn game_event_hosted(
+        &mut self,
+        lib: &mut Library,
+        player: &mut Player,
+        event: i32,
+        data: Value,
+        host: Option<&mut dyn NativeHost>,
+    ) -> bool {
         let Some(h) = self.framework_handler() else { return false };
-        self.invoke(lib, player, &format!("{h}.__HandleGameEvent"), &[Value::Number(f64::from(event)), data]).is_some()
+        let args = [Value::Number(f64::from(event)), data];
+        self.invoke_hosted(lib, player, &format!("{h}.__HandleGameEvent"), &args, host).is_some()
     }
 
     pub fn init_blocks_run(&self) -> usize {

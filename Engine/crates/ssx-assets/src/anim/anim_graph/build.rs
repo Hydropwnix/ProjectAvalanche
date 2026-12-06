@@ -6,6 +6,29 @@ pub(super) struct Builder<'a> {
     pub(super) overrides: HashMap<String, Guid>,
     pub(super) banks: HashMap<String, Guid>,
     pub(super) rigs: HashMap<&'static str, Option<crate::nis::Rig>>,
+    pub(super) refused: Vec<String>,
+}
+
+fn pivot_root_children(sk: &ssx_formats::ant_anim::Skeleton, joint: &str) -> Result<Vec<String>, String> {
+    let i = sk.find(joint).ok_or_else(|| format!("{joint} is not on {}", sk.name))?;
+    // PORT(choice): a pivot whose parent is a joint other than joint 0 is refused when the graph is built: the job
+    // builder 0x82DC82D0 walks the pivot's ancestors by calling 0x82D0A958 (a joint's parent) with the pivot every time
+    // (r4 = r28 at 0x82DC851C), so the walk ends only at a parent 0 or −1 and the console hangs on any deeper pivot.
+    // The disc's four pivot on `Hips` (parent `AITrajectory`, joint 0 of `psymon_rig`).
+    if sk.joints[i].parent.is_some_and(|p| p != 0) {
+        return Err(format!("{joint}'s parent is not joint 0 of {}", sk.name));
+    }
+    Ok(sk.joints.iter().filter(|j| j.parent == Some(0)).map(|j| j.name.clone()).collect())
+}
+
+impl<'a> Builder<'a> {
+    pub(super) fn new(db: &'a AssetDb, overrides: HashMap<String, Guid>, banks: HashMap<String, Guid>) -> Self {
+        Builder { db, g: Graph::default(), overrides, banks, rigs: HashMap::new(), refused: Vec::new() }
+    }
+
+    pub(super) fn check(&self) -> Result<()> {
+        if self.refused.is_empty() { Ok(()) } else { anyhow::bail!("refused: {}", self.refused.join("; ")) }
+    }
 }
 
 fn f(a: &Asset, name: &str) -> f32 {
@@ -93,6 +116,16 @@ impl Builder<'_> {
         let samples = a.array("Samples").iter().filter_map(Value::as_f32).collect();
         let dof_curves = a.guid("WeightCurves").and_then(|g| self.dof_curves(g));
         let weight = self.signal(a.guid("BlendWeight"));
+        let pivot = match a.class() {
+            PIVOT_BLEND => match self.joint_pivot(&a) {
+                Ok(p) => Some(Box::new(p)),
+                Err(e) => {
+                    self.refused.push(format!("{PIVOT_BLEND} {:?} ({}): {e}", a.name(), a.guid));
+                    None
+                }
+            },
+            _ => None,
+        };
         let b = Blend {
             class: a.class().to_string(),
             blend_time: f(&a, "BlendTime"),
@@ -102,10 +135,19 @@ impl Builder<'_> {
             weight,
             samples,
             dof_curves,
+            pivot,
         };
         let id = self.g.blends.len();
         self.g.blends.push(b);
         self.g.blend_ids.insert(guid, id);
+        Some(id)
+    }
+
+    fn element_blend(&mut self, guid: Option<Guid>, owner: &str) -> Option<BlendId> {
+        let id = self.blend(guid)?;
+        if self.g.blends[id].class == PIVOT_BLEND {
+            self.refused.push(format!("{PIVOT_BLEND} as {owner}"));
+        }
         Some(id)
     }
 
@@ -137,6 +179,7 @@ impl Builder<'_> {
             weight: None,
             samples: Vec::new(),
             dof_curves: None,
+            pivot: None,
         });
         self.g.blend_ids.insert(a.guid, id);
         id
@@ -551,7 +594,7 @@ impl<'a> Builder<'a> {
             looping: a.bool("Looping").unwrap_or(false),
             choose_on_loop: a.bool("ChooseOnLoop").unwrap_or(false),
             phase_match_previous: a.bool("PhaseMatchPrevious").unwrap_or(false),
-            blend: self.blend(a.guid("BlendTag")),
+            blend: self.element_blend(a.guid("BlendTag"), "a chooser's BlendTag"),
         }
     }
 
@@ -571,7 +614,7 @@ impl<'a> Builder<'a> {
                 };
                 anims.push(SeqAnim {
                     controller: self.ctrl(gv("Asset")),
-                    blend: self.blend(gv("BlendAsset")),
+                    blend: self.element_blend(gv("BlendAsset"), "a sequence element's BlendAsset"),
                     flags: field(sc, an, "Flags").and_then(Value::as_i64).unwrap_or(0),
                     start_time: fv("StartTime"),
                     start_in_time: fv("StartInTime"),
@@ -721,15 +764,46 @@ impl<'a> Builder<'a> {
     fn template_joint(&mut self, rig: &'static str, id: Option<Guid>) -> Option<String> {
         let db = self.db;
         let id = db.get(id?)?;
-        let rig = self
-            .rigs
-            .entry(rig)
+        let rig = self.rig(rig)?;
+        crate::nis::template_joint(db, rig, &id)
+    }
+
+    fn rig(&mut self, name: &'static str) -> Option<&crate::nis::Rig> {
+        let db = self.db;
+        self.rigs
+            .entry(name)
             .or_insert_with(|| {
                 let all = &db.streams.iter().find(|(n, _)| n == crate::rig_anim::RIG_BUNDLE)?.1;
-                crate::nis::Rig::load(all, rig).ok()
+                crate::nis::Rig::load(all, name).ok()
             })
-            .as_ref()?;
-        crate::nis::template_joint(db, rig, &id)
+            .as_ref()
+    }
+
+    fn joint_pivot(&mut self, a: &Asset) -> Result<JointPivot, String> {
+        let template = a.guid("PivotJointAsset");
+        let joint =
+            self.template_joint(crate::nis::RIDER_RIG, template).ok_or("its PivotJointAsset maps to no joint")?;
+        let rig = self.rig(crate::nis::RIDER_RIG).ok_or("no rider rig")?;
+        let root_children = pivot_root_children(&rig.skeleton, &joint)?;
+        let flag = |name: &str| a.bool(name).unwrap_or(false);
+        let mut signal = |field: &str, vector: bool| -> Result<Option<SigId>, String> {
+            let Some(id) = self.signal(a.guid(field)) else { return Ok(None) };
+            match (&self.g.signals[id].kind, vector) {
+                (SignalKind::Vector(_), true) | (SignalKind::Bool(_), false) => Ok(Some(id)),
+                (k, _) => Err(format!("its {field} is a {k:?}")),
+            }
+        };
+        Ok(JointPivot {
+            joint,
+            root_children,
+            correct_rotation: flag("CorrectRotation"),
+            correct_translation: flag("CorrectTranslation"),
+            instant_correction: flag("InstantCorrection"),
+            instant_traj_blend: flag("InstantTrajBlend"),
+            translation_correction: signal("TranslationCorrectionAsset", true)?,
+            rotation_correction: signal("RotationCorrectionAsset", true)?,
+            correction_pending: signal("CorrectionPendingAsset", false)?,
+        })
     }
 
     fn game_tags(&mut self, a: &Asset) -> Vec<crate::anim_graph::GameTag> {
@@ -806,25 +880,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn mask(&self, g: Guid) -> Option<Mask> {
-        let m = self.db.get(g)?;
-        if !m.is("BlendMaskListAsset") {
-            return None;
-        }
-        let layout = |g: Guid| self.db.get(g).map(|l| l.name().to_string()).unwrap_or_default();
-        let slots = m
-            .guids("MaskKeys")
-            .into_iter()
-            .filter_map(|k| self.db.get(k))
-            .map(|k| {
-                (
-                    k.guid("DofSetKey").map(layout).unwrap_or_default(),
-                    k.array("Values").iter().filter_map(Value::as_f32).collect(),
-                )
-            })
-            .collect();
-        let values: Vec<f32> = m.array("DefaultValues").iter().filter_map(Value::as_f32).collect();
-        let defaults = m.guids("DefaultDofSetKeys").into_iter().zip(values).map(|(g, v)| (layout(g), v)).collect();
-        Some(Mask { name: m.name().to_string(), slots, defaults })
+        Mask::load(self.db, g)
     }
 
     pub(super) fn mask_array(&mut self, g: Guid) -> Option<MaskArray> {
@@ -873,5 +929,24 @@ mod tests {
         assert_eq!(vector2(Some(&Value::Vector2([0.9, -0.4]))), Some([0.9, -0.4]));
         assert_eq!(vector2(Some(&Value::Array(vec![Value::Float(0.9), Value::Float(-0.4)]))), None);
         assert_eq!(vector2(None), None);
+    }
+
+    use ssx_formats::ant_anim::{Skeleton, SkeletonJoint};
+
+    fn skeleton(joints: &[(&str, Option<usize>)]) -> Skeleton {
+        let joints = joints
+            .iter()
+            .map(|&(name, parent)| SkeletonJoint { name: name.into(), parent, unk_joint_type: 0 })
+            .collect();
+        Skeleton { name: "rig".into(), joints }
+    }
+
+    #[test]
+    fn a_pivot_sits_below_the_skeleton_root() {
+        let sk = skeleton(&[("AITrajectory", None), ("Hips", Some(0)), ("Spine", Some(1)), ("Board", Some(0))]);
+        assert_eq!(pivot_root_children(&sk, "Hips"), Ok(vec!["Hips".to_string(), "Board".to_string()]));
+        assert!(pivot_root_children(&sk, "AITrajectory").is_ok());
+        assert!(pivot_root_children(&sk, "Spine").is_err());
+        assert!(pivot_root_children(&sk, "Tail").is_err());
     }
 }

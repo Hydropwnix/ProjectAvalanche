@@ -272,7 +272,7 @@ pub fn join_content(
         Some(_) => levels_id(&m.manifest)?.map(|c| c.0),
         None => None,
     };
-    Ok(ssx_net_proto::join::JoinContent { content_id, manifest: Some(m.hash.0) })
+    Ok(ssx_net_proto::join::JoinContent { content_id, manifest: Some(m.hash.0), title_update: None })
 }
 
 fn retry_wait(attempt: u32, asked: Option<Duration>) -> Duration {

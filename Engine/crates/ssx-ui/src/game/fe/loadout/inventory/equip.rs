@@ -81,6 +81,8 @@ impl Inventory {
             self.equipped[kind] = list;
         }
         self.update_worn(db, profile);
+        self.boosts.clear();
+        self.boosts_marked = true;
     }
 
     pub fn open_category(&mut self, db: &CareerDb, profile: &Profile, kind: i64, slot: usize) {
@@ -119,18 +121,50 @@ impl Inventory {
             return;
         }
         let k = kind as usize;
-        let ok = match src {
-            0 => db.items.iter().any(|i| i.key == key && i.kind == kind),
-            _ => profile.generated.get(&key).is_some_and(|g| g.kind == kind),
-        };
-        let item = if ok { (key, src) } else { (fnv1(EMPTY[k].as_bytes()), 0) };
+        let ok = Self::in_kind(db, profile, kind, key, src);
+        let empty = (fnv1(EMPTY[k].as_bytes()), 0);
+        let item = if ok { (key, src) } else { empty };
+        if k == 3 && slot < self.equipped[3].len() {
+            self.boost_erase(db, profile, self.equipped[3][slot]);
+            if !ok {
+                self.boost_erase(db, profile, empty);
+            }
+        }
         let max = self.category_slots.get(k).copied().unwrap_or(1).max(0) as usize;
         if slot < self.equipped[k].len() {
             self.equipped[k][slot] = item;
         } else if slot < max {
             self.equipped[k].push(item);
         }
+        if k == 3 {
+            self.boost_append(db, profile, item);
+        }
         self.update_worn(db, profile);
+    }
+
+    fn in_kind(db: &CareerDb, profile: &Profile, kind: i64, key: u32, src: u8) -> bool {
+        match src {
+            0 => db.items.iter().any(|i| i.key == key && i.kind == kind),
+            _ => profile.generated.get(&key).is_some_and(|g| g.kind == kind),
+        }
+    }
+
+    pub(super) fn boost_erase(&mut self, db: &CareerDb, profile: &Profile, item: (u32, u8)) {
+        if !Self::in_kind(db, profile, 3, item.0, item.1) {
+            return;
+        }
+        if let Some(i) = self.boosts.iter().position(|b| (b.key, b.src) == item) {
+            self.boosts.remove(i);
+        }
+        self.boosts_marked = true;
+    }
+
+    fn boost_append(&mut self, db: &CareerDb, profile: &Profile, item: (u32, u8)) {
+        let Some(rec) = self.record_unnamed(db, profile, item.0, item.1) else { return };
+        let (image, _) = self.record_images(db, profile, &rec);
+        let gear_type = i32::try_from(rec.slot).unwrap_or(-1);
+        self.boosts.push(crate::game::values::BoostEntry { gear_type, key: item.0, src: item.1, image });
+        self.boosts_marked = true;
     }
 
     pub fn kind_of(&self, db: &CareerDb, profile: &Profile, key: u32, src: u8) -> i64 {
@@ -194,10 +228,9 @@ impl Inventory {
     }
 
     pub fn launch_rider(&self, db: &CareerDb, profile: &Profile, drop: u32) -> Option<u32> {
-        use ssx_assets::career::profile::ATTRIB_LAST_RIDER;
         let info = DropInfo::of(db, profile, drop);
         let listed = self.fixed_shown(db, profile, info.as_ref(), RIDER);
-        let last = profile.attribs.get(&ATTRIB_LAST_RIDER).and_then(|&v| u32::try_from(v).ok());
+        let last = profile.last_rider();
         let default = fnv1(ssx_assets::career::world_tour::NEW_GAME_RIDER.as_bytes());
         [last, Some(default)].into_iter().flatten().find(|r| listed.contains(r)).or_else(|| listed.first().copied())
     }
@@ -306,6 +339,8 @@ impl Inventory {
             }
             consumed.push((key, src));
         }
+        self.boosts.clear();
+        self.boosts_marked = true;
         consumed
     }
 
@@ -318,7 +353,7 @@ impl Inventory {
         if !stock && !profile.generated.contains_key(&id) {
             return;
         }
-        profile.generated.remove(&id);
+        profile.remove_generated_row(id);
         if let Some(shown) = self.store.offered.get_mut(kind)
             && let Some(i) = shown.iter().position(|&k| k == key)
         {
@@ -331,7 +366,7 @@ impl Inventory {
             return;
         }
         if kind == RIDER {
-            profile.attribs.insert(ssx_assets::career::profile::ATTRIB_LAST_RIDER, i64::from(item.0));
+            profile.set_last_rider(item.0);
             return;
         }
         let count = self.category_slots.get(kind as usize).copied().unwrap_or(0).max(0) as usize;
@@ -401,11 +436,11 @@ mod tests {
         const ZOE_SUIT: u32 = 0x55BB_536F;
         const H2H: u32 = 0xC145_699A;
 
-        fn key(name: &str) -> u32 {
+        pub(super) fn key(name: &str) -> u32 {
             fnv1(name.as_bytes())
         }
 
-        fn item(key: u32, kind: i64, slot: i64, rider: u32, locked: bool, attributes: &[(i32, u8)]) -> Item {
+        pub(super) fn item(key: u32, kind: i64, slot: i64, rider: u32, locked: bool, attributes: &[(i32, u8)]) -> Item {
             Item {
                 key,
                 group: 0,
@@ -425,7 +460,7 @@ mod tests {
             }
         }
 
-        fn rider(name: &str) -> Rider {
+        pub(super) fn rider(name: &str) -> Rider {
             Rider {
                 key: key(name),
                 name: name.into(),
@@ -434,7 +469,7 @@ mod tests {
                 cost: 0,
                 locked: false,
                 default: true,
-                unk_940b9b22: 0,
+                score: 0,
                 stat_bonuses: Vec::new(),
                 portrait: String::new(),
                 description: String::new(),
@@ -545,7 +580,7 @@ mod tests {
             let (zoe, elise) = (key("zoe"), key("elise"));
             let explore = key("exp_rockies_extinguisher_drop_1_race");
             let mut profile = Profile::new();
-            profile.attribs.insert(ATTRIB_LAST_RIDER, i64::from(elise));
+            profile.set_last_rider(elise);
             let mut inv = Inventory::new(&db);
             assert_eq!(inv.launch_rider(&db, &profile, explore), Some(elise));
             assert_eq!(inv.launch_rider(&db, &profile, 0), Some(elise), "a map");
@@ -686,6 +721,97 @@ mod tests {
             let mut inv = Inventory::new(&db);
             let got = inv.equip_required_for_launch(&db, &profile, &mut loc, drop);
             assert_eq!((got.equipped, inv.rider), (vec![], 0), "no rider");
+        }
+    }
+
+    mod boosts {
+        use ssx_assets::career::Description;
+
+        use super::launch::{item, key, rider};
+        use super::*;
+        use crate::game::fe::inventory::lists::ICON_NONE;
+        use crate::game::values::BoostEntry;
+
+        const BIG_HEAD: u32 = 0xB16_8EAD;
+        const REWINDS: u32 = 0x5E3_17D5;
+
+        fn db() -> CareerDb {
+            let mut big_head = item(BIG_HEAD, 3, 8, 0, false, &[]);
+            big_head.descriptions = vec![0xD1];
+            let mut rewinds = item(REWINDS, 3, 8, 0, false, &[]);
+            rewinds.descriptions = vec![0xD2];
+            let empty = item(key(EMPTY[3]), 3, -1, 0, false, &[]);
+            let icon = |key: u32, icon: &str| Description {
+                key,
+                rider: 0,
+                id: 0,
+                slot: 0,
+                excluded: false,
+                icon: icon.into(),
+            };
+            CareerDb {
+                riders: vec![rider("zoe")],
+                items: vec![big_head, rewinds, empty],
+                descriptions: vec![icon(0xD1, "boost_bighead.dds"), icon(0xD2, "boost_rewinds.dds")],
+                ..Default::default()
+            }
+        }
+
+        fn entry(gear_type: i32, key: u32, image: &str) -> BoostEntry {
+            BoostEntry { gear_type, key, src: 0, image: image.into() }
+        }
+
+        #[test]
+        fn a_boosts_equip_appends_its_entry_and_its_replacement_takes_it_out() {
+            let db = db();
+            let profile = Profile::default();
+            let mut inv = Inventory::new(&db);
+            inv.equip_rider(&db, &profile, 0, key("zoe"));
+            assert!(inv.boosts.is_empty() && std::mem::take(&mut inv.boosts_marked), "the rider's equip empties it");
+            inv.category_slots = vec![1, 1, 1, 2, 0];
+            inv.equipped[3] = vec![(key(EMPTY[3]), 0); 2];
+            inv.equip(&db, &profile, 3, BIG_HEAD, 0, 0);
+            inv.equip(&db, &profile, 3, REWINDS, 0, 1);
+            let (big_head, rewinds) = (entry(8, BIG_HEAD, "boost_bighead.dds"), entry(8, REWINDS, "boost_rewinds.dds"));
+            assert_eq!(inv.boosts, [big_head.clone(), rewinds.clone()]);
+            assert!(inv.boosts_marked);
+            inv.equip(&db, &profile, 3, key(EMPTY[3]), 0, 0);
+            assert_eq!(inv.boosts, [rewinds, entry(-1, key(EMPTY[3]), ICON_NONE)]);
+            inv.equip(&db, &profile, 3, key("zoe"), 0, 1);
+            assert_eq!(inv.boosts, [entry(-1, key(EMPTY[3]), ICON_NONE)], "Rewinds and one empty entry out, one in");
+            inv.equip_rider(&db, &profile, 0, key("zoe"));
+            assert!(inv.boosts.is_empty());
+        }
+
+        #[test]
+        fn the_quits_consumer_empties_the_notification() {
+            let db = db();
+            let mut profile = Profile::default();
+            let mut inv = Inventory::new(&db);
+            inv.category_slots = vec![1, 1, 1, 1, 0];
+            inv.equipped[3] = vec![(key(EMPTY[3]), 0)];
+            inv.equip(&db, &profile, 3, BIG_HEAD, 0, 0);
+            inv.boosts_marked = false;
+            inv.consume_mods(&mut profile);
+            assert!(inv.boosts.is_empty() && inv.boosts_marked);
+        }
+
+        #[test]
+        fn the_front_end_writes_a_marked_notification() {
+            let db = db();
+            let profile = Profile::default();
+            let mut inv = Inventory::new(&db);
+            inv.category_slots = vec![1, 1, 1, 1, 0];
+            inv.equipped[3] = vec![(key(EMPTY[3]), 0)];
+            inv.equip(&db, &profile, 3, BIG_HEAD, 0, 0);
+            let mut values = crate::game::values::UiValues::default();
+            crate::game::fe::equipment::write_boosts(&mut inv, &mut values);
+            let id = crate::game::values::id::BOOST_NOTIFICATION;
+            assert_eq!(values.boosts(id), [entry(8, BIG_HEAD, "boost_bighead.dds")]);
+            assert!(!inv.boosts_marked);
+            values.set(id, crate::game::values::UiValue::Boosts(Vec::new()));
+            crate::game::fe::equipment::write_boosts(&mut inv, &mut values);
+            assert!(values.boosts(id).is_empty(), "unmarked: not written again");
         }
     }
 

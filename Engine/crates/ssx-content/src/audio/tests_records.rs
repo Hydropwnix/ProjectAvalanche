@@ -46,7 +46,7 @@ others = "mute"
 
 #[test]
 fn an_effect_record_refuses_each_bad_field_at_its_line() {
-    let text = br#"files = ["../up.ogg", "x.mp3"]
+    let text = br#"files = ["../up.ogg", "x.aac"]
 variation = "shuffle"
 volume = 9.0
 pitch = [2.0, 1.0]
@@ -59,7 +59,7 @@ others = "drop"
 "#;
     let ps = problems(sounds::parse_toml(text, SoundClass::Effect));
     for (line, text) in [
-        (1, "x.mp3"),
+        (1, "x.aac"),
         (1, ".."),
         (2, "random or sequential"),
         (3, "volume: from 0 to 4"),
@@ -146,7 +146,7 @@ fn a_music_record_is_the_type_its_id_takes() {
     }
     let text = br#"type = "playlist"
 [[song]]
-file = "a.mp3"
+file = "a.aac"
 Title = ""
 gain = 7.0
 loop = [9.0, 3.0]
@@ -154,7 +154,7 @@ drops = ["ssx:sound/x/y", "nonsense"]
 "#;
     let ps = problems(music::parse_toml(text, None));
     for (line, text) in
-        [(3, "not .ogg, .flac or .wav"), (4, "Title: 1 to 256"), (5, "gain"), (6, "loop"), (7, "a drop id")]
+        [(3, "not .ogg, .flac, .wav, .mp3 or .m4a"), (4, "Title: 1 to 256"), (5, "gain"), (6, "loop"), (7, "a drop id")]
     {
         assert!(has(&ps, line, text), "line {line} {text:?} in {ps:?}");
     }

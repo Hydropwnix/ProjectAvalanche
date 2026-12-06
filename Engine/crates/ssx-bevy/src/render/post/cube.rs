@@ -140,16 +140,12 @@ impl FrameCube {
 pub struct CubeTarget<'w> {
     cube: Option<ResMut<'w, FrameCube>>,
     settings: Option<Res<'w, super::PostSettings>>,
-    levels: Res<'w, super::PostLevels>,
     images: ResMut<'w, Assets<Image>>,
 }
 
 impl CubeTarget<'_> {
     pub fn frame(&mut self, entries: &[CubeEntry]) -> String {
         let (Some(cube), Some(settings)) = (self.cube.as_mut(), self.settings.as_ref()) else { return String::new() };
-        if !self.levels.post {
-            return String::new();
-        }
         cube.update(entries, &settings.lut, &mut self.images);
         format!(" | colour cube: {}", cube.describe())
     }

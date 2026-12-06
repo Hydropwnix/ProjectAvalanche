@@ -131,6 +131,10 @@ pub trait Source: Send + Sync {
     fn movie_file(&self, _id: &ContentId) -> Option<Result<(std::fs::File, u64), LoadError>> {
         None
     }
+    fn package_root(&self) -> Option<&std::path::Path> {
+        None
+    }
+
     fn map_record(&self, _id: &ContentId) -> Option<Result<crate::map::MapToml, LoadError>> {
         None
     }
@@ -142,6 +146,7 @@ struct Mount {
     layer: Layer,
     priority: i32,
     seq: u64,
+    beside: bool,
     source: Box<dyn Source>,
 }
 
@@ -214,9 +219,39 @@ impl Registry {
     }
 
     pub fn mount(&mut self, layer: Layer, priority: i32, source: Box<dyn Source>) {
-        self.mounts.push(Mount { layer, priority, seq: self.next_seq, source });
+        self.mounts.push(Mount { layer, priority, seq: self.next_seq, beside: false, source });
         self.next_seq += 1;
-        self.mounts.sort_by_key(|m| (m.layer, m.priority, m.seq));
+        self.sort();
+    }
+
+    fn sort(&mut self) {
+        self.mounts.sort_by_key(|m| (m.layer, m.priority, m.seq, m.beside));
+    }
+
+    pub fn mount_beside(&mut self, layer: Layer, name: &str, source: Box<dyn Source>) -> bool {
+        let new_name = source.name().to_string();
+        let Some((priority, seq)) = self
+            .mounts
+            .iter()
+            .find(|m| m.layer == layer && !m.beside && m.source.name() == name)
+            .map(|m| (m.priority, m.seq))
+        else {
+            return false;
+        };
+        self.mounts.retain(|m| !(m.layer == layer && m.beside && m.seq == seq && m.source.name() == new_name));
+        self.mounts.push(Mount { layer, priority, seq, beside: true, source });
+        self.sort();
+        true
+    }
+
+    pub fn source_named(&self, layer: Layer, name: &str) -> Option<&dyn Source> {
+        self.mounts.iter().find(|m| m.layer == layer && !m.beside && m.source.name() == name).map(|m| &*m.source)
+    }
+
+    pub fn unmount_beside(&mut self, layer: Layer, name: &str) -> bool {
+        let before = self.mounts.len();
+        self.mounts.retain(|m| !(m.layer == layer && m.beside && m.source.name() == name));
+        before != self.mounts.len()
     }
 
     pub fn unmount(&mut self, layer: Layer) -> usize {
@@ -239,7 +274,7 @@ impl Registry {
 
     pub fn put_back(&mut self, aside: SetAside) {
         self.mounts.extend(aside.0);
-        self.mounts.sort_by_key(|m| (m.layer, m.priority, m.seq));
+        self.sort();
     }
 
     pub fn ids_of(&self, layer: Layer, name: &str) -> BTreeSet<ContentId> {

@@ -40,6 +40,12 @@ impl GhostRig {
 
 pub const GHOST_IDLE: &str = "ghost_idle_loop_generic";
 
+pub const GHOST_KEPT_IDLE: &str = "sf_ghost_idle";
+
+pub const GAME_LOOP_GRAPH: &str = "layer_pose_stateflow";
+
+const WIPEOUT_LAYER_WEIGHT: &str = "FLT_ghost_wipeout_layer_weight";
+
 pub const BOARD_PARTICLE_DEFAULT: ([f32; 3], [f32; 4]) = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]);
 
 fn place_board_at_default(rig: &GhostRig, nodes: &mut [Srt], board: usize, root: [f32; 3]) {
@@ -232,6 +238,27 @@ pub struct GhostAnimation {
     legs: Option<LegRigOps>,
     rigamate: Option<(RigamateRig, Vec<Option<usize>>)>,
     nis: Option<(String, Animator)>,
+    kept: Option<(Animator, crate::anim_graph::Blend)>,
+    kept_blend: Option<f32>,
+    kept_started: bool,
+}
+
+fn kept_hand_over(db: &AssetDb) -> Result<crate::anim_graph::Blend> {
+    let (g, _) = crate::anim_graph::Graph::load(db, GAME_LOOP_GRAPH)?;
+    for (_, c) in &g.ctrls {
+        let crate::anim_graph::Ctrl::StateFlow(sf) = c else { continue };
+        let node = |name: &str| sf.nodes.iter().position(|n| n.name == name);
+        let (Some(from), Some(to)) = (node("state_rewind"), node("state_gameloop_gameplay")) else { continue };
+        let blend = sf.nodes[from]
+            .transitions
+            .iter()
+            .filter_map(|&t| sf.transitions.get(t))
+            .find(|t| t.to == to)
+            .and_then(|t| t.override_blend)
+            .and_then(|b| g.blends.get(b));
+        return blend.cloned().context("state_rewind → state_gameloop_gameplay has no blend");
+    }
+    bail!("{GAME_LOOP_GRAPH}: no state flow with state_rewind and state_gameloop_gameplay")
 }
 
 impl GhostAnimation {
@@ -287,10 +314,65 @@ impl GhostAnimation {
         if legs.is_none() {
             problems.push("leg rig ops: the rig lacks a leg or effector joint".into());
         }
-        Ok((Self { animator, idle, wipeout, wipeout_weight: 0.0, legs, rigamate, nis: None }, problems))
+        let kept = Animator::new(db, GHOST_KEPT_IDLE, &rig.rig, rig.bind.clone(), floats)
+            .and_then(|a| Ok((a, kept_hand_over(db)?)));
+        let kept = match kept {
+            Ok(k) => Some(k),
+            Err(e) => {
+                problems.push(format!("kept racer's idle not loaded: {e:#}"));
+                None
+            }
+        };
+        let (wipeout_weight, nis, kept_blend, kept_started) = (0.0, None, None, false);
+        let s = Self { animator, idle, wipeout, wipeout_weight, legs, rigamate, nis, kept, kept_blend, kept_started };
+        Ok((s, problems))
     }
 
     pub fn pose(&mut self, rig: &GhostRig, p: &GhostPose, dt_ticks: f32) -> RigPose {
+        let mut pose = self.rewind_graph(rig, p, dt_ticks);
+        self.rig_ops(rig, &mut pose, p);
+        pose
+    }
+
+    pub fn kept_pose(
+        &mut self,
+        rig: &GhostRig,
+        last: &GhostPose,
+        dt_ticks: f32,
+        rotation: [f32; 4],
+    ) -> Option<RigPose> {
+        let (idle, blend) = self.kept.as_mut()?;
+        if !self.kept_started {
+            idle.reset();
+            idle.set(WIPEOUT_LAYER_WEIGHT, self.wipeout_weight);
+            (self.kept_started, self.kept_blend) = (true, Some(0.0));
+        }
+        let blend = blend.clone();
+        idle.set("deltaTicks", dt_ticks);
+        idle.update(dt_ticks);
+        let mut pose = idle.pose();
+        let weight = idle.get(WIPEOUT_LAYER_WEIGHT);
+        for &r in &rig.roots {
+            pose.nodes[r] = SRT_IDENTITY;
+        }
+        pose.nodes[rig.trajectory] = Srt { rotation, ..SRT_IDENTITY };
+        let left = |e: f32| blend.blend_time - e <= dt_ticks || crate::anim_eval::blend_new_weight(&blend, e) >= 0.99;
+        self.kept_blend = self.kept_blend.filter(|&e| !left(e)).map(|e| (e + dt_ticks).min(blend.blend_time.max(0.0)));
+        if let Some(e) = self.kept_blend {
+            self.wipeout_weight = weight;
+            let mut old = self.rewind_graph(rig, last, dt_ticks);
+            old.blend(&pose, crate::anim_eval::blend_new_weight(&blend, e));
+            pose = old;
+        }
+        self.rig_ops(rig, &mut pose, last);
+        Some(pose)
+    }
+
+    pub fn reset_kept(&mut self) {
+        (self.kept_started, self.kept_blend) = (false, None);
+    }
+
+    fn rewind_graph(&mut self, rig: &GhostRig, p: &GhostPose, dt_ticks: f32) -> RigPose {
         self.animator.set("deltaTicks", dt_ticks);
         self.animator.update(dt_ticks);
         let mut pose = self.animator.pose();
@@ -324,6 +406,10 @@ impl GhostAnimation {
                 }
             }
         }
+        pose
+    }
+
+    fn rig_ops(&mut self, rig: &GhostRig, pose: &mut RigPose, p: &GhostPose) {
         // TODO(guess): replays of builds ≤ 434 653 play back with `BLN_ClassicRig` (0x82C78A6C), sending the pinning kernel 0x82D08800 down its classic path (0x82D08BB8…0x82D08C28), which `LegRigOps` lacks; settle: port the classic path in `anim_rigops` (the rig-op runtime's +0x00, 0x82CE5448 / 0x82D082E0).
         if let Some(legs) = self.legs.as_mut().filter(|_| !p.board_particle()) {
             legs.apply(&rig.rig, &mut pose.nodes, &pose.floats, None);
@@ -337,7 +423,6 @@ impl GhostAnimation {
             let floats: Vec<f32> = slots.iter().map(|s| s.map_or(0.0, |i| pose.floats[i])).collect();
             rm.apply(&mut pose.nodes, &floats);
         }
-        pose
     }
 }
 

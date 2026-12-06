@@ -19,7 +19,7 @@ pub use consts::*;
 pub use entities::{avalanche, controllers, helicopter, rigid};
 pub use level::map;
 pub use level::{death, event, objectives, rewind, session};
-pub use params::{character, curve, gear, tuning};
+pub use params::{character, curve, executable, gear, tuning};
 pub use riding::{
     actuator, air, ballistic, correction, ground, ice_axe, intercept, janked, jump, landing, levelstart, press, probe,
     rider, steering, survival, trip, wingsuit,

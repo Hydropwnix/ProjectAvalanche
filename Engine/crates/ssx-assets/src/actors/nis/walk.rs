@@ -534,7 +534,7 @@ impl<'a> Walk<'a> {
                     "JointToJointAttachmentDriverTag" | "JointToJointAttachmentTag" => {
                         let target = self.name(&t, "TargetAnimatableIdAsset").unwrap_or_default();
                         let target_rig = match target.as_str() {
-                            "ID_NisTargetPlayer" => self.rigs[0],
+                            TARGET_PLAYER | TARGET_GHOST => self.rigs[0],
                             _ => self.rigs[1],
                         };
                         let joint = |f: &str, r: &Rig| {

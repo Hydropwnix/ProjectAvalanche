@@ -279,6 +279,51 @@ pub fn resources_refusal(fe: &FrontEnd, loc: &mut Localization, e: &Entry) -> Op
     Some(loc.format("TXT_AVA_BROWSER_OVER_LIMIT", &[&rows::megabytes(least), &rows::megabytes(limit)]))
 }
 
+pub fn own_title_update() -> Option<ssx_net_proto::TitleUpdate> {
+    let set = ssx_assets::content::title_update::active()?;
+    let e = set.mounted()?;
+    ssx_net_proto::TitleUpdate::new(e.target_version, e.id).ok()
+}
+
+pub fn title_update_source() -> ssx_net_join::browse::TitleUpdateSource {
+    Box::new(|| {
+        let set = ssx_assets::content::title_update::active();
+        let root = ssx_assets::data_roots::title_update();
+        let state = ssx_assets::content::title_update::session_state(set.as_deref(), root.as_deref())?;
+        state.map(|(version, id)| ssx_net_proto::TitleUpdate::new(version, id).map_err(str::to_string)).transpose()
+    })
+}
+
+pub fn title_update_text(loc: &mut Localization, block: &ssx_net_join::browse::TitleUpdateBlock) -> String {
+    use ssx_net_join::browse::TitleUpdateBlock;
+    match block {
+        TitleUpdateBlock::Damaged(_) => loc.text("TXT_AVA_TU_DAMAGED"),
+        TitleUpdateBlock::Mismatch(m) => match (&m.server, &m.client) {
+            (Some(s), None) => loc.format("TXT_AVA_TU_SERVER_HAS", &[&s.label()]),
+            (None, Some(c)) => loc.format("TXT_AVA_TU_SERVER_NONE", &[&c.label()]),
+            (s, c) => {
+                let none = loc.text("TXT_AVA_TU_NONE");
+                let label = |t: &Option<ssx_net_proto::TitleUpdate>| t.map_or_else(|| none.clone(), |t| t.label());
+                loc.format("TXT_AVA_TU_OTHER", &[&label(s), &label(c)])
+            }
+        },
+    }
+}
+
+pub fn title_update_refusal(
+    loc: &mut Localization,
+    e: &Entry,
+    own: Option<ssx_net_proto::TitleUpdate>,
+) -> Option<String> {
+    let server = e.summary()?.title_update;
+    let m = ssx_net_proto::TitleUpdateMismatch::of(server, own)?;
+    Some(title_update_text(loc, &ssx_net_join::browse::TitleUpdateBlock::Mismatch(m)))
+}
+
+pub fn join_refusal(fe: &FrontEnd, loc: &mut Localization, e: &Entry) -> Option<String> {
+    title_update_refusal(loc, e, own_title_update()).or_else(|| resources_refusal(fe, loc, e))
+}
+
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> Option<Value> {
     match dp {
         DP => Some(rows::header(fe, cx, loc)),
@@ -303,5 +348,42 @@ mod tests {
         b.tab = Tab::Favourites;
         b.enter_fresh();
         assert_eq!(b.tab, Tab::Internet);
+    }
+
+    fn port_strings() -> Localization {
+        let strings: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../../../../../../../assets/fe/strings/eng_us.json")).expect("strings");
+        let mut loc = Localization::empty(crate::game::loc::Language::English);
+        for (k, v) in strings.iter().filter(|(k, _)| k.starts_with("TXT_AVA_TU_")) {
+            loc.add_port_string(k, v).expect("a port string");
+        }
+        loc
+    }
+
+    #[test]
+    fn the_title_update_refusals_say_both_states() {
+        use ssx_net_join::browse::TitleUpdateBlock;
+        use ssx_net_proto::{TitleUpdate, TitleUpdateMismatch};
+        let mut loc = port_strings();
+        let (a, b) = (TitleUpdate::new(0x0302, [0xA1; 32]).unwrap(), TitleUpdate::new(0x0102, [0xB2; 32]).unwrap());
+        let say = |loc: &mut Localization, server, client| {
+            title_update_text(loc, &TitleUpdateBlock::Mismatch(TitleUpdateMismatch { server, client }))
+        };
+        let has = say(&mut loc, Some(a), None);
+        assert!(has.contains("3.02 (a1a1a1a1)") && has.contains("without it"), "{has}");
+        let none = say(&mut loc, None, Some(a));
+        assert!(none.contains("without a title update") && none.contains("3.02 (a1a1a1a1)"), "{none}");
+        let other = say(&mut loc, Some(a), Some(b));
+        assert!(other.contains("3.02 (a1a1a1a1)") && other.contains("1.02 (b2b2b2b2)"), "{other}");
+        let damaged = title_update_text(&mut loc, &TitleUpdateBlock::Damaged("data/x.lua".into()));
+        assert!(damaged.contains("Reinstall"), "{damaged}");
+        assert!(loc.missing.is_empty(), "{:?}", loc.missing);
+        let entries = ssx_net_join::browse::fake::fake_servers(12, &[]);
+        let refused: Vec<bool> = entries.iter().map(|e| title_update_refusal(&mut loc, e, None).is_some()).collect();
+        assert_eq!(refused.iter().filter(|r| **r).count(), 2, "{refused:?}");
+        assert!(refused[5] && refused[11], "{refused:?}");
+        let own = entries[5].summary().and_then(|s| s.title_update);
+        assert!(title_update_refusal(&mut loc, &entries[5], own).is_none(), "its own update");
+        assert!(title_update_refusal(&mut loc, &entries[0], own).is_some(), "an update the server does not play with");
     }
 }

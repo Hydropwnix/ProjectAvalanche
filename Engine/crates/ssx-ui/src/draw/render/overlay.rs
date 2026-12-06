@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{BlendMode, Command, Cxform, DrawItem, Inherited, Mat2d, Paint, RectF, Renderer, TextGlyph, TextLayers};
+use super::{
+    BlendMode, Command, Cxform, DrawItem, Inherited, Mat2d, Paint, RectF, Renderer, TextGlyph, TextLayers,
+    missing_glyph,
+};
 use crate::library::{BitmapDef, ImageId, Library};
 use crate::tess::Mesh;
 use crate::text::{self, Align, CharFormat, ParaFormat, TextLayout};
@@ -17,6 +20,8 @@ pub enum OverlayDraw {
     Image { x: f32, y: f32, w: f32, h: f32, image: ImageId, texels: [u32; 2], color: [f32; 4] },
     Text { text: String, x: f32, y: f32, size: f32, color: [f32; 4], align: Align, shadow: bool },
     Fill { color: [f32; 4] },
+    Clip { x: f32, y: f32, w: f32, h: f32 },
+    Unclip,
 }
 
 struct LastList {
@@ -86,6 +91,12 @@ impl Renderer {
         }
         let mut out = Vec::new();
         let here = Inherited { xf: stage, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
+        let mut clips: Vec<Arc<Mesh>> = Vec::new();
+        let unclip = |q: Arc<Mesh>, out: &mut Vec<Command>| {
+            out.push(Command::MaskPopBegin);
+            out.push(item(q, Paint::Solid([1.0; 4]), stage, Cxform::IDENTITY));
+            out.push(Command::MaskPopEnd);
+        };
         for d in draws {
             match d {
                 OverlayDraw::Rect { x, y, w, h, color } => {
@@ -118,7 +129,22 @@ impl Renderer {
                     let (w, h) = (viewport.0 as f32, viewport.1 as f32);
                     out.push(item(quad(0.0, 0.0, w, h), Paint::Solid(*color), Mat2d::IDENTITY, Cxform::IDENTITY));
                 }
+                OverlayDraw::Clip { x, y, w, h } => {
+                    let q = quad(*x, *y, x + w.max(0.0), y + h.max(0.0));
+                    out.push(Command::MaskBegin);
+                    out.push(item(q.clone(), Paint::Solid([1.0; 4]), stage, Cxform::IDENTITY));
+                    out.push(Command::MaskEnd);
+                    clips.push(q);
+                }
+                OverlayDraw::Unclip => {
+                    if let Some(q) = clips.pop() {
+                        unclip(q, &mut out);
+                    }
+                }
             }
+        }
+        while let Some(q) = clips.pop() {
+            unclip(q, &mut out);
         }
         self.overlay.last = Some(LastList {
             draws: draws.to_vec(),
@@ -140,10 +166,15 @@ impl Renderer {
         layers: &mut TextLayers,
     ) {
         for g in &layout.glyphs {
-            let size = g.scale * text::em_units(&g.font);
-            let glyph =
-                TextGlyph { font: &g.font, index: g.index, size, at: (g.x, g.y), color: color.unwrap_or(g.color) };
-            self.text_glyph(&glyph, node, here, None, layers);
+            let size = if g.missing { g.px * 20.0 } else { g.scale * text::em_units(&g.font) };
+            let faux = crate::faux::Faux { bold: g.faux_bold, italic: g.faux_italic };
+            let color = color.unwrap_or(g.color);
+            let glyph = TextGlyph { font: &g.font, index: g.index, size, at: (g.x, g.y), color, faux };
+            if g.missing {
+                missing_glyph(&glyph, node, here, None, layers);
+            } else {
+                self.text_glyph(&glyph, node, here, None, layers);
+            }
         }
     }
 
@@ -170,8 +201,19 @@ impl Renderer {
             bold: false,
             italic: false,
             underline: false,
+            url: None,
+            image: None,
         };
-        let para = ParaFormat { align, left_margin: 0.0, right_margin: 0.0, indent: 0.0, leading: 0.0 };
+        let para = ParaFormat {
+            align,
+            block_indent: None,
+            left_margin: 0.0,
+            right_margin: 0.0,
+            indent: 0.0,
+            leading: None,
+            bullet: None,
+            tab_stops: None,
+        };
         let (w, g) = (STAGE.0 * 20.0, text::GUTTER);
         let x0 = match align {
             Align::Center => -w / 2.0,
@@ -180,7 +222,7 @@ impl Renderer {
         } - g;
         let bounds = RectF { x0, y0: -g, x1: x0 + w + 2.0 * g, y1: STAGE.1 * 20.0 };
         let paras = text::plain(&shown, &ch, &para);
-        let layout = Arc::new(text::layout(lib, 0, None, &paras, &ch, bounds, false));
+        let layout = Arc::new(text::layout(lib, 0, None, &paras, bounds, false));
         if self.overlay.layouts.len() >= KEPT_LAYOUTS {
             self.overlay.layouts.clear();
         }

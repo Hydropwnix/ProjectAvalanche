@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn a_hold_hands_over_the_simulations_writes_at_its_end() {
         let mut values = UiValues::new();
-        let mut messages = vec![HudMessage::BanksFlushed { captured: true }];
+        let mut messages = vec![HudMessage::BanksFlushed { captured: true, duplicate: false }];
         let mut gear = [false; 15];
         values.set_bool(id::SCORE_ACTIVE, true);
         values.set_float(id::SCORE, 10.0);
@@ -104,11 +104,11 @@ mod tests {
         values.set_bool(id::FINISH_MESSAGE_ACTIVE, true);
         values.set_bool(id::FINISH_MESSAGE_ACTIVE, false);
         gear[3] = true;
-        messages.push(HudMessage::BanksFlushed { captured: false });
+        messages.push(HudMessage::BanksFlushed { captured: false, duplicate: true });
         hold.swap(&mut values, &mut messages, &mut gear, None);
         assert!(!values.bool(id::SCORE_ACTIVE) && values.float(id::SCORE) == 10.0 && !gear[3]);
         assert!(!values.is_dirty(id::SCORE_ACTIVE) && !values.is_dirty(id::SCORE));
-        assert_eq!(messages, vec![HudMessage::BanksFlushed { captured: true }]);
+        assert_eq!(messages, vec![HudMessage::BanksFlushed { captured: true, duplicate: false }]);
         values.set_bool(PAUSE_IS_IN_PAUSE_MENU, true);
         hold.release_into(&mut values, &mut messages, &mut gear, None);
         assert!(values.bool(id::SCORE_ACTIVE) && values.is_dirty(id::SCORE_ACTIVE));
@@ -117,7 +117,10 @@ mod tests {
         assert!(values.bool(PAUSE_IS_IN_PAUSE_MENU) && gear[3]);
         assert_eq!(
             messages,
-            vec![HudMessage::BanksFlushed { captured: true }, HudMessage::BanksFlushed { captured: false }]
+            vec![
+                HudMessage::BanksFlushed { captured: true, duplicate: false },
+                HudMessage::BanksFlushed { captured: false, duplicate: true }
+            ]
         );
     }
 

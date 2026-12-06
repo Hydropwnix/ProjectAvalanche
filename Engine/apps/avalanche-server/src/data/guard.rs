@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::keys::{IDENTITY_FILE, NETCODE_FILE};
 
-pub const OWN: [&str; 12] = [
+pub const OWN: [&str; 13] = [
     IDENTITY_FILE,
     NETCODE_FILE,
     crate::logging::LOG_FOLDER,
@@ -17,6 +17,7 @@ pub const OWN: [&str; 12] = [
     crate::resources::STATE_FOLDER,
     crate::scripts::STORAGE_FOLDER,
     ssx_content::blocklist::CACHE_FOLDER,
+    crate::title_update::DEFAULT_FOLDER,
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +25,7 @@ pub struct Configured<'a> {
     pub resources: &'a Path,
     pub rules: Option<&'a Path>,
     pub blocklist: Option<&'a Path>,
+    pub title_update: Option<&'a Path>,
 }
 
 impl<'a> Configured<'a> {
@@ -32,15 +34,16 @@ impl<'a> Configured<'a> {
             resources: &config.resources.folder,
             rules: Some(&config.data_folder),
             blocklist: config.discovery.blocklist.as_deref(),
+            title_update: config.title_update.as_deref(),
         }
     }
 
     pub fn resources(resources: &'a Path) -> Self {
-        Configured { resources, rules: None, blocklist: None }
+        Configured { resources, rules: None, blocklist: None, title_update: None }
     }
 
     fn names(&self, out: &Path) -> Vec<&'a std::ffi::OsStr> {
-        [Some(self.resources), self.rules, self.blocklist]
+        [Some(self.resources), self.rules, self.blocklist, self.title_update]
             .into_iter()
             .flatten()
             .filter_map(|p| top_name(out, p))
@@ -67,11 +70,11 @@ fn top_name<'a>(out: &Path, configured: &'a Path) -> Option<&'a std::ffi::OsStr>
     }
 }
 
-pub fn prepare(out: &Path, wanted: &BTreeSet<String>, configured: &Configured<'_>) -> Result<(), String> {
+pub fn own_top(out: &Path, configured: &Configured<'_>) -> Result<bool, String> {
     let configured = configured.names(out);
     match fs::symlink_metadata(out) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return fs::create_dir(out).map_err(|e| format!("{}: cannot be made: {e}", out.display()));
+            return fs::create_dir(out).map(|()| false).map_err(|e| format!("{}: cannot be made: {e}", out.display()));
         }
         Err(e) => return Err(format!("{}: {e}", out.display())),
         Ok(m) if m.file_type().is_symlink() => {
@@ -110,6 +113,13 @@ pub fn prepare(out: &Path, wanted: &BTreeSet<String>, configured: &Configured<'_
             foreign.into_iter().collect::<Vec<_>>().join(", "),
             if more > 0 { format!(" and {more} more") } else { String::new() }
         ));
+    }
+    Ok(true)
+}
+
+pub fn prepare(out: &Path, wanted: &BTreeSet<String>, configured: &Configured<'_>) -> Result<(), String> {
+    if !own_top(out, configured)? {
+        return Ok(());
     }
     let big = out.join("big");
     if let Ok(m) = fs::symlink_metadata(&big) {
@@ -262,8 +272,16 @@ mod tests {
             resources: Path::new("maps"),
             rules: Some(Path::new(rules)),
             blocklist: Some(Path::new(blocklist)),
+            title_update: None,
         };
         prepare(&d, &wanted, &configured("rules", "my-blocklist.txt")).expect("the configured rules folder and list");
+        fs::create_dir_all(d.join("Title Updates")).unwrap();
+        prepare(&d, &wanted, &configured("rules", "my-blocklist.txt")).expect("the default title updates' folder");
+        fs::create_dir_all(d.join("tu")).unwrap();
+        assert!(prepare(&d, &wanted, &configured("rules", "my-blocklist.txt")).is_err_and(|e| e.contains("(tu)")));
+        let with_tu = Configured { title_update: Some(Path::new("tu")), ..configured("rules", "my-blocklist.txt") };
+        prepare(&d, &wanted, &with_tu).expect("the configured title updates' folder");
+        fs::remove_dir_all(d.join("tu")).unwrap();
         let e = prepare(&d, &wanted, &configured("big", "lists/my-blocklist.txt")).unwrap_err();
         assert!(e.contains("not a server's (my-blocklist.txt, rules)"), "{e}");
         fs::remove_dir_all(&d).unwrap();

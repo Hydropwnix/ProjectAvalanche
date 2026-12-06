@@ -29,7 +29,7 @@ pub fn equipment_quit_yes(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
     fe.change_gear = true;
     fe.note("FE manager +0x7C(1) (+0x2E: change gear), save (FE manager +0xC4), GoToScreen(0x40)");
-    fe.requests.push(crate::game::fe::pause::GameRequest::Save);
+    crate::game::fe::savemgr::fe_manager_save(fe, env);
     fe.go_to_screen(env, screens::id::QUIT_STAGE);
 }
 
@@ -107,6 +107,12 @@ const PROMPT_BINDINGS: &[&str] =
     &["db_hud_nisprompt_container", "db_hud_nisprompt_callout", "db_hud_nisprompt_message"];
 
 impl Component for NisPrompt {
+    fn view_gone(&mut self) {
+        let hidden = self.panel.hidden;
+        *self = Self::default();
+        self.panel.hidden = hidden;
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         PROMPT_BINDINGS
     }
@@ -185,6 +191,7 @@ pub struct NisTitle {
     timer: f64,
     bound: bool,
     pending: bool,
+    resumed: bool,
 }
 
 const TITLE_BINDINGS: &[&str] = &["db_hud_nistitle_container", "db_hud_nistitle_message"];
@@ -192,6 +199,16 @@ const TITLE_BINDINGS: &[&str] = &["db_hud_nistitle_container", "db_hud_nistitle_
 const TITLE_SECONDS: f64 = 4.0;
 
 impl Component for NisTitle {
+    fn view_gone(&mut self) {
+        let (hidden, resumed, timer) = (self.panel.hidden, self.panel.shown, self.timer);
+        *self = Self::default();
+        self.panel.hidden = hidden;
+        self.pending = true;
+        if resumed {
+            (self.resumed, self.timer) = (true, timer);
+        }
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         TITLE_BINDINGS
     }
@@ -231,7 +248,9 @@ impl Component for NisTitle {
                 }
                 self.panel.play(cx, "Intro", Some(true));
                 self.panel.shown = true;
-                self.timer = TITLE_SECONDS;
+                if !std::mem::take(&mut self.resumed) {
+                    self.timer = TITLE_SECONDS;
+                }
             }
             self.timer -= dt;
             if self.timer - dt <= 0.0 {
@@ -249,6 +268,7 @@ impl Component for NisTitle {
             }
             return;
         }
+        self.resumed = false;
         if self.panel.shown && !self.panel.animating {
             self.panel.play(cx, "Outro", None);
             (self.panel.shown, self.panel.hidden) = (false, true);
@@ -260,5 +280,67 @@ impl Component for NisTitle {
                 self.panel.hidden = false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::hud::with_hud;
+
+    fn clip(cx: &mut Ctx, name: &str) -> Clip {
+        Clip::resolve(cx, &format!("_level0.{name}")).expect("the placed instance")
+    }
+
+    #[test]
+    fn a_view_gone_keeps_the_disable_events_and_the_titles_time() {
+        with_hud(&["prompt", "title"], |cx, env| {
+            let dt = 1.0 / 30.0;
+            let mut p = NisPrompt::default();
+            let c = clip(cx, "prompt");
+            p.bind(cx, env, "db_hud_nisprompt_container", c);
+            env.values.set_bool(id::NIS_PROMPT_ACTIVE, true);
+            p.update(cx, env, dt);
+            assert!(p.panel.shown, "`Intro`");
+            env.values.set_bool(id::NIS_PROMPT_ACTIVE, false);
+            p.update(cx, env, dt);
+            assert!(p.panel.hidden && p.panel.animating, "`Outro` plays");
+            p.view_gone();
+            p.update(cx, env, dt);
+            assert!(env.nav_events.is_empty(), "nothing while no view is bound");
+            let c = clip(cx, "prompt");
+            p.bind(cx, env, "db_hud_nisprompt_container", c);
+            p.update(cx, env, dt);
+            p.update(cx, env, dt);
+            assert_eq!(*env.nav_events, ["nisprompt_disable", "nisprompt_disable"]);
+            env.nav_events.clear();
+
+            let mut t = NisTitle::default();
+            let c = clip(cx, "title");
+            t.bind(cx, env, "db_hud_nistitle_container", c);
+            env.values.set_bool(id::NIS_TITLE_ACTIVE, true);
+            for _ in 0..30 {
+                t.update(cx, env, dt);
+            }
+            let left = t.timer;
+            assert!((left - (TITLE_SECONDS - 1.0)).abs() < 1e-9);
+            t.view_gone();
+            let c = clip(cx, "title");
+            t.bind(cx, env, "db_hud_nistitle_container", c);
+            t.update(cx, env, dt);
+            assert!(t.panel.shown, "the next view's `Intro`");
+            assert!((t.timer - (left - dt)).abs() < 1e-9, "the time left, not {TITLE_SECONDS} s again");
+            while env.values.bool(id::NIS_TITLE_ACTIVE) {
+                t.update(cx, env, dt);
+            }
+            t.update(cx, env, dt);
+            assert!(t.panel.hidden && t.panel.animating, "`Outro` plays");
+            t.view_gone();
+            let c = clip(cx, "title");
+            t.bind(cx, env, "db_hud_nistitle_container", c);
+            t.update(cx, env, dt);
+            t.update(cx, env, dt);
+            assert_eq!(*env.nav_events, ["nistitle_disable"]);
+        });
     }
 }

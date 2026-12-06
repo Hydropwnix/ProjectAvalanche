@@ -99,6 +99,7 @@ pub fn kinds_of(module: &str) -> Option<&'static [Kind]> {
     Some(match rel {
         "render/lighting/game_vertex.wesl" => &[Kind::MainVertex],
         "render/terrain/proxy_vertex.wesl" => &[Kind::MainVertex],
+        "render/ribbon.wesl" => &[Kind::MainVertex],
         "render/terrain/terrain.wesl"
         | "render/objects/object.wesl"
         | "render/objects/foreground.wesl"

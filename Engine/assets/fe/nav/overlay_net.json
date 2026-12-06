@@ -6,9 +6,11 @@
       "state": {
         "name": "AvaServerBrowser",
         "onEnter": [
+          ["set_dimmer_state", ["full"]],
           ["loadView", ["avaserverbrowser"]]
         ],
         "onExit": [
+          ["set_dimmer_state", ["none"]],
           ["unloadView", ["avaserverbrowser"]]
         ],
         "transitions": [

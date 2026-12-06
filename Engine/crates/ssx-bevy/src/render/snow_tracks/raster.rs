@@ -79,7 +79,7 @@ mod tests {
             prev_orientation: Quat::IDENTITY,
             contact: Vec3::new(4.0, 2.0, -1.0),
             prev_contact: Vec3::new(4.0, 2.0, -1.0),
-            normal: Vec3::Y,
+            ground: Quat::IDENTITY,
             depth: 0.25,
             spray: Vec3::ZERO,
         };

@@ -32,8 +32,13 @@ pub const ROLE_CAMERA1: i64 = 10;
 pub const ROLE_HELICOPTER1: i64 = 20;
 pub const ROLE_GHOST1: i64 = 30;
 
+pub const TARGET_PLAYER: &str = "ID_NisTargetPlayer";
+pub const TARGET_HELICOPTER: &str = "ID_NisTargetHelicopter";
+pub const TARGET_GHOST: &str = "ID_NisTargetGhost";
+
 pub const GAMEPLAY_TO_NIS: &str = "Transition state_gameloop_gameplay to state_gameloop_playnis";
 pub const PER_ACTOR_BANK: &str = "PTR_proxybank_nis_per_actor";
+pub const CAMERA_CONFIG: &str = "Camera_Config";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
@@ -294,7 +299,7 @@ pub struct Tags {
     pub game_state: Vec<GameStateTag>,
 }
 
-pub const GAME_STATE_TAGS: [&str; 2] = ["BLN_State_Wingsuit", "FLT_Wingsuit_BlendWeight"];
+pub const GAME_STATE_TAGS: [&str; 3] = ["BLN_State_Wingsuit", "FLT_Wingsuit_BlendWeight", "BLN_WarpedThisFrame"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameStateTag {
@@ -376,6 +381,7 @@ pub struct IntroNis {
     pub jump: NisScene,
     pub transition_blend: Blend,
     pub entry_blend: Blend,
+    pub camera_entry_blend: Blend,
     pub branch_out: Option<f32>,
     pub bundles: Vec<String>,
     pub rider: Rig,

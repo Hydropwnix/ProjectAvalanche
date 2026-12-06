@@ -9,12 +9,24 @@ use ssx_content::{ContentId, Kind};
 use super::check::push;
 use crate::content::m6::{DiscStrings, PortStrings};
 
-const PORT_VIEWS: [&str; 8] =
-    ["ava_hub", "ava_keyboard", "ava_maps", "ava_options", "ava_browser", "ava_players", "ava_chat", "ava_quickchat"];
+const PORT_VIEWS: [&str; 9] = [
+    "ava_hub",
+    "ava_keyboard",
+    "ava_maps",
+    "ava_options",
+    "ava_browser",
+    "ava_players",
+    "ava_chat",
+    "ava_quickchat",
+    "ava_modmenu",
+];
 
 pub fn is_port_id(id: &ContentId) -> bool {
     match id.kind() {
-        Kind::Ui => id.path().strip_prefix("views/").is_some_and(|v| PORT_VIEWS.contains(&v)),
+        Kind::Ui => {
+            id.path().strip_prefix("views/").is_some_and(|v| PORT_VIEWS.contains(&v))
+                || ssx_content::ui::flow::port::has(id)
+        }
         Kind::String => PortStrings::parse().is_ok_and(|p| p.texts.contains_key(id)),
         _ => false,
     }
@@ -22,7 +34,8 @@ pub fn is_port_id(id: &ContentId) -> bool {
 
 pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
     let tables = std::mem::take(&mut c.m6.tables);
-    let base_keys = tables.iter().any(|t| t.entries.keys().any(|id| id.namespace() != m.resource.name));
+    let base_keys =
+        tables.iter().any(|t| t.entries.keys().any(|id| [BASE_NAMESPACE, PORT_NAMESPACE].contains(&id.namespace())));
     let disc = if base_keys { DiscStrings::index(big_root).map_err(|e| format!("{e:#}")) } else { Err(String::new()) };
     let port = PortStrings::parse().map_err(|e| format!("{e:#}"));
     if let (true, Err(e)) = (base_keys, &disc) {

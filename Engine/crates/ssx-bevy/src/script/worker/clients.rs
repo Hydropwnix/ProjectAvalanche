@@ -29,6 +29,7 @@ impl Worker {
             self.end_local("a network session begins");
         }
         self.drain_net();
+        let was_session = self.in_session();
         let dropped = std::mem::take(&mut self.dropped);
         if dropped > 0 {
             self.note(
@@ -72,6 +73,7 @@ impl Worker {
                 self.hold_clients(p.reason());
             }
         }
+        self.regrant(was_session);
         self.release_held_off();
         self.refresh();
         self.collect();
@@ -172,7 +174,8 @@ impl Worker {
     pub(super) fn refresh(&mut self) {
         let sees = self.sees();
         let g = self.content.generation();
-        if self.generation == Some(g) && (sees || !self.catalogue_session) {
+        let riders = self.content.disc_riders_ready().is_some();
+        if self.generation == Some(g) && (sees || !self.catalogue_session) && riders == self.catalogue_riders {
             return;
         }
         if let Some(looks) = self.catalogue(!sees, g) {

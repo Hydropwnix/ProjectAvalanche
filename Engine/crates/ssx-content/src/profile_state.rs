@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::id::ContentId;
+use crate::item::ItemId;
 use crate::manifest::line_col;
 use crate::material::Problem;
 
@@ -9,6 +10,11 @@ pub const FORMAT: i64 = 1;
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
 pub const MAX_ENTRIES: usize = 16_384;
 pub const MAX_FIELDS: usize = 64;
+// PORT(choice): a run-time item's entry holds at most 96 fields: its row, base and title (29), 8 textures of 3 fields
+// (24) and a look of at most 26 (its hook, the whole material's values, 8 parts and 8 masks of 2 fields; round
+// modlook1) — 79 — with room for a later build's fields; a content entry keeps 64 (a map's mode slots are counted
+// from it). The console had no mod state.
+pub const MAX_ITEM_FIELDS: usize = 96;
 pub const MAX_NAME: usize = 64;
 pub const MAX_TEXT: usize = 256;
 
@@ -19,9 +25,26 @@ pub enum StateValue {
     Text(String),
 }
 
+pub type Fields = BTreeMap<String, StateValue>;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModState {
-    pub entries: BTreeMap<ContentId, BTreeMap<String, StateValue>>,
+    pub entries: BTreeMap<ContentId, Fields>,
+    pub items: BTreeMap<ItemId, Fields>,
+}
+
+enum Key {
+    Content(ContentId),
+    Item(ItemId),
+}
+
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Key::Content(id) => id.fmt(f),
+            Key::Item(id) => id.fmt(f),
+        }
+    }
 }
 
 pub fn state_path(save: &Path) -> PathBuf {
@@ -68,7 +91,7 @@ impl ModState {
         if !name_ok(field) || matches!(&value, StateValue::Text(t) if !text_ok(t)) {
             return false;
         }
-        if !self.entries.contains_key(id) && self.entries.len() >= MAX_ENTRIES {
+        if !self.entries.contains_key(id) && self.len() >= MAX_ENTRIES {
             return false;
         }
         let e = self.entries.entry(id.clone()).or_default();
@@ -76,6 +99,27 @@ impl ModState {
             return false;
         }
         e.insert(field.to_string(), value);
+        true
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len() + self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.items.is_empty()
+    }
+
+    pub fn fields_ok(fields: &Fields) -> bool {
+        fields.len() <= MAX_ITEM_FIELDS
+            && fields.iter().all(|(k, v)| name_ok(k) && !matches!(v, StateValue::Text(t) if !text_ok(t)))
+    }
+
+    pub fn set_item(&mut self, id: &ItemId, fields: Fields) -> bool {
+        if !Self::fields_ok(&fields) || (!self.items.contains_key(id) && self.len() >= MAX_ENTRIES) {
+            return false;
+        }
+        self.items.insert(id.clone(), fields);
         true
     }
 
@@ -99,7 +143,11 @@ impl ModState {
             return Err(vec![(0, 0, format!("{} entries; at most {MAX_ENTRIES}", table.len() - 1))]);
         }
         for (key, value) in table.iter().filter(|(k, _)| k.as_str() != "format") {
-            let id = match key.parse::<ContentId>() {
+            let id = match ItemId::is_item_text(key) {
+                true => key.parse::<ItemId>().map(Key::Item).map_err(|e| e.to_string()),
+                false => key.parse::<ContentId>().map(Key::Content).map_err(|e| e.to_string()),
+            };
+            let id = match id {
                 Ok(id) => id,
                 Err(e) => {
                     problems.push((at(key), format!("{}: {e}", ssx_core::text::quoted(key))));
@@ -110,8 +158,12 @@ impl ModState {
                 problems.push((at(key), format!("{id}: a table of fields")));
                 continue;
             };
-            if fields.len() > MAX_FIELDS {
-                problems.push((at(key), format!("{id}: {} fields; at most {MAX_FIELDS}", fields.len())));
+            let cap = match id {
+                Key::Item(_) => MAX_ITEM_FIELDS,
+                Key::Content(_) => MAX_FIELDS,
+            };
+            if fields.len() > cap {
+                problems.push((at(key), format!("{id}: {} fields; at most {cap}", fields.len())));
                 continue;
             }
             let mut entry = BTreeMap::new();
@@ -135,7 +187,10 @@ impl ModState {
                 };
                 entry.insert(name.clone(), v);
             }
-            out.entries.insert(id, entry);
+            match id {
+                Key::Content(id) => out.entries.insert(id, entry),
+                Key::Item(id) => out.items.insert(id, entry),
+            };
         }
         if problems.is_empty() { Ok(out) } else { Err(problems.into_iter().map(|((l, c), m)| (l, c, m)).collect()) }
     }
@@ -143,7 +198,8 @@ impl ModState {
     pub fn write(&self) -> String {
         let mut t = toml::Table::new();
         t.insert("format".into(), toml::Value::Integer(FORMAT));
-        for (id, fields) in &self.entries {
+        let keyed = self.entries.iter().map(|(id, f)| (id.to_string(), f));
+        for (id, fields) in keyed.chain(self.items.iter().map(|(id, f)| (id.to_string(), f))) {
             let f: toml::Table = fields
                 .iter()
                 .map(|(k, v)| {
@@ -155,10 +211,12 @@ impl ModState {
                     (k.clone(), v)
                 })
                 .collect();
-            t.insert(id.to_string(), toml::Value::Table(f));
+            t.insert(id, toml::Value::Table(f));
         }
         let body = toml::to_string(&t).unwrap_or_default();
-        format!("# Project Avalanche: the state of mod content in this profile (one entry per content id)\n{body}")
+        format!(
+            "# Project Avalanche: the state of mod content in this profile (one entry per content id or run-time item)\n{body}"
+        )
     }
 
     pub fn read_file(path: &Path) -> Result<Option<ModState>, String> {
@@ -235,6 +293,42 @@ mod tests {
             assert!(s.set(&id("x:character/y"), &format!("f{i}"), StateValue::Int(1)));
         }
         assert!(!s.set(&id("x:character/y"), "one_more", StateValue::Int(1)));
+    }
+
+    #[test]
+    fn items_live_beside_the_content_entries() {
+        let mut s = ModState::default();
+        let item: ItemId = "boards:item/neon".parse().unwrap();
+        let fields: Fields = [("title".to_string(), StateValue::Text("Neon".into()))].into();
+        assert!(s.set_item(&item, fields.clone()));
+        assert!(s.set(&id("ssx:character/zoe"), "board_id", StateValue::Int(7)));
+        let text = s.write();
+        let back = ModState::parse(text.as_bytes()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.items[&item], fields);
+        assert_eq!(back.len(), 2);
+        for bad in [&b"format = 1\n[\"boards:item/Neon\"]\nx = 1\n"[..], b"format = 1\n[\"boards:item/\"]\nx = 1\n"] {
+            assert!(ModState::parse(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
+        let bad: Fields = [("Bad".to_string(), StateValue::Int(1))].into();
+        assert!(!s.set_item(&item, bad));
+        let many = |n: usize| (0..n).map(|i| (format!("f{i}"), StateValue::Int(1))).collect::<Fields>();
+        let mut wide = ModState::default();
+        assert!(wide.set_item(&item, many(MAX_ITEM_FIELDS)));
+        assert_eq!(ModState::parse(wide.write().as_bytes()).unwrap(), wide);
+        assert!(!wide.set_item(&item, many(MAX_ITEM_FIELDS + 1)));
+        let over = "format = 1\n[\"boards:item/neon\"]\n".to_string()
+            + &(0..=MAX_ITEM_FIELDS).map(|i| format!("f{i} = 1\n")).collect::<String>();
+        assert!(ModState::parse(over.as_bytes()).unwrap_err()[0].2.contains("97 fields; at most 96"));
+        let content = "format = 1\n[\"x:character/y\"]\n".to_string()
+            + &(0..=MAX_FIELDS).map(|i| format!("f{i} = 1\n")).collect::<String>();
+        assert!(ModState::parse(content.as_bytes()).unwrap_err()[0].2.contains("65 fields; at most 64"));
+        let mut full = ModState::default();
+        for i in 0..MAX_ENTRIES {
+            assert!(full.set_item(&ItemId::new("p", &format!("i{i}")).unwrap(), Fields::new()));
+        }
+        assert!(!full.set(&id("x:character/y"), "owned", StateValue::Bool(true)));
+        assert!(!full.set_item(&ItemId::new("p", "one-more").unwrap(), Fields::new()));
     }
 
     #[test]

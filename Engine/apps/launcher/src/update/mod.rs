@@ -1,5 +1,5 @@
 mod archive;
-mod download;
+pub(crate) mod download;
 pub mod github;
 pub mod install;
 mod journal;
@@ -26,13 +26,24 @@ pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("the package version is a semantic version")
 }
 
-pub fn auto_check_enabled() -> bool {
-    std::env::var_os("SSX_NO_UPDATE_CHECK").is_none() && !from_recomplauncher()
+// PORT(choice): under RecompLauncher the check still asks GitHub at the start and says "vX is out: update it in
+// RecompLauncher" (the master lists only servers of this build's protocol, and RecompLauncher's automatic updates are
+// off by default: a player who is not told would see no servers after a protocol change); the install and the repair
+// are RecompLauncher's, whose guide asks a game never to update itself under RECOMPLAUNCHER=1. The console was
+// updated by its dashboard.
+pub fn managed_by_recomplauncher() -> bool {
+    ssx_assets::app_folder::managed_by_recomplauncher()
 }
 
-/// RecompLauncher installs every release itself, so the launcher never updates when it starts us.
-pub fn from_recomplauncher() -> bool {
-    std::env::var_os("RECOMPLAUNCHER").is_some_and(|v| v == "1")
+pub fn available_line(release: &Release) -> String {
+    match managed_by_recomplauncher() {
+        true => format!("v{} is out: update it in RecompLauncher", release.version),
+        false => format!("Update v{} available", release.version),
+    }
+}
+
+pub fn auto_check_enabled() -> bool {
+    std::env::var_os("SSX_NO_UPDATE_CHECK").is_none()
 }
 
 pub fn tag_url(version: &Version) -> String {
@@ -120,6 +131,9 @@ impl Update {
         let Update::Available(release) = self else {
             return Err("no update is ready to download".into());
         };
+        if managed_by_recomplauncher() {
+            return Err("RecompLauncher installed Project Avalanche: update it in RecompLauncher".into());
+        }
         let install = install::install_dir()?;
         let release = release.clone();
         let progress = Arc::new(Mutex::new(Progress { fraction: 0.0, detail: "Starting the download…".into() }));
@@ -134,6 +148,9 @@ impl Update {
         let Update::Ready(staged) = self else {
             return Err("no update is ready to install".into());
         };
+        if managed_by_recomplauncher() {
+            return Err("RecompLauncher installed Project Avalanche: update it in RecompLauncher".into());
+        }
         install::apply(staged)
     }
 

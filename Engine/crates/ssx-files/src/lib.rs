@@ -13,7 +13,7 @@ mod write;
 pub mod writer;
 
 #[cfg(feature = "cap-std")]
-pub use cap::replace_in;
+pub use cap::{create_in, rename_new_in, replace_in};
 pub use commit::{Committer, committing};
 pub use error::Error;
 pub use identity::{Identity, open_plain};

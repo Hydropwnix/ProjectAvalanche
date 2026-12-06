@@ -2,7 +2,7 @@ use ssx_content::gamemode::{Rivals, Rules, RunOutcome, record};
 use ssx_physics::event::EventResult;
 
 use super::{GameUi, Posted};
-use crate::game::hud::results::{CareerResults, ResultsInput, post_results_with};
+use crate::game::hud::results::{CareerResults, ResultsInput, post_results_with, value_text};
 
 #[derive(Clone, Copy, Debug)]
 pub struct MapRun<'a> {
@@ -30,6 +30,7 @@ pub fn post_map_results(
     character: &str,
     r: &EventResult,
     run: Option<&MapRun>,
+    executable: ssx_physics::executable::Executable,
 ) -> Posted {
     let mut posted = Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
     let Some(fe) = ui.fe.as_mut() else { return posted };
@@ -100,16 +101,9 @@ pub fn post_map_results(
         career,
         tutorial: false,
         character_pic,
+        executable,
     };
     ui.values.set_str(0x71, lines.join("\n"));
     post_results_with(&mut ui.values, &mut ui.loc, &input, medals);
     posted
-}
-
-fn value_text(loc: &mut crate::game::loc::Localization, t: i32, v: u32) -> String {
-    match t {
-        5..=7 => loc.race_time(v),
-        3 | 4 | 8 => loc.distance_with_unit(f64::from(v) / 1000.0),
-        _ => loc.int(i64::from(v)),
-    }
 }

@@ -141,7 +141,7 @@ fn write_rider(r: &mut Rider, c: &ssx_content::rider::RiderRecord) {
     r.locked = c.locked;
     r.stat_bonuses = c.stat_bonuses.clone();
     r.default = c.default;
-    r.unk_940b9b22 = c.unk_940b9b22;
+    r.score = c.score;
     if let Some(p) = c.round_icon.as_ref().and_then(ui_path_of) {
         r.round_icon = p;
     }
@@ -168,7 +168,7 @@ fn added_rider(id: &ContentId, d: &CharacterDef, default_board: Option<u32>, db:
         cost: 0,
         locked: false,
         default: false,
-        unk_940b9b22: 0,
+        score: 0,
         stat_bonuses: Vec::new(),
         portrait: String::new(),
         description: String::new(),

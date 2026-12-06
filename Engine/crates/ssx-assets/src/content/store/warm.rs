@@ -17,7 +17,7 @@ fn kinds_of(sources: &[&dyn Source], wanted: &[Kind]) -> BTreeSet<Kind> {
     kinds
 }
 
-const WANTED: [Kind; 20] = [
+const WANTED: [Kind; 21] = [
     Kind::Particles,
     Kind::Sound,
     Kind::Music,
@@ -38,6 +38,7 @@ const WANTED: [Kind; 20] = [
     Kind::Lighting,
     Kind::Postfx,
     Kind::Map,
+    Kind::Store,
 ];
 
 impl GameContent {
@@ -76,6 +77,9 @@ impl GameContent {
         }
         if any(&crate::content::data::events::KINDS) {
             let _ = self.disc_events();
+        }
+        if any(&crate::content::data::store::KINDS) {
+            let _ = self.disc_store();
         }
         if any(&[Kind::Anim]) {
             let _ = self.disc_anims();

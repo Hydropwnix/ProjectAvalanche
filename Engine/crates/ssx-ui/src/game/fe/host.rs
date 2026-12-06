@@ -24,6 +24,11 @@ pub enum Step {
     Click(crate::game::pointer::MouseButton),
     Wheel(i32),
     Display(crate::game::display_class::DisplayClass),
+    Input { id: String, down: bool },
+}
+
+fn input_id(s: &str) -> bool {
+    (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_:".contains(&b))
 }
 
 const MAX_POINTER_COORD: f32 = 16_384.0;
@@ -98,6 +103,15 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
                     k => anyhow::bail!("script step key={k}: backspace, delete, left, right, home, end, enter, escape"),
                 })
             }
+            w if w.starts_with("down=") || w.starts_with("up=") => {
+                let (down, id) = match w.split_once('=') {
+                    Some(("down", id)) => (true, id),
+                    Some((_, id)) => (false, id),
+                    None => anyhow::bail!("script step {w:?}"),
+                };
+                anyhow::ensure!(input_id(id), "script step {w:?}: a key id of the game's key table (num_7, pad:ls, …)");
+                Step::Input { id: id.to_string(), down }
+            }
             w if w.starts_with("display=") => Step::Display(crate::game::display_class::DisplayClass {
                 widescreen: match &w[8..] {
                     "wide" => true,
@@ -171,6 +185,7 @@ pub struct Host {
     pointer_release: Vec<crate::game::pointer::MouseButton>,
     pub window_moves: Vec<(f32, f32)>,
     pub displays: Vec<crate::game::display_class::DisplayClass>,
+    pub inputs: Vec<(String, bool)>,
     pub script_pointer: bool,
     pub script_pad: bool,
     pub paused: bool,
@@ -256,6 +271,7 @@ impl Host {
             pointer_release: Vec::new(),
             window_moves: Vec::new(),
             displays: Vec::new(),
+            inputs: Vec::new(),
             script_pointer: false,
             script_pad: false,
             paused: false,
@@ -355,6 +371,10 @@ impl Host {
                     self.note(format!("display {} (script)", if d.widescreen { "widescreen" } else { "4:3" }));
                     self.displays.push(d);
                 }
+                Step::Input { id, down } => {
+                    self.note(format!("{} {id} (script)", if down { "press" } else { "release" }));
+                    self.inputs.push((id, down));
+                }
             }
         }
         self.movies(ui, dt);
@@ -437,11 +457,22 @@ impl Host {
         if self.phase == Phase::Riding {
             ui.game_input(false);
         }
+        // PORT(choice): the headless host keeps the profile in memory and writes no save file: the save library's device
+        // write it is asked for ends well at once (a game's host writes the file, `ssx-bevy`'s shell).
+        if let Some(fe) = ui.fe.as_mut()
+            && let Some(group) = fe.savemgr.take_write()
+        {
+            self.note(format!("the save library's {group:?} write (kept in memory)"));
+            fe.savemgr.written(true);
+        }
         for r in ui.take_requests() {
             self.note(format!("game request {r:?}"));
             match r {
-                GameRequest::Restart => {
+                GameRequest::Restart { .. } => {
                     self.paused = false;
+                    if let Some(fe) = ui.fe.as_mut() {
+                        fe.game_pause.reset();
+                    }
                     let launch = ui.fe.as_ref().and_then(|f| f.launch.clone());
                     if let Some(l) = launch {
                         match self.load_ride(&l) {
@@ -455,7 +486,7 @@ impl Host {
                         self.reported = false;
                     }
                 }
-                GameRequest::SaveSettings | GameRequest::Save => {}
+                GameRequest::SaveSettings => {}
                 GameRequest::ExitGame => {
                     self.note("Exit: the session ends".into());
                     self.exit_asked = true;
@@ -600,6 +631,18 @@ mod tests {
         assert!(parse_script("7:jump").is_err());
         assert!(parse_script("start").is_err());
         assert!(parse_script("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn input_steps() {
+        let s = parse_script("5:down=num_7,5.5:up=num_7,6:down=pad:ls,7:down").unwrap();
+        assert_eq!(s[0], (5.0, Step::Input { id: "num_7".into(), down: true }));
+        assert_eq!(s[1], (5.5, Step::Input { id: "num_7".into(), down: false }));
+        assert_eq!(s[2], (6.0, Step::Input { id: "pad:ls".into(), down: true }));
+        assert_eq!(s[3], (7.0, Step::Press(Button::DpadDown)));
+        for bad in ["5:down=", "5:up=Num 7", "5:down=NUM_7", &format!("5:down={}", "a".repeat(33))] {
+            assert!(parse_script(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

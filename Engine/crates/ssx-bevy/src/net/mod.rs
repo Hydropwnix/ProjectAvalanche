@@ -50,7 +50,7 @@ pub fn register(app: &mut App) {
 
 pub fn connect_at_start(app: &mut App, connect: NetConnect) {
     app.add_systems(Startup, move |world: &mut World| {
-        let stored = connect.name.is_none().then(session::stored_player_name).flatten();
+        let stored = connect.name.is_none().then(|| world.resource::<GameUiRes>().stored_name()).flatten();
         if connect.name.is_none() && stored.is_none() && world.resource::<GameUiRes>().name_prompt_waiting() {
             info!("network: the join to {} waits for the name prompt", ssx_core::text::Text::new(&connect.server));
             world.insert_resource(PendingConnect(connect.clone()));

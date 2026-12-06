@@ -199,15 +199,19 @@ pub fn pre_launch_movies(fe: &mut FrontEnd, drop: u32) -> bool {
     true
 }
 
-pub fn final_drop_start(fe: &mut FrontEnd, _env: &mut FeEnv) {
-    let drop = focus::FINAL_DROP;
-    fe.current_drop = drop;
+pub fn final_drop_start(fe: &mut FrontEnd, env: &mut FeEnv) {
+    final_drop_loadout(fe, env);
+    fe.note("final drop: the pre-launch movies (0x8257D1A8)");
+    pre_launch_movies(fe, focus::FINAL_DROP);
+}
+
+pub fn final_drop_loadout(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.current_drop = focus::FINAL_DROP;
     fe.messages.push(super::FeMessage::LoadoutRefresh);
-    fe.note("final drop: 0x17D251BE, its items equipped, the pre-launch movies (0x8257D1A8)");
+    fe.note("final drop: 0x17D251BE, Zoe and its items equipped (0x8257DD30(1))");
     for &(key, slot) in &FINAL_DROP_ITEMS {
-        super::equipment::flow_equip(fe, key, i64::from(slot));
+        super::equipment::flow_equip(fe, env, key, i64::from(slot));
     }
-    pre_launch_movies(fe, drop);
 }
 
 pub const FINAL_DROP_ITEMS: [(u32, u32); 6] =

@@ -27,6 +27,7 @@ fn beat() -> Heartbeat {
         contact: "admin@example.org".into(),
         leaving: false,
         resources: crate::resources::summary(),
+        title_update: None,
     }
 }
 
@@ -58,6 +59,7 @@ fn info_of(b: &Heartbeat, key: &ServerKey) -> ServerInfo {
         region: b.region.clone(),
         tags: b.tags.clone(),
         icon: String::new(),
+        title_update: b.title_update,
     }
 }
 
@@ -168,6 +170,9 @@ fn heartbeat_fields_keep_their_rules() {
     for bad in [
         json.replacen('}', ",\"sim_content_id\":\"x\"}", 1),
         json.replacen(",\"leaving\":false", "", 1),
+        json.replacen(",\"title_update\":null", "", 1),
+        json.replacen("\"title_update\":null", "\"title_update\":{\"version\":0,\"id\":\"00\"}", 1),
+        json.replacen("\"title_update\":null", "\"title_update\":true", 1),
         json.replacen("\"port\":27450", "\"port\":\"27450\"", 1),
         json.replacen("\"port\":27450", "\"port\":70000", 1),
         "[]".into(),
@@ -222,6 +227,7 @@ fn listed(i: u32) -> ListedServer {
         info_version: INFO_VERSION,
         info_hash: to_hex(&[0xAB; 32]),
         resources: crate::resources::summary(),
+        title_update: i.is_multiple_of(2).then(|| crate::TitleUpdate::new(0x0302, [i as u8; 32]).expect("not 0")),
     }
 }
 
@@ -254,6 +260,9 @@ fn the_list_is_read_strictly() {
         text.replacen("\"players\":0", "\"players\":17", 1),
         text.replacen("\"port\":27450", "\"port\":65535", 1),
         text.replacen("\"tags\":[]", "\"tags\":[\"A\"]", 1),
+        text.replacen(",\"title_update\":null", "", 1),
+        text.replacen(&"00".repeat(32), &"0".repeat(64).replacen('0', "G", 1), 1),
+        text.replacen("\"version\":770", "\"version\":0", 1),
     ] {
         assert!(ServerList::from_json(bad.as_bytes(), p).is_err(), "{}", &bad[..bad.len().min(200)]);
     }
@@ -323,6 +332,13 @@ fn a_heartbeat_against_its_info() {
     ] {
         let i = ServerInfo { map: Some(lie), ..info_of(&on_map, &key) };
         assert!(heartbeat_against_info(&on_map, &key, &i).is_some_and(|w| w.contains("map")));
+    }
+    let a = crate::TitleUpdate::new(0x0302, [1; 32]).expect("not 0");
+    let with = Heartbeat { title_update: Some(a), ..beat() };
+    assert_eq!(heartbeat_against_info(&with, &key, &info_of(&with, &key)), None);
+    for (beat, said) in [(&b, Some(a)), (&with, None), (&with, Some(crate::TitleUpdate { id: [2; 32], ..a }))] {
+        let i = ServerInfo { title_update: said, ..info_of(beat, &key) };
+        assert!(heartbeat_against_info(beat, &key, &i).is_some_and(|w| w.contains("title update")), "{said:?}");
     }
     let mut moved = info_of(&b, &key);
     moved.players = 9;
@@ -425,10 +441,11 @@ fn the_widest_heartbeat_fits_its_cap() {
         manifest: "ab".repeat(32),
         manifest_bytes: crate::resources::MAX_MANIFEST_BYTES,
     };
+    b.title_update = Some(crate::TitleUpdate::new(u32::MAX, [0xFF; 32]).expect("not 0"));
     assert_eq!(b.validate(), Ok(()));
     let json = serde_json::to_vec(&b).expect("json");
     assert!(json.len() <= MAX_HEARTBEAT_JSON, "{} > {MAX_HEARTBEAT_JSON}", json.len());
-    assert_eq!(json.len(), 2_394, "the widest heartbeat (measured; stated at MAX_HEARTBEAT_JSON)");
+    assert_eq!(json.len(), 2_504, "the widest heartbeat (measured; stated at MAX_HEARTBEAT_JSON)");
     let server = ServerSecret::generate();
     let (c, secret) = challenge();
     let body = b.seal(&server, &c).expect("sealed");

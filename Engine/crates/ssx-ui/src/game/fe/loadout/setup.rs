@@ -59,6 +59,15 @@ pub struct GameSetup {
     pub gear: [GearItem; GEAR_TYPES],
     pub sources: [Option<Source>; GEAR_TYPES],
     pub presentation: Option<Box<GameSetup>>,
+    pub looks: Vec<(ssx_assets::character::GearItem, ssx_content::item::ItemDraw)>,
+}
+
+pub fn drawn_item(slot: i64) -> Option<ssx_assets::character::GearItem> {
+    match slot {
+        12 => Some(ssx_assets::character::GearItem::Jacket),
+        13 => Some(ssx_assets::character::GearItem::Pants),
+        s => usize::try_from(s).ok().and_then(ssx_assets::character::GearItem::from_slot),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +169,14 @@ fn commit_with(
                 gear[slot as usize] = item;
                 sources[slot as usize] = Some(source);
             }
+            if let Some((id, made)) = (src == 1).then(|| profile.made_of_row(key)).flatten() {
+                let pants = (slot == JACKET_TYPE as i64).then_some(PANTS_TYPE as i64);
+                for s in std::iter::once(slot).chain(pants) {
+                    if let Some(g) = drawn_item(s) {
+                        setup.looks.push((g, made.draw(id)));
+                    }
+                }
+            }
             if slot == JACKET_TYPE as i64 {
                 let mut pants = GearItem::CLEARED;
                 pants.set_slot(PANTS_TYPE as i32);
@@ -175,7 +192,7 @@ fn commit_with(
 }
 
 // TODO(guess): the class iterator's order (class 0x837E7E00, `+0x2C` / `+0x30`) is taken as the vaults' collection order; matters for 15 of 912 looks; settle: the attribute class's iteration (0x8391B814 vtable +0x2C / +0x30).
-fn rider_description(db: &CareerDb, rider: u32, description: u32, slot: i64) -> u32 {
+pub fn rider_description(db: &CareerDb, rider: u32, description: u32, slot: i64) -> u32 {
     let Some(id) = db.descriptions.iter().find(|d| d.key == description).map(|d| d.id) else { return 0 };
     db.descriptions.iter().find(|d| d.rider == rider && d.id == id && d.slot == slot).map_or(0, |d| d.key)
 }
@@ -262,7 +279,7 @@ mod tests {
             cost: 0,
             locked: false,
             default: false,
-            unk_940b9b22: 0,
+            score: 0,
             stat_bonuses: stat_bonuses.to_vec(),
             portrait: String::new(),
             description: String::new(),

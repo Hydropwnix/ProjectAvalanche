@@ -4,6 +4,8 @@ use ssx_formats::t3db::{Database, FLAG_WRITTEN};
 
 use super::{Coding, SaveSchema};
 
+pub mod added;
+
 pub const COMMON_GROUP: &str = "SSXV_COMMON";
 const TABLE: &str = "common_explore_scores";
 

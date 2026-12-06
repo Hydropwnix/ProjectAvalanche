@@ -146,7 +146,7 @@ fn the_pause_holds_it_and_a_restart_starts_over() {
 }
 
 #[test]
-fn a_restart_before_the_stop_leaves_the_save_waiting_for_the_next_run() {
+fn a_restart_records_the_restarted_run_until_its_own_halt() {
     let mut run = Run::new();
     run.execute(true, 0.0);
     for _ in 0..30 {

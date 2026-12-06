@@ -8,16 +8,24 @@ pub const PLAYERS: &str = "A_AvaPausePlayers";
 pub const LEAVE: &str = "A_AvaPauseLeave";
 pub const LEAVE_POPUP: &str = "ava_leave_server";
 
-pub const ITEMS: [(&str, &str); 4] = [
-    ("TXT_PAUSE_MENU_HEADING", "Resume"),
-    ("TXT_AVA_PAUSE_PLAYERS", PLAYERS),
-    ("TXT_PAUSE_MENU_SETTINGS", "A_GameSettings"),
-    ("TXT_AVA_PAUSE_LEAVE", LEAVE),
-];
+// PORT(choice): with a package that has a menu the session's pause menu lists Mods before Leave server, as the single
+// player's lists it after Settings; the console's pause menu has no mods.
+pub fn items(fe: &FrontEnd) -> Vec<(&'static str, &'static str)> {
+    let mut items = vec![
+        ("TXT_PAUSE_MENU_HEADING", "Resume"),
+        ("TXT_AVA_PAUSE_PLAYERS", PLAYERS),
+        ("TXT_PAUSE_MENU_SETTINGS", "A_GameSettings"),
+    ];
+    if crate::game::fe::pause::mods_item(fe) {
+        items.push(("TXT_AVA_PAUSE_MODS", crate::game::fe::ava::mods::PAUSE_ACTION));
+    }
+    items.push(("TXT_AVA_PAUSE_LEAVE", LEAVE));
+    items
+}
 
-pub fn build(cx: &mut Ctx, loc: &mut Localization) -> Value {
+pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     let mut out = Vec::new();
-    for (key, advance) in ITEMS {
+    for (key, advance) in items(fe) {
         let o = Value::Object(cx.new_object());
         let _ = cx.set_member(&o, "strItem", Value::str(&loc.text(key)));
         let _ = cx.set_member(&o, "bEnabled", Value::Bool(true));

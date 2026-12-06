@@ -177,7 +177,7 @@ fn the_fuzzers_crash_inputs_do_not_panic() {
                 let (w, h) = (t.width(), t.height());
                 assert_eq!(t.levels.len() as u32, chain_len(w, h), "{name}: {w}×{h}");
             }
-            Err(e) => assert!(e.message.contains("CRC"), "{name}: {e}"),
+            Err(e) => assert!(e.message.contains("checksum does not match"), "{name}: {e}"),
         }
     }
 }

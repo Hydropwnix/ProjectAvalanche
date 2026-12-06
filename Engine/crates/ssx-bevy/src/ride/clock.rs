@@ -1,32 +1,52 @@
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
+use ssx_physics::nis_events::NisEvents;
 use ssx_physics::rider::RiderState;
 use ssx_physics::{KMH_PER_M_PER_TICK, SIM_HZ};
 
 use super::controls::LiveInput;
-use super::{Clock, Pose, Ride};
+use super::{CasterContact, Clock, Pose, Ride, drawn_fraction, same_header};
 use crate::camera::FlyCam;
 use crate::camera::chase::ChaseCamera;
 use crate::rider::skin::RiderRig;
 use crate::rider::visual::{self as rider_visual, RiderBody, RiderRoot};
 use crate::shell::screenshot::{FIXED_FRAME, FixedShotClock, PipelinesReady};
 
-pub(super) fn pose_of(s: &RiderState) -> Pose {
+pub(super) fn pose_of(s: &RiderState, contact: CasterContact, warps: u32, hide_goggles: bool) -> Pose {
     Pose {
         traj: s.traj,
-        traj_rot: (s.traj_orientation * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)).normalize(),
+        traj_rot: super::trajectory_rotation(s),
         board: s.position,
         board_rot: s.alignment,
+        contact,
+        warps,
+        hide_goggles,
+        snapshot: true,
     }
 }
 
-pub(super) fn lerp_pose(a: &Pose, b: &Pose, t: f32) -> Pose {
+pub(super) fn hide_goggles(s: &RiderState, nis: &NisEvents) -> bool {
+    nis.player_bool(s.start.as_ref().and_then(|l| l.intro.as_ref()), "BLN_HideGoggles")
+}
+
+pub(super) fn playback_pose(
+    a: &RiderState,
+    b: &RiderState,
+    t: f32,
+    contact: CasterContact,
+    (warps, hide_goggles): (u32, bool),
+) -> Pose {
+    let (a, b) = (pose_of(a, contact, warps, hide_goggles), pose_of(b, contact, warps, hide_goggles));
     Pose {
         traj: a.traj.lerp(b.traj, t),
         traj_rot: a.traj_rot.slerp(b.traj_rot, t),
         board: a.board.lerp(b.board, t),
         board_rot: a.board_rot.slerp(b.board_rot, t),
+        contact,
+        warps,
+        hide_goggles,
+        snapshot: true,
     }
 }
 
@@ -35,16 +55,29 @@ fn render_lag(lag: f32, fresh: u64, frame_dt: f32) -> f32 {
     (lag + fresh as f32 * step - frame_dt).clamp(0.0, step)
 }
 
-fn render_blend(a: &Pose, b: &Pose, t: f32) -> Pose {
+fn render_blend(a: &Pose, b: &Pose, t: f32, hideable: bool) -> Pose {
+    if !a.snapshot {
+        return *b;
+    }
+    let f = drawn_fraction(a, b, t, hideable);
+    let contact = CasterContact::blend(&a.contact, &b.contact, f, t);
+    if !same_header(a, b, hideable) {
+        let nearer = if f < 0.5 { a } else { b };
+        return Pose { contact, ..*nearer };
+    }
     let nlerp = |p: Quat, q: Quat| {
         let q = if p.dot(q) < 0.0 { -q } else { q };
-        Quat::from_vec4(Vec4::from(p).lerp(Vec4::from(q), t)).normalize()
+        Quat::from_vec4(Vec4::from(p).lerp(Vec4::from(q), f)).normalize()
     };
     Pose {
-        traj: a.traj.lerp(b.traj, t),
+        traj: a.traj.lerp(b.traj, f),
         traj_rot: nlerp(a.traj_rot, b.traj_rot),
-        board: a.board.lerp(b.board, t),
+        board: a.board.lerp(b.board, f),
         board_rot: nlerp(a.board_rot, b.board_rot),
+        contact,
+        warps: b.warps,
+        hide_goggles: b.hide_goggles,
+        snapshot: true,
     }
 }
 
@@ -286,7 +319,8 @@ pub(super) fn place_rider(
     };
     let frac = if ride.steps == 0 { 1.0 } else { 1.0 - lag / step };
     (ride.render_lag, ride.render_steps) = (lag, ride.steps);
-    ride.render = render_blend(&ride.prev, &ride.curr, frac);
+    let hideable = rig.as_ref().is_some_and(|r| r.hides_goggles());
+    ride.render = render_blend(&ride.prev, &ride.curr, frac, hideable);
     ride.render_time = (ride.steps as f32 / SIM_HZ - lag).max(0.0);
     let root = match rig {
         Some(_) => Transform::IDENTITY,
@@ -318,5 +352,94 @@ mod tests {
         }
         assert_eq!(lags, [0, 1, 0, 1, 0, 1, 0, 1]);
         assert_eq!(render_lag(0.5 * step, 0, 0.1), 0.0);
+    }
+
+    fn pose(x: f32, warps: u32, active: bool) -> Pose {
+        let contact = CasterContact { position: Vec3::new(x, 0.0, 0.0), active, ..CasterContact::default() };
+        let (traj, board) = (Vec3::new(x, 1.0, 0.0), Vec3::new(x, 0.5, 0.0));
+        let hide_goggles = false;
+        Pose {
+            traj,
+            traj_rot: Quat::IDENTITY,
+            board,
+            board_rot: Quat::IDENTITY,
+            contact,
+            warps,
+            hide_goggles,
+            snapshot: true,
+        }
+    }
+
+    #[test]
+    fn a_goggles_mask_change_draws_the_nearer_snapshot() {
+        let a = pose(0.0, 3, true);
+        let b = Pose { hide_goggles: true, ..pose(80.0, 3, true) };
+        assert!(!same_header(&a, &b, true) && same_header(&a, &b, false));
+        for (t, x, hide) in [(0.25, 0.0, false), (0.49, 0.0, false), (0.5, 80.0, true), (0.75, 80.0, true)] {
+            let p = render_blend(&a, &b, t, true);
+            assert_eq!((p.traj.x, p.hide_goggles), (x, hide), "t {t}");
+            assert_eq!(drawn_fraction(&a, &b, t, true), if t < 0.5 { 0.0 } else { 1.0 });
+        }
+        assert_eq!(render_blend(&a, &b, 0.25, false).traj.x, 20.0, "no goggle meshes: one header");
+        assert_eq!(drawn_fraction(&a, &b, 0.25, false), 0.25);
+        let both = Pose { hide_goggles: true, ..a };
+        assert!(same_header(&both, &b, true), "the same mask on both");
+    }
+
+    #[test]
+    fn a_warp_draws_the_nearer_snapshot() {
+        let (a, b) = (pose(0.0, 3, true), pose(80.0, 4, true));
+        for (t, x, warps) in
+            [(0.0, 0.0, 3), (0.25, 0.0, 3), (0.49, 0.0, 3), (0.5, 80.0, 4), (0.75, 80.0, 4), (1.0, 80.0, 4)]
+        {
+            let p = render_blend(&a, &b, t, true);
+            assert_eq!((p.traj.x, p.board.x, p.contact.position.x, p.warps), (x, x, x, warps), "t {t}");
+            assert!(p.contact.active);
+        }
+        assert!(!render_blend(&a, &pose(80.0, 4, false), 0.75, true).contact.active, "the flag of both");
+        let blended = render_blend(&a, &pose(80.0, 3, true), 0.25, true);
+        assert_eq!((blended.traj.x, blended.contact.position.x), (20.0, 20.0));
+        assert_eq!((drawn_fraction(&a, &b, 0.3, true), drawn_fraction(&a, &b, 0.6, true)), (0.0, 1.0));
+        assert_eq!(drawn_fraction(&a, &pose(1.0, 3, true), 0.3, true), 0.3);
+    }
+
+    #[test]
+    fn a_warp_at_144_hz_holds_the_old_step_until_half_way() {
+        let (frame, step) = (1.0 / 144.0, 1.0 / SIM_HZ);
+        let steps = [pose(0.0, 0, true), pose(1.0, 0, true), pose(81.0, 1, true), pose(82.0, 1, true)];
+        let (mut lag, mut overstep, mut newest) = (0.0_f32, 0.0_f32, 0_usize);
+        let mut drawn = Vec::new();
+        for _ in 0..24 {
+            overstep += frame;
+            let fresh = ((overstep / step + 1e-4).floor() as usize).min(steps.len() - 1 - newest);
+            overstep -= fresh as f32 * step;
+            newest += fresh;
+            lag = render_lag(lag, fresh as u64, frame);
+            if newest >= 2 {
+                let t = 1.0 - lag / step;
+                drawn.push((newest, t, render_blend(&steps[newest - 1], &steps[newest], t, true).traj.x));
+            }
+        }
+        for &(newest, t, x) in &drawn {
+            let want = match (newest, t < 0.5) {
+                (2, true) => 1.0,
+                (2, false) => 81.0,
+                _ => 81.0 + t,
+            };
+            assert!((x - want).abs() < 1e-4, "newest {newest} t {t}: {x} (want {want})");
+        }
+        assert!(drawn.iter().any(|&(n, t, _)| n == 2 && t < 0.5) && drawn.iter().any(|&(n, _, _)| n == 3));
+    }
+
+    #[test]
+    fn a_new_render_state_draws_its_first_step_alone() {
+        let built = Pose { snapshot: false, ..pose(0.0, 0, false) };
+        let (first, second) = (pose(50.0, 1, true), pose(60.0, 1, true));
+        for t in [0.0, 0.3, 0.5, 0.9, 1.0] {
+            let p = render_blend(&built, &first, t, true);
+            assert_eq!((p.traj.x, p.board.x, p.warps, p.contact.active), (50.0, 50.0, 1, true), "t {t}");
+            assert_eq!(drawn_fraction(&built, &first, t, true), 1.0);
+        }
+        assert_eq!(render_blend(&first, &second, 0.3, true).traj.x, 53.0);
     }
 }

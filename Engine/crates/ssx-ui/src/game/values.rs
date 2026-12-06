@@ -35,6 +35,7 @@ pub struct RivalPanel {
     pub reward_heading: String,
     pub reward_value: String,
     pub rival_name: String,
+    pub target: u32,
     pub reward: i32,
     pub visible: bool,
     pub personal_best: bool,
@@ -125,7 +126,9 @@ pub struct Marker {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoostEntry {
-    pub id: i32,
+    pub gear_type: i32,
+    pub key: u32,
+    pub src: u8,
     pub image: String,
 }
 
@@ -392,6 +395,7 @@ pub mod id {
     pub const IS_THERMAL_REQUIRED: u16 = 0x109;
     pub const LEADER_IS_ACTIVE: u16 = 0x10B;
     pub const LEADER_NAME: u16 = 0x10C;
+    pub const UNNAMED_10E: u16 = 0x10E;
     pub const LEADERBOARD: u16 = 0x10F;
     pub const LEADERBOARD_IS_ACTIVE: u16 = 0x110;
     pub const METERS_ACTIVE: u16 = 0x111;

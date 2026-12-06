@@ -25,6 +25,7 @@ ssx-content.workspace = true
 [dev-dependencies]
 avalanche-master.workspace = true
 rcgen.workspace = true
+ssx-assets = { path = "../ssx-assets", default-features = false, features = ["pipeline"] }
 ssx-core = { workspace = true, features = ["dev-master"] }
 
 [lints]

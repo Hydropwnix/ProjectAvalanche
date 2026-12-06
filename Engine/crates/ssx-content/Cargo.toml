@@ -34,7 +34,7 @@ ssx-formats.workspace = true
 symphonia.workspace = true
 skrifa.workspace = true
 ssx-rules.workspace = true
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["cap-std"] }
 ssx-core.workspace = true
 sha2.workspace = true
 

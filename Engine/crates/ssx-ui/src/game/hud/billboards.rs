@@ -339,6 +339,10 @@ impl GhostData {
 }
 
 impl Component for GhostData {
+    fn view_gone(&mut self) {
+        *self = Self::default();
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         &["db_hud_ghostdata"]
     }
@@ -382,6 +386,10 @@ impl Default for Tombstones {
 }
 
 impl Component for Tombstones {
+    fn view_gone(&mut self) {
+        *self = Self::default();
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         &["db_hud_tombstonedata"]
     }
@@ -403,7 +411,7 @@ impl Component for Tombstones {
         b.pool.begin();
         for m in &list {
             let Some((k, _)) = b.pool.get(cx, m.id) else { continue };
-            let distance = env.loc.distance_with_unit(f64::from(m.distance));
+            let distance = env.loc.distance_with_unit(m.distance as f32, 0);
             let bb = &mut b.pool.used[k];
             Billboard::set_texts(cx, &mut bb.names, &m.name);
             Billboard::set_texts(cx, &mut bb.extra, &distance);

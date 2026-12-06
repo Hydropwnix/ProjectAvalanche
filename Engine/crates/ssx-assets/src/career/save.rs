@@ -16,6 +16,7 @@ use crate::sfx::settings::AudioSettings;
 use crate::sfx::store::AudioStore;
 
 pub mod ghosts;
+pub mod packages;
 
 pub const PROFILE_GROUP: &str = "SSXV_PROFILE";
 
@@ -319,6 +320,36 @@ fn fill(table: &mut Table, capacity: u16, rows: &[Vec<(String, u32)>]) -> Result
 }
 
 impl Profile {
+    pub fn as_loaded(&self, schema: &SaveSchema) -> Profile {
+        let mut p = self.clone();
+        p.riders = self.rider_rows(schema).into_iter().collect();
+        p.load_new_game_state(self.new_game_state);
+        p
+    }
+
+    fn rider_rows(&self, schema: &SaveSchema) -> Vec<(u32, RiderStats)> {
+        let mut riders = schema.riders.clone();
+        for &key in self.riders.keys() {
+            if !riders.iter().any(|(k, _)| *k == key) {
+                riders.push((key, String::new()));
+            }
+        }
+        riders
+            .iter()
+            .map(|(key, name)| {
+                let created = RiderStats::created(name, |k| schema.items.contains(&k));
+                let mut s = self.riders.get(key).cloned().unwrap_or_else(|| created.clone());
+                if s.last_suit == RiderStats::default().last_suit {
+                    s.last_suit = created.last_suit;
+                }
+                if s.last_board == RiderStats::default().last_board {
+                    s.last_board = created.last_board;
+                }
+                (*key, s)
+            })
+            .collect()
+    }
+
     pub fn to_save(&self, schema: &SaveSchema, extras: &SaveExtras) -> Result<ProfileFile> {
         if self.mod_keys.is_empty() {
             return self.disc_save(schema, extras);
@@ -367,24 +398,10 @@ impl Profile {
             .map(|(&k, &v)| Ok(vec![(f("attribs", "NAME")?, k), (f("attribs", "VALUE")?, v as u32)]))
             .collect::<Result<Vec<_>>>()?;
         put_table("attribs", rows)?;
-        let mut riders = schema.riders.clone();
-        for &key in self.riders.keys() {
-            if !riders.iter().any(|(k, _)| *k == key) {
-                riders.push((key, String::new()));
-            }
-        }
         let mut rows = Vec::new();
-        for (key, name) in &riders {
-            let created = RiderStats::created(name, |k| schema.items.contains(&k));
-            let mut s = self.riders.get(key).cloned().unwrap_or_else(|| created.clone());
-            if s.last_suit == RiderStats::default().last_suit {
-                s.last_suit = created.last_suit;
-            }
-            if s.last_board == RiderStats::default().last_board {
-                s.last_board = created.last_board;
-            }
+        for (key, s) in self.rider_rows(schema) {
             let mut r = vec![
-                (f("character_stats", "CHARID")?, *key),
+                (f("character_stats", "CHARID")?, key),
                 (f("character_stats", "MONEYEARNED")?, s.money_earned as u32),
                 (f("character_stats", "NEXTLEVELOFFSET")?, s.next_level_offset as u32),
                 (f("character_stats", "MAXACHIEVEDLEVEL")?, s.max_achieved_level as u32),
@@ -535,6 +552,11 @@ impl Profile {
             let g = read_generated(&|field: &str| get(t, r, "equip_generated", field))?;
             p.generated.insert(g.equip_id, g);
         }
+        p.rows_at_open = crate::career::profile::ops::TableRows {
+            equipment: table("equipment")?.live_rows().count(),
+            generated: table("equip_generated")?.live_rows().count(),
+            character_stats: table("character_stats")?.live_rows().count(),
+        };
         let t = table("explore_scores")?;
         for r in t.live_rows() {
             let g = |field: &str| get(t, r, "explore_scores", field);
@@ -983,6 +1005,28 @@ mod tests {
             let (q, _) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &s).unwrap();
             assert_eq!(q.new_game_state, loaded, "stored {stored}");
         }
+    }
+
+    #[test]
+    fn a_new_game_reads_back_as_loaded() {
+        let s = schema();
+        let extras = SaveExtras::fresh();
+        let mut p = Profile::new();
+        p.new_game_state = 12;
+        let zoe = fnv1(b"zoe");
+        p.riders.insert(zoe, RiderStats { money_earned: 500, ..Default::default() });
+        let bytes = p.to_save(&s, &extras).unwrap().write();
+        let (q, extras_read) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &s).unwrap();
+        let expected = p.as_loaded(&s);
+        assert_eq!(q.new_game_state, 22);
+        assert_eq!(q.riders, expected.riders, "every rider's row, the written numbers kept");
+        assert_eq!((q.new_game_state, q.credits(), &q.attribs), (expected.new_game_state, p.credits(), &p.attribs));
+        assert_eq!(q.riders[&zoe].money_earned, 500);
+        assert_eq!(q.riders[&fnv1(b"elise")], RiderStats::created("elise", |k| s.items.contains(&k)));
+        let again = q.to_save(&s, &extras_read).unwrap().write();
+        assert_eq!(expected.to_save(&s, &extras).unwrap().write(), again);
+        let (r, extras_again) = Profile::from_save(&ProfileFile::parse(&again).unwrap(), &s).unwrap();
+        assert_eq!(r.to_save(&s, &extras_again).unwrap().write(), again);
     }
 
     #[test]

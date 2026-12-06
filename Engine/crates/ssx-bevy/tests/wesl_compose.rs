@@ -23,7 +23,7 @@ fn invariant(path: &str, defs: &[ShaderDefVal]) -> bool {
     }
 }
 
-const REQUIRED: wgpu::Features = wgpu::Features::POLYGON_MODE_LINE.union(wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER);
+const REQUIRED: wgpu::Features = wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER;
 
 struct DeviceClass {
     name: &'static str,

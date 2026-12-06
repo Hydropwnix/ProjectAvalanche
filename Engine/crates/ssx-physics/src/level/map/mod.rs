@@ -259,8 +259,8 @@ pub fn load_map_level(big_root: &Path, m: &ResolvedMap, gear_mix: f32) -> Result
             let survival = crate::spawn::survival_of_scripts(scripts);
             let starts = vec![DropStart { drop_key: 0, slots: Vec::new(), terrain_files: Vec::new() }];
             let triggers = TriggerSet::default();
-            let w =
-                World { collision, tuning, props, starts, triggers, events: Vec::new(), end_locator: None, survival };
+            let (events, switches) = (Vec::new(), ssx_assets::career::switches::RuleSwitches::OFF);
+            let w = World { collision, tuning, props, starts, triggers, events, end_locator: None, survival, switches };
             (w, 0)
         }
     };
@@ -305,4 +305,30 @@ pub fn load_map_level(big_root: &Path, m: &ResolvedMap, gear_mix: f32) -> Result
     let intro = m.map.value.toml.intro;
     let heli = (intro == ssx_content::map::Intro::Heli).then(|| MapHeli::load(big_root, m.base.as_ref(), def));
     Ok(MapLevel { world, drop, gates, setup, collision: stats, intro, heli, start_intro: None, entities })
+}
+
+impl MapLevel {
+    pub fn apply_event(&mut self, big_root: &Path, map: &ContentId, key: u32) -> Result<crate::event::EventDef> {
+        use crate::objectives::{DropScripts, EventObjectives, Probe};
+        let drop_key = ssx_assets::content::data::places::on_map::map_drop_key(map);
+        let mut def = crate::event::load_events(big_root)?
+            .into_iter()
+            .find(|e| e.key == key)
+            .with_context(|| format!("{map}: no event 0x{key:08x} is mounted"))?;
+        if def.drop_key != drop_key {
+            bail!("{map}: the event {} is ridden on another drop (ge_drop 0x{:08x})", def.name, def.drop_key);
+        }
+        let t = def.event_type.with_context(|| format!("{map}: the event {} has no type", def.name))?;
+        let mut scripts = DropScripts::of(big_root, &def.scripts);
+        scripts.add_scene(big_root, def.avalanche_scripts.clone());
+        let batch = match self.world.survival.objectives.as_deref() {
+            Some(drop) => drop.level_batch(Some(&scripts)),
+            None => scripts.batch(),
+        };
+        let probe = Probe::run(&batch, Some(t as i32), crate::character::GearStats::default_gear().slots);
+        def.objectives = Some(std::sync::Arc::new(EventObjectives { scripts, probe }));
+        self.setup = EventSetup::new(Some(&def), self.setup.course);
+        self.world.events = vec![def.clone()];
+        Ok(def)
+    }
 }

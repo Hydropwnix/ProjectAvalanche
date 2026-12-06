@@ -489,7 +489,7 @@ fn record_order(units: &[TerrainUnit]) -> Vec<usize> {
 
 fn update_terrain_lods(
     lods: Option<ResMut<TerrainLods>>,
-    cameras: Query<(Entity, &Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(Entity, &Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
     suns: Query<&CascadeFit, With<GameSun>>,
     ride: Option<Res<crate::ride::Ride>>,
     distance: Option<Res<super::ViewDistance>>,

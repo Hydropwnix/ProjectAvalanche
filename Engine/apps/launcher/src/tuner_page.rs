@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use ssx_assets::content::tuner::{self, InstallError, Loaded, Report, TUNER_DIR, TUNER_FILE};
+use ssx_assets::profiles::{ProfileId, Store};
 
 use crate::app::Launcher;
 use crate::jobs::Background;
@@ -26,6 +27,23 @@ pub struct TunerPage {
     pub message: Option<(bool, String)>,
     pub confirm: Option<Confirm>,
     base: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub store: Store,
+    pub id: ProfileId,
+}
+
+impl Target {
+    pub fn active(app_dir: &Path, profiles: &crate::profile_list::ProfilesPage) -> Option<Self> {
+        let (id, _) = profiles.active()?;
+        Some(Target { store: Store::new(app_dir), id: id.clone() })
+    }
+
+    pub fn save(&self) -> PathBuf {
+        self.store.save_path(&self.id)
+    }
 }
 
 pub enum Confirm {
@@ -92,11 +110,15 @@ impl TunerPage {
         due
     }
 
-    pub fn start_install(&mut self, ctx: &egui::Context, dir: PathBuf, save: PathBuf, source: PathBuf, replace: bool) {
+    pub fn start_install(&mut self, ctx: &egui::Context, dir: PathBuf, to: Target, source: PathBuf, replace: bool) {
         self.message = None;
         self.install = Some(Background::spawn(ctx, move || {
             let again = source.clone();
-            match tuner::install(&source, &dir, Some(&save), replace) {
+            let lease = match to.store.lease(Some(&to.id)) {
+                Ok((lease, _)) => lease,
+                Err(e) => return InstallEnd::Failed(format!("Not installed: {e}")),
+            };
+            match tuner::install(&source, &dir, Some(&lease.save), replace) {
                 Ok(report) => InstallEnd::Done(report),
                 Err(InstallError::Exists { tuner, profile }) => InstallEnd::Exists { source: again, tuner, profile },
                 Err(e) => InstallEnd::Failed(format!("{e}")),

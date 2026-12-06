@@ -17,6 +17,7 @@ impl Helicopter {
                 idle = sc.actor(ssx_assets::nis::ROLE_HELICOPTER1).is_none()
                     && sc.heli_movement.as_deref() == Some("heli_move_idle");
                 self.note_nis_pose();
+                crate::nis::apply_warp_tags(i.node_game_state_events(), &mut self.warp_state.this_frame);
             }
             (None, HeliPhase::Nis(from)) => {
                 self.phase = HeliPhase::Gameplay { ticks: x.dt, from };
@@ -28,6 +29,7 @@ impl Helicopter {
                 self.phase = HeliPhase::Gameplay { ticks: ticks + x.dt, from };
             }
         }
+        self.warp_state.end_step();
         let Some(flight) = self.flight.clone() else {
             (self.velocity, self.angular_velocity) = (Vec3::ZERO, Quat::IDENTITY);
             return;
@@ -68,21 +70,15 @@ impl Helicopter {
     }
 
     pub(super) fn fly(&mut self, f: &HeliFlightData, x: &HeliStep) -> Option<(Vec3, Quat)> {
-        let mut next = None;
-        for _ in 0..4 {
-            match self.transition(f, next.unwrap_or(self.node), x) {
-                Some(n) => next = Some(n),
-                None => break,
-            }
-        }
-        if let Some(n) = next {
+        if let Some(n) = takes_from(self.node, |n| self.transition(f, n, x)) {
             self.enter(n);
         }
         if self.move_to.is_none()
             && let Some(due) = self.window_due(f).filter(|&due| due < x.dt)
         {
             let first = self.run(f, due);
-            self.enter(HeliNode::ChaseTarget);
+            let chase = HeliNode::ChaseTarget;
+            self.enter(takes_from(chase, |n| self.transition(f, n, x)).unwrap_or(chase));
             let rest = x.dt - due;
             if rest <= 0.001 {
                 return first;
@@ -103,7 +99,7 @@ impl Helicopter {
     pub(super) fn window_due(&self, f: &HeliFlightData) -> Option<f32> {
         let HeliNode::Trick { seq, ticks, .. } = self.node else { return None };
         let (start, _) = f.tricks.get(seq)?.end_window?;
-        Some((start - ticks) / self.trick_rate())
+        Some(crate::rider::heli_trick::window_due(start, ticks))
     }
 
     pub(super) fn run(&mut self, f: &HeliFlightData, dt: f32) -> Option<(Vec3, Quat)> {
@@ -330,5 +326,36 @@ impl Helicopter {
             let w = if w.w < 0.0 { -w } else { w };
             self.angular_velocity = Quat::IDENTITY.lerp(w, inv).normalize();
         }
+    }
+}
+
+fn takes_from(node: HeliNode, mut take: impl FnMut(HeliNode) -> Option<HeliNode>) -> Option<HeliNode> {
+    let mut next = None;
+    for _ in 0..crate::rider::MAX_TAKES {
+        match take(next.unwrap_or(node)) {
+            Some(n) => next = Some(n),
+            None => break,
+        }
+    }
+    next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_takes_go_on_from_each_node_entered() {
+        let chase = HeliNode::ChaseTarget;
+        let to_interact = |n: HeliNode| (n == chase).then_some(HeliNode::PlayerInteractTarget);
+        assert_eq!(takes_from(chase, to_interact), Some(HeliNode::PlayerInteractTarget));
+        assert_eq!(takes_from(HeliNode::PlayerInteractTarget, to_interact), None);
+        let idle = |n: HeliNode| match n {
+            HeliNode::IdleStart => Some(HeliNode::MoveToPosition),
+            HeliNode::MoveToPosition => Some(chase),
+            HeliNode::ChaseTarget => Some(HeliNode::PlayerInteractTarget),
+            _ => None,
+        };
+        assert_eq!(takes_from(HeliNode::IdleStart, idle), Some(HeliNode::PlayerInteractTarget));
     }
 }

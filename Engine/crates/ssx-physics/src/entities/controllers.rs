@@ -52,6 +52,8 @@ fn push_op(ops: &mut Vec<ParticleOp>, next_seq: &mut u64, target: ParticleTarget
     }
 }
 
+pub const WORLD_AO_CONSTRUCTED: f32 = 1.0;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayerFx {
     pub particles: Vec<ParticleOp>,
@@ -107,6 +109,7 @@ pub struct EntityController {
     pub volumes: Vec<usize>,
     pub controller: Controller,
     pub fx: EntityFx,
+    ao_constructed: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -152,7 +155,7 @@ impl EntityController {
             return None;
         }
         let controller = Controller::new(sets, 0);
-        Some(EntityController {
+        let mut e = EntityController {
             object,
             instance,
             placement,
@@ -170,7 +173,10 @@ impl EntityController {
                 crate::guess_hit!();
                 EntityFx { world_ao: 1.0, ..EntityFx::default() }
             },
-        })
+            ao_constructed: 0.0,
+        };
+        e.ao_constructed = e.fx.world_ao;
+        Some(e)
     }
 }
 
@@ -244,7 +250,7 @@ impl Controllers {
             player_default: None,
             activated: false,
             time: 0.0,
-            fx: PlayerFx { world_ao: 1.0, ..PlayerFx::default() },
+            fx: PlayerFx { world_ao: WORLD_AO_CONSTRUCTED, ..PlayerFx::default() },
             entities,
             rigid,
             weather: WeatherStacks::default(),
@@ -267,6 +273,39 @@ pub struct Ctx<'a, 'b> {
     pub sw: &'a mut SessionWorld<'b>,
     pub flags: &'a mut NamedFlags,
     pub events: &'a PostedEvents,
+}
+
+struct EntityShared<'a> {
+    rigid: &'a mut crate::rigid::RigidWorld,
+    weather: &'a mut WeatherStacks,
+    pushed: &'a mut BTreeMap<u64, (Channel, u32)>,
+    log: Option<&'a mut Vec<String>>,
+    time: f32,
+}
+
+impl EntityShared<'_> {
+    fn run<R>(
+        &mut self,
+        e: &mut EntityController,
+        host: &mut dyn EntityHost,
+        f: impl FnOnce(&mut Controller, &mut entity::EntityWorld<'_>) -> R,
+    ) -> R {
+        let mut w = entity::EntityWorld {
+            host,
+            body: e.body.and_then(|i| self.rigid.bodies.get_mut(i)),
+            fx: &mut e.fx,
+            owner: e.owner.as_ref(),
+            position: e.position,
+            rotation: e.rotation,
+            volumes: &e.volumes,
+            weather: &mut *self.weather,
+            pushed: &mut *self.pushed,
+            log: self.log.as_deref_mut(),
+            script: &e.script,
+            time: self.time,
+        };
+        f(&mut e.controller, &mut w)
+    }
 }
 
 impl Controllers {
@@ -296,26 +335,26 @@ impl Controllers {
     }
 
     fn update_entities(&mut self, dt: f32, host: &mut dyn EntityHost, first: bool) {
-        for e in &mut self.entities {
-            let mut w = entity::EntityWorld {
-                host: &mut *host,
-                body: e.body.and_then(|i| self.rigid.bodies.get_mut(i)),
-                fx: &mut e.fx,
-                owner: e.owner.as_ref(),
-                position: e.position,
-                rotation: e.rotation,
-                volumes: &e.volumes,
-                weather: &mut self.weather,
-                pushed: &mut self.pushed,
-                log: self.log.as_mut(),
-                script: &e.script,
-                time: self.time,
-            };
-            if first {
-                e.controller.set_state(None, &mut w);
-            }
-            e.controller.update(dt, &mut w);
+        let (entities, mut shared) = self.entity_walk();
+        for e in entities {
+            shared.run(e, host, |c, w| {
+                if first {
+                    c.set_state(None, w);
+                }
+                c.update(dt, w);
+            });
         }
+    }
+
+    fn entity_walk(&mut self) -> (&mut [EntityController], EntityShared<'_>) {
+        let shared = EntityShared {
+            rigid: &mut self.rigid,
+            weather: &mut self.weather,
+            pushed: &mut self.pushed,
+            log: self.log.as_mut(),
+            time: self.time,
+        };
+        (&mut self.entities, shared)
     }
 
     pub fn step_bodies(&mut self, dt: f32, geo: &crate::collision::CollisionWorld) {
@@ -334,6 +373,77 @@ impl Controllers {
                 *b = crate::rigid::Body::new(b.def, e.placement_position, e.placement_rotation);
                 (e.position, e.rotation) = (e.placement_position, e.placement_rotation);
                 e.fx.physics.frozen = true;
+            }
+        }
+    }
+
+    pub fn restart(&mut self, ctx: &mut Ctx<'_, '_>) {
+        if let Some(c) = self.player.as_mut() {
+            let mut w = player::PlayerWorld { ctx, fx: &mut self.fx, inst: &mut self.inst, log: self.log.as_mut() };
+            c.exit(&mut w);
+            *c = Controller::new(c.sets.clone(), c.set);
+        }
+        let mut host = entity::SessionHost { ctx };
+        let (entities, mut shared) = self.entity_walk();
+        for e in entities {
+            shared.run(e, &mut host, |c, w| c.exit(w));
+        }
+        let old = std::mem::take(&mut self.fx);
+        self.fx = PlayerFx {
+            particles: old.particles,
+            next_seq: old.next_seq,
+            head_lamp_scale: old.head_lamp_scale,
+            world_ao: WORLD_AO_CONSTRUCTED,
+            ripples: old.ripples,
+            ripple: old.ripple,
+            goggles_pulse: old.goggles_pulse,
+            goggles_copies: old.goggles_copies,
+            ..PlayerFx::default()
+        };
+        for e in &mut self.entities {
+            let frame = (e.placement_position, e.placement_rotation);
+            let (sets, script, owner) = (e.controller.sets.clone(), e.script.clone(), e.owner.clone());
+            let Some(mut n) =
+                EntityController::new(sets, e.object, e.instance, e.placement, script, owner, frame, e.volumes.clone())
+            else {
+                continue;
+            };
+            n.body = e.body;
+            (n.fx.particles, n.fx.next_seq) = (std::mem::take(&mut e.fx.particles), e.fx.next_seq);
+            n.fx.lighting = e.fx.lighting.take();
+            *e = n;
+        }
+        self.inst.clear();
+        self.pushed.clear();
+        self.activated = false;
+    }
+
+    pub fn reset_in_place(&mut self, ctx: &mut Ctx<'_, '_>) {
+        let active = self.activated;
+        if let Some(c) = self.player.as_mut() {
+            let mut w = player::PlayerWorld { ctx, fx: &mut self.fx, inst: &mut self.inst, log: self.log.as_mut() };
+            if active {
+                c.exit(&mut w);
+            }
+            w.fx.world_ao = WORLD_AO_CONSTRUCTED;
+            if active {
+                c.set_state(self.player_default.as_ref(), &mut w);
+            }
+        }
+        let mut host = entity::SessionHost { ctx };
+        let (entities, mut shared) = self.entity_walk();
+        for e in entities {
+            if active {
+                shared.run(e, &mut host, |c, w| c.exit(w));
+            }
+            (e.position, e.rotation) = (e.placement_position, e.placement_rotation);
+            if let Some(b) = e.body.and_then(|i| shared.rigid.bodies.get_mut(i)) {
+                b.reset_in_place(e.placement_position, e.placement_rotation);
+                e.fx.physics.frozen = true;
+            }
+            e.fx.world_ao = e.ao_constructed;
+            if active {
+                shared.run(e, &mut host, |c, w| c.set_state(None, w));
             }
         }
     }

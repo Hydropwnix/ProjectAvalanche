@@ -104,16 +104,12 @@ pub(crate) fn read_subject_vars(s: &RiderState) -> SubjectVars {
 
 pub const SCORING_BACKSIDE_SAFE_ZONE: f32 = 2.35;
 
-pub(super) fn touchdown(s: &mut RiderState, w: &World, dt: f32) {
-    new_carving(s, w, dt);
-    s.tricks.land();
-}
-
 pub(super) fn conduit_init(s: &mut RiderState, w: &World, dt: f32) -> bool {
-    (s.get_going, s.jump_airborne, s.janked_pin, s.heli_trick) = (None, false, None, None);
+    (s.get_going, s.jump_airborne, s.janked_pin, s.heli_trick, s.janked_in_air) = (None, false, None, None, false);
     (s.wingsuit.controller, s.wingsuit.blend, s.wingsuit.ticks) = (None, None, 0.0);
     if !s.close.is_close && !s.recovering_from_uber_bail() && can_go_airborne_from_grind_trick(s) {
         (s.state, s.first_air_tick, s.stopped) = (RideState::Airborne, true, false);
+        s.state_airborne = true;
         return true;
     }
     s.state = RideState::Riding;
@@ -122,6 +118,11 @@ pub(super) fn conduit_init(s: &mut RiderState, w: &World, dt: f32) -> bool {
 }
 
 pub(super) fn new_carving(s: &mut RiderState, w: &World, dt: f32) {
+    let uber = carving_ctor(s, w);
+    carving_first_update(s, w, uber, dt);
+}
+
+pub(super) fn carving_ctor(s: &mut RiderState, w: &World) -> bool {
     s.alignment_frame = Quat::IDENTITY;
     s.alignment = s.traj_orientation;
     let t = &w.tuning.balance;
@@ -146,6 +147,7 @@ pub(super) fn new_carving(s: &mut RiderState, w: &World, dt: f32) {
     if on_rock && s.carving.air_time > st.min_air_time_to_bail_on_rock_landing {
         s.carving.ticks_on_rock = 16.0;
     }
+    s.carving.landing_speed_into_terrain = s.player_speed_into_terrain;
     s.avalanche.fresh_controller();
     s.ice_axe.new_controller();
     grind::carving_ctor(&mut s.grind.carving, &w.collision, s.contact.map(|c| c.point), s.traj);
@@ -161,6 +163,11 @@ pub(super) fn new_carving(s: &mut RiderState, w: &World, dt: f32) {
     };
     s.velocity = s.traj_velocity;
     s.carving.initial_velocity = s.velocity;
+    uber
+}
+
+pub(super) fn carving_first_update(s: &mut RiderState, w: &World, uber: bool, dt: f32) {
+    let t = &w.tuning.balance;
     let n = s.ground_normal;
     let (v, w_q) = (s.velocity, s.angular_velocity_q);
     let kick = crate::landing::ImpactKick {
@@ -181,7 +188,6 @@ pub(super) fn janked_motion(
     s: &mut RiderState,
     w: &World,
     input: &Input,
-    before: RideState,
     dt: f32,
     running: Option<&[String]>,
 ) -> (Vec3, Option<Quat>, &'static [&'static str]) {
@@ -203,7 +209,7 @@ pub(super) fn janked_motion(
             return (Vec3::ZERO, None, CARVING);
         }
         if running.iter().any(|n| AERIAL_NODES.contains(&n.as_str())) {
-            return (air(s, w, input, before, dt), None, AERIAL);
+            return (air(s, w, input, dt), None, AERIAL);
         }
         return (Vec3::ZERO, Some(s.traj_orientation), &[]);
     }
@@ -216,7 +222,7 @@ pub(super) fn janked_motion(
     let dp_clip = q * d;
     let w_old = blend_out_weight(t1, dt);
     let (dp, rot) = if w_old > 0.0 {
-        let dp_air = air(s, w, input, before, dt);
+        let dp_air = air(s, w, input, dt);
         let r_air = (q.conjugate() * s.alignment).normalize();
         (dp_air * w_old + dp_clip * (1.0 - w_old), crate::rootmotion::nlerp(r_air, r, 1.0 - w_old))
     } else {
@@ -231,7 +237,6 @@ pub(super) fn get_going_motion(
     w: &World,
     input: &Input,
     flags: (bool, bool),
-    before: RideState,
     dt: f32,
     running: Option<&[String]>,
 ) -> (Vec3, Option<Quat>, &'static [&'static str]) {
@@ -240,12 +245,15 @@ pub(super) fn get_going_motion(
     if due < dt {
         let airborne = conduit_init(s, w, dt - due);
         if s.janked.janked {
+            if airborne {
+                enter_janked_in_air(s);
+            }
             let air_node = [String::from(AERIAL_NODES[0])];
             let running = running.map(|r| if airborne { &air_node[..] } else { r });
-            return janked_motion(s, w, input, before, dt - due, running);
+            return janked_motion(s, w, input, dt - due, running);
         }
         if airborne {
-            return (air(s, w, input, before, dt - due), None, AERIAL);
+            return (air(s, w, input, dt - due), None, AERIAL);
         }
         return (ride(s, w, input, flags, dt - due), None, CARVING);
     }
@@ -263,7 +271,7 @@ pub(super) fn get_going_motion(
     (dp, Some((q * rot).normalize()), &[])
 }
 
-pub(super) fn air(s: &mut RiderState, w: &World, input: &Input, before: RideState, dt: f32) -> Vec3 {
+pub(super) fn air(s: &mut RiderState, w: &World, input: &Input, dt: f32) -> Vec3 {
     let t = &w.tuning;
     let prediction = s.ballistic.landing();
     s.velocity = s.traj_velocity;
@@ -273,6 +281,7 @@ pub(super) fn air(s: &mut RiderState, w: &World, input: &Input, before: RideStat
         if h < UBER_RECOVER_HOP_TICKS {
             s.velocity = Vec3::new(0.0, s.velocity.y, 0.0);
             s.first_air_tick = true;
+            s.aerial_correction_pending = true;
             return integrate_air(s, w, dt);
         }
     }
@@ -295,8 +304,7 @@ pub(super) fn air(s: &mut RiderState, w: &World, input: &Input, before: RideStat
         if corrected {
             s.filtered_angular_velocity = Quat::IDENTITY;
         }
-        let kind =
-            if s.state == RideState::Jump && before == RideState::Riding { Takeoff::Jump } else { Takeoff::RollOff };
+        let kind = if s.state == RideState::Jump { Takeoff::Jump } else { Takeoff::RollOff };
         s.alignment = s.traj_orientation;
         let i =
             TakeoffInputs { intercept: s.jump.intercept.filter(|_| s.state == RideState::Jump), ..takeoff_inputs(s) };
@@ -324,6 +332,7 @@ pub(super) fn air(s: &mut RiderState, w: &World, input: &Input, before: RideStat
         stick: input.air_stick(s.tricks.classic),
         lstick: input.stick(),
         classic: s.tricks.classic,
+        executable: t.executable,
         velocity: s.velocity,
         allow_stance_switch: !(s.tricks.is_tricking || s.tricks.anticipating()),
         grind_steering: gs.active.then_some(gs.time_to_land),
@@ -342,17 +351,46 @@ pub(super) fn integrate_air(s: &mut RiderState, w: &World, dt: f32) -> Vec3 {
     s.velocity * dt
 }
 
-pub(super) fn transition(s: &mut RiderState, w: &World, stick: Vec2, dt: f32, graph: bool) {
-    if s.janked.janked && !s.state.is_wingsuit() {
-        return;
+pub const MAX_TAKES: usize = 25;
+
+pub(super) fn transition(s: &mut RiderState, w: &World, stick: Vec2, dt: f32, graph: bool) -> (Option<bool>, bool) {
+    let in_air = s.in_air();
+    let (mut carving, mut taken) = (None, false);
+    for _ in 0..MAX_TAKES {
+        if !take(s, w, (stick, graph, in_air), dt, &mut carving) {
+            break;
+        }
+        taken = true;
+    }
+    (carving, taken)
+}
+
+fn leave_riding(s: &mut RiderState, carving: &mut Option<bool>) {
+    if carving.take().is_some() {
+        s.tricks.riding_node_update(0.0);
+    }
+    s.tricks.leave_riding_node();
+}
+
+fn take(s: &mut RiderState, w: &World, cx: (Vec2, bool, bool), dt: f32, carving: &mut Option<bool>) -> bool {
+    let (stick, graph, in_air) = cx;
+    if s.janked_in_air {
+        return false;
     }
     let c = s.close;
+    let r = &w.tuning.wingsuit.flow.ride;
     match s.state {
         RideState::Riding => {
             if s.get_going.is_some() {
-            } else if (if s.graph.driven { s.graph.carving_stopped } else { s.stopped })
+                return false;
+            }
+            let janked = s.janked.janked;
+            if (if s.graph.driven { s.graph.carving_stopped } else { s.stopped })
                 && get_going(s.reverse_camera.is_some(), stick, s.stick_prev)
+                && !janked
             {
+                leave_riding(s, carving);
+                wingsuit_flow::chain(s, w, r.riding_to_get_going);
                 let items = get_going_blend(GET_GOING_ANGLE).unwrap_or_default();
                 s.get_going = Some(GetGoing { ticks: 0.0, items });
                 (s.stopped, s.nested_stable) = (false, false);
@@ -361,51 +399,90 @@ pub(super) fn transition(s: &mut RiderState, w: &World, stick: Vec2, dt: f32, gr
                 && s.graph.allow_airborne
                 && can_go_airborne_from_grind_trick(s)
             {
-                s.state = RideState::Airborne;
-                s.first_air_tick = true;
-                s.stopped = false;
-            } else if !s.landing.tumbling && !s.board_particle.enabled && s.jump.take_trigger() {
-                s.state = RideState::Jump;
-                s.first_air_tick = true;
-                s.stopped = false;
+                leave_riding(s, carving);
+                let blend =
+                    if s.board_particle.enabled { r.riding_to_airborne_board_particle } else { r.riding_to_airborne };
+                wingsuit_flow::chain(s, w, blend);
+                (s.state, s.first_air_tick, s.stopped) = (RideState::Airborne, true, false);
+                wingsuit_flow::enter_node(s);
+                s.tricks.enter_air_node(false);
+            } else if !s.landing.tumbling && !s.board_particle.enabled && !janked && s.jump.take_trigger() {
+                leave_riding(s, carving);
+                wingsuit_flow::chain(s, w, r.riding_to_jump);
+                (s.state, s.first_air_tick, s.stopped) = (RideState::Jump, true, false);
+                (s.jump_ticks, s.jump_airborne, s.jump.take_off) = (0.0, false, true);
+                s.tricks.enter_air_node(true);
             } else if s.survival.trigger_impact_bail && !s.uber_trigger && !s.board_particle.enabled {
-                new_carving(s, w, dt);
+                leave_riding(s, carving);
+                wingsuit_flow::chain(s, w, r.impact_bail);
+                *carving = Some(carving_ctor(s, w));
                 s.reentry = Some(Reentry::ImpactBail);
             } else if s.impact.trigger_impact && !s.uber_trigger && !s.board_particle.enabled && !s.tripped {
-                new_carving(s, w, dt);
+                leave_riding(s, carving);
+                wingsuit_flow::chain(s, w, r.impact);
+                *carving = Some(carving_ctor(s, w));
                 s.impact.trigger_impact = false;
                 s.reentry = Some(Reentry::Impact);
             } else if let UberRecovery::GettingUp(t) = s.landing.uber_recovery
                 && t >= UBER_RECOVER_TRIGGER_CLEAR_TICKS
                 && !s.landing.uber_crash
             {
-                s.state = RideState::Airborne;
+                leave_riding(s, carving);
+                wingsuit_flow::chain(s, w, r.uber_hop);
+                (s.state, s.first_air_tick, s.stopped) = (RideState::Airborne, false, false);
                 s.landing.uber_recovery = UberRecovery::Hop(0.0);
-                s.first_air_tick = false;
-                s.stopped = false;
+                wingsuit_flow::enter_node(s);
+                s.tricks.enter_air_node(false);
+            } else {
+                return false;
             }
+            true
         }
         RideState::Airborne => {
             let correcting = matches!(s.landing.uber_recovery, UberRecovery::Hop(h) if h < UBER_RECOVER_HOP_TICKS);
             if s.heli_trick.is_some() {
-            } else if c.is_very_close && !correcting {
-                s.state = RideState::Riding;
-                s.wingsuit.blend = None;
-            } else if !wingsuit_flow::transition(s, w, correcting) {
-                heli_trick::enter(s, graph);
+                return false;
             }
+            if c.is_very_close && !correcting && wingsuit_flow::land(s, w, false, carving) {
+                return true;
+            }
+            wingsuit_flow::transition_once(s, w, correcting, in_air, carving)
+                || enter_heli_trick(s, graph)
+                || enter_janked_in_air(s)
         }
         RideState::Jump => {
-            if c.is_very_close && (JUMP_EARLY_WINDOW_TICKS - s.jump_ticks < dt || s.jump_airborne) {
-                s.state = RideState::Riding;
-            } else if !wingsuit_flow::transition(s, w, false) {
-                heli_trick::enter(s, graph);
+            let early = JUMP_EARLY_WINDOW_TICKS - s.jump_ticks < dt;
+            if c.is_very_close && wingsuit_flow::land(s, w, early, carving) {
+                return true;
             }
+            wingsuit_flow::transition_once(s, w, false, in_air, carving)
+                || enter_heli_trick(s, graph)
+                || enter_janked_in_air(s)
         }
         RideState::WingsuitEnter | RideState::WingsuitFly | RideState::WingsuitExit => {
-            wingsuit_flow::transition(s, w, false);
+            wingsuit_flow::transition_once(s, w, false, in_air, carving)
         }
     }
+}
+
+fn enter_heli_trick(s: &mut RiderState, graph: bool) -> bool {
+    if !heli_trick::enter(s, graph) {
+        return false;
+    }
+    s.state_airborne = true;
+    s.wingsuit.blend = None;
+    true
+}
+
+pub(super) fn enter_janked_in_air(s: &mut RiderState) -> bool {
+    if !s.janked.janked {
+        return false;
+    }
+    s.janked_in_air = true;
+    s.tricks.leave_air_node();
+    s.state_airborne = false;
+    s.wingsuit.blend = None;
+    true
 }
 
 pub(super) fn can_go_airborne_from_grind_trick(s: &RiderState) -> bool {

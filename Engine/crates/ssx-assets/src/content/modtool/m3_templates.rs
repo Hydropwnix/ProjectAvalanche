@@ -308,8 +308,9 @@ pub(super) fn skeleton(data: &Path) -> Result<std::sync::Arc<RiderSkeleton>> {
 
 fn header(name: &str, what: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, characters,
-# gear and boards: §17). Check it with `ssx-assets mod check <folder>`, pack it with `mod pack`.
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its riders, gear and boards: https://github.com/MnkyArts/ProjectAvalanche/wiki/Riders-Gear-and-Boards
+# Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 # {what}
 
 [resource]
@@ -323,6 +324,28 @@ type = "mod"
 priority = 0
 "#
     )
+}
+
+fn strings_en(name: &str, entries: &[(&str, &str)]) -> (String, String) {
+    let mut text = format!(
+        "# The package's own strings in English: \"<key>\" is looked up as \"{name}:string/<key>\" (other languages:\n\
+         # strings/<language>.toml; a language without a key falls back to English).\n"
+    );
+    for (key, value) in entries {
+        text.push_str(&format!("{key} = {}\n", toml::Value::String((*value).to_string())));
+    }
+    ("strings/en.toml".into(), text)
+}
+
+fn write_texts(root: &Path, files: &[(String, String)]) -> Result<()> {
+    for (path, text) in files {
+        let path = root.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+        }
+        std::fs::write(&path, text).with_context(|| path.display().to_string())?;
+    }
+    Ok(())
 }
 
 fn display_name(name: &str) -> String {
@@ -343,6 +366,10 @@ pub(super) fn character(root: &Path, name: &str, data: &Path) -> Result<()> {
     }
     std::fs::write(root.join(format!("characters/{name}.glb")), model_glb(&b, &parts)?)?;
     std::fs::write(root.join(format!("textures/portraits/{name}.png")), portrait_png()?)?;
+    write_texts(root, &character_texts(name))
+}
+
+pub(super) fn character_texts(name: &str) -> Vec<(String, String)> {
     let shown = display_name(name);
     let manifest = format!(
         r#"{}
@@ -361,9 +388,8 @@ pub(super) fn character(root: &Path, name: &str, data: &Path) -> Result<()> {
 "#,
         header(name, "A rider of its own: a mannequin skinned to the riders' skeleton, its record and portrait.")
     );
-    std::fs::write(root.join(ssx_content::manifest::MANIFEST_FILE), manifest)?;
     let record = format!(
-        r#"# A character (Docs/architecture/content.md §17.4).
+        r#"# A character (every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Riders-Gear-and-Boards).
 # The disc rider whose place it takes where the game needs one by name: the simulation (its stats), the scenes, the
 # animations, other players' screens in a session.
 stands_in_for = "ssx:character/elise"
@@ -381,13 +407,14 @@ stands_in_for = "ssx:character/elise"
 
 # The rider record: the rider select, the store and the save read it.
 [career]
-# Its name and description as string ids (string tables come with phase M6; until then the name shows as display_name).
+# Its name and description as string ids: strings/en.toml holds them (strings/<language>.toml for the game's other
+# languages: fr de es it ja).
 title = "{name}:string/name"
-# description = "{name}:string/bio"
+description = "{name}:string/bio"
 # The name as written: 1 to 32 characters A-Z a-z 0-9 space . _ -, a letter first; another rider's is refused.
 display_name = "{shown}"
-# The credits it is bought for, and whether it is locked (Rider_IsLocked): an unlocked rider is offered without a
-# purchase (0x825251A0), a locked one is bought for its cost (or unlocked by the career).
+# The credits it is bought for, and whether it is locked: an unlocked rider is offered without a purchase, a locked one
+# is bought for its cost.
 cost = 1000
 locked = false
 # Listed by the store when not owned, as every disc rider (a locked rider is bought there).
@@ -403,8 +430,12 @@ portrait = "{name}:texture/portraits/{name}"
 # jackets = "{name}:material/<path>"
 "#
     );
-    std::fs::write(root.join(format!("characters/{name}.toml")), record)?;
-    Ok(())
+    let bio = "A rider of a package: a mannequin until you give it a model of its own.";
+    vec![
+        (ssx_content::manifest::MANIFEST_FILE.into(), manifest),
+        (format!("characters/{name}.toml"), record),
+        strings_en(name, &[("name", shown.as_str()), ("bio", bio)]),
+    ]
 }
 
 pub(super) fn gear(root: &Path, name: &str, data: &Path) -> Result<()> {
@@ -413,6 +444,10 @@ pub(super) fn gear(root: &Path, name: &str, data: &Path) -> Result<()> {
     let parts = mannequin(&b, &["jackets", "pants"])?;
     std::fs::create_dir_all(root.join("gear")).context("creating gear")?;
     std::fs::write(root.join(format!("gear/{name}.glb")), model_glb(&b, &parts)?)?;
+    write_texts(root, &gear_texts(name))
+}
+
+pub(super) fn gear_texts(name: &str) -> Vec<(String, String)> {
     let manifest = format!(
         r#"{}
 [add]
@@ -424,9 +459,8 @@ pub(super) fn gear(root: &Path, name: &str, data: &Path) -> Result<()> {
 "#,
         header(name, "A suit of its own: a jacket and pants skinned to the riders' skeleton, and its record.")
     );
-    std::fs::write(root.join(ssx_content::manifest::MANIFEST_FILE), manifest)?;
     let record = format!(
-        r#"# A gear item (Docs/architecture/content.md §17.5).
+        r#"# A gear item (every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Riders-Gear-and-Boards).
 # The GearItemType: wingsuit, iceaxe, armour, thermal, oxygen, headlamp, pulsegoggles, jacket (a suit: jackets and
 # pants), pants.
 slot = "jacket"
@@ -444,8 +478,11 @@ attributes = []
 [materials]
 "#
     );
-    std::fs::write(root.join(format!("gear/{name}.toml")), record)?;
-    Ok(())
+    vec![
+        (ssx_content::manifest::MANIFEST_FILE.into(), manifest),
+        (format!("gear/{name}.toml"), record),
+        strings_en(name, &[("name", format!("{} Suit", display_name(name)).as_str())]),
+    ]
 }
 
 pub(super) fn board_package(root: &Path, name: &str, data: &Path) -> Result<()> {
@@ -454,6 +491,10 @@ pub(super) fn board_package(root: &Path, name: &str, data: &Path) -> Result<()> 
     let parts = vec![("snowboard".to_string(), board(&b)?)];
     std::fs::create_dir_all(root.join("boards")).context("creating boards")?;
     std::fs::write(root.join(format!("boards/{name}.glb")), model_glb(&b, &parts)?)?;
+    write_texts(root, &board_texts(name))
+}
+
+pub(super) fn board_texts(name: &str) -> Vec<(String, String)> {
     let manifest = format!(
         r#"{}
 [add]
@@ -465,9 +506,8 @@ pub(super) fn board_package(root: &Path, name: &str, data: &Path) -> Result<()> 
 "#,
         header(name, "A board of its own: skinned to the board's flex joints, and its record.")
     );
-    std::fs::write(root.join(ssx_content::manifest::MANIFEST_FILE), manifest)?;
     let record = format!(
-        r#"# A board (Docs/architecture/content.md §17.5); a board.toml has no slot.
+        r#"# A board (every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Riders-Gear-and-Boards); a board.toml has no slot.
 title = "{name}:string/name"
 locked = false
 level = 0
@@ -479,6 +519,9 @@ attributes = []
 [materials]
 "#
     );
-    std::fs::write(root.join(format!("boards/{name}.toml")), record)?;
-    Ok(())
+    vec![
+        (ssx_content::manifest::MANIFEST_FILE.into(), manifest),
+        (format!("boards/{name}.toml"), record),
+        strings_en(name, &[("name", format!("{} Board", display_name(name)).as_str())]),
+    ]
 }

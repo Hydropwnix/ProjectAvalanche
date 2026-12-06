@@ -324,14 +324,21 @@ fn the_exited_aerial_keeps_its_outputs_off_the_entity() {
     step_full(&mut s, &w, &stick, &TrickInput::default(), crate::DT_TICKS, x());
     assert_eq!(s.state, RideState::WingsuitEnter);
     assert_eq!(s.air.outputs, before, "the deploy's update: the aerial already exited");
-    let spring0 = s.air.spin_wiggle;
-    for _ in 0..2 {
+    let slave_spring = |s: &crate::rider::RiderState| match s.wingsuit.blend.as_ref().map(|b| &b.old.side) {
+        Some(OldSide::Aerial(a)) => a.air.spin_wiggle,
+        other => panic!("the deploy's blend wraps the aerial: {other:?}"),
+    };
+    let (spring0, entity_spring) = (slave_spring(&s), s.air.spin_wiggle);
+    for i in 0..2 {
         step_full(&mut s, &w, &stick, &TrickInput::default(), crate::DT_TICKS, x());
         assert!(s.wingsuit.blend.is_some(), "within the 8-tick blend");
         assert_eq!(s.air.outputs, before, "the entity's outputs stay as the aerial left them");
         assert!(s.wingsuit.aerial_layer.is_none(), "the layer goes to the graph in the step");
+        if i == 0 {
+            assert_ne!(slave_spring(&s), spring0, "the slave kept updating its spring on the stick");
+        }
     }
-    assert_ne!(s.air.spin_wiggle, spring0, "the slave kept updating its spring on the stick");
+    assert_eq!(s.air.spin_wiggle, entity_spring, "the entity's aerial state is not the slave's");
 }
 
 #[test]
@@ -413,19 +420,20 @@ fn the_flow_runs_on_the_graphs_windows_blends_and_tags() {
     };
     let (disc, s) = fly_after(&w);
     assert_eq!(disc, 9, "the entry's update and eight more (End 17, 2-tick updates)");
-    assert_eq!(s.wingsuit.blend.as_ref().map(|b| b.blend), Some(BlendCurve { time: 30.0, curve: 0 }));
+    assert_eq!(s.wingsuit.blend.as_ref().map(|b| b.blend), Some(BlendCurve { time: 30.0, curve: 0 }.into()));
     w.tuning.wingsuit.flow.deploy_end = 9.0;
     w.tuning.wingsuit.flow.enter_to_fly.blend = BlendCurve { time: 20.0, curve: 3 };
     let (short, s) = fly_after(&w);
     assert_eq!(short, 5, "End 9");
-    assert_eq!(s.wingsuit.blend.as_ref().map(|b| b.blend), Some(BlendCurve { time: 20.0, curve: 3 }));
+    assert_eq!(s.wingsuit.blend.as_ref().map(|b| b.blend), Some(BlendCurve { time: 20.0, curve: 3 }.into()));
     for (particle, tag, blend) in [(false, false, 15.0), (true, true, 8.0)] {
         let (_, mut s) = fly_after(&w);
         s.board_particle.enabled = particle;
         step_ws(&mut s, &w, false, started);
         assert_eq!(s.state, RideState::WingsuitExit);
         assert_eq!(s.uber_trigger, tag, "board particle {particle}");
-        assert_eq!(s.wingsuit.blend.as_ref().map(|b| b.blend.time), Some(blend), "board particle {particle}");
+        let time = s.wingsuit.blend.as_ref().map(|b| b.blend);
+        assert_eq!(time, Some(BlendCurve { time: blend, curve: 0 }.into()), "board particle {particle}");
     }
 }
 

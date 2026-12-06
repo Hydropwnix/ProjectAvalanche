@@ -8,6 +8,7 @@ use crate::manifest::Entry;
 use crate::path::EntryKind;
 use crate::registry::{Asset, LoadError};
 use crate::strings::{self, Lang};
+use crate::ui::flow::Flow;
 
 pub(super) type FontOnce = OnceLock<Result<Arc<Converted>, String>>;
 
@@ -73,9 +74,14 @@ impl PackageSource {
         let failed = |message: String| LoadError::Failed { id: id.clone(), message };
         let Entry::File(rel) = entry else { return Err(failed("a movie is one file, not files by role".into())) };
         let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        if let Some(flow) = Flow::of(id).filter(|f| f.takes(&ext)) {
+            return Ok(Asset::Bytes(Arc::from(self.read(id, rel, flow.max_bytes())?)));
+        }
         if !super::MOVIE_EXTENSIONS.contains(&ext.as_str()) {
+            let ns = self.manifest.resource.name.as_str();
             return Err(failed(format!(
-                "{rel}: a screen is a movie (.swf / .gfx); layouts (.json) are not read from packages"
+                "{rel}: a layout (JSON) adds a package's own view (`{ns}:ui/views/<name>`); the disc's and the port's \
+                 screens are replaced by a movie (.swf / .gfx)"
             )));
         }
         self.declares_movie(rel).map_err(failed)?;
@@ -112,5 +118,56 @@ impl PackageSource {
 
     pub(super) fn has_string(&self, id: &ContentId) -> bool {
         id.kind() == Kind::String && self.strings().texts.contains_key(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::Source;
+    use crate::test_dir::TestDir;
+
+    const MANIFEST: &str = r#"
+[resource]
+name = "shop"
+version = "1.0.0"
+api = 2
+[add]
+"ui/popups/ask" = "ui/ask.json"
+"ui/views/panel" = "ui/panel.json"
+[override]
+"ssx:ui/views/equipment" = "ui/equipment.swf"
+"ssx:ui/popups/equip_low_surival" = "ui/big.json"
+"ssx:ui/views/options" = "ui/options.json"
+[actionscript]
+files = ["ui/*.swf"]
+"#;
+
+    fn id(s: &str) -> ContentId {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn flow_files_load_within_their_cap_and_movies_as_before() {
+        let dir = TestDir::new("m6flow");
+        dir.write("pkg/resource.toml", MANIFEST);
+        dir.write("pkg/ui/ask.json", r#"{"title": "TXT_T", "buttons": []}"#);
+        dir.write("pkg/ui/panel.json", "{}");
+        dir.write("pkg/ui/big.json", &" ".repeat(Flow::Popup.max_bytes() as usize + 1));
+        dir.write("pkg/ui/options.json", "{}");
+        let movie = crate::ui::write::movie(8, 1280, 720, 30, crate::ui::write::Tags::new().show_frame(), false);
+        dir.write_bytes("pkg/ui/equipment.swf", &movie);
+        let pkg = PackageSource::open(&dir.0.join("pkg")).unwrap();
+        let bytes = |a: Asset| match a {
+            Asset::Bytes(b) => b,
+            _ => panic!("not bytes"),
+        };
+        assert_eq!(&*bytes(pkg.load(&id("shop:ui/popups/ask")).unwrap()), br#"{"title": "TXT_T", "buttons": []}"#);
+        assert_eq!(&*bytes(pkg.load(&id("shop:ui/views/panel")).unwrap()), b"{}");
+        let over = pkg.load(&id("ssx:ui/popups/equip_low_surival")).unwrap_err().to_string();
+        assert!(over.starts_with("ssx:ui/popups/equip_low_surival: ") && over.contains("4096"), "{over}");
+        assert_eq!(&*bytes(pkg.load(&id("ssx:ui/views/equipment")).unwrap()), &movie[..]);
+        let json = pkg.load(&id("ssx:ui/views/options")).unwrap_err().to_string();
+        assert!(json.contains("`shop:ui/views/<name>`") && json.contains("replaced by a movie"), "{json}");
     }
 }

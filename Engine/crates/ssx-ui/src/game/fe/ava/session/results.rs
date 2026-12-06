@@ -173,6 +173,7 @@ impl GameUi {
             },
             tutorial: false,
             character_pic: r.character_pic.clone(),
+            executable: ssx_physics::executable::Executable::mounted(),
         };
         post_results(&mut self.values, &mut self.loc, &input);
         let mut rows = Vec::with_capacity(r.rows.len());

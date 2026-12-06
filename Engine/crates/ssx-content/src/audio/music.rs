@@ -146,7 +146,7 @@ impl At<'_> {
         if let Err(e) = crate::path::check_package_path(p, false) {
             self.at(s.span(), e.to_string());
         } else if super::Format::from_name(p).is_err() {
-            self.at(s.span(), format!("{}: not .ogg, .flac or .wav", ssx_core::text::quoted(p)));
+            self.at(s.span(), format!("{}: not .ogg, .flac, .wav, .mp3 or .m4a", ssx_core::text::quoted(p)));
         }
         p.clone()
     }

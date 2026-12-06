@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ssx_net_proto::join::{JoinContent, RefusalCode};
 use ssx_net_proto::keys::ServerKey;
+use ssx_net_proto::{TitleUpdate, TitleUpdateMismatch};
 use zeroize::Zeroizing;
 
 use super::address::ServerAddress;
@@ -21,6 +22,19 @@ pub struct JoinRequest {
     pub name: String,
     pub password: Zeroizing<Vec<u8>>,
     pub app_dir: PathBuf,
+    pub title_update: TitleUpdateSource,
+}
+
+pub type TitleUpdateSource = Box<dyn FnOnce() -> Result<Option<TitleUpdate>, String> + Send>;
+
+pub fn no_title_update() -> TitleUpdateSource {
+    Box::new(|| Ok(None))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TitleUpdateBlock {
+    Mismatch(TitleUpdateMismatch),
+    Damaged(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +42,13 @@ pub struct Failed {
     pub text: String,
     pub refusal: Option<RefusalCode>,
     pub cancelled: bool,
+    pub title_update: Option<TitleUpdateBlock>,
+}
+
+impl Failed {
+    fn cancelled() -> Self {
+        Self { text: "cancelled".into(), refusal: None, cancelled: true, title_update: None }
+    }
 }
 
 pub struct Joined {
@@ -83,7 +104,7 @@ fn resources(
     r.progress.say(Step::Reading);
     let stopped = |e: String| {
         if cancel.load(Ordering::Acquire) {
-            Failed { text: "cancelled".into(), refusal: None, cancelled: true }
+            Failed::cancelled()
         } else {
             failed(format!("the server's resources: {e}"))
         }
@@ -109,7 +130,11 @@ struct HeldText {
 }
 
 fn failed(text: String) -> Failed {
-    Failed { text, refusal: None, cancelled: false }
+    Failed { text, refusal: None, cancelled: false, title_update: None }
+}
+
+fn mismatched(m: TitleUpdateMismatch, refusal: Option<RefusalCode>) -> Failed {
+    Failed { text: m.text(), refusal, cancelled: false, title_update: Some(TitleUpdateBlock::Mismatch(m)) }
 }
 
 fn run(
@@ -120,14 +145,32 @@ fn run(
     held: &Mutex<HeldText>,
 ) -> Result<(Joined, Option<PinWrite>), Failed> {
     let identity = PlayerIdentity::load_or_create(&req.app_dir).map_err(|e| failed(e.to_string()))?;
+    let title_update = (req.title_update)().map_err(|why| Failed {
+        text: format!("your title update: {why}"),
+        refusal: None,
+        cancelled: false,
+        title_update: Some(TitleUpdateBlock::Damaged(why)),
+    })?;
     let server = req.address.resolve_until(Some(cancel)).map_err(failed)?;
+    let info = crate::http::fetch_info(server).map_err(|e| failed(e.to_string()))?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failed::cancelled());
+    }
+    if info.protocol_version != ssx_net_proto::PROTOCOL_VERSION {
+        return Err(failed(JoinFailure::Version { server: info.protocol_version }.to_string()));
+    }
+    if let Some(m) = TitleUpdateMismatch::of(info.title_update, title_update) {
+        return Err(mismatched(m, None));
+    }
     let mut fetched = resources(server, &mut with, cancel)?;
     let mut again = true;
     let result = loop {
         let content = fetched.as_ref().map_or_else(JoinContent::default, |f| JoinContent {
             content_id: f.content_id.map(|c| c.0),
             manifest: Some(f.manifest_hash.0),
+            title_update: None,
         });
+        let content = JoinContent { title_update, ..content };
         let params = JoinParams { name: &req.name, password: &req.password, cancel: Some(cancel), content };
         let show = |text: &str| {
             if let Ok(mut h) = held.lock()
@@ -165,14 +208,18 @@ fn run(
             };
             Ok((joined, pin))
         }
-        Err(JoinFailure::Cancelled) => Err(Failed { text: "cancelled".into(), refusal: None, cancelled: true }),
+        Err(JoinFailure::Cancelled) => Err(Failed::cancelled()),
+        Err(JoinFailure::TitleUpdate(m)) => Err(mismatched(m, None)),
+        Err(JoinFailure::Refused(ssx_net_proto::join::Refusal { code, title_update: Some(m), .. })) => {
+            Err(mismatched(*m, Some(code)))
+        }
         Err(JoinFailure::Refused(r)) => {
             let mut text = JoinFailure::Refused(r.clone()).to_string();
             if let Some(until) = r.ban {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 text = format!("{text} ({})", ssx_net_proto::operator::ban_end(until, now));
             }
-            Err(Failed { text, refusal: Some(r.code), cancelled: false })
+            Err(Failed { text, refusal: Some(r.code), cancelled: false, title_update: None })
         }
         Err(e) => Err(failed(e.to_string())),
     }
@@ -200,7 +247,7 @@ impl JoinTask {
                 joined.pinned = Some(pinned_rx);
             }
             if flag.load(Ordering::Acquire) {
-                out = Err(Failed { text: "cancelled".into(), refusal: None, cancelled: true });
+                out = Err(Failed::cancelled());
             }
             let _ = tx.send(out);
             if let Some(pin) = pin {

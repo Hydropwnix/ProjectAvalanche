@@ -25,6 +25,22 @@ const HELD_FOLLOWED: Duration =
     Duration::from_millis(MAX_HOLD.as_millis() as u64 + MAX_ASK_AFTER_MS as u64 + REQUEST_TIMEOUT.as_millis() as u64);
 const PAUSE_STEP: Duration = Duration::from_millis(50);
 
+fn refusal_hint(r: &Refusal) -> String {
+    match r.code {
+        ssx_net_proto::join::RefusalCode::Protocol => {
+            format!(
+                " (another version than the server's: {}, or the server's host updates it)",
+                ssx_core::install::update_hint()
+            )
+        }
+        _ => String::new(),
+    }
+}
+
+fn version_hint(server: u32) -> String {
+    ssx_core::install::protocol_hint(server, PROTOCOL_VERSION)
+}
+
 #[derive(Debug, Error)]
 pub enum JoinFailure {
     #[error("the server at {server} cannot be reached: {why}")]
@@ -36,7 +52,7 @@ pub enum JoinFailure {
     #[error("the server sent what the protocol does not allow: {0}")]
     Malformed(String),
 
-    #[error("the server speaks protocol {server}, this game {PROTOCOL_VERSION}")]
+    #[error("the server speaks protocol {server}, this game {PROTOCOL_VERSION}: {}", version_hint(*server))]
     Version { server: u32 },
 
     #[error("{0}")]
@@ -45,8 +61,11 @@ pub enum JoinFailure {
     #[error("your name: {0}")]
     Name(#[from] NameError),
 
-    #[error("the server refused the join ({:?}): {}", .0.code, .0.text)]
+    #[error("the server refused the join ({:?}): {}{}", .0.code, .0.text, refusal_hint(.0))]
     Refused(Refusal),
+
+    #[error("{}", .0.text())]
+    TitleUpdate(ssx_net_proto::TitleUpdateMismatch),
 
     #[error("the join was cancelled")]
     Cancelled,
@@ -64,6 +83,16 @@ pub struct JoinParams<'a> {
     pub password: &'a [u8],
     pub cancel: Option<&'a AtomicBool>,
     pub content: ssx_net_proto::join::JoinContent,
+}
+
+impl JoinFailure {
+    pub fn title_update(&self) -> Option<ssx_net_proto::TitleUpdateMismatch> {
+        match self {
+            Self::TitleUpdate(m) => Some(*m),
+            Self::Refused(r) => r.title_update.as_deref().copied(),
+            _ => None,
+        }
+    }
 }
 
 impl JoinParams<'_> {
@@ -212,6 +241,9 @@ fn run(
             return Err(JoinFailure::NotListedKey { server, listed: listed.to_hex(), offered: key.to_hex() });
         }
     };
+    if let Some(m) = ssx_net_proto::TitleUpdateMismatch::of(info.title_update, params.content.title_update) {
+        return Err(JoinFailure::TitleUpdate(m));
+    }
     params.go_on()?;
     let challenge = body(server, agent.get(&format!("http://{server}/challenge")).call(), CHALLENGE_SIZE)?;
     let challenge: [u8; CHALLENGE_SIZE] = challenge

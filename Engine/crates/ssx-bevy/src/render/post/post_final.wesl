@@ -98,10 +98,7 @@ fn composite(in: FullscreenVertexOutput) -> vec3<f32> {
         lin += b * b * u.bloom.y;
     }
     let g = sqrt(lin);
-    var l = min(g, vec3<f32>(1.0));
-    if (u.grade.x != 0.0) {
-        l = textureSampleLevel(lut, samp, g * (31.0 / 32.0) + 1.0 / 64.0, 0.0).rgb;
-    }
+    let l = textureSampleLevel(lut, samp, g * (31.0 / 32.0) + 1.0 / 64.0, 0.0).rgb;
     var v = clamp(l, vec3<f32>(0.0), vec3<f32>(1.0));
     let topo = topogrid.colour.w > 0.0;
     if overlay.fadeoffbounds.w > 0.0 || topo {

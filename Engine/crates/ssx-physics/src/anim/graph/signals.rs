@@ -4,6 +4,10 @@ fn carving_state_vars(s: &RiderState) -> crate::ground::SubjectVars {
     if s.carving.subject_update { s.carving.subject_vars } else { crate::rider::read_subject_vars(s) }
 }
 
+pub(crate) fn jump_signal(s: &RiderState) -> bool {
+    s.jump.take_off || s.air_jumped
+}
+
 impl RiderGraph {
     pub(super) fn uber_crash_orientation(&mut self, s: &RiderState, velocity: Vec3) {
         if !s.ballistic.valid {
@@ -57,12 +61,10 @@ impl RiderGraph {
         self.put_bool("BLN_IsCloseToGround", s.close.is_close);
         self.put_bool("BLN_IsVeryCloseToGround", s.close.is_very_close);
         self.put_bool("BLN_Janked", s.janked.janked);
-        let take_off = s.state == RideState::Jump && self.producers.last_state == Some(RideState::Riding);
-        let jumped = take_off || s.air_jumped;
+        let jumped = jump_signal(s);
         self.put_bool("BLN_AllowJumps", jumped);
         self.put_bool("BLN_JumpTrigger", jumped);
         self.put_bool("BLN_EnableAirTricks", !(s.state == RideState::Airborne && s.jump.allow));
-        self.producers.last_state = Some(s.state);
         let vars = carving_state_vars(s);
         if riding {
             self.producers.carving(s, dt, &self.carve);

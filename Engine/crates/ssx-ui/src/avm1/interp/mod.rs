@@ -90,12 +90,14 @@ impl Ctx<'_> {
         let outer = self.vm.sandbox.charged;
         if package {
             self.vm.sandbox.charged = Some(f.movie);
+            self.vm.heap.making = Some(f.movie);
         }
         let making = std::mem::replace(&mut self.player.making_for, self.vm.sandbox.charged);
         self.player.take_scanned();
         let r = self.run_actions(f, start, end, self.vm.sandbox.charged.is_some());
         self.player.making_for = making;
         self.vm.sandbox.charged = outer;
+        self.vm.heap.making = outer;
         if package && let Err(Fault::Abort(why)) = &r {
             self.vm.sandbox.stop(f.movie, (*why).to_string());
             return Err(Fault::Stopped(f.movie));

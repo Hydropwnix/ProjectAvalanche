@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use super::{
     CAMERA_TYPE_15P, CAMERA_TYPE_FAR, CAMERA_TYPE_NORMAL, CAMERA_TYPE_REVERSE, CAMERA_TYPE_TUTORIAL, Chase,
-    MAX_TICKS_IN_INTRO_CAM,
+    MAX_TICKS_IN_INTRO_CAM, MetaFilters,
 };
 use crate::camera::graph::{self as graph, Channels, Inputs, SafeInputs};
 
@@ -12,8 +12,27 @@ const TRANSITION_SPEED_SET_DEFAULT: f32 = 0.280_72;
 pub(super) const TYPE_TRANSITION_SPEED_SET_DEFAULT: f32 = 0.015;
 const SPEED_FILTER_RATE: f32 = 0.01;
 
+const TUTORIAL_SPEED_SET: f32 = 0.1;
+const TRANSITION_SPEED_DEFAULT: f32 = 1.0;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TutorialMetaFilters {
+    reset: graph::Lowpass<f32>,
+    distance: graph::Lowpass<f32>,
+    speed: graph::Lowpass<f32>,
+    orientation: graph::OrientLowpass,
+}
+
 impl Chase {
-    pub(super) fn meta3p(&mut self, i: &Inputs, c: &Channels, dt: f32, distance: f32, anchor_y: f32) -> Channels {
+    pub(super) fn meta3p(
+        &mut self,
+        f: &mut MetaFilters,
+        i: &Inputs,
+        c: &Channels,
+        dt: f32,
+        distance: f32,
+        anchor_y: f32,
+    ) -> Channels {
         let (s, m) = (&mut self.shared, &mut self.meta);
         let triggered = s.transition_triggered;
         m.ideal_distance = distance;
@@ -37,8 +56,8 @@ impl Chase {
         m.transition_speed_current = k;
         let look = c.position + fwd * (c.interest - c.position).dot(fwd).max(0.5);
         let blend_reset = m.trigger_blend_reset;
-        let roll = self.meta3p.roll.step(roll, k, k, blend_reset, dt);
-        let fov = self.meta3p.fov.step(s.fov, k, k, blend_reset, dt);
+        let roll = f.roll.step(roll, k, k, blend_reset, dt);
+        let fov = f.fov.step(s.fov, k, k, blend_reset, dt);
         let (target, to, td) =
             graph::position_offset_filter(look, anchor, k, m.target_offset, m.target_desired, blend_reset, dt);
         let (position, po, pd) = graph::position_offset_filter(
@@ -51,12 +70,44 @@ impl Chase {
             dt,
         );
         (m.target_offset, m.target_desired, m.position_offset, m.position_desired) = (to, td, po, pd);
+        s.camera_pos = position;
         s.fov = fov;
         Channels { position, rotation: graph::look_at(position, target, roll), interest: c.interest, fov_deg: fov }
     }
 
-    pub(super) fn meta15p(&mut self, i: &Inputs, c: &Channels, dt: f32) -> Channels {
-        let (s, m, f) = (&mut self.shared, &mut self.meta, &mut self.meta15);
+    pub(super) fn meta3p_tutorial(
+        &mut self,
+        f: &mut TutorialMetaFilters,
+        i: &Inputs,
+        c: &Channels,
+        dt: f32,
+    ) -> Channels {
+        let (s, m) = (&mut self.shared, &mut self.meta);
+        let (pos, q) = (c.position, c.rotation);
+        let speed = m.transition_speed_current;
+        let occurred = s.transition_occurred;
+        let fwd = q * Vec3::X;
+        s.transition_occurred = false;
+        let reset = occurred;
+        let depth = (i.target_pos - pos).dot(fwd).max(0.5);
+        s.transition_triggered = false;
+        if !reset {
+            s.transition_speed_set = TUTORIAL_SPEED_SET;
+        }
+        let look = pos + fwd * depth;
+        let settling = f.reset.step(f32::from(u8::from(reset)), speed, speed, reset, dt);
+        let distance = f.distance.step(pos.distance(look), 0.1, 0.1, false, dt);
+        let target = if settling < 0.01 { TRANSITION_SPEED_DEFAULT } else { speed };
+        let target = if reset { s.transition_speed_set } else { target };
+        m.transition_speed_current = f.speed.step(target, 0.05, 0.05, reset, dt);
+        let k = m.transition_speed_current;
+        let rotation = f.orientation.step(q, k, k, false, dt);
+        let position = look - (rotation * Vec3::X) * distance;
+        Channels { position, rotation, interest: c.interest, fov_deg: c.fov_deg }
+    }
+
+    pub(super) fn meta15p(&mut self, f: &mut MetaFilters, i: &Inputs, c: &Channels, dt: f32) -> Channels {
+        let (s, m) = (&mut self.shared, &mut self.meta);
         let triggered = s.transition_triggered;
         m.ideal_distance = graph::CAMERA_15P_DISTANCE;
         let velocity = f.velocity.step(i.velocity, 1.0, 0.8, false, dt);
@@ -189,7 +240,7 @@ impl Chase {
         self.camera_pos = Some(position);
         s.camera_pos = position;
         let rotation = graph::look_at(position, look, roll);
-        self.camera_orientation = rotation;
+        s.camera_orientation = rotation;
         let on = s.enable_meta_blending;
         Channels {
             position: if on { position } else { c.position },

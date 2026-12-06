@@ -2,14 +2,14 @@ use mlua::Lua;
 use ssx_content::{ContentId, Kind};
 
 use super::meta::callback;
-use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Param, Ret, Sides, Spec, Ty, WORLD};
+use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty, WORLD};
 use crate::host::elements::Creator;
 use crate::host::game::keys::{BINDABLE, STATES, bindable};
 use crate::host::game::markers::MarkerView;
 use crate::host::game::{Bind, CameraOrder, FadeOrder, HudOrder, SoundOrder, vec3_value};
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
-    Spec { name, sides: Sides::Client, api: 1, params, rest: None, returns, any_results: false, call }
+    Spec { name, sides: Sides::Client, api: 1, params, rest: None, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {
@@ -55,6 +55,10 @@ pub static SPECS: &[Spec] = &[
         fade_camera,
     ),
     spec("playSound", &[ID, p("position", Ty::Opt(&POS))], B, play_sound),
+    Spec {
+        api: 2,
+        ..spec("playSound", &[p("id", Ty::Name(NameKind::Sound)), p("position", Ty::Opt(&POS))], B, play_sound2)
+    },
     spec("playMusic", &[ID], B, play_music),
     spec(
         "showHudMessage",
@@ -284,18 +288,39 @@ fn play_sound(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     if !w.game.catalog.ids.contains_key(&id) {
         return Err(format!("{id}: no source provides it").into());
     }
-    let sounds = &w.game.orders.sounds;
-    let mine = sounds.iter().filter(|s| s.package == ctx.package).count();
-    if mine >= caps.sounds_frame_package || sounds.len() >= caps.sounds_frame {
+    sound_room(&w.game.orders, &ctx.package, &caps)?;
+    w.game.orders.sounds.push(SoundOrder { package: ctx.package.clone(), id, position });
+    Ok(vec![Ret::Bool(true)])
+}
+
+fn sound_room(
+    o: &crate::host::game::Orders,
+    package: &str,
+    caps: &crate::host::game::GameCaps,
+) -> Result<(), ApiError> {
+    let all = o.sounds.len() + o.menu_sounds.len();
+    let mine = o.sounds.iter().filter(|s| s.package == package).count()
+        + o.menu_sounds.iter().filter(|(p, _)| p == package).count();
+    if mine >= caps.sounds_frame_package || all >= caps.sounds_frame {
         return Err(format!(
-            "{} sounds this frame, {mine} of this package (at most {} and {})",
-            sounds.len(),
-            caps.sounds_frame,
-            caps.sounds_frame_package
+            "{all} sounds this frame, {mine} of this package (at most {} and {})",
+            caps.sounds_frame, caps.sounds_frame_package
         )
         .into());
     }
-    w.game.orders.sounds.push(SoundOrder { package: ctx.package.clone(), id, position });
+    Ok(())
+}
+
+fn play_sound2(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let name = a.str(0).ok_or("no id")?;
+    let Some(&(_, ui)) = crate::host::game::state::MENU_SOUNDS.iter().find(|(n, _)| *n == name) else {
+        return play_sound(ctx, lua, a);
+    };
+    let host = ctx.host()?;
+    let caps = host.limits.game;
+    let mut w = host.lock();
+    sound_room(&w.game.orders, &ctx.package, &caps)?;
+    w.game.orders.menu_sounds.push((ctx.package.clone(), ui));
     Ok(vec![Ret::Bool(true)])
 }
 

@@ -63,6 +63,14 @@ impl Props {
         Some(p)
     }
 
+    pub fn retain(&mut self, mut keep: impl FnMut(&Str, &Property) -> bool) {
+        let before = self.entries.len();
+        self.entries.retain(|(k, p)| keep(k, p));
+        if self.entries.len() != before {
+            self.index = self.entries.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
+        }
+    }
+
     pub fn contains(&self, k: &str) -> bool {
         self.index.contains_key(k)
     }
@@ -149,6 +157,7 @@ pub enum Kind {
     Super { this: Value, base: Value, ctor: Value },
     Activation,
     Tagged { tag: &'static str, target: Value },
+    StyleSheet(std::sync::Arc<crate::text::StyleSheet>),
 }
 
 #[derive(Clone, Debug)]
@@ -157,12 +166,13 @@ pub struct Object {
     pub props: Props,
     pub kind: Kind,
     pub interfaces: Vec<ObjId>,
+    pub made_by: Option<MovieId>,
     mark: bool,
 }
 
 impl Object {
     pub fn new(proto: Value, kind: Kind) -> Self {
-        Object { proto, props: Props::default(), kind, interfaces: Vec::new(), mark: false }
+        Object { proto, props: Props::default(), kind, interfaces: Vec::new(), made_by: None, mark: false }
     }
 
     pub fn func(&self) -> Option<&Func> {
@@ -231,11 +241,13 @@ pub struct Heap {
     slots: Vec<Option<Object>>,
     free: Vec<u32>,
     pub since_gc: usize,
+    pub making: Option<MovieId>,
 }
 
 impl Heap {
-    pub fn alloc(&mut self, o: Object) -> ObjId {
+    pub fn alloc(&mut self, mut o: Object) -> ObjId {
         self.since_gc += 1;
+        o.made_by = self.making;
         if let Some(i) = self.free.pop() {
             self.slots[i as usize] = Some(o);
             ObjId(i)

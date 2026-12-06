@@ -6,23 +6,13 @@ use crate::ui::details::{self, Detail};
 use crate::ui::rows::{self, Row};
 use crate::ui::{theme, widgets};
 
+mod profiles;
+
 impl Launcher {
     pub fn profile_section(&mut self, ui: &mut Ui) {
         use crate::link_handler::{self, Status};
         ui.spacing_mut().item_spacing.y = 0.0;
-        rows::group(ui, "Your name", None);
-        let name = self.settings.player_name.clone();
-        let (shown, colour) = match &name {
-            Some(name) => (widgets::shown(name), theme::TEXT),
-            None => ("None set yet.".to_owned(), theme::TEXT_DIM),
-        };
-        let detail = || {
-            Detail::new("Name on servers")
-                .text("The name other players see on servers.")
-                .text("Set in the game: Options, Player Name.")
-                .now(shown.clone(), None)
-        };
-        rows::info(ui, Row::new("Name on servers"), &shown, colour, detail);
+        self.profiles_section(ui);
 
         rows::group(ui, "Server links", None);
         let status = self.link_status.get_or_insert_with(link_handler::status).clone();

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use super::object::{ObjId, Property};
+use super::value::{Str, Value};
 use crate::library::MovieId;
 
 pub mod caps {
@@ -16,18 +18,73 @@ pub mod caps {
     pub const DIAGNOSTICS: usize = 16_384;
     pub const DETAIL_BYTES: usize = 256;
     pub const CALLS_KEPT: usize = 4096;
+    // PORT(choice): 65 536 names a package movie: as many as one object's properties (PROPS); a movie's classes,
+    // their statics and prototype members are its own objects (not journaled), only their names in the shared
+    // namespaces are; the console runs no package movies and has no journal.
+    pub const JOURNAL: usize = 1 << 16;
+    // PORT(choice): 64 places a stop: a view's movie has one (the clip it was loaded into), a component one per clip
+    // of the view it is placed in; the places only find the view to bring back. No console counterpart.
+    pub const STOP_PLACES: usize = 64;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Charge {
     pub work: u64,
     pub calls: u32,
+    pub bridge_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stop {
     pub movie: MovieId,
     pub why: String,
+    pub places: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Journal {
+    pub props: HashMap<(ObjId, Str), Written<Option<Property>, Left>>,
+    pub classes: HashMap<Str, Written<Option<Value>, Option<Value>>>,
+}
+
+pub struct Written<B, L> {
+    pub before: B,
+    pub last: L,
+}
+
+#[derive(Clone)]
+pub enum Left {
+    Value(Value),
+    Accessor(Value),
+    Deleted,
+}
+
+impl Journal {
+    pub fn len(&self) -> usize {
+        self.props.len() + self.classes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn roots(&self, objs: &mut Vec<ObjId>, vals: &mut Vec<Value>) {
+        for ((o, _), w) in &self.props {
+            objs.push(*o);
+            if let Some(p) = &w.before {
+                vals.push(p.value.clone());
+                if let Some(a) = &p.accessor {
+                    vals.extend([a.0.clone(), a.1.clone()]);
+                }
+            }
+            if let Left::Value(v) | Left::Accessor(v) = &w.last {
+                vals.push(v.clone());
+            }
+        }
+        for w in self.classes.values() {
+            vals.extend(w.before.iter().chain(w.last.iter()).cloned());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -36,6 +93,8 @@ pub struct Sandbox {
     pub frame: HashMap<MovieId, Charge>,
     pub stopped: HashMap<MovieId, String>,
     pub new_stops: Vec<Stop>,
+    pub settled: Vec<Stop>,
+    pub journals: HashMap<MovieId, Journal>,
     pub heap_bytes: u64,
     pub peaks: Peaks,
 }
@@ -65,7 +124,46 @@ impl Sandbox {
             return;
         }
         self.stopped.insert(movie, why.clone());
-        self.new_stops.push(Stop { movie, why });
+        self.new_stops.push(Stop { movie, why, places: Vec::new() });
+    }
+
+    pub fn journal_prop(
+        &mut self,
+        movie: MovieId,
+        obj: ObjId,
+        name: &str,
+        before: impl FnOnce() -> Option<Property>,
+        last: Left,
+    ) -> Result<(), String> {
+        let j = self.journals.entry(movie).or_default();
+        if let Some(w) = j.props.get_mut(&(obj, Str::from(name))) {
+            w.last = last;
+            return Ok(());
+        }
+        if j.len() >= caps::JOURNAL {
+            return Err(format!("more than {} names of the game's objects changed", caps::JOURNAL));
+        }
+        j.props.insert((obj, Str::from(name)), Written { before: before(), last });
+        Ok(())
+    }
+
+    pub fn journal_class(
+        &mut self,
+        movie: MovieId,
+        name: &str,
+        before: Option<Value>,
+        last: Option<Value>,
+    ) -> Result<(), String> {
+        let j = self.journals.entry(movie).or_default();
+        if let Some(w) = j.classes.get_mut(name) {
+            w.last = last;
+            return Ok(());
+        }
+        if j.len() >= caps::JOURNAL {
+            return Err(format!("more than {} names of the game's objects changed", caps::JOURNAL));
+        }
+        j.classes.insert(Str::from(name), Written { before, last });
+        Ok(())
     }
 
     pub fn is_stopped(&self, movie: MovieId) -> bool {
@@ -74,6 +172,9 @@ impl Sandbox {
 
     pub fn work(&mut self, units: u64) -> Option<(MovieId, String)> {
         let m = self.charged?;
+        if let Some(why) = self.stopped.get(&m) {
+            return Some((m, why.clone()));
+        }
         let c = self.frame.entry(m).or_default();
         c.work = c.work.saturating_add(units);
         (c.work > caps::WORK_PER_FRAME)
@@ -140,6 +241,9 @@ impl super::Ctx<'_> {
         self.charge(n as u64)
     }
 }
+
+mod undo;
+pub use undo::Undone;
 
 #[cfg(test)]
 mod tests;

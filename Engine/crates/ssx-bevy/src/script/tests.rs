@@ -18,6 +18,7 @@ fn the_plugin_builds_and_its_systems_initialise() {
             sessions,
             server_packages: Vec::new(),
             server_storage: dir.join("server-storage"),
+            settings_pages: Vec::new(),
         });
         app.finish();
         app.cleanup();
@@ -54,6 +55,7 @@ fn the_host_comes_up_only_for_a_session_with_scripts() {
         sessions: true,
         server_packages: Vec::new(),
         server_storage: dir.join("server-storage"),
+        settings_pages: Vec::new(),
     });
     app.finish();
     app.cleanup();
@@ -154,6 +156,8 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
     let id = |s: &str| ssx_content::ContentId::parse(s).unwrap();
     let (mut state, mut draws, mut markers, mut sounds) = Default::default();
     let mut values = ssx_ui::game::values::UiValues::default();
+    let mut level2 = super::level2::Level2::default();
+    let content = ssx_assets::content::GameContent::of(std::path::Path::new("no-disc"));
     let mut fx = Effects {
         state: &mut state,
         draws: &mut draws,
@@ -161,6 +165,10 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
         sounds: &mut sounds,
         values: &mut values,
         glyphs: None,
+        level2: &mut level2,
+        audio: None,
+        fe_audio: None,
+        content: &content,
     };
     let orders = Orders {
         draws: Some(vec![("p".into(), Draw::Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0, colour: 0xFF00_00FF })]),

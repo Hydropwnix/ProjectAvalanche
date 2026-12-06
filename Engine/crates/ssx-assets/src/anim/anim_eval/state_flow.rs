@@ -20,7 +20,7 @@ pub struct SfInst {
     delta: Delta,
 }
 
-const NEVER: f32 = 1e35;
+pub(super) const NEVER: f32 = 1e35;
 
 fn flow<'a>(env: &Env<'a>, ctrl: CtrlId) -> &'a StateFlow {
     match &env.g.ctrls[ctrl].1 {
@@ -145,12 +145,37 @@ impl NodeInst {
             self.blend = None;
         }
         if let Some(b) = &mut self.blend {
-            b.elapsed = (b.elapsed + dt).min(b.blend.blend_time.max(0.0));
+            match (&mut b.pivot, b.blend.pivot.as_deref()) {
+                (Some(run), Some(pivot)) => {
+                    run.update(&b.blend, pivot, gs, dt);
+                    b.elapsed = run.elapsed;
+                }
+                _ => b.elapsed = (b.elapsed + dt).min(b.blend.blend_time.max(0.0)),
+            }
             b.prev.update(env, gs, dt);
         }
         if let Some(s) = &mut self.subject {
             s.update(env, gs, dt);
         }
+        if self.subject.is_some()
+            && let Some(b) = &mut self.blend
+            && b.prev.emits()
+            && let (Some(run), Some(pivot)) = (&mut b.pivot, b.blend.pivot.as_deref())
+        {
+            let (prev, subject) = (&b.prev, &self.subject);
+            run.job(env.rig, pivot, || {
+                let (mut old, mut new) = (AnimPose::empty(env.bind), AnimPose::empty(env.bind));
+                prev.pose(env, gs, &mut old);
+                if let Some(s) = subject {
+                    s.pose(env, gs, &mut new);
+                }
+                (old, new)
+            });
+        }
+    }
+
+    pub(super) fn emits(&self) -> bool {
+        self.subject.is_some() || self.blend.as_ref().is_some_and(|b| b.prev.emits())
     }
 
     pub(super) fn pose(&self, env: &Env, gs: &GameState, out: &mut AnimPose) {
@@ -159,9 +184,16 @@ impl NodeInst {
             s.pose(env, gs, &mut new);
         }
         match &self.blend {
+            Some(b) if self.subject.is_none() && b.pivot.is_some() => b.prev.pose(env, gs, out),
+            Some(b) if !b.prev.emits() && b.pivot.is_some() => *out = new,
             Some(b) => {
                 let mut old = AnimPose::empty(env.bind);
                 b.prev.pose(env, gs, &mut old);
+                if let (Some(run), Some(pivot)) = (&b.pivot, b.blend.pivot.as_deref()) {
+                    run.pose(env.rig, pivot, &mut old, &new);
+                    *out = old;
+                    return;
+                }
                 apply_blend(env, &b.blend, b.elapsed, &mut old, &new);
                 if b.blend.class == "AccelBlendAsset"
                     && b.blend.dof_curves.is_none()
@@ -182,7 +214,12 @@ impl NodeInst {
             return new.zeroed();
         }
         match &self.blend {
-            Some(b) => blend_delta(env, &b.blend, b.elapsed, b.prev.delta(env, gs), new),
+            Some(b) => match (&b.pivot, b.blend.pivot.as_deref()) {
+                (Some(_), _) if self.subject.is_none() => b.prev.delta(env, gs),
+                (Some(_), _) if !b.prev.emits() => new,
+                (Some(run), Some(pivot)) => run.delta(env.rig, pivot, b.prev.delta(env, gs), new, env.physics),
+                _ => blend_delta(env, &b.blend, b.elapsed, b.prev.delta(env, gs), new),
+            },
             None => new,
         }
     }
@@ -277,7 +314,7 @@ impl SfInst {
             gs.set(s, 1.0);
         }
         let prev = std::mem::replace(&mut self.current, Box::new(next));
-        self.current.blend = Some(BlendInst { blend, elapsed: 0.0, prev });
+        self.current.blend = Some(BlendInst::new(blend, prev));
         self.current.limit(0, sf.max_active.max(1));
         if self.exited {
             self.current.exit(env, gs);

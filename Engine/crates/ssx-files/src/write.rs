@@ -26,7 +26,7 @@ fn first_partial(folder: &dyn Folder, target: &OsStr) -> PathBuf {
     folder.shown(&slot::slot_name(target, 0))
 }
 
-fn claimed<F: Folder + Clone>(folder: &F, target: &OsStr, mode: u32) -> Result<Claim<F>, Error> {
+pub(crate) fn claimed<F: Folder + Clone>(folder: &F, target: &OsStr, mode: u32) -> Result<Claim<F>, Error> {
     slot::claim(folder, target, mode, 0..SLOTS).map_err(|e| Error::new(first_partial(folder, target), e))?.ok_or_else(
         || {
             let why = format!("all {SLOTS} partial files of this name are held by other writers");

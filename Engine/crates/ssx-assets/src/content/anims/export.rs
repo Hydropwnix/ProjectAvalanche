@@ -142,7 +142,7 @@ pub fn export_anim(big: &Path, id: &ContentId, out: &Path, app_dir: &Path) -> Re
         files.push((gltf.clone(), glb));
     }
     let header = format!(
-        "# {id} from your own disc, for your own use (Docs/architecture/content.md §23.7): its controller {} plays it \
+        "# {id} from your own disc, for your own use (https://github.com/MnkyArts/ProjectAvalanche/wiki/Animations-and-Tricks): its controller {} plays it \
          over {} ticks; in resource.toml: [override] \"{id}\" = \"anims/{name}.toml\"\n",
         dc.controller, dc.num_ticks
     );

@@ -155,6 +155,15 @@ pub fn reset_level(world: &mut World) {
     world.insert_resource(LiveLights::default());
 }
 
+pub fn unlit_buffer(light: &GameLightUniform) -> Vec<u8> {
+    let (words, _) = encode(&[], &Grid::around(&[]), 0, light);
+    words.bytes()
+}
+
+pub fn unlit_textures() -> Image {
+    blank_array()
+}
+
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DynamicLightsUpload;
 

@@ -106,7 +106,7 @@ pub fn idle(section: &str, text: &str) -> Detail {
     Detail::new(name).text(text)
 }
 
-pub const PICK: &str = "Pick an option to see what it does.";
+pub const HOW: &str = "Point at a row, or move to it with the keys or a pad, to see what it does and when it applies.";
 
 pub fn draw(ui: &mut Ui, rect: Rect, ppp: f32, detail: &Detail) {
     let points = shapes::chamfered(rect, Cut::diagonal(CUT_TILE));

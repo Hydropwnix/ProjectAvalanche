@@ -88,7 +88,16 @@ pub fn install(
     retail_header: Option<&[u8]>,
     replace: bool,
 ) -> Result<TuInstallReport, InstallTuError> {
-    let tu_root = root(dlc_root);
+    install_into(source, &root(dlc_root), retail_header, replace)
+}
+
+pub fn install_into(
+    source: &Path,
+    tu_root: &Path,
+    retail_header: Option<&[u8]>,
+    replace: bool,
+) -> Result<TuInstallReport, InstallTuError> {
+    let tu_root = tu_root.to_path_buf();
     ssx_files::create_dir_all(&tu_root).map_err(|e| InstallTuError::Failed(format!("{}: {e}", tu_root.display())))?;
     let staging = Staging::new(&tu_root)?;
     let mut report = TuInstallReport::default();

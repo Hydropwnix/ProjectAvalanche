@@ -6,6 +6,7 @@ use crate::{DT_TICKS, KMH_PER_M_PER_TICK};
 mod air;
 mod boost_press;
 mod carving_decode;
+mod chain;
 mod level_start;
 mod prewind;
 mod reverse_camera;

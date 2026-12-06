@@ -10,7 +10,7 @@ use ssx_formats::gfx::types::Rgba;
 use ssx_formats::gfx::{Movie, Tag, TagRecord};
 
 use super::ahead::{self, Ahead, MoviesAhead};
-use crate::fs::{FE_ROOT, FileSource, PackageOrigin, normalise};
+use crate::fs::{FE_ROOT, FileSource, PackageOrigin, contained, normalise};
 use crate::geom::RectF;
 use crate::image::{self, ImageData};
 
@@ -166,14 +166,48 @@ pub struct Library {
     package_movies: HashMap<MovieId, PackageOrigin>,
     fallback: Vec<Arc<Font>>,
     disc_fallback: Vec<Arc<Font>>,
+    japanese_wrap: bool,
     disc_glyphs: HashMap<u16, (usize, usize)>,
     package_ot: Vec<Arc<crate::ot::OtFont>>,
     text_budget: crate::ot::Budget,
     import_depth: usize,
+    text_images: HashMap<(Option<String>, String), Option<BitmapDef>>,
+    text_image_budgets: HashMap<Option<String>, TextImageBudget>,
 }
+
+#[derive(Debug, Default)]
+struct TextImageBudget {
+    sources: usize,
+    pixels: u64,
+    logged: usize,
+}
+
+// PORT(choice): an `<img src>` with `img://` or `imgps://` (ProcessImageTags 0x826C8088 hands such a URL to the game's
+// image creator 0x825A4050, which opens the name with `.xpr` for its extension through the EA file system and its
+// `http:` and `gamerpic:` handlers, else the name as it is) is a path below `data/common/fe/` through the UI's file
+// source: no further scheme or drive (a `:` refuses it), no climbing out (`fs::contained`), only the disc's front end
+// or — for a package's movie — its own package's folder `mods/<package>/` (the content registry's textures), the
+// `.xpr` beside a name first as the creator opens it. A source longer than 1 024 bytes is refused, and an image wider
+// or taller than 4 096 pixels. Each origin — the disc's movies, each package's movies — has a budget of its own, so one
+// package's sources never take another's: at most 256 sources remembered (loaded, failed or refused alike; past them a
+// source is refused untried) and at most 2^26 pixels of loaded images (256 MiB as RGBA8, four images of 4 096 × 4 096).
+// The text images of N origins hold at most N × 256 MiB, N being the disc and the packages that supply a movie. A
+// refused or failed image draws nothing; an origin logs at most 16 such problems, then one line saying later ones go
+// unlogged (nothing in the game empties the library's log). The console reads any path and URL its file system takes,
+// as many as its memory holds.
+pub const MAX_TEXT_IMAGE_FILES: usize = 256;
+pub const MAX_TEXT_IMAGE_SIDE: u32 = 4096;
+pub const MAX_TEXT_IMAGE_PIXELS: u64 = 1 << 26;
+pub const MAX_TEXT_IMAGE_SRC_BYTES: usize = 1024;
+pub const MAX_TEXT_IMAGE_LOG: usize = 16;
+pub const MAX_CSS_FILE_BYTES: usize = 1 << 20;
 
 pub const MAX_IMPORT_DEPTH: usize = 16;
 pub const MAX_MOVIES: usize = 8192;
+
+fn origin_name(origin: &Option<String>) -> String {
+    origin.as_deref().map_or_else(|| "the disc's movies".to_string(), |p| format!("package {p}"))
+}
 
 pub fn movie_key(rel: &str) -> String {
     let mut k = normalise(rel);
@@ -217,10 +251,150 @@ impl Library {
             package_movies: HashMap::new(),
             fallback: Vec::new(),
             disc_fallback: Vec::new(),
+            japanese_wrap: false,
             disc_glyphs: HashMap::new(),
             package_ot: Vec::new(),
             text_budget: crate::ot::Budget::default(),
             import_depth: 0,
+            text_images: HashMap::new(),
+            text_image_budgets: HashMap::new(),
+        }
+    }
+
+    // PORT(choice): the URL is a path below `data/common/fe/` through the UI's file source, as a movie's `loadMovie`:
+    // no scheme or drive (a `:` refuses it), no climbing out (`fs::contained`), a package's own folder
+    // `mods/<package>/` only for that package's movie, at most 1 MiB; a refused or missing file reads as a failed load
+    // (`onLoad(false)`). The console's loader opens any path or URL its file system takes.
+    pub fn css_file(&self, by: Option<MovieId>, url: &str) -> Result<Vec<u8>, String> {
+        if url.contains(':') {
+            return Err(format!("{url}: not a path inside the front end"));
+        }
+        let Some(rel) = contained(url).filter(|r| !r.is_empty()) else {
+            return Err(format!("{url}: not a path inside the front end"));
+        };
+        if let Some(after) = rel.strip_prefix("mods/") {
+            let ns = after.split('/').next().unwrap_or("");
+            if by.and_then(|m| self.origin(m)).map(|o| o.source.as_str()) != Some(ns) {
+                return Err(format!("{url}: another package's folder"));
+            }
+        }
+        let bytes = self.fs.read(&format!("{FE_ROOT}{rel}")).ok_or_else(|| format!("{url}: no such file"))?;
+        if bytes.len() > MAX_CSS_FILE_BYTES {
+            return Err(format!("{url}: {} bytes (at most {MAX_CSS_FILE_BYTES})", bytes.len()));
+        }
+        Ok(bytes)
+    }
+
+    fn text_image_key(&self, movie: MovieId, src: &str) -> Option<(Option<String>, String)> {
+        (src.starts_with("img://") || src.starts_with("imgps://"))
+            .then(|| (self.origin(movie).map(|o| o.source.clone()), src.to_string()))
+    }
+
+    fn text_image_file(&self, movie: MovieId, src: &str) -> Option<Result<String, String>> {
+        let rest = src.strip_prefix("img://").or_else(|| src.strip_prefix("imgps://"))?;
+        let Some(rel) = contained(rest).filter(|r| !r.is_empty() && !rest.contains(':')) else {
+            return Some(Err(format!("{src}: not a path inside the front end")));
+        };
+        if let Some(after) = rel.strip_prefix("mods/") {
+            let ns = after.split('/').next().unwrap_or("");
+            if self.origin(movie).map(|o| o.source.as_str()) != Some(ns) {
+                return Some(Err(format!("{src}: another package's folder")));
+            }
+        }
+        let stem = rel.rsplit_once('.').map_or(rel.as_str(), |(stem, _)| stem);
+        let xpr = format!("{FE_ROOT}{stem}.xpr");
+        Some(Ok(if self.fs.exists(&xpr) { xpr } else { format!("{FE_ROOT}{rel}") }))
+    }
+
+    pub fn load_text_images<'s>(&mut self, movie: MovieId, srcs: impl IntoIterator<Item = &'s str>) {
+        for src in srcs {
+            let Some(key) = self.text_image_key(movie, src) else { continue };
+            if self.text_images.contains_key(&key) {
+                continue;
+            }
+            let origin = key.0.clone();
+            let shown = crate::avm1::cut(src, 128);
+            if src.len() > MAX_TEXT_IMAGE_SRC_BYTES {
+                let why = format!("{shown}…: {} bytes (at most {MAX_TEXT_IMAGE_SRC_BYTES})", src.len());
+                self.text_image_problem(&origin, format!("text image refused: {why}"));
+                continue;
+            }
+            if self.text_image_budgets.get(&origin).is_some_and(|b| b.sources >= MAX_TEXT_IMAGE_FILES) {
+                let why = format!("{shown}: {MAX_TEXT_IMAGE_FILES} sources of {} tried", origin_name(&origin));
+                self.text_image_problem(&origin, format!("text image refused: {why}"));
+                continue;
+            }
+            let Some(file) = self.text_image_file(movie, src) else { continue };
+            self.text_image_budgets.entry(origin.clone()).or_default().sources += 1;
+            let file = match file {
+                Err(why) => {
+                    self.text_image_problem(&origin, format!("text image refused: {}", crate::avm1::cut(&why, 160)));
+                    self.text_images.insert(key, None);
+                    continue;
+                }
+                Ok(f) => f,
+            };
+            let used = self.text_image_budgets.get(&origin).map_or(0, |b| b.pixels);
+            let loaded = match image::load(self.fs.as_ref(), &file) {
+                Ok(img) if img.width > MAX_TEXT_IMAGE_SIDE || img.height > MAX_TEXT_IMAGE_SIDE => {
+                    let why = format!("{shown}: {} x {} pixels", img.width, img.height);
+                    self.text_image_problem(&origin, format!("text image refused: {why}"));
+                    None
+                }
+                Ok(img) if used + u64::from(img.width) * u64::from(img.height) > MAX_TEXT_IMAGE_PIXELS => {
+                    let why = format!(
+                        "{shown}: {} x {} pixels past {} of {}",
+                        img.width,
+                        img.height,
+                        MAX_TEXT_IMAGE_PIXELS,
+                        origin_name(&origin)
+                    );
+                    self.text_image_problem(&origin, format!("text image refused: {why}"));
+                    None
+                }
+                Ok(img) => {
+                    let (w, h) = (img.width, img.height);
+                    self.text_image_budgets.entry(origin.clone()).or_default().pixels += u64::from(w) * u64::from(h);
+                    let id = self.insert_image(img);
+                    Some(BitmapDef::of_rect(id, [0, 0, w, h]))
+                }
+                Err(e) => {
+                    let why = format!("{e:#}");
+                    self.text_image_problem(&origin, format!("text image {shown}: {}", crate::avm1::cut(&why, 160)));
+                    None
+                }
+            };
+            self.text_images.insert(key, loaded);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_image_sources(&self, origin: Option<&str>) -> usize {
+        self.text_images.keys().filter(|(o, _)| o.as_deref() == origin).count()
+    }
+
+    fn text_image_problem(&mut self, origin: &Option<String>, line: String) {
+        let budget = self.text_image_budgets.entry(origin.clone()).or_default();
+        if budget.logged < MAX_TEXT_IMAGE_LOG {
+            budget.logged += 1;
+            self.log.push(line);
+        } else if budget.logged == MAX_TEXT_IMAGE_LOG {
+            budget.logged += 1;
+            self.log.push(format!(
+                "text images of {}: {MAX_TEXT_IMAGE_LOG} problems logged, later ones are not",
+                origin_name(origin)
+            ));
+        }
+    }
+
+    pub fn text_image(&self, movie: MovieId, src: &str, live: impl Fn(MovieId) -> bool) -> Option<BitmapDef> {
+        if let Some(key) = self.text_image_key(movie, src) {
+            return self.text_images.get(&key).copied().flatten();
+        }
+        let r = self.export(movie, src).or_else(|| self.export_from_importers(movie, src, live))?;
+        match self.resolve(r)? {
+            (_, Character::Bitmap(b)) => Some(*b),
+            _ => None,
         }
     }
 
@@ -239,6 +413,10 @@ impl Library {
             self.by_path.remove(k);
         }
         keys.len()
+    }
+
+    pub fn japanese_wrap(&self) -> bool {
+        self.japanese_wrap
     }
 
     pub fn fallback_fonts(&self) -> &[Arc<Font>] {
@@ -288,9 +466,16 @@ impl Library {
     }
 
     pub fn insert_movie(&mut self, m: MovieDef) -> MovieId {
+        self.insert_movie_from(m, None)
+    }
+
+    pub fn insert_movie_from(&mut self, m: MovieDef, origin: Option<PackageOrigin>) -> MovieId {
         let id = self.movies.len();
         self.by_path.insert(m.path.clone(), id);
         self.movies.push(m);
+        if let Some(o) = origin {
+            self.package_movies.insert(id, o);
+        }
         id
     }
 
@@ -319,6 +504,7 @@ impl Library {
 
     pub fn load_font_library(&mut self, region: &str) -> Result<MovieId> {
         let id = self.load_movie(&format!("gfxfontlib/{region}/gfxfontlib.gfx"))?;
+        self.japanese_wrap = region == "jp";
         let mut fonts: Vec<Arc<Font>> = self.movies[id]
             .chars
             .values()
@@ -407,7 +593,7 @@ impl Library {
         self.resolve(CharRef { movie, id: *id }).map(|(r, _)| r)
     }
 
-    // TODO(guess): the root's definition list (+0x3C) is walked newest first (only that order lets the main menu's `ListMenu` find the `CellWrapper`, as the console does); settle: the list's order.
+    // TODO(guess): the root's definition list (+0x3C) is walked in the library's order, newest first (only that order lets the main menu's `ListMenu` find the `CellWrapper`, as the console does); the list itself puts a movie at its head when a sprite loaded separately first holds it (0x82689BC0) and drops it with the last (0x8268AF00), so a movie loaded again moves to the front; settle: which sprites take a node with the import flag (0x8268D0E8 from 0x827397F0).
     pub fn export_from_importers(
         &self,
         movie: MovieId,
@@ -673,6 +859,23 @@ impl Library {
         self.add_movie(key, file, parsed, origin)
     }
 
+    fn load_initial_text_images(&mut self, movie: MovieId) {
+        let mut srcs: Vec<String> = Vec::new();
+        for c in self.movies[movie].chars.values() {
+            let Character::EditText(e) = c else { continue };
+            let Some(text) = e.initial_text.as_deref().filter(|t| e.flags2 & EditText::HTML != 0 && t.contains('<'))
+            else {
+                continue;
+            };
+            let (ch, para) = crate::text::default_formats(e);
+            let opts =
+                crate::text::HtmlOptions { multiline: e.flags1 & EditText::MULTILINE != 0, ..Default::default() };
+            let html = crate::text::read_html(text, &ch, &para, &opts);
+            srcs.extend(html.images.iter().map(|i| i.0.src.clone()).filter(|s| s.starts_with("img")));
+        }
+        self.load_text_images(movie, srcs.iter().map(String::as_str));
+    }
+
     fn add_movie(&mut self, key: &str, file: &str, parsed: Movie, origin: Option<PackageOrigin>) -> Result<MovieId> {
         let key = key.to_string();
         let id = self.movies.len();
@@ -754,6 +957,7 @@ impl Library {
         if let Some(o) = origin {
             self.package_movies.insert(id, o);
         }
+        self.load_initial_text_images(id);
         let mut imports: Vec<(u16, String, String)> =
             self.movies[id].imports.iter().map(|(cid, i)| (*cid, i.url.clone(), i.name.clone())).collect();
         imports.sort();

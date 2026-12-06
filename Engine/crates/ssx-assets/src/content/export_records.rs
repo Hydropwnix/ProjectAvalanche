@@ -23,7 +23,7 @@ pub fn material_toml(def: &MaterialDef) -> Result<String, String> {
     })?;
     let stem = def.effect.strip_suffix(".fx").unwrap_or(&def.effect);
     let mut out = format!(
-        "# {} as the disc defines it (an export for your own use: Docs/architecture/content.md §13.6).\nfamily = \"{}\"\neffect = \"{stem}\"\n",
+        "# {} as the disc defines it (an export for your own use: https://github.com/MnkyArts/ProjectAvalanche/wiki/Textures-and-Models).\nfamily = \"{}\"\neffect = \"{stem}\"\n",
         def.name,
         family.as_str()
     );
@@ -66,7 +66,7 @@ fn surface_name(id: u32) -> Option<&'static str> {
 
 fn object_toml(o: &ObjectDef, package: &str, name: &str, materials: &BTreeMap<String, String>) -> String {
     let mut out = format!(
-        "# {} as the disc defines it (an export for your own use: Docs/architecture/content.md §13.7).\nmodel = \"{package}:model/{name}\"\n",
+        "# {} as the disc defines it (an export for your own use: https://github.com/MnkyArts/ProjectAvalanche/wiki/Textures-and-Models).\nmodel = \"{package}:model/{name}\"\n",
         o.name
     );
     let t: Vec<String> = o.lod_thresholds.iter().map(|x| format!("{x}")).collect();

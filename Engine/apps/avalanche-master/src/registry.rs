@@ -47,6 +47,7 @@ impl Listing {
             info_version: b.info_version,
             info_hash: to_hex(&self.info_hash),
             resources: b.resources.clone(),
+            title_update: b.title_update,
         }
     }
 }
@@ -239,6 +240,7 @@ mod tests {
                 manifest: "ab".repeat(32),
                 manifest_bytes: 2_431,
             },
+            title_update: None,
         }
     }
 
@@ -317,6 +319,7 @@ mod tests {
         wide.resources.count = ssx_net_proto::resources::MAX_RESOURCES;
         wide.resources.download = ssx_net_proto::resources::MAX_DOWNLOAD;
         wide.resources.manifest_bytes = ssx_net_proto::resources::MAX_MANIFEST_BYTES;
+        wide.title_update = Some(ssx_net_proto::TitleUpdate::new(u32::MAX, [0xFF; 32]).expect("not 0"));
         for i in 0..MAX_LIST_SERVERS as u32 {
             let mut key = [0u8; 32];
             key[..4].copy_from_slice(&i.to_be_bytes());
@@ -327,7 +330,7 @@ mod tests {
         let (body, _) = r.body(u32::MAX, t0);
         let entry = r.iter().map(|l| serde_json::to_vec(&l.listed()).unwrap_or_default().len()).max().unwrap_or(0);
         assert!(entry <= MAX_LIST_ENTRY_BYTES, "{entry} > {MAX_LIST_ENTRY_BYTES}");
-        assert_eq!(entry, 2_261, "the widest entry");
+        assert_eq!(entry, 2_371, "the widest entry");
         assert!(body.len() <= MAX_LIST_BYTES, "{} > {MAX_LIST_BYTES}", body.len());
         assert_eq!(ServerList::from_json(&body, u32::MAX).expect("reads").servers.len(), MAX_LIST_SERVERS);
     }

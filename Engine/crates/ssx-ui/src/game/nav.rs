@@ -244,6 +244,44 @@ impl Nav {
         }
     }
 
+    pub fn rebase(&self, new: &Nav) -> Result<Nav, String> {
+        let mut new = new.clone();
+        if !self.started {
+            new.external = self.external.clone();
+            new.log = self.log.clone();
+            new.drop_key = self.drop_key;
+            return Ok(new);
+        }
+        if self.busy() || !self.internal.is_empty() {
+            return Err("the nav is processing an event".into());
+        }
+        let parent = |n: &Nav, i: usize| n.states[i].parent.map(|p| n.states[p].name.clone());
+        let mut config = Vec::with_capacity(self.config.len());
+        for &s in &self.config {
+            let name = &self.states[s].name;
+            let Some(&k) = new.by_name.get(name) else { return Err(format!("{name} is active")) };
+            if parent(self, s) != parent(&new, k) {
+                return Err(format!("{name} is active under another parent"));
+            }
+            config.push(k);
+        }
+        config.sort_unstable();
+        for &k in &config {
+            let st = &new.states[k];
+            let on = st.children.iter().filter(|c| config.contains(c)).count();
+            let complete = st.children.is_empty() || if st.parallel { on == st.children.len() } else { on == 1 };
+            if !complete {
+                return Err(format!("{} is active and its children changed", st.name));
+            }
+        }
+        new.config = config;
+        new.external = self.external.clone();
+        new.started = true;
+        new.log = self.log.clone();
+        new.drop_key = self.drop_key;
+        Ok(new)
+    }
+
     pub fn complete(&mut self) {
         self.awaiting = None;
     }
@@ -254,6 +292,10 @@ impl Nav {
 
     pub fn busy(&self) -> bool {
         self.busy || !self.todo.is_empty() || self.awaiting.is_some()
+    }
+
+    pub fn idle(&self) -> bool {
+        !self.busy() && self.external.is_empty()
     }
 
     pub fn run(&mut self) -> Vec<Action> {
@@ -487,5 +529,38 @@ mod tests {
             n.complete();
         }
         assert_eq!(got, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn a_running_nav_takes_added_and_removed_states() {
+        let base = serde_json::json!({"name": "root", "initial": {"targets": ["A"]}, "states": [
+            {"name": "A", "transitions": [{"event": "go_b", "targets": ["B"]}]},
+            {"name": "B", "transitions": [{"event": "go_a", "targets": ["A"]}]}]});
+        let mut with = base.clone();
+        with["states"].as_array_mut().unwrap().push(serde_json::json!({"name": "shop:Shop",
+            "transitions": [{"event": "shop:back", "targets": ["A"]}]}));
+        with["states"][0]["transitions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"event": "shop:open", "targets": ["shop:Shop"]}));
+        let mut n = Nav::from_json(&base).unwrap();
+        n.run();
+        let mut n = n.rebase(&Nav::from_json(&with).unwrap()).unwrap();
+        assert!(n.is_active("A") && n.idle());
+        n.raise("shop:open");
+        n.run();
+        assert!(n.is_active("shop:Shop"));
+        assert_eq!(n.rebase(&Nav::from_json(&base).unwrap()).unwrap_err(), "shop:Shop is active");
+        n.raise("shop:back");
+        n.run();
+        let mut n = n.rebase(&Nav::from_json(&base).unwrap()).unwrap();
+        n.raise("shop:open");
+        assert!(n.run().is_empty() && n.is_active("A"));
+        let par = serde_json::json!({"name": "root", "type": "parallel", "states": [{"name": "R1"}]});
+        let mut more = par.clone();
+        more["states"].as_array_mut().unwrap().push(serde_json::json!({"name": "shop:R2"}));
+        let mut p = Nav::from_json(&par).unwrap();
+        p.run();
+        assert!(p.rebase(&Nav::from_json(&more).unwrap()).unwrap_err().contains("root is active"));
     }
 }

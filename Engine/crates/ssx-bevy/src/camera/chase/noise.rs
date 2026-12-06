@@ -1,6 +1,6 @@
 use bevy::prelude::{Quat, Resource, Vec3, info, warn};
 
-use super::{Chase, NoiseSignals, Wipeout};
+use super::{Chase, NodeGraph, NoiseSignals, Wipeout};
 
 pub fn load_noise(root: &std::path::Path) -> Option<CameraNoise> {
     match CameraNoise::load(root) {
@@ -199,49 +199,57 @@ fn update_mode_3(time: &mut f32, w: f32, dt: f32) -> Option<f32> {
 }
 
 impl Chase {
-    pub(super) fn shake(&mut self, clip: Option<&CameraNoise>, w: f32, dt: f32) {
+    pub(super) fn shake(&self, g: &mut NodeGraph, eye: &mut (Quat, Vec3), clip: Option<&CameraNoise>, w: f32, dt: f32) {
         let Some(clip) = clip else { return };
-        if let Some(t) = update_mode_3(&mut self.shake_time, w, dt) {
+        if let Some(t) = update_mode_3(&mut g.shake_time, w, dt) {
             let (q, p) = clip.shake.sample(t);
-            let (eq, et) = self.eye;
+            let (eq, et) = *eye;
             let q = if eq.dot(q) < 0.0 { -q } else { q };
-            self.eye = (eq.lerp(q, w).normalize(), et.lerp(p, w));
+            *eye = (eq.lerp(q, w).normalize(), et.lerp(p, w));
             if self.logs.avalanche {
-                let deg = 2.0 * self.eye.0.w.clamp(-1.0, 1.0).acos().to_degrees();
-                info!("avalanche shake: clip tick {t:.0}, CameraEye {:.3} m, {deg:.2} deg", self.eye.1);
+                let deg = 2.0 * eye.0.w.clamp(-1.0, 1.0).acos().to_degrees();
+                info!("avalanche shake: clip tick {t:.0}, CameraEye {:.3} m, {deg:.2} deg", eye.1);
             }
         }
     }
 
-    pub(super) fn noise(&mut self, clips: Option<&CameraNoise>, sig: NoiseSignals, wipeout_layer: Wipeout, dt: f32) {
+    pub(super) fn noise(
+        &self,
+        g: &mut NodeGraph,
+        eye: &mut (Quat, Vec3),
+        clips: Option<&CameraNoise>,
+        sig: NoiseSignals,
+        wipeout_layer: Wipeout,
+        dt: f32,
+    ) {
         let Some(clips) = clips.filter(|c| c.normal_layers) else { return };
         let (w1, carving_weight) = sig.carving;
-        self.carving.update(carving_weight, dt);
+        g.carving.update(carving_weight, dt);
         if w1 > LAYER_EPS {
-            self.eye = blend_eye(self.eye, self.carving.pose(clips), w1);
+            *eye = blend_eye(*eye, g.carving.pose(clips), w1);
         }
         let (w2, wipeout_weight) = if wipeout_layer == Wipeout::None { (0.0, 0.0) } else { sig.wipeout };
         let drawn = match wipeout_layer {
             Wipeout::None => None,
-            Wipeout::Always => update_mode_1(&mut self.wipeout_time, w2, dt),
-            Wipeout::OnWeight => update_mode_3(&mut self.wipeout_time, w2, dt),
+            Wipeout::Always => update_mode_1(&mut g.wipeout_time, w2, dt),
+            Wipeout::OnWeight => update_mode_3(&mut g.wipeout_time, w2, dt),
         };
         if let Some(t) = drawn {
             let pose = blend_eye(clips.wipeout.sample(1.0), clips.wipeout.sample(t), wipeout_weight);
-            self.eye = blend_eye(self.eye, pose, w2);
+            *eye = blend_eye(*eye, pose, w2);
         }
         if self.logs.noise {
-            let (sel, n) = self.carving.active();
-            let deg = 2.0 * self.eye.0.w.abs().clamp(-1.0, 1.0).acos().to_degrees();
+            let (sel, n) = g.carving.active();
+            let deg = 2.0 * eye.0.w.abs().clamp(-1.0, 1.0).acos().to_degrees();
             info!(
                 "camera noise: carving signal {:.3} items {:?} phase {:.3}; wipeout {:?} weight {:.3}; CameraEye \
                  {:.3} m, {deg:.2} deg",
-                self.carving.cur,
+                g.carving.cur,
                 &sel[..n],
-                self.carving.phase,
+                g.carving.phase,
                 drawn,
                 wipeout_weight,
-                self.eye.1.length()
+                eye.1.length()
             );
         }
     }

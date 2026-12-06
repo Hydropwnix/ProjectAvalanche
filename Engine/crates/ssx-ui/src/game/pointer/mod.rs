@@ -112,6 +112,8 @@ pub struct PointerRouter {
     globe_click: Option<u32>,
     #[cfg(feature = "net")]
     tab: Option<(super::fe::ava::browser::Tab, Step<super::fe::ava::browser::Tab>)>,
+    mods_tab: Option<(usize, Step<usize>)>,
+    mods_drag: Option<((f32, f32), super::fe::ava::mods::overlay::InputRow)>,
     pub log: Vec<String>,
 }
 
@@ -190,6 +192,7 @@ impl GameUi {
         let Some(pos) = latch.position else { return };
         let moved = self.pointer.read_position != Some(pos);
         self.pointer.read_position = Some(pos);
+        self.mods_drag(pos, left_down, latch.down[0]);
         // TODO(guess): a move only when the position changed (the game's handler 0x825757F0 posts one every read; whether GFx's mouse state 0x82667938 reports an unchanged point to the movies was not read); settle: 0x82667938 and the AS2 root's mouse processing.
         if moved {
             cx.vm.pointer_event(PointerEvent::Move { x: pos.0, y: pos.1 });
@@ -257,6 +260,7 @@ impl GameUi {
         self.focus_step(cx, &reach);
         #[cfg(feature = "net")]
         self.tab_step();
+        self.mods_tab_step();
         if let Some((level, nodes)) = globe {
             self.globe_step(level, &nodes);
         } else if self.pointer.globe.is_some() {
@@ -276,9 +280,28 @@ impl GameUi {
 
     fn pointer_tab_pending(&self) -> bool {
         #[cfg(feature = "net")]
-        return self.pointer.tab.is_some();
+        return self.pointer.tab.is_some() || self.pointer.mods_tab.is_some();
         #[cfg(not(feature = "net"))]
-        false
+        self.pointer.mods_tab.is_some()
+    }
+
+    fn mods_tab_step(&mut self) {
+        let Some((target, mut step)) = self.pointer.mods_tab else { return };
+        let Some(fe) = self.fe.as_ref() else { return };
+        use super::fe::ava::mods::pointer::{open_tab, tab_step};
+        let (Some(open), Some(b)) = (open_tab(fe), tab_step(fe, target)) else {
+            self.pointer.mods_tab = None;
+            return;
+        };
+        match step.next(open, MAX_FOCUS_STEPS, 1) {
+            Next::Wait => self.pointer.mods_tab = Some((target, step)),
+            Next::Stalled => self.pointer.mods_tab = None,
+            Next::Step => {
+                step.made(open);
+                self.pointer.mods_tab = Some((target, step));
+                self.pointer_press(b, &format!("the mods list's tab {open} → {target}"));
+            }
+        }
     }
 
     #[cfg(feature = "net")]
@@ -370,6 +393,30 @@ impl GameUi {
         self.pointer.globe_click = None;
     }
 
+    fn mods_drag(&mut self, pos: (f32, f32), pressed: bool, held: bool) {
+        if pressed {
+            let row = self.fe.as_ref().and_then(|f| f.ava.mods.overlay.input.clone());
+            let inside = |r: &[f32; 4]| (r[0]..r[0] + r[2]).contains(&pos.0) && (r[1]..r[1] + r[3]).contains(&pos.1);
+            self.pointer.mods_drag = row.filter(|r| inside(&r.rect)).map(|r| (pos, r));
+            return;
+        }
+        if !held {
+            self.pointer.mods_drag = None;
+            return;
+        }
+        let Some((last, row)) = self.pointer.mods_drag.clone() else { return };
+        if last == pos {
+            return;
+        }
+        self.pointer.mods_drag = Some((pos, row.clone()));
+        let (dx, dy) = (pos.0 - last.0, pos.1 - last.1);
+        self.fe_call(|fe, _| {
+            use super::fe::ava::mods::{Event, InputKind};
+            let (package, page, row) = (row.package, row.page, row.row);
+            let _ = fe.ava.mods.push_event(Event::RowInput { package, page, row, dx, dy, kind: InputKind::Drag });
+        });
+    }
+
     fn click_at(&mut self, cx: &mut Ctx, stage: (f32, f32), under: &Under, reach: &Reach, order: &[InstanceId]) {
         let flash = cx.pointer_pick_at(stage);
         if let Some((b, _)) = under.prompt {
@@ -392,8 +439,37 @@ impl GameUi {
                 None => {}
             }
         }
-        #[cfg(not(feature = "net"))]
-        let _ = order;
+        if let Some(fe) = self.fe.as_mut()
+            && super::fe::ava::mods::overlay::colour_click(fe, (stage.0 / 20.0, stage.1 / 20.0))
+        {
+            self.pointer.note("pointer: a click on the mods colour editor".into());
+            return;
+        }
+        if let Some(fe) = self.fe.as_ref() {
+            use super::fe::ava::mods::pointer::{Click, click};
+            let selected =
+                under.entry.map(|(e, _)| reach.lists.iter().any(|l| l.clip == e.menu && l.selected == e.item));
+            match click(fe, cx, order, stage, selected) {
+                Some(Click::Press(b)) => {
+                    self.pointer_press(b, "a click on the mods menu's line");
+                    return;
+                }
+                Some(Click::Tab(t)) => {
+                    self.pointer.note(format!("pointer: a click on the mods list's tab {t}"));
+                    self.pointer.mods_tab = Some((t, Step::default()));
+                    return;
+                }
+                Some(Click::Focus) => {
+                    if let Some((e, _)) = under.entry {
+                        self.pointer.note("pointer: a click on another row's value: select it".into());
+                        self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
+                        self.pointer.click = None;
+                    }
+                    return;
+                }
+                None => {}
+            }
+        }
         if let Some(f) = flash {
             let name = cx.player.path(f);
             self.pointer.note(format!("pointer: a click on the movies' button {name}"));
@@ -525,6 +601,10 @@ fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -
         }
     }
     out
+}
+
+pub(crate) fn menu_cell_clips(cx: &mut Ctx, clip: InstanceId) -> Vec<(i32, InstanceId)> {
+    lists::menu_cells(cx, clip).map(|l| l.cells.iter().map(|c| (c.item, c.clip)).collect()).unwrap_or_default()
 }
 
 pub fn targets(cx: &mut Ctx, subscribers: &[String]) -> Vec<String> {

@@ -1,7 +1,7 @@
 mod readers;
 mod records;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -32,6 +32,8 @@ pub(crate) struct Vaults {
     loaded: Vec<Loaded>,
     pub dict: NameDict,
     pub unknown: BTreeMap<u32, usize>,
+    pub titles: BTreeMap<u32, String>,
+    pub map_events: BTreeSet<u32>,
 }
 
 fn read_pair(vlt: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -64,6 +66,7 @@ impl Vaults {
         let mut dict = NameDict::new();
         let mut seen: HashSet<(u32, u32)> = HashSet::new();
         let mut unknown: BTreeMap<u32, usize> = BTreeMap::new();
+        let (mut titles, mut map_events) = (BTreeMap::new(), BTreeSet::new());
         let load = |name: &str,
                     (vlt, bin): (Vec<u8>, Vec<u8>),
                     route: bool,
@@ -91,6 +94,10 @@ impl Vaults {
             }
             if route {
                 crate::content::data::events::route_ui_drops(big_root, &kept, &mut decoded);
+                crate::content::data::places::routed::route_places(big_root, &kept, &mut decoded);
+            }
+            if routed {
+                crate::content::data::store::route_store(big_root, &kept, &mut decoded);
             }
             if kept.is_empty() {
                 return Ok(());
@@ -115,6 +122,28 @@ impl Vaults {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 load(&name, read_pair(&path)?, false, &mut dict, &mut loaded, &mut seen, &mut unknown)?;
             }
+            let content = crate::content::store::GameContent::of(big_root);
+            let added = content.added_places();
+            if !added.is_empty() {
+                let (mut cols, mut decoded) = (Vec::new(), Vec::new());
+                for (c, d) in added.cols.iter().zip(&added.decoded) {
+                    if !seen.insert((c.class, c.key)) {
+                        content.added_shadowed(&added, c.class, c.key);
+                        continue;
+                    }
+                    if let Some(id) = added.id_of(c.class, c.key) {
+                        dict.insert(&crate::content::data::places::added::added_name(id));
+                    }
+                    if c.class == CLASS_UI_DROP {
+                        titles.extend(added.titles.get(&c.key).map(|t| (c.key, t.to_string())));
+                        map_events.extend(added.map_events.contains_key(&c.key).then_some(c.key));
+                    }
+                    cols.push(c.clone());
+                    decoded.push(d.clone());
+                }
+                let local = collection::index(&cols);
+                loaded.push(Loaded { vlt: Vec::new(), bin: Vec::new(), cols, decoded, local });
+            }
         }
         let attribdb = crate::data_roots::find(big_root, "data/xenon/attribdb/attribdb.vlt")
             .unwrap_or_else(|| dir.join("attribdb.vlt"));
@@ -123,7 +152,7 @@ impl Vaults {
             .unwrap_or_else(|| dir.join("ge_attribdb.vlt"));
         let ge_name = ge.file_name().unwrap_or_default().to_string_lossy().into_owned();
         load(&ge_name, read_pair(&ge)?, false, &mut dict, &mut loaded, &mut seen, &mut unknown)?;
-        Ok(Vaults { loaded, dict, unknown })
+        Ok(Vaults { loaded, dict, unknown, titles, map_events })
     }
 
     pub fn ui_drops(&self) -> Result<Vec<(u32, Rec<'_>)>> {

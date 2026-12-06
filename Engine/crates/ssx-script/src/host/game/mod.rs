@@ -1,9 +1,17 @@
+pub mod career;
+pub mod files;
 mod frame;
+pub mod items;
 pub mod keys;
+pub mod look;
 pub(crate) mod markers;
+pub mod screen;
 mod session;
+pub mod state;
+pub mod ui;
+pub mod view;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -69,6 +77,24 @@ pub struct KeyEvent {
     pub down: bool,
 }
 
+// PORT(choice): at most 64 presses and releases of the packages' actions wait for the host's next frame (the oldest
+// dropped and counted in the log): 32 actions of one package each pressed and released once; the console had no
+// packages.
+pub const MAX_ACTION_EVENTS: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionEvent {
+    pub package: String,
+    pub action: String,
+    pub down: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ActionsFrame {
+    pub events: Vec<ActionEvent>,
+    pub held: BTreeSet<(String, String)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LevelView {
     pub id: u64,
@@ -111,6 +137,19 @@ pub struct GameFrame {
     pub keys: Vec<KeyEvent>,
     pub typing: bool,
     pub hud_busy: bool,
+    pub shell: state::ShellView,
+    pub screen: Option<state::ScreenView>,
+    pub cursor: Option<[f32; 2]>,
+    pub profile: Option<Arc<state::ProfileView>>,
+    pub views: Arc<view::ViewsFrame>,
+    pub song: Option<state::SongView>,
+    pub song_ended: Option<(String, state::SongId)>,
+    pub ui: ui::UiFrame,
+    pub career: Vec<career::CareerDone>,
+    pub files: files::FilesFrame,
+    pub look: look::LookFrame,
+    pub screen_ui: screen::ScreenFrame,
+    pub actions: ActionsFrame,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,7 +184,7 @@ impl Catalog {
 pub enum Draw {
     Text { text: String, x: f32, y: f32, colour: u32, size: f32, align: Align, shadow: bool },
     Rect { x: f32, y: f32, w: f32, h: f32, colour: u32 },
-    Image { x: f32, y: f32, w: f32, h: f32, texture: ContentId, colour: u32 },
+    Image { x: f32, y: f32, w: f32, h: f32, texture: ssx_content::live::ImageRef, colour: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,6 +231,14 @@ pub struct Orders {
     pub fade: Option<FadeOrder>,
     pub hud: Vec<HudOrder>,
     pub preload: Vec<ContentId>,
+    pub views: Option<Arc<view::ViewSync>>,
+    pub music_player: Vec<state::MusicOrder>,
+    pub menu_sounds: Vec<(String, i32)>,
+    pub ui: ui::UiOrders,
+    pub career: career::CareerOrders,
+    pub files: files::FilesOrders,
+    pub look: look::LookOrders,
+    pub screen_ui: screen::ScreenOrders,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,6 +300,7 @@ pub struct GameState {
     pub(crate) catalog: Arc<Catalog>,
     pub(crate) orders: Orders,
     pub(crate) drawing: Option<DrawList>,
+    pub(crate) views: view::Views,
     pub(crate) hud_at: BTreeMap<String, Duration>,
     pub(crate) music_at: BTreeMap<String, Duration>,
     pub(crate) skipped: u64,
@@ -260,6 +308,12 @@ pub struct GameState {
     pub(crate) last_position: Option<[f32; 3]>,
     pub(crate) made: BTreeMap<u64, ElementId>,
     pub(crate) session: BTreeMap<u16, (ElementId, ElementId)>,
+    pub(crate) level2: state::Level2,
+    pub(crate) ui: ui::UiState,
+    pub(crate) career: career::CareerState,
+    pub(crate) files: files::FilesState,
+    pub(crate) look: look::LookState,
+    pub(crate) screen_ui: screen::ScreenState,
 }
 
 #[derive(Default)]

@@ -47,6 +47,20 @@
             "actions": [
               ["popPopup", ["ava_net_message"]]
             ]
+          },
+          {
+            "event": "ava_mods_notice",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_notice"]]
+            ]
+          },
+          {
+            "event": "ava_mods_notice_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_notice"]]
+            ]
           }
         ]
       }
@@ -56,9 +70,11 @@
       "state": {
         "name": "AvaMaps",
         "onEnter": [
+          ["set_dimmer_state", ["full"]],
           ["loadView", ["avamaps"]]
         ],
         "onExit": [
+          ["set_dimmer_state", ["none"]],
           ["unloadView", ["avamaps"]]
         ],
         "transitions": [
@@ -114,6 +130,10 @@
           {
             "event": "go_to_ava_options_page",
             "targets": ["AvaOptionsPage"]
+          },
+          {
+            "event": "go_to_ava_mods",
+            "targets": ["AvaModMenu"]
           },
           {
             "event": "go_to_ava_options_game",
@@ -364,6 +384,136 @@
           }
         ]
       }
+    },
+    {
+      "parent": "ActivityFeed",
+      "state": {
+        "name": "AvaModMenu",
+        "onEnter": [
+          ["loadView", ["avamodmenu"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avamodmenu"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_mods_close",
+            "targets": ["AvaOptions"]
+          },
+          {
+            "event": "ava_mods_confirm",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_confirm"]]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_yes", []]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_no", []]
+            ]
+          },
+          {
+            "event": "ava_mods_message",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_message"]]
+            ]
+          },
+          {
+            "event": "ava_mods_message_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_message"]],
+              ["do_ava_mods_message_ok", []]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "HUDLoaded",
+      "state": {
+        "name": "AvaModMenuPause",
+        "onEnter": [
+          ["set_dimmer_state", ["full"]],
+          ["loadView", ["avamodmenupause"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avamodmenupause"]],
+          ["set_dimmer_state", ["none"]]
+        ],
+        "transitions": [
+          {
+            "event": "go_to_pause",
+            "targets": ["PauseMenu"]
+          },
+          {
+            "event": "ava_mods_confirm",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_confirm"]]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_yes", []]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_no", []]
+            ]
+          },
+          {
+            "event": "ava_mods_message",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_message"]]
+            ]
+          },
+          {
+            "event": "ava_mods_message_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_message"]],
+              ["do_ava_mods_message_ok", []]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "root",
+      "state": {
+        "name": "AvaModsNotice",
+        "type": "state",
+        "transitions": [
+          {
+            "event": "ava_mods_notice_close",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_notice"]]
+            ]
+          }
+        ]
+      }
     }
   ],
   "transitions": [
@@ -417,6 +567,13 @@
         "actions": [
           ["push_dimmer_state", ["full"]]
         ]
+      }
+    },
+    {
+      "state": "PauseMenu",
+      "transition": {
+        "event": "go_to_ava_mods_pause",
+        "targets": ["AvaModMenuPause"]
       }
     },
     {

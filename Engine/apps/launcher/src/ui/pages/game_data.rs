@@ -15,8 +15,8 @@ pub const INTRO: &str = "Project Avalanche runs on the data of your own SSX (201
 
 const TUNER_TEXT: &str = "SSX's level-15 update came as a tuner pack, not a title update: a level-15 profile carries it \
      in its save (chunk 7). A level-15 save, its 0x57800-byte buffer or the tuner pack itself is accepted here; the \
-     pack is copied to the Tuner folder, and a save is also copied as your profile (Saves/ssxvprofile) so the game \
-     loads it. The game merges the pack over the disc's data (15 levels, the store's level tables, the changed drops). \
+     pack is copied to the Tuner folder, and a save is also copied as the active profile's save (Online, Profile & \
+     links) so the game loads it. The game merges the pack over the disc's data (15 levels, the store's level tables, the changed drops). \
      Nothing is downloaded or shipped, and a profile without a tuner keeps 10 levels. Your original file is never \
      changed.";
 
@@ -191,19 +191,21 @@ impl Launcher {
         use crate::tuner_page::Confirm;
         let ctx = ui.ctx().clone();
         let root = self.tuner_root.clone();
-        let save = self.save_path.clone();
+        let target = crate::tuner_page::Target::active(&self.app_dir, &self.profiles);
         let installing = self.tuner.install.is_some();
         rows::group(ui, "Level 15 data", Some("tuner pack and profile"));
         let installed = self.tuner.snapshot.as_ref().and_then(|s| s.installed.as_ref()).is_some();
         let about = || Detail::new("Level 15 data").text(TUNER_TEXT);
         rows::buttons(ui, |ui| {
-            let install = widgets::button(ui, "Install a level-15 save or tuner pack…", Kind::Primary, !installing);
+            let can = !installing && target.is_some();
+            let install = widgets::button(ui, "Install a level-15 save or tuner pack…", Kind::Primary, can);
             details::offer(ui, &install, about);
             if install.clicked()
+                && let Some(target) = target.clone()
                 && let Some(file) =
                     rfd::FileDialog::new().set_title("Install a level-15 save (ssxvprofile) or tuner pack").pick_file()
             {
-                self.tuner.start_install(&ctx, root.clone(), save.clone(), file, false);
+                self.tuner.start_install(&ctx, root.clone(), target, file, false);
             }
             if installed {
                 let remove = widgets::button(ui, "Remove…", Kind::Plain, !installing);
@@ -215,7 +217,7 @@ impl Launcher {
             let open = widgets::button(ui, "Open the tuner folder", Kind::Plain, true);
             details::offer(ui, &open, about);
             if open.clicked()
-                && let Err(e) = crate::mod_list::open_folder(&root)
+                && let Err(e) = ssx_assets::setup::open_folder(&root)
             {
                 self.tuner.message = Some((false, e));
             }
@@ -254,7 +256,12 @@ impl Launcher {
         let ctx = ui.ctx().clone();
         let Some(confirm) = self.tuner.confirm.take() else { return false };
         let root = self.tuner_root.clone();
-        let save = self.save_path.clone();
+        let target = crate::tuner_page::Target::active(&self.app_dir, &self.profiles);
+        if target.is_none() && matches!(confirm, crate::tuner_page::Confirm::Replace { .. }) {
+            self.tuner.confirm = Some(confirm);
+            return false;
+        }
+        let save = target.as_ref().map(crate::tuner_page::Target::save).unwrap_or_default();
         let (title, text, yes) = match &confirm {
             crate::tuner_page::Confirm::Replace { source, tuner, profile } => {
                 let name = source
@@ -289,8 +296,10 @@ impl Launcher {
         }
         match confirm {
             crate::tuner_page::Confirm::Replace { source, .. } => {
-                if self.tuner.install.is_none() {
-                    self.tuner.start_install(&ctx, root, save, source, true);
+                if self.tuner.install.is_none()
+                    && let Some(target) = target
+                {
+                    self.tuner.start_install(&ctx, root, target, source, true);
                 }
                 false
             }
@@ -334,7 +343,7 @@ impl Launcher {
                         let selected = self.selected_dlc.as_deref() == Some(row.folder.as_str());
                         let id = ui.id().with(("dlc", &row.folder));
                         let item = dlc_item(ui, id, row, installing, selected, snapshot.seconds);
-                        if item.response.has_focus() || item.response.clicked() {
+                        if item.response.clicked() || item.toggle {
                             self.selected_dlc = Some(row.folder.clone());
                         }
                         if item.toggle {
@@ -380,7 +389,7 @@ impl Launcher {
                 self.dlc.start_install(&ctx, root.clone(), big.clone(), dir, false);
             }
             if widgets::button(ui, "Open the DLC folder", Kind::Plain, true).clicked()
-                && let Err(e) = crate::mod_list::open_folder(&root)
+                && let Err(e) = ssx_assets::setup::open_folder(&root)
             {
                 self.dlc.message = Some((false, e));
             }
@@ -449,7 +458,7 @@ impl Launcher {
                         let selected = self.selected_tu.as_deref() == Some(row.folder.as_str());
                         let id = ui.id().with(("tu", &row.folder));
                         let item = tu_item(ui, id, row, applied, installing, selected, snapshot.seconds);
-                        if item.response.has_focus() || item.response.clicked() {
+                        if item.response.clicked() || item.toggle {
                             self.selected_tu = Some(row.folder.clone());
                         }
                         if item.toggle {
@@ -662,8 +671,16 @@ fn dlc_item(
         (true, true, None) => ("ON", theme::GOOD),
         (false, true, None) => ("OFF", theme::TEXT_DIM),
     };
-    let item =
-        Item { switch: Some(row.enabled), name: &title, meta: &meta, chip: Some(chip), enabled: !busy, selected };
+    let item = Item {
+        switch: Some(row.enabled),
+        name: &title,
+        meta: &meta,
+        line: None,
+        icon: None,
+        chip: Some(chip),
+        enabled: !busy,
+        selected,
+    };
     let detail = || {
         let mut d = Detail::new(title.clone())
             .text(format!(
@@ -684,8 +701,10 @@ fn dlc_item(
             (None, false) => Some("Its data folder is missing: install the package again.".to_owned()),
             (None, true) => None,
         };
-        d.warn(warn)
-            .applies("Enter (a pad's A) or its switch turns it on or off; Remove acts on the package chosen here.")
+        d.warn(warn).applies(
+            "Left / Right (a pad's D-pad) or a click on its switch turns it on or off; a click or Enter (a pad's \
+                 A) chooses it for Remove.",
+        )
     };
     rows::item(ui, id, item, detail)
 }
@@ -707,8 +726,16 @@ fn tu_item(
         (false, false, true) => ("OFF", theme::TEXT_DIM),
         (false, true, true) => ("ON", theme::TEXT_SOFT),
     };
-    let item =
-        Item { switch: Some(row.enabled), name: &title, meta: &meta, chip: Some(chip), enabled: !busy, selected };
+    let item = Item {
+        switch: Some(row.enabled),
+        name: &title,
+        meta: &meta,
+        line: None,
+        icon: None,
+        chip: Some(chip),
+        enabled: !busy,
+        selected,
+    };
     let detail = || {
         let patch = if row.has_patch {
             format!("patch0.big {} members", row.members)
@@ -735,7 +762,10 @@ fn tu_item(
             .fact("BUILD", row.build_date.to_string())
             .fact("PATCH", patch)
             .fact("FOLDER", ssx_core::text::shown_max(&row.folder, 128).to_string())
-            .applies("Enter (a pad's A) or its switch turns it on or off; Remove acts on the update chosen here.")
+            .applies(
+                "Left / Right (a pad's D-pad) or a click on its switch turns it on or off; a click or Enter (a pad's \
+                 A) chooses it for Remove.",
+            )
     };
     rows::item(ui, id, item, detail)
 }

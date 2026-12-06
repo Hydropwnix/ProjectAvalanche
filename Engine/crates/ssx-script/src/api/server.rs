@@ -1,7 +1,7 @@
 use mlua::Lua;
 use ssx_content::{ContentId, Kind};
 
-use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Param, Ret, Sides, Spec, Ty, WORLD};
+use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty, WORLD};
 use crate::host::elements::{ClientId, Creator, ROOT};
 use crate::host::game::markers::{MarkerHitShape, MarkerView};
 use crate::host::game::{record, text, vec3_value};
@@ -16,7 +16,7 @@ use crate::host::world::World;
 use crate::value::{ElementId, NetValue};
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
-    Spec { name, sides: Sides::Server, api: 1, params, rest: None, returns, any_results: false, call }
+    Spec { name, sides: Sides::Server, api: 1, params, rest: None, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {

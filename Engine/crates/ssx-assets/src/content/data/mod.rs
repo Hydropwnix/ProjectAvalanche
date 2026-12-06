@@ -1,8 +1,11 @@
 pub mod event_fields;
 pub mod events;
 pub mod export;
+pub mod items;
 pub mod kinds;
+pub mod places;
 pub mod simid;
+pub mod store;
 pub mod tuning;
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -12,12 +15,13 @@ use ssx_content::{ContentId, Kind, Layer};
 
 use super::store::GameContent;
 
-pub const DATA_KINDS: [Kind; 4] = [Kind::Tuning, Kind::Scoring, Kind::Event, Kind::Drop];
+pub const DATA_KINDS: [Kind; 7] =
+    [Kind::Tuning, Kind::Scoring, Kind::Event, Kind::Drop, Kind::Store, Kind::Peak, Kind::Range];
 
 pub const LIGHTING_SIM_FIELDS: [&str; 4] =
     ["dirLight_Direction", "dirLight_Offset", "isNightCondition", "headLampScaleFactor"];
 
-pub const SIM_KINDS: [Kind; 12] = [
+pub const SIM_KINDS: [Kind; 13] = [
     Kind::Tuning,
     Kind::Scoring,
     Kind::Event,
@@ -30,12 +34,15 @@ pub const SIM_KINDS: [Kind; 12] = [
     Kind::Board,
     Kind::Anim,
     Kind::Trick,
+    Kind::Ghost,
 ];
 
 #[derive(Default)]
 pub struct DataCache {
     pub(in crate::content) tuning: tuning::TuningCache,
     pub(in crate::content) events: events::EventCache,
+    pub(in crate::content) store: store::StoreCache,
+    pub(in crate::content) places: places::PlaceCache,
     policy: AtomicU8,
     pub(in crate::content) session: AtomicU8,
 }
@@ -176,8 +183,14 @@ impl GameContent {
         use ssx_content::Source as _;
         use ssx_content::data::{Mode, check_table_with};
         let tuning = self.disc_tuning();
+        let store = if id.kind() == Kind::Store { self.disc_store() } else { None };
+        if places::routed::ADDED_KINDS.contains(&id.kind()) && id.namespace() != ssx_content::BASE_NAMESPACE {
+            return self.dev_added_problem(source, id);
+        }
         let schema = match id.kind() {
             Kind::Tuning | Kind::Scoring => tuning.as_ref()?.schema_of(id),
+            Kind::Store => store.as_ref()?.schema_of(id),
+            Kind::Peak | Kind::Range => self.disc_places()?.schema_of(id),
             _ => self.disc_events()?.schema_of(id),
         };
         let Some(schema) = schema else { return Some(format!("{id}: the disc has no such record")) };
@@ -199,7 +212,14 @@ impl GameContent {
             Ok(None) => {}
             Err(e) => return Some(e.to_string()),
         }
-        let shown: Vec<String> = problems.iter().take(8).map(|p| format!("{}: {}", p.path, p.message)).collect();
+        let mut shown: Vec<String> = problems.iter().take(8).map(|p| format!("{}: {}", p.path, p.message)).collect();
+        if let Some(store) = store.as_ref().filter(|_| shown.is_empty()) {
+            let whole = source.manifest.entry(id).and_then(|_| source.load(id).ok()).and_then(|a| a.record().cloned());
+            let patch = source.patch(id).ok().flatten();
+            for t in whole.iter().chain(&patch) {
+                shown.extend(store.rules(id, t).into_iter().map(|(at, why)| format!("{at}: {why}")));
+            }
+        }
         if !shown.is_empty() {
             return Some(format!("{id}: {}", shown.join("; ")));
         }

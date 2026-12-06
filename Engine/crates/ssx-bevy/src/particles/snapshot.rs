@@ -72,7 +72,11 @@ impl StateRecord {
 }
 
 pub(super) fn blend_transform(a: (Vec3, Quat, Vec3), b: (Vec3, Quat, Vec3), t: f32) -> (Vec3, Quat, Vec3) {
-    let (qa, qb) = (Vec4::from(a.1), Vec4::from(b.1));
+    (a.0 + (b.0 - a.0) * t, blend_rotation(a.1, b.1, t), a.2 + (b.2 - a.2) * t)
+}
+
+pub(crate) fn blend_rotation(a: Quat, b: Quat, t: f32) -> Quat {
+    let (qa, qb) = (Vec4::from(a), Vec4::from(b));
     let d = qa.dot(qb);
     let (qa, d) = if d < 0.0 { (-qa, -d) } else { (qa, d) };
     let q = if d > 0.996_194_7 {
@@ -82,7 +86,7 @@ pub(super) fn blend_transform(a: (Vec3, Quat, Vec3), b: (Vec3, Quat, Vec3), t: f
         let s = ssx_formats::vmx::sin(th);
         qa * (ssx_formats::vmx::sin((1.0 - t) * th) / s) + qb * (ssx_formats::vmx::sin(t * th) / s)
     };
-    (a.0 + (b.0 - a.0) * t, Quat::from_vec4(q), a.2 + (b.2 - a.2) * t)
+    Quat::from_vec4(q)
 }
 
 pub(super) fn interpolate(a: Option<&StateRecord>, b: &StateRecord, t: f32) -> RecordView {

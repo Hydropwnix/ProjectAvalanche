@@ -156,7 +156,7 @@ fn connect_to(fe: &mut FrontEnd, env: &mut FeEnv, address: ServerAddress, name: 
             Some(Err(_)) => return message(fe, env.loc.text("TXT_AVA_BROWSER_BAD_LISTED_KEY")),
             None => None,
         };
-    let over = entry.as_ref().and_then(|e| super::resources_refusal(fe, env.loc, e));
+    let over = entry.as_ref().and_then(|e| super::join_refusal(fe, env.loc, e));
     match entry.as_ref().map(|e| (&e.state, e.fake, e.summary())) {
         Some((_, true, _)) => return message(fe, env.loc.text("TXT_AVA_BROWSER_FAKE_ENTRY")),
         Some((State::Incompatible { why, .. }, _, _)) => {

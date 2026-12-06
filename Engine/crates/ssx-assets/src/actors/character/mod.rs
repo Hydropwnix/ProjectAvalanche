@@ -91,11 +91,12 @@ pub const GEAR_SLOTS: [GearSlot; 10] = [
     GearSlot { item: GearItem::Pants, field: "Pants", keep_default: true },
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loadout {
     pub items: Vec<(GearItem, u32)>,
     pub descriptions: Vec<(GearItem, u32)>,
     pub head_lamp_stats: [Option<u8>; 2],
+    pub looks: Vec<(GearItem, ssx_content::item::ItemDraw)>,
 }
 
 pub fn head_lamp_scale(stats: [Option<u8>; 2]) -> (f32, f32) {
@@ -112,7 +113,7 @@ impl Loadout {
             .iter()
             .filter_map(|&(t, d)| GEAR_SLOTS.iter().find(|g| g.item as usize == t).map(|g| (g.item, d)))
             .collect();
-        Loadout { items: Vec::new(), descriptions, head_lamp_stats }
+        Loadout { items: Vec::new(), descriptions, head_lamp_stats, looks: Vec::new() }
     }
 
     pub fn from_slots(slots: &[bool], id: u32) -> Loadout {
@@ -171,6 +172,14 @@ impl PartMaterial {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartLook {
+    pub item: ssx_content::item::ItemId,
+    pub values: std::sync::Arc<ssx_content::shader::look::Look>,
+    pub hook: Option<Result<std::sync::Arc<str>, String>>,
+    pub mask: Option<ssx_content::ContentId>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CharacterPart {
     pub slot: String,
@@ -181,6 +190,7 @@ pub struct CharacterPart {
     pub material: PartMaterial,
     pub face_offsets: bool,
     pub bind_error: f32,
+    pub item_look: Option<PartLook>,
 }
 
 #[derive(Clone, Debug)]
@@ -424,6 +434,7 @@ fn disc_parts(
             material: PartMaterial::Disc(m.material),
             face_offsets: has_fpof,
             bind_error,
+            item_look: None,
         });
     }
     Ok((parts, face_offsets))

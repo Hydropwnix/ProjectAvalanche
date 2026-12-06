@@ -20,6 +20,8 @@ impl Rig {
             super_awesome_time: 840.0,
             unlimited_boost_while_awesome: true,
             super_awesome_points_activation: 10_000.0,
+            rewind_bank_reset: 0.0,
+            continuous_custom_awards_by_dt: false,
         };
         let r = ResolvedCharacterProperties {
             trick_point_bonus: 1.0,
@@ -365,6 +367,71 @@ fn rewinding_backwards_costs_points_and_holds_the_combo() {
 }
 
 #[test]
+fn a_title_update_starts_every_rewinds_bank_at_minus_5000() {
+    for title_update in [false, true] {
+        let mut g = Rig::new();
+        g.t.rewind_bank_reset = rewind_bank_reset(title_update);
+        let base = if title_update { -5000.0 } else { 0.0 };
+        g.c.track_started = false;
+        g.step(ground());
+        assert_eq!(g.s.rewind_bank, base, "the reset (title update {title_update})");
+        g.c.track_started = true;
+        g.step(ground());
+        g.s.score = 20_000.0;
+        let cost = -1000.0 / 60.0 * DT * (14.0 * 0.10 + 6.0 * 0.35);
+        for k in 0..2 {
+            (g.c.rewind_active, g.c.rewind_speed) = (true, -1.0);
+            g.step(ground());
+            assert_eq!(g.s.record.kind, RecordKind::Rewind);
+            let first = g.s.record.trick_time - base;
+            assert!(
+                (first - -1000.0 / 60.0 * DT * 0.10).abs() < 1e-3,
+                "rewind {k}: the first update's points ({first})"
+            );
+            g.steps(19, ground());
+            assert!((g.s.rewind_bank - (base + cost)).abs() < 1e-2, "rewind {k}: {}", g.s.rewind_bank);
+            assert_eq!(g.s.record.trick_time, g.s.rewind_bank);
+            let before = g.s.score;
+            g.c.rewind_speed = 1.0;
+            g.step(ground());
+            assert!((g.s.score - (before + base + cost)).abs() < 1e-2, "rewind {k}: paid {}", g.s.score - before);
+            assert_eq!(g.s.rewind_bank, base, "rewind {k}: written again after the payment");
+            g.c.rewind_active = false;
+            g.steps(25, ground());
+            assert_eq!(g.s.time_rewinding_backwards, 0.0);
+        }
+    }
+}
+
+#[test]
+fn update_3_02_scales_the_continuous_custom_awards_by_dt() {
+    use TrickType::Indy;
+    let tweak = ScoringInputs { tweaking: true, ..grab(Indy) };
+    let run = |by_dt: bool, dt: f32| {
+        let mut g = Rig::new();
+        g.t.continuous_custom_awards_by_dt = by_dt;
+        g.c.track_started = true;
+        let mut first = 0.0;
+        for k in 0..40 {
+            g.s.update_with(&g.t, &g.r, &tweak, &g.c, dt);
+            if k == 0 {
+                first = g.s.air_bank;
+            }
+        }
+        (first, g.s.air_bank, g.s.trick_time)
+    };
+    let (disc, update) = (run(false, DT), run(true, DT));
+    assert_eq!(disc, update);
+    assert_eq!(disc.0, 100.0);
+    let (disc, update) = (run(false, 1.0), run(true, 1.0));
+    assert_eq!((disc.0, update.0), (100.0, 50.0));
+    assert_eq!((disc.2, update.2), (40.0, 40.0));
+    assert!((update.1 - 0.5 * disc.1).abs() < 1e-3, "{} against {}", update.1, disc.1);
+    let t = ScoringTuning { continuous_custom_awards_by_dt: true, ..Rig::new().t };
+    assert_eq!((t.continuous_award(-50.0, 2.0), t.continuous_award(-50.0, 0.5)), (-50.0, -12.5));
+}
+
+#[test]
 fn a_scoring_wipeout_ends_the_combo() {
     let mut g = Rig::new();
     g.step(ground());
@@ -413,6 +480,7 @@ fn the_tricky_overrides_in_their_order() {
     g.step(air());
     assert_eq!((g.s.awesome_timer, g.s.super_timer, g.s.super_activation), (840.0, 0.0, 0.0));
     assert!(g.s.is_awesome && !g.s.is_super_awesome);
+    assert_eq!(g.s.awesome_time_percent, 1.0);
     g.s.overrides.force_super_awesome_on = true;
     g.step(air());
     assert_eq!((g.s.awesome_timer, g.s.super_timer, g.s.super_activation), (840.0, 840.0, 1.0));
@@ -421,6 +489,7 @@ fn the_tricky_overrides_in_their_order() {
     g.step(air());
     assert_eq!((g.s.awesome_timer, g.s.super_timer, g.s.super_activation, g.s.boost), (0.0, 0.0, 0.0, 0.0));
     assert!(!g.s.is_awesome && !g.s.is_super_awesome);
+    assert_eq!(g.s.awesome_time_percent, 0.0);
     g.c.trigger_reset = true;
     g.step(ground());
     assert!(g.s.overrides.force_super_awesome_off);
@@ -433,6 +502,7 @@ fn a_finished_track_ends_tricky_and_empties_the_meter() {
     (g.s.awesome_timer, g.s.is_awesome, g.s.boost) = (500.0, true, 150.0);
     g.step(ground());
     assert!(g.s.is_awesome && g.s.boost == 150.0);
+    assert_eq!(g.s.awesome_time_percent, g.s.awesome_timer / 840.0, "the timer over its length, stored by the op");
     g.c.track_finished = true;
     g.step(ground());
     assert_eq!((g.s.awesome_timer, g.s.boost, g.s.is_awesome), (0.0, 0.0, false));
@@ -525,4 +595,64 @@ fn uphill_ground_costs_points_after_180_ticks() {
     assert!((g.s.interaction_bank + 5000.0 / 60.0 * DT).abs() < 1e-3);
     assert_eq!((g.s.record.kind, g.s.record.interaction), (RecordKind::Interaction, 3));
     assert_eq!((uphill_time_level(239.0), uphill_time_level(420.0), uphill_time_level(700.0)), (1.0, 2.0, 0.0));
+}
+
+#[test]
+fn a_nis_holds_the_scoring_op_after_its_reset() {
+    let mut g = Rig::new();
+    let fly = |g: &mut Rig, n: usize| {
+        for _ in 0..n {
+            g.c.prev_position = g.c.position;
+            g.c.position += Vec3::new(0.0, -0.5, 2.0);
+            g.step(ScoringInputs { spin_speed: 0.1, ..air() });
+        }
+    };
+    g.step(ground());
+    fly(&mut g, 10);
+    let before = (g.s.flight_distance, g.s.air_time, g.s.spin_fs + g.s.spin_bs, g.s.flow_state_timer);
+    assert!(before.0 > 0.0 && before.1 > 0.0 && before.2 > 0.0, "{before:?}");
+    g.s.is_big_landing = true;
+    g.s.combo_timer = 100.0;
+    g.c.nis_active = true;
+    fly(&mut g, 10);
+    let held = (g.s.flight_distance, g.s.air_time, g.s.spin_fs + g.s.spin_bs, g.s.flow_state_timer);
+    assert_eq!(held, before, "nothing accumulates under the NIS");
+    assert_eq!(g.s.combo_timer, 100.0, "the combo timer holds");
+    assert!(!g.s.is_big_landing, "the reset from the defaults runs");
+    assert_eq!(g.s.award, 0.0);
+    g.c.nis_active = false;
+    fly(&mut g, 1);
+    assert!(g.s.flight_distance > before.0 && g.s.air_time > before.1, "on from the held values");
+}
+
+#[test]
+fn the_boost_percent_is_stored_by_the_award() {
+    let mut g = Rig::new();
+    g.s.set_boost_meter(90.0, &g.t);
+    assert_eq!((g.s.boost, g.s.boost_percent), (90.0, 0.6));
+    g.s.set_boost_meter(400.0, &g.t);
+    assert_eq!((g.s.boost, g.s.boost_percent), (150.0, 1.0), "the set meter stays within MaxBoost");
+    g.s.set_boost_meter(60.0, &g.t);
+    g.step(ground());
+    assert_eq!(g.s.boost_percent, 0.4);
+    g.s.boost = 30.0;
+    assert_eq!(g.s.boost_percent, 0.4, "the meter's own write leaves the stored percent");
+    g.step(ground());
+    assert_eq!(g.s.boost_percent, 0.2);
+    let snap = g.s;
+    g.c.nis_active = true;
+    g.s.boost = 15.0;
+    g.steps(3, ground());
+    assert_eq!(g.s.boost_percent, 0.2, "held through the NIS");
+    g.c.nis_active = false;
+    g.step(ground());
+    assert_eq!(g.s.boost_percent, 0.1);
+    g.s.restore_from_snapshot(&snap);
+    assert_eq!((g.s.boost, g.s.boost_percent), (30.0, 0.2));
+    g.c.trigger_reset = true;
+    g.step(ground());
+    assert_eq!((g.s.boost, g.s.boost_percent), (0.0, 0.0));
+    let mut next = ScoreState::default();
+    next.carry_boost(&snap);
+    assert_eq!((next.boost, next.boost_percent), (30.0, 0.2));
 }

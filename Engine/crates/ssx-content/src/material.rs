@@ -195,7 +195,8 @@ impl Family {
         match self {
             Family::Object => Some(crate::shader::HookFamily::Object),
             Family::Sky => Some(crate::shader::HookFamily::Sky),
-            Family::Foreground | Family::Character => None,
+            Family::Character => Some(crate::shader::HookFamily::Character),
+            Family::Foreground => None,
         }
     }
 
@@ -371,7 +372,7 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<MaterialDef, Vec<Problem>>
             at(
                 f.span(),
                 format!(
-                    "the {} family has no shader hooks (the object family's and the sky dome's have)",
+                    "the {} family has no shader hooks (the object family's, the sky dome's and the characters' have)",
                     family.as_str()
                 ),
             );
@@ -585,6 +586,11 @@ glowColour = [1, 1, 1]
         assert_eq!(hooked.unwrap().shader.unwrap().file, "shaders/g.wgsl");
         let fg = parse_toml(b"family = \"foreground\"\neffect = \"terrain_foreground\"\nshader = \"s.wgsl\"\n", "m");
         assert!(fg.unwrap_err()[0].2.contains("no shader hooks"));
+        let suit =
+            parse_toml(b"family = \"character\"\neffect = \"player_apparel\"\nshader = \"shaders/suit.wgsl\"\n", "m");
+        let suit = suit.unwrap();
+        assert_eq!(suit.shader.unwrap().file, "shaders/suit.wgsl");
+        assert_eq!(suit.family.and_then(Family::hooks), Some(crate::shader::HookFamily::Character));
         let sky = parse_toml(
             b"family = \"sky\"\neffect = \"sky_dome\"\n[textures]\nskyTexture = \"a:texture/s\"\n[parameters]\nexposure = 2.0\ntint = [1.0, 0.5, 0.5]\n",
             "m",

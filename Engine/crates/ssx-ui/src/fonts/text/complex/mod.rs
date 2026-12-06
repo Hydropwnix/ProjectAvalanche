@@ -8,9 +8,9 @@ use harfrust::Language;
 use icu_properties::props::Script;
 use ssx_formats::gfx::text::Font;
 
-use super::{Align, CharFormat, GUTTER, Paragraph, PlacedGlyph, TextLayout, glyph_ink_right, isolate, metrics};
+use super::format::{Doc, ParaPlace, round, run_font};
+use super::{Align, CharFormat, Mark, Paragraph, PlacedGlyph, em_units, glyph_ink_right, isolate, metrics};
 use crate::bidi::{Class, class};
-use crate::geom::RectF;
 use crate::library::{Library, MovieId};
 use crate::ot::Converted;
 use shape::Src;
@@ -23,11 +23,8 @@ pub struct Field<'a> {
     pub lib: &'a Library,
     pub movie: MovieId,
     pub font_id: Option<u16>,
-    pub bounds: RectF,
     pub word_wrap: bool,
-    pub origin: f32,
-    pub field_w: f32,
-    pub default_metrics: (f32, f32),
+    pub width: f32,
 }
 
 pub fn game_layout_draws(lib: &Library, runs: &[(Option<Arc<Font>>, &str)], outside: &[bool]) -> bool {
@@ -76,28 +73,21 @@ fn language(chars: &[char]) -> Option<Language> {
     tag.parse().ok()
 }
 
-pub fn paragraph(
-    f: &Field<'_>,
-    para: &Paragraph,
-    char_base: u32,
-    top: &mut f32,
-    last_leading: &mut f32,
-    out: &mut TextLayout,
-) {
+pub fn paragraph(f: &Field<'_>, para: &Paragraph, char_base: u32, doc: &mut Doc) -> i32 {
     let mut chars: Vec<char> = Vec::new();
     let mut run_of: Vec<usize> = Vec::new();
     let formats: Vec<&CharFormat> = para.runs.iter().map(|r| &r.format).collect();
     let run_fonts: Vec<Option<Arc<Font>>> =
-        para.runs.iter().map(|r| f.lib.font_for(f.movie, f.font_id, r.format.face.as_deref())).collect();
+        para.runs.iter().map(|r| Some(run_font(f.lib, f.movie, f.font_id, r.format.face.as_deref()))).collect();
     for (ri, r) in para.runs.iter().enumerate() {
         for c in r.text.chars().take(MAX_PARAGRAPH_CHARS.saturating_sub(chars.len())) {
             chars.push(c);
             run_of.push(ri);
         }
     }
-    let run_metrics: Vec<Option<(f32, f32)>> =
+    let run_metrics: Vec<Option<(f32, f32, f32)>> =
         run_fonts.iter().zip(&formats).map(|(fo, fm)| fo.as_ref().map(|fo| metrics(fo, fm.size))).collect();
-    let para_metrics = run_metrics.iter().flatten().next().copied();
+    let end_metrics = metrics(&run_font(f.lib, f.movie, f.font_id, para.end.face.as_deref()), para.end.size);
     let classes: Vec<Class> = chars.iter().map(|&c| class::of(c)).collect();
     let (levels, bidi_paras) = itemize::levels(&chars, &classes);
     let bidi_on = classes.iter().any(|&c| itemize::needs_bidi(c));
@@ -113,72 +103,88 @@ pub fn paragraph(
     };
     let mut units = shape::units(&text, &clusters);
     let mut brk = lines::breaks(&chars, &classes, &units);
-    let pf = &para.format;
-    let avail = |first: bool| f.field_w - pf.left_margin - pf.right_margin - if first { pf.indent } else { 0.0 };
-    let mut first = true;
+    let mut p = ParaPlace::new(&para.format, doc.y);
+    let (left, right, indent) = (p.left as f32, p.right as f32, p.indent as f32);
+    let avail = |first: bool| f.width - left - right - if first { indent } else { 0.0 };
+    let mut below = 0;
     for line in lines::fill(&text, &clusters, &classes, &mut units, &mut brk, f.word_wrap, avail) {
-        let indent = if first { pf.indent } else { 0.0 };
         let c0 = units.get(line.0).map_or(0, |u| u.start);
         let base = bidi_paras.iter().find(|p| c0 < p.0).or(bidi_paras.last()).map_or(0, |p| p.1);
         let (order, width) = lines::visual(&units, line, &classes, &levels, base, bidi_on);
         // PORT(choice): a line's ascent and descent are its runs' fonts' (a fallback glyph's taller ink, e.g. a
         // Devanagari or Thai mark stack, overhangs the line as the game path's fallback glyphs do); the shipped fonts'
         // own metrics would change line heights between scripts; the original has no fallback fonts.
-        let (ascent, descent) = if line.0 == line.1 {
-            para_metrics.unwrap_or(f.default_metrics)
+        let line_metrics = if line.0 == line.1 {
+            end_metrics
         } else {
             units[line.0..line.1]
                 .iter()
                 .filter_map(|u| run_metrics[u.run])
-                .fold((0.0f32, 0.0f32), |m, i| (m.0.max(i.0), m.1.max(i.1)))
+                .fold((0.0f32, 0.0f32, 0.0f32), |m, i| (m.0.max(i.0), m.1.max(i.1), m.2.max(i.2)))
         };
-        let left = f.bounds.x0 + GUTTER + pf.left_margin + indent;
-        let right = f.bounds.x1 - GUTTER - pf.right_margin;
-        let x0 = match pf.align {
-            Align::Right => right - width,
-            Align::Center => left + (right - left - width) / 2.0,
-            Align::Left | Align::Justify => left,
-        };
-        let baseline = *top + ascent;
+        let w = round(width).wrapping_add(if matches!(p.pf.align, Align::Right | Align::Center) { p.right } else { 0 });
+        let (mut row, line_below) = doc.place_line(f.width, &mut p, (w.max(0), w.max(0)), line_metrics);
+        below = line_below;
+        let line_no = u32::try_from(doc.out.rows.len()).unwrap_or(u32::MAX);
         let converted = lines::convert(&units, &order, f.lib.text_budget());
-        let mut pen = x0;
+        let mut pen = 0.0f32;
         for &u in &order {
             let unit = &units[u];
             for (gi, g) in unit.glyphs.iter().enumerate().filter(|_| !unit.space) {
-                let (font, index) = match &g.src {
-                    Src::Df3(font, index) => (font.clone(), *index),
+                let (font, index, missing) = match &g.src {
+                    Src::Df3(font, index) => (font.clone(), *index, false),
+                    Src::Missing(font) => (font.clone(), 0, true),
                     Src::Ot(..) => match converted.get(&(u, gi)) {
-                        Some(Some(Converted::Glyph(font))) => (font.clone(), 0),
+                        Some(Some(Converted::Glyph(font))) => (font.clone(), 0, false),
                         Some(Some(Converted::Refused)) => continue,
                         _ => {
-                            out.pending = true;
+                            doc.out.pending = true;
                             continue;
                         }
                     },
                 };
                 let scale = g.scale;
-                out.glyphs.push(PlacedGlyph {
-                    ink_right: glyph_ink_right(&font, index) * scale,
+                let fmt = formats[unit.run];
+                let (faux_bold, faux_italic) = (fmt.bold && font.flags & 1 == 0, fmt.italic && font.flags & 2 == 0);
+                doc.out.glyphs.push(PlacedGlyph {
+                    ink_right: if missing { 0.0 } else { glyph_ink_right(&font, index) * scale },
+                    px: scale * em_units(&font) / 20.0,
                     font,
                     index,
-                    x: pen + g.dx,
-                    y: baseline - g.dy,
+                    x: 0.0,
+                    y: 0.0,
                     scale,
                     color: unit.color,
-                    line: out.lines as u32,
+                    line: line_no,
                     advance: g.advance,
                     char_index: char_base.saturating_add(u32::try_from(unit.start).unwrap_or(u32::MAX)),
+                    entry: u32::MAX,
+                    dx: pen + g.dx,
+                    dy: g.dy,
+                    missing,
+                    faux_bold,
+                    faux_italic,
+                    image: None,
                 });
             }
-            pen += unit.advance;
+            let fmt = formats[unit.run];
+            let next = pen + unit.advance;
+            row.advances.push(round(next).wrapping_sub(round(pen)));
+            row.marks.push(Mark {
+                char_index: char_base.saturating_add(u32::try_from(unit.start).unwrap_or(u32::MAX)),
+                chars: u8::try_from(unit.end.saturating_sub(unit.start)).unwrap_or(u8::MAX),
+                invisible: unit.space,
+                underline: fmt.underline,
+                color: unit.color,
+                ink_right: unit.advance,
+                url: fmt.url.clone(),
+                ..Mark::default()
+            });
+            pen = next;
         }
-        out.text_width = out.text_width.max(width);
-        out.line_boxes.push((*top - f.origin, ascent + descent));
-        out.lines += 1;
-        *top = baseline + descent + pf.leading;
-        *last_leading = pf.leading;
-        first = false;
+        doc.out.rows.push(row);
     }
+    below
 }
 
 #[cfg(test)]

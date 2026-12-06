@@ -3,7 +3,7 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::prelude::*;
 use ssx_physics::SIM_HZ;
 
-use super::{CameraNoise, Chase, ChaseCamera, NisRig, Snapshot, StepContext, inputs, render_blend};
+use super::{CameraNoise, Chase, ChaseCamera, NisRig, Snapshot, StepContext, inputs, render_blend, view_fraction};
 use crate::camera::{CameraMode, FlyCam, GAME_FAR, GAME_NEAR, GAME_REST_HFOV_DEG, GameProjection};
 use crate::ride::Ride;
 use crate::rider::skin::RiderRig;
@@ -80,6 +80,7 @@ fn catch_up(
     if let Some((rider, i)) = target {
         match camera.0.as_mut() {
             Some(c) if c.spectating == Some(rider) && fresh == Some(1) => {
+                c.take_camera_type(&ride.session.camera);
                 let s = c.update(StepContext::of(ride), &i, ride.step().1, clip);
                 (c.prev, c.curr, c.steps) = (c.curr, s, ride.steps);
             }
@@ -98,14 +99,29 @@ fn catch_up(
         return catch_up(camera, ride, rig, clip, view, (None, None));
     }
     let i = inputs(ride, rig);
-    if let Some((v, nis_rig)) = nis_view(ride) {
+    if let Some((v, nis_rig, warped)) = nis_view(ride) {
+        let (ctx, dt) = (StepContext::of(ride), ride.step().1);
         match camera.0.as_mut() {
             Some(c) if c.nis && fresh == Some(1) => {
+                let v = nis_rig.and_then(|r| c.entry_update(ctx, &i, dt, clip, &r)).unwrap_or(v);
                 (c.prev, c.curr, c.steps, c.nis_rig) = (c.curr, v, ride.steps, nis_rig);
+                c.view_warps = (c.view_warps.1, c.view_warps.1.wrapping_add(u32::from(warped)));
             }
             _ => {
                 let mut c = Chase::new(ride, &i, v, clip);
                 (c.prev, c.curr, c.nis, c.nis_rig) = (v, v, true, nis_rig);
+                if let Some(old) = camera.0.take().filter(|_| fresh == Some(1)) {
+                    c.prev = old.curr;
+                    c.view_warps = (old.view_warps.1, old.view_warps.1.wrapping_add(u32::from(warped)));
+                    if let (Some(r), Some(blend)) = (nis_rig, camera_entry_blend(ride)) {
+                        info!(
+                            "chase camera: the entry blend into the NIS from step {} ({}, {} ticks)",
+                            ride.steps, blend.class, blend.blend_time
+                        );
+                        c.entry = Some(super::entry::EntryBlend::new(old, blend));
+                        c.curr = c.entry_update(ctx, &i, dt, clip, &r).unwrap_or(v);
+                    }
+                }
                 camera.0 = Some(c);
             }
         }
@@ -121,6 +137,7 @@ fn catch_up(
     }
     match camera.0.as_mut() {
         Some(c) if fresh == Some(1) => {
+            c.take_camera_type(&ride.session.camera);
             let s = c.update(StepContext::of(ride), &i, ride.step().1, clip);
             (c.prev, c.curr, c.steps) = (c.curr, s, ride.steps);
         }
@@ -128,7 +145,12 @@ fn catch_up(
     }
 }
 
-fn nis_view(ride: &Ride) -> Option<(Snapshot, Option<NisRig>)> {
+fn camera_entry_blend(ride: &Ride) -> Option<ssx_assets::anim_graph::Blend> {
+    let intro = ride.state.start.as_ref()?.intro.as_ref()?;
+    Some(intro.assets.nis.camera_entry_blend.clone()).filter(|b| b.blend_time > 0.0)
+}
+
+fn nis_view(ride: &Ride) -> Option<(Snapshot, Option<NisRig>, bool)> {
     let intro = ride.state.start.as_ref()?.intro.as_ref()?;
     let (pose, _) = ride.step();
     if let Some(v) = intro.camera((pose.traj_rot, pose.traj)) {
@@ -136,6 +158,8 @@ fn nis_view(ride: &Ride) -> Option<(Snapshot, Option<NisRig>)> {
             trajectory: v.trajectory,
             eye: v.eye,
             fov_deg: v.hfov_deg,
+            interest: v.interest,
+            near: v.near,
             nis_orientation: intro.orientation,
             start_position: ride.state.level_start,
         };
@@ -147,14 +171,15 @@ fn nis_view(ride: &Ride) -> Option<(Snapshot, Option<NisRig>)> {
             v.hfov_deg,
             v.near.unwrap_or(super::collision::DEFAULT_NEAR_CLIPPING_PLANE),
         );
-        return Some((Snapshot { position: v.position, rotation: v.rotation, fov_deg: v.hfov_deg, near }, Some(rig)));
+        let view = Snapshot { position: v.position, rotation: v.rotation, fov_deg: v.hfov_deg, near };
+        return Some((view, Some(rig), intro.camera_warped()));
     }
     let cut = intro.assets.choice.variant == ssx_physics::nis::IntroVariant::Outro
         && matches!(intro.scene, ssx_physics::nis::Scene::Jump { .. });
     let v = ride.vista.filter(|_| cut)?;
     let near =
         super::collision::post_update_near(&ride.world().collision, v.position, v.rotation, v.fov_deg, GAME_NEAR);
-    Some((Snapshot { position: v.position, rotation: v.rotation, fov_deg: v.fov_deg, near }, None))
+    Some((Snapshot { position: v.position, rotation: v.rotation, fov_deg: v.fov_deg, near }, None, false))
 }
 
 pub(super) fn step(
@@ -200,7 +225,7 @@ pub fn follow(
     report_type(&camera, link);
     let Some(c) = camera.0.as_ref() else { return };
     let t = (ride.render_time * SIM_HZ - (c.steps as f32 - 1.0)).clamp(0.0, 1.0);
-    let view = render_blend(&c.prev, &c.curr, t);
+    let view = render_blend(&c.prev, &c.curr, view_fraction(c.view_warps.0 == c.view_warps.1, t));
     let rotation = view.rotation * Quat::from_rotation_y(-FRAC_PI_2);
     let placed = Transform::from_translation(view.position).with_rotation(rotation);
     let placed = debug_view(&ride).unwrap_or(placed);

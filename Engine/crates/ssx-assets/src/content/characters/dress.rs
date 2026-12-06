@@ -103,6 +103,7 @@ pub(super) fn parts_of_lod(
                 material: PartMaterial::Def(Box::new(lp.material.clone())),
                 face_offsets: lp.face_offsets,
                 bind_error: error,
+                item_look: None,
             }
         })
         .collect()
@@ -133,6 +134,7 @@ pub fn dress(big_root: &Path, track: Option<&str>, req: &DressRequest, loadout: 
     if req.look == LookChoice::Disc && package.is_empty() {
         let mut c = character_on(big_root, track, &req.stand_in, &vault)?;
         viewer_board(big_root, track, req, &mut c);
+        made_looks(&content, loadout, &mut c);
         return Ok(c);
     }
     let plain = content.riders.skeletons.get(big_root, None)?;
@@ -231,7 +233,103 @@ pub fn dress(big_root: &Path, track: Option<&str>, req: &DressRequest, loadout: 
         }
     }
     viewer_board(big_root, track, req, &mut c);
+    made_looks(&content, loadout, &mut c);
     Ok(c)
+}
+
+fn made_looks(content: &GameContent, loadout: &Loadout, c: &mut Character) {
+    use ssx_content::material::TextureRef;
+    if loadout.looks.is_empty() {
+        return;
+    }
+    // PORT(choice): in a network session whose server keeps the client mods off, a run-time item is drawn with its
+    // base item's look (its textures and its look are the player's, as a client mod's are). The console had no
+    // run-time items.
+    if content.session_policy() == Some(ssx_content::policy::ClientMods::None) {
+        c.problems
+            .push("run-time items: drawn with their base items' looks (the session keeps client mods off)".into());
+        return;
+    }
+    let mut told = Vec::new();
+    for (item, draw) in &loadout.looks {
+        let (slot, textures) = (item_slot(*item), &draw.textures);
+        let worn = draw.look.as_ref().map(|w| {
+            let hook = w.look.hook.as_ref().map(|file| item_hook(content, w.item.package(), file));
+            if let Some(Err(why)) = &hook
+                && !told.contains(&&w.item)
+            {
+                told.push(&w.item);
+                c.problems.push(format!("{}: its look's hook is not drawn: {why}", w.item));
+            }
+            (w, std::sync::Arc::new(w.look.values()), hook)
+        });
+        for p in c.parts.iter_mut().filter(|p| p.slot == slot) {
+            let material = p.material.name().to_string();
+            if let Some((w, values, hook)) = &worn {
+                let mut mask = w.look.mask_of(&material).and_then(|h| ssx_content::item::texture_id(h).ok());
+                // PORT(choice): a look's mask whose copy is not in the profile's folder (deleted or changed outside
+                // the game) is not drawn: the part takes the whole material's values; the item and its look stay. The
+                // console had no run-time items.
+                if let Some(id) = mask.take_if(|id| !content.has(id)) {
+                    c.problems.push(format!("{} {material}: its look's mask {id} not drawn (no such copy)", w.item));
+                }
+                let (item, values, hook) = (w.item.clone(), values.clone(), hook.clone());
+                p.item_look = Some(crate::character::PartLook { item, values, hook, mask });
+            }
+            let mine: Vec<_> = textures.iter().filter(|t| t.material == material).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let mut def = match &p.material {
+                PartMaterial::Disc(m) => content.material_for(m, crate::content::resolve::MaterialUse::Riders),
+                PartMaterial::Def(d) => (**d).clone(),
+            };
+            for t in mine {
+                // PORT(choice): an item texture whose copy is not in the profile's folder (deleted or changed outside
+                // the game) leaves that parameter with the base item's texture; the item stays. The console had no
+                // run-time items.
+                if !content.has(&t.texture) {
+                    c.problems.push(format!("{item:?} {}: {} not drawn (no such copy)", t.material, t.texture));
+                    continue;
+                }
+                def.textures.insert(t.param.name().to_string(), TextureRef::Id(t.texture.clone()));
+            }
+            p.material = PartMaterial::Def(Box::new(def));
+        }
+    }
+}
+
+// PORT(choice): an item look's hook is read from its package as installed and switched on when the rider is dressed
+// (declared in `[shaders]`, under the shader cap); with the package off or gone, or the file no longer declared, the
+// look draws without it (the family's look hook where its values need one) and the item and its look stay. The
+// console had no run-time items.
+fn item_hook(content: &GameContent, package: &str, file: &str) -> Result<std::sync::Arc<str>, String> {
+    let root = content.with_registry(|r| {
+        r.source_named(ssx_content::Layer::ClientMods, package).and_then(|s| s.package_root().map(Path::to_path_buf))
+    });
+    let root = root.ok_or_else(|| format!("{package} is not installed and switched on"))?;
+    let source = ssx_content::package::PackageSource::open(&root).map_err(|e| e.to_string())?;
+    if source.manifest.resource.name != package {
+        return Err(format!("{} now names the package {}", root.display(), source.manifest.resource.name));
+    }
+    source.hook_text(file)
+}
+
+pub fn look_materials(
+    big_root: &Path,
+    rider: &str,
+    item: GearItem,
+    descriptions: [u32; 2],
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut entries = vec![(item as usize, descriptions[0])];
+    let mut slots = vec![item_slot(item)];
+    if item == GearItem::Jacket && descriptions[1] != 0 {
+        entries.push((GearItem::Pants as usize, descriptions[1]));
+        slots.push(item_slot(GearItem::Pants));
+    }
+    let loadout = Loadout::from_setup(&entries, [None; 2]);
+    let c = crate::character::load_character_untracked(big_root, rider, &loadout)?;
+    Ok(c.parts.iter().filter(|p| slots.contains(&p.slot.as_str())).map(|p| p.material.name().to_string()).collect())
 }
 
 fn character_on(big_root: &Path, track: Option<&str>, name: &str, loadout: &Loadout) -> Result<Character> {

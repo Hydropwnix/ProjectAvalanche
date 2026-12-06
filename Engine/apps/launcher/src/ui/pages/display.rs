@@ -1,7 +1,8 @@
 use eframe::egui::Ui;
 use ssx_assets::display::{Backend, DEFAULT_WINDOW, DisplayList, VideoMode, WindowMode};
-use ssx_assets::port_options::FrameLimit;
+use ssx_assets::port_options::PerfOverlay;
 
+use super::frame_limit;
 use crate::app::Launcher;
 use crate::ui::details::{self, Detail};
 use crate::ui::rows::{self, Row};
@@ -12,30 +13,6 @@ fn mode_label(m: WindowMode) -> &'static str {
         WindowMode::Windowed => "Window",
         WindowMode::Borderless => "Borderless fullscreen",
         WindowMode::Exclusive => "Exclusive fullscreen",
-    }
-}
-
-fn frame_limit_label(l: FrameLimit) -> String {
-    match l.fps() {
-        None => "Off (as fast as VSync lets it)".to_string(),
-        Some(fps) => format!("{fps} fps"),
-    }
-}
-
-fn pace_note(vsync: bool, limit: FrameLimit) -> &'static str {
-    match (vsync, limit.fps()) {
-        (true, None) => "VSync on, no limit: a frame every refresh of the display, as fast as it refreshes.",
-        (true, Some(_)) => {
-            "VSync on with a limit: each frame waits for the limit and then for the display's refresh. Below the \
-             refresh rate a limit saves power; one that does not divide the refresh rate (60 fps on 144 Hz) shows \
-             its frames for an uneven number of refreshes. At or above the refresh rate a limit saves nothing, and \
-             at the refresh rate itself the frames come less evenly than without it: leave it off then."
-        }
-        (false, None) => "VSync off, no limit: as many frames as the machine draws; the picture may tear.",
-        (false, Some(_)) => {
-            "VSync off with a limit: the limit alone sets the pace, without the display's wait; the picture may \
-             tear. It saves power and heat."
-        }
     }
 }
 
@@ -57,6 +34,27 @@ const RENDER_NOTE: &str = "Render resolution is the height the game draws every 
      window: a 4K monitor can run at 1080p. The window's own resolution is the sharpest.";
 const EXCLUSIVE_NOTE: &str = "Exclusive fullscreen sets the monitor's mode while the game has the focus; switching \
      away (Alt+Tab) gives the desktop its mode back and minimises the game.";
+
+const REFRESH_NOTE: &str = "Refresh rate follows the monitor the game's window is on, also when the window moves to \
+     another one; where the system reports no rate it is no limit, and a custom value is the way. Custom takes any \
+     whole number from 10 to 1000.";
+
+const PERF_OVERLAY_NOTE: &str = "A corner of the game's window shows the frames a second; FPS and frame time \
+     adds the mean frame time; Detailed also the 1 % low and the worst frame of the last 10 seconds, the GPU's frame \
+     time, the game's CPU and memory, the frame limit and VSync. The Home key steps through the levels while the game \
+     runs.";
+
+const PERF_OVERLAY_APPLIES: &str =
+    "At the next start; the game's Options change it at once, the Home key for that session.";
+
+fn perf_overlay_label(p: PerfOverlay) -> &'static str {
+    match p {
+        PerfOverlay::Off => "Off",
+        PerfOverlay::Fps => "FPS",
+        PerfOverlay::FrameTime => "FPS and frame time",
+        PerfOverlay::Detailed => "Detailed",
+    }
+}
 
 const FRAME_RATE_APPLIES: &str =
     "The frame limit changes at once from the game's Options too; VSync at the next start.";
@@ -216,9 +214,11 @@ impl Launcher {
     }
 
     fn frame_rate_rows(&mut self, ui: &mut Ui) {
+        let list = self.displays.list.as_ref().and_then(|l| l.as_ref().ok());
+        let refresh = frame_limit::expected_refresh(list, &self.settings.display);
         let s = &mut self.settings;
         rows::group(ui, "Frame rate", None);
-        let pace = pace_note(s.vsync, s.frame_limit);
+        let pace = frame_limit::pace_note(s.vsync, s.frame_limit);
         let vsync = s.vsync;
         rows::toggle(ui, Row::new("VSync"), &mut s.vsync, || {
             Detail::new("VSync")
@@ -227,21 +227,30 @@ impl Launcher {
                 .now(if vsync { "On" } else { "Off" }, None)
                 .applies(FRAME_RATE_APPLIES)
         });
-        let now = frame_limit_label(s.frame_limit);
+        let now = frame_limit::choice_label(frame_limit::Choice::Limit(s.frame_limit), refresh, None);
         let detail = || {
             Detail::new("Frame limit")
                 .text("The most frames a second the game draws.")
+                .text(REFRESH_NOTE)
                 .text(pace)
                 .now(now.clone(), None)
                 .applies(FRAME_RATE_APPLIES)
         };
+        frame_limit::rows(ui, s, refresh, detail);
+        let level = perf_overlay_label(s.perf_overlay);
+        let all = PerfOverlay::ALL;
         rows::pick(
             ui,
-            Row::new("Frame limit"),
-            &mut s.frame_limit,
-            &FrameLimit::ALL,
-            |l| frame_limit_label(*l),
-            detail,
+            Row::new("Performance overlay"),
+            &mut s.perf_overlay,
+            &all,
+            |p| perf_overlay_label(*p).into(),
+            || {
+                Detail::new("Performance overlay")
+                    .text(PERF_OVERLAY_NOTE)
+                    .now(level, None)
+                    .applies(PERF_OVERLAY_APPLIES)
+            },
         );
     }
 }

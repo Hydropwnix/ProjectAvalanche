@@ -71,8 +71,8 @@ fn boot(path: &Path) -> (GhostSave, String) {
 }
 
 fn own(save: &mut GhostSave, drop: u32, best: Option<u32>) -> Option<(usize, GhostReplay)> {
-    let slot = save.own_slot(drop, best?)?;
-    match save.load_slot(slot, &schema()) {
+    let slot = save.own_slot(drop, best?, None)?;
+    match save.load_slot(slot, &schema(), None) {
         SlotLoad::Loaded(replay) => Some((slot, replay)),
         _ => None,
     }
@@ -92,7 +92,8 @@ fn a_kept_ghost_round_trips_and_follows_the_best() {
     assert!(note.contains("does not exist"), "{note}");
     assert!(own(&mut save, DROP, Some(70_000)).is_none());
     let first = recording(20, 70_000);
-    assert_eq!(save.keep(DROP, 70_000, &first).unwrap(), 0);
+    assert_eq!(save.keep(DROP, 70_000, &first, None).unwrap(), Some(0));
+    save.write_pending();
     drop(save);
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(bytes.len(), group::slot_offset(1));
@@ -110,8 +111,9 @@ fn a_kept_ghost_round_trips_and_follows_the_best() {
     assert!(own(&mut save, OTHER, Some(70_000)).is_none());
 
     let better = recording(18, 64_000);
-    assert_eq!(save.keep(DROP, 64_000, &better).unwrap(), 0);
-    assert_eq!(save.keep(OTHER, 9_000, &recording(3, 9_000)).unwrap(), 1);
+    assert_eq!(save.keep(DROP, 64_000, &better, None).unwrap(), Some(0));
+    assert_eq!(save.keep(OTHER, 9_000, &recording(3, 9_000), None).unwrap(), Some(1));
+    save.write_pending();
     drop(save);
     let (mut save, _) = boot(&path);
     assert_eq!(std::fs::metadata(&path).unwrap().len(), group::slot_offset(2) as u64);
@@ -119,7 +121,36 @@ fn a_kept_ghost_round_trips_and_follows_the_best() {
     let (slot, replay) = own(&mut save, DROP, Some(64_000)).expect("the better run");
     assert_eq!((slot, replay.header.score), (0, 64_000));
     assert_eq!(own(&mut save, OTHER, Some(9_000)).map(|(s, _)| s), Some(1));
+    save.write_pending();
     drop(save);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_full_slot_table_saves_the_row_without_a_ghost() {
+    let dir = folder("full-table");
+    let path = dir.join("ssxvghosts");
+    let (mut save, _) = boot(&path);
+    assert_eq!(save.keep(OTHER, 9_000, &recording(3, 9_000), None).unwrap(), Some(0));
+    save.write_pending();
+    drop(save);
+    let before = std::fs::read(&path).unwrap();
+    let (mut save, _) = boot(&path);
+    for k in 1..256u32 {
+        assert_eq!(save.keep_in_memory(0x4000_0000 + k, 1_000 + k, None).unwrap(), Some(k as usize));
+    }
+    assert_eq!(save.keep(DROP, 70_000, &recording(5, 70_000), None).unwrap(), None);
+    save.write_pending();
+    drop(save);
+    let after = std::fs::read(&path).unwrap();
+    assert_eq!(after.len(), before.len(), "no slot's region added");
+    assert_eq!(after[group::slot_offset(0)..], before[group::slot_offset(0)..], "slot 0's region as it was");
+    let c = group::common_offset();
+    let chunk = group::CommonChunk::from_region(&after[c..c + group::COMMON_REGION_SIZE]).unwrap();
+    let own = OwnGhosts::from_chunk(&chunk, &schema()).unwrap();
+    assert_eq!(own.row(DROP).map(|r| (r.score, r.slot)), Some((70_000, None)));
+    assert_eq!(own.row(OTHER).map(|r| (r.score, r.slot)), Some((9_000, Some(0))));
+    assert!(own.own_slot(DROP, 70_000).is_none(), "the drop screen's own row has no ghost");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -128,8 +159,9 @@ fn a_damaged_file_is_refused() {
     let dir = folder("damaged");
     let path = dir.join("ssxvghosts");
     let (mut save, _) = boot(&path);
-    save.keep(DROP, 70_000, &recording(10, 70_000)).unwrap();
-    save.keep(OTHER, 5_000, &recording(3, 5_000)).unwrap();
+    save.keep(DROP, 70_000, &recording(10, 70_000), None).unwrap();
+    save.keep(OTHER, 5_000, &recording(3, 5_000), None).unwrap();
+    save.write_pending();
     drop(save);
     let good = std::fs::read(&path).unwrap();
 
@@ -139,9 +171,10 @@ fn a_damaged_file_is_refused() {
     let (mut save, note) = boot(&path);
     assert!(!note.contains("ERROR"), "{note}");
     assert_eq!(save.read_state(), GhostsRead::Loaded);
-    assert!(matches!(save.load_slot(0, &schema()), SlotLoad::Damaged(_)));
+    assert!(matches!(save.load_slot(0, &schema(), None), SlotLoad::Damaged(_)));
     assert!(own(&mut save, OTHER, Some(5_000)).is_some());
-    assert!(matches!(save.load_slot(7, &schema()), SlotLoad::Damaged(_)));
+    assert!(matches!(save.load_slot(7, &schema(), None), SlotLoad::Damaged(_)));
+    save.write_pending();
     drop(save);
 
     let mut bad = good.clone();
@@ -150,14 +183,16 @@ fn a_damaged_file_is_refused() {
     let (mut save, note) = boot(&path);
     assert!(note.contains("ERROR"), "{note}");
     assert_eq!(save.read_state(), GhostsRead::Corrupt);
-    assert!(save.own_slot(DROP, 70_000).is_none(), "nothing loaded into memory");
-    assert!(matches!(save.load_slot(1, &schema()), SlotLoad::Damaged(_)));
-    assert_eq!(save.keep(DROP, 60_000, &recording(5, 60_000)).unwrap(), 0);
+    assert!(save.own_slot(DROP, 70_000, None).is_none(), "nothing loaded into memory");
+    assert!(matches!(save.load_slot(1, &schema(), None), SlotLoad::Damaged(_)));
+    assert_eq!(save.keep(DROP, 60_000, &recording(5, 60_000), None).unwrap(), Some(0));
+    save.write_pending();
     drop(save);
     assert_eq!(std::fs::read(dir.join("ssxvghosts.unread1")).unwrap(), bad);
     let (mut save, note) = boot(&path);
     assert!(note.contains("own ghosts of 1 drops"), "{note}");
     assert!(own(&mut save, DROP, Some(60_000)).is_some());
+    save.write_pending();
     drop(save);
 
     for (what, bytes) in [
@@ -187,14 +222,16 @@ fn a_failed_sign_in_load_saves_the_group_anew() {
     let path = dir.join("ssxvghosts");
     let (mut save, _) = boot(&path);
     assert_eq!(save.read_state(), GhostsRead::Missing);
-    assert!(matches!(save.load_slot(0, &schema()), SlotLoad::Missing));
+    assert!(matches!(save.load_slot(0, &schema(), None), SlotLoad::Missing));
     save.write_new().unwrap();
+    save.write_pending();
     drop(save);
     let fresh = std::fs::read(&path).unwrap();
     assert_eq!(fresh.len(), group::slot_offset(0));
     let (mut save, note) = boot(&path);
     assert!(note.contains("own ghosts of 0 drops"), "{note}");
-    save.keep(DROP, 70_000, &recording(5, 70_000)).unwrap();
+    save.keep(DROP, 70_000, &recording(5, 70_000), None).unwrap();
+    save.write_pending();
     drop(save);
 
     let mut bad = std::fs::read(&path).unwrap();
@@ -203,6 +240,7 @@ fn a_failed_sign_in_load_saves_the_group_anew() {
     let (mut save, _) = boot(&path);
     assert_eq!(save.reread(&schema(), true), GhostsRead::Corrupt, "Retry: still damaged");
     save.write_new().unwrap();
+    save.write_pending();
     drop(save);
     assert_eq!(std::fs::read(dir.join("ssxvghosts.unread1")).unwrap(), bad);
     assert_eq!(std::fs::read(&path).unwrap(), fresh);
@@ -211,7 +249,8 @@ fn a_failed_sign_in_load_saves_the_group_anew() {
     let good = save_with(&dir, DROP, 64_000);
     std::fs::write(&path, &good).unwrap();
     assert_eq!(save.reread(&schema(), true), GhostsRead::Loaded);
-    assert_eq!(save.own_slot(DROP, 64_000), Some(0));
+    assert_eq!(save.own_slot(DROP, 64_000, None), Some(0));
+    save.write_pending();
     drop(save);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -221,7 +260,8 @@ fn save_with(dir: &Path, drop: u32, score: u32) -> Vec<u8> {
     std::fs::create_dir_all(&other).unwrap();
     let path = other.join("ssxvghosts");
     let (mut save, _) = boot(&path);
-    save.keep(drop, score, &recording(4, score)).unwrap();
+    save.keep(drop, score, &recording(4, score), None).unwrap();
+    save.write_pending();
     std::mem::drop(save);
     std::fs::read(&path).unwrap()
 }
@@ -234,14 +274,15 @@ fn without_saving_a_kept_ghost_lives_in_memory_until_a_load() {
     let on_disk = std::fs::read(&path).unwrap();
     let (mut save, _) = boot(&path);
     save.not_loaded();
-    assert!(save.own_slot(DROP, 70_000).is_none(), "no load filled the chunk");
-    assert_eq!(save.keep_in_memory(OTHER, 5_000).unwrap(), 0);
-    assert_eq!(save.own_slot(OTHER, 5_000), Some(0));
+    assert!(save.own_slot(DROP, 70_000, None).is_none(), "no load filled the chunk");
+    assert_eq!(save.keep_in_memory(OTHER, 5_000, None).unwrap(), Some(0));
+    assert_eq!(save.own_slot(OTHER, 5_000, None), Some(0));
     assert_eq!(std::fs::read(&path).unwrap(), on_disk, "nothing written");
-    let SlotLoad::Loaded(replay) = save.load_slot(0, &schema()) else { panic!("slot 0 loads") };
+    let SlotLoad::Loaded(replay) = save.load_slot(0, &schema(), None) else { panic!("slot 0 loads") };
     assert_eq!(replay.header.score, 70_000);
-    assert!(save.own_slot(OTHER, 5_000).is_none());
-    assert_eq!(save.own_slot(DROP, 70_000), Some(0));
+    assert!(save.own_slot(OTHER, 5_000, None).is_none());
+    assert_eq!(save.own_slot(DROP, 70_000, None), Some(0));
+    save.write_pending();
     drop(save);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -257,21 +298,24 @@ fn the_frame_never_waits_for_the_ghosts_writer() {
         let _ = wait.recv();
         let name = std::thread::current().name().unwrap_or_default().to_string();
         let why = job.why;
-        write_job(job, aside);
+        let ok = write_job(job, aside);
         let _ = done.send((why, name));
+        ok
     };
     let (mut save, _) = GhostSave::load_with(path.clone(), &schema(), held).unwrap();
-    assert_eq!(save.keep(DROP, 70_000, &recording(5, 70_000)).unwrap(), 0);
+    assert_eq!(save.keep(DROP, 70_000, &recording(5, 70_000), None).unwrap(), Some(0));
+    assert_eq!(save.write_pending(), Some(1), "the save library's write asked for");
     assert!(save.writing());
-    assert_eq!(save.keep(OTHER, 9_000, &recording(3, 9_000)).unwrap(), 1);
+    assert_eq!(save.keep(OTHER, 9_000, &recording(3, 9_000), None).unwrap(), Some(1));
     assert!(own(&mut save, DROP, Some(70_000)).is_some(), "the slot's ghost from the bytes in memory");
     assert_eq!(save.reread(&schema(), true), GhostsRead::Loaded, "Retry reads what the writer was handed");
-    assert_eq!(save.own_slot(OTHER, 9_000), Some(1));
+    assert_eq!(save.own_slot(OTHER, 9_000, None), Some(1));
     save.write_new().unwrap();
-    save.keep(OTHER, 8_000, &recording(3, 8_000)).unwrap();
+    save.keep(OTHER, 8_000, &recording(3, 8_000), None).unwrap();
     assert!(!path.exists(), "nothing written yet: every call above returned without the disk");
     go.send(()).unwrap();
     go.send(()).unwrap();
+    save.write_pending();
     drop(save);
     let order: Vec<(&str, String)> = written.try_iter().collect();
     assert_eq!(order.iter().map(|(w, _)| *w).collect::<Vec<_>>(), ["a kept run", "a kept run"]);
@@ -279,6 +323,98 @@ fn the_frame_never_waits_for_the_ghosts_writer() {
     let (mut save, note) = boot(&path);
     assert!(note.contains("own ghosts of 2 drops"), "{note}");
     assert!(own(&mut save, OTHER, Some(8_000)).is_some());
+    save.write_pending();
     drop(save);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_added_events_ghost_is_kept_beside_the_save() {
+    let dir = folder("added");
+    let path = dir.join("ssxvghosts");
+    let beside = dir.join("ssxvprofile.mods.ghosts");
+    let id: ContentId = "evtest:event/alps_trick".parse().unwrap();
+    let key = ssx_formats::attrib::fnv1(b"evtest:alps_trick");
+    let (mut save, _) = boot(&path);
+    assert_eq!(save.keep(DROP, 70_000, &recording(5, 70_000), None).unwrap(), Some(0));
+    let t = save.write_pending().unwrap();
+    drop(save);
+    let console = std::fs::read(&path).unwrap();
+    assert!(!beside.exists(), "no added event kept yet");
+    let (mut save, _) = boot(&path);
+    assert_eq!(save.keep(key, 61_000, &recording(4, 61_000), Some(&id)).unwrap(), Some(0));
+    assert_eq!(save.own_slot(key, 61_000, Some(&id)), Some(0));
+    assert_eq!(save.own_slot(key, 61_000, None), None, "not the console's table");
+    let t2 = save.write_pending().unwrap();
+    assert!(t2 > t || t2 == 1);
+    drop(save);
+    assert_eq!(std::fs::read(&path).unwrap(), console, "the console's file as it was");
+    let (mut save, note) = boot(&path);
+    assert!(note.contains("own ghosts of 1 added events"), "{note}");
+    let SlotLoad::Loaded(replay) = save.load_slot(0, &schema(), Some(&id)) else { panic!("the added slot loads") };
+    assert_eq!(replay.header.score, 61_000);
+    assert!(own(&mut save, DROP, Some(70_000)).is_some(), "the console's own ghost as it was");
+    assert_eq!(save.keep_in_memory(key, 60_000, Some(&id)).unwrap(), Some(0));
+    assert_eq!(save.write_pending(), None);
+    drop(save);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_damaged_added_ghosts_file_is_refused_and_kept() {
+    let dir = folder("added-damaged");
+    let path = dir.join("ssxvghosts");
+    let beside = dir.join("ssxvprofile.mods.ghosts");
+    let (a, b): (ContentId, ContentId) = ("evtest:event/a".parse().unwrap(), "evtest:event/b".parse().unwrap());
+    let (mut save, _) = boot(&path);
+    save.keep(DROP, 70_000, &recording(5, 70_000), None).unwrap();
+    save.keep(1, 5_000, &recording(3, 5_000), Some(&a)).unwrap();
+    save.keep(2, 6_000, &recording(3, 6_000), Some(&b)).unwrap();
+    save.write_pending();
+    drop(save);
+    let console = std::fs::read(&path).unwrap();
+    let good = std::fs::read(&beside).unwrap();
+
+    let mut bad = good.clone();
+    bad[16 + 2 + "evtest:event/a".len() + 10 + 50] ^= 0x40;
+    std::fs::write(&beside, &bad).unwrap();
+    let (mut save, note) = boot(&path);
+    assert!(note.contains("1 rows refused") && note.contains("CRC"), "{note}");
+    assert!(save.own_slot(1, 5_000, Some(&a)).is_none());
+    assert!(matches!(save.load_slot(1, &schema(), Some(&b)), SlotLoad::Loaded(_)));
+    save.keep(2, 5_500, &recording(3, 5_500), Some(&b)).unwrap();
+    save.write_pending();
+    drop(save);
+    let after = std::fs::read(&beside).unwrap();
+    let id_len = usize::from(u16::from_le_bytes([bad[16], bad[17]]));
+    let n = u32::from_le_bytes(bad[16 + 2 + id_len + 6..16 + 2 + id_len + 10].try_into().unwrap()) as usize;
+    let row = &bad[16..16 + 2 + id_len + 10 + n + 4];
+    assert!(after.windows(row.len()).any(|w| w == row), "the refused row is held again");
+    assert_eq!(AddedGhosts::parse(&after).unwrap().refused().count(), 1);
+
+    let cut = after[..after.len() - 3].to_vec();
+    std::fs::write(&beside, &cut).unwrap();
+    let (mut save, note) = boot(&path);
+    assert!(note.contains("ERROR") && note.contains("past the file's end"), "{note}");
+    assert!(save.own_slot(2, 5_500, Some(&b)).is_none());
+    assert!(matches!(save.load_slot(1, &schema(), Some(&b)), SlotLoad::Refused(_)));
+    assert_eq!(save.keep(1, 4_000, &recording(3, 4_000), Some(&a)).unwrap(), Some(0));
+    save.write_pending();
+    drop(save);
+    assert_eq!(std::fs::read(dir.join("ssxvprofile.mods.ghosts.unread1")).unwrap(), cut, "kept as it was");
+    let f = std::fs::File::create(&beside).unwrap();
+    f.set_len(added_file::MAX_FILE_LEN as u64 + 1).unwrap();
+    drop(f);
+    let (save, note) = boot(&path);
+    assert!(note.contains("longer than the"), "{note}");
+    drop(save);
+    assert_eq!(std::fs::read(&path).unwrap(), console, "the console's file as it was");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_added_ghosts_file_sits_beside_the_saves_state() {
+    assert_eq!(added_path(Path::new("/p/ssxvghosts")), Path::new("/p/ssxvprofile.mods.ghosts"));
+    assert_eq!(added_path(&ghosts_path(Path::new("/p/x.sav"))), Path::new("/p/x.sav.mods.ghosts"));
+    assert_eq!(added_path(&ghosts_path(Path::new("/p/ssxvghosts"))), Path::new("/p/ssxvghosts.mods.ghosts"));
 }

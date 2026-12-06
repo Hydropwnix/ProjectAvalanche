@@ -78,18 +78,18 @@ impl GlobeScene {
     pub(crate) fn camera_range(&mut self, dt: f32, input: bool, flow: &dyn GlobeFlow) -> Option<u32> {
         let mut picked = None;
         let mut targets = (self.pitch.x, self.yaw.x);
-        self.steering = false;
+        let mut steering = false;
         let (x, y) = if input { self.stick } else { (0.0, 0.0) };
         if y.abs() > 0.25 {
             targets.0 += y * y * y;
-            self.steering = true;
+            steering = true;
         }
         if x.abs() > 0.25 {
             targets.1 -= x * x * x;
-            self.steering = true;
+            steering = true;
         }
         let mut allow = false;
-        if self.steering {
+        if steering {
             self.follow_focus = false;
             if self.repeat >= 0.0 {
                 self.repeat -= dt;
@@ -117,15 +117,10 @@ impl GlobeScene {
         let cam = Camera::from_shot(&self.shots.current);
         let vp = mmul(&cam.view(), &cam.projection(aspect));
         let wvp = mmul(&qmat(self.rotation()), &vp);
-        let to_screen = |p: V3, m: &M4| {
-            let c = transform(p, m);
-            ([(c[0] / c[3] + 1.0) * stage.0 * 0.5, (1.0 - c[1] / c[3]) * stage.1 * 0.5], c[2] / c[3])
-        };
-        let screen = |p: V3| to_screen(p, &wvp);
+        let screen = |p: V3| stage_point(p, &wvp, stage);
         let r = self.data.globe.radius;
-        let (centre, centre_z) = to_screen([0.0; 3], &vp);
-        let (edge, _) = to_screen([r, 0.0, 0.0], &vp);
-        let reach = (0.975 * (edge[0] - centre[0]).abs()).powi(2);
+        let disc = ScreenDisc::of(&vp, r, stage);
+        let reach = disc.reach;
         let focus_dir = self.data.range(self.focus).map_or_else(
             || node_direction(self.pitch.x, -self.yaw.x),
             |f| node_direction(f.lon_lat[1].to_radians(), f.lon_lat[0].to_radians()),
@@ -141,10 +136,10 @@ impl GlobeScene {
             }
             let p = scale(node_direction(range.lon_lat[1].to_radians(), range.lon_lat[0].to_radians()), r);
             let (s, z) = screen(p);
-            if centre_z <= z || z.is_nan() {
+            if !disc.in_front(z) {
                 continue;
             }
-            let d2 = (s[0] - centre[0]).powi(2) + (s[1] - centre[1]).powi(2);
+            let d2 = disc.distance2(s);
             if d2 >= reach {
                 continue;
             }
@@ -166,5 +161,32 @@ impl GlobeScene {
             }
         }
         best.or(nearest).filter(|&k| k != self.focus)
+    }
+}
+
+pub(super) fn stage_point(p: V3, m: &M4, stage: (f32, f32)) -> ([f32; 2], f32) {
+    let c = transform(p, m);
+    ([(c[0] / c[3] + 1.0) * stage.0 * 0.5, (1.0 - c[1] / c[3]) * stage.1 * 0.5], c[2] / c[3])
+}
+
+pub(super) struct ScreenDisc {
+    pub centre: [f32; 2],
+    pub depth: f32,
+    pub reach: f32,
+}
+
+impl ScreenDisc {
+    pub(super) fn of(vp: &M4, radius: f32, stage: (f32, f32)) -> Self {
+        let (centre, depth) = stage_point([0.0; 3], vp, stage);
+        let (edge, _) = stage_point([radius, 0.0, 0.0], vp, stage);
+        ScreenDisc { centre, depth, reach: (0.975 * (edge[0] - centre[0]).abs()).powi(2) }
+    }
+
+    pub(super) fn in_front(&self, depth: f32) -> bool {
+        self.depth > depth
+    }
+
+    pub(super) fn distance2(&self, p: [f32; 2]) -> f32 {
+        (p[0] - self.centre[0]).powi(2) + (p[1] - self.centre[1]).powi(2)
     }
 }

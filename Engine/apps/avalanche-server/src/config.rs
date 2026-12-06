@@ -33,6 +33,7 @@ pub struct Config {
     pub password: Zeroizing<String>,
     pub instances: Vec<crate::game_config::GameConfig>,
     pub data_folder: PathBuf,
+    pub title_update: Option<PathBuf>,
     pub validation: ssx_gameplay::validate::Policy,
     pub chat: bool,
     pub discovery: Discovery,
@@ -55,6 +56,7 @@ impl Config {
             password: Zeroizing::new(String::new()),
             instances: vec![crate::game_config::GameConfig { spec: default_game(), capacity: None, rounds: None }],
             data_folder: PathBuf::from(crate::rules::DEFAULT_DATA_FOLDER),
+            title_update: None,
             validation: ssx_gameplay::validate::Policy::default(),
             chat: true,
             discovery: Discovery::default(),
@@ -164,7 +166,9 @@ pub fn parse(path: &Path, text: &str) -> Result<Config, ConfigError> {
         config.instances = instances;
     }
     if let Some(d) = raw.data {
-        config.data_folder = crate::rules::parse_data(d, &at)?;
+        let data = crate::rules::parse_data(d, &at)?;
+        config.data_folder = data.folder;
+        config.title_update = data.title_update;
     }
     if let Some(v) = raw.validation {
         config.validation = crate::rules::parse_validation(v, &at)?;
@@ -495,6 +499,15 @@ mod tests {
         assert!(err("[data]\nfolder = \"\"\n").starts_with("server.toml:2:10: folder"));
         assert!(err("[data]\nfolder = \"a\\u0000b\"\n").contains("control characters"));
         assert!(err("[data]\nfolders = \"x\"\n").starts_with("server.toml:2:1"));
+        assert_eq!(d.title_update, None);
+        let t = parse(Path::new("s.toml"), "[data]\ntitle_update = \"/srv/ssx/Title Updates\"\n").expect("valid");
+        assert_eq!(
+            (t.title_update, t.data_folder),
+            (Some(PathBuf::from("/srv/ssx/Title Updates")), PathBuf::from("big"))
+        );
+        assert!(err("[data]\ntitle_update = \"\"\n").starts_with("server.toml:2:16: title_update"));
+        assert!(err("[data]\ntitle_update = \"a\\nb\"\n").contains("control characters"));
+        assert!(err("[data]\ntitle_update = true\n").starts_with("server.toml:2:16"));
         assert!(err("[validation]\nspeed = \"ban\"\n").starts_with("server.toml:2:9: speed = \"ban\""));
         assert!(err("[validation]\nteleport = \"kick\"\n").starts_with("server.toml:2:1"));
         assert!(err("[validation]\nclock = true\n").starts_with("server.toml:2:9"));
