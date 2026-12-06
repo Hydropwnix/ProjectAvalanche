@@ -43,3 +43,28 @@ fn omni_get_going_accepts_every_direction() {
     assert!(!crate::rider::omni_get_going_gesture(Vec2::NEG_Y, Vec2::NEG_Y * 0.5), "a held stick is no edge");
     assert!(!crate::rider::get_going_gesture(Vec2::NEG_Y, Vec2::ZERO), "LeftStick@158 excludes straight back");
 }
+
+#[test]
+fn a_title_update_swaps_the_dpad_under_the_reverse_camera() {
+    use crate::executable::Executable;
+    let theta = 10f32.to_radians();
+    let at = Vec3::new(0.0, 2000.0 * theta.tan() + 1.0, -2000.0);
+    let run = |exe: Executable, reverse: bool, x: f32| {
+        let mut w = world(plane(3000.0, theta));
+        w.tuning.executable = exe;
+        let mut s = moving(&w, at, Vec3::Z, 0.25);
+        s.tricks.classic = true;
+        s.reverse_camera = reverse.then(|| Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        let input = Input { dpad: Vec2::new(x, 0.0), dpad_held: true, ..Input::default() };
+        for _ in 0..40 {
+            step(&mut s, &w, &input, DT_TICKS);
+        }
+        s.traj
+    };
+    let swapped = run(Executable::TITLE_UPDATE_1_02, true, 1.0);
+    assert_eq!(swapped, run(Executable::DISC, true, -1.0), "1.02: right under the reverse camera is the disc's left");
+    assert_eq!(swapped, run(Executable::TITLE_UPDATE_3_02, true, 1.0), "3.02 swaps as 1.02 does");
+    let disc = run(Executable::DISC, true, 1.0);
+    assert!(disc.x < -1.0 && swapped.x > 1.0, "the disc carves right (−X), the update left: {disc} / {swapped}");
+    assert_eq!(run(Executable::TITLE_UPDATE_1_02, false, 1.0), run(Executable::DISC, false, 1.0), "no swap");
+}

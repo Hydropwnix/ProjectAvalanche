@@ -10,6 +10,8 @@ pub const PROFILE_CHUNKS: usize = 11;
 
 pub const LIBRARY_HEADER_LEN: usize = 0x1C;
 
+pub const MAX_FILE_LEN: usize = LIBRARY_HEADER_LEN + PROFILE_BUFFER_SIZE;
+
 pub const PROFILE_HEADER_NAME: &[u8; 16] = b"TXT_PROF_SAVEGR\0";
 
 pub const PROFILE_GROUP_WORD: u32 = 0x49;
@@ -91,8 +93,11 @@ pub fn split(data: &[u8]) -> Result<(Option<Header>, &[u8])> {
             "save: a library-header-sized file without the profile group's name key (TXT_PROF_SAVEGR)",
         ));
     }
-    if data.len() < PROFILE_BUFFER_SIZE {
-        return Err(Error::invalid(format!("save: {} bytes, the profile buffer is {PROFILE_BUFFER_SIZE}", data.len())));
+    if data.len() != PROFILE_BUFFER_SIZE {
+        return Err(Error::invalid(format!(
+            "save: {} bytes, the profile buffer is {PROFILE_BUFFER_SIZE} ({MAX_FILE_LEN} with the save library's header)",
+            data.len()
+        )));
     }
     Ok((None, data))
 }
@@ -194,8 +199,9 @@ impl ProfileFile {
         out
     }
 
-    pub fn write_with_header(&self, header: &Header) -> Vec<u8> {
-        header.wrap(&self.write())
+    pub fn write_headed(&self) -> Vec<u8> {
+        let buffer = self.write();
+        Header::new(&buffer).wrap(&buffer)
     }
 }
 
@@ -238,7 +244,7 @@ mod tests {
         assert_eq!(header.name, *PROFILE_HEADER_NAME);
         assert_eq!(header.group, PROFILE_GROUP_WORD);
         assert_eq!(header.checksum, crc32_ieee(&bytes));
-        let wrapped = file.write_with_header(&header);
+        let wrapped = file.write_headed();
         let (read, buffer) = split(&wrapped).unwrap();
         assert_eq!(read, Some(header));
         assert_eq!(buffer, &bytes[..]);
@@ -263,5 +269,36 @@ mod tests {
         let (read, buffer) = split(&zero).unwrap();
         assert_eq!(read.map(|h| h.checksum), Some(0));
         assert_eq!(buffer, &zero[LIBRARY_HEADER_LEN..]);
+    }
+
+    #[test]
+    fn a_profile_file_is_one_of_two_sizes() {
+        let file = ProfileFile { chunks: (0..11).map(|_| Vec::new()).collect(), tail: Vec::new() };
+        let bare = file.write();
+        let headed = file.write_headed();
+        assert_eq!((bare.len(), headed.len()), (PROFILE_BUFFER_SIZE, MAX_FILE_LEN));
+        assert_eq!(MAX_FILE_LEN, 358_428);
+        for extra in [1, LIBRARY_HEADER_LEN - 1, LIBRARY_HEADER_LEN + 1, 4096] {
+            let mut long = bare.clone();
+            long.resize(PROFILE_BUFFER_SIZE + extra, 0);
+            assert!(split(&long).unwrap_err().to_string().contains("the profile buffer is"), "{extra}");
+        }
+        let grown = ProfileFile { chunks: file.chunks.clone(), tail: vec![1; PROFILE_BUFFER_SIZE] };
+        assert!(grown.write().len() > PROFILE_BUFFER_SIZE);
+        assert!(split(&grown.write()).is_err());
+        assert!(split(&grown.write_headed()).is_err());
+    }
+
+    #[test]
+    fn the_headed_write_is_the_save_librarys_header() {
+        let file = ProfileFile { chunks: (0..11).map(|_| Vec::new()).collect(), tail: Vec::new() };
+        let mut odd = file.write_headed();
+        odd[..16].copy_from_slice(b"SOMETHING ELSE\0\0");
+        odd[0x10..0x1C].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x0C, 0xDE, 0xAD, 0xBE, 0xEF]);
+        let (read, buffer) = split(&odd).unwrap();
+        assert_eq!(read.map(|h| (h.name, h.group)), Some((*b"SOMETHING ELSE\0\0", 0x0C)));
+        let again = ProfileFile::parse(buffer).unwrap().write_headed();
+        assert_eq!(Header::parse(&again[..LIBRARY_HEADER_LEN]).unwrap(), Header::new(&again[LIBRARY_HEADER_LEN..]));
+        assert_eq!(split(&again).unwrap().0.map(|h| h.zero), Some(0));
     }
 }

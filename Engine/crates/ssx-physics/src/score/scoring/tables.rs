@@ -10,9 +10,25 @@ pub struct ScoringTuning {
     pub super_awesome_time: f32,
     pub unlimited_boost_while_awesome: bool,
     pub super_awesome_points_activation: f32,
+    pub rewind_bank_reset: f32,
+    pub continuous_custom_awards_by_dt: bool,
+}
+
+pub const TITLE_UPDATE_REWIND_BANK_RESET: f32 = -5000.0;
+
+pub fn rewind_bank_reset(title_update: bool) -> f32 {
+    if title_update { TITLE_UPDATE_REWIND_BANK_RESET } else { 0.0 }
 }
 
 impl ScoringTuning {
+    pub fn continuous_award(&self, value: f32, dt: f32) -> f32 {
+        if self.continuous_custom_awards_by_dt {
+            value * dt * crate::executable::CONTINUOUS_CUSTOM_AWARD_SCALE
+        } else {
+            value
+        }
+    }
+
     pub fn load(bundle: &Bundle) -> Result<Self> {
         let a = bundle.view("ScoringSceneOp", "ScoringSceneOpAsset")?;
         Ok(Self {
@@ -24,6 +40,9 @@ impl ScoringTuning {
             super_awesome_time: a.f32("SuperAwesomeTime")?,
             unlimited_boost_while_awesome: a.int("UnlimitedBoostWhileAwesome")? != 0,
             super_awesome_points_activation: a.f32("SuperAwesomePointsActivation")?,
+            rewind_bank_reset: rewind_bank_reset(ssx_assets::data_roots::title_update().is_some()),
+            continuous_custom_awards_by_dt: crate::executable::Executable::mounted()
+                .scales_continuous_custom_awards_by_dt(),
         })
     }
 }

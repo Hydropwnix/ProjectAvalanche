@@ -31,6 +31,7 @@ pub fn load_outro(big_root: &Path, character: &str, reaction: i64) -> Result<Int
     let branch_out = ready.actor(ROLE_CHARACTER1).and_then(|a| a.tags.branch_out);
     let controller = sf.name().to_string();
     let entry_blend = bind.entry_blend()?;
+    let camera_entry_blend = bind.camera_entry_blend()?;
     let Binding { bundles, rigs: [rider, heli, camera], .. } = bind;
     Ok(IntroNis {
         binding: binding.to_string(),
@@ -39,6 +40,7 @@ pub fn load_outro(big_root: &Path, character: &str, reaction: i64) -> Result<Int
         jump,
         transition_blend: blend,
         entry_blend,
+        camera_entry_blend,
         branch_out,
         bundles,
         rider,
@@ -66,6 +68,7 @@ pub fn load_heli_pickup_outro(big_root: &Path, character: &str) -> Result<IntroN
     let ready = walk.scene(&start)?;
     let controller = sf.name().to_string();
     let entry_blend = bind.entry_blend()?;
+    let camera_entry_blend = bind.camera_entry_blend()?;
     let Binding { bundles, rigs: [rider, heli, camera], .. } = bind;
     Ok(IntroNis {
         binding: binding.to_string(),
@@ -74,6 +77,7 @@ pub fn load_heli_pickup_outro(big_root: &Path, character: &str) -> Result<IntroN
         ready,
         transition_blend: Blend::cut(),
         entry_blend,
+        camera_entry_blend,
         branch_out: None,
         bundles,
         rider,
@@ -161,6 +165,7 @@ impl HeliGrabBinding {
             jump,
             transition_blend: blend,
             entry_blend: bind.entry_blend()?,
+            camera_entry_blend: bind.camera_entry_blend()?,
             branch_out,
             bundles: bind.bundles.clone(),
             rider,

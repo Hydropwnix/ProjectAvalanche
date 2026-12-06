@@ -9,6 +9,7 @@ pub mod rider;
 pub mod shadow_query;
 pub mod sim;
 mod snapshot;
+pub(crate) use snapshot::blend_rotation;
 pub mod spray;
 pub mod tombstone;
 pub mod track;

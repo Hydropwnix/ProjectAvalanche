@@ -191,10 +191,7 @@ impl Ride {
             let idle = self.last_exec.as_ref().is_none_or(|e| e.rewind.state == RewindState::Idle);
             if let Some(p) = self.course.as_mut() {
                 let time = (self.steps - self.autoplay_waited) as f32 / SIM_HZ;
-                if self.state.start.is_none() {
-                    self.course_start_at = time;
-                }
-                let go = time - self.course_start_at;
+                let go = self.course_clock.go(time, self.state.start.is_some());
                 let c = p.controls(&self.state, &self.session, &self.world, time, go, idle);
                 (self.input, self.tricks, self.r1, self.r2, self.l2) = (c.input, c.tricks, c.r1, 0.0, false);
                 self.r3 = false;
@@ -435,5 +432,47 @@ impl AutoRewind {
 
     fn react(&self, time: f32) -> Option<f32> {
         (time < self.react_until).then_some(self.react_side)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct CourseClock {
+    started_at: f32,
+}
+
+impl CourseClock {
+    pub(super) fn go(&mut self, time: f32, in_start: bool) -> f32 {
+        if !in_start {
+            self.started_at = time;
+        }
+        time - self.started_at
+    }
+
+    pub(super) fn restart(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CourseClock;
+
+    #[test]
+    fn the_go_clock_counts_from_the_level_starts_begin() {
+        let mut c = CourseClock::default();
+        assert_eq!(c.go(0.0, true), 0.0);
+        assert_eq!(c.go(2.0, true), 2.0);
+        assert_eq!(c.go(104.0, false), 0.0);
+        assert_eq!(c.go(106.5, true), 2.5);
+    }
+
+    #[test]
+    fn a_restart_starts_the_go_clock_with_the_players_clock() {
+        let mut c = CourseClock::default();
+        c.go(0.0, true);
+        c.go(104.0, false);
+        c.restart();
+        assert_eq!(c.go(0.0, true), 0.0);
+        assert_eq!(c.go(2.0, true), 2.0);
     }
 }

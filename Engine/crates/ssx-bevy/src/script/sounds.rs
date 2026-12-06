@@ -213,7 +213,7 @@ pub(super) fn play(
     mut sounds: ResMut<ScriptSounds>,
     game: Option<Res<GameAudio>>,
     time: Res<Time<Real>>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&GlobalTransform, crate::model_view::GameCamera3d>,
 ) {
     let s = &mut *sounds;
     s.since += time.delta_secs();

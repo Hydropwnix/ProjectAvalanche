@@ -34,11 +34,23 @@ pub const CLIENT_EVENTS: &[&str] = &[
     "onClientRiderLand",
     "onClientTrick",
     "onClientMarkerHit",
+    "onClientMenuOpen",
+    "onClientMenuClose",
+    "onClientMenuRowInput",
+    "onClientStateChange",
+    "onClientSongEnd",
+    "onClientSettingChange",
+    "onClientCareerResult",
+    "onClientMovieCall",
+    "onClientMovieResult",
+    "onClientAnchorChange",
+    "onClientAction",
 ];
 
 pub struct HostEvent {
     pub name: &'static str,
     pub side: crate::api::Sides,
+    pub api: u32,
     pub params: &'static [crate::api::Param],
 }
 
@@ -46,28 +58,35 @@ const fn arg(name: &'static str, ty: crate::api::Ty) -> crate::api::Param {
     crate::api::Param { name, ty }
 }
 
+pub fn host_event(name: &str, side: crate::host::Side, api: u32) -> Option<&'static HostEvent> {
+    HOST_EVENTS.iter().find(|e| e.name == name && e.side.has(side) && e.api <= api)
+}
+
 pub const HOST_EVENTS: &[HostEvent] = {
     use crate::api::{Sides, Ty};
     const KEY: Ty = Ty::Enum(super::game::keys::BINDABLE);
     const JOIN: Ty = Ty::Int { min: 1, max: 1 << 53 };
     &[
-        HostEvent { name: "onResourceStart", side: Sides::Server, params: &[] },
-        HostEvent { name: "onResourceStop", side: Sides::Server, params: &[] },
+        HostEvent { name: "onResourceStart", side: Sides::Server, api: 1, params: &[] },
+        HostEvent { name: "onResourceStop", side: Sides::Server, api: 1, params: &[] },
         HostEvent {
             name: "onElementDataChange",
             side: Sides::Server,
+            api: 1,
             params: &[arg("key", Ty::Str { max: 128 }), arg("old", Ty::Value), arg("new", Ty::Value)],
         },
         HostEvent {
             name: "onPlayerConnecting",
             side: Sides::Server,
+            api: 1,
             params: &[arg("name", Ty::Str { max: 64 }), arg("keyId", Ty::Str { max: 16 }), arg("join", JOIN)],
         },
-        HostEvent { name: "onPlayerJoin", side: Sides::Server, params: &[] },
-        HostEvent { name: "onPlayerQuit", side: Sides::Server, params: &[arg("reason", Ty::Str { max: 256 })] },
+        HostEvent { name: "onPlayerJoin", side: Sides::Server, api: 1, params: &[] },
+        HostEvent { name: "onPlayerQuit", side: Sides::Server, api: 1, params: &[arg("reason", Ty::Str { max: 256 })] },
         HostEvent {
             name: "onRiderCheckpoint",
             side: Sides::Server,
+            api: 1,
             params: &[
                 arg("checkpoint", Ty::Opt(&Ty::Element)),
                 arg("index", Ty::Int { min: 0, max: 65_535 }),
@@ -77,6 +96,7 @@ pub const HOST_EVENTS: &[HostEvent] = {
         HostEvent {
             name: "onRiderFinish",
             side: Sides::Server,
+            api: 1,
             params: &[
                 arg("clock", Ty::Number { min: 0.0, max: 1.0e9 }),
                 arg("points", Ty::Number { min: 0.0, max: 1.0e12 }),
@@ -86,17 +106,25 @@ pub const HOST_EVENTS: &[HostEvent] = {
         HostEvent {
             name: "onRoundStart",
             side: Sides::Server,
+            api: 1,
             params: &[arg("round", Ty::Int { min: 0, max: 65_535 }), arg("drop", Ty::Str { max: 256 })],
         },
-        HostEvent { name: "onRoundEnd", side: Sides::Server, params: &[arg("round", Ty::Int { min: 0, max: 65_535 })] },
+        HostEvent {
+            name: "onRoundEnd",
+            side: Sides::Server,
+            api: 1,
+            params: &[arg("round", Ty::Int { min: 0, max: 65_535 })],
+        },
         HostEvent {
             name: "onMarkerHit",
             side: Sides::Server,
+            api: 1,
             params: &[arg("rider", Ty::Element), arg("forward", Ty::Bool)],
         },
         HostEvent {
             name: "onPlayerTriggerInvalidEvent",
             side: Sides::Server,
+            api: 1,
             params: &[
                 arg("eventName", Ty::Str { max: 128 }),
                 arg("isAdded", Ty::Bool),
@@ -107,12 +135,19 @@ pub const HOST_EVENTS: &[HostEvent] = {
         HostEvent {
             name: "onPlayerEventFlood",
             side: Sides::Server,
+            api: 1,
             params: &[arg("dropped", Ty::Int { min: 1, max: 1 << 53 })],
         },
-        HostEvent { name: "onResourcePreStart", side: Sides::Server, params: &[arg("resource", Ty::Str { max: 64 })] },
+        HostEvent {
+            name: "onResourcePreStart",
+            side: Sides::Server,
+            api: 1,
+            params: &[arg("resource", Ty::Str { max: 64 })],
+        },
         HostEvent {
             name: "onResourceStateChange",
             side: Sides::Server,
+            api: 1,
             params: &[
                 arg("resource", Ty::Str { max: 64 }),
                 arg("old", Ty::Enum(super::STATES)),
@@ -122,36 +157,127 @@ pub const HOST_EVENTS: &[HostEvent] = {
         HostEvent {
             name: "onPlayerResourceStart",
             side: Sides::Server,
+            api: 1,
             params: &[arg("resource", Ty::Str { max: 64 })],
         },
         HostEvent {
             name: "onShutdown",
             side: Sides::Server,
+            api: 1,
             params: &[arg("roundEndSecs", Ty::Int { min: 0, max: 600 })],
         },
-        HostEvent { name: "onClientResourceStart", side: Sides::Client, params: &[] },
-        HostEvent { name: "onClientResourceStop", side: Sides::Client, params: &[] },
+        HostEvent { name: "onClientResourceStart", side: Sides::Client, api: 1, params: &[] },
+        HostEvent { name: "onClientResourceStop", side: Sides::Client, api: 1, params: &[] },
         HostEvent {
             name: "onClientElementDataChange",
             side: Sides::Client,
+            api: 1,
             params: &[arg("key", Ty::Str { max: 128 }), arg("old", Ty::Value), arg("new", Ty::Value)],
         },
-        HostEvent { name: "onClientRender", side: Sides::Client, params: &[] },
-        HostEvent { name: "onClientKey", side: Sides::Client, params: &[arg("key", KEY), arg("down", Ty::Bool)] },
+        HostEvent { name: "onClientRender", side: Sides::Client, api: 1, params: &[] },
+        HostEvent {
+            name: "onClientKey",
+            side: Sides::Client,
+            api: 1,
+            params: &[arg("key", KEY), arg("down", Ty::Bool)],
+        },
         HostEvent {
             name: "onClientRiderLand",
             side: Sides::Client,
+            api: 1,
             params: &[arg("airTime", Ty::Number { min: 0.0, max: 1.0e6 }), arg("bail", Ty::Bool)],
         },
         HostEvent {
             name: "onClientTrick",
             side: Sides::Client,
+            api: 1,
             params: &[arg("name", Ty::Str { max: 128 }), arg("points", Ty::Number { min: -1.0e12, max: 1.0e12 })],
         },
         HostEvent {
             name: "onClientMarkerHit",
             side: Sides::Client,
+            api: 1,
             params: &[arg("rider", Ty::Element), arg("forward", Ty::Bool)],
+        },
+        HostEvent {
+            name: "onClientMenuOpen",
+            side: Sides::Client,
+            api: 2,
+            params: &[arg("page", Ty::Str { max: 64 })],
+        },
+        HostEvent { name: "onClientMenuClose", side: Sides::Client, api: 2, params: &[] },
+        HostEvent {
+            name: "onClientMenuRowInput",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("page", Ty::Str { max: 64 }),
+                arg("row", Ty::Str { max: 64 }),
+                arg("dx", Ty::Number { min: -1.0e4, max: 1.0e4 }),
+                arg("dy", Ty::Number { min: -1.0e4, max: 1.0e4 }),
+                arg("kind", Ty::Enum(&["drag", "stick"])),
+            ],
+        },
+        HostEvent {
+            name: "onClientStateChange",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("state", Ty::Enum(super::game::state::STATES)),
+                arg("old", Ty::Enum(super::game::state::STATES)),
+            ],
+        },
+        HostEvent { name: "onClientSongEnd", side: Sides::Client, api: 2, params: &[arg("id", Ty::Str { max: 256 })] },
+        HostEvent {
+            name: "onClientSettingChange",
+            side: Sides::Client,
+            api: 2,
+            params: &[arg("name", Ty::Str { max: 128 }), arg("value", Ty::Value)],
+        },
+        HostEvent {
+            name: "onClientCareerResult",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("id", Ty::Int { min: 1, max: 1 << 53 }),
+                arg("ok", Ty::Bool),
+                arg("value", Ty::Opt(&Ty::Number { min: -1.0e15, max: 1.0e15 })),
+                arg("reason", Ty::Opt(&Ty::Str { max: 256 })),
+            ],
+        },
+        HostEvent {
+            name: "onClientMovieCall",
+            side: Sides::Client,
+            api: 2,
+            params: &[arg("movie", Ty::Str { max: 256 }), arg("name", Ty::Str { max: 128 }), arg("...", Ty::Value)],
+        },
+        HostEvent {
+            name: "onClientMovieResult",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("id", Ty::Int { min: 1, max: 1 << 53 }),
+                arg("ok", Ty::Bool),
+                arg("value", Ty::Value),
+                arg("reason", Ty::Opt(&Ty::Str { max: 256 })),
+            ],
+        },
+        HostEvent {
+            name: "onClientAnchorChange",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("movie", Ty::Str { max: 256 }),
+                arg("path", Ty::Str { max: 256 }),
+                arg("anchor", Ty::Opt(&Ty::Record("ScreenAnchor"))),
+                arg("reason", Ty::Opt(&Ty::Str { max: 256 })),
+            ],
+        },
+        HostEvent {
+            name: "onClientAction",
+            side: Sides::Client,
+            api: 2,
+            params: &[arg("action", Ty::Str { max: 64 }), arg("down", Ty::Bool)],
         },
     ]
 };

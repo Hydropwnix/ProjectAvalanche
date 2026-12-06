@@ -103,6 +103,7 @@ pub const FINISH_MESSAGE_HOLD_S: f32 = 1.0;
 pub struct EventInputs {
     pub dt_s: f32,
     pub rewinding: bool,
+    pub rewind_held: Option<f32>,
     pub player_y: f32,
     pub touching_end: bool,
     pub health: f32,
@@ -115,6 +116,7 @@ pub struct EventInputs {
     pub geotag_count: u32,
     pub last_safe_ground: [f32; 3],
     pub rewind_enabled: bool,
+    pub janked: bool,
 }
 
 pub const MAX_RACERS: usize = 6;
@@ -135,12 +137,18 @@ pub struct RacerProgress {
     pub finish_ms: Option<u32>,
     pub points: f32,
     pub clock_ms: u32,
+    pub descent: f32,
+    pub descent_lead: f32,
 }
 
 impl Default for RacerProgress {
     fn default() -> Self {
-        Self { split: -1, progress: 0.0, finish_ms: None, points: 0.0, clock_ms: 0 }
+        Self { split: -1, progress: 0.0, finish_ms: None, points: 0.0, clock_ms: 0, descent: 0.0, descent_lead: 0.0 }
     }
+}
+
+pub fn split_gap(clock_ms: f32, start: f32, me: f32, low: f32) -> (bool, f32) {
+    if me < low { (true, clock_ms / (start - me) * (low - me)) } else { (false, clock_ms / (start - low) * (me - low)) }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -153,6 +161,7 @@ pub struct EventUpdate {
     pub looped: bool,
     pub rewind_enabled: Option<bool>,
     pub ghost_clock_ms: Option<u32>,
+    pub hint: crate::death::HintWrites,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -207,6 +216,7 @@ pub struct EventManager {
     pub split_times: Vec<(i32, u32)>,
     pub progress: f32,
     pub finish_ms: Option<u32>,
+    pub split_gap: f32,
     pub crossed_finish_line: bool,
     pub finish_message: Option<FinishMessage>,
     pub track_finished: bool,
@@ -292,7 +302,7 @@ impl EventManager {
         timer.rewinding = false;
         self.clock.clear();
         self.ghost_clock.clear();
-        (self.split, self.progress, self.finish_ms) = (-1, 0.0, None);
+        (self.split, self.progress, self.finish_ms, self.split_gap) = (-1, 0.0, None, 0.0);
         self.split_times.clear();
         self.finish_message = None;
         self.hud_feed.loop_restarts = self.hud_feed.loop_restarts.wrapping_add(1);

@@ -7,9 +7,13 @@ use ssx_formats::speech::{ctx::Contexts, evt::EventSystem, gas::GasFile, kwd::Ke
 
 pub mod context;
 pub mod game;
+pub mod game_vars;
+pub mod hazard;
 pub mod launch;
 pub mod module;
 pub mod pause;
+pub mod rivals;
+pub mod timers;
 pub mod vars;
 pub mod vm;
 
@@ -143,6 +147,37 @@ pub fn drop_audio_game_info(big_root: &Path, drop_key: u32) -> Result<Option<[i3
     })
 }
 
+pub fn lighting_audio_game_info(big_root: &Path) -> Result<game_vars::LightingAudio> {
+    use ssx_formats::attrib::Value;
+    const CLASS: u32 = 0x2306_91A5;
+    const CONDITION: u32 = 0xCB06_8FC4;
+    const SKY: u32 = 0x42E5_3C8A;
+    const TIME: u32 = 0x635F_A50A;
+    crate::vault_db::with_all_db(big_root, |db| {
+        let mut table = std::collections::BTreeMap::new();
+        for (key, _) in db.collections_of_all(CLASS) {
+            let fields = db.fields(CLASS, key)?;
+            let field = |k: u32| fields.iter().find(|f| f.key == k);
+            let Some(condition) = field(CONDITION)
+                .and_then(|f| crate::vault_db::refs(&f.data).first().map(|r| r.collection))
+                .filter(|&c| c != 0)
+            else {
+                continue;
+            };
+            let int = |k: u32| match field(k).and_then(|f| crate::vault_db::single(&f.data)) {
+                Some(Value::Int32(x)) => *x,
+                _ => 0,
+            };
+            // PORT(choice): when two records name one condition with different values, which only a third-party
+            // package's records can (the disc's and the official packages' agree), the first in the database's
+            // priority order wins (a package's above the disc's, as `Db::find` takes a collection); the console's walk
+            // (0x824F93B8) keeps the last match in its class table's order, which no data of the console ever decides.
+            table.entry(condition).or_insert((int(SKY), int(TIME)));
+        }
+        Ok(game_vars::LightingAudio(table))
+    })
+}
+
 fn drop_vars(v: &mut Vars, w: &[i32; 27]) {
     for (var, word) in [(91, 0x1A), (92, 0x10), (93, 0xF), (94, 0xE), (95, 0xD), (96, 10), (97, 5), (98, 3)]
         .into_iter()
@@ -171,6 +206,7 @@ pub struct SpeechSetup {
     pub kind: game::EventKind,
     pub deadly_descent: bool,
     pub rng: SpeechRandom,
+    pub race: game::GameInfoRace,
     pub random: Source,
     pub drop_info: Option<[i32; 27]>,
 }
@@ -270,11 +306,14 @@ impl Speech {
                 if set.is_empty() { "none set".into() } else { set.join(" ") }
             ));
         }
+        let mut game = SpeechGame::new(pilot_flag(setup.pilot_id), setup.rider_id, 2, setup.kind);
+        game.names = rivals::RivalNames::load(big_root)?;
+        game.race = setup.race.clone();
         Ok(Self {
             vars: v,
             contexts,
             module,
-            game: SpeechGame::new(pilot_flag(setup.pilot_id), setup.rider_id, 2, setup.kind),
+            game,
             rng: setup.rng.clone(),
             random: setup.random.clone(),
             voices: (0..VOICES.len()).map(|_| Voice::default()).collect(),
@@ -448,12 +487,16 @@ impl Speech {
         ));
     }
 
-    pub fn race_start(&mut self, time: f32, bots: i32) {
-        self.game.race_start(&mut self.vars, time, bots, &mut self.events);
+    pub fn race_start(&mut self, time: f32) {
+        self.game.race_start(&mut self.vars, time, &mut self.events);
     }
 
     pub fn death(&mut self, c: &game::DeathCauses) {
         self.game.death(&mut self.vars, c, &mut self.events);
+    }
+
+    pub fn hazard(&mut self, advice: hazard::Advice, parameter: u32, reverse_camera: bool) {
+        self.game.hazard(advice, parameter, reverse_camera, &mut self.events);
     }
 
     pub fn crash(&mut self, start: bool) {
@@ -464,8 +507,41 @@ impl Speech {
         self.game.trick_message(&mut self.vars, time, m);
     }
 
-    pub fn run_end(&mut self, end: &ssx_rules::results::RunEnd, bots: i32) {
-        self.game.run_end(&mut self.vars, end, bots, &mut self.events);
+    pub fn restart(&mut self) {
+        self.game.restart();
+        self.vars.restart();
+        self.log.push(format!(
+            "{:.3} restart: the delayed calls dropped, the previous attempt's code {}",
+            self.time, self.game.previous_cause
+        ));
+    }
+
+    pub fn collision(&mut self, m: &game::CollisionMsg) {
+        self.game.collision(&mut self.vars, m, &mut self.events);
+    }
+
+    pub fn split(&mut self, time: f32) {
+        self.game.split(time);
+    }
+
+    pub fn rival_joined(&mut self, audio: u32, character: u32) {
+        self.game.rival_joined(audio, character);
+    }
+
+    pub fn rival_progress(&mut self, audio: u32, descent: f32) {
+        self.game.rival_progress(audio, descent);
+    }
+
+    pub fn rivals_removed(&mut self) {
+        self.game.rivals_removed();
+    }
+
+    pub fn passing(&mut self, m: &game::PassingMsg) {
+        self.game.passing(m, &mut self.events);
+    }
+
+    pub fn run_end(&mut self, end: &ssx_rules::results::RunEnd) {
+        self.game.run_end(&mut self.vars, end, &mut self.events);
     }
 
     pub fn set_game_var(&mut self, var: i32, value: i32) {

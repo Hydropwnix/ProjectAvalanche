@@ -79,41 +79,7 @@ pub struct HeliJumpUpdate {
     pub outro: bool,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct GrabOutros(Arc<std::sync::Mutex<GrabRead>>);
-
-#[derive(Debug, Default)]
-enum GrabRead {
-    #[default]
-    NotStarted,
-    Reading(std::thread::JoinHandle<Result<crate::outro::HeliGrabOutros>>),
-    Read(Result<Arc<crate::outro::HeliGrabOutros>, String>),
-}
-
-impl GrabOutros {
-    fn start(&self, big_root: PathBuf, event: String, character: String) -> Result<()> {
-        let mut g = self.0.lock().map_err(|_| anyhow::anyhow!("the heli grab's outros: a reader panicked"))?;
-        if matches!(*g, GrabRead::NotStarted) {
-            let read = move || crate::outro::prepare_heli_grab(&big_root, &event, &character);
-            *g = GrabRead::Reading(std::thread::Builder::new().name("heli-grab-outros".into()).spawn(read)?);
-        }
-        Ok(())
-    }
-
-    fn take(&self, big_root: &Path, event: &str, character: &str) -> Result<Arc<crate::outro::HeliGrabOutros>> {
-        let mut g = self.0.lock().map_err(|_| anyhow::anyhow!("the heli grab's outros: a reader panicked"))?;
-        let read = match std::mem::take(&mut *g) {
-            GrabRead::NotStarted => crate::outro::prepare_heli_grab(big_root, event, character).map(Arc::new),
-            GrabRead::Reading(t) => match t.join() {
-                Ok(r) => r.map(Arc::new),
-                Err(_) => Err(anyhow::anyhow!("the heli grab's outros: their reader panicked")),
-            },
-            GrabRead::Read(r) => r.map_err(|e| anyhow::anyhow!(e)),
-        };
-        *g = GrabRead::Read(read.as_ref().map(Arc::clone).map_err(|e| format!("{e:#}")));
-        read
-    }
-}
+pub type GrabOutros = super::read_ahead::ReadAhead<Arc<crate::outro::HeliGrabOutros>>;
 
 #[derive(Clone, Debug)]
 pub struct HeliJump {
@@ -146,7 +112,9 @@ impl HeliJump {
     }
 
     pub fn read_outro_ahead(&mut self) -> Result<()> {
-        self.grab.start(self.big_root.clone(), self.event.clone(), self.character.clone())
+        let (root, event, character) = (self.big_root.clone(), self.event.clone(), self.character.clone());
+        self.grab
+            .start("heli-grab-outros", move || crate::outro::prepare_heli_grab(&root, &event, &character).map(Arc::new))
     }
 
     pub fn restart(&mut self) {
@@ -204,7 +172,7 @@ impl HeliJump {
         ev: &EventManager,
         effects: &[(String, crate::objectives::Effect)],
         intercept_before: Intercept,
-        next_dt: f32,
+        dt: f32,
     ) -> Result<HeliJumpUpdate> {
         use crate::objectives::Effect;
         let mut out = HeliJumpUpdate {
@@ -223,7 +191,9 @@ impl HeliJump {
         {
             use crate::outro::{game_mode, track_end_reaction};
             let reaction = ev.built.as_ref().and_then(|r| track_end_reaction(game_mode(&self.event), r));
-            let outros = self.grab.take(&self.big_root, &self.event, &self.character)?;
+            let outros = self
+                .grab
+                .take(|| crate::outro::prepare_heli_grab(&self.big_root, &self.event, &self.character).map(Arc::new))?;
             let assets =
                 outros.get(reaction).with_context(|| format!("no heli grab outro for reaction {reaction:?}"))?;
             let mut r = crate::outro::start_at(w, assets.clone(), END_LOCATION, s.level_start)?;
@@ -235,7 +205,7 @@ impl HeliJump {
             self.outro = Some(assets);
             out.outro = true;
         }
-        self.prepare_takeoff(s, w, next_dt);
+        self.prepare_takeoff(s, w, dt);
         Ok(out)
     }
 }

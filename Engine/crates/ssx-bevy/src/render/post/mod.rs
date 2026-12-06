@@ -33,7 +33,7 @@ pub struct GamePostCamera;
 #[allow(dead_code)]
 pub struct PostStatus(pub String);
 
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct PostUniform {
     pub hable_a: Vec4,
     pub hable_b: Vec4,
@@ -44,7 +44,6 @@ pub struct PostUniform {
     pub blur_v_samples: Vec4,
     pub blur_v_offsets: Vec4,
     pub sizes: UVec4,
-    pub grade: Vec4,
 }
 
 #[derive(Resource, Clone, ExtractResource)]
@@ -60,12 +59,16 @@ pub struct PostSettings {
 // 1080 on the development laptop's Arc iGPU: bloom off 0.18 ms less GPU and 0.39 ms a frame, FXAA off 0.24–0.27 ms
 // less GPU); off, the bloom is the chain's own no-bloom path (a lighting preset's `bloom.z` = 0: no threshold or blur
 // passes, no bloom in the tone map, no particle bloom) and the composite reads the tone-mapped frame without FXAA. The
-// Post-Processing switch (`post`) turns off the chain's look passes together — the bloom, the FXAA and the colour cube
-// (the composite takes the tone-mapped values as an identity cube would) — and keeps everything that shows the player
-// something: the exposure and the tone map, the survival overlays (the thin-air, cold and physical-damage vignettes
-// of `world_entity_controllers_default.lua`'s post-FX tracks), the pulse goggles' TOPOGRID, the particles and the LDR
-// translucents (the ghosts, the helicopter's windows, the geotags), all drawn in the chain. The console always drew
-// the whole chain (FXAA forced on by FUN_82FD08B0).
+// Post-Processing switch (`post`) turns the bloom and the FXAA off together and nothing else: it keeps everything the
+// player can see in play, drawn as the game draws it — the exposure and the tone map, the colour cube, the survival
+// overlays (the thin-air, cold and physical-damage vignettes of `world_entity_controllers_default.lua`'s post-FX
+// tracks), the pulse goggles' TOPOGRID, the particles and the LDR translucents (the ghosts, the helicopter's windows,
+// the geotags). Until 2026-12-06 it dropped the colour cube too, and a night drop's darkness with it: Snake Bite's
+// Survive It with the head lamp out measured a mean scene grey of 13.4 / 18.6 / 28.1 at three spots against the
+// game's 2.0 / 4.5 / 10.8 (the original 2.6 / 3.8 / 8.1): what the player could see was not the game's. The cube costs
+// next to nothing: 1280 × 720 on the development laptop's Arc iGPU, `--benchmark alps whitehorn` twice each, the post
+// pass 1.25 → 1.28 ms on alps and 1.20 → 1.23 ms on whitehorn with the cube kept, within the runs' own spread. The
+// console always drew the whole chain (FXAA forced on by FUN_82FD08B0).
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct PostLevels {
@@ -137,7 +140,7 @@ pub fn env_is(key: &str, value: &str) -> bool {
     std::env::var(key).is_ok_and(|v| v.eq_ignore_ascii_case(value))
 }
 
-fn hable(x: f32, [a, b, c, d, e, f]: [f32; 6]) -> f32 {
+pub(crate) fn hable(x: f32, [a, b, c, d, e, f]: [f32; 6]) -> f32 {
     ((x * (a * x + c * b) + d * e) / (x * (a * x + b) + d * f)) - e / f
 }
 
@@ -183,7 +186,6 @@ pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool) -> 
         blur_h_offsets: ho,
         blur_v_samples: vs,
         blur_v_offsets: vo,
-        grade: Vec4::X,
         ..Default::default()
     };
     lighting_constants(l, &mut uniform);

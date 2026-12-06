@@ -3,6 +3,10 @@ use super::*;
 pub trait MusicSource: Send {
     fn render(&mut self, out: &mut [f32]);
 
+    fn render_pathfinder(&mut self, out: &mut [f32]) {
+        out.fill(0.0);
+    }
+
     fn finished(&self) -> bool {
         false
     }
@@ -16,8 +20,7 @@ pub struct OutputMix {
     pub music: Option<Box<dyn MusicSource>>,
     pub music_tail: Option<Box<dyn MusicSource>>,
     music_rate: u32,
-    resampler: crate::sfx_mixer::StreamResampler,
-    tail_resampler: crate::sfx_mixer::StreamResampler,
+    resamplers: [crate::sfx_mixer::StreamResampler; 4],
     pub sfx: Option<SfxEngine>,
     pub music_volume: f32,
     pub sfx_volume: f32,
@@ -32,8 +35,9 @@ impl OutputMix {
             music,
             music_tail: None,
             music_rate,
-            resampler: crate::sfx_mixer::StreamResampler::new(music_rate, crate::sfx_aems::MIXER_RATE),
-            tail_resampler: crate::sfx_mixer::StreamResampler::new(music_rate, crate::sfx_aems::MIXER_RATE),
+            resamplers: std::array::from_fn(|_| {
+                crate::sfx_mixer::StreamResampler::new(music_rate, crate::sfx_aems::MIXER_RATE)
+            }),
             sfx,
             music_volume: 1.0,
             sfx_volume: 1.0,
@@ -80,13 +84,18 @@ impl OutputMix {
             }
             return;
         }
-        for (m, r) in [(&mut self.music, &mut self.resampler), (&mut self.music_tail, &mut self.tail_resampler)] {
-            if let Some(m) = m.as_mut() {
-                self.scratch.resize(out.len(), 0.0);
-                r.render(&mut self.scratch, &mut |b| m.render(b));
-                for (o, x) in out.iter_mut().zip(&self.scratch) {
-                    *o += x * self.music_volume;
-                }
+        let [r0, r1, r2, r3] = &mut self.resamplers;
+        let (scratch, volume) = (&mut self.scratch, self.music_volume);
+        for (m, (musicbox, pathfinder)) in [(&mut self.music, (r0, r2)), (&mut self.music_tail, (r1, r3))] {
+            let Some(m) = m.as_mut() else { continue };
+            scratch.resize(out.len(), 0.0);
+            musicbox.render(scratch, &mut |b| m.render(b));
+            for (o, x) in out.iter_mut().zip(scratch.iter()) {
+                *o += x * volume;
+            }
+            pathfinder.render(scratch, &mut |b| m.render_pathfinder(b));
+            for (o, x) in out.iter_mut().zip(scratch.iter()) {
+                *o += x * volume;
             }
         }
     }

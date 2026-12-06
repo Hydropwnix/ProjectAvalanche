@@ -165,7 +165,7 @@ impl Profile {
         }
         if cost > 0 {
             self.purchased.insert(drop);
-            self.add_credits(-cost, true);
+            self.spend(cost);
         }
         Ok(cost)
     }
@@ -186,21 +186,35 @@ impl Profile {
     }
 }
 
-pub fn update_rider_level(stats: &mut RiderStats, thresholds: &[i64], prices: &[i64]) -> (i64, i64) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelRow {
+    pub lo: i64,
+    pub hi: i64,
+    pub stop: bool,
+}
+
+pub fn level_row(stats: &RiderStats, thresholds: &[i64], prices: &[i64], i: usize) -> LevelRow {
     let n = thresholds.len();
     let price = |i: usize| prices.get(i).copied().unwrap_or(0);
-    let (money, purchased) = (stats.money_earned, stats.max_purchased_level);
+    let purchased = stats.max_purchased_level;
+    let mut hi = thresholds.get(i).copied().unwrap_or(0);
+    let mut lo = if i == 0 { 0 } else { thresholds.get(i - 1).copied().unwrap_or(0) };
+    let gate = i + 1 < n && price(i + 1) != 0;
+    let stop = i + 1 >= n || (gate && purchased < i as i64 + 1);
+    let shifted = purchased >= 1 && i as i64 >= purchased - 1 && (price(i) != 0 || gate);
+    if shifted {
+        hi += stats.next_level_offset;
+        lo += stats.next_level_offset;
+    }
+    LevelRow { lo, hi, stop }
+}
+
+pub fn update_rider_level(stats: &mut RiderStats, thresholds: &[i64], prices: &[i64]) -> (i64, i64) {
+    let price = |i: usize| prices.get(i).copied().unwrap_or(0);
+    let money = stats.money_earned;
     let (mut level, mut percent) = (0, 0);
-    for i in 0..n {
-        let mut hi = thresholds[i];
-        let mut lo = if i == 0 { 0 } else { thresholds[i - 1] };
-        let gate = i + 1 < n && price(i + 1) != 0;
-        let stop = i + 1 == n || (gate && purchased < i as i64 + 1);
-        let shifted = purchased >= 1 && i as i64 >= purchased - 1 && (price(i) != 0 || gate);
-        if shifted {
-            hi += stats.next_level_offset;
-            lo += stats.next_level_offset;
-        }
+    for i in 0..thresholds.len() {
+        let LevelRow { lo, hi, stop } = level_row(stats, thresholds, prices, i);
         if money <= hi || stop {
             if !stop && hi != lo {
                 percent = ((money - lo) * 100 / (hi - lo)).min(100);
@@ -246,7 +260,7 @@ impl Profile {
         if price > self.credits() {
             return Err(PurchaseError::NotEnoughCredits { cost: price, credits: self.credits() });
         }
-        self.add_credits(-price, true);
+        self.spend(price);
         let stats = self.riders.entry(rider).or_default();
         update_rider_level(stats, &rules.level_thresholds, &rules.level_prices);
         stats.max_purchased_level = level;

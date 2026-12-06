@@ -93,7 +93,10 @@ impl Launcher {
                     };
                 }
                 if let Some(release) = self.update.available().filter(|r| r.reinstall.is_empty()) {
-                    let line = format!("A new version, v{}, is available: Extras, Updates.", release.version);
+                    let line = match crate::update::managed_by_recomplauncher() {
+                        true => format!("A new version, v{}, is out: update it in RecompLauncher.", release.version),
+                        false => format!("A new version, v{}, is available: Extras, Updates.", release.version),
+                    };
                     return HeroText {
                         title,
                         line: (line, theme::CYAN_SOFT),
@@ -101,13 +104,7 @@ impl Launcher {
                         enabled: true,
                     };
                 }
-                if let [first, rest @ ..] = self.program_missing.as_slice() {
-                    let line = match rest.len() {
-                        0 => format!("This installation lacks {first}: repair it in Extras, Updates."),
-                        more => format!(
-                            "This installation lacks {first} and {more} more files: repair it in Extras, Updates."
-                        ),
-                    };
+                if let Some(line) = repair_line(&self.program_missing) {
                     return HeroText {
                         title,
                         line: (line, theme::WARN),
@@ -152,7 +149,11 @@ impl Launcher {
                     true => format!("Server running on port {}.", self.settings.host.port),
                     false => "Server: off.".to_owned(),
                 };
-                format!("Host a server for friends. {server}")
+                let profile = match self.profiles.active() {
+                    Some((_, name)) => format!("Profile {}. ", crate::profile_list::shown_name(name)),
+                    None => String::new(),
+                };
+                format!("{profile}Host a server for friends. {server}")
             }
             Page::Content => {
                 let mods = self.mods.snapshot.as_ref().map_or(0, |s| s.rows.iter().filter(|r| r.enabled).count());
@@ -207,10 +208,12 @@ impl Launcher {
                 self.enter_page = true;
             }
         }
+        let profile = self.profiles.active().map(|(_, name)| crate::profile_list::shown_name(name));
         let hero = Hero {
             title: words.title,
             line: (&words.line.0, words.line.1),
             tab: words.tab,
+            profile: profile.as_deref().filter(|_| self.data_ready),
             hovered: response.hovered() || response.has_focus() || forced.as_deref() == Some("hero"),
             enabled: words.enabled,
         };
@@ -227,5 +230,38 @@ impl Launcher {
             let text = self.tile_line(page);
             tiles::tile(&painter, l, rect, self.gallery.get(slot), &Tile { icon, title, text: &text, hovered });
         }
+    }
+}
+
+fn repair_line(missing: &[&str]) -> Option<String> {
+    let needed: Vec<&str> = missing.iter().copied().filter(|n| !crate::update::install::is_tool(n)).collect();
+    let (first, rest) = needed.split_first()?;
+    Some(match rest.len() {
+        0 => format!("This installation lacks {first}: repair it in Extras, Updates."),
+        1 => format!("This installation lacks {first} and 1 more file: repair it in Extras, Updates."),
+        more => format!("This installation lacks {first} and {more} more files: repair it in Extras, Updates."),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::update::install::{TOOLS, decoder_name, game_name};
+
+    #[test]
+    fn only_a_missing_program_turns_the_hero_to_a_repair() {
+        assert_eq!(
+            repair_line(&[game_name()]),
+            Some(format!("This installation lacks {}: repair it in Extras, Updates.", game_name()))
+        );
+        let mixed = [TOOLS[0], decoder_name(), TOOLS[4], game_name()];
+        assert_eq!(
+            repair_line(&mixed),
+            Some(format!("This installation lacks {} and 1 more file: repair it in Extras, Updates.", decoder_name()))
+        );
+        assert_eq!(repair_line(&TOOLS), None);
+        assert_eq!(repair_line(&TOOLS[1..3]), None);
+        assert_eq!(repair_line(&TOOLS[4..]), None);
+        assert_eq!(repair_line(&[]), None);
     }
 }

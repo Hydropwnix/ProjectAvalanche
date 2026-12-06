@@ -80,12 +80,6 @@ fn read_password(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-pub fn stored_player_name() -> Option<String> {
-    use ssx_ui::game::fe::ava::port_settings::{PortSettings, read_file};
-    let path = ssx_assets::setup::app_dir().join("settings.json");
-    read_file(&path).ok().and_then(|m| PortSettings::from_json(&serde_json::Value::Object(m)).0.player_name)
-}
-
 pub fn spec_of(connect: &NetConnect, name: String) -> Result<JoinSpec, String> {
     let address = ServerAddress::parse(connect.server.trim(), Some(ssx_net_proto::DEFAULT_PORT))
         .map_err(|e| format!("the server {}: {e}", connect.server))?;
@@ -104,7 +98,9 @@ impl NetSession {
         let settings = crate::shell::session_content::stored_resource_settings();
         let (with, slot) = crate::shell::session_content::resource_join(big_root, &app_dir, settings);
         let (progress, options) = (with.progress.clone(), with.options.clone());
-        let req = JoinRequest { address: spec.address, name: spec.name, password: spec.password, app_dir };
+        let title_update = ssx_ui::game::fe::ava::browser::title_update_source();
+        let req =
+            JoinRequest { address: spec.address, name: spec.name, password: spec.password, app_dir, title_update };
         let task = JoinTask::spawn(req, spec.key, with).map_err(|e| format!("the join's thread: {e}"))?;
         info!("network: joining {server}");
         let joining = Some(Joining { slot, progress, options, shown: None });
@@ -342,6 +338,13 @@ pub fn drive(
             Some(Err(f)) => {
                 log_blocklists(s.joining.as_ref());
                 let why = format!("could not join {}: {}", s.server, f.text);
+                let why = match &f.title_update {
+                    Some(block) => {
+                        warn!("network: {why}");
+                        ssx_ui::game::fe::ava::browser::title_update_text(&mut ui.0.loc, block)
+                    }
+                    None => why,
+                };
                 end_refused(s, &mut live, Some(why), f.refusal, &mut commands)
             }
             None => {}

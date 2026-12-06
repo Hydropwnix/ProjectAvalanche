@@ -75,7 +75,7 @@ pub(super) fn feed_step(
         l.fed = ride.steps;
         if paused_frame {
             l.feed.camera = cams.iter().next().map(|(c, t)| hud_camera(c, t));
-            l.feed.paused_frame(&mut ui.0, &ride.state, &ride.session, ride.world());
+            l.feed.paused_frame(&mut ui.0, &ride.state, &ride.session);
             ui.0.tutorial_paused_frame(&ride.session);
         }
         return;

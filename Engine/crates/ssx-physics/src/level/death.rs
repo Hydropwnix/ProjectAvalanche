@@ -111,6 +111,19 @@ pub struct DeathTimer {
     pub rewind_time: f32,
     pub rewinding: bool,
     pub hint: bool,
+    pub ui: HintWrites,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HintWrites {
+    pub shown: bool,
+    pub enabled: Option<bool>,
+}
+
+impl HintWrites {
+    fn show(&mut self) {
+        (self.shown, self.enabled) = (true, Some(true));
+    }
 }
 
 pub const DEATH_VOLUME_REWIND_WINDOW_S: f32 = 4.0;
@@ -124,7 +137,14 @@ pub enum DeathTimerEvent {
 
 impl Default for DeathTimer {
     fn default() -> Self {
-        DeathTimer { remaining: -1.0, length: 0.0, rewind_time: 0.0, rewinding: false, hint: false }
+        DeathTimer {
+            remaining: -1.0,
+            length: 0.0,
+            rewind_time: 0.0,
+            rewinding: false,
+            hint: false,
+            ui: HintWrites::default(),
+        }
     }
 }
 
@@ -136,20 +156,34 @@ impl DeathTimer {
         let t = if msg.by_death_volume { DEATH_VOLUME_REWIND_WINDOW_S } else { 0.0 };
         (self.remaining, self.length) = (t, t);
         if rewind_enabled && rewinds_left > 0 && self.length > 0.0 && hint_allowed {
-            self.hint = true;
+            self.show_hint();
         }
+    }
+
+    fn show_hint(&mut self) {
+        self.hint = true;
+        self.ui.show();
+    }
+
+    fn set_hint(&mut self, on: bool) {
+        self.hint = on;
+        self.ui.enabled = Some(on);
+    }
+
+    pub fn end_failed(&mut self) {
+        self.set_hint(false);
     }
 }
 
 impl DeathTimer {
-    pub fn update(&mut self, dt_s: f32, rewinding: bool) -> DeathTimerEvent {
+    pub fn update(&mut self, dt_s: f32, rewinding: bool, janked: bool) -> DeathTimerEvent {
         let mut ev = DeathTimerEvent::None;
         if self.rewinding && !rewinding {
             if self.remaining >= 0.0 {
                 self.remaining += self.rewind_time;
                 if self.remaining > self.length {
                     self.remaining = -1.0;
-                    self.hint = false;
+                    self.set_hint(false);
                     ev = DeathTimerEvent::RewoundOutOfDeath;
                 }
             }
@@ -158,10 +192,13 @@ impl DeathTimer {
         if rewinding {
             self.rewind_time += dt_s;
             if self.remaining > 0.0 {
-                self.hint = self.rewind_time + self.remaining < self.length;
+                self.set_hint(self.rewind_time + self.remaining < self.length);
             }
         }
         self.rewinding = rewinding;
+        if !rewinding && janked {
+            self.show_hint();
+        }
         if !rewinding && self.remaining >= 0.0 {
             self.remaining -= dt_s;
             if self.remaining < 0.0 {
@@ -215,24 +252,56 @@ mod tests {
         t.on_rider_dead(&msg, true, 3, true);
         assert!(t.hint && t.remaining == 4.0);
         let dt = 1.0 / 30.0;
-        (0..30).for_each(|_| assert_eq!(t.update(dt, false), DeathTimerEvent::None));
-        (0..15).for_each(|_| assert_eq!(t.update(dt, true), DeathTimerEvent::None));
+        (0..30).for_each(|_| assert_eq!(t.update(dt, false, false), DeathTimerEvent::None));
+        (0..15).for_each(|_| assert_eq!(t.update(dt, true, false), DeathTimerEvent::None));
         assert!(t.hint);
-        assert_eq!(t.update(dt, false), DeathTimerEvent::None);
+        assert_eq!(t.update(dt, false, false), DeathTimerEvent::None);
         assert!((t.remaining - (3.5 - dt)).abs() < 1e-4, "{}", t.remaining);
         (0..60).for_each(|_| {
-            t.update(dt, true);
+            t.update(dt, true, false);
         });
         assert!(!t.hint, "the hint goes off once the rewind covers the death");
-        assert_eq!(t.update(dt, false), DeathTimerEvent::RewoundOutOfDeath);
+        assert_eq!(t.update(dt, false, false), DeathTimerEvent::RewoundOutOfDeath);
         assert_eq!(t.remaining, -1.0);
         t.on_rider_dead(&msg, true, 0, true);
         assert!(!t.hint, "no rewinds left: no hint");
-        let ends = (0..200).position(|_| t.update(dt, false) == DeathTimerEvent::EventEnds);
+        let ends = (0..200).position(|_| t.update(dt, false, false) == DeathTimerEvent::EventEnds);
         assert!(matches!(ends, Some(119..=120)), "{ends:?}");
         let mut u = DeathTimer::default();
         u.on_rider_dead(&RiderDead { by_health: true, ..RiderDead::default() }, true, 3, true);
         assert!(!u.hint);
-        assert_eq!(u.update(dt, false), DeathTimerEvent::EventEnds);
+        assert_eq!(u.update(dt, false, false), DeathTimerEvent::EventEnds);
+    }
+
+    #[test]
+    fn the_hint_writes_the_hud_message() {
+        let msg = RiderDead { by_death_volume: true, ..RiderDead::default() };
+        let dt = 1.0 / 30.0;
+        let mut t = DeathTimer::default();
+        t.on_rider_dead(&msg, true, 3, true);
+        assert_eq!(std::mem::take(&mut t.ui), HintWrites { shown: true, enabled: Some(true) });
+        (0..30).for_each(|_| {
+            t.update(dt, false, false);
+        });
+        assert_eq!(t.ui, HintWrites::default(), "nothing written while the timer runs");
+        let writes: Vec<Option<bool>> = (0..45)
+            .map(|_| {
+                t.update(dt, true, false);
+                std::mem::take(&mut t.ui).enabled
+            })
+            .collect();
+        let cover = writes.iter().position(|w| *w == Some(false));
+        assert!(matches!(cover, Some(28..=31)), "{writes:?}");
+        let k = cover.unwrap_or(0);
+        assert!(writes[..k].iter().all(|w| *w == Some(true)) && writes[k..].iter().all(|w| *w == Some(false)));
+        assert_eq!(t.update(dt, false, false), DeathTimerEvent::RewoundOutOfDeath);
+        assert_eq!(std::mem::take(&mut t.ui), HintWrites { shown: false, enabled: Some(false) });
+        t.update(dt, false, true);
+        assert_eq!(std::mem::take(&mut t.ui), HintWrites { shown: true, enabled: Some(true) });
+        t.update(dt, true, true);
+        assert_eq!(std::mem::take(&mut t.ui), HintWrites::default());
+        t.end_failed();
+        assert_eq!(t.ui, HintWrites { shown: false, enabled: Some(false) });
+        assert!(!t.hint);
     }
 }

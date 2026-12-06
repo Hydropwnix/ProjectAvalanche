@@ -51,17 +51,21 @@ impl Loaded {
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    read_at_most(file, path, MAX_FILE_BYTES)
+}
+
+fn read_at_most(file: std::fs::File, path: &Path, max: u64) -> Result<Vec<u8>> {
     let meta = file.metadata().with_context(|| format!("reading {}", path.display()))?;
     if !meta.is_file() {
         bail!("{}: not a file", path.display());
     }
-    if meta.len() > MAX_FILE_BYTES {
-        bail!("{}: {} bytes, at most {MAX_FILE_BYTES} are read", path.display(), meta.len());
+    if meta.len() > max {
+        bail!("{}: {} bytes, at most {max} are read", path.display(), meta.len());
     }
-    let mut data = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(MAX_FILE_BYTES as usize));
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut data).with_context(|| format!("reading {}", path.display()))?;
-    if data.len() as u64 > MAX_FILE_BYTES {
-        bail!("{}: more than {MAX_FILE_BYTES} bytes", path.display());
+    let mut data = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0).min(max as usize));
+    file.take(max + 1).read_to_end(&mut data).with_context(|| format!("reading {}", path.display()))?;
+    if data.len() as u64 > max {
+        bail!("{}: more than {max} bytes", path.display());
     }
     Ok(data)
 }
@@ -90,11 +94,26 @@ pub fn parse(data: &[u8]) -> Result<Option<Loaded>> {
 
 pub fn read(path: &Path) -> Result<Option<Loaded>> {
     let data = read_bounded(path)?;
-    let mut loaded = parse(&data).with_context(|| format!("{}", path.display()))?;
+    parsed(&data, path)
+}
+
+fn parsed(data: &[u8], path: &Path) -> Result<Option<Loaded>> {
+    let mut loaded = parse(data).with_context(|| format!("{}", path.display()))?;
     if let Some(l) = &mut loaded {
         l.source = path.display().to_string();
     }
     Ok(loaded)
+}
+
+fn read_profile(path: &Path) -> Result<Option<Loaded>> {
+    let file = match ssx_files::open_plain(path) {
+        Ok(Some(file)) => file,
+        Ok(None) => bail!("{}: a link, a folder or another kind of file is not read", path.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let data = read_at_most(file, path, save::MAX_FILE_LEN as u64)?;
+    parsed(&data, path)
 }
 
 // PORT(choice): a tuner file outside the profile (`--tuner`, the launcher's `Tuner/tuner.bin`) is read before the
@@ -106,8 +125,8 @@ pub fn load(explicit: Option<&Path>, profile: Option<&Path>) -> Result<Option<Lo
             return read(&file).with_context(|| format!("--tuner {}", file.display()));
         }
     }
-    let Some(profile) = profile.filter(|p| p.is_file()) else { return Ok(None) };
-    read(profile).with_context(|| format!("the profile {} (chunk 7)", profile.display()))
+    let Some(profile) = profile else { return Ok(None) };
+    read_profile(profile).with_context(|| format!("the profile {} (chunk 7)", profile.display()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +276,30 @@ mod tests {
         std::fs::write(folder.join(TUNER_FILE), b"not a tuner pack").unwrap();
         let err = load(Some(&folder), Some(&plain)).unwrap_err();
         assert!(format!("{err:#}").contains(TUNER_FILE), "{err:#}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_profiles_file_is_read_with_the_saves_limit() {
+        let dir = std::env::temp_dir().join(format!("ssx-tuner-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("ssxvprofile");
+        std::fs::write(&big, vec![0u8; save::MAX_FILE_LEN + 1]).unwrap();
+        let err = format!("{:#}", load(None, Some(&big)).unwrap_err());
+        assert!(err.contains(&format!("at most {} are read", save::MAX_FILE_LEN)), "{err}");
+        std::fs::File::create(&big).unwrap().set_len(1 << 30).unwrap();
+        let err = format!("{:#}", load(None, Some(&big)).unwrap_err());
+        assert!(err.contains(&format!("{} bytes, at most", 1u64 << 30)), "{err}");
+        let plain = dir.join("plain");
+        std::fs::write(&plain, profile(TuningChunk::default())).unwrap();
+        assert_eq!(load(None, Some(&plain)).unwrap(), None);
+        #[cfg(unix)]
+        {
+            let link = dir.join("link");
+            std::os::unix::fs::symlink(&plain, &link).unwrap();
+            let err = format!("{:#}", load(None, Some(&link)).unwrap_err());
+            assert!(err.contains("a link, a folder or another kind of file is not read"), "{err}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

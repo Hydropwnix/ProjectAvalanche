@@ -118,6 +118,7 @@ pub fn info_of(identity: &ServerSecret, name: &str) -> ServerInfo {
         region: "eu-central".into(),
         tags: vec!["race".into()],
         icon: String::new(),
+        title_update: None,
     }
 }
 
@@ -193,6 +194,7 @@ impl Fake {
             contact: "admin@example.org".into(),
             leaving: false,
             resources: i.resources,
+            title_update: i.title_update,
         }
     }
 }

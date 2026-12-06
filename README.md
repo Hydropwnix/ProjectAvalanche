@@ -18,6 +18,10 @@
   <a href="https://github.com/MnkyArts/ProjectAvalanche/actions/workflows/build.yml"><img alt="Build" src="https://github.com/MnkyArts/ProjectAvalanche/actions/workflows/build.yml/badge.svg"></a>
 </p>
 
+<p align="center">
+  <a href="https://recomplauncher.com/game/projectavalanche"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
 Project Avalanche is an unofficial, open-source PC port of SSX (2012), EA's snowboarding game for Xbox 360 and
 PlayStation 3. It is a reimplementation, not an emulator, a decompilation or a static recompilation: the game's file
 formats and behaviour were reverse-engineered from the retail Xbox 360 disc and rebuilt as new code in Rust on the
@@ -110,6 +114,12 @@ It needs a GPU with a Vulkan driver, ALSA for sound (PipeWire and PulseAudio pro
 XDG desktop portal for the ISO file picker. The build is made on Ubuntu 24.04 (x86-64) and runs on distributions
 with that glibc or newer.
 
+**Portable mode.** An empty file `portable.txt` beside the launcher keeps everything (settings, profiles, mods and,
+by default, the game data) in the folder `PortableData` beside it instead of the system's folder; at its first start
+the launcher offers to copy your files in from the system's folder, which it leaves as it is. Installed through
+RecompLauncher, the game keeps them in RecompLauncher's data folder for it. `PROJECT_AVALANCHE_HOME` names a folder
+over both. **Extras, Files** says which folder is in use and why.
+
 ## SSX 2012 DLC, title update and level 15
 
 The port plays the DLC, the title update and the level-15 update from **your own** copies of them. Nothing is
@@ -152,13 +162,16 @@ it starts; a newer version is shown under **Extras, Updates** (the running versi
 **Extras, About**). It downloads the release's archive, checks it against the SHA-256 GitHub publishes, unpacks it
 beside the launcher and restarts. Your settings, saves and game data stay where they are; only the launcher, the
 game, the server and the `fonts` folder's files are replaced. `--no-update-check` (or `SSX_NO_UPDATE_CHECK=1`) turns
-the check off.
+the check off. Installed through RecompLauncher, the launcher only says that a newer version is out: RecompLauncher
+installs it.
 
 **After an update from an older version.** Game data set up by v0.2.0 or earlier has no content index, which joining a
 server needs: the launcher says so and **Settings, Game Data, Repair game data** reads your disc image again, keeps
 every file that is already right and writes only what is missing or differs. An installation updated by launcher
-0.2.0 lacks `avalanche-movie` and the `fonts` folder: **Extras, Updates, Repair the installation** downloads this
-version's release again and puts them back the same verified way.
+0.2.0 lacks `avalanche-movie` and the `fonts` folder, and one updated by launcher 0.4.2 or earlier lacks the mod tools
+(`ssx-assets`, `ssx-script-check`, `ssx-map-check`, `ssx-shader-check` and `THIRD_PARTY_NOTICES-tools.txt`, new in
+0.4.3; the older updater skips files it does not know): **Extras, Updates, Repair the installation** downloads this
+version's release again and puts them back the same verified way. Later updates replace them with the rest.
 
 The downloads above always take the latest release: the Windows `.zip` for a manual install, the Linux
 `.tar.gz`; the launcher uses its own `ProjectAvalanche-windows-x64.tar.gz` /
@@ -340,6 +353,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-net-ops` | the dedicated server's operation: the ban store and the operator's mutes (`bans.toml`), the access control list (`acl.toml`) with its groups and resources' permission requests, the console's command grammar; every file read strictly and written whole |
 | `crates/ssx-net-lan` | the machine's network interfaces for LAN discovery (broadcast addresses, on-link checks) |
 | `crates/ssx-net-portmap` | the dedicated server's port mapping on the router: UPnP IGD, PCP and NAT-PMP (opt-in), every answer bounded and checked |
+| `crates/ssx-modindex` | the project's mod index (format 1): the strict reader of the signed `index.json` the website publishes, every limit and JSON path as the website's own reader has them, and its Ed25519 signature check; bytes in, values out |
 | `crates/ssx-discord` | Discord Rich Presence: the Discord app's local connection (a Unix socket or a Windows named pipe), the activity the game shows, a thread of its own within Discord's rate limit; every reply read as hostile input; off unless the launcher's switch is on |
 | `vendor/` | eight third-party crates (lightyear's, bevy_replicon) as published, with the fixes their files mark "Project Avalanche patch" (`vendor/PATCHES.md`); the workspace uses them through `[patch.crates-io]` |
 

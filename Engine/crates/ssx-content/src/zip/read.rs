@@ -6,7 +6,7 @@ use super::{
     MAX_VERSION_NEEDED, Method, ZIP64_LOCATOR_SIG, ZipError, ZipLimits, ZipNames, method_name, refused, shown,
 };
 use crate::hash::ContentHash;
-use crate::path::{MAX_PACKAGE_DEPTH, MAX_PATH_LEN, check_package_path};
+use crate::path::{MAX_PACKAGE_DEPTH, MAX_PATH_LEN, case_clashes, check_package_path};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZipEntry {
@@ -221,24 +221,18 @@ fn check_dump_path(path: &str) -> Result<(), String> {
 
 fn check_names(entries: &[ZipEntry]) -> Result<(), ZipError> {
     let mut exact: BTreeMap<&str, bool> = BTreeMap::new();
-    let mut folded: BTreeMap<String, &str> = BTreeMap::new();
     for e in entries {
         if exact.insert(&e.name, e.folder).is_some() {
             return Err(refused(format!("{}: named twice", e.name)));
         }
-        let ends = e.name.match_indices('/').map(|(i, _)| i).chain([e.name.len()]);
-        for end in ends {
-            let prefix = &e.name[..end];
-            let seen = folded.entry(prefix.to_ascii_lowercase()).or_insert(prefix);
-            if *seen != prefix {
-                return Err(refused(format!(
-                    "{}: {} and {} differ only in case (one entry on Windows and macOS)",
-                    ssx_core::text::shown(&e.name),
-                    ssx_core::text::quoted(prefix),
-                    ssx_core::text::quoted(seen)
-                )));
-            }
-        }
+    }
+    if let Some(c) = case_clashes(entries.iter().map(|e| e.name.as_str())).first() {
+        return Err(refused(format!(
+            "{}: {} and {} differ only in case (one entry on Windows and macOS)",
+            ssx_core::text::shown(c.path),
+            ssx_core::text::quoted(c.part),
+            ssx_core::text::quoted(c.earlier)
+        )));
     }
     for e in entries.iter().filter(|e| !e.folder) {
         let ends = e.name.match_indices('/').map(|(i, _)| i);

@@ -37,10 +37,14 @@ pub enum Kind {
     Map,
     Gamemode,
     Trick,
+    Store,
+    Peak,
+    Range,
+    Ghost,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 28] = [
+    pub const ALL: [Kind; 32] = [
         Kind::Texture,
         Kind::Model,
         Kind::Object,
@@ -69,6 +73,10 @@ impl Kind {
         Kind::Map,
         Kind::Gamemode,
         Kind::Trick,
+        Kind::Store,
+        Kind::Peak,
+        Kind::Range,
+        Kind::Ghost,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -101,6 +109,10 @@ impl Kind {
             Kind::Map => "map",
             Kind::Gamemode => "gamemode",
             Kind::Trick => "trick",
+            Kind::Store => "store",
+            Kind::Peak => "peak",
+            Kind::Range => "range",
+            Kind::Ghost => "ghost",
         }
     }
 
@@ -127,6 +139,9 @@ impl Kind {
                 | Kind::Scoring
                 | Kind::Marker
                 | Kind::Map
+                | Kind::Store
+                | Kind::Peak
+                | Kind::Range
         )
     }
 
@@ -139,8 +154,8 @@ impl Kind {
             Kind::Sky => &["toml", "ktx2", "dds", "png", "hdr", "exr"],
             Kind::Postfx => &["toml", "png"],
             Kind::Particles => &["toml", "png", "dds", "ktx2"],
-            Kind::Sound => &["ogg", "flac", "wav", "toml"],
-            Kind::Music => &["ogg", "flac", "wav", "toml"],
+            Kind::Sound => &["ogg", "flac", "wav", "mp3", "m4a", "toml"],
+            Kind::Music => &["ogg", "flac", "wav", "mp3", "m4a", "toml"],
             Kind::Ui => &["swf", "gfx", "json"],
             Kind::Font => &["ttf", "otf"],
             Kind::Script => &["luau"],
@@ -154,8 +169,12 @@ impl Kind {
             | Kind::Lighting
             | Kind::String
             | Kind::Tuning
-            | Kind::Scoring => &["toml"],
+            | Kind::Scoring
+            | Kind::Store
+            | Kind::Peak
+            | Kind::Range => &["toml"],
             Kind::Movie => &["webm"],
+            Kind::Ghost => &["bin"],
         }
     }
 }
@@ -203,7 +222,7 @@ pub fn valid_namespace(s: &str) -> bool {
     !s.is_empty() && s != "." && s != ".." && s.chars().all(segment_char)
 }
 
-fn check_path(path: &str, offset: usize) -> Result<(), IdError> {
+pub(crate) fn check_path(path: &str, offset: usize) -> Result<(), IdError> {
     if path.is_empty() {
         return Err(IdError::NoPath);
     }
@@ -328,7 +347,7 @@ mod tests {
             assert_eq!(id.kind(), k);
             assert_eq!(id.path(), "a/b");
         }
-        assert_eq!(Kind::ALL.len(), 28);
+        assert_eq!(Kind::ALL.len(), 32);
     }
 
     #[test]
@@ -371,7 +390,7 @@ mod tests {
     #[test]
     fn kind_tables() {
         assert!(Kind::Board.patchable() && Kind::Tuning.patchable() && !Kind::Texture.patchable());
-        assert_eq!(Kind::ALL.iter().filter(|k| k.patchable()).count(), 12);
+        assert_eq!(Kind::ALL.iter().filter(|k| k.patchable()).count(), 15);
         assert_eq!(Kind::Movie.formats(), &["webm"]);
         assert!(Kind::ALL.iter().all(|k| !k.formats().is_empty()));
     }

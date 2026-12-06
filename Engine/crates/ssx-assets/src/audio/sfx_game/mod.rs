@@ -1,4 +1,6 @@
 pub mod audio_objects;
+pub mod generic;
+pub mod generic_object;
 mod rider;
 pub mod tuning;
 
@@ -84,6 +86,12 @@ impl SurfaceSummary {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LandMsg {
+    pub speed_into_terrain: f32,
+    pub crashed: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RideAudio {
     pub paused: bool,
@@ -118,16 +126,19 @@ pub struct RideAudio {
     pub awesome_percent: f32,
     pub stick: [f32; 2],
     pub jumped: bool,
+    pub lands: Vec<LandMsg>,
     pub tricking: bool,
     pub spin_speed: f32,
     pub flip_speed: f32,
     pub rewinding: bool,
+    pub rewind_speed: f32,
     pub ms_in_air: i32,
     pub ms_to_land: i32,
     pub health_lost: f32,
     pub descent_percent: f32,
     pub ice_axe_blend: f32,
     pub vignettes: Vignettes,
+    pub oxygen_tank: OxygenTank,
     pub event_ended_by_death: bool,
     pub avalanche: crate::sfx_avalanche::AvalancheMsg,
     pub board_particle: bool,
@@ -179,6 +190,18 @@ pub struct Vignettes {
 impl Default for Vignettes {
     fn default() -> Self {
         Self { oxygen: 1.0, temperature: 1.0, health: 1.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OxygenTank {
+    pub level: f32,
+    pub use_requested: bool,
+}
+
+impl Default for OxygenTank {
+    fn default() -> Self {
+        Self { level: 1.0, use_requested: false }
     }
 }
 

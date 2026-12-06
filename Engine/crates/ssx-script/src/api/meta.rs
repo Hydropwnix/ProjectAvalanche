@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 
-use super::{ApiError, Args, Ctx, NameKind, Param, Ret, Sides, Spec, Ty};
+use super::{ApiError, Args, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty};
 use crate::host::call::{Errors, Outcome, enter};
 use crate::host::events::{Callback, CommandRec};
 use crate::host::world::TimerRec;
@@ -16,7 +16,7 @@ const fn spec(
     returns: &'static [Ty],
     call: super::Imp,
 ) -> Spec {
-    Spec { name, sides: Sides::Both, api: 1, params, rest, returns, any_results: false, call }
+    Spec { name, sides: Sides::Both, api: 1, params, rest, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {

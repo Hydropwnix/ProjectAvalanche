@@ -7,8 +7,9 @@ use ssx_content::model::write::{WriteModel, glb};
 
 fn manifest(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, the
-# models, objects and materials: §13). Check it with `ssx-assets mod check <folder>`, pack it with `mod pack`.
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its models, objects and materials: https://github.com/MnkyArts/ProjectAvalanche/wiki/Textures-and-Models
+# Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
 name = "{name}"
@@ -33,7 +34,7 @@ priority = 0
 # Draw the object in a disc object's place, at that object's placements on every track (its collision too): name the
 # disc object by id (`ssx-assets content ids --kind object` lists them; `ssx-assets content export <id>` writes one as
 # glTF + toml from your own disc for your own reference — exported files may not be shipped, `mod check` refuses them).
-# New placements on a track come with maps (phase M8).
+# New placements on a track: a map of your own or a layout on a disc drop places objects (the map and layout templates).
 [override]
 # "ssx:object/rock_boulder_m_gameobject" = "objects/prop.toml"
 "#
@@ -42,7 +43,7 @@ priority = 0
 
 fn object_toml(name: &str) -> String {
     format!(
-        r#"# A game object (Docs/architecture/content.md §13.7).
+        r#"# A game object (https://github.com/MnkyArts/ProjectAvalanche/wiki/Textures-and-Models).
 # The model: its LODs and, unless `collision` names another model or "none", its `collision` node.
 model = "{name}:model/prop"
 # LODThresholds, one per LOD, LOD 0 first: the screen-size metric from which a LOD shows (the disc's props use e.g.
@@ -82,7 +83,7 @@ lod_thresholds = [0.02]
     )
 }
 
-const MATERIAL_TOML: &str = r#"# A material of the object family (Docs/architecture/content.md §13.6).
+const MATERIAL_TOML: &str = r#"# A material of the object family (https://github.com/MnkyArts/ProjectAvalanche/wiki/Textures-and-Models).
 family = "object"
 # The game's effect: object_default, object_default_anim, object_alpha, object_alpha_anim, object_foliage,
 # object_foliage_anim, object_advanced, object_texture_anim, object_shadow.

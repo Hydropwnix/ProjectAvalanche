@@ -27,6 +27,13 @@ pub struct LoadedPart {
     pub problems: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PartCost {
+    pub triangles: u64,
+    pub mesh_bytes: u64,
+    pub image_bytes: u64,
+}
+
 pub fn load_part(big_root: &Path, id: &ContentId, use_: ModelUse, material: &MaterialDef) -> Result<LoadedPart> {
     let found = GameContent::of(big_root).model(id, use_)?;
     let (mesh, notes) = found.value.lod0_mesh().map_err(|e| anyhow::anyhow!("{id}: {e}"))?;
@@ -76,8 +83,28 @@ impl LoadedPart {
         (meshes.add(self.mesh), self.material.add(&handles, light, objects, foreground))
     }
 
+    pub fn add_images(&mut self, images: &mut Assets<Image>) -> Vec<Handle<Image>> {
+        let built = std::mem::replace(&mut self.images, crate::render::uploads::PartImages::Queued(Vec::new()));
+        let handles = built.into_handles(images);
+        self.images = crate::render::uploads::PartImages::Queued(handles.clone());
+        handles
+    }
+
     pub fn is_character(&self) -> bool {
         self.material.character.is_some()
+    }
+
+    pub fn cost(&self) -> PartCost {
+        let triangles = self.mesh.indices().map_or(0, |i| i.len() / 3) as u64;
+        let index_bytes = self.mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len);
+        let mesh_bytes = (self.mesh.get_vertex_buffer_size() + index_bytes) as u64;
+        let image_bytes = match &self.images {
+            crate::render::uploads::PartImages::Built(built) => {
+                built.iter().map(|(image, _)| image.data.as_ref().map_or(0, Vec::len) as u64).sum()
+            }
+            crate::render::uploads::PartImages::Queued(_) => 0,
+        };
+        PartCost { triangles, mesh_bytes, image_bytes }
     }
 
     pub fn add_character(
@@ -91,6 +118,7 @@ impl LoadedPart {
         let spec = &self.material;
         let image_or =
             |i: Option<usize>, fallback: &Handle<Image>| i.map_or_else(|| fallback.clone(), |i| handles[i].clone());
+        let drawn = spec.hook.and_then(|h| crate::render::hooks::runtime::drawn(h, &spec.hook_key));
         let params = spec.character.unwrap_or_else(|| {
             let p = spec.params.shading;
             CharacterParams::new(CharacterShading::Body, p.y, p.z, Vec3::ZERO)
@@ -110,6 +138,11 @@ impl LoadedPart {
                 local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
                 frame: crate::rider::material::RIDER_FRAME,
                 shadow_pass: spec.shadow_pass,
+                look: crate::rider::material::CharacterLook::default(),
+                part_mask: crate::rider::material::NO_PART_MASK,
+                hook: drawn,
+                hook_wanted: spec.hook.map(|h| (h, spec.hook_key.clone())),
+                hook_epoch: drawn.map_or(0, crate::render::hooks::runtime::epoch),
             },
         };
         (meshes.add(self.mesh), characters.add(material))

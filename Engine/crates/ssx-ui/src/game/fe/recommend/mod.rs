@@ -60,7 +60,7 @@ const GEAR_BODIES: [&str; engine::GEAR_TYPES] = [
 pub fn fill(fe: &FrontEnd, loc: &mut Localization, c: &Candidate) -> Entry {
     let e = fe.career.event(c.drop);
     let event_type = e.map_or(-1, |e| e.event_type);
-    let title_key = e.and_then(|e| fe.career.drop(e.drop)).map_or("", |d| d.title.as_str());
+    let title_key = e.and_then(|e| fe.career.title_of(e)).unwrap_or("");
     let drop_title = loc.text(title_key);
     let mut entry =
         Entry { candidate: *c, title: String::new(), body: String::new(), title_icon: title_icon(event_type).into() };

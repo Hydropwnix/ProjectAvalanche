@@ -14,8 +14,8 @@ use ssx_formats::xdvdfs::{Disc, Extent};
 use super::folder::{INDEX_FILE, check_files};
 use super::rows::{self, Part};
 use super::setup::{
-    ARCHIVES, Cancelled, MARKER_FORMAT, MARKER_XEX_HEADER, Progress, Summary, big_root, check_disc, disc_root, marker,
-    movie_files, open_disc, read_index, safe_relative, write_marker, xex_header_hex,
+    ARCHIVES, Cancelled, MARKER_FORMAT, MARKER_XEX_HEADER, Progress, Summary, big_root, check_disc, disc_root,
+    hold_folder, marker, movie_files, open_disc, read_index, safe_relative, write_marker, xex_header_hex,
 };
 
 const COPY_CHUNK: usize = 1 << 20;
@@ -30,6 +30,7 @@ pub fn run(iso: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut
     let mut disc = open_disc(iso)?;
     let check = check_disc(&mut disc)?;
     ssx_files::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    let _held = hold_folder(out)?;
     let same_disc = |m: &Value| {
         m["format"].as_u64().is_some_and(|f| (1..=MARKER_FORMAT).contains(&f))
             && m["fingerprint"] == json!(check.fingerprint)

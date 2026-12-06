@@ -2,9 +2,10 @@ use super::*;
 
 impl GameUi {
     pub fn run_nav(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player) {
-        if self.nav_wait.is_some() || self.relayout.is_some() {
+        if self.nav_wait.is_some() || self.relayout.is_some() || self.stops.holds_nav() {
             return;
         }
+        self.follow_flow(vm, lib, player);
         while let Some(action) = self.nav.next_action() {
             match self.nav_action(vm, lib, player, &action) {
                 None => self.nav.complete(),
@@ -82,16 +83,13 @@ impl GameUi {
                 if self.store.loaded_view_models.iter().any(|v| v == vm_name) {
                     return None;
                 }
-                let constructed: Vec<String> = match self.store.view_models.get(vm_name) {
-                    Some(v) => v.providers.iter().filter(|p| !self.store.active.contains(p)).cloned().collect(),
-                    None => Vec::new(),
-                };
+                let constructed = self.store.constructs(vm_name);
                 let Some(view) = self.store.activate(vm_name).map(|v| v.view.clone()) else {
                     self.stats.actions.push(format!("loadView({vm_name}): no such view model"));
                     return None;
                 };
                 let providers = self.store.view_models.get(vm_name).map(|v| v.providers.clone()).unwrap_or_default();
-                if providers.iter().any(|p| p == "hint") {
+                if constructed.iter().any(|p| p == "hint") {
                     self.hint_panel(true);
                 }
                 if constructed.iter().any(|p| p == "hud") {
@@ -125,7 +123,7 @@ impl GameUi {
                     self.release_view_model(vm_name);
                     return None;
                 }
-                vm.game_event(lib, player, navev::UNLOAD_VIEW, Value::str(&view));
+                vm.game_event_hosted(lib, player, navev::UNLOAD_VIEW, Value::str(&view), self.host());
                 return Some(NavWait::Exit { view, view_model: Some(vm_name.clone()) });
             }
             "pushPopup" | "popPopup" | "popAllPopups" if self.fe.is_some() => {
@@ -150,12 +148,12 @@ impl GameUi {
                 front.note(format!("{} {name} → stack {:?}", a.name, front.popups.stack));
                 front.publish.push(fe::popup::DP_POPUP.into());
                 if load {
-                    vm.game_event(lib, player, navev::LOAD_VIEW, Value::str(fe::popup::VIEW));
+                    vm.game_event_hosted(lib, player, navev::LOAD_VIEW, Value::str(fe::popup::VIEW), self.host());
                     self.loading_views.push(fe::popup::VIEW.into());
                     return Some(NavWait::Enter(fe::popup::VIEW.into()));
                 }
                 if unload {
-                    vm.game_event(lib, player, navev::UNLOAD_VIEW, Value::str(fe::popup::VIEW));
+                    vm.game_event_hosted(lib, player, navev::UNLOAD_VIEW, Value::str(fe::popup::VIEW), self.host());
                     return Some(NavWait::Exit { view: fe::popup::VIEW.into(), view_model: None });
                 }
             }

@@ -51,11 +51,12 @@ impl GraphicsRequest {
     }
 }
 
-const BASE_CATEGORIES: [(Category, &str); 9] = [
+const BASE_CATEGORIES: [(Category, &str); 10] = [
     (Category::Game(1), "TXT_GAMEPLAY_SETTINGS"),
     (Category::Game(2), "TXT_AUDIO_SETTINGS"),
     (Category::Game(3), "TXT_VIDEO_CALIBRATION"),
     (Category::Port(Page::Display), "TXT_AVA_OPTIONS_DISPLAY"),
+    (Category::Port(Page::Terrain), "TXT_AVA_OPTIONS_TERRAIN"),
     (Category::Port(Page::Graphics), "TXT_AVA_OPTIONS_GRAPHICS"),
     (Category::Port(Page::Effects), "TXT_AVA_OPTIONS_EFFECTS"),
     (Category::Port(Page::Sound), "TXT_AVA_OPTIONS_SOUND"),
@@ -86,9 +87,13 @@ pub struct Options {
     pub reads: u64,
     pub writer: Option<Arc<SettingsWriter>>,
     pub host_window: Option<WindowChoice>,
+    pub host_refresh_mhz: Option<u32>,
     pub window_request: Option<DisplaySettings>,
     pub view_distance_request: Option<ssx_assets::port_options::ViewDistance>,
     pub graphics_request: Option<GraphicsRequest>,
+    pub perf_overlay_request: Option<ssx_assets::port_options::PerfOverlay>,
+    pub host_perf_overlay: ssx_assets::port_options::PerfOverlay,
+    pub refused: Option<(String, &'static str, String)>,
     pub originals: PortSettings,
     pub page: Option<Page>,
     pub changed: bool,
@@ -106,7 +111,7 @@ pub fn reload(fe: &mut FrontEnd) {
     {
         fe.note("options: the settings being written are shown");
         fe.ava.options.settings = asked;
-        take_window(fe);
+        take_host(fe);
         return;
     }
     fe.ava.options.reads += 1;
@@ -114,7 +119,7 @@ pub fn reload(fe: &mut FrontEnd) {
         fe.note("options: no settings file named; the launcher's defaults shown");
         fe.ava.options.settings = PortSettings::default();
         fe.ava.options.kept = PortSettings::default();
-        take_window(fe);
+        take_host(fe);
         return;
     };
     match read_file(&path) {
@@ -132,18 +137,48 @@ pub fn reload(fe: &mut FrontEnd) {
             fe.ava.options.kept = PortSettings::default();
         }
     }
-    take_window(fe);
+    take_host(fe);
 }
 
-fn take_window(fe: &mut FrontEnd) {
+fn take_host(fe: &mut FrontEnd) {
     let o = &mut fe.ava.options;
     o.settings.window = o.host_window.clone();
     o.kept.window = o.host_window.clone();
+    (o.settings.refresh_mhz, o.kept.refresh_mhz) = (o.host_refresh_mhz, o.host_refresh_mhz);
+    (o.settings.perf_overlay, o.kept.perf_overlay) = (o.host_perf_overlay, o.host_perf_overlay);
+}
+
+pub fn tell_refresh(fe: &mut FrontEnd, mhz: Option<u32>) {
+    let o = &mut fe.ava.options;
+    if o.host_refresh_mhz == mhz {
+        return;
+    }
+    o.host_refresh_mhz = mhz;
+    for s in [&mut o.settings, &mut o.kept, &mut o.originals] {
+        s.refresh_mhz = mhz;
+    }
+    if o.page.is_some_and(|p| p.items().contains(&Item::FrameLimit)) {
+        fe.publish.push(format!("dp_{}", Item::FrameLimit.name()));
+    }
+}
+
+pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_assets::port_options::PerfOverlay) {
+    let o = &mut fe.ava.options;
+    if o.host_perf_overlay == level {
+        return;
+    }
+    o.host_perf_overlay = level;
+    for s in [&mut o.settings, &mut o.kept, &mut o.originals] {
+        s.perf_overlay = level;
+    }
+    if o.page.is_some_and(|p| p.items().contains(&Item::PerfOverlay)) {
+        fe.publish.push(format!("dp_{}", Item::PerfOverlay.name()));
+    }
 }
 
 pub fn activate(fe: &mut FrontEnd, view_model: &str) {
     if view_model == "avaoptionspage" {
-        take_window(fe);
+        take_host(fe);
         fe.ava.options.originals = fe.ava.options.settings.clone();
         fe.ava.options.changed = false;
         fe.publish.extend([DP_INIT.into(), DP_COMMIT.into()]);
@@ -159,6 +194,11 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
     match action {
         "A_AvaOptionsCategory" => {
             let k = param.number;
+            if k == CATEGORIES.len() as f64 && fe.ava.mods.listed() {
+                fe.ava.options.last = Some(CATEGORIES.len());
+                super::mods::open(fe, env, super::mods::Origin::Options);
+                return;
+            }
             let Some(&(cat, _)) = (k.is_finite() && k >= 0.0).then(|| CATEGORIES.get(k as usize)).flatten() else {
                 fe.note(format!("options: no category {k}"));
                 return;
@@ -177,7 +217,8 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                 }
                 #[cfg(feature = "net")]
                 Category::PlayerName => {
-                    let initial = fe.ava.options.settings.player_name.clone().unwrap_or_default();
+                    let saving = fe.ava.profile.saving().map(str::to_owned);
+                    let initial = saving.or_else(|| super::profile::stored_name(fe)).unwrap_or_default();
                     let req = TextRequest {
                         requester: Requester::Provider(PROVIDER),
                         title: "TXT_AVA_PLAYER_NAME_TITLE".into(),
@@ -287,6 +328,11 @@ pub(super) fn save(fe: &mut FrontEnd, broken_popup: &str) {
             now.frame_limit, now.resolution_scale, now.shadow_quality, now.bloom, now.fxaa
         ));
     }
+    if fe.ava.options.settings.perf_overlay != fe.ava.options.kept.perf_overlay {
+        let p = fe.ava.options.settings.perf_overlay;
+        fe.ava.options.perf_overlay_request = Some(p);
+        fe.note(format!("options: performance overlay {p} from now on"));
+    }
     if fe.ava.options.settings.view_distance != fe.ava.options.kept.view_distance {
         let v = fe.ava.options.settings.view_distance;
         fe.ava.options.view_distance_request = Some(v);
@@ -373,20 +419,58 @@ pub fn saved(fe: &mut FrontEnd, env: &mut FeEnv) {
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     let Some(Outcome::Done(text)) = keyboard::take_result(fe, PROVIDER) else { return };
     match ssx_net_proto::name::player_name(&text) {
-        Ok(name) => {
-            fe.note(format!("options: player name {name:?}"));
-            super::name_prompt::confirm(fe, name);
-            save(fe, BROKEN_POPUP);
-            fe.publish.push(DP_MENU.into());
-        }
-        Err(e) => {
-            fe.note(format!("options: player name {text:?} refused: {e}"));
-            let body = env.loc.format("TXT_AVA_PLAYER_NAME_REFUSED", &[&e.to_string()]);
-            let glyphs = fe.ava.glyphs.clone();
-            env.values.set_str(crate::game::fe::popup::POPUP_BODY, super::shown(&body, glyphs.as_ref()));
-            env.nav_events.push("ava_options_message".into());
-        }
+        Ok(name) => match super::profile::save_name(fe, &name, super::profile::Asker::Options) {
+            Ok(super::profile::Saved::Asked) => {
+                fe.note(format!("options: player name {name:?}: saving to the profile list"));
+                fe.ava.options.refused = None;
+                fe.publish.push(DP_MENU.into());
+            }
+            Ok(saved) => {
+                fe.note(format!("options: player name {name:?} ({saved:?})"));
+                let settings = saved == super::profile::Saved::Settings;
+                super::name_prompt::confirm(fe, name, &saved);
+                if settings {
+                    save(fe, BROKEN_POPUP);
+                }
+                fe.publish.push(DP_MENU.into());
+            }
+            Err(e) => {
+                let (key, why) = super::profile::refusal(&e);
+                refuse(fe, env, &name, key, &why);
+            }
+        },
+        Err(e) => refuse(fe, env, &text, "TXT_AVA_PLAYER_NAME_REFUSED", &e.to_string()),
     }
+}
+
+#[cfg(feature = "net")]
+pub fn renamed(fe: &mut FrontEnd, answer: super::profile::Answer) {
+    match answer.result {
+        Ok(name) => {
+            fe.note(format!("options: player name {name:?} saved to the profile list"));
+            fe.ava.options.refused = None;
+            let saved = super::profile::Saved::Profile(name.clone());
+            super::name_prompt::confirm(fe, name, &saved);
+        }
+        Err((key, why)) => fe.ava.options.refused = Some((answer.asked, key, why)),
+    }
+    fe.publish.push(DP_MENU.into());
+}
+
+#[cfg(feature = "net")]
+pub fn show_refused(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if let Some((text, key, why)) = fe.ava.options.refused.take() {
+        refuse(fe, env, &text, key, &why);
+    }
+}
+
+#[cfg(feature = "net")]
+fn refuse(fe: &mut FrontEnd, env: &mut FeEnv, text: &str, key: &str, why: &str) {
+    fe.note(format!("options: player name {text:?} refused ({key}): {why}"));
+    let body = env.loc.format(key, &[why]);
+    let glyphs = fe.ava.glyphs.clone();
+    env.values.set_str(crate::game::fe::popup::POPUP_BODY, super::shown(&body, glyphs.as_ref()));
+    env.nav_events.push("ava_options_message".into());
 }
 
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> Option<Value> {
@@ -397,14 +481,18 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             for (k, (cat, key)) in CATEGORIES.iter().enumerate() {
                 let it = Value::Object(cx.new_object());
                 let text = match cat {
+                    // PORT(choice): the row names the setting only ("Player Name"; a rename under way: "Player Name
+                    // (saving)"); the name itself is the header's (`USER_gamertag`, UI 0x22B, which the sign-in and a
+                    // saved rename write) and the keyboard's first text: in the cell's 394-px title field
+                    // (`ListMenuCellLarge`, DIN Mittelschrift 30) "Player Name: " and 20 characters
+                    // (`MAX_PLAYER_NAME_CHARS`) measured up to about 560 px and were cut; the game has no such row.
                     #[cfg(feature = "net")]
                     Category::PlayerName => {
-                        let name = o
-                            .settings
-                            .player_name
-                            .clone()
-                            .unwrap_or_else(|| super::port_settings::DEFAULT_PLAYER_NAME.into());
-                        loc.format(key, &[&name])
+                        let label = loc.text(key);
+                        match fe.ava.profile.saving() {
+                            Some(_) => loc.format("TXT_AVA_PLAYER_NAME_SAVING", &[&label]),
+                            None => label,
+                        }
                     }
                     _ => loc.text(key),
                 };
@@ -416,6 +504,18 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 let _ = cx.set_member(&it, "eventBack", Value::str("A_AvaOptionsBack"));
                 out.push(it);
             }
+            // PORT(choice): while a package has a menu (modding API level 2) the Options list a last row, Mods, that
+            // opens the packages' menus (`mods`); the game's settings menu has its three categories only.
+            if fe.ava.mods.listed() {
+                let it = Value::Object(cx.new_object());
+                let _ = cx.set_member(&it, "strItem", Value::str(&loc.text("TXT_AVA_OPTIONS_MODS")));
+                let _ = cx.set_member(&it, "bEnabled", Value::Bool(true));
+                let _ = cx.set_member(&it, "bFocusable", Value::Bool(true));
+                let _ = cx.set_member(&it, "eventAdvance", Value::str("A_AvaOptionsCategory"));
+                let _ = cx.set_member(&it, "eventAdvanceParam", Value::Number(CATEGORIES.len() as f64));
+                let _ = cx.set_member(&it, "eventBack", Value::str("A_AvaOptionsBack"));
+                out.push(it);
+            }
             Some(Value::Object(cx.new_array(out)))
         }
         // PORT(choice): the port's menu follows the game's menus' option "Menus" (the first row, or the row last
@@ -423,7 +523,9 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
         DP_MENU_INDEX => {
             let row = match fe.menu_focus {
                 ssx_assets::port_options::MenuFocus::FirstItem => None,
-                ssx_assets::port_options::MenuFocus::LastItem => o.last.filter(|&k| k < CATEGORIES.len()),
+                ssx_assets::port_options::MenuFocus::LastItem => {
+                    o.last.filter(|&k| k < CATEGORIES.len() + usize::from(fe.ava.mods.listed()))
+                }
             };
             Some(Value::Number(row.unwrap_or(0) as f64))
         }

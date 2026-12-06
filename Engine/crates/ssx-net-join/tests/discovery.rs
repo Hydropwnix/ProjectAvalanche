@@ -77,6 +77,7 @@ fn server(i: u32, key: &str) -> ListedServer {
             manifest: "ab".repeat(32),
             manifest_bytes: 200,
         },
+        title_update: None,
     }
 }
 

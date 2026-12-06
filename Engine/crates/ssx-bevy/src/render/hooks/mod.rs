@@ -8,20 +8,16 @@ use bevy::shader::Shader;
 use ssx_content::shader::{HookFamily, composed_source};
 
 pub fn support_modules() -> Vec<(String, String)> {
-    let object_types = "package::render::objects::hook_types";
-    let sky_types = "package::render::sky::hook_types";
+    use compose::hook_imports;
+    let identity = |f: HookFamily| composed_source(hook_imports(f), f.identity());
     vec![
         ("embedded://ssx_bevy/render/objects/hook_types.wesl".into(), ssx_content::shader::OBJECT_TYPES.into()),
         ("embedded://ssx_bevy/render/sky/hook_types.wesl".into(), ssx_content::shader::SKY_TYPES.into()),
-        (
-            "embedded://ssx_bevy/render/objects/hook.wesl".into(),
-            composed_source(object_types, HookFamily::Object.identity()),
-        ),
-        (
-            "embedded://ssx_bevy/render/lighting/hook.wesl".into(),
-            composed_source(object_types, HookFamily::Object.identity()),
-        ),
-        ("embedded://ssx_bevy/render/sky/hook.wesl".into(), composed_source(sky_types, HookFamily::Sky.identity())),
+        ("embedded://ssx_bevy/rider/hook_types.wesl".into(), ssx_content::shader::CHARACTER_TYPES.into()),
+        ("embedded://ssx_bevy/render/objects/hook.wesl".into(), identity(HookFamily::Object)),
+        ("embedded://ssx_bevy/render/lighting/hook.wesl".into(), identity(HookFamily::Object)),
+        ("embedded://ssx_bevy/render/sky/hook.wesl".into(), identity(HookFamily::Sky)),
+        ("embedded://ssx_bevy/rider/hook.wesl".into(), identity(HookFamily::Character)),
     ]
 }
 

@@ -119,9 +119,25 @@ fn lose_device(mut lose: ResMut<LoseAt>, device: Res<RenderDevice>) {
     }
 }
 
-fn on_render_error(error: &RenderError, main: &mut World, _render: &mut World) -> RenderErrorPolicy {
+fn on_render_error(error: &RenderError, main: &mut World, render: &mut World) -> RenderErrorPolicy {
     if main.contains_resource::<RenderStopped>() {
         return RenderErrorPolicy::StopRendering;
+    }
+    // PORT(choice): a window surface's failed configure (wgpu-core's `ConfigureSurfaceError`, or an image asked of the
+    // surface it left unconfigured) does not stop the renderer where the game's display shell answers it
+    // (`SurfaceRecovery`, while it has a mode to try): the guard drops the window's surface in the next render frame,
+    // the shell sets the window's next mode and asks for a new surface, and rendering goes on
+    // (`RenderErrorPolicy::Ignore`; the window draws nothing until its new surface has passed its first frame, so
+    // nothing flashes). Elsewhere (the viewer), and once the shell has no mode left, it stops as any other error. A
+    // player's DX12 log: `CreateSwapChainForHwnd` 0x887A0001 in exclusive fullscreen ended the game. The console had
+    // one display and no window.
+    if let Some(failure) = crate::render::surface_guard::surface_failure(error)
+        && main.get_resource::<crate::render::surface_guard::SurfaceRecovery>().is_some_and(|r| r.open())
+        && crate::render::surface_guard::note_failure(render)
+    {
+        warn!("renderer: the window's surface failed ({failure:?}, {:?}): the display tries again", error.description);
+        main.resource_mut::<crate::render::surface_guard::SurfaceRecovery>().note();
+        return RenderErrorPolicy::Ignore;
     }
     let device_lost = error.ty == ErrorType::DeviceLost;
     let shell = main.contains_resource::<ShellEndsOnRenderStop>();
@@ -261,6 +277,64 @@ mod tests {
         main.run_system(end).expect("the end runs");
         assert_eq!(exits(&main), 0);
         assert!(main.resource::<RenderStopped>().device_lost);
+    }
+
+    fn configure_failed() -> RenderError {
+        let source = wgpu::wgc::present::ConfigureSurfaceError::InvalidSurface;
+        let context = wgpu::wgc::error::ContextError {
+            fn_ident: "Surface::configure",
+            source: Box::new(source),
+            label: String::new(),
+        };
+        RenderError {
+            ty: ErrorType::Validation,
+            description: context.to_string(),
+            source: Some(bevy::render::error_handler::WgpuErrorSource::new(Box::new(context))),
+        }
+    }
+
+    #[test]
+    fn a_surface_failure_goes_to_the_display_while_it_has_a_mode_to_try() {
+        use crate::render::surface_guard::{SurfaceGuard, SurfaceRecovery};
+        let (mut main, mut render) = (World::new(), World::new());
+        main.init_resource::<Messages<AppExit>>();
+        main.insert_resource(ShellEndsOnRenderStop::default());
+        main.insert_resource(SurfaceRecovery::default());
+        render.init_resource::<SurfaceGuard>();
+        assert!(matches!(on_render_error(&configure_failed(), &mut main, &mut render), RenderErrorPolicy::Ignore));
+        assert!(!main.contains_resource::<RenderStopped>());
+        assert_eq!(main.resource_mut::<SurfaceRecovery>().take_noted(), 1);
+        assert!(matches!(on_render_error(&lost(), &mut main, &mut render), RenderErrorPolicy::StopRendering));
+        assert!(main.resource::<RenderStopped>().device_lost);
+        main.remove_resource::<RenderStopped>();
+        main.resource_mut::<SurfaceRecovery>().set_open(false);
+        assert!(matches!(
+            on_render_error(&configure_failed(), &mut main, &mut render),
+            RenderErrorPolicy::StopRendering
+        ));
+        assert!(!main.resource::<RenderStopped>().device_lost);
+        assert_eq!(main.resource_mut::<SurfaceRecovery>().take_noted(), 0);
+    }
+
+    #[test]
+    fn a_surface_failure_stops_the_renderer_without_the_display_or_the_guard() {
+        use crate::render::surface_guard::{SurfaceGuard, SurfaceRecovery};
+        let (mut main, mut render) = (World::new(), World::new());
+        main.init_resource::<Messages<AppExit>>();
+        render.init_resource::<SurfaceGuard>();
+        assert!(matches!(
+            on_render_error(&configure_failed(), &mut main, &mut render),
+            RenderErrorPolicy::StopRendering
+        ));
+        assert!(main.contains_resource::<RenderStopped>());
+        let (mut main, mut render) = (World::new(), World::new());
+        main.init_resource::<Messages<AppExit>>();
+        main.insert_resource(SurfaceRecovery::default());
+        assert!(matches!(
+            on_render_error(&configure_failed(), &mut main, &mut render),
+            RenderErrorPolicy::StopRendering
+        ));
+        assert_eq!(main.resource_mut::<SurfaceRecovery>().take_noted(), 0);
     }
 
     #[test]

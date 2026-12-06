@@ -35,6 +35,7 @@ struct LiveVisual {
     trajectory: Option<JointRecord>,
     root: Option<bevy::prelude::Vec3>,
     spray: Option<(JointRecord, ssx_assets::ghosts::GhostPose)>,
+    entry: ssx_physics::session::bots::RacerEntry,
 }
 
 type Loading = (LiveLook, Mutex<Receiver<Result<LoadedBot>>>);
@@ -111,12 +112,14 @@ impl LiveVisuals {
             .collect()
     }
 
-    // PORT(choice): a live racer's fade update measures the distance from its view as the last rendered frame posed it
-    // (the view follows this client's network tick, set every frame); the original has no live racers, its racers'
-    // updates read their replays' positions at the step.
+    // PORT(choice): a live racer holds an entry from its first drawn frame on and measures the distance and the
+    // on-screen test from its view as the last rendered frame posed it (the view follows this client's network tick,
+    // set every frame); the original has no live racers, its racers are activated by the racers manager
+    // (`Racers_Activate` 0x82501438) and its updates read their replays' positions at the step.
     pub(super) fn fade_step(
         &mut self,
         traj: bevy::prelude::Vec3,
+        view: &ssx_physics::session::bots::RacersView,
         racers: usize,
         rng: &mut dyn ssx_assets::career::random::GameRandom,
     ) {
@@ -124,7 +127,10 @@ impl LiveVisuals {
             if r.visual.racer_type == 2
                 && let Some(root) = r.root
             {
-                r.visual.fade_update(root.distance_squared(traj), racers, rng);
+                r.entry.update(super::FADE_STEP_S, false);
+                let visible = view.sees(root, super::RACER_SPHERE_RADIUS);
+                let (updates, fade) = (r.entry.updates, r.entry.fade);
+                r.visual.fade_update(updates, fade, visible, root.distance_squared(traj), racers, rng);
             }
         }
     }
@@ -265,7 +271,8 @@ pub(super) fn spawn_live(
                     if look.hologram { "hologram" } else { "character" },
                     t0.elapsed().as_secs_f64() * 1000.0
                 );
-                live.drawn.push(LiveVisual { id, look, visual, trajectory: None, root: None, spray: None });
+                let entry = ssx_physics::session::bots::RacerEntry::activated();
+                live.drawn.push(LiveVisual { id, look, visual, trajectory: None, root: None, spray: None, entry });
             }
             Err(e) => {
                 warn!("live rider {id} ({}): not drawn: {e:#}", look.name);

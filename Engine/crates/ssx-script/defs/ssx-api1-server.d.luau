@@ -7,36 +7,36 @@ end
 declare extern type LatentHandle with
 end
 
-type NetValue = nil | boolean | number | string | Element | { [any]: any }
-type LatentStatus = { total: number, sent: number, percent: number }
-type Vec3 = { x: number, y: number, z: number }
-type RiderState = { name: string, position: Vec3, velocity: Vec3?, speed: number?, air: boolean?, grind: boolean?, trick: string?, score: number?, health: number?, finished: boolean?, isLocal: boolean }
-type Instance = { mode: string, drop: string, state: "lobby" | "countdown" | "running" | "results", clock: number }
-type Standing = { rider: Element?, name: string, place: number, value: number, finished: boolean }
-type ContentInfo = { id: string, kind: string, source: string, layer: string }
-type InstanceInfo = { id: number, mode: string, drop: string, state: "lobby" | "loading" | "countdown" | "running" | "results", round: number, clock: number }
-type ServerStanding = { rider: Element?, name: string, place: number, state: "racing" | "finished" | "failed" | "left" | "invalidated", clock: number, points: number, split: number? }
-type ServerRiderState = { name: string, number: number, progress: "joined" | "dressed" | "loaded" | "ready" | "away", status: "joining" | "loading" | "intro" | "riding" | "away" | "spectating" | "finished", ping: number, position: Vec3?, velocity: Vec3?, speed: number?, split: number?, clock: number?, points: number?, finished: boolean }
-type MarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean? }
-type ServerMarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean?, instance: Element? }
-type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean? }
-type OnResourceStartHandler = () -> ()
-type OnResourceStopHandler = () -> ()
-type OnElementDataChangeHandler = (key: string, old: NetValue, new: NetValue) -> ()
-type OnPlayerConnectingHandler = (name: string, keyId: string, join: number) -> ()
-type OnPlayerJoinHandler = () -> ()
-type OnPlayerQuitHandler = (reason: string) -> ()
-type OnRiderCheckpointHandler = (checkpoint: Element?, index: number, clock: number) -> ()
-type OnRiderFinishHandler = (clock: number, points: number, failed: boolean) -> ()
-type OnRoundStartHandler = (round: number, drop: string) -> ()
-type OnRoundEndHandler = (round: number) -> ()
-type OnMarkerHitHandler = (rider: Element, forward: boolean) -> ()
-type OnPlayerTriggerInvalidEventHandler = (eventName: string, isAdded: boolean, isRemote: boolean, package: string) -> ()
-type OnPlayerEventFloodHandler = (dropped: number) -> ()
-type OnResourcePreStartHandler = (resource: string) -> ()
-type OnResourceStateChangeHandler = (resource: string, old: "loaded" | "starting" | "running" | "stopping" | "stopped", new: "loaded" | "starting" | "running" | "stopping" | "stopped") -> ()
-type OnPlayerResourceStartHandler = (resource: string) -> ()
-type OnShutdownHandler = (roundEndSecs: number) -> ()
+export type NetValue = nil | boolean | number | string | Element | { [any]: any }
+export type LatentStatus = { total: number, sent: number, percent: number }
+export type Vec3 = { x: number, y: number, z: number }
+export type RiderState = { name: string, position: Vec3, velocity: Vec3?, speed: number?, air: boolean?, grind: boolean?, trick: string?, score: number?, health: number?, finished: boolean?, isLocal: boolean }
+export type Instance = { mode: string, drop: string, state: "lobby" | "countdown" | "running" | "results", clock: number }
+export type Standing = { rider: Element?, name: string, place: number, value: number, finished: boolean }
+export type ContentInfo = { id: string, kind: string, source: string, layer: string }
+export type InstanceInfo = { id: number, mode: string, drop: string, state: "lobby" | "loading" | "countdown" | "running" | "results", round: number, clock: number }
+export type ServerStanding = { rider: Element?, name: string, place: number, state: "racing" | "finished" | "failed" | "left" | "invalidated", clock: number, points: number, split: number? }
+export type ServerRiderState = { name: string, number: number, progress: "joined" | "dressed" | "loaded" | "ready" | "away", status: "joining" | "loading" | "intro" | "riding" | "away" | "spectating" | "finished", ping: number, position: Vec3?, velocity: Vec3?, speed: number?, split: number?, clock: number?, points: number?, finished: boolean }
+export type MarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean? }
+export type ServerMarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean?, instance: Element? }
+export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean? }
+export type OnResourceStartHandler = () -> ()
+export type OnResourceStopHandler = () -> ()
+export type OnElementDataChangeHandler = (key: string, old: NetValue, new: NetValue) -> ()
+export type OnPlayerConnectingHandler = (name: string, keyId: string, join: number) -> ()
+export type OnPlayerJoinHandler = () -> ()
+export type OnPlayerQuitHandler = (reason: string) -> ()
+export type OnRiderCheckpointHandler = (checkpoint: Element?, index: number, clock: number) -> ()
+export type OnRiderFinishHandler = (clock: number, points: number, failed: boolean) -> ()
+export type OnRoundStartHandler = (round: number, drop: string) -> ()
+export type OnRoundEndHandler = (round: number) -> ()
+export type OnMarkerHitHandler = (rider: Element, forward: boolean) -> ()
+export type OnPlayerTriggerInvalidEventHandler = (eventName: string, isAdded: boolean, isRemote: boolean, package: string) -> ()
+export type OnPlayerEventFloodHandler = (dropped: number) -> ()
+export type OnResourcePreStartHandler = (resource: string) -> ()
+export type OnResourceStateChangeHandler = (resource: string, old: "loaded" | "starting" | "running" | "stopping" | "stopped", new: "loaded" | "starting" | "running" | "stopping" | "stopped") -> ()
+export type OnPlayerResourceStartHandler = (resource: string) -> ()
+export type OnShutdownHandler = (roundEndSecs: number) -> ()
 
 declare root: Element
 declare resourceRoot: Element

@@ -30,7 +30,11 @@ fn request(player: &PlayerSecret, reply: &ReplySecret) -> JoinRequest {
         name: "Mac".into(),
         build: "project-avalanche/0.1.0".into(),
         password: Zeroizing::new(b"hunter2".to_vec()),
-        content: JoinContent { content_id: Some([0x4E; 32]), manifest: Some([0xAB; 32]) },
+        content: JoinContent {
+            content_id: Some([0x4E; 32]),
+            manifest: Some([0xAB; 32]),
+            title_update: Some(crate::TitleUpdate::new(0x0302, [0x5C; 32]).expect("not 0")),
+        },
     }
 }
 
@@ -193,9 +197,18 @@ fn the_content_fields_read_back_and_refuse_what_they_do_not_state() {
     let (server, player, reply) = (ServerSecret::generate(), PlayerSecret::generate(), ReplySecret::generate());
     let cases = [
         JoinContent::default(),
-        JoinContent { content_id: Some([1; 32]), manifest: None },
-        JoinContent { content_id: None, manifest: Some([2; 32]) },
-        JoinContent { content_id: Some([3; 32]), manifest: Some([4; 32]) },
+        JoinContent { content_id: Some([1; 32]), manifest: None, title_update: None },
+        JoinContent { content_id: None, manifest: Some([2; 32]), title_update: None },
+        JoinContent { content_id: Some([3; 32]), manifest: Some([4; 32]), title_update: None },
+        JoinContent {
+            title_update: Some(crate::TitleUpdate::new(0x0102, [5; 32]).expect("not 0")),
+            ..Default::default()
+        },
+        JoinContent {
+            content_id: Some([6; 32]),
+            manifest: Some([7; 32]),
+            title_update: Some(crate::TitleUpdate::new(u32::MAX, [8; 32]).expect("not 0")),
+        },
     ];
     for content in cases {
         let req = JoinRequest { content, ..request(&player, &reply) };
@@ -224,7 +237,18 @@ fn the_content_fields_read_back_and_refuse_what_they_do_not_state() {
     let mut both = vec![3u8];
     both.extend_from_slice(&[9; 64]);
     assert!(unsigned(&both).is_ok());
-    for bad in [&[4u8][..], &[0x80], &[1], &[1, 0, 0], &[2; 32], &both[..64], &[0, 0]] {
+    for bad in [&[8u8][..], &[0x80], &[1], &[1, 0, 0], &[2; 32], &both[..64], &[0, 0]] {
+        assert!(unsigned(bad).is_err(), "{bad:02x?}");
+    }
+    let mut tu = vec![4u8, 0, 0, 3, 2];
+    tu.extend_from_slice(&[0x77; 32]);
+    let read = unsigned(&tu).expect("a title update reads").content.title_update.expect("stated");
+    assert_eq!((read.version, read.id), (0x0302, [0x77; 32]));
+    let mut zero = vec![4u8, 0, 0, 0, 0];
+    zero.extend_from_slice(&[0x77; 32]);
+    let mut after = tu.clone();
+    after.push(0);
+    for bad in [&zero[..], &tu[..tu.len() - 1], &tu[..1], &after[..]] {
         assert!(unsigned(bad).is_err(), "{bad:02x?}");
     }
     for code in [RefusalCode::ResourcesChanged, RefusalCode::Content] {
@@ -336,4 +360,53 @@ fn a_held_ask_opens_with_the_servers_secret_only() {
     longer[HOLD_TICKET_SIZE..HOLD_TICKET_SIZE + KEY_SIZE].copy_from_slice(reply.public().as_bytes());
     let body = seal_envelope(HELD_MAGIC, &server.public().box_key(), &longer).expect("seal");
     assert!(HeldAsk::open(&body, &server).is_err(), "a longer inner");
+}
+
+#[test]
+fn a_title_update_refusal_names_both_states() {
+    use crate::title_update::TitleUpdateMismatch;
+    let reply = ReplySecret::generate();
+    let a = crate::TitleUpdate::new(0x0302, [0xA1; 32]).expect("not 0");
+    let b = crate::TitleUpdate::new(0x0302, [0xB2; 32]).expect("not 0");
+    for (server, client) in [(Some(a), None), (None, Some(a)), (Some(a), Some(b))] {
+        let m = TitleUpdateMismatch::of(server, client).expect("they differ");
+        let answer = JoinAnswer::Refused(Refusal::title_update(m));
+        let opened = JoinAnswer::open(&answer.seal(&reply.public()).expect("seal"), &reply).expect("opens");
+        assert_eq!(opened, answer);
+        let JoinAnswer::Refused(r) = opened else { panic!("a refusal") };
+        assert_eq!((r.code, r.title_update.as_deref().copied(), r.ban), (RefusalCode::TitleUpdate, Some(m), None));
+    }
+    let mismatch = TitleUpdateMismatch::of(Some(a), None).expect("they differ");
+    let mut other = Refusal::new(RefusalCode::Content, 0, "content".into());
+    other.title_update = Some(Box::new(mismatch));
+    assert!(JoinAnswer::Refused(other).seal(&reply.public()).is_err(), "on another code");
+    let mut bare = Refusal::title_update(mismatch);
+    bare.title_update = None;
+    assert!(JoinAnswer::Refused(bare).seal(&reply.public()).is_err(), "without its states");
+    let mut equal = Refusal::title_update(mismatch);
+    equal.title_update = Some(Box::new(TitleUpdateMismatch { server: Some(a), client: Some(a) }));
+    assert!(JoinAnswer::Refused(equal).seal(&reply.public()).is_err(), "two equal states");
+    let open = |inner: &[u8]| {
+        let body = seal_envelope(ANSWER_MAGIC, &reply.public().box_key(), inner).expect("seal");
+        JoinAnswer::open(&body, &reply)
+    };
+    let code = RefusalCode::TitleUpdate as u8;
+    let mut good = vec![JoinAnswer::REFUSED, code, 0, 0, 1, 0, 0, 3, 2];
+    good.extend_from_slice(&[0xA1; 32]);
+    good.extend_from_slice(&[0, 2, b'n', b'o']);
+    assert!(
+        open(&good).is_ok_and(|a| matches!(a, JoinAnswer::Refused(r) if r.title_update.as_deref() == Some(&mismatch)))
+    );
+    for cut in 4..good.len() {
+        assert!(open(&good[..cut]).is_err(), "cut at {cut}");
+    }
+    let mut same = vec![JoinAnswer::REFUSED, code, 0, 0, 0, 0, 0];
+    assert!(open(&same).is_err(), "two states of none");
+    same[4] = 2;
+    assert!(open(&same).is_err(), "a state byte of 2");
+    assert!(open(&[JoinAnswer::REFUSED, code, 0, 0, 2, b'n', b'o']).is_err(), "no states");
+    let mut beside = vec![JoinAnswer::REFUSED, RefusalCode::Full as u8, 0, 0, 1, 0, 0, 3, 2];
+    beside.extend_from_slice(&[0xA1; 32]);
+    beside.extend_from_slice(&[0, 0]);
+    assert!(open(&beside).is_err(), "the states on another code");
 }

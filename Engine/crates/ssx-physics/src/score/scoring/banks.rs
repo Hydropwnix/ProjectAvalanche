@@ -10,7 +10,7 @@ impl ScoreState {
                 any = true;
                 self.post_and_push(true, false, false, [0.0; 5]);
             }
-            self.rewind_bank = 0.0;
+            self.rewind_bank = t.rewind_bank_reset;
         }
         if !self.wipeout {
             if self.just_landed || self.is_scoring_interactions || self.just_changed_tricks || self.force_capture {
@@ -257,6 +257,17 @@ impl ScoreState {
         }
         self.is_awesome = self.awesome_timer > 0.0;
         self.is_super_awesome = self.is_awesome && self.super_activation >= 1.0;
+        self.awesome_time_percent = self.awesome_timer / tricky_len;
+        self.boost_percent = self.boost / t.max_boost;
+    }
+
+    pub fn set_boost_meter(&mut self, meter: f32, t: &ScoringTuning) {
+        self.boost = meter.min(t.max_boost).max(0.0);
+        self.boost_percent = self.boost / t.max_boost;
+    }
+
+    pub fn carry_boost(&mut self, from: &ScoreState) {
+        (self.boost, self.boost_percent) = (from.boost, from.boost_percent);
     }
 
     pub fn restore_from_snapshot(&mut self, snap: &ScoreState) {

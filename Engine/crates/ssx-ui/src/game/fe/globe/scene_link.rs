@@ -117,6 +117,9 @@ fn node_is_new(
 }
 
 pub fn scene_update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
+    if !fe.scene_made {
+        return;
+    }
     let range = scene_range(fe);
     let Some(mut scene) = fe.globe_scene.take() else { return };
     match scene.level {
@@ -203,6 +206,9 @@ impl FrontEnd {
     }
 
     pub fn globe_frame(&self, aspect: f32) -> Option<super::scene::GlobeFrame> {
+        if !self.scene_made {
+            return None;
+        }
         self.globe_scene.as_ref().map(|s| super::scene::GlobeFrame { fade: self.screen_fade(), ..s.frame(aspect) })
     }
 }

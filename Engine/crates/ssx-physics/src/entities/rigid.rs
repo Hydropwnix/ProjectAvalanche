@@ -83,6 +83,12 @@ impl Body {
         Body { def, motion, frozen: true, tracked: false, cool_down: 0.0, last_energy: 0.0 }
     }
 
+    pub fn reset_in_place(&mut self, position: Vec3, orientation: Quat) {
+        let m = &mut self.motion;
+        (m.position, m.orientation, m.velocity, m.angular_velocity) = (position, orientation, Vec3::ZERO, Vec3::ZERO);
+        self.frozen = true;
+    }
+
     pub fn cylinder(&self) -> CylinderGp {
         let q = self.motion.orientation;
         CylinderGp {

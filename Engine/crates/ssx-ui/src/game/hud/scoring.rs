@@ -2,25 +2,24 @@ use super::{Component, HudEnv};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::clip::{Clip, DI_VISIBLE, DI_X, DI_Y, DisplayInfo};
-use crate::game::values::id;
+use crate::game::values::{UiValues, id};
 
 #[derive(Default)]
 struct CachedText {
     clip: Option<Clip>,
-    last: Option<String>,
+    last: String,
 }
 
 impl CachedText {
     fn set(&mut self, cx: &mut Ctx, text: &str, force: bool) {
         let Some(c) = self.clip.as_mut() else { return };
-        if force || self.last.as_deref() != Some(text) {
+        if force || self.last != text {
             c.set_text(cx, text);
-            self.last = Some(text.to_string());
+            self.last = text.to_string();
         }
     }
 }
 
-#[derive(Default)]
 pub struct Scoring {
     component: Option<Clip>,
     holder: Option<Clip>,
@@ -71,6 +70,7 @@ pub struct Scoring {
     notice_frame: i32,
     deposit: bool,
     refresh: bool,
+    quiet: bool,
     rewind_count: i32,
     last_rewind_count: Option<i32>,
     rewind_infinite: bool,
@@ -79,11 +79,81 @@ pub struct Scoring {
     burning: bool,
     last_width: f32,
     bound: bool,
-    shown: Option<bool>,
-    vis: [Option<bool>; 4],
+    shown: bool,
+    vis: [bool; 4],
     rewinding: bool,
     was_rewinding: bool,
     notice_outro: bool,
+}
+
+impl Default for Scoring {
+    fn default() -> Self {
+        Self {
+            component: None,
+            holder: None,
+            flow: None,
+            flow_fill: None,
+            splits: None,
+            gamerpic: None,
+            gamerpic_loader: None,
+            body_container: None,
+            body: None,
+            time_container: None,
+            time: None,
+            medal_container: None,
+            medal: None,
+            tricky: None,
+            tricky_warning: None,
+            rewinds: None,
+            rewinds_notice: None,
+            burn: None,
+            chevrons: Default::default(),
+            score_base: CachedText::default(),
+            score_glow: CachedText::default(),
+            combo: CachedText::default(),
+            combo_title: CachedText::default(),
+            body_txt: CachedText::default(),
+            body_glow: CachedText::default(),
+            time_txt: CachedText::default(),
+            time_glow: CachedText::default(),
+            rewinds_txt: CachedText::default(),
+            notice_txt: CachedText::default(),
+            deduction_txt: CachedText::default(),
+            holder_watch: false,
+            meter_ready: false,
+            flow_intro: false,
+            score_active: false,
+            flare: false,
+            last_score: None,
+            last_rewind_score: None,
+            flow_level: 0,
+            warn_tier: 0,
+            last_warn_tier: 0,
+            letters: 0,
+            boost: 0.0,
+            awesome: false,
+            super_awesome: false,
+            activation: 0.0,
+            holder_frame: 0,
+            notice_frame: 0,
+            deposit: false,
+            refresh: true,
+            quiet: false,
+            rewind_count: 0,
+            last_rewind_count: None,
+            rewind_infinite: false,
+            rewind_enabled: false,
+            boosting: false,
+            burning: false,
+            last_width: -1.0,
+            bound: false,
+            shown: true,
+            vis: [true; 4],
+            rewinding: false,
+            was_rewinding: false,
+            notice_outro: false,
+        }
+    }
 }
 
 const BINDINGS: &[&str] = &[
@@ -143,53 +213,16 @@ pub fn letters(activation: f32, super_awesome: bool) -> u32 {
 }
 
 impl Component for Scoring {
+    fn view_gone(&mut self) {
+        *self = Self { deposit: self.deposit, quiet: true, ..Self::default() };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
 
     fn bind(&mut self, cx: &mut Ctx, _env: &mut HudEnv, name: &str, clip: Clip) {
-        let text = |t: &mut CachedText, c: Clip| {
-            t.clip = Some(c);
-            t.last = None;
-        };
-        match name {
-            "db_hud_scoring_component" => self.component = Some(clip),
-            "db_hud_scoring_score_holder" => self.holder = Some(clip),
-            "db_hud_scoring_score_base_txt" => text(&mut self.score_base, clip),
-            "db_hud_scoring_score_glow_txt" => text(&mut self.score_glow, clip),
-            "db_hud_scoring_combo_txt" => text(&mut self.combo, clip),
-            "db_hud_scoring_combo_title_txt" => text(&mut self.combo_title, clip),
-            "db_hud_scoring_combo_chevron_left_outer" => self.chevrons[0] = Some(clip),
-            "db_hud_scoring_combo_chevron_right_outer" => self.chevrons[1] = Some(clip),
-            "db_hud_scoring_combo_chevron_left_middle" => self.chevrons[2] = Some(clip),
-            "db_hud_scoring_combo_chevron_right_middle" => self.chevrons[3] = Some(clip),
-            "db_hud_scoring_combo_chevron_left_inner" => self.chevrons[4] = Some(clip),
-            "db_hud_scoring_combo_chevron_right_inner" => self.chevrons[5] = Some(clip),
-            "db_hud_scoring_flow" => self.flow = Some(clip),
-            "db_hud_scoring_flow_fill_bar" => self.flow_fill = Some(clip),
-            "db_hud_scoring_splits_container" => self.splits = Some(clip),
-            "db_hud_scoring_splits_gamerpic" => self.gamerpic = Some(clip),
-            "db_hud_scoring_splits_gamerpic_imageloader" => self.gamerpic_loader = Some(clip),
-            "db_hud_scoring_splits_body_container" => self.body_container = Some(clip),
-            "db_hud_scoring_splits_body" => self.body = Some(clip),
-            "db_hud_scoring_splits_body_txt" => text(&mut self.body_txt, clip),
-            "db_hud_scoring_splits_body_glow_txt" => text(&mut self.body_glow, clip),
-            "db_hud_scoring_splits_time_container" => self.time_container = Some(clip),
-            "db_hud_scoring_splits_time" => self.time = Some(clip),
-            "db_hud_scoring_splits_time_txt" => text(&mut self.time_txt, clip),
-            "db_hud_scoring_splits_time_glow_txt" => text(&mut self.time_glow, clip),
-            "db_hud_scoring_splits_medal_container" => self.medal_container = Some(clip),
-            "db_hud_scoring_splits_medal" => self.medal = Some(clip),
-            "db_hud_scoring_tricky" => self.tricky = Some(clip),
-            "db_hud_scoring_tricky_warning" => self.tricky_warning = Some(clip),
-            "db_hud_scoring_rewinds" => self.rewinds = Some(clip),
-            "db_hud_scoring_rewinds_txt" => text(&mut self.rewinds_txt, clip),
-            "db_hud_scoring_rewinds_notice" => self.rewinds_notice = Some(clip),
-            "db_hud_scoring_rewinds_notice_txt" => text(&mut self.notice_txt, clip),
-            "db_hud_scoring_rewinds_deduction_txt" => text(&mut self.deduction_txt, clip),
-            "db_hud_scoring_burn" => self.burn = Some(clip),
-            _ => {}
-        }
+        self.set_binding(name, Some(clip));
         match name {
             "db_hud_scoring_component" => self.show(cx, false),
             "db_hud_scoring_flow_fill_bar" => set_vis(cx, &mut self.vis[0], self.flow_fill.as_mut(), false),
@@ -200,9 +233,9 @@ impl Component for Scoring {
         self.bound = true;
     }
 
-    fn unbind(&mut self, _name: &str) {
-        // TODO(guess): 0x8262A378 clears the one binding's pointer (0x82629E90 with 0); the port drops the update until the next bind; settle: track each binding's pointer.
+    fn unbind(&mut self, name: &str) {
         self.bound = false;
+        self.set_binding(name, None);
     }
 
     fn update(&mut self, cx: &mut Ctx, env: &mut HudEnv, dt: f64) {
@@ -245,7 +278,7 @@ impl Component for Scoring {
                 // over the pause menu. The HUD view binds `mcScoring` at its frame 30 (`OnScoreHudLoaded`), before a
                 // drop's intro reaches its GO; a GO in the view's first second (fe_run's 16 ride steps per UI frame)
                 // raises 0x131 first; settle: the original with 0x131 raised before frame 30.
-                self.shown = Some(true);
+                self.shown = true;
             }
             if self.deposit {
                 if self.component.is_none() {
@@ -271,7 +304,12 @@ impl Component for Scoring {
             }
         }
         if self.bound {
+            let heard = env.sounds.len();
             self.meter(cx, env, changed);
+            if self.quiet && self.meter_ready {
+                env.sounds.truncate(heard);
+                self.quiet = false;
+            }
             self.score(cx, env);
             self.flow_multiplier(cx, env);
             self.splits_callout(cx, env);
@@ -285,27 +323,78 @@ impl Component for Scoring {
     }
 }
 
-fn set_vis(cx: &mut Ctx, state: &mut Option<bool>, clip: Option<&mut Clip>, v: bool) {
+fn set_vis(cx: &mut Ctx, state: &mut bool, clip: Option<&mut Clip>, v: bool) {
     let Some(c) = clip else { return };
-    if *state != Some(v) {
+    if *state != v {
         c.set_visible(cx, v);
-        *state = Some(v);
+        *state = v;
     }
 }
 
 impl Scoring {
+    pub fn construct(values: &mut UiValues) -> Self {
+        let s = Self::default();
+        values.set_bool(id::IS_PLAYING_SCORE_ANIM, s.deposit);
+        s
+    }
+
+    fn set_binding(&mut self, name: &str, clip: Option<Clip>) {
+        let text = |t: &mut CachedText, c: Option<Clip>| {
+            t.clip = c;
+            t.last = String::new();
+        };
+        match name {
+            "db_hud_scoring_component" => self.component = clip,
+            "db_hud_scoring_score_holder" => self.holder = clip,
+            "db_hud_scoring_score_base_txt" => text(&mut self.score_base, clip),
+            "db_hud_scoring_score_glow_txt" => text(&mut self.score_glow, clip),
+            "db_hud_scoring_combo_txt" => text(&mut self.combo, clip),
+            "db_hud_scoring_combo_title_txt" => text(&mut self.combo_title, clip),
+            "db_hud_scoring_combo_chevron_left_outer" => self.chevrons[0] = clip,
+            "db_hud_scoring_combo_chevron_right_outer" => self.chevrons[1] = clip,
+            "db_hud_scoring_combo_chevron_left_middle" => self.chevrons[2] = clip,
+            "db_hud_scoring_combo_chevron_right_middle" => self.chevrons[3] = clip,
+            "db_hud_scoring_combo_chevron_left_inner" => self.chevrons[4] = clip,
+            "db_hud_scoring_combo_chevron_right_inner" => self.chevrons[5] = clip,
+            "db_hud_scoring_flow" => self.flow = clip,
+            "db_hud_scoring_flow_fill_bar" => self.flow_fill = clip,
+            "db_hud_scoring_splits_container" => self.splits = clip,
+            "db_hud_scoring_splits_gamerpic" => self.gamerpic = clip,
+            "db_hud_scoring_splits_gamerpic_imageloader" => self.gamerpic_loader = clip,
+            "db_hud_scoring_splits_body_container" => self.body_container = clip,
+            "db_hud_scoring_splits_body" => self.body = clip,
+            "db_hud_scoring_splits_body_txt" => text(&mut self.body_txt, clip),
+            "db_hud_scoring_splits_body_glow_txt" => text(&mut self.body_glow, clip),
+            "db_hud_scoring_splits_time_container" => self.time_container = clip,
+            "db_hud_scoring_splits_time" => self.time = clip,
+            "db_hud_scoring_splits_time_txt" => text(&mut self.time_txt, clip),
+            "db_hud_scoring_splits_time_glow_txt" => text(&mut self.time_glow, clip),
+            "db_hud_scoring_splits_medal_container" => self.medal_container = clip,
+            "db_hud_scoring_splits_medal" => self.medal = clip,
+            "db_hud_scoring_tricky" => self.tricky = clip,
+            "db_hud_scoring_tricky_warning" => self.tricky_warning = clip,
+            "db_hud_scoring_rewinds" => self.rewinds = clip,
+            "db_hud_scoring_rewinds_txt" => text(&mut self.rewinds_txt, clip),
+            "db_hud_scoring_rewinds_notice" => self.rewinds_notice = clip,
+            "db_hud_scoring_rewinds_notice_txt" => text(&mut self.notice_txt, clip),
+            "db_hud_scoring_rewinds_deduction_txt" => text(&mut self.deduction_txt, clip),
+            "db_hud_scoring_burn" => self.burn = clip,
+            _ => {}
+        }
+    }
+
     fn show(&mut self, cx: &mut Ctx, v: bool) {
         set_vis(cx, &mut self.shown, self.component.as_mut(), v);
     }
 
     fn set_warning(&mut self, cx: &mut Ctx, v: bool) {
         let Some(w) = self.tricky_warning.as_mut() else { return };
-        if self.vis[2] != Some(v) {
+        if self.vis[2] != v {
             if !v {
                 w.goto_frame(cx, 1, true);
             }
             w.set_visible(cx, v);
-            self.vis[2] = Some(v);
+            self.vis[2] = v;
         }
     }
 
@@ -320,13 +409,13 @@ impl Scoring {
             f.set_visible(cx, true);
             f.set(cx, "_width", Value::Number(26.0));
         }
-        self.vis[0] = Some(true);
+        self.vis[0] = true;
         self.last_width = 26.0;
         for (k, c) in [(1, self.tricky.as_mut()), (2, self.tricky_warning.as_mut()), (3, self.rewinds.as_mut())] {
             if let Some(c) = c {
                 c.set_visible(cx, false);
             }
-            self.vis[k] = Some(false);
+            self.vis[k] = false;
         }
     }
 
@@ -754,5 +843,184 @@ mod tests {
         assert_eq!(letters(0.16, false), 0);
         assert_eq!(letters(-0.1, false), 6);
         assert_eq!(letters(f32::NAN, false), 0);
+    }
+
+    #[test]
+    fn an_unbind_clears_only_its_binding() {
+        let mut lib = empty_lib();
+        let mut p = po(1, Some(10), false, 0);
+        p.name = Some("mcScoring".into());
+        let m = movie(&mut lib, vec![vec![FrameTag::Place(Arc::new(p))]]);
+        let mut player = Player::new();
+        let mut vm = Vm::new();
+        vm.load_level(&mut lib, &mut player, m, 0);
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let mut values = UiValues::new();
+        let mut loc = Localization::empty(Language::English);
+        let (mut sounds, mut nav_events) = (Vec::new(), Vec::new());
+        let mut env = HudEnv {
+            values: &mut values,
+            loc: &mut loc,
+            event_type: 0,
+            sounds: &mut sounds,
+            nav_events: &mut nav_events,
+            gear: [false; 15],
+        };
+        let clip = Clip::resolve(&mut cx, "_level0.mcScoring").expect("the placed instance");
+        let mut s = Scoring::default();
+        s.bind(&mut cx, &mut env, "db_hud_scoring_component", clip.clone());
+        s.bind(&mut cx, &mut env, "db_hud_scoring_score_base_txt", clip.clone());
+        s.score_base.last = "120".into();
+        s.unbind("db_hud_scoring_score_base_txt");
+        assert!(!s.bound, "unbound until the next bind");
+        assert!(s.score_base.clip.is_none() && s.score_base.last.is_empty(), "the field and its cached text cleared");
+        assert!(s.component.is_some(), "the other bindings stay");
+        s.bind(&mut cx, &mut env, "db_hud_scoring_combo_txt", clip);
+        assert!(s.bound, "the next bind of any binding");
+        assert!(s.score_base.clip.is_none(), "the unbound field stays empty");
+    }
+
+    #[test]
+    fn a_deposit_in_a_view_gone_still_ends() {
+        crate::game::hud::with_hud(&["mcScoring", "holder"], |cx, env| {
+            let dt = 1.0 / 30.0;
+            let bind = |s: &mut Scoring, cx: &mut Ctx, env: &mut HudEnv| {
+                let c = Clip::resolve(cx, "_level0.mcScoring").expect("the placed instance");
+                s.bind(cx, env, "db_hud_scoring_component", c);
+                let h = Clip::resolve(cx, "_level0.holder").expect("the placed instance");
+                s.bind(cx, env, "db_hud_scoring_score_holder", h);
+            };
+            let mut s = Scoring::default();
+            env.values.set_bool(id::SCORE_ACTIVE, true);
+            bind(&mut s, cx, env);
+            s.deposit(cx, env, 1000.0, 0.0, 1);
+            assert!(env.values.bool(id::IS_PLAYING_SCORE_ANIM));
+            s.view_gone();
+            s.update(cx, env, dt);
+            assert!(!env.values.bool(id::IS_PLAYING_SCORE_ANIM), "ended with no component bound");
+
+            bind(&mut s, cx, env);
+            s.deposit(cx, env, 1000.0, 0.0, 1);
+            s.view_gone();
+            bind(&mut s, cx, env);
+            env.sounds.clear();
+            s.update(cx, env, dt);
+            assert!(env.values.bool(id::IS_PLAYING_SCORE_ANIM), "the next view's holder watched");
+            s.update(cx, env, dt);
+            assert!(!env.values.bool(id::IS_PLAYING_SCORE_ANIM), "ended on the next view's holder");
+            assert_eq!(*env.sounds, [0x53]);
+        });
+    }
+
+    #[test]
+    fn a_provider_built_after_a_cut_off_deposit_shows_the_grab_name() {
+        crate::game::hud::with_hud(&["mcScoring", "holder", "grab", "grabname"], |cx, env| {
+            let dt = 1.0 / 30.0;
+            let resolve = |cx: &mut Ctx, name: &str| Clip::resolve(cx, &format!("_level0.{name}")).expect("placed");
+            let mut hud = crate::game::hud::HudProvider::default();
+            env.values.set_bool(id::SCORE_ACTIVE, true);
+            let (c, h) = (resolve(cx, "mcScoring"), resolve(cx, "holder"));
+            hud.scoring.bind(cx, env, "db_hud_scoring_component", c);
+            hud.scoring.bind(cx, env, "db_hud_scoring_score_holder", h);
+            hud.scoring.deposit(cx, env, 23_040.0, 3_840.0, 2);
+            assert!(env.values.bool(id::IS_PLAYING_SCORE_ANIM));
+            env.values.set_bool(id::SCORE_ACTIVE, false);
+            hud.scoring.update(cx, env, dt);
+            hud.scoring.update(cx, env, dt);
+            assert!(env.values.bool(id::IS_PLAYING_SCORE_ANIM), "no end while the score is off");
+
+            hud.release("hud");
+            assert!(env.values.bool(id::IS_PLAYING_SCORE_ANIM), "the value table outlives the provider");
+            hud.scoring = Scoring::construct(env.values);
+            assert!(!env.values.bool(id::IS_PLAYING_SCORE_ANIM), "the constructor's write");
+
+            let mut grab = resolve(cx, "grab");
+            let mut name = resolve(cx, "grabname");
+            hud.trick.bind(cx, env, "db_hud_trick_grabindicator", grab.clone());
+            hud.trick.bind(cx, env, "db_hud_trick_grabname_txt", name.clone());
+            env.values.set_bool(id::TRICK_INDICATOR_ACTIVE, true);
+            env.values.set_str(id::TRICK_GRAB_NAME, "BS 1,260 Rocket");
+            hud.trick.update(cx, env, dt);
+            env.values.clear_dirty();
+            hud.trick.update(cx, env, dt);
+            assert_eq!(name.text(cx), "BS 1,260 Rocket");
+            assert!(grab.visible(cx), "the grab indicator shows its name");
+        });
+    }
+
+    #[test]
+    fn the_constructor_s_fields() {
+        let s = Scoring::default();
+        assert!(s.refresh, "+0x56 = 1");
+        assert_eq!(s.last_width, -1.0, "+0x70");
+        assert!(s.shown && s.vis == [true; 4], "+0x1A9 … +0x1AD = 1");
+        assert!(!s.deposit && !s.bound && !s.meter_ready && !s.holder_watch, "+0x55, +0x1A8, +0x11, +0x10");
+        assert_eq!((s.last_score, s.last_rewind_score, s.last_rewind_count), (None, None, None), "−1");
+        let texts = [
+            &s.score_base,
+            &s.score_glow,
+            &s.combo,
+            &s.combo_title,
+            &s.body_txt,
+            &s.body_glow,
+            &s.time_txt,
+            &s.time_glow,
+            &s.rewinds_txt,
+            &s.notice_txt,
+            &s.deduction_txt,
+        ];
+        assert!(texts.iter().all(|t| t.clip.is_none() && t.last.is_empty()), "+0xF4 … +0x194: the empty string");
+        let mut v = UiValues::new();
+        v.set_bool(id::IS_PLAYING_SCORE_ANIM, true);
+        let _ = Scoring::construct(&mut v);
+        assert!(!v.bool(id::IS_PLAYING_SCORE_ANIM), "0x8262CB48: UI 0x106 = +0x55");
+    }
+
+    #[test]
+    fn an_empty_text_is_not_written_to_a_fresh_field() {
+        crate::game::hud::with_hud(&["time"], |cx, env| {
+            let mut clip = Clip::resolve(cx, "_level0.time").expect("placed");
+            clip.set_text(cx, "0:00.00");
+            let mut s = Scoring::default();
+            s.bind(cx, env, "db_hud_scoring_splits_time_txt", clip.clone());
+            s.time_txt.set(cx, "", false);
+            assert_eq!(clip.text(cx), "0:00.00", "the movie's text stays");
+            s.time_txt.set(cx, "+0:01.20", false);
+            s.time_txt.set(cx, "", false);
+            assert_eq!(clip.text(cx), "", "a change is written");
+            clip.set_text(cx, "0:00.00");
+            s.unbind("db_hud_scoring_splits_time_txt");
+            s.bind(cx, env, "db_hud_scoring_splits_time_txt", clip.clone());
+            s.time_txt.set(cx, "", false);
+            assert_eq!(clip.text(cx), "0:00.00", "a rebound field's cache is the empty string again");
+        });
+    }
+
+    #[test]
+    fn the_rewinds_first_show_keeps_the_clip_as_it_is() {
+        crate::game::hud::with_hud(&["rewinds", "count"], |cx, env| {
+            let dt = 1.0 / 30.0;
+            let mut rewinds = Clip::resolve(cx, "_level0.rewinds").expect("placed");
+            let count = Clip::resolve(cx, "_level0.count").expect("placed");
+            rewinds.set_visible(cx, false);
+            let mut s = Scoring::default();
+            s.bind(cx, env, "db_hud_scoring_rewinds", rewinds.clone());
+            s.bind(cx, env, "db_hud_scoring_rewinds_txt", count);
+            env.values.set_bool(id::SCORE_ACTIVE, true);
+            env.values.set_bool(id::REWIND_COUNT_ENABLED, true);
+            env.values.set_int(id::REWIND_COUNT, 3);
+            s.update(cx, env, dt);
+            assert!(!rewinds.visible(cx), "shown already by the constructor's flag");
+            env.values.clear_dirty();
+            env.values.set_bool(id::REWIND_COUNT_INFINITE, true);
+            env.values.set_int(id::REWIND_COUNT, 2);
+            s.update(cx, env, dt);
+            assert!(!rewinds.visible(cx));
+            env.values.clear_dirty();
+            env.values.set_bool(id::REWIND_COUNT_INFINITE, false);
+            env.values.set_int(id::REWIND_COUNT, 1);
+            s.update(cx, env, dt);
+            assert!(rewinds.visible(cx), "hidden, then shown");
+        });
     }
 }

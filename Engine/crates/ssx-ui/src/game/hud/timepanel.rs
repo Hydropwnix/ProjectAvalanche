@@ -46,6 +46,11 @@ const BINDINGS: &[&str] = &[
 ];
 
 impl Component for TimePanel {
+    fn view_gone(&mut self) {
+        *self =
+            Self { revealed: self.revealed, countdown: self.countdown, elevations: self.elevations, ..Self::default() };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -136,7 +141,7 @@ impl TimePanel {
             if event_type == 4 {
                 let v = env.values.float(id::PLAYER_DESCENT_WITH_LAPS) as i32;
                 if v != self.last_int {
-                    let text = env.loc.distance_with_unit(f64::from(v));
+                    let text = env.loc.distance_with_unit(v as f32, 0);
                     time.set_text(cx, &text, false);
                     self.last_int = v;
                     if let (Some(b), Some(s)) = (self.backer.as_mut(), self.stroke.as_mut()) {
@@ -163,7 +168,7 @@ impl TimePanel {
             let left = (start - end) - env.values.float(id::PLAYER_DESCENT);
             let left = if left > 0.0 { left } else { 0.0 } as i32;
             if left != self.last_int {
-                let text = env.loc.distance(f64::from(left));
+                let text = env.loc.distance(left as f32, 0);
                 if event_type == 4 {
                     place_after(cx, self.secondary.as_mut(), self.secondary_label.as_mut(), &text);
                 } else {
@@ -246,7 +251,7 @@ impl TimePanel {
                 && let Some(time) = self.time.as_mut()
             {
                 let v = env.values.float(id::PLAYER_DESCENT_WITH_LAPS) as i32;
-                let text = env.loc.distance_with_unit(f64::from(v));
+                let text = env.loc.distance_with_unit(v as f32, 0);
                 time.set_text(cx, &text, false);
                 if let (Some(b), Some(s)) = (self.backer.as_mut(), self.stroke.as_mut()) {
                     let w = Value::Number(f64::from(time.text_width(cx) + 0x14));

@@ -105,6 +105,14 @@ pub struct Texture {
 }
 
 impl Texture {
+    pub fn from_rgba8(width: u32, height: u32, rgba: Vec<u8>) -> Result<Texture, String> {
+        if width == 0 || height == 0 || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return Err(format!("{} bytes are not {width} × {height} RGBA", rgba.len()));
+        }
+        let levels = mips::build_chain(Level { width, height, images: vec![rgba] });
+        Ok(Texture { shape: Shape::Plane, levels, blocks: None, kind: None, source: None })
+    }
+
     pub fn width(&self) -> u32 {
         self.levels.first().map_or(0, |l| l.width)
     }

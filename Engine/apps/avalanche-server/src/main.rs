@@ -52,6 +52,16 @@ enum Command {
         #[arg(long, value_delimiter = ',')]
         with: Vec<String>,
     },
+    /// Install a title update (the update's package file, a folder or a .zip holding it) into the title updates' folder
+    /// (`[data] title_update`, default `Title Updates` in the data folder): every player of the server's session then
+    /// plays with it.
+    InstallTitleUpdate {
+        /// The update's package file, or a folder or .zip with it.
+        source: PathBuf,
+        /// Replace an installed update of the same name.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Check the configuration, the data folder's keys, its rules subset (every member and hash) and the configured
     /// drops against the rules, and say what the server would do.
     Check,
@@ -158,6 +168,59 @@ fn main() -> ExitCode {
         Command::Check => {
             let ok = avalanche_server::check::run(&cli.config, &cli.data, &mut |line| println!("{line}"));
             if ok { ExitCode::SUCCESS } else { ExitCode::from(2) }
+        }
+        Command::InstallTitleUpdate { source, replace } => {
+            run_install_title_update(&source, replace, &cli.config, &cli.data)
+        }
+    }
+}
+
+fn run_install_title_update(
+    source: &std::path::Path,
+    replace: bool,
+    config_path: &std::path::Path,
+    data: &std::path::Path,
+) -> ExitCode {
+    let config = match config::load(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("install refused: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Err(e) =
+        avalanche_server::data::guard::own_top(data, &avalanche_server::data::guard::Configured::of(&config))
+    {
+        ssx_core::eprintln!("install refused: {}", ssx_core::text::shown_max(&e, ssx_core::text::MESSAGE_CHARS));
+        return ExitCode::from(2);
+    }
+    let (folder, _) = avalanche_server::title_update::folder(&config, data);
+    let rules = avalanche_server::rules::folder(&config, data);
+    let header = ssx_assets::content::title_update::retail_header(&rules);
+    match ssx_assets::content::title_update::install_into(source, &folder, header.as_deref(), replace) {
+        Ok(report) => {
+            for line in report.lines() {
+                ssx_core::println!("{}", ssx_core::text::shown_max(&line, ssx_core::text::MESSAGE_CHARS));
+            }
+        }
+        Err(e) => {
+            ssx_core::eprintln!(
+                "install refused: {}",
+                ssx_core::text::shown_max(&e.to_string(), ssx_core::text::MESSAGE_CHARS)
+            );
+            return ExitCode::from(2);
+        }
+    }
+    match avalanche_server::title_update::load(&config, data, &rules) {
+        Ok(t) => {
+            for line in t.lines() {
+                ssx_core::println!("{}", ssx_core::text::shown_max(&line, ssx_core::text::MESSAGE_CHARS));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            ssx_core::eprintln!("{}", ssx_core::text::shown_max(&e, ssx_core::text::MESSAGE_CHARS));
+            ExitCode::from(2)
         }
     }
 }

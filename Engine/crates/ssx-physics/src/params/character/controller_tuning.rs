@@ -266,6 +266,7 @@ pub struct Tuning {
     pub avalanche: crate::avalanche::AvalancheTuning,
     pub board_particle: crate::rider::board_particle::BoardParticleTuning,
     pub posted_events: std::sync::Arc<crate::nis_events::PostedEventsChunk>,
+    pub executable: crate::executable::Executable,
 }
 
 impl Tuning {
@@ -368,6 +369,7 @@ impl Tuning {
             avalanche: crate::avalanche::AvalancheTuning::load(bundle)?,
             board_particle: crate::rider::board_particle::BoardParticleTuning::load(bundle)?,
             posted_events: std::sync::Arc::new(crate::nis_events::PostedEventsChunk::load(bundle)?),
+            executable: crate::executable::Executable::mounted(),
         })
     }
 

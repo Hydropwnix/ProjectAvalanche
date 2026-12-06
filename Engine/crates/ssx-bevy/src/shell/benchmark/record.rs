@@ -99,6 +99,7 @@ impl Plugin for RecordPlugin {
         // cap an unfocused window at 60 updates a second, which a measurement must not take for the game's own pace;
         // a frame limit the benchmark was given holds focused or not); the console's game always had the screen.
         .add_systems(Startup, unfocused_continuous)
+        .add_systems(PreUpdate, window_period)
         .add_systems(TimingFrameEnd, (collect, finish).chain().after(MainTimesRecorded));
     }
 }
@@ -123,9 +124,18 @@ fn unfocused_continuous(
     match pace {
         Some(mut pace) => {
             pace.unfocused = crate::game_mode::Unfocused::Continuous;
-            window.period = pace.limit.period().map(|d| d.as_secs_f64());
+            window.period = pace.period().map(|d| d.as_secs_f64());
         }
         None => commands.insert_resource(bevy::winit::WinitSettings::continuous()),
+    }
+}
+
+fn window_period(pace: Option<Res<crate::game_mode::FramePace>>, mut window: ResMut<SceneWindow>) {
+    if let Some(pace) = pace.filter(|_| window.first.is_none()) {
+        let period = pace.period().map(|d| d.as_secs_f64());
+        if window.period != period {
+            window.period = period;
+        }
     }
 }
 

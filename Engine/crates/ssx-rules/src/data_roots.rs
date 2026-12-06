@@ -56,7 +56,7 @@ pub fn tuner_held() -> bool {
 }
 
 static OVERLAYS: OnceLock<RwLock<Vec<PathBuf>>> = OnceLock::new();
-static TITLE_UPDATE: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+static TITLE_UPDATE: OnceLock<RwLock<Option<TitleUpdateMount>>> = OnceLock::new();
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_overlays(roots: Vec<PathBuf>) {
@@ -69,14 +69,28 @@ pub fn overlays() -> Vec<PathBuf> {
     OVERLAYS.get().map_or_else(Vec::new, |l| l.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
 }
 
-pub fn set_title_update(root: Option<PathBuf>) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitleUpdateMount {
+    pub root: PathBuf,
+    pub version: u32,
+}
+
+pub fn set_title_update(mount: Option<TitleUpdateMount>) {
     let lock = TITLE_UPDATE.get_or_init(|| RwLock::new(None));
-    *lock.write().unwrap_or_else(std::sync::PoisonError::into_inner) = root;
+    *lock.write().unwrap_or_else(std::sync::PoisonError::into_inner) = mount;
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
-pub fn title_update() -> Option<PathBuf> {
+fn title_update_mount() -> Option<TitleUpdateMount> {
     TITLE_UPDATE.get().and_then(|l| l.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
+}
+
+pub fn title_update() -> Option<PathBuf> {
+    title_update_mount().map(|m| m.root)
+}
+
+pub fn title_update_version() -> Option<u32> {
+    title_update_mount().map(|m| m.version)
 }
 
 fn title_update_file(rel: &str) -> Option<PathBuf> {
@@ -340,7 +354,8 @@ mod tests {
         std::fs::write(tu.join("data/xenon/gameexplorer/newzeal0901/newzeal0901_track_boundary.spdt"), b"boundary")
             .unwrap();
         set_overlays(vec![pkg.clone()]);
-        set_title_update(Some(tu.clone()));
+        set_title_update(Some(TitleUpdateMount { root: tu.clone(), version: 0x0302 }));
+        assert_eq!(title_update_version(), Some(0x0302));
         assert_eq!(read(&base, "data/xenon/loc/eng_us.db").unwrap(), b"dlc");
         assert_eq!(overlay_only("data/xenon/loc/eng_us.db").unwrap(), pkg.join("data/xenon/loc/eng_us.db"));
         let all = find_all(&base, "data/xenon/loc/eng_us.db");
@@ -360,6 +375,7 @@ mod tests {
         set_overlays(Vec::new());
         assert_eq!(read(&base, "data/xenon/loc/eng_us.db").unwrap(), b"tu");
         set_title_update(None);
+        assert_eq!(title_update_version(), None);
         assert_eq!(read(&base, "data/xenon/loc/eng_us.db").unwrap(), b"disc");
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -98,6 +98,9 @@ impl Shell {
             return;
         }
         let mut waiting: Vec<&str> = [
+            // PORT(choice): the exit does not wait for a save whose write failed and whose dialog asks (the exit clears
+            // the input, so no answer comes; the log says the profile's state); the console has no exit.
+            ("the save library's saves", ui.fe.as_ref().is_some_and(|fe| fe.savemgr.busy() && !fe.savemgr.asking())),
             ("the profile", self.save.writing()),
             ("the ghosts", self.ghosts.writing()),
             ("the window's state", display.as_deref().is_some_and(DisplayState::writing)),
@@ -121,7 +124,7 @@ impl Shell {
         let (why, waited, code) = (x.why, x.asked.elapsed(), x.code.clone());
         info!(
             "shell: Exit: the game closes (the profile {}) — {why}, {} ms after it was asked",
-            self.save.describe(),
+            self.save.describe(ui.fe.as_ref().is_some_and(|fe| fe.savemgr.no_saving)),
             waited.as_millis()
         );
         if code != AppExit::Success {

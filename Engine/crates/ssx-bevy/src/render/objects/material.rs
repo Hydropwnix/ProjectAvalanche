@@ -64,7 +64,8 @@ impl Plugin for ObjectMaterialPlugin {
         load_shader_library!(app, "object_normal.wesl");
         embedded_asset!(app, "object_gbuffer.wesl");
         embedded_asset!(app, "object_prepass.wesl");
-        app.add_plugins(MaterialPlugin::<ObjectMaterial>::default()).add_systems(Update, follow_hooks);
+        app.add_plugins(MaterialPlugin::<ObjectMaterial>::default())
+            .add_systems(Update, crate::render::hooks::runtime::follow_hooks::<ObjectMaterial>);
         if let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() {
             let neutral = ShaderBuffer::new(placement_bytes(&[[1.0, 1.0]]), RenderAssetUsages::default());
             if let Err(e) = buffers.insert(PLACEMENT_BUFFER.id(), neutral) {
@@ -200,87 +201,31 @@ impl MaterialExtension for ObjectExtension {
             fragment.shader_defs.push("SSX_TANGENT_SIGN".into());
         }
         if let Some(hash) = key.bind_group_data.hook {
-            specialize_hook(descriptor, hash);
+            crate::render::hooks::runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
         }
         Ok(())
     }
 }
 
-fn specialize_hook(descriptor: &mut RenderPipelineDescriptor, hash: u64) {
-    use crate::render::hooks::runtime::{admit, hook_defs, variant_shader};
-    const PREPASS: &str = "render/objects/object_prepass.wesl";
-    const GBUFFER: &str = "render/objects/object_gbuffer.wesl";
-    const FRAGMENT: &str = "render/objects/object.wesl";
-    const VERTEX: &str = "render/lighting/game_vertex.wesl";
-    let Some(flags) = hook_defs(hash) else { return };
-    let with_flags = |defs: &[bevy::shader::ShaderDefVal]| {
-        let mut out = defs.to_vec();
-        out.extend(flags.iter().cloned());
-        out
-    };
-    let prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|d| matches!(d, bevy::shader::ShaderDefVal::Bool(n, true) if n == "PREPASS_PIPELINE"));
-    if prepass {
-        if let Some((shader, _, true)) = variant_shader(hash, PREPASS) {
-            let defs = with_flags(&descriptor.vertex.shader_defs);
-            if admit(hash, PREPASS, &defs) {
-                descriptor.vertex.shader = shader;
-                descriptor.vertex.shader_defs = defs;
-            }
-        }
-        if crate::render::gbuffer::is_normal_prepass(descriptor)
-            && let Some((shader, true, _)) = variant_shader(hash, GBUFFER)
-            && let Some(f) = descriptor.fragment.as_mut()
-        {
-            let defs = with_flags(&f.shader_defs);
-            if admit(hash, GBUFFER, &defs) {
-                f.shader = shader;
-                f.shader_defs = defs;
-            }
-        }
-        return;
-    }
-    let (Some((fragment, ..)), Some((vertex, ..)), Some(f)) =
-        (variant_shader(hash, FRAGMENT), variant_shader(hash, VERTEX), descriptor.fragment.as_mut())
-    else {
-        return;
-    };
-    let fragment_defs = with_flags(&f.shader_defs);
-    let vertex_defs = with_flags(&descriptor.vertex.shader_defs);
-    let (fragment_ok, vertex_ok) = (admit(hash, FRAGMENT, &fragment_defs), admit(hash, VERTEX, &vertex_defs));
-    if !(fragment_ok && vertex_ok) {
-        return;
-    }
-    f.shader = fragment;
-    f.shader_defs = fragment_defs;
-    descriptor.vertex.shader = vertex;
-    descriptor.vertex.shader_defs = vertex_defs;
-}
+const HOOK_ENTRIES: crate::render::hooks::runtime::PipelineEntries = crate::render::hooks::runtime::PipelineEntries {
+    fragment: "render/objects/object.wesl",
+    vertex: "render/lighting/game_vertex.wesl",
+    prepass_vertex: "render/objects/object_prepass.wesl",
+    prepass_fragment: "render/objects/object_gbuffer.wesl",
+};
 
-fn follow_hooks(mut seen: Local<u64>, mut materials: ResMut<Assets<ObjectMaterial>>) {
-    use crate::render::hooks::runtime::{drawn, epoch, settled};
-    let now = settled();
-    if now == *seen {
-        return;
+impl crate::render::hooks::runtime::HookedMaterial for ObjectMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.extension.hook_wanted.as_ref()
     }
-    *seen = now;
-    let changes: Vec<(AssetId<ObjectMaterial>, Option<u64>, u64)> = materials
-        .iter()
-        .filter_map(|(id, m)| {
-            let (hash, key) = m.extension.hook_wanted.as_ref()?;
-            let d = drawn(*hash, key);
-            let round = d.map_or(0, epoch);
-            (d != m.extension.hook || round != m.extension.hook_epoch).then_some((id, d, round))
-        })
-        .collect();
-    for (id, d, round) in changes {
-        if let Some(mut m) = materials.get_mut(id) {
-            m.extension.hook = d;
-            m.extension.hook_epoch = round;
-        }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.extension.hook, self.extension.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.extension.hook = hook;
+        self.extension.hook_epoch = epoch;
     }
 }
 

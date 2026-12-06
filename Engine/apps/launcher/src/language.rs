@@ -18,6 +18,31 @@ pub fn available(big_root: &Path) -> Vec<(&'static str, &'static str)> {
     KNOWN.iter().copied().filter(|(code, _)| found.contains(*code)).collect()
 }
 
+const MAX_DB_BYTES: u64 = 16 << 20;
+
+pub fn strings(big_root: &Path, code: &str) -> Option<ssx_formats::t3db::LocStrings> {
+    if !KNOWN.iter().any(|(c, _)| *c == code) {
+        return None;
+    }
+    let rel = format!("data/xenon/loc/{code}.db");
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(big_root)
+        .ok()?
+        .flatten()
+        .take(MAX_ROOTS)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    let path = std::iter::once(big_root.join(&rel))
+        .chain(dirs.into_iter().map(|d| d.join(&rel)))
+        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_DB_BYTES))?;
+    let bytes = std::fs::read(&path).ok()?;
+    if bytes.len() as u64 > MAX_DB_BYTES {
+        return None;
+    }
+    ssx_formats::t3db::LocStrings::parse(&bytes).ok()
+}
+
 fn scan(big_root: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     stems(&big_root.join("data/xenon/loc"), &mut out);
@@ -74,5 +99,20 @@ mod tests {
     #[test]
     fn a_missing_folder_offers_nothing() {
         assert!(available(Path::new("/nonexistent/pa-language")).is_empty());
+    }
+
+    #[test]
+    fn strings_read_only_a_known_database_that_parses() {
+        let root = std::env::temp_dir().join(format!("pa-language-strings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("bootcache/data/xenon/loc");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("eng_us.db"), b"not a database").unwrap();
+        std::fs::write(dir.join("xx_yy.db"), b"").unwrap();
+        assert!(strings(&root, "eng_us").is_none());
+        assert!(strings(&root, "xx_yy").is_none());
+        assert!(strings(&root, "../loc/eng_us").is_none());
+        assert!(strings(Path::new("/nonexistent/pa-language"), "eng_us").is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

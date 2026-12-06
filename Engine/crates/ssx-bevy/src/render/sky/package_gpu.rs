@@ -9,7 +9,7 @@ use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
-use bevy::render::view::{ExtractedView, Msaa, ViewTarget, ViewUniform, ViewUniforms};
+use bevy::render::view::{ExtractedView, Msaa, ViewUniform, ViewUniforms};
 use bevy::shader::Shader;
 
 use super::SkySettings;
@@ -182,7 +182,7 @@ pub(super) fn prepare(
     mut pipelines: ResMut<SpecializedRenderPipelines<PackagePipelines>>,
     mut buffers: ResMut<DomeBuffers>,
     gpu: Gpu,
-    views: Query<(Entity, &ExtractedView, &Msaa), With<ViewTarget>>,
+    views: Query<(Entity, &ExtractedView, &Msaa), crate::model_view::GameViewTargets>,
 ) {
     let Gpu { cache, images, device, queue, view_uniforms } = gpu;
     let package = settings.as_ref().and_then(|s| s.package.as_ref());

@@ -2,6 +2,7 @@ mod audio;
 mod camera;
 mod frame_task;
 mod load_pool;
+mod model_view;
 #[cfg(feature = "net")]
 mod net;
 mod particles;
@@ -16,10 +17,15 @@ pub mod ui;
 pub use audio::{music, sfx, sfx_input};
 pub use camera::chase::replay as camera_replay;
 pub use camera::schedules::CameraSchedulesPlugin;
+pub use render::surface_guard::SurfaceGuardPlugin;
 pub use render::swap_chain::SwapChainPlugin;
 pub use render::terrain::look as terrain_look;
-pub use render::{hooks, lighting};
+pub use render::{debug_views, hooks, lighting};
 pub use rider::anim as rider_anim;
+#[cfg(feature = "scripts")]
+pub use script::ModSettings;
+#[cfg(feature = "scripts")]
+pub use script::{NOTICE_EVENT, NOTICE_OK};
 pub use shell::{benchmark, game_mode, level, screenshot};
 #[cfg(feature = "net")]
 pub use ssx_ui::game::fe::ava::browser;
@@ -43,18 +49,9 @@ pub struct RenderArgs {
     #[arg(long, value_name = "LEVELS")]
     pub subdivide: Option<u32>,
 
-    /// Surface shading. Default: textured when the track's vault materials and
-    /// textures are found (Game-Data/Extracted/big), else height.
-    #[arg(long, value_enum, alias = "color")]
-    pub shading: Option<level::ShadingArg>,
-
     /// Don't load the objects placed on the track (trees, buildings, rails…).
     #[arg(long)]
     pub no_objects: bool,
-
-    /// Start with the wireframe overlay on (toggle with F).
-    #[arg(long)]
-    pub wireframe: bool,
 
     /// Present without vsync, so the logged/HUD frame time is not capped at
     /// the display refresh rate.
@@ -78,6 +75,20 @@ pub struct RenderArgs {
     /// Draw the scene without its FXAA (the game draws it). The launcher passes its setting.
     #[arg(long)]
     pub no_fxaa: bool,
+}
+
+/// The asset viewer's debug views of a level (the viewer and its test ride, never the game:
+/// [`debug_views`]).
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct DebugViewArgs {
+    /// Surface shading. Default: textured when the track's vault materials and
+    /// textures are found (Game-Data/Extracted/big), else height.
+    #[arg(long, value_enum, alias = "color")]
+    pub shading: Option<level::ShadingArg>,
+
+    /// Start with the wireframe overlay on (toggle with F).
+    #[arg(long)]
+    pub wireframe: bool,
 }
 
 impl RenderArgs {

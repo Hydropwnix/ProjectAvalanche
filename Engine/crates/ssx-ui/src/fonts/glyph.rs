@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ssx_formats::gfx::shape::ShapeRecord;
 use ssx_formats::gfx::text::Font;
 
+use super::faux::{Faux, faux_records};
 pub use super::glyph_cache::{AtlasRect, CachedGlyph, GlyphAtlas, GlyphCache, RasterGlyph};
 use crate::geom::Mat2d;
 
@@ -32,14 +33,14 @@ pub fn snapped_size(screen: f32) -> u16 {
     (s * 16.0).floor() as u16
 }
 
-type Point = (f32, f32);
+pub(crate) type Point = (f32, f32);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Path {
-    fill0: u32,
-    fill1: u32,
-    start: Point,
-    edges: Vec<(Option<Point>, Point)>,
+    pub(crate) fill0: u32,
+    pub(crate) fill1: u32,
+    pub(crate) start: Point,
+    pub(crate) edges: Vec<(Option<Point>, Point)>,
 }
 
 pub(crate) fn paths(records: &[ShapeRecord]) -> Vec<Path> {
@@ -447,12 +448,16 @@ pub enum Rasterized {
     TooTall,
 }
 
-pub fn rasterize_glyph(font: &Font, index: usize, size: u16) -> Rasterized {
+pub fn rasterize_glyph(font: &Font, index: usize, size: u16, faux: Faux) -> Rasterized {
     let Some(shape) = font.glyphs.get(index) else { return Rasterized::Empty };
-    let paths = paths(&shape.records);
+    let plain = paths(&shape.records);
     let units = crate::text::em_units(font);
     let s = f64::from(f32::from(size) / units) * 0.0625;
-    let b = table_bounds(&paths, units);
+    let b = table_bounds(&plain, units);
+    let paths = match faux_records(&shape.records, font, faux) {
+        Some(r) => paths(&r),
+        None => plain,
+    };
     let (lo, hi) = (((f64::from(b[1]) * s) as f32).floor(), ((f64::from(b[3]) * s) as f32).ceil());
     let h = if hi <= lo { 0.0 } else { hi - lo };
     if h as u32 + 2 * SLOT_PADDING >= MAX_SLOT_HEIGHT {
@@ -564,7 +569,7 @@ mod tests {
     #[test]
     fn a_box_rasterises_to_its_exact_coverage() {
         let f = box_font(512, 700);
-        let Rasterized::Raster(r) = rasterize_glyph(&f, 0, 32 * 16) else { panic!("a raster") };
+        let Rasterized::Raster(r) = rasterize_glyph(&f, 0, 32 * 16, Faux::default()) else { panic!("a raster") };
         assert_eq!((r.x0, r.y0, r.width, r.height), (-1, -1, 19, 24));
         let at = |x: u32, y: u32| r.alpha[(y * r.width + x) as usize];
         assert_eq!(at(0, 0), 0);
@@ -579,9 +584,9 @@ mod tests {
     #[test]
     fn a_glyph_too_tall_for_a_slot_is_a_vector_glyph() {
         let f = box_font(512, 1024);
-        assert!(matches!(rasterize_glyph(&f, 0, 43 * 16), Rasterized::Raster(_)));
-        assert_eq!(rasterize_glyph(&f, 0, 44 * 16), Rasterized::TooTall);
+        assert!(matches!(rasterize_glyph(&f, 0, 43 * 16, Faux::default()), Rasterized::Raster(_)));
+        assert_eq!(rasterize_glyph(&f, 0, 44 * 16, Faux::default()), Rasterized::TooTall);
         let empty = Font { glyphs: vec![Shape::default()], ..box_font(1, 1) };
-        assert_eq!(rasterize_glyph(&empty, 0, 26 * 16), Rasterized::Empty);
+        assert_eq!(rasterize_glyph(&empty, 0, 26 * 16, Faux::default()), Rasterized::Empty);
     }
 }

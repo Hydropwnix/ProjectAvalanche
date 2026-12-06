@@ -27,6 +27,102 @@ impl BlendCurve {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RideBlend {
+    Curve(BlendCurve),
+    TimeScale { time: f32 },
+    Pivot { time: f32 },
+}
+
+impl From<BlendCurve> for RideBlend {
+    fn from(b: BlendCurve) -> Self {
+        Self::Curve(b)
+    }
+}
+
+impl RideBlend {
+    fn of(a: &AssetView<'_>) -> Result<Self> {
+        let class = a.class();
+        if class == "BlendCurveAsset" {
+            return BlendCurve::of(a).map(Self::Curve);
+        }
+        let time = a.f32("BlendTime")?;
+        ensure!(time.is_finite() && time >= 0.0, "{:?}: BlendTime {time}", a.name());
+        match class {
+            "TimeScaleBlendAsset" => Ok(Self::TimeScale { time }),
+            "BlendCurveWithJointPivotAsset" => Ok(Self::Pivot { time }),
+            c => {
+                bail!("{:?} is a {c}: the port's node chain runs BlendCurve, TimeScaleBlend and pivot blends", a.name())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LandSignal {
+    AttemptBonk,
+    StateAirborne,
+    VeryClose,
+    UberTrigger,
+    SignatureTrick,
+    BoardParticle,
+    ImpactBail,
+}
+
+impl LandSignal {
+    const ALL: [(LandSignal, &'static str); 7] = [
+        (Self::AttemptBonk, "BLN_AttemptBonk"),
+        (Self::StateAirborne, "BLN_State_Airborne"),
+        (Self::VeryClose, "BLN_IsVeryCloseToGround"),
+        (Self::UberTrigger, "BLN_trigger_uber_crash"),
+        (Self::SignatureTrick, "BLN_IsSignatureTrick"),
+        (Self::BoardParticle, "BLN_EnableBoardParticle"),
+        (Self::ImpactBail, "BLN_TriggerImpactBail"),
+    ];
+
+    pub fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    fn mask(names: &[String], route: &str) -> Result<u8> {
+        let mut m = 0;
+        for n in names {
+            let Some((s, _)) = Self::ALL.iter().find(|(_, name)| name == n) else {
+                bail!("{route}: the condition {n} (the port evaluates {:?})", Self::ALL.map(|(_, n)| n));
+            };
+            m |= s.bit();
+        }
+        Ok(m)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LandRoute {
+    pub to_riding: bool,
+    pub early: bool,
+    pub requires: u8,
+    pub forbids: u8,
+    pub blend: RideBlend,
+}
+
+impl LandRoute {
+    pub fn passes(&self, set: u8, early_open: bool) -> bool {
+        set & self.requires == self.requires && set & self.forbids == 0 && (!self.early || early_open)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RideTakes {
+    pub riding_to_jump: RideBlend,
+    pub riding_to_get_going: RideBlend,
+    pub riding_to_airborne: RideBlend,
+    pub riding_to_airborne_board_particle: RideBlend,
+    pub impact_bail: RideBlend,
+    pub impact: RideBlend,
+    pub uber_hop: RideBlend,
+    pub land: Vec<LandRoute>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlowTransition {
     pub blend: BlendCurve,
     pub uber_trigger: Option<bool>,
@@ -147,6 +243,7 @@ pub struct WingsuitFlow {
     pub handle_deploy: HandleTag,
     pub handle_retract: HandleTag,
     pub retract_rotation: Option<RetractRotation>,
+    pub ride: RideTakes,
 }
 
 const TRIGGER: &str = "BLN_trigger_uber_crash";
@@ -240,6 +337,75 @@ fn flow_transition(from: &AssetView<'_>, t: &AssetView<'_>) -> Result<(FlowTrans
     Ok((FlowTransition { blend, uber_trigger }, window.map(|w| w.f32("Time")).transpose()?))
 }
 
+fn ride_blend(t: &AssetView<'_>) -> Result<RideBlend> {
+    let name = t.name();
+    match t.asset_opt("OverrideBlend")? {
+        Some(b) => RideBlend::of(&b).with_context(|| format!("{name}'s blend")),
+        None => {
+            ensure!(t.asset_opt("BranchWindowTypeAsset")?.is_none(), "{name}: a window without an OverrideBlend");
+            Ok(BlendCurve::default_transition().into())
+        }
+    }
+}
+
+fn transition_on<'a>(from: &AssetView<'a>, to: &str, signal: &str) -> Result<AssetView<'a>> {
+    let mut found = Vec::new();
+    for t in from.asset_list("Transitions")? {
+        if t.asset("To")?.name() == to && names(&t, "ConditionsRequiredTrue")?.iter().any(|n| n == signal) {
+            found.push(t);
+        }
+    }
+    match found.as_slice() {
+        [t] => Ok(*t),
+        _ => bail!("{} → {to} on {signal}: {} transitions, expected one", from.name(), found.len()),
+    }
+}
+
+impl RideTakes {
+    fn load<'a>(node: &dyn Fn(&str) -> Result<AssetView<'a>>) -> Result<Self> {
+        let (riding, conduit_airborne, land) =
+            (node("state_riding")?, node("conduit_airborne")?, node("conduit_land")?);
+        let blend =
+            |from: &AssetView<'_>, to: &str, particle: Option<bool>| ride_blend(&transition(from, to, particle)?);
+        let mut routes = Vec::new();
+        for t in land.asset_list("Transitions")? {
+            let name = t.name();
+            let to = t.asset("To")?.name().to_string();
+            ensure!(to == "state_riding" || to == "state_bonk", "{name}: conduit_land → {to}");
+            let requires = LandSignal::mask(&names(&t, "ConditionsRequiredTrue")?, name)?;
+            ensure!(to == "state_riding" || requires & LandSignal::AttemptBonk.bit() != 0, "{name}: a reachable bonk");
+            let early = match t.asset_opt("BranchWindowTypeAsset")? {
+                None => false,
+                Some(w) if w.name() == "Early" => true,
+                Some(w) => bail!("{name}: window {} (the port knows the jump sequences' Early)", w.name()),
+            };
+            let blend = match t.asset_opt("OverrideBlend")? {
+                Some(b) => RideBlend::of(&b).with_context(|| format!("{name}'s blend"))?,
+                None if !early => BlendCurve::default_transition().into(),
+                None => bail!("{name}: an Early route without an OverrideBlend"),
+            };
+            routes.push(LandRoute {
+                to_riding: to == "state_riding",
+                early,
+                requires,
+                forbids: LandSignal::mask(&names(&t, "ConditionsRequiredFalse")?, name)?,
+                blend,
+            });
+        }
+        ensure!(!routes.is_empty(), "conduit_land has no transitions");
+        Ok(Self {
+            riding_to_jump: blend(&riding, "state_airborne_jump", None)?,
+            riding_to_get_going: blend(&riding, "state_jump_start", None)?,
+            riding_to_airborne: blend(&conduit_airborne, "state_airborne", Some(false))?,
+            riding_to_airborne_board_particle: blend(&conduit_airborne, "state_airborne", Some(true))?,
+            impact_bail: ride_blend(&transition_on(&riding, "state_riding", "BLN_TriggerImpactBail")?)?,
+            impact: ride_blend(&transition_on(&riding, "state_riding", "BLN_TriggerImpact")?)?,
+            uber_hop: blend(&riding, "state_airborne", None)?,
+            land: routes,
+        })
+    }
+}
+
 fn handle_tag(node: &AssetView<'_>, bundle: &Bundle) -> Result<HandleTag> {
     let subject = node.asset("SubjectController")?;
     let mut found = Vec::new();
@@ -309,6 +475,7 @@ impl WingsuitFlow {
             handle_deploy: handle_tag(&enter, bundle)?,
             handle_retract: handle_tag(&exit, bundle)?,
             retract_rotation: RetractRotation::load(&exit)?,
+            ride: RideTakes::load(&node)?,
         })
     }
 }

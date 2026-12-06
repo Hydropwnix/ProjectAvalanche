@@ -54,6 +54,13 @@ fn rules(loc: &mut Localization, i: &ssx_net_proto::info::ServerInfo) -> String 
     loc.format("TXT_AVA_BROWSER_RULES", &[&mode, &rewinds, &ghosts, &look, &password])
 }
 
+fn title_update(loc: &mut Localization, t: Option<ssx_net_proto::TitleUpdate>) -> String {
+    match t {
+        Some(t) => loc.format("TXT_AVA_BROWSER_TU", &[&t.label()]),
+        None => loc.text("TXT_AVA_BROWSER_TU_NONE"),
+    }
+}
+
 fn resources(
     loc: &mut Localization,
     e: &ssx_net_join::browse::Entry,
@@ -114,10 +121,10 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
                 }
                 None => vec![i.description.clone()],
             };
-            if let Some(why) = super::resources_refusal(fe, loc, e) {
+            if let Some(why) = super::join_refusal(fe, loc, e) {
                 about = vec![why];
             }
-            (about, vec![rules(loc, i), resources(loc, e, &i.resources)])
+            (about, vec![rules(loc, i), resources(loc, e, &i.resources), title_update(loc, i.title_update)])
         }
         State::Pending => (vec![loc.text("TXT_AVA_BROWSER_ASKING_LONG")], Vec::new()),
         State::Failed(why) => (vec![loc.format("TXT_AVA_BROWSER_FAILED", &[why])], Vec::new()),

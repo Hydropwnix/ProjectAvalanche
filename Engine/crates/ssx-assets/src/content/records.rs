@@ -261,10 +261,54 @@ pub fn add(c: &mut Catalogue, big: &Path, want: &dyn Fn(Kind) -> bool) -> Result
             c.note(kind, format!("one per ui_drop: {}", counts.note("ui_drops")));
         }
     }
+    for (class, kind) in
+        [(super::data::places::CLASS_RANGE, Kind::Range), (super::data::places::CLASS_PEAK, Kind::Peak)]
+    {
+        if want(kind) {
+            named_records(c, &idx, class, kind);
+        }
+    }
     if want(Kind::Gear) || want(Kind::Board) {
         gear(c, &idx, big, want)?;
     }
+    if want(Kind::Store) {
+        let paths = store_paths(&idx);
+        for (path, (file, col)) in &paths {
+            c.add(Kind::Store, path, record_source(&idx, file, col, path.rsplit('/').next().unwrap_or(path)));
+        }
+        let templates = paths.len().saturating_sub(1);
+        c.note(Kind::Store, format!("`info` and {templates} store templates and template groups"));
+    }
     Ok(())
+}
+
+fn store_paths(idx: &VaultIndex) -> BTreeMap<String, (&str, &Collection)> {
+    use crate::career::data::{INFO, STORE_TEMPLATES};
+    let mut seen = std::collections::BTreeSet::new();
+    let mut by_path: BTreeMap<String, Vec<(&str, &Collection)>> = BTreeMap::new();
+    for (v, i) in idx.of_class(CLASS_EQUIPMENT) {
+        let col = &v.cols[i];
+        if !seen.insert(col.key) {
+            continue;
+        }
+        let path = if col.key == INFO {
+            "info".to_string()
+        } else if col.parent == STORE_TEMPLATES {
+            format!("template/{}", record_name(idx, col).0)
+        } else {
+            continue;
+        };
+        by_path.entry(path).or_default().push((v.file.as_str(), col));
+    }
+    by_path.into_iter().filter(|(_, l)| l.len() == 1).map(|(p, l)| (p, l[0])).collect()
+}
+
+pub fn store_records(big: &Path, field_keys: &[u32]) -> Result<(BTreeMap<String, u32>, VaultNames)> {
+    let mut idx = VaultIndex::load(big)?;
+    add_lighting_names(&mut idx)?;
+    idx.recover_names(NAME_WINDOW, NAME_ROUNDS);
+    let paths = store_paths(&idx).into_iter().map(|(p, (_, c))| (p, c.key)).collect();
+    Ok((paths, vault_names(&idx, field_keys)))
 }
 
 fn tracks(c: &mut Catalogue, idx: &VaultIndex, big: &Path) -> Result<()> {
@@ -393,6 +437,10 @@ pub fn ids_and_names(big: &Path, classes: &[(u32, Kind)], field_keys: &[u32]) ->
         }
     }
     let ids = by_id.into_iter().filter(|(_, l)| l.len() == 1).map(|(id, l)| (l[0].1, id)).collect();
+    Ok((ids, vault_names(&idx, field_keys)))
+}
+
+fn vault_names(idx: &VaultIndex, field_keys: &[u32]) -> VaultNames {
     let fields = field_keys.iter().filter_map(|&k| idx.names.unique(k).map(|n| (k, n.to_string()))).collect();
     let mut refs = BTreeMap::new();
     for v in &idx.vaults {
@@ -402,7 +450,7 @@ pub fn ids_and_names(big: &Path, classes: &[(u32, Kind)], field_keys: &[u32]) ->
             refs.entry((c.class, c.key)).or_insert_with(|| format!("{class}/{name}"));
         }
     }
-    Ok((ids, VaultNames { fields, refs }))
+    VaultNames { fields, refs }
 }
 
 pub const CLASS_KEYS: [(u32, Kind); 4] = [

@@ -136,10 +136,15 @@ pub(super) fn ride(s: &mut RiderState, w: &World, input: &Input, flags: (bool, b
         let gc = &mut s.grind.carving;
         grind::press_update(&mut gc.press, gt, gc.board_angle, gc.grind_or_press_blend, grind_press, dt);
     }
+    if !s.carving.have_made_first_contact {
+        let c = &mut s.carving;
+        c.landing_speed_into_terrain = raise_landing_speed(c.landing_speed_into_terrain, s.player_speed_into_terrain);
+    }
     let first_contact = !s.carving.have_made_first_contact && has_contact && kin34 >= f218;
     let (mut kin30, mut kin34) = (kin30, kin34);
     if first_contact {
         s.carving.have_made_first_contact = true;
+        s.msg_rider_land = Some(s.carving.landing_speed_into_terrain);
         if !(is_dead || s.landing.tumbling || s.landing.bail_on_landing || uber) {
             let wiggle = s.air.outputs.spin_wiggle;
             let curve = &c.wiggle_offset_angle_curve;
@@ -431,4 +436,8 @@ pub(super) fn ride(s: &mut RiderState, w: &World, input: &Input, flags: (bool, b
 
 pub(super) fn full_friction(ride_ticks: f32, full: f32) -> bool {
     ride_ticks >= full || ride_ticks.is_nan() || full.is_nan()
+}
+
+pub(super) fn raise_landing_speed(held: f32, read: f32) -> f32 {
+    if read - held >= 0.0 { read } else { held }
 }

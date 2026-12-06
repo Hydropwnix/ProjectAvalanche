@@ -1,17 +1,28 @@
+mod career;
 mod client;
 pub mod defs;
 mod draw;
 mod elements;
 mod events;
+mod files;
+mod input;
+mod items;
+mod level2;
+mod look;
 pub mod lua;
 mod meta;
 mod names;
+mod screen;
 mod server;
+mod ui;
+mod view;
 mod world;
 
 use std::sync::{Arc, OnceLock, Weak};
 
 use mlua::{AnyUserData, Function, Lua, MultiValue, Table, Value};
+
+use ssx_content::manifest::Declarations;
 
 use crate::host::Side;
 use crate::host::world::HostShared;
@@ -30,6 +41,8 @@ pub struct Ctx {
     pub package: String,
     pub side: Side,
     pub root: ElementId,
+    pub api: u32,
+    pub grants: Declarations,
 }
 
 impl Ctx {
@@ -64,6 +77,7 @@ pub enum NameKind {
     Setting,
     Package,
     ContentId,
+    Sound,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +100,7 @@ pub enum Ty {
     List(&'static Ty),
     Record(&'static str),
     Vec3 { max: f64 },
+    Handle(&'static str),
 }
 
 pub struct Param {
@@ -183,7 +198,7 @@ pub enum Ret {
     Latent(u64),
     Latents(Vec<u64>),
     Value(NetValue),
-    Lua(MultiValue),
+    Handle(AnyUserData),
 }
 
 pub enum ApiError {
@@ -211,14 +226,45 @@ impl From<mlua::Error> for ApiError {
 
 pub type Imp = fn(&Ctx, &Lua, Args) -> Result<Vec<Ret>, ApiError>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    None,
+    Files,
+    Career,
+    Rules,
+    Textures,
+}
+
+impl Need {
+    pub fn granted(self, grants: &Declarations) -> bool {
+        match self {
+            Need::None => true,
+            Need::Files => !grants.files.is_empty(),
+            Need::Career => grants.career,
+            Need::Rules => grants.rules,
+            Need::Textures => grants.textures,
+        }
+    }
+
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            Need::None => None,
+            Need::Files => Some("files"),
+            Need::Career => Some("career"),
+            Need::Rules => Some("rules"),
+            Need::Textures => Some("textures"),
+        }
+    }
+}
+
 pub struct Spec {
     pub name: &'static str,
     pub sides: Sides,
     pub api: u32,
+    pub needs: Need,
     pub params: &'static [Param],
     pub rest: Option<Ty>,
     pub returns: &'static [Ty],
-    pub any_results: bool,
     pub call: Imp,
 }
 
@@ -355,6 +401,14 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
 
 pub const COLOUR: Ty = Ty::Int { min: 0, max: 0xFFFF_FFFF };
 
+pub fn handle_methods(name: &str) -> &'static [Spec] {
+    match name {
+        "View" => view::HANDLE_METHODS,
+        "Image" => files::IMAGE_METHODS,
+        _ => &[],
+    }
+}
+
 pub fn registry() -> impl Iterator<Item = &'static Spec> {
     meta::SPECS
         .iter()
@@ -364,10 +418,57 @@ pub fn registry() -> impl Iterator<Item = &'static Spec> {
         .chain(world::SPECS)
         .chain(draw::SPECS)
         .chain(server::SPECS)
+        .chain(level2::SPECS)
+        .chain(ui::SPECS)
+        .chain(career::SPECS)
+        .chain(files::SPECS)
+        .chain(view::SPECS)
+        .chain(screen::SPECS)
+        .chain(items::SPECS)
+        .chain(look::SPECS)
+        .chain(input::SPECS)
+}
+
+fn level2_records() -> impl Iterator<Item = &'static (&'static str, &'static [(&'static str, Ty)])> {
+    level2::RECORDS
+        .iter()
+        .chain(ui::RECORDS)
+        .chain(career::RECORDS)
+        .chain(files::RECORDS)
+        .chain(view::RECORDS)
+        .chain(screen::RECORDS)
+        .chain(items::RECORDS)
+        .chain(look::RECORDS)
+        .chain(input::RECORDS)
+}
+
+pub fn record_fields(name: &str) -> Option<&'static [(&'static str, Ty)]> {
+    RECORDS.iter().chain(level2_records()).find(|(n, _)| *n == name).map(|(_, f)| *f)
+}
+
+pub fn records_at(api: u32) -> impl Iterator<Item = &'static (&'static str, &'static [(&'static str, Ty)])> {
+    RECORDS.iter().chain(level2_records().filter(move |_| api >= 2))
 }
 
 pub fn specs(side: Side, api: u32) -> impl Iterator<Item = &'static Spec> {
-    registry().filter(move |s| s.sides.has(side) && s.api <= api)
+    registry().filter(move |s| s.sides.has(side) && s.api <= api && !replaced(s, side, api))
+}
+
+fn replaced(s: &Spec, side: Side, api: u32) -> bool {
+    registry().any(|o| o.name == s.name && o.sides.has(side) && o.api > s.api && o.api <= api)
+}
+
+pub fn specs_for<'a>(side: Side, api: u32, grants: &'a Declarations) -> impl Iterator<Item = &'static Spec> + 'a {
+    filter_for(registry(), side, api, grants)
+}
+
+pub fn filter_for<'a>(
+    list: impl Iterator<Item = &'static Spec> + 'a,
+    side: Side,
+    api: u32,
+    grants: &'a Declarations,
+) -> impl Iterator<Item = &'static Spec> + 'a {
+    list.filter(move |s| s.sides.has(side) && s.api <= api && !replaced(s, side, api) && s.needs.granted(grants))
 }
 
 pub fn server_calls() -> &'static [&'static Spec] {
@@ -426,6 +527,11 @@ fn check_one(ty: &Ty, v: Value) -> Result<Arg, String> {
         Ty::Enum(options) => {
             let s = string(&v, 64).ok_or_else(|| wrong(&v))??;
             if !options.contains(&s.as_str()) {
+                if *options == crate::host::game::keys::BINDABLE
+                    && let Some(why) = crate::host::game::keys::read_by_the_game(&s)
+                {
+                    return Err(why);
+                }
                 return Err(format!("one of {} expected, got {s:?}", options.join(", ")));
             }
             Arg::Str(s)
@@ -483,7 +589,7 @@ fn check_one(ty: &Ty, v: Value) -> Result<Arg, String> {
         }
         Ty::Record(name) => {
             let t = plain_table(&v).ok_or_else(|| wrong(&v))?;
-            let Some((_, fields)) = RECORDS.iter().find(|(n, _)| n == name) else { return Err("not a record".into()) };
+            let Some(fields) = record_fields(name) else { return Err("not a record".into()) };
             let mut out = Vec::new();
             for (k, x) in fields_of(t, fields.len())? {
                 let (fname, fty) =
@@ -492,7 +598,7 @@ fn check_one(ty: &Ty, v: Value) -> Result<Arg, String> {
             }
             Arg::Record(out)
         }
-        Ty::List(_) => return Err("not a parameter type".into()),
+        Ty::List(_) | Ty::Handle(_) => return Err("not a parameter type".into()),
     })
 }
 
@@ -586,7 +692,7 @@ fn net_matches(ty: &Ty, v: Option<&NetValue>) -> bool {
         (Ty::Enum(options), Some(NetValue::String(s))) => options.iter().any(|o| o.as_bytes() == s.as_slice()),
         (Ty::Element, Some(NetValue::Element(_))) => true,
         (Ty::Record(name), Some(NetValue::Table(entries))) => {
-            let Some((_, fields)) = RECORDS.iter().find(|(n, _)| n == name) else { return false };
+            let Some(fields) = record_fields(name) else { return false };
             let named =
                 |k: &NetValue| fields.iter().any(|(f, _)| matches!(k, NetValue::String(s) if s == f.as_bytes()));
             let table = NetValue::Table(entries.clone());
@@ -615,6 +721,7 @@ fn ret_matches(ty: &Ty, r: &Ret) -> bool {
         (Ty::List(inner), Ret::Latents(_)) => matches!(inner, Ty::Latent),
         (Ty::Value, Ret::Value(_)) => true,
         (Ty::Record(_) | Ty::List(_), Ret::Value(v)) => net_matches(ty, Some(v)),
+        (Ty::Handle(name), Ret::Handle(ud)) => ud.type_name().is_ok_and(|n| n == name),
         _ => false,
     }
 }
@@ -646,7 +753,7 @@ fn into_lua(lua: &Lua, rets: Vec<Ret>) -> mlua::Result<MultiValue> {
                 out.push_back(Value::Table(t));
             }
             Ret::Value(v) => out.push_back(to_lua(lua, &v, &lua::element_value)?),
-            Ret::Lua(values) => out.extend(values),
+            Ret::Handle(ud) => out.push_back(Value::UserData(ud)),
         }
     }
     Ok(out)
@@ -670,8 +777,7 @@ fn bind(lua: &Lua, spec: &'static Spec, ctx: &Ctx, right: Option<usize>) -> mlua
             Err(ApiError::Refused(e)) => return Err(mlua::Error::runtime(format!("{}: {e}", spec.name))),
             Err(ApiError::Lua(e)) => return Err(e),
         };
-        let fits = spec.any_results
-            || (rets.len() == spec.returns.len() && rets.iter().zip(spec.returns).all(|(r, t)| ret_matches(t, r)));
+        let fits = rets.len() == spec.returns.len() && rets.iter().zip(spec.returns).all(|(r, t)| ret_matches(t, r));
         if !fits {
             let message = format!("{}: the host returned values its definition does not allow", spec.name);
             return Err(mlua::Error::runtime(message));
@@ -683,11 +789,16 @@ fn bind(lua: &Lua, spec: &'static Spec, ctx: &Ctx, right: Option<usize>) -> mlua
 pub fn install(lua: &Lua, globals: &Table, ctx: &Ctx) -> mlua::Result<()> {
     lua::init(lua)?;
     let privileged = crate::host::server::rights::PRIVILEGED;
-    for (index, spec) in specs(ctx.side, API_LEVEL).enumerate() {
-        let right = (ctx.side == Side::Server && !privileged.contains(&spec.name)).then_some(index);
+    let mut libs: Vec<&'static str> = Vec::new();
+    for spec in specs_for(ctx.side, ctx.api, &ctx.grants) {
+        let index = server_calls().iter().position(|s| std::ptr::eq(*s, spec));
+        let right = (ctx.side == Side::Server && !privileged.contains(&spec.name)).then_some(index).flatten();
         let f = bind(lua, spec, ctx, right)?;
         match spec.name.split_once('.') {
             Some((lib, member)) => {
+                if !libs.contains(&lib) {
+                    libs.push(lib);
+                }
                 let t = match globals.raw_get::<Value>(lib)? {
                     Value::Table(t) => t,
                     _ => {
@@ -712,7 +823,7 @@ pub fn install(lua: &Lua, globals: &Table, ctx: &Ctx) -> mlua::Result<()> {
         globals.raw_set("localPlayer", v)?;
     }
     globals.raw_set("exports", meta::exports_table(lua, ctx)?)?;
-    for lib in ["json", "storage", "draw"] {
+    for lib in libs {
         if let Value::Table(t) = globals.raw_get::<Value>(lib)? {
             t.set_readonly(true);
         }

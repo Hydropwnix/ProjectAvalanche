@@ -13,8 +13,13 @@ pub(crate) fn allowed_files() -> &'static [&'static str] {
             "avalanche-game.exe",
             "avalanche-movie.exe",
             "avalanche-server.exe",
+            "ssx-assets.exe",
+            "ssx-script-check.exe",
+            "ssx-map-check.exe",
+            "ssx-shader-check.exe",
             "THIRD_PARTY_NOTICES.txt",
             "THIRD_PARTY_NOTICES-server.txt",
+            "THIRD_PARTY_NOTICES-tools.txt",
             "README.txt",
             "fonts/NotoSans-Regular.ttf",
             "fonts/NotoSansArabic-Regular.ttf",
@@ -33,8 +38,13 @@ pub(crate) fn allowed_files() -> &'static [&'static str] {
             "avalanche-game",
             "avalanche-movie",
             "avalanche-server",
+            "ssx-assets",
+            "ssx-script-check",
+            "ssx-map-check",
+            "ssx-shader-check",
             "THIRD_PARTY_NOTICES.txt",
             "THIRD_PARTY_NOTICES-server.txt",
+            "THIRD_PARTY_NOTICES-tools.txt",
             "README.txt",
             "fonts/NotoSans-Regular.ttf",
             "fonts/NotoSansArabic-Regular.ttf",
@@ -86,9 +96,36 @@ pub(crate) fn decoder_name() -> &'static str {
     "avalanche-movie"
 }
 
+#[cfg(windows)]
+pub(crate) const TOOLS: [&str; 5] = [
+    "ssx-assets.exe",
+    "ssx-script-check.exe",
+    "ssx-map-check.exe",
+    "ssx-shader-check.exe",
+    "THIRD_PARTY_NOTICES-tools.txt",
+];
+
+#[cfg(not(windows))]
+pub(crate) const TOOLS: [&str; 5] =
+    ["ssx-assets", "ssx-script-check", "ssx-map-check", "ssx-shader-check", "THIRD_PARTY_NOTICES-tools.txt"];
+
+pub(crate) fn is_tool(name: &str) -> bool {
+    TOOLS.contains(&name)
+}
+
 #[cfg(unix)]
 pub(crate) fn is_program(name: &str) -> bool {
-    matches!(name, "project-avalanche" | "avalanche-game" | "avalanche-movie" | "avalanche-server")
+    matches!(
+        name,
+        "project-avalanche"
+            | "avalanche-game"
+            | "avalanche-movie"
+            | "avalanche-server"
+            | "ssx-assets"
+            | "ssx-script-check"
+            | "ssx-map-check"
+            | "ssx-shader-check"
+    )
 }
 
 pub fn release_build() -> bool {
@@ -178,7 +215,7 @@ fn validate(staged: &Staged) -> Result<(), String> {
             return Err(format!("{f} in the update is not executable"));
         }
     }
-    for need in [launcher_name(), game_name(), decoder_name()] {
+    for need in [launcher_name(), game_name(), decoder_name()].into_iter().chain(TOOLS) {
         if !staged.files.iter().any(|f| f == need) {
             return Err(format!("the update has no {need}"));
         }
@@ -451,17 +488,28 @@ mod tests {
         Staged { release, dir: dir.to_path_buf(), install: install.to_path_buf(), files }
     }
 
-    #[test]
-    fn an_update_is_validated_before_it_is_installed() {
-        let names = [launcher_name(), game_name(), decoder_name()];
-        let (root, install, dir) = folders("validate", &names);
+    fn required() -> Vec<&'static str> {
+        [launcher_name(), game_name(), decoder_name()].into_iter().chain(TOOLS).collect()
+    }
+
+    fn executable(dir: &Path, names: &[&str]) {
         #[cfg(unix)]
-        for name in names {
+        for name in names.iter().filter(|n| is_program(n)) {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        #[cfg(not(unix))]
+        let _ = (dir, names);
+    }
+
+    #[test]
+    fn an_update_is_validated_before_it_is_installed() {
+        let names = required();
+        let (root, install, dir) = folders("validate", &names);
+        executable(&dir, &names);
         validate(&staged(&install, &dir, &names)).unwrap();
-        let refused = validate(&staged(&install, &dir, &[launcher_name(), game_name()])).unwrap_err();
+        let without: Vec<&str> = names.iter().copied().filter(|n| *n != decoder_name()).collect();
+        let refused = validate(&staged(&install, &dir, &without)).unwrap_err();
         assert!(refused.contains(&format!("has no {}", decoder_name())), "{refused}");
         let backup = install.join(BACKUP);
         std::fs::rename(&dir, &backup).unwrap();
@@ -538,13 +586,9 @@ mod tests {
             std::os::unix::fs::symlink("/bin/true", root.join(game_name())).unwrap();
             assert!(missing(&root).contains(&game_name()), "a link is not the shipped file");
         }
-        let names = [launcher_name(), game_name(), decoder_name()];
+        let names = required();
         let (root2, install, dir) = folders("reinstall", &names);
-        #[cfg(unix)]
-        for name in names {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        executable(&dir, &names);
         let mut repair = staged(&install, &dir, &names);
         repair.release.reinstall = vec![decoder_name().to_string()];
         validate(&repair).unwrap();
@@ -569,5 +613,143 @@ mod tests {
     fn an_install_folder_is_the_launcher_folder() {
         let dir = install_dir().unwrap();
         assert!(dir.is_dir());
+    }
+
+    #[test]
+    fn an_update_carries_every_mod_tool_and_their_notices() {
+        for name in TOOLS {
+            assert!(allowed_files().contains(&name), "{name}");
+        }
+        #[cfg(unix)]
+        {
+            let programs: Vec<&str> = TOOLS.into_iter().filter(|n| is_program(n)).collect();
+            assert_eq!(programs, ["ssx-assets", "ssx-script-check", "ssx-map-check", "ssx-shader-check"]);
+        }
+        let names = required();
+        let (root, install, dir) = folders("tools", &names);
+        executable(&dir, &names);
+        validate(&staged(&install, &dir, &names)).unwrap();
+        for tool in TOOLS {
+            let without: Vec<&str> = names.iter().copied().filter(|n| *n != tool).collect();
+            let refused = validate(&staged(&install, &dir, &without)).unwrap_err();
+            assert_eq!(refused, format!("the update has no {tool}"));
+        }
+        #[cfg(unix)]
+        for tool in TOOLS.into_iter().filter(|n| is_program(n)) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join(tool), std::fs::Permissions::from_mode(0o644)).unwrap();
+            let refused = validate(&staged(&install, &dir, &names)).unwrap_err();
+            assert_eq!(refused, format!("{tool} in the update is not executable"));
+            std::fs::set_permissions(dir.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(dir.join(TOOLS[0])).unwrap();
+            std::os::unix::fs::symlink("/bin/sh", dir.join(TOOLS[0])).unwrap();
+            let refused = validate(&staged(&install, &dir, &names)).unwrap_err();
+            assert_eq!(refused, format!("{} in the update is not a plain file", TOOLS[0]));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn release_archive(path: &Path, prefix: &str, files: &[(&str, &[u8])]) {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(gz);
+        for (name, data) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_entry_type(tar::EntryType::Regular);
+            builder.append_data(&mut header, format!("{prefix}{name}"), *data).unwrap();
+        }
+        std::fs::write(path, builder.into_inner().unwrap().finish().unwrap()).unwrap();
+    }
+
+    fn release_files(bytes: &'static [u8]) -> Vec<(&'static str, &'static [u8])> {
+        allowed_files().iter().map(|n| (*n, bytes)).chain([("recomplauncher.json", b"{}" as &[u8])]).collect()
+    }
+
+    fn update(install: &Path, archive: &Path, version: &str, reinstall: Vec<String>) -> Result<(), String> {
+        let dir = super::super::fresh_dir(install, version)?;
+        let files = super::super::archive::extract(archive, &dir).inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+        })?;
+        let mut staged = staged(install, &dir, &[]);
+        staged.files = files;
+        staged.release.version = semver::Version::parse(version).unwrap();
+        staged.release.reinstall = reinstall;
+        let result = validate(&staged).and_then(|()| journal::install(&dir, install, &staged.files).map(|_| ()));
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    fn contents(install: &Path) -> Vec<(String, Vec<u8>)> {
+        allowed_files()
+            .iter()
+            .map(|n| (n.to_string(), std::fs::read(path_of(install, n)).unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn the_tools_an_older_updater_skipped_are_repaired_and_a_later_update_replaces_them() {
+        let _no_child = crate::jobs::child_start::shared();
+        let root = temp_dir("tools-update");
+        let install = root.join("ProjectAvalanche");
+        let left: Vec<&str> = allowed_files().iter().copied().filter(|n| !TOOLS.contains(n)).collect();
+        for name in &left {
+            let path = path_of(&install, name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"0.4.3").unwrap();
+        }
+        executable(&install, &left);
+        assert_eq!(missing(&install), TOOLS);
+        let archive = root.join("0.4.3.tar.gz");
+        release_archive(&archive, "", &release_files(b"0.4.3"));
+        let lacking: Vec<String> = missing(&install).iter().map(|n| n.to_string()).collect();
+        update(&install, &archive, "0.4.3", lacking).unwrap();
+        assert_eq!(missing(&install), Vec::<&str>::new());
+        assert!(contents(&install).iter().all(|(_, bytes)| bytes == b"0.4.3"));
+        assert!(!install.join("recomplauncher.json").exists(), "not a file the updater installs");
+        for (tool, kind, target) in
+            [(TOOLS[0], tar::EntryType::Symlink, "/bin/sh"), (TOOLS[3], tar::EntryType::Link, game_name())]
+        {
+            let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            let mut builder = tar::Builder::new(gz);
+            for (name, bytes) in release_files(b"0.4.4").into_iter().filter(|(n, _)| *n != tool) {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(bytes.len() as u64);
+                header.set_mode(0o644);
+                header.set_entry_type(tar::EntryType::Regular);
+                builder.append_data(&mut header, format!("ProjectAvalanche/{name}"), bytes).unwrap();
+            }
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_size(0);
+            header.set_mode(0o755);
+            builder.append_link(&mut header, format!("ProjectAvalanche/{tool}"), target).unwrap();
+            let bad = root.join("link.tar.gz");
+            std::fs::write(&bad, builder.into_inner().unwrap().finish().unwrap()).unwrap();
+            let error = update(&install, &bad, "0.4.4", Vec::new()).unwrap_err();
+            assert_eq!(error, format!("the update archive holds {tool} as something other than a plain file"));
+            assert!(contents(&install).iter().all(|(_, bytes)| bytes == b"0.4.3"), "{tool}");
+        }
+        let mut twice = release_files(b"0.4.4");
+        twice.push((TOOLS[2], b"0.4.4"));
+        release_archive(&archive, "ProjectAvalanche/", &twice);
+        let error = update(&install, &archive, "0.4.4", Vec::new()).unwrap_err();
+        assert_eq!(error, format!("the update archive holds {} twice", TOOLS[2]));
+        let short: Vec<_> = release_files(b"0.4.4").into_iter().filter(|(n, _)| *n != TOOLS[1]).collect();
+        release_archive(&archive, "ProjectAvalanche/", &short);
+        let error = update(&install, &archive, "0.4.4", Vec::new()).unwrap_err();
+        assert_eq!(error, format!("the update has no {}", TOOLS[1]));
+        assert!(contents(&install).iter().all(|(_, bytes)| bytes == b"0.4.3"));
+        release_archive(&archive, "ProjectAvalanche/", &release_files(b"0.4.4"));
+        update(&install, &archive, "0.4.4", Vec::new()).unwrap();
+        assert_eq!(missing(&install), Vec::<&str>::new());
+        for (name, bytes) in contents(&install) {
+            assert_eq!(bytes, b"0.4.4", "{name}");
+        }
+        assert!(!backup_left(&install));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

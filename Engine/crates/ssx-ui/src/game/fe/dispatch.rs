@@ -25,6 +25,7 @@ impl FrontEnd {
             "avacredits" => self.publish.push(ava::credits::DP.into()),
             "avaoptions" => ava::options::activate(self, view_model),
             "avamaps" => ava::maps::activate(self, env),
+            "avamodmenu" => ava::mods::activate(self),
             #[cfg(feature = "net")]
             "avaserverbrowser" => ava::browser::activate(self, env),
             #[cfg(feature = "net")]
@@ -36,10 +37,6 @@ impl FrontEnd {
             #[cfg(feature = "net")]
             "avaquickchat" => ava::session::chat::quick_activate(self),
             "music" => music::activate(self, env),
-            "notification" => {
-                self.notifications.request = 0;
-                self.notifications.current = None;
-            }
             "wallmenu" if env.values.int(0x22F) != 2 => {
                 let dest = env.values.int(0x232) as u32;
                 self.note(format!("wall menu bypassed to screen {dest:#x}"));
@@ -58,11 +55,13 @@ impl FrontEnd {
             "tutorial" => self.tutorial_ui = false,
             "badges" => badges::deactivate(self),
             "music" => music::deactivate(self, env),
+            "notification" => self.notifications.live = false,
             "unlocks" => self.unlocks_hint_wait = false,
             "raceresults" => self.results_hint_wait = false,
             "avakeyboard" => ava::keyboard::deactivate(self),
             "avahub" => ava::hub::deactivate(self),
             "avamaps" => ava::maps::deactivate(self),
+            "avamodmenu" => ava::mods::deactivate(self, env),
             #[cfg(feature = "net")]
             "avaserverbrowser" => ava::browser::deactivate(self),
             #[cfg(feature = "net")]
@@ -96,6 +95,8 @@ impl FrontEnd {
             "avamainmenu" => ava::hub::main_menu_action(self, env, action),
             "avaoptions" => ava::options::action(self, env, action, param),
             "avamaps" => ava::maps::action(self, env, action, param),
+            "avamodmenu" => ava::mods::action(self, env, action, param),
+            "avamodspause" => pause::mods(self, env, action),
             #[cfg(feature = "net")]
             "avaserverbrowser" => ava::browser::action(self, env, action, param),
             #[cfg(feature = "net")]
@@ -175,6 +176,9 @@ impl FrontEnd {
             "do_reset_music_selection" => music::do_reset(self),
             ava::hub::EXIT_ACTION => ava::hub::exit(self),
             ava::maps::MESSAGE_OK => ava::maps::nav_action(self),
+            ava::mods::CONFIRM_YES | ava::mods::CONFIRM_NO | ava::mods::MESSAGE_OK => {
+                ava::mods::nav_action(self, name);
+            }
             "do_ava_options_discard" | "do_ava_options_reset" | "do_ava_settings_replace" | "do_ava_settings_keep" => {
                 ava::options::nav_action(self, env, name);
             }
@@ -189,7 +193,11 @@ impl FrontEnd {
             "enterFE" | "enterGameplay" | "activityfeedwelcomestart" | "setGlobeInputEnabled" => {
                 flow::misc_nav(self, env, name, arg)
             }
-            "saveload_popup_open" | "saveload_popup_close" => {}
+            "saveload_popup_open" | "saveload_popup_close" => {
+                if env.values.bool(savemgr::POPUP_DISABLE_INPUT) {
+                    self.input_lock += if name == "saveload_popup_open" { -1 } else { 1 };
+                }
+            }
             _ => return false,
         }
         true

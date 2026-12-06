@@ -74,8 +74,8 @@ pub fn death_body(values: &mut UiValues, loc: &mut Localization, course_mm: i64,
         values.set_str(id::RESULT_DEATH_BODY, String::new());
         return;
     }
-    let left = course_mm - i64::from(descent_mm);
-    let d = loc.distance_long(left as f32 as f64 / 1000.0);
+    let left = (course_mm as i32).wrapping_sub(descent_mm as i32);
+    let d = loc.distance_long(left as f32 / 1000.0, 2);
     let body = loc.format("TXT_RESULTS_DEATH_BODY", &[&d]);
     values.set_str(id::RESULT_DEATH_BODY, body);
 }
@@ -115,6 +115,7 @@ pub struct ResultsInput {
     pub career: CareerResults,
     pub tutorial: bool,
     pub character_pic: String,
+    pub executable: ssx_physics::executable::Executable,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -122,6 +123,7 @@ pub struct BonusLine {
     pub icon: String,
     pub label: String,
     pub arg: Option<String>,
+    pub desc_value: String,
     pub credits: i64,
 }
 
@@ -138,7 +140,10 @@ pub struct CareerResults {
     pub notices: Vec<ssx_assets::career::profile::Notice>,
     pub best_not_kept: Option<ssx_assets::career::profile::BestNotKept>,
     pub keep_ghost: bool,
+    pub rival_beaten: bool,
 }
+
+pub const ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID: u16 = 0x12;
 
 pub fn bonus_lines(
     first_run: bool,
@@ -147,6 +152,7 @@ pub fn bonus_lines(
     failed: bool,
     geotag_credits: i64,
     geotag_count: u32,
+    beaten_rival: Option<&crate::game::values::RivalPanel>,
 ) -> Vec<BonusLine> {
     if failed {
         return Vec::new();
@@ -157,17 +163,25 @@ pub fn bonus_lines(
             icon: "assets\\results_Icons\\bonus_FirstDescent.dds".into(),
             label: "TXT_BONUS_FIRST_DESCENT".into(),
             arg: None,
+            desc_value: String::new(),
             credits: ssx_assets::career::profile::FIRST_RUN_BONUS,
         });
     }
     for b in track {
-        out.push(BonusLine { icon: b.icon.clone(), label: b.title.clone(), arg: None, credits: b.credits });
+        out.push(BonusLine {
+            icon: b.icon.clone(),
+            label: b.title.clone(),
+            arg: None,
+            desc_value: String::new(),
+            credits: b.credits,
+        });
     }
     if !first_run && repeat {
         out.push(BonusLine {
             icon: "assets\\results_Icons\\bonus_RunCompleted.dds".into(),
             label: "TXT_BONUS_RUN_COMPLETED".into(),
             arg: None,
+            desc_value: String::new(),
             credits: ssx_assets::career::profile::REPEAT_BONUS,
         });
     }
@@ -181,10 +195,20 @@ pub fn bonus_lines(
             icon: "assets\\results_Icons\\bonus_Geotag.dds".into(),
             label: label.into(),
             arg,
+            desc_value: String::new(),
             credits: geotag_credits,
         });
     }
-    // TODO(guess): the rival panel's line (Explore only, 0x90 +0x280, 0x82461A78) is never active, as in `ssx_assets::career`; settle: the panel's writer (the drop selector's rival choice).
+    if let Some(p) = beaten_rival {
+        let label = if p.personal_best { "TXT_TRACKBONUS_BEAT_PERSONALBEST" } else { "TXT_TRACKBONUS_BEAT_RIVAL" };
+        out.push(BonusLine {
+            icon: p.gamertag_icon.clone(),
+            label: label.into(),
+            arg: None,
+            desc_value: p.reward_value.clone(),
+            credits: i64::from(p.reward),
+        });
+    }
     out
 }
 
@@ -196,13 +220,18 @@ pub fn measure(event_type: i32, points: u32, time_ms: u32, descent_mm: u32) -> (
     }
 }
 
-pub fn value_text(loc: &mut Localization, event_type: i32, v: u32) -> String {
+pub fn result_kind(event_type: i32) -> u8 {
     match event_type {
-        0..=2 => loc.int(i64::from(v)),
-        5..=7 => loc.race_time(v),
-        3 | 4 | 8 => loc.distance_with_unit(f64::from(v) / 1000.0),
-        _ => loc.int(i64::from(v)),
+        0..=2 => 1,
+        3 | 4 | 8 => 2,
+        5..=7 => 0,
+        _ => u8::MAX,
     }
+}
+
+pub fn value_text(loc: &mut Localization, event_type: i32, v: u32) -> String {
+    let with_unit = matches!(event_type, 3 | 4);
+    crate::game::leaderboard::value_text(loc, result_kind(event_type), v as i32, with_unit)
 }
 
 pub fn post_results(values: &mut UiValues, loc: &mut Localization, r: &ResultsInput) {
@@ -214,6 +243,9 @@ pub fn post_results_with(values: &mut UiValues, loc: &mut Localization, r: &Resu
     values.set_int(id::RESULT_TIME, r.time_ms as i32);
     values.set_int(id::RESULT_DESCENDED, r.descent_mm as i32);
     values.set_int(id::RESULT_REWIND_COUNT, r.rewinds as i32);
+    if r.executable.clears_the_explore_board_at_the_results() {
+        values.set_bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE, false);
+    }
     values.set_int(id::RESULT_GAME_MODE, r.game_mode);
     let heading = if r.game_mode == 1 && r.tutorial {
         loc.text("TXT_EVENTTYPE_TUTORIAL")
@@ -266,6 +298,9 @@ pub fn post_results_with(values: &mut UiValues, loc: &mut Localization, r: &Resu
 
 fn post_career(values: &mut UiValues, loc: &mut Localization, c: &CareerResults) {
     values.set_int(id::RESULT_GOAL_REWARD, c.reward as i32);
+    if c.rival_beaten {
+        values.set_int(ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID, 0);
+    }
     let mut total = 0;
     let mut cols: [Vec<String>; 6] = Default::default();
     for b in &c.bonuses {
@@ -276,7 +311,7 @@ fn post_career(values: &mut UiValues, loc: &mut Localization, c: &CareerResults)
             None => loc.text(&b.label),
         });
         cols[2].push(String::new());
-        cols[3].push(String::new());
+        cols[3].push(b.desc_value.clone());
         cols[4].push(loc.currency(b.credits, true));
         cols[5].push(total.to_string());
     }
@@ -294,4 +329,110 @@ fn post_career(values: &mut UiValues, loc: &mut Localization, c: &CareerResults)
     values.set_int(id::RESULT_LEADERBOARD_TOTAL_PASSED_COUNT, 0);
     values.set_int(id::RESULT_LEADERBOARD_TOTAL_REWARD, 0);
     values.set_int(id::RESULT_MONEY_PREVIOUS, c.money_previous as i32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ResultsInput, post_results};
+    use crate::game::loc::{Language, Localization};
+    use crate::game::values::{UiValues, id};
+    use ssx_physics::executable::Executable;
+
+    #[test]
+    fn the_results_value_by_the_event_type() {
+        use super::{result_kind, value_text};
+        let kinds: Vec<_> = (-1..=9).map(result_kind).collect();
+        assert_eq!(kinds, [u8::MAX, 1, 1, 1, 2, 2, 0, 0, 0, 2, u8::MAX]);
+        let mut loc = Localization::empty(Language::English);
+        loc.add_port_string("TXT_METER_SHORT_LOWER_CAPS", "%1s m").expect("a free key");
+        assert_eq!(value_text(&mut loc, 3, 55_468_370), "55,468.37 m");
+        assert_eq!(value_text(&mut loc, 4, 328_110), "328.11 m");
+        assert_eq!(value_text(&mut loc, 8, 328_110), "328.11");
+        assert_eq!(value_text(&mut loc, 9, 328_110), "");
+        assert_eq!(value_text(&mut loc, 0, 1_234_567), "1,234,567");
+        assert_eq!(value_text(&mut loc, 7, 61_000), "01:01.00");
+        assert_eq!(value_text(&mut loc, 3, u32::MAX), "TXT_N_A");
+    }
+
+    #[test]
+    fn the_death_body_gives_the_distance_left_with_two_decimals() {
+        use super::death_body;
+        let mut v = UiValues::new();
+        let mut loc = Localization::empty(Language::English);
+        loc.add_port_string("TXT_METER_LONG_LOWER_CAPS", "%1s meters").expect("a free key");
+        loc.add_port_string("TXT_RESULTS_DEATH_BODY", "%1s left").expect("a free key");
+        death_body(&mut v, &mut loc, 1_457_480, 1_000_005, false);
+        assert_eq!(v.str(id::RESULT_DEATH_BODY), "457.48 meters left");
+        death_body(&mut v, &mut loc, 1_000, 3_125, false);
+        assert_eq!(v.str(id::RESULT_DEATH_BODY), "-2.13 meters left");
+        death_body(&mut v, &mut loc, 1_000, 3_125, true);
+        assert_eq!(v.str(id::RESULT_DEATH_BODY), "");
+    }
+
+    #[test]
+    fn the_3_02_results_clear_the_explore_board() {
+        for (exe, active) in
+            [(Executable::DISC, true), (Executable::TITLE_UPDATE_1_02, true), (Executable::TITLE_UPDATE_3_02, false)]
+        {
+            let mut v = UiValues::new();
+            let mut loc = Localization::empty(Language::English);
+            v.set_bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE, true);
+            let r = ResultsInput { points: 1200, time_ms: 61_000, executable: exe, ..Default::default() };
+            post_results(&mut v, &mut loc, &r);
+            assert_eq!(v.bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE), active, "{exe:?}");
+            assert_eq!(v.int(id::RESULT_TIME), 61_000);
+        }
+    }
+
+    #[test]
+    fn a_beaten_rival_challenge_is_the_last_bonus_line() {
+        use super::{ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID, CareerResults, bonus_lines};
+        use crate::game::fe::globe::RIVAL_PANEL;
+        use crate::game::ride::rival_challenge;
+        use crate::game::values::{RivalPanel, UiValue};
+        let mut v = UiValues::new();
+        let mut loc = Localization::empty(Language::English);
+        let mut panel = RivalPanel {
+            gamertag_icon: "assets\\gamertagIcons\\elise.dds".into(),
+            reward_value: "$ 2,500".into(),
+            target: 61_000,
+            reward: 2500,
+            visible: false,
+            personal_best: true,
+            ..Default::default()
+        };
+        v.set(RIVAL_PANEL, UiValue::Rival(Box::new(panel.clone())));
+        assert!(rival_challenge(&v, 0).is_none(), "not shown");
+        panel.visible = true;
+        v.set(RIVAL_PANEL, UiValue::Rival(Box::new(panel.clone())));
+        assert!(rival_challenge(&v, 1).is_none(), "World Tour");
+        assert_eq!(rival_challenge(&v, 0), Some(&panel));
+        let lines = bonus_lines(true, &[], false, false, 0, 0, Some(&panel));
+        assert_eq!(lines.len(), 2);
+        let line = &lines[1];
+        assert_eq!(
+            (line.icon.as_str(), line.label.as_str()),
+            (panel.gamertag_icon.as_str(), "TXT_TRACKBONUS_BEAT_PERSONALBEST")
+        );
+        assert_eq!((line.desc_value.as_str(), line.credits), ("$ 2,500", 2500));
+        assert!(bonus_lines(true, &[], false, true, 0, 0, Some(&panel)).is_empty(), "failed");
+        let rival = RivalPanel { personal_best: false, ..panel.clone() };
+        assert_eq!(bonus_lines(false, &[], false, false, 0, 0, Some(&rival))[0].label, "TXT_TRACKBONUS_BEAT_RIVAL");
+        for beaten in [false, true] {
+            let mut v = UiValues::new();
+            let bonuses = bonus_lines(true, &[], false, false, 0, 0, beaten.then_some(&panel));
+            let career = CareerResults { bonuses, rival_beaten: beaten, ..Default::default() };
+            let r = ResultsInput { career, ..Default::default() };
+            post_results(&mut v, &mut loc, &r);
+            assert_eq!(v.written(ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID), beaten);
+            let values = v.list(id::RESULT_BONUS_DESCRIPTION_VALUE_LIST);
+            let totals = v.list(id::RESULT_BONUS_TOTAL_REWARD_LIST);
+            if beaten {
+                assert_eq!(values, ["", "$ 2,500"]);
+                assert_eq!(totals, ["500", "3000"]);
+            } else {
+                assert_eq!((values, totals), (&[String::new()][..], &["500".to_string()][..]));
+            }
+        }
+    }
 }

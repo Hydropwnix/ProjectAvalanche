@@ -31,6 +31,7 @@ pub mod id {
     pub const RIDER_ELAPSED_SPLIT_TIME: i32 = 75;
     pub const GOAL_TRICK_MINIMUM_POINTS_TO_BEAT: i32 = 76;
     pub const GOAL_TRICK_POINTS_TOTAL_TO_BEAT: i32 = 77;
+    pub const SURVIVAL_CHANCE: i32 = 78;
     pub const RANDOM_NUMBER: i32 = 80;
     pub const IS_AWESOME: i32 = 87;
     pub const RIDER_IS_REWINDING: i32 = 88;
@@ -39,6 +40,8 @@ pub mod id {
     pub const PILOT_VOICE_MILLISECONDS_REMAINING: i32 = 101;
     pub const RIDER_VOICE_MILLISECONDS_REMAINING: i32 = 102;
     pub const RIDER_AIR_TIME_MS: i32 = 104;
+    pub const RIDER_WINGSUIT_TIME_MS: i32 = 105;
+    pub const RIDER_WINGSUIT_DISTANCE_COVERED: i32 = 106;
     pub const RIDER_MILLISECONDS_TO_LANDING: i32 = 107;
     pub const RIDER_SCORING_FLIGHT_DISTANCE: i32 = 109;
     pub const TIME_IN_SUPER_AWESOME: i32 = 187;
@@ -46,8 +49,10 @@ pub mod id {
     pub const IS_COLD_DROP: i32 = 201;
     pub const IS_LOW_OXYGEN_DROP: i32 = 202;
     pub const IS_NIGHT_DROP: i32 = 205;
+    pub const SKY_CONDITION: i32 = 206;
     pub const WIND_SPEED: i32 = 207;
     pub const PRECIPITATION_INTENSITY: i32 = 208;
+    pub const TIME_OF_DAY: i32 = 209;
     pub const IS_AVALANCHE_DROP: i32 = 91;
     pub const RIDER_EFFECT_TEMPERATURE: i32 = 350;
     pub const RIDER_EFFECT_HEALTH: i32 = 351;
@@ -76,15 +81,7 @@ pub struct Vars {
 impl Default for Vars {
     fn default() -> Self {
         let mut map = HashMap::new();
-        for v in [0x1B, 0x1A, 0x1C, 0xC, 0x43, 0x44, 0x42, 0x3F, 0x6D, 0x32, 0x33, 0x3D, 0x3E, 0x47, 0x49, 4, 3, 0x57]
-            .into_iter()
-            .chain([0xBB, 0xCF, 0x7D7, 0xD0, 0x7D8, 0x29A, 0x58, 0x59, 0x161, 0x31, 0x4B, 0x4A])
-        {
-            map.insert(v, 0);
-        }
-        for v in [0xD2, 0xD3, 0x15E, 0x15F, 0x160, 0x164, 0x163] {
-            map.insert(v, -1);
-        }
+        Self::reset_run(&mut map);
         for v in [10, 0x3B, 0x3C, 0x4D, 0x4C, 2, 5, 0x14] {
             map.insert(v, -1);
         }
@@ -101,6 +98,22 @@ impl Default for Vars {
 }
 
 impl Vars {
+    fn reset_run(map: &mut HashMap<i32, i32>) {
+        for v in [0x1B, 0x1A, 0x1C, 0xC, 0x43, 0x44, 0x42, 0x3F, 0x6D, 0x32, 0x33, 0x3D, 0x3E, 0x47, 0x49, 4, 3, 0x57]
+            .into_iter()
+            .chain([0xBB, 0xCF, 0x7D7, 0xD0, 0x7D8, 0x29A, 0x58, 0x59, 0x161, 0x31, 0x4B, 0x4A])
+        {
+            map.insert(v, 0);
+        }
+        for v in [0xD2, 0xD3, 0x15E, 0x15F, 0x160, 0x164, 0x163] {
+            map.insert(v, -1);
+        }
+    }
+
+    pub fn restart(&mut self) {
+        Self::reset_run(&mut self.map);
+    }
+
     pub fn get(&self, v: i32) -> i32 {
         if readable(v) { self.map.get(&v).copied().unwrap_or(0) } else { -1 }
     }
@@ -115,5 +128,31 @@ impl Vars {
 
     pub fn raw(&self, v: i32) -> i32 {
         self.map.get(&v).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_resets_the_runs_ids_only() {
+        let mut v = Vars::default();
+        for (var, value) in [
+            (id::RIDER_CUMULATIVE_COLLISIONS, 14),
+            (id::PRECIPITATION_INTENSITY_MAX_THIS_RUN, 10),
+            (id::RIDER_CURRENT_RACE_POSITION, 4),
+            (id::RIDER_EFFECT_HEALTH, 100),
+            (id::TRACK_WIN_CONDITION, 1),
+            (id::RIDER_CHARACTER_ID, 7),
+        ] {
+            v.set(var, value);
+        }
+        v.restart();
+        assert_eq!(v.get(id::RIDER_CUMULATIVE_COLLISIONS), 0);
+        assert_eq!(v.get(id::PRECIPITATION_INTENSITY_MAX_THIS_RUN), 0);
+        assert_eq!(v.get(id::RIDER_CURRENT_RACE_POSITION), 0);
+        assert_eq!(v.get(id::RIDER_EFFECT_HEALTH), -1);
+        assert_eq!((v.get(id::TRACK_WIN_CONDITION), v.get(id::RIDER_CHARACTER_ID)), (1, 7));
     }
 }

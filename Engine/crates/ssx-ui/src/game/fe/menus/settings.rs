@@ -209,6 +209,11 @@ fn commit(fe: &mut FrontEnd, env: &mut FeEnv, gameplay: bool) {
     }
     fe.note("settings: save (FE manager +0xC4)");
     fe.requests.push(crate::game::fe::pause::GameRequest::SaveSettings);
+    fe.savemgr.listen(crate::game::fe::savemgr::Listener::Settings);
+    crate::game::fe::savemgr::fe_manager_save(fe, env);
+}
+
+pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     back_to_menu(fe, env);
 }
 

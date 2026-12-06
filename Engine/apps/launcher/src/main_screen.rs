@@ -26,9 +26,9 @@ impl Launcher {
                 };
             }
             if let Some(release) = self.update.available().filter(|r| r.reinstall.is_empty()) {
-                return status(theme::CYAN, &format!("Update v{} available", release.version));
+                return status(theme::CYAN, &crate::update::available_line(release));
             }
-            if !self.program_missing.is_empty() {
+            if self.program_missing.iter().any(|n| !crate::update::install::is_tool(n)) {
                 return status(theme::WARN, "Program files missing");
             }
         }
@@ -59,12 +59,13 @@ impl Launcher {
             return;
         }
         let big = self.settings.big_root();
-        if std::mem::take(&mut self.auto_play_pending) {
-            let game = match self.link.take() {
-                Some(link) => command::game_with_link(&self.settings, &big, &link),
-                None => command::game(&self.settings, &big),
-            };
-            self.start(ctx, &game, Program::Game);
+        let profiles_read = !self.profiles.busy() && self.profiles.snapshot.is_some();
+        if profiles_read && std::mem::take(&mut self.auto_play_pending) {
+            let link = self.link.take();
+            self.start_game(ctx, |s, id| match &link {
+                Some(link) => command::game_with_link(s, &big, id, link),
+                None => command::game(s, &big, Some(id)),
+            });
         }
         if std::mem::take(&mut self.auto_launch_pending) {
             self.start(ctx, &command::viewer(&self.settings, &big), Program::Viewer);
@@ -86,9 +87,11 @@ impl Launcher {
             && (!self.auto_launch || viewer_done)
             && !self.auto_play_pending
             && !self.mods.busy()
+            && !self.browse.working()
             && !self.dlc.busy()
             && !self.tuner.busy()
             && !self.tu.busy()
+            && !self.profiles.busy()
             && self.host.script.is_empty()
             && self.host.scripted_done()
             && (self.page != Page::Online
@@ -150,11 +153,21 @@ impl eframe::App for Launcher {
             let style = self.pads.connected().first().map_or(crate::ui::nav::PadStyle::Xbox, |p| p.style);
             self.pads.script(button, style);
         }
-        if let Some((key, shift)) = due.then(|| self.scripted_keys.pop_front()).flatten() {
-            for pressed in [true, false] {
-                let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::default() };
-                raw_input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+        match due.then(|| self.scripted_keys.pop_front()).flatten() {
+            Some(crate::args::KeyStep::Key(key, shift)) => {
+                for pressed in [true, false] {
+                    let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::default() };
+                    raw_input.events.push(egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    });
+                }
             }
+            Some(crate::args::KeyStep::Text(text)) => raw_input.events.push(egui::Event::Text(text)),
+            None => {}
         }
         if let Some(events) = self.pointer_frames.pop_front() {
             raw_input.events.extend(events);
@@ -193,7 +206,17 @@ impl eframe::App for Launcher {
         let closed = !self.save_synced && self.viewer.as_ref().is_some_and(|v| v.status().is_some());
         if tuner_ended || closed {
             self.save_synced |= closed;
-            self.save_exists = self.save_path.is_file();
+            self.save_exists = self.save_path.as_ref().is_some_and(|p| p.is_file());
+        }
+        let profile_opened = self.page == Page::Online
+            && self.online_tab == crate::ui::OnlineTab::Profile
+            && (self.last_page != Page::Online || self.last_online_tab != crate::ui::OnlineTab::Profile);
+        if closed || profile_opened {
+            self.profiles.refresh(&ctx, &self.app_dir);
+        }
+        self.last_online_tab = self.online_tab;
+        if self.profiles.poll(&ctx, &self.app_dir) {
+            self.profiles_read();
         }
         if self.tu.poll() || self.tu.needs_refresh(&self.tu_root, &big) {
             self.refresh_tu(&ctx);
@@ -228,27 +251,37 @@ impl eframe::App for Launcher {
             }
         }
         let l = Layout::new(screen, ctx.pixels_per_point());
+        if let Some(name) = self.mod_link.take() {
+            self.go(Page::Content);
+            self.content_tab = crate::ui::ContentTab::Mods;
+            self.mods_view = crate::ui::ModsView::Browse;
+            self.browse.open_link(&ctx, &name);
+        }
         self.start_pending(&ctx);
 
         let painter = ui.painter().clone();
         ui::backdrop::draw(&painter, &l, &self.gallery);
         ui::header::draw(&painter, &l, &self.gallery);
-        if let Some(item) = ui::menu::show(
-            ui,
-            &l,
-            self.cursor,
-            crate::data_state::menu_play(&self.data_state),
-            self.forced_hover.as_deref(),
-        ) {
+        if !self.browse_shown()
+            && let Some(item) = ui::menu::show(
+                ui,
+                &l,
+                self.cursor,
+                crate::data_state::menu_play(&self.data_state),
+                self.forced_hover.as_deref(),
+            )
+        {
             self.activate(&ctx, item);
         }
+        let browse_view =
+            (self.browse_shown(), self.browse.loaded.is_some(), self.browse.project().map(|p| p.name.clone()));
         let drawn = self.page;
         match drawn {
             Page::Play => self.play_page(ui, &l),
             _ => self.panel_page(ui, &l),
         }
         ui::titlebar::show(ui, &l, self.forced_hover.as_deref());
-        self.after_page(&ctx, ui.layer_id(), &l, drawn);
+        self.after_page(&ctx, ui.layer_id(), &l, drawn, browse_view);
         ui::footer::draw(&painter, &l, &self.status(), self.device, &self.prompts(&ctx));
         self.layout = scaled.then_some(l);
         self.settings_question(&ctx);

@@ -54,7 +54,7 @@ impl DiscRiders {
                         round_icon: fe_texture_id(&r.round_icon),
                         icon: fe_texture_id(&r.icon),
                         default: r.default,
-                        unk_940b9b22: r.unk_940b9b22,
+                        score: r.score,
                     };
                     CharacterDef { career: Some(career), ..CharacterDef::default() }.to_table()
                 }

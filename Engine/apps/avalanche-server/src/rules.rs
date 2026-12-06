@@ -36,6 +36,7 @@ pub enum RulesSource {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawData {
     folder: Option<Spanned<String>>,
+    title_update: Option<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -51,16 +52,28 @@ pub(crate) struct RawValidation {
 
 type At<'a> = &'a dyn Fn(Range<usize>, String) -> ConfigError;
 
-pub(crate) fn parse_data(raw: RawData, at: At) -> Result<PathBuf, ConfigError> {
-    let Some(folder) = raw.folder else { return Ok(PathBuf::from(DEFAULT_DATA_FOLDER)) };
-    let f = folder.get_ref();
-    if f.is_empty() || f.len() > MAX_FOLDER_PATH || f.chars().any(char::is_control) {
-        return Err(at(
-            folder.span(),
-            format!("folder: a path of 1 to {MAX_FOLDER_PATH} bytes, no control characters"),
-        ));
-    }
-    Ok(PathBuf::from(f))
+pub(crate) struct DataTable {
+    pub folder: PathBuf,
+    pub title_update: Option<PathBuf>,
+}
+
+pub(crate) fn parse_data(raw: RawData, at: At) -> Result<DataTable, ConfigError> {
+    let path = |value: Spanned<String>, key: &str| -> Result<PathBuf, ConfigError> {
+        let f = value.get_ref();
+        if f.is_empty() || f.len() > MAX_FOLDER_PATH || f.chars().any(char::is_control) {
+            return Err(at(
+                value.span(),
+                format!("{key}: a path of 1 to {MAX_FOLDER_PATH} bytes, no control characters"),
+            ));
+        }
+        Ok(PathBuf::from(f))
+    };
+    let folder = match raw.folder {
+        Some(f) => path(f, "folder")?,
+        None => PathBuf::from(DEFAULT_DATA_FOLDER),
+    };
+    let title_update = raw.title_update.map(|t| path(t, "title_update")).transpose()?;
+    Ok(DataTable { folder, title_update })
 }
 
 pub(crate) fn parse_validation(raw: RawValidation, at: At) -> Result<Policy, ConfigError> {

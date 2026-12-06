@@ -1,9 +1,13 @@
+pub mod install;
 pub mod master;
+pub mod mods;
+pub mod name;
 pub mod output;
 pub mod print;
 pub mod text;
 
 pub use master::OFFICIAL_MASTER;
+pub use mods::{MODS_INDEX_PUBLIC_KEY, MODS_INDEX_SIGNATURE_URL, MODS_INDEX_URL, MODS_MEDIA_BASE};
 
 pub const WORLD_UP: [f32; 3] = [0.0, 1.0, 0.0];
 

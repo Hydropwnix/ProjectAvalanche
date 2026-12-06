@@ -24,7 +24,7 @@ fn template(key: u32, kind: i64, slot: i64, stats: Vec<i64>) -> StoreTemplate {
     }
 }
 
-fn data() -> StoreData {
+pub(super) fn data() -> StoreData {
     let mut templates = vec![
         template(10, 0, 12, vec![]),
         template(11, 1, 0, vec![0, 1, 2]),
@@ -73,7 +73,7 @@ fn data() -> StoreData {
     StoreData { tables, templates: templates.into_iter().map(|t| (t.key, t)).collect(), descriptions }
 }
 
-fn ctx() -> StoreContext {
+pub(super) fn ctx() -> StoreContext {
     StoreContext { rider: 7, level: 1, gear_types: 1 << 3, ..Default::default() }
 }
 
@@ -141,6 +141,23 @@ fn the_rarity_floor_and_special_offers() {
         assert_eq!(i.rarity, 4);
         assert!(i.special && [10, 30, 90].iter().any(|m| i.expires_ms == 1000 + m * 60_000));
     }
+}
+
+#[test]
+fn a_packages_rarity_floor_raises_every_request() {
+    let d = data();
+    let (mut game, mut floor) = (Store::new(5), Store::new(5));
+    let raised = StoreContext { rarity_floor: 3, ..ctx() };
+    for _ in 0..40 {
+        let a = game.generate(&d, &ctx(), 2, &Request::NORMAL, 0);
+        let b = floor.generate(&d, &raised, 2, &Request::NORMAL, 0);
+        assert_eq!(a.is_some(), b.is_some());
+    }
+    assert!(game.stock[2].iter().any(|i| i.rarity < 3), "the game's draws give low rarities");
+    assert!(floor.stock[2].iter().all(|i| i.rarity >= 3));
+    let mut special = Store::new(5);
+    special.generate(&d, &raised, 1, &Request { special: true, min_rarity: 4, ..Request::NORMAL }, 0);
+    assert!(special.stock[1].iter().all(|i| i.rarity == 4), "a special's 4 stays above the floor");
 }
 
 #[test]

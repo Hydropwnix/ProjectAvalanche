@@ -6,15 +6,41 @@ use super::*;
 
 #[test]
 fn the_committed_definitions_are_the_generated_ones() {
-    for side in [Side::Server, Side::Client] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("defs").join(defs::file_name(side));
-        let committed = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            committed == defs::generate(side, API_LEVEL),
-            "{} differs from the registry: run `cargo run -p ssx-script --example api_defs`",
-            path.display()
-        );
+    for api in 1..=API_LEVEL {
+        for side in [Side::Server, Side::Client] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("defs").join(defs::file_name(side, api));
+            let committed = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                committed == defs::generate(side, api),
+                "{} differs from the registry: run `cargo run -p ssx-script --example api_defs`",
+                path.display()
+            );
+        }
     }
+}
+
+#[test]
+fn the_definitions_are_luau_lsps_grammar_with_every_alias_exported() {
+    let mut all = Declarations::NONE;
+    all.files = ssx_content::manifest::FileKind::ALL.into_iter().collect();
+    (all.career, all.rules, all.textures) = (true, true, true);
+    for api in 1..=API_LEVEL {
+        for side in [Side::Server, Side::Client] {
+            for grants in [&Declarations::NONE, &all] {
+                let text = defs::generate_for(side, api, grants);
+                for line in text.lines() {
+                    let rest_colon = without_literals(line).contains("...:");
+                    assert!(!rest_colon || line.starts_with("declare function "), "{api} {side:?}: {line}");
+                    assert!(!line.starts_with("type "), "{api} {side:?}: {line}");
+                }
+            }
+        }
+    }
+    let client = defs::generate_for(Side::Client, API_LEVEL, &all);
+    assert!(client.contains("    new: (options: ViewOptions) -> View,"), "view.new returns its handle");
+    assert!(client.contains("    new: (width: number, height: number) -> Image,"), "image.new returns its handle");
+    assert!(client.contains("declare extern type View with\n    function set(self, options: ViewOptions): boolean\n"));
+    assert!(client.contains("    function publish(self, name: string): string\n"));
 }
 
 fn without_literals(text: &str) -> String {
@@ -36,10 +62,15 @@ fn without_literals(text: &str) -> String {
 
 #[test]
 fn every_type_the_definitions_name_is_declared() {
+    let handles = registry().flat_map(|s| s.returns.iter()).filter_map(|t| match t {
+        Ty::Handle(name) if !handle_methods(name).is_empty() => Some(*name),
+        _ => None,
+    });
     let declared: BTreeSet<&str> = ["nil", "boolean", "number", "string", "any", "NetValue"]
         .into_iter()
         .chain(defs::HANDLE_TYPES)
-        .chain(RECORDS.iter().map(|(n, _)| *n))
+        .chain(handles)
+        .chain(records_at(API_LEVEL).map(|(n, _)| *n))
         .collect();
     let mut named = BTreeSet::new();
     let mut add = |t: &Ty| {
@@ -48,12 +79,13 @@ fn every_type_the_definitions_name_is_declared() {
             named.insert(word.to_string());
         }
     };
-    for s in registry() {
+    let methods = ["View", "Image"].into_iter().flat_map(handle_methods);
+    for s in registry().chain(methods) {
         s.params.iter().for_each(|p| add(&p.ty));
         s.returns.iter().for_each(&mut add);
         s.rest.iter().for_each(&mut add);
     }
-    for (_, fields) in RECORDS {
+    for (_, fields) in records_at(API_LEVEL) {
         fields.iter().for_each(|(_, t)| add(t));
     }
     let unknown: Vec<&String> = named.iter().filter(|n| !declared.contains(n.as_str())).collect();
@@ -62,11 +94,19 @@ fn every_type_the_definitions_name_is_declared() {
 
 #[test]
 fn names_are_unique_and_every_spec_has_a_side() {
-    let mut seen = BTreeSet::new();
     for s in registry() {
-        assert!(seen.insert((s.name, s.sides == Sides::Client)), "{} twice", s.name);
         assert!(s.api >= 1 && s.api <= API_LEVEL, "{}", s.name);
     }
+    for api in 1..=API_LEVEL {
+        for side in [Side::Server, Side::Client] {
+            let mut seen = BTreeSet::new();
+            for s in specs(side, api) {
+                assert!(seen.insert(s.name), "{} twice at level {api}", s.name);
+            }
+        }
+    }
+    let at = |api| specs(Side::Client, api).find(|s| s.name == "playSound").map(|s| s.api);
+    assert_eq!((at(1), at(2)), (Some(1), Some(2)));
 }
 
 fn valid(lua: &Lua, ty: &Ty) -> Value {
@@ -75,6 +115,7 @@ fn valid(lua: &Lua, ty: &Ty) -> Value {
         Ty::Number { min, .. } => Value::Number(*min),
         Ty::Int { min, .. } => Value::Number(*min as f64),
         Ty::Name(NameKind::ContentId) => Value::String(lua.create_string("ava:marker/ring").unwrap()),
+        Ty::Name(NameKind::Sound) => Value::String(lua.create_string("move").unwrap()),
         Ty::Str { .. } | Ty::Name(_) => Value::String(lua.create_string("a").unwrap()),
         Ty::Enum(options) => Value::String(lua.create_string(options[0]).unwrap()),
         Ty::Element | Ty::Elements => {
@@ -148,10 +189,16 @@ fn a_vm_gets_exactly_the_registrys_functions() {
             server: vec!["server/*.luau".into()],
             shared: vec![],
         };
-        let src = "local out = {} for k, v in pairs(_G) do if type(v) == 'function' then out[#out + 1] = k \
-                   elseif type(v) == 'table' and (k == 'json' or k == 'storage' or k == 'draw') then for m in pairs(v) do out[#out + 1] = k .. '.' .. m end end end \
-                   table.sort(out) print(table.concat(out, ' '))";
-        let files = [(path.to_string(), src.to_string())];
+        let libraries: BTreeSet<&str> = specs_for(side, API_LEVEL, &ssx_content::manifest::Declarations::NONE)
+            .filter_map(|s| s.name.split_once('.').map(|(lib, _)| lib))
+            .collect();
+        let named = libraries.iter().map(|l| format!("k == '{l}'")).collect::<Vec<_>>().join(" or ");
+        let src = format!(
+            "local out = {{}} for k, v in pairs(_G) do if type(v) == 'function' then out[#out + 1] = k \
+             elseif type(v) == 'table' and ({named}) then for m in pairs(v) do out[#out + 1] = k .. '.' .. m end end end \
+             table.sort(out) print(table.concat(out, ' '))"
+        );
+        let files = [(path.to_string(), src)];
         let pkg = crate::host::package::PackageScripts::from_memory(
             "probe",
             side,
@@ -171,7 +218,54 @@ fn a_vm_gets_exactly_the_registrys_functions() {
             .unwrap();
         let plain: BTreeSet<&str> = plain.split(' ').collect();
         let api: BTreeSet<&str> = got.difference(&plain).copied().collect();
-        let want: BTreeSet<&str> = specs(side, API_LEVEL).map(|s| s.name).collect();
+        let want: BTreeSet<&str> =
+            specs_for(side, API_LEVEL, &ssx_content::manifest::Declarations::NONE).map(|s| s.name).collect();
         assert_eq!(api, want, "{side:?}");
     }
+}
+
+fn nothing(_: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    Ok(vec![])
+}
+
+const fn gated(name: &'static str, needs: Need) -> Spec {
+    Spec { name, sides: Sides::Client, api: 2, params: &[], rest: None, returns: &[], needs, call: nothing }
+}
+
+static GATED: [Spec; 5] = [
+    gated("files.list", Need::Files),
+    gated("career.addCredits", Need::Career),
+    gated("rules.set", Need::Rules),
+    gated("image.fromTexture", Need::Textures),
+    gated("open", Need::None),
+];
+
+#[test]
+fn a_declared_power_is_the_only_way_to_its_functions() {
+    use ssx_content::manifest::{Declarations, FileKind};
+    let names = |side, api, grants: &Declarations| -> Vec<&str> {
+        filter_for(GATED.iter(), side, api, grants).map(|s| s.name).collect()
+    };
+    assert_eq!(names(Side::Client, 2, &Declarations::NONE), ["open"]);
+    let career = Declarations { career: true, ..Declarations::NONE };
+    assert_eq!(names(Side::Client, 2, &career), ["career.addCredits", "open"]);
+    let files = Declarations { files: [FileKind::Audio].into(), ..Declarations::NONE };
+    assert_eq!(names(Side::Client, 2, &files), ["files.list", "open"]);
+    let textures = Declarations { textures: true, ..Declarations::NONE };
+    assert_eq!(names(Side::Client, 2, &textures), ["image.fromTexture", "open"]);
+    let all = Declarations { files: [FileKind::Image].into(), career: true, rules: true, textures: true };
+    assert_eq!(names(Side::Client, 2, &all).len(), 5);
+    assert!(names(Side::Client, 1, &all).is_empty(), "a level-1 package gets no level-2 function");
+    assert!(names(Side::Server, 2, &all).is_empty(), "nor the other side");
+    let library = |s: &Spec| match s.needs {
+        Need::None => !s.name.starts_with("rules.") && !s.name.starts_with("files.") && !s.name.starts_with("items."),
+        Need::Career => {
+            (s.name.starts_with("career.") || s.name.starts_with("items.")) && s.name != "career.getProfile"
+        }
+        Need::Rules => s.name.starts_with("rules."),
+        Need::Files => s.name.starts_with("files."),
+        Need::Textures => s.name == "image.fromTexture",
+    };
+    assert!(registry().all(library));
+    assert!(registry().any(|s| s.name == "career.getProfile" && s.needs == Need::None), "the profile's read is free");
 }

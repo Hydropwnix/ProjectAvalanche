@@ -37,6 +37,28 @@ fn file_ids(c: &mut Catalogue, big: &Path, kind: Kind, roots: &[&str], ext: &str
     Ok(())
 }
 
+pub(super) fn flow_ids(c: &mut Catalogue, big: &Path) -> Result<()> {
+    for (path, file) in flow_files(big)? {
+        match ssx_content::ui::flow::disc_id(&path) {
+            Some(id) => c.add(Kind::Ui, id.path(), rel(big, &file)),
+            None => c.note(Kind::Ui, format!("{path}: not a flow file's place (left out)")),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn flow_files(big: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    let mut out = BTreeMap::new();
+    for ext in ["pop", "vm", "dd", "nav"] {
+        for (stem, holders) in members(big, "data/common/fe", ext)? {
+            if let Some(first) = holders.into_iter().next() {
+                out.insert(format!("data/common/fe/{stem}.{ext}"), first);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn add(c: &mut Catalogue, dirs: &DataDirs<'_>, want: &dyn Fn(Kind) -> bool) -> Result<()> {
     let big = dirs.big;
     if want(Kind::Script) {
@@ -44,6 +66,7 @@ pub fn add(c: &mut Catalogue, dirs: &DataDirs<'_>, want: &dyn Fn(Kind) -> bool) 
     }
     if want(Kind::Ui) {
         file_ids(c, big, Kind::Ui, &["data/common/fe"], "gfx")?;
+        flow_ids(c, big)?;
     }
     if want(Kind::Particles) {
         file_ids(c, big, Kind::Particles, &["data/xenon/gameexplorer"], "lnx")?;

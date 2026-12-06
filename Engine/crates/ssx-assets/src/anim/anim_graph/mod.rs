@@ -59,6 +59,22 @@ pub struct Blend {
     pub weight: Option<SigId>,
     pub samples: Vec<f32>,
     pub dof_curves: Option<DofCurves>,
+    pub pivot: Option<Box<JointPivot>>,
+}
+
+pub const PIVOT_BLEND: &str = "BlendCurveWithJointPivotAsset";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct JointPivot {
+    pub joint: String,
+    pub root_children: Vec<String>,
+    pub correct_rotation: bool,
+    pub correct_translation: bool,
+    pub instant_correction: bool,
+    pub instant_traj_blend: bool,
+    pub translation_correction: Option<SigId>,
+    pub rotation_correction: Option<SigId>,
+    pub correction_pending: Option<SigId>,
 }
 
 impl Blend {
@@ -72,11 +88,12 @@ impl Blend {
             weight: None,
             samples: Vec::new(),
             dof_curves: None,
+            pivot: None,
         }
     }
 
     pub fn of_asset(a: &Asset) -> Option<Self> {
-        if !a.is("IBlendAsset") {
+        if !a.is("IBlendAsset") || a.class() == PIVOT_BLEND {
             return None;
         }
         Some(Blend {
@@ -88,6 +105,7 @@ impl Blend {
             weight: None,
             samples: a.array("Samples").iter().filter_map(Value::as_f32).collect(),
             dof_curves: None,
+            pivot: None,
         })
     }
 
@@ -278,6 +296,30 @@ pub struct Mask {
     pub name: String,
     pub slots: Vec<(String, Vec<f32>)>,
     pub defaults: Vec<(String, f32)>,
+}
+
+impl Mask {
+    pub fn load(db: &AssetDb, g: Guid) -> Option<Mask> {
+        let m = db.get(g)?;
+        if !m.is("BlendMaskListAsset") {
+            return None;
+        }
+        let layout = |g: Guid| db.get(g).map(|l| l.name().to_string()).unwrap_or_default();
+        let slots = m
+            .guids("MaskKeys")
+            .into_iter()
+            .filter_map(|k| db.get(k))
+            .map(|k| {
+                (
+                    k.guid("DofSetKey").map(layout).unwrap_or_default(),
+                    k.array("Values").iter().filter_map(Value::as_f32).collect(),
+                )
+            })
+            .collect();
+        let values: Vec<f32> = m.array("DefaultValues").iter().filter_map(Value::as_f32).collect();
+        let defaults = m.guids("DefaultDofSetKeys").into_iter().zip(values).map(|(g, v)| (layout(g), v)).collect();
+        Some(Mask { name: m.name().to_string(), slots, defaults })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -512,8 +554,9 @@ impl Graph {
     pub fn load(db: &AssetDb, root: &str) -> Result<(Graph, CtrlId)> {
         let a = db.by_name(root).ok_or_else(|| anyhow::anyhow!("no asset {root}"))?;
         let overrides = db.character_config().map(|c| db.config_overrides(c)).unwrap_or_default();
-        let mut b = Builder { db, g: Graph::default(), overrides, banks: HashMap::new(), rigs: HashMap::new() };
+        let mut b = Builder::new(db, overrides, HashMap::new());
         let id = b.ctrl(Some(a.guid)).ok_or_else(|| anyhow::anyhow!("{root} is not a controller"))?;
+        b.check()?;
         let mut g = b.g;
         if let Some(tricks) = crate::content::tricks::tricks_for(Some(db.data_root())) {
             for p in added::add_tricks(&mut g, &tricks, db) {
@@ -524,11 +567,24 @@ impl Graph {
     }
 
     pub fn transition_blend(db: &AssetDb, transition: &str, banks: HashMap<String, Guid>) -> Result<Blend> {
+        Self::transition_blend_for(db, transition, db.character_config(), banks)
+    }
+
+    pub fn transition_blend_for(
+        db: &AssetDb,
+        transition: &str,
+        config: Option<Asset<'_>>,
+        banks: HashMap<String, Guid>,
+    ) -> Result<Blend> {
         let t = db.by_name(transition).ok_or_else(|| anyhow::anyhow!("no transition {transition}"))?;
         let Some(over) = t.guid("OverrideBlend") else { return Ok(Blend::default_transition()) };
-        let overrides = db.character_config().map(|c| db.config_overrides(c)).unwrap_or_default();
-        let mut b = Builder { db, g: Graph::default(), overrides, banks, rigs: HashMap::new() };
+        let overrides = config.map(|c| db.config_overrides(c)).unwrap_or_default();
+        let mut b = Builder::new(db, overrides, banks);
         let id = b.blend(Some(over)).ok_or_else(|| anyhow::anyhow!("{transition}'s OverrideBlend is not a blend"))?;
+        b.check()?;
+        if b.g.blends.get(id).is_some_and(|x| x.class == PIVOT_BLEND) {
+            anyhow::bail!("{transition}'s OverrideBlend is a {PIVOT_BLEND}, which runs only in a graph's state flow");
+        }
         b.g.blends.get(id).cloned().ok_or_else(|| anyhow::anyhow!("{transition}: no blend {id}"))
     }
 }

@@ -18,6 +18,7 @@ const CONTEXT: usize = 5;
 pub enum Src {
     Df3(Arc<Font>, usize),
     Ot(Arc<OtFont>, u32),
+    Missing(Arc<Font>),
 }
 
 #[derive(Clone)]
@@ -80,16 +81,22 @@ pub fn units(t: &Text<'_>, clusters: &[Cluster]) -> Vec<Unit> {
         match &c.font {
             Choice::None => {
                 prev_code = None;
-                // TODO(guess): the cluster draws nothing, as the game's layout draws nothing for a character no font
-                // has — GetGlyphShape (font vtable 0x820c9320 +0x38, 0x826b5fe0) and GetTextureGlyph (+0x28,
-                // 0x826b71c8) return null for glyph index 0xFFFF, but the line buffer's draw loop that reads the
-                // formatter's (0x82715e18) glyph entries was not traced; settle: that loop.
-                let missing = if t.run_fonts[run].is_some() {
-                    t.chars[c.start..c.drawn].iter().filter(|&&ch| !isolate::is_mark(ch) && ch != '\t').count()
-                } else {
-                    0
-                };
-                out.push(unit(missing as f32 * f.size * MISSING_GLYPH_EM, Vec::new()));
+                let em = f.size * MISSING_GLYPH_EM;
+                let glyphs: Vec<UnitGlyph> = t.run_fonts[run].as_ref().map_or(Vec::new(), |font| {
+                    let scale = f.size / super::super::em_units(font);
+                    let drawn = t.chars[c.start..c.drawn].iter().filter(|&&ch| !isolate::is_mark(ch) && ch != '\t');
+                    drawn
+                        .enumerate()
+                        .map(|(k, _)| UnitGlyph {
+                            src: Src::Missing(font.clone()),
+                            dx: k as f32 * em,
+                            dy: 0.0,
+                            scale,
+                            advance: em,
+                        })
+                        .collect()
+                });
+                out.push(unit(glyphs.len() as f32 * em, glyphs));
                 k += 1;
             }
             Choice::Df3 { font, glyph } => {

@@ -30,7 +30,16 @@ pub fn files(big_root: &Path, id: &ContentId) -> Result<Vec<(String, Vec<u8>)>> 
             let f = disc.files.get(id).with_context(|| format!("{id}: no such screen on the disc"))?;
             let bytes = std::fs::read(f).with_context(|| format!("reading {}", f.display()))?;
             let name = id.path().rsplit('/').next().unwrap_or("movie");
-            Ok(vec![(format!("{name}.gfx"), bytes)])
+            match ssx_content::ui::flow::Flow::of(id).and_then(ssx_content::ui::flow::Flow::limits) {
+                Some(lim) => {
+                    use ssx_content::ui::flow::json::{Read, read};
+                    let doc = read(&bytes, lim, Read::Disc).map_err(|e| anyhow::anyhow!("{id}: {e}"))?;
+                    let mut text = serde_json::to_vec_pretty(&doc.root).context("writing the JSON")?;
+                    text.push(b'\n');
+                    Ok(vec![(format!("{name}.json"), text)])
+                }
+                None => Ok(vec![(format!("{name}.gfx"), bytes)]),
+            }
         }
         Kind::String => {
             let disc = DiscStrings::index(big_root)?;

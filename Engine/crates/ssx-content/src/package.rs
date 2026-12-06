@@ -21,7 +21,25 @@ pub const SHADER_EXTENSIONS: [&str; 9] = ["wgsl", "wesl", "spv", "glsl", "vert",
 pub const MOVIE_EXTENSIONS: [&str; 2] = ["swf", "gfx"];
 
 pub fn server_refusal_message(manifest: &Manifest, tree: &PackageTree) -> Option<String> {
+    if let Some(why) = declarations_refusal(manifest) {
+        return Some(format!("a server's package with powers of API level 2 is refused: {why}"));
+    }
     server_refusal(manifest, tree).map(|why| format!("a server's package with GPU code or movies is refused: {why}"))
+}
+
+pub fn declarations_refusal(manifest: &Manifest) -> Option<String> {
+    // PORT(choice): a server's resource never gets the player's files, profile writes, rule switches or pixel reads of
+    // the game's and other mods' textures, so joining a server asks the player nothing new (the user, 2026-11-30:
+    // permissions only told, never asked; a server's package is never the player's own choice); the console had no
+    // mods, so no such powers existed.
+    let declared = manifest.permissions.declarations();
+    (!declared.is_empty()).then(|| {
+        format!(
+            "it declares [permissions] {}; the player's files, profile writes, rule switches and pixel reads are \
+             only for client mods the player installs",
+            declared.key()
+        )
+    })
 }
 
 pub fn server_refusal(manifest: &Manifest, tree: &PackageTree) -> Option<String> {
@@ -117,11 +135,15 @@ impl PackageSource {
                 diagnostics: vec![Diagnostic { line: 0, column: 0, message: message.into() }],
             });
         }
+        Ok(Self::from_parts(root, manifest, tree))
+    }
+
+    fn from_parts(root: &Path, manifest: Manifest, tree: PackageTree) -> Self {
         let shader_patterns =
             manifest.shaders.files.iter().filter_map(|p| crate::glob::Pattern::parse(p).ok()).collect();
         let actionscript_patterns =
             manifest.actionscript.files.iter().filter_map(|p| crate::glob::Pattern::parse(p).ok()).collect();
-        Ok(PackageSource {
+        PackageSource {
             root: root.to_path_buf(),
             manifest,
             tree,
@@ -139,7 +161,23 @@ impl PackageSource {
             actionscript_patterns,
             fonts: Mutex::new(BTreeMap::new()),
             strings: OnceLock::new(),
-        })
+        }
+    }
+
+    pub fn for_overrides(mut self, overrides: BTreeMap<ContentId, Entry>) -> Self {
+        self.manifest.add.clear();
+        self.manifest.overrides = overrides;
+        self.manifest.patches.clear();
+        self
+    }
+
+    pub fn over_folder(
+        base: &Manifest,
+        root: &Path,
+        overrides: BTreeMap<ContentId, Entry>,
+    ) -> Result<Self, crate::path::ReadError> {
+        let tree = PackageTree::open(root)?;
+        Ok(Self::from_parts(root, base.clone(), tree).for_overrides(overrides))
     }
 
     pub fn tree(&self) -> &PackageTree {
@@ -203,23 +241,25 @@ impl PackageSource {
         let Some(def) = asset.value::<material::MaterialDef>() else { return Ok(asset) };
         let Some(hook) = &def.shader else { return Ok(asset) };
         let mut def = def.clone();
-        let declared = self.declares_shader(&hook.file);
         let mut hook = hook.clone();
-        match declared {
-            Ok(()) => match self.tree.read(&hook.file, shader::Limits::default().max_bytes as u64) {
-                Ok(bytes) => match std::str::from_utf8(&bytes) {
-                    Ok(text) => {
-                        hook.hash = Some(crate::hash::ContentHash::of(&bytes));
-                        hook.source = Some(Arc::from(text));
-                    }
-                    Err(e) => hook.problem = Some(format!("{}: not UTF-8: {e}", hook.file)),
-                },
-                Err(e) => hook.problem = Some(e.to_string()),
-            },
+        match self.hook_text(&hook.file) {
+            Ok(text) => {
+                hook.hash = Some(crate::hash::ContentHash::of(text.as_bytes()));
+                hook.source = Some(text);
+            }
             Err(why) => hook.problem = Some(why),
         }
         def.shader = Some(hook);
         Ok(Asset::Value(Arc::new(def)))
+    }
+
+    pub fn hook_text(&self, file: &str) -> Result<Arc<str>, String> {
+        self.declares_shader(file)?;
+        let bytes = self.tree.read(file, shader::Limits::default().max_bytes as u64).map_err(|e| e.to_string())?;
+        match String::from_utf8(bytes) {
+            Ok(text) => Ok(Arc::from(text)),
+            Err(e) => Err(format!("{file}: not UTF-8: {}", e.utf8_error())),
+        }
     }
 
     pub fn declares_shader(&self, file: &str) -> Result<(), String> {
@@ -400,6 +440,7 @@ impl Source for PackageSource {
             Kind::Anim => return self.load_anim(id, entry),
             Kind::Trick => return self.load_trick(id, entry),
             Kind::Gamemode => return self.load_gamemode(id, entry),
+            Kind::Ghost => return self.load_ghost(id, entry),
             k if rider::is_rider_kind(k) => return self.load_rider(id),
             _ => {}
         }
@@ -512,6 +553,10 @@ impl Source for PackageSource {
         (id.kind() == Kind::Movie).then(|| self.open_movie(id))
     }
 
+    fn package_root(&self) -> Option<&Path> {
+        Some(&self.root)
+    }
+
     fn patches(&self) -> Vec<ContentId> {
         self.manifest.patches.keys().cloned().collect()
     }
@@ -525,10 +570,12 @@ impl Source for PackageSource {
 }
 
 mod audio;
+mod ghost;
 mod m6;
 mod movie;
 mod rider;
 pub use audio::audio_limits;
+pub use ghost::read_ghost;
 pub use m6::PackageStrings;
 pub use movie::PackageMovieHead;
 pub use rider::{ROLES as RIDER_ROLES, is_rider_kind};

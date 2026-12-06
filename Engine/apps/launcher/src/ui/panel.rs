@@ -11,8 +11,7 @@ use super::theme::{self, Face, size};
 const TAB_PAD: f32 = 14.0;
 const SHOULDER_PAD: f32 = 4.0;
 
-pub fn frame(painter: &Painter, l: &Layout, title: &str) {
-    let rect = l.content;
+pub fn frame_in(painter: &Painter, l: &Layout, rect: Rect, title: &str) {
     let points = shapes::chamfered(rect, Cut::diagonal(CUT_HERO));
     shapes::glow(painter, &points, 14.0, theme::CYAN.gamma_multiply(0.16));
     shapes::fill(painter, &points, theme::PANEL_DEEP);
@@ -22,6 +21,51 @@ pub fn frame(painter: &Painter, l: &Layout, title: &str) {
     let (rule, line) = (l.snap(rect.top() + PANEL_HEAD), l.px(1.0));
     let across = Rect::from_min_max(pos2(rect.left() + PAD, rule - line), pos2(rect.right() - PAD, rule));
     painter.rect_filled(across, 0.0, theme::LINE);
+}
+
+pub fn breadcrumbs(ui: &mut Ui, l: &Layout, title: &str, crumbs: &[String]) -> Option<usize> {
+    let painter = ui.painter().clone();
+    let rect = l.content;
+    let base = rect.top() + PANEL_HEAD / 2.0 + size::CAPS * theme::CAP_HEIGHT / 2.0 + 2.0;
+    let style = Style::new(Face::Title, size::CAPS, theme::TEXT_DIM).spaced(1.4);
+    let sep = Style::new(Face::Text, size::CAPS, theme::LINE);
+    let mut right = rect.right() - PAD;
+    let mut clicked = None;
+    for (i, crumb) in crumbs.iter().enumerate().rev() {
+        let galley = text::layout(&painter, crumb, &style, Fit::Free);
+        let width = text::width(&galley, &style) + 2.0 * TAB_PAD;
+        let cell = Rect::from_min_max(
+            pos2(l.snap(right - width), rect.top() + 12.0),
+            pos2(l.snap(right), rect.top() + PANEL_HEAD),
+        );
+        let response =
+            ui.interact(cell, ui.id().with(("crumb", i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
+        let here = i + 1 == crumbs.len();
+        if response.clicked() {
+            clicked = Some(i);
+        }
+        if response.has_focus() {
+            let ppp = ui.pixels_per_point();
+            let points = shapes::chamfered(cell, Cut::default());
+            shapes::glow(&painter, &points, 10.0, theme::CYAN.gamma_multiply(0.35));
+            shapes::outline(&painter, &points, 1.0 / ppp, theme::CYAN);
+        }
+        let colour = match (here, response.hovered()) {
+            (true, _) => theme::TEXT,
+            (false, true) => theme::TEXT,
+            (false, false) => theme::CYAN_SOFT,
+        };
+        text::draw(&painter, pos2(cell.left() + TAB_PAD, base), crumb, &style.color(colour));
+        right -= width;
+        if i > 0 {
+            let glyph = text::layout(&painter, "\u{203a}", &sep, Fit::Free);
+            let w = text::width(&glyph, &sep);
+            text::paint(&painter, pos2(right - w / 2.0 - PAD / 2.0, base), glyph);
+            right -= w + PAD;
+        }
+    }
+    let _ = title;
+    clicked
 }
 
 pub fn tabs<T: Section>(ui: &mut Ui, l: &Layout, current: &mut T, device: Device) -> bool {
@@ -72,14 +116,37 @@ pub fn body(ui: &mut Ui, rect: Rect, id: &str, add: impl FnOnce(&mut Ui)) {
     let builder = UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(Align::Min)).id_salt(id);
     ui.scope_builder(builder, |ui| {
         ui.set_clip_rect(rect.expand2(egui::vec2(4.0, 2.0)));
-        egui::ScrollArea::vertical().auto_shrink([false, false]).animated(false).show(ui, |ui| {
+        let out = egui::ScrollArea::vertical().auto_shrink([false, false]).animated(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui);
             if focus_in_view(ui) {
                 ui.ctx().request_discard("the keyboard's focus moved out of view");
             }
         });
+        let view = out.inner_rect;
+        let above = out.state.offset.y > 0.5;
+        let below = out.state.offset.y + view.height() < out.content_size.y - 0.5;
+        soft_edges(ui.painter(), view, above, below);
     });
+}
+
+const SOFT_EDGE: f32 = 28.0;
+
+fn soft_edges(painter: &Painter, view: Rect, above: bool, below: bool) {
+    let edges = [(above, view.top(), view.top() + SOFT_EDGE), (below, view.bottom(), view.bottom() - SOFT_EDGE)];
+    for (cut, at, inner) in edges {
+        if !cut || view.height() <= 2.0 * SOFT_EDGE {
+            continue;
+        }
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(pos2(view.left(), at), theme::PANEL_DEEP);
+        mesh.colored_vertex(pos2(view.right(), at), theme::PANEL_DEEP);
+        mesh.colored_vertex(pos2(view.left(), inner), egui::Color32::TRANSPARENT);
+        mesh.colored_vertex(pos2(view.right(), inner), egui::Color32::TRANSPARENT);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        painter.add(mesh);
+    }
 }
 
 pub fn focus_in_view(ui: &Ui) -> bool {

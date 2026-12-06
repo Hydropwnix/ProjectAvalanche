@@ -160,6 +160,14 @@ pub fn frame_heading_normal(v: Vec3, n: Vec3, fallback: Quat) -> Quat {
     frame(y.cross(z), y)
 }
 
+fn joint_of(board: Quat) -> Quat {
+    crate::rootmotion::trajectory_joint(board)
+}
+
+fn board_of(joint: Quat) -> Quat {
+    joint * Quat::from_rotation_y(FRAC_PI_2)
+}
+
 pub fn swivel_angle(d: Vec3) -> f32 {
     (d.x.atan2(d.z) - FRAC_PI_2).rem_euclid(TAU)
 }
@@ -280,6 +288,7 @@ pub struct AirInputs {
     pub stick: Vec2,
     pub lstick: Vec2,
     pub classic: bool,
+    pub executable: crate::executable::Executable,
     pub velocity: Vec3,
     pub allow_stance_switch: bool,
     pub grind_steering: Option<f32>,
@@ -319,6 +328,7 @@ impl AirRotation {
             spin_idle: NO_LANDING,
             land_flip_period: TAU,
             land_spin_period: PI,
+            land_spin_offset: FRAC_PI_2,
             ticks_to_land: NO_LANDING,
             intercept_ticks: NO_LANDING,
             ..Self::default()
@@ -331,7 +341,7 @@ impl AirRotation {
         let variant = if kind == Takeoff::Jump { &t.jump } else { &t.airborne };
         let q_ref = frame_from_velocity(velocity, board);
         let q_land = frame_heading_normal(velocity, Vec3::Y, board);
-        let (theta0, phi0, q_res) = decompose(q_ref.conjugate() * board, 0.0);
+        let (theta0, phi0, q_res) = decompose(q_ref.conjugate() * joint_of(board), 0.0);
         let (d_theta, d_phi, _) = decompose((q_ref.conjugate() * wf * q_ref).normalize(), 0.0);
         let prewind = if i.trigger || variant.enable_prewind_by_default { i.prewind } else { 0.0 };
         let (mut x, mut y) = (self.input.x, self.input.y);
@@ -382,7 +392,8 @@ impl AirRotation {
     }
 
     pub fn orientation(&self) -> Quat {
-        (self.q_ref * compose(swivel_angle(self.flip_dir), self.flip.angle, self.q_res, self.spin.angle)).normalize()
+        let r = compose(swivel_angle(self.flip_dir), self.flip.angle, self.q_res, self.spin.angle);
+        board_of(self.q_ref * r).normalize()
     }
 }
 
@@ -403,7 +414,7 @@ impl AirRotation {
             self.select_landing_target(t, inp, dt);
         }
         self.drift_reference_frame(t, dt);
-        self.read_stick_inputs(t, inp.stick, inp.classic);
+        self.read_stick_inputs(t, inp.stick, inp.classic, inp.executable);
         self.step_actuators(t, r, inp.lstick, board, dt);
         if self.air_idle.abs() > EPS && inp.allow_stance_switch {
             let z = (self.q_ref.conjugate() * board) * Vec3::Z;
@@ -419,7 +430,7 @@ impl AirRotation {
     fn select_landing_target(&mut self, t: &AerialTuning, inp: &AirInputs, dt: f32) {
         let (v, grind_steering, tutorial_mode) = (inp.velocity, inp.grind_steering, inp.tutorial_mode);
         (self.land_flip_period, self.land_flip_offset, self.land_spin_period, self.land_spin_offset) =
-            (TAU, 0.0, PI, 0.0);
+            (TAU, 0.0, PI, FRAC_PI_2);
         self.land_weight = 0.0;
         if self.intercept {
             match self.prediction {
@@ -439,7 +450,7 @@ impl AirRotation {
             self.target_valid = true;
         } else if let Some(left) = inp.heli_interact {
             self.q_land = frame_heading_normal(v, Vec3::Y, self.q_land);
-            (self.land_spin_period, self.land_spin_offset) = (TAU, if left { 0.0 } else { PI });
+            (self.land_spin_period, self.land_spin_offset) = (TAU, if left { -FRAC_PI_2 } else { FRAC_PI_2 });
             self.ticks_to_land = 0.0;
             self.land_weight = 1.0;
             self.target_valid = true;
@@ -457,7 +468,7 @@ impl AirRotation {
             self.land_weight = 1.0;
             self.target_valid = false;
             if tutorial_mode {
-                (self.land_spin_period, self.land_spin_offset) = (TAU, 0.0);
+                (self.land_spin_period, self.land_spin_offset) = (TAU, -FRAC_PI_2);
             }
         }
     }
@@ -492,11 +503,16 @@ impl AirRotation {
         (t.wobble_adjustment_ratio * self.flip.vel * dt).abs().max(t.wobble_max_velocity)
     }
 
-    fn read_stick_inputs(&mut self, t: &AerialTuning, stick: Vec2, classic: bool) {
+    fn read_stick_inputs(&mut self, t: &AerialTuning, stick: Vec2, classic: bool, exe: crate::executable::Executable) {
         let ttl = self.prediction.map_or(NO_LANDING, |p| p.ticks);
         let x = if !classic && ttl < t.input_x_dead_zone_time && self.spin_idle.abs() > EPS { 0.0 } else { stick.x };
         let y = if !classic && ttl < t.input_y_dead_zone_time && self.flip_idle.abs() > EPS { 0.0 } else { stick.y };
         self.input = Vec2::new(x, y);
+        let diagonal = crate::executable::CLASSIC_DIAGONAL_THRESHOLD;
+        if classic && exe.scales_the_classic_diagonal() && x.abs() > diagonal && y.abs() > diagonal {
+            self.input *= crate::executable::CLASSIC_DIAGONAL_SCALE;
+        }
+        let Vec2 { x, y } = self.input;
         if self.flip_idle >= t.flip_idle_time_threshold && self.spin_idle >= t.spin_idle_time_threshold {
             self.swivel = false;
         }
@@ -518,7 +534,7 @@ impl AirRotation {
 
 impl AirRotation {
     fn step_actuators(&mut self, t: &AerialTuning, r: &ResolvedCharacterProperties, raw: Vec2, board: Quat, dt: f32) {
-        let rel = self.q_ref.conjugate() * board;
+        let rel = self.q_ref.conjugate() * joint_of(board);
         if self.flip_input.abs() > EPS {
             let target = self.flip_axis * (self.flip.stick_scale * self.flip_input).abs();
             let d = target + (self.flip_dir * self.flip.vel.abs() - target) * (-t.swivel_convergence * dt).exp();

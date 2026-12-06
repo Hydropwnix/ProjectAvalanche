@@ -26,6 +26,7 @@ pub struct CarvingState {
     pub air_time: f32,
     pub bounce_rotational_force: Vec3,
     pub initial_velocity: Vec3,
+    pub landing_speed_into_terrain: f32,
     pub reach: f32,
     pub ride_frames: i32,
     pub traj_delta: Quat,

@@ -226,6 +226,34 @@ fn a_death_fails_a_race_and_scores_a_survive_to_death() {
 }
 
 #[test]
+fn the_rewind_hint_goes_out_with_the_update() {
+    use crate::death::HintWrites;
+    let msg = RiderDead { by_death_volume: true, ..RiderDead::default() };
+    let mut m = race(vec![1]);
+    let mut timer = DeathTimer::default();
+    m.on_trigger_race_start(&mut timer);
+    m.on_rider_dead(&mut timer, &msg, true, 3, true);
+    let u = m.update(&mut timer, &inputs(-10.0, false, false));
+    assert_eq!(u.hint, HintWrites { shown: true, enabled: Some(true) });
+    let janked = EventInputs { janked: true, ..inputs(-10.0, false, false) };
+    assert_eq!(m.update(&mut timer, &janked).hint, HintWrites { shown: true, enabled: Some(true) });
+    let quiet = (0..20).map(|_| m.update(&mut timer, &inputs(-10.0, false, false)).hint);
+    assert!(quiet.into_iter().all(|h| h == HintWrites::default()));
+    let end = (0..200)
+        .map(|_| m.update(&mut timer, &inputs(-10.0, false, false)))
+        .find(|u| u.timer == Some(DeathTimerEvent::EventEnds))
+        .expect("the timer runs out");
+    assert_eq!(end.hint, HintWrites { shown: false, enabled: Some(false) });
+    assert!(end.results && m.result.as_ref().is_some_and(|r| r.failed), "the failed results in the same update");
+    let mut s = EventManager::new(EventSetup { event_type: Some(EventType::SurviveToDeath), ..Default::default() });
+    let mut timer = DeathTimer::default();
+    s.on_trigger_race_start(&mut timer);
+    timer.on_rider_dead(&RiderDead { by_health: true, ..RiderDead::default() }, false, 0, false);
+    let u = s.update(&mut timer, &EventInputs { dt_s: 0.033, ..Default::default() });
+    assert!(u.results && u.hint == HintWrites::default());
+}
+
+#[test]
 fn a_survive_to_death_event_loops_until_the_death() {
     let course = Course { start_y: 0.0, end_y: -900.0 };
     let setup = EventSetup { event_type: Some(EventType::SurviveToDeath), course: Some(course), ..Default::default() };
@@ -605,4 +633,109 @@ fn the_hud_is_fed_the_finish_time_the_results_post() {
     }
     assert!(fed.len() > 60 && fed.iter().all(|&ms| ms == t), "{} feeds after the line", fed.len());
     assert_eq!(m.result.as_ref().map(|r| (r.time_ms, r.value)), Some((t, t)));
+}
+
+#[test]
+fn the_split_gap_is_the_clock_scaled_by_the_heights() {
+    let (ahead, gap) = split_gap(60_000.0, 1_000.0, 400.0, 300.0);
+    assert!(!ahead && (gap - 8_571.428).abs() < 0.01);
+    let (ahead, gap) = split_gap(60_000.0, 1_000.0, 300.0, 400.0);
+    assert!(ahead && (gap - 8_571.428).abs() < 0.01);
+    assert_eq!(split_gap(60_000.0, 1_000.0, 400.0, 400.0), (false, 0.0));
+    assert!(!split_gap(60_000.0, 1_000.0, f32::NAN, 400.0).0);
+}
+
+#[test]
+fn a_races_split_from_index_one_writes_the_gap_to_the_lowest_racer() {
+    let mut m = race(vec![59_000]);
+    let mut timer = DeathTimer::default();
+    m.on_trigger_race_start(&mut timer);
+    let frame = |y: f32, racers: &[f32]| {
+        let mut i = inputs(y, false, false);
+        for (k, &r) in racers.iter().enumerate() {
+            i.racers[k] =
+                Some(RacerInput { y: r, touching_end: false, points: 0.0, trigger_wipeout: false, in_air: false });
+        }
+        i
+    };
+    let u = m.update(&mut timer, &frame(-6.0, &[-50.0]));
+    assert_eq!(u.split.map(|s| s.0), Some(0));
+    assert_eq!(m.split_gap, 0.0, "split 0 writes nothing");
+    for _ in 0..299 {
+        m.update(&mut timer, &frame(-6.0, &[-50.0]));
+    }
+    let u = m.update(&mut timer, &frame(-110.0, &[-150.0, -200.0]));
+    assert_eq!(u.split.map(|s| s.0), Some(1));
+    let ms = m.clock.ms() as f32;
+    let want = ms / (0.0 + 200.0) * (-110.0 + 200.0);
+    assert!((m.split_gap - want).abs() < 1e-3, "behind: +{want}, got {}", m.split_gap);
+    let u = m.update(&mut timer, &frame(-210.0, &[-150.0, -205.0]));
+    assert_eq!(u.split.map(|s| s.0), Some(2));
+    let ms = m.clock.ms() as f32;
+    let want = ms / (0.0 + 210.0) * (-205.0 + 210.0);
+    assert!((m.split_gap + want).abs() < 1e-3, "ahead: −{want}, got {}", m.split_gap);
+    m.update(&mut timer, &frame(-320.0, &[]));
+    assert!((m.split_gap + want).abs() < 1e-3);
+    m.reset();
+    assert_eq!(m.split_gap, 0.0);
+    let mut t = EventManager::new(EventSetup { event_type: Some(EventType::TrickBots), ..m.setup.clone() });
+    t.on_trigger_race_start(&mut timer);
+    t.update(&mut timer, &frame(-110.0, &[-200.0]));
+    t.update(&mut timer, &frame(-210.0, &[-300.0]));
+    assert_eq!(t.split_gap, 0.0);
+}
+
+#[test]
+fn a_racers_descent_lead_is_its_clamped_descent_less_the_players() {
+    let mut m = race(vec![59_000]);
+    let mut timer = DeathTimer::default();
+    let frame = |y: f32, r: f32, end: bool| {
+        let mut i = inputs(y, false, false);
+        i.racers[0] = Some(RacerInput { y: r, touching_end: end, points: 0.0, trigger_wipeout: false, in_air: false });
+        i
+    };
+    m.update(&mut timer, &frame(-10.0, -30.0, false));
+    assert_eq!(m.racers[0].descent_lead, 0.0, "nothing before the race runs");
+    m.on_trigger_race_start(&mut timer);
+    m.update(&mut timer, &frame(-10.0, -30.0, false));
+    assert_eq!((m.racers[0].descent, m.racers[0].descent_lead), (30.0, 20.0));
+    m.update(&mut timer, &frame(5.0, -950.0, false));
+    assert_eq!(m.racers[0].descent_lead, 900.0, "the player above the start: 0; the racer past the end: the length");
+    assert_eq!(m.racers[0].descent, 900.0);
+    m.update(&mut timer, &frame(-500.0, -900.0, true));
+    let at_finish = (m.racers[0].descent, m.racers[0].descent_lead);
+    m.update(&mut timer, &frame(-800.0, -900.0, true));
+    assert_eq!((m.racers[0].descent, m.racers[0].descent_lead), at_finish, "a finished racer keeps its last");
+    assert_eq!(
+        super::update::course_descent(&Course { start_y: 0.0, end_y: -900.0 }, f32::NAN),
+        900.0,
+        "a NaN: the length"
+    );
+}
+
+#[test]
+fn a_held_rewind_puts_back_the_time_it_went_back() {
+    let msg = RiderDead { by_death_volume: true, ..RiderDead::default() };
+    let rewind = |held: Option<f32>, back: usize| {
+        let mut m = race(vec![1]);
+        let mut timer = DeathTimer::default();
+        m.on_trigger_race_start(&mut timer);
+        m.on_rider_dead(&mut timer, &msg, true, 3, true);
+        (0..60).for_each(|_| _ = m.update(&mut timer, &inputs(-10.0, false, false)));
+        let held_back = EventInputs { rewinding: true, rewind_held: held, ..inputs(-10.0, false, false) };
+        (0..back).for_each(|_| _ = m.update(&mut timer, &held_back));
+        let rewind_time = timer.rewind_time;
+        let end = m.update(&mut timer, &inputs(-10.0, false, false)).timer;
+        (rewind_time, end, m.clock.seconds)
+    };
+    let dt = 1.0f32 / 30.0;
+    let (game, held1, fast, slow) = (rewind(None, 90), rewind(None, 90), rewind(Some(3.0), 30), rewind(Some(0.5), 180));
+    assert_eq!(game, held1);
+    for (t, end, _) in [game, fast, slow] {
+        assert!((t - 90.0 * dt).abs() < 1e-4, "{t}");
+        assert_eq!(end, Some(DeathTimerEvent::RewoundOutOfDeath));
+    }
+    for ((.., clock), n) in [(game, 151.0), (fast, 91.0), (slow, 241.0)] {
+        assert!((clock - n * dt).abs() < 1e-3, "{clock} vs {}", n * dt);
+    }
 }

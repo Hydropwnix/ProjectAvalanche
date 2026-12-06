@@ -2,9 +2,9 @@ use bevy::math::{Quat, Vec3};
 
 use super::{
     CAMERA_FINISHED_OFFSET, Channels, DISTANCE, DISTANCE_AIR, DISTANCE_FAR, DISTANCE_GRIND, DISTANCE_PRESET,
-    GraphState, HINGE_ANGLE, HINGE_DISTANCE, Inputs, LOOKAHEAD, LOOKAHEAD_TICKS, PITCH_CLAMP, Shared, Variant,
-    decompose, frame_camera_x, hinge_or_reset, lerp, look_at, range_change, range_change_clamp, right_axis,
-    scale_distance,
+    GraphState, HINGE_ANGLE, HINGE_DISTANCE_MAX, Inputs, LOOKAHEAD, LOOKAHEAD_TICKS, PITCH_CLAMP, Shared, Variant,
+    clamp_float, decompose, frame_camera_x, hinge_or_reset, lerp, look_at, range_change, range_change_clamp,
+    right_axis, scale_distance,
 };
 
 const AVALANCHE_INTENSITY_PRESET: f32 = 1.0;
@@ -113,7 +113,7 @@ pub fn step(v: Variant, g: &mut GraphState, s: &mut Shared, i: &Inputs, dt: f32)
     let flat = Vec3::new(d.x, 0.0, d.z);
     let clamped = d.y < -cos_h || d.y > cos_h;
     let horizontal = if clamped { scale_distance(Vec3::ZERO, flat, sin_h) } else { flat };
-    let length = HINGE_DISTANCE.max(0.5 + d0);
+    let length = clamp_float(s.hinge_distance, 0.5 + d0, HINGE_DISTANCE_MAX);
     s.hinge = a0 - scale_distance(Vec3::ZERO, Vec3::new(0.0, d.y.clamp(-cos_h, cos_h), 0.0) + horizontal, length);
     let mut b = a + look_at(s.hinge, a0, 0.0) * Vec3::new(LOOKAHEAD, 0.0, 0.0);
     if ground {
@@ -187,7 +187,7 @@ pub fn step_reverse(s: &mut Shared, i: &Inputs) -> Channels {
     let flat = Vec3::new(d.x, 0.0, d.z);
     let clamped = d.y < -cos_h || d.y > cos_h;
     let horizontal = if clamped { scale_distance(Vec3::ZERO, flat, sin_h) } else { flat };
-    let length = HINGE_DISTANCE.max(0.5 + REVERSE_DISTANCE);
+    let length = clamp_float(s.hinge_distance, 0.5 + REVERSE_DISTANCE, HINGE_DISTANCE_MAX);
     s.hinge = a0 - scale_distance(Vec3::ZERO, Vec3::new(0.0, d.y.clamp(-cos_h, cos_h), 0.0) + horizontal, length);
     let look = a + look_at(s.hinge, a0, 0.0) * Vec3::new(REVERSE_LOOKAHEAD, 0.0, 0.0);
     let cam = scale_distance(a, look, REVERSE_DISTANCE);

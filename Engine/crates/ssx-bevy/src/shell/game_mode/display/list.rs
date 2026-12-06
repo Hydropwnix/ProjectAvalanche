@@ -51,7 +51,7 @@ fn collect(event_loop: &ActiveEventLoop) -> DisplayList {
                 position: (position.x, position.y),
                 size: (size.width, size.height),
                 scale_permille: scale_permille(m.scale_factor()),
-                refresh_mhz: m.refresh_rate_millihertz(),
+                refresh_mhz: super::refresh::monitor_refresh_mhz(&m),
                 primary: primary.as_ref() == Some(&m),
                 modes: m
                     .video_modes()

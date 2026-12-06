@@ -22,6 +22,16 @@ pub fn files(big_root: &Path, id: &ContentId) -> Result<Vec<(String, Vec<u8>)>> 
             let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
             (schema, disc.record(id).map_err(anyhow::Error::msg)?)
         }
+        Kind::Peak | Kind::Range => {
+            let disc = super::places::DiscPlaces::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
+        Kind::Store => {
+            let disc = super::store::DiscStore::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
         k => bail!("{id}: {} is not a data record", k.as_str()),
     };
     Ok(vec![(format!("{}/{}.toml", id.kind().as_str(), id.path()), text(id, &schema, &table)?.into_bytes())])
@@ -29,7 +39,10 @@ pub fn files(big_root: &Path, id: &ContentId) -> Result<Vec<(String, Vec<u8>)>> 
 
 pub fn text(id: &ContentId, schema: &RecordSchema, table: &toml::Table) -> Result<String> {
     let mut out = String::new();
-    writeln!(out, "# {id}: the disc's record, exported for your own use (Docs/architecture/content.md §21).")?;
+    writeln!(
+        out,
+        "# {id}: the disc's record, exported for your own use (https://github.com/MnkyArts/ProjectAvalanche/wiki/Data-Patches)."
+    )?;
     writeln!(out, "# Override it whole under [override], or name only the fields you change in a file under [patch].")?;
     writeln!(out, "# A field read by the simulation changes the ride (and the session's sim content id).")?;
     let (plain, tables): (Vec<_>, Vec<_>) = table.iter().partition(|(_, v)| !v.is_table());

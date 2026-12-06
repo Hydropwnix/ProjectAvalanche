@@ -50,6 +50,31 @@ impl Mat2d {
         self.a * self.d - self.b * self.c
     }
 
+    pub fn scaleform_inverse(&self) -> Mat2d {
+        let m = self;
+        let det = m.d.mul_add(m.a, -(m.c * m.b));
+        if det == 0.0 {
+            return Mat2d { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: -m.tx, ty: -m.ty };
+        }
+        let r = 1.0 / det;
+        let (a, d, c, b) = (m.d * r, m.a * r, -(m.c * r), -(m.b * r));
+        let tx = -m.tx.mul_add(a, m.ty * c);
+        let ty = -m.ty.mul_add(d, m.tx * b);
+        Mat2d { a, b, c, d, tx, ty }
+    }
+
+    pub fn scaleform_then(&self, m: &Mat2d) -> Mat2d {
+        let t = self;
+        Mat2d {
+            a: t.b.mul_add(m.c, t.a * m.a),
+            c: t.d.mul_add(m.c, t.c * m.a),
+            tx: t.ty.mul_add(m.c, t.tx * m.a) + m.tx,
+            b: t.b.mul_add(m.d, t.a * m.b),
+            d: t.d.mul_add(m.d, t.c * m.b),
+            ty: t.ty.mul_add(m.d, t.tx * m.b) + m.ty,
+        }
+    }
+
     pub fn inverse(&self) -> Option<Mat2d> {
         let det = self.determinant();
         if det.abs() < 1e-12 || !det.is_finite() {

@@ -42,24 +42,39 @@ pub fn disc_root(out: &Path) -> PathBuf {
 }
 
 pub fn app_dir() -> PathBuf {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(home) = env("PROJECT_AVALANCHE_HOME") {
-        return home;
-    }
-    if cfg!(windows) {
-        let base = env("LOCALAPPDATA").or_else(|| env("USERPROFILE").map(|h| h.join("AppData").join("Local")));
-        return base.unwrap_or_else(|| PathBuf::from(".")).join("Project Avalanche");
-    }
-    if cfg!(target_os = "macos") {
-        let home = env("HOME").unwrap_or_else(|| PathBuf::from("."));
-        return home.join("Library").join("Application Support").join("Project Avalanche");
-    }
-    let base = env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local").join("share")));
-    base.unwrap_or_else(|| PathBuf::from(".")).join("project-avalanche")
+    crate::app_folder::path()
+}
+
+// PORT(choice): the file manager is the system's own (`explorer` on Windows, `open` on macOS, `xdg-open` elsewhere),
+// handed the folder's path alone; the console had no file manager.
+pub fn open_folder(dir: &Path) -> std::result::Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(dir).spawn().map_err(|e| format!("{program}: {e}"))?;
+    let _ = std::thread::Builder::new().name("file manager".into()).spawn(move || child.wait());
+    Ok(())
 }
 
 pub fn default_data_dir() -> PathBuf {
     app_dir().join("GameData")
+}
+
+pub fn launcher_data_dir() -> PathBuf {
+    data_dir_of(&app_dir())
+}
+
+pub fn data_dir_of(app: &Path) -> PathBuf {
+    crate::settings_file::read_object(&app.join("settings.json"))
+        .ok()
+        .and_then(|m| m.get("game_data")?.as_str().map(PathBuf::from))
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| app.join("GameData"))
 }
 
 #[derive(Debug)]
@@ -72,6 +87,41 @@ impl std::fmt::Display for Cancelled {
 }
 
 impl std::error::Error for Cancelled {}
+
+// PORT(choice): a lock file setup.lock in the game data folder, held for the whole run (flock on Unix, a byte range on
+// Windows: ssx_files::try_lock_writers); a second setup is refused at once (Busy) rather than waiting, so a script and
+// the Content page each say it. The console read its disc in place and had no setup.
+pub const SETUP_LOCK: &str = "setup.lock";
+
+#[derive(Debug)]
+pub struct Busy;
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("another setup is writing into this game data folder: wait for it to end, then start it again")
+    }
+}
+
+impl std::error::Error for Busy {}
+
+#[cfg(feature = "pipeline")]
+pub(super) fn hold_folder(out: &Path) -> Result<File> {
+    let path = out.join(SETUP_LOCK);
+    match ssx_files::create(&path, b"", &ssx_files::Options::new()) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    let file = ssx_files::open_plain(&path)?
+        .ok_or_else(|| anyhow::anyhow!("{}: a link or a folder, not the setup's lock", path.display()))?;
+    match ssx_files::try_lock_writers(&file) {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Busy.into()),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(anyhow::Error::new(e).context(format!("locking {}", path.display())))
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct DiscCheck {
@@ -314,6 +364,25 @@ mod tests {
     }
 
     #[test]
+    fn the_tools_read_the_data_folder_the_launcher_names() {
+        let app = std::env::temp_dir().join(format!("ssx-data-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        std::fs::create_dir_all(&app).unwrap();
+        let settings = app.join("settings.json");
+        assert_eq!(data_dir_of(&app), app.join("GameData"), "no settings file");
+        let elsewhere = std::env::temp_dir().join("Games").join("SSX data");
+        let json = serde_json::json!({ "game_data": elsewhere, "mode": "game" }).to_string();
+        std::fs::write(&settings, json).unwrap();
+        assert_eq!(data_dir_of(&app), elsewhere, "the launcher's choice");
+        for other in [r#"{"game_data": "relative/folder"}"#, r#"{"game_data": 7}"#, "{ not json", r#"{"mode": "game"}"#]
+        {
+            std::fs::write(&settings, other).unwrap();
+            assert_eq!(data_dir_of(&app), app.join("GameData"), "{other}");
+        }
+        std::fs::remove_dir_all(&app).unwrap();
+    }
+
+    #[test]
     fn fingerprint_hash_is_fnv1a_64() {
         let mut h = Fnv::new();
         h.update(b"a");
@@ -359,6 +428,27 @@ mod tests {
         std::fs::remove_file(dir.join(MARKER)).unwrap();
         std::fs::create_dir(dir.join(MARKER)).unwrap();
         assert!(marker(&dir).is_err(), "a folder");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(feature = "pipeline")]
+    #[test]
+    fn a_folder_takes_one_setup_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("ssx-setup-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = hold_folder(&dir).unwrap();
+        assert!(hold_folder(&dir).unwrap_err().is::<Busy>());
+        drop(first);
+        drop(hold_folder(&dir).unwrap());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(dir.join(SETUP_LOCK)).unwrap();
+            std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join(SETUP_LOCK)).unwrap();
+            let e = hold_folder(&dir).unwrap_err();
+            assert!(!e.is::<Busy>(), "{e:#}");
+            assert!(!dir.join("elsewhere").exists(), "never made through the link");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

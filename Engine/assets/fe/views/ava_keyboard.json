@@ -12,26 +12,27 @@
   ],
   "symbols": [
     {"name": "AvaKeyboardKey", "export": true,
-      "cell": {"text": "txtKey", "highlight": "mcHighlight", "width": 72, "height": 46},
+      "cell": {"text": "txtKey", "highlight": "mcHighlight", "width": 88, "height": 50},
       "children": [
-        {"instance": "mcHighlight", "symbol": "Highlight"},
-        {"instance": "txtKey", "x": 0, "y": 8, "text": {"font": "DIN Mittelschrift Std", "size": 24,
-          "color": "#c3fdf9", "align": "center", "width": 72, "height": 32}}
+        {"instance": "mcFace", "x": 2, "y": 2, "rect": {"width": 84, "height": 42, "color": "#061722c8"}},
+        {"instance": "mcHighlight", "symbol": "Highlight", "y": 1.2},
+        {"instance": "txtKey", "x": 0, "y": 8, "text": {"font": "DIN Engschrift Std", "size": 22,
+          "color": "#c3fdf9", "align": "center", "width": 88, "height": 30}}
       ]},
     {"name": "AvaKeyboard", "export": true, "children": [
-      {"instance": "mcBackdrop", "rect": {"width": 1280, "height": 720, "color": "#00000099"}},
-      {"instance": "mcPanel", "symbol": "Panel", "x": 230, "y": 140},
-      {"instance": "txtTitle", "x": 260, "y": 156, "text": {"font": "DIN Engschrift Std", "size": 30,
-        "color": "#b8f3ff", "width": 760, "height": 40}},
-      {"instance": "mcEntryBack", "x": 260, "y": 204, "rect": {"width": 760, "height": 54, "color": "#061722c8"}},
-      {"instance": "txtEntry", "x": 272, "y": 211, "text": {"font": "DIN Mittelschrift Std", "size": 30,
-        "color": "#ffffff", "width": 620, "height": 42}},
-      {"instance": "txtCount", "x": 896, "y": 219, "text": {"font": "DIN Mittelschrift Std", "size": 20,
+      {"instance": "mcBackdrop", "rect": {"width": 1280, "height": 720, "color": "#000000d9"}},
+      {"instance": "mcPanel", "symbol": "Panel", "x": 167, "y": 140},
+      {"instance": "txtTitle", "x": 191, "y": 152, "text": {"font": "DIN Engschrift Std", "size": 30,
+        "color": "#b8f3ff", "width": 898, "height": 40}},
+      {"instance": "mcEntryBack", "x": 191, "y": 200, "rect": {"width": 898, "height": 54, "color": "#061722c8"}},
+      {"instance": "txtEntry", "x": 203, "y": 207, "text": {"font": "DIN Mittelschrift Std", "size": 30,
+        "color": "#ffffff", "width": 750, "height": 42}},
+      {"instance": "txtCount", "x": 965, "y": 215, "text": {"font": "DIN Engschrift Std", "size": 20,
         "color": "#6eb7c6", "align": "right", "width": 112, "height": 30}},
-      {"instance": "mcKeys", "symbol": "GridMenu", "x": 260, "y": 276},
-      {"instance": "txtNote", "x": 260, "y": 498, "text": {"font": "DIN Mittelschrift Std", "size": 18,
-        "color": "#8fd3e0", "width": 760, "height": 48, "multiline": true, "wrap": true}},
-      {"instance": "mcCallouts", "symbol": "Callouts", "x": 250, "y": 548}
+      {"instance": "mcKeys", "symbol": "GridMenu", "x": 191, "y": 266},
+      {"instance": "txtNote", "x": 191, "y": 474, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#8fd3e0", "width": 898, "height": 56, "multiline": true, "wrap": true}},
+      {"instance": "mcCallouts", "symbol": "Callouts", "x": 191, "y": 548}
     ]}
   ],
   "view_symbol": {"symbol": "AvaKeyboard"},
@@ -46,11 +47,11 @@
       {"target": "txtNote", "data": "ava_keyboard", "field": "note"}
     ],
     "menus": [
-      {"target": "mcKeys", "columns": 10, "rows": 4, "cell_width": 76, "cell_height": 50, "spacing_x": 0,
-        "spacing_y": 6, "wrap": true, "data": "ava_keyboard_keys", "index": "ava_keyboard_keys_index",
+      {"target": "mcKeys", "columns": 10, "rows": 4, "cell_width": 88, "cell_height": 46, "spacing_x": 2,
+        "spacing_y": 4, "wrap": true, "data": "ava_keyboard_keys", "index": "ava_keyboard_keys_index",
         "cell": "AvaKeyboardKey"}
     ],
-    "panels": [{"target": "mcPanel", "width": 820, "height": 460, "dimmer": 70}],
+    "panels": [{"target": "mcPanel", "width": 946, "height": 452, "dimmer": 100}],
     "callouts": {"target": "mcCallouts", "buttons": [
       {"icon": "CALLOUT_ADVANCE", "label": "TXT_AVA_KEYBOARD_TYPE"},
       {"icon": "CALLOUT_FACE_BUTTON_TERTIARY", "label": "TXT_AVA_KEYBOARD_DELETE"},

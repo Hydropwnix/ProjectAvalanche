@@ -9,6 +9,7 @@ pub struct JumpState {
     pub in_air_ticks: f32,
     pub allow: bool,
     pub trigger: bool,
+    pub take_off: bool,
     pub held: bool,
     pub launch: Vec3,
     pub intercept: Option<f32>,

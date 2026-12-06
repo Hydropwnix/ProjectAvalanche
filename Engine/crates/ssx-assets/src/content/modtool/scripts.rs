@@ -69,8 +69,9 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, helper: Option<&Path>) {
         Ok(r) => r,
         Err(e) => {
             let message = format!(
-                "the scripts' check needs {} ({e}): build it with `cargo build --release -p ssx-script --bin \
-                 ssx-script-check`, or name it with --script-check",
+                "the scripts' check needs {} ({e}): it comes beside ssx-assets in the game's folder (from \
+                 source: `cargo build --release -p ssx-script --bin ssx-script-check`); name another with \
+                 --script-check",
                 exe.display()
             );
             return push(c, Severity::Error, "", (0, 0), message);

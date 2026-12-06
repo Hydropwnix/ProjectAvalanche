@@ -334,6 +334,32 @@ impl MusicBox {
         Ok((d.samples, d.sample_rate, u16::from(d.channels)))
     }
 
+    pub fn song_frames(&self, id: u32) -> Result<DiscSongFrames> {
+        let (bank, offset) = self.sps_offset(id)?;
+        let sbs = &self.banks.get(bank).context("bank gone")?.sbs;
+        let bytes = sbs.read_blocks(BlockKind::Sps, offset as u64, MAX_SONG_BYTES)?;
+        let sps = Sps::read(&bytes, 0)?;
+        if sps.header.codec != ssx_formats::eaac::Codec::EaLayer3V1 || !(1..=2).contains(&sps.header.channels) {
+            bail!("song {id:#x}: not an EALayer3 song of one or two channels");
+        }
+        let sections = sps
+            .blocks
+            .sections
+            .iter()
+            .map(|sec| sec.iter().map(|b| (b.payload.to_vec(), b.samples as usize)).collect())
+            .collect();
+        Ok(DiscSongFrames {
+            id,
+            channels: sps.header.channels,
+            rate: sps.header.sample_rate,
+            frames: u64::from(sps.header.num_samples),
+            sections,
+            at: (0, 0),
+            dec: None,
+            tmp: Vec::new(),
+        })
+    }
+
     fn sps_offset(&self, id: u32) -> Result<(usize, usize)> {
         for (i, b) in self.banks.iter().enumerate() {
             let Some(s) = b.bank.sounds.iter().find(|s| s.id == id) else { continue };
@@ -343,6 +369,54 @@ impl MusicBox {
             };
         }
         bail!("no sound {id:#x} in any sample bank")
+    }
+}
+
+pub struct DiscSongFrames {
+    id: u32,
+    channels: u8,
+    rate: u32,
+    frames: u64,
+    sections: Vec<Vec<(Vec<u8>, usize)>>,
+    at: (usize, usize),
+    dec: Option<SectionDecoder>,
+    tmp: Vec<f32>,
+}
+
+impl crate::content::audio::stream::FrameSource for DiscSongFrames {
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn channels(&self) -> u16 {
+        u16::from(self.channels)
+    }
+
+    fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    fn next(&mut self, out: &mut Vec<f32>) -> std::result::Result<bool, String> {
+        let id = self.id;
+        while self.sections.get(self.at.0).is_some_and(|s| self.at.1 >= s.len()) {
+            (self.at, self.dec) = ((self.at.0 + 1, 0), None);
+        }
+        let Some(section) = self.sections.get(self.at.0) else { return Ok(false) };
+        let (payload, want) = &section[self.at.1];
+        let last = self.at.1 + 1 == section.len();
+        let dec = match &mut self.dec {
+            Some(d) => d,
+            None => self.dec.insert(SectionDecoder::new(self.channels).map_err(|e| format!("song {id:#x}: {e:#}"))?),
+        };
+        self.tmp.clear();
+        let n = dec.decode_payload(payload, &mut self.tmp).map_err(|e| format!("song {id:#x}: {e:#}"))?;
+        if n < *want || (n > *want && !last) {
+            return Err(format!("song {id:#x}: a block decodes to {n} frames, its header states {want}"));
+        }
+        let ch = usize::from(self.channels);
+        out.extend_from_slice(&self.tmp[..want * ch]);
+        self.at.1 += 1;
+        Ok(true)
     }
 }
 
@@ -405,6 +479,39 @@ fn note_stop_music() {
     STOPPING.store(false, std::sync::atomic::Ordering::Relaxed);
     PLAYING.store(false, std::sync::atomic::Ordering::Relaxed);
     STOPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub id: u32,
+    pub title: String,
+    pub artist: String,
+}
+
+static SELECTIONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static SELECTED: std::sync::Mutex<Option<NowPlaying>> = std::sync::Mutex::new(None);
+static CONTROLLER_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn note_selection(song: NowPlaying) {
+    if let Ok(mut s) = SELECTED.lock() {
+        *s = Some(song);
+    }
+    SELECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn selections() -> u32 {
+    SELECTIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_controller_paused(on: bool) {
+    CONTROLLER_PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn now_playing() -> Option<NowPlaying> {
+    if CONTROLLER_PAUSED.load(std::sync::atomic::Ordering::Relaxed) || !playing() {
+        return None;
+    }
+    SELECTED.lock().ok().and_then(|s| s.clone())
 }
 
 #[cfg(test)]
@@ -570,6 +677,12 @@ impl LicensedMusic {
             || (!self.once && !self.playlist.ids.is_empty())
     }
 
+    fn started(&mut self, id: u32, label: String) {
+        let get = |k: &str| self.mb.song(id).and_then(|s| s.get(k)).unwrap_or("").to_string();
+        note_selection(NowPlaying { id, title: get("Title"), artist: get("Artist") });
+        self.played.push((id, label));
+    }
+
     fn open_song(&mut self, id: u32) -> Option<SongStream> {
         let label = self.mb.song(id).map_or_else(|| format!("song {id:#x}"), Song::label);
         let lease = match self.pool.acquire(self.owner, UNSTEALABLE, &format!("musicbox {label}")) {
@@ -581,7 +694,7 @@ impl LicensedMusic {
                     pool.held(),
                     pool.holders().join(", ")
                 );
-                self.played.push((id, label));
+                self.started(id, label);
                 // TODO(guess): a song whose stream got no slot stays silent and counts as playing until stopped —
                 // decoded: SndPlayer1 clears a request that gets no slot (0x82A4FB58: +0x2E = 0, +0x14 = 0) and its
                 // process (0x82A39778) then writes none of +0x1A8…+0x1B8 and returns 0; guessed: the MusicBox's
@@ -599,7 +712,7 @@ impl LicensedMusic {
         };
         if let Some(a) = self.mb.package_audio(id).cloned() {
             ssx_core::eprintln!("musicbox: {label}: {} from {}", a.file.rel, a.label);
-            self.played.push((id, label));
+            self.started(id, label);
             let stream = crate::content::audio::stream::MusicStream::open(a.file, a.looping);
             // PORT(choice): a package's song (read by the port's worker, not through a pool slot) holds the MusicBox
             // player's `Music` slot for its length, as the disc's song it plays in place of does, so the Tricky voices
@@ -613,7 +726,7 @@ impl LicensedMusic {
         });
         match opened {
             Ok(_) => {
-                self.played.push((id, label));
+                self.started(id, label);
                 let source = SongSource::Disc(Box::new(DiscSong { lease, channels: 0, dec: None }));
                 Some(SongStream { id, source, buf: Vec::new(), pos: 0, gain: 1.0 })
             }

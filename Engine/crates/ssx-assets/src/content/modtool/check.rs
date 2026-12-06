@@ -223,7 +223,10 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
                 let whose = match ns {
                     BASE_NAMESPACE => "the base game has no such id (`ssx-assets content ids` lists them)".to_string(),
                     PORT_NAMESPACE => "the port's own content is `ava:sky/scattering`, its built views \
-                                       (`ava:ui/views/ava_*`), strings (`ava:string/txt_ava_*`), markers \
+                                       (`ava:ui/views/ava_*`), its popups, view models and data definitions \
+                                       (`ava:ui/popups/ava_*`, `ava:ui/viewmodels/ava*`, \
+                                       `ava:ui/viewmodels/datadefinitions/ava*`), strings \
+                                       (`ava:string/txt_ava_*`), markers \
                                        (`ava:marker/{ring, cylinder, arrow, chevron, beam, gate}`) and its movie \
                                        slot (`ava:movie/fe_background`)"
                         .to_string(),
@@ -241,6 +244,7 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
     super::m4::check(c, m, &crate::setup::big_root(opts.data), base.as_ref(), opts.shader_check);
     super::audio::check(c, m, &crate::setup::big_root(opts.data), base.as_ref());
     super::m6::check(c, m, &crate::setup::big_root(opts.data));
+    super::flow::check(c, m, &crate::setup::big_root(opts.data));
     if let Some(Ok(disc)) = &disc {
         fit_base_textures(c, m, disc);
     } else if let Some(Err(e)) = &disc {

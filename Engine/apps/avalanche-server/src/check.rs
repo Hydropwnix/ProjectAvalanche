@@ -81,6 +81,19 @@ pub fn run(config_path: &Path, data_dir: &Path, out: &mut dyn FnMut(String)) -> 
         }
     }
     ok &= check_operation(data_dir, icon.as_deref(), out);
+    if let Ok(c) = &loaded {
+        match crate::title_update::load(c, data_dir, &crate::rules::folder(c, data_dir)) {
+            Ok(t) => {
+                for line in t.lines() {
+                    out(format!("  {line}"));
+                }
+            }
+            Err(e) => {
+                out(ssx_core::text::shown_max(&e, ssx_core::text::MESSAGE_CHARS).to_string());
+                ok = false;
+            }
+        }
+    }
     let default_resources = std::path::PathBuf::from(crate::resources::config::DEFAULT_FOLDER);
     let configured = match &loaded {
         Ok(c) => data::guard::Configured::of(c),

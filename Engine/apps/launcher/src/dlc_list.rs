@@ -127,7 +127,7 @@ impl DlcPage {
         let done = if permanently {
             std::fs::remove_dir_all(&path).map_err(|e| e.to_string())
         } else {
-            trash::delete(&path).map_err(|e| e.to_string())
+            crate::system_trash::delete(&path)
         };
         match done {
             Ok(()) => {

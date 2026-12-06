@@ -270,6 +270,10 @@ impl ScreenFade {
 
     pub fn update(&mut self, effects: &[(String, crate::objectives::Effect)], dt_s: f32) {
         self.step(dt_s);
+        self.start_fades(effects);
+    }
+
+    pub fn start_fades(&mut self, effects: &[(String, crate::objectives::Effect)]) {
         for (_, e) in effects {
             if let crate::objectives::Effect::Fade { fade_out, seconds, delay } = e {
                 self.start(*fade_out, *seconds, *delay);
@@ -336,7 +340,7 @@ pub fn prepare_sequence(
     script: &str,
     binding: &str,
 ) -> Result<Arc<IntroAssets>> {
-    let nis = ssx_assets::nis::load_sequence_nis(big_root, binding, character)?;
+    let (nis, db) = ssx_assets::nis::load_sequence_nis_read(big_root, binding, character)?;
     let choice = IntroChoice {
         script: script.into(),
         binding: nis.binding.clone(),
@@ -353,7 +357,7 @@ pub fn prepare_sequence(
         piece_clips: Vec::new(),
         event: event.to_string(),
         heli: Err(format!("{binding} binds no helicopter")),
-        loaded: None,
+        loaded: Some(Arc::new(db)),
     }))
 }
 

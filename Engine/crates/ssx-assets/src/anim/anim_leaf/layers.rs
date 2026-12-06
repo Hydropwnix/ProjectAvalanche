@@ -26,7 +26,7 @@ fn mask_at(items: &[(crate::anim_pose::PoseMask, f32)], v: f32) -> Option<crate:
     crate::anim_pose::PoseMask::weighted(&[(&items[k - 1].0, w), (&items[k].0, 1.0 - w)])
 }
 
-const EPS: f32 = 1.5e-5;
+pub const LAYER_WEIGHT_EPS: f32 = 1.525_878_9e-5;
 
 fn layer_list<'a>(env: &Env<'a>, ctrl: CtrlId) -> &'a [crate::anim_graph::Layer] {
     match &env.g.ctrls[ctrl].1 {
@@ -66,7 +66,7 @@ impl LayersInst {
 
     fn create_due(&mut self, env: &Env, gs: &GameState) {
         for (i, l) in layer_list(env, self.ctrl).iter().enumerate() {
-            if self.layers[i].is_none() && (i == 0 || l.update_mode == 1 || Self::weight(l, gs) > EPS) {
+            if self.layers[i].is_none() && (i == 0 || l.update_mode == 1 || Self::weight(l, gs) > LAYER_WEIGHT_EPS) {
                 self.layers[i] = l.controller.map(|c| instantiate(env, gs, c));
             }
         }
@@ -90,7 +90,7 @@ impl Controller for LayersInst {
             let Some(c) = &mut self.layers[i] else { continue };
             let run = match l.update_mode {
                 0 => i == 0,
-                2 => w > EPS || i == 0,
+                2 => w > LAYER_WEIGHT_EPS || i == 0,
                 _ => true,
             };
             if run {
@@ -117,7 +117,7 @@ impl Controller for LayersInst {
         for (i, l) in list.iter().enumerate().skip(1) {
             let w = Self::weight(l, gs);
             let Some(c) = &self.layers[i] else { continue };
-            if w.abs() <= EPS {
+            if w.abs() <= LAYER_WEIGHT_EPS {
                 continue;
             }
             let mask = self.masks[i].as_ref();
@@ -174,7 +174,7 @@ impl Controller for LayersInst {
             .iter()
             .zip(&self.layers)
             .skip(1)
-            .all(|(l, c)| c.is_none() || Self::weight(l, gs).abs() <= EPS || masked_out(l));
+            .all(|(l, c)| c.is_none() || Self::weight(l, gs).abs() <= LAYER_WEIGHT_EPS || masked_out(l));
         match self.layers.first().and_then(|x| x.as_ref()) {
             Some(base) if others_out => base.delta(env, gs),
             _ => Delta::Untraced,

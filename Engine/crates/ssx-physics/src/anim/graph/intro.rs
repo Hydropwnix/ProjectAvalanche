@@ -210,6 +210,7 @@ impl LevelStartGraph {
             weight: None,
             samples: Vec::new(),
             dof_curves: None,
+            pivot: None,
         };
         Ok(Self { animator, blend, running: false, elapsed: None, entry: None, intro: None })
     }

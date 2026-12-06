@@ -384,8 +384,13 @@ pub struct DispatchState<'a> {
 }
 
 pub fn dispatch(g: &mut GrindRider, d: &DispatchState) -> surface_analysis::SaJob {
+    let i = dispatch_inputs(g, d);
+    g.feature.prepare(&i)
+}
+
+pub fn dispatch_inputs(g: &GrindRider, d: &DispatchState) -> surface_analysis::DispatchInputs {
     let gs = &g.steering;
-    let i = surface_analysis::DispatchInputs {
+    surface_analysis::DispatchInputs {
         traj: d.traj,
         velocity: d.velocity,
         orientation: d.orientation,
@@ -401,6 +406,5 @@ pub fn dispatch(g: &mut GrindRider, d: &DispatchState) -> surface_analysis::SaJo
         k_v_air: d.r.k_v_air,
         g_air: d.r.g_air.y.abs(),
         dt: d.dt,
-    };
-    g.feature.prepare(&i)
+    }
 }

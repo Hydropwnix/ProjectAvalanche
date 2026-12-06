@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, FrameLimit, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality, ViewDistance,
+    BootMovie, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
+    ViewDistance,
 };
 use ssx_assets::settings_file::{self, UpdateError};
 
@@ -57,6 +58,14 @@ pub struct Settings {
     pub vsync: bool,
     #[serde(deserialize_with = "frame_limit_in", serialize_with = "frame_limit_out")]
     pub frame_limit: FrameLimit,
+    #[serde(
+        deserialize_with = "frame_limit_custom_in",
+        serialize_with = "frame_limit_custom_out",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub frame_limit_custom: Option<Fps>,
+    #[serde(deserialize_with = "perf_overlay_in", serialize_with = "perf_overlay_out")]
+    pub perf_overlay: PerfOverlay,
     #[serde(deserialize_with = "resolution_scale_in", serialize_with = "resolution_scale_out")]
     pub resolution_scale: ResolutionScale,
     #[serde(deserialize_with = "shadow_quality_in", serialize_with = "shadow_quality_out")]
@@ -121,12 +130,34 @@ fn view_distance_out<S: serde::Serializer>(v: &ViewDistance, out: S) -> Result<S
 }
 
 fn frame_limit_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<FrameLimit, D::Error> {
-    let fps = u64::deserialize(d)?;
-    FrameLimit::from_fps(fps).ok_or_else(|| serde::de::Error::custom("not a frame limit (0, 30, 60, 120, 144)"))
+    let v = Json::deserialize(d)?;
+    FrameLimit::from_json(&v).ok_or_else(|| {
+        serde::de::Error::custom(format!(
+            "not a frame limit (0, a whole number from {} to {}, \"{}\")",
+            Fps::MIN,
+            Fps::MAX,
+            FrameLimit::REFRESH_NAME
+        ))
+    })
 }
 
 fn frame_limit_out<S: serde::Serializer>(l: &FrameLimit, out: S) -> Result<S::Ok, S::Error> {
-    out.serialize_u32(l.fps().unwrap_or(0))
+    l.to_json().serialize(out)
+}
+
+fn frame_limit_custom_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Fps>, D::Error> {
+    let v = Json::deserialize(d)?;
+    match Fps::from_json(&v) {
+        Some(f) => Ok(Some(f)),
+        None => Err(serde::de::Error::custom(format!("not a frame limit from {} to {}", Fps::MIN, Fps::MAX))),
+    }
+}
+
+fn frame_limit_custom_out<S: serde::Serializer>(c: &Option<Fps>, out: S) -> Result<S::Ok, S::Error> {
+    match c {
+        Some(f) => out.serialize_u32(f.get()),
+        None => out.serialize_none(),
+    }
 }
 
 fn resolution_scale_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ResolutionScale, D::Error> {
@@ -163,6 +194,15 @@ fn boot_movie_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BootMovie, D:
 
 fn boot_movie_out<S: serde::Serializer>(b: &BootMovie, out: S) -> Result<S::Ok, S::Error> {
     out.serialize_str(b.name())
+}
+
+fn perf_overlay_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PerfOverlay, D::Error> {
+    let name = String::deserialize(d)?;
+    PerfOverlay::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a performance overlay level"))
+}
+
+fn perf_overlay_out<S: serde::Serializer>(p: &PerfOverlay, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(p.name())
 }
 
 fn menu_focus_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<MenuFocus, D::Error> {
@@ -208,6 +248,8 @@ impl Default for Settings {
             hud: true,
             vsync: true,
             frame_limit: FrameLimit::Off,
+            frame_limit_custom: None,
+            perf_overlay: PerfOverlay::Off,
             resolution_scale: ResolutionScale::Native,
             shadow_quality: ShadowQuality::Original,
             bloom: true,
@@ -467,19 +509,44 @@ mod tests {
         let s: Settings = serde_json::from_str(text).unwrap();
         assert_eq!(
             (s.frame_limit, s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa),
-            (FrameLimit::Fps60, ResolutionScale::Quality, ShadowQuality::Low, false, false)
+            (FrameLimit::at(60).unwrap(), ResolutionScale::Quality, ShadowQuality::Low, false, false)
         );
         let back = serde_json::to_string(&s).unwrap();
         for part in [r#""frame_limit":60"#, r#""resolution_scale":"Quality""#, r#""shadow_quality":"Low""#] {
             assert!(back.contains(part), "{part}: {back}");
         }
         assert!(serde_json::to_string(&d).unwrap().contains(r#""frame_limit":0"#));
+        assert!(!serde_json::to_string(&d).unwrap().contains("frame_limit_custom"));
+        let s: Settings = serde_json::from_str(r#"{"frame_limit": "RefreshRate", "frame_limit_custom": 165}"#).unwrap();
+        assert_eq!((s.frame_limit, s.frame_limit_custom), (FrameLimit::RefreshRate, Fps::new(165)));
+        let back = serde_json::to_string(&s).unwrap();
+        assert!(
+            back.contains(r#""frame_limit":"RefreshRate""#) && back.contains(r#""frame_limit_custom":165"#),
+            "{back}"
+        );
+        let s: Settings = serde_json::from_str(r#"{"frame_limit": 165}"#).unwrap();
+        assert_eq!(s.frame_limit, FrameLimit::at(165).unwrap());
         for (member, bad) in [
-            ("frame_limit", "75"),
+            ("frame_limit", "9"),
+            ("frame_limit", "1001"),
             ("frame_limit", "-1"),
+            ("frame_limit", "60.5"),
             ("frame_limit", "1e99"),
+            ("frame_limit", "18446744073709551615"),
             ("frame_limit", r#""60""#),
+            ("frame_limit", r#""refresh""#),
+            ("frame_limit", r#""NaN""#),
+            ("frame_limit", "true"),
             ("frame_limit", "null"),
+            ("frame_limit", "[60]"),
+            ("frame_limit_custom", "0"),
+            ("frame_limit_custom", "-165"),
+            ("frame_limit_custom", "4000"),
+            ("frame_limit_custom", "165.5"),
+            ("frame_limit_custom", r#""165""#),
+            ("frame_limit_custom", r#""RefreshRate""#),
+            ("frame_limit_custom", "null"),
+            ("frame_limit_custom", r#"{"fps": 165}"#),
             ("resolution_scale", r#""quality""#),
             ("resolution_scale", "1.5"),
             ("resolution_scale", r#""Ultra""#),
@@ -493,8 +560,8 @@ mod tests {
             let s = Settings::from_object(&m);
             assert!(!s.vsync, "{member} {bad}: the rest read");
             assert_eq!(
-                (s.frame_limit, s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa),
-                (d.frame_limit, d.resolution_scale, d.shadow_quality, d.bloom, d.fxaa),
+                (s.frame_limit, s.frame_limit_custom, s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa),
+                (d.frame_limit, d.frame_limit_custom, d.resolution_scale, d.shadow_quality, d.bloom, d.fxaa),
                 "{member} {bad}: the default kept"
             );
             assert!(s.notes.len() == 1 && s.notes[0].contains(member), "{member} {bad}: {:?}", s.notes);
@@ -513,6 +580,24 @@ mod tests {
             let s = Settings::from_object(&m);
             assert_eq!((s.menu_focus, s.vsync), (MenuFocus::FirstItem, false), "{bad}: the rest read");
             assert!(s.notes.len() == 1 && s.notes[0].contains("menu_focus"), "{bad}: {:?}", s.notes);
+        }
+    }
+
+    #[test]
+    fn the_perf_overlay_level_is_kept_by_its_name() {
+        assert_eq!(Settings::default().perf_overlay, PerfOverlay::Off, "off by default");
+        for p in PerfOverlay::ALL {
+            let s: Settings = serde_json::from_str(&format!(r#"{{"perf_overlay": "{}"}}"#, p.name())).unwrap();
+            assert_eq!(s.perf_overlay, p);
+            let back = serde_json::to_string(&s).unwrap();
+            assert!(back.contains(&format!(r#""perf_overlay":"{}""#, p.name())), "{back}");
+        }
+        for bad in [r#""detailed""#, r#""FPS""#, r#""frame-time""#, r#""""#, "3", "true", "null", r#"["Fps"]"#] {
+            let m: Map<String, Json> = serde_json::from_str(&format!(r#"{{"perf_overlay": {bad}, "vsync": false}}"#))
+                .unwrap_or_else(|e| panic!("{bad}: {e}"));
+            let s = Settings::from_object(&m);
+            assert_eq!((s.perf_overlay, s.vsync), (PerfOverlay::Off, false), "{bad}: the rest read");
+            assert!(s.notes.len() == 1 && s.notes[0].contains("perf_overlay"), "{bad}: {:?}", s.notes);
         }
     }
 
@@ -666,7 +751,9 @@ mod tests {
             shading: Shading::Material,
             hud: false,
             vsync: false,
-            frame_limit: FrameLimit::Fps144,
+            frame_limit: FrameLimit::at(144).unwrap(),
+            frame_limit_custom: Fps::new(165),
+            perf_overlay: PerfOverlay::Detailed,
             resolution_scale: ResolutionScale::Performance,
             shadow_quality: ShadowQuality::Low,
             bloom: false,

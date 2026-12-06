@@ -67,6 +67,9 @@ fn the_scenes_get_the_game_options_without_the_benchmarks_own() {
         "--benchmark=heli",
         "--out=x",
         "--save=y",
+        "--profile",
+        "0123456789abcdef",
+        "--profile=0123456789abcdef",
         "--window-mode=borderless",
     ]));
     assert_eq!(got, args(&["--big-root", "/d/big", "--no-vsync", "--window-mode=borderless"]));

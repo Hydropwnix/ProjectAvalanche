@@ -7,9 +7,9 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::{
-    AlphaMode, App, Asset, Assets, Camera, Camera3d, Commands, Entity, GlobalTransform, Handle, Image,
-    IntoScheduleConfigs, Mesh, Mesh3d, MeshMaterial3d, Name, PostUpdate, Quat, Query, Reflect, Res, ResMut, Resource,
-    Time, Transform, Vec3, Vec4, Visibility, With, World, debug, default, error, info, resource_exists, warn,
+    AlphaMode, App, Asset, Assets, Camera, Commands, Entity, GlobalTransform, Handle, Image, IntoScheduleConfigs, Mesh,
+    Mesh3d, MeshMaterial3d, Name, PostUpdate, Quat, Query, Reflect, Res, ResMut, Resource, Time, Transform, Vec3, Vec4,
+    Visibility, World, debug, default, error, info, resource_exists, warn,
 };
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
@@ -141,7 +141,7 @@ pub struct Geotags {
     tiers: Vec<(Handle<Mesh>, Handle<GeotagMaterial>)>,
     bursts: Vec<ParticleNode>,
     entities: Vec<Entity>,
-    seen: Vec<bool>,
+    seen: Vec<u32>,
     scale: DistanceScale,
     track_key: u32,
     fly: Option<GeotagRun>,
@@ -348,7 +348,7 @@ fn update(
     mut commands: Commands,
     geotags: Option<ResMut<Geotags>>,
     ride: Option<Res<crate::ride::Ride>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
     mut placed: Query<(&mut Transform, &mut Visibility)>,
     mut bursts: ResMut<GeotagBursts>,
     time: Res<Time>,
@@ -383,7 +383,7 @@ fn update(
                 ))
                 .id();
             g.entities.push(id);
-            g.seen.push(false);
+            g.seen.push(0);
             continue;
         }
         if let Ok((mut t, mut vis)) = placed.get_mut(g.entities[i]) {
@@ -391,9 +391,13 @@ fn update(
             *t = Transform { translation: e.position, rotation: e.rotation, scale: Vec3::splat(s) };
             *vis = if e.visible { Visibility::Visible } else { Visibility::Hidden };
         }
-        let collected = e.collected;
-        if collected && !g.seen[i] {
-            g.seen[i] = true;
+        if e.pickups <= g.seen[i] {
+            g.seen[i] = e.pickups;
+            continue;
+        }
+        let first = g.seen[i] == 0;
+        g.seen[i] = e.pickups;
+        if first {
             let paid = g.profile.collect_geotag(g.track_key, &e.record.row);
             info!(
                 "geotag {} collected (tier {}, ride step {:?}): value {}, paid {paid:?} -> credits {}, collected {} of {}, \
@@ -407,8 +411,14 @@ fn update(
                 run.data.disc_total,
                 run.result_list
             );
-            let node = g.bursts[e.record.tier].clone();
-            bursts.pending.push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
+        } else {
+            info!(
+                "geotag {} collected again (ride step {:?}): no record, nothing paid",
+                e.record.row.id,
+                ride.as_ref().map(|r| r.steps)
+            );
         }
+        let node = g.bursts[e.record.tier].clone();
+        bursts.pending.push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
     }
 }

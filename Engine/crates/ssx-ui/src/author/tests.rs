@@ -275,6 +275,7 @@ fn library() -> Library {
     movie(&mut lib, "components/gridmenu.gfx", &[("components.GridMenu", 1)], Vec::new());
     movie(&mut lib, "components/listmenucellsmall.gfx", &[("components.ListMenuCellSmall", 1)], Vec::new());
     movie(&mut lib, "components/listmenu.gfx", &[("components.ListMenu", 1)], Vec::new());
+    movie(&mut lib, "components/highlight.gfx", &[("components.Highlight", 1)], Vec::new());
     movie(&mut lib, "components/hud/billboardcontainer.gfx", &[("components.HUD.BillboardContainer", 1)], Vec::new());
     let font = Font {
         version: 3,
@@ -296,7 +297,7 @@ fn library() -> Library {
 fn a_layout_builds_a_movie() {
     let mut lib = library();
     let l = Layout::parse("t.json", GOOD).unwrap();
-    let id = l.build(&mut lib).unwrap();
+    let id = l.build(&mut lib, None).unwrap();
     let m = lib.movie(id);
     assert_eq!(m.path, "views/ava_test.gfx");
     assert_eq!(lib.movie_by_path("views/ava_test.swf"), Some(id));
@@ -318,7 +319,80 @@ fn a_layout_builds_a_movie() {
     );
     let font = lib.font_for(id, text.font_id, None).unwrap();
     assert_eq!(font.glyphs.len(), 3);
-    assert!(l.build(&mut lib).unwrap_err().message.contains("exists already"));
+    assert!(l.build(&mut lib, None).unwrap_err().message.contains("exists already"));
+}
+
+const LISTING: &str = r##"{
+  "format": 1,
+  "view": "ava_rows",
+  "layer": "screen",
+  "stage": [1280, 720],
+  "frame_rate": 30,
+  "imports": [
+    {"name": "ListMenu", "url": "components/ListMenu.swf", "symbol": "components.ListMenu"},
+    {"name": "Highlight", "url": "components/Highlight.swf", "symbol": "components.Highlight"}
+  ],
+  "symbols": [
+    {"name": "AvaRow", "export": true,
+      "cell": {"texts": [{"text": "txtA", "field": "a"}, {"text": "txtB", "field": "b"}],
+        "highlight": "mcHighlight", "width": 400, "height": 50, "look": "listing"},
+      "children": [
+        {"instance": "mcHighlight", "symbol": "Highlight", "y": -1.75},
+        {"instance": "txtA", "x": 10, "y": 7, "text": {"font": "Test Font", "size": 20, "color": "#c3fdf9",
+          "width": 200, "height": 30}},
+        {"instance": "mcBack", "rect": {"width": 10, "height": 10, "color": "#102030c0"}},
+        {"instance": "txtB", "x": 220, "y": 7, "text": {"font": "Test Font", "size": 20, "color": "#c3fdf9",
+          "width": 100, "height": 30, "align": "right"}}
+      ]},
+    {"name": "AvaRows", "export": true, "children": [{"instance": "mcRows", "symbol": "ListMenu"}]}
+  ],
+  "view_symbol": {"symbol": "AvaRows"},
+  "logic": {
+    "data": ["ava_rows", "ava_rows_index"],
+    "menus": [{"target": "mcRows", "rows": 4, "cell_width": 400, "cell_height": 34, "wrap": false,
+      "data": "ava_rows", "index": "ava_rows_index", "cell": "AvaRow"}]
+  }
+}"##;
+
+#[test]
+fn a_listing_look_places_each_text_over_its_blurred_copy() {
+    use ssx_formats::gfx::place::{Filter, PlaceObject};
+    let l = Layout::parse("r.json", LISTING).unwrap();
+    let Some(CellDef::Own { look, .. }) = &l.symbols[0].cell else { panic!("an own cell") };
+    assert_eq!(*look, Some(CellLook::Listing));
+    let mut lib = library();
+    let id = l.build(&mut lib, None).unwrap();
+    let row = lib.export(id, "AvaRow").unwrap();
+    let Some((_, Character::Sprite(tl))) = lib.resolve(row) else { panic!() };
+    let places: Vec<_> = tl.frames[0]
+        .tags
+        .iter()
+        .filter_map(|t| match t {
+            FrameTag::Place(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect();
+    let names: Vec<_> = places.iter().map(|p| p.name.clone().unwrap_or_default()).collect();
+    assert_eq!(names, ["mcHighlight", "txtA#glow", "txtA", "mcBack", "txtB#glow", "txtB"]);
+    assert_eq!(places.iter().map(|p| p.depth).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    let m = lib.movie(id);
+    let colour = |p: &PlaceObject| match &m.chars[&p.character_id.unwrap()] {
+        Character::EditText(e) => e.color.map(|c| [c.r, c.g, c.b]),
+        _ => None,
+    };
+    for (twin, text) in [(1, 2), (4, 5)] {
+        let (twin, text) = (&places[twin], &places[text]);
+        assert_eq!((twin.flags3 & 1, text.flags3 & 1), (1, 1));
+        let [Filter::Blur { blur_x, blur_y, passes, .. }] = &twin.filters[..] else { panic!("{:?}", twin.filters) };
+        assert_eq!((*blur_x, *blur_y, *passes), (8.0, 8.0, 2));
+        let [Filter::Glow { blur, .. }] = &text.filters[..] else { panic!("{:?}", text.filters) };
+        assert_eq!((blur.blur_x, blur.inner, blur.passes), (4.0, true, 2));
+        assert_eq!(twin.matrix, text.matrix);
+        assert_eq!((colour(twin), colour(text)), (Some([0x75, 0xfb, 0xe3]), Some([0xc3, 0xfd, 0xf9])));
+    }
+    assert!(places[0].filters.is_empty() && places[3].filters.is_empty());
+    let bad = LISTING.replacen(r#""look": "listing""#, r#""look": "glow""#, 1);
+    assert!(Layout::parse("r.json", &bad).unwrap_err().message.contains("not one of"));
 }
 
 #[test]
@@ -332,7 +406,7 @@ fn building_checks_what_the_library_holds() {
     for (from, to, want) in cases {
         let mut lib = library();
         let l = Layout::parse("t.json", &with(from, to)).unwrap();
-        let e = l.build(&mut lib).unwrap_err();
+        let e = l.build(&mut lib, None).unwrap_err();
         assert!(e.message.contains(want), "{to}: {e}");
         assert!(e.pos.line > 1, "{e}");
     }
@@ -453,11 +527,12 @@ fn a_generated_movie_is_built_when_first_loaded() {
     l.movie(&mut lib).unwrap();
     assert_eq!(lib.movies().len(), before);
     let layout = l.clone();
-    lib.add_builder("views/ava_test.swf", Arc::new(move |lib| layout.build(lib).map_err(anyhow::Error::from))).unwrap();
+    lib.add_builder("views/ava_test.swf", Arc::new(move |lib| layout.build(lib, None).map_err(anyhow::Error::from)))
+        .unwrap();
     assert!(lib.movie_by_path("views/ava_test.gfx").is_none());
     let again = l.clone();
     assert!(
-        lib.add_builder("views/ava_test.gfx", Arc::new(move |lib| again.build(lib).map_err(anyhow::Error::from)))
+        lib.add_builder("views/ava_test.gfx", Arc::new(move |lib| again.build(lib, None).map_err(anyhow::Error::from)))
             .is_err()
     );
     let id = lib.load_movie("views/ava_test.swf").unwrap();
@@ -588,6 +663,43 @@ fn a_views_image_bindings_read_and_are_checked() {
     bad(r#""field": "strIcon""#, r#""field": "str Icon""#, "not a name");
 }
 
+#[test]
+fn a_views_lone_glyphs_read_and_are_checked() {
+    let with = BROWSER
+        .replacen(
+            r#"{"name": "DropSelector", "url""#,
+            r#"{"name": "Glyph", "url": "components/ButtonCallout.swf", "symbol": "components.ButtonCallout"},
+    {"name": "DropSelector", "url""#,
+            1,
+        )
+        .replacen(
+            r#"{"instance": "mcDrop", "symbol": "DropSelector"},"#,
+            r#"{"instance": "mcDrop", "symbol": "DropSelector"}, {"instance": "mcPrev", "symbol": "Glyph"},
+      {"instance": "mcNext", "x": 380, "symbol": "Glyph"},"#,
+            1,
+        )
+        .replacen(
+            r#""visibles": ["#,
+            r#""icons": [{"target": "mcPrev", "icon": "CALLOUT_L1"}, {"target": "mcNext", "icon": "CALLOUT_R1"}],
+    "visibles": ["#,
+            1,
+        );
+    let l = Layout::parse("b.json", &with).unwrap();
+    let i: Vec<_> = l.logic.icons.iter().map(|i| (i.target.as_str(), i.icon)).collect();
+    assert_eq!(i, [("mcPrev", "CALLOUT_L1"), ("mcNext", "CALLOUT_R1")]);
+    let bad = |from: &str, to: &str, want: &str| {
+        assert!(with.contains(from), "{from}");
+        match Layout::parse("b.json", &with.replacen(from, to, 1)) {
+            Ok(_) => panic!("{to}: expected an error"),
+            Err(e) => assert!(e.message.contains(want), "{to}: {e}"),
+        }
+    };
+    bad(r#"{"target": "mcPrev", "icon""#, r#"{"target": "mcDrop", "icon""#, "components.ButtonCallout");
+    bad(r#""icon": "CALLOUT_L1""#, r#""icon": "CALLOUT_LB""#, "is not one of");
+    bad(r#"{"target": "mcNext", "icon""#, r#"{"target": "mcPrev", "icon""#, "given twice");
+    bad(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "style": "STYLE_HUD"}"#, "unknown member `style`");
+}
+
 const SCROLL: &str = r##"{
   "format": 1, "view": "ava_scrolltest", "layer": "activityfeed", "stage": [1280, 720], "frame_rate": 30,
   "imports": [
@@ -682,4 +794,48 @@ fn the_4_3_section_reads_and_is_checked() {
     bad(r#"{"scale": 0.3}"#, "outside");
     bad(r#"{"scale": 1.5}"#, "outside");
     bad(r#"{"middle": ["mcPanel"]}"#, "middle");
+}
+
+#[test]
+fn more_view_ids_read_and_are_checked() {
+    let also = |list: &str| with(r#""layer": "popup","#, &format!(r#""layer": "popup", "also": {list},"#));
+    let l = Layout::parse("t.json", &also(r#"[{"view": "ava_test_two", "layer": "screen"}]"#)).unwrap();
+    assert_eq!(l.also, [("ava_test_two".to_string(), "LAYER_SCREEN")]);
+    assert!(Layout::parse("t.json", GOOD).unwrap().also.is_empty());
+    for bad in [
+        r#"[{"view": "ava_test", "layer": "screen"}]"#,
+        r#"[{"view": "ava_Two", "layer": "screen"}]"#,
+        r#"[{"view": "ava_b", "layer": "screen"}, {"view": "ava_b", "layer": "hud"}]"#,
+        r#"[{"view": "x_b", "layer": "screen"}]"#,
+        r#"[{"view": "ava_b", "layer": "nowhere"}]"#,
+        r#"[{"view": "ava_b", "layer": "screen", "more": 1}]"#,
+        r#"[{"view": "ava_b", "layer": "hud"}, {"view": "ava_c", "layer": "hud"}, {"view": "ava_d", "layer": "hud"}]"#,
+    ] {
+        err(&also(bad));
+    }
+}
+
+#[test]
+fn callouts_a_field_shows_are_checked() {
+    let callouts = |buttons: &str| {
+        let bar = r#"{"name": "Bar", "url": "components/ButtonCalloutBar.swf", "symbol": "components.ButtonCalloutBar"},
+    {"name": "Cell", "url""#;
+        let t = with(r#"{"name": "Cell", "url""#, bar);
+        let t = t.replacen(r#""visible": false}"#, r#""visible": false}, {"instance": "mcBar", "symbol": "Bar"}"#, 1);
+        let logic = format!(r#""consume_unmapped": true, "callouts": {{"target": "mcBar", "buttons": {buttons}}},"#);
+        t.replacen(r#""consume_unmapped": true,"#, &logic, 1)
+    };
+    let good = r#"[{"icon": "CALLOUT_BACK", "label": "TXT_B"},
+        {"icon": "CALLOUT_R3", "label": "TXT_S", "shown": {"data": "ava_test", "field": "bSearch"}}]"#;
+    let c = Layout::parse("t.json", &callouts(good)).unwrap().logic.callouts.unwrap();
+    assert_eq!(c.buttons.len(), 2);
+    assert_eq!(c.shown, [None, Some(("ava_test".to_string(), "bSearch".to_string()))]);
+    for bad in [
+        r#"[{"icon": "CALLOUT_R3", "label": "TXT_S", "shown": {"data": "ava_nothing", "field": "b"}}]"#,
+        r#"[{"icon": "CALLOUT_R3", "label": "TXT_S", "shown": {"data": "ava_test", "field": "b", "more": 1}}]"#,
+        r#"[{"icon": "CALLOUT_R3", "label": "TXT_S", "shown": {"data": "ava_test"}}]"#,
+        r#"[{"icon": "CALLOUT_R3", "label": "TXT_S"}, {"icon": "CALLOUT_R3", "label": "TXT_T"}]"#,
+    ] {
+        err(&callouts(bad));
+    }
 }

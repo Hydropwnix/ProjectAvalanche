@@ -128,3 +128,37 @@ fn the_level_starts_ballistic_ray_is_the_airs() {
     assert_ne!(air, ground, "the test world's air and ground models differ");
     assert_eq!(s.ballistic, air);
 }
+
+#[test]
+fn the_level_starts_scoring_op_runs_its_reset_only() {
+    let (w, mut s) = in_level_start(30.0);
+    s.track_started = true;
+    s.score.is_big_landing = true;
+    s.score.combo_ended = Some(Default::default());
+    s.score.track_ended = Some(Default::default());
+    (s.score.flight_distance, s.score.combo_timer) = (12.0, 100.0);
+    for i in 0..5 {
+        s.traj_cached += Vec3::new(0.0, -0.5, 2.0);
+        step_with(&mut s, &w, &Input::default(), &TrickInput::default(), DT_TICKS);
+        assert!(s.start.is_some(), "update {i}");
+        assert!(!s.score.is_big_landing, "update {i}");
+        assert!(s.score.combo_ended.is_none() && s.score.track_ended.is_none(), "update {i}");
+        assert_eq!((s.score.flight_distance, s.score.combo_timer), (12.0, 100.0), "update {i}");
+    }
+    let (w, mut s) = in_level_start(0.0);
+    (s.score.flight_distance, s.score.boost) = (12.0, 50.0);
+    step_with(&mut s, &w, &Input::default(), &TrickInput::default(), DT_TICKS);
+    assert!(s.start.is_some());
+    assert_eq!((s.score.flight_distance, s.score.boost), (0.0, 0.0));
+}
+
+#[test]
+fn the_level_start_raises_the_descent() {
+    let (w, mut s) = in_level_start(0.0);
+    s.track_started = true;
+    s.level_start.y = s.traj_cached.y + 5.0;
+    assert!(s.on_ground);
+    step_with(&mut s, &w, &Input::default(), &TrickInput::default(), DT_TICKS);
+    assert!(s.start.is_some());
+    assert_eq!(s.score.descent, 5.0);
+}

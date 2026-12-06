@@ -71,7 +71,7 @@ fn result_text(loc: &mut Localization, mode: Option<Mode>, p: &SessionPlayer) ->
             (_, None) => "-".into(),
         },
         Mode::Trick => loc.int(i64::from(row.points)),
-        Mode::Survive => loc.distance_with_unit(f64::from(row.descent_mm) / 1000.0),
+        Mode::Survive => crate::game::leaderboard::distance_mm(loc, row.descent_mm, true),
     }
 }
 
@@ -147,7 +147,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
         _ => false,
     };
     if moved {
-        fe.publish.extend([DP_ROWS.into(), DP_ROWS_INDEX.into(), DP_WINDOW.into()]);
+        fe.publish.extend([DP.into(), DP_ROWS.into(), DP_ROWS_INDEX.into(), DP_WINDOW.into()]);
     }
 }
 
@@ -184,6 +184,9 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             ] {
                 let _ = cx.set_member(&o, field, Value::str(&text));
             }
+            let mute = selected(fe).is_some_and(|p| !p.own);
+            let _ = cx.set_member(&o, "bMute", Value::Bool(mute));
+            let _ = cx.set_member(&o, "bPages", Value::Bool(s.players.len() > s.list.window.rows));
             Some(o)
         }
         DP_ROWS => {

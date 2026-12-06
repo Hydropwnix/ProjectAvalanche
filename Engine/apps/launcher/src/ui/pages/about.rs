@@ -7,9 +7,36 @@ use crate::ui::footer;
 use crate::ui::theme::{self, Face, size};
 use crate::ui::widgets::{self, Kind};
 
-const DISCORD: &str = "https://discord.com/invite/XrFGQEfwdJ";
+pub(crate) const DISCORD: &str = "https://discord.com/invite/XrFGQEfwdJ";
 const RELEASES: &str = "https://github.com/MnkyArts/ProjectAvalanche/releases";
 const ISSUES: &str = "https://github.com/MnkyArts/ProjectAvalanche/issues";
+
+fn app_folder_note(ui: &mut Ui) {
+    use ssx_assets::app_folder::{PORTABLE_FOLDER, PORTABLE_MARKER, Source};
+    let Ok(folder) = ssx_assets::app_folder::current() else { return };
+    widgets::status(ui, theme::TEXT, format!("The app folder: {}.", folder.source.reason()));
+    for note in &folder.ignored {
+        widgets::note(ui, note);
+    }
+    let how = match folder.source {
+        Source::System => format!(
+            "Portable mode keeps everything beside the program instead: put an empty file named {PORTABLE_MARKER} beside \
+             it and start it again. The launcher then offers to copy your files into {PORTABLE_FOLDER}."
+        ),
+        Source::Portable => format!(
+            "Portable mode is on: delete {PORTABLE_MARKER} beside the program to use the system's folder again (your \
+             files stay in {PORTABLE_FOLDER})."
+        ),
+        Source::RecompLauncherEnv | Source::RecompLauncherFolder => {
+            "RecompLauncher keeps this folder and backs up your profiles; uninstalling the game there removes the rest \
+             of it (mods, DLC, your online identity)."
+                .to_owned()
+        }
+        Source::Home => "Unset PROJECT_AVALANCHE_HOME to use the folder the rule finds otherwise.".to_owned(),
+    };
+    widgets::note(ui, &how);
+    ui.add_space(4.0);
+}
 
 impl Launcher {
     pub fn about_section(&self, ui: &mut Ui) {
@@ -233,22 +260,28 @@ impl Launcher {
 
     pub fn files_section(&mut self, ui: &mut Ui) {
         if self.files_frame != self.frame.checked_sub(1) {
-            self.save_exists = self.save_path.is_file();
+            self.save_exists = self.save_path.as_ref().is_some_and(|p| p.is_file());
         }
         self.files_frame = Some(self.frame);
         let app = self.app_dir.clone();
-        let save = self.save_path.clone();
-        let save_note = if self.save_exists { "the game's profile" } else { "none yet: Play starts a new profile" };
+        let profiles = ssx_assets::profiles::Store::new(&app).dir();
+        let (save, save_note) = match &self.save_path {
+            Some(save) if self.save_exists => (save.clone(), "the active profile's progress"),
+            Some(save) => (save.clone(), "none yet: Play starts the active profile from the beginning"),
+            None => (profiles.clone(), "the profiles are not read yet, or cannot be: Online, Profile & links"),
+        };
         let rows = [
-            ("App folder", app.clone(), "settings, saves, the log"),
+            ("App folder", app.clone(), "settings, profiles, the log"),
             ("Settings", Settings::path(), "every choice made here"),
             ("Game data", self.settings.game_data(), "the unpacked archives (big/)"),
+            ("Profiles", profiles, "one folder per profile: its save, ghosts and mods' records"),
             ("Profile save", save, save_note),
             ("Game log", app.join(crate::jobs::GAME_LOG), "the game's output since Play last started it"),
             ("Tools log", app.join(crate::jobs::VIEWER_LOG), "the asset viewer's output (Extras, Tools)"),
             ("Your pictures", app.join("LauncherArt"), "your own <slot>.png replaces a picture below"),
             ("Picture cache", app.join("LauncherCache"), "decoded from the game data; safe to delete"),
         ];
+        app_folder_note(ui);
         egui::Grid::new("files").num_columns(3).spacing([16.0, 2.0]).min_row_height(22.0).show(ui, |ui| {
             for (name, path, what) in rows {
                 widgets::field(ui, name);

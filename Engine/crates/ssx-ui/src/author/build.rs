@@ -1,33 +1,45 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ssx_formats::gfx::place::PlaceObject;
+use ssx_formats::gfx::place::{Filter, PlaceObject};
 use ssx_formats::gfx::shape::{DefineShape, FillStyle, Shape, ShapeRecord, Styles};
 use ssx_formats::gfx::text::{EditText, Font, TextLayout};
 use ssx_formats::gfx::types::{ColorTransform, Matrix, Rect, Rgba};
 
-use super::LayoutError;
 use super::json::Pos;
-use super::layout::{Align, Child, ChildKind, Layout, TextDef};
+use super::{Align, CellDef, CellLook, Child, ChildKind, Layout, LayoutError, TextDef, listing};
+use crate::fs::PackageOrigin;
 use crate::geom::RectF;
 use crate::library::{CharRef, Character, FrameDef, FrameTag, Import, Library, MovieDef, MovieId, TimelineDef};
 
+fn movie_stem(view: &str) -> String {
+    match view.split_once(':') {
+        Some((ns, name)) => format!("mods/{ns}/views/{name}"),
+        None => format!("views/{view}"),
+    }
+}
+
 pub fn movie_path(view: &str) -> String {
-    format!("views/{view}.gfx")
+    format!("{}.gfx", movie_stem(view))
 }
 
 pub fn movie_url(view: &str) -> String {
-    format!("views/{view}.swf")
+    format!("{}.swf", movie_stem(view))
 }
 
-impl Layout {
-    pub fn build(&self, lib: &mut Library) -> Result<MovieId, LayoutError> {
+pub trait BuildLayout {
+    fn build(&self, lib: &mut Library, origin: Option<PackageOrigin>) -> Result<MovieId, LayoutError>;
+
+    fn movie(&self, lib: &mut Library) -> Result<MovieDef, LayoutError>;
+}
+
+impl BuildLayout for Layout {
+    fn build(&self, lib: &mut Library, origin: Option<PackageOrigin>) -> Result<MovieId, LayoutError> {
         let def = self.movie(lib)?;
-        let id = lib.insert_movie(def);
-        Ok(id)
+        Ok(lib.insert_movie_from(def, origin))
     }
 
-    pub fn movie(&self, lib: &mut Library) -> Result<MovieDef, LayoutError> {
+    fn movie(&self, lib: &mut Library) -> Result<MovieDef, LayoutError> {
         let err = |pos: Pos, m: String| LayoutError { file: self.file.clone(), pos, message: m };
         let path = movie_path(&self.view);
         if lib.movie_by_path(&path).is_some() || lib.files().exists(&format!("{}{path}", crate::fs::FE_ROOT)) {
@@ -51,7 +63,7 @@ impl Layout {
             imports.insert(cid, Import { url: imp.url.clone(), name: imp.symbol.clone(), target: Some(target) });
         }
         let mut fonts: HashMap<String, u16> = HashMap::new();
-        for (child, text) in self.texts() {
+        for (child, text) in texts(self) {
             let Some(lib_font) = lib.font_library().get(&text.font).cloned() else {
                 let mut names: Vec<&str> = lib.font_library().keys().map(String::as_str).collect();
                 names.sort_unstable();
@@ -74,9 +86,29 @@ impl Layout {
         }
         for s in &self.symbols {
             let mut frame = FrameDef::default();
-            for (depth, c) in s.children.iter().enumerate() {
+            let listing = match &s.cell {
+                Some(CellDef::Own { texts, look: Some(CellLook::Listing), .. }) => texts.as_slice(),
+                _ => &[],
+            };
+            let mut depth = 0u16;
+            for c in &s.children {
                 let ch = b.child_character(c, &fonts)?;
-                frame.tags.push(FrameTag::Place(Arc::new(place(c, depth as u16 + 1, ch))));
+                let mut tag = place(c, 0, ch);
+                if let ChildKind::Text(t) = &c.kind
+                    && listing.iter().any(|(text, _)| *text == c.instance)
+                {
+                    let twin = b.fresh(c.pos)?;
+                    let def = TextDef { color: listing::TWIN_COLOR, ..t.clone() };
+                    b.chars.insert(twin, Character::EditText(Arc::new(edit_text(twin, &def, fonts[&t.font]))));
+                    let mut under = place(c, 0, twin);
+                    under.name = Some(listing::twin_name(&c.instance));
+                    depth += 1;
+                    frame.tags.push(FrameTag::Place(Arc::new(filtered(under, depth, listing::twin_filter()))));
+                    tag = filtered(tag, 0, listing::text_filter());
+                }
+                depth += 1;
+                tag.depth = depth;
+                frame.tags.push(FrameTag::Place(Arc::new(tag)));
             }
             let id = b.ids[s.name.as_str()];
             b.chars.insert(id, Character::Sprite(Arc::new(TimelineDef { movie: b.id, id, frames: vec![frame] })));
@@ -118,13 +150,13 @@ impl Layout {
         };
         Ok(def)
     }
+}
 
-    fn texts(&self) -> impl Iterator<Item = (&Child, &TextDef)> {
-        self.symbols.iter().flat_map(|s| &s.children).filter_map(|c| match &c.kind {
-            ChildKind::Text(t) => Some((c, t)),
-            _ => None,
-        })
-    }
+fn texts(l: &Layout) -> impl Iterator<Item = (&Child, &TextDef)> {
+    l.symbols.iter().flat_map(|s| &s.children).filter_map(|c| match &c.kind {
+        ChildKind::Text(t) => Some((c, t)),
+        _ => None,
+    })
 }
 
 struct Builder<'l> {
@@ -267,6 +299,14 @@ fn rect_shape(id: u16, w: i32, h: i32, color: Rgba) -> DefineShape {
         uses_scaling_strokes: false,
         shape: Shape { styles: Styles { fills: vec![FillStyle::Solid(color)], lines: Vec::new() }, records },
     }
+}
+
+fn filtered(mut tag: PlaceObject, depth: u16, filter: Filter) -> PlaceObject {
+    tag.version = 3;
+    tag.flags3 |= 0x01;
+    tag.depth = depth;
+    tag.filters = vec![filter];
+    tag
 }
 
 fn place(c: &Child, depth: u16, character: u16) -> PlaceObject {

@@ -203,6 +203,12 @@ pub fn sync_file(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(feature = "cap-std")]
+pub fn rename_noreplace_in(dir: &impl AsRawHandle, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
+    let base = handle_path(dir)?;
+    rename_noreplace(&base.join(from), &base.join(to))
+}
+
+#[cfg(feature = "cap-std")]
 pub fn handle_path(handle: &impl AsRawHandle) -> io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS};

@@ -554,3 +554,50 @@ fn the_vertical_flags_are_the_vector_cosine_against_the_normal() {
     let nan = Vec3::new(0.0, f32::NAN, 1.0);
     assert!(!vertical_surface(c, nan) && !scoring_vertical_surface(c, nan, true));
 }
+
+#[test]
+fn the_speed_into_terrain_is_the_velocity_against_the_ground_normal() {
+    let n = Vec3::new(0.0, 0.8, 0.6);
+    let into = Vec3::new(0.0, -0.5, 0.2);
+    let want = -(into.dot(n));
+    assert!((spq_player_speed_into_terrain(true, n, into) - want).abs() < 1e-6, "0.4 − 0.12");
+    assert_eq!(spq_player_speed_into_terrain(false, n, into), 0.0);
+    let away = spq_player_speed_into_terrain(true, n, Vec3::new(0.0, 0.5, 0.1));
+    assert!(away == 0.0 && away.is_sign_positive());
+    assert!(spq_player_speed_into_terrain(true, n, Vec3::new(f32::NAN, 0.0, 0.0)).is_nan());
+}
+
+#[test]
+fn the_landing_speed_keeps_the_largest_read_before_the_first_contact() {
+    assert_eq!(raise_landing_speed(0.2, 0.3), 0.3);
+    assert_eq!(raise_landing_speed(0.3, 0.2), 0.3);
+    assert_eq!(raise_landing_speed(0.3, 0.3), 0.3);
+    assert_eq!(raise_landing_speed(0.3, f32::NAN), 0.3);
+    assert!(raise_landing_speed(f32::NAN, 0.3).is_nan());
+}
+
+#[test]
+fn the_first_contact_sends_the_landing_speed_once() {
+    let w = ledge(3.0);
+    let mut s = moving(&w, Vec3::new(0.0, 0.5, -20.0), Vec3::Z, 0.25);
+    let (mut lands, mut seen, mut was_riding) = (Vec::new(), Vec::new(), true);
+    for i in 0..150 {
+        let read = s.player_speed_into_terrain;
+        let ev = step_full(&mut s, &w, &Input::default(), &TrickInput::default(), DT_TICKS, StepContext::default());
+        let riding = s.state == RideState::Riding;
+        if riding && !was_riding {
+            seen.clear();
+        }
+        if riding {
+            seen.push(read);
+        }
+        was_riding = riding;
+        if let Some(v) = ev.rider_land {
+            lands.push((i, v, seen.iter().copied().fold(0.0, f32::max)));
+        }
+        assert_eq!(s.msg_rider_land, None, "taken into the step's events");
+    }
+    assert_eq!(lands.len(), 1, "one landing: {lands:?}");
+    let (_, v, max) = lands[0];
+    assert!(v > 0.05 && v == max, "LandingSpeedIntoTerrain {v}, the largest read {max}");
+}

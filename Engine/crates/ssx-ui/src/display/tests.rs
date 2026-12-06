@@ -64,6 +64,15 @@ fn place(p: PlaceObject) -> FrameTag {
 }
 
 pub(crate) fn movie(lib: &mut Library, root: Vec<Vec<FrameTag>>) -> MovieId {
+    movie_with(lib, root, HashMap::from([("Clip".to_string(), 10)]), HashMap::new())
+}
+
+pub(crate) fn movie_with(
+    lib: &mut Library,
+    root: Vec<Vec<FrameTag>>,
+    exports: HashMap<String, u16>,
+    imports: HashMap<u16, crate::library::Import>,
+) -> MovieId {
     let id = lib.movies().len();
     let mut chars = HashMap::new();
     chars.insert(1, Character::Shape(Arc::new(rect_shape(1, 200, 200))));
@@ -77,8 +86,6 @@ pub(crate) fn movie(lib: &mut Library, root: Vec<Vec<FrameTag>>) -> MovieId {
     sprite_frames[0].labels.push("Intro".into());
     sprite_frames[2].labels.push("Out".into());
     chars.insert(10, Character::Sprite(Arc::new(TimelineDef { movie: id, id: 10, frames: sprite_frames })));
-    let mut exports = HashMap::new();
-    exports.insert("Clip".to_string(), 10);
     lib.insert_movie(MovieDef {
         path: format!("test{id}.gfx"),
         dir: String::new(),
@@ -90,7 +97,7 @@ pub(crate) fn movie(lib: &mut Library, root: Vec<Vec<FrameTag>>) -> MovieId {
         root: Arc::new(TimelineDef { movie: id, id: 0, frames: frames(root) }),
         chars,
         exports,
-        imports: HashMap::new(),
+        imports,
         scaling_grids: HashMap::new(),
     })
 }
@@ -114,7 +121,7 @@ pub(crate) fn empty_lib() -> Library {
     Library::new(Box::new(NoFiles))
 }
 
-fn depth(d: u16) -> i32 {
+pub(crate) fn depth(d: u16) -> i32 {
     i32::from(d) + TIMELINE_DEPTH_OFFSET
 }
 
@@ -319,4 +326,266 @@ fn a_parent_hide_and_show_keeps_a_hidden_childs_visible_flag() {
     let clip = q.attach_movie(&lib, root, "Clip", "mcClip", 1).unwrap();
     q.set_visible(clip, false);
     assert!(!q.get(clip).unwrap().visible && !q.get(clip).unwrap().advance_hidden);
+}
+
+pub(crate) fn text_movie(lib: &mut Library) -> MovieId {
+    let id = lib.movies().len();
+    let field = EditText {
+        id: 3,
+        bounds: Rect { x_min: -40, x_max: 4000, y_min: -40, y_max: 800 },
+        flags1: 0x80 | EditText::READ_ONLY,
+        flags2: 0,
+        font_id: None,
+        font_class: None,
+        font_height: Some(400),
+        color: None,
+        max_length: None,
+        layout: None,
+        variable_name: String::new(),
+        initial_text: Some("Hi".into()),
+    };
+    let mut chars = HashMap::new();
+    chars.insert(3, Character::EditText(Arc::new(field)));
+    let mut at = po(1, Some(3), false, 1000);
+    at.matrix = Some(Matrix { tx: 1000, ty: 500, ..Matrix::IDENTITY });
+    lib.insert_movie(MovieDef {
+        path: format!("test{id}.gfx"),
+        dir: String::new(),
+        version: 8,
+        frame_rate: 30.0,
+        stage: RectF::new(0.0, 0.0, 25600.0, 14400.0),
+        background: None,
+        swf_name: "Test".into(),
+        root: Arc::new(TimelineDef { movie: id, id: 0, frames: frames(vec![vec![place(at)]]) }),
+        chars,
+        exports: HashMap::new(),
+        imports: HashMap::new(),
+        scaling_grids: HashMap::new(),
+    })
+}
+
+#[test]
+fn a_text_fields_position_is_its_rectangles_corner() {
+    let mut lib = empty_lib();
+    let m = text_movie(&mut lib);
+    let mut p = Player::new();
+    let root = p.load_level(&lib, m, 0);
+    let c = p.child_at_depth(root, depth(1)).expect("the field is placed");
+    let i = p.get(c).unwrap();
+    let g = i.geom.expect("the load made the record");
+    assert_eq!((g.x, g.y), (960, 460), "the corner (−40, −40) under the translation (1000, 500)");
+    assert!(!i.transformed_by_script, "the load's record does not stop the timeline's moves");
+    assert!(!p.text_state(c).unwrap().corner_stale);
+    p.set_text(&mut lib, c, "Hello", false);
+    assert!(p.text_state(c).unwrap().corner_stale, "the text setter marks the corner (0x826CE350)");
+    assert_eq!(p.text_geom(c).map(|g| (g.x, g.y)), Some((960, 460)));
+    assert!(!p.text_state(c).unwrap().corner_stale);
+    let before = p.get(c).unwrap().matrix;
+    assert!(p.set_text_size(&lib, c, false, 50.0));
+    let t = p.text_state(c).unwrap();
+    assert_eq!((t.bounds.x0, t.bounds.x1), (-40.0, 960.0), "x₁ = x₀ + 50 × 20");
+    assert_eq!((t.layout.text_rect.x0, t.layout.text_rect.x1), (0.0, 920.0), "inside the gutters");
+    assert!(t.corner_stale);
+    assert_eq!(p.get(c).unwrap().matrix, before, "the matrix is not scaled");
+    assert!(!p.set_text_size(&lib, root, false, 50.0), "a sprite is not a text field");
+}
+
+#[test]
+fn the_text_corner_arithmetic() {
+    let b = RectF::new(-40.0, -40.0, 4000.0, 800.0);
+    let id = Mat2d { tx: 1000.0, ty: 500.0, ..Mat2d::IDENTITY };
+    assert_eq!(corner_setter_value(&id, &b, 2000.0, false), 102.0);
+    assert_eq!(corner_setter_value(&id, &b, 2000.0, true), 102.0);
+    let moved = Mat2d { tx: 2040.0, ..id };
+    assert_eq!(text_field::corner(&moved, &b).0, 2000);
+    let wide = Mat2d { a: 2.0, tx: 100.0, ..Mat2d::IDENTITY };
+    assert_eq!(corner_setter_value(&wide, &b, 2000.0, false), 104.0);
+    assert_eq!(text_field::corner(&Mat2d { tx: 2080.0, ..wide }, &b).0, 2000);
+    let flat = Mat2d { a: 0.0, b: 0.0, c: 0.0, d: 0.0, tx: 100.0, ty: 0.0 };
+    assert_eq!(corner_setter_value(&flat, &b, 2000.0, false), f64::from(100.0f32 * 0.05f32));
+    let half = Mat2d { a: 2.0, d: 0.5, tx: 100.0, ty: -30.0, ..Mat2d::IDENTITY };
+    assert_eq!(text_field::corner(&half, &b), (20, -50));
+    assert_eq!((round_half_away(2.5), round_half_away(-2.5), round_half_away(-0.4)), (3, -3, 0));
+    assert_eq!(round_half_away(f64::NAN), i32::MIN, "fctiwz of NaN");
+}
+
+#[test]
+fn a_texts_files_stay_inside_the_front_end() {
+    let mut lib = empty_lib();
+    let m = movie(&mut lib, vec![vec![]]);
+    for bad in ["http://example.com/a.css", "c:/x.css", "file:///etc/passwd", "../../etc/passwd", "a/../../b.css", ""] {
+        let why = lib.css_file(Some(m), bad).expect_err(bad);
+        assert!(why.contains("not a path inside"), "{bad}: {why}");
+    }
+    let why = lib.css_file(Some(m), "mods/other/a.css").expect_err("another package");
+    assert!(why.contains("another package"), "{why}");
+    assert!(lib.css_file(None, "ok/missing.css").expect_err("missing").contains("no such file"));
+    let srcs = ["img://../../x.png", "imgps://c:/x", "img://mods/other/x.png", "img://http://x"];
+    lib.load_text_images(m, srcs.iter().copied().chain(["img://fine.png"]));
+    for src in srcs.iter().chain(&["img://fine.png"]) {
+        assert_eq!(lib.text_image(m, src, |_| false), None, "{src}");
+    }
+    let refused = lib.log.iter().filter(|l| l.starts_with("text image refused")).count();
+    assert_eq!(refused, srcs.len(), "{:?}", lib.log);
+    assert!(lib.log.iter().any(|l| l.starts_with("text image img://fine.png")), "a failed load is logged");
+    assert_eq!(lib.text_image(m, "../x", |_| false), None);
+}
+
+#[test]
+fn text_images_leave_the_log_bounded() {
+    use crate::library::{MAX_TEXT_IMAGE_FILES, MAX_TEXT_IMAGE_LOG};
+    let mut lib = empty_lib();
+    let m = text_movie(&mut lib);
+    let mut p = Player::new();
+    let root = p.load_level(&lib, m, 0);
+    let c = p.child_at_depth(root, depth(1)).expect("the field is placed");
+    p.update_text(&lib, c, |t| t.html_flag = true);
+    let before = lib.log.len();
+    for round in 0..20 {
+        for part in 0..4 {
+            let html: String = (0..250).map(|i| format!("<img src=\"img://r{round}/p{part}/{i}.png\">")).collect();
+            p.set_text(&mut lib, c, &html, true);
+        }
+    }
+    assert_eq!(lib.log.len() - before, MAX_TEXT_IMAGE_LOG + 1, "{:?}", &lib.log[before..]);
+    let last = lib.log.last().expect("the closing line");
+    assert!(last.contains("the disc's movies") && last.contains("later ones are not"), "{last}");
+    assert_eq!(lib.text_image_sources(None), MAX_TEXT_IMAGE_FILES);
+}
+
+#[test]
+fn one_packages_text_images_leave_anothers_loading() {
+    use crate::fs::{FileSource, PackageOrigin};
+    use crate::library::{MAX_TEXT_IMAGE_FILES, MAX_TEXT_IMAGE_LOG};
+    use ssx_content::ui::write::{Tags, movie};
+    struct Files(HashMap<String, Vec<u8>>);
+    impl FileSource for Files {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            self.0.get(path).cloned()
+        }
+        fn exists(&self, path: &str) -> bool {
+            self.0.contains_key(path) || path.ends_with("/ok.dds") || path.contains("/big")
+        }
+        fn list(&self, _: &str, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn image(&self, path: &str) -> anyhow::Result<crate::image::ImageData> {
+            let side = match path {
+                p if p.ends_with("/ok.dds") => 2,
+                p if p.contains("/big") => 4096,
+                _ => anyhow::bail!("{path}: no such image"),
+            };
+            Ok(crate::image::ImageData { width: side, height: side, rgba: Vec::new(), source: path.into() })
+        }
+        fn package_origin(&self, path: &str) -> Option<PackageOrigin> {
+            let p = path.strip_prefix("data/common/fe/views/")?.strip_suffix(".gfx")?;
+            let id = ssx_content::ui::movie_id(path, false)?;
+            (p != "disc").then(|| PackageOrigin { id, source: p.into() })
+        }
+    }
+    let mut t = Tags::new();
+    t.show_frame();
+    let bytes = movie(8, 640, 480, 30, &t, false);
+    let files = ["a", "b", "c", "disc"].map(|p| (format!("data/common/fe/views/{p}.gfx"), bytes.clone()));
+    let mut lib = Library::new(Box::new(Files(files.into_iter().collect())));
+    let [a, b, c, disc] = ["a", "b", "c", "disc"].map(|p| lib.load_movie(&format!("views/{p}.gfx")).expect(p));
+    assert_eq!(lib.origin(a).map(|o| o.source.as_str()), Some("a"));
+    assert!(lib.origin(disc).is_none());
+    let before = lib.log.len();
+    let bad: Vec<String> = (0..100)
+        .flat_map(|i| {
+            [format!("img://../x{i}.png"), format!("img://mods/a/missing{i}.dds"), format!("img://mods/b/{i}.dds")]
+        })
+        .collect();
+    lib.load_text_images(a, bad.iter().map(String::as_str));
+    lib.load_text_images(a, ["img://mods/a/ok.dds"]);
+    assert_eq!(lib.text_image_sources(Some("a")), MAX_TEXT_IMAGE_FILES);
+    assert_eq!(lib.text_image(a, "img://mods/a/ok.dds", |_| false), None, "a's budget is spent");
+    assert_eq!(lib.log.len() - before, MAX_TEXT_IMAGE_LOG + 1);
+    lib.load_text_images(b, ["img://mods/b/ok.dds"]);
+    lib.load_text_images(disc, ["img://components/ok.dds"]);
+    assert!(lib.text_image(b, "img://mods/b/ok.dds", |_| false).is_some(), "{:?}", lib.log);
+    assert!(lib.text_image(disc, "img://components/ok.dds", |_| false).is_some());
+    let big: Vec<String> = (0..5).map(|i| format!("img://mods/c/big{i}.dds")).collect();
+    lib.load_text_images(c, big.iter().map(String::as_str));
+    let drawn: Vec<bool> = big.iter().map(|s| lib.text_image(c, s, |_| false).is_some()).collect();
+    assert_eq!(drawn, [true, true, true, true, false]);
+    assert!(lib.log.last().is_some_and(|l| l.contains("past") && l.contains("package c")), "{:?}", lib.log.last());
+}
+
+#[test]
+fn a_set_texts_images_load_with_it() {
+    let mut lib = empty_lib();
+    let m = text_movie(&mut lib);
+    let mut p = Player::new();
+    let root = p.load_level(&lib, m, 0);
+    let c = p.child_at_depth(root, depth(1)).expect("the field is placed");
+    p.update_text(&lib, c, |t| t.html_flag = true);
+    let tries = |lib: &Library| lib.log.iter().filter(|l| l.starts_with("text image img://late.png")).count();
+    assert_eq!(tries(&lib), 0);
+    p.set_text(&mut lib, c, "a <img src=\"img://late.png\"> b", true);
+    assert_eq!(tries(&lib), 1, "{:?}", lib.log);
+    assert_eq!(p.text_state(c).map(|t| t.images.len()), Some(1));
+    p.set_text(&mut lib, c, "<img src=\"img://late.png\" width=\"9\">", true);
+    assert_eq!(tries(&lib), 1, "loaded (here: failed) once");
+    p.set_text(&mut lib, c, "<img src=\"img://late.png\">", false);
+    assert_eq!(p.text_state(c).map(|t| t.images.len()), Some(0), "plain text has no images");
+}
+
+fn importer(lib: &mut Library, from: MovieId, export: Option<&str>) -> MovieId {
+    let exports = export.map(|e| HashMap::from([(e.to_string(), 10)])).unwrap_or_default();
+    let target = Some(crate::library::CharRef { movie: from, id: 10 });
+    let import = crate::library::Import { url: lib.movie(from).path.clone(), name: "Clip".into(), target };
+    movie_with(lib, vec![vec![]], exports, HashMap::from([(100, import)]))
+}
+
+#[test]
+fn an_unloaded_movie_leaves_the_importers_attach_searches() {
+    let mut lib = empty_lib();
+    let stage = movie(&mut lib, vec![vec![]]);
+    let grid = movie(&mut lib, vec![vec![]]);
+    let menu = importer(&mut lib, grid, Some("Tile"));
+    let keyboard = importer(&mut lib, grid, None);
+    let mut p = Player::new();
+    let root = p.load_level(&lib, stage, 0);
+    let (m, k, g) = (
+        p.create_empty_movie_clip(root, "menu", 1).unwrap(),
+        p.create_empty_movie_clip(root, "keyboard", 2).unwrap(),
+        p.create_empty_movie_clip(root, "grid", 3).unwrap(),
+    );
+    p.load_into(&lib, m, menu);
+    p.load_into(&lib, g, grid);
+    p.load_into(&lib, k, keyboard);
+    assert!(p.attach_movie(&lib, g, "Tile", "t", 1).is_none(), "the newest importer (the keyboard) ends the walk");
+    p.unload_clip(k);
+    let kept = p.get(k).expect("the clip keeps its place");
+    assert_eq!((kept.movie, kept.name.as_str()), (stage, "keyboard"), "an empty clip of the parent's movie");
+    assert!(p.children(k).is_empty());
+    assert!(p.attach_movie(&lib, g, "Tile", "t", 1).is_some(), "the menu's export is found again");
+}
+
+#[test]
+fn a_cleared_player_answers_no_old_handle() {
+    let mut lib = empty_lib();
+    let m = movie(&mut lib, vec![vec![place(po(1, Some(1), false, 0)), place(po(2, Some(2), false, 0))]]);
+    let mut p = Player::new();
+    p.script_events = true;
+    p.hud_extra = 12.0;
+    let root = p.load_level(&lib, m, 0);
+    let a = p.child_at_depth(root, depth(1)).expect("placed");
+    let b = p.child_at_depth(root, depth(2)).expect("placed");
+    let peak = p.peak_instances;
+    p.clear();
+    assert!(p.levels.is_empty() && p.take_actions().is_empty());
+    assert!(p.get(root).is_none() && p.get(a).is_none() && p.get(b).is_none());
+    assert!(p.script_events && p.hud_extra == 12.0 && p.peak_instances == peak);
+    let root2 = p.load_level(&lib, m, 0);
+    let a2 = p.child_at_depth(root2, depth(1)).expect("placed again");
+    let new = [root2, a2, p.child_at_depth(root2, depth(2)).expect("placed again")];
+    for old in [root, a, b] {
+        assert!(p.get(old).is_none(), "{old:?}");
+        assert!(!new.contains(&old), "{old:?}");
+    }
+    assert_eq!(root2.index, 0);
+    assert_eq!(root2.generation, root.generation + 1);
 }

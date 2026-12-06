@@ -16,7 +16,9 @@ const MAX_BOOST: f32 = 150.0;
 const BOOST_STEP: f32 = 5.0;
 
 const NOT_THE_GAME: &str = "Not the game: one track without the front end, to look at the data or to test the ride.";
-const DEV_APPLIES: &str = "The game and the tools start with these options. They are saved as you change them.";
+const DEV_APPLIES: &str = "The game and the tools start with this option. It is saved as you change it.";
+const VIEWER_APPLIES: &str = "The asset viewer and its test ride start with this option, never the game: in the game a \
+     debug view would let a player see through a dark or a stormy drop. It is saved as you change it.";
 
 fn mode_label(m: Mode) -> &'static str {
     match m {
@@ -137,7 +139,7 @@ impl Launcher {
 
     fn developer_rows(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
-        rows::group(ui, "Developer options", Some("the game uses these too"));
+        rows::group(ui, "Developer options", Some("the game uses the subdivision too"));
         let original = ssx_assets::subdiv::GAME_LEVELS as u32;
         let now = s.subdivide;
         let name = |n: &u32| if *n == original { format!("{n} (the game's)") } else { n.to_string() };
@@ -152,9 +154,9 @@ impl Launcher {
         let (now, original) = (s.shading, Shading::default());
         let detail = || {
             Detail::new("Shading")
-                .text("How the terrain surface is coloured; Height and Material are debug views, not the game's look.")
+                .text("How the viewer colours the terrain; Height and Material are debug views, not the game's look.")
                 .now(shading_label(now), Some((shading_label(original).to_owned(), now == original)))
-                .applies(DEV_APPLIES)
+                .applies(VIEWER_APPLIES)
         };
         let all = [Shading::Auto, Shading::Textured, Shading::Height, Shading::Material];
         let row = Row::new("Shading").original(now == original);
@@ -163,8 +165,8 @@ impl Launcher {
         rows::toggle(ui, Row::new("Wireframe").original(!wireframe), &mut s.wireframe, || {
             let d = Detail::new("Wireframe")
                 .text("Draws the triangle mesh over everything, for debugging.")
-                .text("A debug overlay of the triangle mesh. Press F in the game to toggle it.");
-            super::options::switch_facts(d, wireframe, false).applies(DEV_APPLIES)
+                .text("Press F in the asset viewer or the test ride to toggle it.");
+            super::options::switch_facts(d, wireframe, false).applies(VIEWER_APPLIES)
         });
     }
 
@@ -185,7 +187,7 @@ impl Launcher {
             let open = widgets::button(ui, "Open the reports folder", Kind::Plain, true);
             details::offer(ui, &open, about);
             if open.clicked()
-                && let Err(e) = crate::mod_list::open_folder(&command::benchmark_dir())
+                && let Err(e) = ssx_assets::setup::open_folder(&command::benchmark_dir())
             {
                 self.launch_error = Some(e);
             }

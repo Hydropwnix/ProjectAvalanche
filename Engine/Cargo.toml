@@ -26,11 +26,12 @@ members = [
     "crates/ssx-files",
     "crates/ssx-net-ops",
     "crates/ssx-discord",
+    "crates/ssx-modindex",
 ]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT"
@@ -58,6 +59,9 @@ ssx-rules = { path = "crates/ssx-rules" }
 ssx-files = { path = "crates/ssx-files" }
 ssx-net-ops = { path = "crates/ssx-net-ops" }
 ssx-discord = { path = "crates/ssx-discord" }
+ssx-modindex = { path = "crates/ssx-modindex" }
+base64 = "0.22.1"
+url = "2.5.8"
 
 bevy = { version = "0.20.0", default-features = false }
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
@@ -67,6 +71,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+memmap2 = "0.9"
 aes = "0.8"
 sha1 = "0.10"
 png = "0.18"
@@ -115,15 +120,24 @@ texpresso = "2.0.2"
 bcdec_rs = "=0.2.0"
 glam = "0.33"
 cpal = "0.17"
-eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11"] }
+eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "links", "wgpu_no_default_features", "wayland", "x11"] }
 gilrs = "0.11.2"
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 trash = "5.2.9"
 gltf-json = { version = "=1.4.1", default-features = false, features = ["names", "extras"] }
 bevy_mikktspace = { version = "=1.0.0", default-features = false, features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["hdr"] }
 exr = { version = "=1.74.2", default-features = false }
-symphonia = { version = "=0.6.1", default-features = false, features = ["ogg", "vorbis", "flac", "wav", "pcm"] }
+symphonia = { version = "=0.6.1", default-features = false, features = [
+    "ogg",
+    "vorbis",
+    "flac",
+    "wav",
+    "pcm",
+    "mp3",
+    "aac",
+    "isomp4",
+] }
 half = "2.7.1"
 naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
 wesl = { version = "=0.6.0", default-features = false }

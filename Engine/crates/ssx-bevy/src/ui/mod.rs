@@ -44,6 +44,7 @@ pub struct UiSceneState {
     pub last_cpu: std::time::Duration,
     glyph_atlas: Option<Arc<GlyphAtlas>>,
     opaque: ssx_ui::render::cover::OpaqueBitmaps,
+    stack: u64,
 }
 
 impl UiSceneState {
@@ -61,7 +62,20 @@ impl UiSceneState {
             last_cpu: std::time::Duration::ZERO,
             glyph_atlas: None,
             opaque: Default::default(),
+            stack: 0,
         }
+    }
+
+    pub fn new_stack(&mut self, lib: Library) {
+        self.lib = lib;
+        let generation = self.renderer.glyphs.atlas.generation + 1;
+        let no_filters = self.renderer.no_filters;
+        self.renderer = Renderer::new();
+        self.renderer.glyphs.atlas.generation = generation;
+        self.renderer.no_filters = no_filters;
+        self.glyph_atlas = None;
+        self.opaque = Default::default();
+        self.stack += 1;
     }
 }
 
@@ -122,7 +136,15 @@ pub enum UiTexture {
     Image { image: ImageId, smooth: bool },
     Gradients,
     Glyphs,
+    View { slot: u32, smooth: bool },
 }
+
+pub const VIEW_IMAGE_BASE: usize = 1 << 20;
+pub const MAX_VIEW_SLOTS: u32 = 64;
+
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct UiViewImages(pub Vec<Option<AssetId<Image>>>);
 
 #[derive(Clone, Copy, Debug)]
 pub enum UiOp {
@@ -148,6 +170,8 @@ pub struct UiFrame {
     pub images: Arc<Vec<Arc<ImageData>>>,
     pub glyphs: Option<Arc<GlyphAtlas>>,
     pub clear: Option<[f32; 3]>,
+    pub views: Arc<Vec<(u32, UVec2)>>,
+    pub stack: u64,
 }
 
 impl UiFrame {
@@ -183,6 +207,7 @@ struct FrameBuilder<'a> {
     gradients: Vec<[u8; 4]>,
     gradient_rows: HashMap<*const GradientPaint, u32>,
     glyph_size: (u32, u32),
+    views: Vec<(u32, UVec2)>,
 }
 
 impl FrameBuilder<'_> {
@@ -223,6 +248,20 @@ impl FrameBuilder<'_> {
                 let v = (row as f32 + 0.5) / GRADIENT_ROWS as f32;
                 let inv = g.matrix.inverse().unwrap_or(Mat2d::scale(0.0, 0.0));
                 (inv, kind, [v, focal, f32::from(g.spread), 0.0], [256.0, GRADIENT_ROWS as f32], UiTexture::Gradients)
+            }
+            Paint::Bitmap { bitmap, matrix, smooth, .. }
+                if let Some(slot) = bitmap.image.checked_sub(self.lib.images().len() + VIEW_IMAGE_BASE) =>
+            {
+                match u32::try_from(slot).ok().filter(|&s| s < MAX_VIEW_SLOTS) {
+                    Some(slot) => {
+                        self.view_drawn(slot, d);
+                        let r = bitmap.rect.map(|v| v as f32);
+                        let inv = matrix.inverse().unwrap_or(Mat2d::scale(0.0, 0.0));
+                        let tex = [(r[2] - r[0]).max(1.0), (r[3] - r[1]).max(1.0)];
+                        (inv, 6.0, r, tex, UiTexture::View { slot, smooth: *smooth })
+                    }
+                    None => (Mat2d::IDENTITY, 0.0, [0.0; 4], [1.0, 1.0], UiTexture::None),
+                }
             }
             Paint::Bitmap { bitmap, matrix, repeat, smooth } => {
                 let n = self.lib.images().len();
@@ -292,6 +331,24 @@ impl FrameBuilder<'_> {
         (self.draws.len() as u32 - 1, texture)
     }
 
+    fn view_drawn(&mut self, slot: u32, d: &DrawItem) {
+        let xf = d.transform;
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for &[x, y] in &d.mesh.vertices {
+            let p = Vec2::from(xf.apply(x, y));
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+        let size = (hi - lo).max(Vec2::ZERO);
+        if !size.is_finite() {
+            return;
+        }
+        let size = UVec2::new(size.x.ceil().min(65_536.0) as u32, size.y.ceil().min(65_536.0) as u32);
+        match self.views.iter_mut().find(|(s, _)| *s == slot) {
+            Some((_, at)) => *at = at.max(size),
+            None => self.views.push((slot, size)),
+        }
+    }
+
     fn op(&mut self, d: &DrawItem, target: Vec2) -> Option<UiOp> {
         let blend = UiBlend::from_mode(d.blend)?;
         let (draw, texture) = self.draw(d, target);
@@ -312,6 +369,7 @@ pub fn flatten(lib: &Library, list: &RenderList, glyphs: Option<Arc<GlyphAtlas>>
         gradients: vec![[0; 4]; GRADIENT_ROWS * 256],
         gradient_rows: HashMap::new(),
         glyph_size: glyphs.as_ref().map_or((1, 1), |a| (a.width, a.height)),
+        views: Vec::new(),
     };
     let vp = Vec2::new(list.viewport.0 as f32, list.viewport.1 as f32);
     let mut ops = Vec::new();
@@ -337,6 +395,8 @@ pub fn flatten(lib: &Library, list: &RenderList, glyphs: Option<Arc<GlyphAtlas>>
         images: Arc::new(lib.images().iter().chain(extra).cloned().collect()),
         glyphs,
         clear: None,
+        views: Arc::new(b.views),
+        stack: 0,
     }
 }
 
@@ -344,16 +404,21 @@ pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((ExtractResourcePlugin::<UiFrame>::default(), ExtractComponentPlugin::<UiCamera>::default()))
-            .init_resource::<UiFrame>()
-            .add_systems(PostUpdate, build_frame)
-            .add_systems(Last, finish_frame);
+        app.add_plugins((
+            ExtractResourcePlugin::<UiFrame>::default(),
+            ExtractResourcePlugin::<UiViewImages>::default(),
+            ExtractComponentPlugin::<UiCamera>::default(),
+        ))
+        .init_resource::<UiFrame>()
+        .init_resource::<UiViewImages>()
+        .add_systems(PostUpdate, build_frame)
+        .add_systems(Last, finish_frame);
         gpu::build(app);
         fade::build(app);
     }
 }
 
-fn build_frame(
+pub(crate) fn build_frame(
     time: Res<Time>,
     scene: Option<ResMut<UiScene>>,
     cameras: Query<&Camera, With<UiCamera>>,
@@ -428,6 +493,7 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
     }
     let mut frame = flatten(&s.lib, &list, s.glyph_atlas.clone(), &extra);
     frame.clear = s.clear.or(hidden_beside.then_some([0.0; 3]));
+    frame.stack = s.stack;
     s.last_cpu = t0.elapsed();
     Built { frame: Some(frame), overlay_cpu }
 }

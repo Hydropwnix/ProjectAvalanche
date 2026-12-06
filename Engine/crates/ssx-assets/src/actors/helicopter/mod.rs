@@ -137,8 +137,15 @@ pub struct HeliModel {
     pub lod_thresholds: Vec<f32>,
     pub rig: SceneGraph,
     pub bind: Vec<Srt>,
-    pub parts: Vec<HeliPart>,
+    pub lod_parts: Vec<Vec<HeliPart>>,
+    pub model_box: Option<([f32; 3], [f32; 3])>,
     pub problems: Vec<String>,
+}
+
+impl HeliModel {
+    pub fn parts(&self) -> &[HeliPart] {
+        self.lod_parts.first().map_or(&[], Vec::as_slice)
+    }
 }
 
 pub fn load_model(big_root: &Path, track: &str, key: u32) -> Result<HeliModel> {
@@ -146,7 +153,7 @@ pub fn load_model(big_root: &Path, track: &str, key: u32) -> Result<HeliModel> {
 }
 
 pub fn load_model_in(big_root: &Path, track: Option<&str>, key: u32) -> Result<HeliModel> {
-    let (lod_thresholds, lod0) = with_level_db(big_root, track, |db| {
+    let (lod_thresholds, models) = with_level_db(big_root, track, |db| {
         let mut thresholds = Vec::new();
         let mut models = Vec::new();
         for f in db.fields(CLASS_GAMEOBJECT, key)? {
@@ -167,68 +174,87 @@ pub fn load_model_in(big_root: &Path, track: Option<&str>, key: u32) -> Result<H
                 _ => {}
             }
         }
-        Ok((thresholds, models.into_iter().next().with_context(|| format!("game object {key:08x} has no model"))?))
+        if models.is_empty() {
+            bail!("game object {key:08x} has no model");
+        }
+        Ok((thresholds, models))
     })?;
     let mut problems = Vec::new();
-    let mut loaded = Vec::new();
+    let mut loaded_lods = Vec::new();
     let mut rig: Option<SceneGraph> = None;
-    for p in lod0 {
-        let read = || -> Result<(ObjectMesh, CrsfFile)> {
-            let crsf_rel = p.crsf.as_deref().context("no FileRef (.crsf)")?;
-            let mesh = crate::content::models::rider_mesh(big_root, &p.geom)?;
-            let crsf = asset_file(big_root, crsf_rel).with_context(|| format!("{crsf_rel} not found"))?;
-            let file = CrsfFile::parse(&std::fs::read(&crsf).with_context(|| format!("reading {}", crsf.display()))?)
-                .with_context(|| format!("parsing {}", crsf.display()))?;
-            Ok((mesh, file))
-        };
-        match read() {
-            Ok((mesh, file)) => {
-                if let Some(scene) = &file.scene {
-                    let joints = |g: &SceneGraph| -> Vec<(String, Option<String>)> {
-                        g.nodes
-                            .iter()
-                            .filter(|n| matches!(n.kind, ssx_formats::crsf::NodeKind::Joint(_)))
-                            .map(|n| (n.name.clone(), n.parent.map(|q| g.nodes[q].name.clone())))
-                            .collect()
-                    };
-                    match &rig {
-                        None => rig = Some(scene.clone()),
-                        Some(r) if joints(r) != joints(scene) => {
-                            problems.push(format!("{}: its skeleton differs from the first part's", p.name));
+    for (lod, refs) in models.into_iter().enumerate() {
+        let mut loaded = Vec::new();
+        for p in refs {
+            let read = || -> Result<(ObjectMesh, CrsfFile)> {
+                let crsf_rel = p.crsf.as_deref().context("no FileRef (.crsf)")?;
+                let mesh = crate::content::models::rider_mesh(big_root, &p.geom)?;
+                let crsf = asset_file(big_root, crsf_rel).with_context(|| format!("{crsf_rel} not found"))?;
+                let file =
+                    CrsfFile::parse(&std::fs::read(&crsf).with_context(|| format!("reading {}", crsf.display()))?)
+                        .with_context(|| format!("parsing {}", crsf.display()))?;
+                Ok((mesh, file))
+            };
+            match read() {
+                Ok((mesh, file)) => {
+                    if let Some(scene) = &file.scene {
+                        let joints = |g: &SceneGraph| -> Vec<(String, Option<String>)> {
+                            g.nodes
+                                .iter()
+                                .filter(|n| matches!(n.kind, ssx_formats::crsf::NodeKind::Joint(_)))
+                                .map(|n| (n.name.clone(), n.parent.map(|q| g.nodes[q].name.clone())))
+                                .collect()
+                        };
+                        match &rig {
+                            None => rig = Some(scene.clone()),
+                            Some(r) if joints(r) != joints(scene) => {
+                                problems
+                                    .push(format!("LOD {lod} {}: its skeleton differs from the first part's", p.name));
+                            }
+                            Some(_) => {}
                         }
-                        Some(_) => {}
                     }
+                    loaded.push((p, mesh, file));
                 }
-                loaded.push((p, mesh, file));
+                Err(e) => problems.push(format!("LOD {lod} {}: {e:#}", p.name)),
             }
-            Err(e) => problems.push(format!("{}: {e:#}", p.name)),
         }
+        loaded_lods.push(loaded);
     }
     let rig = rig.context("no helicopter part has a scene graph")?;
     let mut face_offsets = HashMap::new();
-    for (_, _, file) in &loaded {
+    for (_, _, file) in loaded_lods.first().into_iter().flatten() {
         for o in file.face_offsets.iter().flatten() {
             face_offsets.insert(o.joint.clone(), o.translate);
         }
     }
     let bind = bind_pose(&rig, &face_offsets);
-    let mut parts = Vec::new();
-    for (p, mesh, file) in loaded {
-        let skin = if file.weights.is_some() {
-            match skin_of(&file, &rig, mesh.positions.len()) {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    problems.push(format!("{}: {e:#}", p.name));
-                    continue;
+    let mut lod_parts = Vec::new();
+    for (lod, loaded) in loaded_lods.into_iter().enumerate() {
+        let mut parts = Vec::new();
+        for (p, mesh, file) in loaded {
+            let skin = if file.weights.is_some() {
+                match skin_of(&file, &rig, mesh.positions.len()) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        problems.push(format!("LOD {lod} {}: {e:#}", p.name));
+                        continue;
+                    }
                 }
-            }
-        } else {
-            None
-        };
-        parts.push(HeliPart { mesh_name: p.name, mesh, skin, material: p.material });
+            } else {
+                None
+            };
+            parts.push(HeliPart { mesh_name: p.name, mesh, skin, material: p.material });
+        }
+        if parts.is_empty() {
+            problems.push(format!("LOD {lod}: no part loaded"));
+        }
+        lod_parts.push(parts);
     }
-    if parts.is_empty() {
-        bail!("game object {key:08x}: no part loaded ({})", problems.join("; "));
+    if lod_parts.first().is_none_or(Vec::is_empty) {
+        bail!("game object {key:08x}: no LOD-0 part loaded ({})", problems.join("; "));
     }
-    Ok(HeliModel { lod_thresholds, rig, bind, parts, problems })
+    let model_box = lod_parts.first().into_iter().flatten().filter_map(|p| p.mesh.bounds).reduce(|(lo, hi), (l, h)| {
+        (std::array::from_fn(|i| lo[i].min(l[i])), std::array::from_fn(|i| hi[i].max(h[i])))
+    });
+    Ok(HeliModel { lod_thresholds, rig, bind, lod_parts, model_box, problems })
 }

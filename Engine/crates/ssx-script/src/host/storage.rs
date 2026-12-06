@@ -12,9 +12,72 @@ use cap_std::fs::{Dir, OpenOptions};
 use super::limits::StorageCaps;
 use crate::value::{self, NetValue, ValueLimits};
 
-const MAGIC: &[u8; 8] = b"AVSTOR\x00\x01";
-const FILE: &str = "storage.bin";
 pub const MAX_KEY: usize = 64;
+const MAX_SETTING_NAME: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreFile {
+    Storage,
+    Settings,
+    Profile,
+    Actions,
+}
+
+impl StoreFile {
+    pub fn name(self) -> &'static str {
+        match self {
+            StoreFile::Storage => "storage.bin",
+            StoreFile::Settings => "settings.bin",
+            StoreFile::Profile => "profile.bin",
+            StoreFile::Actions => "actions.bin",
+        }
+    }
+
+    fn magic(self) -> &'static [u8; 8] {
+        match self {
+            StoreFile::Storage => b"AVSTOR\x00\x01",
+            StoreFile::Settings => b"AVSETS\x00\x01",
+            StoreFile::Profile => b"AVPROF\x00\x01",
+            StoreFile::Actions => b"AVACTN\x00\x01",
+        }
+    }
+
+    fn check_key(self, key: &[u8]) -> Result<String, String> {
+        match self {
+            StoreFile::Storage | StoreFile::Profile => check_key(key).map(str::to_string),
+            StoreFile::Settings => {
+                if key.is_empty()
+                    || key.len() > MAX_SETTING_NAME
+                    || !key.iter().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))
+                {
+                    return Err(format!("a setting name is 1 to {MAX_SETTING_NAME} bytes of A-Z a-z 0-9 _ . -"));
+                }
+                Ok(String::from_utf8_lossy(key).into_owned())
+            }
+            StoreFile::Actions => match std::str::from_utf8(key) {
+                Ok(id) if ssx_content::manifest::actions::valid_id(id) => Ok(id.to_string()),
+                _ => Err(format!(
+                    "an action id is 1 to {} bytes of a-z 0-9 _ . - (not starting with _)",
+                    ssx_content::manifest::actions::MAX_ID
+                )),
+            },
+        }
+    }
+}
+
+pub const SETTINGS_CAPS: StorageCaps = StorageCaps {
+    keys: ssx_content::manifest::settings_ui::MAX_CONTROLS,
+    bytes: 96 << 10,
+    flush_every: Duration::ZERO,
+};
+// PORT(choice): the player's bindings of a package's actions are kept per install, in `actions.bin` beside the
+// package's `settings.bin` (`ScriptData/local/<package>/`; a server's resource's under that server's folder), not per
+// profile: the packages' menu keys are per install (`settings.json`'s `mod_keys`) and the machine's keyboard and pads
+// are one set whichever profile plays; per-profile values do exist for scripts (`storage.getProfile`,
+// `<save>.scripts/<package>/profile.bin`) but bindings follow the machine. The console had no rebinding: its two
+// schemes are a profile setting (UI 0x1F0).
+pub const ACTIONS_CAPS: StorageCaps =
+    StorageCaps { keys: ssx_content::manifest::actions::MAX_ACTIONS, bytes: 16 << 10, flush_every: Duration::ZERO };
 const QUEUE: usize = 64;
 const FINAL_WAIT: Duration = Duration::from_secs(5);
 
@@ -39,6 +102,7 @@ pub struct Store {
     pub last_flush: Duration,
     pub unavailable: Option<String>,
     dir: Option<Dir>,
+    file: StoreFile,
 }
 
 impl Store {
@@ -50,19 +114,25 @@ impl Store {
             last_flush: Duration::ZERO,
             unavailable: Some(why.into()),
             dir: None,
+            file: StoreFile::Storage,
         }
     }
 
     pub fn open(root: &Path, package: &str, caps: &StorageCaps) -> Self {
-        match Self::try_open(root, package, caps) {
+        Self::open_file(root, package, StoreFile::Storage, caps)
+    }
+
+    pub fn open_file(root: &Path, package: &str, file: StoreFile, caps: &StorageCaps) -> Self {
+        match Self::try_open(root, package, file, caps) {
             Ok(s) => s,
-            Err(e) => Self::unavailable(e),
+            Err(e) => Store { file, ..Self::unavailable(e) },
         }
     }
 
-    fn try_open(root: &Path, package: &str, caps: &StorageCaps) -> Result<Self, String> {
+    fn try_open(root: &Path, package: &str, file: StoreFile, caps: &StorageCaps) -> Result<Self, String> {
+        let name = file.name();
         let top = Dir::open_ambient_dir(root, ambient_authority())
-            .map_err(|e| format!("the storage folder {} cannot be opened: {e}", root.display()))?;
+            .map_err(|e| format!("the storage folder cannot be opened: {e}"))?;
         match top.create_dir(package) {
             Ok(()) => ssx_files::sync_folder(root)
                 .map_err(|e| format!("the package's storage folder cannot be made: {}", e.io()))?,
@@ -79,34 +149,35 @@ impl Store {
             last_flush: Duration::ZERO,
             unavailable: None,
             dir: None,
+            file,
         };
         let limit = u64::try_from(caps.bytes + 12 + 32).unwrap_or(u64::MAX);
         let mut options = OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
         #[cfg(unix)]
         cap_std::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-        match dir.open_with(FILE, &options) {
+        match dir.open_with(name, &options) {
             Ok(f) => {
                 let f = f.into_std();
-                let meta = f.metadata().map_err(|e| format!("{FILE}: {e}"))?;
+                let meta = f.metadata().map_err(|e| format!("{name}: {e}"))?;
                 #[cfg(windows)]
                 {
                     use std::os::windows::fs::MetadataExt;
                     if meta.file_attributes() & 0x400 != 0 {
-                        return Err(format!("{FILE} is a reparse point"));
+                        return Err(format!("{name} is a reparse point"));
                     }
                 }
                 if !meta.is_file() || meta.len() > limit {
-                    return Err(format!("{FILE} is not a regular file of at most {limit} bytes"));
+                    return Err(format!("{name} is not a regular file of at most {limit} bytes"));
                 }
                 let mut bytes = Vec::new();
-                f.take(limit + 1).read_to_end(&mut bytes).map_err(|e| format!("{FILE}: {e}"))?;
-                let map = parse(&bytes, caps).map_err(|e| format!("{FILE} does not read back: {e}"))?;
+                f.take(limit + 1).read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+                let map = parse(&bytes, file, caps).map_err(|e| format!("{name} does not read back: {e}"))?;
                 store.bytes = map.iter().map(|(k, v)| entry_size(k, v)).sum();
                 store.map = map;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{FILE} cannot be opened without following links: {e}")),
+            Err(e) => return Err(format!("{name} cannot be opened without following links: {e}")),
         }
         store.dir = Some(dir);
         Ok(store)
@@ -154,10 +225,14 @@ impl Store {
         self.map.len()
     }
 
+    pub fn key_names(&self) -> impl Iterator<Item = &str> {
+        self.map.keys().map(String::as_str)
+    }
+
     pub fn snapshot(&self) -> Option<(Dir, Vec<u8>)> {
         let dir = self.dir.as_ref()?.try_clone().ok()?;
         let mut out = Vec::with_capacity(12 + self.bytes + 32);
-        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(self.file.magic());
         out.extend_from_slice(&u32::try_from(self.map.len()).unwrap_or(u32::MAX).to_le_bytes());
         for (k, v) in &self.map {
             out.push(u8::try_from(k.len()).ok()?);
@@ -171,13 +246,13 @@ impl Store {
     }
 }
 
-fn parse(bytes: &[u8], caps: &StorageCaps) -> Result<BTreeMap<String, Vec<u8>>, String> {
+fn parse(bytes: &[u8], file: StoreFile, caps: &StorageCaps) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let body_len = bytes.len().checked_sub(32).ok_or("shorter than its checksum")?;
     let (body, hash) = bytes.split_at(body_len);
     if blake3::hash(body).as_bytes() != hash {
         return Err("its checksum does not match".into());
     }
-    let rest = body.strip_prefix(MAGIC.as_slice()).ok_or("not a storage file (magic)")?;
+    let rest = body.strip_prefix(file.magic().as_slice()).ok_or("not a file of its kind (magic)")?;
     let (count, mut rest) = rest.split_first_chunk::<4>().ok_or("no count")?;
     let count = usize::try_from(u32::from_le_bytes(*count)).map_err(|_| "a count beyond this system's sizes")?;
     if count > caps.keys {
@@ -187,7 +262,7 @@ fn parse(bytes: &[u8], caps: &StorageCaps) -> Result<BTreeMap<String, Vec<u8>>, 
     for _ in 0..count {
         let (&klen, r) = rest.split_first().ok_or("ends in a key")?;
         let (key, r) = r.split_at_checked(usize::from(klen)).ok_or("ends in a key")?;
-        let key = check_key(key)?.to_string();
+        let key = file.check_key(key)?;
         let (vlen, r) = r.split_first_chunk::<4>().ok_or("ends in a value's length")?;
         let vlen = usize::try_from(u32::from_le_bytes(*vlen)).map_err(|_| "a length beyond this system's sizes")?;
         let (v, r) = r.split_at_checked(vlen).ok_or("ends in a value")?;
@@ -203,20 +278,21 @@ fn parse(bytes: &[u8], caps: &StorageCaps) -> Result<BTreeMap<String, Vec<u8>>, 
     Ok(map)
 }
 
-pub fn write_synced(dir: &Dir, bytes: &[u8]) -> std::io::Result<()> {
-    ssx_files::replace_in(dir, FILE, bytes, &ssx_files::Options::new()).map_err(ssx_files::Error::into_io)
+pub fn write_file(dir: &Dir, file: StoreFile, bytes: &[u8]) -> std::io::Result<()> {
+    ssx_files::replace_in(dir, file.name(), bytes, &ssx_files::Options::new()).map_err(ssx_files::Error::into_io)
 }
 
 struct Job {
     package: String,
     dir: Dir,
+    file: StoreFile,
     bytes: Vec<u8>,
 }
 
 pub struct Writer {
     jobs: Option<SyncSender<Job>>,
-    results: Receiver<(String, Result<(), String>)>,
-    done: Receiver<()>,
+    results: Mutex<Receiver<(String, Result<(), String>)>>,
+    done: Mutex<Receiver<()>>,
     pending: Arc<(Mutex<HashMap<String, usize>>, Condvar)>,
     pub root: PathBuf,
 }
@@ -230,7 +306,7 @@ impl Writer {
         let finished = pending.clone();
         std::thread::Builder::new().name("script-storage".into()).spawn(move || {
             for job in rx {
-                let r = write_synced(&job.dir, &job.bytes).map_err(|e| e.to_string());
+                let r = write_file(&job.dir, job.file, &job.bytes).map_err(|e| format!("{}: {e}", job.file.name()));
                 {
                     let mut p = finished.0.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(n) = p.get_mut(&job.package) {
@@ -245,7 +321,7 @@ impl Writer {
             }
             let _ = done_tx.send(());
         })?;
-        Ok(Writer { jobs: Some(jobs), results, done, pending, root })
+        Ok(Writer { jobs: Some(jobs), results: Mutex::new(results), done: Mutex::new(done), pending, root })
     }
 
     pub fn settled(&self, package: &str) -> bool {
@@ -266,7 +342,7 @@ impl Writer {
         let Some((dir, bytes)) = store.snapshot() else { return false };
         let Some(jobs) = &self.jobs else { return false };
         let mut p = self.pending.0.lock().unwrap_or_else(|e| e.into_inner());
-        if jobs.try_send(Job { package: package.to_string(), dir, bytes }).is_ok() {
+        if jobs.try_send(Job { package: package.to_string(), dir, file: store.file, bytes }).is_ok() {
             *p.entry(package.to_string()).or_default() += 1;
             store.dirty = false;
             true
@@ -290,8 +366,9 @@ impl Writer {
 
     pub fn results(&self) -> Vec<(String, Result<(), String>)> {
         let mut out = Vec::new();
+        let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            match self.results.try_recv() {
+            match results.try_recv() {
                 Ok(r) => out.push(r),
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => return out,
             }
@@ -302,7 +379,7 @@ impl Writer {
 impl Drop for Writer {
     fn drop(&mut self) {
         self.jobs = None;
-        let _ = self.done.recv_timeout(FINAL_WAIT);
+        let _ = self.done.get_mut().unwrap_or_else(|e| e.into_inner()).recv_timeout(FINAL_WAIT);
     }
 }
 

@@ -16,3 +16,4 @@ mod scripts_join;
 mod scripts_rights;
 mod session;
 mod stdin;
+mod title_update;

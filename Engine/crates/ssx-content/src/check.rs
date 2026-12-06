@@ -8,7 +8,7 @@ use ssx_core::text::{Text, shown_max};
 use crate::glob::{Budget, Pattern};
 use crate::id::{ContentId, Kind};
 use crate::limits::{MAX_FILE_BYTES, MAX_PACKAGE_BYTES, MAX_RECORD_BYTES};
-use crate::manifest::{MANIFEST_FILE, Manifest};
+use crate::manifest::{DEFAULT_ABILITIES, MANIFEST_FILE, Manifest};
 use crate::package::parse_record_at;
 use crate::path::{EntryKind, PackageTree};
 use crate::texture::settings::SETTINGS_FILE;
@@ -122,6 +122,41 @@ fn locate_key_in(tree: &PackageTree, file: &str, key: &str) -> (usize, usize) {
         .map_or((0, 0), |t| locate_key(&t, key))
 }
 
+fn permission_notes(c: &mut Checked, m: &Manifest) {
+    let declared = m.permissions.declarations();
+    let has_scripts = !(m.scripts.client.is_empty() && m.scripts.shared.is_empty());
+    if has_scripts {
+        let message = format!("abilities without a declaration (the player is told): {DEFAULT_ABILITIES}");
+        c.push(Severity::Note, MANIFEST_FILE, m.positions.scripts, message);
+    }
+    if !declared.is_empty() {
+        let message = format!(
+            "[permissions]: the player is told it {}; a client mod only (a server refuses a package that declares them)",
+            crate::manifest::permissions::list_words(
+                &declared.abilities().iter().map(String::as_str).collect::<Vec<_>>()
+            )
+        );
+        c.push(Severity::Note, MANIFEST_FILE, m.positions.permissions, message);
+    }
+    if let Some(page) = &m.settings_ui {
+        let message = format!("[settings.ui]: a settings page of {} controls", page.controls.len());
+        c.push(Severity::Note, MANIFEST_FILE, (0, 0), message);
+    }
+    if !m.actions.is_empty() {
+        let keys: Vec<&str> = m.actions.iter().filter_map(|a| a.key.as_deref()).collect();
+        let suggested = if keys.is_empty() { "none".to_string() } else { keys.join(", ") };
+        let message = format!(
+            "[actions]: {} actions the player binds on the Controls page (keys suggested: {suggested})",
+            m.actions.len()
+        );
+        c.push(Severity::Note, MANIFEST_FILE, m.positions.actions, message);
+        if !has_scripts {
+            let message = "[actions]: no client script hears them (scripts.client or scripts.shared)";
+            c.push(Severity::Warning, MANIFEST_FILE, m.positions.actions, message.to_string());
+        }
+    }
+}
+
 pub fn check_package(root: &Path, limits: &texture::Limits) -> Checked {
     let mut c = Checked::default();
     let tree = match PackageTree::open(root) {
@@ -194,6 +229,15 @@ pub fn tree_problems(tree: &PackageTree) -> Vec<(String, String)> {
 fn check_tree(c: &mut Checked, tree: &PackageTree) {
     for (path, message) in tree_problems(tree) {
         c.push(Severity::Error, &path, (0, 0), message);
+    }
+    for clash in crate::path::case_clashes(tree.entries().map(|(p, _)| p)) {
+        let message = format!(
+            "{} and {} differ only in case: one folder or file on Windows and macOS (`mod pack` refuses it); give \
+             them one spelling",
+            ssx_core::text::quoted(clash.part),
+            ssx_core::text::quoted(clash.earlier)
+        );
+        c.push(Severity::Error, clash.path, (0, 0), message);
     }
 }
 
@@ -298,6 +342,7 @@ fn check_manifest_files(
                 Kind::Anim => anim::check_entry(c, tree, id, f, &mut named),
                 Kind::Trick => trick::check_entry(c, tree, m, id, f),
                 Kind::Gamemode => gamemode::check_entry(c, tree, m, id, f),
+                Kind::Ghost => check_ghost(c, tree, id, f, at),
                 _ if f.to_ascii_lowercase().ends_with(".toml") => check_record(c, tree, f),
                 _ => {}
             }
@@ -333,12 +378,21 @@ fn check_manifest_files(
     let checked_patches = |k: Kind| {
         matches!(
             k,
-            Kind::Lighting | Kind::Postfx | Kind::Particles | Kind::Tuning | Kind::Scoring | Kind::Event | Kind::Drop
+            Kind::Lighting
+                | Kind::Postfx
+                | Kind::Particles
+                | Kind::Tuning
+                | Kind::Scoring
+                | Kind::Event
+                | Kind::Drop
+                | Kind::Store
+                | Kind::Peak
+                | Kind::Range
         ) || crate::package::is_rider_kind(k)
     };
     if m.patches.keys().any(|id| !checked_patches(id.kind())) {
         let message = "patches of kinds other than lighting, postfx, particles, characters, gear, boards, tuning, \
-                       scoring, events and drops are checked as TOML only";
+                       scoring, events, drops, the store, peaks and ranges are checked as TOML only";
         c.push(Severity::Note, MANIFEST_FILE, (0, 0), message);
     }
     let files: Vec<&str> = tree.entries().filter(|(_, k)| *k == EntryKind::File).map(|(p, _)| p).collect();
@@ -398,6 +452,7 @@ fn check_manifest_files(
                        loaded";
         c.push(Severity::Note, MANIFEST_FILE, m.positions.scripts, message);
     }
+    permission_notes(c, m);
     let unnamed: Vec<&str> = files
         .iter()
         .copied()
@@ -442,6 +497,27 @@ fn check_texture(
             let file =
                 TextureFile { file: f.to_string(), shape: t.shape, kind: t.kind, width: t.width(), height: t.height() };
             c.textures.insert(id.clone(), file);
+        }
+        Err(e) => c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {e}")),
+    }
+}
+
+fn check_ghost(c: &mut Checked, tree: &PackageTree, id: &ContentId, f: &str, at: (usize, usize)) {
+    match crate::package::read_ghost(tree, f) {
+        Ok(g) => {
+            let samples: Vec<String> = g
+                .streams
+                .iter()
+                .map(|s| format!("{} {}", ssx_core::text::quoted(&String::from_utf8_lossy(&s.tag)), s.count))
+                .collect();
+            let message = format!(
+                "{id}: a ghost replay of {}, score {}, build {}: {}",
+                ssx_core::text::quoted(&g.header.gamertag),
+                g.header.score,
+                g.header.build,
+                samples.join(", ")
+            );
+            c.push(Severity::Note, MANIFEST_FILE, at, message);
         }
         Err(e) => c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {e}")),
     }

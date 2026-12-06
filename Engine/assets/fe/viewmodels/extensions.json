@@ -1,6 +1,7 @@
 {
   "format": 1,
   "extend": [
-    {"view_model": "mainmenu", "providers": ["avamainmenu"]}
+    {"view_model": "mainmenu", "providers": ["avamainmenu"]},
+    {"view_model": "pausemenu", "providers": ["avamodspause"]}
   ]
 }

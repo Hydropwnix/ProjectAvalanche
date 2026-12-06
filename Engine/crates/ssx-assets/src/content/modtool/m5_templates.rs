@@ -6,7 +6,8 @@ use crate::content::export_audio::wav_f32;
 
 fn manifest(name: &str, body: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §16).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its sounds: https://github.com/MnkyArts/ProjectAvalanche/wiki/Sounds; its music: https://github.com/MnkyArts/ProjectAvalanche/wiki/Adding-Music
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -81,8 +82,7 @@ pub(super) fn sound(root: &Path, name: &str) -> Result<()> {
 # A speech event's line (said where the game says it, on the event's voice):
 # "ssx:sound/speech/eng/pilot_and_rider_eventdef_eng/vox_character_tumble" = "sounds/my_tumble.ogg"
 
-# Sounds of your own (`<this package>:sound/<name>`) are registered and checked; scripts and markers play them from
-# phase M7.
+# Sounds of your own (`<this package>:sound/<name>`): scripts (`playSound`) and markers play them.
 # [add]
 # "sound/horn" = "sounds/horn.ogg"
 "#;
@@ -91,7 +91,8 @@ pub(super) fn sound(root: &Path, name: &str) -> Result<()> {
     std::fs::write(
         root.join("sounds/carve.toml"),
         r#"# What the board's carve voices play (the board's other voices — glides, debris — stay the game's).
-# files: OGG Vorbis, FLAC or WAV (1, 2, 4 or 6 channels, 8 to 192 kHz, at most 120 s and 64 MiB decoded at 48 kHz).
+# files: OGG Vorbis (.ogg), FLAC (.flac), WAV (.wav), MP3 (.mp3) or AAC in .m4a (1, 2, 4 or 6 channels; AAC 1 or 2;
+# 8 to 192 kHz, at most 120 s and 64 MiB decoded at 48 kHz).
 files = ["sounds/carve_01.wav"]
 variation = "random"            # random | sequential: the file each voice start plays
 volume = 1.0                    # a factor on the game's volume (0 to 4)
@@ -134,7 +135,7 @@ pub(super) fn music(root: &Path, name: &str) -> Result<()> {
 replace = false                  # true: the disc's licensed songs are not drawn while this package is on
 
 [[song]]
-file = "music/song_01.wav"       # OGG Vorbis, FLAC or WAV (mono or stereo, at most 30 min)
+file = "music/song_01.wav"       # OGG Vorbis, FLAC, WAV, MP3 or AAC in .m4a (mono or stereo, at most 30 min)
 Artist = "Me"
 Title = "Four chords"
 RaceIt = true                    # the race types it is weighed for (1000 against 1, as the game's songs)

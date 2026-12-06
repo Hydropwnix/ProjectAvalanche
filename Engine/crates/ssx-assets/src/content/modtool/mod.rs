@@ -2,6 +2,8 @@ mod anims;
 mod audio;
 pub mod check;
 pub mod data;
+pub mod defs;
+pub(crate) mod flow;
 mod gamemode_script;
 mod m10_templates;
 mod m3_templates;
@@ -14,9 +16,11 @@ mod m7_templates;
 mod m9_templates;
 mod movie;
 pub mod pack;
+mod places;
 mod prop;
 mod records;
 mod rider;
+pub mod rival;
 mod scoreboard_template;
 mod scripts;
 pub(crate) mod tracks;
@@ -26,6 +30,9 @@ mod tricks;
 mod m8_templates;
 pub mod map_start;
 mod maps;
+mod menu_template;
+#[cfg(test)]
+mod template_tests;
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +68,7 @@ pub enum Template {
     Anim,
     Trick,
     Scoreboard,
+    Menu,
 }
 
 impl Template {
@@ -88,6 +96,7 @@ impl Template {
             Template::Anim => "anim",
             Template::Trick => "trick",
             Template::Scoreboard => "scoreboard",
+            Template::Menu => "menu",
         }
     }
 
@@ -114,14 +123,15 @@ impl Template {
             | Template::Anim
             | Template::Trick
             | Template::Gamemode
-            | Template::Scoreboard => None,
+            | Template::Scoreboard
+            | Template::Menu => None,
         }
     }
 }
 
 fn manifest_text(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -162,7 +172,7 @@ pub fn new_package(name: &str, template: Template, out: &Path, data: &Path) -> R
         bail!(
             "the {} template comes with phase {phase}; this version has the texture-pack, prop, sky, lighting, shader, \
              sound, music, character, gear, board, ui, strings, font, script, movie, data, map, layout, gamemode, \
-             anim, trick and scoreboard templates",
+             anim, trick, scoreboard and menu templates",
             template.name()
         );
     }
@@ -206,6 +216,7 @@ pub fn new_package(name: &str, template: Template, out: &Path, data: &Path) -> R
         Template::Anim => m10_templates::anim(&root, name)?,
         Template::Trick => trick_templates::trick(&root, name)?,
         Template::Scoreboard => scoreboard_template::scoreboard(&root, name)?,
+        Template::Menu => menu_template::menu(&root, name)?,
         _ => std::fs::write(root.join(ssx_content::manifest::MANIFEST_FILE), manifest_text(name))?,
     }
     Ok(root)

@@ -302,6 +302,7 @@ pub fn hold_tuner_for_session(
         return;
     }
     ssx_assets::data_roots::hold_tuner(session);
+    ssx_assets::career::switches::hold(session);
     let Some(tuner) = ssx_assets::data_roots::player_tuner() else { return };
     info!(
         "session: the player's tuner pack ({}) {}",

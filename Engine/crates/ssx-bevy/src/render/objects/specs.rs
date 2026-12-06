@@ -247,7 +247,7 @@ impl MaterialFiles {
             params,
             uv_scale,
             base_colour: m.base_colour,
-            hook: request_hook(m, problems),
+            hook: request_hook(m, character_shading.is_some(), problems),
         };
         let cull = cull.unwrap_or_else(|| {
             problems.push(format!("{}: no render states for {effect:?}; back faces culled", m.name));
@@ -524,15 +524,20 @@ pub enum MaterialHandle {
     Foreground(Handle<ForegroundMaterial>),
 }
 
-fn request_hook(m: &MaterialDef, problems: &mut Vec<String>) -> Option<u64> {
+fn request_hook(m: &MaterialDef, character: bool, problems: &mut Vec<String>) -> Option<u64> {
     use crate::render::hooks::runtime::{HookRequest, refusal, request};
+    use ssx_content::material::Family;
     let hook = m.shader.as_ref()?;
-    let why = if m.family != Some(ssx_content::material::Family::Object) {
-        format!("the objects draw the object family's hooks, not the {:?} family's", m.family)
+    let (family, drawn_by) =
+        if character { (Family::Character, "the riders") } else { (Family::Object, "the objects") };
+    let why = if m.family != Some(family) {
+        format!("{drawn_by} draw the {family:?} family's hooks, not the {:?} family's", m.family)
     } else if let Some(p) = &hook.problem {
         p.clone()
     } else if let Some(text) = hook.source.clone() {
-        let hash = request(HookRequest::object(&hook.file, text));
+        let r =
+            if character { HookRequest::character(&hook.file, text) } else { HookRequest::object(&hook.file, text) };
+        let hash = request(r);
         match refusal(hash) {
             None => return Some(hash),
             Some(why) => format!("refused: {why}"),

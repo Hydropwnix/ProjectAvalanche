@@ -11,7 +11,7 @@ pub const MODS_DIR: &str = "Mods";
 pub const ENABLED_FILE: &str = "mods.toml";
 pub const ENABLED_FORMAT: u32 = 1;
 pub const MAX_ENABLED_BYTES: u64 = 256 << 10;
-pub const ROUTED_KINDS: [Kind; 26] = [
+pub const ROUTED_KINDS: [Kind; 30] = [
     Kind::Texture,
     Kind::Model,
     Kind::Object,
@@ -38,6 +38,10 @@ pub const ROUTED_KINDS: [Kind; 26] = [
     Kind::Map,
     Kind::Trick,
     Kind::Gamemode,
+    Kind::Store,
+    Kind::Peak,
+    Kind::Range,
+    Kind::Ghost,
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -127,7 +131,7 @@ pub struct Skipped {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mounted {
     pub folder: String,
     pub name: String,
@@ -136,6 +140,8 @@ pub struct Mounted {
     pub kinds: BTreeMap<Kind, usize>,
     pub scripts: usize,
     pub server_scripts: usize,
+    pub settings_ui: Option<ssx_content::manifest::SettingsPage>,
+    pub resource: ssx_content::manifest::Resource,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -281,7 +287,18 @@ pub fn mount_opened(registry: &mut Registry, opened: Opened) -> ModsReport {
         let scripts = m.scripts.client.len() + m.scripts.shared.len();
         let server_scripts = m.scripts.server.len() + m.scripts.shared.len();
         let (name, priority, version) = (m.resource.name.clone(), m.resource.priority, m.resource.version);
-        report.mounted.push(Mounted { folder, name, version, priority, kinds, scripts, server_scripts });
+        let (settings_ui, resource) = (m.settings_ui.clone(), m.resource.clone());
+        report.mounted.push(Mounted {
+            folder,
+            name,
+            version,
+            priority,
+            kinds,
+            scripts,
+            server_scripts,
+            settings_ui,
+            resource,
+        });
         registry.mount(Layer::ClientMods, priority, Box::new(p));
     }
     report.registry = registry.report();

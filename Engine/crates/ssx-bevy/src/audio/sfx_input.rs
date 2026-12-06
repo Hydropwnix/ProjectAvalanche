@@ -1,8 +1,9 @@
 use ssx_assets::music_script::GameMusicState;
 use ssx_assets::sfx_avalanche::AvalancheMsg;
 use ssx_assets::sfx_dsp::sound3d::{BOARD_CENTER, Emitter};
-use ssx_assets::sfx_game::{RideAudio, SurfaceWeights, Vignettes};
+use ssx_assets::sfx_game::{LandMsg, OxygenTank, RideAudio, SurfaceWeights, Vignettes};
 use ssx_physics::Quat;
+use ssx_physics::rewind::RewindStep;
 use ssx_physics::rider::{RiderState, World};
 use ssx_physics::session::Session;
 use ssx_physics::surface::ROCK;
@@ -10,8 +11,6 @@ use ssx_physics::surface::ROCK;
 #[derive(Default)]
 pub struct InputTrack {
     ride_state: Option<ssx_physics::rider::RideState>,
-    tricky_len: f32,
-    was_awesome: bool,
     dead_by_death_plane: bool,
     zones_inside: [bool; 3],
     tunnel: (bool, bool),
@@ -101,6 +100,12 @@ pub struct FrameEvents {
     pub advise_zones: [bool; ADVISE_ZONES.len()],
     pub sim_dt: f32,
     pub ground_material: i32,
+    pub lands: Vec<LandMsg>,
+}
+
+pub fn land_message(s: &RiderState, speed_into_terrain: f32) -> LandMsg {
+    let wipeout = s.landing.tumbling && !s.recovering_from_uber_bail();
+    LandMsg { speed_into_terrain, crashed: wipeout || s.landing.backslide || s.graph.uber_bail_sliding }
 }
 
 pub fn ground_material(
@@ -165,7 +170,16 @@ pub fn rider_voice_emitter(s: &RiderState) -> Emitter {
     Emitter { bus: "Rider_Speech_BUS", settings: ssx_assets::sfx_dsp::sound3d::RIDER_VOICE, ..board_emitter(s) }
 }
 
-pub fn ride_audio(s: &RiderState, max_boost: f32, rewinding: bool, ev: FrameEvents, t: &mut InputTrack) -> RideAudio {
+pub fn rewind_speed(step: &RewindStep) -> f32 {
+    if step.active { step.speed } else { 0.0 }
+}
+
+pub fn rewinding(step: &RewindStep) -> bool {
+    let word = rewind_speed(step);
+    (word != 0.0 && word != 1.0) || step.stopped_at_start
+}
+
+pub fn ride_audio(s: &RiderState, rewind: Option<&RewindStep>, ev: FrameEvents, t: &mut InputTrack) -> RideAudio {
     let w = &s.weights;
     let weights = SurfaceWeights {
         windswept: w[0],
@@ -184,12 +198,8 @@ pub fn ride_audio(s: &RiderState, max_boost: f32, rewinding: bool, ev: FrameEven
         heli: 0.0,
     };
     let awesome = s.score.is_awesome;
-    if awesome && (!t.was_awesome || s.score.awesome_timer > t.tricky_len) {
-        t.tricky_len = s.score.awesome_timer.max(1e-6);
-    }
-    t.was_awesome = awesome;
     use ssx_physics::rider::RideState as Rs;
-    let in_ride = s.start.is_none() && !rewinding;
+    let in_ride = s.start.is_none() && !rewind.is_some_and(|r| r.active);
     let airborne = matches!(s.state, Rs::Airborne | Rs::Jump) && in_ride;
     let ground_before = t.ride_state.is_none_or(|p| p == Rs::Riding);
     let jumped = airborne && ground_before;
@@ -210,6 +220,10 @@ pub fn ride_audio(s: &RiderState, max_boost: f32, rewinding: bool, ev: FrameEven
     }
     if s.wingsuit.signal && t.advised == Some(Advised::Wingsuit) {
         t.wingsuit_deployed = true;
+    }
+    if !ev.lands.is_empty() && !dead_latch {
+        t.advised = None;
+        t.wingsuit_deployed = false;
     }
     t.dead_by_death_plane = s.death.dead_by_death_plane;
     let sv = &s.survival;
@@ -233,25 +247,28 @@ pub fn ride_audio(s: &RiderState, max_boost: f32, rewinding: bool, ev: FrameEven
         lean: s.kin.lean_norm,
         nose_tail: s.nose_tail,
         weights,
-        boost_percent: if max_boost > 0.0 { s.score.boost / max_boost } else { 0.0 },
-        awesome_percent: if awesome { s.score.awesome_timer / t.tricky_len } else { 0.0 },
+        boost_percent: s.score.boost_percent,
+        awesome_percent: s.score.awesome_time_percent,
         stick: ssx_physics::graph::stick_axes(s.stick_prev).to_array(),
         jumped,
+        lands: ev.lands,
         tricking: s.tricks.is_tricking,
         spin_speed: s.air.outputs.spin_speed,
         flip_speed: s.air.outputs.flip_speed,
-        rewinding,
+        rewinding: rewind.is_some_and(rewinding),
+        rewind_speed: rewind.map_or(0.0, rewind_speed),
         time_dilation: 1.0,
         tunnel_small: t.tunnel.0,
         tunnel_large: t.tunnel.1,
         ground_material: ev.ground_material,
-        ms_to_land: t.land_counter(s.ballistic.ticks, dt_ms, s.wingsuit.signal, !s.on_ground),
-        ms_in_air: t.air_counter(!s.on_ground, dt_ms),
+        ms_to_land: t.land_counter(s.ballistic.ticks, dt_ms, s.wingsuit.signal, s.bln_in_air()),
+        ms_in_air: t.air_counter(s.bln_in_air(), dt_ms),
         vignettes: Vignettes {
             oxygen: sv.vignette_oxygen,
             temperature: sv.vignette_temperature,
             health: sv.vignette_health,
         },
+        oxygen_tank: OxygenTank { level: sv.oxygen_tank, use_requested: sv.oxygen_use_requested },
         event_ended_by_death: ev.ended_by_death,
         avalanche: avalanche_msg(s),
         board_particle: s.board_particle.enabled,
@@ -293,6 +310,70 @@ pub struct SpeechStep {
     pub rider_dead: Option<ssx_physics::death::RiderDead>,
     pub death_timer_end: bool,
     pub flushed: [Option<ssx_physics::scoring::BanksFlushed>; 5],
+    pub advice: [Option<(Advice, u32)>; MAX_ADVICE],
+    pub collisions: [Option<CollisionMsg>; MAX_COLLISIONS],
+    pub splits: u32,
+    pub rivals: RivalsMade,
+    pub progress: RivalsProgress,
+    pub passing: Passes,
+    pub generic: GenericSfx,
+}
+
+use ssx_assets::sfx::speech::game::{CollisionMsg, PassingMsg};
+use ssx_assets::sfx::speech::hazard::Advice;
+use ssx_assets::sfx_game::generic::{GenericLoop, GenericSfxMsg};
+use ssx_physics::event::MAX_RACERS;
+
+pub type RivalsMade = [Option<(u32, u32)>; MAX_RACERS];
+
+pub type RivalsProgress = [Option<(u32, f32)>; MAX_RACERS];
+
+pub type Passes = [Option<PassingMsg>; MAX_PASSING];
+
+// PORT(choice): one audio frame keeps at most 16 of the player's collision messages that the speech acts on (the steps
+// since the last frame together); further ones are dropped with a warning. The original handles each when the boarder
+// component sends it (one per update for the frame's impact, one per `collision` post), without a queue; the port's
+// slow frame gathers several steps, and a mod's objectives could post without end.
+pub const MAX_COLLISIONS: usize = 16;
+
+pub type GenericSfx = [Option<GenericSfxMsg>; MAX_GENERIC_SFX];
+
+// PORT(choice): one audio frame keeps at most 16 of the player's generic sound messages (title update 3.02's
+// 0xA86D49FD, the steps since the last frame together); further ones are dropped with a warning. The original sends
+// each to the board SFX object's receiver (0x8305F860 → 0x830C71A8) when the boarder component makes it, without a
+// queue: one per post and one per update at most (Mount Eddie's fireworks: a few in a frame); the port's slow frame
+// gathers several steps, and a mod's objectives could post without end.
+pub const MAX_GENERIC_SFX: usize = 16;
+
+// PORT(choice): one audio frame keeps at most 16 of the rivals' passing messages (at most one per racer and step, the
+// steps since the last frame together); further ones are dropped with a warning. The original handles each when the
+// rival's component sends it, without a queue; the port's slow frame gathers several steps.
+pub const MAX_PASSING: usize = 16;
+
+fn add_into<T: Copy, const N: usize>(into: &mut [Option<T>; N], items: impl Iterator<Item = T>) -> usize {
+    let mut dropped = 0;
+    for a in items {
+        match into.iter_mut().find(|s| s.is_none()) {
+            Some(slot) => *slot = Some(a),
+            None => dropped += 1,
+        }
+    }
+    dropped
+}
+
+// PORT(choice): one audio frame keeps at most 16 of the helicopter's hazard posts (the steps since the last frame
+// together); further ones are dropped with a warning. The original handles each post when the objective runs it
+// (0x824DC1D0 → 0x8312E458 → the trigger module's handler), without a queue; the track objectives post one per trigger
+// volume entered, at most a few in a frame, and a mod's objectives could post without end.
+pub const MAX_ADVICE: usize = 16;
+
+const DROP_HELI: u32 = ssx_formats::attrib::fnv1(b"DropHeli");
+
+fn heli_advice(posts: &[ssx_physics::session::AudioPost]) -> impl Iterator<Item = (Advice, u32)> + '_ {
+    posts
+        .iter()
+        .filter(|p| p.entity.hash == DROP_HELI)
+        .filter_map(|p| Advice::from_event(p.event.hash).map(|a| (a, p.parameter.hash)))
 }
 
 impl SpeechStep {
@@ -303,12 +384,37 @@ impl SpeechStep {
                     race_start: a.race_start || b.race_start,
                     rider_dead: b.rider_dead.or(a.rider_dead),
                     death_timer_end: a.death_timer_end || b.death_timer_end,
-                    flushed: a.flushed,
+                    splits: a.splits.saturating_add(b.splits),
+                    ..a
                 };
+                let dropped = add_into(&mut m.advice, b.advice.into_iter().flatten());
+                if dropped > 0 {
+                    bevy::log::warn!("speech: {dropped} hazard post(s) over the frame's {MAX_ADVICE} dropped");
+                }
                 for f in b.flushed.into_iter().flatten() {
                     if let Some(slot) = m.flushed.iter_mut().find(|s| s.is_none()) {
                         *slot = Some(f);
                     }
+                }
+                let dropped = add_into(&mut m.collisions, b.collisions.into_iter().flatten());
+                if dropped > 0 {
+                    bevy::log::warn!(
+                        "speech: {dropped} collision message(s) over the frame's {MAX_COLLISIONS} dropped"
+                    );
+                }
+                add_into(&mut m.rivals, b.rivals.into_iter().flatten());
+                for (p, q) in m.progress.iter_mut().zip(b.progress) {
+                    *p = q.or(*p);
+                }
+                let dropped = add_into(&mut m.passing, b.passing.into_iter().flatten());
+                if dropped > 0 {
+                    bevy::log::warn!("speech: {dropped} passing message(s) over the frame's {MAX_PASSING} dropped");
+                }
+                let dropped = add_into(&mut m.generic, b.generic.into_iter().flatten());
+                if dropped > 0 {
+                    bevy::log::warn!(
+                        "sfx: {dropped} generic sound message(s) over the frame's {MAX_GENERIC_SFX} dropped"
+                    );
                 }
                 Some(m)
             }
@@ -316,14 +422,192 @@ impl SpeechStep {
         }
     }
 
-    pub fn new(e: &ssx_physics::session::Execution, s: &RiderState) -> Self {
+    pub fn new(
+        e: &ssx_physics::session::Execution,
+        s: &RiderState,
+        session: &Session,
+        world: &World,
+        objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
+        boarders: &mut BoarderTrack,
+    ) -> Self {
+        let mut advice = [None; MAX_ADVICE];
+        let dropped = add_into(&mut advice, heli_advice(&session.audio_posts));
+        if dropped > 0 {
+            bevy::log::warn!("speech: {dropped} hazard post(s) over a step's {MAX_ADVICE} dropped");
+        }
+        let death_timer_end = e.timer == ssx_physics::death::DeathTimerEvent::EventEnds;
+        let mut collisions = [None; MAX_COLLISIONS];
+        let gathered = boarders.collisions(e, s, session, world, objects, death_timer_end);
+        let dropped = add_into(&mut collisions, gathered.into_iter());
+        if dropped > 0 {
+            bevy::log::warn!("speech: {dropped} collision message(s) over a step's {MAX_COLLISIONS} dropped");
+        }
+        let (rivals, progress, passing) = boarders.rivals(s, session);
+        let mut generic = [None; MAX_GENERIC_SFX];
+        let dropped = add_into(&mut generic, boarders.generic(session, world).into_iter());
+        if dropped > 0 {
+            bevy::log::warn!("sfx: {dropped} generic sound message(s) over a step's {MAX_GENERIC_SFX} dropped");
+        }
         SpeechStep {
             race_start: e.race_start,
             rider_dead: e.rider_dead,
-            death_timer_end: e.timer == ssx_physics::death::DeathTimerEvent::EventEnds,
+            death_timer_end,
             flushed: s.score.flushed,
+            advice,
+            collisions,
+            splits: u32::from(e.event.split.is_some()),
+            rivals,
+            progress,
+            passing,
+            generic,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BoarderTrack {
+    racing: bool,
+    rivals: [RivalAudio; MAX_RACERS],
+    generic: GenericLoop,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum RivalAudio {
+    #[default]
+    Unmade,
+    Without,
+    Made {
+        last: f32,
+    },
+}
+
+impl BoarderTrack {
+    fn collisions(
+        &mut self,
+        e: &ssx_physics::session::Execution,
+        s: &RiderState,
+        session: &Session,
+        world: &World,
+        objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
+        death_timer_end: bool,
+    ) -> Vec<CollisionMsg> {
+        use ssx_assets::sfx::speech::game::{impact_side, tuning::COLLISION_IMPACT};
+        let mut out = Vec::new();
+        if self.race_flag(e.race_start, e.event.results, death_timer_end) {
+            let v = s.impact.impact_velocity;
+            let entity = world.collision.entity(s.collision_entity).and_then(|x| x.audio.as_ref());
+            out.push(CollisionMsg {
+                impact: v.length(),
+                side: impact_side(v.to_array(), s.board_particle.enabled),
+                material: entity.and_then(|a| objects.get(&a.type_name, &a.sub_type)).map(|m| m.collision),
+            });
+            for p in session.audio_posts.iter().filter(|p| p.entity.hash == PLAYER1 && p.event.hash == COLLISION) {
+                out.push(CollisionMsg {
+                    impact: s.player_speed,
+                    side: 4,
+                    material: objects.get("GenericObject", &p.parameter.text).map(|m| m.collision),
+                });
+            }
+        }
+        out.retain(|m| COLLISION_IMPACT <= m.impact);
+        out
+    }
+
+    fn race_flag(&mut self, race_start: bool, results: bool, death_timer_end: bool) -> bool {
+        let racing = self.racing;
+        if race_start {
+            self.racing = true;
+        }
+        if results || death_timer_end {
+            self.racing = false;
+        }
+        racing
+    }
+
+    fn generic(&mut self, session: &Session, world: &World) -> Vec<GenericSfxMsg> {
+        generic_messages(&mut self.generic, world.tuning.executable, &session.audio_posts, session.scripting_updates)
+    }
+
+    fn rivals(&mut self, s: &RiderState, session: &Session) -> (RivalsMade, RivalsProgress, Passes) {
+        let (mut made, mut progress, mut passing) = ([None; MAX_RACERS], [None; MAX_RACERS], [None; MAX_PASSING]);
+        let Some(b) = session.bots.as_ref() else { return (made, progress, passing) };
+        // PORT(choice): a network session's live racers (the slots after the bots) get no component, so no speech
+        // object and no passing lines; the console had no live racers.
+        for (k, bot) in b.bots.iter().enumerate().take(MAX_RACERS) {
+            if !matches!(bot.request.racer_type, 1 | 2) {
+                continue;
+            }
+            let audio = rival_audio(k);
+            let race = session.event.racers.get(k).copied().unwrap_or_default();
+            match self.rivals[k].update(bot.request.identity_kind(), race.descent_lead) {
+                RivalStep::Made => made[k] = Some((audio, bot.request.character)),
+                RivalStep::Updated(passed) => {
+                    progress[k] = Some((audio, race.descent));
+                    if let Some(side) = passed {
+                        let distance = bot.position.distance(s.traj_cached);
+                        add_into(&mut passing, std::iter::once(PassingMsg { rival: audio, side, distance }));
+                    }
+                }
+                RivalStep::Nothing => {}
+            }
+        }
+        (made, progress, passing)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RivalStep {
+    Nothing,
+    Made,
+    Updated(Option<i32>),
+}
+
+impl RivalAudio {
+    fn update(&mut self, kind: u32, gap: f32) -> RivalStep {
+        use ssx_assets::sfx::speech::game::passing_side;
+        match *self {
+            RivalAudio::Unmade if kind == 1 => {
+                *self = RivalAudio::Made { last: 0.0 };
+                RivalStep::Made
+            }
+            RivalAudio::Unmade => {
+                *self = RivalAudio::Without;
+                RivalStep::Nothing
+            }
+            RivalAudio::Without => RivalStep::Nothing,
+            RivalAudio::Made { last } => {
+                let (side, last) = passing_side(gap, last);
+                *self = RivalAudio::Made { last };
+                RivalStep::Updated(side)
+            }
+        }
+    }
+}
+
+fn rival_audio(k: usize) -> u32 {
+    k as u32 + 1
+}
+
+const PLAYER1: u32 = ssx_formats::attrib::fnv1(b"Player1");
+const COLLISION: u32 = ssx_formats::attrib::fnv1(b"collision");
+
+fn generic_messages(
+    state: &mut GenericLoop,
+    exe: ssx_physics::executable::Executable,
+    posts: &[ssx_physics::session::AudioPost],
+    updates: u32,
+) -> Vec<GenericSfxMsg> {
+    let mut out = Vec::new();
+    if !exe.boarder_generic_sfx() {
+        return out;
+    }
+    for update in 0..updates {
+        for p in posts.iter().filter(|p| p.update == update && p.entity.hash == PLAYER1) {
+            out.extend(state.post(p.event.hash, p.parameter.hash, p.rider_position.to_array()));
+        }
+        out.extend(state.frame_end());
+    }
+    out
 }
 
 #[derive(Default)]
@@ -333,15 +617,15 @@ pub struct SpeechTrack {
     finished: bool,
     causes: ssx_physics::death::RiderDead,
     death_sent: bool,
-    last_death: Option<ssx_assets::sfx::speech::game::DeathCauses>,
 }
 
 impl SpeechTrack {
     pub fn respawn(&mut self, sfx: &mut ssx_assets::sfx::SfxEngine) {
         if let Some(sp) = sfx.speech.as_mut() {
-            sp.game.previous_death = self.last_death;
+            sp.restart();
+            sp.rivals_removed();
         }
-        *self = Self { last_death: self.last_death, ..Self::default() };
+        *self = Self::default();
     }
 }
 
@@ -372,25 +656,54 @@ pub struct SpeechInputs<'a> {
     pub input: &'a InputTrack,
     pub r: &'a RideAudio,
     pub t: f32,
+    pub reverse_camera: bool,
+    pub game_vars: &'a LevelGameVars,
+    pub weather: Option<ssx_assets::sfx::speech::game::WeatherMsg>,
+}
+
+pub fn player_game_vars(s: &RiderState, sim_dt: f32, paused: bool) -> ssx_assets::sfx::speech::game_vars::PlayerIn {
+    ssx_assets::sfx::speech::game_vars::PlayerIn {
+        sim_dt,
+        paused,
+        in_air: s.bln_in_air(),
+        wingsuit: s.wingsuit.signal,
+        ticks_to_landing: s.ballistic.ticks,
+        position: s.traj.to_array(),
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LevelGameVars {
+    pub pairs: Vec<(u16, u16)>,
+    pub game_mode: i32,
+    pub sky: (i32, i32),
 }
 
 #[derive(Clone, Debug)]
 pub struct SpeechIn {
     drop_vars: [bool; 3],
-    bots: i32,
     step: SpeechStep,
     scenario: ssx_assets::sfx::speech::game::DeathCauses,
     crashing: bool,
     finished: bool,
     run_end: Option<ssx_physics::event::RunEnd>,
     frame: ssx_assets::sfx::speech::game::SpeechFrame,
+    reverse_camera: bool,
+    game_vars: LevelGameVars,
 }
 
 impl SpeechIn {
+    pub fn posts_run_end(&self, was_finished: bool) -> bool {
+        self.finished && !was_finished && self.run_end.is_some()
+    }
+
+    pub fn finished_now(&self) -> bool {
+        self.finished
+    }
+
     pub fn read(f: SpeechInputs) -> Self {
-        let SpeechInputs { s, world, session, step, input, r, t } = f;
+        let SpeechInputs { s, world, session, step, input, r, t, reverse_camera, game_vars, weather } = f;
         let d = &world.survival;
-        let bots = session.bots.as_ref().map_or(0, |b| b.bots.len() as i32);
         let mut scenario = ssx_assets::sfx::speech::game::DeathCauses::default();
         input.death_scenario(&mut scenario);
         let finished = session.event_ended;
@@ -402,7 +715,7 @@ impl SpeechIn {
             .flatten();
         let sv = &s.survival;
         let course = session.event.setup.course;
-        let (distance, length) = course.map_or((0.0, 0.0), |c| (s.score.descent, c.start_y - c.end_y));
+        let (distance, length) = (s.score.descent, course.map_or(0.0, |c| c.start_y - c.end_y));
         let m = &r.avalanche;
         let frame = ssx_assets::sfx::speech::game::SpeechFrame {
             time: t,
@@ -420,23 +733,27 @@ impl SpeechIn {
             vignette_oxygen: sv.vignette_oxygen,
             internal_temperature: sv.temperature,
             in_shade: false,
-            airborne: !s.on_ground,
+            jumped: r.jumped,
+            landed: r.lands.len(),
             avalanche: (m.mass > 0.0).then_some((m.distance, m.mass, m.speed, m.probe_mass)),
             race_ms: session.event.clock.running.then_some((session.event.clock.seconds * 1000.0) as i32),
             points: s.score.score,
             flight_distance: s.score.flight_distance,
-            bots,
             paused: r.paused,
+            rewind_speed: r.rewind_speed,
+            split_gap: session.event.split_gap,
+            weather,
         };
         Self {
             drop_vars: [d.cold, d.low_oxygen, d.avalanche.avalanche_drop],
-            bots,
             step: *step,
             scenario,
             crashing: r.crashing,
             finished,
             run_end,
             frame,
+            reverse_camera,
+            game_vars: game_vars.clone(),
         }
     }
 }
@@ -462,13 +779,25 @@ pub fn drive_speech(
         if avalanche_drop {
             sp.set_game_var(id::IS_AVALANCHE_DROP, 1);
         }
+        sp.set_game_var(id::GAME_MODE, f.game_vars.game_mode);
+        sp.set_game_var(id::SKY_CONDITION, f.game_vars.sky.0);
+        sp.set_game_var(id::TIME_OF_DAY, f.game_vars.sky.1);
         let a = ssx_physics::avalanche::AvalancheSwitches::default();
         let probability = if matches!(a.tuning_set, 1 | 2) { a.carving_sensitivity } else { 0.0 };
         sp.event_setup(t, probability);
     }
+    for &(var, value) in &f.game_vars.pairs {
+        sp.set_game_var(i32::from(var), i32::from(value));
+    }
     let step = &f.step;
+    for &(audio, character) in step.rivals.iter().flatten() {
+        sp.rival_joined(audio, character);
+    }
+    for &(audio, descent) in step.progress.iter().flatten() {
+        sp.rival_progress(audio, descent);
+    }
     if step.race_start {
-        sp.race_start(t, f.bots);
+        sp.race_start(t);
     }
     if let Some(m) = step.rider_dead {
         track.causes = m;
@@ -484,7 +813,6 @@ pub fn drive_speech(
             ..f.scenario
         };
         sp.death(&c);
-        track.last_death = Some(c);
     }
     if f.crashing != track.crashing {
         track.crashing = f.crashing;
@@ -493,11 +821,23 @@ pub fn drive_speech(
     for m in step.flushed.iter().flatten() {
         sp.trick_message(t, &trick_msg(m));
     }
+    for &(advice, parameter) in step.advice.iter().flatten() {
+        sp.hazard(advice, parameter, f.reverse_camera);
+    }
+    for m in step.collisions.iter().flatten() {
+        sp.collision(m);
+    }
+    for _ in 0..step.splits {
+        sp.split(t);
+    }
+    for m in step.passing.iter().flatten() {
+        sp.passing(m);
+    }
     // TODO(guess): the results request completes in the frame it is sent; settle: the results flow's job queue's runner (`FUN_8241BAE8`) and the job's latency (`FUN_8251DA90` → `FUN_824B23C0`).
     if f.finished && !track.finished {
         log.push(format!("speech: RUN_END {:?}", f.run_end));
         if let Some(end) = &f.run_end {
-            sp.run_end(end, f.bots);
+            sp.run_end(end);
         }
     }
     track.finished = f.finished;
@@ -574,6 +914,7 @@ pub struct SpeechDrop<'a> {
     pub drop: Option<u32>,
     pub deadly_descent: bool,
     pub rng: ssx_assets::sfx::speech::context::SpeechRandom,
+    pub race: ssx_assets::sfx::speech::game::GameInfoRace,
     pub random: ssx_assets::career::random::Source,
     pub lang: SpeechLanguage,
 }
@@ -592,6 +933,7 @@ impl SpeechDrop<'_> {
             kind: self.kind,
             deadly_descent: self.deadly_descent,
             rng: self.rng,
+            race: self.race,
             random: self.random,
             drop_info: self
                 .drop
@@ -783,6 +1125,35 @@ mod tests {
     use super::SpeechStep;
 
     #[test]
+    fn the_rewind_test_holds_until_the_replay_runs_at_normal_speed() {
+        use ssx_physics::rewind::{RewindState as S, RewindStep};
+        let step = |state: S, active: bool, speed: f32, stopped_at_start: bool| RewindStep {
+            physics: !active,
+            next_dilation: 1.0,
+            active,
+            terminating: false,
+            speed,
+            stopped_at_start,
+            state,
+            delta_ticks: 2.0,
+        };
+        for (s, want) in [
+            (step(S::Idle, false, 0.0, false), false),
+            (step(S::PreRewind, false, 0.0, false), false),
+            (step(S::Abort, false, 0.0, false), false),
+            (step(S::Enter, true, -0.203, false), true),
+            (step(S::Rewinding, true, -1.0, false), true),
+            (step(S::Rewinding, true, 0.0, true), true),
+            (step(S::Decelerate, true, -0.01, false), true),
+            (step(S::Accelerate, true, 0.4, false), true),
+            (step(S::Replay, true, 1.0, false), false),
+            (step(S::Accelerate, false, 0.4, false), false),
+        ] {
+            assert_eq!(super::rewinding(&s), want, "{s:?}");
+        }
+    }
+
+    #[test]
     fn a_carried_step_merges_into_the_next() {
         let carried = SpeechStep { race_start: true, death_timer_end: true, ..Default::default() };
         let next = SpeechStep { ..Default::default() };
@@ -790,5 +1161,98 @@ mod tests {
         assert!(m.race_start && m.death_timer_end);
         assert!(SpeechStep::merge(None, None).is_none());
         assert!(SpeechStep::merge(Some(carried), None).is_some());
+    }
+
+    fn post(entity: &str, event: &str, parameter: &str) -> ssx_physics::session::AudioPost {
+        post_in(0, entity, event, parameter)
+    }
+
+    fn post_in(update: u32, entity: &str, event: &str, parameter: &str) -> ssx_physics::session::AudioPost {
+        use ssx_physics::objectives::Name;
+        ssx_physics::session::AudioPost {
+            entity: Name::new(entity),
+            event: Name::new(event),
+            parameter: Name::new(parameter),
+            update,
+            rider_position: ssx_physics::Vec3::new(1.0, 2.0, 3.0),
+        }
+    }
+
+    #[test]
+    fn the_generic_sounds_follow_each_scripting_update() {
+        use super::generic_messages;
+        use ssx_assets::sfx_game::generic::{GenericLoop, GenericMode};
+        use ssx_physics::executable::Executable;
+        let first = [
+            post_in(0, "Player1", "genericSfxLoopEvent", "sfxLoopEventType4"),
+            post_in(0, "DropHeli", "genericSfxEvent", "sfxEventType0"),
+            post_in(1, "Player1", "genericSfxEvent", "sfxEventType4"),
+            post_in(1, "Player1", "genericSfxLoopEvent", "sfxLoopEventType4"),
+        ];
+        for exe in [Executable::DISC, Executable::TITLE_UPDATE_1_02] {
+            assert!(generic_messages(&mut GenericLoop::default(), exe, &first, 2).is_empty());
+        }
+        let exe = Executable::TITLE_UPDATE_3_02;
+        let mut state = GenericLoop::default();
+        let m = generic_messages(&mut state, exe, &first, 2);
+        let got: Vec<_> = m.iter().map(|m| (m.mode, m.id, m.position)).collect();
+        assert_eq!(
+            got,
+            [(GenericMode::LoopStart, 58, [1.0, 2.0, 3.0]), (GenericMode::OneShot, 54, [1.0, 2.0, 3.0])],
+            "the loop held through both updates"
+        );
+        let stop = generic_messages(&mut state, exe, &[], 1);
+        assert_eq!(stop.iter().map(|m| (m.mode, m.id)).collect::<Vec<_>>(), [(GenericMode::LoopStop, 58)]);
+        let late = [post_in(1, "Player1", "genericSfxLoopEvent", "sfxLoopEventType3")];
+        assert_eq!(generic_messages(&mut state, exe, &late, 2).len(), 1);
+        assert!(state.playing());
+    }
+
+    #[test]
+    fn the_helicopters_advice_reaches_the_speech_in_order() {
+        use super::{Advice, MAX_ADVICE, add_into, heli_advice};
+        use ssx_formats::attrib::fnv1;
+        let posts = [
+            post("DropHeli", "adviseOfupcoming", "audUPkicker"),
+            post("Player1", "adviseOfEntered", "audINwingsuit"),
+            post("DropHeli", "moveToLocation", "audGotoChasm"),
+            post("DropHeli", "adviseOfExited", "audEXtrees"),
+        ];
+        let got: Vec<_> = heli_advice(&posts).collect();
+        assert_eq!(got, [(Advice::Upcoming, fnv1(b"audUPkicker")), (Advice::Exited, fnv1(b"audEXtrees"))]);
+        let mut a = SpeechStep::default();
+        assert_eq!(add_into(&mut a.advice, got.iter().copied()), 0);
+        let mut b = SpeechStep::default();
+        add_into(&mut b.advice, [(Advice::Entered, 7)].into_iter());
+        let m = SpeechStep::merge(Some(a), Some(b)).expect("a step");
+        let merged: Vec<_> = m.advice.iter().flatten().map(|x| x.0).collect();
+        assert_eq!(merged, [Advice::Upcoming, Advice::Exited, Advice::Entered]);
+        let mut full = SpeechStep::default();
+        assert_eq!(add_into(&mut full.advice, std::iter::repeat_n((Advice::Entered, 1), MAX_ADVICE + 3)), 3);
+    }
+
+    #[test]
+    fn the_collision_messages_go_out_while_the_race_flag_holds() {
+        let mut b = super::BoarderTrack::default();
+        assert!(!b.race_flag(true, false, false), "the race start's step: not yet");
+        assert!(b.race_flag(false, false, false));
+        assert!(b.race_flag(false, true, false), "the results' step still sends");
+        assert!(!b.race_flag(false, false, false));
+        b.race_flag(true, false, false);
+        assert!(b.race_flag(false, false, true), "the death timer's end");
+        assert!(!b.race_flag(false, false, false));
+    }
+
+    #[test]
+    fn a_characters_racer_makes_its_object_then_reports_its_passes() {
+        use super::{RivalAudio, RivalStep};
+        let mut r = RivalAudio::default();
+        assert_eq!(r.update(1, 5.0), RivalStep::Made);
+        assert_eq!(r.update(1, 5.0), RivalStep::Updated(None), "the first test arms it");
+        assert_eq!(r.update(1, -2.0), RivalStep::Updated(Some(2)));
+        assert_eq!(r.update(1, 3.0), RivalStep::Updated(Some(1)));
+        let mut ghost = RivalAudio::default();
+        assert_eq!(ghost.update(2, 5.0), RivalStep::Nothing);
+        assert_eq!(ghost.update(1, -5.0), RivalStep::Nothing, "latched without an object");
     }
 }

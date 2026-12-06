@@ -107,15 +107,8 @@ const CONTACT_DEPTH: f32 = 0.55;
 const CONTACT_MARGIN: f32 = 1.5;
 pub const CONTACT_LIGHT_MARK: f32 = 1.0;
 
-fn ground_frame(n: Vec3) -> (Vec3, Vec3, Vec3) {
-    let n = n.normalize();
-    let reference = if n.z >= n.x { Vec3::X } else { Vec3::Z };
-    let z = reference.cross(n).normalize();
-    (n.cross(z), n, z)
-}
-
-pub fn contact_cascade(p: Vec3, n: Vec3, depth: f32, (min, max): (Vec3, Vec3), map_size: u32) -> Cascade {
-    let (x, n, z) = ground_frame(n);
+pub fn contact_cascade(p: Vec3, ground: Quat, depth: f32, (min, max): (Vec3, Vec3), map_size: u32) -> Cascade {
+    let (x, n, z) = (ground * Vec3::X, ground * Vec3::Y, ground * Vec3::Z);
     let rotation = Mat4::from_mat3(Mat3::from_cols(x, z, -n).transpose());
     let light_from_world = Mat4::from_translation(Vec3::new(0.0, 0.0, depth)) * rotation * Mat4::from_translation(-p);
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN_POSITIVE));
@@ -220,6 +213,9 @@ pub struct ShadowSettings(pub ShadowQuality);
 
 pub struct GameShadowPlugin;
 
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShadowFitSystems;
+
 impl Plugin for GameShadowPlugin {
     fn build(&self, app: &mut App) {
         let quality = app.world().get_resource::<ShadowSettings>().copied().unwrap_or_default();
@@ -228,19 +224,40 @@ impl Plugin for GameShadowPlugin {
             .add_systems(Update, follow_shadow_settings.run_if(resource_changed::<ShadowSettings>))
             .init_resource::<CharacterBoardJoint>()
             .init_resource::<CharacterAabb>()
-            .init_resource::<DepthBelowSnow>()
             .add_systems(crate::shell::level::LevelStartup, |mut commands: Commands| {
                 commands.spawn(contact_light_components());
             })
             .add_systems(
                 PostUpdate,
-                (tag_character_casters, fit_cascades, fit_character, fit_contact)
+                (lit_views_only, tag_character_casters, fit_cascades, fit_character, fit_contact)
                     .chain()
+                    .in_set(ShadowFitSystems)
                     .after(SimulationLightSystems::UpdateDirectionalLightCascades)
                     .before(SimulationLightSystems::UpdateLightFrusta),
             );
         use crate::render::lighting::fade::{LightingFadeSet, faded};
         app.add_systems(Update, follow_lighting.after(LightingFadeSet).run_if(faded));
+    }
+}
+
+// PORT(choice): only `Camera3d` views keep the lights' cascades. Bevy 0.20 builds cascades for every active camera
+// with a `Projection` (bevy_light 0.20 `build_directional_light_cascades`; `Camera2d` requires an orthographic one),
+// culls every shadow caster against each view's cascade frusta (`check_dir_light_mesh_visibility`, which also marks
+// what they keep visible, so it is extracted), and the terrain filters its parts for each of them
+// (`terrain::path::terrain_views`); bevy_pbr 0.20 copies their lists to the render world (`extract_lights`) but makes
+// shadow views for `Camera3d` views alone (`prepare_lights`' view query, `With<Camera3d>`), so a 2-D camera's
+// cascades are never drawn. The game's 2-D cameras (the level's UI at a resolution scale, the present camera with a
+// render height, the movie, the performance overlay) lose them after Bevy's build and before the frusta are made from
+// them, and the game's fits below are made for `Camera3d` views only. A model view's camera (`crate::model_view`, a
+// `Camera3d` on render layers of its own, which no light shares, so `prepare_lights` makes it no shadow view) loses
+// them too, and no fit is made for it. The console's visibility manager had four
+// views, the camera and its three cascades (`VisManager_SetupFrameViews` 0x82FB66F0; the cascades fitted by
+// FUN_82FC3DC8), and its UI none.
+fn lit_views_only(views: Query<(), crate::model_view::GameCamera3d>, mut lights: Query<&mut Cascades>) {
+    for mut cascades in &mut lights {
+        if cascades.cascades.keys().any(|view| !views.contains(*view)) {
+            cascades.cascades.retain(|view, _| views.contains(*view));
+        }
     }
 }
 
@@ -271,7 +288,6 @@ fn follow_lighting(
 pub fn reset_level(world: &mut World) {
     world.insert_resource(CharacterBoardJoint::default());
     world.insert_resource(CharacterAabb::default());
-    world.insert_resource(DepthBelowSnow::default());
 }
 
 fn tag_character_casters(
@@ -298,7 +314,7 @@ fn tag_character_casters(
 
 #[allow(clippy::too_many_arguments)]
 fn fit_character(
-    cameras: Query<(Entity, &Camera), With<Projection>>,
+    cameras: Query<(Entity, &Camera), crate::model_view::GameCamera3d>,
     mut lights: Query<(&GameCharacterShadow, &mut Cascades, &mut DirectionalLight)>,
     parts: Query<(Entity, &SkinnedMesh, &InheritedVisibility)>,
     transforms: Query<&GlobalTransform>,
@@ -339,41 +355,27 @@ fn fit_character(
     }
 }
 
-fn contact_of(ride: &crate::ride::Ride, depth: f32) -> Option<(Vec3, Vec3, f32)> {
-    use ssx_physics::surface::SNOW_COVERAGE;
-    let s = &ride.state;
-    let g = s.contact.as_ref()?;
-    if ride.rewind_backwards || s.weights[SNOW_COVERAGE] <= 0.0 {
-        return None;
-    }
-    let shift = ride.render.board - s.position;
-    Some((g.contact + shift, g.normal, depth))
+fn contact_of(ride: &crate::ride::Ride) -> Option<(Vec3, Quat, f32)> {
+    let c = ride.render.contact;
+    c.active.then_some((c.position, c.ground, c.depth))
 }
-
-#[derive(Resource, Default)]
-struct DepthBelowSnow(f32);
 
 fn fit_contact(
     ride: Option<Res<crate::ride::Ride>>,
     aabb: Res<CharacterAabb>,
-    mut depth: ResMut<DepthBelowSnow>,
-    cameras: Query<(Entity, &Camera), With<Projection>>,
+    cameras: Query<(Entity, &Camera), crate::model_view::GameCamera3d>,
     mut lights: Query<(&mut Cascades, &mut DirectionalLight), With<GameContactShadow>>,
     map: Res<DirectionalLightShadowMap>,
 ) {
-    if let Some(s) = ride.as_deref().map(|r| &r.state).filter(|s| s.on_ground) {
-        let h = -s.contact.as_ref().map_or(0.0, |g| g.distance);
-        depth.0 = s.surface.snow_depth + h - s.carving.riding_height;
-    }
     let enabled = std::env::var("SSX_CONTACT_SHADOW").map_or(true, |v| v != "off");
-    let contact = ride.as_deref().and_then(|r| contact_of(r, depth.0)).filter(|_| enabled);
+    let contact = ride.as_deref().and_then(contact_of).filter(|_| enabled);
     let fit = contact.zip(aabb.0);
     for (mut cascades, mut directional) in &mut lights {
         if directional.shadow_maps_enabled != fit.is_some() {
             directional.shadow_maps_enabled = fit.is_some();
         }
-        let Some(((p, n, depth), (min, max))) = fit else { continue };
-        let cascade = contact_cascade(p, n, depth, (min, max), map.size as u32);
+        let Some(((p, ground, depth), (min, max))) = fit else { continue };
+        let cascade = contact_cascade(p, ground, depth, (min, max), map.size as u32);
         for (entity, camera) in &cameras {
             if camera.is_active {
                 cascades.cascades.insert(entity, vec![cascade.clone()]);
@@ -383,7 +385,7 @@ fn fit_contact(
 }
 
 pub(crate) fn fit_cascades(
-    cameras: Query<(Entity, &GlobalTransform, &Projection, &Camera)>,
+    cameras: Query<(Entity, &GlobalTransform, &Projection, &Camera), crate::model_view::GameCamera3d>,
     mut suns: Query<(&GameSun, &mut Cascades, Option<&mut CascadeFit>)>,
     settings: Res<ShadowSettings>,
     map: Res<DirectionalLightShadowMap>,
@@ -487,6 +489,26 @@ pub fn shadow_alpha(effect: &str, technique: &str, glow_enable: f32) -> Vec4 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_the_3d_views_keep_cascades() {
+        use bevy::ecs::entity::EntityHashMap;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let level = world.spawn(Camera3d::default()).id();
+        let ui = world.spawn(Camera2d).id();
+        let present = world.spawn(Camera2d).id();
+        let three = || vec![Cascade::default(); 3];
+        let cascades: EntityHashMap<_> = [(level, three()), (ui, three()), (present, three())].into_iter().collect();
+        let light = world.spawn(Cascades { cascades }).id();
+        world.run_system_once(lit_views_only).expect("lit_views_only runs");
+        let kept = &world.get::<Cascades>(light).expect("the light's cascades").cascades;
+        assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [level]);
+        assert_eq!(kept.get(&level).map(Vec::len), Some(3));
+        world.clear_trackers();
+        world.run_system_once(lit_views_only).expect("lit_views_only runs");
+        assert!(!world.entity(light).get_ref::<Cascades>().expect("the light's cascades").is_changed());
+    }
+
     fn pick(cascades: &[Cascade], p: Vec3) -> usize {
         let edge = 0.5 - 2.0 / 1024.0;
         cascades
@@ -536,24 +558,29 @@ mod tests {
 
     #[test]
     fn ground_frame_matches_the_game() {
-        let (x, n, z) = ground_frame(Vec3::new(0.3, 0.9, 0.1));
+        let frame = |n: Vec3| {
+            let q = crate::ride::ground_orientation(n);
+            (q * Vec3::X, q * Vec3::Y, q * Vec3::Z)
+        };
+        let (x, n, z) = frame(Vec3::new(0.3, 0.9, 0.1));
         assert!(x.abs_diff_eq(Vec3::new(-0.0331, -0.0994, 0.9945), 2e-4), "{x}");
         assert!(n.abs_diff_eq(Vec3::new(0.3145, 0.9435, 0.1048), 2e-4), "{n}");
         assert!(z.abs_diff_eq(Vec3::new(-0.9487, 0.3162, 0.0), 2e-4), "{z}");
-        let (x, _, z) = ground_frame(Vec3::new(0.0, 0.8, 0.6));
+        let (x, _, z) = frame(Vec3::new(0.0, 0.8, 0.6));
         assert!(x.abs_diff_eq(Vec3::X, 1e-6) && z.abs_diff_eq(Vec3::new(0.0, -0.6, 0.8), 1e-6));
     }
 
     #[test]
     fn contact_box_matches_the_emulated_fit() {
-        let c = contact_cascade(Vec3::ZERO, Vec3::Y, 0.0, (Vec3::new(-0.5, 0.0, -0.3), Vec3::new(0.5, 1.8, 0.3)), 1024);
+        let up = crate::ride::ground_orientation(Vec3::Y);
+        let c = contact_cascade(Vec3::ZERO, up, 0.0, (Vec3::new(-0.5, 0.0, -0.3), Vec3::new(0.5, 1.8, 0.3)), 1024);
         let q = (c.clip_from_world * Vec4::new(0.3, 0.2, -0.1, 1.0)).truncate();
         let s = CONTACT_MAP_SIZE as f32 / 1024.0;
         let (xc, yc, zn) = (0.3 * 4.0 / 3.0, -0.1 / 0.45, 0.2 / 0.55);
         let expected = Vec3::new(s * xc + s - 1.0, s * yc + 1.0 - s, 1.0 - zn);
         assert!(q.abs_diff_eq(expected, 1e-5), "{q} vs {expected}");
         let (p, n, d) = (Vec3::new(10.0, 20.0, 30.0), Vec3::new(0.2, 0.9, -0.1).normalize(), 0.25);
-        let c = contact_cascade(p, n, d, (p - Vec3::ONE, p + Vec3::ONE), 1024);
+        let c = contact_cascade(p, crate::ride::ground_orientation(n), d, (p - Vec3::ONE, p + Vec3::ONE), 1024);
         let z = |h: f32| (c.clip_from_world * (p + n * (d + h)).extend(1.0)).z;
         assert!((z(0.0) - 1.0).abs() < 1e-5 && z(CONTACT_DEPTH).abs() < 1e-5);
         let recomposed = c.clip_from_cascade * c.world_from_cascade.inverse();

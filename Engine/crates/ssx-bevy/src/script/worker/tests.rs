@@ -47,8 +47,10 @@ impl Host {
             packages: packages(&dir),
             dev: None,
             storage: dir.join("storage"),
+            book: Default::default(),
             server_packages: Vec::new(),
             server_storage: dir.join("server-storage"),
+            files: Default::default(),
         };
         let (tx, rx, done) = spawn(start);
         Host { tx, rx, done, lines: Vec::new(), dir }
@@ -352,8 +354,10 @@ fn a_gamemodes_server_scripts_run_in_the_local_host() {
         packages: vec![gm.clone()],
         dev: None,
         storage: dir.join("storage"),
+        book: Default::default(),
         server_packages: vec![gm],
         server_storage: dir.join("server-storage"),
+        files: Default::default(),
     };
     let (tx, rx, done) = spawn(start);
     let wait = || rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the host answers");

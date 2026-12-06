@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "ssx-map-check"
+path = "src/bin/ssx_map_check.rs"
+
 [dependencies]
 ssx-formats.workspace = true
 ssx-assets = { path = "../ssx-assets", default-features = false, features = ["pipeline"] }

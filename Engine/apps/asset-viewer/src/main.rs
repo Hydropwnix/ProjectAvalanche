@@ -5,7 +5,7 @@ use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::{App, AppExit, DefaultPlugins, PluginGroup, Startup, Vec2, Vec3, Window, WindowPlugin, default};
 use bevy::window::PresentMode;
 use clap::Parser;
-use ssx_bevy::{RenderArgs, WINDOW_SIZE, level, lighting, music, screenshot, sfx};
+use ssx_bevy::{DebugViewArgs, RenderArgs, WINDOW_SIZE, level, lighting, music, screenshot, sfx};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -37,6 +37,9 @@ struct Cli {
 
     #[command(flatten)]
     render: RenderArgs,
+
+    #[command(flatten)]
+    views: DebugViewArgs,
 
     /// Extracted archive root holding cache1/ (vaults) and cache3/ (textures).
     /// Defaults to the ancestor of TRACK_DIR that has them, or
@@ -161,7 +164,12 @@ fn main() -> AppExit {
         );
         return AppExit::error();
     }
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    if let Err(e) = ssx_assets::app_folder::resolved() {
+        ssx_core::eprintln!("error: {e}");
+        return AppExit::error();
+    }
+    match run(cli) {
         Ok(exit) => exit,
         Err(e) => {
             ssx_core::eprintln!("error: {}", ssx_core::text::one_line(e.as_ref()));
@@ -208,7 +216,7 @@ fn run(cli: Cli) -> Result<AppExit> {
         track_dir,
         big_root,
         subdivide: cli.render.subdivide.unwrap_or(ssx_assets::subdiv::GAME_LEVELS as u32),
-        shading: cli.render.shading,
+        shading: level::TerrainShading::Viewer(cli.views.shading),
         objects: !cli.render.no_objects,
         drop: match (&cli.lighting, cli.drop) {
             (Some(name), _) => lighting::DropSelect::Preset(name.clone()),
@@ -227,7 +235,6 @@ fn run(cli: Cli) -> Result<AppExit> {
     let name = data.name.clone();
     let big_root = data.big_root.clone();
     let drop_key = data.lighting.as_ref().map(|l| l.drop_key);
-    let max_boost = data.max_boost();
 
     let mut app = App::new();
     let window = Window {
@@ -239,7 +246,7 @@ fn run(cli: Cli) -> Result<AppExit> {
     app.add_plugins((
         DefaultPlugins
             .set(WindowPlugin { primary_window: Some(window), ..default() })
-            .set(level::render_plugin())
+            .set(ssx_bevy::debug_views::render_plugin())
             .set(level::log_plugin())
             .set(level::task_pool_plugin())
             .disable::<bevy::audio::AudioPlugin>(),
@@ -248,18 +255,18 @@ fn run(cli: Cli) -> Result<AppExit> {
     level::register(
         &mut app,
         level::Registration {
-            wireframe: cli.render.wireframe,
             view_distance: cli.render.view_distance,
             viewer_hud: !cli.no_hud,
             shadow_quality: cli.render.shadow_quality,
             post_levels: cli.render.post_levels(),
         },
     );
+    app.add_plugins(ssx_bevy::debug_views::DebugViewsPlugin { wireframe: cli.views.wireframe });
     level::begin(app.world_mut());
     data.insert(app.world_mut())?;
     app.add_systems(Startup, level::startup_system);
     music::insert(&mut app, big_root.as_deref(), &name, drop_key, cli.screenshot.is_some());
-    sfx::insert(&mut app, big_root.as_deref(), &name, &cli.character, max_boost, cli.screenshot.is_some());
+    sfx::insert(&mut app, big_root.as_deref(), &name, &cli.character, cli.screenshot.is_some());
     if let Some(path) = cli.screenshot {
         app.add_plugins(screenshot::AutoScreenshotPlugin { path, frames: cli.frames });
     }
@@ -302,5 +309,30 @@ fn parse_vec3(s: &str) -> Result<Vec3, String> {
     match parts[..] {
         [x, y, z] => Ok(Vec3::new(x, y, z)),
         _ => Err(format!("expected x,y,z, got {s:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+    use clap::{CommandFactory, Parser};
+
+    use super::Cli;
+
+    #[test]
+    fn help_is_the_usage_and_an_unknown_word_is_refused() {
+        Cli::command().debug_assert();
+        for help in ["--help", "-h"] {
+            let e = Cli::try_parse_from(["asset-viewer", help]).unwrap_err();
+            assert_eq!((e.kind(), e.exit_code()), (ErrorKind::DisplayHelp, 0), "{help}");
+            assert!(e.to_string().contains("--screenshot <OUT.png>"), "{help}: {e}");
+        }
+        let refused: [&[&str]; 3] = [&["--bogus"], &["track", "extra"], &["--ride", "--Help"]];
+        for words in refused {
+            let e = Cli::try_parse_from(std::iter::once("asset-viewer").chain(words.iter().copied())).unwrap_err();
+            assert_eq!((e.kind(), e.exit_code()), (ErrorKind::UnknownArgument, 2), "{words:?}: {e}");
+            let word = words.last().expect("a word");
+            assert!(e.to_string().contains(&format!("'{word}'")), "{words:?}: {e}");
+        }
     }
 }

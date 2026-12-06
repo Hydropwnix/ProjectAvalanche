@@ -131,6 +131,8 @@ jobs:
       # the movie decoder's sandbox probe and the targets that start it (feature `sandbox-probe`), which the workspace's
       # targets above leave out
       - run: cargo clippy -p ssx-movie --all-targets --features sandbox-probe -- -D warnings
+      # the mod tools' shader check (feature `shader-check`, which the workspace's targets above leave out)
+      - run: cargo clippy -p ssx-bevy --features shader-check --bin ssx-shader-check -- -D warnings
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest run --workspace
       - run: cargo test --workspace --doc
@@ -183,6 +185,18 @@ jobs:
       - name: Build
         id: build
         run: cargo build --release -p avalanche-game -p avalanche-launcher -p ssx-movie
+      # the mod tools: `ssx-assets` (mod new, check, pack, install; content ids, export) and the three programs its
+      # `mod check` runs from beside itself (the scripts', the maps' and the shader hooks' checks), in cargo invocations
+      # of their own: the game's and the launcher's features stay resolved as without them, and the shader check's
+      # feature (wgpu's noop backend) is its program's alone
+      - name: Build the mod tools
+        id: tools
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo build --release -p ssx-assets -p ssx-script -p ssx-physics \
+            --bin ssx-assets --bin ssx-script-check --bin ssx-map-check
+          cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check
       # the C runtime is linked statically (Engine/.cargo/config.toml): no program may import the Visual C++ runtime's
       # DLLs (vcruntime140, msvcp140) or the Universal CRT's (ucrtbase, api-ms-win-crt-*)
       - name: No C runtime DLLs
@@ -195,6 +209,22 @@ jobs:
           Split-Path $objdump | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $found = @()
           foreach ($exe in "project-avalanche", "avalanche-game", "avalanche-movie") {
+            $dlls = & $objdump -p "target/release/$exe.exe" | Select-String "DLL Name:" |
+              ForEach-Object { ($_.Line -split "DLL Name:")[1].Trim() }
+            if ($LASTEXITCODE -ne 0 -or -not $dlls) { "llvm-objdump read no imports of $exe.exe"; exit 1 }
+            "$exe.exe imports: $($dlls -join ', ')"
+            $found += $dlls | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt-)' } |
+              ForEach-Object { "$exe.exe imports $_" }
+          }
+          if ($found) { $found; exit 1 }
+      - name: No C runtime DLLs in the mod tools
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          rustup component add llvm-tools
+          $objdump = Join-Path (rustc --print sysroot) "lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-objdump.exe"
+          $found = @()
+          foreach ($exe in "ssx-assets", "ssx-script-check", "ssx-map-check", "ssx-shader-check") {
             $dlls = & $objdump -p "target/release/$exe.exe" | Select-String "DLL Name:" |
               ForEach-Object { ($_.Line -split "DLL Name:")[1].Trim() }
             if ($LASTEXITCODE -ne 0 -or -not $dlls) { "llvm-objdump read no imports of $exe.exe"; exit 1 }
@@ -241,9 +271,20 @@ jobs:
           for exe in project-avalanche avalanche-game avalanche-movie; do
             if grep -aq SSX_DEV_MASTER "target/release/$exe.exe"; then echo "$exe.exe carries the development master's switch"; exit 1; fi
           done
+      - name: No development master in the mod tools
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: bash
+        run: |
+          if { cargo tree -e features,normal,build -p ssx-assets -p ssx-script -p ssx-physics
+               cargo tree -e features,normal,build -p ssx-bevy --features shader-check; } | grep -q dev-master; then
+            echo "a mod tool's build turns on ssx-core/dev-master"; exit 1
+          fi
+          for exe in ssx-assets ssx-script-check ssx-map-check ssx-shader-check; do
+            if grep -aq SSX_DEV_MASTER "target/release/$exe.exe"; then echo "$exe.exe carries the development master's switch"; exit 1; fi
+          done
       - name: Package
         id: package
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
         shell: pwsh
         run: |
           $dist = "../dist/ProjectAvalanche"
@@ -251,9 +292,17 @@ jobs:
           Copy-Item target/release/project-avalanche.exe "$dist/Project Avalanche.exe"
           Copy-Item target/release/avalanche-game.exe "$dist/avalanche-game.exe"
           Copy-Item target/release/avalanche-movie.exe "$dist/avalanche-movie.exe"
+          # the mod tools, beside the game: ssx-assets finds its three checks beside itself
+          foreach ($exe in "ssx-assets", "ssx-script-check", "ssx-map-check", "ssx-shader-check") {
+            Copy-Item "target/release/$exe.exe" "$dist/$exe.exe"
+          }
           # avalanche-server.exe is built by the dedicated server's job; "Windows package" puts it beside these
           Copy-Item assets/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES.txt"
           Copy-Item assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
+          Copy-Item assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # RecompLauncher's manifest of the game, beside the programs it names (the repository's root; the
+          # launcher's tests check it against the code)
+          Copy-Item ../recomplauncher.json "$dist/recomplauncher.json"
           # the fallback fonts, one copy for the game and the launcher (each file checked against the manifest the
           # programs carry); a test keeps assets/fonts to exactly the set, its license and its manifest
           New-Item -ItemType Directory -Force -Path "$dist/fonts" | Out-Null
@@ -284,6 +333,13 @@ jobs:
 
           HOST starts a multiplayer server on this computer (avalanche-server.exe, next to the launcher; its
           licences are THIRD_PARTY_NOTICES-server.txt) and joins it with the game.
+
+          The mod tools: ssx-assets.exe (mod new, check, pack and install; content ids and export)
+          and the checks its mod check runs from beside it (ssx-script-check.exe, ssx-map-check.exe,
+          ssx-shader-check.exe, and avalanche-movie.exe for a movie; keep them together). They are
+          command-line programs: run them in a terminal in this folder (.\ssx-assets.exe --help);
+          they read the game data the launcher set up. Their licences are THIRD_PARTY_NOTICES-tools.txt. How to make a mod:
+          https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Tools
 
           Extras, Tools starts the asset viewer or a test ride on a single track: development tools,
           not the game and not in this download (asset-viewer.exe, built from the source, next to
@@ -418,7 +474,9 @@ jobs:
         run: |
           cp server/avalanche-server.exe dist/ProjectAvalanche/avalanche-server.exe
           for f in "Project Avalanche.exe" avalanche-game.exe avalanche-movie.exe avalanche-server.exe \
-              THIRD_PARTY_NOTICES.txt THIRD_PARTY_NOTICES-server.txt README.txt fonts; do
+              ssx-assets.exe ssx-script-check.exe ssx-map-check.exe ssx-shader-check.exe \
+              THIRD_PARTY_NOTICES.txt THIRD_PARTY_NOTICES-server.txt THIRD_PARTY_NOTICES-tools.txt README.txt \
+              recomplauncher.json fonts; do
             if [ ! -e "dist/ProjectAvalanche/$f" ]; then echo "the package has no $f"; exit 1; fi
           done
           ls -l dist/ProjectAvalanche
@@ -530,6 +588,12 @@ jobs:
       # its own cargo invocation: the game's and the launcher's features stay resolved as without the server
       - name: Build the dedicated server
         run: cargo build --release -p avalanche-server
+      # the mod tools, in invocations of their own (as in the Windows job)
+      - name: Build the mod tools
+        run: |
+          cargo build --release -p ssx-assets -p ssx-script -p ssx-physics \
+            --bin ssx-assets --bin ssx-script-check --bin ssx-map-check
+          cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check
       # the shipped movie decoder carries none of the sandbox probe's attempts (only the check job builds the probe)
       - name: The movie decoder is the shipped one
         run: |
@@ -544,7 +608,12 @@ jobs:
           if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p ssx-movie -p avalanche-server | grep -q dev-master; then
             echo "a release program's build turns on ssx-core/dev-master"; exit 1
           fi
-          for exe in project-avalanche avalanche-game avalanche-movie avalanche-server; do
+          if { cargo tree -e features,normal,build -p ssx-assets -p ssx-script -p ssx-physics
+               cargo tree -e features,normal,build -p ssx-bevy --features shader-check; } | grep -q dev-master; then
+            echo "a mod tool's build turns on ssx-core/dev-master"; exit 1
+          fi
+          for exe in project-avalanche avalanche-game avalanche-movie avalanche-server ssx-assets ssx-script-check \
+              ssx-map-check ssx-shader-check; do
             if grep -aq SSX_DEV_MASTER "target/release/$exe"; then echo "$exe carries the development master's switch"; exit 1; fi
           done
       - name: Package
@@ -553,7 +622,13 @@ jobs:
           mkdir -p "$dist"
           cp target/release/project-avalanche target/release/avalanche-game target/release/avalanche-movie \
             target/release/avalanche-server assets/THIRD_PARTY_NOTICES.txt "$dist/"
+          # the mod tools, beside the game: ssx-assets finds its three checks beside itself
+          cp target/release/ssx-assets target/release/ssx-script-check target/release/ssx-map-check \
+            target/release/ssx-shader-check "$dist/"
           cp assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
+          cp assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # RecompLauncher's manifest of the game, beside the programs it names (as on Windows)
+          cp ../recomplauncher.json "$dist/"
           # the fallback fonts, one copy for the game and the launcher (each file checked against the manifest the
           # programs carry); a test keeps assets/fonts to exactly the set, its license and its manifest
           mkdir -p "$dist/fonts"
@@ -587,6 +662,13 @@ jobs:
 
           HOST starts a multiplayer server on this computer (avalanche-server, next to the launcher; its licences
           are THIRD_PARTY_NOTICES-server.txt) and joins it with the game.
+
+          The mod tools: ssx-assets (mod new, check, pack and install; content ids and export) and
+          the checks its mod check runs from beside it (ssx-script-check, ssx-map-check,
+          ssx-shader-check, and avalanche-movie for a movie; keep them together). They are
+          command-line programs: run them in a terminal in this folder (./ssx-assets --help); they
+          read the game data the launcher set up. Their licences are THIRD_PARTY_NOTICES-tools.txt. How to make a mod:
+          https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Tools
 
           If a start fails, its output is shown under Extras, Output and kept in
           ~/.local/share/project-avalanche/game.log.
@@ -768,6 +850,10 @@ jobs:
             `avalanche-server`, headless (no GPU, sound or display), port 27450 UDP and TCP and 27451 UDP; it takes the
             rules from your own disc image (`setup`), and its README.txt says how to run it (a systemd unit and a Windows
             service note inside). The game's downloads carry it too, for the launcher's HOST.
+
+          The game's downloads also carry the mod tools: `ssx-assets` and the three checks its `mod check` runs
+          (`ssx-script-check`, `ssx-map-check`, `ssx-shader-check`), command-line programs that read the game data the
+          launcher set up (https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Tools).
 
           The launcher, `avalanche-game`, `avalanche-movie` and the `fonts` folder must stay in the same folder. You
           need your own copy of the game: the launcher sets the game data up from an ISO image of your retail Xbox 360

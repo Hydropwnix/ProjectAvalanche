@@ -1,17 +1,19 @@
 use crate::death::{DeathState, DeathTimer, DeathTimerEvent, GameFlowFlags, RiderDead};
 use crate::event::{EventInputs, EventManager, EventUpdate};
 use crate::graph::RiderGraph;
-use crate::rewind::{RecordFlags, RewindBuffer, RewindManager, RewindPad, RewindStep, RewindTuning};
+use crate::rewind::{LiveRewindRule, RecordFlags, RewindBuffer, RewindManager, RewindPad, RewindStep, RewindTuning};
 use crate::rider::{Input, RiderState, StepContext, TrickInput, World, scoring_context, step_with_trigger};
 use crate::triggers::TriggerTracker;
 use crate::{DT_TICKS, TICKS_PER_SECOND};
 
 pub mod bots;
+pub mod camera;
 pub mod dilation;
 pub mod geotags;
 
 pub const LOOP_STEP_S: f32 = DT_TICKS / TICKS_PER_SECOND;
 pub mod heli_jump;
+pub mod read_ahead;
 pub mod recorder;
 pub mod survive;
 pub mod tombstones;
@@ -28,7 +30,7 @@ pub struct Session {
     pub manager: RewindManager,
     pub dilation: f32,
     pub time_dilation: dilation::TimeDilation,
-    pub executed_dilation: (dilation::DilationState, f32),
+    pub executed_dilation: dilation::DilationGameState,
     pub tracker: TriggerTracker,
     pub timer: DeathTimer,
     pub flow: GameFlowFlags,
@@ -44,6 +46,7 @@ pub struct Session {
     pub ui_ghost_clock_ms: u32,
     pub heli_jump: Option<heli_jump::HeliJump>,
     pub tutorial: Option<tutorial::Tutorial>,
+    pub sequence_nis: Option<read_ahead::SequenceNis>,
     pub nis_events: crate::nis_events::NisEvents,
     pub scripts: Option<std::sync::Arc<crate::objectives::LevelScripts>>,
     pub geotags: Option<geotags::GeotagRun>,
@@ -64,14 +67,46 @@ pub struct Session {
     pub rewind_backwards: bool,
     pub named_flag_seed: std::collections::BTreeSet<u32>,
     pub ui_flags: std::collections::BTreeMap<u16, bool>,
-    pub head_pending: bool,
+    pub first_frame: bool,
+    pub frame: Option<FrameHead>,
+    pub last_race_start: bool,
+    pub last_dt: f32,
     pub racer_end: [bool; crate::event::MAX_RACERS],
     pub effects_fresh: bool,
     pub effects_from: usize,
+    pub audio_posts: Vec<AudioPost>,
+    pub scripting_updates: u32,
     pub last_sim_dt_s: f32,
     pub downwash: Option<crate::helicopter::downwash::Downwash>,
     pub presentation: i32,
     pub postfx: ssx_assets::postfx_state::PostFxService,
+    pub camera: camera::CameraActor,
+}
+
+#[derive(Clone, Debug)]
+pub struct AudioPost {
+    pub entity: crate::objectives::Name,
+    pub event: crate::objectives::Name,
+    pub parameter: crate::objectives::Name,
+    pub update: u32,
+    pub rider_position: glam::Vec3,
+}
+
+pub struct RewindRings {
+    buffer: RewindBuffer,
+    camera: camera::CameraRing,
+}
+
+impl RewindRings {
+    pub fn reserve(snapshots: usize) -> std::result::Result<Self, std::collections::TryReserveError> {
+        let buffer = RewindBuffer::with_snapshots(snapshots)?;
+        let camera = camera::CameraActor::reserve_ring(buffer.snapshots())?;
+        Ok(Self { buffer, camera })
+    }
+
+    pub fn snapshots(&self) -> usize {
+        self.buffer.snapshots()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,11 +115,29 @@ pub struct Execution {
     pub dt: f32,
     pub was_alive: bool,
     pub rider_dead: Option<RiderDead>,
+    pub rider_land: Option<f32>,
     pub timer: DeathTimerEvent,
     pub recorded: Option<usize>,
+    pub played: Option<usize>,
+    pub snapshots: usize,
     pub race_start: bool,
     pub event: EventUpdate,
     pub survive: survive::SurviveStep,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pads {
+    pub input: Input,
+    pub tricks: TrickInput,
+    pub r2: f32,
+    pub rewind: RewindPad,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrameHead {
+    pub survive: survive::SurviveStep,
+    pub heli_jump: heli_jump::HeliJumpUpdate,
+    pub heli_jump_error: Option<String>,
 }
 
 impl Default for Session {
@@ -100,7 +153,7 @@ impl Session {
             manager: RewindManager::new(tuning),
             dilation: 1.0,
             time_dilation: dilation::TimeDilation::default(),
-            executed_dilation: (dilation::DilationState::None, 1.0),
+            executed_dilation: dilation::DilationGameState::default(),
             tracker: TriggerTracker::default(),
             timer: DeathTimer::default(),
             flow: GameFlowFlags::default(),
@@ -116,6 +169,7 @@ impl Session {
             ui_ghost_clock_ms: 0,
             heli_jump: None,
             tutorial: None,
+            sequence_nis: None,
             nis_events: crate::nis_events::NisEvents::default(),
             scripts: None,
             geotags: None,
@@ -136,46 +190,47 @@ impl Session {
             named_flag_seed: Default::default(),
             stats: crate::stats::StatsStore::default(),
             stats_record: Default::default(),
-            head_pending: true,
+            first_frame: true,
+            frame: None,
+            last_race_start: false,
+            last_dt: DT_TICKS,
             racer_end: [false; crate::event::MAX_RACERS],
             effects_fresh: true,
             effects_from: 0,
+            audio_posts: Vec::new(),
+            scripting_updates: 0,
             last_sim_dt_s: 0.0,
             downwash: None,
             presentation: 0,
             postfx: ssx_assets::postfx_state::PostFxService::default(),
+            camera: camera::CameraActor::built(),
         }
     }
 
-    pub fn heli_jump_update(
+    pub fn heli_contact_query(
         &mut self,
-        s: &mut crate::rider::RiderState,
-        w: &crate::rider::World,
-        heli: Option<&mut crate::helicopter::Helicopter>,
+        s: &crate::rider::RiderState,
+        heli: Option<&crate::helicopter::Helicopter>,
         nodes: Option<&[String]>,
-    ) -> anyhow::Result<heli_jump::HeliJumpUpdate> {
-        let dt_s = LOOP_STEP_S;
-        let Some(h) = self.heli_jump.as_mut() else { return Ok(heli_jump::HeliJumpUpdate::default()) };
-        h.contact_query(s, heli.as_deref(), nodes);
-        let before = h.intercept;
-        let nis_active = self.flow.nis_active || s.start.is_some();
-        self.update_objectives(s, w, nis_active, dt_s);
-        let effects = self.objectives.as_ref().map_or(&[][..], |o| o.effects.as_slice());
-        let next_dt = DT_TICKS * self.dilation;
-        match self.heli_jump.as_mut() {
-            Some(h) => h.apply_objectives(s, w, &self.event, effects, before, next_dt),
-            None => Ok(heli_jump::HeliJumpUpdate::default()),
+    ) {
+        if let Some(h) = self.heli_jump.as_mut() {
+            h.contact_query(s, heli, nodes);
         }
     }
 
     pub fn executed_time_dilation(&self) -> (bool, bool, f32) {
-        let (state, factor) = self.executed_dilation;
-        (state != dilation::DilationState::None, state == dilation::DilationState::HeliTrick, factor)
+        let g = self.executed_dilation;
+        (g.is_dilating(), g.op.state == dilation::DilationState::HeliTrick, g.factor)
     }
 
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, old: &mut RiderState, w: &World) {
         if let Some(o) = self.objectives.as_mut() {
-            o.restart_level();
+            o.runner.events.reset();
+            o.shut_down_level();
+        }
+        self.restart_controllers(old, w);
+        if let Some(o) = self.objectives.as_mut() {
+            o.load_level_again();
         }
         if let Some(t) = self.tutorial.as_mut() {
             t.message.request(tutorial::HudMessage::READY, 0.0);
@@ -201,7 +256,9 @@ impl Session {
         if let Some(t) = self.tombstones.as_mut() {
             t.reset();
         }
-        (self.head_pending, self.racer_end) = (true, [false; crate::event::MAX_RACERS]);
+        self.camera.rebuild();
+        (self.first_frame, self.frame, self.racer_end) = (true, None, [false; crate::event::MAX_RACERS]);
+        (self.last_race_start, self.last_dt) = (false, DT_TICKS);
         self.downwash = None;
         if let Some(h) = self.heli_jump.as_mut() {
             h.restart();
@@ -224,8 +281,11 @@ impl Session {
             t.update(LOOP_STEP_S);
         }
         self.recorder.sample(s.traj, s.score.score);
+        if let Some(b) = self.bots.as_mut() {
+            b.update_racers(bots::FADE_STEP_S, &self.event.racers);
+        }
         self.recorder.after_execution(None);
-        self.score_manager(s, w, self.last_sim_dt_s, rewinding, true)
+        self.score_manager(s, w, self.last_sim_dt_s, (rewinding, None), true)
     }
 
     pub fn update_live_racers(&mut self, now: f64, player: glam::Vec3) {
@@ -240,6 +300,54 @@ impl Session {
 
     pub fn rewinding(&self) -> bool {
         self.buffer.is_active()
+    }
+
+    pub fn apply_rewind_switches(
+        &mut self,
+        sw: &ssx_assets::career::switches::RuleSwitches,
+        rings: Option<RewindRings>,
+    ) -> std::result::Result<(), std::collections::TryReserveError> {
+        if sw.unlimited_rewinds {
+            self.manager.set_live_rule(LiveRewindRule::Unlimited);
+        }
+        self.manager.held_speed = sw.rewind_held_speed.get();
+        let n = sw.rewind_snapshots();
+        if n != self.buffer.snapshots() {
+            let rings = match rings.filter(|r| r.snapshots() == n) {
+                Some(r) => r,
+                None => RewindRings::reserve(n)?,
+            };
+            self.buffer = rings.buffer;
+            self.camera.take_ring(rings.camera);
+        }
+        Ok(())
+    }
+
+    pub fn hand_rider_block<E>(
+        &mut self,
+        e: &Execution,
+        pack: impl FnOnce() -> std::result::Result<ssx_formats::ghost::PoseBlock, E>,
+    ) -> std::result::Result<(), E> {
+        if let Some(slot) = e.recorded {
+            match pack() {
+                Ok(b) => {
+                    self.buffer.set_rider_block(slot, Some(b.clone()));
+                    self.recorder.after_execution(Some(b));
+                }
+                Err(err) => {
+                    self.recorder.block_lost();
+                    return Err(err);
+                }
+            }
+        } else if let Some(slot) = e.played {
+            match self.buffer.played_rider_block(slot, e.rewind.speed) {
+                Some(b) => self.recorder.after_execution(Some(b)),
+                None => self.recorder.block_lost(),
+            }
+        } else {
+            self.recorder.after_execution(None);
+        }
+        Ok(())
     }
 
     pub fn seed_named_flags(&mut self, keys: impl IntoIterator<Item = u32>) {

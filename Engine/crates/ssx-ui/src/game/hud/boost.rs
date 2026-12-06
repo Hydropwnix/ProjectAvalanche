@@ -64,6 +64,10 @@ impl BoostNotification {
 }
 
 impl Component for BoostNotification {
+    fn view_gone(&mut self) {
+        *self = Self { hidden: self.hidden, ..Self::default() };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -109,7 +113,7 @@ impl BoostNotification {
         self.count = 0;
         let boosts = env.values.boosts(id::BOOST_NOTIFICATION).to_vec();
         for b in boosts.iter().take(self.loaders.len()) {
-            if b.id != -1 {
+            if b.gear_type != -1 {
                 let l = &mut self.loaders[self.count];
                 l.invoke(cx, "LoadImage", &[Value::str(&b.image)]);
                 self.count += 1;
@@ -166,5 +170,29 @@ impl BoostNotification {
             env.nav_events.push("boostnotification_disable".into());
             self.hidden = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::hud::with_hud;
+
+    #[test]
+    fn a_view_gone_keeps_the_disable_event() {
+        with_hud(&["boosts"], |cx, env| {
+            let dt = 1.0 / 30.0;
+            let mut b = BoostNotification::default();
+            let c = Clip::resolve(cx, "_level0.boosts").expect("the placed instance");
+            b.bind(cx, env, "db_hud_boostnotification", c.clone());
+            (b.built, b.hidden, b.container_animating) = (true, true, true);
+            b.view_gone();
+            b.update(cx, env, dt);
+            assert!(env.nav_events.is_empty(), "nothing while no view is bound");
+            b.bind(cx, env, "db_hud_boostnotification", c);
+            b.update(cx, env, dt);
+            b.update(cx, env, dt);
+            assert_eq!(*env.nav_events, ["boostnotification_disable"]);
+        });
     }
 }

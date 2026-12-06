@@ -103,7 +103,7 @@ pub struct Rider {
     pub cost: i64,
     pub locked: bool,
     pub default: bool,
-    pub unk_940b9b22: i64,
+    pub score: i64,
     pub stat_bonuses: Vec<(i32, u8)>,
     pub portrait: String,
     pub description: String,

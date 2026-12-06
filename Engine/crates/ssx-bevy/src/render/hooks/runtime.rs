@@ -165,6 +165,16 @@ impl HookRequest {
         }
     }
 
+    pub fn character(file: &str, text: Arc<str>) -> Self {
+        HookRequest {
+            family: HookFamily::Character,
+            file: file.to_string(),
+            text,
+            always: ["VERTEX_POSITIONS", "VERTEX_NORMALS"].into(),
+            optional: ["VERTEX_UVS_A", "VERTEX_UVS_B", "VERTEX_TANGENTS", "SKINNED"].into(),
+        }
+    }
+
     pub fn sky(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Sky,
@@ -172,6 +182,94 @@ impl HookRequest {
             text,
             always: BTreeSet::new(),
             optional: BTreeSet::new(),
+        }
+    }
+}
+
+pub struct PipelineEntries {
+    pub fragment: &'static str,
+    pub vertex: &'static str,
+    pub prepass_vertex: &'static str,
+    pub prepass_fragment: &'static str,
+}
+
+pub fn specialize(
+    descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+    hash: u64,
+    e: &PipelineEntries,
+) {
+    let Some(flags) = hook_defs(hash) else { return };
+    let with_flags = |defs: &[ShaderDefVal]| {
+        let mut out = defs.to_vec();
+        out.extend(flags.iter().cloned());
+        out
+    };
+    let prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == "PREPASS_PIPELINE"));
+    if prepass {
+        if let Some((shader, _, true)) = variant_shader(hash, e.prepass_vertex) {
+            let defs = with_flags(&descriptor.vertex.shader_defs);
+            if admit(hash, e.prepass_vertex, &defs) {
+                descriptor.vertex.shader = shader;
+                descriptor.vertex.shader_defs = defs;
+            }
+        }
+        if crate::render::gbuffer::is_normal_prepass(descriptor)
+            && let Some((shader, true, _)) = variant_shader(hash, e.prepass_fragment)
+            && let Some(f) = descriptor.fragment.as_mut()
+        {
+            let defs = with_flags(&f.shader_defs);
+            if admit(hash, e.prepass_fragment, &defs) {
+                f.shader = shader;
+                f.shader_defs = defs;
+            }
+        }
+        return;
+    }
+    let (Some((fragment, ..)), Some((vertex, ..)), Some(f)) =
+        (variant_shader(hash, e.fragment), variant_shader(hash, e.vertex), descriptor.fragment.as_mut())
+    else {
+        return;
+    };
+    let fragment_defs = with_flags(&f.shader_defs);
+    let vertex_defs = with_flags(&descriptor.vertex.shader_defs);
+    let (fragment_ok, vertex_ok) = (admit(hash, e.fragment, &fragment_defs), admit(hash, e.vertex, &vertex_defs));
+    if !(fragment_ok && vertex_ok) {
+        return;
+    }
+    f.shader = fragment;
+    f.shader_defs = fragment_defs;
+    descriptor.vertex.shader = vertex;
+    descriptor.vertex.shader_defs = vertex_defs;
+}
+
+pub trait HookedMaterial: Asset {
+    fn hook_wanted(&self) -> Option<&(u64, String)>;
+    fn hook_drawn(&self) -> (Option<u64>, u64);
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64);
+}
+
+pub fn follow_hooks<M: HookedMaterial>(mut seen: Local<u64>, mut materials: ResMut<Assets<M>>) {
+    let now = settled();
+    if now == *seen {
+        return;
+    }
+    *seen = now;
+    let changes: Vec<(AssetId<M>, Option<u64>, u64)> = materials
+        .iter()
+        .filter_map(|(id, m)| {
+            let (hash, key) = m.hook_wanted()?;
+            let d = drawn(*hash, key);
+            let round = d.map_or(0, epoch);
+            (m.hook_drawn() != (d, round)).then_some((id, d, round))
+        })
+        .collect();
+    for (id, d, round) in changes {
+        if let Some(mut m) = materials.get_mut(id) {
+            m.set_hook_drawn(d, round);
         }
     }
 }

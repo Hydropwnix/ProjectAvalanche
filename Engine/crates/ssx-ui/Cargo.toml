@@ -28,6 +28,7 @@ zeroize = { workspace = true, optional = true }
 net = ["dep:ssx-net-join", "dep:ssx-net-proto", "dep:zeroize"]
 
 [dev-dependencies]
+png.workspace = true
 ssx-core = { workspace = true, features = ["dev-master"] }
 
 [lints]

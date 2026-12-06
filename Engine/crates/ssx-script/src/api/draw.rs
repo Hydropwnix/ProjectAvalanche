@@ -1,11 +1,12 @@
 use mlua::Lua;
-use ssx_content::{ContentId, Kind};
+use ssx_content::Kind;
+use ssx_content::live::ImageRef;
 
-use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Param, Ret, Sides, Spec, Ty};
+use super::{ApiError, Arg, Args, COLOUR, Ctx, Need, Param, Ret, Sides, Spec, Ty};
 use crate::host::game::{Align, Draw};
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
-    Spec { name, sides: Sides::Client, api: 1, params, rest: None, returns, any_results: false, call }
+    Spec { name, sides: Sides::Client, api: 1, params, rest: None, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {
@@ -38,7 +39,7 @@ pub static SPECS: &[Spec] = &[
             p("y", XY),
             p("w", WH),
             p("h", WH),
-            p("texture", Ty::Name(NameKind::ContentId)),
+            p("texture", Ty::Str { max: ssx_content::id::MAX_ID_LEN }),
             p("color", Ty::Opt(&COLOUR)),
         ],
         B,
@@ -123,12 +124,18 @@ fn rect(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
 }
 
 fn image(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
-    let texture = a.str(4).ok_or("no texture")?.parse::<ContentId>().map_err(|e| ApiError::Refused(e.to_string()))?;
-    if texture.kind() != Kind::Texture {
-        return Err(format!("{texture} is not a texture id").into());
-    }
-    if !ctx.host()?.lock().game.catalog.ids.contains_key(&texture) {
-        return Err(format!("{texture}: no source provides it").into());
+    let texture = ImageRef::parse(a.str(4).ok_or("no texture")?).map_err(|e| ApiError::Refused(e.to_string()))?;
+    match &texture {
+        ImageRef::Content(id) if id.kind() != Kind::Texture => return Err(format!("{id} is not a texture id").into()),
+        ImageRef::Content(id) if !ctx.host()?.lock().game.catalog.ids.contains_key(id) => {
+            return Err(format!("{id}: no source provides it").into());
+        }
+        ImageRef::Live(_) if ctx.api < 2 => return Err("a live image needs API level 2".into()),
+        ImageRef::Live(id @ ssx_content::live::LiveId::User { .. }) => super::files::check_user_image(ctx, id)?,
+        ImageRef::Live(id) if !ctx.host()?.lock().game.views.exists(id) => {
+            return Err(format!("{id}: no open view or generated image").into());
+        }
+        _ => {}
     }
     let (w, h) = (f(&a, 2), f(&a, 3));
     let d = Draw::Image { x: f(&a, 0), y: f(&a, 1), w, h, texture, colour: colour(&a, 5, 0xFFFF_FFFF)? };

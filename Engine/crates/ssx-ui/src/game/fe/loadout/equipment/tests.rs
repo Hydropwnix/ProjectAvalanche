@@ -172,7 +172,7 @@ fn rider(key: u32, locked: bool) -> Rider {
         cost: 0,
         locked,
         default: false,
-        unk_940b9b22: 0,
+        score: 0,
         stat_bonuses: Vec::new(),
         portrait: String::new(),
         description: String::new(),
@@ -488,4 +488,57 @@ fn the_low_survival_popup_comes_below_30_without_the_never_show_flag() {
     for score in [-1, 0, 4, 29] {
         assert_eq!(low_survival_body(&mut loc, &values, score), None, "{score}: never show again");
     }
+}
+
+#[test]
+fn a_made_items_refusals_name_the_item() {
+    use ssx_assets::career::profile::ops::CareerError;
+    use ssx_content::item::ItemId;
+    let id = ItemId::parse("kit:item/deck").unwrap();
+    let said = |e: package::PackageError| package::made_reason(&id, e, &|_| None).to_string();
+    assert_eq!(said(package::PackageError::Equipped(0)), "kit:item/deck is equipped (its row 0x00000000)");
+    assert_eq!(said(package::PackageError::NotSellable(3)), "kit:item/deck cannot be sold (its row 0x00000003)");
+    assert_eq!(said(CareerError::NotOwned(7).into()), "kit:item/deck is not owned (its row 0x00000007)");
+    assert_eq!(said(package::PackageError::InRide), package::PackageError::InRide.to_string());
+}
+
+#[test]
+fn refusals_name_riders_and_items_by_content_id() {
+    use package::PackageError as E;
+    use ssx_assets::career::profile::ops::CareerError;
+    let name = |k: u32| match k {
+        0x405D_C1D5 => Some("ssx:character/elise".to_string()),
+        0x0000_0011 => Some("ssx:board/sunset".to_string()),
+        _ => None,
+    };
+    let named = |e: E| e.named(&name);
+    assert_eq!(
+        named(E::RiderNotOffered(0x405D_C1D5)),
+        "the rider ssx:character/elise is not offered: locked, and neither owned nor unlocked in the profile"
+    );
+    assert_eq!(
+        E::RiderNotOffered(0x405D_C1D5).to_string(),
+        "the rider 0x405dc1d5 is not offered: locked, and neither owned nor unlocked in the profile"
+    );
+    assert_eq!(
+        named(E::OtherRider { item: 0x11, rider: 0x405D_C1D5 }),
+        "ssx:board/sunset is locked to the rider ssx:character/elise, not the equipped one"
+    );
+    assert_eq!(
+        named(E::NotABase { key: 0x11, kind: 3 }),
+        "ssx:board/sunset is of kind 3: an item is made from a suit, a board or gear"
+    );
+    assert_eq!(named(CareerError::AlreadyOwned(0x11).into()), "ssx:board/sunset is owned already");
+    assert_eq!(
+        named(CareerError::XpNotRaised { rider: 0x405D_C1D5, xp: 10, wanted: 5 }.into()),
+        "rider ssx:character/elise: XP only grows (10 now, 5 asked)"
+    );
+    assert_eq!(named(CareerError::UnknownRider(0x11).into()), "ssx:board/sunset is not a rider");
+    assert_eq!(named(CareerError::UnknownRider(0x99).into()), "no rider has the key 0x00000099");
+    let id = ssx_content::item::ItemId::parse("kit:item/deck").unwrap();
+    let made = package::made_reason(&id, E::OtherRider { item: 2, rider: 0x405D_C1D5 }, &name).to_string();
+    assert_eq!(
+        made,
+        "kit:item/deck (its row 0x00000002) is locked to the rider ssx:character/elise, not the equipped one"
+    );
 }

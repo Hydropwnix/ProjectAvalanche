@@ -7,28 +7,28 @@ end
 declare extern type LatentHandle with
 end
 
-type NetValue = nil | boolean | number | string | Element | { [any]: any }
-type BindableKey = "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f10" | "f11" | "f12" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "num_0" | "num_1" | "num_2" | "num_3" | "num_4" | "num_5" | "num_6" | "num_7" | "num_8" | "num_9" | "num_add" | "num_sub" | "num_mul" | "num_div" | "num_dec" | "b" | "m" | "o" | "p" | "u" | "," | "." | "/" | ";" | "'" | "[" | "]" | "-" | "=" | "`" | "\\" | "insert" | "pause" | "scroll"
-type LatentStatus = { total: number, sent: number, percent: number }
-type Vec3 = { x: number, y: number, z: number }
-type RiderState = { name: string, position: Vec3, velocity: Vec3?, speed: number?, air: boolean?, grind: boolean?, trick: string?, score: number?, health: number?, finished: boolean?, isLocal: boolean }
-type Instance = { mode: string, drop: string, state: "lobby" | "countdown" | "running" | "results", clock: number }
-type Standing = { rider: Element?, name: string, place: number, value: number, finished: boolean }
-type ContentInfo = { id: string, kind: string, source: string, layer: string }
-type InstanceInfo = { id: number, mode: string, drop: string, state: "lobby" | "loading" | "countdown" | "running" | "results", round: number, clock: number }
-type ServerStanding = { rider: Element?, name: string, place: number, state: "racing" | "finished" | "failed" | "left" | "invalidated", clock: number, points: number, split: number? }
-type ServerRiderState = { name: string, number: number, progress: "joined" | "dressed" | "loaded" | "ready" | "away", status: "joining" | "loading" | "intro" | "riding" | "away" | "spectating" | "finished", ping: number, position: Vec3?, velocity: Vec3?, speed: number?, split: number?, clock: number?, points: number?, finished: boolean }
-type MarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean? }
-type ServerMarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean?, instance: Element? }
-type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean? }
-type OnClientResourceStartHandler = () -> ()
-type OnClientResourceStopHandler = () -> ()
-type OnClientElementDataChangeHandler = (key: string, old: NetValue, new: NetValue) -> ()
-type OnClientRenderHandler = () -> ()
-type OnClientKeyHandler = (key: BindableKey, down: boolean) -> ()
-type OnClientRiderLandHandler = (airTime: number, bail: boolean) -> ()
-type OnClientTrickHandler = (name: string, points: number) -> ()
-type OnClientMarkerHitHandler = (rider: Element, forward: boolean) -> ()
+export type NetValue = nil | boolean | number | string | Element | { [any]: any }
+export type BindableKey = "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f10" | "f11" | "f12" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "num_0" | "num_1" | "num_3" | "num_7" | "num_9" | "num_add" | "num_sub" | "num_mul" | "num_div" | "num_dec" | "b" | "m" | "o" | "p" | "u" | "," | "." | "/" | ";" | "'" | "[" | "]" | "-" | "=" | "`" | "\\" | "insert" | "pause" | "scroll"
+export type LatentStatus = { total: number, sent: number, percent: number }
+export type Vec3 = { x: number, y: number, z: number }
+export type RiderState = { name: string, position: Vec3, velocity: Vec3?, speed: number?, air: boolean?, grind: boolean?, trick: string?, score: number?, health: number?, finished: boolean?, isLocal: boolean }
+export type Instance = { mode: string, drop: string, state: "lobby" | "countdown" | "running" | "results", clock: number }
+export type Standing = { rider: Element?, name: string, place: number, value: number, finished: boolean }
+export type ContentInfo = { id: string, kind: string, source: string, layer: string }
+export type InstanceInfo = { id: number, mode: string, drop: string, state: "lobby" | "loading" | "countdown" | "running" | "results", round: number, clock: number }
+export type ServerStanding = { rider: Element?, name: string, place: number, state: "racing" | "finished" | "failed" | "left" | "invalidated", clock: number, points: number, split: number? }
+export type ServerRiderState = { name: string, number: number, progress: "joined" | "dressed" | "loaded" | "ready" | "away", status: "joining" | "loading" | "intro" | "riding" | "away" | "spectating" | "finished", ping: number, position: Vec3?, velocity: Vec3?, speed: number?, split: number?, clock: number?, points: number?, finished: boolean }
+export type MarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean? }
+export type ServerMarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean?, instance: Element? }
+export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean? }
+export type OnClientResourceStartHandler = () -> ()
+export type OnClientResourceStopHandler = () -> ()
+export type OnClientElementDataChangeHandler = (key: string, old: NetValue, new: NetValue) -> ()
+export type OnClientRenderHandler = () -> ()
+export type OnClientKeyHandler = (key: BindableKey, down: boolean) -> ()
+export type OnClientRiderLandHandler = (airTime: number, bail: boolean) -> ()
+export type OnClientTrickHandler = (name: string, points: number) -> ()
+export type OnClientMarkerHitHandler = (rider: Element, forward: boolean) -> ()
 
 declare root: Element
 declare resourceRoot: Element
@@ -79,7 +79,7 @@ declare function getRiderState(rider: Element): RiderState?
 declare function getInstance(): Instance?
 declare function getStandings(): { Standing }
 declare function getContent(id: string): ContentInfo?
-declare function listContent(kind: "texture" | "model" | "object" | "material" | "character" | "gear" | "board" | "anim" | "track" | "drop" | "event" | "lighting" | "sky" | "postfx" | "particles" | "sound" | "music" | "movie" | "ui" | "font" | "string" | "tuning" | "scoring" | "script" | "marker" | "map" | "gamemode" | "trick"): { string }
+declare function listContent(kind: "texture" | "model" | "object" | "material" | "character" | "gear" | "board" | "anim" | "track" | "drop" | "event" | "lighting" | "sky" | "postfx" | "particles" | "sound" | "music" | "movie" | "ui" | "font" | "string" | "tuning" | "scoring" | "script" | "marker" | "map" | "gamemode" | "trick" | "store" | "peak" | "range" | "ghost"): { string }
 declare function preloadContent(id: string): boolean
 declare function getGroundHeight(x: number, z: number): number?
 declare function createMarker(id: string, position: Vec3, options: MarkerOptions?): Element

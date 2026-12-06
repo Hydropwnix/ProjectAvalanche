@@ -4,6 +4,8 @@ mod camera;
 mod frame;
 mod math;
 
+use camera::{ScreenDisc, stage_point};
+
 pub use math::*;
 
 pub fn level_of_screen(screen: u16) -> Option<u32> {
@@ -144,7 +146,6 @@ pub struct GlobeScene {
     pub pitch: Spring,
     pub yaw: Spring,
     pub focus: u32,
-    pub steering: bool,
     pub stick: (f32, f32),
     pub dpad: f32,
     pub follow_focus: bool,
@@ -206,7 +207,6 @@ impl GlobeScene {
             pitch: Spring::default(),
             yaw: Spring::default(),
             focus: 0,
-            steering: false,
             stick: (0.0, 0.0),
             dpad: 0.0,
             follow_focus: true,
@@ -414,6 +414,59 @@ mod tests {
         assert_eq!(s.pick(&all), None, "before the step the far range lies past the reach");
         assert_eq!(s.camera_range(1.0 / 30.0, true, &all), Some(FAR));
         assert_eq!((s.focus, s.repeat), (FAR, 0.225));
+    }
+
+    fn opacities(s: &GlobeScene) -> Vec<(u32, f32)> {
+        let stage = crate::game::fe::globe::STAGE;
+        let all = Ranges { invalid: vec![], new: vec![] };
+        s.entries(stage, stage.0 / stage.1, &all).iter().map(|e| (e.key, e.opacity)).collect()
+    }
+
+    #[test]
+    fn the_billboards_fade_from_where_the_globe_faces_while_it_turns() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let mut s = range_screen();
+        let rest = opacities(&s);
+        let east = 1.0 - 15f32.to_radians() / 1.586_504;
+        assert!(rest.iter().any(|&(k, o)| k == FOCUS && o == 1.0), "{rest:?}");
+        assert!(rest.iter().any(|&(k, o)| k == EAST && near(o, east)), "{rest:?}");
+        let all = Ranges { invalid: vec![], new: vec![] };
+        s.stick = (1.0, 0.0);
+        for _ in 0..3 {
+            s.camera_range(1.0 / 30.0, true, &all);
+        }
+        let turning = opacities(&s);
+        for &(k, o) in &turning {
+            let r = s.data.range(k).unwrap();
+            let expected =
+                if k == s.focus { 1.0 } else { s.opacity(r.lon_lat[1].to_radians(), r.lon_lat[0].to_radians()) };
+            assert!(near(o, expected.max(0.1)) || near(o, expected), "{k}: {o} against {expected} ({turning:?})");
+        }
+        assert!(turning.iter().any(|&(k, o)| k == WEST && o < 1.0), "{turning:?}");
+        let mut s = range_screen();
+        s.yaw.x = -15f32.to_radians();
+        let facing_east = opacities(&s);
+        let west = 1.0 - 30f32.to_radians() / 1.586_504;
+        assert!(facing_east.iter().any(|&(k, o)| k == EAST && near(o, 1.0)), "{facing_east:?}");
+        assert!(facing_east.iter().any(|&(k, o)| k == WEST && near(o, west)), "{facing_east:?}");
+        assert!(facing_east.iter().any(|&(k, o)| k == FOCUS && o == 1.0), "{facing_east:?}");
+    }
+
+    #[test]
+    fn a_billboards_opacity_has_the_reachs_floor() {
+        let mut s = range_screen();
+        s.pitch.x = 0.0;
+        s.yaw.x = 0.0;
+        let disc = ScreenDisc { centre: [0.0, 0.0], depth: 0.5, reach: 100.0 };
+        let (inside, outside) = ([3.0, 4.0], [30.0, 40.0]);
+        let (lat, lon) = (0.0, 85f32.to_radians());
+        assert!(s.opacity(lat, lon) < 0.1);
+        assert_eq!(s.billboard_opacity(false, &disc, inside, 0.4, lat, lon), 0.1);
+        assert_eq!(s.billboard_opacity(false, &disc, outside, 0.4, lat, lon), s.opacity(lat, lon));
+        assert_eq!(s.billboard_opacity(true, &disc, outside, 0.4, lat, lon), 1.0);
+        assert_eq!(s.billboard_opacity(true, &disc, inside, 0.6, 0.0, 0.0), 0.0);
+        assert_eq!(s.billboard_opacity(false, &disc, inside, 0.6, 0.0, 0.0), 0.0);
+        assert_eq!(s.billboard_opacity(false, &disc, inside, 0.4, 0.0, 0.0), 1.0);
     }
 
     #[test]

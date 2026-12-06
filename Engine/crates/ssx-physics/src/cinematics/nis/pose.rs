@@ -1,6 +1,7 @@
 use glam::{Quat, Vec3};
 use ssx_assets::nis::{
     LayerClock, LayerSource, NisActor, NisClip, NisLayer, ROLE_CAMERA1, ROLE_CHARACTER1, ROLE_GHOST1, ROLE_HELICOPTER1,
+    TARGET_GHOST, TARGET_HELICOPTER,
 };
 use ssx_formats::ant_anim::Pose;
 
@@ -118,6 +119,17 @@ impl IntroState {
             m = compose(m, self.joint_at(ticks, ROLE_HELICOPTER1, j)?);
         }
         Some(m)
+    }
+
+    fn joint_on(&self, root: Rt, ticks: f32, role: i64, joint: &str) -> Rt {
+        let mut m = root;
+        if let Some(chain) = self.assets.nis.rider.chain(joint, "AITrajectory") {
+            for j in chain.iter().rev() {
+                let Some(l) = self.joint_at(ticks, role, j) else { break };
+                m = compose(m, l);
+            }
+        }
+        m
     }
 
     pub fn attached_root(&self, ticks: f32) -> Option<Rt> {
@@ -240,18 +252,19 @@ impl IntroState {
         // TODO(guess): a random camera chooser (the survive intro's go, the heli-pickup outro's, cabin scenes 1 / 2a / 2) shows its first item; the camera's `Feature:RandomValue` (`Seed` 1876900708, the one random value of all 151 random choosers on the disc) is also drawn by `QueryTask_Cam_GetTarget`'s relay of `CameraRandomVector3` into `VEC_CameraTutorialRandomOffset` whenever that query runs; settle: when the query runs and how many draws a `RandomVector3Expression` takes, then the draws before each scene.
         let arm_of = |source: &str| self.joint_at(t, ROLE_CAMERA1, source);
         let traj = match a.tags.attachments.first() {
-            Some(att) if att.target == "ID_NisTargetHelicopter" => {
+            Some(att) if att.target == TARGET_HELICOPTER => {
                 let target = self.heli_joint(t, &att.target_joint).or_else(|| self.heli(t))?;
                 compose(compose(target, rt(att.offset_q, att.offset_t)), inverse(arm_of(&att.source_joint)?))
             }
-            Some(att) => {
-                let mut target = rider;
-                if let Some(chain) = self.assets.nis.rider.chain(&att.target_joint, "AITrajectory") {
-                    for j in chain.iter().rev() {
-                        let Some(l) = self.joint_at(t, ROLE_CHARACTER1, j) else { break };
-                        target = compose(target, l);
-                    }
+            Some(att) if att.target == TARGET_GHOST => match self.ghost() {
+                Some((_, _, root)) => {
+                    let target = self.joint_on(root, t, ROLE_GHOST1, &att.target_joint);
+                    compose(compose(target, rt(att.offset_q, att.offset_t)), inverse(arm_of(&att.source_joint)?))
                 }
+                None => self.unattached_trajectory(t, a)?,
+            },
+            Some(att) => {
+                let target = self.joint_on(rider, t, ROLE_CHARACTER1, &att.target_joint);
                 compose(compose(target, rt(att.offset_q, att.offset_t)), inverse(arm_of(&att.source_joint)?))
             }
             None if self.side_element(&self.side(), a).offset.is_some() => self.toc_trajectory(t, ROLE_CAMERA1)?,
@@ -261,7 +274,15 @@ impl IntroState {
         let eye = compose(traj, local);
         let hfov = self.camera_float(t, "FieldOfView")?;
         let near = self.camera_float(t, "NearClipDistance");
-        Some(NisView { position: eye.1, rotation: eye.0, hfov_deg: hfov, near, trajectory: traj, eye: local })
+        let interest = self.joint_at(t, ROLE_CAMERA1, "Interest")?.1;
+        Some(NisView { position: eye.1, rotation: eye.0, hfov_deg: hfov, near, trajectory: traj, eye: local, interest })
+    }
+
+    fn unattached_trajectory(&self, ticks: f32, a: &NisActor) -> Option<Rt> {
+        if self.side_element(&self.side(), a).offset.is_some() {
+            return self.toc_trajectory(ticks, ROLE_CAMERA1);
+        }
+        self.joint_at(ticks, ROLE_CAMERA1, "Trajectory")
     }
 
     pub fn ghost(&self) -> Option<(&str, f32, Rt)> {
@@ -332,11 +353,12 @@ mod tests {
     use glam::{Quat, Vec3};
     use ssx_assets::anim_graph::LoopFields;
     use ssx_assets::nis::{
-        Blend, Channel, ElementClock, IntroNis, NisActor, NisClip, NisLoop, NisPiece, NisScene, ROLE_CHARACTER1, Rig,
-        Tags,
+        Attachment, Blend, Channel, ElementClock, IntroNis, NisActor, NisClip, NisLoop, NisPiece, NisScene,
+        ROLE_CAMERA1, ROLE_CHARACTER1, ROLE_GHOST1, Rig, TARGET_GHOST, Tags, Window,
     };
     use ssx_formats::ant_anim::{Animation, AnimationInfo, RawAnimation, Skeleton};
 
+    use super::{compose, inverse};
     use crate::nis::{IntroAssets, IntroChoice, IntroState, IntroVariant, SceneOrigin};
 
     fn clip(name: &str, delta_trajectory: bool, keys: &[(i16, Quat, Vec3)]) -> NisClip {
@@ -361,6 +383,49 @@ mod tests {
             num_ticks: f32::from(keys.last().map_or(0, |k| k.0)),
             fps_scale: 1.0,
             delta_trajectory,
+            anim: ssx_assets::anim_clip::ClipData::Disc(Box::new(Animation::Raw(raw))),
+            channels,
+        }
+    }
+
+    fn held_clip(
+        name: &str,
+        end: i16,
+        quats: &[(&str, Quat)],
+        vec3s: &[(&str, Vec3)],
+        floats: &[(&str, f32)],
+    ) -> NisClip {
+        let mut key: Vec<f32> = quats.iter().flat_map(|(_, q)| q.to_array()).collect();
+        key.extend(vec3s.iter().flat_map(|(_, t)| [t.x, t.y, t.z, 0.0]));
+        key.extend(floats.iter().map(|(_, f)| *f));
+        key.resize(4 * (quats.len() + vec3s.len()) + floats.len().next_multiple_of(4), 0.0);
+        let info = AnimationInfo {
+            name: name.into(),
+            codec_type: 0,
+            anim_id: 0,
+            trim_offset: 0.0,
+            end_frame: end as u16,
+            additive: false,
+            channel_to_dof: Default::default(),
+        };
+        let raw = RawAnimation {
+            info,
+            key_times: vec![0, end],
+            quat_count: quats.len() as u32,
+            vec3_count: vec3s.len() as u32,
+            float_count: floats.len() as u32,
+            cycle: false,
+            data: [key.as_slice(), key.as_slice()].concat(),
+        };
+        let channels = (quats.iter().enumerate().map(|(i, (d, _))| (d.to_string(), Channel::Quat(i))))
+            .chain(vec3s.iter().enumerate().map(|(i, (d, _))| (d.to_string(), Channel::Vec3(i))))
+            .chain(floats.iter().enumerate().map(|(i, (d, _))| (d.to_string(), Channel::Float(i))))
+            .collect();
+        NisClip {
+            name: name.into(),
+            num_ticks: f32::from(end),
+            fps_scale: 1.0,
+            delta_trajectory: false,
             anim: ssx_assets::anim_clip::ClipData::Disc(Box::new(Animation::Raw(raw))),
             channels,
         }
@@ -426,6 +491,7 @@ mod tests {
             jump: scene("go", None, actor(go, None), &[]),
             transition_blend: Blend::default_transition(),
             entry_blend: Blend::default_transition(),
+            camera_entry_blend: Blend::cut(),
             branch_out: None,
             bundles: Vec::new(),
             rider: rig("genchar_rig"),
@@ -519,6 +585,87 @@ mod tests {
         assert!(step.distance(exit_step(3.0) - exit_step(1.0)) < 1e-5, "frames 1 → 3: {step}");
     }
 
+    struct GhostShot {
+        nis: IntroNis,
+        ghost: NisActor,
+        griff: (Quat, Vec3),
+        trajectory: (Quat, Vec3),
+        arm: (Quat, Vec3),
+        eye: (Quat, Vec3),
+    }
+
+    fn ghost_shot() -> GhostShot {
+        let toc = Some(("VEC_NisPosition", "QUAT_NisOrientation"));
+        let held = |q: Quat, t: Vec3| [(0, q, t), (200, q, t)];
+        let rider = actor(clip("zoe", false, &held(Quat::IDENTITY, Vec3::new(-2.8, 43.0, -3.4))), toc);
+        let griff = (Quat::from_rotation_y(2.4), Vec3::new(13.1, 35.3, -0.8));
+        let ghost = NisActor {
+            name: "Ghost1".into(),
+            role: ROLE_GHOST1,
+            ..actor(clip("griff", false, &held(griff.0, griff.1)), toc)
+        };
+        let trajectory = (Quat::from_rotation_y(1.1), Vec3::new(13.864, 35.889, -0.267));
+        let arm = (Quat::from_rotation_y(-0.3) * Quat::from_rotation_x(0.1), Vec3::new(0.943, -0.607, 0.09));
+        let eye = (Quat::from_rotation_z(-0.05), Vec3::new(0.0, 0.2, -0.4));
+        let cam00 = held_clip(
+            "cam00",
+            200,
+            &[("Trajectory.q", trajectory.0), ("CameraArm.q", arm.0), ("CameraEye.q", eye.0)],
+            &[("Trajectory.t", trajectory.1), ("CameraArm.t", arm.1), ("CameraEye.t", eye.1)],
+            &[("FieldOfView", 55.0)],
+        );
+        let mut camera = NisActor { name: "Camera1".into(), role: ROLE_CAMERA1, ..actor(cam00, None) };
+        camera.tags.attachments.push(Attachment {
+            window: Window { time: 0.0, duration: 32767.0, always_active: false },
+            target: TARGET_GHOST.into(),
+            source_joint: "CameraArm".into(),
+            target_joint: "AITrajectory".into(),
+            offset_t: [0.0; 3],
+            offset_q: [0.0, 0.0, 0.0, 1.0],
+            blend_in: 0.0,
+        });
+        let go = actor(clip("go", true, &held(Quat::IDENTITY, Vec3::ZERO)), None);
+        let mut ready = scene("ready", Some(200.0), rider, &["BLN_IsNisReadyLoop"]);
+        ready.actors.extend([ghost.clone(), camera]);
+        GhostShot { nis: test_nis(ready, scene("jump", None, go, &[])), ghost, griff, trajectory, arm, eye }
+    }
+
+    fn near(a: (Quat, Vec3), b: (Quat, Vec3)) -> bool {
+        a.1.distance(b.1) < 1e-4 && a.0.dot(b.0).abs() > 1.0 - 1e-6
+    }
+
+    #[test]
+    fn a_camera_on_the_ghost_hangs_on_the_bound_racer() {
+        let shot = ghost_shot();
+        let mut s = state_of(shot.nis, true, vec![usize::MAX], Vec::new());
+        s.advance(2.0);
+        let zoe = s.placed_root().expect("the TOC places the rider");
+        let (q, p) = s.toc_frame(&shot.ghost);
+        let griff = ((q * shot.griff.0).normalize(), p + q * shot.griff.1);
+        assert!(s.ghost().is_some_and(|(_, _, r)| near(r, griff)), "the ghost: its TOC");
+        let view = s.camera(zoe).expect("the camera on the ghost");
+        let trajectory = compose(griff, inverse(shot.arm));
+        assert!(near(view.trajectory, trajectory), "`CameraArm` on Griff's `AITrajectory`: {:?}", view.trajectory);
+        assert!(view.position.distance(compose(trajectory, shot.eye).1) < 1e-4, "the eye: `Trajectory ∘ CameraEye`");
+        assert!(view.position.distance(zoe.1) > 5.0, "not at the rider: {} m", view.position.distance(zoe.1));
+    }
+
+    #[test]
+    fn an_unbound_ghost_camera_keeps_its_clip_trajectory() {
+        let shot = ghost_shot();
+        let mut s = state_of(shot.nis, false, vec![usize::MAX], Vec::new());
+        for _ in 0..3 {
+            s.advance(2.0);
+            let zoe = s.placed_root().expect("the TOC places the rider");
+            assert!(s.ghost().is_none(), "no racer bound: no ghost");
+            let view = s.camera(zoe).expect("the camera's own pose");
+            assert!(near(view.trajectory, shot.trajectory), "the clip's `Trajectory`: {:?}", view.trajectory);
+            let eye = compose(shot.trajectory, shot.eye);
+            assert!(near((view.rotation, view.position), eye), "the eye: `Trajectory ∘ CameraEye`");
+            assert_eq!(view.hfov_deg, 55.0, "the clip's lens");
+        }
+    }
+
     fn cut_to(ready: NisActor, jump: NisActor, jump_clips: Vec<usize>, piece_clips: Vec<usize>) -> IntroState {
         let mut s = intro(ready, jump, jump_clips, piece_clips);
         s.transition();
@@ -526,13 +673,19 @@ mod tests {
     }
 
     fn intro(ready: NisActor, jump: NisActor, jump_clips: Vec<usize>, piece_clips: Vec<usize>) -> IntroState {
-        let nis = IntroNis {
+        let nis = test_nis(scene("ready", Some(200.0), ready, &["BLN_IsNisReadyLoop"]), scene("jump", None, jump, &[]));
+        state_of(nis, false, jump_clips, piece_clips)
+    }
+
+    fn test_nis(ready: NisScene, jump: NisScene) -> IntroNis {
+        IntroNis {
             binding: "nis_binding_test".into(),
             controller: "SF_test".into(),
-            ready: scene("ready", Some(200.0), ready, &["BLN_IsNisReadyLoop"]),
-            jump: scene("jump", None, jump, &[]),
+            ready,
+            jump,
             transition_blend: Blend::cut(),
             entry_blend: Blend::default_transition(),
+            camera_entry_blend: Blend::cut(),
             branch_out: None,
             bundles: Vec::new(),
             rider: rig("genchar_rig"),
@@ -543,14 +696,17 @@ mod tests {
             character_of_interest: false,
             ready_loop: true,
             jump_start: 0.0,
-        };
+        }
+    }
+
+    fn state_of(nis: IntroNis, binds_ghost: bool, jump_clips: Vec<usize>, piece_clips: Vec<usize>) -> IntroState {
         let choice = IntroChoice {
             script: "eventtype_test.lua".into(),
             binding: nis.binding.clone(),
             origin: SceneOrigin::LevelStart,
             locator_alternate: None,
             variant: IntroVariant::Heli,
-            binds_ghost: false,
+            binds_ghost,
         };
         let jump_clip = jump_clips.first().copied().unwrap_or(usize::MAX);
         let assets = Arc::new(IntroAssets {

@@ -51,6 +51,57 @@ pub fn level_purchase_description(loc: &mut Localization, rows: &[[u8; 5]], leve
 }
 
 impl Inventory {
+    pub fn record_images(&self, db: &CareerDb, profile: &Profile, rec: &Record) -> (String, String) {
+        if rec.mystery {
+            return (MYSTERY_ICON.into(), String::new());
+        }
+        let empty = Self::is_empty_item(rec.kind, rec.key, rec.src);
+        let icon = |k: u32| db.descriptions.iter().find(|d| d.key == k).map(|d| d.icon.clone()).unwrap_or_default();
+        let mut asset = icon(rec.descriptions[0]);
+        let mut secondary = icon(rec.descriptions[1]);
+        let package_portrait = db
+            .riders
+            .iter()
+            .find(|r| r.key == rec.descriptions[0])
+            .and_then(|r| r.content.as_ref())
+            .and_then(|c| c.portrait.as_ref())
+            .filter(|p| p.namespace() != ssx_content::BASE_NAMESPACE)
+            .and_then(ssx_assets::content::textures::ui_path_of);
+        // PORT(choice): a package's rider shows its one portrait (a package has no per-suit pictures, and no record
+        // field names them yet); the disc composes the locked picture or the rider in its last suit (jacket + pants
+        // pictures by the suit's look ids, 0x8248D2D0…0x8248D5D0).
+        if let Some(path) = package_portrait {
+            asset = path;
+            secondary.clear();
+        } else if let Some(r) = db.riders.iter().find(|r| r.key == rec.descriptions[0]) {
+            if !rec.owned {
+                asset = format!("{PORTRAIT_LOCKED}{}.dds", r.portrait);
+            } else {
+                let descs = match self.rider_suit(db, profile, r.key) {
+                    Some((suit, 0)) => {
+                        db.items.iter().find(|i| i.key == suit).map(|i| i.descriptions.clone()).unwrap_or_default()
+                    }
+                    Some((suit, _)) => {
+                        profile.generated.get(&suit).map(|g| g.descriptions.to_vec()).unwrap_or_default()
+                    }
+                    None => Vec::new(),
+                };
+                let id =
+                    |k: Option<&u32>| k.and_then(|k| db.descriptions.iter().find(|d| d.key == *k)).map_or(0, |d| d.id);
+                asset = format!("{PORTRAIT_JACKET}{}_top{}.dds", r.portrait, id(descs.first()));
+                secondary = format!("{PORTRAIT_PANTS}{}_bottom{}.dds", r.portrait, id(descs.get(1)));
+            }
+        }
+        if empty {
+            asset = ICON_NONE.into();
+            secondary.clear();
+        } else if asset.is_empty() {
+            asset = ICON_MISSING.into();
+            secondary.clear();
+        }
+        (asset, secondary)
+    }
+
     pub fn ui_item(
         &self,
         db: &CareerDb,
@@ -64,62 +115,18 @@ impl Inventory {
         if rec.mystery {
             u.name = loc.text("TXT_MYSTERY_ITEM_NAME");
             u.description = loc.text("TXT_MYSTERY_ITEM_DESC");
-            u.asset = MYSTERY_ICON.into();
         } else {
             u.name = rec.name.clone();
             u.description = self.perk_description(loc, rec);
-            let icon = |k: u32| db.descriptions.iter().find(|d| d.key == k).map(|d| d.icon.clone()).unwrap_or_default();
-            u.asset = icon(rec.descriptions[0]);
-            u.secondary = icon(rec.descriptions[1]);
-            let package_portrait = db
-                .riders
-                .iter()
-                .find(|r| r.key == rec.descriptions[0])
-                .and_then(|r| r.content.as_ref())
-                .and_then(|c| c.portrait.as_ref())
-                .filter(|p| p.namespace() != ssx_content::BASE_NAMESPACE)
-                .and_then(ssx_assets::content::textures::ui_path_of);
-            // PORT(choice): a package's rider shows its one portrait (a package has no per-suit pictures, and no record
-            // field names them yet); the disc composes the locked picture or the rider in its last suit (jacket + pants
-            // pictures by the suit's look ids, 0x8248D2D0…0x8248D5D0).
-            if let Some(path) = package_portrait {
-                u.asset = path;
-                u.secondary.clear();
-            } else if let Some(r) = db.riders.iter().find(|r| r.key == rec.descriptions[0]) {
-                if !rec.owned {
-                    u.asset = format!("{PORTRAIT_LOCKED}{}.dds", r.portrait);
-                } else {
-                    let descs = match self.rider_suit(db, profile, r.key) {
-                        Some((suit, 0)) => {
-                            db.items.iter().find(|i| i.key == suit).map(|i| i.descriptions.clone()).unwrap_or_default()
-                        }
-                        Some((suit, _)) => {
-                            profile.generated.get(&suit).map(|g| g.descriptions.to_vec()).unwrap_or_default()
-                        }
-                        None => Vec::new(),
-                    };
-                    let id = |k: Option<&u32>| {
-                        k.and_then(|k| db.descriptions.iter().find(|d| d.key == *k)).map_or(0, |d| d.id)
-                    };
-                    u.asset = format!("{PORTRAIT_JACKET}{}_top{}.dds", r.portrait, id(descs.first()));
-                    u.secondary = format!("{PORTRAIT_PANTS}{}_bottom{}.dds", r.portrait, id(descs.get(1)));
-                }
-            }
-            if empty {
-                u.asset = ICON_NONE.into();
-                u.secondary.clear();
-            } else if u.asset.is_empty() {
-                u.asset = ICON_MISSING.into();
-                u.secondary.clear();
-            }
         }
+        (u.asset, u.secondary) = self.record_images(db, profile, rec);
         u.cost = if rec.owned {
             ssx_assets::career::store::purchase::sell_price(rec.cost, self.data.tables.sell_percent)
         } else {
             rec.cost
         };
         u.sort = self.sort_value(db, profile, drop, rec);
-        u.quality = self.record_score(rec);
+        u.quality = self.record_score(db, rec);
         for (k, &(t, v)) in rec.stats[..3].iter().enumerate() {
             u.stats[k] = (t, i64::from(v));
         }
@@ -193,17 +200,34 @@ impl Inventory {
     }
 }
 
+// PORT(choice): a package's added rider (pushed after the disc's riders, not in the `character` class's hash table)
+// follows the class's riders in the packages' order; the console lists only the class's own riders.
+fn riders_in_class_order(db: &CareerDb) -> Vec<&ssx_assets::career::Rider> {
+    let mut riders: Vec<&ssx_assets::career::Rider> = db.riders.iter().collect();
+    riders.sort_by_key(|r| db.rider_order.iter().position(|&k| k == r.key).unwrap_or(usize::MAX));
+    riders
+}
+
+fn rider_shown(key: u32, listed: bool, drop: Option<&DropInfo>) -> bool {
+    let forced = drop.and_then(|d| d.forced(RIDER));
+    let mut shown = match forced {
+        Some(f) => f == key,
+        None => listed,
+    };
+    if listed && drop.is_some_and(|d| d.campaign) {
+        shown = !drop.is_some_and(|d| d.rider_forced) || forced == Some(key);
+    }
+    shown
+}
+
 impl Inventory {
     pub fn fixed_shown(&self, db: &CareerDb, profile: &Profile, drop: Option<&DropInfo>, kind: i64) -> Vec<u32> {
         let owned = |k: u32| self.catalog.entries.get(&k).is_some_and(|e| profile.offered(k, e));
         let forced = drop.and_then(|d| d.forced(kind));
         if kind == RIDER {
-            return db
-                .riders
-                .iter()
-                .filter(|r| r.default || owned(r.key))
-                .filter(|r| forced.is_none_or(|f| f == r.key))
-                .filter(|r| !drop.is_some_and(|d| d.rider_forced) || drop.and_then(|d| d.forced(RIDER)) == Some(r.key))
+            return riders_in_class_order(db)
+                .into_iter()
+                .filter(|r| rider_shown(r.key, r.default || owned(r.key), drop))
                 .map(|r| r.key)
                 .collect();
         }
@@ -420,6 +444,81 @@ impl Inventory {
 mod tests {
     use super::*;
     use crate::game::loc::{Language, Localization};
+
+    fn rider(key: u32) -> ssx_assets::career::Rider {
+        ssx_assets::career::Rider {
+            key,
+            name: String::new(),
+            title: String::new(),
+            display_name: String::new(),
+            cost: 0,
+            locked: false,
+            default: true,
+            score: 0,
+            stat_bonuses: Vec::new(),
+            portrait: String::new(),
+            description: String::new(),
+            round_icon: String::new(),
+            icon: String::new(),
+            content: None,
+        }
+    }
+
+    #[test]
+    fn the_riders_follow_the_class_order() {
+        let db = CareerDb {
+            riders: [0xA, 0xB, 0xC, 0xD].map(rider).to_vec(),
+            rider_order: vec![0xC, 0xA, 0xB],
+            ..Default::default()
+        };
+        let keys: Vec<u32> = riders_in_class_order(&db).iter().map(|r| r.key).collect();
+        assert_eq!(keys, [0xC, 0xA, 0xB, 0xD]);
+    }
+
+    #[test]
+    fn the_rider_list_runs_from_the_highest_score() {
+        let scored = |key: u32, score: i64| ssx_assets::career::Rider { score, ..rider(key) };
+        let db = CareerDb {
+            riders: vec![scored(0xA, 50), scored(0xB, 95), scored(0xC, 70), scored(0xD, 95), scored(0xE, 300)],
+            rider_order: vec![0xD, 0xA, 0xB, 0xC, 0xE],
+            ..Default::default()
+        };
+        let mut inv = Inventory::new(&db);
+        let mut loc = Localization::empty(Language::English);
+        inv.build_lists(&db, &Profile::default(), &mut loc, None, &StoreContext::default(), RIDER);
+        let keys: Vec<u32> = inv.owned_list.iter().map(|u| u.key).collect();
+        assert_eq!(keys, [0xE, 0xD, 0xB, 0xC, 0xA]);
+        let scores: Vec<i64> = inv.owned_list.iter().map(|u| u.quality).collect();
+        assert_eq!(scores, [100, 95, 95, 70, 50], "the score clamped to 0…100");
+    }
+
+    fn drop(campaign: bool, rider_forced: bool, forced_rider: u32) -> DropInfo {
+        DropInfo {
+            event_type: 0,
+            difficulty: 0,
+            required: Vec::new(),
+            weights: Vec::new(),
+            forced: vec![0, 0, 0, 0, 0, forced_rider],
+            campaign,
+            rider_forced,
+        }
+    }
+
+    #[test]
+    fn a_finished_chapters_drop_lists_every_rider() {
+        let zoe = 0x405D_C1D5;
+        let elise = 0x1234;
+        assert!(rider_shown(elise, true, None));
+        assert!(!rider_shown(elise, false, None), "neither default nor owned");
+        assert!(rider_shown(elise, true, Some(&drop(false, false, 0))));
+        assert!(!rider_shown(elise, true, Some(&drop(false, false, zoe))), "a forced rider outside the World Tour");
+        assert!(rider_shown(zoe, false, Some(&drop(false, false, zoe))), "the forced rider, listed or not");
+        assert!(!rider_shown(elise, true, Some(&drop(true, true, zoe))));
+        assert!(rider_shown(zoe, true, Some(&drop(true, true, zoe))));
+        assert!(rider_shown(elise, true, Some(&drop(true, false, zoe))));
+        assert!(rider_shown(zoe, true, Some(&drop(true, false, zoe))));
+        assert!(!rider_shown(elise, false, Some(&drop(true, false, zoe))));
+    }
 
     #[test]
     fn a_mystery_entry_publishes_no_mystery_flag() {

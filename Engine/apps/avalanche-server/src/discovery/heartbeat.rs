@@ -204,6 +204,7 @@ impl Beat {
             contact: self.contact.clone(),
             leaving,
             resources: info.resources,
+            title_update: info.title_update,
         }
     }
 

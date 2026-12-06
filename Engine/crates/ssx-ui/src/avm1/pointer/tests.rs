@@ -266,3 +266,59 @@ fn hit_test_point_forms_and_the_queue_bound() {
     assert_eq!(w.vm.pointer.queue.back(), Some(&mv(9.0, 0.0)), "consecutive moves keep the last");
     assert_eq!(w.vm.pointer.queue.len(), MAX_QUEUED);
 }
+
+#[test]
+fn only_asfunction_links_call_anything() {
+    assert_eq!(asfunction("asfunction:go,a,b"), Some(("go", Some("a,b"))));
+    assert_eq!(asfunction("ASFunction:_root.f"), Some(("_root.f", None)));
+    for refused in ["http://example.com", "https://x", "file:///etc/passwd", "event:x", "asfunction", "", "é"] {
+        assert_eq!(asfunction(refused), None, "{refused}");
+    }
+    assert_eq!(asfunction("asfunctionéx"), None);
+}
+
+fn link_hit(cx: &mut Ctx, _: Value, a: &[Value]) -> Result<Value, super::super::Fault> {
+    let arg = match a.first() {
+        Some(v) => cx.to_string(v)?.to_string(),
+        None => "none".into(),
+    };
+    log(cx, &Value::Undefined, &format!("link.{arg}"));
+    Ok(Value::Undefined)
+}
+
+#[test]
+fn a_links_release_calls_asfunction_and_refuses_the_rest() {
+    let mut lib = empty_lib();
+    let m = crate::display::tests::text_movie(&mut lib);
+    let (mut vm, mut player) = (Vm::new(), Player::new());
+    vm.load_level(&mut lib, &mut player, m, 0);
+    let root = player.levels[&0];
+    let field = player.child_at_depth(root, crate::display::tests::depth(1)).expect("the field");
+    let mut w = World { vm, lib, player };
+    let set_html = |w: &mut World, html: &str| {
+        let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+        let obj = Value::Object(cx.object_for(field));
+        cx.set_member(&obj, "html", Value::Bool(true)).unwrap();
+        cx.set_member(&obj, "htmlText", Value::str(html)).unwrap();
+    };
+    {
+        let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+        let global = Value::Object(cx.vm.global);
+        let list = Value::Object(cx.new_array(Vec::new()));
+        cx.set_member(&global, "log", list).unwrap();
+        let root_obj = Value::Object(cx.object_for(root));
+        let f = Value::Object(cx.new_native(link_hit));
+        cx.set_member(&root_obj, "hit", f).unwrap();
+    }
+    set_html(&mut w, r#"<a href="asfunction:hit,ok">HiHiHi</a>"#);
+    assert_eq!(w.send(&[mv(53.0, 30.0)]), Vec::<String>::new());
+    assert_eq!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Hand, "over a link");
+    assert_eq!(w.send(&[DOWN, UP]), [".link.ok"]);
+    set_html(&mut w, r#"<a href="http://example.com/x">HiHiHi</a>"#);
+    assert_eq!(w.send(&[mv(54.0, 30.0), DOWN, UP]), Vec::<String>::new());
+    let refused = w.vm.diag.counts.get(&("link refused".to_string(), "http://example.com/x".to_string()));
+    assert_eq!(refused, Some(&1));
+    assert_eq!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Hand);
+    w.send(&[mv(5.0, 200.0)]);
+    assert_ne!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Hand);
+}

@@ -139,7 +139,7 @@ pub(crate) fn riders(v: &Vaults) -> Result<Vec<Rider>> {
             cost: r.int(fnv1(b"cost")).unwrap_or(0),
             locked: r.int(0x5650_1F0A) == Some(1),
             default: r.int(0x349E_965B) == Some(1),
-            unk_940b9b22: r.int(0x940B_9B22).unwrap_or(0),
+            score: r.int(0x940B_9B22).unwrap_or(0),
             stat_bonuses,
             portrait: r.text(0x2714_52A4).unwrap_or_default(),
             description: r.text(0x726F_CE94).unwrap_or_default(),

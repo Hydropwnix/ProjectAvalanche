@@ -49,8 +49,9 @@ pub fn pad_presses(
     let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
     let mut out: Vec<(Button, u8)> =
         map.iter().filter(|(k, _)| keys.just_pressed(*k)).map(|&(_, b)| (b, keyboard)).collect();
-    // PORT(choice): F and the right stick's click are the server browser's search (`RAS`), the one key the browser
-    // needs beyond the game's controller map (which maps no stick click); the port's screen, none in the original.
+    // PORT(choice): F and the right stick's click are the search (`RAS`) of the server browser and of a package's list
+    // in the Mods screens, the one key they need beyond the game's controller map (which maps no stick click); the
+    // port's screens, none in the original.
     if search && keys.just_pressed(KeyCode::KeyF) {
         out.push((Button::Ras, keyboard));
     }
@@ -447,5 +448,22 @@ mod tests {
         assert_eq!(presses, []);
         assert_eq!(sticks.take(), [(Button::DpadRight, 0)]);
         assert_eq!(sticks.take(), []);
+    }
+
+    #[test]
+    fn f_is_the_search_only_on_a_screen_with_one() {
+        let mut world = World::new();
+        let mut state: bevy::ecs::system::SystemState<Query<(Entity, &Gamepad)>> =
+            bevy::ecs::system::SystemState::new(&mut world);
+        let pads = state.get(&world).expect("a query of no gamepads");
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::KeyF);
+        keys.press(KeyCode::ArrowDown);
+        let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
+        let slots = PadSlots::default();
+        let on = pad_presses(&keys, &pads, &slots, &mut StickDpad::default(), true);
+        assert_eq!(on, [(Button::DpadDown, keyboard), (Button::Ras, keyboard)]);
+        let off = pad_presses(&keys, &pads, &slots, &mut StickDpad::default(), false);
+        assert_eq!(off, [(Button::DpadDown, keyboard)]);
     }
 }

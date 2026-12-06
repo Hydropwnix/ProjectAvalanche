@@ -84,6 +84,7 @@ pub struct ResultsContext {
     pub bot_scores: Vec<u32>,
     pub event_id: Option<ssx_content::ContentId>,
     pub sim_content_id: Option<String>,
+    pub executable: ssx_physics::executable::Executable,
 }
 
 pub fn bot_scores(_def: &EventDef, bots: Option<&ssx_physics::session::bots::BotRace>) -> Vec<u32> {
@@ -96,17 +97,18 @@ pub fn career_results(
     profile: &mut ssx_assets::career::Profile,
     rules: &ssx_assets::career::Rules,
 ) -> super::hud::results::CareerResults {
-    career_results_with_splits(ctx, r, [0; 4], profile, rules)
+    career_results_with_splits(ctx, r, [0; 4], None, profile, rules)
 }
 
 pub fn career_results_with_splits(
     ctx: &ResultsContext,
     r: &EventResult,
     splits: [u32; 4],
+    rival: Option<&super::values::RivalPanel>,
     profile: &mut ssx_assets::career::Profile,
     rules: &ssx_assets::career::Rules,
 ) -> super::hud::results::CareerResults {
-    use ssx_assets::career::profile::{EventOutcome, update_rider_level};
+    use ssx_assets::career::profile::{EventOutcome, RivalChallenge, update_rider_level};
     let event = ctx.drop_key;
     let rider = rules.riders.get(&ctx.character).copied().unwrap_or(0);
     let first_run = !profile.explore_scores.contains_key(&event);
@@ -127,6 +129,7 @@ pub fn career_results_with_splits(
         splits,
         event_id: ctx.event_id.clone(),
         sim_content_id: ctx.sim_content_id.clone(),
+        rival: rival.map(|p| RivalChallenge { target: p.target, reward: i64::from(p.reward) }),
         ..Default::default()
     };
     let report = profile.apply_result(rules, &outcome);
@@ -137,6 +140,7 @@ pub fn career_results_with_splits(
         r.failed,
         r.geotag_credits,
         r.geotag_count,
+        rival.filter(|_| report.rival_beaten),
     );
     debug_assert_eq!(bonuses.iter().map(|b| b.credits).sum::<i64>(), report.bonus, "the lines sum to the bonus");
     super::hud::results::CareerResults {
@@ -151,7 +155,15 @@ pub fn career_results_with_splits(
         notices: report.notices,
         best_not_kept: report.best_not_kept,
         keep_ghost: report.keep_ghost,
+        rival_beaten: report.rival_beaten,
     }
+}
+
+pub fn rival_challenge(values: &super::values::UiValues, game_mode: i32) -> Option<&super::values::RivalPanel> {
+    if game_mode != 0 {
+        return None;
+    }
+    values.rival(super::fe::globe::RIVAL_PANEL).filter(|p| p.visible)
 }
 
 pub fn results_portrait(
@@ -205,8 +217,6 @@ pub fn post_event_results_with_splits(
     profile: &mut ssx_assets::career::Profile,
     rules: &ssx_assets::career::Rules,
 ) -> Posted {
-    let career = career_results_with_splits(ctx, r, splits, profile, rules);
-    let medal = career.medal.map_or(-1, |m| m as i32);
     // PORT(choice): without a front end the game mode (0x825775C0) comes from the event's name (`exp_` 0, `chapter_` 1,
     // else 3), with one from the launch; in the game the front end's is the game mode.
     let game_mode = if let Some(f) = ui.fe.as_ref() {
@@ -218,6 +228,9 @@ pub fn post_event_results_with_splits(
     } else {
         3
     };
+    let rival = rival_challenge(&ui.values, game_mode).cloned();
+    let career = career_results_with_splits(ctx, r, splits, rival.as_ref(), profile, rules);
+    let medal = career.medal.map_or(-1, |m| m as i32);
     let input = super::hud::results::ResultsInput {
         event_type: ctx.event_type,
         game_mode,
@@ -231,6 +244,7 @@ pub fn post_event_results_with_splits(
         career,
         tutorial: super::fe::globe::TUTORIAL_DROPS.contains(&ctx.drop_key),
         character_pic: ui.fe.as_ref().map_or_else(String::new, |f| results_portrait(&f.career, rules, &ctx.character)),
+        executable: ctx.executable,
     };
     let posted = Posted {
         won: input.career.success,
@@ -272,6 +286,7 @@ impl RideDriver {
             bot_scores: self.session.bots.as_ref().map_or_else(Vec::new, |r| r.scores.clone()),
             event_id: ssx_assets::content::data::events::event_id(&self.event_name),
             sim_content_id: None,
+            executable: self.world.tuning.executable,
         }
     }
 
@@ -355,7 +370,11 @@ impl RideDriver {
         let career = ssx_assets::career::CareerDb::load(big_root).ok();
         let mut feed = HudFeed::new(&opts.character);
         feed.explore.rivals = rivals.clone();
+        if let Some(c) = career.as_ref() {
+            feed.explore.pictures = c.riders.iter().map(|r| (r.title.clone(), r.icon.clone())).collect();
+        }
         feed.rider_titles = rider_titles;
+        let ghosts = RivalGhosts::new(replays, &rivals);
         Ok(RideDriver {
             world,
             rider,
@@ -369,7 +388,7 @@ impl RideDriver {
             event_name,
             results: None,
             rivals,
-            ghosts: RivalGhosts::new(replays),
+            ghosts,
             rules: career.map(|c| {
                 let mut r = c.rules();
                 if let Err(e) = r.load_badge_texts(big_root) {
@@ -509,7 +528,7 @@ mod tests {
             cost: 0,
             locked: false,
             default: false,
-            unk_940b9b22: 0,
+            score: 0,
             stat_bonuses: Vec::new(),
             portrait: String::new(),
             description: String::new(),

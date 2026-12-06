@@ -115,8 +115,9 @@ fn a_failed_start_rolls_everything_back_and_a_restart_is_clean() {
     assert_eq!(out(&h, "roll"), ["clean start"]);
     assert!(start(&h, "roll", "").unwrap_err().contains("already running"));
     let mut future = files_package("future", Side::Server, &[("server/a.luau", "")], toml::Table::new()).unwrap();
-    future.api = 2;
-    assert!(h.start(future).unwrap_err().contains("API level 2"));
+    future.api = ssx_script::api::API_LEVEL + 1;
+    let e = h.start(future).unwrap_err();
+    assert!(e.contains(&format!("API level {}", ssx_script::api::API_LEVEL + 1)), "{e}");
     let cancel = "addEventHandler('onResourceStart', resourceRoot, function() cancelEvent() end)";
     assert!(start(&h, "cancelled", cancel).unwrap_err().contains("cancelled"));
     assert!(h.running().contains(&"roll".to_string()) && !h.running().contains(&"cancelled".to_string()));

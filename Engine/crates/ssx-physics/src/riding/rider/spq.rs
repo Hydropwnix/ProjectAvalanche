@@ -46,6 +46,9 @@ pub(super) fn score(s: &mut RiderState, w: &World, input: &Input, ctx: &ScoringC
         helicopter_interaction: s.heli.helicopter_interaction,
     };
     s.score.update_with(&w.tuning.scoring, &w.props, &inputs, ctx, dt);
+    if ctx.nis_active {
+        return;
+    }
     let gained = &mut s.survival.health_gained_from_tricks;
     crate::survival::health_from_points(&w.tuning.survival, gained, s.score.award, s.score.is_awesome, dt);
     s.press.is_board_press = s.score.is_board_press;
@@ -53,6 +56,7 @@ pub(super) fn score(s: &mut RiderState, w: &World, input: &Input, ctx: &ScoringC
 
 pub(super) fn spq(s: &mut RiderState, w: &World, dt: f32, correct: Option<()>) {
     let t = &w.tuning;
+    let velocity_at_start = s.traj_velocity;
     let in_air = s.bln_in_air();
     let prev_colliding = s.impact.colliding;
     let prev_very_close = s.close.is_very_close;
@@ -160,6 +164,16 @@ pub(super) fn spq(s: &mut RiderState, w: &World, dt: f32, correct: Option<()>) {
     if let Some(e) = impact.collision_entity {
         s.collision_entity = e;
     }
+    s.player_speed_into_terrain =
+        spq_player_speed_into_terrain(s.contact.is_some(), s.ground_normal, velocity_at_start);
+}
+
+pub fn spq_player_speed_into_terrain(ground_ray: bool, ground_normal: Vec3, velocity: Vec3) -> f32 {
+    if !ground_ray {
+        return 0.0;
+    }
+    let n = ground_normal.to_array().map(ssx_formats::vmx::negate);
+    ssx_formats::vmx::max(0.0, ssx_formats::vmx::dot3(velocity.to_array(), n))
 }
 
 pub fn update_player_speed(s: &mut RiderState, in_air: bool) {
@@ -183,20 +197,26 @@ pub(super) fn update_prewind(s: &mut RiderState, w: &World, input: &Input, prewi
         return;
     }
     let classic = s.tricks.classic;
+    let tu3 = w.tuning.executable.classic_prewind_by_the_standard_filter();
     let has_input = has_prewind_input(input, prewind_hold, classic);
     let filter =
         |value: f32, (target, rate): (f32, f32)| (target + (value - target) * (-rate * dt).exp()).clamp(0.0, 1.0);
     let standard = if !in_air && has_input {
         (1.0, accum)
-    } else if input.stick().length() >= 0.5 {
+    } else if input.stick().length() >= 0.5 || (tu3 && classic && input.dpad_held) {
         (0.0, natural)
     } else {
         (0.0, r.prewind_decay_rate_reverse)
     };
-    let classic_target =
-        if !in_air && has_input && input.dpad_held { (1.0, accum) } else { (0.0, r.prewind_decay_rate_reverse) };
-    s.prewind_analog = filter(s.prewind_analog, standard);
-    s.prewind = filter(s.prewind, if classic { classic_target } else { standard });
+    if classic && !tu3 {
+        let classic_target =
+            if !in_air && has_input && input.dpad_held { (1.0, accum) } else { (0.0, r.prewind_decay_rate_reverse) };
+        s.prewind_analog = filter(s.prewind_analog, standard);
+        s.prewind = filter(s.prewind, classic_target);
+    } else {
+        let v = filter(s.prewind, standard);
+        (s.prewind, s.prewind_analog) = (v, v);
+    }
 }
 
 pub fn board_axes(s: &RiderState) -> (Vec3, Vec3) {

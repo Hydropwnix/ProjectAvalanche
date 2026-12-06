@@ -274,7 +274,7 @@ fn gate_view(ride: &crate::ride::Ride, at: GateAt) -> Option<MarkerView> {
 pub(super) fn animate(
     scene: Res<MarkerScene>,
     time: Res<Time<Real>>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&GlobalTransform, crate::model_view::GameCamera3d>,
     mut q: Query<(&MarkerVisual, &mut Transform, &mut Visibility)>,
 ) {
     let t = time.elapsed_secs();

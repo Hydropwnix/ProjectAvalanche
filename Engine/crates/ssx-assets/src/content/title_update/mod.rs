@@ -1,4 +1,5 @@
 mod install;
+mod session;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use ssx_content::path::check_package_path;
 use ssx_formats::tu::{TitleUpdatePackage, TuIdentity, version_text};
 
-pub use install::{InstallTuError, TuInstallReport, TuInstalled, install, install_files, installed_folders};
+pub use install::{
+    InstallTuError, TuInstallReport, TuInstalled, install, install_files, install_into, installed_folders,
+};
+pub use session::{problems, session_state, update_id, verify_installed};
 
 pub const TU_DIR: &str = "Title Updates";
 pub const LIST_FILE: &str = "tu.toml";
@@ -99,6 +103,7 @@ pub struct TuEntry {
     pub name: String,
     pub enabled: bool,
     pub target_version: u32,
+    pub id: [u8; 32],
     pub identity: Option<TuIdentity>,
     pub build_date: BuildDate,
     pub has_patch: bool,
@@ -225,15 +230,15 @@ impl TuSet {
         self.applied.and_then(|i| self.entries.get(i))
     }
 
-    pub fn mounted_root(&self) -> Option<PathBuf> {
-        self.mounted().map(|e| e.root.clone())
+    pub fn mounted_mount(&self) -> Option<crate::data_roots::TitleUpdateMount> {
+        self.mounted().map(|e| crate::data_roots::TitleUpdateMount { root: e.root.clone(), version: e.target_version })
     }
 
     pub fn lines(&self) -> Vec<ssx_core::text::Text> {
         self.line_strings().into_iter().map(ssx_core::text::Text::from).collect()
     }
 
-    pub(super) fn line_strings(&self) -> Vec<String> {
+    pub fn line_strings(&self) -> Vec<String> {
         let mut out = Vec::new();
         for e in &self.entries {
             let state = if e.enabled { "on" } else { "off" };
@@ -283,6 +288,7 @@ fn load_folder(
     let update = TitleUpdatePackage::parse(&bytes).map_err(|e| format!("{}: {e}", package_path.display()))?;
     let target_version = update.target_version().map_err(|e| format!("{}: {e}", package_path.display()))?;
     let (identity, build_date) = BuildDate::identify(&update, retail_header);
+    let id = update_id(&update, target_version);
     let patch = update.patch().is_some();
     let data = root.join("data");
     let ready = !patch || data.is_dir();
@@ -298,6 +304,7 @@ fn load_folder(
         name: name.to_string(),
         enabled,
         target_version,
+        id,
         identity,
         build_date,
         has_patch: patch,
@@ -348,6 +355,14 @@ pub fn folders(tu_root: &Path) -> Vec<String> {
 
 static ACTIVE: RwLock<Option<std::sync::Arc<TuSet>>> = RwLock::new(None);
 
+pub fn folder_mount(root: &Path) -> Result<crate::data_roots::TitleUpdateMount, String> {
+    let path = root.join("package");
+    let bytes = crate::content::dlc::intake::read_file_at_most(&path, MAX_PACKAGE_BYTES)?;
+    let update = TitleUpdatePackage::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let version = update.target_version().map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(crate::data_roots::TitleUpdateMount { root: root.to_path_buf(), version })
+}
+
 pub fn set_active(set: std::sync::Arc<TuSet>) {
     *ACTIVE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(set);
 }
@@ -367,6 +382,7 @@ mod tests {
             name: folder.into(),
             enabled,
             target_version: version,
+            id: [version as u8; 32],
             identity: None,
             build_date: BuildDate::NoDiscHeader,
             has_patch: version >> 8 >= 3,
@@ -387,6 +403,8 @@ mod tests {
         };
         set.choose();
         assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_three"));
+        let mount = set.mounted_mount().expect("one applies");
+        assert_eq!((mount.root, mount.version), (PathBuf::from("tu_three"), 0x0302));
         assert_eq!(set.skipped.len(), 1);
         assert!(set.skipped[0].reason.contains("3.02 is used"), "{}", set.skipped[0].reason);
         set.entries[1].enabled = false;

@@ -74,7 +74,121 @@ pub struct MusicStream {
     starved: Arc<AtomicU64>,
 }
 
+pub trait FrameSource: Send {
+    fn rate(&self) -> u32;
+    fn channels(&self) -> u16;
+    fn frames(&self) -> u64;
+    fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String>;
+}
+
+impl FrameSource for Decoder {
+    fn rate(&self) -> u32 {
+        self.info().rate
+    }
+
+    fn channels(&self) -> u16 {
+        self.info().channels
+    }
+
+    fn frames(&self) -> u64 {
+        self.info().frames
+    }
+
+    fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+        Decoder::next(self, out).map_err(|e| e.to_string())
+    }
+}
+
+pub fn file_source(file: &MusicFile) -> Result<Box<dyn FrameSource>, String> {
+    let dec = Decoder::open(&file.rel, file.read()?, &Limits::music()).map_err(|e| e.to_string())?;
+    if *dec.info() != file.info {
+        return Err(format!("{}: the file changed since it was measured", file.rel));
+    }
+    Ok(Box::new(dec))
+}
+
+pub struct Positioned {
+    src: Box<dyn FrameSource>,
+    head: Vec<f32>,
+    at: u64,
+}
+
+impl Positioned {
+    pub fn new(mut src: Box<dyn FrameSource>, from: f64) -> Result<Self, String> {
+        let (rate, ch) = (src.rate(), usize::from(src.channels()));
+        if rate == 0 || ch == 0 {
+            return Err(format!("a song of {ch} channels at {rate} Hz"));
+        }
+        let at = ((from.max(0.0) * f64::from(rate)).round() as u64).min(src.frames());
+        let (mut skip, mut head) = (at, Vec::new());
+        while skip > 0 {
+            head.clear();
+            if !src.next(&mut head)? {
+                break;
+            }
+            let n = (head.len() / ch) as u64;
+            let drop = skip.min(n);
+            head.drain(..drop as usize * ch);
+            skip -= drop;
+        }
+        Ok(Self { src, head, at })
+    }
+
+    pub fn at(&self) -> u64 {
+        self.at
+    }
+}
+
+impl FrameSource for Positioned {
+    fn rate(&self) -> u32 {
+        self.src.rate()
+    }
+
+    fn channels(&self) -> u16 {
+        self.src.channels()
+    }
+
+    fn frames(&self) -> u64 {
+        self.src.frames()
+    }
+
+    fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+        if !self.head.is_empty() {
+            out.append(&mut self.head);
+            return Ok(true);
+        }
+        self.src.next(out)
+    }
+}
+
 impl MusicStream {
+    pub fn play(name: String, src: Box<dyn FrameSource>) -> Self {
+        let (tx, rx) = queue();
+        let room = Arc::new(Room {
+            queued: AtomicUsize::new(0),
+            waiting: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            worker: OnceLock::new(),
+        });
+        let theirs = room.clone();
+        let label = name.clone();
+        let started = crate::sfx_stream::spawn("ssx_music_stream", move || {
+            let _ = theirs.worker.set(std::thread::current());
+            fence(Ordering::SeqCst);
+            let end = run_source(src, &tx, &theirs);
+            if theirs.wait() {
+                theirs.sent();
+                let _ = tx.send(Block::End(end));
+            }
+        });
+        let starved = Arc::new(AtomicU64::new(0));
+        let mut s = Self { name, rx, room, buf: Vec::new(), pos: 0, ended: None, starved };
+        if !started {
+            s.ended = Some(Err(format!("{label}: no stream file thread to start the worker")));
+        }
+        s
+    }
+
     pub fn open(file: MusicFile, region: Option<LoopRegion>) -> Self {
         let (tx, rx) = queue();
         let room = Arc::new(Room {
@@ -205,6 +319,36 @@ fn run(file: &MusicFile, region: Option<LoopRegion>, tx: &Sender<Block>, room: &
         }
         if region.is_some() && start + n >= loop_end {
             dec.rewind().map_err(|e| e.to_string())?;
+        }
+        if stereo.len() >= 2 * BLOCK_FRAMES && !hand_over(&mut stereo, &mut conv, tx, room) {
+            return Ok(());
+        }
+    }
+    if conv.is_some() {
+        stereo.extend(std::iter::repeat_n(0.0, 2 * 64));
+    }
+    if !stereo.is_empty() {
+        hand_over(&mut stereo, &mut conv, tx, room);
+    }
+    Ok(())
+}
+
+fn run_source(mut src: Box<dyn FrameSource>, tx: &Sender<Block>, room: &Room) -> Result<(), String> {
+    let (rate, ch) = (src.rate(), usize::from(src.channels()));
+    if rate == 0 || !(1..=2).contains(&ch) {
+        return Err(format!("a song of {ch} channels at {rate} Hz"));
+    }
+    let mut conv = (rate != MUSIC_RATE).then(|| Resampler::with_channels(rate, MUSIC_RATE, 2));
+    let (mut packet, mut stereo) = (Vec::new(), Vec::with_capacity(2 * BLOCK_FRAMES));
+    loop {
+        packet.clear();
+        if !src.next(&mut packet)? {
+            break;
+        }
+        for f in 0..packet.len() / ch {
+            let k = f * ch;
+            let (l, r) = if ch == 1 { (packet[k], packet[k]) } else { (packet[k], packet[k + 1]) };
+            stereo.extend_from_slice(&[l, r]);
         }
         if stereo.len() >= 2 * BLOCK_FRAMES && !hand_over(&mut stereo, &mut conv, tx, room) {
             return Ok(());

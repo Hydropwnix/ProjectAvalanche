@@ -86,7 +86,7 @@ pub(crate) struct ReloadState {
 
 pub struct ReloadPlugin {
     pub big_root: PathBuf,
-    pub watch: Arc<DevWatch>,
+    pub watch: Option<Arc<DevWatch>>,
 }
 
 impl Plugin for ReloadPlugin {
@@ -96,8 +96,6 @@ impl Plugin for ReloadPlugin {
         app.insert_resource(ReloadState { big_root: self.big_root.clone(), content, pending: None })
             .init_resource::<ContentReload>()
             .init_resource::<Replaced>()
-            .insert_resource(DevOverlay(self.watch.clone()))
-            .add_systems(bevy::prelude::Startup, overlay::spawn)
             .add_systems(Update, (follow_content, apply_images).chain())
             .add_systems(
                 Update,
@@ -114,6 +112,9 @@ impl Plugin for ReloadPlugin {
                 )
                     .after(follow_content),
             );
+        if let Some(watch) = &self.watch {
+            app.insert_resource(DevOverlay(watch.clone())).add_systems(bevy::prelude::Startup, overlay::spawn);
+        }
         use crate::render::geotags::GeotagMaterial;
         use crate::render::objects::foreground::ForegroundMaterial;
         use crate::render::objects::material::ObjectMaterial;

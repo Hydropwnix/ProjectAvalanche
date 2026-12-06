@@ -78,12 +78,14 @@ fn target_image(size: UVec2) -> Image {
     image
 }
 
+type FollowingTargets = (Without<PresentCamera>, Without<ScaledScene>, Without<crate::model_view::ModelViewCamera>);
+
 fn follow(
     windows: Query<&Window, With<PrimaryWindow>>,
     display: Res<DisplayState>,
     mut scale: ResMut<RenderScale>,
     mut images: ResMut<Assets<Image>>,
-    mut targets: Query<&mut RenderTarget, (Without<PresentCamera>, Without<ScaledScene>)>,
+    mut targets: Query<&mut RenderTarget, FollowingTargets>,
     mut present: Query<&mut Camera, With<PresentCamera>>,
     mut sprites: Query<(&mut Sprite, &mut Visibility), With<PresentSprite>>,
 ) {

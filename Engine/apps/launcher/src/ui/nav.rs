@@ -36,28 +36,36 @@ impl Dir {
 
 // PORT(choice): the offset is the leading edges' (left for Up / Down, top for Left / Right), not the centres' as in the
 // prototype: down from a full-width row the focus lands on the first of the buttons under it, the reading order
-// (Xbox Accessibility Guideline 112: the focus order follows the visual flow); the console's menus are the game's.
+// (Xbox Accessibility Guideline 112: the focus order follows the visual flow); and only the nearest line counts (LINE):
+// weighed against the line beyond, a button behind a disabled first one (9 points below, 121 across: 275) lost to the
+// row 92 points below (92) and was never reached (Online, Profile & links' Delete… while Make active is off, round
+// prof2); the console's menus are the game's.
 const ACROSS: f32 = 2.2;
 const SLACK: f32 = 2.0;
+const LINE: f32 = super::rows::ROW_H / 2.0;
 
 pub fn next(from: Rect, dir: Dir, candidates: impl IntoIterator<Item = (Id, Rect)>) -> Option<Id> {
-    let mut best = None::<(f32, Id)>;
-    for (id, r) in candidates {
-        let past = match dir {
+    let past: Vec<(Id, f32, f32)> = candidates
+        .into_iter()
+        .filter(|(_, r)| match dir {
             Dir::Down => r.top() >= from.bottom() - SLACK,
             Dir::Up => r.bottom() <= from.top() + SLACK,
             Dir::Right => r.left() >= from.right() - SLACK,
             Dir::Left => r.right() <= from.left() + SLACK,
-        };
-        if !past {
-            continue;
-        }
-        let (gap, across) = match dir {
-            Dir::Down => (r.top() - from.bottom(), (r.left() - from.left()).abs()),
-            Dir::Up => (from.top() - r.bottom(), (r.left() - from.left()).abs()),
-            Dir::Right => (r.left() - from.right(), (r.top() - from.top()).abs()),
-            Dir::Left => (from.left() - r.right(), (r.top() - from.top()).abs()),
-        };
+        })
+        .map(|(id, r)| {
+            let (gap, across) = match dir {
+                Dir::Down => (r.top() - from.bottom(), (r.left() - from.left()).abs()),
+                Dir::Up => (from.top() - r.bottom(), (r.left() - from.left()).abs()),
+                Dir::Right => (r.left() - from.right(), (r.top() - from.top()).abs()),
+                Dir::Left => (from.left() - r.right(), (r.top() - from.top()).abs()),
+            };
+            (id, gap, across)
+        })
+        .collect();
+    let nearest = past.iter().map(|&(_, gap, _)| gap).reduce(f32::min)?;
+    let mut best = None::<(f32, Id)>;
+    for &(id, gap, across) in past.iter().filter(|&&(_, gap, _)| gap <= nearest + LINE) {
         let score = gap + ACROSS * across;
         if best.is_none_or(|(s, _)| score < s) {
             best = Some((score, id));
@@ -102,7 +110,10 @@ pub fn placed(ctx: &Context, id: Id) -> Option<(LayerId, Rect)> {
 #[derive(Clone, Default)]
 struct Registry {
     sideways: Vec<Id>,
+    switches: Vec<Id>,
     inner: Vec<Id>,
+    single_line: Vec<Id>,
+    caret: Vec<(Id, bool, bool)>,
 }
 
 fn registry_key() -> Id {
@@ -121,12 +132,48 @@ pub fn took_sideways(ctx: &Context, id: Id) -> bool {
     ctx.data(|d| d.get_temp::<Registry>(registry_key()).is_some_and(|r| r.sideways.contains(&id)))
 }
 
+pub fn takes_sideways_as_switch(ctx: &Context, id: Id) {
+    ctx.data_mut(|d| {
+        let r = d.get_temp_mut_or_default::<Registry>(registry_key());
+        r.sideways.push(id);
+        r.switches.push(id);
+    });
+}
+
+pub fn is_switch(ctx: &Context, id: Id) -> bool {
+    ctx.data(|d| d.get_temp::<Registry>(registry_key()).is_some_and(|r| r.switches.contains(&id)))
+}
+
 pub fn inner(ctx: &Context, id: Id) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Registry>(registry_key()).inner.push(id));
 }
 
 pub fn is_inner(ctx: &Context, id: Id) -> bool {
     ctx.data(|d| d.get_temp::<Registry>(registry_key()).is_some_and(|r| r.inner.contains(&id)))
+}
+
+pub fn single_line(ctx: &Context, id: Id) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Registry>(registry_key()).single_line.push(id));
+}
+
+pub fn is_single_line(ctx: &Context, id: Id) -> bool {
+    ctx.data(|d| d.get_temp::<Registry>(registry_key()).is_some_and(|r| r.single_line.contains(&id)))
+}
+
+pub fn field_caret(ctx: &Context, id: Id, at_start: bool, at_end: bool) {
+    ctx.data_mut(|d| {
+        let r = d.get_temp_mut_or_default::<Registry>(registry_key());
+        r.caret.retain(|(c, _, _)| *c != id);
+        r.caret.push((id, at_start, at_end));
+    });
+}
+
+pub fn caret_edges(ctx: &Context, id: Id) -> (bool, bool) {
+    ctx.data(|d| {
+        d.get_temp::<Registry>(registry_key())
+            .and_then(|r| r.caret.iter().find(|(c, _, _)| *c == id).map(|(_, s, e)| (*s, *e)))
+            .unwrap_or((false, false))
+    })
 }
 
 fn steps_key() -> Id {
@@ -139,6 +186,65 @@ pub fn put_steps(ctx: &Context, steps: i32) {
 
 pub fn take_steps(ctx: &Context) -> i32 {
     ctx.data_mut(|d| d.remove_temp::<i32>(steps_key())).unwrap_or(0)
+}
+
+fn parked_key() -> Id {
+    Id::new("nav-parked")
+}
+
+pub fn parked(ctx: &Context) -> Option<Id> {
+    ctx.data(|d| d.get_temp::<Id>(parked_key()))
+}
+
+pub fn unpark(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Id>(parked_key()));
+}
+
+pub fn drawn(ctx: &Context, id: Id) -> Option<Rect> {
+    ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.rect))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    As,
+    Parked(Id),
+    Back(Id),
+    Gone,
+}
+
+// PORT(choice): a control drawn off keeps the keys' place until it is on again (then egui's `request_focus` gives it
+// the focus back), the way a browser keeps the sequential focus navigation starting point of a focused element that
+// was disabled (HTML, "focus navigation starting point"); egui 0.36 has no such place. The console had no launcher.
+pub fn keep(ctx: &Context, before: Option<Id>) -> Kept {
+    if ctx.memory(|m| m.focused()).is_some() {
+        unpark(ctx);
+        return Kept::As;
+    }
+    let takes_focus =
+        |id: Id| ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.enabled && w.sense.is_focusable()));
+    match parked(ctx) {
+        Some(id) => match takes_focus(id) {
+            Some(true) => {
+                unpark(ctx);
+                ctx.memory_mut(|m| m.request_focus(id));
+                ctx.request_repaint();
+                Kept::Back(id)
+            }
+            Some(false) => Kept::Parked(id),
+            None => {
+                unpark(ctx);
+                Kept::Gone
+            }
+        },
+        None => match before.filter(|&id| takes_focus(id) == Some(false)) {
+            Some(id) => {
+                ctx.data_mut(|d| d.insert_temp(parked_key(), id));
+                ctx.request_repaint();
+                Kept::Parked(id)
+            }
+            None => Kept::As,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -179,6 +285,20 @@ mod tests {
         assert_eq!(from(&all, button(1), Dir::Up), Some(row(3)));
         assert_eq!(from(&all, row(1), Dir::Left), None);
         assert_eq!(from(&all, button(0), Dir::Left), None);
+    }
+
+    #[test]
+    fn a_line_whose_first_button_is_off_is_not_skipped() {
+        let item =
+            |i: usize| (Id::new(("profile", i)), rect(360.0, 317.0 + 46.0 * i as f32, 886.0, 361.0 + 46.0 * i as f32));
+        let delete = (Id::new("delete"), rect(481.0, 416.0, 567.0, 448.0));
+        let name = (Id::new("name"), rect(360.0, 499.0, 886.0, 537.0));
+        let all = vec![item(0), item(1), delete, name];
+        assert_eq!(from(&all, item(1).0, Dir::Down), Some(delete.0), "the line under the list, though 121 across");
+        assert_eq!(from(&all, name.0, Dir::Up), Some(delete.0));
+        assert_eq!(from(&all, delete.0, Dir::Up), Some(item(1).0));
+        assert_eq!(from(&all, delete.0, Dir::Down), Some(name.0));
+        assert_eq!(from(&all, item(0).0, Dir::Down), Some(item(1).0));
     }
 
     #[test]
@@ -228,6 +348,61 @@ mod tests {
             });
             output.drop_without_applying_deltas();
             assert_eq!(ctx.memory(|m| m.focused()), Some(ids[landed]), "called off: {called_off}");
+        }
+    }
+
+    fn pass(
+        ctx: &Context,
+        before: &mut Option<Id>,
+        shown: Option<bool>,
+        egui_off: bool,
+        key: Option<egui::Key>,
+    ) -> (Kept, Option<Id>) {
+        use eframe::egui::{Button, Event, Modifiers, RawInput, Sense, vec2};
+        let events = key
+            .map(|key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE })
+            .into_iter()
+            .collect();
+        let input = RawInput { events, screen_rect: Some(rect(0.0, 0.0, 400.0, 200.0)), ..Default::default() };
+        let (mut kept, mut id) = (Kept::As, None);
+        let output = ctx.run_ui(input, |ui| {
+            id = shown.map(|on| match egui_off {
+                true => ui.add_enabled(on, Button::new("Install")).id,
+                false => {
+                    ui.allocate_exact_size(vec2(80.0, 30.0), if on { Sense::click() } else { Sense::hover() }).1.id
+                }
+            });
+            kept = keep(ui.ctx(), *before);
+            *before = ui.ctx().memory(|m| m.focused());
+        });
+        output.drop_without_applying_deltas();
+        (kept, id)
+    }
+
+    #[test]
+    fn a_control_off_under_the_focus_keeps_the_keys_and_gets_the_focus_back() {
+        for egui_off in [false, true] {
+            let ctx = Context::default();
+            let mut before = None;
+            let (_, id) = pass(&ctx, &mut before, Some(true), egui_off, None);
+            let id = id.unwrap();
+            ctx.memory_mut(|m| m.request_focus(id));
+            assert_eq!(pass(&ctx, &mut before, Some(true), egui_off, None).0, Kept::As);
+            assert_eq!(before, Some(id), "premise: the button has the focus");
+            assert_eq!(pass(&ctx, &mut before, Some(false), egui_off, None).0, Kept::Parked(id), "{egui_off}");
+            assert_eq!((ctx.memory(|m| m.focused()), parked(&ctx)), (None, Some(id)));
+            assert_eq!(pass(&ctx, &mut before, Some(false), egui_off, None).0, Kept::Parked(id));
+            assert_eq!(pass(&ctx, &mut before, Some(true), egui_off, None).0, Kept::Back(id));
+            assert_eq!(pass(&ctx, &mut before, Some(true), egui_off, None).0, Kept::As);
+            assert_eq!((ctx.memory(|m| m.focused()), parked(&ctx)), (Some(id), None), "{egui_off}");
+            assert_eq!(pass(&ctx, &mut before, Some(true), egui_off, Some(egui::Key::Escape)).0, Kept::As);
+            assert_eq!(pass(&ctx, &mut before, Some(true), egui_off, None).0, Kept::As);
+            assert_eq!((ctx.memory(|m| m.focused()), parked(&ctx)), (None, None), "{egui_off}");
+            ctx.memory_mut(|m| m.request_focus(id));
+            pass(&ctx, &mut before, Some(true), egui_off, None);
+            assert_eq!(pass(&ctx, &mut before, Some(false), egui_off, None).0, Kept::Parked(id));
+            assert_eq!(pass(&ctx, &mut before, None, egui_off, None).0, Kept::Gone);
+            assert_eq!(parked(&ctx), None);
         }
     }
 }

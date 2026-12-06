@@ -269,12 +269,12 @@ fn manager_update(
     let mut bot_recs: Vec<Vec<RecordView>> = Vec::new();
     if let (Some(race), Some(drawn)) = (ride.and_then(|r| r.session.bots.as_ref()), bot_boards) {
         for (k, spray) in w.bot_sprays.iter_mut().enumerate() {
-            let (Some(b), Some(Some(board))) = (race.bots.get(k), drawn.boards.get(k)) else {
+            let (Some((_, b)), Some(Some(board))) = (race.request_racer(k), drawn.boards.get(k)) else {
                 bot_recs.push(Vec::new());
                 continue;
             };
-            let inputs = if race.running && !b.removed {
-                bot_spray_inputs(&b.replay.pose(b.clock.seconds))
+            let inputs = if race.running {
+                bot_spray_inputs(&b.replay.pose(b.ended.unwrap_or(b.clock.seconds)))
             } else {
                 SprayInputs { ao: 1.0, ..SprayInputs::default() }
             };
@@ -387,7 +387,7 @@ fn manager_update(
     };
     let geotag_blend = crate::particles::inputs::default_blend(None, &track_inputs, weather.precipitation);
     let geotag_recs = w.geotags.records(ride.and_then(|r| r.session.geotags.as_ref()), &geotag_blend);
-    let tombstone_recs = w.tombstones.records(ride.and_then(|r| r.session.tombstones.as_ref()), &geotag_blend);
+    let tombstone_recs = w.tombstones.records(ride.and_then(|r| r.session.tombstones.as_ref()), &geotag_blend, clock);
     let sun_rec = w.sun.as_ref().map(|sun| {
         let locator = JointRecord { s: Vec3::ONE, q: Quat::IDENTITY, p: cam_pos + sun.dir * SUN_DISTANCE };
         let (scale, rotation, position) = rider::compose(&locator, &sun.node);

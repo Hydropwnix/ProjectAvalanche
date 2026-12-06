@@ -123,6 +123,8 @@ pub struct Keyboard {
     pub password: bool,
     pub request: Option<TextRequest>,
     pub note: String,
+    pub title_text: Option<String>,
+    pub note_text: Option<String>,
     pub glyphs: Option<BTreeSet<char>>,
     pub results: Vec<TextResult>,
 }
@@ -174,6 +176,7 @@ impl Keyboard {
         }
         self.request = Some(req);
         self.note.clear();
+        (self.title_text, self.note_text) = (None, None);
         Ok(())
     }
 
@@ -200,6 +203,7 @@ impl Keyboard {
         self.text.clear();
         self.caret = 0;
         self.note.clear();
+        (self.title_text, self.note_text) = (None, None);
         result
     }
 
@@ -209,6 +213,7 @@ impl Keyboard {
         self.text.clear();
         self.caret = 0;
         self.note.clear();
+        (self.title_text, self.note_text) = (None, None);
         unanswered
     }
 
@@ -252,6 +257,18 @@ pub fn request(fe: &mut FrontEnd, env: &mut FeEnv, req: TextRequest) -> Result<(
 pub fn request_with_note(fe: &mut FrontEnd, env: &mut FeEnv, req: TextRequest, note: &str) -> Result<(), String> {
     request(fe, env, req)?;
     fe.ava.keyboard.note = note.to_string();
+    Ok(())
+}
+
+pub fn request_titled(
+    fe: &mut FrontEnd,
+    env: &mut FeEnv,
+    req: TextRequest,
+    title: String,
+    note: Option<String>,
+) -> Result<(), String> {
+    request(fe, env, req)?;
+    (fe.ava.keyboard.title_text, fe.ava.keyboard.note_text) = (Some(title), note);
     Ok(())
 }
 
@@ -357,10 +374,15 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut crate::game::loc::Localizati
     match dp {
         DP => {
             let o = Value::Object(cx.new_object());
-            let _ = cx.set_member(&o, "title", Value::str(&loc.text(&k.title)));
+            let title = k.title_text.clone().unwrap_or_else(|| loc.text(&k.title));
+            let _ = cx.set_member(&o, "title", Value::str(&title));
             let _ = cx.set_member(&o, "text", Value::str(&k.field()));
             let _ = cx.set_member(&o, "count", Value::str(&format!("{}/{}", k.text.len(), k.max_len)));
-            let note = if k.note.is_empty() { String::new() } else { loc.text(&k.note) };
+            let note = match &k.note_text {
+                Some(n) => n.clone(),
+                None if k.note.is_empty() => String::new(),
+                None => loc.text(&k.note),
+            };
             let _ = cx.set_member(&o, "note", Value::str(&note));
             Some(o)
         }

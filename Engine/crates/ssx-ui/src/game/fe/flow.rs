@@ -1,4 +1,5 @@
 use ssx_assets::career::new_game::{FlowAction, FrontEnd as FlowState, NEW_GAME_DONE};
+use ssx_assets::career::profile::DropState;
 
 use super::{FeEnv, FrontEnd, Launch, MovieRequest, screens};
 
@@ -8,10 +9,11 @@ pub struct NewGameHost {
 }
 
 pub fn signed_in(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
-    // PORT(choice): the port's sign-in writes the player name (the launcher's `settings.json` `player_name`, else
-    // `Player`), which the Options and the name prompt write again when it changes (in the port this sign-in and a
-    // confirmed player name are the only writers of `USER_gamertag`, UI 0x22B); no Live in the port: the game's
-    // gamertag and picture come from Xbox Live.
+    // PORT(choice): the port's sign-in writes the player name — the profile's (the launcher's profiles; without a
+    // profile, `--save FILE` alone, `settings.json`'s `player_name`), else `Player` —, which the Options and the name
+    // prompt write again when they rename it (in the port this sign-in and a confirmed player name are the only writers
+    // of `USER_gamertag`, UI 0x22B); the game's gamertag and picture are the dashboard profile's (`XamUserGetName` at
+    // 0x82413128, the picture by 0x823BD358).
     env.values.set_str(0x22B, super::ava::profile_name(fe));
     env.values.set_bool(0x22D, false);
     env.values.set_bool(0x22E, false);
@@ -22,11 +24,16 @@ pub fn signed_in(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
     profile_into_sign_in(fe, env);
     fe.note(format!("Profile_OnSignIn (controller {device}): Explore drops unlocked"));
     super::pads::sign_in(fe, device);
-    // TODO(guess): the job's step order against these writes, a failed job's callback (0x82396B58) and a profile without a file: the save step 0x825082B0 posts 0x10AD0001 and waits for 0x10AD1001 (0 → state 5, the ghosts group's load with the callback 0x825081E8, `saveload::flow_ended`; else the job ends with result 1);
-    // `FlowLeadProfileLoad` goes from a failed `OperationFind` to `FlowFindError` (→ state 3 or 0x17); settle: the find's failure `FlowFindError`.
     if super::saveload::lead_profile_load(fe, env, device) {
-        profile_job_done(fe, env, device);
+        fe.savemgr.sign_in_lead_done(device);
     }
+}
+
+/// own job after it). The port runs it at the job's step after state 7 (`savemgr`, a `PORT(choice)` there).
+pub fn sign_in_online(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.note("do_bootlogin_fail (0x8259E698): message 0xDA43403F, the sign-in job's state 11; the FE manager's save");
+    fe.savemgr.online_sign_in_ended();
+    super::savemgr::fe_manager_save(fe, env);
 }
 
 pub fn profile_into_sign_in(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -35,15 +42,17 @@ pub fn profile_into_sign_in(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn profile_job_done(fe: &mut FrontEnd, env: &mut FeEnv, _device: i32) {
+    if !fe.scene_made {
+        fe.note("the front end's 3-D scene made (0x823F5D38): the globe is drawn from now on");
+    }
+    fe.scene_made = true;
     fe.busy.release(env, super::busy::LEVEL);
-    fe.requests.push(super::pause::GameRequest::Save);
-    fe.note("the save manager's save after the sign-in (0x82457FE8)");
-    // TODO(guess): the save ends at its request for the front end in the port (the shell's save writer writes the file meanwhile), so the front end's frame state begins with the request (its 0x82469EB8: the second count off, message 0xCC21B341) (the game's after the callback 0x82395F50 switched the frame state: the sign-in adds two busy-icon counts, 0x8246A020 and 0x82396D78; the job's end 0x82396B58 takes one off and asks for the save, 0x82457FE8 → job 0x8250B278;
-    // its end requests frame state 2, whose begin 0x82469EB8 takes the other off); settle: the save manager's job queue and callback timing.
-    front_end_frame_state_begins(fe, env);
-    fe.note("the profile job's end: message 0xDDA6AD47");
-    fe.messages.push(super::FeMessage::BootFlowLoaded);
+    fe.note("the sign-in job's callback (0x82396B58): the save manager's job (0x82457FE8 {user, 0})");
+}
+
+pub fn sign_in_save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("FEBootFlowCompleteMessage (0xB17A59F5)");
+    fe.frame_state_due = true;
     let earnings: i32 =
         [(0u16, 5u16), (1, 6), (3, 4)].iter().map(|&(a, b)| (env.values.int(a) - env.values.int(b)).max(0)).sum();
     if earnings == 0 {
@@ -78,6 +87,54 @@ pub fn launch_session(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) {
     #[cfg(feature = "net")]
     super::equipment::session_low_survival(fe, env, drop);
     launch(fe, env, drop, true);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchLoadout {
+    Tutorial,
+    FinalDrop,
+    Equipment,
+}
+
+pub fn launch_loadout(drop: u32, state: DropState, chapter_done: bool, free_ride: bool) -> LaunchLoadout {
+    use super::globe::{FINAL_DROP, TUTORIAL_DROPS};
+    if free_ride {
+        LaunchLoadout::Equipment
+    } else if TUTORIAL_DROPS.contains(&drop) && !chapter_done {
+        LaunchLoadout::Tutorial
+    } else if drop == FINAL_DROP && state != DropState::Completed {
+        LaunchLoadout::FinalDrop
+    } else {
+        LaunchLoadout::Equipment
+    }
+}
+
+// PORT(choice): the test launch equips what the globe's path to the drop equips — the tutorial branch (Zoe and her
+// items), the final drop's start 0x82577D60 → 0x8257DD30(1) (Zoe, her suit and the drop's four items) or the equipment
+// screen's rider (the drop's forced rider while its World Tour chapter is unfinished, which the screen picks itself;
+// where the player picks, the last rider, Zoe or the list's first) — and launches at once, without that path's screens
+// and pre-launch movies; a locked drop is launched as its first play. The console launches a drop only from those
+// menus (a locked World Tour drop is refused on the drop screen 0x44, 0x82578148) and every one of its launches equips
+// a rider first; a launch with nothing equipped commits the inventory constructor's `default_equipment` (Elise,
+// 0x824996C8).
+pub fn test_launch(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32, free_ride: bool) {
+    let state = fe.profile.drop_state(drop);
+    let chapter_done = super::globe::chapter_done(fe, drop);
+    match launch_loadout(drop, state, chapter_done, free_ride) {
+        LaunchLoadout::Tutorial => {
+            super::globe::tutorial_launch(fe, env, drop);
+            return;
+        }
+        LaunchLoadout::FinalDrop => super::progression::final_drop_loadout(fe, env),
+        LaunchLoadout::Equipment => {
+            super::equipment::launch_offered_rider(fe, env, drop);
+        }
+    }
+    if free_ride {
+        launch_free_ride(fe, env, drop, true);
+    } else {
+        launch(fe, env, drop, true);
+    }
 }
 
 pub fn launch_free_ride(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32, direct: bool) {
@@ -169,7 +226,6 @@ pub fn loading_screen_loaded(fe: &mut FrontEnd) {
     fe.note("FELoadingScreenLoaded (0x142C97B6): +0xF57");
 }
 
-// TODO(guess): one job step per FE update, before the latch test, the stats groups resolved at state 1's first test; settle: the job queue's update (service 0xC666D625) and 0x82BF0170 offline.
 fn prepare_job_step(fe: &mut FrontEnd) {
     let Some(state) = fe.load_latches.job else { return };
     fe.load_latches.job = match state {
@@ -275,7 +331,7 @@ pub fn survive_loop(fe: &mut FrontEnd, env: &mut FeEnv, loops: u32, descent_mm: 
     env.values.set_str(0xD0, loops.to_string());
     let label = env.loc.text("TXT_TOTAL_DESCENT_COLON");
     env.values.set_str(0xD5, label);
-    let descent = env.loc.distance_with_unit(f64::from(descent_mm as f32 / 1000.0));
+    let descent = env.loc.distance_with_unit(descent_mm as f32 / 1000.0, 0);
     env.values.set_str(0xD6, descent);
     let message = env.loc.text("TXT_RESTART_DROP_HUD_MESSAGE");
     env.values.set_str(0xD3, message);
@@ -328,7 +384,12 @@ pub fn do_continue(fe: &mut FrontEnd, _env: &mut FeEnv) {
 }
 
 fn consume_mods(fe: &mut FrontEnd, env: &mut FeEnv) {
-    use crate::game::values::{UiValue, id};
+    // PORT(choice): a package's `mods_kept` skips the consumer: the worn mods and their owned rows stay, and reach the
+    // next ride through the launch's commit as bought ones would. The console's case 5 always calls `FUN_82493450`.
+    if ssx_assets::career::switches::current().mods_kept {
+        fe.note("FUN_82493450 not called: the session keeps the mods (a package's rule)");
+        return;
+    }
     let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(super::inventory::Inventory::new(&fe.career)));
     let consumed = inv.consume_mods(&mut fe.profile);
     if !inv.equipped[3].is_empty() && !inv.equipped[0].is_empty() {
@@ -336,7 +397,7 @@ fn consume_mods(fe: &mut FrontEnd, env: &mut FeEnv) {
         inv.survival = inv.survival_score(&fe.career, &fe.profile, drop.as_ref());
         env.values.set_int(0x6C, inv.survival);
     }
-    env.values.set(id::BOOST_NOTIFICATION, UiValue::Boosts(Vec::new()));
+    super::equipment::write_boosts(&mut inv, env.values);
     if !consumed.is_empty() {
         fe.note(format!("FUN_82493450: the mods {consumed:x?} consumed"));
     }
@@ -632,9 +693,9 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
             FlowAction::LaunchDrop(d) => {
                 fe.messages.push(super::FeMessage::LoadoutRefresh);
                 let rider = ssx_formats::attrib::fnv1(ssx_assets::career::world_tour::NEW_GAME_RIDER.as_bytes());
-                super::equipment::flow_equip(fe, rider, 0);
+                super::equipment::flow_equip(fe, env, rider, 0);
                 for key in ssx_assets::career::world_tour::NEW_GAME_ITEMS {
-                    super::equipment::flow_equip(fe, key, 0);
+                    super::equipment::flow_equip(fe, env, key, 0);
                 }
                 launch(fe, env, d, true);
             }
@@ -645,7 +706,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
             FlowAction::LockInput(b) => {
                 if b {
                     fe.note("new game: save (FE manager +0xC4)");
-                    fe.requests.push(super::pause::GameRequest::Save);
+                    super::savemgr::fe_manager_save(fe, env);
                 }
                 fe.note(format!("Input_{} (slot 0)", if b { "Lock" } else { "Unlock" }))
             }
@@ -659,6 +720,27 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_test_launch_equips_what_the_globes_path_does() {
+        use super::super::globe::{FINAL_DROP, TUTORIAL_DROPS};
+        use LaunchLoadout::{Equipment, FinalDrop, Tutorial};
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Locked, false, false), FinalDrop);
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Unlocked, false, false), FinalDrop);
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Completed, true, false), Equipment, "a replay");
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Unlocked, false, true), Equipment, "a Freeride");
+        for t in TUTORIAL_DROPS {
+            assert_eq!(launch_loadout(t, DropState::Unlocked, false, false), Tutorial);
+            assert_eq!(launch_loadout(t, DropState::Completed, false, false), Tutorial, "its chapter undone");
+            assert_eq!(launch_loadout(t, DropState::Completed, true, false), Equipment, "chapter 2 done");
+        }
+        for name in ["chapter_1_drop_h2h", "chapter_8_drop_gen_1", "chapter_10_drop_dd", "exp_alps_vorassay_drop_3"] {
+            let drop = ssx_formats::attrib::fnv1(name.as_bytes());
+            for state in [DropState::Locked, DropState::Unlocked, DropState::Completed] {
+                assert_eq!(launch_loadout(drop, state, false, false), Equipment, "{name}");
+            }
+        }
+    }
 
     #[test]
     fn the_camera_type_is_kept_and_restored() {

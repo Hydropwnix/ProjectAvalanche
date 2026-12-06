@@ -29,11 +29,18 @@ pub struct RiderSounds {
     axe_latch: bool,
     axe_prev_blend: f32,
     pub remix: Vec<RemixEvent>,
+    jump_latch: bool,
     remix_latch: u32,
     pub mode: u8,
     pub snapshots: crate::sfx_bus::SnapshotDirector,
     eog: bool,
     flare_latch: bool,
+    pub hud: crate::sfx::frontend::HudGear,
+    pub generic: super::generic::GenericSounds,
+}
+
+fn rewind_stops_tricks(rewind_speed: f32) -> bool {
+    rewind_speed != 0.0 && rewind_speed != 1.0
 }
 
 pub(super) fn call(sfx: &mut SfxEngine, name: &str, params: &[i32]) -> Option<CsisHandle> {
@@ -60,6 +67,12 @@ impl RiderSounds {
 
     pub fn race_start(&mut self, sfx: &mut SfxEngine) {
         sfx.remix_race_start();
+        let oxygen = sfx.launch_block.as_ref().is_some_and(crate::sfx::speech::launch::LaunchBlock::oxygen_audio);
+        self.hud.race_start(oxygen);
+    }
+
+    pub fn run_end(&mut self) {
+        self.hud.race_over();
     }
 
     pub fn nis_state(&mut self, sfx: &mut SfxEngine, state: u8) {
@@ -118,6 +131,7 @@ impl RiderSounds {
         self.snapshots.frame(&mut sfx.mixer.graph, &inputs);
         if r.eog && !self.eog {
             sfx.results();
+            self.hud.race_over();
         }
         self.eog = r.eog;
         let s = SurfaceSummary::new(&r.weights);
@@ -133,7 +147,7 @@ impl RiderSounds {
             if let Some(h) = call(sfx, "SFX_Jump", &[spd, cls4]) {
                 sfx.stop(h);
             }
-            self.remix.push(RemixEvent { name: "Jump", value: 0.0 });
+            self.remix_jump();
         }
         self.board_and_grind(sfx, r, f, &s, spd);
         self.gear(sfx, r, f, spd, cls4);
@@ -143,11 +157,15 @@ impl RiderSounds {
         sfx.set_global("Is_Tumbling", i32::from(tumbling));
         sfx.set_global("Is_Sliding", i32::from(bit(f, 13) && !self.run_ended));
         self.big_air_sound(sfx, f);
+        self.rewind_stops(sfx, r);
         self.crash_and_tricks(sfx, r, f);
         self.flare_kick(sfx, r);
         self.ice_axe_message(sfx, r);
         self.module_update(sfx, r, spd, cls4);
         self.remix_events(r, f);
+        for l in &r.lands {
+            self.land(sfx, l, cls4);
+        }
         for e in &self.remix {
             sfx.remix_post(e.name, e.value);
         }
@@ -162,7 +180,22 @@ impl RiderSounds {
             ended_by_death: r.event_ended_by_death,
             dt_ms: 1000.0 / 30.0,
         });
+        self.hud.frame_message(&r.vignettes, r.oxygen_tank.level, r.oxygen_tank.use_requested);
+        self.hud.update_message(sfx, f);
+        self.hud_update(sfx);
         self.prev = f;
+    }
+
+    fn hud_update(&mut self, sfx: &mut SfxEngine) {
+        let state = sfx.game_state;
+        self.hud.update(sfx, state);
+    }
+
+    fn rewind_stops(&mut self, sfx: &mut SfxEngine, r: &RideAudio) {
+        if rewind_stops_tricks(r.rewind_speed) {
+            sfx.fire_event("Stop_Signature_Trick", &[]);
+            sfx.fire_event("Stop_Spin_Trick", &[]);
+        }
     }
 
     fn flare_kick(&mut self, sfx: &mut SfxEngine, r: &RideAudio) {
@@ -268,6 +301,7 @@ impl RiderSounds {
         let s = SurfaceSummary::new(&r.weights);
         let spd = norm(r.speed, tuning::SPEED, 1000.0);
         self.module_update(sfx, r, spd, s.class(0).clamp(1, 4));
+        self.hud_update(sfx);
     }
 
     fn module_update(&mut self, sfx: &mut SfxEngine, r: &RideAudio, spd: i32, cls4: i32) {
@@ -486,7 +520,37 @@ impl RiderSounds {
 
     pub fn remix_events_reset(&mut self) {
         self.remix_latch = 0;
+        self.jump_latch = false;
     }
+
+    fn land(&mut self, sfx: &mut SfxEngine, l: &LandMsg, cls4: i32) {
+        if let Some(impact) = self.land_latches(l)
+            && let Some(h) = call(sfx, "SFX_Land", &[impact, cls4])
+        {
+            sfx.stop(h);
+        }
+        sfx.fire_event("Stop_Signature_Trick", &[]);
+        sfx.fire_event("Stop_Spin_Trick", &[]);
+    }
+
+    fn land_latches(&mut self, l: &LandMsg) -> Option<i32> {
+        self.trick_latch = false;
+        if std::mem::take(&mut self.jump_latch) {
+            self.remix.push(RemixEvent { name: "Land", value: l.speed_into_terrain });
+        }
+        (!l.crashed).then(|| land_impact(l.speed_into_terrain))
+    }
+
+    fn remix_jump(&mut self) {
+        self.jump_latch = true;
+        self.remix.push(RemixEvent { name: "Jump", value: 0.0 });
+    }
+}
+
+pub fn land_impact(speed_into_terrain: f32) -> i32 {
+    let x = speed_into_terrain / tuning::LAND * 1000.0;
+    let x = if x - 1000.0 >= 0.0 { 1000.0 } else { x };
+    (x as i32).clamp(0, 1000)
 }
 
 const REMIX_EDGES: [(u32, &str, &str); 8] = [
@@ -517,6 +581,16 @@ fn board_angle_param(angle: f32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_rewind_stops_the_trick_loops_off_its_rest_values() {
+        assert!(!super::rewind_stops_tricks(0.0));
+        assert!(!super::rewind_stops_tricks(1.0));
+        assert!(super::rewind_stops_tricks(-1.0));
+        assert!(super::rewind_stops_tricks(0.25));
+        assert!(super::rewind_stops_tricks(-0.0001));
+        assert!(super::rewind_stops_tricks(f32::NAN));
+    }
+
     #[test]
     fn the_board_angle_parameter_takes_a_nan_as_0() {
         assert_eq!(super::board_angle_param(f32::NAN), 0);
@@ -558,5 +632,35 @@ mod tests {
         frame(&mut s, both);
         s.remix_events_reset();
         assert_eq!(frame(&mut s, both), ["AwesomeModeStart", "UpdatePitch", "SuperAwesomeModeStart"]);
+    }
+
+    #[test]
+    fn a_landing_posts_the_remixs_land_once_after_a_jump() {
+        let mut s = super::RiderSounds::default();
+        let l = |speed_into_terrain, crashed| super::LandMsg { speed_into_terrain, crashed };
+        let land = |s: &mut super::RiderSounds, m| {
+            s.remix.clear();
+            let impact = s.land_latches(&m);
+            (impact, s.remix.iter().map(|e| (e.name, e.value)).collect::<Vec<_>>())
+        };
+        assert_eq!(land(&mut s, l(0.3, false)), (Some(352), vec![]), "the drop's first contact: no jump");
+        s.remix_jump();
+        assert_eq!(land(&mut s, l(0.425, false)), (Some(500), vec![("Land", 0.425)]));
+        assert_eq!(land(&mut s, l(0.2, false)), (Some(235), vec![]), "one `Land` per jump");
+        s.remix_jump();
+        assert_eq!(land(&mut s, l(0.6, true)), (None, vec![("Land", 0.6)]), "crashed: no `SFX_Land`, still `Land`");
+        s.remix_jump();
+        s.remix_events_reset();
+        assert_eq!(land(&mut s, l(0.1, false)).1, vec![]);
+    }
+
+    #[test]
+    fn the_landing_impact_is_the_speed_over_0_85_in_thousandths() {
+        assert_eq!(super::land_impact(0.0), 0);
+        assert_eq!(super::land_impact(0.425), 500);
+        assert_eq!(super::land_impact(0.85), 1000);
+        assert_eq!(super::land_impact(3.0), 1000);
+        assert_eq!(super::land_impact(f32::INFINITY), 1000);
+        assert_eq!(super::land_impact(f32::NAN), 0);
     }
 }

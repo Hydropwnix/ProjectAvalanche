@@ -115,10 +115,10 @@ pub(crate) fn skin_of(file: &CrsfFile, rig: &SceneGraph, vertices: usize) -> Res
     Ok(skin)
 }
 
-pub fn load_model(big_root: &Path, track: &str) -> Result<GhostModel> {
+pub fn load_model(big_root: &Path, track: Option<&str>) -> Result<GhostModel> {
     let object = GhostSchemas::load(big_root)?.ghost_object;
     let key = fnv1(&object);
-    let (lod_thresholds, models) = with_track_db(big_root, track, |db| {
+    let (lod_thresholds, models) = crate::vault_db::with_level_db(big_root, track, |db| {
         let mut thresholds = Vec::new();
         let mut models = Vec::new();
         for f in db.fields(CLASS_GAMEOBJECT, key)? {

@@ -347,6 +347,38 @@ fn only_keys_the_game_never_reads_can_be_bound_and_binds_are_capped() {
 }
 
 #[test]
+fn the_keys_the_ride_reads_are_refused_with_their_reason_and_never_heard() {
+    let h = host();
+    let src = r#"
+        print(pcall(bindKey, "num_8", "down", print))
+        print(pcall(unbindKey, "num_5"))
+        addEventHandler("onClientKey", root, function(k, down) print("key", k, down) end)
+    "#;
+    start(&h, "numpad", src).unwrap();
+    let lines = out(&h, "numpad");
+    assert!(
+        lines[0].starts_with("false")
+            && lines[0].contains(
+                "bad argument #1 to 'bindKey' (\"num_8\" is not a key scripts may bind: the game reads Numpad 8 as \
+                 the right stick (up) in a ride)"
+            ),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].starts_with("false")
+            && lines[1].contains(
+                "bad argument #1 to 'unbindKey' (\"num_5\" is not a key scripts may bind: the game reads Numpad 5 \
+                 as the right stick's click in a ride)"
+            ),
+        "{lines:?}"
+    );
+    let mut f = frame(1, [0.0, 0.0, 0.0]);
+    f.keys = vec![KeyEvent { key: "num_8", down: true }, KeyEvent { key: "num_7", down: true }];
+    h.frame(f).unwrap();
+    assert_eq!(out(&h, "numpad"), ["key\tnum_7\ttrue"]);
+}
+
+#[test]
 fn the_frame_bound_leaves_handlers_for_the_next_frame() {
     let mut c = HostConfig::new(Side::Client);
     relaxed(&mut c.limits.budgets, 2);

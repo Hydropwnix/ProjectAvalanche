@@ -293,7 +293,7 @@ pub fn helper_path(given: Option<&Path>) -> PathBuf {
 }
 
 fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
-    let hooks: BTreeMap<String, HookFamily> = c.m4.shaders.iter().map(|(_, f, a)| (f.clone(), a.family)).collect();
+    let hooks: BTreeSet<(String, HookFamily)> = c.m4.shaders.iter().map(|(_, f, a)| (f.clone(), a.family)).collect();
     if hooks.is_empty() {
         return;
     }
@@ -313,8 +313,9 @@ fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
                             &file,
                             (0, 0),
                             format!(
-                                "composed with its family and validated for {sets} def sets on {class} ({distinct} \
-                                 distinct; {bevy_too} that Bevy 0.20's own module cannot compose either)"
+                                "composed with the {} family and validated for {sets} def sets on {class} \
+                                 ({distinct} distinct; {bevy_too} that Bevy 0.20's own module cannot compose either)",
+                                family.as_str()
                             ),
                         ),
                         ["analysed", class, frame, worst] => push(
@@ -323,8 +324,9 @@ fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
                             &file,
                             (0, 0),
                             format!(
-                                "as composed with its family on {class} (the module that runs): {worst}; the entry \
-                                 points' function memory at most {frame} bytes of WGSL's 8192"
+                                "as composed with the {} family on {class} (the module that runs): {worst}; the \
+                                 entry points' function memory at most {frame} bytes of WGSL's 8192",
+                                family.as_str()
                             ),
                         ),
                         ["refused", line, col, m] => push(
@@ -350,7 +352,9 @@ fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
                 &file,
                 (0, 0),
                 format!(
-                    "the composition of a shader hook needs {} ({e}): build it with `cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check`, or name it with --shader-check",
+                    "the composition of a shader hook needs {} ({e}): it comes beside ssx-assets in the game's \
+                     folder (from source: `cargo build --release -p ssx-bevy --features shader-check --bin \
+                     ssx-shader-check`); name another with --shader-check",
                     exe.display()
                 ),
             ),

@@ -143,7 +143,7 @@ impl GameContent {
             bail!("{id}: a layout sits on a drop of the disc (ssx:drop/<ui_drop name>)");
         }
         let ui_drop = id.path().to_string();
-        let ge = super::data::events::ge_drop_of(self.big_root(), &ui_drop)?
+        let ge = super::data::events::disc_ge_drop_of(self.big_root(), &ui_drop)?
             .filter(|&k| k != 0)
             .with_context(|| format!("{id}: no ui_drop of that name with a ge_drop"))?;
         for track in super::data::simid::member_tracks() {

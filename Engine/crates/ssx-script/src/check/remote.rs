@@ -3,14 +3,14 @@ use std::collections::BTreeMap;
 use super::{Finding, finding};
 
 #[derive(Clone, Debug, PartialEq)]
-enum Token {
+pub(super) enum Token {
     Name(String),
     Text(Option<String>),
     Punct(u8),
     Other,
 }
 
-fn tokens(src: &str) -> Vec<(usize, Token)> {
+pub(super) fn tokens(src: &str) -> Vec<(usize, Token)> {
     let b = src.as_bytes();
     let (mut i, mut line, mut out) = (0usize, 1usize, Vec::new());
     let long_open = |at: usize| -> Option<usize> {
@@ -109,12 +109,12 @@ fn tokens(src: &str) -> Vec<(usize, Token)> {
     out
 }
 
-struct Call {
-    line: usize,
-    args: Vec<Option<Token>>,
+pub(super) struct Call {
+    pub(super) line: usize,
+    pub(super) args: Vec<Option<Token>>,
 }
 
-fn calls(toks: &[(usize, Token)], func: &str) -> Vec<Call> {
+pub(super) fn calls(toks: &[(usize, Token)], func: &str) -> Vec<Call> {
     let mut out = Vec::new();
     for (k, (line, t)) in toks.iter().enumerate() {
         if *t != Token::Name(func.to_string()) {

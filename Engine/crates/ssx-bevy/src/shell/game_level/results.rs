@@ -13,7 +13,7 @@ pub(super) fn post_results(
     course: Option<ssx_physics::event::Course>,
     o: RideOutcome,
 ) -> ssx_ui::game::ride::Posted {
-    let RideOutcome { track_bonuses, bot_scores, splits, sim_content_id } = o;
+    let RideOutcome { track_bonuses, bot_scores, splits, sim_content_id, executable } = o;
     let ctx = ssx_ui::game::ride::ResultsContext {
         drop_key: l.drop,
         event_type: r.event_type.map_or(-1, |t| t as i32),
@@ -23,6 +23,7 @@ pub(super) fn post_results(
         bot_scores,
         event_id: ssx_assets::content::data::events::event_id(&l.event),
         sim_content_id,
+        executable,
     };
     let Some((mut profile, rules)) = ui.fe.as_mut().map(|f| (std::mem::take(&mut f.profile), f.rules.clone())) else {
         return ssx_ui::game::ride::Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
@@ -50,6 +51,7 @@ pub(super) struct RideOutcome {
     pub bot_scores: Vec<u32>,
     pub splits: [u32; 4],
     pub sim_content_id: Option<String>,
+    pub executable: ssx_physics::executable::Executable,
 }
 
 pub(super) fn sync_named_flags(l: &mut LevelGame, ride: &mut Ride, ui: &mut GameUi) {

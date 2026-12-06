@@ -55,6 +55,7 @@ pub struct SaveLoad {
     pub load_error: Option<LoadError>,
     pub dialog: Option<u32>,
     pub signing_in: Option<i32>,
+    pub no_file: bool,
     pub ghosts: GhostsRead,
     pub ghosts_load: Option<GhostsLoad>,
     pub requests: Vec<Request>,
@@ -95,6 +96,25 @@ pub fn corrupt_saving(loc: &mut Localization) -> Dialog {
         buttons: vec![
             format(loc, "SL_RETRY", &[], true),
             format(loc, "SL_CreateANew", &[GAME_TITLE, &group], false),
+            format(loc, "SL_ContinueWithoutSaving", &[], true),
+        ],
+        default_button: 0,
+    }
+}
+
+// PORT(choice): the file's name is the group's key's text in the language of now; the console shows the display name
+// its content package was created with.
+pub fn save_failed(loc: &mut Localization, group: crate::game::fe::savemgr::Group) -> Dialog {
+    let name = loc.text(match group {
+        crate::game::fe::savemgr::Group::Profile => PROFILE_GROUP_NAME,
+        crate::game::fe::savemgr::Group::Ghosts => GHOSTS_DISPLAY_NAME,
+    });
+    Dialog {
+        id: 0x29,
+        body: format(loc, "SL_SAVE_FAILED", &[&name], false),
+        buttons: vec![
+            format(loc, "SL_RETRY", &[], true),
+            format(loc, "SL_CANCEL", &[], true),
             format(loc, "SL_ContinueWithoutSaving", &[], true),
         ],
         default_button: 0,
@@ -148,6 +168,10 @@ pub fn lead_profile_load(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) -> boo
 
 fn after_notice(fe: &mut FrontEnd, env: &mut FeEnv) {
     match fe.saveload.load_error {
+        None if std::mem::take(&mut fe.saveload.no_file) => {
+            fe.note("SaveLoad: no profile file (the find fails, 0x17 → 0x11): a new one saved");
+            fe.savemgr.lead_save();
+        }
         None => flow_ended(fe, env, true),
         Some(LoadError::Corrupt) => {
             let d = corrupt_saving(env.loc);
@@ -161,12 +185,14 @@ pub fn answer(fe: &mut FrontEnd, env: &mut FeEnv, index: i32) {
     fe.note(format!("SaveLoad dialog {id:#x}: answer {index} (message 0x10AD1002)"));
     match (id, index) {
         (0xC, _) => after_notice(fe, env),
+        (0x29, i) => fe.savemgr.answer(i),
         (0x23, 0) => fe.saveload.requests.push(Request::Load),
         (0x23, 1) => {
             fe.saveload.requests.push(Request::SaveNew);
-            flow_ended(fe, env, true);
+            fe.savemgr.lead_save();
         }
         (0x23, 2) => {
+            fe.savemgr.no_saving = true;
             fe.saveload.requests.push(Request::NoSaving);
             flow_ended(fe, env, false);
         }
@@ -176,7 +202,7 @@ pub fn answer(fe: &mut FrontEnd, env: &mut FeEnv, index: i32) {
         }
         (0xB, _) => match fe.saveload.ghosts_load.take() {
             Some(GhostsLoad::Slot) => fe.saveload.requests.push(Request::NoOwnGhost),
-            _ => sign_in_ghosts_failed(fe, env),
+            _ => sign_in_ghosts_failed(fe),
         },
         _ => flow_ended(fe, env, false),
     }
@@ -196,6 +222,11 @@ pub fn loaded(fe: &mut FrontEnd, env: &mut FeEnv, error: Option<LoadError>) {
     }
 }
 
+pub fn lead_saved(fe: &mut FrontEnd, env: &mut FeEnv, ok: bool) {
+    fe.note(format!("SaveLoad: the load flow's save ended ({})", if ok { "written" } else { "failed" }));
+    flow_ended(fe, env, ok);
+}
+
 fn flow_ended(fe: &mut FrontEnd, env: &mut FeEnv, ok: bool) {
     save_icon(fe, env, false);
     fe.saveload.load_error = None;
@@ -205,14 +236,14 @@ fn flow_ended(fe: &mut FrontEnd, env: &mut FeEnv, ok: bool) {
     if ok {
         sign_in_ghosts_load(fe, env);
     } else {
-        sign_in_job_done(fe, env);
+        sign_in_job_done(fe);
     }
 }
 
 fn sign_in_ghosts_load(fe: &mut FrontEnd, env: &mut FeEnv) {
     match fe.saveload.ghosts {
-        GhostsRead::Loaded => sign_in_job_done(fe, env),
-        GhostsRead::Missing => sign_in_ghosts_failed(fe, env),
+        GhostsRead::Loaded => sign_in_job_done(fe),
+        GhostsRead::Missing => sign_in_ghosts_failed(fe),
         GhostsRead::Corrupt => {
             fe.saveload.ghosts_load = Some(GhostsLoad::SignIn);
             let d = corrupt_ghosts(env.loc);
@@ -221,16 +252,20 @@ fn sign_in_ghosts_load(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
 }
 
-fn sign_in_ghosts_failed(fe: &mut FrontEnd, env: &mut FeEnv) {
+fn sign_in_ghosts_failed(fe: &mut FrontEnd) {
     fe.note("the sign-in's ghosts load failed (0x825081E8): message 0xDDA6AD47, the ghosts group saved");
     fe.messages.push(crate::game::fe::FeMessage::BootFlowLoaded);
     fe.saveload.requests.push(Request::NewGhosts);
-    sign_in_job_done(fe, env);
+    fe.savemgr.request(crate::game::fe::savemgr::SaveEnd::LeadGhosts);
 }
 
-fn sign_in_job_done(fe: &mut FrontEnd, env: &mut FeEnv) {
+pub fn lead_ghosts_saved(fe: &mut FrontEnd) {
+    sign_in_job_done(fe);
+}
+
+fn sign_in_job_done(fe: &mut FrontEnd) {
     if let Some(device) = fe.saveload.signing_in.take() {
-        crate::game::fe::flow::profile_job_done(fe, env, device);
+        fe.savemgr.sign_in_lead_done(device);
     }
 }
 

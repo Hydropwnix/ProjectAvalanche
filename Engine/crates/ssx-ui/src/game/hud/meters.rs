@@ -163,6 +163,10 @@ fn slot<'a>(m: &'a mut HudMeters, name: &str) -> Option<&'a mut Option<Clip>> {
 }
 
 impl Component for HudMeters {
+    fn view_gone(&mut self) {
+        *self = Self::default();
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }

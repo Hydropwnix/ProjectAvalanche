@@ -10,17 +10,23 @@ use ssx_content::{ContentId, Kind};
 use super::check::push;
 use crate::content::data::DATA_KINDS as KINDS;
 use crate::content::data::events::DiscEvents;
+use crate::content::data::places::DiscPlaces;
+use crate::content::data::store::DiscStore;
 use crate::content::data::tuning::DiscTuning;
 
 struct Disc {
     tuning: Option<DiscTuning>,
     events: Option<DiscEvents>,
+    store: Option<DiscStore>,
+    places: Option<DiscPlaces>,
 }
 
 impl Disc {
     fn schema(&self, id: &ContentId) -> Option<RecordSchema> {
         match id.kind() {
             Kind::Tuning | Kind::Scoring => self.tuning.as_ref()?.schema_of(id),
+            Kind::Store => self.store.as_ref()?.schema_of(id),
+            Kind::Peak | Kind::Range => self.places.as_ref()?.schema_of(id),
             _ => self.events.as_ref()?.schema_of(id),
         }
     }
@@ -28,7 +34,16 @@ impl Disc {
     fn record(&self, id: &ContentId) -> Option<toml::Table> {
         match id.kind() {
             Kind::Tuning | Kind::Scoring => self.tuning.as_ref()?.record(id).ok(),
+            Kind::Store => self.store.as_ref()?.record(id).ok(),
+            Kind::Peak | Kind::Range => self.places.as_ref()?.record(id).ok(),
             _ => self.events.as_ref()?.record(id).ok(),
+        }
+    }
+
+    fn rules(&self, id: &ContentId, table: &toml::Table) -> Vec<(String, String)> {
+        match (id.kind(), &self.store) {
+            (Kind::Store, Some(s)) => s.rules(id, table),
+            _ => Vec::new(),
         }
     }
 
@@ -50,15 +65,17 @@ impl Disc {
 
 pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
     let ours = |id: &ContentId| KINDS.contains(&id.kind());
-    for (id, _) in m.add.iter().filter(|(id, _)| ours(id)) {
+    let added_kinds = crate::content::data::places::routed::ADDED_KINDS;
+    for (id, _) in m.add.iter().filter(|(id, _)| ours(id) && !added_kinds.contains(&id.kind())) {
         let at = m.positions.entries.get(id).copied().unwrap_or((0, 0));
         let message = format!(
-            "{id}: {} records are changed, not added (the game's lists, saves and rules know the disc's ids only); \
-             override or patch a disc record",
+            "{id}: {} records are changed, not added (the game reads the disc's records by their keys); override \
+             or patch a disc record",
             id.kind()
         );
         push(c, Severity::Error, MANIFEST_FILE, at, message);
     }
+    super::places::check(c, m, dir, big);
     let overrides: Vec<(&ContentId, &str)> = m
         .overrides
         .iter()
@@ -94,7 +111,17 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
     } else {
         None
     };
-    let disc = Disc { tuning, events };
+    let store = if wants(&[Kind::Store]) {
+        DiscStore::load(big).map_err(|e| load_note(c, "store records", e)).ok()
+    } else {
+        None
+    };
+    let places = if wants(&[Kind::Peak, Kind::Range]) {
+        DiscPlaces::load(big).map_err(|e| load_note(c, "ranges and peaks", e)).ok()
+    } else {
+        None
+    };
+    let disc = Disc { tuning, events, store, places };
     let mut results: std::collections::BTreeMap<ContentId, toml::Table> = std::collections::BTreeMap::new();
     for (mode, list) in [(Mode::Whole, &overrides), (Mode::Patch, &patches)] {
         for (id, file) in list {
@@ -153,6 +180,8 @@ fn entry(
     let Some(schema) = disc.schema(id) else {
         let loaded = match id.kind() {
             Kind::Tuning | Kind::Scoring => disc.tuning.is_some(),
+            Kind::Store => disc.store.is_some(),
+            Kind::Peak | Kind::Range => disc.places.is_some(),
             _ => disc.events.is_some(),
         };
         if loaded {
@@ -181,6 +210,14 @@ fn entry(
             return None;
         }
     };
+    let rules = disc.rules(id, &table);
+    if !rules.is_empty() {
+        let spans = ssx_content::data::spans::Spans::of(&String::from_utf8_lossy(&bytes));
+        for (at, why) in rules {
+            let shown = ssx_core::text::shown_max(&at, ssx_core::text::PATH_CHARS);
+            push(c, Severity::Error, file, spans.find(&at), format!("{shown}: {why}"));
+        }
+    }
     if mode == Mode::Patch
         && let Some(base) = disc.record(id)
     {

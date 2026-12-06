@@ -6,14 +6,16 @@ use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::core_pipeline::{Core2d, Core2dSystems, Core3d, Core3dSystems};
 use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_phase::TrackedRenderPass;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
 
-use super::{DRAW_FLOATS, GRADIENT_ROWS, UiBlend, UiCamera, UiFrame, UiOp, UiTexture};
+use super::{DRAW_FLOATS, GRADIENT_ROWS, UiBlend, UiCamera, UiFrame, UiOp, UiTexture, UiViewImages};
 use crate::render::bind_cache::BindGroupCache;
 use pipelines::{UiPipelines, init_pipelines, result_out_pipeline};
 
@@ -60,7 +62,9 @@ struct Targets {
 struct UiGpu {
     images: Vec<TextureView>,
     image_keys: Vec<usize>,
+    stack: u64,
     image_groups: HashMap<(usize, bool), BindGroup>,
+    view_groups: HashMap<(u32, bool), (TextureViewId, BindGroup)>,
     gradients: Option<(TextureView, BindGroup)>,
     white: Option<(TextureView, BindGroup)>,
     glyphs: Option<(u64, UVec2, TextureView, BindGroup)>,
@@ -182,6 +186,8 @@ fn write_frame(device: &RenderDevice, queue: &RenderQueue, layout: &BindGroupLay
 #[allow(clippy::too_many_arguments)]
 fn prepare(
     frame: Option<Res<UiFrame>>,
+    view_images: Option<Res<UiViewImages>>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
     views: Query<&ViewTarget, With<UiCamera>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -206,6 +212,12 @@ fn prepare(
         let v = upload_rgba(&device, &queue, "ssx_ui_white", UVec2::ONE, &[255; 4]);
         let g = paint_group(&v, &p.linear);
         gpu.white = Some((v, g));
+    }
+    if gpu.stack != frame.stack {
+        gpu.images.clear();
+        gpu.image_keys.clear();
+        gpu.image_groups.clear();
+        gpu.stack = frame.stack;
     }
     for (i, img) in frame.images.iter().enumerate() {
         let key = std::sync::Arc::as_ptr(img) as usize;
@@ -309,6 +321,27 @@ fn prepare(
             gpu.image_groups.insert(key, g);
         }
     }
+    let drawn_views: Vec<(u32, bool)> = frame
+        .ops
+        .iter()
+        .filter_map(|o| match o {
+            UiOp::Draw { texture: UiTexture::View { slot, smooth }, .. } => Some((*slot, *smooth)),
+            _ => None,
+        })
+        .collect();
+    gpu.view_groups.retain(|k, _| drawn_views.contains(k));
+    for key in drawn_views {
+        let image = view_images.as_ref().and_then(|v| v.0.get(key.0 as usize).copied().flatten());
+        let Some(image) = image.and_then(|id| gpu_images.get(id)) else {
+            gpu.view_groups.remove(&key);
+            continue;
+        };
+        let current = image.texture_view.id();
+        if gpu.view_groups.get(&key).is_none_or(|(id, _)| *id != current) {
+            let g = paint_group(&image.texture_view, if key.1 { &p.linear } else { &p.nearest });
+            gpu.view_groups.insert(key, (current, g));
+        }
+    }
 }
 
 struct Full<'a> {
@@ -346,6 +379,7 @@ fn texture_group(gpu: &UiGpu, t: UiTexture) -> Option<&BindGroup> {
         UiTexture::Gradients => gpu.gradients.as_ref().map(|g| &g.1),
         UiTexture::Image { image, smooth } => gpu.image_groups.get(&(image, smooth)),
         UiTexture::Glyphs => gpu.glyphs.as_ref().map(|g| &g.3),
+        UiTexture::View { slot, smooth } => gpu.view_groups.get(&(slot, smooth)).map(|(_, g)| g),
     }
 }
 

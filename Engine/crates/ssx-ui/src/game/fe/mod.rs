@@ -12,6 +12,8 @@ pub mod pads;
 pub mod progression;
 pub mod recommend;
 mod ridernet;
+pub mod savemgr;
+pub mod screen;
 pub mod screens;
 pub mod scripts;
 
@@ -79,6 +81,7 @@ pub struct FeEnv<'a> {
     pub values: &'a mut UiValues,
     pub loc: &'a mut Localization,
     pub nav_events: &'a mut Vec<String>,
+    pub nav_idle: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +134,7 @@ pub struct FrontEnd {
     pub menu: menu::MainMenu,
     pub globe: globe::Globe,
     pub globe_scene: Option<globe::scene::GlobeScene>,
+    pub scene_made: bool,
     pub equipment: equipment::Equipment,
     pub loading: loading::Loading,
     pub user: user::UserData,
@@ -155,6 +159,8 @@ pub struct FrontEnd {
     pub hints: hint::Hints,
     pub popups: popup::Popups,
     pub saveload: saveload::SaveLoad,
+    pub savemgr: savemgr::SaveManager,
+    pub frame_state_due: bool,
     pub pause: pause::Pause,
     pub game_pause: pause::PauseManager,
     pub simulation: bool,
@@ -199,7 +205,9 @@ pub struct FrontEnd {
     pub ava: ava::Ava,
     pub input_lock: i32,
     pub time: f64,
+    pub updates: u64,
     pub log: Vec<String>,
+    pub flow: crate::game::port::flow::FlowState,
 }
 
 pub fn screen_sound(from: u32, to: u32) -> Option<i32> {
@@ -219,7 +227,7 @@ impl FrontEnd {
         let servers = self.ava.browser.saver.as_ref().is_some_and(|w| w.writing());
         #[cfg(not(feature = "net"))]
         let servers = false;
-        servers || self.ava.options.writer.as_ref().is_some_and(|w| w.writing())
+        servers || self.ava.options.writer.as_ref().is_some_and(|w| w.writing()) || self.ava.profile.writing()
     }
 
     pub fn reload_riders(&mut self, big_root: &Path) -> Result<()> {
@@ -266,6 +274,7 @@ impl FrontEnd {
             menu: menu::MainMenu::default(),
             globe: globe::Globe::default(),
             globe_scene,
+            scene_made: false,
             equipment: equipment::Equipment::default(),
             loading: loading::Loading { tips, ..Default::default() },
             user: user::UserData::default(),
@@ -290,6 +299,8 @@ impl FrontEnd {
             hints: hint::Hints { records: hint_records },
             popups: popup::Popups::load(files),
             saveload: saveload::SaveLoad::default(),
+            savemgr: savemgr::SaveManager::default(),
+            frame_state_due: false,
             pause: pause::Pause::default(),
             game_pause: pause::PauseManager::default(),
             simulation: false,
@@ -334,7 +345,9 @@ impl FrontEnd {
             ava: ava::Ava::default(),
             input_lock: 0,
             time: 0.0,
+            updates: 0,
             log: Vec::new(),
+            flow: Default::default(),
         })
     }
 
@@ -393,13 +406,22 @@ impl FrontEnd {
     }
 
     pub fn construct(&mut self, provider: &str) {
-        if provider == "globe" {
-            globe::construct(self);
+        match provider {
+            "globe" => globe::construct(self),
+            "notification" => {
+                let n = &mut self.notifications;
+                (n.request, n.current, n.live) = (0, None, true);
+            }
+            _ => {}
         }
     }
 
     pub fn update(&mut self, env: &mut FeEnv, dt: f64) {
         self.time += dt;
+        self.updates += 1;
+        if std::mem::take(&mut self.frame_state_due) {
+            flow::front_end_frame_state_begins(self, env);
+        }
         scripts::update(self, env.loc, dt as f32);
         self.globe.advance_free = !self.globe_scene.as_ref().is_some_and(|s| s.entity_busy());
         let fe = !self.movie_queued();
@@ -411,6 +433,8 @@ impl FrontEnd {
             user::update(self, env);
         }
         flow::update(self, env, dt);
+        savemgr::update(self, env);
+        notify::now_playing_update(self, env.loc, dt as f32);
         if fe {
             flow::results_update(self, env);
             unlocks::update(self, env);
@@ -433,6 +457,7 @@ impl FrontEnd {
         }
         ava::options::saved(self, env);
         ava::maps::update(self, env);
+        ava::mods::update(self, env);
         flow::level_start_update(self, env);
         if !self.fader_by_ride {
             self.fader.step(dt as f32);

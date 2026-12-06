@@ -7,6 +7,7 @@ impl GameUi {
             || !self.loading_views.is_empty()
             || self.nav_wait.is_some()
             || self.relayout.is_some()
+            || self.stops.holds_nav()
     }
 
     pub fn menus_settled(&self) -> bool {
@@ -32,6 +33,7 @@ impl GameUi {
             .chain(&self.loading_views)
             .map(String::as_str)
             .chain(waited)
+            .chain(self.stops.views())
             .collect()
     }
 
@@ -81,8 +83,15 @@ impl GameUi {
         }
     }
 
-    pub fn take_stops(&mut self, vm: &mut Vm, lib: &mut Library) {
-        for stop in vm.take_stops() {
+    pub fn take_stops(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player) {
+        let stops = vm.take_stops();
+        if stops.is_empty() {
+            return;
+        }
+        let framework =
+            stops.iter().any(|s| lib.origin(s.movie).is_some() && stops::is_framework(&lib.movie(s.movie).path));
+        let containers = if framework { Vec::new() } else { self.view_containers(vm, lib, player) };
+        for stop in stops {
             let path = lib.movie(stop.movie).path.clone();
             let line = match lib.origin(stop.movie).cloned() {
                 Some(o) => {
@@ -91,19 +100,22 @@ impl GameUi {
                     }
                     let key = format!("{}{path}", crate::fs::FE_ROOT);
                     lib.forget_movies(|k| k == key);
-                    let then = if vm.reload_stopped(stop.movie) {
-                        "the disc's movie is loaded in its place"
+                    let then = if framework {
+                        let keys: Vec<String> = stops::importers(lib, stop.movie)
+                            .into_iter()
+                            .map(|m| format!("{}{}", crate::fs::FE_ROOT, lib.movie(m).path))
+                            .collect();
+                        lib.forget_movies(|k| keys.iter().any(|x| x == k));
+                        self.stops.ask_reboot();
+                        "the UI's stack is made anew from the disc's framework, its screens come back in it".to_string()
                     } else {
-                        "its clips are off the display list, the disc's movie is loaded next time"
+                        self.recover(vm, lib, player, &stop, &containers)
                     };
                     format!("ui: the movie {} of {} ({path}) stopped: {}; {then}", o.id, o.source, stop.why)
                 }
                 None => format!("ui: the movie {path} stopped: {}", stop.why),
             };
-            if let Some(fe) = self.fe.as_mut() {
-                fe.note(&line);
-            }
-            self.stats.content_notices.push(line);
+            self.stop_note(line);
         }
     }
 
@@ -120,7 +132,12 @@ impl GameUi {
             self.pointer_lost();
             let mut nav_events = Vec::new();
             if let Some(fe) = self.fe.as_mut() {
-                let mut fenv = fe::FeEnv { values: &mut self.values, loc: &mut self.loc, nav_events: &mut nav_events };
+                let mut fenv = fe::FeEnv {
+                    values: &mut self.values,
+                    loc: &mut self.loc,
+                    nav_events: &mut nav_events,
+                    nav_idle: self.nav.idle(),
+                };
                 fe.update(&mut fenv, dt);
                 if let Some(dt) = scene {
                     fe::globe::scene_update(fe, &mut fenv, dt);
@@ -133,11 +150,14 @@ impl GameUi {
             self.run_nav(vm, lib, player);
             return;
         }
-        self.take_stops(vm, lib);
         let mut nav_events = Vec::new();
         {
             let mut cx = vm.ctx(lib, player);
             self.take_calls(&mut cx);
+        }
+        self.take_stops(vm, lib, player);
+        {
+            let mut cx = vm.ctx(lib, player);
             self.answer_resources(&mut cx);
             let mut env = HudEnv {
                 values: &mut self.values,
@@ -169,7 +189,12 @@ impl GameUi {
             }
             self.hud.hint.update(&mut cx, &mut env, dt, self.fe.as_ref().map(|f| &f.hints.records));
             if let Some(fe) = self.fe.as_mut() {
-                let mut fenv = fe::FeEnv { values: &mut self.values, loc: &mut self.loc, nav_events: &mut nav_events };
+                let mut fenv = fe::FeEnv {
+                    values: &mut self.values,
+                    loc: &mut self.loc,
+                    nav_events: &mut nav_events,
+                    nav_idle: self.nav.idle(),
+                };
                 fe.update(&mut fenv, dt);
                 if self.store.active.iter().any(|p| p == "globe") {
                     fe::globe::provider_update(fe, &mut fenv);
@@ -202,17 +227,27 @@ impl GameUi {
             self.nav.raise(&e);
         }
         self.port_open();
-        self.relayout_step(vm, lib, player);
+        self.stops_step(vm, lib, player);
+        if !self.stops.holds_nav() {
+            self.relayout_step(vm, lib, player);
+        }
         self.run_nav(vm, lib, player);
         // TODO(guess): the view model's resource load takes one FE update (`due_views`); the game's load (0x825A1D48)
         // hands a request (vtable 0x8205CD1C, callback +4 0x825A27E8: state 1 → 0x825A22D0, state 2 → the providers
         // 0x825A1A88) to the framework's resource manager (the view model's +8 → +0x18, its vt+8), and when that
         // manager calls back — at once for a resident file or in a later service — was not found (its class is reached
         // only through that pointer); settle: the manager's vt+8 and the service that calls the request's +4.
-        for view in std::mem::take(&mut self.due_views) {
-            vm.game_event(lib, player, navev::LOAD_VIEW, Value::str(&view));
-            self.loading_views.push(view);
+        // (none to a stack the host makes anew after this update: they come back in the new one)
+        if !self.stops.reboot_due() {
+            for view in std::mem::take(&mut self.due_views) {
+                vm.game_event_hosted(lib, player, navev::LOAD_VIEW, Value::str(&view), self.host());
+                self.loading_views.push(view);
+            }
         }
-        vm.advance(lib, player, dt);
+        self.dimmer_seen(vm, lib, player);
+        vm.advance_hosted(lib, player, dt, self.host());
+        if let Some(fe) = self.fe.as_mut() {
+            fe::ava::mods::overlay::collect(fe, &mut vm.ctx(lib, player));
+        }
     }
 }

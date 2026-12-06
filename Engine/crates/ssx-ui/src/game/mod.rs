@@ -7,6 +7,7 @@ pub mod kept;
 pub mod leaderboard;
 pub mod loc;
 pub mod nav;
+pub mod perf_overlay;
 pub mod pointer;
 pub mod port;
 pub mod presence;
@@ -27,6 +28,7 @@ pub mod display_class;
 mod frame;
 mod navigation;
 mod relayout;
+mod stops;
 
 use anyhow::Result;
 
@@ -43,6 +45,11 @@ use store::DataStore;
 use values::UiValues;
 
 pub const FE_HZ: f64 = 30.0;
+
+// PORT(choice): the host runs the bootstrapper's frames at once, before the front end's first update, until it traces
+// `OnAllSwfsLoaded`, and gives up after 60 frames (two seconds of the movie's 30 a second); the console's boot runs
+// them in its UI's updates.
+pub const BOOT_FRAMES: usize = 60;
 
 const CPP_ACTIONS: &[(&str, &str)] = &[
     ("gameactions", "A_GameQuitComplete"),
@@ -105,6 +112,7 @@ pub struct GameUi {
     relayout_due: bool,
     relayout: Option<relayout::Relayout>,
     views_display: display_class::DisplayClass,
+    stops: stops::Stops,
 }
 
 impl GameUi {
@@ -150,7 +158,29 @@ impl GameUi {
             relayout_due: false,
             relayout: None,
             views_display: display_class::DisplayClass::WIDESCREEN,
+            stops: stops::Stops::default(),
         })
+    }
+
+    pub fn boot(
+        &mut self,
+        vm: &mut Vm,
+        lib: &mut Library,
+        player: &mut Player,
+        display: display_class::DisplayClass,
+    ) -> Result<usize> {
+        let boot = lib.load_movie("bootstrapper.gfx")?;
+        vm.load_level(lib, player, boot, 0);
+        self.set_display(vm, lib, player, display);
+        let mut frames = 0;
+        while frames < BOOT_FRAMES && !vm.trace_log.iter().any(|l| l.contains("OnAllSwfsLoaded")) {
+            vm.step_frame(lib, player);
+            frames += 1;
+        }
+        if !display_class::install(&mut vm.ctx(lib, player)) {
+            anyhow::bail!("no `utility.ViewUtil` after the bootstrapper (the ClassLoader movie defines it)");
+        }
+        Ok(frames)
     }
 
     pub fn set_launch_data(&mut self, boot_movie: ssx_assets::port_options::BootMovie) {
@@ -217,11 +247,18 @@ impl GameUi {
             Some(f) => f.dimmer.drain(),
             None => self.dimmer.drain(),
         };
+        let mut heard = false;
+        let mut rebuilt = None;
         for i in 0..self.store.subscribers.len() {
             let s = &self.store.subscribers[i];
             let (dp, served, path, name) = (s.dp.clone(), s.served, s.path.clone(), s.name.clone());
             if dp == fe::user::DP_DIMMER {
-                for (action, state) in &dimmer {
+                heard = true;
+                let again = if served { Vec::new() } else { self.stops.dimmer.subscribed() };
+                if !again.is_empty() {
+                    rebuilt = Some(self.stops.dimmer.shown().clone());
+                }
+                for (action, state) in again.iter().chain(&dimmer) {
                     let value = fe::user::dimmer_object(cx, *action, state);
                     let ok = invoke_path(cx, &format!("{path}.Publish"), &[Value::str(&name), value]).is_some();
                     self.stats.published.push(format!(
@@ -263,6 +300,18 @@ impl GameUi {
             self.stats.published.push(format!("{name} → {path}{}", if ok { "" } else { " (no Publish)" }));
             self.store.subscribers[i].served = true;
             self.stats.publishes += 1;
+        }
+        if heard {
+            self.stops.dimmer.sent(&dimmer);
+        } else {
+            self.stops.dimmer.unheard(&dimmer);
+        }
+        if let Some(s) = rebuilt {
+            let shown = s.label.map_or("its first frame".to_string(), |(a, b)| format!("`{a}->{b}`"));
+            self.stop_note(format!(
+                "ui: the dimmer view comes back: the states {:?}, `{}` (shown: {shown})",
+                s.stack, s.current
+            ));
         }
     }
 

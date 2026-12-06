@@ -128,6 +128,9 @@ pub fn fake_servers(count: usize, drops: &[String]) -> Vec<Entry> {
                     region: String::new(),
                     tags: Vec::new(),
                     icon: String::new(),
+                    title_update: (i % 6 == 5)
+                        .then(|| ssx_net_proto::TitleUpdate::new(0x0302, [i as u8; 32]).ok())
+                        .flatten(),
                 }))
             };
             entry.need = entry.info().filter(|s| s.resources.count > 0).map(|s| match i % 3 {

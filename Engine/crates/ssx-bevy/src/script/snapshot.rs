@@ -19,7 +19,7 @@ const MARKERS_PER_LEVEL: usize = 1024;
 pub(super) const BOT_KEYS: u64 = 1 << 16;
 pub(super) const GHOST_KEYS: u64 = 1 << 32;
 
-const KEYS: &[(KeyCode, &str)] = &[
+pub(in crate::script) const KEYS: &[(KeyCode, &str)] = &[
     (KeyCode::F2, "f2"),
     (KeyCode::F3, "f3"),
     (KeyCode::F4, "f4"),
@@ -42,13 +42,8 @@ const KEYS: &[(KeyCode, &str)] = &[
     (KeyCode::Digit9, "9"),
     (KeyCode::Numpad0, "num_0"),
     (KeyCode::Numpad1, "num_1"),
-    (KeyCode::Numpad2, "num_2"),
     (KeyCode::Numpad3, "num_3"),
-    (KeyCode::Numpad4, "num_4"),
-    (KeyCode::Numpad5, "num_5"),
-    (KeyCode::Numpad6, "num_6"),
     (KeyCode::Numpad7, "num_7"),
-    (KeyCode::Numpad8, "num_8"),
     (KeyCode::Numpad9, "num_9"),
     (KeyCode::NumpadAdd, "num_add"),
     (KeyCode::NumpadSubtract, "num_sub"),
@@ -182,7 +177,7 @@ impl Ground for LevelGround {
     }
 }
 
-fn mode_name(t: Option<EventType>) -> &'static str {
+pub(super) fn mode_name(t: Option<EventType>) -> &'static str {
     match t {
         Some(EventType::TrickScore) => "trick",
         Some(EventType::TrickBots) => "trick_bots",

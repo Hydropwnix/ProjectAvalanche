@@ -348,6 +348,8 @@ pub fn tuning() -> Tuning {
             super_awesome_time: 840.0,
             unlimited_boost_while_awesome: true,
             super_awesome_points_activation: 10_000.0,
+            rewind_bank_reset: 0.0,
+            continuous_custom_awards_by_dt: false,
         },
         combo_flow: crate::scoring::ComboFlowTuning::default(),
         root_motion: crate::rootmotion::RootMotion::default(),
@@ -360,6 +362,7 @@ pub fn tuning() -> Tuning {
         avalanche: avalanche(),
         board_particle: crate::rider::board_particle::BoardParticleTuning::data(),
         posted_events: Default::default(),
+        executable: crate::executable::Executable::DISC,
     }
 }
 
@@ -585,6 +588,7 @@ pub fn world(collision: CollisionWorld) -> World {
         events: Vec::new(),
         end_locator: None,
         survival: crate::survival::DropSurvival::default(),
+        switches: ssx_assets::career::switches::RuleSwitches::OFF,
     }
 }
 
@@ -758,6 +762,41 @@ pub fn wingsuit_flow() -> crate::wingsuit::WingsuitFlow {
             spline: vec![0.0, 0.172_361_37, 0.389_489_53, 0.610_510_47, 0.827_638_6, 1.0],
         },
         retract_rotation: None,
+        ride: ride_takes(),
+    }
+}
+
+pub fn ride_takes() -> crate::wingsuit::RideTakes {
+    use crate::wingsuit::{BlendCurve, LandRoute, LandSignal as L, RideBlend};
+    let bits = |s: &[L]| s.iter().fold(0, |m, l| m | l.bit());
+    let route = |to_riding, early, requires: &[L], forbids: &[L], blend| LandRoute {
+        to_riding,
+        early,
+        requires: bits(requires),
+        forbids: bits(forbids),
+        blend,
+    };
+    let (tsb, pivot) = (|time| RideBlend::TimeScale { time }, |time| RideBlend::Pivot { time });
+    let default = RideBlend::Curve(BlendCurve { time: 8.0, curve: 0 });
+    let (sa, vc, ut) = (L::StateAirborne, L::VeryClose, L::UberTrigger);
+    crate::wingsuit::RideTakes {
+        riding_to_jump: tsb(8.0),
+        riding_to_get_going: default,
+        riding_to_airborne: tsb(16.0),
+        riding_to_airborne_board_particle: pivot(6.0),
+        impact_bail: pivot(6.0),
+        impact: tsb(6.0),
+        uber_hop: pivot(0.0),
+        land: vec![
+            route(false, false, &[L::AttemptBonk, vc], &[], tsb(8.0)),
+            route(true, false, &[sa, vc, ut], &[L::SignatureTrick], pivot(6.0)),
+            route(true, false, &[sa, vc, ut, L::SignatureTrick], &[], default),
+            route(true, false, &[sa, vc, L::BoardParticle], &[], pivot(6.0)),
+            route(true, false, &[sa, vc, L::ImpactBail], &[], pivot(6.0)),
+            route(true, true, &[vc, ut], &[], pivot(6.0)),
+            route(true, false, &[sa, vc], &[], tsb(15.0)),
+            route(true, true, &[vc], &[], tsb(15.0)),
+        ],
     }
 }
 

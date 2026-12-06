@@ -64,7 +64,8 @@ pub fn ask_info(server: SocketAddr) -> Result<(InfoAnswer, Duration), String> {
     let head = InfoHead::from_json(&body)?;
     if head.info_version != INFO_VERSION || head.protocol_version != PROTOCOL_VERSION {
         let why = if head.protocol_version != PROTOCOL_VERSION {
-            format!("the server speaks protocol {}, this game {PROTOCOL_VERSION}", head.protocol_version)
+            let hint = ssx_core::install::protocol_hint(head.protocol_version, PROTOCOL_VERSION);
+            format!("the server speaks protocol {}, this game {PROTOCOL_VERSION}: {hint}", head.protocol_version)
         } else {
             format!("the server's info is version {}, this game reads {INFO_VERSION}", head.info_version)
         };

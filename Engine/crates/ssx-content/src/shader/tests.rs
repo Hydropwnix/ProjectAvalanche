@@ -26,9 +26,10 @@ fn the_templates_pass_with_their_worst_case() {
     let s = check_hook(HookFamily::Sky, SKY_TEMPLATE.as_bytes(), &Limits::default()).expect("the sky template");
     assert!(s.surface.is_some() && s.vertex.is_none());
     assert!(a.summary().contains("surface: at most"), "{}", a.summary());
-    for f in [HookFamily::Object, HookFamily::Sky] {
+    for f in HOOK_FAMILIES {
         let i = check_hook(f, f.identity().as_bytes(), &Limits::default()).expect("the identity hooks");
         assert!(i.surface.is_some() && i.vertex.is_some());
+        check_hook(f, f.template().as_bytes(), &Limits::default()).expect("the templates");
     }
 }
 

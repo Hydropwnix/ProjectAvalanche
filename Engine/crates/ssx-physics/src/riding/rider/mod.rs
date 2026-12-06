@@ -75,6 +75,7 @@ pub struct World {
     pub events: Vec<crate::event::EventDef>,
     pub end_locator: Option<Vec3>,
     pub survival: crate::survival::DropSurvival,
+    pub switches: ssx_assets::career::switches::RuleSwitches,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -210,6 +211,8 @@ pub struct RiderState {
     pub angular_velocity: Vec3,
     pub angular_velocity_q: Quat,
     pub filtered_angular_velocity: Quat,
+    pub transition_correction: Quat,
+    pub aerial_correction_pending: bool,
     pub prewind: f32,
     pub prewind_analog: f32,
     pub prewind_reset: bool,
@@ -236,8 +239,11 @@ pub struct RiderState {
     pub traj_cached_prev: Vec3,
     pub player_speed: f32,
     pub player_speed_ratio: f32,
+    pub player_speed_into_terrain: f32,
+    pub msg_rider_land: Option<f32>,
     pub air_jumped: bool,
     pub jump_airborne: bool,
+    pub state_airborne: bool,
     pub graph: GraphFeedback,
     pub audio_tags: Vec<ssx_assets::anim_eval::AudioTagEvent>,
     pub get_going: Option<GetGoing>,
@@ -250,6 +256,7 @@ pub struct RiderState {
     pub heli_interaction_allowed: bool,
     pub ground_ray_query_enabled: bool,
     pub janked_pin: Option<(Vec3, Quat)>,
+    pub janked_in_air: bool,
     pub rumble: PadRumble,
     pub grind: grind::GrindRider,
     pub death: DeathState,
@@ -276,6 +283,7 @@ pub struct RiderState {
     pub ghost_impact: Option<Vec3>,
     pub airborne_auto_upright: bool,
     pub big_head: crate::graph::BigHeadScales,
+    pub warped_this_frame: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +413,8 @@ impl RiderState {
             angular_velocity: Vec3::ZERO,
             angular_velocity_q: Quat::IDENTITY,
             filtered_angular_velocity: Quat::IDENTITY,
+            transition_correction: Quat::IDENTITY,
+            aerial_correction_pending: false,
             prewind: 0.0,
             prewind_analog: 0.0,
             prewind_reset: false,
@@ -431,8 +441,11 @@ impl RiderState {
             traj_cached_prev: traj,
             player_speed: 0.0,
             player_speed_ratio: 0.0,
+            player_speed_into_terrain: 0.0,
+            msg_rider_land: None,
             air_jumped: false,
             jump_airborne: false,
+            state_airborne: false,
             graph: GraphFeedback::default(),
             audio_tags: Vec::new(),
             get_going: None,
@@ -445,6 +458,7 @@ impl RiderState {
             heli_interaction_allowed: true,
             ground_ray_query_enabled: true,
             janked_pin: None,
+            janked_in_air: false,
             rumble: PadRumble::default(),
             grind: grind::GrindRider::default(),
             death: DeathState::default(),
@@ -471,6 +485,7 @@ impl RiderState {
             ghost_impact: None,
             airborne_auto_upright: false,
             big_head: crate::graph::BigHeadScales::default(),
+            warped_this_frame: false,
         };
         s.grind.tail_pos = s.traj;
         spq(&mut s, world, crate::DT_TICKS, None);

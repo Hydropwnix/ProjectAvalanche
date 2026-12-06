@@ -11,14 +11,23 @@ publish.workspace = true
 name = "project-avalanche"
 path = "src/main.rs"
 
+[dev-dependencies]
+ed25519-dalek.workspace = true
+
 [dependencies]
 ssx-assets = { path = "../../crates/ssx-assets", default-features = false, features = ["pipeline", "shader"] }
 ssx-content.workspace = true
 ssx-formats.workspace = true
+ssx-modindex.workspace = true
+image = { workspace = true, features = ["webp"] }
+base64.workspace = true
+pulldown-cmark = { version = "0.13.5", default-features = false }
+url.workspace = true
 ssx-files.workspace = true
 ssx-core.workspace = true
 anyhow.workspace = true
 eframe.workspace = true
+wgpu = { version = "30.0.1", default-features = false, features = ["dx12", "metal", "vulkan"] }
 gilrs.workspace = true
 rfd.workspace = true
 trash.workspace = true

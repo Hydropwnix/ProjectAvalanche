@@ -1,3 +1,5 @@
+use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use eframe::egui::Key;
@@ -6,6 +8,7 @@ use crate::ui::{self, Page};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Args {
+    pub help: bool,
     pub screenshot: Option<PathBuf>,
     pub setup: bool,
     pub extract: bool,
@@ -13,8 +16,11 @@ pub struct Args {
     pub play: bool,
     pub print: bool,
     pub no_update_check: bool,
+    pub prepare: bool,
+    pub game: Option<PathBuf>,
     pub page: Option<Page>,
     pub tab: Option<String>,
+    pub mod_name: Option<String>,
     pub window: Option<[f32; 2]>,
     pub scroll: f32,
     pub hover: Option<String>,
@@ -23,12 +29,158 @@ pub struct Args {
     pub install: Option<PathBuf>,
     pub dlc_install: Option<PathBuf>,
     pub tuner_install: Option<PathBuf>,
-    pub keys: Vec<(Key, bool)>,
+    pub keys: Vec<KeyStep>,
     pub nav_dump: Option<PathBuf>,
     pub pad: Vec<crate::pads::PadButton>,
     pub clicks: Vec<ui::titlebar::Click>,
     pub link: Option<String>,
     pub host: Vec<crate::host::Action>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeyStep {
+    Key(Key, bool),
+    Text(String),
+}
+
+pub struct Opt {
+    pub name: &'static str,
+    pub value: Option<&'static str>,
+    pub about: &'static str,
+}
+
+const HELP: [&str; 2] = ["--help", "-h"];
+
+pub const OPTIONS: &[Opt] = &[
+    Opt { name: "--help", value: None, about: "print this list and exit" },
+    Opt { name: "--play", value: None, about: "start the game with the saved settings" },
+    Opt { name: "--launch", value: None, about: "start the asset viewer with the saved settings" },
+    Opt { name: "--setup", value: None, about: "open on the game data's setup (Content, Game data)" },
+    Opt { name: "--extract", value: None, about: "start the setup as soon as the remembered disc image checks out" },
+    Opt {
+        name: "--print",
+        value: None,
+        about: "print the settings' file, the game data, tracks, riders and the commands, no window",
+    },
+    Opt { name: "--no-update-check", value: None, about: "do not ask GitHub for a newer release at the start" },
+    Opt {
+        name: "--prepare",
+        value: None,
+        about: "set up the game data without a window (RecompLauncher's setup step), then exit (codes below)",
+    },
+    Opt {
+        name: "--game",
+        value: Some("PATH"),
+        about: "with --prepare: your SSX (2012) Xbox 360 disc image (also --game=PATH)",
+    },
+    Opt { name: "--page", value: Some("NAME"), about: "open on a page: play, online, content, settings, extras" },
+    Opt {
+        name: "--tab",
+        value: Some("NAME"),
+        about: "open on a section of the page (mods, dlc, profile, audio, ...; mount and browse on mods)",
+    },
+    Opt {
+        name: "--mod",
+        value: Some("NAME"),
+        about: "with --page content: open that mod's page in the index (as an avalanche://mod/ link does)",
+    },
+    Opt { name: "--window", value: Some("WxH"), about: "the window's inner size in physical pixels" },
+    Opt { name: "--install", value: Some("PATH"), about: "install a mod package (.zip or folder)" },
+    Opt { name: "--dlc-install", value: Some("PATH"), about: "install the DLC packages of a folder or .zip" },
+    Opt { name: "--tuner-install", value: Some("PATH"), about: "install a level-15 save or tuner pack" },
+    Opt { name: "--screenshot", value: Some("OUT.png"), about: "save the window once it has settled, then quit" },
+    Opt { name: "--after-setup", value: None, about: "with --screenshot --extract: capture once the setup has ended" },
+    Opt {
+        name: "--nav-dump",
+        value: Some("PATH"),
+        about: "with --screenshot: the page's controls, the ones the arrows reach and the focus",
+    },
+    Opt { name: "--scroll", value: Some("N"), about: "scroll the page's body by N points" },
+    Opt { name: "--hover", value: Some("NAME"), about: "draw that element as hovered (hero, menu_play, ...)" },
+    Opt {
+        name: "--keys",
+        value: Some("LIST"),
+        about: "keys pressed one after the other: up, down, left, right, enter, esc, space, q, e, tab, backtab,\n\
+                end, pgdown, pgup, backspace, text=<characters>",
+    },
+    Opt {
+        name: "--pad",
+        value: Some("LIST"),
+        about: "a pad's buttons after the keys: up, down, left, right, a, b, lb, rb",
+    },
+    Opt {
+        name: "--click",
+        value: Some("LIST"),
+        about: "the title bar used as the pointer would: minimize, maximize, close, move, resize",
+    },
+    Opt { name: "--host", value: Some("LIST"), about: "Online, Host's buttons: prepare, start, status, stop" },
+    Opt { name: "--dump-art", value: Some("DIR"), about: "write every picture slot as PNG, no window" },
+];
+
+const PREPARE_WORDS: [&str; 2] = ["--game", "--no-update-check"];
+
+const ENVIRONMENT: [(&str, &str); 5] = [
+    ("PROJECT_AVALANCHE_HOME", "the app folder (settings, profiles, mods) instead of every other"),
+    ("RECOMPLAUNCHER_DATA", "RecompLauncher's data folder: the app folder unless PROJECT_AVALANCHE_HOME is set"),
+    ("RECOMPLAUNCHER", "1: RecompLauncher updates the program (an update is only said)"),
+    ("SSX_NO_UPDATE_CHECK", "any value: as --no-update-check"),
+    ("PROJECT_AVALANCHE_TIMING", "any value: print the times to the first frame and to the last picture"),
+];
+
+pub fn usage() -> String {
+    let form = |o: &Opt| match (o.name, o.value) {
+        ("--help", _) => "-h, --help".to_string(),
+        (name, Some(value)) => format!("{name} {value}"),
+        (name, None) => name.to_string(),
+    };
+    let width = OPTIONS.iter().map(|o| form(o).len()).max().unwrap_or(0);
+    let mut out = format!(
+        "Project Avalanche's launcher {}\n\nUsage: project-avalanche [OPTION]...\n       project-avalanche --link \
+         avalanche://connect/HOST:PORT   (a server link, alone: the system's start for it)\n\nOptions:\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    for o in OPTIONS {
+        let about = o.about.replace('\n', &format!("\n  {:width$}  ", ""));
+        let _ = writeln!(out, "  {:width$}  {about}", form(o));
+    }
+    out.push_str("\nEnvironment:\n");
+    let width = ENVIRONMENT.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    for (name, about) in ENVIRONMENT {
+        let _ = writeln!(out, "  {name:width$}  {about}");
+    }
+    out.push_str(
+        "\nApp folder (settings, profiles, mods, the game data by default), the first that is there:\n  \
+         PROJECT_AVALANCHE_HOME; RecompLauncher's (RECOMPLAUNCHER_DATA, or recompdata beside the program);\n  \
+         portable.txt beside the program: the folder PortableData beside it; the system's folder for this user.\n",
+    );
+    out.push_str("\nExit codes of --prepare:\n");
+    for (code, about) in crate::prepare::EXIT_CODES {
+        let _ = writeln!(out, "  {code}  {about}");
+    }
+    out
+}
+
+fn unknown(word: &str) -> String {
+    format!("{}: not an option of the launcher (--help lists them)", ssx_core::text::shown(word))
+}
+
+fn strip_prefix(word: &OsStr, prefix: &str) -> Option<OsString> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        word.as_bytes().strip_prefix(prefix.as_bytes()).map(|rest| OsStr::from_bytes(rest).to_owned())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<u16> = word.encode_wide().collect();
+        let prefix: Vec<u16> = prefix.encode_utf16().collect();
+        wide.strip_prefix(prefix.as_slice()).map(OsString::from_wide)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        word.to_str()?.strip_prefix(prefix).map(OsString::from)
+    }
 }
 
 fn window_size(text: &str) -> Option<[f32; 2]> {
@@ -38,13 +190,46 @@ fn window_size(text: &str) -> Option<[f32; 2]> {
 }
 
 impl Args {
-    pub fn parse(args: &[String]) -> Result<Self, String> {
+    pub fn parse<S: AsRef<OsStr>>(args: &[S]) -> Result<Self, String> {
         let mut out = Self::default();
-        let mut it = args.iter();
-        while let Some(arg) = it.next() {
-            let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
-            match arg.as_str() {
-                "--screenshot" => out.screenshot = Some(PathBuf::from(value()?)),
+        let mut it = args.iter().map(AsRef::as_ref);
+        let mut seen = Vec::new();
+        while let Some(raw) = it.next() {
+            if let Some(path) = strip_prefix(raw, "--game=") {
+                out.set_game(path)?;
+                seen.push("--game");
+                continue;
+            }
+            let Some(arg) = raw.to_str() else {
+                let shown = ssx_core::text::shown(&raw.to_string_lossy()).to_string();
+                return Err(format!("{shown}: not an option of the launcher (not UTF-8; --help lists them)"));
+            };
+            if HELP.contains(&arg) {
+                return Ok(Self { help: true, ..Self::default() });
+            }
+            let Some(opt) = OPTIONS.iter().find(|o| o.name == arg) else {
+                return Err(unknown(arg));
+            };
+            seen.push(opt.name);
+            let mut path = || it.next().map(PathBuf::from).ok_or_else(|| format!("{arg} needs a value"));
+            if arg == "--game" {
+                let value = path()?;
+                if value.as_os_str().to_string_lossy().starts_with('-') {
+                    return Err(
+                        "--game needs the disc image's path, not an option (--game=PATH takes a name starting with -)"
+                            .to_owned(),
+                    );
+                }
+                out.set_game(value.into_os_string())?;
+                continue;
+            }
+            let mut value = || {
+                let v = path()?;
+                v.into_os_string().into_string().map_err(|_| format!("{arg}: its value is not UTF-8"))
+            };
+            match arg {
+                "--prepare" => out.prepare = true,
+                "--screenshot" => out.screenshot = Some(path()?),
                 "--setup" => out.setup = true,
                 "--extract" => out.extract = true,
                 "--launch" => out.launch = true,
@@ -53,20 +238,25 @@ impl Args {
                 "--no-update-check" => out.no_update_check = true,
                 "--page" => {
                     let v = value()?;
-                    out.page = Some(Page::parse(v).ok_or(format!("--page {v}: one of {}", Page::NAMES.join(", ")))?);
+                    out.page = Some(Page::parse(&v).ok_or(format!("--page {v}: one of {}", Page::NAMES.join(", ")))?);
                 }
-                "--tab" => out.tab = Some(value()?.clone()),
+                "--tab" => out.tab = Some(value()?),
+                "--mod" => {
+                    let v = value()?;
+                    ssx_modindex::valid_package_name(&v).map_err(|why| format!("--mod {v}: {why}"))?;
+                    out.mod_name = Some(v);
+                }
                 "--window" => {
                     let v = value()?;
-                    out.window = Some(window_size(v).ok_or(format!("--window {v}: a size like 1280x720"))?);
+                    out.window = Some(window_size(&v).ok_or(format!("--window {v}: a size like 1280x720"))?);
                 }
-                "--hover" => out.hover = Some(value()?.clone()),
+                "--hover" => out.hover = Some(value()?),
                 "--scroll" => out.scroll = value()?.parse().map_err(|_| "--scroll N".to_string())?,
-                "--dump-art" => out.dump_art = Some(PathBuf::from(value()?)),
-                "--nav-dump" => out.nav_dump = Some(PathBuf::from(value()?)),
-                "--install" => out.install = Some(PathBuf::from(value()?)),
-                "--dlc-install" => out.dlc_install = Some(PathBuf::from(value()?)),
-                "--tuner-install" => out.tuner_install = Some(PathBuf::from(value()?)),
+                "--dump-art" => out.dump_art = Some(path()?),
+                "--nav-dump" => out.nav_dump = Some(path()?),
+                "--install" => out.install = Some(path()?),
+                "--dlc-install" => out.dlc_install = Some(path()?),
+                "--tuner-install" => out.tuner_install = Some(path()?),
                 "--after-setup" => out.after_setup = true,
                 "--host" => {
                     let names = value()?;
@@ -111,26 +301,50 @@ impl Args {
                         "esc" => Ok(Key::Escape),
                         "tab" => Ok(Key::Tab),
                         "space" => Ok(Key::Space),
+                        "backspace" => Ok(Key::Backspace),
                         _ => Err(format!(
                             "--keys {names}: a list of up, down, left, right, enter, esc, space, q (lb), e (rb), tab, \
-                             backtab, end, pgdown, pgup"
+                             backtab, end, pgdown, pgup, backspace, text=<characters>"
                         )),
                     };
                     let one = |name: &str| match name {
-                        "backtab" => Ok((Key::Tab, true)),
-                        _ => key(name).map(|k| (k, false)),
+                        "backtab" => Ok(KeyStep::Key(Key::Tab, true)),
+                        _ => match name.strip_prefix("text=") {
+                            Some("") => Err(format!("--keys {names}: text= needs characters")),
+                            Some(text) => Ok(KeyStep::Text(text.to_owned())),
+                            None => key(name).map(|k| KeyStep::Key(k, false)),
+                        },
                     };
                     out.keys = names.split(',').map(one).collect::<Result<_, _>>()?;
                 }
-                _ => {}
+                _ => return Err(unknown(arg)),
+            }
+        }
+        if out.game.is_some() && !out.prepare {
+            return Err("--game is read with --prepare alone".to_owned());
+        }
+        if out.prepare
+            && let Some(other) = seen.iter().find(|w| **w != "--prepare" && !PREPARE_WORDS.contains(w))
+        {
+            return Err(format!("--prepare takes only --game (and --no-update-check): {other} was given"));
+        }
+        if out.mod_name.is_some() {
+            if out.page != Some(Page::Content) {
+                return Err("--mod needs --page content (Browse is Content, Mods)".to_owned());
+            }
+            if let Some(tab) = &out.tab
+                && !tab.eq_ignore_ascii_case(ui::TAB_BROWSE)
+            {
+                return Err(format!("--mod opens Browse: --tab {tab} does not fit it"));
             }
         }
         if let (Some(tab), Some(page)) = (&out.tab, out.start_page()) {
             let names = ui::tab_names(page);
-            let known = names.iter().any(|n| n.eq_ignore_ascii_case(tab))
-                || (page == Page::Content && tab.eq_ignore_ascii_case(ui::TAB_MOUNT));
+            let extra: &[&str] = if page == Page::Content { &[ui::TAB_MOUNT, ui::TAB_BROWSE] } else { &[] };
+            let known =
+                names.iter().any(|n| n.eq_ignore_ascii_case(tab)) || extra.iter().any(|n| tab.eq_ignore_ascii_case(n));
             if !known {
-                let more = if page == Page::Content { format!(", {}", ui::TAB_MOUNT) } else { String::new() };
+                let more = extra.iter().map(|n| format!(", {n}")).collect::<String>();
                 return Err(match names.is_empty() {
                     true => format!("--tab {tab}: the {} page has no sections", Page::NAMES[page as usize]),
                     false => format!("--tab {tab}: {} has {}{more}", Page::NAMES[page as usize], names.join(", ")),
@@ -140,11 +354,24 @@ impl Args {
         Ok(out)
     }
 
+    fn set_game(&mut self, path: OsString) -> Result<(), String> {
+        if path.is_empty() {
+            return Err("--game needs the disc image's path".to_owned());
+        }
+        if self.game.replace(PathBuf::from(path)).is_some() {
+            return Err("--game was given twice".to_owned());
+        }
+        Ok(())
+    }
+
     pub fn start_page(&self) -> Option<Page> {
         self.page.or((self.setup || self.extract).then_some(Page::Content))
     }
 
     pub fn start_tab(&self) -> Option<&str> {
+        if self.mod_name.is_some() {
+            return Some(ui::TAB_BROWSE);
+        }
         let setup = self.page.is_none() && (self.setup || self.extract);
         self.tab.as_deref().or(setup.then_some("data"))
     }
@@ -166,10 +393,116 @@ mod tests {
         assert!(!a.no_update_check);
         assert!(parse("--no-update-check").unwrap().no_update_check);
         assert_eq!(parse("").unwrap(), Args::default());
-        assert_eq!(parse("--unknown x").unwrap(), Args::default());
         assert_eq!(parse("--scroll 400").unwrap().scroll, 400.0);
         assert_eq!(parse("--dlc-install dump.zip").unwrap().dlc_install, Some(PathBuf::from("dump.zip")));
         assert_eq!(parse("--tuner-install ssxvprofile").unwrap().tuner_install, Some(PathBuf::from("ssxvprofile")));
+        let a = parse("--install p.zip --dump-art art --nav-dump nav.txt --after-setup").unwrap();
+        assert_eq!((a.install, a.dump_art), (Some(PathBuf::from("p.zip")), Some(PathBuf::from("art"))));
+        assert_eq!((a.nav_dump, a.after_setup), (Some(PathBuf::from("nav.txt")), true));
+    }
+
+    #[test]
+    fn help_is_the_usage_and_an_unknown_word_is_refused() {
+        for line in ["--help", "-h", "--play --help", "--page settings -h --window 12"] {
+            assert_eq!(parse(line).unwrap(), Args { help: true, ..Args::default() }, "{line}");
+        }
+        for (line, word) in [
+            ("--unknown x", "--unknown"),
+            ("x", "x"),
+            ("--play extra", "extra"),
+            ("--HELP", "--HELP"),
+            ("-help", "-help"),
+            ("--screenshot=out.png", "--screenshot=out.png"),
+            ("--apply-update dir", "--apply-update"),
+            ("--link avalanche://connect/a:1", "--link"),
+        ] {
+            let e = parse(line).unwrap_err();
+            assert_eq!(e, format!("{word}: not an option of the launcher (--help lists them)"), "{line}");
+        }
+        assert!(parse("--bogus --help").unwrap_err().starts_with("--bogus: "));
+        let e = Args::parse(&["--\u{1b}[2J".to_owned()]).unwrap_err();
+        assert!(!e.contains('\u{1b}') && e.ends_with(": not an option of the launcher (--help lists them)"), "{e}");
+    }
+
+    #[test]
+    fn every_option_listed_is_read() {
+        let usage = usage();
+        for o in OPTIONS {
+            let sample = match (o.name, o.value) {
+                ("--page", _) => "play",
+                ("--window", _) => "1280x720",
+                ("--scroll", _) => "40",
+                ("--keys", _) => "down",
+                ("--pad", _) => "a",
+                ("--click", _) => "close",
+                ("--host", _) => "status",
+                ("--mod", _) => "neon-board",
+                (_, Some(_)) => "x",
+                (_, None) => "",
+            };
+            let mut words: Vec<String> = Vec::new();
+            match o.name {
+                "--game" => words.push("--prepare".to_owned()),
+                "--mod" => words.extend(["--page".to_owned(), "content".to_owned()]),
+                _ => {}
+            }
+            words.push(o.name.to_owned());
+            if o.value.is_some() {
+                words.push(sample.to_owned());
+            }
+            assert!(Args::parse(&words).is_ok(), "{words:?}: {:?}", Args::parse(&words));
+            let form = match o.value {
+                Some(v) => format!("{} {v}", o.name),
+                None => o.name.to_owned(),
+            };
+            assert!(usage.contains(&form), "{form} is not in the usage");
+            assert!(o.value.is_none() || Args::parse(&[o.name.to_owned()]).is_err(), "{} without its value", o.name);
+        }
+        assert!(usage.contains("-h, --help") && usage.contains("--link avalanche://connect/HOST:PORT"));
+        let names: std::collections::HashSet<_> = OPTIONS.iter().map(|o| o.name).collect();
+        assert_eq!(names.len(), OPTIONS.len(), "an option listed twice");
+    }
+
+    #[test]
+    fn prepare_and_its_image() {
+        let a = parse("--prepare --game /discs/ssx.iso").unwrap();
+        assert!(a.prepare && a.game == Some(PathBuf::from("/discs/ssx.iso")));
+        let a = Args::parse(&["--prepare", "--game=/d/my ssx.iso"]).unwrap();
+        assert_eq!(a.game, Some(PathBuf::from("/d/my ssx.iso")));
+        assert_eq!(Args::parse(&["--game=-odd.iso", "--prepare"]).unwrap().game, Some(PathBuf::from("-odd.iso")));
+        assert_eq!(parse("--prepare").unwrap(), Args { prepare: true, ..Args::default() });
+        assert!(parse("--prepare --no-update-check").unwrap().no_update_check);
+        for (bad, why) in [
+            ("--game x.iso", "--game is read with --prepare"),
+            ("--prepare --game", "needs a value"),
+            ("--prepare --game --play", "not an option"),
+            ("--prepare --game a --game b", "twice"),
+            ("--prepare --game=a --game b", "twice"),
+            ("--prepare --game=", "needs the disc image"),
+            ("--prepare --play", "--play was given"),
+            ("--prepare --page play", "--page was given"),
+            ("--prepare --screenshot=x.png", "not an option of the launcher"),
+        ] {
+            let e = parse(bad).unwrap_err();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_may_be_any_name_an_option_must_be_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+        let os = |b: &[u8]| OsString::from_vec(b.to_vec());
+        let name = os(b"/discs/\xffssx.iso");
+        let a = Args::parse(&[os(b"--prepare"), os(b"--game"), name.clone()]).unwrap();
+        assert_eq!(a.game.unwrap().into_os_string(), name);
+        let a = Args::parse(&[os(b"--prepare"), os(b"--game=/discs/\xffssx.iso")]).unwrap();
+        assert_eq!(a.game.unwrap().into_os_string(), name);
+        assert_eq!(Args::parse(&[os(b"--install"), name.clone()]).unwrap().install.unwrap().into_os_string(), name);
+        for words in [vec![os(b"--pl\xffay")], vec![os(b"--page"), os(b"pl\xff")]] {
+            let e = Args::parse(&words).unwrap_err();
+            assert!(e.contains("not UTF-8"), "{e}");
+        }
     }
 
     #[test]
@@ -185,20 +518,42 @@ mod tests {
         assert_eq!(parse("").unwrap().start_page(), None);
         assert_eq!(parse("--host start").unwrap().start_page(), Some(Page::Online));
         assert_eq!(parse("--page content --tab mount").unwrap().tab.as_deref(), Some("mount"));
+        assert_eq!(parse("--page content --tab browse").unwrap().tab.as_deref(), Some("browse"));
+        assert_eq!(parse("--page content --tab BROWSE").unwrap().tab.as_deref(), Some("BROWSE"));
+        let at_mod = parse("--page content --mod neon-board").unwrap();
+        assert_eq!(at_mod.mod_name.as_deref(), Some("neon-board"));
+        assert_eq!(at_mod.start_tab(), Some(ui::TAB_BROWSE));
+        assert_eq!(
+            parse("--page content --tab browse --mod neon-board").unwrap().mod_name.as_deref(),
+            Some("neon-board")
+        );
+        assert!(parse("--mod neon-board").is_err(), "without --page content");
+        assert!(parse("--page settings --mod neon-board").is_err(), "on another page");
+        assert!(parse("--page content --tab dlc --mod neon-board").is_err(), "another tab");
+        assert!(parse("--page content --mod Neon_Board").is_err(), "not a package name");
+        let refused = parse("--page content --tab mountx").unwrap_err();
+        assert!(refused.contains("mount, browse"), "{refused}");
         assert_eq!(parse("--page online --tab profile").unwrap().tab.as_deref(), Some("profile"));
         assert_eq!(
-            parse("--keys down,backtab,esc,left,right,lb,e").unwrap().keys,
+            parse("--keys down,backtab,esc,left,right,lb,e,backspace").unwrap().keys,
             [
-                (Key::ArrowDown, false),
-                (Key::Tab, true),
-                (Key::Escape, false),
-                (Key::ArrowLeft, false),
-                (Key::ArrowRight, false),
-                (Key::Q, false),
-                (Key::E, false)
+                KeyStep::Key(Key::ArrowDown, false),
+                KeyStep::Key(Key::Tab, true),
+                KeyStep::Key(Key::Escape, false),
+                KeyStep::Key(Key::ArrowLeft, false),
+                KeyStep::Key(Key::ArrowRight, false),
+                KeyStep::Key(Key::Q, false),
+                KeyStep::Key(Key::E, false),
+                KeyStep::Key(Key::Backspace, false)
             ]
         );
         assert!(parse("--keys down,sideways").is_err());
+        let typed = Args::parse(&["--keys".to_owned(), "enter,text= Zoë  Q=1 ,enter".to_owned()]).unwrap();
+        assert_eq!(
+            typed.keys,
+            [KeyStep::Key(Key::Enter, false), KeyStep::Text(" Zoë  Q=1 ".to_owned()), KeyStep::Key(Key::Enter, false)]
+        );
+        assert!(parse("--keys enter,text=").is_err());
         use crate::pads::PadButton;
         assert_eq!(parse("--pad a,down,rb").unwrap().pad, [PadButton::A, PadButton::Down, PadButton::Rb]);
         assert!(parse("--pad a,start").is_err());

@@ -9,7 +9,7 @@ use ssx_formats::abk::SampleEntry;
 use ssx_formats::eaac::{Block, Codec, SoundHeader, Storage, read_v0_blocks};
 
 use crate::sfx_aems::{Bank, MIXER_RATE, VoiceHost};
-use crate::sfx_bus::{self, Graph, SourceHost};
+use crate::sfx_bus::{self, CorePlugin, Graph, SourceHost};
 use crate::sfx_dsp::{self, BLOCK, Resampler};
 use crate::sfx_override::{Choice, Looping, Route};
 use crate::sfx_stream;
@@ -117,6 +117,7 @@ pub struct Mixer {
     pools: HashMap<i32, String>,
     voices: Vec<Option<AemsVoice>>,
     music_slot: Option<usize>,
+    pathfinder_slot: Option<usize>,
     movie_slot: Option<usize>,
     pcm: Vec<Option<(usize, u32)>>,
     released: Vec<u32>,
@@ -177,6 +178,7 @@ impl Mixer {
             pools: patches.pools,
             voices: Vec::new(),
             music_slot: None,
+            pathfinder_slot: None,
             movie_slot: None,
             pcm: Vec::new(),
             released: Vec::new(),
@@ -211,6 +213,24 @@ impl Mixer {
             }
             _ => {}
         }
+        match (on, self.pathfinder_slot) {
+            (true, None) => self.pathfinder_slot = Some(self.add_pathfinder_voice()),
+            (false, Some(s)) => {
+                self.graph.remove_voice(s);
+                self.pathfinder_slot = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn add_pathfinder_voice(&mut self) -> usize {
+        let plugins: Vec<CorePlugin> =
+            PATHFINDER_PLUGINS.iter().map(|f| CorePlugin { fourcc: **f, channels: 2, ctor: Vec::new() }).collect();
+        let (slot, _) = self.graph.add_core_voice(PATHFINDER_VOICE, 0, &plugins);
+        self.graph.set_voice_source(slot, Some(PATHFINDER_SOURCE));
+        let target = self.graph.submix_input(PATHFINDER_BUS);
+        self.graph.set_send_target(slot, PATHFINDER_SEND, target);
+        slot
     }
 
     pub fn start_movie(&mut self, feed: Arc<crate::sfx::movie::MovieAudio>) -> bool {
@@ -736,5 +756,31 @@ mod tests {
         r.render(&mut out, &mut src);
         r.render(&mut out, &mut src);
         assert!((out[0] - 440.97).abs() < 0.05, "{}", out[0]);
+    }
+
+    struct Parts;
+
+    impl crate::sfx::MusicSource for Parts {
+        fn render(&mut self, out: &mut [f32]) {
+            out.fill(0.25);
+        }
+        fn render_pathfinder(&mut self, out: &mut [f32]) {
+            out.fill(0.5);
+        }
+    }
+
+    #[test]
+    fn each_music_voice_pulls_its_own_part_of_the_source() {
+        let mut s = Sources::default();
+        s.music = Some(Box::new(Parts));
+        s.music_rate = MIXER_RATE;
+        let mut out = vec![vec![0.0; BLOCK]; 2];
+        for (source, want) in [(MUSIC_SOURCE, 0.25), (PATHFINDER_SOURCE, 0.5), (MUSIC_SOURCE, 0.25)] {
+            out.iter_mut().for_each(|c| c.fill(0.0));
+            assert!(s.fill(source, 1.0, &mut out), "the music voices never end");
+            assert!(out.iter().flatten().all(|&x| (x - want).abs() < 1e-6), "{source:#x}: {:?}", &out[0][..4]);
+        }
+        s.music = None;
+        assert!(s.fill(PATHFINDER_SOURCE, 1.0, &mut out));
     }
 }

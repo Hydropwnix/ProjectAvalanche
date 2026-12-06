@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ssx_formats::gfx::text::Font;
 
 use crate::display::{BlendMode, Instance, InstanceId, InstanceKind, Player};
+use crate::faux::Faux;
 use crate::geom::{Cxform, Mat2d, RectF};
 use crate::glyph_filter::{GlyphFilter, ShadowParam, TextFieldParam, shadow_size};
 use crate::library::{CharRef, Character, Library};
@@ -14,7 +15,7 @@ mod stage;
 use crate::scale9::Slice9;
 use crate::shape::{self, Paint, ShapeMesh, Tolerance};
 use crate::tess::{Budget, Mesh, OverBudget, Work};
-pub use stage::{ScaleMode, stage_scale, stage_transform};
+pub use stage::{ScaleMode, stage_grid, stage_scale, stage_transform};
 
 #[derive(Clone, Debug)]
 pub struct DrawItem {
@@ -71,7 +72,7 @@ fn bucket_tolerance(bucket: i32) -> Tolerance {
 enum MeshKey {
     Shape(CharRef, i32),
     Morph(CharRef, u16, i32),
-    Glyph(usize, usize, i32),
+    Glyph(usize, usize, i32, Faux),
     Bitmap(CharRef),
 }
 
@@ -110,20 +111,25 @@ pub struct Renderer {
     pub glyphs: crate::glyph::GlyphCache,
     pub no_filters: bool,
     overlay: overlay::OverlayCache,
+    grid: Mat2d,
 }
 
 #[derive(Default)]
 struct TextLayers {
     shadow: Vec<Command>,
     raster: Vec<Command>,
+    image: Vec<Command>,
     vector: Vec<Command>,
+    underline: Vec<Command>,
 }
 
 impl TextLayers {
     fn emit(self, out: &mut Vec<Command>) {
         out.extend(self.shadow);
         out.extend(self.raster);
+        out.extend(self.image);
         out.extend(self.vector);
+        out.extend(self.underline);
     }
 }
 
@@ -163,6 +169,7 @@ impl Renderer {
         let movie = lib.movie(root.movie);
         out.background = movie.background.map(crate::geom::rgba);
         let stage = stage_transform(movie.stage, viewport, mode);
+        self.grid = stage_grid(movie.stage, viewport, mode);
         let ((x0, y0), (x1, y1)) =
             (stage.apply(movie.stage.x0, movie.stage.y0), stage.apply(movie.stage.x1, movie.stage.y1));
         out.stage = Some([x0, y0, x1, y1]);
@@ -181,6 +188,8 @@ impl Renderer {
         xf: Mat2d,
         out: &mut Vec<Command>,
     ) {
+        let Some(back) = xf.inverse() else { return };
+        self.grid = Mat2d::scale(0.05, 0.05).mul(&back);
         let inh = Inherited { xf, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
         self.instance(lib, player, id, inh, out);
     }
@@ -261,34 +270,8 @@ impl Renderer {
             }
             InstanceKind::EditText(t) => {
                 let param = inst.filter.filter(|_| !here.mask && !self.no_filters).map(|f| TextFieldParam::new(&f));
-                // TODO(guess): the line buffer's flags 0x04 / 0x20 (+0x34, they turn these tests off) are taken as clear; settle: their setters (not among the writers of +0x34 / the view's +0x64).
-                let g = crate::text::GUTTER;
-                let tr = RectF { x0: t.bounds.x0 + g, y0: t.bounds.y0 + g, x1: t.bounds.x1 - g, y1: t.bounds.y1 - g };
-                let limit = tr.height() + 20.0;
-                let boxes = &t.layout.line_boxes;
-                let visible = boxes
-                    .iter()
-                    .enumerate()
-                    .take_while(|&(i, &(top, h))| if i == 0 { top <= limit } else { top + h <= limit })
-                    .count();
-                let mut clip = boxes.first().is_some_and(|&(top, h)| h > 0.0 && top <= limit && limit < top + h);
-                let mut ended = u32::MAX;
-                let mut shown = Vec::with_capacity(t.layout.glyphs.len());
-                for gl in &t.layout.glyphs {
-                    if gl.line as usize >= visible || gl.line == ended {
-                        continue;
-                    }
-                    let right = gl.x + gl.ink_right;
-                    if right <= tr.x0 {
-                        continue;
-                    }
-                    if gl.x >= tr.x1 {
-                        ended = gl.line;
-                        continue;
-                    }
-                    clip |= (gl.x < tr.x0 && tr.x0 < right) || (gl.x < tr.x1 && tr.x1 < right);
-                    shown.push(gl);
-                }
+                let tr = t.layout.text_rect;
+                let crate::text::Drawn { lines: visible, glyphs: shown, clip } = t.layout.drawn();
                 let clip = clip && !here.mask;
                 let b = tr;
                 let rect = clip.then(|| {
@@ -309,10 +292,26 @@ impl Renderer {
                     out.extend([Command::MaskBegin, Command::Draw(r.clone()), Command::MaskEnd]);
                 }
                 let mut layers = TextLayers::default();
+                // PORT(choice): a text's underlines and its images' pens find their pixels on the console's pixel
+                // grid — the stage's pixels, scaled with the stage to the window, so an underline is a console pixel
+                // thick and an image starts on a console pixel's column at any window size; the console drew its
+                // movies into a 1280 × 720 target, where the stage's pixels were the screen's.
+                let device = self.grid.mul(&here.xf);
+                let pen = PenSnap::new(&device);
                 for g in shown {
-                    let size = g.scale * crate::text::em_units(&g.font);
-                    let glyph = TextGlyph { font: &g.font, index: g.index, size, at: (g.x, g.y), color: g.color };
-                    self.text_glyph(&glyph, &here.xf, &here, param.as_ref(), &mut layers);
+                    let size = if g.missing { g.px * 20.0 } else { g.scale * crate::text::em_units(&g.font) };
+                    let faux = Faux { bold: g.faux_bold, italic: g.faux_italic };
+                    let glyph = TextGlyph { font: &g.font, index: g.index, size, at: (g.x, g.y), color: g.color, faux };
+                    if let Some(fit) = &g.image {
+                        layers.image.push(text_image(fit, (pen.x(g.x, g.y), g.y), &here));
+                    } else if g.missing {
+                        missing_glyph(&glyph, &here.xf, &here, param.as_ref(), &mut layers);
+                    } else {
+                        self.text_glyph(&glyph, &here.xf, &here, param.as_ref(), &mut layers);
+                    }
+                }
+                for u in t.layout.underlines(visible, tr) {
+                    layers.underline.extend(underline_draw(&u, &device, &here));
                 }
                 layers.emit(out);
                 if let Some(r) = rect {
@@ -411,14 +410,17 @@ impl Renderer {
         }
     }
 
-    fn glyph(&mut self, font: &Arc<Font>, index: usize, scale: f32) -> Arc<ShapeMesh> {
+    fn glyph(&mut self, font: &Arc<Font>, index: usize, scale: f32, faux: Faux) -> Arc<ShapeMesh> {
         let bucket = scale_bucket(scale);
-        let key = MeshKey::Glyph(Arc::as_ptr(font) as usize, index, bucket);
+        let key = MeshKey::Glyph(Arc::as_ptr(font) as usize, index, bucket, faux);
         let tol = bucket_tolerance(bucket);
         let what = || format!("font {:?}: glyph {index} at scale 2^{bucket}", font.name);
         let mesh = self.tessellated(key, what, |b| {
             let mesh = match font.glyphs.get(index) {
-                Some(g) => shape::glyph_mesh(&g.records, tol.curve, b)?,
+                Some(g) => match crate::faux::faux_records(&g.records, font, faux) {
+                    Some(r) => shape::glyph_mesh(&r, tol.curve, b)?,
+                    None => shape::glyph_mesh(&g.records, tol.curve, b)?,
+                },
                 None => Mesh::default(),
             };
             let layers = if mesh.is_empty() {
@@ -434,10 +436,9 @@ impl Renderer {
         mesh.unwrap_or_default()
     }
 
-    // TODO(guess): for a zero-glyph font the font library's font of that name stands in, index for index (never reached on the disc); settle: Scaleform's static text with a substituted font.
     fn static_text(&mut self, lib: &Library, inst: &Instance, here: Inherited, out: &mut Vec<Command>) {
         let Some(r) = inst.character else { return };
-        let Some((_, Character::Text(t))) = lib.resolve(r) else { return };
+        let Some((owner, Character::Text(t))) = lib.resolve(r) else { return };
         let param = inst.filter.filter(|_| !here.mask && !self.no_filters).map(|f| TextFieldParam::new(&f));
         let mut layers = TextLayers::default();
         let base = here.xf.mul(&Mat2d::from_swf(&t.matrix));
@@ -445,7 +446,10 @@ impl Renderer {
         let (mut x, mut y) = (0.0f32, 0.0f32);
         for rec in &t.records {
             if let Some(fid) = rec.font_id {
-                font = lib.font_for(r.movie, Some(fid), None);
+                font = match lib.resolve(CharRef { movie: owner.movie, id: fid }) {
+                    Some((_, Character::Font(f))) => Some(f.clone()),
+                    _ => None,
+                };
             }
             if let Some(c) = rec.color {
                 color = crate::geom::rgba(c);
@@ -459,10 +463,15 @@ impl Renderer {
             if let Some(dy) = rec.y_offset {
                 y = f32::from(dy);
             }
-            let Some(f) = font.clone() else { continue };
+            let Some(f) = font.clone() else { break };
             for &(g, adv) in &rec.glyphs {
-                let glyph = TextGlyph { font: &f, index: g as usize, size: height, at: (x, y), color };
-                self.text_glyph(&glyph, &base, &here, param.as_ref(), &mut layers);
+                let glyph =
+                    TextGlyph { font: &f, index: g as usize, size: height, at: (x, y), color, faux: Faux::default() };
+                if glyph.index < f.glyphs.len() {
+                    self.text_glyph(&glyph, &base, &here, param.as_ref(), &mut layers);
+                } else {
+                    missing_glyph(&glyph, &base, &here, param.as_ref(), &mut layers);
+                }
                 x += adv as f32;
             }
         }
@@ -483,7 +492,8 @@ impl Renderer {
         let shadow = param.and_then(|p| p.shadow);
         if let Some(sh) = shadow.filter(ShadowParam::drawn) {
             let ss = shadow_size(screen);
-            if let CachedGlyph::Raster(r) = self.glyphs.filtered(g.font, g.index, ss, sh.filter, ratio, screen) {
+            let f = sh.filter.with_faux(g.faux);
+            if let CachedGlyph::Raster(r) = self.glyphs.filtered(g.font, g.index, ss, f, ratio, screen) {
                 let pen = node.mul(&Mat2d::translate(g.at.0 + sh.offset.0, g.at.1 + sh.offset.1));
                 layers.shadow.push(raster_draw(&r, ss, g.size, &pen, sh.color, here));
             }
@@ -494,8 +504,8 @@ impl Renderer {
         let fs = snapped_size(screen);
         let pen = node.mul(&Mat2d::translate(g.at.0, g.at.1));
         let cached = match param.map(|p| p.text).filter(GlyphFilter::blurred) {
-            Some(f) => self.glyphs.filtered(g.font, g.index, fs, f, ratio, screen),
-            None => self.glyphs.glyph(g.font, g.index, fs),
+            Some(f) => self.glyphs.filtered(g.font, g.index, fs, f.with_faux(g.faux), ratio, screen),
+            None => self.glyphs.glyph(g.font, g.index, fs, g.faux),
         };
         match cached {
             CachedGlyph::Raster(r) => layers.raster.push(raster_draw(&r, fs, g.size, &pen, g.color, here)),
@@ -503,7 +513,7 @@ impl Renderer {
             CachedGlyph::Vector => {
                 let k = g.size / crate::text::em_units(g.font);
                 let xf = pen.mul(&Mat2d::scale(k, k));
-                let mesh = self.glyph(g.font, g.index, xf.max_scale());
+                let mesh = self.glyph(g.font, g.index, xf.max_scale(), g.faux);
                 for layer in &mesh.layers {
                     layers.vector.push(Command::Draw(DrawItem {
                         mesh: layer.mesh.clone(),
@@ -570,12 +580,96 @@ impl Renderer {
     }
 }
 
+fn missing_glyph(
+    g: &TextGlyph,
+    node: &Mat2d,
+    here: &Inherited,
+    param: Option<&TextFieldParam>,
+    layers: &mut TextLayers,
+) {
+    if param.and_then(|p| p.shadow).is_some_and(|s| s.filter.flags & GlyphFilter::KNOCKOUT != 0) {
+        return;
+    }
+    let [x0, y0, x1, y1] = crate::text::missing_box(g.size);
+    let (px, py) = g.at;
+    let mesh = Mesh {
+        vertices: vec![[px + x0, py + y0], [px + x1, py + y0], [px + x1, py + y1], [px + x0, py + y1]],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        paint: Vec::new(),
+    };
+    layers.raster.push(Command::Draw(DrawItem {
+        mesh: Arc::new(mesh),
+        paint: Paint::Solid(g.color),
+        transform: *node,
+        cxform: here.cx,
+        blend: here.blend,
+    }));
+}
+
+struct PenSnap {
+    device: Mat2d,
+    inverse: Mat2d,
+    on: bool,
+}
+
+impl PenSnap {
+    fn new(device: &Mat2d) -> Self {
+        let on = device.c.mul_add(0.0, device.a).abs() <= 1e-6 || device.d.mul_add(0.0, device.b).abs() <= 1e-6;
+        PenSnap { device: *device, inverse: device.scaleform_inverse(), on }
+    }
+
+    fn x(&self, x: f32, y: f32) -> f32 {
+        if !self.on {
+            return x;
+        }
+        let (m, i) = (&self.device, &self.inverse);
+        let sx = m.c.mul_add(y, m.a * x) + m.tx;
+        let sy = m.d.mul_add(y, m.b * x) + m.ty;
+        let rx = (f64::from(sx + 0.5)).floor() as f32;
+        i.c.mul_add(sy, i.a * rx) + i.tx
+    }
+}
+
+fn text_image(fit: &crate::text::ImageFit, (px, py): (f32, f32), here: &Inherited) -> Command {
+    let [w, h] = fit.bitmap.size;
+    let x0 = px;
+    let y0 = -((f64::from(fit.fy) * f64::from(fit.base_line_y) - f64::from(py)) as f32);
+    let x1 = (f64::from(w) * f64::from(fit.fx) + f64::from(x0)) as f32;
+    let y1 = (f64::from(h) * f64::from(fit.fy) + f64::from(y0)) as f32;
+    let mesh = Mesh {
+        vertices: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        paint: Vec::new(),
+    };
+    let matrix = Mat2d::translate(x0, y0).mul(&Mat2d::scale(fit.fx, fit.fy)).mul(&fit.bitmap.texel_to_pixel());
+    Command::Draw(DrawItem {
+        mesh: Arc::new(mesh),
+        paint: Paint::Bitmap { bitmap: fit.bitmap, matrix, repeat: false, smooth: true },
+        transform: here.xf,
+        cxform: here.cx,
+        blend: here.blend,
+    })
+}
+
+fn underline_draw(u: &crate::text::Underline, device: &Mat2d, here: &Inherited) -> Option<Command> {
+    let m = u.mesh(device)?;
+    let mesh = Mesh { vertices: m.vertices.to_vec(), indices: vec![0, 1, 3, 0, 3, 2], paint: Vec::new() };
+    Some(Command::Draw(DrawItem {
+        mesh: Arc::new(mesh),
+        paint: Paint::Solid(u.color),
+        transform: here.xf.mul(&m.matrix),
+        cxform: here.cx,
+        blend: here.blend,
+    }))
+}
+
 struct TextGlyph<'a> {
     font: &'a Arc<Font>,
     index: usize,
     size: f32,
     at: (f32, f32),
     color: [f32; 4],
+    faux: Faux,
 }
 
 fn raster_draw(
@@ -747,6 +841,19 @@ mod tests {
     use super::*;
     use crate::display::tests::{empty_lib, movie, po};
     use crate::library::FrameTag;
+
+    #[test]
+    fn a_text_images_pen_snaps_to_a_pixel_column() {
+        let device = Mat2d { a: 0.05, b: 0.0, c: 0.0, d: 0.05, tx: 10.3, ty: 7.0 };
+        let x = PenSnap::new(&device).x(100.0, 40.0);
+        assert!((x - 94.0).abs() < 1e-3, "{x}");
+        let half = PenSnap::new(&Mat2d { tx: 10.5, ..device }).x(100.0, 40.0);
+        assert!((half - 110.0).abs() < 1e-3, "15.5 px goes to 16 px (floor of x + 0.5): {half}");
+        let rotated = Mat2d { a: 0.035, b: 0.035, c: -0.035, d: 0.035, tx: 10.3, ty: 7.0 };
+        assert!(!PenSnap::new(&rotated).on);
+        assert_eq!(PenSnap::new(&rotated).x(100.0, 40.0), 100.0);
+        assert!(PenSnap::new(&Mat2d { a: 0.0, b: 0.05, c: -0.05, d: 0.0, tx: 10.3, ty: 7.0 }).on);
+    }
 
     #[test]
     fn a_padded_image_maps_the_whole_file_onto_its_target() {

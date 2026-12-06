@@ -2,6 +2,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use super::*;
 use crate::actuator::off_multiple;
+use crate::executable::Executable;
 use crate::testutil::{aerial, world};
 
 const DEG: f32 = PI / 180.0;
@@ -26,6 +27,7 @@ fn fly(mut a: AirRotation, ticks: f32, stick: impl Fn(f32) -> Vec2) -> (AirRotat
             stick: stick(elapsed),
             lstick: Vec2::ZERO,
             classic: false,
+            executable: Executable::DISC,
             velocity: v,
             allow_stance_switch: true,
             grind_steering: None,
@@ -73,8 +75,62 @@ fn compose_and_decompose_round_trip() {
         assert!((t2 - theta).abs() < 1e-3 && (p2 - phi).abs() < 1e-3, "{t2} {p2}");
     }
     let a = takeoff(Takeoff::Jump, level_board(), Vec3::ZERO, Vec2::ZERO, 0.0, None);
-    assert!(a.flip.angle.abs() < 1e-5 && a.spin.angle.abs() < 1e-5);
+    assert!(a.flip.angle.abs() < 1e-5 && (a.spin.angle - FRAC_PI_2).abs() < 1e-5, "{}", a.spin.angle / DEG);
     assert!(a.orientation().angle_between(level_board()) < 1e-4);
+}
+
+fn actuator_of(k: f32, vel: f32, rate: f32, target: f32, input: f32, angle: f32) -> Actuator {
+    let max = 0.104_719_76;
+    Actuator {
+        k,
+        vel,
+        vel_rate: rate,
+        chosen_target: target,
+        k_unassisted: k,
+        vel_unassisted: vel,
+        unassisted_rate: rate,
+        requested: target,
+        input,
+        target_vel: target,
+        stick_scale: max,
+        max_vel: max,
+        max_assist_vel: 0.314_159_27,
+        angle,
+    }
+}
+
+#[test]
+fn an_air_update_decomposes_the_trajectory_joint_as_the_original() {
+    let (t, r) = (aerial(), props());
+    let quarter = Quat::from_rotation_y(FRAC_PI_2);
+    let k = 0.122_474_48;
+    let mut a = AirRotation {
+        q_ref: Quat::from_xyzw(-3.593_123_7e-6, -0.791_724_5, 3.976_873e-6, 0.610_878_35),
+        q_res: Quat::from_xyzw(0.069_939_92, 0.002_390_02, 0.000_198_99, 0.997_548_34),
+        flip: actuator_of(k, -0.006_841_089, 0.000_275_499, 0.0, 0.0, 0.478_786_3),
+        spin: actuator_of(k, 0.217_744_28, 0.0, 0.217_744_28, 0.999_998_1, 2.490_480_7),
+        flip_dir: Vec3::X,
+        flip_axis: Vec3::X,
+        flip_input: -1.508_391_4e-5,
+        spin_input: 0.999_998_1,
+        land_flip_period: TAU,
+        land_spin_period: PI,
+        land_spin_offset: FRAC_PI_2,
+        ticks_to_land: NO_LANDING,
+        intercept_ticks: NO_LANDING,
+        air_time: 4.0,
+        ..AirRotation::default()
+    };
+    let joint = Quat::from_xyzw(-0.012_162_91, -0.798_432_3, -0.245_763_1, -0.549_507_6).normalize();
+    a.step_actuators(&t, &r, Vec2::new(0.999_998_1, -1.508_391_4e-5), joint * quarter, 2.0);
+    let (theta, phi) = (a.flip.angle / DEG, a.spin.angle / DEG);
+    let (theta_4, phi_4) = (0.466_913_43 / DEG, 2.925_927_9 / DEG);
+    assert!((theta - theta_4).abs() < 2e-3 && (phi - phi_4).abs() < 2e-3, "θ {theta}°, φ {phi}°");
+    let res = Quat::from_xyzw(0.056_883_08, 0.001_925_15, 0.000_134_98, 0.998_379);
+    assert!(a.q_res.angle_between(res) / DEG < 2e-3, "q_res {:?}", a.q_res);
+    let row = Quat::from_xyzw(-0.072_943_07, -0.664_540_4, -0.225_995_8, -0.708_513_5).normalize() * quarter;
+    let off = a.orientation().angle_between(row) / DEG;
+    assert!(off < 2e-3, "{off}° from the original's row at air time 4");
 }
 
 #[test]
@@ -119,7 +175,7 @@ fn dead_zones_before_landing() {
     let set_with = |a: &mut AirRotation, ttl: f32, spin_idle: f32, flip_idle: f32, classic: bool| {
         a.prediction = Some(LandingPrediction { ticks: ttl, normal: Vec3::Y });
         (a.spin_idle, a.flip_idle) = (spin_idle, flip_idle);
-        a.read_stick_inputs(&t, Vec2::new(1.0, 1.0), classic);
+        a.read_stick_inputs(&t, Vec2::new(1.0, 1.0), classic, Executable::DISC);
         assert_eq!(a.input, Vec2::new(a.spin_input, a.flip_input), "+0x40 / +0x44 keep the dead-zoned input");
         (a.spin_input, a.flip_input)
     };
@@ -140,6 +196,7 @@ fn step_once(a: &mut AirRotation, board: Quat, stick: Vec2, ttl: f32) -> Quat {
         stick,
         lstick: stick,
         classic: false,
+        executable: Executable::DISC,
         velocity: Vec3::Z * 0.3,
         allow_stance_switch: true,
         grind_steering: None,
@@ -262,6 +319,7 @@ fn auto_upright_without_input() {
             stick: Vec2::ZERO,
             lstick: Vec2::ZERO,
             classic: false,
+            executable: Executable::DISC,
             velocity: Vec3::Z * 0.3,
             allow_stance_switch: true,
             grind_steering: None,
@@ -296,6 +354,7 @@ fn tutorial_mode_auto_uprights_to_one_facing() {
                 stick: Vec2::ZERO,
                 lstick: Vec2::ZERO,
                 classic: false,
+                executable: Executable::DISC,
                 velocity: Vec3::Z * 0.3,
                 allow_stance_switch: true,
                 grind_steering: None,
@@ -335,6 +394,7 @@ fn stance_switches_only_once_air_idle() {
             stick,
             lstick: Vec2::ZERO,
             classic: false,
+            executable: Executable::DISC,
             velocity: Vec3::Z * 0.3,
             allow_stance_switch: true,
             grind_steering: None,
@@ -366,6 +426,7 @@ fn a_held_spin_keeps_the_stance() {
             stick: Vec2::new(1.0, 0.0),
             lstick: Vec2::ZERO,
             classic: false,
+            executable: Executable::DISC,
             velocity: Vec3::Z * 0.3,
             allow_stance_switch: true,
             grind_steering: None,
@@ -413,6 +474,7 @@ fn landing_frames_fall_back_to_the_last_landing_frame() {
         stick: Vec2::ZERO,
         lstick: Vec2::ZERO,
         classic: false,
+        executable: Executable::DISC,
         velocity: Vec3::Z * 0.3,
         allow_stance_switch: true,
         grind_steering: None,
@@ -469,6 +531,7 @@ fn fall_once(a: &mut AirRotation, board: Quat, v: Vec3, ttl: f32) -> Quat {
         stick: Vec2::ZERO,
         lstick: Vec2::ZERO,
         classic: false,
+        executable: Executable::DISC,
         velocity: v,
         allow_stance_switch: true,
         grind_steering: None,
@@ -598,9 +661,9 @@ fn a_swivel_stick_within_epsilon_is_no_input() {
     let t = aerial();
     let mut a = takeoff(Takeoff::Jump, level_board(), Vec3::ZERO, Vec2::ZERO, 0.0, Some(100.0));
     (a.swivel, a.flip_idle, a.spin_idle, a.flip_dir) = (true, 0.0, 0.0, Vec3::Z);
-    a.read_stick_inputs(&t, Vec2::new(0.0, 1.0e-7), false);
+    a.read_stick_inputs(&t, Vec2::new(0.0, 1.0e-7), false, Executable::DISC);
     assert_eq!((a.flip_axis, a.flip_input, a.spin_input), (Vec3::Z, 0.0, 0.0));
-    a.read_stick_inputs(&t, Vec2::new(0.0, 0.5), false);
+    a.read_stick_inputs(&t, Vec2::new(0.0, 0.5), false, Executable::DISC);
     assert_eq!((a.flip_axis, a.flip_input, a.spin_input), (Vec3::X, 0.5, 0.0));
 }
 
@@ -630,6 +693,7 @@ fn chasm_flip(stick: f32, updates: usize) -> Vec<f32> {
             stick: s,
             lstick: s,
             classic: false,
+            executable: Executable::DISC,
             velocity: v,
             allow_stance_switch: true,
             grind_steering: None,
@@ -658,4 +722,22 @@ fn the_chasm_flips_follow_the_original_from_its_take_off() {
             assert!((got[u] - w).abs() < 0.3, "{name} update {u}: {:.1}° against the original's {w}°", got[u]);
         }
     }
+}
+
+#[test]
+fn title_update_3_02_scales_the_classic_diagonal() {
+    let t = aerial();
+    let read = |stick: Vec2, classic: bool, exe: Executable| {
+        let mut a = takeoff(Takeoff::Jump, level_board(), Vec3::ZERO, Vec2::ZERO, 0.0, None);
+        a.read_stick_inputs(&t, stick, classic, exe);
+        a.input
+    };
+    let tu3 = Executable::TITLE_UPDATE_3_02;
+    let diagonal = Vec2::new(1.0, -1.0);
+    assert_eq!(read(diagonal, true, tu3), Vec2::new(0.7, -0.7));
+    assert_eq!(read(diagonal, true, Executable::DISC), diagonal);
+    assert_eq!(read(diagonal, true, Executable::TITLE_UPDATE_1_02), diagonal);
+    assert_eq!(read(Vec2::new(1.0, 0.95), true, tu3), Vec2::new(1.0, 0.95), "0.95 is not beyond 0.95");
+    assert_eq!(read(Vec2::NEG_X, true, tu3), Vec2::NEG_X, "one direction");
+    assert_eq!(read(Vec2::splat(0.99), false, tu3), Vec2::splat(0.99), "the standard controls' branch");
 }

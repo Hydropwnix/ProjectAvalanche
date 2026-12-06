@@ -48,6 +48,7 @@ pub struct GlobeView {
     pub dt: f32,
     pub dump: Option<Arc<PathBuf>>,
     pub backdrop_movie: Option<bevy::prelude::Handle<bevy::prelude::Image>>,
+    pub backdrop_paused: bool,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -86,6 +86,20 @@ impl WeatherManager {
     pub fn weather(&self) -> Weather {
         Weather { wind: self.direction.value * self.speed.value, precipitation: self.precipitation.value }
     }
+
+    pub fn precipitation(&self) -> f32 {
+        self.precipitation.value
+    }
+
+    pub fn wind_speed(&self) -> f32 {
+        self.speed.value
+    }
+}
+
+impl super::ParticleWorld {
+    pub(crate) fn weather(&mut self) -> Option<&WeatherManager> {
+        self.0.settle().map(|s| &s.weather)
+    }
 }
 
 #[cfg(test)]

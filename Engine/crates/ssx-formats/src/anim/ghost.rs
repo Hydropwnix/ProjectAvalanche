@@ -15,6 +15,7 @@ pub const CONTAINER_MAGIC: &[u8; 4] = b"GCMP";
 pub const MAGIC: &[u8; 4] = b"GHST";
 pub const VERSION: u16 = 0x1A;
 pub const DESCRIPTOR_SIZE: usize = 0x24;
+pub const STREAMS_MAX: u32 = 3;
 pub const POSI: [u8; 4] = *b"POSI";
 pub const GMPY: [u8; 4] = *b"GMPY";
 pub const SCOR: [u8; 4] = *b"SCOR";
@@ -126,6 +127,9 @@ impl GhostFile {
                 "GHST: user header at {user_offset:#x} size {user_size:#x}, table at {table:#x} (0x1C / 0x3C / 0x58 on the disc)"
             )));
         }
+        if count > STREAMS_MAX {
+            return Err(Error::invalid(format!("GHST: {count} streams, the recorder writes {STREAMS_MAX}")));
+        }
         r.seek(user_offset as usize)?;
         let name = r.bytes(0x32)?;
         let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
@@ -214,5 +218,21 @@ mod tests {
     #[test]
     fn crc_matches_bzip2_check() {
         assert_eq!(crc32(b"123456789"), 0xFC89_1918);
+    }
+
+    #[test]
+    fn a_crafted_stream_count_is_refused_before_any_allocation() {
+        let header = UserHeader { gamertag: "Probe".into(), gear_flags: 0, score: 1, build: RECORDER_BUILD };
+        let image = GhostFile::empty(header, &RECORDER_STREAMS).unwrap().write().unwrap();
+        assert_eq!(GhostFile::parse(&image).unwrap().streams.len(), 3);
+        for count in [4u32, 0x0100_0000, u32::MAX] {
+            let mut bad = image.clone();
+            bad[0x0C..0x10].copy_from_slice(&count.to_be_bytes());
+            let crc = crc32(&bad[4..]);
+            bad[..4].copy_from_slice(&crc.to_be_bytes());
+            let e = GhostFile::parse(&bad).unwrap_err().to_string();
+            assert!(e.contains(&format!("{count} streams")), "{count}: {e}");
+            assert!(read_any(&compress(&bad).unwrap()).is_err(), "{count}: in its container too");
+        }
     }
 }

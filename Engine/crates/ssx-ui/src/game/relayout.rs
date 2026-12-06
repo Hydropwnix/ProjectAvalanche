@@ -64,17 +64,27 @@ impl GameUi {
         }
         let Some(r) = self.relayout.as_mut() else { return };
         r.waited = 0;
-        if let Some(view) = r.unload.pop_front() {
-            vm.game_event(lib, player, navev::UNLOAD_VIEW, Value::str(&view));
-            r.waiting = Some((false, view));
-        } else if let Some(view) = r.load.pop_front() {
-            vm.game_event(lib, player, navev::LOAD_VIEW, Value::str(&view));
-            self.loading_views.push(view.clone());
-            r.waiting = Some((true, view));
+        let next = match r.unload.pop_front() {
+            Some(view) => Some((false, view)),
+            None => r.load.pop_front().map(|view| (true, view)),
+        };
+        if let Some((load, view)) = next {
+            let event = if load { navev::LOAD_VIEW } else { navev::UNLOAD_VIEW };
+            vm.game_event_hosted(lib, player, event, Value::str(&view), self.host());
+            if load {
+                self.loading_views.push(view.clone());
+            }
+            if let Some(r) = self.relayout.as_mut() {
+                r.waiting = Some((load, view));
+            }
         } else {
             self.relayout = None;
             self.display_note("display: the views are laid out for the display".into());
         }
+    }
+
+    pub(super) fn relayout_waits_exit(&self, view: &str) -> bool {
+        self.relayout.as_ref().and_then(|r| r.waiting.as_ref()).is_some_and(|(entered, v)| !entered && v == view)
     }
 
     pub(super) fn relayout_answer(&mut self, entered: bool, view: &str) {

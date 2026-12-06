@@ -164,7 +164,8 @@ fn build_world(
         Some(k) => load_drop_survival(big_root, track, k).with_context(|| format!("{track}: survival of {k:08x}"))?,
         None => Default::default(),
     };
-    Ok(World { collision, tuning, props, starts, triggers, events, end_locator, survival })
+    let switches = ssx_assets::career::switches::RuleSwitches::OFF;
+    Ok(World { collision, tuning, props, starts, triggers, events, end_locator, survival, switches })
 }
 
 pub fn load_drop_events(

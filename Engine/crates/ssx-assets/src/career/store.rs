@@ -75,6 +75,7 @@ pub struct StoreContext {
     pub required_gear: u32,
     pub blocked: [bool; KINDS],
     pub geotags_online: bool,
+    pub rarity_floor: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -96,6 +97,7 @@ pub struct StoreItem {
     pub sponsor: i64,
     pub duration_ms: i64,
     pub expires_ms: i64,
+    pub made: Option<ssx_content::item::ItemId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +239,13 @@ pub fn fits_rider(data: &StoreData, item: &mut StoreItem, rider: u32) -> bool {
     if rider == 0 || item.charlock == 0 || item.charlock == rider {
         return true;
     }
+    // PORT(choice): a package's run-time item is offered as it was made: shown to its own rider (or to all when it is
+    // locked to none), never relocked to another rider's look, because its textures name the materials of its own
+    // look (another rider's suit has other materials) and its row must stay its definition's. The console relocks
+    // every generated offer here (0x82521478); it had no run-time items.
+    if item.made.is_some() {
+        return false;
+    }
     let mut ok = true;
     let mut new = [0u32; 2];
     for (i, &d) in item.descriptions.iter().enumerate() {
@@ -262,4 +271,5 @@ pub fn fits_rider(data: &StoreData, item: &mut StoreItem, rider: u32) -> bool {
 }
 
 mod generate;
-pub use generate::score;
+pub mod made;
+pub use generate::{Roll, score};

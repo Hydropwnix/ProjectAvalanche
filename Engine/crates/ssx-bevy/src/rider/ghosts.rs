@@ -197,7 +197,7 @@ pub(crate) struct Hologram {
 }
 
 impl Hologram {
-    pub(crate) fn load(root: &Path, track: &str) -> Result<Self> {
+    pub(crate) fn load(root: &Path, track: Option<&str>) -> Result<Self> {
         let model = ssx_assets::ghosts::load_model(root, track)?;
         let ghost = GhostRig::new(root, &model)?;
         let rig = &ghost.rig;
@@ -279,7 +279,7 @@ fn load(root: &Path, track: &str, drop_key: u32, ride: Option<&crate::ride::Ride
     if rows.is_empty() {
         return Ok(None);
     }
-    let hologram = Hologram::load(root, track)?;
+    let hologram = Hologram::load(root, Some(track))?;
     let floats = ssx_assets::rig_anim::float_dofs(root)?;
     let db = AssetDb::load(root, &[ssx_assets::rig_anim::RIG_BUNDLE])?;
     let mut rivals = Vec::new();
@@ -428,6 +428,8 @@ struct GhostRun {
     stopped_at: Option<(u64, f32)>,
     last_steps: u64,
     epoch: Option<f32>,
+    newest: Option<(u64, f32)>,
+    advance: f32,
 }
 
 #[derive(Resource, Default)]
@@ -596,8 +598,16 @@ impl Ghosts {
         } else {
             return None;
         };
-        let lag = (ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time).max(0.0);
-        Some((newest - lag).max(0.0))
+        match run.newest {
+            Some((k, _)) if k == ride.steps => {}
+            Some((k, t)) if k < ride.steps => {
+                (run.newest, run.advance) = (Some((ride.steps, newest)), (newest - t) / (ride.steps - k) as f32);
+            }
+            _ => (run.newest, run.advance) = (Some((ride.steps, newest)), 0.0),
+        }
+        let behind =
+            ((ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time) * ssx_physics::SIM_HZ).clamp(0.0, 1.0);
+        Some((newest - run.advance * behind).max(0.0))
     }
 
     pub fn drawn(&self, t: Option<f32>) -> Vec<(u64, Vec3)> {

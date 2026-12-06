@@ -519,61 +519,91 @@ pub struct Sources {
     pub music: Option<Box<dyn crate::sfx::MusicSource>>,
     pub music_rate: u32,
     pub music_tail: Option<Box<dyn crate::sfx::MusicSource>>,
-    tail_buf: Vec<f32>,
-    music_buf: Vec<f32>,
-    music_pos: Resampler,
+    musicbox_pull: MusicPull,
+    pathfinder_pull: MusicPull,
     pub movie: Option<Arc<crate::sfx::movie::MovieAudio>>,
 }
 
+#[derive(Default)]
+struct MusicPull {
+    buf: Vec<f32>,
+    tail_buf: Vec<f32>,
+    pos: Resampler,
+}
+
 pub const MUSIC_SOURCE: u32 = u32::MAX;
+
+pub const PATHFINDER_SOURCE: u32 = u32::MAX - 2;
+
+pub const PATHFINDER_PLUGINS: [&[u8; 4]; 5] = [b"SnP1", b"Rch0", b"Rsp0", b"Sen0", b"Sen0"];
+pub const PATHFINDER_SEND: usize = 3;
+pub const PATHFINDER_VOICE: &str = "PathFinder Voice";
+pub const PATHFINDER_BUS: &str = "Pathfinder_BUS";
+
+impl MusicPull {
+    fn fill(
+        &mut self,
+        music: &mut Option<Box<dyn crate::sfx::MusicSource>>,
+        tail: &mut Option<Box<dyn crate::sfx::MusicSource>>,
+        pathfinder: bool,
+        step: u32,
+        native: &mut [Vec<f32>],
+    ) {
+        let (buf, tail_buf, pos) = (&mut self.buf, &mut self.tail_buf, &mut self.pos);
+        let part = |m: &mut Box<dyn crate::sfx::MusicSource>, out: &mut [f32]| {
+            if pathfinder { m.render_pathfinder(out) } else { m.render(out) }
+        };
+        // PORT(choice): run in the FMA build of `fused` where the CPU has FMA, so the interpolation's multiply-add
+        // a sample is the instruction in line instead of a call to the runtime's `fmaf` (the same single rounding:
+        // the same samples bit for bit); the flag is not used (it stays fused without FMA too, as before); the
+        // console has the Resample kernel 0x82A17360, whose multiply-add this is.
+        sfx_dsp::fused(
+            #[inline(always)]
+            |_| {
+                for k in 0..BLOCK {
+                    let i = pos.index as usize;
+                    while buf.len() / 2 < i + 2 {
+                        let n = buf.len();
+                        buf.resize(n + 2048, 0.0);
+                        if let Some(m) = music.as_mut() {
+                            part(m, &mut buf[n..]);
+                        }
+                        if let Some(t) = tail.as_mut() {
+                            tail_buf.resize(2048, 0.0);
+                            part(t, &mut tail_buf[..]);
+                            for (o, x) in buf[n..].iter_mut().zip(tail_buf.iter()) {
+                                *o += x;
+                            }
+                        }
+                    }
+                    for (c, n) in native.iter_mut().enumerate() {
+                        n[k] = pos.sample_in(true, buf[2 * i + c], buf[2 * i + 2 + c]);
+                    }
+                    pos.advance(step);
+                }
+            },
+        );
+        let used = (self.pos.index as usize).min(self.buf.len() / 2);
+        self.buf.drain(..used * 2);
+        self.pos.index -= used as u64;
+    }
+}
 
 impl SourceHost for Sources {
     fn fill(&mut self, source: u32, pitch: f32, out: &mut [Vec<f32>]) -> bool {
         if source == crate::sfx::movie::MOVIE_SOURCE {
             return self.movie.as_ref().is_some_and(|m| m.fill(pitch, out));
         }
-        if source == MUSIC_SOURCE {
+        if source == MUSIC_SOURCE || source == PATHFINDER_SOURCE {
             let rate = self.music_rate;
             if self.music.is_none() && self.music_tail.is_none() {
                 return true;
             }
             let step = Resampler::step(pitch * rate as f32 / MIXER_RATE as f32);
             let mut native = vec![vec![0.0f32; BLOCK]; 2];
-            let (music, tail) = (&mut self.music, &mut self.music_tail);
-            let (buf, tail_buf, pos) = (&mut self.music_buf, &mut self.tail_buf, &mut self.music_pos);
-            // PORT(choice): run in the FMA build of `fused` where the CPU has FMA, so the interpolation's multiply-add
-            // a sample is the instruction in line instead of a call to the runtime's `fmaf` (the same single rounding:
-            // the same samples bit for bit); the flag is not used (it stays fused without FMA too, as before); the
-            // console has the Resample kernel 0x82A17360, whose multiply-add this is.
-            sfx_dsp::fused(
-                #[inline(always)]
-                |_| {
-                    for k in 0..BLOCK {
-                        let i = pos.index as usize;
-                        while buf.len() / 2 < i + 2 {
-                            let n = buf.len();
-                            buf.resize(n + 2048, 0.0);
-                            if let Some(m) = music.as_mut() {
-                                m.render(&mut buf[n..]);
-                            }
-                            if let Some(t) = tail.as_mut() {
-                                tail_buf.resize(2048, 0.0);
-                                t.render(tail_buf);
-                                for (o, x) in buf[n..].iter_mut().zip(tail_buf.iter()) {
-                                    *o += x;
-                                }
-                            }
-                        }
-                        for (c, n) in native.iter_mut().enumerate() {
-                            n[k] = pos.sample_in(true, buf[2 * i + c], buf[2 * i + 2 + c]);
-                        }
-                        pos.advance(step);
-                    }
-                },
-            );
-            let used = (self.music_pos.index as usize).min(self.music_buf.len() / 2);
-            self.music_buf.drain(..used * 2);
-            self.music_pos.index -= used as u64;
+            let pathfinder = source == PATHFINDER_SOURCE;
+            let pull = if pathfinder { &mut self.pathfinder_pull } else { &mut self.musicbox_pull };
+            pull.fill(&mut self.music, &mut self.music_tail, pathfinder, step, &mut native);
             let conv = sfx_dsp::rechannel(&native, out.len());
             for (o, c) in out.iter_mut().zip(conv) {
                 o.copy_from_slice(&c);

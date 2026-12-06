@@ -27,6 +27,8 @@ pub struct HintPanel {
     lock_taken: bool,
     timer: f32,
     places: Option<Places>,
+    presented: Option<u32>,
+    again: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +107,12 @@ impl HintPanel {
         self.bound = true;
     }
 
+    pub fn view_gone(&mut self) {
+        (self.container, self.gradient, self.panel, self.message, self.title) = (None, None, None, None, None);
+        (self.bound, self.intro_played, self.places, self.title_text) = (false, false, None, None);
+        self.again = self.presented.is_some();
+    }
+
     pub fn unbind(&mut self, name: &str) {
         self.bound = false;
         self.intro_played = false;
@@ -125,20 +133,14 @@ impl HintPanel {
         if !self.bound {
             return;
         }
+        if std::mem::take(&mut self.again)
+            && let Some((key, rec)) = self.presented.and_then(|k| Some((k, records?.get(k)?)))
+        {
+            self.present(cx, env, key, rec, true);
+        }
         let key = env.values.int(HINT_ID) as u32;
         if let Some(rec) = records.and_then(|r| r.get(key)) {
-            match rec.pages.first().map_or(0, |p| p.screen_type) as u16 {
-                0 => self.single(cx, env, rec),
-                1 | 2 => {
-                    self.pages(cx, env, rec, false);
-                    self.timer = 0.0;
-                }
-                3 => {
-                    self.pages(cx, env, rec, true);
-                    self.timer = 0.0;
-                }
-                _ => {}
-            }
+            self.present(cx, env, key, rec, false);
         }
         if self.timer > 0.0 {
             self.timer -= dt as f32;
@@ -147,6 +149,7 @@ impl HintPanel {
                     p.goto_label(cx, "outro", false);
                 }
                 self.outro = true;
+                self.presented = None;
             }
         }
         if self.no_input && !env.values.bool(HINT_NO_INPUT) {
@@ -154,7 +157,24 @@ impl HintPanel {
                 p.goto_label(cx, "outro", false);
             }
             self.no_input = false;
+            self.presented = None;
         }
+    }
+
+    fn present(&mut self, cx: &mut Ctx, env: &mut HudEnv, key: u32, rec: &hint::Record, again: bool) {
+        match rec.pages.first().map_or(0, |p| p.screen_type) as u16 {
+            0 => self.single(cx, env, rec, again),
+            1 | 2 => {
+                self.pages(cx, env, rec, false, again);
+                self.timer = 0.0;
+            }
+            3 => {
+                self.pages(cx, env, rec, true, again);
+                self.timer = 0.0;
+            }
+            _ => return,
+        }
+        self.presented = Some(key);
     }
 
     fn take_lock(&mut self, env: &mut HudEnv, suspend: bool) {
@@ -165,8 +185,10 @@ impl HintPanel {
         }
     }
 
-    fn single(&mut self, cx: &mut Ctx, env: &mut HudEnv, rec: &hint::Record) {
-        env.values.set_int(HINT_ID, 0);
+    fn single(&mut self, cx: &mut Ctx, env: &mut HudEnv, rec: &hint::Record, again: bool) {
+        if !again {
+            env.values.set_int(HINT_ID, 0);
+        }
         let title = if rec.title.is_empty() { String::new() } else { env.loc.text(&rec.title) };
         if self.title_text.as_deref() != Some(title.as_str()) {
             if let Some(t) = self.title.as_mut() {
@@ -179,12 +201,16 @@ impl HintPanel {
         if let Some(m) = self.message.as_mut() {
             m.invoke(cx, "SetText", &[Value::str(&body)]);
         }
-        self.no_input = env.values.bool(HINT_NO_INPUT);
+        if !again {
+            self.no_input = env.values.bool(HINT_NO_INPUT);
+        }
         if let Some(p) = self.panel.as_mut() {
             p.invoke(cx, "SetSuspendInput", &[Value::Bool(rec.suspend_input), Value::Bool(self.no_input)]);
         }
         self.take_lock(env, rec.suspend_input);
-        self.timer = rec.seconds;
+        if !again {
+            self.timer = rec.seconds;
+        }
         let places = Places::of(rec);
         self.places = Some(places);
         let [[x, y], [gx, gy]] = if self.wide { places.wide } else { places.narrow };
@@ -206,8 +232,10 @@ impl HintPanel {
         }
     }
 
-    fn pages(&mut self, cx: &mut Ctx, env: &mut HudEnv, rec: &hint::Record, stats: bool) {
-        env.values.set_int(HINT_ID, 0);
+    fn pages(&mut self, cx: &mut Ctx, env: &mut HudEnv, rec: &hint::Record, stats: bool, again: bool) {
+        if !again {
+            env.values.set_int(HINT_ID, 0);
+        }
         let code = hint::language_code(env.loc.language);
         let Some(panel) = self.panel.as_mut() else { return };
         for page in &rec.pages {
@@ -254,6 +282,8 @@ impl HintPanel {
             p.set_visible(cx, true);
             p.goto_label(cx, "layout1", false);
         }
-        env.sounds.push(PANEL_SOUND);
+        if !again {
+            env.sounds.push(PANEL_SOUND);
+        }
     }
 }

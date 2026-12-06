@@ -13,12 +13,15 @@ use crate::landing::twist;
 
 pub mod rewind_pack;
 
+pub use pose_start::{PoseStartLayer, RIDER_ROOT};
+
 mod big_head;
 mod intro;
 mod live_blocks;
 mod pose_block;
+mod pose_start;
 mod rig_ops;
-mod signals;
+pub(crate) mod signals;
 mod update;
 
 use crate::rider::{Input, RideState, RiderState, TrickInput};
@@ -139,7 +142,6 @@ struct Producers {
     airborne_timer: f32,
     was_in_air: bool,
     in_loop: bool,
-    last_state: Option<RideState>,
     in_air_tag: bool,
 }
 
@@ -173,9 +175,16 @@ impl Producers {
 struct RewindGraph {
     assets: Option<RewindAssets>,
     channels: Vec<(usize, bool)>,
-    records: Vec<Option<Vec<u32>>>,
+    records: Vec<Option<SnapshotPose>>,
     running: bool,
-    fade: Option<(f32, RigPose)>,
+    pose_start: Option<ssx_assets::anim_pose::AnimPose>,
+    recorded: Option<usize>,
+}
+
+#[derive(Clone)]
+struct SnapshotPose {
+    words: Vec<u32>,
+    pose_weight: f32,
 }
 
 pub const REWIND_ROTATIONS: [&str; 29] = [
@@ -226,7 +235,7 @@ pub const REWIND_TRANSLATIONS: [&str; 12] = [
 
 pub struct RewindAssets {
     animator: Animator,
-    blend: ssx_assets::anim_graph::Blend,
+    pose_layer: PoseStartLayer,
 }
 
 impl RewindAssets {
@@ -237,22 +246,8 @@ impl RewindAssets {
         floats: &[String],
     ) -> Result<Self> {
         let animator = Animator::new(db, "layers_ghost_rewind", rig, bind, floats)?;
-        let t = db
-            .by_name("Transition state_rewind to state_gameloop_gameplay")
-            .context("no state_rewind → state_gameloop_gameplay transition")?;
-        let b = t.guid("OverrideBlend").and_then(|g| db.get(g)).context("the hand-back has no OverrideBlend")?;
-        anyhow::ensure!(b.class() == "BlendCurveAsset", "the hand-back blend is a {}", b.class());
-        let blend = ssx_assets::anim_graph::Blend {
-            class: b.class().to_string(),
-            blend_time: b.f32("BlendTime").context("the hand-back blend has no BlendTime")?,
-            launch_angle: 0.0,
-            curve: b.int("CurveType").context("the hand-back blend has no CurveType")?,
-            sync_phase: false,
-            weight: None,
-            samples: Vec::new(),
-            dof_curves: None,
-        };
-        Ok(Self { animator, blend })
+        let pose_layer = PoseStartLayer::load(db, &animator.rig)?;
+        Ok(Self { animator, pose_layer })
     }
 }
 
@@ -273,6 +268,7 @@ pub struct RiderGraph {
     head: Option<usize>,
     pose: RigPose,
     traj_rotation: Quat,
+    actor: Option<RigPose>,
     updates: u64,
     gameplay: bool,
     signature: Option<SignatureTiming>,
@@ -332,6 +328,7 @@ impl RiderGraph {
             roots,
             pose,
             traj_rotation: Quat::from_rotation_y(-FRAC_PI_2),
+            actor: None,
             updates: 0,
             gameplay: false,
             signature,
@@ -450,6 +447,7 @@ impl RiderGraph {
         self.rewind = RewindGraph { assets, channels, ..RewindGraph::default() };
         self.pose = self.animator.bind.clone();
         self.traj_rotation = Quat::from_rotation_y(-FRAC_PI_2);
+        self.actor = None;
         self.updates = 0;
     }
 
@@ -466,6 +464,13 @@ impl RiderGraph {
 
     pub fn ground_joint(&self) -> Option<usize> {
         self.ground
+    }
+
+    pub fn transition_correction(&self) -> Quat {
+        match self.animator.graph.signal_id("QUAT_transition_correction") {
+            Some(_) => Quat::from_array(self.animator.vector("QUAT_transition_correction")),
+            None => Quat::IDENTITY,
+        }
     }
 
     pub fn pose(&self) -> &RigPose {

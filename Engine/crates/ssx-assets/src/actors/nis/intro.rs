@@ -3,6 +3,10 @@ use super::*;
 pub const TUTORIAL_END_BINDING: &str = "nis_binding_tutorial_end_test";
 
 pub fn load_sequence_nis(big_root: &Path, binding: &str, character: &str) -> Result<IntroNis> {
+    load_sequence_nis_read(big_root, binding, character).map(|(nis, _)| nis)
+}
+
+pub fn load_sequence_nis_read(big_root: &Path, binding: &str, character: &str) -> Result<(IntroNis, AssetDb)> {
     let bind = Binding::load(big_root, binding, character)?;
     let db = &bind.db;
     let walk = bind.walk(HashMap::new())?;
@@ -14,14 +18,16 @@ pub fn load_sequence_nis(big_root: &Path, binding: &str, character: &str) -> Res
     let coi = for_character_of_interest(b.value("CharacterOfInterestName").and_then(|v| v.as_str()), &bind.character);
     let requires_wingsuit = b.bool("RequiresWingsuit").unwrap_or(false);
     let entry_blend = bind.entry_blend()?;
-    let Binding { bundles, rigs: [rider, heli, camera], .. } = bind;
-    Ok(IntroNis {
+    let camera_entry_blend = bind.camera_entry_blend()?;
+    let Binding { db, bundles, rigs: [rider, heli, camera], .. } = bind;
+    let nis = IntroNis {
         binding: binding.to_string(),
         controller,
         ready: scene.clone(),
         jump: scene,
         transition_blend: Blend::cut(),
         entry_blend,
+        camera_entry_blend,
         branch_out: None,
         bundles,
         rider,
@@ -32,7 +38,8 @@ pub fn load_sequence_nis(big_root: &Path, binding: &str, character: &str) -> Res
         character_of_interest: coi,
         ready_loop: false,
         jump_start: 0.0,
-    })
+    };
+    Ok((nis, db))
 }
 
 pub const PILOT_BANK: &str = "PTR_proxybank_nis_intro_pilot";
@@ -54,6 +61,15 @@ impl Binding {
             banks.insert(PER_ACTOR_BANK.to_string(), bank);
         }
         crate::anim_graph::Graph::transition_blend(&self.db, GAMEPLAY_TO_NIS, banks)
+    }
+
+    pub(super) fn camera_entry_blend(&self) -> Result<Blend> {
+        let mut banks = self.banks.clone();
+        if let Some(&bank) = self.per_actor.get(&ROLE_CAMERA1) {
+            banks.insert(PER_ACTOR_BANK.to_string(), bank);
+        }
+        let config = self.db.by_name(CAMERA_CONFIG).with_context(|| format!("no {CAMERA_CONFIG}"))?;
+        crate::anim_graph::Graph::transition_blend_for(&self.db, GAMEPLAY_TO_NIS, Some(config), banks)
     }
 
     pub(super) fn load(big_root: &Path, binding: &str, character: &str) -> Result<Self> {
@@ -224,6 +240,7 @@ fn intro_of_binding(
     let controller = sf.name().to_string();
     let requires_wingsuit = b.bool("RequiresWingsuit").unwrap_or(false);
     let entry_blend = bind.entry_blend()?;
+    let camera_entry_blend = bind.camera_entry_blend()?;
     let Binding { bundles, rigs: [rider, heli, camera], .. } = bind;
     Ok(IntroNis {
         binding: binding.to_string(),
@@ -232,6 +249,7 @@ fn intro_of_binding(
         jump,
         transition_blend: blend,
         entry_blend,
+        camera_entry_blend,
         branch_out: None,
         bundles,
         rider,

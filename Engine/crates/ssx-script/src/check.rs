@@ -4,6 +4,7 @@ use crate::host::Side;
 use crate::host::limits::HostLimits;
 use crate::host::package::PackageScripts;
 
+mod keys;
 mod remote;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,7 +223,10 @@ pub fn check_package(src: &PackageSource) -> Vec<Finding> {
         ));
         for (path, source) in remote::reached(&p) {
             match side {
-                Side::Client => client_events.scan(&path, source, remote::CLIENT_SENDS),
+                Side::Client => {
+                    client_events.scan(&path, source, remote::CLIENT_SENDS);
+                    keys::check(&path, source, &mut out);
+                }
                 Side::Server => server_events.scan(&path, source, remote::SERVER_SENDS),
             }
         }

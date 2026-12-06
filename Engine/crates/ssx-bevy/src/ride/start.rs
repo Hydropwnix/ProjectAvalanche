@@ -13,7 +13,7 @@ use super::{Clock, Ride, RideSetup};
 impl Ride {
     pub(super) fn new(mut setup: RideSetup) -> Option<Self> {
         let def = match setup.event_key {
-            _ if setup.map.is_some() => None,
+            None if setup.map.is_some() => None,
             key => {
                 let def = level_event(&setup.world.events, key, super::viewer_event_choice);
                 if let (Some(key), None) = (key, def) {
@@ -72,7 +72,9 @@ impl Ride {
                     .map(|(t, g)| (t, g.description))
                     .collect();
                 let lamp = s.item(6).map_or([None; 2], |g| [g.stat(20), g.stat(21)]);
-                ssx_assets::character::Loadout::from_setup(&entries, lamp)
+                let mut l = ssx_assets::character::Loadout::from_setup(&entries, lamp);
+                l.looks = setup.looks.clone();
+                l
             }
             None => ssx_assets::character::Loadout::from_slots(&setup.world.survival.slots, 0),
         };
@@ -83,7 +85,7 @@ impl Ride {
             d.cold, d.low_oxygen, d.rock_damage, d.death_permanent, d.required
         );
         let (intro, intro_short) = match (&def, setup.drop_start && !crate::render::post::env_is("SSX_INTRO", "off")) {
-            (Some(d), true) => {
+            (Some(d), true) if setup.map.is_none() => {
                 use ssx_physics::nis::IntroPath;
                 let wingsuit = setup.world.survival.item_enabled(ssx_physics::character::SLOT_WINGSUIT);
                 let decide = |visits: u32| {
@@ -112,7 +114,7 @@ impl Ride {
                 };
                 (first, short)
             }
-            (None, true) => match setup.map.as_ref().and_then(|m| Some((m.heli.clone()?, m))) {
+            (_, true) => match setup.map.as_ref().and_then(|m| Some((m.heli.clone()?, m))) {
                 Some((heli, m)) => {
                     let (id, objectives) = (m.id.to_string(), m.setup.objectives.clone());
                     super::map_intro::intros(
@@ -188,6 +190,27 @@ impl Ride {
                 super::live::LiveRewinds::Limit(n) => m.set_live_rule(LiveRewindRule::Limit(i32::from(n))),
             }
             info!("live: rewinds {:?} ({:?}, rule {:?})", rules.rewinds, m.count, m.live_rule);
+        } else {
+            let sw = &setup.world.switches;
+            if let Err(e) = session.apply_rewind_switches(sw, setup.rewind_rings.take()) {
+                error!(
+                    "ride: rewinds.history {} s refused, its ring of {} snapshots has no memory ({e}): the game's 15 s",
+                    sw.rewind_history_s,
+                    sw.rewind_snapshots()
+                );
+            }
+            if *sw != ssx_assets::career::switches::RuleSwitches::OFF {
+                let (m, b) = (&session.manager, &session.buffer);
+                info!(
+                    "ride: the rewind switches (a package's rules): unlimited {}, a ring of {} snapshots ({} bytes in \
+                     place), held speed {} ({:?})",
+                    sw.unlimited_rewinds,
+                    b.snapshots(),
+                    b.ring_bytes(),
+                    m.held_speed,
+                    m.count
+                );
+            }
         }
         if let Some(d) = def.as_ref().filter(|d| {
             setup.live.is_none() && d.event_type.is_some() && !crate::render::post::env_is("SSX_GHOSTS", "off")
@@ -227,14 +250,25 @@ impl Ride {
                 matches!(t, ssx_physics::event::EventType::RaceGhosts | ssx_physics::event::EventType::TrickGhosts)
             })
         {
-            info!(
-                "own ghost: slot {slot}, {} samples over {:.2} s (gear {:#x}, score {})",
-                replay.times.len(),
-                replay.duration(),
-                replay.header.gear_flags,
-                replay.header.score
-            );
-            race.add_own_ghost(ssx_physics::session::bots::own_ghost_request(slot), replay);
+            let request = ssx_physics::session::bots::own_ghost_request(slot);
+            match replay {
+                Some(replay) => {
+                    info!(
+                        "own ghost: slot {slot}, {} samples over {:.2} s (gear {:#x}, score {})",
+                        replay.times.len(),
+                        replay.duration(),
+                        replay.header.gear_flags,
+                        replay.header.score
+                    );
+                    race.add_own_ghost(request, replay);
+                }
+                None => {
+                    info!(
+                        "own ghost: slot {slot} requested, its load gave no ghost: no racer (a restart loads it again)"
+                    );
+                    race.request_own_ghost(request);
+                }
+            }
         }
         if let Some(b) = session.bots.as_mut() {
             b.explore_mode = explore_game_mode(setup.game_mode, def.as_ref());
@@ -306,8 +340,9 @@ impl Ride {
         {
             session.survive = Some(loop_);
         }
-        state.score.boost = setup.boost_meter.clamp(0.0, setup.world.tuning.scoring.max_boost);
-        let pose = pose_of(&state);
+        state.score.set_boost_meter(setup.boost_meter, &setup.world.tuning.scoring);
+        let hide = super::clock::hide_goggles(&state, &session.nis_events);
+        let pose = super::Pose { snapshot: false, ..pose_of(&state, super::CasterContact::default(), 0, hide) };
         let clock = match setup.screenshot_steps {
             Some(n) => {
                 let sub = std::env::var("SSX_RIDE_SUBFRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
@@ -383,6 +418,13 @@ impl Ride {
             if session.tutorial.is_some() {
                 info!("tutorial drop: {scripts:?}");
             }
+            let event = def.as_ref().map_or("", |d| d.name.as_str());
+            session.sequence_nis = Some(ssx_physics::session::read_ahead::SequenceNis::new(
+                &setup.big_root,
+                event,
+                &setup.character,
+                ssx_assets::nis::TUTORIAL_END_BINDING,
+            ));
         }
         if setup.game {
             session.set_ui_flag(ssx_physics::objectives::UI_HUD_READY, false);
@@ -463,6 +505,7 @@ impl Ride {
             character: setup.character,
             wire_key: setup.wire_key,
             outro: None,
+            bind: Default::default(),
             state,
             prev: pose,
             curr: pose,
@@ -501,7 +544,7 @@ impl Ride {
             key_holds: Default::default(),
             course,
             course_logged: 0,
-            course_start_at: 0.0,
+            course_clock: Default::default(),
             flare_pushes: 0,
             l2: false,
             l2_hold: false,
@@ -526,6 +569,7 @@ impl Ride {
             back_press: false,
             autoplay: setup.autoplay || env_flag("SSX_RIDE_AUTOPLAY"),
             classic: setup.classic,
+            scheme: setup.classic,
             viewer_keys: !setup.game,
             a_lock: PadLock::default(),
             latch: super::latch::PadLatch::default(),
@@ -546,6 +590,7 @@ impl Ride {
             go_step: None,
             stream_start,
             stream_from_start: true,
+            run: 0,
         })
     }
 }

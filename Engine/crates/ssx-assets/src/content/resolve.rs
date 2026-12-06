@@ -36,7 +36,7 @@ fn model_misfit(use_: ModelUse) -> Option<&'static str> {
         ModelUse::Static => None,
         ModelUse::Rider => Some(
             "a rider's part is not replaced by a model id: a character's, gear's or board's entry gives its look \
-             (skinned to the riders' skeleton, content.md §17)",
+             (skinned to the riders' skeleton: https://github.com/MnkyArts/ProjectAvalanche/wiki/Riders-Gear-and-Boards)",
         ),
     }
 }

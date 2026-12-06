@@ -14,7 +14,11 @@ mod script_ops;
 mod text_field;
 mod timeline;
 
+pub use text_field::LinkEvent;
 use text_field::*;
+pub(crate) use text_field::{
+    auto_size_flags, corner_setter_value, inverse_apply, link_at, mentions_image, round_half_away,
+};
 
 pub const TIMELINE_DEPTH_OFFSET: i32 = -16384;
 
@@ -136,6 +140,7 @@ pub struct SpriteState {
 pub struct TextState {
     pub def: Arc<EditText>,
     pub html: bool,
+    pub html_flag: bool,
     pub source: String,
     pub paragraphs: Vec<Paragraph>,
     pub default_char: CharFormat,
@@ -143,8 +148,35 @@ pub struct TextState {
     pub bounds: RectF,
     pub layout: TextLayout,
     pub auto_size: AutoSize,
+    pub auto_width: bool,
+    pub auto_height: bool,
     pub word_wrap: bool,
+    pub multiline: bool,
     pub text_auto_size: TextAutoSize,
+    pub corner_stale: bool,
+    pub condense_white: bool,
+    pub font_scale: Option<u16>,
+    pub valign: u8,
+    pub style_sheet: Option<Arc<text::StyleSheet>>,
+    pub images: Vec<text::ImageRef>,
+    pub links: bool,
+    pub link_table: Option<LinkTable>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkTable {
+    pub links: Vec<Link>,
+    pub current: usize,
+    pub hover: bool,
+    pub pressed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub range: std::ops::Range<u32>,
+    pub saved: Vec<(u32, text::CharFormat)>,
+    pub active: u32,
+    pub hovered: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -486,7 +518,10 @@ impl Player {
             }),
             Character::Shape(_) => InstanceKind::Shape,
             Character::Morph(_) => InstanceKind::Morph,
-            Character::EditText(e) => InstanceKind::EditText(Box::new(new_text_state(lib, real.movie, e))),
+            Character::EditText(e) => {
+                let live = |m: MovieId| self.slots.iter().any(|s| s.instance.as_ref().is_some_and(|i| i.movie == m));
+                InstanceKind::EditText(Box::new(new_text_state(lib, real.movie, e, &live)))
+            }
             Character::Text(_) => InstanceKind::StaticText,
             Character::Bitmap(_) => InstanceKind::Bitmap,
             Character::Font(_) => return None,
@@ -529,6 +564,7 @@ impl Player {
         if self.get(id).and_then(Instance::sprite).is_some_and(|s| s.current_frame == 0) {
             self.run_frame(lib, id, 1);
         }
+        self.load_text(id);
     }
 
     fn free_tree(&mut self, id: InstanceId) {
@@ -566,7 +602,7 @@ impl Player {
         self.owned.get(&movie).copied().unwrap_or(0)
     }
 
-    pub fn unload_owned(&mut self, movie: MovieId) -> usize {
+    pub fn unload_owned(&mut self, movie: MovieId, places: &mut Vec<String>, max_places: usize) -> usize {
         if self.owned_by(movie) == 0 {
             return 0;
         }
@@ -581,6 +617,14 @@ impl Player {
                 (!parent_owned).then_some(InstanceId { index: index as u32, generation: s.generation })
             })
             .collect();
+        for &id in &tops {
+            if places.len() < max_places {
+                let path = self.path(id);
+                if !places.contains(&path) {
+                    places.push(path);
+                }
+            }
+        }
         for id in tops {
             let loaded_root =
                 self.get(id).is_some_and(|i| i.movie == movie && i.character.is_none() && i.placed_frame.is_none());
@@ -610,6 +654,26 @@ impl Player {
         }
         self.levels.retain(|_, r| *r != id);
         self.free_tree(id);
+    }
+
+    pub fn clear(&mut self) {
+        let mut slots = std::mem::take(&mut self.slots);
+        for slot in &mut slots {
+            if slot.instance.take().is_some() {
+                slot.generation = slot.generation.wrapping_add(1);
+            }
+        }
+        let free = (0..slots.len() as u32).rev().collect();
+        *self = Player {
+            slots,
+            free,
+            script_events: self.script_events,
+            hud_extra: self.hud_extra,
+            peak_instances: self.peak_instances,
+            peak_nesting: self.peak_nesting,
+            refused: self.refused,
+            ..Player::new()
+        };
     }
 }
 

@@ -19,6 +19,7 @@ use ssx_script::host::{HostConfig, ScriptHost, Side};
 mod clients;
 pub(super) use clients::Word;
 mod local;
+mod single;
 #[cfg(test)]
 pub(super) use local::local_client_is_the_first_admitted;
 pub(super) use local::{LOCAL_CLIENT, LocalOut};
@@ -46,6 +47,11 @@ pub(super) enum Job {
         player: String,
     },
     EndLocal(String),
+    Setting {
+        package: String,
+        name: String,
+        value: ssx_script::value::NetValue,
+    },
     Shutdown,
 }
 
@@ -58,6 +64,7 @@ pub(super) struct Out {
     pub net: Vec<Message>,
     pub session: Option<u64>,
     pub local: Option<LocalOut>,
+    pub api: u32,
 }
 
 pub(super) struct Start {
@@ -65,8 +72,10 @@ pub(super) struct Start {
     pub packages: Vec<PathBuf>,
     pub dev: Option<PathBuf>,
     pub storage: PathBuf,
+    pub book: ssx_script::host::book::SettingsBook,
     pub server_packages: Vec<PathBuf>,
     pub server_storage: PathBuf,
+    pub files: ssx_script::host::game::files::FilesRoots,
 }
 
 pub(super) fn spawn(start: Start) -> (SyncSender<Job>, Receiver<Out>, Receiver<()>) {
@@ -100,6 +109,7 @@ struct Worker {
     client_names: BTreeSet<String>,
     held_off: BTreeSet<String>,
     catalogue_session: bool,
+    catalogue_riders: bool,
     looks: Option<Looks>,
     net_out: Vec<Message>,
     dropped: u64,
@@ -115,6 +125,7 @@ struct Worker {
 
 fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
     let mut config = HostConfig::new(Side::Client);
+    config.book = Some(start.book.clone());
     match ssx_files::create_dir_all(&start.storage) {
         Ok(()) => config.storage_root = Some(start.storage.clone()),
         Err(e) => bevy::log::warn!("scripts: no storage ({e})"),
@@ -126,6 +137,7 @@ fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
             return;
         }
     };
+    host.set_files(start.files.clone());
     let content = GameContent::of(&start.big_root);
     let mut w = Worker {
         host,
@@ -141,6 +153,7 @@ fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
         client_names: BTreeSet::new(),
         held_off: BTreeSet::new(),
         catalogue_session: false,
+        catalogue_riders: false,
         looks: None,
         net_out: Vec::new(),
         dropped: 0,
@@ -153,6 +166,7 @@ fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
         server_storage: start.server_storage,
         catalog: None,
     };
+    w.content.disc_riders();
     w.refresh();
     while let Ok(job) = jobs.recv() {
         let answer = match job {
@@ -209,6 +223,10 @@ fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
             }
             Job::EndLocal(why) => {
                 w.end_local(&why);
+                None
+            }
+            Job::Setting { package, name, value } => {
+                w.host.setting_changed(&package, &name, &value);
                 None
             }
             Job::Shutdown => {
@@ -284,6 +302,10 @@ impl Worker {
                 cat.ids.entry(id.clone()).or_insert_with(|| disc("ssx"));
             }
         }
+        let riders = self.content.disc_riders_ready();
+        for id in riders.iter().flat_map(|d| d.by_key.values()) {
+            cat.ids.entry(id.clone()).or_insert_with(|| disc("ssx"));
+        }
         let mut looks = BTreeMap::new();
         let mut problems = Vec::new();
         for id in self.content.marker_ids() {
@@ -314,6 +336,7 @@ impl Worker {
         }
         self.generation = Some(g);
         self.catalogue_session = !blind;
+        self.catalogue_riders = riders.is_some();
         let (n, m) = (cat.ids.len(), cat.markers.len());
         let cat = Arc::new(cat);
         self.host.set_catalog(cat.clone());
@@ -330,7 +353,9 @@ impl Worker {
 
     fn scripts_of(&self, root: &std::path::Path) -> Result<PackageScripts, String> {
         let src = PackageSource::open(root).map_err(|e| e.to_string())?;
-        PackageScripts::from_source(&src, Side::Client, self.host.limits())
+        let mut p = PackageScripts::from_source(&src, Side::Client, self.host.limits())?;
+        self.single_player_only(&mut p);
+        Ok(p)
     }
 
     fn start_all(&mut self, only: Option<&BTreeSet<String>>) {
@@ -391,7 +416,16 @@ impl Worker {
                     continue;
                 }
                 Ok(p) if p.scripts.is_empty() => continue,
-                Ok(p) => p,
+                // PORT(choice): a server's resource never gets the powers of API level 2 that a package declares
+                // (the player's files, profile writes, rule switches, pixel reads of textures) nor a settings page of
+                // the player's, even if its manifest states them (opening it as a server's already refuses
+                // declarations): those are for client mods the player installs and is told about. The console had no
+                // scripts.
+                Ok(mut p) => {
+                    p.grants = ssx_content::manifest::Declarations::NONE;
+                    p.settings_ui = None;
+                    p
+                }
                 Err(e) => {
                     self.note(true, format!("scripts: the server's {}: {}", clean(&name), clean(&e)));
                     continue;
@@ -405,7 +439,7 @@ impl Worker {
                 }
             }
             let n = p.scripts.len();
-            match self.host.start_with_storage(p, storage) {
+            match self.host.start_server_resource(p, storage) {
                 Ok(()) => {
                     self.session.insert(name.clone(), version);
                     self.note(false, format!("scripts: the server's {} started ({n} client scripts)", clean(&name)));
@@ -499,6 +533,7 @@ impl Worker {
             net: std::mem::take(&mut self.net_out),
             session: self.seen_session(),
             local,
+            api: self.host.highest_api(),
         }
     }
 

@@ -13,6 +13,7 @@ pub struct M6Files {
     pub movies: BTreeMap<ContentId, (String, MovieInfo)>,
     pub fonts: BTreeMap<ContentId, (String, font::FontInfo)>,
     pub tables: Vec<Table>,
+    pub flow: BTreeMap<ContentId, (String, std::sync::Arc<[u8]>)>,
 }
 
 pub(super) fn check_entry(
@@ -32,12 +33,18 @@ pub(super) fn check_entry(
 
 fn check_movie(c: &mut Checked, tree: &PackageTree, m: &Manifest, id: &ContentId, f: &str, at: (usize, usize)) {
     let ext = f.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    if ext == "json" {
-        let message = format!(
-            "{id}: a layout of a generated view (JSON) is not read from packages: a screen is a movie (.swf / .gfx)"
-        );
-        c.push(Severity::Note, MANIFEST_FILE, at, message);
-        return;
+    match ui::flow::Flow::of(id) {
+        Some(flow) if flow != ui::flow::Flow::View || ext == "json" => return check_flow(c, tree, m, id, f, at, flow),
+        None if ext == "json" => {
+            let message = format!(
+                "{id}: a layout (JSON) adds a package's own view (`{}:ui/views/<name>`); the disc's and the port's \
+                 screens are replaced by a movie (.swf / .gfx)",
+                m.resource.name
+            );
+            c.push(Severity::Error, MANIFEST_FILE, at, message);
+            return;
+        }
+        _ => {}
     }
     if !declared(m, f) {
         let message = format!(
@@ -56,6 +63,26 @@ fn check_movie(c: &mut Checked, tree: &PackageTree, m: &Manifest, id: &ContentId
             }
             c.m6.movies.insert(id.clone(), (f.to_string(), info));
         }
+        Err(e) => c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {f}: {e}")),
+    }
+}
+
+fn check_flow(
+    c: &mut Checked,
+    tree: &PackageTree,
+    m: &Manifest,
+    id: &ContentId,
+    f: &str,
+    at: (usize, usize),
+    flow: ui::flow::Flow,
+) {
+    let max = flow.limits().map_or(ui::layout::limits::JSON.max_bytes, |l| l.bytes);
+    let read = tree.read(f, max as u64).map_err(|e| e.to_string()).and_then(|b| {
+        ui::flow::plan::read_alone(id, &b, &m.resource.name)?;
+        Ok(b)
+    });
+    match read {
+        Ok(b) => drop(c.m6.flow.insert(id.clone(), (f.to_string(), b.into()))),
         Err(e) => c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {f}: {e}")),
     }
 }
@@ -145,7 +172,7 @@ pub(super) fn check_package(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
         match parsed {
             Ok(t) => {
                 for (id, e) in &t.entries {
-                    if id.namespace() == ns.as_str()
+                    if ![crate::BASE_NAMESPACE, crate::PORT_NAMESPACE].contains(&id.namespace())
                         && let Err(why) = strings::check_against(&e.text, None)
                     {
                         c.push(Severity::Error, &f, e.at, format!("{}: {why}", ssx_core::text::quoted(&e.key)));

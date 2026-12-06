@@ -55,6 +55,11 @@ impl Animator {
             .ok_or_else(|| anyhow::anyhow!("anim_all.cba not loaded"))?;
         let dofs = ssx_formats::ant_anim::dof_list(all, "genchar_rig", "AnimRig")?;
         let pose_rig = crate::anim_pose::PoseRig::new(rig, &dofs, floats);
+        if let Some(p) =
+            graph.blends.iter().filter_map(|b| b.pivot.as_deref()).find(|p| pose_rig.node(&p.joint).is_none())
+        {
+            anyhow::bail!("a {} pivots on {}, which the rig does not have", crate::anim_graph::PIVOT_BLEND, p.joint);
+        }
         let bind = RigPose { nodes: bind, floats: vec![0.0; floats.len()] };
         let gs = GameState::new(&graph);
         let root = {
@@ -219,6 +224,10 @@ impl Animator {
         if let Some(i) = self.graph.signal_id(name) {
             self.gs.set(i, v);
         }
+    }
+
+    pub fn get(&self, name: &str) -> f32 {
+        self.graph.signal_id(name).map_or(0.0, |i| self.gs.get(i))
     }
 
     pub fn set_vector(&mut self, name: &str, v: [f32; 4]) {

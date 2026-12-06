@@ -2,8 +2,8 @@ use bevy::prelude::*;
 use ssx_physics::collision::{CollisionWorld, Hit};
 
 use super::collision::sweep_hits;
-use super::{CAMERA_TYPE_NORMAL, Chase, Snapshot, StepContext};
-use crate::camera::graph::Inputs;
+use super::{CAMERA_TYPE_NORMAL, Chase, Snapshot, StepContext, camera_node};
+use crate::camera::graph::{Inputs, TutorialInputs};
 use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +19,7 @@ pub struct RecordedRider {
     pub boosting: bool,
     pub grinding: bool,
     pub dead: bool,
+    pub back_press: bool,
 }
 
 impl RecordedRider {
@@ -42,7 +43,8 @@ impl RecordedRider {
             heli_position: Vec3::ZERO,
             heli_interact: false,
             heli_time: 0.0,
-            back_press: false,
+            back_press: self.back_press,
+            tutorial: TutorialInputs::defaults(Quat::IDENTITY),
         }
     }
 }
@@ -60,12 +62,23 @@ pub struct ReplayCamera {
 }
 
 impl ReplayCamera {
-    pub fn new(collision: &CollisionWorld, level_start: Vec3, first: &RecordedRider, view: CameraView) -> Self {
+    pub fn new(
+        collision: &CollisionWorld,
+        level_start: Vec3,
+        first: &RecordedRider,
+        view: CameraView,
+        camera_type: i32,
+    ) -> Self {
         let ctx = StepContext { collision, steps: 0, exec: None, playback: None };
         let view =
             Snapshot { position: view.position, rotation: view.rotation, fov_deg: view.fov_deg, near: view.near };
-        let chase = Chase::without_nis(ctx, level_start, CAMERA_TYPE_NORMAL, &first.inputs(), view, 0.0, None);
+        let ty = if camera_node(camera_type).is_some() { camera_type } else { CAMERA_TYPE_NORMAL };
+        let chase = Chase::without_nis(ctx, level_start, ty, &first.inputs(), view, 0.0, None);
         Self { chase }
+    }
+
+    pub fn camera_type(&self) -> (i32, f32) {
+        (self.chase.meta.camera_type, self.chase.shared.hinge_distance)
     }
 
     pub fn step(&mut self, collision: &CollisionWorld, rider: &RecordedRider, dt: f32) -> CameraView {
@@ -92,7 +105,7 @@ impl ReplayCamera {
     }
 
     pub fn transition(&self) -> (f32, String) {
-        (self.chase.meta.transition_speed_current, format!("{:?}", self.chase.flow.current.node))
+        (self.chase.meta.transition_speed_current, format!("{:?}", self.chase.graph.flow.current.node))
     }
 
     pub fn collision(&self) -> (bool, bool, f32) {

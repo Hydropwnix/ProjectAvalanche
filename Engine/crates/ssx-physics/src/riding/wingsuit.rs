@@ -9,7 +9,9 @@ use crate::tags::{FloatTag, TagEvent, TagTracker};
 use crate::tuning::Bundle;
 
 mod data;
-pub use data::{BlendCurve, FlowTransition, HandleTag, RetractRotation, WingsuitFlow};
+pub use data::{
+    BlendCurve, FlowTransition, HandleTag, LandRoute, LandSignal, RetractRotation, RideBlend, RideTakes, WingsuitFlow,
+};
 
 #[derive(Clone, Debug)]
 pub struct WingsuitTuning {
@@ -284,9 +286,20 @@ pub fn ballistic_step(
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OldSide {
-    Aerial { alignment: Quat, jump: bool, first: bool },
+    Aerial(Box<AerialSlave>),
     Wingsuit(WingsuitController),
     Ballistic { ticks: f32 },
+    Carving,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AerialSlave {
+    pub jump: bool,
+    pub alignment: Quat,
+    pub air: crate::air::AirRotation,
+    pub first: bool,
+    pub jump_ticks: f32,
+    pub jump_flow: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -298,19 +311,44 @@ pub struct OldNode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeBlend {
     pub old: Box<OldNode>,
-    pub blend: BlendCurve,
+    pub blend: RideBlend,
     pub elapsed: f32,
+    pub updates: u32,
 }
 
 impl NodeBlend {
-    pub fn new(old: OldNode, blend: BlendCurve) -> Self {
-        Self { old: Box::new(old), blend, elapsed: 0.0 }
+    pub fn new(old: OldNode, blend: impl Into<RideBlend>) -> Self {
+        Self { old: Box::new(old), blend: blend.into(), elapsed: 0.0, updates: 0 }
     }
 
     pub fn advance(&mut self, dt: f32) -> Option<f32> {
-        self.elapsed += dt;
-        let w = ssx_assets::anim_eval::curve_weight(self.elapsed / self.blend.time.max(TINY), self.blend.curve);
-        (w > 0.01).then_some(w)
+        let step = dt.max(0.0);
+        match self.blend {
+            RideBlend::Curve(b) => {
+                self.elapsed += dt;
+                let w = ssx_assets::anim_eval::curve_weight(self.elapsed / b.time.max(TINY), b.curve);
+                (w > 0.01).then_some(w)
+            }
+            RideBlend::TimeScale { time } => {
+                let rest = time - self.elapsed;
+                if rest <= dt || self.elapsed >= 0.99 * time {
+                    return None;
+                }
+                self.elapsed += step.min(rest);
+                Some(0.0)
+            }
+            RideBlend::Pivot { time } => {
+                let rest = if self.updates <= 1 { 1e35 } else { time - self.elapsed };
+                if rest <= dt {
+                    return None;
+                }
+                if self.updates >= 1 {
+                    self.elapsed += step.min(rest);
+                }
+                self.updates += 1;
+                Some(0.0)
+            }
+        }
     }
 }
 

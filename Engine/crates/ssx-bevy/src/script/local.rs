@@ -112,7 +112,7 @@ pub(super) fn player_name(ui: &crate::shell::game_mode::GameUiRes, rider: Option
     #[cfg(feature = "net")]
     {
         let _ = rider;
-        let set = ui.0.fe.as_ref().and_then(|f| f.ava.options.settings.player_name.clone());
+        let set = ui.0.stored_name();
         set.unwrap_or_else(|| ssx_ui::game::fe::ava::port_settings::DEFAULT_PLAYER_NAME.into())
     }
     #[cfg(not(feature = "net"))]

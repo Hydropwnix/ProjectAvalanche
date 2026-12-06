@@ -34,5 +34,6 @@ pub fn spectate_inputs_at(position: Vec3, velocity: Vec3, in_air: bool, back_pre
         heli_interact: false,
         heli_time: 0.0,
         back_press,
+        tutorial: crate::camera::graph::TutorialInputs::defaults(Quat::IDENTITY),
     }
 }

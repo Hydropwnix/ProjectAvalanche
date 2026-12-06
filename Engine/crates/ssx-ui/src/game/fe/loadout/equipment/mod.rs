@@ -12,6 +12,7 @@ use crate::game::values::{UiValue, UiValues};
 mod actions;
 mod data;
 mod info;
+pub mod package;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +33,9 @@ pub mod state {
 }
 
 pub const TUTORIAL_ITEMS: [u32; 2] = [0x8650_5C81, 0xE318_0443];
+pub const SKYBOARDING_DROP: u32 = 0xC145_699A;
+pub const GROUND_TUTORIAL_DROP: u32 = 0xB0F3_51A2;
+pub const GROUND_TUTORIAL_BOARD: u32 = 0x371D_D13C;
 pub const EQUIPMENT_HINT: u32 = 0xF47D_E822;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +89,7 @@ impl Equipment {
 
     pub fn rider_name(&self, fe: &FrontEnd) -> String {
         let forced = fe.career.event(self.drop).and_then(|e| e.forced.get(5).copied()).filter(|&k| k != 0);
-        let luri = fe.profile.attribs.get(&u32::from_be_bytes(*b"LURI")).map(|&v| v as u32);
+        let luri = fe.profile.last_rider();
         let key = [Some(self.rider).filter(|&k| k != 0), forced, luri].into_iter().flatten().next().unwrap_or(0);
         fe.career.riders.iter().find(|r| r.key == key).map_or_else(|| "zoe".to_string(), |r| r.name.clone())
     }
@@ -103,9 +107,16 @@ fn inv(fe: &mut FrontEnd) -> Box<Inventory> {
     fe.equipment.inv.take().unwrap_or_else(|| Box::new(Inventory::new(&fe.career)))
 }
 
-pub fn flow_equip(fe: &mut FrontEnd, key: u32, slot: i64) {
+pub fn write_boosts(inv: &mut Inventory, values: &mut UiValues) {
+    if std::mem::take(&mut inv.boosts_marked) {
+        values.set(crate::game::values::id::BOOST_NOTIFICATION, UiValue::Boosts(inv.boosts.clone()));
+    }
+}
+
+pub fn flow_equip(fe: &mut FrontEnd, env: &mut FeEnv, key: u32, slot: i64) {
     let mut inv = inv(fe);
     let taken = inv.equip_message(&fe.career, &mut fe.profile, fe.current_drop, key, 0, slot);
+    write_boosts(&mut inv, env.values);
     fe.equipment.inv = Some(inv);
     fe.note(format!("equip {key:#010x} in slot {slot} (0x82577AB0){}", if taken { "" } else { ": not taken" }));
 }
@@ -123,6 +134,7 @@ pub fn launch_loadout(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) {
     if let Some(score) = inv.survival_on(&fe.career, &fe.profile, drop) {
         env.values.set_int(SURVIVAL_SCORE, score);
     }
+    write_boosts(&mut inv, env.values);
     fe.equipment.inv = Some(inv);
     fe.note(match rider {
         Some(r) => format!("0x17D251BE; the launch's rider {r:#010x} equipped with their saved loadout (0x82577AB0)"),
@@ -143,6 +155,32 @@ pub fn launch_loadout(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) {
             gear.unmet
         ));
     }
+}
+
+pub fn launch_offered_rider(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) -> Option<u32> {
+    fe.current_drop = drop;
+    fe.equipment.drop = drop;
+    fe.messages.push(crate::game::fe::FeMessage::LoadoutRefresh);
+    let mut inv = inv(fe);
+    inv.now_ms = (fe.time * 1000.0) as i64;
+    let rider = inv.equip_for_launch(&fe.career, &mut fe.profile, drop);
+    if let Some(score) = inv.survival_on(&fe.career, &fe.profile, drop) {
+        env.values.set_int(SURVIVAL_SCORE, score);
+    }
+    write_boosts(&mut inv, env.values);
+    fe.equipment.inv = Some(inv);
+    let Some(rider) = rider else {
+        fe.note(format!("0x17D251BE; WARNING no rider listed on {drop:#010x}: nothing equipped"));
+        return None;
+    };
+    fe.note(format!(
+        "0x17D251BE; the equipment screen's rider {rider:#010x} equipped with their saved loadout (0x82497998)"
+    ));
+    if crate::game::fe::globe::TUTORIAL_DROPS.contains(&drop) || drop == crate::game::fe::globe::FINAL_DROP {
+        fe.note("the scripted drop's suit and items (0x825FDC78)");
+        scripted_drop_items(fe, env, rider, drop);
+    }
+    Some(rider)
 }
 
 // PORT(choice): a network session's launch (no equipment screen; the round runs on the server's clock, so nothing may
@@ -210,8 +248,15 @@ fn store_note(inv: &Inventory, what: &str) -> String {
 }
 
 fn loadout_refresh(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let mut inv = refresh_inventory(fe);
+    write_boosts(&mut inv, env.values);
+    fe.equipment.inv = Some(inv);
+    set_category(fe, env, 0);
+}
+
+pub(super) fn refresh_inventory(fe: &mut FrontEnd) -> Box<Inventory> {
     let mut inv = inv(fe);
-    let rider = fe.profile.attribs.get(&ssx_assets::career::profile::ATTRIB_LAST_RIDER).map_or(0, |&v| v as u32);
+    let rider = fe.profile.last_rider().unwrap_or(0);
     inv.equip_rider(&fe.career, &fe.profile, fe.equipment.drop, rider);
     inv.now_ms = (fe.time * 1000.0) as i64;
     let drop = fe.equipment.drop;
@@ -226,8 +271,7 @@ fn loadout_refresh(fe: &mut FrontEnd, env: &mut FeEnv) {
     if force {
         inv.recommend_first = inv.store.rng.below(100) >= 50;
     }
-    fe.equipment.inv = Some(inv);
-    set_category(fe, env, 0);
+    inv
 }
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -285,28 +329,33 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     );
 }
 
-fn equip(fe: &mut FrontEnd, env: &mut FeEnv, item: &UiItem) {
-    let mut inv = inv(fe);
+fn equip_entry(fe: &mut FrontEnd, env: &mut FeEnv, item: &UiItem) {
     let kind = kind_of(fe.equipment.category);
+    equip_in(fe, env, kind, (item.key, item.src), fe.equipment.slot.max(0));
+}
+
+pub(super) fn equip_in(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64, (key, src): (u32, u8), slot: i32) {
+    let mut inv = inv(fe);
     if kind == inventory::RIDER {
         inv.now_ms = (fe.time * 1000.0) as i64;
-        inv.select_rider(&fe.career, &fe.profile, fe.equipment.drop, item.key);
-        fe.equipment.rider = item.key;
+        inv.select_rider(&fe.career, &fe.profile, fe.equipment.drop, key);
+        fe.equipment.rider = key;
     } else {
-        inv.equip(&fe.career, &fe.profile, kind, item.key, item.src, fe.equipment.slot.max(0) as usize);
+        inv.equip(&fe.career, &fe.profile, kind, key, src, slot.max(0) as usize);
     }
-    let (save_kind, save_slot) = if kind == inventory::RIDER { (kind, 0) } else { (kind, fe.equipment.slot.max(0)) };
+    let save_slot = if kind == inventory::RIDER { 0 } else { slot.max(0) };
     if kind == inventory::RIDER
-        || inv.equipped.get(kind as usize).and_then(|l| l.get(save_slot as usize)) == Some(&(item.key, item.src))
+        || inv.equipped.get(kind as usize).and_then(|l| l.get(save_slot as usize)) == Some(&(key, src))
     {
-        inv.save_slot(&fe.career, &mut fe.profile, save_kind, save_slot as usize, (item.key, item.src));
+        inv.save_slot(&fe.career, &mut fe.profile, kind, save_slot as usize, (key, src));
     }
     let drop = drop_info(fe);
     inv.survival = inv.survival_score(&fe.career, &fe.profile, drop.as_ref());
     inv.build_selected_gear(&fe.career, &fe.profile, env.loc, drop.as_ref());
     env.values.set_int(0x6C, inv.survival);
+    write_boosts(&mut inv, env.values);
     fe.equipment.inv = Some(inv);
-    fe.note(format!("equipment: equip {:#010x}/{} in kind {kind} slot {}", item.key, item.src, fe.equipment.slot));
+    fe.note(format!("equipment: equip {key:#010x}/{src} in kind {kind} slot {slot}"));
 }
 
 pub fn select(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
@@ -316,7 +365,7 @@ pub fn select(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
         List::Inventory => &fe.equipment.inventory,
     };
     let Some(item) = entries.get(index).cloned() else { return };
-    equip(fe, env, &item);
+    equip_entry(fe, env, &item);
     fe.equipment.score = env.values.int(0x6C);
     if fe.equipment.category == 0 {
         if fe.equipment.drop == crate::game::fe::globe::TUTORIAL_DROPS[0] {
@@ -444,11 +493,21 @@ pub fn advance_confirmed(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 fn launch(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("equipment: game setup, save (FE manager +0xC4)");
-    fe.requests.push(crate::game::fe::pause::GameRequest::Save);
-    env.values.set_int(0x231, 0);
-    let drop = fe.equipment.drop;
+    fe.savemgr.listen(crate::game::fe::savemgr::Listener::Equipment);
+    crate::game::fe::savemgr::fe_manager_save(fe, env);
+}
+
+pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     save_state_reset(env);
-    crate::game::fe::flow::launch(fe, env, drop, false);
+    env.values.set_int(0x231, 0);
+    if fe.equipment.state == state::ADVANCE {
+        fe.note("equipment: the save ended (0x825FAFC8): the launch");
+        let drop = fe.equipment.drop;
+        crate::game::fe::flow::launch(fe, env, drop, false);
+    } else {
+        fe.note("equipment: the save ended (0x825FAFC8): back");
+        crate::game::fe::globe::back_from_equipment(fe, env);
+    }
 }
 
 fn save_state_reset(env: &mut FeEnv) {
@@ -462,8 +521,8 @@ fn back_out(fe: &mut FrontEnd, env: &mut FeEnv) {
     save_state_reset(env);
     refund_reserved_fee(fe, env);
     fe.note("equipment: back out, save (FE manager +0xC4)");
-    fe.requests.push(crate::game::fe::pause::GameRequest::Save);
-    crate::game::fe::globe::back_from_equipment(fe, env);
+    fe.savemgr.listen(crate::game::fe::savemgr::Listener::Equipment);
+    crate::game::fe::savemgr::fe_manager_save(fe, env);
 }
 
 fn refund_reserved_fee(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -524,44 +583,9 @@ fn purchase(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
         fe.publish.push("dp_equipment_purchase_result".into());
         return;
     }
-    let mut inv = inv(fe);
     let kind = kind_of(fe.equipment.category);
-    let new_list = usize::try_from(kind).ok().filter(|&k| k <= inventory::KINDS);
-    inv.now_ms = (fe.time * 1000.0) as i64;
-    let paid = match (item.src, new_list) {
-        (1, Some(k)) if k < inventory::KINDS => {
-            let info = drop_info(fe);
-            let ctx = inv.store_context(&fe.career, &fe.profile, info.as_ref());
-            let data = inv.data.clone();
-            let now = inv.now_ms;
-            fe.profile
-                .buy_offer(
-                    &mut inv.store,
-                    &data,
-                    &ctx,
-                    OfferPurchase { kind: k, id: item.key, clock_s: (fe.time as u32).max(1), now_ms: now },
-                )
-                .map(|id| {
-                    inv.new_items[k].push((id, 1));
-                    item.cost
-                })
-        }
-        (1, _) => Err(PurchaseError::Unknown),
-        _ => fe.profile.buy_fixed(&inv.catalog, item.key).inspect(|_| {
-            if let Some(k) = new_list {
-                inv.new_items[k].push((item.key, 0));
-            }
-        }),
-    };
-    fe.equipment.inv = Some(inv);
-    match paid {
-        Ok(cost) => {
-            fe.note(format!("equipment: bought {:#010x}/{} for {cost}", item.key, item.src));
-            let adj = env.values.int(0x93);
-            env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(cost).unwrap_or(i32::MAX)));
-            after_purchase(fe, env, kind, (item.key, item.src));
-        }
-        Err(e) => fe.note(format!("equipment: purchase refused: {e:?}")),
+    if let Err(e) = purchase_entry(fe, env, kind, (item.key, item.src), item.cost) {
+        fe.note(format!("equipment: purchase refused: {e:?}"));
     }
     if state == state::GEAR {
         fe.equipment.purchase_result = true;
@@ -569,6 +593,45 @@ fn purchase(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
     } else {
         publish_list(fe, "dp_playable_characters");
     }
+}
+
+pub(super) fn purchase_entry(
+    fe: &mut FrontEnd,
+    env: &mut FeEnv,
+    kind: i64,
+    (key, src): (u32, u8),
+    cost: i64,
+) -> Result<i64, PurchaseError> {
+    let mut inv = inv(fe);
+    let new_list = usize::try_from(kind).ok().filter(|&k| k <= inventory::KINDS);
+    inv.now_ms = (fe.time * 1000.0) as i64;
+    let paid = match (src, new_list) {
+        (1, Some(k)) if k < inventory::KINDS => {
+            let info = drop_info(fe);
+            let ctx = inv.store_context(&fe.career, &fe.profile, info.as_ref());
+            let data = inv.data.clone();
+            let now = inv.now_ms;
+            let purchase = OfferPurchase { kind: k, id: key, clock_s: (fe.time as u32).max(1), now_ms: now };
+            fe.profile.buy_offer(&mut inv.store, &data, &ctx, purchase).map(|id| {
+                inv.mark_new(k, (id, 1));
+                cost
+            })
+        }
+        (1, _) => Err(PurchaseError::Unknown),
+        _ => fe.profile.buy_fixed(&inv.catalog, key).inspect(|_| {
+            if let Some(k) = new_list {
+                inv.mark_new(k, (key, 0));
+            }
+        }),
+    };
+    fe.equipment.inv = Some(inv);
+    let cost = paid?;
+    fe.note(format!("equipment: bought {key:#010x}/{src} for {cost}"));
+    let taken = ssx_assets::career::switches::current().spent(cost);
+    let adj = env.values.int(0x93);
+    env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(taken).unwrap_or(i32::MAX)));
+    after_purchase(fe, env, kind, (key, src));
+    Ok(cost)
 }
 
 fn after_purchase(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64, bought: (u32, u8)) {
@@ -649,7 +712,8 @@ fn rider_purchase_level(fe: &mut FrontEnd, env: &mut FeEnv, rider: u32, level: i
                     &fe.rules.level_prices,
                 );
             }
-            let bank = env.values.int(0x93).wrapping_sub(i32::try_from(price).unwrap_or(i32::MAX));
+            let taken = ssx_assets::career::switches::current().spent(price);
+            let bank = env.values.int(0x93).wrapping_sub(i32::try_from(taken).unwrap_or(i32::MAX));
             env.values.set_int(0x93, bank);
             fe.note(format!("equipment: rider {rider:#010x} bought level {} for {price}", level.saturating_add(1)));
         }
@@ -664,24 +728,36 @@ fn rider_purchase_level(fe: &mut FrontEnd, env: &mut FeEnv, rider: u32, level: i
     fe.equipment.inv = Some(inv);
 }
 
+pub(super) fn sell_entry(fe: &mut FrontEnd, env: &mut FeEnv, (key, src): (u32, u8)) -> Option<i64> {
+    let mut inv = inv(fe);
+    let cost = match src {
+        1 => fe.profile.generated.get(&key).map(|g| g.cost),
+        _ => inv.catalog.entries.get(&key).filter(|_| fe.profile.owned_items.contains(&key)).map(|e| e.cost),
+    };
+    let price = cost.map(|c| ssx_assets::career::store::purchase::sell_price(c, inv.data.tables.sell_percent));
+    if let Some(p) = price {
+        fe.profile.add_credits(p, false);
+        let adj = env.values.int(0x93);
+        env.values.set_int(0x93, adj.wrapping_add(i32::try_from(p).unwrap_or(i32::MAX)));
+        if src == 1 {
+            let kind = usize::try_from(fe.profile.generated.get(&key).map_or(-1, |g| g.kind)).unwrap_or(usize::MAX);
+            inv.remove_generated(&mut fe.profile, kind, key);
+        } else {
+            fe.profile.owned_items.remove(&key);
+        }
+        fe.note(format!("equipment: sold {key:#010x}/{src} for {p}"));
+    }
+    fe.equipment.inv = Some(inv);
+    price
+}
+
 pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
     match name {
         "sell_confirm" => {
             if let Some((List::Inventory, i)) = fe.equipment.pending.take()
                 && let Some(item) = fe.equipment.inventory.get(i).cloned()
             {
-                let inv = inv(fe);
-                let price = if item.src == 1 {
-                    fe.profile.sell_generated(&inv.data, item.key)
-                } else {
-                    fe.profile.sell_fixed(&inv.catalog, &inv.data, item.key)
-                };
-                fe.equipment.inv = Some(inv);
-                if let Some(p) = price {
-                    let adj = env.values.int(0x93);
-                    env.values.set_int(0x93, adj.wrapping_add(i32::try_from(p).unwrap_or(i32::MAX)));
-                    fe.note(format!("equipment: sold {:#010x}/{} for {p}", item.key, item.src));
-                }
+                sell_entry(fe, env, (item.key, item.src));
                 set_category(fe, env, fe.equipment.category);
                 fe.equipment.inventory_sold();
                 publish_list(fe, "dp_inventory_items");

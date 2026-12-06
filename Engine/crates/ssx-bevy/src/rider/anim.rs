@@ -218,6 +218,7 @@ impl RiderAnimation {
     pub fn after_step(&mut self, s: &RiderState) {
         self.player_speed = s.player_speed;
         let pose = self.rig_ops.apply(s, &self.graph);
+        self.graph.set_actor_pose(&pose);
         self.prev = if self.posed == 0 { pose.clone() } else { std::mem::replace(&mut self.curr, pose.clone()) };
         self.curr = pose;
         self.posed += 1;

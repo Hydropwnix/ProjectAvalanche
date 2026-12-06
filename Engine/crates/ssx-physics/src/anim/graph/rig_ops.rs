@@ -106,6 +106,9 @@ impl RiderRigOps {
             b.apply(&mut pose.nodes, s.big_head);
         }
         if let Some((rm, slots)) = &mut self.rigamate {
+            if s.warped_this_frame {
+                rm.reset_history();
+            }
             let floats: Vec<f32> = slots.iter().map(|s| s.map_or(0.0, |i| pose.floats[i])).collect();
             rm.apply(&mut pose.nodes, &floats);
         }

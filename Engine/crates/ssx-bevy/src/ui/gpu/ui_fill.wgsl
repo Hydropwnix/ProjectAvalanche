@@ -81,6 +81,9 @@ fn paint(d: Draw, q: vec2<f32>) -> vec4<f32> {
             }
             return textureSampleLevel(paint_texture, paint_sampler, (d.rect.xy + texel) / d.tex.xy, 0.0);
         }
+        case 6u: {
+            return textureSampleLevel(paint_texture, paint_sampler, q / d.tex.xy, 0.0);
+        }
         case 7u: {
             let size = d.rect.zw - d.rect.xy;
             let texel = clamp(q, vec2(0.5), max(size - vec2(0.5), vec2(0.5)));

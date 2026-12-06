@@ -14,6 +14,7 @@ pub struct FinishMessage {
     intro: bool,
     timer: f64,
     frame: i32,
+    resumed: bool,
 }
 
 const BINDINGS: &[&str] = &[
@@ -24,6 +25,10 @@ const BINDINGS: &[&str] = &[
 ];
 
 impl Component for FinishMessage {
+    fn view_gone(&mut self) {
+        *self = Self { resumed: self.shown || self.resumed, ..Self::default() };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -67,6 +72,7 @@ impl FinishMessage {
                 c.set_visible(cx, false);
                 self.shown = false;
             }
+            self.resumed = false;
             return;
         }
         if !self.shown {
@@ -88,7 +94,9 @@ impl FinishMessage {
                 self.frame = c.current_frame(cx);
                 c.set_visible(cx, true);
                 self.shown = true;
-                env.sounds.push(0x77);
+                if !std::mem::take(&mut self.resumed) {
+                    env.sounds.push(0x77);
+                }
             }
             return;
         }

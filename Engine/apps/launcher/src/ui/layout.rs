@@ -42,6 +42,8 @@ pub struct Layout {
     pub body: Rect,
     pub body_wide: Rect,
     pub details: Rect,
+    pub browse: Rect,
+    pub browse_body: Rect,
 }
 
 impl Layout {
@@ -87,6 +89,8 @@ impl Layout {
             body: rect(content_l + PAD, body_t, details_l - PAD, content_b - PAD),
             body_wide: rect(content_l + PAD, body_t, content_r - PAD, content_b - PAD),
             details: rect(details_l, body_t, content_r - PAD, content_b - PAD),
+            browse: rect(menu_l, CONTENT_TOP, content_r, content_b),
+            browse_body: rect(menu_l + PAD, body_t, content_r - PAD, content_b - PAD),
         }
     }
 
@@ -128,8 +132,14 @@ mod tests {
         parts
     }
 
-    fn panel_parts(l: &Layout) -> [(&'static str, Rect); 3] {
-        [("body", l.body), ("wide body", l.body_wide), ("details", l.details)]
+    fn panel_parts(l: &Layout) -> [(&'static str, Rect); 5] {
+        [
+            ("body", l.body),
+            ("wide body", l.body_wide),
+            ("details", l.details),
+            ("browse", l.browse),
+            ("browse body", l.browse_body),
+        ]
     }
 
     #[test]
@@ -138,7 +148,8 @@ mod tests {
             let l = layout(w, h);
             let pixel = 1.01 / l.ppp;
             for (name, r) in panel_parts(&l) {
-                assert!(l.content.contains_rect(r), "{w} x {h}: {name} {r:?} leaves the panel");
+                let inside = l.content.contains_rect(r) || (name.starts_with("browse") && l.browse.contains_rect(r));
+                assert!(inside, "{w} x {h}: {name} {r:?} leaves the panel");
                 assert!(r.width() > 0.0 && r.height() > 0.0, "{w} x {h}: {name} is empty");
             }
             let body = l.body.intersect(l.details);

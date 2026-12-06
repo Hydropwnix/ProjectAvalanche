@@ -86,6 +86,7 @@ pub struct DynamicLeaderboard {
     moving: bool,
     hidden: bool,
     frame: i32,
+    owed: bool,
 }
 
 const BINDINGS: &[&str] = &[
@@ -99,6 +100,10 @@ const BINDINGS: &[&str] = &[
 ];
 
 impl Component for DynamicLeaderboard {
+    fn view_gone(&mut self) {
+        *self = Self { owed: self.hidden || self.owed, ..Self::default() };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -136,6 +141,9 @@ impl Component for DynamicLeaderboard {
     fn update(&mut self, cx: &mut Ctx, env: &mut HudEnv, _dt: f64) {
         if !self.bound {
             return;
+        }
+        if std::mem::take(&mut self.owed) {
+            env.nav_events.push("dynamicleaderboard_disable".into());
         }
         self.enabled = env.values.bool(id::DYNAMIC_LEADERBOARD_ENABLED);
         if self.animating
@@ -280,5 +288,29 @@ impl DynamicLeaderboard {
             env.nav_events.push("dynamicleaderboard_disable".into());
             self.hidden = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::hud::with_hud;
+
+    #[test]
+    fn a_view_gone_keeps_the_disable_event() {
+        with_hud(&["board"], |cx, env| {
+            let dt = 1.0 / 30.0;
+            let mut d = DynamicLeaderboard::default();
+            let c = Clip::resolve(cx, "_level0.board").expect("the placed instance");
+            d.bind(cx, env, "db_hud_dynamic_leaderboard", c.clone());
+            (d.built, d.hidden, d.animating) = (true, true, true);
+            d.view_gone();
+            d.update(cx, env, dt);
+            assert!(env.nav_events.is_empty(), "nothing while no view is bound");
+            d.bind(cx, env, "db_hud_dynamic_leaderboard", c);
+            d.update(cx, env, dt);
+            d.update(cx, env, dt);
+            assert_eq!(*env.nav_events, ["dynamicleaderboard_disable"]);
+        });
     }
 }

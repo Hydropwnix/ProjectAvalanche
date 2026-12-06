@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Checked, Severity};
 use crate::id::{ContentId, Kind};
@@ -184,6 +184,7 @@ pub(super) fn check_shaders(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
         })
         .map(|(p, _)| p.to_string())
         .collect();
+    let mut declared_hooks = Vec::new();
     for f in &gpu {
         if !f.to_ascii_lowercase().ends_with(".wgsl") {
             c.push(Severity::Error, f, (0, 0), "GPU code that is not WGSL: shader hooks are WGSL (`.wgsl`) only");
@@ -193,16 +194,19 @@ pub(super) fn check_shaders(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
             c.push(Severity::Error, f, (0, 0), message);
         } else {
             named.insert(f.clone());
+            declared_hooks.push(f.clone());
         }
     }
     let mut seen = BTreeSet::new();
     let materials: Vec<(String, crate::material::MaterialDef)> =
         c.materials.values().filter(|(f, _)| seen.insert(f.clone())).cloned().collect();
     let limits = shader::Limits::default();
+    let mut by_material: BTreeMap<String, BTreeSet<shader::HookFamily>> = BTreeMap::new();
     for (mat_file, def) in materials {
         let (Some(hook), Some(family)) = (&def.shader, def.family) else { continue };
         let at = super::locate_key_in(tree, &mat_file, "shader");
         let Some(hooks) = family.hooks() else { continue };
+        by_material.entry(hook.file.clone()).or_default().insert(hooks);
         if tree.kind(&hook.file) != Some(EntryKind::File) {
             c.push(
                 Severity::Error,
@@ -228,6 +232,21 @@ pub(super) fn check_shaders(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
             }
         };
         check_hook(c, &mat_file, &hook.file, hooks, &bytes, &limits);
+    }
+    for file in declared_hooks {
+        let materials = by_material.get(&file);
+        if materials.is_some_and(|f| f.contains(&shader::HookFamily::Character)) {
+            continue;
+        }
+        let bytes = match tree.read(&file, limits.max_bytes as u64) {
+            Ok(b) => b,
+            Err(_) if materials.is_some() => continue,
+            Err(e) => {
+                c.push(Severity::Error, &file, (0, 0), e.to_string());
+                continue;
+            }
+        };
+        check_look_hook(c, &file, &bytes, &limits, materials.is_some());
     }
     if m.gpu_code() {
         let message = "the package contains GPU code ([shaders]): a client mod only — servers refuse it, the Mods \
@@ -257,4 +276,27 @@ fn check_hook(
 #[cfg(not(feature = "shader"))]
 fn check_hook(c: &mut Checked, _: &str, file: &str, _: shader::HookFamily, _: &[u8], _: &shader::Limits) {
     c.push(Severity::Error, file, (0, 0), shader::NOT_CHECKED);
+}
+
+#[cfg(feature = "shader")]
+fn check_look_hook(c: &mut Checked, file: &str, bytes: &[u8], limits: &shader::Limits, material: bool) {
+    match shader::check_hook(shader::HookFamily::Character, bytes, limits) {
+        Ok(a) => {
+            c.push(Severity::Note, file, (0, 0), format!("accepted as a look's hook: {}", a.summary()));
+            c.m4.shaders.push((MANIFEST_FILE.to_string(), file.to_string(), a));
+        }
+        Err(ps) => {
+            let severity = if material { Severity::Note } else { Severity::Error };
+            for (l, col, m) in ps {
+                c.push(severity, file, (l, col), format!("as a look's hook (the character family): {m}"));
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "shader"))]
+fn check_look_hook(c: &mut Checked, file: &str, _: &[u8], _: &shader::Limits, material: bool) {
+    if !material {
+        c.push(Severity::Error, file, (0, 0), shader::NOT_CHECKED);
+    }
 }

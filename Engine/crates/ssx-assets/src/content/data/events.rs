@@ -153,6 +153,38 @@ impl DiscEvents {
     pub fn key_of(&self, id: &ContentId) -> Option<u32> {
         self.by_path.get(id.path()).map(|&(k, _)| k)
     }
+
+    pub fn has_key(&self, key: u32) -> bool {
+        self.index.contains_key(&(CLASS_UI_DROP, key))
+    }
+
+    pub fn refs_of_class(&self, class: u32) -> Vec<String> {
+        self.ref_names.iter().filter(|((c, _), _)| *c == class).map(|(_, n)| n.clone()).collect()
+    }
+
+    pub fn rivals_schema(&self, count: usize) -> ssx_content::data::FieldSchema {
+        ef::rivals_field(&self.all_rows, count)
+    }
+
+    pub fn ghost_ids_on(&self, ge_drop: &str) -> std::collections::BTreeSet<i64> {
+        let col = ef::RIVAL_COLUMNS.iter().position(|c| *c == "ghostid").unwrap_or(1);
+        let mut out = std::collections::BTreeSet::new();
+        if ge_drop.is_empty() {
+            return out;
+        }
+        for &(key, i) in self.by_path.values() {
+            let Ok(values) = collection::with_inherited(&self.cols, &self.decoded, &self.index, i) else { continue };
+            let on = values.iter().any(|(_, f)| {
+                f.key == ef::SIM_FIELDS[0].0
+                    && matches!(&f.data, collection::FieldData::Single(ssx_formats::attrib::Value::Ref(r))
+                        if ref_text(&self.ref_names, r) == ge_drop)
+            });
+            if on {
+                out.extend(self.rivals.get(&key).into_iter().flatten().filter_map(|r| r.get(col).copied()));
+            }
+        }
+        out
+    }
 }
 
 fn ref_text(names: &BTreeMap<(u32, u32), String>, r: &RefSpec) -> String {
@@ -233,6 +265,11 @@ impl GameContent {
     }
 
     pub(in crate::content) fn mount_events(&self, registry: &mut ssx_content::Registry) -> bool {
+        let places = self.mount_places(registry);
+        self.mount_disc_events(registry) | places
+    }
+
+    fn mount_disc_events(&self, registry: &mut ssx_content::Registry) -> bool {
         use std::sync::atomic::Ordering::AcqRel;
         if !KINDS.iter().any(|&k| super::super::store::provides_kind(registry, k))
             || self.data.events.mounted.load(std::sync::atomic::Ordering::Acquire)
@@ -261,6 +298,18 @@ impl GameContent {
             registry.mount(Layer::Base, 0, Box::new(super::super::store::Shared(d)));
             any = true;
         }
+        if super::places::KINDS.iter().any(|&k| super::super::store::provides_kind(registry, k))
+            && let Some(d) = self.disc_places()
+        {
+            registry.mount(Layer::Base, 0, Box::new(super::super::store::Shared(d)));
+            any = true;
+        }
+        if super::store::KINDS.iter().any(|&k| super::super::store::provides_kind(registry, k))
+            && let Some(d) = self.disc_store()
+        {
+            registry.mount(Layer::Base, 0, Box::new(super::super::store::Shared(d)));
+            any = true;
+        }
         any
     }
 
@@ -282,8 +331,11 @@ impl GameContent {
         let Some(disc) = self.disc_events() else { return Routed { tables } };
         for id in self.changed_ids(&KINDS) {
             let Some(key) = disc.key_of(&id).filter(|_| id.namespace() == ssx_content::BASE_NAMESPACE) else {
+                if id.namespace() != ssx_content::BASE_NAMESPACE {
+                    continue;
+                }
                 self.notice(format!(
-                    "content: {id}: no disc ui_drop of that name (a package changes events, not adds)"
+                    "content: {id}: no disc ui_drop of that name (an added event is in its package's namespace)"
                 ));
                 continue;
             };
@@ -369,7 +421,8 @@ pub fn ghost_db_text(big_root: &Path) -> std::io::Result<String> {
             Some((*k, ef::rivals_rows(rows)?))
         })
         .collect();
-    if changed.is_empty() {
+    let added = content.added_places();
+    if changed.is_empty() && added.rivals.is_empty() {
         return Ok(text);
     }
     let mut out = String::with_capacity(text.len());
@@ -391,6 +444,12 @@ pub fn ghost_db_text(big_root: &Path) -> std::io::Result<String> {
             }
         }
     }
+    for (k, rows) in &added.rivals {
+        for r in rows {
+            let cols: Vec<String> = r.iter().map(i64::to_string).collect();
+            out.push_str(&format!("{k},{},\n", cols.join(",")));
+        }
+    }
     Ok(out)
 }
 
@@ -401,6 +460,15 @@ pub type AttribDb = (Vec<Collection>, Vec<DecodedCollection>, std::collections::
 // console had one runtime database with the tuner registered first (0x82400468), as the career's events and the
 // ride's (`crate::career::event_records`) have it.
 pub fn read_attribdb(big_root: &Path) -> Result<AttribDb> {
+    let (mut cols, mut decoded, _) = read_disc_attribdb(big_root)?;
+    let added = GameContent::of(big_root).added_places();
+    cols.extend(added.cols.iter().cloned());
+    decoded.extend(added.decoded.iter().cloned());
+    let index = collection::index(&cols);
+    Ok((cols, decoded, index))
+}
+
+pub fn read_disc_attribdb(big_root: &Path) -> Result<AttribDb> {
     let read = |rel: &str| -> Result<(Vec<u8>, Vec<u8>)> {
         let p = big_root.join(rel);
         let bin = p.with_extension("bin");
@@ -423,10 +491,17 @@ pub fn ui_drop_records(big_root: &Path) -> Result<Vec<ssx_rules::events::UiDropR
 }
 
 pub fn ge_drop_of(big_root: &Path, drop: &str) -> Result<Option<u32>> {
+    ge_drop_in(&read_attribdb(big_root)?, drop)
+}
+
+pub fn disc_ge_drop_of(big_root: &Path, drop: &str) -> Result<Option<u32>> {
+    ge_drop_in(&read_disc_attribdb(big_root)?, drop)
+}
+
+fn ge_drop_in((cols, decoded, index): &AttribDb, drop: &str) -> Result<Option<u32>> {
     let key = ssx_formats::attrib::fnv1(drop.as_bytes());
-    let (cols, decoded, index) = read_attribdb(big_root)?;
     let Some(i) = cols.iter().position(|c| c.class == CLASS_UI_DROP && c.key == key) else { return Ok(None) };
-    let fields = collection::with_inherited(&cols, &decoded, &index, i)?;
+    let fields = collection::with_inherited(cols, decoded, index, i)?;
     Ok(fields.iter().find(|(_, f)| f.key == ef::SIM_FIELDS[0].0).and_then(|(_, f)| match &f.data {
         collection::FieldData::Single(ssx_formats::attrib::Value::Ref(r)) if r.collection != 0 => Some(r.collection),
         _ => None,
@@ -436,20 +511,28 @@ pub fn ge_drop_of(big_root: &Path, drop: &str) -> Result<Option<u32>> {
 pub fn ge_drops(big_root: &Path) -> Result<Vec<(String, u32)>> {
     let (cols, decoded, index) = read_attribdb(big_root)?;
     let ids = super::super::records::record_ids(big_root, &[(CLASS_UI_DROP, Kind::Event)])?;
+    let added = GameContent::of(big_root).added_places();
     let mut out = Vec::new();
     for (i, c) in cols.iter().enumerate().filter(|(_, c)| c.class == CLASS_UI_DROP) {
-        let Some(id) = ids.get(&(CLASS_UI_DROP, c.key)) else { continue };
+        let name = match (ids.get(&(CLASS_UI_DROP, c.key)), added.id_of(CLASS_UI_DROP, c.key)) {
+            (Some(id), _) => id.path().to_string(),
+            (None, Some(id)) => super::places::added::added_name(id),
+            (None, None) => continue,
+        };
         let fields = collection::with_inherited(&cols, &decoded, &index, i)?;
         let ge = fields.iter().find(|(_, f)| f.key == ef::SIM_FIELDS[0].0).and_then(|(_, f)| match &f.data {
             collection::FieldData::Single(ssx_formats::attrib::Value::Ref(r)) => Some(r.collection),
             _ => None,
         });
-        out.push((id.path().to_string(), ge.unwrap_or(0)));
+        out.push((name, ge.unwrap_or(0)));
     }
     Ok(out)
 }
 
 pub fn event_id(name: &str) -> Option<ContentId> {
+    if let Some((ns, path)) = name.split_once(':') {
+        return ContentId::new(ns, Kind::Event, path).ok();
+    }
     let path = super::super::segment(name)?;
     ContentId::new(ssx_content::BASE_NAMESPACE, Kind::Event, &path).ok()
 }

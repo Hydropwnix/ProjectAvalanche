@@ -1,3 +1,4 @@
+pub mod bridge;
 pub mod builtins;
 pub mod calls;
 pub mod display;
@@ -163,6 +164,7 @@ pub struct Vm {
     pub protos: Protos,
     pub stack: Vec<Value>,
     pub display_objs: HashMap<InstanceId, ObjId>,
+    pub text_sheets: HashMap<InstanceId, ObjId>,
     pub classes: HashMap<Str, Value>,
     pub(crate) queue: [VecDeque<Job>; 3],
     pub(crate) intervals: BTreeMap<i32, Interval>,
@@ -176,6 +178,7 @@ pub struct Vm {
     pub time: f64,
     pub(crate) depth: u32,
     pub(crate) budget: u64,
+    pub(crate) hosted: u32,
     pub constructing: bool,
     pub(crate) next_construct: bool,
     rng: u32,
@@ -192,6 +195,7 @@ pub struct Vm {
     pub class_data: HashMap<ObjId, Arc<dyn std::any::Any + Send + Sync>>,
     pub pointer: pointer::Pointer,
     pub sandbox: sandbox::Sandbox,
+    pub bridge: bridge::Bridge,
     pub trace_dropped: u64,
     pub natives_total: u64,
 }
@@ -216,6 +220,7 @@ impl Vm {
             protos,
             stack: Vec::new(),
             display_objs: HashMap::new(),
+            text_sheets: HashMap::new(),
             classes: HashMap::new(),
             queue: Default::default(),
             intervals: BTreeMap::new(),
@@ -229,6 +234,7 @@ impl Vm {
             time: 0.0,
             depth: 0,
             budget: ACTION_BUDGET,
+            hosted: 0,
             constructing: false,
             next_construct: false,
             rng: 0x2545_F491,
@@ -245,9 +251,23 @@ impl Vm {
             class_data: HashMap::new(),
             pointer: pointer::Pointer::default(),
             sandbox: sandbox::Sandbox::default(),
+            bridge: bridge::Bridge::default(),
             trace_dropped: 0,
             natives_total: 0,
         }
+    }
+
+    pub fn renewed(&self) -> Vm {
+        let mut vm = Vm::new();
+        vm.print_trace = self.print_trace;
+        vm.debug_stacks = self.debug_stacks;
+        vm.watch = self.watch.clone();
+        vm.bridge.enabled = self.bridge.enabled;
+        vm.diag = self.diag.clone();
+        vm.sandbox.peaks = self.sandbox.peaks;
+        vm.trace_dropped = self.trace_dropped;
+        vm.natives_total = self.natives_total;
+        vm
     }
 
     pub fn trace(&mut self, s: &str) {
@@ -263,7 +283,18 @@ impl Vm {
     }
 
     pub fn take_stops(&mut self) -> Vec<sandbox::Stop> {
-        std::mem::take(&mut self.sandbox.new_stops)
+        std::mem::take(&mut self.sandbox.settled)
+    }
+
+    pub fn drop_stopped_load(&mut self, movie: crate::library::MovieId) -> bool {
+        self.package_loads.remove(&movie).is_some()
+    }
+
+    pub fn package_load_target(&mut self, lib: &mut Library, player: &mut Player, movie: MovieId) -> Option<String> {
+        let runtime::LoadTarget::Clip(o) = self.package_loads.get(&movie)?.target else { return None };
+        let mut cx = self.ctx(lib, player);
+        let id = cx.display_of(&Value::Object(o))?;
+        Some(cx.player.path(id))
     }
 
     pub fn reload_stopped(&mut self, movie: crate::library::MovieId) -> bool {
@@ -295,4 +326,9 @@ pub struct Ctx<'a> {
     pub vm: &'a mut Vm,
     pub lib: &'a mut Library,
     pub player: &'a mut Player,
+    pub host: Option<&'a mut dyn NativeHost>,
+}
+
+pub trait NativeHost {
+    fn call(&mut self, cx: &mut Ctx, object: &'static str, method: &'static str, args: &[Value]) -> bool;
 }

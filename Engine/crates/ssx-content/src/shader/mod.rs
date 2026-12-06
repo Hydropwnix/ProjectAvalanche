@@ -2,6 +2,7 @@
 mod analysis;
 #[cfg(feature = "shader")]
 mod check;
+pub mod look;
 #[cfg(feature = "shader")]
 mod terminate;
 
@@ -14,14 +15,20 @@ pub use check::{check_composed, check_hook};
 pub enum HookFamily {
     Object,
     Sky,
+    Character,
 }
+
+pub const HOOK_FAMILIES: [HookFamily; 3] = [HookFamily::Object, HookFamily::Sky, HookFamily::Character];
 
 pub const OBJECT_TYPES: &str = include_str!("object_types.wgsl");
 pub const SKY_TYPES: &str = include_str!("sky_types.wgsl");
+pub const CHARACTER_TYPES: &str = include_str!("character_types.wgsl");
 pub const OBJECT_TEMPLATE: &str = include_str!("object_template.wgsl");
 pub const SKY_TEMPLATE: &str = include_str!("sky_template.wgsl");
+pub const CHARACTER_TEMPLATE: &str = include_str!("character_template.wgsl");
 pub const OBJECT_IDENTITY: &str = include_str!("object_identity.wgsl");
 pub const SKY_IDENTITY: &str = include_str!("sky_identity.wgsl");
+pub const CHARACTER_IDENTITY: &str = include_str!("character_identity.wgsl");
 
 pub const INTERFACE_TYPES: [&str; 3] = ["SurfaceIn", "Surface", "VertexIn"];
 
@@ -30,13 +37,27 @@ impl HookFamily {
         match self {
             HookFamily::Object => "object",
             HookFamily::Sky => "sky",
+            HookFamily::Character => "character",
         }
+    }
+
+    pub fn parse(name: &str) -> Option<HookFamily> {
+        HOOK_FAMILIES.into_iter().find(|f| f.as_str() == name)
     }
 
     pub fn identity(self) -> &'static str {
         match self {
             HookFamily::Object => OBJECT_IDENTITY,
             HookFamily::Sky => SKY_IDENTITY,
+            HookFamily::Character => CHARACTER_IDENTITY,
+        }
+    }
+
+    pub fn template(self) -> &'static str {
+        match self {
+            HookFamily::Object => OBJECT_TEMPLATE,
+            HookFamily::Sky => SKY_TEMPLATE,
+            HookFamily::Character => CHARACTER_TEMPLATE,
         }
     }
 
@@ -44,6 +65,14 @@ impl HookFamily {
         match self {
             HookFamily::Object => OBJECT_TYPES,
             HookFamily::Sky => SKY_TYPES,
+            HookFamily::Character => CHARACTER_TYPES,
+        }
+    }
+
+    pub fn interface(self) -> &'static [&'static str] {
+        match self {
+            HookFamily::Object | HookFamily::Sky => &INTERFACE_TYPES,
+            HookFamily::Character => &["SurfaceIn", "Surface", "Look", "VertexIn"],
         }
     }
 
@@ -56,6 +85,11 @@ impl HookFamily {
             HookFamily::Sky => {
                 "fn surface(input: SurfaceIn, base: Surface, sky_texture: texture_2d<f32>, sky_sampler: sampler) \
                  -> Surface"
+            }
+            HookFamily::Character => {
+                "fn surface(input: SurfaceIn, base: Surface, look: Look, diffuse: texture_2d<f32>, \
+                 diffuse_sampler: sampler, normal_map: texture_2d<f32>, specular_map: texture_2d<f32>, \
+                 part_mask: texture_2d<f32>, map_sampler: sampler) -> Surface"
             }
         }
     }
@@ -146,11 +180,18 @@ pub struct Composed {
     pub entry_work: BTreeMap<String, u64>,
 }
 
-pub fn composed_source(types_module: &str, text: &str) -> String {
-    format!("import {types_module}::{{{}}};\n{text}", INTERFACE_TYPES.join(", "))
+pub fn composed_source(imports: &[(&str, &[&str])], text: &str) -> String {
+    let mut out = String::new();
+    for (module, names) in imports {
+        out.push_str(&format!("import {module}::{{{}}};\n", names.join(", ")));
+    }
+    out.push_str(text);
+    out
 }
 
 #[cfg(all(test, feature = "shader"))]
 mod tests;
+#[cfg(all(test, feature = "shader"))]
+mod tests_character;
 #[cfg(all(test, feature = "shader"))]
 mod tests_premises;

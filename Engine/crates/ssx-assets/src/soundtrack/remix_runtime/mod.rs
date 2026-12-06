@@ -166,6 +166,9 @@ pub struct Remix {
     remix_dirty: bool,
     handles: Vec<usize>,
     pitch_var: Option<VarRef>,
+    pub pitch: f64,
+    pub taps: f64,
+    pub sample_hold: (f64, f64),
     pub trace: Vec<String>,
     ticks: u64,
 }
@@ -206,6 +209,9 @@ impl Remix {
             remix_dirty: false,
             handles: Vec::new(),
             pitch_var: None,
+            pitch: 1.0,
+            taps: 0.0,
+            sample_hold: (0.0, 1.0),
             trace: Vec::new(),
             ticks: 0,
         };

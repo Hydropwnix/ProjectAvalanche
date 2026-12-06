@@ -36,7 +36,10 @@ pub(super) fn outro_fade(
     fade.0 = Color::srgba(1.0, 1.0, 1.0, a);
 }
 
-pub(super) fn world_render(ride: Option<Res<Ride>>, mut cameras: Query<&mut RenderLayers, With<Camera3d>>) {
+pub(super) fn world_render(
+    ride: Option<Res<Ride>>,
+    mut cameras: Query<&mut RenderLayers, crate::model_view::GameCamera3d>,
+) {
     let hidden = ride.is_some_and(|r| r.world_hidden);
     let want = if hidden {
         RenderLayers::from_layers(&[crate::render::shadows::CHARACTER_LAYER, crate::ride::helicopter::HELI_LAYER])
@@ -114,9 +117,17 @@ pub(super) fn draw_rail_debug(ride: Res<Ride>, mut gizmos: Gizmos) {
     gizmos.line(g.tail_pos, ride.state.traj, Color::WHITE);
 }
 
-pub(super) fn animate_rider(ride: Res<Ride>, rig: Option<ResMut<RiderRig>>, mut transforms: Query<&mut Transform>) {
+pub(super) fn animate_rider(
+    ride: Res<Ride>,
+    rig: Option<ResMut<RiderRig>>,
+    mut transforms: Query<&mut Transform>,
+    mut visibility: Query<&mut Visibility>,
+) {
     let Some(mut rig) = rig else { return };
     let frac = (ride.render_time * SIM_HZ - (ride.steps as f32 - 1.0)).clamp(0.0, 1.0);
+    let frac = super::drawn_fraction(&ride.prev, &ride.curr, frac, rig.hides_goggles());
+    let drawn = if frac < 0.5 { &ride.prev } else { &ride.curr };
+    rig.show_goggles(drawn.hide_goggles, &mut visibility);
     let input = AnimInput { state: &ride.state, frac, roots: (ride.prev.traj, ride.curr.traj) };
     rider_skin::animate(&mut rig, &input, &mut transforms);
 }

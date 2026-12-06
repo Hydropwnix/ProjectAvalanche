@@ -51,6 +51,7 @@ pub struct GameContent {
     dlc_set: RwLock<Option<Arc<DlcSet>>>,
     tu_sources: Mutex<Vec<String>>,
     tu_set: RwLock<Option<Arc<TuSet>>>,
+    pub(super) run_time: super::runtime::Mounted,
 }
 
 pub(super) type TrackCell = OnceLock<Arc<TrackPackages>>;
@@ -152,6 +153,7 @@ impl GameContent {
             dlc_set: RwLock::new(None),
             tu_sources: Mutex::new(Vec::new()),
             tu_set: RwLock::new(None),
+            run_time: Default::default(),
         }
     }
 
@@ -330,6 +332,7 @@ impl GameContent {
             | self.mount_fmv(registry)
             | self.mount_tuning(registry)
             | self.mount_events(registry)
+            | self.mount_store(registry)
             | self.mount_anims(registry);
         let Some(r) = &self.records else { return particles };
         let maps = provides_kind(registry, Kind::Map);
@@ -505,7 +508,7 @@ impl GameContent {
         let header = super::title_update::retail_header(big_root);
         let set = Arc::new(TuSet::load(tu_root, header.as_deref()));
         super::title_update::set_active(set.clone());
-        crate::data_roots::set_title_update(set.mounted_root());
+        crate::data_roots::set_title_update(set.mounted_mount());
         let mut notes = set.line_strings();
         let mut textures = 0;
         let mut registry = self.registry.write().unwrap_or_else(std::sync::PoisonError::into_inner);

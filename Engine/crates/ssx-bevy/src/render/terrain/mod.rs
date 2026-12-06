@@ -402,6 +402,10 @@ pub fn register(app: &mut App) {
     crate::shell::level::scoped::<crate::render::snow_tracks::SnowTrackGpu>(app);
 }
 
+pub(crate) fn wireframes() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    path::terrain_wireframes.into_configs()
+}
+
 pub fn insert(world: &mut World, track: LoadedTrack, shading: Shading) {
     let label = match &shading {
         Shading::Vertex(ColorMode::Height) => "height tint".to_string(),

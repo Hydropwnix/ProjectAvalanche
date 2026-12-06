@@ -60,19 +60,27 @@ pub fn requirements_text(fe: &FrontEnd, loc: &mut crate::game::loc::Localization
     out
 }
 
-pub fn drop_fields(fe: &FrontEnd, loc: &mut crate::game::loc::Localization, drop: u32) -> Option<DropPanel> {
-    let e = fe.career.event(drop)?;
-    let drop_name = fe.career.drop(e.drop).map(|d| loc.text(&d.title)).unwrap_or_default();
-    let mut p = DropPanel { drop_name, ..DropPanel::default() };
-    let (peak, _) = fe.career.peak_and_range(e);
-    p.peak_name = fe.career.peak(peak).map(|pk| loc.text(&pk.title)).unwrap_or_default();
-    let type_key = if fe.free_ride_drop.is_some() {
+pub fn event_type_key(free_ride: bool, drop: u32, event_type: i64) -> &'static str {
+    if free_ride {
         "TXT_EVENTTYPE_FREERIDE"
     } else if crate::game::fe::globe::TUTORIAL_DROPS.contains(&drop) {
         "TXT_EVENTTYPE_TUTORIAL"
     } else {
-        crate::game::hud::results::EVENT_TYPE_NAMES.get(e.event_type as usize).copied().unwrap_or("")
-    };
+        usize::try_from(event_type)
+            .ok()
+            .and_then(|t| crate::game::hud::results::EVENT_TYPE_NAMES.get(t))
+            .copied()
+            .unwrap_or("")
+    }
+}
+
+pub fn drop_fields(fe: &FrontEnd, loc: &mut crate::game::loc::Localization, drop: u32) -> Option<DropPanel> {
+    let e = fe.career.event(drop)?;
+    let drop_name = fe.career.title_of(e).map(|t| loc.text(t)).unwrap_or_default();
+    let mut p = DropPanel { drop_name, ..DropPanel::default() };
+    let (peak, _) = fe.career.peak_and_range(e);
+    p.peak_name = fe.career.peak(peak).map(|pk| loc.text(&pk.title)).unwrap_or_default();
+    let type_key = event_type_key(fe.free_ride_drop.is_some(), drop, e.event_type);
     p.event_type = if type_key.is_empty() { String::new() } else { loc.text(type_key) };
     p.event_type_raw = e.event_type as i32;
     p.difficulty = e.difficulty as i32;
@@ -80,7 +88,7 @@ pub fn drop_fields(fe: &FrontEnd, loc: &mut crate::game::loc::Localization, drop
     p.requirements = requirements_text(fe, loc, drop);
     p.warning = e.warning as i32;
     p.time_of_day = e.time_of_day as i32;
-    p.elevation = loc.distance_with_unit(0.0);
+    p.elevation = loc.distance_long(0.0, 0);
     Some(p)
 }
 
@@ -197,4 +205,23 @@ pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
         let _ = cx.set_member(&o, k, v);
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::event_type_key;
+    use crate::game::fe::globe::TUTORIAL_DROPS;
+
+    #[test]
+    fn the_free_ride_flag_names_the_panels_mode() {
+        let names = crate::game::hud::results::EVENT_TYPE_NAMES;
+        for t in [2i64, 4, 6] {
+            assert_eq!(event_type_key(true, 0x1234, t), "TXT_EVENTTYPE_FREERIDE");
+            assert_eq!(event_type_key(false, 0x1234, t), names[t as usize]);
+        }
+        assert_eq!(event_type_key(false, TUTORIAL_DROPS[0], 2), "TXT_EVENTTYPE_TUTORIAL");
+        assert_eq!(event_type_key(true, TUTORIAL_DROPS[1], 2), "TXT_EVENTTYPE_FREERIDE");
+        assert_eq!(event_type_key(false, 0x1234, -1), "", "a type past the table names nothing");
+        assert_eq!(event_type_key(false, 0x1234, names.len() as i64), "");
+    }
 }

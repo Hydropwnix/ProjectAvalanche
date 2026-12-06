@@ -255,69 +255,10 @@ impl FromStr for ViewDistance {
     }
 }
 
-// PORT(choice): the frame limiter (the player's setting: off, 30, 60, 120 or 144 frames a second); the Xbox 360's
-// game had one display at 60 Hz and no such setting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum FrameLimit {
-    #[default]
-    Off,
-    Fps30,
-    Fps60,
-    Fps120,
-    Fps144,
-}
-
-impl FrameLimit {
-    pub const ALL: [FrameLimit; 5] =
-        [FrameLimit::Off, FrameLimit::Fps30, FrameLimit::Fps60, FrameLimit::Fps120, FrameLimit::Fps144];
-    pub const MEMBER: &str = "frame_limit";
-    pub const FLAG: &str = "--frame-limit";
-
-    pub fn fps(self) -> Option<u32> {
-        match self {
-            FrameLimit::Off => None,
-            FrameLimit::Fps30 => Some(30),
-            FrameLimit::Fps60 => Some(60),
-            FrameLimit::Fps120 => Some(120),
-            FrameLimit::Fps144 => Some(144),
-        }
-    }
-
-    pub fn from_fps(fps: u64) -> Option<FrameLimit> {
-        FrameLimit::ALL.into_iter().find(|l| u64::from(l.fps().unwrap_or(0)) == fps)
-    }
-
-    pub fn arg(self) -> &'static str {
-        match self {
-            FrameLimit::Off => "off",
-            FrameLimit::Fps30 => "30",
-            FrameLimit::Fps60 => "60",
-            FrameLimit::Fps120 => "120",
-            FrameLimit::Fps144 => "144",
-        }
-    }
-
-    pub fn period(self) -> Option<std::time::Duration> {
-        self.fps().map(|f| std::time::Duration::from_nanos(1_000_000_000 / u64::from(f)))
-    }
-}
-
-impl fmt::Display for FrameLimit {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.arg())
-    }
-}
-
-impl FromStr for FrameLimit {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        FrameLimit::ALL.into_iter().find(|l| l.arg() == s).ok_or_else(|| {
-            let values: Vec<&str> = FrameLimit::ALL.iter().map(|l| l.arg()).collect();
-            format!("{}: one of {}", ssx_core::text::quoted_max(s, 64), values.join(", "))
-        })
-    }
-}
+mod frame_limit;
+pub use frame_limit::{Fps, FrameLimit, REFRESH_CAP_MHZ, refresh_period};
+mod perf_overlay;
+pub use perf_overlay::PerfOverlay;
 
 // PORT(choice): the resolution scale with FSR 1's four modes (AMD's factors: Ultra Quality 1.3, Quality 1.5, Balanced
 // 1.7, Performance 2.0 per axis); the console rendered at 1280 × 720 and its scaler brought that to the TV.
@@ -630,26 +571,6 @@ mod tests {
         );
         assert_eq!((nearest(-1e300), nearest(1e300), nearest(7990.0)), (Some(200), Some(8000), Some(8000)));
         assert_eq!((nearest(f64::NAN), nearest(f64::INFINITY)), (None, None));
-    }
-
-    #[test]
-    fn the_frame_limit_reads_back_by_flag_value_and_by_number() {
-        assert_eq!(FrameLimit::default(), FrameLimit::Off);
-        assert_eq!(FrameLimit::Off.period(), None);
-        assert_eq!(FrameLimit::Fps60.period(), Some(std::time::Duration::from_nanos(16_666_666)));
-        for l in FrameLimit::ALL {
-            assert_eq!(l.arg().parse::<FrameLimit>(), Ok(l));
-            assert_eq!(FrameLimit::from_fps(u64::from(l.fps().unwrap_or(0))), Some(l));
-            assert_eq!(l.to_string(), l.arg());
-        }
-        for bad in ["", "Off", "0", "60fps", " 60", "61", "1e2", "-30", "300"] {
-            assert!(bad.parse::<FrameLimit>().is_err(), "{bad:?}");
-        }
-        for bad in [1, 29, 59, 75, 144_000, u64::MAX] {
-            assert_eq!(FrameLimit::from_fps(bad), None, "{bad}");
-        }
-        let e = "x\u{1b}[2J".repeat(100).parse::<FrameLimit>().unwrap_err();
-        assert!(!e.contains('\u{1b}') && e.len() < 200 && e.ends_with("off, 30, 60, 120, 144"), "{e}");
     }
 
     #[test]

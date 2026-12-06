@@ -3,6 +3,7 @@ pub mod geom;
 pub mod misc;
 pub mod movieclip;
 pub mod string;
+pub mod stylesheet;
 
 use std::collections::HashMap;
 
@@ -158,6 +159,7 @@ pub(crate) fn install(heap: &mut Heap) -> (ObjId, Protos, HashMap<ObjId, &'stati
         filter,
     };
     super::natives::install(&mut b, global, &mut names);
+    super::bridge::install(&mut b, flash);
     (global, protos, names)
 }
 
@@ -179,17 +181,23 @@ fn object_register_class(cx: &mut Ctx, _: Value, args: &[Value]) -> R {
         return Ok(Value::Bool(false));
     }
     let name = cx.to_string(&args[0])?;
-    match &args[1] {
-        Value::Null => {
-            cx.vm.classes.remove(&name);
-            Ok(Value::Bool(true))
+    let class = match &args[1] {
+        Value::Null => None,
+        f if cx.is_function(f) => Some(f.clone()),
+        _ => return Ok(Value::Bool(false)),
+    };
+    if let Some(m) = cx.vm.sandbox.charged {
+        let before = cx.vm.classes.get(&name).cloned();
+        if let Err(why) = cx.vm.sandbox.journal_class(m, &name, before, class.clone()) {
+            cx.vm.sandbox.stop(m, why);
+            return Err(Fault::Stopped(m));
         }
-        f if cx.is_function(f) => {
-            cx.vm.classes.insert(name, f.clone());
-            Ok(Value::Bool(true))
-        }
-        _ => Ok(Value::Bool(false)),
     }
+    match class {
+        Some(f) => cx.vm.classes.insert(name, f),
+        None => cx.vm.classes.remove(&name),
+    };
+    Ok(Value::Bool(true))
 }
 
 fn object_to_string(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
@@ -214,11 +222,14 @@ fn object_add_property(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     let name = cx.to_string(&arg(args, 0))?;
     let (get, set) = (arg(args, 1), arg(args, 2));
     let ok = !name.is_empty() && cx.is_function(&get) && (matches!(set, Value::Null) || cx.is_function(&set));
-    if let (true, Some(o)) = (ok, this.as_object().and_then(|o| cx.vm.heap.get_mut(o))) {
+    let Some(id) = this.as_object().filter(|&o| ok && cx.vm.heap.get(o).is_some()) else {
+        return Ok(Value::Bool(false));
+    };
+    cx.journal_write(id, &name, super::sandbox::Left::Accessor(get.clone()))?;
+    if let Some(o) = cx.vm.heap.get_mut(id) {
         o.props.insert(name, Property { value: Value::Undefined, flags: 0, accessor: Some(Box::new((get, set))) });
-        return Ok(Value::Bool(true));
     }
-    Ok(Value::Bool(false))
+    Ok(Value::Bool(true))
 }
 
 fn object_is_enumerable(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
@@ -285,11 +296,27 @@ fn as_set_prop_flags(cx: &mut Ctx, _: Value, args: &[Value]) -> R {
         },
         v => Some(cx.to_string(&v)?.split(',').map(|s| Str::from(s.trim())).collect()),
     };
-    if let Some(obj) = cx.vm.heap.get_mut(o) {
-        for (k, p) in obj.props.iter_mut() {
-            if names.as_ref().is_none_or(|n| n.iter().any(|x| x == k)) {
-                p.flags = (p.flags & !clear) | set;
-            }
+    let changed: Vec<(Str, super::sandbox::Left)> = match cx.vm.heap.get(o) {
+        Some(obj) => obj
+            .props
+            .iter()
+            .filter(|(k, p)| {
+                names.as_ref().is_none_or(|n| n.iter().any(|x| x == *k)) && (p.flags & !clear) | set != p.flags
+            })
+            .map(|(k, p)| {
+                let left = match &p.accessor {
+                    Some(a) => super::sandbox::Left::Accessor(a.0.clone()),
+                    None => super::sandbox::Left::Value(p.value.clone()),
+                };
+                (k.clone(), left)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    for (k, left) in changed {
+        cx.journal_write(o, &k, left)?;
+        if let Some(p) = cx.vm.heap.get_mut(o).and_then(|obj| obj.props.get_mut(&k)) {
+            p.flags = (p.flags & !clear) | set;
         }
     }
     Ok(Value::Undefined)

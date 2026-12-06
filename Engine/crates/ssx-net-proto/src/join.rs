@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 use crate::JoinError;
 use crate::keys::{KEY_SIZE, PlayerKey, PlayerSecret, ReplyKey, ReplySecret, ServerKey, ServerSecret};
 use crate::operator::Expiry;
+use crate::title_update::{TitleUpdate, TitleUpdateMismatch};
 
 pub const CHALLENGE_SIZE: usize = 40;
 pub const TOKEN_SIZE: usize = 2048;
@@ -47,6 +48,10 @@ pub const MAX_ANSWER_BODY: usize = ENVELOPE + SEAL + 1 + TOKEN_SIZE;
 const MIN_ANSWER_BODY: usize = ENVELOPE + SEAL + 1 + 4;
 pub const HELD_ASK_BODY: usize = ENVELOPE + SEAL + HOLD_TICKET_SIZE + KEY_SIZE;
 const _: () = assert!(1 + HOLD_TICKET_SIZE + 2 + 2 + MAX_HOLD_TEXT <= 1 + TOKEN_SIZE, "a held answer fits the body");
+const _: () = assert!(
+    1 + 1 + 2 + 2 * crate::title_update::MAX_STATE_SIZE + 1 + MAX_REFUSAL_TEXT <= 1 + TOKEN_SIZE,
+    "a refusal fits the body"
+);
 
 pub struct JoinRequest {
     pub protocol_version: u32,
@@ -65,29 +70,37 @@ pub struct JoinRequest {
 pub struct JoinContent {
     pub content_id: Option<[u8; 32]>,
     pub manifest: Option<[u8; 32]>,
+    pub title_update: Option<TitleUpdate>,
 }
 
 impl JoinContent {
     const CONTENT_ID: u8 = 1;
     const MANIFEST: u8 = 2;
-    pub const MAX_SIZE: usize = 1 + 32 + 32;
+    const TITLE_UPDATE: u8 = 4;
+    pub const MAX_SIZE: usize = 1 + 32 + 32 + TitleUpdate::WIRE_SIZE;
 
     fn put(&self, out: &mut Vec<u8>) {
-        let flags = self.content_id.map_or(0, |_| Self::CONTENT_ID) | self.manifest.map_or(0, |_| Self::MANIFEST);
+        let flags = self.content_id.map_or(0, |_| Self::CONTENT_ID)
+            | self.manifest.map_or(0, |_| Self::MANIFEST)
+            | self.title_update.map_or(0, |_| Self::TITLE_UPDATE);
         out.push(flags);
         for field in [&self.content_id, &self.manifest].into_iter().flatten() {
             out.extend_from_slice(field);
+        }
+        if let Some(tu) = &self.title_update {
+            tu.put(out);
         }
     }
 
     fn read(r: &mut Cursor) -> Result<Self, JoinError> {
         let flags = r.u8()?;
-        if flags & !(Self::CONTENT_ID | Self::MANIFEST) != 0 {
+        if flags & !(Self::CONTENT_ID | Self::MANIFEST | Self::TITLE_UPDATE) != 0 {
             return Err(JoinError::Field("the content fields' flags have undefined bits"));
         }
         let content_id = if flags & Self::CONTENT_ID != 0 { Some(r.array()?) } else { None };
         let manifest = if flags & Self::MANIFEST != 0 { Some(r.array()?) } else { None };
-        Ok(Self { content_id, manifest })
+        let title_update = if flags & Self::TITLE_UPDATE != 0 { Some(TitleUpdate::read(r)?) } else { None };
+        Ok(Self { content_id, manifest, title_update })
     }
 }
 
@@ -318,6 +331,7 @@ pub enum RefusalCode {
     ResourcesChanged = 10,
     Content = 11,
     Banned = 12,
+    TitleUpdate = 13,
     Scripts = 20,
 }
 
@@ -336,6 +350,7 @@ impl RefusalCode {
             10 => Self::ResourcesChanged,
             11 => Self::Content,
             12 => Self::Banned,
+            13 => Self::TitleUpdate,
             20 => Self::Scripts,
             _ => return None,
         })
@@ -348,15 +363,26 @@ pub struct Refusal {
     pub retry_after_secs: u16,
     pub text: String,
     pub ban: Option<Expiry>,
+    pub title_update: Option<Box<TitleUpdateMismatch>>,
 }
 
 impl Refusal {
     pub fn new(code: RefusalCode, retry_after_secs: u16, text: String) -> Self {
-        Self { code, retry_after_secs, text, ban: None }
+        Self { code, retry_after_secs, text, ban: None, title_update: None }
     }
 
     pub fn banned(text: String, until: Expiry) -> Self {
-        Self { code: RefusalCode::Banned, retry_after_secs: 0, text, ban: Some(until) }
+        Self { code: RefusalCode::Banned, retry_after_secs: 0, text, ban: Some(until), title_update: None }
+    }
+
+    pub fn title_update(mismatch: TitleUpdateMismatch) -> Self {
+        Self {
+            code: RefusalCode::TitleUpdate,
+            retry_after_secs: 0,
+            text: mismatch.text(),
+            ban: None,
+            title_update: Some(Box::new(mismatch)),
+        }
     }
 }
 
@@ -418,6 +444,18 @@ impl JoinAnswer {
                     }
                     _ => {}
                 }
+                match (r.code, &r.title_update) {
+                    (RefusalCode::TitleUpdate, Some(m)) if m.server != m.client => m.put(&mut inner),
+                    (RefusalCode::TitleUpdate, Some(_)) => {
+                        return Err(JoinError::Field("a title-update refusal names two states that differ"));
+                    }
+                    (RefusalCode::TitleUpdate, None) | (_, Some(_)) => {
+                        return Err(JoinError::Field(
+                            "the title-update states belong to the refusal TitleUpdate, and only to it",
+                        ));
+                    }
+                    _ => {}
+                }
                 inner.push(text.len() as u8);
                 inner.extend_from_slice(text.as_bytes());
             }
@@ -449,13 +487,17 @@ impl JoinAnswer {
                     RefusalCode::Banned => Some(Expiry::from_wire(u64::from_be_bytes(r.array()?))),
                     _ => None,
                 };
+                let title_update = match code {
+                    RefusalCode::TitleUpdate => Some(Box::new(TitleUpdateMismatch::read(&mut r)?)),
+                    _ => None,
+                };
                 let text = r.field(0, MAX_REFUSAL_TEXT, "the refusal's text")?;
                 let text =
                     core::str::from_utf8(text).map_err(|_| JoinError::Field("the refusal's text is not UTF-8"))?;
                 if text.chars().any(char::is_control) {
                     return Err(JoinError::Field("the refusal's text has control characters"));
                 }
-                Self::Refused(Refusal { code, retry_after_secs, text: text.to_string(), ban })
+                Self::Refused(Refusal { code, retry_after_secs, text: text.to_string(), ban, title_update })
             }
             Self::HELD => {
                 let ticket = r.array()?;

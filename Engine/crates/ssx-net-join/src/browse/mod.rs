@@ -17,4 +17,5 @@ pub use link::parse_link;
 pub use list::{Entry, Filters, SortKey, State, Term, ViewParams, parse_search, view};
 pub use store::{Loaded, Saved, ServersFile};
 pub use task::{ContentCheck, Failed, JoinRequest, JoinTask, Joined, Pinned, ResourceJoin};
+pub use task::{TitleUpdateBlock, TitleUpdateSource, no_title_update};
 pub use zeroize::Zeroizing;

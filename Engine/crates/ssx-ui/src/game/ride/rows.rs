@@ -41,13 +41,19 @@ pub fn board_rivals(
 #[derive(Clone, Debug, Default)]
 pub struct RivalGhosts {
     pub replays: Vec<(usize, ssx_assets::ghosts::GhostReplay)>,
+    names: Vec<String>,
     finish: Vec<Option<u32>>,
+    pins: Vec<Option<[f32; 3]>>,
+    last: f32,
     targets: Vec<(String, u32)>,
 }
 
 impl RivalGhosts {
-    pub fn new(replays: Vec<(usize, ssx_assets::ghosts::GhostReplay)>) -> Self {
-        RivalGhosts { finish: vec![None; replays.len()], replays, targets: Vec::new() }
+    pub fn new(replays: Vec<(usize, ssx_assets::ghosts::GhostReplay)>, rivals: &[(String, u32)]) -> Self {
+        let names =
+            replays.iter().map(|(slot, _)| rivals.get(*slot).map_or_else(String::new, |r| r.0.clone())).collect();
+        let (finish, pins) = (vec![None; replays.len()], vec![None; replays.len()]);
+        RivalGhosts { finish, pins, replays, names, last: 0.0, targets: Vec::new() }
     }
 
     pub fn with_targets(mut self, targets: Vec<(String, u32)>) -> Self {
@@ -64,11 +70,19 @@ impl RivalGhosts {
     ) -> (Vec<crate::game::hud::billboards::Ghost>, Vec<crate::game::leaderboard::RaceEntrant>) {
         let mut ghosts = Vec::new();
         let mut racers = Vec::new();
+        if seconds < self.last {
+            (self.last, self.pins) = (0.0, vec![None; self.replays.len()]);
+        }
         for (k, (slot, g)) in self.replays.iter().enumerate() {
             let key = MEDAL_NAMES.get(*slot).copied().unwrap_or_default();
             let name = loc.text(key);
-            let position = g.position(seconds);
-            let active = !g.finished(seconds);
+            let pin = &mut self.pins[k];
+            if pin.is_none() && g.finished(seconds) {
+                *pin = Some(g.position(self.last));
+            }
+            let active = pin.is_none();
+            let position = pin.unwrap_or_else(|| g.position(seconds));
+            let present = g.times.first().is_some_and(|&first| self.last > first);
             let p = Vec3::from_array(position);
             if active
                 && self.finish[k].is_none()
@@ -78,24 +92,22 @@ impl RivalGhosts {
             {
                 self.finish[k] = Some(ms);
             }
-            // TODO(guess): these entrants (the medal names, no picture) stand in where the session has no racers (the game's are kind 1 for explore requests too, `Racers_Activate` 0x82501874…0x825018A0: `GameMode_BuildExploreGhostRequests` 0x82480840 makes them racers of type 2 with request +0x80 = 1,
-            // so the race leaderboard's query 0x824CB548 gives the character's name and `assets\gamertagIcons\%s.dds`); settle: load the racers' data here as well.
+            let racer = loc.text(self.names.get(k).map_or("", String::as_str));
             racers.push(crate::game::leaderboard::RaceEntrant {
-                name: name.clone(),
-                picture: String::new(),
-                active: crate::game::feed::RACER_PRESENT,
+                picture: crate::game::feed::character_picture(&racer),
+                name: racer,
+                active: present,
                 finish_ms: self.finish[k],
                 y: Some(position[1]),
             });
-            if active {
-                ghosts.push(crate::game::hud::billboards::Ghost {
-                    id: u64::from(g.id),
-                    name,
-                    colour: ssx_assets::ghosts::EXPLORE_GHOST_TINT,
-                    position,
-                });
-            }
+            ghosts.push(crate::game::hud::billboards::Ghost {
+                id: u64::from(g.id),
+                name,
+                colour: ssx_assets::ghosts::EXPLORE_GHOST_TINT,
+                position,
+            });
         }
+        self.last = seconds;
         for (key, value) in &self.targets {
             racers.push(crate::game::leaderboard::RaceEntrant {
                 name: loc.text(key),
@@ -169,7 +181,7 @@ mod tests {
         assert_eq!(by_slot, [(1, 22), (2, 11)]);
         assert_eq!(r.rivals, [("C".into(), 77_532), ("B".into(), 92_631), ("A".into(), 120_965)]);
         assert_eq!(r.problems.len(), 1);
-        let ghosts = RivalGhosts::new(r.replays);
+        let ghosts = RivalGhosts::new(r.replays, &r.rivals);
         let names: Vec<&str> = ghosts.replays.iter().map(|(k, _)| MEDAL_NAMES[*k]).collect();
         assert_eq!(names, ["TXT_EXPLORE_GHOST_MEDAL_SILVER", "TXT_EXPLORE_GHOST_MEDAL_BRONZE"]);
     }
@@ -180,6 +192,57 @@ mod tests {
         let r = board_rivals(Some(&def), titles(), |id| Ok(replay(id)));
         assert_eq!(r.rivals, [("MAC".into(), 180_000), ("A".into(), 200_000), ("MAC".into(), 240_000)]);
         assert_eq!(r.replays.iter().map(|(k, g)| (*k, g.id)).collect::<Vec<_>>(), [(1, 11)]);
+    }
+
+    #[test]
+    fn the_ghosts_entrants_are_their_rows_characters() {
+        let def = event(EventType::RaceGhosts, vec![row(11, 1, 120_965), row(22, 2, 92_631), row(33, 3, 77_532)]);
+        let r = board_rivals(Some(&def), titles(), |id| Ok(replay(id)));
+        let mut ghosts = RivalGhosts::new(r.replays, &r.rivals);
+        let mut loc = crate::game::loc::Localization::empty(crate::game::loc::Language::English);
+        let set = ssx_physics::triggers::TriggerSet::default();
+        let (billboards, racers) = ghosts.step(0.0, 0, &set, &mut loc);
+        let names: Vec<(&str, &str)> = racers.iter().map(|e| (e.name.as_str(), e.picture.as_str())).collect();
+        assert_eq!(
+            names,
+            [
+                ("C", "assets\\gamertagIcons\\c.dds"),
+                ("B", "assets\\gamertagIcons\\b.dds"),
+                ("A", "assets\\gamertagIcons\\a.dds")
+            ]
+        );
+        let labels: Vec<&str> = billboards.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(labels, MEDAL_NAMES);
+    }
+
+    #[test]
+    fn a_ghost_is_present_from_the_update_after_the_race_start_and_kept_at_its_end() {
+        let header = ssx_formats::ghost::UserHeader { gamertag: String::new(), gear_flags: 0, score: 0, build: 0 };
+        let (times, positions) = (vec![0.0, 1.0], vec![[0.0, 10.0, 0.0], [30.0, 0.0, 0.0]]);
+        let g = ssx_assets::ghosts::GhostReplay {
+            id: 7,
+            header,
+            times,
+            positions,
+            scores: vec![0.0; 2],
+            poses: Vec::new(),
+            rejected: 0,
+        };
+        let mut ghosts = RivalGhosts::new(vec![(0, g)], &[("A".into(), 1)]);
+        let mut loc = crate::game::loc::Localization::empty(crate::game::loc::Language::English);
+        let set = ssx_physics::triggers::TriggerSet::default();
+        let mut step = |s: f32| {
+            let (b, r) = ghosts.step(s, (s * 1000.0) as u32, &set, &mut loc);
+            (r[0].active, b.first().map(|g| g.position))
+        };
+        let dt = 1.0 / ssx_physics::SIM_HZ;
+        assert!(!step(0.0).0, "before the race start");
+        assert!(!step(dt).0, "the race start's update: the clock was 0");
+        assert!(step(2.0 * dt).0);
+        assert_eq!(step(0.5), (true, Some([15.0, 5.0, 0.0])));
+        assert_eq!(step(1.5), (true, Some([15.0, 5.0, 0.0])), "kept where it was last drawn");
+        assert_eq!(step(2.0), (true, Some([15.0, 5.0, 0.0])));
+        assert_eq!(step(0.0), (false, Some([0.0, 10.0, 0.0])), "the clock started over: it plays again");
     }
 
     fn rules() -> ssx_assets::career::Rules {

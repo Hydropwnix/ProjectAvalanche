@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use super::{
     FrontEndCamera, GameUiRes, LoadedLevel, Shell, WorldOp, audio_values, settings_values, spawn_front_end_camera,
 };
-use crate::audio::music::frontend::{self as fe_audio, FrontEndAudio};
+use crate::audio::music::frontend::{self as fe_audio, AudioSettingsRes, FrontEndAudio};
 use crate::shell::{game_level, level};
 
 pub(super) fn shell_world(world: &mut World) {
@@ -19,9 +19,16 @@ pub(super) fn shell_world(world: &mut World) {
         let stats = level::stats(world);
         info!("shell: the world 120 frames after level {rides}'s teardown: {stats}");
     }
-    if audio {
-        let values = settings_values(&world.resource::<GameUiRes>().values);
-        fe_audio::apply_audio_settings(world, &audio_values(&values));
+    let values = audio_values(&settings_values(&world.resource::<GameUiRes>().values));
+    let changed = world.get_resource::<AudioSettingsRes>().is_some_and(|s| {
+        let now = s.0.ui_values();
+        values.iter().any(|(id, v)| now.iter().any(|(i, w)| i == id && w != v))
+    });
+    if audio || changed {
+        if changed {
+            info!("shell: the audio settings' UI values changed, applied: {values:?}");
+        }
+        fe_audio::apply_audio_settings(world, &values);
     }
     match op {
         Some(WorldOp::Spawn(loaded)) => stage_level(world, loaded),
@@ -106,7 +113,7 @@ fn spawn_level(world: &mut World, loaded: LoadedLevel) {
     }
     crate::audio::music::start_level(world, music, drop_key);
     crate::audio::sfx::start_level(world, sfx);
-    let goals = world.get_resource::<GameUiRes>().map(|ui| [ui.values.int(0x87), ui.values.int(0x6E)]);
+    let goals = world.get_resource::<GameUiRes>().map(|ui| [0x87, 0x88, 0x92, 0x6E].map(|v| ui.values.int(v)));
     if let Some(goals) = goals {
         match world.get_resource::<FrontEndAudio>() {
             Some(fe) => fe.hand_over_to_level(goals, speech_block),

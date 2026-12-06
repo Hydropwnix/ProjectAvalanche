@@ -1,5 +1,5 @@
 use bevy::prelude::{
-    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, PostUpdate, PreUpdate, Quat, Resource,
+    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, Mat3, PostUpdate, PreUpdate, Quat, Resource,
     RunFixedMainLoop, RunFixedMainLoopSystems, SystemSet, Update, Vec2, Vec3, World, debug, info, not, resource_exists,
     warn,
 };
@@ -32,6 +32,8 @@ mod key_player;
 mod latch;
 pub mod live;
 mod map_intro;
+mod pad_script;
+mod ride_trace;
 pub mod rumble;
 mod scripted;
 mod start;
@@ -41,6 +43,8 @@ mod tap_script;
 mod workers;
 
 pub use draw::TerrainRipple;
+pub use pad_script::{PadScript, RideTest};
+pub use ride_trace::RideTraceFile;
 
 const TRIGGER_THRESHOLD: f32 = 0.5;
 const L2_HOLD_MIN: f32 = 0.2;
@@ -75,12 +79,14 @@ pub struct RideSetup {
     pub classic: bool,
     pub autoplay: bool,
     pub setup: Option<ssx_physics::gear::GameSetup>,
+    pub looks: Vec<(ssx_assets::character::GearItem, ssx_content::item::ItemDraw)>,
     pub intro_visits: Option<u32>,
     pub own_tombstone: Option<ssx_physics::session::tombstones::OwnRecord>,
-    pub own_ghost: Option<(usize, ssx_assets::ghosts::GhostReplay)>,
+    pub own_ghost: Option<(usize, Option<ssx_assets::ghosts::GhostReplay>)>,
     pub live: Option<live::LiveRules>,
     pub game_mode: Option<i64>,
     pub sim_content_id: Option<String>,
+    pub rewind_rings: Option<ssx_physics::session::RewindRings>,
     pub map: Option<MapRide>,
 }
 
@@ -166,6 +172,113 @@ pub struct Pose {
     pub traj_rot: Quat,
     pub board: Vec3,
     pub board_rot: Quat,
+    pub contact: CasterContact,
+    pub warps: u32,
+    pub hide_goggles: bool,
+    pub snapshot: bool,
+}
+
+pub fn drawn_fraction(a: &Pose, b: &Pose, t: f32, hideable: bool) -> f32 {
+    if a.snapshot { snapshot_fraction(same_header(a, b, hideable), t) } else { 1.0 }
+}
+
+pub fn same_header(a: &Pose, b: &Pose, hideable: bool) -> bool {
+    a.warps == b.warps && (!hideable || a.hide_goggles == b.hide_goggles)
+}
+
+pub fn snapshot_fraction(same: bool, t: f32) -> f32 {
+    match (same, t < 0.5) {
+        (true, _) => t,
+        (false, true) => 0.0,
+        (false, false) => 1.0,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CasterContact {
+    pub orientation: Quat,
+    pub prev_orientation: Quat,
+    pub position: Vec3,
+    pub prev_position: Vec3,
+    pub ground: Quat,
+    pub spray: Vec3,
+    pub depth: f32,
+    pub active: bool,
+}
+
+impl Default for CasterContact {
+    fn default() -> Self {
+        CasterContact {
+            orientation: Quat::IDENTITY,
+            prev_orientation: Quat::IDENTITY,
+            position: Vec3::ZERO,
+            prev_position: Vec3::ZERO,
+            ground: Quat::IDENTITY,
+            spray: Vec3::ZERO,
+            depth: 0.0,
+            active: false,
+        }
+    }
+}
+
+impl CasterContact {
+    pub fn step(held: CasterContact, s: &ssx_physics::rider::RiderState, rewind_backwards: bool) -> CasterContact {
+        let ground = s.contact.as_ref().filter(|_| !rewind_backwards).map(|g| (g.contact, g.normal));
+        let snow = SnowContact {
+            coverage: s.weights[ssx_physics::surface::SNOW_COVERAGE],
+            depth: s.depth_below_snow,
+            spray: s.spray.carving,
+        };
+        Self::write(held, trajectory_rotation(s), ground, snow)
+    }
+
+    fn write(held: CasterContact, orientation: Quat, ground: Option<(Vec3, Vec3)>, snow: SnowContact) -> CasterContact {
+        let held = CasterContact { prev_orientation: held.orientation, orientation, ..held };
+        match ground {
+            Some((position, normal)) if snow.coverage > 0.0 => CasterContact {
+                prev_position: held.position,
+                position,
+                ground: ground_orientation(normal),
+                spray: -snow.spray,
+                depth: snow.depth,
+                active: true,
+                ..held
+            },
+            _ => CasterContact { active: false, ..held },
+        }
+    }
+
+    pub fn blend(a: &CasterContact, b: &CasterContact, f: f32, t: f32) -> CasterContact {
+        let rotation = crate::particles::blend_rotation;
+        CasterContact {
+            orientation: rotation(a.orientation, b.orientation, f),
+            prev_orientation: rotation(a.prev_orientation, b.prev_orientation, f),
+            position: a.position + (b.position - a.position) * f,
+            prev_position: a.prev_position + (b.prev_position - a.prev_position) * f,
+            ground: rotation(a.ground, b.ground, f),
+            spray: a.spray + (b.spray - a.spray) * t,
+            depth: a.depth + (b.depth - a.depth) * f,
+            active: a.active && b.active,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SnowContact {
+    coverage: f32,
+    depth: f32,
+    spray: Vec3,
+}
+
+pub fn trajectory_rotation(s: &ssx_physics::rider::RiderState) -> Quat {
+    (s.traj_orientation * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)).normalize()
+}
+
+pub fn ground_orientation(n: Vec3) -> Quat {
+    let n = n.normalize();
+    let reference = if n.z >= n.x { Vec3::X } else { Vec3::Z };
+    let z = reference.cross(n).normalize();
+    Quat::from_mat3(&Mat3::from_cols(n.cross(z), n, z))
 }
 
 enum Clock {
@@ -206,6 +319,7 @@ pub struct Ride {
     character: String,
     wire_key: u32,
     pub outro: Option<OutroRun>,
+    bind: step::HeadBind,
     pub state: RiderState,
     prev: Pose,
     curr: Pose,
@@ -258,6 +372,7 @@ pub struct Ride {
     pub back_press: bool,
     autoplay: bool,
     classic: bool,
+    scheme: bool,
     auto_rewind: AutoRewind,
     autoplay_waited: u64,
     autoplay_sat_out: bool,
@@ -267,7 +382,7 @@ pub struct Ride {
     key_holds: key_player::KeyHoldsRun,
     course: Option<ssx_physics::harness::CoursePlayer>,
     course_logged: usize,
-    course_start_at: f32,
+    course_clock: scripted::CourseClock,
     flare_pushes: usize,
     viewer_keys: bool,
     a_lock: PadLock,
@@ -289,11 +404,16 @@ pub struct Ride {
     pub go_step: Option<u64>,
     stream_start: Vec3,
     stream_from_start: bool,
+    run: u32,
 }
 
 impl Ride {
     pub fn stream_from_start(&self) -> Option<Vec3> {
         self.stream_from_start.then_some(self.stream_start)
+    }
+
+    pub fn run(&self) -> u32 {
+        self.run
     }
 
     pub fn sim_content_id(&self) -> Option<&str> {
@@ -334,12 +454,16 @@ impl Ride {
     }
 
     pub fn set_classic(&mut self, classic: bool) {
-        self.classic = classic;
+        (self.scheme, self.classic) = (classic, classic);
         self.state.tricks.classic = classic;
     }
 
     pub fn classic(&self) -> bool {
         self.classic
+    }
+
+    pub fn scheme(&self) -> bool {
+        self.scheme
     }
 
     #[cfg(feature = "scripts")]
@@ -614,16 +738,19 @@ pub fn register(app: &mut App, hud: bool) {
     let riding = resource_exists::<Ride>;
     crate::shell::level::scoped::<key_player::TestPad>(app);
     crate::shell::level::scoped::<tap_script::TapScript>(app);
+    crate::shell::level::scoped::<pad_script::PadScriptRun>(app);
     rumble::register(app);
     app.add_observer(controls::pad_axes_as_read);
     app.init_resource::<PausedFrames>()
         .add_systems(FixedUpdate, fixed_step.in_set(RideStepSet).run_if(riding))
         .add_systems(FixedUpdate, tap_script::steps.after(RideStepSet).run_if(riding))
+        .add_systems(FixedUpdate, (pad_script::check, ride_trace::write).after(RideStepSet).run_if(riding))
         .add_systems(
             PreUpdate,
             (
                 key_player::test_pad.run_if(riding),
                 tap_script::inject.run_if(riding),
+                pad_script::send.run_if(riding),
                 key_player::test_pad_end.run_if(not(riding)).run_if(resource_exists::<key_player::TestPad>),
             )
                 .before(bevy::input::InputSystems),
@@ -700,6 +827,89 @@ impl AudioTagLog {
 impl Ride {
     pub fn audio_tags_after(&self, step: u64) -> impl Iterator<Item = &ssx_assets::anim_eval::AudioTagEvent> {
         self.audio_tag_log.after(step)
+    }
+}
+
+#[cfg(test)]
+mod caster_tests {
+    use super::{CasterContact, SnowContact, ground_orientation};
+    use bevy::prelude::{Quat, Vec3};
+
+    fn snow(coverage: f32, depth: f32) -> SnowContact {
+        SnowContact { coverage, depth, spray: Vec3::new(0.1, -0.2, 0.3) }
+    }
+
+    #[test]
+    fn the_caster_is_written_on_snow_and_held_otherwise() {
+        let (n, q1, q2) = (Vec3::new(0.2, 0.9, -0.1), Quat::from_rotation_y(0.3), Quat::from_rotation_y(0.5));
+        let a = CasterContact::write(CasterContact::default(), q1, Some((Vec3::new(1.0, 2.0, 3.0), n)), snow(0.5, 0.3));
+        assert!(a.active && a.position == Vec3::new(1.0, 2.0, 3.0) && a.depth == 0.3);
+        assert_eq!((a.orientation, a.prev_orientation, a.prev_position), (q1, Quat::IDENTITY, Vec3::ZERO));
+        assert_eq!(a.spray, Vec3::new(-0.1, 0.2, -0.3), "the interface keeps -VEC_SnowSprayCarving");
+        assert!((a.ground * Vec3::Y).abs_diff_eq(n.normalize(), 1e-6));
+        let elsewhere = Some((Vec3::new(9.0, 9.0, 9.0), Vec3::Y));
+        for held in
+            [CasterContact::write(a, q2, None, snow(0.5, 0.7)), CasterContact::write(a, q2, elsewhere, snow(0.0, 0.7))]
+        {
+            let want = CasterContact { orientation: q2, prev_orientation: q1, active: false, ..a };
+            assert_eq!(held, want, "held (no contact, or no snow), the orientation still written");
+        }
+        let b = CasterContact::write(a, q2, elsewhere, snow(1.0, 0.1));
+        assert_eq!((b.prev_position, b.position, b.prev_orientation), (a.position, Vec3::splat(9.0), q1));
+        let d = CasterContact::default();
+        assert_eq!((d.orientation, d.prev_orientation, d.ground), (Quat::IDENTITY, Quat::IDENTITY, Quat::IDENTITY));
+    }
+
+    #[test]
+    fn the_caster_is_interpolated_with_the_pose() {
+        let a = CasterContact {
+            orientation: Quat::from_rotation_y(0.2),
+            prev_orientation: Quat::IDENTITY,
+            position: Vec3::ZERO,
+            prev_position: Vec3::new(-1.0, 0.0, 0.0),
+            ground: ground_orientation(Vec3::Y),
+            spray: Vec3::ZERO,
+            depth: 0.2,
+            active: true,
+        };
+        let b = CasterContact {
+            orientation: Quat::from_rotation_y(0.4),
+            prev_orientation: a.orientation,
+            position: Vec3::new(2.0, -1.0, 0.0),
+            prev_position: a.position,
+            ground: ground_orientation(Vec3::new(0.0, 0.8, 0.6)),
+            spray: Vec3::new(4.0, 0.0, 0.0),
+            depth: 0.4,
+            active: true,
+        };
+        assert_eq!(CasterContact::blend(&a, &b, 0.0, 0.0), a);
+        let end = CasterContact::blend(&a, &b, 1.0, 1.0);
+        assert!(end.position == b.position && end.depth == b.depth && end.ground.abs_diff_eq(b.ground, 1e-5));
+        let half = CasterContact::blend(&a, &b, 0.5, 0.5);
+        assert!(half.position.abs_diff_eq(Vec3::new(1.0, -0.5, 0.0), 1e-6) && (half.depth - 0.3).abs() < 1e-6);
+        assert!(half.prev_position.abs_diff_eq(Vec3::new(-0.5, 0.0, 0.0), 1e-6));
+        assert!(half.orientation.abs_diff_eq(Quat::from_rotation_y(0.3), 1e-5), "{}", half.orientation);
+        assert!(half.ground.abs_diff_eq(a.ground.slerp(b.ground, 0.5), 2e-4), "{}", half.ground);
+        assert!(!CasterContact::blend(&a, &CasterContact { active: false, ..b }, 0.5, 0.5).active);
+        let snapped = CasterContact::blend(&a, &b, 0.0, 0.25);
+        assert_eq!((snapped.position, snapped.depth, snapped.orientation), (a.position, a.depth, a.orientation));
+        assert_eq!(snapped.spray, Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn the_shadow_point_stays_on_the_ground_through_a_hop() {
+        let on = |x: f32| {
+            let ground = Some((Vec3::new(x, 0.0, 0.0), Vec3::Y));
+            CasterContact::write(CasterContact::default(), Quat::IDENTITY, ground, snow(1.0, 0.1))
+        };
+        let (a, b) = (on(0.0), on(0.4));
+        let (board_a, board_b) = (Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.4, 1.1, 0.0));
+        for t in [0.25, 0.5, 0.75] {
+            let p = CasterContact::blend(&a, &b, t, t).position;
+            assert!(p.y.abs() < 1e-6 && (p.x - 0.4 * t).abs() < 1e-6, "{p}");
+            let shifted = b.position + board_a.lerp(board_b, t) - board_b;
+            assert!((shifted.y + (1.0 - t)).abs() < 1e-6, "the old point {shifted}");
+        }
     }
 }
 

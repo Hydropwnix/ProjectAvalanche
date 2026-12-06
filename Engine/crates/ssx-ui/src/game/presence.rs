@@ -101,9 +101,20 @@ pub fn plain(text: &str) -> String {
         bold: false,
         italic: false,
         underline: false,
+        url: None,
+        image: None,
     };
-    let para = ParaFormat { align: Align::Left, left_margin: 0.0, right_margin: 0.0, indent: 0.0, leading: 0.0 };
-    let paragraphs: Vec<String> = parse_html(text, &ch, &para)
+    let para = ParaFormat {
+        align: Align::Left,
+        block_indent: None,
+        left_margin: 0.0,
+        right_margin: 0.0,
+        indent: 0.0,
+        leading: None,
+        bullet: None,
+        tab_stops: None,
+    };
+    let paragraphs: Vec<String> = parse_html(text, &ch, &para, true)
         .iter()
         .map(|p| p.runs.iter().map(|r| r.text.as_str()).collect::<String>())
         .filter(|p| !p.trim().is_empty())

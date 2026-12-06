@@ -9,6 +9,7 @@ pub fn advance(fe: &mut FrontEnd, env: &mut FeEnv) {
         fe.play_sound(3);
         return;
     }
+    fe.free_ride_drop = None;
     select_drop_screen(fe, env);
     fe.globe.advance_free = false;
 }
@@ -93,13 +94,6 @@ fn range_movie_plays(fe: &mut FrontEnd, movie: &str) -> bool {
 
 pub(super) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv) {
     let drop = fe.globe.drop;
-    if fe.free_ride_drop == Some(drop) {
-        fe.note(format!("free ride: drop {drop:#010x} chosen; the event's setup is skipped"));
-        fe.equipment.drop = drop;
-        fe.go_to_screen(env, screens::id::EQUIPMENT);
-        return;
-    }
-    fe.free_ride_drop = None;
     let state = fe.profile.drop_state(drop);
     if state == DropState::Locked && fe.screen == 0x44 {
         fe.note("drop locked");
@@ -118,7 +112,8 @@ pub(super) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv) {
             Ok(cost) => {
                 env.values.set_int(0xB9, drop as i32);
                 let adj = env.values.int(0x93);
-                env.values.set_int(0x93, adj - cost as i32);
+                let taken = ssx_assets::career::switches::current().spent(cost);
+                env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(taken).unwrap_or(i32::MAX)));
                 if cost > 0 {
                     fe.note(format!("Explore drop bought for {cost}"));
                 }
@@ -157,13 +152,13 @@ pub fn tutorial_launch(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) -> bool {
     fe.messages.push(crate::game::fe::FeMessage::LoadoutRefresh);
     fe.note("tutorial drop: 0x17D251BE, Zoe and her items equipped, ForceStartTrackMessage");
     for key in items {
-        crate::game::fe::equipment::flow_equip(fe, key, 0);
+        crate::game::fe::equipment::flow_equip(fe, env, key, 0);
     }
     crate::game::fe::flow::launch(fe, env, drop, true);
     true
 }
 
-pub(super) fn chapter_done(fe: &FrontEnd, drop: u32) -> bool {
+pub(crate) fn chapter_done(fe: &FrontEnd, drop: u32) -> bool {
     use ssx_assets::career::world_tour::{CHAPTERS, chapter_drops};
     (1..=CHAPTERS)
         .map(chapter_drops)

@@ -69,8 +69,7 @@ impl VideoMode {
     }
 
     pub fn hz(&self) -> String {
-        let (whole, frac) = (self.refresh_mhz / 1000, self.refresh_mhz % 1000);
-        if frac == 0 { format!("{whole}") } else { format!("{whole}.{frac:03}").trim_end_matches('0').to_string() }
+        hz_text(self.refresh_mhz)
     }
 
     pub(crate) fn from_json(v: &Json) -> Option<VideoMode> {
@@ -96,6 +95,11 @@ impl std::fmt::Display for VideoMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}x{}@{}", self.width, self.height, self.hz())
     }
+}
+
+pub fn hz_text(mhz: u32) -> String {
+    let (whole, frac) = (mhz / 1000, mhz % 1000);
+    if frac == 0 { format!("{whole}") } else { format!("{whole}.{frac:03}").trim_end_matches('0').to_string() }
 }
 
 pub fn parse_size(s: &str) -> Option<(u32, u32)> {

@@ -6,6 +6,7 @@ pub mod profile;
 pub mod random;
 pub mod save;
 pub mod store;
+pub mod switches;
 #[cfg(test)]
 mod tests;
 pub mod world_tour;
@@ -34,7 +35,9 @@ pub struct CareerDb {
     pub peaks: Vec<Peak>,
     pub drops: Vec<data::Drop>,
     pub events: Vec<Event>,
+    pub event_titles: BTreeMap<u32, String>,
     pub riders: Vec<Rider>,
+    pub rider_order: Vec<u32>,
     pub items: Vec<Item>,
     pub templates: Vec<StoreTemplate>,
     pub store: StoreTables,
@@ -52,6 +55,26 @@ pub struct CareerDb {
     pub unlockables: Vec<Unlockable>,
     pub unlock_problems: Vec<String>,
     pub unknown_classes: Vec<(u32, usize)>,
+    pub table_caps: profile::ops::TableCaps,
+}
+
+pub fn profile_table_caps(big_root: &Path) -> Result<profile::ops::TableCaps> {
+    let rel = "bootcache/data/xenon/database/ssxv-meta.xml";
+    let text = std::fs::read_to_string(big_root.join(rel)).with_context(|| format!("reading {rel}"))?;
+    let meta = ssx_formats::t3db::MetaSchema::parse(&text)?;
+    let cap = |name: &str| -> Result<usize> {
+        meta.tables
+            .iter()
+            .find(|t| t.name == name && t.save_groups.as_deref() == Some(save::PROFILE_GROUP))
+            .and_then(|t| t.max_insert)
+            .and_then(|m| usize::try_from(m).ok())
+            .with_context(|| format!("{rel}: no profile table {name} with a maxinsert"))
+    };
+    Ok(profile::ops::TableCaps {
+        equipment: cap("equipment")?,
+        generated: cap("equip_generated")?,
+        character_stats: cap("character_stats")?,
+    })
 }
 
 pub type BadgeDefinitions = (Vec<(String, i32)>, Vec<(String, i64)>);
@@ -117,12 +140,16 @@ impl CareerDb {
             (Vec::new(), Vec::new())
         };
         let unknown_classes = v.unknown.iter().map(|(&k, &n)| (k, n)).collect();
+        let character_capacity =
+            globe::schema_class(big_root, data::CLASS_CHARACTER)?.map_or(0, |c| c.unk_collection_capacity);
         Ok(CareerDb {
             ranges: data::ranges(&v)?,
             peaks: data::peaks(&v)?,
             drops: data::drops(&v)?,
             events: data::events(&v)?,
+            event_titles: v.titles.clone(),
             riders: data::riders(&v)?,
+            rider_order: globe::focus::class_order(&v.keys_of(data::CLASS_CHARACTER), character_capacity),
             items: data::items(&v)?,
             templates: data::templates(&v)?,
             store: data::store_tables(&v)?,
@@ -140,6 +167,7 @@ impl CareerDb {
             unlockables,
             unlock_problems,
             unknown_classes,
+            table_caps: profile_table_caps(big_root)?,
         })
     }
 
@@ -153,6 +181,13 @@ impl CareerDb {
 
     pub fn drop(&self, key: u32) -> Option<&data::Drop> {
         self.drops.iter().find(|d| d.key == key)
+    }
+
+    pub fn title_of(&self, e: &Event) -> Option<&str> {
+        match self.event_titles.get(&e.key) {
+            Some(t) => Some(t),
+            None => self.drop(e.drop).map(|d| d.title.as_str()),
+        }
     }
 
     pub fn peak(&self, key: u32) -> Option<&Peak> {

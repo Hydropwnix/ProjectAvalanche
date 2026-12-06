@@ -70,6 +70,10 @@ impl OtFont {
         })
     }
 
+    pub fn bytes(&self) -> &[u8] {
+        self.face.bytes()
+    }
+
     pub fn covers(&self, c: char) -> bool {
         !self.broken.load(Ordering::Relaxed) && self.face.covers(c)
     }
@@ -78,7 +82,7 @@ impl OtFont {
         &self.face.coverage
     }
 
-    pub fn metrics(&self) -> (u16, u16) {
+    pub fn metrics(&self) -> (i16, i16) {
         (self.face.ascent, self.face.descent)
     }
 

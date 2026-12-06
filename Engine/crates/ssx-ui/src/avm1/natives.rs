@@ -72,8 +72,17 @@ fn record(cx: &mut Ctx, object: &'static str, method: &'static str, a: &[Value])
     {
         cx.vm.natives.view_ready = Some(p.to_string());
     }
-    cx.vm.natives.queue.push((object, method, a.to_vec()));
     cx.vm.diag.note("native call", &format!("{object}.{method}"));
+    if let Some(host) = cx.host.take() {
+        cx.vm.hosted += 1;
+        let answered = host.call(cx, object, method, a);
+        cx.vm.hosted -= 1;
+        cx.host = Some(host);
+        if answered {
+            return Ok(Value::Undefined);
+        }
+    }
+    cx.vm.natives.queue.push((object, method, a.to_vec()));
     Ok(Value::Undefined)
 }
 

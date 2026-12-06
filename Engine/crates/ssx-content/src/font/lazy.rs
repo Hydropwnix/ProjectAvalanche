@@ -26,8 +26,8 @@ pub struct GlyphFont {
     pub units_per_em: u16,
     pub glyphs: u32,
     pub outlines: &'static str,
-    pub ascent: u16,
-    pub descent: u16,
+    pub ascent: i16,
+    pub descent: i16,
     pub leading: i16,
     pub coverage: Vec<(u32, u32)>,
     limits: Limits,
@@ -36,7 +36,7 @@ pub struct GlyphFont {
 #[derive(Clone, Debug)]
 pub struct Glyph {
     pub shape: Shape,
-    pub advance: i16,
+    pub advance: u16,
     pub bounds: Rect,
 }
 
@@ -91,8 +91,8 @@ impl GlyphFont {
         // PORT(choice): as `convert`'s — the line metrics are hhea's ascender, descender and line gap (FreeType's and
         // most engines' default; OS/2's typo metrics would differ for some fonts); the layout keeps the run font's line
         // metrics anyway; the shipped and the packages' fonts are not the disc's.
-        let ascent = metric(hhea.ascender().to_i16()).clamp(0.0, f64::from(u16::MAX)) as u16;
-        let descent = (-metric(hhea.descender().to_i16())).clamp(0.0, f64::from(u16::MAX)) as u16;
+        let ascent = metric(hhea.ascender().to_i16()).clamp(0.0, f64::from(i16::MAX)) as i16;
+        let descent = (-metric(hhea.descender().to_i16())).clamp(0.0, f64::from(i16::MAX)) as i16;
         let leading = metric(hhea.line_gap().to_i16()).clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
         let family = family_name(&font);
         Ok(GlyphFont {
@@ -148,7 +148,7 @@ impl Session<'_> {
             if e.starts_with(&at) { e } else { at + &e }
         })?;
         let advance = self.font.hmtx().ok().and_then(|h| h.advance(g)).unwrap_or(0);
-        let advance = (f64::from(advance) * self.scale).round().clamp(0.0, f64::from(i16::MAX)) as i16;
+        let advance = (f64::from(advance) * self.scale).round().clamp(0.0, f64::from(u16::MAX)) as u16;
         let bounds = super::outline::bounds(&shape);
         Ok(Glyph { shape, advance, bounds })
     }

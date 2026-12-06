@@ -1,8 +1,10 @@
 mod about;
 mod display;
+mod frame_limit;
 mod game_data;
 mod host;
 mod mods;
+mod mods_browse;
 mod mods_report;
 mod options;
 mod output;
@@ -28,24 +30,55 @@ fn applies(page: Page) -> &'static str {
 
 pub const HOST_APPLIES: &str = "Saved in the server's settings; applies when the server starts.";
 
+const PROFILE_IDLE: &str = "Your profiles on this computer, each with its own saves and player name, and the one Play \
+                            starts with; whether avalanche:// server links open here; and whether Discord shows what \
+                            you play.";
+
+const TOOLS_IDLE: &str = "The asset viewer and its test ride (development tools, not the game), their developer \
+                          options, and the benchmark run.";
+
+fn settings_idle(tab: SettingsTab) -> &'static str {
+    match tab {
+        SettingsTab::Display => {
+            "The game's window: its mode, monitor and size, the resolution it renders at, and how its frame rate is \
+             paced."
+        }
+        SettingsTab::Graphics => {
+            "How the game looks and how hard it works your graphics card: a preset, or each quality setting and \
+             effect on its own."
+        }
+        SettingsTab::Audio => "The game's music and sound effects: each on or off, and its volume.",
+        SettingsTab::Controls => "The controls of the game and of this launcher.",
+        SettingsTab::Game => "The game's text and speech language, the movies it plays, and where its menus open.",
+    }
+}
+
 impl Launcher {
     pub fn panel_page(&mut self, ui: &mut Ui, l: &Layout) {
         let page = self.page;
-        panel::frame(ui.painter(), l, page.title());
+        let browse = self.browse_shown();
+        panel::frame_in(ui.painter(), l, if browse { l.browse } else { l.content }, page.title());
         let device = self.device;
-        match page {
-            Page::Play => {}
-            Page::Online => {
-                panel::tabs(ui, l, &mut self.online_tab, device);
+        if !browse {
+            match page {
+                Page::Play => {}
+                Page::Online => {
+                    panel::tabs(ui, l, &mut self.online_tab, device);
+                }
+                Page::Content => {
+                    panel::tabs(ui, l, &mut self.content_tab, device);
+                }
+                Page::Settings => {
+                    panel::tabs(ui, l, &mut self.settings_tab, device);
+                }
+                Page::Extras => {
+                    panel::tabs(ui, l, &mut self.extras_tab, device);
+                }
             }
-            Page::Content => {
-                panel::tabs(ui, l, &mut self.content_tab, device);
-            }
-            Page::Settings => {
-                panel::tabs(ui, l, &mut self.settings_tab, device);
-            }
-            Page::Extras => {
-                panel::tabs(ui, l, &mut self.extras_tab, device);
+        } else {
+            let crumbs = self.browse_crumbs();
+            if let Some(level) = panel::breadcrumbs(ui, l, page.title(), &crumbs) {
+                self.browse_up_to(level);
             }
         }
         let (label, wide) = match page {
@@ -60,8 +93,21 @@ impl Launcher {
             self.host_script(ui.ctx());
         }
         details::begin(ui.ctx());
-        let rect = if wide { l.body_wide } else { l.body };
-        let id = format!("{}-{label}", page.title());
+        let rect = if browse {
+            l.browse_body
+        } else if wide {
+            l.body_wide
+        } else {
+            l.body
+        };
+        let id = if browse {
+            match self.browse.project().map(|p| p.name.clone()) {
+                Some(name) => format!("{}-browse-project-{name}", page.title()),
+                None => format!("{}-browse-list", page.title()),
+            }
+        } else {
+            format!("{}-{label}", page.title())
+        };
         panel::body(ui, rect, &id, |ui| {
             if self.shows_settings_notes() {
                 self.settings_notes(ui);
@@ -69,7 +115,7 @@ impl Launcher {
             self.section(ui);
         });
         let offered = details::take(ui.ctx());
-        if !wide {
+        if !wide && !browse {
             let detail = offered.unwrap_or_else(|| self.idle_detail());
             details::draw(ui, l.details, l.ppp, &detail);
         }
@@ -116,28 +162,30 @@ impl Launcher {
 
     fn idle_detail(&self) -> Detail {
         let page = self.page;
-        let (label, intro) = match page {
+        let (label, intro, options) = match page {
             Page::Play => return Detail::default(),
             Page::Online => match self.online_tab {
-                OnlineTab::Host => ("HOST", host::INTRO),
-                OnlineTab::Profile => ("PROFILE & LINKS", details::PICK),
+                OnlineTab::Host => ("HOST", host::INTRO, false),
+                OnlineTab::Profile => ("PROFILE & LINKS", PROFILE_IDLE, true),
             },
             Page::Content => match self.content_tab {
-                ContentTab::Mods => ("MODS", mods::INTRO),
-                ContentTab::Dlc => ("DLC", game_data::DLC_INTRO),
-                ContentTab::TitleUpdate => ("TITLE UPDATE", game_data::TU_INTRO),
-                ContentTab::GameData => ("GAME DATA", game_data::INTRO),
+                ContentTab::Mods => ("MODS", mods::INTRO, false),
+                ContentTab::Dlc => ("DLC", game_data::DLC_INTRO, false),
+                ContentTab::TitleUpdate => ("TITLE UPDATE", game_data::TU_INTRO, false),
+                ContentTab::GameData => ("GAME DATA", game_data::INTRO, false),
             },
-            Page::Settings => (self.settings_tab.label(), details::PICK),
+            Page::Settings => (self.settings_tab.label(), settings_idle(self.settings_tab), true),
             Page::Extras => match self.extras_tab {
-                ExtrasTab::Updates => ("UPDATES", updates::INTRO),
-                tab => (tab.label(), details::PICK),
+                ExtrasTab::Updates => ("UPDATES", updates::intro(), false),
+                tab => (tab.label(), TOOLS_IDLE, true),
             },
         };
         let detail = details::idle(label, intro);
-        match (page, intro == details::PICK) {
+        let detail = if options { detail.text(details::HOW) } else { detail };
+        match (page, options) {
             (Page::Content, _) => detail,
             (Page::Extras, false) => detail,
+            (Page::Online, _) if self.online_tab == OnlineTab::Profile => detail,
             _ => detail.applies(applies(page)),
         }
     }
