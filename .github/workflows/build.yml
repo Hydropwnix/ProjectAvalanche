@@ -107,7 +107,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Warm cache: ~24 min (2026-11-12: clippy 1.6 min, tests 19 min). A cold cache (a new toolchain: the cache key holds
     # rustc's version) took 6.7 min for clippy and was still building the tests when 30 min ran out (2026-11-13).
-    timeout-minutes: 60
+    # A snapshot usually starts cold: GitHub drops a cache unused for 7 days, and snapshots come weeks apart. Cold, with
+    # the mod tools' shader check: ~60 min (v0.4.3's run 47705168000: fmt and the three clippy runs 9.3 min, tests
+    # 47.1, doc tests and the rest ~3).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: System libraries for Bevy
@@ -163,7 +166,10 @@ jobs:
        (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
         github.event.head_commit.committer.email != 'noreply@github.com'))
     runs-on: windows-latest
-    timeout-minutes: 60
+    # Cold cache (a snapshot usually starts cold, see the check job): ~60 min with the mod tools (v0.4.3's run
+    # 47705168000: build 31.4 min, mod tools 27.4); the same build took 22.3 min in v0.4.2's run, so the runners vary
+    # by a third.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       # rav1d's assembly (the mod movies' AV1 decoder, decision M-D9) is assembled by NASM
@@ -565,7 +571,10 @@ jobs:
        (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
         github.event.head_commit.committer.email != 'noreply@github.com'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The game, the server and the mod tools: 28.6 min of 30 without the mod tools (v0.4.2's snapshot run 44966573354:
+    # build 20.8, server 6.2); with them (v0.4.3's 47705168000: build 16.5, server 5.0) the mod tools were still
+    # building at 7.7 min when 30 min ran out; cold caches, as a snapshot usually starts (see the check job).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - name: System libraries for Bevy
