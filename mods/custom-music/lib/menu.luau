@@ -116,7 +116,8 @@ local TITLE_SIZE, SUB_SIZE, ROW_SIZE, HEAD_SIZE, HINT_SIZE = 0, 0, 0, 0, 0
 local ROW_H, DESC_H, HINT_H = 0, 0, 0
 -- The key hints' largest size, of the hint size (their pictures and labels; smaller when they'd not fit).
 local HINT_MOST = 1.15
-local VISIBLE = 15
+-- (17: the main page's settings all fit under the player card without scrolling)
+local VISIBLE = 17
 -- The part of the stage the window shows (stage units).
 local VIEW = { left = 0, top = 0, right = 1280, bottom = 720 }
 

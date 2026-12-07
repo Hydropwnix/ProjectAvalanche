@@ -560,6 +560,12 @@ impl Profile {
         self.attribs.get(&ATTRIB_CREDITS).copied().unwrap_or(0)
     }
 
+    /// Whether the bank covers `cost`. PORT(choice): a package's `credits_never_spent` (infinite credits) lets
+    /// anything be bought whatever the bank holds (the cheat menus of v0.4.2 held the bank at its most instead).
+    pub fn can_afford(&self, cost: i64) -> bool {
+        cost <= self.credits() || super::switches::current().credits_never_spent
+    }
+
     /// The credits a save holds.
     pub fn saved_credits(&self) -> i64 {
         self.credits()

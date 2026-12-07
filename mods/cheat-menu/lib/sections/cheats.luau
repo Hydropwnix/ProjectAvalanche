@@ -16,7 +16,7 @@ local LEVEL_MIN, LEVEL_MAX = 1, 15
 local HISTORY_GAME = 15
 local HISTORIES = { 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600 }
 local SPEEDS = { 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6 }
-local RARITIES = { "Every rarity", "Uncommon and up", "Rare and up", "Epic and up", "Legendary only" }
+local RARITIES = { "Any", "Uncommon+", "Rare+", "Epic+", "Legendary" }
 
 local DEFAULTS: { [string]: any } = {
     ["credits.neverSpent"] = false,

@@ -442,8 +442,10 @@ fn globe_pass(
             rp.set_index_buffer(*earth.indices.slice(..), IndexFormat::Uint32);
             rp.draw_indexed(0..earth.count, 0, 0..1);
         }
-        copy(encoder, &t.hdr, &t.frame, t.size);
-        {
+        // PORT(choice): the Enhanced Menus custom background: the halo (the frost texture screen-blended over the
+        // frame) is left off over a picture or movie of the player's own, which it would cover in frost.
+        if movie.is_none() {
+            copy(encoder, &t.hdr, &t.frame, t.size);
             let a = attachment(&t.hdr_view, false);
             let mut rp = encoder.begin_render_pass(&color_desc("ssx_globe_halo", &a));
             rp.set_pipeline(&halo_p);

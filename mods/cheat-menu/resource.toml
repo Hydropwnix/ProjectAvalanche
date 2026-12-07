@@ -31,6 +31,7 @@ menu_scale = 0.7
 
 # The slide switches' and the arrows' pictures.
 [add]
+"texture/switch_glow" = "icons/switch_glow.png"
 "texture/switch_knob" = "icons/switch_knob.png"
 "texture/switch_line" = "icons/switch_line.png"
 "texture/switch_track" = "icons/switch_track.png"

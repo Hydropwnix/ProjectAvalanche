@@ -1100,6 +1100,39 @@ end
 
 local pendingRemove: string? = nil
 
+-- Deletes a song for good: out of the player, its favourite and every playlist; your song's own file is deleted
+-- from the songs folder (the game's songs only leave the player).
+local function wipeSong(song: Song)
+    if song.mine then
+        -- (v3.1: the game's copy in the songs folder is removed: a song added again later is a new one)
+        Compat.deleteSong(song.id)
+        removed[song.key] = nil
+    else
+        deleted[song.key] = true
+        removed[song.key] = true
+    end
+    saveDeleted()
+    saveRemoved()
+    if favSet[song.key] then
+        favSet[song.key] = nil
+        local i = table.find(favorites, song.key)
+        if i then
+            table.remove(favorites, i)
+        end
+        saveFavorites()
+    end
+    for _, list in ipairs({ playlists, eventLists }) do
+        for _, pl in ipairs(list) do
+            local i = table.find(pl.keys, song.key)
+            while i do
+                table.remove(pl.keys, i)
+                i = table.find(pl.keys, song.key)
+            end
+        end
+    end
+    savePlaylists()
+end
+
 local function label(song: Song): string
     return (if song.artist then song.artist .. " - " else "") .. song.title
 end
@@ -1107,8 +1140,13 @@ end
 -- Takes a song out of the player (no asking: the DEL key asks first, the options' "Delete from the list" is picked).
 local function removeNow(m, song: Song)
     pendingRemove = nil
-    removed[song.key] = true
-    saveRemoved()
+    if song.mine then
+        -- (a song of yours is deleted for good, its file too: no Removed songs page to fill)
+        wipeSong(song)
+    else
+        removed[song.key] = true
+        saveRemoved()
+    end
     sift()
     for i = #history, 1, -1 do
         if history[i].key == song.key then
@@ -1123,9 +1161,8 @@ local function removeNow(m, song: Song)
             stop(nil)
         end
     end
-    m:say("Removed " .. label(song) .. (if not song.mine then " from the player"
-        elseif following() then ""
-        else " (run Update Custom Music to take it out of the game too)"))
+    m:say(if song.mine then "Deleted " .. label(song) .. " from the songs folder"
+        else "Removed " .. label(song) .. " from the player")
 end
 
 -- Deleting a song (DEL, or its options): a box asks first.
@@ -1343,7 +1380,7 @@ local function songOptions(m, song: Song, pl: Playlist?, anchor)
         -- (the game's songs aren't deleted from the songs list: Game soundtrack switches them on and off)
         table.insert(opts, {
             text = "Delete from the list",
-            desc = "Takes it out of the player (your file stays; Removed songs puts it back)",
+            desc = "Deletes it for good: its file goes from the songs folder, and from every playlist",
             run = function(mm)
                 removeSong(mm, song)
             end,
@@ -2400,37 +2437,10 @@ menu:register({
 })
 
 -- Deletes a removed song for good: out of the Removed songs page, its favourite and every playlist; your song's file
--- goes to the Recycle Bin the next time Update Custom Music runs (the game's songs only leave the player).
+-- is deleted from the songs folder (the game's songs only leave the player).
 local function deleteForever(m, song: Song)
     m:confirm("Delete this song for good?", label(song), "DELETE", function(mm)
-        if song.mine then
-            -- (v3.1: the game's copy in the songs folder is removed: a song added again later is a new one)
-            Compat.deleteSong(song.id)
-            removed[song.key] = nil
-        else
-            deleted[song.key] = true
-            removed[song.key] = true
-        end
-        saveDeleted()
-        saveRemoved()
-        if favSet[song.key] then
-            favSet[song.key] = nil
-            local i = table.find(favorites, song.key)
-            if i then
-                table.remove(favorites, i)
-            end
-            saveFavorites()
-        end
-        for _, list in ipairs({ playlists, eventLists }) do
-            for _, pl in ipairs(list) do
-                local i = table.find(pl.keys, song.key)
-                while i do
-                    table.remove(pl.keys, i)
-                    i = table.find(pl.keys, song.key)
-                end
-            end
-        end
-        savePlaylists()
+        wipeSong(song)
         sift()
         mm:refresh()
         mm:say(if not song.mine then "Deleted " .. label(song) .. " from the player"
@@ -2690,9 +2700,10 @@ local function drawPopup(now: number)
         return v * k
     end
     -- A card that slides in from past the screen's edge, stays, then slides back out the same way (eased both ways),
-    -- fading only at the very ends. In the menus it sits in the top right corner; in a run, near the right edge,
-    -- halfway down the screen.
-    local w, h = u(400), u(92)
+    -- fading only at the very ends. It stays tucked against the right edge, partly past it (a tab sticking out of the
+    -- side), its words in the part on screen: in the menus in the top right corner; in a run, halfway down the screen.
+    local tuck = u(70) -- (how much of the card stays past the screen's edge)
+    local w, h = u(400) + tuck, u(92)
     local pad = u(18)
     local margin = u(24)
     local inT = math.clamp(t / POPUP_IN, 0, 1)
@@ -2701,14 +2712,11 @@ local function drawPopup(now: number)
     local slideOut = outT ^ 3
     local away = (1 - slideIn) + slideOut
     local x, y
+    local x0 = view.right + tuck - w
+    x = x0 + away * (view.right - x0 + margin)
     if riding() then
-        local s = (view.bottom - view.top) / 720
-        local x0 = view.right - s * 36 - w
-        x = x0 + away * (view.right - x0 + margin)
         y = view.top + (view.bottom - view.top - h) / 2
     else
-        local x0 = view.right - margin - w
-        x = x0 + away * (w + margin * 2)
         y = view.top + margin
     end
     local fade = math.clamp(inT * 3, 0, 1) * math.clamp((1 - outT) * 3, 0, 1)
@@ -2730,7 +2738,7 @@ local function drawPopup(now: number)
     local block = small + u(4) + big + u(6) + mid
     local ty = y + (h - block) / 2
     draw.text("NOW PLAYING", tx, ty, rgba(110, 183, 198, a), { size = math.clamp(small, 6, 128) })
-    local avail = x + w - u(14) - tx
+    local avail = x + w - tuck - u(14) - tx
     local function fit(text: string, size: number): string
         return Format.clip(text, math.max(math.floor(avail / (size * 0.5)), 6))
     end

@@ -275,6 +275,14 @@ impl FileSource for Disc {
         let id = ssx_assets::content::textures::ui_image_id(&full)
             .or_else(|| ssx_assets::content::textures::common_texture_id(&full));
         let content = ssx_assets::content::GameContent::of(&self.root);
+        if let Some(retro) = retro_portrait(&full)
+            && content.has(&retro)
+            && let Ok(found) = content.texture(&retro, &ssx_content::texture::Want::PLANE)
+            && let Some(level) = found.texture.levels.into_iter().next()
+            && let Some(rgba) = level.images.into_iter().next()
+        {
+            return Ok(ImageData { width: level.width, height: level.height, rgba, source: path.to_string() });
+        }
         let overlay = || ssx_assets::data_roots::overlay_only(&full);
         if let Some(file) = overlay_file(id.as_ref().and_then(|id| content.winner_layer(id)), overlay) {
             let texture = ssx_assets::content::textures::decode_path(&file)
@@ -295,6 +303,27 @@ impl FileSource for Disc {
         let rgba = level.images.into_iter().next().with_context(|| format!("{path}: no image"))?;
         Ok(ImageData { width, height, rgba, source: path.to_string() })
     }
+}
+
+/// The Enhanced Menus game update: the retro riders' portraits (the DLC's `dlc<rider>` pictures) from the
+/// enhanced-menus mod's own, which v0.4.3's packages can't replace by id (the base game has no ids for the DLC's
+/// pictures). A full portrait of its own for the card (`locked/`) and every suit's bottom half (`pants/`), and a blank
+/// over it for every suit's top half (`jacket/`); none while the mod (its `texture/retro/...`) isn't mounted.
+fn retro_portrait(path: &str) -> Option<ssx_content::ContentId> {
+    let lower = path.to_ascii_lowercase();
+    let at = lower.find("riderportraitslarge/")? + "riderportraitslarge/".len();
+    let (folder, file) = lower[at..].split_once('/')?;
+    let stem = file.strip_suffix(".dds").or_else(|| file.strip_suffix(".xpr")).unwrap_or(file);
+    let rider = stem.split('_').next()?;
+    if !rider.starts_with("dlc") || rider.len() <= 3 || !rider.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let name = match folder {
+        "locked" | "pants" => rider,
+        "jacket" => "blank",
+        _ => return None,
+    };
+    format!("enhanced-menus:texture/retro/{name}").parse().ok()
 }
 
 fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {

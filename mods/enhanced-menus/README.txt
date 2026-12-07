@@ -49,8 +49,8 @@ There is no installer: you copy two things by hand (see 3).
 
   ICONS (HD Icons)
     - Every suit, board and piece of gear photographed from its 3D model (glowing suits glowing), clean new
-      icons for the mods and geotags, and a sharper portrait for Travis. (The retro riders keep their own
-      portraits: v0.4.3 lets a mod replace only the base game's pictures, not the DLC's.)
+      icons for the mods and geotags, and a sharper portrait for Travis. The retro riders get v1.1's
+      portraits back (the game update shows them in place of the DLC's own).
     - Each icon is made the first time it's seen and kept, so a list's first look can take a moment.
 
   FOR YOUR OTHER MODS
@@ -167,7 +167,9 @@ There is no installer: you copy two things by hand (see 3).
 6. CHANGES
 ----------------------------------------------------------------------------------------------------
   v2.1.0  Mods' songs no longer pump with the bass; oversized pictures picked for a mod are scaled
-          down instead of refused; F1 reaches mods' own menus (the Cheat Menu's window).
+          down instead of refused; F1 reaches mods' own menus (the Cheat Menu's window). The retro
+          riders' portraits are back; a custom menu background no longer has frost over it; infinite
+          credits show the bank as the infinity sign and buy anything; rider levels can be lowered.
   v2.0.0  For Project Avalanche v0.4.3. No installer: the game update and the mod are copied by hand.
           The menus' music and background options moved out (Custom Music Player and Custom Menu
           Background do them on v0.4.3's own mod support). Mods' own menus get the menu keys and the

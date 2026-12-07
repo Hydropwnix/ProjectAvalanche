@@ -453,3 +453,15 @@ priority = 0
 "ssx:texture/fe/assets/equipmenticons/geotag1" = "textures/equipmenticons/geotag1.png"
 "ssx:texture/fe/assets/equipmenticons/geotag2" = "textures/equipmenticons/geotag2.png"
 "ssx:texture/fe/assets/equipmenticons/geotag3" = "textures/equipmenticons/geotag3.png"
+
+# ---- The retro riders' portraits (v1.1.0's, a full portrait each, the same in every suit). v0.4.3's packages
+# can't replace the DLC's pictures by id: the Enhanced Menus game update draws these in their place. ----
+[add]
+"texture/retro/blank" = "textures/retro/blank.png"
+"texture/retro/dlceddie" = "textures/retro/dlceddie.png"
+"texture/retro/dlcelise" = "textures/retro/dlcelise.png"
+"texture/retro/dlckaori" = "textures/retro/dlckaori.png"
+"texture/retro/dlcmac" = "textures/retro/dlcmac.png"
+"texture/retro/dlcmoby" = "textures/retro/dlcmoby.png"
+"texture/retro/dlcpsymon" = "textures/retro/dlcpsymon.png"
+"texture/retro/dlczoe" = "textures/retro/dlczoe.png"

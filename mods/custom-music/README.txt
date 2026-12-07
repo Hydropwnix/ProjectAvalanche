@@ -61,3 +61,5 @@ CHANGES
   - The player lists the game's 36 songs as well as yours.
   - It plays instead of the game's music, not mixed in with it.
   - No bulk import: add songs one at a time, or drop them in the folder.
+  - Deleting one of your songs deletes it for good (its file too), not into Removed songs.
+  - A taller window: the settings fit without scrolling. The now-playing pop-up sits further right.

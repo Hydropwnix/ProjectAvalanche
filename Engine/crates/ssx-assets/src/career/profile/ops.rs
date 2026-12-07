@@ -184,7 +184,12 @@ impl Profile {
         let mut s = self.rider_row(db, rider).clone();
         let now = update_rider_level(&mut s.clone(), thr, prices).0 + 1;
         if level < now {
-            return Err(CareerError::LevelNotRaised { rider, level: now, wanted: level });
+            // PORT(choice): a lower level (the cheat menu's) starts the rider's levels over (no XP, nothing
+            // achieved or bought) and climbs back to it, as v0.4.2's cheat menus could.
+            s.money_earned = 0;
+            s.next_level_offset = 0;
+            s.max_achieved_level = 0;
+            s.max_purchased_level = 0;
         }
         for _ in 0..LEVEL_STEPS {
             let index = update_rider_level(&mut s, thr, prices).0;

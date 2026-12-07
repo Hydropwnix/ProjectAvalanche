@@ -160,7 +160,7 @@ impl Profile {
     pub fn buy_drop(&mut self, rules: &Rules, drop: u32) -> Result<i64, BuyError> {
         let e = rules.event(drop).ok_or(BuyError::UnknownDrop)?;
         let cost = if self.purchased.contains(&drop) || e.cost == 0 { 0 } else { e.cost };
-        if self.credits() < cost {
+        if !self.can_afford(cost) {
             return Err(BuyError::NotEnoughCredits { cost, credits: self.credits() });
         }
         if cost > 0 {
@@ -257,7 +257,7 @@ impl Profile {
         };
         let price = row(&rules.level_prices, Some(level));
         let previous = row(&rules.level_thresholds, level.checked_sub(2));
-        if price > self.credits() {
+        if !self.can_afford(price) {
             return Err(PurchaseError::NotEnoughCredits { cost: price, credits: self.credits() });
         }
         self.spend(price);

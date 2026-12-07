@@ -1698,17 +1698,25 @@ function Menu:drawChoice(item, i: number, y: number, isSel: boolean): number
     return bw
 end
 
--- An input box's width: two digits with as much room right of them as left, and an arrow's column either side.
-local function boxParts(): (number, number, number)
+-- An input box's width: its widest value (the row's `max`, at least two digits) with as much room right of it as
+-- left, and an arrow's column either side.
+local function boxParts(item: any?): (number, number, number)
     local aw = px(24) -- (each arrow's column)
-    local numW = math.floor(textWidth("00", ROW_SIZE) + px(12) * 2)
+    local widest = "00"
+    if item and type(item.max) == "number" then
+        local digits = string.rep("0", #tostring(math.floor(math.abs(item.max))))
+        if #digits > #widest then
+            widest = digits
+        end
+    end
+    local numW = math.floor(textWidth(widest, ROW_SIZE) + px(12) * 2)
     return numW + aw * 2, numW, aw
 end
 
 -- A number row's input box (`box = true`): the value (the draft, or the digits being typed) between a left arrow
 -- (lower) and a right arrow (higher); clicked, the arrows step it. Returns its width.
 function Menu:drawNumberBox(item, i: number, y: number, isSel: boolean): number
-    local bw, numW, aw = boxParts()
+    local bw, numW, aw = boxParts(item)
     local bh = ROW_H - px(8)
     local bx, by = X + W - px(24) - bw, y + px(4)
     draw.rect(bx, by, bw, bh, if isSel then C.tealGlow else C.strip)

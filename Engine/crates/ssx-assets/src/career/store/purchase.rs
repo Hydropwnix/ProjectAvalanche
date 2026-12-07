@@ -57,7 +57,7 @@ impl Profile {
     }
 
     fn pay(&mut self, cost: i64) -> Result<(), PurchaseError> {
-        if cost > self.credits() {
+        if !self.can_afford(cost) {
             return Err(PurchaseError::NotEnoughCredits { cost, credits: self.credits() });
         }
         self.spend(cost);

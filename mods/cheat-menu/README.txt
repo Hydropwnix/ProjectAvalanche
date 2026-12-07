@@ -61,6 +61,8 @@ CHANGES
 ----------------------------------------------------------------------------------------------------
   v2.1.0  The drawn window of v1.x is back (F1 / L3, with Enhanced Menus v2), with every setting of
           v2.0's page. Without the update, the Options -> Mods page as in v2.0. The package is
-          now named "cheat-menu" (it was "avalanche-menu").
+          now named "cheat-menu" (it was "avalanche-menu"). Infinite credits show the infinity sign
+          and let you buy anything; levels can be lowered as well as raised; the switches glow like
+          the music player's; the number boxes fit their numbers; shorter rarity names.
   v2.0.0  A native menu page for v0.4.3; levels stop at 15 (the game's limit for scripts) and
           unlimited gear is one switch for all gear.

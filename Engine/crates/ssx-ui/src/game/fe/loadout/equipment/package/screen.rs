@@ -76,7 +76,7 @@ pub fn buy(fe: &mut FrontEnd, env: &mut FeEnv, item: ItemRef, by: &str) -> Resul
     if item.src == 0 && fe.profile.owned_items.contains(&item.key) {
         return Err(CareerError::AlreadyOwned(item.key).into());
     }
-    if cost > fe.profile.credits() {
+    if !fe.profile.can_afford(cost) {
         return Err(PackageError::NotEnoughCredits { cost, credits: fe.profile.credits() });
     }
     let size = Inventory::inventory_size(&fe.career, &fe.profile);
@@ -100,7 +100,7 @@ pub fn buy_level(fe: &mut FrontEnd, env: &mut FeEnv, rider: u32, by: &str) -> Re
     let stats = fe.profile.riders.get(&rider).cloned().unwrap_or_default();
     let (level, price) =
         ssx_assets::career::profile::level_purchase(&fe.rules, &stats).ok_or(PackageError::NoLevelToBuy(rider))?;
-    if price > fe.profile.credits() {
+    if !fe.profile.can_afford(price) {
         return Err(PackageError::NotEnoughCredits { cost: price, credits: fe.profile.credits() });
     }
     super::super::rider_purchase_level(fe, env, rider, level);

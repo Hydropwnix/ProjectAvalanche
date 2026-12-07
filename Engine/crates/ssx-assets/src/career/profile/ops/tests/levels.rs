@@ -21,10 +21,8 @@ fn a_level_is_reached_with_the_xp_its_threshold_asks() {
     assert_eq!(level_of(&p, &r, zoe), 5);
     assert_eq!(p.riders[&zoe].max_achieved_level, 4, "Rider_UpdateLevel ran on the row");
     assert_eq!(p.package_set_rider_level(&d, &r, zoe, 5), Ok(4_001), "the same level: nothing to do");
-    assert_eq!(
-        p.package_set_rider_level(&d, &r, zoe, 3),
-        Err(CareerError::LevelNotRaised { rider: zoe, level: 5, wanted: 3 })
-    );
+    assert_eq!(p.package_set_rider_level(&d, &r, zoe, 3), Ok(2_001), "a lower level starts over and climbs to it");
+    assert_eq!((level_of(&p, &r, zoe), p.riders[&zoe].max_achieved_level), (3, 2));
     assert_eq!(p.package_set_rider_level(&d, &r, 0, 10), Ok(9_001));
     assert_eq!(level_of(&p, &r, zoe), 10);
     for bad in [0, 11, -3, i64::MAX] {
