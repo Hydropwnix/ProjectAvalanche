@@ -49,7 +49,8 @@ There is no installer: you copy two things by hand (see 3).
 
   ICONS (HD Icons)
     - Every suit, board and piece of gear photographed from its 3D model (glowing suits glowing), clean new
-      icons for the mods and geotags, and sharper portraits for Travis and the retro riders.
+      icons for the mods and geotags, and a sharper portrait for Travis. (The retro riders keep their own
+      portraits: v0.4.3 lets a mod replace only the base game's pictures, not the DLC's.)
     - Each icon is made the first time it's seen and kept, so a list's first look can take a moment.
 
   FOR YOUR OTHER MODS
