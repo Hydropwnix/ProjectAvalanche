@@ -70,7 +70,8 @@ local function apply(name: string): (boolean, string?)
     return ok, why
 end
 
-local function change(name: string, value: any)
+-- True when the game took it (told on the HUD when it didn't).
+local function change(name: string, value: any): boolean
     local before = wanted[name]
     wanted[name] = value
     local ok, why = apply(name)
@@ -81,6 +82,7 @@ local function change(name: string, value: any)
         say("Not changed: " .. (why or "refused"))
     end
     ui.refresh()
+    return ok
 end
 
 -- Puts every switch back (at the start, and again when a network session ends: the game refuses rules online).
@@ -246,7 +248,9 @@ local function toggle(id: string, rule: string, label: string, description: stri
             return wanted[rule] == true
         end,
         set = function(on: boolean)
-            change(rule, on)
+            if change(rule, on) then
+                say(label .. (if on then " On" else " Off"))
+            end
         end,
     }
 end
@@ -341,7 +345,9 @@ function build()
                 return (wanted["store.rarityFloor"] :: number) + 1
             end,
             set = function(i: number)
-                change("store.rarityFloor", i - 1)
+                if change("store.rarityFloor", i - 1) then
+                    say("Rarity: " .. RARITIES[i])
+                end
             end,
         },
 
@@ -350,7 +356,7 @@ function build()
             id = "rider",
             kind = "choice",
             label = "Rider",
-            description = "One rider, or every rider in your profile.",
+            description = "The rider whose level to change, or all of them.",
             values = riderNames,
             get = function()
                 return pick
@@ -367,7 +373,7 @@ function build()
             id = "level",
             kind = "number",
             label = "Level",
-            description = "From 1 to 15. A rider set lower can buy the levels above again.",
+            description = "The level, 1 to 15. Set Level sets it. A rider set lower can buy the levels above again.",
             min = LEVEL_MIN,
             max = LEVEL_MAX,
             step = 1,
@@ -397,7 +403,7 @@ function build()
         title = "Cheat Menu",
         description = "Single-player cheats: credits, rewinds, mods, gear, the store and rider levels.",
         pages = {
-            { id = "main", title = "CHEAT MENU", subtitle = "Single player only", rows = rows },
+            { id = "main", title = "CHEAT MENU", subtitle = "Single Player Only", rows = rows },
         },
     })
 end
