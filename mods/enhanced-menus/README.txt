@@ -52,6 +52,15 @@ There is no installer: you copy two things by hand (see 3).
       icons for the mods and geotags, and sharper portraits for Travis and the retro riders.
     - Each icon is made the first time it's seen and kept, so a list's first look can take a moment.
 
+  FOR YOUR OTHER MODS
+    - Mods' own menus get the arrows, Enter, Backspace, Delete, the letters, the mouse and the gamepad's
+      buttons, and can hold them while open so the game's menu behind doesn't move (the Custom Music
+      Player's F2 / R3 player in the menus and on the pause screen uses this).
+    - Videos picked for a mod (Custom Menu Background) can be MP4, MOV, MKV, AVI, WMV and others, not
+      just WebM: the game converts them with ffmpeg, if it's installed (PowerShell: winget install
+      ffmpeg). The first two minutes are kept, at most 1920 x 1080 and 60 fps, without sound. Your
+      original file is never changed.
+
   TEST PEAK (Hidden Maps)
     - In Explore -> Rockies, between Mount Robson and Extinguisher Tower: the developers' test drops down
       a winding glowing path, all unlocked. Y on its drop screen switches every drop between Trick It and
@@ -149,7 +158,10 @@ There is no installer: you copy two things by hand (see 3).
 ----------------------------------------------------------------------------------------------------
   v2.0.0  For Project Avalanche v0.4.3. No installer: the game update and the mod are copied by hand.
           The menus' music and background options moved out (Custom Music Player and Custom Menu
-          Background do them on v0.4.3's own mod support).
+          Background do them on v0.4.3's own mod support). Mods' own menus get the menu keys and the
+          gamepad (the Custom Music Player's F2 / R3 player is back); picked videos other than WebM
+          are converted with ffmpeg. The shop button shows beside Suit and Board, and riders you
+          don't own yet show their portrait in character select.
   v1.2.0  A new portrait for Travis, made from his 3-D model to match the others.
   v1.1.0  New portraits for the retro riders.
   v1.0.0  Clean UI & Fixes, Skip Intros, Custom Event Menus, Hidden Maps and HD Icons combined, for v0.4.2.

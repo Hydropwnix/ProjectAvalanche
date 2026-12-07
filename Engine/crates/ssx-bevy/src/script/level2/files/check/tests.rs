@@ -100,3 +100,35 @@ fn hostile_picks_are_refused_and_leave_nothing() {
         assert_eq!(entries(&root.0, "p", kind), Vec::<String>::new(), "{kind}");
     }
 }
+
+/// The Enhanced Menus game update: an MP4 (H.264) picked as a movie is converted with ffmpeg to AV1 in WebM.
+/// (Skipped where ffmpeg isn't installed.)
+#[test]
+fn a_picked_mp4_is_converted_to_an_av1_webm() {
+    let Some(ffmpeg) = super::super::convert::find_ffmpeg() else {
+        eprintln!("no ffmpeg: skipped");
+        return;
+    };
+    let src = Dir::new("msrc");
+    let mp4 = src.0.join("My Clip.mp4");
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=2"])
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&mp4)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    // (taking it needs the game's movie checker beside the program, which a test hasn't: the converted file itself)
+    let webm = super::super::convert::to_webm(&mp4).unwrap();
+    let bytes = std::fs::read(&webm).unwrap();
+    let _ = std::fs::remove_file(&webm);
+    assert!(bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]), "not a WebM");
+    assert!(bytes.windows(5).any(|w| w == b"V_AV1"), "not AV1");
+    assert!(std::fs::exists(&mp4).unwrap(), "the picked file is kept");
+    // Taken as a pick is, where the game's movie checker is beside the program.
+    if ssx_movie::isolate::program().is_ok() {
+        let root = Dir::new("mroot");
+        assert_eq!(take(&root.0, "bg", FileKind::Movie, &mp4), Ok((FileKind::Movie, "my_clip".to_string())));
+        assert_eq!(entries(&root.0, "bg", "movie"), ["my_clip.webm"]);
+    }
+}

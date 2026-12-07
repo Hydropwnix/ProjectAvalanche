@@ -122,16 +122,24 @@ impl PointerInput<'_, '_> {
     }
 }
 
+// A mod's menu holding the menu keys (the Enhanced Menus game update; never there without the scripts).
+#[cfg(feature = "scripts")]
+use crate::script::MenuCapture;
+#[cfg(not(feature = "scripts"))]
+#[derive(Resource)]
+pub(crate) struct MenuCapture(pub(crate) bool);
+
 pub(super) fn pointer_system(
     mut p: PointerInput,
     mut shell: ResMut<super::Shell>,
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<crate::shell::game_level::LevelGame>>,
+    capture: Option<Res<MenuCapture>>,
 ) {
     if shell.exiting.is_some() {
         return;
     }
-    let captured = false;
+    let captured = capture.is_some_and(|c| c.0);
     let riding =
         level.as_ref().is_some_and(|l| l.takes_input()) && !ui.fe.as_ref().is_some_and(|f| f.game_pause.paused);
     // (Alt not: held in a list, it keeps the mouse's highlight where it is (the Custom Event Menus mod), the cursor shown)

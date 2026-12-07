@@ -239,6 +239,8 @@ pub struct Orders {
     pub files: files::FilesOrders,
     pub look: look::LookOrders,
     pub screen_ui: screen::ScreenOrders,
+    /// A package holds the menu keys (`captureMenuKeys`, the Enhanced Menus game update): the game doesn't see them.
+    pub capture: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,6 +316,8 @@ pub struct GameState {
     pub(crate) files: files::FilesState,
     pub(crate) look: look::LookState,
     pub(crate) screen_ui: screen::ScreenState,
+    /// The packages holding the menu keys (`captureMenuKeys`).
+    pub(crate) capture: std::collections::BTreeSet<String>,
 }
 
 #[derive(Default)]

@@ -14,18 +14,51 @@ pub(super) fn cap(kind: FileKind) -> u64 {
     }
 }
 
+/// The extensions a picker offers: a kind's own, and (the Enhanced Menus game update) the other videos, converted.
+pub(super) fn picked_extensions(kind: FileKind) -> Vec<&'static str> {
+    let mut all = extensions(kind).to_vec();
+    if kind == FileKind::Movie {
+        all.extend_from_slice(super::convert::OTHER_VIDEOS);
+    }
+    all
+}
+
 pub(super) fn take(root: &Path, package: &str, kind: FileKind, path: &Path) -> Result<(FileKind, String), String> {
     let ext = path.extension().and_then(OsStr::to_str).map(str::to_ascii_lowercase).unwrap_or_default();
-    if !extensions(kind).contains(&ext.as_str()) {
+    let stem = path.file_stem().and_then(OsStr::to_str).unwrap_or(kind.name()).to_string();
+    // (the Enhanced Menus game update: a video the game can't play as it is (an MP4, a VP9 WebM...) converted first)
+    if kind == FileKind::Movie && (ext == "webm" || super::convert::OTHER_VIDEOS.contains(&ext.as_str())) {
+        if ext == "webm" {
+            match take_as(root, package, kind, path, "webm", stem.clone()) {
+                Ok(taken) => return Ok(taken),
+                Err(why) => info!("scripts: {package}: the picked video doesn't play as it is ({why}): converting it"),
+            }
+        }
+        let converted = super::convert::to_webm(path)?;
+        let taken = take_as(root, package, kind, &converted, "webm", stem);
+        let _ = std::fs::remove_file(&converted);
+        return taken;
+    }
+    take_as(root, package, kind, path, &ext, stem)
+}
+
+fn take_as(
+    root: &Path,
+    package: &str,
+    kind: FileKind,
+    path: &Path,
+    ext: &str,
+    stem: String,
+) -> Result<(FileKind, String), String> {
+    if !extensions(kind).contains(&ext) {
         return Err(format!("not a file of the kind {} (.{})", kind.name(), extensions(kind).join(", .")));
     }
-    let stem = path.file_stem().and_then(OsStr::to_str).unwrap_or(kind.name()).to_string();
     let max = cap(kind);
     let mut source = open_source(path, max)?;
     let folder = UserFolder::open(root, package)?;
     let staged = folder.stage(kind, &mut source, max)?;
     drop(source);
-    let checked = folder.open_staged(&staged, max).and_then(|(file, len)| check(kind, &ext, file, len));
+    let checked = folder.open_staged(&staged, max).and_then(|(file, len)| check(kind, ext, file, len));
     let what = match checked {
         Ok(what) => what,
         Err(why) => {
@@ -40,7 +73,7 @@ pub(super) fn take(root: &Path, package: &str, kind: FileKind, path: &Path) -> R
             return Err(why);
         }
     };
-    folder.take_staged(staged, &name, &ext)?;
+    folder.take_staged(staged, &name, ext)?;
     info!("scripts: {package}: a picked {} taken as {name} ({what})", kind.name());
     Ok((kind, name))
 }

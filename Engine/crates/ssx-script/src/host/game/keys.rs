@@ -2,6 +2,21 @@ pub const BINDABLE: &[&str] = &[
     "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f10", "f11", "f12", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
     "num_0", "num_1", "num_3", "num_7", "num_9", "num_add", "num_sub", "num_mul", "num_div", "num_dec", "b", "m", "o",
     "p", "u", ",", ".", "/", ";", "'", "[", "]", "-", "=", "`", "\\", "insert", "pause", "scroll",
+    // (the Enhanced Menus game update, for mods' own menus (a music player, say): the arrows, Enter, Backspace and
+    // Delete, the gamepad's buttons (the left stick comes as the D-pad), the other letters and the space bar for
+    // typing, and the mouse's buttons and wheel (a notch is a press, down then up). The game doesn't see the menu keys
+    // while a package holds them (`captureMenuKeys`))
+    "del", "up", "down", "left", "right", "enter", "bksp", "dp_up", "dp_down", "dp_left", "dp_right", "pad_a", "pad_b",
+    "pad_x", "pad_y", "pad_lb", "pad_rb", "pad_view", "pad_menu", "pad_ls", "pad_rs", "a", "c", "d", "e", "f", "g", "h",
+    "i", "j", "k", "l", "n", "q", "r", "s", "t", "v", "w", "x", "y", "z", "space", "mouse1", "mouse2", "mouse3",
+    "wheel_up", "wheel_dn",
+];
+
+/// The keys the game reads too: a script still sees them, and the game does not while a package holds them
+/// (`captureMenuKeys`). On a gamepad, the D-pad (and the left stick), A, B and the right stick's click.
+pub const MENU_KEYS: &[&str] = &[
+    "up", "down", "left", "right", "enter", "bksp", "dp_up", "dp_down", "dp_left", "dp_right", "pad_a", "pad_b",
+    "pad_rs",
 ];
 
 pub const READ_BY_THE_GAME: &[(&str, &str)] = &[
@@ -45,7 +60,7 @@ mod tests {
         for (k, _) in READ_BY_THE_GAME {
             assert_eq!(bindable(k), None, "{k}");
         }
-        assert_eq!(BINDABLE.len(), 49);
+        assert_eq!(BINDABLE.len(), 49 + 48);
         assert_eq!(
             read_by_the_game("num_8").as_deref(),
             Some("\"num_8\" is not a key scripts may bind: the game reads Numpad 8 as the right stick (up) in a ride")

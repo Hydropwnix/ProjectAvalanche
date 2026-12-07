@@ -1,4 +1,5 @@
 mod check;
+mod convert;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -291,7 +292,7 @@ fn filter_name(kind: FileKind) -> &'static str {
     match kind {
         FileKind::Image => "Pictures (PNG, JPEG)",
         FileKind::Audio => "Sound (OGG, FLAC, WAV, MP3, M4A)",
-        FileKind::Movie => "Movies (WebM: AV1 and Vorbis)",
+        FileKind::Movie => "Videos (WebM; MP4, MOV, MKV and others converted with ffmpeg)",
     }
 }
 
@@ -304,7 +305,7 @@ fn start(
     order: PickOrder,
     window: Option<&RawHandleWrapper>,
 ) -> Result<Receiver<PickResult>, String> {
-    let mut dialog = rfd::FileDialog::new().add_filter(filter_name(order.kind), extensions(order.kind));
+    let mut dialog = rfd::FileDialog::new().add_filter(filter_name(order.kind), &check::picked_extensions(order.kind));
     if !order.title.is_empty() {
         dialog = dialog.set_title(format!("{}: {}", order.package, order.title));
     } else {

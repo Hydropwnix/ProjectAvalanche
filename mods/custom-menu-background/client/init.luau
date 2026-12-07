@@ -1,12 +1,12 @@
 --!strict
 --[[
-    Custom Menu Background v2.0.0 (Project Avalanche v0.4.3, Script API level 2) by Hydropwnix.
+    Custom Menu Background v2.1.0 (Project Avalanche v0.4.3, Script API level 2) by Hydropwnix.
 
     The menu is a native page of the game: Options > Mods > Custom Menu Background. Give it a key there (Y on the
     Mods list): F3 opens it the way the old versions did.
 
     The game has a slot for exactly this, ava:movie/fe_background (the backdrop behind the globe): content.override
-    puts one of the player's own files in it, a picture or a WEBM video ([permissions] files = image, movie), and
+    puts one of the player's own files in it, a picture or a video ([permissions] files = image, movie), and
     content.setMoviePaused pauses a video there. The game drops a package's overrides when it stops, so the choice is
     kept in the package's storage and put back each time the game starts.
 ]]
@@ -161,9 +161,10 @@ local main: { Row } = {
         id = "video",
         kind = "action",
         label = "Choose a video...",
-        description = "A WEBM video; it loops without sound. Other formats need converting to WEBM first.",
+        description = "A video (WEBM; with the Enhanced Menus game update also MP4, MOV, MKV, AVI and others, made "
+            .. "ready with ffmpeg, which takes a minute). It loops without sound.",
         run = function()
-            choose("movie", "Choose a menu background video (.webm)")
+            choose("movie", "Choose a menu background video")
         end,
     },
     {
@@ -301,4 +302,4 @@ addEventHandler("onClientRender", root, function()
     end
 end)
 
-print("custom-menu-background 2.0.0: running (Options > Mods > Custom Menu Background)")
+print("custom-menu-background 2.1.0: running (Options > Mods > Custom Menu Background)")

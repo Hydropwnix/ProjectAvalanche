@@ -240,7 +240,10 @@ mod tests {
         use ssx_content::manifest::actions::SUGGESTABLE_KEYS;
         use ssx_script::host::game::keys::{BINDABLE, READ_BY_THE_GAME};
         let seen = crate::script::snapshot::KEYS;
-        assert_eq!((SUGGESTABLE_KEYS.len(), seen.len()), (BINDABLE.len(), BINDABLE.len()));
+        // (the Enhanced Menus game update binds more (mods' own menus: the arrows, the pads, the mouse), never
+        // suggested for an action)
+        assert_eq!(SUGGESTABLE_KEYS.len(), seen.len());
+        assert!(seen.len() < BINDABLE.len());
         for id in SUGGESTABLE_KEYS {
             let Some(Input::Key(code)) = Input::of_id(id) else { panic!("{id}: no key of the table") };
             let name = seen.iter().find(|(k, _)| *k == code).map(|(_, n)| *n);

@@ -91,7 +91,30 @@ pub static SPECS: &[Spec] = &[
     spec("music.seek", &[p("seconds", SECONDS)], B, music_seek),
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
+    spec("captureMenuKeys", &[p("on", Ty::Bool)], B, capture_menu_keys),
+    spec("isPlayStationController", &[], B, is_playstation_controller),
 ];
+
+// The Enhanced Menus game update, for a mod's own menu: while on, the game doesn't see the menu keys (the arrows,
+// Enter, Backspace, the letters and the space bar; the gamepad's D-pad, left stick, A, B and the right stick's click)
+// or the mouse's clicks and wheel; the package still gets them as keys (onClientKey). Let go when the package stops.
+fn capture_menu_keys(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if on {
+        w.game.capture.insert(ctx.package.clone());
+    } else {
+        w.game.capture.remove(&ctx.package);
+    }
+    Ok(vec![Ret::Bool(true)])
+}
+
+// The Enhanced Menus game update: the controller last pressed is a PlayStation one (Sony's, or the Xbox one Steam or
+// DS4Windows make of it), so a mod's menu can name its buttons as the game's menus do.
+fn is_playstation_controller(_: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    Ok(vec![Ret::Bool(ssx_core::pad_style::playstation())])
+}
 
 fn num(n: f64) -> Option<NetValue> {
     Some(NetValue::Number(n))

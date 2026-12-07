@@ -4,10 +4,10 @@
 
 [resource]
 name = "custom-menu-background"
-version = "2.0.0"
+version = "2.1.0"
 title = "Custom Menu Background"
 authors = ["Hydropwnix"]
-description = "Your own picture (PNG, JPG) or video (WEBM, looped without sound) behind the globe in the game's menus. Every pick is kept in a list to go back to; Use the game's background brings the original back."
+description = "Your own picture (PNG, JPG) or video (WEBM; MP4, MOV, MKV and others with the Enhanced Menus game update and ffmpeg; looped without sound) behind the globe in the game's menus. Every pick is kept in a list to go back to; Use the game's background brings the original back."
 api = 2
 type = "mod"
 priority = 0
