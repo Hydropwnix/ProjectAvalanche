@@ -152,8 +152,9 @@ local function initColors()
         glow = { tocolor(0x8F, 0xE8, 0xF5, 0x70), tocolor(0x8F, 0xE8, 0xF5, 0x38), tocolor(0x8F, 0xE8, 0xF5, 0x18) },
     }
     C.switch = {
-        -- (on: the highlight's green (the equipment menus' lit edge), its knob black)
-        on = tocolor(0x62, 0xB5, 0x95),
+        -- (on: a bright green (lighter than the equipment menus' lit edge), glowing, its knob black: the music
+        -- player's)
+        on = tocolor(0x74, 0xE6, 0xB4),
         offFill = tocolor(0x06, 0x17, 0x22, 0xE0),
         offLine = tocolor(0xC3, 0xFD, 0xF9, 0x70),
         knobOn = tocolor(0x0D, 0x14, 0x1A),
@@ -257,9 +258,57 @@ local HL_GROW = 0.2
 local hlImages = true
 -- Each highlight shown (by where it is): when it first showed, and when it was last drawn.
 local hlShown: { [string]: { at: number, seen: number } } = {}
+-- An option chosen (Enter, A, a click): its highlight's edge pulses out once, as a shop item's does when it's bought
+-- (green, growing out from the option and fading over PULSE_TIME). `lastLit`: the highlight drawn last (the option
+-- the keys or the pointer are on), the one a choice pulses.
+local PULSE_TIME = 0.4
+local lastLit: string? = nil
+-- (whether that highlight's row is an on / off one: its choice pulses only the switch, not the row)
+local lastLitSwitch = false
+local pulse: { key: string, at: number }? = nil
+
+local function startPulse()
+    if lastLit then
+        pulse = { key = lastLit, at = os.clock(), switch = lastLitSwitch }
+    end
+end
+
+local function drawPulse(key: string, x: number, y: number, w: number, h: number, now: number, onSwitch: boolean?)
+    local p = pulse
+    if not p or p.key ~= key or (p.switch == true) ~= (onSwitch == true) then
+        return
+    end
+    local e = (now - p.at) / PULSE_TIME
+    if e >= 1 then
+        pulse = nil
+        return
+    end
+    local ease = 1 - (1 - e) * (1 - e)
+    local d = math.floor(2 + h * 0.45 * ease + 0.5)
+    local a = math.floor(0xE0 * (1 - e) ^ 1.5 + 0.5)
+    local c = tocolor(0x80, 0xFF, 0xC8, a)
+    outline(x - d, y - d, w + d * 2, h + d * 2, c)
+    outline(x - d - 1, y - d - 1, w + d * 2 + 2, h + d * 2 + 2, c)
+end
+
+-- An on / off row's switch (as Switch.draw places it: right edge `right`, centred on `cy`, `h` tall, `w` wide)
+-- when its row is the highlighted one: marks the row's highlight as a switch's, and pulses the switch if chosen.
+local function switchPulse(right: number, cy: number, h: number, w: number)
+    lastLitSwitch = true
+    local key = lastLit
+    if not key then
+        return
+    end
+    h = math.max(math.floor(h + 0.5), 8)
+    local x, y = math.floor(right - w + 0.5), math.floor(cy - h / 2 + 0.5)
+    drawPulse(key, x, y, w, h, os.clock(), true)
+end
+
 local function glow(x: number, y: number, w: number, h: number)
     local now = os.clock()
     local key = math.floor(x + 0.5) .. ":" .. math.floor(y + 0.5) .. ":" .. math.floor(w + 0.5)
+    lastLit, lastLitSwitch = key, false
+    drawPulse(key, x, y, w, h, now)
     local st = hlShown[key]
     if st == nil or now - st.seen > 0.25 then
         st = { at = now, seen = now } -- (a newly highlighted option: it grows)
@@ -816,6 +865,9 @@ end
 -- A key's action, with its sound: opening "select", shutting "back"; while open, Enter "select", Backspace "back",
 -- the others "move" when they changed something.
 function Menu:act(action: string)
+    if action == "select" and self.isOpen then
+        startPulse()
+    end
     local was, spot = self.isOpen, self:spot()
     self:actNow(action)
     if self.isOpen ~= was then
@@ -924,6 +976,9 @@ end
 function Menu:mouse(key: string)
     local was, spot = self.isOpen, self:spot()
     local hit = key == "mouse1" and self:clickable()
+    if hit and was then
+        startPulse()
+    end
     self:mouseNow(key)
     if not was then
         return
@@ -1605,6 +1660,9 @@ function Menu:render()
                 local ok, on = pcall(item.get)
                 valueW = Switch.draw(frame.page.id .. ":" .. textOf(item), X + W - px(24), y + ROW_H / 2,
                     ROW_H * 0.56, ok and on == true, C.switch)
+                if isSel then
+                    switchPulse(X + W - px(24), y + ROW_H / 2, ROW_H * 0.56, valueW)
+                end
             elseif item.kind == "choice" then
                 valueW = self:drawChoice(item, i, y, isSel)
             elseif item.kind == "number" and item.box then

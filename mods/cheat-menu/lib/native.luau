@@ -20,7 +20,7 @@ type Row = { [string]: any }
 local CREDIT_MAX = 999979999
 local LEVEL_MIN, LEVEL_MAX = 1, 15
 local HISTORY_GAME, HISTORY_MAX = 15, 600
-local SPEED_GAME, SPEED_MAX = 1, 6 -- the old versions' cap: 6 times the game's rewind speed
+local SPEED_GAME, SPEED_MAX = 1, 10 -- up to 10 times the game's rewind speed, in whole steps
 local RARITIES = { "Every rarity", "Uncommon and up", "Rare and up", "Epic and up", "Legendary only" }
 
 -- The switches and their defaults (the game's own behaviour).
@@ -259,17 +259,17 @@ function build()
         {
             id = "speed",
             kind = "slider",
-            label = "Held rewind speed",
+            label = "Rewind speed",
             description = "How fast a held rewind goes back, against the game's own speed.",
             min = SPEED_GAME,
             max = SPEED_MAX,
-            step = 0.5,
+            step = 1,
             get = function()
-                local x = wanted["rewinds.heldSpeed"] :: number
-                return x, string.format("%gx", x)
+                local x = math.clamp(math.floor((wanted["rewinds.heldSpeed"] :: number) + 0.5), SPEED_GAME, SPEED_MAX)
+                return x, string.format("x%d", x)
             end,
             set = function(v: number)
-                change("rewinds.heldSpeed", math.clamp(math.floor(v * 2 + 0.5) / 2, SPEED_GAME, SPEED_MAX))
+                change("rewinds.heldSpeed", math.clamp(math.floor(v + 0.5), SPEED_GAME, SPEED_MAX))
             end,
         },
         toggle(

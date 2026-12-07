@@ -432,8 +432,8 @@ pub struct Graph {
     meter_attrs: Vec<(String, Vec<Vec<f64>>)>,
     profile: Option<std::collections::HashMap<String, (u64, u64)>>,
     rest: bool,
-    /// A song of a script (a player's own song) is playing: the music buses' compressors level it slowly rather
-    /// than on each beat (the game's songs were mixed for them; a loud song pumped, its bass pulling it down).
+    /// A song of a script (a player's own song) is playing: the music buses take it at a fixed gain instead of
+    /// through their compressors (the game's songs were mixed for them; a loud song dipped, its bass pulling it down).
     pub script_song: bool,
 }
 

@@ -15,7 +15,7 @@ local CREDIT_MAX = 999979999
 local LEVEL_MIN, LEVEL_MAX = 1, 15
 local HISTORY_GAME = 15
 local HISTORIES = { 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600 }
-local SPEEDS = { 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6 }
+local SPEEDS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }
 local RARITIES = { "Any", "Uncommon+", "Rare+", "Epic+", "Legendary" }
 
 local DEFAULTS: { [string]: any } = {
@@ -54,6 +54,11 @@ return function(settings)
         for _, name in ORDER do
             local v = if type(saved) == "table" then (saved :: any)[name] else nil
             wanted[name] = if v ~= nil and type(v) == type(DEFAULTS[name]) then v else DEFAULTS[name]
+        end
+        -- (a speed saved by v2.1's first build, in halves: the nearest whole one, as the list has them)
+        local speed = wanted["rewinds.heldSpeed"]
+        if type(speed) == "number" then
+            wanted["rewinds.heldSpeed"] = math.clamp(math.floor(speed + 0.5), SPEEDS[1], SPEEDS[#SPEEDS])
         end
     end
 
@@ -217,9 +222,9 @@ return function(settings)
             "Rewind as often as you like in a run (how far back it goes: Rewind length)"))
         add(choice("rewinds.history", "Rewind length", "How far back a rewind reaches: the game's 15 seconds up to 10 minutes",
             HISTORIES, seconds))
-        add(choice("rewinds.heldSpeed", "Held rewind speed", "How fast a held rewind goes back, against the game's own speed",
+        add(choice("rewinds.heldSpeed", "Rewind speed", "How fast a held rewind goes back, against the game's own speed",
             SPEEDS, function(x)
-                return string.format("%gx", x)
+                return string.format("x%d", x)
             end))
         add(toggle("mods.kept", "Keep mods after a run",
             "The mods you equip for a run stay equipped and in your inventory instead of being used up"))

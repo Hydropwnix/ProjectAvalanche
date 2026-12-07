@@ -166,10 +166,11 @@ There is no installer: you copy two things by hand (see 3).
 
 6. CHANGES
 ----------------------------------------------------------------------------------------------------
-  v2.1.0  Mods' songs no longer pump with the bass; oversized pictures picked for a mod are scaled
-          down instead of refused; F1 reaches mods' own menus (the Cheat Menu's window). The retro
-          riders' portraits are back; a custom menu background no longer has frost over it; infinite
-          credits show the bank as the infinity sign and buy anything; rider levels can be lowered.
+  v2.1.0  Mods' songs keep a steady level, no longer turned down when the bass gets heavy; oversized
+          pictures picked for a mod are scaled down instead of refused; F1 reaches mods' own menus
+          (the Cheat Menu's window). The retro riders' portraits are back; a custom menu background
+          no longer has frost over it; infinite credits show the bank as the infinity sign and buy
+          anything; rider levels can be lowered.
   v2.0.0  For Project Avalanche v0.4.3. No installer: the game update and the mod are copied by hand.
           The menus' music and background options moved out (Custom Music Player and Custom Menu
           Background do them on v0.4.3's own mod support). Mods' own menus get the menu keys and the

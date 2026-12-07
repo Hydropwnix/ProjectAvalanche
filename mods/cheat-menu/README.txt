@@ -36,7 +36,7 @@ OPENING IT
 WHAT'S IN IT
 ----------------------------------------------------------------------------------------------------
   CREDITS        Set your bank (up to 999,979,999). Infinite credits: buying never takes credits.
-  RUNS           Unlimited rewind; rewind length from 15 s to 10 min; held rewind speed up to 6x;
+  RUNS           Unlimited rewind; rewind length from 15 s to 10 min; rewind speed x1 to x10;
                  keep mods after a run; unlimited gear (wingsuit, ice axe, armour, head lamp, pulse
                  goggles, oxygen).
   STORE          The stores' lowest rarity.
@@ -62,7 +62,8 @@ CHANGES
   v2.1.0  The drawn window of v1.x is back (F1 / L3, with Enhanced Menus v2), with every setting of
           v2.0's page. Without the update, the Options -> Mods page as in v2.0. The package is
           now named "cheat-menu" (it was "avalanche-menu"). Infinite credits show the infinity sign
-          and let you buy anything; levels can be lowered as well as raised; the switches glow like
-          the music player's; the number boxes fit their numbers; shorter rarity names.
+          and let you buy anything; levels can be lowered as well as raised; the switches glow and pulse
+          like the music player's; the number boxes fit their numbers; shorter rarity names; Rewind
+          speed in whole steps, x1 to x10.
   v2.0.0  A native menu page for v0.4.3; levels stop at 15 (the game's limit for scripts) and
           unlimited gear is one switch for all gear.

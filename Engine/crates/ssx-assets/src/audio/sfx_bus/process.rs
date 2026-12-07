@@ -84,9 +84,11 @@ fn matrix_mix(buf: &[Vec<f32>], gains: &[[f32; 8]], last: &mut Vec<[f32; 8]>, ou
     out
 }
 
-/// A player's song through a music bus's compressor: its attack and release, in seconds (see Graph::script_song).
-const SCRIPT_SONG_ATTACK: f64 = 1.0;
-const SCRIPT_SONG_RELEASE: f64 = 4.0;
+/// A player's song on a music bus: a fixed gain in place of the bus's compressor (see Graph::script_song), in dB.
+/// The compressor (threshold -30 dB, no makeup) pulled a finished, loud song down by 9 to 14 dB, the more the louder
+/// its bass got, so heavy parts dropped in level; -11 dB is about what it took on average, so a song stays as loud as
+/// it was overall but no longer dips (the player's volume sets the rest).
+const SCRIPT_SONG_GAIN_DB: f32 = -11.0;
 
 fn music_bus(voice: &str) -> bool {
     voice.to_ascii_lowercase().contains("music")
@@ -290,18 +292,19 @@ impl Graph {
                             (acc.fed, acc.dirty) = (false, false);
                         }
                     }
-                    // (a player's song on a music bus, not ducked by another bus now: the same threshold and ratio,
-                    // its attack and release slowed to a leveller's, so the song's beats no longer pull it down)
-                    let (attack, release) = if self.script_song && sc.is_none() && music_bus(&v.name) {
-                        (SCRIPT_SONG_ATTACK.max(p.attrs[2]), SCRIPT_SONG_RELEASE.max(p.attrs[3]))
+                    // PORT(choice): a player's song on a music bus, not ducked by another bus now: a fixed gain
+                    // instead of the compressor, so its bass no longer pulls it down (see SCRIPT_SONG_GAIN_DB)
+                    if self.script_song && sc.is_none() && music_bus(&v.name) {
+                        let gain = 10f32.powf(SCRIPT_SONG_GAIN_DB / 20.0);
+                        buf.iter_mut().flatten().for_each(|x| *x *= gain);
                     } else {
-                        (p.attrs[2], p.attrs[3])
-                    };
-                    let setup = dsp::CompressorSetup::new(p.attrs[0], p.attrs[1], attack, release, p.attrs[4] as i32);
-                    let peak = dyn_log::peak(&buf);
-                    state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref());
-                    dyn_log::note(&v.name, i, "Co10", p.attrs[0], peak, &buf, sc.is_some());
-                    still &= state.settled;
+                        let setup =
+                            dsp::CompressorSetup::new(p.attrs[0], p.attrs[1], p.attrs[2], p.attrs[3], p.attrs[4] as i32);
+                        let peak = dyn_log::peak(&buf);
+                        state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref());
+                        dyn_log::note(&v.name, i, "Co10", p.attrs[0], peak, &buf, sc.is_some());
+                        still &= state.settled;
+                    }
                 }
                 Stage::Limiter(state) => {
                     let release = p.attrs.get(1).copied().unwrap_or(0.1).clamp(0.0, 10.0);
