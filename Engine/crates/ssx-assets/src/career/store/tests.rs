@@ -109,7 +109,12 @@ fn items_follow_their_template_and_tables() {
     for i in &s.stock[1] {
         let (lo, hi) = (50, 65);
         let sum: i64 = i.stats[..3].iter().map(|s| i64::from(s.1)).sum();
-        assert!(sum >= lo * 3 / 3 && sum <= hi, "{sum}");
+        if i.rarity >= 4 {
+            // (legendary: every stat at the cap)
+            assert!(i.stats[..3].iter().all(|s| s.1 == 95), "{:?}", i.stats);
+        } else {
+            assert!(sum >= lo * 3 / 3 && sum <= hi, "{sum}");
+        }
         assert!(i.cost % 100 == 0 && i.cost >= 100);
         if i.stats[5].0 != -1 {
             assert!(i.rarity >= 2 && (5..=10).contains(&i64::from(i.stats[5].1)));

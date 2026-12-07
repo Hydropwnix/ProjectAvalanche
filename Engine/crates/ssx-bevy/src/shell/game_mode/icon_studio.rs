@@ -77,6 +77,10 @@ const PANEL_AT: [(&str, f32); 9] = [
 ];
 /// The packs set by hand (`PANEL_AT`) framed again since: theirs.
 const PANEL_VERSION: &str = "gear8";
+/// The pads framed smaller since (inside the menus' icon frame, which covers the picture's edges): theirs.
+const PADS_VERSION: &str = "gear11";
+/// Written in the baked icons' folder once the pads' baked pictures (the old framing) are cleared for that.
+const PADS_REBAKED: &str = "pads-gear11.done";
 /// The Eddies' packs turned since: theirs.
 const EDDIE_PACK_VERSION: &str = "gear10";
 /// The Eddies' packs turned this far to the left (the camera round to their right; radians).
@@ -378,6 +382,21 @@ fn move_old_baked(shell: &Shell) {
 
 fn bake_all(shell: &Shell) {
     let dir = baked_dir(shell);
+    // (the pads' pictures of the old framing cleared once, before the baked ones are listed: they're rendered again as
+    // the menus ask for them)
+    if !dir.join(PADS_REBAKED).exists() {
+        let mut cleared = 0;
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.contains("_armor_") && name.ends_with(".png") && std::fs::remove_file(e.path()).is_ok() {
+                    cleared += 1;
+                }
+            }
+        }
+        let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(PADS_REBAKED), b""));
+        info!("icon studio: the pads framed anew: {cleared} baked pictures cleared");
+    }
     studio::set_baked(dir.clone(), decode_png);
     // (the rendered icons' current pictures: every PNG in the cache whose name keeps its picture there)
     let mut found: Vec<(String, PathBuf)> = Vec::new();
@@ -431,7 +450,9 @@ fn cache_file(shell: &Shell, name: &str) -> PathBuf {
     let base = name.split('~').next().unwrap_or(name);
     let regear = ["_iceaxe_", "_armor_", "_oxygen_", "_thermal_"].iter().any(|k| base.contains(k));
     // (the oxygen tanks reframed since (Kaori's): a folder of their own)
-    let dir = if base.contains("elise_armor_") || base.starts_with("elise_thermal_") {
+    let dir = if base.contains("_armor_") {
+        cache_dir(shell).join(PADS_VERSION)
+    } else if base.starts_with("elise_thermal_") {
         cache_dir(shell).join(ELISE_VERSION)
     } else if base.starts_with("eddie_thermal_") || base.starts_with("dlceddie_thermal_") {
         cache_dir(shell).join(EDDIE_PACK_VERSION)
@@ -2070,7 +2091,8 @@ fn fit(lo: Vec3, hi: Vec3, from: Vec3, up: Vec3, margin: f32) -> (Transform, f32
 /// (or width) they fill.
 fn centred_fill(slot: usize) -> Option<f32> {
     match slot {
-        PROTECTION_TYPE => Some(0.94),
+        // (the pads inside the menus' icon frame, which covers the picture's edges: close between its top and bottom)
+        PROTECTION_TYPE => Some(0.84),
         ICE_AXE_TYPE => Some(0.94),
         WINGSUIT_TYPE => Some(0.96),
         // (the tank's top and its gauge filling the picture (a little of the hose beside them))

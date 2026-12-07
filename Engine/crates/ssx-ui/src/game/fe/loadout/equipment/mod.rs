@@ -1002,6 +1002,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 FormPart::SuitWheel(p, r) => Some((p, r)),
                 _ => None,
             };
+            // (its Confirm row: the last but a glow's None under it)
+            let confirm = menu.labels.iter().position(|(l, _)| l == "Confirm").unwrap_or(n - 1);
             let Some((hue, sat, bright)) = menu.wheel.as_mut() else { return true };
             let focus = &mut menu.focus;
             let cursor = &mut menu.cursor;
@@ -1021,12 +1023,18 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 set_part_finish(look, p, r, f);
             };
             match (button, *focus) {
+                // (A on the chosen wheel or a slider under it: straight to Confirm (down still goes through the
+                // sliders and the recent colours))
+                (Button::DigitalOne, f) if f == WHEEL_ACTIVE || f == 1 || f == GLOSS_FOCUS || f == METAL_FOCUS => {
+                    *focus = 2;
+                    *cursor = confirm;
+                }
                 (Button::DpadLeft, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, -2),
                 (Button::DpadRight, f) if f == GLOSS_FOCUS || f == METAL_FOCUS => bump(f, 2),
                 (Button::DpadUp, f) if f == GLOSS_FOCUS => *focus = 1,
                 (Button::DpadUp, f) if f == METAL_FOCUS => *focus = GLOSS_FOCUS,
-                (Button::DpadDown | Button::DigitalOne, f) if f == GLOSS_FOCUS => *focus = METAL_FOCUS,
-                (Button::DpadDown | Button::DigitalOne, f) if f == METAL_FOCUS => {
+                (Button::DpadDown, f) if f == GLOSS_FOCUS => *focus = METAL_FOCUS,
+                (Button::DpadDown, f) if f == METAL_FOCUS => {
                     *focus = first_recent;
                     *cursor = 0;
                 }
@@ -1050,16 +1058,11 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                     };
                     (*hue, *sat) = wheel_moved(*hue, *sat, dx, dy);
                 }
-                // (chosen: A takes its colour and goes on past it)
-                (Button::DigitalOne, WHEEL_ACTIVE) => {
-                    *focus = after_wheel;
-                    *cursor = 0;
-                }
                 (Button::DpadLeft, 1) => *bright = (*bright - 0.015).max(0.0),
                 (Button::DpadRight, 1) => *bright = (*bright + 0.015).min(1.0),
                 (Button::DpadUp, 1) => *focus = 0,
-                (Button::DpadDown | Button::DigitalOne, 1) if finishes => *focus = GLOSS_FOCUS,
-                (Button::DpadDown | Button::DigitalOne, 1) => {
+                (Button::DpadDown, 1) if finishes => *focus = GLOSS_FOCUS,
+                (Button::DpadDown, 1) => {
                     *focus = first_recent;
                     *cursor = 0;
                 }
@@ -1091,8 +1094,8 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                         }
                     }
                     *focus = 2;
-                    // (Confirm: the last row, under a part's glow's toggle)
-                    *cursor = n - 1;
+                    // (Confirm: under a part's glow's toggle, over a glow's None)
+                    *cursor = confirm;
                 }
                 // (the rows)
                 (Button::DpadUp, _) if *cursor == 0 => *focus = above_rows,

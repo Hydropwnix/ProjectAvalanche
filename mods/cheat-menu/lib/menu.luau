@@ -1983,6 +1983,13 @@ function Menu:drawShortcut(order: number, label: string)
         return tocolor(r, g, b, math.floor(alpha * a + 0.5))
     end
     draw.rect(x, y, w, rowH, fade(0x06, 0x17, 0x22, 0xC8))
+    -- (a thin light-blue border round it, as the main menu's tiles and the music player's hint)
+    local t = math.max(math.floor(k + 0.5), 1)
+    local line = fade(0x9C, 0xE4, 0xF2, 0xB4)
+    draw.rect(x, y, w, t, line)
+    draw.rect(x, y + rowH - t, w, t, line)
+    draw.rect(x, y + t, t, rowH - t * 2, line)
+    draw.rect(x + w - t, y + t, t, rowH - t * 2, line)
     local drawnIcon = false
     if icon then
         drawnIcon = iconCap(key, x + pad, y + pad, capH, true, fade(255, 255, 255, 255)) ~= nil

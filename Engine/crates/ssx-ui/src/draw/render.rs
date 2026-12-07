@@ -9016,6 +9016,13 @@ fn price_end(player: &Player, info: InstanceId, holder: InstanceId, title: Insta
                 if digits < 3 || letters > 3 {
                     continue;
                 }
+                // (an amount: one number, its digits grouped with commas (or points), no spaces in it; not a pair of
+                // numbers (the tutorial's hidden mouse position, "288.5, 356.5", on Purchase's line once the shop's
+                // information sat lower after a purchase: Purchase was moved over the rider then))
+                let amount = plain.trim();
+                if amount.chars().any(char::is_whitespace) {
+                    continue;
+                }
                 // (a number (a few digits, hardly a letter), starting left of Purchase's title: logged; the one
                 // nearest its line taken (Purchase may be over its end, moved there before))
                 seen.push(format!("{} {:?} right {:.0} y {:.0}", player.path(at), plain.trim(), right / 20.0, y / 20.0));
@@ -10654,19 +10661,36 @@ fn gradient_ring(out: &mut Vec<Command>, r: RectF, outer: f32, stops: &[(f32, [f
     }
 }
 
-/// The slots' highlight round a rectangle (a swatch, a slider): its line (round at the corners, soft-edged) and a soft
-/// glow falling smoothly away from it, pulsing.
+/// How wide the drop-downs' solid highlight's line is (pixels), and how far its tight glow reaches out past it.
+const SOLID_LINE: f32 = 3.0;
+const SOLID_GLOW: f32 = 6.0;
+
+/// The drop-downs' highlight round a rectangle (a swatch, a slider): a solid green line, square at its corners, with a
+/// tight glow round it, both breathing (brighter and dimmer on the slots' slow beat), as the item grids' highlight.
 fn highlight_rect(out: &mut Vec<Command>, r: RectF, alpha: f32) {
     if alpha <= 0.0 {
         return;
     }
     let pulse = highlight_pulse();
-    let stops = highlight_stops(HIGHLIGHT_INK, alpha * pulse, CARD_GLOW, 0.6 * alpha * pulse, HIGHLIGHT_LINE, HIGHLIGHT_REACH);
-    gradient_ring(out, r, HIGHLIGHT_LINE + HIGHLIGHT_REACH, &stops);
+    let ring = |out: &mut Vec<Command>, d: f32, w: f32, c: [f32; 3], a: f32| {
+        let (a0, b0, a1, b1) = (r.x0 - d - w, r.y0 - d - w, r.x1 + d + w, r.y1 + d + w);
+        let (i0, j0, i1, j1) = (r.x0 - d, r.y0 - d, r.x1 + d, r.y1 + d);
+        let mut m = Mesh::default();
+        for q in [[a0, b0, a1, j0], [a0, j1, a1, b1], [a0, j0, i0, j1], [i1, j0, a1, j1]] {
+            quad(&mut m, q);
+        }
+        solid(out, m, c, a);
+    };
+    let steps = SOLID_GLOW as usize;
+    for i in (0..steps).rev() {
+        let f = 1.0 - (i as f32 + 0.5) / steps as f32;
+        ring(out, SOLID_LINE + i as f32, 1.0, CARD_GLOW, 0.45 * f * f * alpha * pulse);
+    }
+    ring(out, 0.0, SOLID_LINE, HIGHLIGHT_INK, alpha * pulse);
 }
 
-/// The slots' highlight round a circle (the colour wheel): its line and a soft glow falling smoothly away from it (one
-/// gradient round it), pulsing; the wheel chosen (`active`), its line white and steady.
+/// The drop-downs' highlight round a circle (the colour wheel): a solid green line with a tight glow round it, both
+/// breathing; the wheel chosen (`active`), its line white and steady.
 fn highlight_circle(out: &mut Vec<Command>, cx: f32, cy: f32, rad: f32, alpha: f32, active: bool) {
     if alpha <= 0.0 {
         return;
@@ -10680,14 +10704,14 @@ fn highlight_circle(out: &mut Vec<Command>, cx: f32, cy: f32, rad: f32, alpha: f
             })
             .collect()
     };
-    let line = 3.0;
-    let outer = rad + line + HIGHLIGHT_REACH;
+    let steps = SOLID_GLOW as usize;
+    for i in (0..steps).rev() {
+        let f = 1.0 - (i as f32 + 0.5) / steps as f32;
+        let r0 = rad + SOLID_LINE + i as f32;
+        solid(out, band(&circle(r0), &circle(r0 + 1.0)), CARD_GLOW, 0.45 * f * f * alpha * pulse);
+    }
     let colour = if active { [1.0, 1.0, 1.0] } else { HIGHLIGHT_INK };
-    let ring = highlight_stops(colour, alpha * pulse, CARD_GLOW, 0.6 * alpha * pulse, line, HIGHLIGHT_REACH);
-    // (its stops from the wheel's edge out, as shares of the gradient's radius)
-    let stops = ring.into_iter().map(|(x, c)| ((rad + x * (line + HIGHLIGHT_REACH)) / outer, c)).collect();
-    let matrix = Mat2d::translate(cx, cy).mul(&Mat2d::scale(outer / 16384.0, outer / 16384.0));
-    gradient_mesh(out, band(&circle(rad), &circle(outer)), shape::GradientKind::Radial, matrix, stops);
+    solid(out, band(&circle(rad), &circle(rad + SOLID_LINE)), colour, alpha * pulse);
 }
 
 /// A drop-down's highlighted row: lit, a soft glow inside along its edges and its line round it, its glow out past it

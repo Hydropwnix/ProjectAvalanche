@@ -72,6 +72,16 @@ fn template_weight(t: &crate::career::StoreTemplate, event_type: i64) -> i64 {
     }
 }
 
+/// The legendary rarity (the top one the shops stock).
+const LEGENDARY: i64 = 4;
+
+/// PORT(choice): a legendary board, piece of gear or mod has every stat at the cap (the game's tables' 95), as the
+/// game's legendary items show; one whose design fixes its points (the legendary mods' 90) keeps them. Suits' stat is
+/// their score, not shown, and left as made.
+fn legendary_full(t: &crate::career::StoreTemplate, rarity: i64) -> bool {
+    rarity >= LEGENDARY && t.fixed_points <= 0 && t.kind != KIND_SUIT
+}
+
 pub fn score(data: &StoreData, item: &StoreItem) -> i64 {
     let s = match item.kind {
         KIND_SUIT => data.tables.suit_score,
@@ -119,6 +129,10 @@ pub fn typed_stats(data: &StoreData, template: u32, rarity: i64, level: i64, lea
         Some(l) => Some(stats.iter().position(|&s| s == l)?),
         None => None,
     };
+    if legendary_full(t, rarity) {
+        let cap = tb.stat_cap.clamp(1, 100) as u8;
+        return Some(stats.into_iter().map(|s| (s, cap)).collect());
+    }
     let ni = n as i64;
     let bump = if fav.is_some() { 5 } else { 0 };
     let per = (100 / ni - bump).max(0);
@@ -226,8 +240,9 @@ impl Store {
                     }
                 }
             }
+            let full = legendary_full(t, item.rarity);
             for (i, &s) in stats.iter().enumerate() {
-                item.stats[i] = (s, shares[i].clamp(0, cap) as u8);
+                item.stats[i] = (s, if full { cap } else { shares[i].clamp(0, cap) } as u8);
             }
         }
         // (the price: the middle of the store's range for its score, scaled as the store scales it)
@@ -469,6 +484,13 @@ impl Store {
                         full += 1;
                     }
                 }
+            }
+        }
+        // (a legendary one: every stat at the cap; drawn as above all the same, so the store's draws after it are the
+        // game's)
+        if legendary_full(t, item.rarity) {
+            for stat in item.stats.iter_mut().take(n).filter(|s| s.0 >= 0) {
+                stat.1 = cap as u8;
             }
         }
         let mut bonus = false;

@@ -41,10 +41,15 @@ const REPEAT_STICK: f32 = 0.4;
 const WHEEL_SPEED: f32 = 1.4;
 const WHEEL_FAST: f32 = 2.8;
 const WHEEL_HOLD: f32 = 0.12;
-/// The left stick tilted less than this: not moving the wheel's mark.
-const WHEEL_STICK_DEAD: f32 = 0.15;
+/// The left stick tilted less than this (from where it rests): not moving the wheel's mark.
+const WHEEL_STICK_DEAD: f32 = 0.2;
+/// A stick resting further over than this when the wheel is chosen is taken as held, not as where it rests.
+const WHEEL_REST_MAX: f32 = 0.35;
 /// A chosen colour wheel's mark gliding: the last frame it moved, and since when it's been held.
 static WHEEL_GLIDE: std::sync::Mutex<Option<(Instant, Instant)>> = std::sync::Mutex::new(None);
+/// Where each pad's left stick rests, read when the wheel was chosen: a stick that doesn't come back to the middle
+/// (worn, or drifting) would else keep gliding the mark after it's let go.
+static WHEEL_REST: std::sync::Mutex<Vec<(Entity, Vec2)>> = std::sync::Mutex::new(Vec::new());
 
 /// A pop-up is up (a question, a message): the mouse and the keyboard work in it on any screen.
 pub(crate) fn popup_up(fe: &ssx_ui::game::fe::FrontEnd) -> bool {
@@ -99,17 +104,30 @@ fn hold_repeat(ui: &GameUiRes, b: ssx_ui::game::input::Button) -> Option<(f32, f
 fn glide_wheel(keys: &ButtonInput<KeyCode>, pads: &Query<(Entity, &Gamepad)>, no_keys: bool, ui: &mut GameUiRes) {
     let active = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::equipment::perk_wheel_active);
     let Ok(mut glide) = WHEEL_GLIDE.lock() else { return };
+    let Ok(mut rest) = WHEEL_REST.lock() else { return };
+    if !active {
+        rest.clear();
+    }
     // (across, down)
     let (mut digital, mut analog) = (Vec2::ZERO, Vec2::ZERO);
     if active {
         let on = |b: bool| if b { 1.0 } else { 0.0 };
-        for (_, p) in pads {
+        for (entity, p) in pads {
             digital += Vec2::new(
                 on(p.pressed(GamepadButton::DPadRight)) - on(p.pressed(GamepadButton::DPadLeft)),
                 on(p.pressed(GamepadButton::DPadDown)) - on(p.pressed(GamepadButton::DPadUp)),
             );
             let axis = |a: GamepadAxis| p.get(a).unwrap_or(0.0);
-            let s = Vec2::new(axis(GamepadAxis::LeftStickX), -axis(GamepadAxis::LeftStickY));
+            let raw = Vec2::new(axis(GamepadAxis::LeftStickX), -axis(GamepadAxis::LeftStickY));
+            let at = match rest.iter().find(|(e, _)| *e == entity) {
+                Some(&(_, at)) => at,
+                None => {
+                    let at = if raw.length() <= WHEEL_REST_MAX { raw } else { Vec2::ZERO };
+                    rest.push((entity, at));
+                    at
+                }
+            };
+            let s = raw - at;
             let tilt = s.length().min(1.0);
             if tilt > WHEEL_STICK_DEAD {
                 // (eased: a small tilt for a fine move)
