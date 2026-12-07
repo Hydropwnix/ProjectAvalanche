@@ -102,6 +102,6 @@ addEventHandler("onClientResourceStop", resourceRoot, function()
     pcall(captureMenuKeys, false)
 end)
 
-print("avalanche-menu: loaded; press " .. table.concat(keys.toggle or {}, " or ") .. " to open the cheat menu")
+print("cheat-menu: loaded; press " .. table.concat(keys.toggle or {}, " or ") .. " to open the cheat menu")
 
 return true

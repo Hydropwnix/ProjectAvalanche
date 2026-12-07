@@ -4,7 +4,7 @@
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
-name = "avalanche-menu"
+name = "cheat-menu"
 version = "2.1.0"
 title = "Cheat Menu"
 authors = ["Hydropwnix"]

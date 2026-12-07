@@ -495,7 +495,7 @@ end
 function Menu:build(frame)
     local ok, items = pcall(frame.page.build, self)
     if not ok then
-        print("avalanche-menu: page " .. frame.page.id .. " failed to build: " .. tostring(items))
+        print("cheat-menu: page " .. frame.page.id .. " failed to build: " .. tostring(items))
         items = { { kind = "label", text = "This page failed to build (see the game log)." } }
     end
     frame.items = items

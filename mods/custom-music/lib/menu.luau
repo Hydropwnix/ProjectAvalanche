@@ -614,7 +614,7 @@ end
 function Menu:build(frame)
     local ok, items = pcall(frame.page.build, self)
     if not ok then
-        print("avalanche-menu: page " .. frame.page.id .. " failed to build: " .. tostring(items))
+        print("custom-music: page " .. frame.page.id .. " failed to build: " .. tostring(items))
         items = { { kind = "label", text = "This page failed to build (see the game log)." } }
     end
     frame.items = items
@@ -652,7 +652,7 @@ function Menu:build(frame)
         end
         local sok, sitems = pcall(side.build, self, list.query or "", list.tab or 1)
         if not sok then
-            print("avalanche-menu: page " .. frame.page.id .. "'s list failed to build: " .. tostring(sitems))
+            print("custom-music: page " .. frame.page.id .. "'s list failed to build: " .. tostring(sitems))
             sitems = { { kind = "label", text = "This list failed to build (see the game log)." } }
         end
         list.items = sitems

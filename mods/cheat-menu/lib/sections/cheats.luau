@@ -79,7 +79,7 @@ return function(settings)
             if wanted[name] ~= DEFAULTS[name] then
                 local ok, why = rules.set(name, wanted[name])
                 if not ok then
-                    print("avalanche-menu: " .. name .. " not set: " .. tostring(why))
+                    print("cheat-menu: " .. name .. " not set: " .. tostring(why))
                 end
             end
         end

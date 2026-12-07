@@ -17,6 +17,8 @@ INSTALL
 
   For the drawn window, install the Enhanced Menus v2 game update too (its own README).
 
+  Had an older version? Its folder was called "avalanche-menu": remove it in Content -> Mods first.
+
 
 OPENING IT
 ----------------------------------------------------------------------------------------------------
@@ -58,6 +60,7 @@ SETTINGS (resource.toml)
 CHANGES
 ----------------------------------------------------------------------------------------------------
   v2.1.0  The drawn window of v1.x is back (F1 / L3, with Enhanced Menus v2), with every setting of
-          v2.0's page. Without the update, the Options -> Mods page as in v2.0.
+          v2.0's page. Without the update, the Options -> Mods page as in v2.0. The package is
+          now named "cheat-menu" (it was "avalanche-menu").
   v2.0.0  A native menu page for v0.4.3; levels stop at 15 (the game's limit for scripts) and
           unlimited gear is one switch for all gear.

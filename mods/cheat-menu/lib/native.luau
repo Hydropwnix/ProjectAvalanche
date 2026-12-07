@@ -87,7 +87,7 @@ local function applyAll()
         if wanted[name] ~= DEFAULTS[name] then
             local ok, why = apply(name)
             if not ok then
-                print("avalanche-menu: " .. name .. " not set: " .. tostring(why))
+                print("cheat-menu: " .. name .. " not set: " .. tostring(why))
             end
         end
     end
@@ -378,6 +378,6 @@ addEventHandler("onClientStateChange", root, function(state, old)
     wasOnline = online
 end)
 
-print("avalanche-menu 2.1.0: running (Options > Mods > Cheat Menu)")
+print("cheat-menu 2.1.0: running (Options > Mods > Cheat Menu)")
 
 return true
