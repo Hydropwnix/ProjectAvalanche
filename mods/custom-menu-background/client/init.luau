@@ -138,22 +138,16 @@ local function useDefault()
     rebuild()
 end
 
--- "Choose Image/Video...": one dialog for a picture or a video (`also`, the Enhanced Menus game update; a game
--- without it offers pictures only). The picked file's id says which it is.
-local function choose()
-    local function done(id: string?, err: string?)
+-- "Choose a Picture..." and "Choose a Video...": a dialog for the one kind (both work on the plain v0.4.3 game).
+local function choose(kind: string, title: string)
+    local ok, why = pcall(files.pick, { kind = kind, title = title }, function(id: string?, err: string?)
         if id then
             scan()
-            use(id, if id:find(":user/movie/", 1, true) then "movie" else "image")
+            use(id, kind)
         elseif err then
             say(err)
         end
-    end
-    local both: any = { kind = "image", also = "movie", title = "Choose a menu background picture or video" }
-    local ok, why = pcall(files.pick, both, done)
-    if not ok then
-        ok, why = pcall(files.pick, { kind = "image", title = "Choose a menu background picture" }, done)
-    end
+    end)
     if not ok then
         say(tostring(why))
     end
@@ -178,7 +172,7 @@ local function items(kind: string): { Row }
     return out
 end
 
--- The main page: the background in use (its name, and a small look at it), the one button to choose a new one, the
+-- The main page: the background in use (its name, and a small look at it), the buttons to choose a new one, the
 -- pause (with a video only), the game's own back, and the saved ones.
 local function mainRows(): { Row }
     local s = if current then byId[current.id] else nil
@@ -197,13 +191,23 @@ local function mainRows(): { Row }
             end,
         },
         {
-            id = "choose",
+            id = "picture",
             kind = "action",
-            label = "Choose Image/Video...",
-            description = "A picture (PNG, JPG) or a video (WEBM; with the Enhanced Menus game update also MP4, MOV, "
-                .. "MKV and others, made ready with ffmpeg, which takes a minute). It fills the screen behind the "
-                .. "globe; a video loops without sound.",
-            run = choose,
+            label = "Choose a Picture...",
+            description = "A PNG or JPG. It fills the screen behind the globe without stretching.",
+            run = function()
+                choose("image", "Choose a menu background picture")
+            end,
+        },
+        {
+            id = "video",
+            kind = "action",
+            label = "Choose a Video...",
+            description = "A video (WEBM; with the Enhanced Menus game update also MP4, MOV, MKV, AVI and others, "
+                .. "made ready with ffmpeg, which takes a minute). It loops without sound.",
+            run = function()
+                choose("movie", "Choose a menu background video")
+            end,
         },
     }
     if current and current.kind == "movie" then

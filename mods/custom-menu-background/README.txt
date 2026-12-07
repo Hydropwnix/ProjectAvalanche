@@ -19,11 +19,11 @@ USING IT
   Options -> Mods -> Custom Menu Background (Y there gives the menu a key, like the old F3).
     Background                 the name of the one in use, with a small look at it (a video's still
                                needs the Enhanced Menus v2 game update and ffmpeg)
-    Choose Image/Video...      a PNG or JPG picture, or a WEBM video (loops silently). MP4, MOV, MKV,
-                               AVI, WMV and others work too with the Enhanced Menus v2 game update and
-                               ffmpeg installed (PowerShell: winget install ffmpeg): the game makes them
-                               ready itself (their first two minutes, up to 1920 x 1080), which takes a
-                               minute or so. Without the game update, pictures only here.
+    Choose a Picture...        a PNG or JPG picture
+    Choose a Video...          a WEBM video (loops silently). MP4, MOV, MKV, AVI, WMV and others work
+                               too with the Enhanced Menus v2 game update and ffmpeg installed
+                               (PowerShell: winget install ffmpeg): the game makes them ready itself
+                               (their first two minutes, up to 1920 x 1080), which takes a minute or so.
     Pause Video                (a video only) holds the video on its frame
     Default Background         the original back
     Saved Backgrounds          everything you've picked, to use again or delete
@@ -32,8 +32,8 @@ USING IT
 
 CHANGES
 ----------------------------------------------------------------------------------------------------
-  v2.1.0  MP4 and other video formats (with the Enhanced Menus v2 game update and ffmpeg). One
-          Choose Image/Video button; the Background row shows the name and a small look at it; Pause
+  v2.1.0  MP4 and other video formats (with the Enhanced Menus v2 game update and ffmpeg). The
+          Background row shows the name and a small look at it; Pause
           Video only with a video; no Open the pictures folder.
 
 CHANGES FROM v1.x
