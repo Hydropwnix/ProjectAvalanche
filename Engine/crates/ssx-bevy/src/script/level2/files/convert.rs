@@ -94,6 +94,38 @@ pub(super) fn shrink_picture(input: &Path, max: u32) -> Result<Option<PathBuf>, 
     Ok(Some(out))
 }
 
+/// A still of the video (a frame a second in, or its first), at most 384 wide, as a PNG to take as a picture,
+/// removed by the caller once taken.
+pub(super) fn still(input: &Path) -> Result<PathBuf, String> {
+    let ffmpeg = find_ffmpeg().ok_or("no ffmpeg for the video's still")?;
+    let dir = std::env::temp_dir().join(WORK);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("no folder for the still ({})", e.kind()))?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let out = dir.join(format!("{}-{stamp}.png", std::process::id()));
+    for at in [&["-ss", "1"][..], &[][..]] {
+        let _ = std::fs::remove_file(&out);
+        let done = quiet(
+            Command::new(&ffmpeg)
+                .args(["-y", "-hide_banner", "-nostdin", "-loglevel", "error"])
+                .args(at)
+                .arg("-i")
+                .arg(input)
+                .args(["-frames:v", "1", "-vf", "scale='min(384,iw)':-2"])
+                .arg(&out)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .status()
+        .is_ok_and(|s| s.success());
+        if done && std::fs::metadata(&out).is_ok_and(|m| m.len() > 0) {
+            return Ok(out);
+        }
+    }
+    let _ = std::fs::remove_file(&out);
+    Err("ffmpeg made no still of the video".into())
+}
+
 fn quiet(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {

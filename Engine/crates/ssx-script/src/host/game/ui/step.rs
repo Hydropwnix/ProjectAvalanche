@@ -134,7 +134,7 @@ impl ScriptHost {
         if !(w.game.ui.changed && due) {
             return;
         }
-        let names: BTreeSet<&String> = w.game.ui.menus.keys().chain(&pages).collect();
+        let names: BTreeSet<&String> = w.game.ui.menus.keys().chain(&pages).chain(&w.game.ui.hidden).collect();
         let list = names
             .into_iter()
             .filter_map(|name| {
@@ -149,7 +149,8 @@ impl ScriptHost {
                     }
                     menu
                 });
-                Some(MenuOrder { package: name.clone(), title: p.title.clone(), about: p.about.clone(), menu })
+                let hidden = w.game.ui.hidden.contains(name);
+                Some(MenuOrder { package: name.clone(), title: p.title.clone(), about: p.about.clone(), menu, hidden })
             })
             .collect();
         w.game.orders.ui.menus = Some(list);

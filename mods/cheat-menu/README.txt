@@ -57,6 +57,11 @@ SETTINGS (resource.toml)
                  select, back. Leave it out for F1 / L3 and the arrows.
 
 
+CREDITS
+----------------------------------------------------------------------------------------------------
+  Controller button icons: Button Icons and Controls by Zacksly (CC BY 3.0 Licensed | zacksly.itch.io),
+  modified: cut from the pack's sheets and resized.
+
 CHANGES
 ----------------------------------------------------------------------------------------------------
   v2.1.0  The drawn window of v1.x is back (F1 / L3, with Enhanced Menus v2), with every setting of

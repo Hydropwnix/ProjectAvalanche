@@ -1,5 +1,6 @@
 mod check;
 mod convert;
+mod preview;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -57,6 +58,8 @@ pub(crate) struct Files {
     dirty: BTreeSet<String>,
     sent: BTreeMap<String, BTreeMap<String, Option<u64>>>,
     paused: Option<String>,
+    /// The videos in use whose still was asked for (the Enhanced Menus game update: see files/preview.rs).
+    previews: BTreeSet<(String, String)>,
 }
 
 impl Default for Files {
@@ -75,6 +78,7 @@ impl Default for Files {
             dirty: BTreeSet::new(),
             sent: BTreeMap::new(),
             paused: None,
+            previews: BTreeSet::new(),
         }
     }
 }
@@ -120,7 +124,29 @@ impl Files {
         self.opens.clear();
     }
 
+    /// A still for each video in use that has none (one picked before the Enhanced Menus game update made them).
+    fn ask_previews(&mut self) {
+        for (package, set) in &self.sets {
+            for from in set.values() {
+                let OverrideFrom::User { kind: FileKind::Movie, file } = from else { continue };
+                let movie = file.rsplit_once('.').map_or(file.as_str(), |(s, _)| s).to_string();
+                if !self.previews.insert((package.clone(), movie.clone())) {
+                    continue;
+                }
+                let (root, package) = (self.root.clone(), package.clone());
+                let _ = std::thread::Builder::new().name("ssx_video_still".into()).spawn(move || {
+                    match preview::ensure(&root, &package, &movie) {
+                        Ok(true) => info!("scripts: {package}: a still of the video {movie} made"),
+                        Ok(false) => {}
+                        Err(why) => info!("scripts: {package}: no still of the video {movie} ({why})"),
+                    }
+                });
+            }
+        }
+    }
+
     fn sync_overrides(&mut self, views: &super::view::Views) {
+        self.ask_previews();
         let Some(content) = self.content.clone() else { return };
         let packages: BTreeSet<String> = self.sets.keys().chain(&self.dirty).cloned().collect();
         for package in packages {
@@ -305,7 +331,17 @@ fn start(
     order: PickOrder,
     window: Option<&RawHandleWrapper>,
 ) -> Result<Receiver<PickResult>, String> {
-    let mut dialog = rfd::FileDialog::new().add_filter(filter_name(order.kind), &check::picked_extensions(order.kind));
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(also) = order.also {
+        // (the Enhanced Menus game update: one dialog for two kinds, both offered together first)
+        let both: Vec<&str> =
+            check::picked_extensions(order.kind).into_iter().chain(check::picked_extensions(also)).collect();
+        dialog = dialog.add_filter(format!("{} and {}", order.kind.name(), also.name()), &both).add_filter(
+            filter_name(also),
+            &check::picked_extensions(also),
+        );
+    }
+    dialog = dialog.add_filter(filter_name(order.kind), &check::picked_extensions(order.kind));
     if !order.title.is_empty() {
         dialog = dialog.set_title(format!("{}: {}", order.package, order.title));
     } else {
@@ -332,8 +368,20 @@ fn start(
         .spawn(move || {
             let result = match dialog.pick_file() {
                 None => Err("the player chose no file".into()),
-                Some(path) => check::take(&root, &order.package, order.kind, &path),
+                Some(path) => {
+                    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+                    let kind = match order.also {
+                        Some(also) if check::picked_extensions(also).contains(&ext.as_str()) => also,
+                        _ => order.kind,
+                    };
+                    check::take(&root, &order.package, kind, &path)
+                }
             };
+            if let Ok((FileKind::Movie, name)) = &result
+                && let Err(why) = preview::ensure(&root, &order.package, name)
+            {
+                info!("scripts: {}: no still of the video {name} ({why})", order.package);
+            }
             let _ = tx.send(result);
         })
         .map_err(|e| format!("no thread for the dialog ({e})"))?;

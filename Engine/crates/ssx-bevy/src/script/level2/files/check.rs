@@ -52,7 +52,7 @@ pub(super) fn take(root: &Path, package: &str, kind: FileKind, path: &Path) -> R
     take_as(root, package, kind, path, &ext, stem)
 }
 
-fn take_as(
+pub(super) fn take_as(
     root: &Path,
     package: &str,
     kind: FileKind,

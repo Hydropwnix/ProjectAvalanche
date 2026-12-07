@@ -53,6 +53,11 @@ KEYS (Options -> Mods page, plain game)
   Play / pause, next and previous are on the Controls page (suggested F6, F8, F7).
 
 
+CREDITS
+----------------------------------------------------------------------------------------------------
+  Controller button icons: Button Icons and Controls by Zacksly (CC BY 3.0 Licensed | zacksly.itch.io),
+  modified: cut from the pack's sheets and resized.
+
 CHANGES
 ----------------------------------------------------------------------------------------------------
   v3.1.0
@@ -63,3 +68,5 @@ CHANGES
   - No bulk import: add songs one at a time, or drop them in the folder.
   - Deleting one of your songs deletes it for good (its file too), not into Removed songs.
   - A taller window: the settings fit without scrolling. The now-playing pop-up sits further right.
+  - Add Songs is gone from the settings (drop songs in the folder: Open Songs Folder). With the game
+    update the player leaves Options -> Mods: everything is in its own window.

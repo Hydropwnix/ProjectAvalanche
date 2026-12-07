@@ -1220,9 +1220,9 @@ local function arrowGlyph(cx: number, cy: number, n: number, dir: string, color:
     end
 end
 
--- The controller's buttons and the keyboard's arrow keys as pictures in the style of the game's own button icons (a
--- white ring, its letter in it; `icons/btn_*.png`): which picture, and how much of its width the picture's drawing
--- takes (its ring or its shape; the rest is clear around it).
+-- The controller's buttons and the keyboard's keys as pictures (`icons/btn_*.png`, the music player's; the controller's
+-- are Zacksly's "Xbox Series" / "PS5 Button Icons and Controls", CC BY 3.0, zacksly.itch.io): which picture, and how
+-- much of its width the picture's drawing takes (its ring or its shape; the rest is clear around it).
 local BUTTON_ICONS: { [string]: { name: string, wide: number, fill: number } } = {
     dp_up = { name = "btn_dpad", wide = 1, fill = 0.68 },
     dp_down = { name = "btn_dpad", wide = 1, fill = 0.68 },
@@ -1264,7 +1264,8 @@ local buttonIconsOk = true
 -- for; not there (an older package), the Xbox's.
 local PS_ICONS: { [string]: string } = {
     pad_a = "btn_ps_cross", pad_b = "btn_ps_circle", pad_x = "btn_ps_square", pad_y = "btn_ps_triangle",
-    pad_lb = "btn_ps_l1", pad_rb = "btn_ps_r1",
+    pad_lb = "btn_ps_l1", pad_rb = "btn_ps_r1", pad_ls = "btn_ps_l3", pad_rs = "btn_ps_r3", dp_up = "btn_ps_dpad",
+    dp_down = "btn_ps_dpad", dp_left = "btn_ps_dpad", dp_right = "btn_ps_dpad",
 }
 local psIconsOk = true
 
@@ -1474,8 +1475,10 @@ function Menu:drawHints(y: number): number
         total += widths[i]
     end
     total += gap * math.max(#list - 1, 0)
-    local f = math.min(0.85, (W - px(8)) / math.max(total, 1))
-    local x = X + px(4)
+    -- (as large as the music player's, up to 1.15 times, set to the window's right edge as its are and reaching
+    -- past the window's left edge when the narrower window has no room for them)
+    local f = math.min(1.15, (W + px(140)) / math.max(total, 1))
+    local x = X + W - px(4) - total * f
     for i, e in ipairs(list) do
         hint(x, y, e.keys, e.label, f, true)
         x += widths[i] * f + gap * f

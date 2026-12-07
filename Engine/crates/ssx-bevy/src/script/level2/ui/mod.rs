@@ -179,6 +179,9 @@ impl Menus {
         let mut menus: Vec<Menu> = Vec::new();
         for name in names {
             let order = self.host.iter().find(|o| o.package == name);
+            if order.is_some_and(|o| o.hidden) {
+                continue; // (`ui.hideFromMods`: a menu of its own instead)
+            }
             let pv = self.pages.iter().find(|p| p.package == name);
             let actions = controls.iter().find(|(p, ..)| p == name);
             let (shown, about) = match (order, pv, actions) {

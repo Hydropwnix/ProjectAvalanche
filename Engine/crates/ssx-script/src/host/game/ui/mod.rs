@@ -68,6 +68,8 @@ pub struct MenuOrder {
     pub title: String,
     pub about: String,
     pub menu: Option<Menu>,
+    /// Left out of the Options > Mods list (`ui.hideFromMods`).
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +115,8 @@ pub(crate) struct PackageMenu {
 #[derive(Default)]
 pub(crate) struct UiState {
     pub menus: BTreeMap<String, PackageMenu>,
+    /// The packages left out of the Mods list (`ui.hideFromMods`).
+    pub hidden: BTreeSet<String>,
     pub changed: bool,
     pub sent_at: Option<Duration>,
     pub sent_pages: BTreeSet<String>,

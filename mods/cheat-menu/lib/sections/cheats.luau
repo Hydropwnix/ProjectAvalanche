@@ -214,36 +214,36 @@ return function(settings)
                 return true
             end,
         })
-        add(toggle("credits.neverSpent", "Infinite credits",
+        add(toggle("credits.neverSpent", "Infinite Credits",
             "Buying never takes credits from your bank; credits you earn are still added"))
 
         add({ kind = "header", text = "Runs" })
-        add(toggle("rewinds.unlimited", "Unlimited rewind",
+        add(toggle("rewinds.unlimited", "Unlimited Rewind",
             "Rewind as often as you like in a run (how far back it goes: Rewind length)"))
-        add(choice("rewinds.history", "Rewind length", "How far back a rewind reaches: the game's 15 seconds up to 10 minutes",
+        add(choice("rewinds.history", "Rewind Length", "How far back a rewind reaches: the game's 15 seconds up to 10 minutes",
             HISTORIES, seconds))
-        add(choice("rewinds.heldSpeed", "Rewind speed", "How fast a held rewind goes back, against the game's own speed",
+        add(choice("rewinds.heldSpeed", "Rewind Speed", "How fast a held rewind goes back, against the game's own speed",
             SPEEDS, function(x)
                 return string.format("x%d", x)
             end))
-        add(toggle("mods.kept", "Keep mods after a run",
+        add(toggle("mods.kept", "Keep Mods",
             "The mods you equip for a run stay equipped and in your inventory instead of being used up"))
-        add(toggle("gear.neverWears", "Unlimited gear",
+        add(toggle("gear.neverWears", "Unlimited Gear",
             "Wingsuit, ice axe, armour, head lamp, pulse goggles and oxygen never run out"))
 
         add({ kind = "header", text = "Store" })
-        add(choice("store.rarityFloor", "Lowest rarity", "The stores only stock gear of this rarity or better",
+        add(choice("store.rarityFloor", "Rarity", "The stores only stock gear of this rarity or better",
             { 0, 1, 2, 3, 4 }, function(i)
                 return RARITIES[i + 1]
             end))
 
-        add({ kind = "header", text = "Rider levels" })
+        add({ kind = "header", text = "Rider Levels" })
         add({
             kind = "choice",
             text = "Rider",
             desc = "The rider whose level to change, or all of them (Enter opens the list)",
             options = function()
-                local names = { "All riders" }
+                local names = { "All Riders" }
                 for _, r in ipairs(riders()) do
                     table.insert(names, riderName(r))
                 end

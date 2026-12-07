@@ -26,6 +26,15 @@ local Menu = require("lib/menu")
 local Format = require("lib/format")
 local Library = require("lib/songs")
 
+-- Everything the Options > Mods page held is in the player's own window: the package leaves the Mods list (a game
+-- update without `ui.hideFromMods` keeps it there).
+do
+    local hide = (ui :: any).hideFromMods
+    if typeof(hide) == "function" then
+        pcall(hide)
+    end
+end
+
 local function setting(name: string, fallback)
     local v = get(name)
     if v == nil then
@@ -2132,7 +2141,7 @@ menu:register({
         table.insert(items, { kind = "header", text = "Settings" })
         table.insert(items, {
             kind = "action",
-            text = "Sort songs",
+            text = "Sort Songs",
             value = function()
                 return SORT_NAMES[sortBy]
             end,
@@ -2164,9 +2173,9 @@ menu:register({
                 end
                 m:refresh()
             end))
-        table.insert(items, toggle("Pop-ups in runs", "The \"now playing\" card when a song starts while you ride",
+        table.insert(items, toggle("Pop-Ups In Runs", "The \"now playing\" card when a song starts while you ride",
             function() return popupsInRun end, function(v) popupsInRun = v; remember("popups_in_run", v) end))
-        table.insert(items, toggle("Event playlists",
+        table.insert(items, toggle("Event Playlists",
             "RACE IT! / TRICK IT! / SURVIVE IT! playlists play in their runs; the menus pick up where they left off",
             function() return eventMusic end,
             function(v)
@@ -2184,7 +2193,7 @@ menu:register({
                 end
                 m:refresh()
             end))
-        table.insert(items, toggle("Game soundtrack", "On: the game's songs too. Off: only yours (the player takes over).",
+        table.insert(items, toggle("Game Soundtrack", "On: the game's songs too. Off: only yours (the player takes over).",
             function() return gameSoundtrack end,
             function(v)
                 gameSoundtrack = v
@@ -2194,7 +2203,7 @@ menu:register({
                     start(m, nextSong(mine))
                 end
             end))
-        table.insert(items, toggle("Menu music", if fullPlayer
+        table.insert(items, toggle("Menu Music", if fullPlayer
                 then "On: the game's own music in the menus. Off: your songs play there instead."
                 else "Needs music-player.patch in the game build",
             function() return gameMenuMusic end,
@@ -2224,21 +2233,7 @@ menu:register({
             end))
         table.insert(items, {
             kind = "action",
-            text = "Add songs...",
-            desc = "Pick a song on this PC (MP3, M4A, OGG, FLAC, WAV): the game keeps a copy in the songs folder",
-            run = function(mm)
-                Compat.addSongs(function(id: string?, err: string?)
-                    if id then
-                        mm:say("Added: it's in the list in a moment")
-                    elseif err and not string.find(err, "chose no file", 1, true) then
-                        mm:warn(err)
-                    end
-                end)
-            end,
-        })
-        table.insert(items, {
-            kind = "action",
-            text = "Open songs folder",
+            text = "Open Songs Folder",
             desc = if openFolder ~= nil
                 then (songsFolder or "Shows your songs folder in Explorer")
                 else "Needs open-folder.patch in the game build",
@@ -2260,7 +2255,7 @@ menu:register({
                 kind = "page",
                 page = "removed",
                 text = function()
-                    return "Removed songs (" .. #gone .. ")"
+                    return "Removed Songs (" .. #gone .. ")"
                 end,
                 desc = "Songs you removed with DEL; pick one to put it back",
             })
@@ -2477,7 +2472,7 @@ end
 
 menu:register({
     id = "removed",
-    title = "Removed songs",
+    title = "Removed Songs",
     subtitle = "Pick a song to restore it or delete it for good",
     build = function(m)
         local items = {}
