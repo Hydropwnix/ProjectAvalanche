@@ -5608,6 +5608,20 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
                     }
                 }
             }
+        } else if let (Some(suit), Some(board)) = (option("clipInstance_0"), option("clipInstance_1"))
+            && let (Some(sb), Some(bb)) = (
+                option_part(suit, "mcBackerContainer").and_then(|b| win(b)),
+                option_part(board, "mcBackerContainer").and_then(|b| win(b)),
+            )
+        {
+            // (no Gear option yet (a World Tour's first events): the Suit and the Board moved right by the shop
+            // button's width, a square as tall as the two of them, so it has its place beside them)
+            let spacing = (bb.y0 - sb.y1).max(0.0);
+            let dx = (bb.y1 - sb.y0) + spacing;
+            for (opt, b) in [(suit, sb), (board, bb)] {
+                moved.push((opt, dx, 0.0, 1.0, 1.0));
+                shifted.push((b.y0, b.y1, dx));
+            }
         }
         // (Start Run: from its left end as last seen plain, half the Mods option's length)
         static START_X0: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
@@ -7402,8 +7416,13 @@ fn highlighted_rider_portrait(lib: &Library, player: &Player, id: InstanceId, in
     let mut stack = vec![(id, 0usize)];
     while let Some((at, depth)) = stack.pop() {
         let Some(i) = player.get(at) else { continue };
-        let file = lib.movie(i.movie).path.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+        let path = lib.movie(i.movie).path.replace('\\', "/").to_ascii_lowercase();
+        let file = path.rsplit('/').next().unwrap_or("");
         if file.starts_with(&prefix) && file.ends_with(".dds") {
+            return true;
+        }
+        // (a rider not owned yet: the locked picture, `locked/psymon.dds`)
+        if path.contains("riderportraitslarge/locked/") && file.strip_suffix(".dds") == Some(name.as_str()) {
             return true;
         }
         if depth < 4
@@ -8540,10 +8559,17 @@ fn card_portrait_name(lib: &Library, player: &Player, id: InstanceId) -> Option<
     let mut stack = vec![(id, 0usize)];
     while let Some((at, depth)) = stack.pop() {
         let Some(i) = player.get(at) else { continue };
-        let file = lib.movie(i.movie).path.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+        let path = lib.movie(i.movie).path.replace('\\', "/").to_ascii_lowercase();
+        let file = path.rsplit('/').next().unwrap_or("");
         if file.ends_with(".dds")
             && (file.contains("_top") || file.contains("_bottom"))
             && let Some((name, _)) = file.split_once('_')
+        {
+            return Some(name.to_string());
+        }
+        // (a rider not owned yet: the locked picture, `locked/mac.dds`)
+        if path.contains("riderportraitslarge/locked/")
+            && let Some(name) = file.strip_suffix(".dds").filter(|n| !n.is_empty())
         {
             return Some(name.to_string());
         }
