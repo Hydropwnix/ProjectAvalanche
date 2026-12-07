@@ -974,9 +974,9 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
         // wheel, down (or A) onto the rows (Confirm, None), where A chooses. X no glow, B back; the bumpers or
         // triggers its strength anywhere)
         if menu.wheel.is_some() {
-            // (a piece's colour has a brightness slider under its wheel; a glow's not (always at full strength). The
-            // recent colours under them (`focus` 3 on): left and right between them (each shown on the 3-D rider as
-            // it's highlighted), A to take it)
+            // (the recent colours right under the wheel (`focus` 3 on): left and right between them (each shown on the
+            // 3-D rider as it's highlighted), A to take it. Under them a piece's colour has a brightness slider; a
+            // glow's not (always at full strength))
             // (a piece's has its finish's sliders under that too (gloss to matte, metal): `GLOSS_FOCUS`,
             // `METAL_FOCUS`)
             let slider = matches!(menu.part, FormPart::SuitWheel(..));
@@ -985,18 +985,19 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
             let recents = ssx_core::board_glow::recent();
             // (no favourite colours' row any more: taken out)
             let favourites: Vec<[u8; 3]> = Vec::new();
-            // (under the sliders: the recent colours, then the favourite ones, then the rows; each there only if it
-            // has any)
-            let first_favourite = if favourites.is_empty() { 2 } else { FAVOURITE_FOCUS };
+            // (under the wheel: the recent colours, then the favourite ones, then the sliders, then the rows; each
+            // there only if it has any)
+            let after_swatches = if slider { 1 } else { 2 };
+            let first_favourite = if favourites.is_empty() { after_swatches } else { FAVOURITE_FOCUS };
             let first_recent = if recents.is_empty() { first_favourite } else { 3 };
-            let after_wheel = if slider { 1 } else { first_recent };
-            let above_recents = match (slider, finishes) {
+            let above_recents = 0;
+            let above_favourites = if recents.is_empty() { above_recents } else { 3 };
+            let above_sliders = if favourites.is_empty() { above_favourites } else { FAVOURITE_FOCUS };
+            let above_rows = match (slider, finishes) {
                 (true, true) => METAL_FOCUS,
                 (true, false) => 1,
-                _ => 0,
+                _ => above_sliders,
             };
-            let above_favourites = if recents.is_empty() { above_recents } else { 3 };
-            let above_rows = if favourites.is_empty() { above_favourites } else { FAVOURITE_FOCUS };
             let wheel_colour = menu.wheel.map(|(h, s, b)| ssx_core::board_glow::from_hsv(h, s, if slider { b } else { 1.0 }));
             let finish_of = match menu.part {
                 FormPart::SuitWheel(p, r) => Some((p, r)),
@@ -1023,9 +1024,12 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 set_part_finish(look, p, r, f);
             };
             match (button, *focus) {
-                // (A on the chosen wheel or a slider under it: straight to Confirm (down still goes through the
-                // sliders and the recent colours))
-                (Button::DigitalOne, f) if f == WHEEL_ACTIVE || f == 1 || f == GLOSS_FOCUS || f == METAL_FOCUS => {
+                // (A on the chosen wheel: past the recent colours (down still reaches them), onto the sliders (a glow's
+                // none: onto Confirm); A on a slider: the next one, the last onto Confirm)
+                (Button::DigitalOne, WHEEL_ACTIVE) if slider => *focus = 1,
+                (Button::DigitalOne, 1) if finishes => *focus = GLOSS_FOCUS,
+                (Button::DigitalOne, f) if f == GLOSS_FOCUS => *focus = METAL_FOCUS,
+                (Button::DigitalOne, f) if f == WHEEL_ACTIVE || f == 1 || f == METAL_FOCUS => {
                     *focus = 2;
                     *cursor = confirm;
                 }
@@ -1035,7 +1039,7 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (Button::DpadUp, f) if f == METAL_FOCUS => *focus = GLOSS_FOCUS,
                 (Button::DpadDown, f) if f == GLOSS_FOCUS => *focus = METAL_FOCUS,
                 (Button::DpadDown, f) if f == METAL_FOCUS => {
-                    *focus = first_recent;
+                    *focus = 2;
                     *cursor = 0;
                 }
                 // (nothing highlighted (the mouse moved off): any key back onto the wheel)
@@ -1043,7 +1047,7 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 // (the wheel highlighted (not chosen): A chooses it (the keys then move its mark), down goes on past it)
                 (Button::DigitalOne, 0) => *focus = WHEEL_ACTIVE,
                 (Button::DpadDown, 0) => {
-                    *focus = after_wheel;
+                    *focus = first_recent;
                     *cursor = 0;
                 }
                 (Button::DpadUp | Button::DpadLeft | Button::DpadRight, 0) => moved = false,
@@ -1060,10 +1064,10 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 }
                 (Button::DpadLeft, 1) => *bright = (*bright - 0.015).max(0.0),
                 (Button::DpadRight, 1) => *bright = (*bright + 0.015).min(1.0),
-                (Button::DpadUp, 1) => *focus = 0,
+                (Button::DpadUp, 1) => *focus = above_sliders,
                 (Button::DpadDown, 1) if finishes => *focus = GLOSS_FOCUS,
                 (Button::DpadDown, 1) => {
-                    *focus = first_recent;
+                    *focus = 2;
                     *cursor = 0;
                 }
                 // (the recent colours)
@@ -1081,7 +1085,7 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 }
                 (Button::DpadUp, f) if is_favourite_focus(f) => *focus = above_favourites,
                 (Button::DpadDown, f) if is_favourite_focus(f) => {
-                    *focus = 2;
+                    *focus = after_swatches;
                     *cursor = 0;
                 }
                 (Button::DigitalOne, f) if is_recent(f) || is_favourite_focus(f) => {

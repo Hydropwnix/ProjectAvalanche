@@ -11613,8 +11613,8 @@ impl Renderer {
         // (and its strength's slider under it, named over it)
         let slider_h = (size * 0.8).round();
         let label_h = (head_size * 1.5).round();
-        // (a colour's brightness slider (a glow's none: always at full strength), then the recent colours, under the
-        // wheel)
+        // (the recent colours under the wheel, then a colour's brightness slider (a glow's none: always at full
+        // strength) under them)
         let finish = if wheel.is_some() { FINISH_SLIDERS.lock().ok().and_then(|f| *f) } else { None };
         let one_slider = label_h + slider_h + pad * 0.8;
         let slider_room = if glow_wheel { 0.0 } else { one_slider } + if finish.is_some() { one_slider * 2.0 } else { 0.0 };
@@ -11760,13 +11760,15 @@ impl Renderer {
                 }
             };
             let below = cy + rad + pad * 0.9;
+            // (the recent colours right under the wheel, the sliders under them)
+            let sliders_at = below + recent_room;
             // (the sliders as wide as the box less its padding (the recent colours' row), else as the wheel)
             let sl = (w * 0.5 - pad).max(rad);
             // (a colour's brightness: "Brightness" over a slider from black at its left to the colour at its right, a
             // handle where it's set)
             if !glow_wheel {
-                label(self, &mut layers, "Brightness", below + head_size);
-                let sy0 = below + label_h;
+                label(self, &mut layers, "Brightness", sliders_at + head_size);
+                let sy0 = sliders_at + label_h;
                 let bar = crisp(RectF::new(cx - sl, sy0, cx + sl, sy0 + slider_h * 0.55));
                 if r.y1 >= bar.y1 + slider_h * 0.3 {
                     gradient_bar(out, bar, [0.0, 0.0, 0.0], picked_rgb(hue, sat, 1.0), alpha);
@@ -11807,7 +11809,7 @@ impl Renderer {
                 };
                 // (the gloss: normal at its left to glossy at its right (its value 0 down to -1))
                 for (k, value) in [(-gloss).clamp(0.0, 1.0), metal].into_iter().enumerate() {
-                    let top = below + one_slider * (1 + k) as f32;
+                    let top = sliders_at + one_slider * (1 + k) as f32;
                     let base = top + head_size;
                     if k == 0 {
                         text_at(self, &mut layers, "Normal", cx - sl, base);
@@ -11890,10 +11892,10 @@ impl Renderer {
                 }
                 chips
             };
-            let top = below + slider_room;
+            let top = below;
             let kept = ssx_core::board_glow::RECENT_KEPT;
             let chips = swatch_row(self, &mut layers, "Recent", &recents, kept, top, 3, true);
-            let favourite_top = top + recent_room;
+            let favourite_top = sliders_at + slider_room;
             let favourite_focus = usize::from(FAVOURITE_FOCUS);
             let favourite_chips =
                 swatch_row(self, &mut layers, "Favorites", &favourites, 0, favourite_top, favourite_focus, false);
