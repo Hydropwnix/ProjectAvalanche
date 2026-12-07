@@ -63,7 +63,7 @@ There is no installer: you copy two things by hand (see 3).
       original file is never changed.
     - Pictures picked for a mod that are larger than the game takes (over 4096 on a side, a 5120 x 1440
       ultrawide wallpaper, say) are scaled down to fit, keeping their shape, instead of being refused.
-    - F1 reaches mods' own menus (a key given on the Mods list); a movie playing still takes it as
+    - F1 reaches mods' own menus (the Cheat Menu's F1 / L3 window); a movie playing still takes it as
       its skip.
 
   YOUR OWN MUSIC
@@ -168,7 +168,7 @@ There is no installer: you copy two things by hand (see 3).
 ----------------------------------------------------------------------------------------------------
   v2.1.0  Mods' songs keep a steady level, no longer turned down when the bass gets heavy; oversized
           pictures picked for a mod are scaled down instead of refused; F1 reaches mods' own menus
-          (a key given on the Mods list). The retro riders' portraits are back; a custom menu background
+          (the Cheat Menu's window). The retro riders' portraits are back; a custom menu background
           no longer has frost over it; infinite credits show the bank as the infinity sign and buy
           anything; rider levels can be lowered.
   v2.0.0  For Project Avalanche v0.4.3. No installer: the game update and the mod are copied by hand.

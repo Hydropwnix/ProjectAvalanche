@@ -305,10 +305,14 @@ fn centre_signs(paras: &[Paragraph], glyphs: &mut [PlacedGlyph]) {
             g.scale *= SIGN_SCALE;
             g.ink_right *= SIGN_SCALE;
             g.advance *= SIGN_SCALE;
-            g.x += if before.is_some() { em * SIGN_GAP_EM } else { -(grown + em * SIGN_GAP_EM) };
+            let shift = if before.is_some() { em * SIGN_GAP_EM } else { -(grown + em * SIGN_GAP_EM) };
+            g.x += shift;
+            g.nudge[0] += shift / g.scale;
         }
         if let (Some(t), Some(c)) = (target, centre(&glyphs[i])) {
-            glyphs[i].y += t - c;
+            let g = &mut glyphs[i];
+            g.y += t - c;
+            g.nudge[1] += (t - c) / g.scale;
         }
     }
 }
@@ -335,6 +339,9 @@ pub struct PlacedGlyph {
     pub entry: u32,
     pub dx: f32,
     pub dy: f32,
+    /// A move off the glyph's place in the line, in its font's units (times `scale`): the infinity sign centred on the
+    /// symbol beside it (`centre_signs`), kept when the line is placed again (`place`, after a field's resize).
+    pub nudge: [f32; 2],
     pub missing: bool,
     pub faux_bold: bool,
     pub faux_italic: bool,
@@ -364,6 +371,7 @@ impl PlacedGlyph {
             entry,
             dx: 0.0,
             dy: 0.0,
+            nudge: [0.0; 2],
             missing: index.is_none(),
             faux_bold: false,
             faux_italic: false,
@@ -435,8 +443,8 @@ pub fn place(l: &mut TextLayout) {
         if let Some(&p) = pens.get(line).and_then(|p| p.get(g.entry as usize)) {
             g.dx = p as f32;
         }
-        g.x = x0 + r.x as f32 + g.dx;
-        g.y = y0 + r.y as f32 + r.baseline as f32 - g.dy;
+        g.x = x0 + r.x as f32 + g.dx + g.nudge[0] * g.scale;
+        g.y = y0 + r.y as f32 + r.baseline as f32 - g.dy + g.nudge[1] * g.scale;
     }
     l.lines = l.rows.len();
     l.line_boxes = l.rows.iter().map(|r| (r.y as f32, r.height as f32)).collect();
