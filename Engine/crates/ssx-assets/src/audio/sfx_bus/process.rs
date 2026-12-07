@@ -1,5 +1,64 @@
 use super::*;
 
+/// SSX_AUDIO_DYNAMICS=1: once a second, how far each compressor and limiter of the graph pulled its voice down (the
+/// most, in dB, by the peak before and after it), for the voices it pulled down by more than half a dB.
+mod dyn_log {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("SSX_AUDIO_DYNAMICS").is_some_and(|v| v != "0"))
+    }
+
+    pub(super) fn peak(buf: &[Vec<f32>]) -> f32 {
+        if !on() {
+            return 0.0;
+        }
+        BEFORE.with(|b| b.set(buf.iter().flatten().map(|x| f64::from(x * x)).sum()));
+        buf.iter().flatten().fold(0.0f32, |m, x| m.max(x.abs()))
+    }
+
+    thread_local! {
+        static SEEN: std::cell::RefCell<(HashMap<String, (f32, f32, bool, f64, f64)>, Option<std::time::Instant>)> =
+            std::cell::RefCell::new((HashMap::new(), None));
+        static BEFORE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    }
+
+    fn energy_before() -> f64 {
+        BEFORE.with(std::cell::Cell::get)
+    }
+
+    pub(super) fn note(voice: &str, at: usize, kind: &str, threshold: f64, before: f32, buf: &[Vec<f32>], side: bool) {
+        if !on() || before < 1e-4 {
+            return;
+        }
+        let e_in = energy_before();
+        let after = peak(buf);
+        let db = 20.0 * (after.max(1e-9) / before).log10();
+        let e_out = energy_before();
+        SEEN.with(|s| {
+            let mut s = s.borrow_mut();
+            let e = s.0.entry(format!("{voice} #{at} {kind} thr {threshold:.1} dB")).or_insert((0.0, 0.0, false, 0.0, 0.0));
+            e.0 = e.0.min(db);
+            e.1 = e.1.max(20.0 * before.log10());
+            e.2 |= side;
+            e.3 += e_in;
+            e.4 += e_out;
+            let now = std::time::Instant::now();
+            if s.1.is_none_or(|t| now.duration_since(t).as_secs_f32() >= 1.0) {
+                s.1 = Some(now);
+                let mut lines: Vec<_> = s.0.drain().filter(|(_, (db, ..))| *db < -0.5).collect();
+                lines.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+                for (k, (db, inp, side, ei, eo)) in lines {
+                    let avg = 10.0 * (eo.max(1e-12) / ei.max(1e-12)).log10();
+                    ssx_core::eprintln!("audio dynamics: {k}: {db:.1} dB at most, {avg:.1} dB on average (input peak {inp:.1} dBFS, rms {:.1} dBFS){}", 10.0 * (ei / (48000.0 * 2.0)).max(1e-12).log10(), if side { ", sidechain" } else { "" });
+                }
+            }
+        });
+    }
+}
+
 fn matrix_mix(buf: &[Vec<f32>], gains: &[[f32; 8]], last: &mut Vec<[f32; 8]>, outputs: usize) -> Vec<Vec<f32>> {
     if last.len() != gains.len() {
         *last = gains.to_vec();
@@ -23,6 +82,14 @@ fn matrix_mix(buf: &[Vec<f32>], gains: &[[f32; 8]], last: &mut Vec<[f32; 8]>, ou
     );
     *last = gains.to_vec();
     out
+}
+
+/// A player's song through a music bus's compressor: its attack and release, in seconds (see Graph::script_song).
+const SCRIPT_SONG_ATTACK: f64 = 1.0;
+const SCRIPT_SONG_RELEASE: f64 = 4.0;
+
+fn music_bus(voice: &str) -> bool {
+    voice.to_ascii_lowercase().contains("music")
 }
 
 impl Graph {
@@ -214,8 +281,6 @@ impl Graph {
                     &mut buf,
                 ),
                 Stage::Compressor { state, side } => {
-                    let setup =
-                        dsp::CompressorSetup::new(p.attrs[0], p.attrs[1], p.attrs[2], p.attrs[3], p.attrs[4] as i32);
                     let mut sc = None;
                     if let Some(a) = *side {
                         let acc = &mut self.accs[a];
@@ -225,14 +290,26 @@ impl Graph {
                             (acc.fed, acc.dirty) = (false, false);
                         }
                     }
+                    // (a player's song on a music bus, not ducked by another bus now: the same threshold and ratio,
+                    // its attack and release slowed to a leveller's, so the song's beats no longer pull it down)
+                    let (attack, release) = if self.script_song && sc.is_none() && music_bus(&v.name) {
+                        (SCRIPT_SONG_ATTACK.max(p.attrs[2]), SCRIPT_SONG_RELEASE.max(p.attrs[3]))
+                    } else {
+                        (p.attrs[2], p.attrs[3])
+                    };
+                    let setup = dsp::CompressorSetup::new(p.attrs[0], p.attrs[1], attack, release, p.attrs[4] as i32);
+                    let peak = dyn_log::peak(&buf);
                     state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref());
+                    dyn_log::note(&v.name, i, "Co10", p.attrs[0], peak, &buf, sc.is_some());
                     still &= state.settled;
                 }
                 Stage::Limiter(state) => {
                     let release = p.attrs.get(1).copied().unwrap_or(0.1).clamp(0.0, 10.0);
                     let mode = p.attrs.get(2).copied().unwrap_or(1.0) as i32;
                     let setup = dsp::CompressorSetup::new(p.attrs[0], 10.0, 0.05, release, mode);
+                    let peak = dyn_log::peak(&buf);
                     state.process(p.attrs[0], 10.0, &setup, &mut buf, None);
+                    dyn_log::note(&v.name, i, "Li10", p.attrs[0], peak, &buf, false);
                     still &= state.settled;
                 }
                 Stage::Clip => dsp::distortion_clip(p.attrs[0], &mut buf),

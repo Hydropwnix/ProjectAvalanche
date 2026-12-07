@@ -1,10 +1,12 @@
 ====================================================================================================
-   CHEAT MENU   v2.0.0   for Project Avalanche v0.4.3 (SSX 2012 on PC)
+   CHEAT MENU   v2.1.0   for Project Avalanche v0.4.3 (SSX 2012 on PC)
    by Hydropwnix
 ====================================================================================================
 
-Single-player cheats in a menu of the game's own: credits, rewinds, mods, gear, the store and rider
-levels. No game update, installer or .bat/.sh file: v0.4.3's Script API level 2 does it all.
+Single-player cheats: credits, rewinds, mods, gear, the store and rider levels.
+
+With the Enhanced Menus v2 game update it is the drawn cheat menu window of v1.x again: F1 or the
+left stick's click (L3) opens it. Without the update it is a page of the game's own Options -> Mods.
 
 
 INSTALL
@@ -13,15 +15,20 @@ INSTALL
   the first time: it changes your profile (credits, rider levels) and the game's rules in single
   player (your runs are marked as modded).
 
-  If you had v1.x: uninstall it first, and put back the original avalanche-game.exe (verify the files
-  in the launcher). v2.0.0 needs the plain v0.4.3 game.
+  For the drawn window, install the Enhanced Menus v2 game update too (its own README).
 
 
 OPENING IT
 ----------------------------------------------------------------------------------------------------
-  Options -> Mods -> Cheat Menu, or Mods in the pause menu during a run.
-  To get a key back (the old F1 / L3): on the Mods list, highlight Cheat Menu and press Y, then press
-  the key or pad button you want.
+  With Enhanced Menus v2:
+    F1 on the keyboard, or the left stick's click (L3) on a gamepad, in the menus. In a run the
+    keyboard opens it any time; the gamepad opens it when the run is paused (so a stray click
+    can't pop it up mid-ride). It doesn't open online.
+    Arrows (or the D-pad) move and change, Enter (A) selects, Backspace (B) goes back. The mouse
+    works too. F1 / L3 closes it.
+
+  Without it:
+    Options -> Mods -> Cheat Menu, or Mods in the pause menu during a run.
 
 
 WHAT'S IN IT
@@ -29,15 +36,28 @@ WHAT'S IN IT
   CREDITS        Set your bank (up to 999,979,999). Infinite credits: buying never takes credits.
   RUNS           Unlimited rewind; rewind length from 15 s to 10 min; held rewind speed up to 6x;
                  keep mods after a run; unlimited gear (wingsuit, ice axe, armour, head lamp, pulse
-                 goggles, oxygen); the store's lowest rarity.
+                 goggles, oxygen).
+  STORE          The stores' lowest rarity.
   RIDER LEVELS   One rider or all of them, level 1 to 15.
 
-  The switches are remembered and put back every time the game starts. Credits and levels change in
-  the menus only, not during a run or online; the game turns the switches off online and the mod puts
-  them back when you leave.
+  The switches are remembered (the window and the Options page share them) and put back every time
+  the game starts. Credits and levels change in the menus only, not during a run or online; the
+  game turns the switches off online and the mod puts them back when you leave.
+
+  The game reads your profile for a few seconds after it starts: until then the window says
+  "Reading your profile...".
 
 
-CHANGES FROM v1.x
+SETTINGS (resource.toml)
 ----------------------------------------------------------------------------------------------------
-  - A native menu page instead of the overlay; you choose its key in Options -> Mods.
-  - Levels stop at 15 (the game's limit for scripts) and unlimited gear is one switch for all gear.
+  menu_scale     The window's size: 0.7 is 70% of the game's full-size screens (0.3 to 1.5).
+  [settings.keys] (optional) Your own keys, as v1.x had them: toggle, up, down, decrease, increase,
+                 select, back. Leave it out for F1 / L3 and the arrows.
+
+
+CHANGES
+----------------------------------------------------------------------------------------------------
+  v2.1.0  The drawn window of v1.x is back (F1 / L3, with Enhanced Menus v2), with every setting of
+          v2.0's page. Without the update, the Options -> Mods page as in v2.0.
+  v2.0.0  A native menu page for v0.4.3; levels stop at 15 (the game's limit for scripts) and
+          unlimited gear is one switch for all gear.

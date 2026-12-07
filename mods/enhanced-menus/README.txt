@@ -1,5 +1,5 @@
 ====================================================================================================
-   ENHANCED MENUS   v2.0.0   for Project Avalanche v0.4.3 (SSX 2012 on PC)
+   ENHANCED MENUS   v2.1.0   for Project Avalanche v0.4.3 (SSX 2012 on PC)
    by Hydropwnix
 ====================================================================================================
 
@@ -61,6 +61,15 @@ There is no installer: you copy two things by hand (see 3).
       just WebM: the game converts them with ffmpeg, if it's installed (PowerShell: winget install
       ffmpeg). The first two minutes are kept, at most 1920 x 1080 and 60 fps, without sound. Your
       original file is never changed.
+    - Pictures picked for a mod that are larger than the game takes (over 4096 on a side, a 5120 x 1440
+      ultrawide wallpaper, say) are scaled down to fit, keeping their shape, instead of being refused.
+    - F1 reaches mods' own menus (the Cheat Menu's F1 / L3 window); a movie playing still takes it as
+      its skip.
+
+  YOUR OWN MUSIC
+    - Songs played by a mod (the Custom Music Player) no longer get quieter on every bass hit: the
+      game's music compressor levels them slowly instead of pumping with the beat. The game's own songs
+      sound as before.
 
   TEST PEAK (Hidden Maps)
     - In Explore -> Rockies, between Mount Robson and Extinguisher Tower: the developers' test drops down
@@ -157,6 +166,8 @@ There is no installer: you copy two things by hand (see 3).
 
 6. CHANGES
 ----------------------------------------------------------------------------------------------------
+  v2.1.0  Mods' songs no longer pump with the bass; oversized pictures picked for a mod are scaled
+          down instead of refused; F1 reaches mods' own menus (the Cheat Menu's window).
   v2.0.0  For Project Avalanche v0.4.3. No installer: the game update and the mod are copied by hand.
           The menus' music and background options moved out (Custom Music Player and Custom Menu
           Background do them on v0.4.3's own mod support). Mods' own menus get the menu keys and the

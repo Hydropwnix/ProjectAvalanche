@@ -10,6 +10,8 @@ pub const BINDABLE: &[&str] = &[
     "pad_x", "pad_y", "pad_lb", "pad_rb", "pad_view", "pad_menu", "pad_ls", "pad_rs", "a", "c", "d", "e", "f", "g", "h",
     "i", "j", "k", "l", "n", "q", "r", "s", "t", "v", "w", "x", "y", "z", "space", "mouse1", "mouse2", "mouse3",
     "wheel_up", "wheel_dn",
+    // (and F1, the cheat menu's key before v0.4.3: a movie playing still takes it as its skip)
+    "f1",
 ];
 
 /// The keys the game reads too: a script still sees them, and the game does not while a package holds them
@@ -51,7 +53,6 @@ mod tests {
             assert!(seen.insert(*k), "{k} twice");
             assert!(!k.is_empty() && k.len() <= 8 && k.is_ascii(), "{k:?}");
             assert_ne!(*k, "f9", "the monitor's key");
-            assert_ne!(*k, "f1", "the movie skip");
         }
     }
 
@@ -60,7 +61,7 @@ mod tests {
         for (k, _) in READ_BY_THE_GAME {
             assert_eq!(bindable(k), None, "{k}");
         }
-        assert_eq!(BINDABLE.len(), 49 + 48);
+        assert_eq!(BINDABLE.len(), 49 + 48 + 1);
         assert_eq!(
             read_by_the_game("num_8").as_deref(),
             Some("\"num_8\" is not a key scripts may bind: the game reads Numpad 8 as the right stick (up) in a ride")

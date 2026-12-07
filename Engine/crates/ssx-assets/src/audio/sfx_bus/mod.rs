@@ -432,6 +432,9 @@ pub struct Graph {
     meter_attrs: Vec<(String, Vec<Vec<f64>>)>,
     profile: Option<std::collections::HashMap<String, (u64, u64)>>,
     rest: bool,
+    /// A song of a script (a player's own song) is playing: the music buses' compressors level it slowly rather
+    /// than on each beat (the game's songs were mixed for them; a loud song pumped, its bass pulling it down).
+    pub script_song: bool,
 }
 
 type Meter = std::collections::BTreeMap<String, (f64, usize, usize)>;
@@ -473,6 +476,7 @@ impl Graph {
             meter_attrs: meter_attrs(),
             profile: std::env::var("SSX_SFX_PROFILE").is_ok_and(|v| v == "1").then(Default::default),
             rest: !std::env::var("SSX_SFX_REST").is_ok_and(|v| matches!(v.as_str(), "off" | "0")),
+            script_song: false,
         };
         g.dac = g.accumulator(DAC, 1, 6);
         for m in &set.global.modules {

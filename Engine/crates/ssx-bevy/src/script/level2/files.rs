@@ -12,7 +12,7 @@ use ssx_assets::content::runtime::Generated;
 use ssx_content::ContentId;
 use ssx_content::runtime::OverrideFrom;
 use ssx_content::texture::Texture;
-use ssx_content::user::{FOLDER, FileKind, UserFolder, extensions};
+use ssx_content::user::{FOLDER, FileKind, UserFolder};
 use ssx_script::host::game::GameFrame;
 use ssx_script::host::game::files::{FilesOrders, FilesRoots, PickOrder, Picked};
 use ssx_ui::image::ImageData;

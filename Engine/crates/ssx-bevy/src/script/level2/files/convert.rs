@@ -53,6 +53,47 @@ pub(super) fn to_webm(input: &Path) -> Result<PathBuf, String> {
     Err(format!("the video couldn't be converted: {last}"))
 }
 
+/// The largest side a picture is read with to be scaled down (past it, refused as the game refuses it).
+const MAX_SOURCE_SIDE: u32 = 16_384;
+
+/// A picked picture with a side past `max`, scaled down to fit (its shape kept) into a PNG to take in its place,
+/// removed by the caller once taken; `None` when it fits as it is (or isn't a picture this can read: the game's own
+/// check then says why).
+pub(super) fn shrink_picture(input: &Path, max: u32) -> Result<Option<PathBuf>, String> {
+    let Ok(reader) = image::ImageReader::open(input).and_then(|r| r.with_guessed_format()) else { return Ok(None) };
+    let Ok((w, h)) = reader.into_dimensions() else { return Ok(None) };
+    if w <= max && h <= max {
+        return Ok(None);
+    }
+    if w > MAX_SOURCE_SIDE || h > MAX_SOURCE_SIDE {
+        return Err(format!("{w} × {h}: too large to scale down (at most {MAX_SOURCE_SIDE} on a side)"));
+    }
+    let mut reader = image::ImageReader::open(input)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(|e| format!("the picture cannot be read ({e})"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SOURCE_SIDE);
+    limits.max_image_height = Some(MAX_SOURCE_SIDE);
+    limits.max_alloc = Some(2 << 30);
+    reader.limits(limits);
+    let picture = reader.decode().map_err(|e| format!("the picture cannot be read ({e})"))?;
+    let k = f64::from(max) / f64::from(w.max(h));
+    let fit = |side: u32| ((f64::from(side) * k).round() as u32).clamp(1, max);
+    let (nw, nh) = (fit(w), fit(h));
+    info!("scripts: a picked picture of {w} × {h} scaled down to {nw} × {nh} (the game's pictures are at most {max})");
+    let shrunk = picture.resize_exact(nw, nh, image::imageops::FilterType::Lanczos3);
+    let dir = std::env::temp_dir().join(WORK);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("no folder for the picture ({})", e.kind()))?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let out = dir.join(format!("{}-{stamp}.png", std::process::id()));
+    let saved = if shrunk.color().has_alpha() { shrunk.to_rgba8().save(&out) } else { shrunk.to_rgb8().save(&out) };
+    if let Err(e) = saved {
+        let _ = std::fs::remove_file(&out);
+        return Err(format!("the scaled picture couldn't be written ({e})"));
+    }
+    Ok(Some(out))
+}
+
 fn quiet(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {

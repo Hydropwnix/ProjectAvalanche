@@ -78,9 +78,9 @@ fn hostile_picks_are_refused_and_leave_nothing() {
     let renamed = src.file("text.png", b"just some text, renamed to .png");
     let err = take(&root.0, "p", FileKind::Image, &renamed).unwrap_err();
     assert!(err.contains("named .png, but its content is"), "{err}");
-    let wide = src.file("wide.png", &png_rgba(4097, 1));
+    let wide = src.file("wide.png", &png_rgba(16_385, 1));
     let err = take(&root.0, "p", FileKind::Image, &wide).unwrap_err();
-    assert!(err.contains("4097"), "{err}");
+    assert!(err.contains("16385"), "{err}");
     let movie = src.file("clip.webm", b"\x1a\x45\xdf\xa3 not really a movie");
     let err = take(&root.0, "p", FileKind::Movie, &movie).unwrap_err();
     assert!(!err.is_empty());
@@ -131,4 +131,18 @@ fn a_picked_mp4_is_converted_to_an_av1_webm() {
         assert_eq!(take(&root.0, "bg", FileKind::Movie, &mp4), Ok((FileKind::Movie, "my_clip".to_string())));
         assert_eq!(entries(&root.0, "bg", "movie"), ["my_clip.webm"]);
     }
+}
+
+/// The Enhanced Menus game update: a picture wider than the game's 4096 (an ultrawide wallpaper) is scaled down to
+/// fit, its shape kept, rather than refused.
+#[test]
+fn an_oversized_picture_is_scaled_down_to_fit() {
+    let (src, root) = (Dir::new("wsrc"), Dir::new("wroot"));
+    let wide = src.file("Ultrawide.png", &png_rgba(5120, 1440));
+    assert_eq!(take(&root.0, "bg", FileKind::Image, &wide), Ok((FileKind::Image, "ultrawide".to_string())));
+    assert_eq!(entries(&root.0, "bg", "image"), ["ultrawide.png"]);
+    let (w, h) = image::image_dimensions(root.0.join("bg").join("image").join("ultrawide.png")).unwrap();
+    assert_eq!((w, h), (4096, 1152));
+    let fits = src.file("fits.png", &png_rgba(4096, 16));
+    assert_eq!(take(&root.0, "bg", FileKind::Image, &fits), Ok((FileKind::Image, "fits".to_string())));
 }

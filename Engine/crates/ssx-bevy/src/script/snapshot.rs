@@ -78,6 +78,8 @@ pub(in crate::script) const KEYS: &[(KeyCode, &str)] = &[
 /// The Enhanced Menus game update, for mods' own menus: the keyboard's other keys a script may bind (not keys a mod's
 /// action may suggest: the game's menus read them).
 const MENU_KEYBOARD: &[(KeyCode, &str)] = &[
+    // (F1: the cheat menu's key before v0.4.3; a movie playing still takes it as its skip)
+    (KeyCode::F1, "f1"),
     (KeyCode::Delete, "del"),
     (KeyCode::ArrowUp, "up"),
     (KeyCode::ArrowDown, "down"),

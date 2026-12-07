@@ -39,6 +39,16 @@ pub(super) fn take(root: &Path, package: &str, kind: FileKind, path: &Path) -> R
         let _ = std::fs::remove_file(&converted);
         return taken;
     }
+    // (the Enhanced Menus game update: a picture past the game's largest side (a 5120 x 1440 wallpaper) scaled down
+    // to fit, keeping its shape, rather than refused)
+    if kind == FileKind::Image && extensions(kind).contains(&ext.as_str()) {
+        let max = ssx_content::texture::Limits::default().max_side;
+        if let Some(shrunk) = super::convert::shrink_picture(path, max)? {
+            let taken = take_as(root, package, kind, &shrunk, "png", stem);
+            let _ = std::fs::remove_file(&shrunk);
+            return taken;
+        }
+    }
     take_as(root, package, kind, path, &ext, stem)
 }
 
