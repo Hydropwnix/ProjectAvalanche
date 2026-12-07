@@ -92,6 +92,8 @@ pub(crate) struct ScriptSong {
     position: u64,
     status: Arc<SongStatus>,
     tmp: Vec<f32>,
+    /// Its own level on the music bus (`with_trim`).
+    trim: f32,
 }
 
 fn step(fade: f32) -> f32 {
@@ -115,7 +117,14 @@ impl ScriptSong {
             position: from,
             status,
             tmp: Vec::new(),
+            trim: 1.0,
         }
+    }
+
+    /// The song's own level on the music bus (see `ssx_assets::sfx_bus::script_song_trim`).
+    pub fn with_trim(mut self, trim: f32) -> Self {
+        self.trim = trim;
+        self
     }
 
     pub fn seek(&mut self, stream: MusicStream, at: u64) {
@@ -153,7 +162,7 @@ impl ScriptSong {
         for (o, s) in out.as_chunks_mut::<2>().0.iter_mut().zip(self.tmp.as_chunks::<2>().0) {
             self.volume += (self.target - self.volume).clamp(-ramp, ramp);
             self.blend = if self.stopping { self.blend - self.step } else { self.blend + self.step }.clamp(0.0, 1.0);
-            let (g, k) = (1.0 - self.blend, self.blend * self.volume * MUSIC_SUBMIX_LEVEL);
+            let (g, k) = (1.0 - self.blend, self.blend * self.volume * self.trim * MUSIC_SUBMIX_LEVEL);
             o[0] = o[0] * g + s[0] * k;
             o[1] = o[1] * g + s[1] * k;
         }

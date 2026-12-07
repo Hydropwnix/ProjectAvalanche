@@ -90,6 +90,74 @@ fn matrix_mix(buf: &[Vec<f32>], gains: &[[f32; 8]], last: &mut Vec<[f32; 8]>, ou
 /// it was overall but no longer dips (the player's volume sets the rest).
 const SCRIPT_SONG_GAIN_DB: f32 = -11.0;
 
+/// The music bus's compressor as last run (threshold dB, ratio, attack s, release s, mode): what a player's song is
+/// measured through (`script_song_trim`). Before any has run, the master music bus's as the data has it.
+static MUSIC_COMPRESSOR: std::sync::Mutex<[f64; 5]> = std::sync::Mutex::new([-30.0, 16.0, 0.1, 1.043_478, 1.0]);
+
+fn note_music_compressor(attrs: &[f64]) {
+    if attrs.len() >= 5
+        && let Ok(mut c) = MUSIC_COMPRESSOR.try_lock()
+        && c[..] != attrs[..5]
+    {
+        c.copy_from_slice(&attrs[..5]);
+    }
+}
+
+/// PORT(choice): a player's song's own level on the music bus, as a factor of `SCRIPT_SONG_GAIN_DB`'s: the song (at
+/// `level`, the music submix's) run once through the music bus's compressor, its energy out over its energy in. The
+/// game's songs (the Tricky music too) come out of that compressor at about the same loudness, a player's songs at
+/// the fixed gain did not (a loud master louder, a quiet one quieter); this gain, the compressor's average for the
+/// song, puts each where the compressor would, held steady (no dips on its bass). At most `limit` frames are read;
+/// None for a silent song or one that fails to decode.
+pub fn script_song_trim(src: &mut dyn crate::content::audio::stream::FrameSource, level: f32, limit: u64) -> Option<f32> {
+    let channels = usize::from(src.channels()).max(1);
+    let c = MUSIC_COMPRESSOR.lock().map(|c| *c).unwrap_or([-30.0, 16.0, 0.1, 1.043_478, 1.0]);
+    let setup = dsp::CompressorSetup::new(c[0], c[1], c[2], c[3], c[4] as i32);
+    let mut comp = dsp::Compressor::default();
+    let (mut e_in, mut e_out, mut frames) = (0f64, 0f64, 0u64);
+    let mut chans = vec![Vec::with_capacity(BLOCK), Vec::with_capacity(BLOCK)];
+    // (the compressor's gain starts shut and opens over its release: its first 1.5 s not counted)
+    let mut settle = (dsp::RATE * 1.5) as usize / BLOCK;
+    let mut run = |chans: &mut Vec<Vec<f32>>, e_in: &mut f64, e_out: &mut f64| {
+        let before = chans.iter().flatten().map(|x| f64::from(x * x)).sum::<f64>();
+        comp.process(c[0], c[1], &setup, chans, None);
+        if settle > 0 {
+            settle -= 1;
+        } else {
+            *e_in += before;
+            *e_out += chans.iter().flatten().map(|x| f64::from(x * x)).sum::<f64>();
+        }
+        chans.iter_mut().for_each(Vec::clear);
+    };
+    let mut read = Vec::new();
+    while frames < limit {
+        read.clear();
+        match src.next(&mut read) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(_) => return None,
+        }
+        for f in read.chunks_exact(channels) {
+            let (l, r) = (f[0], if channels > 1 { f[1] } else { f[0] });
+            chans[0].push(l * level);
+            chans[1].push(r * level);
+            if chans[0].len() == BLOCK {
+                run(&mut chans, &mut e_in, &mut e_out);
+            }
+        }
+        frames += (read.len() / channels) as u64;
+    }
+    if !chans[0].is_empty() {
+        chans.iter_mut().for_each(|c| c.resize(BLOCK, 0.0));
+        run(&mut chans, &mut e_in, &mut e_out);
+    }
+    if e_in < 1e-6 || e_out <= 0.0 {
+        return None;
+    }
+    let db = (10.0 * (e_out / e_in).log10()) as f32;
+    Some(10f32.powf((db - SCRIPT_SONG_GAIN_DB) / 20.0))
+}
+
 fn music_bus(voice: &str) -> bool {
     voice.to_ascii_lowercase().contains("music")
 }
@@ -294,6 +362,9 @@ impl Graph {
                     }
                     // PORT(choice): a player's song on a music bus, not ducked by another bus now: a fixed gain
                     // instead of the compressor, so its bass no longer pulls it down (see SCRIPT_SONG_GAIN_DB)
+                    if music_bus(&v.name) {
+                        note_music_compressor(&p.attrs);
+                    }
                     if self.script_song && sc.is_none() && music_bus(&v.name) {
                         let gain = 10f32.powf(SCRIPT_SONG_GAIN_DB / 20.0);
                         buf.iter_mut().flatten().for_each(|x| *x *= gain);

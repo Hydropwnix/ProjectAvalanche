@@ -611,6 +611,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_player_songs_level_is_the_compressors_average() {
+        struct Sine(f32, u64);
+        impl crate::content::audio::stream::FrameSource for Sine {
+            fn rate(&self) -> u32 {
+                48_000
+            }
+            fn channels(&self) -> u16 {
+                2
+            }
+            fn frames(&self) -> u64 {
+                480_000
+            }
+            fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+                if self.1 >= self.frames() {
+                    return Ok(false);
+                }
+                for k in self.1..self.1 + 4800 {
+                    let x = self.0 * (k as f32 * 0.05).sin();
+                    out.extend([x, x]);
+                }
+                self.1 += 4800;
+                Ok(true)
+            }
+        }
+        let db = |amp| 20.0 * script_song_trim(&mut Sine(amp, 0), 1.0, u64::MAX).unwrap().log10();
+        // (under the threshold: untouched, so 11 dB over the fixed gain)
+        assert!((db(0.01) - 11.0).abs() < 0.1, "{}", db(0.01));
+        // (a loud song: pulled down further than the fixed gain, a louder one further still)
+        let (loud, louder) = (db(0.5), db(0.9));
+        assert!(loud < 0.0 && louder < loud - 4.0, "{loud} {louder}");
+        assert!(script_song_trim(&mut Sine(0.0, 0), 1.0, u64::MAX).is_none());
+    }
+
+    #[test]
     fn the_dac_hands_on_five_one_and_folds_it_as_ea_does() {
         let dac: Vec<Vec<f32>> =
             (0..DAC_CHANNELS).map(|c| (0..BLOCK).map(|k| (c * 1000 + k) as f32 * 1e-4).collect()).collect();
