@@ -1,7 +1,6 @@
 --!strict
 --[[
-    Cheat Menu v2.1.0 (Project Avalanche v0.4.3, Script API level 2) by Hydropwnix: the page without the Enhanced
-    Menus v2 game update (with it, lib/drawn.luau).
+    Cheat Menu v2.1.0 (Project Avalanche v0.4.3, Script API level 2) by Hydropwnix.
 
     The menu is a native page of the game: Options > Mods > Cheat Menu, or the pause menu's Mods in a run. Give it a
     key there (Y on the Mods list): F1 or L3 opens it the way the old versions did.
@@ -21,7 +20,7 @@ local CREDIT_MAX = 999979999
 local LEVEL_MIN, LEVEL_MAX = 1, 15
 local HISTORY_GAME, HISTORY_MAX = 15, 600
 local SPEED_GAME, SPEED_MAX = 1, 10 -- up to 10 times the game's rewind speed, in whole steps
-local RARITIES = { "Every rarity", "Uncommon and up", "Rare and up", "Epic and up", "Legendary only" }
+local RARITIES = { "Any", "Uncommon+", "Rare+", "Epic+", "Legendary" }
 
 -- The switches and their defaults (the game's own behaviour).
 local DEFAULTS: { [string]: any } = {
@@ -56,6 +55,9 @@ do
         local v = if type(saved) == "table" then (saved :: any)[name] else nil
         wanted[name] = if v ~= nil and type(v) == type(DEFAULTS[name]) then v else DEFAULTS[name]
     end
+    -- (a speed saved by v2.1's first build, in halves: the nearest whole one)
+    wanted["rewinds.heldSpeed"] =
+        math.clamp(math.floor((wanted["rewinds.heldSpeed"] :: number) + 0.5), SPEED_GAME, SPEED_MAX)
 end
 
 local function save()
@@ -119,9 +121,35 @@ local function write(id: number?, why: string?, done: string)
     end
 end
 
--- The rider list: "All riders", then the profile's riders in its order.
+-- (in the character select's order: Zoe first, Retro Eddie last; any other rider after them)
+local RIDER_ORDER = {
+    "zoe", "alex", "elise", "kaori", "tane", "moby", "mac", "psymon", "tyler", "griff", "eddie", "travis",
+    "dlczoe", "dlcelise", "dlckaori", "dlcmoby", "dlcmac", "dlcpsymon", "dlceddie",
+}
+
+-- Each word of a rider's name capitalised; a retro rider (`dlceddie` and the like) as "Retro Eddie".
+local function riderName(r: any): string
+    local shown = r.name or r.id
+    local base = string.match(string.lower(r.id or ""), "^dlc[_ ]?(%a+)$")
+    if base and not string.find(string.lower(shown), "retro") then
+        shown = "retro " .. base
+    end
+    return (string.gsub(shown, "(%a)([%w']*)", function(first, rest)
+        return string.upper(first) .. rest
+    end))
+end
+
+local function place(r: any): number
+    local id = string.lower(r.id or "")
+    if id == "ty" then
+        id = "tyler"
+    end
+    return table.find(RIDER_ORDER, id) or (#RIDER_ORDER + 1)
+end
+
+-- The rider list: "All Riders", then the profile's riders in the character select's order.
 local riderIds: { string } = {}
-local riderNames: { string } = { "All riders" }
+local riderNames: { string } = { "All Riders" }
 local pick = 1
 local level = LEVEL_MAX
 
@@ -130,15 +158,32 @@ local function readRiders(): boolean
     if not p then
         return false
     end
-    local ids, names = {}, { "All riders" }
-    for _, r in p.riders do
+    local list = table.clone(p.riders)
+    local at = {}
+    for i, r in list do
+        at[r] = i
+    end
+    table.sort(list, function(a, b)
+        local pa, pb = place(a), place(b)
+        if pa ~= pb then
+            return pa < pb
+        end
+        return at[a] < at[b]
+    end)
+    local ids, names = {}, { "All Riders" }
+    for _, r in list do
         if #names >= 64 then
             break
         end
         table.insert(ids, r.id)
-        table.insert(names, r.name)
+        table.insert(names, riderName(r))
     end
     local changed = #ids ~= #riderIds
+    for i, name in names do
+        if riderNames[i] ~= name then
+            changed = true
+        end
+    end
     for i, id in ids do
         if riderIds[i] ~= id then
             changed = true
@@ -228,7 +273,7 @@ function build()
         toggle(
             "infinite",
             "credits.neverSpent",
-            "Infinite credits",
+            "Infinite Credits",
             "Buying never takes credits from your bank. Credits you earn are still added."
         ),
 
@@ -236,13 +281,13 @@ function build()
         toggle(
             "rewind",
             "rewinds.unlimited",
-            "Unlimited rewind",
-            "Rewind as often as you like in a run. Set how far back it goes below."
+            "Unlimited Rewind",
+            "Rewind as often as you like in a run. Set how far back it goes with Rewind Length."
         ),
         {
             id = "history",
             kind = "slider",
-            label = "Rewind length",
+            label = "Rewind Length",
             description = "How far back a rewind reaches: the game's 15 seconds up to 10 minutes.",
             min = HISTORY_GAME,
             max = HISTORY_MAX,
@@ -259,7 +304,7 @@ function build()
         {
             id = "speed",
             kind = "slider",
-            label = "Rewind speed",
+            label = "Rewind Speed",
             description = "How fast a held rewind goes back, against the game's own speed.",
             min = SPEED_GAME,
             max = SPEED_MAX,
@@ -275,19 +320,21 @@ function build()
         toggle(
             "mods",
             "mods.kept",
-            "Keep mods after a run",
+            "Keep Mods",
             "The mods you equip for a run stay equipped and in your inventory instead of being used up."
         ),
         toggle(
             "gear",
             "gear.neverWears",
-            "Unlimited gear",
+            "Unlimited Gear",
             "Wingsuit, ice axe, armour, head lamp, pulse goggles and oxygen never run out."
         ),
+
+        { id = "h_store", kind = "header", label = "Store" },
         {
             id = "rarity",
             kind = "choice",
-            label = "Store's lowest rarity",
+            label = "Rarity",
             description = "The stores only stock gear of this rarity or better.",
             values = RARITIES,
             get = function()
@@ -298,7 +345,7 @@ function build()
             end,
         },
 
-        { id = "h_riders", kind = "header", label = "Rider levels" },
+        { id = "h_riders", kind = "header", label = "Rider Levels" },
         {
             id = "rider",
             kind = "choice",
@@ -334,7 +381,7 @@ function build()
         {
             id = "apply_level",
             kind = "action",
-            label = "Set the level",
+            label = "Set Level",
             description = "Sets the rider's level (in the menus only, not in a run or online).",
             run = function()
                 if #riderIds == 0 then
