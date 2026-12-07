@@ -340,3 +340,4 @@ pub fn uniform(frame: &GlobeFrame, m: &Material, light: &LightState, radius: f32
     out.extend(vectors.iter().flatten());
     out
 }
+

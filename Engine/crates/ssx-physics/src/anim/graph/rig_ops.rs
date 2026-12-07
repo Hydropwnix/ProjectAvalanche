@@ -82,6 +82,28 @@ impl RiderRigOps {
         self.rigamate.as_ref().map(|(r, _)| r.summary())
     }
 
+    /// A port addition (the menus' 3-D rider showcase): the leg and rigamate passes on a pose with no ride (no
+    /// compression, no board placement): they fit the animation to each character's own proportions.
+    pub fn apply_pose(&mut self, rig: &SceneGraph, pose: &mut RigPose) {
+        if let Some(legs) = &mut self.legs {
+            legs.apply_with(rig, &mut pose.nodes, &pose.floats, None, false);
+        }
+        if let Some((rm, slots)) = &mut self.rigamate {
+            let floats: Vec<f32> = slots.iter().map(|s| s.map_or(0.0, |i| pose.floats[i])).collect();
+            rm.apply(&mut pose.nodes, &floats);
+        }
+    }
+
+    /// A port addition: the rigamate pass again, on a pose changed after the frame's own (the gate's hold moves the
+    /// arms), so its helper joints follow (the female arms the women's meshes are skinned to, the twist joints). Run
+    /// on a copy: the frame's own run keeps the history its smoothing reads, which a second run would step again.
+    pub fn rigamate_again(&self, pose: &mut RigPose) {
+        if let Some((rm, slots)) = &self.rigamate {
+            let floats: Vec<f32> = slots.iter().map(|s| s.map_or(0.0, |i| pose.floats.get(i).copied().unwrap_or(0.0))).collect();
+            rm.clone().apply(&mut pose.nodes, &floats);
+        }
+    }
+
     pub fn apply(&mut self, s: &RiderState, g: &RiderGraph) -> RigPose {
         let mut pose = g.pose().clone();
         if let Some(legs) = &mut self.legs {

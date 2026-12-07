@@ -295,6 +295,10 @@ pub struct CharacterExtension {
     pub local_light_textures: Handle<Image>,
     #[storage(121, read_only)]
     pub frame: Handle<ShaderBuffer>,
+    /// The Custom Event Menus mod: the screen's tone map (its curve and the exposure it's adapted to: the post chain's
+    /// LDR tone-map buffer), so a board's glow can be drawn to reach the screen in its own colour.
+    #[storage(122, read_only)]
+    pub ldr_tonemap: Handle<ShaderBuffer>,
     pub shadow_pass: ShadowPassKey,
     #[uniform(108)]
     pub look: CharacterLook,

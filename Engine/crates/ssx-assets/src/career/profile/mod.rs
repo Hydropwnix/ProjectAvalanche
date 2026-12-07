@@ -326,6 +326,28 @@ pub struct Profile {
     pub released_copies: std::collections::BTreeSet<ssx_content::hash::ContentHash>,
 }
 
+/// The bits of [`Profile::unlimited_gear`] (a mod's `setUnlimitedGear`).
+pub mod unlimited_gear {
+    /// The wingsuit's wear and its flight time (its lift never fades).
+    pub const WINGSUIT: u32 = 1;
+    pub const ICE_AXE: u32 = 2;
+    pub const ARMOUR: u32 = 4;
+    pub const HEAD_LAMP: u32 = 8;
+    pub const PULSE_GOGGLES: u32 = 16;
+    pub const OXYGEN_TANK: u32 = 32;
+    pub const ALL: u32 = 63;
+    /// Not gear (the Cheat Menu's other switches, kept in the same mask): a rewind reaches back to the run's start,
+    /// as often as the player likes (`ssx_physics::rewind::RewindBuffer::set_unlimited`).
+    pub const UNLIMITED_REWIND: u32 = 64;
+    /// The mods (boosts) equipped for a drop stay equipped and owned after it, instead of being used up.
+    pub const KEEP_MODS: u32 = 128;
+    /// Every bit a mod may set.
+    pub const EVERY_SWITCH: u32 = 255;
+}
+
+/// The bank the port keeps while credits are infinite (the game's largest bank), so every price passes its check.
+pub const INFINITE_CREDITS_BANK: i64 = 999_979_999;
+
 pub const RECENT_BADGES: usize = 5;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -423,8 +445,129 @@ impl Profile {
         lines
     }
 
+    /// A port addition for mods (Custom Event Menus): each retro rider (the classic riders, `dlc…`: the game's data
+    /// gives them no suit or board to start in) dressed in its signature suit (the career's suit for it), and in the
+    /// default board of the rider it's a retro version of (which its board list shows), when it wears neither a suit
+    /// nor a board. The plain suit an earlier version gave it ("#1") is taken back; a rider with no signature suit
+    /// is given that plain suit still, made as the store makes suits (its first jacket and the pants that go with it,
+    /// no perks, free). Kept in the profile (saved with it). The notes of what was given.
+    pub fn give_retro_defaults(&mut self, db: &CareerDb) -> Vec<String> {
+        use super::store::{KIND_SUIT, SLOT_SUIT_BOTTOM, SLOT_SUIT_TOP};
+        let mut lines = Vec::new();
+        for r in &db.riders {
+            let (name, portrait) = (r.name.to_lowercase(), r.portrait.to_lowercase());
+            let Some(base) = name.strip_prefix("dlc").or_else(|| portrait.strip_prefix("dlc")) else { continue };
+            let base = base.to_string();
+            let item_exists = |k: u32| db.items.iter().any(|i| i.key == k);
+            // (its default suit: the one given already, else one made now; any suits bought for it are kept as well)
+            let parts = |slot: i64| {
+                let mut v: Vec<_> =
+                    db.descriptions.iter().filter(|d| d.rider == r.key && d.slot == slot && !d.excluded).collect();
+                v.sort_by_key(|d| (d.id, d.key));
+                v
+            };
+            // (its signature suit, the career's own for it: that's its suit; the plain suit an earlier version gave it
+            // (its first design, "#1") taken back)
+            let suits = || db.items.iter().filter(|i| i.kind == KIND_SUIT && i.rider == r.key);
+            let signature = suits().find(|i| i.default).or_else(|| suits().next()).map(|i| i.key);
+            if signature.is_some() {
+                let given: Vec<u32> = self
+                    .generated
+                    .iter()
+                    .filter(|(_, g)| {
+                        g.kind == KIND_SUIT
+                            && g.charlock == r.key
+                            && (g.cost, g.rarity, g.level, g.wall_id, g.sponsor) == (0, 0, 0, -1, 0)
+                            && g.name_format == [0; 4]
+                            && g.stats.iter().all(|s| s.0 == -1)
+                    })
+                    .map(|(&k, _)| k)
+                    .collect();
+                for k in given {
+                    self.generated.remove(&k);
+                    lines.push(format!("retro riders: {}'s plain suit ({k:#x}) taken back", r.name));
+                }
+            }
+            let (tops, bottoms) = (parts(SLOT_SUIT_TOP), parts(SLOT_SUIT_BOTTOM));
+            let pair = tops.first().filter(|_| signature.is_none()).map(|top| {
+                let bottom = bottoms.iter().find(|b| b.id == top.id).or(bottoms.first()).map_or(0, |b| b.key);
+                [top.key, bottom]
+            });
+            let suit = pair.map(|descriptions| {
+                let given = self
+                    .generated
+                    .iter()
+                    .find(|(_, g)| {
+                        g.kind == KIND_SUIT
+                            && g.charlock == r.key
+                            && g.cost == 0
+                            && g.rarity == 0
+                            && g.descriptions == descriptions
+                            && g.stats.iter().all(|s| s.0 == -1)
+                    })
+                    .map(|(&k, _)| k);
+                given.unwrap_or_else(|| {
+                    let equip_id = self.next_equip_id();
+                    self.generated.insert(
+                        equip_id,
+                        GeneratedItem {
+                            equip_id,
+                            kind: KIND_SUIT,
+                            slot: SLOT_SUIT_TOP,
+                            level: 0,
+                            rarity: 0,
+                            cost: 0,
+                            charlock: r.key,
+                            descriptions,
+                            stats: [(-1, 0); 6],
+                            name_format: [0; 4],
+                            wall_id: -1,
+                            sponsor: 0,
+                        },
+                    );
+                    lines.push(format!("retro riders: {} given a default suit ({equip_id:#x})", r.name));
+                    equip_id
+                })
+            });
+            let board = fnv1(format!("board_{base}_default").as_bytes());
+            let stats = self.riders.entry(r.key).or_default();
+            let suit_ok = match stats.last_suit {
+                (k, 0) => item_exists(k),
+                (k, 1) => self.generated.contains_key(&k),
+                _ => false,
+            };
+            if !suit_ok && let Some(k) = signature {
+                stats.last_suit = (k, 0);
+                lines.push(format!("retro riders: {} dressed in its signature suit", r.name));
+            } else if !suit_ok && let Some(k) = suit {
+                stats.last_suit = (k, 1);
+                lines.push(format!("retro riders: {} dressed in its suit", r.name));
+            }
+            let board_ok = match stats.last_board {
+                (k, 0) => item_exists(k),
+                (k, 1) => self.generated.contains_key(&k),
+                _ => false,
+            };
+            if !board_ok && item_exists(board) {
+                stats.last_board = (board, 0);
+                lines.push(format!("retro riders: {} given board_{base}_default", r.name));
+            }
+        }
+        lines
+    }
+
     pub fn credits(&self) -> i64 {
         self.attribs.get(&ATTRIB_CREDITS).copied().unwrap_or(0)
+    }
+
+    /// The credits a save holds.
+    pub fn saved_credits(&self) -> i64 {
+        self.credits()
+    }
+
+    /// Takes back credits paid out early (a ride's geotags, paid as they're collected and again in its total).
+    pub fn take_back_credits(&mut self, amount: i64) {
+        self.add_credits(-amount, true);
     }
 
     pub fn award_badge(&mut self, key: u32) -> bool {
@@ -436,6 +579,183 @@ impl Profile {
         self.recent_badges.insert(0, key);
         self.recent_badges.truncate(RECENT_BADGES);
         true
+    }
+
+    /// The mods and geotags given once to a rider to test their icons (every one at rarity 1, whatever its design):
+    /// each at the rarity its look shows (a geotag's colour: the gold one legendary, the purple one epic), else the
+    /// lowest the store makes its design at. Lines for the log.
+    pub fn fix_test_items(&mut self, db: &CareerDb, rider: u32, kind: i64) -> Vec<String> {
+        /// The rarities (`TXT_GEN_RARENESS<n>`): epic and the top one, legendary.
+        const EPIC: i64 = 3;
+        const LEGENDARY: i64 = 4;
+        let design_rarity = |design: u32| {
+            let icon = db.descriptions.iter().find(|d| d.key == design).map(|d| d.icon.to_ascii_lowercase());
+            let by_look = match icon.as_deref() {
+                Some(i) if kind == 4 && i.contains("geotag3") => Some(LEGENDARY),
+                Some(i) if kind == 4 && i.contains("geotag1") => Some(EPIC),
+                _ => None,
+            };
+            by_look.unwrap_or_else(|| {
+                db.templates
+                    .iter()
+                    .filter(|t| t.kind == kind && t.descriptions.first() == Some(&design))
+                    .map(|t| t.min_rarity)
+                    .min()
+                    .unwrap_or(1)
+                    .max(1)
+            })
+        };
+        let mut lines = Vec::new();
+        for g in self.generated.values_mut() {
+            let given = g.kind == kind
+                && g.cost == 0
+                && g.level == 1
+                && g.rarity == 1
+                && g.charlock == rider
+                && g.name_format == [0; 4]
+                && g.descriptions[1] == 0
+                && g.wall_id == -1
+                && g.sponsor == 0;
+            let r = design_rarity(g.descriptions[0]);
+            if given && r > g.rarity {
+                g.rarity = r;
+                lines.push(format!("test items: {:#x} (description {:#010x}) now rarity {r}", g.equip_id, g.descriptions[0]));
+            }
+        }
+        lines
+    }
+
+    /// A one-time test (the HD Icons mod's geotag icons): the geotags in the rider's inventory (its own and those for
+    /// any rider) taken away (and off any rider wearing them), and one of each look given to it at level 15 (shown;
+    /// 14 kept): the gold one legendary, the purple one epic, the green one plain. Once for the profile (the named
+    /// flag `done`). Lines for the log.
+    pub fn reset_test_geotags(&mut self, db: &CareerDb, rider: u32, done: &str) -> Vec<String> {
+        const KIND: i64 = super::store::KIND_GEOTAG;
+        if self.named_flag(done) {
+            return Vec::new();
+        }
+        let mut lines = Vec::new();
+        let removed: BTreeSet<u32> = self
+            .generated
+            .iter()
+            .filter(|(_, g)| g.kind == KIND && (g.charlock == 0 || g.charlock == rider))
+            .map(|(&k, _)| k)
+            .collect();
+        for k in &removed {
+            self.generated.remove(k);
+        }
+        for s in self.riders.values_mut() {
+            for t in s.last_geotags.iter_mut() {
+                if t.1 == 1 && removed.contains(&t.0) {
+                    *t = (0, SRC_NONE);
+                }
+            }
+        }
+        lines.push(format!("test geotags: {} taken away", removed.len()));
+        // (the geotag designs by their pictures' colour: `geotag3` gold, `geotag1` purple, `geotag2` green)
+        for (look, rarity) in [("geotag3", 4), ("geotag1", 3), ("geotag2", 1)] {
+            let template = db.templates.iter().filter(|t| t.kind == KIND).find(|t| {
+                t.descriptions.first().is_some_and(|&d| {
+                    db.descriptions.iter().any(|x| x.key == d && x.icon.to_ascii_lowercase().contains(look))
+                })
+            });
+            let Some(t) = template else {
+                lines.push(format!("test geotags: no design looks like {look}"));
+                continue;
+            };
+            let design = t.descriptions[0];
+            let equip_id = self.next_equip_id();
+            let mut stats = [(-1, 0); 6];
+            if let Some(&stat) = t.stats.first().filter(|&&s| s >= 0) {
+                stats[0] = (stat, 50);
+            }
+            self.generated.insert(
+                equip_id,
+                GeneratedItem {
+                    equip_id,
+                    kind: KIND,
+                    slot: t.slot,
+                    level: 14,
+                    rarity,
+                    cost: 0,
+                    charlock: rider,
+                    descriptions: [design, 0],
+                    stats,
+                    name_format: [0; 4],
+                    wall_id: -1,
+                    sponsor: 0,
+                },
+            );
+            lines.push(format!("test geotags: {look} ({equip_id:#x}, description {design:#010x}) given, rarity {rarity}"));
+        }
+        self.set_named_flag(done, true);
+        lines
+    }
+
+    /// A one-time test: `copies` of every mod design given to the rider, legendary and at level 15 (shown; 14 kept),
+    /// their stats as the store makes a legendary mod's (the most points its level gives the top rarity, shared
+    /// evenly), priced at the store's top price (so they can be sold). Once for the profile (the named flag `done`).
+    /// Lines for the log.
+    pub fn give_legendary_mods(&mut self, db: &CareerDb, rider: u32, copies: usize, done: &str) -> Vec<String> {
+        const KIND: i64 = super::store::KIND_BOOST;
+        const LEGENDARY: i64 = 4;
+        const LEVEL: i64 = 14;
+        if self.named_flag(done) {
+            return Vec::new();
+        }
+        let tb = &db.store;
+        let (min, max) = tb.stat_points.get(LEVEL as usize).or(tb.stat_points.last()).copied().unwrap_or((0, 100));
+        // (the top rarity's points: the bands up to it, as the store adds them)
+        let mut hi = min;
+        for (i, &b) in tb.rarity_bands.iter().enumerate().take(5) {
+            hi += b * (max - min + 1) / 100;
+            if i as i64 == LEGENDARY {
+                break;
+            }
+        }
+        let hi = hi.clamp(min, max);
+        let cap = tb.stat_cap.clamp(1, 100);
+        let price = tb.prices.last().map_or(1000, |p| p.1).max(1);
+        let mut lines = Vec::new();
+        let mut used: BTreeSet<u32> = BTreeSet::new();
+        for t in db.templates.iter().filter(|t| t.kind == KIND) {
+            let Some(&design) = t.descriptions.first() else { continue };
+            if !used.insert(design) {
+                continue;
+            }
+            let n = t.stats.iter().take(6).filter(|&&s| s >= 0).count();
+            let mut stats = [(-1, 0); 6];
+            if n > 0 {
+                let total = if t.fixed_points > 0 { t.fixed_points } else { n as i64 * hi / 3 };
+                for (i, &s) in t.stats.iter().filter(|&&s| s >= 0).take(6).enumerate() {
+                    let share = total / n as i64 + i64::from(i == 0) * (total % n as i64);
+                    stats[i] = (s, share.clamp(0, cap) as u8);
+                }
+            }
+            for _ in 0..copies {
+                let equip_id = self.next_equip_id();
+                self.generated.insert(
+                    equip_id,
+                    GeneratedItem {
+                        equip_id,
+                        kind: KIND,
+                        slot: t.slot,
+                        level: LEVEL,
+                        rarity: LEGENDARY,
+                        cost: price,
+                        charlock: rider,
+                        descriptions: [design, 0],
+                        stats,
+                        name_format: [0; 4],
+                        wall_id: -1,
+                        sponsor: 0,
+                    },
+                );
+            }
+            lines.push(format!("legendary mods: {:?} (description {design:#010x}, stats {stats:?}) x{copies} given", t.title));
+        }
+        self.set_named_flag(done, true);
+        lines
     }
 
     pub fn named_flag(&self, name: &str) -> bool {
@@ -472,7 +792,12 @@ impl Profile {
     }
 
     pub fn drop_state(&self, drop: u32) -> DropState {
-        self.drop_states.get(&drop).copied().unwrap_or_default()
+        match self.drop_states.get(&drop) {
+            Some(&s) => s,
+            // (a port mod: the test peak's events are open from the start)
+            None if crate::content::data::dev_peak::is_dev_drop(drop) => DropState::Unlocked,
+            None => DropState::default(),
+        }
     }
 
     pub fn range_word(&self, mode: i64, range: u32) -> u32 {

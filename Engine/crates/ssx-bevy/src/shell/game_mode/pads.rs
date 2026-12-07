@@ -58,7 +58,13 @@ pub fn pad_presses(
     for (entity, pad) in pads {
         let Some(device) = slots.device(entity) else { continue };
         let state = &mut sticks.pads[usize::from(device)];
+        let before = out.len();
         out.extend(pad_map.iter().filter(|(g, _)| pad.just_pressed(*g)).map(|&(_, b)| (b, device)));
+        // (a button pressed on a PlayStation controller (Sony's, or the Xbox one Steam or DS4Windows make of it):
+        // the game's button pictures the PlayStation's; on another, the Xbox's)
+        if out.len() > before {
+            ssx_ui::render::set_playstation_prompts(playstation_pad(pad.vendor_id(), pad.product_id()));
+        }
         if search && pad.just_pressed(GamepadButton::RightThumb) {
             out.push((Button::Ras, device));
         }
@@ -68,6 +74,83 @@ pub fn pad_presses(
         sticks.presses.extend(presses.into_iter().map(|b| (b, device)));
     }
     out
+}
+
+/// Sony's USB vendor id (a PlayStation controller's).
+const SONY: u16 = 0x054c;
+
+/// Whether a controller is a PlayStation one: Sony's itself, or a stand-in for one while a Sony controller is
+/// connected: the Xbox 360 controller DS4Windows, DSX or Steam Input make of it (Microsoft's 045E:028E), or Steam's
+/// own virtual controller (Valve's, 28DE, on Linux).
+fn playstation_pad(vendor: Option<u16>, product: Option<u16>) -> bool {
+    match vendor {
+        Some(SONY) => true,
+        Some(0x045e) => product == Some(0x028e) && sony_pad_present(),
+        Some(0x28de) => sony_pad_present(),
+        _ => false,
+    }
+}
+
+/// Whether a Sony controller is connected to the PC (by USB or Bluetooth), whatever the game sees of it: looked up
+/// at most every few seconds.
+fn sony_pad_present() -> bool {
+    static SEEN: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let Ok(mut seen) = SEEN.lock() else { return false };
+    if let Some((at, present)) = *seen
+        && at.elapsed() < std::time::Duration::from_secs(3)
+    {
+        return present;
+    }
+    let ids = hid_ids();
+    let present = ids.iter().any(|id| sony_hid(id));
+    if seen.is_none_or(|(_, was)| was != present) {
+        info!("shell: a Sony controller connected: {present} ({} HID devices seen)", ids.len());
+    }
+    *seen = Some((std::time::Instant::now(), present));
+    present
+}
+
+/// Whether a HID device's id is a Sony one's: Windows' (USB `VID_054C`, Bluetooth `VID&0002054C`) or Linux's
+/// (`/sys/bus/hid/devices`' `BUS:VENDOR:PRODUCT.N`, `0003:0000054C:...` or `0005:054C:...`).
+fn sony_hid(id: &str) -> bool {
+    let id = id.to_ascii_uppercase();
+    if id.contains("VID_054C") || id.contains("VID&0002054C") {
+        return true;
+    }
+    let mut parts = id.split(':');
+    let (_, vendor) = (parts.next(), parts.next());
+    vendor.and_then(|v| u32::from_str_radix(v, 16).ok()) == Some(u32::from(SONY))
+}
+
+/// The ids of the HID devices connected now (Windows' device manager's).
+#[cfg(windows)]
+fn hid_ids() -> Vec<String> {
+    #[link(name = "cfgmgr32")]
+    unsafe extern "system" {
+        fn CM_Get_Device_ID_List_SizeW(len: *mut u32, filter: *const u16, flags: u32) -> u32;
+        fn CM_Get_Device_ID_ListW(filter: *const u16, buffer: *mut u16, len: u32, flags: u32) -> u32;
+    }
+    // (CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT; CR_SUCCESS)
+    const FLAGS: u32 = 0x1 | 0x100;
+    let filter: Vec<u16> = "HID".encode_utf16().chain(Some(0)).collect();
+    let mut len = 0u32;
+    // SAFETY: `len` and `filter` (nul-ended) live through the call.
+    if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, filter.as_ptr(), FLAGS) } != 0 || len == 0 {
+        return Vec::new();
+    }
+    let mut buffer = vec![0u16; len as usize];
+    // SAFETY: `buffer` holds `len` units, as the call is told.
+    if unsafe { CM_Get_Device_ID_ListW(filter.as_ptr(), buffer.as_mut_ptr(), len, FLAGS) } != 0 {
+        return Vec::new();
+    }
+    buffer.split(|c| *c == 0).filter(|id| !id.is_empty()).map(String::from_utf16_lossy).collect()
+}
+
+/// The ids of the HID devices connected now (the kernel's, `/sys/bus/hid/devices`).
+#[cfg(not(windows))]
+fn hid_ids() -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir("/sys/bus/hid/devices") else { return Vec::new() };
+    dir.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
 }
 
 fn value_axis(pad: &Gamepad, axis: GamepadAxis) -> f32 {
@@ -163,6 +246,24 @@ impl PadSlots {
         self.update_with(&gamepads)
     }
 
+    /// The pads on devices `to` and `from` swapped (another gamepad the player's), and the devices whose connection
+    /// changed by it.
+    fn hand_over(&mut self, to: usize, from: usize, live: impl Fn(Entity) -> bool) -> Vec<(usize, bool)> {
+        if to == from || to >= PADS || from >= PADS {
+            return Vec::new();
+        }
+        self.slots.swap(to, from);
+        let mut changes = Vec::new();
+        for d in [to, from] {
+            let c = self.slots[d].is_some_and(&live);
+            if c != self.reported[d] {
+                self.reported[d] = c;
+                changes.push((d, c));
+            }
+        }
+        changes
+    }
+
     fn update_with(&mut self, gamepads: &[(Entity, bool, bool)]) -> Vec<(usize, bool)> {
         let first = usize::from(self.script_pad);
         let connected = |e: Option<Entity>| e.is_some_and(|e| gamepads.iter().any(|&(g, c, _)| g == e && c));
@@ -222,6 +323,35 @@ pub fn pads_frame(
                 if ev.focused { "closes" } else { "opens" }
             );
             ui.system_ui(!ev.focused);
+        }
+    }
+    // PORT(choice): the player's pad (the device the game reads, signed in at the title) is whichever gamepad was
+    // last used: a button pressed or the left stick pushed on another one hands that one the device (the two swap
+    // devices), and one plugged in while the player's is gone takes it, so a controller switched for another (or
+    // one that came back on another device) is read at once; the console reads its signed-in pad only.
+    if let Some(active) = ui.active_pad().filter(|&a| a < PADS && !slots.script_pad) {
+        let live = |e: Entity| gamepads.get(e).is_ok_and(|(_, c, _)| c);
+        let players = slots.slots.get(active).copied().flatten().filter(|&e| live(e));
+        let in_use = |pad: &Gamepad| pad.get_just_pressed().next().is_some() || pad.left_stick().length() > 0.5;
+        // (not while the player's own is used too: one controller seen twice (DS4Windows' and its own) stays put)
+        let players_used = players.and_then(|p| states.get(p).ok()).is_some_and(|(_, pad)| in_use(pad));
+        let used = states
+            .iter()
+            .find(|(e, pad)| Some(*e) != players && slots.device(*e).is_some() && live(*e) && in_use(pad))
+            .map(|(e, _)| e)
+            .filter(|_| !players_used);
+        let next = used.or_else(|| match players {
+            None => slots.slots.iter().flatten().copied().find(|&e| live(e)),
+            Some(_) => None,
+        });
+        if let Some(e) = next
+            && let Some(d) = slots.device(e)
+        {
+            info!("shell: gamepad {e} is the player's pad (device {active}; it was device {d})");
+            for (dev, c) in slots.hand_over(active, usize::from(d), live) {
+                info!("shell: pad device {dev} {}", if c { "connected" } else { "disconnected" });
+                ui.pad_connection(dev, c);
+            }
         }
     }
     if let Some(active) = ui.active_pad() {
@@ -287,6 +417,19 @@ mod tests {
         let mut t = PadSlots { script_pad: true, synced: true, ..Default::default() };
         assert_eq!(t.update_with(&[(a, true, false)]), vec![(1, true)]);
         assert_eq!(t.device(a), Some(1));
+    }
+
+    #[test]
+    fn another_gamepad_used_takes_the_players_device() {
+        let (a, b) = (Entity::from_raw_u32(10).unwrap(), Entity::from_raw_u32(11).unwrap());
+        let mut s = PadSlots { synced: true, ..Default::default() };
+        s.update_with(&[(a, true, false), (b, true, false)]);
+        assert_eq!(s.hand_over(0, 1, |_| true), vec![]);
+        assert_eq!((s.device(b), s.device(a)), (Some(0), Some(1)));
+        // (the player's gone, the other one plugged in on device 1: it takes device 0)
+        s.update_with(&[(b, false, false), (a, true, false)]);
+        assert_eq!(s.hand_over(0, 1, |e| e == a), vec![(0, true), (1, false)]);
+        assert_eq!(s.device(a), Some(0));
     }
 
     #[test]

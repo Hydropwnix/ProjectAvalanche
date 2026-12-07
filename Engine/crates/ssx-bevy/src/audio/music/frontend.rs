@@ -59,6 +59,15 @@ impl MusicSource for FeMusicBus {
             let to = super::script_song::game_gain(&self.player, super::script_song::Owner::FrontEnd, false);
             super::script_song::ramp_gain(out, &mut self.pathfinder_gain, to);
         }
+        // The `skip-intros` mod's startup: all of the menus' music silent, then fading in with the picture.
+        let black = ssx_ui::game::fe::boot::startup_black();
+        if black > 0.0 {
+            let start = (1.0 - black).clamp(0.0, 1.0);
+            let g = start * start;
+            for x in out.iter_mut() {
+                *x *= g;
+            }
+        }
     }
 
     fn finished(&self) -> bool {

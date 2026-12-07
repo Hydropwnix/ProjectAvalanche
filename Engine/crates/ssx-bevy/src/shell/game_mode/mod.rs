@@ -33,6 +33,7 @@ mod exit;
 pub(crate) use exit::ExitWait;
 mod frame;
 mod ghosts;
+pub(crate) mod icon_studio;
 mod live;
 mod maps;
 mod mod_menus;
@@ -40,9 +41,11 @@ mod pace;
 mod pads;
 mod perf_overlay;
 mod pointer;
+mod portrait_studio;
 mod presence;
 mod profile;
 mod save;
+mod showcase;
 mod stage;
 mod window;
 mod world;
@@ -50,6 +53,7 @@ mod world;
 pub use crate::ride::PadScript;
 pub use check::{UiPipelinesReady, WorldCheck, report_pipelines, ride_shot_path, screenshot, ui_cover};
 pub use display::{DisplayCli, DisplayState, WindowSpec, alt_held, print_displays};
+pub(crate) use frame::popup_up;
 use frame::{shell_input, shell_step};
 pub use live::shown_text;
 pub use pace::{FramePace, Unfocused};
@@ -432,6 +436,11 @@ struct Shell {
 }
 
 const LAUNCH_BOOT_WAIT: f64 = 20.0;
+/// The mod whose presence skips the boot's logo movie, start screen and autosave notice (a port addition).
+const SKIP_INTROS_MOD: &str = "skip-intros";
+/// The Enhanced Menus mod (Skip Intros, Custom Event Menus, Hidden Maps and HD Icons in one): its presence turns on
+/// each of theirs.
+const ENHANCED_MENUS_MOD: &str = "enhanced-menus";
 
 pub fn run(mut a: GameArgs) -> Result<AppExit> {
     use ssx_ui::game::fe::host::parse_script;
@@ -447,6 +456,27 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let lang = Language::parse(&a.lang).with_context(|| format!("--lang {}", a.lang))?;
     let speech_lang = crate::audio::sfx_input::SpeechLanguage::of(Some(lang));
     let (mods, dev) = mount_mods(&a);
+    // (a mod on: its own folder mounted, or the Enhanced Menus mod's, which has them all)
+    let mod_on =
+        |name: &str| mods.iter().flat_map(|r| &r.mounted).any(|m| m.name == name || m.name == ENHANCED_MENUS_MOD);
+    // (the Hidden Maps mod: the test peak and its events are added to the game's data as it's read, so before any is)
+    use ssx_assets::content::data::dev_peak;
+    dev_peak::set_enabled(mod_on(dev_peak::MOD));
+    if dev_peak::enabled() {
+        info!("mods: {} enabled: the Rockies have the Test Peak and its drops", dev_peak::MOD);
+    }
+    // (the Custom Event Menus mod: the riders in 3-D in the character select and equipment menus, the shop; in v0.4.2
+    // its script switched this on (`setRiderShowcase`), now the game does when the mod is on)
+    ssx_core::rider_showcase::set_enabled(mod_on("custom-event-menus"));
+    if ssx_core::rider_showcase::enabled() {
+        info!("mods: custom-event-menus enabled: the riders in 3-D, the shop");
+    }
+    // (the HD Icons mod: the equipment's icons rendered from the 3-D models, and drawn for the mods and geotags)
+    use ssx_core::icon_studio as icons;
+    icons::set_enabled(mod_on(icons::MOD));
+    if icons::enabled() {
+        info!("mods: {} enabled: the equipment's icons are rendered from the 3-D models", icons::MOD);
+    }
     let dlc = a.dlc_root.as_ref().map(|root| ssx_assets::content::GameContent::of(&a.big_root).mount_dlc(root));
     let id = profile::parse_id(a.profile.as_deref())?;
     let played = profile::resolve(&ssx_assets::setup::app_dir(), a.save.as_deref(), id.as_ref())?;
@@ -523,6 +553,11 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         s.lib.decode_ahead(ssx_ui::game::fe::notify::ride_icons(&fe.rules));
     }
     fe.ava.options.file = Some(ssx_assets::setup::app_dir().join("settings.json"));
+    fe.boot.skip_intros = mod_on(SKIP_INTROS_MOD);
+    if fe.boot.skip_intros {
+        ssx_ui::game::fe::boot::startup_cover();
+        info!("mods: {SKIP_INTROS_MOD} enabled: the logo movie, the start screen and the autosave notice are skipped");
+    }
     ssx_ui::game::fe::ava::options::reload(&mut fe);
     fe.range_movies = a.range_movies;
     fe.menu_focus = a.menu_focus;
@@ -846,8 +881,12 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         )
         .add_systems(Update, (take_view_distance, take_graphics, take_perf_overlay).after(shell_step))
         .add_systems(Update, ui_reboot.after(shell_step))
-        .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });
+        .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end })
+        .init_resource::<showcase::ShowcaseState>()
+        .add_systems(Update, showcase::showcase_system.after(shell_step));
     perf_overlay::register(&mut app, a.perf_overlay);
+    icon_studio::register(&mut app);
+    portrait_studio::register(&mut app);
     presence::register(&mut app, a.discord_presence);
     if let Some(scene) = a.benchmark.clone() {
         app.add_plugins(crate::shell::benchmark::record::RecordPlugin(scene))

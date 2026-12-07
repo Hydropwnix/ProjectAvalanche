@@ -422,6 +422,10 @@ impl FrontEnd {
         if std::mem::take(&mut self.frame_state_due) {
             flow::front_end_frame_state_begins(self, env);
         }
+        ssx_assets::content::data::dev_peak::set_drop_screen(globe::test_peak_drop_screen(self));
+        crate::draw::render::set_test_peak_path(globe::test_peak_path(self));
+        crate::draw::render::LOADING_SCREEN
+            .store(self.screen == screens::id::LOADING, std::sync::atomic::Ordering::Relaxed);
         scripts::update(self, env.loc, dt as f32);
         self.globe.advance_free = !self.globe_scene.as_ref().is_some_and(|s| s.entity_busy());
         let fe = !self.movie_queued();

@@ -128,22 +128,42 @@ pub struct GearLight {
 }
 
 pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest) -> Result<LoadedRider> {
+    load_rider_dressed(big_root, track, req, &Loadout::default())
+}
+
+/// `load_rider`, dressed in a loadout as it loads (its parts read once, not the default ones read and then read
+/// again for the loadout: the 3-D rider of the equipment screen shows a hovered suit or board sooner).
+pub fn load_rider_dressed(
+    big_root: &Path,
+    track: Option<&str>,
+    req: &DressRequest,
+    dressed: &Loadout,
+) -> Result<LoadedRider> {
     let start = Instant::now();
     let name = req.stand_in.as_str();
-    let character = dress(big_root, track, req, &Loadout::default())?;
+    let character = dress(big_root, track, req, dressed)?;
+    let read_secs = start.elapsed().as_secs_f32();
     if character.parts.is_empty() {
         anyhow::bail!("{}: no part loaded ({})", req.id, character.problems.join("; "));
     }
-    let summary = character.summary();
+    let mut summary = character.summary();
     let mut problems = character.problems.clone();
+    let anim_at = Instant::now();
     let loaded = RiderAnimation::load(big_root, &character, name)?;
+    let anim_secs = anim_at.elapsed().as_secs_f32();
     problems.extend(loaded.problems);
     let (anim, rig, bind) = (loaded.anim, loaded.rig, loaded.bind);
     let board = rig.find("Board").context("the rig has no Board joint")?;
+    let parts_at = Instant::now();
     let (parts, gear_lights) = load_parts(big_root, character, &rig, &mut problems);
+    // (where the time went, for the log)
+    summary.push_str(&format!(
+        "; read {read_secs:.2}s, animation {anim_secs:.2}s, parts {:.2}s",
+        parts_at.elapsed().as_secs_f32()
+    ));
     let source = (big_root.to_path_buf(), track.map(str::to_string), req.clone());
     let load_secs = start.elapsed().as_secs_f32();
-    let loadout = Loadout::default();
+    let loadout = dressed.clone();
     Ok(LoadedRider {
         summary,
         rig,
@@ -228,6 +248,20 @@ impl LoadedRider {
     pub fn queue_images(&mut self, uploads: &mut crate::render::uploads::LevelUploads, images: &mut Assets<Image>) {
         for p in &mut self.parts {
             p.part.queue_images(uploads, images);
+            // A suit piece's pictures are let go of in the main world once they're on the GPU, and a run's go up
+            // before its rider is made: their colours are kept now, while they're still here, for a custom suit.
+            if ssx_core::custom_suits::piece_of(&p.slot).is_some() || p.slot == "head" {
+                let ids = p.part.queued_image_ids();
+                for (id, image) in uploads.queued_images().filter(|(id, _)| ids.contains(id)) {
+                    crate::rider::visual::keep_suit_source(id, image);
+                }
+                for id in &ids {
+                    if let Some(image) = images.get(*id) {
+                        crate::rider::visual::keep_suit_source(*id, image);
+                    }
+                }
+                bevy::prelude::info!("custom suit: {} kept {} picture(s) as they went up", p.slot, ids.len());
+            }
         }
     }
 
@@ -274,6 +308,8 @@ pub struct RiderRig {
     pub summary: String,
     pub anim_ms: f32,
     pub character_materials: Vec<Handle<CharacterMaterial>>,
+    /// Each character material's part slot (`jackets`, `gloves`…), in the same order.
+    pub character_slots: Vec<String>,
     pub wingsuit_materials: Vec<Handle<CharacterMaterial>>,
     pub gear_lights: Vec<GearLight>,
     pub drawn_gear_lights: Vec<JointRecord>,
@@ -282,6 +318,16 @@ pub struct RiderRig {
     pub(super) part_entities: Vec<Entity>,
     pub(super) goggle_parts: Vec<Entity>,
     pub(super) redress: Redress,
+    /// The menus' showcase: the board's heading when the idle started (the idle is held to it).
+    idle_heading: Option<f32>,
+    /// The menus' showcase: where the board stands and the hand grips it (fixed when the idle starts).
+    idle_grip: Option<(Vec3, Vec3)>,
+    /// The menus' showcase: the head's and the hands' size (a suit's BigHead / BigHands perk; 1: as they are).
+    idle_big: [f32; 2],
+    /// The menus' showcase: the floor the rider stands on (its height in the rider's own space: its feet's soles).
+    idle_floor: Option<f32>,
+    /// At a start gate: the frames held so far, and the pose kept once the ready loop has settled.
+    held: (u32, Option<Vec<JointRecord>>),
 }
 
 #[derive(Clone)]
@@ -324,6 +370,7 @@ pub(crate) struct SpawnedParts {
     pub entities: Vec<Entity>,
     pub goggles: Vec<Entity>,
     pub character_materials: Vec<Handle<CharacterMaterial>>,
+    pub character_slots: Vec<String>,
     pub wingsuit_materials: Vec<Handle<CharacterMaterial>>,
     pub other_materials: Vec<MaterialHandle>,
 }
@@ -355,6 +402,7 @@ pub(crate) fn spawn_parts(
         entities: Vec::new(),
         goggles: Vec::new(),
         character_materials: Vec::new(),
+        character_slots: Vec::new(),
         wingsuit_materials: Vec::new(),
         other_materials: Vec::new(),
     };
@@ -377,6 +425,15 @@ pub(crate) fn spawn_parts(
             if let Some(mut m) = a.characters.get_mut(&material) {
                 m.extension.look = crate::rider::material::CharacterLook::none(slot);
             }
+            // (which of its picture's pixels its triangles cover: a custom suit's colours from those alone)
+            if let (Some(m), Some(picture)) =
+                (a.meshes.get(&mesh), a.characters.get(&material).and_then(|c| c.base.base_color_texture.clone()))
+            {
+                crate::rider::visual::note_suit_coverage(m, &picture);
+                if p.slot == "head" {
+                    crate::rider::visual::note_head_picture(&picture);
+                }
+            }
             if p.wingsuit {
                 if let Some(mut m) = a.characters.get_mut(&material) {
                     m.base.alpha_mode = AlphaMode::Mask(0.25);
@@ -388,6 +445,7 @@ pub(crate) fn spawn_parts(
                 _ => None,
             };
             out.character_materials.push(material.clone());
+            out.character_slots.push(p.slot.clone());
             let mut entity = commands.spawn((bundle, Mesh3d(mesh), MeshMaterial3d(material)));
             if let Some(h) = look_hook {
                 entity.insert(h);
@@ -449,10 +507,11 @@ fn relative(parent: &JointRecord, x: &JointRecord) -> JointRecord {
 }
 
 // TODO(guess): applied to the frame's interpolated records with the newest step's weights, the game runs it per step in `RigOpList_Rigamate` before the record; settle: move it into the per-step pose of `rider::anim` (the deploy ramps' 10–15 ticks).
-fn props_in_hands(rig: &RiderRig, records: &mut [JointRecord], state: &ssx_physics::rider::RiderState) {
+/// `out`: how far out the gear in hand may be (a start gate keeps it stowed until the rider is away).
+fn props_in_hands(rig: &RiderRig, records: &mut [JointRecord], state: &ssx_physics::rider::RiderState, out: f32) {
     for op in &rig.props {
         let w = match op.weight {
-            PropWeight::IceAxe => state.ice_axe.blend_weight,
+            PropWeight::IceAxe => state.ice_axe.blend_weight * out,
             PropWeight::WingsuitHandles => state.wingsuit.handle_weight,
         };
         prop_in_hands(&rig.rig, records, (op.source, op.target, op.parent), w);
@@ -518,7 +577,12 @@ pub fn spawn(
     let mut assets = PartAssets { meshes, images, light, objects, foreground, characters, bindposes };
     let spawned = spawn_parts(commands, root, &nodes, rider.parts, &mut assets);
     let SpawnedParts {
-        entities: part_entities, goggles: goggle_parts, character_materials, wingsuit_materials, ..
+        entities: part_entities,
+        goggles: goggle_parts,
+        character_materials,
+        character_slots,
+        wingsuit_materials,
+        ..
     } = spawned;
     let props = PROPS_IN_HANDS
         .iter()
@@ -542,6 +606,7 @@ pub fn spawn(
         summary: rider.summary,
         anim_ms: 0.0,
         character_materials,
+        character_slots,
         wingsuit_materials,
         gear_lights: rider.gear_lights,
         drawn_gear_lights: Vec::new(),
@@ -556,13 +621,183 @@ pub fn spawn(
             loadout: rider.loadout,
             riders: rider.riders,
         },
+        idle_heading: None,
+        idle_grip: None,
+        idle_big: [1.0, 1.0],
+        idle_floor: None,
+        held: (0, None),
     }
+}
+
+/// A port addition (the menus' 3-D rider showcase): poses the rig with the level start's idle stepped by `dt`
+/// (the rider standing at the top of a drop). False when the rider has no such animation.
+/// The menus' showcase: the board shown off. It stands on its tail at the rider's right (the viewer's left),
+/// upright, its base (the design) to the camera, beside the right hand where the idle starts, and stays there.
+fn show_board(rig: &mut RiderRig, records: &mut [JointRecord]) {
+    const HALF_LENGTH: f32 = 0.78;
+    const HALF_WIDTH: f32 = 0.14;
+    let find = |n: &str| rig.rig.find(n);
+    let board_at = match rig.idle_grip {
+        Some((at, _)) => at,
+        None => {
+            let Some(hand) = find("RightHand").and_then(|i| records.get(i)).map(|r| r.p) else { return };
+            let floor = ["LeftToeBase", "RightToeBase", "LeftFoot", "RightFoot"]
+                .iter()
+                .filter_map(|n| find(n).and_then(|i| records.get(i)).map(|r| r.p.y))
+                .reduce(f32::min)
+                .map_or(0.0, |y| y - 0.04);
+            // Beside the hand, a little further out (the viewer's left) and back, clear of the arm and leg.
+            let at = Vec3::new(hand.x - HALF_WIDTH - 0.1, floor + HALF_LENGTH - BOARD_STAND_DROP, hand.z - 0.15);
+            rig.idle_grip = Some((at, hand));
+            rig.idle_floor = Some(floor);
+            at
+        }
+    };
+    // The board's rest (bind) pose lies flat under the feet, base down, its length along the rig's x: turned a
+    // quarter about x (base to the camera, +z) and a quarter about z (length up). Its mesh hangs on the Board joint
+    // and the joints below it (its nose, tail and bindings): all of them move with it, as one piece.
+    let (_, bind_q, _) =
+        Mat4::from_cols_array_2d(&model_matrix(&rig.rig, &rig.bind, rig.board)).to_scale_rotation_translation();
+    let upright =
+        Quat::from_rotation_z(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let Some(board) = records.get(rig.board) else { return };
+    let (p0, q0) = (board.p, board.q);
+    let delta = (upright * bind_q).normalize() * q0.inverse();
+    let below = |mut i: usize| loop {
+        if i == rig.board {
+            return true;
+        }
+        match rig.rig.nodes.get(i).and_then(|n| n.parent) {
+            Some(p) => i = p,
+            None => return false,
+        }
+    };
+    for (i, r) in records.iter_mut().enumerate() {
+        if below(i) {
+            r.p = board_at + delta * (r.p - p0);
+            r.q = (delta * r.q).normalize();
+        }
+    }
+}
+
+/// The menus' showcase: the board stood this much lower than its length says (its end on the floor, not above it).
+const BOARD_STAND_DROP: f32 = 0.07;
+
+/// The menus' showcase: the floor the rider stands on (in the rider's own space), once its idle has started.
+pub fn idle_floor(rig: &RiderRig) -> Option<f32> {
+    rig.idle_floor
+}
+
+/// The menus' showcase: a suit's big-head / big-hands perk shown (2: twice the size).
+pub fn set_big(rig: &mut RiderRig, head: f32, hands: f32) {
+    rig.idle_big = [head, hands];
+}
+
+/// The head, and the hands, scaled about their joints, with all that hangs below them (the face, the fingers, what
+/// the hands hold).
+fn big_parts(rig: &RiderRig, records: &mut [JointRecord]) {
+    let [head, hands] = rig.idle_big;
+    let below = |mut i: usize, top: usize| loop {
+        if i == top {
+            return true;
+        }
+        match rig.rig.nodes.get(i).and_then(|n| n.parent) {
+            Some(p) => i = p,
+            None => return false,
+        }
+    };
+    for (name, scale) in [("Head", head), ("LeftHand", hands), ("RightHand", hands)] {
+        if (scale - 1.0).abs() < 1e-3 {
+            continue;
+        }
+        let Some(top) = rig.rig.find(name) else { continue };
+        let Some(at) = records.get(top).map(|r| r.p) else { continue };
+        for (i, r) in records.iter_mut().enumerate() {
+            if below(i, top) {
+                r.p = at + (r.p - at) * scale;
+                r.s *= scale;
+            }
+        }
+    }
+}
+
+/// A port addition (the portrait studio): a joint turned, with all that hangs below it (a head with its face), about
+/// its own place, after the pose is set (the joints are each placed in the rider's space).
+pub fn turn_joint(rig: &RiderRig, transforms: &mut Query<&mut Transform>, name: &str, turn: Quat) {
+    let Some(top) = rig.rig.find(name) else { return };
+    let Some(&top_e) = rig.nodes.get(top) else { return };
+    let Some(at) = transforms.get(top_e).ok().map(|t| t.translation) else { return };
+    let below = |mut i: usize| loop {
+        if i == top {
+            return true;
+        }
+        match rig.rig.nodes.get(i).and_then(|n| n.parent) {
+            Some(p) => i = p,
+            None => return false,
+        }
+    };
+    for (i, &e) in rig.nodes.iter().enumerate() {
+        if below(i)
+            && let Ok(mut t) = transforms.get_mut(e)
+        {
+            t.translation = at + turn * (t.translation - at);
+            t.rotation = (turn * t.rotation).normalize();
+        }
+    }
+}
+
+pub fn animate_idle(rig: &mut RiderRig, dt: f32, transforms: &mut Query<&mut Transform>) -> bool {
+    let Some(mut records) = rig.anim.idle_records(dt) else { return false };
+    // The idle comes from the helicopter scenes: the rider sways and swings the board in a hand. Held every frame by
+    // the body, not the board: the hips' place over the ground stays fixed, and the body's facing (across its hips and
+    // shoulders: left minus right, crossed with up) is turned to the camera (+z), so the front always faces it.
+    let joint = |n: &str| rig.rig.find(n).and_then(|i| records.get(i)).map(|r| r.p);
+    let mut side = Vec3::ZERO;
+    for (l, r) in [("LeftUpLeg", "RightUpLeg"), ("LeftArm", "RightArm"), ("LeftShoulder", "RightShoulder")] {
+        if let (Some(l), Some(r)) = (joint(l), joint(r)) {
+            side += Vec3::new(l.x - r.x, 0.0, l.z - r.z).normalize_or_zero();
+        }
+    }
+    let facing = side.cross(Vec3::Y);
+    let turn_by = if facing.length_squared() > 1e-6 {
+        let t = -facing.x.atan2(facing.z);
+        rig.idle_heading = Some(t);
+        t
+    } else {
+        rig.idle_heading.unwrap_or(0.0)
+    };
+    let turn = Quat::from_rotation_y(turn_by);
+    // Planted: the point between the feet stays put (the hips sway over it).
+    let feet = match (joint("LeftFoot"), joint("RightFoot")) {
+        (Some(l), Some(r)) => Some((l + r) / 2.0),
+        _ => None,
+    };
+    let centre = feet.or_else(|| joint("Hips")).or_else(|| records.get(rig.board).map(|b| b.p)).unwrap_or(Vec3::ZERO);
+    let centre = Vec3::new(centre.x, 0.0, centre.z);
+    for r in &mut records {
+        r.p = turn * (r.p - centre);
+        r.q = (turn * r.q).normalize();
+    }
+    show_board(rig, &mut records);
+    big_parts(rig, &mut records);
+    for (&entity, r) in rig.nodes.iter().zip(&records) {
+        if let Ok(mut t) = transforms.get_mut(entity) {
+            *t = record_transform(r);
+        }
+    }
+    if let Some((entity, extra)) = rig.board_entity
+        && let Some(board) = records.get(rig.board)
+        && let Ok(mut t) = transforms.get_mut(entity)
+    {
+        *t = board_transform(rig, board, extra);
+    }
+    true
 }
 
 pub fn animate(rig: &mut RiderRig, input: &crate::rider::anim::AnimInput, transforms: &mut Query<&mut Transform>) {
     let start = Instant::now();
     let mut records = rig.anim.update(input).to_vec();
-    props_in_hands(rig, &mut records, input.state);
+    props_in_hands(rig, &mut records, input.state, 1.0);
     rig.drawn_gear_lights = rig.gear_lights.iter().map(|g| compose(&records[g.joint], &g.local)).collect();
     for (&entity, r) in rig.nodes.iter().zip(&records) {
         if let Ok(mut t) = transforms.get_mut(entity) {

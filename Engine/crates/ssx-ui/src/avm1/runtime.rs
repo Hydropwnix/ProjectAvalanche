@@ -440,6 +440,7 @@ impl Ctx<'_> {
         };
         if req.url.is_empty() {
             if let Some(id) = target {
+                crate::draw::render::note_loaded(&*self.player, id, "");
                 self.player.unload_clip(id);
                 if let Some(&o) = self.vm.display_objs.get(&id)
                     && self.player.get(id).is_some_and(|i| i.parent.is_some())
@@ -473,6 +474,8 @@ impl Ctx<'_> {
                 self.import_order(*m, &mut closure, &mut order);
                 self.vm.init_ran.retain(|(mm, _)| !closure.contains(mm));
                 self.player.load_into(self.lib, id, *m);
+                // (a port mod: the picture loaded, for the favourites' stars)
+                crate::draw::render::note_loaded(&*self.player, id, &req.url);
                 if let Some(&o) = self.vm.display_objs.get(&id) {
                     let proto = Value::Object(self.vm.protos.movieclip);
                     if let Some(obj) = self.vm.heap.get_mut(o) {

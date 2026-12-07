@@ -90,12 +90,12 @@ impl RiderAnimation {
         name: &str,
     ) -> anyhow::Result<LoadedAnimation> {
         use anyhow::Context;
-        use ssx_assets::rig_anim::{RIG_BUNDLE, float_dofs, has_bundle};
+        use ssx_assets::rig_anim::{RIG_BUNDLE, has_bundle};
         let mut problems = Vec::new();
         let (rig, bind, _) =
             ssx_assets::anim_rigops::extend_character_rig(big_root, &character.rig, &character.bind_pose())?;
         rig.find("AITrajectory").context("the rig has no AITrajectory node")?;
-        let floats = float_dofs(big_root)?;
+        let floats = cached_floats(big_root)?;
         let rigamate = match RigamateRig::load(big_root, &rig, &bind, name) {
             Ok((r, p)) => {
                 problems.extend(p);
@@ -109,7 +109,7 @@ impl RiderAnimation {
         let own = format!("{name}.cba");
         let bundles: Vec<&str> =
             if has_bundle(big_root, &own) { vec![RIG_BUNDLE, own.as_str()] } else { vec![RIG_BUNDLE] };
-        let db = ssx_assets::anim_db::AssetDb::load(big_root, &bundles)?;
+        let db = cached_db(big_root, &bundles)?;
         let animator = Animator::new(&db, ssx_physics::graph::RIDER_GRAPH_ROOT, &rig, bind.clone(), &floats)?;
         let legs = LegRigOps::new(&rig, &floats);
         if legs.is_none() {
@@ -234,6 +234,50 @@ impl RiderAnimation {
         &self.render
     }
 
+    /// A port addition (the menus' 3-D rider showcase): the level start's idle stepped by `dt`, as joint records
+    /// with the rider's feet at the origin; None without the level start's animation.
+    pub fn idle_records(&mut self, dt: f32) -> Option<Vec<JointRecord>> {
+        let mut pose = self.graph.idle_pose(dt)?;
+        if pose.nodes.len() != self.rig.nodes.len() {
+            return None;
+        }
+        // (the passes a ride's pose gets too: each character's own proportions, its legs)
+        self.rig_ops.apply_pose(&self.rig, &mut pose);
+        Some(world_records(&self.rig, &pose.nodes, Vec3::ZERO))
+    }
+
+    /// A port addition: drawn records moved after the animation (the gate's hold) taken back to the rig's local
+    /// transforms and through the rigamate pass again, so the helper joints follow the moved ones: the women's
+    /// meshes are skinned to their own arm joints (RM_Fm_*), which the pass sets from the arms the hold moves.
+    pub fn refit_helpers(&self, records: &mut Vec<JointRecord>) {
+        if records.len() != self.rig.nodes.len() {
+            return;
+        }
+        let nodes: Vec<Srt> = self
+            .rig
+            .nodes
+            .iter()
+            .zip(records.iter())
+            .map(|(node, w)| {
+                let parent = node.parent.and_then(|p| records.get(p)).copied().unwrap_or(JointRecord {
+                    s: Vec3::ONE,
+                    q: Quat::IDENTITY,
+                    p: Vec3::ZERO,
+                });
+                let ps = Vec3::select(parent.s.abs().cmpgt(Vec3::splat(1e-6)), parent.s, Vec3::ONE);
+                let iq = parent.q.inverse();
+                Srt {
+                    scale: (w.s / ps).to_array(),
+                    rotation: (iq * w.q).normalize().to_array(),
+                    translation: ((iq * (w.p - parent.p)) / ps).to_array(),
+                }
+            })
+            .collect();
+        let mut pose = RigPose { nodes, floats: self.curr.floats.clone() };
+        self.rig_ops.rigamate_again(&mut pose);
+        *records = world_records(&self.rig, &pose.nodes, Vec3::ZERO);
+    }
+
     pub fn posed(&self) -> (&RigPose, &SceneGraph, Option<[ssx_assets::anim_rigops::Effector; 2]>) {
         (&self.curr, &self.rig, self.rig_ops.effectors())
     }
@@ -308,4 +352,40 @@ mod tests {
         assert!((w.p - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-6);
         assert_eq!(w.s, Vec3::splat(2.0));
     }
+}
+
+/// A port addition: the animation bundles as read (by the game's data folder and the bundles' names), kept, so the
+/// menus' riders (loaded again for each suit or board hovered) don't read and parse them again each time.
+fn cached_db(
+    big_root: &std::path::Path,
+    bundles: &[&str],
+) -> anyhow::Result<std::sync::Arc<ssx_assets::anim_db::AssetDb>> {
+    type Kept = Vec<((std::path::PathBuf, Vec<String>), std::sync::Arc<ssx_assets::anim_db::AssetDb>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
+    let key = (big_root.to_path_buf(), bundles.iter().map(|b| (*b).to_string()).collect::<Vec<_>>());
+    if let Some(db) = KEPT.lock().ok().and_then(|k| k.iter().find(|e| e.0 == key).map(|e| e.1.clone())) {
+        return Ok(db);
+    }
+    let db = std::sync::Arc::new(ssx_assets::anim_db::AssetDb::load(big_root, bundles)?);
+    if let Ok(mut k) = KEPT.lock() {
+        // (a few: the shared bundle with each rider's own)
+        if k.len() >= 6 {
+            k.remove(0);
+        }
+        k.push((key, db.clone()));
+    }
+    Ok(db)
+}
+
+/// The rig's float channels' names as read, kept (as the bundles).
+fn cached_floats(big_root: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    static KEPT: std::sync::Mutex<Vec<(std::path::PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+    if let Some(f) = KEPT.lock().ok().and_then(|k| k.iter().find(|e| e.0 == big_root).map(|e| e.1.clone())) {
+        return Ok(f);
+    }
+    let f = ssx_assets::rig_anim::float_dofs(big_root)?;
+    if let Ok(mut k) = KEPT.lock() {
+        k.push((big_root.to_path_buf(), f.clone()));
+    }
+    Ok(f)
 }

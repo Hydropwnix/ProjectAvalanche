@@ -19,6 +19,138 @@ pub(super) struct TextKeys<'w, 's> {
     clipboard: Option<ResMut<'w, bevy::clipboard::Clipboard>>,
 }
 
+/// A held direction (the D-pad, the arrows or the left stick) on a list that scrolls on its own while it's held: which,
+/// from which device, whether it came from the stick, and when it next moves the list again.
+static HOLD_REPEAT: std::sync::Mutex<Option<(ssx_ui::game::input::Button, u8, bool, Instant)>> =
+    std::sync::Mutex::new(None);
+/// On the rider list: held this long, left or right starts moving the list on its own; then a card every this often
+/// (seconds; a card's slide is about this long, so the list never outruns its cards).
+const RIDER_REPEAT_DELAY: f32 = 0.4;
+const RIDER_REPEAT_EVERY: f32 = 0.22;
+/// On the equipment screen's lists (its options, its gear, the full list): held this long, then an item this often.
+const LIST_REPEAT_DELAY: f32 = 0.4;
+const LIST_REPEAT_EVERY: f32 = 0.13;
+/// On the shop's glow colour wheel: held this long, then a step this often (its mark gliding round the wheel).
+const WHEEL_REPEAT_DELAY: f32 = 0.15;
+const WHEEL_REPEAT_EVERY: f32 = 0.016;
+/// The left stick held this far over counts as held that way.
+const REPEAT_STICK: f32 = 0.4;
+/// A chosen colour wheel's mark gliding (the D-pad or the arrows held, or the left stick tilted all the way): this many
+/// of the wheel's radii a second, then faster (up to `WHEEL_FAST`) held a while; the D-pad's and the arrows' after
+/// `WHEEL_HOLD` held (a tap a small step), the stick's at once, slower as it's tilted less.
+const WHEEL_SPEED: f32 = 1.4;
+const WHEEL_FAST: f32 = 2.8;
+const WHEEL_HOLD: f32 = 0.12;
+/// The left stick tilted less than this: not moving the wheel's mark.
+const WHEEL_STICK_DEAD: f32 = 0.15;
+/// A chosen colour wheel's mark gliding: the last frame it moved, and since when it's been held.
+static WHEEL_GLIDE: std::sync::Mutex<Option<(Instant, Instant)>> = std::sync::Mutex::new(None);
+
+/// A pop-up is up (a question, a message): the mouse and the keyboard work in it on any screen.
+pub(crate) fn popup_up(fe: &ssx_ui::game::fe::FrontEnd) -> bool {
+    !fe.popups.stack.is_empty()
+}
+
+/// The equipment screen past its rider step, and its full list (View More) (the Custom Event Menus mod): the mouse
+/// and the keyboard work there.
+pub(super) fn gear_screen(fe: &ssx_ui::game::fe::FrontEnd) -> bool {
+    ssx_core::rider_showcase::enabled()
+        && (fe.screen == ssx_ui::game::fe::screens::id::EQUIPMENT || fe.screen == 0x31)
+        && !ssx_ui::game::fe::equipment::showcase::active(fe)
+}
+
+/// The equipment screen (its every step) and its full list as the game has them (the Custom Event Menus' menus off):
+/// the keyboard works there.
+fn plain_gear_screen(fe: &ssx_ui::game::fe::FrontEnd) -> bool {
+    !ssx_core::rider_showcase::enabled() && (fe.screen == ssx_ui::game::fe::screens::id::EQUIPMENT || fe.screen == 0x31)
+}
+
+/// Where a held direction scrolls on its own (the Custom Event Menus mod): the rider list (left and right), and the
+/// equipment screen's other lists and its full list (every way); the first delay and then how often.
+fn hold_repeat(ui: &GameUiRes, b: ssx_ui::game::input::Button) -> Option<(f32, f32)> {
+    use ssx_ui::game::input::Button;
+    if !ssx_core::rider_showcase::enabled() {
+        return None;
+    }
+    let fe = ui.fe.as_ref()?;
+    let horizontal = matches!(b, Button::DpadLeft | Button::DpadRight);
+    let vertical = matches!(b, Button::DpadUp | Button::DpadDown);
+    if ssx_ui::game::fe::equipment::showcase::active(fe) {
+        return horizontal.then_some((RIDER_REPEAT_DELAY, RIDER_REPEAT_EVERY));
+    }
+    // (a chosen colour wheel: its mark glides itself (`glide_wheel`), not by repeated presses)
+    if ssx_ui::game::fe::equipment::perk_wheel_active(fe) {
+        return None;
+    }
+    // (the shop's glow colour wheel: its mark and its slider move smoothly while held; its other drop-downs as lists)
+    // (its chosen wheel's mark and its sliders' handles glide; moving between its parts steps as a list does)
+    if ssx_ui::game::fe::equipment::perk_menu_wheel(fe) {
+        if ssx_ui::game::fe::equipment::perk_menu_glides(fe, b) {
+            return Some((WHEEL_REPEAT_DELAY, WHEEL_REPEAT_EVERY));
+        }
+        return (horizontal || vertical).then_some((LIST_REPEAT_DELAY, LIST_REPEAT_EVERY));
+    }
+    let lists = fe.screen == ssx_ui::game::fe::screens::id::EQUIPMENT || fe.screen == 0x31;
+    (lists && (horizontal || vertical)).then_some((LIST_REPEAT_DELAY, LIST_REPEAT_EVERY))
+}
+
+/// A chosen colour wheel's mark glided any way (diagonals too) while the D-pad, the arrows or the left stick are
+/// held: the stick's tilt its speed, the D-pad's and the arrows' after a moment held (a tap its own small step).
+fn glide_wheel(keys: &ButtonInput<KeyCode>, pads: &Query<(Entity, &Gamepad)>, no_keys: bool, ui: &mut GameUiRes) {
+    let active = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::equipment::perk_wheel_active);
+    let Ok(mut glide) = WHEEL_GLIDE.lock() else { return };
+    // (across, down)
+    let (mut digital, mut analog) = (Vec2::ZERO, Vec2::ZERO);
+    if active {
+        let on = |b: bool| if b { 1.0 } else { 0.0 };
+        for (_, p) in pads {
+            digital += Vec2::new(
+                on(p.pressed(GamepadButton::DPadRight)) - on(p.pressed(GamepadButton::DPadLeft)),
+                on(p.pressed(GamepadButton::DPadDown)) - on(p.pressed(GamepadButton::DPadUp)),
+            );
+            let axis = |a: GamepadAxis| p.get(a).unwrap_or(0.0);
+            let s = Vec2::new(axis(GamepadAxis::LeftStickX), -axis(GamepadAxis::LeftStickY));
+            let tilt = s.length().min(1.0);
+            if tilt > WHEEL_STICK_DEAD {
+                // (eased: a small tilt for a fine move)
+                let t = (tilt - WHEEL_STICK_DEAD) / (1.0 - WHEEL_STICK_DEAD);
+                analog += s / s.length() * t.powf(1.6);
+            }
+        }
+        if !no_keys {
+            let k = |c: KeyCode| on(keys.pressed(c));
+            digital +=
+                Vec2::new(k(KeyCode::ArrowRight) - k(KeyCode::ArrowLeft), k(KeyCode::ArrowDown) - k(KeyCode::ArrowUp));
+        }
+    }
+    if digital == Vec2::ZERO && analog == Vec2::ZERO {
+        *glide = None;
+        return;
+    }
+    let now = Instant::now();
+    let (last, since) = glide.unwrap_or((now, now));
+    *glide = Some((now, since));
+    let dt = (now - last).as_secs_f32().min(0.05);
+    let held = (now - since).as_secs_f32();
+    let speed = WHEEL_SPEED + (WHEEL_FAST - WHEEL_SPEED) * ((held - 0.5) / 0.7).clamp(0.0, 1.0);
+    let digital = if held >= WHEEL_HOLD { digital.clamp_length_max(1.0) } else { Vec2::ZERO };
+    let v = (digital + analog).clamp_length_max(1.0) * speed * dt;
+    if let Some(fe) = ui.fe.as_mut() {
+        ssx_ui::game::fe::equipment::perk_wheel_glide(fe, v.x, v.y);
+    }
+}
+
+/// The rider list's left and right swapped (the 3D Rider Select mod: its list runs from the highlighted card rightwards,
+/// so right moves the next rider in).
+pub(super) fn rider_list_turned(b: ssx_ui::game::input::Button) -> ssx_ui::game::input::Button {
+    use ssx_ui::game::input::Button;
+    match b {
+        Button::DpadLeft => Button::DpadRight,
+        Button::DpadRight => Button::DpadLeft,
+        other => other,
+    }
+}
+
 pub(super) fn shell_input(
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<(Entity, &Gamepad)>,
@@ -60,21 +192,212 @@ pub(super) fn shell_input(
     }
     let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
     let search = ui.browser_active() || ui.mod_menu_search();
-    for (b, device) in pad_presses(&keys, &pads, &slots, &mut s.stick_dpad, search) {
-        if focused && device == keyboard {
-            continue;
-        }
+    let pad_only = ui.fe.as_ref().is_some_and(|fe| ssx_ui::game::fe::screens::pad_only(fe.screen));
+    // (the Custom Event Menus mod: Delete on one of the player's own boards in the shop deletes it)
+    if keys.just_pressed(KeyCode::Delete)
+        && !focused
+        && let Some(fe) = ui.fe.as_mut()
+    {
+        ssx_ui::game::fe::equipment::take_shop_delete(fe);
+    }
+    let rider_list = ssx_core::rider_showcase::enabled()
+        && ui.fe.as_ref().is_some_and(|fe| ssx_ui::game::fe::equipment::showcase::active(fe) && !popup_up(fe));
+    // (a port addition: on a range's peaks and a peak's drops the keyboard's left and right arrows, Space / Enter
+    // (A) and Backspace (B) work; on the drops X too (Freeride), and for the test peak up, down and Y)
+    let peak_keys = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::globe::peak_screen);
+    // (and on the globe of ranges: Space / Enter (A) choose the range highlighted, Backspace (B) goes back)
+    let range_keys = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::globe::range_screen);
+    let drop_keys = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::globe::drop_screen);
+    // (and the equipment screen as the game has it (the Custom Event Menus' menus off: the Cheat Menu alone, say):
+    // every key, as on the gear steps)
+    let gear_keys = ui.fe.as_ref().is_some_and(|fe| gear_screen(fe) || plain_gear_screen(fe));
+    // (a port addition: a pop-up up (on any screen): the keyboard's arrows, Space / Enter (A) and Backspace (B)
+    // work in it)
+    let popup_keys = ui.fe.as_ref().is_some_and(popup_up);
+    // (presses put in for the player (A on Start Run as the gear steps come up: down, up onto it, A), one a frame)
+    if let Some((b, device)) = ssx_ui::game::fe::equipment::next_queued_press() {
         s.host.press_from(&mut ui, b, device);
     }
+    for (b, device) in pad_presses(&keys, &pads, &slots, &mut s.stick_dpad, search) {
+        use ssx_ui::game::input::Button;
+        // (and on the rider step (the Custom Event Menus mod): left, right, Space / Enter (A), Backspace (B) and X
+        // (a level); on the gear steps every key)
+        let globe_keys = (peak_keys || drop_keys || rider_list || gear_keys || popup_keys) && device == keyboard;
+        // (a port addition: in the menus the keyboard's Enter selects (A), as Space does, but on the "press start"
+        // screen, where it's START)
+        let b = if device == keyboard
+            && b == Button::Start
+            && ui.fe.as_ref().is_none_or(|fe| fe.screen != ssx_ui::game::fe::screens::id::BOOT)
+        {
+            Button::DigitalOne
+        } else {
+            b
+        };
+        let range_key = range_keys && device == keyboard && matches!(b, Button::DigitalOne | Button::DigitalTwo);
+        let peak_key = range_key
+            || (globe_keys
+                && (gear_keys
+                    || matches!(b, Button::DpadLeft | Button::DpadRight | Button::DigitalOne | Button::DigitalTwo)
+                    || (popup_keys && matches!(b, Button::DpadUp | Button::DpadDown))
+                    || ((drop_keys || rider_list) && b == Button::DigitalFour)
+                    || (drop_keys && matches!(b, Button::DigitalThree | Button::DpadUp | Button::DpadDown))));
+        // (the Custom Event Menus mod: the keyboard's X sells too, in the suit window with its items all shown)
+        if device == keyboard
+            && b == Button::DigitalFour
+            && let Some(fe) = ui.fe.as_mut()
+            && ssx_ui::game::fe::equipment::take_sell_press(fe, b)
+        {
+            continue;
+        }
+        if (focused || pad_only) && device == keyboard && !(peak_key && !focused) {
+            continue;
+        }
+        // (A on Start Run as the gear steps come up (the menu has nothing chosen yet): put in as down, up, A)
+        if let Some(fe) = ui.fe.as_mut()
+            && ssx_ui::game::fe::equipment::take_start_press(fe, b, device)
+        {
+            continue;
+        }
+        // (the 3D Rider Select mod: Y on a suit opens its menu (a favourite, its full portrait), which then takes the
+        // buttons while it's up)
+        if let Some(fe) = ui.fe.as_mut()
+            && ssx_ui::game::fe::equipment::take_suit_press(fe, b)
+        {
+            continue;
+        }
+        // (the Custom Event Menus mod: X in the suit window, its items all shown, sells the hovered item)
+        if let Some(fe) = ui.fe.as_mut()
+            && ssx_ui::game::fe::equipment::take_sell_press(fe, b)
+        {
+            continue;
+        }
+        // (the right stick having scrolled the gear list: the next direction (or A) highlights its top left item)
+        if ssx_ui::render::take_gear_view_nav(b) {
+            continue;
+        }
+        // (the Custom Event Menus mod: B in a suit window with no items shuts it (the menu doesn't))
+        if let Some(fe) = ui.fe.as_mut()
+            && ssx_ui::game::fe::equipment::take_empty_back(fe, b)
+        {
+            continue;
+        }
+        // (the Custom Event Menus mod: left from the Suit or the Board onto the shop button, and its buttons while
+        // it's highlighted; up and down round the suit window's list, top to bottom)
+        if let Some(fe) = ui.fe.as_mut()
+            && (ssx_ui::game::fe::equipment::take_shop_press(fe, b)
+                || ssx_ui::game::fe::equipment::take_shop_window_press(fe, b)
+                || ssx_ui::game::fe::equipment::take_grid_wrap(fe, b))
+        {
+            // (held in the shop's drop-downs: it keeps going there too)
+            if ui.fe.as_ref().is_some_and(ssx_ui::game::fe::equipment::perk_menu_open)
+                && let Some((delay, _)) = hold_repeat(&ui, b)
+                && let Ok(mut r) = HOLD_REPEAT.lock()
+            {
+                *r = Some((b, device, false, Instant::now() + std::time::Duration::from_secs_f32(delay)));
+            }
+            continue;
+        }
+        // (the test peak: Y on its drop screen turns its events between Trick It and Race It)
+        if let Some(fe) = ui.fe.as_mut()
+            && ssx_ui::game::fe::globe::take_test_peak_press(fe, b)
+        {
+            continue;
+        }
+        if let Some((delay, _)) = hold_repeat(&ui, b)
+            && let Ok(mut r) = HOLD_REPEAT.lock()
+        {
+            *r = Some((b, device, false, Instant::now() + std::time::Duration::from_secs_f32(delay)));
+        }
+        let b = if rider_list { rider_list_turned(b) } else { b };
+        s.host.press_from(&mut ui, b, device);
+    }
+    // (the left stick's D-pad presses, as the D-pad's on the rider list)
     for (b, device) in s.stick_dpad.take() {
+        // (a chosen colour wheel: the stick glides its mark (`glide_wheel`), no steps as the D-pad's)
+        if ui.fe.as_ref().is_some_and(ssx_ui::game::fe::equipment::perk_wheel_active)
+            && matches!(
+                b,
+                ssx_ui::game::input::Button::DpadUp
+                    | ssx_ui::game::input::Button::DpadDown
+                    | ssx_ui::game::input::Button::DpadLeft
+                    | ssx_ui::game::input::Button::DpadRight
+            )
+        {
+            continue;
+        }
+        // (the right stick having scrolled the gear list: the next direction (or A) highlights its top left item)
+        if ssx_ui::render::take_gear_view_nav(b) {
+            continue;
+        }
+        // (the Custom Event Menus mod: the stick as the D-pad onto and off the shop button, and round the suit
+        // window's list)
+        if let Some(fe) = ui.fe.as_mut()
+            && (ssx_ui::game::fe::equipment::take_shop_press(fe, b)
+                || ssx_ui::game::fe::equipment::take_shop_window_press(fe, b)
+                || ssx_ui::game::fe::equipment::take_grid_wrap(fe, b))
+        {
+            if ui.fe.as_ref().is_some_and(ssx_ui::game::fe::equipment::perk_menu_open)
+                && let Some((delay, _)) = hold_repeat(&ui, b)
+                && let Ok(mut r) = HOLD_REPEAT.lock()
+            {
+                *r = Some((b, device, true, Instant::now() + std::time::Duration::from_secs_f32(delay)));
+            }
+            continue;
+        }
+        if let Some((delay, _)) = hold_repeat(&ui, b)
+            && let Ok(mut r) = HOLD_REPEAT.lock()
+        {
+            *r = Some((b, device, true, Instant::now() + std::time::Duration::from_secs_f32(delay)));
+        }
+        let b = if rider_list { rider_list_turned(b) } else { b };
         s.host.press_from_stick(&mut ui, b, device);
     }
+    // (the Custom Event Menus mod: a direction held keeps the list going, an item at a time (on the rider list no
+    // faster than the cards slide))
+    if let Ok(mut r) = HOLD_REPEAT.lock() {
+        use ssx_ui::game::input::Button;
+        let held = |b: Button| {
+            let (key, button, axis, sign) = match b {
+                Button::DpadLeft => (KeyCode::ArrowLeft, GamepadButton::DPadLeft, GamepadAxis::LeftStickX, -1.0),
+                Button::DpadRight => (KeyCode::ArrowRight, GamepadButton::DPadRight, GamepadAxis::LeftStickX, 1.0),
+                Button::DpadUp => (KeyCode::ArrowUp, GamepadButton::DPadUp, GamepadAxis::LeftStickY, 1.0),
+                _ => (KeyCode::ArrowDown, GamepadButton::DPadDown, GamepadAxis::LeftStickY, -1.0),
+            };
+            (keys.pressed(key) && !focused && (!pad_only || rider_list || gear_keys))
+                || pads.iter().any(|(_, p)| p.pressed(button) || p.get(axis).unwrap_or(0.0) * sign > REPEAT_STICK)
+        };
+        match *r {
+            Some((b, device, from_stick, next)) if held(b) && hold_repeat(&ui, b).is_some() => {
+                let now = Instant::now();
+                if now >= next {
+                    let every = hold_repeat(&ui, b).map_or(LIST_REPEAT_EVERY, |(_, e)| e);
+                    let turned = if rider_list { rider_list_turned(b) } else { b };
+                    // (the shop's drop-downs take it themselves)
+                    let taken = ui.fe.as_mut().is_some_and(|fe| {
+                        ssx_ui::game::fe::equipment::perk_menu_open(fe)
+                            && ssx_ui::game::fe::equipment::take_shop_window_press(fe, b)
+                    });
+                    if !taken {
+                        if from_stick {
+                            s.host.press_from_stick(&mut ui, turned, device);
+                        } else {
+                            s.host.press_from(&mut ui, turned, device);
+                        }
+                    }
+                    *r = Some((b, device, from_stick, now + std::time::Duration::from_secs_f32(every)));
+                }
+            }
+            Some(_) => *r = None,
+            None => {}
+        }
+    }
+    glide_wheel(&keys, &pads, focused, &mut ui);
     let mut stick = Vec2::ZERO;
     for (_, pad) in &pads {
         stick +=
             Vec2::new(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0), pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
     }
-    let key = |k: KeyCode| if keys.pressed(k) && !focused { 1.0 } else { 0.0 };
+    let key = |k: KeyCode| if keys.pressed(k) && !focused && !pad_only { 1.0 } else { 0.0 };
     stick += Vec2::new(key(KeyCode::KeyD) - key(KeyCode::KeyA), key(KeyCode::KeyW) - key(KeyCode::KeyS));
     if (stick != Vec2::ZERO || s.last_stick != Vec2::ZERO)
         && let Some(fe) = ui.fe.as_mut()
@@ -165,6 +488,7 @@ pub(super) struct Frame<'w, 's> {
     exit_wait: ResMut<'w, super::exit::ExitWait>,
     live: Option<ResMut<'w, crate::shell::live::LiveSession>>,
     render_scale: Option<Res<'w, super::display::RenderScale>>,
+    fe_camera: Query<'w, 's, Entity, With<super::FrontEndCamera>>,
     render_stopped: Option<Res<'w, crate::shell::device_loss::RenderStopped>>,
     benchmark_end: Option<Res<'w, crate::shell::benchmark::record::SceneEnd>>,
     render_stop_end: Option<ResMut<'w, crate::shell::device_loss::ShellEndsOnRenderStop>>,
@@ -176,6 +500,7 @@ fn frame_clocks(time: &Time, real: &Time<Real>) -> (f64, f64) {
     (time.delta_secs_f64().min(0.1), real.delta_secs_f64())
 }
 
+/// The globe counts as zoomed out while its radius on the screen is under this (in screen heights).
 pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mut f: Frame) {
     let s = &mut *shell;
     if f.closes.read().count() > 0 {
@@ -207,10 +532,11 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     if f.ui_frame.viewport.y > 0 {
         let aspect = f.ui_frame.viewport.x as f32 / f.ui_frame.viewport.y as f32;
-        f.globe.frame = match s.stage {
+        let globe = match s.stage {
             Stage::Level => None,
             _ => ui.fe.as_ref().and_then(|fe| fe.globe_frame(aspect)),
         };
+        f.globe.frame = globe;
     }
     if let Some(window) = f.windows.iter().next()
         && let Some(scene) = f.scene.state()

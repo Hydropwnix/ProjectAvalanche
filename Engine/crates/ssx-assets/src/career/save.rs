@@ -395,7 +395,11 @@ impl Profile {
         let rows = self
             .attribs
             .iter()
-            .map(|(&k, &v)| Ok(vec![(f("attribs", "NAME")?, k), (f("attribs", "VALUE")?, v as u32)]))
+            // (the credits as the save keeps them: with infinite credits on, the real bank, not the infinite one)
+            .map(|(&k, &v)| {
+                let v = if k == crate::career::profile::ATTRIB_CREDITS { self.saved_credits() } else { v };
+                Ok(vec![(f("attribs", "NAME")?, k), (f("attribs", "VALUE")?, v as u32)])
+            })
             .collect::<Result<Vec<_>>>()?;
         put_table("attribs", rows)?;
         let mut rows = Vec::new();

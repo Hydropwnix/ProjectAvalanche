@@ -1,5 +1,6 @@
-# Enhanced Menus for Project Avalanche v0.4.3. No game update or installer needed: install the folder (or its .zip)
-# from the launcher's Content > Mods page; switch it off there to get the original pictures back.
+# Enhanced Menus for Project Avalanche v0.4.3: its pictures. The menus themselves (Clean UI, Skip Intros, Custom Event
+# Menus, Hidden Maps' Test Peak, HD Icons) are in the game file shipped beside this folder, and come on when this mod is
+# on: see README.txt.
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -7,30 +8,10 @@ name = "enhanced-menus"
 version = "2.0.0"
 title = "Enhanced Menus"
 authors = ["Hydropwnix"]
-description = "Sharper menus: crisp button pictures, sharper rider portraits in every suit, and clean new icons for the mods and geotags."
+description = "Cleaner menus with mouse and keyboard, no intros, your rider in 3-D in reworked character select and equipment menus with a shop, icons made from the 3-D models, and the developers' Test Peak. Needs the Enhanced Menus game file (see README.txt)."
 api = 2
 type = "mod"
 priority = 0
-
-# ---- Test Peak (Hidden Maps): the developers' unused peak in the Rockies, its drops on the disc's test tracks ----
-[add]
-"peak/test_peak" = "data/peak/test_peak.toml"
-"event/dev_test_profile" = "data/event/dev_test_profile.toml"
-"drop/dev_test_profile" = "data/drop/dev_test_profile.toml"
-"event/dev_test_surface" = "data/event/dev_test_surface.toml"
-"drop/dev_test_surface" = "data/drop/dev_test_surface.toml"
-"event/dev_test_online" = "data/event/dev_test_online.toml"
-"drop/dev_test_online" = "data/drop/dev_test_online.toml"
-"event/dev_test_rail" = "data/event/dev_test_rail.toml"
-"drop/dev_test_rail" = "data/drop/dev_test_rail.toml"
-"event/dev_test_slope" = "data/event/dev_test_slope.toml"
-"drop/dev_test_slope" = "data/drop/dev_test_slope.toml"
-"event/dev_test_spray" = "data/event/dev_test_spray.toml"
-"drop/dev_test_spray" = "data/drop/dev_test_spray.toml"
-"event/dev_test_plane" = "data/event/dev_test_plane.toml"
-"drop/dev_test_plane" = "data/drop/dev_test_plane.toml"
-"event/dev_test_audio" = "data/event/dev_test_audio.toml"
-"drop/dev_test_audio" = "data/drop/dev_test_audio.toml"
 
 [override]
 # ---- Custom Event Menus: sharper button pictures and rider portraits (the character select's cards) ----

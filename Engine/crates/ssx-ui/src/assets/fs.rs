@@ -244,7 +244,7 @@ impl FileSource for Disc {
     }
 
     fn exists(&self, path: &str) -> bool {
-        self.find(path).is_some() || self.is_content_image(path)
+        self.find(path).is_some() || self.is_content_image(path) || is_dev_peak_image(path)
     }
 
     fn content(&self) -> Option<std::sync::Arc<ssx_assets::content::GameContent>> {
@@ -252,6 +252,10 @@ impl FileSource for Disc {
     }
 
     fn is_content_image(&self, path: &str) -> bool {
+        // (the test peak's picture is drawn, not read: the menus load it as an image, not a movie file)
+        if is_dev_peak_image(path) {
+            return true;
+        }
         ssx_assets::content::textures::ui_image_id(&normalise(path))
             .is_some_and(|id| ssx_assets::content::GameContent::of(&self.root).has(&id))
     }
@@ -262,6 +266,9 @@ impl FileSource for Disc {
 
     fn image(&self, path: &str) -> Result<ImageData> {
         let full = normalise(path);
+        if is_dev_peak_image(path) {
+            return Ok(dev_peak_image(path));
+        }
         if !(full.ends_with(".xpr") || full.ends_with(".dds")) {
             bail!("{path}: no reader for this image type");
         }
@@ -295,6 +302,55 @@ fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Op
         return None;
     }
     overlay()
+}
+
+fn is_dev_peak_image(path: &str) -> bool {
+    // (asked for by the menus with their folder in front: `data/common/fe/assets/peak/…`)
+    normalise(path).ends_with(ssx_assets::content::data::dev_peak::IMAGE)
+}
+
+/// A port mod: the test peak's picture, drawn here (no file has it): "{ }" in white on black, the developers' sign.
+fn dev_peak_image(path: &str) -> ImageData {
+    const W: u32 = 512;
+    const H: u32 = 288;
+    const HALF: f32 = 9.0;
+    // (the left brace as quadratic curves (start, control, end); the right one is it mirrored. The peak box shows the
+    // picture stretched taller than it is and cut off at the bottom: its middle as shown is about 131.5 px down, not
+    // 144, so the braces are centred there)
+    const LEFT: [[(f32, f32); 3]; 6] = [
+        [(218.0, 71.5), (190.0, 71.5), (190.0, 97.5)],
+        [(190.0, 97.5), (190.0, 106.5), (190.0, 115.5)],
+        [(190.0, 115.5), (190.0, 131.5), (164.0, 131.5)],
+        [(164.0, 131.5), (190.0, 131.5), (190.0, 147.5)],
+        [(190.0, 147.5), (190.0, 156.5), (190.0, 165.5)],
+        [(190.0, 165.5), (190.0, 191.5), (218.0, 191.5)],
+    ];
+    let mirror = |q: [(f32, f32); 3]| q.map(|(x, y)| (W as f32 - x, y));
+    let mut strokes: Vec<((f32, f32), (f32, f32))> = Vec::new();
+    for q in LEFT.into_iter().chain(LEFT.map(mirror)) {
+        let at = |t: f32| {
+            let (u, [a, b, c]) = (1.0 - t, q);
+            (u * u * a.0 + 2.0 * u * t * b.0 + t * t * c.0, u * u * a.1 + 2.0 * u * t * b.1 + t * t * c.1)
+        };
+        for i in 0..12 {
+            strokes.push((at(i as f32 / 12.0), at((i + 1) as f32 / 12.0)));
+        }
+    }
+    let distance = |p: (f32, f32), (a, b): ((f32, f32), (f32, f32))| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+        ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
+    };
+    let mut rgba = Vec::with_capacity((W * H * 4) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = strokes.iter().map(|&s| distance(p, s)).fold(f32::MAX, f32::min);
+            let v = ((HALF + 0.5 - d).clamp(0.0, 1.0) * 255.0) as u8;
+            rgba.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    ImageData { width: W, height: H, rgba, source: path.to_string() }
 }
 
 pub fn join(dir: &str, url: &str) -> String {
