@@ -472,6 +472,8 @@ function Menu.new(settings)
         self.overlay = who
         self.overlayAt = os.clock()
         if who ~= getResourceName() and self.isOpen then
+            -- (switched to another mod's menu: its backdrop takes over, so this one's isn't faded out under it)
+            self.handedOff = true
             self:close()
         end
     end)
@@ -600,6 +602,10 @@ function Menu:open(first: string?)
     local e = if self.closedAt then self:slide(now) else 0
     self.openedAt = now - (1 - (1 - e) ^ (1 / 3)) * SLIDE_IN
     self.closedAt = nil
+    -- Switched to from another mod's open menu: the backdrop at its full darkness at once (that one's goes as this
+    -- one's comes, so the screen stays as dark as with one menu open).
+    self.handoff = self.overlay ~= nil and self.overlay ~= getResourceName()
+    self.handedOff = false
     self.overlay = getResourceName()
     pcall(triggerEvent, OVERLAY_OPENED, root, getResourceName())
     self.isOpen = true
@@ -1591,6 +1597,7 @@ function Menu:render()
     -- its tallest, so the menu doesn't shift as the description changes).
     Y = math.floor(VIEW.top + math.max((VIEW.bottom - VIEW.top - (self.tall or px(FULL_H))) / 2, px(MARGIN / SCALE)))
     local shown = self:slide(now)
+    local backdrop = if self.isOpen and self.handoff then 1 elseif not self.isOpen and self.handedOff then 0 else shown
     X += math.floor((1 - shown) * (VIEW.right - X) + 0.5)
     if not closing and frame.page.update then
         pcall(frame.page.update, self, now)
@@ -1621,7 +1628,7 @@ function Menu:render()
     local panelH = rows * ROW_H + px(16)
 
     -- Backdrop, title, and (on a page under the main window) the trail back to it.
-    draw.rect(VIEW.left, VIEW.top, VIEW.right - VIEW.left, VIEW.bottom - VIEW.top, tocolor(0, 0, 0, math.floor(0x66 * shown)))
+    draw.rect(VIEW.left, VIEW.top, VIEW.right - VIEW.left, VIEW.bottom - VIEW.top, tocolor(0, 0, 0, math.floor(0x66 * backdrop)))
     draw.text(string.upper(frame.page.title or frame.page.id), X, Y, C.title, { size = TITLE_SIZE })
     local sub = resolve(frame.page.subtitle)
     if #self.stack > 1 then

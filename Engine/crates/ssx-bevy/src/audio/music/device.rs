@@ -40,6 +40,13 @@ pub struct AudioDevice {
     capture: Option<PathBuf>,
     opens: u32,
     failure: Option<String>,
+    /// Stereo Output as the stream was opened with (`port_settings::STEREO`).
+    stereo: bool,
+}
+
+/// Stereo Output (Options > Sound): the game's 5.1 folded to stereo even on a device of 6 channels or more.
+fn stereo() -> bool {
+    ssx_ui::game::fe::ava::port_settings::STEREO.load(Relaxed)
 }
 
 fn buffer_frames(rate: u32) -> u32 {
@@ -159,7 +166,7 @@ fn build(
 }
 
 fn surround_order(host: &str, channels: u16) -> Option<[usize; ssx_assets::sfx::output::DAC_CHANNELS]> {
-    if usize::from(channels) < ssx_assets::sfx::output::DAC_CHANNELS {
+    if usize::from(channels) < ssx_assets::sfx::output::DAC_CHANNELS || stereo() {
         return None;
     }
     match host {
@@ -235,6 +242,12 @@ const RETRY: Duration = Duration::from_secs(5);
 
 impl AudioDevice {
     pub fn start(output: Output) -> Self {
+        // (Stereo Output as saved: the Options page sets it again when it's changed)
+        let saved = ssx_ui::game::fe::ava::port_settings::read_file(&ssx_assets::setup::app_dir().join("settings.json"))
+            .ok()
+            .and_then(|m| m.get("stereo").and_then(serde_json::Value::as_bool))
+            .unwrap_or(false);
+        ssx_ui::game::fe::ava::port_settings::STEREO.store(saved, Relaxed);
         let capture = std::env::var_os("SSX_AUDIO_CAPTURE").filter(|v| !v.is_empty()).map(PathBuf::from);
         let mut device = Self {
             output,
@@ -248,6 +261,7 @@ impl AudioDevice {
             capture,
             opens: 0,
             failure: None,
+            stereo: saved,
         };
         device.open();
         device
@@ -268,6 +282,7 @@ impl AudioDevice {
         }
         self.shared = Arc::default();
         self.seen = (0, Instant::now());
+        self.stereo = stereo();
         let capture = self.capture_path();
         let spec = std::env::var("SSX_AUDIO_DEVICE").ok().filter(|v| !v.is_empty());
         let sim = |spec: SimSpec, output: &Output, capture: Option<&PathBuf>| {
@@ -333,6 +348,12 @@ pub fn watch(mut device: ResMut<AudioDevice>) {
         if let Some(e) = d.shared.error.lock().ok().and_then(|mut e| e.take()) {
             warn!("audio: the stream's last error: {e}");
         }
+    }
+    // (Stereo Output changed in the Options: the device opened again, folded to stereo or in 5.1)
+    if d.real && d.stereo != stereo() && matches!(d.stream, Some(Stream::Device { .. })) {
+        info!("audio: stereo output {}: opening the device again", stereo());
+        d.open();
+        return;
     }
     if !matches!(d.stream, Some(Stream::Device { .. })) {
         if d.real && d.retry_at.is_some_and(|t| Instant::now() >= t) {

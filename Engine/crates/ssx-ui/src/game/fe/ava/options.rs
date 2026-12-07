@@ -312,6 +312,11 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
 }
 
 pub(super) fn save(fe: &mut FrontEnd, broken_popup: &str) {
+    if fe.ava.options.settings.stereo != fe.ava.options.kept.stereo {
+        let on = fe.ava.options.settings.stereo;
+        super::port_settings::STEREO.store(on, std::sync::atomic::Ordering::Relaxed);
+        fe.note(format!("options: stereo output {on} from now on"));
+    }
     if fe.ava.options.settings.range_movies != fe.ava.options.kept.range_movies {
         fe.range_movies = fe.ava.options.settings.range_movies;
         fe.note(format!("options: range movies {} from now on", fe.range_movies));
