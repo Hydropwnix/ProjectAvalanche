@@ -142,6 +142,7 @@ fn reduce(@builtin(local_invocation_index) li: u32) {
 @group(0) @binding(5) var linear_clamp: sampler;
 @group(0) @binding(6) var bloom_tex: texture_2d<f32>;
 @group(0) @binding(7) var lut: texture_3d<f32>;
+@group(0) @binding(8) var own_tex: texture_2d<f32>;
 
 @fragment
 fn fs_threshold(in: FullOut) -> @location(0) vec4<f32> {
@@ -173,12 +174,15 @@ fn fs_blur_v(in: FullOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_tonemap(in: FullOut) -> @location(0) vec4<f32> {
-    let q = max(textureLoad(src, vec2<i32>(floor(in.position.xy)), 0).rgb, vec3<f32>(0.0));
+    let px = textureLoad(src, vec2<i32>(floor(in.position.xy)), 0);
+    let q = max(px.rgb, vec3<f32>(0.0));
+    // The alpha out is how much of the player's own picture shows here (see fs_composite).
+    let own = 1.0 - saturate(px.a);
     if (u.debug.x > 0.0) {
-        return vec4<f32>(clamp(q * u.debug.x, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        return vec4<f32>(clamp(q * u.debug.x, vec3<f32>(0.0), vec3<f32>(1.0)), own);
     }
     let tm = hable(q * q * exposure_in.exposure) * u.hable_b.z;
-    return vec4<f32>(sqrt(clamp(tm, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    return vec4<f32>(sqrt(clamp(tm, vec3<f32>(0.0), vec3<f32>(1.0))), own);
 }
 
 const EDGE_SHARPNESS: f32 = 8.0;
@@ -234,11 +238,27 @@ fn fs_fxaa(in: FullOut) -> @location(0) vec4<f32> {
     return r;
 }
 
+fn own_picture(in: FullOut) -> vec3<f32> {
+    let frame = vec2<f32>(u.sizes.xy);
+    let movie = vec2<f32>(textureDimensions(own_tex));
+    let covered = movie * max(frame.x / movie.x, frame.y / movie.y);
+    let uv = (in.uv - 0.5) * frame / covered + 0.5;
+    return textureSampleLevel(own_tex, linear_clamp, uv, 0.0).rgb;
+}
+
 @fragment
 fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
-    let base = textureLoad(src, vec2<i32>(floor(in.position.xy)), 0).rgb;
+    let px = textureLoad(src, vec2<i32>(floor(in.position.xy)), 0);
+    let base = px.rgb;
+    // PORT(choice): the Enhanced Menus custom background is shown at its own colours: where the frame is the
+    // player's picture (alpha from fs_tonemap), the graded colour gives way to the picture itself.
+    let own = saturate(px.a);
     if (u.debug.x > 0.0) {
         return vec4<f32>(to_linear(base), 1.0);
+    }
+    if (own >= 1.0) {
+        let p = clamp(own_picture(in) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(to_linear(p), 1.0);
     }
     var lin = base * base;
     if (u.bloom.z != 0.0) {
@@ -253,6 +273,11 @@ fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
         let t = saturate((sqrt(dot(d, d)) - u.bounds.x) / (u.bounds.y - u.bounds.x));
         lin = mix(lin, u.vignette.rgb, t * t * (3.0 - 2.0 * t));
     }
-    let v = clamp(sqrt(lin) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    var g = sqrt(lin);
+    if (own > 0.0) {
+        g = mix(g, own_picture(in), own);
+    }
+    // (bounds.zw: the game's fade to black or white, over the player's picture as well)
+    let v = clamp(g * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(to_linear(v), 1.0);
 }

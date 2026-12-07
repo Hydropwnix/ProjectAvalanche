@@ -296,6 +296,7 @@ fn globe_pass(
             (5, &p.clamp_linear),
             (6, &t.bloom_a_view),
             (7, lut),
+            (8, movie.as_ref().map_or(blank, |(view, _)| *view)),
         )),
     );
     let cloud_layout = cache.get_bind_group_layout(&p.cloud_layout);

@@ -50,6 +50,9 @@ pub enum List {
 pub struct Equipment {
     pub drop: u32,
     pub state: i32,
+    /// PORT(choice): the pre-launch movie over (or skipped), the screen held black till the loading screen is up
+    /// (the launch's save takes a moment, and the equipment screen came back for it).
+    pub launch_cover: bool,
     pub category: i32,
     pub slot: i32,
     pub score: i32,
@@ -3497,6 +3500,9 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
     if fe.equipment.state == state::MOVIES && fe.movie.is_none() {
         fe.equipment.state = state::ADVANCE;
+        fe.equipment.launch_cover = true;
+        fe.fade_message(crate::game::fe::fade::FADE_OUT, 0.0, 0.0);
+        fe.fader.dark = true;
         fe.publish.push("dp_screen_state".into());
         launch(fe, env);
     }

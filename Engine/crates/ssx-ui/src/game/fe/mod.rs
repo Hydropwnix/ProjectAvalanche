@@ -463,6 +463,13 @@ impl FrontEnd {
         ava::maps::update(self, env);
         ava::mods::update(self, env);
         flow::level_start_update(self, env);
+        // (the launch's black cover lifted once the equipment screen is left: the loading screen, or back)
+        if self.equipment.launch_cover
+            && (self.screen != screens::id::EQUIPMENT || self.equipment.state != equipment::state::ADVANCE)
+        {
+            self.equipment.launch_cover = false;
+            self.fade_message(fade::FADE_IN, fade::LAUNCH_COVER_IN_S, fade::LAUNCH_COVER_DELAY_S);
+        }
         if !self.fader_by_ride {
             self.fader.step(dt as f32);
         }

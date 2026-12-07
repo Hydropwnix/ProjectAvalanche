@@ -307,6 +307,9 @@ fn head(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     let quiet = len > 0 || editing;
     set(cx, &o, "empty", Value::str(&if quiet { String::new() } else { loc.text(empty) }));
     set(cx, &o, "bRows", Value::Bool(!m.tiles() && !editing));
+    // PORT(choice): the scroll bar shows only when the rows do not all fit (the disc's bar, set up for fewer items
+    // than its window, draws a stray thumb).
+    set(cx, &o, "bScroll", Value::Bool(!m.tiles() && !editing && m.len() > m.window().rows));
     set(cx, &o, "bTiles", Value::Bool(m.tiles()));
     set(cx, &o, "bColour", Value::Bool(editing));
     let keys = (matches!(m.place(), Place::Packages) && !m.menus.is_empty())
