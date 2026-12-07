@@ -17,8 +17,6 @@ struct Opened {
     src: Box<dyn FrameSource>,
     at: u64,
     length: f64,
-    /// The song's own level on the music bus (`script_song_trim`; 1 for a seek, which keeps the song's).
-    trim: f32,
 }
 
 #[derive(Clone)]
@@ -99,9 +97,8 @@ impl Player {
         let (tx, rx) = std::sync::mpsc::channel();
         let content = content.clone();
         let root = self.root();
-        let measure = matches!(w, Want::Play { .. });
         let spawned = std::thread::Builder::new().name("script-music-player".into()).spawn(move || {
-            let _ = tx.send(open_song(&content, root.as_deref(), &id, from, measure));
+            let _ = tx.send(open_song(&content, root.as_deref(), &id, from));
         });
         match spawned {
             Ok(_) => self.opening = Some((w, Mutex::new(rx))),
@@ -224,10 +221,10 @@ impl Player {
                 self.serial += 1;
                 let serial = self.serial;
                 let stream = MusicStream::play(id.to_string(), o.src);
-                let (at, trim) = (o.at, o.trim);
+                let at = o.at;
                 audio.post(move |_, _| {
                     if let Ok(mut s) = slot.lock() {
-                        s.play(ScriptSong::new(serial, stream, at, fade, status).with_trim(trim), fade);
+                        s.play(ScriptSong::new(serial, stream, at, fade, status), fade);
                     }
                 });
                 bevy::log::info!("scripts: [{package}] music: {id} plays");
@@ -256,46 +253,18 @@ fn open_song(
     root: Option<&Path>,
     id: &SongId,
     from: f64,
-    measure: bool,
 ) -> Result<Opened, String> {
-    let source = |id: &SongId| match id.source() {
-        SongSource::Content(id) => content_song(content, id),
-        SongSource::User(id) => user_song(root, id),
+    let src = match id.source() {
+        SongSource::Content(id) => content_song(content, id)?,
+        SongSource::User(id) => user_song(root, id)?,
     };
-    let src = source(id)?;
-    let trim = if measure { song_trim(id, || source(id)) } else { 1.0 };
     let (rate, frames) = (src.rate(), src.frames());
     if rate == 0 {
         return Err("a song at 0 Hz".into());
     }
     let p = Positioned::new(src, from)?;
     let at = (u128::from(p.at()) * u128::from(MUSIC_RATE) / u128::from(rate)) as u64;
-    Ok(Opened { src: Box::new(p), at, length: frames as f64 / f64::from(rate), trim })
-}
-
-/// A song's level on the music bus (`script_song_trim`), measured once a run (a second decode of the song, read
-/// faster than it plays) and kept by its id; 1 (the bus's fixed gain) if it can't be.
-fn song_trim(id: &SongId, open: impl FnOnce() -> Result<Box<dyn FrameSource>, String>) -> f32 {
-    static TRIMS: Mutex<Option<std::collections::HashMap<String, f32>>> = Mutex::new(None);
-    let key = id.to_string();
-    if let Some(t) = TRIMS.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&key).copied())) {
-        return t;
-    }
-    let t0 = std::time::Instant::now();
-    let Ok(mut src) = open() else { return 1.0 };
-    // (a quarter of an hour at most)
-    let limit = u64::from(src.rate()) * 900;
-    let level = ssx_assets::musicbox::MUSIC_SUBMIX_LEVEL;
-    let trim = ssx_assets::sfx_bus::script_song_trim(src.as_mut(), level, limit).unwrap_or(1.0).clamp(0.1, 4.0);
-    bevy::log::info!(
-        "scripts: music: {key}: its level {:+.1} dB from the music bus's fixed gain (measured in {:.2} s)",
-        20.0 * trim.log10(),
-        t0.elapsed().as_secs_f32()
-    );
-    if let Ok(mut m) = TRIMS.lock() {
-        m.get_or_insert_with(Default::default).insert(key, trim);
-    }
-    trim
+    Ok(Opened { src: Box::new(p), at, length: frames as f64 / f64::from(rate) })
 }
 
 fn content_song(content: &std::sync::Arc<GameContent>, id: &ContentId) -> Result<Box<dyn FrameSource>, String> {
