@@ -2663,9 +2663,32 @@ end
 -- player's starts, sliding in from the left and back out, in the menus and (with "Pop-ups in runs" on) in a ride; not while
 -- the player itself is open.
 local POPUP_SECONDS, POPUP_IN, POPUP_OUT = 5, 0.45, 0.45
+-- How much of the card shows past the screen's edge (stage units at 720 high, before the 0.7 scale); a long title's
+-- scroll: held this long at its start, then this many characters a second, a gap between its end and its start again.
+local POPUP_SHOWN = 200
+local POPUP_HOLD, POPUP_SCROLL, POPUP_GAP = 1.2, 6, "     "
+
+-- Another mod's menu open (the cheat menu, ...): the card is drawn as under that menu's backdrop (black at 0x66),
+-- easing in and out with it, so the menu stays in front (each mod draws over the ones before it, so it can't simply
+-- be drawn under it).
+local BACKDROP_SHADE, SHADE_EASE = 1 - 0x66 / 255, 0.22
+local popupShade, shadeAt = 1, nil
 
 local function rgba(r: number, g: number, b: number, a: number): number
-    return tocolor(r, g, b, math.clamp(math.floor(a + 0.5), 0, 255))
+    local function c(v: number): number
+        return math.clamp(math.floor(v + 0.5), 0, 255)
+    end
+    local k = popupShade
+    return tocolor(c(r * k), c(g * k), c(b * k), c(a))
+end
+
+local function shadeStep(now: number)
+    local other = menu.overlay ~= nil and menu.overlay ~= getResourceName()
+    local target = if other then BACKDROP_SHADE else 1
+    local dt = if shadeAt then math.clamp(now - shadeAt, 0, 0.1) else 1
+    shadeAt = now
+    local step = (1 - BACKDROP_SHADE) * dt / SHADE_EASE
+    popupShade = if popupShade < target then math.min(popupShade + step, target) else math.max(popupShade - step, target)
 end
 
 local function drawPopup(now: number)
@@ -2681,6 +2704,7 @@ local function drawPopup(now: number)
     if menu.isOpen then
         return
     end
+    shadeStep(now)
     if not popupsInRun and riding() then
         return
     end
@@ -2699,8 +2723,8 @@ local function drawPopup(now: number)
     -- fading only at the very ends. It stays tucked against the right edge, partly past it (a tab sticking out of the
     -- side), its words in the part on screen: in the menus in the top right corner; in a run, halfway down the screen.
     local tuck = u(70) -- (how much of the card stays past the screen's edge)
-    local w, h = u(400) + tuck, u(92)
-    local pad = u(18)
+    local w, h = u(POPUP_SHOWN) + tuck, u(72)
+    local pad = u(14)
     local margin = u(24)
     local inT = math.clamp(t / POPUP_IN, 0, 1)
     local outT = math.clamp((t - (POPUP_SECONDS - POPUP_OUT)) / POPUP_OUT, 0, 1)
@@ -2721,28 +2745,35 @@ local function drawPopup(now: number)
     if not image(x, y, w, h, "panel", rgba(6, 23, 34, 225 * fade)) then
         draw.rect(x, y, w, h, rgba(6, 23, 34, 225 * fade))
     end
-    draw.rect(x + u(10), y + pad, u(3), h - pad * 2, rgba(110, 183, 198, a))
-    local bs = u(60)
-    local bx, by = x + u(26), y + (h - bs) / 2
+    draw.rect(x + u(8), y + pad, u(3), h - pad * 2, rgba(110, 183, 198, a))
+    local bs = u(40)
+    local bx, by = x + u(18), y + (h - bs) / 2
     if image(bx, by, bs, bs, "circle", rgba(110, 183, 198, a)) then
         image(bx + bs * 0.22, by + bs * 0.22, bs * 0.56, bs * 0.56, "note", rgba(6, 23, 34, a))
     end
-    local tx = bx + bs + u(20)
+    local tx = bx + bs + u(12)
     local song = np.song
-    local small, big, mid = u(13), u(24), u(16)
+    local small, big, mid = u(11), u(19), u(14)
     -- The three lines, centred down the card.
-    local block = small + u(4) + big + u(6) + mid
+    local block = small + u(3) + big + u(4) + mid
     local ty = y + (h - block) / 2
     draw.text("NOW PLAYING", tx, ty, rgba(110, 183, 198, a), { size = math.clamp(small, 6, 128) })
-    local avail = x + w - tuck - u(14) - tx
+    local avail = x + w - tuck - u(10) - tx
+    -- A line too long for the card scrolls through it (held at its start first), so the card stays narrow.
     local function fit(text: string, size: number): string
-        return Format.clip(text, math.max(math.floor(avail / (size * 0.5)), 6))
+        local room = math.max(math.floor(avail / (size * 0.5)), 6)
+        if #text <= room then
+            return text
+        end
+        local loop = text .. POPUP_GAP
+        local shift = math.floor(math.max(t - POPUP_HOLD, 0) * POPUP_SCROLL) % #loop
+        return (loop .. loop):sub(shift + 1, shift + room)
     end
-    draw.text(fit(song.title, big), tx, ty + small + u(4), rgba(255, 255, 255, a),
+    draw.text(fit(song.title, big), tx, ty + small + u(3), rgba(255, 255, 255, a),
         { size = math.clamp(big, 6, 128) })
     local artist = song.artist or (if song.mine then "" else "The game's soundtrack")
     if artist ~= "" then
-        draw.text(fit(artist, mid), tx, ty + small + u(4) + big + u(6), rgba(195, 253, 249, a),
+        draw.text(fit(artist, mid), tx, ty + small + u(3) + big + u(4), rgba(195, 253, 249, a),
             { size = math.clamp(mid, 6, 128) })
     end
 end
