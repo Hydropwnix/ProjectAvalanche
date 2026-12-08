@@ -454,6 +454,8 @@ impl Effects<'_> {
         }
         self.sounds.push(std::mem::take(&mut o.sounds));
         self.level2.player.take(std::mem::take(&mut o.music_player), self.audio, self.content);
+        self.level2.media.take(std::mem::take(&mut o.media));
+        ssx_assets::musicbox::set_game_music_quiet(o.quiet_game);
         self.level2.career.take(&mut o.career);
         self.level2.files.take(std::mem::take(&mut o.files), self.content);
         for (_, id) in std::mem::take(&mut o.menu_sounds) {

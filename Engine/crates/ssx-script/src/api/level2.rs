@@ -3,7 +3,9 @@ use ssx_content::user::FileKind;
 use ssx_content::{ContentId, Kind};
 
 use super::{ApiError, Args, Ctx, Need, Param, Ret, Sides, Spec, Ty};
-use crate::host::game::state::{MAX_PROFILE_ITEMS, MAX_PROFILE_RIDERS, MusicOrder, OrderClass, STATES, SongId};
+use crate::host::game::state::{
+    MAX_PROFILE_ITEMS, MAX_PROFILE_RIDERS, MEDIA_ACTIONS, MediaCommand, MusicOrder, OrderClass, STATES, SongId,
+};
 use crate::host::game::{record, text};
 use crate::value::NetValue;
 
@@ -72,6 +74,18 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("held", Ty::Bool),
         ],
     ),
+    (
+        "MediaState",
+        &[
+            ("app", Ty::Str { max: 256 }),
+            ("title", Ty::Str { max: 256 }),
+            ("artist", Ty::Str { max: 256 }),
+            ("album", Ty::Str { max: 256 }),
+            ("playing", Ty::Bool),
+            ("position", SECONDS),
+            ("length", SECONDS),
+        ],
+    ),
 ];
 
 pub static SPECS: &[Spec] = &[
@@ -93,9 +107,81 @@ pub static SPECS: &[Spec] = &[
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
     spec("draw.toFront", &[], B, to_front),
+    spec("media.getState", &[], &[Ty::Opt(&Ty::Record("MediaState"))], media_state),
+    spec("media.control", &[p("action", Ty::Enum(MEDIA_ACTIONS))], B, media_control),
+    spec("media.seek", &[p("seconds", SECONDS)], B, media_seek),
+    spec("music.quietGame", &[p("on", Ty::Bool)], B, quiet_game),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], B, capture_menu_keys),
     spec("isPlayStationController", &[], B, is_playstation_controller),
 ];
+
+// The Enhanced Menus game update: what another app plays through the system's media controls (Spotify, Qobuz,
+// YouTube in a browser...), and its controls pressed. Nil when no app plays anything (or off Windows).
+fn media_state(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    let host = ctx.host()?;
+    let w = host.lock();
+    let Some(m) = w.game.frame.media.as_ref() else { return Ok(vec![Ret::Nil]) };
+    let cut = |s: &str| -> String {
+        let mut end = s.len().min(256);
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s[..end].to_string()
+    };
+    let v = record(vec![
+        ("app", Some(text(&cut(&m.app)))),
+        ("title", Some(text(&cut(&m.title)))),
+        ("artist", Some(text(&cut(&m.artist)))),
+        ("album", Some(text(&cut(&m.album)))),
+        ("playing", Some(NetValue::Bool(m.playing))),
+        ("position", num(m.position.clamp(0.0, 1.0e5))),
+        ("length", num(m.length.clamp(0.0, 1.0e5))),
+    ]);
+    Ok(vec![Ret::Value(v)])
+}
+
+const MAX_MEDIA_PRESSES: usize = 8;
+
+fn media_press(ctx: &Ctx, c: MediaCommand) -> Result<Vec<Ret>, ApiError> {
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if w.game.frame.media.is_none() || w.game.orders.media.len() >= MAX_MEDIA_PRESSES {
+        return Ok(vec![Ret::Bool(false)]);
+    }
+    w.game.orders.media.push(c);
+    Ok(vec![Ret::Bool(true)])
+}
+
+fn media_control(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let c = match a.str(0).ok_or("no action")? {
+        "play" => MediaCommand::Play,
+        "pause" => MediaCommand::Pause,
+        "toggle" => MediaCommand::Toggle,
+        "next" => MediaCommand::Next,
+        "previous" => MediaCommand::Previous,
+        other => return Err(format!("{other}: play, pause, toggle, next or previous").into()),
+    };
+    media_press(ctx, c)
+}
+
+fn media_seek(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let s = in_range("seconds", a.num(0).unwrap_or(0.0), 0.0, 1.0e5)?;
+    media_press(ctx, MediaCommand::Seek(s))
+}
+
+// The Enhanced Menus game update: while on, the game's own music (the menus' and a ride's) is faded out, as under a
+// song of the package's own: another app's music plays instead. Let go when the package stops.
+fn quiet_game(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if on {
+        w.game.quiet.insert(ctx.package.clone());
+    } else {
+        w.game.quiet.remove(&ctx.package);
+    }
+    Ok(vec![Ret::Bool(true)])
+}
 
 // The Enhanced Menus game update, for a mod's own menu: from now on the package's draws go over every other
 // package's (the menu opened last on top, even as another slides out under it), until another is brought to the front.

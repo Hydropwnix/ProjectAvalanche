@@ -107,6 +107,33 @@ pub enum MusicOrder {
     Volume { package: String, volume: f32 },
 }
 
+/// (the Enhanced Menus game update) What another app plays through the system's media controls (Spotify, Qobuz,
+/// YouTube in a browser...): its song, whether it plays, where it is.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct MediaView {
+    /// The app's id as the system gives it (Spotify.exe, Chrome, ...).
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playing: bool,
+    pub position: f64,
+    pub length: f64,
+}
+
+/// (the Enhanced Menus game update) A press of another app's media controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    Toggle,
+    Next,
+    Previous,
+    Seek(f64),
+}
+
+pub const MEDIA_ACTIONS: &[&str] = &["play", "pause", "toggle", "next", "previous"];
+
 pub const MENU_SOUNDS: [(&str, i32); 3] = [("move", 0), ("select", 2), ("back", 4)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

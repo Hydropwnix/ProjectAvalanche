@@ -57,6 +57,8 @@ rfd = { workspace = true, optional = true }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# (the Enhanced Menus game update: other apps' music through the system's media sessions)
+windows = { version = "=0.62.2", default-features = false, features = ["std", "Foundation", "Media", "Media_Control"] }
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
     "Win32_Devices_Display",

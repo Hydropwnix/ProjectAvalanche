@@ -8,6 +8,8 @@ use super::discard;
 
 const RATE: f32 = ssx_assets::content::audio::stream::MUSIC_RATE as f32;
 const VOLUME_RAMP: f32 = 0.02;
+// (the game's own music faded out and in over this long for another app's: music.quietGame)
+const QUIET_FADE: f32 = 0.8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Owner {
@@ -20,6 +22,8 @@ pub(crate) struct Slot {
     pub owner: Owner,
     pub song: Option<ScriptSong>,
     pub outgoing: Option<ScriptSong>,
+    /// The game's own music's level under another app's (1 none of it quieted, 0 all; music.quietGame).
+    pub quiet_gain: f32,
 }
 
 impl Slot {
@@ -53,7 +57,7 @@ pub(crate) struct Player {
 
 impl Player {
     pub fn new() -> Self {
-        let slot = Slot { owner: Owner::None, song: None, outgoing: None };
+        let slot = Slot { owner: Owner::None, song: None, outgoing: None, quiet_gain: 1.0 };
         Self { slot: Arc::new(Mutex::new(slot)), status: Arc::default() }
     }
 
@@ -182,7 +186,31 @@ pub(crate) fn game_gain(slot: &ScriptSlot, bus: Owner, held: bool) -> f32 {
     if s.song.as_ref().is_some_and(ScriptSong::covers) {
         return 0.0;
     }
-    s.song.iter().chain(s.outgoing.iter()).map(|sg| 1.0 - sg.blend).product()
+    s.song.iter().chain(s.outgoing.iter()).map(|sg| 1.0 - sg.blend).product::<f32>() * s.quiet_gain
+}
+
+// The game's own music faded toward silence while another app's plays (music.quietGame), and back: the level from
+// before this pull and after it.
+fn quiet_step(slot: &ScriptSlot, frames: usize) -> (f32, f32) {
+    let Ok(mut s) = slot.lock() else { return (1.0, 1.0) };
+    let to = if ssx_assets::musicbox::game_music_quiet() { 0.0 } else { 1.0 };
+    let from = s.quiet_gain;
+    let step = frames as f32 / (QUIET_FADE * RATE);
+    s.quiet_gain = if from < to { (from + step).min(to) } else { (from - step).max(to) };
+    (from, s.quiet_gain)
+}
+
+fn quieted(out: &mut [f32], from: f32, to: f32) {
+    if from >= 1.0 && to >= 1.0 {
+        return;
+    }
+    let (frames, _) = out.as_chunks_mut::<2>();
+    let n = frames.len().max(1) as f32;
+    for (k, f) in frames.iter_mut().enumerate() {
+        let g = from + (to - from) * (k + 1) as f32 / n;
+        f[0] *= g;
+        f[1] *= g;
+    }
 }
 
 // PORT(choice): Pathfinder's part of a bus (the menu music) is pulled by its own voice (`Pathfinder_BUS`, apart from
@@ -207,6 +235,11 @@ pub(crate) fn render_bus(
     out: &mut [f32],
     render_game: &mut dyn FnMut(&mut [f32]),
 ) -> bool {
+    let (qa, qb) = quiet_step(slot, out.len() / 2);
+    let render_game = &mut |o: &mut [f32]| {
+        render_game(o);
+        quieted(o, qa, qb);
+    };
     let Ok(mut s) = slot.lock() else {
         render_game(out);
         return false;

@@ -27,6 +27,7 @@ export type RiderProfile = { id: string, name: string, xp: number, level: number
 export type Profile = { credits: number, riders: { RiderProfile }, items: { string } }
 export type MusicOptions = { from: number?, fade: number? }
 export type MusicState = { id: string, position: number, length: number, playing: boolean, volume: number, held: boolean }
+export type MediaState = { app: string, title: string, artist: string, album: string, playing: boolean, position: number, length: number }
 export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other" }
 export type UserFile = { id: string, name: string, bytes: number, title: string? }
 export type PickOptions = { kind: "image" | "audio" | "movie", also: ("image" | "audio" | "movie")?, title: string? }
