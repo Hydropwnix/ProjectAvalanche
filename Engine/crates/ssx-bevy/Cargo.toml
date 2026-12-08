@@ -28,6 +28,7 @@ ssx-files.workspace = true
 ssx-movie.workspace = true
 ssx-discord.workspace = true
 ssx-formats.workspace = true
+sha2.workspace = true
 ssx-lua.workspace = true
 bevy = { workspace = true, features = ["default"] }
 winit.workspace = true

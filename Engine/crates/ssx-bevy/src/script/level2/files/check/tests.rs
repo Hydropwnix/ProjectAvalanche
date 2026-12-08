@@ -133,6 +133,32 @@ fn a_picked_mp4_is_converted_to_an_av1_webm() {
     }
 }
 
+/// The Enhanced Menus game update: no ffmpeg installed, the first conversion downloads one into the app folder (its
+/// SHA-256 checked) and converts with it. Ignored: it downloads about 120 MB. Run it with no ffmpeg to find: a scratch
+/// `PROJECT_AVALANCHE_HOME`, `LOCALAPPDATA` (winget's links) and a `PATH` without ffmpeg.
+#[test]
+#[ignore = "downloads ffmpeg (about 120 MB)"]
+fn ffmpeg_is_downloaded_when_none_is_found() {
+    use super::super::convert::{downloaded_ffmpeg, ffmpeg_or_download, to_webm};
+    let ffmpeg = ffmpeg_or_download().unwrap();
+    assert_eq!(ffmpeg, downloaded_ffmpeg(), "an ffmpeg was found: this test needs none installed");
+    let src = Dir::new("dsrc");
+    let mp4 = src.0.join("clip.mp4");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=2"])
+        .args(["-c:v", "mpeg4"])
+        .arg(&mp4)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let webm = to_webm(&mp4).unwrap();
+    let bytes = std::fs::read(&webm).unwrap();
+    let _ = std::fs::remove_file(&webm);
+    assert!(bytes.windows(5).any(|w| w == b"V_AV1"), "not AV1");
+    // (the second time: found, not downloaded again)
+    assert_eq!(ffmpeg_or_download().unwrap(), ffmpeg);
+}
+
 /// The Enhanced Menus game update: a picture wider than the game's 4096 (an ultrawide wallpaper) is scaled down to
 /// fit, its shape kept, rather than refused.
 #[test]
