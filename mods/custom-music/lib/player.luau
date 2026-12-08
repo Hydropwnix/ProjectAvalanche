@@ -1952,6 +1952,7 @@ local function songRows(items, title: string?, list: { Song }, query: string?, p
             kind = "action",
             song = song,
             text = song.title,
+            valueLeft = true, -- (the artist in its own column, left-aligned under the label)
             value = function()
                 if grabbedKey == song.key then
                     return "MOVING  UP / DOWN"
@@ -2300,6 +2301,8 @@ menu:register({
         -- A search box over the list (typing filters it by title or artist); it needs the game build to pass on the
         -- letters (typing-keys.patch).
         search = if canType then "Search songs" else "Search needs typing-keys.patch",
+        -- The labels over the songs' two columns, under the search box.
+        columns = { "Song", "Artist" },
         -- Its tabs: all the songs, each playlist, and the playlists
         -- folder ("+ New": make, open, rename and delete them).
         tabs = function()

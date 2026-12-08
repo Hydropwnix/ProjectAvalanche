@@ -464,6 +464,10 @@ local marqueeKey: string? = nil
 local marqueeAt = 0
 local clipText: boolean? = nil
 
+-- Where a row's value starts when it reads as a second column (`valueLeft`: a song's artist), as a part of the row's
+-- width; the column labels under a side list's search box (`side.columns`) line up with it.
+local VALUE_COLUMN = 0.6
+
 local function rowText(key: string, text: string, x: number, y: number, room: number, color: number, size: number,
     align: string?, active: boolean, scale: number)
     local fits = #text <= math.max(math.floor(room / textWidth("x", size)), 4)
@@ -2485,6 +2489,10 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
                 nameX += tw + px(14)
                 nameRoom -= tw + px(14)
             end
+            if value and item.valueLeft then
+                -- (the name stops a gap short of the value's column)
+                nameRoom = math.min(nameRoom, x + math.floor(w * VALUE_COLUMN) - px(18) - nameX)
+            end
             rowText(textOf(item), textOf(item), nameX, y + textY, nameRoom, color, ROW_SIZE, nil, isSel,
                 px(1))
             if item.kind == "slider" then
@@ -2503,6 +2511,10 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
             if item.mark then
                 rowIcon(item.mark, x + w - px(24) - markS, math.floor(y + (ROW_H - markS) / 2), markS,
                     item.markColor or C.draft)
+            elseif value and item.valueLeft then
+                -- (a second column: the value left-aligned where the column label sits)
+                rowText(textOf(item), value, x + math.floor(w * VALUE_COLUMN), y + textY, valueRoom, vcolor,
+                    ROW_SIZE, nil, isSel and item.kind == "action", px(1))
             elseif value then
                 rowText(textOf(item), value, x + w - px(24), y + textY, valueRoom, vcolor, ROW_SIZE,
                     "right", isSel and item.kind == "action", px(1))
@@ -3055,11 +3067,23 @@ function Menu:drawSide(frame, listY: number, sideH: number, mainFocused: boolean
     local lineY = listY + sideH - footH
     local searchH = if frame.page.side.search then px(40) else 0
     local tabsH = if side.tabs then px(38) else 0
-    local room = lineY - (listY + px(8)) - searchH - tabsH - (if footer then px(2) else px(8))
+    -- (`side.columns`: { first, second } labels over the rows' name and value columns, under the search box)
+    local columns = frame.page.side.columns
+    local colsH = if columns then px(24) else 0
+    local room = lineY - (listY + px(8)) - searchH - tabsH - colsH - (if footer then px(2) else px(8))
     local baseH = if frame.page.side.rowH then px(frame.page.side.rowH) else ROW_H
     local sideRows = math.max(math.floor(room / baseH + 0.4), 3)
     local rowH = room / sideRows
-    self:drawRows(side, SX, listY, SW, sideRows, not mainFocused, sideRows, sideH, rowH, searchH + tabsH)
+    self:drawRows(side, SX, listY, SW, sideRows, not mainFocused, sideRows, sideH, rowH, searchH + tabsH + colsH)
+    if columns then
+        local fs = fontSize(12)
+        local cy = listY + px(8) + tabsH + searchH + math.floor((colsH - fs) / 2)
+        draw.text(string.upper(columns[1]), SX + px(24), cy, C.teal, { size = fs })
+        if columns[2] then
+            draw.text(string.upper(columns[2]), SX + math.floor(SW * VALUE_COLUMN), cy, C.teal, { size = fs })
+        end
+        draw.rect(SX + px(20), listY + px(8) + tabsH + searchH + colsH - 1, SW - px(40), 1, C.tealLine)
+    end
     if tabsH > 0 then
         self:drawTabs(side, SX + px(16), listY + px(10), SW - px(32), px(28), not mainFocused, frame.page.side)
     end
