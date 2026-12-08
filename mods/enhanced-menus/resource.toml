@@ -1,7 +1,7 @@
 # Enhanced Menus for Project Avalanche v0.4.3. The menus themselves (Clean UI, Skip Intros, Custom Event Menus, Hidden
 # Maps' Test Peak, HD Icons) are in the game file shipped beside this folder, and come on when this mod is on: see
 # README.txt. Its scripts are the three mods it took in (v3.0): Custom Menu Background (the mod's page in Options >
-# Mods), the Cheat Menu (F1) and the Custom Music Player (F2), the last two switched on and off in its Settings.
+# Mods), the Cheat Menu (F1) and the Custom Music Player (F2), the last two switched on and off on that page.
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -30,31 +30,8 @@ rules = true
 files = ["audio", "image", "movie"]
 
 [settings]
-cheat_menu = true
-music_menu = true
 # The cheat menu's and the music player's size: 0.7 is 70% of the game's own full-size screens (0.3 to 1.5).
 menu_scale = 0.7
-
-# Options > Mods > Enhanced Menus > Settings (switched at once).
-[settings.ui]
-cheat_menu = { label = "Cheat Menu (F1)", kind = "toggle" }
-music_menu = { label = "Music Menu (F2)", kind = "toggle" }
-
-# The music player's controls in the menus and in runs (Options > Mods > Enhanced Menus > Controls).
-[actions.play_pause]
-title = "Play / pause"
-description = "Pauses your song, or plays it again."
-key = "f6"
-
-[actions.next]
-title = "Next song"
-description = "Skips to the next song."
-key = "f8"
-
-[actions.previous]
-title = "Previous song"
-description = "The song before (or the start of this one, past its first 3 seconds)."
-key = "f7"
 
 [override]
 # ---- Custom Event Menus: sharper button pictures and rider portraits (the character select's cards) ----

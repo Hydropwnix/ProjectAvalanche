@@ -1,7 +1,7 @@
 --[[
     Enhanced Menus v3.0.0's music player (Project Avalanche v0.4.3, with the Enhanced Menus game update) by Hydropwnix:
     the Custom Music Player of v3.1, now a part of Enhanced Menus (client/init.luau runs it while Music Menu is on in
-    Options > Mods > Enhanced Menus > Settings).
+    Options > Mods > Enhanced Menus).
 
     The music player of v2.x, as it was: F2 (or the right stick's click on a gamepad) opens it in the menus and on the
     pause screen, with the player card (PREVIOUS / PLAY-PAUSE / NEXT, the mode, the time bar, the volume), its settings,
@@ -27,7 +27,7 @@ local Menu = require("lib/music/menu")
 local Format = require("lib/format")
 local Library = require("lib/music/songs")
 
--- Music Menu (Options > Mods > Enhanced Menus > Settings): off, the player is closed, F2 does nothing and the game's
+-- Music Menu (Options > Mods > Enhanced Menus): off, the player is closed, F2 does nothing and the game's
 -- own music plays (client/init.luau switches it).
 local enabled = true
 
@@ -2917,16 +2917,16 @@ addEventHandler("onClientRender", root, function()
     drawPopup(now)
 end)
 
--- (v3.1) The controls of the mod's Controls page (play / pause, next, previous), in the menus and in runs.
-addEventHandler("onClientAction", root, function(action: string, down: boolean)
+-- F6 play / pause, F7 previous, F8 next: in the menus and in runs, the player open or not.
+addEventHandler("onClientKey", root, function(key: string, down: boolean)
     if not down or not enabled then
         return
     end
-    if action == "play_pause" then
+    if key == "f6" then
         playPause(nil)
-    elseif action == "next" then
+    elseif key == "f8" then
         skip(nil)
-    elseif action == "previous" then
+    elseif key == "f7" then
         previous(nil)
     end
 end)

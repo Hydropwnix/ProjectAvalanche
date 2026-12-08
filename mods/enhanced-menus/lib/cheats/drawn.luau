@@ -1,6 +1,6 @@
 --[[
     Enhanced Menus v3.0.0's cheat menu (Project Avalanche v0.4.3): the Cheat Menu of v2.1, now a part of Enhanced Menus
-    (client/init.luau runs it while Cheat Menu is on in Options > Mods > Enhanced Menus > Settings). The drawn window
+    (client/init.luau runs it while Cheat Menu is on in Options > Mods > Enhanced Menus). The drawn window
     of v1.x, with the Enhanced Menus game update (captureMenuKeys). F1 or the left stick's click (resource.toml [settings]) in single player: in the game's menus,
     or in a run while it's paused (the keyboard opens it while riding too). Arrows move and change, Enter selects,
     Backspace goes back; the mouse works too. Its rows are the settings of v2.0's Options > Mods page
@@ -73,7 +73,7 @@ local function padOpenBlocked(key: string): boolean
         and not Compat.isResults()
 end
 
--- Cheat Menu (Options > Mods > Enhanced Menus > Settings): off, the menu is closed, F1 does nothing and the game's
+-- Cheat Menu (Options > Mods > Enhanced Menus): off, the menu is closed, F1 does nothing and the game's
 -- own rules are back (client/init.luau switches it).
 local enabled = true
 

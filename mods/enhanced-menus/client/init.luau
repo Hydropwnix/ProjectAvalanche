@@ -7,12 +7,12 @@
       - Custom Menu Background (lib/background.luau): the mod's page in Options > Mods > Enhanced Menus.
       - The cheat menu (lib/cheats): F1 or the left stick's click, while Cheat Menu is on.
       - The music player (lib/music): F2 or the right stick's click, while Music Menu is on.
-    Cheat Menu and Music Menu are the mod's Settings (Options > Mods > Enhanced Menus > Settings), both on at first;
-    switching one takes effect at once. What the old mods kept (the cheats' switches, your songs, playlists and
+    Cheat Menu and Music Menu are switches on the mod's page (Options > Mods > Enhanced Menus), below Custom Menu
+    Background, both on at first; switching one takes effect at once and is kept in the mod's storage. What the old mods kept (the cheats' switches, your songs, playlists and
     favourites, your backgrounds) the game update carries over to this mod the first time it runs.
 ]]
 
-require("lib/background")
+local Background = require("lib/background")
 
 if typeof(captureMenuKeys) ~= "function" then
     print("enhanced-menus: the cheat menu and the music player need the Enhanced Menus game update")
@@ -51,10 +51,38 @@ local function switch(name: string, on: boolean)
     end
 end
 
-for name in parts do
-    switch(name, get(name) ~= false)
+-- On unless switched off (v3.0 kept them as the mod's settings: a switch turned off there stays off).
+local function isOn(name: string): boolean
+    local v = storage.get(name)
+    if v == nil then
+        local ok, was = pcall(get, name)
+        v = if ok then was else nil
+    end
+    return v ~= false
 end
 
-addEventHandler("onClientSettingChange", root, function(name: string, value: any)
-    switch(name, value ~= false)
-end)
+local rows = {
+    { name = "cheat_menu", label = "Cheat Menu (F1)", description = "The cheat menu: F1 or the left stick's click." },
+    {
+        name = "music_menu",
+        label = "Music Menu (F2)",
+        description = "The music player for your own songs: F2 or the right stick's click (F6 play / pause, F7 previous, F8 next).",
+    },
+}
+for _, r in rows do
+    local name = r.name
+    switch(name, isOn(name))
+    Background.addHubRow({
+        id = name,
+        kind = "toggle",
+        label = r.label,
+        description = r.description,
+        get = function()
+            return isOn(name)
+        end,
+        set = function(on: boolean)
+            storage.set(name, on)
+            switch(name, on)
+        end,
+    })
+end

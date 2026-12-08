@@ -90,7 +90,7 @@ return function(settings)
         end
     end
 
-    -- Every switch back to the game's own (Cheat Menu switched off in Options > Mods > Enhanced Menus > Settings); the
+    -- Every switch back to the game's own (Cheat Menu switched off in Options > Mods > Enhanced Menus); the
     -- choices stay in storage for when it's on again.
     function section.resetAll()
         for _, name in ORDER do

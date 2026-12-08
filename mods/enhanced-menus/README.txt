@@ -31,14 +31,15 @@ FEATURES
 
   Options -> Mods -> Enhanced Menus
     Custom Menu Background   pick, pause or reset your background
-    Settings                 turn the Cheat Menu and the Music Player on or off (both on)
-    Controls                 music keys: play / pause F6, next F8, previous F7
+    Cheat Menu (F1)          on or off (on at first)
+    Music Menu (F2)          on or off (on at first)
 
 
 CONTROLS
 ------------------------------------------------------------------------------------------
   Menus          Arrows or mouse to move, Enter / Space to choose, Backspace to go back.
   Gamepad        F1 = L3 (cheat menu), F2 = R3 (music player), A / B to choose and go back.
+  Music          F6 play / pause, F7 previous song, F8 next song (menus and runs).
   Equipment      Y favourite, X sell; drag, right-drag and scroll to turn, move and zoom
                  the rider (gamepad: right stick, LB + right stick, triggers).
 

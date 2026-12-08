@@ -4,8 +4,7 @@
     Custom Menu Background of v2.1, now a part of Enhanced Menus.
 
     It is the mod's page in the game: Options > Mods > Enhanced Menus, whose first row (Custom Menu Background) opens
-    the background's own pages; the game adds the mod's Settings (Cheat Menu, Music Menu) and Controls (the music
-    player's) below it. Give the mod a key there (Y on the Mods list) to open it from anywhere.
+    the background's own pages; the Cheat Menu and Music Menu switches (client/init.luau) are below it. Give the mod a key there (Y on the Mods list) to open it from anywhere.
 
     The game has a slot for exactly this, ava:movie/fe_background (the backdrop behind the globe): content.override
     puts one of the player's own files in it, a picture or a video ([permissions] files = image, movie), and
@@ -311,7 +310,7 @@ local onePage: { Row } = {
     },
 }
 
--- The mod's first page: the background's row (the game adds Settings and Controls below it).
+-- The mod's first page: the background's row, then the Cheat Menu and Music Menu switches (client/init.luau).
 local hubRows: { Row } = {
     {
         id = "backgroundpage",
@@ -363,4 +362,10 @@ addEventHandler("onClientRender", root, function()
     end
 end)
 
-return true
+-- A row added below the background's on the mod's first page.
+local function addHubRow(row: Row)
+    table.insert(hubRows, row)
+    rebuild()
+end
+
+return { addHubRow = addHubRow }
