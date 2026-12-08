@@ -1,5 +1,5 @@
 ==========================================================================================
-   ENHANCED MENUS  v3.0.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ENHANCED MENUS  v3.0.1  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Reworked menus with mouse and keyboard support, 3D riders, a shop, HD icons, a cheat menu, a
@@ -26,8 +26,8 @@ FEATURES
   Music Player (F2)  Your own songs (MP3, M4A, OGG, FLAC, WAV) and the game's, in the menus and
                      in runs: shuffle, repeat, favourites, playlists, search, and playlists for
                      Race It / Trick It / Survive It. Add songs from the player.
-  Menu Background    Your own picture or video behind the globe (videos other than WebM need
-                     ffmpeg: winget install ffmpeg).
+  Menu Background    Your own picture or video behind the globe. The first video other than
+                     WebM downloads ffmpeg to convert it (once, about 60-120 MB).
 
   Options -> Mods -> Enhanced Menus
     Custom Menu Background   pick, pause or reset your background
@@ -80,6 +80,8 @@ CREDITS
 
 CHANGES
 ------------------------------------------------------------------------------------------
+  v3.0.1  Clicking Shop again as it closes no longer freezes the equipment screen; ffmpeg
+          downloads by itself for background videos (no install needed).
   v3.0.0  Cheat Menu, Custom Music Player and Custom Menu Background are now part of the mod,
           with on / off switches in its settings.
   v2.1.0  Steadier song volume, large pictures scaled to fit, the retro riders' portraits back.

@@ -6,7 +6,7 @@
 
 [resource]
 name = "enhanced-menus"
-version = "3.0.0"
+version = "3.0.1"
 title = "Enhanced Menus"
 authors = ["Hydropwnix"]
 description = "Cleaner menus with mouse and keyboard, no intros, your rider in 3-D in reworked character select and equipment menus with a shop, icons made from the 3-D models, the developers' Test Peak, your own menu background, a cheat menu (F1) and a music player for your own songs (F2). Needs the Enhanced Menus game file (see README.txt)."
