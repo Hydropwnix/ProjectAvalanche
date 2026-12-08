@@ -416,12 +416,9 @@ local function textOf(item): string
     return resolve(item.text) or ""
 end
 
-local function selectable(item): boolean
-    return item.kind ~= "label" and item.kind ~= "header"
-end
-
--- A row that can't be used now (`dim`: true or a function giving it): drawn faded; picking or changing it says why
--- (`dimWhy`) instead.
+-- A row that can't be used now (`dim`: true or a function giving it): drawn faded, and passed over by the cursor
+-- and the pointer; were it reached anyway, picking or changing it says why (`dimWhy`). A buttons row's button may be
+-- dimmed the same way (`dim` on the button): left / right pass over it.
 local function dimmed(item): boolean
     local d = item.dim
     if type(d) == "function" then
@@ -429,6 +426,50 @@ local function dimmed(item): boolean
         return ok and v == true
     end
     return d == true
+end
+
+local function selectable(item): boolean
+    return item.kind ~= "label" and item.kind ~= "header" and not dimmed(item)
+end
+
+-- The next button of a buttons row from `at` going `dir` that isn't dimmed, or nil past its end.
+local function nextButton(item, at: number, dir: number): number?
+    local i = at + dir
+    while i >= 1 and i <= #item.buttons do
+        if not dimmed(item.buttons[i]) then
+            return i
+        end
+        i += dir
+    end
+    return nil
+end
+
+-- Off a row or button that became dimmed (a setting not used now): onto the nearest one that can be used.
+local function offDimmed(menu, list)
+    local items = list.items
+    for _, it in ipairs(items) do
+        if it.kind == "buttons" then
+            local at = menu.buttonAt[it.text] or 1
+            if it.buttons[at] and dimmed(it.buttons[at]) then
+                local to = nextButton(it, at, -1) or nextButton(it, at, 1)
+                if to then
+                    menu.buttonAt[it.text] = to
+                end
+            end
+        end
+    end
+    local c = list.cursor
+    if type(c) == "number" and c >= 1 and items[c] and not selectable(items[c]) then
+        for d = 1, #items do
+            if items[c + d] and selectable(items[c + d]) then
+                list.cursor = c + d
+                return
+            elseif items[c - d] and selectable(items[c - d]) then
+                list.cursor = c - d
+                return
+            end
+        end
+    end
 end
 
 -- The key names the game uses, as shown on a key cap.
@@ -1318,8 +1359,10 @@ function Menu:nudge(dir: number)
         end
     elseif item.kind == "buttons" then
         local key = item.text
-        local n = #item.buttons
-        self.buttonAt[key] = math.clamp((self.buttonAt[key] or 1) + dir, 1, n)
+        local to = nextButton(item, self.buttonAt[key] or 1, dir)
+        if to then
+            self.buttonAt[key] = to
+        end
     elseif item.kind == "toggle" then
         if dimmed(item) then
             self:warn(resolve(item.dimWhy) or "Not available right now")
@@ -1678,8 +1721,7 @@ function Menu:sideways(dir: number)
         if edge then
             local past = true
             if item.kind == "buttons" then
-                local at = self.buttonAt[item.text] or 1
-                past = if dir > 0 then at >= #item.buttons else at <= 1
+                past = nextButton(item, self.buttonAt[item.text] or 1, dir) == nil
             end
             if past then
                 self.editing = nil
@@ -1718,8 +1760,7 @@ function Menu:sideways(dir: number)
         return
     end
     if item and item.kind == "buttons" then
-        local at = self.buttonAt[item.text] or 1
-        local past = if toList > 0 then at >= #item.buttons else at <= 1
+        local past = nextButton(item, self.buttonAt[item.text] or 1, toList) == nil
         if dir == toList and past then
             if frame.page.drawers then
                 self:toTabs()
@@ -2474,6 +2515,7 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
     height: number?, rowH: number?, pad: number?, noBar: boolean?)
     local ROW_H = rowH or ROW_H -- (a list may stretch or squeeze its rows a little to fill its panel)
     local textY = math.floor((ROW_H - px(34)) / 2) + px(6)
+    offDimmed(self, list)
     local items = list.items
     local order = panelRows(list)
     follow(list, visible, order)
@@ -3278,30 +3320,32 @@ local function listIcon(x: number, y: number, s: number, color: number)
     end
 end
 
--- Music apps: an app's window (its outline, its title bar) with a note playing in it.
+-- Music apps: a pair of beamed notes, filling the same square as the list symbol with the same weight of line.
 local function appsIcon(x: number, y: number, s: number, color: number)
-    local t = math.max(math.floor(s / 11), 1)
-    local h = math.floor(s * 0.86)
-    local wy = y + math.floor((s - h) / 2)
-    -- the window: its frame, a thicker title bar along its top
-    draw.rect(x, wy, s, t * 3, color)
-    draw.rect(x, wy + h - t, s, t, color)
-    draw.rect(x, wy, t, h, color)
-    draw.rect(x + s - t, wy, t, h, color)
-    -- the note inside: two heads joined by a beam over their stems
-    local top = wy + t * 3
-    local room = h - t * 4
-    local hs = math.max(math.floor(room * 0.3), 2)
-    local stem = math.max(t, 1)
-    local lx = x + math.floor(s * 0.28)
-    local rx = x + math.floor(s * 0.58)
-    local by = top + math.floor(room * 0.22)
-    local headY = top + room - hs - math.floor(room * 0.08)
-    draw.rect(lx - hs + stem, headY, hs, hs, color)
-    draw.rect(rx - hs + stem, headY - math.floor(room * 0.1), hs, hs, color)
-    draw.rect(lx, by + t, stem, headY - by, color)
-    draw.rect(rx, by, stem, headY - by - math.floor(room * 0.1) + t, color)
-    draw.rect(lx, by, rx - lx + stem, t * 2, color)
+    local t = math.max(math.floor(s / 7), 2)
+    local hw = math.floor(s * 0.48) -- a head's width
+    local hh = math.floor(s * 0.36) -- and height
+    local lift = math.floor(s * 0.1) -- the right note sits a little higher
+    local function head(hx: number, hy: number)
+        local ok, drawn = pcall(function()
+            return draw.image(hx, hy, hw, hh, getResourceName() .. ":texture/circle", color)
+        end)
+        if not ok or drawn == false then
+            -- (no round image: a block with its corners off)
+            draw.rect(hx + 1, hy, hw - 2, hh, color)
+            draw.rect(hx, hy + 1, hw, hh - 2, color)
+        end
+    end
+    local lx, ly = x, y + s - hh
+    local rx, ry = x + s - hw, y + s - hh - lift
+    head(lx, ly)
+    head(rx, ry)
+    -- the stems up from the heads' right sides, joined by a thick beam along the top
+    local lsx, rsx = lx + hw - t, rx + hw - t
+    local beam = math.floor(t * 1.5)
+    draw.rect(lsx, y, t, ly + math.floor(hh / 2) - y, color)
+    draw.rect(rsx, y, t, ry + math.floor(hh / 2) - y, color)
+    draw.rect(lsx, y, rsx + t - lsx, beam, color)
 end
 
 -- A page with a drawer side list (`side.drawer`): the page (its card, then a fold's bar and the rows it opens) against

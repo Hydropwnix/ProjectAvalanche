@@ -2338,6 +2338,10 @@ menu:register({
             kind = "slider",
             inCard = true,
             text = "Song position",
+            -- (a music app that can't be moved through: passed over)
+            dim = function()
+                return appMode and not (app and app.canSeek)
+            end,
             min = 0,
             max = 1,
             step = function()
@@ -2386,7 +2390,7 @@ menu:register({
                 { label = "PREVIOUS", run = previous },
                 { label = "PLAY / PAUSE", run = playPause },
                 { label = "NEXT", run = skip },
-                { label = "MODE", run = function(mm)
+                { label = "MODE", dim = function() return appMode end, run = function(mm)
                     if appMode then
                         mm:warn("The order is for your songs: not used while a music app plays")
                         return
@@ -2400,7 +2404,7 @@ menu:register({
                         elseif mode == "repeat" then "Repeat: the song starts again when it ends"
                         else "In order: songs in the list's order")
                 end },
-                { label = "FAVORITE", run = function(mm)
+                { label = "FAVORITE", dim = function() return appMode end, run = function(mm)
                     if appMode then
                         mm:warn("Favorites are for your songs: not used while a music app plays")
                     elseif current then
@@ -2409,7 +2413,7 @@ menu:register({
                         mm:warn("No song playing")
                     end
                 end },
-                { label = "ADD TO PLAYLIST", run = function(mm)
+                { label = "ADD TO PLAYLIST", dim = function() return appMode end, run = function(mm)
                     if appMode then
                         mm:warn("Playlists are for your songs: not used while a music app plays")
                     elseif current then

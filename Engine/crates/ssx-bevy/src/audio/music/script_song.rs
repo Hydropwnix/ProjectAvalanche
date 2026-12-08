@@ -197,11 +197,6 @@ pub(crate) fn game_gain(slot: &ScriptSlot, bus: Owner, held: bool) -> f32 {
 const LIVE_LEAD: usize = 4096;
 /// Past this many frames waiting, the oldest go (the app's clock running ahead of the game's), back to the lead.
 const LIVE_MOST: usize = 3 * LIVE_LEAD;
-/// Another app's sound raised (+18 dB) over a song of the player's: it takes the same music mix (MUSIC_SUBMIX_LEVEL and
-/// the music buses' fixed -11 dB for a player's song), which left a finished, loud track about 22 dB under the app
-/// played on its own (measured on the game's output); raised, it peaks about 4 dB under it, the player's volume
-/// setting the rest.
-const LIVE_GAIN: f32 = 8.0;
 
 /// Another app's sound, as it plays (media.listen): blocks of stereo frames at the music's rate from the thread taking
 /// it in, played over the slot's song and the game's music, faded in and out.
@@ -283,7 +278,7 @@ impl LiveSong {
             };
             self.volume += (self.target - self.volume).clamp(-ramp, ramp);
             self.blend = if self.stopping { self.blend - self.step } else { self.blend + self.step }.clamp(0.0, 1.0);
-            let (g, k) = (1.0 - self.blend, self.blend * self.volume * MUSIC_SUBMIX_LEVEL * LIVE_GAIN);
+            let (g, k) = (1.0 - self.blend, self.blend * self.volume * MUSIC_SUBMIX_LEVEL);
             o[0] = o[0] * g + l * k;
             o[1] = o[1] * g + r * k;
         }
