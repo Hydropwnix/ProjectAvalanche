@@ -2112,7 +2112,7 @@ function Menu:rowValue(item, isSel: boolean): (string?, number?)
             if type(hot) == "function" then
                 hot = hot()
             end
-            return v, if hot then C.draft else C.teal
+            return v, if dimmed(item) then C.dim elseif hot then C.draft else C.teal
         end
     end
     return nil, nil

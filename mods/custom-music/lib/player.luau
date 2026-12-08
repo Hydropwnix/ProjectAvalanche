@@ -997,14 +997,16 @@ local leaveApp: (boolean) -> ()
 local enterApp: () -> ()
 
 -- The engine's side of app mode: the game's own music quiet, and the app's sound through the game at the player's
--- volume, while it lasts.
+-- volume, while it lasts. The game's music is quiet in the menus too while Menu Music is off, so it never fills in
+-- when none of your songs plays (paused, between songs, a music app let go).
 local function appSync()
+    local quiet = appMode or (fullPlayer and not gameMenuMusic and not riding())
+    if quiet ~= appQuieted and (music :: any).quietGame then
+        appQuieted = quiet
+        pcall((music :: any).quietGame, quiet)
+    end
     if not hasApps then
         return
-    end
-    if appMode ~= appQuieted then
-        appQuieted = appMode
-        pcall((music :: any).quietGame, appMode)
     end
     local want = if appMode and hasListen then volume else nil
     if want ~= appListening then
@@ -2449,7 +2451,7 @@ menu:register({
         })
         -- The settings, always shown under the player in its window.
         table.insert(items, { kind = "header", text = "Settings" })
-        table.insert(items, {
+        table.insert(items, appDim({
             kind = "action",
             text = "Sort Songs",
             value = function()
@@ -2469,7 +2471,7 @@ menu:register({
                     elseif sortBy == "mine" then "Custom Order: move songs with the pencil's edit mode"
                     else "Songs sorted A - Z")
             end,
-        })
+        }))
         table.insert(items, toggle("Continuous",
             "The song playing (yours, or a music app's) keeps playing through the menus and runs (switches Event playlists off)",
             function() return continuous end,
