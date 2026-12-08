@@ -92,9 +92,18 @@ pub static SPECS: &[Spec] = &[
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
+    spec("draw.toFront", &[], B, to_front),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], B, capture_menu_keys),
     spec("isPlayStationController", &[], B, is_playstation_controller),
 ];
+
+// The Enhanced Menus game update, for a mod's own menu: from now on the package's draws go over every other
+// package's (the menu opened last on top, even as another slides out under it), until another is brought to the front.
+fn to_front(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    let host = ctx.host()?;
+    host.lock().game.front = Some(ctx.package.clone());
+    Ok(vec![Ret::Bool(true)])
+}
 
 // The Enhanced Menus game update, for a mod with its own "now playing" card: while on, the game posts no song
 // notification of its own (in the menus or in a run). Let go when the package stops.

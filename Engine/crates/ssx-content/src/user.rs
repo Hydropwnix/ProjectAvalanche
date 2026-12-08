@@ -12,6 +12,11 @@ pub const USER: &str = "user";
 pub const MAX_NAME: usize = 64;
 pub const MAX_FILES: usize = 1024;
 pub const MAX_SCANNED: usize = 4096;
+/// (the Enhanced Menus game update) The files' own names, as the player named them (`Artist & Co - Song!.mp3`): a
+/// `name<TAB>title` line a file, kept in its kind's folder beside them (a dot file: never listed as a file itself).
+pub const TITLES: &str = ".titles.tsv";
+pub const MAX_TITLE: usize = 200;
+const MAX_TITLES_BYTES: u64 = 512 * 1024;
 
 const RESERVED: [&str; 22] = [
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2",
@@ -119,6 +124,8 @@ pub struct UserFile {
     pub file: String,
     pub size: u64,
     pub modified: Option<std::time::SystemTime>,
+    /// The file's own name as the player gave it (symbols, capitals, spaces), when the game knows it.
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -167,13 +174,22 @@ impl UserFolder {
         let Some(dir) = self.kind_dir(kind, false)? else { return Ok(out) };
         let mut seen: std::collections::BTreeMap<String, UserFile> = std::collections::BTreeMap::new();
         let mut twice = std::collections::BTreeSet::new();
+        let mut titles = read_titles(&dir);
+        let titles_before = titles.clone();
         for (n, entry) in dir.entries().map_err(io(kind.name()))?.enumerate() {
             if n >= MAX_SCANNED {
                 out.passed_over.push(format!("more than {MAX_SCANNED} entries: the rest is not read"));
                 break;
             }
             let entry = entry.map_err(io(kind.name()))?;
-            let file = entry.file_name().to_string_lossy().into_owned();
+            let mut file = entry.file_name().to_string_lossy().into_owned();
+            // (the Enhanced Menus game update: a song the player dropped in under its own name ("Artist & Co -
+            // Song!.mp3") is taken under a name of a-z 0-9 _ -, its own kept as its title)
+            if kind == FileKind::Audio && file_name_of(kind, &file).is_none() {
+                if let Some(taken) = self.adopt(kind, &dir, &file, &mut titles) {
+                    file = taken;
+                }
+            }
             let Some(name) = file_name_of(kind, &file) else {
                 if !file.starts_with('.') && !file.contains(".partial") {
                     out.passed_over.push(format!("{file}: not a name of a-z 0-9 _ - with a {} extension", kind.name()));
@@ -187,7 +203,8 @@ impl UserFolder {
             }
             let meta = entry.metadata().map_err(io(&file))?;
             let (size, modified) = (meta.len(), meta.modified().ok().map(cap_std::time::SystemTime::into_std));
-            let f = UserFile { name: name.to_string(), file: file.clone(), size, modified };
+            let title = titles.get(name).cloned();
+            let f = UserFile { name: name.to_string(), file: file.clone(), size, modified, title };
             if seen.insert(name.to_string(), f).is_some() {
                 twice.insert(name.to_string());
             }
@@ -200,7 +217,64 @@ impl UserFolder {
             out.passed_over.push(format!("more than {MAX_FILES} files: the rest is not listed"));
         }
         out.files = seen.into_values().take(MAX_FILES).collect();
+        if titles != titles_before {
+            write_titles(&dir, &titles);
+        }
         Ok(out)
+    }
+
+    // A file named otherwise than a-z 0-9 _ - (with its kind's extension, a regular file): renamed to a free name of
+    // a-z 0-9 _ -, its own stem kept as its title. None when it isn't one or can't be renamed.
+    fn adopt(
+        &self,
+        kind: FileKind,
+        dir: &Dir,
+        file: &str,
+        titles: &mut std::collections::BTreeMap<String, String>,
+    ) -> Option<String> {
+        if file.starts_with('.') || file.contains(".partial") {
+            return None;
+        }
+        let (stem, ext) = file.rsplit_once('.')?;
+        let ext = ext.to_ascii_lowercase();
+        if !extensions(kind).contains(&ext.as_str()) || stem.trim().is_empty() {
+            return None;
+        }
+        let meta = dir.symlink_metadata(file).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let name = self.free_name(kind, stem).ok()?;
+        let to = format!("{name}.{ext}");
+        self.rename(kind, file, &to).ok()?;
+        if let Some(t) = title_of(stem) {
+            titles.insert(name, t);
+        }
+        Some(to)
+    }
+
+    /// Keeps `title` as the file `name`'s own name (the one the player gave it).
+    pub fn set_title(&self, kind: FileKind, name: &str, title: &str) {
+        let Ok(Some(dir)) = self.kind_dir(kind, false) else { return };
+        let mut titles = read_titles(&dir);
+        match title_of(title) {
+            Some(t) if t != name => {
+                titles.insert(name.to_string(), t);
+            }
+            _ => {
+                titles.remove(name);
+            }
+        }
+        write_titles(&dir, &titles);
+    }
+
+    fn forget_title(&self, kind: FileKind, file: &str) -> Option<String> {
+        let name = file.rsplit_once('.').map_or(file, |(n, _)| n);
+        let dir = self.kind_dir(kind, false).ok()??;
+        let mut titles = read_titles(&dir);
+        let had = titles.remove(name)?;
+        write_titles(&dir, &titles);
+        Some(had)
     }
 
     pub fn open_file(&self, kind: FileKind, file: &str, max: u64) -> Result<(std::fs::File, u64), String> {
@@ -220,12 +294,20 @@ impl UserFolder {
 
     pub fn remove(&self, kind: FileKind, file: &str) -> Result<(), String> {
         let dir = self.kind_dir(kind, false)?.ok_or_else(|| format!("{file}: no such file"))?;
-        dir.remove_file(file).map_err(io(file))
+        dir.remove_file(file).map_err(io(file))?;
+        self.forget_title(kind, file);
+        Ok(())
     }
 
     pub fn rename(&self, kind: FileKind, from: &str, to: &str) -> Result<(), String> {
         let dir = self.kind_dir(kind, false)?.ok_or_else(|| format!("{from}: no such file"))?;
-        ssx_files::rename_new_in(&dir, from, to).map_err(|e| e.to_string())
+        ssx_files::rename_new_in(&dir, from, to).map_err(|e| e.to_string())?;
+        if !from.starts_with('.')
+            && let Some(title) = self.forget_title(kind, from)
+        {
+            self.set_title(kind, to.rsplit_once('.').map_or(to, |(n, _)| n), &title);
+        }
+        Ok(())
     }
 }
 
@@ -319,6 +401,48 @@ impl UserFolder {
         }
         Ok(out)
     }
+}
+
+/// A title as kept: its control characters (a tab, a line's end) dropped, trimmed, at most MAX_TITLE bytes (never
+/// cut inside a character). None when nothing is left.
+pub fn title_of(s: &str) -> Option<String> {
+    let mut t: String = s.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string();
+    if t.len() > MAX_TITLE {
+        let mut cut = MAX_TITLE;
+        while !t.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        t.truncate(cut);
+    }
+    (!t.is_empty()).then_some(t)
+}
+
+fn read_titles(dir: &Dir) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok((f, _)) = open_regular(dir, TITLES, MAX_TITLES_BYTES) else { return out };
+    let mut text = String::new();
+    if f.take(MAX_TITLES_BYTES).read_to_string(&mut text).is_err() {
+        return out;
+    }
+    // (a byte order mark at its start, as some editors save it, passed over)
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        if let Some((name, title)) = line.split_once('\t')
+            && check_name(name).is_ok()
+            && let Some(t) = title_of(title)
+        {
+            out.insert(name.to_string(), t);
+        }
+    }
+    out
+}
+
+fn write_titles(dir: &Dir, titles: &std::collections::BTreeMap<String, String>) {
+    if titles.is_empty() {
+        let _ = dir.remove_file(TITLES);
+        return;
+    }
+    let text: String = titles.iter().map(|(n, t)| format!("{n}\t{t}\n")).collect();
+    let _ = ssx_files::replace_in(dir, TITLES, text.as_bytes(), &ssx_files::Options::new());
 }
 
 fn remove_stale(dir: &Dir) {

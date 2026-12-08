@@ -608,6 +608,11 @@ function Menu:open(first: string?)
     self.handedOff = false
     self.overlay = getResourceName()
     pcall(triggerEvent, OVERLAY_OPENED, root, getResourceName())
+    -- Drawn over every other mod from now on, so it slides in on top of a menu sliding out (the Enhanced Menus game
+    -- update's draw.toFront; each mod otherwise draws over the ones loaded before it).
+    if (draw :: any).toFront then
+        pcall((draw :: any).toFront)
+    end
     self.isOpen = true
     capture(true)
     self.stack = {}

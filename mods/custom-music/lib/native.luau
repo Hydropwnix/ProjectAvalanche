@@ -108,7 +108,9 @@ local function scan(): boolean
     end
     local now: { Song } = {}
     for _, f in list do
-        table.insert(now, { id = f.id, name = title(f.name) })
+        -- (the name you gave the file, symbols and all, when the game keeps it: the Enhanced Menus game update)
+        local given = if type(f.title) == "string" and f.title ~= "" then (f.title:gsub("^%d+%s*%-%s+", "")) else nil
+        table.insert(now, { id = f.id, name = given or title(f.name) })
     end
     table.sort(now, function(a, b)
         return a.name:lower() < b.name:lower()

@@ -323,6 +323,8 @@ pub struct GameState {
     pub(crate) capture: std::collections::BTreeSet<String>,
     /// The packages hiding the game's song card (`music.hideGameCard`).
     pub(crate) song_card: std::collections::BTreeSet<String>,
+    /// The package drawn over the others (`draw.toFront`: the menu opened last), whatever their order.
+    pub(crate) front: Option<String>,
 }
 
 #[derive(Default)]

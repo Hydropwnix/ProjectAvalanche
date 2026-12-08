@@ -84,6 +84,8 @@ pub(super) fn take_as(
         }
     };
     folder.take_staged(staged, &name, ext)?;
+    // (the Enhanced Menus game update: the picked file's own name kept as its title: "Artist & Co - Song!")
+    folder.set_title(kind, &name, &stem);
     info!("scripts: {package}: a picked {} taken as {name} ({what})", kind.name());
     Ok((kind, name))
 }

@@ -142,9 +142,19 @@ local function titleCase(s: string): string
     end))
 end
 
--- A song's name from its file's ("artist_-_title" or "title": the game keeps player files as a-z 0-9 _ -).
-local function named(name: string): (string, string?)
-    local base = name:gsub("%.[%w]+$", "")
+-- A song's name from its file's ("artist_-_title" or "title": the game keeps player files as a-z 0-9 _ -), or from
+-- the name you gave the file ("Artist & Co - Song (feat. Someone)": the Enhanced Menus game update keeps it as the
+-- file's title), symbols and all, a number in front ("12 - ") left off.
+local function named(name: string, given: string?): (string, string?)
+    if given and given ~= "" then
+        local plain = given:gsub("^%d+%s*%-%s+", "")
+        local artist, title = plain:match("^(.-)%s+%-%s+(.+)$")
+        if artist and artist ~= "" then
+            return title :: string, artist
+        end
+        return plain, nil
+    end
+    local base = name:gsub("%.[%w]+$", ""):gsub("^%d+_%-_", "")
     local artist, title = base:match("^(.-)_%-_(.+)$")
     if artist and artist ~= "" then
         return titleCase((title :: string):gsub("_", " ")), titleCase(artist:gsub("_", " "))
@@ -165,7 +175,7 @@ local function scan(now: number)
     end
     local ids = {}
     for _, f in list do
-        table.insert(ids, f.id)
+        table.insert(ids, f.id .. "	" .. (f.title or ""))
     end
     table.sort(ids)
     local key = table.concat(ids, "\n")
@@ -177,7 +187,7 @@ local function scan(now: number)
     serial += 1
     local out = { "folder\tShows the songs folder in Explorer (drop MP3, M4A, OGG, FLAC or WAV files in)" }
     for i, f in list do
-        local title, artist = named(f.name)
+        local title, artist = named(f.name, f.title)
         local secs = lengths[f.id]
         table.insert(out, table.concat({ "m", f.id, title, artist or "", if secs then tostring(secs) else "", tostring(i), "" }, "\t"))
     end

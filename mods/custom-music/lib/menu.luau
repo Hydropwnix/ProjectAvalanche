@@ -456,6 +456,42 @@ local function textWidth(s: string, size: number): number
     return #s * size * 0.5
 end
 
+-- A highlighted row's name or value too wide for its part of the row scrolls through it (held at its start a moment,
+-- then sliding left, a second copy following round), clipped to its part (draw.text's clipX / clipW: the Enhanced
+-- Menus game update); otherwise, and on a game without clipped text, cut short with "...".
+local MARQUEE_HOLD, MARQUEE_SPEED = 1.0, 40
+local marqueeKey: string? = nil
+local marqueeAt = 0
+local clipText: boolean? = nil
+
+local function rowText(key: string, text: string, x: number, y: number, room: number, color: number, size: number,
+    align: string?, active: boolean, scale: number)
+    local fits = #text <= math.max(math.floor(room / textWidth("x", size)), 4)
+    if fits or not active or clipText == false then
+        draw.text(Format.clip(text, math.max(math.floor(room / textWidth("x", size)), 4)), x, y, color,
+            { size = size, align = align })
+        return
+    end
+    local now = os.clock()
+    if marqueeKey ~= key then
+        marqueeKey, marqueeAt = key, now
+    end
+    local left = if align == "right" then x - room else x
+    local wide = #text * size * 0.56
+    local span = wide + size * 2
+    local shift = (math.max(now - marqueeAt - MARQUEE_HOLD, 0) * MARQUEE_SPEED * scale) % span
+    local opts = { size = size, clipX = left, clipW = room }
+    local shown = Format.clip(text, 250)
+    if not pcall(draw.text, shown, left - shift, y, color, opts) then
+        clipText = false
+        draw.text(Format.clip(text, math.max(math.floor(room / textWidth("x", size)), 4)), x, y, color,
+            { size = size, align = align })
+        return
+    end
+    clipText = true
+    draw.text(shown, left - shift + span, y, color, opts)
+end
+
 function Menu.new(settings)
     initColors()
     if type(settings.menu_scale) == "number" then
@@ -766,6 +802,11 @@ function Menu:open(first: string?)
     self.handedOff = false
     self.overlay = getResourceName()
     pcall(triggerEvent, OVERLAY_OPENED, root, getResourceName())
+    -- Drawn over every other mod from now on, so it slides in on top of a menu sliding out (the Enhanced Menus game
+    -- update's draw.toFront; each mod otherwise draws over the ones loaded before it).
+    if (draw :: any).toFront then
+        pcall((draw :: any).toFront)
+    end
     self.isOpen = true
     capture(true)
     self.stack = {}
@@ -2444,8 +2485,8 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
                 nameX += tw + px(14)
                 nameRoom -= tw + px(14)
             end
-            draw.text(Format.clip(textOf(item), math.max(math.floor(nameRoom / perChar), 4)), nameX, y + textY,
-                color, { size = ROW_SIZE })
+            rowText(textOf(item), textOf(item), nameX, y + textY, nameRoom, color, ROW_SIZE, nil, isSel,
+                px(1))
             if item.kind == "slider" then
                 -- The bar between the row's name and its value.
                 local ok, now = pcall(item.get)
@@ -2463,8 +2504,8 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
                 rowIcon(item.mark, x + w - px(24) - markS, math.floor(y + (ROW_H - markS) / 2), markS,
                     item.markColor or C.draft)
             elseif value then
-                draw.text(Format.clip(value, math.max(math.floor(valueRoom / perChar), 4)), x + w - px(24), y + textY,
-                    vcolor, { size = ROW_SIZE, align = "right" })
+                rowText(textOf(item), value, x + w - px(24), y + textY, valueRoom, vcolor, ROW_SIZE,
+                    "right", isSel and item.kind == "action", px(1))
             end
         end
         y += ROW_H

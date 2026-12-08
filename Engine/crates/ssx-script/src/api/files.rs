@@ -31,7 +31,16 @@ const KIND: Ty = Ty::Enum(KINDS);
 const ID: Ty = Ty::Str { max: ssx_content::id::MAX_ID_LEN };
 
 pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
-    ("UserFile", &[("id", ID), ("name", Ty::Str { max: 64 }), ("bytes", Ty::Number { min: 0.0, max: 1.0e12 })]),
+    (
+        "UserFile",
+        &[
+            ("id", ID),
+            ("name", Ty::Str { max: 64 }),
+            ("bytes", Ty::Number { min: 0.0, max: 1.0e12 }),
+            // (the Enhanced Menus game update: the file's own name as the player gave it, symbols and all)
+            ("title", Ty::Opt(&Ty::Str { max: 256 })),
+        ],
+    ),
     ("PickOptions", &[("kind", KIND), ("also", Ty::Opt(&KIND)), ("title", Ty::Opt(&Ty::Str { max: MAX_TITLE }))]),
 ];
 
@@ -91,6 +100,7 @@ fn list(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
             ("id", Some(text(&id.to_string()))),
             ("name", Some(text(&f.name))),
             ("bytes", Some(NetValue::Number(f.size as f64))),
+            ("title", f.title.as_deref().map(text)),
         ]));
     }
     let list =

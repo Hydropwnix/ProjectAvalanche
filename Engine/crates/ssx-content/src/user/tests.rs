@@ -93,3 +93,29 @@ fn a_staged_copy_takes_a_free_name_and_never_follows_a_link() {
         assert!(UserFolder::open(&t.0, "linked").is_err(), "a linked package folder is not entered");
     }
 }
+
+#[test]
+fn a_song_dropped_in_under_its_own_name_is_taken_with_its_title() {
+    let t = TestDir::new("user-titles");
+    let folder = UserFolder::open(&t.0, "music").unwrap();
+    t.write_bytes("music/audio/Barely Alive & Control Freak - Tick Tock.MP3", b"x");
+    t.write_bytes("music/audio/plain.ogg", b"y");
+    t.write_bytes("music/audio/notes.txt", b"z");
+    let l = folder.list(FileKind::Audio).unwrap();
+    let got: Vec<(&str, Option<&str>)> = l.files.iter().map(|f| (f.name.as_str(), f.title.as_deref())).collect();
+    assert_eq!(
+        got,
+        [("barely_alive___control_freak_-_tick_tock", Some("Barely Alive & Control Freak - Tick Tock")), ("plain", None)]
+    );
+    assert!(t.0.join("music/audio/barely_alive___control_freak_-_tick_tock.mp3").is_file(), "renamed in its folder");
+    folder.set_title(FileKind::Audio, "plain", "Plain $ong");
+    folder.rename(FileKind::Audio, "plain.ogg", "other.ogg").unwrap();
+    let l = folder.list(FileKind::Audio).unwrap();
+    assert_eq!(l.find("other").and_then(|f| f.title.as_deref()), Some("Plain $ong"), "the title follows a rename");
+    folder.remove(FileKind::Audio, "other.ogg").unwrap();
+    folder.remove(FileKind::Audio, "barely_alive___control_freak_-_tick_tock.mp3").unwrap();
+    assert!(!t.0.join("music/audio").join(TITLES).exists(), "no titles left: the list is gone");
+    assert_eq!(title_of("  a	b
+ "), Some("ab".into()));
+    assert_eq!(title_of(&"é".repeat(150)).map(|t| t.len()), Some(MAX_TITLE));
+}
