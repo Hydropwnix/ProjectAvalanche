@@ -142,6 +142,7 @@ declare function showHudMessage(title: string, text: string, seconds: number?): 
 declare function tocolor(r: number, g: number, b: number, a: number?): number
 declare function getScreen(): Screen?
 declare function getCursor(): Point?
+declare function isPlayStationController(): boolean
 
 declare career: {
     getProfile: () -> Profile?,

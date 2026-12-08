@@ -3,6 +3,7 @@ pub mod master;
 pub mod mods;
 pub mod name;
 pub mod output;
+pub mod pad_style;
 pub mod print;
 pub mod text;
 

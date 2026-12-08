@@ -91,7 +91,12 @@ pub static SPECS: &[Spec] = &[
     spec("music.seek", &[p("seconds", SECONDS)], B, music_seek),
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
+    spec("isPlayStationController", &[], B, is_playstation_controller),
 ];
+
+fn is_playstation_controller(_: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    Ok(vec![Ret::Bool(ssx_core::pad_style::playstation())])
+}
 
 fn num(n: f64) -> Option<NetValue> {
     Some(NetValue::Number(n))

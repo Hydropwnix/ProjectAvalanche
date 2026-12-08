@@ -58,7 +58,11 @@ pub fn pad_presses(
     for (entity, pad) in pads {
         let Some(device) = slots.device(entity) else { continue };
         let state = &mut sticks.pads[usize::from(device)];
+        let before = out.len();
         out.extend(pad_map.iter().filter(|(g, _)| pad.just_pressed(*g)).map(|&(_, b)| (b, device)));
+        if out.len() > before {
+            ssx_core::pad_style::set_playstation(pad.vendor_id() == Some(ssx_core::pad_style::SONY));
+        }
         if search && pad.just_pressed(GamepadButton::RightThumb) {
             out.push((Button::Ras, device));
         }

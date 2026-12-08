@@ -255,3 +255,13 @@ fn the_players_settings_are_read_over_the_manifests() {
     assert_eq!(out(&h, "opts"), ["false\t1"], "1.5 is beyond the changed page's slider");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_script_reads_whether_the_controller_is_a_playstation_one() {
+    let h = host();
+    ssx_core::pad_style::set_playstation(true);
+    h.start(package("pad", 2, "print(isPlayStationController())")).unwrap();
+    ssx_core::pad_style::set_playstation(false);
+    h.start(package("pad2", 2, "print(isPlayStationController())")).unwrap();
+    assert_eq!((out(&h, "pad"), out(&h, "pad2")), (vec!["true".to_string()], vec!["false".to_string()]));
+}
