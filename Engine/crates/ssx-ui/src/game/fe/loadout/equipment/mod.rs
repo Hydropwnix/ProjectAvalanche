@@ -99,6 +99,9 @@ pub struct Equipment {
     /// The Custom Event Menus mod: the shop's window (open), and its buttons pressed, for the next update.
     pub shop: Option<Box<Shop>>,
     pub shop_presses: Vec<ShopPress>,
+    /// The Custom Event Menus mod: the shop asked open (or shut) while the menus still move (the options coming back,
+    /// a window opening or shutting): since then (`fe.time`), held till they're still.
+    shop_held: Option<f64>,
 }
 
 /// The Custom Event Menus mod: the shop's window: the kind it lists (0 suits, 1 boards, 2 gear, 3 mods) at a rarity
@@ -826,8 +829,19 @@ fn empty_window(fe: &FrontEnd) -> bool {
 }
 
 /// B (the pad's, the keyboard's or the mouse's right button) in a suit window with no items: taken, the window shut.
+/// And B with the shop asked open but held (the menus still moving): taken, the shop not opened after all (not the
+/// menus' back out of the screen).
 pub fn take_empty_back(fe: &mut FrontEnd, button: crate::game::input::Button) -> bool {
-    if button != crate::game::input::Button::DigitalTwo || !empty_window(fe) {
+    if button != crate::game::input::Button::DigitalTwo {
+        return false;
+    }
+    if shop_reachable(fe) && fe.equipment.shop_presses.contains(&ShopPress::Open) {
+        fe.equipment.shop_presses.retain(|p| *p != ShopPress::Open);
+        fe.equipment.shop_held = None;
+        fe.play_sound(4);
+        return true;
+    }
+    if !empty_window(fe) {
         return false;
     }
     if !fe.equipment.shop_presses.contains(&ShopPress::Back) {
@@ -3090,7 +3104,25 @@ fn shop_purchase_named(
 
 /// The shop's buttons pressed since the last update (they need the menus' text and values).
 fn shop_presses(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let mut held = Vec::new();
     for press in std::mem::take(&mut fe.equipment.shop_presses) {
+        // (opened or shut as the menus still move (clicked again as it shuts, say): held till they're still, or a
+        // while at most (nothing drawn, say); the menus' screen would be left half way, the options gone)
+        let still = match press {
+            ShopPress::Open => crate::render::shop_settled(),
+            ShopPress::Close => crate::render::window_still(),
+            _ => true,
+        };
+        if !still {
+            let since = *fe.equipment.shop_held.get_or_insert(fe.time);
+            if fe.time - since < SHOP_HOLD_MAX_SECS {
+                held.push(press);
+                continue;
+            }
+        }
+        if matches!(press, ShopPress::Open | ShopPress::Close) {
+            fe.equipment.shop_held = None;
+        }
         match press {
             ShopPress::Open => shop_open(fe, env),
             ShopPress::Back => {
@@ -3159,6 +3191,10 @@ fn shop_presses(fe: &mut FrontEnd, env: &mut FeEnv) {
             }
         }
     }
+    if held.is_empty() {
+        fe.equipment.shop_held = None;
+    }
+    fe.equipment.shop_presses.extend(held);
     // (the shop's window shut some other way: gone)
     if fe.equipment.shop.is_some() && (fe.screen != screens::id::EQUIPMENT || fe.equipment.state != state::GEAR) {
         fe.equipment.shop = None;
@@ -3249,6 +3285,8 @@ const ROW_SHOP: u8 = 2;
 
 /// The longest the suit window's list waits for the window to shrink back (its drawing not seen, say).
 const COLLAPSE_MAX_SECS: f64 = 1.0;
+/// The longest the shop's opening or shutting waits for the menus to be still.
+const SHOP_HOLD_MAX_SECS: f64 = 1.0;
 
 /// The HD Icons mod: every icon the menus can show (their pictures' names): each rider's shop's suits (glowing and
 /// not), boards, gear and mods, as the shop lists them (a suit's jacket with each pair of pants, each pair with each

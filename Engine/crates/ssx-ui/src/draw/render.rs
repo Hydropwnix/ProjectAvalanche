@@ -9047,6 +9047,17 @@ static GEAR_LONG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// The suit window shrunk back to eight items (or never grown).
 static GEAR_SHRUNK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// The Custom Event Menus mod: the options all back (the shop button drawn, as solid as it gets) and no window opening
+/// or shutting: the shop can open (opened as the menus still bring the options back, their screen is left half way).
+pub fn shop_settled() -> bool {
+    shop_button().is_some_and(|b| b.alpha >= 0.98) && window_still()
+}
+
+/// No window opening or shutting (its box not drawn growing or shrinking this frame).
+pub fn window_still() -> bool {
+    WINDOW_GROW.lock().ok().is_some_and(|g| g.shown.is_none())
+}
+
 /// Whether the suit window has shrunk back from its items all shown (for the list to go back to eight then).
 pub fn gear_shrunk() -> bool {
     GEAR_SHRUNK.load(std::sync::atomic::Ordering::Relaxed)
