@@ -273,11 +273,11 @@ fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
         let t = saturate((sqrt(dot(d, d)) - u.bounds.x) / (u.bounds.y - u.bounds.x));
         lin = mix(lin, u.vignette.rgb, t * t * (3.0 - 2.0 * t));
     }
-    var g = sqrt(lin);
+    var graded = sqrt(lin);
     if (own > 0.0) {
-        g = mix(g, own_picture(in), own);
+        graded = mix(graded, own_picture(in), own);
     }
     // (bounds.zw: the game's fade to black or white, over the player's picture as well)
-    let v = clamp(g * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    let v = clamp(graded * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(to_linear(v), 1.0);
 }

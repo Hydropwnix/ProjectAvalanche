@@ -274,7 +274,8 @@ fn earth_fs(in: EarthOut) -> @location(0) vec4<f32> {
     let clip = view_pos.x * g.proj[0] + view_pos.y * g.proj[1] + view_pos.z * g.proj[2] + g.proj[3];
     let iw = 1.0 / clip.w;
     let screen = vec2<f32>(0.5 * clip.x * iw + 0.5, -0.5 * clip.y * iw + 0.5);
-    let fb = textureSampleLevel(frame_tex, clamp_point, screen, 0.0).rgb;
+    let frame_px = textureSampleLevel(frame_tex, clamp_point, screen, 0.0);
+    let fb = frame_px.rgb;
     let behind = select(vec3<f32>(0.0), fb * fb, outside);
     let hl_dot = saturate(dot(nv, g.highlight_view.xyz));
     let phase_arg = fract((g.highlight.x * hl_dot + g.highlight.w * g.misc.w) * 0.15915494 + 0.5) * 6.2831855 - 3.1415927;
@@ -294,7 +295,12 @@ fn earth_fs(in: EarthOut) -> @location(0) vec4<f32> {
     }
     let back = 1.0 - behind / g.misc.z;
     let out_c = (1.0 - (1.0 - c) * back) * g.misc.z;
-    return vec4<f32>(sqrt(abs(out_c)), 1.0);
+    // PORT(choice): over the player's own background (alpha 0 behind, see fs_background_movie) the atmosphere's glow
+    // fades into the picture as it thins, so the picture shown at its own colours meets the graded glow without a
+    // seam at the glow's edge.
+    let glow = saturate(3.0 * sqrt(max(max(c.r, max(c.g, c.b)), 0.0)));
+    let own = select(0.0, (1.0 - saturate(frame_px.a)) * (1.0 - glow), outside);
+    return vec4<f32>(sqrt(abs(out_c)), 1.0 - own);
 }
 
 fn normalize_xenos(v: vec3<f32>) -> vec3<f32> {
