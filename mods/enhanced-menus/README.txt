@@ -1,17 +1,20 @@
 ====================================================================================================
-   ENHANCED MENUS   v2.1.0   for Project Avalanche v0.4.3 (SSX 2012 on PC)
+   ENHANCED MENUS   v3.0.0   for Project Avalanche v0.4.3 (SSX 2012 on PC)
    by Hydropwnix
 ====================================================================================================
 
-Clean UI & Fixes, Skip Intros, Custom Event Menus, Hidden Maps and HD Icons in one mod: cleaner menus
-with mouse and keyboard everywhere, the game starts straight at the main menu, your riders stand in 3D
-in reworked character select and equipment menus with a shop, sharp icons are made from the game's own
-3D models, and the developers' unused Test Peak is in the Rockies.
+Clean UI & Fixes, Skip Intros, Custom Event Menus, Hidden Maps, HD Icons, the Cheat Menu, the Custom
+Music Player and Custom Menu Background in one mod: cleaner menus with mouse and keyboard everywhere,
+the game starts straight at the main menu, your riders stand in 3D in reworked character select and
+equipment menus with a shop, sharp icons are made from the game's own 3D models, the developers' unused
+Test Peak is in the Rockies, a cheat menu (F1), a music player for your own songs (F2), and your own
+picture or video behind the globe.
 
 There is no installer: you copy two things by hand (see 3).
 
   Game Update\avalanche-game.exe   Project Avalanche v0.4.3 with the Enhanced Menus changes built in.
-  Mod\enhanced-menus\              The mod: its pictures, and the switch that turns the menus on.
+  Mod\enhanced-menus\              The mod: its pictures, the cheat menu, the music player, the menu
+                                   background, and the switch that turns the menus on.
 
 
 1. FEATURES
@@ -71,6 +74,41 @@ There is no installer: you copy two things by hand (see 3).
       game's music compressor levels them slowly instead of pumping with the beat. The game's own songs
       sound as before.
 
+  SETTINGS (Options -> Mods -> Enhanced Menus)
+    - Custom Menu Background: the background's own page (below).
+    - Settings: Cheat Menu and Music Menu, both on at first. Switched off, F1 / F2 do nothing (the cheat
+      menu's switches go back to the game's own, the music player's song stops and the game's music
+      plays); switched on again, they're back as you left them. No restart needed.
+    - Controls: the music player's play / pause, next and previous (suggested F6, F8, F7).
+    - Y on the Mods list gives the Enhanced Menus page a key of its own (like the old F3).
+
+  CHEAT MENU (F1 or L3)
+    - Credits: set your bank (up to 999,979,999); Infinite Credits (the bank shows the infinity sign
+      and buying never takes credits).
+    - Runs: Unlimited Rewind; Rewind Length from 15 s to 10 min; Rewind Speed x1 to x10; Keep Mods
+      after a run; Unlimited Gear (wingsuit, ice axe, armour, head lamp, pulse goggles, oxygen).
+    - Store: the stores' lowest rarity (Any, Uncommon+, Rare+, Epic+, Legendary).
+    - Rider levels: one rider or all of them, level 1 to 15, up or down.
+    - Single player only. The switches are remembered and put back every time the game starts; credits
+      and levels change in the menus only (not during a run). Your runs are marked as modded.
+
+  MUSIC PLAYER (F2 or R3)
+    - Your own songs (MP3, M4A, OGG, FLAC, WAV) and the game's 36, in the menus and on the mountain,
+      playing instead of the game's music: previous / play-pause / next, a time bar, volume, shuffle and
+      repeat, favourites, your playlists, search, and the RACE IT! / TRICK IT! / SURVIVE IT! playlists
+      that play in their runs. A Now Playing card shows each new song.
+    - Songs: "Add songs..." in the player, or "Open songs folder" and drop files in
+      (%LOCALAPPDATA%\Project Avalanche\ModFiles\enhanced-menus\audio). Files dropped in by hand are
+      named in lower case, letters, digits, _ and - only: blood_cultures_-_moon.mp3 shows as "Moon" by
+      "Blood Cultures". The list updates within a few seconds.
+
+  CUSTOM MENU BACKGROUND (Options -> Mods -> Enhanced Menus -> Custom Menu Background)
+    - Choose a Picture... (PNG, JPG) or Choose a Video... (WEBM; MP4, MOV, MKV, AVI, WMV and others with
+      ffmpeg, see above): it fills the screen behind the globe, a video looping without sound.
+    - Pause Video holds a video on its frame; Default Background brings the original back; Saved
+      Backgrounds keeps everything you've picked, to use again or delete. Your choice is put back every
+      time the game starts.
+
   TEST PEAK (Hidden Maps)
     - In Explore -> Rockies, between Mount Robson and Extinguisher Tower: the developers' test drops down
       a winding glowing path, all unlocked. Y on its drop screen switches every drop between Trick It and
@@ -96,6 +134,15 @@ There is no installer: you copy two things by hand (see 3).
   Back                    Backspace         B                         right click
 
   TEST PEAK'S DROPS       Up / Down, Enter, X (Freeride), Y (Switch Event), Backspace
+
+  CHEAT MENU              F1 (or L3) opens and closes it: in the menus, and in a run (the gamepad only
+                          with the run paused). Arrows / D-pad move and change, Enter (A) selects,
+                          Backspace (B) goes back; the mouse works too.
+  MUSIC PLAYER            F2 (or R3) opens and closes it, in the menus and on the pause screen. Arrows /
+                          D-pad move, Enter (A) presses, Backspace (B) goes back, \ (Y) a song's options,
+                          [ and ] (LB / RB) the song list's tabs, Delete removes. Play / pause, next and
+                          previous: F6, F8, F7 (Options -> Mods -> Enhanced Menus -> Controls).
+  While either is open, the game's menu behind it doesn't see these keys.
   Hold a direction (or the left stick) to keep scrolling through any list.
 
 
@@ -124,6 +171,11 @@ There is no installer: you copy two things by hand (see 3).
   If you had v1.x installed: run its UNINSTALL.bat first (or do section 4 for it), then follow the steps
   above. If you had Skip Intros, Custom Event Menus, Hidden Maps or HD Icons on their own, remove them in
   Content -> Mods: Enhanced Menus has them all.
+
+  Had the Cheat Menu, the Custom Music Player or Custom Menu Background (v2.x / v3.x) on their own?
+  Remove them in Content -> Mods (they'd open twice otherwise). The first time Enhanced Menus v3 runs,
+  it takes what they kept: your songs, playlists and favourites, the cheat switches, your saved
+  backgrounds and the one in use. Their old data stays where it was until you delete it.
 
   Notes
     - The menu features come on only while the enhanced-menus mod is switched on. With it off, the updated
@@ -166,6 +218,11 @@ There is no installer: you copy two things by hand (see 3).
 
 6. CHANGES
 ----------------------------------------------------------------------------------------------------
+  v3.0.0  The Cheat Menu, the Custom Music Player and Custom Menu Background are part of the mod now:
+          one install. Options -> Mods -> Enhanced Menus has the background's page, Settings to switch
+          the Cheat Menu and the music player on and off (both on at first), and the player's Controls.
+          The old mods' songs, playlists, favourites, cheats and backgrounds carry over by themselves.
+          The music player's songs list shows the artist in its own column, under Song / Artist labels.
   v2.1.0  Mods' songs keep a steady level, no longer turned down when the bass gets heavy; oversized
           pictures picked for a mod are scaled down instead of refused; F1 reaches mods' own menus
           (the Cheat Menu's window). The retro riders' portraits are back; a custom menu background

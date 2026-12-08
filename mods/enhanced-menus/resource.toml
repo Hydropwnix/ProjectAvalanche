@@ -1,17 +1,60 @@
-# Enhanced Menus for Project Avalanche v0.4.3: its pictures. The menus themselves (Clean UI, Skip Intros, Custom Event
-# Menus, Hidden Maps' Test Peak, HD Icons) are in the game file shipped beside this folder, and come on when this mod is
-# on: see README.txt.
+# Enhanced Menus for Project Avalanche v0.4.3. The menus themselves (Clean UI, Skip Intros, Custom Event Menus, Hidden
+# Maps' Test Peak, HD Icons) are in the game file shipped beside this folder, and come on when this mod is on: see
+# README.txt. Its scripts are the three mods it took in (v3.0): Custom Menu Background (the mod's page in Options >
+# Mods), the Cheat Menu (F1) and the Custom Music Player (F2), the last two switched on and off in its Settings.
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
 name = "enhanced-menus"
-version = "2.1.0"
+version = "3.0.0"
 title = "Enhanced Menus"
 authors = ["Hydropwnix"]
-description = "Cleaner menus with mouse and keyboard, no intros, your rider in 3-D in reworked character select and equipment menus with a shop, icons made from the 3-D models, and the developers' Test Peak. Needs the Enhanced Menus game file (see README.txt)."
+description = "Cleaner menus with mouse and keyboard, no intros, your rider in 3-D in reworked character select and equipment menus with a shop, icons made from the 3-D models, the developers' Test Peak, your own menu background, a cheat menu (F1) and a music player for your own songs (F2). Needs the Enhanced Menus game file (see README.txt)."
 api = 2
 type = "mod"
 priority = 0
+
+[scripts]
+client = ["client/init.luau"]
+
+# The background (lib/background.luau), the cheat menu (lib/cheats), the music player (lib/music) and what they share.
+[files]
+include = ["lib/**"]
+
+# The cheat menu: single player only (the game tells the player what these allow on the Mods page). The music
+# player's songs and the background's pictures and videos: the player's own files, kept by the game in this mod's
+# folder (the originals are copied, never changed).
+[permissions]
+career = true
+rules = true
+files = ["audio", "image", "movie"]
+
+[settings]
+cheat_menu = true
+music_menu = true
+# The cheat menu's and the music player's size: 0.7 is 70% of the game's own full-size screens (0.3 to 1.5).
+menu_scale = 0.7
+
+# Options > Mods > Enhanced Menus > Settings (switched at once).
+[settings.ui]
+cheat_menu = { label = "Cheat Menu (F1)", kind = "toggle" }
+music_menu = { label = "Music Menu (F2)", kind = "toggle" }
+
+# The music player's controls in the menus and in runs (Options > Mods > Enhanced Menus > Controls).
+[actions.play_pause]
+title = "Play / pause"
+description = "Pauses your song, or plays it again."
+key = "f6"
+
+[actions.next]
+title = "Next song"
+description = "Skips to the next song."
+key = "f8"
+
+[actions.previous]
+title = "Previous song"
+description = "The song before (or the start of this one, past its first 3 seconds)."
+key = "f7"
 
 [override]
 # ---- Custom Event Menus: sharper button pictures and rider portraits (the character select's cards) ----
@@ -465,3 +508,80 @@ priority = 0
 "texture/retro/dlcmoby" = "textures/retro/dlcmoby.png"
 "texture/retro/dlcpsymon" = "textures/retro/dlcpsymon.png"
 "texture/retro/dlczoe" = "textures/retro/dlczoe.png"
+
+# ---- The cheat menu's and the music player's pictures: the buttons' icons, the key hints, the glows, the switches ----
+"texture/arrow_down" = "icons/arrow_down.png"
+"texture/arrow_left" = "icons/arrow_left.png"
+"texture/arrow_right" = "icons/arrow_right.png"
+"texture/arrow_up" = "icons/arrow_up.png"
+"texture/btn_a" = "icons/btn_a.png"
+"texture/btn_arrows" = "icons/btn_arrows.png"
+"texture/btn_b" = "icons/btn_b.png"
+"texture/btn_bksp" = "icons/btn_bksp.png"
+"texture/btn_bslash" = "icons/btn_bslash.png"
+"texture/btn_del" = "icons/btn_del.png"
+"texture/btn_dpad" = "icons/btn_dpad.png"
+"texture/btn_enter" = "icons/btn_enter.png"
+"texture/btn_f1" = "icons/btn_f1.png"
+"texture/btn_f10" = "icons/btn_f10.png"
+"texture/btn_f11" = "icons/btn_f11.png"
+"texture/btn_f12" = "icons/btn_f12.png"
+"texture/btn_f2" = "icons/btn_f2.png"
+"texture/btn_f3" = "icons/btn_f3.png"
+"texture/btn_f4" = "icons/btn_f4.png"
+"texture/btn_f5" = "icons/btn_f5.png"
+"texture/btn_f6" = "icons/btn_f6.png"
+"texture/btn_f7" = "icons/btn_f7.png"
+"texture/btn_f8" = "icons/btn_f8.png"
+"texture/btn_f9" = "icons/btn_f9.png"
+"texture/btn_lb" = "icons/btn_lb.png"
+"texture/btn_lbracket" = "icons/btn_lbracket.png"
+"texture/btn_ls" = "icons/btn_ls.png"
+"texture/btn_plus" = "icons/btn_plus.png"
+"texture/btn_ps_circle" = "icons/btn_ps_circle.png"
+"texture/btn_ps_cross" = "icons/btn_ps_cross.png"
+"texture/btn_ps_dpad" = "icons/btn_ps_dpad.png"
+"texture/btn_ps_l1" = "icons/btn_ps_l1.png"
+"texture/btn_ps_l3" = "icons/btn_ps_l3.png"
+"texture/btn_ps_r1" = "icons/btn_ps_r1.png"
+"texture/btn_ps_r3" = "icons/btn_ps_r3.png"
+"texture/btn_ps_square" = "icons/btn_ps_square.png"
+"texture/btn_ps_triangle" = "icons/btn_ps_triangle.png"
+"texture/btn_rb" = "icons/btn_rb.png"
+"texture/btn_rbracket" = "icons/btn_rbracket.png"
+"texture/btn_rs" = "icons/btn_rs.png"
+"texture/btn_x" = "icons/btn_x.png"
+"texture/btn_y" = "icons/btn_y.png"
+"texture/circle" = "icons/circle.png"
+"texture/glow_b" = "icons/glow_b.png"
+"texture/glow_bl" = "icons/glow_bl.png"
+"texture/glow_br" = "icons/glow_br.png"
+"texture/glow_l" = "icons/glow_l.png"
+"texture/glow_r" = "icons/glow_r.png"
+"texture/glow_round" = "icons/glow_round.png"
+"texture/glow_t" = "icons/glow_t.png"
+"texture/glow_tl" = "icons/glow_tl.png"
+"texture/glow_tr" = "icons/glow_tr.png"
+"texture/heart" = "icons/heart.png"
+"texture/heart_line" = "icons/heart_line.png"
+"texture/hl_lines" = "icons/hl_lines.png"
+"texture/hl_smoke" = "icons/hl_smoke.png"
+"texture/next" = "icons/next.png"
+"texture/note" = "icons/note.png"
+"texture/order" = "icons/order.png"
+"texture/panel" = "icons/panel.png"
+"texture/pause" = "icons/pause.png"
+"texture/pencil" = "icons/pencil.png"
+"texture/pill" = "icons/pill.png"
+"texture/pill_line" = "icons/pill_line.png"
+"texture/play" = "icons/play.png"
+"texture/plist_add" = "icons/plist_add.png"
+"texture/prev" = "icons/prev.png"
+"texture/repeat" = "icons/repeat.png"
+"texture/ring" = "icons/ring.png"
+"texture/shuffle" = "icons/shuffle.png"
+"texture/switch_glow" = "icons/switch_glow.png"
+"texture/switch_knob" = "icons/switch_knob.png"
+"texture/switch_line" = "icons/switch_line.png"
+"texture/switch_track" = "icons/switch_track.png"
+"texture/x" = "icons/x.png"

@@ -667,7 +667,7 @@ impl Renderer {
                     .with(|c| c.get())
                     .filter(|c| c.0 == id)
                     .map(|c| c.4)
-                    .or_else(|| lit_look(player, id, inst))
+                    .or_else(|| lit_look(player, inst))
                     .or_else(|| event_tab_look(player, id, inst))
                     .unwrap_or(inst.cxform);
                 // (Start Run not highlighted: as solid as the other options (the game fades it))
@@ -2473,7 +2473,6 @@ fn popup_shows_picture(player: &Player, popup: InstanceId) -> bool {
 #[derive(Clone, Copy)]
 struct Grow {
     cell: InstanceId,
-    outer: Option<InstanceId>,
     by: f32,
     wide: f32,
     /// The portrait's centre line and width (the card's own units); every part widens to the right of the card's
@@ -2483,7 +2482,6 @@ struct Grow {
     pivot: f32,
     by_px: f32,
     wide_px: f32,
-    centre_px: f32,
     pivot_px: f32,
     /// The card's parts as the menu has them (the card's own units): its backing's left, right and top, the inner
     /// square's bottom, the XP bar's top and bottom.
@@ -2757,22 +2755,21 @@ const LIT_FRAME: u16 = 37;
 
 /// A part of the highlighted card (or a part of a part): its colours as the fully highlighted card has them, while the
 /// card's still on its way there.
-fn lit_look(player: &Player, id: InstanceId, inst: &Instance) -> Option<Cxform> {
+fn lit_look(player: &Player, inst: &Instance) -> Option<Cxform> {
     if ghosting() {
         return None;
     }
     let g = GROW.lock().ok().and_then(|g| *g)?;
     // (its names from the card's inner cell down: the key the look's kept by)
     let mut key = Vec::new();
-    let (mut at, mut i) = (id, inst);
+    let mut i = inst;
     for _ in 0..4 {
         key.push(if i.name.is_empty() { format!("#{}", i.depth) } else { i.name.clone() });
         let parent = i.parent?;
         if parent == g.cell {
             break;
         }
-        at = parent;
-        i = player.get(at)?;
+        i = player.get(parent)?;
     }
     if i.parent != Some(g.cell) {
         return None;
@@ -7023,7 +7020,7 @@ fn check_grow_cell(lib: &Library, player: &Player, id: InstanceId, inst: &Instan
         let by = (b.y1 - b.y0) * GROW_FRACTION;
         let wide = (b.x1 - b.x0) * WIDEN_FRACTION;
         let (x0, y0) = xf.apply(b.x0, b.y0);
-        let (x1, y1) = xf.apply(b.x1, b.y0 + by);
+        let (_, y1) = xf.apply(b.x1, b.y0 + by);
         let (x2, _) = xf.apply(b.x0 + wide, b.y0);
         // The card's left edge: its backing's.
         let part = |name: &str| {
@@ -7042,12 +7039,12 @@ fn check_grow_cell(lib: &Library, player: &Player, id: InstanceId, inst: &Instan
         let bar = part("mcLevelProgress").map_or([b.y1, b.y1], |r| [r.y0, r.y1]);
         let (pivot_px, _) = xf.apply(pivot, b.y0);
         // Only a card of the moving list (not the fixed `mcSelectedRider` card the menu keeps behind it).
-        let Some(outer) = inst.parent.filter(|&p| player.get(p).is_some_and(|o| o.name == "mcCell")) else { return };
-        let outer = Some(outer);
+        if !inst.parent.is_some_and(|p| player.get(p).is_some_and(|o| o.name == "mcCell")) {
+            return;
+        }
         if let Ok(mut g) = GROW.lock() {
             *g = Some(Grow {
                 cell: id,
-                outer,
                 by,
                 wide,
                 centre: (b.x0 + b.x1) / 2.0,
@@ -7055,7 +7052,6 @@ fn check_grow_cell(lib: &Library, player: &Player, id: InstanceId, inst: &Instan
                 pivot,
                 by_px: (y1 - y0).abs(),
                 wide_px: (x2 - x0).abs(),
-                centre_px: (x0 + x1) / 2.0,
                 pivot_px,
                 backer,
                 inner_bottom,
@@ -7216,26 +7212,6 @@ fn soft_ring(out: &mut Vec<Command>, rect: [f32; 4], d0: f32, d1: f32, c: [f32; 
 fn card_hover() -> f32 {
     let k = HOVER_GLOWS.lock().map_or(0.0, |g| g.0[0]);
     k * k * (3.0 - 2.0 * k)
-}
-
-/// A ring `w` pixels wide, `d` pixels outside `rect` (the drawing's pixels).
-fn glow_ring(out: &mut Vec<Command>, rect: [f32; 4], d: f32, w: f32, c: [f32; 4]) {
-    let [x0, y0, x1, y1] = rect;
-    let (a0, b0, a1, b1) = (x0 - d - w, y0 - d - w, x1 + d + w, y1 + d + w);
-    let (i0, j0, i1, j1) = (x0 - d, y0 - d, x1 + d, y1 + d);
-    let mut mesh = Mesh::default();
-    for [qx0, qy0, qx1, qy1] in [[a0, b0, a1, j0], [a0, j1, a1, b1], [a0, j0, i0, j1], [i1, j0, a1, j1]] {
-        let base = mesh.vertices.len() as u32;
-        mesh.vertices.extend([[qx0, qy0], [qx1, qy0], [qx1, qy1], [qx0, qy1]]);
-        mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    out.push(Command::Draw(DrawItem {
-        mesh: Arc::new(mesh),
-        paint: Paint::Solid(c),
-        transform: Mat2d::IDENTITY,
-        cxform: Cxform::IDENTITY,
-        blend: BlendMode::Normal,
-    }));
 }
 
 static LEVEL_PROMPT_SHIFT: std::sync::Mutex<Option<(f32, f32)>> = std::sync::Mutex::new(None);
@@ -10619,9 +10595,8 @@ fn gradient_mesh(out: &mut Vec<Command>, m: Mesh, kind: shape::GradientKind, mat
     }));
 }
 
-/// How far the highlights' glow reaches out from their line (pixels), and how wide that line is.
+/// How far the highlights' glow reaches out from their line (pixels).
 const HIGHLIGHT_REACH: f32 = 16.0;
-const HIGHLIGHT_LINE: f32 = 2.5;
 /// The highlights' line's colour (the equipment slots' green) and its glow's.
 const HIGHLIGHT_INK: [f32; 3] = [0.30, 0.90, 0.66];
 
@@ -10748,26 +10723,6 @@ fn highlight_row(out: &mut Vec<Command>, row: RectF, alpha: f32) {
     let glow = (HIGHLIGHT_REACH * 0.75).round();
     let ring = highlight_stops(OPTION_LIT_EDGE, alpha * (0.75 + 0.25 * pulse), OPTION_LIT_EDGE, 0.45 * alpha * pulse, line, glow);
     gradient_ring(out, row, line + glow, &ring);
-}
-
-/// A small five-pointed star (a favourite's mark).
-fn star(out: &mut Vec<Command>, cx: f32, cy: f32, r: f32, colour: [f32; 3], a: f32) {
-    let mut m = Mesh::default();
-    m.vertices.push([cx, cy]);
-    for k in 0..10 {
-        let t = (k as f32 / 10.0 - 0.25) * std::f32::consts::TAU;
-        let rr = if k % 2 == 0 { r } else { r * 0.45 };
-        m.vertices.push([cx + t.cos() * rr, cy + t.sin() * rr]);
-    }
-    for k in 0..10u32 {
-        m.indices.extend([0, k + 1, (k + 1) % 10 + 1]);
-    }
-    // (a dark edge under it, to read on any colour)
-    let mut shadow = Mesh::default();
-    shadow.vertices = m.vertices.iter().map(|p| [cx + (p[0] - cx) * 1.35, cy + (p[1] - cy) * 1.35]).collect();
-    shadow.indices = m.indices.clone();
-    solid(out, shadow, [0.0, 0.0, 0.0], a * 0.7);
-    solid(out, m, colour, a);
 }
 
 /// A colour wheel chosen (its keys moving its mark), as its drop-down's `focus` says (0: only highlighted).

@@ -506,7 +506,6 @@ pub(super) struct Frame<'w, 's> {
     exit_wait: ResMut<'w, super::exit::ExitWait>,
     live: Option<ResMut<'w, crate::shell::live::LiveSession>>,
     render_scale: Option<Res<'w, super::display::RenderScale>>,
-    fe_camera: Query<'w, 's, Entity, With<super::FrontEndCamera>>,
     render_stopped: Option<Res<'w, crate::shell::device_loss::RenderStopped>>,
     benchmark_end: Option<Res<'w, crate::shell::benchmark::record::SceneEnd>>,
     render_stop_end: Option<ResMut<'w, crate::shell::device_loss::ShellEndsOnRenderStop>>,

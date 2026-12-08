@@ -23,6 +23,30 @@ const RESERVED: [&str; 22] = [
     "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
+/// PORT(choice): the Enhanced Menus game update: mods that became one keep the player's files. Each of `from`'s kind
+/// folders (`ModFiles/custom-music/audio`, ...) that `into` has none of yet is moved into `into`'s folder as it is (its
+/// titles file with it); a kind `into` already has stays where it was. Returns the folders moved, and why any were not.
+pub fn adopt_folders(files_root: &Path, into: &str, from: &[&str]) -> (Vec<String>, Vec<String>) {
+    let (mut moved, mut notes) = (Vec::new(), Vec::new());
+    let target = files_root.join(into);
+    for old in from {
+        let Ok(kinds) = std::fs::read_dir(files_root.join(old)) else { continue };
+        for kind in kinds.flatten() {
+            let name = kind.file_name();
+            // (real folders only: a link is never followed out of the files folder)
+            if !kind.file_type().is_ok_and(|t| t.is_dir()) || target.join(&name).exists() {
+                continue;
+            }
+            let shown = format!("{FOLDER}/{old}/{}", name.to_string_lossy());
+            match std::fs::create_dir_all(&target).and_then(|()| std::fs::rename(kind.path(), target.join(&name))) {
+                Ok(()) => moved.push(shown),
+                Err(e) => notes.push(format!("{shown}: {e}")),
+            }
+        }
+    }
+    (moved, notes)
+}
+
 pub fn extensions(kind: FileKind) -> &'static [&'static str] {
     match kind {
         FileKind::Image => &["png", "jpg", "jpeg"],

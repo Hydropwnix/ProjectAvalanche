@@ -170,7 +170,8 @@ impl Renderer {
         while let Some(q) = clips.pop() {
             unclip(q, &mut out);
         }
-        self.overlay.last = Some(LastList {
+        // (kept for the next frame only once every glyph is ready: until then it's built again)
+        self.overlay.last = (!waiting).then(|| LastList {
             draws: draws.to_vec(),
             stage,
             viewport,

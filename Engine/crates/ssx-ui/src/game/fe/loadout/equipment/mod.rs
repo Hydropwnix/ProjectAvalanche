@@ -1001,7 +1001,6 @@ pub fn take_shop_window_press(fe: &mut FrontEnd, button: crate::game::input::But
                 (true, false) => 1,
                 _ => above_sliders,
             };
-            let wheel_colour = menu.wheel.map(|(h, s, b)| ssx_core::board_glow::from_hsv(h, s, if slider { b } else { 1.0 }));
             let finish_of = match menu.part {
                 FormPart::SuitWheel(p, r) => Some((p, r)),
                 _ => None,

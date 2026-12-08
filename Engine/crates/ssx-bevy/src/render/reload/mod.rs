@@ -136,22 +136,6 @@ impl Plugin for ReloadPlugin {
     }
 }
 
-/// A port addition for mods: a package's songs and sounds followed without mod-dev (the Custom Music Player's songs
-/// folder, taken in while the game runs): when the content changes, the music and sounds are decided again, as with
-/// mod-dev (not its images, objects or overlay).
-pub struct AudioFollowPlugin {
-    pub big_root: PathBuf,
-}
-
-impl Plugin for AudioFollowPlugin {
-    fn build(&self, app: &mut App) {
-        let content = GameContent::of(&self.big_root);
-        app.insert_resource(ReloadState { big_root: self.big_root.clone(), content, pending: None })
-            .init_resource::<ContentReload>()
-            .add_systems(Update, (follow_content, audio::follow).chain());
-    }
-}
-
 fn follow_content(
     mut state: ResMut<ReloadState>,
     mut reload: ResMut<ContentReload>,

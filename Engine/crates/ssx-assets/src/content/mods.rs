@@ -151,6 +151,8 @@ pub struct ModsReport {
     pub skipped: Vec<Skipped>,
     pub registry: Report,
     pub blocklists: Vec<String>,
+    /// What the game did for the mods as they were mounted (logged with the report: `mods: <note>`).
+    pub notes: Vec<String>,
 }
 
 fn culprits(e: &DependencyError, packages: &[Manifest]) -> Vec<String> {
@@ -248,6 +250,20 @@ pub fn open_enabled_except(app_dir: &Path, except: Option<&str>) -> Opened {
             Err(err) => report.skipped.push(skip(err.to_string())),
         }
     }
+    // PORT(choice): the Enhanced Menus game update: Enhanced Menus v3 has the Cheat Menu, the Custom Music Player and
+    // Custom Menu Background in it; left on beside it, their own copies would open a second menu on the same keys.
+    let merged = ["cheat-menu", "custom-music", "custom-menu-background"];
+    if open.iter().any(|(_, p)| p.manifest.resource.name == "enhanced-menus" && !p.manifest.scripts.client.is_empty()) {
+        open.retain(|(folder, p)| {
+            let name = p.manifest.resource.name.as_str();
+            let keep = !merged.contains(&name);
+            if !keep {
+                let reason = format!("{name} is part of Enhanced Menus v3 now (remove it in Content -> Mods)");
+                report.skipped.push(Skipped { folder: folder.clone(), reason });
+            }
+            keep
+        });
+    }
     loop {
         let manifests: Vec<Manifest> = open.iter().map(|(_, p)| p.manifest.clone()).collect();
         let Err(errors) = start_order(&manifests) else { break };
@@ -329,6 +345,7 @@ impl ModsReport {
             out.push(format!("mods: skipped {}: {}", k.folder, k.reason));
         }
         out.extend(self.blocklists.iter().map(|l| format!("mods: {l}")));
+        out.extend(self.notes.iter().map(|l| format!("mods: {l}")));
         for m in &self.mounted {
             let kinds: Vec<String> = m.kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
             out.push(format!("mods: {} ({}/, priority {}): {}", m.name, m.folder, m.priority, kinds.join(", ")));

@@ -196,11 +196,6 @@ pub(super) struct ShowcaseAssets<'w> {
 }
 
 impl ShowcaseState {
-    /// Riders loading now (on threads of their own).
-    pub(super) fn loading(&self) -> usize {
-        self.slots.iter().filter(|s| matches!(s, Slot::Loading(_))).count()
-    }
-
     fn clear(&mut self, commands: &mut Commands) {
         for slot in self.slots.drain(..) {
             if let Slot::Ready(s) = slot {

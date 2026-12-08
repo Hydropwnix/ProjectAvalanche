@@ -326,8 +326,6 @@ pub struct RiderRig {
     idle_big: [f32; 2],
     /// The menus' showcase: the floor the rider stands on (its height in the rider's own space: its feet's soles).
     idle_floor: Option<f32>,
-    /// At a start gate: the frames held so far, and the pose kept once the ready loop has settled.
-    held: (u32, Option<Vec<JointRecord>>),
 }
 
 #[derive(Clone)]
@@ -625,7 +623,6 @@ pub fn spawn(
         idle_grip: None,
         idle_big: [1.0, 1.0],
         idle_floor: None,
-        held: (0, None),
     }
 }
 

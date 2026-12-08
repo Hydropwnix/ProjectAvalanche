@@ -53,7 +53,6 @@ mod world;
 pub use crate::ride::PadScript;
 pub use check::{UiPipelinesReady, WorldCheck, report_pipelines, ride_shot_path, screenshot, ui_cover};
 pub use display::{DisplayCli, DisplayState, WindowSpec, alt_held, print_displays};
-pub(crate) use frame::popup_up;
 use frame::{shell_input, shell_step};
 pub use live::shown_text;
 pub use pace::{FramePace, Unfocused};
@@ -442,6 +441,29 @@ const SKIP_INTROS_MOD: &str = "skip-intros";
 /// each of theirs.
 const ENHANCED_MENUS_MOD: &str = "enhanced-menus";
 
+/// The mods Enhanced Menus took in (v3): what they stored and the player's files they kept carry over to it, once.
+#[cfg(feature = "scripts")]
+const MERGED_MODS: [&str; 3] = ["cheat-menu", "custom-music", "custom-menu-background"];
+
+/// (`out`: what was done, logged with the mods' report: the log isn't up yet)
+#[cfg(feature = "scripts")]
+fn carry_merged_mods(out: &mut Vec<String>) {
+    let app = ssx_assets::setup::app_dir();
+    let (moved, notes) =
+        ssx_content::user::adopt_folders(&app.join(ssx_content::user::FOLDER), ENHANCED_MENUS_MOD, &MERGED_MODS);
+    out.extend(moved.into_iter().map(|m| format!("{m} is now {ENHANCED_MENUS_MOD}'s")));
+    out.extend(notes.into_iter().map(|n| format!("a merged mod's files not moved: {n}")));
+    match ssx_script::host::merge_packages(&app.join("ScriptData").join("local"), ENHANCED_MENUS_MOD, &MERGED_MODS) {
+        Ok((n, notes)) => {
+            if n > 0 {
+                out.push(format!("{n} stored values of the merged mods carried over to {ENHANCED_MENUS_MOD}"));
+            }
+            out.extend(notes.into_iter().map(|why| format!("a merged mod's stored value not carried over: {why}")));
+        }
+        Err(why) => out.push(format!("the merged mods' stored data not carried over: {why}")),
+    }
+}
+
 pub fn run(mut a: GameArgs) -> Result<AppExit> {
     use ssx_ui::game::fe::host::parse_script;
     let cpu_note = crate::shell::cpu::place_threads();
@@ -455,7 +477,15 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     // has no console region.
     let lang = Language::parse(&a.lang).with_context(|| format!("--lang {}", a.lang))?;
     let speech_lang = crate::audio::sfx_input::SpeechLanguage::of(Some(lang));
-    let (mods, dev) = mount_mods(&a);
+    #[cfg_attr(not(feature = "scripts"), allow(unused_mut))]
+    let (mut mods, dev) = mount_mods(&a);
+    // (Enhanced Menus v3: the mods it took in carry their data over to it, before its scripts start)
+    #[cfg(feature = "scripts")]
+    if let Some(r) = mods.as_mut()
+        && r.mounted.iter().any(|m| m.name == ENHANCED_MENUS_MOD && m.scripts > 0)
+    {
+        carry_merged_mods(&mut r.notes);
+    }
     // (a mod on: its own folder mounted, or the Enhanced Menus mod's, which has them all)
     let mod_on =
         |name: &str| mods.iter().flat_map(|r| &r.mounted).any(|m| m.name == name || m.name == ENHANCED_MENUS_MOD);
