@@ -5,6 +5,13 @@ mod level2;
 pub(crate) fn media_let_go() {
     level2::media::let_go();
 }
+
+/// The game run as `--media-watchdog <pid>`: waits for the game `pid` to end, however it ends (a crash, End task),
+/// and puts back the volumes of the apps it left turned down (media.listen).
+#[cfg(windows)]
+pub fn media_watchdog(pid: u32) {
+    level2::app_audio::watchdog(pid);
+}
 pub use level2::ModSettings;
 pub use level2::files::PlayedSave;
 pub use notice::{NOTICE_EVENT, NOTICE_OK};

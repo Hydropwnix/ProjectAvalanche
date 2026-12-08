@@ -305,6 +305,15 @@ struct Cli {
 const APP_FOLDER_EXIT: std::num::NonZero<u8> = std::num::NonZero::<u8>::MIN.saturating_add(2);
 
 fn main() -> AppExit {
+    // (the hidden copy the game starts to put other apps' volumes back however it ends: see `media_watchdog`)
+    let mut raw = std::env::args().skip(1);
+    if raw.next().as_deref() == Some("--media-watchdog") {
+        #[cfg(windows)]
+        if let Some(pid) = raw.next().and_then(|p| p.parse().ok()) {
+            ssx_bevy::media_watchdog(pid);
+        }
+        return AppExit::Success;
+    }
     let cli = Cli::parse();
     if cli.display.list_displays {
         return game_mode::print_displays();

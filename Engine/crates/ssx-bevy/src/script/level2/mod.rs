@@ -2,7 +2,7 @@ pub(super) mod career;
 pub(super) mod files;
 pub(super) mod look;
 #[cfg(windows)]
-mod app_audio;
+pub(super) mod app_audio;
 pub(super) mod media;
 mod player;
 mod profile;

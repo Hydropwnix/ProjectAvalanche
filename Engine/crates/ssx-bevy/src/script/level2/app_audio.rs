@@ -203,6 +203,9 @@ impl Ducked {
         if self.apps != before {
             self.write();
         }
+        if !self.apps.is_empty() {
+            watch_over();
+        }
     }
 
     fn write(&self) {
@@ -221,6 +224,50 @@ impl Ducked {
     pub fn path(&self) -> Option<&str> {
         self.apps.first().map(|(p, _)| p.as_str())
     }
+}
+
+/// Starts, once, a hidden copy of the game (`--media-watchdog`) that puts the volumes back when this game ends,
+/// however it ends: a game killed (End task) or crashed can't put them back itself.
+fn watch_over() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    let started = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .arg("--media-watchdog")
+            .arg(std::process::id().to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn()
+    });
+    match started {
+        Ok(c) => bevy::log::info!("scripts: other apps' music: a watchdog (process {}) puts the volumes back if the game ends", c.id()),
+        Err(e) => bevy::log::warn!("scripts: other apps' music: no watchdog ({e}); the next start puts the volumes back"),
+    }
+}
+
+/// The watchdog: waits for the game `pid` to end, then puts back what the volume list still holds (a game that ended
+/// normally has put everything back and removed the list, so nothing is left to do).
+pub(in crate::script) fn watchdog(pid: u32) {
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, INFINITE);
+            let _ = CloseHandle(h);
+        }
+    }
+    // (the game's own last writes to the list settle first)
+    std::thread::sleep(Duration::from_millis(500));
+    if !ledger().exists() {
+        return;
+    }
+    com();
+    Ducked::default().recover();
 }
 
 #[implement(IActivateAudioInterfaceCompletionHandler)]
