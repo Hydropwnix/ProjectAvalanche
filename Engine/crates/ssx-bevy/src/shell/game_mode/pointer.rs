@@ -20,6 +20,8 @@ pub(super) struct PointerShell {
     shown: bool,
     last: Option<Vec2>,
     scroll: f32,
+    /// A line-unit scroll's part of a line not yet a notch (a smooth wheel gives a line in small parts).
+    lines: f32,
     applied: Option<(bool, bool)>,
     held: bool,
     /// The left or right button went down on the 3-D rider (the rider showcase): held back from the menus until it's
@@ -422,8 +424,20 @@ fn pointer_frame(
     let mut notches = 0i32;
     for w in p.wheel.read() {
         match w.unit {
-            MouseScrollUnit::Line => notches = notches.saturating_add(w.y.round().clamp(-64.0, 64.0) as i32),
+            MouseScrollUnit::Line => {
+                // (turned back, the part left over from the other way is dropped)
+                if p.state.lines * w.y < 0.0 {
+                    p.state.lines = 0.0;
+                }
+                p.state.lines += w.y.clamp(-64.0, 64.0);
+                let n = p.state.lines.trunc();
+                p.state.lines -= n;
+                notches = notches.saturating_add(n as i32);
+            }
             MouseScrollUnit::Pixel => {
+                if p.state.scroll * w.y < 0.0 {
+                    p.state.scroll = 0.0;
+                }
                 p.state.scroll += w.y.clamp(-4096.0, 4096.0);
                 let n = (p.state.scroll / PIXELS_PER_NOTCH).trunc();
                 p.state.scroll -= n * PIXELS_PER_NOTCH;

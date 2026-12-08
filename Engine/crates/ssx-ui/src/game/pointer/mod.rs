@@ -27,6 +27,11 @@ impl MouseButton {
 }
 
 const MAX_WHEEL_STEPS: i32 = 8;
+
+/// PORT(choice): after a wheel notch the entry under the mouse takes no hover till the mouse has moved this far from
+/// where it was (a hand on the wheel nudges the mouse; the list scrolled under it put another entry there, and the
+/// hover pulled the highlight back against the wheel).
+const WHEEL_HOVER_SLACK: f32 = 12.0;
 const MAX_FOCUS_STEPS: u32 = 64;
 
 #[derive(Clone, Debug, Default)]
@@ -155,6 +160,10 @@ pub struct PointerRouter {
     tab: Option<(super::fe::ava::browser::Tab, Step<super::fe::ava::browser::Tab>)>,
     mods_tab: Option<(usize, Step<usize>)>,
     mods_drag: Option<((f32, f32), super::fe::ava::mods::overlay::InputRow)>,
+    /// Wheel notches still to give as D-pad steps (a step a read, so a quick turn moves the list evenly).
+    wheel_queue: i32,
+    /// Where the mouse was at the last wheel notch: hover set aside till it moves away (`WHEEL_HOVER_SLACK`).
+    wheel_anchor: Option<(f32, f32)>,
     pub log: Vec<String>,
 }
 
@@ -229,6 +238,7 @@ impl GameUi {
     pub(super) fn pointer_lost(&mut self) {
         self.pointer.latch.went_down = [false; 3];
         self.pointer.latch.wheel = 0;
+        self.pointer.wheel_queue = 0;
     }
 
     pub(super) fn pointer_read(&mut self, cx: &mut Ctx) {
@@ -289,6 +299,19 @@ impl GameUi {
             self.pointer.click = None;
         }
         let moved = (moved && !held) || let_go;
+        if latch.wheel != 0 {
+            self.pointer.wheel_anchor = Some(pos);
+        }
+        let moved = match self.pointer.wheel_anchor {
+            Some(a) if moved && !let_go => {
+                let away = (pos.0 - a.0).hypot(pos.1 - a.1) > WHEEL_HOVER_SLACK;
+                if away {
+                    self.pointer.wheel_anchor = None;
+                }
+                away
+            }
+            _ => moved,
+        };
         // (a port addition: on the ranges' globe the left button held pulls the globe round; a left click that didn't
         // move it is a click, given as the button comes up)
         let range_globe = self.fe.as_ref().is_some_and(super::fe::globe::range_screen);
@@ -519,6 +542,7 @@ impl GameUi {
             || left_down
             || right_down
             || latch.wheel != 0
+            || self.pointer.wheel_queue != 0
             || self.pointer.focus.is_some()
             || self.pointer.slot.is_some()
             || self.pointer.globe.is_some()
@@ -659,8 +683,23 @@ impl GameUi {
         if list {
             crate::draw::render::gear_view_scroll(-w);
         }
-        for _ in 0..if list { 0 } else { w.unsigned_abs() } {
-            let b = if w > 0 { Button::DpadUp } else { Button::DpadDown };
+        if list {
+            self.pointer.wheel_queue = 0;
+        } else if w != 0 {
+            // (the wheel takes the highlight: a hover on its way is dropped; turned back, the steps not yet given are)
+            self.pointer.focus = None;
+            self.pointer.click = None;
+            self.pointer.slot = None;
+            let q = self.pointer.wheel_queue;
+            let q = if q.signum() == -w.signum() { w } else { q.saturating_add(w) };
+            self.pointer.wheel_queue = q.clamp(-MAX_WHEEL_STEPS, MAX_WHEEL_STEPS);
+        }
+        let q = self.pointer.wheel_queue;
+        if q != 0 && lists::wheel_at_end(&reach, q > 0) {
+            self.pointer.wheel_queue = 0;
+        } else if q != 0 {
+            self.pointer.wheel_queue -= q.signum();
+            let b = if q > 0 { Button::DpadUp } else { Button::DpadDown };
             self.pointer_press(b, "the wheel");
         }
         self.focus_step(cx, &reach);

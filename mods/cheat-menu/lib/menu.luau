@@ -1154,7 +1154,8 @@ function Menu:key(key: string, down: boolean)
     if (action == "increase" or action == "decrease") and self.holdStart == nil then
         self.holdStart = os.clock()
     end
-    if action == "up" or action == "down" then
+    -- (held, up / down step on; so do decrease / increase, on a number or a choice, its step growing as it's held)
+    if action == "up" or action == "down" or action == "increase" or action == "decrease" then
         self.repeating = { key = key, action = action, at = os.clock() + REPEAT_DELAY }
     else
         self.repeating = nil

@@ -25,6 +25,7 @@ struct Post {
     bounds: vec4<f32>,
     debug: vec4<f32>,
     sizes: vec4<u32>,
+    atmos: vec4<f32>,
 }
 
 struct Exposure {
@@ -246,6 +247,33 @@ fn own_picture(in: FullOut) -> vec3<f32> {
     return textureSampleLevel(own_tex, linear_clamp, uv, 0.0).rgb;
 }
 
+// PORT(choice): over a background of the player's own the globe gets a blue atmosphere (the game's frost halo is
+// left off there): the disc brightening toward its edge, a bright limb, and a haze thinning out past it, screened
+// over the frame in display colour (u.atmos: the disc's centre and radii on screen in pixels; 0 draws none).
+const ATMOS_COLOUR: vec3<f32> = vec3<f32>(0.24, 0.6, 1.0);
+const ATMOS_LIMB: f32 = 1.0;
+const ATMOS_RIM_FROM: f32 = 0.8;
+const ATMOS_RIM_POWER: f32 = 2.2;
+const ATMOS_LIMB_WIDTH: f32 = 0.022;
+const ATMOS_HAZE: f32 = 0.38;
+const ATMOS_HAZE_WIDTH: f32 = 0.11;
+
+fn atmosphere(in: FullOut, c: vec3<f32>) -> vec3<f32> {
+    if (u.atmos.z <= 0.0 || u.atmos.w <= 0.0) {
+        return c;
+    }
+    let d = length((in.position.xy - u.atmos.xy) / u.atmos.zw);
+    var a = 0.0;
+    if (d < 1.0) {
+        a = ATMOS_LIMB * pow(smoothstep(ATMOS_RIM_FROM, 1.0, d), ATMOS_RIM_POWER);
+    } else {
+        let out_by = d - 1.0;
+        a = ATMOS_LIMB * exp(-out_by / ATMOS_LIMB_WIDTH) * (1.0 - ATMOS_HAZE) + ATMOS_HAZE * exp(-out_by / ATMOS_HAZE_WIDTH);
+    }
+    let glow = ATMOS_COLOUR * saturate(a);
+    return vec3<f32>(1.0) - (vec3<f32>(1.0) - saturate(c)) * (vec3<f32>(1.0) - glow);
+}
+
 @fragment
 fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
     let px = textureLoad(src, vec2<i32>(floor(in.position.xy)), 0);
@@ -257,7 +285,7 @@ fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
         return vec4<f32>(to_linear(base), 1.0);
     }
     if (own >= 1.0) {
-        let p = clamp(own_picture(in) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
+        let p = clamp(atmosphere(in, own_picture(in)) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
         return vec4<f32>(to_linear(p), 1.0);
     }
     var lin = base * base;
@@ -277,6 +305,7 @@ fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
     if (own > 0.0) {
         graded = mix(graded, own_picture(in), own);
     }
+    graded = atmosphere(in, graded);
     // (bounds.zw: the game's fade to black or white, over the player's picture as well)
     let v = clamp(graded * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(to_linear(v), 1.0);

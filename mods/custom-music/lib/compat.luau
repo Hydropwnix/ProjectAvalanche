@@ -33,10 +33,17 @@ function C.getScreen(): any
     }
 end
 
--- The game's main menu (Project Avalanche's own, "avahub", where v2.x showed the player's shortcut).
+-- The game's main menu (Project Avalanche's own, "avahub", where v2.x showed the player's shortcut);
+-- also a run's results screen: where the shortcut hints show.
 function C.isMainMenu(): boolean
     local s = state()
-    return s ~= nil and (s.state == "main_menu" or (s.state == "menu" and s.view == "avahub"))
+    return s ~= nil and (s.state == "main_menu" or (s.state == "menu" and s.view == "avahub") or s.state == "results")
+end
+
+-- A run's results screen (the run over): the menus open there as in the game's menus, the gamepad's toggle too.
+function C.isResults(): boolean
+    local s = state()
+    return s ~= nil and s.state == "results"
 end
 
 function C.isPaused(): boolean

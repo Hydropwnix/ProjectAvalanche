@@ -88,7 +88,43 @@ fn post_uniform(
     for v in [size.x, size.y, q.x, q.y] {
         out.extend(v.to_le_bytes());
     }
+    // (the atmosphere's glow over a background of the player's own: the globe's disc on screen, its centre and its
+    // radii across and down, in pixels; radii of 0 draw none)
+    let glow = if frame.visible && view.backdrop_movie.is_some() { globe_on_screen(frame, view, size) } else { None };
+    out.extend(floats_bytes(&glow.unwrap_or([0.0; 4])));
     out
+}
+
+/// The globe's disc on screen (its centre and its radii across and down, in pixels: the projection can draw it a little
+/// oval), from its plane as earth_vs projects it.
+fn globe_on_screen(frame: &GlobeFrame, view: &GlobeView, size: UVec2) -> Option<[f32; 4]> {
+    let row = |p: [f32; 3], m: &[[f32; 4]; 4]| -> [f32; 4] {
+        std::array::from_fn(|i| p[0] * m[0][i] + p[1] * m[1][i] + p[2] * m[2][i] + m[3][i])
+    };
+    let r = frame.globe_r[0];
+    let edge = frame.globe_r[3].max(0.0).sqrt();
+    if !(r > 0.0 && edge > 0.0) {
+        return None;
+    }
+    // (the disc's plane where earth_vs puts the mesh: its depth, the mesh's own)
+    let mesh = &view.assets.as_ref()?.earth.positions;
+    let z = mesh.iter().map(|p| p[2]).sum::<f32>() / mesh.len().max(1) as f32 * 0.001 * frame.atmos_r[1];
+    let (w, h) = (size.x as f32, size.y as f32);
+    let screen = |plane: [f32; 3]| -> Option<[f32; 2]> {
+        let local = row(plane, &frame.w_inv);
+        let view = row([local[0], local[1], local[2]], &frame.world_view);
+        let c = row([view[0] / r, view[1] / r, view[2] / r], &frame.proj);
+        (c[3] > 1e-6).then(|| [(c[0] / c[3] * 0.5 + 0.5) * w, (-c[1] / c[3] * 0.5 + 0.5) * h])
+    };
+    // (its outline's box, from points round the edge)
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for i in 0..64 {
+        let a = i as f32 / 64.0 * std::f32::consts::TAU;
+        let p = screen([edge * a.cos(), edge * a.sin(), z])?;
+        (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
+    }
+    let out = [(x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0) * 0.5, (y1 - y0) * 0.5];
+    (out.iter().all(|v| v.is_finite()) && out[2] > 1.0 && out[3] > 1.0).then_some(out)
 }
 
 #[allow(clippy::too_many_arguments)]

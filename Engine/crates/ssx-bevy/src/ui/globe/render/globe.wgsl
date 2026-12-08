@@ -295,11 +295,10 @@ fn earth_fs(in: EarthOut) -> @location(0) vec4<f32> {
     }
     let back = 1.0 - behind / g.misc.z;
     let out_c = (1.0 - (1.0 - c) * back) * g.misc.z;
-    // PORT(choice): over the player's own background (alpha 0 behind, see fs_background_movie) the atmosphere's glow
-    // fades into the picture as it thins, so the picture shown at its own colours meets the graded glow without a
-    // seam at the glow's edge.
-    let glow = saturate(3.0 * sqrt(max(max(c.r, max(c.g, c.b)), 0.0)));
-    let own = select(0.0, (1.0 - saturate(frame_px.a)) * (1.0 - glow), outside);
+    // PORT(choice): over the player's own background (alpha 0 behind, see fs_background_movie; the frost halo is left
+    // off there) the atmosphere's shell round the disc shows the picture itself, and fs_composite draws the globe's
+    // blue atmosphere glow over it, after the grading.
+    let own = select(0.0, 1.0 - saturate(frame_px.a), outside);
     return vec4<f32>(sqrt(abs(out_c)), 1.0 - own);
 }
 

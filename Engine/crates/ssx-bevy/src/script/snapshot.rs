@@ -232,6 +232,8 @@ pub(super) struct Inbox {
     held: std::collections::BTreeSet<&'static str>,
     /// Pixel-unit wheel scrolling not yet a whole notch (40 pixels a notch, as the game's pointer).
     wheel_px: f32,
+    /// Line-unit wheel scrolling not yet a whole notch (a smooth wheel gives a line in small parts).
+    wheel_lines: f32,
     /// Each pad's left stick (from its own events, which the menu hold leaves alone) and the D-pad directions it
     /// holds down for the scripts (up, down, left, right).
     sticks: std::collections::HashMap<Entity, (Vec2, [bool; 4])>,
@@ -371,8 +373,20 @@ pub(super) fn keys(
     let mut notches = 0i32;
     for e in wheel.read() {
         match e.unit {
-            MouseScrollUnit::Line => notches = notches.saturating_add(e.y.round().clamp(-16.0, 16.0) as i32),
+            MouseScrollUnit::Line => {
+                // (turned back, the part left over from the other way is dropped)
+                if inbox.wheel_lines * e.y < 0.0 {
+                    inbox.wheel_lines = 0.0;
+                }
+                inbox.wheel_lines += e.y.clamp(-16.0, 16.0);
+                let n = inbox.wheel_lines.trunc();
+                inbox.wheel_lines -= n;
+                notches = notches.saturating_add(n as i32);
+            }
             MouseScrollUnit::Pixel => {
+                if inbox.wheel_px * e.y < 0.0 {
+                    inbox.wheel_px = 0.0;
+                }
                 inbox.wheel_px += e.y.clamp(-4096.0, 4096.0);
                 let n = (inbox.wheel_px / 40.0).trunc();
                 inbox.wheel_px -= n * 40.0;

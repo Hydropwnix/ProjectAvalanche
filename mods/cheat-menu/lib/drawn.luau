@@ -69,6 +69,7 @@ local function padOpenBlocked(key: string): boolean
         and (key:sub(1, 4) == "pad_" or key:sub(1, 3) == "dp_")
         and riding()
         and not Compat.isPaused()
+        and not Compat.isResults()
 end
 
 addEventHandler("onClientKey", root, function(key, down)

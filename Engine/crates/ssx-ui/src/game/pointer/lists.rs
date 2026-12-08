@@ -17,6 +17,8 @@ pub(super) struct List {
     pub selected: i32,
     pub cells: Vec<Cell>,
     pub selected_cell: Option<InstanceId>,
+    /// A list of rows that doesn't go round: how many items it has (the wheel stops at its ends).
+    pub items: Option<i32>,
 }
 
 #[derive(Clone, Copy)]
@@ -182,7 +184,8 @@ pub(super) fn menu_cells(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
         };
         cells.push(Cell { item, clip: c, slot, preview: band.is_some_and(|(a, b)| i < a || i > b) });
     }
-    Some(List { clip, selected, cells, selected_cell })
+    let items = (!circular).then_some(total);
+    Some(List { clip, selected, cells, selected_cell, items })
 }
 
 fn selectable_band(cx: &mut Ctx, obj: &Value, visible: i32, selected_index: i32) -> Option<(i32, i32)> {
@@ -219,7 +222,7 @@ pub(super) fn read_popup(cx: &mut Ctx, clip: InstanceId) -> Option<List> {
         cells.push(Cell { item: i, clip: c, slot, preview: false });
     }
     stack(cx, &mut cells);
-    Some(List { clip, selected, cells, selected_cell: None })
+    Some(List { clip, selected, cells, selected_cell: None, items: None })
 }
 
 pub(super) fn read_rows(cx: &mut Ctx, view: InstanceId) -> Option<List> {
@@ -236,7 +239,7 @@ pub(super) fn read_rows(cx: &mut Ctx, view: InstanceId) -> Option<List> {
         cells.push(Cell { item: i, clip: c, slot, preview: false });
     }
     stack(cx, &mut cells);
-    Some(List { clip: view, selected, cells, selected_cell: None })
+    Some(List { clip: view, selected, cells, selected_cell: None, items: Some(n) })
 }
 
 pub(super) fn read_panels(cx: &mut Ctx, view: InstanceId) -> Option<List> {
@@ -263,7 +266,8 @@ pub(super) fn read_panels(cx: &mut Ctx, view: InstanceId) -> Option<List> {
         }
     }
     let (col, row) = (number(cx, &cursor, "col")? as i32, number(cx, &cursor, "row")? as i32);
-    Some(List { clip: view, selected: col.saturating_mul(rows_max).saturating_add(row), cells, selected_cell: None })
+    let selected = col.saturating_mul(rows_max).saturating_add(row);
+    Some(List { clip: view, selected, cells, selected_cell: None, items: None })
 }
 
 pub(super) fn read_equipment(cx: &mut Ctx, view: InstanceId) -> Option<(List, Vec<InstanceId>)> {
@@ -345,7 +349,7 @@ fn read_gear_grids(
     };
     let mut cells = gear_list.cells;
     cells.extend(store_list.cells.into_iter().map(|c| Cell { item: shifted(c.item), ..c }));
-    Some((List { clip: view, selected, cells, selected_cell }, vec![gear, store, category]))
+    Some((List { clip: view, selected, cells, selected_cell, items: None }, vec![gear, store, category]))
 }
 
 /// The suit window (the equipment screen's gear step): an item of the grid already selected (its owned items' or its
@@ -449,14 +453,14 @@ pub(super) fn read_music(cx: &mut Ctx, view: InstanceId) -> Option<List> {
         };
         let panel = cx.get_member(&obj, panel).ok()?;
         let cells = row_cells(cx, &panel, prefix, n as i32);
-        return Some(List { clip: view, selected, cells, selected_cell: None });
+        return Some(List { clip: view, selected, cells, selected_cell: None, items: None });
     }
     let index = number(cx, &obj, "mIndex")?;
     let songs = number(cx, &obj, "mNumMusicData")?;
     let max = class(cx, "ActivityFeedTrackListing.MAX_NUM_SONG_ROWS")?;
     let panel = cx.get_member(&obj, "mcSongPanel").ok().filter(|v| !v.is_nullish())?;
     let cells = row_cells(cx, &panel, "mcRow", songs.min(max) as i32);
-    Some(List { clip: view, selected: index as i32, cells, selected_cell: None })
+    Some(List { clip: view, selected: index as i32, cells, selected_cell: None, items: None })
 }
 
 pub(super) fn listeners(cx: &mut Ctx, subscribers: &[String]) -> Vec<(InstanceId, f64)> {
@@ -648,6 +652,19 @@ pub(super) fn step_ways(cx: &Ctx, list: &List, item: i32) -> Vec<Button> {
         (false, true) => Button::DpadDown,
         (false, false) => Button::DpadUp,
     }]
+}
+
+/// The wheel at the end of the list it moves (a list of rows one above another, that doesn't go round): its next
+/// step that way would take the highlight round to the other end, so it isn't given.
+pub(super) fn wheel_at_end(reach: &Reach, up: bool) -> bool {
+    let [list] = reach.lists.as_slice() else { return false };
+    let Some(items) = list.items.filter(|n| *n > 0) else { return false };
+    let spread = |f: fn(&RectF) -> f32| {
+        let v: Vec<f32> = list.cells.iter().map(|c| f(&c.slot)).collect();
+        v.iter().copied().fold(f32::NEG_INFINITY, f32::max) - v.iter().copied().fold(f32::INFINITY, f32::min)
+    };
+    let rows = list.cells.len() > 1 && spread(|r| (r.y0 + r.y1) * 0.5) > spread(|r| (r.x0 + r.x1) * 0.5);
+    rows && if up { list.selected <= 0 } else { list.selected >= items - 1 }
 }
 
 pub(super) fn billboards(cx: &mut Ctx, order: &[InstanceId]) -> Vec<(u32, InstanceId)> {

@@ -2524,6 +2524,7 @@ local function padOpenBlocked(key: string): boolean
         and getLocalRider ~= nil
         and getLocalRider() ~= nil
         and not paused()
+        and not Compat.isResults()
 end
 
 addEventHandler("onClientKey", root, function(key, down)
