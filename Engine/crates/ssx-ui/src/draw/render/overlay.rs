@@ -18,7 +18,8 @@ const SHADOW_ALPHA: f32 = 0.75;
 pub enum OverlayDraw {
     Rect { x: f32, y: f32, w: f32, h: f32, color: [f32; 4] },
     Image { x: f32, y: f32, w: f32, h: f32, image: ImageId, texels: [u32; 2], color: [f32; 4] },
-    Text { text: String, x: f32, y: f32, size: f32, color: [f32; 4], align: Align, shadow: bool },
+    /// `clip`: shown only between x and x + w, as `[x, w]`.
+    Text { text: String, x: f32, y: f32, size: f32, color: [f32; 4], align: Align, shadow: bool, clip: Option<[f32; 2]> },
     Fill { color: [f32; 4] },
     Clip { x: f32, y: f32, w: f32, h: f32 },
     Unclip,
@@ -122,8 +123,15 @@ impl Renderer {
                     let tint = Cxform { mult: *color, add: [0.0; 4] };
                     out.push(item(quad(*x, *y, x + w, y + h), paint, stage, tint));
                 }
-                OverlayDraw::Text { text, x, y, size, color, align, shadow } => {
+                OverlayDraw::Text { text, x, y, size, color, align, shadow, clip } => {
                     let Some(layout) = self.overlay_layout(lib, font, text, *size, *align) else { continue };
+                    // (a clipped line: masked to its band, top to bottom of the stage)
+                    let band = clip.map(|[cx, cw]| quad(cx, -STAGE.1, cx + cw.max(0.0), STAGE.1 * 2.0));
+                    if let Some(q) = &band {
+                        out.push(Command::MaskBegin);
+                        out.push(item(q.clone(), Paint::Solid([1.0; 4]), stage, Cxform::IDENTITY));
+                        out.push(Command::MaskEnd);
+                    }
                     waiting |= layout.pending;
                     let at = stage.mul(&Mat2d::translate(*x, *y)).mul(&Mat2d::scale(0.05, 0.05));
                     let mut layers = TextLayers::default();
@@ -137,6 +145,9 @@ impl Renderer {
                     }
                     self.overlay_glyphs(&layout, &at, Some(*color), &here, &mut layers);
                     layers.emit(&mut out);
+                    if let Some(q) = band {
+                        unclip(q, &mut out);
+                    }
                 }
                 OverlayDraw::Fill { color } => {
                     let (w, h) = (viewport.0 as f32, viewport.1 as f32);
@@ -317,6 +328,7 @@ mod tests {
                 color: [1.0; 4],
                 align: Align::Center,
                 shadow: true,
+                clip: None,
             },
         ];
         let out = r.overlay(&lib, "Test Font", &draws, stage, (1920, 1080), 5);

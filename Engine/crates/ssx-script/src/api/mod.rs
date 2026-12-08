@@ -395,6 +395,9 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("size", Ty::Opt(&Ty::Number { min: 6.0, max: 128.0 })),
             ("align", Ty::Opt(&Ty::Enum(&["left", "center", "right"]))),
             ("shadow", Ty::Opt(&Ty::Bool)),
+            // (the Enhanced Menus game update: the text shown only between clipX and clipX + clipW)
+            ("clipX", Ty::Opt(&Ty::Number { min: -4096.0, max: 4096.0 })),
+            ("clipW", Ty::Opt(&Ty::Number { min: 0.0, max: 4096.0 })),
         ],
     ),
 ];

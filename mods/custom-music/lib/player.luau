@@ -2664,9 +2664,12 @@ end
 -- the player itself is open.
 local POPUP_SECONDS, POPUP_IN, POPUP_OUT = 5, 0.45, 0.45
 -- How much of the card shows past the screen's edge (stage units at 720 high, before the 0.7 scale); a long title's
--- scroll: held this long at its start, then this many characters a second, a gap between its end and its start again.
-local POPUP_SHOWN = 200
-local POPUP_HOLD, POPUP_SCROLL, POPUP_GAP = 1.2, 6, "     "
+-- scroll: held this long at its start, then this many units a second (smoothly, clipped to the card; on a game without
+-- clipped text, this many characters a second), a gap between its end and its start again.
+local POPUP_SHOWN = 250
+local POPUP_HOLD, POPUP_SPEED, POPUP_SCROLL, POPUP_GAP = 1.2, 55, 6, "     "
+-- Clipped text (the Enhanced Menus game update's clipX and clipW): nil until tried.
+local clipText: boolean? = nil
 
 -- Another mod's menu open (the cheat menu, ...): the card is drawn as under that menu's backdrop (black at 0x66),
 -- easing in and out with it, so the menu stays in front (each mod draws over the ones before it, so it can't simply
@@ -2723,8 +2726,8 @@ local function drawPopup(now: number)
     -- fading only at the very ends. It stays tucked against the right edge, partly past it (a tab sticking out of the
     -- side), its words in the part on screen: in the menus in the top right corner; in a run, halfway down the screen.
     local tuck = u(70) -- (how much of the card stays past the screen's edge)
-    local w, h = u(POPUP_SHOWN) + tuck, u(72)
-    local pad = u(14)
+    local w, h = u(POPUP_SHOWN) + tuck, u(79)
+    local pad = u(15)
     local margin = u(24)
     local inT = math.clamp(t / POPUP_IN, 0, 1)
     local outT = math.clamp((t - (POPUP_SECONDS - POPUP_OUT)) / POPUP_OUT, 0, 1)
@@ -2746,14 +2749,14 @@ local function drawPopup(now: number)
         draw.rect(x, y, w, h, rgba(6, 23, 34, 225 * fade))
     end
     draw.rect(x + u(8), y + pad, u(3), h - pad * 2, rgba(110, 183, 198, a))
-    local bs = u(40)
+    local bs = u(44)
     local bx, by = x + u(18), y + (h - bs) / 2
     if image(bx, by, bs, bs, "circle", rgba(110, 183, 198, a)) then
         image(bx + bs * 0.22, by + bs * 0.22, bs * 0.56, bs * 0.56, "note", rgba(6, 23, 34, a))
     end
-    local tx = bx + bs + u(12)
+    local tx = bx + bs + u(13)
     local song = np.song
-    local small, big, mid = u(11), u(19), u(14)
+    local small, big, mid = u(12), u(21), u(15)
     -- The three lines, centred down the card.
     local block = small + u(3) + big + u(4) + mid
     local ty = y + (h - block) / 2
@@ -2769,12 +2772,34 @@ local function drawPopup(now: number)
         local shift = math.floor(math.max(t - POPUP_HOLD, 0) * POPUP_SCROLL) % #loop
         return (loop .. loop):sub(shift + 1, shift + room)
     end
-    draw.text(fit(song.title, big), tx, ty + small + u(3), rgba(255, 255, 255, a),
-        { size = math.clamp(big, 6, 128) })
+    -- Smoothly: the line slid left through a window the card's width, a second copy following it round. (Its width is
+    -- only estimated, generously, so the copies never overlap; a short line isn't moved at all.)
+    local function line(text: string, ly: number, size: number, colour: number)
+        local opts = { size = math.clamp(size, 6, 128) }
+        local wide = #text * size * 0.56
+        if wide <= avail or clipText == false then
+            if wide > avail then
+                text = fit(text, size)
+            end
+            draw.text(text, tx, ly, colour, opts)
+            return
+        end
+        local span = wide + size * 2
+        local shift = (math.max(t - POPUP_HOLD, 0) * u(POPUP_SPEED)) % span
+        local clipped = { size = opts.size, clipX = tx, clipW = avail }
+        local ok = pcall(draw.text, text, tx - shift, ly, colour, clipped)
+        if not ok then
+            clipText = false
+            draw.text(fit(text, size), tx, ly, colour, opts)
+            return
+        end
+        clipText = true
+        draw.text(text, tx - shift + span, ly, colour, clipped)
+    end
+    line(song.title, ty + small + u(3), big, rgba(255, 255, 255, a))
     local artist = song.artist or (if song.mine then "" else "The game's soundtrack")
     if artist ~= "" then
-        draw.text(fit(artist, mid), tx, ty + small + u(3) + big + u(4), rgba(195, 253, 249, a),
-            { size = math.clamp(mid, 6, 128) })
+        line(artist, ty + small + u(3) + big + u(4), mid, rgba(195, 253, 249, a))
     end
 end
 
