@@ -938,83 +938,6 @@ end
 
 -- `from`: seconds into the song to start it (a song of yours carried on from where it was: its stream opened there, not
 -- moved after it starts); `fade`: seconds it fades in over (a song taking over as a ride starts or ends).
--- Other music apps ---------------------------------------------------------------------------------------------------
--- (the Enhanced Menus game update's media.*: a browser or music app making sound: Spotify, Qobuz, YouTube in a
--- browser...) With Music Apps switched on, an app starting to play takes the player over ("app mode"): your song
--- pauses, the player shows the app's song and its buttons work the app, the pop-up shows its songs, and its sound
--- comes through the game (media.listen: the game's music volume and filters on it, the game's own music faded out
--- under it, in the menus and in runs; your songs don't start by themselves meanwhile). Picking one of your songs, or
--- switching Music Apps off, takes the player back (and pauses the app).
-local hasApps = type(media) == "table" and (media :: any).getState ~= nil
-local hasListen = hasApps and (media :: any).listen ~= nil
-local appsOn = remembered("apps_enabled", false) -- Music Apps (the switch)
-local app: any = nil -- media.getState() as of this frame (nil: none, or off)
-local appMode = false
-local appWasPlaying = false
-local appSongKey: string? = nil
-local appQuieted = false
-local appListening: number? = nil -- the volume the app's sound comes through the game at (nil: it doesn't)
-
-local APP_NAMES = {
-    spotify = "Spotify", qobuz = "Qobuz", chrome = "Chrome", msedge = "Edge", firefox = "Firefox", opera = "Opera",
-    brave = "Brave", vivaldi = "Vivaldi", tidal = "TIDAL", deezer = "Deezer", applemusic = "Apple Music",
-    itunes = "iTunes", zunemusic = "Media Player", vlc = "VLC", foobar2000 = "foobar2000", aimp = "AIMP",
-    musicbee = "MusicBee", winamp = "Winamp", amazonmusic = "Amazon Music", youtubemusic = "YouTube Music",
-    soundcloud = "SoundCloud", discord = "Discord",
-}
-
--- The app's name from the system's id for it ("Spotify.exe", "Chrome", "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic").
-local function appName(id: string?): string
-    if not id or id == "" then
-        return "Another app"
-    end
-    local base = id:match("([^\\/]+)$") or id
-    base = base:gsub("%.exe$", ""):gsub("!.*$", ""):gsub("_.*$", "")
-    local key = base:lower():gsub("[^%w]", "")
-    for k, name in APP_NAMES do
-        if key == k or key:find(k, 1, true) then
-            return name
-        end
-    end
-    local last = base:match("([^%.]+)$") or base
-    return (last:gsub("^%l", string.upper))
-end
-
-local function appPlaying(): boolean
-    return app ~= nil and app.playing == true
-end
-
--- A press of the app's controls ("play", "pause", "toggle", "next", "previous").
-local function appPress(action: string): boolean
-    if not hasApps then
-        return false
-    end
-    local ok, done = pcall((media :: any).control, action)
-    return ok and done == true
-end
-
-local leaveApp: (boolean) -> ()
-local enterApp: () -> ()
-
--- The engine's side of app mode: the game's own music quiet, and the app's sound through the game at the player's
--- volume, while it lasts. The game's music is quiet in the menus too while Menu Music is off, so it never fills in
--- when none of your songs plays (paused, between songs, a music app let go).
-local function appSync()
-    local quiet = appMode or (fullPlayer and not gameMenuMusic and not riding())
-    if quiet ~= appQuieted and (music :: any).quietGame then
-        appQuieted = quiet
-        pcall((music :: any).quietGame, quiet)
-    end
-    if not hasApps then
-        return
-    end
-    local want = if appMode and hasListen then volume else nil
-    if want ~= appListening then
-        appListening = want
-        pcall((media :: any).listen, want ~= nil, want or 1)
-    end
-end
-
 local function start(m, song: Song?, remember: boolean?, from: number?, fade: number?): boolean
     if not song then
         warn(m, "No songs to play")
@@ -1022,13 +945,6 @@ local function start(m, song: Song?, remember: boolean?, from: number?, fade: nu
     end
     if not canPlayHere(m) then
         return false
-    end
-    -- A music app has the player: your song only on your own pick (which pauses the app); not by itself.
-    if appMode then
-        if m == nil then
-            return false
-        end
-        leaveApp(true)
     end
     local ok, err
     from = if from and song.mine and fullPlayer and from > 1 and from < (song.seconds or 0) - 1 then from else nil
@@ -1129,44 +1045,8 @@ local function stop(m)
     end
 end
 
--- The player taken back from the app (`pauseIt`: the app paused too).
-leaveApp = function(pauseIt: boolean)
-    if not appMode then
-        return
-    end
-    if pauseIt and appPlaying() then
-        appPress("pause")
-    end
-    appMode = false
-    appSync()
-    menu:refresh()
-end
-
--- The app takes the player: your song paused.
-enterApp = function()
-    if appMode then
-        return
-    end
-    appMode = true
-    appSongKey = nil
-    if state == "playing" then
-        pause(nil)
-    end
-    takeOverAt = nil
-    appSync()
-    menu:refresh()
-end
-
 -- Moves the playing song to `secs` in (a song of yours; the game build needs mouse-and-seek.patch).
 local function seekTo(m, secs: number)
-    if appMode and app then
-        if app.canSeek and (app.length or 0) > 0 then
-            pcall((media :: any).seek, math.clamp(secs, 0, app.length))
-        else
-            warn(m, appName(app.app) .. " can't be moved through from here")
-        end
-        return
-    end
     if not current or state == "stopped" then
         return
     end
@@ -1196,19 +1076,7 @@ local function seekTo(m, secs: number)
     end
 end
 
--- The length of what the player shows: your song's, or the other app's.
-local function songLength(): number?
-    if appMode and app then
-        return if (app.length or 0) > 0 then app.length else nil
-    end
-    return current and current.seconds
-end
-
 local function playPause(m)
-    if appMode and app then
-        appPress("toggle")
-        return
-    end
     if state == "stopped" then
         start(m, current or nextSong(queue()), false)
     else
@@ -1217,10 +1085,6 @@ local function playPause(m)
 end
 
 local function previous(m)
-    if appMode and app then
-        appPress("previous")
-        return
-    end
     if current and elapsed() > 3 then
         start(m, current, false) -- a few seconds in: back to the start of the song
     else
@@ -1229,19 +1093,12 @@ local function previous(m)
 end
 
 local function skip(m)
-    if appMode and app then
-        appPress("next")
-        return
-    end
     start(m, nextSong(queue()))
 end
 
 -- Starts a song of `q` on its own (the menus' music, the next song...): when one can't play (the game left it out),
 -- the next is tried, a few at most.
 local function startAny(q: { Song }, first: Song?, fade: number?): boolean
-    if appMode then
-        return false -- (a music app has the player)
-    end
     local song = first or nextSong(q)
     for _ = 1, 8 do
         if not song then
@@ -1730,38 +1587,23 @@ local function drawCard(ctx)
     if not fullPlayer and not riding() then
         status = "START A RIDE TO PLAY"
     end
-    local inApp = appMode and app ~= nil
-    if inApp then
-        status = if app.playing then "NOW PLAYING" else "PAUSED"
-    end
     draw.text(status, left, y + px(16), C.teal, { size = ctx.size(13) })
     local cx = right
-    if inApp then
-        -- (another app's song: which app, where the player's own tags were)
-        cx = chipLeft(ctx, Format.clip(string.upper(appName(app.app)), 22), cx, y + px(13), C.teal)
-    else
-        if not gameSoundtrack then
-            cx = chipLeft(ctx, "MY SONGS ONLY", cx, y + px(13), C.teal)
-        end
-        if playlistNamed(playingFrom) then
-            cx = chipLeft(ctx, Format.clip(string.upper(playingFrom :: string), 22), cx, y + px(13), C.teal)
-        end
+    if not gameSoundtrack then
+        cx = chipLeft(ctx, "MY SONGS ONLY", cx, y + px(13), C.teal)
+    end
+    if playlistNamed(playingFrom) then
+        cx = chipLeft(ctx, Format.clip(string.upper(playingFrom :: string), 22), cx, y + px(13), C.teal)
     end
 
     -- The song.
     local title = if current then current.title else "No song playing"
+    draw.text(Format.clip(title, 44), left, y + px(38), C.white, { size = ctx.size(24) })
     local artist = if current
         then (current.artist or (if current.mine then "Unknown artist" else "The game's soundtrack"))
         else "Pick a song below, or press play"
-    if inApp then
-        title = app.title
-        artist = if app.artist ~= "" then app.artist elseif app.album ~= "" then app.album else appName(app.app)
-    end
-    draw.text(Format.clip(title, 44), left, y + px(38), C.white, { size = ctx.size(24) })
     draw.text(Format.clip(artist, 52), left, y + px(68), C.pale, { size = ctx.size(15) })
-    if inApp then
-        cx = chipLeft(ctx, if app.inGame then "MUSIC APP" else "OTHER APP", right, y + px(68), C.dim)
-    elseif current then
+    if current then
         cx = chipLeft(ctx, if current.mine then "YOUR SONG" else "GAME SONG", right, y + px(68), C.dim)
     end
 
@@ -1777,10 +1619,6 @@ local function drawCard(ctx)
     draw.rect(left, barY, barW, px(4), C.tealLine)
     local total = if current then current.seconds else nil
     local t = elapsed()
-    if inApp then
-        total = if (app.length or 0) > 0 then app.length else nil
-        t = app.position or 0
-    end
     if total and total > 0 then
         local done = barW * math.clamp(t / total, 0, 1)
         draw.rect(left, barY, done, px(4), if seeking then C.white elseif seekPicked then green else C.pale)
@@ -1792,7 +1630,7 @@ local function drawCard(ctx)
         end
     end
     -- A click on the bar moves the song there; the wheel moves it a step; pointing at it picks it.
-    if ctx.hit and total and total > 0 and (not inApp or app.canSeek) then
+    if ctx.hit and total and total > 0 then
         local function pickSeek(m)
             local p = m:current()
             if p then
@@ -1805,7 +1643,7 @@ local function drawCard(ctx)
             pickSeek(m)
             seekTo(m, math.clamp((cx - left) / barW, 0, 1) * total)
         end, function(m, dir)
-            seekTo(m, (if inApp then t else elapsed()) + dir * SEEK_STEP)
+            seekTo(m, elapsed() + dir * SEEK_STEP)
         end, pickSeek, true)
     end
     local timeColor = if seekPicked then C.white else C.dim
@@ -1815,8 +1653,7 @@ local function drawCard(ctx)
     -- The buttons, centred.
     local focused = ctx.selected and ctx.selected.text == CONTROLS
     local at = ctx.menu.buttonAt[CONTROLS] or 2
-    local playingNow = if inApp then app.playing == true else state == "playing"
-    local kinds = { "prev", if playingNow then "pause" else "play", "next", "mode", "fav", "plist" }
+    local kinds = { "prev", if state == "playing" then "pause" else "play", "next", "mode", "fav", "plist" }
     -- Round buttons (smooth images; the old drawn ones if the images can't be drawn): play / pause the biggest,
     -- previous / next smaller, then to their right the mode (its symbol: shuffle, repeat or in order), favorite and
     -- add to a playlist, smaller still. { width, height, icon size }
@@ -1853,9 +1690,9 @@ local function drawCard(ctx)
         bx = math.floor(bx + 0.5) -- (buttons on whole pixels, so their icons sit evenly in them)
         local by = math.floor(midY - bh / 2 + 0.5)
         local on = focused and i == at
-        local usable = (fullPlayer or kind ~= "pause") and not (inApp and EXTRA[kind])
+        local usable = fullPlayer or kind ~= "pause"
         -- (picked: green, glowing, its icon dark)
-        local fill = if on then pickedGreen(C) elseif usable then C.tealGlow else C.panel
+        local fill = if on then pickedGreen(C) else C.tealGlow
         local color = if on then C.ink elseif usable then C.white else C.dim
         if on then
             glowRound(bx + bw / 2, by + bh / 2, bw, GLOW_GREEN)
@@ -1873,7 +1710,7 @@ local function drawCard(ctx)
                         { size = ctx.size(14), align = "center" })
                 end
             elseif kind == "fav" then
-                local fav = current ~= nil and isFavorite(current) and not inApp
+                local fav = current ~= nil and isFavorite(current)
                 -- A favourite: a red heart (a deeper red on the picked button's pale fill).
                 local red = if on then tocolor(0xC8, 0x10, 0x2E) else tocolor(0xE8, 0x2A, 0x3C)
                 -- Centred in the button, on whole pixels (the picture's heart is centred in it).
@@ -2189,135 +2026,6 @@ local function toggle(text: string, desc: string, get: () -> boolean, set: (bool
     return { kind = "toggle", text = text, desc = desc, get = get, set = set }
 end
 
--- A row for your songs only: faded, and saying why, while a music app has the player.
-local function appDim(item)
-    item.dim = function()
-        return appMode
-    end
-    item.dimWhy = "Not used while a music app plays: pick one of your songs to switch back"
-    return item
-end
-
--- Each frame: what a music app plays now; one starting takes the player (Music Apps on); its song changing shows the
--- pop-up.
-local function appStep()
-    local before = (if app then app.title .. "\t" .. tostring(app.playing) .. tostring(app.inGame) else "-")
-        .. tostring(appMode)
-    if hasApps and appsOn then
-        local ok, st = pcall((media :: any).getState)
-        app = if ok and type(st) == "table" then st else nil
-        if app and app.title == "" then
-            app.title = appName(app.app) -- (an app that gives no title: its name)
-        end
-    else
-        app = nil
-    end
-    local playing = appPlaying()
-    if appsOn and playing and not appWasPlaying then
-        enterApp()
-    end
-    if not app and appMode then
-        appMode = false -- (the app's gone: the player is yours, silent until you pick a song)
-    end
-    appWasPlaying = playing
-    if appMode and playing then
-        local key = app.title .. "\t" .. (app.artist or "")
-        if key ~= appSongKey then
-            appSongKey = key
-            local by = if app.artist ~= "" then app.artist else appName(app.app)
-            nowPlaying = { song = { title = app.title, artist = by, mine = true } :: any, at = os.clock() }
-        end
-    end
-    appSync()
-    local after = (if app then app.title .. "\t" .. tostring(app.playing) .. tostring(app.inGame) else "-")
-        .. tostring(appMode)
-    if after ~= before and menu.isOpen then
-        menu:refresh() -- (the Music Apps drawer's rows follow it)
-    end
-end
-
--- The Music Apps drawer (the second tab, under the songs'): the switch, what plays, its controls, how it works.
-local function appsDrawer()
-    local function info(text: string, value: () -> string, desc: string)
-        return { kind = "action", text = text, value = value, desc = desc, run = function() end }
-    end
-    local function line(items, text: string)
-        table.insert(items, { kind = "label", text = text })
-    end
-    return {
-        title = "Music Apps",
-        icon = "apps",
-        tabDesc = "Spotify, Qobuz, YouTube in a browser: music apps, played through the game.",
-        backLabel = "PLAYER",
-        -- (the tab marked while a music app has the player)
-        active = function()
-            return appMode
-        end,
-        footer = function()
-            if not hasApps then
-                return "Needs the game update"
-            elseif not appsOn then
-                return "Off"
-            end
-            return if app then appName(app.app) .. (if app.playing then " is playing" else " is paused")
-                else "Waiting for an app"
-        end,
-        build = function(m)
-            local items = {}
-            if not hasApps then
-                table.insert(items, { kind = "header", text = "Music apps" })
-                line(items, "This needs the Enhanced Menus game update")
-                line(items, "(v2.1 or later) installed in the game.")
-                return items
-            end
-
-            table.insert(items, toggle("Music Apps",
-                "On: a browser or music app playing takes over the player, its sound through the game",
-                function() return appsOn end,
-                function(v)
-                    appsOn = v
-                    remember("apps_enabled", v)
-                    if not v then
-                        leaveApp(true)
-                        app, appWasPlaying = nil, false
-                        m:say("Music Apps off: the player is yours")
-                    else
-                        m:say("Music Apps on: play something in an app or a browser")
-                    end
-                    m:refresh()
-                end))
-
-            table.insert(items, { kind = "header", text = "Playing now" })
-            if not appsOn then
-                line(items, "Music Apps is off.")
-            elseif not app then
-                line(items, "No app is playing anything right now.")
-            else
-                table.insert(items, info("App", function()
-                    if not app then
-                        return "-"
-                    end
-                    return appName(app.app) .. (if app.playing then "" else " (paused)")
-                end, "The app the player is following: pick songs in it, work it from the player"))
-            end
-
-            table.insert(items, { kind = "header", text = "How it works" })
-            for _, text in ipairs({
-                "Spotify, Qobuz, YouTube in a browser, TIDAL,",
-                "Apple Music, VLC and more: play a song there",
-                "and it takes over the player, its sound coming",
-                "through the game (its volume and filters).",
-                "Pick songs in the app; play, pause and skip",
-                "from the player. One of your songs, or this",
-                "switch off, takes the player back.",
-            }) do
-                line(items, text)
-            end
-            return items
-        end,
-    }
-end
-
 menu:register({
     id = "main",
     title = "Custom Music Player",
@@ -2338,24 +2046,19 @@ menu:register({
             kind = "slider",
             inCard = true,
             text = "Song position",
-            -- (a music app that can't be moved through: passed over)
-            dim = function()
-                return appMode and not (app and app.canSeek)
-            end,
             min = 0,
             max = 1,
             step = function()
-                local total = songLength()
+                local total = current and current.seconds
                 return if total and total > 0 then math.min(SEEK_STEP / total, 1) else 0.05
             end,
             desc = "Enter, then left / right: back or forward " .. SEEK_STEP .. " seconds (your songs)",
             get = function()
-                local total = songLength()
-                local at = if appMode and app then app.position or 0 else elapsed()
-                return if total and total > 0 then math.clamp(at / total, 0, 1) else 0
+                local total = current and current.seconds
+                return if total and total > 0 then math.clamp(elapsed() / total, 0, 1) else 0
             end,
             set = function(v)
-                local total = songLength()
+                local total = current and current.seconds
                 if total and total > 0 then
                     seekTo(m, v * total)
                 end
@@ -2370,11 +2073,6 @@ menu:register({
             end,
             desc = function()
                 local at = m.buttonAt[CONTROLS] or 2
-                if appMode and at >= 4 then
-                    return "For your songs only: not used while a music app plays"
-                elseif appMode then
-                    return "Left / right pick a button, Enter presses it: they work " .. appName(app and app.app)
-                end
                 if at == 4 then
                     return "The order: " .. MODE_NAMES[mode] .. " (Enter changes it: shuffle, repeat, in order)"
                 elseif at == 5 then
@@ -2390,11 +2088,7 @@ menu:register({
                 { label = "PREVIOUS", run = previous },
                 { label = "PLAY / PAUSE", run = playPause },
                 { label = "NEXT", run = skip },
-                { label = "MODE", dim = function() return appMode end, run = function(mm)
-                    if appMode then
-                        mm:warn("The order is for your songs: not used while a music app plays")
-                        return
-                    end
+                { label = "MODE", run = function(mm)
                     local i = table.find(MODES, mode) or 1
                     mode = MODES[(i % #MODES) + 1]
                     pcall(function()
@@ -2404,19 +2098,15 @@ menu:register({
                         elseif mode == "repeat" then "Repeat: the song starts again when it ends"
                         else "In order: songs in the list's order")
                 end },
-                { label = "FAVORITE", dim = function() return appMode end, run = function(mm)
-                    if appMode then
-                        mm:warn("Favorites are for your songs: not used while a music app plays")
-                    elseif current then
+                { label = "FAVORITE", run = function(mm)
+                    if current then
                         toggleFavorite(mm, current)
                     else
                         mm:warn("No song playing")
                     end
                 end },
-                { label = "ADD TO PLAYLIST", dim = function() return appMode end, run = function(mm)
-                    if appMode then
-                        mm:warn("Playlists are for your songs: not used while a music app plays")
-                    elseif current then
+                { label = "ADD TO PLAYLIST", run = function(mm)
+                    if current then
                         addToPlaylistMenu(mm, current, cardRects.plist)
                     else
                         mm:warn("No song playing")
@@ -2455,7 +2145,7 @@ menu:register({
         })
         -- The settings, always shown under the player in its window.
         table.insert(items, { kind = "header", text = "Settings" })
-        table.insert(items, appDim({
+        table.insert(items, {
             kind = "action",
             text = "Sort Songs",
             value = function()
@@ -2475,9 +2165,9 @@ menu:register({
                     elseif sortBy == "mine" then "Custom Order: move songs with the pencil's edit mode"
                     else "Songs sorted A - Z")
             end,
-        }))
+        })
         table.insert(items, toggle("Continuous",
-            "The song playing (yours, or a music app's) keeps playing through the menus and runs (switches Event playlists off)",
+            "The song playing keeps playing through the menus and runs (switches Event playlists off)",
             function() return continuous end,
             function(v)
                 continuous = v
@@ -2491,7 +2181,7 @@ menu:register({
             end))
         table.insert(items, toggle("Pop-Ups In Runs", "The \"now playing\" card when a song starts while you ride",
             function() return popupsInRun end, function(v) popupsInRun = v; remember("popups_in_run", v) end))
-        table.insert(items, appDim(toggle("Event Playlists",
+        table.insert(items, toggle("Event Playlists",
             "RACE IT! / TRICK IT! / SURVIVE IT! playlists play in their runs; the menus pick up where they left off",
             function() return eventMusic end,
             function(v)
@@ -2508,8 +2198,8 @@ menu:register({
                     saveEventDeleted()
                 end
                 m:refresh()
-            end)))
-        table.insert(items, appDim(toggle("Game Soundtrack", "On: the game's songs too. Off: only yours (the player takes over).",
+            end))
+        table.insert(items, toggle("Game Soundtrack", "On: the game's songs too. Off: only yours (the player takes over).",
             function() return gameSoundtrack end,
             function(v)
                 gameSoundtrack = v
@@ -2518,8 +2208,8 @@ menu:register({
                 if not v and (current == nil or not current.mine) and (riding() or fullPlayer) then
                     start(m, nextSong(mine))
                 end
-            end)))
-        table.insert(items, appDim(toggle("Menu Music", if fullPlayer
+            end))
+        table.insert(items, toggle("Menu Music", if fullPlayer
                 then "On: the game's own music in the menus. Off: your songs play there instead."
                 else "Needs music-player.patch in the game build",
             function() return gameMenuMusic end,
@@ -2546,7 +2236,7 @@ menu:register({
                         m:warn("Couldn't start your songs: run Update Custom Music, then restart the game")
                     end
                 end
-            end)))
+            end))
         table.insert(items, {
             kind = "action",
             text = "Open Songs Folder",
@@ -2589,16 +2279,11 @@ menu:register({
         end
         return items
     end,
-    -- The songs, in a drawer to the player's left, and under its tab the music apps' (Music Apps): left goes onto the
-    -- tabs, Enter (or a click) pulls the lit one's drawer out, the right arrow goes back to the player, back tucks it
-    -- away.
-    drawers = { {
+    -- The songs, in a drawer to the player's left: its tab (or the left arrow) pulls it out, the right arrow goes back to
+    -- the player, back tucks it away.
+    side = {
         title = "Songs",
-        icon = "list",
-        -- (the tab marked while your songs are what the player plays)
-        active = function()
-            return not appMode and current ~= nil and state ~= "stopped"
-        end,
+        drawer = true,
         -- Bottom right of the list: the selected song's number of all of them.
         footer = function(list)
             local total, at = 0, nil
@@ -2749,7 +2434,7 @@ menu:register({
             end
             return items
         end,
-    }, appsDrawer() },
+    },
 })
 
 -- Deletes a removed song for good: out of the Removed songs page, its favourite and every playlist; your song's file
@@ -2975,7 +2660,7 @@ end
 
 local function reset()
     if state == "paused" and fullPlayer then
-        musicPlayer(if appMode then "stop" else "resume")
+        musicPlayer("resume")
     end
     state, current, history = "stopped", nil, {}
 end
@@ -3158,9 +2843,6 @@ addEventHandler("onClientRender", root, function()
             resumeSpot = menuSpot
             eventPlayed = false
         end
-        if appMode and r and wasRiding == false and not continuous and appPlaying() then
-            appPress("next") -- (a music app has the player: a new song for the run, as yours would change)
-        end
         reset()
         -- In the menus: your songs while Menu music (the game's) is off.
         local want = if r then (not gameSoundtrack or chainSongs or eventMusic) else (not gameMenuMusic and fullPlayer)
@@ -3222,7 +2904,6 @@ addEventHandler("onClientRender", root, function()
             state = "stopped"
         end
     end
-    appStep()
     menu:render()
     menu:drawShortcut(1, "MUSIC PLAYER")
     drawPopup(now)

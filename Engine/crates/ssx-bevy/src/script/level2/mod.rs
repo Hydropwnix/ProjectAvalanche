@@ -1,9 +1,6 @@
 pub(super) mod career;
 pub(super) mod files;
 pub(super) mod look;
-#[cfg(windows)]
-pub(super) mod app_audio;
-pub(super) mod media;
 mod player;
 mod profile;
 pub(super) mod screen;
@@ -33,7 +30,6 @@ pub(crate) struct Level2 {
     pub(super) views: view::Views,
     pub(super) api: u32,
     pub(super) player: Player,
-    pub(super) media: media::Media,
     pub(super) ui: ui::Menus,
     pub(super) screen_ui: screen::Screens,
     pub(super) career: career::Career,
@@ -115,7 +111,6 @@ impl Level2 {
         f.cursor = self.cursor;
         f.profile = self.profile.view();
         (f.song, f.song_ended) = self.player.frame(audio, content);
-        f.media = self.media.frame();
         self.ui.fill(f);
         self.screen_ui.fill(f);
         self.career.fill(f);

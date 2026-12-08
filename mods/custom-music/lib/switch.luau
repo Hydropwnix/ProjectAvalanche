@@ -49,7 +49,7 @@ function Switch.draw(key: string, right: number, cy: number, h: number, on: bool
     local pad = math.max(math.floor(h * 0.15 + 0.5), 2)
     local d = h - pad * 2
     local edge = math.max(math.floor(h * 0.08 + 0.5), 1)
-    if s.t > 0 and not colors.noGlow then
+    if s.t > 0 then
         local a = math.floor(255 * s.t + 0.5)
         local r = h * GLOW_REACH
         local drawn = glowImage and pcall(function()

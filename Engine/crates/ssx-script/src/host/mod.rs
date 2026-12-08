@@ -583,8 +583,6 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
     w.game.orders.menu_sounds.retain(|(p, _)| p != name);
     w.game.capture.remove(name);
     w.game.song_card.remove(name);
-    w.game.quiet.remove(name);
-    w.game.listen.remove(name);
     if w.game.front.as_deref() == Some(name) {
         w.game.front = None;
     }

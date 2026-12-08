@@ -8,8 +8,6 @@ use super::discard;
 
 const RATE: f32 = ssx_assets::content::audio::stream::MUSIC_RATE as f32;
 const VOLUME_RAMP: f32 = 0.02;
-// (the game's own music faded out and in over this long for another app's: music.quietGame)
-const QUIET_FADE: f32 = 0.8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Owner {
@@ -22,10 +20,6 @@ pub(crate) struct Slot {
     pub owner: Owner,
     pub song: Option<ScriptSong>,
     pub outgoing: Option<ScriptSong>,
-    /// The game's own music's level under another app's (1 none of it quieted, 0 all; music.quietGame).
-    pub quiet_gain: f32,
-    /// Another app's sound taken in and played here (media.listen), over the song and the game's music.
-    pub live: Option<LiveSong>,
 }
 
 impl Slot {
@@ -45,7 +39,7 @@ impl Slot {
         if let Some(s) = &self.song {
             s.status.serial.store(0, Relaxed);
         }
-        discard((self.song.take(), self.outgoing.take(), self.live.take()));
+        discard((self.song.take(), self.outgoing.take()));
     }
 }
 
@@ -59,7 +53,7 @@ pub(crate) struct Player {
 
 impl Player {
     pub fn new() -> Self {
-        let slot = Slot { owner: Owner::None, song: None, outgoing: None, quiet_gain: 1.0, live: None };
+        let slot = Slot { owner: Owner::None, song: None, outgoing: None };
         Self { slot: Arc::new(Mutex::new(slot)), status: Arc::default() }
     }
 
@@ -185,128 +179,10 @@ pub(crate) fn game_gain(slot: &ScriptSlot, bus: Owner, held: bool) -> f32 {
     if s.owner != bus || held {
         return 1.0;
     }
-    if s.song.as_ref().is_some_and(ScriptSong::covers) || s.live.as_ref().is_some_and(LiveSong::covers) {
+    if s.song.as_ref().is_some_and(ScriptSong::covers) {
         return 0.0;
     }
-    let live = s.live.as_ref().map_or(1.0, |l| 1.0 - l.blend);
-    s.song.iter().chain(s.outgoing.iter()).map(|sg| 1.0 - sg.blend).product::<f32>() * s.quiet_gain * live
-}
-
-/// Frames held back before another app's sound starts (and again after it ran dry): the game pulls its music in
-/// blocks of up to 2048 frames while the app's comes in every 10 ms or so.
-const LIVE_LEAD: usize = 4096;
-/// Past this many frames waiting, the oldest go (the app's clock running ahead of the game's), back to the lead.
-const LIVE_MOST: usize = 3 * LIVE_LEAD;
-
-/// Another app's sound, as it plays (media.listen): blocks of stereo frames at the music's rate from the thread taking
-/// it in, played over the slot's song and the game's music, faded in and out.
-pub(crate) struct LiveSong {
-    rx: std::sync::mpsc::Receiver<Vec<f32>>,
-    buf: std::collections::VecDeque<f32>,
-    filling: bool,
-    volume: f32,
-    target: f32,
-    blend: f32,
-    step: f32,
-    stopping: bool,
-}
-
-impl LiveSong {
-    pub fn new(rx: std::sync::mpsc::Receiver<Vec<f32>>, fade: f32, volume: f32) -> Self {
-        let v = volume.clamp(0.0, 1.0);
-        Self {
-            rx,
-            buf: std::collections::VecDeque::with_capacity(2 * (LIVE_MOST + 8192)),
-            filling: true,
-            volume: v,
-            target: v,
-            blend: 0.0,
-            step: step(fade),
-            stopping: false,
-        }
-    }
-
-    pub fn set_volume(&mut self, v: f32) {
-        self.target = v.clamp(0.0, 1.0);
-    }
-
-    pub fn stop(&mut self, fade: f32) {
-        (self.stopping, self.step) = (true, step(fade));
-    }
-
-    pub fn covers(&self) -> bool {
-        self.blend >= 1.0 && !self.stopping
-    }
-
-    pub fn done(&self) -> bool {
-        self.stopping && self.blend <= 0.0
-    }
-
-    /// Not played this pull (its bus held, or another's): what came in is let go, so it doesn't pile up.
-    pub fn idle(&mut self) {
-        while let Ok(b) = self.rx.try_recv() {
-            discard(b);
-        }
-        self.buf.clear();
-        self.filling = true;
-    }
-
-    pub fn render(&mut self, out: &mut [f32]) {
-        while let Ok(b) = self.rx.try_recv() {
-            self.buf.extend(b.iter().copied());
-            discard(b);
-        }
-        if self.buf.len() > 2 * LIVE_MOST {
-            let cut = self.buf.len() - 2 * LIVE_LEAD;
-            self.buf.drain(..cut);
-        }
-        if self.filling && self.buf.len() >= 2 * LIVE_LEAD {
-            self.filling = false;
-        }
-        let ramp = 1.0 / (VOLUME_RAMP * RATE);
-        for o in out.as_chunks_mut::<2>().0 {
-            let (l, r) = if self.filling {
-                (0.0, 0.0)
-            } else {
-                match (self.buf.pop_front(), self.buf.pop_front()) {
-                    (Some(l), Some(r)) => (l, r),
-                    _ => {
-                        self.filling = true;
-                        (0.0, 0.0)
-                    }
-                }
-            };
-            self.volume += (self.target - self.volume).clamp(-ramp, ramp);
-            self.blend = if self.stopping { self.blend - self.step } else { self.blend + self.step }.clamp(0.0, 1.0);
-            let (g, k) = (1.0 - self.blend, self.blend * self.volume * MUSIC_SUBMIX_LEVEL);
-            o[0] = o[0] * g + l * k;
-            o[1] = o[1] * g + r * k;
-        }
-    }
-}
-
-// The game's own music faded toward silence while another app's plays (music.quietGame), and back: the level from
-// before this pull and after it.
-fn quiet_step(slot: &ScriptSlot, frames: usize) -> (f32, f32) {
-    let Ok(mut s) = slot.lock() else { return (1.0, 1.0) };
-    let to = if ssx_assets::musicbox::game_music_quiet() { 0.0 } else { 1.0 };
-    let from = s.quiet_gain;
-    let step = frames as f32 / (QUIET_FADE * RATE);
-    s.quiet_gain = if from < to { (from + step).min(to) } else { (from - step).max(to) };
-    (from, s.quiet_gain)
-}
-
-fn quieted(out: &mut [f32], from: f32, to: f32) {
-    if from >= 1.0 && to >= 1.0 {
-        return;
-    }
-    let (frames, _) = out.as_chunks_mut::<2>();
-    let n = frames.len().max(1) as f32;
-    for (k, f) in frames.iter_mut().enumerate() {
-        let g = from + (to - from) * (k + 1) as f32 / n;
-        f[0] *= g;
-        f[1] *= g;
-    }
+    s.song.iter().chain(s.outgoing.iter()).map(|sg| 1.0 - sg.blend).product()
 }
 
 // PORT(choice): Pathfinder's part of a bus (the menu music) is pulled by its own voice (`Pathfinder_BUS`, apart from
@@ -331,20 +207,12 @@ pub(crate) fn render_bus(
     out: &mut [f32],
     render_game: &mut dyn FnMut(&mut [f32]),
 ) -> bool {
-    let (qa, qb) = quiet_step(slot, out.len() / 2);
-    let render_game = &mut |o: &mut [f32]| {
-        render_game(o);
-        quieted(o, qa, qb);
-    };
     let Ok(mut s) = slot.lock() else {
         render_game(out);
         return false;
     };
     let owned = s.owner == bus;
-    if !owned || (s.song.is_none() && s.outgoing.is_none() && s.live.is_none()) {
-        if owned && let Some(l) = s.live.as_mut() {
-            l.idle();
-        }
+    if !owned || (s.song.is_none() && s.outgoing.is_none()) {
         drop(s);
         render_game(out);
         return false;
@@ -353,15 +221,12 @@ pub(crate) fn render_bus(
         if let Some(song) = &s.song {
             song.report(true);
         }
-        if let Some(l) = s.live.as_mut() {
-            l.idle();
-        }
         drop(s);
         render_game(out);
         return false;
     }
-    let Slot { song, outgoing, live, .. } = &mut *s;
-    if song.as_ref().is_some_and(ScriptSong::covers) || live.as_ref().is_some_and(LiveSong::covers) {
+    let Slot { song, outgoing, .. } = &mut *s;
+    if song.as_ref().is_some_and(ScriptSong::covers) {
         out.fill(0.0);
         discard(outgoing.take());
     } else {
@@ -372,12 +237,6 @@ pub(crate) fn render_bus(
     }
     if let Some(sg) = song {
         sg.render(out);
-    }
-    if let Some(l) = live {
-        l.render(out);
-    }
-    if live.as_ref().is_some_and(LiveSong::done) {
-        discard(live.take());
     }
     if outgoing.as_ref().is_some_and(ScriptSong::done) {
         discard(outgoing.take());

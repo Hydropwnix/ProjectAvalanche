@@ -28,7 +28,6 @@ export type RiderProfile = { id: string, name: string, xp: number, level: number
 export type Profile = { credits: number, riders: { RiderProfile }, items: { string } }
 export type MusicOptions = { from: number?, fade: number? }
 export type MusicState = { id: string, position: number, length: number, playing: boolean, volume: number, held: boolean }
-export type MediaState = { app: string, title: string, artist: string, album: string, playing: boolean, position: number, length: number, inGame: boolean, canSeek: boolean, controls: boolean }
 export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other" }
 export type UserFile = { id: string, name: string, bytes: number, title: string? }
 export type PickOptions = { kind: "image" | "audio" | "movie", also: ("image" | "audio" | "movie")?, title: string? }
@@ -190,13 +189,6 @@ declare look: {
     get: (slot: "head" | "hair" | "eyes" | "headgear" | "jackets" | "pants" | "gloves" | "boots" | "goggles" | "headlamp" | "protection" | "thermal" | "oxygentank" | "iceaxe" | "wingsuit" | "snowboard") -> NetValue,
 }
 
-declare media: {
-    getState: () -> MediaState?,
-    control: (action: "play" | "pause" | "toggle" | "next" | "previous") -> boolean,
-    seek: (seconds: number) -> boolean,
-    listen: (on: boolean, volume: number?) -> boolean,
-}
-
 declare music: {
     play: (id: string, options: MusicOptions?) -> boolean,
     pause: () -> boolean,
@@ -206,7 +198,6 @@ declare music: {
     setVolume: (volume: number) -> boolean,
     getState: () -> MusicState?,
     hideGameCard: (on: boolean) -> boolean,
-    quietGame: (on: boolean) -> boolean,
 }
 
 declare screen: {

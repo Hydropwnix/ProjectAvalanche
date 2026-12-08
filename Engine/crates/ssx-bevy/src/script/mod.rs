@@ -1,17 +1,5 @@
 mod draw;
 mod level2;
-
-/// At the game's end: another app's sound let go and its volume put back (media.listen).
-pub(crate) fn media_let_go() {
-    level2::media::let_go();
-}
-
-/// The game run as `--media-watchdog <pid>`: waits for the game `pid` to end, however it ends (a crash, End task),
-/// and puts back the volumes of the apps it left turned down (media.listen).
-#[cfg(windows)]
-pub fn media_watchdog(pid: u32) {
-    level2::app_audio::watchdog(pid);
-}
 pub use level2::ModSettings;
 pub use level2::files::PlayedSave;
 pub use notice::{NOTICE_EVENT, NOTICE_OK};
@@ -466,9 +454,6 @@ impl Effects<'_> {
         }
         self.sounds.push(std::mem::take(&mut o.sounds));
         self.level2.player.take(std::mem::take(&mut o.music_player), self.audio, self.content);
-        self.level2.media.take(std::mem::take(&mut o.media));
-        self.level2.media.listen(o.media_listen, self.audio);
-        ssx_assets::musicbox::set_game_music_quiet(o.quiet_game);
         self.level2.career.take(&mut o.career);
         self.level2.files.take(std::mem::take(&mut o.files), self.content);
         for (_, id) in std::mem::take(&mut o.menu_sounds) {

@@ -24,8 +24,6 @@ pub use render::{debug_views, hooks, lighting};
 pub use rider::anim as rider_anim;
 #[cfg(feature = "scripts")]
 pub use script::ModSettings;
-#[cfg(all(feature = "scripts", windows))]
-pub use script::media_watchdog;
 #[cfg(feature = "scripts")]
 pub use script::{NOTICE_EVENT, NOTICE_OK};
 pub use shell::{benchmark, game_mode, level, screenshot};

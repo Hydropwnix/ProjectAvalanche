@@ -143,8 +143,6 @@ pub struct GameFrame {
     pub profile: Option<Arc<state::ProfileView>>,
     pub views: Arc<view::ViewsFrame>,
     pub song: Option<state::SongView>,
-    /// Another app's song through the system's media controls (the Enhanced Menus game update).
-    pub media: Option<state::MediaView>,
     pub song_ended: Option<(String, state::SongId)>,
     pub ui: ui::UiFrame,
     pub career: Vec<career::CareerDone>,
@@ -246,12 +244,6 @@ pub struct Orders {
     pub capture: bool,
     /// A package shows its own "now playing" card (`music.hideGameCard`): the game posts none of its own.
     pub hide_song_card: bool,
-    /// Presses of another app's media controls (`media.control`, `media.seek`).
-    pub media: Vec<state::MediaCommand>,
-    /// A package has the game's own music quieted (`music.quietGame`: another app's music plays).
-    pub quiet_game: bool,
-    /// Another app's sound through the game's music at this volume (`media.listen`), or none.
-    pub media_listen: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,10 +325,6 @@ pub struct GameState {
     pub(crate) song_card: std::collections::BTreeSet<String>,
     /// The package drawn over the others (`draw.toFront`: the menu opened last), whatever their order.
     pub(crate) front: Option<String>,
-    /// The packages quieting the game's own music (`music.quietGame`).
-    pub(crate) quiet: std::collections::BTreeSet<String>,
-    /// The packages taking another app's sound through the game, at their volume (`media.listen`).
-    pub(crate) listen: std::collections::BTreeMap<String, f32>,
 }
 
 #[derive(Default)]

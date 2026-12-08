@@ -510,17 +510,6 @@ pub fn set_game_card_hidden(on: bool) {
     GAME_CARD_HIDDEN.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-// (the Enhanced Menus game update: another app's music plays, so the game's own is faded out: music.quietGame)
-static GAME_MUSIC_QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn set_game_music_quiet(on: bool) {
-    GAME_MUSIC_QUIET.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub fn game_music_quiet() -> bool {
-    GAME_MUSIC_QUIET.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 pub fn game_card_hidden() -> bool {
     GAME_CARD_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
 }

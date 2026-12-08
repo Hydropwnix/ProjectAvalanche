@@ -184,8 +184,6 @@ fn end_after_lost_device(
     // by then (the profile, ghosts, settings and window state written, the script host stopped) or ends with the
     // process (threads, the audio device, the window). The console had no lost device to answer.
     error!("renderer: the graphics device was lost: the process ends with exit code {code}, without the teardown");
-    #[cfg(feature = "scripts")]
-    crate::script::media_let_go();
     ssx_core::output::flush();
     std::process::exit(code);
 }

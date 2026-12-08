@@ -130,8 +130,6 @@ impl Shell {
         if code != AppExit::Success {
             error!("shell: the app ends with {code:?}");
         }
-        #[cfg(feature = "scripts")]
-        crate::script::media_let_go();
         exit.write(code);
     }
 }

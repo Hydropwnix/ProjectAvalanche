@@ -34,10 +34,6 @@
     `side.width` (600 by default), `side.rowH` (taller rows), `side.left = true` (the list left of the page, not
     right), `side.height` (the least height of the list and the page beside it), and `side.toLabel` /
     `side.backLabel` (the left / right key's hint into the list and back out), `side.tabDesc` (a drawer's tab's line).
-    A page may have several drawers (`drawers = { side, side, ... }`, each with `drawer = true`, a `title` and an
-    `icon`: "list" or "apps"): their tabs stand one under the other on the page's left edge. Left from the page goes
-    onto the tabs (the one shown last lit), up / down pick between them, and only Enter (or a click) opens one; the
-    keys then go into its list. Left from a drawer's list goes back onto the tabs.
     Any row may have `mark = "check"` (an icon at its right end, in place of its value; `markColor`).
     Any row may have `thumb` (a texture id: a small 16:9 picture left of its name; false: an empty frame).
     A slider row: { kind = "slider", text, min, max, step, get, set, format? } changes at once with left / right and
@@ -225,15 +221,6 @@ local function initColors()
         knobOn = tocolor(0x0D, 0x14, 0x1A),
         knobOff = tocolor(0xC3, 0xFD, 0xF9, 0x90),
     }
-    -- (a row that can't be used now: its switch faded, no glow)
-    C.switchDim = {
-        on = tocolor(0x74, 0xE6, 0xB4, 0x48),
-        offFill = tocolor(0x06, 0x17, 0x22, 0x90),
-        offLine = tocolor(0xC3, 0xFD, 0xF9, 0x30),
-        knobOn = tocolor(0x0D, 0x14, 0x1A, 0xC0),
-        knobOff = tocolor(0xC3, 0xFD, 0xF9, 0x38),
-        noGlow = true,
-    }
 end
 
 -- A box's outline, 1 unit wide.
@@ -416,60 +403,8 @@ local function textOf(item): string
     return resolve(item.text) or ""
 end
 
--- A row that can't be used now (`dim`: true or a function giving it): drawn faded, and passed over by the cursor
--- and the pointer; were it reached anyway, picking or changing it says why (`dimWhy`). A buttons row's button may be
--- dimmed the same way (`dim` on the button): left / right pass over it.
-local function dimmed(item): boolean
-    local d = item.dim
-    if type(d) == "function" then
-        local ok, v = pcall(d)
-        return ok and v == true
-    end
-    return d == true
-end
-
 local function selectable(item): boolean
-    return item.kind ~= "label" and item.kind ~= "header" and not dimmed(item)
-end
-
--- The next button of a buttons row from `at` going `dir` that isn't dimmed, or nil past its end.
-local function nextButton(item, at: number, dir: number): number?
-    local i = at + dir
-    while i >= 1 and i <= #item.buttons do
-        if not dimmed(item.buttons[i]) then
-            return i
-        end
-        i += dir
-    end
-    return nil
-end
-
--- Off a row or button that became dimmed (a setting not used now): onto the nearest one that can be used.
-local function offDimmed(menu, list)
-    local items = list.items
-    for _, it in ipairs(items) do
-        if it.kind == "buttons" then
-            local at = menu.buttonAt[it.text] or 1
-            if it.buttons[at] and dimmed(it.buttons[at]) then
-                local to = nextButton(it, at, -1) or nextButton(it, at, 1)
-                if to then
-                    menu.buttonAt[it.text] = to
-                end
-            end
-        end
-    end
-    local c = list.cursor
-    if type(c) == "number" and c >= 1 and items[c] and not selectable(items[c]) then
-        for d = 1, #items do
-            if items[c + d] and selectable(items[c + d]) then
-                list.cursor = c + d
-                return
-            elseif items[c - d] and selectable(items[c - d]) then
-                list.cursor = c - d
-                return
-            end
-        end
-    end
+    return item.kind ~= "label" and item.kind ~= "header"
 end
 
 -- The key names the game uses, as shown on a key cap.
@@ -648,21 +583,14 @@ function Menu:foldOpen(): boolean
     return self.fold ~= nil and self.fold.open
 end
 
-function Menu:setDrawer(open: boolean, toPage: boolean?)
+function Menu:setDrawer(open: boolean)
     if open == self:drawerOut() then
         return
     end
     self.drawer = { open = open, at = os.clock(), from = anim(self.drawer, os.clock()) }
     local frame = self:current()
     if frame and not open and (frame.focus == "side" or frame.focus == "tab") then
-        if frame.page.drawers and not toPage then
-            -- (several drawers: the closed one's tab stays lit, the keys on it, until moved off)
-            self:focus("tab")
-            self.tabAt = self.drawerAt or 1
-            self.lastTab = self.tabAt
-        else
-            self:focus("main")
-        end
+        self:focus("main")
     end
 end
 
@@ -693,13 +621,6 @@ end
 function Menu:register(page)
     assert(type(page.id) == "string", "a page needs an id")
     assert(type(page.build) == "function", "a page needs a build function")
-    if type(page.drawers) == "table" and #page.drawers > 0 then
-        for i, d in ipairs(page.drawers) do
-            d.drawer = true
-            d.memKey = ":" .. i
-        end
-        page.side = page.drawers[1]
-    end
     if self.pages[page.id] == nil then
         table.insert(self.order, page.id)
     end
@@ -753,8 +674,7 @@ function Menu:build(frame)
     local side = frame.page.side
     if side then
         -- (the list as it was left, the last time this page was shown: its tab, and the row it was on)
-        local list = frame.side or self.sideMem[frame.page.id .. (side.memKey or "")]
-            or { cursor = 1, scroll = 0, query = "", tab = 1 }
+        local list = frame.side or self.sideMem[frame.page.id] or { cursor = 1, scroll = 0, query = "", tab = 1 }
         list.tabs = nil
         if side.tabs then
             local tok, names = pcall(side.tabs, self)
@@ -784,7 +704,7 @@ function Menu:build(frame)
                 or (if side.search then 0 else 1)
         end
         frame.side = list
-        self.sideMem[frame.page.id .. (side.memKey or "")] = list
+        self.sideMem[frame.page.id] = list
     else
         frame.side = nil
         frame.focus = nil
@@ -817,12 +737,8 @@ function Menu:focus(to: string)
         frame.side.memCursor = frame.side.cursor -- (the row it was on: back into the list, it's there again)
     end
     frame.focus = if to == "side" or to == "tab" then to else nil
-    if to == "side" and isDrawer(frame) then
+    if (to == "side" or to == "tab") and isDrawer(frame) then
         self:setDrawer(true)
-    end
-    if to == "tab" then
-        -- (onto the tabs: the last one used lit, or the first; lit only, nothing opens until Enter)
-        self.tabAt = self.lastTab or self.drawerAt or 1
     end
     frame.side.typing = false
     self.editing = nil
@@ -865,45 +781,6 @@ function Menu:refresh()
     local frame = self:current()
     if frame then
         self:build(frame)
-    end
-end
-
--- A page with several drawers (`drawers`): the list of drawer `i` is the one shown (its tab's).
-function Menu:showDrawer(i: number)
-    local frame = self:current()
-    local drawers = frame and frame.page.drawers
-    if not drawers or not drawers[i] then
-        return
-    end
-    self.drawerAt = i
-    self.lastTab = i
-    if frame.page.side ~= drawers[i] then
-        if frame.side then
-            frame.side.memCursor = frame.side.cursor
-        end
-        frame.page.side = drawers[i]
-        frame.side = nil
-        self:build(frame)
-    end
-end
-
--- A drawer's tab picked (Enter or a click): its drawer comes out (another's goes) and the keys go into its list.
-function Menu:openTab(i: number)
-    local frame = self:current()
-    if not frame then
-        return
-    end
-    if frame.page.drawers then
-        self:showDrawer(i)
-    end
-    self:intoList(frame)
-end
-
--- The tabs, left of the page (the drawer's, onto which left from the page goes): lit only.
-function Menu:toTabs()
-    local frame = self:current()
-    if frame and isDrawer(frame) then
-        self:focus("tab")
     end
 end
 
@@ -1174,15 +1051,8 @@ local TAB_ROW = { kind = "tab", text = "Songs", desc = "Left, down or Enter: int
 function Menu:selected()
     local top = self:current()
     if top and top.focus == "tab" then
-        -- (`side.tabDesc`: the tab's own line, for a list that isn't songs; with several drawers, the lit tab's)
-        local spec = top.page.side
-        if top.page.drawers then
-            spec = top.page.drawers[self.tabAt or 1] or spec
-            local d = resolve(spec.tabDesc) or ("Enter opens " .. (resolve(spec.title) or "it") .. ".")
-            return { kind = "tab", text = resolve(spec.title) or TAB_ROW.text,
-                desc = d .. " Up / down: the other tab. Right: back to the player." }
-        end
-        local d = spec and spec.tabDesc
+        -- (`side.tabDesc`: the tab's own line, for a list that isn't songs)
+        local d = top.page.side and top.page.side.tabDesc
         return if d then { kind = "tab", text = TAB_ROW.text, desc = d } else TAB_ROW
     end
     local frame = self:pane()
@@ -1359,15 +1229,9 @@ function Menu:nudge(dir: number)
         end
     elseif item.kind == "buttons" then
         local key = item.text
-        local to = nextButton(item, self.buttonAt[key] or 1, dir)
-        if to then
-            self.buttonAt[key] = to
-        end
+        local n = #item.buttons
+        self.buttonAt[key] = math.clamp((self.buttonAt[key] or 1) + dir, 1, n)
     elseif item.kind == "toggle" then
-        if dimmed(item) then
-            self:warn(resolve(item.dimWhy) or "Not available right now")
-            return
-        end
         -- Right is on, left is off: holding the key can't flip it back and forth.
         local ok, now = pcall(item.get)
         if ok and now ~= (dir > 0) then
@@ -1379,10 +1243,6 @@ end
 function Menu:activate()
     local item = self:selected()
     if not item then
-        return
-    end
-    if dimmed(item) then
-        self:warn(resolve(item.dimWhy) or "Not available right now")
         return
     end
     if item.kind == nil and item.run and item.icon then
@@ -1480,11 +1340,8 @@ function Menu:back()
             return
         end
         if isDrawer(frame) then
-            -- Back from a drawer's list tucks the drawer away (with several, onto its tab).
+            -- Back from a drawer's list tucks the drawer away.
             self:setDrawer(false)
-            if frame.focus == "tab" then
-                return
-            end
         end
         self:focus("main")
         return
@@ -1640,23 +1497,10 @@ function Menu:actNow(action: string)
     end
     local top = self:current()
     if top and top.focus == "tab" then
-        local n = if top.page.drawers then #top.page.drawers else 1
-        if action == "up" or action == "down" then
-            -- (lit only: the drawer shown stays as it is until Enter)
-            self.tabAt = math.clamp((self.tabAt or 1) + (if action == "down" then 1 else -1), 1, n)
-            self.lastTab = self.tabAt
-        elseif action == "select" then
-            self:openTab(self.tabAt or 1)
-        elseif action == "decrease" then
-            if self:drawerOut() and (self.tabAt or 1) == (self.drawerAt or 1) then
-                self:focus("side") -- (left again: into the open drawer's list)
-            end
+        if action == "down" or action == "select" or action == "decrease" then
+            self:focus("side")
         elseif action == "increase" or action == "back" then
-            if self:drawerOut() then
-                self:setDrawer(false)
-            else
-                self:focus("main")
-            end
+            self:setDrawer(false)
         end
         return
     end
@@ -1721,7 +1565,8 @@ function Menu:sideways(dir: number)
         if edge then
             local past = true
             if item.kind == "buttons" then
-                past = nextButton(item, self.buttonAt[item.text] or 1, dir) == nil
+                local at = self.buttonAt[item.text] or 1
+                past = if dir > 0 then at >= #item.buttons else at <= 1
             end
             if past then
                 self.editing = nil
@@ -1750,36 +1595,26 @@ function Menu:sideways(dir: number)
     if frame.focus == "side" then
         if dir == -toList then
             if isDrawer(frame) then
-                self:setDrawer(false, true) -- (and back to the page)
+                self:setDrawer(false) -- (and back to the page)
             else
                 self:focus("main")
             end
-        elseif isDrawer(frame) and frame.page.drawers then
-            self:toTabs() -- (left from a drawer's list: onto its tabs, to switch)
         end
         return
     end
     if item and item.kind == "buttons" then
-        local past = nextButton(item, self.buttonAt[item.text] or 1, toList) == nil
+        local at = self.buttonAt[item.text] or 1
+        local past = if toList > 0 then at >= #item.buttons else at <= 1
         if dir == toList and past then
-            if frame.page.drawers then
-                self:toTabs()
-            else
-                self:intoList(frame)
-            end
+            self:intoList(frame)
         else
             self:nudge(dir)
         end
         return
     end
     if dir == toList then
-        -- (a drawer's list opens from any of the page's rows: the player's and its settings; with several drawers,
-        -- onto their tabs first, which open with Enter)
-        if frame.page.drawers then
-            self:toTabs()
-        else
-            self:intoList(frame)
-        end
+        -- (a drawer's list opens from any of the page's rows: the player's and its settings)
+        self:intoList(frame)
     end
 end
 
@@ -2153,7 +1988,7 @@ function Menu:rowValue(item, isSel: boolean): (string?, number?)
             if type(hot) == "function" then
                 hot = hot()
             end
-            return v, if dimmed(item) then C.dim elseif hot then C.draft else C.teal
+            return v, if hot then C.draft else C.teal
         end
     end
     return nil, nil
@@ -2515,7 +2350,6 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
     height: number?, rowH: number?, pad: number?, noBar: boolean?)
     local ROW_H = rowH or ROW_H -- (a list may stretch or squeeze its rows a little to fill its panel)
     local textY = math.floor((ROW_H - px(34)) / 2) + px(6)
-    offDimmed(self, list)
     local items = list.items
     local order = panelRows(list)
     follow(list, visible, order)
@@ -2606,16 +2440,15 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
             elseif i == list.cursor then
                 draw.rect(x + px(6), y + px(2), px(4), ROW_H - px(4), C.tealLine)
             end
-            local color = if item.kind == "label" or dimmed(item) then C.dim else C.white
+            local color = if item.kind == "label" then C.dim else C.white
             local value, vcolor = self:rowValue(item, isSel)
             -- The name gets the left of the row and the value the right, each clipped to its part so they never meet.
             local nameRoom = if value then w * 0.6 - px(30) else w - px(48)
             if item.kind == "toggle" then
                 local ok, on = pcall(item.get)
-                local dim = dimmed(item)
                 local sw = Switch.draw(tostring(list) .. ":" .. textOf(item), x + w - px(24), y + ROW_H / 2,
-                    ROW_H * 0.56, ok and on == true, if dim then C.switchDim else C.switch)
-                if isSel and not dim then
+                    ROW_H * 0.56, ok and on == true, C.switch)
+                if isSel then
                     switchPulse(x + w - px(24), y + ROW_H / 2, ROW_H * 0.56, sw)
                 end
                 nameRoom = w - px(48) - sw - px(12)
@@ -3320,34 +3153,6 @@ local function listIcon(x: number, y: number, s: number, color: number)
     end
 end
 
--- Music apps: a pair of beamed notes, filling the same square as the list symbol with the same weight of line.
-local function appsIcon(x: number, y: number, s: number, color: number)
-    local t = math.max(math.floor(s / 7), 2)
-    local hw = math.floor(s * 0.48) -- a head's width
-    local hh = math.floor(s * 0.36) -- and height
-    local lift = math.floor(s * 0.1) -- the right note sits a little higher
-    local function head(hx: number, hy: number)
-        local ok, drawn = pcall(function()
-            return draw.image(hx, hy, hw, hh, getResourceName() .. ":texture/circle", color)
-        end)
-        if not ok or drawn == false then
-            -- (no round image: a block with its corners off)
-            draw.rect(hx + 1, hy, hw - 2, hh, color)
-            draw.rect(hx, hy + 1, hw, hh - 2, color)
-        end
-    end
-    local lx, ly = x, y + s - hh
-    local rx, ry = x + s - hw, y + s - hh - lift
-    head(lx, ly)
-    head(rx, ry)
-    -- the stems up from the heads' right sides, joined by a thick beam along the top
-    local lsx, rsx = lx + hw - t, rx + hw - t
-    local beam = math.floor(t * 1.5)
-    draw.rect(lsx, y, t, ly + math.floor(hh / 2) - y, color)
-    draw.rect(rsx, y, t, ry + math.floor(hh / 2) - y, color)
-    draw.rect(lsx, y, rsx + t - lsx, beam, color)
-end
-
 -- A page with a drawer side list (`side.drawer`): the page (its card, then a fold's bar and the rows it opens) against
 -- the window's right edge; its list to its left, tucked behind it until the tab sticking out of its top left corner
 -- pulls it out (the tab goes along on the list's left edge); the strip and the key hints under the page.
@@ -3389,42 +3194,22 @@ function Menu:renderDrawer(frame, panelY: number, mainFocused: boolean, visible:
     -- The tab, on the list's left edge at the page's top (on the page's own left edge with the list away).
     local tw, th = px(TAB_W), px(TAB_H)
     local tx = listX - tw
-    local drawers = frame.page.drawers or { frame.page.side }
-    for i, spec in ipairs(drawers) do
-        -- (several: one under the other, a small gap between; the one shown is the open drawer's, the lit one the
-        -- keys are on)
-        local ty = panelY + (i - 1) * (th + px(6))
-        local opening = self:drawerOut() and (i == (self.drawerAt or 1) or not frame.page.drawers)
-        local onTab = frame.focus == "tab" and (i == (self.tabAt or 1) or not frame.page.drawers)
-        -- (`active`: the drawer the player's sound comes from now, marked until that changes)
-        local active = false
-        if spec.active then
-            local ok, v = pcall(spec.active)
-            active = ok and v == true
-        end
-        draw.rect(tx, ty, tw, th, C.ink)
-        draw.rect(tx, ty, tw, th, if onTab then C.pale elseif opening or active then C.tealGlow else C.panel)
-        if active then
-            draw.rect(tx, ty, px(3), th, if onTab then C.ink else C.teal)
-        end
-        self:topLine(tx, ty, tw, opening or onTab or active)
-        border(tx, ty, tw + 1, th) -- (its right edge under the list's or the page's)
-        local is = math.floor(tw * 0.48)
-        local ix, iy = tx + math.floor((tw - is) / 2), ty + math.floor((th - is) / 2) + px(2)
-        local ic = if onTab then C.ink elseif opening or active then C.white else C.pale
-        if spec.icon == "apps" then
-            appsIcon(ix, iy, is, ic)
+    local opening = self:drawerOut()
+    local onTab = frame.focus == "tab"
+    draw.rect(tx, panelY, tw, th, C.ink)
+    draw.rect(tx, panelY, tw, th, if onTab then C.pale elseif opening then C.tealGlow else C.panel)
+    self:topLine(tx, panelY, tw, opening or onTab)
+    border(tx, panelY, tw + 1, th) -- (its right edge under the list's or the page's)
+    local is = math.floor(tw * 0.48)
+    listIcon(tx + math.floor((tw - is) / 2), panelY + math.floor((th - is) / 2) + px(2), is,
+        if onTab then C.ink elseif opening then C.white else C.pale)
+    self:addHit(tx, panelY, tw, th, function(m)
+        if m:drawerOut() then
+            m:setDrawer(false)
         else
-            listIcon(ix, iy, is, ic)
+            m:intoList(m:current()) -- (out, on its search box)
         end
-        self:addHit(tx, ty, tw, th, function(m)
-            if m:drawerOut() and (i == (m.drawerAt or 1) or not frame.page.drawers) then
-                m:setDrawer(false)
-            else
-                m:openTab(i) -- (out, on its search box)
-            end
-        end, nil, function() end)
-    end
+    end, nil, function() end)
 
     -- The page, opaque so the list behind it doesn't show through (and takes the clicks over it).
     draw.rect(X, panelY, W, pageH, C.ink)
@@ -3545,7 +3330,7 @@ function Menu:render()
     local drawer = isDrawer(frame)
     local spec = frame.page.side
     layout(split, drawer, frame.page.width, spec and spec.width, spec and spec.left)
-    if drawer and frame.focus == "side" and not self:drawerOut() then
+    if drawer and (frame.focus == "side" or frame.focus == "tab") and not self:drawerOut() then
         -- (pointed at while it was tucking away)
         self:focus("main")
     end
