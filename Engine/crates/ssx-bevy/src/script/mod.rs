@@ -576,6 +576,11 @@ fn frame(
                 scope: r.music.as_ref().map(|m| m.scope().clone()),
             };
             let capture = out.report.orders.capture;
+            let hide = out.report.orders.hide_song_card;
+            if ssx_assets::musicbox::game_card_hidden() != hide {
+                info!("scripts: the game's own song notification {}", if hide { "off (a mod shows its own)" } else { "on" });
+                ssx_assets::musicbox::set_game_card_hidden(hide);
+            }
             fx.apply(out.report, place);
             if r.capture.0 != capture {
                 info!("scripts: the menu keys (arrows, Enter, Backspace, A, B) {}", if capture { "held" } else { "let go" });

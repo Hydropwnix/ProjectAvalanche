@@ -244,6 +244,11 @@ impl ScriptHost {
             w.game.capture.remove(&p);
         }
         orders.capture = !w.game.capture.is_empty();
+        let gone: Vec<String> = w.game.song_card.iter().filter(|p| w.running(p).is_none()).cloned().collect();
+        for p in gone {
+            w.game.song_card.remove(&p);
+        }
+        orders.hide_song_card = !w.game.song_card.is_empty();
         let markers = (w.game.markers.generation != generation_before).then(|| w.game.markers.list());
         Ok(FrameReport { orders, markers, skipped: w.game.skipped })
     }

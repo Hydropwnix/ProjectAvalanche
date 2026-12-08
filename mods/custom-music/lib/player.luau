@@ -419,6 +419,12 @@ local function applyMenuMusic()
 end
 applyMenuMusic()
 
+-- This mod's card stands in for the game's own song notification (in the menus and in a run): the game posts none
+-- while it runs (needs the Enhanced Menus game update's music.hideGameCard).
+if music and (music :: any).hideGameCard then
+    pcall((music :: any).hideGameCard, true)
+end
+
 -- The music's level (0 to 1), on top of the game's own music volume. Needs music-volume.patch (musicVolume).
 local hasVolume = musicVolume ~= nil
 local volume = 1
@@ -2662,7 +2668,7 @@ end
 -- The "now playing" pop-up: a card in the bottom left corner of the screen for a few seconds when a song of the
 -- player's starts, sliding in from the left and back out, in the menus and (with "Pop-ups in runs" on) in a ride; not while
 -- the player itself is open.
-local POPUP_SECONDS, POPUP_IN, POPUP_OUT = 5, 0.45, 0.45
+local POPUP_SECONDS, POPUP_IN, POPUP_OUT = 10, 0.45, 0.45
 -- How much of the card shows past the screen's edge (stage units at 720 high, before the 0.7 scale); a long title's
 -- scroll: held this long at its start, then this many units a second (smoothly, clipped to the card; on a game without
 -- clipped text, this many characters a second), a gap between its end and its start again.

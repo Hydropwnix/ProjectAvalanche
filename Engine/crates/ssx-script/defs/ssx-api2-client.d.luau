@@ -196,6 +196,7 @@ declare music: {
     seek: (seconds: number) -> boolean,
     setVolume: (volume: number) -> boolean,
     getState: () -> MusicState?,
+    hideGameCard: (on: boolean) -> boolean,
 }
 
 declare screen: {

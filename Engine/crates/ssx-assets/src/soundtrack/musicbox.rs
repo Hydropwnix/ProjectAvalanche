@@ -503,6 +503,17 @@ pub fn selections() -> u32 {
     SELECTIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+// (the Enhanced Menus game update: a mod shows its own "now playing" card, so the game posts none of its own)
+static GAME_CARD_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_game_card_hidden(on: bool) {
+    GAME_CARD_HIDDEN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn game_card_hidden() -> bool {
+    GAME_CARD_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn set_controller_paused(on: bool) {
     CONTROLLER_PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
 }

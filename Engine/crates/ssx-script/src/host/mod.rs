@@ -582,6 +582,7 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
     }
     w.game.orders.menu_sounds.retain(|(p, _)| p != name);
     w.game.capture.remove(name);
+    w.game.song_card.remove(name);
     w.game.ui.forget(name);
     game::screen::package_stopped(&mut w.game, name);
     game::career::package_stopped(&mut w.game, name);

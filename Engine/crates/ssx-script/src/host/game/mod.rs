@@ -242,6 +242,8 @@ pub struct Orders {
     pub screen_ui: screen::ScreenOrders,
     /// A package holds the menu keys (`captureMenuKeys`, the Enhanced Menus game update): the game doesn't see them.
     pub capture: bool,
+    /// A package shows its own "now playing" card (`music.hideGameCard`): the game posts none of its own.
+    pub hide_song_card: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,6 +321,8 @@ pub struct GameState {
     pub(crate) screen_ui: screen::ScreenState,
     /// The packages holding the menu keys (`captureMenuKeys`).
     pub(crate) capture: std::collections::BTreeSet<String>,
+    /// The packages hiding the game's song card (`music.hideGameCard`).
+    pub(crate) song_card: std::collections::BTreeSet<String>,
 }
 
 #[derive(Default)]
