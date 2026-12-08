@@ -2285,117 +2285,29 @@ local function appsDrawer()
                     m:refresh()
                 end))
 
+            table.insert(items, { kind = "header", text = "Playing now" })
             if not appsOn then
-                table.insert(items, { kind = "header", text = "Off" })
-                line(items, "Switch Music Apps on, then play a song in")
-                line(items, "Spotify, Qobuz or YouTube in your browser:")
-                line(items, "it takes over the player, through the game.")
+                line(items, "Music Apps is off.")
+            elseif not app then
+                line(items, "No app is playing anything right now.")
             else
-                table.insert(items, { kind = "header", text = "Now playing" })
-                if not app then
-                    line(items, "No app is playing anything right now.")
-                    line(items, "Start a song in Spotify, Qobuz, or YouTube in")
-                    line(items, "your browser, and it takes over the player.")
-                else
-                    table.insert(items, info("App", function()
-                        return if app then appName(app.app) else "-"
-                    end, "The app playing it"))
-                    table.insert(items, info("Song", function()
-                        return if app then app.title else "-"
-                    end, "The song the app is on"))
-                    if app.artist ~= "" then
-                        table.insert(items, info("Artist", function()
-                            return if app and app.artist ~= "" then app.artist else "-"
-                        end, "Its artist, as the app gives it"))
+                table.insert(items, info("App", function()
+                    if not app then
+                        return "-"
                     end
-                    if app.album ~= "" then
-                        table.insert(items, info("Album", function()
-                            return if app and app.album ~= "" then app.album else "-"
-                        end, "Its album, as the app gives it"))
-                    end
-                    table.insert(items, info("Time", function()
-                        if not app then
-                            return "-"
-                        end
-                        local st = if app.playing then "Playing" else "Paused"
-                        if (app.length or 0) > 0 then
-                            return st .. "   " .. clock(app.position or 0) .. " / " .. clock(app.length)
-                        end
-                        return st
-                    end, "Where the app is in the song (some apps don't say)"))
-                    table.insert(items, info("Sound", function()
-                        if not appMode then
-                            return "The app's own"
-                        end
-                        return if app and app.inGame then "Through the game" else "The app's own"
-                    end, "Through the game: the game's music volume and filters on it, the app itself turned down"))
-
-                    table.insert(items, { kind = "header", text = "Controls" })
-                    if appMode then
-                        table.insert(items, {
-                            kind = "action",
-                            text = function()
-                                return if appPlaying() then "Pause" else "Play"
-                            end,
-                            desc = "Pauses or plays the app (the player's play button does too)",
-                            run = function()
-                                appPress("toggle")
-                            end,
-                        })
-                        table.insert(items, {
-                            kind = "action",
-                            text = "Next Song",
-                            desc = "The app skips to its next song",
-                            run = function()
-                                appPress("next")
-                            end,
-                        })
-                        table.insert(items, {
-                            kind = "action",
-                            text = "Previous Song",
-                            desc = "The app goes back a song (or to this song's start, as the app likes)",
-                            run = function()
-                                appPress("previous")
-                            end,
-                        })
-                        table.insert(items, {
-                            kind = "action",
-                            text = "Back to My Songs",
-                            desc = "Pauses the app: the player is yours again (or pick one of your songs)",
-                            run = function(mm)
-                                leaveApp(true)
-                                mm:say("Back to your songs")
-                            end,
-                        })
-                    else
-                        table.insert(items, {
-                            kind = "action",
-                            text = "Play Through the Game",
-                            desc = "The app takes over the player (your song pauses)",
-                            run = function(mm)
-                                enterApp()
-                                if not appPlaying() then
-                                    appPress("play")
-                                end
-                                mm:say(appName(app and app.app) .. " has the player")
-                            end,
-                        })
-                    end
-                end
+                    return appName(app.app) .. (if app.playing then "" else " (paused)")
+                end, "The app the player is following: pick songs in it, work it from the player"))
             end
 
             table.insert(items, { kind = "header", text = "How it works" })
             for _, text in ipairs({
-                "Any app in Windows' media controls works:",
-                "Spotify, Qobuz, YouTube or YouTube Music in a",
-                "browser, Apple Music, TIDAL, VLC and more.",
-                "Pick songs in the app; play, pause, skip and",
-                "move through them from the player.",
-                "Its sound plays through the game: the game's",
-                "volume and filters apply; the app itself is",
-                "turned down meanwhile, and put back after.",
-                "One of your songs, or this switch off, takes",
-                "the player back (the app pauses).",
+                "Spotify, Qobuz, YouTube in a browser, TIDAL,",
+                "Apple Music, VLC and more: play a song there",
+                "and it takes over the player, its sound coming",
+                "through the game (its volume and filters).",
+                "Pick songs in the app; play, pause and skip",
+                "from the player. One of your songs, or this",
+                "switch off, takes the player back.",
             }) do
                 line(items, text)
             end
@@ -2558,8 +2470,8 @@ menu:register({
                     else "Songs sorted A - Z")
             end,
         })
-        table.insert(items, appDim(toggle("Continuous",
-            "The song playing keeps playing through the menus and runs (switches Event playlists off)",
+        table.insert(items, toggle("Continuous",
+            "The song playing (yours, or a music app's) keeps playing through the menus and runs (switches Event playlists off)",
             function() return continuous end,
             function(v)
                 continuous = v
@@ -2570,7 +2482,7 @@ menu:register({
                     m:say("Continuous on: Event playlists switched off")
                 end
                 m:refresh()
-            end)))
+            end))
         table.insert(items, toggle("Pop-Ups In Runs", "The \"now playing\" card when a song starts while you ride",
             function() return popupsInRun end, function(v) popupsInRun = v; remember("popups_in_run", v) end))
         table.insert(items, appDim(toggle("Event Playlists",
@@ -3239,6 +3151,9 @@ addEventHandler("onClientRender", root, function()
             playingFrom = if menuSpot then menuSpot.from else nil
             resumeSpot = menuSpot
             eventPlayed = false
+        end
+        if appMode and r and wasRiding == false and not continuous and appPlaying() then
+            appPress("next") -- (a music app has the player: a new song for the run, as yours would change)
         end
         reset()
         -- In the menus: your songs while Menu music (the game's) is off.

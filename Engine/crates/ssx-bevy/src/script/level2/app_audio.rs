@@ -17,6 +17,7 @@ use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible};
 use windows::core::{BOOL, Error, HRESULT, IUnknown, Interface, PWSTR, Ref, Result, implement};
@@ -279,6 +280,80 @@ impl Drop for Capture {
     }
 }
 
+// The channels of the output the app plays on (its mix format: 7.1 on some setups), as (count, mask). The sound is
+// taken in that way and made stereo here: asked for stereo, Windows folds a 7.1 output down with room for every
+// channel (13.5 dB quieter) where an app's stereo sits in the front two alone.
+fn layout_of(pid: u32) -> (u16, u32) {
+    let found: Result<Option<(u16, u32)>> = (|| unsafe {
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let mut pick = Some(en.GetDefaultAudioEndpoint(eRender, eConsole)?);
+        let devs = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        'find: for d in 0..devs.GetCount()? {
+            let Ok(dev) = devs.Item(d) else { continue };
+            let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+            let Ok(list) = mgr.GetSessionEnumerator() else { continue };
+            for i in 0..list.GetCount().unwrap_or(0) {
+                let Ok(c2) = list.GetSession(i).and_then(|c| c.cast::<IAudioSessionControl2>()) else { continue };
+                if c2.GetProcessId().ok() == Some(pid) {
+                    pick = Some(dev);
+                    break 'find;
+                }
+            }
+        }
+        let Some(dev) = pick else { return Ok(None) };
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+        let f = client.GetMixFormat()?;
+        let n = (*f).nChannels;
+        let tag = (*f).wFormatTag;
+        let mask = if tag == 0xFFFE { (*f.cast::<WAVEFORMATEXTENSIBLE>()).dwChannelMask } else { 0 };
+        CoTaskMemFree(Some(f as *const _));
+        Ok(Some((n, mask)))
+    })();
+    match found {
+        Ok(Some((n, mask))) if (1..=8).contains(&n) => (n, if mask != 0 { mask } else { default_mask(n) }),
+        _ => (2, 3),
+    }
+}
+
+fn default_mask(n: u16) -> u32 {
+    match n {
+        1 => 0x4,
+        2 => 0x3,
+        4 => 0x33,
+        6 => 0x3F,
+        8 => 0x63F,
+        _ => (1u32 << n) - 1,
+    }
+}
+
+// Each channel's share of the left and the right (the channels come in the mask's order).
+fn fold_gains(n: u16, mask: u32) -> Vec<(f32, f32)> {
+    if n == 1 {
+        return vec![(1.0, 1.0)];
+    }
+    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let mut g = Vec::new();
+    for bit in 0..32 {
+        if mask & (1 << bit) == 0 {
+            continue;
+        }
+        g.push(match 1u32 << bit {
+            0x1 => (1.0, 0.0),            // front left
+            0x2 => (0.0, 1.0),            // front right
+            0x4 => (H, H),                // front centre
+            0x8 => (0.0, 0.0),            // low frequency (the speakers' own business)
+            0x10 | 0x200 => (H, 0.0),     // back / side left
+            0x20 | 0x400 => (0.0, H),     // back / side right
+            0x40 => (1.0, 0.0),           // front left of centre
+            0x80 => (0.0, 1.0),           // front right of centre
+            0x100 => (0.5, 0.5),          // back centre
+            _ => (0.0, 0.0),
+        });
+    }
+    g.resize(usize::from(n), (0.0, 0.0));
+    g
+}
+
 fn take_in(pid: u32, tx: &Sender<Vec<f32>>, stop: &AtomicBool, heard: &AtomicBool) -> Result<()> {
     unsafe {
         let params = AUDIOCLIENT_ACTIVATION_PARAMS {
@@ -312,17 +387,26 @@ fn take_in(pid: u32, tx: &Sender<Vec<f32>>, stop: &AtomicBool, heard: &AtomicBoo
         op.GetActivateResult(&mut hr, &mut unk)?;
         hr.ok()?;
         let client: IAudioClient = unk.ok_or_else(|| Error::from(E_FAIL))?.cast()?;
-        let fmt = WAVEFORMATEX {
-            wFormatTag: 3, // (WAVE_FORMAT_IEEE_FLOAT)
-            nChannels: 2,
-            nSamplesPerSec: RATE,
-            nAvgBytesPerSec: RATE * 8,
-            nBlockAlign: 8,
-            wBitsPerSample: 32,
-            cbSize: 0,
+        let (ch, mask) = layout_of(pid);
+        let gains = fold_gains(ch, mask);
+        let fmt = WAVEFORMATEXTENSIBLE {
+            Format: WAVEFORMATEX {
+                wFormatTag: 0xFFFE, // (WAVE_FORMAT_EXTENSIBLE)
+                nChannels: ch,
+                nSamplesPerSec: RATE,
+                nAvgBytesPerSec: RATE * 4 * u32::from(ch),
+                nBlockAlign: 4 * ch,
+                wBitsPerSample: 32,
+                cbSize: 22,
+            },
+            Samples: WAVEFORMATEXTENSIBLE_0 { wValidBitsPerSample: 32 },
+            dwChannelMask: mask,
+            // (KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)
+            SubFormat: windows::core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71),
         };
         let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &fmt, None)?;
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &fmt.Format, None)?;
+        bevy::log::info!("scripts: other apps' music: the app's output has {ch} channels (mask {mask:#x})");
         let ev = CreateEventW(None, false, false, None)?;
         client.SetEventHandle(ev)?;
         let cc: IAudioCaptureClient = client.GetService()?;
@@ -336,15 +420,25 @@ fn take_in(pid: u32, tx: &Sender<Vec<f32>>, stop: &AtomicBool, heard: &AtomicBoo
             while cc.GetNextPacketSize()? > 0 {
                 let (mut data, mut frames, mut f) = (std::ptr::null_mut(), 0u32, 0u32);
                 cc.GetBuffer(&mut data, &mut frames, &mut f, None, None)?;
-                let n = frames as usize * 2;
+                let n = frames as usize;
                 let block = if f & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                    vec![0.0; n]
+                    vec![0.0; n * 2]
                 } else {
-                    let s = std::slice::from_raw_parts(data as *const f32, n);
+                    let s = std::slice::from_raw_parts(data as *const f32, n * usize::from(ch));
                     if s.iter().any(|v| v.abs() > 1.0e-7) {
                         got = true;
                     }
-                    s.iter().map(|v| (v * raise).clamp(-4.0, 4.0)).collect()
+                    let mut out = Vec::with_capacity(n * 2);
+                    for frame in s.chunks_exact(usize::from(ch)) {
+                        let (mut l, mut r) = (0.0, 0.0);
+                        for (v, (gl, gr)) in frame.iter().zip(&gains) {
+                            l += v * gl;
+                            r += v * gr;
+                        }
+                        out.push((l * raise).clamp(-4.0, 4.0));
+                        out.push((r * raise).clamp(-4.0, 4.0));
+                    }
+                    out
                 };
                 cc.ReleaseBuffer(frames)?;
                 if tx.send(block).is_err() {

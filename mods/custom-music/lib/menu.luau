@@ -225,6 +225,15 @@ local function initColors()
         knobOn = tocolor(0x0D, 0x14, 0x1A),
         knobOff = tocolor(0xC3, 0xFD, 0xF9, 0x90),
     }
+    -- (a row that can't be used now: its switch faded, no glow)
+    C.switchDim = {
+        on = tocolor(0x74, 0xE6, 0xB4, 0x48),
+        offFill = tocolor(0x06, 0x17, 0x22, 0x90),
+        offLine = tocolor(0xC3, 0xFD, 0xF9, 0x30),
+        knobOn = tocolor(0x0D, 0x14, 0x1A, 0xC0),
+        knobOff = tocolor(0xC3, 0xFD, 0xF9, 0x38),
+        noGlow = true,
+    }
 end
 
 -- A box's outline, 1 unit wide.
@@ -2561,9 +2570,10 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
             local nameRoom = if value then w * 0.6 - px(30) else w - px(48)
             if item.kind == "toggle" then
                 local ok, on = pcall(item.get)
+                local dim = dimmed(item)
                 local sw = Switch.draw(tostring(list) .. ":" .. textOf(item), x + w - px(24), y + ROW_H / 2,
-                    ROW_H * 0.56, ok and on == true, C.switch)
-                if isSel then
+                    ROW_H * 0.56, ok and on == true, if dim then C.switchDim else C.switch)
+                if isSel and not dim then
                     switchPulse(x + w - px(24), y + ROW_H / 2, ROW_H * 0.56, sw)
                 end
                 nameRoom = w - px(48) - sw - px(12)
@@ -3268,18 +3278,30 @@ local function listIcon(x: number, y: number, s: number, color: number)
     end
 end
 
--- Other apps' music: a note with two sound waves going out to its right.
+-- Music apps: an app's window (its outline, its title bar) with a note playing in it.
 local function appsIcon(x: number, y: number, s: number, color: number)
-    local t = math.max(math.floor(s / 8), 2)
-    -- the note: its head bottom left, its stem up its right side, its flag over the top
-    local hs = math.floor(s * 0.38)
-    draw.rect(x, y + s - hs, hs, hs, color)
-    draw.rect(x + hs - t, y, t, s - hs + math.floor(hs / 2), color)
-    draw.rect(x + hs - t, y, math.floor(s * 0.3), t, color)
-    -- the waves: two bars of rising height, right of the note
-    local wx = x + math.floor(s * 0.62)
-    draw.rect(wx, y + math.floor(s * 0.38), t, math.floor(s * 0.36), color)
-    draw.rect(wx + t * 2, y + math.floor(s * 0.2), t, math.floor(s * 0.72), color)
+    local t = math.max(math.floor(s / 11), 1)
+    local h = math.floor(s * 0.86)
+    local wy = y + math.floor((s - h) / 2)
+    -- the window: its frame, a thicker title bar along its top
+    draw.rect(x, wy, s, t * 3, color)
+    draw.rect(x, wy + h - t, s, t, color)
+    draw.rect(x, wy, t, h, color)
+    draw.rect(x + s - t, wy, t, h, color)
+    -- the note inside: two heads joined by a beam over their stems
+    local top = wy + t * 3
+    local room = h - t * 4
+    local hs = math.max(math.floor(room * 0.3), 2)
+    local stem = math.max(t, 1)
+    local lx = x + math.floor(s * 0.28)
+    local rx = x + math.floor(s * 0.58)
+    local by = top + math.floor(room * 0.22)
+    local headY = top + room - hs - math.floor(room * 0.08)
+    draw.rect(lx - hs + stem, headY, hs, hs, color)
+    draw.rect(rx - hs + stem, headY - math.floor(room * 0.1), hs, hs, color)
+    draw.rect(lx, by + t, stem, headY - by, color)
+    draw.rect(rx, by, stem, headY - by - math.floor(room * 0.1) + t, color)
+    draw.rect(lx, by, rx - lx + stem, t * 2, color)
 end
 
 -- A page with a drawer side list (`side.drawer`): the page (its card, then a fold's bar and the rows it opens) against
