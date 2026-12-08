@@ -84,6 +84,9 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("playing", Ty::Bool),
             ("position", SECONDS),
             ("length", SECONDS),
+            ("inGame", Ty::Bool),
+            ("canSeek", Ty::Bool),
+            ("controls", Ty::Bool),
         ],
     ),
 ];
@@ -111,6 +114,7 @@ pub static SPECS: &[Spec] = &[
     spec("media.control", &[p("action", Ty::Enum(MEDIA_ACTIONS))], B, media_control),
     spec("media.seek", &[p("seconds", SECONDS)], B, media_seek),
     spec("music.quietGame", &[p("on", Ty::Bool)], B, quiet_game),
+    spec("media.listen", &[p("on", Ty::Bool), p("volume", Ty::Opt(&Ty::Number { min: 0.0, max: 1.0 }))], B, media_listen),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], B, capture_menu_keys),
     spec("isPlayStationController", &[], B, is_playstation_controller),
 ];
@@ -136,6 +140,9 @@ fn media_state(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
         ("playing", Some(NetValue::Bool(m.playing))),
         ("position", num(m.position.clamp(0.0, 1.0e5))),
         ("length", num(m.length.clamp(0.0, 1.0e5))),
+        ("inGame", Some(NetValue::Bool(m.in_game))),
+        ("canSeek", Some(NetValue::Bool(m.can_seek))),
+        ("controls", Some(NetValue::Bool(m.controls))),
     ]);
     Ok(vec![Ret::Value(v)])
 }
@@ -167,6 +174,22 @@ fn media_control(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
 fn media_seek(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let s = in_range("seconds", a.num(0).unwrap_or(0.0), 0.0, 1.0e5)?;
     media_press(ctx, MediaCommand::Seek(s))
+}
+
+// The Enhanced Menus game update: while on, the app playing (media.getState) is heard through the game: its sound
+// taken in and played as the music player's song (the game's music volume, its filters, the game's own music faded
+// under it), the app itself turned down to near silence meanwhile and put back after. Let go when the package stops.
+fn media_listen(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let volume = a.num(1).unwrap_or(1.0).clamp(0.0, 1.0) as f32;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if on {
+        w.game.listen.insert(ctx.package.clone(), volume);
+    } else {
+        w.game.listen.remove(&ctx.package);
+    }
+    Ok(vec![Ret::Bool(true)])
 }
 
 // The Enhanced Menus game update: while on, the game's own music (the menus' and a ride's) is faded out, as under a

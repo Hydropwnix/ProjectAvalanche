@@ -119,6 +119,12 @@ pub struct MediaView {
     pub playing: bool,
     pub position: f64,
     pub length: f64,
+    /// Its sound comes through the game now (`media.listen`): the game's music volume and filters on it.
+    pub in_game: bool,
+    /// Its place in the song can be moved (`media.seek`).
+    pub can_seek: bool,
+    /// Its controls answer through the system's media controls (else only the media keys reach it).
+    pub controls: bool,
 }
 
 /// (the Enhanced Menus game update) A press of another app's media controls.

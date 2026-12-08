@@ -1,5 +1,10 @@
 mod draw;
 mod level2;
+
+/// At the game's end: another app's sound let go and its volume put back (media.listen).
+pub(crate) fn media_let_go() {
+    level2::media::let_go();
+}
 pub use level2::ModSettings;
 pub use level2::files::PlayedSave;
 pub use notice::{NOTICE_EVENT, NOTICE_OK};
@@ -455,6 +460,7 @@ impl Effects<'_> {
         self.sounds.push(std::mem::take(&mut o.sounds));
         self.level2.player.take(std::mem::take(&mut o.music_player), self.audio, self.content);
         self.level2.media.take(std::mem::take(&mut o.media));
+        self.level2.media.listen(o.media_listen, self.audio);
         ssx_assets::musicbox::set_game_music_quiet(o.quiet_game);
         self.level2.career.take(&mut o.career);
         self.level2.files.take(std::mem::take(&mut o.files), self.content);

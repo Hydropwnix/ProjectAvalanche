@@ -250,6 +250,8 @@ pub struct Orders {
     pub media: Vec<state::MediaCommand>,
     /// A package has the game's own music quieted (`music.quietGame`: another app's music plays).
     pub quiet_game: bool,
+    /// Another app's sound through the game's music at this volume (`media.listen`), or none.
+    pub media_listen: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,6 +335,8 @@ pub struct GameState {
     pub(crate) front: Option<String>,
     /// The packages quieting the game's own music (`music.quietGame`).
     pub(crate) quiet: std::collections::BTreeSet<String>,
+    /// The packages taking another app's sound through the game, at their volume (`media.listen`).
+    pub(crate) listen: std::collections::BTreeMap<String, f32>,
 }
 
 #[derive(Default)]

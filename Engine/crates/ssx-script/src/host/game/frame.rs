@@ -261,6 +261,11 @@ impl ScriptHost {
             w.game.quiet.remove(&p);
         }
         orders.quiet_game = !w.game.quiet.is_empty();
+        let gone: Vec<String> = w.game.listen.keys().filter(|p| w.running(p).is_none()).cloned().collect();
+        for p in gone {
+            w.game.listen.remove(&p);
+        }
+        orders.media_listen = w.game.listen.values().next().copied();
         let markers = (w.game.markers.generation != generation_before).then(|| w.game.markers.list());
         Ok(FrameReport { orders, markers, skipped: w.game.skipped })
     }
