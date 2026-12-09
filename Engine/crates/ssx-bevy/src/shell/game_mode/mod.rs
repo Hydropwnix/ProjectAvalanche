@@ -440,6 +440,8 @@ const SKIP_INTROS_MOD: &str = "skip-intros";
 /// The Enhanced Menus mod (Skip Intros, Custom Event Menus, Hidden Maps and HD Icons in one): its presence turns on
 /// each of theirs.
 const ENHANCED_MENUS_MOD: &str = "enhanced-menus";
+/// The equipment icons the Enhanced Menus mod ships made beforehand (in its folder).
+const ICON_PACK: &str = "icons/hd-icons.pack";
 
 /// The mods Enhanced Menus took in (v3): what they stored and the player's files they kept carry over to it, once.
 #[cfg(feature = "scripts")]
@@ -506,6 +508,19 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     icons::set_enabled(mod_on(icons::MOD));
     if icons::enabled() {
         info!("mods: {} enabled: the equipment's icons are rendered from the 3-D models", icons::MOD);
+        // (the icons the mod ships made beforehand, unpacked into the baked icons once: shown from the first run)
+        let pack = mods
+            .iter()
+            .flat_map(|r| &r.mounted)
+            .filter(|m| m.name == ENHANCED_MENUS_MOD || m.name == icons::MOD)
+            .map(|m| {
+                ssx_assets::setup::app_dir()
+                    .join(ssx_assets::content::mods::MODS_DIR)
+                    .join(&m.folder)
+                    .join(ICON_PACK)
+            })
+            .find(|p| p.is_file());
+        icons::set_pack(pack);
     }
     let dlc = a.dlc_root.as_ref().map(|root| ssx_assets::content::GameContent::of(&a.big_root).mount_dlc(root));
     let id = profile::parse_id(a.profile.as_deref())?;

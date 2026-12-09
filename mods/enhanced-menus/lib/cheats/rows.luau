@@ -37,12 +37,6 @@ local ORDER = {
     "store.rarityFloor",
 }
 
--- (in the character select's order: Zoe first, Retro Eddie last; any other rider after them)
-local RIDER_ORDER = {
-    "zoe", "alex", "elise", "kaori", "tane", "moby", "mac", "psymon", "tyler", "griff", "eddie", "travis",
-    "dlczoe", "dlcelise", "dlckaori", "dlcmoby", "dlcmac", "dlcpsymon", "dlceddie",
-}
-
 local function seconds(s: number): string
     return if s < 60 then string.format("%d s", s) else string.format("%d:%02d", s // 60, s % 60)
 end
@@ -105,10 +99,15 @@ return function(settings)
         return if ok then p else nil
     end
 
+    -- A rider's id without its namespace and kind (`ssx:character/dlcmac` -> `dlcmac`).
+    local function shortId(r): string
+        return string.match(string.lower(r.id or ""), "([^/:]+)$") or ""
+    end
+
     -- Each word of a rider's name capitalised; a retro rider (`dlceddie` and the like) as "Retro Eddie".
     local function riderName(r): string
-        local shown = r.name or r.id
-        local base = string.match(string.lower(r.id or ""), "^dlc[_ ]?(%a+)$")
+        local shown = r.name or shortId(r)
+        local base = string.match(shortId(r), "^dlc[_ ]?(%a+)$")
         if base and not string.find(string.lower(shown), "retro") then
             shown = "retro " .. base
         end
@@ -117,35 +116,24 @@ return function(settings)
         end))
     end
 
-    local function place(r): number
-        local id = string.lower(r.id or "")
-        if id == "ty" then
-            id = "tyler"
-        end
-        return table.find(RIDER_ORDER, id) or (#RIDER_ORDER + 1)
-    end
-
     local function riders(): { any }
         local p = profile()
         if not p then
             return {}
         end
+        -- (alphabetical by the names shown: "Retro Eddie" after "Psymon")
         local list = table.clone(p.riders)
-        local at = {}
-        for i, r in ipairs(list) do
-            at[r] = i
+        local key = {}
+        for _, r in ipairs(list) do
+            key[r] = string.lower(riderName(r)) .. "|" .. shortId(r)
         end
         table.sort(list, function(a, b)
-            local pa, pb = place(a), place(b)
-            if pa ~= pb then
-                return pa < pb
-            end
-            return at[a] < at[b]
+            return key[a] < key[b]
         end)
         return list
     end
 
-    local levelPick = 1 -- 1 all riders, then the riders in the character select's order
+    local levelPick = 1 -- 1 all riders, then the riders in alphabetical order
 
     local function toggle(name: string, text: string, desc: string)
         return {

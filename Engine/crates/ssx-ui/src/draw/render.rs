@@ -1104,6 +1104,17 @@ impl Renderer {
                         keep_portrait(lib, player, child, &xf, alpha, start, out);
                         continue;
                     }
+                    // (a marker of the globe: moved to where the globe is this frame (fe::globe::markers))
+                    if let Some(index) = c.name.strip_prefix("globe_data_").and_then(|n| n.parse::<usize>().ok())
+                        && inst.name == "holder_0"
+                        && inst.parent.and_then(|p| player.get(p)).is_some_and(|o| o.name == "mcBillboardContainer")
+                        && let Some((dx, dy)) = crate::game::fe::globe::markers::moved(index)
+                    {
+                        // (the stage's pixels in the holder's units: twips)
+                        let xf = here.xf.mul(&Mat2d::translate(dx * 20.0, dy * 20.0));
+                        self.instance(lib, player, child, Inherited { xf, ..here }, out);
+                        continue;
+                    }
                     self.instance(lib, player, child, here, out);
                 }
                 while let Some((_, m)) = masks.pop() {

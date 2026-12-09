@@ -93,6 +93,7 @@ pub fn character_icon(fe: &FrontEnd, node: u32) -> String {
 
 pub(super) fn globe_data(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization) -> Value {
     let entries = entries(fe);
+    super::markers::published(&entries);
     let complete = loc.text("TXT_GLOBE_COMPLETE");
     let new_label = loc.text("TXT_GLOBE_INDICATOR_NEW");
     let campaign = fe.game_mode == 1;

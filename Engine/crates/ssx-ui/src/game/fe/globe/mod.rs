@@ -2,6 +2,7 @@ pub mod audio;
 pub mod clouds;
 pub mod levels;
 pub mod look;
+pub mod markers;
 pub mod nodes;
 pub mod panel;
 pub mod scene;

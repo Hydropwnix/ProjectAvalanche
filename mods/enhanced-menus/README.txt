@@ -1,5 +1,5 @@
 ==========================================================================================
-   ENHANCED MENUS  v3.0.1  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ENHANCED MENUS  v3.0.2  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Reworked menus with mouse and keyboard support, 3D riders, a shop, HD icons, a cheat menu, a
@@ -18,7 +18,8 @@ FEATURES
                      favourites, a loadout saved for each event type, sell items.
   Shop               Buy suits, boards, gear and mods by rarity; glowing board edges in any
                      colour; make your own boards from a PNG.
-  HD icons           Every suit, board and piece of gear rendered from its 3D model.
+  HD icons           Every suit, board and piece of gear rendered from its 3D model, all
+                     ready from the first start.
   Test Peak          The developers' unused test peak, in Explore -> Rockies.
 
   Cheat Menu (F1)    Set credits or make them infinite, unlimited rewinds, keep mods, unlimited
@@ -80,6 +81,10 @@ CREDITS
 
 CHANGES
 ------------------------------------------------------------------------------------------
+  v3.0.2  The HD icons come with the mod: all of them show from the first start, none
+          rendered while you play. The cheat menu's Rider Levels list has the retro riders
+          (named "Retro Eddie" and so on), all in alphabetical order. The globe's markers move
+          smoothly with the globe as it turns.
   v3.0.1  Clicking Shop again as it closes no longer freezes the equipment screen; ffmpeg
           downloads by itself for background videos (no install needed).
   v3.0.0  Cheat Menu, Custom Music Player and Custom Menu Background are now part of the mod,

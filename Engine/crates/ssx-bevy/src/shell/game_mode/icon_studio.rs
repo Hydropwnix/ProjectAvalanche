@@ -325,7 +325,7 @@ fn baked_dir(shell: &Shell) -> PathBuf {
     base.join(BAKED_DIR)
 }
 
-/// A PNG's pixels (the game's reader, for the menus' baked icons).
+/// A PNG's (or a shipped WebP's) pixels (the game's reader, for the menus' baked icons).
 fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let img = ::image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
@@ -416,7 +416,12 @@ fn bake_all(shell: &Shell) {
         }
     }
     info!("icon studio: baking: {} rendered icons, {} drawn, into {}", found.len(), DRAWN.len(), dir.display());
+    let pack = studio::pack();
     let spawned = std::thread::Builder::new().name("icons bake".into()).spawn(move || {
+        // (the icons the mod ships, first: from then on the menus show them at once, never rendered here)
+        if let Some(pack) = pack {
+            unpack_shipped(&dir, &pack);
+        }
         let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         let mut baked = 0;
         for (name, src) in found {
@@ -443,6 +448,76 @@ fn bake_all(shell: &Shell) {
     if let Err(e) = spawned {
         warn!("icon studio: baking: {e}");
     }
+}
+
+/// The pack's first line (the format), then each icon: its name's length (2 bytes, little-endian), its name, its
+/// picture's length (4 bytes) and its picture (a WebP of the baked size).
+const PACK_MAGIC: &[u8] = b"SSXICONPACK1\n";
+
+/// The icons the Enhanced Menus mod ships made beforehand (its `icons/hd-icons.pack`, made from the icons rendered as
+/// the menus render them): each one not baked here yet written to the baked folder as it is (a WebP), once a copy of
+/// the pack (a mark of its size and time left beside them). One baked here is kept: it's this game's own.
+fn unpack_shipped(dir: &std::path::Path, pack: &std::path::Path) {
+    let Ok(meta) = std::fs::metadata(pack) else { return };
+    let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let mark = dir.join(format!("pack-{}-{time}.done", meta.len()));
+    if mark.is_file() {
+        return;
+    }
+    let bytes = match std::fs::read(pack) {
+        Ok(b) => b,
+        Err(e) => return warn!("icon studio: the shipped icons: reading {}: {e}", pack.display()),
+    };
+    let Some(mut rest) = bytes.strip_prefix(PACK_MAGIC) else {
+        return warn!("icon studio: the shipped icons: {} isn't an icon pack", pack.display());
+    };
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return warn!("icon studio: the shipped icons: {}: {e}", dir.display());
+    }
+    let (mut written, mut kept) = (0, 0);
+    fn take<'a>(n: usize, rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let (a, b) = (rest.get(..n)?, rest.get(n..)?);
+        *rest = b;
+        Some(a)
+    }
+    while !rest.is_empty() {
+        let entry = (|| {
+            let len = u16::from_le_bytes(take(2, &mut rest)?.try_into().ok()?) as usize;
+            let name = std::str::from_utf8(take(len, &mut rest)?).ok()?.to_ascii_lowercase();
+            let len = u32::from_le_bytes(take(4, &mut rest)?.try_into().ok()?) as usize;
+            Some((name, take(len, &mut rest)?))
+        })();
+        let Some((name, picture)) = entry else {
+            return warn!("icon studio: the shipped icons: {} ends part way through an icon", pack.display());
+        };
+        // (a plain file name only)
+        if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
+            continue;
+        }
+        if studio::baked_file(&name).is_some() {
+            kept += 1;
+            continue;
+        }
+        // (written whole, then put in place: never read half written)
+        let file = dir.join(format!("{name}.webp"));
+        let part = dir.join(format!("{name}.webp.part"));
+        match std::fs::write(&part, &picture).and_then(|_| std::fs::rename(&part, &file)) {
+            Ok(()) => {
+                studio::mark_shipped(&name);
+                written += 1;
+            }
+            Err(e) => return warn!("icon studio: the shipped icons: writing {}: {e}", file.display()),
+        }
+    }
+    // (the mark of this pack only: an older pack's dropped)
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with("pack-") && n.ends_with(".done") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let _ = std::fs::write(&mark, b"");
+    info!("icon studio: the shipped icons: {written} unpacked, {kept} baked here already, from {}", pack.display());
 }
 
 fn cache_file(shell: &Shell, name: &str) -> PathBuf {
@@ -1123,6 +1198,11 @@ fn studio_system(
 fn start_load(st: &mut IconStudio, fe: &ssx_ui::game::fe::FrontEnd, shell: &Shell) -> Option<Ahead> {
     let mut read = 0;
     while let Some(name) = st.queue.pop_front() {
+        // (one queued to bake up front that the mod's shipped icons have since: not rendered)
+        if st.bake_only.contains(&name) && !st.urgent.contains(&name) && studio::baked_file(&name).is_some() {
+            st.bake_only.remove(&name);
+            continue;
+        }
         let file = cache_file(shell, &name);
         // (a few read from disk a frame, at most)
         if read >= 4 {

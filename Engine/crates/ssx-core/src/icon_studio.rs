@@ -127,29 +127,46 @@ pub fn take_bake_list() -> Vec<String> {
     std::mem::take(&mut BAKE_ALL.lock().unwrap_or_else(|e| e.into_inner()).1)
 }
 
-/// A PNG file's pixels: its width, height and RGBA (8 bits a channel), if it reads.
+/// A PNG's (or a shipped WebP's) pixels: its width, height and RGBA (8 bits a channel), if it reads.
 pub type Decode = fn(&[u8]) -> Option<(u32, u32, Vec<u8>)>;
 
 /// The baked icons' folder (in the mod's: `hd-icons/baked`) and how a picture of it is read (the game's PNG reader).
 static BAKED: Mutex<Option<(std::path::PathBuf, Decode)>> = Mutex::new(None);
-/// The icons baked (their names), as the folder had them and as baked since.
-static BAKED_NAMES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// The icons baked (their names, and whether the picture is a shipped WebP rather than a PNG baked here), as the
+/// folder had them and as baked since.
+static BAKED_NAMES: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+/// The Enhanced Menus mod's icons made beforehand (its `icons/hd-icons.pack`), if the mod's on and has them.
+static PACK: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// The icons made beforehand: the pack file the mod ships (set once, as the mods are mounted).
+pub fn set_pack(file: Option<std::path::PathBuf>) {
+    *PACK.lock().unwrap_or_else(|e| e.into_inner()) = file;
+}
+
+pub fn pack() -> Option<std::path::PathBuf> {
+    PACK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 /// The baked icons (the HD Icons mod): the icons rendered from the 3-D models kept in the mod's own folder, one PNG an
 /// icon (by its name), loaded in the originals' places as the menus load them: never the game's picture first, never
 /// rendered again.
 pub fn set_baked(dir: std::path::PathBuf, decode: Decode) {
-    let names: HashSet<String> = std::fs::read_dir(&dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| {
-                    let p = e.path();
-                    let png = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"));
-                    png.then(|| p.file_stem().and_then(|s| s.to_str()).map(str::to_ascii_lowercase)).flatten()
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // (a PNG baked here before a WebP shipped with the mod, when both are there)
+    let mut names = std::collections::HashMap::new();
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let Some(ext) = p.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase) else { continue };
+        let Some(name) = p.file_stem().and_then(|s| s.to_str()).map(str::to_ascii_lowercase) else { continue };
+        match ext.as_str() {
+            "png" => {
+                names.insert(name, false);
+            }
+            "webp" => {
+                names.entry(name).or_insert(true);
+            }
+            _ => {}
+        }
+    }
     *BAKED_NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some(names);
     *BAKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((dir, decode));
 }
@@ -157,19 +174,23 @@ pub fn set_baked(dir: std::path::PathBuf, decode: Decode) {
 /// An icon baked since (its picture written to the folder).
 pub fn mark_baked(name: &str) {
     if let Some(n) = BAKED_NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        n.insert(name.to_ascii_lowercase());
+        n.insert(name.to_ascii_lowercase(), false);
+    }
+}
+
+/// An icon shipped with the mod, unpacked since (its WebP written to the folder; one baked here kept before it).
+pub fn mark_shipped(name: &str) {
+    if let Some(n) = BAKED_NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        n.entry(name.to_ascii_lowercase()).or_insert(true);
     }
 }
 
 /// The icon's baked picture's file, if it's baked.
 pub fn baked_file(name: &str) -> Option<std::path::PathBuf> {
-    let known = BAKED_NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|n| n.contains(name));
-    if !known {
-        return None;
-    }
+    let webp = *BAKED_NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(name)?;
     let g = BAKED.lock().unwrap_or_else(|e| e.into_inner());
     let (dir, _) = g.as_ref()?;
-    Some(dir.join(format!("{name}.png")))
+    Some(dir.join(format!("{name}.{}", if webp { "webp" } else { "png" })))
 }
 
 /// The icon's baked picture, read, if it's baked (and the mod's on).
