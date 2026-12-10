@@ -526,8 +526,14 @@ impl GameUi {
             self.pointer.click = None;
             self.pointer.slot = None;
             if left_down {
-                self.pointer.note("pointer: a click on the shop button".into());
-                self.fe_call(|fe, _| super::fe::equipment::open_shop(fe));
+                // (not while the menus are still changing over from the rider list: the keys and the pad can't choose
+                // then either)
+                if self.fe.as_ref().is_some_and(super::fe::equipment::mouse_may_choose) {
+                    self.pointer.note("pointer: a click on the shop button".into());
+                    self.fe_call(|fe, _| super::fe::equipment::open_shop(fe));
+                } else {
+                    self.pointer.note("pointer: a click on the shop button, the menus not taking choices yet: none".into());
+                }
             }
             if left_up {
                 cx.vm.pointer_event(PointerEvent::Button { down: false });

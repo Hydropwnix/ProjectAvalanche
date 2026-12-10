@@ -107,6 +107,9 @@ pub struct Equipment {
     ready_at: Option<f64>,
     /// The Custom Event Menus mod: the shop's window opened again (not shown by the menus the times before): how often.
     shop_retries: u8,
+    /// The Custom Event Menus mod: when (`fe.time`) a rider was last picked (the menus then change over from the rider
+    /// list to the options, taking no choices till they're done).
+    rider_picked_at: Option<f64>,
     shop_opened_at: Option<f64>,
     shop_unseen_at: Option<f64>,
 }
@@ -677,6 +680,7 @@ pub fn select(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
     equip_entry(fe, env, &item);
     fe.equipment.score = env.values.int(0x6C);
     if fe.equipment.category == 0 {
+        fe.equipment.rider_picked_at = Some(fe.time);
         if fe.equipment.drop == crate::game::fe::globe::TUTORIAL_DROPS[0] {
             let mut inv = inv(fe);
             for (kind, key) in [(1, TUTORIAL_ITEMS[0]), (2, TUTORIAL_ITEMS[1])] {
@@ -933,6 +937,17 @@ fn shop_reachable(fe: &FrontEnd) -> bool {
     ssx_core::rider_showcase::enabled()
         && fe.screen == screens::id::EQUIPMENT
         && matches!(fe.equipment.state, state::READY | state::READY_CATEGORY)
+}
+
+/// How long after a rider's picked the menus take no choices (seconds): they change over from the rider list to the
+/// options (measured: their first answer to a press about 1.2 s after), and a mouse click choosing then (the shop
+/// button, which the mouse reaches straight away) waits as the keys and the pad do.
+const MOUSE_WAIT_AFTER_RIDER_SECS: f64 = 1.4;
+
+/// Whether the mouse may choose on the equipment screen's options yet (not while the menus are still changing over
+/// to them from the rider list).
+pub fn mouse_may_choose(fe: &FrontEnd) -> bool {
+    fe.equipment.rider_picked_at.is_none_or(|t| fe.time - t >= MOUSE_WAIT_AFTER_RIDER_SECS)
 }
 
 /// The shop chosen (A, or a click): its window opened (next update).
