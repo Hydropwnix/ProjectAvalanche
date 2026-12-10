@@ -2678,16 +2678,18 @@ fn scroll_arrows(r: RectF, alpha: f32, scale: f32, out: &mut Vec<Command>) {
         return;
     }
     let glow = LIST_SCROLL.lock().ok().and_then(|s| *s).map(|(dir, at)| {
+        // (lit at once, fading out gently: eased out)
         let t = (at.elapsed().as_secs_f32() / ARROW_GLOW_SECS).clamp(0.0, 1.0);
-        (dir, 1.0 - t * t * (3.0 - 2.0 * t))
+        (dir, (1.0 - t).powi(3))
     });
     let _ = scale;
     let (w, h, m) = arrow_size((r.y1 - r.y0).abs());
     // (level with the middle of the cards either side)
     let mid = f32::from_bits(ARROW_MID_Y.load(std::sync::atomic::Ordering::Relaxed));
     let cy = if mid > r.y0 && mid < r.y1 { mid } else { (r.y0 + r.y1) * 0.5 };
-    // (close beside the card's edge)
-    let gap = m + w * 0.5;
+    // (in the middle of the room between the card's edge and the cards beside it)
+    let card_gap = f32::from_bits(ARROW_CARD_GAP.load(std::sync::atomic::Ordering::Relaxed));
+    let gap = m + w * 0.5 + if card_gap.is_finite() { card_gap.min(4.0 * m) * 0.5 } else { 0.0 };
     let tri = |out: &mut Vec<Command>, dir: f32, cx: f32, grow: f32, colour: [f32; 3], a: f32| {
         let (hw, hh) = (w * 0.5 * grow, h * 0.5 * grow);
         let mut mesh = Mesh::default();
@@ -2705,16 +2707,88 @@ fn scroll_arrows(r: RectF, alpha: f32, scale: f32, out: &mut Vec<Command>) {
     for (dir, cx) in [(-1.0f32, r.x0 - gap), (1.0, r.x1 + gap)] {
         // (the list moving one way, the arrow on the other side lights: the side the cards come in from)
         let lit = glow.filter(|g| f32::from(g.0) == -dir).map_or(0.0, |g| g.1);
-        // (its glow: soft layers growing out from it)
+        // (nudged out a little the way the list moves, easing back)
+        let cx = cx + dir * w * 0.3 * lit;
+        // (its glow: the arrow's own shape blurred, a soft light hugging its edges and fading out close round it,
+        // clear of the card beside it)
         if lit > 0.001 {
-            for i in (1..=6).rev() {
-                let grow = 1.0 + i as f32 * 0.16;
-                tri(out, dir, cx, grow, CARD_GLOW, 0.16 * lit * alpha * (1.0 - i as f32 / 7.0));
-            }
+            let grow = 1.0 + 0.12 * lit;
+            let (hw, hh) = (w * 0.5 * grow, h * 0.5 * grow);
+            let corners = [[cx + dir * hw, cy], [cx - dir * hw, cy - hh], [cx - dir * hw, cy + hh]];
+            soft_polygon(out, &corners, h * 0.42, CARD_GLOW, 0.85 * lit * alpha);
         }
         let k = ARROW_REST + (1.0 - ARROW_REST) * lit;
         let colour: [f32; 3] = std::array::from_fn(|c| PLAIN_EDGE[c] + (CARD_EDGE[c] - PLAIN_EDGE[c]) * lit);
-        tri(out, dir, cx, 1.0, colour, k * alpha);
+        tri(out, dir, cx, 1.0 + 0.12 * lit, colour, k * alpha);
+    }
+}
+
+/// A convex polygon's glow (`corners` in either turn): filled, and a soft edge `reach` wide out round it that fades
+/// smoothly to nothing (each side one gradient across it, each corner one round it: no steps, seams or overlaps).
+fn soft_polygon(out: &mut Vec<Command>, corners: &[[f32; 2]], reach: f32, colour: [f32; 3], a: f32) {
+    let n = corners.len();
+    if n < 3 || reach <= 0.0 || a <= 0.001 {
+        return;
+    }
+    let g = |f: f32| [colour[0], colour[1], colour[2], a * f];
+    // (its fall-off: eased, as a blur's is)
+    let stops = vec![(0.0, g(1.0)), (0.2, g(0.66)), (0.45, g(0.32)), (0.7, g(0.1)), (1.0, g(0.0))];
+    // (which way round its corners go: its sides' outward normals from that)
+    let area: f32 =
+        (0..n).map(|i| corners[i][0] * corners[(i + 1) % n][1] - corners[(i + 1) % n][0] * corners[i][1]).sum();
+    let turn = if area >= 0.0 { 1.0 } else { -1.0 };
+    let normal = |i: usize| {
+        let (p, q) = (corners[i], corners[(i + 1) % n]);
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        [turn * dy / len, -turn * dx / len]
+    };
+    // the inside: solid
+    let mut fill = Mesh::default();
+    fill.vertices.extend(corners.iter().copied());
+    for i in 1..n as u32 - 1 {
+        fill.indices.extend([0, i, i + 1]);
+    }
+    out.push(Command::Draw(DrawItem {
+        mesh: Arc::new(fill),
+        paint: Paint::Solid(g(1.0)),
+        transform: Mat2d::IDENTITY,
+        cxform: Cxform::IDENTITY,
+        blend: BlendMode::Normal,
+    }));
+    let k = reach / 32768.0;
+    for i in 0..n {
+        let (p, q) = (corners[i], corners[(i + 1) % n]);
+        let u = normal(i);
+        // the side: a strip out from it, its gradient across it
+        let mut m = Mesh::default();
+        m.vertices.extend([p, q, [q[0] + u[0] * reach, q[1] + u[1] * reach], [p[0] + u[0] * reach, p[1] + u[1] * reach]]);
+        m.indices.extend([0, 1, 2, 0, 2, 3]);
+        let mid = [(p[0] + q[0]) * 0.5 + u[0] * reach * 0.5, (p[1] + q[1]) * 0.5 + u[1] * reach * 0.5];
+        let matrix = Mat2d { a: u[0] * k, b: u[1] * k, c: -u[1] * k, d: u[0] * k, tx: mid[0], ty: mid[1] };
+        gradient_mesh(out, m, shape::GradientKind::Linear, matrix, stops.clone());
+        // the corner at its end: round, from this side's normal to the next's
+        let v = normal((i + 1) % n);
+        let (a0, mut a1) = (u[1].atan2(u[0]), v[1].atan2(v[0]));
+        let sweep = {
+            let tau = std::f32::consts::TAU;
+            while (a1 - a0) * turn < 0.0 {
+                a1 += turn * tau;
+            }
+            a1 - a0
+        };
+        const STEPS: u32 = 16;
+        let mut c = Mesh::default();
+        c.vertices.push(q);
+        for s in 0..=STEPS {
+            let t = a0 + sweep * s as f32 / STEPS as f32;
+            c.vertices.push([q[0] + t.cos() * reach, q[1] + t.sin() * reach]);
+        }
+        for s in 0..STEPS {
+            c.indices.extend([0, s + 1, s + 2]);
+        }
+        let matrix = Mat2d::translate(q[0], q[1]).mul(&Mat2d::scale(reach / 16384.0, reach / 16384.0));
+        gradient_mesh(out, c, shape::GradientKind::Radial, matrix, stops.clone());
     }
 }
 
@@ -6103,6 +6177,7 @@ fn gear_layout(lib: &Library, player: &Player, stage: &Mat2d) {
         if let Ok(mut b) = EVENT_BACKING.lock() {
             *b = event_backing;
         }
+        SHOP_WINDOW_DRAWN.store(panel_open, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut b) = SHOP_BUTTON.lock() {
             *b = shop_rect.filter(|_| !panel_open && !held).map(|rect| ShopButton {
                 rect,
@@ -6962,6 +7037,9 @@ static BLANKS: std::sync::Mutex<Vec<[f32; 5]>> = std::sync::Mutex::new(Vec::new(
 const BLANK_FILL: [f32; 3] = [0.05, 0.16, 0.18];
 /// The rider list's plain cards' middle, top to bottom (window pixels): the scroll arrows are level with it.
 static ARROW_MID_Y: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The gap between two of the rider list's cards (window pixels): the scroll arrows sit in the middle of the room
+/// between the highlighted card and the cards beside it (their own room plus that gap).
+static ARROW_CARD_GAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// That plain copy is being drawn now (none of the highlighted card's changes apply to it).
 static GHOSTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -8422,6 +8500,8 @@ pub fn relayout_rider_list(lib: &Library, player: &mut Player, viewport: (u32, u
         if let Some(from_menu) = to_menu.inverse() {
             let (_, mid) = from_menu.apply(first, (y0 + y1) * 0.5);
             ARROW_MID_Y.store(mid.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            let gap_px = gap / to_menu.a.abs().max(1e-6);
+            ARROW_CARD_GAP.store(gap_px.max(0.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
     }
     // The highlighted card drawn over the others (a card leaving it slides out from behind it, never seen over it):
@@ -9060,6 +9140,13 @@ static GEAR_SHRUNK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 /// The Custom Event Menus mod: the options all back (the shop button drawn, as solid as it gets) and no window opening
 /// or shutting: the shop can open (opened as the menus still bring the options back, their screen is left half way).
+/// The suit window (the shop's, open) shown by the menus, as the options were last laid out.
+static SHOP_WINDOW_DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn shop_window_drawn() -> bool {
+    SHOP_WINDOW_DRAWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn shop_settled() -> bool {
     shop_button().is_some_and(|b| b.alpha >= 0.98) && window_still()
 }

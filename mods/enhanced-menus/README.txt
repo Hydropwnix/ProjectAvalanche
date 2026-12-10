@@ -84,7 +84,10 @@ CHANGES
   v3.0.2  The HD icons come with the mod: all of them show from the first start, none
           rendered while you play. The cheat menu's Rider Levels list has the retro riders
           (named "Retro Eddie" and so on), all in alphabetical order. The globe's markers move
-          smoothly with the globe as it turns.
+          smoothly with the globe as it turns; the character select's arrows sit in the middle
+          of the gaps beside the 3D view, with a soft glow as the list moves.
+          Clicking Shop just after picking a rider no longer leaves the shop and the options
+          stuck (the shop opens once the menus are ready).
   v3.0.1  Clicking Shop again as it closes no longer freezes the equipment screen; ffmpeg
           downloads by itself for background videos (no install needed).
   v3.0.0  Cheat Menu, Custom Music Player and Custom Menu Background are now part of the mod,

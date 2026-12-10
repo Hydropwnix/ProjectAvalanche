@@ -37,7 +37,8 @@ pub(super) fn published(entries: &[GlobeEntry]) {
     }
 }
 
-/// The globe as drawn this frame.
+/// The globe as drawn this frame: taken with the globe's frame (the drawn globe's scene, not the one the menus'
+/// update after it moves on to, a frame ahead).
 pub fn now(entries: &[GlobeEntry]) {
     if let Ok(mut m) = MARKERS.lock() {
         m.now = entries.iter().map(|e| marker(e, false)).collect();

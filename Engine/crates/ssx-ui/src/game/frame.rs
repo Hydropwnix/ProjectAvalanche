@@ -81,9 +81,6 @@ impl GameUi {
         if let Some(dt) = scene {
             self.fe_call(|fe, env| fe::globe::scene_update(fe, env, dt));
         }
-        // (the globe's markers drawn where the globe is this frame: fe::globe::markers)
-        let entries = self.fe.as_ref().map(fe::globe::entries).unwrap_or_default();
-        fe::globe::markers::now(&entries);
     }
 
     pub fn take_stops(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player) {

@@ -102,6 +102,13 @@ pub struct Equipment {
     /// The Custom Event Menus mod: the shop asked open (or shut) while the menus still move (the options coming back,
     /// a window opening or shutting): since then (`fe.time`), held till they're still.
     shop_held: Option<f64>,
+    /// The Custom Event Menus mod: since when (`fe.time`) the options have been up (the screen ready), and, the shop's
+    /// window open, since when, and since when the menus haven't been showing it.
+    ready_at: Option<f64>,
+    /// The Custom Event Menus mod: the shop's window opened again (not shown by the menus the times before): how often.
+    shop_retries: u8,
+    shop_opened_at: Option<f64>,
+    shop_unseen_at: Option<f64>,
 }
 
 /// The Custom Event Menus mod: the shop's window: the kind it lists (0 suits, 1 boards, 2 gear, 3 mods) at a rarity
@@ -934,6 +941,7 @@ pub fn open_shop(fe: &mut FrontEnd) {
         return;
     }
     fe.play_sound(2);
+    fe.equipment.shop_retries = 0;
     fe.equipment.shop_presses.push(ShopPress::Open);
 }
 
@@ -3102,6 +3110,66 @@ fn shop_purchase_named(
     }
 }
 
+/// How long the options must have been up before the shop opens (seconds).
+const SHOP_READY_SECS: f64 = 0.25;
+/// The shop's window open without the menus showing it (opened as they were still changing their own state, which
+/// they then kept: the game sure it's open, the options and the shop button dead): this long after it opened, and
+/// unshown for a while together (not a frame's gap), shut again (seconds) and, a few times, opened again (once they've
+/// settled it shows); then left shut, the options working.
+const SHOP_UNSEEN_AFTER_SECS: f64 = 0.5;
+const SHOP_UNSEEN_FOR_SECS: f64 = 0.35;
+const SHOP_RETRIES: u8 = 5;
+
+fn options_settled(fe: &FrontEnd) -> bool {
+    fe.equipment.ready_at.is_some_and(|t| fe.time - t >= SHOP_READY_SECS)
+}
+
+/// The options' time up kept; and the shop's window open while the menus don't show it (opened as they changed their
+/// own state, say): shut, so the options (and the shop button) work again, not left waiting on a window not there.
+fn shop_watch(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let now = fe.time;
+    let eq = &mut fe.equipment;
+    if fe.screen == screens::id::EQUIPMENT && matches!(eq.state, state::READY | state::READY_CATEGORY) {
+        eq.ready_at.get_or_insert(now);
+    } else {
+        eq.ready_at = None;
+    }
+    if !shop_window_open(fe) {
+        let eq = &mut fe.equipment;
+        (eq.shop_opened_at, eq.shop_unseen_at) = (None, None);
+        return;
+    }
+    let shown = crate::render::shop_window_drawn();
+    let eq = &mut fe.equipment;
+    let opened = *eq.shop_opened_at.get_or_insert(now);
+    if shown {
+        eq.shop_unseen_at = None;
+        eq.shop_retries = 0;
+        return;
+    }
+    let unseen = *eq.shop_unseen_at.get_or_insert(now);
+    if now - opened >= SHOP_UNSEEN_AFTER_SECS && now - unseen >= SHOP_UNSEEN_FOR_SECS {
+        let again = fe.equipment.shop_retries < SHOP_RETRIES;
+        fe.note(format!(
+            "equipment: the shop's window open but not shown by the menus: shut{}",
+            if again { ", to be opened again" } else { "" }
+        ));
+        // (quietly: no shutting sound)
+        let sounds = fe.ui_sounds.len();
+        shop_close(fe, env);
+        fe.ui_sounds.truncate(sounds);
+        let eq = &mut fe.equipment;
+        (eq.shop_opened_at, eq.shop_unseen_at) = (None, None);
+        if again {
+            eq.shop_retries += 1;
+            eq.shop_presses.push(ShopPress::Open);
+        } else {
+            eq.shop_retries = 0;
+            set_shop_focus(fe, false);
+        }
+    }
+}
+
 /// The shop's buttons pressed since the last update (they need the menus' text and values).
 fn shop_presses(fe: &mut FrontEnd, env: &mut FeEnv) {
     let mut held = Vec::new();
@@ -3109,7 +3177,7 @@ fn shop_presses(fe: &mut FrontEnd, env: &mut FeEnv) {
         // (opened or shut as the menus still move (clicked again as it shuts, say): held till they're still, or a
         // while at most (nothing drawn, say); the menus' screen would be left half way, the options gone)
         let still = match press {
-            ShopPress::Open => crate::render::shop_settled(),
+            ShopPress::Open => crate::render::shop_settled() && options_settled(fe),
             ShopPress::Close => crate::render::window_still(),
             _ => true,
         };
@@ -3366,6 +3434,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     if std::mem::take(&mut fe.equipment.favourite_press) {
         actions::toggle_favourite(fe, env);
     }
+    shop_watch(fe, env);
     shop_presses(fe, env);
     custom_board_watch(fe, env);
     custom_suit_watch(fe, env);

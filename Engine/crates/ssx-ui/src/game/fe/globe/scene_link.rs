@@ -415,6 +415,8 @@ impl FrontEnd {
     }
 
     pub fn globe_frame(&self, aspect: f32) -> Option<super::scene::GlobeFrame> {
+        // (the globe's markers drawn where the globe is in the frame drawn: taken with it (fe::globe::markers))
+        super::markers::now(&entries(self));
         if !self.scene_made {
             return None;
         }
