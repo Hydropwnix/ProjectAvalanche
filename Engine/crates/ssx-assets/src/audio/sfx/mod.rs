@@ -597,11 +597,11 @@ impl SfxEngine {
             if let Some(on) = ducker {
                 r.inputs.music_ducker(on);
             }
-            // PORT(choice): for music mods — while a client script's song plays the remix is held off (`remix_setting`
-            // false), since the remix patches re-mix the level's own stems and doubled the song when Super Tricky ended
-            // (PR #53's report); the game ships no script songs, so the executable has no case to compare with (the mod
-            // music contract).
-            r.remix_setting = self.settings.get(settings::MUSIC_REMIX) != 0 && !self.script_song;
+            // PORT(choice): for music mods — a client script's song is remixed (Harmony) as the game's songs are. It was
+            // held off while the song came out at about twice its level when an effect ended (PR #53's report): the
+            // music bus's compressor, let go by the effect's silence. A script's song takes a fixed gain there now
+            // (`Graph::script_song`), so it comes back at its own level.
+            r.remix_setting = self.settings.get(settings::MUSIC_REMIX) != 0;
         }
         let ms = self.aems.now_ms;
         for text in self.tricky.log.drain(..) {

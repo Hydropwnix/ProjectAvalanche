@@ -108,8 +108,14 @@ function C.musicPlayer(cmd: string, a: string?, b: string?, c: string?)
         if not music.seek(math.max(secs, 0)) then
             error("the song can't be moved through now", 2)
         end
+    elseif cmd == "menuMusic" then
+        -- The game's own menu music on or off (off: none of it in the menus, your songs only). Needs the Enhanced
+        -- Menus game update's music.setGameMenuMusic; without it the game's music plays whenever none of yours does.
+        local set = (music :: any).setGameMenuMusic
+        if set then
+            pcall(set, a ~= "off")
+        end
     end
-    -- ("menuMusic": the game's own music plays in the menus whenever none of yours does; nothing to switch)
 end
 
 function C.musicVolume(v: number)

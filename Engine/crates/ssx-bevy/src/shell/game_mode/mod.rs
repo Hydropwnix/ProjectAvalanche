@@ -583,6 +583,13 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             })
             .collect(),
     };
+    // PORT(choice): with a mod's scripts to run, the game's own menu music is held silent till they have said whether
+    // they want it (`music.setGameMenuMusic`: a music player's Menu Music switched off); otherwise it would play for
+    // the moments before their first frame. The Enhanced Menus game update's.
+    #[cfg(feature = "scripts")]
+    if !scripts.packages.is_empty() {
+        ssx_assets::musicbox::hold_game_menu_music();
+    }
     crate::render::fx_states::init(&a.big_root);
     let (mut game, mut scene) = boot_ui(&a.big_root, lang, a.classic_front_end, a.window.expected_display())?;
     // PORT(choice): a PC start has no launch data (the Xbox's `XamLoaderGetLaunchData`, which 0x82366560 reads and the
@@ -602,6 +609,11 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     if fe.boot.skip_intros {
         ssx_ui::game::fe::boot::startup_cover();
         info!("mods: {SKIP_INTROS_MOD} enabled: the logo movie, the start screen and the autosave notice are skipped");
+        // the logo intro in place of the startup's black (drawn in the scripts' overlay, so only with their host)
+        #[cfg(feature = "scripts")]
+        if !scripts.packages.is_empty() {
+            crate::ui::intro::start();
+        }
     }
     ssx_ui::game::fe::ava::options::reload(&mut fe);
     fe.range_movies = a.range_movies;
@@ -926,6 +938,9 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         )
         .add_systems(Update, (take_view_distance, take_graphics, take_perf_overlay).after(shell_step))
         .add_systems(Update, ui_reboot.after(shell_step))
+        .add_systems(Update, window::window_icon)
+        .init_resource::<crate::ui::intro::IntroOverlay>()
+        .add_systems(Update, crate::ui::intro::intro_frame)
         .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end })
         .init_resource::<showcase::ShowcaseState>()
         .add_systems(Update, showcase::showcase_system.after(shell_step));

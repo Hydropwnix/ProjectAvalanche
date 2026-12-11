@@ -1155,8 +1155,13 @@ fn load_and_spawn(
     }
     let light = state.light.get_or_insert_with(|| GameLightAssets::viewer(&mut assets.images)).clone();
     // (one rider put in the world a frame: each sends its meshes and pictures to the GPU, so they're spread out)
+    // (none while the logo intro is on the screen: a rider's custom suit is drawn and its pictures sent on this
+    // thread, and the intro's snow would stutter; they wait, loaded, and go in once it is over)
     let mut spawned = 0;
     for i in 0..n {
+        if crate::ui::intro::active() {
+            break;
+        }
         if spawned > 0 {
             break;
         }

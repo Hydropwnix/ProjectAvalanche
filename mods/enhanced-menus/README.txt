@@ -88,6 +88,8 @@ CHANGES
           of the gaps beside the 3D view, with a soft glow as the list moves.
           Clicking Shop just after picking a rider no longer leaves the shop and the options
           stuck: the mouse waits for the menus as the keys and the pad do.
+          Your songs in a run follow the game's Harmony effects as its own do (big airs,
+          rewinds, Tricky and so on), with Music Remix on in the game's options.
   v3.0.1  Clicking Shop again as it closes no longer freezes the equipment screen; ffmpeg
           downloads by itself for background videos (no install needed).
   v3.0.0  Cheat Menu, Custom Music Player and Custom Menu Background are now part of the mod,

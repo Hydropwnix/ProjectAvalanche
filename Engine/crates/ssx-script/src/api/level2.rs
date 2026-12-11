@@ -92,6 +92,7 @@ pub static SPECS: &[Spec] = &[
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
+    spec("music.setGameMenuMusic", &[p("on", Ty::Bool)], B, set_game_menu_music),
     spec("draw.toFront", &[], B, to_front),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], B, capture_menu_keys),
     spec("isPlayStationController", &[], B, is_playstation_controller),
@@ -115,6 +116,21 @@ fn hide_game_card(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
         w.game.song_card.insert(ctx.package.clone());
     } else {
         w.game.song_card.remove(&ctx.package);
+    }
+    Ok(vec![Ret::Bool(true)])
+}
+
+// The Enhanced Menus game update, for a mod's music player: off, the game's own menu music is silent in the menus (its
+// songs play there instead, with none of the game's between them or before the first). On again when the package
+// stops.
+fn set_game_menu_music(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if on {
+        w.game.menu_music_off.remove(&ctx.package);
+    } else {
+        w.game.menu_music_off.insert(ctx.package.clone());
     }
     Ok(vec![Ret::Bool(true)])
 }

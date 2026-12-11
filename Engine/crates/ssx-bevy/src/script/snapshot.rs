@@ -394,6 +394,11 @@ pub(super) fn keys(
             }
         }
     }
+    // (the logo intro locks the input till its wipe is half done: presses then are dropped, releases kept)
+    let locked = crate::ui::intro::input_locked();
+    if locked {
+        notches = 0;
+    }
     for _ in 0..notches.unsigned_abs().min(16) {
         let name = if notches > 0 { "wheel_up" } else { "wheel_dn" };
         inbox.push_key(name, true);
@@ -404,7 +409,7 @@ pub(super) fn keys(
             continue;
         };
         match e.state {
-            ButtonState::Pressed if !e.repeat && inbox.held.insert(name) => inbox.push_key(name, true),
+            ButtonState::Pressed if !e.repeat && !locked && inbox.held.insert(name) => inbox.push_key(name, true),
             ButtonState::Released if inbox.held.remove(name) => inbox.push_key(name, false),
             _ => {}
         }
@@ -415,7 +420,7 @@ pub(super) fn keys(
         let Some(&(_, name)) = PAD_BUTTONS.iter().find(|(b, _)| *b == e.button) else { continue };
         let key = (e.entity, e.button);
         let was = inbox.pad_buttons.contains(&key);
-        if !was && e.value >= BUTTON_PRESS {
+        if !was && !locked && e.value >= BUTTON_PRESS {
             inbox.pad_buttons.insert(key);
             inbox.press(name, true);
         } else if was && e.value <= BUTTON_RELEASE {
@@ -436,7 +441,7 @@ pub(super) fn keys(
         let mut changes = Vec::new();
         for (k, v) in values.into_iter().enumerate() {
             let on = if dirs[k] { v > STICK_RELEASE } else { v >= STICK_PRESS };
-            if on != dirs[k] {
+            if on != dirs[k] && !(on && locked) {
                 dirs[k] = on;
                 changes.push((STICK_KEYS[k], on));
             }

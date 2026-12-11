@@ -205,7 +205,8 @@ pub(super) fn shell_input(
         text.typed.clear();
         text.ime.clear();
     }
-    if !s.started || level.is_some_and(|l| l.takes_input()) {
+    // (none while the logo intro has the screen, till its avalanche covers it)
+    if !s.started || level.is_some_and(|l| l.takes_input()) || crate::ui::intro::input_locked() {
         return;
     }
     let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
@@ -810,7 +811,13 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         }
         let now_ms = s.host.time * 1000.0;
         for p in posts {
-            audio.ui_post(p.id, p.delay_ms, now_ms);
+            if !crate::ui::intro::holds_post(p.id) {
+                audio.ui_post(p.id, p.delay_ms, now_ms);
+            }
+        }
+        // (the globe's whoosh, kept back for the logo intro's avalanche)
+        if let Some(id) = crate::ui::intro::released_post() {
+            audio.ui_post(id, 0.0, now_ms);
         }
         use ssx_ui::game::fe::FeMessage;
         for m in messages {

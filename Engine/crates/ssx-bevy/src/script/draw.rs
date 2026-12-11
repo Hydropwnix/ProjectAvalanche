@@ -200,6 +200,7 @@ pub(super) fn overlay(
     scene: Res<super::markers::MarkerScene>,
     mut ui: Option<ResMut<UiScene>>,
     cameras: Query<(&Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
+    intro: Option<Res<crate::ui::intro::IntroOverlay>>,
 ) {
     let ui = ui.as_deref_mut().and_then(UiScene::state);
     let p = &mut *pool;
@@ -244,13 +245,27 @@ pub(super) fn overlay(
     let mut pictures = Vec::new();
     draws.extend(list.iter().filter_map(|(_, d)| overlay_draw(p, &level2.views, &mut pictures, d)));
     p.list = list;
-    // The `skip-intros` mod's startup black, over everything (the menus, the globe and the mods' own drawing).
-    let black = ssx_ui::game::fe::boot::startup_black();
-    if black > 0.0 {
-        draws.push(OverlayDraw::Fill { color: [0.0, 0.0, 0.0, black.min(1.0)] });
+    // The `skip-intros` mod's startup black, over everything (the menus, the globe and the mods' own drawing); with
+    // the logo intro (`crate::ui::intro`), the intro in its place.
+    let intro_base = p.order.len() + pictures.len();
+    if let Some(intro) = intro.as_deref().filter(|i| crate::ui::intro::active() && !i.draws.is_empty()) {
+        draws.extend(intro.draws.iter().cloned().map(|d| match d {
+            OverlayDraw::Image { x, y, w, h, image, texels, color } => {
+                OverlayDraw::Image { x, y, w, h, image: image + intro_base, texels, color }
+            }
+            d => d,
+        }));
+    } else {
+        let black = ssx_ui::game::fe::boot::startup_black();
+        if black > 0.0 {
+            draws.push(OverlayDraw::Fill { color: [0.0, 0.0, 0.0, black.min(1.0)] });
+        }
     }
     out.images = p.order.iter().filter_map(|id| p.images.get(id).cloned()).collect();
     out.images.extend(pictures);
+    if let Some(intro) = intro.as_deref().filter(|i| crate::ui::intro::active() && !i.draws.is_empty()) {
+        out.images.extend(intro.images.iter().cloned());
+    }
     out.draws = draws;
     if out.font.is_empty() {
         out.font = FONT.to_string();

@@ -28,6 +28,10 @@ struct FeMusicBus {
     preview: Arc<Mutex<Option<Preview>>>,
     menu: MenuSongs,
     preview_stopped: Arc<AtomicU64>,
+    /// The game's own menu music's level (1 on, 0 off: `music.setGameMenuMusic`), ramped.
+    menu_gain: f32,
+    /// The logo intro's sounds playing (`crate::ui::intro`).
+    intro: crate::ui::intro::IntroVoices,
     #[cfg(feature = "scripts")]
     player: super::script_song::ScriptSlot,
     #[cfg(feature = "scripts")]
@@ -52,6 +56,7 @@ impl MusicSource for FeMusicBus {
         }
         #[cfg(not(feature = "scripts"))]
         self.render_game(out);
+        self.intro.render_add(out);
     }
 
     fn render_pathfinder(&mut self, out: &mut [f32]) {
@@ -64,14 +69,29 @@ impl MusicSource for FeMusicBus {
             let to = super::script_song::game_gain(&self.player, super::script_song::Owner::FrontEnd, false);
             super::script_song::ramp_gain(out, &mut self.pathfinder_gain, to);
         }
-        // The `skip-intros` mod's startup: all of the menus' music silent, then fading in with the picture.
-        let black = ssx_ui::game::fe::boot::startup_black();
-        if black > 0.0 {
-            let start = (1.0 - black).clamp(0.0, 1.0);
+        // The `skip-intros` mod's startup: all of the menus' music silent, then fading in with the picture (with the
+        // logo intro: from its start, on the intro's own time).
+        let start = match crate::ui::intro::music_gain() {
+            Some(g) => g,
+            None => (1.0 - ssx_ui::game::fe::boot::startup_black()).clamp(0.0, 1.0),
+        };
+        if start < 1.0 {
             let g = start * start;
             for x in out.iter_mut() {
                 *x *= g;
             }
+        }
+        // The game's own menu music off (a mod's music player, `music.setGameMenuMusic`; held silent till the mods'
+        // scripts have said): ramped over a quarter of a second, never a click.
+        let target = if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 };
+        let step = 1.0 / (0.25 * ssx_assets::content::audio::stream::MUSIC_RATE as f32);
+        for o in out.as_chunks_mut::<2>().0 {
+            if self.menu_gain != target {
+                self.menu_gain =
+                    if self.menu_gain < target { (self.menu_gain + step).min(target) } else { (self.menu_gain - step).max(target) };
+            }
+            o[0] *= self.menu_gain;
+            o[1] *= self.menu_gain;
         }
     }
 
@@ -84,6 +104,7 @@ impl MusicSource for FeMusicBus {
         self.music.lock().is_ok_and(|m| m.finished())
             && self.preview.lock().is_ok_and(|p| p.is_none())
             && self.menu.lock().is_ok_and(|m| m.is_none())
+            && self.intro.finished()
     }
 }
 
@@ -374,6 +395,8 @@ impl FrontEndAudio {
                 preview: self.preview.clone(),
                 menu: self.menu.clone(),
                 preview_stopped: self.preview_stopped.clone(),
+                menu_gain: if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 },
+                intro: crate::ui::intro::IntroVoices::default(),
                 #[cfg(feature = "scripts")]
                 player: self.game.player.slot.clone(),
                 #[cfg(feature = "scripts")]

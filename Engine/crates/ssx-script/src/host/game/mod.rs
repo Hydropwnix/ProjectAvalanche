@@ -244,6 +244,8 @@ pub struct Orders {
     pub capture: bool,
     /// A package shows its own "now playing" card (`music.hideGameCard`): the game posts none of its own.
     pub hide_song_card: bool,
+    /// A package switched the game's own menu music off (`music.setGameMenuMusic`): silent in the menus.
+    pub game_menu_music_off: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,6 +325,8 @@ pub struct GameState {
     pub(crate) capture: std::collections::BTreeSet<String>,
     /// The packages hiding the game's song card (`music.hideGameCard`).
     pub(crate) song_card: std::collections::BTreeSet<String>,
+    /// The packages switching the game's own menu music off (`music.setGameMenuMusic`).
+    pub(crate) menu_music_off: std::collections::BTreeSet<String>,
     /// The package drawn over the others (`draw.toFront`: the menu opened last), whatever their order.
     pub(crate) front: Option<String>,
 }

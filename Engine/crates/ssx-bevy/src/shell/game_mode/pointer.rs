@@ -138,7 +138,8 @@ pub(super) fn pointer_system(
     level: Option<Res<crate::shell::game_level::LevelGame>>,
     capture: Option<Res<MenuCapture>>,
 ) {
-    if shell.exiting.is_some() {
+    // (none while the logo intro has the screen, till its avalanche covers it)
+    if shell.exiting.is_some() || crate::ui::intro::input_locked() {
         return;
     }
     let captured = capture.is_some_and(|c| c.0);

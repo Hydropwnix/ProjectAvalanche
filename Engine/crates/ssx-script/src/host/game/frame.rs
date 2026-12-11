@@ -256,6 +256,11 @@ impl ScriptHost {
             w.game.song_card.remove(&p);
         }
         orders.hide_song_card = !w.game.song_card.is_empty();
+        let gone: Vec<String> = w.game.menu_music_off.iter().filter(|p| w.running(p).is_none()).cloned().collect();
+        for p in gone {
+            w.game.menu_music_off.remove(&p);
+        }
+        orders.game_menu_music_off = !w.game.menu_music_off.is_empty();
         let markers = (w.game.markers.generation != generation_before).then(|| w.game.markers.list());
         Ok(FrameReport { orders, markers, skipped: w.game.skipped })
     }

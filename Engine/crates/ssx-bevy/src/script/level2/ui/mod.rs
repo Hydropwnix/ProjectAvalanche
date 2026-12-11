@@ -286,6 +286,10 @@ pub(in crate::script) fn run(
         return;
     }
     m.hotkeys.load(ui);
+    // (the mods' hotkeys and actions: none while the logo intro has the screen, till its wipe is half done)
+    if crate::ui::intro::input_locked() {
+        return;
+    }
     if i.keys.get_just_pressed().next().is_some() || i.mouse.get_just_pressed().next().is_some() {
         m.frame.pad.input = PAD_INPUTS[0];
     }

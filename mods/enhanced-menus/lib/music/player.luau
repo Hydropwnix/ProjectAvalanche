@@ -2547,6 +2547,7 @@ end)
 local wasRiding: boolean? = nil
 -- As a ride starts or ends: how soon the player takes the music over (seconds), and how long its song fades in.
 local TAKE_OVER_RIDE, TAKE_OVER_MENUS, SWITCH_FADE = 0.6, 0.15, 0.8
+local TAKE_OVER_START = 0.3
 -- The menus' song when a run started ({ song, at, from }), and whether an event playlist played in that run; after it,
 -- the song to carry on with once the player takes over the menus' music again.
 local menuSpot: { song: Song, at: number, from: string? }? = nil
@@ -2856,7 +2857,9 @@ addEventHandler("onClientRender", root, function()
         local want = if r then (not gameSoundtrack or chainSongs or eventMusic) else (not gameMenuMusic and fullPlayer)
         -- (soon after: into a ride before the level picks a song of its own, back in the menus before the ride's song
         -- has faded away)
-        local delay = if wasRiding == nil then 3 elseif r then TAKE_OVER_RIDE else TAKE_OVER_MENUS
+        -- (at the game's start: at once, so your song begins during the logo intro; the game's own menu music stays
+        -- silent till then when Menu Music is off)
+        local delay = if wasRiding == nil then TAKE_OVER_START elseif r then TAKE_OVER_RIDE else TAKE_OVER_MENUS
         takeOverAt = if want and (#mine > 0 or (r and eventMusic)) then now + delay else nil
         if carrySpot and (r or fullPlayer) then
             takeOverAt = now + delay

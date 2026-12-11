@@ -269,6 +269,7 @@ impl Graph {
                         fed = acc.fed;
                         (acc.fed, acc.dirty) = (false, false);
                     }
+                    self.song_level.submix(&v.name, self.script_song, &mut buf);
                     if fed {
                         v.tail.produced(i);
                     } else {

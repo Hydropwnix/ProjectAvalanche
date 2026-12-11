@@ -581,6 +581,20 @@ fn frame(
                 info!("scripts: the game's own song notification {}", if hide { "off (a mod shows its own)" } else { "on" });
                 ssx_assets::musicbox::set_game_card_hidden(hide);
             }
+            // (off at once; on, while it is still held, only once the scripts have said so for a few frames: their first
+            // frames may come before a package's start has switched it off)
+            let menu_music = !out.report.orders.game_menu_music_off;
+            static ON_FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let on_frames = if menu_music { ON_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 } else {
+                ON_FRAMES.store(0, std::sync::atomic::Ordering::Relaxed);
+                0
+            };
+            let known = ssx_assets::musicbox::game_menu_music_known();
+            let change = if known { ssx_assets::musicbox::game_menu_music() != menu_music } else { !menu_music || on_frames >= 10 };
+            if change {
+                info!("scripts: the game's own menu music {}", if menu_music { "on" } else { "off (a mod's songs play instead)" });
+                ssx_assets::musicbox::set_game_menu_music(menu_music);
+            }
             fx.apply(out.report, place);
             if r.capture.0 != capture {
                 info!("scripts: the menu keys (arrows, Enter, Backspace, A, B) {}", if capture { "held" } else { "let go" });

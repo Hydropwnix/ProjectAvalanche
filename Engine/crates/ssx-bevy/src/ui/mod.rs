@@ -1,6 +1,7 @@
 pub mod fade;
 pub mod globe;
 pub mod gpu;
+pub mod intro;
 pub mod movie;
 
 use std::collections::HashMap;

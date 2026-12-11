@@ -378,6 +378,12 @@ impl FrontEnd {
     }
 
     pub fn play_sound(&mut self, id: i32) {
+        // (none while the startup cover is still black: the menus building behind it, the globe's entrance among
+        // them, are not seen and so not heard)
+        if menus::boot::startup_black() >= 1.0 {
+            self.note(format!("FE manager play-sound {id} (message 0xA80A89B7): not played, the startup cover is up"));
+            return;
+        }
         self.note(format!("FE manager play-sound {id} (message 0xA80A89B7)"));
         self.ui_sounds.push(id);
     }
