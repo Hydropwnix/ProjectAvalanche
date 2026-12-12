@@ -3678,8 +3678,9 @@ pub fn shop_menu_sync(cx: &mut crate::avm1::Ctx) {
     let start_chosen = |cx: &mut crate::avm1::Ctx| {
         cx.get_member(&view_obj, "mAdvanceSelected").ok().is_some_and(|v| cx.to_bool(&v))
     };
-    // (onto the shop button from Start Run: Start Run let go, the options' menu back (its highlight shown))
-    if on && !was && start_chosen(cx) {
+    // (onto the shop button from Start Run: Start Run let go, the options' menu back (its highlight shown); or Start
+    // Run chosen by the screen as it finished coming up, the shop button highlighted already)
+    if on && start_chosen(cx) {
         call(cx, &view_obj, "AdvanceSelected", &[Value::Bool(false)]);
     }
     let obj = Value::Object(cx.object_for(menu));

@@ -7,7 +7,7 @@ use crate::display::hit::Hit;
 
 use super::GameUi;
 use super::input::{Button, Input, KEYBOARD_DEVICE};
-use lists::Reach;
+use lists::{Direct, Reach};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
@@ -50,7 +50,10 @@ pub struct Entry {
     pub item: i32,
 }
 
-// PORT(choice): a hover on an entry of a list the pad drives presses the pad's D-pad (one step a read, toward the
+// PORT(choice): a hover on an entry of a menu selects it straight away (`lists::select_direct`, the equipment
+// screen's options `lists::select_equipment`, a view's own rows `lists::select_row`: none of those between highlighted
+// on the way); on any other list the pad
+// drives it presses the pad's D-pad (one step a read, toward the
 // entry's slot, the other axis when a step moved nothing within 8 reads, at most 64 steps) until the list's selection
 // is that entry, and a click is the pad's A on it once selected; an entry a carousel shows outside the band its
 // selection stays in (`components.RiderMenu`'s `mUnselectableLeft` / `mUnselectableRight` cells, a `GridMenu`'s
@@ -61,7 +64,21 @@ pub struct Entry {
 struct Focus {
     entry: Entry,
     step: Step<i32>,
+    /// Reads waited for the screen to finish changing over, before the entry can be selected.
+    waited: u32,
 }
+
+impl Focus {
+    fn on(entry: Entry) -> Self {
+        Self { entry, step: Step::default(), waited: 0 }
+    }
+}
+
+/// How long (in reads) after the equipment screen's options come up the one under the mouse at rest is looked for.
+const OPTIONS_OWED_READS: u32 = 150;
+
+/// The longest (in reads) a hover waits for the screen under it to finish changing over.
+const MAX_FOCUS_WAIT: u32 = 300;
 
 #[derive(Clone, Copy, Debug)]
 struct SlotFocus {
@@ -79,6 +96,11 @@ struct SlotFocus {
 
 /// Reads waited, the option selected, before stepping to a slot.
 const SLOT_SETTLE: u32 = 1;
+
+/// The menus' sound as the highlight moves (`gameData.AudioActions.menu_highlight`).
+const HIGHLIGHT_SOUND: i32 = 0;
+/// The equipment options' as it moves from slot to slot (`eg_gear_highlight`).
+const SLOT_SOUND: i32 = 43;
 
 /// At most this many left / right steps to a slot.
 const MAX_SLOT_STEPS: u32 = 8;
@@ -150,6 +172,12 @@ pub struct PointerRouter {
     /// The ranges' globe pulled with the left button (a port addition): where the pointer last was, and how far it
     /// has gone since the button went down (a left click that never moved is a click).
     globe_drag: Option<((f32, f32), f32)>,
+    /// The mouse is what's being used (its cursor shown), not the keys or a pad.
+    in_use: bool,
+    /// The equipment screen's options were up at the last read, and, as they come up, the reads left in which the one
+    /// under the mouse at rest is highlighted as if it had moved onto it.
+    options_up: bool,
+    options_owed: u32,
     /// Alt held in a list at the last read (the highlight kept).
     held: bool,
     /// A Gear or Mods option's slot the highlight wouldn't go to (an empty slot, as Griff's are, the menu keeping it
@@ -220,6 +248,11 @@ impl GameUi {
         self.pointer.latch.hold = held;
     }
 
+    /// Whether the mouse is what's being used (its cursor shown).
+    pub fn pointer_in_use(&mut self, on: bool) {
+        self.pointer.in_use = on;
+    }
+
     pub fn pointer_button(&mut self, b: MouseButton, down: bool) {
         let i = b.index();
         self.pointer.latch.down[i] = down;
@@ -288,6 +321,18 @@ impl GameUi {
         }
         let Some(pos) = latch.position else { return };
         let moved = self.pointer.read_position != Some(pos);
+        // (the equipment screen's options come up under the mouse at rest (a rider just clicked): the one under it is
+        // highlighted, not Start Run till the mouse next moves)
+        let options = self.fe.as_ref().is_some_and(super::fe::equipment::showcase::gear_view);
+        if options && !std::mem::replace(&mut self.pointer.options_up, options) {
+            self.pointer.options_owed = OPTIONS_OWED_READS;
+        }
+        self.pointer.options_up = options;
+        if !options || !self.pointer.in_use {
+            self.pointer.options_owed = 0;
+        }
+        self.pointer.options_owed = self.pointer.options_owed.saturating_sub(1);
+        let moved = moved || self.pointer.options_owed > 0;
         self.pointer.read_position = Some(pos);
         self.mods_drag(pos, left_down, latch.down[0]);
         // (the Custom Event Menus mod: Alt held in a list: the mouse's moves not taken (the highlight stays on the item
@@ -517,6 +562,7 @@ impl GameUi {
         // click the shop; not the menus')
         let focused = self.fe.as_ref().is_some_and(|fe| fe.equipment.shop_focus);
         if crate::draw::render::shop_button_at(raw, focused) {
+            self.pointer.options_owed = 0;
             if moved && !focused {
                 self.fe_call(|fe, _| super::fe::equipment::set_shop_focus(fe, true));
             }
@@ -577,6 +623,16 @@ impl GameUi {
                 under.globe = globe_near(cx, &order, nodes, pos, DROP_REACH);
             }
         }
+        if self.pointer.options_owed > 0
+            && let Some((e, _)) = under.entry
+        {
+            // (a rider's card, still there as the options come up, isn't one of them: none under the mouse yet)
+            if cx.player.get(e.menu).is_some_and(|i| i.name == "mcRiderMenu") {
+                under.entry = None;
+            } else {
+                self.pointer.options_owed = 0;
+            }
+        }
         // (off the shop button onto an option: the option's highlight back)
         if moved && under.entry.is_some() && self.fe.as_ref().is_some_and(|fe| fe.equipment.shop_focus) {
             self.fe_call(|fe, _| super::fe::equipment::set_shop_focus(fe, false));
@@ -587,9 +643,13 @@ impl GameUi {
         {
             let same = self.pointer.focus.is_some_and(|f| f.entry == e);
             if !same {
-                self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
+                self.pointer.focus = Some(Focus::on(e));
                 self.pointer.click = None;
             }
+        } else if moved && self.pointer.focus.is_some_and(|f| f.waited > 0) {
+            // (off an entry still waiting to be selected: not selected any more)
+            self.pointer.focus = None;
+            self.pointer.click = None;
         }
         // (a port addition: on the equipment screen's Gear and Mods options, the slot under the pointer is the one
         // highlighted)
@@ -709,7 +769,7 @@ impl GameUi {
             self.pointer_press(b, "the wheel");
         }
         self.focus_step(cx, &reach);
-        self.slot_step(&reach);
+        self.slot_step(cx, &reach);
         // (the highlight not drawn while it's on its way to a slot other than the first: the option's own first, then
         // the slot, would show)
         let stepping = self.pointer.slot.is_some_and(|f| f.switching && f.slot > 0);
@@ -993,7 +1053,7 @@ impl GameUi {
                 Some(Click::Focus) => {
                     if let Some((e, _)) = under.entry {
                         self.pointer.note("pointer: a click on another row's value: select it".into());
-                        self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
+                        self.pointer.focus = Some(Focus::on(e));
                         self.pointer.click = None;
                     }
                     return;
@@ -1038,7 +1098,7 @@ impl GameUi {
                 }
             }
             Some(_) => {
-                self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
+                self.pointer.focus = Some(Focus::on(e));
                 self.pointer.click = (!under.preview).then_some(e);
                 if under.preview {
                     self.pointer.note(format!("pointer: a click on {} outside the carousel's band: select it", e.item));
@@ -1078,6 +1138,33 @@ impl GameUi {
             self.pointer.focus = Some(f);
             self.pointer.note(format!("pointer: the suit window's selection set {} → {}", menu.selected, f.entry.item));
             return;
+        }
+        if f.step.steps == 0 && f.step.at.is_none() {
+            let slot = self.pointer.slot.filter(|s| s.entry == f.entry).map(|s| s.slot);
+            let mut direct = lists::select_equipment(cx, menu, f.entry.item, slot);
+            if direct == Direct::Steps {
+                direct = lists::select_direct(cx, menu, f.entry.item);
+            }
+            if direct == Direct::Steps {
+                direct = lists::select_row(cx, menu, f.entry.item);
+            }
+            match direct {
+                Direct::Done | Direct::DoneHeard => {
+                    f.step.made(menu.selected);
+                    self.pointer.focus = Some(f);
+                    self.pointer.note(format!("pointer: the selection set {} → {}", menu.selected, f.entry.item));
+                    if direct == Direct::Done {
+                        self.fe_call(|fe, _| fe.play_sound(HIGHLIGHT_SOUND));
+                    }
+                    return;
+                }
+                Direct::Wait if f.waited < MAX_FOCUS_WAIT => {
+                    f.waited += 1;
+                    self.pointer.focus = Some(f);
+                    return;
+                }
+                Direct::Wait | Direct::Steps => {}
+            }
         }
         let ways = lists::step_ways(cx, menu, f.entry.item);
         // (a port mod: off the equipment screen's Start Run (-1) the screen changes its state first: a few reads)
@@ -1221,7 +1308,7 @@ impl GameUi {
     /// The equipment screen's Gear and Mods options (a port addition): once the option under the pointer is the one
     /// selected, left / right (a step a read) till its slot under the pointer is the one highlighted; then A if a
     /// click waits for it.
-    fn slot_step(&mut self, reach: &Reach) {
+    fn slot_step(&mut self, cx: &mut Ctx, reach: &Reach) {
         let Some(mut f) = self.pointer.slot else { return };
         // (the option itself first)
         if self.pointer.focus.is_some_and(|x| x.entry == f.entry) {
@@ -1256,6 +1343,23 @@ impl GameUi {
                 self.pointer_press(Button::DigitalOne, "a click on a slot, now highlighted: A");
             }
             return;
+        }
+        // (straight to the slot)
+        if f.step.steps == 0 && f.step.at.is_none() {
+            match lists::select_equipment(cx, menu, f.entry.item, Some(f.slot)) {
+                Direct::Done | Direct::DoneHeard => {
+                    f.step.made(current);
+                    self.pointer.slot = Some(f);
+                    self.pointer.note(format!("pointer: the slot set {current} → {}", f.slot));
+                    self.fe_call(|fe, _| fe.play_sound(SLOT_SOUND));
+                    return;
+                }
+                Direct::Wait => {
+                    self.pointer.slot = Some(f);
+                    return;
+                }
+                Direct::Steps => {}
+            }
         }
         match f.step.next(current, MAX_SLOT_STEPS, 1) {
             Next::Wait => {}

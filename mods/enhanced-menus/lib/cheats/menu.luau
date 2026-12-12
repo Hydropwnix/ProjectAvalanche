@@ -1542,7 +1542,7 @@ local function charsOf(s: string): { string }
 end
 
 -- seconds at the start, how fast it slides (menu units a second), seconds at the end
-local MARQUEE_HOLD, MARQUEE_SPEED, MARQUEE_END = 2.0, 40, 3.5
+local MARQUEE_HOLD, MARQUEE_SPEED, MARQUEE_END = 3.0, 40, 3.0
 
 -- Draws one row of `line` from x (at y), kept between lo and hi: a line too long for that slides smoothly left until
 -- its end reaches `stop`, waits, then starts over (characters show only while wholly between lo and hi).
