@@ -256,11 +256,14 @@ pub(super) fn read_live_controls<P: PadRead>(
     let released = ride.pads_held || ride.chat_held;
     ride.back_held =
         !released && (keys.pressed(KeyCode::KeyC) || pads.clone().any(|p| p.pressed(GamepadButton::Select)));
-    let live = live_read(keys, pads.clone(), chase, classic, ride.state.start.is_some());
+    let mut live = live_read(keys, pads.clone(), chase, classic, ride.state.start.is_some());
     (ride.l2, ride.l2_hold) = (live.l2 >= TRIGGER_THRESHOLD, live.l2 >= L2_HOLD_MIN);
     (ride.r1, ride.r3) = (live.r1, live.r3);
     let was = ride.foot_pad;
     ride.foot_pad = live_foot(keys, pads.clone(), &live);
+    // (the Y that got the rider on the board does no trick or grind until it is let go)
+    ride.foot_y = ride.foot_pad.board && (ride.foot_y || ride.state.foot.walk.is_some());
+    live.tricks.y &= !ride.foot_y;
     let rewind = if ride.world.switches.on_foot && classic {
         let left = pads.clone().any(|p| p.pressed(GamepadButton::LeftTrigger));
         let on_foot = ride.state.foot.walk.is_some();
@@ -287,8 +290,8 @@ fn classic_b(b: bool, lb: bool, on_foot: bool, threw: bool, rewinding: bool, lb_
 }
 
 /// The pad on foot, the same in both schemes (the On-foot mod): the left stick or WASD walks, the right stick or the
-/// numpad looks, A or Space jumps, RT or Shift sprints, B or L throws, the D-pad's down or B on the keyboard changes
-/// between the board and the feet.
+/// numpad looks, A or Space jumps, RT or Shift sprints, B or L throws, Y or B on the keyboard changes between the
+/// board and the feet.
 fn live_foot<P: PadRead>(
     keys: &ButtonInput<KeyCode>,
     pads: impl Iterator<Item = P> + Clone,
@@ -303,7 +306,7 @@ fn live_foot<P: PadRead>(
         jump: false,
         sprint: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || pads.clone().any(|p| rt(&p)),
         throw: keys.pressed(KeyCode::KeyL) || pads.clone().any(|p| p.pressed(GamepadButton::East)),
-        board: keys.pressed(KeyCode::KeyB) || pads.clone().any(|p| p.pressed(GamepadButton::DPadDown)),
+        board: keys.pressed(KeyCode::KeyB) || pads.clone().any(|p| p.pressed(GamepadButton::North)),
     }
 }
 

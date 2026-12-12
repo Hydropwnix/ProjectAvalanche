@@ -1,7 +1,7 @@
 //! The ride's side of the rider on foot ([`crate::foot`], the On-foot mod): off the board at a full stop, back on it at
 //! any time, and what the rest of the game reads of the rider meanwhile.
 use super::*;
-use crate::foot::{STOPPED_SPEED, Sound, TRAJ_HEIGHT, Walk};
+use crate::foot::{Ground, MOUNTED_AT, STOPPED_SPEED, Sound, TRAJ_HEIGHT, Walk};
 
 /// The sounds on foot by their audio tags: the game's own, and the `OnFoot_` ones the audio makes itself (the game's
 /// snow footsteps play in its cutscenes only: no bank of a run has them).
@@ -15,6 +15,8 @@ fn tag(sound: Sound) -> &'static str {
         Sound::Roll => "OnFoot_Roll",
         Sound::Burst => "OnFoot_Burst",
         Sound::Skid => "OnFoot_Skid",
+        Sound::Kick => "OnFoot_Kick",
+        Sound::Reach => "OnFoot_Reach",
         Sound::Throw => "trigger_Spin_Swish",
         Sound::Unstrap => "trigger_F_BootBinding_Out",
         Sound::Grab => "trigger_F_Board_Grab",
@@ -47,10 +49,12 @@ fn step_off(s: &mut RiderState, w: &World) {
 
 fn step_on(s: &mut RiderState) {
     let Some(mut walk) = s.foot.walk.take() else { return };
-    walk.since = 0.0;
-    s.foot.left = Some(walk);
     let flat = Vec3::new(walk.velocity.x, 0.0, walk.velocity.z);
     let ahead = if flat.length() > 1.0 { flat.normalize() } else { crate::foot::facing(walk.yaw) };
+    // (off a wall, not onto it)
+    let off = walk.wall.take().unwrap_or(Vec3::ZERO);
+    walk.feet += Vec3::new(off.x, 0.0, off.z) * 0.7;
+    walk.grounded &= off == Vec3::ZERO;
     let up = if walk.grounded { walk.normal } else { Vec3::Y };
     let x = (ahead - up * ahead.dot(up)).try_normalize().unwrap_or_else(|| up.any_orthonormal_vector());
     let q = Quat::from_mat3(&glam::Mat3::from_cols(x, up, x.cross(up))).normalize();
@@ -63,11 +67,44 @@ fn step_on(s: &mut RiderState) {
     (s.angular_velocity, s.angular_velocity_q) = (Vec3::ZERO, Quat::IDENTITY);
     s.filtered_angular_velocity = Quat::IDENTITY;
     s.janked = JankedState::new(s.traj);
+    s.foot.step_on(walk);
     s.audio_tags.push(audio(Sound::Grab));
+}
+
+/// A sound of the walk's, the boots' ones by what they are on (`OnFoot_Run_Rock`).
+fn heard(sound: Sound, ground: Ground) -> ssx_assets::anim_eval::AudioTagEvent {
+    let mut a = audio(sound);
+    if a.name.starts_with("OnFoot_") && sound != Sound::Burst {
+        a.name = format!("{}_{ground:?}", a.name);
+    }
+    a
 }
 
 fn audio(sound: Sound) -> ssx_assets::anim_eval::AudioTagEvent {
     ssx_assets::anim_eval::AudioTagEvent { name: tag(sound).into(), system: 0, event: 0 }
+}
+
+/// The run's push carried on into the ride, along the way the board goes; a stick pulled back or a fall ends it.
+fn push(s: &mut RiderState, stick: Vec2, dt: f32) {
+    if s.foot.walk.is_some() || s.janked.janked || stick.y < -0.4 {
+        s.foot.launch = None;
+        return;
+    }
+    if let Some((t, 0.0)) = s.foot.launch.as_mut() {
+        // (a stick held since before counts as pushed just now)
+        *t += dt;
+        if *t >= MOUNTED_AT {
+            (s.foot.launch, s.stick_prev) = (None, Vec2::ZERO);
+        }
+        return;
+    }
+    let v = s.velocity;
+    let more = s.foot.push(v.length() * TICKS_PER_SECOND, dt) / TICKS_PER_SECOND;
+    if more > 0.0 && s.contact.is_some() {
+        let ahead = s.traj_orientation * Vec3::X * if s.kin.fwd < 0.0 { -1.0 } else { 1.0 };
+        let by = v.try_normalize().filter(|_| v.length() * TICKS_PER_SECOND > 0.5).unwrap_or(ahead) * more;
+        (s.velocity, s.traj_velocity) = (s.velocity + by, s.traj_velocity + by);
+    }
 }
 
 /// What a step with the rule on comes to.
@@ -80,7 +117,7 @@ pub(super) enum Foot {
     Walking,
 }
 
-pub(super) fn foot_flow(s: &mut RiderState, w: &World, finished: bool, dt: f32) -> Foot {
+pub(super) fn foot_flow(s: &mut RiderState, w: &World, finished: bool, stick: Vec2, dt: f32) -> Foot {
     if !w.switches.on_foot {
         return Foot::Board;
     }
@@ -94,11 +131,15 @@ pub(super) fn foot_flow(s: &mut RiderState, w: &World, finished: bool, dt: f32) 
     } else if pressed && can_step_off(s, finished) {
         step_off(s, w);
     }
+    if s.foot.launch.is_some() {
+        push(s, stick, dt / TICKS_PER_SECOND);
+    }
     let snow = s.weights[SNOW_COVERAGE] * s.surface.snow_depth;
     s.foot.step(&w.collision, snow, dt / TICKS_PER_SECOND);
     s.foot.prev = s.foot.pad;
+    let ground = s.foot.walk.as_ref().or(s.foot.left.as_ref()).map_or(Ground::Snow, |w| w.ground);
     for k in 0..s.foot.sounds.len() {
-        s.audio_tags.push(audio(s.foot.sounds[k]));
+        s.audio_tags.push(heard(s.foot.sounds[k], ground));
     }
     if s.foot.walk.is_some() { Foot::Walking } else { change }
 }

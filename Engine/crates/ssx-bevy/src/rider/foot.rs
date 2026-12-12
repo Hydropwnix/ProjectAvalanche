@@ -1,8 +1,7 @@
-//! The rider on foot drawn (the On-foot mod): the walk and the run of the disc's own cutscenes, read at run time, and
-//! the poses made here for what the disc has none of (climbing, the throw, the leans), over the riding graph's pose.
-// PORT(choice): the game has no walking rider in a ride. The walk is Tyler's and Zoe's to their helicopters, the run the
-// riders' from the survive events' end; every rider's skeleton has the same body
-// joints, so one clip fits them all.
+//! The rider on foot drawn (the On-foot mod): the recorded movements of [`super::moves`], the waits of the disc's own
+//! cutscenes, and what is made here for neither (climbing, the skid, the throw, the look), over the riding graph's pose.
+// PORT(choice): the game has no walking rider in a ride. Every rider's skeleton has the same body joints, so one
+// movement fits them all.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,45 +15,26 @@ use ssx_assets::character::Srt;
 use ssx_assets::rig_anim::{FPS, RIG_BUNDLE, RigClip, RigPose, float_dofs, has_bundle, load_clips_db};
 use ssx_formats::crsf::SceneGraph;
 use ssx_physics::foot::{self, CHANGE_TIME, MOUNT_TIME, TRAJ_HEIGHT, Walk};
-use ssx_physics::rider::RiderState;
+use ssx_physics::rider::{RiderState, TRAJECTORY_HEIGHT_DOF};
+
+use super::moves::{Moves, Pose};
 
 /// The ankle's height over the sole.
 const ANKLE: f32 = 0.118;
-/// The frames a loop's end is faded into its start over.
-const CLOSE_FRAMES: usize = 8;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    /// One whole stride, looped, its travel taken off.
-    Stride,
-    /// A stretch played there and back, standing.
-    Stand,
-}
-
+/// A stretch of a cutscene played there and back, the rider standing.
 struct Source {
     bundle: &'static str,
     clip: &'static str,
     from: f32,
     seconds: f32,
-    kind: Kind,
 }
 
-const WALK_MAN: usize = 0;
-const WALK_WOMAN: usize = 1;
-const RUN: usize = 2;
-const IDLE_MAN: usize = 3;
-const IDLE_WOMAN: usize = 4;
+const IDLE_MAN: usize = 0;
+const IDLE_WOMAN: usize = 1;
 
-const fn source(bundle: &'static str, clip: &'static str, from: f32, seconds: f32, kind: Kind) -> Source {
-    Source { bundle, clip, from, seconds, kind }
-}
-
-const SOURCES: [Source; 5] = [
-    source("proxybank_nis_intro_race_tyler.cba", "rc_intro_sc02_int_ty_p00", 6.75, 1.133, Kind::Stride),
-    source("nis_binding_intro_dd_lhotse.cba", "dd_lhotse_sc03_zoe_p00", 1.75, 1.333, Kind::Stride),
-    source("nis_binding_outro_survive_til_die.cba", "surv_till_u_die_outro_sc01_p00", 0.0, 0.567, Kind::Stride),
-    source("mac.cba", "neut_outro_sc01_snow_mac_p00", 1.2, 3.5, Kind::Stand),
-    source("zoe.cba", "neut_outro_sc01_snow_zoe_p00", 0.0, 2.3, Kind::Stand),
+const SOURCES: [Source; 2] = [
+    Source { bundle: "mac.cba", clip: "neut_outro_sc01_snow_mac_p00", from: 1.2, seconds: 3.5 },
+    Source { bundle: "zoe.cba", clip: "neut_outro_sc01_snow_zoe_p00", from: 0.0, seconds: 2.3 },
 ];
 
 /// A place in the rider's own frame: the feet at the origin, ahead +Z, up +Y, the left +X.
@@ -107,21 +87,16 @@ impl Body {
 
 struct Clip {
     frames: Vec<Body>,
-    kind: Kind,
 }
 
 impl Clip {
-    /// The body `u` through the clip: a stride's phase (looped), a stretch's share (held at its ends).
+    /// The body `u` of the way through.
     fn at(&self, u: f32) -> Body {
         let n = self.frames.len();
-        let x = match self.kind {
-            Kind::Stride => u.rem_euclid(1.0) * n as f32,
-            _ => u.clamp(0.0, 1.0) * (n - 1) as f32,
-        };
+        let x = u.clamp(0.0, 1.0) * (n - 1) as f32;
         let i = (x as usize).min(n - 1);
-        let next = if self.kind == Kind::Stride { (i + 1) % n } else { (i + 1).min(n - 1) };
         let mut b = self.frames[i].clone();
-        b.blend(&self.frames[next], x - i as f32);
+        b.blend(&self.frames[(i + 1).min(n - 1)], x - i as f32);
         b
     }
 }
@@ -129,9 +104,8 @@ impl Clip {
 pub struct FootClips {
     /// The body joints' names, without the hips.
     joints: Vec<String>,
-    /// The ones of the left arm (the hand that carries the board).
-    carry: Vec<bool>,
     clips: Vec<Clip>,
+    moves: Moves,
     /// The pose's values that bend each hand's fingers, in [`Fingers`]' order.
     fingers: [[Option<usize>; 18]; 2],
 }
@@ -227,68 +201,35 @@ fn bake(rig: &SceneGraph, bind: &RigPose, joints: &[usize], clip: &RigClip, from
     let (left, right) = (find("LeftFoot")?, find("RightFoot")?);
     let (arm_l, arm_r) = (find("LeftArm")?, find("RightArm")?);
     let n = ((from.seconds * FPS).round() as usize).max(2);
-    let extra = if from.kind == Kind::Stride { CLOSE_FRAMES } else { 0 };
     struct Raw {
         hips: Place,
-        feet: [Vec3; 2],
+        low: f32,
         across: Vec3,
         joints: Vec<Quat>,
     }
-    let raw: Vec<Raw> = (0..=n + extra)
+    let raw: Vec<Raw> = (0..=n)
         .map(|k| {
             let mut pose = bind.clone();
             clip.sample_pose_into(from.from * FPS + k as f32, &mut pose);
             let at = |i: usize| world_of(rig, &pose.nodes, i);
             Raw {
                 hips: at(hips),
-                feet: [at(left).p, at(right).p],
+                low: at(left).p.y.min(at(right).p.y),
                 across: at(arm_l).p - at(arm_r).p,
                 joints: joints.iter().map(|&j| place(&pose.nodes[j]).q).collect(),
             }
         })
         .collect();
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
-    let travel = raw[n].hips.p - raw[0].hips.p;
-    let stride = from.kind == Kind::Stride;
-    let ahead = if stride { flat(travel) } else { flat(raw[0].across.cross(Vec3::Y)) }.try_normalize()?;
+    let ahead = flat(raw[0].across.cross(Vec3::Y)).try_normalize()?;
     let turn = Quat::from_rotation_y(ahead.x.atan2(ahead.z)).inverse();
-    let share = |k: usize| k as f32 / n as f32;
-    let drift = |k: usize| if stride { travel * share(k) } else { Vec3::ZERO };
-    let low = |k: usize| raw[k].feet[0].y.min(raw[k].feet[1].y);
-    let ground = (0..=n).map(|k| low(k) - drift(k).y).fold(f32::MAX, f32::min) - ANKLE;
-    let middle = if stride {
-        (0..n).map(|k| flat(raw[k].hips.p - drift(k))).sum::<Vec3>() / n as f32
-    } else {
-        (0..n).map(|k| flat(raw[k].hips.p)).sum::<Vec3>() / n as f32
+    let ground = raw.iter().map(|r| r.low).fold(f32::MAX, f32::min) - ANKLE;
+    let middle = raw.iter().map(|r| flat(r.hips.p)).sum::<Vec3>() / raw.len() as f32;
+    let body = |r: &Raw| {
+        let p = turn * (r.hips.p - middle - Vec3::Y * ground);
+        Body { hips: Place { p, q: (turn * r.hips.q).normalize() }, joints: r.joints.clone() }
     };
-    let body = |k: usize| {
-        let r = &raw[k];
-        let mut p = r.hips.p - drift(k) - middle;
-        p.y = r.hips.p.y - drift(k).y - ground;
-        let hips = Place { p: turn * p, q: (turn * r.hips.q).normalize() };
-        Body { hips, joints: r.joints.clone() }
-    };
-    let mut frames: Vec<Body> = match from.kind {
-        Kind::Stride => (0..n)
-            .map(|k| {
-                if k < CLOSE_FRAMES {
-                    let mut b = body(k + n);
-                    b.blend(&body(k), (k as f32 + 0.5) / CLOSE_FRAMES as f32);
-                    b
-                } else {
-                    body(k)
-                }
-            })
-            .collect(),
-        _ => (0..=n).map(body).collect(),
-    };
-    if stride {
-        // The phase starts with the left foot furthest ahead.
-        let reach = |k: usize| (turn * (raw[k].feet[0] - raw[k].feet[1])).z;
-        let start = (0..n).max_by(|&a, &b| reach(a).total_cmp(&reach(b)))?;
-        frames.rotate_left(start);
-    }
-    Some(Clip { frames, kind: from.kind })
+    Some(Clip { frames: raw.iter().map(body).collect() })
 }
 
 impl FootClips {
@@ -317,17 +258,16 @@ impl FootClips {
             .zip(&names)
             .map(|(s, (g, _))| {
                 let c = index.get(g).with_context(|| format!("{}: {problems:?}", s.clip))?;
-                bake(rig, bind, &joints, &clips[*c], s).with_context(|| format!("{}: no stride in it", s.clip))
+                bake(rig, bind, &joints, &clips[*c], s).with_context(|| format!("{}: nobody in it", s.clip))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let shoulder = rig.find("LeftShoulder").context("no left shoulder")?;
         let floats = float_dofs(big_root)?;
         let finger = |hand: &str, f: &str| floats.iter().position(|n| *n == format!("FingerPoser.{hand}_{f}"));
         Ok(FootClips {
             fingers: ["l", "r"].map(|hand| FINGERS.map(|f| finger(hand, f))),
-            carry: joints.iter().map(|&j| j == shoulder || is_under(rig, j, shoulder)).collect(),
             joints: joints.iter().map(|&j| rig.nodes[j].name.clone()).collect(),
             clips,
+            moves: Moves::read().context("the movements' file is not whole")?,
         })
     }
 }
@@ -348,7 +288,7 @@ pub fn clips(big_root: &Path, rig: &SceneGraph, bind: &RigPose) -> Loaded {
         let t = std::time::Instant::now();
         let read = FootClips::load(&root, &rig, &bind);
         match &read {
-            Ok(_) => info!("on foot: the walk and run clips read in {:.1} s", t.elapsed().as_secs_f32()),
+            Ok(_) => info!("on foot: the clips read in {:.1} s", t.elapsed().as_secs_f32()),
             Err(e) => warn!("on foot: the clips were not read, the rider walks without them: {e:#}"),
         }
         let _ = to.set(read.ok());
@@ -361,6 +301,18 @@ struct Limb {
     root: usize,
     mid: usize,
     end: usize,
+}
+
+struct Limbs {
+    legs: [Limb; 2],
+    arms: [Limb; 2],
+    spine: [usize; 4],
+}
+
+impl Limbs {
+    fn shoulders(&self, rig: &SceneGraph) -> [usize; 2] {
+        self.arms.map(|a| rig.nodes[a.root].parent.unwrap_or(a.root))
+    }
 }
 
 pub struct FootPoser {
@@ -382,6 +334,14 @@ struct Figure<'a> {
 }
 
 impl Figure<'_> {
+    /// Takes some of the way from the joints as they were to the ones they are now.
+    fn mix(&mut self, before: &[Place], t: f32) {
+        for (now, was) in self.local.iter_mut().zip(before) {
+            *now = was.lerp(now, t);
+            now.q = now.q.normalize();
+        }
+    }
+
     /// Reaches an arm to a place as a resting one bends, over the pose it has.
     fn arm_to(&mut self, l: Limb, to: Vec3, pole: Vec3, weight: f32) {
         if weight <= 0.0 {
@@ -460,6 +420,54 @@ impl Figure<'_> {
     }
 }
 
+impl Figure<'_> {
+    /// Puts the body some of the way into a recorded movement; the feet's places are taken there for the legs to be
+    /// reached to once they are on the ground's slope.
+    fn wear(&mut self, pose: &Pose, l: &Limbs, feet: &mut [Place; 2], weight: f32) {
+        let before = self.local.clone();
+        for j in l.spine.iter().chain(&l.shoulders(self.rig)) {
+            self.local[*j].q = self.rest[*j].q;
+        }
+        let joint = |k: usize| self.rest_at(l.legs[k].root).p;
+        let middle = (joint(0) + joint(1)) * 0.5 - self.rest[self.hips].p;
+        self.local[self.hips] =
+            Place { p: pose.hips - pose.pelvis * middle, q: (pose.pelvis * self.rest[self.hips].q).normalize() };
+        for (k, s) in l.spine.iter().enumerate() {
+            let q = pose.pelvis.slerp(pose.chest, (k + 1) as f32 / 4.0) * self.rest_at(*s).q;
+            self.set_rotation(*s, q);
+        }
+        for (k, s) in pose.sides.iter().enumerate() {
+            let side = if k == 0 { 1.0 } else { -1.0 };
+            let turned = Quat::from_rotation_y(side * s.out) * Quat::from_rotation_x(s.pitch);
+            let foot = Place { p: s.foot, q: (turned * self.rest_at(l.legs[k].end).q).normalize() };
+            let leg = l.legs[k];
+            for j in [leg.root, leg.mid, leg.end] {
+                self.local[j].q = self.rest[j].q;
+            }
+            let along = (s.foot - self.at(leg.root).p).normalize_or(Vec3::NEG_Y);
+            let knee = s.knee - along * s.knee.dot(along) + pose.pelvis * Vec3::Z * 0.10;
+            self.reach(leg, s.foot, knee);
+            self.set_rotation(leg.end, foot.q);
+            feet[k] = feet[k].lerp(&foot, weight);
+            feet[k].q = feet[k].q.normalize();
+
+            let arm = l.arms[k];
+            let length = |a: usize, b: usize| (self.at(a).p - self.at(b).p).length();
+            let (upper, fore) = (length(arm.root, arm.mid), length(arm.mid, arm.end));
+            let shoulder = self.at(arm.root).p;
+            let elbow = pose.chest * s.elbow * upper;
+            let hand = elbow + pose.chest * s.hand * fore;
+            for j in [arm.root, arm.mid, arm.end] {
+                self.local[j].q = self.rest[j].q;
+            }
+            let along = hand.normalize_or(Vec3::NEG_Y);
+            let pole = elbow - along * elbow.dot(along) + pose.chest * Vec3::new(side * 0.02, 0.0, -0.03);
+            self.reach(arm, shoulder + hand, pole);
+        }
+        self.mix(&before, weight);
+    }
+}
+
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -480,7 +488,7 @@ impl FootPoser {
     pub fn apply(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose) -> bool {
         let (walk, weight, mounting) = match (&s.foot.walk, &s.foot.left) {
             (Some(w), _) => (w, smooth(w.since / CHANGE_TIME), None),
-            (None, Some(l)) => (l, 1.0 - smooth((l.since - 0.10) / (MOUNT_TIME - 0.14)), Some(l.since / MOUNT_TIME)),
+            (None, Some(l)) => (l, 1.0 - smooth((l.since - 0.26) / (MOUNT_TIME - 0.28)), Some(l.since / MOUNT_TIME)),
             (None, None) => return false,
         };
         let Some(Some(clips)) = self.clips.get() else { return false };
@@ -493,13 +501,25 @@ impl FootPoser {
             return false;
         };
         // The trajectory joint looks along the ride's ahead: the rider's frame turned half round, at its height.
-        let half = Quat::from_rotation_y(std::f32::consts::PI);
-        let out = |p: &Place| Place { p: half * (p.p - Vec3::Y * TRAJ_HEIGHT), q: (half * p.q).normalize() };
+        // Back on the board it leans with the slope and steers, and stands lower: the walk stays upright in it.
+        let side = Quat::from_rotation_y(-FRAC_PI_2);
+        let (turn, height) = if mounting.is_some() {
+            let (now, height) = if s.graph.driven {
+                (s.graph.traj_rotation, s.graph.traj_height_dof)
+            } else {
+                (s.traj_orientation * side, TRAJECTORY_HEIGHT_DOF)
+            };
+            (now.inverse() * walk.orientation() * side, height)
+        } else {
+            (Quat::IDENTITY, TRAJ_HEIGHT)
+        };
+        let half = turn * Quat::from_rotation_y(PI);
+        let out = |p: &Place| Place { p: half * p.p - Vec3::Y * height, q: (half * p.q).normalize() };
         // The board as the ride has it, in the rider's frame.
         let node = rig.find("Board");
         let ridden = node.and_then(|b| pose.nodes.get(b)).map(|n| {
             let n = place(n);
-            Place { p: half.inverse() * n.p + Vec3::Y * TRAJ_HEIGHT, q: (half.inverse() * n.q).normalize() }
+            Place { p: half.inverse() * (n.p + Vec3::Y * height), q: (half.inverse() * n.q).normalize() }
         });
         if let (Some(r), true) = (&ridden, mounting.is_none() && walk.since < 0.2) {
             self.tail_ahead = (r.q * Vec3::Z).z < 0.0;
@@ -509,9 +529,9 @@ impl FootPoser {
         match (mounting, ridden) {
             (Some(t), Some(r)) => {
                 // Down past the side and under the feet, before the rider lands on it.
-                let down = smooth(t / 0.6);
+                let down = smooth((t - 0.04) / 0.50);
                 board = board.lerp(&r, down);
-                board.p += Vec3::new(0.22, 0.0, 0.10) * (down * PI).sin();
+                board.p += Vec3::new(0.24, 0.06, 0.16) * (down * PI).sin();
             }
             (None, Some(r)) => board = r.lerp(&board, smooth(walk.since / 0.12)),
             _ => {}
@@ -566,27 +586,8 @@ fn figure<'a>(
     let clip = |k: usize| &clips.clips[k];
     // There and back, eased at the ends.
     let there_and_back = |seconds: f32| 0.5 - 0.5 * (w.clock * std::f32::consts::PI / seconds).cos();
-    let (walk, idle, len) = if woman { (WALK_WOMAN, IDLE_WOMAN, 2.3) } else { (WALK_MAN, IDLE_MAN, 3.5) };
-    let carry = |b: &mut Body, from: &Body, t: f32| {
-        for (k, (a, c)) in b.joints.iter_mut().zip(&from.joints).enumerate() {
-            if clips.carry[k] {
-                *a = nlerp(*a, *c, t);
-            }
-        }
-    };
-    let carried = clip(WALK_MAN).at(w.phase);
-    let mut body = clip(idle).at(there_and_back(len));
-    carry(&mut body, &clip(WALK_MAN).at(0.25), 1.0);
-    let mut stepping = clip(walk).at(w.phase);
-    if woman {
-        carry(&mut stepping, &carried, 1.0);
-    }
-    stepping.blend(&clip(RUN).at(w.phase), g.run);
-    body.blend(&stepping, g.moving);
-    if g.slide > 0.0 {
-        // (the arms as a walk's, under the skid made below)
-        body.blend(&clip(WALK_MAN).at(0.1), g.slide);
-    }
+    let (idle, len) = if woman { (IDLE_WOMAN, 2.3) } else { (IDLE_MAN, 3.5) };
+    let body = clip(idle).at(there_and_back(len));
 
     let find = |n: &str| rig.find(n);
     let hips = find("Hips")?;
@@ -602,8 +603,23 @@ fn figure<'a>(
         }
     }
 
+    let limbs = Limbs { legs, arms, spine };
+    let mut feet = legs.map(|l| fig.at(l.end));
+    // Walking and running, then (over it) climbing and skidding, which start from a straight back.
+    let stepping = g.moving * (1.0 - g.slide) * (1.0 - g.climb);
+    if stepping > 0.0 {
+        let stride = clips.moves.stride(woman, g.run, w.phase, w.stride);
+        fig.wear(&stride, &limbs, &mut feet, stepping);
+    }
+    let straight = g.slide.max(g.climb);
+    for s in spine {
+        fig.local[s].q = nlerp(fig.local[s].q, rest[s].q, straight).normalize();
+    }
     if g.slide > 0.0 {
         skid(&mut fig, &legs, &spine, w);
+        for (f, l) in feet.iter_mut().zip(&legs) {
+            *f = f.lerp(&fig.at(l.end), smooth(g.slide));
+        }
     }
 
     // The ground's slope in the rider's frame: its rise for each metre ahead and to the left.
@@ -612,17 +628,12 @@ fn figure<'a>(
     let n = w.normal;
     let rise = |d: Vec3| -(n.x * d.x + n.z * d.z) / n.y.max(0.25);
     let on_ground = 1.0 - g.air;
-    let (up, side) = (rise(ahead) * on_ground, rise(left) * on_ground);
+    let bound = |v: f32| v.clamp(-1.8, 1.8) * on_ground;
+    let (up, side) = (bound(rise(ahead)), bound(rise(left)));
+    let face = Vec3::new(n.dot(left), n.y, n.dot(ahead));
     let (pitch, roll) = (up.atan(), side.atan());
     let ground = |p: Vec3| p.z * up + p.x * side;
 
-    // The feet as the clip has them, taken to the slope; the hips come down for the lower one.
-    // (steps are shorter on a slope, going down most, or the back leg folds up under the body)
-    let mut feet = legs.map(|l| fig.at(l.end));
-    let shorter = 1.0 + (if up < 0.0 { 1.15 } else { 0.45 } * up.abs()).min(1.2);
-    for f in &mut feet {
-        f.p.z /= 1.0 + (shorter - 1.0) * g.moving * (1.0 - g.slide);
-    }
     // Standing, both feet are flat on the snow (in the cutscenes' waits one rests on the board).
     let still = (1.0 - g.moving) * (1.0 - g.slide) * (1.0 - g.climb) * on_ground;
     // (closer together across a steep slope, where the upper leg would be folded up)
@@ -653,16 +664,31 @@ fn figure<'a>(
         h.p = h.p.lerp(Vec3::new(-0.20, 0.58, -0.12), u.crouch);
         h.q = (to_board * h.q).normalize();
     }
+    if g.air > 0.0 {
+        // Off the snow by the push, at the top as the rise ends, then reaching for the snow again; a long fall keeps
+        // the legs moving under the body.
+        let t = ((foot::JUMP_SPEED - w.velocity.y) / (2.0 * foot::JUMP_SPEED)).clamp(0.0, 1.0);
+        let long = smooth((w.air_time - 0.95) / 0.4) * smooth((-w.velocity.y - 4.6) / 2.0);
+        let t = t + (0.70 + 0.12 * (w.clock * 7.0).sin() - t) * long;
+        let pose = clips.moves.jump(g.moving * (0.25 + 0.75 * g.run), t);
+        let pose = if w.left_leads { pose.mirrored() } else { pose };
+        fig.wear(&pose, &limbs, &mut feet, smooth(g.air));
+    }
     // Onto the board: a hop.
     let hop = (u.hop * PI).sin();
     for f in &mut feet {
         f.p.y += 0.24 * hop;
     }
     fig.local[hips].p.y += 0.13 * hop;
-    if g.air > 0.0 {
-        leap(&mut fig, &mut feet, &legs, w);
+    // (down onto its middle, not ahead of it where a jump's feet reach)
+    let back = 0.40 * g.moving * smooth((u.hop - 0.35) / 0.55);
+    fig.local[hips].p.z -= back;
+    for f in &mut feet {
+        f.p.z -= back;
     }
     let landing = Landing::of(w);
+    // (how far behind the spine the backpack ends)
+    let pack = if woman { 0.24 } else { 0.32 };
     if landing.knees > 0.0 {
         // (the knees take it; the feet a little apart)
         fig.local[hips].p += Vec3::new(0.0, -landing.knees, -0.35 * landing.knees);
@@ -670,35 +696,42 @@ fn figure<'a>(
         feet[1].p.x -= 0.10 * landing.knees;
     }
     let tilt = Quat::from_rotation_arc(Vec3::Y, Vec3::new(-side, 1.0, -up).normalize());
-    let mut drop = 0.0f32;
     for f in &mut feet {
-        let h = ground(f.p);
-        let lifted = ((f.p.y - ANKLE - 0.04) / 0.25).clamp(0.0, 1.0);
-        f.p.y += h;
+        let lifted = ((f.p.y - ANKLE - 0.06) / 0.25).clamp(0.0, 1.0);
+        f.p.y += ground(f.p);
         f.q = Quat::IDENTITY.slerp(tilt, (1.0 - 0.7 * lifted) * on_ground) * f.q;
-        drop = drop.min(h);
     }
     // (steep ground is taken with bent knees, more so going down)
-    let crouch = 0.05 * g.moving * up.abs().min(0.8) + 0.10 * (-up).clamp(0.0, 0.8) * g.moving;
-    fig.local[hips].p.y += drop * 0.75 - crouch;
+    fig.local[hips].p.y -= (0.03 * up.abs().min(0.8) + 0.07 * (-up).clamp(0.0, 0.8)) * g.moving;
+    fig.local[hips].p.z += (0.10 * up.clamp(-0.6, 0.9)) * g.moving * (1.0 - g.slide);
+    if g.climb < 1.0 {
+        // The hips come down until both legs reach the snow.
+        let mut short = 0.0f32;
+        for (l, f) in legs.iter().zip(&feet) {
+            let d = f.p - fig.at(l.root).p;
+            let long = 0.852 * 0.852 - d.x * d.x - d.z * d.z;
+            let s = -d.y - long.max(0.04).sqrt();
+            short = short.max(if s > 0.03 { s } else { (s + 0.03).max(0.0).powi(2) / 0.12 });
+        }
+        fig.local[hips].p.y -= short * on_ground * (1.0 - g.climb);
+    }
     for f in &mut feet {
         // (no foot higher than a bent knee takes it)
-        let top = fig.local[hips].p.y - 0.40;
+        let top = fig.local[hips].p.y - 0.36;
         if g.climb < 1.0 && f.p.y > top {
             f.p.y = top + (f.p.y - top) * g.climb;
         }
     }
-    fig.local[hips].p.z += (0.10 * up.clamp(-0.6, 0.9)) * g.moving * (1.0 - g.slide);
 
     // The back: into the hill going up and across, held back going down, into a turn.
     let running = g.run * g.moving;
     let slant = if pitch > 0.0 { 0.42 - 0.22 * running } else { 0.36 + 0.34 * running };
-    let lean = (slant * pitch.clamp(-0.7, 0.8) * (0.35 + 0.65 * g.moving)) * (1.0 - g.climb) * (1.0 - g.slide);
+    // (and forward with speed)
+    let rush = running * (0.05 + 0.15 * smooth((w.speed() - 4.0) / 6.0)) * on_ground;
+    let lean = (slant * pitch.clamp(-0.7, 0.8) * (0.35 + 0.65 * g.moving) + rush) * (1.0 - g.climb) * (1.0 - g.slide);
     let bank = -0.06 * roll.clamp(-0.7, 0.7) + w.bank * 0.9;
-    // (climbing, the back goes along the slope, so the hands are on it)
-    let over = (FRAC_PI_2 - up.max(0.4).atan() + 0.02).clamp(0.45, 1.05);
     for s in spine {
-        fig.turn(s, Quat::from_rotation_x((lean + over * g.climb) / 4.0) * Quat::from_rotation_z(bank / 4.0));
+        fig.turn(s, Quat::from_rotation_x(lean / 4.0) * Quat::from_rotation_z(bank / 4.0));
     }
 
     if u.crouch > 0.0 {
@@ -719,43 +752,66 @@ fn figure<'a>(
         *h += to.normalize_or_zero() * short;
         h.y = h.y.max(0.36);
     }
-    let bow = 1.9 * landing.knees + g.air * (0.14 - 0.22 * running + 0.10 * smooth(-w.velocity.y / 9.0));
+    let bow = 1.9 * landing.knees;
     for s in spine {
         fig.turn(s, Quat::from_rotation_x(bow / 4.0));
     }
 
     if g.climb > 0.01 {
-        climb(&mut fig, &mut feet, (&legs, &arms), w, (up, side));
+        climb(&mut fig, &mut feet, &limbs, w, face);
     }
     swing(&mut fig, &arms, &spine, w, &landing);
     if landing.tuck > 0.0 {
-        roll_over(&mut fig, &mut feet, &legs, &spine, &landing, ground);
+        roll_over(&mut fig, &mut feet, &legs, &spine, &landing, (pack, ground));
     }
     for (l, f) in legs.into_iter().zip(feet) {
         fig.reach(l, f.p, Vec3::ZERO);
         fig.set_rotation(l.end, f.q);
+    }
+    for (k, n) in ["LeftToeBase", "RightToeBase"].into_iter().enumerate() {
+        // The toes stay on the snow as the heel comes up.
+        let Some(toe) = find(n) else { continue };
+        fig.local[toe].q = rest[toe].q;
+        let sole = feet[k].q * fig.rest_at(legs[k].end).q.inverse();
+        let ball = fig.at(toe).p;
+        let flat = if g.climb > 0.5 { face } else { tilt * Vec3::Y };
+        let over = ball.dot(flat) - 0.067;
+        let heel = (sole * Vec3::Z).dot(-flat).clamp(0.0, 0.85).asin();
+        let near = (1.0 - smooth(over / 0.07)) * (1.0 - smooth(g.air)) * (1.0 - landing.tuck);
+        fig.turn(toe, Quat::from_axis_angle(sole * Vec3::X, -heel * near));
     }
     if let Some(t) = w.throw {
         throw(&mut fig, &spine, arms[1], t);
     }
 
     if landing.tuck > 0.0 {
-        // Both hands round the shins, the elbows in.
+        // The hands take the first of it on the snow, go round the shins, and come out ahead for the balance.
         let turned = trunk(&fig, hips).q;
+        let t = landing.roll;
+        let hug = smooth((t - 0.26) / 0.14) * (1.0 - smooth((t - 0.58) / 0.14));
         for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-            let shin = fig.at(legs[k].mid).p.lerp(fig.at(legs[k].end).p, 0.45);
-            let to = shin + turned * Vec3::new(side * 0.06, 0.0, 0.10);
-            fig.arm_to(arms[k], to, turned * Vec3::new(side * 0.45, -1.0, 0.1), landing.tuck);
-            fig.fingers[k] = bend(&fig.fingers[k], &FIST, landing.tuck);
+            let chest = trunk(&fig, spine[3]);
+            let shin = fig.at(legs[k].mid).p.lerp(fig.at(legs[k].end).p, 0.35);
+            let shin = shin + turned * Vec3::new(side * 0.07, 0.0, 0.08);
+            let shoulder = fig.at(arms[k].root).p;
+            let snow = Vec3::new(shoulder.x + side * 0.10, 0.0, shoulder.z + 0.22 - 0.9 * (t - 0.10).max(0.0));
+            let snow = snow + Vec3::Y * (ground(snow) + 0.05);
+            let out = shoulder + chest.q * Vec3::new(side * 0.20, -0.26, 0.34);
+            let first = 1.0 - smooth((t - 0.26) / 0.12);
+            let to = out.lerp(snow, first).lerp(shin, hug);
+            let pole = turned * Vec3::new(side * 0.9, -0.5, -0.4);
+            fig.arm_to(arms[k], to, pole, landing.tuck);
+            let name = if k == 0 { "Left" } else { "Right" };
+            let palm = hand_by(&fig, arms[k], name, Vec3::new(side * 0.2, 0.05, 1.0), Vec3::new(-side, 0.0, 0.2));
+            let now = fig.at(arms[k].end).q;
+            fig.set_rotation(arms[k].end, nlerp(now, palm, first * landing.tuck).normalize());
+            let held = bend(&FLAT, &FIST, hug);
+            fig.fingers[k] = bend(&fig.fingers[k], &held, landing.tuck);
         }
     }
-    // Let go of for a roll, the board slides along on the snow by the rider.
-    let beside = landing.tuck.min(1.0);
-    let at = Vec3::new(0.50, 0.0, 0.12);
-    let normal = Vec3::new(-side, 1.0, -up).normalize();
-    let down = board_by(at + Vec3::Y * (ground(at) + 0.075), normal, Vec3::Z);
-    let pack = if woman { 0.24 } else { 0.32 };
-    let board = carry_board(&mut fig, &arms, &spine, w, u, (pack, beside, down));
+    let board = carry_board(&mut fig, &arms, &spine, w, u, (pack, landing.tuck));
+    let hill = if g.climb > 0.0 { (-face.z).atan2(face.y.max(0.0)) } else { up.atan() };
+    look(&mut fig, &spine, w, u, &landing, (hill, &board));
     Some((fig, board))
 }
 
@@ -778,7 +834,7 @@ fn lying(w: &Walk) -> Place {
 }
 
 /// The board in the rider's hands: picked up from the snow, carried under the left arm, slung onto the back for a
-/// climb (`pack` is how far behind the spine the backpack ends), let go of for a roll (`slid` of the way to `down`). The
+/// climb or a roll (`pack` is how far behind the spine the backpack ends), where it turns `across` the shoulders. The
 /// hands are taken to it.
 fn carry_board(
     fig: &mut Figure,
@@ -786,7 +842,7 @@ fn carry_board(
     spine: &[usize; 4],
     w: &Walk,
     pick: &Pick,
-    (pack, slid, down): (f32, f32, Place),
+    (pack, across): (f32, f32),
 ) -> Place {
     // Under the arm: flat against the hip, the bindings out, the tip a little up whatever the back does.
     let low = trunk(fig, spine[1]);
@@ -803,6 +859,8 @@ fn carry_board(
         high.then(&board_by(Vec3::new(0.40, 0.10, -0.34), Vec3::new(0.8, 0.0, -0.7), Vec3::new(-0.1, 1.0, 0.0)));
     let slung =
         trunk(fig, spine[3]).then(&board_by(Vec3::new(0.0, -0.12, -pack), -Vec3::Z, Vec3::new(-0.32, 1.0, 0.0)));
+    let flat = board_by(Vec3::new(0.0, 0.0, -pack), -Vec3::Z, Vec3::new(-1.0, 0.04, 0.0));
+    let slung = slung.lerp(&trunk(fig, spine[3]).then(&flat), across);
     let u = w.stow;
     let carried = under
         .lerp(&beside, smooth(u / 0.48))
@@ -811,13 +869,12 @@ fn carry_board(
     let mut board = lying(w).lerp(&carried, pick.lift);
     // (round the legs on its way up)
     board.p += Vec3::new(0.16, 0.0, 0.0) * (pick.lift * PI).sin();
-    board = board.lerp(&down, smooth(slid));
     board.q = board.q.normalize();
 
     // The left hand over the top side and round the far (the lower) edge, as Tyler carries his; from the base side
     // once the board stands up behind the shoulder; let go of when it is on the back.
     let over = smooth((u - 0.30) / 0.25);
-    let hold = pick.reach * (1.0 - smooth((u - 0.80) / 0.20)) * (1.0 - smooth((slid - 0.25) / 0.3));
+    let hold = pick.reach * (1.0 - smooth((u - 0.80) / 0.20));
     let mut hand = TOP_HAND.lerp(&BASE_HAND, over);
     hand.p += Vec3::NEG_Y * 0.14 * (over * PI).sin();
     hand.p.z -= 0.06 * (1.0 - over);
@@ -884,59 +941,31 @@ fn hand_by(fig: &Figure, arm: Limb, side: &str, fingers: Vec3, thumb: Vec3) -> Q
 struct Landing {
     /// How far the knees give (metres).
     knees: f32,
-    /// How much of the roll's tuck shows, and how far over the body is (radians).
+    /// How much of the roll shows, and the seconds into it.
     tuck: f32,
-    turn: f32,
+    roll: f32,
 }
 
 impl Landing {
     fn of(w: &Walk) -> Landing {
         if let Some(t) = w.roll {
-            let tuck = smooth(t / 0.16) * (1.0 - smooth((t - 0.60) / (foot::ROLL_TIME - 0.62)));
-            let over = ((t - 0.07) / 0.60).clamp(0.0, 1.0);
-            // (into it at once, out of it slower)
-            let over = over * (1.35 - 0.35 * over);
-            return Landing { knees: 0.0, tuck, turn: 2.0 * PI * over };
+            let tuck = smooth(t / 0.10) * (1.0 - smooth((t - 0.78) / (foot::ROLL_TIME - 0.80)));
+            return Landing { knees: 0.0, tuck, roll: t };
         }
         let hard = ((w.impact - 1.8) / 5.5).clamp(0.0, 1.0);
         let t = w.landed;
         let knees = 0.36 * hard * smooth(t / 0.08) * (1.0 - smooth((t - 0.10) / (0.22 + 0.30 * hard)));
-        Landing { knees: if w.grounded { knees } else { 0.0 }, tuck: 0.0, turn: 0.0 }
+        Landing { knees: if w.grounded { knees } else { 0.0 }, tuck: 0.0, roll: 0.0 }
     }
 }
 
-/// In the air: the legs hang loosely under the body, one ahead of the other when it was a run, and reach for the snow
-/// coming down.
-fn leap(fig: &mut Figure, feet: &mut [Place; 2], legs: &[Limb; 2], w: &Walk) {
-    let t = smooth(w.gait.air);
-    let (rise, fall) = (smooth(w.velocity.y / 4.0), smooth(-w.velocity.y / 5.0));
-    let run = w.gait.moving * (0.45 + 0.55 * w.gait.run);
-    // (the leg that was ahead stays ahead)
-    let lead = if (w.phase * 2.0 * PI).cos() >= 0.0 { 1.0 } else { -1.0 };
-    let top = 1.0 - rise.max(fall);
-    fig.local[fig.hips].p = fig.local[fig.hips].p.lerp(Vec3::new(0.0, 0.97, 0.0), t);
-    for ((foot, l), side) in feet.iter_mut().zip(legs).zip([1.0f32, -1.0]) {
-        let first = side * lead > 0.0;
-        let apart = if first { 0.27 } else { -0.30 } * run * (1.0 - 0.45 * fall);
-        let up = 0.03 + 0.10 * top + run * if first { 0.16 } else { 0.20 } * (1.0 - 0.8 * fall);
-        let still = if first { 0.05 } else { -0.05 };
-        let p = Vec3::new(side * 0.12, ANKLE + up, apart + still * (1.0 - run));
-        // The toes point down off the snow, and come up for it.
-        let toes = 0.45 * (1.0 - fall) + if first { -0.10 } else { 0.45 } * run * (1.0 - fall);
-        let to = Place { p, q: Quat::from_rotation_x(toes) * fig.rest_at(l.end).q };
-        *foot = foot.lerp(&to, t);
-    }
-}
-
-/// The free arm (and both when the board is on the back): it hangs and swings with the step, comes out for the balance
-/// in the air, in a skid and at a landing. The clips' own arms are kept in a run only.
+/// The arms where no movement has them: they hang and breathe as the rider stands, wave in a long fall, and come out for
+/// the balance in a skid and at a landing.
 fn swing(fig: &mut Figure, arms: &[Limb; 2], spine: &[usize; 4], w: &Walk, landing: &Landing) {
     let g = w.gait;
     let chest = trunk(fig, spine[3]);
-    let phase = (w.phase * 2.0 * PI).cos();
     let breath = (w.clock * 1.7).sin();
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        // (the left one swings against its own leg: back when the left foot is ahead)
         let shoulder = fig.at(arms[k].root).p;
         let upright = Quat::IDENTITY.slerp(chest.q, 0.45);
         let heading = {
@@ -944,26 +973,23 @@ fn swing(fig: &mut Figure, arms: &[Limb; 2], spine: &[usize; 4], w: &Walk, landi
             Quat::from_rotation_y(z.x.atan2(z.z))
         };
         let q = nlerp(heading, upright, 0.5).normalize();
-        let walk = g.moving * (1.0 - g.run);
-        let angle = 0.07 + 0.012 * breath - side * phase * 0.36 * walk;
-        let hang = Vec3::new(side * (0.075 + 0.004 * breath), -0.485 * angle.cos(), 0.485 * angle.sin() + 0.03 * walk);
+        let angle = 0.07 + 0.012 * breath;
+        let hang = Vec3::new(side * (0.075 + 0.004 * breath), -0.485 * angle.cos(), 0.485 * angle.sin());
         let mut hand = hang;
         let mut pole = Vec3::new(side * 0.35, -0.1, -1.0);
-        // In the air: out and a little up; a long fall waves.
-        let long = smooth((w.air_time - 0.75) / 0.5);
+        let long = smooth((w.air_time - 0.75) / 0.5) * smooth(g.air);
         let wave = w.clock * 9.0 + if k == 0 { 0.0 } else { 1.4 };
-        let rise = smooth(w.velocity.y / 4.0);
-        let air = Vec3::new(side * (0.30 + 0.08 * long), -0.26 + 0.12 * rise + 0.18 * long, 0.20 * rise + 0.04)
-            + Vec3::new(0.0, wave.sin(), wave.cos()) * 0.13 * long;
-        hand = hand.lerp(air, smooth(g.air));
+        let air = Vec3::new(side * 0.38, -0.08, 0.04) + Vec3::new(0.0, wave.sin(), wave.cos()) * 0.13;
+        hand = hand.lerp(air, long);
         // A landing: forward and out.
         let give = (landing.knees / 0.36).clamp(0.0, 1.0);
         hand = hand.lerp(Vec3::new(side * 0.24, -0.34, 0.22), give);
         // A skid: low and out to the side, the elbow soft.
         let sway = (w.clock * 5.3).sin() * 0.5 + (w.clock * 8.9).sin() * 0.3;
         hand = hand.lerp(Vec3::new(side * 0.34, -0.27 + 0.03 * sway, 0.08 - 0.02 * sway), smooth(g.slide));
-        pole = pole.lerp(Vec3::new(side * 0.5, -0.7, -0.6), smooth(g.slide).max(smooth(g.air)));
-        let weight = 1.0 - g.run * g.moving * (1.0 - smooth(g.air)) * (1.0 - give) * (1.0 - smooth(g.slide));
+        pole = pole.lerp(Vec3::new(side * 0.5, -0.7, -0.6), smooth(g.slide).max(long));
+        let still = (1.0 - g.moving) * (1.0 - smooth(g.air));
+        let weight = still.max(long).max(0.8 * give).max(smooth(g.slide));
         let weight = weight * (1.0 - smooth(g.climb)) * (1.0 - landing.tuck);
         fig.arm_to(arms[k], shoulder + q * hand, q * pole, weight);
         let mut fingers = bend(&LOOSE, &FIST, g.run * g.moving * (1.0 - g.air) * (1.0 - g.slide));
@@ -972,48 +998,117 @@ fn swing(fig: &mut Figure, arms: &[Limb; 2], spine: &[usize; 4], w: &Walk, landi
     }
 }
 
-/// Over the shoulder and onto the feet again: the body in a ball, turned about its middle.
+/// The roll's moments: the seconds into it, then in degrees the pelvis's turn over, the back's bend and how far the legs
+/// are drawn up before it, the hips' distance from the ankles (metres), the feet's turn over.
+const ROLL: [[f32; 6]; 9] = [
+    // On the feet, down into a crouch with the hands to the snow,
+    [0.00, 12.0, 15.0, 25.0, 0.80, 0.0],
+    [0.12, 42.0, 45.0, 56.0, 0.50, 12.0],
+    // pushed off over the head onto the upper back,
+    [0.25, 98.0, 72.0, 48.0, 0.66, 62.0],
+    [0.38, 165.0, 80.0, 72.0, 0.56, 125.0],
+    [0.52, 236.0, 78.0, 84.0, 0.46, 205.0],
+    // the feet swung down ahead, and up from them.
+    [0.64, 300.0, 66.0, 42.0, 0.44, 300.0],
+    [0.74, 342.0, 52.0, 28.0, 0.42, 350.0],
+    [0.86, 372.0, 40.0, 26.0, 0.56, 360.0],
+    [1.00, 374.0, 20.0, 20.0, 0.76, 360.0],
+];
+
+fn roll_at(t: f32) -> [f32; 6] {
+    let k = ROLL.windows(2).position(|w| t < w[1][0]).unwrap_or(ROLL.len() - 2);
+    let (a, b) = (ROLL[k], ROLL[k + 1]);
+    let slope = |i: usize, j: usize, n: usize| (ROLL[j][n] - ROLL[i][n]) / (ROLL[j][0] - ROLL[i][0]);
+    let h = b[0] - a[0];
+    let u = ((t - a[0]) / h).clamp(0.0, 1.0);
+    std::array::from_fn(|n| {
+        // (a smooth curve through the moments)
+        let from = if k == 0 { 0.0 } else { slope(k - 1, k + 1, n) };
+        let to = if k + 2 == ROLL.len() { 0.0 } else { slope(k, k + 2, n) };
+        let (u2, u3) = (u * u, u * u * u);
+        a[n] * (2.0 * u3 - 3.0 * u2 + 1.0)
+            + from * h * (u3 - 2.0 * u2 + u)
+            + b[n] * (3.0 * u2 - 2.0 * u3)
+            + to * h * (u3 - u2)
+    })
+}
+
+/// A landing's roll: over the hands and the upper back (the board lies across it) and onto the feet again.
 fn roll_over(
     fig: &mut Figure,
     feet: &mut [Place; 2],
     legs: &[Limb; 2],
     spine: &[usize; 4],
     landing: &Landing,
-    ground: impl Fn(Vec3) -> f32,
+    (pack, ground): (f32, impl Fn(Vec3) -> f32),
 ) {
     let t = landing.tuck;
-    let hips = Place { p: Vec3::new(0.0, 0.36, -0.20), q: Quat::from_rotation_x(0.35) * rest_hips(fig) };
-    fig.local[fig.hips] = fig.local[fig.hips].lerp(&hips, t);
-    fig.local[fig.hips].q = fig.local[fig.hips].q.normalize();
+    let [_, over, bent, drawn, long, toes] = roll_at(landing.roll);
+    let way = |a: f32| Quat::from_rotation_x(a.to_radians());
+    // (the right shoulder a little first)
+    let lean = Quat::from_rotation_z(0.06 * (over.to_radians() * 0.5).sin().max(0.0));
+    let turned = lean * way(over);
+    let before = fig.local.clone();
     for s in spine {
-        // (the back round, whatever it did before)
-        let q = nlerp(fig.local[*s].q, fig.rest[*s].q, t).normalize();
-        fig.local[*s].q = q;
-        fig.turn(*s, Quat::from_rotation_x(0.34 * t));
+        fig.local[*s].q = fig.rest[*s].q;
     }
-    for n in ["Neck", "Neck1"] {
+    fig.local[fig.hips] = Place { p: Vec3::new(0.0, 0.6, 0.0), q: turned * rest_hips(fig) };
+    for s in spine {
+        fig.turn(*s, Quat::from_axis_angle(turned * Vec3::X, bent.to_radians() / 4.0));
+    }
+    for (n, by) in [("Neck", 0.45), ("Neck1", 0.40), ("Head", 0.15)] {
+        // The chin on the chest while the head goes under.
         if let Some(j) = fig.rig.find(n) {
-            fig.turn(j, Quat::from_rotation_x(0.42 * t));
+            fig.local[j].q = fig.rest[j].q;
+            let under = smooth((over - 20.0) / 50.0) * (1.0 - smooth((over - 250.0) / 90.0));
+            fig.turn(j, Quat::from_axis_angle(turned * Vec3::X, by * under));
         }
     }
-    let middle = Vec3::new(0.0, 0.46, 0.0);
-    // (the right shoulder goes first)
-    let lean =
-        Quat::from_rotation_z(0.40 * (landing.turn * 0.5).sin()) * Quat::from_rotation_y(0.30 * landing.turn.sin() * t);
-    let turned = lean * Quat::from_rotation_x(landing.turn);
-    let over = |p: Place| Place {
-        p: turned * (p.p - middle) + middle + Vec3::Y * ground(Vec3::ZERO) * t,
-        q: (turned * p.q).normalize(),
-    };
-    for ((foot, l), side) in feet.iter_mut().zip(legs).zip([1.0f32, -1.0]) {
-        let tucked = Place {
-            p: Vec3::new(side * 0.10, ANKLE + 0.02, 0.10 + side * 0.03),
-            q: Quat::from_rotation_x(0.25) * fig.rest_at(l.end).q,
-        };
-        *foot = over(foot.lerp(&tucked, t));
+    let mut to = [Place::IDENTITY; 2];
+    for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
+        let leg = legs[k];
+        // (the feet not quite together, one a little before the other as they come down)
+        let apart = side * smooth((over - 250.0) / 80.0);
+        let hip = fig.at(leg.root).p;
+        let line = turned * way(-drawn - 14.0 * apart) * Vec3::new(side * 0.05, -1.0, 0.0);
+        let foot = lean * way(toes) * fig.rest_at(leg.end).q;
+        to[k] = Place { p: hip + line.normalize() * long, q: foot.normalize() };
+        for j in [leg.root, leg.mid, leg.end] {
+            fig.local[j].q = fig.rest[j].q;
+        }
+        fig.reach(leg, to[k].p, turned * Vec3::new(side * 0.22, 0.25, 1.0));
+    }
+    // Whatever is lowest lies on the snow.
+    let mut low = f32::MAX;
+    let mut touch = |p: Vec3, r: f32| low = low.min(p.y - r - ground(p));
+    for (k, leg) in legs.iter().enumerate() {
+        let sole = to[k].q * fig.rest_at(leg.end).q.inverse();
+        touch(to[k].p + sole * Vec3::new(0.0, -ANKLE, -0.05), 0.0);
+        touch(to[k].p + sole * Vec3::new(0.0, -ANKLE, 0.18), 0.0);
+        touch(fig.at(leg.mid).p, 0.06);
+        touch(fig.at(leg.root).p, 0.12);
+    }
+    touch(trunk(fig, spine[3]).then(&Place { p: Vec3::new(0.0, 0.0, -pack), q: Quat::IDENTITY }).p, 0.07);
+    touch(trunk(fig, spine[1]).then(&Place { p: Vec3::new(0.0, 0.0, -0.10), q: Quat::IDENTITY }).p, 0.03);
+    for n in ["LeftArm", "RightArm"] {
+        if let Some(j) = fig.rig.find(n) {
+            touch(fig.at(j).p, 0.08);
+        }
+    }
+    if let Some(j) = fig.rig.find("Head") {
+        let head = trunk(fig, j);
+        touch(head.p + head.q * Vec3::new(0.0, 0.10, 0.01), 0.11);
+    }
+    // (the body's middle stays over where the rider is)
+    let middle = (fig.local[fig.hips].p + fig.at(spine[3]).p) * 0.5;
+    let by = Vec3::new(0.0, -low, -middle.z * smooth(landing.roll / 0.2) * (1.0 - smooth((landing.roll - 0.55) / 0.3)));
+    fig.local[fig.hips].p += by;
+    for (foot, mut to) in feet.iter_mut().zip(to) {
+        to.p += by;
+        *foot = foot.lerp(&to, t);
         foot.q = foot.q.normalize();
     }
-    fig.local[fig.hips] = over(fig.local[fig.hips]);
+    fig.mix(&before, t);
 }
 
 /// How far the rider is with picking the board up.
@@ -1038,7 +1133,7 @@ impl Pick {
             reach: span(0.16, foot::GRAB_TIME),
             lift: span(foot::GRAB_TIME + 0.02, foot::PICK_TIME - 0.02),
             steps: [span(0.16, 0.38), span(0.02, 0.24)],
-            hop: mounting.map_or(0.0, |m| (m / 0.75).clamp(0.0, 1.0)),
+            hop: mounting.map_or(0.0, |m| ((m - 0.06) / 0.66).clamp(0.0, 1.0)),
         }
     }
 }
@@ -1068,52 +1163,98 @@ fn rest_hips(fig: &Figure) -> Quat {
     fig.rest[fig.hips].q
 }
 
-/// Climbing: the body close over the slope, a hand and the other side's foot going up in turn.
-fn climb(
-    fig: &mut Figure,
-    feet: &mut [Place; 2],
-    (legs, arms): (&[Limb; 2], &[Limb; 2]),
-    w: &Walk,
-    (up, side): (f32, f32),
-) {
+/// Climbing: the body close over the slope, one leg pushing nearly straight while the other is drawn up, the hand of the
+/// other side up with it; what holds stays where it is on the snow.
+fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) {
     let t = smooth(w.gait.climb);
-    // The ground's own plane: up it the way the rider goes, across it, off it.
-    let up = up.max(0.4);
-    let slope = Vec3::new(0.0, up, 1.0).normalize();
-    let left = Vec3::new(1.0, side, 0.0).normalize();
+    // The face's own plane, a steep slope's or a wall's: up it the way the rider goes, across it, off it.
+    let left = (Vec3::X - n * n.x).normalize_or(Vec3::X);
+    let slope = left.cross(n).normalize_or(Vec3::Y);
+    let steep = slope.y.atan2(slope.z).clamp(0.38, 1.9);
+    let slope = Vec3::new(slope.x, slope.x.hypot(slope.y.hypot(slope.z)) * steep.sin(), steep.cos()).normalize();
     let out = slope.cross(left).normalize();
     let on = |along: f32, across: f32, off: f32| slope * along + left * across + out * off;
-    let bob = (w.phase * std::f32::consts::TAU * 2.0).sin() * 0.02;
-    let hips = on(0.50 + bob, 0.0, 0.41);
-    let sway = (w.phase * std::f32::consts::TAU).cos() * 0.05;
-    fig.local[fig.hips].p = fig.local[fig.hips].p.lerp(hips + Vec3::X * sway, t);
-    // A limb's way along the slope: down with the body's climb while it holds, up again off the snow.
+    let turn = w.phase * 2.0 * PI;
+    // (over the leg that pushes, and up as it pushes)
+    let sway = (turn - 0.9).cos();
+    let hips = on(0.64 + 0.02 * (2.0 * turn + 0.6).sin(), 0.045 * sway, 0.40);
+    let over = FRAC_PI_2 - steep;
+    let roll = Quat::from_axis_angle(out, 0.10 * sway);
+    let h = &mut fig.local[fig.hips];
+    let q = roll * Quat::from_rotation_x(0.45 * over) * fig.rest[fig.hips].q;
+    *h = h.lerp(&Place { p: hips, q }, t);
+    h.q = h.q.normalize();
+    for s in l.spine {
+        let by = Quat::from_axis_angle(out, -0.22 * sway / 4.0) * Quat::from_rotation_x(0.62 * over / 4.0);
+        fig.turn(s, Quat::IDENTITY.slerp(by, t));
+    }
+    // A limb's way along the slope: down as fast as the body goes up while it holds, then up again off the snow.
+    const HOLD: f32 = 0.56;
+    let reach = foot::CLIMB_STRIDE * HOLD;
     let cycle = |phase: f32| {
         let p = phase.rem_euclid(1.0);
-        if p < 0.5 {
-            (0.225 - 0.9 * p, 0.0)
+        if p < HOLD {
+            (reach * (0.5 - p / HOLD), 0.0)
         } else {
-            let s = p * 2.0 - 1.0;
-            (-0.225 + 0.45 * smooth(s), (s * std::f32::consts::PI).sin())
+            let s = (p - HOLD) / (1.0 - HOLD);
+            (reach * (smooth(s) - 0.5), (s * PI).sin())
         }
     };
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let half = k as f32 * 0.5;
         let (along, lift) = cycle(w.phase + half);
-        let target = on(along, side * 0.15, ANKLE + 0.10 * lift);
-        feet[k].p = feet[k].p.lerp(target, t);
-        let toes = Quat::from_rotation_x(-up.atan() * 0.55);
-        let flat = fig.rest_at(legs[k].end).q;
-        feet[k].q = nlerp(feet[k].q, toes * flat, t);
-        let (along, lift) = cycle(w.phase + half + 0.5);
-        let hand = on(1.04 + along * 0.7, side * 0.25, 0.04 + 0.12 * lift);
-        let now = fig.at(arms[k].end).p;
-        fig.arm_to(arms[k], now.lerp(hand, t), Vec3::new(side * 0.8, -0.6, -0.2), t);
+        let target = on(along + 0.10, side * (0.13 + 0.03 * lift), ANKLE + 0.09 * lift);
+        // (the toes kicked into the snow, the heel off it)
+        let toes = Quat::from_rotation_y(side * 0.15) * Quat::from_rotation_x(-steep.min(1.0) * 0.6 + 0.15 * lift);
+        let flat = fig.rest_at(l.legs[k].end).q;
+        feet[k] = feet[k].lerp(&Place { p: target, q: toes * flat }, t);
+        feet[k].q = feet[k].q.normalize();
+        let now = fig.at(l.legs[k].end).p;
+        fig.reach(l.legs[k], now.lerp(target, t), Vec3::new(side * 0.35, 0.3, 1.0));
+        let (along, lift) = cycle(w.phase + half + 0.46);
+        let hand = on(1.20 + along * 0.95, side * 0.24, 0.04 + 0.11 * lift);
+        let arm = l.arms[k];
+        let now = fig.at(arm.end).p;
+        fig.arm_to(arm, now.lerp(hand, t), Vec3::new(side * 0.7, -0.8, -0.1), t);
         // The palm on the snow, the fingers up the slope.
         let name = if k == 0 { "Left" } else { "Right" };
-        let palm = hand_by(fig, arms[k], name, slope + out * 0.10 + left * side * 0.15, -left * side);
-        let q = nlerp(fig.at(arms[k].end).q, palm, t).normalize();
-        fig.set_rotation(arms[k].end, q);
+        let palm = hand_by(fig, arm, name, slope + out * (0.10 - 0.25 * lift) + left * side * 0.15, -left * side);
+        let q = nlerp(fig.at(arm.end).q, palm, t).normalize();
+        fig.set_rotation(arm.end, q);
+    }
+}
+
+/// Where the rider looks: the way they go, level whatever the body does under it, up or down with the slope, into a
+/// turn, down at the snow they fall to, at the board as they pick it up. The neck takes its share of the way there.
+fn look(fig: &mut Figure, spine: &[usize; 4], w: &Walk, pick: &Pick, landing: &Landing, (hill, board): (f32, &Place)) {
+    let g = w.gait;
+    let joints = ["Neck", "Neck1", "Head"].map(|n| fig.rig.find(n));
+    let [Some(neck), Some(upper), Some(head)] = joints else { return };
+    let still = (1.0 - g.moving) * (1.0 - g.air) * (1.0 - g.climb);
+    // Standing about, the eyes wander.
+    let wander = |a: f32, b: f32| ((w.clock * a).sin() + 0.6 * (w.clock * b + 1.0).sin()) * still;
+    let yaw = 0.16 * wander(0.43, 0.97) + (w.bank * 1.1).clamp(-0.35, 0.35);
+    // (down a wall, at what is under the feet)
+    let back = smooth(-w.velocity.y / 0.8) * if w.wall.is_some() { 1.0 } else { 0.0 };
+    let hill = hill.clamp(-0.9, 1.35) * (1.0 - 1.5 * back);
+    let along = if hill > 0.0 { 0.55 + 0.15 * g.climb } else { 0.32 };
+    let falling = smooth(g.air) * smooth(-w.velocity.y / 7.0);
+    let down = 0.06 + 0.03 * wander(0.31, 0.77) - along * hill + 0.38 * falling + 0.8 * landing.knees;
+    let mut gaze = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(down);
+    let at = pick.crouch.max(pick.reach * (1.0 - pick.lift)).max(0.6 * (pick.hop * PI).sin());
+    if at > 0.0 {
+        let d = board.p - fig.at(head).p;
+        let to = Quat::from_rotation_y(d.x.atan2(d.z.max(0.15)))
+            * Quat::from_rotation_x((-d.y).atan2(d.x.hypot(d.z)).min(1.0));
+        gaze = gaze.slerp(to, at.min(1.0));
+    }
+    let chest = trunk(fig, spine[3]).q;
+    let far = chest.angle_between(gaze);
+    let gaze = chest.slerp(gaze, (1.15 / far.max(0.01)).min(1.0));
+    for (joint, share) in [(neck, 0.35), (upper, 0.65), (head, 1.0)] {
+        let was = fig.at(joint).q;
+        let to = chest.slerp(gaze, share) * fig.rest_at(joint).q;
+        fig.set_rotation(joint, nlerp(was, to, 1.0 - landing.tuck).normalize());
     }
 }
 

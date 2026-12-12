@@ -15,27 +15,34 @@ pub const RUN_SPEED: f32 = 6.5;
 pub const SPRINT_SPEED: f32 = 10.0;
 const CLIMB_SPEED: f32 = 1.6;
 const CLIMB_SPRINT_SPEED: f32 = 2.6;
-const SLIDE_MAX_SPEED: f32 = 18.0;
+/// A climb's stride along the slope.
+pub const CLIMB_STRIDE: f32 = 0.95;
+const SLIDE_MAX_SPEED: f32 = 25.0;
 const GRAVITY: f32 = 9.81;
-const JUMP_SPEED: f32 = 4.6;
+pub const JUMP_SPEED: f32 = 4.6;
 const GROUND_ACCEL: f32 = 22.0;
 const AIR_ACCEL: f32 = 4.0;
 const TURN_RATE: f32 = 9.0;
 /// Landing faster than these into the ground (m/s): a hard landing that stops the run, a roll that carries it on.
 pub const HARD_LANDING: f32 = 5.8;
 pub const ROLL_LANDING: f32 = 8.0;
-pub const ROLL_TIME: f32 = 0.95;
+pub const ROLL_TIME: f32 = 1.0;
 /// How long of it the rider can't steer, and its speed.
-const ROLL_HELD: f32 = 0.72;
-const ROLL_SPEED: f32 = 4.6;
+const ROLL_HELD: f32 = 0.78;
+const ROLL_SPEED: f32 = 4.2;
 /// Steeper than this straight ahead is climbed, not walked (radians); steeper than the next is a wall.
 pub const CLIMB_ANGLE: f32 = 0.66;
 pub const WALL_ANGLE: f32 = 1.2;
 /// Sprinting down a slope steeper than this slides (radians), until the slope is gentler than the next.
-const SLIDE_ANGLE: f32 = 0.2;
-const SLIDE_END_ANGLE: f32 = 0.09;
+const SLIDE_ANGLE: f32 = 0.40;
+const SLIDE_END_ANGLE: f32 = 0.20;
 const SLIDE_MIN_SPEED: f32 = 2.5;
-const SLIDE_FRICTION: f32 = 1.1;
+const SLIDE_FRICTION: f32 = 0.5;
+const SLIDE_DRAG: f32 = 0.0075;
+/// A slide starts with a push, and gets to this speed (m/s) on its gentlest slope too.
+const SLIDE_PUSH: f32 = 2.0;
+const SLIDE_CRUISE: f32 = 13.0;
+const SLIDE_ACCEL: f32 = 5.0;
 const SLIDE_STEER: f32 = 1.3;
 const RADIUS: f32 = 0.28;
 const LOW_SPHERE: f32 = 0.52;
@@ -62,17 +69,34 @@ pub const GRAB_TIME: f32 = 0.5;
 pub const PICK_TIME: f32 = 1.1;
 /// How far beside the board the rider steps down.
 pub const ASIDE: f32 = 0.3;
-/// Getting on: the board goes down under the feet, the rider hops on it.
-pub const MOUNT_TIME: f32 = 0.55;
+/// Getting on: a last step and a hop, the board goes down under the feet, the rider lands on it.
+pub const MOUNT_TIME: f32 = 0.8;
+/// When the feet are on it, and the push that carries a run on into the ride: how long it lasts.
+pub const MOUNTED_AT: f32 = 0.45;
+const PUSH_TIME: f32 = 0.9;
 /// The board slung from the hand to the back, and taken off it again.
 const STOW_TIME: f32 = 0.9;
 const UNSTOW_TIME: f32 = 0.75;
+/// Falling faster than this (m/s) the rider slings the board at once, to land in a roll with it on the back.
+const BRACE_SPEED: f32 = 5.6;
+const BRACE_TIME: f32 = 0.35;
+/// How long the rider pushes against a wall before taking hold of it, how high up it the body is held, and the time
+/// over its top.
+const GRIP_TIME: f32 = 0.15;
+const HOLD_HEIGHT: f32 = 1.0;
+const MANTLE_TIME: f32 = 0.8;
+/// How long after a boot the other side's hand takes hold (a share of the stride), and how often a slide is heard.
+const REACH_AT: f32 = 0.11;
+const SKID_TIME: f32 = 0.34;
 /// How long after a climb the board stays on the back.
 const STOW_HOLD: f32 = 0.7;
 const CAMERA_CLASS_MASK: u32 = 0x1C00;
 /// The right stick's fastest turns of the camera (radians a second), and how long the view stays where it was put.
-const LOOK_YAW: f32 = 3.0;
-const LOOK_PITCH: f32 = 1.9;
+const LOOK_YAW: f32 = 3.8;
+const LOOK_PITCH: f32 = 2.4;
+/// How far the camera is behind the rider (metres), and behind a slide.
+const CAMERA_BACK: f32 = 4.7;
+const CAMERA_SLIDE: f32 = 5.7;
 const LOOK_HOLD: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -99,6 +123,9 @@ pub enum Sound {
     #[default]
     Step,
     Run,
+    /// A boot kicked into what the rider climbs, a hand taking hold of it.
+    Kick,
+    Reach,
     Skid,
     Jump,
     Land,
@@ -110,6 +137,34 @@ pub enum Sound {
     Unstrap,
     Grab,
     Board,
+}
+
+/// What the rider walks on, as it sounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ground {
+    #[default]
+    Snow,
+    Crust,
+    Wet,
+    Powder,
+    Rock,
+    Ice,
+    Wood,
+    Metal,
+}
+
+impl Ground {
+    /// By the surfaces' order ([`crate::surface::SURFACE_NAMES`]).
+    const OF: [Ground; crate::surface::SURFACE_COUNT] = {
+        use Ground::*;
+        [Snow, Crust, Wet, Snow, Crust, Powder, Rock, Ice, Wood, Metal, Rock, Metal]
+    };
+
+    fn under(c: &CollisionWorld, h: &Hit) -> Ground {
+        let w = c.surface_weights(h.cluster, h.tri, h.bary, h.normal.y);
+        let most = (0..Self::OF.len()).max_by(|&a, &b| w[a].total_cmp(&w[b])).unwrap_or(0);
+        Self::OF[most]
+    }
 }
 
 /// How much of each movement the rider shows (0 to 1 each, eased from step to step).
@@ -130,11 +185,17 @@ pub struct Walk {
     /// How far over the collision ground the feet stand: the snow drawn on it, less what they sink in.
     pub snow: f32,
     pub grounded: bool,
+    /// What is under the feet (or the hands, on a wall).
+    pub ground: Ground,
     pub air_time: f32,
     pub sliding: bool,
     pub normal: Vec3,
-    /// The stride's phase (0 to 1; the left foot is furthest ahead at 0, the right at a half).
+    /// The stride's phase (0 to 1; the left foot comes down at 0, the right at a half).
     pub phase: f32,
+    /// How long the stride is (metres along the level).
+    pub stride: f32,
+    /// The left foot goes ahead in the air, not the right.
+    pub left_leads: bool,
     pub gait: Gait,
     /// The lean into a turn (radians, positive to the left).
     pub bank: f32,
@@ -146,6 +207,11 @@ pub struct Walk {
     pub landed: f32,
     pub impact: f32,
     pub roll: Option<f32>,
+    /// The way out of the wall the rider climbs, how long they have pushed against one, and the way over its top: the
+    /// share done, from where, to where.
+    pub wall: Option<Vec3>,
+    pub push: f32,
+    pub mantle: Option<(f32, Vec3, Vec3)>,
     /// Where the board lies while the rider steps off it and picks it up.
     pub board: Vec3,
     /// The board's way from the hand (0) to the back (1), and the seconds since the last climb.
@@ -177,6 +243,9 @@ pub struct FootState {
     pub walk: Option<Walk>,
     /// The last step on foot, kept while the rider gets back on the board.
     pub left: Option<Walk>,
+    /// The push onto the board: the seconds since, the speed (m/s) it gets the rider to; from a
+    /// standstill none, the game's own push off is let in once the feet are on the board.
+    pub launch: Option<(f32, f32)>,
     pub woman: bool,
     pub balls: [Option<Snowball>; MAX_BALLS],
     pub sounds: Vec<Sound>,
@@ -209,18 +278,32 @@ fn ease(value: f32, to: f32, rate: f32, dt: f32) -> f32 {
     to + (value - to) * (-rate * dt).exp()
 }
 
+/// Whether a phase went past a place in either half of the stride, up or down.
+fn passes(before: f32, after: f32, at: f32) -> bool {
+    let k = |p: f32| ((p - at) * 2.0).floor();
+    k(before) != k(after)
+}
+
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn toward(v: Vec3, to: Vec3, step: f32) -> Vec3 {
     let d = to - v;
     let l = d.length();
     if l <= step { to } else { v + d * (step / l) }
 }
 
-/// The length of one whole stride (both feet) at a speed: a walk's, a run's.
-fn stride(woman: bool, run: f32, climb: f32, speed: f32) -> f32 {
-    let walk = if woman { 1.44 } else { 1.77 } + 0.35 * (speed - 1.5).max(0.0);
-    let running = 2.4 + 0.42 * (speed - 4.2).max(0.0);
-    let flat = walk + (running - walk) * run;
-    flat + (0.9 - flat) * climb
+/// The length of one whole stride (both feet) at a speed on a slope (radians, uphill positive): a walk's, a run's, a
+/// climb's. Faster is half longer steps, half quicker ones; they are shorter on a slope, going down most.
+pub fn stride(woman: bool, run: f32, climb: f32, speed: f32, up: f32) -> f32 {
+    let (length, at) = if woman { (1.44, 1.15) } else { (1.68, 1.66) };
+    let walk = length * (speed / at).sqrt().clamp(0.4, 1.3);
+    let running = 3.3 * (speed / 4.7).sqrt().clamp(0.6, 1.5);
+    let rise = up.tan().clamp(-1.0, 1.0);
+    let flat = (walk + (running - walk) * run) / (1.0 + if rise < 0.0 { -1.0 } else { 0.45 } * rise);
+    flat + (CLIMB_STRIDE * up.cos() - flat) * climb
 }
 
 fn ground_below(c: &CollisionWorld, feet: Vec3, below: f32) -> Option<Hit> {
@@ -236,10 +319,10 @@ impl Walk {
             yaw: yaw_of(view).unwrap_or(yaw),
             pitch: 0.2,
             height: ground.point.y,
-            distance: 3.8,
+            distance: CAMERA_BACK,
             idle: 0.0,
             turning: Vec2::ZERO,
-            free: 3.8,
+            free: CAMERA_BACK,
             eye: Vec3::ZERO,
             target: Vec3::ZERO,
         };
@@ -249,10 +332,13 @@ impl Walk {
             yaw,
             snow: 0.0,
             grounded: true,
+            ground: Ground::under(c, &ground),
             air_time: 0.0,
             sliding: false,
             normal: ground.normal,
             phase: 0.0,
+            stride: 1.0,
+            left_leads: false,
             gait: Gait::default(),
             bank: 0.0,
             throw: None,
@@ -261,6 +347,9 @@ impl Walk {
             landed: f32::MAX,
             impact: 0.0,
             roll: None,
+            wall: None,
+            push: 0.0,
+            mantle: None,
             board: ground.point,
             stow: 0.0,
             climbed: f32::MAX,
@@ -320,6 +409,10 @@ impl Walk {
         let wish = forward * stick.y + right * stick.x;
         let wanted = wish.length();
         let ahead = wish.try_normalize().unwrap_or_else(|| facing(self.yaw));
+        if !picking && self.roll.is_none() && self.climb_wall(c, pad, prev, wish, sounds, dt) {
+            self.settle(c, pad, woman, true, sounds, dt);
+            return;
+        }
         let up = grade(self.normal, ahead);
         let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
         let slope = self.normal.y.clamp(-1.0, 1.0).acos();
@@ -329,8 +422,9 @@ impl Walk {
 
         if !self.grounded || !pad.sprint || rolling || slope < SLIDE_END_ANGLE || speed < SLIDE_MIN_SPEED {
             self.sliding = false;
-        } else if speed > RUN_SPEED * 0.9 && wanted > 0.3 && up < -SLIDE_ANGLE {
+        } else if speed > RUN_SPEED * 1.1 * up.cos() && wanted > 0.7 && up < -SLIDE_ANGLE {
             if !self.sliding {
+                horizontal += horizontal.normalize_or_zero() * SLIDE_PUSH;
                 sounds.push(Sound::Skid);
             }
             self.sliding = true;
@@ -345,7 +439,11 @@ impl Walk {
             let dir = Quat::from_rotation_y(turn * SLIDE_STEER * dt) * dir;
             // (the snow piles up before the boots: a steeper slope gives little more speed along it)
             let fastest = SLIDE_MAX_SPEED * Vec3::new(dir.x, grade(self.normal, dir), dir.z).length().recip();
-            horizontal = dir * (v - (SLIDE_FRICTION + 0.03 * v * v) * dt).clamp(0.0, fastest.max(SLIDE_MIN_SPEED));
+            let mut v = v - (SLIDE_FRICTION + SLIDE_DRAG * v * v) * dt;
+            if grade(self.normal, dir) < -SLIDE_END_ANGLE {
+                v = v.max((horizontal - down * dt).length() + (SLIDE_CRUISE - v).clamp(0.0, SLIDE_ACCEL * dt));
+            }
+            horizontal = dir * v.clamp(0.0, fastest.max(SLIDE_MIN_SPEED));
         } else {
             let mut top = if pad.sprint { SPRINT_SPEED } else { RUN_SPEED };
             if !pad.sprint && wanted < 0.75 {
@@ -390,11 +488,16 @@ impl Walk {
         let ground = ground_below(c, self.feet, below);
         match ground {
             Some(h) if self.grounded || vertical <= 0.0 || h.point.y > self.feet.y + 0.15 => {
+                self.ground = Ground::under(c, &h);
                 if !self.grounded {
                     let fall = horizontal + Vec3::Y * vertical;
                     (self.landed, self.impact) = (0.0, (-fall.dot(h.normal)).max(0.0));
+                    if self.air_time > 0.25 {
+                        // (the one ahead comes down first)
+                        self.phase = if self.left_leads { 0.0 } else { 0.5 };
+                    }
                     let run = horizontal.length();
-                    if self.impact >= ROLL_LANDING && self.stow < 0.3 {
+                    if self.impact >= ROLL_LANDING {
                         // Over the shoulder and on, the way the rider was going.
                         (self.roll, self.throw) = (Some(0.0), None);
                         self.yaw = yaw_of(horizontal).filter(|_| run > 1.5).unwrap_or(self.yaw);
@@ -416,6 +519,10 @@ impl Walk {
             _ => {
                 if self.grounded {
                     vertical = vertical.clamp(-SLIDE_MAX_SPEED, 2.0);
+                }
+                if self.air_time == 0.0 {
+                    // (the leg on the snow pushes off, the other goes ahead)
+                    self.left_leads = self.phase >= 0.5;
                 }
                 self.grounded = false;
                 self.air_time += dt;
@@ -440,12 +547,49 @@ impl Walk {
         let bank = (turned / dt.max(1e-4) * speed * 0.02).clamp(-0.35, 0.35);
         self.bank = ease(self.bank, bank, 8.0, dt);
 
+        self.settle(c, pad, woman, climbing, sounds, dt);
+    }
+
+    /// The walk drawn on while the rider gets on the board: the step under way, then the hop.
+    fn mounting(&mut self, before: f32, dt: f32) {
+        let hop = |t: f32| ((t - 0.06) / (MOUNTED_AT + 0.05)).clamp(0.0, 1.0);
+        if self.since < 0.16 {
+            self.phase = (self.phase + self.speed() * dt / self.stride.max(0.5)).fract();
+        }
+        self.air_time += dt;
+        self.velocity.y = JUMP_SPEED * (0.8 - 1.7 * hop(self.since));
+        let up = f32::from(u8::from(before > 0.05));
+        self.gait.air = ease(self.gait.air, up, 13.0, dt);
+        self.gait.climb = ease(self.gait.climb, 0.0, 14.0, dt);
+        self.gait.slide = ease(self.gait.slide, 0.0, 14.0, dt);
+        self.bank = ease(self.bank, 0.0, 8.0, dt);
+        self.stow = (self.stow - dt / 0.3).max(0.0);
+    }
+
+    /// What every step ends with: the board's way to the back, the gait, the stride, the camera.
+    fn settle(
+        &mut self,
+        c: &CollisionWorld,
+        pad: &FootPad,
+        woman: bool,
+        climbing: bool,
+        sounds: &mut Vec<Sound>,
+        dt: f32,
+    ) {
+        let speed = self.speed();
+        let slope = self.normal.y.clamp(-1.0, 1.0).acos();
         // The board goes on the back to climb, and stays there while the rider rests on a steep slope.
         self.climbed = if climbing { 0.0 } else { self.climbed + dt };
         let resting = self.grounded && speed < 0.3 && slope > CLIMB_ANGLE * 0.85;
         let stow = climbing || self.stow > 0.0 && self.grounded && (resting || self.climbed < STOW_HOLD);
+        // It goes there faster for a roll.
+        let brace = self.roll.is_some() || !self.grounded && self.velocity.y < -BRACE_SPEED;
+        if brace {
+            self.climbed = 0.0;
+        }
         let before = self.stow;
-        self.stow = (before + if stow { dt / STOW_TIME } else { -dt / UNSTOW_TIME }).clamp(0.0, 1.0);
+        let sling = if brace { BRACE_TIME } else { STOW_TIME };
+        self.stow = (before + if stow || brace { dt / sling } else { -dt / UNSTOW_TIME }).clamp(0.0, 1.0);
         if before < 0.75 && self.stow >= 0.75 || before > 0.3 && self.stow <= 0.3 {
             sounds.push(Sound::Grab);
         }
@@ -457,16 +601,171 @@ impl Walk {
         g.climb = ease(g.climb, on(climbing), 8.0, dt);
         g.slide = ease(g.slide, on(self.sliding), 9.0, dt);
         g.air = ease(g.air, on(!self.grounded && self.air_time > 0.06), 12.0, dt);
-        if self.grounded && !self.sliding && speed > 0.15 {
-            let along = Vec2::new(speed, vertical).length().min(speed * 2.5);
+        if self.sliding && (self.clock / SKID_TIME).floor() != ((self.clock - dt) / SKID_TIME).floor() {
+            sounds.push(Sound::Skid);
+        }
+        if self.grounded && !self.sliding && self.wall.is_none() && speed > 0.15 {
             let before = self.phase;
-            self.phase += along * dt / stride(woman, g.run, g.climb, speed);
+            let ahead = Vec3::new(self.velocity.x, 0.0, self.velocity.z) / speed;
+            self.stride = stride(woman, g.run, g.climb, speed, grade(self.normal, ahead));
+            self.phase += speed * dt / self.stride;
             if before.fract() < 0.5 && self.phase.fract() >= 0.5 || self.phase >= 1.0 {
-                sounds.push(if g.run > 0.5 { Sound::Run } else { Sound::Step });
+                let step = if g.climb > 0.5 {
+                    Sound::Kick
+                } else if g.run > 0.5 {
+                    Sound::Run
+                } else {
+                    Sound::Step
+                };
+                sounds.push(step);
+            }
+            if g.climb > 0.5 && passes(before, self.phase, REACH_AT) {
+                sounds.push(Sound::Reach);
             }
             self.phase = self.phase.fract();
         }
         self.look(c, pad.look, dt);
+    }
+
+    /// Taking hold of a wall the rider pushes against, up, down and along it by the stick, over its top, and a jump off
+    /// it. True while the rider is on one; the feet are then on its face.
+    fn climb_wall(
+        &mut self,
+        c: &CollisionWorld,
+        pad: &FootPad,
+        prev: &FootPad,
+        wish: Vec3,
+        sounds: &mut Vec<Sound>,
+        dt: f32,
+    ) -> bool {
+        let steep = |n: Vec3| n.y < WALL_ANGLE.cos() && n.y > -0.35;
+        let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
+        if let Some((t, from, to)) = self.mantle {
+            // Up until the body is over the edge, then onto it.
+            let t = t + dt / MANTLE_TIME;
+            let was = self.feet;
+            let (rise, on) = (ease_in_out(t / 0.75), ease_in_out((t - 0.35) / 0.65));
+            self.feet = Vec3::new(0.0, from.y + (to.y - from.y) * rise, 0.0)
+                + Vec3::new(from.x + (to.x - from.x) * on, 0.0, from.z + (to.z - from.z) * on);
+            let top = ground_below(c, to, 0.3).map_or(Vec3::Y, |h| h.normal);
+            self.normal = self.wall.unwrap_or(Vec3::Y).lerp(top, ease_in_out((t - 0.3) / 0.6)).normalize_or(Vec3::Y);
+            let before = self.phase;
+            self.phase += dt * 1.3;
+            if passes(before, self.phase, REACH_AT) {
+                sounds.push(if t < 0.5 { Sound::Reach } else { Sound::Kick });
+            }
+            self.phase = self.phase.fract();
+            self.velocity = (self.feet - was) / dt;
+            self.mantle = Some((t, from, to));
+            if t >= 1.0 {
+                (self.feet, self.normal, self.mantle, self.wall) = (to, top, None, None);
+                (self.grounded, self.air_time, self.landed, self.impact) = (true, 0.0, 0.0, 3.0);
+                self.velocity = Vec3::ZERO;
+                sounds.push(Sound::Step);
+                return false;
+            }
+            return true;
+        }
+        let Some(n) = self.wall else {
+            let ahead = wish.normalize_or_zero();
+            let found = [HOLD_HEIGHT, 0.55].into_iter().find_map(|h| {
+                let hit =
+                    c.sphere_cast_masked(self.feet + Vec3::Y * h, ahead, RADIUS + 0.22, 0.12, RIDABLE_CLASS_MASK)?;
+                (steep(hit.normal) && ahead.dot(-flat(hit.normal)) > 0.6).then_some(hit.normal)
+            });
+            let free = self.grounded || self.climbed > 0.5;
+            let Some(n) = found.filter(|_| wish.length() > 0.5 && free && !self.sliding) else {
+                self.push = 0.0;
+                return false;
+            };
+            self.push += dt;
+            if self.push < GRIP_TIME {
+                return false;
+            }
+            (self.wall, self.push, self.sliding, self.throw) = (Some(n), 0.0, false, None);
+            (self.velocity, self.grounded, self.air_time) = (Vec3::ZERO, true, 0.0);
+            sounds.extend([Sound::Reach, Sound::Kick]);
+            return true;
+        };
+        let off = flat(n);
+        if pad.jump && !prev.jump {
+            self.velocity = off * 3.4 + Vec3::Y * JUMP_SPEED * 0.8;
+            self.feet += off * (RADIUS + 0.05);
+            (self.wall, self.grounded, self.air_time, self.climbed) = (None, false, 0.0, 0.0);
+            self.yaw = yaw_of(off).unwrap_or(self.yaw);
+            self.left_leads = self.phase >= 0.5;
+            sounds.push(Sound::Jump);
+            // (the jump's own step begins with the next one)
+            self.normal = Vec3::Y;
+            return false;
+        }
+        let up = (Vec3::Y - n * n.y).normalize_or(Vec3::Y);
+        let right = Vec3::Y.cross(off);
+        let (into, side) = (wish.dot(-off), wish.dot(right));
+        let top = if pad.sprint { CLIMB_SPRINT_SPEED } else { CLIMB_SPEED };
+        // (hardly a step while the board goes on the back)
+        let top = top * (0.2 + 0.8 * ((self.stow - 0.5) * 2.0).clamp(0.0, 1.0));
+        let mut go = (up * into + right * side).clamp_length_max(1.0) * top * dt;
+        if wish.length() < 0.15 {
+            go = Vec3::ZERO;
+        }
+        let was = self.feet;
+        if into < -0.2
+            && let Some(h) = ground_below(c, was + off * (RADIUS + 0.05), 0.06 - go.y)
+            && h.normal.y > WALL_ANGLE.cos()
+        {
+            // Down on the ground again.
+            (self.feet, self.wall, self.grounded) = (h.point, None, true);
+            (self.normal, self.velocity) = (h.normal, Vec3::ZERO);
+            return false;
+        }
+        let blocked = |from: Vec3, d: Vec3| {
+            let l = d.length();
+            l > 1e-5 && c.sphere_cast_masked(from, d / l, l + 0.05, 0.2, RIDABLE_CLASS_MASK).is_some()
+        };
+        if go.y > 0.0 && blocked(was + off * 0.5 + Vec3::Y * 1.5, Vec3::Y * go.y)
+            || blocked(was + off * 0.5 + Vec3::Y * HOLD_HEIGHT, right * go.dot(right))
+        {
+            go = Vec3::ZERO;
+        }
+        let next = was + go;
+        let hold = next + up * HOLD_HEIGHT + off * 0.6;
+        let face = c.sphere_cast_masked(hold, -off, 1.2, 0.1, RIDABLE_CLASS_MASK).filter(|h| steep(h.normal));
+        if let Some(h) = face {
+            let turned = n.lerp(h.normal, 1.0 - (-10.0 * dt).exp()).normalize_or(h.normal);
+            self.wall = Some(turned);
+            self.ground = Ground::under(c, &h);
+            // (the feet onto its face, no faster than a step)
+            let gap = (h.point - next - up * HOLD_HEIGHT).dot(off);
+            self.feet = next + off * gap.clamp(-2.0 * dt, 2.0 * dt);
+        } else if into > 0.2 {
+            let ledge = [0.35, 0.6].into_iter().find_map(|d| {
+                let over = was - off * d + Vec3::Y * 2.0;
+                c.ray_cast_masked(over, -Vec3::Y, 1.95, RIDABLE_CLASS_MASK).filter(|h| h.normal.y >= WALL_ANGLE.cos())
+            });
+            if let Some(h) = ledge {
+                self.mantle = Some((0.0, was, h.point));
+            }
+        }
+        (self.grounded, self.air_time) = (true, 0.0);
+        self.normal = self.normal.lerp(self.wall.unwrap_or(n), 1.0 - (-9.0 * dt).exp()).normalize_or(n);
+        self.velocity = (self.feet - was) / dt.max(1e-4);
+        let to = yaw_of(-off).unwrap_or(self.yaw);
+        self.yaw = wrap(self.yaw + wrap(to - self.yaw).clamp(-TURN_RATE * dt, TURN_RATE * dt));
+        self.bank = ease(self.bank, 0.0, 8.0, dt);
+        if self.mantle.is_none() {
+            let moved = (self.feet - was).dot(up);
+            let along = (self.feet - was).dot(right).abs();
+            let before = self.phase;
+            self.phase += (moved + if moved < 0.0 { -along } else { along }) / CLIMB_STRIDE;
+            if (before < 0.5) != (self.phase.rem_euclid(1.0) < 0.5) {
+                sounds.push(Sound::Kick);
+            } else if passes(before, self.phase, REACH_AT) {
+                sounds.push(Sound::Reach);
+            }
+            self.phase = self.phase.rem_euclid(1.0);
+        }
+        true
     }
 
     /// The sideways move, the body stopped by walls and slid along them. The velocity left.
@@ -506,7 +805,11 @@ impl Walk {
 
     fn look(&mut self, c: &CollisionWorld, look: Vec2, dt: f32) {
         let (yaw, speed, feet, sliding) = (self.yaw, self.speed(), self.soles(), self.sliding);
-        let (normal, snow) = (self.normal, self.snow);
+        // (on a wall the camera stands off its face)
+        let wall = self.gait.climb * (1.0 - self.normal.y / 0.4).clamp(0.0, 1.0);
+        let off = Vec3::new(self.normal.x, 0.0, self.normal.z) * 0.6 * wall;
+        let (normal, snow) = (self.normal.lerp(Vec3::Y, wall).normalize_or(Vec3::Y), self.snow);
+        let held = self.wall.is_some();
         let cam = &mut self.camera;
         // The stick turns it by a speed that is gathered and let go softly, finely near the middle.
         let curve = look * (0.35 + 0.65 * look.length().min(1.0));
@@ -522,7 +825,12 @@ impl Walk {
         }
         cam.pitch = pitch;
         cam.idle = if look == Vec2::ZERO { cam.idle + dt } else { 0.0 };
-        if cam.idle > LOOK_HOLD && speed > 1.0 {
+        if held && cam.idle > 0.8 {
+            // Behind the rider on a wall, where it has room.
+            let d = wrap(yaw - cam.yaw);
+            let rate = 2.2 * ((cam.idle - 0.8) / 0.6).min(1.0) * ((d.abs() - 0.35) / 0.3).clamp(0.0, 1.0);
+            cam.yaw = wrap(cam.yaw + d * (1.0 - (-rate * dt).exp()));
+        } else if cam.idle > LOOK_HOLD && speed > 1.0 {
             // Back behind the rider in time, gently at first; not when the rider runs at the camera.
             let d = wrap(yaw - cam.yaw);
             if d.abs() < 2.2 {
@@ -532,14 +840,14 @@ impl Walk {
         }
         cam.height =
             if dt == 0.0 { feet.y } else { ease(cam.height, feet.y, 12.0, dt).clamp(feet.y - 0.6, feet.y + 0.6) };
-        cam.distance = ease(cam.distance, if sliding { 4.8 } else { 3.8 + 0.1 * speed }, 3.0, dt);
+        cam.distance = ease(cam.distance, if sliding { CAMERA_SLIDE } else { CAMERA_BACK + 0.1 * speed }, 3.0, dt);
         let forward = facing(cam.yaw);
         let pitch = (cam.pitch - grade(normal, forward) * 0.6).clamp(-0.9, 1.25);
         // (the snow is drawn over the ground, so the camera keeps that much more off it; on a steep slope it looks
         // higher up, to start clear of the hillside)
         let wide = 0.22 + snow;
         let high = ((wide + 0.12) / normal.y.max(0.4)).clamp(1.1, 1.75);
-        let body = Vec3::new(feet.x, cam.height + high, feet.z);
+        let body = Vec3::new(feet.x, cam.height + high, feet.z) + off;
         let right = forward.cross(Vec3::Y);
         let aside =
             c.sphere_cast_masked(body, right, 0.3, 0.22, CAMERA_CLASS_MASK).map_or(0.3, |h| (h.t - 0.02).max(0.0));
@@ -572,6 +880,32 @@ impl Walk {
 }
 
 impl FootState {
+    /// Back on the board: what is left of the walk, and the push the run gives the ride.
+    pub fn step_on(&mut self, mut walk: Walk) {
+        let speed = walk.speed();
+        let target = if speed > 1.0 { speed * 1.35 + 1.5 } else { 0.0 };
+        self.launch = walk.grounded.then_some((0.0, target));
+        (walk.since, walk.air_time, walk.left_leads) = (0.0, 0.0, walk.phase >= 0.5);
+        (walk.roll, walk.throw, walk.wall, walk.mantle) = (None, None, None, None);
+        (walk.landed, walk.impact) = (f32::MAX, 0.0);
+        self.left = Some(walk);
+    }
+
+    /// How much faster (m/s) the push makes a ride that goes at a speed, in a step of `dt` seconds.
+    pub fn push(&mut self, speed: f32, dt: f32) -> f32 {
+        let Some((t, target)) = self.launch.as_mut() else { return 0.0 };
+        *t += dt;
+        let left = MOUNTED_AT * 0.5 + PUSH_TIME - *t;
+        if left <= 0.0 {
+            self.launch = None;
+            return 0.0;
+        }
+        if *t < MOUNTED_AT * 0.5 {
+            return 0.0;
+        }
+        (*target - speed).max(0.0) * (2.0 * dt / (left + dt)).min(1.0)
+    }
+
     pub fn pressed_board(&self) -> bool {
         self.pad.board && !self.prev.board
     }
@@ -584,7 +918,8 @@ impl FootState {
         if let Some(l) = self.left.as_mut() {
             let before = l.since;
             l.since += dt;
-            if before < MOUNT_TIME * 0.6 && l.since >= MOUNT_TIME * 0.6 {
+            l.mounting(before, dt);
+            if before < MOUNTED_AT && l.since >= MOUNTED_AT {
                 self.sounds.push(Sound::Board);
             }
             if l.since > MOUNT_TIME {
@@ -594,9 +929,11 @@ impl FootState {
         let (pad, prev) = (self.pad, self.prev);
         let Some(mut w) = self.walk else { return };
         let deep = (snow / w.normal.y.max(0.4) - SINK).clamp(0.0, 1.5);
+        let deep = if w.wall.is_some() { 0.0 } else { deep };
         w.snow = if w.since == 0.0 { deep } else { ease(w.snow, deep, 10.0, dt) };
         w.step(c, &pad, &prev, self.woman, &mut self.sounds, dt);
-        if pad.throw && !prev.throw && w.throw.is_none() && w.roll.is_none() && w.since >= PICK_TIME {
+        if pad.throw && !prev.throw && w.throw.is_none() && w.roll.is_none() && w.wall.is_none() && w.since >= PICK_TIME
+        {
             w.throw = Some(0.0);
         } else if let Some(t) = w.throw {
             let now = t + dt;
@@ -777,7 +1114,99 @@ mod tests {
             let stick = towards(&f, down);
             w = run(&c, &mut f, FootPad { stick, sprint: true, ..FootPad::default() }, DT * 1.01);
         }
-        assert!(w.sliding && w.speed() > 8.0 && w.grounded, "{w:?}");
+        assert!(w.sliding && w.speed() > SPRINT_SPEED * 1.2 && w.grounded, "{w:?}");
+    }
+
+    #[test]
+    fn a_gentle_slope_is_sprinted_down_not_slid() {
+        for (slope, slides) in [(15f32, false), (28.0, true)] {
+            for sprint in [false, true] {
+                let (c, mut f) = on(slope.to_radians());
+                let n = f.walk.unwrap().normal;
+                let down = Vec3::new(n.x, 0.0, n.z).normalize();
+                let mut w = f.walk.unwrap();
+                for _ in 0..60 {
+                    let stick = towards(&f, down);
+                    w = run(&c, &mut f, FootPad { stick, sprint, ..FootPad::default() }, DT * 1.01);
+                }
+                assert_eq!(w.sliding, slides && sprint, "{slope} {sprint}: {w:?}");
+            }
+        }
+    }
+
+    /// Flat ground with a wall ahead (its face at 3 m), and the ground on top of it.
+    fn walled(height: f32) -> (CollisionWorld, FootState) {
+        let mut c = plane(400.0, 0.0);
+        crate::testutil::add_floor(&mut c, [3.0, 30.0], [-20.0, 20.0], height, 0);
+        let p = |y: f32, z: f32| Vec3::new(3.0, y, z);
+        crate::testutil::add_quad(&mut c, [p(-1.0, 20.0), p(height, 20.0), p(height, -20.0), p(-1.0, -20.0)], 0);
+        c.finish();
+        let walk = Walk::new(&c, Vec3::ZERO, Vec3::X, Vec3::X).unwrap();
+        let walk = Walk { since: PICK_TIME, ..walk };
+        (c, FootState { walk: Some(walk), ..FootState::default() })
+    }
+
+    #[test]
+    fn climbs_a_wall_and_over_its_top() {
+        for height in [0.9, 2.5, 6.0] {
+            let (c, mut f) = walled(height);
+            let mut w = f.walk.unwrap();
+            let mut held = 0;
+            for _ in 0..300 {
+                let stick = towards(&f, Vec3::X);
+                let before = w;
+                w = run(&c, &mut f, FootPad { stick, ..FootPad::default() }, DT * 1.01);
+                held += i32::from(w.wall.is_some());
+                assert!((w.feet - before.feet).length() < 0.45, "{height}: {before:?} {w:?}");
+                if w.feet.x > 5.0 {
+                    break;
+                }
+            }
+            assert!(held > 10 && w.feet.x > 5.0 && (w.feet.y - height).abs() < 0.01, "{height} {held}: {w:?}");
+        }
+    }
+
+    #[test]
+    fn rests_on_a_wall_goes_down_it_and_jumps_off() {
+        let (c, mut f) = walled(8.0);
+        let go = |f: &mut FootState, d: Vec3, n: usize| {
+            let mut w = f.walk.unwrap();
+            for _ in 0..n {
+                let stick = towards(f, d);
+                w = run(&c, f, FootPad { stick, ..FootPad::default() }, DT * 1.01);
+            }
+            w
+        };
+        let w = go(&mut f, Vec3::X, 120);
+        assert!(w.wall.is_some() && w.feet.y > 2.0 && w.stow == 1.0, "{w:?}");
+        assert!(passes(0.10, 0.12, REACH_AT) && passes(0.62, 0.60, REACH_AT) && !passes(0.2, 0.5, REACH_AT));
+        let rest = go(&mut f, Vec3::ZERO, 30);
+        assert!((rest.feet - w.feet).length() < 0.02 && rest.wall.is_some(), "{rest:?}");
+        let side = go(&mut f, Vec3::Z, 30);
+        assert!(side.feet.z - w.feet.z > 1.0 && (side.feet.y - w.feet.y).abs() < 0.05, "{side:?}");
+        let mut down = f.clone();
+        let w = go(&mut down, -Vec3::X, 120);
+        assert!(w.wall.is_none() && w.grounded && w.feet.y.abs() < 0.01, "{w:?}");
+        let w = run(&c, &mut f, FootPad { jump: true, ..FootPad::default() }, 0.2);
+        assert!(w.wall.is_none() && !w.grounded && w.velocity.x < -2.0, "{w:?}");
+        let w = run(&c, &mut f, FootPad::default(), 2.0);
+        assert!(w.grounded && w.feet.y.abs() < 0.01, "{w:?}");
+    }
+
+    #[test]
+    fn the_push_gets_a_run_up_to_speed_and_no_further() {
+        let (_, mut f) = on(0.0);
+        let mut w = f.walk.take().unwrap();
+        w.velocity = Vec3::X * RUN_SPEED;
+        f.step_on(w);
+        let mut v = RUN_SPEED;
+        let mut most = 0.0f32;
+        for _ in 0..60 {
+            let d = f.push(v, DT);
+            (v, most) = (v + d, most.max(d / DT));
+        }
+        assert!((v - (RUN_SPEED * 1.35 + 1.5)).abs() < 0.2 && most < 12.0 && f.launch.is_none(), "{v} {most}");
+        assert_eq!(f.push(1.0, DT), 0.0);
     }
 
     #[test]

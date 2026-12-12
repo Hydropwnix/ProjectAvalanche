@@ -54,6 +54,26 @@ fn not_off_the_board_while_moving_nor_without_the_rule() {
 }
 
 #[test]
+fn the_run_is_carried_into_the_ride_and_a_stick_gets_it_going() {
+    let w = on_foot_world(0.0);
+    for (go, held, least) in [(Vec2::Y, Vec2::ZERO, 8.5), (Vec2::ZERO, Vec2::Y, 4.0), (Vec2::ZERO, Vec2::ZERO, -1.0)] {
+        let mut s = standing(&w);
+        press(&w, &mut s, BOARD);
+        s.foot.pad.stick = go;
+        ride(&w, &mut s, &Input::default(), 150, |_| {});
+        press(&w, &mut s, FootPad { stick: held, ..BOARD });
+        let (mut most, mut before) = (0.0f32, s.velocity.length() * 60.0);
+        for _ in 0..50 {
+            step(&mut s, &w, &Input::default().with_stick(held), DT_TICKS);
+            let now = s.velocity.length() * 60.0;
+            assert!(now - before < 2.5, "no jolt: {before} to {now}");
+            (most, before) = (most.max(now), now);
+        }
+        assert!(most > least && (least > 0.0 || most < 1.5), "{go} {held}: {most}");
+    }
+}
+
+#[test]
 fn back_on_the_board_in_the_air_flies_on() {
     let w = on_foot_world(0.0);
     let mut s = standing(&w);

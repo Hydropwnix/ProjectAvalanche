@@ -331,7 +331,7 @@ fn step_after_dispatch(
         }
         None => false,
     };
-    let mounted = match foot_flow(s, w, x.flow.track_finished, dt) {
+    let mounted = match foot_flow(s, w, x.flow.track_finished, raw_stick, dt) {
         Foot::Board => false,
         Foot::Mounted => true,
         Foot::Walking => {

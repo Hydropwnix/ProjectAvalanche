@@ -1,8 +1,8 @@
 ==========================================================================================
-   ON-FOOT  v1.2.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.3.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
-Get off your board and walk. Stroll, run, sprint, climb, skid down on your boots, jump and
+Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
 throw snowballs, anywhere on the mountain, then step back on your board and ride away.
 
   Windows\INSTALL.bat              Installs it all (Linux: Linux/INSTALL.sh)
@@ -13,12 +13,14 @@ throw snowballs, anywhere on the mountain, then step back on your board and ride
 CONTROLS
 ------------------------------------------------------------------------------------------
                      Gamepad                    Keyboard
-  Off the board      D-pad down, stopped        B, stopped
-  Back on it         D-pad down, any time       B, any time
+  Off the board      Y (Triangle), stopped      B, stopped
+  Back on it         Y (Triangle), any time     B, any time
   Walk / run         Left stick (a little /     W A S D (runs)
                      all the way)
   Sprint             Hold RT                    Hold Shift
   Jump               A                          Space
+  Climb a wall       Walk into it               Walk into it
+  Let go of it       A                          Space
   Throw a snowball   B                          L
   Look around        Right stick                Numpad
   Rewind             LB                         Backspace
@@ -28,14 +30,18 @@ WHAT IT DOES
 ------------------------------------------------------------------------------------------
   Slopes     The rider leans into the hill going up, holds back going down, and steps
              across it sideways. Too steep to walk up: they sling the board on their back and
-             climb on hands and feet. Sprinting downhill: they skid down on their boots.
+             climb on hands and feet. Sprinting down a steep slope: they skid on their boots.
+  Walls      Walk into a steep or vertical wall to climb it: up, down, sideways, and over the
+             top. They hold on when you let go of the stick.
   Board      Picked up off the snow and carried under the arm. Step back on at a run or in a
-             skid and you keep the speed.
+             skid and the speed goes into the ride, with a push on top.
   Camera     Turns all the way round with the right stick, and stays where you put it until
              you have walked on for a moment.
   Snowballs  Burst in a puff of snow on whatever they hit. They don't hurt anybody.
   Jump       A plain jump. A high fall is taken in the knees, a higher one in a roll that
-             carries the rider on, the board sliding along beside them.
+             carries the rider on, the board on their back.
+  Sounds     Boots and hands sound like what they touch: snow, powder, crust, wet snow, rock,
+             ice, wood and metal.
   Riders     Men and women walk and stand in their own way.
   Where      Every single player ride: World Tour, Explore and Freeride. Not online.
 
@@ -74,10 +80,23 @@ UNINSTALL
 
 IF SOMETHING GOES WRONG
 ------------------------------------------------------------------------------------------
-  D-pad down does nothing     Come to a full stop first, on the snow. Check that On-foot is
+  Y does nothing              Come to a full stop first, on the snow. Check that On-foot is
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.3.0
+------------------------------------------------------------------------------------------
+  - Walking, running and jumping are now motion captured from real people, fitted to the
+    riders and to the slope. The head stays level and looks where the rider goes.
+  - Climb vertical walls, and pull up over the top.
+  - New sounds for walking, running and climbing, different on every kind of ground.
+  - Y (Triangle) gets you off the board and back on, instead of D-pad down.
+  - Getting back on is one smooth step onto the board, and your run carries into the ride.
+  - The roll is new: the board goes onto the back, and the rider rolls over it and up again.
+  - Skidding is faster, and only starts sprinting down a steeper slope.
+  - The camera is a little farther back, and the right stick turns it faster.
 
 
 NEW IN v1.2.0
@@ -100,5 +119,11 @@ NEW IN v1.1.0
 
 CREDITS
 ------------------------------------------------------------------------------------------
-  Project Avalanche: https://github.com/MnkyArts/ProjectAvalanche (MIT licence). The walking
-  and running are read from your own copy of SSX at run time; no game files are included.
+  Project Avalanche: https://github.com/MnkyArts/ProjectAvalanche (MIT licence). The
+  standing is read from your own copy of SSX at run time; no game files are included.
+
+  Walking, running and jumping are made from motion capture, changed to fit the riders:
+   - Open Motion Project, ACCAD, The Ohio State University (accad.osu.edu), licensed under
+     CC BY 3.0 (creativecommons.org/licenses/by/3.0).
+   - The data used in this project was obtained from mocap.cs.cmu.edu. The database was
+     created with funding from NSF EIA-0196217.

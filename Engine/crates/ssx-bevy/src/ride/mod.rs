@@ -384,6 +384,8 @@ pub struct Ride {
     /// The pad as the rider on foot reads it.
     foot_pad: ssx_physics::foot::FootPad,
     foot_rewind: bool,
+    /// The pad's Y is the board button's press until it is let go, not the ride's.
+    foot_y: bool,
     pub rewinding: bool,
     l2: bool,
     l2_hold: bool,
