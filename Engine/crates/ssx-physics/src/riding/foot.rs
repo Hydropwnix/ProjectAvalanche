@@ -47,9 +47,26 @@ const BALL_LIFE: f32 = 6.0;
 /// How long a burst ball's puff is kept.
 pub const PUFF_TIME: f32 = 0.8;
 pub const MAX_BALLS: usize = 8;
-/// How long getting on and off the board takes to show (the pose and the camera fade over it).
+/// Getting off the board: the riding pose fades into the one on foot over the first, the rider steps down beside the
+/// board over the second, has its edge in the hand at the third and the board under the arm at the last.
 pub const CHANGE_TIME: f32 = 0.4;
+const STEP_DOWN_TIME: f32 = 0.36;
+pub const GRAB_TIME: f32 = 0.5;
+pub const PICK_TIME: f32 = 1.1;
+/// How far beside the board the rider steps down.
+pub const ASIDE: f32 = 0.3;
+/// Getting on: the board goes down under the feet, the rider hops on it.
+pub const MOUNT_TIME: f32 = 0.55;
+/// The board slung from the hand to the back, and taken off it again.
+const STOW_TIME: f32 = 0.9;
+const UNSTOW_TIME: f32 = 0.75;
+/// How long after a climb the board stays on the back.
+const STOW_HOLD: f32 = 0.7;
 const CAMERA_CLASS_MASK: u32 = 0x1C00;
+/// The right stick's fastest turns of the camera (radians a second), and how long the view stays where it was put.
+const LOOK_YAW: f32 = 3.0;
+const LOOK_PITCH: f32 = 1.9;
+const LOOK_HOLD: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FootPad {
@@ -80,6 +97,9 @@ pub enum Sound {
     Land,
     Throw,
     Burst,
+    /// Off the board, the board in the hand or on the back, on the board.
+    Unstrap,
+    Grab,
     Board,
 }
 
@@ -113,6 +133,11 @@ pub struct Walk {
     pub throw: Option<f32>,
     pub since: f32,
     pub clock: f32,
+    /// Where the board lies while the rider steps off it and picks it up.
+    pub board: Vec3,
+    /// The board's way from the hand (0) to the back (1), and the seconds since the last climb.
+    pub stow: f32,
+    pub climbed: f32,
     pub camera: FootCamera,
 }
 
@@ -123,6 +148,9 @@ pub struct FootCamera {
     pub height: f32,
     pub distance: f32,
     pub idle: f32,
+    /// How fast it turns (radians a second, sideways and up), and how far back it is let by what is behind it.
+    pub turning: Vec2,
+    pub free: f32,
     pub eye: Vec3,
     pub target: Vec3,
 }
@@ -143,6 +171,11 @@ pub struct FootState {
 
 pub fn facing(yaw: f32) -> Vec3 {
     Vec3::new(yaw.cos(), 0.0, -yaw.sin())
+}
+
+/// The rider's left.
+pub fn left_of(yaw: f32) -> Vec3 {
+    Vec3::Y.cross(facing(yaw))
 }
 
 pub fn yaw_of(v: Vec3) -> Option<f32> {
@@ -192,6 +225,8 @@ impl Walk {
             height: ground.point.y,
             distance: 3.8,
             idle: 0.0,
+            turning: Vec2::ZERO,
+            free: 3.8,
             eye: Vec3::ZERO,
             target: Vec3::ZERO,
         };
@@ -210,6 +245,9 @@ impl Walk {
             throw: None,
             since: 0.0,
             clock: 0.0,
+            board: ground.point,
+            stow: 0.0,
+            climbed: f32::MAX,
             camera,
         };
         w.look(c, Vec2::ZERO, 0.0);
@@ -245,7 +283,18 @@ impl Walk {
         (self.since, self.clock) = (self.since + dt, self.clock + dt);
         let forward = facing(self.camera.yaw);
         let right = forward.cross(Vec3::Y);
-        let stick = pad.stick.clamp_length_max(1.0);
+        // The board is picked up first: the rider stands by it, then gets going with it.
+        let picking = self.since < PICK_TIME;
+        let free = ((self.since - 0.72) / (PICK_TIME - 0.72)).clamp(0.0, 1.0);
+        let stick = pad.stick.clamp_length_max(1.0) * if free > 0.0 { 1.0 } else { 0.0 };
+        if self.since <= STEP_DOWN_TIME {
+            let kept = self.velocity;
+            self.sweep(c, -left_of(self.yaw) * (ASIDE / STEP_DOWN_TIME), dt);
+            self.velocity = kept;
+        }
+        if self.since - dt < GRAB_TIME && self.since >= GRAB_TIME {
+            sounds.push(Sound::Grab);
+        }
         let wish = forward * stick.y + right * stick.x;
         let wanted = wish.length();
         let ahead = wish.try_normalize().unwrap_or_else(|| facing(self.yaw));
@@ -281,11 +330,13 @@ impl Walk {
                 // The stick part way: a walk.
                 top = WALK_SPEED / 0.75;
             }
-            let mut target = top * wanted;
+            let mut target = top * wanted * free;
             if self.grounded {
                 climbing = wanted > 0.1 && up > CLIMB_ANGLE;
                 if climbing {
                     let s = if pad.sprint { CLIMB_SPRINT_SPEED } else { CLIMB_SPEED };
+                    // (hardly a step while the board goes on the back)
+                    let s = s * (0.2 + 0.8 * ((self.stow - 0.5) * 2.0).clamp(0.0, 1.0));
                     target = if up < WALL_ANGLE { s * wanted * up.cos() } else { 0.0 };
                 } else if up > 0.0 {
                     target *= (1.0 - 0.6 * (up / CLIMB_ANGLE)) * up.cos();
@@ -300,7 +351,7 @@ impl Walk {
         }
 
         let mut vertical = self.velocity.y;
-        if self.grounded && pad.jump && !prev.jump {
+        if self.grounded && pad.jump && !prev.jump && !picking {
             vertical = JUMP_SPEED + (self.velocity.y * 0.3).max(0.0);
             (self.grounded, self.sliding, self.air_time) = (false, false, 0.0);
             sounds.push(Sound::Jump);
@@ -341,6 +392,7 @@ impl Walk {
         let speed = horizontal.length();
         let face = match self.throw {
             Some(_) if wanted < 0.2 && !self.sliding => Some(self.camera.yaw),
+            _ if picking && free == 0.0 => None,
             _ if self.sliding || !self.grounded => yaw_of(horizontal).filter(|_| speed > 1.0),
             _ => yaw_of(wish).filter(|_| wanted > 0.1),
         };
@@ -352,6 +404,16 @@ impl Walk {
         }
         let bank = (turned / dt.max(1e-4) * speed * 0.02).clamp(-0.35, 0.35);
         self.bank = ease(self.bank, bank, 8.0, dt);
+
+        // The board goes on the back to climb, and stays there while the rider rests on a steep slope.
+        self.climbed = if climbing { 0.0 } else { self.climbed + dt };
+        let resting = self.grounded && speed < 0.3 && slope > CLIMB_ANGLE * 0.85;
+        let stow = climbing || self.stow > 0.0 && (resting || self.climbed < STOW_HOLD);
+        let before = self.stow;
+        self.stow = (before + if stow { dt / STOW_TIME } else { -dt / UNSTOW_TIME }).clamp(0.0, 1.0);
+        if before < 0.75 && self.stow >= 0.75 || before > 0.3 && self.stow <= 0.3 {
+            sounds.push(Sound::Grab);
+        }
 
         let on = |b: bool| f32::from(u8::from(b));
         let g = &mut self.gait;
@@ -411,14 +473,26 @@ impl Walk {
         let (yaw, speed, feet, sliding) = (self.yaw, self.speed(), self.soles(), self.sliding);
         let (normal, snow) = (self.normal, self.snow);
         let cam = &mut self.camera;
-        cam.yaw = wrap(cam.yaw - look.x * look.x.abs().max(0.3) * 2.9 * dt);
-        cam.pitch = (cam.pitch - look.y * 1.7 * dt).clamp(-0.55, 1.05);
-        cam.idle = if look.length() > 0.1 { 0.0 } else { cam.idle + dt };
-        if cam.idle > 1.2 && speed > 1.0 {
-            // Back behind the rider in time; not when the rider runs at the camera.
+        // The stick turns it by a speed that is gathered and let go softly, finely near the middle.
+        let curve = look * (0.35 + 0.65 * look.length().min(1.0));
+        let wanted = Vec2::new(-curve.x * LOOK_YAW, -curve.y * LOOK_PITCH);
+        let gather = if look == Vec2::ZERO { 11.0 } else { 9.0 };
+        let before = cam.turning;
+        cam.turning = wanted + (before - wanted) * (-gather * dt).exp();
+        let by = (before + cam.turning) * 0.5 * dt;
+        cam.yaw = wrap(cam.yaw + by.x);
+        let pitch = (cam.pitch + by.y).clamp(-0.55, 1.05);
+        if pitch != cam.pitch + by.y {
+            cam.turning.y = 0.0;
+        }
+        cam.pitch = pitch;
+        cam.idle = if look == Vec2::ZERO { cam.idle + dt } else { 0.0 };
+        if cam.idle > LOOK_HOLD && speed > 1.0 {
+            // Back behind the rider in time, gently at first; not when the rider runs at the camera.
             let d = wrap(yaw - cam.yaw);
             if d.abs() < 2.2 {
-                cam.yaw = wrap(cam.yaw + d * (1.0 - (-0.9 * dt).exp()));
+                let rate = 0.9 * ((cam.idle - LOOK_HOLD) / 1.5).min(1.0);
+                cam.yaw = wrap(cam.yaw + d * (1.0 - (-rate * dt).exp()));
             }
         }
         cam.height =
@@ -445,7 +519,9 @@ impl Walk {
             t => t,
         }
         .clamp(0.5, cam.distance);
-        (cam.target, cam.eye) = (target, target + back * free);
+        // (in quickly when something comes between, out again slowly, never with a jump)
+        cam.free = if dt == 0.0 { free } else { ease(cam.free, free, if free < cam.free { 24.0 } else { 3.5 }, dt) };
+        (cam.target, cam.eye) = (target, target + back * cam.free.min(cam.distance));
     }
 
     /// The ball leaving the right hand, thrown at what the camera looks at.
@@ -471,8 +547,12 @@ impl FootState {
         self.sounds.clear();
         self.step_balls(c, dt);
         if let Some(l) = self.left.as_mut() {
+            let before = l.since;
             l.since += dt;
-            if l.since > CHANGE_TIME {
+            if before < MOUNT_TIME * 0.6 && l.since >= MOUNT_TIME * 0.6 {
+                self.sounds.push(Sound::Board);
+            }
+            if l.since > MOUNT_TIME {
                 self.left = None;
             }
         }
@@ -481,7 +561,7 @@ impl FootState {
         let deep = (snow / w.normal.y.max(0.4) - SINK).clamp(0.0, 1.5);
         w.snow = if w.since == 0.0 { deep } else { ease(w.snow, deep, 10.0, dt) };
         w.step(c, &pad, &prev, self.woman, &mut self.sounds, dt);
-        if pad.throw && !prev.throw && w.throw.is_none() {
+        if pad.throw && !prev.throw && w.throw.is_none() && w.since >= PICK_TIME {
             w.throw = Some(0.0);
         } else if let Some(t) = w.throw {
             let now = t + dt;
@@ -543,7 +623,9 @@ mod tests {
     fn on(slope: f32) -> (CollisionWorld, FootState) {
         let c = plane(400.0, slope);
         let walk = Walk::new(&c, c.ray_cast(Vec3::Y * 300.0, -Vec3::Y, 600.0).unwrap().point, Vec3::X, Vec3::X);
-        (c, FootState { walk: Some(walk.expect("ground")), ..FootState::default() })
+        // (with the board picked up)
+        let walk = Walk { since: PICK_TIME, ..walk.expect("ground") };
+        (c, FootState { walk: Some(walk), ..FootState::default() })
     }
 
     fn run(c: &CollisionWorld, f: &mut FootState, pad: FootPad, seconds: f32) -> Walk {
@@ -582,6 +664,32 @@ mod tests {
     }
 
     #[test]
+    fn steps_aside_and_picks_the_board_up_before_walking() {
+        let (c, mut f) = on(0.0);
+        f.walk.as_mut().unwrap().since = 0.0;
+        let pad = FootPad { stick: Vec2::Y, ..FootPad::default() };
+        let w = run(&c, &mut f, pad, GRAB_TIME);
+        assert!(w.velocity.x == 0.0 && (w.feet.z - ASIDE).abs() < 0.05 && w.board == Vec3::ZERO, "{w:?}");
+        let w = run(&c, &mut f, pad, 1.2);
+        assert!(w.velocity.x > 4.0, "{w:?}");
+    }
+
+    #[test]
+    fn the_right_stick_turns_the_camera_smoothly() {
+        let (c, mut f) = on(0.0);
+        let (mut yaw, mut rate) = (f.walk.unwrap().camera.yaw, 0.0);
+        let mut turned = 0.0;
+        for k in 0..60 {
+            let look = if k < 30 { Vec2::X } else { Vec2::ZERO };
+            let w = run(&c, &mut f, FootPad { look, ..FootPad::default() }, DT * 1.01);
+            let now = wrap(w.camera.yaw - yaw) / DT;
+            assert!((now - rate).abs() < LOOK_YAW * 0.3, "no jolt: {rate} to {now}");
+            (yaw, rate, turned) = (w.camera.yaw, now, turned + now * DT);
+        }
+        assert!(turned < -2.5 && rate.abs() < 0.01, "right turns it right, let go it rests: {turned} {rate}");
+    }
+
+    #[test]
     fn jumps_and_lands() {
         let (c, mut f) = on(0.0);
         let held = FootPad { jump: true, ..FootPad::default() };
@@ -598,11 +706,11 @@ mod tests {
         let down = Vec3::new(n.x, 0.0, n.z).normalize();
         let start = f.walk.unwrap().feet;
         let mut w = f.walk.unwrap();
-        for _ in 0..60 {
+        for _ in 0..80 {
             let stick = towards(&f, -down);
             w = run(&c, &mut f, FootPad { stick, ..FootPad::default() }, DT * 1.01);
         }
-        assert!(w.feet.y - start.y > 1.0 && w.gait.climb > 0.9 && w.speed() < 1.0, "{w:?}");
+        assert!(w.feet.y - start.y > 1.0 && w.gait.climb > 0.9 && w.stow == 1.0 && w.speed() < 1.0, "{w:?}");
         for _ in 0..90 {
             let stick = towards(&f, down);
             w = run(&c, &mut f, FootPad { stick, sprint: true, ..FootPad::default() }, DT * 1.01);

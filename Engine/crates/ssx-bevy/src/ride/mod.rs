@@ -190,10 +190,10 @@ pub struct FootView {
 
 impl FootView {
     pub fn of(s: &RiderState) -> Self {
-        use ssx_physics::foot::CHANGE_TIME;
+        use ssx_physics::foot::MOUNT_TIME;
         let (w, weight) = match (&s.foot.walk, &s.foot.left) {
-            (Some(w), _) => (w, (w.since / CHANGE_TIME).min(1.0)),
-            (None, Some(l)) => (l, 1.0 - (l.since / CHANGE_TIME).min(1.0)),
+            (Some(w), _) => (w, (w.since / MOUNT_TIME).min(1.0)),
+            (None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
             (None, None) => return FootView::default(),
         };
         let at = w.traj();

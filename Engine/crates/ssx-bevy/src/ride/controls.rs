@@ -299,7 +299,7 @@ fn live_foot<P: PadRead>(
     let (walk, look) = (live.input.stick(), live.tricks.right_stick);
     ssx_physics::foot::FootPad {
         stick: walk * ((walk.length() - 0.2) / 0.8).clamp(0.0, 1.0) / walk.length().max(1e-3),
-        look: if look.length() < 0.15 { Vec2::ZERO } else { look },
+        look: look * ((look.length() - 0.12) / 0.88).clamp(0.0, 1.0) / look.length().max(1e-3),
         jump: false,
         sprint: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || pads.clone().any(|p| rt(&p)),
         throw: keys.pressed(KeyCode::KeyL) || pads.clone().any(|p| p.pressed(GamepadButton::East)),

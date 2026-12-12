@@ -29,7 +29,7 @@ fn off_the_board_at_a_stop_and_back_on_it_at_a_run() {
     press(&w, &mut s, BOARD);
     assert!(s.foot.walk.is_some(), "at a stop the rider gets off");
     s.foot.pad.stick = Vec2::Y;
-    ride(&w, &mut s, &Input::default(), 60, |s| {
+    ride(&w, &mut s, &Input::default(), 90, |s| {
         assert!((s.position - s.foot.walk.unwrap().feet).length() < 1e-3, "the feet are the rider's place");
     });
     assert!(s.traj.x > 5.0 && s.player_speed > 3.5, "{} {}", s.traj, s.player_speed);
@@ -59,7 +59,7 @@ fn back_on_the_board_in_the_air_flies_on() {
     let mut s = standing(&w);
     press(&w, &mut s, BOARD);
     s.foot.pad = FootPad { stick: Vec2::Y, sprint: true, ..FootPad::default() };
-    ride(&w, &mut s, &Input::default(), 40, |_| {});
+    ride(&w, &mut s, &Input::default(), 90, |_| {});
     let held = s.foot.pad;
     press(&w, &mut s, FootPad { jump: true, ..held });
     ride(&w, &mut s, &Input::default(), 8, |_| {});

@@ -4,7 +4,7 @@
 
 [resource]
 name = "on-foot"
-version = "1.0.0"
+version = "1.1.0"
 title = "On-foot"
 authors = ["Hydropwnix"]
 description = "Get off your board at a full stop (D-pad down) and walk, run, climb, slide, jump and throw snowballs. D-pad down again gets you back on, even at a run. Single player. Needs the On-foot game file (see README.txt)."

@@ -14,6 +14,8 @@ fn tag(sound: Sound) -> &'static str {
         Sound::Burst => "OnFoot_Burst",
         Sound::Skid => "OnFoot_Skid",
         Sound::Throw => "trigger_Spin_Swish",
+        Sound::Unstrap => "trigger_F_BootBinding_Out",
+        Sound::Grab => "trigger_F_Board_Grab",
         Sound::Board => "trigger_F_BootBinding_In",
     }
 }
@@ -38,7 +40,7 @@ fn step_off(s: &mut RiderState, w: &World) {
     walk.velocity = s.velocity * TICKS_PER_SECOND;
     (s.foot.walk, s.foot.left) = (Some(walk), None);
     s.get_going = None;
-    s.audio_tags.push(audio(Sound::Board));
+    s.audio_tags.push(audio(Sound::Unstrap));
 }
 
 fn step_on(s: &mut RiderState) {
@@ -59,7 +61,7 @@ fn step_on(s: &mut RiderState) {
     (s.angular_velocity, s.angular_velocity_q) = (Vec3::ZERO, Quat::IDENTITY);
     s.filtered_angular_velocity = Quat::IDENTITY;
     s.janked = JankedState::new(s.traj);
-    s.audio_tags.push(audio(Sound::Board));
+    s.audio_tags.push(audio(Sound::Grab));
 }
 
 fn audio(sound: Sound) -> ssx_assets::anim_eval::AudioTagEvent {

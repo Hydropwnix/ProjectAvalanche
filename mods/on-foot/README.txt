@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.0.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.1.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb, skid down on your boots, jump and
@@ -29,7 +29,10 @@ WHAT IT DOES
   Slopes     The rider leans into the hill going up, holds back going down, and steps
              across it sideways. Too steep to walk up: they sling the board on their back and
              climb on hands and feet. Sprinting downhill: they skid down on their boots.
-  Board      Carried in the hand. Step back on at a run or in a skid and you keep the speed.
+  Board      Picked up off the snow and carried under the arm. Step back on at a run or in a
+             skid and you keep the speed.
+  Camera     Turns all the way round with the right stick, and stays where you put it until
+             you have walked on for a moment.
   Snowballs  Burst in a puff of snow on whatever they hit. They don't hurt anybody.
   Riders     Men and women walk and stand in their own way.
   Where      Every single player ride: World Tour, Explore and Freeride. Not online.
@@ -73,6 +76,14 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.1.0
+------------------------------------------------------------------------------------------
+  - The right stick turns the camera smoothly, finer near the middle of the stick.
+  - The rider steps off, crouches and picks the board up; it goes under the arm properly.
+  - The board is swung over the shoulder onto the backpack to climb, and swung down again.
+  - Getting back on: the board drops to the snow and the rider hops onto it.
 
 
 CREDITS
