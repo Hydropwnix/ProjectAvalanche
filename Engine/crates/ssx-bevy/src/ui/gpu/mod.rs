@@ -1,3 +1,4 @@
+pub mod mouse_cursor;
 mod pipelines;
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ struct UiShaders {
 }
 
 pub(super) fn build(app: &mut App) {
+    mouse_cursor::build(app);
     let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
     let fill = shaders.add(Shader::from_wgsl(include_str!("ui_fill.wgsl"), "ui/gpu/ui_fill.wgsl"));
     let post = shaders.add(Shader::from_wgsl(include_str!("ui_post.wgsl"), "ui/gpu/ui_post.wgsl"));
@@ -49,7 +51,31 @@ pub(super) fn build(app: &mut App) {
                 .after(Core3dSystems::PostProcess)
                 .after(bevy::ui_render::render_pass::ui_pass)
                 .before(upscaling),
-        );
+        )
+        .add_systems(Core2d, cursor_over.after(ui_pass).after(tonemapping).before(upscaling))
+        .add_systems(Core3d, cursor_over.after(ui_pass).after(Core3dSystems::PostProcess).before(upscaling));
+}
+
+/// The cursor over a camera drawn after the menus' (the 3-D rider's), when it's the last on the window: the cursor
+/// stays in front of everything.
+fn cursor_over(
+    view: ViewQuery<&ViewTarget, Without<UiCamera>>,
+    gpu: Res<UiGpu>,
+    cursor: Option<Res<mouse_cursor::CursorGpu>>,
+    cache: Res<PipelineCache>,
+    mut binds: Local<BindGroupCache>,
+    mut ctx: RenderContext,
+) {
+    let this = view.entity();
+    let target = view.into_inner();
+    let (Some(c), Some(t)) = (cursor, gpu.targets.as_ref()) else { return };
+    let format = target.main_texture_format();
+    if !c.over.contains(&this) || !c.ready_over(&cache, format) {
+        return;
+    }
+    binds.next_frame();
+    let post = target.post_process_write();
+    mouse_cursor::draw_over(this, &c, &cache, &mut binds, format, &t.color, post.source, post.destination, &mut ctx);
 }
 
 struct Targets {
@@ -195,6 +221,7 @@ fn prepare(
     pipelines: Option<ResMut<UiPipelines>>,
     mut gpu: ResMut<UiGpu>,
 ) {
+    let _lag = ssx_core::lag::part(|| "ui gpu");
     let (Some(frame), Some(mut p)) = (frame, pipelines) else { return };
     let gpu = &mut *gpu;
     for view in &views {
@@ -453,6 +480,7 @@ fn ui_pass(
     frame: Option<Res<UiFrame>>,
     pipelines: Option<Res<UiPipelines>>,
     gpu: Res<UiGpu>,
+    cursor: Option<Res<mouse_cursor::CursorGpu>>,
     cache: Res<PipelineCache>,
     mut binds: Local<BindGroupCache>,
     mut ctx: RenderContext,
@@ -559,6 +587,10 @@ fn ui_pass(
         true,
         Full { pipeline: &out, groups: vec![g] },
     );
+    if let Some(c) = cursor {
+        let format = target.main_texture_format();
+        mouse_cursor::draw(&c, &cache, &mut binds, format, &t.color, post.destination, &mut ctx);
+    }
 }
 
 #[cfg(test)]

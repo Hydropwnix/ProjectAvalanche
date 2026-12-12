@@ -275,4 +275,4 @@ pub fn fits_rider(data: &StoreData, item: &mut StoreItem, rider: u32) -> bool {
 
 mod generate;
 pub mod made;
-pub use generate::{Roll, score, typed_stats};
+pub use generate::{Roll, level_row, score, typed_stats};

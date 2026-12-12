@@ -210,7 +210,9 @@ impl Renderer {
             // way back to the highlighted card, the cards' glows) drawn over it, and the frame starts afresh after)
             loading_overlays_off();
         } else {
-            gear_frame(&mut out.commands);
+            if let Some((rect, alpha)) = gear_frame(&mut out.commands) {
+                self.camera_prompts(lib, rect, alpha, &mut out.commands);
+            }
             view_fill(&mut out.commands);
             hover_glows(&mut out.commands);
             // (a shop item just bought: its highlight's border pulsing out)
@@ -3036,7 +3038,7 @@ fn loading_overlays_off() {
 /// When the gear steps were last up (cleared once the highlighted card's shown again after them).
 static GEAR_LEFT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
-fn gear_frame(out: &mut Vec<Command>) {
+fn gear_frame(out: &mut Vec<Command>) -> Option<([f32; 4], f32)> {
     if GEAR_STEPS_UP.load(std::sync::atomic::Ordering::Relaxed)
         && let Ok(mut g) = GEAR_LEFT.lock()
     {
@@ -3044,7 +3046,7 @@ fn gear_frame(out: &mut Vec<Command>) {
     }
     let target = GEAR_FRAME.lock().ok().and_then(|f| *f);
     let inner = INNER_LAST.lock().ok().and_then(|f| *f);
-    let Ok(mut state) = FRAME_NOW.lock() else { return };
+    let Ok(mut state) = FRAME_NOW.lock() else { return None };
     let now = std::time::Instant::now();
     let dt = (*state).map_or(0.0, |(_, at)| now.duration_since(at).as_secs_f32()).min(0.1);
     // (the showcase's own moving of the view: a long way in one eased move)
@@ -3068,7 +3070,7 @@ fn gear_frame(out: &mut Vec<Command>) {
         if let Ok(mut kept) = KEPT_SINCE.lock() {
             *kept = None;
         }
-        return;
+        return None;
     }
     let (rect, alpha) = match (target, (*state).map(|s| s.0), inner) {
         (Some((to, a)), Some(cur), _) => (ease(cur, to), a),
@@ -3081,7 +3083,7 @@ fn gear_frame(out: &mut Vec<Command>) {
                 if let Ok(mut m) = FRAME_MOVE.lock() {
                     *m = None;
                 }
-                return;
+                return None;
             }
             (r, 1.0)
         }
@@ -3096,7 +3098,7 @@ fn gear_frame(out: &mut Vec<Command>) {
                 if let Ok(mut a) = FRAME_ALPHA.lock() {
                     *a = 0.0;
                 }
-                return;
+                return None;
             }
             drop(kept);
             *state = Some((cur, now));
@@ -3107,7 +3109,7 @@ fn gear_frame(out: &mut Vec<Command>) {
             });
             ssx_core::rider_showcase::found_clip(cur);
             draw_frame(out, cur, a, inner, now);
-            return;
+            return None;
         }
         _ => {
             *state = None;
@@ -3115,7 +3117,7 @@ fn gear_frame(out: &mut Vec<Command>) {
             if let Ok(mut m) = FRAME_MOVE.lock() {
                 *m = mv;
             }
-            return;
+            return None;
         }
     };
     if let Ok(mut m) = FRAME_MOVE.lock() {
@@ -3137,6 +3139,7 @@ fn gear_frame(out: &mut Vec<Command>) {
     // (the rider's view shown within the frame as drawn, wherever it's on its way: its rider and snow never past it)
     ssx_core::rider_showcase::found_clip(rect);
     draw_frame(out, rect, alpha, inner, now);
+    target.map(|_| (rect, alpha))
 }
 
 /// The rider's view's backing to draw this frame: where among the draws (under the card's parts drawn after it), where
@@ -4372,6 +4375,160 @@ impl Renderer {
 /// The shop button's word ("Shop", under its coins): its size (of the button's height).
 const SHOP_LABEL_SIZE: f32 = 0.22;
 
+/// A port addition: the controller's camera prompts under the 3-D rider (the gear steps, a controller in use): what
+/// the right stick, the left bumper held and the triggers do to the view, in the controller's own buttons' pictures.
+/// Those pictures in the library (the Xbox's, then the PlayStation's, as `CAMERA_ICON_NAMES` has them).
+static CAMERA_ICONS: std::sync::Mutex<Vec<(crate::library::ImageId, usize)>> = std::sync::Mutex::new(Vec::new());
+const CAMERA_ICON_NAMES: [&str; 8] = [
+    "button_xbox_rs",
+    "button_xbox_lb",
+    "button_xbox_lt",
+    "button_xbox_rt",
+    "button_ps3_r",
+    "button_ps3_l1",
+    "button_ps3_l2",
+    "button_ps3_r2",
+];
+
+/// The camera prompts' rows: pictures (which of a controller's four) and words.
+enum CameraPrompt {
+    Icon(usize),
+    Word(&'static str),
+    Gap,
+}
+const CAMERA_PROMPTS: [&[CameraPrompt]; 2] = [
+    &[
+        CameraPrompt::Icon(0),
+        CameraPrompt::Word("Move Camera"),
+        CameraPrompt::Gap,
+        CameraPrompt::Icon(2),
+        CameraPrompt::Icon(3),
+        CameraPrompt::Word("Zoom"),
+    ],
+    &[CameraPrompt::Icon(1), CameraPrompt::Word("(Hold) +"), CameraPrompt::Icon(0), CameraPrompt::Word("Pan")],
+];
+
+fn ensure_camera_icons(lib: &mut Library) {
+    let Ok(mut kept) = CAMERA_ICONS.lock() else { return };
+    if kept.len() == CAMERA_ICON_NAMES.len()
+        && kept.iter().all(|&(id, key)| lib.images().get(id).is_some_and(|i| Arc::as_ptr(i) as usize == key))
+    {
+        return;
+    }
+    kept.clear();
+    for name in CAMERA_ICON_NAMES {
+        let Some(img) = zacksly_icon(name) else { return };
+        // (about twice as big as it's drawn: smooth, not jagged)
+        let img = resized(&img, (img.width / 2).max(1), (img.height / 2).max(1));
+        let id = lib.insert_image(img);
+        kept.push((id, Arc::as_ptr(&lib.images()[id]) as usize));
+    }
+}
+
+impl Renderer {
+    /// The camera prompts, under the rider's view's frame (`rect`, window pixels).
+    fn camera_prompts(&mut self, lib: &Library, rect: [f32; 4], alpha: f32, out: &mut Vec<Command>) {
+        if !ssx_core::pad_style::in_use() || alpha <= 0.01 {
+            return;
+        }
+        let Some(icons) = CAMERA_ICONS.lock().ok().filter(|k| k.len() == CAMERA_ICON_NAMES.len()).map(|k| {
+            let from = if playstation_prompts() { 4 } else { 0 };
+            [0, 1, 2, 3].map(|i| k[from + i])
+        }) else {
+            return;
+        };
+        let size_of = |i: usize| {
+            lib.images().get(icons[i].0).filter(|p| Arc::as_ptr(p) as usize == icons[i].1).map(|p| (p.width, p.height))
+        };
+        let Some(sizes) = (0..4).map(size_of).collect::<Option<Vec<_>>>() else { return };
+        let mut kept: Vec<Arc<Font>> = TITLE_FONT.lock().ok().and_then(|f| f.clone()).into_iter().collect();
+        kept.extend(PERK_FONT.lock().map(|f| f.clone()).unwrap_or_default());
+        kept.extend(lib.fallback_fonts().iter().cloned());
+        if kept.is_empty() {
+            return;
+        }
+        let fonts = PerkFonts(kept);
+        let height = FRAME_SIZE.lock().ok().and_then(|f| *f).map_or(720.0, |f| f.1);
+        let [x0, _, x1, y1] = rect;
+        // (as tall as a stick's picture is drawn; a bumper and a trigger keep their own shapes)
+        let icon_of = |i: usize, tall: f32| {
+            let h = if i == 1 { tall * 0.74 } else { tall };
+            (h * sizes[i].0 as f32 / sizes[i].1.max(1) as f32, h)
+        };
+        let width_of = |row: &[CameraPrompt], tall: f32| -> f32 {
+            let text = tall * 0.92;
+            let gap = tall * 0.28;
+            let w: f32 = row
+                .iter()
+                .map(|p| match p {
+                    CameraPrompt::Icon(i) => icon_of(*i, tall).0 + gap,
+                    CameraPrompt::Word(w) => perk_text_width(&fonts, w, text) + gap,
+                    CameraPrompt::Gap => tall * 0.5,
+                })
+                .sum();
+            w - gap
+        };
+        // (no wider than the frame; all the rows the one size)
+        let mut tall = height * 0.027;
+        let widest = CAMERA_PROMPTS.iter().map(|r| width_of(r, tall)).fold(1.0f32, f32::max);
+        tall *= ((x1 - x0) / widest).min(1.0);
+        let (text, gap, step) = (tall * 0.92, tall * 0.28, tall * 1.28);
+        let plain = Inherited { xf: Mat2d::IDENTITY, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
+        for (n, row) in CAMERA_PROMPTS.iter().enumerate() {
+            let mid = y1 + height * 0.014 + tall * 0.5 + step * n as f32;
+            let mut x = (x0 + x1 - width_of(row, tall)) * 0.5;
+            let mut layers = TextLayers::default();
+            for p in *row {
+                match p {
+                    CameraPrompt::Gap => x += tall * 0.5,
+                    CameraPrompt::Icon(i) => {
+                        let (w, h) = icon_of(*i, tall);
+                        let (iw, ih) = sizes[*i];
+                        let top = mid - h * 0.5;
+                        let mut mesh = Mesh::default();
+                        quad(&mut mesh, [x, top, x + w, top + h]);
+                        out.push(Command::Draw(DrawItem {
+                            mesh: Arc::new(mesh),
+                            paint: Paint::Bitmap {
+                                bitmap: crate::library::BitmapDef::of_rect(icons[*i].0, [0, 0, iw, ih]),
+                                matrix: Mat2d::translate(x, top).mul(&Mat2d::scale(w / iw as f32, h / ih as f32)),
+                                repeat: false,
+                                smooth: true,
+                            },
+                            transform: Mat2d::IDENTITY,
+                            cxform: Cxform { mult: [1.0, 1.0, 1.0, alpha.clamp(0.0, 1.0)], ..Cxform::IDENTITY },
+                            blend: BlendMode::Normal,
+                        }));
+                        x += w + gap;
+                    }
+                    CameraPrompt::Word(word) => {
+                        let baseline = mid + text * 0.36;
+                        for ch in word.chars() {
+                            if let Some((f, g)) = fonts.glyph(ch) {
+                                let glyph = TextGlyph {
+                                    font: f,
+                                    index: g,
+                                    size: text,
+                                    at: (x, baseline),
+                                    color: [CAMERA_WORDS[0], CAMERA_WORDS[1], CAMERA_WORDS[2], alpha.clamp(0.0, 1.0)],
+                                    faux: Faux::default(),
+                                };
+                                self.text_glyph(&glyph, &Mat2d::IDENTITY, &plain, None, &mut layers);
+                            }
+                            x += fonts.advance(ch, text);
+                        }
+                        x += gap;
+                    }
+                }
+            }
+            layers.emit(out);
+        }
+    }
+}
+
+/// The camera prompts' words' colour (the menus' pale blue).
+const CAMERA_WORDS: [f32; 3] = [0.72, 0.92, 0.97];
+
 impl Renderer {
     /// The shop button's word, "Shop", in the menus' own font, its middle at `cx`, on `baseline`: coloured as the coins,
     /// and (highlighted) a soft light round it as round them.
@@ -4901,6 +5058,7 @@ pub fn ensure_shop_icon(lib: &mut Library) {
             *s = Some((id, key));
         }
     }
+    ensure_camera_icons(lib);
     if credit_images(lib).is_none() {
         let ids = [credit_coin_picture(false), credit_coin_picture(true), glint_picture()].map(|p| lib.insert_image(p));
         let kept = ids.map(|id| (id, Arc::as_ptr(&lib.images()[id]) as usize));

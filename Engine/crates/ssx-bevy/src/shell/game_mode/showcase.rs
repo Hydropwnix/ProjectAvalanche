@@ -32,6 +32,7 @@ use super::{GameUiRes, Shell, Stage};
 use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
+use crate::render::uploads::LevelUploads;
 use crate::rider::material::CharacterMaterial;
 use crate::rider::skin::{self as rider_skin, LoadedRider, RiderRig};
 
@@ -39,6 +40,9 @@ use crate::rider::skin::{self as rider_skin, LoadedRider, RiderRig};
 const KEPT_RIDERS: usize = 12;
 /// At most this many riders load at once.
 const LOADING_AT_ONCE: usize = 3;
+/// A rider loaded ahead: at most this much of its pictures (about 10 MiB) goes to the GPU a frame, so the menus stay
+/// smooth; one that's wanted now has them all at once.
+const UPLOAD_BYTES_PER_FRAME: usize = 1 << 20;
 /// How fast the rider's view moves to a new place (per second: the fraction of the way left goes as 1 - e^-rate·t).
 const VIEW_MOVE_RATE: f32 = 9.0;
 /// Elsewhere in the menus, the riders to load ahead are worked out again this often (seconds).
@@ -100,6 +104,8 @@ pub(super) type Loaded = Result<LoadedRider, String>;
 enum Slot {
     Empty,
     Loading(Mutex<Receiver<Loaded>>),
+    /// Loaded, its pictures going to the GPU a few a frame (`UPLOAD_BYTES_PER_FRAME`).
+    Uploading(Box<(LoadedRider, LevelUploads)>),
     Ready(Box<Shown>),
     Failed,
 }
@@ -111,6 +117,8 @@ struct Shown {
 
 #[derive(Resource, Default)]
 pub(super) struct ShowcaseState {
+    /// Frames left of its camera's first showing (a pixel of it, as the game starts).
+    warming: u32,
     keys: Vec<u32>,
     riders: Vec<ShowcaseRider>,
     slots: Vec<Slot>,
@@ -332,6 +340,7 @@ pub(super) fn showcase_system(
     ),
     level: Option<Res<crate::shell::level::LevelScope>>,
 ) {
+    let _lag = ssx_core::lag::part(|| "showcase");
     // (riders no longer in the world are let go, to be loaded again: a level's teardown takes whatever was spawned
     // while it was in the world)
     state.forget_gone(|e| transforms.contains(e));
@@ -361,6 +370,25 @@ pub(super) fn showcase_system(
             for line in fe.profile.give_legendary_mods(&fe.career, mac, 2, "test_legendary_mods_x2") {
                 info!("{line}");
             }
+        }
+    }
+    // (the camera made as the game starts, a pixel of it drawn for a few frames: the graphics card's program it draws
+    // through is made the first time it's shown, the frame waiting for it, and that froze the equipment screen as it
+    // opened)
+    if menus && state.camera.is_none() {
+        let c = spawn_camera(&mut commands);
+        commands.entity(c).insert(Camera {
+            order: ORDER,
+            clear_color: ClearColorConfig::None,
+            viewport: Some(Viewport { physical_size: UVec2::ONE, ..default() }),
+            ..default()
+        });
+        state.camera = Some(c);
+        state.warming = 4;
+    } else if state.warming > 0 {
+        state.warming -= 1;
+        if state.warming == 0 && !state.was_active {
+            state.hide(&mut cameras);
         }
     }
     // (past the rider step, on the gear steps: the chosen rider in a view of its own)
@@ -434,7 +462,7 @@ pub(super) fn showcase_system(
                 }
             }
             let highlighted = 0;
-            load_and_spawn(&mut state, &shell, &mut commands, &mut assets, highlighted, false, None);
+            load_and_spawn(&mut state, &shell, &mut commands, &mut assets, highlighted, false, None, true);
         }
         return;
     }
@@ -483,7 +511,7 @@ pub(super) fn showcase_system(
                 {
                     commands.entity(s.root).despawn();
                 } else if let Some(slot) = state.slots.get_mut(old)
-                    && matches!(slot, Slot::Loading(_))
+                    && matches!(slot, Slot::Loading(_) | Slot::Uploading(_))
                 {
                     *slot = Slot::Empty;
                 }
@@ -589,20 +617,7 @@ pub(super) fn showcase_system(
 
     // The camera, drawing over the cards' band.
     if state.camera.is_none() {
-        let id = commands
-            .spawn((
-                Name::new("rider showcase camera"),
-                Camera3d::default(),
-                Camera { order: ORDER, clear_color: ClearColorConfig::None, ..default() },
-                Projection::Perspective(PerspectiveProjection { fov: FOV, ..default() }),
-                Tonemapping::None,
-                DebandDither::Disabled,
-                Msaa::Off,
-                Transform::from_translation(LOOK_AT + Vec3::Z * DISTANCE).looking_at(LOOK_AT, Vec3::Y),
-                ShowcaseCamera,
-            ))
-            .id();
-        state.camera = Some(id);
+        state.camera = Some(spawn_camera(&mut commands));
     }
     // In the highlighted card's portrait (where the menus drew it last), when the rider there is ready.
     // (on the gear steps the menus draw the chosen rider's view where its card was: no list to lay out)
@@ -734,7 +749,7 @@ pub(super) fn showcase_system(
     // step's others wait)
     let only: Option<Vec<usize>> =
         gear.then(|| std::iter::once(wanted).chain(state.previews.iter().copied()).collect());
-    load_and_spawn(&mut state, &shell, &mut commands, &mut assets, wanted, entering, only.as_deref());
+    load_and_spawn(&mut state, &shell, &mut commands, &mut assets, wanted, entering, only.as_deref(), false);
 
     // The riders' frame values (a run writes them each step; none runs here).
     if !state.frame_written
@@ -768,6 +783,9 @@ pub(super) fn showcase_system(
         (w.width() > 0.0 && w.height() > 0.0).then(|| (c.x / w.width(), c.y / w.height()))
     });
     let on_model = over.is_some_and(|(x, y)| ssx_core::rider_showcase::over_model(x, y));
+    if mouse.get_just_pressed().next().is_some() {
+        ssx_core::pad_style::set_in_use(false);
+    }
     for b in [MouseButton::Left, MouseButton::Right] {
         if controls && mouse.just_pressed(b) && on_model && state.dragging.is_none() {
             state.dragging = Some(b);
@@ -1083,8 +1101,26 @@ fn spawn_ground(commands: &mut Commands, assets: &mut ShowcaseAssets) -> Entity 
         .id()
 }
 
+/// The showcase's camera, drawing over the cards' band.
+fn spawn_camera(commands: &mut Commands) -> Entity {
+    commands
+        .spawn((
+            Name::new("rider showcase camera"),
+            Camera3d::default(),
+            Camera { order: ORDER, clear_color: ClearColorConfig::None, ..default() },
+            Projection::Perspective(PerspectiveProjection { fov: FOV, ..default() }),
+            Tonemapping::None,
+            DebandDither::Disabled,
+            Msaa::Off,
+            Transform::from_translation(LOOK_AT + Vec3::Z * DISTANCE).looking_at(LOOK_AT, Vec3::Y),
+            ShowcaseCamera,
+        ))
+        .id()
+}
+
 /// The riders not loaded yet: loading (a few at once, the highlighted one first, then outwards); those loaded: spawned
 /// (out of sight, till highlighted on the rider step).
+#[allow(clippy::too_many_arguments)]
 fn load_and_spawn(
     state: &mut ShowcaseState,
     shell: &Shell,
@@ -1093,6 +1129,7 @@ fn load_and_spawn(
     highlighted: usize,
     entering: bool,
     only: Option<&[usize]>,
+    ahead: bool,
 ) {
     let n = state.riders.len();
     if n == 0 {
@@ -1155,24 +1192,56 @@ fn load_and_spawn(
     }
     let light = state.light.get_or_insert_with(|| GameLightAssets::viewer(&mut assets.images)).clone();
     // (one rider put in the world a frame: each sends its meshes and pictures to the GPU, so they're spread out)
-    // (none while the logo intro is on the screen: a rider's custom suit is drawn and its pictures sent on this
-    // thread, and the intro's snow would stutter; they wait, loaded, and go in once it is over)
+    // (while the logo intro is on the screen, none in a custom suit: that is drawn and its pictures sent on this thread,
+    // and the intro would stutter; they wait, loaded, and go in once it is over)
     let mut spawned = 0;
     for i in 0..n {
-        if crate::ui::intro::active() {
-            break;
-        }
         if spawned > 0 {
             break;
         }
-        let got = match &state.slots[i] {
-            Slot::Loading(m) => match m.lock() {
-                Ok(rx) => rx.try_recv(),
-                Err(_) => Err(TryRecvError::Disconnected),
-            },
-            _ => continue,
+        // (a custom suit's, a glowing suit's and the boards' template's pictures are read as the rider is made: those
+        // riders' go in with it, at once)
+        // (and on the gear steps, those that aren't the one shown: as it moves along a list, each it nears comes in a
+        // little at a time)
+        let ahead = ahead || (only.is_some() && i != highlighted);
+        let r = &state.riders[i];
+        let read = r.suit_look.is_some() || r.glowing;
+        if r.suit_look.is_some() && crate::ui::intro::active() {
+            continue;
+        }
+        // (loaded ahead: one rider's pictures going in at a time, a few a frame)
+        let uploading = state.slots.iter().position(|s| matches!(s, Slot::Uploading(_)));
+        if ahead && uploading.is_some_and(|u| u != i) {
+            continue;
+        }
+        if let Slot::Uploading(u) = &mut state.slots[i]
+            && !u.1.step(&mut assets.images, if ahead { UPLOAD_BYTES_PER_FRAME } else { usize::MAX })
+        {
+            continue;
+        }
+        let taken = match &state.slots[i] {
+            Slot::Uploading(_) => std::mem::replace(&mut state.slots[i], Slot::Empty),
+            _ => Slot::Empty,
+        };
+        let was_uploading = matches!(taken, Slot::Uploading(_));
+        let got = if let Slot::Uploading(u) = taken {
+            Ok(Ok(u.0))
+        } else {
+            match &state.slots[i] {
+                Slot::Loading(m) => match m.lock() {
+                    Ok(rx) => rx.try_recv(),
+                    Err(_) => Err(TryRecvError::Disconnected),
+                },
+                _ => continue,
+            }
         };
         match got {
+            Ok(Ok(mut rider)) if ahead && !read && !was_uploading && !ssx_core::custom_boards::wants_template() => {
+                let mut uploads = LevelUploads::spread();
+                rider.queue_images(&mut uploads, &mut assets.images);
+                state.slots[i] = Slot::Uploading(Box::new((rider, uploads)));
+                continue;
+            }
             Ok(Ok(rider)) => {
                 let name = state.riders[i].name.clone();
                 info!("showcase: {name} loaded ({}, {:.2}s)", rider.summary, rider.load_secs);

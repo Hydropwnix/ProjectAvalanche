@@ -115,16 +115,24 @@ pub fn bake_listing_wanted() -> bool {
     enabled() && !BAKE_ALL.lock().unwrap_or_else(|e| e.into_inner()).0
 }
 
-/// Every icon the menus can show, for baking (those baked already left out).
-pub fn bake_list(names: Vec<String>) {
-    let mut g = BAKE_ALL.lock().unwrap_or_else(|e| e.into_inner());
-    g.0 = true;
-    g.1.extend(names.into_iter().filter(|n| baked_file(n).is_none()));
+/// The icons' listing begun (`bake_list` follows, from its thread).
+pub fn bake_listing_begun() {
+    BAKE_ALL.lock().unwrap_or_else(|e| e.into_inner()).0 = true;
 }
 
-/// The icons listed for baking since last time.
+/// Every icon the menus can show, for baking (those baked already left out).
+pub fn bake_list(names: Vec<String>) {
+    let names: Vec<String> = names.into_iter().filter(|n| baked_file(n).is_none()).collect();
+    let mut g = BAKE_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    g.0 = true;
+    g.1.extend(names);
+}
+
+/// The icons listed for baking since last time (some at a time: each is looked for on disk).
 pub fn take_bake_list() -> Vec<String> {
-    std::mem::take(&mut BAKE_ALL.lock().unwrap_or_else(|e| e.into_inner()).1)
+    let mut g = BAKE_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let n = g.1.len().min(40);
+    g.1.drain(..n).collect()
 }
 
 /// A PNG's (or a shipped WebP's) pixels: its width, height and RGBA (8 bits a channel), if it reads.

@@ -49,6 +49,7 @@ impl Language {
     }
 }
 
+#[derive(Clone)]
 pub struct Localization {
     pub language: Language,
     pub strings: LocStrings,

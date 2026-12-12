@@ -19,6 +19,27 @@ pub mod stats;
 pub use priority::Scheduling;
 pub use queue::{Command, MixInbox, MixQueue, discard, mix_queue};
 
+/// PORT(choice): sound added to the finished mix just before it goes to the device (the logo intro's wind: after the
+/// game's own mixing, so its level stays the one it's given whatever the mixer's snapshots do). Given the frames at
+/// `RATE`, interleaved, and how many channels (2, or `DAC_CHANNELS` in surround: front left and right first).
+pub type PostMix = Box<dyn FnMut(&mut [f32], usize) + Send>;
+static POST_MIX: Mutex<Option<PostMix>> = Mutex::new(None);
+
+/// Sets (or, with `None`, takes away) the sound added to the finished mix.
+pub fn set_post_mix(f: Option<PostMix>) {
+    if let Ok(mut g) = POST_MIX.lock() {
+        *g = f;
+    }
+}
+
+pub(crate) fn post_mix(mix: &mut [f32], channels: usize) {
+    if let Ok(mut g) = POST_MIX.try_lock()
+        && let Some(f) = g.as_mut()
+    {
+        f(mix, channels);
+    }
+}
+
 pub const MIX_FRAMES: usize = FRAME_SAMPLES;
 pub const RATE: u32 = MIXER_RATE;
 

@@ -52,6 +52,9 @@ pub fn pad_presses(
     // PORT(choice): F and the right stick's click are the search (`RAS`) of the server browser and of a package's list
     // in the Mods screens, the one key they need beyond the game's controller map (which maps no stick click); the
     // port's screens, none in the original.
+    if keys.get_just_pressed().next().is_some() {
+        ssx_core::pad_style::set_in_use(false);
+    }
     if search && keys.just_pressed(KeyCode::KeyF) {
         out.push((Button::Ras, keyboard));
     }
@@ -62,7 +65,14 @@ pub fn pad_presses(
         out.extend(pad_map.iter().filter(|(g, _)| pad.just_pressed(*g)).map(|&(_, b)| (b, device)));
         // (a button pressed on a PlayStation controller (Sony's, or the Xbox one Steam or DS4Windows make of it):
         // the game's button pictures the PlayStation's; on another, the Xbox's)
-        if out.len() > before {
+        // (a stick or trigger pushed counts too, when the keyboard or the mouse was in use till then)
+        let pushed = || {
+            let triggers = [GamepadButton::LeftTrigger2, GamepadButton::RightTrigger2];
+            pad.left_stick().length().max(pad.right_stick().length()) > PAD_PUSHED
+                || triggers.iter().any(|b| pad.get(*b).unwrap_or(0.0) > PAD_PUSHED)
+        };
+        if out.len() > before || (!ssx_core::pad_style::in_use() && pushed()) {
+            ssx_core::pad_style::set_in_use(true);
             ssx_ui::render::set_playstation_prompts(playstation_pad(pad.vendor_id(), pad.product_id()));
         }
         if search && pad.just_pressed(GamepadButton::RightThumb) {
@@ -75,6 +85,9 @@ pub fn pad_presses(
     }
     out
 }
+
+/// How far a stick or trigger goes for its controller to count as in use.
+const PAD_PUSHED: f32 = 0.4;
 
 /// Sony's USB vendor id (a PlayStation controller's).
 const SONY: u16 = 0x054c;

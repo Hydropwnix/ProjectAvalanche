@@ -443,19 +443,26 @@ pub(crate) fn build_frame(
 }
 
 fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInput>) -> Built {
+    let _lag = ssx_core::lag::part(|| "ui build");
     let t0 = std::time::Instant::now();
     // (the suit window's View More button: its clips back where the menus have them while the menus run)
     ssx_ui::render::view_more_restore(&mut s.player);
     if s.playing {
         match s.vm.as_mut() {
-            Some(vm) => drop(vm.advance(&mut s.lib, &mut s.player, dt)),
+            Some(vm) => {
+                let _lag = ssx_core::lag::part(|| "vm advance");
+                let _ = vm.advance(&mut s.lib, &mut s.player, dt);
+            }
             None => drop(s.player.tick(&s.lib, dt)),
         }
     }
     // (the shop button's icon: its picture in the library)
     ssx_ui::render::ensure_shop_icon(&mut s.lib);
     // (the equipment's icons rendered from their 3-D models, in the originals' places)
-    s.lib.apply_rendered_icons();
+    {
+        let _lag = ssx_core::lag::part(|| "rendered icons");
+        s.lib.apply_rendered_icons();
+    }
     // (the test peak: Y "Switch Event" beside Freeride on its drop screen)
     if let Some(vm) = s.vm.as_mut() {
         let show = ssx_assets::content::data::dev_peak::drop_screen();
@@ -502,6 +509,7 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
         s.last_cpu = t0.elapsed();
         return Built { frame: None, overlay_cpu: None };
     }
+    let lag_list = ssx_core::lag::part(|| "list");
     let mut list = if s.hidden {
         RenderList { viewport: (size.x, size.y), ..Default::default() }
     } else {
@@ -540,6 +548,8 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
     if s.glyph_atlas.as_ref().is_none_or(|a| a.generation != atlas.generation) {
         s.glyph_atlas = Some(Arc::new(atlas.clone()));
     }
+    drop(lag_list);
+    let _lag = ssx_core::lag::part(|| "flatten");
     let mut frame = flatten(&s.lib, &list, s.glyph_atlas.clone(), &extra);
     frame.clear = s.clear.or(hidden_beside.then_some([0.0; 3]));
     frame.stack = s.stack;
@@ -559,6 +569,7 @@ fn finish_frame(
     if !scene.0.pending() {
         return;
     }
+    let _lag = ssx_core::lag::part(|| "wait ui build");
     scene.0.settle();
     let Some(built) = scene.0.take_done() else { return };
     if let (Some(mut o), Some(cpu)) = (overlay, built.overlay_cpu) {

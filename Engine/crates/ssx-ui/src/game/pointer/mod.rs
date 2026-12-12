@@ -743,10 +743,7 @@ impl GameUi {
             }
             // (the Custom Event Menus mod: the right button in the shop's list shuts the whole shop)
             if why == "the right button: B" {
-                self.fe_call(|fe, _| taken = crate::game::fe::equipment::take_shop_right_click(fe));
-                if taken {
-                    return;
-                }
+                self.fe_call(|fe, _| crate::game::fe::equipment::shop_right_click(fe));
             }
         }
         // (the Custom Event Menus mod: a click on a locked slot chooses nothing (the menus' "can't" sound))

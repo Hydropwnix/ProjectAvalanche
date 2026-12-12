@@ -623,17 +623,22 @@ static SUIT_COVERAGE: std::sync::Mutex<
 > = std::sync::Mutex::new(None);
 const COVERAGE_SIZE: usize = 256;
 
-/// A rider's piece's mesh's triangles noted on its picture (`SUIT_COVERAGE`), as it's made; with any other mesh's
-/// drawn in the same picture.
-pub fn note_suit_coverage(mesh: &Mesh, picture: &Handle<Image>) {
+/// Which of its picture's pixels a rider's piece's mesh's triangles cover (`note_suit_coverage`): worked out as the
+/// piece loads, off the game's thread (a rider's pieces take 10 to 20 ms, a few frames' worth).
+pub fn mesh_coverage(mesh: &Mesh) -> Option<Vec<bool>> {
     use bevy::mesh::{Indices, VertexAttributeValues};
-    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { return };
+    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { return None };
     let triangles: Vec<u32> = match mesh.indices() {
         Some(Indices::U32(i)) => i.clone(),
         Some(Indices::U16(i)) => i.iter().map(|&i| u32::from(i)).collect(),
         None => (0..uvs.len() as u32).collect(),
     };
-    let covered = ssx_core::suit_colours::uv_coverage(uvs, &triangles, COVERAGE_SIZE, COVERAGE_SIZE, 1);
+    Some(ssx_core::suit_colours::uv_coverage(uvs, &triangles, COVERAGE_SIZE, COVERAGE_SIZE, 1))
+}
+
+/// A rider's piece's mesh's triangles noted on its picture (`SUIT_COVERAGE`), as it's made; with any other mesh's
+/// drawn in the same picture.
+pub fn note_suit_coverage(covered: &[bool], picture: &Handle<Image>) {
     if let Ok(mut c) = SUIT_COVERAGE.lock() {
         let map = c.get_or_insert_with(Default::default);
         // (riders loaded again and again: the oldest let go of, all at once, now and then)
@@ -643,7 +648,7 @@ pub fn note_suit_coverage(mesh: &Mesh, picture: &Handle<Image>) {
         let e = map
             .entry(picture.id())
             .or_insert_with(|| (COVERAGE_SIZE, COVERAGE_SIZE, vec![false; COVERAGE_SIZE * COVERAGE_SIZE]));
-        for (a, b) in e.2.iter_mut().zip(&covered) {
+        for (a, b) in e.2.iter_mut().zip(covered) {
             *a |= *b;
         }
     }
@@ -872,7 +877,28 @@ const SUIT_ANALYSED_KEPT: usize = 16;
 
 /// Which picture a part's is (its size, format and a sample of its bytes): the same picture loaded again (the rider
 /// made anew, as each board's tried on in the menus) known for it, its colours not worked out again.
+/// (worked out once a picture: the menus ask for every part's on every frame a suit's shown, 3 ms of each)
 fn suit_print(images: &Assets<Image>, original: &Handle<Image>) -> Option<u64> {
+    static PRINTS: std::sync::Mutex<Option<std::collections::HashMap<bevy::asset::AssetId<Image>, u64>>> =
+        std::sync::Mutex::new(None);
+    if let Ok(p) = PRINTS.lock()
+        && let Some(&print) = p.as_ref().and_then(|p| p.get(&original.id()))
+        && images.get(original).is_some()
+    {
+        return Some(print);
+    }
+    let print = suit_print_of(images, original)?;
+    if let Ok(mut p) = PRINTS.lock() {
+        let p = p.get_or_insert_with(Default::default);
+        if p.len() >= 1024 {
+            p.clear();
+        }
+        p.insert(original.id(), print);
+    }
+    Some(print)
+}
+
+fn suit_print_of(images: &Assets<Image>, original: &Handle<Image>) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let img = images.get(original)?;
     let kept;
@@ -897,6 +923,42 @@ fn suit_print(images: &Assets<Image>, original: &Handle<Image>) -> Option<u64> {
     Some(hasher.finish())
 }
 
+/// Parts' pictures made ready (`analyse_suit_part`), all at once, on threads of their own where they aren't yet.
+fn analyse_suit_parts(images: &Assets<Image>, parts: &[(Handle<Image>, Option<String>, usize)]) {
+    let waiting: Vec<_> = parts
+        .iter()
+        .filter(|(own, pic, piece)| {
+            let key = suit_part_key(images, own, pic.as_deref(), *piece);
+            SUIT_ANALYSED.lock().is_ok_and(|a| !a.iter().any(|e| e.0 == key))
+                && (images.get(own).is_some_and(|i| i.data.is_some())
+                    || SUIT_SOURCES.lock().is_ok_and(|k| k.as_ref().is_some_and(|k| k.contains_key(&own.id()))))
+        })
+        .collect();
+    if waiting.len() < 2 {
+        return;
+    }
+    std::thread::scope(|s| {
+        for (own, pic, piece) in waiting {
+            s.spawn(move || drop(analyse_suit_part(images, own, pic.as_deref(), *piece)));
+        }
+    });
+}
+
+/// What a part's picture made ready is known by.
+fn suit_part_key(images: &Assets<Image>, original: &Handle<Image>, picture: Option<&str>, piece: usize) -> String {
+    let least = ssx_core::custom_suits::least_parts(piece);
+    let solid = ssx_core::custom_suits::solid_parts(piece);
+    let lines = ssx_core::custom_suits::line_parts(piece);
+    // (its piece too: one picture drawn on two pieces (Retro Zoe's boots' and pads') each its piece's design)
+    format!(
+        "{:016x}|{piece}|{least}|{solid}|{lines}|{}|{}|{}",
+        suit_print(images, original).unwrap_or(0),
+        SUIT_COVERAGE.lock().ok().and_then(|c| c.as_ref().map(|c| c.contains_key(&original.id()))).unwrap_or(false),
+        picture.unwrap_or_default(),
+        picture.map(ssx_core::custom_suits::version).unwrap_or_default()
+    )
+}
+
 fn analyse_suit_part(
     images: &Assets<Image>,
     original: &Handle<Image>,
@@ -906,14 +968,7 @@ fn analyse_suit_part(
     let least = ssx_core::custom_suits::least_parts(piece);
     let solid = ssx_core::custom_suits::solid_parts(piece);
     let lines = ssx_core::custom_suits::line_parts(piece);
-    // (its piece too: one picture drawn on two pieces (Retro Zoe's boots' and pads') each its piece's design)
-    let key = format!(
-        "{:016x}|{piece}|{least}|{solid}|{lines}|{}|{}|{}",
-        suit_print(images, original).unwrap_or(0),
-        SUIT_COVERAGE.lock().ok().and_then(|c| c.as_ref().map(|c| c.contains_key(&original.id()))).unwrap_or(false),
-        picture.unwrap_or_default(),
-        picture.map(ssx_core::custom_suits::version).unwrap_or_default()
-    );
+    let key = suit_part_key(images, original, picture, piece);
     if let Ok(a) = SUIT_ANALYSED.lock()
         && let Some(found) = a.iter().find(|e| e.0 == key)
     {
@@ -1068,6 +1123,7 @@ fn suit_look(
     if drawn.len() > 512 {
         drawn.retain(|id, _| characters.get(*id).is_some());
     }
+    let mut ready = Vec::new();
     for (m, slot) in materials.iter().zip(slots) {
         // (a head under hair: its hair painted on it coloured as the hair is)
         let Some(piece) = cs::piece_in(slot, slots).or_else(|| cs::hair_head(slot, slots)) else { continue };
@@ -1108,8 +1164,23 @@ fn suit_look(
             } else {
                 None
             };
-            suit_picture(images, &original, &want, &colours, &glowing, picture.as_deref(), piece, spec.as_ref())
+            ready.push((m, slot, SuitJob { original, want, colours, glowing, picture, piece, spec }));
+            continue;
         };
+        // (as it is: at once)
+        if let Some(mut c) = characters.get_mut(m) {
+            c.base.base_color_texture = texture;
+        }
+        info!("custom suit: the {slot} drawn as it is");
+        drawn.insert(id, (original, want));
+    }
+    // (its parts' pictures made all at once, on threads: one after another they held the menus up)
+    let jobs: Vec<&SuitJob> = ready.iter().map(|r| &r.2).collect();
+    let mut made = suit_pictures(images, &jobs);
+    for (k, (m, slot, job)) in ready.into_iter().enumerate() {
+        let id = m.id();
+        let texture = made[k].take();
+        let SuitJob { original, want, .. } = job;
         // (its picture not to be had yet (still coming in): drawn as it is meanwhile, tried again next time)
         let Some(texture) = texture else {
             warn_once_for(id, || warn!("custom suit: the {slot}'s picture can't be read (yet): drawn as it is"));
@@ -1118,7 +1189,7 @@ fn suit_look(
         if let Some(mut c) = characters.get_mut(m) {
             c.base.base_color_texture = Some(texture);
         }
-        info!("custom suit: the {slot} drawn {}", if want.is_empty() { "as it is" } else { want.as_str() });
+        info!("custom suit: the {slot} drawn {want}");
         drawn.insert(id, (original, want));
     }
     // (its glowing parts' glow in the look's colour (as strong as each glowed); none, as they were)
@@ -1397,27 +1468,62 @@ fn suit_piece_picture(picture: &str, piece: usize) -> Option<String> {
 
 /// A part's picture in a look (`want` its key): its own picture (`original`; an imported picture drawn on it), each
 /// part of its design in its colour (`colours`; none, as it is), its pattern and shading kept. Made once, kept.
-fn suit_picture(
-    images: &mut Assets<Image>,
-    original: &Handle<Image>,
-    want: &str,
-    colours: &[Option<[u8; 3]>; ssx_core::custom_suits::REGIONS],
-    glowing: &[bool; ssx_core::custom_suits::REGIONS],
-    picture: Option<&str>,
-    piece: usize,
-    spec: Option<&Handle<Image>>,
-) -> Option<Handle<Image>> {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+fn suit_pictures(images: &mut Assets<Image>, jobs: &[&SuitJob]) -> Vec<Option<Handle<Image>>> {
     // (known by which picture it is, not its asset: the same picture loaded again (the rider made anew) given the same
     // one, not made and sent to the graphics card again)
-    let print = suit_print(images, original)?;
-    if let Ok(made) = SUIT_MADE.lock()
-        && let Some(h) = made.iter().find(|(o, k, _)| *o == print && k == want).map(|m| m.2.clone())
-        && images.get(&h).is_some()
-    {
-        return Some(h);
+    let kept = |images: &Assets<Image>, job: &SuitJob| {
+        let print = suit_print(images, &job.original)?;
+        let made = SUIT_MADE.lock().ok()?;
+        let h = made.iter().find(|(o, k, _)| *o == print && *k == job.want).map(|m| m.2.clone())?;
+        images.get(&h).is_some().then_some(h)
+    };
+    let mut out: Vec<Option<Handle<Image>>> = jobs.iter().map(|j| kept(images, j)).collect();
+    let missing: Vec<usize> = (0..jobs.len()).filter(|&i| out[i].is_none()).collect();
+    let pictures: Vec<(usize, Option<Image>)> = if missing.len() < 2 {
+        missing.iter().map(|&i| (i, suit_image(images, jobs[i]))).collect()
+    } else {
+        let images: &Assets<Image> = images;
+        std::thread::scope(|s| {
+            let made: Vec<_> = missing.iter().map(|&i| (i, s.spawn(move || suit_image(images, jobs[i])))).collect();
+            made.into_iter().map(|(i, t)| (i, t.join().ok().flatten())).collect()
+        })
+    };
+    for (i, image) in pictures {
+        // (two parts of one picture: one made for both)
+        out[i] = kept(images, jobs[i]);
+        if out[i].is_some() {
+            continue;
+        }
+        let Some(image) = image else { continue };
+        let Some(print) = suit_print(images, &jobs[i].original) else { continue };
+        let added = images.add(image);
+        if let Ok(mut made) = SUIT_MADE.lock() {
+            if made.len() >= SUIT_MADE_KEPT {
+                made.remove(0);
+            }
+            made.push((print, jobs[i].want.clone(), added.clone()));
+        }
+        out[i] = Some(added);
     }
+    out
+}
+
+/// A part's picture to be drawn in a look.
+struct SuitJob {
+    original: Handle<Image>,
+    want: String,
+    colours: [Option<[u8; 3]>; ssx_core::custom_suits::REGIONS],
+    glowing: [bool; ssx_core::custom_suits::REGIONS],
+    picture: Option<String>,
+    piece: usize,
+    spec: Option<Handle<Image>>,
+}
+
+fn suit_image(images: &Assets<Image>, job: &SuitJob) -> Option<Image> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let SuitJob { original, colours, glowing, picture, piece, spec, .. } = job;
+    let (picture, piece) = (picture.as_deref(), *piece);
     let a = analyse_suit_part(images, original, picture, piece)?;
     let mut px = a.px.clone();
     match &a.shade {
@@ -1439,7 +1545,7 @@ fn suit_picture(
         }
     }
     // (goggles: their lens coloured flat, none of the glare drawn into their picture)
-    if let Some(spec) = spec.and_then(|s| source_rgba(images, s)) {
+    if let Some(spec) = spec.as_ref().and_then(|s| source_rgba(images, s)) {
         flat_lens(&mut px, &a, (spec.0, spec.1, &spec.2), colours);
     }
     let mut image = Image::new(
@@ -1451,14 +1557,7 @@ fn suit_picture(
         RenderAssetUsages::RENDER_WORLD,
     );
     image.sampler = a.sampler.clone();
-    let added = images.add(image);
-    if let Ok(mut made) = SUIT_MADE.lock() {
-        if made.len() >= SUIT_MADE_KEPT {
-            made.remove(0);
-        }
-        made.push((print, want.to_string(), added.clone()));
-    }
-    Some(added)
+    Some(image)
 }
 
 /// Goggles' lens coloured flat (the glare and shading drawn into its picture gone): the part of their design most
@@ -1532,6 +1631,28 @@ pub fn suit_regions(
     let (mut hat_slot, mut hat_design, mut helmet_design) = (None, None, None);
     // (its jacket's and goggles' rows named as they are: a jacket or a shirt, goggles or glasses)
     let (mut jacket_design, mut goggles_design) = (None, None);
+    // (the parts not worked out yet worked out all at once, on threads: one after another they froze the shop as it
+    // opened)
+    let own_of = |m: &Handle<CharacterMaterial>| {
+        SUIT_DRAWN
+            .lock()
+            .ok()
+            .and_then(|d| d.as_ref().and_then(|d| d.get(&m.id()).map(|e| e.0.clone())))
+            .or_else(|| characters.get(m).and_then(|c| c.base.base_color_texture.clone()))
+    };
+    let mut first = std::collections::HashSet::new();
+    let parts: Vec<(Handle<Image>, Option<String>, usize)> = materials
+        .iter()
+        .zip(slots)
+        .filter_map(|(m, slot)| {
+            let piece = cs::piece_in(slot, slots)?;
+            first
+                .insert(piece)
+                .then(|| own_of(m).map(|own| (own, picture.and_then(|p| suit_piece_picture(p, piece)), piece)))
+                .flatten()
+        })
+        .collect();
+    analyse_suit_parts(images, &parts);
     for (m, slot) in materials.iter().zip(slots) {
         let Some(piece) = cs::piece_in(slot, slots) else { continue };
         if !out[piece].is_empty() {
@@ -1602,27 +1723,42 @@ pub fn write_suit_templates(
         if cs::ensure_rider_dir(rider).is_none() {
             return;
         }
-        if !cover_path.exists()
-            && let Some(seen) = suit_coverage(&handle, w, h)
-            && let Some(cover) =
-                image::GrayImage::from_raw(w, h, seen.iter().map(|s| if *s { 255 } else { 0 }).collect())
-        {
-            match cover.save_with_format(&cover_path, image::ImageFormat::Png) {
-                Ok(()) => info!("custom suits: {rider}'s {part} coverage written ({w}x{h})"),
-                Err(e) => warn!("custom suits: {rider}'s {part} coverage not written: {e}"),
+        // (written on a thread of its own, once a run: the pictures' compressing froze the menus a tenth of a second)
+        static BEGUN: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+        if let Ok(mut b) = BEGUN.lock() {
+            if b.contains(&path) {
+                continue;
             }
+            b.push(path.clone());
         }
-        if path.exists() {
-            continue;
-        }
-        // (its alpha (where a glowing suit glows) left out: the picture as it looks)
-        for p in px.chunks_exact_mut(4) {
-            p[3] = 255;
-        }
-        let Some(picture) = image::RgbaImage::from_raw(w, h, px) else { continue };
-        match picture.save_with_format(&path, image::ImageFormat::Png) {
-            Ok(()) => info!("custom suits: {rider}'s {part} template written ({w}x{h})"),
-            Err(e) => warn!("custom suits: {rider}'s {part} template not written: {e}"),
+        let seen = suit_coverage(&handle, w, h);
+        let (rider, part) = (rider.to_string(), part.to_string());
+        let write = move || {
+            if !cover_path.exists()
+                && let Some(seen) = seen
+                && let Some(cover) =
+                    image::GrayImage::from_raw(w, h, seen.iter().map(|s| if *s { 255 } else { 0 }).collect())
+            {
+                match cover.save_with_format(&cover_path, image::ImageFormat::Png) {
+                    Ok(()) => info!("custom suits: {rider}'s {part} coverage written ({w}x{h})"),
+                    Err(e) => warn!("custom suits: {rider}'s {part} coverage not written: {e}"),
+                }
+            }
+            if path.exists() {
+                return;
+            }
+            // (its alpha (where a glowing suit glows) left out: the picture as it looks)
+            for p in px.chunks_exact_mut(4) {
+                p[3] = 255;
+            }
+            let Some(picture) = image::RgbaImage::from_raw(w, h, px) else { return };
+            match picture.save_with_format(&path, image::ImageFormat::Png) {
+                Ok(()) => info!("custom suits: {rider}'s {part} template written ({w}x{h})"),
+                Err(e) => warn!("custom suits: {rider}'s {part} template not written: {e}"),
+            }
+        };
+        if let Err(e) = std::thread::Builder::new().name("suit template".into()).spawn(write) {
+            warn!("custom suits: no thread to write a template: {e}");
         }
     }
 }

@@ -1237,6 +1237,13 @@ function Menu:nudge(dir: number)
         local key = item.text
         local n = #item.buttons
         self.buttonAt[key] = math.clamp((self.buttonAt[key] or 1) + dir, 1, n)
+    elseif item.kind == "choice" then
+        -- One of a few (`options`, their names; `get` / `set` the one picked, by number): round past either end.
+        local ok, at = pcall(item.get)
+        if ok and type(at) == "number" then
+            pcall(item.set, (at - 1 + dir) % #item.options + 1)
+            self.arrowLit = { item = item.text, dir = dir, at = os.clock() }
+        end
     elseif item.kind == "toggle" then
         -- Right is on, left is off: holding the key can't flip it back and forth.
         local ok, now = pcall(item.get)
@@ -1562,6 +1569,10 @@ function Menu:sideways(dir: number)
     end
     local item = self:selected()
     if self.editing and item == self.editing then
+        self:nudge(dir)
+        return
+    end
+    if frame.focus == nil and item and item.kind == "choice" then
         self:nudge(dir)
         return
     end
@@ -2350,6 +2361,61 @@ function Menu:topLine(x: number, y: number, w: number, lit: boolean)
     end
 end
 
+-- How long an arrow pressed stays lit, and then takes to fade (seconds).
+local ARROW_LIT, ARROW_FADE = 0.15, 0.4
+
+-- A choice row's value: the option picked between a left and a right arrow at the row's right; clicked, an arrow
+-- steps it.
+function Menu:drawChoice(list, i: number, x: number, y: number, w: number, rowH: number, textY: number, isSel: boolean)
+    local item = list.items[i]
+    local ok, at = pcall(item.get)
+    local text = item.options[if ok then at else 1] or ""
+    local aw, right = px(34), x + w - px(14)
+    local left = math.floor(x + w * 0.34)
+    local room = right - left - aw * 2
+    -- (made smaller when it's too long for the room)
+    local size = math.min(ROW_SIZE, math.max(math.floor(room / math.max(#text * 0.56, 1)), 6))
+    draw.text(text, left + aw + room / 2, y + textY + (ROW_SIZE - size) / 2, if isSel then C.white else C.pale,
+        { size = size, align = "center" })
+    local cx, cy = self:cursorAt()
+    for _, side in ipairs({ { -1, left }, { 1, right - aw } }) do
+        local dir, ax = side[1], side[2]
+        local over = cx ~= nil and self.popup == nil and self.prompt == nil
+            and cx >= ax and cx < ax + aw and cy >= y and cy < y + rowH
+        local h = px(24)
+        local color = if over then C.white elseif isSel then C.pale else C.teal
+        -- (just pressed: a green glow round it, as a switch that's on has, fading away)
+        local lit = self.arrowLit
+        local glow = 0
+        if lit and lit.item == item.text and lit.dir == dir then
+            glow = math.clamp(1 - (os.clock() - lit.at - ARROW_LIT) / ARROW_FADE, 0, 1)
+        end
+        if glow > 0 then
+            color = tocolor(0x80, 0xFF, 0xC8, 0xFF)
+            -- (its picture is the arrow's (64 by 128) with 48 round it)
+            pcall(draw.image, math.floor(ax + aw / 2 - h / 4) - h * 0.375, math.floor(y + rowH / 2 - h / 2) - h * 0.375,
+                h * 1.25, h * 1.75,
+                getResourceName() .. ":texture/" .. (if dir < 0 then "arrow_left_glow" else "arrow_right_glow"),
+                tocolor(0x80, 0xFF, 0xC8, math.floor(255 * glow + 0.5)))
+        end
+        local drawn, shown = pcall(draw.image, math.floor(ax + aw / 2 - h / 4), math.floor(y + rowH / 2 - h / 2), h / 2, h,
+            getResourceName() .. ":texture/" .. (if dir < 0 then "arrow_left" else "arrow_right"), color)
+        if not drawn or shown == false then
+            draw.text(if dir < 0 then "<" else ">", ax + aw / 2, y + textY, color, { size = ROW_SIZE, align = "center" })
+        end
+        self:addHit(ax, y, aw, rowH, function(m)
+            local page = m:current()
+            if not page then
+                return
+            end
+            page.focus = if list == page.side then "side" else nil
+            list.cursor, list.typing, list.free = i, false, false
+            m.editing = nil
+            m:nudge(dir)
+        end)
+    end
+end
+
 -- Draws a panel of rows: `list` = { items, cursor, scroll } at x, y, w wide, `visible` rows tall (`rows` makes it
 -- that many tall whatever it holds). `focused` false draws the cursor faintly (the keys are in the other panel).
 function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, focused: boolean, rows: number?,
@@ -2459,8 +2525,11 @@ function Menu:drawRows(list, x: number, y0: number, w: number, visible: number, 
                 end
                 nameRoom = w - px(48) - sw - px(12)
             end
-            if item.kind == "slider" then
+            if item.kind == "slider" or item.kind == "choice" then
                 nameRoom = w * 0.3 - px(30)
+            end
+            if item.kind == "choice" then
+                self:drawChoice(list, i, x, y, w, ROW_H, textY, isSel)
             end
             local valueRoom = w * 0.4 - px(30)
             local nameX = x + px(24)

@@ -404,6 +404,7 @@ struct Shell {
     movie_camera: Entity,
     backdrop: backdrop::BackdropMovie,
     ready_frames: u32,
+    startup_ahead: bool,
     started: bool,
     hold: u32,
     pending_shots: Vec<String>,
@@ -876,6 +877,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             movie_camera,
             backdrop: backdrop::BackdropMovie::new(ssx_assets::content::GameContent::of(&a.big_root)),
             ready_frames: 0,
+            startup_ahead: false,
             started: false,
             hold: 0,
             pending_shots: Vec::new(),
@@ -945,6 +947,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .init_resource::<showcase::ShowcaseState>()
         .add_systems(Update, showcase::showcase_system.after(shell_step));
     perf_overlay::register(&mut app, a.perf_overlay);
+    lag_marks(&mut app);
     icon_studio::register(&mut app);
     portrait_studio::register(&mut app);
     presence::register(&mut app, a.discord_presence);
@@ -998,4 +1001,49 @@ fn mount_mods(
 
 fn audio_values(list: &[(u16, i32)]) -> Vec<(u32, i32)> {
     list.iter().filter(|(id, _)| (0x21..=0x2A).contains(id)).map(|&(id, v)| (u32::from(id), v)).collect()
+}
+
+/// The frame's stages timed (`SSX_LAG`).
+fn lag_marks(app: &mut App) {
+    use bevy::app::MainScheduleOrder;
+    use bevy::ecs::schedule::{Schedule, ScheduleLabel};
+    use bevy::app::{First, Last, PostUpdate, RunFixedMainLoop};
+    #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+    struct LagMark(&'static str);
+    if !ssx_core::lag::on() {
+        return;
+    }
+    fn add(app: &mut App, after: impl ScheduleLabel, name: &'static str) {
+        let label = LagMark(name);
+        app.add_schedule(Schedule::new(label.clone()));
+        app.world_mut().resource_mut::<MainScheduleOrder>().insert_after(after, label.clone());
+        app.add_systems(label, move || {
+            ssx_core::lag::mark(name);
+            if name == "First, render"
+                && let Some(l) = ssx_core::lag::frame()
+            {
+                info!("{l}");
+            }
+        });
+    }
+    use bevy::render::{Render, RenderSystems as Rs};
+    let r = app.sub_app_mut(RenderApp);
+    r.add_systems(
+        Render,
+        (
+            (|| ssx_core::lag::mark("extract")).in_set(Rs::ExtractCommands),
+            (|| ssx_core::lag::mark("r assets")).after(Rs::PrepareMeshes).before(Rs::CreateViews),
+            (|| ssx_core::lag::mark("r views")).after(Rs::CreateViews).before(Rs::Queue),
+            (|| ssx_core::lag::mark("r queue")).after(Rs::Queue).before(Rs::PhaseSort),
+            (|| ssx_core::lag::mark("r resources")).after(Rs::PrepareResources).before(Rs::PrepareBindGroups),
+            (|| ssx_core::lag::mark("r prepare")).after(Rs::Prepare).before(Rs::Render),
+            (|| ssx_core::lag::mark("r render")).after(Rs::Render).before(Rs::Cleanup),
+        ),
+    );
+    add(app, First, "First, render");
+    add(app, PreUpdate, "PreUpdate");
+    add(app, RunFixedMainLoop, "Fixed");
+    add(app, Update, "Update");
+    add(app, PostUpdate, "PostUpdate");
+    add(app, Last, "Last");
 }

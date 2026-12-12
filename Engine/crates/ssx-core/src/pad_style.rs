@@ -11,3 +11,14 @@ pub fn set_playstation(on: bool) {
 pub fn playstation() -> bool {
     PLAYSTATION.load(Ordering::Relaxed)
 }
+
+/// Whether a controller was the last thing used (over the keyboard and the mouse).
+static IN_USE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_in_use(on: bool) {
+    IN_USE.store(on, Ordering::Relaxed);
+}
+
+pub fn in_use() -> bool {
+    IN_USE.load(Ordering::Relaxed)
+}

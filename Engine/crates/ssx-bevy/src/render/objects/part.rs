@@ -115,6 +115,10 @@ impl LoadedPart {
         handles
     }
 
+    pub fn mesh(&self) -> &Mesh {
+        &self.mesh
+    }
+
     pub fn is_character(&self) -> bool {
         self.material.character.is_some()
     }

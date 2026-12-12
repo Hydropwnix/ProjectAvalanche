@@ -1,7 +1,7 @@
 --[[
     Enhanced Menus v3.0.0's cheat menu (Project Avalanche v0.4.3): the Cheat Menu of v2.1, now a part of Enhanced Menus
     (client/init.luau runs it while Cheat Menu is on in Options > Mods > Enhanced Menus). The drawn window
-    of v1.x, with the Enhanced Menus game update (captureMenuKeys). F1 or the left stick's click (resource.toml [settings]) in single player: in the game's menus,
+    of v1.x, with the Enhanced Menus game update (captureMenuKeys). F1 or the left stick's click (resource.toml [settings]) in single player: on its screen and in its menus,
     or in a run while it's paused (the keyboard opens it while riding too). Arrows move and change, Enter selects,
     Backspace goes back; the mouse works too. Its rows are the settings of v2.0's Options > Mods page
     (lib/sections/cheats.luau).
@@ -81,8 +81,9 @@ addEventHandler("onClientKey", root, function(key, down)
     if not enabled or (down and padOpenBlocked(key)) then
         return
     end
-    -- Single player only: online the menu doesn't open (the game refuses the switches there).
-    if down and not menu.isOpen and menu.keys[key] == "toggle" and Compat.isMultiplayer() then
+    -- Single player only: it opens on the single player screen, its menus and its runs (online the game refuses the
+    -- switches anyway).
+    if down and not menu.isOpen and menu.keys[key] == "toggle" and not Compat.isSingleplayer() then
         return
     end
     menu:key(key, down)
@@ -94,7 +95,8 @@ local wasOnline = Compat.isMultiplayer()
 
 addEventHandler("onClientRender", root, function()
     local online = Compat.isMultiplayer()
-    if online and menu.isOpen then
+    local single = Compat.isSingleplayer()
+    if not single and menu.isOpen then
         menu:close()
     end
     if wasOnline and not online and enabled then
@@ -102,7 +104,7 @@ addEventHandler("onClientRender", root, function()
     end
     wasOnline = online
     menu:render()
-    if enabled then
+    if enabled and single then
         menu:drawShortcut(0, "CHEAT MENU")
     end
 end)

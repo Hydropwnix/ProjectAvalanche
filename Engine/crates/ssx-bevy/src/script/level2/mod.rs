@@ -180,7 +180,9 @@ fn shell_of(ui: &GameUi, ride: Option<&crate::ride::Ride>, level: Option<&LevelG
 }
 
 fn port_view(ui: &GameUi) -> Option<String> {
-    let mut leaves: Vec<&str> = ui.nav.active_leaves().into_iter().filter(|n| n.starts_with("Ava")).collect();
+    // (`AvaModsNotice` is the state that waits for that popup, always active: no view)
+    let mut leaves: Vec<&str> =
+        ui.nav.active_leaves().into_iter().filter(|n| n.starts_with("Ava") && *n != "AvaModsNotice").collect();
     leaves.sort_unstable();
     leaves.first().map(|n| n.to_ascii_lowercase())
 }

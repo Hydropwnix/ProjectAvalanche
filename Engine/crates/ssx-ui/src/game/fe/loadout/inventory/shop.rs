@@ -445,7 +445,7 @@ impl Inventory {
         base: &StoreItem,
     ) -> Vec<(StoreItem, UiItem, Record)> {
         let level = Self::rider_level(db, profile, self.rider).0;
-        let (bmin, bmax) = perk_points(&self.data.tables.bonus_points, level);
+        let (bmin, bmax) = ssx_assets::career::store::level_row(&self.data.tables.bonus_points, level);
         let value = ((bmin.clamp(0, 100) + bmax.clamp(0, 100)) / 2).clamp(1, 100) as u8;
         let mut perks: Vec<(i64, u8)> = Vec::new();
         for t in self.data.group(base.kind).iter().filter_map(|k| self.data.templates.get(k)) {
@@ -779,18 +779,4 @@ fn perk_price(kind: i64, level: i64) -> i64 {
     let most = SHOP_PERK_PRICE[usize::from(kind == 1)];
     let level = level.clamp(1, SHOP_PERK_FULL_LEVEL);
     (most * level / SHOP_PERK_FULL_LEVEL / 100 * 100).max(100)
-}
-
-/// The store's perk points for a level (as its rows: past the last, each level adding the last step again).
-fn perk_points(rows: &[(i64, i64)], level: i64) -> (i64, i64) {
-    let Some(&last) = rows.last() else { return (0, 0) };
-    let n = rows.len() as i64;
-    let level = level.max(0);
-    if level < n {
-        return rows[level as usize];
-    }
-    let prev = if n >= 2 { rows[rows.len() - 2] } else { last };
-    let extra = level - (n - 1);
-    let step = |a: i64, b: i64| (b - a).max(0).saturating_mul(extra);
-    (last.0.saturating_add(step(prev.0, last.0)), last.1.saturating_add(step(prev.1, last.1)))
 }

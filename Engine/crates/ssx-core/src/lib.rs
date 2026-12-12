@@ -1,4 +1,5 @@
 mod app_dir;
+pub mod lag;
 pub mod board_glow;
 pub mod custom_boards;
 pub mod custom_suits;

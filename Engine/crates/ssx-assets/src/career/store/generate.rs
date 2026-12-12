@@ -13,20 +13,10 @@ fn scale(value: i64, factor: f32) -> i64 {
     ((value as f32) * factor).floor() as i64
 }
 
-/// A port addition for mods (levels past the game's, `setMaxLevel`): a per-level (min, max) row. Within the table it is
-/// the game's row; past its last row each level adds the step between the last two rows once more, so gear keeps
-/// scaling with the rider.
+/// A per-level (min, max) row, as the game reads it: past its last row (a mod's levels past the game's), the last.
 pub fn level_row(rows: &[(i64, i64)], level: i64) -> (i64, i64) {
-    let Some(&last) = rows.last() else { return (0, 0) };
-    let n = rows.len() as i64;
-    let level = level.max(0);
-    if level < n {
-        return rows[level as usize];
-    }
-    let prev = if n >= 2 { rows[rows.len() - 2] } else { last };
-    let extra = level - (n - 1);
-    let step = |a: i64, b: i64| (b - a).max(0).saturating_mul(extra);
-    (last.0.saturating_add(step(prev.0, last.0)), last.1.saturating_add(step(prev.1, last.1)))
+    let at = usize::try_from(level).unwrap_or(0).min(rows.len().saturating_sub(1));
+    rows.get(at).copied().unwrap_or((0, 0))
 }
 
 // A port change: the shops' offers lean towards what the event they're opened for rewards, and away from the joke
@@ -70,16 +60,6 @@ fn template_weight(t: &crate::career::StoreTemplate, event_type: i64) -> i64 {
         (false, true) => BASE_WEIGHT / 3,
         (false, false) => BASE_WEIGHT,
     }
-}
-
-/// The legendary rarity (the top one the shops stock).
-const LEGENDARY: i64 = 4;
-
-/// PORT(choice): a legendary board, piece of gear or mod has every stat at the cap (the game's tables' 95), as the
-/// game's legendary items show; one whose design fixes its points (the legendary mods' 90) keeps them. Suits' stat is
-/// their score, not shown, and left as made.
-fn legendary_full(t: &crate::career::StoreTemplate, rarity: i64) -> bool {
-    rarity >= LEGENDARY && t.fixed_points <= 0 && t.kind != KIND_SUIT
 }
 
 pub fn score(data: &StoreData, item: &StoreItem) -> i64 {
@@ -129,10 +109,6 @@ pub fn typed_stats(data: &StoreData, template: u32, rarity: i64, level: i64, lea
         Some(l) => Some(stats.iter().position(|&s| s == l)?),
         None => None,
     };
-    if legendary_full(t, rarity) {
-        let cap = tb.stat_cap.clamp(1, 100) as u8;
-        return Some(stats.into_iter().map(|s| (s, cap)).collect());
-    }
     let ni = n as i64;
     let bump = if fav.is_some() { 5 } else { 0 };
     let per = (100 / ni - bump).max(0);
@@ -142,12 +118,7 @@ pub fn typed_stats(data: &StoreData, template: u32, rarity: i64, level: i64, lea
         w[fav.unwrap_or(n - 1)] += 100 - sum;
     }
     let cap = tb.stat_cap.clamp(1, 100);
-    // (past the points a favourite's share brings to the cap (a high level's, past the game's levels, or a legendary
-    // one's), every stat would be at the cap, each type the same: held there, the same for each type and all-around,
-    // so a type keeps its shape (its favourite at the cap, the others their shares of it))
-    let typed_share = 100 - (ni - 1) * (100 / ni - 5).max(0);
-    let most = cap * 100 / typed_share.max(1);
-    let mut left = (if fixed { points } else { ni * points / 3 }).min(most);
+    let mut left = if fixed { points } else { ni * points / 3 };
     let mut got = vec![0i64; n];
     let mut open = vec![true; n];
     while left > 0 {
@@ -240,9 +211,8 @@ impl Store {
                     }
                 }
             }
-            let full = legendary_full(t, item.rarity);
             for (i, &s) in stats.iter().enumerate() {
-                item.stats[i] = (s, if full { cap } else { shares[i].clamp(0, cap) } as u8);
+                item.stats[i] = (s, shares[i].clamp(0, cap) as u8);
             }
         }
         // (the price: the middle of the store's range for its score, scaled as the store scales it)
@@ -283,7 +253,7 @@ impl Store {
             slot = if free.is_empty() { 3 } else { free[self.rng.pick(free.len())] };
         }
         // A port addition for mods: past the highest level any template reaches (a mod's levels past the game's), the
-        // templates of that level; the stats still scale with the item's whole level (`level_row`).
+        // templates of that level.
         let top = data.group(kind).iter().filter_map(|k| data.templates.get(k)).map(|t| t.max_level).max();
         let level = top.map_or(level, |top| level.min(top));
         let mut candidates = Vec::new();
@@ -484,13 +454,6 @@ impl Store {
                         full += 1;
                     }
                 }
-            }
-        }
-        // (a legendary one: every stat at the cap; drawn as above all the same, so the store's draws after it are the
-        // game's)
-        if legendary_full(t, item.rarity) {
-            for stat in item.stats.iter_mut().take(n).filter(|s| s.0 >= 0) {
-                stat.1 = cap as u8;
             }
         }
         let mut bonus = false;

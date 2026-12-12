@@ -23,10 +23,12 @@ FEATURES
   Test Peak          The developers' unused test peak, in Explore -> Rockies.
 
   Cheat Menu (F1)    Set credits or make them infinite, unlimited rewinds, keep mods, unlimited
-                     gear, store rarity, and any rider's level 1 to 15. Single player only.
+                     gear, store rarity, and any rider's level 1 to 15. On the Singleplayer
+                     screen, its menus and its runs only.
   Music Player (F2)  Your own songs (MP3, M4A, OGG, FLAC, WAV) and the game's, in the menus and
                      in runs: shuffle, repeat, favourites, playlists, search, and playlists for
-                     Race It / Trick It / Survive It. Add songs from the player.
+                     Race It / Trick It / Survive It. Add songs from the player. Source picks the
+                     original soundtrack, your songs, or both.
   Menu Background    Your own picture or video behind the globe. The first video other than
                      WebM downloads ffmpeg to convert it (once, about 60-120 MB).
 

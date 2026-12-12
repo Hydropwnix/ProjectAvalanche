@@ -398,30 +398,32 @@ fn bake_all(shell: &Shell) {
         info!("icon studio: the pads framed anew: {cleared} baked pictures cleared");
     }
     studio::set_baked(dir.clone(), decode_png);
-    // (the rendered icons' current pictures: every PNG in the cache whose name keeps its picture there)
-    let mut found: Vec<(String, PathBuf)> = Vec::new();
-    let mut walk = vec![cache_dir(shell)];
-    while let Some(d) = walk.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk.push(p);
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))
-                && let Some(name) = p.file_stem().and_then(|s| s.to_str()).map(str::to_ascii_lowercase)
-                && cache_file(shell, &name) == p
-            {
-                found.push((name, p));
-            }
-        }
-    }
-    info!("icon studio: baking: {} rendered icons, {} drawn, into {}", found.len(), DRAWN.len(), dir.display());
+    let cache = cache_dir(shell);
     let pack = studio::pack();
     let spawned = std::thread::Builder::new().name("icons bake".into()).spawn(move || {
         // (the icons the mod ships, first: from then on the menus show them at once, never rendered here)
         if let Some(pack) = pack {
             unpack_shipped(&dir, &pack);
         }
+        // (listed here, off the game's thread: there can be tens of thousands, seconds its first picture waited for)
+        // (the rendered icons' current pictures: every PNG in the cache whose name keeps its picture there)
+        let mut found: Vec<(String, PathBuf)> = Vec::new();
+        let mut walk = vec![cache.clone()];
+        while let Some(d) = walk.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk.push(p);
+                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))
+                    && let Some(name) = p.file_stem().and_then(|s| s.to_str()).map(str::to_ascii_lowercase)
+                    && cache_file_in(&cache, &name) == p
+                {
+                    found.push((name, p));
+                }
+            }
+        }
+        info!("icon studio: baking: {} rendered icons, {} drawn, into {}", found.len(), DRAWN.len(), dir.display());
         let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         let mut baked = 0;
         for (name, src) in found {
@@ -459,7 +461,8 @@ const PACK_MAGIC: &[u8] = b"SSXICONPACK1\n";
 /// the pack (a mark of its size and time left beside them). One baked here is kept: it's this game's own.
 fn unpack_shipped(dir: &std::path::Path, pack: &std::path::Path) {
     let Ok(meta) = std::fs::metadata(pack) else { return };
-    let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let time =
+        meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let mark = dir.join(format!("pack-{}-{time}.done", meta.len()));
     if mark.is_file() {
         return;
@@ -521,30 +524,34 @@ fn unpack_shipped(dir: &std::path::Path, pack: &std::path::Path) {
 }
 
 fn cache_file(shell: &Shell, name: &str) -> PathBuf {
+    cache_file_in(&cache_dir(shell), name)
+}
+
+fn cache_file_in(cache: &std::path::Path, name: &str) -> PathBuf {
     // (the ice axes, pads, oxygen tanks and thermal packs: framed anew (matched to Mac's), in a folder of their own)
     let base = name.split('~').next().unwrap_or(name);
     let regear = ["_iceaxe_", "_armor_", "_oxygen_", "_thermal_"].iter().any(|k| base.contains(k));
     // (the oxygen tanks reframed since (Kaori's): a folder of their own)
     let dir = if base.contains("_armor_") {
-        cache_dir(shell).join(PADS_VERSION)
+        cache.join(PADS_VERSION)
     } else if base.starts_with("elise_thermal_") {
-        cache_dir(shell).join(ELISE_VERSION)
+        cache.join(ELISE_VERSION)
     } else if base.starts_with("eddie_thermal_") || base.starts_with("dlceddie_thermal_") {
-        cache_dir(shell).join(EDDIE_PACK_VERSION)
+        cache.join(EDDIE_PACK_VERSION)
     } else if base.contains("_thermal_")
         && ["mac_", "eddie_", "dlceddie_", "dlcmac_", "travis_", "griff_", "tyler_"].iter().any(|r| base.starts_with(r))
     {
-        cache_dir(shell).join(PANEL_VERSION)
+        cache.join(PANEL_VERSION)
     } else if base.starts_with("kaori_thermal_") {
-        cache_dir(shell).join(KAORI_PACK_VERSION)
+        cache.join(KAORI_PACK_VERSION)
     } else if base.contains("_oxygen_") {
-        cache_dir(shell).join(OXYGEN_VERSION)
+        cache.join(OXYGEN_VERSION)
     } else if base.contains("_armor_") || base.contains("_thermal_") {
-        cache_dir(shell).join(PACK_VERSION)
+        cache.join(PACK_VERSION)
     } else if regear {
-        cache_dir(shell).join(GEAR_VERSION)
+        cache.join(GEAR_VERSION)
     } else {
-        cache_dir(shell)
+        cache.to_path_buf()
     };
     dir.join(format!("{name}.png"))
 }
@@ -674,6 +681,7 @@ fn studio_system(
     parts: Query<(Entity, &Name, &ChildOf)>,
     skins: Query<&SkinnedMesh>,
 ) {
+    let _lag = ssx_core::lag::part(|| "icon studio");
     // The baked icons (once): the menus told where they are, and those rendered (or drawn by hand) not baked yet
     // baked, on a thread of their own.
     if !st.old_baked_moved {
@@ -689,11 +697,11 @@ fn studio_system(
     let listed = studio::take_bake_list();
     if !listed.is_empty() {
         let mut n = 0;
-        let mut queued: HashSet<String> = st.queue.iter().cloned().collect();
         for name in listed {
             if DRAWN.iter().any(|(d, _)| *d == name)
                 || cache_file(&shell, &name).is_file()
-                || !queued.insert(name.clone())
+                || st.urgent.contains(&name)
+                || st.bake_only.contains(&name)
             {
                 continue;
             }
@@ -701,7 +709,9 @@ fn studio_system(
             st.queue.push_back(name);
             n += 1;
         }
-        info!("icon studio: baking up front: {n} icons to render (in the menus, behind those shown)");
+        if n > 0 {
+            debug!("icon studio: baking up front: {n} icons to render (in the menus, behind those shown)");
+        }
     }
     // The icons asked for: those drawn before (or drawn by hand), read from disk on a thread of their own (not here:
     // a list's worth decoded in a frame held the menus up); the others, queued to render, first.

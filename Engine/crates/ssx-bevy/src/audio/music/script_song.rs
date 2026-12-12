@@ -200,6 +200,26 @@ pub(crate) fn ramp_gain(out: &mut [f32], last: &mut Option<f32>, to: f32) {
     }
 }
 
+/// A block of `bus` with its music kept waiting (the game's start): the song stays where it is, then starts with no
+/// fade. Whether there is one.
+pub(crate) fn wait(slot: &ScriptSlot, bus: Owner) -> bool {
+    let Ok(mut s) = slot.lock() else { return false };
+    if s.owner != bus {
+        return false;
+    }
+    discard(s.outgoing.take());
+    let Some(song) = s.song.as_mut() else { return false };
+    if song.stopping {
+        song.status.serial.store(0, Relaxed);
+        discard(s.song.take());
+        return false;
+    }
+    song.blend = 1.0;
+    song.volume = song.target;
+    song.report(true);
+    true
+}
+
 pub(crate) fn render_bus(
     slot: &ScriptSlot,
     bus: Owner,

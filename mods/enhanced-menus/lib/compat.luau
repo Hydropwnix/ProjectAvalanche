@@ -41,6 +41,20 @@ function C.isMainMenu(): boolean
     return s ~= nil and (s.state == "main_menu" or (s.state == "menu" and s.view == "avahub") or s.state == "results")
 end
 
+-- The single player screen (the game's own main menu: World Tour, Explore...) and everything under it, its runs too:
+-- where the cheat menu is. Not the start's menu (Singleplayer / Multiplayer / Maps...), its pages (the game's own
+-- "ava..." views) or a network session.
+function C.isSingleplayer(): boolean
+    local s = state()
+    if s == nil or s.session == true or s.state == "boot" then
+        return false
+    end
+    if s.state == "menu" then
+        return s.view ~= nil and s.view:sub(1, 3) ~= "ava"
+    end
+    return true
+end
+
 -- A run's results screen (the run over): the menus open there as in the game's menus, the gamepad's toggle too.
 function C.isResults(): boolean
     local s = state()

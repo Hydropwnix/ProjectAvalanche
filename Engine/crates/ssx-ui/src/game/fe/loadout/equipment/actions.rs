@@ -134,6 +134,11 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                 back_out(fe, env);
             }
             state::GEAR => close_window(fe, env),
+            // (the Custom Event Menus mod: the options up already, the menus still waiting to be taken back to them
+            // (the shop shut from under them): told again)
+            state::READY | state::READY_CATEGORY if ssx_core::rider_showcase::enabled() => {
+                fe.publish.push("dp_screen_state".into());
+            }
             _ => {}
         },
         "A_EquipmentCategoryHighlight" if matches!(fe.equipment.state, state::READY | state::READY_CATEGORY) => {

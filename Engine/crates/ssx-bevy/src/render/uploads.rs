@@ -49,6 +49,17 @@ struct Totals {
 }
 
 impl LevelUploads {
+    /// A queue of its own (the menus' riders): what is added to it goes in by `step`.
+    pub fn spread() -> LevelUploads {
+        LevelUploads { loading: true, ..default() }
+    }
+
+    /// At most `budget` bytes of the images waiting moved in (one at least). True once none are left.
+    pub fn step(&mut self, images: &mut Assets<Image>, budget: usize) -> bool {
+        move_within(&mut self.images, images, budget);
+        self.images.is_empty()
+    }
+
     pub fn add_mesh(&mut self, meshes: &mut Assets<Mesh>, mesh: Mesh) -> Handle<Mesh> {
         if !self.loading {
             return meshes.add(mesh);

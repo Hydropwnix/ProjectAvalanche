@@ -518,8 +518,84 @@ fn frame_clocks(time: &Time, real: &Time<Real>) -> (f64, f64) {
     (time.delta_secs_f64().min(0.1), real.delta_secs_f64())
 }
 
+/// The movies the startup and the main menu load, in their order: parsed on a thread as the game starts
+/// (`Library::parse_ahead`), so the logo intro isn't held up by them (20 to 30 ms a view, and 0.2 s of components).
+const STARTUP_MOVIES: &[&str] = &[
+    "components/panel.gfx",
+    "components/listmenu.gfx",
+    "components/scrollbar.gfx",
+    "components/highlight.gfx",
+    "components/imageloader.gfx",
+    "components/dropselector.gfx",
+    "components/buttoncallout.gfx",
+    "components/buttoncalloutbar.gfx",
+    "components/buttonwithlabel.gfx",
+    "components/button.gfx",
+    "components/hud/billboardcontainer.gfx",
+    "components/hud/billboards/tombstonebillboard.gfx",
+    "components/hud/billboards/socialbillboardge.gfx",
+    "components/eventdetails.gfx",
+    "components/paginguserslist.gfx",
+    "components/hud/billboards/socialbillboardfeed.gfx",
+    "components/hud/billboards/socialbillboardexplore.gfx",
+    "components/shadedrect.gfx",
+    "components/hud/billboards/globedropindicatorsimple.gfx",
+    "components/hud/billboards/globerangeindicator.gfx",
+    "components/hud/billboards/ghostnamebillboard.gfx",
+    "components/mainmenucell.gfx",
+    "components/gridmenu.gfx",
+    "components/listmenucelllarge.gfx",
+    "views/tutorialpausemenu.gfx",
+    "components/listmenucellbuttontext.gfx",
+    "components/buttontext.gfx",
+    "components/hud/tutorial_popup.gfx",
+    "views/esrb.gfx",
+    "views/busyiconcontainer.gfx",
+    "components/loadingicon.gfx",
+    "views/dimmer.gfx",
+    "views/backgroundcontainer.gfx",
+    "views/bootlogo.gfx",
+    "views/dockfeview.gfx",
+    "components/dockfe.gfx",
+    "components/breadcrumbs.gfx",
+    "views/activityfeedclosed.gfx",
+    "assets/button_icons/button_xbox_back.dds",
+    "assets/button_icons/button_xbox_a.dds",
+    "assets/gamertagicons/player.dds",
+];
+
+/// The menus' other screens and their buttons' pictures, made ready behind those (`Library::make_ready`).
+const MENU_MOVIES: &[&str] = &[
+    "assets/button_icons/button_xbox_b.dds",
+    "assets/button_icons/button_xbox_x.dds",
+    "assets/button_icons/button_xbox_y.dds",
+    "assets/button_icons/button_xbox_lb.dds",
+    "assets/button_icons/button_xbox_rb.dds",
+    "assets/button_icons/button_xbox_rs.dds",
+    "views/mainmenu.gfx",
+    "views/wallmenu.gfx",
+    "views/explorerange.gfx",
+    "views/explorepeak.gfx",
+    "views/exploredrop.gfx",
+    "views/equipment.gfx",
+    "views/equipmentinventory.gfx",
+    "views/equipmentloading.gfx",
+    "views/campaignrange.gfx",
+    "views/globalrange.gfx",
+    "views/globalpeak.gfx",
+    "views/globaldrop.gfx",
+    "views/settingsmenu.gfx",
+    "views/settings.gfx",
+    "views/popup.gfx",
+    "views/pausemenu.gfx",
+    "views/exploreresults.gfx",
+    "views/raceresults.gfx",
+    "views/explorepostmenu.gfx",
+];
+
 /// The globe counts as zoomed out while its radius on the screen is under this (in screen heights).
 pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mut f: Frame) {
+    let _lag = ssx_core::lag::part(|| "shell_step");
     let s = &mut *shell;
     if f.closes.read().count() > 0 {
         s.ask_exit(AppExit::Success, "the window's close");
@@ -562,6 +638,14 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         let now = f.real.elapsed_secs_f64();
         super::display::display_class_frame(&mut s.display_pending, s.started, &mut ui, scene, window, now);
     }
+    if !s.started
+        && !s.startup_ahead
+        && let Some(sc) = f.scene.state()
+    {
+        s.startup_ahead = true;
+        sc.lib.parse_ahead(STARTUP_MOVIES.iter().map(|m| m.to_string()));
+        sc.lib.make_ready(MENU_MOVIES);
+    }
     let drawn = f.ready.0 && f.ui_frame.viewport.x > 0;
     s.ready_frames = if drawn { s.ready_frames + 1 } else { 0 };
     if !s.started {
@@ -589,6 +673,7 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     let (dt, movie_dt) = frame_clocks(&f.time, &f.real);
     if !f.level.as_ref().is_some_and(|l| l.takes_input()) && s.exiting.is_none() {
+        let _lag = ssx_core::lag::part(|| "presses");
         let shots = s.host.frame(&mut ui, dt);
         if !shots.is_empty() {
             s.pending_shots = shots;
@@ -704,6 +789,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     let t0 = Instant::now();
     if let Some(vm) = sc.vm.as_mut() {
+        let _lag = ssx_core::lag::part(|| "ui.update");
+        sc.lib.load_async = s.stage == Stage::Menus;
         ui.update(vm, &mut sc.lib, &mut sc.player, dt);
     }
     sc.hidden = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::FrontEnd::movie_queued);

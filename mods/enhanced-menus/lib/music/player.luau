@@ -10,7 +10,7 @@
 
     Your songs: the game keeps them in this mod's songs folder ("Open songs folder" or "Add songs..." in the player;
     MP3, M4A, OGG, FLAC, WAV). Songs added there, removed or renamed come into the player by themselves. The game's
-    own songs are in the player too (Game soundtrack).
+    own songs are in the player too (Source: the game's, both, or only yours).
 
     lib/compat.luau makes the calls of v2.x's game build of the level-2 ones; the keys (the arrows, Enter, the
     gamepad's buttons) and captureMenuKeys come with the Enhanced Menus game update.
@@ -258,11 +258,40 @@ local function findOrder()
 end
 findOrder()
 
-local function sortSongs()
-    local by = if sortBy == "artist" then byArtist elseif sortBy == "folder" then byFolder
+-- Where the player's songs come from (kept in storage as "source"): the game's own soundtrack, both, or only yours.
+-- `songs` are the ones it has now (sift below), in the sort's order: the Songs tab, and what NEXT goes through.
+-- (It took over the Game Soundtrack switch: off is only yours. One table: a script has only so many locals.)
+local Source: any = {
+    ids = { "original", "both", "custom" },
+    names = { "Original Music Only", "Original Music + Custom Music", "Custom Music" },
+    now = "both",
+    songs = {} :: { Song },
+    changedAt = nil :: number?,
+}
+do
+    local ok, v = pcall(function()
+        return storage.get("source")
+    end)
+    if ok and table.find(Source.ids, v) then
+        Source.now = v
+    elseif not remembered("game_soundtrack", setting("game_soundtrack", true) ~= false) then
+        Source.now = "custom"
+    end
+end
+
+-- Whether the player has your songs, or the game's.
+function Source.has(yours: boolean): boolean
+    return Source.now ~= (if yours then "original" else "custom")
+end
+
+function Source.order()
+    return if sortBy == "artist" then byArtist elseif sortBy == "folder" then byFolder
         elseif sortBy == "mine" then byMine else byTitle
-    table.sort(allMine, by)
-    table.sort(allTheirs, by)
+end
+
+local function sortSongs()
+    table.sort(allMine, Source.order())
+    table.sort(allTheirs, Source.order())
 end
 sortSongs()
 
@@ -348,10 +377,16 @@ local function sift()
             table.insert(if removed[s.key] then gone else theirs, s)
         end
     end
+    Source.songs = {}
+    for _, list in ipairs({ if Source.has(true) then mine else {}, if Source.has(false) then theirs else {} }) do
+        for _, s in ipairs(list) do
+            table.insert(Source.songs, s)
+        end
+    end
+    table.sort(Source.songs, Source.order())
 end
 sift()
 
-local gameSoundtrack = remembered("game_soundtrack", setting("game_soundtrack", true) ~= false)
 -- Your next song starts when one of yours ends (always: there's no switch for it).
 local chainSongs = true
 -- Continuous: the song playing keeps playing through the menus and the runs (picked up where it was, in the list or the
@@ -483,15 +518,12 @@ local function following(): boolean
     return ok and cm ~= nil and (cm.state == "watching" or cm.state == "updating")
 end
 
--- A song the player has now: not removed, in the game, and (the game's) with its soundtrack on.
+-- A song the player has now: not removed, in the game, and one of the Source's.
 local function listed(song: Song): boolean
     if removed[song.key] then
         return false
     end
-    if song.mine then
-        return not song.out
-    end
-    return gameSoundtrack
+    return Source.has(song.mine) and not (song.mine and song.out)
 end
 
 -- Favourites: keys, the newest first, kept in storage as one per line ("favorites"). They're the Favorites playlist (its
@@ -710,8 +742,8 @@ end
 -- The playlist the playing song was picked from (NEXT and PREVIOUS stay in it), or nil for all songs.
 local playingFrom: string? = nil
 
--- The songs NEXT and PREVIOUS go through: a playlist's, when the song was picked from one; else yours, then the
--- game's while its soundtrack is on.
+-- The songs NEXT and PREVIOUS go through: a playlist's, when the song was picked from one; else all the
+-- Source's.
 local function queue(): { Song }
     local pl = playlistNamed(playingFrom)
     if pl then
@@ -720,14 +752,7 @@ local function queue(): { Song }
             return q
         end
     end
-    if not gameSoundtrack then
-        return mine
-    end
-    local q = table.clone(mine)
-    for _, s in ipairs(theirs) do
-        table.insert(q, s)
-    end
-    return q
+    return Source.songs
 end
 
 -- The player ---------------------------------------------------------------------------------------------------------
@@ -1393,7 +1418,7 @@ local function songOptions(m, song: Song, pl: Playlist?, anchor)
             end,
         })
     elseif song.mine then
-        -- (the game's songs aren't deleted from the songs list: Game soundtrack switches them on and off)
+        -- (the game's songs aren't deleted from the songs list: Source leaves them in or out)
         table.insert(opts, {
             text = "Delete from the list",
             desc = "Deletes it for good: its file goes from the songs folder, and from every playlist",
@@ -1590,8 +1615,8 @@ local function drawCard(ctx)
     end
     draw.text(status, left, y + px(16), C.teal, { size = ctx.size(13) })
     local cx = right
-    if not gameSoundtrack then
-        cx = chipLeft(ctx, "MY SONGS ONLY", cx, y + px(13), C.teal)
+    if Source.now ~= "both" then
+        cx = chipLeft(ctx, if Source.now == "original" then "ORIGINAL MUSIC" else "CUSTOM MUSIC", cx, y + px(13), C.teal)
     end
     if playlistNamed(playingFrom) then
         cx = chipLeft(ctx, Format.clip(string.upper(playingFrom :: string), 22), cx, y + px(13), C.teal)
@@ -1893,8 +1918,8 @@ local function moveInPlaylist(m, pl: Playlist, song: Song, dir: number)
     end
 end
 
--- Moves `song` one place up or down in the Songs tab, in its part of it: your songs or the game's (the sort becomes
--- Custom Order, starting from the order shown).
+-- Moves `song` one place up or down in the Songs tab (the sort becomes Custom Order, starting from the order
+-- shown).
 local function moveInSongs(m, song: Song, dir: number)
     if sortBy ~= "mine" then
         songOrder = {}
@@ -1904,7 +1929,7 @@ local function moveInSongs(m, song: Song, dir: number)
     for i, k in ipairs(songOrder) do
         pos[k] = i
     end
-    for _, group in ipairs({ allMine, allTheirs }) do
+    for _, group in ipairs({ Source.songs, allMine, allTheirs }) do
         for _, sg in ipairs(group) do
             if not pos[sg.key] then
                 table.insert(songOrder, sg.key)
@@ -1914,7 +1939,7 @@ local function moveInSongs(m, song: Song, dir: number)
     end
     local moved = moveKey(songOrder, song.key, dir, function(k)
         local other = byKey[k]
-        return other ~= nil and listed(other) and other.mine == song.mine
+        return other ~= nil and listed(other) and not deleted[k]
     end)
     if sortBy ~= "mine" then
         sortBy = "mine"
@@ -2006,7 +2031,7 @@ local function songRows(items, title: string?, list: { Song }, query: string?, p
                 end
             end,
             on = {
-                -- (DEL: your songs in the songs list; the game's are switched on and off with Game soundtrack)
+                -- (DEL: your songs in the songs list; the game's are left in or out with Source)
                 remove = if pl or not song.mine then nil else function(mm)
                     removeSong(mm, song)
                 end,
@@ -2148,24 +2173,47 @@ menu:register({
         -- The settings, always shown under the player in its window.
         table.insert(items, { kind = "header", text = "Settings" })
         table.insert(items, {
-            kind = "action",
+            kind = "choice",
             text = "Sort Songs",
-            value = function()
-                return SORT_NAMES[sortBy]
+            options = { SORT_NAMES.title, SORT_NAMES.artist, SORT_NAMES.mine },
+            get = function()
+                return table.find(SORTS, sortBy) or 1
             end,
             desc = "A - Z, by artist, or Custom Order (the order you move songs into with edit mode)",
-            run = function(mm)
-                local i = table.find(SORTS, sortBy) or 1
-                sortBy = SORTS[(i % #SORTS) + 1]
+            set = function(i: number)
+                sortBy = SORTS[i]
                 pcall(function()
                     storage.set("sort", sortBy)
                 end)
                 sortSongs()
                 sift()
-                mm:refresh()
-                mm:say(if sortBy == "artist" then "Songs sorted by artist"
+                m:refresh()
+                m:say(if sortBy == "artist" then "Songs sorted by artist"
                     elseif sortBy == "mine" then "Custom Order: move songs with the pencil's edit mode"
                     else "Songs sorted A - Z")
+            end,
+        })
+        table.insert(items, {
+            kind = "choice",
+            text = "Source",
+            options = Source.names,
+            get = function()
+                return table.find(Source.ids, Source.now) or 2
+            end,
+            desc = function()
+                return if Source.now == "original" then "Only the game's own soundtrack plays"
+                    elseif Source.now == "custom" then "Only your own songs and playlists play"
+                    else "The game's soundtrack and your songs, in one list"
+            end,
+            set = function(i: number)
+                Source.now = Source.ids[i]
+                pcall(function()
+                    storage.set("source", Source.now)
+                end)
+                sift()
+                -- (the music follows a moment later, so scrolling past one doesn't start its songs)
+                Source.changedAt = os.clock()
+                m:refresh()
             end,
         })
         table.insert(items, toggle("Continuous",
@@ -2201,18 +2249,8 @@ menu:register({
                 end
                 m:refresh()
             end))
-        table.insert(items, toggle("Game Soundtrack", "On: the game's songs too. Off: only yours (the player takes over).",
-            function() return gameSoundtrack end,
-            function(v)
-                gameSoundtrack = v
-                remember("game_soundtrack", v)
-                m:refresh()
-                if not v and (current == nil or not current.mine) and (riding() or fullPlayer) then
-                    start(m, nextSong(mine))
-                end
-            end))
         table.insert(items, toggle("Menu Music", if fullPlayer
-                then "On: the game's own music in the menus. Off: your songs play there instead."
+                then "On: the game's own music in the menus. Off: the player's songs play there instead."
                 else "Needs music-player.patch in the game build",
             function() return gameMenuMusic end,
             function(v)
@@ -2231,9 +2269,9 @@ menu:register({
                         stop(nil)
                     end
                     m:say("The game's menu music")
-                elseif state ~= "playing" and #mine > 0 then
-                    if startAny(mine) then
-                        m:say("Your songs in the menus")
+                elseif state ~= "playing" and #Source.songs > 0 then
+                    if startAny(queue()) then
+                        m:say("The player's songs in the menus")
                     else
                         m:warn("Couldn't start your songs: run Update Custom Music, then restart the game")
                     end
@@ -2420,18 +2458,14 @@ menu:register({
                 end
                 return items
             else
-                -- All the songs: yours, then the game's (the favourites with a heart; they're in the Favorites tab too).
-                if #mine == 0 then
+                -- All the Source's songs (the favourites with a heart; they're in the Favorites tab too).
+                if #mine == 0 and Source.has(true) then
                     table.insert(items, { kind = "label", text = "Put songs in your Custom Music folder," })
                     table.insert(items, { kind = "label", text = if following()
                         then "they show up here by themselves."
                         else "run Update Custom Music, restart the game." })
-                else
-                    songRows(items, nil, mine, query)
                 end
-                if gameSoundtrack and #theirs > 0 then
-                    songRows(items, "The game's songs", theirs, query)
-                end
+                songRows(items, nil, Source.songs, query)
             end
             if query ~= "" and #items == 0 then
                 table.insert(items, { kind = "label", text = "No songs match \"" .. query .. "\"" })
@@ -2854,13 +2888,16 @@ addEventHandler("onClientRender", root, function()
         end
         reset()
         -- In the menus: your songs while Menu music (the game's) is off.
-        local want = if r then (not gameSoundtrack or chainSongs or eventMusic) else (not gameMenuMusic and fullPlayer)
+        local want = if r then true else (not gameMenuMusic and fullPlayer)
         -- (soon after: into a ride before the level picks a song of its own, back in the menus before the ride's song
         -- has faded away)
-        -- (at the game's start: at once, so your song begins during the logo intro; the game's own menu music stays
+        -- (at the game's start: at once: the game holds your song till the logo intro is over; its own menu music stays
         -- silent till then when Menu Music is off)
         local delay = if wasRiding == nil then TAKE_OVER_START elseif r then TAKE_OVER_RIDE else TAKE_OVER_MENUS
-        takeOverAt = if want and (#mine > 0 or (r and eventMusic)) then now + delay else nil
+        -- (with no songs of yours, the game plays its own in the runs as it would without the player, unless the
+        -- Source is only its soundtrack)
+        local any = #Source.songs > 0 and not (r and #mine == 0 and Source.now == "both")
+        takeOverAt = if want and (any or (r and eventMusic)) then now + delay else nil
         if carrySpot and (r or fullPlayer) then
             takeOverAt = now + delay
         end
@@ -2895,16 +2932,31 @@ addEventHandler("onClientRender", root, function()
             resumeSpot = nil
             local at = if spot.at > 2 then spot.at else nil
             if not (listed(spot.song) and start(nil, spot.song, false, at, SWITCH_FADE)) then
-                startAny(if playlistNamed(playingFrom) then queue() else mine, nil, SWITCH_FADE)
+                startAny(queue(), nil, SWITCH_FADE)
             end
-        elseif #mine > 0 or playlistNamed(playingFrom) then
-            startAny(if playlistNamed(playingFrom) then queue() else mine, nil, SWITCH_FADE)
+        elseif #mine > 0 or Source.now ~= "both" or not r or playlistNamed(playingFrom) then
+            startAny(queue(), nil, SWITCH_FADE)
+        end
+    end
+    -- The Source changed: a song that isn't one of its own gives way to one that is.
+    if Source.changedAt and now - Source.changedAt > 0.6 and not takeOverAt then
+        Source.changedAt = nil
+        local playing = current ~= nil and state ~= "stopped"
+        if (playing and not listed(current :: Song)) or (not playing and (r or not gameMenuMusic) and fullPlayer) then
+            if playing and state == "paused" then
+                pcall(musicPlayer, "resume")
+            end
+            if #queue() == 0 or not startAny(queue(), nil, SWITCH_FADE) then
+                if playing and fullPlayer then
+                    stop(nil)
+                end
+            end
         end
     end
     -- A song of yours ended: the next one starts (Continuous, your songs only, or the menus' music).
     -- Repeat starts the same song again. (In the menus, a song that ends leaves silence otherwise: the game's menu
     -- music was stopped for it.)
-    local chaining = mode == "repeat" or chainSongs or continuous or (r and not gameSoundtrack) or (not r and not gameMenuMusic and fullPlayer)
+    local chaining = mode == "repeat" or chainSongs or continuous or (not r and not gameMenuMusic and fullPlayer)
     local ended = songEnded
     songEnded = false
     if state == "playing" and current and chaining and ended then

@@ -22,6 +22,8 @@ use crate::rider::look::LookHook;
 use crate::rider::material::CharacterMaterial;
 
 pub(crate) struct SkinnedPart {
+    /// Which of its picture's pixels its triangles cover (a character's part).
+    coverage: Option<Vec<bool>>,
     slot: String,
     diffuse: Option<ssx_content::ContentId>,
     wingsuit: bool,
@@ -213,7 +215,10 @@ pub(crate) fn load_parts(
                 if let Some(l) = &look {
                     bevy::log::info!("{label} wears the look of {}", l.summary());
                 }
+                let coverage =
+                    if part.is_character() { crate::rider::visual::mesh_coverage(part.mesh()) } else { None };
                 parts.push(SkinnedPart {
+                    coverage,
                     slot: p.slot,
                     diffuse,
                     wingsuit,
@@ -424,10 +429,10 @@ pub(crate) fn spawn_parts(
                 m.extension.look = crate::rider::material::CharacterLook::none(slot);
             }
             // (which of its picture's pixels its triangles cover: a custom suit's colours from those alone)
-            if let (Some(m), Some(picture)) =
-                (a.meshes.get(&mesh), a.characters.get(&material).and_then(|c| c.base.base_color_texture.clone()))
+            if let (Some(covered), Some(picture)) =
+                (&p.coverage, a.characters.get(&material).and_then(|c| c.base.base_color_texture.clone()))
             {
-                crate::rider::visual::note_suit_coverage(m, &picture);
+                crate::rider::visual::note_suit_coverage(covered, &picture);
                 if p.slot == "head" {
                     crate::rider::visual::note_head_picture(&picture);
                 }

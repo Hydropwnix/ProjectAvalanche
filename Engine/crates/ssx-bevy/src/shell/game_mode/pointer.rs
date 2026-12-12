@@ -2,13 +2,14 @@ use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy::window::{CursorIcon, CursorMoved, CursorOptions, PrimaryWindow, SystemCursorIcon};
+use bevy::window::{CursorIcon, CursorMoved, CursorOptions, PrimaryWindow};
 use ssx_ui::avm1::pointer::Cursor;
 use ssx_ui::game::pointer::MouseButton as UiButton;
 use ssx_ui::geom::RectF;
 use ssx_ui::render::{ScaleMode, stage_transform};
 
 use super::GameUiRes;
+use crate::ui::gpu::mouse_cursor::{MouseCursor, empty_cursor};
 use crate::ui::{UiCamera, UiScene};
 
 // PORT(choice): a pixel-unit scroll of 40 logical pixels is a wheel notch (a line-unit scroll is one per line); the
@@ -72,9 +73,11 @@ pub(super) struct PointerInput<'w, 's> {
     buttons: MessageReader<'w, 's, MouseButtonInput>,
     wheel: MessageReader<'w, 's, MouseWheel>,
     cursor: Query<'w, 's, (Entity, &'static mut CursorOptions), With<PrimaryWindow>>,
-    icons: Query<'w, 's, &'static mut CursorIcon, With<PrimaryWindow>>,
+    icons: Query<'w, 's, &'static CursorIcon, With<PrimaryWindow>>,
     cameras: Query<'w, 's, &'static Camera, With<UiCamera>>,
     scene: Option<ResMut<'w, UiScene>>,
+    drawn: Option<ResMut<'w, MouseCursor>>,
+    images: Option<ResMut<'w, Assets<Image>>>,
     commands: Commands<'w, 's>,
     state: Local<'s, PointerShell>,
 }
@@ -139,7 +142,17 @@ pub(super) fn pointer_system(
     capture: Option<Res<MenuCapture>>,
 ) {
     // (none while the logo intro has the screen, till its avalanche covers it)
-    if shell.exiting.is_some() || crate::ui::intro::input_locked() {
+    if shell.exiting.is_some() {
+        return;
+    }
+    // (no cursor at all over the intro, the system's or the game's: shown again as before once it lets go)
+    if crate::ui::intro::input_locked() {
+        if let Ok((_, mut options)) = p.cursor.single_mut()
+            && options.visible
+        {
+            options.visible = false;
+        }
+        p.state.applied = None;
         return;
     }
     let captured = capture.is_some_and(|c| c.0);
@@ -470,11 +483,13 @@ fn pointer_frame(
         );
         if let Ok((window, mut options)) = p.cursor.single_mut() {
             options.visible = visible;
-            let icon: CursorIcon = if hand { SystemCursorIcon::Pointer } else { SystemCursorIcon::Default }.into();
-            match p.icons.single_mut() {
-                Ok(mut i) => *i = icon,
-                Err(_) => {
-                    p.commands.entity(window).insert(icon);
+            if let Some(c) = p.drawn.as_deref_mut() {
+                c.hand = hand;
+                // (drawn by the game, `ui::gpu::mouse_cursor`: the system's own shows nothing)
+                if p.icons.is_empty()
+                    && let Some(images) = p.images.as_deref_mut()
+                {
+                    p.commands.entity(window).insert(CursorIcon::from(empty_cursor(images)));
                 }
             }
         }

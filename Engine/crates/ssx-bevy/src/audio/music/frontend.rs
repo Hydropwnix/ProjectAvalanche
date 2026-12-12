@@ -44,8 +44,28 @@ struct FeMusicBus {
 
 type MenuSongs = Arc<Mutex<Option<(LicensedMusic, Vec<f32>)>>>;
 
+/// The `skip-intros` mod's startup: the menus' music waits, then starts with no fade, once the logo intro is over
+/// (without it: once the startup's black is gone).
+fn startup_holds() -> bool {
+    if crate::ui::intro::active() {
+        crate::ui::intro::holds_music()
+    } else {
+        ssx_ui::game::fe::boot::startup_black() > 0.0
+    }
+}
+
 impl MusicSource for FeMusicBus {
     fn render(&mut self, out: &mut [f32]) {
+        // (the game's start: all the menus' music waits at its beginning)
+        if startup_holds() {
+            out.fill(0.0);
+            #[cfg(feature = "scripts")]
+            {
+                self.script_song = super::script_song::wait(&self.player, super::script_song::Owner::FrontEnd);
+            }
+            self.intro.render_add(out);
+            return;
+        }
         #[cfg(feature = "scripts")]
         {
             let slot = self.player.clone();
@@ -61,6 +81,15 @@ impl MusicSource for FeMusicBus {
 
     fn render_pathfinder(&mut self, out: &mut [f32]) {
         out.fill(0.0);
+        if startup_holds() {
+            // (what's asked of it meanwhile takes effect at once)
+            self.menu_gain = if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 };
+            #[cfg(feature = "scripts")]
+            {
+                self.pathfinder_gain = None;
+            }
+            return;
+        }
         if let Ok(mut m) = self.music.lock() {
             m.music.render(out);
         }
@@ -68,18 +97,6 @@ impl MusicSource for FeMusicBus {
         {
             let to = super::script_song::game_gain(&self.player, super::script_song::Owner::FrontEnd, false);
             super::script_song::ramp_gain(out, &mut self.pathfinder_gain, to);
-        }
-        // The `skip-intros` mod's startup: all of the menus' music silent, then fading in with the picture (with the
-        // logo intro: from its start, on the intro's own time).
-        let start = match crate::ui::intro::music_gain() {
-            Some(g) => g,
-            None => (1.0 - ssx_ui::game::fe::boot::startup_black()).clamp(0.0, 1.0),
-        };
-        if start < 1.0 {
-            let g = start * start;
-            for x in out.iter_mut() {
-                *x *= g;
-            }
         }
         // The game's own menu music off (a mod's music player, `music.setGameMenuMusic`; held silent till the mods'
         // scripts have said): ramped over a quarter of a second, never a click.

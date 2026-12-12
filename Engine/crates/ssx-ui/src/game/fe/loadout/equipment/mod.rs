@@ -112,6 +112,11 @@ pub struct Equipment {
     rider_picked_at: Option<f64>,
     shop_opened_at: Option<f64>,
     shop_unseen_at: Option<f64>,
+    /// The Custom Event Menus mod: when (`fe.time`) the shop was last opened and last shut; and the mouse's right
+    /// button pressed in its list, on its way to the menus as B (the shop's then shut whole).
+    shop_open_from: Option<f64>,
+    shop_shut_at: Option<f64>,
+    shop_shut_whole: bool,
 }
 
 /// The Custom Event Menus mod: the shop's window: the kind it lists (0 suits, 1 boards, 2 gear, 3 mods) at a rarity
@@ -269,6 +274,10 @@ fn glow_of((h, s, _): (f32, f32, f32)) -> ssx_core::board_glow::Glow {
 
 /// A board's name with its glow and type in it: before its last word ("Board"; "Legendary Board" becomes "Legendary
 /// Glowing Speed Board"), its number (if any) kept after it.
+/// What a custom board (in a picture of the player's) and a custom suit cost, whatever's picked for them.
+const CUSTOM_BOARD_PRICE: i64 = 25_000_000;
+const CUSTOM_SUIT_PRICE: i64 = 150_000;
+
 /// A custom board's name from its picture's: "Board" after it, unless it already says "board" (a picture named
 /// "Custom Board", or "Custom Board (2)": not "Custom Board Board").
 pub fn custom_board_name(stem: &str) -> String {
@@ -315,8 +324,6 @@ pub enum ShopPress {
     Kind(i64),
     /// B in a window with no items (the menu, nothing in its list, doesn't go back itself).
     Back,
-    /// The mouse's right button in the shop's list: the shop shut (not its buttons).
-    Close,
     /// A perk chosen in the drop-down (which): the suit or board bought with it.
     Perk(usize),
     /// Y (or the wheel's click) on a board in the list: a favourite (listed first, starred), or not any more.
@@ -839,6 +846,13 @@ fn empty_window(fe: &FrontEnd) -> bool {
         && fe.equipment.list.is_empty()
 }
 
+/// The shop's window with nothing in its list: as `empty_window`.
+fn empty_shop(fe: &FrontEnd) -> bool {
+    shop_window_open(fe)
+        && fe.equipment.list.is_empty()
+        && fe.equipment.shop.as_ref().is_some_and(|s| s.perk_menu.is_none())
+}
+
 /// B (the pad's, the keyboard's or the mouse's right button) in a suit window with no items: taken, the window shut.
 /// And B with the shop asked open but held (the menus still moving): taken, the shop not opened after all (not the
 /// menus' back out of the screen).
@@ -852,7 +866,12 @@ pub fn take_empty_back(fe: &mut FrontEnd, button: crate::game::input::Button) ->
         fe.play_sound(4);
         return true;
     }
-    if !empty_window(fe) {
+    fe.equipment.shop_shut_whole = false;
+    if shop_moving(fe) {
+        fe.note("equipment: B with the shop's window still opening or shutting: none");
+        return true;
+    }
+    if !empty_window(fe) && !empty_shop(fe) {
         return false;
     }
     if !fe.equipment.shop_presses.contains(&ShopPress::Back) {
@@ -862,18 +881,27 @@ pub fn take_empty_back(fe: &mut FrontEnd, button: crate::game::input::Button) ->
     true
 }
 
-/// The mouse's right button in the shop's list (no perk being picked): taken, the whole shop shut rather than the
-/// kinds' buttons gone back to.
-pub fn take_shop_right_click(fe: &mut FrontEnd) -> bool {
+/// How long at most B waits for the shop's window opening or shutting (seconds; nothing drawn, say).
+const SHOP_MOVING_MAX_SECS: f64 = 1.2;
+
+/// The shop's window still opening (the menus not showing it yet) or shutting (the options not all back): B then would
+/// be taken by the menus as they change over, against what the game's done already: the menus left waiting for an
+/// answer that doesn't come, the options gone.
+fn shop_moving(fe: &FrontEnd) -> bool {
+    let lately = |at: Option<f64>| at.is_some_and(|t| (0.0..SHOP_MOVING_MAX_SECS).contains(&(fe.time - t)));
+    if shop_window_open(fe) {
+        lately(fe.equipment.shop_open_from) && !crate::render::shop_window_drawn()
+    } else {
+        shop_reachable(fe) && lately(fe.equipment.shop_shut_at) && !crate::render::shop_settled()
+    }
+}
+
+/// The mouse's right button in the shop's list (no perk being picked): the whole shop's to be shut rather than the
+/// kinds' buttons gone back to. The press is the menus' still (their own B: they and the game go back together).
+pub fn shop_right_click(fe: &mut FrontEnd) {
     let in_list = shop_window_open(fe)
         && fe.equipment.shop.as_ref().is_some_and(|s| !s.on_buttons && s.perk_menu.is_none());
-    if !in_list {
-        return false;
-    }
-    if !fe.equipment.shop_presses.contains(&ShopPress::Close) {
-        fe.equipment.shop_presses.push(ShopPress::Close);
-    }
-    true
+    fe.equipment.shop_shut_whole = in_list;
 }
 
 /// The gear steps just come up (a rider chosen), nothing moved to on them yet: the menu has none of its options chosen
@@ -1324,6 +1352,7 @@ fn shop_open(fe: &mut FrontEnd, env: &mut FeEnv) {
         glow: SHOP_GLOW.load(std::sync::atomic::Ordering::Relaxed),
         ..Default::default()
     }));
+    (fe.equipment.shop_open_from, fe.equipment.shop_shut_whole) = (Some(fe.time), false);
     fe.equipment.state = state::GEAR;
     fe.equipment.slot = 0;
     fe.equipment.set_expanded(true);
@@ -1465,8 +1494,9 @@ fn shop_fill(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64) {
     // in its new order)
     let custom = if kind == 1 && !list.is_empty() { ssx_core::custom_boards::list() } else { Vec::new() };
     if kind == 1
-        && let Some(base) = list.first().cloned()
+        && let Some(mut base) = list.first().cloned()
     {
+        (base.0.cost, base.1.cost, base.2.cost) = (CUSTOM_BOARD_PRICE, CUSTOM_BOARD_PRICE, CUSTOM_BOARD_PRICE);
         let mut front = Vec::with_capacity(custom.len() + 1 + list.len());
         let (s, mut u, mut r) = base.clone();
         u.name = PLUS_NAME.to_string();
@@ -1502,7 +1532,8 @@ fn shop_fill(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64) {
     // the list's keys again, in its new order)
     let suit_plus = kind == 0 && pick == inventory::SuitPick::Tops && !list.is_empty();
     let custom_suits = if suit_plus { ssx_core::custom_suits::list(&fe.equipment.rider_name(fe)) } else { Vec::new() };
-    if suit_plus && let Some(base) = list.first().cloned() {
+    if suit_plus && let Some(mut base) = list.first().cloned() {
+        (base.0.cost, base.1.cost, base.2.cost) = (CUSTOM_SUIT_PRICE, CUSTOM_SUIT_PRICE, CUSTOM_SUIT_PRICE);
         let glowing = base.2.name.to_lowercase().contains("glowing suit");
         let mut front = Vec::with_capacity(custom_suits.len() + 1 + list.len());
         let (s, mut u, mut r) = base.clone();
@@ -1583,6 +1614,7 @@ fn shop_fill(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64) {
 /// The shop's window shut (back): the options again, the shop button highlighted.
 pub(super) fn shop_close(fe: &mut FrontEnd, env: &mut FeEnv) {
     let Some(shop) = fe.equipment.shop.take() else { return };
+    fe.equipment.shop_shut_at = Some(fe.time);
     crate::render::set_perk_menu(None);
     crate::render::set_colour_wheel(None);
     ssx_core::board_glow::set_preview(None);
@@ -1628,10 +1660,10 @@ fn shop_pick_perk(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) -> bool {
         // (no type picked yet: its stats shown once one is (they're the type's); it's bought once one is)
         let type_at = NO_TYPE;
         let typed = types.get(type_at).map_or_else(|| base.clone(), |t| t.1.clone());
-        let perks = form_perks(inv, fe, env, &typed);
-        let name = fe.equipment.shop.as_ref().and_then(|s| s.ui.get(index)).map(|u| u.name.clone()).unwrap_or_default();
         // (a board in a picture of the player's (after the "+" tile): that picture)
         let texture = fe.equipment.shop.as_ref().and_then(|s| index.checked_sub(1).and_then(|i| s.custom.get(i)).cloned());
+        let perks = form_perks(inv, fe, env, &typed, texture.is_some());
+        let name = fe.equipment.shop.as_ref().and_then(|s| s.ui.get(index)).map(|u| u.name.clone()).unwrap_or_default();
         let form = BoardForm { name, types, type_at, perks, perk_at: 0, glow: None, texture };
         Some(form_menu(index, form, 0, env))
     } else if kind == 2 {
@@ -1727,14 +1759,20 @@ fn perk_menu_of(
 }
 
 /// A board's perks for the drop-down (with its type picked): each one's name ("None" first), price and the board
-/// made so.
+/// made so (a custom board's the same price with any).
 fn form_perks(
     inv: &Inventory,
     fe: &FrontEnd,
     env: &mut FeEnv,
     board: &ssx_assets::career::store::StoreItem,
+    custom: bool,
 ) -> Vec<(String, String, ssx_assets::career::store::StoreItem)> {
     let mut variants = inv.shop_perks(&fe.career, &fe.profile, env.loc, board);
+    if custom {
+        for v in &mut variants {
+            v.0.cost = CUSTOM_BOARD_PRICE;
+        }
+    }
     if variants.len() <= 1 {
         let plain = variants.pop().map_or_else(|| board.clone(), |v| v.0);
         return vec![("None".to_string(), env.loc.currency(plain.cost, true), plain)];
@@ -2288,6 +2326,7 @@ pub fn perk_menu_choose(fe: &mut FrontEnd, row: usize) {
 /// B in the shop's window: the perks' drop-down shut; from a list, back to the kinds' buttons; from them, the shop
 /// shut.
 pub(super) fn shop_back(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let whole = std::mem::take(&mut fe.equipment.shop_shut_whole);
     let Some(shop) = fe.equipment.shop.as_mut() else { return };
     if shop.perk_menu.is_some() {
         perk_menu_back(fe);
@@ -2299,7 +2338,7 @@ pub(super) fn shop_back(fe: &mut FrontEnd, env: &mut FeEnv) {
         if n > 0 {
             crate::render::gear_goto(at.min(n - 1));
         }
-    } else if !shop.on_buttons {
+    } else if !shop.on_buttons && !whole {
         shop.on_buttons = true;
         shop.button = shop.kind;
         fe.play_sound(4);
@@ -3016,7 +3055,7 @@ fn shop_buy_perk(fe: &mut FrontEnd, env: &mut FeEnv, row: usize) {
                     let kept = form.perks.get(form.perk_at).map(|p| p.0.clone());
                     let typed = form.types.get(row).map(|t| t.1.clone());
                     if let (Some(typed), Some(inv)) = (typed, fe.equipment.inv.as_ref()) {
-                        form.perks = form_perks(inv, fe, env, &typed);
+                        form.perks = form_perks(inv, fe, env, &typed, form.texture.is_some());
                     }
                     form.perk_at = kept.and_then(|k| form.perks.iter().position(|p| p.0 == k)).unwrap_or(0);
                 }
@@ -3193,7 +3232,6 @@ fn shop_presses(fe: &mut FrontEnd, env: &mut FeEnv) {
         // while at most (nothing drawn, say); the menus' screen would be left half way, the options gone)
         let still = match press {
             ShopPress::Open => crate::render::shop_settled() && options_settled(fe),
-            ShopPress::Close => crate::render::window_still(),
             _ => true,
         };
         if !still {
@@ -3203,7 +3241,7 @@ fn shop_presses(fe: &mut FrontEnd, env: &mut FeEnv) {
                 continue;
             }
         }
-        if matches!(press, ShopPress::Open | ShopPress::Close) {
+        if matches!(press, ShopPress::Open) {
             fe.equipment.shop_held = None;
         }
         match press {
@@ -3211,14 +3249,8 @@ fn shop_presses(fe: &mut FrontEnd, env: &mut FeEnv) {
             ShopPress::Back => {
                 if empty_window(fe) {
                     actions::close_window(fe, env);
-                }
-            }
-            ShopPress::Close => {
-                // (a suit's pants listed: back to its jackets, not shut)
-                if shop_window_open(fe) && fe.equipment.shop.as_ref().is_some_and(|s| s.suit_top.is_some()) {
+                } else if empty_shop(fe) {
                     shop_back(fe, env);
-                } else if shop_window_open(fe) {
-                    shop_close(fe, env);
                 }
             }
             _ if !shop_window_open(fe) => {}
@@ -3374,17 +3406,21 @@ const SHOP_HOLD_MAX_SECS: f64 = 1.0;
 /// The HD Icons mod: every icon the menus can show (their pictures' names): each rider's shop's suits (glowing and
 /// not), boards, gear and mods, as the shop lists them (a suit's jacket with each pair of pants, each pair with each
 /// jacket; the owned ones among them).
-fn all_icon_names(fe: &FrontEnd, env: &mut FeEnv) -> Vec<String> {
-    let Some(base) = fe.equipment.inv.as_ref() else { return Vec::new() };
+fn all_icon_names(
+    base: &inventory::Inventory,
+    career: &ssx_assets::career::CareerDb,
+    profile: &ssx_assets::career::profile::Profile,
+    loc: &mut crate::game::loc::Localization,
+) -> Vec<String> {
     let mut out = std::collections::BTreeSet::new();
-    let riders: Vec<u32> = fe.career.riders.iter().map(|r| r.key).collect();
+    let riders: Vec<u32> = career.riders.iter().map(|r| r.key).collect();
     for rider in riders {
         let mut inv = base.clone();
         inv.rider = rider;
         for kind in 0..4i64 {
             let glows: &[bool] = if kind == 0 { &[false, true] } else { &[false] };
             for &glow in glows {
-                let rarities = inv.shop_rarities(&fe.career, &fe.profile, env.loc, kind, glow);
+                let rarities = inv.shop_rarities(career, profile, loc, kind, glow);
                 let Some(rarity) = rarities
                     .iter()
                     .copied()
@@ -3394,9 +3430,9 @@ fn all_icon_names(fe: &FrontEnd, env: &mut FeEnv) -> Vec<String> {
                     continue;
                 };
                 // (suits: their jackets as listed first too (their pants faint))
-                let mut list = inv.shop_list(&fe.career, &fe.profile, env.loc, kind, rarity, glow);
+                let mut list = inv.shop_list(career, profile, loc, kind, rarity, glow);
                 if kind == 0 {
-                    list.extend(inv.shop_list_with(&fe.career, &fe.profile, env.loc, kind, rarity, glow, inventory::SuitPick::Tops));
+                    list.extend(inv.shop_list_with(career, profile, loc, kind, rarity, glow, inventory::SuitPick::Tops));
                 }
                 for (_, u, _) in list {
                     for p in [&u.asset, &u.secondary] {
@@ -3414,10 +3450,18 @@ fn all_icon_names(fe: &FrontEnd, env: &mut FeEnv) -> Vec<String> {
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     show_gear_type(fe, env);
     // (the HD Icons mod: every icon the menus can show listed once, to be baked up front)
-    if ssx_core::icon_studio::bake_listing_wanted() && fe.equipment.inv.is_some() {
-        let names = all_icon_names(fe, env);
-        fe.note(format!("equipment: {} icons the menus can show, listed for baking", names.len()));
-        ssx_core::icon_studio::bake_list(names);
+    // (on a thread of its own: some twenty thousand, half a second the equipment screen was frozen for)
+    if ssx_core::icon_studio::bake_listing_wanted()
+        && let Some(inv) = fe.equipment.inv.clone()
+    {
+        ssx_core::icon_studio::bake_listing_begun();
+        let (career, profile, mut loc) = (fe.career.clone(), fe.profile.clone(), env.loc.clone());
+        let listed = std::thread::Builder::new().name("icons list".into()).spawn(move || {
+            ssx_core::icon_studio::bake_list(all_icon_names(&inv, &career, &profile, &mut loc));
+        });
+        if let Err(e) = listed {
+            fe.note(format!("equipment: the icons not listed for baking: {e}"));
+        }
     }
     if fe.equipment.shop_focus && !shop_reachable(fe) {
         set_shop_focus(fe, false);
