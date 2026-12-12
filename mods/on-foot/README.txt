@@ -5,7 +5,8 @@
 Get off your board and walk. Stroll, run, sprint, climb, skid down on your boots, jump and
 throw snowballs, anywhere on the mountain, then step back on your board and ride away.
 
-  Game Update\avalanche-game.exe   Project Avalanche v0.4.3 with On-foot (and Enhanced Menus)
+  Windows\INSTALL.bat              Installs it all (Linux: Linux/INSTALL.sh)
+  Game Update\avalanche-game.exe   Project Avalanche v0.4.3 with On-foot and Enhanced Menus
   Mod\on-foot\                     The mod (switches walking on)
 
 
@@ -39,24 +40,39 @@ WHAT IT DOES
 
 INSTALL
 ------------------------------------------------------------------------------------------
-  Needs Project Avalanche v0.4.3, installed and working.
+  Needs Project Avalanche v0.4.3, installed, with your game data set up. Unzip the download
+  first, and close the game and the launcher.
 
-  1. Close the launcher and the game.
-  2. In your game folder (where avalanche-game.exe is), rename avalanche-game.exe to
-     avalanche-game.original.exe as a backup (skip this if you already have that backup).
-  3. Copy Game Update\avalanche-game.exe into the game folder.
-  4. In the launcher: Content -> Mods -> add the Mod\on-foot folder, and switch it on.
-  5. Start the game.
+  WINDOWS   Open the Windows folder and double-click INSTALL.bat. It finds your game (or asks
+            for its folder), keeps the game you have now as avalanche-game.original.exe,
+            installs the game update and switches the mod on. If Windows warns "Windows
+            protected your PC": More info -> Run anyway.
 
-  If the launcher updates the game or you use "Verify files", repeat step 3. On Linux (Wine /
-  Proton): the same steps in the game folder inside your prefix.
+  LINUX     The Windows version of the game through Wine or Proton. In the unzipped folder:
+                bash Linux/INSTALL.sh
+
+  BY HAND   1. In your game folder (where avalanche-game.exe is), rename avalanche-game.exe to
+               avalanche-game.original.exe (skip this if you already have that backup).
+            2. Copy Game Update\avalanche-game.exe into the game folder.
+            3. In the launcher: Content -> Mods -> add the Mod\on-foot folder, and switch it on.
+
+  Works with Enhanced Menus v3.0.2: this game update has its changes too. Install On-foot last.
+  If the launcher updates the game or you use "Verify files", install again.
 
 
 UNINSTALL
 ------------------------------------------------------------------------------------------
-  Remove On-foot in Content -> Mods (or just switch it off: the game then rides as always).
-  To go back to the plain game, delete avalanche-game.exe and rename
-  avalanche-game.original.exe back to avalanche-game.exe.
+  Windows\UNINSTALL.bat (Linux: bash Linux/UNINSTALL.sh) removes the mod and asks whether to
+  put back the game you had. To turn it off for a while, just switch the mod off in the
+  launcher: the game then rides as always.
+
+
+IF SOMETHING GOES WRONG
+------------------------------------------------------------------------------------------
+  D-pad down does nothing     Come to a full stop first, on the snow. Check that On-foot is
+                              switched on in Content -> Mods, and start a new run.
+  Still nothing               The game file isn't the one from this package: install again and
+                              pick the folder you play from.
 
 
 CREDITS
