@@ -228,11 +228,27 @@ pub fn follow(
     let view = render_blend(&c.prev, &c.curr, view_fraction(c.view_warps.0 == c.view_warps.1, t));
     let rotation = view.rotation * Quat::from_rotation_y(-FRAC_PI_2);
     let placed = Transform::from_translation(view.position).with_rotation(rotation);
+    let (placed, fov) = on_foot_view(&ride, placed, view.fov_deg);
     let placed = debug_view(&ride).unwrap_or(placed);
     for (mut transform, mut projection) in &mut cameras {
         *transform = placed;
-        set_projection(&mut projection, view.fov_deg, view.near);
+        set_projection(&mut projection, fov, view.near);
     }
+}
+
+/// The view on foot (the On-foot mod) over the ride's, faded in and out as the rider gets off and on the board.
+fn on_foot_view(ride: &Ride, ride_view: Transform, fov_deg: f32) -> (Transform, f32) {
+    const FOV_DEG: f32 = 72.0;
+    let foot = ride.render.foot;
+    if foot.weight <= 0.0 {
+        return (ride_view, fov_deg);
+    }
+    let at = ride.render.traj;
+    let view = Transform::from_translation(at + foot.eye).looking_at(at + foot.target, Vec3::Y);
+    let w = foot.weight * foot.weight * (3.0 - 2.0 * foot.weight);
+    let placed = Transform::from_translation(ride_view.translation.lerp(view.translation, w))
+        .with_rotation(ride_view.rotation.slerp(view.rotation, w));
+    (placed, fov_deg + (FOV_DEG - fov_deg) * w)
 }
 
 fn debug_view(ride: &Ride) -> Option<Transform> {

@@ -74,6 +74,8 @@ pub struct RiderAnimation {
     bind_records: Vec<JointRecord>,
     player_speed: f32,
     posed: u64,
+    bind: RigPose,
+    foot: Option<super::foot::FootPoser>,
 }
 
 pub struct LoadedAnimation {
@@ -171,6 +173,8 @@ impl RiderAnimation {
             rig_ops,
             rig,
             prev: bind.clone(),
+            bind: bind.clone(),
+            foot: None,
             render: Vec::new(),
             bind_records,
             curr: bind,
@@ -185,6 +189,13 @@ impl RiderAnimation {
 
     pub fn graph_mut(&mut self) -> &mut RiderGraph {
         &mut self.graph
+    }
+
+    /// Reads the clips of the rider on foot (the On-foot mod), in the background the first time.
+    pub fn load_foot(&mut self, big_root: &std::path::Path) {
+        if self.foot.is_none() {
+            self.foot = Some(super::foot::FootPoser::new(big_root, &self.rig, &self.bind));
+        }
     }
 
     pub fn reset(&mut self) {
@@ -217,7 +228,14 @@ impl RiderAnimation {
 impl RiderAnimation {
     pub fn after_step(&mut self, s: &RiderState) {
         self.player_speed = s.player_speed;
-        let pose = self.rig_ops.apply(s, &self.graph);
+        let mut pose = self.rig_ops.apply(s, &self.graph);
+        // (a rewind plays the poses as drawn, the walk's with them)
+        let rewinding = self.graph.path().first().is_some_and(|n| n == "state_rewind");
+        if let Some(f) = self.foot.as_mut().filter(|_| !rewinding)
+            && f.apply(s, &self.rig, &mut pose)
+        {
+            self.rig_ops.rigamate_again(&mut pose);
+        }
         self.graph.set_actor_pose(&pose);
         self.prev = if self.posed == 0 { pose.clone() } else { std::mem::replace(&mut self.curr, pose.clone()) };
         self.curr = pose;

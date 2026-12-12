@@ -1,3 +1,4 @@
+use super::on_foot::{Foot, foot_flow, on_foot_step};
 use super::*;
 
 pub fn step(s: &mut RiderState, w: &World, input: &Input, dt: f32) {
@@ -123,6 +124,15 @@ pub fn step_with_trigger(
         s.tricks.signature = sig;
     }
     resolve_item_flags(s, w);
+    // (on foot the pad is the walk's: [`crate::foot::FootPad`])
+    let idle = (Input::default(), TrickInput::default());
+    let (input, tricks, r2) = if s.foot.walk.is_some() {
+        s.grind.release_l2();
+        s.wingsuit.pad_r1 = false;
+        (&idle.0, &idle.1, 0.0)
+    } else {
+        (input, tricks, r2)
+    };
     s.impacts = 0;
     let in_air = s.bln_in_air();
     let nis = x.flow.nis_active || s.start.is_some();
@@ -321,6 +331,24 @@ fn step_after_dispatch(
         }
         None => false,
     };
+    let mounted = match foot_flow(s, w, x.flow.track_finished, dt) {
+        Foot::Board => false,
+        Foot::Mounted => true,
+        Foot::Walking => {
+            on_foot_step(s, &start, dt, &mut x);
+            scoring_op(s, w, input, (cached, raises_descent), &x, dt);
+            spq(s, w, dt, None);
+            s.traj_cached_prev = s.traj_cached;
+            s.traj_cached = s.traj;
+            s.rumble.cache_velocity(s.traj_velocity);
+            avalanche_gather(s, w, &mut x);
+            s.heading = (s.traj_orientation * Vec3::X).try_normalize().unwrap_or(s.heading);
+            s.position = s.board_point();
+            s.stick_prev = raw_stick;
+            s.msg_rider_land = None;
+            return (StepEvents { rider_dead, race_start, rider_land: None }, true);
+        }
+    };
     if s.graph.driven
         && let UberRecovery::GettingUp(_) = s.landing.uber_recovery
     {
@@ -329,7 +357,7 @@ fn step_after_dispatch(
             (s.landing.uber_crash, s.uber_trigger) = (false, false);
         }
     }
-    let enter_gameplay = handover || x.rewind.is_some_and(|r| r.terminating);
+    let enter_gameplay = handover || mounted || x.rewind.is_some_and(|r| r.terminating);
     if enter_gameplay {
         s.gameplay = Some(GameplayNode::new());
         s.ice_axe.enter_gameplay();

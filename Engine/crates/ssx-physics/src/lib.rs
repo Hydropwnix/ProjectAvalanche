@@ -21,7 +21,7 @@ pub use level::map;
 pub use level::{death, event, objectives, rewind, session};
 pub use params::{character, curve, executable, gear, tuning};
 pub use riding::{
-    actuator, air, ballistic, correction, ground, ice_axe, intercept, janked, jump, landing, levelstart, press, probe,
+    actuator, air, ballistic, correction, foot, ground, ice_axe, intercept, janked, jump, landing, levelstart, press, probe,
     rider, steering, survival, trip, wingsuit,
 };
 pub use score::{scoring, stats, tricks};

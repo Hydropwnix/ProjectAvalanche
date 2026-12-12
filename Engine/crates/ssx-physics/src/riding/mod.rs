@@ -2,6 +2,7 @@ pub mod actuator;
 pub mod air;
 pub mod ballistic;
 pub mod correction;
+pub mod foot;
 pub mod ground;
 pub mod ice_axe;
 pub mod intercept;

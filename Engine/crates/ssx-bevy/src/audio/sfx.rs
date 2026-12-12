@@ -53,6 +53,7 @@ struct RideSide {
     verbose: bool,
     speech_log: bool,
     profile_t: f32,
+    foot_turn: u32,
 }
 
 struct AudioFrame {
@@ -89,6 +90,7 @@ impl RideSide {
             verbose,
             speech_log: !std::env::var("SSX_SPEECH_LOG").is_ok_and(|v| v == "0"),
             profile_t: 0.0,
+            foot_turn: 0,
         }
     }
 
@@ -120,7 +122,9 @@ impl RideSide {
         } else {
             self.rider.update(engine, &f.r);
             for tag in &f.events {
-                engine.fire_event(tag, &[]);
+                if !crate::audio::foot_sounds::play(engine, tag, &mut self.foot_turn) {
+                    engine.fire_event(tag, &[]);
+                }
             }
             self.env.update(engine, &f.r);
             self.avalanche.update(engine, &f.r.avalanche);

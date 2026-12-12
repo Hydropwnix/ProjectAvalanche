@@ -36,6 +36,7 @@ mod pad_script;
 mod ride_trace;
 pub mod rumble;
 mod scripted;
+mod snowballs;
 mod start;
 mod step;
 mod strip;
@@ -176,6 +177,38 @@ pub struct Pose {
     pub warps: u32,
     pub hide_goggles: bool,
     pub snapshot: bool,
+    /// The view on foot (the On-foot mod): how much of it shows, its eye and its target from the trajectory point.
+    pub foot: FootView,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FootView {
+    pub weight: f32,
+    pub eye: Vec3,
+    pub target: Vec3,
+}
+
+impl FootView {
+    pub fn of(s: &RiderState) -> Self {
+        use ssx_physics::foot::CHANGE_TIME;
+        let (w, weight) = match (&s.foot.walk, &s.foot.left) {
+            (Some(w), _) => (w, (w.since / CHANGE_TIME).min(1.0)),
+            (None, Some(l)) => (l, 1.0 - (l.since / CHANGE_TIME).min(1.0)),
+            (None, None) => return FootView::default(),
+        };
+        let at = w.traj();
+        FootView { weight, eye: w.camera.eye - at, target: w.camera.target - at }
+    }
+
+    pub fn lerp(&self, to: &Self, t: f32) -> Self {
+        let (a, b) = match (self.weight > 0.0, to.weight > 0.0) {
+            (false, _) => (to, to),
+            (_, false) => (self, self),
+            _ => (self, to),
+        };
+        let weight = self.weight + (to.weight - self.weight) * t;
+        FootView { weight, eye: a.eye.lerp(b.eye, t), target: a.target.lerp(b.target, t) }
+    }
 }
 
 pub fn drawn_fraction(a: &Pose, b: &Pose, t: f32, hideable: bool) -> f32 {
@@ -348,6 +381,9 @@ pub struct Ride {
     pub step_ms: f32,
     pub session: Session,
     rewind_pad: RewindPad,
+    /// The pad as the rider on foot reads it.
+    foot_pad: ssx_physics::foot::FootPad,
+    foot_rewind: bool,
     pub rewinding: bool,
     l2: bool,
     l2_hold: bool,
@@ -779,6 +815,7 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(Update, draw_rail_debug.after(place_rider).run_if(riding))
         .add_systems(Update, strip::capture.after(report).run_if(riding))
         .add_systems(Update, world_render.after(place_rider))
+        .add_systems(Update, (snowballs::spawn, snowballs::place).chain().after(animate_rider).run_if(riding))
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
         .add_systems(Update, outro_fade.after(place_rider).run_if(riding));
     crate::camera::chase::register(app);

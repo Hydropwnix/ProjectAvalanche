@@ -259,11 +259,52 @@ pub(super) fn read_live_controls<P: PadRead>(
     let live = live_read(keys, pads.clone(), chase, classic, ride.state.start.is_some());
     (ride.l2, ride.l2_hold) = (live.l2 >= TRIGGER_THRESHOLD, live.l2 >= L2_HOLD_MIN);
     (ride.r1, ride.r3) = (live.r1, live.r3);
+    let was = ride.foot_pad;
+    ride.foot_pad = live_foot(keys, pads.clone(), &live);
+    let rewind = if ride.world.switches.on_foot && classic {
+        let left = pads.clone().any(|p| p.pressed(GamepadButton::LeftTrigger));
+        let on_foot = ride.state.foot.walk.is_some();
+        (ride.foot_pad.throw, ride.foot_rewind) =
+            classic_b(ride.foot_pad.throw, left, on_foot, was.throw, ride.rewind_pad.rewind_held, ride.foot_rewind);
+        ride.foot_rewind || (live.tricks.b && !ride.foot_pad.throw) || keys.pressed(KeyCode::Backspace)
+    } else {
+        live.rewind
+    };
     let travel = pads.map(|p| p.value(GamepadButton::RightTrigger2)).fold(0.0, f32::max);
     ride.r2 = if live.tricks.tweak && travel < TRIGGER_THRESHOLD { 1.0 } else { travel };
     ride.take_live_controls(live.input, live.tricks);
+    ride.foot_pad.jump = ride.input.jump;
     let takeover = TakeoverPad::of(&ride.input, &ride.tricks, live.l2, live.r1, classic).takeover();
-    ride.rewind_pad = RewindPad { rewind_held: live.rewind, takeover, ..RewindPad::default() };
+    ride.rewind_pad = RewindPad { rewind_held: rewind, takeover, ..RewindPad::default() };
+}
+
+/// The classic scheme's B with the On-foot mod: it rewinds on the board and throws on foot, where LB rewinds. A button
+/// keeps what it was pressed for until it is let go, as a rewind may go past the change. Gives the throw and LB's
+/// rewind.
+fn classic_b(b: bool, lb: bool, on_foot: bool, threw: bool, rewinding: bool, lb_rewinds: bool) -> (bool, bool) {
+    let throw = b && (threw || (on_foot && !rewinding));
+    (throw, lb && (lb_rewinds || on_foot))
+}
+
+/// The pad on foot, the same in both schemes (the On-foot mod): the left stick or WASD walks, the right stick or the
+/// numpad looks, A or Space jumps, RT or Shift sprints, B or L throws, the D-pad's down or B on the keyboard changes
+/// between the board and the feet.
+fn live_foot<P: PadRead>(
+    keys: &ButtonInput<KeyCode>,
+    pads: impl Iterator<Item = P> + Clone,
+    live: &LiveRead,
+) -> ssx_physics::foot::FootPad {
+    let rt =
+        |p: &P| p.value(GamepadButton::RightTrigger2) >= TRIGGER_THRESHOLD || p.pressed(GamepadButton::RightTrigger2);
+    let (walk, look) = (live.input.stick(), live.tricks.right_stick);
+    ssx_physics::foot::FootPad {
+        stick: walk * ((walk.length() - 0.2) / 0.8).clamp(0.0, 1.0) / walk.length().max(1e-3),
+        look: if look.length() < 0.15 { Vec2::ZERO } else { look },
+        jump: false,
+        sprint: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || pads.clone().any(|p| rt(&p)),
+        throw: keys.pressed(KeyCode::KeyL) || pads.clone().any(|p| p.pressed(GamepadButton::East)),
+        board: keys.pressed(KeyCode::KeyB) || pads.clone().any(|p| p.pressed(GamepadButton::DPadDown)),
+    }
 }
 
 pub(super) fn scheme_holds(
@@ -552,6 +593,18 @@ mod tests {
                 (grind, live_tricks(&keys, pads.iter(), false, false, classic))
             })
             .expect("the live trigger and trick systems")
+    }
+
+    #[test]
+    fn the_classic_b_throws_on_foot_and_rewinds_on_the_board() {
+        assert_eq!(classic_b(true, false, true, false, false, false), (true, false));
+        assert_eq!(classic_b(true, false, false, false, false, false), (false, false));
+        // held while the rider gets on the board it stays a throw; held into the past it stays a rewind
+        assert_eq!(classic_b(true, false, false, true, false, false), (true, false));
+        assert_eq!(classic_b(true, false, true, false, true, false), (false, false));
+        assert_eq!(classic_b(false, true, true, false, false, false), (false, true));
+        assert_eq!(classic_b(false, true, false, false, false, true), (false, true));
+        assert_eq!(classic_b(false, true, false, false, false, false), (false, false));
     }
 
     #[test]

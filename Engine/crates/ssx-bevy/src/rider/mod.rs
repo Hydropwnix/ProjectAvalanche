@@ -1,4 +1,5 @@
 pub mod anim;
+pub mod foot;
 pub mod ghosts;
 pub(crate) mod look;
 pub mod material;

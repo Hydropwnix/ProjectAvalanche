@@ -186,6 +186,10 @@ impl Ride {
         if self.steps == 0
             && let Some(a) = anim.as_deref_mut()
         {
+            if self.world.switches.on_foot {
+                a.load_foot(&self.big_root);
+                crate::audio::foot_sounds::warm();
+            }
             if !self.intro_graph {
                 self.intro_graph = true;
                 self.cabin_seen = self.intro.as_deref().filter(|i| !i.nis.cabin.is_empty()).map(|_| 0);
@@ -290,6 +294,10 @@ impl Ride {
             }
             super::live::StartGate::Free => (input, tricks, pad),
         };
+        let free = matches!(gate, super::live::StartGate::Free) && !(self.pads_held || self.chat_held);
+        self.state.foot.pad = if free { self.foot_pad } else { Default::default() };
+        self.state.foot.woman =
+            ["alex", "elise", "kaori", "zoe"].iter().any(|n| self.character.to_ascii_lowercase().starts_with(n));
         let ready = |s: &RiderState| s.start.as_ref().and_then(|l| l.intro.as_ref()).is_some_and(|i| i.in_ready_loop());
         let waiting =
             |s: &RiderState| s.start.as_ref().is_some_and(|l| l.intro.as_ref().map_or(l.idle(), |i| i.waits_for_go()));

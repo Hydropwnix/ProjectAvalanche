@@ -534,6 +534,8 @@ impl Ride {
             step_ms: 0.0,
             session,
             rewind_pad: RewindPad::default(),
+            foot_pad: ssx_physics::foot::FootPad::default(),
+            foot_rewind: false,
             rewinding: false,
             auto_rewind: AutoRewind::default(),
             autoplay_waited: 0,

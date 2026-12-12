@@ -1,0 +1,20 @@
+# On-foot for Project Avalanche v0.4.3: get off the board and walk, run, climb, slide, jump and throw snowballs. The
+# walking itself is in the game file shipped beside this folder, and comes on when this mod is on: see README.txt.
+# Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
+
+[resource]
+name = "on-foot"
+version = "1.0.0"
+title = "On-foot"
+authors = ["Hydropwnix"]
+description = "Get off your board at a full stop (D-pad down) and walk, run, climb, slide, jump and throw snowballs. D-pad down again gets you back on, even at a run. Single player. Needs the On-foot game file (see README.txt)."
+api = 2
+type = "mod"
+priority = 0
+
+[scripts]
+client = ["client/init.luau"]
+
+# The rider leaves the board by a rule of the game's (single player only: the game says so on the Mods page).
+[permissions]
+rules = true
