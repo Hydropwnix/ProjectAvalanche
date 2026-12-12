@@ -273,7 +273,7 @@ try {
         Say ""
         Say "  ============================================================" "Green"
         Say "   Done! $Title is installed. Start Project Avalanche, stop on a" "Green"
-        Say "   slope and press D-pad down (keyboard: B) to get off your board." "Green"
+        Say "   slope and press Y or Triangle (keyboard: B) to get off your board." "Green"
         Say "  ============================================================" "Green"
     } else {
         Uninstall-Mod "on-foot"

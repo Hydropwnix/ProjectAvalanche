@@ -362,7 +362,7 @@ case "$MODE" in
         echo
         say "  ============================================================" "$C_GREEN"
         say "   Done! $TITLE is installed. Start Project Avalanche, stop on a" "$C_GREEN"
-        say "   slope and press D-pad down (keyboard: B) to get off your board." "$C_GREEN"
+        say "   slope and press Y or Triangle (keyboard: B) to get off your board." "$C_GREEN"
         say "  ============================================================" "$C_GREEN"
         ;;
     uninstall)
