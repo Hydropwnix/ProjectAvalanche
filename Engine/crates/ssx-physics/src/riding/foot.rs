@@ -97,6 +97,8 @@ const LOOK_PITCH: f32 = 2.4;
 /// How far the camera is behind the rider (metres), and behind a slide.
 const CAMERA_BACK: f32 = 4.7;
 const CAMERA_SLIDE: f32 = 5.7;
+/// The room the camera looks for when a climb squeezes it.
+const CAMERA_ROOM: f32 = 3.2;
 const LOOK_HOLD: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -809,7 +811,7 @@ impl Walk {
         let wall = self.gait.climb * (1.0 - self.normal.y / 0.4).clamp(0.0, 1.0);
         let off = Vec3::new(self.normal.x, 0.0, self.normal.z) * 0.6 * wall;
         let (normal, snow) = (self.normal.lerp(Vec3::Y, wall).normalize_or(Vec3::Y), self.snow);
-        let held = self.wall.is_some();
+        let (held, climbs) = (self.wall.is_some(), self.gait.climb > 0.5);
         let cam = &mut self.camera;
         // The stick turns it by a speed that is gathered and let go softly, finely near the middle.
         let curve = look * (0.35 + 0.65 * look.length().min(1.0));
@@ -857,6 +859,22 @@ impl Walk {
             let hit = c.sphere_cast_masked(target, back, cam.distance, radius, CAMERA_CLASS_MASK);
             hit.map_or(cam.distance, |h| h.t - 0.05)
         };
+        if climbs && cam.idle > 0.3 && reach(wide) < CAMERA_ROOM {
+            // Squeezed against a rider in a corner: up and round to where there is room, the least way.
+            let mut best = (reach(wide) + 0.15, Vec2::ZERO);
+            for k in 0..15 {
+                let by = Vec2::new([0.0, 0.45, -0.45, 0.9, -0.9][k % 5], [0.0, 0.35, 0.7][k / 5]);
+                let (f, p) = (facing(cam.yaw + by.x), (pitch + by.y).min(1.25));
+                let way = -f * p.cos() + Vec3::Y * p.sin();
+                let room = c.sphere_cast_masked(target, way, CAMERA_ROOM, wide, CAMERA_CLASS_MASK);
+                let room = room.map_or(CAMERA_ROOM, |h| h.t) - 0.6 * by.x.abs() - 0.3 * by.y;
+                if room > best.0 {
+                    best = (room, by);
+                }
+            }
+            let by = best.1.clamp_length_max(1.8 * dt);
+            (cam.yaw, cam.pitch) = (wrap(cam.yaw + by.x), (cam.pitch + by.y).min(1.05));
+        }
         let free = match reach(wide) {
             t if t < 1.0 => reach(0.22).min(1.6),
             t => t,
