@@ -24,7 +24,7 @@ struct Crunch {
     gain: f32,
 }
 
-const CRUNCHES: [Crunch; 6] = [
+const CRUNCHES: [Crunch; 8] = [
     Crunch {
         tag: "OnFoot_Step",
         presses: &[(0.0, 0.8, 0.10), (0.11, 0.6, 0.12)],
@@ -56,6 +56,22 @@ const CRUNCHES: [Crunch; 6] = [
         band: (600.0, 3800.0),
         thud: 0.75,
         gain: 1.36,
+    },
+    Crunch {
+        tag: "OnFoot_Slam",
+        presses: &[(0.0, 1.0, 0.20), (0.02, 1.0, 0.30), (0.09, 0.5, 0.35)],
+        grains: 2600.0,
+        band: (380.0, 3200.0),
+        thud: 1.0,
+        gain: 1.75,
+    },
+    Crunch {
+        tag: "OnFoot_Roll",
+        presses: &[(0.10, 0.7, 0.22), (0.27, 1.0, 0.26), (0.44, 0.8, 0.24), (0.62, 0.9, 0.16)],
+        grains: 2300.0,
+        band: (450.0, 3600.0),
+        thud: 0.25,
+        gain: 1.25,
     },
     Crunch {
         tag: "OnFoot_Burst",

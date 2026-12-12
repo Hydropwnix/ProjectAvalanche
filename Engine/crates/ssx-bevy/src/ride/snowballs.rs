@@ -1,20 +1,70 @@
-//! The snowballs of the rider on foot (the On-foot mod): the ball in the hand and in the air, the puff where it bursts.
+//! The snowballs of the rider on foot (the On-foot mod): the ball in the hand and in the air, the puff where it bursts,
+//! lit as the snow on the map they are in (its light, its shadows, its fog).
 use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::VertexAttributeValues;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
+use bevy::render::storage::ShaderBuffer;
+use bevy::shader::ShaderRef;
 use ssx_physics::SIM_HZ;
 use ssx_physics::foot::{MAX_BALLS, PUFF_TIME, THROW_RELEASE};
 
 use super::Ride;
 use crate::camera::FlyCam;
+use crate::render::lighting::game::LEVEL_LIGHT;
 use crate::rider::skin::RiderRig;
 
 const RADIUS: f32 = 0.055;
 const CLUMPS: usize = 12;
 const CLOUDS: usize = 3;
+
+type SnowMaterial = ExtendedMaterial<StandardMaterial, SnowLit>;
+
+/// The map's snow by the game's light, as the terrain is drawn.
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub(super) struct SnowLit {
+    #[storage(100, read_only)]
+    light: Handle<ShaderBuffer>,
+    #[uniform(101)]
+    kind: Vec4,
+}
+
+impl MaterialExtension for SnowLit {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ssx_bevy/ride/snowball.wesl".into()
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+
+pub(super) fn register(app: &mut App) {
+    bevy::asset::embedded_asset!(app, "snowball.wesl");
+    app.add_plugins(MaterialPlugin::<SnowMaterial>::default());
+}
+
+/// A ball of snow pressed in the hands: round, not quite.
+fn lump() -> Option<Mesh> {
+    let mut mesh = Sphere::new(1.0).mesh().ico(5).ok()?;
+    let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) else { return None };
+    for p in at {
+        let v = Vec3::from_array(*p);
+        let wide = (v.x * 3.1 + 0.7).sin() * (v.y * 2.7 + 1.9).sin() + (v.z * 3.7 + v.x * 1.3).sin() * 0.7;
+        let fine = (v.x * 11.0 + v.z * 5.0).sin() * (v.y * 13.0 - v.x * 4.0).sin() * (v.z * 12.0 + 1.0).cos();
+        *p = (v * (1.0 + 0.05 * wide + 0.035 * fine)).to_array();
+    }
+    mesh.compute_smooth_normals();
+    Some(mesh)
+}
 
 /// A part of a snowball's place: the ball, a clump of its burst, a cloud of its snow.
 #[derive(Component, Clone, Copy)]
@@ -51,7 +101,7 @@ fn soft_spot() -> Image {
 }
 
 fn snow(alpha: f32) -> Color {
-    Color::linear_rgba(0.62, 0.66, 0.76, alpha)
+    Color::linear_rgba(1.0, 1.0, 1.0, alpha)
 }
 
 pub(super) fn spawn(
@@ -60,31 +110,37 @@ pub(super) fn spawn(
     parts: Query<(), With<Part>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SnowMaterial>>,
 ) {
     if !ride.world().switches.on_foot || ride.state.foot.walk.is_none() || !parts.is_empty() {
         return;
     }
-    let Ok(ball) = Sphere::new(1.0).mesh().ico(2) else { return };
+    let Some(ball) = lump() else { return };
     let (ball, quad) = (meshes.add(ball), meshes.add(Rectangle::new(2.0, 2.0)));
-    let solid = materials.add(StandardMaterial { base_color: snow(1.0), unlit: true, ..default() });
+    let lit = |puff: f32| SnowLit { light: LEVEL_LIGHT, kind: Vec4::X * puff };
+    let solid = materials
+        .add(SnowMaterial { base: StandardMaterial { base_color: snow(1.0), ..default() }, extension: lit(0.0) });
+    let loose = materials
+        .add(SnowMaterial { base: StandardMaterial { base_color: snow(1.0), ..default() }, extension: lit(0.6) });
     let spot = images.add(soft_spot());
     let hidden = || (Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver);
     commands.spawn((Part::InHand, Mesh3d(ball.clone()), MeshMaterial3d(solid.clone()), hidden()));
     for k in 0..MAX_BALLS {
         commands.spawn((Part::Ball(k), Mesh3d(ball.clone()), MeshMaterial3d(solid.clone()), hidden()));
         for i in 0..CLUMPS {
-            commands.spawn((Part::Clump(k, i), Mesh3d(ball.clone()), MeshMaterial3d(solid.clone()), hidden()));
+            commands.spawn((Part::Clump(k, i), Mesh3d(ball.clone()), MeshMaterial3d(loose.clone()), hidden()));
         }
         for i in 0..CLOUDS {
-            let cloud = materials.add(StandardMaterial {
-                base_color: snow(0.0),
-                base_color_texture: Some(spot.clone()),
-                alpha_mode: AlphaMode::Blend,
-                unlit: true,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
+            let cloud = materials.add(SnowMaterial {
+                base: StandardMaterial {
+                    base_color: snow(0.0),
+                    base_color_texture: Some(spot.clone()),
+                    alpha_mode: AlphaMode::Blend,
+                    double_sided: true,
+                    cull_mode: None,
+                    ..default()
+                },
+                extension: lit(1.0),
             });
             commands.spawn((Part::Cloud(k, i), Mesh3d(quad.clone()), MeshMaterial3d(cloud), hidden()));
         }
@@ -95,8 +151,8 @@ pub(super) fn place(
     ride: Res<Ride>,
     rig: Option<Res<RiderRig>>,
     cameras: Query<&Transform, (With<FlyCam>, Without<Part>)>,
-    mut parts: Query<(&Part, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut parts: Query<(&Part, &mut Transform, &mut Visibility, &MeshMaterial3d<SnowMaterial>)>,
+    mut materials: ResMut<Assets<SnowMaterial>>,
 ) {
     if parts.is_empty() {
         return;
@@ -131,14 +187,15 @@ pub(super) fn place(
                 foot.balls[k].and_then(|b| b.burst.map(|(n, t)| (b, n, (t - lag).max(0.0)))).map(|(b, n, t)| {
                     let u = t / PUFF_TIME;
                     if let Some(mut m) = materials.get_mut(&material.0) {
-                        m.base_color = snow(0.75 * (1.0 - u).clamp(0.0, 1.0).powf(1.5));
+                        m.base.base_color = snow(0.75 * (1.0 - u).clamp(0.0, 1.0).powf(1.5));
                     }
                     let side = Quat::from_axis_angle(n, TAU * (i as f32 / CLOUDS as f32 + noise(k, i, 5)))
                         * n.any_orthonormal_vector();
                     let spread = 1.0 - (-5.0 * t).exp();
                     let p = b.position + n * (0.05 + 0.22 * spread) + side * 0.16 * spread + Vec3::Y * 0.10 * t;
                     let size = 0.08 + (0.22 + 0.16 * noise(k, i, 6)) * spread;
-                    Transform::from_translation(p)
+                    // (before the snow it lies on, or the flat sheet is cut off by it)
+                    Transform::from_translation(p + facing * Vec3::Z * (1.8 * size))
                         .with_rotation(facing * Quat::from_rotation_z(TAU * noise(k, i, 7)))
                         .with_scale(Vec3::splat(size))
                 })

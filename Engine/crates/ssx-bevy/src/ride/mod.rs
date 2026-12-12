@@ -819,6 +819,7 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
         .add_systems(Update, outro_fade.after(place_rider).run_if(riding));
     crate::camera::chase::register(app);
+    snowballs::register(app);
     crate::render::avalanche::register(app);
     rider_visual::register(app);
     crate::shell::level::scoped::<Ride>(app);

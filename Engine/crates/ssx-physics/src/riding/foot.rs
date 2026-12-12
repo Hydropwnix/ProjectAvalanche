@@ -10,17 +10,24 @@ use crate::collision::{CollisionWorld, Hit, RIDABLE_CLASS_MASK};
 pub const TRAJ_HEIGHT: f32 = 0.92;
 /// Slower than this the rider may step off the board (m/s): a full stop.
 pub const STOPPED_SPEED: f32 = 1.0;
-pub const WALK_SPEED: f32 = 1.5;
-pub const RUN_SPEED: f32 = 4.2;
-pub const SPRINT_SPEED: f32 = 6.6;
-const CLIMB_SPEED: f32 = 1.2;
-const CLIMB_SPRINT_SPEED: f32 = 1.9;
-const SLIDE_MAX_SPEED: f32 = 14.0;
+pub const WALK_SPEED: f32 = 2.4;
+pub const RUN_SPEED: f32 = 6.5;
+pub const SPRINT_SPEED: f32 = 10.0;
+const CLIMB_SPEED: f32 = 1.6;
+const CLIMB_SPRINT_SPEED: f32 = 2.6;
+const SLIDE_MAX_SPEED: f32 = 18.0;
 const GRAVITY: f32 = 9.81;
 const JUMP_SPEED: f32 = 4.6;
-const GROUND_ACCEL: f32 = 16.0;
+const GROUND_ACCEL: f32 = 22.0;
 const AIR_ACCEL: f32 = 4.0;
 const TURN_RATE: f32 = 9.0;
+/// Landing faster than these into the ground (m/s): a hard landing that stops the run, a roll that carries it on.
+pub const HARD_LANDING: f32 = 5.8;
+pub const ROLL_LANDING: f32 = 8.0;
+pub const ROLL_TIME: f32 = 0.95;
+/// How long of it the rider can't steer, and its speed.
+const ROLL_HELD: f32 = 0.72;
+const ROLL_SPEED: f32 = 4.6;
 /// Steeper than this straight ahead is climbed, not walked (radians); steeper than the next is a wall.
 pub const CLIMB_ANGLE: f32 = 0.66;
 pub const WALL_ANGLE: f32 = 1.2;
@@ -95,6 +102,8 @@ pub enum Sound {
     Skid,
     Jump,
     Land,
+    Slam,
+    Roll,
     Throw,
     Burst,
     /// Off the board, the board in the hand or on the back, on the board.
@@ -133,6 +142,10 @@ pub struct Walk {
     pub throw: Option<f32>,
     pub since: f32,
     pub clock: f32,
+    /// Seconds since the last landing, how fast it went into the ground, the seconds into its roll.
+    pub landed: f32,
+    pub impact: f32,
+    pub roll: Option<f32>,
     /// Where the board lies while the rider steps off it and picks it up.
     pub board: Vec3,
     /// The board's way from the hand (0) to the back (1), and the seconds since the last climb.
@@ -204,8 +217,8 @@ fn toward(v: Vec3, to: Vec3, step: f32) -> Vec3 {
 
 /// The length of one whole stride (both feet) at a speed: a walk's, a run's.
 fn stride(woman: bool, run: f32, climb: f32, speed: f32) -> f32 {
-    let walk = if woman { 1.44 } else { 1.77 };
-    let running = 2.4 + 0.28 * (speed - RUN_SPEED).max(0.0);
+    let walk = if woman { 1.44 } else { 1.77 } + 0.35 * (speed - 1.5).max(0.0);
+    let running = 2.4 + 0.42 * (speed - 4.2).max(0.0);
     let flat = walk + (running - walk) * run;
     flat + (0.9 - flat) * climb
 }
@@ -245,6 +258,9 @@ impl Walk {
             throw: None,
             since: 0.0,
             clock: 0.0,
+            landed: f32::MAX,
+            impact: 0.0,
+            roll: None,
             board: ground.point,
             stow: 0.0,
             climbed: f32::MAX,
@@ -286,7 +302,13 @@ impl Walk {
         // The board is picked up first: the rider stands by it, then gets going with it.
         let picking = self.since < PICK_TIME;
         let free = ((self.since - 0.72) / (PICK_TIME - 0.72)).clamp(0.0, 1.0);
-        let stick = pad.stick.clamp_length_max(1.0) * if free > 0.0 { 1.0 } else { 0.0 };
+        self.landed += dt;
+        self.roll = self.roll.map(|t| t + dt).filter(|t| *t < ROLL_TIME);
+        let rolling = self.roll.is_some_and(|t| t < ROLL_HELD);
+        let stick = pad.stick.clamp_length_max(1.0) * if free > 0.0 && !rolling { 1.0 } else { 0.0 };
+        // (a hard landing is taken in the knees before the rider goes on)
+        let hard = self.impact >= HARD_LANDING && self.roll.is_none();
+        let free = if hard { free * ((self.landed - 0.12) / 0.35).clamp(0.0, 1.0) } else { free };
         if self.since <= STEP_DOWN_TIME {
             let kept = self.velocity;
             self.sweep(c, -left_of(self.yaw) * (ASIDE / STEP_DOWN_TIME), dt);
@@ -305,7 +327,7 @@ impl Walk {
         let speed = horizontal.length();
         let mut climbing = false;
 
-        if !self.grounded || !pad.sprint || slope < SLIDE_END_ANGLE || speed < SLIDE_MIN_SPEED {
+        if !self.grounded || !pad.sprint || rolling || slope < SLIDE_END_ANGLE || speed < SLIDE_MIN_SPEED {
             self.sliding = false;
         } else if speed > RUN_SPEED * 0.9 && wanted > 0.3 && up < -SLIDE_ANGLE {
             if !self.sliding {
@@ -331,7 +353,9 @@ impl Walk {
                 top = WALK_SPEED / 0.75;
             }
             let mut target = top * wanted * free;
-            if self.grounded {
+            if rolling {
+                target = ROLL_SPEED * up.cos();
+            } else if self.grounded {
                 climbing = wanted > 0.1 && up > CLIMB_ANGLE;
                 if climbing {
                     let s = if pad.sprint { CLIMB_SPRINT_SPEED } else { CLIMB_SPEED };
@@ -351,7 +375,7 @@ impl Walk {
         }
 
         let mut vertical = self.velocity.y;
-        if self.grounded && pad.jump && !prev.jump && !picking {
+        if self.grounded && pad.jump && !prev.jump && !picking && !rolling {
             vertical = JUMP_SPEED + (self.velocity.y * 0.3).max(0.0);
             (self.grounded, self.sliding, self.air_time) = (false, false, 0.0);
             sounds.push(Sound::Jump);
@@ -367,9 +391,20 @@ impl Walk {
         match ground {
             Some(h) if self.grounded || vertical <= 0.0 || h.point.y > self.feet.y + 0.15 => {
                 if !self.grounded {
-                    sounds.push(Sound::Land);
-                    if vertical < -11.0 {
-                        horizontal *= 0.3;
+                    let fall = horizontal + Vec3::Y * vertical;
+                    (self.landed, self.impact) = (0.0, (-fall.dot(h.normal)).max(0.0));
+                    let run = horizontal.length();
+                    if self.impact >= ROLL_LANDING && self.stow < 0.3 {
+                        // Over the shoulder and on, the way the rider was going.
+                        (self.roll, self.throw) = (Some(0.0), None);
+                        self.yaw = yaw_of(horizontal).filter(|_| run > 1.5).unwrap_or(self.yaw);
+                        horizontal = facing(self.yaw) * run.max(ROLL_SPEED);
+                        sounds.extend([Sound::Slam, Sound::Roll]);
+                    } else if self.impact >= HARD_LANDING {
+                        horizontal *= 0.45;
+                        sounds.push(Sound::Slam);
+                    } else {
+                        sounds.push(if self.impact > 2.0 { Sound::Land } else { Sound::Run });
                     }
                 }
                 self.feet.y = h.point.y;
@@ -392,7 +427,7 @@ impl Walk {
         let speed = horizontal.length();
         let face = match self.throw {
             Some(_) if wanted < 0.2 && !self.sliding => Some(self.camera.yaw),
-            _ if picking && free == 0.0 => None,
+            _ if picking && free == 0.0 || rolling => None,
             _ if self.sliding || !self.grounded => yaw_of(horizontal).filter(|_| speed > 1.0),
             _ => yaw_of(wish).filter(|_| wanted > 0.1),
         };
@@ -408,7 +443,7 @@ impl Walk {
         // The board goes on the back to climb, and stays there while the rider rests on a steep slope.
         self.climbed = if climbing { 0.0 } else { self.climbed + dt };
         let resting = self.grounded && speed < 0.3 && slope > CLIMB_ANGLE * 0.85;
-        let stow = climbing || self.stow > 0.0 && (resting || self.climbed < STOW_HOLD);
+        let stow = climbing || self.stow > 0.0 && self.grounded && (resting || self.climbed < STOW_HOLD);
         let before = self.stow;
         self.stow = (before + if stow { dt / STOW_TIME } else { -dt / UNSTOW_TIME }).clamp(0.0, 1.0);
         if before < 0.75 && self.stow >= 0.75 || before > 0.3 && self.stow <= 0.3 {
@@ -418,7 +453,7 @@ impl Walk {
         let on = |b: bool| f32::from(u8::from(b));
         let g = &mut self.gait;
         g.moving = ease(g.moving, (speed / 0.8).clamp(0.0, 1.0), 10.0, dt);
-        g.run = ease(g.run, ((speed - 1.9) / 1.3).clamp(0.0, 1.0), 8.0, dt);
+        g.run = ease(g.run, ((speed - 2.6) / 1.6).clamp(0.0, 1.0), 8.0, dt);
         g.climb = ease(g.climb, on(climbing), 8.0, dt);
         g.slide = ease(g.slide, on(self.sliding), 9.0, dt);
         g.air = ease(g.air, on(!self.grounded && self.air_time > 0.06), 12.0, dt);
@@ -561,7 +596,7 @@ impl FootState {
         let deep = (snow / w.normal.y.max(0.4) - SINK).clamp(0.0, 1.5);
         w.snow = if w.since == 0.0 { deep } else { ease(w.snow, deep, 10.0, dt) };
         w.step(c, &pad, &prev, self.woman, &mut self.sounds, dt);
-        if pad.throw && !prev.throw && w.throw.is_none() && w.since >= PICK_TIME {
+        if pad.throw && !prev.throw && w.throw.is_none() && w.roll.is_none() && w.since >= PICK_TIME {
             w.throw = Some(0.0);
         } else if let Some(t) = w.throw {
             let now = t + dt;
@@ -647,7 +682,7 @@ mod tests {
     fn walks_runs_and_sprints_on_the_flat() {
         let (c, mut f) = on(0.0);
         let w = run(&c, &mut f, FootPad { stick: Vec2::Y * 0.5, ..FootPad::default() }, 2.0);
-        assert!((w.speed() - 1.0).abs() < 0.1 && w.grounded, "{w:?}");
+        assert!((w.speed() - WALK_SPEED * 0.5 / 0.75).abs() < 0.1 && w.grounded, "{w:?}");
         let w = run(&c, &mut f, FootPad { stick: Vec2::Y, ..FootPad::default() }, 2.0);
         assert!((w.speed() - RUN_SPEED).abs() < 0.05 && w.velocity.x > 4.0, "{w:?}");
         let w = run(&c, &mut f, FootPad { stick: Vec2::Y, sprint: true, ..FootPad::default() }, 2.0);
@@ -700,6 +735,33 @@ mod tests {
     }
 
     #[test]
+    fn a_fall_is_taken_in_the_knees_and_a_high_one_rolled_out_of() {
+        let drop = |height: f32| {
+            let (c, mut f) = on(0.0);
+            let w = f.walk.as_mut().unwrap();
+            (w.feet.y, w.grounded) = (height, false);
+            let mut heard = Vec::new();
+            for _ in 0..90 {
+                f.pad = FootPad { stick: Vec2::Y, ..FootPad::default() };
+                f.step(&c, 0.0, DT);
+                heard.extend(f.sounds.iter().copied().filter(|s| matches!(s, Sound::Land | Sound::Slam | Sound::Roll)));
+                if f.walk.unwrap().landed < 0.5 {
+                    break;
+                }
+            }
+            (heard, f.walk.unwrap(), c, f)
+        };
+        let (heard, w, ..) = drop(1.0);
+        assert!(heard == [Sound::Land] && w.roll.is_none(), "{heard:?}");
+        let (heard, w, ..) = drop(2.2);
+        assert!(heard == [Sound::Slam] && w.roll.is_none(), "{heard:?}");
+        let (heard, w, c, mut f) = drop(5.0);
+        assert!(heard == [Sound::Slam, Sound::Roll] && w.roll.is_some(), "{heard:?}");
+        let on = run(&c, &mut f, FootPad { stick: Vec2::Y, ..FootPad::default() }, 1.2);
+        assert!(on.roll.is_none() && on.speed() > RUN_SPEED * 0.9 && on.feet.x - w.feet.x > 4.0, "{on:?}");
+    }
+
+    #[test]
     fn climbs_a_steep_slope_slowly_and_slides_down_at_a_sprint() {
         let (c, mut f) = on(45f32.to_radians());
         let n = f.walk.unwrap().normal;
@@ -710,7 +772,7 @@ mod tests {
             let stick = towards(&f, -down);
             w = run(&c, &mut f, FootPad { stick, ..FootPad::default() }, DT * 1.01);
         }
-        assert!(w.feet.y - start.y > 1.0 && w.gait.climb > 0.9 && w.stow == 1.0 && w.speed() < 1.0, "{w:?}");
+        assert!(w.feet.y - start.y > 1.0 && w.gait.climb > 0.9 && w.stow == 1.0 && w.speed() < 1.3, "{w:?}");
         for _ in 0..90 {
             let stick = towards(&f, down);
             w = run(&c, &mut f, FootPad { stick, sprint: true, ..FootPad::default() }, DT * 1.01);

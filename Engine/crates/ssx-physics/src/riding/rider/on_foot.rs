@@ -11,6 +11,8 @@ fn tag(sound: Sound) -> &'static str {
         Sound::Run => "OnFoot_Run",
         Sound::Jump => "OnFoot_Jump",
         Sound::Land => "OnFoot_Land",
+        Sound::Slam => "OnFoot_Slam",
+        Sound::Roll => "OnFoot_Roll",
         Sound::Burst => "OnFoot_Burst",
         Sound::Skid => "OnFoot_Skid",
         Sound::Throw => "trigger_Spin_Swish",

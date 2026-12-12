@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.1.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.2.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb, skid down on your boots, jump and
@@ -34,6 +34,8 @@ WHAT IT DOES
   Camera     Turns all the way round with the right stick, and stays where you put it until
              you have walked on for a moment.
   Snowballs  Burst in a puff of snow on whatever they hit. They don't hurt anybody.
+  Jump       A plain jump. A high fall is taken in the knees, a higher one in a roll that
+             carries the rider on, the board sliding along beside them.
   Riders     Men and women walk and stand in their own way.
   Where      Every single player ride: World Tour, Explore and Freeride. Not online.
 
@@ -76,6 +78,16 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.2.0
+------------------------------------------------------------------------------------------
+  - The hands hold the board: fingers round its edge, from the snow to the backpack.
+  - Walking, running, sprinting and climbing are faster.
+  - Feet, knees, back and hands fit the slope whichever way the rider faces on it.
+  - A normal jump, landing sounds, a crouch after a high fall and a roll after a higher one.
+  - The arms hang naturally standing still, and keep the balance in a skid and in the air.
+  - Snowballs and their burst are lit like the snow on the map.
 
 
 NEW IN v1.1.0
