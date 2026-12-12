@@ -827,7 +827,7 @@ local function canPlayHere(m): boolean
     return false
 end
 
-local nowPlaying: { song: Song, at: number }? = nil
+local nowPlaying: { song: Song, at: number, seconds: number? }? = nil
 
 -- Shuffle: a deck per list (the songs list, or a playlist), each song once before any comes round again; a new deck's
 -- songs heard lately at its end (the longest ago first), so a song isn't heard again soon after. The songs heard lately
@@ -2704,15 +2704,16 @@ local function reset()
     state, current, history = "stopped", nil, {}
 end
 
--- The "now playing" pop-up: a card in the bottom left corner of the screen for a few seconds when a song of the
--- player's starts, sliding in from the left and back out, in the menus and (with "Pop-ups in runs" on) in a ride; not while
+-- The "now playing" pop-up: a card at the screen's right edge for a few seconds when a song of the player's starts,
+-- sliding in from the right and back out, in the menus and (with "Pop-ups in runs" on) in a ride; not while
 -- the player itself is open.
-local POPUP_SECONDS, POPUP_IN, POPUP_OUT = 10, 0.45, 0.45
--- How much of the card shows past the screen's edge (stage units at 720 high, before the 0.7 scale); a long title's
--- scroll: held this long at its start, then this many units a second (smoothly, clipped to the card; on a game without
--- clipped text, this many characters a second), a gap between its end and its start again.
-local POPUP_SHOWN = 250
-local POPUP_HOLD, POPUP_SPEED, POPUP_SCROLL, POPUP_GAP = 1.2, 55, 6, "     "
+-- (with a line too long for it, up as long as that takes to go round once and rest, POPUP_LONGEST at most)
+local POPUP_SECONDS, POPUP_LONGEST, POPUP_IN, POPUP_OUT = 10, 30, 0.45, 0.45
+-- The most of the card that shows past the screen's edge, in the menus and in a run (stage units at 720 high, before the
+-- 0.7 scale); how fast a long line scrolls (units a second, `Menu.scrolled`; clipped to the card), and, on a game
+-- without clipped text, the gap between its end and its start again.
+local POPUP_SHOWN, POPUP_SHOWN_RUN = 300, 275
+local POPUP_SPEED, POPUP_GAP = 55, "     "
 -- Clipped text (the Enhanced Menus game update's clipX and clipW): nil until tried.
 local clipText: boolean? = nil
 
@@ -2745,7 +2746,7 @@ local function drawPopup(now: number)
         return
     end
     local t = now - np.at
-    if t > POPUP_SECONDS then
+    if t > (np.seconds or POPUP_SECONDS) then
         nowPlaying = nil
         return
     end
@@ -2771,11 +2772,38 @@ local function drawPopup(now: number)
     -- fading only at the very ends. It stays tucked against the right edge, partly past it (a tab sticking out of the
     -- side), its words in the part on screen: in the menus in the top right corner; in a run, halfway down the screen.
     local tuck = u(70) -- (how much of the card stays past the screen's edge)
-    local w, h = u(POPUP_SHOWN) + tuck, u(79)
+    local h = u(79)
     local pad = u(15)
     local margin = u(24)
+    -- The words: the title and the artist, both from the same left edge. The card is as wide as the widest of them, up
+    -- to POPUP_SHOWN; those too long for that scroll together (`longest`: the longest way round).
+    local bs = u(44)
+    local small, big, mid = u(12), u(21), u(15)
+    local wordsAt = u(18) + bs + u(13)
+    local song = np.song
+    local function trimmed(s: string): string
+        return s:match("^%s*(.-)%s*$") or s
+    end
+    local title = trimmed(song.title)
+    local artist = trimmed(song.artist or (if song.mine then "" else "The game's soundtrack"))
+    local words = math.max(Menu.textWide("NOW PLAYING", small), Menu.textWide(title, big), Menu.textWide(artist, mid))
+    local w = tuck + math.min(wordsAt + words + u(15), u(if riding() then POPUP_SHOWN_RUN else POPUP_SHOWN))
+    local avail = w - tuck - u(10) - wordsAt
+    local longest = 0
+    for _, l in ipairs({ { title, big }, { artist, mid } }) do
+        local wide = Menu.textWide(l[1], l[2])
+        if wide > avail then
+            longest = math.max(longest, wide + l[2] * 2)
+        end
+    end
+    local seconds = POPUP_SECONDS
+    if longest > 0 then
+        local round = POPUP_IN + Menu.SCROLL_REST * 2 + longest / u(POPUP_SPEED) + POPUP_OUT
+        seconds = math.clamp(round, POPUP_SECONDS, POPUP_LONGEST)
+    end
+    np.seconds = seconds
     local inT = math.clamp(t / POPUP_IN, 0, 1)
-    local outT = math.clamp((t - (POPUP_SECONDS - POPUP_OUT)) / POPUP_OUT, 0, 1)
+    local outT = math.clamp((t - (seconds - POPUP_OUT)) / POPUP_OUT, 0, 1)
     local slideIn = 1 - (1 - inT) ^ 3
     local slideOut = outT ^ 3
     local away = (1 - slideIn) + slideOut
@@ -2794,55 +2822,50 @@ local function drawPopup(now: number)
         draw.rect(x, y, w, h, rgba(6, 23, 34, 225 * fade))
     end
     draw.rect(x + u(8), y + pad, u(3), h - pad * 2, rgba(110, 183, 198, a))
-    local bs = u(44)
     local bx, by = x + u(18), y + (h - bs) / 2
     if image(bx, by, bs, bs, "circle", rgba(110, 183, 198, a)) then
         image(bx + bs * 0.22, by + bs * 0.22, bs * 0.56, bs * 0.56, "note", rgba(6, 23, 34, a))
     end
-    local tx = bx + bs + u(13)
-    local song = np.song
-    local small, big, mid = u(12), u(21), u(15)
+    local tx = x + wordsAt
     -- The three lines, centred down the card.
     local block = small + u(3) + big + u(4) + mid
     local ty = y + (h - block) / 2
     draw.text("NOW PLAYING", tx, ty, rgba(110, 183, 198, a), { size = math.clamp(small, 6, 128) })
-    local avail = x + w - tuck - u(10) - tx
-    -- A line too long for the card scrolls through it (held at its start first), so the card stays narrow.
-    local function fit(text: string, size: number): string
-        local room = math.max(math.floor(avail / (size * 0.5)), 6)
-        if #text <= room then
-            return text
-        end
-        local loop = text .. POPUP_GAP
-        local shift = math.floor(math.max(t - POPUP_HOLD, 0) * POPUP_SCROLL) % #loop
-        return (loop .. loop):sub(shift + 1, shift + room)
-    end
-    -- Smoothly: the line slid left through a window the card's width, a second copy following it round. (Its width is
-    -- only estimated, generously, so the copies never overlap; a short line isn't moved at all.)
+    -- A line too long for the card slides left through it, a second copy following it round; a short one isn't moved.
     local function line(text: string, ly: number, size: number, colour: number)
         local opts = { size = math.clamp(size, 6, 128) }
-        local wide = #text * size * 0.56
-        if wide <= avail or clipText == false then
-            if wide > avail then
-                text = fit(text, size)
-            end
+        local wide = Menu.textWide(text, size)
+        if wide <= avail then
             draw.text(text, tx, ly, colour, opts)
             return
         end
         local span = wide + size * 2
-        local shift = (math.max(t - POPUP_HOLD, 0) * u(POPUP_SPEED)) % span
+        -- (once round, it rests till the card's gone)
+        local at = t - POPUP_IN
+        local shift = if at < Menu.SCROLL_REST + longest / u(POPUP_SPEED)
+            then Menu.scrolled(at, span, longest, u(POPUP_SPEED))
+            else 0
+        -- (on a game without clipped text: a letter at a time, as many as fit)
+        local function cut(): string
+            local loop = text .. POPUP_GAP
+            local from = math.floor(shift / span * #loop)
+            return (loop .. loop):sub(from + 1, from + math.max(math.floor(avail / (size * 0.56)), 6))
+        end
+        if clipText == false then
+            draw.text(cut(), tx, ly, colour, opts)
+            return
+        end
         local clipped = { size = opts.size, clipX = tx, clipW = avail }
         local ok = pcall(draw.text, text, tx - shift, ly, colour, clipped)
         if not ok then
             clipText = false
-            draw.text(fit(text, size), tx, ly, colour, opts)
+            draw.text(cut(), tx, ly, colour, opts)
             return
         end
         clipText = true
         draw.text(text, tx - shift + span, ly, colour, clipped)
     end
-    line(song.title, ty + small + u(3), big, rgba(255, 255, 255, a))
-    local artist = song.artist or (if song.mine then "" else "The game's soundtrack")
+    line(title, ty + small + u(3), big, rgba(255, 255, 255, a))
     if artist ~= "" then
         line(artist, ty + small + u(3) + big + u(4), mid, rgba(195, 253, 249, a))
     end

@@ -9,6 +9,8 @@ use crate::game::input::Button;
 use crate::geom::RectF;
 
 const MAX_CELLS: i32 = 128;
+/// The equipment screen's selection while neither Start Run (-1) nor an option is chosen.
+const NONE_CHOSEN: i32 = -2;
 const MAX_VISITS: usize = 50_000;
 const MAX_LISTENERS: usize = 64;
 
@@ -309,9 +311,14 @@ pub(super) fn read_equipment(cx: &mut Ctx, view: InstanceId) -> Option<(List, Ve
         c.preview = false;
     }
     list.cells.insert(0, Cell { item: -1, clip: start, slot, preview: false });
-    if cx.to_bool(&selected_start) {
-        list.selected = -1;
-    }
+    // (none of the options chosen yet, and not Start Run either: neither's number)
+    list.selected = if cx.to_bool(&selected_start) {
+        -1
+    } else if list.selected < 0 {
+        NONE_CHOSEN
+    } else {
+        list.selected
+    };
     list.clip = view;
     Some((list, vec![menu]))
 }
@@ -387,6 +394,128 @@ pub(super) fn gear_grid_select(cx: &mut Ctx, list: &List, item: i32) -> bool {
         Some(())
     })()
     .is_some()
+}
+
+/// What came of asking a list to select an entry straight away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Direct {
+    /// Selected.
+    Done,
+    /// Selected, and the list has played its own sound.
+    DoneHeard,
+    /// Not now: the screen is still changing over (asked again at the next read).
+    Wait,
+    /// Not a list that can be asked (a carousel, a view's own rows): the D-pad's steps.
+    Steps,
+}
+
+fn call(cx: &mut Ctx, on: &Value, name: &str, args: &[Value]) -> Option<Value> {
+    let (f, _) = cx.get_method(on, name).ok()?;
+    cx.is_function(&f).then(|| cx.call_top(&f, on.clone(), args))
+}
+
+/// An entry shown by a `components.Menu` (a grid too) selected as the menu's own `Next` and `Previous` do in the end
+/// (`SelectItem`, with its cell), with none of those between highlighted on the way.
+pub(super) fn select_direct(cx: &mut Ctx, list: &List, item: i32) -> Direct {
+    let menu = is(cx, list.clip, Kind::Menu) || is(cx, list.clip, Kind::Grid);
+    // (one that goes round keeps its selection in a band of its cells: it's turned, a step at a time)
+    if !menu || list.items.is_none() || !list.cells.iter().any(|c| c.item == item && !c.preview) {
+        return Direct::Steps;
+    }
+    let obj = Value::Object(cx.object_for(list.clip));
+    let Some(first) = number(cx, &obj, "mFirstVisibleItemIndex") else { return Direct::Steps };
+    let cell = f64::from(item) - first;
+    let can = call(cx, &obj, "CanHighlightIndex", &[Value::Number(f64::from(item))]);
+    if cell < 0.0 || !can.is_none_or(|v| cx.to_bool(&v)) {
+        return Direct::Steps;
+    }
+    call(cx, &obj, "SelectItem", &[Value::Number(cell)]);
+    if number(cx, &obj, "mSelectedCellIndex") == Some(cell) { Direct::Done } else { Direct::Steps }
+}
+
+/// The equipment screen's options: Start Run (-1) or an option selected straight away, as the screen's own
+/// `OnReadyUp` and `OnReadyDown` do; `slot`: the option's slot to highlight with it.
+pub(super) fn select_equipment(cx: &mut Ctx, list: &List, item: i32, slot: Option<i32>) -> Direct {
+    let view = Value::Object(cx.object_for(list.clip));
+    if cx.get_member(&view, "mAdvanceSelected").map_or(true, |v| v.is_nullish()) {
+        return Direct::Steps;
+    }
+    let Ok(menu) = cx.get_member(&view, "mcCategoryMenu") else { return Direct::Steps };
+    let class = global_path(cx, "Equipment");
+    let (Some(ready), Some(gear)) =
+        (number(cx, &class, "SCREEN_STATE_READY"), number(cx, &class, "SCREEN_STATE_GEAR_SELECT"))
+    else {
+        return Direct::Steps;
+    };
+    let state = cx.get_member(&view, "mScreenFSM").ok().and_then(|fsm| number(cx, &fsm, "mCurrentStateId"));
+    if state == Some(gear) {
+        return Direct::Steps;
+    }
+    if state != Some(ready) {
+        return Direct::Wait;
+    }
+    let start = flag(cx, &view, "mAdvanceSelected");
+    if item < 0 {
+        if !start {
+            call(cx, &view, "AdvanceSelected", &[Value::Bool(true)]);
+        }
+    } else {
+        if let Some(s) = slot {
+            let _ = cx.set_member(&view, "mCurrentSlot", Value::Number(f64::from(s)));
+        }
+        if start {
+            call(cx, &view, "AdvanceSelected", &[Value::Bool(false)]);
+        }
+        let index = [Value::Number(f64::from(item))];
+        if start || list.selected != item {
+            call(cx, &menu, "SetSelectedIndex", &index);
+        } else {
+            // (another slot of the option selected already)
+            call(cx, &view, "OnCategoryIndexChanged", &index);
+        }
+    }
+    call(cx, &view, "CheckForMoneyPackCallout", &[]);
+    Direct::Done
+}
+
+/// A view's own rows (a pop-up's buttons, a settings page's rows, a song list's): the row selected straight away, as
+/// the view's own input does for the next one.
+pub(super) fn select_row(cx: &mut Ctx, list: &List, item: i32) -> Direct {
+    let cur = list.selected;
+    if !(0..=MAX_CELLS).contains(&cur) || !list.cells.iter().any(|c| c.item == item) {
+        return Direct::Steps;
+    }
+    let has = |cx: &mut Ctx, on: &Value, name: &str| cx.get_method(on, name).is_ok_and(|(f, _)| cx.is_function(&f));
+    let view = Value::Object(cx.object_for(list.clip));
+    let (was, now) = (Value::Number(f64::from(cur)), Value::Number(f64::from(item)));
+    // (a settings page, the custom global event's)
+    if number(cx, &view, "mCurRowIdx").is_some() && has(cx, &view, "UnhighlightRow") && has(cx, &view, "HighlightRow") {
+        call(cx, &view, "UnhighlightRow", &[was]);
+        call(cx, &view, "HighlightRow", std::slice::from_ref(&now));
+        let _ = cx.set_member(&view, "mCurRowIdx", now);
+        call(cx, &view, "UpdateButtonCallout", &[]);
+        return Direct::Done;
+    }
+    // (a song list: it plays its own sound)
+    if number(cx, &view, "mNumMusicData").is_some() && has(cx, &view, "UpdateHighlight") {
+        call(cx, &view, "UpdateHighlight", &[now, Value::Bool(true)]);
+        return Direct::DoneHeard;
+    }
+    // (a pop-up)
+    let popup = cx.get_member(&view, "mcPopup").unwrap_or_default();
+    let panel = cx.get_member(&popup, "mcPanelContainer").unwrap_or_default();
+    let button = |cx: &mut Ctx, i: i32| cx.get_member(&panel, &format!("mcButton{i}")).ok().filter(|b| !b.is_nullish());
+    let (Some(from), Some(to), Some(_)) = (button(cx, cur), button(cx, item), number(cx, &view, "mSelectedIndex"))
+    else {
+        return Direct::Steps;
+    };
+    for (b, frame, on) in [(from, "Unhighlight", false), (to, "Highlight", true)] {
+        call(cx, &b, "gotoAndPlay", &[Value::str(frame)]);
+        let bar = cx.get_member(&b, "mcHighlight").unwrap_or_default();
+        call(cx, &bar, "SetHighlight", &[Value::Bool(on)]);
+    }
+    let _ = cx.set_member(&view, "mSelectedIndex", now);
+    Direct::Done
 }
 
 fn row_cells(cx: &mut Ctx, panel: &Value, prefix: &str, n: i32) -> Vec<Cell> {

@@ -24,6 +24,7 @@ pub(super) struct PointerShell {
     /// A line-unit scroll's part of a line not yet a notch (a smooth wheel gives a line in small parts).
     lines: f32,
     applied: Option<(bool, bool)>,
+    /// The menus haven't been given where the mouse is (they weren't taking it when it moved).
     held: bool,
     /// The left or right button went down on the 3-D rider (the rider showcase): held back from the menus until it's
     /// up, then given to them as a click unless it turned or moved the rider (a drag).
@@ -189,12 +190,19 @@ pub(super) fn pointer_system(
         match p.script_point(Vec2::new(x, y)) {
             Some((sx, sy)) => {
                 info!("shell: pointer at window ({x}, {y}) → stage ({sx:.1}, {sy:.1}) (script)");
-                ui.pointer_move(sx, sy);
+                // (as the real mouse: kept while the menus don't take it (the rider step), given to them once they do)
+                p.state.last = Some(Vec2::new(x, y) / scale.max(0.01));
+                if active && !captured {
+                    ui.pointer_move(sx, sy);
+                } else {
+                    p.state.held = true;
+                }
             }
             None => warn!("shell: pointer at window ({x}, {y}): no UI viewport to map it to (script)"),
         }
     }
     ui.pointer_hold(p.keys.pressed(KeyCode::AltLeft) || p.keys.pressed(KeyCode::AltRight));
+    ui.pointer_in_use(p.state.shown);
     let device = ssx_ui::game::input::KEYBOARD_DEVICE;
     // (a pop-up up, or the run paused: the cursor shows for its choices)
     let menu_up = active && ui.fe.as_ref().is_some_and(|f| f.game_pause.paused || super::frame::popup_up(f));
@@ -330,7 +338,12 @@ fn pointer_frame(
         p.state.shown = false;
     }
     let moved: Vec<Vec2> = p.moved.read().map(|m| m.position).collect();
-    let released = std::mem::replace(&mut p.state.held, captured) && !captured;
+    // (the menus not taking the mouse (a mod's menu up, the rider step): where it is kept back, and given to them once
+    // they do, so what comes up under a mouse at rest is found there, not where it was before)
+    let taken = active && !captured;
+    if !taken {
+        p.state.held = true;
+    }
     if let Some(&pos) = moved.last()
         && p.state.last != Some(pos)
     {
@@ -341,13 +354,18 @@ fn pointer_frame(
             && let Some((x, y)) = p.stage_point(pos, scale)
         {
             ui.pointer_move(x, y);
+            p.state.held = false;
         }
-    } else if released
-        && active
+    }
+    let clicked = !p.buttons.is_empty();
+    if taken
+        && p.state.held
+        && (p.state.shown || clicked)
         && let Some(pos) = p.state.last
         && let Some((x, y)) = p.stage_point(pos, scale)
     {
         ui.pointer_move(x, y);
+        p.state.held = false;
     }
     let buttons: Vec<(UiButton, bool)> = p
         .buttons

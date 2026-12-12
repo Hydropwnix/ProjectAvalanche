@@ -460,12 +460,45 @@ local function textWidth(s: string, size: number): number
     return #s * size * 0.5
 end
 
--- A highlighted row's name or value too wide for its part of the row scrolls through it (held at its start a moment,
--- then sliding left, a second copy following round), clipped to its part (draw.text's clipX / clipW: the Enhanced
--- Menus game update); otherwise, and on a game without clipped text, cut short with "...".
-local MARQUEE_HOLD, MARQUEE_SPEED = 1.0, 40
+-- The width `s` is drawn at: each letter's own in DIN Mittelschrift, per 1 of draw.text's size (one not listed: half).
+local LETTER_W: { [string]: number } = {
+    ["!"] = 0.259, ['"'] = 0.334, ["#"] = 0.481, ["$"] = 0.481, ["%"] = 0.519, ["&"] = 0.649, ["'"] = 0.24,
+    ["("] = 0.279, [")"] = 0.278, ["*"] = 0.352, ["+"] = 0.6, [","] = 0.24, ["-"] = 0.407, ["."] = 0.24,
+    ["/"] = 0.334, ["8"] = 0.481, ["3"] = 0.481, ["7"] = 0.481, [":"] = 0.24, [";"] = 0.24, ["?"] = 0.463,
+    ["@"] = 0.8, A = 0.611, B = 0.611, C = 0.556, D = 0.63, E = 0.556, F = 0.537, G = 0.611, H = 0.649, I = 0.259,
+    J = 0.482, K = 0.63, L = 0.556, M = 0.758, N = 0.684, O = 0.611, P = 0.593, Q = 0.611, R = 0.611, S = 0.574,
+    T = 0.5, U = 0.63, V = 0.556, W = 0.832, X = 0.536, Y = 0.5, Z = 0.519, ["["] = 0.279, ["]"] = 0.279, b = 0.519,
+    c = 0.445, d = 0.519, f = 0.279, g = 0.519, h = 0.537, i = 0.24, j = 0.259, k = 0.519, l = 0.259, m = 0.852,
+    n = 0.537, p = 0.519, q = 0.519, r = 0.389, s = 0.481, t = 0.279, u = 0.537, v = 0.445, w = 0.722, x = 0.481,
+    y = 0.445, z = 0.445, [" "] = 0.24, ["0"] = 0.481, ["1"] = 0.481, ["2"] = 0.481, ["4"] = 0.481, ["5"] = 0.481,
+    ["6"] = 0.481, ["9"] = 0.481,
+}
+function Menu.textWide(s: string, size: number): number
+    local sum = 0
+    local ok = pcall(function()
+        for _, code in utf8.codes(s) do
+            sum += LETTER_W[utf8.char(code)] or (if code >= 0x2E80 then 1 else 0.5)
+        end
+    end)
+    return (if ok then sum else #s * 0.56) * size
+end
+
+-- Scrolling text rests at its start this long, goes round once, and rests again (seconds).
+Menu.SCROLL_REST = 3
+
+-- How far a scrolling line has moved, `t` seconds in: `span` is its way round, `longest` that of the longest line
+-- scrolling with it. They set off together; one that's round sooner waits at its start for the longest, then all rest.
+function Menu.scrolled(t: number, span: number, longest: number, speed: number): number
+    local moved = math.max(math.max(t, 0) % (Menu.SCROLL_REST + longest / speed) - Menu.SCROLL_REST, 0) * speed
+    return if moved < span then moved else 0
+end
+
+-- A highlighted row's name or value too wide for its part of the row scrolls through it (`Menu.scrolled`, a second
+-- copy following round), clipped to its part (draw.text's clipX / clipW: the Enhanced Menus game update); otherwise,
+-- and on a game without clipped text, cut short with "...".
+local MARQUEE_SPEED = 40
 local marqueeKey: string? = nil
-local marqueeAt = 0
+local marqueeAt, marqueeLongest = 0, 0 -- (since when the row's highlighted; its longest line's way round)
 local clipText: boolean? = nil
 
 -- Where a row's value starts when it reads as a second column (`valueLeft`: a song's artist), as a part of the row's
@@ -482,14 +515,14 @@ local function rowText(key: string, text: string, x: number, y: number, room: nu
     end
     local now = os.clock()
     if marqueeKey ~= key then
-        marqueeKey, marqueeAt = key, now
+        marqueeKey, marqueeAt, marqueeLongest = key, now, 0
     end
     local left = if align == "right" then x - room else x
-    local wide = #text * size * 0.56
-    local span = wide + size * 2
-    local shift = (math.max(now - marqueeAt - MARQUEE_HOLD, 0) * MARQUEE_SPEED * scale) % span
-    local opts = { size = size, clipX = left, clipW = room }
     local shown = Format.clip(text, 250)
+    local span = Menu.textWide(shown, size) + size * 2
+    marqueeLongest = math.max(marqueeLongest, span)
+    local shift = Menu.scrolled(now - marqueeAt, span, marqueeLongest, MARQUEE_SPEED * scale)
+    local opts = { size = size, clipX = left, clipW = room }
     if not pcall(draw.text, shown, left - shift, y, color, opts) then
         clipText = false
         draw.text(Format.clip(text, math.max(math.floor(room / textWidth("x", size)), 4)), x, y, color,
@@ -2646,7 +2679,7 @@ local function charsOf(s: string): { string }
 end
 
 -- seconds at the start, how fast it slides (menu units a second), seconds at the end
-local MARQUEE_HOLD, MARQUEE_SPEED, MARQUEE_END = 2.0, 40, 3.5
+local MARQUEE_HOLD, MARQUEE_SPEED, MARQUEE_END = 3.0, 40, 3.0
 
 -- Draws one row of `line` from x (at y), kept between lo and hi: a line too long for that slides smoothly left until
 -- its end reaches `stop`, waits, then starts over (characters show only while wholly between lo and hi).
