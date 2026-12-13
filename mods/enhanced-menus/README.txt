@@ -1,5 +1,5 @@
 ==========================================================================================
-   ENHANCED MENUS  v3.1.0  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
+   ENHANCED MENUS  v3.1.1  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Reworked menus with mouse and keyboard support, 3D riders, a shop, HD icons, a cheat menu, a
@@ -86,6 +86,8 @@ CREDITS
 
 CHANGES
 ------------------------------------------------------------------------------------------
+  v3.1.1  The music player goes louder: its volume bar has a line in the middle for the
+          normal level, and goes on past it to 150%. A new song keeps the volume you picked.
   v3.1.0  For Project Avalanche v0.4.4. The Cheat Menu, Music Player and Menu Background now
           work with the mod alone, without the game file. There, the two menus open with F1 and
           F2 in the menus, and in a run they have their own keys: [ ] move, , . change,
