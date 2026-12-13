@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.3.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.4.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
@@ -21,7 +21,8 @@ CONTROLS
   Jump               A                          Space
   Climb a wall       Walk into it               Walk into it
   Let go of it       A                          Space
-  Throw a snowball   B                          L
+  Aim a snowball     Hold LT                    Hold L
+  Throw it           Let go of LT               Let go of L
   Look around        Right stick                Numpad
   Rewind             LB                         Backspace
 
@@ -37,7 +38,9 @@ WHAT IT DOES
              skid and the speed goes into the ride, with a push on top.
   Camera     Turns all the way round with the right stick, and stays where you put it until
              you have walked on for a moment.
-  Snowballs  Burst in a puff of snow on whatever they hit. They don't hurt anybody.
+  Snowballs  Hold to aim: the view goes over the shoulder with a crosshair, and the rider can
+             still walk any way. Let go, and the ball flies to what the crosshair is on, even
+             far across the mountain. Burst in a puff of snow on whatever they hit. They don't hurt anybody.
   Jump       A plain jump. A high fall is taken in the knees, a higher one in a roll that
              carries the rider on, the board on their back.
   Sounds     Boots and hands sound like what they touch: snow, powder, crust, wet snow, rock,
@@ -45,8 +48,7 @@ WHAT IT DOES
   Riders     Men and women walk and stand in their own way.
   Where      Every single player ride: World Tour, Explore and Freeride. Not online.
 
-  In the classic control scheme B is the rewind on the board. On foot B throws, and LB
-  rewinds.
+  In the classic control scheme LB rewinds on foot too, as B does.
 
 
 INSTALL
@@ -84,6 +86,14 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.4.0
+------------------------------------------------------------------------------------------
+  - Sprinting and fast climbing take longer strides and reaches instead of quicker ones.
+  - Across a slope the legs fit the hill: feet apart, the upper knee bent, the lower leg long.
+  - Hold LT (L) to aim a snowball with a crosshair, let go to throw it. B doesn't throw now.
+  - Snowballs fly much farther and straighter, and hit what the crosshair is on.
 
 
 NEW IN v1.3.0

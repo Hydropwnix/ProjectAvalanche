@@ -610,6 +610,18 @@ fn figure<'a>(
     if stepping > 0.0 {
         let stride = clips.moves.stride(woman, g.run, w.phase, w.stride);
         fig.wear(&stride, &limbs, &mut feet, stepping);
+        if w.strafe.abs() > 1e-3 {
+            // Aiming, the legs go another way than the chest looks: the hips half round between them.
+            let (way, half) = (Quat::from_rotation_y(w.strafe * stepping), 0.5 * w.strafe * stepping);
+            for f in &mut feet {
+                f.p = way * f.p;
+                f.q = (Quat::from_rotation_y(half) * f.q).normalize();
+            }
+            fig.turn(hips, Quat::from_rotation_y(half));
+            for s in spine {
+                fig.turn(s, Quat::from_rotation_y(-half / 4.0));
+            }
+        }
     }
     let straight = g.slide.max(g.climb);
     for s in spine {
@@ -695,7 +707,14 @@ fn figure<'a>(
         feet[0].p.x += 0.10 * landing.knees;
         feet[1].p.x -= 0.10 * landing.knees;
     }
-    let tilt = Quat::from_rotation_arc(Vec3::Y, Vec3::new(-side, 1.0, -up).normalize());
+    // Across a slope each foot has its own track, the upper one up the hill under a bent knee, the lower one down it, and
+    // the hips go over to the hill; the boots dig their edges in, as no ankle bends that far over.
+    let across = side.abs().min(1.0) * g.moving * (1.0 - g.slide) * (1.0 - g.climb) * on_ground;
+    for (f, own) in feet.iter_mut().zip([1.0f32, -1.0]) {
+        f.p.x += own * 0.085 * across * w.strafe.cos();
+    }
+    let edge = 0.45 * across;
+    let tilt = Quat::from_rotation_arc(Vec3::Y, Vec3::new(-side * (1.0 - edge), 1.0, -up).normalize());
     for f in &mut feet {
         let lifted = ((f.p.y - ANKLE - 0.06) / 0.25).clamp(0.0, 1.0);
         f.p.y += ground(f.p);
@@ -1177,7 +1196,11 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     let turn = w.phase * 2.0 * PI;
     // (over the leg that pushes, and up as it pushes)
     let sway = (turn - 0.9).cos();
-    let hips = on(0.64 + 0.02 * (2.0 * turn + 0.6).sin(), 0.045 * sway, 0.40);
+    let hips = on(
+        0.64 + (0.02 + 0.035 * ((w.hold - 0.95) / 0.5).clamp(0.0, 1.0)) * (2.0 * turn + 0.6).sin(),
+        0.045 * sway,
+        0.40,
+    );
     let over = FRAC_PI_2 - steep;
     let roll = Quat::from_axis_angle(out, 0.10 * sway);
     let h = &mut fig.local[fig.hips];
@@ -1190,20 +1213,23 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     }
     // A limb's way along the slope: down as fast as the body goes up while it holds, then up again off the snow.
     const HOLD: f32 = 0.56;
-    let reach = foot::CLIMB_STRIDE * HOLD;
+    // (a long reach springs from hold to hold, held for less of it)
+    let held = HOLD.min(0.68 / w.hold.max(0.1));
+    let reach = w.hold * held;
+    let long = ((w.hold - 0.95) / 0.5).clamp(0.0, 1.0);
     let cycle = |phase: f32| {
         let p = phase.rem_euclid(1.0);
-        if p < HOLD {
-            (reach * (0.5 - p / HOLD), 0.0)
+        if p < held {
+            (reach * (0.5 - p / held), 0.0)
         } else {
-            let s = (p - HOLD) / (1.0 - HOLD);
+            let s = (p - held) / (1.0 - held);
             (reach * (smooth(s) - 0.5), (s * PI).sin())
         }
     };
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let half = k as f32 * 0.5;
         let (along, lift) = cycle(w.phase + half);
-        let target = on(along + 0.10, side * (0.13 + 0.03 * lift), ANKLE + 0.09 * lift);
+        let target = on(along + 0.10 + 0.07 * long, side * (0.13 + 0.03 * lift), ANKLE + 0.09 * lift);
         // (the toes kicked into the snow, the heel off it)
         let toes = Quat::from_rotation_y(side * 0.15) * Quat::from_rotation_x(-steep.min(1.0) * 0.6 + 0.15 * lift);
         let flat = fig.rest_at(l.legs[k].end).q;
@@ -1212,7 +1238,7 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
         let now = fig.at(l.legs[k].end).p;
         fig.reach(l.legs[k], now.lerp(target, t), Vec3::new(side * 0.35, 0.3, 1.0));
         let (along, lift) = cycle(w.phase + half + 0.46);
-        let hand = on(1.20 + along * 0.95, side * 0.24, 0.04 + 0.11 * lift);
+        let hand = on(1.20 + 0.05 * long + along * 0.95, side * 0.24, 0.04 + 0.11 * lift);
         let arm = l.arms[k];
         let now = fig.at(arm.end).p;
         fig.arm_to(arm, now.lerp(hand, t), Vec3::new(side * 0.7, -0.8, -0.1), t);

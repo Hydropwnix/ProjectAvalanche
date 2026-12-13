@@ -6,6 +6,7 @@ use bevy::math::{Quat, Vec3};
 
 const DATA: &[u8] = include_bytes!("moves.bin");
 const FLOATS: usize = 43;
+const ANKLE: f32 = 0.118;
 
 /// A foot's place and the ways its leg and its side's arm go: the knee from the hip, in the chest's own axes the
 /// elbow from the shoulder and the hand from the elbow.
@@ -99,7 +100,8 @@ impl Move {
     /// snow goes back exactly as fast as the rider goes on: the steps are longer for a longer stride, up to what the
     /// legs reach, then the feet are off the snow for more of it.
     fn stride(&self, phase: f32, length: f32) -> Pose {
-        let scale = (length / self.length).min(1.12);
+        // (a run's legs open wider the faster it goes, a walk's hardly)
+        let scale = (length / self.length).min(if self.contact > 0.4 { 1.12 } else { 1.24 });
         let contact = (self.contact * self.length * scale / length.max(0.1)).min(0.49);
         let half = phase.rem_euclid(1.0) * 2.0;
         let (second, p) = (half.floor() * 0.5, half.fract() * 0.5);
@@ -110,7 +112,9 @@ impl Move {
         };
         let mut pose = self.at((second + from) * self.frames.len() as f32, true);
         for s in &mut pose.sides {
-            s.foot.z *= scale;
+            // (ahead of the body, or the hips sink to keep the last of the step)
+            s.foot.z = s.foot.z * scale + 0.30 * (scale - 1.0).max(0.0) * f32::from(u8::from(self.contact < 0.4));
+            s.foot.y += (s.foot.y - ANKLE).max(0.0) * 0.5 * (scale - 1.0).max(0.0);
         }
         pose
     }
@@ -187,7 +191,9 @@ mod tests {
                 // (the rider is `phase * length` on, the foot that much behind)
                 let at = |p: f32| moves.stride(woman, run, p + half, length).sides[side].foot.z + p * length;
                 let m = &moves.0[if run > 0.5 { 2 } else { 0 } + usize::from(!woman)];
-                let on = (m.contact * m.length * (length / m.length).min(1.12) / length).min(0.49);
+                let on = (m.contact * m.length * (length / m.length).min(if m.contact > 0.4 { 1.12 } else { 1.24 })
+                    / length)
+                    .min(0.49);
                 let spots: Vec<f32> = (1..10).map(|k| at(on * k as f32 / 10.0)).collect();
                 let (low, high) = spots.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
                 assert!(high - low < 0.03, "{woman} {run} {length}: {spots:?}");

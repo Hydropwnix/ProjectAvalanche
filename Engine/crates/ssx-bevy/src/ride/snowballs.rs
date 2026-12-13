@@ -66,6 +66,44 @@ fn lump() -> Option<Mesh> {
     Some(mesh)
 }
 
+/// The crosshair, its parts in pixels from the middle of the screen.
+#[derive(Component)]
+pub(super) struct Crosshair;
+
+fn spawn_crosshair(commands: &mut Commands) {
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: percent(100),
+        height: percent(100),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
+    commands.spawn((Crosshair, whole, GlobalZIndex(1), Visibility::Hidden)).with_children(|c| {
+        c.spawn(Node { width: px(0), height: px(0), ..default() }).with_children(|c| {
+            // (a dot and four ticks, dark at the edges to be seen on snow)
+            for (x, y, w, h) in [(0, 0, 4, 4), (-17, 0, 12, 3), (17, 0, 12, 3), (0, -17, 3, 12), (0, 17, 3, 12)] {
+                for (edge, color) in [(4, Color::srgba(0.03, 0.05, 0.10, 0.85)), (0, Color::WHITE)] {
+                    let (w, h) = (w + edge, h + edge);
+                    let left = Val::Px(x as f32 - w as f32 * 0.5);
+                    let top = Val::Px(y as f32 - h as f32 * 0.5);
+                    let position_type = PositionType::Absolute;
+                    let node = Node { position_type, left, top, width: px(w), height: px(h), ..default() };
+                    c.spawn((node, BackgroundColor(color)));
+                }
+            }
+        });
+    });
+}
+
+/// Shows the crosshair while the arm is held back.
+pub(super) fn crosshair(ride: Res<Ride>, mut shown: Query<&mut Visibility, With<Crosshair>>) {
+    let aims = ride.state.foot.walk.is_some_and(|w| w.aims()) && !ride.session.buffer.is_active();
+    for mut v in &mut shown {
+        v.set_if_neq(if aims { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
 /// A part of a snowball's place: the ball, a clump of its burst, a cloud of its snow.
 #[derive(Component, Clone, Copy)]
 pub(super) enum Part {
@@ -116,6 +154,7 @@ pub(super) fn spawn(
         return;
     }
     let Some(ball) = lump() else { return };
+    spawn_crosshair(&mut commands);
     let (ball, quad) = (meshes.add(ball), meshes.add(Rectangle::new(2.0, 2.0)));
     let lit = |puff: f32| SnowLit { light: LEVEL_LIGHT, kind: Vec4::X * puff };
     let solid = materials
@@ -158,6 +197,9 @@ pub(super) fn place(
         return;
     }
     let facing = cameras.iter().next().map_or(Quat::IDENTITY, |c| c.rotation);
+    let eye = cameras.iter().next().map(|c| c.translation);
+    // (larger far away, or a long throw isn't seen)
+    let far = |p: Vec3, each: f32, most: f32| eye.map_or(1.0, |e| (1.0 + (e - p).length() / each).min(most));
     let lag = ride.render_lag.min(1.0 / SIM_HZ);
     let foot = &ride.state.foot;
     let shown = !ride.session.buffer.is_active();
@@ -170,7 +212,8 @@ pub(super) fn place(
                 .and_then(|_| rig.as_ref()?.anim.drawn_joint("RightHand"))
                 .map(|j| Transform::from_translation(j.p + j.q * Vec3::X * 0.09).with_scale(Vec3::splat(RADIUS))),
             Part::Ball(k) => foot.balls[k].filter(|b| b.burst.is_none()).map(|b| {
-                Transform::from_translation(b.position - b.velocity * lag.min(b.age)).with_scale(Vec3::splat(RADIUS))
+                Transform::from_translation(b.position - b.velocity * lag.min(b.age))
+                    .with_scale(Vec3::splat(RADIUS * far(b.position, 22.0, 6.0)))
             }),
             Part::Clump(k, i) => {
                 foot.balls[k].and_then(|b| b.burst.map(|(n, t)| (b, n, (t - lag).max(0.0)))).map(|(b, n, t)| {
@@ -178,8 +221,9 @@ pub(super) fn place(
                     let side = n.any_orthonormal_vector();
                     let out = Quat::from_axis_angle(n, turn) * side;
                     let v = n * (0.8 + 2.4 * noise(k, i, 2)) + out * (0.4 + 2.0 * noise(k, i, 3));
-                    let p = b.position + v * t - Vec3::Y * 4.9 * t * t;
-                    let size = (0.010 + 0.022 * noise(k, i, 4)) * (1.0 - t / PUFF_TIME).max(0.0).sqrt();
+                    let big = far(b.position, 25.0, 7.0);
+                    let p = b.position + (v * t - Vec3::Y * 4.9 * t * t) * big.sqrt();
+                    let size = big * (0.010 + 0.022 * noise(k, i, 4)) * (1.0 - t / PUFF_TIME).max(0.0).sqrt();
                     Transform::from_translation(p).with_scale(Vec3::splat(size))
                 })
             }
@@ -192,8 +236,9 @@ pub(super) fn place(
                     let side = Quat::from_axis_angle(n, TAU * (i as f32 / CLOUDS as f32 + noise(k, i, 5)))
                         * n.any_orthonormal_vector();
                     let spread = 1.0 - (-5.0 * t).exp();
-                    let p = b.position + n * (0.05 + 0.22 * spread) + side * 0.16 * spread + Vec3::Y * 0.10 * t;
-                    let size = 0.08 + (0.22 + 0.16 * noise(k, i, 6)) * spread;
+                    let big = far(b.position, 25.0, 7.0);
+                    let p = b.position + (n * (0.05 + 0.22 * spread) + side * 0.16 * spread + Vec3::Y * 0.10 * t) * big;
+                    let size = big * (0.08 + (0.22 + 0.16 * noise(k, i, 6)) * spread);
                     // (before the snow it lies on, or the flat sheet is cut off by it)
                     Transform::from_translation(p + facing * Vec3::Z * (1.8 * size))
                         .with_rotation(facing * Quat::from_rotation_z(TAU * noise(k, i, 7)))

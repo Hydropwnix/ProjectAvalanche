@@ -186,6 +186,8 @@ pub struct FootView {
     pub weight: f32,
     pub eye: Vec3,
     pub target: Vec3,
+    /// How much the rider aims a snowball.
+    pub aim: f32,
 }
 
 impl FootView {
@@ -197,7 +199,7 @@ impl FootView {
             (None, None) => return FootView::default(),
         };
         let at = w.traj();
-        FootView { weight, eye: w.camera.eye - at, target: w.camera.target - at }
+        FootView { weight, eye: w.camera.eye - at, target: w.camera.target - at, aim: w.aim }
     }
 
     pub fn lerp(&self, to: &Self, t: f32) -> Self {
@@ -207,7 +209,7 @@ impl FootView {
             _ => (self, to),
         };
         let weight = self.weight + (to.weight - self.weight) * t;
-        FootView { weight, eye: a.eye.lerp(b.eye, t), target: a.target.lerp(b.target, t) }
+        FootView { weight, eye: a.eye.lerp(b.eye, t), target: a.target.lerp(b.target, t), aim: a.aim + (b.aim - a.aim) * t }
     }
 }
 
@@ -817,7 +819,7 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(Update, draw_rail_debug.after(place_rider).run_if(riding))
         .add_systems(Update, strip::capture.after(report).run_if(riding))
         .add_systems(Update, world_render.after(place_rider))
-        .add_systems(Update, (snowballs::spawn, snowballs::place).chain().after(animate_rider).run_if(riding))
+        .add_systems(Update, (snowballs::spawn, snowballs::place, snowballs::crosshair).chain().after(animate_rider).run_if(riding))
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
         .add_systems(Update, outro_fade.after(place_rider).run_if(riding));
     crate::camera::chase::register(app);

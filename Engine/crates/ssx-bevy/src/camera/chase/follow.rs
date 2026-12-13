@@ -238,8 +238,9 @@ pub fn follow(
 
 /// The view on foot (the On-foot mod) over the ride's, faded in and out as the rider gets off and on the board.
 fn on_foot_view(ride: &Ride, ride_view: Transform, fov_deg: f32) -> (Transform, f32) {
-    const FOV_DEG: f32 = 72.0;
     let foot = ride.render.foot;
+    // (a little closer to aim)
+    let foot_fov = 72.0 - 14.0 * foot.aim;
     if foot.weight <= 0.0 {
         return (ride_view, fov_deg);
     }
@@ -248,7 +249,7 @@ fn on_foot_view(ride: &Ride, ride_view: Transform, fov_deg: f32) -> (Transform, 
     let w = foot.weight * foot.weight * (3.0 - 2.0 * foot.weight);
     let placed = Transform::from_translation(ride_view.translation.lerp(view.translation, w))
         .with_rotation(ride_view.rotation.slerp(view.rotation, w));
-    (placed, fov_deg + (FOV_DEG - fov_deg) * w)
+    (placed, fov_deg + (foot_fov - fov_deg) * w)
 }
 
 fn debug_view(ride: &Ride) -> Option<Transform> {
