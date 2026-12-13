@@ -254,12 +254,27 @@ pub fn follow(
     let view = render_blend(&c.prev, &c.curr, view_fraction(c.view_warps.0 == c.view_warps.1, t));
     let rotation = view.rotation * Quat::from_rotation_y(-FRAC_PI_2);
     let placed = Transform::from_translation(view.position).with_rotation(rotation);
+    let (placed, fov) = on_foot_view(&ride, placed, view.fov_deg);
     let placed = viewer.and_then(|v| v.chase_view).map_or(placed, |view| debug_view(&ride, view));
     let far = ride.camera_presets.far_plane;
     for (mut transform, mut projection) in &mut cameras {
         *transform = placed;
-        set_projection(&mut projection, view.fov_deg, view.near, far);
+        set_projection(&mut projection, fov, view.near, far);
     }
+}
+
+fn on_foot_view(ride: &Ride, ride_view: Transform, fov_deg: f32) -> (Transform, f32) {
+    let foot = ride.render.foot;
+    let foot_fov = 72.0 - 14.0 * foot.aim;
+    if foot.weight <= 0.0 {
+        return (ride_view, fov_deg);
+    }
+    let at = ride.render.traj;
+    let view = Transform::from_translation(at + foot.eye).looking_at(at + foot.target, Vec3::Y);
+    let w = foot.weight * foot.weight * (3.0 - 2.0 * foot.weight);
+    let placed = Transform::from_translation(ride_view.translation.lerp(view.translation, w))
+        .with_rotation(ride_view.rotation.slerp(view.rotation, w));
+    (placed, fov_deg + (foot_fov - fov_deg) * w)
 }
 
 fn debug_view(ride: &Ride, (kind, distance): (ChaseView, f32)) -> Transform {

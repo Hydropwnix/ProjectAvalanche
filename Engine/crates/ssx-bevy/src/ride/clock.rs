@@ -7,7 +7,7 @@ use ssx_physics::{KMH_PER_M_PER_TICK, SIM_HZ};
 
 use super::controls::LiveInput;
 use super::sim_clock::GameTime;
-use super::{CasterContact, Clock, Pose, Ride, drawn_fraction, same_header};
+use super::{CasterContact, Clock, FootView, Pose, Ride, drawn_fraction, same_header};
 use crate::camera::FlyCam;
 use crate::camera::chase::ChaseCamera;
 use crate::rider::skin::RiderRig;
@@ -24,6 +24,7 @@ pub(super) fn pose_of(s: &RiderState, contact: CasterContact, warps: u32, hide_g
         warps,
         hide_goggles,
         snapshot: true,
+        foot: FootView::of(s),
     }
 }
 
@@ -48,6 +49,7 @@ pub(super) fn playback_pose(
         warps,
         hide_goggles,
         snapshot: true,
+        foot: a.foot.lerp(&b.foot, t),
     }
 }
 
@@ -79,6 +81,7 @@ fn render_blend(a: &Pose, b: &Pose, t: f32, hideable: bool) -> Pose {
         warps: b.warps,
         hide_goggles: b.hide_goggles,
         snapshot: true,
+        foot: a.foot.lerp(&b.foot, f),
     }
 }
 
@@ -112,6 +115,7 @@ pub(super) fn fixed_step(
         }
         ride.state.survival.shade_query = ride.shade_query(shadow.as_deref());
         let before = shade_trace_before(&ride, shadow.as_deref());
+        ride.state.foot.view = chase.as_ref().and_then(|c| c.forward()).unwrap_or(Vec3::ZERO);
         let sim_dt =
             ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
         game_time.step(sim_dt);
@@ -223,6 +227,7 @@ pub(super) fn frame_step(
         }
         ride.state.survival.shade_query = ride.shade_query(shadow.as_deref());
         let before = shade_trace_before(&ride, shadow.as_deref());
+        ride.state.foot.view = chase.as_ref().and_then(|c| c.forward()).unwrap_or(Vec3::ZERO);
         let sim_dt =
             ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
         game_time.step(sim_dt);
@@ -373,6 +378,7 @@ mod tests {
             contact,
             warps,
             hide_goggles,
+            foot: FootView::default(),
             snapshot: true,
         }
     }

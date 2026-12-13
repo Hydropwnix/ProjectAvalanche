@@ -4828,6 +4828,22 @@
    "authors": [
     "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)"
    ]
+  },
+  {
+   "name": "Open Motion Project",
+   "version": "ACCAD",
+   "license": "CC-BY-3.0",
+   "authors": [
+    "Advanced Computing Center for the Arts and Design, The Ohio State University (https://accad.osu.edu)"
+   ]
+  },
+  {
+   "name": "CMU Graphics Lab Motion Capture Database",
+   "version": "mocap.cs.cmu.edu",
+   "license": "free to use",
+   "authors": [
+    "Carnegie Mellon University (http://mocap.cs.cmu.edu), created with funding from NSF EIA-0196217"
+   ]
   }
  ],
  "not_shipped": [

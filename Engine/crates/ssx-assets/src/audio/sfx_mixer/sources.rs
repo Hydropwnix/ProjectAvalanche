@@ -368,6 +368,8 @@ pub(super) enum Frames {
     Package { sample: Arc<crate::sfx_override::Samples48>, looped: bool },
 }
 
+const SIDE_RATE: f32 = 0.0026;
+
 pub(super) struct Source {
     pub(super) frames: Frames,
     pub(super) channels: usize,
@@ -379,6 +381,7 @@ pub(super) struct Source {
     pub(super) finished: bool,
     pub(super) label: String,
     pub(super) fade: Option<(f32, f32)>,
+    pub(super) sides: Option<([f32; 2], [f32; 2])>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -496,6 +499,10 @@ impl Source {
                     };
                     for (c, n) in native.iter_mut().enumerate() {
                         n[k] = self.resampler.sample_in(f, a[c], b[c]) * g;
+                        if let (Some((now, to)), 0..=1) = (&mut self.sides, c) {
+                            now[c] += (to[c] - now[c]) * SIDE_RATE;
+                            n[k] *= now[c];
+                        }
                     }
                     self.resampler.advance(step);
                     if self.fade.is_some_and(|f| f.0 <= 0.0) {

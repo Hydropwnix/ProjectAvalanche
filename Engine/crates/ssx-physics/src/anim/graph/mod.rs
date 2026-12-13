@@ -451,6 +451,12 @@ impl RiderGraph {
         self.updates = 0;
     }
 
+    pub fn restart(&mut self) {
+        let random = self.animator.gs.random.clone();
+        self.animator.reset_with_random(random);
+        self.producers.carving_init = false;
+    }
+
     pub fn animator(&self) -> &Animator {
         match &self.start {
             Some(st) if st.running => st.current(),

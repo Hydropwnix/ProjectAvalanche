@@ -50,6 +50,7 @@ pub mod wingsuit_flow;
 
 mod carving;
 mod graph_io;
+mod on_foot;
 mod ride;
 mod rumble;
 mod spq;
@@ -284,6 +285,7 @@ pub struct RiderState {
     pub airborne_auto_upright: bool,
     pub big_head: crate::graph::BigHeadScales,
     pub warped_this_frame: bool,
+    pub foot: crate::foot::FootState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -486,6 +488,7 @@ impl RiderState {
             airborne_auto_upright: false,
             big_head: crate::graph::BigHeadScales::default(),
             warped_this_frame: false,
+            foot: crate::foot::FootState::default(),
         };
         s.grind.tail_pos = s.traj;
         spq(&mut s, world, crate::DT_TICKS, None);

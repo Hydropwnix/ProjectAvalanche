@@ -23,6 +23,7 @@ impl Mixer {
             finished: false,
             label: label.clone(),
             fade: None,
+            sides: None,
         };
         self.start_source(patch, voice, src, label)
     }
@@ -44,6 +45,7 @@ impl Mixer {
             finished: false,
             label: label.clone(),
             fade: None,
+            sides: None,
         };
         self.start_source(patch, voice, src, label)
     }
@@ -68,6 +70,7 @@ impl Mixer {
             finished: false,
             label: label.clone(),
             fade: None,
+            sides: None,
         };
         let h = self.start_source(patch, voice, src, label)?;
         if let Some(Some((slot, _))) = self.pcm.get(h as usize - 1).copied() {
@@ -151,6 +154,14 @@ impl Mixer {
         let (_, sid) = (*self.pcm.get(handle as usize - 1)?)?;
         let s = self.sources.voices.get(sid as usize)?.as_ref()?;
         (!s.finished).then(|| (f64::from(s.num_samples) - s.resampler.index as f64).max(0.0) as f32 / s.rate as f32)
+    }
+
+    pub fn place_pcm(&mut self, handle: u32, sides: [f32; 2], pitch: f32) {
+        let Some(Some((slot, sid))) = self.pcm.get(handle as usize - 1).copied() else { return };
+        self.graph.set_attr(slot, b"Rsp0", 0, f64::from(pitch));
+        if let Some(s) = self.sources.voices.get_mut(sid as usize).and_then(Option::as_mut) {
+            s.sides = Some((s.sides.map_or(sides, |(now, _)| now), sides));
+        }
     }
 
     pub fn pcm_paused(&self, handle: u32) -> bool {

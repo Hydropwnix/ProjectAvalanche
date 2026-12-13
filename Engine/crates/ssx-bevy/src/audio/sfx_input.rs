@@ -230,6 +230,7 @@ pub fn ride_audio(s: &RiderState, rewind: Option<&RewindStep>, ev: FrameEvents, 
     }
     t.dead_by_death_plane = s.death.dead_by_death_plane;
     let sv = &s.survival;
+    let riding = if s.foot.walk.is_some() { 0.0 } else { 1.0 };
     RideAudio {
         grounded: s.close.is_very_close && s.contact.is_some(),
         wingsuit: s.wingsuit.signal,
@@ -244,9 +245,9 @@ pub fn ride_audio(s: &RiderState, rewind: Option<&RewindStep>, ev: FrameEvents, 
         ice_axe: s.ice_axe.frame.active,
         ice_axe_blend: s.ice_axe.blend_weight,
         big_landing: s.score.is_big_landing,
-        speed: s.player_speed,
+        speed: s.player_speed * riding,
         board_velocity_angle: s.board_velocity_angle,
-        spray: s.spray.carving.length(),
+        spray: s.spray.carving.length() * riding,
         lean: s.kin.lean_norm,
         nose_tail: s.nose_tail,
         weights,

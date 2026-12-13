@@ -401,6 +401,7 @@ impl Mixer {
             finished: false,
             label,
             fade: None,
+            sides: None,
         })
     }
 
@@ -511,6 +512,7 @@ impl VoiceHost for Mixer {
                     paused: false,
                     finished: false,
                     fade: None,
+                    sides: None,
                 };
                 (src, sound.volume, draw.pitch, Some(sound.route.clone()))
             }

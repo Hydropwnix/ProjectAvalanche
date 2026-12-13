@@ -368,6 +368,10 @@ pub struct Chase {
 pub struct ChaseCamera(Option<Chase>);
 
 impl ChaseCamera {
+    pub fn forward(&self) -> Option<Vec3> {
+        self.0.as_ref().map(|c| c.curr.rotation * Vec3::X)
+    }
+
     pub fn reverse_camera(&self) -> Option<Quat> {
         let c = self.0.as_ref()?;
         (c.graph.node == CamNode::Reverse && !c.nis).then_some(c.shared.camera_orientation)

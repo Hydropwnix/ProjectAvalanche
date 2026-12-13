@@ -82,6 +82,14 @@ impl RiderRigOps {
         self.rigamate.as_ref().map(|(r, _)| r.summary())
     }
 
+    pub fn rigamate_again(&self, pose: &mut RigPose) {
+        if let Some((rm, slots)) = &self.rigamate {
+            let floats: Vec<f32> =
+                slots.iter().map(|s| s.map_or(0.0, |i| pose.floats.get(i).copied().unwrap_or(0.0))).collect();
+            rm.clone().apply(&mut pose.nodes, &floats);
+        }
+    }
+
     pub fn apply(&mut self, s: &RiderState, g: &RiderGraph) -> RigPose {
         let mut pose = g.pose().clone();
         if let Some(legs) = &mut self.legs {
