@@ -357,20 +357,6 @@ pub(super) fn showcase_system(
         for line in fe.profile.give_retro_defaults(&fe.career) {
             info!("{line}");
         }
-        // (the mods given once to Mac to test their icons: each at its design's rarity)
-        if let Some(mac) = fe.career.riders.iter().find(|r| r.name.eq_ignore_ascii_case("mac")).map(|r| r.key) {
-            for line in fe.profile.fix_test_items(&fe.career, mac, 3) {
-                info!("{line}");
-            }
-            // (a one-time test: Mac's geotags replaced by one of each look, at level 15)
-            for line in fe.profile.reset_test_geotags(&fe.career, mac, "hd_icons_test_geotags_15") {
-                info!("{line}");
-            }
-            // (a one-time test: two of every mod, legendary, for Mac)
-            for line in fe.profile.give_legendary_mods(&fe.career, mac, 2, "test_legendary_mods_x2") {
-                info!("{line}");
-            }
-        }
     }
     // (the camera made as the game starts, a pixel of it drawn for a few frames: the graphics card's program it draws
     // through is made the first time it's shown, the frame waiting for it, and that froze the equipment screen as it
