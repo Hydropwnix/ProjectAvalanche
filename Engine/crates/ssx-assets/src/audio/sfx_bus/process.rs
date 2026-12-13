@@ -25,6 +25,15 @@ fn matrix_mix(buf: &[Vec<f32>], gains: &[[f32; 8]], last: &mut Vec<[f32; 8]>, ou
     out
 }
 
+// PORT(choice): a client script's song on a music bus takes a fixed gain in place of the bus's compressor, unless another
+// bus ducks it: the compressor is set for the game's own mixes, and a finished, loud song dips with each heavy part. -11 dB
+// is about what it took off such songs, so they stay as loud overall. The console has no scripts' songs.
+const SCRIPT_SONG_GAIN_DB: f32 = -11.0;
+
+fn music_bus(voice: &str) -> bool {
+    voice.to_ascii_lowercase().contains("music")
+}
+
 impl Graph {
     pub fn process(&mut self, host: &mut dyn SourceHost, ended: &mut Vec<usize>) -> Vec<Vec<f32>> {
         for k in 0..self.order.len() {
@@ -214,8 +223,6 @@ impl Graph {
                     &mut buf,
                 ),
                 Stage::Compressor { state, side } => {
-                    let setup =
-                        dsp::CompressorSetup::new(p.attrs[0], p.attrs[1], p.attrs[2], p.attrs[3], p.attrs[4] as i32);
                     let mut sc = None;
                     if let Some(a) = *side {
                         let acc = &mut self.accs[a];
@@ -225,8 +232,20 @@ impl Graph {
                             (acc.fed, acc.dirty) = (false, false);
                         }
                     }
-                    state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref());
-                    still &= state.settled;
+                    if self.script_song && sc.is_none() && music_bus(&v.name) {
+                        let gain = 10f32.powf(SCRIPT_SONG_GAIN_DB / 20.0);
+                        buf.iter_mut().flatten().for_each(|x| *x *= gain);
+                    } else {
+                        let setup = dsp::CompressorSetup::new(
+                            p.attrs[0],
+                            p.attrs[1],
+                            p.attrs[2],
+                            p.attrs[3],
+                            p.attrs[4] as i32,
+                        );
+                        state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref());
+                        still &= state.settled;
+                    }
                 }
                 Stage::Limiter(state) => {
                     let release = p.attrs.get(1).copied().unwrap_or(0.1).clamp(0.0, 10.0);

@@ -156,7 +156,8 @@ fn screen_cursor_and_profile_are_the_frames() {
 fn the_music_player_orders_caps_and_end() {
     let h = host();
     let src = "print(music.pause()) print(pcall(music.play, 'ava:music/none')) print(pcall(music.play, 'ssx:sound/hud/gate')) \
-               print(music.play('ava:music/song', {from = 30, fade = 2})) print(music.seek(45)) print(music.setVolume(0.5)) \
+               print(music.play('ava:music/song', {from = 30, fade = 2})) print(music.seek(45)) \
+               print(music.setVolume(1.5) and not pcall(music.setVolume, 1.6)) \
                for i = 1, 3 do music.play('ssx:music/licensed/145') end print(pcall(music.play, 'ava:music/song')) \
                addEventHandler('onClientSongEnd', root, function(id) print('end', id, music.getState()) end) \
                addEventHandler('onClientRender', root, function() local s = music.getState() \

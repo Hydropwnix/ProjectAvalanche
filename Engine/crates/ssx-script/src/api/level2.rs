@@ -15,6 +15,10 @@ const fn p(name: &'static str, ty: Ty) -> Param {
     Param { name, ty }
 }
 
+// PORT(choice): a script's song may go over its own level, to 1.5 times it (3.5 dB): the music bus takes 11 dB off it, so
+// there is room. The console has no scripts' songs.
+pub const MAX_SONG_VOLUME: f64 = 1.5;
+
 const B: &[Ty] = &[Ty::Bool];
 const SECONDS: Ty = Ty::Number { min: 0.0, max: 1.0e5 };
 const FADE: Ty = Ty::Number { min: 0.0, max: 60.0 };
@@ -89,7 +93,7 @@ pub static SPECS: &[Spec] = &[
     spec("music.resume", &[], B, music_resume),
     spec("music.stop", &[p("fade", Ty::Opt(&FADE))], B, music_stop),
     spec("music.seek", &[p("seconds", SECONDS)], B, music_seek),
-    spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
+    spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: MAX_SONG_VOLUME })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], HELD, capture_menu_keys),
@@ -252,7 +256,7 @@ fn music_seek(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
 }
 
 fn music_volume(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
-    let volume = in_range("volume", a.num(0).unwrap_or(1.0), 0.0, 1.0)? as f32;
+    let volume = in_range("volume", a.num(0).unwrap_or(1.0), 0.0, MAX_SONG_VOLUME)? as f32;
     order(ctx, OrderClass::Control, true, MusicOrder::Volume { package: ctx.package.clone(), volume })
 }
 
@@ -265,7 +269,7 @@ fn music_state(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
         ("position", num(s.position.clamp(0.0, 1.0e5))),
         ("length", num(s.length.clamp(0.0, 1.0e5))),
         ("playing", Some(NetValue::Bool(s.playing))),
-        ("volume", num(f64::from(s.volume.clamp(0.0, 1.0)))),
+        ("volume", num(f64::from(s.volume.clamp(0.0, MAX_SONG_VOLUME as f32)))),
         ("held", Some(NetValue::Bool(s.held))),
     ]);
     Ok(vec![Ret::Value(v)])

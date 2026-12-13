@@ -32,6 +32,8 @@ struct FeMusicBus {
     player: super::script_song::ScriptSlot,
     #[cfg(feature = "scripts")]
     pathfinder_gain: Option<f32>,
+    #[cfg(feature = "scripts")]
+    script_song: bool,
 }
 
 type MenuSongs = Arc<Mutex<Option<(LicensedMusic, Vec<f32>)>>>;
@@ -41,9 +43,10 @@ impl MusicSource for FeMusicBus {
         #[cfg(feature = "scripts")]
         {
             let slot = self.player.clone();
-            super::script_song::render_bus(&slot, super::script_song::Owner::FrontEnd, false, out, &mut |o| {
-                self.render_game(o)
-            });
+            self.script_song =
+                super::script_song::render_bus(&slot, super::script_song::Owner::FrontEnd, false, out, &mut |o| {
+                    self.render_game(o)
+                });
         }
         #[cfg(not(feature = "scripts"))]
         self.render_game(out);
@@ -59,6 +62,11 @@ impl MusicSource for FeMusicBus {
             let to = super::script_song::game_gain(&self.player, super::script_song::Owner::FrontEnd, false);
             super::script_song::ramp_gain(out, &mut self.pathfinder_gain, to);
         }
+    }
+
+    #[cfg(feature = "scripts")]
+    fn script_song(&self) -> bool {
+        self.script_song
     }
 
     fn finished(&self) -> bool {
@@ -361,6 +369,8 @@ impl FrontEndAudio {
                 player: self.game.player.slot.clone(),
                 #[cfg(feature = "scripts")]
                 pathfinder_gain: None,
+                #[cfg(feature = "scripts")]
+                script_song: false,
             }) as _
         });
         #[cfg(feature = "scripts")]
