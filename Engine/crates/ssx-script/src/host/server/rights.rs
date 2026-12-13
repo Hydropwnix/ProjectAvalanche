@@ -4,8 +4,16 @@ use super::super::elements::ClientId;
 use super::super::world::World;
 use super::super::{ScriptHost, Side};
 
-pub const PRIVILEGED: [&str; 7] =
-    ["kickPlayer", "banPlayer", "mutePlayer", "startResource", "stopResource", "restartResource", "executeCommand"];
+pub const PRIVILEGED: [&str; 8] = [
+    "kickPlayer",
+    "banPlayer",
+    "mutePlayer",
+    "startResource",
+    "stopResource",
+    "restartResource",
+    "executeCommand",
+    "createInstance",
+];
 
 pub const MAX_COMMANDS_PER_FRAME: usize = 16;
 

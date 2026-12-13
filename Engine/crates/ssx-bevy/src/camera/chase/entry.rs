@@ -5,7 +5,6 @@ use ssx_assets::anim_graph::Blend;
 use super::collision::post_update_near;
 use super::noise::blend_eye;
 use super::{CameraNoise, Chase, NisRig, Snapshot, StepContext};
-use crate::camera::GAME_NEAR;
 use crate::camera::graph::{Channels, Inputs};
 
 pub(super) struct EntryBlend {
@@ -101,7 +100,7 @@ impl Chase {
         e.elapsed += dt;
         let w = Weights::at(&e.blend, blend_new_weight(&e.blend, e.elapsed));
         let s = &mut e.slave;
-        let (rig, eye, near) = blend_channels(&s.rig, s.eye, GAME_NEAR, nis, w);
+        let (rig, eye, near) = blend_channels(&s.rig, s.eye, i.presets.near_plane, nis, w);
         let near = post_update_near(ctx.collision, rig.position, rig.rotation, rig.fov_deg, near);
         (s.rig, s.eye, s.near, s.previous) = (rig, eye, near, Some(rig.position));
         Some(s.view())
@@ -112,7 +111,7 @@ impl Chase {
 mod tests {
     use super::super::{CamNode, MetaState};
     use super::*;
-    use crate::camera::graph::Shared;
+    use crate::camera::graph::{CameraPresets, Shared};
     use ssx_assets::anim_graph::{DofCurves, DofSetCurve};
 
     fn camera_gameplay_to_nis() -> Blend {
@@ -173,7 +172,8 @@ mod tests {
             heli_interact: false,
             heli_time: 0.0,
             back_press: false,
-            tutorial: crate::camera::graph::TutorialInputs::defaults(Quat::IDENTITY),
+            tutorial: crate::camera::graph::TutorialInputs::defaults(Quat::IDENTITY, &CameraPresets::DISC),
+            presets: CameraPresets::DISC,
         }
     }
 
@@ -228,10 +228,23 @@ mod tests {
             fov_deg: 60.0,
         };
         let meta = MetaState { camera_type: super::super::CAMERA_TYPE_NORMAL, ..MetaState::default() };
-        let mut gameplay =
-            Chase::base(0, Shared::new(Vec3::ZERO), meta, CamNode::Normal, rig, (Quat::IDENTITY, Vec3::ZERO));
+        let mut gameplay = Chase::base(
+            0,
+            Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+            meta,
+            CamNode::Normal,
+            rig,
+            (Quat::IDENTITY, Vec3::ZERO),
+        );
         gameplay.start.in_procedural = true;
-        let mut nis = Chase::base(0, Shared::new(Vec3::ZERO), meta, CamNode::Normal, rig, (Quat::IDENTITY, Vec3::ZERO));
+        let mut nis = Chase::base(
+            0,
+            Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+            meta,
+            CamNode::Normal,
+            rig,
+            (Quat::IDENTITY, Vec3::ZERO),
+        );
         nis.entry = Some(EntryBlend::new(gameplay, camera_gameplay_to_nis()));
         let w = ssx_physics::collision::CollisionWorld::default();
         let r = nis_rig();

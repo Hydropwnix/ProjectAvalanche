@@ -164,6 +164,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn deactivate(fe: &mut FrontEnd) {
     fe.settings.active = false;
+    crate::game::fe::savemgr::owner_destroyed(fe, crate::game::fe::savemgr::Listener::Settings);
 }
 
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionParam) {
@@ -340,12 +341,17 @@ pub fn scheme_unlocked(fe: &FrontEnd) -> bool {
     fe.profile.drop_state(crate::game::fe::menu::GROUND_TUTORIAL) == ssx_assets::career::profile::DropState::Completed
 }
 
+pub const ENTRIES: [&str; 3] = ["gameplay", "audio", "calibration"];
+
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization, dp: &str) -> Option<Value> {
     match dp {
         "dp_settings_menu" => {
             let mut out = Vec::new();
             for (k, key) in ["TXT_GAMEPLAY_SETTINGS", "TXT_AUDIO_SETTINGS", "TXT_VIDEO_CALIBRATION"].iter().enumerate()
             {
+                if !fe.shown("settings", ENTRIES[k]) {
+                    continue;
+                }
                 let o = Value::Object(cx.new_object());
                 let text = loc.text(key);
                 let _ = cx.set_member(&o, "strItem", Value::str(&text));
@@ -365,6 +371,9 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localizat
                 // (its items 0 … 2 are the pages 1 … 3); the game's publisher 0x825C3580 always publishes 0.
                 MenuFocus::LastItem => fe.settings.last_category.map_or(0, |c| c - 1),
             };
+            let shown = |k: &usize| fe.shown("settings", ENTRIES[*k]);
+            let before = (0..usize::try_from(index).unwrap_or(0)).filter(shown).count();
+            let index = before.min((0..ENTRIES.len()).filter(shown).count().saturating_sub(1)) as i32;
             Some(Value::Number(f64::from(index)))
         }
         "dp_settings_init" => {

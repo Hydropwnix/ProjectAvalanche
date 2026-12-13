@@ -1,4 +1,6 @@
 import bevy_pbr::render::mesh_view_bindings as view_bindings;
+@if(SSX_HOOK_SURFACE)
+import package::render::terrain::hook_types;
 
 struct TerrainParams {
     base: array<vec4<f32>, 2>,
@@ -251,4 +253,59 @@ fn gbuffer(t: Inputs, world_normal: vec3<f32>) -> Gbuffer {
     }
     normal = normalize(normal);
     return Gbuffer(normal, ecc, snow_spec_types);
+}
+
+const SNOW_ALBEDO: f32 = 0.5;
+
+struct MaterialPass {
+    cvg: f32,
+    albedo: vec3<f32>,
+    specular: f32,
+}
+
+fn material_pass(t: Inputs, g: Gbuffer, world_normal: vec3<f32>) -> MaterialPass {
+    let sb = terrain.snow_blend;
+    let fall = dot(g.normal, -normalize(terrain.snow_fall.xyz));
+    let x = saturate(t.cov + sb.x + fall);
+    let u = saturate((x - (sb.y - sb.z)) / max(2.0 * sb.z, 1e-6));
+    var cvg = mix(1.0, u * u * (3.0 - 2.0 * u), t.fade_base);
+    if t.base_bits == 0u {
+        cvg = 1.0;
+    }
+    let snow_spec = mix(snow_specular(POWDER), g.snow_spec_types, t.fade_snow);
+    var rock = vec3(0.0);
+    var rock_spec = 0.0;
+    if cvg < 1.0 {
+        let w = planar_weights(world_normal);
+        var d1 = vec4(0.0);
+        var d2 = vec4(0.0);
+        if t.b != 1.0 { d1 = base_diffuse(0u, t.s, w); }
+        if t.b != 0.0 { d2 = base_diffuse(1u, t.s, w); }
+        rock = mix(d1.rgb * d1.rgb, d2.rgb * d2.rgb, t.b);
+        rock_spec = mix(terrain.base[0].w * d1.a * d1.a, terrain.base[1].w * d2.a * d2.a, t.b);
+    }
+    let albedo = mix(rock, vec3(SNOW_ALBEDO), cvg);
+    let specular = mix(rock_spec, snow_spec, cvg);
+    return MaterialPass(cvg, albedo, specular);
+}
+
+@if(SSX_HOOK_SURFACE)
+fn terrain_hook_input(t: Inputs, world_normal: vec3<f32>, cvg: f32, time: f32) -> hook_types::SurfaceIn {
+    var layers = vec4(NO_LAYER);
+@if(!SSX_TERRAIN_SIMPLE)
+    layers = vec4(t.lanes[0], t.lanes[1], t.lanes[2], t.lanes[3]);
+    let to_eye = normalize(view_bindings::view.world_position - t.s.p);
+    return hook_types::SurfaceIn(
+        t.s.p,
+        normalize(world_normal),
+        to_eye,
+        t.w_snow,
+        layers,
+        cvg,
+        t.b,
+        t.fade_snow,
+        t.fade_base,
+        t.group,
+        time,
+    );
 }

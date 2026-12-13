@@ -184,7 +184,7 @@ impl Utc {
         )
     }
 
-    fn file_stamp(&self) -> String {
+    pub(crate) fn file_stamp(&self) -> String {
         format!("{:04}{:02}{:02}-{:02}{:02}{:02}", self.year, self.month, self.day, self.hour, self.minute, self.second)
     }
 }

@@ -196,7 +196,11 @@ mod tests {
     use super::*;
     use crate::postfx::{ColourCubeBlend, PostFxPreset};
     use crate::postfx_overlay::OverlayState;
-    use crate::postfx_state::{GOGGLES_PRIORITY, PostFxService};
+    use crate::postfx_state::{PostFxService, disc_layers};
+
+    fn service() -> PostFxService {
+        PostFxService::new(disc_layers(), [("default".to_string(), 0)].into())
+    }
 
     fn whiteout_1() -> PostFxState {
         let mut p = PostFxPreset::default();
@@ -280,8 +284,8 @@ mod tests {
         let mut scene = PostFxScene { base, ..PostFxScene::default() };
         assert!(!can_run(&scene));
         let g = whiteout_1();
-        let mut fx = PostFxService::default();
-        let handle = fx.request_state(7, g.clone(), GOGGLES_PRIORITY, 0.0, 0.5);
+        let mut fx = service();
+        let handle = fx.request_state(7, g.clone(), Some("goggles"), 0.0, 0.5).expect("the goggles' layer");
         let v = TopogridValues::of(scene.frame(&fx));
         assert_eq!(v.on, (1.0f32 - 0.0).mul_add(0.5, 0.0));
         assert_eq!((v.scale, v.dist), (1.0, [0.0, 300.0, 20.0, 80.0]), "absent in default: copied at any weight");
@@ -289,7 +293,7 @@ mod tests {
         let v = TopogridValues::of(scene.frame(&fx));
         assert_eq!((v.on, v.scale, v.dist[1]), (0.0, 1.0, 300.0));
         assert_eq!(v.shader_params(0.0, [0.0; 3]), None);
-        scene.presets.insert("night".into(), (Some(GOGGLES_PRIORITY), g));
+        scene.presets.insert("night".into(), (Some(5), g));
         assert!(can_run(&scene));
     }
 
@@ -306,8 +310,8 @@ mod tests {
         d.vectors.insert("overlay_1_tintcolour".into(), vec![0.25, 0.5, 0.75, 0.0]);
         let mut scene = PostFxScene { base: PostFxState::of(&d), ..PostFxScene::default() };
         let g = GogglesTrack::begin((7, PostFxState::of(&p)), &[], 1, true);
-        let mut fx = PostFxService::default();
-        let handle = fx.request_state(g.key, g.holder.clone(), GOGGLES_PRIORITY, 1.0, 1.0);
+        let mut fx = service();
+        let handle = fx.request_state(g.key, g.holder.clone(), Some("goggles"), 1.0, 1.0).expect("the goggles' layer");
         fx.update(0.5);
         let v = scene.frame(&fx).clone();
         let overlay = OverlayState::of(&v).shader_params().expect("the goggles' overlay field is drawn");

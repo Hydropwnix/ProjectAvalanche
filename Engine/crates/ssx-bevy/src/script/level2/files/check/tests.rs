@@ -70,6 +70,22 @@ fn a_picked_picture_and_sound_are_copied_checked_and_named() {
 }
 
 #[test]
+fn a_picture_over_the_side_cap_is_taken_as_a_scaled_copy() {
+    let (src, root) = (Dir::new("bsrc"), Dir::new("broot"));
+    let bytes = png_rgba(4100, 8);
+    let wide = src.file("Wide Shot.png", &bytes);
+    assert_eq!(take(&root.0, "bg", FileKind::Image, &wide), Ok((FileKind::Image, "wide_shot".to_string())));
+    assert_eq!(entries(&root.0, "bg", "image"), ["wide_shot.png"]);
+    let copy = std::fs::read(root.0.join("bg/image/wide_shot.png")).unwrap();
+    let info = png::Decoder::new(std::io::Cursor::new(&copy)).read_info().unwrap().info().clone();
+    assert_eq!((info.width, info.height, info.color_type), (4096, 8, png::ColorType::Rgb));
+    let limits = ssx_content::texture::Limits::default();
+    let t = ssx_content::texture::decode_file("c.png", &copy, &Default::default(), &limits).unwrap();
+    assert_eq!(t.levels[0].images[0][..4], [10, 20, 30, 255], "a box of one colour keeps its colour");
+    assert_eq!(std::fs::read(&wide).unwrap(), bytes, "the player's file is not changed");
+}
+
+#[test]
 fn hostile_picks_are_refused_and_leave_nothing() {
     let (src, root) = (Dir::new("hsrc"), Dir::new("hroot"));
     let gif = src.file("a.gif", b"GIF89a");
@@ -78,9 +94,9 @@ fn hostile_picks_are_refused_and_leave_nothing() {
     let renamed = src.file("text.png", b"just some text, renamed to .png");
     let err = take(&root.0, "p", FileKind::Image, &renamed).unwrap_err();
     assert!(err.contains("named .png, but its content is"), "{err}");
-    let wide = src.file("wide.png", &png_rgba(4097, 1));
+    let wide = src.file("wide.png", &png_rgba(16_385, 1));
     let err = take(&root.0, "p", FileKind::Image, &wide).unwrap_err();
-    assert!(err.contains("4097"), "{err}");
+    assert!(err.contains("16385×1 is larger than 16384×16384"), "{err}");
     let movie = src.file("clip.webm", b"\x1a\x45\xdf\xa3 not really a movie");
     let err = take(&root.0, "p", FileKind::Movie, &movie).unwrap_err();
     assert!(!err.is_empty());

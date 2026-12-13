@@ -1,4 +1,5 @@
 use glam::Vec3;
+use ssx_assets::content::data::camera::CameraPresets;
 use ssx_lua::game::objectives::GsValue;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +16,7 @@ pub struct TutorialValues {
     pub world_pitch: f32,
     pub jitter_offset_scale: Vec3,
     pub sway_offset_scale: Vec3,
+    pub written: u16,
 }
 
 impl Default for TutorialValues {
@@ -32,11 +34,86 @@ impl Default for TutorialValues {
             world_pitch: -0.7,
             jitter_offset_scale: Vec3::new(0.05, 0.12, 0.05),
             sway_offset_scale: Vec3::new(0.4, 0.7, 0.4),
+            written: 0,
         }
     }
 }
 
 impl TutorialValues {
+    pub const NAMES: [&'static str; 12] = [
+        "BLN_CameraTutorialFixedPanEnabled",
+        "BLN_CameraTutorialLocalEnabled",
+        "FLT_CameraDistanceTutorial",
+        "FLT_CameraTutorialJitterFilterRate",
+        "FLT_CameraTutorialJitterOffsetDelay",
+        "FLT_CameraTutorialSwayFilterRate",
+        "FLT_CameraTutorialSwayOffsetDelay",
+        "FLT_CameraTutorialShakeIntensity",
+        "FLT_CameraTutorialWorldPanRate",
+        "FLT_CameraTutorialWorldPitch",
+        "VEC_CameraTutorialJitterOffsetScale",
+        "VEC_CameraTutorialSwayOffsetScale",
+    ];
+
+    pub fn with_presets(p: &CameraPresets) -> Self {
+        Self {
+            fixed_pan: p.tutorial_fixed_pan,
+            local_enabled: false,
+            distance: p.distance_tutorial,
+            jitter_filter_rate: p.tutorial_jitter_filter_rate,
+            jitter_offset_delay: p.tutorial_jitter_offset_delay,
+            sway_filter_rate: p.tutorial_sway_filter_rate,
+            sway_offset_delay: p.tutorial_sway_offset_delay,
+            shake_intensity: p.tutorial_shake_intensity,
+            world_pan_rate: p.tutorial_world_pan_rate,
+            world_pitch: p.tutorial_world_pitch,
+            jitter_offset_scale: p.tutorial_jitter_offset_scale,
+            sway_offset_scale: p.tutorial_sway_offset_scale,
+            written: 0,
+        }
+    }
+
+    // PORT(choice): a package's camera records reach the camera only — the session keeps what the scripts wrote and a
+    // script that reads a value no script wrote gets the disc's default, so the records never change what an objective
+    // reads (the simulation); the console has no records (its defaults are the disc's on both sides).
+    // PORT(choice): a script's write outside the preset's bound (a package's script: NaN, infinities, a distance past
+    // the far plane) is not drawn — the camera reads the default; every disc script's write is inside (the tutorial's
+    // 39 writes, 2026-12-10); the console draws any value.
+    pub fn resolved(&self, defaults: &Self) -> Self {
+        let a = self;
+        let values: [&[f32]; 12] = [
+            &[],
+            &[],
+            &[a.distance],
+            &[a.jitter_filter_rate],
+            &[a.jitter_offset_delay],
+            &[a.sway_filter_rate],
+            &[a.sway_offset_delay],
+            &[a.shake_intensity],
+            &[a.world_pan_rate],
+            &[a.world_pitch],
+            &a.jitter_offset_scale.to_array(),
+            &a.sway_offset_scale.to_array(),
+        ];
+        let pick = |i: usize| self.written & (1 << i) != 0 && in_bound(Self::NAMES[i], values[i]);
+        let d = defaults;
+        Self {
+            fixed_pan: if pick(0) { a.fixed_pan } else { d.fixed_pan },
+            local_enabled: if pick(1) { a.local_enabled } else { d.local_enabled },
+            distance: if pick(2) { a.distance } else { d.distance },
+            jitter_filter_rate: if pick(3) { a.jitter_filter_rate } else { d.jitter_filter_rate },
+            jitter_offset_delay: if pick(4) { a.jitter_offset_delay } else { d.jitter_offset_delay },
+            sway_filter_rate: if pick(5) { a.sway_filter_rate } else { d.sway_filter_rate },
+            sway_offset_delay: if pick(6) { a.sway_offset_delay } else { d.sway_offset_delay },
+            shake_intensity: if pick(7) { a.shake_intensity } else { d.shake_intensity },
+            world_pan_rate: if pick(8) { a.world_pan_rate } else { d.world_pan_rate },
+            world_pitch: if pick(9) { a.world_pitch } else { d.world_pitch },
+            jitter_offset_scale: if pick(10) { a.jitter_offset_scale } else { d.jitter_offset_scale },
+            sway_offset_scale: if pick(11) { a.sway_offset_scale } else { d.sway_offset_scale },
+            written: a.written,
+        }
+    }
+
     fn write(&mut self, name: &str, value: GsValue) -> bool {
         use GsValue::{Bool, Float, Vector};
         match (name, value) {
@@ -53,6 +130,9 @@ impl TutorialValues {
             ("VEC_CameraTutorialJitterOffsetScale", Vector(v)) => self.jitter_offset_scale = Vec3::from_array(v),
             ("VEC_CameraTutorialSwayOffsetScale", Vector(v)) => self.sway_offset_scale = Vec3::from_array(v),
             _ => return false,
+        }
+        if let Some(i) = Self::NAMES.iter().position(|n| *n == name) {
+            self.written |= 1 << i;
         }
         true
     }
@@ -75,6 +155,10 @@ impl TutorialValues {
             _ => return None,
         })
     }
+}
+
+fn in_bound(name: &str, v: &[f32]) -> bool {
+    CameraPresets::TABLE.iter().find(|p| p.name == name).is_none_or(|p| v.iter().all(|&x| p.bound.check(x).is_ok()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +196,7 @@ pub struct CameraRing(Vec<Option<Block>>);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Block {
     tutorial: TutorialValues,
+    avalanche_intensity_preset: Option<f32>,
     random: RandomValue,
     random_offset: Vec3,
 }
@@ -121,6 +206,7 @@ pub struct CameraActor {
     pub tutorial: TutorialValues,
     pub camera_type: Option<i32>,
     pub camera_type_writes: u64,
+    pub avalanche_intensity_preset: Option<f32>,
     random: RandomValue,
     pub random_offset: Vec3,
     snapshots: Vec<Option<Block>>,
@@ -137,6 +223,7 @@ impl CameraActor {
             tutorial: TutorialValues::default(),
             camera_type: None,
             camera_type_writes: 0,
+            avalanche_intensity_preset: None,
             random: RandomValue::seeded(local.0),
             random_offset: Vec3::new(0.0, 0.0, 99_999.0),
             snapshots: Vec::new(),
@@ -155,12 +242,23 @@ impl CameraActor {
     }
 
     pub fn write(&mut self, name: &str, value: GsValue) -> bool {
-        if let ("INT_CameraType", GsValue::Int(v)) = (name, value) {
-            self.camera_type = Some(v);
-            self.camera_type_writes += 1;
-            return true;
+        match (name, value) {
+            ("INT_CameraType", GsValue::Int(v)) => {
+                self.camera_type = Some(v);
+                self.camera_type_writes += 1;
+                true
+            }
+            ("FLT_CameraAvalancheIntensityPreset", GsValue::Float(v)) => {
+                self.avalanche_intensity_preset = Some(v);
+                true
+            }
+            _ => self.tutorial.write(name, value),
         }
-        self.tutorial.write(name, value)
+    }
+
+    pub fn avalanche_intensity(&self, p: &CameraPresets) -> f32 {
+        let name = "FLT_CameraAvalancheIntensityPreset";
+        self.avalanche_intensity_preset.filter(|&v| in_bound(name, &[v])).unwrap_or(p.avalanche_intensity_preset)
     }
 
     pub fn read(&self, name: &str) -> Option<GsValue> {
@@ -182,7 +280,12 @@ impl CameraActor {
         if self.snapshots.len() < ring {
             self.snapshots.resize(ring, None);
         }
-        let block = Block { tutorial: self.tutorial, random: self.random, random_offset: self.random_offset };
+        let block = Block {
+            tutorial: self.tutorial,
+            avalanche_intensity_preset: self.avalanche_intensity_preset,
+            random: self.random,
+            random_offset: self.random_offset,
+        };
         if let Some(x) = self.snapshots.get_mut(slot) {
             *x = Some(block);
         }
@@ -190,7 +293,8 @@ impl CameraActor {
 
     pub fn restore(&mut self, slot: usize) {
         if let Some(b) = self.snapshots.get(slot).copied().flatten() {
-            (self.tutorial, self.random, self.random_offset) = (b.tutorial, b.random, b.random_offset);
+            (self.tutorial, self.avalanche_intensity_preset) = (b.tutorial, b.avalanche_intensity_preset);
+            (self.random, self.random_offset) = (b.random, b.random_offset);
         }
     }
 }
@@ -227,10 +331,11 @@ mod tests {
         let kept = (c.random, c.random_offset);
         assert!(c.write("FLT_CameraTutorialWorldPitch", GsValue::Float(-0.2)));
         assert!(c.write("INT_CameraType", GsValue::Int(6)));
+        assert!(c.write("FLT_CameraAvalancheIntensityPreset", GsValue::Float(0.0)));
         c.relay();
         c.restore(3);
         assert_eq!((c.random, c.random_offset), kept);
-        assert_eq!(c.tutorial.world_pitch, -0.7);
+        assert_eq!((c.tutorial.world_pitch, c.tutorial.written, c.avalanche_intensity_preset), (-0.7, 0, None));
         assert_eq!((c.camera_type, c.camera_type_writes), (Some(6), 1));
         c.rebuild();
         assert_eq!((c.camera_type, c.camera_type_writes, c.tutorial), (None, 1, TutorialValues::default()));
@@ -243,5 +348,28 @@ mod tests {
         assert!(!c.write("FLT_NisWindValue", GsValue::Float(1.0)));
         assert!(c.write("VEC_CameraTutorialSwayOffsetScale", GsValue::Vector([0.4, 0.7, 0.4])));
         assert_eq!(c.read("FLT_CameraDistanceTutorial"), Some(GsValue::Float(7.0)));
+    }
+
+    #[test]
+    fn the_camera_fills_unwritten_values_from_its_presets() {
+        let mut c = CameraActor::with_seed(1);
+        let mut p = ssx_assets::content::data::camera::CameraPresets::DISC;
+        (p.distance_tutorial, p.tutorial_world_pitch) = (12.0, -0.3);
+        assert!(c.write("FLT_CameraTutorialWorldPitch", GsValue::Float(-0.5)));
+        let seen = c.tutorial.resolved(&TutorialValues::with_presets(&p));
+        assert_eq!((seen.distance, seen.world_pitch, seen.sway_offset_delay), (12.0, -0.5, 80.0));
+        assert_eq!(c.read("FLT_CameraDistanceTutorial"), Some(GsValue::Float(7.0)));
+        let disc = TutorialValues::with_presets(&ssx_assets::content::data::camera::CameraPresets::DISC);
+        assert_eq!(disc, TutorialValues::default(), "the presets' disc values are the actor's defaults");
+        assert!(c.write("FLT_CameraDistanceTutorial", GsValue::Float(f32::NAN)));
+        assert!(c.write("VEC_CameraTutorialSwayOffsetScale", GsValue::Vector([0.4, 9000.0, 0.4])));
+        let seen = c.tutorial.resolved(&TutorialValues::with_presets(&p));
+        assert_eq!((seen.distance, seen.sway_offset_scale), (12.0, p.tutorial_sway_offset_scale));
+        assert!(matches!(c.read("FLT_CameraDistanceTutorial"), Some(GsValue::Float(v)) if v.is_nan()));
+        assert_eq!(c.avalanche_intensity(&p), 1.0);
+        assert!(c.write("FLT_CameraAvalancheIntensityPreset", GsValue::Float(0.0)));
+        assert_eq!(c.avalanche_intensity(&p), 0.0);
+        assert!(c.write("FLT_CameraAvalancheIntensityPreset", GsValue::Float(4.0)));
+        assert_eq!(c.avalanche_intensity(&p), 1.0, "outside [0, 1]: the preset");
     }
 }

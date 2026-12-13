@@ -80,6 +80,8 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("level", Ty::Opt(&LEVEL)),
             ("slot", Ty::Opt(&SLOT)),
             ("rider", Ty::Opt(&ID)),
+            ("base", Ty::Opt(&ID)),
+            ("stats", Ty::Opt(&Ty::Value)),
         ],
     ),
     (
@@ -245,6 +247,20 @@ fn order(ctx: &Ctx, op: CareerOp, heavy: bool) -> Result<Vec<Ret>, ApiError> {
     super::career::order(ctx, op)
 }
 
+fn stats_of(v: Option<&Arg>) -> Result<Option<Vec<(i64, u8)>>, String> {
+    match v {
+        None | Some(Arg::Nil) => Ok(None),
+        v => {
+            let pairs = records(v, "stats", "ItemStat", MAX_STATS)?;
+            let pairs: Vec<(i64, i64)> = pairs
+                .iter()
+                .map(|s| (field_int(s, "stat").unwrap_or(-1), field_int(s, "value").unwrap_or(0)))
+                .collect();
+            Ok(Some(stats_ok(&pairs)?))
+        }
+    }
+}
+
 fn spec_of(ctx: &Ctx, f: &[(&'static str, Arg)]) -> Result<ItemSpec, String> {
     let name = field_str(f, "name").ok_or("no name")?;
     let id = ssx_content::item::ItemId::new(&ctx.package, name).map_err(|e| format!("name {name:?}: {e}"))?;
@@ -252,17 +268,7 @@ fn spec_of(ctx: &Ctx, f: &[(&'static str, Arg)]) -> Result<ItemSpec, String> {
     let title = field_str(f, "title").ok_or("no title")?.to_string();
     ssx_content::item::check_title(&title)?;
     let rarity = field_int(f, "rarity").ok_or("no rarity")?;
-    let stats = match field(f, "stats") {
-        None | Some(Arg::Nil) => None,
-        v => {
-            let pairs = records(v, "stats", "ItemStat", MAX_STATS)?;
-            let pairs: Vec<(i64, i64)> = pairs
-                .iter()
-                .map(|s| (field_int(s, "stat").unwrap_or(-1), field_int(s, "value").unwrap_or(0)))
-                .collect();
-            Some(stats_ok(&pairs)?)
-        }
-    };
+    let stats = stats_of(field(f, "stats"))?;
     let textures = textures(ctx, field(f, "textures"))?;
     let look = look_spec(ctx, field(f, "look"))?.flatten();
     let level = field_int(f, "level").map(|l| l - 1);
@@ -351,13 +357,17 @@ fn restock(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let max = RESTOCK_PER_KIND * RESTOCK_KINDS as usize;
     let parsed = records(v, "requests", "RestockRequest", max).and_then(|list| {
         list.iter()
-            .map(|r| {
+            .enumerate()
+            .map(|(i, r)| {
+                let at = |e: String| format!("requests[{}]: {e}", i + 1);
                 Ok(RestockRequest {
                     kind: field_int(r, "kind").ok_or("a request without a kind")?,
                     rarity: field_int(r, "rarity").unwrap_or(0),
                     level: field_int(r, "level").map(|l| l - 1),
                     slot: field_int(r, "slot"),
                     rider: rider(r, "rider")?,
+                    base: field_str(r, "base").map(base_id).transpose().map_err(at)?,
+                    stats: stats_of(field(r, "stats")).map_err(at)?,
                 })
             })
             .collect::<Result<Vec<_>, String>>()

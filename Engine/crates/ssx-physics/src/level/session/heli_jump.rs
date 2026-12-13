@@ -87,6 +87,7 @@ pub struct HeliJump {
     pub outro_script: bool,
     pub big_root: PathBuf,
     pub event: String,
+    pub drop: ssx_assets::helicopter::DropRef,
     pub character: String,
     pub intercept: Intercept,
     pub contact: bool,
@@ -96,12 +97,20 @@ pub struct HeliJump {
 }
 
 impl HeliJump {
-    pub fn new(data: Arc<HeliJumpData>, outro_script: bool, big_root: &Path, event: &str, character: &str) -> Self {
+    pub fn new(
+        data: Arc<HeliJumpData>,
+        outro_script: bool,
+        big_root: &Path,
+        event: &str,
+        drop: ssx_assets::helicopter::DropRef,
+        character: &str,
+    ) -> Self {
         Self {
             data,
             outro_script,
             big_root: big_root.to_path_buf(),
             event: event.to_string(),
+            drop,
             character: character.to_string(),
             intercept: Intercept::default(),
             contact: false,
@@ -112,9 +121,11 @@ impl HeliJump {
     }
 
     pub fn read_outro_ahead(&mut self) -> Result<()> {
-        let (root, event, character) = (self.big_root.clone(), self.event.clone(), self.character.clone());
-        self.grab
-            .start("heli-grab-outros", move || crate::outro::prepare_heli_grab(&root, &event, &character).map(Arc::new))
+        let (root, event, drop, character) =
+            (self.big_root.clone(), self.event.clone(), self.drop, self.character.clone());
+        self.grab.start("heli-grab-outros", move || {
+            crate::outro::prepare_heli_grab(&root, &event, drop, &character).map(Arc::new)
+        })
     }
 
     pub fn restart(&mut self) {
@@ -191,9 +202,9 @@ impl HeliJump {
         {
             use crate::outro::{game_mode, track_end_reaction};
             let reaction = ev.built.as_ref().and_then(|r| track_end_reaction(game_mode(&self.event), r));
-            let outros = self
-                .grab
-                .take(|| crate::outro::prepare_heli_grab(&self.big_root, &self.event, &self.character).map(Arc::new))?;
+            let outros = self.grab.take(|| {
+                crate::outro::prepare_heli_grab(&self.big_root, &self.event, self.drop, &self.character).map(Arc::new)
+            })?;
             let assets =
                 outros.get(reaction).with_context(|| format!("no heli grab outro for reaction {reaction:?}"))?;
             let mut r = crate::outro::start_at(w, assets.clone(), END_LOCATION, s.level_start)?;

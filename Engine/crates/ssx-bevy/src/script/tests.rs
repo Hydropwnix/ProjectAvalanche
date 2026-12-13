@@ -169,11 +169,13 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
         audio: None,
         fe_audio: None,
         content: &content,
+        song_card: None,
+        menu_keys: None,
     };
     let orders = Orders {
         draws: Some(vec![("p".into(), Draw::Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0, colour: 0xFF00_00FF })]),
         sounds: vec![SoundOrder { package: "p".into(), id: id("ssx:sound/hud/gate"), position: None }],
-        camera: Some(CameraOrder::Rider(7)),
+        camera: Some(CameraOrder::Rider { key: 7, view: false }),
         fade: Some(FadeOrder { fade_in: false, seconds: 0.0, colour: 0xFF00_0000 }),
         hud: vec![HudOrder { package: "p".into(), title: "T".into(), text: "M".into(), seconds: 5.0 }],
         ..Orders::default()
@@ -197,6 +199,22 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
     assert!(!carries_orders(true, 0, 1));
     assert!(!carries_orders(false, 1, 1));
     assert!(carries_orders(true, 1, 1));
+}
+
+#[test]
+fn the_camera_leaves_a_rider_the_game_stops_showing_without_the_view_class() {
+    use ssx_script::host::game::{CameraOrder, Orders};
+    let mut v = ssx_ui::game::values::UiValues::default();
+    let place = || orders::MusicPlace { big_root: "no-disc".into(), scope: None };
+    for view in [false, true] {
+        let mut state = orders::OrderState::default();
+        let o = Orders { camera: Some(CameraOrder::Rider { key: 7, view }), ..Orders::default() };
+        state.take(o, &mut v, None, place());
+        state.follow_shown(|k| k == 7);
+        assert_eq!(state.follows(), Some(7), "shown: followed");
+        state.follow_shown(|_| false);
+        assert_eq!(state.follows(), if view { Some(7) } else { None }, "view {view}");
+    }
 }
 
 #[test]

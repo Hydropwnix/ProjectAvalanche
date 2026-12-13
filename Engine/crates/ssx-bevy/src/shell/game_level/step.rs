@@ -161,25 +161,15 @@ pub(super) fn feed_step(
     if let Some(g) = &ride.session.geotags {
         for ev in &g.events {
             if let ssx_physics::session::geotags::GeotagEvent::Collected { id, value, .. } = ev {
-                let row = l.geotag_rows.iter().find(|r| r.id == *id);
-                let paid = match (row, ui.fe.as_mut()) {
-                    (Some(row), Some(fe)) => {
-                        let paid = fe.profile.collect_geotag(g.data.track_key, row);
-                        if paid.is_some() {
-                            let collected = fe.profile.collected_geotags.len();
-                            ssx_ui::game::fe::notify::post_geotag(
-                                fe,
-                                &mut ui.loc,
-                                *value,
-                                collected,
-                                g.data.disc_total,
-                            );
-                        }
-                        paid
-                    }
-                    _ => None,
-                };
-                info!("level: geotag {id} picked up ({value} credits): paid {paid:?}");
+                let paid =
+                    l.geotag_rows.iter().find(|r| r.id == *id).and_then(|row| {
+                        ssx_ui::game::ride::geotag_collected(ui, g.data.track_key, row, g.data.disc_total)
+                    });
+                info!(
+                    "level: geotag {id} picked up ({value} credits): paid {paid:?}, USER_bank {}, GEOCACHE_ResultList {:?}",
+                    ui.values.int(0x228),
+                    ui.values.ints(ssx_ui::game::values::id::GEOCACHE_RESULT_LIST)
+                );
             }
         }
     }
@@ -187,13 +177,14 @@ pub(super) fn feed_step(
         && let Some(r) = &ride.session.event.result
     {
         info!(
-            "level: results at {:.2} s: time {} ms, points {}, place {:?}, medal {:?}, failed {}",
+            "level: results at {:.2} s: time {} ms, points {}, place {:?}, medal {:?}, failed {}, step {}",
             ride.seconds(),
             r.time_ms,
             r.points,
             r.rank.map(|k| k + 1),
             r.medal,
-            r.failed
+            r.failed,
+            ride.steps
         );
         l.result = Some(r.clone());
     }
@@ -208,6 +199,7 @@ pub(super) fn feed_step(
             r.points,
             l.rival_values.len()
         );
+        ride.session.results_job.queue();
         l.result = Some(r);
     }
     let events = ride.session.tutorial.as_mut().map_or_else(Vec::new, |t| t.take_events());

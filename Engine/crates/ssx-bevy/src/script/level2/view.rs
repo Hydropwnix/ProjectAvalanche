@@ -68,7 +68,7 @@ impl Views {
             LiveId::Generated { package, name } => {
                 self.pictures.get(&(package.clone(), name.clone())).map(|(_, p)| LiveImage::Picture(p.clone()))
             }
-            LiveId::User { package, name } => self.users.resolve(package, name).map(LiveImage::Picture),
+            LiveId::User { package, kind, name } => self.users.resolve(package, *kind, name).map(LiveImage::Picture),
         }
     }
 }

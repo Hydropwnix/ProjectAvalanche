@@ -18,7 +18,7 @@ use ssx_assets::postfx_topogrid::{TopogridParams, can_run, runs};
 
 use super::GamePostCamera;
 
-pub const GRID_TEXTURE: &str = "postfx_pulse_grid";
+pub use ssx_assets::texture_slots::TOPOGRID_TEXTURE as GRID_TEXTURE;
 
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct TopogridUniform {

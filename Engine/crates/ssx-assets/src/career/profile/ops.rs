@@ -1,8 +1,9 @@
 use std::fmt;
 
-use super::{Profile, RIDER_UNLOCK_STATS, RiderStats, Rules, level_purchase_tables, update_rider_level};
+use super::{Profile, RIDER_UNLOCK_STATS, RiderStats};
 use crate::career::CareerDb;
 
+mod levels;
 #[cfg(test)]
 mod tests;
 
@@ -13,8 +14,8 @@ pub enum CareerError {
     UnknownRider(u32),
     XpOverflow { rider: u32, xp: i64, amount: i64 },
     XpNotRaised { rider: u32, xp: i64, wanted: i64 },
+    XpOutOfRange(i64),
     LevelOutOfRange { level: i64, top: i64 },
-    LevelNotRaised { rider: u32, level: i64, wanted: i64 },
     LevelUnreachable { level: i64, reached: i64 },
     UnknownItem(u32),
     AlreadyOwned(u32),
@@ -43,12 +44,13 @@ impl CareerError {
                 format!("rider {}: {xp} + {amount} XP would pass 2147483647", n(*rider))
             }
             Self::XpNotRaised { rider, xp, wanted } => {
-                format!("rider {}: XP only grows ({xp} now, {wanted} asked)", n(*rider))
+                format!(
+                    "rider {}: an add of XP is 0 or more ({xp} now, {wanted} asked; setRiderXp lowers it)",
+                    n(*rider)
+                )
             }
+            Self::XpOutOfRange(v) => format!("XP {v} is outside 0 to 2147483647"),
             Self::LevelOutOfRange { level, top } => format!("level {level} is outside 1 to {top}"),
-            Self::LevelNotRaised { rider, level, wanted } => {
-                format!("rider {}: a level only grows ({level} now, {wanted} asked)", n(*rider))
-            }
             Self::LevelUnreachable { level, reached } => {
                 format!("level {level} cannot be reached: the levels end at {reached}")
             }
@@ -153,62 +155,6 @@ impl Profile {
         }
         s.money_earned = xp + amount;
         Ok(s.money_earned)
-    }
-
-    pub fn package_set_rider_xp(&mut self, db: &CareerDb, rider: u32, value: i64) -> Result<i64, CareerError> {
-        let key = self.package_rider(db, rider)?;
-        let xp = self.rider_row(db, key).money_earned;
-        if value < xp {
-            return Err(CareerError::XpNotRaised { rider: key, xp, wanted: value });
-        }
-        self.package_add_rider_xp(db, key, value - xp)
-    }
-}
-
-const LEVEL_STEPS: usize = 64;
-
-impl Profile {
-    pub fn package_set_rider_level(
-        &mut self,
-        db: &CareerDb,
-        rules: &Rules,
-        rider: u32,
-        level: i64,
-    ) -> Result<i64, CareerError> {
-        let (thr, prices) = (&rules.level_thresholds, &rules.level_prices);
-        let top = thr.len() as i64;
-        if !(1..=top).contains(&level) {
-            return Err(CareerError::LevelOutOfRange { level, top });
-        }
-        let rider = self.package_rider(db, rider)?;
-        let mut s = self.rider_row(db, rider).clone();
-        let now = update_rider_level(&mut s.clone(), thr, prices).0 + 1;
-        if level < now {
-            return Err(CareerError::LevelNotRaised { rider, level: now, wanted: level });
-        }
-        for _ in 0..LEVEL_STEPS {
-            let index = update_rider_level(&mut s, thr, prices).0;
-            if index + 1 >= level {
-                self.riders.insert(rider, s);
-                return Ok(self.riders[&rider].money_earned);
-            }
-            if let Some((next, _price)) = level_purchase_tables(&s, thr, prices) {
-                let previous = next.checked_sub(2).and_then(|i| usize::try_from(i).ok()).and_then(|i| thr.get(i));
-                s.max_purchased_level = next;
-                s.next_level_offset = s.money_earned - previous.copied().unwrap_or(0);
-                continue;
-            }
-            let row = super::level_row(&s, thr, prices, usize::try_from(index).unwrap_or(0));
-            let need = row.hi.saturating_add(1).saturating_sub(s.money_earned);
-            if row.stop || need <= 0 {
-                break;
-            }
-            if s.money_earned.saturating_add(need) > i64::from(i32::MAX) {
-                return Err(CareerError::XpOverflow { rider, xp: s.money_earned, amount: need });
-            }
-            s.money_earned += need;
-        }
-        Err(CareerError::LevelUnreachable { level, reached: update_rider_level(&mut s, thr, prices).0 + 1 })
     }
 
     pub fn package_grant(&mut self, db: &CareerDb, key: u32) -> Result<Granted, CareerError> {

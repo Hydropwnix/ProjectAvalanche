@@ -61,6 +61,63 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind, enabled: bool) -> Response {
     response
 }
 
+pub fn check_box(ui: &Ui, rect: Rect, on: bool, dim: bool) -> Rect {
+    let ppp = ui.pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let r = Rect::from_min_size(pos2(snap(rect.left()), snap(rect.center().y - 8.0)), vec2(16.0, 16.0));
+    let points = shapes::chamfered(r, Cut::default());
+    let alpha = if dim { 0.42 } else { 1.0 };
+    shapes::fill(ui.painter(), &points, if on { theme::CYAN } else { theme::W_REST });
+    shapes::outline(
+        ui.painter(),
+        &points,
+        1.0 / ppp,
+        (if on { theme::CYAN } else { theme::TEXT_DIM }).gamma_multiply(alpha),
+    );
+    if on {
+        let c = r.center();
+        let tick = vec![pos2(c.x - 4.0, c.y), pos2(c.x - 1.0, c.y + 3.0), pos2(c.x + 4.5, c.y - 3.5)];
+        ui.painter().add(egui::Shape::line(tick, egui::Stroke::new(1.8, theme::NIGHT)));
+    }
+    r
+}
+
+pub fn check(ui: &mut Ui, id: Id, label: &str, on: &mut bool, enabled: bool) -> Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, id, sense);
+    if response.clicked() {
+        if !response.has_focus() {
+            response.request_focus();
+        }
+        *on = !*on;
+    }
+    let ppp = ui.pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let r =
+        Rect::from_min_max(pos2(snap(rect.left()), snap(rect.top())), pos2(snap(rect.right()), snap(rect.bottom())));
+    let points = shapes::chamfered(r, Cut::default());
+    if response.has_focus() {
+        shapes::glow(ui.painter(), &points, 10.0, theme::CYAN.gamma_multiply(0.35));
+        shapes::fill(ui.painter(), &points, theme::W_HOVER);
+        shapes::outline(ui.painter(), &points, 1.0 / ppp, theme::CYAN);
+    } else if response.hovered() && enabled {
+        shapes::fill(ui.painter(), &points, theme::W_HOVER.gamma_multiply(0.45));
+    }
+    let box_at = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 8.0), vec2(16.0, 16.0));
+    check_box(ui, box_at, *on, !enabled);
+    let colour = match (enabled, *on) {
+        (false, _) => theme::TEXT_DIM,
+        (true, true) => theme::TEXT,
+        (true, false) => theme::TEXT_SOFT,
+    };
+    let style = Style::new(Face::Text, size::WIDGET, colour);
+    let left = box_at.right() + 10.0;
+    let galley = text::layout(ui.painter(), &shown(label), &style, Fit::Cut(rect.right() - 4.0 - left));
+    text::paint(ui.painter(), pos2(left, rect.center().y + size::WIDGET * theme::CAP_HEIGHT / 2.0), galley);
+    response
+}
+
 pub struct Question<'a> {
     pub title: &'a str,
     pub text: &'a str,
@@ -75,8 +132,28 @@ struct Asked {
 }
 
 const QUESTION_WIDTH: f32 = 520.0;
+const QUESTION_MARGIN: f32 = 10.0;
+const QUESTION_GAP: f32 = 16.0;
 
 pub fn question(ctx: &egui::Context, id: Id, asked: Option<Question<'_>>) -> Option<bool> {
+    ask(ctx, id, asked, None::<fn(&mut Ui) -> Vec<Id>>)
+}
+
+pub fn question_with(
+    ctx: &egui::Context,
+    id: Id,
+    asked: Option<Question<'_>>,
+    body: impl FnOnce(&mut Ui) -> Vec<Id>,
+) -> Option<bool> {
+    ask(ctx, id, asked, Some(body))
+}
+
+fn ask(
+    ctx: &egui::Context,
+    id: Id,
+    asked: Option<Question<'_>>,
+    body: Option<impl FnOnce(&mut Ui) -> Vec<Id>>,
+) -> Option<bool> {
     let state = id.with("asked");
     let Some(asked) = asked else {
         if ctx.memory(|m| m.top_modal_layer().is_none())
@@ -86,29 +163,51 @@ pub fn question(ctx: &egui::Context, id: Id, asked: Option<Question<'_>>) -> Opt
         }
         return None;
     };
-    let frame = egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0, theme::WARN)).inner_margin(10.0);
+    let stroke = egui::Stroke::new(1.0, theme::WARN);
+    let frame = egui::Frame::new().fill(theme::PANEL).stroke(stroke).inner_margin(QUESTION_MARGIN);
     let modal = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
         ui.set_width(QUESTION_WIDTH);
         ui.label(RichText::new(shown(asked.title)).font(Face::Title.id(size::TEXT)).color(theme::WARN));
         paragraph(ui, &shown(asked.text));
+        let spacing = ui.spacing().item_spacing.y;
+        let room = ctx.content_rect().height()
+            - 2.0 * (QUESTION_GAP + QUESTION_MARGIN + stroke.width + spacing)
+            - ui.min_rect().height()
+            - BUTTON_H;
         ui.push_id(asked.yes, |ui| {
+            let own = body.map_or_else(Vec::new, |body| {
+                let area = egui::ScrollArea::vertical().id_salt("body").max_height(room.max(BUTTON_H));
+                let out = area.auto_shrink([false, true]).animated(false).show(ui, |ui| {
+                    let own = body(ui);
+                    if super::panel::focus_in_view(ui) {
+                        ui.ctx().request_discard("a question's control moved into view");
+                    }
+                    own
+                });
+                let view = out.inner_rect;
+                let above = out.state.offset.y > 0.5;
+                let below = out.state.offset.y + view.height() < out.content_size.y - 0.5;
+                super::panel::soft_edges(ui.painter(), view, above, below, theme::PANEL);
+                out.inner
+            });
             ui.horizontal(|ui| {
                 let yes = button(ui, asked.yes, Kind::Primary, asked.yes_enabled);
                 let cancel = button(ui, "Cancel", Kind::Plain, true);
                 let answer = if yes.clicked() { Some(true) } else { cancel.clicked().then_some(false) };
-                (answer, [yes.id, cancel.id])
+                (answer, [yes.id, cancel.id], own)
             })
             .inner
         })
         .inner
     });
-    let (mut answer, [yes, cancel]) = modal.inner;
-    if answer.is_none() && modal.should_close() {
+    let close = modal.should_close();
+    let (mut answer, [yes, cancel], own) = modal.inner;
+    if answer.is_none() && close {
         answer = Some(false);
     }
     let focused = ctx.memory(|m| m.focused());
     match answer {
-        None if focused != Some(yes) && focused != Some(cancel) => {
+        None if focused != Some(yes) && focused != Some(cancel) && !focused.is_some_and(|f| own.contains(&f)) => {
             ctx.data_mut(|d| _ = d.get_temp_mut_or_insert_with(state, || Asked { opener: focused, cancelled: false }));
             ctx.memory_mut(|m| m.request_focus(cancel));
             ctx.request_discard("the keyboard's focus left the question");

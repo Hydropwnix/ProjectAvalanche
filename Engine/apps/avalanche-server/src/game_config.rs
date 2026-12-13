@@ -277,6 +277,49 @@ fn parse_game(
     Ok(GameConfig { spec, capacity, rounds })
 }
 
+pub fn script_instance(
+    mode: &str,
+    levels: &[String],
+    capacity: Option<u16>,
+    gamemode: Option<&str>,
+) -> Result<GameConfig, String> {
+    let at = |_: Range<usize>, message: String| ConfigError::At {
+        path: std::path::PathBuf::from("createInstance"),
+        line: 0,
+        column: 0,
+        message,
+    };
+    let (drop, map, rotation) = match levels {
+        [one] if one.contains(':') => (None, Some(Spanned::new(0..0, one.clone())), None),
+        [one] => (Some(Spanned::new(0..0, one.clone())), None, None),
+        many => {
+            let list = many.iter().map(|l| Spanned::new(0..0, toml::Value::String(l.clone()))).collect();
+            (None, None, Some(Spanned::new(0..0, list)))
+        }
+    };
+    let raw = RawGame {
+        drop,
+        map,
+        rotation,
+        mode: Some(Spanned::new(0..0, mode.to_string())),
+        gamemode: gamemode.map(|g| Spanned::new(0..0, g.to_string())),
+        rewinds: None,
+        ghosts: None,
+        ghost_style: None,
+        capacity: capacity.map(|c| Spanned::new(0..0, i64::from(c))),
+        min_players: None,
+        lobby_wait: None,
+        load_timeout: None,
+        countdown: None,
+        round_limit: None,
+        results_time: None,
+    };
+    parse_game(raw, 0..0, true, &at).map_err(|e| match e {
+        ConfigError::At { message, .. } => message,
+        e => e.to_string(),
+    })
+}
+
 pub type DropPlace = (String, Option<Range<usize>>);
 
 pub fn drop_places(text: &str) -> Option<Vec<Vec<DropPlace>>> {

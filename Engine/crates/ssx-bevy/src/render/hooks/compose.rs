@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use bevy::asset::AssetId;
 use bevy::shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ValidateShader};
 use naga::valid::ModuleInfo;
-use ssx_content::shader::{Accepted, HookFamily, INTERFACE_TYPES, Limits, check_composed, composed_source};
+use ssx_content::shader::{
+    Accepted, HookFamily, INTERFACE_TYPES, Limits, SURFACE_TYPES, check_composed, composed_source,
+};
 use wesl::mangler::{EscapeMangler, Mangler};
 use wesl::syntax::{ModulePath, PathOrigin};
 
@@ -28,6 +30,19 @@ pub fn entries(family: HookFamily) -> &'static [(&'static str, Kind)] {
             ("rider/character_gbuffer.wesl", Kind::ShadowPrepass),
             ("rider/character_gbuffer.wesl", Kind::CameraPrepass),
         ],
+        HookFamily::Terrain => &[
+            ("render/terrain/terrain.wesl", Kind::MainFragment),
+            ("render/terrain/terrain_normal.wesl", Kind::ShadowPrepass),
+            ("render/terrain/terrain_normal.wesl", Kind::CameraPrepass),
+        ],
+        HookFamily::Midground => &[("render/sky/midground/midground.wesl", Kind::Own)],
+        HookFamily::Particles => &[("particles/render/particles.wesl", Kind::Own)],
+        HookFamily::Post => &[("render/post/post_final.wesl", Kind::Own)],
+        HookFamily::Ui => &[("ui/gpu/ui_fill.wesl", Kind::Own)],
+        HookFamily::Ghost => &[("rider/ghost/ghost.wesl", Kind::MainFragment)],
+        HookFamily::Geotag => &[("render/geotag/geotag.wesl", Kind::MainFragment)],
+        HookFamily::Ribbon => &[("render/ribbon/ribbon.wesl", Kind::MainVertex)],
+        HookFamily::Globe => &[("ui/globe/render/globe.wesl", Kind::Own)],
     }
 }
 
@@ -36,7 +51,16 @@ fn entry_hooks(entry: &str) -> &'static [&'static str] {
         "render/objects/object.wesl"
         | "render/objects/object_gbuffer.wesl"
         | "rider/character.wesl"
-        | "rider/character_gbuffer.wesl" => &["surface"],
+        | "rider/character_gbuffer.wesl"
+        | "render/terrain/terrain.wesl"
+        | "render/terrain/terrain_normal.wesl"
+        | "particles/render/particles.wesl"
+        | "render/post/post_final.wesl"
+        | "ui/gpu/ui_fill.wesl"
+        | "rider/ghost/ghost.wesl"
+        | "render/geotag/geotag.wesl"
+        | "render/ribbon/ribbon.wesl"
+        | "ui/globe/render/globe.wesl" => &["surface"],
         "render/lighting/game_vertex.wesl" | "render/objects/object_prepass.wesl" => &["vertex_offset"],
         _ => &["surface", "vertex_offset"],
     }
@@ -48,6 +72,14 @@ pub fn hook_flags(accepted: &Accepted) -> Vec<ShaderDefVal> {
         .filter(|(_, on)| *on)
         .map(|(f, _)| sets::flag(f))
         .collect()
+}
+
+pub fn included_entry(entry: &str) -> Option<&'static str> {
+    match entry {
+        crate::ui::gpu::HOOK_ENTRY => Some(crate::ui::gpu::FILL_SOURCE),
+        crate::ui::globe::render::HOOK_ENTRY => Some(crate::ui::globe::render::GLOBE_SOURCE),
+        _ => None,
+    }
 }
 
 pub fn def_key(defs: &[ShaderDefVal]) -> String {
@@ -65,7 +97,7 @@ pub fn def_key(defs: &[ShaderDefVal]) -> String {
     parts.join(" ")
 }
 
-fn module_path_of(asset_path: &str) -> ModulePath {
+pub(super) fn module_path_of(asset_path: &str) -> ModulePath {
     let path = asset_path.trim_start_matches("embedded://");
     let path = path.strip_suffix(".wesl").unwrap_or(path);
     let mut parts = path.split('/').filter(|p| !p.is_empty()).map(str::to_string);
@@ -91,6 +123,15 @@ pub fn hook_imports(family: HookFamily) -> &'static [(&'static str, &'static [&'
             ("package::rider::hook_types", &["SurfaceIn", "Surface", "Look"]),
             ("package::render::objects::hook_types", &["VertexIn"]),
         ],
+        HookFamily::Terrain => &[("package::render::terrain::hook_types", &SURFACE_TYPES)],
+        HookFamily::Midground => &[("package::render::sky::midground::hook_types", &INTERFACE_TYPES)],
+        HookFamily::Particles => &[("package::particles::render::hook_types", &SURFACE_TYPES)],
+        HookFamily::Post => &[("package::render::post::hook_types", &SURFACE_TYPES)],
+        HookFamily::Ui => &[("package::ui::gpu::hook_types", &SURFACE_TYPES)],
+        HookFamily::Ghost => &[("package::rider::ghost::hook_types", &SURFACE_TYPES)],
+        HookFamily::Geotag => &[("package::render::geotag::hook_types", &SURFACE_TYPES)],
+        HookFamily::Ribbon => &[("package::render::ribbon::hook_types", &SURFACE_TYPES)],
+        HookFamily::Globe => &[("package::ui::globe::render::hook_types", &SURFACE_TYPES)],
     }
 }
 
@@ -203,6 +244,30 @@ pub fn module_bindings_fit(kind: Kind, module: &naga::Module) -> Result<(), Stri
     Ok(())
 }
 
+#[derive(Clone, Debug)]
+pub enum ComposeError {
+    ImportNotLoaded,
+    Failed(String),
+}
+
+impl ComposeError {
+    fn key(&self) -> String {
+        match self {
+            ComposeError::ImportNotLoaded => ComposeError::ImportNotLoaded.to_string(),
+            ComposeError::Failed(report) => error_key(report),
+        }
+    }
+}
+
+impl std::fmt::Display for ComposeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ComposeError::ImportNotLoaded => f.write_str("a module it imports is not among the shaders"),
+            ComposeError::Failed(report) => f.write_str(report),
+        }
+    }
+}
+
 pub struct Composer {
     cache: ShaderCache<String, ()>,
     shaders: HashMap<String, (AssetId<Shader>, Shader)>,
@@ -221,9 +286,16 @@ impl Composer {
         Composer { cache, shaders: by_path }
     }
 
-    pub fn compose(&mut self, path: &str, defs: &[ShaderDefVal]) -> Result<String, String> {
-        let (id, shader) = self.shaders.get(path).ok_or_else(|| format!("{path}: not a registered shader"))?.clone();
-        let out = self.cache.get(0, id, defs).map(|wgsl| wgsl.as_ref().clone()).map_err(|e| e.to_string());
+    pub fn compose(&mut self, path: &str, defs: &[ShaderDefVal]) -> Result<String, ComposeError> {
+        let (id, shader) = self
+            .shaders
+            .get(path)
+            .ok_or_else(|| ComposeError::Failed(format!("{path}: not a registered shader")))?
+            .clone();
+        let out = self.cache.get(0, id, defs).map(|wgsl| wgsl.as_ref().clone()).map_err(|e| match e {
+            ShaderCacheError::ShaderImportNotYetAvailable => ComposeError::ImportNotLoaded,
+            e => ComposeError::Failed(e.to_string()),
+        });
         self.cache.set_shader(id, shader);
         out
     }
@@ -234,6 +306,16 @@ pub enum Scope {
     Full,
     Mesh { always: BTreeSet<&'static str>, optional: BTreeSet<&'static str> },
     Exact(Vec<(String, Vec<ShaderDefVal>)>),
+    Listed(Vec<(String, Vec<ShaderDefVal>)>),
+}
+
+impl Scope {
+    fn listed(&self) -> Option<&[(String, Vec<ShaderDefVal>)]> {
+        match self {
+            Scope::Exact(w) | Scope::Listed(w) => Some(w),
+            _ => None,
+        }
+    }
 }
 
 fn module_flags(path: &str, sources: &BTreeMap<String, String>) -> BTreeSet<String> {
@@ -264,6 +346,12 @@ pub struct CheckStats {
     pub admitted: Vec<(String, String)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct CheckFailure {
+    pub messages: Vec<String>,
+    pub import_not_loaded: bool,
+}
+
 pub fn error_key(error: &str) -> String {
     error
         .lines()
@@ -277,26 +365,28 @@ pub fn error_key(error: &str) -> String {
 
 pub fn check_variant(
     composer: &mut Composer,
-    family: HookFamily,
     hash: u64,
     accepted: &Accepted,
     sources: &BTreeMap<String, String>,
     caps: &DeviceCaps,
     scope: &Scope,
-) -> Result<CheckStats, Vec<String>> {
+    progress: &mut dyn FnMut(usize),
+) -> Result<CheckStats, CheckFailure> {
+    let family = accepted.family;
     let mut stats = CheckStats::default();
     let mut failures = Vec::new();
+    let mut import_not_loaded = false;
     let mut validated: HashMap<u64, Result<(), String>> = HashMap::new();
     let hook_defs = hook_flags(accepted);
     let item = hook_item(family, hash);
     let limits = Limits::default();
     for (index, (entry, kind)) in entries(family).iter().enumerate() {
-        if let Scope::Exact(wanted) = scope
+        if let Some(wanted) = scope.listed()
             && !wanted.iter().any(|(e, _)| e == entry)
         {
             continue;
         }
-        if matches!(scope, Scope::Exact(_)) && entries(family).iter().position(|(e, _)| e == entry) != Some(index) {
+        if scope.listed().is_some() && entries(family).iter().position(|(e, _)| e == entry) != Some(index) {
             continue;
         }
         let own = format!("{}/{entry}", sets::CRATE);
@@ -317,9 +407,9 @@ pub fn check_variant(
         let combos = 1u64 << module.dims.len();
         let compressed: &[bool] = if module.vertex_input { &[false, true] } else { &[false] };
         let mut sets_of = Vec::new();
-        let exact: Vec<Vec<ShaderDefVal>> = match scope {
-            Scope::Exact(wanted) => wanted.iter().filter(|(e, _)| e == entry).map(|(_, d)| d.clone()).collect(),
-            _ => Vec::new(),
+        let exact: Vec<Vec<ShaderDefVal>> = match scope.listed() {
+            Some(wanted) => wanted.iter().filter(|(e, _)| e == entry).map(|(_, d)| d.clone()).collect(),
+            None => Vec::new(),
         };
         for bits in (0..combos).filter(|_| exact.is_empty()) {
             for &c in compressed {
@@ -359,13 +449,14 @@ pub fn check_variant(
         let mut found: BTreeSet<&str> = BTreeSet::new();
         for defs in all {
             stats.sets += 1;
+            progress(stats.sets);
             let result = composer.compose(&path, &defs).and_then(|wgsl| {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 wgsl.hash(&mut h);
                 let key = h.finish();
                 if let Some(known) = validated.get(&key) {
-                    return known.clone();
+                    return known.clone().map_err(ComposeError::Failed);
                 }
                 stats.validated += 1;
                 let r = parse_validated(&wgsl, caps).and_then(|(module, info)| {
@@ -386,24 +477,32 @@ pub fn check_variant(
                     Ok(())
                 });
                 validated.insert(key, r.clone());
-                r
+                r.map_err(ComposeError::Failed)
             });
             if result.is_ok() {
                 stats.admitted.push((entry.to_string(), def_key(&defs)));
             }
             let Err(e) = result else { continue };
-            let key = error_key(&e);
+            import_not_loaded |= matches!(e, ComposeError::ImportNotLoaded);
+            let key = e.key();
             let bevy_too = sets::counterpart(*kind).is_some_and(|c| {
                 composer
                     .compose(c, &defs)
-                    .and_then(|wgsl| validate(&wgsl, caps))
+                    .and_then(|wgsl| validate(&wgsl, caps).map_err(ComposeError::Failed))
                     .err()
-                    .is_some_and(|b| error_key(&b) == key)
+                    .is_some_and(|b| b.key() == key)
             });
             if bevy_too {
                 stats.bevy_too += 1;
-            } else if failures.len() < 4 {
-                failures.push(format!("{entry} [{}] {}: {}", caps.name, sets::describe(&defs), summary(&e)));
+                continue;
+            }
+            if failures.len() < 4 {
+                failures.push(format!(
+                    "{entry} [{}] {}: {}",
+                    caps.name,
+                    sets::describe(&defs),
+                    summary(&e.to_string())
+                ));
             }
         }
         if !matches!(scope, Scope::Exact(_)) {
@@ -412,7 +511,7 @@ pub fn check_variant(
             }
         }
     }
-    if failures.is_empty() { Ok(stats) } else { Err(failures) }
+    if failures.is_empty() { Ok(stats) } else { Err(CheckFailure { messages: failures, import_not_loaded }) }
 }
 
 fn summary(report: &str) -> String {

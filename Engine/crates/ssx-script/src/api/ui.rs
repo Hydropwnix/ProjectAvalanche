@@ -1,8 +1,11 @@
+mod provider;
+
 use mlua::{Function, Lua};
 
 use super::{ApiError, Args, Ctx, Need, Param, Ret, Sides, Spec, Ty};
 use crate::host::game::ui::{GLOBE_LEVELS, PAD_INPUTS, PAD_KINDS, PackageMenu, parse};
 use crate::host::game::{record, text};
+use crate::value::NetValue;
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
     Spec { name, sides: Sides::Client, api: 2, params, rest: None, returns, needs: Need::None, call }
@@ -22,10 +25,52 @@ pub static SPECS: &[Spec] = &[
     spec("ui.refresh", &[], B, refresh),
     spec("ui.getPad", &[], &[Ty::Record("PadState")], get_pad),
     spec("ui.getGlobe", &[], &[Ty::Opt(&Ty::Enum(GLOBE_LEVELS))], get_globe),
+    Spec {
+        needs: Need::Player,
+        ..spec(
+            "ui.provider",
+            &[p("name", NAME), p("handlers", Ty::Opt(&Ty::Record("UiProviderHandlers")))],
+            OK,
+            provider::provider,
+        )
+    },
+    Spec {
+        needs: Need::Player,
+        ..spec("ui.publish", &[p("name", NAME), p("dp", DP), p("value", Ty::Value)], OK, provider::publish)
+    },
+    Spec { needs: Need::Player, ..spec("ui.raise", &[p("name", NAME), p("event", EVENT)], OK, provider::raise) },
 ];
 
-pub const RECORDS: &[(&str, &[(&str, Ty)])] =
-    &[("PadState", &[("input", Ty::Enum(PAD_INPUTS)), ("kind", Ty::Enum(PAD_KINDS))])];
+const NAME: Ty = Ty::Str { max: ssx_content::ui::flow::script::caps::NAME };
+const DP: Ty = Ty::Str { max: ssx_content::ui::flow::caps::NAME };
+const EVENT: Ty = Ty::Str { max: ssx_content::ui::flow::caps::NAME };
+const OK: &[Ty] = &[Ty::Opt(&Ty::Bool), Ty::Opt(&Ty::Str { max: provider::MAX_REASON })];
+
+pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
+    (
+        "PadState",
+        &[
+            ("input", Ty::Enum(PAD_INPUTS)),
+            ("kind", Ty::Enum(PAD_KINDS)),
+            ("sticks", Ty::Opt(&Ty::Record("PadSticks"))),
+            ("triggers", Ty::Opt(&Ty::Record("PadTriggers"))),
+        ],
+    ),
+    ("PadSticks", &[("left", Ty::Record("StickAxes")), ("right", Ty::Record("StickAxes"))]),
+    ("StickAxes", &[("x", AXIS), ("y", AXIS)]),
+    ("PadTriggers", &[("left", TRIGGER), ("right", TRIGGER)]),
+    (
+        "UiProviderHandlers",
+        &[
+            ("action", Ty::Opt(&Ty::Function)),
+            ("activate", Ty::Opt(&Ty::Function)),
+            ("deactivate", Ty::Opt(&Ty::Function)),
+        ],
+    ),
+];
+
+const AXIS: Ty = Ty::Number { min: -1.0, max: 1.0 };
+const TRIGGER: Ty = Ty::Number { min: 0.0, max: 1.0 };
 
 fn menu(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let host = ctx.host()?;
@@ -86,9 +131,25 @@ fn refresh(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
 
 fn get_pad(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
     let host = ctx.host()?;
-    let w = host.lock();
+    let mut w = host.lock();
     let pad = w.game.frame.ui.pad;
-    Ok(vec![Ret::Value(record(vec![("input", Some(text(pad.input))), ("kind", Some(text(pad.kind)))]))])
+    let axes = match w.game.frame.pad_axes {
+        Some(a) if !ctx.server => {
+            w.game.reads.take(&ctx.package, false)?;
+            Some(a)
+        }
+        _ => None,
+    };
+    let n = |v: f32| Some(NetValue::Number(f64::from(v)));
+    let stick = |s: [f32; 2]| record(vec![("x", n(s[0])), ("y", n(s[1]))]);
+    let sticks = axes.map(|a| record(vec![("left", Some(stick(a.left))), ("right", Some(stick(a.right)))]));
+    let triggers = axes.map(|a| record(vec![("left", n(a.triggers[0])), ("right", n(a.triggers[1]))]));
+    Ok(vec![Ret::Value(record(vec![
+        ("input", Some(text(pad.input))),
+        ("kind", Some(text(pad.kind))),
+        ("sticks", sticks),
+        ("triggers", triggers),
+    ]))])
 }
 
 fn get_globe(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {

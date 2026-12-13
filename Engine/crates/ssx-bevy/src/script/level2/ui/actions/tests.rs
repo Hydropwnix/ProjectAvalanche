@@ -53,7 +53,7 @@ fn the_players_bindings_come_first_then_the_suggestions_in_order() {
 }
 
 fn gate(open: bool) -> Gate {
-    Gate { riding: open, hud: true, typing: false }
+    Gate { riding: open, hud: true, typing: false, menus: false }
 }
 
 fn actions_of(packages: Vec<PackageActions>) -> Actions {
@@ -113,8 +113,46 @@ fn an_action_is_down_while_one_of_its_inputs_is() {
 fn the_oldest_presses_go_past_the_bound() {
     let mut a = Actions::default();
     for k in 0..MAX_ACTION_EVENTS + 3 {
-        a.push(ActionEvent { package: "car".into(), action: format!("a{k}"), down: true });
+        a.push(ActionEvent { package: "car".into(), action: format!("a{k}"), down: true, engages: false });
     }
     assert_eq!((a.events.len(), a.dropped), (MAX_ACTION_EVENTS, 3));
     assert_eq!(a.events.front().map(|e| e.action.as_str()), Some("a3"));
+}
+
+fn heard(a: &mut Actions) -> Vec<(String, bool, bool)> {
+    a.events.drain(..).map(|e| (e.action, e.down, e.engages)).collect()
+}
+
+#[test]
+fn actions_are_heard_on_the_game_screens_and_their_press_answers_the_player() {
+    let slots = vec![(Slot::Untouched, bound("pad:rs")), (Slot::Untouched, bound("pad:start"))];
+    let car = package("car", 1, vec![action("open", None), action("menu", None)], slots);
+    let mut a = actions_of(vec![car]);
+    let keys = ButtonInput::<KeyCode>::default();
+    let mut pad = Gamepad::default();
+    let menus = Gate { riding: false, hud: false, typing: false, menus: true };
+    let shut = Gate { menus: false, ..menus };
+    let typing = Gate { typing: true, ..menus };
+    let ride = gate(true);
+    let mut step = |a: &mut Actions, g: &Gate, press: &[GamepadButton], release: &[GamepadButton]| {
+        press.iter().for_each(|b| pad.digital_mut().press(*b));
+        release.iter().for_each(|b| pad.digital_mut().release(*b));
+        a.frame(g, &keys, &[&pad]);
+        pad.digital_mut().clear();
+        heard(a)
+    };
+    let (rs, start) = (GamepadButton::RightThumb, GamepadButton::Start);
+    let ev = |a: &str, down, engages| (a.to_string(), down, engages);
+    assert_eq!(step(&mut a, &menus, &[rs], &[]), [ev("open", true, true)]);
+    assert_eq!(step(&mut a, &menus, &[], &[rs]), [ev("open", false, false)]);
+    assert_eq!(step(&mut a, &menus, &[start], &[start]), [ev("menu", true, false), ev("menu", false, false)]);
+    assert_eq!(step(&mut a, &ride, &[rs], &[]), [ev("open", true, false)]);
+    assert_eq!(step(&mut a, &menus, &[], &[]), [ev("open", false, false)]);
+    assert!(step(&mut a, &menus, &[], &[rs]).is_empty());
+    assert_eq!(step(&mut a, &menus, &[rs], &[]), [ev("open", true, true)]);
+    assert_eq!(step(&mut a, &shut, &[], &[]), [ev("open", false, false)]);
+    assert!(step(&mut a, &shut, &[], &[rs]).is_empty());
+    assert!(step(&mut a, &shut, &[rs], &[rs]).is_empty());
+    assert!(step(&mut a, &typing, &[rs], &[rs]).is_empty());
+    assert!(a.held.is_empty());
 }

@@ -1,12 +1,7 @@
 use bevy::math::{Quat, Vec3};
 use ssx_physics::session::camera::TutorialValues;
 
-use super::{Channels, Inputs, Lowpass, OrientLowpass, Shared, decompose, look_at};
-
-pub const TUTORIAL_FOV: f32 = 105.0;
-
-const LOCAL_ROTATIONS: Vec3 = Vec3::new(0.0, ASSET_MINUS_1_5708, ASSET_MINUS_1_5708);
-const ASSET_MINUS_1_5708: f32 = f32::from_bits(0xBFC9_0FF9);
+use super::{CameraPresets, Channels, Inputs, Lowpass, OrientLowpass, Shared, decompose, look_at};
 
 #[derive(Clone, Copy, Debug)]
 pub struct TutorialInputs {
@@ -19,9 +14,9 @@ pub struct TutorialInputs {
 }
 
 impl TutorialInputs {
-    pub fn defaults(target_rotation: Quat) -> Self {
+    pub fn defaults(target_rotation: Quat, p: &CameraPresets) -> Self {
         Self {
-            values: TutorialValues::default(),
+            values: TutorialValues::with_presets(p),
             random_offset: Vec3::new(0.0, 0.0, 99_999.0),
             jump_launch_velocity: Vec3::ZERO,
             auto_upright: false,
@@ -123,17 +118,18 @@ pub fn step_world(f: &mut TutorialFilters, s: &mut Shared, i: &Inputs, rig: &Cha
     t.world_pan = if take_pan { pan } else { drifted };
     let orientation = compose(t.world_pan, pitch, 0.0);
     let position = orientation * back + at;
-    s.fov = TUTORIAL_FOV;
+    s.fov = i.presets.fov_tutorial;
     s.in_air = in_air(i);
     s.camera_orientation = orientation;
     s.camera_pos = position;
-    Channels { position, rotation: orientation, interest: rig.interest, fov_deg: TUTORIAL_FOV }
+    Channels { position, rotation: orientation, interest: rig.interest, fov_deg: i.presets.fov_tutorial }
 }
 
 pub fn step_local(f: &mut TutorialFilters, s: &mut Shared, i: &Inputs, rig: &Channels, dt: f32) -> Channels {
     target_up(s, i);
     let sign = if s.goofy { -1.0 } else { 1.0 };
-    let (pan, tilt, roll) = (LOCAL_ROTATIONS.x, LOCAL_ROTATIONS.y, LOCAL_ROTATIONS.z);
+    let r = i.presets.tutorial_local_rotations;
+    let (pan, tilt, roll) = (r.x, r.y, r.z);
     (s.carving_trigger, s.carving_weight) = (0.0, 0.05);
     let back = Vec3::NEG_X * i.tutorial.values.distance;
     let pan = f.local_pan.step(sign * pan, 0.3, 0.3, false, dt);
@@ -144,5 +140,5 @@ pub fn step_local(f: &mut TutorialFilters, s: &mut Shared, i: &Inputs, rig: &Cha
     s.camera_orientation = orientation;
     let position = orientation * back + i.target_pos;
     s.camera_pos = position;
-    Channels { position, rotation: orientation, interest: rig.interest, fov_deg: TUTORIAL_FOV }
+    Channels { position, rotation: orientation, interest: rig.interest, fov_deg: i.presets.fov_tutorial }
 }

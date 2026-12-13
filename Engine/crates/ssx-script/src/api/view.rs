@@ -5,6 +5,7 @@ pub(super) use handle::METHODS as HANDLE_METHODS;
 
 use mlua::Lua;
 use ssx_content::live::LiveId;
+use ssx_content::live::view::GeneratedLook;
 
 use super::{ApiError, Args, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty};
 use crate::host::game::view::{MAX_DISTANCE, MAX_RENDER_SIDE, ViewSpec};
@@ -74,10 +75,19 @@ pub(super) fn made_items(ctx: &Ctx) -> Result<Vec<crate::host::game::items::Made
     Ok(made.map(|m| m.cloned().collect()).unwrap_or_default())
 }
 
+pub(super) fn generated_looks(ctx: &Ctx) -> Result<Vec<GeneratedLook>, ApiError> {
+    let host = ctx.host()?;
+    let w = host.lock();
+    let owned = w.game.frame.profile.as_ref().map_or(&[][..], |p| p.generated.as_slice());
+    let offers = w.game.frame.front_end.as_ref().filter(|_| !ctx.server).map_or(&[][..], |f| f.items.offers.as_slice());
+    Ok(owned.iter().chain(offers).copied().collect())
+}
+
 fn new(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let f = options::fields(&a, 0);
     let items = made_items(ctx)?;
-    let made = options::Made { package: &ctx.package, items: &items };
+    let generated = generated_looks(ctx)?;
+    let made = options::Made { package: &ctx.package, items: &items, generated: &generated };
     let shown = options::shown(f, &made)?.ok_or(options::NOTHING)?;
     let spec = shown.with(options::camera(f)?.unwrap_or_default());
     let n = {
@@ -97,7 +107,8 @@ fn render_model(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let name = options::text(f, "name")?.ok_or("no name")?;
     let size = [options::side(f, "width")?, options::side(f, "height")?];
     let items = made_items(ctx)?;
-    let made = options::Made { package: &ctx.package, items: &items };
+    let generated = generated_looks(ctx)?;
+    let made = options::Made { package: &ctx.package, items: &items, generated: &generated };
     let shown = options::shown(f, &made)?.ok_or(options::NOTHING)?;
     let spec: ViewSpec = shown.with(options::camera(f)?.unwrap_or_default());
     let host = ctx.host()?;

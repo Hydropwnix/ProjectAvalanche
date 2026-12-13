@@ -1,8 +1,11 @@
+mod region;
+
 use std::collections::{BTreeMap, VecDeque};
 
 use bevy::prelude::*;
 use ssx_script::host::game::screen::{
-    AnchorKey, AnchorView, CallDone, CallOrder, MAX_WAITING, MovieCallView, PlacedDraws, ScreenFrame, ScreenOrders,
+    AnchorKey, AnchorView, CallDone, CallOrder, InputKind, MAX_WAITING, MovieCallView, OpenDone, OpenOrder,
+    PlacedDraws, PlacementInput, PointerButton, ScreenFrame, ScreenOrders,
 };
 use ssx_script::host::game::state::ScreenView;
 use ssx_script::host::game::{Draw, GameFrame};
@@ -11,7 +14,7 @@ use ssx_ui::avm1::bridge::{BridgeValue, Refusal};
 use ssx_ui::render::overlay::OverlayDraw;
 
 use super::Level2;
-use crate::shell::game_mode::GameUiRes;
+use crate::shell::game_mode::{GameUiRes, PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
 use crate::ui::{UiOverlay, UiScene};
 
 const STAGE: (f32, f32) = ssx_ui::render::overlay::STAGE;
@@ -20,6 +23,7 @@ const STAGE: (f32, f32) = ssx_ui::render::overlay::STAGE;
 pub(in crate::script) struct Screens {
     read: Vec<AnchorKey>,
     calls: VecDeque<CallOrder>,
+    opens: VecDeque<OpenOrder>,
     placed: Vec<PlacedDraws>,
     last: BTreeMap<AnchorKey, AnchorView>,
     frame: ScreenFrame,
@@ -37,6 +41,13 @@ impl Screens {
                 continue;
             }
             self.calls.push_back(c);
+        }
+        for open in o.opens.drain(..) {
+            if self.opens.len() >= MAX_WAITING {
+                self.dropped();
+                continue;
+            }
+            self.opens.push_back(open);
         }
     }
 
@@ -75,6 +86,13 @@ impl Screens {
         }
     }
 
+    fn push_opened(&mut self, d: OpenDone) {
+        if self.frame.opened.len() >= MAX_WAITING {
+            return self.dropped();
+        }
+        self.frame.opened.push(d);
+    }
+
     fn push_result(&mut self, r: CallDone) {
         if self.frame.results.len() >= MAX_WAITING {
             return self.dropped();
@@ -94,7 +112,7 @@ const MAX_READS: usize = 1024;
 // bridge to refuse anything.
 const TOLD_PER_MOVIE: u32 = 32;
 
-fn to_bridge(v: &NetValue, depth: usize) -> Result<BridgeValue, String> {
+pub(super) fn to_bridge(v: &NetValue, depth: usize) -> Result<BridgeValue, String> {
     if depth > ssx_ui::avm1::bridge::caps::DEPTH {
         return Err(format!("tables nested past {}", ssx_ui::avm1::bridge::caps::DEPTH));
     }
@@ -130,7 +148,7 @@ fn to_bridge(v: &NetValue, depth: usize) -> Result<BridgeValue, String> {
     })
 }
 
-fn to_net(v: BridgeValue) -> NetValue {
+pub(super) fn to_net(v: BridgeValue) -> NetValue {
     let present = |v: &BridgeValue| !matches!(v, BridgeValue::Nil);
     match v {
         BridgeValue::Nil => NetValue::Nil,
@@ -242,11 +260,46 @@ pub(in crate::script) fn run(
     mut scene: Option<ResMut<UiScene>>,
     mut pool: ResMut<crate::script::draw::DrawPool>,
     mut out: ResMut<UiOverlay>,
+    places: Option<ResMut<PlacementPointer>>,
 ) {
-    let Some(state) = scene.as_deref_mut().and_then(UiScene::state) else { return };
-    let crate::ui::UiSceneState { lib, player, vm, .. } = state;
-    let Some(vm) = vm.as_mut() else { return };
-    let l2 = &mut *l2;
+    let regions = carry_out(&mut l2, &mut ui, scene.as_deref_mut(), &mut pool, &mut out);
+    if let Some(mut p) = places {
+        p.set_regions(regions);
+        let frame = &mut l2.screen_ui.frame;
+        if frame.inputs.is_empty() {
+            frame.inputs = p.take().into_iter().map(placement_input).collect();
+        }
+    }
+}
+
+fn placement_input(i: PlaceInput) -> PlacementInput {
+    let (kind, button) = match i.kind {
+        PlaceInputKind::Wheel => (InputKind::Wheel, None),
+        PlaceInputKind::Drag(b) => {
+            let button = [PointerButton::Left, PointerButton::Right, PointerButton::Middle].get(usize::from(b));
+            (InputKind::Drag, button.copied())
+        }
+    };
+    PlacementInput { package: i.package, id: i.id, kind, dx: i.dx, dy: i.dy, button }
+}
+
+pub(in crate::script) fn no_placements(places: Option<ResMut<PlacementPointer>>) {
+    if let Some(mut p) = places {
+        p.clear();
+    }
+}
+
+fn carry_out(
+    l2: &mut Level2,
+    ui: &mut GameUiRes,
+    scene: Option<&mut UiScene>,
+    pool: &mut crate::script::draw::DrawPool,
+    out: &mut UiOverlay,
+) -> Vec<PlaceRegion> {
+    let mut regions = Vec::new();
+    let Some(state) = scene.and_then(UiScene::state) else { return regions };
+    let crate::ui::UiSceneState { lib, player, vm, renderer, .. } = state;
+    let Some(vm) = vm.as_mut() else { return regions };
     vm.bridge.enabled = l2.api >= 2;
     let window = l2.screen;
     let s = &mut l2.screen_ui;
@@ -254,6 +307,13 @@ pub(in crate::script) fn run(
     while let Some(order) = s.calls.pop_front() {
         let done = invoke(vm, lib, player, &mut ui.0, &order);
         s.push_result(done);
+    }
+    while let Some(o) = s.opens.pop_front() {
+        let r = ui.0.open_screen(&o.package, &o.event, o.back.as_deref(), o.message.as_deref());
+        if let Err(why) = &r {
+            info!("mods: {}: screen.open {} refused: {why}", o.package, o.event);
+        }
+        s.push_opened(OpenDone { package: o.package, id: o.id, ok: r.is_ok(), reason: r.err() });
     }
     for c in vm.take_movie_calls() {
         let Some(o) = lib.origin(c.movie) else { continue };
@@ -277,14 +337,25 @@ pub(in crate::script) fn run(
         s.last.retain(|k, _| read.contains(k));
         s.frame.anchors = anchors;
     }
-    if s.placed.is_empty() {
-        return;
+    for (key, image, size) in l2.place.movies.drawn() {
+        let Some(a) = read(&ui.0, vm, lib, player, &key, window).ok().filter(|a| a.visible) else { continue };
+        let [x, y, w, h] = a.stage;
+        if !(w > 0.0 && h > 0.0) {
+            continue;
+        }
+        let [dx, dy, dw, dh] = super::movie::cover(a.stage, size);
+        let texels = [dw.max(1.0) as u32, dh.max(1.0) as u32];
+        let movie = OverlayDraw::Image { x: dx, y: dy, w: dw, h: dh, image, texels, color: [1.0; 4] };
+        out.draws.extend([OverlayDraw::Clip { x, y, w, h }, faded(movie, a.alpha), OverlayDraw::Unclip]);
     }
-    let p = &mut *pool;
+    if s.placed.is_empty() {
+        return regions;
+    }
+    let p = pool;
     let base = p.image_count();
     let Some(shown) = out.images.get(base..) else {
         debug!("mods: the placements not drawn: the overlay holds {} images, the pool {base}", out.images.len());
-        return;
+        return regions;
     };
     let mut pictures = shown.to_vec();
     let before = pictures.len();
@@ -297,15 +368,27 @@ pub(in crate::script) fn run(
         }
         let k = [w / pl.size[0], h / pl.size[1]];
         draws.push(OverlayDraw::Clip { x, y, w, h });
+        let mut rects = Vec::new();
         for d in &pl.draws {
             if let Some(d) = crate::script::draw::overlay_draw(p, &l2.views, &mut pictures, &placed(d, [x, y], k)) {
-                draws.push(faded(d, a.alpha));
+                let d = faded(d, a.alpha);
+                if pl.input
+                    && let Some(b) = region::shown_box(renderer, lib, &out.font, &d)
+                    && let Some(b) = region::clipped(b, [x, y, w, h])
+                {
+                    rects.push(b);
+                }
+                draws.push(d);
             }
         }
         draws.push(OverlayDraw::Unclip);
+        if !rects.is_empty() {
+            regions.push(PlaceRegion { package: pl.package.clone(), id: pl.id, rects });
+        }
     }
     out.draws.extend(draws);
     out.images.extend(pictures.drain(before..));
+    regions
 }
 
 #[cfg(test)]

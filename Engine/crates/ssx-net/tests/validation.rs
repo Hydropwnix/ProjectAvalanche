@@ -345,8 +345,8 @@ struct Run {
 }
 
 impl Run {
-    fn execution(&self) -> u32 {
-        JUMP as u32 + (self.handover_at.elapsed().as_secs_f64() * f64::from(TICK_HZ)) as u32
+    fn execution(&self, now: Instant) -> u32 {
+        JUMP as u32 + (now.saturating_duration_since(self.handover_at).as_secs_f64() * f64::from(TICK_HZ)) as u32
     }
 }
 
@@ -370,8 +370,9 @@ fn moving_block(pos: Vec3, vel: Vec3) -> PoseBlock {
 }
 
 fn ride(peers: &mut Peers, runs: &mut [Run]) {
+    let now = peers.now();
     for (c, run) in runs.iter_mut().enumerate() {
-        let e = run.execution();
+        let e = run.execution(now);
         if run.offered == Some(e) {
             continue;
         }
@@ -390,7 +391,7 @@ fn an_honest_run_through_a_long_server_stall_is_not_flagged() {
     let mut peers =
         round::riders_with(2, Mode::Race, RULES, Some(PROOF_LINKS), validated(Action::Invalidate)).expect("two riders");
     running(&mut peers);
-    let mut runs: Vec<Run> = (0..2).map(|_| Run { handover_at: Instant::now(), offered: None }).collect();
+    let mut runs: Vec<Run> = (0..2).map(|_| Run { handover_at: peers.now(), offered: None }).collect();
     peers.steps_for(Duration::from_secs(2), |p| {
         ride(p, &mut runs);
         false

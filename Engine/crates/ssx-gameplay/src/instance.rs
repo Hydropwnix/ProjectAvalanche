@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use ssx_net_proto::instance::Level;
 use ssx_net_proto::{Appearance, ClientControl, InstanceSpec, InstanceState, Mode, PlayerStatus};
 
-use crate::round::{CycleRules, Role, Run};
+use crate::round::{CycleRules, MIN_COUNTDOWN_TICKS, Role, Run};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
@@ -98,6 +98,7 @@ pub struct Accepted {
     pub standings: bool,
     pub stale: bool,
     pub dropped: bool,
+    pub rerun_start: Option<(u16, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +112,9 @@ pub struct Member {
     pub progress: Progress,
     pub role: Role,
     pub run: Run,
+    pub frozen: bool,
+    pub rerun: Option<u32>,
+    pub rerun_waits: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -121,12 +125,14 @@ pub struct Instance {
     pub(crate) capacity: usize,
     pub(crate) members: BTreeMap<u16, Member>,
     pub(crate) cycle: Option<crate::round::Cycle>,
+    pub(crate) scene: ssx_net_proto::scene::Scene,
 }
 
 impl Instance {
     pub fn freeride(id: u16, spec: InstanceSpec, capacity: usize) -> Self {
         debug_assert_eq!(spec.mode, Mode::Freeride);
-        Self { id, spec, state: InstanceState::Running, capacity, members: BTreeMap::new(), cycle: None }
+        let members = BTreeMap::new();
+        Self { id, spec, state: InstanceState::Running, capacity, members, cycle: None, scene: Default::default() }
     }
 
     pub fn rounds(
@@ -139,7 +145,8 @@ impl Instance {
     ) -> Self {
         debug_assert!(spec.mode.has_rounds());
         let cycle = crate::round::Cycle::new(rules, rotation, now);
-        Self { id, spec, state: InstanceState::Lobby, capacity, members: BTreeMap::new(), cycle: Some(cycle) }
+        let (members, scene) = (BTreeMap::new(), Default::default());
+        Self { id, spec, state: InstanceState::Lobby, capacity, members, cycle: Some(cycle), scene }
     }
 
     pub fn id(&self) -> u16 {
@@ -175,7 +182,15 @@ impl Instance {
             }
             _ => Role::Rider,
         };
-        self.members.insert(rider, Member { progress: Progress::Joined, role, run: Run::default() });
+        let m = Member {
+            progress: Progress::Joined,
+            role,
+            run: Run::default(),
+            frozen: false,
+            rerun: None,
+            rerun_waits: false,
+        };
+        self.members.insert(rider, m);
         Ok(())
     }
 
@@ -237,6 +252,7 @@ impl Instance {
         let order = |p: Progress| Refused::new(Refusal::Order, format!("{name} while {}", p.name()));
         let stale = |round: u16| self.cycle.as_ref().is_some_and(|c| c.older(round));
         let mut started = false;
+        let mut rerun_start = None;
         let next = match (progress, message) {
             (Progress::Joined | Progress::Away, ClientControl::Appearance(a)) => Progress::Dressed(*a),
             (Progress::Dressed(_) | Progress::Loaded(_) | Progress::Ready(_), ClientControl::LevelLeft) => {
@@ -249,10 +265,23 @@ impl Instance {
                 self.this_round(*round, name)?;
                 Progress::Loaded(a)
             }
+            (Progress::Loaded(a), ClientControl::Loaded { round }) if m.rerun_waits => {
+                self.this_round(*round, name)?;
+                let countdown = self.cycle.as_ref().map_or(MIN_COUNTDOWN_TICKS, |c| c.rules.countdown);
+                rerun_start = Some((*round, now.saturating_add(countdown.max(MIN_COUNTDOWN_TICKS))));
+                Progress::Loaded(a)
+            }
             (Progress::Loaded(a), ClientControl::Ready { round, .. }) => {
                 self.this_round(*round, name)?;
+                if m.rerun_waits {
+                    return Err(Refused::new(
+                        Refusal::EarlyStart,
+                        format!("{name} of a re-run whose start is not set (its `Loaded` at its start comes first)"),
+                    ));
+                }
+                let rerun = m.rerun;
                 if let Some(c) = self.cycle.as_mut() {
-                    c.start_run(rider, m.role, now)?;
+                    c.start_run(rider, m.role, rerun, now)?;
                     started = true;
                 }
                 Progress::Ready(a)
@@ -284,12 +313,18 @@ impl Instance {
             if started {
                 m.run.started = Some(now);
             }
+            if left {
+                m.frozen = false;
+            }
+            if let Some((_, tick)) = rerun_start {
+                (m.rerun, m.rerun_waits) = (Some(tick), false);
+            }
         }
         let mut standings = false;
         if left && let Some(c) = self.cycle.as_mut() {
             standings = c.level_left(rider, self.members.get_mut(&rider), self.state);
         }
-        Ok(Accepted { progress: true, standings, ..Accepted::default() })
+        Ok(Accepted { progress: true, standings, rerun_start, ..Accepted::default() })
     }
 
     fn this_round(&self, round: u16, name: &str) -> Result<(), Refused> {
@@ -301,6 +336,9 @@ impl Instance {
         Err(Refused::new(rule, format!("{name} of round {round} (this round: {current})")))
     }
 }
+
+mod world;
+pub use world::{AnswerRefusal, MAX_UNANSWERED, MAX_UNANSWERED_FORCED, Placed, Unanswered, WorldRefusal};
 
 #[cfg(test)]
 mod tests;

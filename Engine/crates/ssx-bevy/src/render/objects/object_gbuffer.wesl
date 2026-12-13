@@ -12,6 +12,8 @@ import super::hook;
 import package::render::objects::hook_types::{SurfaceIn, Surface};
 @if(SSX_HOOK_SURFACE)
 import bevy_render::globals::Globals;
+@if(SSX_HOOK_SURFACE)
+import package::render::hooks::guard;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> params: ObjectParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var normal_map: texture_2d<f32>;
@@ -64,8 +66,8 @@ fn main_pass_kills(in: prepass_io::VertexOutput) -> Fetched {
         specular_map,
         object_sampler,
     );
-    base = hooked.base_color;
-    tex_n = hooked.normal_xy;
+    base = guard::texel4(base, hooked.base_color);
+    tex_n = guard::texel2(tex_n, hooked.normal_xy);
 }
     let m = pbr_bindings::material;
     if alpha_discard(m.flags, m.alpha_cutoff, base).a < params.alpha_test.x {

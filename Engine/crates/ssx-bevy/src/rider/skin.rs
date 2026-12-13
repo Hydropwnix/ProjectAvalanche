@@ -10,6 +10,7 @@ use bevy::prelude::{
 };
 use ssx_assets::character::{Character, Loadout, PartLook, PartMaterial, Srt, model_matrix};
 use ssx_assets::content::characters::dress::{DressRequest, dress};
+use ssx_assets::texture_slots;
 use ssx_assets::track_lights::SceneLight;
 use ssx_formats::crsf::SceneGraph;
 
@@ -32,10 +33,6 @@ pub(crate) struct SkinnedPart {
 }
 
 impl SkinnedPart {
-    pub(crate) fn slot(&self) -> &str {
-        &self.slot
-    }
-
     pub(crate) fn part(&self) -> &LoadedPart {
         &self.part
     }
@@ -169,13 +166,13 @@ pub(crate) fn load_parts(
     let mut parts = Vec::new();
     for p in character.parts {
         let label = p.mesh_name.clone();
-        let wingsuit = p.material.effect() == Some("player_wingsuit.fx");
+        let wingsuit = p.material.effect() == Some(texture_slots::PLAYER_WINGSUIT_EFFECT);
         let material = match &p.material {
             PartMaterial::Disc(m) => ssx_assets::content::GameContent::of(big_root)
                 .material_for(m, ssx_assets::content::resolve::MaterialUse::Riders),
             PartMaterial::Def(d) => (**d).clone(),
         };
-        let diffuse = match material.textures.get("diffuseTexture") {
+        let diffuse = match material.textures.get(texture_slots::DIFFUSE_TEXTURE) {
             Some(ssx_content::material::TextureRef::Id(id)) => Some(id.clone()),
             _ => None,
         };

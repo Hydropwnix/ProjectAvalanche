@@ -9,9 +9,10 @@ use super::clock::pose_of;
 use super::controls::PadLock;
 use super::scripted::{AutoRewind, env_flag, press_script, wingsuit_script};
 use super::{Clock, Ride, RideSetup};
+use crate::camera::graph::CameraPresets;
 
 impl Ride {
-    pub(super) fn new(mut setup: RideSetup) -> Option<Self> {
+    pub(super) fn new(mut setup: RideSetup, camera_presets: CameraPresets) -> Option<Self> {
         let def = match setup.event_key {
             None if setup.map.is_some() => None,
             key => {
@@ -23,8 +24,9 @@ impl Ride {
             }
         };
         setup.world.survival.apply_event(def.as_ref());
-        let test_gear = std::env::var("SSX_RIDE_LOADOUT").is_ok() || std::env::var("SSX_RIDE_GEAR").is_ok();
-        let game_setup = setup.setup.clone().filter(|s| s.character != 0 && !test_gear);
+        use crate::viewer_controls::TestGear;
+        let test_gear = setup.viewer.gear.clone();
+        let game_setup = setup.setup.clone().filter(|s| s.character != 0 && test_gear == TestGear::Off);
         if let Some(s) = &game_setup {
             let gear = s.gear_stats();
             let stats: Vec<String> = (0..37)
@@ -36,12 +38,12 @@ impl Ride {
                 warn!("gear: the setup failed ({e:#}); the event's loadout");
                 setup.world.equip(&ssx_physics::survival::event_loadout(&setup.world.survival)).ok();
             }
-        } else if std::env::var("SSX_RIDE_LOADOUT").is_ok_and(|v| v == "none") {
+        } else if test_gear == TestGear::DefaultOnly {
             info!("survival: default gear (SSX_RIDE_LOADOUT=none)");
         } else {
-            let gear = match std::env::var("SSX_RIDE_GEAR") {
-                Ok(list) => {
-                    for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            let gear = match &test_gear {
+                TestGear::Items(list) => {
+                    for name in list {
                         match required_value(name) {
                             Some(v) if !setup.world.survival.required.contains(&v) => {
                                 setup.world.survival.required.push(v)
@@ -53,7 +55,7 @@ impl Ride {
                     let value = ssx_physics::survival::TEMPLATE_VALUE;
                     ssx_physics::survival::loadout(&setup.world.survival.required, value)
                 }
-                Err(_) => ssx_physics::survival::event_loadout(&setup.world.survival),
+                TestGear::Off | TestGear::DefaultOnly => ssx_physics::survival::event_loadout(&setup.world.survival),
             };
             if let Err(e) = setup.world.equip(&gear) {
                 warn!("survival: the loadout failed ({e:#}); default gear");
@@ -296,7 +298,7 @@ impl Ride {
                 && ssx_physics::outro::outro_of_scripts(&d.scripts) == Some(ssx_physics::outro::OutroScript::HeliPickup)
                 && !crate::render::post::env_is("SSX_OUTRO", "off")
         }) {
-            match ssx_physics::outro::prepare_heli_pickup(&setup.big_root, &d.name, &setup.character) {
+            match ssx_physics::outro::prepare_heli_pickup(&setup.big_root, d, &setup.character) {
                 Ok(outro) => {
                     let (at, heading) = setup.spawn;
                     let q = ssx_physics::spawn::level_start_orientation(&setup.world, at, heading);
@@ -316,7 +318,7 @@ impl Ride {
                 && ssx_physics::outro::outro_of_scripts(&d.scripts) == Some(ssx_physics::outro::OutroScript::Standard)
                 && !crate::render::post::env_is("SSX_OUTRO", "off")
         }) {
-            match ssx_physics::outro::prepare_heli_pickup(&setup.big_root, &d.name, &setup.character) {
+            match ssx_physics::outro::prepare_heli_pickup(&setup.big_root, d, &setup.character) {
                 Ok(outro) => {
                     let (at, heading) = setup.spawn;
                     let q = ssx_physics::spawn::level_start_orientation(&setup.world, at, heading);
@@ -439,12 +441,14 @@ impl Ride {
             let outro_script = def.as_ref().and_then(|d| ssx_physics::outro::outro_of_scripts(&d.scripts))
                 == Some(ssx_physics::outro::OutroScript::HeliJump);
             let name = def.as_ref().map_or("", |d| d.name.as_str());
+            let drop = def.as_ref().map_or(ssx_assets::helicopter::DropRef::named(""), |d| d.drop_ref());
             info!("heli jump: the track's objectives{}", if outro_script { ", outro_heli_jump.lua" } else { "" });
             session.heli_jump = Some(ssx_physics::session::heli_jump::HeliJump::new(
                 data.clone(),
                 outro_script,
                 &setup.big_root,
                 name,
+                drop,
                 &setup.character,
             ));
             if let Some(s) =
@@ -487,11 +491,14 @@ impl Ride {
         };
         let stream_start = stream_start(&setup.world, setup.drop_key, setup.spawn.0);
         Some(Self {
+            camera_presets,
+            viewer_camera_type: None,
             world: std::sync::Arc::new(setup.world),
             scripts_task: None,
             spawn: setup.spawn,
             intro,
             intro_short,
+            placed: None,
             big_root: setup.big_root,
             sim_content_id: setup.sim_content_id,
             map: setup.map,
@@ -549,7 +556,7 @@ impl Ride {
             l2: false,
             l2_hold: false,
             grind_fixed: env_flag("SSX_RIDE_GRIND"),
-            rail_debug: env_flag("SSX_RIDE_RAIL_DEBUG"),
+            rail_debug: setup.viewer.rail_debug,
             last_grind_capture: 0.0,
             rewind_backwards: false,
             last_exec: None,
@@ -570,7 +577,6 @@ impl Ride {
             autoplay: setup.autoplay || env_flag("SSX_RIDE_AUTOPLAY"),
             classic: setup.classic,
             scheme: setup.classic,
-            viewer_keys: !setup.game,
             a_lock: PadLock::default(),
             latch: super::latch::PadLatch::default(),
             flush_latch: false,
@@ -749,7 +755,7 @@ fn goggles_preset(
     big_root: &std::path::Path,
     character: &str,
     loadout: &ssx_assets::character::Loadout,
-) -> Option<(u32, ssx_assets::postfx_state::PostFxState)> {
+) -> Option<ssx_physics::survival::GogglesPreset> {
     use ssx_assets::character::{GearItem, gear_postfx_key};
     use ssx_assets::postfx_state::PostFxState;
     let key = match gear_postfx_key(big_root, character, loadout, GearItem::PulseGoggles) {
@@ -770,8 +776,8 @@ fn goggles_preset(
     if !refused.is_empty() {
         warn!("goggles: preset {} ({:?}): not in the state: {}", preset.name, preset.chain, refused.join(", "));
     }
-    info!("goggles: post-FX preset {} ({:?})", preset.name, preset.chain);
-    Some((key, PostFxState::of(&preset)))
+    info!("goggles: post-FX preset {} ({:?}), layer {:?}", preset.name, preset.chain, preset.layer);
+    Some(ssx_physics::survival::GogglesPreset { key, layer: preset.layer.clone(), state: PostFxState::of(&preset) })
 }
 
 fn stream_start(world: &PhysicsWorld, drop_key: Option<u32>, spawn: Vec3) -> Vec3 {

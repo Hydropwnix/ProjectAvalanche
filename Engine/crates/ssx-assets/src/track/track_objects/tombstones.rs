@@ -43,11 +43,14 @@ pub fn load(big_root: &Path, track: &str) -> Result<TombstoneAssets> {
         .context("Tombstone: no game object")?;
     let path = big_root.join(SCRIPTS_DIR).join(CONTROLLERS_SCRIPT);
     let src = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-    let graph = ssx_lua::game::graph::run_batch(
-        ssx_lua::game::Binder::StateSets,
-        &[(CONTROLLERS_SCRIPT.to_string(), src)],
-        None,
+    let script = crate::content::script_overrides::common_script(
+        big_root,
+        true,
+        &format!("scripts/{CONTROLLERS_SCRIPT}"),
+        CONTROLLERS_SCRIPT,
+        Arc::from(src),
     );
+    let graph = crate::content::script_overrides::run_scripts(ssx_lua::game::Binder::StateSets, &[script]);
     let sets = Arc::new(StateSets::from_graph(&graph));
     let set = sets.set(SCHEMA).context("no Tombstone state set")?;
     let first = sets.sets[set].states.first().context("Tombstone: no state")?;

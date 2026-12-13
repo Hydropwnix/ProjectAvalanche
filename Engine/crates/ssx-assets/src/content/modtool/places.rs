@@ -8,7 +8,7 @@ use ssx_content::path::PackageTree;
 use ssx_content::strings::{self, Lang};
 use ssx_content::{ContentId, Kind};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::content::data::events::DiscEvents;
 use crate::content::data::places::DiscPlaces;
 use crate::content::data::places::added::{self, Input};
@@ -22,7 +22,7 @@ struct Read {
     table: toml::Table,
 }
 
-pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
+pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path, patched: &BTreeMap<u32, Vec<String>>) {
     let adds: Vec<(&ContentId, String)> = m
         .add
         .iter()
@@ -53,14 +53,14 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
         let bytes = match tree.read(&file, MAX_RECORD_BYTES) {
             Ok(b) => b,
             Err(e) => {
-                push(c, Severity::Error, &file, (0, 0), e.to_string());
+                push_for(c, id, Severity::Error, &file, (0, 0), e.to_string());
                 continue;
             }
         };
         let text = String::from_utf8_lossy(&bytes).into_owned();
         match text.parse::<toml::Table>() {
             Ok(table) => _ = read.insert(id.clone(), Read { file, text, table }),
-            Err(e) => push(c, Severity::Error, &file, at, format!("{id}: {e}")),
+            Err(e) => push_for(c, id, Severity::Error, &file, at, format!("{id}: {e}")),
         }
     }
     let mut input = Input::default();
@@ -81,13 +81,19 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
                 if !event.is_some_and(|e| read.contains_key(&e)) {
                     let at = m.positions.entries.get(id).copied().unwrap_or((0, 0));
                     let message = format!("{id}: an added drop comes with its event of the same name");
-                    push(c, Severity::Error, MANIFEST_FILE, at, message);
+                    push_for(c, id, Severity::Error, MANIFEST_FILE, at, message);
                 }
             }
             _ => {}
         }
     }
     named(c, m, &tree, big, &events, &mut input);
+    let content = crate::content::GameContent::of(big);
+    let unread = crate::content::data::ge_drops::unrouted(|| content.add_drop_facts(&mut input, patched));
+    if let Some(why) = unread {
+        let message = format!("the disc's ge_drops cannot be read ({why}): the events' ground is not checked");
+        push(c, Severity::Error, MANIFEST_FILE, (0, 0), message);
+    }
     let (added, refused) = added::build(&places, &events, &input);
     for id in &added.unopened_ranges {
         let at = m.positions.entries.get(id).copied().unwrap_or((0, 0));
@@ -95,7 +101,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
             "{id}: no event of this package is an Explore drop (type 0) on a peak of it, and Explore's globe opens a \
              range by its Explore drops: it is never chosen there (add a peak of it and an event of type 0 on that peak)"
         );
-        push(c, Severity::Warning, MANIFEST_FILE, at, message);
+        push_for(c, id, Severity::Warning, MANIFEST_FILE, at, message);
     }
     for r in refused {
         let at = m.positions.entries.get(&r.id).copied().unwrap_or((0, 0));
@@ -103,9 +109,9 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
             Some(x) if !r.path.is_empty() => {
                 let spans = ssx_content::data::spans::Spans::of(&x.text);
                 let shown = ssx_core::text::shown_max(&r.path, ssx_core::text::PATH_CHARS);
-                push(c, Severity::Error, &x.file, spans.find(&r.path), format!("{shown}: {}", r.why));
+                push_for(c, &r.id, Severity::Error, &x.file, spans.find(&r.path), format!("{shown}: {}", r.why));
             }
-            _ => push(c, Severity::Error, MANIFEST_FILE, at, format!("{}: {}", r.id, r.why)),
+            _ => push_for(c, &r.id, Severity::Error, MANIFEST_FILE, at, format!("{}: {}", r.id, r.why)),
         }
     }
     titles(c, m, &read);
@@ -128,12 +134,12 @@ fn titles(c: &mut Checked, m: &Manifest, read: &BTreeMap<ContentId, Read>) {
                     ssx_core::text::quoted(&e.key),
                     t.lang.code()
                 );
-                found.push((t.file.clone(), e.at, message));
+                found.push(((*event).clone(), t.file.clone(), e.at, message));
             }
         }
     }
-    for (file, at, message) in found {
-        push(c, Severity::Warning, &file, at, message);
+    for (event, file, at, message) in found {
+        push_for(c, &event, Severity::Warning, &file, at, message);
     }
 }
 
@@ -165,7 +171,7 @@ fn picture(
     };
     let at = ssx_content::data::spans::Spans::of(&r.text).find(name);
     let message = format!("{name}: {why}: the game shows {}", rules::PICTURE_FALLBACK);
-    push(c, Severity::Warning, &r.file, at, message);
+    push_for(c, id, Severity::Warning, &r.file, at, message);
 }
 
 fn named(c: &Checked, m: &Manifest, tree: &PackageTree, big: &Path, events: &DiscEvents, input: &mut Input) {

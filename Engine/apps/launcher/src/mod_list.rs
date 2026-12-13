@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use eframe::egui;
-use ssx_assets::content::mods::{self, EnabledEntry, EnabledList, ModFolder, ModsReport, ROUTED_KINDS};
+use ssx_assets::content::mods::{self, EnabledEntry, EnabledList, ModFolder, ModsReport};
 use ssx_assets::content::{GameContent, modtool};
 use ssx_content::install::InstallError;
 use ssx_content::{ContentId, Layer, Registry};
@@ -21,7 +21,8 @@ pub struct Snapshot {
 }
 
 pub enum Confirm {
-    Remove { folder: String, title: String },
+    Remove { folder: String, title: String, owner: Option<ssx_assets::profiles::reset::Owner>, reset: bool },
+    Reset(Box<crate::mods_reset::ResetAsk>),
     Delete { folder: String, why: String },
     Replace { package: PathBuf, name: String, installed: String },
 }
@@ -79,7 +80,7 @@ fn snapshot(app_dir: &Path, big_root: Option<PathBuf>) -> Snapshot {
                 if !r.mounted.iter().any(|x| x.name == m.resource.name) {
                     continue;
                 }
-                for id in m.overrides.keys().filter(|id| ROUTED_KINDS.contains(&id.kind())) {
+                for id in m.overrides.keys().filter(|id| id.read_from_packages()) {
                     if !reg.providers(id).any(|(at, _)| at.layer < Layer::ClientMods) {
                         out.push((m.resource.name.clone(), id.clone()));
                     }
@@ -253,6 +254,30 @@ impl ModsPage {
         }
     }
 
+    pub fn remove_resetting(
+        &mut self,
+        app_dir: &Path,
+        folder: &str,
+        owner: &ssx_assets::profiles::reset::Owner,
+    ) -> bool {
+        let path = app_dir.join(mods::MODS_DIR).join(folder);
+        match crate::mods_reset::reset_then_trash(app_dir, owner, &path) {
+            Err(why) => {
+                self.message = Some((false, format!("{folder}: not removed: {why}")));
+                false
+            }
+            Ok((lines, Ok(()))) => {
+                self.message = Some((true, format!("{folder}: moved to the trash; {lines}")));
+                self.forget(app_dir, folder)
+            }
+            Ok((lines, Err(why))) => {
+                self.message = Some((true, format!("{folder}: {lines}")));
+                self.confirm = Some(Confirm::Delete { folder: folder.to_string(), why });
+                false
+            }
+        }
+    }
+
     pub fn start_install(&mut self, ctx: &egui::Context, app_dir: PathBuf, package: PathBuf, replace: bool) {
         self.message = None;
         self.remarks = Remarks::default();
@@ -343,6 +368,7 @@ mod remarks_tests {
             line: 0,
             column: 0,
             message: Text::new(format!("remark {n}")),
+            id: None,
         };
         let mut findings: Vec<Finding> = (0..100).map(|n| finding(Severity::Note, n)).collect();
         findings.insert(5, finding(Severity::Error, 1000));

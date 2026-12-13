@@ -7,8 +7,8 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::{
     App, AppExit, Camera, Camera2d, ClearColorConfig, Color, Component, DefaultPlugins, Deref, DerefMut, Entity,
-    FixedUpdate, IntoScheduleConfigs, Msaa, PluginGroup, PreUpdate, Res, ResMut, Resource, Sprite, Startup, Update,
-    Vec2, Visibility, WindowPlugin, World, default, error, info, warn,
+    FixedUpdate, IntoScheduleConfigs, Last, Msaa, PluginGroup, PreUpdate, Res, ResMut, Resource, Sprite, Startup,
+    Update, Vec2, Visibility, WindowPlugin, World, default, error, info, warn,
 };
 use bevy::render::view::Tonemapping;
 use bevy::render::{ExtractSchedule, RenderApp};
@@ -27,6 +27,7 @@ use crate::ui;
 
 mod backdrop;
 mod benchmark;
+mod capture;
 mod check;
 mod display;
 mod exit;
@@ -40,20 +41,26 @@ mod pace;
 mod pads;
 mod perf_overlay;
 mod pointer;
+#[cfg(feature = "scripts")]
+pub(crate) use pointer::PIXELS_PER_NOTCH;
+pub use pointer::{PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
 mod presence;
 mod profile;
+#[cfg(feature = "scripts")]
+mod relaunch;
 mod save;
 mod stage;
 mod window;
 mod world;
 
 pub use crate::ride::PadScript;
+pub use capture::MenuCapture;
 pub use check::{UiPipelinesReady, WorldCheck, report_pipelines, ride_shot_path, screenshot, ui_cover};
 pub use display::{DisplayCli, DisplayState, WindowSpec, alt_held, print_displays};
 use frame::{shell_input, shell_step};
 pub use live::shown_text;
 pub use pace::{FramePace, Unfocused};
-pub use pads::{PadSlots, PadState, ScriptPad, StickDpad, pad_presses, pads_frame};
+pub use pads::{KeyboardStart, PadSlots, ScriptPad, input_frames, keyboard_frame, pad_frame, pads_frame};
 pub use save::SaveSlot;
 pub use window::{WindowHidden, hidden_frame};
 use world::shell_world;
@@ -395,8 +402,6 @@ struct Shell {
     movie: Option<ui::movie::MoviePlayback>,
     movie_ended: Option<u32>,
     lang: String,
-    last_stick: Vec2,
-    stick_dpad: StickDpad,
     movie_sprite: Entity,
     movie_camera: Entity,
     backdrop: backdrop::BackdropMovie,
@@ -425,6 +430,12 @@ struct Shell {
     live_away: Option<live::Away>,
     live_hub_at: f64,
     live_next_since: Option<f64>,
+    #[cfg(feature = "scripts")]
+    relaunch: Option<relaunch::Relaunch>,
+    #[cfg(feature = "scripts")]
+    relaunched: bool,
+    #[cfg(feature = "scripts")]
+    relaunch_lost: Option<String>,
     #[cfg(feature = "net")]
     link: Option<ssx_ui::game::fe::ava::browser::ServerAddress>,
     #[cfg(feature = "net")]
@@ -453,6 +464,10 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let save_path = played.save.clone();
     #[cfg(feature = "scripts")]
     let played_save = crate::script::PlayedSave(save_path.clone());
+    #[cfg(feature = "scripts")]
+    let succession_places = crate::script::succession::Places::new(ssx_assets::setup::app_dir(), save_path.clone());
+    #[cfg(feature = "scripts")]
+    let succession_notes = if a.mods { crate::script::succession::carry_out(&succession_places) } else { Vec::new() };
     let tuner_note = match ssx_assets::content::tuner::load(a.tuner.as_deref(), Some(&save_path)) {
         Ok(Some(loaded)) => {
             let line = loaded.line();
@@ -537,6 +552,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let (save, mut profile, note) = SaveSlot::load(save_path, schema)?;
     let mut notes = vec![cpu_note, played.note.clone(), note, ghost_note];
     notes.push(tuner_note);
+    #[cfg(feature = "scripts")]
+    notes.extend(succession_notes);
     if a.boot_movie != ssx_assets::port_options::BootMovie::default() {
         notes.push(format!("options: boot movie {} (port option; the game plays it at every start)", a.boot_movie));
     }
@@ -611,7 +628,11 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
                 close_when_requested: false,
                 ..default()
             })
-            .set(level::render_plugin())
+            .set(if a.record.as_ref().is_some_and(|r| r.fixed_clock()) {
+                crate::shell::screenshot::on_fixed_clock(level::render_plugin())
+            } else {
+                level::render_plugin()
+            })
             .set(level::log_plugin())
             .set(level::task_pool_plugin())
             .disable::<bevy::audio::AudioPlugin>(),
@@ -621,17 +642,24 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         crate::render::uploads::LevelUploadsPlugin,
     ));
     app.add_systems(Startup, report_gpu);
+    app.insert_resource(ui::UiHookSource::new(ssx_assets::content::GameContent::of(&a.big_root)));
     app.insert_resource(crate::shell::device_loss::ShellEndsOnRenderStop::default());
+    let rendered = ssx_assets::content::GameContent::of(&a.big_root).recipe_counts().targets > 0;
     #[cfg(feature = "scripts")]
-    let follow = dev.is_some() || !scripts.packages.is_empty();
+    let follow = dev.is_some() || rendered || !scripts.packages.is_empty();
     #[cfg(not(feature = "scripts"))]
-    let follow = dev.is_some();
+    let follow = dev.is_some() || rendered;
     if follow {
         app.add_plugins(crate::render::reload::ReloadPlugin { big_root: a.big_root.clone(), watch: dev.clone() });
     }
     #[cfg(feature = "scripts")]
     {
         app.insert_resource(played_save);
+        if let Some(report) = &mods {
+            let mounted = report.mounted.iter().map(|m| m.name.clone()).collect();
+            app.insert_resource(crate::script::succession::Successions::start(succession_places, mounted))
+                .add_systems(Update, crate::script::succession::frame);
+        }
         if scripts.wanted() {
             app.add_plugins(scripts);
         }
@@ -713,7 +741,9 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .insert_resource(WindowHidden::from_env())
         .init_resource::<UiPipelinesReady>()
         .init_resource::<WorldCheck>()
-        .init_resource::<ExitWait>();
+        .init_resource::<ExitWait>()
+        .init_resource::<MenuCapture>()
+        .init_resource::<PlacementPointer>();
     let (w, h) = (a.window.width as f32, a.window.height as f32);
     let movie_layer = RenderLayers::layer(MOVIE_LAYER);
     let movie_sprite = app
@@ -731,6 +761,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             ui::fade::FadeCamera,
         ))
         .id();
+    #[cfg(feature = "scripts")]
+    app.init_resource::<crate::shell::relaunch::MapRelaunch>();
     app.insert_resource(GameUiRes(game))
         .insert_resource(speech_lang)
         .insert_resource(Shell {
@@ -778,8 +810,6 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             movie: None,
             movie_ended: None,
             lang: a.lang.clone(),
-            last_stick: Vec2::ZERO,
-            stick_dpad: StickDpad::default(),
             movie_sprite,
             movie_camera,
             backdrop: backdrop::BackdropMovie::new(ssx_assets::content::GameContent::of(&a.big_root)),
@@ -804,6 +834,12 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             live_away: None,
             live_hub_at: 0.0,
             live_next_since: None,
+            #[cfg(feature = "scripts")]
+            relaunch: None,
+            #[cfg(feature = "scripts")]
+            relaunched: false,
+            #[cfg(feature = "scripts")]
+            relaunch_lost: None,
             #[cfg(feature = "net")]
             link: a.link.clone(),
             #[cfg(feature = "net")]
@@ -846,6 +882,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         )
         .add_systems(Update, (take_view_distance, take_graphics, take_perf_overlay).after(shell_step))
         .add_systems(Update, ui_reboot.after(shell_step))
+        .add_systems(Last, exit::settle_writers)
+        .add_systems(Update, game_level::photo_frame.after(shell_step).after(crate::camera::chase::follow))
         .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });
     perf_overlay::register(&mut app, a.perf_overlay);
     presence::register(&mut app, a.discord_presence);
@@ -864,6 +902,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     if let Some(recording) = a.record.take() {
         app.add_plugins(crate::shell::screenshot::record::RecordingPlugin(recording));
     }
+    #[cfg(any(feature = "net", feature = "scripts"))]
+    crate::world_scene::register(&mut app);
     #[cfg(feature = "net")]
     if !a.classic_front_end {
         crate::net::register(&mut app);

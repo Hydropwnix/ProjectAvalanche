@@ -11,9 +11,9 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 // the render thread's next `Queue::submit` (wgpu 30.0.2 `Queue::submit` → `Device::maintain(Poll)`): dropping the
 // trackers of about 24 finished command buffers a frame, 1.22 ms of its 2.89 ms on Mount Eddie (traced with wgpu's
 // spans). The same commands in the same submissions. A buffer map is now answered on this thread within 0.5 ms of the
-// GPU finishing its copy instead of at the next submit; the player shadow query's value (`particles/shadow_query.rs`)
-// reaches the main world at the first extract after that, as the console reads its query back once the draw's fence
-// has passed (0x82FBB620). wgpu's device and its clean-up are the port's renderer; the console had neither.
+// GPU finishing its copy instead of at the next submit, so the player shadow query (`particles/shadow_query.rs`),
+// read two frames after its draw, rarely has to wait for its copy. wgpu's device and its clean-up are the port's
+// renderer; the console had neither.
 const POLL_EVERY: Duration = Duration::from_micros(500);
 
 pub struct DevicePollPlugin;

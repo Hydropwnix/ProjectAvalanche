@@ -195,8 +195,8 @@ impl Views {
                     _ => ("loading", None),
                 }
             }
-            LiveId::User { package, name } if self.user_images.contains(package) => {
-                match frame.users.get(&(package.clone(), name.clone())) {
+            LiveId::User { package, kind, name } if self.user_images.contains(package) => {
+                match frame.users.get(&(package.clone(), *kind, name.clone())) {
                     Some(UserImageReport::Ready(_)) => ("ready", None),
                     Some(UserImageReport::Failed(why)) => ("failed", Some(why.clone())),
                     Some(UserImageReport::Loading) => ("loading", None),

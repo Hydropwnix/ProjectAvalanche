@@ -101,8 +101,8 @@ fn a_user_image_is_made_when_drawn_and_let_go() {
     let mut v = Views::default();
     v.users.set_root(root.clone());
     let readers = vec!["shop".to_string()];
-    let (cover, bad) = (LiveId::user("shop", "cover").unwrap(), LiveId::user("shop", "bad").unwrap());
-    let other = LiveId::user("other", "cover").unwrap();
+    let image = |p: &str, n: &str| LiveId::user(p, ssx_content::user::FileKind::Image, n).unwrap();
+    let (cover, bad, other) = (image("shop", "cover"), image("shop", "bad"), image("other", "cover"));
     let mut t = Duration::ZERO;
     fn frames(v: &mut Views, t: &mut Duration, ids: &[&LiveId], readers: &[String], done: &dyn Fn(&Views) -> bool) {
         for _ in 0..1000 {
@@ -117,7 +117,7 @@ fn a_user_image_is_made_when_drawn_and_let_go() {
         panic!("not done in 10 s: {:?}", v.users.report());
     }
     let key = |id: &LiveId| match id {
-        LiveId::User { package, name } => (package.clone(), name.clone()),
+        LiveId::User { package, kind, name } => (package.clone(), *kind, name.clone()),
         _ => unreachable!(),
     };
     let size = |v: &Views, id: &LiveId| match v.resolve(id) {
@@ -128,7 +128,7 @@ fn a_user_image_is_made_when_drawn_and_let_go() {
     v.users.run(&readers, t);
     assert_eq!(v.users.report().get(&key(&cover)), Some(&UserImageReport::Loading));
     frames(&mut v, &mut t, &[&cover, &bad, &other], &readers, &|v| {
-        v.users.report().len() == 2 && v.resolve(&cover).is_some()
+        v.resolve(&cover).is_some() && matches!(v.users.report().get(&key(&bad)), Some(UserImageReport::Failed(_)))
     });
     assert_eq!(size(&v, &cover), Some((1500, 3, vec![10, 20, 30, 255])), "level 1 of 3 000 × 6");
     assert_eq!(v.users.report().get(&key(&cover)), Some(&UserImageReport::Ready([1500, 3])));
@@ -145,5 +145,14 @@ fn a_user_image_is_made_when_drawn_and_let_go() {
     frames(&mut v, &mut t, &[&cover], &readers, &|v| v.resolve(&cover).is_some());
     v.users.run(&[], t);
     assert!(v.resolve(&cover).is_none() && v.users.report().is_empty(), "its package no longer named: let go");
+    for _ in 0..1000 {
+        if !v.users.busy() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        v.users.run(&[], t);
+    }
+    assert!(!v.users.busy(), "the workers came back within 10 s");
     std::fs::remove_dir_all(&root).unwrap();
+    assert!(!root.exists(), "nothing made again after the removal");
 }

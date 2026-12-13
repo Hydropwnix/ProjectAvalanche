@@ -38,6 +38,42 @@ pub(super) fn load(big_root: &Path, id: Option<&ContentId>) -> Result<LightSet, 
     let content = GameContent::of(big_root);
     let default = VIEW_LIGHTING.parse::<ContentId>().map_err(|e| format!("{VIEW_LIGHTING}: {e}"))?;
     let preset = content.map_lighting(id.unwrap_or(&default)).map_err(|e| format!("lighting: {e:#}"))?;
+    of_preset(preset)
+}
+
+pub(super) fn load_studio(big_root: &Path) -> Result<LightSet, String> {
+    let content = GameContent::of(big_root);
+    let default = VIEW_LIGHTING.parse::<ContentId>().map_err(|e| format!("{VIEW_LIGHTING}: {e}"))?;
+    let disc = content.disc_lighting(&default).map_err(|e| format!("lighting: {e:#}"))?;
+    let mut set = of_preset(studio(disc))?;
+    set.name = STUDIO_NAME.into();
+    Ok(set)
+}
+
+pub const STUDIO_NAME: &str = "studio";
+
+// PORT(choice): the preview server's `studio` light is the disc's `default_lighting` (the views' preset, key 0.5,
+// globalLightingMult 40) with its five light colours greyed at equal luminance — rampColor0 (1.0, 0.88, 0.70) the warm
+// lit side, rampColor1 and rampColor2 the shade and bounce, dirLight_Colour the key and globalSpecularColour — and its
+// fog's amount (fog_data.w) 0, so a material shows its own colours under a light of the same strength, direction and
+// tone as a view's; the console had no preview scene (the Workbench asks for a neutral light).
+pub(super) const STUDIO_GREYED: [&str; 5] =
+    ["rampColor0", "rampColor1", "rampColor2", "dirLight_Colour", "globalSpecularColour"];
+
+pub(super) fn studio(mut p: LightingPreset) -> LightingPreset {
+    for name in STUDIO_GREYED {
+        if let Some(v) = p.vectors.get_mut(name) {
+            let y = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+            (v[0], v[1], v[2]) = (y, y, y);
+        }
+    }
+    if let Some(f) = p.vectors.get_mut("fog_data") {
+        f[3] = 0.0;
+    }
+    p
+}
+
+fn of_preset(preset: LightingPreset) -> Result<LightSet, String> {
     let tone = tone(&preset)?;
     let d = Directions::of(&preset);
     if ![d.sun, d.sun_offset, d.bounce, d.fill, d.rim_offset_dir].iter().all(|v| v.is_finite()) {
@@ -124,6 +160,23 @@ mod tests {
         let t = tone(&preset(3.0)).expect("the disc's curve");
         assert_eq!(t.exposure, Vec4::new(40.0, 0.5 / VIEW_LAVG, 0.0, 0.0));
         assert!((t.hable_b.z * hable(3.0, [0.22, 0.3, 0.1, 0.2, 0.01, 0.3]) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_studio_light_greys_the_colours_at_their_luminance_and_drops_the_fog() {
+        let mut p = preset(3.0);
+        p.vectors.insert("rampColor0".into(), [1.0, 0.88, 0.70, 1.0]);
+        p.vectors.insert("dirLight_Colour".into(), [0.5, 0.5, 0.5, 2.0]);
+        p.vectors.insert("fog_data".into(), [10.0, 500.0, 1.0, 0.6]);
+        let s = studio(p.clone());
+        let y = 0.2126 + 0.7152 * 0.88 + 0.0722 * 0.70;
+        let c0 = s.vectors["rampColor0"];
+        assert!(c0[..3].iter().all(|c| (c - y).abs() < 1e-6) && c0[3] == 1.0);
+        let key = s.vectors["dirLight_Colour"];
+        assert!(key[..3].iter().all(|c| (c - 0.5).abs() < 1e-6) && key[3] == 2.0);
+        assert_eq!(s.vectors["fog_data"], [10.0, 500.0, 1.0, 0.0]);
+        assert_eq!(s.floats, p.floats);
+        assert!(!s.vectors.contains_key("rampColor1"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock, PoisonError};
 
-use super::{PackageSource, is_toml, problems_text};
+use super::{FileProblem, PackageSource, in_file, is_toml};
 use crate::audio::music::{MusicDef, TrackAudio};
 use crate::audio::sounds::{SoundClass, SoundDef};
 use crate::audio::{AudioInfo, Limits, probe_head};
@@ -9,7 +9,7 @@ use crate::limits::MAX_RECORD_BYTES;
 use crate::manifest::Entry;
 use crate::registry::{Asset, LoadError};
 
-pub(super) type MusicOnce = OnceLock<Result<Arc<MusicDef>, String>>;
+pub(super) type MusicOnce = OnceLock<Result<Arc<MusicDef>, Vec<FileProblem>>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MusicClass {
@@ -39,8 +39,7 @@ impl PackageSource {
             return Ok(SoundDef::file(rel));
         }
         let bytes = self.read(id, rel, MAX_RECORD_BYTES)?;
-        crate::audio::sounds::parse_toml(&bytes, SoundClass::of(id))
-            .map_err(|ps| LoadError::Failed { id: id.clone(), message: problems_text(rel, ps) })
+        crate::audio::sounds::parse_toml(&bytes, SoundClass::of(id)).map_err(|ps| in_file(id, rel, ps))
     }
 
     pub fn music_def(&self, id: &ContentId) -> Result<MusicDef, LoadError> {
@@ -71,10 +70,13 @@ impl PackageSource {
             .or_default()
             .clone();
         let parsed = once.get_or_init(|| {
-            let bytes = self.tree.read(rel, MAX_RECORD_BYTES).map_err(|e| e.to_string())?;
-            crate::audio::music::parse_toml(&bytes, over).map(Arc::new).map_err(|ps| problems_text(rel, ps))
+            let bytes =
+                self.tree.read(rel, MAX_RECORD_BYTES).map_err(|e| vec![FileProblem::whole(rel, e.to_string())])?;
+            crate::audio::music::parse_toml(&bytes, over)
+                .map(Arc::new)
+                .map_err(|ps| ps.into_iter().map(|p| FileProblem::new(rel, p)).collect())
         });
-        parsed.clone().map_err(|message| LoadError::Failed { id: id.clone(), message })
+        parsed.clone().map_err(|problems| LoadError::InFile { id: id.clone(), problems })
     }
 
     pub(super) fn load_sound(&self, id: &ContentId) -> Result<Asset, LoadError> {

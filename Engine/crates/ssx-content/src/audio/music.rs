@@ -5,6 +5,7 @@ use crate::manifest::line_col;
 use crate::material::Problem;
 
 pub use super::music_score::{Action, HELD, Interactive, Section, Stinger, When};
+pub use super::opener::Opener;
 
 pub const MAX_SONGS: usize = 1024;
 pub const MAX_DROPS: usize = 1024;
@@ -28,6 +29,7 @@ pub struct Song {
     pub drops: Option<Vec<ContentId>>,
     pub gain: f32,
     pub looping: Option<LoopRegion>,
+    pub opener: Option<Opener>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +70,7 @@ impl MusicDef {
             drops: None,
             gain: 1.0,
             looping: None,
+            opener: None,
         })
     }
 }
@@ -80,7 +83,7 @@ struct TypeOnly {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawPlaylist {
+pub(crate) struct RawPlaylist {
     #[serde(rename = "type")]
     _kind: String,
     replace: Option<bool>,
@@ -89,7 +92,7 @@ struct RawPlaylist {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct RawSong {
+pub(crate) struct RawSong {
     #[serde(rename = "type")]
     _kind: Option<String>,
     file: toml::Spanned<String>,
@@ -108,6 +111,7 @@ pub(super) struct RawSong {
     gain: Option<toml::Spanned<f64>>,
     #[serde(rename = "loop")]
     looping: Option<toml::Spanned<Vec<f64>>>,
+    opener: Option<toml::Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -211,12 +215,12 @@ pub fn parse_toml(bytes: &[u8], override_of: Option<&ContentId>) -> Result<Music
             if raw.song.get_ref().is_empty() || raw.song.get_ref().len() > MAX_SONGS {
                 at.at(raw.song.span(), format!("song: 1 to {MAX_SONGS} songs"));
             }
-            let songs = raw.song.get_ref().iter().map(|s| song(&mut at, s)).collect();
+            let songs = raw.song.get_ref().iter().map(|s| song(&mut at, s, true)).collect();
             MusicDef::Playlist { replace: raw.replace.unwrap_or(false), songs }
         }
         "song" => {
             let raw: RawSong = toml::from_str(text).map_err(syntax)?;
-            MusicDef::Song(song(&mut at, &raw))
+            MusicDef::Song(song(&mut at, &raw, override_of.is_none()))
         }
         "track" => track(&mut at, toml::from_str(text).map_err(syntax)?),
         _ => MusicDef::Interactive(super::music_score::parse(&mut at, text).map_err(syntax)?),
@@ -224,7 +228,7 @@ pub fn parse_toml(bytes: &[u8], override_of: Option<&ContentId>) -> Result<Music
     if at.problems.is_empty() { Ok(def) } else { Err(at.problems) }
 }
 
-pub(super) fn song(at: &mut At<'_>, s: &RawSong) -> Song {
+pub(super) fn song(at: &mut At<'_>, s: &RawSong, added: bool) -> Song {
     let file = at.audio_file(&s.file);
     let text = |v: &Option<toml::Spanned<String>>, what: &str, at: &mut At<'_>| {
         v.as_ref().and_then(|t| {
@@ -264,7 +268,29 @@ pub(super) fn song(at: &mut At<'_>, s: &RawSong) -> Song {
         drops,
         gain: at.gain(&s.gain),
         looping: s.looping.as_ref().and_then(|r| at.region(r)),
+        opener: opener(at, s, added),
     }
+}
+
+fn opener(at: &mut At<'_>, s: &RawSong, added: bool) -> Option<Opener> {
+    let o = s.opener.as_ref()?;
+    let Some(rule) = Opener::parse(o.get_ref()) else {
+        at.at(o.span(), format!("opener {}: \"once\", \"session\" or \"day\"", ssx_core::text::quoted(o.get_ref())));
+        return None;
+    };
+    if !added {
+        at.at(o.span(), "opener: only a song the package adds opens a ride (a playlist's or an [add] song)".into());
+        return None;
+    }
+    if s.looping.is_some() {
+        at.at(
+            o.span(),
+            "opener: a song with `loop` holds the whole ride; an opener plays once, then the game's draw goes on"
+                .into(),
+        );
+        return None;
+    }
+    Some(rule)
 }
 
 fn track(at: &mut At<'_>, raw: RawTrack) -> MusicDef {

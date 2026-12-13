@@ -6,12 +6,15 @@ mod mp4;
 pub mod music;
 mod music_score;
 mod ogg;
+pub mod opener;
 pub mod sounds;
 pub mod switches;
 mod wav;
 
 pub use decode::{Decoder, decode_file};
 pub use head::{ReadRange, probe_head};
+pub(crate) use music_score::RawAction;
+pub use music_score::{CONTROL_LEVELS, HELD, LEVEL, MAX_LAYERS, NAME_BYTES, PITCH, SECONDS, WHEN};
 
 pub const FORMATS: [&str; 5] = ["ogg", "flac", "wav", "mp3", "m4a"];
 

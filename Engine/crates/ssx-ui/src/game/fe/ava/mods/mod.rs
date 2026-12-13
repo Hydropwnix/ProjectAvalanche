@@ -7,6 +7,7 @@ pub mod overlay;
 pub mod pointer;
 pub mod sample;
 mod shell;
+pub mod succession;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -163,6 +164,7 @@ pub struct Mods {
     pub hotkeys: hotkey::Hotkeys,
     pub controls: controls::Controls,
     pub overlay: overlay::MenuOverlay,
+    pub successions: succession::Successions,
 }
 
 impl Mods {
@@ -171,7 +173,7 @@ impl Mods {
     }
 
     pub fn listed(&self) -> bool {
-        !self.menus.is_empty()
+        !self.menus.is_empty() || self.successions.any()
     }
 
     pub fn menu(&self, package: &str) -> Option<&Menu> {
@@ -220,6 +222,14 @@ impl Mods {
             Place::List { .. } => self.shown.len(),
             Place::Colour { .. } => 0,
         }
+    }
+
+    fn rows_shown(&self) -> bool {
+        !self.tiles() && !matches!(self.place(), Place::Colour { .. })
+    }
+
+    fn scroll_shown(&self) -> bool {
+        self.rows_shown() && self.len() > self.window().rows
     }
 
     fn focusable(&self) -> Vec<bool> {

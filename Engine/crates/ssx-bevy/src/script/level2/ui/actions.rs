@@ -97,26 +97,51 @@ pub(super) struct Actions {
     inputs: BTreeMap<&'static str, Vec<(String, String)>>,
     named: Option<(u64, BTreeMap<String, Input>, bool, bool)>,
     capture: Option<((String, String), Duration, bool)>,
+    heard: Heard,
     active: BTreeSet<&'static str>,
     held: BTreeMap<(String, String), u32>,
     events: VecDeque<ActionEvent>,
     dropped: u64,
 }
 
-// PORT(choice): a package's actions are read only while the ride reads its controls — a level's ride up and not held
-// (the shell's hold, the pause, a session's held pads or chat), the HUD the screen with no system UI over it, no text
-// field focused —, beside the ride's own reading (an action never takes a press from the ride), and an input held
-// through the gate's opening counts from its next press, as the pause menu's lock on A; the console had no packages.
+// PORT(choice): a package's actions are read while the ride reads its controls — a level's ride up and not held (the
+// shell's hold, the pause, a session's held pads or chat), the HUD the screen with no system UI over it, no text field
+// focused — and (round modmenukeys1) while the game's screens are up with no way out, exactly when a package may hold
+// the menu keys (`MenuCapture::open`: no ride reading its input, pause menu, Mods screens, popup, tutorial hint, text
+// field, system UI or movie); beside the game's own reading (an action never takes a press from the ride or the screens), and an input
+// held through the gate's opening or a change between the two counts from its next press, as the pause menu's lock on
+// A. The console had no packages.
 pub(super) struct Gate {
     pub riding: bool,
     pub hud: bool,
     pub typing: bool,
+    pub menus: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Heard {
+    #[default]
+    Shut,
+    Ride,
+    Menus,
 }
 
 impl Gate {
-    fn open(&self) -> bool {
-        self.riding && self.hud && !self.typing
+    fn heard(&self) -> Heard {
+        if self.typing {
+            Heard::Shut
+        } else if self.riding && self.hud {
+            Heard::Ride
+        } else if self.menus {
+            Heard::Menus
+        } else {
+            Heard::Shut
+        }
     }
+}
+
+fn engages(heard: Heard, input: Input) -> bool {
+    heard == Heard::Menus && input != Input::Pad(GamepadButton::Start)
 }
 
 impl Actions {
@@ -236,6 +261,9 @@ impl Actions {
         if !game.is_empty() {
             also.push(ui.loc.format("TXT_AVA_MODS_CONTROLS_ALSO", &[&game.join(", ")]));
         }
+        if key.id().is_some_and(|id| ssx_content::manifest::actions::menu_input(id).is_some()) {
+            also.push(ui.loc.text("TXT_AVA_MODS_CONTROLS_MENUS"));
+        }
         also.extend(self.others(ui, key, me, menu_keys));
         Named { name: key.name().unwrap_or("?").to_string(), clash: !also.is_empty(), also }
     }
@@ -260,6 +288,12 @@ impl Actions {
         if quick_chat {
             also.push(ui.loc.text("TXT_AVA_MODS_CONTROLS_QUICK_CHAT"));
         }
+        let menus = if button == Input::Pad(GamepadButton::Start) {
+            "TXT_AVA_MODS_CONTROLS_MENUS_START"
+        } else {
+            "TXT_AVA_MODS_CONTROLS_MENUS"
+        };
+        also.push(ui.loc.text(menus));
         let others = self.others(ui, button, me, menu_keys);
         let clash = button.ride_role(classic).is_some() || (quick_chat && session) || !others.is_empty();
         also.extend(others);
@@ -307,7 +341,7 @@ impl Actions {
 
     fn release_all(&mut self) {
         for ((package, action), _) in std::mem::take(&mut self.held) {
-            self.push(ActionEvent { package, action, down: false });
+            self.push(ActionEvent { package, action, down: false, engages: false });
         }
         self.active.clear();
     }
@@ -324,7 +358,12 @@ impl Actions {
     }
 
     pub(super) fn frame(&mut self, gate: &Gate, keys: &ButtonInput<KeyCode>, pads: &[&Gamepad]) {
-        if !gate.open() {
+        let heard = gate.heard();
+        if heard != self.heard {
+            self.release_all();
+            self.heard = heard;
+        }
+        if heard == Heard::Shut {
             self.release_all();
             return;
         }
@@ -342,7 +381,7 @@ impl Actions {
                 let n = self.held.entry(a.clone()).or_default();
                 *n += 1;
                 if *n == 1 {
-                    self.push(ActionEvent { package: a.0, action: a.1, down: true });
+                    self.push(ActionEvent { package: a.0, action: a.1, down: true, engages: engages(heard, i) });
                 }
             }
         }
@@ -359,7 +398,7 @@ impl Actions {
                 *n = n.saturating_sub(1);
                 if *n == 0 {
                     self.held.remove(&a);
-                    self.push(ActionEvent { package: a.0, action: a.1, down: false });
+                    self.push(ActionEvent { package: a.0, action: a.1, down: false, engages: false });
                 }
             }
         }

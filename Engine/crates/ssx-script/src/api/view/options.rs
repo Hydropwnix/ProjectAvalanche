@@ -1,20 +1,35 @@
 use mlua::Value;
 use ssx_content::item::ItemId;
-use ssx_content::live::view::{MadeLook, Worn};
+use ssx_content::item::generated::GeneratedId;
+use ssx_content::live::view::{self, GeneratedLook, MadeLook, Named, Worn, compose};
 use ssx_content::{ContentId, Kind};
 
 use crate::api::{Arg, Args};
 use crate::host::game::items::{MadeView, own_item};
-use crate::host::game::view::{ClipMode, ClipSpec, MAX_ITEMS, Orbit, Subject, ViewSpec};
+use crate::host::game::view::{ClipSpec, MAX_ITEMS, Orbit, Subject, ViewSpec};
 
 pub(super) struct Made<'a> {
     pub package: &'a str,
     pub items: &'a [MadeView],
+    pub generated: &'a [GeneratedLook],
 }
 
 impl Made<'_> {
     fn worn(&self, name: &str, s: &str, kinds: &[Kind]) -> Result<Worn, String> {
         let names = || kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" or ");
+        if GeneratedId::is_generated_text(s) {
+            let id = GeneratedId::parse(s).map_err(|e| format!("{name}: {e}"))?;
+            let g = self.generated.iter().find(|g| g.id == id).ok_or_else(|| format!("{name}: {id}: no such item"))?;
+            let kind = match g.kind {
+                0 | 2 => Kind::Gear,
+                1 => Kind::Board,
+                k => return Err(format!("{name}: {id} is of kind {k} (a boost or a geotag), not worn")),
+            };
+            if !kinds.contains(&kind) {
+                return Err(format!("{name}: {id} is a {}, not a {}", kind.as_str(), names()));
+            }
+            return Ok(Worn::Generated(*g));
+        }
         if ItemId::is_item_text(s) {
             let id = own_item(self.package, s).map_err(|e| format!("{name}: {e}"))?;
             let m = self.items.iter().find(|m| m.id == id).ok_or_else(|| format!("{name}: {id}: no such item"))?;
@@ -38,7 +53,7 @@ impl Made<'_> {
 
 pub(super) type Fields<'a> = &'a [(&'static str, Arg)];
 
-pub(super) const NOTHING: &str = "nothing to show: a rider, an item, a model or an object";
+pub(super) use ssx_content::live::view::NOTHING;
 
 const WHAT: [&str; 11] =
     ["rider", "suit", "board", "gear", "item", "model", "material", "object", "anim", "hold", "lighting"];
@@ -138,27 +153,8 @@ pub(super) fn shown(f: Fields<'_>, made: &Made<'_>) -> Result<Option<Shown>, Str
     let model = id(f, "model", &[Kind::Model])?;
     let material = id(f, "material", &[Kind::Material])?;
     let object = id(f, "object", &[Kind::Object])?;
-    if !dress.is_empty() && (rider.is_none() || item.is_some()) {
-        return Err("suit, board and gear dress a rider (without an item)".into());
-    }
-    if material.is_some() && model.is_none() {
-        return Err("material goes with a model".into());
-    }
-    let subject = match (rider, item, model, object) {
-        (rider, Some(item), None, None) => Subject::Item { item, rider },
-        (Some(rider), None, None, None) => Subject::Rider { rider, items: dress },
-        (None, None, Some(model), None) => Subject::Model { model, material },
-        (None, None, None, Some(object)) => Subject::Object { object },
-        (None, None, None, None) => return Err(NOTHING.into()),
-        _ => return Err("a view shows one subject: a rider or an item, a model, or an object".into()),
-    };
-    let clip = match (id(f, "anim", &[Kind::Anim])?, num(f, "hold")) {
-        (Some(clip), hold) => {
-            Some(ClipSpec { clip, mode: hold.map_or(ClipMode::Loop, |seconds| ClipMode::Hold { seconds }) })
-        }
-        (None, Some(_)) => return Err("hold goes with an anim".into()),
-        (None, None) => None,
-    };
+    let subject = compose(Named { rider, dress, item, model, material, object })?.ok_or_else(|| NOTHING.to_string())?;
+    let clip = view::clip(id(f, "anim", &[Kind::Anim])?, num(f, "hold"))?;
     Ok(Some(Shown { subject, clip, lighting: id(f, "lighting", &[Kind::Lighting])? }))
 }
 

@@ -1,4 +1,5 @@
 mod check;
+pub(super) mod still;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -56,6 +57,7 @@ pub(crate) struct Files {
     dirty: BTreeSet<String>,
     sent: BTreeMap<String, BTreeMap<String, Option<u64>>>,
     paused: Option<String>,
+    as_is: BTreeMap<String, BTreeSet<ContentId>>,
 }
 
 impl Default for Files {
@@ -74,6 +76,7 @@ impl Default for Files {
             dirty: BTreeSet::new(),
             sent: BTreeMap::new(),
             paused: None,
+            as_is: BTreeMap::new(),
         }
     }
 }
@@ -85,7 +88,7 @@ impl Files {
     }
 
     pub(in crate::script) fn take(&mut self, o: FilesOrders, content: &Arc<ssx_assets::content::GameContent>) {
-        let FilesOrders { picks, open_folder, overrides, slot_paused } = o;
+        let FilesOrders { picks, open_folder, overrides, slot_paused, slot_graded } = o;
         self.queued.extend(picks);
         self.opens.extend(open_folder);
         if self.content.is_none() {
@@ -94,6 +97,7 @@ impl Files {
         for (package, now) in overrides {
             if now.is_empty() {
                 self.sets.remove(&package);
+                self.as_is.remove(&package);
             } else {
                 self.sets.insert(package.clone(), now);
             }
@@ -106,6 +110,24 @@ impl Files {
                 self.paused = None;
             }
         }
+        for (package, id, graded) in slot_graded {
+            if graded {
+                if let Some(ids) = self.as_is.get_mut(&package) {
+                    ids.remove(&id);
+                    if ids.is_empty() {
+                        self.as_is.remove(&package);
+                    }
+                }
+            } else if ssx_content::runtime::is_background(&id) {
+                self.as_is.entry(package).or_default().insert(id);
+            }
+        }
+    }
+
+    fn as_is(&self, id: &str, source: &str) -> bool {
+        self.as_is.iter().any(|(package, ids)| {
+            ids.iter().any(|i| i.as_str() == id) && ssx_content::runtime::source_name(package) == source
+        })
     }
 
     pub(in crate::script) fn clear(&mut self, content: &Arc<ssx_assets::content::GameContent>) {
@@ -115,6 +137,7 @@ impl Files {
         }
         self.sent.clear();
         self.paused = None;
+        self.as_is.clear();
         self.queued.clear();
         self.opens.clear();
     }
@@ -283,6 +306,15 @@ pub(in crate::script) fn run(
         let paused = files.paused.is_some();
         if globe.backdrop_paused != paused {
             globe.backdrop_paused = paused;
+        }
+        let slot_id = ssx_assets::content::fmv::port::fe_background_id();
+        let slot = globe.backdrop_source.as_deref().is_some_and(|s| files.as_is(slot_id.as_str(), s));
+        let background = ssx_content::runtime::BACKGROUND_TEXTURE;
+        let texture = globe.assets.as_ref().is_some_and(|a| files.as_is(background, &a.background_source));
+        let as_is = crate::ui::globe::BackdropAsIs { slot, texture };
+        if globe.backdrop_as_is != as_is {
+            info!("scripts: the menus' background drawn as it is: the slot's {slot}, fe_background's {texture}");
+            globe.backdrop_as_is = as_is;
         }
     }
 }

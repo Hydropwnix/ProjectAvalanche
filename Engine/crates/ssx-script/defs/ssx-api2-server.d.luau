@@ -19,7 +19,8 @@ export type ServerStanding = { rider: Element?, name: string, place: number, sta
 export type ServerRiderState = { name: string, number: number, progress: "joined" | "dressed" | "loaded" | "ready" | "away", status: "joining" | "loading" | "intro" | "riding" | "away" | "spectating" | "finished", ping: number, position: Vec3?, velocity: Vec3?, speed: number?, split: number?, clock: number?, points: number?, finished: boolean }
 export type MarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean? }
 export type ServerMarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean?, instance: Element? }
-export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean?, clipX: number?, clipW: number? }
+export type NewInstance = { mode: ("freeride" | "race" | "trick" | "survive" | "death")?, capacity: number?, gamemode: string? }
+export type Weather = { precipitation: number?, windSpeed: number?, windDirection: Vec3? }
 export type GameState = { state: "boot" | "main_menu" | "menu" | "loading" | "ride" | "paused" | "results", view: string?, session: boolean, event: string? }
 export type Screen = { width: number, height: number, stageX: number, stageY: number, stageWidth: number, stageHeight: number }
 export type Point = { x: number, y: number }
@@ -27,21 +28,40 @@ export type RiderProfile = { id: string, name: string, xp: number, level: number
 export type Profile = { credits: number, riders: { RiderProfile }, items: { string } }
 export type MusicOptions = { from: number?, fade: number? }
 export type MusicState = { id: string, position: number, length: number, playing: boolean, volume: number, held: boolean }
-export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other" }
-export type UserFile = { id: string, name: string, bytes: number }
+export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean?, clipX: number?, clipW: number? }
+export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other", sticks: PadSticks?, triggers: PadTriggers? }
+export type PadSticks = { left: StickAxes, right: StickAxes }
+export type StickAxes = { x: number, y: number }
+export type PadTriggers = { left: number, right: number }
+export type UiProviderHandlers = { action: ((...any) -> ...any)?, activate: ((...any) -> ...any)?, deactivate: ((...any) -> ...any)? }
+export type UserFile = { id: string, name: string, bytes: number, title: string?, artist: string? }
 export type PickOptions = { kind: "image" | "audio" | "movie", title: string? }
 export type ViewCamera = { yaw: number?, pitch: number?, distance: number?, target: Vec3? }
 export type ViewOptions = { rider: string?, suit: string?, board: string?, gear: NetValue?, item: string?, model: string?, material: string?, object: string?, anim: string?, hold: number?, lighting: string?, camera: ViewCamera? }
 export type RenderOptions = { name: string, width: number, height: number, rider: string?, suit: string?, board: string?, gear: NetValue?, item: string?, model: string?, material: string?, object: string?, anim: string?, hold: number?, lighting: string?, camera: ViewCamera? }
 export type ScreenRect = { x: number, y: number, width: number, height: number }
 export type ScreenAnchor = { stage: ScreenRect, window: ScreenRect?, visible: boolean, alpha: number, kind: "clip" | "list" | "grid" | "text" | "shape" | "bitmap", transition: "entering" | "shown" | "leaving", item: number?, cell: ScreenRect? }
+export type ScreenOpenOptions = { back: string?, message: string? }
+export type ScreenPlaceOptions = { input: boolean? }
 export type ItemSpec = { name: string, base: string, title: string, rarity: number, level: number?, stats: NetValue?, rider: string?, textures: NetValue?, look: NetValue? }
 export type ItemUpdate = { id: string, title: string?, textures: NetValue?, look: NetValue? }
 export type ItemTexture = { material: string, param: "diffuseTexture" | "normalTexture" | "specularTexture" | "ambOcclusionTexture", image: string }
 export type ItemStat = { stat: number, value: number }
-export type RestockRequest = { kind: number, rarity: number?, level: number?, slot: number?, rider: string? }
+export type RestockRequest = { kind: number, rarity: number?, level: number?, slot: number?, rider: string?, base: string?, stats: NetValue? }
 export type ItemInfo = { id: string, title: string, base: string, kind: number, slot: number, level: number, rarity: number, cost: number, stats: { ItemStat }, rider: string?, owned: boolean, equipped: boolean, offered: boolean }
 export type ActionBinding = { key: string?, keyName: string?, pad: string?, padName: string? }
+export type EquipmentState = { step: "rider" | "gear" | "inventory" | "ready" | "advance" | "inventory_ready" | "movies" | "hint", rider: string?, kind: number?, slot: number, items: { string }, store: { string }, inventory: { string }, focus: EquipmentFocus?, event: EquipmentEvent? }
+export type EquipmentFocus = { list: "items" | "store" | "inventory", index: number, id: string }
+export type EquipmentEvent = { id: string, drop: string, mode: string }
+export type Loadout = { rider: string, worn: { WornItem } }
+export type WornItem = { kind: number, slot: number, id: string }
+export type ItemRecord = { id: string, title: string, kind: number, slot: number, level: number, rarity: number, cost: number, stats: { ItemStat }, rider: string?, owned: boolean, equipped: boolean, offered: boolean }
+export type PlaceEffect = { particles: string?, effect: string?, at: Vec3?, rider: Element?, joint: string?, object: string?, near: Vec3?, position: Vec3?, rotation: Vec3?, scale: number?, start: boolean? }
+export type PlaceLight = { kind: ("point" | "spot" | "box")?, at: Vec3?, rider: Element?, joint: string?, object: string?, near: Vec3?, position: Vec3?, rotation: Vec3?, colour: number?, diffuse: number?, specular: number?, specularOn: boolean?, inner: number?, outer: number?, falloff: number?, cone: number?, penumbra: number?, dropoff: number?, width: number?, height: number?, projection: string?, start: boolean? }
+export type PlaceModel = { at: Vec3?, object: string?, rotation: Vec3?, size: Vec3?, ao: number?, start: boolean? }
+export type PlaceLook = { object: string?, near: Vec3?, radius: number?, ao: number?, visible: boolean? }
+export type PlaceChange = { particles: string?, effect: string?, kind: ("point" | "spot" | "box")?, at: Vec3?, rider: Element?, joint: string?, object: string?, near: Vec3?, position: Vec3?, rotation: Vec3?, scale: number?, size: Vec3?, colour: number?, diffuse: number?, specular: number?, specularOn: boolean?, inner: number?, outer: number?, falloff: number?, cone: number?, penumbra: number?, dropoff: number?, width: number?, height: number?, projection: string?, radius: number?, ao: number?, visible: boolean?, start: boolean? }
+export type MoviePlay = { movie: string?, screen: string?, anchor: string?, loop: boolean?, paused: boolean? }
 export type OnResourceStartHandler = () -> ()
 export type OnResourceStopHandler = () -> ()
 export type OnElementDataChangeHandler = (key: string, old: NetValue, new: NetValue) -> ()
@@ -59,6 +79,7 @@ export type OnResourcePreStartHandler = (resource: string) -> ()
 export type OnResourceStateChangeHandler = (resource: string, old: "loaded" | "starting" | "running" | "stopping" | "stopped", new: "loaded" | "starting" | "running" | "stopping" | "stopped") -> ()
 export type OnPlayerResourceStartHandler = (resource: string) -> ()
 export type OnShutdownHandler = (roundEndSecs: number) -> ()
+export type OnWorldOrderHandler = (call: "spawnRider" | "respawnRider" | "freezeRider" | "setRiderCharacter" | "startCountdown" | "createInstance" | "setPlayerInstance" | "setLighting" | "setSky" | "setWeather" | "setPostFx", player: Element?, instance: Element?, done: boolean, reason: string?) -> ()
 
 declare root: Element
 declare resourceRoot: Element
@@ -98,7 +119,7 @@ declare function setElementDataClientWritable(element: Element, key: string, wri
 declare function addElementDataSubscriber(element: Element, key: string, player: Element): boolean
 declare function removeElementDataSubscriber(element: Element, key: string, player: Element): boolean
 declare function addEvent(name: string, remote: boolean?): boolean
-declare addEventHandler: ((name: "onResourceStart", element: Element, handler: OnResourceStartHandler, propagate: boolean?) -> boolean) & ((name: "onResourceStop", element: Element, handler: OnResourceStopHandler, propagate: boolean?) -> boolean) & ((name: "onElementDataChange", element: Element, handler: OnElementDataChangeHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerConnecting", element: Element, handler: OnPlayerConnectingHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerJoin", element: Element, handler: OnPlayerJoinHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerQuit", element: Element, handler: OnPlayerQuitHandler, propagate: boolean?) -> boolean) & ((name: "onRiderCheckpoint", element: Element, handler: OnRiderCheckpointHandler, propagate: boolean?) -> boolean) & ((name: "onRiderFinish", element: Element, handler: OnRiderFinishHandler, propagate: boolean?) -> boolean) & ((name: "onRoundStart", element: Element, handler: OnRoundStartHandler, propagate: boolean?) -> boolean) & ((name: "onRoundEnd", element: Element, handler: OnRoundEndHandler, propagate: boolean?) -> boolean) & ((name: "onMarkerHit", element: Element, handler: OnMarkerHitHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerTriggerInvalidEvent", element: Element, handler: OnPlayerTriggerInvalidEventHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerEventFlood", element: Element, handler: OnPlayerEventFloodHandler, propagate: boolean?) -> boolean) & ((name: "onResourcePreStart", element: Element, handler: OnResourcePreStartHandler, propagate: boolean?) -> boolean) & ((name: "onResourceStateChange", element: Element, handler: OnResourceStateChangeHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerResourceStart", element: Element, handler: OnPlayerResourceStartHandler, propagate: boolean?) -> boolean) & ((name: "onShutdown", element: Element, handler: OnShutdownHandler, propagate: boolean?) -> boolean) & ((name: string, element: Element, handler: (...any) -> ...any, propagate: boolean?) -> boolean)
+declare addEventHandler: ((name: "onResourceStart", element: Element, handler: OnResourceStartHandler, propagate: boolean?) -> boolean) & ((name: "onResourceStop", element: Element, handler: OnResourceStopHandler, propagate: boolean?) -> boolean) & ((name: "onElementDataChange", element: Element, handler: OnElementDataChangeHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerConnecting", element: Element, handler: OnPlayerConnectingHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerJoin", element: Element, handler: OnPlayerJoinHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerQuit", element: Element, handler: OnPlayerQuitHandler, propagate: boolean?) -> boolean) & ((name: "onRiderCheckpoint", element: Element, handler: OnRiderCheckpointHandler, propagate: boolean?) -> boolean) & ((name: "onRiderFinish", element: Element, handler: OnRiderFinishHandler, propagate: boolean?) -> boolean) & ((name: "onRoundStart", element: Element, handler: OnRoundStartHandler, propagate: boolean?) -> boolean) & ((name: "onRoundEnd", element: Element, handler: OnRoundEndHandler, propagate: boolean?) -> boolean) & ((name: "onMarkerHit", element: Element, handler: OnMarkerHitHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerTriggerInvalidEvent", element: Element, handler: OnPlayerTriggerInvalidEventHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerEventFlood", element: Element, handler: OnPlayerEventFloodHandler, propagate: boolean?) -> boolean) & ((name: "onResourcePreStart", element: Element, handler: OnResourcePreStartHandler, propagate: boolean?) -> boolean) & ((name: "onResourceStateChange", element: Element, handler: OnResourceStateChangeHandler, propagate: boolean?) -> boolean) & ((name: "onPlayerResourceStart", element: Element, handler: OnPlayerResourceStartHandler, propagate: boolean?) -> boolean) & ((name: "onShutdown", element: Element, handler: OnShutdownHandler, propagate: boolean?) -> boolean) & ((name: "onWorldOrder", element: Element, handler: OnWorldOrderHandler, propagate: boolean?) -> boolean) & ((name: string, element: Element, handler: (...any) -> ...any, propagate: boolean?) -> boolean)
 declare function removeEventHandler(name: string, element: Element, handler: (...any) -> ...any): boolean
 declare function triggerEvent(name: string, source: Element, ...: NetValue): boolean
 declare function cancelEvent(): boolean

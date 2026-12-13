@@ -4,7 +4,7 @@ use ssx_content::{ContentId, Kind};
 use super::meta::callback;
 use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty, WORLD};
 use crate::host::elements::Creator;
-use crate::host::game::keys::{BINDABLE, STATES, bindable};
+use crate::host::game::keys::{BINDABLE, BINDABLE_2, STATES, bindable_at};
 use crate::host::game::markers::MarkerView;
 use crate::host::game::{Bind, CameraOrder, FadeOrder, HudOrder, SoundOrder, vec3_value};
 
@@ -21,13 +21,21 @@ const POS: Ty = Ty::Vec3 { max: WORLD };
 const B: &[Ty] = &[Ty::Bool];
 
 pub static SPECS: &[Spec] = &[
-    spec(
-        "createMarker",
-        &[ID, p("position", POS), p("options", Ty::Opt(&Ty::Record("MarkerOptions")))],
-        &[Ty::Element],
-        create_marker,
-    ),
-    spec("setMarkerPosition", &[p("marker", Ty::Element), p("position", POS)], B, set_marker_position),
+    Spec {
+        api: 2,
+        needs: Need::View,
+        ..spec(
+            "createMarker",
+            &[ID, p("position", POS), p("options", Ty::Opt(&Ty::Record("MarkerOptions")))],
+            &[Ty::Element],
+            create_marker,
+        )
+    },
+    Spec {
+        api: 2,
+        needs: Need::View,
+        ..spec("setMarkerPosition", &[p("marker", Ty::Element), p("position", POS)], B, set_marker_position)
+    },
     spec("getMarkerPosition", &[p("marker", Ty::Element)], &[Ty::Record("Vec3")], get_marker_position),
     spec("setMarkerColor", &[p("marker", Ty::Element), p("color", COLOUR)], B, set_marker_colour),
     spec("setMarkerVisible", &[p("marker", Ty::Element), p("visible", Ty::Bool)], B, set_marker_visible),
@@ -43,6 +51,28 @@ pub static SPECS: &[Spec] = &[
         B,
         unbind_key,
     ),
+    Spec {
+        api: 2,
+        ..spec(
+            "bindKey",
+            &[p("key", Ty::Enum(BINDABLE_2)), p("state", Ty::Enum(STATES)), p("handler", Ty::Function)],
+            B,
+            bind_key,
+        )
+    },
+    Spec {
+        api: 2,
+        ..spec(
+            "unbindKey",
+            &[
+                p("key", Ty::Enum(BINDABLE_2)),
+                p("state", Ty::Opt(&Ty::Enum(STATES))),
+                p("handler", Ty::Opt(&Ty::Function)),
+            ],
+            B,
+            unbind_key,
+        )
+    },
     spec("setCameraTarget", &[p("rider", Ty::Opt(&Ty::Element))], B, set_camera_target),
     spec(
         "fadeCamera",
@@ -204,7 +234,7 @@ fn set_marker_visible(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError>
 }
 
 fn bind_key(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
-    let key = a.str(0).and_then(bindable).ok_or("no such key")?;
+    let key = a.str(0).and_then(|k| bindable_at(k, ctx.api)).ok_or("no such key")?;
     let state = a.str(1).and_then(|s| STATES.iter().copied().find(|x| *x == s)).ok_or("no such state")?;
     let f = a.func(2).ok_or("no handler")?;
     let host = ctx.host()?;
@@ -234,7 +264,7 @@ fn bind_key(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
 }
 
 fn unbind_key(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
-    let key = a.str(0).and_then(bindable).ok_or("no such key")?;
+    let key = a.str(0).and_then(|k| bindable_at(k, ctx.api)).ok_or("no such key")?;
     let state = a.str(1);
     let ptr = a.func(2).map(|f| f.to_pointer().addr());
     let host = ctx.host()?;
@@ -256,10 +286,10 @@ fn set_camera_target(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> 
         None => CameraOrder::Own,
         Some(el) => {
             let key = w.game.rider_key(el).ok_or_else(|| format!("element {el} is not a rider of the level"))?;
-            if w.game.rider_view(key).is_some_and(|r| r.local.is_some()) {
-                CameraOrder::Own
-            } else {
-                CameraOrder::Rider(key)
+            match w.game.rider_view(key) {
+                Some(r) if r.local.is_some() => CameraOrder::Own,
+                Some(r) if !r.shown && !ctx.grants.view => return Ok(vec![Ret::Bool(false)]),
+                _ => CameraOrder::Rider { key, view: ctx.grants.view },
             }
         }
     };

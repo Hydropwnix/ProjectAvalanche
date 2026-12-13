@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bevy::asset::embedded_asset;
@@ -8,13 +8,14 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin}
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    AsBindGroup, Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, CompareFunction, MapMode,
+    AsBindGroup, Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, CompareFunction, MapMode, PollType,
     RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
-use bevy::render::renderer::{PendingCommandBuffers, RenderDevice, RenderGraph, RenderGraphSystems};
+use bevy::render::renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer, ShaderBufferData};
 use bevy::render::{Extract, ExtractSchedule, GpuResourceAppExt, MainWorld, RenderApp};
 use bevy::shader::ShaderRef;
+use wgpu::SubmissionIndex;
 
 use crate::render::post::GamePostCamera;
 use crate::ride::Ride;
@@ -78,26 +79,24 @@ impl Material for ShadowQueryMaterial {
     }
 }
 
-pub fn plugin(app: &mut App) {
+pub(crate) fn embed_shaders(app: &mut App) {
     embedded_asset!(app, "shadow_query.wesl");
+}
+
+pub fn plugin(app: &mut App) {
+    embed_shaders(app);
     app.add_plugins(MaterialPlugin::<ShadowQueryMaterial>::default())
         .init_resource::<PlayerShadowQuery>()
-        .add_systems(Update, (spawn_query, set_point));
+        .init_resource::<AdvancedFrames>()
+        .add_systems(Update, (spawn_query, set_point, count_frame));
     crate::shell::level::scoped::<QueryMaterial>(app);
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render
-        .init_resource::<Delivery>()
         .insert_resource(QueryLog(crate::render::post::env_is("SSX_SHADOW_QUERY_LOG", "on")))
         .init_resource::<QueryTarget>()
         .init_gpu_resource::<Slots>()
-        .add_systems(ExtractSchedule, (take_reading.ambiguous_with_all(), extract_target.after(take_reading)))
-        .add_systems(
-            RenderGraph,
-            (
-                copy_result.after(RenderGraphSystems::Render).before(RenderGraphSystems::Submit),
-                map_result.in_set(RenderGraphSystems::Finish).after(RenderGraphSystems::Submit),
-            ),
-        );
+        .add_systems(ExtractSchedule, (extract_target, take_reading.ambiguous_with_all().after(extract_target)))
+        .add_systems(RenderGraph, copy_result.in_set(RenderGraphSystems::Finish).after(RenderGraphSystems::Submit));
 }
 
 #[derive(Resource)]
@@ -162,76 +161,61 @@ fn set_point(ride: Option<Res<Ride>>, handle: Option<Res<QueryMaterial>>, mut bu
     }
 }
 
-#[derive(Default)]
-struct Delivered {
-    newest: Option<(AssetId<ShaderBuffer>, Vec4)>,
-    count: u64,
-    failed: Option<String>,
-}
-
-#[derive(Resource, Clone, Default)]
-struct Delivery(Arc<Mutex<Delivered>>);
-
-impl Delivery {
-    fn deliver(&self, id: AssetId<ShaderBuffer>, got: Result<Vec4, String>) {
-        let mut d = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match got {
-            Ok(v) => {
-                d.newest = Some((id, v));
-                d.count += 1;
-            }
-            Err(e) => {
-                d.failed.get_or_insert(e);
-            }
-        }
-    }
-}
-
 fn read_vec4(bytes: &[u8]) -> Option<Vec4> {
     let words: &[u8; 16] = bytes.try_into().ok()?;
     let (words, _) = words.as_chunks::<4>();
     Some(Vec4::from_array(std::array::from_fn(|i| f32::from_le_bytes(words[i]))))
 }
 
-fn take_reading(
-    mut main: ResMut<MainWorld>,
-    delivery: Res<Delivery>,
-    log: Res<QueryLog>,
-    mut seen: Local<u64>,
-    mut said: Local<bool>,
-) {
-    let d = delivery.0.lock().unwrap_or_else(PoisonError::into_inner);
-    if !*said && let Some(e) = &d.failed {
-        *said = true;
-        warn!("player shadow query: a read-back failed ({e}); the value read before stays");
-    }
-    let arrived = d.count - *seen;
-    if arrived == 0 {
-        return;
-    }
-    *seen = d.count;
-    let Some((id, v)) = d.newest else { return };
-    if main.get_resource::<QueryMaterial>().is_none_or(|m| m.result.id() != id) {
-        return;
-    }
-    let Some(mut q) = main.get_resource_mut::<PlayerShadowQuery>() else { return };
-    let before = q.readbacks;
-    (q.value, q.readbacks, q.cascade, q.margin) = (v.x, before + arrived, v.z, v.w);
-    if log.0 && q.readbacks.div_ceil(30) > before.div_ceil(30) {
-        info!("player shadow query: {:.3} (point valid {}, read-back {})", v.x, v.y, q.readbacks);
+#[derive(Resource, Default)]
+pub struct AdvancedFrames(u64);
+
+fn count_frame(time: Res<Time<Virtual>>, mut frames: ResMut<AdvancedFrames>) {
+    if !time.delta().is_zero() {
+        frames.0 += 1;
     }
 }
 
-#[derive(Resource, Default)]
-struct QueryTarget(Option<AssetId<ShaderBuffer>>);
+const READ_LATENCY: u64 = 2;
 
-fn extract_target(mut target: ResMut<QueryTarget>, material: Extract<Option<Res<QueryMaterial>>>) {
-    target.0 = material.as_ref().map(|m| m.result.id());
+#[derive(Resource, Default)]
+struct QueryTarget {
+    id: Option<AssetId<ShaderBuffer>>,
+    frame: u64,
+}
+
+fn extract_target(
+    mut target: ResMut<QueryTarget>,
+    material: Extract<Option<Res<QueryMaterial>>>,
+    frames: Extract<Res<AdvancedFrames>>,
+) {
+    target.id = material.as_ref().map(|m| m.result.id());
+    target.frame = frames.0;
+}
+
+#[derive(Default, Debug)]
+enum Map {
+    #[default]
+    Idle,
+    Waiting,
+    Answered(Result<Vec4, String>),
+}
+
+fn take_answer(map: &Mutex<Map>) -> Option<Result<Vec4, String>> {
+    let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
+    match std::mem::take(&mut *map) {
+        Map::Waiting => {
+            *map = Map::Waiting;
+            None
+        }
+        Map::Answered(got) => Some(got),
+        Map::Idle => Some(Err("the slot was never mapped".into())),
+    }
 }
 
 struct Slot {
     buffer: Buffer,
-    busy: Arc<AtomicBool>,
+    map: Arc<Mutex<Map>>,
 }
 
 impl Slot {
@@ -242,14 +226,87 @@ impl Slot {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        Slot { buffer, busy: Arc::default() }
+        Slot { buffer, map: Arc::default() }
     }
+}
+
+struct Copied<S> {
+    frame: u64,
+    id: AssetId<ShaderBuffer>,
+    slot: usize,
+    submission: S,
+}
+
+fn queue_copy<S>(copies: &mut VecDeque<Copied<S>>, copy: Copied<S>) {
+    if copies.back().is_some_and(|last| last.frame == copy.frame) {
+        copies.pop_back();
+    }
+    copies.push_back(copy);
+}
+
+fn due<S>(copies: &mut VecDeque<Copied<S>>, now: u64) -> Option<Copied<S>> {
+    let n = copies.iter().take_while(|c| c.frame + READ_LATENCY <= now).count();
+    copies.drain(..n).last()
 }
 
 #[derive(Resource, Default)]
 struct Slots {
     slots: Vec<Slot>,
-    copied: Option<(usize, AssetId<ShaderBuffer>)>,
+    copies: VecDeque<Copied<SubmissionIndex>>,
+}
+
+impl Slots {
+    fn free(&self, index: usize) -> bool {
+        !self.copies.iter().any(|c| c.slot == index)
+            && !matches!(*self.slots[index].map.lock().unwrap_or_else(PoisonError::into_inner), Map::Waiting)
+    }
+}
+
+// PORT(choice): the frame reads the query drawn two frames of the advancing virtual clock before it, and waits for
+// its copy's submission when the GPU has not finished it (`PollType::Wait`: 3 of 440 reads in five rides, 458 to
+// 997 µs). Two, as the next frame's extract runs as soon as the frame before is submitted, before the GPU has drawn
+// it: one would wait for the GPU in every frame. It took the newest result the device's polling had delivered, drawn
+// one or two frames before as the GPU's timing fell (117 and 321 of the 445 advancing frames of those rides, none in
+// 7), so the same fixed-clock ride (alps0101 drop 1, 90 steps) stamped its spray with other shadows from run to run. A
+// paused or held frame does not count: it draws the state of the frame before it. The console's render object
+// (0x82FBC200) read the result in the first frame whose check found the fence after the previous query passed
+// (0x82A7E790 → 0x8232C2C0), then drew the next query and set a new fence (0x82A7E750), one query in flight; the port
+// draws one every frame in wgpu's pipelined renderer and reads it through a buffer map.
+fn take_reading(
+    mut main: ResMut<MainWorld>,
+    mut slots: ResMut<Slots>,
+    target: Res<QueryTarget>,
+    device: Res<RenderDevice>,
+    log: Res<QueryLog>,
+    mut said: Local<bool>,
+) {
+    let Some(copy) = due(&mut slots.copies, target.frame) else { return };
+    let Some(slot) = slots.slots.get(copy.slot) else { return };
+    let got = match take_answer(&slot.map) {
+        Some(got) => got,
+        None => match device.poll(PollType::Wait { submission_index: Some(copy.submission), timeout: None }) {
+            Ok(_) => take_answer(&slot.map).unwrap_or_else(|| Err("the map had not answered after its wait".into())),
+            Err(e) => Err(e.to_string()),
+        },
+    };
+    let v = match got {
+        Ok(v) => v,
+        Err(e) => {
+            if !*said {
+                *said = true;
+                warn!("player shadow query: a read-back failed ({e}); the value read before stays");
+            }
+            return;
+        }
+    };
+    if main.get_resource::<QueryMaterial>().is_none_or(|m| m.result.id() != copy.id) {
+        return;
+    }
+    let Some(mut q) = main.get_resource_mut::<PlayerShadowQuery>() else { return };
+    (q.value, q.readbacks, q.cascade, q.margin) = (v.x, q.readbacks + 1, v.z, v.w);
+    if log.0 && q.readbacks % 30 == 1 {
+        info!("player shadow query: {:.3} (point valid {}, read-back {})", v.x, v.y, q.readbacks);
+    }
 }
 
 fn copy_result(
@@ -257,11 +314,11 @@ fn copy_result(
     target: Res<QueryTarget>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
     device: Res<RenderDevice>,
-    mut pending: ResMut<PendingCommandBuffers>,
+    queue: Res<RenderQueue>,
 ) {
-    let Some(id) = target.0 else { return };
+    let Some(id) = target.id else { return };
     let Some(src) = buffers.get(id) else { return };
-    let index = match slots.slots.iter().position(|s| !s.busy.load(Ordering::Acquire)) {
+    let index = match (0..slots.slots.len()).find(|&i| slots.free(i)) {
         Some(index) => index,
         None => {
             slots.slots.push(Slot::new(&device));
@@ -269,17 +326,11 @@ fn copy_result(
         }
     };
     let slot = &slots.slots[index];
+    *slot.map.lock().unwrap_or_else(PoisonError::into_inner) = Map::Waiting;
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("ssx_shadow_query_copy") });
     encoder.copy_buffer_to_buffer(&src.buffer, 0, &slot.buffer, 0, RESULT_BYTES);
-    pending.push([encoder.finish()]);
-    slot.busy.store(true, Ordering::Release);
-    slots.copied = Some((index, id));
-}
-
-fn map_result(mut slots: ResMut<Slots>, delivery: Res<Delivery>) {
-    let Some((index, id)) = slots.copied.take() else { return };
-    let Some(slot) = slots.slots.get(index) else { return };
-    let (buffer, busy, delivery) = (slot.buffer.clone(), slot.busy.clone(), delivery.clone());
+    let submission = queue.submit([encoder.finish()]);
+    let (buffer, map) = (slot.buffer.clone(), slot.map.clone());
     slot.buffer.slice(..).map_async(MapMode::Read, move |mapped| {
         let got = match mapped {
             Ok(()) => {
@@ -293,26 +344,59 @@ fn map_result(mut slots: ResMut<Slots>, delivery: Res<Delivery>) {
             }
             Err(e) => Err(e.to_string()),
         };
-        delivery.deliver(id, got);
-        busy.store(false, Ordering::Release);
+        *map.lock().unwrap_or_else(PoisonError::into_inner) = Map::Answered(got);
     });
+    queue_copy(&mut slots.copies, Copied { frame: target.frame, id, slot: index, submission });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn copy(frame: u64, slot: usize) -> Copied<()> {
+        Copied { frame, id: AssetId::default(), slot, submission: () }
+    }
+
+    fn frames(copies: &VecDeque<Copied<()>>) -> Vec<(u64, usize)> {
+        copies.iter().map(|c| (c.frame, c.slot)).collect()
+    }
+
     #[test]
-    fn a_failed_map_is_kept_once_and_the_value_before_it_stays() {
-        let d = Delivery::default();
-        let id = AssetId::<ShaderBuffer>::default();
-        d.deliver(id, Ok(Vec4::new(0.5, 1.0, 2.0, -0.25)));
-        d.deliver(id, Err("Device is lost".into()));
-        d.deliver(id, Err("a later failure".into()));
-        let got = d.0.lock().unwrap_or_else(PoisonError::into_inner);
-        assert_eq!(got.newest, Some((id, Vec4::new(0.5, 1.0, 2.0, -0.25))));
-        assert_eq!(got.count, 1);
-        assert_eq!(got.failed.as_deref(), Some("Device is lost"));
+    fn a_frame_reads_the_query_drawn_two_advancing_frames_before_it() {
+        let mut copies = VecDeque::new();
+        for (frame, slot) in [(1, 0), (2, 1), (3, 2)] {
+            queue_copy(&mut copies, copy(frame, slot));
+        }
+        assert_eq!(due(&mut copies, 2).map(|c| c.frame), None);
+        assert_eq!(due(&mut copies, 3).map(|c| (c.frame, c.slot)), Some((1, 0)));
+        assert_eq!(frames(&copies), [(2, 1), (3, 2)]);
+        assert_eq!(due(&mut copies, 3).map(|c| c.frame), None);
+        queue_copy(&mut copies, copy(4, 0));
+        assert_eq!(due(&mut copies, 6).map(|c| (c.frame, c.slot)), Some((4, 0)));
+        assert!(copies.is_empty());
+    }
+
+    #[test]
+    fn a_frame_whose_clock_stands_replaces_the_copy_of_the_frame_before_it() {
+        let mut copies = VecDeque::new();
+        for slot in 0..4 {
+            queue_copy(&mut copies, copy(5, slot));
+        }
+        queue_copy(&mut copies, copy(6, 4));
+        assert_eq!(frames(&copies), [(5, 3), (6, 4)]);
+        assert_eq!(due(&mut copies, 7).map(|c| (c.frame, c.slot)), Some((5, 3)));
+    }
+
+    #[test]
+    fn a_waiting_map_has_no_answer_and_an_answer_is_taken_once() {
+        let map = Mutex::new(Map::Waiting);
+        assert_eq!(take_answer(&map), None);
+        assert_eq!(take_answer(&map), None);
+        *map.lock().unwrap_or_else(PoisonError::into_inner) = Map::Answered(Ok(Vec4::new(0.5, 1.0, 2.0, -0.25)));
+        assert_eq!(take_answer(&map), Some(Ok(Vec4::new(0.5, 1.0, 2.0, -0.25))));
+        assert!(matches!(take_answer(&map), Some(Err(_))));
+        *map.lock().unwrap_or_else(PoisonError::into_inner) = Map::Answered(Err("Device is lost".into()));
+        assert_eq!(take_answer(&map), Some(Err("Device is lost".into())));
     }
 
     #[test]

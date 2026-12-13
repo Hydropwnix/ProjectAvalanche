@@ -1,7 +1,7 @@
 use std::io::Read;
 
 use super::bc::decode_level;
-use super::{BlockChain, BlockFormat, BlockLevel, Level, Limits, Shape, TextureError, chain_len, check_size};
+use super::{BlockChain, BlockFormat, BlockLevel, Level, Limits, Parts, Shape, TextureError, chain_len, check_size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Texels {
@@ -96,11 +96,7 @@ pub(super) fn size(bytes: &[u8], file: &str) -> Result<(u32, u32, u32), TextureE
     }
 }
 
-pub(super) fn decode(
-    bytes: &[u8],
-    file: &str,
-    limits: &Limits,
-) -> Result<(Shape, Vec<Level>, Option<BlockChain>), TextureError> {
+pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits) -> Result<Parts, TextureError> {
     let fail = |m: String| TextureError::new(file, format!("KTX2: {m}"));
     if bytes.get(..12) != Some(MAGIC) {
         return Err(fail("no KTX 20 identifier".into()));
@@ -195,9 +191,13 @@ pub(super) fn decode(
         }
         levels.push(Level { width: w, height: h, images });
     }
+    let stored = match texels {
+        Texels::Blocks { format, .. } => Some(format),
+        Texels::Bytes { .. } => None,
+    };
     let chain = match texels {
         Texels::Blocks { format, .. } if !cube && !opaque_bc1 => Some(BlockChain { format, levels: blocks }),
         _ => None,
     };
-    Ok((if cube { Shape::Cube } else { Shape::Plane }, levels, chain))
+    Ok(Parts { shape: if cube { Shape::Cube } else { Shape::Plane }, levels, blocks: chain, stored })
 }

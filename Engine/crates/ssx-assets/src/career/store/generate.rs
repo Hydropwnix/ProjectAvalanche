@@ -2,6 +2,7 @@ use super::{
     KIND_BOOST, KIND_GEAR, KIND_GEOTAG, KIND_SUIT, Request, SLOT_ANY, SLOT_SUIT_BOTTOM, SLOT_SUIT_TOP, Store,
     StoreContext, StoreData, StoreDraws, StoreItem, fits_rider, stat_gear_type,
 };
+use crate::career::data::StoreTemplate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Roll<'a> {
@@ -11,6 +12,14 @@ pub struct Roll<'a> {
 
 fn scale(value: i64, factor: f32) -> i64 {
     ((value as f32) * factor).floor() as i64
+}
+
+pub(super) fn template_fits(t: &StoreTemplate, slot: i64, level: i64, rarity: i64) -> bool {
+    t.min_level <= level
+        && level <= t.max_level
+        && (slot == SLOT_ANY || t.slot == slot)
+        && t.min_rarity <= rarity
+        && rarity <= t.max_rarity
 }
 
 pub fn score(data: &StoreData, item: &StoreItem) -> i64 {
@@ -48,11 +57,7 @@ impl Store {
         let mut candidates = Vec::new();
         for key in data.group(kind) {
             let Some(t) = data.templates.get(key) else { continue };
-            let fits = t.min_level <= level
-                && level <= t.max_level
-                && (slot == SLOT_ANY || t.slot == slot)
-                && t.min_rarity <= rarity
-                && rarity <= t.max_rarity;
+            let fits = template_fits(t, slot, level, rarity);
             let gear_ok = kind != KIND_BOOST
                 || t.stats.iter().find_map(|&s| stat_gear_type(s)).is_none_or(|g| ctx.equipped_gear & (1 << g) != 0);
             let takes = given.is_none_or(|g| super::made::given_stats(data, t, level, rarity, g).is_ok());

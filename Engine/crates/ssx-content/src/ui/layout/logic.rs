@@ -552,7 +552,20 @@ impl Logic {
 }
 
 fn data_name(cx: &Cx, n: &Node) -> Result<String, LayoutError> {
-    let s = cx.name(n, "data name", "", limits::NAME)?;
+    let s = cx.str(n, "data name", limits::NAME)?;
+    let bare = match (cx.package, s.split_once(':')) {
+        (Some(ns), Some((o, rest))) if o == ns => rest,
+        (Some(ns), Some(_)) => {
+            return Err(
+                cx.err(n.pos, format!("data name {s:?}: the disc's and the port's, or the package's (`{ns}:…`)"))
+            );
+        }
+        (None, Some(_)) => return Err(cx.err(n.pos, format!("data name {s:?} is not a name (letters, digits, `_`)"))),
+        (_, None) => s,
+    };
+    if !super::read::is_name(bare) {
+        return Err(cx.err(n.pos, format!("data name {s:?} is not a name (letters, digits, `_`)")));
+    }
     if s.bytes().any(|b| b.is_ascii_uppercase()) {
         return Err(cx.err(n.pos, format!("data name {s:?}: lower case (the `.dd` view names are)")));
     }
@@ -727,12 +740,20 @@ fn read_input(cx: &Cx, n: &Node, logic: &Logic) -> Result<InputDef, LayoutError>
         let param = io.opt("param").map(|p| cx.num(p, "param", -limits::COORD, limits::COORD)).transpose()?;
         InputDo::Call { name: name.to_string(), sound, param }
     } else if let Some(a) = action {
-        if cx.package.is_some() {
-            let why = "action: a game action is the game's views'; a package's view raises its own nav events (`event`) \
-                       or calls its Luau (`call`)";
-            return Err(cx.err(a.pos, why));
-        }
-        let name = cx.name(a, "action", "A_", limits::NAME)?.to_string();
+        let name = match cx.package {
+            Some(ns) => {
+                let name = cx.str(a, "action", limits::NAME)?;
+                if !name.strip_prefix(ns).and_then(|r| r.strip_prefix(':')).is_some_and(super::read::is_name) {
+                    let why = format!(
+                        "action {name:?}: a package's view raises its own providers' actions (`{ns}:<name>`); a game \
+                         action is the game's views'"
+                    );
+                    return Err(cx.err(a.pos, why));
+                }
+                name.to_string()
+            }
+            None => cx.name(a, "action", "A_", limits::NAME)?.to_string(),
+        };
         let sound = io.opt("sound").map(|s| cx.choice(s, "sound", SOUNDS)).transpose()?;
         let param = io.opt("param").map(|p| cx.num(p, "param", -limits::COORD, limits::COORD)).transpose()?;
         InputDo::Action { name, sound, param }

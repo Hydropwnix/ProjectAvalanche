@@ -32,6 +32,8 @@ fn rule(name: &str, drop_type: DropType, event_type: i64, reward: i64) -> EventR
         peak: 0x10,
         range: 0x20,
         ghost_drop: false,
+        deadly_descent: false,
+        rivals: Vec::new(),
     }
 }
 
@@ -381,6 +383,15 @@ fn geotag_credits_stay_paid_after_a_failed_run() {
 }
 
 #[test]
+fn a_run_without_geotags_takes_nothing_back() {
+    let r = rules();
+    let mut p = Profile::new();
+    let rep = p.apply_result(&r, &EventOutcome { event: key("t"), ..Default::default() });
+    assert_eq!(p.credits(), 4500 + rep.total);
+    assert_eq!(i64::from(p.persistent_stat(STAT_CURRENT_FUNDS)), p.credits());
+}
+
+#[test]
 fn a_skipped_drop_completes_with_two_completions() {
     let r = rules();
     let mut p = Profile::new();
@@ -405,6 +416,13 @@ fn explore_drops_are_bought_once() {
     assert_eq!(p.buy_drop(&r, key("x")), Ok(5000));
     assert_eq!(p.credits(), 500);
     assert_eq!(p.buy_drop(&r, key("x")), Ok(0));
+    let keep = crate::career::switches::RuleSwitches { credits_never_spent: true, ..Default::default() };
+    let mut q = Profile::new();
+    let off = crate::career::switches::RuleSwitches::OFF;
+    assert_eq!(q.buy_drop_under(&r, key("x"), &off), Err(BuyError::NotEnoughCredits { cost: 5000, credits: 4500 }));
+    assert_eq!(q.buy_drop_under(&r, key("x"), &keep), Ok(5000));
+    assert_eq!(q.credits(), 4500);
+    assert!(q.purchased.contains(&key("x")), "bought: the next select is free");
 }
 
 #[test]
@@ -584,4 +602,104 @@ fn a_packages_unlockables_apply_once() {
     assert_eq!(lines.iter().filter(|l| l.ends_with("already unlocked")).count(), 3, "{lines:?}");
     assert!(!p.owned_items.contains(&key("geotag_presell")));
     assert_eq!(p.riders[&eddie].last_suit, (0x1234, 1));
+}
+
+#[test]
+fn a_rider_description_is_the_first_match_in_the_class_order() {
+    use super::{CareerDb, Description};
+    let look = |key, rider, id, slot| Description { key, rider, id, slot, excluded: false, icon: String::new() };
+    let mut db = CareerDb {
+        descriptions: vec![look(0x10, 1, 7, 3), look(0x20, 2, 7, 3), look(0x30, 2, 7, 3), look(0x40, 2, 8, 3)],
+        description_order: vec![0x40, 0x30, 0x10, 0x20],
+        ..CareerDb::default()
+    };
+    assert_eq!(db.rider_description(2, 0x10, 3), 0x30);
+    db.description_order = vec![0x20, 0x30, 0x10, 0x40];
+    assert_eq!(db.rider_description(2, 0x10, 3), 0x20);
+    assert_eq!(db.rider_description(2, 0x10, 4), 0);
+    assert_eq!(db.rider_description(2, 0x99, 3), 0);
+    db.description_order = vec![0x10];
+    assert_eq!(db.rider_description(2, 0x10, 3), 0);
+}
+
+fn deadly_rules() -> Rules {
+    let mut r = rules();
+    for (name, range, dd, rivals) in
+        [("dd1", 0x0A, true, vec![]), ("dd2", 0x0B, true, vec![]), ("g", key("africa"), false, vec![key("x"), GRIFF])]
+    {
+        let mut e = rule(name, DropType::Campaign, 3, 20000);
+        e.range = range;
+        e.deadly_descent = dd;
+        e.rivals = rivals;
+        r.events.insert(e.key, e);
+    }
+    r.rider_names.insert(key("griff"), "Griff".into());
+    r.rider_names.insert(key("zoe"), "Zoe".into());
+    r
+}
+
+#[test]
+fn a_deadly_descents_first_beat_counts_once_per_drop() {
+    let r = deadly_rules();
+    let mut p = Profile::new();
+    p.unlock_drop(&r, key("dd1"));
+    p.unlock_drop(&r, key("dd2"));
+    let run =
+        |drop: &str, rewinds| EventOutcome { event: key(drop), rider: key("elise"), rewinds, ..Default::default() };
+    p.apply_result(&r, &EventOutcome { failed: true, ..run("dd1", 0) });
+    assert_eq!(p.persistent_stat(STAT_UNLOCK_DEADLY_DESCENTS), 0);
+    p.apply_result(&r, &run("dd1", 2));
+    assert_eq!((p.persistent_stat(STAT_UNLOCK_DEADLY_DESCENTS), p.persistent_stat("BeatDeadlyDescent10")), (1, 1));
+    p.drop_states.insert(key("dd1"), DropState::Completed);
+    p.apply_result(&r, &run("dd1", 2));
+    assert_eq!((p.persistent_stat(STAT_UNLOCK_DEADLY_DESCENTS), p.persistent_stat("BeatDeadlyDescent10")), (1, 1));
+    p.skip_campaign_drop(&r, key("dd2"));
+    assert_eq!((p.persistent_stat(STAT_UNLOCK_DEADLY_DESCENTS), p.persistent_stat("BeatDeadlyDescent11")), (2, 1));
+    assert_eq!(p.persistent_stat(STAT_DEADLY_DESCENTS_WITHOUT_REWIND), 0);
+    p.unlock_drop(&r, key("c"));
+    assert!(p.apply_result(&r, &EventOutcome { event: key("c"), ..Default::default() }).success);
+    assert_eq!(p.persistent_stat(STAT_UNLOCK_DEADLY_DESCENTS), 2);
+}
+
+#[test]
+fn a_deadly_descent_without_rewinds_counts_each_drop_once_at_any_state() {
+    let r = deadly_rules();
+    let mut p = Profile::new();
+    p.unlock_drop(&r, key("dd1"));
+    let run = |rewinds| EventOutcome { event: key("dd1"), rider: key("elise"), rewinds, ..Default::default() };
+    p.apply_result(&r, &run(1));
+    assert_eq!(p.persistent_stat(STAT_DEADLY_DESCENTS_WITHOUT_REWIND), 0);
+    p.drop_states.insert(key("dd1"), DropState::Completed);
+    for n in 1..=2 {
+        p.apply_result(&r, &run(0));
+        assert_eq!(p.persistent_stat(STAT_DEADLY_DESCENTS_WITHOUT_REWIND), 1);
+        assert_eq!(p.persistent_stat("BeatDeadlyDescentWithoutRewind10"), n);
+    }
+    p.skip_campaign_drop(&r, key("dd2"));
+    assert_eq!(p.persistent_stat("BeatDeadlyDescentWithoutRewind11"), 0);
+}
+
+#[test]
+fn beating_griff_counts_each_registered_rider_once_per_range() {
+    let r = deadly_rules();
+    let mut p = Profile::new();
+    p.unlock_drop(&r, key("g"));
+    let africa = key("africa");
+    let unique = format!("NumUniqueCharactersBeatGriff{africa}");
+    let run = |rider: &str| EventOutcome { event: key("g"), rider: key(rider), ..Default::default() };
+    p.apply_result(&r, &run("elise"));
+    assert_eq!(p.persistent_stat(&unique), 1);
+    assert_eq!(p.persistent_stat(&format!("CharacterBeatGriff_Elise_{africa}")), 1);
+    p.apply_result(&r, &run("elise"));
+    assert_eq!(p.persistent_stat(&unique), 1, "the same rider again");
+    assert_eq!(p.persistent_stat(&format!("CharacterBeatGriff_Elise_{africa}")), 2);
+    p.apply_result(&r, &run("zoe"));
+    assert_eq!(p.persistent_stat(&unique), 2);
+    p.apply_result(&r, &run("griff"));
+    p.apply_result(&r, &run("nobody"));
+    p.apply_result(&r, &EventOutcome { failed: true, ..run("zoe") });
+    assert_eq!(p.persistent_stat(&unique), 2);
+    assert_eq!(p.persistent_stat(&format!("CharacterBeatGriff_Griff_{africa}")), 0);
+    p.skip_campaign_drop(&r, key("g"));
+    assert_eq!(p.persistent_stat(&format!("CharacterBeatGriff_Zoe_{africa}")), 1);
 }

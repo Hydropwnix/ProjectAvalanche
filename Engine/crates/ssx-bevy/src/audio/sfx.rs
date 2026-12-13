@@ -10,9 +10,8 @@ use ssx_assets::sfx_game::{EnvironmentSounds, RiderSounds};
 
 use crate::audio::music::{GameAudio, discard, output};
 use crate::audio::sfx_input::{
-    FrameEvents, InputTrack, SpeechDrop, SpeechIn, SpeechInputs, SpeechLanguage, SpeechTrack, board_emitter,
-    drive_speech, drop_audio_helicopter, ended_by_death, reverb_zones, ride_audio, rider_voice_emitter, speech_enabled,
-    speech_pilot,
+    FrameEvents, InputTrack, RiderPose, SpeechDrop, SpeechIn, SpeechInputs, SpeechLanguage, SpeechTrack, drive_speech,
+    drop_audio_helicopter, ended_by_death, reverb_zones, ride_audio, rider_emitters, speech_enabled, speech_pilot,
 };
 use crate::ride::Ride;
 
@@ -32,6 +31,7 @@ pub struct Sfx {
     held: Option<ssx_assets::sfx_game::RideAudio>,
     paused_frames: u32,
     objects: ssx_assets::sfx_game::audio_objects::AudioObjects,
+    collision_impact: f32,
     character: String,
     carried: Carried,
 }
@@ -67,7 +67,7 @@ struct AudioFrame {
     heli: Option<ssx_assets::sfx::heli::HeliTransform>,
     camera: Option<([f32; 3], [f32; 3])>,
     rider_position: [f32; 3],
-    emitters: [ssx_assets::sfx_dsp::sound3d::Emitter; 2],
+    rider_pose: RiderPose,
     kind: i32,
     time: f32,
     presentation: i32,
@@ -170,16 +170,16 @@ impl RideSide {
             self.heli.nis_state(engine, m, now_ms);
         }
         if !f.paused {
-            self.heli.frame_flags(f.r.time_dilating, f.r.time_dilation);
+            self.heli.frame_flags(&engine.tuning, f.r.time_dilating, f.r.time_dilation);
             if let (Some(h), Some(cam)) = (f.heli, f.camera) {
                 self.heli.transform(engine, &h, cam, f.kind, now_ms);
             }
         }
         let pilot = engine.speech.as_ref().is_some_and(|sp| sp.pilot_speaking());
         self.heli.update(engine, pilot);
-        let mut emitters = f.emitters.to_vec();
-        emitters.extend(self.avalanche.emitters3d());
-        emitters.extend(self.heli.emitters());
+        let mut emitters = rider_emitters(f.rider_pose, &engine.emitters).to_vec();
+        emitters.extend(self.avalanche.emitters3d(&engine.emitters));
+        emitters.extend(self.heli.emitters(&engine.emitters));
         engine.sound3d_frame(f.camera, &emitters, FRAME_DT);
         part(2, &mut from);
     }
@@ -271,6 +271,7 @@ struct SpeechPending {
     deadly_descent: bool,
     rng: SpeechRandom,
     race: ssx_assets::sfx::speech::game::GameInfoRace,
+    tuning: ssx_assets::sfx_game::AudioTuning,
 }
 
 pub struct SfxLevel {
@@ -349,10 +350,10 @@ fn gather_step_messages(ride: Option<Res<Ride>>, sfx: Res<Sfx>, mut messages: Re
     let Some(ride) = ride else { return };
     let step = |boarders: &mut crate::audio::sfx_input::BoarderTrack| {
         let (s, session, world) = (&ride.state, &ride.session, ride.world());
-        let objects = &sfx.objects;
+        let (objects, impact) = (&sfx.objects, sfx.collision_impact);
         ride.last_exec
             .as_ref()
-            .map(|e| crate::audio::sfx_input::SpeechStep::new(e, s, session, world, objects, boarders))
+            .map(|e| crate::audio::sfx_input::SpeechStep::new(e, s, session, world, objects, impact, boarders))
     };
     let trick_update = ride.state.score.trick_update.map(|r| (r.kind as i32, r.interaction));
     let land = ride.last_exec.and_then(|e| e.rider_land).map(|v| crate::audio::sfx_input::land_message(&ride.state, v));
@@ -504,6 +505,7 @@ fn speech_pending(world: &mut World, l: &SfxLevel, deadly_descent: bool) -> Spee
         deadly_descent,
         rng: world.get_resource_or_insert_with(SpeechRng::default).0.clone(),
         race: world.get_resource_or_insert_with(SpeechRace::default).0.clone(),
+        tuning: l.engine.tuning,
     }
 }
 
@@ -535,6 +537,7 @@ pub fn start_level(world: &mut World, level: Option<SfxLevel>) {
         None => Err(speech_pending(world, &l, deadly_descent)),
     };
     let side = Arc::new(Mutex::new(RideSide::new(&l.info, l.verbose)));
+    let collision_impact = l.engine.tuning.collision_impact();
     if let Some(g) = world.get_resource::<GameAudio>() {
         let (mut engine, volume) = (l.engine, l.volume);
         g.post(move |m, _| {
@@ -569,6 +572,7 @@ pub fn start_level(world: &mut World, level: Option<SfxLevel>) {
         held: None,
         paused_frames: 0,
         objects: l.objects,
+        collision_impact,
         character,
         carried: Carried::default(),
     });
@@ -716,6 +720,7 @@ impl FirstFrameLoads {
                 race: p.race,
                 random: ssx_assets::career::random::Source::Global,
                 lang: p.lang,
+                tuning: p.tuning,
             }
             .setup();
             Ok((ssx_assets::sfx::speech::Speech::load(&p.big_root, &setup)?, setup))
@@ -992,7 +997,7 @@ fn drive_sfx(
             heli: sfx.intro.as_ref().and_then(|i| i.heli()),
             camera,
             rider_position: ride.state.traj_cached.to_array(),
-            emitters: [board_emitter(&ride.state), rider_voice_emitter(&ride.state)],
+            rider_pose: RiderPose::of(&ride.state),
             kind,
             time: sfx.speech_time,
             presentation: ride.session.presentation,

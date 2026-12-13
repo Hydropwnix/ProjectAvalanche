@@ -853,3 +853,111 @@ pub fn survival() -> crate::survival::SurvivalTuning {
         min_air_time_to_bail_on_rock_landing: 20.0,
     }
 }
+
+pub fn held_nis(
+    binding: &str,
+    origin: crate::nis::SceneOrigin,
+    variant: crate::nis::IntroVariant,
+    ticks: i16,
+) -> std::sync::Arc<crate::nis::IntroAssets> {
+    use ssx_assets::nis::{Blend, Channel, ElementClock, IntroNis, NisActor, NisClip, NisScene, ROLE_CHARACTER1, Rig};
+    use ssx_formats::ant_anim::{Animation, AnimationInfo, RawAnimation, Skeleton};
+    let info = AnimationInfo {
+        name: binding.into(),
+        codec_type: 0,
+        anim_id: 0,
+        trim_offset: 0.0,
+        end_frame: ticks as u16,
+        additive: false,
+        channel_to_dof: Default::default(),
+    };
+    let rest = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+    let raw = RawAnimation {
+        info,
+        key_times: vec![0, ticks],
+        quat_count: 1,
+        vec3_count: 1,
+        float_count: 0,
+        cycle: false,
+        data: [rest, rest].concat(),
+    };
+    let clip = NisClip {
+        name: binding.into(),
+        num_ticks: f32::from(ticks),
+        fps_scale: 1.0,
+        delta_trajectory: false,
+        anim: ssx_assets::anim_clip::ClipData::Disc(Box::new(Animation::Raw(raw))),
+        channels: std::collections::HashMap::from([
+            ("AITrajectory.q".to_string(), Channel::Quat(0)),
+            ("AITrajectory.t".to_string(), Channel::Vec3(0)),
+        ]),
+    };
+    let actor = NisActor {
+        name: "Character1".into(),
+        role: ROLE_CHARACTER1,
+        length: clip.num_ticks,
+        clip,
+        offset: None,
+        choices: Vec::new(),
+        seed: None,
+        chooser: None,
+        sequences: Vec::new(),
+        root: None,
+        tags: Default::default(),
+        clock: ElementClock::SEQUENCE,
+        pieces: Vec::new(),
+        layers: Vec::new(),
+    };
+    let scene = NisScene {
+        node: binding.into(),
+        sequence: binding.into(),
+        looping: None,
+        actors: vec![actor],
+        node_tags: Default::default(),
+        problems: Vec::new(),
+        active_signals: Vec::new(),
+        heli_movement: None,
+    };
+    let rig = |name: &str| Rig {
+        name: name.into(),
+        skeleton: Skeleton { name: name.into(), joints: Vec::new() },
+        defaults: std::collections::HashMap::new(),
+    };
+    let nis = IntroNis {
+        binding: binding.into(),
+        controller: "SF_test".into(),
+        ready: scene.clone(),
+        jump: scene,
+        transition_blend: Blend::default_transition(),
+        entry_blend: Blend::default_transition(),
+        camera_entry_blend: Blend::cut(),
+        branch_out: None,
+        bundles: Vec::new(),
+        rider: rig("genchar_rig"),
+        heli: rig("helicopter_rig"),
+        camera: rig("camera_rig"),
+        cabin: Vec::new(),
+        requires_wingsuit: false,
+        character_of_interest: false,
+        ready_loop: false,
+        jump_start: 0.0,
+    };
+    let choice = crate::nis::IntroChoice {
+        script: "test.lua".into(),
+        binding: binding.into(),
+        origin,
+        locator_alternate: None,
+        variant,
+        binds_ghost: false,
+    };
+    std::sync::Arc::new(crate::nis::IntroAssets {
+        choice,
+        nis,
+        jump_clip: 0,
+        jump_clips: vec![0],
+        piece_clips: Vec::new(),
+        event: "test".into(),
+        heli: Err("none".into()),
+        loaded: None,
+    })
+}

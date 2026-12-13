@@ -23,7 +23,7 @@ impl GlobeScene {
             let o = transform([0.0; 3], &world_view);
             normalize([v[0] - o[0], v[1] - o[1], v[2] - o[2]])
         });
-        let game_time = self.time % 8388.608;
+        let game_time = self.time % 8388.0;
         let midground = self.midground_frame(&cam, aspect, game_time);
         GlobeFrame {
             visible: self.visible(),

@@ -157,6 +157,7 @@ mod tests {
             message: Default::default(),
             places: None,
             goal: None,
+            quick_select: false,
         }
     }
 
@@ -261,6 +262,8 @@ mod tests {
             peak: 0,
             range: 0,
             ghost_drop: false,
+            deadly_descent: false,
+            rivals: Vec::new(),
         };
         r.events.insert(7, rule);
         r

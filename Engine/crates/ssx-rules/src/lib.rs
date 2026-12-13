@@ -7,6 +7,7 @@ pub mod gamemode;
 pub mod intro;
 pub mod locators;
 pub mod placement;
+pub mod quick_select;
 pub mod read;
 pub mod results;
 pub mod scoring;

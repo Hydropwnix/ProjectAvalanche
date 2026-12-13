@@ -28,9 +28,8 @@ impl RemixClock {
         self.armed
     }
 
-    pub fn arm(&mut self, now: Instant) {
+    pub fn arm(&mut self, now: Instant, first: f32) {
         self.armed = true;
-        let first = crate::sfx_game::tuning::MUSIC_RACE_EVENT_DELAY;
         self.next = Some(now + Duration::from_secs_f64(f64::from(first)));
     }
 
@@ -72,11 +71,12 @@ pub(super) struct RacePosts {
     pub clock: u64,
     pub next: Option<u64>,
     pub held: bool,
+    pub draw: bool,
 }
 
 impl RacePosts {
     pub fn new(event: RaceEvent, session: &'static Mutex<Session>, remix: &'static Mutex<RemixClock>) -> Self {
-        Self { event, session, remix, clock: 0, next: None, held: false }
+        Self { event, session, remix, clock: 0, next: None, held: false, draw: true }
     }
 
     pub fn hand_over(&self) {
@@ -95,7 +95,7 @@ mod tests {
         let t0 = Instant::now();
         let mut r = RemixClock::default();
         assert_eq!(r.take_over(t0), None, "the constructor's +0x20 = 0: no check before an event set-up");
-        r.arm(t0);
+        r.arm(t0, 1.0);
         assert_eq!(r.take_over(t0), Some(44_100), "the first check `audio_tuning` +0x4C = 1 s after the set-up");
         let period = ms_frames(RACE_EVENT_PERIOD_MS);
         r.hand_over(t0, 1000);

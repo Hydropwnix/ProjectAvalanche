@@ -9,6 +9,7 @@ pub mod mods;
 #[cfg(feature = "net")]
 pub mod name_prompt;
 pub mod options;
+pub mod photo;
 pub mod port_settings;
 pub mod profile;
 #[cfg(feature = "net")]
@@ -31,6 +32,7 @@ pub struct Ava {
     pub profile_name_due: bool,
     pub maps: maps::Maps,
     pub mods: mods::Mods,
+    pub photo: photo::Photo,
     #[cfg(feature = "net")]
     pub browser: browser::Browser,
     #[cfg(feature = "net")]
@@ -73,9 +75,12 @@ pub fn shown(text: &str, glyphs: Option<&std::collections::BTreeSet<char>>) -> S
 }
 
 pub fn bounded(text: &str, max: usize, glyphs: Option<&std::collections::BTreeSet<char>>) -> String {
-    let cut: String = match text.chars().nth(max) {
+    shown(&cut(text, max), glyphs)
+}
+
+pub fn cut(text: &str, max: usize) -> String {
+    match text.chars().nth(max) {
         Some(_) => text.chars().take(max.saturating_sub(3)).chain("...".chars()).collect(),
         None => text.to_string(),
-    };
-    shown(&cut, glyphs)
+    }
 }

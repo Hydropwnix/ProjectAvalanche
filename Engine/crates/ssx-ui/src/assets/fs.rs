@@ -268,6 +268,9 @@ impl FileSource for Disc {
         let id = ssx_assets::content::textures::ui_image_id(&full)
             .or_else(|| ssx_assets::content::textures::common_texture_id(&full));
         let content = ssx_assets::content::GameContent::of(&self.root);
+        if let Some(id) = &id {
+            content.recipe_wanted(id);
+        }
         let overlay = || ssx_assets::data_roots::overlay_only(&full);
         if let Some(file) = overlay_file(id.as_ref().and_then(|id| content.winner_layer(id)), overlay) {
             let texture = ssx_assets::content::textures::decode_path(&file)

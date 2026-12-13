@@ -1,7 +1,6 @@
 use super::{DataField, DataObject};
-use crate::avm1::Ctx;
-use crate::avm1::value::Value;
 use crate::game::loc::Localization;
+use crate::game::plain::Plain;
 use crate::game::values::{UiValue, UiValues, id};
 
 const fn f(value: u16, kind: u8, name: &'static str) -> DataField {
@@ -55,17 +54,20 @@ pub const RESULTS_DATA: &[DataObject] = &[
     DataObject { name: "dp_race_results_campaign_data", fields: &[f(0x1D1, 0, "isDropSuccess")], statics: &[] },
 ];
 
-pub fn campaign_fields(cx: &mut Ctx, o: &Value, campaign: Option<(bool, String, String)>) {
+pub fn campaign_fields(o: &mut Plain, campaign: Option<(bool, String, String)>) {
+    let Plain::Record(fields) = o else { return };
+    let mut set = |name: &'static str, v: Plain| match fields.iter_mut().find(|(k, _)| *k == name) {
+        Some(f) => f.1 = v,
+        None => fields.push((name, v)),
+    };
     match campaign {
         Some((success, title, body)) => {
-            let _ = cx.set_member(o, "isCampaign", Value::Bool(true));
-            let _ = cx.set_member(o, "isDropSuccess", Value::Bool(success));
-            let _ = cx.set_member(o, "objectiveTitle", Value::str(&title));
-            let _ = cx.set_member(o, "objectiveBody", Value::str(&body));
+            set("isCampaign", Plain::Bool(true));
+            set("isDropSuccess", Plain::Bool(success));
+            set("objectiveTitle", Plain::Str(title));
+            set("objectiveBody", Plain::Str(body));
         }
-        None => {
-            let _ = cx.set_member(o, "isCampaign", Value::Bool(false));
-        }
+        None => set("isCampaign", Plain::Bool(false)),
     }
 }
 

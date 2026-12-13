@@ -3,15 +3,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use ssx_content::live::view::{
-    ClipMode, ClipSpec, MAX_DISTANCE, MAX_ITEMS, MAX_PENDING_RENDERS, MAX_RENDER_SIDE, MAX_VIEWS, Orbit, Subject,
-    ViewSpec,
+    ClipMode, ClipSpec, MAX_DISTANCE, MAX_ITEMS, MAX_PENDING_RENDERS, MAX_RENDER_SIDE, MAX_VIEWS, Orbit,
+    RENDERS_PER_SECOND, Subject, ViewSpec,
 };
 
 // PORT(choice): a package opens at most four model views in a second (an open loads its subject off the main thread)
-// and starts at most two renders in a second; its generated images hold at most 64 MiB of RGBA texels and number at
-// most 256 (the plan's caps for a package's images); the console had no view, render or image a package could make.
+// and starts at most `RENDERS_PER_SECOND` renders in a second (`ssx_content::live::view`); its generated images hold at
+// most 64 MiB of RGBA texels and number at most 256 (the plan's caps for a package's images); the console had no view,
+// render or image a package could make.
 pub const OPENS_PER_SECOND: usize = 4;
-pub const RENDERS_PER_SECOND: usize = 2;
 pub const MAX_GENERATED_BYTES: u64 = 64 << 20;
 pub const MAX_GENERATED: usize = 256;
 
@@ -84,7 +84,7 @@ pub enum ViewReport {
 pub struct ViewsFrame {
     pub views: BTreeMap<(String, u32), (u64, ViewReport)>,
     pub images: BTreeMap<(String, String), ImageOutcome>,
-    pub users: BTreeMap<(String, String), UserImageReport>,
+    pub users: BTreeMap<(String, ssx_content::user::FileKind, String), UserImageReport>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

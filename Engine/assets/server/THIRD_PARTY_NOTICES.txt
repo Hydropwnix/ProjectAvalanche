@@ -6408,7 +6408,8 @@ Repository: https://github.com/cBournhonesque/lightyear
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: Charles Bournhonesque <charlesbour@gmail.com>
 Repository: https://github.com/cBournhonesque/lightyear
-[the standard MIT text (the package ships none): shared text 13]
+[LICENSE-APACHE: shared text 2]
+[LICENSE-MIT: shared text 4]
 
 ----------------------------------------------------------------------------------------------------
 --- lightyear_transport 0.31.0 ---
@@ -16095,7 +16096,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 2 (65 uses)
+Shared text 2 (66 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -16302,7 +16303,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 4 (36 uses)
+Shared text 4 (37 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -17616,7 +17617,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 13 (7 uses)
+Shared text 13 (6 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) Charles Bournhonesque <charlesbour@gmail.com>
 

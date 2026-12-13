@@ -255,13 +255,17 @@ pub fn specialize_game_vertex(
 
 pub struct GameLightingPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    load_shader_library!(app, "game_lighting.wesl");
+    load_shader_library!(app, "game_position.wesl");
+    load_shader_library!(app, "prepass_output.wesl");
+    bevy::asset::embedded_asset!(app, "game_vertex.wesl");
+}
+
 impl Plugin for GameLightingPlugin {
     fn build(&self, app: &mut App) {
         use crate::render::lighting::fade::{self, LightingFadeSet};
-        load_shader_library!(app, "game_lighting.wesl");
-        load_shader_library!(app, "game_position.wesl");
-        load_shader_library!(app, "prepass_output.wesl");
-        bevy::asset::embedded_asset!(app, "game_vertex.wesl");
+        embed_shaders(app);
         app.add_systems(crate::shell::level::LevelPreStartup, setup_light_assets);
         crate::shell::level::scoped::<GameLightAssets>(app);
         crate::shell::level::scoped::<PendingReflection>(app);

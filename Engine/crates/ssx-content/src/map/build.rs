@@ -572,21 +572,47 @@ impl Builder<'_> {
 }
 
 pub fn read_map(toml_bytes: &[u8], toml_file: &str, files: &dyn FileReader) -> Result<Map, MapError> {
-    let toml = parse_toml(toml_bytes).map_err(|p| {
-        let (line, column, m) = p.into_iter().next().unwrap_or((0, 0, "unreadable".into()));
-        MapError::new(toml_file, format!("{line}:{column}"), m)
-    })?;
+    read_map_with_scene(toml_bytes, toml_file, files).1
+}
+
+pub fn read_map_with_scene(
+    toml_bytes: &[u8],
+    toml_file: &str,
+    files: &dyn FileReader,
+) -> (Option<Scene>, Result<Map, MapError>) {
+    let toml = match parse_toml(toml_bytes) {
+        Ok(t) => t,
+        Err(p) => {
+            let (line, column, m) = p.into_iter().next().unwrap_or((0, 0, "unreadable".into()));
+            return (None, Err(MapError::new(toml_file, format!("{line}:{column}"), m)));
+        }
+    };
     let limits = scene_limits();
-    let bytes = files.read(&toml.scene, limits.max_file_bytes).map_err(|e| MapError::new(toml_file, "scene", e))?;
-    let scene = read_scene(&toml.scene, &bytes, files, &limits, MAX_EXTRAS_BYTES)
-        .map_err(|ModelError { file, message }| MapError::new(&file, "", message))?;
-    let definition = build(&scene, &toml, &toml.scene)?;
+    let bytes = match files.read(&toml.scene, limits.max_file_bytes) {
+        Ok(b) => b,
+        Err(e) => return (None, Err(MapError::new(toml_file, "scene", e))),
+    };
+    let scene = match read_scene(&toml.scene, &bytes, files, &limits, MAX_EXTRAS_BYTES) {
+        Ok(s) => s,
+        Err(ModelError { file, message }) => return (None, Err(MapError::new(&file, "", message))),
+    };
+    let map = map_of(&scene, toml, &bytes, files);
+    (Some(scene), map)
+}
+
+pub fn node_types(scene: &Scene) -> Vec<Option<String>> {
+    scene.nodes.iter().map(|n| ava(n.extras.as_deref()).ok().and_then(|a| a.ty)).collect()
+}
+
+fn map_of(scene: &Scene, toml: MapToml, bytes: &[u8], files: &dyn FileReader) -> Result<Map, MapError> {
+    let limits = scene_limits();
+    let definition = build(scene, &toml, &toml.scene)?;
     let nodes: Vec<usize> =
         definition.props.iter().filter(|p| matches!(p.look, PropLook::Mesh { .. })).map(|p| p.gltf_node).collect();
     let props = if nodes.is_empty() {
         None
     } else {
-        let (model, ranges, cost) = crate::model::decode_node_meshes(&toml.scene, &bytes, files, &limits, &nodes)
+        let (model, ranges, cost) = crate::model::decode_node_meshes(&toml.scene, bytes, files, &limits, &nodes)
             .map_err(|ModelError { file, message }| MapError::new(&file, "props", message))?;
         Some(PropMeshes { model: std::sync::Arc::new(model), ranges, cost })
     };

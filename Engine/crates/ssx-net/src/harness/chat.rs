@@ -149,11 +149,11 @@ pub fn run_chat(case: ChatCase) -> Result<ChatOutcome, String> {
         C::ServerFlood => {
             let huge = ReliableLimits { max_unacked_messages: 1 << 24, max_unacked_bytes: 1 << 34 };
             peers.server.world_mut().insert_resource(huge);
-            let end = std::time::Instant::now() + Duration::from_secs(3);
+            let started = peers.now();
+            let end = started + Duration::from_secs(3);
             let (mut sent, mut frames) = (0u64, 0u32);
-            let started = std::time::Instant::now();
-            while std::time::Instant::now() < end {
-                let due = (started.elapsed().as_secs_f64() * 10_000.0) as u64;
+            while peers.now() < end {
+                let due = (peers.now().duration_since(started).as_secs_f64() * 10_000.0) as u64;
                 let n = due.saturating_sub(sent);
                 let mut out = peers.server.world_mut().resource_mut::<ChatOutbox>();
                 for k in 0..n {

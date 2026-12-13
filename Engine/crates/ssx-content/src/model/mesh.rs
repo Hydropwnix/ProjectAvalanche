@@ -90,9 +90,16 @@ fn unit(v: [f64; 3]) -> [f32; 3] {
 pub struct Budget {
     pub vertices: u64,
     pub triangles: u64,
+    pub largest_accessor: u64,
+    pub asked_triangles: u64,
 }
 
 impl Budget {
+    fn reads(&mut self, root: &Root, index: usize) {
+        let count = root.accessors.get(index).map_or(0, |a| a.count.0);
+        self.largest_accessor = self.largest_accessor.max(count);
+    }
+
     pub fn take(&mut self, vertices: u64, triangles: u64, limits: &Limits) -> Result<(), String> {
         self.vertices += vertices;
         self.triangles += triangles;
@@ -159,6 +166,7 @@ pub fn primitive(
     let max = limits.max_primitive_vertices;
     let attr = |s: &Semantic| p.attributes.get(&Checked::Valid(s.clone())).map(|a| a.value());
     let positions_at = attr(&Semantic::Positions).ok_or_else(|| format!("{what}: no POSITION"))?;
+    budget.reads(root, positions_at);
     let positions = vec3s(read_f32(root, buffers, positions_at, &[F32_VEC3], max)?.0);
     let n = positions.len();
     let same = |len: usize, name: &str| -> Result<(), String> {
@@ -169,6 +177,12 @@ pub fn primitive(
     let (mut uv0, mut uv1, mut colours) = (None, None, None);
     for (semantic, index) in &p.attributes {
         let index = index.value();
+        if let Checked::Valid(
+            Semantic::Normals | Semantic::Tangents | Semantic::TexCoords(0 | 1) | Semantic::Colors(0),
+        ) = semantic
+        {
+            budget.reads(root, index);
+        }
         match semantic {
             Checked::Valid(Semantic::Positions) => {}
             Checked::Valid(Semantic::Normals) => {
@@ -202,7 +216,14 @@ pub fn primitive(
         notes.push(format!("{what}: morph targets are not read (nothing in the game drives them)"));
     }
     let skin = match skin_joints {
-        Some(nj) => Some(super::skin::read_influences(root, buffers, p, &what, n, nj, max)?),
+        Some(nj) => {
+            for (semantic, index) in &p.attributes {
+                if let Checked::Valid(Semantic::Joints(_) | Semantic::Weights(_)) = semantic {
+                    budget.reads(root, index.value());
+                }
+            }
+            Some(super::skin::read_influences(root, buffers, p, &what, n, nj, max)?)
+        }
         None => None,
     };
     if let Some(v) = &normals {
@@ -222,6 +243,12 @@ pub fn primitive(
     if let Some((v, k)) = &colours {
         same(v.len() / k, "colours")?;
     }
+    let corners = p.indices.and_then(|i| root.accessors.get(i.value())).map_or(n as u64, |a| a.count.0);
+    let stated = match mode {
+        Mode::TriangleStrip | Mode::TriangleFan => corners.saturating_sub(2),
+        _ => corners / 3,
+    };
+    budget.asked_triangles = budget.asked_triangles.max(budget.triangles + stated);
     let index_list = match p.indices {
         Some(i) => read_indices(root, buffers, i.value(), n as u64, 3 * limits.max_triangles)?,
         None => (0..n as u32).collect(),

@@ -9,7 +9,7 @@ use super::guard::{Kicked, Leaving};
 use super::instance::{Instances, PlacedIn, PlayerEntity};
 use super::relay::RiderLink;
 use crate::protocol::{ControlChannel, MAX_STANDINGS, Standings, StandingsDiff, Wire};
-use crate::roster::{InstanceInfo, PlayerAppearance, PlayerState};
+use crate::roster::{InstanceInfo, InstanceScene, PlayerAppearance, PlayerState};
 
 type StartLink<'a> = (&'a RiderLink, &'a PlacedIn, &'a mut MessageSender<Wire<ServerControl>>);
 type Active = (With<ClientOf>, With<Connected>, Without<Kicked>, Without<Leaving>);
@@ -34,7 +34,7 @@ const MAX_ROUND_LOG: usize = 256;
 pub(super) fn drive(
     instances: Option<ResMut<Instances>>,
     timeline: Res<LocalTimeline>,
-    mut infos: Query<&mut InstanceInfo>,
+    (mut infos, mut scenes): (Query<&mut InstanceInfo>, Query<&mut InstanceScene>),
     tables: Query<&Standings>,
     mut links: Query<StartLink, Active>,
     (mut log, mut stats): (ResMut<RoundLog>, ResMut<ServerStats>),
@@ -62,6 +62,11 @@ pub(super) fn drive(
                 log.events.pop_front();
             }
             log.events.push_back(event);
+        }
+        if changes.scene
+            && let Ok(mut scene) = scenes.get_mut(s.scene)
+        {
+            scene.view = s.instance.scene().view();
         }
         if let Some((round, tick, riders)) = &changes.start {
             let start = Wire::control(&ServerControl::StartAt { round: *round, tick: *tick });

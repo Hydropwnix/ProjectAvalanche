@@ -50,7 +50,7 @@ pub use disc::{exe, setup, subset};
 #[cfg(feature = "pipeline")]
 pub use effects::{
     light_script, particle_script, particles, postfx, postfx_overlay, postfx_state, postfx_topogrid, shaders,
-    track_particles,
+    texture_slots, track_particles,
 };
 #[cfg(feature = "pipeline")]
 pub use landscape::{lod, subdiv, terrain, terrain_material, terrain_vertex};

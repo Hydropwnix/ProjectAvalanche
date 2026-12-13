@@ -7,6 +7,9 @@ use anyhow::{Context, Result, anyhow};
 use bevy::prelude::{error, info, warn};
 use ssx_assets::career::Profile;
 use ssx_assets::career::save::{SaveExtras, SaveSchema};
+use ssx_assets::musicbox::opener::Opener;
+use ssx_content::audio::opener::mark;
+use ssx_content::profile_state::ModState;
 use ssx_ui::game::GameUi;
 
 use super::summary;
@@ -24,6 +27,7 @@ pub struct SaveSlot {
     pub(super) found: bool,
     tickets: u64,
     asides: Arc<writer::Asides>,
+    written_state: ModState,
     // PORT(choice): the profile is written on a thread of its own, the save writer (the newest save asked for, each
     // after the one before: the file whole with `ssx_files::replace`, synced, renamed, the folder synced), so that the
     // frames go on while the disk takes its time — on the frame's thread a boot's save stopped them for up to 1.3 s
@@ -96,6 +100,7 @@ impl SaveSlot {
             found: true,
             tickets: 0,
             asides,
+            written_state: ModState::default(),
             writer,
         };
         match Self::read(&path, &schema)? {
@@ -107,7 +112,7 @@ impl SaveSlot {
             }
             Some(SaveRead { bytes, headed, profile: Ok((mut profile, extras)) }) => {
                 let mut note = format!("save: loaded {} ({}): {}", path.display(), size(bytes), summary(&profile));
-                let s = slot(path, schema, extras, headed, false);
+                let mut s = slot(path, schema, extras, headed, false);
                 note.push_str(&s.read_mod_state(&mut profile));
                 note.push_str(&s.read_package_record(&mut profile));
                 Ok((s, profile, note))
@@ -150,13 +155,15 @@ impl SaveSlot {
         format!("{}: {state}", self.path.display())
     }
 
-    fn read_mod_state(&self, profile: &mut Profile) -> String {
+    fn read_mod_state(&mut self, profile: &mut Profile) -> String {
         let state = ssx_content::profile_state::state_path(&self.path);
         let mut unread = self.asides.state_unread.lock().unwrap_or_else(PoisonError::into_inner);
-        match ssx_content::profile_state::ModState::read_file(&state) {
+        self.written_state = ModState::default();
+        match ModState::read_file(&state) {
             Ok(Some(st)) => {
                 *unread = None;
                 let note = format!("; mod state: {} entries", st.entries.len());
+                self.written_state = st.clone();
                 profile.mod_state = st;
                 note
             }
@@ -338,6 +345,8 @@ impl SaveSlot {
             }
         };
         let bytes = if self.headed { file.write_headed() } else { file.write() };
+        let state = profile.state_to_write();
+        self.written_state = state.clone();
         self.tickets += 1;
         writer::ask(
             &self.writer,
@@ -345,7 +354,7 @@ impl SaveSlot {
                 why: why.to_string(),
                 path: self.path.clone(),
                 bytes,
-                state: profile.state_to_write(),
+                state,
                 released: profile.released_copies.clone(),
                 summary: summary(profile),
                 asked,
@@ -357,6 +366,35 @@ impl SaveSlot {
         Some(self.tickets)
     }
 
+    // PORT(choice): a ride's opener marks are written to the mod state file beside the save when the song starts, alone
+    // and on the last save's state, so that a ride without results (a free ride, a quit) keeps them when the game is
+    // closed before its next save; the console's MusicBox has no opener and writes nothing of its picks.
+    pub(super) fn write_marks(&mut self, started: &[Opener], no_saving: bool) -> Option<String> {
+        let what = "a ride's opener marks";
+        if no_saving {
+            return Some(format!("save ({what}): not written (continue without saving)"));
+        }
+        if self.damaged {
+            return Some(format!(
+                "save ({what}): not written: {} is damaged and the dialog is not answered",
+                self.path.display()
+            ));
+        }
+        if !self.found && self.tickets == 0 {
+            return Some(format!("save ({what}): the profile's first save writes them"));
+        }
+        let mut state = self.written_state.clone();
+        for o in started {
+            mark(&mut state, &o.key, o.rule, o.day);
+        }
+        if state == self.written_state {
+            return None;
+        }
+        self.written_state = state.clone();
+        writer::ask_state(&self.writer, writer::StateJob { why: what.into(), path: self.path.clone(), state });
+        None
+    }
+
     pub(super) fn outcome(&self, ticket: u64) -> Option<bool> {
         let (done, ok) = *self.asides.finished.lock().unwrap_or_else(PoisonError::into_inner);
         (done >= ticket).then_some(ok)
@@ -364,6 +402,10 @@ impl SaveSlot {
 
     pub(super) fn writing(&self) -> bool {
         self.writer.writing()
+    }
+
+    pub(super) fn settle(&self) {
+        self.writer.settle();
     }
 }
 

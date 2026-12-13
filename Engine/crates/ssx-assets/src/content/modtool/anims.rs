@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ssx_content::BASE_NAMESPACE;
 use ssx_content::check::{Checked, Severity};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::anim_clip::{Replaced, bind};
 use crate::content::GameContent;
 
@@ -44,12 +44,12 @@ pub(super) fn check(c: &mut Checked, big: &Path) {
                  [trick.clips]), and none names it — a package replaces the disc's clips by their ids (`ssx:anim/…`, \
                  `ssx-assets content ids --kind anim`)"
             );
-            push(c, Severity::Warning, &file, (0, 0), message);
+            push_for(c, &id, Severity::Warning, &file, (0, 0), message);
             continue;
         }
         let Some(dc) = disc.clips.get(&id) else { continue };
         if let Some(why) = dc.not_offered() {
-            push(c, Severity::Error, &file, (0, 0), why);
+            push_for(c, &id, Severity::Error, &file, (0, 0), why);
             continue;
         }
         let replaced =
@@ -57,7 +57,7 @@ pub(super) fn check(c: &mut Checked, big: &Path) {
         let m = match bind(Arc::new(clip.clone()), "", replaced, &disc.dofs, &skeleton.rig) {
             Ok(m) => m,
             Err(why) => {
-                push(c, Severity::Error, &file, (0, 0), format!("{id}: {why}"));
+                push_for(c, &id, Severity::Error, &file, (0, 0), format!("{id}: {why}"));
                 continue;
             }
         };
@@ -81,7 +81,7 @@ pub(super) fn check(c: &mut Checked, big: &Path) {
                 dc.drives.len(),
                 shown.join(", ")
             );
-            push(c, severity, &file, (0, 0), message);
+            push_for(c, &id, severity, &file, (0, 0), message);
         }
         let length = dc.num_ticks / TICKS;
         let tick = 1.0 / TICKS;
@@ -93,7 +93,7 @@ pub(super) fn check(c: &mut Checked, big: &Path) {
                 dc.num_ticks,
                 length - clip.duration
             );
-            push(c, Severity::Note, &file, (0, 0), message);
+            push_for(c, &id, Severity::Note, &file, (0, 0), message);
         } else if clip.duration > length + tick {
             let message = format!(
                 "{id}: {:.3} s long; its controller plays {:.3} s ({} ticks, the graph's timing): the last {:.3} s are \
@@ -103,7 +103,7 @@ pub(super) fn check(c: &mut Checked, big: &Path) {
                 dc.num_ticks,
                 clip.duration - length
             );
-            push(c, Severity::Warning, &file, (0, 0), message);
+            push_for(c, &id, Severity::Warning, &file, (0, 0), message);
         }
         let aliases: Vec<String> = disc.aliases(dc.guid).iter().skip(1).map(|a| a.to_string()).collect();
         let message = format!(
@@ -112,6 +112,6 @@ pub(super) fn check(c: &mut Checked, big: &Path) {
             m.channel_to_dof.len(),
             if aliases.is_empty() { String::new() } else { format!(", also in place of {}", aliases.join(", ")) }
         );
-        push(c, Severity::Note, &file, (0, 0), message);
+        push_for(c, &id, Severity::Note, &file, (0, 0), message);
     }
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -23,6 +24,13 @@ struct Compiler<'a> {
     p: Proto,
     line: u32,
     breaks: Vec<Vec<usize>>,
+    knum: HashMap<u64, u32>,
+    kstr: HashMap<Box<[u8]>, u32>,
+}
+
+enum Operand<'e> {
+    Expr(&'e Expr),
+    Prefix(&'e Expr, &'e [(BinOp, Expr, u32)]),
 }
 
 pub fn compile(f: &FuncBody, source: Rc<str>) -> Rc<Proto> {
@@ -30,7 +38,14 @@ pub fn compile(f: &FuncBody, source: Rc<str>) -> Rc<Proto> {
 }
 
 fn compile_fn(f: &FuncBody, source: Rc<str>, parent: &[LocalDecl]) -> Proto {
-    let mut c = Compiler { f, p: Proto::default(), line: f.line, breaks: Vec::new() };
+    let mut c = Compiler {
+        f,
+        p: Proto::default(),
+        line: f.line,
+        breaks: Vec::new(),
+        knum: HashMap::new(),
+        kstr: HashMap::new(),
+    };
     c.p.source = source;
     c.p.num_params = f.params.len() as u16;
     c.p.is_vararg = f.is_vararg;
@@ -89,16 +104,26 @@ impl Compiler<'_> {
     }
 
     fn konst(&mut self, v: Value) -> u32 {
-        let found = self.p.consts.iter().position(|k| match (k, &v) {
-            (Value::Num(a), Value::Num(b)) => a == b,
-            (Value::Str(a), Value::Str(b)) => a == b,
-            _ => false,
-        });
-        if let Some(i) = found {
-            return i as u32;
+        let next = self.p.consts.len() as u32;
+        match &v {
+            Value::Num(n) if n.is_nan() => {}
+            Value::Num(n) => {
+                let bits = (n + 0.0).to_bits();
+                if let Some(&i) = self.knum.get(&bits) {
+                    return i;
+                }
+                self.knum.insert(bits, next);
+            }
+            Value::Str(s) => {
+                if let Some(&i) = self.kstr.get(s.bytes()) {
+                    return i;
+                }
+                self.kstr.insert(s.bytes().into(), next);
+            }
+            _ => {}
         }
         self.p.consts.push(v);
-        (self.p.consts.len() - 1) as u32
+        next
     }
 
     fn kstr(&mut self, s: &Str) -> u32 {
@@ -285,9 +310,10 @@ impl Compiler<'_> {
             Stat::Return(exprs, line) => {
                 self.line = *line;
                 if exprs.len() == 1
-                    && let e @ (Expr::Call(..) | Expr::Method(..)) = &exprs[0]
+                    && let Expr::Suffixed(base, sufs) = &exprs[0]
+                    && exprs[0].is_multi()
                 {
-                    self.call(e, 0, true);
+                    self.suffixed(base, sufs, 0, true);
                     return;
                 }
                 let (n, multi) = self.explist_all(exprs);
@@ -441,75 +467,9 @@ impl Compiler<'_> {
                 self.emit(Op::GetGlobal(k));
                 Some(VarDesc::Global(n.clone()))
             }
-            Expr::Index(o, k, line) => {
-                let od = self.expr(o);
-                if let Expr::Str(s) = &**k {
-                    self.line = *line;
-                    let ks = self.kstr(s);
-                    let pc = self.emit(Op::GetField(ks));
-                    self.hint(pc, od, None);
-                    Some(VarDesc::Field(s.clone()))
-                } else {
-                    self.expr(k);
-                    self.line = *line;
-                    let pc = self.emit(Op::GetIndex);
-                    self.hint(pc, od, None);
-                    None
-                }
-            }
-            Expr::Call(..) | Expr::Method(..) => {
-                self.call(e, 1, false);
-                None
-            }
+            Expr::Suffixed(base, sufs) => self.suffixed(base, sufs, 1, false),
             Expr::Paren(inner) => self.expr(inner),
-            Expr::Bin(op, a, b, line) => {
-                match op {
-                    BinOp::And | BinOp::Or => {
-                        self.expr(a);
-                        let j = self.emit(if *op == BinOp::And { Op::AndJump(0) } else { Op::OrJump(0) });
-                        self.expr(b);
-                        let end = self.pc();
-                        self.patch(j, end);
-                        return None;
-                    }
-                    BinOp::Concat => {
-                        let mut ops = vec![&**a];
-                        let mut rest = &**b;
-                        while let Expr::Bin(BinOp::Concat, x, y, _) = rest {
-                            ops.push(x);
-                            rest = y;
-                        }
-                        ops.push(rest);
-                        let descs: Vec<Option<VarDesc>> = ops.iter().map(|x| self.expr(x)).collect();
-                        self.line = *line;
-                        let pc = self.emit(Op::Concat(ops.len() as u32));
-                        if descs.iter().any(Option::is_some) {
-                            self.p.concat_hints.push((pc as u32, descs));
-                        }
-                        return None;
-                    }
-                    _ => {}
-                }
-                let da = self.expr(a);
-                let db = self.expr(b);
-                self.line = *line;
-                let pc = self.emit(match op {
-                    BinOp::Add => Op::Add,
-                    BinOp::Sub => Op::Sub,
-                    BinOp::Mul => Op::Mul,
-                    BinOp::Div => Op::Div,
-                    BinOp::Mod => Op::Mod,
-                    BinOp::Pow => Op::Pow,
-                    BinOp::Eq => Op::Eq,
-                    BinOp::Ne => Op::Ne,
-                    BinOp::Lt => Op::Lt,
-                    BinOp::Le => Op::Le,
-                    BinOp::Gt => Op::Gt,
-                    _ => Op::Ge,
-                });
-                self.hint(pc, da, db);
-                None
-            }
+            Expr::Chain(first, links) => self.chain(first, links),
             Expr::Un(op, a, line) => {
                 let d = self.expr(a);
                 self.line = *line;
@@ -530,7 +490,9 @@ impl Compiler<'_> {
 
     fn expr_results(&mut self, e: &Expr, results: i32) {
         match e {
-            Expr::Call(..) | Expr::Method(..) => self.call(e, results, false),
+            Expr::Suffixed(base, sufs) if e.is_multi() => {
+                self.suffixed(base, sufs, results, false);
+            }
             Expr::Vararg => {
                 self.emit(Op::Vararg(results));
             }
@@ -543,19 +505,47 @@ impl Compiler<'_> {
         }
     }
 
-    fn call(&mut self, e: &Expr, results: i32, tail: bool) {
-        let (fdesc, nself, args, line) = match e {
-            Expr::Call(f, args, line) => (self.expr(f), 0, args, *line),
-            Expr::Method(o, m, args, line) => {
-                let od = self.expr(o);
-                self.line = *line;
-                let k = self.kstr(m);
-                let pc = self.emit(Op::SelfOp(k));
-                self.hint(pc, od, None);
-                (Some(VarDesc::Method(m.clone())), 1, args, *line)
-            }
-            _ => return,
-        };
+    fn suffixed(&mut self, base: &Expr, sufs: &[Suffix], results: i32, tail: bool) -> Option<VarDesc> {
+        let mut d = self.expr(base);
+        for (i, s) in sufs.iter().enumerate() {
+            let last = i + 1 == sufs.len();
+            let (results, tail) = if last { (results, tail) } else { (1, false) };
+            d = match s {
+                Suffix::Index(k, line) => self.index(d, k, *line),
+                Suffix::Call(args, line) => {
+                    self.call(d, 0, args, *line, results, tail);
+                    None
+                }
+                Suffix::Method(m, args, line) => {
+                    self.line = *line;
+                    let k = self.kstr(m);
+                    let pc = self.emit(Op::SelfOp(k));
+                    self.hint(pc, d, None);
+                    self.call(Some(VarDesc::Method(m.clone())), 1, args, *line, results, tail);
+                    None
+                }
+            };
+        }
+        d
+    }
+
+    fn index(&mut self, od: Option<VarDesc>, k: &Expr, line: u32) -> Option<VarDesc> {
+        if let Expr::Str(s) = k {
+            self.line = line;
+            let ks = self.kstr(s);
+            let pc = self.emit(Op::GetField(ks));
+            self.hint(pc, od, None);
+            Some(VarDesc::Field(s.clone()))
+        } else {
+            self.expr(k);
+            self.line = line;
+            let pc = self.emit(Op::GetIndex);
+            self.hint(pc, od, None);
+            None
+        }
+    }
+
+    fn call(&mut self, fdesc: Option<VarDesc>, nself: u32, args: &[Expr], line: u32, results: i32, tail: bool) {
         let (n, multi) = self.explist_all(args);
         self.line = line;
         let args = n + nself;
@@ -565,6 +555,75 @@ impl Compiler<'_> {
         if tail {
             self.emit(Op::Return { n: 0, multi: true });
         }
+    }
+
+    fn chain(&mut self, first: &Expr, links: &[(BinOp, Expr, u32)]) -> Option<VarDesc> {
+        let mut d = self.expr(first);
+        for (op, b, line) in links {
+            d = self.link(*op, d, b, *line);
+        }
+        d
+    }
+
+    fn operand(&mut self, o: &Operand<'_>) -> Option<VarDesc> {
+        match *o {
+            Operand::Expr(e) => self.expr(e),
+            Operand::Prefix(first, []) => self.expr(first),
+            Operand::Prefix(first, links) => self.chain(first, links),
+        }
+    }
+
+    fn link(&mut self, op: BinOp, da: Option<VarDesc>, b: &Expr, line: u32) -> Option<VarDesc> {
+        match op {
+            BinOp::And | BinOp::Or => {
+                let j = self.emit(if op == BinOp::And { Op::AndJump(0) } else { Op::OrJump(0) });
+                self.expr(b);
+                let end = self.pc();
+                self.patch(j, end);
+                return None;
+            }
+            BinOp::Concat => {
+                let mut ops = Vec::new();
+                let mut rest = b;
+                while let Expr::Chain(x, ls) = rest
+                    && let Some(((BinOp::Concat, y, _), init)) = ls.split_last()
+                {
+                    ops.push(Operand::Prefix(x, init));
+                    rest = y;
+                }
+                ops.push(Operand::Expr(rest));
+                let mut descs = vec![da];
+                for o in &ops {
+                    let d = self.operand(o);
+                    descs.push(d);
+                }
+                self.line = line;
+                let pc = self.emit(Op::Concat(descs.len() as u32));
+                if descs.iter().any(Option::is_some) {
+                    self.p.concat_hints.push((pc as u32, descs));
+                }
+                return None;
+            }
+            _ => {}
+        }
+        let db = self.expr(b);
+        self.line = line;
+        let pc = self.emit(match op {
+            BinOp::Add => Op::Add,
+            BinOp::Sub => Op::Sub,
+            BinOp::Mul => Op::Mul,
+            BinOp::Div => Op::Div,
+            BinOp::Mod => Op::Mod,
+            BinOp::Pow => Op::Pow,
+            BinOp::Eq => Op::Eq,
+            BinOp::Ne => Op::Ne,
+            BinOp::Lt => Op::Lt,
+            BinOp::Le => Op::Le,
+            BinOp::Gt => Op::Gt,
+            _ => Op::Ge,
+        });
+        self.hint(pc, da, db);
+        None
     }
 
     fn table(&mut self, items: &[TableItem], line: u32) {

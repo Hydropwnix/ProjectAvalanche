@@ -42,6 +42,12 @@ pub fn launch_info(fe: &FrontEnd, drop: u32) -> Launch {
             DropType::Custom => 3,
             DropType::None => -1,
         }),
+        quick_select: fe
+            .career
+            .runtime_events
+            .iter()
+            .find(|e| e.key == drop)
+            .map(|e| ssx_assets::career::quick_select::QuickSelectDrop { key: e.key, ge_drop: e.drop }),
         ..Default::default()
     }
 }

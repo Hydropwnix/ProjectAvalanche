@@ -1,8 +1,12 @@
+mod lua;
+
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value as Json;
 
+pub use self::lua::{FrontScripts, LuaUsage};
 use crate::fs::FileSource;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,8 +52,9 @@ enum Step {
     EventDone,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Nav {
+    chart: Arc<Json>,
     states: Vec<State>,
     by_name: HashMap<String, usize>,
     config: Vec<usize>,
@@ -61,6 +66,9 @@ pub struct Nav {
     awaiting: Option<Action>,
     pub log: Vec<String>,
     pub drop_key: u32,
+    scripts: Option<Arc<FrontScripts>>,
+    lua: Option<Box<lua::LuaNav>>,
+    breach: Option<String>,
 }
 
 fn actions(v: Option<&Json>) -> Vec<Action> {
@@ -89,7 +97,7 @@ impl Nav {
     }
 
     pub fn from_json(root: &Json) -> Result<Self> {
-        let mut nav = Nav::default();
+        let mut nav = Nav { chart: Arc::new(root.clone()), ..Nav::default() };
         let mut raw = Vec::new();
         nav.build(root, None, &mut raw)?;
         let resolve = |names: Option<&Json>, by_name: &HashMap<String, usize>| -> Result<Vec<usize>> {
@@ -166,6 +174,10 @@ impl Nav {
         self.by_name.get(name).is_some_and(|i| self.config.contains(i))
     }
 
+    pub fn configuration(&self) -> Vec<&str> {
+        self.config.iter().map(|&s| self.states[s].name.as_str()).collect()
+    }
+
     pub fn active_leaves(&self) -> Vec<&str> {
         self.config
             .iter()
@@ -175,10 +187,19 @@ impl Nav {
     }
 
     pub fn raise(&mut self, event: &str) {
+        if self.lua.is_some() {
+            return self.lua_event(Some(event.to_string()));
+        }
         self.external.push_back(event.to_string());
     }
 
     pub fn next_action(&mut self) -> Option<Action> {
+        if self.awaiting.is_some() {
+            return None;
+        }
+        if let Some(a) = self.lua_next() {
+            return a;
+        }
         loop {
             if self.awaiting.is_some() {
                 return None;
@@ -244,46 +265,64 @@ impl Nav {
         }
     }
 
-    pub fn rebase(&self, new: &Nav) -> Result<Nav, String> {
-        let mut new = new.clone();
+    pub fn rebase(&mut self, new: &Nav) -> Result<(), String> {
+        let mut config = Vec::new();
+        if self.started {
+            if self.busy() || !self.internal.is_empty() {
+                return Err("the nav is processing an event".into());
+            }
+            let parent = |n: &Nav, i: usize| n.states[i].parent.map(|p| n.states[p].name.clone());
+            config.reserve(self.config.len());
+            for &s in &self.config {
+                let name = &self.states[s].name;
+                let Some(&k) = new.by_name.get(name) else { return Err(format!("{name} is active")) };
+                if parent(self, s) != parent(new, k) {
+                    return Err(format!("{name} is active under another parent"));
+                }
+                config.push(k);
+            }
+            config.sort_unstable();
+            for &k in &config {
+                let st = &new.states[k];
+                let on = st.children.iter().filter(|c| config.contains(c)).count();
+                let complete = st.children.is_empty() || if st.parallel { on == st.children.len() } else { on == 1 };
+                if !complete {
+                    return Err(format!("{} is active and its children changed", st.name));
+                }
+            }
+        }
+        self.chart = new.chart.clone();
+        self.states.clone_from(&new.states);
+        self.by_name.clone_from(&new.by_name);
+        self.config = config;
+        self.lua_reload();
+        Ok(())
+    }
+
+    pub fn set_configuration(&mut self, names: &[String]) -> Result<(), String> {
         if !self.started {
-            new.external = self.external.clone();
-            new.log = self.log.clone();
-            new.drop_key = self.drop_key;
-            return Ok(new);
+            return Err("the nav has not started".into());
         }
         if self.busy() || !self.internal.is_empty() {
             return Err("the nav is processing an event".into());
         }
-        let parent = |n: &Nav, i: usize| n.states[i].parent.map(|p| n.states[p].name.clone());
-        let mut config = Vec::with_capacity(self.config.len());
-        for &s in &self.config {
-            let name = &self.states[s].name;
-            let Some(&k) = new.by_name.get(name) else { return Err(format!("{name} is active")) };
-            if parent(self, s) != parent(&new, k) {
-                return Err(format!("{name} is active under another parent"));
-            }
-            config.push(k);
+        let mut config = Vec::new();
+        for n in names {
+            let &s = self.by_name.get(n).ok_or_else(|| format!("no state {n}"))?;
+            config.push(s);
+            config.extend(self.proper_ancestors(s, None));
         }
         config.sort_unstable();
-        for &k in &config {
-            let st = &new.states[k];
-            let on = st.children.iter().filter(|c| config.contains(c)).count();
-            let complete = st.children.is_empty() || if st.parallel { on == st.children.len() } else { on == 1 };
-            if !complete {
-                return Err(format!("{} is active and its children changed", st.name));
-            }
-        }
-        new.config = config;
-        new.external = self.external.clone();
-        new.started = true;
-        new.log = self.log.clone();
-        new.drop_key = self.drop_key;
-        Ok(new)
+        config.dedup();
+        self.config = config;
+        self.lua_set_configuration();
+        Ok(())
     }
 
     pub fn complete(&mut self) {
-        self.awaiting = None;
+        if self.awaiting.take().is_some() {
+            self.lua_complete();
+        }
     }
 
     pub fn awaiting(&self) -> Option<&Action> {
@@ -291,11 +330,61 @@ impl Nav {
     }
 
     pub fn busy(&self) -> bool {
+        if let Some(busy) = self.lua_busy() {
+            return busy;
+        }
         self.busy || !self.todo.is_empty() || self.awaiting.is_some()
     }
 
     pub fn idle(&self) -> bool {
         !self.busy() && self.external.is_empty()
+    }
+
+    pub fn taken(&self, event: &str) -> Option<(&str, Vec<&str>)> {
+        self.config.iter().filter(|&&s| self.states[s].children.is_empty()).find_map(|&leaf| {
+            let (src, t) = self.innermost(leaf, event)?;
+            Some((self.states[src].name.as_str(), t.targets.iter().map(|&k| self.states[k].name.as_str()).collect()))
+        })
+    }
+
+    pub fn entry_leaf(&self, name: &str) -> Option<&str> {
+        let mut s = *self.by_name.get(name)?;
+        loop {
+            let st = &self.states[s];
+            let next = match &st.initial {
+                Some((targets, _)) if !st.parallel => targets.first().copied(),
+                _ => st.children.first().copied(),
+            };
+            match next {
+                Some(n) => s = n,
+                None => return Some(self.states[s].name.as_str()),
+            }
+        }
+    }
+
+    pub fn leads_out(&self, state: &str, event: &str, top: &str) -> bool {
+        let (Some(&s), Some(&t)) = (self.by_name.get(state), self.by_name.get(top)) else { return false };
+        self.innermost(s, event).is_some_and(|(_, tr)| tr.targets.iter().any(|&k| !self.within(k, t)))
+    }
+
+    pub fn loads_view(&self, name: &str) -> bool {
+        self.by_name.get(name).is_some_and(|&s| self.states[s].on_enter.iter().any(|a| a.name == "loadView"))
+    }
+
+    pub fn active_leaf_in(&self, top: &str) -> Option<&str> {
+        let &t = self.by_name.get(top)?;
+        let leaf = |&&s: &&usize| self.states[s].children.is_empty() && self.within(s, t);
+        self.config.iter().find(leaf).map(|&s| self.states[s].name.as_str())
+    }
+
+    fn innermost(&self, s: usize, event: &str) -> Option<(usize, &Transition)> {
+        std::iter::once(s)
+            .chain(self.proper_ancestors(s, None))
+            .find_map(|a| self.states[a].transitions.iter().find(|t| t.event.as_deref() == Some(event)).map(|t| (a, t)))
+    }
+
+    fn within(&self, a: usize, b: usize) -> bool {
+        a == b || self.proper_ancestors(a, None).contains(&b)
     }
 
     pub fn run(&mut self) -> Vec<Action> {
@@ -463,6 +552,7 @@ mod tests {
         let out = n.run();
         assert_eq!(out, vec![Action { name: "loadView".into(), args: vec!["x".into()] }]);
         assert!(n.is_active("a_on") && n.is_active("b1"));
+        assert!(n.loads_view("a_on") && !n.loads_view("a_off") && !n.loads_view("b1") && !n.loads_view("nothing"));
         n.raise("ping");
         assert_eq!(n.run().iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["pong"]);
         n.raise("go");
@@ -545,7 +635,7 @@ mod tests {
             .push(serde_json::json!({"event": "shop:open", "targets": ["shop:Shop"]}));
         let mut n = Nav::from_json(&base).unwrap();
         n.run();
-        let mut n = n.rebase(&Nav::from_json(&with).unwrap()).unwrap();
+        n.rebase(&Nav::from_json(&with).unwrap()).unwrap();
         assert!(n.is_active("A") && n.idle());
         n.raise("shop:open");
         n.run();
@@ -553,7 +643,7 @@ mod tests {
         assert_eq!(n.rebase(&Nav::from_json(&base).unwrap()).unwrap_err(), "shop:Shop is active");
         n.raise("shop:back");
         n.run();
-        let mut n = n.rebase(&Nav::from_json(&base).unwrap()).unwrap();
+        n.rebase(&Nav::from_json(&base).unwrap()).unwrap();
         n.raise("shop:open");
         assert!(n.run().is_empty() && n.is_active("A"));
         let par = serde_json::json!({"name": "root", "type": "parallel", "states": [{"name": "R1"}]});

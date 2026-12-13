@@ -18,6 +18,7 @@ enum RowAction {
     Enable(usize, bool),
     Move(usize, isize),
     Remove(String, String),
+    Reset(String, String),
     Forget(String),
     Update(String, String),
 }
@@ -213,6 +214,12 @@ impl Launcher {
                                 }
                             }
                             _ => {
+                                let readable = row.is_some_and(|r| r.package.is_ok());
+                                if widgets::button(ui, "Reset progress…", Kind::Plain, readable).clicked()
+                                    && let Some(row) = row
+                                {
+                                    action = Some(RowAction::Reset(row.folder.clone(), title_of(row)));
+                                }
                                 if widgets::button(ui, "Remove…", Kind::Plain, row.is_some()).clicked()
                                     && let Some(row) = row
                                 {
@@ -266,24 +273,42 @@ impl Launcher {
         if installing {
             widgets::busy(ui, "Installing and checking…");
         }
-        let changed = match action {
-            Some(RowAction::Enable(i, on)) => self.mods.set_enabled(&app, i, on),
-            Some(RowAction::Move(i, step)) => self.mods.move_row(&app, i, step),
-            Some(RowAction::Forget(folder)) => self.mods.forget(&app, &folder),
-            Some(RowAction::Remove(folder, title)) => {
-                self.mods.confirm = Some(Confirm::Remove { folder, title });
-                false
-            }
-            Some(RowAction::Update(name, version)) => {
-                let installed = self.mods.installed();
-                let records = self.mods.records().cloned().unwrap_or_default();
-                if let Err(e) = self.browse.request_install(&name, &version, &installed, &records) {
-                    self.browse.message = Some((false, e));
+        let changed =
+            match action {
+                Some(RowAction::Enable(i, on)) => self.mods.set_enabled(&app, i, on),
+                Some(RowAction::Move(i, step)) => self.mods.move_row(&app, i, step),
+                Some(RowAction::Forget(folder)) => self.mods.forget(&app, &folder),
+                Some(RowAction::Remove(folder, title)) => {
+                    let manifest =
+                        self.mods.snapshot.as_ref().and_then(|s| {
+                            s.rows.iter().find(|r| r.folder == folder).and_then(|r| r.package.as_ref().ok())
+                        });
+                    let owner = manifest.map(ssx_assets::profiles::reset::Owner::of);
+                    self.mods.confirm = Some(Confirm::Remove { folder, title, owner, reset: false });
+                    false
                 }
-                false
-            }
-            None => false,
-        };
+                Some(RowAction::Reset(folder, title)) => {
+                    let manifest =
+                        self.mods.snapshot.as_ref().and_then(|s| {
+                            s.rows.iter().find(|r| r.folder == folder).and_then(|r| r.package.as_ref().ok())
+                        });
+                    match manifest.map(|m| crate::mods_reset::ask(&app, &title, m)) {
+                        Some(Ok(asked)) => self.mods.confirm = Some(Confirm::Reset(Box::new(asked))),
+                        Some(Err(why)) => self.mods.message = Some((false, format!("{title}: {why}"))),
+                        None => self.mods.message = Some((false, format!("{folder}: its manifest does not read"))),
+                    }
+                    false
+                }
+                Some(RowAction::Update(name, version)) => {
+                    let installed = self.mods.installed();
+                    let records = self.mods.records().cloned().unwrap_or_default();
+                    if let Err(e) = self.browse.request_install(&name, &version, &installed, &records) {
+                        self.browse.message = Some((false, e));
+                    }
+                    false
+                }
+                None => false,
+            };
         if changed {
             self.refresh_mods(&ctx);
         }
@@ -291,17 +316,48 @@ impl Launcher {
 
     fn mods_confirm(&mut self, ui: &mut Ui) -> bool {
         let question = self.mods.confirm.as_ref().map(question_texts);
+        let can_go = match &self.mods.confirm {
+            Some(Confirm::Reset(a)) => crate::mods_reset::can_go(a),
+            _ => true,
+        };
         let asked = question.as_ref().map(|(title, text, yes)| widgets::Question {
             title,
             text,
             yes,
-            yes_enabled: self.mods.install.is_none(),
+            yes_enabled: self.mods.install.is_none() && can_go,
         });
         let ctx = ui.ctx().clone();
-        let Some(yes) = widgets::question(&ctx, egui::Id::new("mods-confirm"), asked) else { return false };
+        let confirm = &mut self.mods.confirm;
+        let body = |ui: &mut Ui| match confirm {
+            Some(Confirm::Remove { owner, reset, .. }) => {
+                let label = "Also reset its progress in every profile";
+                let r = widgets::check(ui, egui::Id::new("mods-remove-reset"), label, reset, owner.is_some());
+                let note = match owner {
+                    Some(_) => {
+                        "Its progress only (scores, medals, records, opener marks, script values): its unlocks and \
+                         items stay. Refused while the game plays a profile."
+                    }
+                    None => "Its manifest does not read: nothing tells which of a profile's entries are its own.",
+                };
+                widgets::note(ui, note);
+                vec![r.id]
+            }
+            Some(Confirm::Reset(a)) => crate::mods_reset::body(ui, a),
+            _ => Vec::new(),
+        };
+        let Some(yes) = widgets::question_with(&ctx, egui::Id::new("mods-confirm"), asked, body) else {
+            return false;
+        };
         let app = self.app_dir.clone();
         match self.mods.confirm.take().filter(|_| yes) {
+            Some(Confirm::Remove { folder, owner: Some(owner), reset: true, .. }) => {
+                self.mods.remove_resetting(&app, &folder, &owner)
+            }
             Some(Confirm::Remove { folder, .. }) => self.mods.remove(&app, &folder, false),
+            Some(Confirm::Reset(a)) => {
+                self.mods.message = Some(crate::mods_reset::run(&app, &a));
+                false
+            }
             Some(Confirm::Delete { folder, .. }) => self.mods.remove(&app, &folder, true),
             Some(Confirm::Replace { package, .. }) => {
                 self.mods.start_install(&ctx, app, package, true);
@@ -323,11 +379,12 @@ impl Launcher {
 
 fn question_texts(confirm: &Confirm) -> (String, String, &'static str) {
     match confirm {
-        Confirm::Remove { folder, title } => (
+        Confirm::Remove { folder, title, .. } => (
             format!("Remove {title}?"),
             format!("The folder {folder} goes to the system's trash, and its entry leaves the list."),
             "Move to the trash",
         ),
+        Confirm::Reset(a) => crate::mods_reset::texts(a),
         Confirm::Delete { folder, why } => (
             format!("Delete {folder} for good?"),
             format!("The system's trash is not available here ({why}). Deleting cannot be undone."),
@@ -452,6 +509,13 @@ fn mod_detail(app: &Path, row: &ModFolder, title: &str, skipped: Option<String>)
                 warnings.push(
                     "Contains ActionScript: its screens run code in the game's menus, within the sandbox's caps \
                      (client mods only; servers refuse them)."
+                        .to_owned(),
+                );
+            }
+            if m.frontend_scripts() {
+                warnings.push(
+                    "Contains front-end Lua: it runs the menus' navigation, within the sandbox's caps (client mods \
+                     only; servers refuse them)."
                         .to_owned(),
                 );
             }

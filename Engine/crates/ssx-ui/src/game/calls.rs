@@ -67,6 +67,32 @@ impl GameUi {
                     }
                     self.stats.dispatched.push(format!("{ev:#x} {data}"));
                 }
+                ("Dispatcher", "DataAction")
+                    if self.fe.is_some()
+                        && self.store.data_action(&s(0), &s(1)).is_some_and(|(p, _, _)| scripted::is_scripted(&p)) =>
+                {
+                    let (provider, dp, action) = self.store.data_action(&s(0), &s(1)).unwrap_or_default();
+                    self.stats.actions.push(format!("DataAction {} {} → {action} ({provider})", s(0), s(1)));
+                    match crate::avm1::bridge::copy_in(cx, args.get(2).unwrap_or(&Value::Undefined)) {
+                        Ok(value) => self.script_action(&provider, &action, value, Some(dp)),
+                        Err(why) => {
+                            self.flow_note(format!("content: {action} of {provider} refused: its argument: {why}"))
+                        }
+                    }
+                }
+                ("Dispatcher", "Action")
+                    if self.fe.is_some()
+                        && self.store.action_provider(&s(0)).is_some_and(|(p, _)| scripted::is_scripted(&p)) =>
+                {
+                    let (provider, action) = self.store.action_provider(&s(0)).unwrap_or_default();
+                    self.stats.actions.push(format!("Action {} → {action} ({provider})", s(0)));
+                    match crate::avm1::bridge::copy_in(cx, args.get(1).unwrap_or(&Value::Undefined)) {
+                        Ok(value) => self.script_action(&provider, &action, value, None),
+                        Err(why) => {
+                            self.flow_note(format!("content: {action} of {provider} refused: its argument: {why}"))
+                        }
+                    }
+                }
                 ("Dispatcher", "DataAction") if self.fe.is_some() && self.store.data_action(&s(0), &s(1)).is_some() => {
                     let (provider, dp, action) = self.store.data_action(&s(0), &s(1)).unwrap_or_default();
                     let param = fe::ActionParam::of(cx, args.get(2));
@@ -85,6 +111,8 @@ impl GameUi {
                             fe.note(format!("action {action} ({provider})"));
                             hud::nis::change_gear(fe, env, active);
                         });
+                    } else if provider == fe::revived::PROVIDER && action == fe::revived::SCREEN_BACK {
+                        self.screen_back();
                     } else {
                         self.fe_call(|fe, env| fe.action(env, &provider, &action, &param));
                     }

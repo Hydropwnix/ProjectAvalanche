@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::bindings::{BINDINGS, Binding, CONSTANTS, GAME_STATE, GAME_STATE_BINDERS, TYPES};
-use super::{Binder, LIBS_FRONTEND, LIBS_WORLD, open_libs};
-use crate::stdlib::package::search_path;
-use crate::value::Value;
+use super::frontend::{self, Files, Json};
+use super::{Binder, LIBS_WORLD, open_libs};
+use crate::limits::{HostCap, Limit};
+use crate::value::{GcRef, Value};
 use crate::vm::{FileReader, Lua, LuaResult};
 
 #[derive(Debug, Default)]
@@ -94,6 +95,10 @@ fn stub(
     let rec = rec.clone();
     let serial = serial.clone();
     l.create_function(b.name, move |l, args| {
+        l.meter.binding_calls += 1;
+        if l.meter.binding_calls > super::MAX_BINDING_CALLS {
+            return Err(l.breach(Limit::Host(HostCap::BindingCalls)));
+        }
         if checked {
             check_args(l, b, args)?;
         }
@@ -124,6 +129,7 @@ pub fn world_state(binder: Binder, rec: &Rec, checked: bool) -> Lua {
 pub fn world_state_hooked(binder: Binder, rec: &Rec, checked: bool, hook: Option<Hook>) -> Lua {
     let mut l = Lua::new();
     open_libs(&mut l, &LIBS_WORLD);
+    super::harden(&mut l);
     let serial = Rc::new(RefCell::new(0u32));
     let reg = l.registry;
     let all_methods = l.new_table(0, 0);
@@ -175,49 +181,53 @@ fn watch_globals(l: &mut Lua, rec: &Rec) {
     l.heap.table_mut(g).meta = Some(mt);
 }
 
+struct RecFiles {
+    read: FileReader,
+    rec: Rec,
+}
+
+impl Files for RecFiles {
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        (self.read)(path)
+    }
+
+    fn json(&self, _: &str) -> Option<Result<Json, String>> {
+        *self.rec.borrow_mut().host_calls.entry("loadjsonfile".into()).or_default() += 1;
+        None
+    }
+}
+
+fn counted(l: &mut Lua, rec: &Rec, t: GcRef, name: &'static str) {
+    let orig = l.heap.table(t).get_str(name);
+    let rec = rec.clone();
+    let f = l.create_function_with(
+        name,
+        Rc::new(move |l: &mut Lua, a: &[Value]| {
+            *rec.borrow_mut().host_calls.entry(name.to_string()).or_default() += 1;
+            let o = l.upvalue(0);
+            l.call(o, a)
+        }),
+        vec![orig],
+    );
+    let _ = l.heap.table_mut(t).set(Value::str(name), f);
+}
+
 pub fn frontend_state(rec: &Rec, read: FileReader, packages_dir: &str) -> Lua {
-    let mut l = Lua::new();
-    open_libs(&mut l, &LIBS_FRONTEND);
-    // TODO(guess): `UXLua` replaces `loadfile`, `dofile`, `print` and `assert` with host functions (0x8312F5E0, 0x8312F1D8, 0x8312F290, 0x8312F298); the standard ones stand in here; settle: decompile them.
-    l.file_reader = Some(read);
-    for name in ["loadfileasync", "loadjsonfile", "logtelemetry"] {
-        let rec = rec.clone();
-        l.register(name, move |_, _| {
-            *rec.borrow_mut().host_calls.entry(name.to_string()).or_default() += 1;
-            Ok(vec![Value::Nil])
-        });
+    let files: Rc<dyn Files> = Rc::new(RecFiles { read, rec: rec.clone() });
+    let mut l = frontend::state(files, &format!("{packages_dir}/?.lua"));
+    frontend::open_nav_libs(&mut l);
+    let g = l.globals;
+    for name in ["loadfileasync", "logtelemetry"] {
+        counted(&mut l, rec, g, name);
     }
-    let rec2 = rec.clone();
-    let host = move |name: &'static str| {
-        let rec = rec2.clone();
-        move |_: &mut Lua, _: &[Value]| -> LuaResult<Vec<Value>> {
-            *rec.borrow_mut().host_calls.entry(name.to_string()).or_default() += 1;
-            Ok(Vec::new())
+    if let Value::Table(gt) = l.get_global("luagametalk") {
+        for name in ["registerMessageHandler", "unregisterMessageHandler", "sendMessage", "poll"] {
+            counted(&mut l, rec, gt, name);
         }
-    };
-    let gt = l.lib_table("luagametalk");
-    for name in ["registerMessageHandler", "unregisterMessageHandler", "sendMessage", "poll"] {
-        l.lib_fn(gt, name, host(name));
     }
-    let sw_mt = l.new_table(0, 8);
-    let _ = l.heap.table_mut(sw_mt).set(Value::str("__index"), Value::Table(sw_mt));
+    let sw = frontend::registry_table(&mut l, "Luastopwatch");
     for name in ["start", "stop", "reset", "restart"] {
-        l.lib_fn(sw_mt, name, host(name));
-    }
-    l.lib_fn(sw_mt, "isRunning", |_, _| Ok(vec![Value::Bool(false)]));
-    l.lib_fn(sw_mt, "getElapsedTime", |_, _| Ok(vec![Value::Num(0.0)]));
-    let sw = l.lib_table("luastopwatch");
-    l.lib_fn(sw, "new", move |l, _| Ok(vec![l.create_userdata(Box::new(()), Some(sw_mt))]));
-    let path = format!("{packages_dir}/?.lua");
-    let loader = l.create_function("loader_host", move |l, a| {
-        let name = l.check_str(a, 1)?.to_str_lossy();
-        search_path(l, &name, &path)
-    });
-    if let Value::Table(p) = l.get_global("package")
-        && let Value::Table(ld) = l.heap.table(p).get_str("loaders")
-    {
-        let n = l.heap.table(ld).length();
-        let _ = l.heap.table_mut(ld).set(Value::Num((n + 1) as f64), loader);
+        counted(&mut l, rec, sw, name);
     }
     watch_globals(&mut l, rec);
     l

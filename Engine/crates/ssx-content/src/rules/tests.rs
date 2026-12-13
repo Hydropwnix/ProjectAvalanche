@@ -15,6 +15,8 @@ fn the_rarity_floor_is_one_of_the_five_rarities() {
 fn spends_and_the_simulations_switches() {
     let s = RuleSwitches { credits_never_spent: true, ..RuleSwitches::OFF };
     assert_eq!((s.spent(5_000), RuleSwitches::OFF.spent(5_000)), (0, 5_000));
+    assert_eq!((RuleSwitches::OFF.affords(5_000, 5_000), RuleSwitches::OFF.affords(5_001, 5_000)), (true, false));
+    assert!(s.affords(5_001, 5_000) && s.affords(i64::from(i32::MAX), 0));
     assert!(!s.changes_sim() && s.sim_names().is_empty(), "the credits are the front end's");
     let kept = RuleSwitches { mods_kept: true, store_rarity_floor: 4, ..RuleSwitches::OFF };
     assert!(!kept.changes_sim(), "the mods and the store leave the ride as it is");

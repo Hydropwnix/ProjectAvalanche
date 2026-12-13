@@ -1,6 +1,8 @@
 import bevy_render::view::View;
 @if(SSX_HOOK_SURFACE || SSX_HOOK_VERTEX)
 import super::hook;
+@if(SSX_HOOK_SURFACE || SSX_HOOK_VERTEX)
+import package::render::hooks::guard;
 @if(SSX_HOOK_SURFACE)
 import package::render::sky::hook_types::{SurfaceIn, Surface};
 @if(SSX_HOOK_VERTEX)
@@ -39,8 +41,10 @@ fn turned(p: vec3<f32>) -> vec3<f32> {
 @vertex
 fn vertex(v: VertexInput) -> VertexOutput {
     var p = v.position;
-@if(SSX_HOOK_VERTEX)
-    p = p + hook::vertex_offset(VertexIn(v.position, v.normal, v.uv, dome.rotation.w));
+@if(SSX_HOOK_VERTEX) {
+    let offset = hook::vertex_offset(VertexIn(v.position, v.normal, v.uv, dome.rotation.w));
+    p = p + guard::offset(offset, guard::OFFSET_REACH);
+}
     let w = turned(p);
     let clip = view.clip_from_view * vec4<f32>((view.view_from_world * vec4<f32>(w, 0.0)).xyz, 1.0);
     var out: VertexOutput;
@@ -61,7 +65,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         sky_texture,
         sky_sampler,
     );
-    color = hooked.color;
+    color = guard::texel3(color, hooked.color);
 }
     return vec4<f32>(color * dome.scale.rgb * dome.rotation.z, 1.0);
 }

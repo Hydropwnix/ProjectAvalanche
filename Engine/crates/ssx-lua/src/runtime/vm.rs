@@ -3,27 +3,47 @@ use std::rc::Rc;
 
 use crate::bytecode::{Proto, VarDesc};
 use crate::heap::{Cell, Function, Heap, LuaClosure, NativeClosure, NativeFn, Obj, UserData};
+use crate::limits::{Limits, Meter};
 use crate::table::Table;
 use crate::value::{GcRef, Value};
 
 pub const MAXCCALLS: u32 = 200;
-// TODO(guess): the limit is taken as a frame count — the game doubles its call-info array (0x82A99D40) and fails when the grown size passes 20 000, so its deepest stack may be the last power of two below it; settle: the array's start size and the growth path in 0x82A99D18 / 0x82A99268 against a deep recursion.
 pub const MAXCALLS: usize = 20000;
+pub const BASIC_CI_SIZE: usize = 8;
+// PORT(choice): the host sees at most 4 KiB of an error's text (a notice, a log line); the console prints the whole
+// string to its debug output.
+pub const MAX_ERROR_TEXT: usize = 4096;
 pub const MAXCSTACK: i32 = 0x7FFF;
 
 #[derive(Clone, Debug)]
 pub enum LuaError {
     Error(Value),
     Yield(Vec<Value>),
+    Limit(crate::limits::Limit),
 }
 
 impl LuaError {
     pub fn message(&self) -> String {
         match self {
-            LuaError::Error(Value::Str(s)) => s.to_str_lossy(),
+            LuaError::Error(Value::Str(s)) => {
+                let b = s.bytes();
+                let mut t = String::from_utf8_lossy(&b[..b.len().min(MAX_ERROR_TEXT)]).into_owned();
+                if t.len() > MAX_ERROR_TEXT {
+                    t.truncate(t.floor_char_boundary(MAX_ERROR_TEXT));
+                }
+                t
+            }
             LuaError::Error(Value::Num(n)) => crate::number::tostring(*n),
             LuaError::Error(v) => format!("(error object is a {} value)", v.type_name()),
             LuaError::Yield(_) => "attempt to yield across metamethod/C-call boundary".into(),
+            LuaError::Limit(k) => format!("script stopped: its {} limit is used up", k.text()),
+        }
+    }
+
+    pub fn limit(&self) -> Option<crate::limits::Limit> {
+        match self {
+            LuaError::Limit(k) => Some(*k),
+            _ => None,
         }
     }
 }
@@ -37,6 +57,10 @@ impl std::fmt::Display for LuaError {
 impl std::error::Error for LuaError {}
 
 pub type LuaResult<T> = Result<T, LuaError>;
+
+// PORT(choice): a state keeps its first 1 000 `print` lines of at most 4 KiB each (the disc's world scripts print
+// nothing); the console writes every line to its debug output.
+pub const MAX_PRINTED: usize = 1000;
 
 pub type FileReader = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
 
@@ -78,6 +102,31 @@ pub struct ThreadState {
     pub nny: u32,
     pub pending: Option<Pending>,
     pub start: Option<Value>,
+    pub size_ci: usize,
+}
+
+impl ThreadState {
+    pub fn grow_ci(&mut self) -> Result<(), bool> {
+        let size = self.size_ci.max(BASIC_CI_SIZE);
+        if self.frames.len() + 1 < size {
+            self.size_ci = size;
+            return Ok(());
+        }
+        if size > MAXCALLS {
+            return Err(false);
+        }
+        self.size_ci = size * 2;
+        if self.size_ci > MAXCALLS {
+            return Err(true);
+        }
+        Ok(())
+    }
+
+    pub fn restore_ci(&mut self) {
+        if self.size_ci > MAXCALLS && self.frames.len() + 1 < MAXCALLS {
+            self.size_ci = MAXCALLS;
+        }
+    }
 }
 
 impl ThreadState {
@@ -108,11 +157,17 @@ pub struct Lua {
     pub ccalls: u32,
     pinned: Vec<Value>,
     pub host: Option<Box<dyn Any>>,
-    pub budget: u64,
-    pub executed: u64,
+    pub limits: Limits,
+    pub meter: Meter,
     pub printed: Vec<String>,
+    pub printed_dropped: u64,
     pub file_reader: Option<FileReader>,
     pub gc_stopped: bool,
+    // PORT(choice): each state draws from a generator of its own, seeded 1 as the C runtime's `holdrand` starts
+    // (0x823553A4); the console's `rand` 0x833DA9D8 keeps one per thread, shared with its other callers 0x82A5F4F0
+    // (1 draw) and 0x82A74038 (64 draws), so its draws depend on what ran on that thread before. No disc script calls
+    // `math.random`.
+    pub rand: crate::stdlib::math::CRand,
 }
 
 impl Default for Lua {
@@ -141,11 +196,13 @@ impl Lua {
             ccalls: 0,
             pinned: Vec::new(),
             host: None,
-            budget: 0,
-            executed: 0,
+            limits: Limits::SANDBOX,
+            meter: Meter::default(),
             printed: Vec::new(),
+            printed_dropped: 0,
             file_reader: None,
             gc_stopped: false,
+            rand: crate::stdlib::math::CRand(1),
         }
     }
 
@@ -166,17 +223,35 @@ impl Lua {
         roots.push(Value::Thread(self.cur));
         roots.extend(self.pinned.iter().cloned());
         self.th.for_each_ref(&mut |v| roots.push(v.clone()));
-        self.heap.collect(&roots)
+        let freed = self.heap.collect(&roots);
+        let running = self.th.stack.len() * crate::limits::SLOT_BYTES + self.th.frames.len() * 96;
+        self.mem_collected(self.heap.live_bytes + running);
+        freed
     }
 
-    pub fn maybe_collect(&mut self) {
-        if !self.gc_stopped && self.heap.debt > self.heap.threshold {
+    pub fn maybe_collect(&mut self) -> LuaResult<()> {
+        if !self.gc_stopped && (self.heap.debt > self.heap.threshold || self.mem_wants_collect()) {
             self.collect_garbage();
         }
+        if self.mem_in_use() > self.limits.memory {
+            if !self.gc_stopped {
+                self.collect_garbage();
+            }
+            if self.mem_in_use() > self.limits.memory {
+                return Err(self.breach(crate::limits::Limit::Memory));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn note_mem(&mut self, n: usize) {
+        self.meter.since = self.meter.since.saturating_add(n);
     }
 
     pub fn new_table(&mut self, narray: usize, nhash: usize) -> GcRef {
-        self.heap.alloc(Obj::Table(Table::new(narray, nhash)))
+        let t = Table::new(narray, nhash);
+        self.note_mem(t.bytes());
+        self.heap.alloc(Obj::Table(t))
     }
 
     pub fn create_table(&mut self) -> Value {
@@ -192,16 +267,21 @@ impl Lua {
     }
 
     pub fn create_function_with(&mut self, name: &str, f: NativeFn, upvals: Vec<Value>) -> Value {
-        let c = NativeClosure { name: name.into(), f, upvals, env: self.globals };
-        Value::Func(self.heap.alloc(Obj::Func(Function::Native(c))))
+        let c = Obj::Func(Function::Native(NativeClosure { name: name.into(), f, upvals, env: self.globals }));
+        self.note_mem(c.bytes());
+        Value::Func(self.heap.alloc(c))
     }
 
     pub fn create_userdata(&mut self, data: Box<dyn Any>, meta: Option<GcRef>) -> Value {
-        Value::UserData(self.heap.alloc(Obj::UserData(UserData { data, meta, env: None })))
+        let u = Obj::UserData(UserData { data, meta, env: None });
+        self.note_mem(u.bytes());
+        Value::UserData(self.heap.alloc(u))
     }
 
     pub fn new_closure(&mut self, proto: Rc<Proto>, upvals: Vec<Cell>, env: GcRef) -> Value {
-        Value::Func(self.heap.alloc(Obj::Func(Function::Lua(LuaClosure { proto, upvals, env }))))
+        let c = Obj::Func(Function::Lua(LuaClosure { proto, upvals, env }));
+        self.note_mem(c.bytes());
+        Value::Func(self.heap.alloc(c))
     }
 
     pub fn set_global(&mut self, name: &str, v: Value) {
@@ -223,10 +303,18 @@ impl Lua {
     }
 
     pub fn raw_set(&mut self, t: GcRef, k: Value, v: Value) -> LuaResult<()> {
-        self.heap.table_mut(t).set(k, v).map_err(|e| match e {
+        let tab = self.heap.table_mut(t);
+        let before = tab.bytes();
+        let r = tab.set(k, v);
+        let after = tab.bytes();
+        r.map_err(|e| match e {
             crate::table::KeyError::Nil => self.rt_error("table index is nil"),
             crate::table::KeyError::NaN => self.rt_error("table index is NaN"),
-        })
+        })?;
+        if after > before {
+            self.charge_mem(after - before)?;
+        }
+        Ok(())
     }
 
     pub fn upvalue(&self, i: usize) -> Value {
@@ -299,8 +387,13 @@ impl Lua {
     }
 
     pub fn new_thread(&mut self, body: Value) -> GcRef {
-        let st = ThreadState { status: Some(CoStatus::Suspended), start: Some(body), ..Default::default() };
-        self.heap.alloc(Obj::Thread(Box::new(st)))
+        let st = Obj::Thread(Box::new(ThreadState {
+            status: Some(CoStatus::Suspended),
+            start: Some(body),
+            ..Default::default()
+        }));
+        self.note_mem(st.bytes());
+        self.heap.alloc(st)
     }
 
     pub fn is_main(&self) -> bool {

@@ -1,12 +1,18 @@
 use std::f32::consts::FRAC_PI_2;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use ssx_physics::SIM_HZ;
 
-use super::{CameraNoise, Chase, ChaseCamera, NisRig, Snapshot, StepContext, inputs, render_blend, view_fraction};
+use super::{
+    CameraNoise, Chase, ChaseCamera, NisRig, Snapshot, StepContext, camera_presets, inputs, render_blend, view_fraction,
+};
+use crate::camera::graph::{Inputs, TutorialInputs};
 use crate::camera::{CameraMode, FlyCam, GAME_FAR, GAME_NEAR, GAME_REST_HFOV_DEG, GameProjection};
 use crate::ride::Ride;
 use crate::rider::skin::RiderRig;
+use crate::shell::viewer_controls::{ChaseView, ViewerCamera};
+use ssx_physics::session::camera::TutorialValues;
 
 pub fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
@@ -21,20 +27,29 @@ pub fn toggle(
         CameraMode::Chase => {
             for (transform, mut cam, mut projection) in &mut cameras {
                 cam.sync_to(transform.rotation);
-                set_projection(&mut projection, GAME_REST_HFOV_DEG, GAME_NEAR);
+                set_projection(&mut projection, GAME_REST_HFOV_DEG, GAME_NEAR, GAME_FAR);
             }
             CameraMode::Fly
         }
     };
 }
 
-fn set_projection(projection: &mut Projection, hfov_deg: f32, near: f32) {
+pub(crate) fn set_projection(projection: &mut Projection, hfov_deg: f32, near: f32, far: f32) {
     if let Projection::Custom(custom) = projection
         && let Some(p) = custom.get_mut::<GameProjection>()
     {
         p.hfov_deg = hfov_deg;
         p.near = near;
-        p.far = GAME_FAR;
+        p.far = far;
+    }
+}
+
+pub(crate) fn fov_near(projection: &Projection) -> (f32, f32) {
+    match projection {
+        Projection::Custom(custom) => {
+            custom.get::<GameProjection>().map_or((GAME_REST_HFOV_DEG, GAME_NEAR), |p| (p.hfov_deg, p.near))
+        }
+        _ => (GAME_REST_HFOV_DEG, GAME_NEAR),
     }
 }
 
@@ -47,12 +62,7 @@ fn current_view<'a>(mut cameras: impl Iterator<Item = (&'a Transform, &'a Projec
             near: GAME_NEAR,
         };
     };
-    let (fov_deg, near) = match projection {
-        Projection::Custom(custom) => {
-            custom.get::<GameProjection>().map_or((GAME_REST_HFOV_DEG, GAME_NEAR), |p| (p.hfov_deg, p.near))
-        }
-        _ => (GAME_REST_HFOV_DEG, GAME_NEAR),
-    };
+    let (fov_deg, near) = fov_near(projection);
     Snapshot {
         position: transform.translation,
         rotation: transform.rotation * Quat::from_rotation_y(FRAC_PI_2),
@@ -78,6 +88,9 @@ fn catch_up(
     }
     let target = spectate.and_then(|t| t.rider.zip(t.inputs));
     if let Some((rider, i)) = target {
+        let presets = camera_presets(ride);
+        let tutorial = TutorialInputs { values: TutorialValues::with_presets(&ride.camera_presets), ..i.tutorial };
+        let i = Inputs { presets, tutorial, ..i };
         match camera.0.as_mut() {
             Some(c) if c.spectating == Some(rider) && fresh == Some(1) => {
                 c.take_camera_type(&ride.session.camera);
@@ -177,8 +190,13 @@ fn nis_view(ride: &Ride) -> Option<(Snapshot, Option<NisRig>, bool)> {
     let cut = intro.assets.choice.variant == ssx_physics::nis::IntroVariant::Outro
         && matches!(intro.scene, ssx_physics::nis::Scene::Jump { .. });
     let v = ride.vista.filter(|_| cut)?;
-    let near =
-        super::collision::post_update_near(&ride.world().collision, v.position, v.rotation, v.fov_deg, GAME_NEAR);
+    let near = super::collision::post_update_near(
+        &ride.world().collision,
+        v.position,
+        v.rotation,
+        v.fov_deg,
+        ride.camera_presets.near_plane,
+    );
     Some((Snapshot { position: v.position, rotation: v.rotation, fov_deg: v.fov_deg, near }, None, false))
 }
 
@@ -207,18 +225,26 @@ fn report_type(camera: &ChaseCamera, link: Option<ResMut<crate::shell::game_leve
     }
 }
 
+#[derive(SystemParam)]
+pub struct FollowSources<'w> {
+    clip: Option<Res<'w, CameraNoise>>,
+    spectate: Option<Res<'w, super::SpectateTarget>>,
+    viewer: Option<Res<'w, ViewerCamera>>,
+}
+
 pub fn follow(
     mode: Res<CameraMode>,
     ride: Res<Ride>,
     mut rig: Option<ResMut<RiderRig>>,
     mut camera: ResMut<ChaseCamera>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<FlyCam>>,
-    (clip, spectate): (Option<Res<CameraNoise>>, Option<Res<super::SpectateTarget>>),
+    sources: FollowSources,
     mut link: Option<ResMut<crate::shell::game_level::CameraTypeLink>>,
 ) {
     if *mode != CameraMode::Chase {
         return;
     }
+    let FollowSources { clip, spectate, viewer } = sources;
     let restore = link.as_mut().and_then(|l| l.restore.take());
     let view = || current_view(cameras.iter());
     catch_up(&mut camera, &ride, rig.as_deref_mut(), clip.as_deref(), view, (restore, spectate.as_deref()));
@@ -228,32 +254,24 @@ pub fn follow(
     let view = render_blend(&c.prev, &c.curr, view_fraction(c.view_warps.0 == c.view_warps.1, t));
     let rotation = view.rotation * Quat::from_rotation_y(-FRAC_PI_2);
     let placed = Transform::from_translation(view.position).with_rotation(rotation);
-    let placed = debug_view(&ride).unwrap_or(placed);
+    let placed = viewer.and_then(|v| v.chase_view).map_or(placed, |view| debug_view(&ride, view));
+    let far = ride.camera_presets.far_plane;
     for (mut transform, mut projection) in &mut cameras {
         *transform = placed;
-        set_projection(&mut projection, view.fov_deg, view.near);
+        set_projection(&mut projection, view.fov_deg, view.near, far);
     }
 }
 
-fn debug_view(ride: &Ride) -> Option<Transform> {
-    static VIEW: std::sync::OnceLock<Option<(String, f32)>> = std::sync::OnceLock::new();
-    let (kind, distance) = VIEW
-        .get_or_init(|| {
-            let v = std::env::var("SSX_CHASE_VIEW").ok()?;
-            let (kind, d) = v.split_once(',').unwrap_or((v.as_str(), "3.5"));
-            Some((kind.trim().to_owned(), d.trim().parse().ok()?))
-        })
-        .as_ref()?;
+fn debug_view(ride: &Ride, (kind, distance): (ChaseView, f32)) -> Transform {
     let v = ride.state.velocity;
     let forward = Vec3::new(v.x, 0.0, v.z).try_normalize().unwrap_or(Vec3::X);
     let target = ride.render.traj - Vec3::Y * 0.35;
-    let (eye, up) = match kind.as_str() {
-        "side" => (target + forward.cross(Vec3::Y) * *distance + Vec3::Y * 0.3, Vec3::Y),
-        "front" => (target + forward * *distance + Vec3::Y * 0.5, Vec3::Y),
-        "top" => (target + Vec3::Y * *distance, forward),
-        _ => return None,
+    let (eye, up) = match kind {
+        ChaseView::Side => (target + forward.cross(Vec3::Y) * distance + Vec3::Y * 0.3, Vec3::Y),
+        ChaseView::Front => (target + forward * distance + Vec3::Y * 0.5, Vec3::Y),
+        ChaseView::Top => (target + Vec3::Y * distance, forward),
     };
-    Some(Transform::from_translation(eye).looking_at(target, up))
+    Transform::from_translation(eye).looking_at(target, up)
 }
 
 #[cfg(test)]

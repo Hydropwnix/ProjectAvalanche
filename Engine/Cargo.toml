@@ -31,7 +31,7 @@ members = [
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.4.3"
+version = "0.4.4"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT"
@@ -82,6 +82,7 @@ cap-std = "4.0.3"
 libtest-mimic = "0.8.2"
 cap-fs-ext = "4.0.3"
 libc = "0.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 lightyear = { version = "=0.31.0", default-features = false, features = ["std", "client", "server", "replication", "interpolation", "netcode", "udp", "crossbeam"] }
 bevy_replicon = { version = "=0.45.2", default-features = false, features = ["client", "server"] }
 lightyear_replication = { version = "=0.31.0", default-features = false }
@@ -168,6 +169,7 @@ lightyear_core = { path = "vendor/lightyear_core-0.31.0" }
 lightyear_messages = { path = "vendor/lightyear_messages-0.31.0" }
 lightyear_netcode = { path = "vendor/lightyear_netcode-0.31.0" }
 lightyear_replication = { path = "vendor/lightyear_replication-0.31.0" }
+lightyear_sync = { path = "vendor/lightyear_sync-0.31.0" }
 lightyear_transport = { path = "vendor/lightyear_transport-0.31.0" }
 lightyear_udp = { path = "vendor/lightyear_udp-0.31.0" }
 bevy_replicon = { path = "vendor/bevy_replicon-0.45.2" }

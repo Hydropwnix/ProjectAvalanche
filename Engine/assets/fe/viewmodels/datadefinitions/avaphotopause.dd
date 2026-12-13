@@ -1,0 +1,9 @@
+{
+	"actions":
+		[
+			{ "viewname": "A_AvaPausePhoto", "actionname": "A_AvaPausePhoto" }
+		],
+	"data":
+		[
+		]
+}

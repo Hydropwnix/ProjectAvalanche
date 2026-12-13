@@ -197,15 +197,17 @@ pub fn check_text(text: &str) -> Result<(), String> {
 }
 
 pub fn check_title(text: &str) -> Result<(), String> {
+    check_line(text, caps::TITLE_CHARS, caps::TITLE_BYTES)
+}
+
+pub fn check_line(text: &str, max_chars: usize, max_bytes: usize) -> Result<(), String> {
     let chars = text.chars().count();
     if text.trim().is_empty() {
         return Err("a title is not blank".into());
     }
-    if chars > caps::TITLE_CHARS || text.len() > caps::TITLE_BYTES {
+    if chars > max_chars || text.len() > max_bytes {
         return Err(format!(
-            "a title is at most {} characters and {} bytes ({chars}, {})",
-            caps::TITLE_CHARS,
-            caps::TITLE_BYTES,
+            "a title is at most {max_chars} characters and {max_bytes} bytes ({chars}, {})",
             text.len()
         ));
     }

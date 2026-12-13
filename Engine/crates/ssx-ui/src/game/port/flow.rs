@@ -15,7 +15,7 @@ use crate::display::Player;
 use crate::fs::{FileSource, PackageOrigin};
 use crate::game::GameUi;
 use crate::game::fe::popup::PopupDef;
-use crate::game::nav::Nav;
+use crate::game::nav::{FrontScripts, Nav};
 use crate::game::store::{DataDefinition, ViewModel};
 use crate::library::Library;
 
@@ -42,6 +42,8 @@ pub struct FlowState {
     pub views: Vec<TakenView>,
     registered: BTreeSet<String>,
     pending: Option<(Nav, String)>,
+    scripts: Option<Arc<FrontScripts>>,
+    scripts_told: String,
     told: BTreeSet<String>,
     pub extensions: Vec<(String, String)>,
 }
@@ -94,7 +96,7 @@ fn add_all(
 }
 
 impl GameUi {
-    fn flow_note(&mut self, line: String) {
+    pub(crate) fn flow_note(&mut self, line: String) {
         if let Some(fe) = self.fe.as_mut() {
             fe.note(&line);
         }
@@ -140,15 +142,27 @@ impl GameUi {
 
     pub(crate) fn follow_flow(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player) {
         let Some(mut st) = self.fe.as_mut().map(|f| std::mem::take(&mut f.flow)) else { return };
+        let breach = self.nav.take_breach();
+        if let Some(line) = &breach {
+            self.flow_note(line.clone());
+        }
         if let Some(content) = lib.files().content() {
             let generation = content.generation();
-            if st.generation != Some(generation) || st.again {
+            let decide = st.generation != Some(generation) || st.again;
+            if decide {
                 st.generation = Some(generation);
                 st.again = false;
                 self.decide_flow(&mut st, &content, lib.files());
             }
+            if decide || breach.is_some() {
+                let read = FrontScripts::read(lib.files());
+                if !matches!((&read, &st.scripts), (Some(a), Some(b)) if a.same(b)) {
+                    st.scripts = read.map(Arc::new);
+                }
+            }
         }
         self.take_pending_nav(&mut st);
+        self.take_front_scripts(&mut st);
         self.register_package_views(&mut st, vm, lib, player);
         if let Some(fe) = self.fe.as_mut() {
             fe.flow = st;
@@ -195,6 +209,7 @@ impl GameUi {
         taken.extend(plan.view_models.iter().map(|t| (t.id.clone(), t.source.clone(), t.layer)));
         taken.extend(plan.whole_nav.iter().map(|t| (t.id.clone(), t.source.clone(), t.layer)));
         taken.extend(plan.fragments.iter().map(|t| (t.id.clone(), t.source.clone(), t.layer)));
+        taken.extend(plan.menu_files.iter().map(|t| (t.id.clone(), t.source.clone(), t.layer)));
         let bytes = |id: &ContentId, source: &str| {
             let offer = offers.get(id).and_then(|l| l.iter().find(|o| o.source == source));
             offer.map_or_else(|| Arc::from(&[][..]), |o| o.bytes.clone())
@@ -254,6 +269,41 @@ impl GameUi {
             }
         }
         st.views = plan.views.iter().map(|t| (t.id.clone(), t.source.clone(), t.layer, t.file.clone())).collect();
+        self.script_definitions_changed();
+        if let Some(fe) = self.fe.as_mut() {
+            fe.hidden = plan.menus.iter().map(|(m, e)| (*m, e.keys().copied().collect())).collect();
+        }
+        for line in ssx_content::ui::flow::menus::notices(&plan.menus) {
+            if st.told.insert(line.clone()) {
+                self.flow_note(line);
+            }
+        }
+    }
+
+    fn take_front_scripts(&mut self, st: &mut FlowState) {
+        let same = match (self.nav.scripts(), &st.scripts) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if same || self.nav_wait.is_some() {
+            return;
+        }
+        match self.nav.use_scripts(st.scripts.clone()) {
+            Ok(()) => {
+                st.scripts_told.clear();
+                let line = match &st.scripts {
+                    Some(s) => format!("nav: the front end's Lua runs the chart ({})", s.overrides()),
+                    None => "nav: the port's interpreter runs the chart".to_string(),
+                };
+                self.flow_note(line);
+            }
+            Err(why) => {
+                if !self.nav.busy() && why != st.scripts_told {
+                    self.flow_note(format!("nav: the front end's scripts wait: {why}"));
+                    st.scripts_told = why;
+                }
+            }
+        }
     }
 
     fn take_pending_nav(&mut self, st: &mut FlowState) {
@@ -263,11 +313,10 @@ impl GameUi {
             return;
         }
         match self.nav.rebase(&new) {
-            Ok(n) => {
+            Ok(()) => {
                 if !told.is_empty() {
                     self.flow_note("flow: the packages' statechart taken".into());
                 }
-                self.nav = n;
             }
             Err(why) => {
                 let busy = self.nav.busy();

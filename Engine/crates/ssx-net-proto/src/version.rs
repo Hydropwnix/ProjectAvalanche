@@ -1,4 +1,4 @@
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 pub const API_LEVEL: u32 = 0;
 

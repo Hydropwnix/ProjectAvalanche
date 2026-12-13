@@ -43,7 +43,8 @@ fn split_loadout(content: &GameContent, loadout: &Loadout) -> (Loadout, Vec<(Gea
     if !content.provides_riders() {
         return (loadout.clone(), Vec::new());
     }
-    let keys = content.package_item_keys();
+    let wanted: Vec<u32> = loadout.descriptions.iter().map(|&(_, key)| key).collect();
+    let keys = content.package_item_keys(&wanted);
     let mut vault = loadout.clone();
     let mut package = Vec::new();
     vault.descriptions.retain(|&(item, key)| match keys.get(&key) {
@@ -129,6 +130,19 @@ impl Character {
 }
 
 pub fn dress(big_root: &Path, track: Option<&str>, req: &DressRequest, loadout: &Loadout) -> Result<Character> {
+    dress_lod(big_root, track, req, loadout, 0)
+}
+
+pub fn dress_lod(
+    big_root: &Path,
+    track: Option<&str>,
+    req: &DressRequest,
+    loadout: &Loadout,
+    lod: usize,
+) -> Result<Character> {
+    let lod_parts = |look: &Look, rig: &ssx_formats::crsf::SceneGraph, bind: &[crate::character::Srt]| {
+        parts_of_lod(look, lod.min(look.lods().saturating_sub(1)), rig, bind)
+    };
     let content = GameContent::of(big_root);
     let (vault, package) = split_loadout(&content, loadout);
     if req.look == LookChoice::Disc && package.is_empty() {
@@ -175,7 +189,7 @@ pub fn dress(big_root: &Path, track: Option<&str>, req: &DressRequest, loadout: 
             let mut c = Character {
                 name: req.stand_in.clone(),
                 chain: format!("package {} ({}): {}; standing in for {}", at.source, at.layer, req.id, req.stand_in),
-                parts: parts_of(look, &sk.rig, &sk.bind),
+                parts: lod_parts(look, &sk.rig, &sk.bind),
                 left_out: Vec::new(),
                 rig_file,
                 rig: sk.base_rig.clone(),
@@ -190,7 +204,7 @@ pub fn dress(big_root: &Path, track: Option<&str>, req: &DressRequest, loadout: 
                     OutfitSlot::Gear(g) => match item_look(&content, g, &skeletons) {
                         Ok(l) => {
                             let parts: Vec<CharacterPart> =
-                                parts_of(&l, &sk.rig, &sk.bind).into_iter().filter(|p| p.slot == *slot).collect();
+                                lod_parts(&l, &sk.rig, &sk.bind).into_iter().filter(|p| p.slot == *slot).collect();
                             c.replace_slot(slot, parts);
                         }
                         Err(e) => c.problems.push(format!("outfit {slot}: {g}: {e}")),
@@ -224,7 +238,7 @@ pub fn dress(big_root: &Path, track: Option<&str>, req: &DressRequest, loadout: 
             match item_look(&content, id, &skeletons) {
                 Ok(l) => {
                     let slot = item_slot(*item);
-                    let parts = parts_of(&l, &sk.rig, &sk.bind).into_iter().filter(|p| p.slot == slot).collect();
+                    let parts = lod_parts(&l, &sk.rig, &sk.bind).into_iter().filter(|p| p.slot == slot).collect();
                     c.replace_slot(slot, parts);
                     c.chain.push_str(&format!("; {item:?} {id} from {}", l.source));
                 }

@@ -183,6 +183,7 @@ fn explore_rows_become_racers_of_type_two_in_leaderboard_order() {
         message: Default::default(),
         places: None,
         goal: None,
+        quick_select: false,
     };
     let reqs = explore_requests(&def);
     assert_eq!(reqs.iter().map(|r| r.ghost_id).collect::<Vec<_>>(), [2, 3, 1]);

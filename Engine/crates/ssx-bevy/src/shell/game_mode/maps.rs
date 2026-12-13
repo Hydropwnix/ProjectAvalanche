@@ -131,6 +131,7 @@ impl Shell {
             }),
             character: l.rider.clone(),
             screenshot: false,
+            colour_cubes: crate::render::post::ColourCubes::Game,
             map: Some(id.clone()),
         };
         let shots = self.ride_shots.iter().map(|&t| (t, ride_shot_path(&self.shot_dir, n, t))).collect();
@@ -151,19 +152,24 @@ impl Shell {
         let big_root = self.big_root.clone();
         let speech_lang = self.speech_lang;
         let song_flags = fe.music.switches();
+        let openers = Some(crate::audio::music::opener::marks(&fe.profile.mod_state));
         let event_type = l.event_type;
+        let map_id = id.clone();
         std::thread::Builder::new()
             .name(format!("level {n} loader (map)"))
             .spawn(move || {
                 let r = (|| -> Result<LoadedLevel> {
                     let data = LevelData::load(&spec)?;
                     let root = Some(big_root.as_path());
-                    let music = crate::audio::music::map::load_map_level(
-                        root,
-                        data.map_music.as_ref(),
+                    let m = &data.map_music;
+                    let map_music = crate::audio::music::map::MapMusic {
+                        map: Some(&map_id),
+                        music: m.music.as_ref(),
+                        play: m.play,
+                        draw: m.draw,
                         event_type,
-                        &song_flags,
-                    );
+                    };
+                    let music = crate::audio::music::map::load_map_level(root, &map_music, &song_flags, openers);
                     let sfx = crate::audio::sfx::load_level_event(
                         root,
                         &data.name,

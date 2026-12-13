@@ -59,6 +59,8 @@ pub struct EventRule {
     pub peak: u32,
     pub range: u32,
     pub ghost_drop: bool,
+    pub deadly_descent: bool,
+    pub rivals: Vec<u32>,
 }
 
 impl EventRule {
@@ -93,10 +95,11 @@ pub struct BadgeText {
     pub order: i32,
 }
 
-pub fn badge_texts(src: &[u8]) -> (BTreeMap<u32, BadgeText>, BTreeMap<String, BadgeText>) {
+pub fn badge_texts(
+    script: &ssx_lua::game::batch::BatchScript,
+) -> (BTreeMap<u32, BadgeText>, BTreeMap<String, BadgeText>) {
     use ssx_lua::game::Binder;
-    use ssx_lua::game::graph::run_batch;
-    let g = run_batch(Binder::Badges, &[("init_badges.lua".to_string(), src.to_vec())], None);
+    let g = crate::content::script_overrides::run_scripts(Binder::Badges, std::slice::from_ref(script));
     let (mut badges, mut bonuses) = (BTreeMap::new(), BTreeMap::new());
     let mut order = 0;
     for c in &g.calls {
@@ -143,7 +146,14 @@ impl Rules {
         use anyhow::Context;
         let rel = "memresident/data/common/scripts/init_badges.lua";
         let src = std::fs::read(big_root.join(rel)).with_context(|| format!("reading {rel}"))?;
-        (self.badge_texts, self.track_bonus_texts) = badge_texts(&src);
+        let script = crate::content::script_overrides::common_script(
+            big_root,
+            true,
+            "scripts/init_badges.lua",
+            "init_badges.lua",
+            std::sync::Arc::from(src),
+        );
+        (self.badge_texts, self.track_bonus_texts) = badge_texts(&script);
         Ok(())
     }
 
@@ -279,6 +289,8 @@ pub const ATTRIB_FLAGS: u32 = u32::from_be_bytes(*b"GLFG");
 pub const STAT_CURRENT_FUNDS: &str = "CurrentFunds";
 pub const STAT_LIFETIME_EARNINGS: &str = "LifetimeEarnings";
 pub const STAT_LIFETIME_SPENDING: &str = "LifetimeSpending";
+pub const STAT_UNLOCK_DEADLY_DESCENTS: &str = "NumUnlockDeadlyDescents";
+pub const STAT_DEADLY_DESCENTS_WITHOUT_REWIND: &str = "NumUniqueDeadlyDescentsBeatenWithoutRewind";
 
 pub const START_CREDITS: i64 = 4500;
 pub const START_FLAG_BIT: u32 = 3;
@@ -287,6 +299,7 @@ pub const FIRST_RUN_BONUS: i64 = 500;
 pub const REPEAT_BONUS: i64 = 200;
 pub const PAID_TRACK_BONUSES: usize = 3;
 pub const RIDER_UNLOCK_STATS: [&str; 9] = ["Alex", "Elise", "Kaori", "Mac", "Moby", "Psymon", "Tane", "Tyler", "Zoe"];
+pub const GRIFF: u32 = 0xDA29_6FBF;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
@@ -328,10 +341,17 @@ pub struct Profile {
 
 pub const RECENT_BADGES: usize = 5;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistentStats {
     pub records: BTreeMap<u32, ssx_formats::save::chunks::StatRecord>,
     pub awards: BTreeMap<u32, u32>,
+    pub writeable: bool,
+}
+
+impl Default for PersistentStats {
+    fn default() -> Self {
+        PersistentStats { records: BTreeMap::new(), awards: BTreeMap::new(), writeable: true }
+    }
 }
 
 impl PersistentStats {
@@ -350,6 +370,9 @@ impl Profile {
     }
 
     pub fn add_persistent_stat(&mut self, name: &str, n: u32) {
+        if !self.stats.writeable {
+            return;
+        }
         let key = fnv1(name.as_bytes());
         let r = self.stats.records.entry(key).or_insert(ssx_formats::save::chunks::StatRecord {
             key,

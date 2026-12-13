@@ -18,7 +18,7 @@ const MAX_PASSWORD_FILE: u64 = 1024;
 
 // PORT(choice): 60 s (the boot movies run to their end unless skipped, the sign-in waits for its job); tuning: the
 // launch times of real sessions from a cold start; the original has no real-time multiplayer.
-const LAUNCH_WAIT: Duration = Duration::from_secs(60);
+pub(super) const LAUNCH_WAIT: Duration = Duration::from_secs(60);
 
 enum State {
     Joining(JoinTask),
@@ -265,8 +265,9 @@ pub fn drive(
     if s.is_ended() {
         return;
     }
-    if live.end.is_some() {
-        end(s, &mut live, None, &mut commands);
+    if let Some(e) = live.end.as_ref() {
+        let reason = e.reason.clone();
+        end(s, &mut live, reason, &mut commands);
         return;
     }
     if let Some(e) = super::errors::take() {
@@ -403,13 +404,10 @@ pub fn drive(
                             return;
                         }
                     };
-                    let rewinds = match spec.rewinds {
-                        Rewinds::On => LiveRewinds::Event,
-                        Rewinds::Off => LiveRewinds::Off,
-                        Rewinds::Limit(n) => LiveRewinds::Limit(n),
-                    };
-                    live.rules =
-                        Some(LiveRules { explore_ghosts: spec.ghosts, rewinds, rounds: spec.mode.has_rounds() });
+                    live.rules = Some(instance_rules(spec));
+                    if let Some(fe) = ui.fe.as_mut() {
+                        fe.session_rider = None;
+                    }
                     live.launch = Some(level.clone());
                     live.ridden = Some(level);
                     ui.net_progress(NetProgress::Launching);
@@ -428,6 +426,15 @@ pub fn drive(
         }
         State::Granted { .. } | State::Ended => {}
     }
+}
+
+pub(super) fn instance_rules(spec: &ssx_net_proto::InstanceSpec) -> LiveRules {
+    let rewinds = match spec.rewinds {
+        Rewinds::On => LiveRewinds::Event,
+        Rewinds::Off => LiveRewinds::Off,
+        Rewinds::Limit(n) => LiveRewinds::Limit(n),
+    };
+    LiveRules { explore_ghosts: spec.ghosts, rewinds, rounds: spec.mode.has_rounds() }
 }
 
 pub fn connect_granted(world: &mut World) {

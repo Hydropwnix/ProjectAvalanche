@@ -97,6 +97,7 @@ pub struct RiderValidation {
     pub(super) points: (u32, f64),
     pub(super) pending: VecDeque<Pending>,
     pub counts: Counts,
+    frozen: Option<(f64, Option<f64>)>,
 }
 
 impl RiderValidation {
@@ -129,7 +130,35 @@ impl RiderValidation {
             points: (0, 0.0),
             pending: VecDeque::new(),
             counts: Counts::default(),
+            frozen: None,
         }
+    }
+
+    pub fn freeze(&mut self, frozen: bool, at: Arrival) {
+        self.frozen = match (frozen, self.frozen) {
+            (true, Some(f)) => Some(f),
+            (true, None) => Some((at.elapsed, None)),
+            (false, _) => None,
+        };
+    }
+
+    fn check_frozen(&mut self, p: &Point, at: Arrival, out: &mut Vec<Finding>) {
+        let Some((since, held)) = self.frozen else { return };
+        if p.arrival <= since + 2.0 * at.pace {
+            return;
+        }
+        let Some(held) = held else {
+            self.frozen = Some((since, Some(p.exec)));
+            return;
+        };
+        self.finding(
+            out,
+            Measure::Frozen,
+            p.exec,
+            p.exec - held,
+            0.0,
+            format!("execution {:.0} while frozen (held at {held:.0} since the freeze reached the rider)", p.exec),
+        );
     }
 
     pub fn limits(&self) -> &Limits {
@@ -242,6 +271,7 @@ impl RiderValidation {
         let mut out = Vec::new();
         self.pace = at.pace;
         self.check_execution(&p, at, &mut out);
+        self.check_frozen(&p, at, &mut out);
         if let Some(a) = self.last
             && p.exec <= a.exec
         {

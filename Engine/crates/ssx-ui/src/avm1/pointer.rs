@@ -126,7 +126,8 @@ impl Ctx<'_> {
         let vm = &*self.vm;
         let player = &*self.player;
         let picked =
-            Hit { player, lib: self.lib, meshes: &mut meshes }.pick(position, &mut |id| button_mode(vm, player, id));
+            Hit { player, lib: self.lib, meshes: &mut meshes }
+                .pick(position, &|id| reaches(player, id), &mut |id| button_mode(vm, player, id));
         self.vm.pointer.meshes = meshes;
         picked
     }
@@ -280,11 +281,33 @@ impl Ctx<'_> {
             _ => return,
         };
         for l in listeners {
+            if !listener_reached(self.vm, self.player, &l) {
+                continue;
+            }
             let Ok((f, _)) = self.get_method(&l, name) else { continue };
             if self.is_function(&f) {
                 self.call_top(&f, l, args);
             }
         }
+    }
+}
+
+// PORT(choice): only what a package made hears the PC's pointer (its button events, `Mouse` listeners and links, the
+// hand cursor over it); the disc's movies hear none. The console's Scaleform root drops every pointer event: its mouse
+// cursor count (+0x1204) is 0 from the constructor 0x82651D18, the setter 0x826510F0 (vtable 0x820C20F8 +0xA0,
+// clamped to 4) is referenced by that slot alone, and HandleEvent 0x82646888 returns 0 for a move, button or wheel
+// whose mouse index is not below the count — so the disc's 15 debug `Mouse` listeners never wrote `_xmouse, _ymouse`
+// into their Arial field `mMousePos` (drawn as missing glyphs' boxes: issue #143) and the boot logo's `mcNextButton`
+// never took a click; the game's screens take the pointer through the pad's presses.
+pub(crate) fn reaches(player: &Player, id: InstanceId) -> bool {
+    player.get(id).is_some_and(|i| i.owner.is_some())
+}
+
+fn listener_reached(vm: &Vm, player: &Player, listener: &Value) -> bool {
+    let Some(o) = listener.as_object().and_then(|o| vm.heap.get(o)) else { return false };
+    match &o.kind {
+        Kind::Display(_) => display_target(vm, player, listener).is_some_and(|id| reaches(player, id)),
+        _ => o.made_by.is_some(),
     }
 }
 

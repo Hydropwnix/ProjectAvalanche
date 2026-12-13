@@ -93,6 +93,13 @@ impl LiveVisuals {
         self.drawn.len()
     }
 
+    #[cfg(feature = "scripts")]
+    pub(crate) fn drawn_rider(&self, id: u16) -> bool {
+        self.drawn.iter().any(|r| {
+            r.id == id && r.trajectory.is_some() && r.visual.alpha > RACER_ALPHA_DRAWN_ABOVE && r.visual.lod.is_some()
+        })
+    }
+
     pub fn sprays(&self) -> impl Iterator<Item = (u16, JointRecord, &ssx_assets::ghosts::GhostPose)> + '_ {
         self.drawn.iter().filter_map(|r| r.spray.as_ref().map(|(board, pose)| (r.id, *board, pose)))
     }

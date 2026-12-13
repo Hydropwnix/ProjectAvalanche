@@ -31,7 +31,7 @@ pub(super) struct LocalRound {
 }
 
 impl LocalRound {
-    fn push(&mut self, e: ServerEvent) {
+    pub(super) fn push(&mut self, e: ServerEvent) {
         if self.events.len() == MAX_EVENTS {
             self.events.pop_front();
             self.dropped += 1;
@@ -84,6 +84,14 @@ pub(super) struct LocalScripts {
     pub running: Option<String>,
     pub round: LocalRound,
     end_round: Option<(u16, String)>,
+    pub(super) world: VecDeque<ssx_script::host::server::world::WorldOrder>,
+    pub(super) withdrawn: Vec<String>,
+    pub world_dropped: u64,
+    pub(super) scene: ssx_net_proto::scene::Scene,
+    pub(super) frozen: bool,
+    pub(super) holding: bool,
+    pub(super) scene_shown: bool,
+    pub(super) rider_set: bool,
 }
 
 impl LocalScripts {
@@ -98,6 +106,18 @@ impl LocalScripts {
             if o.instance == LOCAL_INSTANCE {
                 self.end_round = Some((o.round, o.reason));
             }
+        }
+        for o in out.world {
+            if self.world.len() == MAX_EVENTS {
+                self.world.pop_front();
+                self.world_dropped += 1;
+            }
+            self.world.push_back(o);
+        }
+        self.withdrawn.extend(out.withdrawn);
+        if self.running.is_none() {
+            (self.scene, self.frozen) = (ssx_net_proto::scene::Scene::default(), false);
+            self.world.clear();
         }
     }
 }
@@ -127,13 +147,34 @@ pub(super) fn decide(
     mut local: ResMut<LocalScripts>,
     ride: Option<Res<Ride>>,
     live: Option<Res<crate::shell::live::LiveSession>>,
-    ui: Res<crate::shell::game_mode::GameUiRes>,
-    level: Option<Res<crate::shell::game_level::LevelGame>>,
+    (mut ui, level): (ResMut<crate::shell::game_mode::GameUiRes>, Option<Res<crate::shell::game_level::LevelGame>>),
+    mut relaunch: Option<ResMut<crate::shell::relaunch::MapRelaunch>>,
 ) {
     if ride.as_ref().is_some_and(|r| r.is_added()) {
-        local.rides += 1;
-        local.round = LocalRound::default();
+        let carried = relaunch.as_deref_mut().is_some_and(|r| std::mem::take(&mut r.launched));
+        if carried && local.asked.is_some() && live.is_none() {
+            info!("scripts: the local host carries over into the map launched again for its rider");
+            local.frozen = false;
+        } else {
+            local.rides += 1;
+            local.round = LocalRound::default();
+            (local.scene, local.frozen) = (ssx_net_proto::scene::Scene::default(), false);
+        }
     }
+    if let Some(why) = relaunch.as_deref_mut().and_then(|r| r.failed.take()) {
+        info!("scripts: the local host's relaunch did not happen ({why}): the host ends with its level");
+    }
+    let holds = relaunch.as_deref().is_some_and(crate::shell::relaunch::MapRelaunch::holds_host);
+    if holds && local.asked.is_some() && live.is_none() {
+        return;
+    }
+    if ride.is_none() && live.is_none() && std::mem::take(&mut local.rider_set) {
+        if let Some(fe) = ui.fe.as_mut() {
+            fe.session_rider = None;
+        }
+        info!("scripts: the scripts' rider is taken back with the level");
+    }
+    let ui = &*ui;
     let dev = bridge.dev.as_ref().and_then(|(w, _)| w.status().name);
     let want = match (&ride, &live) {
         (Some(r), None) => wanted(r, &local.names, dev.as_deref()).map(|p| (local.rides, p)),
@@ -148,7 +189,7 @@ pub(super) fn decide(
     let job = match &want {
         Some((_, package)) => {
             let rider = level.as_ref().map(|l| l.script_view().0.rider.clone());
-            let player = player_name(&ui, rider.as_deref());
+            let player = player_name(ui, rider.as_deref());
             if local.asked.is_some() {
                 if !bridge.send(worker::Job::EndLocal("the level ended".into())) {
                     return;
@@ -177,7 +218,16 @@ pub(super) fn observe(ride: Res<Ride>, mut local: ResMut<LocalScripts>) {
     local.round.observe(&o, &drop);
 }
 
-pub(super) fn apply(mut ride: ResMut<Ride>, mut local: ResMut<LocalScripts>) {
+pub(super) fn apply(
+    mut ride: ResMut<Ride>,
+    mut local: ResMut<LocalScripts>,
+    (mut ui, level): (ResMut<crate::shell::game_mode::GameUiRes>, Option<Res<crate::shell::game_level::LevelGame>>),
+    mut target: ResMut<crate::world_scene::SceneTarget>,
+    mut relaunch: Option<ResMut<crate::shell::relaunch::MapRelaunch>>,
+) {
+    let shell_holds = level.is_none_or(|l| l.holds_ride());
+    let shell = super::local_world::Shell { ui: &mut ui, holds: shell_holds, relaunch: relaunch.as_deref_mut() };
+    super::local_world::apply(&mut ride, &mut local, shell, &mut target);
     let Some((round, why)) = local.end_round.take() else { return };
     let e = &ride.session.event;
     let running = e.state == ssx_physics::event::EventState::Running && !e.waiting && e.result.is_none();
@@ -223,6 +273,12 @@ pub(super) fn server_frame(now: Duration, ride: &Ride, local: &mut LocalScripts,
         round: local.round.round,
         clock_ms: if state == "running" { f64::from(e.clock.ms()) } else { 0.0 },
         standings,
+        scene: local
+            .scene
+            .entries()
+            .iter()
+            .map(|e| (ssx_script::host::server::world::SceneField::of_wire(e.value.field()), e.package.clone()))
+            .collect(),
     };
     let status = match (result, go) {
         (Some(_), _) => "finished",
@@ -243,7 +299,7 @@ pub(super) fn server_frame(now: Duration, ride: &Ride, local: &mut LocalScripts,
         run: in_round.then_some(RunView { split, clock_ms: clock, points, state: row_state }),
     };
     let events = local.round.take();
-    Some(ServerFrame { now, instances: vec![instance], players: vec![player], events })
+    Some(ServerFrame { now, instances: vec![instance], players: vec![player], events, making: Vec::new() })
 }
 
 #[cfg(test)]
@@ -259,6 +315,7 @@ mod tests {
                 ServerEvent::Checkpoint { split, clock_ms, .. } => format!("gate {split} {clock_ms}"),
                 ServerEvent::Finish { clock_ms, failed, .. } => format!("finish {clock_ms} {failed}"),
                 ServerEvent::Shutdown { round_end_secs } => format!("shutdown {round_end_secs}"),
+                ServerEvent::WorldOutcome { call, done, .. } => format!("{call} {done}"),
             })
             .collect()
     }

@@ -44,6 +44,8 @@ impl PostedEventsChunk {
         use std::rc::Rc;
         let mut l = ssx_lua::Lua::new();
         ssx_lua::game::open_libs(&mut l, &ssx_lua::game::LIBS_ANIM);
+        ssx_lua::game::harden(&mut l);
+        l.limits = ssx_lua::game::ANIM_LIMITS;
         let done: Rc<RefCell<Vec<Action>>> = Rc::default();
         let d = done.clone();
         let message = l.lib_table("Message");

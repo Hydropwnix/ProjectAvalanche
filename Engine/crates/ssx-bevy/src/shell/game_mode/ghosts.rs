@@ -342,6 +342,11 @@ impl GhostSave {
         self.writer.writing() || self.added.writer.writing()
     }
 
+    pub(super) fn settle(&self) {
+        self.writer.settle();
+        self.added.writer.settle();
+    }
+
     pub(super) fn own_slot(&self, drop: u32, profile_best: u32, added: Option<&ContentId>) -> Option<usize> {
         match added {
             Some(id) => self.added.own.own_slot(id, profile_best),

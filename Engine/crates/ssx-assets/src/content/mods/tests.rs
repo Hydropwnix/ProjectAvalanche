@@ -213,3 +213,37 @@ fn routed_kinds_are_the_kinds_the_check_calls_read() {
     routed.sort_by_key(|k| Kind::ALL.iter().position(|a| a == k));
     assert_eq!(routed, read);
 }
+
+#[test]
+fn hidden_folders_are_never_mounted_or_listed() {
+    let app = App::new("hidden");
+    app.package("p", "p", 0, 40, "");
+    app.package(".install-7", "staged", 9, 50, "");
+    app.package(".replaced-p-.install-3", "old", 9, 60, "");
+    app.package(".check-2", "checked", 9, 70, "");
+    app.package("my pack", "mine", 9, 80, "");
+    app.list(&[(".install-7", true), ("p", true)]);
+    let mut r = registry();
+    let report = mount_enabled(&mut r, &app.0);
+    assert_eq!(report.mounted.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["p"]);
+    let skipped: Vec<(&str, &str)> = report.skipped.iter().map(|k| (k.folder.as_str(), k.reason.as_str())).collect();
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped[0].0, ".install-7");
+    assert!(skipped[0].1.contains("is hidden"), "{skipped:?}");
+    assert_eq!(texel(&r), (40, "p".into()));
+    let (list, rows) = scan(&app.0);
+    assert_eq!(list.unwrap().entries.len(), 2);
+    let shown: Vec<(&str, bool, Result<&str, &str>)> = rows
+        .iter()
+        .map(|m| {
+            let package = m.package.as_ref().map(|p| p.resource.name.as_str()).map_err(String::as_str);
+            (m.folder.as_str(), m.listed, package)
+        })
+        .collect();
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(shown[0].0, ".install-7");
+    assert!(shown[0].1 && shown[0].2.is_err_and(|e| e.contains("is hidden")), "{shown:?}");
+    assert_eq!(shown[1], ("p", true, Ok("p")));
+    assert_eq!(shown[2].0, "my pack");
+    assert!(!shown[2].1 && shown[2].2.is_err_and(|e| e.contains("' '")), "{shown:?}");
+}

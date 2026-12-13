@@ -354,6 +354,22 @@ pub(crate) fn equipment_refs(big_root: &Path, name: &str, loadout: &Loadout) -> 
     Ok(Equipment { refs: out, lamp_accessory, board_id })
 }
 
+pub(crate) fn description_dresses_mesh(db: &Db, key: u32) -> Result<Option<bool>> {
+    if db.find(CLASS_EQUIPMENT, key).is_none() {
+        return Ok(None);
+    }
+    let fields = db.fields(CLASS_EQUIPMENT, key)?;
+    let target =
+        [FIELD_EQ_ACCESSORY, FIELD_EQ_SNOWBOARD, FIELD_EQ_JACKET, FIELD_EQ_PANTS].into_iter().find_map(
+            |k| match fields.iter().find(|f| f.key == k).and_then(|f| single(&f.data)) {
+                Some(Value::Ref(r)) if r.collection != 0 => Some((r.class, r.collection)),
+                _ => None,
+            },
+        );
+    let Some((class, coll)) = target else { return Ok(None) };
+    Ok(Some(!reach_of(db, FieldOverrides::none(), class, coll)?.meshes.is_empty()))
+}
+
 const FIELD_EQ_POST_FX: u32 = fnv1("post_fx_key");
 
 pub fn gear_postfx_key(big_root: &Path, name: &str, loadout: &Loadout, item: GearItem) -> Result<Option<u32>> {

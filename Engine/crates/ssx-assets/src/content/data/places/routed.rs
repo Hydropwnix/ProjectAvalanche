@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ssx_content::data::Class;
@@ -9,12 +11,20 @@ use ssx_content::LoadError;
 use ssx_content::policy::ClientMods;
 use ssx_formats::ghost::GhostFile;
 
-use super::added::{self, Added, Input};
+use super::added::{self, Added, Input, StartFacts};
 use super::on_map::{self, GhostFacts, MapFacts};
 use super::rules::{self, Picture};
-use super::{DiscPlaces, KINDS};
+use super::{CLASS_GE_DROP, DiscPlaces, KINDS, look, start};
 use crate::content::resolve::Found;
 use crate::content::store::GameContent;
+
+struct DropGround {
+    track: String,
+    origin: bool,
+    slots: Vec<[f32; 3]>,
+    files: Vec<String>,
+    terrain: OnceCell<Result<(Vec<crate::terrain::TerrainPiece>, ssx_formats::spdt::SpdtFile), String>>,
+}
 
 pub const ADDED_KINDS: [Kind; 4] = [Kind::Range, Kind::Peak, Kind::Event, Kind::Drop];
 
@@ -56,12 +66,16 @@ impl GameContent {
         {
             return a.clone();
         }
-        let a = Arc::new(self.build_added());
+        let a = Arc::new(crate::content::data::ge_drops::unrouted(|| self.build_added()));
         *slot = Some((key, a.clone()));
         a
     }
 
     pub fn added_input(&self) -> Input {
+        crate::content::data::ge_drops::unrouted(|| self.read_added_input())
+    }
+
+    fn read_added_input(&self) -> Input {
         let mut input = Input::default();
         if !ADDED_KINDS.iter().any(|&k| self.packages_provide(k)) {
             return input;
@@ -108,7 +122,7 @@ impl GameContent {
             let drop = drops.contains(&drop_id).then(|| self.sim_record(&drop_id, empty()).ok()).flatten().map(|r| r.0);
             input.events.push((id, event, drop));
         }
-        self.add_named(&mut input);
+        crate::content::data::ge_drops::unrouted(|| self.add_named(&mut input));
         input
     }
 
@@ -213,7 +227,7 @@ impl GameContent {
                 }
             }
         }
-        self.add_named(&mut input);
+        crate::content::data::ge_drops::unrouted(|| self.add_named(&mut input));
         let (_, refused) = added::build(&places, &events, &input);
         let mine: Vec<String> = refused
             .iter()
@@ -302,6 +316,154 @@ impl GameContent {
         if !input.ghosts.is_empty() && input.disc_ghosts.is_empty() {
             input.disc_ghosts = crate::ghosts::disc_replay_ids(self.big_root());
         }
+        let patched = self.routed_ge_drops().iter().map(|(&k, d)| (k, d.files.clone())).collect();
+        if let Some(why) = self.add_drop_facts(input, &patched) {
+            self.notice(format!(
+                "content: the ge_drops cannot be read ({why}): the added events' ground is not checked"
+            ));
+        }
+    }
+
+    pub(crate) fn add_drop_facts(&self, input: &mut Input, patched: &BTreeMap<u32, Vec<String>>) -> Option<String> {
+        let mut unread = None;
+        if !input.events.is_empty() && input.drops_without_ground.is_empty() {
+            match ssx_rules::vault_db::with_attribdb(self.big_root(), ssx_rules::locators::drops_without_terrain) {
+                Ok(set) => input.drops_without_ground = set.into_iter().filter(|k| !patched.contains_key(k)).collect(),
+                Err(e) => unread = Some(format!("{e:#}")),
+            }
+        }
+        self.add_budgets(input, patched);
+        self.add_looks(input, patched);
+        unread
+    }
+
+    fn add_budgets(&self, input: &mut Input, patched: &BTreeMap<u32, Vec<String>>) {
+        let Some(places) = self.disc_places() else { return };
+        let Some(events) = self.disc_events() else { return };
+        let keys: Vec<u32> = input
+            .events
+            .iter()
+            .filter_map(|(_, _, drop)| drop.as_ref())
+            .filter_map(|d| places.ref_of(CLASS_GE_DROP, rules::text(d, &events.drop_fields, rules::F_GE_DROP)))
+            .map(|r| r.collection)
+            .filter(|k| *k != 0 && !input.drops_without_ground.contains(k) && !input.drop_budgets.contains_key(k))
+            .collect();
+        let mut count = |k: u32| self.drop_terrain(k, false).map_err(|e| format!("{e:#}"));
+        let counted = rules::budgets(keys, &|k| patched.contains_key(&k), &mut count);
+        input.drop_budgets.extend(counted);
+    }
+
+    fn add_looks(&self, input: &mut Input, patched: &BTreeMap<u32, Vec<String>>) {
+        let Some(places) = self.disc_places() else { return };
+        let Some(events) = self.disc_events() else { return };
+        let mut grounds: BTreeMap<u32, Result<DropGround, String>> = BTreeMap::new();
+        let mut starts = BTreeMap::new();
+        let mut slots = BTreeMap::new();
+        for (eid, event, drop) in &input.events {
+            if let Some(l) = look::lighting_named(event)
+                && !input.lightings.contains_key(&l)
+            {
+                let known = self.map_lighting(&l).is_ok();
+                input.lightings.insert(l, known);
+            }
+            let ge = drop.as_ref().map_or("", |d| rules::text(d, &events.drop_fields, rules::F_GE_DROP));
+            let Some(key) = places.ref_of(CLASS_GE_DROP, ge).map(|r| r.collection).filter(|&k| k != 0) else {
+                continue;
+            };
+            let given = start::start_of(event);
+            let named = !on_map::named_ghosts(event).is_empty();
+            if given.is_none() && !named {
+                continue;
+            }
+            let ground = grounds.entry(key).or_insert_with(|| self.drop_ground(key, patched.get(&key)));
+            if let Some((position, heading)) = given {
+                let facts = match ground {
+                    Ok(g) => self.start_facts(key, g, position, heading),
+                    Err(why) => Err((start::START.to_string(), why.clone())),
+                };
+                starts.insert(eid.clone(), facts);
+            }
+            if named {
+                let from = match (&*ground, starts.get(eid)) {
+                    (_, Some(Err(_))) => continue,
+                    (_, Some(Ok(f))) => Ok(vec![f.slot.position]),
+                    (Err(why), None) => Err(why.clone()),
+                    (Ok(g), None) if g.origin => Err(format!(
+                        "its ge_drop {ge} reaches no start instance (the game starts it at the origin, 0x82923C10): an \
+                         event whose rivals are package replays gives it a `{}`",
+                        start::START
+                    )),
+                    (Ok(g), None) => Ok(g.slots.clone()),
+                };
+                slots.insert(eid.clone(), from);
+            }
+        }
+        input.starts.extend(starts);
+        input.drop_slots.extend(slots);
+    }
+
+    fn drop_ground(&self, key: u32, patched: Option<&Vec<String>>) -> Result<DropGround, String> {
+        let ge = self.disc_ge_drops().ok_or("the disc's ge_drops cannot be read")?;
+        let track = ge.track_of(key).ok_or("its ge_drop names no track")?;
+        let big = self.big_root();
+        let read = ssx_rules::vault_db::with_track_db_unrouted(big, &track, |db| {
+            let origin = ssx_rules::locators::drops_at_origin(db, &track)?.contains(&key);
+            let start = ssx_rules::locators::drop_starts(db, &track)?.into_iter().find(|d| d.drop_key == key);
+            Ok((origin, start))
+        });
+        let (origin, start) = read.map_err(|e| format!("the track {track} cannot be read: {e:#}"))?;
+        let start = start.ok_or_else(|| format!("the track {track} has no ge_drop {key:08x}"))?;
+        let files = patched.cloned().unwrap_or(start.terrain_files);
+        let slots = start.slots.iter().map(|s| s.position).collect();
+        Ok(DropGround { track, origin, slots, files, terrain: OnceCell::new() })
+    }
+
+    fn start_facts(
+        &self,
+        key: u32,
+        ground: &DropGround,
+        position: [f32; 3],
+        heading: [f32; 3],
+    ) -> Result<StartFacts, (String, String)> {
+        let at = |f: &str| format!("{}.{f}", start::START);
+        if !ground.origin {
+            let why = "its ge_drop starts from the slots of a start instance (its own or its track's, sorted by \
+                       0x829241C8); a start is given to a drop without one";
+            return Err((start::START.to_string(), why.into()));
+        }
+        if let Some(why) = start::heading_refused(heading) {
+            return Err((at("heading"), why));
+        }
+        let (pieces, grid) = ground
+            .terrain
+            .get_or_init(|| self.start_ground(&ground.track, &ground.files))
+            .as_ref()
+            .map_err(|why| (at("position"), why.clone()))?;
+        let cages: Vec<&ssx_formats::subd::SubdMesh> = pieces.iter().flat_map(|p| &p.subd.meshes).collect();
+        if let Some(why) = start::ground_refused(position, start::first_surface_from_above(&cages, position)) {
+            return Err((at("position"), why));
+        }
+        if !start::strictly_in_bounds(grid, position) {
+            let why = "it lies outside its track's bounds (an in-bounds cell of the boundary grid, 0x82CF7A70)";
+            return Err((at("position"), why.into()));
+        }
+        Ok(StartFacts { ge_drop: key, slot: start::slot(position, heading) })
+    }
+
+    fn start_ground(
+        &self,
+        track: &str,
+        files: &[String],
+    ) -> Result<(Vec<crate::terrain::TerrainPiece>, ssx_formats::spdt::SpdtFile), String> {
+        let dir = ssx_rules::data_roots::track_dir(self.big_root(), track)
+            .ok_or_else(|| format!("the track {track} is not there"))?;
+        let pieces = crate::terrain::load_track_files(&dir, Some(files))
+            .map_err(|e| format!("its drop's terrain cannot be read: {e:#}"))?;
+        let name = format!("{track}_track_boundary.spdt");
+        let path = crate::data_roots::overlay_track_file(track, &name).unwrap_or_else(|| dir.join(&name));
+        let bytes = ssx_rules::read::read_file(&path).map_err(|e| format!("its boundary grid {name}: {e:#}"))?;
+        let grid = ssx_formats::spdt::SpdtFile::parse(&bytes).map_err(|e| format!("its boundary grid {name}: {e}"))?;
+        Ok((pieces, grid))
     }
 
     fn map_facts(&self, id: &ContentId) -> Result<MapFacts, String> {

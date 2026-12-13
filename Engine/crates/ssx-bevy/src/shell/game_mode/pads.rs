@@ -1,135 +1,115 @@
 use bevy::input::gamepad::{GamepadInput, GamepadSettings};
 use bevy::prelude::*;
-use ssx_ui::game::input::{Button, PADS};
+use ssx_ui::game::input::PADS;
+use ssx_ui::game::input::reader::{ButtonFrame, DeviceFrame};
 
 use super::GameUiRes;
 
-// PORT(choice): a PC keyboard map (Enter START, Space A, Backspace B, X, Y, arrows D-pad, Q / E bumpers, Z / C and Page
-// Up / Page Down triggers — the lists' paging —, V Back), read as a pad device of its own (`KEYBOARD_DEVICE`); a
-// gamepad's buttons are the pad's; the console reads pads only.
-pub fn pad_presses(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardStart {
+    Menus,
+    Level,
+}
+
+// PORT(choice): a PC keyboard map (Enter START in the menus, Escape START in a level, Space A, Backspace B, X, Y,
+// arrows D-pad, Q / E bumpers, Z / C and Page Up / Page Down triggers — the lists' paging —, V Back, W / A / S / D the
+// left stick), read as a pad device of its own; F is the right stick's click while a screen with a search is up (the
+// server browser, a package's list); the console reads pads only.
+pub fn keyboard_frame(keys: &ButtonInput<KeyCode>, start: KeyboardStart, search: bool) -> DeviceFrame {
+    use ssx_ui::game::input::reader as r;
+    let start_key = match start {
+        KeyboardStart::Menus => KeyCode::Enter,
+        KeyboardStart::Level => KeyCode::Escape,
+    };
+    let map = [
+        (start_key, r::START),
+        (KeyCode::Space, r::A),
+        (KeyCode::Backspace, r::B),
+        (KeyCode::KeyY, r::Y),
+        (KeyCode::KeyX, r::X),
+        (KeyCode::ArrowUp, r::DPAD_UP),
+        (KeyCode::ArrowDown, r::DPAD_DOWN),
+        (KeyCode::ArrowLeft, r::DPAD_LEFT),
+        (KeyCode::ArrowRight, r::DPAD_RIGHT),
+        (KeyCode::KeyQ, r::LEFT_SHOULDER),
+        (KeyCode::KeyE, r::RIGHT_SHOULDER),
+        (KeyCode::KeyZ, r::LEFT_TRIGGER),
+        (KeyCode::KeyC, r::RIGHT_TRIGGER),
+        (KeyCode::PageUp, r::LEFT_TRIGGER),
+        (KeyCode::PageDown, r::RIGHT_TRIGGER),
+        (KeyCode::KeyV, r::BACK),
+    ];
+    let mut f = DeviceFrame::default();
+    let mut key = |k: KeyCode, slot: usize| {
+        let b = &mut f.buttons[slot];
+        b.held |= keys.pressed(k);
+        b.pressed |= keys.just_pressed(k);
+        b.released |= keys.just_released(k);
+    };
+    for (k, slot) in map {
+        key(k, slot);
+    }
+    if search {
+        key(KeyCode::KeyF, r::RIGHT_STICK_CLICK);
+    }
+    let held = |k: KeyCode| if keys.pressed(k) { 1.0 } else { 0.0 };
+    f.sticks[0] = held(KeyCode::KeyD) - held(KeyCode::KeyA);
+    f.sticks[1] = held(KeyCode::KeyW) - held(KeyCode::KeyS);
+    f
+}
+
+pub fn pad_frame(pad: &Gamepad) -> DeviceFrame {
+    use ssx_ui::game::input::reader as r;
+    let map = [
+        (GamepadButton::DPadLeft, r::DPAD_LEFT),
+        (GamepadButton::DPadUp, r::DPAD_UP),
+        (GamepadButton::DPadRight, r::DPAD_RIGHT),
+        (GamepadButton::DPadDown, r::DPAD_DOWN),
+        (GamepadButton::West, r::X),
+        (GamepadButton::North, r::Y),
+        (GamepadButton::East, r::B),
+        (GamepadButton::South, r::A),
+        (GamepadButton::Select, r::BACK),
+        (GamepadButton::Start, r::START),
+        (GamepadButton::LeftTrigger, r::LEFT_SHOULDER),
+        (GamepadButton::RightTrigger, r::RIGHT_SHOULDER),
+        (GamepadButton::LeftThumb, r::LEFT_STICK_CLICK),
+        (GamepadButton::RightThumb, r::RIGHT_STICK_CLICK),
+    ];
+    let mut f = DeviceFrame::default();
+    for (g, slot) in map {
+        f.buttons[slot] =
+            ButtonFrame { held: pad.pressed(g), pressed: pad.just_pressed(g), released: pad.just_released(g) };
+    }
+    let value = |b: GamepadButton| pad.get(b).unwrap_or(0.0);
+    f.triggers = Some([value(GamepadButton::LeftTrigger2), value(GamepadButton::RightTrigger2)]);
+    let axis = |a: GamepadAxis| pad.get(a).unwrap_or(0.0);
+    f.sticks = [
+        axis(GamepadAxis::LeftStickX),
+        axis(GamepadAxis::LeftStickY),
+        axis(GamepadAxis::RightStickX),
+        axis(GamepadAxis::RightStickY),
+    ];
+    f
+}
+
+pub fn input_frames(
+    ui: &mut ssx_ui::game::GameUi,
     keys: &ButtonInput<KeyCode>,
     pads: &Query<(Entity, &Gamepad)>,
     slots: &PadSlots,
-    sticks: &mut StickDpad,
-    search: bool,
-) -> Vec<(Button, u8)> {
-    let map = [
-        (KeyCode::Enter, Button::Start),
-        (KeyCode::Space, Button::DigitalOne),
-        (KeyCode::Backspace, Button::DigitalTwo),
-        (KeyCode::KeyY, Button::DigitalThree),
-        (KeyCode::KeyX, Button::DigitalFour),
-        (KeyCode::ArrowUp, Button::DpadUp),
-        (KeyCode::ArrowDown, Button::DpadDown),
-        (KeyCode::ArrowLeft, Button::DpadLeft),
-        (KeyCode::ArrowRight, Button::DpadRight),
-        (KeyCode::KeyQ, Button::LeftBumper),
-        (KeyCode::KeyE, Button::RightBumper),
-        (KeyCode::KeyZ, Button::LeftTrigger),
-        (KeyCode::KeyC, Button::RightTrigger),
-        (KeyCode::PageUp, Button::LeftTrigger),
-        (KeyCode::PageDown, Button::RightTrigger),
-        (KeyCode::KeyV, Button::Select),
-    ];
-    let pad_map = [
-        (GamepadButton::Start, Button::Start),
-        (GamepadButton::Select, Button::Select),
-        (GamepadButton::South, Button::DigitalOne),
-        (GamepadButton::East, Button::DigitalTwo),
-        (GamepadButton::North, Button::DigitalThree),
-        (GamepadButton::West, Button::DigitalFour),
-        (GamepadButton::DPadUp, Button::DpadUp),
-        (GamepadButton::DPadDown, Button::DpadDown),
-        (GamepadButton::DPadLeft, Button::DpadLeft),
-        (GamepadButton::DPadRight, Button::DpadRight),
-        (GamepadButton::LeftTrigger, Button::LeftBumper),
-        (GamepadButton::RightTrigger, Button::RightBumper),
-    ];
-    let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
-    let mut out: Vec<(Button, u8)> =
-        map.iter().filter(|(k, _)| keys.just_pressed(*k)).map(|&(_, b)| (b, keyboard)).collect();
-    // PORT(choice): F and the right stick's click are the search (`RAS`) of the server browser and of a package's list
-    // in the Mods screens, the one key they need beyond the game's controller map (which maps no stick click); the
-    // port's screens, none in the original.
-    if search && keys.just_pressed(KeyCode::KeyF) {
-        out.push((Button::Ras, keyboard));
-    }
+    start: KeyboardStart,
+    capture: &mut super::MenuCapture,
+) {
     for (entity, pad) in pads {
-        let Some(device) = slots.device(entity) else { continue };
-        let state = &mut sticks.pads[usize::from(device)];
-        out.extend(pad_map.iter().filter(|(g, _)| pad.just_pressed(*g)).map(|&(_, b)| (b, device)));
-        if search && pad.just_pressed(GamepadButton::RightThumb) {
-            out.push((Button::Ras, device));
+        if let Some(device) = slots.device(entity) {
+            ui.input_frame(device, capture.device_frame(usize::from(device), pad_frame(pad)));
         }
-        let value = |b: GamepadButton| pad.get(b).unwrap_or(0.0);
-        let stick = Vec2::new(value_axis(pad, GamepadAxis::LeftStickX), value_axis(pad, GamepadAxis::LeftStickY));
-        let presses = state.step(stick, [value(GamepadButton::LeftTrigger2), value(GamepadButton::RightTrigger2)]);
-        sticks.presses.extend(presses.into_iter().map(|b| (b, device)));
     }
-    out
-}
-
-fn value_axis(pad: &Gamepad, axis: GamepadAxis) -> f32 {
-    pad.get(axis).unwrap_or(0.0)
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PadState {
-    stick: Vec2,
-    triggers: [f32; 2],
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct StickDpad {
-    pads: [PadState; PADS],
-    presses: Vec<(Button, u8)>,
-}
-
-impl StickDpad {
-    pub fn take(&mut self) -> Vec<(Button, u8)> {
-        std::mem::take(&mut self.presses)
-    }
-}
-
-const STICK_DPAD: f32 = 0.4;
-
-impl PadState {
-    pub fn step(&mut self, cur: Vec2, triggers: [f32; 2]) -> Vec<Button> {
-        let t = STICK_DPAD;
-        let past = |v: f32| !(-t..=t).contains(&v);
-        let (prev, mut x, mut y) = (self.stick, cur.x, cur.y);
-        let y_now = past(y);
-        let mut y_wins = y_now;
-        if past(prev.y) && y_now {
-            x = 0.0;
-        }
-        if past(prev.x) && y_now {
-            y = 0.0;
-            y_wins = false;
-        }
-        if y_wins {
-            x = 0.0;
-        }
-        let mut out = Vec::new();
-        for (was, now, b) in [
-            (prev.y < -t, y < -t, Button::DpadDown),
-            (prev.y > t, y > t, Button::DpadUp),
-            (prev.x < -t, x < -t, Button::DpadLeft),
-            (prev.x > t, x > t, Button::DpadRight),
-        ] {
-            if now && !was {
-                out.push(b);
-            }
-        }
-        for (k, b) in [Button::LeftTrigger, Button::RightTrigger].into_iter().enumerate() {
-            if triggers[k] >= 0.5 && self.triggers[k] < 0.5 {
-                out.push(b);
-            }
-        }
-        (self.stick, self.triggers) = (Vec2::new(x, y), triggers);
-        out
-    }
+    let search = ui.browser_active() || ui.mod_menu_search();
+    let keyboard = if ui.text_focused() { DeviceFrame::default() } else { keyboard_frame(keys, start, search) };
+    let device = ssx_ui::game::input::KEYBOARD_DEVICE;
+    ui.input_frame(device, capture.device_frame(usize::from(device), keyboard));
 }
 
 #[derive(Component)]
@@ -299,171 +279,118 @@ mod tests {
         assert_eq!(s.update_with(&[(p, true, true)]), vec![(0, true)]);
     }
 
-    #[test]
-    fn the_left_stick_is_the_d_pad() {
-        let mut p = PadState::default();
-        assert_eq!(p.step(Vec2::new(0.0, 0.5), [0.0; 2]), [Button::DpadUp]);
-        assert_eq!(p.step(Vec2::new(0.9, 0.6), [0.0; 2]), []);
-        assert_eq!(p.step(Vec2::new(0.9, 0.1), [0.0; 2]), [Button::DpadRight]);
-        assert_eq!(p.step(Vec2::new(0.9, -0.9), [0.0; 2]), []);
-        assert_eq!(p.step(Vec2::ZERO, [0.0; 2]), []);
-        assert_eq!(p.step(Vec2::new(-0.8, -0.8), [0.0; 2]), [Button::DpadDown]);
-        assert_eq!(p.step(Vec2::ZERO, [0.6, 0.4]), [Button::LeftTrigger]);
-        assert_eq!(p.step(Vec2::ZERO, [0.7, 0.5]), [Button::RightTrigger]);
-    }
+    use bevy::input::gamepad::{
+        GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent,
+        RawGamepadEvent,
+    };
+    use ssx_ui::game::input::reader as r;
 
-    fn read_pad(x: f32, dpad_right: bool) -> (Vec<(Button, u8)>, StickDpad) {
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::input::gamepad::{
-            GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent,
-            RawGamepadEvent,
-        };
+    fn pads_app(offered: &[(Option<u16>, Option<u16>)]) -> (App, Vec<Entity>) {
         let mut app = App::new();
         app.add_plugins(bevy::input::InputPlugin);
-        let id = app.world_mut().spawn_empty().id();
-        app.world_mut().write_message(GamepadConnectionEvent::new(
-            id,
-            GamepadConnection::Connected { name: "test pad".into(), vendor_id: None, product_id: None },
-        ));
-        app.update();
-        let axis = RawGamepadAxisChangedEvent::new(id, GamepadAxis::LeftStickX, x);
-        app.world_mut().write_message(RawGamepadEvent::Axis(axis));
-        if dpad_right {
-            let button = RawGamepadButtonChangedEvent::new(id, GamepadButton::DPadRight, 1.0);
-            app.world_mut().write_message(RawGamepadEvent::Button(button));
+        let ids: Vec<Entity> = offered.iter().map(|_| app.world_mut().spawn_empty().id()).collect();
+        for (&id, &(vendor_id, product_id)) in ids.iter().zip(offered) {
+            let connection = GamepadConnection::Connected { name: "pad".into(), vendor_id, product_id };
+            app.world_mut().write_message(GamepadConnectionEvent::new(id, connection));
         }
         app.update();
-        let mut slots = PadSlots { synced: true, ..Default::default() };
-        slots.update_with(&[(id, true, false)]);
-        app.world_mut()
-            .run_system_once(move |keys: Res<ButtonInput<KeyCode>>, pads: Query<(Entity, &Gamepad)>| {
-                let mut sticks = StickDpad::default();
-                let presses = pad_presses(&keys, &pads, &slots, &mut sticks, false);
-                (presses, sticks)
-            })
-            .expect("the pad read")
+        (app, ids)
     }
 
-    #[test]
-    fn the_left_stick_is_no_pad_d_pad_press() {
-        let (presses, _) = read_pad(0.9, false);
-        assert!(presses.iter().all(|p| p.0 != Button::DpadRight), "{presses:?}");
-        let (presses, _) = read_pad(0.0, true);
-        assert_eq!(presses, [(Button::DpadRight, 0)], "the D-pad itself");
+    fn button(app: &mut App, id: Entity, b: GamepadButton, value: f32) {
+        let event = RawGamepadButtonChangedEvent::new(id, b, value);
+        app.world_mut().write_message(RawGamepadEvent::Button(event));
     }
 
-    #[test]
-    fn a_tap_within_one_frame_is_a_press() {
+    fn frames(app: &mut App) -> Vec<DeviceFrame> {
         use bevy::ecs::system::RunSystemOnce;
-        use bevy::input::ButtonState;
-        use bevy::input::gamepad::{
-            GamepadConnection, GamepadConnectionEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
-        };
-        use bevy::input::keyboard::{Key, KeyboardInput};
-        let mut app = App::new();
-        app.add_plugins(bevy::input::InputPlugin);
-        let (id, window) = (app.world_mut().spawn_empty().id(), app.world_mut().spawn_empty().id());
-        app.world_mut().write_message(GamepadConnectionEvent::new(
-            id,
-            GamepadConnection::Connected { name: "test pad".into(), vendor_id: None, product_id: None },
-        ));
+        app.world_mut()
+            .run_system_once(|pads: Query<(Entity, &Gamepad)>| {
+                let mut f: Vec<(Entity, DeviceFrame)> = pads.iter().map(|(e, p)| (e, pad_frame(p))).collect();
+                f.sort_by_key(|(e, _)| *e);
+                f.into_iter().map(|(_, f)| f).collect::<Vec<_>>()
+            })
+            .expect("the pads' frames")
+    }
+
+    #[test]
+    fn a_pads_frame_has_its_buttons_triggers_and_sticks() {
+        let (mut app, ids) = pads_app(&[(None, None)]);
+        let id = ids[0];
+        button(&mut app, id, GamepadButton::West, 1.0);
+        button(&mut app, id, GamepadButton::LeftTrigger2, 0.3);
+        let axis = RawGamepadAxisChangedEvent::new(id, GamepadAxis::LeftStickX, 0.9);
+        app.world_mut().write_message(RawGamepadEvent::Axis(axis));
         app.update();
+        let f = frames(&mut app)[0];
+        assert_eq!(f.buttons[r::X], ButtonFrame { held: true, pressed: true, released: false });
+        assert_eq!(f.buttons[r::Y], ButtonFrame::default());
+        assert_eq!(f.triggers, Some([0.3, 0.0]));
+        assert_eq!(f.sticks[0], 0.9);
+    }
+
+    #[test]
+    fn a_tap_within_one_frame_shows_its_press_and_release() {
+        use bevy::input::ButtonState;
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        let (mut app, ids) = pads_app(&[(None, None)]);
+        let window = app.world_mut().spawn_empty().id();
         for (value, state) in [(1.0, ButtonState::Pressed), (0.0, ButtonState::Released)] {
-            let button = RawGamepadButtonChangedEvent::new(id, GamepadButton::South, value);
-            app.world_mut().write_message(RawGamepadEvent::Button(button));
+            button(&mut app, ids[0], GamepadButton::South, value);
             let (key_code, logical_key, text, repeat) = (KeyCode::ArrowDown, Key::ArrowDown, None, false);
             app.world_mut().write_message(KeyboardInput { key_code, logical_key, state, text, repeat, window });
         }
         app.update();
-        let mut slots = PadSlots { synced: true, ..Default::default() };
-        slots.update_with(&[(id, true, false)]);
-        let presses = app
-            .world_mut()
-            .run_system_once(move |keys: Res<ButtonInput<KeyCode>>, pads: Query<(Entity, &Gamepad)>| {
-                assert!(!keys.pressed(KeyCode::ArrowDown), "released within the frame");
-                pad_presses(&keys, &pads, &slots, &mut StickDpad::default(), false)
-            })
-            .expect("the pad read");
-        let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
-        assert_eq!(presses, [(Button::DpadDown, keyboard), (Button::DigitalOne, 0)]);
+        let tap = ButtonFrame { held: false, pressed: true, released: true };
+        assert_eq!(frames(&mut app)[0].buttons[r::A], tap);
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        assert_eq!(keyboard_frame(keys, KeyboardStart::Menus, false).buttons[r::DPAD_DOWN], tap);
     }
 
     #[test]
-    fn a_tap_through_steams_virtual_pad_alone_is_one_press() {
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::input::gamepad::{
-            GamepadConnection, GamepadConnectionEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
-        };
+    fn a_tap_through_steams_virtual_pad_alone_is_one_devices() {
         let tap = |offered: &[(Option<u16>, Option<u16>)]| {
-            let mut app = App::new();
-            app.add_plugins(bevy::input::InputPlugin);
-            let ids: Vec<Entity> = offered.iter().map(|_| app.world_mut().spawn_empty().id()).collect();
-            for (&id, &(vendor_id, product_id)) in ids.iter().zip(offered) {
-                let connection = GamepadConnection::Connected { name: "pad".into(), vendor_id, product_id };
-                app.world_mut().write_message(GamepadConnectionEvent::new(id, connection));
-            }
-            app.update();
+            let (mut app, ids) = pads_app(offered);
             for &id in &ids {
-                for (button, value) in [
+                for (b, value) in [
                     (GamepadButton::LeftTrigger2, 0.0),
                     (GamepadButton::RightTrigger2, 0.0),
                     (GamepadButton::South, 1.0),
                     (GamepadButton::South, 0.0),
                 ] {
-                    let event = RawGamepadButtonChangedEvent::new(id, button, value);
-                    app.world_mut().write_message(RawGamepadEvent::Button(event));
+                    button(&mut app, id, b, value);
                 }
             }
             app.update();
-            let mut slots = PadSlots { synced: true, ..Default::default() };
-            let devices: Vec<(Entity, bool, bool)> = ids.iter().map(|&id| (id, true, false)).collect();
-            slots.update_with(&devices);
-            app.world_mut()
-                .run_system_once(move |keys: Res<ButtonInput<KeyCode>>, pads: Query<(Entity, &Gamepad)>| {
-                    let mut sticks = StickDpad::default();
-                    let mut presses = pad_presses(&keys, &pads, &slots, &mut sticks, false);
-                    presses.sort_by_key(|&(_, device)| device);
-                    let held = pads.iter().any(|(_, pad)| {
-                        pad.pressed(GamepadButton::LeftTrigger2)
-                            || pad.pressed(GamepadButton::RightTrigger2)
-                            || pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.0) > 0.0
-                            || pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0) > 0.0
-                    });
-                    (presses, sticks.take(), held)
-                })
-                .expect("the pads read")
+            frames(&mut app)
         };
         let (steam, dualsense) = ((Some(0x28de), Some(0x11ff)), (Some(0x054c), Some(0x0ce6)));
-        let (presses, trigger_presses, held) = tap(&[steam, dualsense]);
-        assert_eq!(presses, [(Button::DigitalOne, 0), (Button::DigitalOne, 1)], "both pads offered: two presses");
-        assert_eq!((trigger_presses, held), (vec![], false));
-        let (presses, trigger_presses, held) = tap(&[steam]);
-        assert_eq!(presses, [(Button::DigitalOne, 0)], "Steam's pad alone: one press");
-        assert_eq!((trigger_presses, held), (vec![], false), "the triggers at rest are released");
+        let tapped = ButtonFrame { held: false, pressed: true, released: true };
+        let both = tap(&[steam, dualsense]);
+        assert_eq!(both.iter().map(|f| f.buttons[r::A]).collect::<Vec<_>>(), [tapped, tapped], "two devices");
+        let alone = tap(&[steam]);
+        assert_eq!(alone.iter().map(|f| f.buttons[r::A]).collect::<Vec<_>>(), [tapped], "Steam's pad alone");
+        assert_eq!(alone[0].triggers, Some([0.0, 0.0]), "the triggers at rest are released");
     }
 
     #[test]
-    fn the_left_sticks_d_pad_is_kept_for_the_movies() {
-        let (presses, mut sticks) = read_pad(0.9, false);
-        assert_eq!(presses, []);
-        assert_eq!(sticks.take(), [(Button::DpadRight, 0)]);
-        assert_eq!(sticks.take(), []);
-    }
-
-    #[test]
-    fn f_is_the_search_only_on_a_screen_with_one() {
-        let mut world = World::new();
-        let mut state: bevy::ecs::system::SystemState<Query<(Entity, &Gamepad)>> =
-            bevy::ecs::system::SystemState::new(&mut world);
-        let pads = state.get(&world).expect("a query of no gamepads");
+    fn the_keyboards_start_search_and_stick() {
         let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Escape);
         keys.press(KeyCode::KeyF);
-        keys.press(KeyCode::ArrowDown);
-        let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
-        let slots = PadSlots::default();
-        let on = pad_presses(&keys, &pads, &slots, &mut StickDpad::default(), true);
-        assert_eq!(on, [(Button::DpadDown, keyboard), (Button::Ras, keyboard)]);
-        let off = pad_presses(&keys, &pads, &slots, &mut StickDpad::default(), false);
-        assert_eq!(off, [(Button::DpadDown, keyboard)]);
+        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::KeyA);
+        let held = ButtonFrame { held: true, pressed: true, released: false };
+        let menus = keyboard_frame(&keys, KeyboardStart::Menus, false);
+        assert_eq!(
+            (menus.buttons[r::START], menus.buttons[r::RIGHT_STICK_CLICK]),
+            (ButtonFrame::default(), ButtonFrame::default())
+        );
+        assert_eq!(menus.sticks, [-1.0, 1.0, 0.0, 0.0]);
+        let level = keyboard_frame(&keys, KeyboardStart::Level, true);
+        assert_eq!((level.buttons[r::START], level.buttons[r::RIGHT_STICK_CLICK]), (held, held));
+        keys.press(KeyCode::Enter);
+        assert_eq!(keyboard_frame(&keys, KeyboardStart::Menus, false).buttons[r::START], held);
+        assert_eq!(keyboard_frame(&keys, KeyboardStart::Menus, false).triggers, None, "its triggers are keys");
     }
 }

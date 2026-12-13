@@ -14,6 +14,7 @@ use bevy::render::{GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSy
 use bevy::shader::Shader;
 
 use super::midground::gpu as midground;
+use super::midground::waves::gpu as waves;
 use super::package_gpu;
 use super::{SkySettings, SkyUniform};
 use crate::render::bind_cache::BindGroupCache;
@@ -31,9 +32,20 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<SkyBuffer>()
         .init_gpu_resource::<SpecializedRenderPipelines<midground::MidgroundPipeline>>()
         .init_resource::<midground::MidgroundBuffers>()
+        .init_gpu_resource::<SpecializedRenderPipelines<waves::WavePipeline>>()
+        .init_resource::<waves::WaveBuffers>()
         .init_gpu_resource::<SpecializedRenderPipelines<package_gpu::PackagePipelines>>()
         .init_resource::<package_gpu::DomeBuffers>()
-        .add_systems(RenderStartup, (init_pipeline, midground::init_pipeline, package_gpu::init))
+        .add_systems(
+            RenderStartup,
+            (
+                init_pipeline,
+                midground::init_pipeline,
+                midground::init_scene_depth,
+                waves::init_pipeline,
+                package_gpu::init,
+            ),
+        )
         .add_systems(
             Render,
             (

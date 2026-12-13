@@ -48,8 +48,11 @@ pub struct Entry {
 // is that entry, and a click is the pad's A on it once selected; an entry a carousel shows outside the band its
 // selection stays in (`components.RiderMenu`'s `mUnselectableLeft` / `mUnselectableRight` cells, a `GridMenu`'s
 // unselectable grids) takes no hover — a step toward it turns the carousel and puts another item under a pointer that
-// did not move — and a click on it only selects it; the wheel's notches are capped at 8 a read; the console has no
-// pointer: the disc's lists answer only the pad's input.
+// did not move — and a click on it only selects it; a click on a toggle's arrow in an entry (a settings row's
+// `components.ToggleImpl`: `mcArrowLeft`, `mcArrowRight`) is the pad's D-pad left or right on it once selected, the
+// press the row takes for the toggle's `Previous` / `Next`; the wheel's notches are capped at 8 a read; the console
+// has no pointer: the disc's lists answer only the pad's input, and its Scaleform root drops pointer events (mouse
+// cursor count 0, `crate::avm1::pointer`), so the arrows' own `onPress` never ran there.
 #[derive(Clone, Copy, Debug)]
 struct Focus {
     entry: Entry,
@@ -107,7 +110,7 @@ pub struct PointerRouter {
     read_down: [bool; 3],
     release: Vec<Button>,
     focus: Option<Focus>,
-    click: Option<Entry>,
+    click: Option<(Entry, Button)>,
     globe: Option<GlobeFocus>,
     globe_click: Option<u32>,
     #[cfg(feature = "net")]
@@ -148,6 +151,7 @@ struct Under {
     globe: Option<(u32, usize)>,
     entry: Option<(Entry, usize)>,
     preview: bool,
+    arrow: Option<Button>,
     prompt: Option<(Button, usize)>,
 }
 
@@ -495,11 +499,15 @@ impl GameUi {
             }
             return;
         };
+        let press = under.arrow.unwrap_or(Button::DigitalOne);
         match reach.lists.iter().find(|l| l.clip == e.menu).map(|l| l.selected) {
-            Some(s) if s == e.item => self.pointer_press(Button::DigitalOne, "a click on the selected entry: A"),
+            Some(s) if s == e.item && under.arrow.is_some() => {
+                self.pointer_press(press, "a click on the selected entry's arrow")
+            }
+            Some(s) if s == e.item => self.pointer_press(press, "a click on the selected entry: A"),
             Some(_) => {
                 self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
-                self.pointer.click = (!under.preview).then_some(e);
+                self.pointer.click = (!under.preview).then_some((e, press));
                 if under.preview {
                     self.pointer.note(format!("pointer: a click on {} outside the carousel's band: select it", e.item));
                 }
@@ -517,8 +525,12 @@ impl GameUi {
         };
         if menu.selected == f.entry.item {
             self.pointer.focus = None;
-            if self.pointer.click.take() == Some(f.entry) {
-                self.pointer_press(Button::DigitalOne, "a click on an entry, now selected: A");
+            match self.pointer.click.take() {
+                Some((e, Button::DigitalOne)) if e == f.entry => {
+                    self.pointer_press(Button::DigitalOne, "a click on an entry, now selected: A")
+                }
+                Some((e, b)) if e == f.entry => self.pointer_press(b, "a click on an entry's arrow, now selected"),
+                _ => {}
             }
             return;
         }
@@ -559,10 +571,11 @@ impl Ctx<'_> {
 
 // PORT(choice): an entry is hit anywhere in the slot its menu lays it out in (`mCellWidth` × the row's height from the
 // cell's `_x` / `_y`; the rows a view stacks itself — a popup's buttons, a settings page's rows, RiderNet's music rows
-// — bands from each row's top to the next's, as wide as the rows are drawn together), a prompt in its own button area
-// (`mcHitArea`), a globe's billboard where its body is drawn (the union of the bounds of its visible, not faded, not
-// additive / screen / lighten parts; the menus' cells, prompts and billboards are not the movies' buttons, and their
-// invisible, faded or glowing decorations reach over their neighbours); the console has no pointer.
+// — bands from each row's top to the next's, as wide as the rows are drawn together), a toggle's arrow in an entry
+// where the arrow is drawn, a prompt in its own button area (`mcHitArea`), a globe's billboard where its body is drawn
+// (the union of the bounds of its visible, not faded, not additive / screen / lighten parts; the menus' cells, prompts
+// and billboards are not the movies' buttons, and their invisible, faded or glowing decorations reach over their
+// neighbours); the console has no pointer.
 fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -> Under {
     let rank: std::collections::HashMap<InstanceId, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let prompts = reach.prompts(cx, lists::instances_of(cx, order, lists::Kind::Label));
@@ -571,15 +584,18 @@ fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -
     let mut shown_prompts = Vec::new();
     {
         let mut hit = Hit { player: cx.player, lib: cx.lib, meshes: &mut meshes };
+        let mut cell = None;
         for l in &reach.lists {
             for c in &l.cells {
                 let Some(&r) = rank.get(&c.clip) else { continue };
                 if lists::cell_hit(cx, &mut hit, c, stage) && out.entry.is_none_or(|(_, o)| r > o) {
                     out.entry = Some((Entry { menu: l.clip, item: c.item }, r));
                     out.preview = c.preview;
+                    cell = Some(c.clip);
                 }
             }
         }
+        out.arrow = cell.and_then(|c| lists::toggle_arrow(cx, &mut hit, c, stage));
         for id in prompts {
             let area = cx.player.child_by_name(id, "mcHitArea", true);
             let inside = match area {
@@ -640,6 +656,11 @@ pub fn targets(cx: &mut Ctx, subscribers: &[String]) -> Vec<String> {
             let w = parent.map_or(crate::geom::Mat2d::IDENTITY, |p| cx.player.world_matrix(p));
             let outside = if c.preview { " outside the band" } else { "" };
             out.push(format!("  entry {} {}{outside}", c.item, px(c.slot.transform(&w))));
+            for (arrow, b) in lists::toggle_arrows(cx, c.clip) {
+                let r = crate::display::hit::drawn_bounds(cx.player, cx.lib, arrow)
+                    .transform(&cx.player.world_matrix(arrow));
+                out.push(format!("    arrow {b:?} {} {}", cx.player.path(arrow), px(r)));
+            }
         }
     }
     {
@@ -662,7 +683,9 @@ pub fn targets(cx: &mut Ctx, subscribers: &[String]) -> Vec<String> {
     }
     for id in order {
         let Some(&obj) = cx.vm.display_objs.get(&id) else { continue };
-        if crate::avm1::pointer::BUTTON_EVENTS.iter().any(|n| cx.has_property(obj, n)) {
+        if crate::avm1::pointer::reaches(cx.player, id)
+            && crate::avm1::pointer::BUTTON_EVENTS.iter().any(|n| cx.has_property(obj, n))
+        {
             let r = crate::display::hit::stage_bounds(cx.player, cx.lib, id);
             out.push(format!("button {} {}", cx.player.path(id), px(r)));
         }

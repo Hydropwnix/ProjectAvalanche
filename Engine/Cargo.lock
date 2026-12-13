@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "asset-viewer"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "bevy",
@@ -662,7 +662,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "avalanche-game"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "bevy",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "avalanche-launcher"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "avalanche-master"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "bytes",
  "clap",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "avalanche-server"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "avalanche-master",
@@ -6061,8 +6061,6 @@ dependencies = [
 [[package]]
 name = "lightyear_sync"
 version = "0.31.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82eceb35d8eace3b1808e19e27582ed3b669964a335df4abf7723bfe922403e8"
 dependencies = [
  "bevy_app",
  "bevy_derive",
@@ -8961,10 +8959,12 @@ dependencies = [
 
 [[package]]
 name = "ssx-assets"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "blake3",
+ "cap-fs-ext",
+ "cap-std",
  "clap",
  "glam",
  "libc",
@@ -8985,10 +8985,11 @@ dependencies = [
 
 [[package]]
 name = "ssx-bevy"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "bevy",
+ "chrono",
  "clap",
  "cpal",
  "half",
@@ -9023,7 +9024,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-content"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "bcdec_rs",
  "bevy_mikktspace",
@@ -9056,7 +9057,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-core"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -9064,7 +9065,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-discord"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "libc",
  "serde_json",
@@ -9075,7 +9076,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-files"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -9087,7 +9088,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-formats"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "aes",
  "flate2",
@@ -9097,7 +9098,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-gameplay"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "glam",
  "ssx-core",
@@ -9108,11 +9109,11 @@ dependencies = [
 
 [[package]]
 name = "ssx-lua"
-version = "0.4.3"
+version = "0.4.4"
 
 [[package]]
 name = "ssx-modindex"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -9123,7 +9124,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-movie"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "libc",
  "libtest-mimic",
@@ -9137,7 +9138,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -9161,7 +9162,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-join"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "avalanche-master",
  "rcgen",
@@ -9183,7 +9184,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-lan"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -9191,7 +9192,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-ops"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "serde",
  "ssx-core",
@@ -9203,7 +9204,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-portmap"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "getrandom 0.3.4",
  "quick-xml",
@@ -9214,7 +9215,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-proto"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "crypto_box",
  "ed25519-dalek",
@@ -9234,7 +9235,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-physics"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "glam",
@@ -9250,7 +9251,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-rules"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "glam",
@@ -9261,7 +9262,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-script"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "blake3",
  "cap-fs-ext",
@@ -9278,7 +9279,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-ui"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "harfrust",
