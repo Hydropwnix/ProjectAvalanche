@@ -20,6 +20,8 @@ export type ServerStanding = { rider: Element?, name: string, place: number, sta
 export type ServerRiderState = { name: string, number: number, progress: "joined" | "dressed" | "loaded" | "ready" | "away", status: "joining" | "loading" | "intro" | "riding" | "away" | "spectating" | "finished", ping: number, position: Vec3?, velocity: Vec3?, speed: number?, split: number?, clock: number?, points: number?, finished: boolean }
 export type MarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean? }
 export type ServerMarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean?, instance: Element? }
+export type NewInstance = { mode: ("freeride" | "race" | "trick" | "survive" | "death")?, capacity: number?, gamemode: string? }
+export type Weather = { precipitation: number?, windSpeed: number?, windDirection: Vec3? }
 export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean? }
 export type OnClientResourceStartHandler = () -> ()
 export type OnClientResourceStopHandler = () -> ()
@@ -79,11 +81,8 @@ declare function getRiderState(rider: Element): RiderState?
 declare function getInstance(): Instance?
 declare function getStandings(): { Standing }
 declare function getContent(id: string): ContentInfo?
-declare function listContent(kind: "texture" | "model" | "object" | "material" | "character" | "gear" | "board" | "anim" | "track" | "drop" | "event" | "lighting" | "sky" | "postfx" | "particles" | "sound" | "music" | "movie" | "ui" | "font" | "string" | "tuning" | "scoring" | "script" | "marker" | "map" | "gamemode" | "trick" | "store" | "peak" | "range" | "ghost"): { string }
+declare function listContent(kind: "texture" | "model" | "object" | "material" | "character" | "gear" | "board" | "anim" | "track" | "drop" | "event" | "lighting" | "sky" | "postfx" | "particles" | "sound" | "music" | "movie" | "ui" | "font" | "string" | "tuning" | "scoring" | "script" | "marker" | "map" | "gamemode" | "trick" | "store" | "peak" | "range" | "ghost" | "camera" | "ge_drop" | "loading_tip" | "loading_tip_choosers" | "tutorial" | "bot_catchup" | "explorerewards" | "globe" | "ripple" | "helicopter" | "audio_game_info" | "audio_tuning" | "audio_3d_settings" | "postfx_layers" | "weather" | "fe_trickhud"): { string }
 declare function preloadContent(id: string): boolean
-declare function getGroundHeight(x: number, z: number): number?
-declare function createMarker(id: string, position: Vec3, options: MarkerOptions?): Element
-declare function setMarkerPosition(marker: Element, position: Vec3): boolean
 declare function getMarkerPosition(marker: Element): Vec3
 declare function setMarkerColor(marker: Element, color: number): boolean
 declare function setMarkerVisible(marker: Element, visible: boolean): boolean

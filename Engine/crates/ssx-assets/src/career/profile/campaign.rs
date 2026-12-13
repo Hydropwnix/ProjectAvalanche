@@ -30,7 +30,9 @@ impl Profile {
                     | (MovieWhen::Unlocked, None)
             );
             if fires {
-                self.movies.insert(movie.to_string());
+                if self.stats.writeable {
+                    self.movies.insert(movie.to_string());
+                }
                 self.movie_queue.push(movie.to_string());
                 notes.push(Notice::Movie(movie.to_string()));
             }
@@ -148,6 +150,7 @@ impl Profile {
             return notes;
         }
         self.drop_counts.entry(drop).or_default().completions += 1;
+        self.record_drop_stats(rules, drop, None);
         self.globe_last_drop = drop;
         if self.drop_state(drop) == DropState::Unlocked {
             notes = self.complete_campaign_drop(rules, drop);
@@ -157,15 +160,49 @@ impl Profile {
         notes
     }
 
+    pub(super) fn record_drop_stats(&mut self, rules: &Rules, drop: u32, run: Option<(u32, u32)>) {
+        let Some(rule) = rules.event(drop).filter(|e| e.drop_type == DropType::Campaign) else { return };
+        let (range, dd) = (rule.range, rule.deadly_descent);
+        if dd && self.drop_state(drop) == DropState::Unlocked {
+            self.count_unique(&format!("BeatDeadlyDescent{range}"), STAT_UNLOCK_DEADLY_DESCENTS);
+        }
+        let Some((rider, rewinds)) = run else { return };
+        if dd && rewinds == 0 {
+            self.count_unique(&format!("BeatDeadlyDescentWithoutRewind{range}"), STAT_DEADLY_DESCENTS_WITHOUT_REWIND);
+        }
+        let name = rules.rider_names.get(&rider).filter(|n| RIDER_UNLOCK_STATS.contains(&n.as_str()));
+        for _ in rule.rivals.iter().filter(|&&r| r == GRIFF) {
+            let Some(name) = name else { break };
+            let unique = format!("NumUniqueCharactersBeatGriff{range}");
+            self.count_unique(&format!("CharacterBeatGriff_{name}_{range}"), &unique);
+        }
+    }
+
+    fn count_unique(&mut self, stat: &str, unique: &str) {
+        if self.persistent_stat(stat) == 0 {
+            self.add_persistent_stat(unique, 1);
+        }
+        self.add_persistent_stat(stat, 1);
+    }
+
     pub fn buy_drop(&mut self, rules: &Rules, drop: u32) -> Result<i64, BuyError> {
+        self.buy_drop_under(rules, drop, &super::super::switches::current())
+    }
+
+    pub fn buy_drop_under(
+        &mut self,
+        rules: &Rules,
+        drop: u32,
+        switches: &super::super::switches::RuleSwitches,
+    ) -> Result<i64, BuyError> {
         let e = rules.event(drop).ok_or(BuyError::UnknownDrop)?;
         let cost = if self.purchased.contains(&drop) || e.cost == 0 { 0 } else { e.cost };
-        if self.credits() < cost {
+        if !switches.affords(cost, self.credits()) {
             return Err(BuyError::NotEnoughCredits { cost, credits: self.credits() });
         }
         if cost > 0 {
             self.purchased.insert(drop);
-            self.spend(cost);
+            self.spend_under(cost, switches);
         }
         Ok(cost)
     }
@@ -251,16 +288,26 @@ impl Profile {
         rider: u32,
         level: i64,
     ) -> Result<i64, super::super::store::purchase::PurchaseError> {
+        self.purchase_rider_level_under(rules, rider, level, &super::super::switches::current())
+    }
+
+    pub fn purchase_rider_level_under(
+        &mut self,
+        rules: &Rules,
+        rider: u32,
+        level: i64,
+        switches: &super::super::switches::RuleSwitches,
+    ) -> Result<i64, super::super::store::purchase::PurchaseError> {
         use super::super::store::purchase::PurchaseError;
         let row = |table: &[i64], index: Option<i64>| {
             index.and_then(|i| usize::try_from(i).ok()).and_then(|i| table.get(i)).copied().unwrap_or(0)
         };
         let price = row(&rules.level_prices, Some(level));
         let previous = row(&rules.level_thresholds, level.checked_sub(2));
-        if price > self.credits() {
+        if !switches.affords(price, self.credits()) {
             return Err(PurchaseError::NotEnoughCredits { cost: price, credits: self.credits() });
         }
-        self.spend(price);
+        self.spend_under(price, switches);
         let stats = self.riders.entry(rider).or_default();
         update_rider_level(stats, &rules.level_thresholds, &rules.level_prices);
         stats.max_purchased_level = level;

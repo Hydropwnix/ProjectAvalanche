@@ -130,7 +130,9 @@ fn records() {
         ("textures.toml", &["kind"], |b| {
             ssx_content::texture::FolderSettings::parse(b, "textures/textures.toml").err().into_iter().collect()
         }),
-        ("record", &["x"], |b| ssx_content::package::parse_record(b, "data/r.toml").err().into_iter().collect()),
+        ("record", &["x"], |b| {
+            ssx_content::package::parse_record(b, "data/r.toml").err().map(|p| p.to_string()).into_iter().collect()
+        }),
     ];
     let mut quoting = 0;
     for (what, fields, read) in readers {

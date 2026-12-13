@@ -360,6 +360,7 @@ pub fn deactivate(fe: &mut FrontEnd, env: &mut FeEnv) {
         fe.music.input_free = true;
     }
     fe.busy.set_music(env, None);
+    crate::game::fe::savemgr::owner_destroyed(fe, crate::game::fe::savemgr::Listener::Music);
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {

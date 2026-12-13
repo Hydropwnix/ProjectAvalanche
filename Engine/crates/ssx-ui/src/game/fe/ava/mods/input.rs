@@ -453,8 +453,10 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
             fe.publish.extend(ALL.map(String::from));
         }
     }
+    let popups = fe.popups.stack.len();
+    super::succession::raise(fe, env, popups);
     let m = &mut fe.ava.mods;
-    if !m.active || m.message_up {
+    if !m.active || m.message_up || m.successions.asking.is_some() {
         return;
     }
     let Some(text) = m.messages.pop_front() else { return };
@@ -519,6 +521,8 @@ fn entered(fe: &mut FrontEnd, env: &mut FeEnv, entry: Entry, text: &str) {
 
 pub fn nav_action(fe: &mut FrontEnd, name: &str) -> bool {
     match name {
+        super::CONFIRM_YES if super::succession::answered(fe, true) => {}
+        super::CONFIRM_NO if super::succession::answered(fe, false) => {}
         super::CONFIRM_YES => {
             if let Some((package, page, row)) = fe.ava.mods.confirm.take() {
                 edit_action(fe, &package, &page, &row);

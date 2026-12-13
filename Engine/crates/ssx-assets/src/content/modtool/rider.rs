@@ -7,7 +7,7 @@ use ssx_content::material::Family;
 use ssx_content::rider::{OutfitSlot, gear_type};
 use ssx_content::{BASE_NAMESPACE, ContentId, Kind, Layer, PackageSource};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::content::GameContent;
 use crate::content::characters::look::{self, LookKind, Skeletons};
 use crate::content::characters::{LookSource, RIDER_KINDS};
@@ -22,12 +22,12 @@ struct At<'a> {
 impl At<'_> {
     fn error(&mut self, file: &str, message: String) {
         let at = if file == MANIFEST_FILE { self.at } else { (0, 0) };
-        push(self.c, Severity::Error, file, at, format!("{}: {message}", self.id));
+        push_for(self.c, self.id, Severity::Error, file, at, format!("{}: {message}", self.id));
     }
 
     fn note(&mut self, file: &str, message: String) {
         let at = if file == MANIFEST_FILE { self.at } else { (0, 0) };
-        push(self.c, Severity::Note, file, at, format!("{}: {message}", self.id));
+        push_for(self.c, self.id, Severity::Note, file, at, format!("{}: {message}", self.id));
     }
 }
 
@@ -125,18 +125,35 @@ fn bind(at: &mut At<'_>, content: &GameContent, m: &Manifest, e: &RiderEntryFile
             _ => content.item_def(&e.id).map(|d| d.value.materials).unwrap_or_default(),
         },
     };
+    for (severity, message) in bound_look(content, &e.id, &own(m), model.clone(), kind, &materials, face).1 {
+        match severity {
+            Severity::Error => at.error(file, message),
+            _ => at.note(file, message),
+        }
+    }
+}
+
+pub(crate) fn bound_look(
+    content: &GameContent,
+    id: &ContentId,
+    at: &LookSource,
+    model: std::sync::Arc<ssx_content::model::Model>,
+    kind: LookKind,
+    materials: &std::collections::BTreeMap<String, ContentId>,
+    face: Option<&str>,
+) -> (Option<look::Look>, Vec<(Severity, String)>) {
     let big = content.big_root().to_path_buf();
     let plain = match content.riders.skeletons.get(&big, None) {
         Ok(s) => s,
-        Err(e) => return at.error(file, format!("the riders' skeleton: {e:#}")),
+        Err(e) => return (None, vec![(Severity::Error, format!("the riders' skeleton: {e:#}"))]),
     };
     let face_sk = match face.map(|f| content.riders.skeletons.get(&big, Some(f))) {
         Some(Ok(s)) => Some(s),
-        Some(Err(e)) => return at.error(file, format!("the face set {}: {e:#}", face.unwrap_or(""))),
+        Some(Err(e)) => return (None, vec![(Severity::Error, format!("the face set {}: {e:#}", face.unwrap_or("")))]),
         None => None,
     };
     let skeletons = Skeletons { face: face_sk.as_ref().map(|s| &s.skeleton), plain: &plain.skeleton };
-    match look::build(content, &e.id, &own(m), model.clone(), kind, &materials, &skeletons) {
+    match look::build(content, id, at, model, kind, materials, &skeletons) {
         Ok(l) => {
             let palette = l.parts.iter().map(|p| p.palette.len()).max().unwrap_or(0);
             let on_face = l.parts.iter().filter(|p| p.face_offsets).count();
@@ -146,16 +163,11 @@ fn bind(at: &mut At<'_>, content: &GameContent, m: &Manifest, e: &RiderEntryFile
                 l.parts.len(),
                 l.lods()
             );
-            at.note(file, message);
-            for n in l.notes {
-                at.note(file, n);
-            }
+            let mut out = vec![(Severity::Note, message)];
+            out.extend(l.notes.iter().map(|n| (Severity::Note, n.clone())));
+            (Some(l), out)
         }
-        Err(problems) => {
-            for p in problems {
-                at.error(file, p);
-            }
-        }
+        Err(problems) => (None, problems.into_iter().map(|p| (Severity::Error, p)).collect()),
     }
 }
 
@@ -288,14 +300,14 @@ fn budget(c: &mut Checked, content: &GameContent, m: &Manifest, entries: &[Rider
         match &o.refused {
             Some(why) => {
                 let message = format!("{}: over a level's budget on its own, the disc's look is drawn: {why}", o.id);
-                push(c, Severity::Warning, MANIFEST_FILE, at, message);
+                push_for(c, &o.id, Severity::Warning, MANIFEST_FILE, at, message);
             }
             None => {
                 let message = format!(
                     "{}: takes {} vertices, {} triangles, {} joints, {} bytes held, {} bytes of images of a level's budget",
                     o.id, u.vertices, u.triangles, u.joints, u.held_bytes, u.image_bytes
                 );
-                push(c, Severity::Note, MANIFEST_FILE, at, message);
+                push_for(c, &o.id, Severity::Note, MANIFEST_FILE, at, message);
             }
         }
     }

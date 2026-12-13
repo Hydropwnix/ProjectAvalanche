@@ -74,7 +74,7 @@ fn fingerprint(root: &Path) -> Fingerprint {
     out
 }
 
-fn signatures(p: &PackageSource) -> Result<BTreeMap<ContentId, ContentHash>, String> {
+pub(super) fn signatures(p: &PackageSource) -> Result<BTreeMap<ContentId, ContentHash>, String> {
     let mut read = |tree: &ssx_content::path::PackageTree, rel: &str, max: u64| {
         tree.copy_to(rel, max, &mut std::io::sink()).map(|(_, h)| h).map_err(|e| e.to_string())
     };
@@ -141,6 +141,10 @@ fn signatures_with(p: &PackageSource, read: &mut FileHash<'_>) -> Result<BTreeMa
     for (id, f) in &p.manifest.patches {
         let mut parts = b"patch\0".to_vec();
         parts.extend(hash(f, MAX_RECORD_BYTES)?.0);
+        for n in record_hook_files(tree, id, f) {
+            parts.extend(n.as_bytes());
+            parts.extend(hash(&n, MAX_FILE_BYTES)?.0);
+        }
         if let Some(a) = out.get(id) {
             parts.extend(a.0);
         }
@@ -155,6 +159,9 @@ fn record_files(tree: &ssx_content::path::PackageTree, id: &ContentId, f: &str) 
     }
     if id.kind() == Kind::Anim {
         return super::anims::clip_files(tree, f);
+    }
+    if matches!(id.kind(), Kind::Postfx | Kind::Particles) {
+        return record_hook_files(tree, id, f);
     }
     if !f.ends_with(".toml") || !matches!(id.kind(), Kind::Sky | Kind::Material | Kind::Sound | Kind::Music) {
         return Vec::new();
@@ -179,6 +186,20 @@ fn record_files(tree: &ssx_content::path::PackageTree, id: &ContentId, f: &str) 
     }
 }
 
+fn record_hook_files(tree: &ssx_content::path::PackageTree, id: &ContentId, f: &str) -> Vec<String> {
+    if !f.ends_with(".toml") || !matches!(id.kind(), Kind::Postfx | Kind::Particles) {
+        return Vec::new();
+    }
+    let Ok(bytes) = tree.read(f, MAX_RECORD_BYTES) else { return Vec::new() };
+    let Some(t) = std::str::from_utf8(&bytes).ok().and_then(|s| toml::from_str::<toml::Table>(s).ok()) else {
+        return Vec::new();
+    };
+    t.get(ssx_content::shader::SHADER_KEY)
+        .and_then(|v| ssx_content::shader::record_hook_file(v).ok())
+        .into_iter()
+        .collect()
+}
+
 fn map_files(tree: &ssx_content::path::PackageTree, f: &str) -> Vec<String> {
     let Ok(bytes) = tree.read(f, MAX_RECORD_BYTES) else { return Vec::new() };
     let Ok(t) = ssx_content::map::parse_toml(&bytes) else { return Vec::new() };
@@ -197,9 +218,15 @@ fn m4_problem(source: &PackageSource, id: &ContentId) -> Option<String> {
     let join = |ps: Vec<String>| Some(format!("{id}: {}", ps.join("; ")));
     match (id.kind(), asset.record()) {
         (Kind::Lighting, Some(t)) => ssx_content::lighting::LightingRecord::from_table(t).err().and_then(join),
-        (Kind::Postfx, Some(t)) => ssx_content::postfx::PostFxRecord::from_table(t).err().and_then(join),
+        (Kind::Postfx, Some(t)) => match ssx_content::postfx::PostFxRecord::from_table(t) {
+            Ok(_) => record_hook_problem(source, id, t),
+            Err(ps) => join(ps),
+        },
         (Kind::Particles, Some(t)) if is_spray(id) => SprayTable::from_table(t).err().and_then(join),
-        (Kind::Particles, Some(t)) => system_from_table(t).err().and_then(join),
+        (Kind::Particles, Some(t)) => match system_from_table(t) {
+            Ok(_) => record_hook_problem(source, id, t),
+            Err(ps) => join(ps),
+        },
         (Kind::Material, _) => {
             let m = asset.value::<ssx_content::material::MaterialDef>()?;
             let hook = m.shader.as_ref()?;
@@ -210,6 +237,24 @@ fn m4_problem(source: &PackageSource, id: &ContentId) -> Option<String> {
             hook_problem(family, &hook.file, text)
         }
         _ => None,
+    }
+}
+
+fn record_hook_problem(source: &PackageSource, id: &ContentId, t: &toml::Table) -> Option<String> {
+    use ssx_content::shader::HookFamily;
+    let value = t.get(ssx_content::shader::SHADER_KEY)?;
+    let family = match id.kind() {
+        Kind::Postfx => HookFamily::Post,
+        Kind::Particles => HookFamily::Particles,
+        _ => return None,
+    };
+    let file = match ssx_content::shader::record_hook_file(value) {
+        Ok(f) => f,
+        Err(e) => return Some(format!("{id}: {e}")),
+    };
+    match source.hook_text(&file) {
+        Ok(text) => hook_problem(family, &file, &text),
+        Err(e) => Some(format!("{id}: its shader hook: {e}")),
     }
 }
 
@@ -292,6 +337,15 @@ struct Good {
     name: String,
     signatures: BTreeMap<ContentId, ContentHash>,
     scripts: ContentHash,
+    ui_hook: Option<ContentHash>,
+    ribbon_hook: Option<ContentHash>,
+}
+
+fn manifest_hook_signature(p: &PackageSource, file: Option<&String>) -> Result<Option<ContentHash>, String> {
+    let Some(file) = file else { return Ok(None) };
+    let mut parts = file.as_bytes().to_vec();
+    parts.extend(p.tree().copy_to(file, MAX_FILE_BYTES, &mut std::io::sink()).map_err(|e| e.to_string())?.1.0);
+    Ok(Some(ContentHash::of(&parts)))
 }
 
 fn scripts_signature(p: &PackageSource) -> Result<ContentHash, String> {
@@ -334,6 +388,10 @@ fn reload(
     }
     let new = signatures(&source).map_err(|e| vec![e])?;
     let scripts = scripts_signature(&source).map_err(|e| vec![e])?;
+    let ui_hook = manifest_hook_signature(&source, m.shaders.ui.as_ref()).map_err(|e| vec![e])?;
+    let ui_hook_changed = good.as_ref().is_none_or(|g| g.ui_hook != ui_hook);
+    let ribbon_hook = manifest_hook_signature(&source, m.shaders.ribbon.as_ref()).map_err(|e| vec![e])?;
+    let ribbon_hook_changed = good.as_ref().is_none_or(|g| g.ribbon_hook != ribbon_hook);
     let old = good.as_ref().map(|g| g.signatures.clone()).unwrap_or_default();
     let renamed = good.as_ref().is_some_and(|g| g.name != m.resource.name);
     let scripts_changed = good.as_ref().is_none_or(|g| g.scripts != scripts);
@@ -341,8 +399,24 @@ fn reload(
     if !problems.is_empty() {
         return Err(problems);
     }
-    if ids.is_empty() && !renamed && !scripts_changed && good.is_some() {
+    if ids.is_empty() && !renamed && !scripts_changed && !ui_hook_changed && !ribbon_hook_changed && good.is_some() {
         return Ok(None);
+    }
+    if ui_hook_changed {
+        match source.ui_hook() {
+            Some((file, Ok(text))) => problems.extend(hook_problem(ssx_content::shader::HookFamily::Ui, &file, &text)),
+            Some((_, Err(e))) => problems.push(format!("[shaders] ui: {e}")),
+            None => {}
+        }
+    }
+    if ribbon_hook_changed {
+        match source.ribbon_hook() {
+            Some((file, Ok(text))) => {
+                problems.extend(hook_problem(ssx_content::shader::HookFamily::Ribbon, &file, &text))
+            }
+            Some((_, Err(e))) => problems.push(format!("[shaders] ribbon: {e}")),
+            None => {}
+        }
     }
     let loaded = [Kind::Texture, Kind::Model, Kind::Object];
     for id in ids.iter().filter(|id| loaded.contains(&id.kind()) && new.contains_key(*id)) {
@@ -361,11 +435,21 @@ fn reload(
     for id in ids.iter().filter(|id| m4.contains(&id.kind()) && source.manifest.entry(id).is_some()) {
         problems.extend(m4_problem(&source, id));
     }
+    for id in ids.iter().filter(|id| matches!(id.kind(), Kind::Postfx | Kind::Particles)) {
+        match source.patch(id) {
+            Ok(Some(t)) => problems.extend(record_hook_problem(&source, id, &t)),
+            Ok(None) => {}
+            Err(e) => problems.push(e.to_string()),
+        }
+    }
     for id in ids
         .iter()
         .filter(|id| super::characters::RIDER_KINDS.contains(&id.kind()) && source.manifest.entry(id).is_some())
     {
         problems.extend(rider_problem(&source, id));
+    }
+    for id in ids.iter().filter(|id| id.is_disc_script() && source.manifest.entry(id).is_some()) {
+        problems.extend(super::script_overrides::dev_problem(&source, id));
     }
     for id in ids.iter().filter(|id| id.kind() == Kind::Movie && source.manifest.entry(id).is_some()) {
         problems.extend(super::fmv::dev_problem(&source, id));
@@ -426,7 +510,7 @@ fn reload(
     content.hold_dev_anims(&name, anims);
     content.hold_dev_assets(&name, tricks);
     content.hold_dev_assets(&name, gamemodes);
-    *good = Some(Good { name: name.clone(), signatures: new, scripts });
+    *good = Some(Good { name: name.clone(), signatures: new, scripts, ui_hook, ribbon_hook });
     Ok(Some(Reloaded { ids: ids.len(), name, version, scripts: scripts_changed }))
 }
 
@@ -452,6 +536,47 @@ fn record(watch: &DevWatch, result: Result<Option<Reloaded>, Vec<String>>, start
             s.broken = why;
             s.at = Some(SystemTime::now());
         }
+    }
+}
+
+pub struct DevMount {
+    root: PathBuf,
+    mounted: Vec<(String, Version)>,
+    good: Option<Good>,
+    last: Option<(Fingerprint, Vec<String>)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refresh {
+    Unchanged,
+    Reloaded { ids: usize },
+    Broken(Vec<String>),
+}
+
+impl DevMount {
+    pub fn new(root: &Path, mounted: Vec<(String, Version)>) -> DevMount {
+        DevMount { root: root.to_path_buf(), mounted, good: None, last: None }
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.good.as_ref().map(|g| g.name.as_str())
+    }
+
+    pub fn refresh(&mut self, content: &GameContent) -> Refresh {
+        let now = fingerprint(&self.root);
+        if let Some((seen, problems)) = &self.last
+            && *seen == now
+        {
+            return if problems.is_empty() { Refresh::Unchanged } else { Refresh::Broken(problems.clone()) };
+        }
+        let result = reload(&self.root, content, &self.mounted, &mut self.good);
+        let (refresh, problems) = match result {
+            Ok(Some(r)) => (Refresh::Reloaded { ids: r.ids }, Vec::new()),
+            Ok(None) => (Refresh::Unchanged, Vec::new()),
+            Err(why) => (Refresh::Broken(why.clone()), why),
+        };
+        self.last = Some((now, problems));
+        refresh
     }
 }
 
@@ -525,6 +650,95 @@ mod tests {
             problem(ssx_content::shader::OBJECT_TEMPLATE),
             Some(format!("shaders/glow.wgsl: {}", ssx_content::shader::NOT_CHECKED))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "shader")]
+    #[test]
+    fn record_and_ui_hooks_reload_and_a_refused_edit_is_not_mounted() {
+        let dir = std::env::temp_dir().join(format!("ssx-dev-record-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("postfx")).unwrap();
+        std::fs::create_dir_all(dir.join("shaders")).unwrap();
+        std::fs::write(
+            dir.join("resource.toml"),
+            "[resource]\nname = \"grade\"\nversion = \"1.0.0\"\napi = 1\n[shaders]\nfiles = [\"shaders/*.wgsl\"]\n\
+             ui = \"shaders/ui.wgsl\"\n[override]\n\"ssx:postfx/day_sunny_postfx\" = \"postfx/day.toml\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("postfx/day.toml"), "shader = \"shaders/grade.wgsl\"\n").unwrap();
+        std::fs::write(dir.join("shaders/grade.wgsl"), ssx_content::shader::POST_TEMPLATE).unwrap();
+        std::fs::write(dir.join("shaders/ui.wgsl"), ssx_content::shader::UI_TEMPLATE).unwrap();
+        let content = GameContent::of(&dir.join("no-disc"));
+        let mut good = None;
+        assert!(reload(&dir, &content, &[], &mut good).expect("mounts").is_some());
+        let post = content.postfx_hook("day_sunny_postfx").expect("the preset names a hook");
+        assert_eq!((post.package.as_str(), post.file.as_str()), ("grade", "shaders/grade.wgsl"));
+        assert_eq!(post.text.as_deref().ok(), Some(ssx_content::shader::POST_TEMPLATE));
+        let ui = content.ui_hook().expect("the UI's hook");
+        assert_eq!(ui.text.as_deref().ok(), Some(ssx_content::shader::UI_TEMPLATE));
+        assert!(reload(&dir, &content, &[], &mut good).expect("unchanged").is_none(), "no edit, no reload");
+        let edited = ssx_content::shader::POST_TEMPLATE.replace("0.15", "0.25");
+        std::fs::write(dir.join("shaders/grade.wgsl"), &edited).unwrap();
+        let r = reload(&dir, &content, &[], &mut good).expect("reloads").expect("a change");
+        assert_eq!(r.ids, 1, "the preset's id changed with its hook");
+        std::fs::write(dir.join("shaders/ui.wgsl"), ssx_content::shader::UI_TEMPLATE.replace("0.02", "0.03")).unwrap();
+        let r = reload(&dir, &content, &[], &mut good).expect("reloads").expect("a change");
+        assert_eq!(r.ids, 0, "the UI's hook is no id's");
+        let discard = "fn surface(input: SurfaceIn, base: Surface) -> Surface {\n    discard;\n    return base;\n}\n";
+        std::fs::write(dir.join("shaders/grade.wgsl"), discard).unwrap();
+        let Err(why) = reload(&dir, &content, &[], &mut good) else { panic!("a post hook's discard is refused") };
+        assert!(why.iter().any(|w| w.starts_with("shaders/grade.wgsl:2:") && w.contains("`discard`")), "{why:?}");
+        std::fs::write(dir.join("shaders/grade.wgsl"), &edited).unwrap();
+        let ui_discard = discard.replace("base: Surface)", "base: Surface, t: texture_2d<f32>, s: sampler)");
+        std::fs::write(dir.join("shaders/ui.wgsl"), ui_discard).unwrap();
+        let Err(why) = reload(&dir, &content, &[], &mut good) else { panic!("a UI hook's discard is refused") };
+        assert!(why.iter().any(|w| w.starts_with("shaders/ui.wgsl:2:") && w.contains("`discard`")), "{why:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "shader")]
+    #[test]
+    fn ribbon_and_ghost_hooks_reload_and_a_refused_edit_is_not_mounted() {
+        let dir = std::env::temp_dir().join(format!("ssx-dev-family-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("materials")).unwrap();
+        std::fs::create_dir_all(dir.join("shaders")).unwrap();
+        std::fs::write(
+            dir.join("resource.toml"),
+            "[resource]\nname = \"trails\"\nversion = \"1.0.0\"\napi = 1\n[shaders]\nfiles = [\"shaders/*.wgsl\"]\n\
+             ribbon = \"shaders/trail.wgsl\"\n[override]\n\"ssx:material/ghost_character_mat\" = \"materials/ghost.toml\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("materials/ghost.toml"),
+            "family = \"ghost\"\neffect = \"player_ghost\"\nshader = \"shaders/ember.wgsl\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("shaders/trail.wgsl"), ssx_content::shader::RIBBON_TEMPLATE).unwrap();
+        std::fs::write(dir.join("shaders/ember.wgsl"), ssx_content::shader::GHOST_TEMPLATE).unwrap();
+        let content = GameContent::of(&dir.join("no-disc"));
+        let mut good = None;
+        assert!(reload(&dir, &content, &[], &mut good).expect("mounts").is_some());
+        let trail = content.ribbon_hook().expect("the trails' hook");
+        assert_eq!((trail.package.as_str(), trail.file.as_str()), ("trails", "shaders/trail.wgsl"));
+        assert_eq!(trail.text.as_deref().ok(), Some(ssx_content::shader::RIBBON_TEMPLATE));
+        assert!(reload(&dir, &content, &[], &mut good).expect("unchanged").is_none(), "no edit, no reload");
+        let edited = format!("// edited\n{}", ssx_content::shader::RIBBON_TEMPLATE);
+        std::fs::write(dir.join("shaders/trail.wgsl"), &edited).unwrap();
+        let r = reload(&dir, &content, &[], &mut good).expect("reloads").expect("a change");
+        assert_eq!(r.ids, 0, "the trails' hook is no id's");
+        assert_eq!(content.ribbon_hook().and_then(|h| h.text.ok()).as_deref(), Some(edited.as_str()));
+        let ghost = format!("// edited\n{}", ssx_content::shader::GHOST_TEMPLATE);
+        std::fs::write(dir.join("shaders/ember.wgsl"), &ghost).unwrap();
+        let r = reload(&dir, &content, &[], &mut good).expect("reloads").expect("a change");
+        assert_eq!(r.ids, 1, "the ghost material's id changed with its hook");
+        let discard = "fn surface(input: SurfaceIn, base: Surface) -> Surface {\n    discard;\n    return base;\n}\n";
+        let generation = content.generation();
+        std::fs::write(dir.join("shaders/trail.wgsl"), discard).unwrap();
+        let Err(why) = reload(&dir, &content, &[], &mut good) else { panic!("a trail hook's discard is refused") };
+        assert!(why.iter().any(|w| w.starts_with("shaders/trail.wgsl:2:") && w.contains("`discard`")), "{why:?}");
+        assert_eq!(content.generation(), generation, "the last good stays mounted");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -615,11 +829,11 @@ mod tests {
         let mut good = None;
         assert!(reload(&dir, &content, &[], &mut good).expect("mounts").is_some());
         assert_eq!(*held(&content), clip);
-        clip.joints[0].keys.values[4] = 0.25;
+        clip.joints[0].keys.values[4..8].copy_from_slice(&[0.6, 0.0, 0.0, 0.8]);
         std::fs::write(dir.join("anims/sway.glb"), glb(&clip)).unwrap();
         let r = reload(&dir, &content, &[], &mut good).expect("reloads").expect("a change");
         assert_eq!(r.ids, 1, "the clip's id changed with its glTF");
-        assert_eq!(held(&content).joints[0].keys.values[4], 0.25);
+        assert_eq!(held(&content).joints[0].keys.values[4..8], [0.6, 0.0, 0.0, 0.8]);
         let mut broken = clip.clone();
         broken.joints[0].keys.times.swap(1, 2);
         std::fs::write(dir.join("anims/sway.glb"), glb(&broken)).unwrap();

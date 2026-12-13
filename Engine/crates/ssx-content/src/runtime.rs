@@ -22,6 +22,12 @@ pub fn is_movie_slot(id: &ContentId) -> bool {
     id.namespace() == PORT_NAMESPACE && id.kind() == Kind::Movie && MOVIE_SLOTS.contains(&id.path())
 }
 
+pub const BACKGROUND_TEXTURE: &str = "ssx:texture/frontend/textures/fe_background";
+
+pub fn is_background(id: &ContentId) -> bool {
+    is_movie_slot(id) || id.as_str() == BACKGROUND_TEXTURE
+}
+
 pub fn fits(target: &ContentId, from: Kind) -> bool {
     match target.kind() {
         Kind::Movie if is_movie_slot(target) => matches!(from, Kind::Movie | Kind::Texture),

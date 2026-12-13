@@ -65,6 +65,7 @@ pub(super) struct Scene {
     pub rig: Option<Rig>,
     pub clip: Option<RigClip>,
     pub pose: Vec<Srt>,
+    pub records: Vec<JointRecord>,
     pub bounds: (Vec3, Vec3),
     pub cost: SubjectCost,
     pub target: Handle<Image>,
@@ -75,6 +76,7 @@ pub(super) struct Scene {
     pub serial: u64,
     pub drawn_as: Option<(Orbit, UVec2)>,
     pub materials: Vec<AssetId<CharacterMaterial>>,
+    pub objects: Vec<AssetId<ObjectMaterial>>,
     pub settling: bool,
     _buffers: [Handle<ShaderBuffer>; 2],
 }
@@ -166,7 +168,7 @@ pub(super) fn spawn(
     let (mut parts, mut characters, mut others) =
         (spawned.entities, spawned.character_materials, spawned.other_materials);
     for p in std::mem::take(&mut loaded.statics) {
-        let base = (Transform::default(), ChildOf(root));
+        let base = (loaded.place, ChildOf(root));
         if p.is_character() {
             let (mesh, m) = p.add_character(pa.meshes, pa.images, &light, pa.characters);
             parts.push(commands.spawn((base, Mesh3d(mesh), MeshMaterial3d(m.clone()))).id());
@@ -242,6 +244,7 @@ pub(super) fn spawn(
         rig: loaded.rig,
         clip: loaded.clip,
         pose,
+        records: Vec::new(),
         bounds: loaded.bounds,
         cost: loaded.cost,
         target,
@@ -252,6 +255,13 @@ pub(super) fn spawn(
         serial: 1,
         drawn_as: None,
         materials: characters.iter().map(Handle::id).collect(),
+        objects: others
+            .iter()
+            .filter_map(|m| match m {
+                MaterialHandle::Object(h) => Some(h.id()),
+                MaterialHandle::Foreground(_) => None,
+            })
+            .collect(),
         settling: false,
         _buffers: [level_light, local],
     }

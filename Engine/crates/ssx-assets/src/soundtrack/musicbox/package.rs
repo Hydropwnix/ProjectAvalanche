@@ -24,6 +24,8 @@ pub struct PackageSongs {
     pub keys: BTreeMap<u32, ContentId>,
     pub menu: BTreeSet<u32>,
     pub replace_disc: bool,
+    pub from: BTreeMap<u32, ContentId>,
+    pub openers: Vec<(u32, ssx_content::audio::opener::Opener)>,
 }
 
 impl PackageSongs {
@@ -72,6 +74,7 @@ fn info(def: &SongDef, index: Option<usize>, base: &[(String, String)]) -> Vec<(
 impl MusicBox {
     pub fn add_packages(&mut self, plan: &MusicPlan) {
         let mut p = PackageSongs { replace_disc: plan.replace_disc, ..Default::default() };
+        let mut openers = Vec::new();
         let first_index =
             self.songs.iter().filter_map(|s| s.get("Index")?.parse::<usize>().ok()).max().map_or(0, |m| m + 1);
         for (k, t) in plan.added.iter().enumerate() {
@@ -85,6 +88,10 @@ impl MusicBox {
             if t.song.menu {
                 p.menu.insert(id);
             }
+            p.from.insert(id, t.from.id.clone());
+            if let Some(rule) = t.song.opener {
+                openers.push((std::cmp::Reverse(t.from.load), id, rule));
+            }
             let label = format!("{} ({})", t.from.id, t.from.package);
             p.audio.insert(id, SongAudio { file: t.file.clone(), gain: t.song.gain, looping: t.song.looping, label });
         }
@@ -97,6 +104,11 @@ impl MusicBox {
             p.audio
                 .insert(sample, SongAudio { file: t.file.clone(), gain: t.song.gain, looping: t.song.looping, label });
         }
+        // PORT(choice): several packages' openers wait in the package load order (layer, priority, then the later
+        // mount of one priority, as an id's winner is chosen; a stable sort keeps one package's entries by id and a
+        // playlist's songs in order) and one plays per ride; the console had no mod songs to order.
+        openers.sort_by_key(|o| o.0);
+        p.openers = openers.into_iter().map(|(_, id, rule)| (id, rule)).collect();
         self.package = p;
         self.apply_package_switches();
     }

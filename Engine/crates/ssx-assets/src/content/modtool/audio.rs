@@ -7,7 +7,7 @@ use ssx_content::check::{Checked, Severity, locate_key};
 use ssx_content::manifest::{MANIFEST_FILE, Manifest};
 use ssx_content::{BASE_NAMESPACE, ContentId, Kind};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::content::audio::{BUDGET, DiscSounds};
 
 pub(super) fn named_ids(c: &Checked) -> Vec<ContentId> {
@@ -76,8 +76,9 @@ fn check_sounds(c: &mut Checked, m: &Manifest, big: &Path) {
                             let known = t.values().any(|(p, v)| p.eq_ignore_ascii_case(n) || v.eq_ignore_ascii_case(n));
                             if !known {
                                 let at = locate_quoted(&text(c, &file), n, "voices");
-                                push(
+                                push_for(
                                     c,
+                                    &id,
                                     Severity::Error,
                                     &file,
                                     at,
@@ -86,8 +87,9 @@ fn check_sounds(c: &mut Checked, m: &Manifest, big: &Path) {
                             }
                         }
                     }
-                    Err(e) => push(
+                    Err(e) => push_for(
                         c,
+                        &id,
                         Severity::Error,
                         &file,
                         (0, 0),
@@ -99,15 +101,16 @@ fn check_sounds(c: &mut Checked, m: &Manifest, big: &Path) {
                 for p in players {
                     if let Err(why) = player_exists(big, &p.bank, p.module, p.player, &e.name) {
                         let at = locate_quoted(&text(c, &file), &p.bank, "players");
-                        push(c, Severity::Error, &file, at, format!("players: {}: {why}", p.bank));
+                        push_for(c, &id, Severity::Error, &file, at, format!("players: {}: {why}", p.bank));
                     }
                 }
             }
             match (&def.route, &buses) {
                 (Route::Bus(b), Ok(names)) if !names.iter().any(|n| n.eq_ignore_ascii_case(b)) => {
                     let at = at_key(c, "bus");
-                    push(
+                    push_for(
                         c,
+                        &id,
                         Severity::Error,
                         &file,
                         at,
@@ -117,8 +120,9 @@ fn check_sounds(c: &mut Checked, m: &Manifest, big: &Path) {
                 (Route::Emitter(e), _) if crate::sfx_override::emitter_bus(e).is_none() => {
                     let list: Vec<&str> = crate::sfx_override::EMITTER_BUSES.iter().map(|(n, _)| *n).collect();
                     let at = at_key(c, "attenuation");
-                    push(
+                    push_for(
                         c,
+                        &id,
                         Severity::Error,
                         &file,
                         at,
@@ -126,15 +130,16 @@ fn check_sounds(c: &mut Checked, m: &Manifest, big: &Path) {
                     );
                 }
                 (Route::Bus(_), Err(e)) => {
-                    push(c, Severity::Error, &file, (0, 0), format!("the game's buses cannot be read ({e:#})"))
+                    push_for(c, &id, Severity::Error, &file, (0, 0), format!("the game's buses cannot be read ({e:#})"))
                 }
                 _ => {}
             }
         }
         if SoundClass::of(&id) == SoundClass::Speech {
             let at = m.positions.entries.get(&id).copied().unwrap_or((0, 0));
-            push(
+            push_for(
                 c,
+                &id,
                 Severity::Note,
                 MANIFEST_FILE,
                 at,
@@ -200,7 +205,7 @@ fn check_switch_ids(c: &mut Checked) {
                 Ok(_) => {
                     playlists.insert(id.clone(), *songs);
                 }
-                Err(e) => push(c, Severity::Error, MANIFEST_FILE, at, format!("{e}; the game does not use it")),
+                Err(e) => push_for(c, id, Severity::Error, MANIFEST_FILE, at, format!("{e}; the game does not use it")),
             },
             None => {
                 if let Some((owner, n)) = switches::playlist_song_of(id, &playlists) {
@@ -208,7 +213,7 @@ fn check_switch_ids(c: &mut Checked) {
                         "{id}: its id is the music menu's switch id of {owner}'s song {n} (a playlist's songs are \
                          <playlist id>/1 …); the game does not use {id}: give it another path"
                     );
-                    push(c, Severity::Error, MANIFEST_FILE, at, message);
+                    push_for(c, id, Severity::Error, MANIFEST_FILE, at, message);
                 }
             }
         }
@@ -228,7 +233,7 @@ fn check_music(c: &mut Checked, big: &Path, base: Option<&BTreeSet<ContentId>>) 
             for d in s.drops.iter().flatten() {
                 if d.namespace() == BASE_NAMESPACE && base.is_some_and(|b| !b.contains(d)) {
                     let at = locate_quoted(&text(c, &file), &d.to_string(), "drops");
-                    push(c, Severity::Error, &file, at, format!("drops: {d}: the base game has no such drop"));
+                    push_for(c, &id, Severity::Error, &file, at, format!("drops: {d}: the base game has no such drop"));
                 }
             }
         }
@@ -238,7 +243,7 @@ fn check_music(c: &mut Checked, big: &Path, base: Option<&BTreeSet<ContentId>>) 
             .map_err(|e| e.to_string())
             .and_then(|b| ssx_formats::mpf::MpfFile::parse(&b).map_err(|e| e.to_string()))
         else {
-            push(c, Severity::Error, &file, (0, 0), format!("{id}: the project's .mpf cannot be read"));
+            push_for(c, &id, Severity::Error, &file, (0, 0), format!("{id}: the project's .mpf cannot be read"));
             continue;
         };
         match &*def {
@@ -253,8 +258,9 @@ fn check_music(c: &mut Checked, big: &Path, base: Option<&BTreeSet<ContentId>>) 
                 for (node, _) in sections {
                     if !starts.contains(node) {
                         let at = locate_value(&text(c, &file), "node", &node.to_string());
-                        push(
+                        push_for(
                             c,
+                            &id,
                             Severity::Error,
                             &file,
                             at,
@@ -266,8 +272,9 @@ fn check_music(c: &mut Checked, big: &Path, base: Option<&BTreeSet<ContentId>>) 
                 }
                 let missing = starts.iter().filter(|n| !sections.iter().any(|(s, _)| s == *n)).count();
                 if missing > 0 {
-                    push(
+                    push_for(
                         c,
+                        &id,
                         Severity::Warning,
                         &file,
                         (0, 0),
@@ -277,8 +284,9 @@ fn check_music(c: &mut Checked, big: &Path, base: Option<&BTreeSet<ContentId>>) 
             }
             MusicDef::Interactive(score) => {
                 if track != 0 {
-                    push(
+                    push_for(
                         c,
+                        &id,
                         Severity::Error,
                         &file,
                         (0, 0),
@@ -302,7 +310,14 @@ fn check_music(c: &mut Checked, big: &Path, base: Option<&BTreeSet<ContentId>>) 
                         } else {
                             format!("the project's events are {}", names.join(", "))
                         };
-                        push(c, Severity::Error, &file, at, format!("event {key:?} is no event of {project}; {known}"));
+                        push_for(
+                            c,
+                            &id,
+                            Severity::Error,
+                            &file,
+                            at,
+                            format!("event {key:?} is no event of {project}; {known}"),
+                        );
                     }
                 }
             }

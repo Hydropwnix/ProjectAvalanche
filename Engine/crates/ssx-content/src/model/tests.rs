@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use super::write::{WriteModel, glb};
 use super::*;
 
+mod inspect;
 mod probe;
+mod scene_write;
 mod skins;
 
 fn triangle() -> (Value, Vec<u8>) {

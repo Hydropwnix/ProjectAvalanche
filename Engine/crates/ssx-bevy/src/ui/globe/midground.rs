@@ -2,19 +2,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use ssx_assets::career::globe::GlobeData;
+use ssx_assets::texture_slots::{FE_MIDGROUND_EFFECT, FE_MIDGROUND_TEXTURES, FE_WAVE_EFFECT, FE_WAVE_TEXTURES};
 use ssx_assets::vault_db::Material;
 use ssx_ui::game::fe::globe_look::LightState;
 use ssx_ui::game::fe::globe_scene::{M4, MidgroundFrame};
-
-pub const TEXTURES: [&str; 7] = [
-    "normalTexture",
-    "ambOcclusionTexture",
-    "maskTexture",
-    "redChannelTexture",
-    "greenChannelTexture",
-    "baseChannelTexture",
-    "fePeakHighlightTexture",
-];
 
 #[derive(Clone, Debug, Default)]
 pub struct MidgroundMesh {
@@ -59,9 +50,18 @@ pub(super) fn blocks_of(
 }
 
 pub(super) fn texture_by_id(big_root: &Path, id: &ssx_content::ContentId, level0_only: bool) -> Result<MipTexture> {
+    texture_and_source_by_id(big_root, id, level0_only).map(|(t, _)| t)
+}
+
+pub(super) fn texture_and_source_by_id(
+    big_root: &Path,
+    id: &ssx_content::ContentId,
+    level0_only: bool,
+) -> Result<(MipTexture, String)> {
     let bc = crate::render::terrain::textures::block_textures();
     let found =
         ssx_assets::content::GameContent::of(big_root).texture_for_gpu(id, &ssx_content::texture::Want::PLANE, bc)?;
+    let source = found.source;
     let t = found.texture;
     let first = t.levels.first().context("no texture level")?;
     let (width, height) = (first.width, first.height);
@@ -74,7 +74,7 @@ pub(super) fn texture_by_id(big_root: &Path, id: &ssx_content::ContentId, level0
         out.levels.extend(l.images.into_iter().next());
     }
     out.blocks = blocks_of(t.blocks, (width, height), out.levels.len());
-    Ok(out)
+    Ok((out, source))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,8 +83,6 @@ pub struct MidgroundPart {
     pub material: Material,
     pub textures: Vec<MipTexture>,
 }
-
-pub const WAVE_TEXTURES: [&str; 3] = ["normalTexture", "diffuseTexture", "specularTexture"];
 
 #[derive(Clone, Debug, Default)]
 pub struct WavePart {
@@ -136,7 +134,7 @@ impl MidgroundAssets {
     pub fn load(big_root: &Path, data: &GlobeData, range: u32) -> Result<Self> {
         let meshes = data.midground_meshes.get(&range).with_context(|| format!("range {range:#x}: no mid-ground"))?;
         let mut parts = Vec::new();
-        for m in meshes.iter().filter(|m| m.material.effect.as_deref() == Some("terrain_midground_fe.fx")) {
+        for m in meshes.iter().filter(|m| m.material.effect.as_deref() == Some(FE_MIDGROUND_EFFECT)) {
             let o = crate::render::sky::midground::static_mesh(big_root, &m.geometry)?;
             let n = o.positions.len();
             let mesh = MidgroundMesh {
@@ -146,7 +144,7 @@ impl MidgroundAssets {
                 positions: o.positions,
                 indices: o.indices,
             };
-            let textures = TEXTURES
+            let textures = FE_MIDGROUND_TEXTURES
                 .iter()
                 .map(|p| {
                     let rel = m.material.textures.get(*p).with_context(|| format!("material without {p}"))?;
@@ -156,7 +154,7 @@ impl MidgroundAssets {
             parts.push(MidgroundPart { mesh, material: m.material.clone(), textures });
         }
         let mut waves = Vec::new();
-        for m in meshes.iter().filter(|m| m.material.effect.as_deref() == Some("terrain_oceanwave_fe.fx")) {
+        for m in meshes.iter().filter(|m| m.material.effect.as_deref() == Some(FE_WAVE_EFFECT)) {
             let o = crate::render::sky::midground::static_mesh(big_root, &m.geometry)?;
             let n = o.positions.len();
             let colours = o.colours.clone().unwrap_or_else(|| vec![[255; 4]; n]);
@@ -167,7 +165,7 @@ impl MidgroundAssets {
                 positions: o.positions,
                 indices: o.indices,
             };
-            let textures = WAVE_TEXTURES
+            let textures = FE_WAVE_TEXTURES
                 .iter()
                 .map(|p| {
                     let rel = m.material.textures.get(*p).with_context(|| format!("material without {p}"))?;

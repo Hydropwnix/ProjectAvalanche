@@ -166,3 +166,67 @@ fn an_added_tricks_records_are_counted_by_its_id() {
     s.added_trick_flushed(&air(true, false), &id);
     assert_eq!(s.added_tricks[&id], [u32::MAX, 0, 0], "a read-only store counts nothing");
 }
+
+#[test]
+fn the_results_write_the_riders_level_and_the_drops_counts() {
+    use ssx_lua::game::objectives::{Name, StatKey};
+    let mut s = StatsStore::default();
+    for (i, name) in [
+        (id::MAX_CHARACTER_LEVEL, "MaxCharacterLevel"),
+        (id::NUM_COMPLETED_EXPLORE_DROPS_TRACK, "NumCompletedExploreDrops_Track"),
+        (id::NUM_COMPLETED_RACE_EVENT_TRACK, "NumCompletedRaceEvent_Track"),
+        (id::NUM_COMPLETED_SURVIVE_EVENT_TRACK, "NumCompletedSurviveEvent_Track"),
+        (id::NUM_COMPLETED_TRICK_EVENT_TRACK, "NumCompletedTrickEvent_Track"),
+        (id::NUM_DEATHS_TRACK, "NumDeaths_Track"),
+    ] {
+        assert_eq!(STATS[i].0, name);
+    }
+    let int = |s: &StatsStore, n: &str, sc| s.value(n, sc);
+    let drop = fnv1(b"exp_alps_vorassay_drop_3");
+    let run = |level, t, failed| CareerResultsStats {
+        rider: Some(("Zoe", level)),
+        explore: true,
+        drop: Some((drop, Some(t))),
+        failed,
+    };
+    s.career_results(&run(1, 6, false));
+    assert_eq!(int(&s, "CharacterLevel_Zoe", PERSISTENT), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "MaxCharacterLevel", PERSISTENT), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumTimesUsedCharacter_Zoe", PERSISTENT), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumTimesUsedCharacter_Track_Zoe", TRACK), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumCompletedExploreDrops_Track", TRACK), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumCompletedRaceEvent_Track", TRACK), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumDeaths_Track", TRACK), Some(StatValue::Int(0)));
+    let completed = StatKey {
+        name: Name::new("CompletedDrop_Track"),
+        scope: TRACK as i32,
+        location: Some(Name::new("exp_alps_vorassay_drop_3")),
+    };
+    assert_eq!(s.get(&completed), Some(StatValue::Int(1)), "the key `WAIT_IsLocationUniqueStat` reads");
+    assert_eq!(int(&s, &format!("NumTimesCompletedDrop{drop}"), PERSISTENT), Some(StatValue::Int(1)));
+    s.career_results(&run(0, 3, true));
+    assert_eq!(int(&s, "CharacterLevel_Zoe", PERSISTENT), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "MaxCharacterLevel", PERSISTENT), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumCompletedSurviveEvent_Track", TRACK), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumDeaths_Track", TRACK), Some(StatValue::Int(1)));
+    s.career_results(&CareerResultsStats {
+        rider: Some(("Elise", 4)),
+        drop: Some((drop, Some(8))),
+        ..run(0, 0, false)
+    });
+    assert_eq!(int(&s, "CharacterLevel_Elise", PERSISTENT), Some(StatValue::Int(4)));
+    assert_eq!(int(&s, "MaxCharacterLevel", PERSISTENT), Some(StatValue::Int(4)));
+    assert_eq!(int(&s, "NumCompletedTrickEvent_Track", TRACK), Some(StatValue::Int(0)));
+    s.writeable = false;
+    s.career_results(&run(9, 6, true));
+    assert_eq!(int(&s, "CharacterLevel_Zoe", PERSISTENT), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumDeaths_Track", TRACK), Some(StatValue::Int(1)));
+    assert_eq!(s.get(&completed), Some(StatValue::Int(4)));
+    assert_eq!(int(&s, &format!("NumTimesCompletedDrop{drop}"), PERSISTENT), Some(StatValue::Int(4)));
+    assert!(!s.writeable);
+    s.writeable = true;
+    s.career_results(&CareerResultsStats { rider: None, ..run(0, 6, true) });
+    assert_eq!(int(&s, "NumDeaths_Track", TRACK), Some(StatValue::Int(2)));
+    assert_eq!(int(&s, "NumCompletedRaceEvent_Track", TRACK), Some(StatValue::Int(1)));
+    assert_eq!(int(&s, "NumTimesUsedCharacter_Zoe", PERSISTENT), Some(StatValue::Int(2)));
+}

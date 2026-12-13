@@ -15,7 +15,7 @@ pub(super) type FontOnce = OnceLock<Result<Arc<Converted>, String>>;
 #[derive(Clone, Debug, Default)]
 pub struct PackageStrings {
     pub texts: BTreeMap<ContentId, BTreeMap<Lang, String>>,
-    pub problems: Vec<String>,
+    pub problems: Vec<super::FileProblem>,
 }
 
 impl PackageStrings {
@@ -32,7 +32,7 @@ impl PackageStrings {
             let lang = match strings::table_lang(&file) {
                 Some(Ok(l)) => l,
                 Some(Err(e)) => {
-                    out.problems.push(e);
+                    out.problems.push(super::FileProblem::whole(&file, e));
                     continue;
                 }
                 None => continue,
@@ -48,7 +48,7 @@ impl PackageStrings {
                         out.texts.entry(id).or_default().insert(lang, e.text);
                     }
                 }
-                Err(ps) => out.problems.push(super::problems_text(&file, ps)),
+                Err(ps) => out.problems.extend(ps.into_iter().map(|p| super::FileProblem::new(&file, p))),
             }
         }
         out

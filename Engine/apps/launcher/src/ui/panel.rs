@@ -126,21 +126,21 @@ pub fn body(ui: &mut Ui, rect: Rect, id: &str, add: impl FnOnce(&mut Ui)) {
         let view = out.inner_rect;
         let above = out.state.offset.y > 0.5;
         let below = out.state.offset.y + view.height() < out.content_size.y - 0.5;
-        soft_edges(ui.painter(), view, above, below);
+        soft_edges(ui.painter(), view, above, below, theme::PANEL_DEEP);
     });
 }
 
 const SOFT_EDGE: f32 = 28.0;
 
-fn soft_edges(painter: &Painter, view: Rect, above: bool, below: bool) {
+pub(super) fn soft_edges(painter: &Painter, view: Rect, above: bool, below: bool, fill: egui::Color32) {
     let edges = [(above, view.top(), view.top() + SOFT_EDGE), (below, view.bottom(), view.bottom() - SOFT_EDGE)];
     for (cut, at, inner) in edges {
         if !cut || view.height() <= 2.0 * SOFT_EDGE {
             continue;
         }
         let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(pos2(view.left(), at), theme::PANEL_DEEP);
-        mesh.colored_vertex(pos2(view.right(), at), theme::PANEL_DEEP);
+        mesh.colored_vertex(pos2(view.left(), at), fill);
+        mesh.colored_vertex(pos2(view.right(), at), fill);
         mesh.colored_vertex(pos2(view.left(), inner), egui::Color32::TRANSPARENT);
         mesh.colored_vertex(pos2(view.right(), inner), egui::Color32::TRANSPARENT);
         mesh.add_triangle(0, 1, 2);

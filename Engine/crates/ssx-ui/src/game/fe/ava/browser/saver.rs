@@ -32,6 +32,10 @@ impl ServersWriter {
         self.writer.writing()
     }
 
+    pub fn settle(&self) {
+        self.writer.settle();
+    }
+
     pub fn take_notes(&self) -> Vec<String> {
         self.notes.lock().unwrap_or_else(PoisonError::into_inner).try_iter().collect()
     }

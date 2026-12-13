@@ -12,7 +12,7 @@ pub const GENERATED: &str = "generated";
 pub enum LiveId {
     View { package: String, n: u32 },
     Generated { package: String, name: String },
-    User { package: String, name: String },
+    User { package: String, kind: FileKind, name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -29,7 +29,7 @@ pub enum LiveError {
     ViewNumber(String),
     #[error("{0:?} is not a user file's id (<package>:user/<kind>/<name>, a name of a-z 0-9 _ -)")]
     UserId(String),
-    #[error("{0} is not an image (a user file of the kind image is)")]
+    #[error("{0} is not an image (a user file of the kind image is, and a movie's first picture)")]
     NotAnImage(String),
 }
 
@@ -42,8 +42,8 @@ impl LiveId {
         Self::parse(&format!("{package}:{GENERATED}/{name}"))
     }
 
-    pub fn user(package: &str, name: &str) -> Result<LiveId, LiveError> {
-        Self::parse(&format!("{package}:{USER}/{}/{name}", FileKind::Image.name()))
+    pub fn user(package: &str, kind: FileKind, name: &str) -> Result<LiveId, LiveError> {
+        Self::parse(&format!("{package}:{USER}/{}/{name}", kind.name()))
     }
 
     pub fn parse(s: &str) -> Result<LiveId, LiveError> {
@@ -61,10 +61,10 @@ impl LiveId {
             }
             USER => {
                 let id = UserId::parse(s).ok_or_else(|| LiveError::UserId(s.to_string()))?;
-                if id.kind() != FileKind::Image {
+                if id.kind() == FileKind::Audio {
                     return Err(LiveError::NotAnImage(id.to_string()));
                 }
-                Ok(LiveId::User { package: package.to_string(), name: id.name().to_string() })
+                Ok(LiveId::User { package: package.to_string(), kind: id.kind(), name: id.name().to_string() })
             }
             other => Err(IdError::UnknownKind(other.to_string()).into()),
         }
@@ -106,7 +106,7 @@ impl fmt::Display for LiveId {
         match self {
             LiveId::View { package, n } => write!(f, "{package}:{VIEW}/{n}"),
             LiveId::Generated { package, name } => write!(f, "{package}:{GENERATED}/{name}"),
-            LiveId::User { package, name } => write!(f, "{package}:{USER}/{}/{name}", FileKind::Image.name()),
+            LiveId::User { package, kind, name } => write!(f, "{package}:{USER}/{}/{name}", kind.name()),
         }
     }
 }
@@ -156,15 +156,18 @@ mod tests {
     }
 
     #[test]
-    fn a_user_image_is_a_live_image_of_the_kind_image() {
-        let u = LiveId::user("shop", "cover_2").unwrap();
+    fn a_user_image_is_a_live_image_of_the_kind_image_or_a_movies_first_picture() {
+        let u = LiveId::user("shop", FileKind::Image, "cover_2").unwrap();
         assert_eq!(u.to_string(), "shop:user/image/cover_2");
         assert_eq!(u.package(), "shop");
         assert_eq!(LiveId::parse("shop:user/image/cover_2").unwrap(), u);
         assert!(matches!(ImageRef::parse("shop:user/image/cover_2"), Ok(ImageRef::Live(LiveId::User { .. }))));
-        for other in ["shop:user/audio/song", "shop:user/movie/intro"] {
-            assert!(matches!(LiveId::parse(other), Err(LiveError::NotAnImage(_))), "{other}");
-        }
+        let m = LiveId::parse("shop:user/movie/intro").unwrap();
+        assert_eq!(m, LiveId::User { package: "shop".into(), kind: FileKind::Movie, name: "intro".into() });
+        assert_eq!(m.to_string(), "shop:user/movie/intro");
+        assert_ne!(m, LiveId::user("shop", FileKind::Image, "intro").unwrap(), "a movie and a picture of one name");
+        assert!(matches!(LiveId::parse("shop:user/audio/song"), Err(LiveError::NotAnImage(_))));
+        assert!(matches!(LiveId::user("shop", FileKind::Audio, "song"), Err(LiveError::NotAnImage(_))));
         for bad in
             ["shop:user/image/", "shop:user/image/a/b", "shop:user/image/A", "shop:user/image/a.png", "shop:user/x/a"]
         {

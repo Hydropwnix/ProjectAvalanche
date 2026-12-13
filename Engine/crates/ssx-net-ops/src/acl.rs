@@ -28,7 +28,7 @@ pub const MAX_SEGMENT_BYTES: usize = 32;
 pub const MAX_GROUP_BYTES: usize = 32;
 pub const MAX_RESOURCE_BYTES: usize = 64;
 
-pub const RESOURCE_DENIED: [&str; 13] = [
+pub const RESOURCE_DENIED: [&str; 14] = [
     "function.load",
     "function.loadstring",
     "function.fetchRemote",
@@ -42,6 +42,7 @@ pub const RESOURCE_DENIED: [&str; 13] = [
     "function.banPlayer",
     "function.mutePlayer",
     "function.executeCommand",
+    "function.createInstance",
 ];
 pub const RESOURCE_ALLOWED: [&str; 1] = ["function"];
 

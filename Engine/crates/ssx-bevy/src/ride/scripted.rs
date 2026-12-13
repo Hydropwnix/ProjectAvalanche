@@ -191,7 +191,10 @@ impl Ride {
             let idle = self.last_exec.as_ref().is_none_or(|e| e.rewind.state == RewindState::Idle);
             if let Some(p) = self.course.as_mut() {
                 let time = (self.steps - self.autoplay_waited) as f32 / SIM_HZ;
-                let go = self.course_clock.go(time, self.state.start.is_some());
+                let in_start = self.state.start.as_ref().is_some_and(|l| {
+                    !l.intro.as_ref().is_some_and(|i| i.assets.choice.variant == ssx_physics::nis::IntroVariant::Outro)
+                });
+                let go = self.course_clock.go(time, in_start);
                 let c = p.controls(&self.state, &self.session, &self.world, time, go, idle);
                 (self.input, self.tricks, self.r1, self.r2, self.l2) = (c.input, c.tricks, c.r1, 0.0, false);
                 self.r3 = false;

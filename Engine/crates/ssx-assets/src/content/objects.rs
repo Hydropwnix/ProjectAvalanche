@@ -68,6 +68,10 @@ pub fn material_def(m: &VaultMaterial) -> MaterialDef {
     }
 }
 
+fn mesh_material(names: &RecordNames, m: &crate::track_objects::ObjectMesh) -> Option<ContentId> {
+    (m.material_key != 0).then(|| names.material(m.material_key).cloned()).flatten()
+}
+
 pub fn object_def(o: &GameObject, names: &RecordNames, big_root: &Path) -> anyhow::Result<ObjectDef> {
     let lods = o
         .lods
@@ -77,7 +81,7 @@ pub fn object_def(o: &GameObject, names: &RecordNames, big_root: &Path) -> anyho
                 .map(|m| MeshRecord {
                     geometry: m.geometry.clone(),
                     model: model_id(&m.geometry),
-                    material: (m.material_key != 0).then(|| names.material(m.material_key).cloned()).flatten(),
+                    material: mesh_material(names, m),
                     skeleton: m.skeleton.clone(),
                 })
                 .collect()
@@ -106,7 +110,10 @@ pub struct DiscRecords {
     assets_root: PathBuf,
     _models: Arc<DiscModels>,
     names: OnceLock<Result<Arc<RecordNames>, String>>,
+    users: OnceLock<Result<Arc<ModelUsers>, String>>,
 }
+
+pub type ModelUsers = BTreeMap<ContentId, Vec<(ContentId, Option<ContentId>)>>;
 
 impl DiscRecords {
     pub fn new(big_root: &Path, models: Arc<DiscModels>) -> Self {
@@ -119,6 +126,7 @@ impl DiscRecords {
             assets_root: assets_root.to_path_buf(),
             _models: models,
             names: OnceLock::new(),
+            users: OnceLock::new(),
         }
     }
 
@@ -138,6 +146,34 @@ impl DiscRecords {
                 let by_id = by_key.iter().map(|(k, id)| (id.clone(), *k)).collect();
                 let seconds = start.elapsed().as_secs_f64();
                 Ok(Arc::new(RecordNames { by_key: by_key.into_iter().collect(), by_id, seconds }))
+            })
+            .clone()
+    }
+
+    pub fn model_users(&self) -> Result<Arc<ModelUsers>, String> {
+        self.users
+            .get_or_init(|| {
+                let names = self.names()?;
+                let mut objects: Vec<(&ContentId, u32)> = names
+                    .by_key
+                    .iter()
+                    .filter(|((class, _), _)| *class == CLASS_GAMEOBJECT)
+                    .map(|((_, key), id)| (id, *key))
+                    .collect();
+                objects.sort();
+                let mut users = ModelUsers::new();
+                with_attribdb(&self.big_root, |db| {
+                    for (id, key) in objects {
+                        let o = game_object(db, CLASS_GAMEOBJECT, key)?;
+                        for m in o.lods.iter().flatten() {
+                            let Some(model) = model_id(&m.geometry) else { continue };
+                            users.entry(model).or_default().push((id.clone(), mesh_material(&names, m)));
+                        }
+                    }
+                    Ok(())
+                })
+                .map_err(|e| format!("{e:#}"))?;
+                Ok(Arc::new(users))
             })
             .clone()
     }

@@ -5,6 +5,10 @@ pub mod data;
 pub mod defs;
 pub(crate) mod flow;
 mod gamemode_script;
+mod hook_templates;
+mod lua_frontend;
+mod lua_overrides;
+mod lua_template;
 mod m10_templates;
 mod m3_templates;
 pub mod m4;
@@ -14,25 +18,34 @@ pub mod m6;
 pub mod m6_templates;
 mod m7_templates;
 mod m9_templates;
+pub mod model_info;
 mod movie;
 pub mod pack;
 mod places;
+pub mod preview;
 mod prop;
 mod records;
+mod render_recipes;
+pub mod report;
 mod rider;
 pub mod rival;
+pub mod schema;
 mod scoreboard_template;
 mod scripts;
+pub mod texture;
 pub(crate) mod tracks;
 mod trick_templates;
 mod tricks;
 
 mod m8_templates;
-pub mod map_start;
 mod maps;
 mod menu_template;
 #[cfg(test)]
 mod template_tests;
+pub mod templates;
+pub mod tree;
+pub use templates::{DEFAULT_TEMPLATE, Needs, Program, TEMPLATES, TemplateInfo};
+pub mod map_start;
 
 use std::path::{Path, PathBuf};
 
@@ -69,6 +82,16 @@ pub enum Template {
     Trick,
     Scoreboard,
     Menu,
+    TerrainShader,
+    MidgroundShader,
+    ParticlesShader,
+    PostShader,
+    UiShader,
+    GhostShader,
+    GeotagShader,
+    RibbonShader,
+    GlobeShader,
+    GameScript,
 }
 
 impl Template {
@@ -97,6 +120,16 @@ impl Template {
             Template::Trick => "trick",
             Template::Scoreboard => "scoreboard",
             Template::Menu => "menu",
+            Template::TerrainShader => "terrain-shader",
+            Template::MidgroundShader => "midground-shader",
+            Template::ParticlesShader => "particles-shader",
+            Template::PostShader => "post-shader",
+            Template::UiShader => "ui-shader",
+            Template::GhostShader => "ghost-shader",
+            Template::GeotagShader => "geotag-shader",
+            Template::RibbonShader => "ribbon-shader",
+            Template::GlobeShader => "globe-shader",
+            Template::GameScript => "game-script",
         }
     }
 
@@ -124,7 +157,17 @@ impl Template {
             | Template::Trick
             | Template::Gamemode
             | Template::Scoreboard
-            | Template::Menu => None,
+            | Template::Menu
+            | Template::TerrainShader
+            | Template::MidgroundShader
+            | Template::ParticlesShader
+            | Template::PostShader
+            | Template::UiShader
+            | Template::GhostShader
+            | Template::GeotagShader
+            | Template::RibbonShader
+            | Template::GlobeShader
+            | Template::GameScript => None,
         }
     }
 }
@@ -169,22 +212,23 @@ const TEXTURES_TOML: &str = r#"# Settings for the image files of this folder, on
 pub fn new_package(name: &str, template: Template, out: &Path, data: &Path) -> Result<PathBuf> {
     check_name(name)?;
     if let Some(phase) = template.phase() {
+        let built: Vec<&str> =
+            TEMPLATES.iter().filter(|t| t.template.phase().is_none()).map(|t| t.template.name()).collect();
+        bail!("the {} template comes with phase {phase}; this version has: {}", template.name(), built.join(", "));
+    }
+    let needs = template.info().needs;
+    if needs.drop {
         bail!(
-            "the {} template comes with phase {phase}; this version has the texture-pack, prop, sky, lighting, shader, \
-             sound, music, character, gear, board, ui, strings, font, script, movie, data, map, layout, gamemode, \
-             anim, trick, scoreboard and menu templates",
+            "the {} template sits on a disc drop: --drop <ui_drop name> (`ssx-assets content ids --kind drop`)",
             template.name()
         );
     }
-    if template == Template::Layout {
-        bail!("the layout template sits on a disc drop: --drop <ui_drop name> (`ssx-assets content ids --kind drop`)");
-    }
     let root = out.join(name);
-    if matches!(template, Template::Character | Template::Gear | Template::Board) {
+    if needs.data {
         m3_templates::skeleton(data)?;
     }
-    if template == Template::Movie {
-        crate::content::fmv::ffmpeg::check_ffmpeg()?;
+    for program in needs.programs {
+        program.check()?;
     }
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     std::fs::create_dir(&root).with_context(|| format!("creating {} (it must not exist yet)", root.display()))?;
@@ -217,6 +261,16 @@ pub fn new_package(name: &str, template: Template, out: &Path, data: &Path) -> R
         Template::Trick => trick_templates::trick(&root, name)?,
         Template::Scoreboard => scoreboard_template::scoreboard(&root, name)?,
         Template::Menu => menu_template::menu(&root, name)?,
+        Template::TerrainShader => hook_templates::terrain(&root, name)?,
+        Template::MidgroundShader => hook_templates::midground(&root, name)?,
+        Template::ParticlesShader => hook_templates::particles(&root, name)?,
+        Template::PostShader => hook_templates::post(&root, name)?,
+        Template::UiShader => hook_templates::ui(&root, name)?,
+        Template::GhostShader => hook_templates::ghost(&root, name)?,
+        Template::GeotagShader => hook_templates::geotag(&root, name)?,
+        Template::RibbonShader => hook_templates::ribbon(&root, name)?,
+        Template::GlobeShader => hook_templates::globe(&root, name)?,
+        Template::GameScript => lua_template::game_script(&root, name)?,
         _ => std::fs::write(root.join(ssx_content::manifest::MANIFEST_FILE), manifest_text(name))?,
     }
     Ok(root)
@@ -250,13 +304,27 @@ pub fn new_layout(name: &str, drop: &str, out: &Path, data: &Path) -> Result<Pat
     Ok(root)
 }
 
+pub fn is_archive(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+}
+
+pub fn reads_as_archive(path: &Path) -> Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() && is_archive(path) => Ok(true),
+        Ok(m) if m.is_file() => bail!(
+            "{}: a package is a folder or a .zip",
+            ssx_core::text::shown_max(&path.to_string_lossy(), ssx_core::text::PATH_CHARS)
+        ),
+        _ => Ok(false),
+    }
+}
+
 pub fn install(package: &Path, app_dir: &Path, replace: bool, disabled: bool) -> Result<Installed> {
     let mods = app_dir.join(MODS_DIR);
-    let is_zip = package.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     let meta = std::fs::metadata(package).with_context(|| format!("{}", package.display()))?;
     let done = if meta.is_dir() {
         install_folder(package, &mods, replace)
-    } else if is_zip {
+    } else if is_archive(package) {
         install_zip(package, &mods, replace)
     } else {
         bail!("{}: a package is a folder or a .zip", package.display());

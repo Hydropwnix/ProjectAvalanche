@@ -19,6 +19,36 @@ use crate::zip::{INDEX_FILE, ZipArchive, ZipError, ZipLimits};
 const MAX_INDEX_BYTES: u64 = 64 << 20;
 pub const STAGING_PREFIX: &str = ".install-";
 pub const REPLACED_PREFIX: &str = ".replaced-";
+pub const CHECK_PREFIX: &str = ".check-";
+
+pub fn package_folder(name: &str) -> Result<(), String> {
+    let shown = ssx_core::text::quoted(name);
+    if hidden(name) {
+        return Err(format!("{shown} is hidden (the installer's own folders start with a dot): never a package"));
+    }
+    if name.contains('/') {
+        return Err(format!("{shown} is not one folder name"));
+    }
+    check_package_path(name, false)
+}
+
+pub fn hidden(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+pub fn package_folders(mods: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(mods)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .filter(|e| e.file_name().to_str().is_some_and(|n| package_folder(n).is_ok()))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
@@ -64,13 +94,13 @@ struct Staging {
 }
 
 impl Staging {
-    fn new(mods: &Path) -> Result<Self, InstallError> {
+    fn new(mods: &Path, prefix: &str) -> Result<Self, InstallError> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let made = (!mods.exists()).then(|| mods.to_path_buf());
         ssx_files::create_dir_all(mods).map_err(std::io::Error::from)?;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = mods.join(format!("{STAGING_PREFIX}{}-{nanos}-{n}", std::process::id()));
+        let path = mods.join(format!("{prefix}{}-{nanos}-{n}", std::process::id()));
         std::fs::create_dir(&path)?;
         let dir = Dir::open_ambient_dir(&path, ambient_authority())?;
         Ok(Staging { path, dir: Some(dir), keep: false, made })
@@ -119,13 +149,49 @@ pub fn install_zip(zip: &Path, mods: &Path, replace: bool) -> Result<Installed, 
 }
 
 pub fn install_zip_as(zip: &Path, mods: &Path, replace: bool, origin: Origin) -> Result<Installed, InstallError> {
+    let staged = stage(zip, mods, STAGING_PREFIX)?;
+    if let ArchiveIndex::Differs(problems) = &staged.index
+        && let Some((file, problem)) = problems.first()
+    {
+        return Err(refused(format!("{file}: {problem}")));
+    }
+    let indexed = staged.index == ArchiveIndex::Matches;
+    finish(staged.staging, mods, replace, staged.files, indexed, origin)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArchiveIndex {
+    Absent,
+    Matches,
+    Differs(Vec<(String, String)>),
+}
+
+pub struct StagedArchive {
+    staging: Staging,
+    pub prefix: String,
+    pub files: BTreeMap<String, (u64, ContentHash)>,
+    pub index: ArchiveIndex,
+    pub index_bytes: Option<u64>,
+}
+
+impl StagedArchive {
+    pub fn root(&self) -> &Path {
+        &self.staging.path
+    }
+}
+
+pub fn stage_zip(zip: &Path, parent: &Path) -> Result<StagedArchive, InstallError> {
+    stage(zip, parent, CHECK_PREFIX)
+}
+
+fn stage(zip: &Path, parent: &Path, prefix_of_folder: &str) -> Result<StagedArchive, InstallError> {
     let file = std::fs::File::open(zip)?;
     let mut archive = ZipArchive::open(std::io::BufReader::new(file), &ZipLimits::default())?;
     let names: Vec<(String, bool)> = archive.entries().iter().map(|e| (e.name.clone(), e.folder)).collect();
     let prefix = package_prefix(&names)?;
-    let staging = Staging::new(mods)?;
+    let mut staging = Staging::new(parent, prefix_of_folder)?;
     let mut got: BTreeMap<String, (u64, ContentHash)> = BTreeMap::new();
-    let mut index = None;
+    let (mut index, mut index_bytes) = (None, None);
     for (i, (name, folder)) in names.iter().enumerate() {
         let Some(rel) = name.strip_prefix(&prefix) else { continue };
         if *folder || rel.is_empty() {
@@ -133,6 +199,7 @@ pub fn install_zip_as(zip: &Path, mods: &Path, replace: bool, origin: Origin) ->
             continue;
         }
         if rel == INDEX_FILE {
+            index_bytes = Some(archive.entries()[i].size);
             let text = archive.read(i, MAX_INDEX_BYTES)?;
             let text = String::from_utf8(text).map_err(|_| refused(format!("{INDEX_FILE}: not UTF-8")))?;
             index = Some(ContentIndex::from_tsv(&text).map_err(|e| refused(format!("{INDEX_FILE}: {e}")))?);
@@ -144,11 +211,15 @@ pub fn install_zip_as(zip: &Path, mods: &Path, replace: bool, origin: Origin) ->
         let size = archive.entries()[i].size;
         got.insert(rel.to_string(), (size, hash));
     }
-    let indexed = index.is_some();
-    if let Some(index) = index {
-        compare_index(&index, &got)?;
-    }
-    finish(staging, mods, replace, got, indexed, origin)
+    let index = match index {
+        None => ArchiveIndex::Absent,
+        Some(index) => match index_problems(&index, &got) {
+            problems if problems.is_empty() => ArchiveIndex::Matches,
+            problems => ArchiveIndex::Differs(problems),
+        },
+    };
+    staging.dir = None;
+    Ok(StagedArchive { staging, prefix, files: got, index, index_bytes })
 }
 
 fn refuse_for_server(root: &Path) -> Result<(), InstallError> {
@@ -161,21 +232,25 @@ fn refuse_for_server(root: &Path) -> Result<(), InstallError> {
     }
 }
 
-fn compare_index(index: &ContentIndex, got: &BTreeMap<String, (u64, ContentHash)>) -> Result<(), InstallError> {
+fn index_problems(index: &ContentIndex, got: &BTreeMap<String, (u64, ContentHash)>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     for (path, want) in &index.entries {
-        check_package_path(path, false).map_err(|e| refused(format!("{INDEX_FILE}: {e}")))?;
+        if let Err(e) = check_package_path(path, false) {
+            out.push((INDEX_FILE.to_string(), e));
+            continue;
+        }
         match got.get(path) {
-            None => return Err(refused(format!("{INDEX_FILE} lists {path}, which the archive does not hold"))),
+            None => out.push((INDEX_FILE.to_string(), format!("lists {path}, which the archive does not hold"))),
             Some(have) if have != want => {
-                return Err(refused(format!("{path}: its size or BLAKE3 differs from {INDEX_FILE}'s")));
+                out.push((path.clone(), format!("its size or BLAKE3 differs from {INDEX_FILE}'s")));
             }
             Some(_) => {}
         }
     }
-    if let Some(extra) = got.keys().find(|p| !index.entries.contains_key(*p)) {
-        return Err(refused(format!("{extra}: in the archive, not in its {INDEX_FILE}")));
+    for extra in got.keys().filter(|p| !index.entries.contains_key(*p)) {
+        out.push((extra.clone(), format!("in the archive, not in its {INDEX_FILE}")));
     }
-    Ok(())
+    out
 }
 
 pub fn install_folder(src: &Path, mods: &Path, replace: bool) -> Result<Installed, InstallError> {
@@ -206,7 +281,7 @@ pub fn install_folder_as(src: &Path, mods: &Path, replace: bool, origin: Origin)
     if total > MAX_PACKAGE_BYTES {
         return Err(refused(format!("{total} bytes (a package is at most {MAX_PACKAGE_BYTES})")));
     }
-    let staging = Staging::new(mods)?;
+    let staging = Staging::new(mods, STAGING_PREFIX)?;
     let mut got = BTreeMap::new();
     let files: Vec<String> = tree.files().map(str::to_string).collect();
     for rel in files {

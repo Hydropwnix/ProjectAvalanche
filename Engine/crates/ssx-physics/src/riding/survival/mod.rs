@@ -145,6 +145,13 @@ impl Default for PerLevelMods {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct GogglesPreset {
+    pub key: u32,
+    pub layer: Option<String>,
+    pub state: ssx_assets::postfx_state::PostFxState,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct DropSurvival {
     pub cold: bool,
     pub low_oxygen: bool,
@@ -160,7 +167,7 @@ pub struct DropSurvival {
     pub stats: [f32; 37],
     pub head_lamp_scale: f32,
     pub whiteout_lighting: bool,
-    pub goggles_preset: Option<(u32, ssx_assets::postfx_state::PostFxState)>,
+    pub goggles_preset: Option<GogglesPreset>,
     pub per_level: PerLevelMods,
     pub loadout: Option<crate::character::GearStats>,
     pub objectives: Option<std::sync::Arc<crate::objectives::DropScripts>>,

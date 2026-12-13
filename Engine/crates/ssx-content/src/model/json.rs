@@ -29,14 +29,30 @@ pub fn depth(json: &[u8]) -> usize {
 }
 
 pub fn parse(json: &[u8], limits: &Limits) -> Result<Root, String> {
+    parse_measured(json, limits, &mut Measured::default())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Measured {
+    pub json_depth: Option<u64>,
+    pub items: Option<u64>,
+    pub primitives: Option<u64>,
+    pub morph_targets: Option<u64>,
+    pub primitive_targets: Option<u64>,
+    pub extension_values: Option<u64>,
+    pub attributes: Option<u64>,
+}
+
+pub fn parse_measured(json: &[u8], limits: &Limits, measured: &mut Measured) -> Result<Root, String> {
     if json.len() as u64 > limits.max_json_bytes {
         return Err(format!("the JSON has {} bytes; at most {} are read", json.len(), limits.max_json_bytes));
     }
     let d = depth(json);
+    measured.json_depth = Some(d as u64);
     if d > limits.max_json_depth {
         return Err(format!("the JSON is nested {d} deep; at most {} is read", limits.max_json_depth));
     }
-    super::shape::check(json, limits)?;
+    super::shape::check(json, limits, measured)?;
     let root: Root =
         serde_json::from_slice(json).map_err(|e| format!("JSON: {}", ssx_core::text::message(&e.to_string())))?;
     let counts = [

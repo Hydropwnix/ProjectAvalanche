@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use ssx_net::server::{Instances, ReportEvent, RoundEvent};
 use ssx_net_proto::{InstanceState, PlayerStatus, ReportKind, StandingState};
 use ssx_script::host::ClientId;
+use ssx_script::host::server::world::SceneField;
 use ssx_script::host::server::{InstanceFrame, PlayerView, RunView, ServerEvent, StandingFrame};
 
 pub(super) struct LinkView {
@@ -70,9 +71,14 @@ pub(super) fn instances(
                 round: i.round(),
                 clock_ms,
                 standings,
+                scene: scene_view(i.scene()),
             }
         })
         .collect()
+}
+
+pub(crate) fn scene_view(scene: &ssx_net_proto::scene::Scene) -> Vec<(SceneField, String)> {
+    scene.entries().iter().map(|e| (super::orders::script_field(e.value.field()), e.package.clone())).collect()
 }
 
 pub(super) fn players(list: &Instances, links: Vec<LinkView>) -> Vec<PlayerView> {

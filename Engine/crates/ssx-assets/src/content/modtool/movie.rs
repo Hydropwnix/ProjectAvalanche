@@ -13,7 +13,7 @@ use crate::content::fmv::ffmpeg::{AUDIO_ARGS, Encode, VIDEO_ARGS, encode};
 pub(super) fn check(c: &mut Checked, root: &Path) {
     let movies = std::mem::take(&mut c.movies.movies);
     for (id, (file, walked)) in &movies {
-        decode(c, root, id, file, walked.info.duration_seconds());
+        c.within(id, |c| decode(c, root, id, file, walked.info.duration_seconds()));
     }
     c.movies.movies = movies;
 }

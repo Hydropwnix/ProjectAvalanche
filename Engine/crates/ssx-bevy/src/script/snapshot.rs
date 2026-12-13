@@ -2,16 +2,23 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use bevy::ecs::system::SystemParam;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use ssx_physics::event::EventType;
 use ssx_physics::rider::{RideState, World as PhysicsWorld};
+use ssx_physics::session::bots::{Bot, BotRace, RacerName};
 use ssx_script::host::game::{
     GameFrame, Ground, InstanceView, KeyEvent, LevelView, LocalState, MarkerBudget, RideEvent, RiderView, StandingView,
 };
+use ssx_ui::game::hud::billboards::Ghost;
 
 use crate::ride::Ride;
 use crate::shell::game_level::LevelGame;
 use crate::shell::game_mode::GameUiRes;
+
+mod heard;
+#[cfg(test)]
+mod tests;
 
 const MAX_EVENTS: usize = 64;
 const MARKERS_PER_LEVEL: usize = 1024;
@@ -76,6 +83,8 @@ pub(super) struct Inbox {
     events: VecDeque<RideEvent>,
     keys: VecDeque<KeyEvent>,
     pub dropped: u64,
+    heard: heard::HeardKeys,
+    pub(super) riding: bool,
     seen_steps: u64,
     in_air: bool,
     air_steps: u32,
@@ -87,6 +96,10 @@ pub(super) struct Inbox {
 }
 
 impl Inbox {
+    pub(super) fn level(&self) -> Option<u64> {
+        self.ride_seen.then_some(self.level)
+    }
+
     fn push_event(&mut self, e: RideEvent) {
         if self.events.len() == MAX_EVENTS {
             self.events.pop_front();
@@ -136,6 +149,15 @@ pub(super) fn ride_events(
         inbox.last_trick = None;
     }
     inbox.seen_pushed = pushed;
+    if let Some(m) = s.score.combo_ended {
+        inbox.push_event(RideEvent::ComboEnd {
+            success: m.success,
+            trick_points: f64::from(m.trick_points),
+            bonus_points: f64::from(m.bonus_points),
+            total_points: f64::from(m.total_points),
+            combo: m.combo_level,
+        });
+    }
     if let Some(r) = s.score.trick_update {
         inbox.last_trick = name_of(&r);
     }
@@ -151,20 +173,56 @@ pub(super) fn ride_events(
     inbox.in_air = air;
 }
 
-pub(super) fn keys(keys: Res<ButtonInput<KeyCode>>, mut inbox: ResMut<Inbox>, ui: Res<GameUiRes>) {
-    if ui.text_focused() {
-        return;
+pub(super) fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut wheel: MessageReader<MouseWheel>,
+    pads: Query<(Entity, &Gamepad)>,
+    level: Option<Res<LevelGame>>,
+    mut inbox: ResMut<Inbox>,
+    ui: Res<GameUiRes>,
+) {
+    use heard::KeyState;
+    let state = |held, pressed, released| KeyState { held, pressed, released };
+    let fe = ui.fe.as_ref();
+    let deaf = ui.text_focused() || fe.is_some_and(|f| f.pads.system_ui);
+    let riding = level.is_some_and(|l| l.takes_input()) && !fe.is_some_and(|f| f.game_pause.paused);
+    let mut now = Vec::new();
+    for &(code, name) in KEYS.iter().chain(heard::LEVEL2_KEYBOARD) {
+        now.push((name, state(keys.pressed(code), keys.just_pressed(code), keys.just_released(code))));
     }
-    for &(code, name) in KEYS {
-        for (down, hit) in [(true, keys.just_pressed(code)), (false, keys.just_released(code))] {
-            if hit {
-                if inbox.keys.len() == MAX_EVENTS {
-                    inbox.keys.pop_front();
-                    inbox.dropped += 1;
-                }
-                inbox.keys.push_back(KeyEvent { key: name, down });
-            }
+    let mut sticks = Vec::new();
+    for (e, pad) in &pads {
+        for &(b, name) in heard::PAD_BUTTONS {
+            now.push((name, state(pad.pressed(b), pad.just_pressed(b), pad.just_released(b))));
         }
+        sticks.push((e, pad.left_stick()));
+    }
+    for &(b, name) in heard::MOUSE_BUTTONS {
+        now.push((name, state(mouse.pressed(b), mouse.just_pressed(b), mouse.just_released(b))));
+    }
+    let (mut lines, mut pixels) = (0.0f32, 0.0f32);
+    for w in wheel.read() {
+        match w.unit {
+            MouseScrollUnit::Line => lines += w.y.round().clamp(-64.0, 64.0),
+            MouseScrollUnit::Pixel => pixels += w.y,
+        }
+    }
+    let inbox = &mut *inbox;
+    inbox.riding = riding;
+    now.extend(inbox.heard.sticks(&sticks));
+    let (queue, dropped) = (&mut inbox.keys, &mut inbox.dropped);
+    let mut push = |key: &'static str, down: bool| {
+        if down && queue.len() >= MAX_EVENTS {
+            *dropped += 1;
+            return false;
+        }
+        queue.push_back(KeyEvent { key, down });
+        true
+    };
+    inbox.heard.step(&now, deaf, riding, &mut push);
+    if !deaf {
+        inbox.heard.wheel(lines, pixels, &mut push);
     }
 }
 
@@ -205,6 +263,7 @@ pub(super) struct FrameView<'w> {
     ride: Option<Res<'w, Ride>>,
     level: Option<Res<'w, LevelGame>>,
     live: Option<Res<'w, crate::shell::live::LiveSession>>,
+    bots: Option<Res<'w, crate::ride::bots::Bots>>,
     #[cfg(feature = "net")]
     poses: Option<Res<'w, ssx_net::client::RemotePoses>>,
     #[cfg(feature = "net")]
@@ -289,19 +348,12 @@ impl FrameView<'_> {
             finished: ride.session.event.result.is_some(),
         };
         let name = feed.map_or_else(String::new, |f| f.rider.clone());
-        f.riders.push(RiderView { key: 0, name, position: s.traj.to_array(), local: Some(local) });
+        f.riders.push(RiderView { key: 0, name, position: s.traj.to_array(), local: Some(local), shown: true });
         if let Some(race) = &ride.session.bots {
-            for (k, b) in race.bots.iter().enumerate().filter(|(_, b)| !b.removed) {
-                let name = feed
-                    .and_then(|f| f.rider_titles.get(&b.request.character))
-                    .map_or_else(|| format!("Rival {}", k + 1), |key| loc.text(key));
-                f.riders.push(RiderView {
-                    key: BOT_KEYS + k as u64,
-                    name,
-                    position: b.position.to_array(),
-                    local: None,
-                });
-            }
+            let bots = self.bots.as_deref();
+            let titles = feed.map(|f| &f.rider_titles);
+            let name = |b: &Bot| leaderboard_key(b, titles).map(|key| loc.text(key));
+            f.riders.extend(racer_riders(race, name, |k| bots.is_some_and(|v| v.drawn_racer(race, k))));
         }
         #[cfg(feature = "net")]
         if seen == Seen::Session
@@ -310,22 +362,19 @@ impl FrameView<'_> {
             let own = roster.own.map(|(r, _)| r);
             for (rider, p) in &roster.players {
                 let Some(pose) = poses.riders.get(rider).filter(|_| Some(*rider) != own) else { continue };
+                let shown = self.bots.as_deref().is_some_and(|b| b.live.drawn_rider(rider.0));
                 f.riders.push(RiderView {
                     key: ssx_script::host::game::SESSION_KEYS + u64::from(rider.0),
                     name: p.name.clone(),
                     position: pose.pose.block().trajectory_position,
                     local: None,
+                    shown,
                 });
             }
         }
-        if let Some(feed) = feed {
-            for g in feed.ghosts.iter().flatten() {
-                let key = GHOST_KEYS | (g.id & 0xFFFF_FFFF);
-                if !f.riders.iter().any(|r| r.key == key) {
-                    f.riders.push(RiderView { key, name: g.name.clone(), position: g.position, local: None });
-                }
-            }
-        }
+        let ghosts = feed.and_then(|f| f.ghosts.as_deref());
+        f.riders.extend(hud_ghost_riders(ride.session.bots.is_some(), ghosts));
+        state.follow_shown(|key| f.riders.iter().any(|r| r.key == key && r.shown));
         let e = &ride.session.event;
         let state_name = if e.result.is_some() {
             "results"
@@ -353,6 +402,44 @@ impl FrameView<'_> {
         }
         f
     }
+}
+
+fn leaderboard_key<'a>(b: &Bot, titles: Option<&'a std::collections::BTreeMap<u32, String>>) -> Option<&'a str> {
+    let titles = titles?;
+    match b.request.name {
+        RacerName::Text(key) if b.request.identity_kind() != 1 => Some(key),
+        _ => titles.get(&b.request.character).map(String::as_str),
+    }
+}
+
+fn racer_riders(
+    race: &BotRace,
+    mut name: impl FnMut(&Bot) -> Option<String>,
+    drawn: impl Fn(usize) -> bool,
+) -> Vec<RiderView> {
+    race.bots
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| !b.removed)
+        .map(|(k, b)| RiderView {
+            key: BOT_KEYS + k as u64,
+            name: name(b).unwrap_or_else(|| format!("Rival {}", k + 1)),
+            position: b.position.to_array(),
+            local: None,
+            shown: drawn(k),
+        })
+        .collect()
+}
+
+fn hud_ghost_riders(racers: bool, ghosts: Option<&[Ghost]>) -> Vec<RiderView> {
+    let mut out: Vec<RiderView> = Vec::new();
+    for g in ghosts.filter(|_| !racers).into_iter().flatten() {
+        let key = GHOST_KEYS | (g.id & 0xFFFF_FFFF);
+        if !out.iter().any(|r| r.key == key) {
+            out.push(RiderView { key, name: g.name.clone(), position: g.position, local: None, shown: true });
+        }
+    }
+    out
 }
 
 fn level_marker(m: &crate::ride::MapMarker) -> ssx_script::host::game::LevelMarker {

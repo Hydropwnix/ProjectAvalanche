@@ -6,6 +6,8 @@ use ssx_content::{ContentHash, ContentId, Kind};
 
 use super::textures::{DiscTextures, decode_path};
 
+pub mod track;
+
 pub const EXPORTS_FILE: &str = "exports.tsv";
 const HEADER: &str = "blake3\tsize\tid\tfile\n";
 

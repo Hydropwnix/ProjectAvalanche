@@ -4,8 +4,7 @@ use ssx_content::manifest::Declarations;
 
 use super::{Ty, records_at, specs_for};
 use crate::host::Side;
-use crate::host::events::HOST_EVENTS;
-use crate::host::game::keys::BINDABLE;
+use crate::host::game::keys::{BINDABLE, BINDABLE_2, keys_at};
 
 pub const HANDLE_TYPES: [&str; 3] = ["Element", "Timer", "LatentHandle"];
 
@@ -34,10 +33,14 @@ pub fn type_text(ty: &Ty) -> String {
     }
 }
 
+fn bindable_keys(options: &[&str]) -> bool {
+    options == BINDABLE || options == BINDABLE_2
+}
+
 fn named_text(ty: &Ty) -> String {
     match ty {
-        Ty::Enum(options) if *options == BINDABLE => "BindableKey".into(),
-        Ty::Opt(inner @ Ty::Enum(options)) if *options == BINDABLE => format!("{}?", named_text(inner)),
+        Ty::Enum(options) if bindable_keys(options) => "BindableKey".into(),
+        Ty::Opt(inner @ Ty::Enum(options)) if bindable_keys(options) => format!("{}?", named_text(inner)),
         other => type_text(other),
     }
 }
@@ -48,7 +51,7 @@ fn handler_alias(event: &str) -> String {
 }
 
 fn host_events(side: Side, api: u32) -> impl Iterator<Item = &'static crate::host::events::HostEvent> {
-    HOST_EVENTS.iter().filter(move |e| e.side.has(side) && e.api <= api)
+    crate::host::events::host_events_at(side, api)
 }
 
 fn add_event_handler(side: Side, api: u32) -> String {
@@ -102,7 +105,7 @@ pub fn generate_for(side: Side, api: u32, grants: &Declarations) -> String {
     }
     out.push_str("export type NetValue = nil | boolean | number | string | Element | { [any]: any }\n");
     if side == Side::Client {
-        let _ = writeln!(out, "export type BindableKey = {}", type_text(&Ty::Enum(BINDABLE)));
+        let _ = writeln!(out, "export type BindableKey = {}", type_text(&Ty::Enum(keys_at(api))));
     }
     for (name, fields) in records_at(api) {
         let fs: Vec<String> = fields.iter().map(|(f, t)| format!("{f}: {}", named_text(t))).collect();
@@ -156,7 +159,7 @@ fn handles(out: &mut String, all: &[&super::Spec]) {
         .iter()
         .flat_map(|s| s.returns.iter())
         .filter_map(|t| match t {
-            Ty::Handle(name) => Some(*name),
+            Ty::Handle(name) | Ty::Opt(Ty::Handle(name)) => Some(*name),
             _ => None,
         })
         .collect();
@@ -193,4 +196,12 @@ fn libraries(out: &mut String, all: &[&super::Spec]) {
 
 pub fn file_name(side: Side, api: u32) -> String {
     format!("ssx-api{api}-{}.d.luau", side.name())
+}
+
+pub fn view_file_name(api: u32) -> String {
+    format!("ssx-api{api}-client-view.d.luau")
+}
+
+pub fn generate_view(api: u32) -> String {
+    generate_for(Side::Client, api, &Declarations { view: true, ..Declarations::NONE })
 }

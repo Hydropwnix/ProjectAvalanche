@@ -129,6 +129,8 @@ mod tests {
                 peak: 0,
                 range: 0,
                 ghost_drop: false,
+                deadly_descent: false,
+                rivals: Vec::new(),
             },
         );
         let screen = ExploreList::build(&profile, DROP);

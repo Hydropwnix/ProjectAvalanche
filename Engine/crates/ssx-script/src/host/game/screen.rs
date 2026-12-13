@@ -20,6 +20,21 @@ pub const MAX_PATH: usize = ssx_content::ui::anchor::MAX_PATH_BYTES;
 pub const MAX_NAME: usize = 128;
 pub const MAX_REASON: usize = 256;
 
+// PORT(choice): a package makes one `screen.open` a frame (an open changes the screen, and the game refuses the next
+// until the screens are still: `ssx_ui::game::fe::revived::plan`); the event and back names are the flow files'
+// (`ssx_content::ui::flow::caps::NAME`, 128 bytes), the error text at most 1 024 bytes (the game keeps 256 characters
+// of it); the console opened none of these screens.
+pub const OPENS_PER_FRAME: usize = 1;
+pub const MAX_EVENT: usize = ssx_content::ui::flow::caps::NAME;
+pub const MAX_MESSAGE: usize = 1024;
+
+// PORT(choice): a package has at most 4 placements that take the pointer (`screen.place`'s `input`; of its 16), the
+// pointer is taken by one placement at a time (the topmost drawn under it), and each such placement gets at most one
+// `onClientPlacementInput` a frame (a frame's notches or drag movement summed, within ±`MAX_INPUT_DELTA`); the
+// console had no pointer and no packages.
+pub const MAX_INPUT_PLACES: usize = 4;
+pub const MAX_INPUT_DELTA: f64 = 1.0e4;
+
 pub type AnchorKey = (String, String);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,12 +65,77 @@ pub struct CallDone {
     pub reason: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenOrder {
+    pub package: String,
+    pub id: u64,
+    pub event: String,
+    pub back: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenDone {
+    pub package: String,
+    pub id: u64,
+    pub ok: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    Wheel,
+    Drag,
+}
+
+impl InputKind {
+    pub const NAMES: &[&str] = &["wheel", "drag"];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            InputKind::Wheel => "wheel",
+            InputKind::Drag => "drag",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+}
+
+impl PointerButton {
+    pub const NAMES: &[&str] = &["left", "right", "middle"];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PointerButton::Left => "left",
+            PointerButton::Right => "right",
+            PointerButton::Middle => "middle",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacementInput {
+    pub package: String,
+    pub id: u64,
+    pub kind: InputKind,
+    pub dx: f64,
+    pub dy: f64,
+    pub button: Option<PointerButton>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ScreenFrame {
     pub movies: Vec<(String, String)>,
     pub anchors: Vec<(AnchorKey, Result<AnchorView, String>)>,
     pub calls: Vec<MovieCallView>,
     pub results: Vec<CallDone>,
+    pub opened: Vec<OpenDone>,
+    pub inputs: Vec<PlacementInput>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +150,8 @@ pub struct CallOrder {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedDraws {
     pub package: String,
+    pub id: u64,
+    pub input: bool,
     pub anchor: AnchorKey,
     pub size: [f32; 2],
     pub draws: Vec<Draw>,
@@ -80,6 +162,7 @@ pub struct ScreenOrders {
     pub read: Vec<AnchorKey>,
     pub calls: Vec<CallOrder>,
     pub placed: Vec<PlacedDraws>,
+    pub opens: Vec<OpenOrder>,
 }
 
 #[derive(Clone)]
@@ -87,6 +170,7 @@ pub(crate) struct Place {
     pub package: String,
     pub anchor: AnchorKey,
     pub draw: Callback,
+    pub input: bool,
 }
 
 #[derive(Default)]
@@ -96,6 +180,7 @@ pub struct ScreenState {
     pub(crate) places: BTreeMap<u64, Place>,
     reads: BTreeMap<String, usize>,
     calls: BTreeMap<String, usize>,
+    opens: BTreeMap<String, usize>,
     pub(crate) last: BTreeMap<AnchorKey, Result<AnchorView, String>>,
     waiting_calls: VecDeque<MovieCallView>,
     waiting_results: VecDeque<CallDone>,
@@ -171,12 +256,22 @@ impl ScreenState {
         self.watches.get_mut(package).is_some_and(|s| s.remove(key))
     }
 
-    pub(crate) fn place(&mut self, package: &str, anchor: AnchorKey, draw: Callback) -> Result<u64, String> {
-        if self.places.values().filter(|p| p.package == package).count() >= MAX_PLACES {
+    pub(crate) fn place(
+        &mut self,
+        package: &str,
+        anchor: AnchorKey,
+        draw: Callback,
+        input: bool,
+    ) -> Result<u64, String> {
+        let own: Vec<&Place> = self.places.values().filter(|p| p.package == package).collect();
+        if own.len() >= MAX_PLACES {
             return Err(format!("more than {MAX_PLACES} placements of one package"));
         }
+        if input && own.iter().filter(|p| p.input).count() >= MAX_INPUT_PLACES {
+            return Err(format!("more than {MAX_INPUT_PLACES} placements that take the pointer of one package"));
+        }
         let id = self.next();
-        self.places.insert(id, Place { package: package.to_string(), anchor, draw });
+        self.places.insert(id, Place { package: package.to_string(), anchor, draw, input });
         Ok(id)
     }
 
@@ -210,6 +305,30 @@ impl ScreenState {
         Ok(id)
     }
 
+    pub(crate) fn open(
+        &mut self,
+        orders: &mut ScreenOrders,
+        package: &str,
+        event: &str,
+        back: Option<&str>,
+        message: Option<&str>,
+    ) -> Result<u64, String> {
+        let n = self.opens.entry(package.to_string()).or_default();
+        *n += 1;
+        if *n > OPENS_PER_FRAME {
+            return Err(format!("more than {OPENS_PER_FRAME} screen opens in one frame"));
+        }
+        let id = self.next();
+        orders.opens.push(OpenOrder {
+            package: package.into(),
+            id,
+            event: event.into(),
+            back: back.map(str::to_string),
+            message: message.map(str::to_string),
+        });
+        Ok(id)
+    }
+
     fn wanted(&self) -> Vec<AnchorKey> {
         let watched = self.watches.values().flatten().cloned();
         let placed = self.places.values().map(|p| p.anchor.clone());
@@ -225,6 +344,17 @@ pub(crate) fn package_stopped(g: &mut GameState, name: &str) {
     s.waiting_results.retain(|c| c.package != name);
     g.orders.screen_ui.calls.retain(|c| c.package != name);
     g.orders.screen_ui.placed.retain(|c| c.package != name);
+    g.orders.screen_ui.opens.retain(|c| c.package != name);
+}
+
+fn placement_inputs(s: &ScreenState, got: Vec<PlacementInput>) -> Vec<PlacementInput> {
+    let mut seen = BTreeSet::new();
+    let bound = |v: f64| if v.is_finite() { v.clamp(-MAX_INPUT_DELTA, MAX_INPUT_DELTA) } else { 0.0 };
+    got.into_iter()
+        .filter(|i| s.places.get(&i.id).is_some_and(|p| p.input && p.package == i.package))
+        .filter(|i| seen.insert(i.id))
+        .map(|i| PlacementInput { dx: bound(i.dx), dy: bound(i.dy), ..i })
+        .collect()
 }
 
 type Change = (Vec<String>, AnchorKey, Result<AnchorView, String>);
@@ -244,8 +374,11 @@ impl crate::host::ScriptHost {
     }
 
     pub(crate) fn screen_events(&self) {
-        let (calls, results, changes) = {
+        let (calls, results, changes, opened, inputs) = {
             let mut w = self.shared.lock();
+            let got = std::mem::take(&mut w.game.frame.screen_ui.inputs);
+            let inputs = placement_inputs(&w.game.screen_ui, got);
+            let opened = std::mem::take(&mut w.game.frame.screen_ui.opened);
             let f = std::mem::take(&mut w.game.frame.screen_ui.calls);
             let r = std::mem::take(&mut w.game.frame.screen_ui.results);
             let anchors = std::mem::take(&mut w.game.frame.screen_ui.anchors);
@@ -283,8 +416,16 @@ impl crate::host::ScriptHost {
             let calls: Vec<MovieCallView> = s.waiting_calls.drain(..n).collect();
             let n = s.waiting_results.len().min(RAISED_PER_FRAME);
             let results: Vec<CallDone> = s.waiting_results.drain(..n).collect();
-            (calls, results, changes)
+            (calls, results, changes, opened, inputs)
         };
+        for o in opened {
+            let reason = o.reason.as_deref().map_or(NetValue::Nil, text);
+            self.screen_raise(
+                &o.package,
+                "onClientScreenOpened",
+                &[NetValue::Number(o.id as f64), NetValue::Bool(o.ok), reason],
+            );
+        }
         for c in calls {
             let mut args = vec![text(&c.movie), text(&c.name)];
             args.extend(c.args);
@@ -294,6 +435,17 @@ impl crate::host::ScriptHost {
             let reason = r.reason.as_deref().map_or(NetValue::Nil, text);
             let args = [NetValue::Number(r.id as f64), NetValue::Bool(r.ok), r.value, reason];
             self.screen_raise(&r.package, "onClientMovieResult", &args);
+        }
+        for i in inputs {
+            let button = i.button.map_or(NetValue::Nil, |b| text(b.name()));
+            let args = [
+                NetValue::Number(i.id as f64),
+                NetValue::Number(i.dx),
+                NetValue::Number(i.dy),
+                text(i.kind.name()),
+                button,
+            ];
+            self.screen_raise(&i.package, "onClientPlacementInput", &args);
         }
         for (who, (movie, path), state) in changes {
             let (value, reason) = match &state {
@@ -314,19 +466,20 @@ impl crate::host::ScriptHost {
         w.game.orders.screen_ui.read = read;
         w.game.screen_ui.reads.clear();
         w.game.screen_ui.calls.clear();
+        w.game.screen_ui.opens.clear();
     }
 
     fn screen_places(&self) {
-        let places: Vec<(Place, AnchorView)> = {
+        let places: Vec<(u64, Place, AnchorView)> = {
             let w = self.shared.lock();
             let s = &w.game.screen_ui;
             let shown = |p: &Place| match s.last.get(&p.anchor) {
                 Some(Ok(a)) if a.visible && a.stage[2] > 0.0 && a.stage[3] > 0.0 => Some(a.clone()),
                 _ => None,
             };
-            s.places.values().filter_map(|p| shown(p).map(|a| (p.clone(), a))).collect()
+            s.places.iter().filter_map(|(id, p)| shown(p).map(|a| (*id, p.clone(), a))).collect()
         };
-        for (p, a) in places {
+        for (id, p, a) in places {
             if self.screen_over_bound() {
                 self.shared.lock().game.skipped += 1;
                 continue;
@@ -346,7 +499,8 @@ impl crate::host::ScriptHost {
             let (own, others): (Vec<_>, Vec<_>) = made.into_iter().partition(|(pk, _)| *pk == p.package);
             d.items.extend(others);
             let draws = own.into_iter().map(|(_, draw)| draw).collect();
-            w.game.orders.screen_ui.placed.push(PlacedDraws { package: p.package, anchor: p.anchor, size, draws });
+            let placed = PlacedDraws { package: p.package, id, input: p.input, anchor: p.anchor, size, draws };
+            w.game.orders.screen_ui.placed.push(placed);
         }
     }
 }

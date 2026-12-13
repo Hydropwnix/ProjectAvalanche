@@ -20,10 +20,17 @@ pub struct MapFacts {
     pub base_ge_drop: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GhostFacts {
     pub hash: ssx_content::ContentHash,
+    pub first: [f32; 3],
 }
+
+// PORT(choice): a package replay racing on a disc ge_drop starts its run at most 33.18 m from the start slot its row
+// names: the disc's 710 rival rows start 1.37 to 33.18 m from theirs (newzeal0903's ghost 517221778 the farthest,
+// median 11.5 m; round modevents2's measure of every row's first POSI sample against its slot). The console's rivals
+// are the disc's and the DLC's.
+pub const MAX_FIRST_SAMPLE_FROM_SLOT: f32 = 33.18;
 
 const STARTING_IDX: usize = 0;
 const GHOST_ID: usize = 1;
@@ -77,7 +84,7 @@ pub fn end_position_ok(row: &[i64]) -> bool {
     })
 }
 
-pub fn start_slots_refused(event: &toml::Table, starts: usize, map: &ContentId) -> Vec<(String, String)> {
+pub fn start_slots_refused(event: &toml::Table, starts: usize, what: &str) -> Vec<(String, String)> {
     let Some(rivals) = event.get("rivals").and_then(toml::Value::as_table) else { return Vec::new() };
     let col = ef::RIVAL_COLUMNS[STARTING_IDX];
     let cell = |row: &toml::Value| row.as_table().and_then(|t| t.get(col)).and_then(toml::Value::as_integer);
@@ -87,9 +94,9 @@ pub fn start_slots_refused(event: &toml::Table, starts: usize, map: &ContentId) 
         .filter(|&(_, i)| usize::try_from(i).is_ok_and(|i| i >= starts) || i < 0)
         .map(|(k, i)| {
             let why = match starts {
-                0 => format!("{i}: the map {map} has no start slot (no spawn) for a rival"),
-                1 => format!("{i}: the map {map} has 1 start slot (0), so its rivals start in slot 0"),
-                n => format!("{i}: the map {map} has {n} start slots (0…{}), its spawns", n - 1),
+                0 => format!("{i}: {what} has no start slot for a rival"),
+                1 => format!("{i}: {what} has 1 start slot (0), so its rivals start in slot 0"),
+                n => format!("{i}: {what} has {n} start slots (0…{})", n - 1),
             };
             (format!("rivals.{k}.{col}"), why)
         })
@@ -175,7 +182,9 @@ pub fn map_facts(content: &crate::content::GameContent, map: &ssx_content::map::
 
 pub fn ghost_facts_of(file: &ssx_formats::ghost::GhostFile) -> Result<GhostFacts, String> {
     let image = file.write().map_err(|e| e.to_string())?;
-    Ok(GhostFacts { hash: ssx_content::ContentHash::of(&image) })
+    let replay = crate::ghosts::GhostReplay::from_file(0, file).map_err(|e| format!("{e:#}"))?;
+    let first = *replay.positions.first().ok_or("the replay has no position sample")?;
+    Ok(GhostFacts { hash: ssx_content::ContentHash::of(&image), first })
 }
 
 #[cfg(test)]

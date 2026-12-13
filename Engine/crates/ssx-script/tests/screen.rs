@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use ssx_content::manifest::{Files, Scripts};
 use ssx_script::Limits;
-use ssx_script::host::game::screen::{AnchorView, CallDone, MovieCallView, ScreenFrame};
+use ssx_script::host::game::screen::{
+    AnchorView, CallDone, InputKind, MovieCallView, OpenDone, PlacementInput, PointerButton, ScreenFrame,
+};
 use ssx_script::host::game::{Draw, FrameReport, GameFrame};
 use ssx_script::host::package::PackageScripts;
 use ssx_script::host::{HostConfig, ScriptHost, Side};
@@ -202,4 +204,108 @@ fn a_hostile_package_meets_its_caps() {
     assert_eq!(h.running(), ["pkg"]);
     assert!(h.stop("pkg", "test"));
     assert!(frame(&h, 2, ScreenFrame::default()).orders.screen_ui.read.is_empty());
+}
+
+const OPEN_LISTEN: &str =
+    "addEventHandler('onClientScreenOpened', root, function(id, ok, why) print('opened', id, ok, why) end)";
+
+#[test]
+fn an_open_is_ordered_and_its_outcome_raised() {
+    let h = host();
+    let src = format!(
+        "{OPEN_LISTEN} local sent = false addEventHandler('onClientRender', root, function() \
+          if sent then return end sent = true \
+          print('qt', screen.open('go_to_quicktrack', {{ back = 'pkg:leave' }})) \
+          print('again', screen.open('go_to_error_screen', {{ message = 'x' }})) \
+          print('theirs', screen.open('other:open')) \
+          print('back', screen.open('go_to_quicktrack', {{ back = 'go_to_menu' }})) \
+          print('name', screen.open('no such event')) end)"
+    );
+    h.start(package("pkg", &src)).unwrap();
+    h.start(package("other", OPEN_LISTEN)).unwrap();
+    let r = frame(&h, 1, ScreenFrame::default());
+    assert_eq!(
+        out(&h, "pkg"),
+        [
+            "qt\t1\tnil",
+            "again\tnil\tmore than 1 screen opens in one frame",
+            "theirs\tnil\tother:open is no nav event of the disc's or the package's",
+            "back\tnil\tthe back event go_to_menu is not one of the package's own",
+            "name\tnil\tno such event is no nav event of the disc's or the package's",
+        ]
+    );
+    let o = &r.orders.screen_ui.opens;
+    assert_eq!(o.len(), 1);
+    assert_eq!((o[0].package.as_str(), o[0].id, o[0].event.as_str()), ("pkg", 1, "go_to_quicktrack"));
+    assert_eq!((o[0].back.as_deref(), o[0].message.as_deref()), (Some("pkg:leave"), None));
+    let done =
+        OpenDone { package: "pkg".into(), id: 1, ok: false, reason: Some("no screen shown now takes it".into()) };
+    let r = frame(&h, 2, ScreenFrame { opened: vec![done], ..ScreenFrame::default() });
+    assert!(r.orders.screen_ui.opens.is_empty());
+    assert_eq!(out(&h, "pkg"), ["opened\t1\tfalse\tno screen shown now takes it"]);
+    assert!(out(&h, "other").is_empty(), "another package's open");
+}
+
+#[test]
+fn an_open_is_refused_in_a_network_session() {
+    let h = host();
+    let src = "local sent = false addEventHandler('onClientRender', root, function() \
+          if sent then return end sent = true print('qt', screen.open('go_to_quicktrack')) end)";
+    h.start(package("pkg", src)).unwrap();
+    let shell = ssx_script::host::game::state::ShellView { session: true, ..Default::default() };
+    let r = h.frame(GameFrame { now: Duration::from_millis(16), shell, ..GameFrame::default() }).unwrap();
+    assert_eq!(out(&h, "pkg"), ["qt\tnil\ta network session runs"]);
+    assert!(r.orders.screen_ui.opens.is_empty());
+}
+
+fn input(package: &str, id: u64, kind: InputKind, dx: f64, dy: f64, button: Option<PointerButton>) -> PlacementInput {
+    PlacementInput { package: package.into(), id, kind, dx, dy, button }
+}
+
+#[test]
+fn a_placement_that_takes_the_pointer_hears_the_wheel_and_drags() {
+    let h = host();
+    let listen = "addEventHandler('onClientPlacementInput', root, function(id, dx, dy, kind, button) \
+                    print('input', id, dx, dy, kind, button) end)";
+    let src = format!(
+        "{listen} \
+         local function box(w, h) draw.rect(0, 0, w, h, 0xFF000000) end \
+         for i = 1, 6 do local id, why = screen.place('{EQUIPMENT}', 'p' .. i, box, {{ input = true }}) \
+           print('place', i, id, why) end \
+         print('plain', screen.place('{EQUIPMENT}', 'q', box), screen.place('{EQUIPMENT}', 'r', box, {{ input = false }})) \
+         print('bad', pcall(screen.place, '{EQUIPMENT}', 's', box, {{ input = 1 }}))"
+    );
+    h.start(package("pkg", &src)).unwrap();
+    h.start(package("other", listen)).unwrap();
+    let lines = out(&h, "pkg");
+    assert_eq!(lines[..4], ["place\t1\t1\tnil", "place\t2\t2\tnil", "place\t3\t3\tnil", "place\t4\t4\tnil"]);
+    let past = "\tnil\tmore than 4 placements that take the pointer of one package";
+    assert_eq!(lines[4..6], [format!("place\t5{past}"), format!("place\t6{past}")]);
+    assert_eq!(lines[6], "plain\t5\t6\tnil");
+    assert!(lines[7].starts_with("bad\tfalse") && lines[7].contains("input"), "{lines:?}");
+    let key = |p: &str| (EQUIPMENT.to_string(), p.to_string());
+    let anchors = vec![(key("p1"), Ok(anchor(400.0, 1))), (key("q"), Ok(anchor(200.0, 1)))];
+    let r = frame(&h, 1, ScreenFrame { anchors, ..ScreenFrame::default() });
+    let placed: Vec<(u64, bool, &str)> =
+        r.orders.screen_ui.placed.iter().map(|p| (p.id, p.input, p.anchor.1.as_str())).collect();
+    assert_eq!(placed, [(1, true, "p1"), (5, false, "q")]);
+    let inputs = vec![
+        input("pkg", 1, InputKind::Wheel, 0.0, 3.0, None),
+        input("pkg", 1, InputKind::Drag, 5.0, 5.0, Some(PointerButton::Left)),
+        input("pkg", 2, InputKind::Drag, 1.0e9, f64::NAN, Some(PointerButton::Right)),
+        input("pkg", 5, InputKind::Wheel, 0.0, 1.0, None),
+        input("other", 3, InputKind::Wheel, 0.0, 1.0, None),
+        input("pkg", 99, InputKind::Wheel, 0.0, 1.0, None),
+    ];
+    frame(&h, 2, ScreenFrame { inputs, ..ScreenFrame::default() });
+    assert_eq!(out(&h, "pkg"), ["input\t1\t0\t3\twheel\tnil", "input\t2\t10000\t0\tdrag\tright"]);
+    assert!(out(&h, "other").is_empty());
+    assert!(h.stop("pkg", "test"));
+    let gone = vec![input("pkg", 1, InputKind::Wheel, 0.0, 1.0, None)];
+    let r = frame(
+        &h,
+        3,
+        ScreenFrame { inputs: gone, anchors: vec![(key("p1"), Ok(anchor(400.0, 1)))], ..ScreenFrame::default() },
+    );
+    assert!(r.orders.screen_ui.placed.is_empty() && out(&h, "other").is_empty());
 }

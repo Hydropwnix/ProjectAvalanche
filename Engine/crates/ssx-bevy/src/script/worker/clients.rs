@@ -29,7 +29,6 @@ impl Worker {
             self.end_local("a network session begins");
         }
         self.drain_net();
-        let was_session = self.in_session();
         let dropped = std::mem::take(&mut self.dropped);
         if dropped > 0 {
             self.note(
@@ -73,7 +72,7 @@ impl Worker {
                 self.hold_clients(p.reason());
             }
         }
-        self.regrant(was_session);
+        self.regrant();
         self.release_held_off();
         self.refresh();
         self.collect();

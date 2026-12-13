@@ -21,11 +21,11 @@ impl RiderGraph {
         if pose.len() != self.rig.nodes.len() {
             return;
         }
-        let m = model_matrix(&self.rig, pose, hips);
-        let h = model_matrix(&self.rig, pose, head)[3];
+        let h = ssx_assets::anim_rigops::world(&self.rig, pose, head).t;
+        let q = ssx_assets::anim_rigops::world(&self.rig, pose, hips).q;
         let head_up = Vec3::new(h[0], h[1], h[2]).normalize_or_zero().dot(self.traj_rotation * Vec3::Y);
-        let axis = |r: usize| Vec3::new(m[r][0], m[r][1], m[r][2]).normalize_or_zero();
-        let (x, y, z) = (axis(0), axis(1), axis(2));
+        let axis = |a: [f32; 4]| Vec3::from_slice(&ssx_assets::rigamate::rotate(q, a)[..3]);
+        let (x, y, z) = (axis([1.0, 0.0, 0.0, 0.0]), axis([0.0, 1.0, 0.0, 0.0]), axis([0.0, 0.0, 1.0, 0.0]));
         let axes = [y, -y, -x, x, z, -z];
         let vh_n = vh.normalize_or_zero();
         let (mut start, mut best) = (0usize, f32::MIN_POSITIVE);

@@ -1,4 +1,3 @@
-pub mod book;
 pub(crate) mod call;
 pub(crate) mod elements;
 pub(crate) mod events;
@@ -11,9 +10,11 @@ pub mod monitor;
 pub(crate) mod ops;
 pub mod outbox;
 pub mod package;
+pub(crate) mod storage;
+pub use self::storage::{StoreFile, succession as store_succession};
+pub mod book;
 pub mod server;
 pub mod settings;
-pub(crate) mod storage;
 mod tick;
 #[cfg(feature = "wire")]
 pub mod wire;
@@ -191,6 +192,7 @@ impl ScriptHost {
                 }
             }
         };
+        let server = side == Side::Client && self.shared.lock().game.files.is_server(&name);
         let ctx = crate::api::Ctx {
             shared: Arc::downgrade(&self.shared),
             package: name.clone(),
@@ -198,6 +200,7 @@ impl ScriptHost {
             root,
             api: pkg.api,
             grants: pkg.grants.clone(),
+            server,
         };
         let b = limits.budgets;
         let vm_limits = Limits { call: b.call, call_backstop: b.call_backstop, memory: b.memory };
@@ -254,7 +257,9 @@ impl ScriptHost {
             p.page = pkg.settings_ui.clone();
             (p.title, p.about) = (pkg.title.clone(), pkg.about.clone());
             w.packages.insert(name.clone(), p);
-            let images = side == Side::Client && pkg.grants.files.contains(&ssx_content::user::FileKind::Image);
+            use ssx_content::user::FileKind;
+            let drawn = |k: &FileKind| matches!(k, FileKind::Image | FileKind::Movie);
+            let images = side == Side::Client && pkg.grants.files.iter().any(drawn);
             w.game.views.set_user_images(&name, images);
             w.game.look.started(&name, pkg.shaders.clone());
             server::rights::resolve(&mut w, &name);
@@ -570,6 +575,15 @@ fn music_order_of(o: &game::state::MusicOrder, package: &str) -> bool {
 fn clean_up(w: &mut World, side: Side, name: &str) {
     w.events.remove_package(name);
     server::joins::package_stopped(&mut w.server.joins, name);
+    if side == Side::Server {
+        let s = &mut w.server;
+        s.orders.world.retain(|o| o.package != name);
+        let in_scene = s.frame.instances.iter().any(|i| i.scene.iter().any(|(_, p)| p == name));
+        if in_scene || !s.world.made_by(name).is_empty() {
+            s.orders.withdrawn.push(name.to_string());
+        }
+        s.world.package_stopped(name);
+    }
     w.game.binds.retain(|b| b.package != name);
     w.game.hud_at.remove(name);
     w.game.views.package_stopped(name);
@@ -581,11 +595,17 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
         w.game.orders.music_player.push(game::state::MusicOrder::Stop { package: name.to_string(), fade: 0.0 });
     }
     w.game.orders.menu_sounds.retain(|(p, _)| p != name);
+    if w.game.level2.front.as_deref() == Some(name) {
+        w.game.level2.front = None;
+    }
+    w.game.level2.song_card.remove(name);
+    w.game.level2.menu_keys.remove(name);
     w.game.ui.forget(name);
     game::screen::package_stopped(&mut w.game, name);
     game::career::package_stopped(&mut w.game, name);
     game::files::package_stopped(w, name);
     game::look::package_stopped(w, name);
+    w.game.places.package_stopped(name);
     let timers: Vec<(std::time::Duration, u64)> =
         w.timers.due.iter().filter(|(_, t)| t.package == name).map(|(k, _)| *k).collect();
     for k in timers {

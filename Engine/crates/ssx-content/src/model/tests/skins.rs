@@ -5,7 +5,7 @@ fn translate(y: f32) -> RowMatrix {
     [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, y, 0.0, 1.0]]
 }
 
-fn skinned(joints: [[u16; 4]; 3], weights: [[f32; 4]; 3]) -> (Value, Vec<u8>) {
+pub(super) fn skinned(joints: [[u16; 4]; 3], weights: [[f32; 4]; 3]) -> (Value, Vec<u8>) {
     let (mut doc, mut bin) = triangle();
     let at_joints = bin.len();
     bin.extend(joints.iter().flatten().flat_map(|j| j.to_le_bytes()));
@@ -37,8 +37,8 @@ fn skinned(joints: [[u16; 4]; 3], weights: [[f32; 4]; 3]) -> (Value, Vec<u8>) {
     (doc, bin)
 }
 
-const HALF: [[f32; 4]; 3] = [[0.5, 0.5, 0.0, 0.0]; 3];
-const PAIR: [[u16; 4]; 3] = [[0, 1, 0, 0]; 3];
+pub(super) const HALF: [[f32; 4]; 3] = [[0.5, 0.5, 0.0, 0.0]; 3];
+pub(super) const PAIR: [[u16; 4]; 3] = [[0, 1, 0, 0]; 3];
 
 fn decode_skinned(doc: &Value, bin: &[u8]) -> Result<Model, ModelError> {
     decode_file("models/m.glb", &pack(doc, bin), &(), &Limits::skinned())

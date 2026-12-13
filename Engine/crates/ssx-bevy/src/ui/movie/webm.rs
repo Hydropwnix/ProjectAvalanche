@@ -65,6 +65,23 @@ impl WebmMovie {
         Self::shown(started, None, TextureFormat::Rgba8Unorm, images)
     }
 
+    pub fn start_silent(fmv: &Fmv, content: &GameContent, looping: bool) -> Result<Started> {
+        let Fmv::Package { id, source, .. } = fmv else { anyhow::bail!("not a package movie") };
+        let (file, len) = content.open_fmv(fmv).map_err(anyhow::Error::msg)?;
+        let (limits, threads) = (Limits::default(), decoder_threads());
+        let play = if looping {
+            Playback::start_looping(file, len, &limits, threads)
+        } else {
+            Playback::start(file, len, &limits, threads, Arc::new(Silent))
+        }
+        .map_err(anyhow::Error::msg)?;
+        Ok(Started { play, id: id.clone(), source: source.clone() })
+    }
+
+    pub fn silent(started: Started, images: &mut Assets<Image>) -> Self {
+        Self::shown(started, None, TextureFormat::Rgba8UnormSrgb, images)
+    }
+
     fn shown(
         started: Started,
         audio: Option<Arc<MovieAudio>>,

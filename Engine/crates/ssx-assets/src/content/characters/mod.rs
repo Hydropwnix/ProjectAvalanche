@@ -7,6 +7,7 @@ pub mod look;
 pub mod ride;
 pub mod skeleton;
 mod voice;
+pub mod wear;
 
 use std::sync::{Arc, OnceLock};
 
@@ -81,6 +82,11 @@ impl GameContent {
                 }
             })
             .clone()
+    }
+
+    pub fn disc_character_ids(&self) -> Result<Vec<ContentId>, String> {
+        let ids = super::records::character_ids(self.big_root()).map_err(|e| format!("{e:#}"))?;
+        Ok(ids.into_keys().collect())
     }
 
     pub fn disc_riders_ready(&self) -> Option<Arc<DiscRiders>> {
@@ -177,21 +183,26 @@ impl GameContent {
         Err(last)
     }
 
-    pub fn package_item_keys(&self) -> std::collections::BTreeMap<u32, ContentId> {
+    pub fn package_item_keys(&self, keys: &[u32]) -> std::collections::BTreeMap<u32, ContentId> {
         let mut out = std::collections::BTreeMap::new();
-        if !self.provides_riders() {
+        if !self.provides_riders() || keys.is_empty() {
             return out;
         }
         for kind in [Kind::Gear, Kind::Board] {
             for id in self.added(kind) {
-                out.insert(career::content_key(&id), id.clone());
-                out.insert(career::pants_key(&id), id);
+                for key in [career::content_key(&id), career::pants_key(&id)] {
+                    if keys.contains(&key) {
+                        out.insert(key, id.clone());
+                    }
+                }
             }
         }
         if let Some(disc) = self.disc_riders() {
-            for (&key, id) in &disc.looks {
-                if !self.look_sources(id).is_empty() {
-                    out.insert(key, id.clone());
+            for key in keys {
+                if let Some(id) = disc.looks.get(key)
+                    && !self.look_sources(id).is_empty()
+                {
+                    out.insert(*key, id.clone());
                 }
             }
         }

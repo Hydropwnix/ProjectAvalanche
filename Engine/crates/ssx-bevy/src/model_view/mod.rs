@@ -1,9 +1,12 @@
 mod caps;
 mod dress;
-mod gpu;
+pub(crate) mod gpu;
 mod light;
 mod load;
+pub mod preview;
+mod recipes;
 mod render;
+mod rig_pass;
 mod scene;
 mod spec;
 mod test_driver;
@@ -22,7 +25,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task};
 use ssx_ui::image::ImageData;
 
 use caps::MAX_VIEWS;
-use spec::ViewSpec;
+use spec::{ClipSpec, Orbit, ViewSpec};
 
 use load::{CareerCache, Loaded};
 
@@ -58,10 +61,41 @@ pub enum ViewState {
     Failed(String),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Job {
+    View(ViewSpec),
+    Preview(Arc<preview::PreviewSpec>),
+}
+
+impl Job {
+    fn orbit(&self) -> &Orbit {
+        match self {
+            Job::View(s) => &s.orbit,
+            Job::Preview(p) => &p.orbit,
+        }
+    }
+
+    fn clip(&self) -> Option<&ClipSpec> {
+        match self {
+            Job::View(s) => s.clip.as_ref(),
+            Job::Preview(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Job::View(s) => s.subject.fmt(f),
+            Job::Preview(p) => p.draw.fmt(f),
+        }
+    }
+}
+
 struct Slot {
     owner: String,
     serial: u64,
-    spec: ViewSpec,
+    job: Job,
     task: Option<Task<Result<Loaded, String>>>,
     scene: Option<scene::Scene>,
     previous: Option<scene::Scene>,
@@ -75,7 +109,7 @@ struct Slot {
 struct PendingRender {
     id: RenderId,
     owner: String,
-    spec: ViewSpec,
+    job: Job,
     size: UVec2,
 }
 
@@ -86,6 +120,8 @@ pub struct ModelViews {
     slots: [Option<Slot>; SLOTS],
     waiting: VecDeque<PendingRender>,
     done: VecDeque<(RenderId, Result<Arc<ImageData>, String>)>,
+    reads: VecDeque<(RenderId, ssx_content::reads::Reads)>,
+    loads: VecDeque<(RenderId, preview::LoadReport)>,
     serial: u64,
     shared: Option<scene::Shared>,
     retired: Vec<scene::Scene>,
@@ -116,11 +152,12 @@ impl ModelViews {
             return Err(format!("{MAX_VIEWS} model views are open; at most {MAX_VIEWS} live at once"));
         };
         let serial = self.next_serial();
-        let task = Some(self.spawn_load(&root, &spec));
+        let job = Job::View(spec);
+        let task = Some(self.spawn_load(&root, &job));
         self.slots[slot] = Some(Slot {
             owner: owner.to_string(),
             serial,
-            spec,
+            job,
             task,
             scene: None,
             previous: None,
@@ -144,17 +181,18 @@ impl ModelViews {
     pub fn set(&mut self, id: ViewId, spec: ViewSpec, now: f64) -> Result<(), String> {
         let spec = spec.checked()?;
         let root = self.root()?;
-        let reload = {
+        let (reload, clip_changed) = {
             let s = self.slot_mut(id)?;
-            (s.spec.subject != spec.subject || s.spec.clip != spec.clip || s.spec.lighting != spec.lighting)
-                .then(|| spec.clone())
+            let Job::View(old) = &s.job else { return Err("the model view is closed".into()) };
+            let reload = old.subject != spec.subject || old.clip != spec.clip || old.lighting != spec.lighting;
+            (reload.then(|| Job::View(spec.clone())), old.clip != spec.clip)
         };
         let task = reload.map(|r| self.spawn_load(&root, &r));
         let s = self.slot_mut(id)?;
-        if s.spec.clip != spec.clip {
+        if clip_changed {
             s.clock = now;
         }
-        s.spec = spec;
+        s.job = Job::View(spec);
         if let Some(t) = task {
             s.task = Some(t);
         }
@@ -215,19 +253,53 @@ impl ModelViews {
     pub fn render(&mut self, owner: &str, spec: ViewSpec, size: UVec2) -> Result<RenderId, String> {
         let spec = spec.checked()?;
         let size = caps::render_request(size)?;
+        self.queue(owner, Job::View(spec), size)
+    }
+
+    pub fn render_preview(&mut self, owner: &str, spec: preview::PreviewSpec, size: UVec2) -> Result<RenderId, String> {
+        let spec = spec.checked()?;
+        let size = caps::preview_request(size)?;
+        self.queue(owner, Job::Preview(Arc::new(spec)), size)
+    }
+
+    fn queue(&mut self, owner: &str, job: Job, size: UVec2) -> Result<RenderId, String> {
         self.root()?;
         let queued = self.waiting(owner);
         if queued >= caps::MAX_PENDING_RENDERS {
             return Err(format!("{queued} renders already wait; an owner keeps at most {}", caps::MAX_PENDING_RENDERS));
         }
         let id = RenderId(self.next_serial());
-        self.waiting.push_back(PendingRender { id, owner: owner.to_string(), spec, size });
+        self.waiting.push_back(PendingRender { id, owner: owner.to_string(), job, size });
         Ok(id)
     }
 
     pub fn take_render(&mut self, id: RenderId) -> Option<Result<Arc<ImageData>, String>> {
         let k = self.done.iter().position(|(d, _)| *d == id)?;
         self.done.remove(k).map(|(_, r)| r)
+    }
+
+    pub fn take_render_reads(&mut self, id: RenderId) -> Option<ssx_content::reads::Reads> {
+        let k = self.reads.iter().position(|(d, _)| *d == id)?;
+        self.reads.remove(k).map(|(_, r)| r)
+    }
+
+    pub fn take_render_load(&mut self, id: RenderId) -> Option<preview::LoadReport> {
+        let k = self.loads.iter().position(|(d, _)| *d == id)?;
+        self.loads.remove(k).map(|(_, r)| r)
+    }
+
+    fn keep_load(&mut self, id: RenderId, report: preview::LoadReport) {
+        if self.loads.len() >= MAX_DONE {
+            self.loads.pop_front();
+        }
+        self.loads.push_back((id, report));
+    }
+
+    fn keep_reads(&mut self, id: RenderId, reads: ssx_content::reads::Reads) {
+        if self.reads.len() >= MAX_DONE {
+            self.reads.pop_front();
+        }
+        self.reads.push_back((id, reads));
     }
 
     fn finish(&mut self, id: RenderId, result: Result<Arc<ImageData>, String>) {
@@ -237,13 +309,18 @@ impl ModelViews {
         self.done.push_back((id, result));
     }
 
-    fn spawn_load(&self, root: &Path, spec: &ViewSpec) -> Task<Result<Loaded, String>> {
-        let (root, cache, spec) = (root.to_path_buf(), self.career.clone(), spec.clone());
+    fn spawn_load(&self, root: &Path, job: &Job) -> Task<Result<Loaded, String>> {
+        let (root, cache, job) = (root.to_path_buf(), self.career.clone(), job.clone());
         AsyncComputeTaskPool::get().spawn(async move {
             let t = Instant::now();
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load::load(&root, &cache, &spec)))
+            let (loaded, reads) = ssx_content::reads::record(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &job {
+                    Job::View(spec) => load::load(&root, &cache, spec),
+                    Job::Preview(p) => load::load_preview(&root, &cache, p),
+                }))
                 .unwrap_or_else(|_| Err("the subject's loader failed (a panic, caught)".into()))
-                .map(|l| Loaded { seconds: t.elapsed().as_secs_f64(), ..l })
+            });
+            loaded.map(|l| Loaded { seconds: t.elapsed().as_secs_f64(), reads, ..l })
         })
     }
 
@@ -268,6 +345,7 @@ impl Plugin for ModelViewPlugin {
                 .before(TransformSystems::Propagate)
                 .run_if(|v: Res<ModelViews>| v.busy()),
         );
+        app.add_systems(PostUpdate, recipes::follow.before(update::update_views));
         app.add_systems(
             First,
             follow_level_root.run_if(resource_exists_and_changed::<crate::render::lighting::BigRoot>),

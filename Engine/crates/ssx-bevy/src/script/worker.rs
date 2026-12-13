@@ -121,6 +121,7 @@ struct Worker {
     server_packages: Vec<PathBuf>,
     server_storage: PathBuf,
     catalog: Option<Arc<Catalog>>,
+    granted: single::Granted,
 }
 
 fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
@@ -165,8 +166,23 @@ fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
         server_packages: start.server_packages,
         server_storage: start.server_storage,
         catalog: None,
+        granted: single::Granted::SINGLE_PLAYER,
     };
-    w.content.disc_riders();
+    let named = std::thread::scope(|s| {
+        let content = &w.content;
+        let named = s.spawn(move || {
+            content.disc_particle_ids();
+            content.disc_movie_ids();
+            content.disc_object_ids().map(|_| ())
+        });
+        content.disc_riders();
+        named.join()
+    });
+    match named {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => w.note(true, format!("scripts: the disc's objects could not be named: {}", clean(&e))),
+        Err(_) => w.note(true, "scripts: naming the disc's objects stopped".into()),
+    }
     w.refresh();
     while let Ok(job) = jobs.recv() {
         let answer = match job {
@@ -182,6 +198,7 @@ fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
                 };
                 w.refresh();
                 w.local_after();
+                w.regrant();
                 w.start_clients();
                 w.collect();
                 Some(w.out(true, report, local))
@@ -284,13 +301,13 @@ impl Worker {
                     }
                 }
             }
-            ids
+            (ids, own_providers(r))
         };
-        let ids = match blind {
+        let (ids, providers) = match blind {
             true => self.content.without_session(list)?,
             false => self.content.with_registry(list),
         };
-        let mut cat = Catalog { ids, ..Catalog::default() };
+        let mut cat = Catalog { ids, providers, ..Catalog::default() };
         let disc = |source: &str| ContentMeta { source: source.to_string(), layer: layer_name(Layer::Base) };
         if let Some(s) = self.content.disc_sounds() {
             for id in s.by_id.keys() {
@@ -301,6 +318,13 @@ impl Worker {
             for id in m.by_id.keys() {
                 cat.ids.entry(id.clone()).or_insert_with(|| disc("ssx"));
             }
+        }
+        let objects = self.content.disc_object_ids().unwrap_or_default();
+        for id in objects.into_iter().chain(self.content.disc_particle_ids()).chain(self.content.disc_movie_ids()) {
+            cat.ids.entry(id).or_insert_with(|| disc("ssx"));
+        }
+        for id in self.content.disc_scene_ids().unwrap_or_default() {
+            cat.ids.entry(id).or_insert_with(|| disc("ssx"));
         }
         let riders = self.content.disc_riders_ready();
         for id in riders.iter().flat_map(|d| d.by_key.values()) {
@@ -416,13 +440,14 @@ impl Worker {
                     continue;
                 }
                 Ok(p) if p.scripts.is_empty() => continue,
-                // PORT(choice): a server's resource never gets the powers of API level 2 that a package declares
-                // (the player's files, profile writes, rule switches, pixel reads of textures) nor a settings page of
-                // the player's, even if its manifest states them (opening it as a server's already refuses
-                // declarations): those are for client mods the player installs and is told about. The console had no
-                // scripts.
+                // PORT(choice): a server's resource never gets the powers of API level 2 that a package declares (the
+                // player's files, profile writes, rule switches, pixel reads of textures) nor a settings page of the
+                // player's, even if its manifest states them (opening it as a server's already refuses declarations):
+                // those are for client mods the player installs and is told about. It places view content (lights,
+                // effects, models; modorders1) without declaring it: a server's resources may change view content, and
+                // every player of the session sees the same. The console had no scripts.
                 Ok(mut p) => {
-                    p.grants = ssx_content::manifest::Declarations::NONE;
+                    p.grants = ssx_content::manifest::Declarations { view: true, ..Default::default() };
                     p.settings_ui = None;
                     p
                 }
@@ -576,4 +601,22 @@ fn outputs(
     }
     *last_stop = m.stops.last().cloned();
     lines
+}
+
+fn own_providers(
+    r: &ssx_content::registry::Registry,
+) -> BTreeMap<String, Arc<ssx_content::ui::flow::files::Definition>> {
+    let mut out = BTreeMap::new();
+    for id in r.list_above(Layer::Port, Kind::Ui) {
+        if ssx_content::ui::flow::script::bare_name(&id).is_none() {
+            continue;
+        }
+        let ns = id.namespace();
+        let own = r.providers(&id).find(|(m, _)| m.layer == Layer::ClientMods && m.name == ns);
+        let Some(Ok(ssx_content::Asset::Bytes(bytes))) = own.map(|(_, src)| src.load(&id)) else { continue };
+        if let Ok((provider, d)) = ssx_content::ui::flow::script::read(&id, &bytes, ns) {
+            out.insert(provider, Arc::new(d));
+        }
+    }
+    out
 }

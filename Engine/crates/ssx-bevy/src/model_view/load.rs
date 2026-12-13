@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bevy::math::Vec3;
+use bevy::prelude::Transform;
 use ssx_assets::anim_db::AssetDb;
 use ssx_assets::career::CareerDb;
 use ssx_assets::character::Srt;
@@ -30,6 +31,7 @@ pub(super) struct CareerRead {
 pub(super) struct Rig {
     pub graph: SceneGraph,
     pub bind: Vec<Srt>,
+    pub pass: Option<super::rig_pass::RigPass>,
 }
 
 pub(super) struct Loaded {
@@ -38,13 +40,22 @@ pub(super) struct Loaded {
     pub statics: Vec<LoadedPart>,
     pub clip: Option<RigClip>,
     pub light: LightSet,
+    pub place: Transform,
     pub bounds: (Vec3, Vec3),
     pub cost: SubjectCost,
     pub notes: Vec<String>,
     pub seconds: f64,
+    pub reads: ssx_content::reads::Reads,
 }
 
 fn career(big_root: &Path, cache: &CareerCache) -> Result<Arc<CareerDb>, String> {
+    for kind in ssx_assets::content::characters::RIDER_KINDS {
+        ssx_content::reads::note_kind(kind);
+    }
+    ssx_content::reads::paused(|| career_read(big_root, cache))
+}
+
+fn career_read(big_root: &Path, cache: &CareerCache) -> Result<Arc<CareerDb>, String> {
     let generation = GameContent::of(big_root).generation();
     let mut c = cache.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(read) = c.as_ref().filter(|r| r.root == big_root && r.generation == generation) {
@@ -56,26 +67,74 @@ fn career(big_root: &Path, cache: &CareerCache) -> Result<Arc<CareerDb>, String>
 }
 
 pub(super) fn load(big_root: &Path, cache: &CareerCache, spec: &ViewSpec) -> Result<Loaded, String> {
+    note_named(spec);
     let light = super::light::load(big_root, spec.lighting.as_ref())?;
     let mut notes = Vec::new();
-    let (rig, skinned, statics) = match &spec.subject {
-        Subject::Rider { rider, items } => {
-            let outfit = super::dress::outfit(big_root, &*career(big_root, cache)?, rider, items)?;
-            rigged(big_root, outfit, &mut notes)?
-        }
-        Subject::Item { item, rider } => {
-            let outfit = super::dress::item_alone(big_root, &*career(big_root, cache)?, item, rider.as_ref())?;
-            rigged(big_root, outfit, &mut notes)?
-        }
-        Subject::Model { model, material } => {
-            (None, Vec::new(), model_parts(big_root, model, material.as_ref(), &mut notes)?)
-        }
-        Subject::Object { object } => (None, Vec::new(), object_parts(big_root, object, &mut notes)?),
-    };
-    let clip = match (&spec.clip, &rig) {
+    let parts = subject_parts(big_root, cache, &spec.subject, 0, &mut notes)?;
+    let clip = match (&spec.clip, &parts.0) {
         (Some(c), Some(r)) => Some(clip(big_root, &r.graph, &c.clip)?),
         _ => None,
     };
+    assemble(parts, clip, light, Transform::default(), notes)
+}
+
+pub(super) fn load_preview(
+    big_root: &Path,
+    cache: &CareerCache,
+    p: &super::preview::PreviewSpec,
+) -> Result<Loaded, String> {
+    use super::preview::{PreviewDraw, PreviewLight};
+    let light = match &p.light {
+        PreviewLight::Preset(id) => super::light::load(big_root, id.as_ref())?,
+        PreviewLight::Studio => super::light::load_studio(big_root)?,
+    };
+    let mut notes = Vec::new();
+    let (parts, place) = match &p.draw {
+        PreviewDraw::Subject(subject) => {
+            (subject_parts(big_root, cache, subject, p.lod, &mut notes)?, Transform::default())
+        }
+        PreviewDraw::MapProp { map, node } => {
+            let (statics, place) = super::preview::map_prop(big_root, map, node, p.lod, &mut notes)?;
+            ((None, Vec::new(), statics), place)
+        }
+    };
+    assemble(parts, None, light, place, notes)
+}
+
+fn subject_parts(
+    big_root: &Path,
+    cache: &CareerCache,
+    subject: &Subject,
+    lod: usize,
+    notes: &mut Vec<String>,
+) -> Result<Parts, String> {
+    Ok(match subject {
+        Subject::Rider { rider, items } => {
+            let outfit = super::dress::outfit(big_root, &*career(big_root, cache)?, rider, items)?;
+            rigged(big_root, outfit, lod, notes)?
+        }
+        Subject::Item { item, rider } => {
+            let outfit = super::dress::item_alone(big_root, &*career(big_root, cache)?, item, rider.as_ref())?;
+            rigged(big_root, outfit, lod, notes)?
+        }
+        Subject::Model { model, material } => {
+            (None, Vec::new(), model_parts(big_root, model, material.as_ref(), lod, notes)?)
+        }
+        Subject::Object { object } => (None, Vec::new(), object_parts(big_root, object, lod, notes)?),
+        Subject::Look { look, rider } => {
+            let outfit = super::dress::look_alone(big_root, &*career(big_root, cache)?, *look, rider.as_ref())?;
+            rigged(big_root, outfit, lod, notes)?
+        }
+    })
+}
+
+fn assemble(
+    (rig, skinned, statics): Parts,
+    clip: Option<RigClip>,
+    light: LightSet,
+    place: Transform,
+    mut notes: Vec<String>,
+) -> Result<Loaded, String> {
     let parts = skinned.iter().map(SkinnedPart::part).chain(&statics);
     let (mut lo, mut hi, mut cost) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN), SubjectCost::default());
     for p in parts {
@@ -93,18 +152,69 @@ pub(super) fn load(big_root: &Path, cache: &CareerCache, spec: &ViewSpec) -> Res
     if !(lo.is_finite() && hi.is_finite() && lo.cmple(hi).all()) {
         return Err("the subject's parts have no finite bounds".into());
     }
+    let (lo, hi) = placed_bounds((lo, hi), &place);
+    if !(lo.is_finite() && hi.is_finite()) {
+        return Err("the subject's parts have no finite bounds as placed".into());
+    }
     if let Some(why) = cost.over() {
         return Err(why);
     }
-    Ok(Loaded { rig, skinned, statics, clip, light, bounds: (lo, hi), cost, notes, seconds: 0.0 })
+    let reads = ssx_content::reads::Reads::default();
+    Ok(Loaded { rig, skinned, statics, clip, light, place, bounds: (lo, hi), cost, notes, seconds: 0.0, reads })
+}
+
+fn placed_bounds((lo, hi): (Vec3, Vec3), place: &Transform) -> (Vec3, Vec3) {
+    if *place == Transform::default() {
+        return (lo, hi);
+    }
+    let corners = (0..8).map(|k| {
+        let pick = |bit: usize, a: f32, b: f32| if k & bit == 0 { a } else { b };
+        place.transform_point(Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z)))
+    });
+    corners.fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), c| (a.min(c), b.max(c)))
+}
+
+fn note_named(spec: &ViewSpec) {
+    use ssx_content::live::view::Worn;
+    let note = ssx_content::reads::note;
+    let worn = |w: &Worn| {
+        if let Worn::Content(id) = w {
+            note(id);
+        }
+    };
+    match &spec.subject {
+        Subject::Rider { rider, items } => {
+            note(rider);
+            items.iter().for_each(worn);
+        }
+        Subject::Item { item, rider } => {
+            worn(item);
+            rider.iter().for_each(note);
+        }
+        Subject::Model { model, material } => {
+            note(model);
+            material.iter().for_each(note);
+        }
+        Subject::Object { object } => note(object),
+        Subject::Look { rider, .. } => rider.iter().for_each(note),
+    }
+    spec.clip.iter().for_each(|c| note(&c.clip));
+    spec.lighting.iter().for_each(note);
 }
 
 type Parts = (Option<Rig>, Vec<SkinnedPart>, Vec<LoadedPart>);
 
-fn rigged(big_root: &Path, outfit: super::dress::Outfit, notes: &mut Vec<String>) -> Result<Parts, String> {
+fn rigged(big_root: &Path, outfit: super::dress::Outfit, lod: usize, notes: &mut Vec<String>) -> Result<Parts, String> {
     notes.extend(outfit.notes);
-    let character = ssx_assets::content::characters::dress::dress(big_root, None, &outfit.request, &outfit.loadout)
-        .map_err(|e| format!("{}: {e:#}", outfit.request.id))?;
+    let mut character =
+        ssx_assets::content::characters::dress::dress_lod(big_root, None, &outfit.request, &outfit.loadout, lod)
+            .map_err(|e| format!("{}: {e:#}", outfit.request.id))?;
+    if let Some(keep) = &outfit.keep_slots {
+        character.parts.retain(|p| keep.contains(&p.slot));
+        if character.parts.is_empty() {
+            return Err(format!("{} wears no part of the item's slots {keep:?}", outfit.request.id));
+        }
+    }
     if character.parts.is_empty() {
         return Err(format!("{}: no part loaded ({})", outfit.request.id, character.problems.join("; ")));
     }
@@ -113,14 +223,15 @@ fn rigged(big_root: &Path, outfit: super::dress::Outfit, notes: &mut Vec<String>
         ssx_assets::anim_rigops::extend_character_rig(big_root, &character.rig, &character.bind_pose())
             .map_err(|e| format!("{id}: its rig: {e:#}"))?;
     notes.extend(character.problems.iter().cloned());
-    let (mut parts, _lights) = load_parts(big_root, character, &graph, notes);
-    if let Some(keep) = &outfit.keep_slots {
-        parts.retain(|p| keep.iter().any(|s| s == p.slot()));
-        if parts.is_empty() {
-            return Err(format!("{id} wears no part of the item's slots {keep:?}"));
+    let (parts, _lights) = load_parts(big_root, character, &graph, notes);
+    let pass = match super::rig_pass::RigPass::load(big_root, &graph, &bind, &outfit.request.stand_in, notes) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            notes.push(format!("rigamate not loaded: {e}"));
+            None
         }
-    }
-    Ok((Some(Rig { graph, bind }), parts, Vec::new()))
+    };
+    Ok((Some(Rig { graph, bind, pass }), parts, Vec::new()))
 }
 
 fn clip(big_root: &Path, rig: &SceneGraph, id: &ContentId) -> Result<RigClip, String> {
@@ -147,6 +258,7 @@ fn model_parts(
     big_root: &Path,
     model: &ContentId,
     bound: Option<&ContentId>,
+    lod: usize,
     notes: &mut Vec<String>,
 ) -> Result<Vec<LoadedPart>, String> {
     let content = GameContent::of(big_root);
@@ -158,7 +270,7 @@ fn model_parts(
         }
         None => None,
     };
-    let lod = found.value.lods.first().ok_or_else(|| format!("{model} has no LOD"))?;
+    let lod = lod_of(model, &found.value.lods, lod)?;
     let mut out = Vec::new();
     for (p, part) in lod.parts.iter().enumerate() {
         let label = format!("{model} part {p}");
@@ -173,15 +285,27 @@ fn model_parts(
     Ok(out)
 }
 
-fn object_parts(big_root: &Path, id: &ContentId, notes: &mut Vec<String>) -> Result<Vec<LoadedPart>, String> {
+pub(super) fn object_parts(
+    big_root: &Path,
+    id: &ContentId,
+    lod: usize,
+    notes: &mut Vec<String>,
+) -> Result<Vec<LoadedPart>, String> {
     let content = GameContent::of(big_root);
     let def = disc_or(content.map_object_def(id).map(|f| f.value), &content, id)?;
     let (model, materials, fallback) = match &def.lods {
         ObjectLods::Model { model, materials, material } => (model, materials, material),
+        ObjectLods::None => {
+            notes.push(format!("{id}: its object.toml names no model: nothing to show"));
+            return Ok(Vec::new());
+        }
         ObjectLods::Records(_) => {
             let object = content.disc_game_object(id).map_err(|e| format!("{e:#}"))?;
+            if lod >= object.lods.len().max(1) {
+                return Err(format!("{id} has {} LODs; LOD {lod} was asked", object.lods.len()));
+            }
             let mut out = Vec::new();
-            for m in object.lods.first().map(Vec::as_slice).unwrap_or_default() {
+            for m in object.lods.get(lod).map(Vec::as_slice).unwrap_or_default() {
                 let Some(mid) = ssx_assets::content::models::model_id(&m.geometry).filter(|i| content.has(i)) else {
                     notes.push(format!("{id}: {} is not on the disc; left out", m.geometry));
                     continue;
@@ -193,7 +317,7 @@ fn object_parts(big_root: &Path, id: &ContentId, notes: &mut Vec<String>) -> Res
         }
     };
     let m = content.model(model, ModelUse::Static).map_err(|e| e.to_string())?;
-    let lod = m.value.lods.first().ok_or_else(|| format!("{model} has no LOD"))?;
+    let lod = lod_of(model, &m.value.lods, lod)?;
     let mut out = Vec::new();
     for (p, part) in lod.parts.iter().enumerate() {
         let gltf = part.material.and_then(|s| m.value.materials.get(s));
@@ -213,6 +337,14 @@ fn object_parts(big_root: &Path, id: &ContentId, notes: &mut Vec<String>) -> Res
         out.push(part_from_mesh(big_root, (*part.mesh).clone(), &label, &def).map_err(|e| format!("{label}: {e:#}"))?);
     }
     Ok(out)
+}
+
+fn lod_of<'a, L>(model: &ContentId, lods: &'a [L], k: usize) -> Result<&'a L, String> {
+    match lods.get(k) {
+        Some(l) => Ok(l),
+        None if lods.is_empty() => Err(format!("{model} has no LOD")),
+        None => Err(format!("{model} has {} LODs; LOD {k} was asked", lods.len())),
+    }
 }
 
 fn gltf_material(

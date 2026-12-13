@@ -1,10 +1,10 @@
-use std::time::Duration;
-
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::{ButtonInput, Entity, KeyCode};
 use bevy::time::{Fixed, Time, Virtual};
 
 use super::controls::PadRead;
+pub(super) use ssx_ui::game::input::poll::FrameSpan;
+use ssx_ui::game::input::poll::Poll;
 
 pub(super) const KEYS: [KeyCode; 31] = [
     KeyCode::ArrowUp,
@@ -57,77 +57,6 @@ pub(super) const BUTTONS: [GamepadButton; 14] = [
     GamepadButton::DPadRight,
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct FrameSpan {
-    pub start: Duration,
-    pub end: Duration,
-    pub step: Duration,
-}
-
-impl FrameSpan {
-    fn longer_than_a_step(self) -> bool {
-        self.end.saturating_sub(self.start) > self.step
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Poll {
-    read: bool,
-    now: bool,
-    seen: bool,
-    since: Duration,
-    next: bool,
-    due: u8,
-}
-
-impl Poll {
-    fn at(state: bool, at: Duration) -> Self {
-        Poll { read: state, now: state, seen: true, since: at, next: state, due: 0 }
-    }
-
-    fn observe(&mut self, now: bool, pressed: bool, released: bool, span: FrameSpan) {
-        let start = self.now;
-        let flips: u8 = match (start != now, pressed && released) {
-            (false, false) => 0,
-            (true, false) => 1,
-            (false, true) => 2,
-            (true, true) => 3,
-        };
-        if flips == 0 {
-            self.due = 0;
-            return;
-        }
-        let ended = !self.seen && span.end.saturating_sub(self.since) > span.step;
-        let inside = if span.longer_than_a_step() { flips - 1 } else { 0 };
-        (self.next, self.due) = if ended { (start, 1 + inside) } else { (!start, inside) };
-        (self.now, self.seen, self.since) = (now, false, span.start);
-    }
-
-    fn changed(&mut self, now: bool, span: FrameSpan) {
-        if now != self.now {
-            (self.now, self.seen, self.since) = (now, false, span.start);
-        }
-    }
-
-    fn step(&mut self) -> bool {
-        if self.due > 0 && self.next == self.read {
-            (self.next, self.due) = (!self.next, self.due - 1);
-        }
-        if self.due > 0 {
-            (self.read, self.next, self.due) = (self.next, !self.next, self.due - 1);
-        } else {
-            (self.read, self.seen) = (self.now, true);
-        }
-        self.read
-    }
-}
-
-impl Default for Poll {
-    fn default() -> Self {
-        Poll::at(false, Duration::ZERO)
-    }
-}
-
 type PadPolls = [Poll; BUTTONS.len()];
 
 fn button_index(b: GamepadButton) -> Option<usize> {
@@ -139,17 +68,13 @@ pub(super) fn frame_span(virt: &Time<Virtual>, fixed: &Time<Fixed>) -> FrameSpan
     FrameSpan { start: end.saturating_sub(virt.delta()), end, step: fixed.timestep() }
 }
 
-// PORT(choice): a step reads of each ride key and pad button a state the button had while its frame's input came in:
-// the state the frame left, after the frame's states that no step has read and that may have lasted a whole step (the
-// state the frame ended, begun more than a step before the frame's end; the states inside a frame longer than a
-// step), one per step; a state that ended before the step's frame is not read later. The console has no events: each
-// 30 Hz step polls the pads once (`XamInputGetState` through 0x8317ACD8, 0x82BD6CF0 at 0x823D2FE8 in
-// `FSGameSimulationBE_Step`) on its own thread at a period of wall time (0x83047120, 0x83046C48; at most one catch-up
-// step, 0x83046CE8) and takes the edges against the last poll (0x82BD6F50), so it sees the state at the poll's moment:
-// a press of a step or longer always, a shorter one when the poll falls in it, a turbo at the poll's beat. The port's
-// input comes once a drawn frame (Bevy 0.20's key and pad events carry no time) and its steps run in bursts at the
-// frames' starts, so a step's poll moment is only known to lie in its frame. The sticks and the triggers' travel are
-// read as the frame left them (the step takes the newest value, as a poll does).
+// PORT(choice): a step reads every ride key and pad button by the poll rule of the UI's FE updates
+// (`ssx_ui::game::input::poll::Poll`: a state the button had while its frame's input came in, the states of the frame
+// that may have lasted a whole step first, one per step), and the sticks and the triggers' travel as the frame left
+// them (the step takes the newest value, as a poll does). The console's step polls the pads once (`XamInputGetState`
+// through 0x8317ACD8, 0x82BD6CF0 at 0x823D2FE8 in `FSGameSimulationBE_Step`) at a period of wall time (0x83047120,
+// 0x83046C48) and takes the edges against the last poll (0x82BD6F50); the port's input comes once a drawn frame and
+// its steps run in bursts at the frames' starts.
 #[derive(Debug, Default)]
 pub(super) struct PadLatch {
     keys: [Poll; KEYS.len()],
@@ -246,7 +171,7 @@ pub(super) struct StepPad<'a> {
 impl PadRead for StepPad<'_> {
     fn pressed(&self, button: GamepadButton) -> bool {
         match (self.buttons, button_index(button)) {
-            (Some(p), Some(i)) => p[i].read,
+            (Some(p), Some(i)) => p[i].read(),
             _ => self.pad.pressed(button),
         }
     }

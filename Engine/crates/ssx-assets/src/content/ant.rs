@@ -35,9 +35,14 @@ const TUNING: [&str; 20] = [
 
 pub(crate) fn asset_id(schema: &ssx_formats::ant::Schema, object: &ssx_formats::ant::Object) -> Option<(Kind, String)> {
     let class = object.class_chain(schema).first().copied().unwrap_or("");
-    let kind = kind_of(class)?;
-    let name = segment(object.name(schema).unwrap_or(""))?;
+    let raw = object.name(schema).unwrap_or("");
+    let kind = asset_kind(class, raw)?;
+    let name = segment(raw)?;
     Some((kind, format!("{}/{name}", class.to_ascii_lowercase())))
+}
+
+pub(crate) fn asset_kind(class: &str, name: &str) -> Option<Kind> {
+    kind_of(class).or_else(|| super::data::camera::Preset::of(class, name).map(|_| Kind::Camera))
 }
 
 pub(crate) fn kind_of(class: &str) -> Option<Kind> {
@@ -58,8 +63,8 @@ pub fn add(c: &mut Catalogue, big: &Path, want: &dyn Fn(Kind) -> bool) -> Result
     let file = rel(big, &path);
     for a in &s.assets {
         let class = a.object.class_chain(&s.schema).first().copied().unwrap_or("");
-        let Some(kind) = kind_of(class).filter(|&k| want(k)) else { continue };
         let name = a.object.name(&s.schema).unwrap_or("");
+        let Some(kind) = asset_kind(class, name).filter(|&k| want(k)) else { continue };
         let guid = a.object.guid(&s.schema).map(|g| g.to_string()).unwrap_or_default();
         let source = format!("{file}#{class} {name}");
         match segment(name) {
@@ -86,5 +91,10 @@ mod tests {
         assert_eq!(kind_of("SurfacePropertiesAsset"), Some(Kind::Tuning));
         assert_eq!(kind_of("SurfacePropertiesValueAsset"), None);
         assert_eq!(kind_of("VbrAnimationAsset"), None);
+        assert_eq!(asset_kind("FloatAsset", "FLT_CameraDistance"), Some(Kind::Camera));
+        assert_eq!(asset_kind("Vector3Asset", "VEC_CameraTutorialSwayOffsetScale"), Some(Kind::Camera));
+        assert_eq!(asset_kind("BoolAsset", "FLT_CameraDistance"), None, "the table's class only");
+        assert_eq!(asset_kind("FloatAsset", "FLT_DegToRad"), None, "a camera value that is no preset");
+        assert_eq!(asset_kind("SurfacePropertiesAsset", "Snow"), Some(Kind::Tuning));
     }
 }

@@ -1,7 +1,9 @@
 use mlua::Lua;
 
 use super::{ApiError, Args, Ctx, Need, Param, Ret, Sides, Spec, Ty};
-use crate::host::game::screen::{MAX_COORD, MAX_MOVIE, MAX_NAME, MAX_PATH, MAX_REASON, anchor_value};
+use crate::host::game::screen::{
+    MAX_COORD, MAX_EVENT, MAX_MESSAGE, MAX_MOVIE, MAX_NAME, MAX_PATH, MAX_REASON, anchor_value,
+};
 use crate::value::ValueLimits;
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
@@ -17,6 +19,7 @@ const PATH: Ty = Ty::Str { max: MAX_PATH };
 const ID: Ty = Ty::Int { min: 1, max: 1 << 53 };
 const REASON: Ty = Ty::Opt(&Ty::Str { max: MAX_REASON });
 const COORD: Ty = Ty::Number { min: -MAX_COORD, max: MAX_COORD };
+const EVENT: Ty = Ty::Str { max: MAX_EVENT };
 
 pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
     ("ScreenRect", &[("x", COORD), ("y", COORD), ("width", COORD), ("height", COORD)]),
@@ -33,6 +36,8 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("cell", Ty::Opt(&Ty::Record("ScreenRect"))),
         ],
     ),
+    ("ScreenOpenOptions", &[("back", Ty::Opt(&EVENT)), ("message", Ty::Opt(&Ty::Str { max: MAX_MESSAGE }))]),
+    ("ScreenPlaceOptions", &[("input", Ty::Opt(&Ty::Bool))]),
 ];
 
 pub static SPECS: &[Spec] = &[
@@ -45,7 +50,12 @@ pub static SPECS: &[Spec] = &[
     spec("screen.forget", &[p("movie", MOVIE), p("path", PATH)], &[Ty::Bool], forget),
     spec(
         "screen.place",
-        &[p("movie", MOVIE), p("path", PATH), p("draw", Ty::Function)],
+        &[
+            p("movie", MOVIE),
+            p("path", PATH),
+            p("draw", Ty::Function),
+            p("options", Ty::Opt(&Ty::Record("ScreenPlaceOptions"))),
+        ],
         &[Ty::Opt(&ID), REASON],
         place,
     ),
@@ -54,6 +64,12 @@ pub static SPECS: &[Spec] = &[
         rest: Some(Ty::Value),
         ..spec("screen.call", &[p("movie", MOVIE), p("name", Ty::Str { max: MAX_NAME })], &[Ty::Opt(&ID), REASON], call)
     },
+    spec(
+        "screen.open",
+        &[p("event", EVENT), p("options", Ty::Opt(&Ty::Record("ScreenOpenOptions")))],
+        &[Ty::Opt(&ID), REASON],
+        open,
+    ),
 ];
 
 fn refused(why: &str) -> Vec<Ret> {
@@ -94,10 +110,11 @@ fn forget(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
 fn place(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let k = key(&a)?;
     let f = a.func(2).ok_or("no draw function")?;
+    let input = matches!(a.field(3, "input"), Some(super::Arg::Bool(true)));
     let cb = super::meta::callback(lua, f)?;
     let host = ctx.host()?;
     let mut w = host.lock();
-    Ok(match w.game.screen_ui.place(&ctx.package, k, cb) {
+    Ok(match w.game.screen_ui.place(&ctx.package, k, cb, input) {
         Ok(id) => vec![Ret::Num(id as f64), Ret::Nil],
         Err(why) => refused(&why),
     })
@@ -136,6 +153,37 @@ fn call(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let g = &mut w.game;
     let movies = g.frame.screen_ui.movies.clone();
     Ok(match g.screen_ui.call(&mut g.orders.screen_ui, &movies, &ctx.package, &movie, &name, values) {
+        Ok(id) => vec![Ret::Num(id as f64), Ret::Nil],
+        Err(why) => refused(&why),
+    })
+}
+
+fn own_or_disc(name: &str, package: &str) -> bool {
+    ssx_content::ui::flow::is_name(name) && ssx_content::ui::flow::owner(name).is_none_or(|o| o == package)
+}
+
+fn open(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let event = a.str(0).ok_or("no event")?;
+    if !own_or_disc(event, &ctx.package) {
+        return Ok(refused(&format!("{event} is no nav event of the disc's or the package's")));
+    }
+    let text = |name| match a.field(1, name) {
+        Some(super::Arg::Str(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    let (back, message) = (text("back"), text("message"));
+    if let Some(b) = back
+        && !(own_or_disc(b, &ctx.package) && ssx_content::ui::flow::owner(b).is_some())
+    {
+        return Ok(refused(&format!("the back event {b} is not one of the package's own")));
+    }
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if w.game.frame.shell.session {
+        return Ok(refused("a network session runs"));
+    }
+    let g = &mut w.game;
+    Ok(match g.screen_ui.open(&mut g.orders.screen_ui, &ctx.package, event, back, message) {
         Ok(id) => vec![Ret::Num(id as f64), Ret::Nil],
         Err(why) => refused(&why),
     })

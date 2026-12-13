@@ -1,6 +1,6 @@
 use ssx_assets::music_script::GameMusicState;
 use ssx_assets::sfx_avalanche::AvalancheMsg;
-use ssx_assets::sfx_dsp::sound3d::{BOARD_CENTER, Emitter};
+use ssx_assets::sfx_dsp::sound3d::{Emitter, EmitterTable};
 use ssx_assets::sfx_game::{LandMsg, OxygenTank, RideAudio, SurfaceWeights, Vignettes};
 use ssx_physics::Quat;
 use ssx_physics::rewind::RewindStep;
@@ -151,23 +151,26 @@ fn avalanche_msg(s: &RiderState) -> AvalancheMsg {
     }
 }
 
-pub fn board_emitter(s: &RiderState) -> Emitter {
-    let q = if s.graph.driven {
-        s.graph.traj_rotation
-    } else {
-        s.traj_orientation * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
-    };
-    Emitter {
-        bus: "Board_Center_BUS",
-        settings: BOARD_CENTER,
-        base: s.traj.to_array(),
-        rotation: [q.x, q.y, q.z, q.w],
-        velocity: [0.0; 3],
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RiderPose {
+    pub base: [f32; 3],
+    pub rotation: [f32; 4],
+}
+
+impl RiderPose {
+    pub fn of(s: &RiderState) -> Self {
+        let q = if s.graph.driven {
+            s.graph.traj_rotation
+        } else {
+            s.traj_orientation * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
+        };
+        RiderPose { base: s.traj.to_array(), rotation: [q.x, q.y, q.z, q.w] }
     }
 }
 
-pub fn rider_voice_emitter(s: &RiderState) -> Emitter {
-    Emitter { bus: "Rider_Speech_BUS", settings: ssx_assets::sfx_dsp::sound3d::RIDER_VOICE, ..board_emitter(s) }
+pub fn rider_emitters(pose: RiderPose, table: &EmitterTable) -> [Emitter; 2] {
+    let at = |bus, settings| Emitter { bus, settings, base: pose.base, rotation: pose.rotation, velocity: [0.0; 3] };
+    [at("Board_Center_BUS", table.board_center), at("Rider_Speech_BUS", table.rider_voice)]
 }
 
 pub fn rewind_speed(step: &RewindStep) -> f32 {
@@ -428,6 +431,7 @@ impl SpeechStep {
         session: &Session,
         world: &World,
         objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
+        collision_impact: f32,
         boarders: &mut BoarderTrack,
     ) -> Self {
         let mut advice = [None; MAX_ADVICE];
@@ -438,7 +442,7 @@ impl SpeechStep {
         let death_timer_end = e.timer == ssx_physics::death::DeathTimerEvent::EventEnds;
         let mut collisions = [None; MAX_COLLISIONS];
         let gathered = boarders.collisions(e, s, session, world, objects, death_timer_end);
-        let dropped = add_into(&mut collisions, gathered.into_iter());
+        let dropped = add_into(&mut collisions, gathered.into_iter().filter(|m| collision_impact <= m.impact));
         if dropped > 0 {
             bevy::log::warn!("speech: {dropped} collision message(s) over a step's {MAX_COLLISIONS} dropped");
         }
@@ -491,7 +495,7 @@ impl BoarderTrack {
         objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
         death_timer_end: bool,
     ) -> Vec<CollisionMsg> {
-        use ssx_assets::sfx::speech::game::{impact_side, tuning::COLLISION_IMPACT};
+        use ssx_assets::sfx::speech::game::impact_side;
         let mut out = Vec::new();
         if self.race_flag(e.race_start, e.event.results, death_timer_end) {
             let v = s.impact.impact_velocity;
@@ -509,7 +513,6 @@ impl BoarderTrack {
                 });
             }
         }
-        out.retain(|m| COLLISION_IMPACT <= m.impact);
         out
     }
 
@@ -706,7 +709,7 @@ impl SpeechIn {
         let d = &world.survival;
         let mut scenario = ssx_assets::sfx::speech::game::DeathCauses::default();
         input.death_scenario(&mut scenario);
-        let finished = session.event_ended;
+        let finished = session.results_job.done();
         let run_end = finished
             .then(|| {
                 let scores = session.bots.as_ref().map_or(&[][..], |b| &b.scores[..]);
@@ -833,7 +836,6 @@ pub fn drive_speech(
     for m in step.passing.iter().flatten() {
         sp.passing(m);
     }
-    // TODO(guess): the results request completes in the frame it is sent; settle: the results flow's job queue's runner (`FUN_8241BAE8`) and the job's latency (`FUN_8251DA90` → `FUN_824B23C0`).
     if f.finished && !track.finished {
         log.push(format!("speech: RUN_END {:?}", f.run_end));
         if let Some(end) = &f.run_end {
@@ -851,7 +853,8 @@ pub fn speech_enabled() -> bool {
 
 pub fn drop_audio_helicopter(big_root: &std::path::Path, def: Option<&ssx_physics::event::EventDef>) -> u32 {
     use ssx_assets::sfx::speech::{DEFAULT_HELICOPTER, audio_helicopter};
-    def.and_then(|d| audio_helicopter(big_root, &d.name).ok()).unwrap_or(DEFAULT_HELICOPTER)
+    let heli = def.and_then(|d| d.helicopter(big_root).ok());
+    heli.and_then(|c| audio_helicopter(big_root, &c).ok()).unwrap_or(DEFAULT_HELICOPTER)
 }
 
 pub fn speech_pilot(big_root: &std::path::Path, heli: u32) -> anyhow::Result<(i32, String)> {
@@ -917,6 +920,7 @@ pub struct SpeechDrop<'a> {
     pub race: ssx_assets::sfx::speech::game::GameInfoRace,
     pub random: ssx_assets::career::random::Source,
     pub lang: SpeechLanguage,
+    pub tuning: ssx_assets::sfx_game::AudioTuning,
 }
 
 impl SpeechDrop<'_> {
@@ -938,6 +942,7 @@ impl SpeechDrop<'_> {
             drop_info: self
                 .drop
                 .and_then(|k| ssx_assets::sfx::speech::drop_audio_game_info(big_root, k).ok().flatten()),
+            tuning: self.tuning,
         }
     }
 }
@@ -954,9 +959,11 @@ pub fn nis_audio_type(name: &str) -> i32 {
 
 pub fn event_nis_audio_type(big_root: &std::path::Path, scripts: &[String]) -> i32 {
     for s in scripts.iter().filter(|s| s.contains("eventtype_")) {
-        let rel = format!("{}/{}", ssx_physics::nis::SCRIPTS_DIR, s.replace('\\', "/"));
-        let Some(file) = ssx_assets::data_roots::find(big_root, &rel) else { continue };
-        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        let root = ssx_assets::content::script_overrides::ScriptRoot::Common;
+        let Some(read) = ssx_assets::content::script_overrides::read(big_root, root, &format!("scripts/{s}")) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&read.source) else { continue };
         if let Some(at) = text.find("DO_SetNisAudioType(") {
             let rest = &text[at..];
             if let Some(name) = rest.split('"').nth(1) {

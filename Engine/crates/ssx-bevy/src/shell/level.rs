@@ -88,6 +88,8 @@ pub struct RideOptions {
     pub game_mode: Option<i64>,
     pub event_name: Option<String>,
     pub map_mode: Option<String>,
+    pub quick_select: Option<ssx_assets::career::quick_select::QuickSelectDrop>,
+    pub viewer: crate::viewer_controls::ViewerRide,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +107,7 @@ pub struct LevelSpec {
     pub ride: Option<RideOptions>,
     pub character: String,
     pub screenshot: bool,
+    pub colour_cubes: post::ColourCubes,
     pub map: Option<ssx_content::ContentId>,
 }
 
@@ -128,11 +131,21 @@ pub struct LevelData {
     local_lights: lighting::local::LoadedLocalLights,
     reflection: Option<lighting::game::LoadedReflection>,
     pub load_secs: f32,
-    pub map_music: Option<ssx_content::ContentId>,
+    pub map_music: MapMusicKeys,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MapMusicKeys {
+    pub music: Option<ssx_content::ContentId>,
+    pub play: ssx_content::map::MusicPlay,
+    pub draw: Option<ssx_content::map::MusicDraw>,
 }
 
 impl LevelData {
     pub fn load(spec: &LevelSpec) -> Result<LevelData> {
+        if let Some(root) = &spec.big_root {
+            ssx_assets::content::GameContent::of(root).begin_level_scripts();
+        }
         if let Some(id) = &spec.map {
             return map::load(spec, id);
         }
@@ -187,7 +200,7 @@ impl LevelData {
             local_lights,
             reflection,
             load_secs: start.elapsed().as_secs_f32(),
-            map_music: None,
+            map_music: MapMusicKeys::default(),
         })
     }
 
@@ -305,15 +318,26 @@ fn load_shading(spec: &LevelSpec, name: &str, big_root: Option<&Path>) -> Result
 }
 
 fn load_lighting(spec: &LevelSpec, name: &str, big_root: Option<&Path>) -> Result<Option<lighting::GameLighting>> {
-    Ok(match big_root.map(|root| lighting::load(root, name, &spec.drop)) {
-        Some(Ok(l)) => Some(l),
+    let drop = match big_root.map(|root| lighting::load(root, name, &spec.drop)) {
+        Some(Ok(l)) => l,
         Some(Err(e)) if spec.drop_explicit => return Err(e),
         Some(Err(e)) => {
             warn!("track lighting unavailable: {e:#}");
-            None
+            return Ok(None);
         }
-        None => None,
-    })
+        None => return Ok(None),
+    };
+    let preset = big_root
+        .zip(added_event(spec))
+        .and_then(|(root, e)| Some((root, ssx_assets::content::GameContent::of(root).event_lighting(e)?)));
+    Ok(Some(match preset {
+        Some((root, p)) => drop.with_map_preset(root, p).context("the event's lighting preset")?,
+        None => drop,
+    }))
+}
+
+fn added_event(spec: &LevelSpec) -> Option<u32> {
+    spec.ride.as_ref().and_then(|r| r.event_key)
 }
 
 struct WorldParts {
@@ -345,7 +369,11 @@ fn load_world(
     };
     let terrain = || -> Result<(terrain::LoadedTrack, camera::CameraStart)> {
         let drop_files = drop_terrain_files(big_root, &spec.track_dir, name, drop_key)?;
-        let mut track = terrain::load(&spec.track_dir, big_root, spec.subdivide, drop_files.as_deref())?;
+        let seams = big_root
+            .zip(added_event(spec))
+            .is_some_and(|(root, e)| ssx_assets::content::GameContent::of(root).event_seams(e));
+        let mut track =
+            terrain::load_with_seams(&spec.track_dir, big_root, spec.subdivide, drop_files.as_deref(), seams)?;
         let camera = camera::CameraStart {
             pose: camera::initial_pose(&track, spec.camera, spec.look_at, spec.aspect),
             bounds: track.bounds,
@@ -359,7 +387,7 @@ fn load_world(
             _ => Err(anyhow::anyhow!("no track lighting preset")),
         };
         let post = match (lighting, big_root) {
-            (Some(l), Some(root)) => post::load(l, root, spec.screenshot),
+            (Some(l), Some(root)) => post::load(l, root, spec.screenshot, spec.colour_cubes),
             _ => Err(anyhow::anyhow!("no track lighting preset")),
         };
         (sky, post)
@@ -505,7 +533,8 @@ fn drop_terrain_files(
         anyhow::bail!("{track}: drop {key:#010x} has no start locator");
     };
     let all = ssx_assets::terrain::track_file_names(track_dir)?;
-    let chosen = ssx_assets::terrain::select_drop_files(&all, Some(&start.terrain_files));
+    let chosen = ssx_assets::terrain::drop_ground(&all, &start.terrain_files)
+        .with_context(|| format!("{track}: drop {key:#010x} ({} .subd files in its folder)", all.len()))?;
     let mut drawn: Vec<String> = Vec::with_capacity(chosen.len());
     for name in &start.terrain_files {
         if let Some(file) = chosen.iter().find(|f| f.eq_ignore_ascii_case(name))
@@ -566,6 +595,10 @@ fn load_ride(
         ride_looks(cli, character, big_root, level, Some(track))
     });
     let (mut world, spawn) = world?;
+    if let Some(qs) = &cli.quick_select {
+        let def = spawn::quick_select_event(big_root, track, qs).context("the quick-select drop's event")?;
+        world.events.push(def);
+    }
     world.switches = rules.switches;
     let looks = looks?;
     let load_secs = start.elapsed().as_secs_f32();
@@ -734,9 +767,10 @@ fn setup_with_looks(
         own_ghost: cli.own_ghost.clone(),
         live: cli.live,
         game_mode: cli.game_mode,
-        sim_content_id: w.sim_content_id,
+        sim_content_id: ride::ResultSimId::loaded(w.sim_content_id),
         rewind_rings: w.rewind_rings,
         map: w.map,
+        viewer: cli.viewer.clone(),
     };
     (setup, decision)
 }
@@ -860,6 +894,7 @@ pub fn register(app: &mut App, r: Registration) {
         crate::render::lighting::local::LocalLightsPlugin,
         crate::particles::ParticlesPlugin,
         crate::render::device_poll::DevicePollPlugin,
+        crate::render::alloc_report::AllocReportPlugin,
         crate::render::swap_chain::SwapChainPlugin,
         crate::render::surface_guard::SurfaceGuardPlugin,
     ));
@@ -1026,6 +1061,49 @@ fn loads_ghost_holograms(ride: Option<&ssx_physics::session::Session>) -> bool {
             && !s.event.setup.free_ride
             && ssx_physics::event::shows_explore_ghosts(s.event.setup.event_type)
     })
+}
+
+#[cfg(test)]
+pub(crate) fn headless_level_app(r: Registration) -> App {
+    use bevy::prelude::{DefaultPlugins, PluginGroup};
+    use bevy::render::settings::{RenderCreation, WgpuSettings};
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .build()
+            .disable::<bevy::log::LogPlugin>()
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::audio::AudioPlugin>()
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .set(bevy::window::WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..Default::default()
+            })
+            .set(bevy::render::RenderPlugin {
+                render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+                    backends: None,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }),
+    );
+    register(&mut app, r);
+    app
+}
+
+#[cfg(test)]
+pub(crate) fn schedule_holds<M>(
+    app: &App,
+    label: impl ScheduleLabel,
+    system: impl bevy::ecs::schedule::IntoSystemSet<M>,
+) -> bool {
+    use bevy::ecs::schedule::SystemSet;
+    let set = system.into_system_set().intern();
+    app.world()
+        .resource::<bevy::ecs::schedule::Schedules>()
+        .get(label)
+        .is_some_and(|s| s.graph().systems.iter().any(|(_, system, _)| system.default_system_sets().contains(&set)))
 }
 
 #[cfg(test)]

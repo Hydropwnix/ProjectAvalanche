@@ -22,6 +22,25 @@ pub use bevy_platform::time::Instant;
 #[cfg(all(feature = "test_utils", not(feature = "not_mock")))]
 pub use mock_instant::global::Instant;
 
+/// Project Avalanche patch (`Engine/vendor/PATCHES.md`, T27): the instant a frame's network systems measure with. The
+/// wall clock's now when the app's time follows the wall clock (`TimeUpdateStrategy::Automatic`, or no strategy), as
+/// upstream read `Instant::now()` at each place that calls this; else the instant the app's `Time<Real>` was last
+/// updated to (a clock the app's owner drives: a test's simulated clock, a fixed-step recording), so that what is
+/// measured follows that clock, not the moment the thread got the CPU. With the `test_utils` mock clock (and without
+/// `not_mock`) it is the mock's now, as upstream.
+pub fn frame_now(
+    strategy: Option<&bevy_time::TimeUpdateStrategy>,
+    real: &bevy_time::Time<bevy_time::Real>,
+) -> Instant {
+    #[cfg(any(not(feature = "test_utils"), feature = "not_mock"))]
+    if !matches!(strategy, None | Some(bevy_time::TimeUpdateStrategy::Automatic)) {
+        return real.last_update().unwrap_or_else(|| real.startup());
+    }
+    #[cfg(all(feature = "test_utils", not(feature = "not_mock")))]
+    let _ = (strategy, real);
+    Instant::now()
+}
+
 // TODO: maybe let the user choose between u8 or u16 for quantization?
 // quantization error for u8 is about 0.2%, for u16 is 0.0008%
 /// Overstep fraction towards the next tick
@@ -573,6 +592,26 @@ mod tests {
     use super::*;
     use approx::{AbsDiffEq, assert_abs_diff_eq, assert_relative_eq};
     use core::time::Duration;
+
+    /// Project Avalanche patch (T27): a driven clock's frames measure with its instant, the wall clock's frames with
+    /// the wall clock's now.
+    #[test]
+    #[cfg(any(not(feature = "test_utils"), feature = "not_mock"))]
+    fn frame_now_follows_a_driven_clock_and_the_wall_clock_otherwise() {
+        use bevy_time::{Real, Time, TimeUpdateStrategy};
+        let start = Instant::now();
+        let mut real = Time::<Real>::new(start);
+        // never updated: its startup
+        let at = start + Duration::from_secs(3600);
+        assert_eq!(frame_now(Some(&TimeUpdateStrategy::ManualInstant(at)), &real), start);
+        real.update_with_instant(at);
+        assert_eq!(frame_now(Some(&TimeUpdateStrategy::ManualInstant(at)), &real), at);
+        let step = TimeUpdateStrategy::ManualDuration(Duration::from_millis(16));
+        assert_eq!(frame_now(Some(&step), &real), at);
+        for wall in [frame_now(Some(&TimeUpdateStrategy::Automatic), &real), frame_now(None, &real)] {
+            assert!(wall >= start && wall < at, "the wall clock's now, not the frame's instant an hour ahead");
+        }
+    }
 
     /// Project Avalanche patch (T10): every value a peer can make converts without a panic.
     #[test]

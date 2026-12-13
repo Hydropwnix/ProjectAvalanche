@@ -41,7 +41,11 @@ fn added_event_rows(
     for (kind, table, fields) in [(Kind::Drop, records.0, fields.0), (Kind::Event, records.1, fields.1)] {
         let sim: toml::Table = table
             .iter()
-            .filter(|(k, _)| *k == "rivals" || fields.iter().any(|f| f.name == **k && f.class == Class::Simulation))
+            .filter(|(k, _)| {
+                *k == "rivals"
+                    || [super::places::start::START, super::places::look::LIGHTING].contains(&k.as_str())
+                    || fields.iter().any(|f| f.name == **k && f.class == Class::Simulation)
+            })
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let id = ContentId::new(event.namespace(), kind, event.path()).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -49,6 +53,21 @@ fn added_event_rows(
             id: id.to_string(),
             class: "simulation".into(),
             hash: record_hash(&sim),
+            layer: layer(&id),
+        });
+    }
+    if super::places::look::seams_of(records.1) {
+        let id = ContentId::new(event.namespace(), Kind::Event, event.path()).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let part: toml::Table = records
+            .1
+            .iter()
+            .filter(|(k, _)| *k == super::places::look::SEAMS)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        rows.push(SimRow {
+            id: id.to_string(),
+            class: crate::content::view::rows::VIEW_CLASS.into(),
+            hash: record_hash(&part),
             layer: layer(&id),
         });
     }
@@ -187,8 +206,7 @@ impl GameContent {
             && let Some(disc) = self.disc_tuning()
         {
             for c in self.tuning_candidates().iter() {
-                let class = super::tuning::class_of(&c.object.type_desc(&disc.stream.schema).name);
-                if class != Class::Simulation {
+                if disc.class(&c.id) != Some(Class::Simulation) {
                     continue;
                 }
                 let table =
@@ -237,6 +255,7 @@ impl GameContent {
                 }
             }
         }
+        rows.extend(self.script_rows());
         if let Some(event) = drop.and_then(added_event) {
             let shown = ssx_core::text::quoted(drop.unwrap_or_default());
             let disc = self.disc_events().with_context(|| format!("{shown}: the disc's events cannot be read"))?;
@@ -255,6 +274,29 @@ impl GameContent {
         }
         if self.packages_provide(Kind::Trick) {
             rows.extend(self.trick_rows());
+        }
+        rows.extend(self.view_rows()?);
+        if self.packages_provide_vault()
+            && let Some(disc) = self.disc_vault_records()
+        {
+            for r in self.routed_vault_records().values() {
+                let (Some(schema), Ok(base)) = (disc.schema_of(&r.id), disc.record(&r.id)) else { continue };
+                for (class, name) in
+                    [(Class::Simulation, "simulation"), (Class::View, crate::content::view::rows::VIEW_CLASS)]
+                {
+                    let of_class = |t: &toml::Table| -> toml::Table {
+                        t.iter()
+                            .filter(|(n, _)| schema.fields.get(*n).is_some_and(|f| f.class == class))
+                            .map(|(n, v)| (n.clone(), v.clone()))
+                            .collect()
+                    };
+                    let now = of_class(&r.table);
+                    if now != of_class(&base) {
+                        let (id, layer) = (r.id.to_string(), self.layer_of(&r.id));
+                        rows.push(SimRow { id, class: name.into(), hash: record_hash(&now), layer });
+                    }
+                }
+            }
         }
         Ok(rows)
     }
@@ -291,6 +333,22 @@ impl GameContent {
         }
         if let Some((hash, layer)) = self.track_packages(track).sim_input() {
             rows.push(SimRow { id: format!("track:{track}"), class: "collision".into(), hash, layer });
+        }
+        if self.packages_provide(Kind::GeDrop)
+            && let Some(ge) = super::events::ge_drop_of(self.big_root(), drop)?
+            && let Some(super::ge_drops::RoutedGeDrop { id, table, .. }) = self.routed_ge_drops().get(&ge)
+        {
+            let meshes: toml::Table = table
+                .iter()
+                .filter(|(k, _)| *k == super::ge_drops::MESHES)
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            rows.push(SimRow {
+                id: id.to_string(),
+                class: "simulation".into(),
+                hash: record_hash(&meshes),
+                layer: self.layer_of(id),
+            });
         }
         Ok(rows)
     }
@@ -416,7 +474,7 @@ pub fn with_rows(mut session: SessionId, extra: Vec<SimRow>) -> Result<SessionId
 
 pub fn result_sim_id(big_root: &Path, track: &str, drop: &str, rules: &SessionRules) -> Option<String> {
     let content = GameContent::of(big_root);
-    if !content.sim_changed() && !rules.switches.changes_sim() {
+    if !content.sim_changed() && !content.view_changed() && !rules.switches.changes_sim() {
         return None;
     }
     let data = big_root.parent().unwrap_or(big_root);

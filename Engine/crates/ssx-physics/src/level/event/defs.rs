@@ -71,9 +71,19 @@ pub struct EventDef {
     pub message: crate::objectives::DropMessage,
     pub places: Option<i64>,
     pub goal: Option<i64>,
+    pub quick_select: bool,
 }
 
 impl EventDef {
+    pub fn drop_ref(&self) -> ssx_assets::helicopter::DropRef {
+        use ssx_assets::helicopter::DropRef;
+        if self.quick_select { DropRef::QuickSelect { ge_drop: self.drop_key } } else { DropRef::named(&self.name) }
+    }
+
+    pub fn helicopter(&self, big_root: &Path) -> Result<ssx_assets::helicopter::HeliChoice> {
+        ssx_assets::helicopter::helicopter_of(big_root, self.drop_ref(), &self.name)
+    }
+
     pub(super) fn probe(&self) -> Option<&crate::objectives::Probe> {
         self.objectives.as_ref().map(|o| &o.probe)
     }
@@ -142,6 +152,17 @@ pub fn load_events(big_root: &Path) -> Result<Vec<EventDef>> {
     Ok(ssx_assets::career::event_records(big_root)?.into_iter().map(|r| event_def(r, &gear, &ghosts)).collect())
 }
 
+pub fn quick_select_def(big_root: &Path, qs: &ssx_rules::quick_select::QuickSelectDrop) -> Result<EventDef> {
+    let gear = load_gear_db(big_root)?;
+    let ghosts =
+        ssx_assets::content::data::events::ghost_db_text(big_root).map(|t| parse_ghost_db(&t)).unwrap_or_default();
+    let template = ssx_assets::career::event_records(big_root)?
+        .into_iter()
+        .find(|r| r.key == ssx_rules::quick_select::TEMPLATE)
+        .context("no quick-select template (ui_drop 0xAF44F70D)")?;
+    Ok(EventDef { quick_select: true, ..event_def(qs.record(&template), &gear, &ghosts) })
+}
+
 fn event_def(r: ssx_rules::events::UiDropRecord, gear: &GearDb, ghosts: &[(u32, Rival)]) -> EventDef {
     let rivals = ghosts.iter().filter(|(id, _)| *id == r.key).map(|(_, rival)| *rival).collect();
     let forced_rider = r.forced[5];
@@ -169,6 +190,7 @@ fn event_def(r: ssx_rules::events::UiDropRecord, gear: &GearDb, ghosts: &[(u32, 
         message,
         places: r.places,
         goal: r.goal,
+        quick_select: false,
     }
 }
 

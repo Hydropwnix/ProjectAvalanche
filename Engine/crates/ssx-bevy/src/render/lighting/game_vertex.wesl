@@ -16,6 +16,8 @@ import super::hook;
 import package::render::objects::hook_types::VertexIn;
 @if(SSX_HOOK_VERTEX)
 import bevy_pbr::render::mesh_view_bindings::globals;
+@if(SSX_HOOK_VERTEX)
+import package::render::hooks::guard;
 
 @if(SSX_INVARIANT_POSITION)
 alias GameVertexOutput = MainOutput;
@@ -86,7 +88,10 @@ fn vertex(vertex_no_morph: Vertex) -> GameVertexOutput {
     var hook_uv = vec2(0.0);
 @if(VERTEX_UVS_A)
     hook_uv = vertex.uv;
-    let offset = hook::vertex_offset(VertexIn(out.world_position.xyz, normal, hook_uv, globals.time));
+    let offset = guard::offset(
+        hook::vertex_offset(VertexIn(out.world_position.xyz, normal, hook_uv, globals.time)),
+        guard::OFFSET_REACH,
+    );
     out.world_position = vec4(out.world_position.xyz + offset, out.world_position.w);
 }
 @if(SSX_TERRAIN_RIPPLE)

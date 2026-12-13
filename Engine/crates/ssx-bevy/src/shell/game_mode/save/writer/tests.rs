@@ -79,3 +79,69 @@ fn a_damaged_file_is_kept_aside_by_the_writer_before_the_new_profile() {
     assert!(!asides.damaged.load(Ordering::Acquire));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_state_alone_writes_the_state_file_only() {
+    let dir = folder("state-alone");
+    let save = dir.join("ssxvprofile");
+    let state = ssx_content::profile_state::state_path(&save);
+    std::fs::write(&save, b"the profile as saved").unwrap();
+    let id = ContentId::parse("tunes:music/one").unwrap();
+    let mut st = ModState::default();
+    assert!(st.set(&id, "opener_played", StateValue::Bool(true)));
+    let asides = Asides::default();
+    asides.damaged.store(true, Ordering::Release);
+    write_state_job(StateJob { why: "marks".into(), path: save.clone(), state: st.clone() }, &asides);
+    assert!(!state.exists(), "a damaged file waits to be kept aside with its own state");
+    asides.damaged.store(false, Ordering::Release);
+    write_state_job(StateJob { why: "marks".into(), path: save.clone(), state: st.clone() }, &asides);
+    assert_eq!(std::fs::read_to_string(&state).unwrap(), st.write());
+    assert_eq!(std::fs::read(&save).unwrap(), b"the profile as saved", "the profile's file is not written");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_state_alone_joins_a_waiting_save_and_gives_way_to_a_new_one() {
+    use std::sync::mpsc;
+    let (go, gate) = mpsc::channel::<()>();
+    let (took, taken) = mpsc::channel::<()>();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let w: Writer = ssx_files::writer::Writer::start("test-profile-save", move |work: Work| {
+        took.send(()).unwrap();
+        gate.recv().unwrap();
+        log.lock().unwrap().push(match work {
+            Work::Save(j) => (Some(j.bytes), j.state),
+            Work::State(j) => (None, j.state),
+        });
+    })
+    .unwrap();
+    let id = ContentId::parse("tunes:music/one").unwrap();
+    let marked = |day: &str| {
+        let mut st = ModState::default();
+        assert!(st.set(&id, "opener_day", StateValue::Text(day.into())));
+        st
+    };
+    let path = Path::new("ssxvprofile");
+    ask(&w, job("one", path, b"one"));
+    taken.recv().unwrap();
+    ask(&w, job("two", path, b"two"));
+    ask_state(&w, StateJob { why: "marks".into(), path: path.into(), state: marked("2026-12-12") });
+    go.send(()).unwrap();
+    taken.recv().unwrap();
+    ask_state(&w, StateJob { why: "marks".into(), path: path.into(), state: marked("2026-12-13") });
+    let mut three = job("three", path, b"three");
+    three.state = marked("2026-12-14");
+    ask(&w, three);
+    go.send(()).unwrap();
+    taken.recv().unwrap();
+    go.send(()).unwrap();
+    w.settle();
+    let seen = seen.lock().unwrap();
+    let want = [
+        (Some(b"one".to_vec()), ModState::default()),
+        (Some(b"two".to_vec()), marked("2026-12-12")),
+        (Some(b"three".to_vec()), marked("2026-12-14")),
+    ];
+    assert_eq!(*seen, want, "two saves and no state alone: each joined or gave way");
+}

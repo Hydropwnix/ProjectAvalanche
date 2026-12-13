@@ -3,13 +3,11 @@ use bevy::prelude::*;
 use super::collision::{physics_queries, post_update_near};
 use super::meta::REVERSE_ANCHOR_Y;
 use super::{
-    CAMERA_DISTANCE_FAR, CAMERA_TYPE_15P, CAMERA_TYPE_FAR, CAMERA_TYPE_NORMAL, CAMERA_TYPE_REVERSE,
-    CAMERA_TYPE_TUTORIAL, CamNode, CamSnapshot, CameraNoise, Chase, DEFAULT_TAKE_TICKS, MetaFilters, NodeGraph,
-    NoiseSignals, Snapshot, StartState, StepContext, TakeBlend, TakeOld, TakePose, Wipeout, camera_node,
-    take_blend_curve,
+    CAMERA_TYPE_15P, CAMERA_TYPE_FAR, CAMERA_TYPE_NORMAL, CAMERA_TYPE_REVERSE, CAMERA_TYPE_TUTORIAL, CamNode,
+    CamSnapshot, CameraNoise, Chase, DEFAULT_TAKE_TICKS, MetaFilters, NodeGraph, NoiseSignals, Snapshot, StartState,
+    StepContext, TakeBlend, TakeOld, TakePose, Wipeout, camera_node, take_blend_curve,
 };
-use crate::camera::GAME_NEAR;
-use crate::camera::graph::{self as graph, Channels, Inputs};
+use crate::camera::graph::{Channels, Inputs};
 
 struct Layers<'a> {
     clip: Option<&'a CameraNoise>,
@@ -92,9 +90,9 @@ impl Chase {
         if !self.exited {
             self.start.in_procedural = true;
         }
-        self.node_tags.monitor(&mut self.graph.flow, &mut self.shared);
+        self.node_tags.monitor(&mut self.graph.flow, &mut self.shared, &i.presets);
         if !self.exited {
-            self.near = post_update_near(ctx.collision, fin.position, fin.rotation, fin.fov_deg, GAME_NEAR);
+            self.near = post_update_near(ctx.collision, fin.position, fin.rotation, fin.fov_deg, i.presets.near_plane);
         }
         if self.logs.update {
             let v = Snapshot { position: fin.position, rotation: fin.rotation, fov_deg: fin.fov_deg, near: self.near };
@@ -226,20 +224,20 @@ impl Chase {
             CamNode::Start => self.start_camera(i, from_game),
             CamNode::Normal => {
                 let out = g.flow.update(&mut self.shared, i, &rig.channels, dt);
-                let m3 = self.meta3p(&mut g.meta3p, i, &out, dt, graph::DISTANCE, 0.3);
+                let m3 = self.meta3p(&mut g.meta3p, i, &out, dt, i.presets.distance, 0.3);
                 self.noise(g, &mut eye, clip, sig, Wipeout::OnWeight, dt);
                 m3
             }
             CamNode::Far => {
                 let out = g.flow.update(&mut self.shared, i, &rig.channels, dt);
-                let m3 = self.meta3p(&mut g.meta3p, i, &out, dt, graph::DISTANCE_FAR, 0.3);
+                let m3 = self.meta3p(&mut g.meta3p, i, &out, dt, i.presets.distance_far, 0.3);
                 self.noise(g, &mut eye, clip, sig, Wipeout::Always, dt);
                 m3
             }
             CamNode::Reverse => {
                 let out = g.flow.update(&mut self.shared, i, &rig.channels, dt);
                 self.queries.collided_all = false;
-                let m3 = self.meta3p(&mut g.meta3p, i, &out, dt, graph::REVERSE_DISTANCE, REVERSE_ANCHOR_Y);
+                let m3 = self.meta3p(&mut g.meta3p, i, &out, dt, i.presets.reverse_distance, REVERSE_ANCHOR_Y);
                 self.shake(g, &mut eye, clip, shake, dt);
                 m3
             }
@@ -340,10 +338,11 @@ impl Chase {
         let off = !was && second;
         let first = st.state && st.iterations < 1.0 && was;
         s.enable_meta_blending = !off;
+        let p = &i.presets;
         m.ideal_distance = match m.camera_type {
-            CAMERA_TYPE_REVERSE => graph::REVERSE_DISTANCE,
-            CAMERA_TYPE_FAR => CAMERA_DISTANCE_FAR,
-            CAMERA_TYPE_15P => graph::CAMERA_15P_DISTANCE,
+            CAMERA_TYPE_REVERSE => p.reverse_distance,
+            CAMERA_TYPE_FAR => p.distance_far,
+            CAMERA_TYPE_15P => p.p15_distance,
             _ => m.ideal_distance,
         };
         s.force_hinge_reset |= first;
@@ -413,7 +412,7 @@ impl Chase {
 mod tests {
     use super::super::{MetaState, TutorialMetaFilters};
     use super::*;
-    use crate::camera::graph::Shared;
+    use crate::camera::graph::{CameraPresets, Shared};
     use ssx_physics::rewind::REWIND_SNAPSHOTS;
 
     #[test]
@@ -421,7 +420,14 @@ mod tests {
         let pose = Channels { position: Vec3::ZERO, rotation: Quat::IDENTITY, interest: Vec3::ZERO, fov_deg: 90.0 };
         let eye = (Quat::IDENTITY, Vec3::ZERO);
         for ring in [REWIND_SNAPSHOTS, 18_000] {
-            let mut c = Chase::base(0, Shared::new(Vec3::ZERO), MetaState::default(), CamNode::Normal, pose, eye);
+            let mut c = Chase::base(
+                0,
+                Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+                MetaState::default(),
+                CamNode::Normal,
+                pose,
+                eye,
+            );
             assert!(c.snapshots.is_empty());
             c.record(5, ring);
             let (len, at) = (c.snapshots.len(), c.snapshots.as_ptr());
@@ -456,7 +462,8 @@ mod tests {
             heli_interact: false,
             heli_time: 0.0,
             back_press: false,
-            tutorial: crate::camera::graph::TutorialInputs::defaults(Quat::IDENTITY),
+            tutorial: crate::camera::graph::TutorialInputs::defaults(Quat::IDENTITY, &CameraPresets::DISC),
+            presets: CameraPresets::DISC,
         }
     }
 
@@ -469,7 +476,14 @@ mod tests {
             fov_deg: 90.0,
         };
         let eye = (Quat::IDENTITY, Vec3::ZERO);
-        let mut c = Chase::base(0, Shared::new(Vec3::ZERO), MetaState::default(), CamNode::Normal, pose, eye);
+        let mut c = Chase::base(
+            0,
+            Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+            MetaState::default(),
+            CamNode::Normal,
+            pose,
+            eye,
+        );
         c.meta.ticks_in_intro_cam = 1000.0;
         c.record(5, REWIND_SNAPSHOTS);
         let mut back = airborne_at(Vec3::ZERO);
@@ -504,7 +518,14 @@ mod tests {
             fov_deg: 57.0,
         };
         let meta = MetaState { position_offset: Vec3::X, ..MetaState::default() };
-        let mut c = Chase::base(0, Shared::new(Vec3::ZERO), meta, CamNode::Start, rig, (Quat::IDENTITY, Vec3::ZERO));
+        let mut c = Chase::base(
+            0,
+            Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+            meta,
+            CamNode::Start,
+            rig,
+            (Quat::IDENTITY, Vec3::ZERO),
+        );
         (c.start.in_nis, c.start.nis_active) = (true, true);
         let i = airborne_at(Vec3::new(0.0, -1.0, 0.0));
         c.nis_and_start_state();
@@ -534,7 +555,14 @@ mod tests {
             fov_deg: 105.0,
         };
         let eye = (Quat::IDENTITY, Vec3::ZERO);
-        let mut c = Chase::base(0, Shared::new(Vec3::ZERO), MetaState::default(), CamNode::Tutorial, rig, eye);
+        let mut c = Chase::base(
+            0,
+            Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+            MetaState::default(),
+            CamNode::Tutorial,
+            rig,
+            eye,
+        );
         let i = airborne_at(Vec3::ZERO);
         let s = &mut c.shared;
         (s.transition_occurred, s.transition_triggered, s.transition_speed_set) = (true, true, 0.1);
@@ -565,8 +593,14 @@ mod tests {
             fov_deg,
         };
         let eye0 = (Quat::IDENTITY, Vec3::new(-3.0, 0.0, 0.0));
-        let mut c =
-            Chase::base(0, Shared::new(Vec3::ZERO), MetaState::default(), CamNode::Normal, rig(0.0, 0.0, 60.0), eye0);
+        let mut c = Chase::base(
+            0,
+            Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+            MetaState::default(),
+            CamNode::Normal,
+            rig(0.0, 0.0, 60.0),
+            eye0,
+        );
         (c.near, c.meta.camera_type) = (0.5, CAMERA_TYPE_NORMAL);
         c.record(4, REWIND_SNAPSHOTS);
         (c.rig, c.eye, c.near) = (rig(4.0, 0.8, 80.0), (-Quat::from_rotation_z(0.2), Vec3::new(-5.0, 0.0, 0.0)), 0.1);
@@ -605,7 +639,14 @@ mod tests {
             ..MetaState::default()
         };
         let eye = (Quat::IDENTITY, Vec3::ZERO);
-        let mut c = Chase::base(0, Shared::new(Vec3::new(0.0, 10.0, -13.0)), meta, CamNode::P15, pose, eye);
+        let mut c = Chase::base(
+            0,
+            Shared::new(Vec3::new(0.0, 10.0, -13.0), &CameraPresets::DISC),
+            meta,
+            CamNode::P15,
+            pose,
+            eye,
+        );
         c.start.in_procedural = true;
         c.record(5, REWIND_SNAPSHOTS);
         (c.meta.camera_type, c.meta.gs_camera_type, c.meta.fallback_type) =
@@ -660,7 +701,14 @@ mod tests {
                 ..MetaState::default()
             };
             let eye = (Quat::IDENTITY, Vec3::ZERO);
-            let mut c = Chase::base(0, Shared::new(Vec3::new(0.0, 10.0, -13.0)), meta, CamNode::P15, pose, eye);
+            let mut c = Chase::base(
+                0,
+                Shared::new(Vec3::new(0.0, 10.0, -13.0), &CameraPresets::DISC),
+                meta,
+                CamNode::P15,
+                pose,
+                eye,
+            );
             c.start.in_procedural = true;
             c.record(5, REWIND_SNAPSHOTS);
             c.rewinding = true;
@@ -748,7 +796,7 @@ mod tests {
     fn the_take_blend_fades_the_frozen_pose_out_over_its_curve() {
         let mut c = Chase::base(
             0,
-            Shared::new(Vec3::ZERO),
+            Shared::new(Vec3::ZERO, &CameraPresets::DISC),
             MetaState::default(),
             CamNode::Normal,
             pose_at(0.0, 0.0, 90.0).channels,
@@ -776,7 +824,7 @@ mod tests {
         let rig = pose_at(0.0, 0.0, 90.0).channels;
         let mut c = Chase::base(
             0,
-            Shared::new(Vec3::new(0.0, 10.0, -13.0)),
+            Shared::new(Vec3::new(0.0, 10.0, -13.0), &CameraPresets::DISC),
             MetaState::default(),
             CamNode::Normal,
             rig,
@@ -792,7 +840,7 @@ mod tests {
             i.target_pos = Vec3::new(0.0, 0.0, k as f32 * 0.5);
             step(&mut c, &i);
         }
-        assert_eq!(c.meta.ideal_distance, graph::DISTANCE);
+        assert_eq!(c.meta.ideal_distance, CameraPresets::DISC.distance);
         c.meta.camera_type = CAMERA_TYPE_15P;
         c.take_node(CAMERA_TYPE_15P);
         assert_eq!(c.graph.node, CamNode::P15);
@@ -801,16 +849,16 @@ mod tests {
         let mut alone = NodeGraph::entered(CamNode::P15, c.shared.carving_weight);
         let found = TakePose { channels: c.rig, eye: c.eye };
         let new = c.node_sub(&mut alone, &i, &found, (c.rig.position, c.rig.rotation), &no_layers(), 2.0);
-        assert_eq!(c.meta.ideal_distance, graph::CAMERA_15P_DISTANCE);
+        assert_eq!(c.meta.ideal_distance, CameraPresets::DISC.p15_distance);
         (c.shared, c.meta) = (shared, meta);
         let out = step(&mut c, &i);
-        assert_eq!(c.meta.ideal_distance, graph::DISTANCE, "the left graph's write lands last");
+        assert_eq!(c.meta.ideal_distance, CameraPresets::DISC.distance, "the left graph's write lands last");
         let f = frozen_pose(&c).expect("stored at the first update");
         assert!(f.channels.position.distance(new.channels.position) > 0.1, "the left graph's pose");
         assert!(close(&out, &new.blend(&f, (std::f32::consts::PI / 8.0).cos())), "{out:?}");
         i.target_pos.z += 0.5;
         step(&mut c, &i);
-        assert_eq!(c.meta.ideal_distance, graph::CAMERA_15P_DISTANCE);
+        assert_eq!(c.meta.ideal_distance, CameraPresets::DISC.p15_distance);
         assert!(close(&frozen_pose(&c).expect("held"), &f), "the stored pose is not moved");
         step(&mut c, &i);
         step(&mut c, &i);
@@ -822,7 +870,7 @@ mod tests {
         let rig = pose_at(0.0, 0.0, 90.0).channels;
         let mut c = Chase::base(
             0,
-            Shared::new(Vec3::new(0.0, 10.0, -13.0)),
+            Shared::new(Vec3::new(0.0, 10.0, -13.0), &CameraPresets::DISC),
             MetaState::default(),
             CamNode::Normal,
             rig,
@@ -830,7 +878,7 @@ mod tests {
         );
         let i = airborne_at(Vec3::new(0.0, 0.0, 1.0));
         c.sf_camera(&i, (rig.position, rig.rotation), &no_layers(), 2.0);
-        assert_eq!(c.meta.ideal_distance, graph::DISTANCE);
+        assert_eq!(c.meta.ideal_distance, CameraPresets::DISC.distance);
         c.meta.camera_type = CAMERA_TYPE_REVERSE;
         c.take_node(CAMERA_TYPE_REVERSE);
         let (shared, meta, queries) = (c.shared, c.meta, c.queries);
@@ -840,7 +888,11 @@ mod tests {
         (c.shared, c.meta, c.queries) = (shared, meta, queries);
         let out = c.sf_camera(&i, (rig.position, rig.rotation), &no_layers(), 2.0);
         assert!(close(&out, &new) && c.take.is_none(), "{out:?}");
-        assert_eq!(c.meta.ideal_distance, graph::REVERSE_DISTANCE, "the reverse graph's write is the last");
+        assert_eq!(
+            c.meta.ideal_distance,
+            CameraPresets::DISC.reverse_distance,
+            "the reverse graph's write is the last"
+        );
     }
 
     #[test]
@@ -848,7 +900,7 @@ mod tests {
         let rig = pose_at(0.0, 0.0, 65.0).channels;
         let mut c = Chase::base(
             0,
-            Shared::new(Vec3::new(0.0, 10.0, -13.0)),
+            Shared::new(Vec3::new(0.0, 10.0, -13.0), &CameraPresets::DISC),
             MetaState::default(),
             CamNode::Start,
             rig,

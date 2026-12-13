@@ -193,7 +193,7 @@ pub(super) fn upload_waves(
         .map(|p| {
             let uv: Vec<u8> = p.mesh.uvs.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
             let idx: Vec<u8> = p.mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
-            let colours: Vec<u8> = p.colours.iter().flatten().copied().collect();
+            let colours = crate::render::sky::midground::waves::shader_lanes(&p.colours).into_flattened();
             let g = MidgroundGpu {
                 positions: buffer(device, queue, "ssx_wave_positions", BufferUsages::VERTEX, &bytes(&p.mesh.positions)),
                 normals: buffer(device, queue, "ssx_wave_normals", BufferUsages::VERTEX, &bytes(&p.mesh.normals)),

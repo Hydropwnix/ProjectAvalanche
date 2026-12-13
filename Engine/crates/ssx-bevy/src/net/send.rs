@@ -24,6 +24,20 @@ pub struct Sent {
     implausible_said: bool,
 }
 
+impl Sent {
+    pub(super) fn rerun(&mut self) {
+        (self.loaded, self.ready) = (None, None);
+    }
+
+    pub(super) fn left(&self) -> bool {
+        self.left
+    }
+
+    pub(super) fn moved(&mut self) {
+        *self = Sent { left: true, refused: self.refused, implausible_said: self.implausible_said, ..Sent::default() };
+    }
+}
+
 fn appearance(ride: &Ride) -> Option<Appearance> {
     let s = &ride.world().survival;
     let mut gear = 0;

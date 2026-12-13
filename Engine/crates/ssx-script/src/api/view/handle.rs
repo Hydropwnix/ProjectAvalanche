@@ -66,7 +66,8 @@ fn set(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let n = this(ctx, &a)?;
     let f = options::fields(&a, 1);
     let items = super::made_items(ctx)?;
-    let made = options::Made { package: &ctx.package, items: &items };
+    let generated = super::generated_looks(ctx)?;
+    let made = options::Made { package: &ctx.package, items: &items, generated: &generated };
     let (shown, camera) = (options::shown(f, &made)?, options::camera(f)?);
     let host = ctx.host()?;
     let mut w = host.lock();

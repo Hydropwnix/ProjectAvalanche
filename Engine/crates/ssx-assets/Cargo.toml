@@ -9,7 +9,19 @@ publish.workspace = true
 
 [features]
 default = ["pipeline", "movie-decode", "shader"]
-pipeline = ["dep:ssx-content", "dep:blake3", "dep:ssx-lua", "dep:glam", "dep:memmap2", "dep:png", "dep:serde", "dep:toml"]
+pipeline = [
+    "dep:ssx-content",
+    "dep:blake3",
+    "dep:ssx-lua",
+    "dep:glam",
+    "dep:memmap2",
+    "dep:png",
+    "dep:serde",
+    "dep:toml",
+    "dep:cap-std",
+    "dep:cap-fs-ext",
+    "ssx-files/cap-std",
+]
 shader = ["pipeline", "ssx-content/shader"]
 movie-decode = ["pipeline", "dep:ssx-movie"]
 
@@ -18,6 +30,8 @@ ssx-content = { workspace = true, optional = true }
 ssx-movie = { workspace = true, optional = true }
 ssx-formats.workspace = true
 ssx-files.workspace = true
+cap-std = { workspace = true, optional = true }
+cap-fs-ext = { workspace = true, optional = true }
 ssx-core.workspace = true
 ssx-lua = { workspace = true, optional = true }
 ssx-rules.workspace = true

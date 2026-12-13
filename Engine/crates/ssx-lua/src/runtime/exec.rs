@@ -5,10 +5,11 @@ use crate::bytecode::{Capture, Op, VarDesc};
 use crate::heap::{Cell, Function};
 use crate::meta::Arith;
 use crate::value::{GcRef, Value};
-use crate::vm::{Frame, Lua, LuaError, LuaResult, MAXCALLS, MAXCCALLS, Pending};
+use crate::vm::{Frame, Lua, LuaError, LuaResult, MAXCCALLS, Pending};
 
 impl Lua {
     pub fn call(&mut self, f: Value, args: &[Value]) -> LuaResult<Vec<Value>> {
+        self.enter_outer()?;
         if self.ccalls >= MAXCCALLS {
             return Err(self.rt_error("C stack overflow"));
         }
@@ -25,12 +26,24 @@ impl Lua {
         };
         self.ccalls -= 1;
         self.th.nny -= 1;
+        self.leave_outer();
         match r {
             Ok(()) => Ok(self.th.stack.split_off(fidx)),
             Err(e) => {
                 self.unwind(nf, ns);
+                if self.ccalls == 0 {
+                    self.th.restore_ci();
+                }
                 Err(e)
             }
+        }
+    }
+
+    fn grow_ci(&mut self) -> LuaResult<()> {
+        match self.th.grow_ci() {
+            Ok(()) => Ok(()),
+            Err(true) => Err(self.rt_error("stack overflow")),
+            Err(false) => Err(LuaError::Error(Value::str("error in error handling"))),
         }
     }
 
@@ -64,6 +77,7 @@ impl Lua {
                 r
             }
         };
+        self.grow_ci()?;
         let proto = match self.heap.func(fref) {
             Function::Lua(c) => c.proto.clone(),
             Function::Native(c) => {
@@ -95,12 +109,10 @@ impl Lua {
                 self.th.stack.truncate(fidx);
                 self.th.cells.truncate(fidx);
                 self.push_results(vals, results);
+                self.charge_stack(self.th.stack.len())?;
                 return Ok(false);
             }
         };
-        if self.th.frames.len() >= MAXCALLS {
-            return Err(self.rt_error("stack overflow"));
-        }
         let base = fidx + 1;
         let mut args: Vec<Value> = self.th.stack.drain(base..base + nargs).collect();
         self.th.stack.truncate(base);
@@ -112,6 +124,7 @@ impl Lua {
         args.truncate(np);
         args.resize(np, Value::Nil);
         let size = base + proto.num_slots as usize;
+        self.charge_stack(size)?;
         self.th.stack.extend(args);
         self.th.stack.resize(size, Value::Nil);
         if self.th.cells.len() > base {
@@ -231,12 +244,7 @@ impl Lua {
                 };
                 pc += 1;
                 self.th.frames[fi].pc = pc;
-                if self.budget > 0 {
-                    self.executed += 1;
-                    if self.executed > self.budget {
-                        return Err(self.rt_error("instruction budget exhausted"));
-                    }
-                }
+                self.step()?;
                 let h = |i: usize| proto.hint(i);
                 match op {
                     Op::Nil => self.th.stack.push(Value::Nil),
@@ -339,7 +347,7 @@ impl Lua {
                         self.set_index(&o, k, v, h(pc - 1).0)?;
                     }
                     Op::NewTable(a, hsz) => {
-                        self.maybe_collect();
+                        self.maybe_collect()?;
                         let t = self.new_table(a as usize, hsz as usize);
                         self.th.stack.push(Value::Table(t));
                     }
@@ -349,11 +357,16 @@ impl Lua {
                         let vals: Vec<Value> = self.th.stack.drain(l - count..).collect();
                         if let Value::Table(t) = self.top() {
                             let last = first as usize - 1 + count;
+                            let before = self.heap.table(t).bytes();
                             if last > self.heap.table(t).array_len() {
                                 self.heap.table_mut(t).resize_array(last);
                             }
                             for (i, v) in vals.into_iter().enumerate() {
                                 let _ = self.heap.table_mut(t).set(Value::Num((first as usize + i) as f64), v);
+                            }
+                            let after = self.heap.table(t).bytes();
+                            if after > before {
+                                self.charge_mem(after - before)?;
                             }
                         }
                     }
@@ -397,7 +410,7 @@ impl Lua {
                         self.th.stack.push(r);
                     }
                     Op::Concat(n) => {
-                        self.maybe_collect();
+                        self.maybe_collect()?;
                         let l = self.th.stack.len();
                         let vals: Vec<Value> = self.th.stack[l - n as usize..].to_vec();
                         let descs = proto
@@ -496,6 +509,7 @@ impl Lua {
                         if n < 0 {
                             self.th.multret = va.len();
                             self.th.stack.extend(va);
+                            self.charge_stack(self.th.stack.len())?;
                         } else {
                             for i in 0..n as usize {
                                 self.th.stack.push(va.get(i).cloned().unwrap_or_default());
@@ -503,7 +517,7 @@ impl Lua {
                         }
                     }
                     Op::Closure(i) => {
-                        self.maybe_collect();
+                        self.maybe_collect()?;
                         let p = proto.protos[i as usize].clone();
                         let ups = self.capture(&p.captures, base, fref);
                         let env = self.env_of(fref);

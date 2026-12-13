@@ -1,3 +1,4 @@
+pub mod provider;
 mod spec;
 mod step;
 
@@ -29,6 +30,7 @@ pub struct UiFrame {
     pub pad: PadView,
     pub globe: Option<&'static str>,
     pub resend: bool,
+    pub providers: provider::ProviderFrame,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -60,6 +62,7 @@ pub struct UiOrders {
     pub open: Vec<(String, String)>,
     pub close: Vec<String>,
     pub canvases: Vec<CanvasDraws>,
+    pub providers: Vec<provider::ProviderOrder>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +123,7 @@ pub(crate) struct UiState {
     pub dropped: u64,
     pub refresh: BTreeSet<String>,
     pub next_get: usize,
+    pub providers: provider::ProviderState,
 }
 
 pub fn shown_of(r: &ssx_content::manifest::Resource) -> (String, String) {
@@ -151,5 +155,6 @@ impl UiState {
         }
         self.queue.retain(|e| e.package() != package);
         self.refresh.remove(package);
+        self.providers.forget(package);
     }
 }

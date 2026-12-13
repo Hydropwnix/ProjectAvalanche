@@ -176,6 +176,7 @@ pub struct FrontEndAudio {
     switches: SongSwitches,
     level_loading: bool,
     big_root: std::path::PathBuf,
+    tuning: ssx_assets::sfx_game::AudioTuning,
 }
 
 pub fn load(big_root: Option<&Path>) -> Option<FrontEndAudioData> {
@@ -205,7 +206,7 @@ pub fn load(big_root: Option<&Path>) -> Option<FrontEndAudioData> {
     let mut music = if matches!(music_mode.as_str(), "off" | "0" | "false") {
         None
     } else {
-        FrontEndMusic::load(big_root, ssx_assets::career::random::Source::Global)
+        FrontEndMusic::load(big_root, ssx_assets::career::random::Source::Global, &engine.tuning)
             .map_err(|e| ssx_core::eprintln!("warning: front-end music unavailable: {e:#}"))
             .ok()
     };
@@ -230,7 +231,7 @@ pub fn start(world: &mut World, data: Option<FrontEndAudioData>) {
         Some(s) => data.engine.apply_settings(&s.0),
         None => world.insert_resource(AudioSettingsRes(data.engine.settings)),
     }
-    let settings = data.engine.settings;
+    let (settings, tuning) = (data.engine.settings, data.engine.tuning);
     let side = FeSide {
         parked: Some(data.engine),
         ui: UiSounds::default(),
@@ -265,6 +266,7 @@ pub fn start(world: &mut World, data: Option<FrontEndAudioData>) {
         switches: SongSwitches::default(),
         level_loading: false,
         big_root: data.big_root,
+        tuning,
     };
     fe.plug();
     world.insert_resource(fe);
@@ -545,7 +547,7 @@ impl FrontEndAudio {
     }
 
     pub fn gameplay_start(&mut self) {
-        let secs = ssx_assets::sfx_game::tuning::MUSIC_LEVEL_START_FADE;
+        let secs = self.tuning.music_level_start_fade();
         self.stop_preview_over((secs * ssx_assets::pathfinder::SAMPLE_RATE as f32).round() as u32);
         let (menu, music) = (self.menu.clone(), self.music.clone());
         self.game.post(move |_, _| {

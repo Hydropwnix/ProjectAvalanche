@@ -5,6 +5,7 @@ impl Session {
         let sim_s = dt / TICKS_PER_SECOND;
         let dt_s = LOOP_STEP_S;
         let mut head = FrameHead::default();
+        self.job_pass();
         if let Some(t) = self.tutorial.as_mut() {
             t.update(dt_s);
         }
@@ -371,6 +372,9 @@ impl Session {
             self.stats.rewound_out_of_death();
         }
         self.event_ended |= event.results;
+        if event.results {
+            self.results_job.queue();
+        }
         if event.results
             && let Some(t) = self.tombstones.as_mut()
         {

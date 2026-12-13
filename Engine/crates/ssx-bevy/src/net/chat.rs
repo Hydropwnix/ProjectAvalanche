@@ -115,16 +115,28 @@ pub fn sync(
         && level_shown
         && content.slot.serial() != counts.mods_said
     {
-        let (serial, off) = content.slot.switched_off();
+        let crate::shell::session_content::SwitchedOff { serial, mods: off, view_scripts: lights } =
+            content.slot.switched_off();
         counts.mods_said = serial;
-        if !off.is_empty() {
-            let whole = off.iter().all(|(_, ids)| ids.is_empty());
+        if !off.is_empty() || !lights.is_empty() {
+            let whole = lights.is_empty() && off.iter().all(|(_, ids)| ids.is_empty());
+            let mut named: Vec<String> =
+                off.iter().map(|(n, ids)| format!("{} ({} ids)", shown(n), ids.len())).collect();
+            named.extend(
+                lights.iter().map(|n| format!("{} (its scripts' view: lights, effects, models, markers)", shown(n))),
+            );
             info!(
                 "network: the server's policy switches off {}: {}",
-                if whole { "the client mods" } else { "the simulation changes of the client mods" },
-                off.iter().map(|(n, ids)| format!("{} ({} ids)", shown(n), ids.len())).collect::<Vec<_>>().join(", ")
+                if whole { "the client mods" } else { "the simulation and view changes of the client mods" },
+                named.join(", ")
             );
-            items.push(ChatIn::ModsOff { names: off.into_iter().map(|(n, _)| n).collect(), whole });
+            let mut names: Vec<String> = off.into_iter().map(|(n, _)| n).collect();
+            for n in lights {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            items.push(ChatIn::ModsOff { names, whole });
         }
     }
     ui.session_chat(items, said.chat);

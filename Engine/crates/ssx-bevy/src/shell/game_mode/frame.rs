@@ -4,7 +4,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::{
-    GameUiRes, LAUNCH_BOOT_WAIT, PadSlots, Shell, Stage, UiPipelinesReady, WorldCheck, pad_presses, screenshot,
+    GameUiRes, KeyboardStart, LAUNCH_BOOT_WAIT, PadSlots, Shell, Stage, UiPipelinesReady, WorldCheck, input_frames,
+    screenshot,
 };
 use crate::audio::music::frontend::FrontEndAudio;
 use crate::shell::game_level;
@@ -19,10 +20,16 @@ pub(super) struct TextKeys<'w, 's> {
     clipboard: Option<ResMut<'w, bevy::clipboard::Clipboard>>,
 }
 
+#[derive(SystemParam)]
+pub(super) struct Devices<'w, 's> {
+    pads: Query<'w, 's, (Entity, &'static Gamepad)>,
+    slots: Res<'w, PadSlots>,
+    capture: ResMut<'w, super::MenuCapture>,
+}
+
 pub(super) fn shell_input(
     keys: Res<ButtonInput<KeyCode>>,
-    pads: Query<(Entity, &Gamepad)>,
-    slots: Res<PadSlots>,
+    mut devices: Devices,
     mut shell: ResMut<Shell>,
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<game_level::LevelGame>>,
@@ -55,33 +62,24 @@ pub(super) fn shell_input(
         text.typed.clear();
         text.ime.clear();
     }
-    if !s.started || level.is_some_and(|l| l.takes_input()) {
+    if !s.started {
         return;
     }
-    let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
-    let search = ui.browser_active() || ui.mod_menu_search();
-    for (b, device) in pad_presses(&keys, &pads, &slots, &mut s.stick_dpad, search) {
-        if focused && device == keyboard {
-            continue;
-        }
-        s.host.press_from(&mut ui, b, device);
+    let start = if level.is_some_and(|l| l.takes_input()) { KeyboardStart::Level } else { KeyboardStart::Menus };
+    let way_out = if keys.just_pressed(KeyCode::Escape) {
+        Some("Escape")
+    } else if devices.pads.iter().any(|(_, p)| p.just_pressed(GamepadButton::Start)) {
+        Some("a pad's Start")
+    } else {
+        None
+    };
+    let riding = start == KeyboardStart::Level && !ui.fe.as_ref().is_some_and(|f| f.game_pause.paused);
+    let capture = &mut *devices.capture;
+    capture.frame(way_out, super::capture::shut(&ui, riding, s.movie.is_some()));
+    input_frames(&mut ui, &keys, &devices.pads, &devices.slots, start, capture);
+    if start == KeyboardStart::Level {
+        return;
     }
-    for (b, device) in s.stick_dpad.take() {
-        s.host.press_from_stick(&mut ui, b, device);
-    }
-    let mut stick = Vec2::ZERO;
-    for (_, pad) in &pads {
-        stick +=
-            Vec2::new(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0), pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
-    }
-    let key = |k: KeyCode| if keys.pressed(k) && !focused { 1.0 } else { 0.0 };
-    stick += Vec2::new(key(KeyCode::KeyD) - key(KeyCode::KeyA), key(KeyCode::KeyW) - key(KeyCode::KeyS));
-    if (stick != Vec2::ZERO || s.last_stick != Vec2::ZERO)
-        && let Some(fe) = ui.fe.as_mut()
-    {
-        ssx_ui::game::fe::globe::stick(fe, stick.x, stick.y);
-    }
-    s.last_stick = stick;
     if keys.just_pressed(KeyCode::F1) && s.movie.is_some() {
         s.movie = None;
         s.movie_ended = ui.fe.as_ref().map(|x| x.movie_serial);
@@ -164,6 +162,8 @@ pub(super) struct Frame<'w, 's> {
     display: Option<ResMut<'w, super::display::DisplayState>>,
     exit_wait: ResMut<'w, super::exit::ExitWait>,
     live: Option<ResMut<'w, crate::shell::live::LiveSession>>,
+    #[cfg(feature = "scripts")]
+    relaunch: Option<ResMut<'w, crate::shell::relaunch::MapRelaunch>>,
     render_scale: Option<Res<'w, super::display::RenderScale>>,
     render_stopped: Option<Res<'w, crate::shell::device_loss::RenderStopped>>,
     benchmark_end: Option<Res<'w, crate::shell::benchmark::record::SceneEnd>>,
@@ -268,6 +268,12 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     if f.level.as_ref().is_some_and(|l| l.results_shown()) {
         s.next_segment();
     }
+    #[cfg(feature = "scripts")]
+    if f.live.is_none()
+        && let Some(r) = f.relaunch.as_deref_mut()
+    {
+        s.relaunch_frame(&mut ui, f.level.as_deref(), r);
+    }
     if let Some(live) = f.live.as_deref_mut()
         && s.live_frame(&mut ui, f.level.as_deref(), live)
     {
@@ -336,6 +342,10 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     let backdrop_shown = s.movie.is_none() && f.globe.frame.as_ref().is_some_and(|g| g.visible);
     let backdrop_dt = if f.globe.backdrop_paused { 0.0 } else { movie_dt };
     f.globe.backdrop_movie = s.backdrop.frame(backdrop_shown, backdrop_dt, &mut f.images);
+    let source = f.globe.backdrop_movie.as_ref().and(s.backdrop.source());
+    if f.globe.backdrop_source.as_deref() != source {
+        f.globe.backdrop_source = source.map(str::to_string);
+    }
     if s.stage == Stage::Level
         && let (Some(l), Some(ride)) = (f.level.as_mut(), f.ride.as_deref())
     {
@@ -362,7 +372,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     if let Some(vm) = sc.vm.as_mut() {
         ui.update(vm, &mut sc.lib, &mut sc.player, dt);
     }
-    sc.hidden = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::FrontEnd::movie_queued);
+    // camera is open over the pause (`game_level::photo`; its PORT(choice) is at `game_level::photo::Bounds::about`)
+    sc.hidden = ui.fe.as_ref().is_some_and(|fe| fe.movie_queued() || fe.ava.photo.is_open());
     if let Some(fe) = ui.fe.as_ref() {
         f.fade.set(fe.screen_fade());
     }
@@ -429,6 +440,17 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
             }
             Request::NewGhosts => s.new_ghosts(),
             Request::NoOwnGhost => s.own_ghost_cancelled = true,
+        }
+    }
+    if let Some(fe) = ui.fe.as_mut() {
+        let started = ssx_assets::musicbox::opener::take_started();
+        if !started.is_empty() {
+            for l in crate::audio::music::opener::mark_profile(&mut fe.profile.mod_state, &started) {
+                fe.note(l);
+            }
+            if let Some(l) = s.save.write_marks(&started, fe.savemgr.no_saving) {
+                fe.note(l);
+            }
         }
     }
     if f.level.as_mut().is_some_and(|l| l.take_save()) {

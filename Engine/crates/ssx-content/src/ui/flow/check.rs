@@ -32,6 +32,7 @@ pub struct Known {
     pub popups: BTreeMap<String, Vec<String>>,
     pub providers: BTreeMap<String, Provided>,
     pub actions: BTreeSet<String>,
+    pub provider_actions: BTreeSet<String>,
 }
 
 const VIEW_MODEL_ACTIONS: [&str; 2] = ["loadView", "unloadView"];
@@ -63,19 +64,31 @@ impl Known {
             reachable(e, ns, &what)?;
             return chart.events().contains(e).then_some(()).ok_or(format!("{what}: no transition is on {e}"));
         }
+        if super::owner(&a.name).is_some() {
+            reachable(&a.name, ns, &what)?;
+            if !self.provider_actions.contains(&a.name) {
+                return Err(format!("{what}: no data definition of the package declares this action"));
+            }
+            return Ok(());
+        }
         if !self.actions.contains(&a.name) {
             return Err(format!("{what}: the game has no such action"));
         }
         Ok(())
     }
 
-    pub fn view_model(&self, vm: &ViewModel, ns: &[&str]) -> Result<(), String> {
+    pub fn view_model(&self, vm: &ViewModel, ns: &[&str], base: bool) -> Result<(), String> {
         reachable(&vm.view, ns, "its view")?;
         if !self.views.contains(&vm.view) {
             return Err(format!("its view {} is no view of the ViewMap's", vm.view));
         }
         for p in &vm.providers {
             reachable(p, ns, "a provider")?;
+            if base && super::owner(p).is_some() {
+                return Err(format!(
+                    "the provider {p} is a package's: the disc's and the port's view models name the game's providers"
+                ));
+            }
             if !self.providers.contains_key(p) {
                 return Err(format!("the provider {p} does not exist (no data definition)"));
             }

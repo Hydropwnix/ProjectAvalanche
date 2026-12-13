@@ -45,9 +45,9 @@ impl ObjectShading {
     pub fn of(effect: &str) -> ObjectShading {
         if effect.starts_with("object_foliage") {
             ObjectShading::Foliage
-        } else if effect == "object_advanced.fx" {
+        } else if effect == ssx_assets::texture_slots::ADVANCED_EFFECT {
             ObjectShading::Advanced
-        } else if effect == "object_shadow.fx" {
+        } else if effect == ssx_assets::texture_slots::SHADOW_EFFECT {
             ObjectShading::ShadowOnly
         } else {
             ObjectShading::Default
@@ -57,13 +57,17 @@ impl ObjectShading {
 
 pub struct ObjectMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "object.wesl");
+    load_shader_library!(app, "shadow_alpha.wesl");
+    load_shader_library!(app, "object_normal.wesl");
+    embedded_asset!(app, "object_gbuffer.wesl");
+    embedded_asset!(app, "object_prepass.wesl");
+}
+
 impl Plugin for ObjectMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "object.wesl");
-        load_shader_library!(app, "shadow_alpha.wesl");
-        load_shader_library!(app, "object_normal.wesl");
-        embedded_asset!(app, "object_gbuffer.wesl");
-        embedded_asset!(app, "object_prepass.wesl");
+        embed_shaders(app);
         app.add_plugins(MaterialPlugin::<ObjectMaterial>::default())
             .add_systems(Update, crate::render::hooks::runtime::follow_hooks::<ObjectMaterial>);
         if let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() {
@@ -209,8 +213,8 @@ impl MaterialExtension for ObjectExtension {
 
 const HOOK_ENTRIES: crate::render::hooks::runtime::PipelineEntries = crate::render::hooks::runtime::PipelineEntries {
     fragment: "render/objects/object.wesl",
-    vertex: "render/lighting/game_vertex.wesl",
-    prepass_vertex: "render/objects/object_prepass.wesl",
+    vertex: Some("render/lighting/game_vertex.wesl"),
+    prepass_vertex: Some("render/objects/object_prepass.wesl"),
     prepass_fragment: "render/objects/object_gbuffer.wesl",
 };
 

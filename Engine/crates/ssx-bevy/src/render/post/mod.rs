@@ -20,7 +20,9 @@ use bevy::render::extract_resource::ExtractResource;
 use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::load_shader_library;
 use ssx_assets::postfx;
+use ssx_content::shader::HookFamily;
 
+use crate::render::hooks::runtime::{self, HookRequest};
 use crate::render::lighting::GameLighting;
 
 pub struct PostPlugin;
@@ -33,6 +35,8 @@ pub struct GamePostCamera;
 #[allow(dead_code)]
 pub struct PostStatus(pub String);
 
+pub const HOOK_ENTRY: &str = "render/post/post_final.wesl";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct PostUniform {
     pub hable_a: Vec4,
@@ -44,12 +48,14 @@ pub struct PostUniform {
     pub blur_v_samples: Vec4,
     pub blur_v_offsets: Vec4,
     pub sizes: UVec4,
+    pub clock: Vec4,
 }
 
 #[derive(Resource, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct PostSettings {
     pub uniform: PostUniform,
+    pub hook: Option<(u64, String)>,
     pub lut: Handle<Image>,
     pub scene_ready: bool,
     pub converge: bool,
@@ -97,21 +103,25 @@ impl PostLevels {
     }
 }
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    // PORT(choice): `post_common.wesl`, the WESL module the chain's shaders and the particles' (`particles.wesl`,
+    // `particles_pass.wesl`) import, is loaded here at the plugin's build and kept for the app's life
+    // (`load_shader_library!`, as Bevy 0.20 loads its own imported modules): Bevy's `ShaderLoader` loads no
+    // `package::` import, so a module first asked for by the chain's `init_pipelines` in `RenderStartup` raced the
+    // particles' `init_pipelines` there, and an importer that reached the `ShaderCache` first logged "module not
+    // found" and was re-queued (it compiled the next frame). The console compiles its effects offline (the `.fxo`
+    // files).
+    load_shader_library!(app, "post_common.wesl");
+    embedded_asset!(app, "post_downsample.wesl");
+    embedded_asset!(app, "post_adapt.wesl");
+    embedded_asset!(app, "post_bloom.wesl");
+    embedded_asset!(app, "post_final.wesl");
+    embedded_asset!(app, "post_fxaa.wesl");
+}
+
 impl Plugin for PostPlugin {
     fn build(&self, app: &mut App) {
-        // PORT(choice): `post_common.wesl`, the WESL module the chain's shaders and the particles' (`particles.wesl`,
-        // `particles_pass.wesl`) import, is loaded here at the plugin's build and kept for the app's life
-        // (`load_shader_library!`, as Bevy 0.20 loads its own imported modules): Bevy's `ShaderLoader` loads no
-        // `package::` import, so a module first asked for by the chain's `init_pipelines` in `RenderStartup` raced the
-        // particles' `init_pipelines` there, and an importer that reached the `ShaderCache` first logged "module not
-        // found" and was re-queued (it compiled the next frame). The console compiles its effects offline (the `.fxo`
-        // files).
-        load_shader_library!(app, "post_common.wesl");
-        embedded_asset!(app, "post_downsample.wesl");
-        embedded_asset!(app, "post_adapt.wesl");
-        embedded_asset!(app, "post_bloom.wesl");
-        embedded_asset!(app, "post_final.wesl");
-        embedded_asset!(app, "post_fxaa.wesl");
+        embed_shaders(app);
         app.init_resource::<PostLevels>().add_systems(Update, (tick.run_if(resource_exists::<PostSettings>), msaa_off));
         use crate::render::lighting::fade::{LightingFadeSet, faded};
         app.add_systems(Update, follow_lighting.after(LightingFadeSet).run_if(faded));
@@ -163,15 +173,22 @@ fn lut_image(cube: &postfx::ColourCube) -> Image {
     Image::new(size, TextureDimension::D3, cube.rgba8(), TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColourCubes {
+    Game,
+    ViewerIdentity,
+}
+
 pub struct PostLoad {
     uniform: PostUniform,
     lut: Image,
     frame_cube: Option<cube::FrameCube>,
     converge: bool,
+    hook: Option<(u64, String)>,
     pub status: String,
 }
 
-pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool) -> Result<PostLoad> {
+pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool, cubes: ColourCubes) -> Result<PostLoad> {
     let name = lighting.postfx.clone().context("the drop names no post-FX preset")?;
     let (preset, build) = postfx::load_presets(root, &[name.as_str()])?.pop().context("preset not built")?;
     let l = lighting;
@@ -189,7 +206,7 @@ pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool) -> 
         ..Default::default()
     };
     lighting_constants(l, &mut uniform);
-    let identity = env_is("SSX_POST_LUT", "identity");
+    let identity = cubes == ColourCubes::ViewerIdentity;
     let cube = if identity { postfx::ColourCube::identity() } else { build.cube.clone() };
     let lut = lut_image(&cube);
     let frame_cube =
@@ -202,12 +219,28 @@ pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool) -> 
         }
     };
 
+    let (hook, hook_status) = match ssx_assets::content::GameContent::of(root).postfx_hook(&name) {
+        None => (None, String::new()),
+        Some(h) => match h.text {
+            Ok(text) => {
+                let r = HookRequest::own(HookFamily::Post, &h.file, text, vec![(HOOK_ENTRY, Vec::new())]);
+                let hash = runtime::request(r);
+                match runtime::refusal(hash) {
+                    None => {
+                        (Some((hash, format!("postfx:{name}"))), format!(" | shader hook {} ({})", h.file, h.package))
+                    }
+                    Some(why) => (None, format!(" | shader hook {} NOT used: refused: {why}", h.file)),
+                }
+            }
+            Err(why) => (None, format!(" | shader hook of {} NOT used: {why}", h.package)),
+        },
+    };
     let groups: Vec<&str> = preset.colour_cubes.iter().map(|c| c.group.as_str()).collect();
     let second = if build.needs_second_lut { " (depth-blended 2nd LUT NOT built)" } else { "" };
     let status = format!(
         "post: game HDR chain, preset {name} | x gLM {glm} | key {} rate {} | Hable A{a} B{b} C{c} D{d} E{e} F{f} W{white}\n\
          bloom {} thr {} stops w {} sigma {:?} | colour cube {}{second} (max delta {}){}\n\
-         as the game: L16 luminance chain (BlitL16 mips), FXAA, no MSAA; samplers from hdr/postfx/fxaa.fxo",
+         as the game: L16 luminance chain (BlitL16 mips), FXAA, no MSAA; samplers from hdr/postfx/fxaa.fxo{hook_status}",
         uniform.exposure.y,
         uniform.exposure.z,
         if preset.bloom_active() { "on" } else { "off" },
@@ -216,9 +249,9 @@ pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool) -> 
         blur,
         groups.join("+"),
         build.cube.max_deviation(),
-        if identity { " BYPASSED (SSX_POST_LUT=identity)" } else { frames },
+        if identity { " BYPASSED (the viewer's SSX_POST_LUT=identity)" } else { frames },
     );
-    Ok(PostLoad { uniform, lut, frame_cube, converge, status })
+    Ok(PostLoad { uniform, lut, frame_cube, converge, hook, status })
 }
 
 fn curve(l: &GameLighting) -> ([f32; 6], f32) {
@@ -256,7 +289,13 @@ fn follow_lighting(lighting: Res<GameLighting>, settings: Option<ResMut<PostSett
 
 pub fn insert(world: &mut World, load: PostLoad) -> Result<()> {
     let lut = world.get_resource_mut::<Assets<Image>>().context("no image assets")?.add(load.lut);
-    world.insert_resource(PostSettings { uniform: load.uniform, lut, scene_ready: false, converge: load.converge });
+    world.insert_resource(PostSettings {
+        uniform: load.uniform,
+        hook: load.hook,
+        lut,
+        scene_ready: false,
+        converge: load.converge,
+    });
     if let Some(c) = load.frame_cube {
         world.insert_resource(c);
     }
@@ -265,6 +304,7 @@ pub fn insert(world: &mut World, load: PostLoad) -> Result<()> {
 
 fn tick(time: Res<Time>, meshes: Query<(), With<Mesh3d>>, mut settings: ResMut<PostSettings>) {
     settings.uniform.exposure.w = time.delta_secs();
+    settings.uniform.clock.x = time.elapsed_secs_wrapped();
     settings.scene_ready = !meshes.is_empty();
 }
 

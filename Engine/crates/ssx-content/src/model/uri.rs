@@ -34,6 +34,11 @@ fn percent_decode(s: &str) -> Result<String, String> {
     String::from_utf8(out).map_err(|_| format!("{}: not UTF-8 once decoded", ssx_core::text::quoted(s)))
 }
 
+pub fn data_size(uri: &str) -> Option<u64> {
+    let (_, payload) = uri.strip_prefix("data:")?.split_once(',')?;
+    base64::decoded_size(payload.as_bytes()).ok()
+}
+
 pub fn resolve(uri: &str, dir: &str, max_data: u64) -> Result<Target, String> {
     if let Some(rest) = uri.strip_prefix("data:") {
         let (head, payload) = rest.split_once(',').ok_or_else(|| "a data URI without a comma".to_string())?;

@@ -285,6 +285,37 @@ impl Store {
         Ok((list, playing))
     }
 
+    pub fn with_profile<T>(
+        &self,
+        id: &ProfileId,
+        f: impl FnOnce(&Path) -> Result<T, ProfileError>,
+    ) -> Result<Option<T>, ProfileError> {
+        let lock = self.lock()?;
+        let list = self.read_locked(&lock)?;
+        if list.get(id).is_none() {
+            return Err(ProfileError::NotFound(id.clone()));
+        }
+        let Some(_held) = self.hold_existing(&lock, id)? else { return Ok(None) };
+        f(&self.save_path(id)).map(Some)
+    }
+
+    pub fn with_every_profile<T>(
+        &self,
+        f: impl FnOnce(&[(ProfileId, PathBuf)]) -> Result<T, ProfileError>,
+    ) -> Result<T, ProfileError> {
+        let lock = self.lock()?;
+        let list = self.read_locked(&lock)?;
+        let mut held = Vec::new();
+        let mut saves = Vec::new();
+        for e in &list.profiles {
+            if let Some(file) = self.hold_existing(&lock, &e.id)? {
+                held.push(file);
+                saves.push((e.id.clone(), self.save_path(&e.id)));
+            }
+        }
+        f(&saves)
+    }
+
     fn probe(&self, _lock: &Locked, id: &ProfileId) -> Result<bool, ProfileError> {
         let path = self.profile_dir(id).join(IN_USE_FILE);
         match kind(&path)? {

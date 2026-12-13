@@ -49,32 +49,8 @@ const WIPEOUT_LAYER_WEIGHT: &str = "FLT_ghost_wipeout_layer_weight";
 pub const BOARD_PARTICLE_DEFAULT: ([f32; 3], [f32; 4]) = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]);
 
 fn place_board_at_default(rig: &GhostRig, nodes: &mut [Srt], board: usize, root: [f32; 3]) {
-    use crate::rigamate::{quat_mul, rotate};
-    let mut chain = Vec::new();
-    let mut n = rig.rig.nodes[board].parent;
-    while let Some(i) = n {
-        chain.push(i);
-        n = rig.rig.nodes[i].parent;
-    }
-    let (mut s, mut q, mut t) = ([1.0f32; 3], [0.0, 0.0, 0.0, 1.0], root);
-    for &i in chain.iter().rev() {
-        let l = &nodes[i];
-        let st = [s[0] * l.translation[0], s[1] * l.translation[1], s[2] * l.translation[2], 0.0];
-        let r = rotate(q, st);
-        t = [t[0] + r[0], t[1] + r[1], t[2] + r[2]];
-        q = quat_mul(q, l.rotation);
-        s = [s[0] * l.scale[0], s[1] * l.scale[1], s[2] * l.scale[2]];
-    }
-    let gs = [s[0] * nodes[board].scale[0], s[1] * nodes[board].scale[1], s[2] * nodes[board].scale[2]];
-    let conj = [-q[0], -q[1], -q[2], q[3]];
     let (p0, q0) = BOARD_PARTICLE_DEFAULT;
-    let d = [(p0[0] - t[0]) / gs[0], (p0[1] - t[1]) / gs[1], (p0[2] - t[2]) / gs[2], 0.0];
-    let lt = rotate(conj, d);
-    nodes[board] = Srt {
-        scale: [1.0 / gs[0], 1.0 / gs[1], 1.0 / gs[2]],
-        rotation: quat_mul(conj, q0),
-        translation: [lt[0], lt[1], lt[2]],
-    };
+    crate::anim_rigops::place_joint(&rig.rig, nodes, board, root, q0, [p0[0], p0[1], p0[2], 0.0]);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

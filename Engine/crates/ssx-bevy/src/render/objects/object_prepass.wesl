@@ -8,6 +8,8 @@ import super::hook;
 import package::render::objects::hook_types::VertexIn;
 @if(SSX_HOOK_VERTEX)
 import bevy_render::globals::Globals;
+@if(SSX_HOOK_VERTEX)
+import package::render::hooks::guard;
 
 @if(SSX_HOOK_VERTEX)
 @group(0) @binding(1) var<uniform> prepass_globals: Globals;
@@ -32,7 +34,10 @@ fn vertex(vertex_in: Vertex) -> PrepassOutput {
     var hook_uv = vec2(0.0);
 @if(VERTEX_UVS_A)
     hook_uv = vertex.uv;
-    let offset = hook::vertex_offset(VertexIn(out.world_position.xyz, normal, hook_uv, prepass_globals.time));
+    let offset = guard::offset(
+        hook::vertex_offset(VertexIn(out.world_position.xyz, normal, hook_uv, prepass_globals.time)),
+        guard::OFFSET_REACH,
+    );
     out.world_position = vec4(out.world_position.xyz + offset, out.world_position.w);
 }
     let placed = place(out.world_position.xyz, normal);

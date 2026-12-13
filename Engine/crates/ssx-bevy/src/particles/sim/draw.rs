@@ -78,10 +78,11 @@ pub struct RenderConsts {
     pub technique: Arc<str>,
     pub texture: Arc<str>,
     extras: Vec<(usize, ParamDef)>,
+    pub hook: Option<Arc<(u64, String)>>,
 }
 
 impl RenderConsts {
-    pub(super) fn of(params: &super::Params) -> RenderConsts {
+    pub(super) fn of(params: &super::Params, hook: Option<Arc<(u64, String)>>) -> RenderConsts {
         let w = super::Weights::default();
         let p = View::new(params, &w);
         let text = |name: &str| Arc::<str>::from(p.text(name).unwrap_or_default());
@@ -91,7 +92,7 @@ impl RenderConsts {
             .filter_map(|(n, def)| registry_slot(n).map(|slot| (slot, def.clone())))
             .collect();
         extras.sort_by_key(|(slot, _)| *slot);
-        RenderConsts { shader: text("sShader"), technique: text("sTechnique"), texture: text("sTexture"), extras }
+        RenderConsts { shader: text("sShader"), technique: text("sTechnique"), texture: text("sTexture"), extras, hook }
     }
 
     #[cfg(test)]

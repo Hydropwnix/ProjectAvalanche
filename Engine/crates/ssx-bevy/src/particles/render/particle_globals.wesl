@@ -12,4 +12,5 @@ struct Globals {
     fog_color: vec4<f32>,
     sizes: vec4<f32>,
     game_proj: vec4<f32>,
+    clock: vec4<f32>,
 }

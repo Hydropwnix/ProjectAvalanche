@@ -1,6 +1,7 @@
 pub mod joins;
 pub mod lifecycle;
 pub mod rights;
+pub mod world;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -52,15 +53,42 @@ pub struct InstanceFrame {
     pub round: u16,
     pub clock_ms: f64,
     pub standings: Vec<StandingFrame>,
+    pub scene: Vec<(world::SceneField, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServerEvent {
-    Checkpoint { client: ClientId, split: u8, clock_ms: u32 },
-    Finish { client: ClientId, clock_ms: u32, points: u32, failed: bool },
-    RoundStart { instance: u16, round: u16, drop: String },
-    RoundEnd { instance: u16, round: u16 },
-    Shutdown { round_end_secs: u32 },
+    Checkpoint {
+        client: ClientId,
+        split: u8,
+        clock_ms: u32,
+    },
+    Finish {
+        client: ClientId,
+        clock_ms: u32,
+        points: u32,
+        failed: bool,
+    },
+    RoundStart {
+        instance: u16,
+        round: u16,
+        drop: String,
+    },
+    RoundEnd {
+        instance: u16,
+        round: u16,
+    },
+    Shutdown {
+        round_end_secs: u32,
+    },
+    WorldOutcome {
+        package: String,
+        call: &'static str,
+        client: Option<ClientId>,
+        instance: Option<u16>,
+        done: bool,
+        reason: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,12 +97,15 @@ pub struct ServerFrame {
     pub instances: Vec<InstanceFrame>,
     pub players: Vec<PlayerView>,
     pub events: Vec<ServerEvent>,
+    pub making: Vec<u16>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ServerOrders {
     pub end_round: Vec<EndRound>,
     pub operation: Vec<rights::Privileged>,
+    pub world: Vec<world::WorldOrder>,
+    pub withdrawn: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +175,8 @@ pub struct ServerState {
     pub(crate) pre_start: Option<lifecycle::PreStart>,
     pub(crate) lifecycle: lifecycle::LifecycleCounts,
     pub(crate) spent: BTreeMap<String, Duration>,
+    pub(crate) world: world::WorldCaps,
+    pub(crate) single: bool,
 }
 
 impl ServerState {
@@ -175,6 +208,7 @@ impl ServerState {
 }
 
 type Raise = (&'static str, ElementId, Vec<NetValue>);
+type Outcome = (String, Vec<NetValue>);
 
 fn num(v: impl Into<f64>) -> NetValue {
     NetValue::Number(v.into())
@@ -220,6 +254,7 @@ impl ScriptHost {
         for m in w.server.markers.values_mut() {
             m.inside.remove(&client);
         }
+        w.server.world.client_left(client);
         drop(w);
         self.disconnect_client(client);
     }
@@ -234,26 +269,52 @@ impl ScriptHost {
         self.raise_engine("onPlayerEventFlood", player, &[NetValue::Number(n)]);
     }
 
+    pub fn set_single_player(&self) {
+        self.shared.lock().server.single = true;
+    }
+
     pub fn server_frame(&self, f: ServerFrame) -> Result<ServerOrders, String> {
         if self.shared.side != Side::Server {
             return Err("the server's frame is the server's".into());
         }
         let now = f.now;
-        let raised = self.take_frame(f)?;
+        let (raised, outcomes) = self.take_frame(f)?;
         for (name, source, args) in raised {
             self.raise_engine(name, source, &args);
+        }
+        for (package, args) in outcomes {
+            use crate::host::call::{Dispatch, dispatch};
+            let Some(root) = self.shared.lock().running(&package).map(|p| p.root) else { continue };
+            let d = Dispatch { name: "onWorldOrder", source: root, args: &args, only: Some(&package), client: None };
+            let _ = dispatch(&self.shared, &d);
+            self.settle();
         }
         self.tick(now);
         Ok(std::mem::take(&mut self.shared.lock().server.orders))
     }
 
-    fn take_frame(&self, mut f: ServerFrame) -> Result<Vec<Raise>, String> {
+    fn take_frame(&self, mut f: ServerFrame) -> Result<(Vec<Raise>, Vec<Outcome>), String> {
         let depth = self.shared.limits.tree_depth;
         let mut w = self.shared.lock();
-        let events = std::mem::take(&mut f.events);
+        let mut events = std::mem::take(&mut f.events);
+        let outcomes = world_outcomes(&w, &mut events);
         let ids: BTreeSet<u16> = f.instances.iter().map(|i| i.id).collect();
+        let waiting: BTreeSet<u16> = w
+            .server
+            .orders
+            .world
+            .iter()
+            .filter_map(|o| match &o.kind {
+                world::WorldKind::Create(n) => Some(n.id),
+                _ => None,
+            })
+            .collect();
+        let mut waiting = waiting;
+        waiting.extend(f.making.iter().copied());
+        w.server.world.made.retain(|id, _| ids.contains(id) || waiting.contains(id));
+        let kept = waiting;
         let gone: Vec<ElementId> =
-            w.server.instances.iter().filter(|(i, _)| !ids.contains(i)).map(|(_, e)| *e).collect();
+            w.server.instances.iter().filter(|(i, _)| !ids.contains(i) && !kept.contains(i)).map(|(_, e)| *e).collect();
         for e in gone {
             ops::destroy(&mut w, Side::Server, e);
         }
@@ -362,11 +423,12 @@ impl ScriptHost {
                     }
                 }
                 ServerEvent::Shutdown { round_end_secs } => own.push(("onShutdown", ROOT, vec![num(round_end_secs)])),
+                ServerEvent::WorldOutcome { .. } => {}
             }
         }
         w.server.frame = f;
         own.extend(raised);
-        Ok(own)
+        Ok((own, outcomes))
     }
 
     pub fn recipients(&self, m: &Message) -> Vec<ClientId> {
@@ -388,6 +450,24 @@ impl ScriptHost {
             None => list,
         }
     }
+}
+
+fn world_outcomes(w: &super::world::World, events: &mut Vec<ServerEvent>) -> Vec<Outcome> {
+    let mut out = Vec::new();
+    events.retain(|e| {
+        let ServerEvent::WorldOutcome { package, call, client, instance, done, reason } = e else { return true };
+        if !world::WORLD_CALLS.contains(call) {
+            return false;
+        }
+        let element = |e: Option<ElementId>| e.map_or(NetValue::Nil, NetValue::Element);
+        let player = element(client.and_then(|c| w.player_of(c)));
+        let instance = element(instance.and_then(|i| w.server.instances.get(&i).copied()));
+        let reason = reason.as_deref().map_or(NetValue::Nil, |r| NetValue::String(ssx_core_text(r).into_bytes()));
+        let args = vec![NetValue::String(call.as_bytes().to_vec()), player, instance, NetValue::Bool(*done), reason];
+        out.push((package.clone(), args));
+        false
+    });
+    out
 }
 
 fn instance_of(w: &super::world::World, element: ElementId, depth: usize) -> Option<u16> {

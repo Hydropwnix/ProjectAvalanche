@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use glam::{Quat, Vec2, Vec3};
 use ssx_assets::anim_eval::Animator;
 pub use ssx_assets::anim_pose::{Delta, StepPhysics};
-use ssx_assets::character::{Srt, model_matrix};
+use ssx_assets::character::Srt;
 use ssx_assets::rig_anim::RigPose;
 use ssx_formats::crsf::SceneGraph;
 

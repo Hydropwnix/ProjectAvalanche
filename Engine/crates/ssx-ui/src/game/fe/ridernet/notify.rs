@@ -42,6 +42,7 @@ pub struct Notifications {
     music_timer: f32,
     selections_seen: Option<u32>,
     pub song: Option<ssx_assets::musicbox::NowPlaying>,
+    pub song_card_held: bool,
 }
 
 pub fn style(kind: u32) -> i32 {
@@ -99,8 +100,12 @@ impl Notifications {
         if self.music_timer > 0.0 {
             return None;
         }
-        self.music_timer = if self.song.is_some() { 0.0 } else { MUSIC_DELAY };
-        self.song.clone()
+        // PORT(choice): while a package holds the game's own card off (`music.hideGameCard`, it shows its own) the
+        // timer's end is taken as the query's no-answer (armed again 0.5 s later, as 0x8245553C does), so the card of
+        // the song then playing comes once no package holds it; the console had no packages.
+        let song = self.song.clone().filter(|_| !self.song_card_held);
+        self.music_timer = if song.is_some() { 0.0 } else { MUSIC_DELAY };
+        song
     }
 
     pub fn music_selections(&mut self, count: u32) {
@@ -364,6 +369,13 @@ mod tests {
         assert!(q.now_playing_step(0.4).is_none());
         assert_eq!(q.now_playing_step(0.1), Some(song.clone()));
         assert!(q.now_playing_step(1.0).is_none(), "off after the post");
+        q.music_selections(5);
+        q.song_card_held = true;
+        assert!(q.now_playing_step(0.5).is_none(), "held: no card");
+        assert!(q.now_playing_step(0.5).is_none(), "held: armed again");
+        q.song_card_held = false;
+        assert_eq!(q.now_playing_step(0.5), Some(song.clone()), "let go: the card of the song playing");
+        assert!(q.now_playing_step(1.0).is_none());
 
         let mut loc = Localization::empty(crate::game::loc::Language::English);
         loc.add_port_string("TXT_NOTIFICATON_SONG_ARTIST", "ARTIST:  %1s").expect("artist");

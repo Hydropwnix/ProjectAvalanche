@@ -71,24 +71,7 @@ pub fn mark(painter: &Painter, mark: Mark, rect: Rect, colour: Color32) {
 }
 
 pub fn checkbox(ui: &Ui, rect: Rect, on: bool, dim: bool) -> Rect {
-    let ppp = ui.pixels_per_point();
-    let snap = |v: f32| (v * ppp).round() / ppp;
-    let r = Rect::from_min_size(pos2(snap(rect.left()), snap(rect.center().y - 8.0)), vec2(16.0, 16.0));
-    let points = shapes::chamfered(r, Cut::default());
-    let alpha = if dim { 0.42 } else { 1.0 };
-    shapes::fill(ui.painter(), &points, if on { theme::CYAN } else { theme::W_REST });
-    shapes::outline(
-        ui.painter(),
-        &points,
-        1.0 / ppp,
-        (if on { theme::CYAN } else { theme::TEXT_DIM }).gamma_multiply(alpha),
-    );
-    if on {
-        let c = r.center();
-        let tick = vec![pos2(c.x - 4.0, c.y), pos2(c.x - 1.0, c.y + 3.0), pos2(c.x + 4.5, c.y - 3.5)];
-        ui.painter().add(egui::Shape::line(tick, Stroke::new(1.8, theme::NIGHT)));
-    }
-    r
+    widgets::check_box(ui, rect, on, dim)
 }
 
 pub fn option(ui: &mut Ui, id: Id, label: &str, count: usize, on: bool, radio: bool, dim: bool) -> bool {

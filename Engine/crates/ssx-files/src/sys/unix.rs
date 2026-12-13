@@ -43,6 +43,12 @@ pub fn open_regular(path: &Path) -> io::Result<Option<File>> {
     Ok(file.metadata()?.is_file().then_some(file))
 }
 
+pub fn set_modified_regular(path: &Path, time: std::time::SystemTime) -> io::Result<bool> {
+    let Some(file) = open_regular(path)? else { return Ok(false) };
+    file.set_modified(time)?;
+    Ok(true)
+}
+
 pub fn id_of(path: &Path) -> io::Result<Option<FileId>> {
     match std::fs::symlink_metadata(path) {
         Ok(m) => Ok(m.is_file().then(|| id_of_metadata(&m))),

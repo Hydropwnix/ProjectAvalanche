@@ -120,11 +120,11 @@ startingidx = "1"
 "#
     .parse()
     .unwrap();
-    let map = id("pkg:map/slope");
+    let map = format!("the map {}", id("pkg:map/slope"));
     let why = start_slots_refused(&event, 2, &map);
     let paths: Vec<&str> = why.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(paths, ["rivals.1.startingidx", "rivals.2.startingidx"]);
-    assert_eq!(why[0].1, "2: the map pkg:map/slope has 2 start slots (0…1), its spawns");
+    assert_eq!(why[0].1, "2: the map pkg:map/slope has 2 start slots (0…1)");
     assert!(start_slots_refused(&event, 3, &map).iter().all(|(p, _)| p == "rivals.2.startingidx"));
     assert_eq!(
         start_slots_refused(&event, 1, &map)[0].1,
@@ -137,7 +137,7 @@ startingidx = "1"
 #[test]
 fn a_replays_key_is_refused_where_it_would_be_ambiguous() {
     let g = id("pkg:ghost/run1");
-    let ok = Ok(GhostFacts { hash: ssx_content::ContentHash::of(b"image") });
+    let ok = Ok(GhostFacts { hash: ssx_content::ContentHash::of(b"image"), first: [0.0; 3] });
     let none = BTreeSet::new();
     let free = |_: u32| None;
     assert_eq!(replay_key(&g, "pkg", Some(&ok), &none, &free), Ok(ghost_key(&g)));

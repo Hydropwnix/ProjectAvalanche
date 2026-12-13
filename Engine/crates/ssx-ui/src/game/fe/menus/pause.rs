@@ -177,6 +177,7 @@ pub fn deactivate(fe: &mut FrontEnd, env: &mut FeEnv) {
     if fe.pause.leaving {
         env.values.set_bool(PAUSE_IS_EXITING_BE, true);
     }
+    savemgr::owner_destroyed(fe, savemgr::Listener::Pause);
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -302,14 +303,31 @@ fn items(fe: &FrontEnd) -> Vec<(&'static str, bool, &'static str)> {
     if mods_item(fe) {
         items.push(("TXT_AVA_PAUSE_MODS", true, crate::game::fe::ava::mods::PAUSE_ACTION));
     }
+    // PORT(choice): an offline ride's pause menu lists Photo after Mods (the photo camera, `ava::photo`; round
+    // modcam1) when the port's screens are on and the ride's chase camera has its target; the console's pause menu has
+    // no camera.
+    if crate::game::fe::ava::photo::item(fe) {
+        items.push((crate::game::fe::ava::photo::ITEM, true, crate::game::fe::ava::photo::PAUSE_ACTION));
+    }
     if objective {
         items.push(("TXT_CAM_OBJECTIVE_TITLE", true, "ShowObjective"));
     }
     if full {
         items.push(("TXT_PAUSE_MENU_QUIT", true, "QuitStage"));
     }
+    items.retain(|&(_, _, advance)| {
+        ENTRIES.iter().find(|(a, _)| *a == advance).is_none_or(|(_, e)| fe.shown("pause", e))
+    });
     items
 }
+
+pub const ENTRIES: [(&str, &str); 5] = [
+    ("Resume", "resume"),
+    ("RestartStage", "restart"),
+    ("A_GameSettings", "settings"),
+    ("ShowObjective", "objective"),
+    ("QuitStage", "quit"),
+];
 
 fn menu_index(fe: &FrontEnd) -> usize {
     match fe.menu_focus {

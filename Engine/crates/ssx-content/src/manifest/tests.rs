@@ -125,6 +125,26 @@ fn resource_checks() {
 }
 
 #[test]
+fn replaces_names_up_to_eight_other_packages() {
+    let m = parse(&minimal("replaces = [\"neon-old\", \"aurora_1\", \"ice.boards\"]\n")).unwrap();
+    assert_eq!(m.resource.replaces, ["neon-old", "aurora_1", "ice.boards"]);
+    assert!(parse(&minimal("")).unwrap().resource.replaces.is_empty());
+    let e = error(&minimal("replaces = [\"Neon Old\"]\n"));
+    assert_eq!(e, "5:13: replaces: \"Neon Old\" is not a package name (lower case `[a-z0-9_.-]`)");
+    let e = error(&minimal("replaces = [\"a\", \"pkg\"]\n"));
+    assert!(e.starts_with("5:18: replaces:") && e.ends_with("is this package"), "{e}");
+    assert!(error(&minimal("replaces = [\"ssx\"]\n")).ends_with("is the game's own, not a package"));
+    assert!(error(&minimal("replaces = [\"ava\"]\n")).ends_with("is the game's own, not a package"));
+    assert!(error(&minimal("replaces = [\"a\", \"b\", \"a\"]\n")).ends_with("named twice"));
+    let nine: Vec<String> = (1..=9).map(|i| format!("\"p{i}\"")).collect();
+    let e = error(&minimal(&format!("replaces = [{}]\n", nine.join(", "))));
+    assert_eq!(e, "5:12: replaces: 9 packages (at most 8)");
+    let eight: Vec<String> = (1..=8).map(|i| format!("\"p{i}\"")).collect();
+    assert_eq!(parse(&minimal(&format!("replaces = [{}]\n", eight.join(", ")))).unwrap().resource.replaces.len(), 8);
+    assert!(parse(&minimal("replaces = \"neon-old\"\n")).is_err(), "a list, not a string");
+}
+
+#[test]
 fn content_section_checks() {
     let e = error(&minimal("[add]\n\"Board/neon\" = \"m.glb\"\n"));
     assert!(e.starts_with("6:1: [add] \"Board/neon\": unknown kind"), "{e}");
@@ -261,6 +281,15 @@ fn permissions_are_declared_at_level_2() {
     assert!(!only_files.textures && only_files.key() != d.key());
     let e = error(&minimal("[permissions]\ntextures = true\n"));
     assert!(e.contains("[permissions] textures: a declaration of API level 2"), "{e}");
+    let v = parse(&level2("[permissions]\nview = true\n")).unwrap().permissions.declarations();
+    assert!(v.view && !v.is_empty() && v.key() == "view");
+    assert!(v.abilities().iter().any(|a| a.starts_with(
+        "can show what the game keeps dark or hidden in a whiteout: its \
+                                                         own lights, effects, models and markers, the ground anywhere"
+    )));
+    assert!(!parse(&level2("[permissions]\nview = false\n")).unwrap().permissions.declarations().view);
+    let e = error(&minimal("[permissions]\nview = true\n"));
+    assert!(e.contains("[permissions] view: a declaration of API level 2"), "{e}");
 }
 
 #[test]
@@ -341,4 +370,32 @@ fn the_player_is_told_what_a_package_with_scripts_can_do() {
     let told = declared.told().unwrap();
     assert!(told.ends_with(" It also can change your profile (credits, riders' XP and levels, items) and can change the game's rules in single player (its runs are marked as modded)."), "{told}");
     assert_eq!(declared.told_key().unwrap(), "api2:career;rules");
+}
+
+#[test]
+fn the_ui_hook_is_a_declared_wgsl_file() {
+    let m = parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = \"shaders/ice.wgsl\"\n")).unwrap();
+    assert_eq!(m.shaders.ui.as_deref(), Some("shaders/ice.wgsl"));
+    assert!(m.gpu_code());
+    let undeclared = error(&minimal("[shaders]\nfiles = [\"shaders/a.wgsl\"]\nui = \"shaders/ice.wgsl\"\n"));
+    assert!(undeclared.contains("[shaders] ui: \"shaders/ice.wgsl\" is not one of the files"), "{undeclared}");
+    let not_wgsl = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = \"shaders/ice.glsl\"\n"));
+    assert!(not_wgsl.contains("[shaders] ui:") && not_wgsl.contains("a .wgsl file"), "{not_wgsl}");
+    let outside = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = \"../ice.wgsl\"\n"));
+    assert!(outside.contains("[shaders] ui:"), "{outside}");
+    assert!(parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = 3\n")).is_err());
+}
+
+#[test]
+fn the_ribbon_hook_is_a_declared_wgsl_file() {
+    let m = parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = \"shaders/trail.wgsl\"\n")).unwrap();
+    assert_eq!(m.shaders.ribbon.as_deref(), Some("shaders/trail.wgsl"));
+    assert!(m.shaders.ui.is_none() && m.gpu_code());
+    let undeclared = error(&minimal("[shaders]\nfiles = [\"shaders/a.wgsl\"]\nribbon = \"shaders/trail.wgsl\"\n"));
+    assert!(undeclared.contains("[shaders] ribbon: \"shaders/trail.wgsl\" is not one of the files"), "{undeclared}");
+    let not_wgsl = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = \"shaders/trail.glsl\"\n"));
+    assert!(not_wgsl.contains("[shaders] ribbon:") && not_wgsl.contains("a .wgsl file"), "{not_wgsl}");
+    let outside = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = \"../trail.wgsl\"\n"));
+    assert!(outside.contains("[shaders] ribbon:"), "{outside}");
+    assert!(parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = [1]\n")).is_err());
 }

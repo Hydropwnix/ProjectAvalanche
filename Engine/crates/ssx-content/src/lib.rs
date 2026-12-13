@@ -30,6 +30,8 @@ pub mod path;
 pub mod policy;
 pub mod postfx;
 pub mod profile_state;
+pub mod reads;
+pub mod recipe;
 pub mod registry;
 pub mod rider;
 pub mod rules;
@@ -38,6 +40,7 @@ pub mod shader;
 pub mod skeleton;
 pub mod sky;
 pub mod strings;
+pub mod succession;
 #[cfg(test)]
 mod test_dir;
 pub mod texture;

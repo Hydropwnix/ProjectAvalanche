@@ -4,15 +4,18 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use ssx_content::check::{Checked, Severity, check_package};
 use ssx_content::id::{BASE_NAMESPACE, PORT_NAMESPACE};
+use ssx_content::install::{ArchiveIndex, StagedArchive};
 use ssx_content::limits::MAX_FILE_BYTES;
 use ssx_content::manifest::{MANIFEST_FILE, Manifest};
-use ssx_content::texture::{self, Shape, Want};
+use ssx_content::texture::{self, Shape};
+use ssx_content::zip::INDEX_FILE;
 use ssx_content::{ContentHash, ContentId, Kind, PackageSource};
 
 use super::super::export::{EXPORTS_FILE, parse_exports};
 use super::super::mods::MODS_DIR;
 use super::super::textures::DiscTextures;
 use super::super::{DataDirs, catalogue, hash};
+use crate::content::GameContent;
 
 pub const MIN_REFUSED_BYTES: u64 = 64;
 
@@ -30,16 +33,63 @@ pub struct Report {
     pub checked: Checked,
     pub hashed: usize,
     pub short: usize,
+    pub archive: Option<Archive>,
 }
 
-pub(super) fn push(c: &mut Checked, severity: Severity, file: &str, (line, column): (usize, usize), message: String) {
-    c.findings.push(ssx_content::check::Finding {
-        severity,
-        file: file.to_string(),
-        line,
-        column,
-        message: message.into(),
-    });
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Archive {
+    pub prefix: String,
+    pub index: ArchiveIndexState,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveIndexState {
+    Absent,
+    Matches,
+    Differs,
+}
+
+impl ArchiveIndexState {
+    pub fn word(self) -> &'static str {
+        match self {
+            ArchiveIndexState::Absent => "absent",
+            ArchiveIndexState::Matches => "matches",
+            ArchiveIndexState::Differs => "differs",
+        }
+    }
+}
+
+const MAX_INDEX_PROBLEMS_SHOWN: usize = 100;
+
+pub(super) fn push(c: &mut Checked, severity: Severity, file: &str, at: (usize, usize), message: String) {
+    c.push(severity, file, at, message);
+}
+
+pub(super) fn push_for(
+    c: &mut Checked,
+    id: &ContentId,
+    severity: Severity,
+    file: &str,
+    at: (usize, usize),
+    message: String,
+) {
+    c.push_for(id, severity, file, at, message);
+}
+
+pub(super) fn push_in(
+    c: &mut Checked,
+    id: Option<&ContentId>,
+    severity: Severity,
+    file: &str,
+    at: (usize, usize),
+    message: String,
+) {
+    match id {
+        Some(id) => c.push_for(id, severity, file, at, message),
+        None => c.push(severity, file, at, message),
+    }
 }
 
 pub fn check(dir: &Path, opts: &CheckOptions<'_>) -> Result<Report> {
@@ -54,10 +104,69 @@ pub fn check(dir: &Path, opts: &CheckOptions<'_>) -> Result<Report> {
         super::map_start::check(&mut c, &crate::setup::big_root(opts.data), &others, opts.map_check);
         super::movie::check(&mut c, dir);
         super::data::check(&mut c, &m, dir, &crate::setup::big_root(opts.data));
+        super::lua_overrides::check(&mut c, &m, dir, &crate::setup::big_root(opts.data));
         super::data::check_earlier(&mut c, &m, dir, &crate::setup::big_root(opts.data));
+        super::render_recipes::check(&mut c, &m, dir, &crate::setup::big_root(opts.data));
     }
     c.findings.sort_by(|a, b| (&a.file, a.line, a.column, a.severity).cmp(&(&b.file, b.line, b.column, b.severity)));
-    Ok(Report { checked: c, hashed, short })
+    Ok(Report { checked: c, hashed, short, archive: None })
+}
+
+pub fn check_archive(zip: &Path, opts: &CheckOptions<'_>) -> Result<Report> {
+    check_archive_with(zip, opts, |_, _| ()).map(|(report, _)| report)
+}
+
+pub fn check_archive_with<T>(
+    zip: &Path,
+    opts: &CheckOptions<'_>,
+    read: impl FnOnce(&Report, &StagedArchive) -> T,
+) -> Result<(Report, Option<T>)> {
+    // PORT(choice): the payload is staged in a fresh hidden folder (`.check-<pid>-<time>-<n>`) of the system's
+    // temporary folder (`std::env::temp_dir`: TMPDIR, TEMP), removed after the check, up to the package limits (2 GiB,
+    // 65 536 entries); not in the app folder's `Mods/` where an install stages, as the check reads every folder there as
+    // an installed package (the required packages, the tricks' and maps' others). The console had no packages.
+    let staged = match ssx_content::install::stage_zip(zip, &std::env::temp_dir()) {
+        Ok(s) => s,
+        Err(e) => {
+            let mut checked = Checked::default();
+            push(&mut checked, Severity::Error, "", (0, 0), e.to_string());
+            return Ok((Report { checked, hashed: 0, short: 0, archive: None }, None));
+        }
+    };
+    let mut report = check(staged.root(), opts)?;
+    let c = &mut report.checked;
+    let index = match &staged.index {
+        ArchiveIndex::Absent => {
+            let message = format!(
+                "the archive has no {INDEX_FILE} (the content index `mod pack` writes): its files are not compared with \
+                 one"
+            );
+            push(c, Severity::Note, "", (0, 0), message);
+            ArchiveIndexState::Absent
+        }
+        ArchiveIndex::Matches => ArchiveIndexState::Matches,
+        ArchiveIndex::Differs(problems) => {
+            for (file, problem) in problems.iter().take(MAX_INDEX_PROBLEMS_SHOWN) {
+                push(c, Severity::Error, file, (0, 0), problem.clone());
+            }
+            if problems.len() > MAX_INDEX_PROBLEMS_SHOWN {
+                let message =
+                    format!("{} more disagreements with {INDEX_FILE}", problems.len() - MAX_INDEX_PROBLEMS_SHOWN);
+                push(c, Severity::Error, INDEX_FILE, (0, 0), message);
+            }
+            ArchiveIndexState::Differs
+        }
+    };
+    for f in c.findings.iter_mut().filter(|f| !f.file.is_empty()) {
+        f.file = format!("{}{}", staged.prefix, f.file);
+    }
+    c.findings.sort_by(|a, b| (&a.file, a.line, a.column, a.severity).cmp(&(&b.file, b.line, b.column, b.severity)));
+    let bytes = staged.files.values().map(|(size, _)| size).sum();
+    report.archive = Some(Archive { prefix: staged.prefix.clone(), index, files: staged.files.len(), bytes });
+    let read = read(&report, &staged);
+    report.checked.tree = None;
+    drop(staged);
+    Ok((report, Some(read)))
 }
 
 fn refuse_base_bytes(c: &mut Checked, opts: &CheckOptions<'_>) -> (usize, usize) {
@@ -132,11 +241,9 @@ struct Other {
 
 fn other_packages(c: &mut Checked, opts: &CheckOptions<'_>) -> BTreeMap<String, Other> {
     let mut out = BTreeMap::new();
-    if let Ok(rd) = std::fs::read_dir(opts.app_dir.join(MODS_DIR)) {
-        for e in rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
-            if let Ok(p) = PackageSource::open(&e.path()) {
-                out.insert(p.manifest.resource.name.clone(), Other { manifest: p.manifest });
-            }
+    for dir in ssx_content::install::package_folders(&opts.app_dir.join(MODS_DIR)) {
+        if let Ok(p) = PackageSource::open(&dir) {
+            out.insert(p.manifest.resource.name.clone(), Other { manifest: p.manifest });
         }
     }
     for dir in opts.with {
@@ -210,13 +317,13 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
             Some(o.add.contains_key(id))
         } else {
             let message = format!("{section} {id}: names {ns}'s content, but [dependencies] does not require {ns}");
-            push(c, Severity::Error, MANIFEST_FILE, at, message);
+            push_for(c, id, Severity::Error, MANIFEST_FILE, at, message);
             continue;
         };
         match known {
             Some(true) => {
                 if let Some(note) = super::super::fmv::port::slot_note(id) {
-                    push(c, Severity::Note, MANIFEST_FILE, at, format!("{section} {id}: {note}"));
+                    push_for(c, id, Severity::Note, MANIFEST_FILE, at, format!("{section} {id}: {note}"));
                 }
             }
             Some(false) => {
@@ -232,7 +339,7 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
                         .to_string(),
                     _ => format!("{ns}'s [add] has no such id"),
                 };
-                push(c, Severity::Error, MANIFEST_FILE, at, format!("{section} {id}: {whose}"));
+                push_for(c, id, Severity::Error, MANIFEST_FILE, at, format!("{section} {id}: {whose}"));
             }
             None => {}
         }
@@ -246,7 +353,7 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
     super::m6::check(c, m, &crate::setup::big_root(opts.data));
     super::flow::check(c, m, &crate::setup::big_root(opts.data));
     if let Some(Ok(disc)) = &disc {
-        fit_base_textures(c, m, disc);
+        fit_base_textures(c, m, disc, &crate::setup::big_root(opts.data));
     } else if let Some(Err(e)) = &disc {
         push(
             c,
@@ -277,39 +384,50 @@ fn base_ids(c: &mut Checked, opts: &CheckOptions<'_>, kinds: &BTreeSet<Kind>) ->
     }
 }
 
-fn fit_base_textures(c: &mut Checked, m: &Manifest, disc: &DiscTextures) {
+pub(crate) fn volume_sentence(id: &ContentId) -> String {
+    format!("{id}: the post-FX colour cube is a volume, the postfx kind's data, not a texture a file replaces")
+}
+
+fn fit_base_textures(c: &mut Checked, m: &Manifest, disc: &DiscTextures, big_root: &Path) {
+    let mut wanted = Vec::new();
     for (id, t) in c.textures.clone() {
         if id.namespace() != BASE_NAMESPACE || !m.overrides.contains_key(&id) {
             continue;
         }
         let at = m.positions.entries.get(&id).copied().unwrap_or((0, 0));
-        let layout = match disc.layout(&id) {
-            Ok(Some(l)) => l,
-            Ok(None) => continue,
-            Err(e) => {
-                push(c, Severity::Error, MANIFEST_FILE, at, format!("{id}: the disc's texture: {e:#}"));
-                continue;
+        match disc.shape(&id) {
+            Ok(Some(Shape::Volume)) => push_for(c, &id, Severity::Error, MANIFEST_FILE, at, volume_sentence(&id)),
+            Ok(Some(_)) => wanted.push((id, t, at)),
+            Ok(None) => {}
+            Err(e) => push_for(c, &id, Severity::Error, MANIFEST_FILE, at, format!("{id}: the disc's texture: {e:#}")),
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    let ids = wanted.iter().map(|(id, ..)| id.clone()).collect();
+    let uses = match super::texture::uses::uses_of_all(big_root, &ids) {
+        Ok(u) => u,
+        Err(e) => {
+            for (id, _, at) in &wanted {
+                push_for(c, id, Severity::Error, MANIFEST_FILE, *at, format!("{id}: its uses: {e:#}"));
             }
-        };
-        // TODO(guess): how the game samples the texture is taken from the disc's format (a DXN map as a two-channel normal map, the rest as raw texels), as M1a's consumers ask (terrain normal slots, `normalTexture`, the ghosts' map: NORMAL; every other use PLANE); a mismatch is only a warning, since the run-time resolve decides per use; settle: a map of every id's uses from the vault materials and the consumers' parameters.
-        let want = match layout {
-            (Shape::Volume, _) => {
-                let message = format!(
-                    "{id}: the post-FX colour cube is a volume, the postfx kind's data, not a texture a file replaces"
-                );
-                push(c, Severity::Error, MANIFEST_FILE, at, message);
-                continue;
-            }
-            (Shape::Cube, _) => Want::CUBE,
-            (_, true) => Want::NORMAL,
-            (_, false) => Want::PLANE,
-        };
-        if t.shape != want.shape {
-            let message =
-                format!("{id}: {}: the game's texture is a {:?}, the file a {:?}", t.file, want.shape, t.shape);
-            push(c, Severity::Error, MANIFEST_FILE, at, message);
-        } else if let Err(e) = texture::fit(t.shape, t.kind, &want) {
-            push(c, Severity::Warning, MANIFEST_FILE, at, format!("{id}: {}: {e} (the disc stores it so)", t.file));
+            return;
+        }
+    };
+    let content = GameContent::of(big_root);
+    for (id, t, at) in wanted {
+        let Some(u) = uses.get(&id) else { continue };
+        for (severity, message) in super::texture::check::package_findings(&content, &id, t.shape, t.kind, &t.levels, u)
+        {
+            push_for(c, &id, severity, MANIFEST_FILE, at, message);
         }
     }
 }
+
+#[cfg(test)]
+mod archive_tests;
+#[cfg(test)]
+mod others_tests;
+#[cfg(test)]
+mod view_tests;

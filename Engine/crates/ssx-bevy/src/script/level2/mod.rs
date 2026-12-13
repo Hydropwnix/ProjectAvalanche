@@ -1,8 +1,11 @@
 pub(super) mod career;
 pub(super) mod files;
 pub(super) mod look;
+pub(super) mod movie;
+pub(super) mod place;
 mod player;
 mod profile;
+pub(super) mod reads;
 pub(super) mod screen;
 pub(super) mod ui;
 pub(super) mod view;
@@ -35,6 +38,8 @@ pub(crate) struct Level2 {
     pub(super) career: career::Career,
     pub(super) files: files::Files,
     pub(super) look: look::Looks,
+    pub(super) reads: reads::Reads,
+    pub(super) place: place::Placements,
 }
 
 #[derive(Resource, Default)]
@@ -116,6 +121,8 @@ impl Level2 {
         self.career.fill(f);
         self.files.fill(f);
         self.look.fill(f);
+        self.reads.fill(f);
+        self.place.fill(f);
     }
 }
 
@@ -180,7 +187,8 @@ fn shell_of(ui: &GameUi, ride: Option<&crate::ride::Ride>, level: Option<&LevelG
 }
 
 fn port_view(ui: &GameUi) -> Option<String> {
-    let mut leaves: Vec<&str> = ui.nav.active_leaves().into_iter().filter(|n| n.starts_with("Ava")).collect();
+    let mut leaves: Vec<&str> =
+        ui.nav.active_leaves().into_iter().filter(|n| n.starts_with("Ava") && ui.nav.loads_view(n)).collect();
     leaves.sort_unstable();
     leaves.first().map(|n| n.to_ascii_lowercase())
 }

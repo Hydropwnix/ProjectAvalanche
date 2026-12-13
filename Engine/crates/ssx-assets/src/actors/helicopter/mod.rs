@@ -1,4 +1,6 @@
 mod animation;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -51,6 +53,31 @@ pub struct HeliChoice {
     pub gameobject: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropRef {
+    Vault(u32),
+    QuickSelect { ge_drop: u32 },
+}
+
+impl DropRef {
+    pub fn named(name: &str) -> Self {
+        DropRef::Vault(fnv1(name.as_bytes()))
+    }
+
+    fn record(self) -> u32 {
+        match self {
+            DropRef::Vault(key) => key,
+            DropRef::QuickSelect { .. } => ssx_rules::quick_select::TEMPLATE,
+        }
+    }
+}
+
+trait DropFields {
+    fn holds(&self, class: u32, coll: u32) -> bool;
+    fn reference(&self, class: u32, coll: u32, key: u32) -> Result<u32>;
+    fn text(&self, class: u32, coll: u32, key: u32) -> Result<Option<String>>;
+}
+
 pub(crate) struct Vaults(crate::career::data::Vaults);
 
 impl Vaults {
@@ -67,8 +94,26 @@ impl Vaults {
     }
 }
 
+impl DropFields for Vaults {
+    fn holds(&self, class: u32, coll: u32) -> bool {
+        self.0.keys_of(class).contains(&coll)
+    }
+
+    fn reference(&self, class: u32, coll: u32, key: u32) -> Result<u32> {
+        Vaults::reference(self, class, coll, key)
+    }
+
+    fn text(&self, class: u32, coll: u32, key: u32) -> Result<Option<String>> {
+        Vaults::text(self, class, coll, key)
+    }
+}
+
 pub fn drop_helicopter(big_root: &Path, ui_drop: &str) -> Result<HeliChoice> {
-    choice(&Vaults::load(big_root)?, fnv1(ui_drop.as_bytes())).with_context(|| format!("ui_drop {ui_drop}"))
+    helicopter_of(big_root, DropRef::named(ui_drop), ui_drop)
+}
+
+pub fn helicopter_of(big_root: &Path, drop: DropRef, name: &str) -> Result<HeliChoice> {
+    choice(&Vaults::load(big_root)?, drop).with_context(|| format!("ui_drop {name}"))
 }
 
 pub fn default_helicopter(big_root: &Path) -> Result<HeliChoice> {
@@ -78,39 +123,63 @@ pub fn default_helicopter(big_root: &Path) -> Result<HeliChoice> {
 pub fn survey(big_root: &Path) -> Result<Vec<(u32, Result<HeliChoice>)>> {
     let v = Vaults::load(big_root)?;
     let keys = v.0.keys_of(CLASS_UI_DROP);
-    Ok(keys.into_iter().map(|k| (k, choice(&v, k))).collect())
+    Ok(keys.into_iter().map(|k| (k, choice(&v, DropRef::Vault(k)))).collect())
+}
+
+pub struct QuickSelectRow {
+    pub ge_drop: u32,
+    pub quick: Result<HeliChoice>,
+    pub drops: Vec<(u32, Result<HeliChoice>)>,
+}
+
+pub fn quick_select_survey(big_root: &Path) -> Result<Vec<QuickSelectRow>> {
+    let v = Vaults::load(big_root)?;
+    let mut drops: HashMap<u32, Vec<(u32, Result<HeliChoice>)>> = HashMap::new();
+    for k in v.0.keys_of(CLASS_UI_DROP) {
+        let ge_drop = v.reference(CLASS_UI_DROP, k, FIELD_UI_DROP_GE_DROP)?;
+        drops.entry(ge_drop).or_default().push((k, choice(&v, DropRef::Vault(k))));
+    }
+    let rows = v.0.keys_of(CLASS_GE_DROP).into_iter().map(|ge_drop| QuickSelectRow {
+        ge_drop,
+        quick: choice(&v, DropRef::QuickSelect { ge_drop }),
+        drops: drops.remove(&ge_drop).unwrap_or_default(),
+    });
+    Ok(rows.collect())
 }
 
 pub fn drop_range(big_root: &Path, ui_drop: &str) -> Result<(u32, u32)> {
-    peak_range(&Vaults::load(big_root)?, fnv1(ui_drop.as_bytes())).with_context(|| format!("ui_drop {ui_drop}"))
+    peak_range(&Vaults::load(big_root)?, DropRef::named(ui_drop)).with_context(|| format!("ui_drop {ui_drop}"))
 }
 
-fn peak_range(v: &Vaults, drop: u32) -> Result<(u32, u32)> {
-    let mut peak = v.reference(CLASS_UI_DROP, drop, FIELD_UI_DROP_PEAK)?;
+fn peak_range(v: &impl DropFields, drop: DropRef) -> Result<(u32, u32)> {
+    let mut peak = v.reference(CLASS_UI_DROP, drop.record(), FIELD_UI_DROP_PEAK)?;
     if peak == 0 {
-        let ge_drop = v.reference(CLASS_UI_DROP, drop, FIELD_UI_DROP_GE_DROP)?;
+        let ge_drop = match drop {
+            DropRef::Vault(key) => v.reference(CLASS_UI_DROP, key, FIELD_UI_DROP_GE_DROP)?,
+            DropRef::QuickSelect { ge_drop } => ge_drop,
+        };
         let name = v
             .text(CLASS_GE_DROP, ge_drop, FIELD_GE_DROP_PEAK)?
             .with_context(|| format!("ge_drop {ge_drop:08x} names no peak"))?;
         peak = fnv1(name.as_bytes());
     }
-    Ok((peak, v.reference(CLASS_PEAK, peak, FIELD_PEAK_RANGE)?))
+    let range = if v.holds(CLASS_PEAK, peak) { v.reference(CLASS_PEAK, peak, FIELD_PEAK_RANGE)? } else { 0 };
+    Ok((peak, range))
 }
 
-fn choice(v: &Vaults, drop: u32) -> Result<HeliChoice> {
-    let own = v.reference(CLASS_UI_DROP, drop, FIELD_UI_DROP_HELICOPTER)?;
+fn choice(v: &impl DropFields, drop: DropRef) -> Result<HeliChoice> {
+    let own = v.reference(CLASS_UI_DROP, drop.record(), FIELD_UI_DROP_HELICOPTER)?;
     let (peak, range) = peak_range(v, drop)?;
     let (key, source) = if own != 0 {
         (own, HeliSource::Drop)
     } else {
-        let r = v.reference(CLASS_RANGE, range, FIELD_RANGE_HELICOPTER)?;
-        anyhow::ensure!(r != 0, "neither the drop nor its range {range:08x} names a helicopter");
-        (r, HeliSource::Range)
+        let r = if v.holds(CLASS_RANGE, range) { v.reference(CLASS_RANGE, range, FIELD_RANGE_HELICOPTER)? } else { 0 };
+        if r != 0 { (r, HeliSource::Range) } else { (DEFAULT_HELICOPTER, HeliSource::Default) }
     };
     helicopter(v, key, source, peak, range)
 }
 
-fn helicopter(v: &Vaults, key: u32, source: HeliSource, peak: u32, range: u32) -> Result<HeliChoice> {
+fn helicopter(v: &impl DropFields, key: u32, source: HeliSource, peak: u32, range: u32) -> Result<HeliChoice> {
     let gameobject = v.reference(CLASS_HELICOPTER, key, FIELD_HELI_GAMEOBJECT)?;
     anyhow::ensure!(gameobject != 0, "helicopter {key:08x} has no game object");
     Ok(HeliChoice {

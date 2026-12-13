@@ -1,0 +1,9 @@
+{
+	"title": "TXT_AVA_LEVEL_LOST_TITLE",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_OK", "event": "ava_level_lost_ok"}
+				]
+}

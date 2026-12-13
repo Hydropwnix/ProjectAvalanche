@@ -13,6 +13,7 @@ use crate::render::post::PostUniform;
 #[derive(Resource)]
 pub(super) struct ParticlePipelines {
     pub(super) draw_layout: BindGroupLayoutDescriptor,
+    particle_depth: Option<DepthStencilState>,
     pub(super) pass_layout: BindGroupLayoutDescriptor,
     pub(super) techs: Vec<CachedRenderPipelineId>,
     pub(super) depth_filter: CachedRenderPipelineId,
@@ -24,7 +25,7 @@ pub(super) struct ParticlePipelines {
     pub(super) smooth: Sampler,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Tech {
     Spray,
     LynxAdd,
@@ -84,6 +85,10 @@ impl Tech {
         matches!(self, Tech::Ribbon | Tech::RibbonAlpha)
     }
 
+    pub(super) fn defs(self) -> Vec<ShaderDefVal> {
+        self.program().2.iter().map(|d| (*d).into()).collect()
+    }
+
     fn program(self) -> (&'static str, &'static str, &'static [&'static str], bool) {
         match self {
             Tech::Spray => ("vs_particle", "fs_spray", &["SPRAY"], false),
@@ -106,6 +111,66 @@ impl Tech {
 
 fn blend(src: BlendFactor, dst: BlendFactor) -> BlendComponent {
     BlendComponent { src_factor: src, dst_factor: dst, operation: BlendOperation::Add }
+}
+
+use BlendFactor::{One, OneMinusSrcAlpha, SrcAlpha, Zero};
+const ALPHA_BLEND: BlendState = BlendState {
+    color: BlendComponent { src_factor: SrcAlpha, dst_factor: OneMinusSrcAlpha, operation: BlendOperation::Add },
+    alpha: BlendComponent { src_factor: Zero, dst_factor: OneMinusSrcAlpha, operation: BlendOperation::Add },
+};
+const ADDITIVE: BlendState = BlendState {
+    color: BlendComponent { src_factor: One, dst_factor: One, operation: BlendOperation::Add },
+    alpha: BlendComponent { src_factor: Zero, dst_factor: One, operation: BlendOperation::Add },
+};
+
+impl ParticlePipelines {
+    pub(super) fn draw_descriptor(
+        &self,
+        tech: Tech,
+        shader: &Handle<Shader>,
+        defs: Vec<ShaderDefVal>,
+    ) -> RenderPipelineDescriptor {
+        draw_descriptor(&self.draw_layout, &self.particle_depth, tech, shader, defs)
+    }
+}
+
+fn draw_descriptor(
+    layout: &BindGroupLayoutDescriptor,
+    depth: &Option<DepthStencilState>,
+    tech: Tech,
+    shader: &Handle<Shader>,
+    defs: Vec<ShaderDefVal>,
+) -> RenderPipelineDescriptor {
+    let (vs, fs, _, add) = tech.program();
+    RenderPipelineDescriptor {
+        label: Some("ssx_particles_draw".into()),
+        layout: vec![layout.clone()],
+        vertex: VertexState {
+            shader: shader.clone(),
+            shader_defs: defs.clone(),
+            entry_point: Some(vs.into()),
+            buffers: vec![],
+            constants: vec![],
+        },
+        fragment: Some(FragmentState {
+            shader: shader.clone(),
+            shader_defs: defs,
+            entry_point: Some(fs.into()),
+            targets: vec![Some(ColorTargetState {
+                format: COLOUR_FORMAT,
+                blend: Some(if add { ADDITIVE } else { ALPHA_BLEND }),
+                write_mask: ColorWrites::ALL,
+            })],
+            constants: vec![],
+        }),
+        primitive: PrimitiveState {
+            cull_mode: None,
+            topology: if tech.is_ribbon() { PrimitiveTopology::TriangleStrip } else { PrimitiveTopology::TriangleList },
+            ..default()
+        },
+        depth_stencil: depth.clone(),
+        ..default()
+    }
 }
 
 pub(super) fn init_pipelines(
@@ -156,37 +221,6 @@ pub(super) fn init_pipelines(
         stencil: StencilState::default(),
         bias: DepthBiasState::default(),
     });
-    let draw = |vs: &'static str, entry: &'static str, defs: Vec<ShaderDefVal>, state: BlendState, strip: bool| {
-        cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("ssx_particles_draw".into()),
-            layout: vec![draw_layout.clone()],
-            vertex: VertexState {
-                shader: draw_shader.clone(),
-                shader_defs: defs.clone(),
-                entry_point: Some(vs.into()),
-                buffers: vec![],
-                constants: vec![],
-            },
-            fragment: Some(FragmentState {
-                shader: draw_shader.clone(),
-                shader_defs: defs,
-                entry_point: Some(entry.into()),
-                targets: vec![Some(ColorTargetState {
-                    format: COLOUR_FORMAT,
-                    blend: Some(state),
-                    write_mask: ColorWrites::ALL,
-                })],
-                constants: vec![],
-            }),
-            primitive: PrimitiveState {
-                cull_mode: None,
-                topology: if strip { PrimitiveTopology::TriangleStrip } else { PrimitiveTopology::TriangleList },
-                ..default()
-            },
-            depth_stencil: particle_depth.clone(),
-            ..default()
-        })
-    };
     let pass = |label: &'static str, entry: &'static str, format: TextureFormat, state: Option<BlendState>, depth| {
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(label.into()),
@@ -202,9 +236,6 @@ pub(super) fn init_pipelines(
             ..default()
         })
     };
-    use BlendFactor::{One, OneMinusSrcAlpha, SrcAlpha, Zero};
-    let alpha_blend = BlendState { color: blend(SrcAlpha, OneMinusSrcAlpha), alpha: blend(Zero, OneMinusSrcAlpha) };
-    let additive = BlendState { color: blend(One, One), alpha: blend(Zero, One) };
     let over = BlendState { color: blend(One, SrcAlpha), alpha: blend(One, SrcAlpha) };
     let write_depth = Some(DepthStencilState {
         format: DEPTH_FORMAT,
@@ -224,10 +255,8 @@ pub(super) fn init_pipelines(
     let pipelines = ParticlePipelines {
         techs: TECHS
             .iter()
-            .map(|t| {
-                let (vs, fs, defs, add) = t.program();
-                let defs = defs.iter().map(|d| (*d).into()).collect();
-                draw(vs, fs, defs, if add { additive } else { alpha_blend }, t.is_ribbon())
+            .map(|&t| {
+                cache.queue_render_pipeline(draw_descriptor(&draw_layout, &particle_depth, t, &draw_shader, t.defs()))
             })
             .collect(),
         depth_filter: pass("ssx_particles_depth_filter", "depth_filter", DEPTH_COPY_FORMAT, None, write_depth),
@@ -238,6 +267,7 @@ pub(super) fn init_pipelines(
         texture_sampler: device.create_sampler(&linear(MipmapFilterMode::Linear)),
         smooth: device.create_sampler(&linear(MipmapFilterMode::Nearest)),
         draw_layout,
+        particle_depth,
         pass_layout,
     };
     commands.insert_resource(pipelines);

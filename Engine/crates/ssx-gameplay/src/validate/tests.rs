@@ -812,3 +812,51 @@ fn a_maps_limits_come_from_its_definition() {
     splits[3] = f32::INFINITY;
     assert!(Limits::of_map(MapLimits { splits, ..map }, &t).is_err());
 }
+
+#[test]
+fn a_frozen_riders_executions_are_held() {
+    let lim = limits(EventType::RaceClock);
+    let (freeze, go) = (f64::from(S + 61), f64::from(S + 121));
+    let reached = freeze + 2.0;
+    for honest in [true, false] {
+        let mut v = RiderValidation::new(Arc::clone(&lim), Mode::Race, None);
+        let mut out = ready(&mut v);
+        let mut held: Option<(f64, f64)> = None;
+        for k in (RACE_START - 1)..181 {
+            let t = f64::from(S + k);
+            if t == freeze {
+                v.freeze(true, arrival(t));
+            }
+            if t == go {
+                v.freeze(false, arrival(t));
+            }
+            if k % 2 == 0 {
+                continue;
+            }
+            let (run_time, execution) = match held {
+                Some((at, exec)) if t > go => (at + (t - go), exec + (t - go)),
+                Some((at, exec)) if honest => (at, exec),
+                Some((at, _)) => (at, t - f64::from(S)),
+                None if t > reached && t < go => {
+                    held = Some((t, t - f64::from(S)));
+                    (t, t - f64::from(S))
+                }
+                None => (t, t - f64::from(S)),
+            };
+            let frozen = held.is_some() && t <= go;
+            let vel = if frozen { Vec3::ZERO } else { velocity(run_time) };
+            let sample = NetPose::at(t, PoseFlags::default(), block(place(run_time), vel))
+                .and_then(|p| p.with_execution(execution as u32))
+                .expect("a sample");
+            out.extend(v.sample(&sample, arrival(t)));
+        }
+        out.extend(v.end());
+        let frozen = v.counts.of(Measure::Frozen);
+        if honest {
+            assert!(out.is_empty(), "an honest frozen ride: {out:#?}");
+            assert!(frozen.made > 0, "the frozen check measured");
+        } else {
+            assert!(out.iter().any(|f| f.detail.contains("while frozen")), "{out:#?}");
+        }
+    }
+}

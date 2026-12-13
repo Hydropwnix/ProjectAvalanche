@@ -13,6 +13,7 @@ fn run_with(src: &str, chunk: &str, stress: bool) -> String {
     let mut l = Lua::new();
     l.heap.stress = stress;
     l.heap.threshold = if stress { 0 } else { l.heap.threshold };
+    l.limits = crate::Limits { call_work: u64::MAX, state_work: u64::MAX, ..crate::Limits::SANDBOX };
     crate::game::open_libs(&mut l, &crate::game::LIBS_ALL);
     match l.exec(src.as_bytes(), chunk) {
         Ok(_) => l.printed.join("\n"),
@@ -324,9 +325,9 @@ fn limits_and_budget() {
     assert!(out.contains("C stack overflow"), "{out}");
     let mut l = Lua::new();
     crate::game::open_libs(&mut l, &crate::game::LIBS_ALL);
-    l.budget = 10_000;
+    l.limits.call_work = 10_000;
     let e = l.exec(b"while true do end", "=loop").unwrap_err();
-    assert_eq!(e.message(), "loop:1: instruction budget exhausted");
+    assert_eq!(e.limit(), Some(crate::Limit::CallWork));
 }
 
 #[test]
@@ -399,14 +400,15 @@ fn binding_stubs_record_and_check() {
 fn bench_interpreter() {
     let mut l = Lua::new();
     crate::game::open_libs(&mut l, &crate::game::LIBS_ALL);
-    l.budget = u64::MAX;
+    l.limits = crate::Limits::NONE;
     let src = "local x = 0 for i = 1, 5000000 do x = x + i % 7 end \
                local function fib(n) if n < 2 then return n end return fib(n - 1) + fib(n - 2) end \
                local t = {} for i = 1, 200000 do t[i] = {v = i} end return x, fib(25)";
     let t0 = std::time::Instant::now();
     l.exec(src.as_bytes(), "=bench").expect("run");
     let dt = t0.elapsed().as_secs_f64();
-    println!("{} instructions in {dt:.3} s: {:.1} M/s", l.executed, l.executed as f64 / dt / 1e6);
+    let n = l.work_done();
+    println!("{n} instructions in {dt:.3} s: {:.1} M/s", n as f64 / dt / 1e6);
 }
 
 #[test]

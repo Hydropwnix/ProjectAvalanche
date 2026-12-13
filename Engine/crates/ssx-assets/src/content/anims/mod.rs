@@ -99,7 +99,7 @@ impl GameContent {
         {
             return r.clone();
         }
-        let r = Arc::new(self.route_anims());
+        let r = Arc::new(ssx_content::reads::paused(|| self.route_anims()));
         *slot = Some((key, r.clone()));
         r
     }
@@ -233,10 +233,12 @@ impl GameContent {
 pub fn clip_for(root: Option<&Path>, guid: Guid, anim: Animation, table: Vec<u16>) -> (ClipData, Vec<u16>) {
     if let Some(root) = root {
         let content = GameContent::of(root);
-        if content.packages_provide(Kind::Anim)
-            && let Some((m, _)) = content.anim_routes().by_guid.get(&guid)
-        {
-            return (ClipData::Mod(m.clone()), m.channel_to_dof.clone());
+        if content.packages_provide(Kind::Anim) {
+            ssx_content::reads::note_kind(Kind::Anim);
+            if let Some((m, _)) = content.anim_routes().by_guid.get(&guid) {
+                ssx_content::reads::note(&m.id);
+                return (ClipData::Mod(m.clone()), m.channel_to_dof.clone());
+            }
         }
     }
     (ClipData::Disc(Box::new(anim)), table)

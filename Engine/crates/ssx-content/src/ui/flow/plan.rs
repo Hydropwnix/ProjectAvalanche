@@ -8,7 +8,7 @@ use super::files::{self, Definition, Popup, ViewModel};
 use super::json::{self, Read};
 use super::nav::Chart;
 use super::patch::{self, Patch, Replaced};
-use super::{Flow, game_name, is_json, owners};
+use super::{Flow, game_name, is_json, menus, owners, script};
 use crate::id::{BASE_NAMESPACE, ContentId, PORT_NAMESPACE, valid_namespace};
 use crate::registry::Layer;
 use crate::ui::layout::{Layout, Owner};
@@ -102,6 +102,8 @@ pub struct Plan {
     pub whole_nav: Option<Taken<()>>,
     pub nav: Option<Json>,
     pub events: BTreeMap<String, BTreeSet<String>>,
+    pub menus: menus::Hidden,
+    pub menu_files: Vec<Taken<()>>,
     pub refused: Vec<Refusal>,
 }
 
@@ -154,9 +156,6 @@ fn name_of(id: &ContentId) -> Result<String, String> {
     game_name(id).ok_or_else(|| format!("{}: a flow file's name is [A-Za-z0-9_] (no `.` or `-`)", id.path()))
 }
 
-const NO_ADDED_DEFINITION: &str = "a data definition describes what its provider serves, and the providers are the \
-                                   game's code: a package replaces the disc's or the port's, it adds none";
-
 fn layout(id: &ContentId, bytes: &[u8]) -> Result<(String, Layout), String> {
     let name = name_of(id)?;
     if !is_json(bytes) {
@@ -174,7 +173,7 @@ pub fn read_alone(id: &ContentId, bytes: &[u8], package: &str) -> Result<(), Str
     let ns = owners(id, package);
     match Flow::of(id).ok_or("not a flow file's id")? {
         Flow::View => layout(id, bytes).map(drop),
-        Flow::Definition if !is_base(id) => Err(NO_ADDED_DEFINITION.into()),
+        Flow::Definition if !is_base(id) => script::read(id, bytes, package).map(drop),
         Flow::Definition => files::definition(&read_json(Flow::Definition, bytes)?).map(drop),
         Flow::Popup => {
             let p = files::popup(&read_json(Flow::Popup, bytes)?)?;
@@ -183,6 +182,7 @@ pub fn read_alone(id: &ContentId, bytes: &[u8], package: &str) -> Result<(), Str
         Flow::ViewModel => files::view_model(&read_json(Flow::ViewModel, bytes)?).map(drop),
         Flow::Nav => Chart::read(&read_json(Flow::Nav, bytes)?).map(drop),
         Flow::NavPatch => patch::parse(&read_json(Flow::NavPatch, bytes)?, &ns).map(drop),
+        Flow::Menu => menus::read(id, bytes, package).map(drop).map_err(|r| r.line()),
     }
 }
 
@@ -214,12 +214,28 @@ impl Plan {
                 plan.views.push(Taken { id: id.clone(), name, source: o.source.clone(), layer: o.layer, file: l });
             }
         }
-        for (id, list) in of(Flow::Definition) {
+        let mut own: BTreeMap<String, usize> = BTreeMap::new();
+        for (id, list) in of(Flow::Definition).filter(|(id, _)| !is_base(id)) {
+            let found = choose(&mut plan.refused, id, list, None, |o| {
+                let (name, d) = script::read(id, &o.bytes, &o.source)?;
+                let n = own.get(&o.source).copied().unwrap_or(0);
+                if n >= script::caps::PROVIDERS {
+                    return Err(format!("the package's providers are {} at most", script::caps::PROVIDERS));
+                }
+                Ok((name, d))
+            });
+            if let Some(((name, d), o)) = found {
+                *own.entry(o.source.clone()).or_default() += 1;
+                known.providers.insert(name.clone(), Provided::of(&d));
+                let actions = d.actions.iter().chain(d.data.iter().flat_map(|x| x.actions.iter()));
+                known.provider_actions.extend(actions.map(|a| a.action.clone()));
+                let (source, layer) = (o.source.clone(), o.layer);
+                plan.definitions.push(Taken { id: id.clone(), name, source, layer, file: d });
+            }
+        }
+        for (id, list) in of(Flow::Definition).filter(|(id, _)| is_base(id)) {
             let has = game_name(id).is_some_and(|n| base.definitions.contains_key(&n));
             let found = choose(&mut plan.refused, id, list, fallback(id, has), |o| {
-                if !is_base(id) {
-                    return Err(NO_ADDED_DEFINITION.into());
-                }
                 let name = name_of(id)?;
                 let b = base.definitions.get(&name).ok_or_else(|| missing(id, "data definition", &name))?;
                 let d = files::definition(&read_json(Flow::Definition, &o.bytes)?)?;
@@ -262,7 +278,7 @@ impl Plan {
                     return Err(missing(id, "view model", &name));
                 }
                 let vm = files::view_model(&read_json(Flow::ViewModel, &o.bytes)?)?;
-                known.view_model(&vm, &owners(id, &o.source))?;
+                known.view_model(&vm, &owners(id, &o.source), is_base(id))?;
                 Ok((name, vm))
             });
             if let Some(((name, vm), o)) = found {
@@ -276,8 +292,38 @@ impl Plan {
                 });
             }
         }
+        plan.build_menus(offers);
         plan.build_nav(base, offers, &mut known);
         plan
+    }
+
+    fn build_menus(&mut self, offers: &BTreeMap<ContentId, Vec<Offer>>) {
+        let mut ids: Vec<(&ContentId, &Vec<Offer>)> =
+            offers.iter().filter(|(id, _)| Flow::of(id) == Some(Flow::Menu)).collect();
+        ids.sort_by_cached_key(|(id, list)| fragment_order(id, list));
+        for (id, list) in ids {
+            let before = &self.menus;
+            let found = choose(&mut self.refused, id, list, None, |o| {
+                let h = menus::read(id, &o.bytes, &o.source).map_err(|r| r.line())?;
+                let mut joined = before.clone();
+                menus::join(&mut joined, &o.source, &h)?;
+                Ok((h, joined))
+            });
+            let Some(((h, joined), o)) = found else { continue };
+            self.menus = joined;
+            for (pos, why) in h.unknown {
+                let why = format!("{pos}: {why}");
+                self.refused.push(Refusal {
+                    id: id.clone(),
+                    source: o.source.clone(),
+                    layer: o.layer,
+                    why,
+                    instead: None,
+                });
+            }
+            let name = name_of(id).unwrap_or_default();
+            self.menu_files.push(Taken { id: id.clone(), name, source: o.source.clone(), layer: o.layer, file: () });
+        }
     }
 }
 

@@ -4,7 +4,7 @@ pub(super) use image::METHODS as IMAGE_METHODS;
 
 use mlua::{Lua, Value};
 use ssx_content::live::LiveId;
-use ssx_content::runtime::{MAX_OVERRIDES, OverrideFrom, fits, is_movie_slot, user_kind};
+use ssx_content::runtime::{MAX_OVERRIDES, OverrideFrom, fits, is_background, is_movie_slot, user_kind};
 use ssx_content::user::{FileKind, UserId, kind_named};
 use ssx_content::{ContentId, Kind};
 
@@ -29,9 +29,19 @@ const B: &[Ty] = &[Ty::Bool];
 const KINDS: &[&str] = &["image", "audio", "movie"];
 const KIND: Ty = Ty::Enum(KINDS);
 const ID: Ty = Ty::Str { max: ssx_content::id::MAX_ID_LEN };
+const TAG: Ty = Ty::Str { max: ssx_content::user::tags::MAX_TEXT };
 
 pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
-    ("UserFile", &[("id", ID), ("name", Ty::Str { max: 64 }), ("bytes", Ty::Number { min: 0.0, max: 1.0e12 })]),
+    (
+        "UserFile",
+        &[
+            ("id", ID),
+            ("name", Ty::Str { max: 64 }),
+            ("bytes", Ty::Number { min: 0.0, max: 1.0e12 }),
+            ("title", Ty::Opt(&TAG)),
+            ("artist", Ty::Opt(&TAG)),
+        ],
+    ),
     ("PickOptions", &[("kind", KIND), ("title", Ty::Opt(&Ty::Str { max: MAX_TITLE }))]),
 ];
 
@@ -44,6 +54,7 @@ pub static SPECS: &[Spec] = &[
     spec("content.override", &[p("id", Ty::Name(NameKind::ContentId)), p("source", ID)], B, override_id),
     spec("content.clearOverride", &[p("id", Ty::Name(NameKind::ContentId))], B, clear_override),
     spec("content.setMoviePaused", &[p("id", Ty::Name(NameKind::ContentId)), p("paused", Ty::Bool)], B, set_paused),
+    spec("content.setGraded", &[p("id", Ty::Name(NameKind::ContentId)), p("graded", Ty::Bool)], B, set_graded),
     spec("storage.getProfile", &[p("key", Ty::Name(NameKind::StorageKey))], &[Ty::Value], get_profile),
     spec("storage.setProfile", &[p("key", Ty::Name(NameKind::StorageKey)), p("value", Ty::Value)], &[], set_profile),
     spec("image.new", &[p("width", image::SIDE), p("height", image::SIDE)], &[Ty::Handle("Image")], image::new),
@@ -83,19 +94,32 @@ fn list(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let host = ctx.host()?;
     let mut w = host.lock();
     let now = w.now;
-    let listing = w.game.files.listing(&ctx.package, kind, now, false)?;
-    let mut out = Vec::with_capacity(listing.files.len());
-    for f in &listing.files {
+    let files = w.game.files.listing(&ctx.package, kind, now, false)?.files.clone();
+    note_tags(ctx, &mut w);
+    let mut out = Vec::with_capacity(files.len());
+    for f in &files {
         let id = UserId::new(&ctx.package, kind, &f.name)?;
+        let song = (kind == FileKind::Audio).then(|| w.game.files.song(&ctx.package, &f.file));
         out.push(record(vec![
             ("id", Some(text(&id.to_string()))),
             ("name", Some(text(&f.name))),
             ("bytes", Some(NetValue::Number(f.size as f64))),
+            ("title", song.map(|t| text(t.and_then(|t| t.title()).unwrap_or(&f.name)))),
+            ("artist", song.flatten().and_then(|t| t.artist()).map(text)),
         ]));
     }
     let list =
         NetValue::Table(out.into_iter().enumerate().map(|(i, v)| (NetValue::Number((i + 1) as f64), v)).collect());
     Ok(vec![Ret::Value(list)])
+}
+
+fn note_tags(ctx: &Ctx, w: &mut crate::host::world::World) {
+    let notes = w.game.files.take_tag_notes(&ctx.package);
+    if let Some(p) = w.packages.get(&ctx.package) {
+        for n in notes {
+            p.vm.note(n);
+        }
+    }
 }
 
 pub(super) fn listed_user_id(ctx: &Ctx, id: &str, kind: FileKind) -> Result<UserId, ApiError> {
@@ -110,15 +134,17 @@ pub(super) fn listed_user_id(ctx: &Ctx, id: &str, kind: FileKind) -> Result<User
     let host = ctx.host()?;
     let mut w = host.lock();
     let now = w.now;
-    if w.game.files.listing(&ctx.package, kind, now, false)?.find(id.name()).is_none() {
+    let listed = w.game.files.listing(&ctx.package, kind, now, false)?.find(id.name()).is_some();
+    note_tags(ctx, &mut w);
+    if !listed {
         return Err(format!("{id}: no such file").into());
     }
     Ok(id)
 }
 
 pub(super) fn check_user_image(ctx: &Ctx, id: &LiveId) -> Result<(), ApiError> {
-    let LiveId::User { .. } = id else { return Err(format!("{id}: not a user image").into()) };
-    listed_user_id(ctx, &id.to_string(), FileKind::Image).map(|_| ())
+    let LiveId::User { kind, .. } = id else { return Err(format!("{id}: not a user image").into()) };
+    listed_user_id(ctx, &id.to_string(), *kind).map(|_| ())
 }
 
 fn file_of(ctx: &Ctx, w: &mut crate::host::world::World, id: &UserId) -> Result<String, ApiError> {
@@ -273,6 +299,33 @@ fn clear_override(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     if is_movie_slot(&target) && w.game.files.paused.as_deref() == Some(ctx.package.as_str()) {
         w.game.files.paused = None;
         w.game.orders.files.slot_paused.push((ctx.package.clone(), false));
+    }
+    if w.game.files.as_is.get_mut(&ctx.package).is_some_and(|s| s.remove(&target)) {
+        w.game.orders.files.slot_graded.push((ctx.package.clone(), target, true));
+    }
+    Ok(vec![Ret::Bool(true)])
+}
+
+fn set_graded(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let target = a.str(0).ok_or("no id")?.parse::<ContentId>().map_err(|e| ApiError::Refused(e.to_string()))?;
+    let graded = a.bool(1).ok_or("no graded")?;
+    if !is_background(&target) {
+        return Err(format!(
+            "{target}: not a background of the menus (ava:movie/fe_background, {})",
+            ssx_content::runtime::BACKGROUND_TEXTURE
+        )
+        .into());
+    }
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    let holds = w.game.files.overrides.get(&ctx.package).is_some_and(|o| o.contains_key(&target));
+    if !holds {
+        return Err(format!("{target}: the package does not replace it (content.override first)").into());
+    }
+    let mine = w.game.files.as_is.entry(ctx.package.clone()).or_default();
+    let changed = if graded { mine.remove(&target) } else { mine.insert(target.clone()) };
+    if changed {
+        w.game.orders.files.slot_graded.push((ctx.package.clone(), target, graded));
     }
     Ok(vec![Ret::Bool(true)])
 }

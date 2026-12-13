@@ -10,6 +10,7 @@ use crate::library::{CharRef, Character, FrameTag, Library, MovieId, TimelineDef
 use crate::text::{self, CharFormat, ParaFormat, Paragraph, TextLayout};
 
 pub mod hit;
+mod root_nodes;
 mod script_ops;
 mod text_field;
 mod timeline;
@@ -347,6 +348,7 @@ pub struct Player {
     owned: HashMap<MovieId, usize>,
     pub over_cap: Vec<MovieId>,
     scanned: std::sync::atomic::AtomicU64,
+    roots: root_nodes::RootNodes,
 }
 
 pub const MAX_INSTANCES: usize = 1 << 16;
@@ -382,6 +384,7 @@ impl Player {
             owned: HashMap::new(),
             over_cap: Vec::new(),
             scanned: std::sync::atomic::AtomicU64::new(0),
+            roots: root_nodes::RootNodes::default(),
         }
     }
 
@@ -519,8 +522,7 @@ impl Player {
             Character::Shape(_) => InstanceKind::Shape,
             Character::Morph(_) => InstanceKind::Morph,
             Character::EditText(e) => {
-                let live = |m: MovieId| self.slots.iter().any(|s| s.instance.as_ref().is_some_and(|i| i.movie == m));
-                InstanceKind::EditText(Box::new(new_text_state(lib, real.movie, e, &live)))
+                InstanceKind::EditText(Box::new(new_text_state(lib, real.movie, e, &self.roots.head_first())))
             }
             Character::Text(_) => InstanceKind::StaticText,
             Character::Bitmap(_) => InstanceKind::Bitmap,
@@ -551,7 +553,12 @@ impl Player {
             created_tick: self.tick,
             owner,
         };
+        let sprite = matches!(inst.kind, InstanceKind::Sprite(_));
+        let parent_movie = parent.and_then(|p| self.get(p)).map(|p| p.movie);
         let id = self.alloc(inst);
+        if sprite && parent_movie.is_some_and(|m| m != real.movie) {
+            self.roots.assign(id, real.movie, true);
+        }
         if let Some(p) = parent.and_then(|p| self.get_mut(p)).and_then(Instance::sprite_mut)
             && let Some(old) = p.children.insert(depth, id)
         {
@@ -575,6 +582,7 @@ impl Player {
         let Some(inst) = slot.instance.take() else { return };
         slot.generation = slot.generation.wrapping_add(1);
         self.free.push(id.index);
+        self.roots.release(id);
         self.live = self.live.saturating_sub(1);
         self.disown(inst.owner);
         if inst.scripted && self.script_events {

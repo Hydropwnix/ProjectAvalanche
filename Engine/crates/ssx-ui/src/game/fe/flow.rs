@@ -256,6 +256,7 @@ pub fn load_latches(fe: &mut FrontEnd, env: &mut FeEnv) {
             l.setup.describe(&fe.career)
         ));
         fe.launch = Some(l);
+        fe.request_frame_state(super::frame_state::FrameState::Loading);
         fe.busy.add(env, super::busy::LEVEL);
         fe.game_actions.push(("Loaded".into(), super::ActionParam::default()));
     }
@@ -275,6 +276,7 @@ pub fn load_latches(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn simulation_begins(fe: &mut FrontEnd) {
+    fe.switch_frame_state(super::frame_state::FrameState::Level);
     fe.game_pause.reset();
     fe.simulation = true;
     fe.note("FSGameSimulationBE begins: a new pause manager");
@@ -414,6 +416,7 @@ pub fn leave_level(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.requests.push(super::pause::GameRequest::Quit);
     fe.in_drop = false;
     fe.launch = None;
+    fe.request_frame_state(super::frame_state::FrameState::Loading);
     fe.game_pause.reset();
     fe.simulation = false;
     env.values.set_bool(0x1AE, false);
@@ -457,6 +460,7 @@ pub fn front_end_entered(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn front_end_frame_state_begins(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.switch_frame_state(super::frame_state::FrameState::FrontEnd);
     if front_end_meta_values(env.values, &mut fe.hud_ready_seen) {
         fe.messages.push(super::FeMessage::PopupState(1));
     }
@@ -503,6 +507,7 @@ pub fn game_quit(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.requests.push(super::pause::GameRequest::Quit);
     fe.in_drop = false;
     fe.launch = None;
+    fe.request_frame_state(super::frame_state::FrameState::Loading);
     fe.game_pause.reset();
     fe.simulation = false;
     quit_or_quick_select(fe, env);
@@ -583,6 +588,9 @@ pub fn results_posted(fe: &mut FrontEnd, env: &mut FeEnv, death: bool) {
     env.values.set_bool(0x1B2, false);
     fe.note(format!("FEShowResultsScreenMessage {{{}}}", if death { 4 } else { 2 }));
     fe.go_to_screen(env, if death { 0x27 } else { screens::id::EXPLORE_RESULTS });
+}
+
+pub fn results_processed(fe: &mut FrontEnd, env: &mut FeEnv) {
     // TODO(guess): the upload request's offline end (its caller of 0x8247C180) is taken to come at once; settle: that caller's timing offline.
     env.values.set_bool(0x1B2, true);
     env.values.set_bool(0x1B3, true);
@@ -601,25 +609,7 @@ pub fn results_update(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn evaluate_previous(fe: &mut FrontEnd, env: &mut FeEnv, args: &[String]) {
-    let mode = fe.game_mode;
-    let index = if args.len() < 2 {
-        0
-    } else {
-        match fe.screen {
-            0x30 => match mode {
-                3 => 1,
-                1 => 2,
-                _ => 0,
-            },
-            0x1E | 0x22..=0x26 | 0x28 | 0x37 | 0x40 => match mode {
-                3 => 3,
-                1 => 5,
-                _ => 2,
-            },
-            0x45 if mode == 3 => 1,
-            _ => 0,
-        }
-    };
+    let index = if args.len() < 2 { 0 } else { previous_index(fe.screen, fe.game_mode) };
     let Some(event) = args.get(index) else { return };
     match screens::SCREENS.iter().position(|s| s.0 == event.as_str()) {
         Some(screen) => {
@@ -627,6 +617,23 @@ pub fn evaluate_previous(fe: &mut FrontEnd, env: &mut FeEnv, args: &[String]) {
             fe.go_to_screen(env, screen as u32);
         }
         None => env.nav_events.push(event.clone()),
+    }
+}
+
+pub fn previous_index(screen: u32, mode: i64) -> usize {
+    match screen {
+        0x30 => match mode {
+            3 => 1,
+            1 => 2,
+            _ => 0,
+        },
+        0x1E | 0x22..=0x26 | 0x28 | 0x37 | 0x40 => match mode {
+            3 => 3,
+            1 => 5,
+            _ => 2,
+        },
+        0x45 if mode == 3 => 1,
+        _ => 0,
     }
 }
 
@@ -656,7 +663,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
     }
     let state = FlowState {
         hint_done: env.values.bool(super::hint::HINT_DONE),
-        front_end_idle: true,
+        front_end_idle: !fe.level_lost.message_up,
         movie_playing: fe.movie.is_some(),
         in_drop: fe.in_drop,
         screen: fe.screen,

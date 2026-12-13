@@ -26,8 +26,12 @@ pub(super) fn take(root: &Path, package: &str, kind: FileKind, path: &Path) -> R
     let staged = folder.stage(kind, &mut source, max)?;
     drop(source);
     let checked = folder.open_staged(&staged, max).and_then(|(file, len)| check(kind, &ext, file, len));
-    let what = match checked {
-        Ok(what) => what,
+    let (what, staged, ext) = match checked {
+        Ok(Checked { what, scaled: None }) => (what, staged, ext),
+        Ok(Checked { what, scaled: Some(png) }) => {
+            folder.drop_staged(staged);
+            (what, folder.stage(kind, &mut png.as_slice(), max)?, "png".to_string())
+        }
         Err(why) => {
             folder.drop_staged(staged);
             return Err(why);
@@ -61,16 +65,35 @@ fn open_source(path: &Path, max: u64) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-fn check(kind: FileKind, ext: &str, mut file: std::fs::File, len: u64) -> Result<String, String> {
+struct Checked {
+    what: String,
+    scaled: Option<Vec<u8>>,
+}
+
+impl From<String> for Checked {
+    fn from(what: String) -> Self {
+        Checked { what, scaled: None }
+    }
+}
+
+fn check(kind: FileKind, ext: &str, mut file: std::fs::File, len: u64) -> Result<Checked, String> {
+    use ssx_content::user::picture::{self, Taken};
     let name = format!("picked.{ext}");
     match kind {
-        FileKind::Image => {
-            let bytes = read_all(&mut file, len)?;
-            let limits = ssx_content::texture::Limits::default();
-            let settings = ssx_content::texture::TextureSettings::default();
-            let t = ssx_content::texture::decode_file(&name, &bytes, &settings, &limits).map_err(|e| e.message)?;
-            Ok(format!("{} × {}", t.width(), t.height()))
-        }
+        FileKind::Image => match picture::take(&name, &read_all(&mut file, len)?)? {
+            Taken::AsItIs { width, height } => Ok(format!("{width} × {height}").into()),
+            Taken::Scaled { png, width, height, from: (w, h) } => {
+                let limits = ssx_content::texture::Limits::default();
+                let settings = ssx_content::texture::TextureSettings::default();
+                let t = ssx_content::texture::decode_file("scaled.png", &png, &settings, &limits)
+                    .map_err(|e| format!("the scaled copy: {}", e.message))?;
+                if (t.width(), t.height()) != (width, height) {
+                    return Err(format!("the scaled copy decodes to {} × {}", t.width(), t.height()));
+                }
+                let what = format!("{w} × {h}, scaled to {width} × {height} as PNG ({} bytes)", png.len());
+                Ok(Checked { what, scaled: Some(png) })
+            }
+        },
         FileKind::Audio => {
             let bytes: Arc<[u8]> = read_all(&mut file, len)?.into();
             let limits = ssx_content::audio::Limits::music();
@@ -83,7 +106,7 @@ fn check(kind: FileKind, ext: &str, mut file: std::fs::File, len: u64) -> Result
             }
             total += samples.len() as u64;
             let seconds = total as f64 / f64::from(channels.max(1)) / f64::from(rate.max(1));
-            Ok(format!("{channels} ch {rate} Hz, {seconds:.1} s decoded"))
+            Ok(format!("{channels} ch {rate} Hz, {seconds:.1} s decoded").into())
         }
         FileKind::Movie => {
             let limits = ssx_content::movie::Limits::default();
@@ -93,7 +116,7 @@ fn check(kind: FileKind, ext: &str, mut file: std::fs::File, len: u64) -> Result
             let open = move || Ok((file, len));
             let threads = ssx_movie::Threads { threads: 0, frame_delay: 0 };
             let r = ssx_movie::check::full_decode(open, &limits, threads, ssx_movie::check::budget(seconds))?;
-            Ok(format!("{} pictures, {:.1} s, decoded in {:.1} s", r.pictures, seconds, r.seconds))
+            Ok(format!("{} pictures, {:.1} s, decoded in {:.1} s", r.pictures, seconds, r.seconds).into())
         }
     }
 }

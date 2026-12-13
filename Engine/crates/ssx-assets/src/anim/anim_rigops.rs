@@ -1,8 +1,8 @@
 use ssx_formats::ant_anim::Skeleton;
 use ssx_formats::crsf::{NodeKind, SceneGraph, SceneNode};
 
-use crate::character::{Srt, model_matrices};
-use crate::rigamate::{Sqt, V4, compose, rotate};
+use crate::character::Srt;
+use crate::rigamate::{Sqt, V4, compose, global_sqts, rotate, walk};
 
 pub mod humanik;
 use humanik::HumanIk;
@@ -39,7 +39,7 @@ pub fn extend_rig(
     (rig, bind, added)
 }
 
-fn sqt(s: &Srt) -> Sqt {
+pub fn sqt(s: &Srt) -> Sqt {
     Sqt {
         s: [s.scale[0], s.scale[1], s.scale[2], 1.0],
         q: s.rotation,
@@ -47,14 +47,12 @@ fn sqt(s: &Srt) -> Sqt {
     }
 }
 
-fn world(rig: &SceneGraph, pose: &[Srt], node: usize) -> Sqt {
-    let mut out = sqt(&pose[node]);
-    let mut p = rig.nodes[node].parent;
-    while let Some(i) = p {
-        out = compose(&sqt(&pose[i]), &out);
-        p = rig.nodes[i].parent;
-    }
-    out
+pub fn world(rig: &SceneGraph, pose: &[Srt], node: usize) -> Sqt {
+    walk(node, rig.nodes.len(), |i| rig.nodes[i].parent, |i| sqt(&pose[i]))
+}
+
+pub fn global_pose(rig: &SceneGraph, pose: &[Srt]) -> Vec<Sqt> {
+    global_sqts(rig.nodes.len().min(pose.len()), |i| rig.nodes[i].parent, |i| sqt(&pose[i]))
 }
 
 fn parent_world(rig: &SceneGraph, pose: &[Srt], n: usize) -> Sqt {
@@ -189,14 +187,15 @@ impl LegRigOps {
 
 impl LegRigOps {
     pub fn place_board(&self, rig: &SceneGraph, pose: &mut [Srt], q: V4, t: V4) {
-        place_joint(rig, pose, self.board, q, t);
+        place_joint(rig, pose, self.board, [0.0; 3], q, t);
     }
 }
 
-pub fn place_joint(rig: &SceneGraph, pose: &mut [Srt], j: usize, q: V4, t: V4) {
+pub fn place_joint(rig: &SceneGraph, pose: &mut [Srt], j: usize, origin: [f32; 3], q: V4, t: V4) {
     pose[j].rotation = [0.0, 0.0, 0.0, 1.0];
     pose[j].translation = [0.0; 3];
-    let g = world(rig, pose, j);
+    let mut g = world(rig, pose, j);
+    g.t = [g.t[0] + origin[0], g.t[1] + origin[1], g.t[2] + origin[2], g.t[3]];
     let inv_s = [1.0 / g.s[0], 1.0 / g.s[1], 1.0 / g.s[2], 1.0];
     let cq = [-g.q[0], -g.q[1], -g.q[2], g.q[3]];
     let ts = rotate(cq, [g.t[0] * inv_s[0], g.t[1] * inv_s[1], g.t[2] * inv_s[2], 0.0]);
@@ -210,7 +209,12 @@ pub fn place_joint(rig: &SceneGraph, pose: &mut [Srt], j: usize, q: V4, t: V4) {
 }
 
 pub fn joint_positions(rig: &SceneGraph, pose: &[Srt]) -> Vec<[f32; 3]> {
-    model_matrices(rig, pose).iter().map(|m| [m[3][0], m[3][1], m[3][2]]).collect()
+    (0..rig.nodes.len().min(pose.len()))
+        .map(|n| {
+            let t = world(rig, pose, n).t;
+            [t[0], t[1], t[2]]
+        })
+        .collect()
 }
 
 pub fn extend_character_rig(
@@ -253,7 +257,7 @@ mod tests {
             Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [0.24, 0.115, 0.0] },
         ];
         let (q, t) = ([0.0, 0.0, 1.0, 0.0], [-4.0, 0.5, 7.0, 0.0]);
-        place_joint(&rig, &mut pose, 2, q, t);
+        place_joint(&rig, &mut pose, 2, [0.0; 3], q, t);
         let w = world(&rig, &pose, 2);
         assert!(w.t.iter().zip(&t).take(3).all(|(a, b)| (a - b).abs() < 1e-5), "{w:?}");
         assert!(w.s.iter().take(3).all(|s| (s - 1.0).abs() < 1e-6));

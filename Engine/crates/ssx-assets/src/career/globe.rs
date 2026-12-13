@@ -9,7 +9,7 @@ use ssx_formats::attrib::{Value, fnv1};
 
 use super::data::{CLASS_PEAK, CLASS_RANGE, CLASS_UI_DROP, Vaults};
 use crate::track_lighting::{LightingPreset, RECOVERED_FIELD_NAMES};
-use crate::vault_db::{Db, Material, refs, single, with_attribdb, with_track_db};
+use crate::vault_db::{Db, Material, refs, single, single_text, with_attribdb, with_track_db};
 
 pub const CLASS_GLOBE: u32 = fnv1(b"globe");
 const CLASS_LIGHTING: u32 = fnv1(b"ge_globallightingparams");
@@ -18,6 +18,8 @@ const CLASS_GAMEOBJECT: u32 = fnv1(b"ge_scene_gameobject");
 const CLASS_MODEL: u32 = fnv1(b"ge_scene_model");
 const CLASS_GEOMETRY: u32 = fnv1(b"ge_geometry");
 const CLASS_MATERIAL: u32 = fnv1(b"ge_material");
+const CLASS_SNOWBOARD: u32 = fnv1(b"ge_snowboard");
+const FIELD_SNOWBOARD_NAME: u32 = 0x9490_3C54;
 pub const EARTH: u32 = 0xDF61_7463;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -101,6 +103,7 @@ pub struct GlobeData {
     pub globe_particles: Vec<ParticleFx>,
     pub midground_particles: BTreeMap<u32, Vec<ParticleFx>>,
     pub ui_drop_order: Vec<u32>,
+    pub snowboards: Vec<(u32, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +268,8 @@ impl GlobeData {
         let objects: Vec<(Option<u32>, u32)> = std::iter::once((None, self.globe.object))
             .chain(self.ranges.iter().map(|r| (Some(r.key), r.midground)))
             .collect();
-        let (meshes, lighting) = with_attribdb(big_root, |db| {
+        let board_capacity = schema_class(big_root, CLASS_SNOWBOARD)?.map_or(0, |c| c.unk_collection_capacity);
+        let (meshes, lighting, snowboards) = with_attribdb(big_root, |db| {
             let mut meshes = Vec::new();
             for (range, object) in &objects {
                 if *object != 0 {
@@ -280,8 +284,15 @@ impl GlobeData {
                     e.insert(preset(db, key)?);
                 }
             }
-            Ok((meshes, lighting))
+            let keys: Vec<u32> = db.collections_of_all(CLASS_SNOWBOARD).into_iter().map(|(k, _)| k).collect();
+            let mut snowboards = Vec::with_capacity(keys.len());
+            for key in focus::class_order(&keys, board_capacity) {
+                let name = db.field(CLASS_SNOWBOARD, key, FIELD_SNOWBOARD_NAME)?.and_then(|f| single_text(&f.data));
+                snowboards.push((key, name.unwrap_or_default()));
+            }
+            Ok((meshes, lighting, snowboards))
         })?;
+        self.snowboards = snowboards;
         let content = crate::content::GameContent::of(big_root);
         let lighting = lighting.into_iter().map(|(k, p)| (k, content.route_lighting(k, p))).collect();
         for (range, m, p) in meshes {

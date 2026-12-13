@@ -21,8 +21,9 @@ pub use ssx_rules::locators::{
 };
 
 pub fn load_trigger_volumes(big_root: &Path, track: &str, drop_key: Option<u32>) -> Result<TriggerSet> {
+    let weather = crate::weather::WeatherPreset::load(big_root).context("the weather preset `default`")?;
     with_track_db(big_root, track, |db| {
-        let mut set = TriggerSet::default();
+        let mut set = TriggerSet { weather, ..TriggerSet::default() };
         for si in track_scene_instances(db, track)? {
             add_instance_volumes(db, &mut set, si, TriggerScope::Track)?;
         }
@@ -46,9 +47,13 @@ pub fn load_trigger_volumes(big_root: &Path, track: &str, drop_key: Option<u32>)
             }
         }
         for (object, script) in scripts {
-            let Some(path) = ssx_assets::track_objects::asset_file(big_root, &script) else { continue };
-            if let Ok(src) = std::fs::read_to_string(path) {
+            let root = crate::objectives::ScriptRoot::GameExplorer;
+            let Some(read) = crate::objectives::read_script(big_root, root, &script) else { continue };
+            if let Ok(src) = std::str::from_utf8(&read.source) {
                 set.scripts.insert(object, (script, std::sync::Arc::from(src)));
+                if let Some(o) = read.over {
+                    set.script_overrides.insert(object, o);
+                }
             }
         }
         for &object in &objects {
@@ -143,7 +148,10 @@ fn build_world(
         None => None,
     };
     let mut collision = CollisionWorld::default();
-    terrain::add_track_terrain_files(&mut collision, track_dir, files)?;
+    terrain::add_track_terrain_files(&mut collision, track_dir, files).with_context(|| match drop {
+        Some(d) => format!("{track}: the terrain of drop {d}"),
+        None => format!("{track}: the terrain"),
+    })?;
     if with_props {
         let drop_key = drop.and_then(|d| starts.get(d)).map(|s| s.drop_key);
         props::add_track_props(&mut collision, big_root, track, drop_key)?;
@@ -180,6 +188,17 @@ pub fn load_drop_events(
         e.objectives = Some(std::sync::Arc::new(crate::objectives::EventObjectives::new(big_root, &drop, e)));
     }
     Ok((events, load_end_locator(big_root, track, drop_key)?))
+}
+
+pub fn quick_select_event(
+    big_root: &Path,
+    track: &str,
+    qs: &ssx_rules::quick_select::QuickSelectDrop,
+) -> Result<crate::event::EventDef> {
+    let mut def = crate::event::quick_select_def(big_root, qs)?;
+    let drop = crate::objectives::DropScripts::load(big_root, drop_objective_scripts(big_root, track, qs.ge_drop)?);
+    def.objectives = Some(std::sync::Arc::new(crate::objectives::EventObjectives::new(big_root, &drop, &def)));
+    Ok(def)
 }
 
 pub fn track_world_with_gear(

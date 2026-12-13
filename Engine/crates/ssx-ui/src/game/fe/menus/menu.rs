@@ -6,6 +6,13 @@ use crate::game::fe::{FeEnv, FrontEnd, screens};
 
 pub const GROUND_TUTORIAL: u32 = 0xB0F3_51A2;
 
+pub const ENTRIES: [(&str, &str); 4] = [
+    ("A_MenuCampaign", "world_tour"),
+    ("A_MenuExplore", "explore"),
+    ("A_MenuLiveEvents", "global_events"),
+    ("A_MenuRiderNet", "ridernet"),
+];
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuItem {
     pub item: String,
@@ -113,15 +120,12 @@ pub fn build_list(fe: &mut FrontEnd, env: &mut FeEnv) {
             back,
         },
     ];
-    let first_open = if campaign {
-        0
-    } else if explore {
-        1
-    } else if live {
-        2
-    } else {
-        0
-    };
+    let hidden = fe.hidden.get("main").cloned().unwrap_or_default();
+    fe.menu.items.retain(|it| ENTRIES.iter().find(|(a, _)| *a == it.advance).is_none_or(|(_, e)| !hidden.contains(e)));
+    let at = |advance: &str| fe.menu.items.iter().position(|it| it.advance == advance);
+    let modes = [(campaign, "A_MenuCampaign"), (explore, "A_MenuExplore"), (live, "A_MenuLiveEvents")];
+    let first_open = modes.iter().find_map(|&(open, a)| if open { at(a) } else { None });
+    let first_open = first_open.and_then(|i| i32::try_from(i).ok()).unwrap_or(0);
     fe.menu.index = match fe.menu_focus {
         MenuFocus::FirstItem => first_open,
         // PORT(choice): the option "Menus: the last item picked" focuses the item last picked while it is enabled and
