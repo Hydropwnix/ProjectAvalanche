@@ -304,6 +304,7 @@ impl ScriptHost {
         orders.views = Some(w.game.views.sync());
         orders.placed = Some(w.game.places.sync());
         orders.hide_song_card = !w.game.level2.song_card.is_empty();
+        orders.game_menu_music_off = !w.game.level2.menu_music_off.is_empty();
         let gone: Vec<String> = w.game.level2.menu_keys.iter().filter(|p| w.running(p).is_none()).cloned().collect();
         for p in gone {
             w.game.level2.menu_keys.remove(&p);

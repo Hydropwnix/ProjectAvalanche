@@ -330,6 +330,22 @@ fn a_package_hides_the_games_song_card_while_it_says_so_and_runs() {
 }
 
 #[test]
+fn a_package_holds_the_games_menu_music_silent_while_it_says_so_and_runs() {
+    let h = host();
+    let off = |t: u64| h.frame(at(t, shell("menu", None))).unwrap().orders.game_menu_music_off;
+    assert!(!off(1));
+    h.start(package("player", 2, "print(music.setGameMenuMusic(false))")).unwrap();
+    assert_eq!(out(&h, "player"), ["true"]);
+    assert!(off(2));
+    h.start(package("other", 2, "music.setGameMenuMusic(true)")).unwrap();
+    assert!(off(3), "another package wanting it changes nothing");
+    h.stop("player", "test");
+    assert!(!off(4), "back as the package stops");
+    h.start(package("toggle", 2, "music.setGameMenuMusic(false) music.setGameMenuMusic(true)")).unwrap();
+    assert!(!off(5));
+}
+
+#[test]
 fn a_level_2_text_carries_its_band_and_level_1_keeps_its_options() {
     use ssx_script::host::game::Draw;
     let h = host();

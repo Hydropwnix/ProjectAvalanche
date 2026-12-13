@@ -32,6 +32,8 @@ struct FeMusicBus {
     player: super::script_song::ScriptSlot,
     #[cfg(feature = "scripts")]
     pathfinder_gain: Option<f32>,
+    #[cfg(feature = "scripts")]
+    menu_music_gain: Option<f32>,
 }
 
 type MenuSongs = Arc<Mutex<Option<(LicensedMusic, Vec<f32>)>>>;
@@ -58,6 +60,10 @@ impl MusicSource for FeMusicBus {
         {
             let to = super::script_song::game_gain(&self.player, super::script_song::Owner::FrontEnd, false);
             super::script_song::ramp_gain(out, &mut self.pathfinder_gain, to);
+            // PORT(choice): the menus' own music is silent, its songs going on unheard, while a package says so
+            // (`music.setGameMenuMusic`); the console has no scripts' music player.
+            let to = if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 };
+            super::script_song::ramp_gain(out, &mut self.menu_music_gain, to);
         }
     }
 
@@ -361,6 +367,8 @@ impl FrontEndAudio {
                 player: self.game.player.slot.clone(),
                 #[cfg(feature = "scripts")]
                 pathfinder_gain: None,
+                #[cfg(feature = "scripts")]
+                menu_music_gain: None,
             }) as _
         });
         #[cfg(feature = "scripts")]

@@ -507,6 +507,16 @@ pub fn selections() -> u32 {
     SELECTIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static GAME_MENU_MUSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_game_menu_music(on: bool) {
+    GAME_MENU_MUSIC.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn game_menu_music() -> bool {
+    GAME_MENU_MUSIC.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn set_controller_paused(on: bool) {
     CONTROLLER_PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
 }

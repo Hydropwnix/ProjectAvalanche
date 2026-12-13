@@ -92,6 +92,7 @@ pub static SPECS: &[Spec] = &[
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
+    spec("music.setGameMenuMusic", &[p("on", Ty::Bool)], B, set_game_menu_music),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], HELD, capture_menu_keys),
 ];
 
@@ -269,6 +270,21 @@ fn music_state(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
         ("held", Some(NetValue::Bool(s.held))),
     ]);
     Ok(vec![Ret::Value(v)])
+}
+
+fn set_game_menu_music(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if w.running(&ctx.package).is_none() {
+        return Err("the package is not running".into());
+    }
+    if on {
+        w.game.level2.menu_music_off.remove(&ctx.package);
+    } else {
+        w.game.level2.menu_music_off.insert(ctx.package.clone());
+    }
+    Ok(vec![Ret::Bool(true)])
 }
 
 fn hide_game_card(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {

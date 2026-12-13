@@ -476,6 +476,7 @@ impl Effects<'_> {
         self.level2.look.take(&mut o.look, self.content);
         self.level2.place.take(o.placed.take());
         self.hold_song_card(o.hide_song_card);
+        game_menu_music(!o.game_menu_music_off);
         if let Some(c) = self.menu_keys.as_deref_mut() {
             c.scripts_say(o.menu_keys);
         }
@@ -504,6 +505,7 @@ impl Effects<'_> {
         self.level2.look.clear();
         self.level2.place.clear();
         self.hold_song_card(false);
+        game_menu_music(true);
         if let Some(c) = self.menu_keys.as_deref_mut() {
             c.release("the scripts are taken down");
         }
@@ -518,6 +520,13 @@ impl Effects<'_> {
                 if hold { "held off (a package shows its own)" } else { "let go" }
             );
         }
+    }
+}
+
+fn game_menu_music(on: bool) {
+    if ssx_assets::musicbox::game_menu_music() != on {
+        ssx_assets::musicbox::set_game_menu_music(on);
+        info!("scripts: the game's own menu music {}", if on { "let go" } else { "held silent by a package" });
     }
 }
 

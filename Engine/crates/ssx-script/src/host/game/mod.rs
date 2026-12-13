@@ -258,6 +258,7 @@ pub struct Orders {
     pub look: look::LookOrders,
     pub screen_ui: screen::ScreenOrders,
     pub hide_song_card: bool,
+    pub game_menu_music_off: bool,
     pub menu_keys: Option<u32>,
     pub placed: Option<Arc<place::PlaceSync>>,
 }
