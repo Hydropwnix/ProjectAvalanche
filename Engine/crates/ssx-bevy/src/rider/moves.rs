@@ -43,6 +43,14 @@ struct Move {
 
 pub struct Moves(Vec<Move>);
 
+/// How far a run's feet come down nearer the body than they were recorded (metres).
+const RUN_UNDER: f32 = 0.08;
+
+/// How much wider than recorded the legs open at most, running or walking.
+fn widest(runs: bool) -> f32 {
+    if runs { 0.86 } else { 1.06 }
+}
+
 fn nlerp(a: Quat, b: Quat, t: f32) -> Quat {
     a.lerp(if a.dot(b) < 0.0 { -b } else { b }, t)
 }
@@ -98,10 +106,11 @@ impl Move {
 
     /// A stride of a length, `phase` through it (the left foot comes down at 0, the right at a half). A foot on the
     /// snow goes back exactly as fast as the rider goes on: the steps are longer for a longer stride, up to what the
-    /// legs reach, then the feet are off the snow for more of it.
+    /// legs reach, then the feet are off the snow for more of it. A run's feet come down close under the body however
+    /// fast it goes: a leg thrown out ahead would brake it.
     fn stride(&self, phase: f32, length: f32) -> Pose {
-        // (a run's legs open wider the faster it goes, a walk's hardly)
-        let scale = (length / self.length).min(if self.contact > 0.4 { 1.12 } else { 1.24 });
+        let runs = self.contact < 0.4;
+        let scale = (length / self.length).min(widest(runs));
         let contact = (self.contact * self.length * scale / length.max(0.1)).min(0.49);
         let half = phase.rem_euclid(1.0) * 2.0;
         let (second, p) = (half.floor() * 0.5, half.fract() * 0.5);
@@ -112,12 +121,28 @@ impl Move {
         };
         let mut pose = self.at((second + from) * self.frames.len() as f32, true);
         for s in &mut pose.sides {
-            // (ahead of the body, or the hips sink to keep the last of the step)
-            s.foot.z = s.foot.z * scale + 0.30 * (scale - 1.0).max(0.0) * f32::from(u8::from(self.contact < 0.4));
+            s.foot.z = s.foot.z * scale - if runs { RUN_UNDER } else { 0.0 };
             // (short steps are low ones)
             s.foot.y += (s.foot.y - ANKLE).max(0.0) * (0.75 * (scale - 1.0)).clamp(-0.55, 0.2);
         }
         pose
+    }
+}
+
+/// A runner's arms: the elbows bent and kept in, driven straight back past the hips and forward until the hand is before
+/// the shoulder, each with the other side's leg. `reach` (0 to 1) is how far they swing.
+pub fn pump(pose: &mut Pose, phase: f32, reach: f32, weight: f32) {
+    for (k, own) in [1.0f32, -1.0].into_iter().enumerate() {
+        // (ahead as the other foot comes down; a moment at each end)
+        let swing = -(phase * std::f32::consts::TAU).cos() * own;
+        let swing = swing * (1.15 - 0.15 * swing * swing);
+        let front = 0.5 + 0.5 * swing;
+        let upper = (-0.30 + (0.72 + 0.28 * reach) * 0.92 * swing).clamp(-1.12, 0.65);
+        let bent = 1.42 + 0.38 * front;
+        let way = |aside: f32, a: f32| Vec3::new(own * aside, -a.cos(), a.sin()).normalize();
+        let s = &mut pose.sides[k];
+        s.elbow = s.elbow.lerp(way(0.22 - 0.06 * front, upper), weight).normalize_or(s.elbow);
+        s.hand = s.hand.lerp(way(0.10 - 0.34 * front, upper + bent), weight).normalize_or(s.hand);
     }
 }
 
@@ -192,9 +217,7 @@ mod tests {
                 // (the rider is `phase * length` on, the foot that much behind)
                 let at = |p: f32| moves.stride(woman, run, p + half, length).sides[side].foot.z + p * length;
                 let m = &moves.0[if run > 0.5 { 2 } else { 0 } + usize::from(!woman)];
-                let on = (m.contact * m.length * (length / m.length).min(if m.contact > 0.4 { 1.12 } else { 1.24 })
-                    / length)
-                    .min(0.49);
+                let on = (m.contact * m.length * (length / m.length).min(widest(m.contact < 0.4)) / length).min(0.49);
                 let spots: Vec<f32> = (1..10).map(|k| at(on * k as f32 / 10.0)).collect();
                 let (low, high) = spots.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
                 assert!(high - low < 0.03, "{woman} {run} {length}: {spots:?}");

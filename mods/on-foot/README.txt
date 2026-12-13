@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.6.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.7.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
@@ -46,7 +46,8 @@ WHAT IT DOES
              you have walked on for a moment.
   Snowballs  Hold to aim: the view goes over the shoulder with a crosshair, and the rider can
              still walk any way. Let go, and the ball flies to what the crosshair is on, even
-             far across the mountain. Burst in a puff of snow on whatever they hit. They don't hurt anybody.
+             far across the mountain, with a short light blue trail. It bursts with a splat on the
+             ground and a smack on another rider. They don't hurt anybody.
   Jump       A plain jump. A high fall is taken in the knees, a higher one in a roll that
              carries the rider on.
   Sounds     Boots and hands sound like what they touch: snow, powder, crust, wet snow, rock,
@@ -92,6 +93,22 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.7.0
+------------------------------------------------------------------------------------------
+  - Sprinting and walking are new: the feet land under the body, the arms pump close to it
+    without going through it, and the chest no longer puffs out going downhill.
+  - Boots grip: the rider starts, stops and turns at once, and only slips on ice. Sprinting
+    downhill stays a sprint until the slope is really steep; then it is a skid.
+  - A jump keeps all the speed you had, and so does opening the wingsuit.
+  - Opening the wingsuit again before landing no longer mends it, and no longer jerks the
+    camera and the rider.
+  - The roll goes over the left shoulder, at an angle, with the board still on the back.
+  - The arms reach up the slope when climbing, with the elbows down.
+  - A new snowball throw: wound up with the whole body, the left arm out at the target.
+  - Snowballs have a short light blue trail. The throw's sound flies with the ball, and you
+    hear it hit the ground or another rider, from where it hits.
 
 
 NEW IN v1.6.0

@@ -27,10 +27,17 @@ const GRAVITY: f32 = 13.0;
 const FALL_SPEED: f32 = 55.0;
 pub const JUMP_SPEED: f32 = 5.0;
 const SLIDE_GRAVITY: f32 = 9.81;
-const GROUND_ACCEL: f32 = 22.0;
-const AIR_ACCEL: f32 = 4.0;
+/// Boots hold on the snow: a run gets going at the first, and stops or turns at the second (m/s a second); on ice both
+/// are the last.
+const GROUND_ACCEL: f32 = 30.0;
+const GROUND_GRIP: f32 = 48.0;
+const ICE_GRIP: f32 = 13.0;
+const AIR_ACCEL: f32 = 5.0;
+/// How fast more than a sprint's speed is lost on the snow, and a roll's (m/s a second).
+const FAST_SLOWING: f32 = 16.0;
+const ROLL_SLOWING: f32 = 5.0;
 const TURN_RATE: f32 = 9.0;
-/// Landing faster than these into the ground (m/s): a hard landing that stops the run, a roll that carries it on.
+/// Landing faster than these into the ground (m/s): a hard landing that slows the run, a roll that carries it on.
 pub const HARD_LANDING: f32 = 6.7;
 pub const ROLL_LANDING: f32 = 9.2;
 pub const ROLL_TIME: f32 = 1.0;
@@ -41,8 +48,8 @@ const ROLL_SPEED: f32 = 4.2;
 pub const CLIMB_ANGLE: f32 = 0.66;
 pub const WALL_ANGLE: f32 = 1.2;
 /// Sprinting down a slope steeper than this slides (radians), until the slope is gentler than the next.
-const SLIDE_ANGLE: f32 = 0.40;
-const SLIDE_END_ANGLE: f32 = 0.20;
+const SLIDE_ANGLE: f32 = 0.62;
+const SLIDE_END_ANGLE: f32 = 0.42;
 const SLIDE_MIN_SPEED: f32 = 2.5;
 const SLIDE_FRICTION: f32 = 0.5;
 const SLIDE_DRAG: f32 = 0.0075;
@@ -58,10 +65,10 @@ const SKIN: f32 = 0.02;
 const STEP_UP: f32 = 1.0;
 const SNAP_DOWN: f32 = 0.5;
 /// The throw: the arm goes back, the ball leaves, the arm comes down.
-pub const THROW_RELEASE: f32 = 0.28;
-pub const THROW_TIME: f32 = 0.62;
+pub const THROW_RELEASE: f32 = 0.36;
+pub const THROW_TIME: f32 = 0.84;
 /// How far into it the arm is held back while the rider aims.
-pub const THROW_WOUND: f32 = 0.17;
+pub const THROW_WOUND: f32 = 0.22;
 const THROW_SPEED: f32 = 75.0;
 /// A ball falls slower than everything else, and is aimed at what it hits as far off as this.
 const BALL_GRAVITY: f32 = 3.0;
@@ -141,6 +148,42 @@ pub struct Snowball {
     pub age: f32,
     /// The surface it burst on: its normal, and the seconds since.
     pub burst: Option<(Vec3, f32)>,
+    /// What it burst on: a rider, or the ground's stuff.
+    pub on: Struck,
+    /// Which of all thrown it is.
+    pub number: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Struck {
+    #[default]
+    Nothing,
+    Rider,
+    Ground(Ground),
+}
+
+/// How far down and up from another rider's middle (their trajectory joint) a ball hits them, and how far aside.
+const BODY_LOW: f32 = 0.85;
+const BODY_HIGH: f32 = 0.90;
+const BODY_WIDE: f32 = 0.38;
+
+/// Where on its way a ball meets a rider (a share of the way), and the way out of them.
+fn meets(rider: Vec3, from: Vec3, way: Vec3) -> Option<(f32, Vec3)> {
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let (p, d) = (flat(from - rider), flat(way));
+    let (a, b, c) = (d.dot(d), p.dot(d), p.dot(p) - BODY_WIDE * BODY_WIDE);
+    let t = if c <= 0.0 {
+        0.0
+    } else {
+        let root = b * b - a * c;
+        if a < 1e-9 || root < 0.0 {
+            return None;
+        }
+        (-b - root.sqrt()) / a
+    };
+    let at = from + way * t - rider;
+    let out = Vec3::new(at.x, 0.0, at.z).try_normalize().unwrap_or(Vec3::Y);
+    ((0.0..=1.0).contains(&t) && (-BODY_LOW..=BODY_HIGH).contains(&at.y)).then_some((t, out))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -160,6 +203,8 @@ pub enum Sound {
     Roll,
     Throw,
     Burst,
+    /// A snowball on another rider.
+    Hit,
     /// Off the board, the board in the hand or on the back, on the board.
     Unstrap,
     Grab,
@@ -283,6 +328,9 @@ pub struct FootState {
     /// The last step on foot, kept while the rider flies the wingsuit from it (the ride's own flight), the board on the
     /// back: they are on foot again after it.
     pub flying: Option<Walk>,
+    /// How far the body and the camera are from the one on foot to the flight's (0 to 1): the wingsuit opened and
+    /// folded again and again goes on from where it was.
+    pub flight: f32,
     /// Whether the rider has ice axes to climb with.
     pub has_axes: bool,
     /// The push onto the board: the seconds since, the speed (m/s) it gets the rider to; from a
@@ -290,6 +338,9 @@ pub struct FootState {
     pub launch: Option<(f32, f32)>,
     pub woman: bool,
     pub balls: [Option<Snowball>; MAX_BALLS],
+    pub thrown: u32,
+    /// Where the other riders are (their trajectory joints), for a snowball to hit them.
+    pub others: Vec<Vec3>,
     pub sounds: Vec<Sound>,
 }
 
@@ -339,6 +390,20 @@ fn ease_in_out(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// A push in the air: it speeds up to what a run has, brakes and steers, and takes nothing of a faster jump's speed.
+fn air_push(v: Vec3, ahead: Vec3, target: f32, step: f32) -> Vec3 {
+    let more = (target - v.dot(ahead)).clamp(0.0, step);
+    (v + ahead * more).clamp_length_max(v.length().max(target))
+}
+
+/// A push on the ground: the speed goes to the wanted one, whatever goes another way is stopped first.
+fn ground_push(v: Vec3, ahead: Vec3, target: f32, (gain, grip): (f32, f32), dt: f32) -> Vec3 {
+    let along = v.dot(ahead);
+    let aside = toward(v - ahead * along, Vec3::ZERO, grip * dt);
+    let rate = if (0.0..target).contains(&along) { gain } else { grip };
+    aside + ahead * (along + (target - along).clamp(-rate * dt, rate * dt))
+}
+
 fn toward(v: Vec3, to: Vec3, step: f32) -> Vec3 {
     let d = to - v;
     let l = d.length();
@@ -352,7 +417,7 @@ pub fn stride(woman: bool, run: f32, climb: f32, speed: f32, up: f32) -> f32 {
     let walk = length * (speed / at).sqrt().clamp(0.4, 1.3);
     let running = 4.2 * (speed / RUN_SPEED).clamp(0.35, 1.6).powf(0.88);
     let rise = up.tan().clamp(-1.0, 1.0);
-    let flat = (walk + (running - walk) * run) / (1.0 + if rise < 0.0 { -0.5 } else { 0.4 } * rise);
+    let flat = (walk + (running - walk) * run) / (1.0 + if rise < 0.0 { -1.0 } else { 0.4 } * rise);
     flat + (climb_stride(speed / up.cos().max(0.2)) * up.cos() - flat) * climb
 }
 
@@ -481,6 +546,7 @@ impl Walk {
         let mut horizontal = flat(self.velocity);
         let speed = horizontal.length();
         let mut climbing = false;
+        let leaps = self.grounded && pad.jump && !prev.jump && !picking && !rolling;
 
         if !self.grounded || !pad.sprint || rolling || slope < SLIDE_END_ANGLE || speed < SLIDE_MIN_SPEED {
             self.sliding = false;
@@ -517,7 +583,8 @@ impl Walk {
             }
             let mut target = top * wanted * free;
             if rolling {
-                target = ROLL_SPEED * up.cos();
+                // (the speed it was landed with runs out over the roll)
+                target = (speed - ROLL_SLOWING * dt).max(ROLL_SPEED * up.cos());
             } else if self.grounded {
                 climbing = wanted > 0.1 && up > CLIMB_ANGLE;
                 if climbing {
@@ -528,17 +595,24 @@ impl Walk {
                 } else if up > 0.0 {
                     target *= (1.0 - 0.6 * (up / CLIMB_ANGLE)) * up.cos();
                 } else {
-                    target *= up.cos();
+                    // (a walk goes down a steep slope with care)
+                    let care = if top < RUN_SPEED { 0.35 * (-up / CLIMB_ANGLE).min(1.0) } else { 0.0 };
+                    target *= up.cos() * (1.0 - care);
                 }
             }
-            let accel = if self.grounded { GROUND_ACCEL } else { AIR_ACCEL };
-            if self.grounded || wanted > 0.1 {
-                horizontal = toward(horizontal, ahead * target, accel * dt);
+            if self.grounded && !leaps {
+                // (what a slide or a jump had over a sprint's speed runs out more slowly)
+                let fast = speed > SPRINT_SPEED * 1.05 && wanted > 0.5 && horizontal.dot(ahead) > 0.7 * speed;
+                let grip = if fast { FAST_SLOWING } else { GROUND_GRIP };
+                let push = if self.ground == Ground::Ice { (ICE_GRIP, ICE_GRIP) } else { (GROUND_ACCEL, grip) };
+                horizontal = ground_push(horizontal, ahead, target, push, dt);
+            } else if wanted > 0.1 {
+                horizontal = air_push(horizontal, ahead, target, AIR_ACCEL * dt);
             }
         }
 
         let mut vertical = self.velocity.y;
-        if self.grounded && pad.jump && !prev.jump && !picking && !rolling {
+        if leaps {
             vertical = JUMP_SPEED + (self.velocity.y * 0.3).max(0.0);
             (self.grounded, self.sliding, self.air_time) = (false, false, 0.0);
             sounds.push(Sound::Jump);
@@ -571,7 +645,7 @@ impl Walk {
                         horizontal = facing(self.yaw) * run.max(ROLL_SPEED);
                         sounds.extend([Sound::Slam, Sound::Roll]);
                     } else if self.impact >= HARD_LANDING {
-                        horizontal *= 0.45;
+                        horizontal *= 0.7;
                         sounds.push(Sound::Slam);
                     } else {
                         sounds.push(if self.impact > 2.0 { Sound::Land } else { Sound::Run });
@@ -1027,16 +1101,19 @@ impl Walk {
     }
 
     /// The ball leaving the right hand, thrown to hit what is in the middle of the view.
-    fn throw_ball(&self, c: &CollisionWorld) -> Snowball {
+    fn throw_ball(&self, c: &CollisionWorld, others: &[Vec3]) -> Snowball {
         let f = facing(self.yaw);
         let hand = self.soles() + Vec3::Y * 1.75 + f * 0.35 + f.cross(Vec3::Y) * 0.28;
         let view = (self.camera.target - self.camera.eye).normalize_or(f);
         let from = self.camera.target + view * 0.4;
-        let far = c.ray_cast(from, view, AIM_FAR).map_or(AIM_FAR, |h| h.t).max(2.5);
+        let far = c.ray_cast(from, view, AIM_FAR).map_or(AIM_FAR, |h| h.t);
+        // (a rider under the crosshair is what it is thrown at, not the ground behind them)
+        let rider = others.iter().filter_map(|r| meets(*r, from, view * far)).map(|(t, _)| t);
+        let far = (far * rider.fold(1.0, f32::min)).max(2.5);
         let way = from + view * far - hand;
         let time = way.length() / THROW_SPEED;
         let velocity = way / time.max(1e-3) + Vec3::Y * 0.5 * BALL_GRAVITY * time;
-        Snowball { position: hand, velocity, age: 0.0, burst: None }
+        Snowball { position: hand, velocity, age: 0.0, burst: None, on: Struck::Nothing, number: 0 }
     }
 }
 
@@ -1106,7 +1183,7 @@ impl FootState {
             // (held back until the button is let go)
             let now = if pad.throw && w.aims() { (t + dt).min(THROW_WOUND) } else { t + dt };
             if t < THROW_RELEASE && now >= THROW_RELEASE {
-                self.throw(w.throw_ball(c));
+                self.throw(w.throw_ball(c, &self.others));
                 self.sounds.push(Sound::Throw);
             }
             w.throw = (now < THROW_TIME).then_some(now);
@@ -1121,7 +1198,8 @@ impl FootState {
             (0..MAX_BALLS).max_by(|&a, &b| age(&self.balls[a]).total_cmp(&age(&self.balls[b])))
         });
         if let Some(k) = slot {
-            self.balls[k] = Some(ball);
+            self.thrown = self.thrown.wrapping_add(1);
+            self.balls[k] = Some(Snowball { number: self.thrown, ..ball });
         }
     }
 
@@ -1139,9 +1217,16 @@ impl FootState {
             b.velocity.y -= BALL_GRAVITY * dt;
             let d = b.velocity * dt;
             let len = d.length();
-            if let Some(h) = (len > 1e-4).then(|| c.sphere_cast(b.position, d / len, len, BALL_RADIUS)).flatten() {
-                b.position += d / len * h.t.clamp(0.0, len);
-                b.burst = Some((h.normal, 0.0));
+            let ground = (len > 1e-4).then(|| c.sphere_cast(b.position, d / len, len, BALL_RADIUS)).flatten();
+            let far = ground.as_ref().map_or(1.0, |h| (h.t / len).clamp(0.0, 1.0));
+            let rider = self.others.iter().filter_map(|r| meets(*r, b.position, d)).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((t, out)) = rider.filter(|(t, _)| *t <= far) {
+                b.position += d * t;
+                (b.burst, b.on) = (Some((out, 0.0)), Struck::Rider);
+                self.sounds.push(Sound::Hit);
+            } else if let Some(h) = ground {
+                b.position += d * far;
+                (b.burst, b.on) = (Some((h.normal, 0.0)), Struck::Ground(Ground::under(c, &h)));
                 self.sounds.push(Sound::Burst);
             } else {
                 b.position += d;
@@ -1346,7 +1431,7 @@ mod tests {
 
     #[test]
     fn a_gentle_slope_is_sprinted_down_not_slid() {
-        for (slope, slides) in [(15f32, false), (28.0, true)] {
+        for (slope, slides) in [(15f32, false), (30.0, false), (40.0, true)] {
             for sprint in [false, true] {
                 let (c, mut f) = on(slope.to_radians());
                 let n = f.walk.unwrap().normal;
@@ -1414,7 +1499,7 @@ mod tests {
 
     #[test]
     fn nothing_of_a_slide_is_left_in_the_walk_after_it() {
-        let (c, mut f) = on(30f32.to_radians());
+        let (c, mut f) = on(40f32.to_radians());
         let n = f.walk.unwrap().normal;
         let down = Vec3::new(n.x, 0.0, n.z).normalize();
         for _ in 0..60 {
@@ -1471,6 +1556,50 @@ mod tests {
         }
         assert!((v - (RUN_SPEED * 1.35 + 1.5)).abs() < 0.2 && most < 12.0 && f.launch.is_none(), "{v} {most}");
         assert_eq!(f.push(1.0, DT), 0.0);
+    }
+
+    #[test]
+    fn a_jump_keeps_the_speed_it_had() {
+        let (c, mut f) = on(0.0);
+        let ahead = FootPad { stick: Vec2::Y, sprint: true, ..FootPad::default() };
+        run(&c, &mut f, ahead, 1.5);
+        // (faster than any run, as off a slide; the sprint let go, the stick half way)
+        f.walk.as_mut().unwrap().velocity = facing(f.walk.unwrap().yaw) * 18.0;
+        let up = run(&c, &mut f, FootPad { jump: true, stick: Vec2::Y * 0.5, ..FootPad::default() }, 0.5);
+        assert!(!up.grounded && up.speed() > 17.5, "{up:?}");
+        let braked = run(&c, &mut f, FootPad { stick: -Vec2::Y, ..FootPad::default() }, 0.2);
+        assert!(braked.speed() < up.speed() - 0.7, "{braked:?}");
+    }
+
+    #[test]
+    fn boots_hold_on_the_snow() {
+        let (c, mut f) = on(0.0);
+        run(&c, &mut f, FootPad { stick: Vec2::Y, ..FootPad::default() }, 1.5);
+        let from = f.walk.unwrap().feet;
+        let w = run(&c, &mut f, FootPad::default(), 0.5);
+        assert!(w.speed() < 0.05 && w.feet.distance(from) < 0.7, "{} {}", w.speed(), w.feet.distance(from));
+    }
+
+    #[test]
+    fn a_snowball_hits_another_rider_before_the_ground() {
+        let (c, mut f) = on(0.0);
+        run(&c, &mut f, FootPad { throw: true, ..FootPad::default() }, 0.6);
+        f.walk.as_mut().unwrap().camera.pitch = 0.0;
+        run(&c, &mut f, FootPad { throw: true, ..FootPad::default() }, DT * 2.0);
+        let w = f.walk.unwrap();
+        let view = (w.camera.target - w.camera.eye).normalize();
+        f.others = vec![w.camera.target + view * 12.0 - Vec3::Y * 0.2];
+        let mut hits = 0;
+        for _ in 0..40 {
+            f.pad = FootPad::default();
+            f.step(&c, 0.0, DT);
+            hits += f.sounds.iter().filter(|s| **s == Sound::Hit).count();
+            if let Some(b) = f.balls.iter().flatten().find(|b| b.burst.is_some()) {
+                assert_eq!(b.on, Struck::Rider);
+                assert!(b.position.distance(f.others[0]) < 1.0, "{b:?}");
+            }
+        }
+        assert_eq!(hits, 1);
     }
 
     #[test]

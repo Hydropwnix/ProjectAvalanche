@@ -54,12 +54,14 @@ struct RideSide {
     speech_log: bool,
     profile_t: f32,
     foot_turn: u32,
+    snowballs: crate::audio::foot_sounds::Snowballs,
 }
 
 struct AudioFrame {
     r: ssx_assets::sfx_game::RideAudio,
     paused: bool,
     events: Vec<String>,
+    balls: Vec<ssx_physics::foot::Snowball>,
     geotags: usize,
     race_start: bool,
     speech: SpeechIn,
@@ -91,6 +93,7 @@ impl RideSide {
             speech_log: !std::env::var("SSX_SPEECH_LOG").is_ok_and(|v| v == "0"),
             profile_t: 0.0,
             foot_turn: 0,
+            snowballs: Default::default(),
         }
     }
 
@@ -126,6 +129,7 @@ impl RideSide {
                     engine.fire_event(tag, &[]);
                 }
             }
+            self.snowballs.frame(engine, &f.balls, f.camera, &mut self.foot_turn);
             self.env.update(engine, &f.r);
             self.avalanche.update(engine, &f.r.avalanche);
         }
@@ -1002,6 +1006,7 @@ fn drive_sfx(
             r,
             paused,
             events,
+            balls: ride.state.foot.balls.iter().flatten().copied().collect(),
             geotags: std::mem::take(&mut geotag_pickups),
             race_start: step.race_start,
             speech,

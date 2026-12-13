@@ -193,10 +193,11 @@ pub struct FootView {
 impl FootView {
     pub fn of(s: &RiderState) -> Self {
         use ssx_physics::foot::MOUNT_TIME;
-        let (w, weight) = match (&s.foot.walk, s.foot.left.as_ref().or(s.foot.flying.as_ref())) {
-            (Some(w), _) => (w, (w.since / MOUNT_TIME).min(w.folded / MOUNT_TIME).min(1.0)),
-            (None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
-            (None, None) => return FootView::default(),
+        let (w, weight) = match (&s.foot.walk, &s.foot.flying, &s.foot.left) {
+            (Some(w), ..) => (w, (w.since / MOUNT_TIME).min(1.0 - s.foot.flight).min(1.0)),
+            (None, Some(f), _) => (f, 1.0 - s.foot.flight),
+            (None, None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
+            (None, None, None) => return FootView::default(),
         };
         // (from the point the board's ride is drawn by, once it has one: it stands off the slope, not straight up)
         let up = if w.grounded { w.normal } else { Vec3::Y };

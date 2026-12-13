@@ -114,6 +114,16 @@ fn the_wingsuit_flies_off_a_fall_and_folds_back_to_the_feet() {
     s.foot.pad.gear = false;
     started(&mut s, 40);
     assert!(s.foot.flying.is_none() && s.foot.walk.is_some_and(|w| !w.grounded), "{:?}", s.state);
+    // Opened again before it lands, it is as worn as it was, and goes on from where and as fast as the rider is.
+    let (used, at, v) = (s.wingsuit.time, s.traj, s.traj_velocity);
+    assert!(used > 20.0, "{used}");
+    s.foot.pad.gear = true;
+    started(&mut s, 1);
+    assert!(s.foot.flying.is_some() && (s.traj - at - v * DT_TICKS).length() < 0.05, "{} {at} {v}", s.traj);
+    assert!((s.traj_velocity - v).length() * 30.0 < 1.0, "{} {v}", s.traj_velocity);
+    started(&mut s, 12);
+    assert!(s.state.is_wingsuit() && s.wingsuit.time > used, "{} {used}", s.wingsuit.time);
+    s.foot.pad.gear = false;
     started(&mut s, 400);
     assert!(s.foot.walk.is_some_and(|w| w.grounded) && !s.janked.janked, "{:?}", s.foot.walk);
 }

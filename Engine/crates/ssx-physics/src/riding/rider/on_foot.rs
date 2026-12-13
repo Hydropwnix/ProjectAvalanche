@@ -1,7 +1,7 @@
 //! The ride's side of the rider on foot ([`crate::foot`], the On-foot mod): off the board at a full stop, back on it at
 //! any time, and what the rest of the game reads of the rider meanwhile.
 use super::*;
-use crate::foot::{Ground, MOUNTED_AT, STOPPED_SPEED, Sound, TRAJ_HEIGHT, Walk};
+use crate::foot::{Ground, MOUNTED_AT, STOPPED_SPEED, Sound, TRAJ_HEIGHT, UNFOLD_TIME, Walk};
 
 /// The sounds on foot by their audio tags: the game's own, and the `OnFoot_` ones the audio makes itself (the game's
 /// snow footsteps play in its cutscenes only: no bank of a run has them).
@@ -13,12 +13,13 @@ fn tag(sound: Sound) -> &'static str {
         Sound::Land => "OnFoot_Land",
         Sound::Slam => "OnFoot_Slam",
         Sound::Roll => "OnFoot_Roll",
+        Sound::Throw => "OnFoot_Throw",
         Sound::Burst => "OnFoot_Burst",
+        Sound::Hit => "OnFoot_Hit",
         Sound::Skid => "OnFoot_Skid",
         Sound::Kick => "OnFoot_Kick",
         Sound::Reach => "OnFoot_Reach",
         Sound::Axe => "OnFoot_Axe",
-        Sound::Throw => "trigger_Spin_Swish",
         Sound::Unstrap => "trigger_F_BootBinding_Out",
         Sound::Grab => "trigger_F_Board_Grab",
         Sound::Board => "trigger_F_BootBinding_In",
@@ -80,6 +81,10 @@ fn take_off(s: &mut RiderState) {
     s.audio_tags.pop();
     (s.foot.left, s.foot.launch) = (None, None);
     s.foot.flying = Some(Walk { throw: None, since: 0.0, ..walk });
+    // (from just where the body is, as it was turned by the flight it was still coming out of)
+    let q = (s.traj_orientation * Quat::IDENTITY.slerp(walk.tilt, s.foot.flight)).normalize();
+    (s.traj, s.traj_orientation, s.alignment) = (walk.traj(), q, q);
+    (s.traj_cached, s.traj_cached_prev, s.janked) = (s.traj, s.traj, JankedState::new(s.traj));
     // (opened by this step, whenever the button went down)
     (s.wingsuit.hold_prev, s.wingsuit.hold, s.wingsuit.pad_r1) = (false, true, true);
 }
@@ -113,7 +118,7 @@ fn flight_ends(s: &RiderState, w: &World) -> bool {
 /// A sound of the walk's, the boots' ones by what they are on (`OnFoot_Run_Rock`).
 fn heard(sound: Sound, ground: Ground) -> ssx_assets::anim_eval::AudioTagEvent {
     let mut a = audio(sound);
-    if a.name.starts_with("OnFoot_") && sound != Sound::Burst {
+    if a.name.starts_with("OnFoot_") {
         a.name = format!("{}_{ground:?}", a.name);
     }
     a
@@ -188,12 +193,17 @@ pub(super) fn foot_flow(s: &mut RiderState, w: &World, finished: bool, stick: Ve
     let snow = s.weights[SNOW_COVERAGE] * s.surface.snow_depth;
     s.foot.step(&w.collision, snow, dt / TICKS_PER_SECOND);
     s.foot.prev = s.foot.pad;
+    let by = dt / TICKS_PER_SECOND / UNFOLD_TIME;
+    s.foot.flight = (s.foot.flight + if s.foot.flying.is_some() { by } else { -by }).clamp(0.0, 1.0);
     if let Some(f) = s.foot.flying.as_mut() {
         f.since += dt / TICKS_PER_SECOND;
     }
     let ground = s.foot.walk.as_ref().or(s.foot.left.as_ref()).map_or(Ground::Snow, |w| w.ground);
     for k in 0..s.foot.sounds.len() {
-        s.audio_tags.push(heard(s.foot.sounds[k], ground));
+        // (a snowball's sounds are where the ball is, not the rider: the audio follows the balls themselves)
+        if !matches!(s.foot.sounds[k], Sound::Throw | Sound::Burst | Sound::Hit) {
+            s.audio_tags.push(heard(s.foot.sounds[k], ground));
+        }
     }
     if s.foot.walk.is_some() { Foot::Walking } else { change }
 }

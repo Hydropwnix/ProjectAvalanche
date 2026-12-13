@@ -14,10 +14,10 @@ use ssx_assets::anim_db::AssetDb;
 use ssx_assets::character::Srt;
 use ssx_assets::rig_anim::{FPS, RIG_BUNDLE, RigClip, RigPose, float_dofs, has_bundle, load_clips_db};
 use ssx_formats::crsf::SceneGraph;
-use ssx_physics::foot::{self, CHANGE_TIME, MOUNT_TIME, TRAJ_HEIGHT, UNFOLD_TIME, Walk};
+use ssx_physics::foot::{self, CHANGE_TIME, MOUNT_TIME, TRAJ_HEIGHT, Walk};
 use ssx_physics::rider::{RiderState, TRAJECTORY_HEIGHT_DOF};
 
-use super::moves::{Moves, Pose};
+use super::moves::{Moves, Pose, pump};
 
 /// The ankle's height over the sole.
 const ANKLE: f32 = 0.118;
@@ -588,8 +588,8 @@ impl FootPoser {
     pub fn apply(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose) -> bool {
         let flying = s.foot.flying.is_some();
         let (walk, weight, mounting) = match (&s.foot.walk, &s.foot.flying, &s.foot.left) {
-            (Some(w), ..) => (w, smooth(w.since / CHANGE_TIME).min(smooth(w.folded / UNFOLD_TIME)), None),
-            (None, Some(f), _) => (f, 1.0 - smooth(f.since / 0.35), None),
+            (Some(w), ..) => (w, smooth(w.since / CHANGE_TIME).min(1.0 - smooth(s.foot.flight)), None),
+            (None, Some(f), _) => (f, 1.0 - smooth(s.foot.flight), None),
             (None, None, Some(l)) => {
                 (l, 1.0 - smooth((l.since - 0.20) / (MOUNT_TIME - 0.24)), Some(l.since / MOUNT_TIME))
             }
@@ -665,9 +665,9 @@ impl FootPoser {
                 mounting.is_some().then(|| (leg, world_of(rig, &pose.nodes, leg.end)))
             })
             .collect();
-        if walk.folded < UNFOLD_TIME && !flying && mounting.is_none() {
+        if s.foot.flight > 0.0 && !flying && mounting.is_none() {
             // The flight's pose turned as the rider flew, not upright at once.
-            let turned = side.inverse() * walk.tilt * side;
+            let turned = side.inverse() * Quat::IDENTITY.slerp(walk.tilt, s.foot.flight) * side;
             if let Some(n) = pose.nodes.get_mut(fig.hips) {
                 let h = place(n);
                 (n.translation, n.rotation) = ((turned * h.p).to_array(), (turned * h.q).normalize().to_array());
@@ -771,7 +771,8 @@ fn figure<'a>(
     // Walking and running, then (over it) climbing and skidding, which start from a straight back.
     let stepping = g.moving * (1.0 - g.slide) * (1.0 - g.climb);
     if stepping > 0.0 {
-        let stride = clips.moves.stride(woman, g.run, w.phase, w.stride);
+        let mut stride = clips.moves.stride(woman, g.run, w.phase, w.stride);
+        pump(&mut stride, w.phase, smooth((w.speed() - 4.0) / 5.0), g.run);
         fig.wear(&stride, &limbs, &mut feet, stepping);
         if w.strafe.abs() > 1e-3 {
             // Aiming, the legs go another way than the chest looks: the hips half round between them.
@@ -885,7 +886,7 @@ fn figure<'a>(
         let lifted = ((f.p.y - ANKLE - 0.06) / 0.25).clamp(0.0, 1.0);
         // (where the snow is higher, across the slope or behind going down, a foot isn't swung as high on top of that)
         let upper = ground(f.p).max(0.0) * g.moving * on_ground;
-        f.p.y -= (f.p.y - ANKLE).max(0.0) * (upper * 2.2).min(0.6);
+        f.p.y -= (f.p.y - ANKLE).max(0.0) * (upper * 3.2).min(0.8);
         f.p.y += ground(f.p);
         f.q = Quat::IDENTITY.slerp(tilt, (1.0 - 0.7 * lifted) * on_ground) * f.q;
     }
@@ -941,9 +942,10 @@ fn figure<'a>(
         }
     }
 
-    // The back: into the hill going up and across, held back going down, into a turn.
+    // The back: into the hill going up and across, into a turn.
     let running = g.run * g.moving;
-    let slant = if pitch > 0.0 { 0.42 - 0.22 * running } else { 0.36 + 0.34 * running };
+    // (going down the back stays upright over the feet, a little bowed: thrown back it would puff the chest out)
+    let slant = if pitch > 0.0 { 0.42 - 0.22 * running } else { -0.16 + 0.06 * running };
     // (and forward with speed)
     let rush = running * (0.05 + 0.15 * smooth((w.speed() - 4.0) / 6.0)) * on_ground;
     let lean = (slant * pitch.clamp(-0.7, 0.8) * (0.35 + 0.65 * g.moving) + rush) * (1.0 - g.climb) * (1.0 - g.slide);
@@ -975,6 +977,9 @@ fn figure<'a>(
         fig.turn(s, Quat::from_rotation_x(bow / 4.0));
     }
 
+    if let Some(t) = w.throw {
+        throw_stance(&mut fig, &mut feet, t, still);
+    }
     if g.climb > 0.01 {
         climb(&mut fig, &mut feet, &limbs, w, face);
     }
@@ -1007,11 +1012,12 @@ fn figure<'a>(
         fig.turn(toe, Quat::from_axis_angle(sole * Vec3::X, -heel * near));
     }
     if let Some(t) = w.throw {
-        throw(&mut fig, &spine, arms[1], t);
+        throw(&mut fig, &spine, &arms, t);
     }
 
     if landing.tuck > 0.0 {
-        // The hands take the first of it on the snow, go round the shins, and come out ahead for the balance.
+        // The left arm goes down curved ahead of its shoulder, the right hand beside it; then both round the shins, and out
+        // ahead for the balance.
         let turned = trunk(&fig, hips).q;
         let t = landing.roll;
         let hug = smooth((t - 0.26) / 0.14) * (1.0 - smooth((t - 0.58) / 0.14));
@@ -1020,7 +1026,8 @@ fn figure<'a>(
             let shin = fig.at(legs[k].mid).p.lerp(fig.at(legs[k].end).p, 0.35);
             let shin = shin + turned * Vec3::new(side * 0.07, 0.0, 0.08);
             let shoulder = fig.at(arms[k].root).p;
-            let snow = Vec3::new(shoulder.x + side * 0.10, 0.0, shoulder.z + 0.22 - 0.9 * (t - 0.10).max(0.0));
+            let (aside, ahead) = if k == 0 { (0.04, 0.30) } else { (0.06, 0.16) };
+            let snow = Vec3::new(shoulder.x + side * aside, 0.0, shoulder.z + ahead - 0.9 * (t - 0.10).max(0.0));
             let snow = snow + Vec3::Y * (ground(snow) + 0.05);
             let out = shoulder + chest.q * Vec3::new(side * 0.20, -0.26, 0.34);
             let first = 1.0 - smooth((t - 0.26) / 0.12);
@@ -1035,7 +1042,7 @@ fn figure<'a>(
             fig.fingers[k] = bend(&fig.fingers[k], &held, landing.tuck);
         }
     }
-    let board = carry_board(&mut fig, &arms, &spine, w, u, (fit, landing.tuck));
+    let board = carry_board(&mut fig, &arms, &spine, w, u, fit);
     let hill = if g.climb > 0.0 { (-face.z).atan2(face.y.max(0.0)) } else { up.atan() };
     look(&mut fig, &spine, w, u, &landing, (hill, &board));
     Some((fig, board))
@@ -1069,16 +1076,8 @@ fn lying(w: &Walk) -> Place {
 }
 
 /// The board in the rider's hands: picked up from the snow, carried under the left arm, slung onto the back for a
-/// climb or a roll, where it turns `across` the shoulders. The
-/// hands are taken to it.
-fn carry_board(
-    fig: &mut Figure,
-    arms: &[Limb; 2],
-    spine: &[usize; 4],
-    w: &Walk,
-    pick: &Pick,
-    (fit, across): (&Fit, f32),
-) -> Place {
+/// climb or a roll. The hands are taken to it.
+fn carry_board(fig: &mut Figure, arms: &[Limb; 2], spine: &[usize; 4], w: &Walk, pick: &Pick, fit: &Fit) -> Place {
     // Under the arm: flat against the hip, the bindings out, the tip a little up whatever the back does.
     let low = trunk(fig, spine[1]);
     let ahead = low.q * Vec3::Z;
@@ -1098,8 +1097,6 @@ fn carry_board(
         Vec3::new(0.16, -0.97, 0.12),
     );
     let on_back = high.then(&slung(fit));
-    let flat = by(Vec3::new(0.0, 0.0, -fit.pack), -Vec3::Z, Vec3::new(1.0, -0.04, 0.0));
-    let on_back = on_back.lerp(&flat, across);
     let u = w.stow;
     let carried = under
         .lerp(&raised, smooth(u / 0.50))
@@ -1269,24 +1266,11 @@ const ROLL: [[f32; 6]; 9] = [
 ];
 
 fn roll_at(t: f32) -> [f32; 6] {
-    let k = ROLL.windows(2).position(|w| t < w[1][0]).unwrap_or(ROLL.len() - 2);
-    let (a, b) = (ROLL[k], ROLL[k + 1]);
-    let slope = |i: usize, j: usize, n: usize| (ROLL[j][n] - ROLL[i][n]) / (ROLL[j][0] - ROLL[i][0]);
-    let h = b[0] - a[0];
-    let u = ((t - a[0]) / h).clamp(0.0, 1.0);
-    std::array::from_fn(|n| {
-        // (a smooth curve through the moments)
-        let from = if k == 0 { 0.0 } else { slope(k - 1, k + 1, n) };
-        let to = if k + 2 == ROLL.len() { 0.0 } else { slope(k, k + 2, n) };
-        let (u2, u3) = (u * u, u * u * u);
-        a[n] * (2.0 * u3 - 3.0 * u2 + 1.0)
-            + from * h * (u3 - 2.0 * u2 + u)
-            + b[n] * (3.0 * u2 - 2.0 * u3)
-            + to * h * (u3 - u2)
-    })
+    std::array::from_fn(|n| through::<9>(|k| (ROLL[k][0], ROLL[k][n]), t))
 }
 
-/// A landing's roll: over the hands and the upper back (the board lies across it) and onto the feet again.
+/// A landing's roll: over the left arm and its shoulder, slantwise down the back to the right hip, and onto the feet
+/// again. The board stays on the back as it was.
 fn roll_over(
     fig: &mut Figure,
     feet: &mut [Place; 2],
@@ -1298,9 +1282,10 @@ fn roll_over(
     let t = landing.tuck;
     let [_, over, bent, drawn, long, toes] = roll_at(landing.roll);
     let way = |a: f32| Quat::from_rotation_x(a.to_radians());
-    // (the right shoulder a little first)
-    let lean = Quat::from_rotation_z(0.06 * (over.to_radians() * 0.5).sin().max(0.0));
-    let turned = lean * way(over);
+    // The left shoulder turned ahead and down, so it takes the snow first and the right hip last; square again to get up.
+    let aslant = smooth((over - 10.0) / 75.0) * (1.0 - smooth((over - 235.0) / 105.0));
+    let dropped = smooth((over - 10.0) / 70.0) * (1.0 - smooth((over - 120.0) / 110.0));
+    let turned = way(over) * Quat::from_rotation_y(-0.80 * aslant) * Quat::from_rotation_z(-0.34 * dropped);
     let before = fig.local.clone();
     for s in spine {
         fig.local[*s].q = fig.rest[*s].q;
@@ -1314,7 +1299,9 @@ fn roll_over(
         if let Some(j) = fig.rig.find(n) {
             fig.local[j].q = fig.rest[j].q;
             let under = smooth((over - 20.0) / 50.0) * (1.0 - smooth((over - 250.0) / 90.0));
+            // (and over to the right, out of the shoulder's way)
             fig.turn(j, Quat::from_axis_angle(turned * Vec3::X, by * under));
+            fig.turn(j, Quat::from_axis_angle(turned * Vec3::Z, 0.8 * by * dropped));
         }
     }
     let mut to = [Place::IDENTITY; 2];
@@ -1324,7 +1311,7 @@ fn roll_over(
         let apart = side * smooth((over - 250.0) / 80.0);
         let hip = fig.at(leg.root).p;
         let line = turned * way(-drawn - 14.0 * apart) * Vec3::new(side * 0.05, -1.0, 0.0);
-        let foot = lean * way(toes) * fig.rest_at(leg.end).q;
+        let foot = way(toes) * Quat::from_rotation_y(-0.5 * aslant) * fig.rest_at(leg.end).q;
         to[k] = Place { p: hip + line.normalize() * long, q: foot.normalize() };
         for j in [leg.root, leg.mid, leg.end] {
             fig.local[j].q = fig.rest[j].q;
@@ -1354,7 +1341,8 @@ fn roll_over(
     }
     // (the body's middle stays over where the rider is)
     let middle = (fig.local[fig.hips].p + fig.at(spine[3]).p) * 0.5;
-    let by = Vec3::new(0.0, -low, -middle.z * smooth(landing.roll / 0.2) * (1.0 - smooth((landing.roll - 0.55) / 0.3)));
+    let over = smooth(landing.roll / 0.2) * (1.0 - smooth((landing.roll - 0.55) / 0.3));
+    let by = Vec3::new(-middle.x * over, -low, -middle.z * over);
     fig.local[fig.hips].p += by;
     for (foot, mut to) in feet.iter_mut().zip(to) {
         to.p += by;
@@ -1396,14 +1384,14 @@ fn skid(fig: &mut Figure, legs: &[Limb; 2], spine: &[usize; 4], w: &Walk) {
     let sway = (w.clock * 5.3).sin() * 0.5 + (w.clock * 8.9).sin() * 0.3;
     let side_on = Quat::from_rotation_y(-0.95);
     let hips = Place {
-        p: Vec3::new(0.0, 0.79 + 0.015 * sway, -0.10),
+        p: Vec3::new(0.0, 0.77 + 0.015 * sway, -0.03),
         q: side_on * Quat::from_rotation_x(0.20) * rest_hips(fig),
     };
     fig.local[fig.hips] = hips;
     for s in spine {
         fig.turn(*s, Quat::from_rotation_y(0.11) * Quat::from_rotation_x(0.05 + 0.01 * sway));
     }
-    for (l, z) in legs.iter().zip([0.27f32, -0.30]) {
+    for (l, z) in legs.iter().zip([0.21f32, -0.28]) {
         let foot = Place { p: Vec3::new(z * 0.10, ANKLE, z), q: Quat::from_rotation_y(-0.85) * fig.rest_at(l.end).q };
         for j in [l.root, l.mid, l.end] {
             fig.local[j].q = fig.rest[j].q;
@@ -1434,7 +1422,7 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     let hips = on(
         0.64 + (0.02 + 0.035 * ((w.hold - 0.95) / 0.5).clamp(0.0, 1.0)) * (2.0 * turn + 0.6).sin(),
         0.045 * sway,
-        0.40,
+        0.39,
     );
     let over = FRAC_PI_2 - steep;
     let roll = Quat::from_axis_angle(out, 0.10 * sway);
@@ -1443,7 +1431,8 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     *h = h.lerp(&Place { p: hips, q }, t);
     h.q = h.q.normalize();
     for s in l.spine {
-        let by = Quat::from_axis_angle(out, -0.22 * sway / 4.0) * Quat::from_rotation_x(0.62 * over / 4.0);
+        let by = Quat::from_axis_angle(out, -0.22 * sway / 4.0) * Quat::from_rotation_x((0.62 * over + 0.26) / 4.0);
+        // (the chest in to the slope, so the arms can reach up it)
         fig.turn(s, Quat::IDENTITY.slerp(by, t));
     }
     // A limb's way along the slope: down as fast as the body goes up while it holds, then up again off the snow.
@@ -1478,10 +1467,17 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
             fig.local[j].q = nlerp(q, fig.local[j].q, t).normalize();
         }
         let (along, lift) = cycle(w.phase + half + 0.46);
-        let hand = on(1.20 + 0.05 * long + along * 0.95, side * 0.24, 0.04 + 0.11 * lift);
+        let hand = on(1.35 + 0.04 * long + along * 0.95, side * 0.20, 0.04 + 0.10 * lift);
         let arm = l.arms[k];
+        // The shoulder goes up with the hand, the elbow hangs under it, a little off the snow and out from the body.
+        let high = smooth((along + 0.10) / 0.35);
+        if let Some(shoulder) = fig.rig.nodes[arm.root].parent {
+            fig.turn(shoulder, Quat::IDENTITY.slerp(Quat::from_axis_angle(out, -side * 0.26 * high), t));
+        }
+        let aside = (0.42 - 0.12 * high) * (1.0 - 0.6 * w.axes);
+        let elbow = -slope + left * side * aside + out * (0.30 + 0.25 * w.axes);
         let now = fig.at(arm.end).p;
-        fig.arm_to(arm, now.lerp(hand, t), Vec3::new(side * 0.7, -0.8, -0.1), t);
+        fig.arm_to(arm, now.lerp(hand, t), elbow, t);
         // The palm on the snow, the fingers up the slope.
         let name = if k == 0 { "Left" } else { "Right" };
         let palm = hand_by(fig, arm, name, slope + out * (0.10 - 0.25 * lift) + left * side * 0.15, -left * side);
@@ -1500,9 +1496,9 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
         // (the shaft goes up the axe's -X, the pick ahead of the fist along its Z, the right one's the other way)
         let (x, z) = (-shaft, pick * side);
         let grip = (Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)) * turned.inverse()).normalize();
-        let fist = on(1.14 + 0.05 * long + along * 0.95, side * 0.25, 0.10 + 0.17 * lift);
+        let fist = on(1.31 + 0.04 * long + along * 0.95, side * 0.21, 0.10 + 0.15 * lift);
         let now = fig.at(arm.end);
-        fig.arm_to(arm, now.p.lerp(fist - grip * held, axes), Vec3::new(side * 0.8, -0.7, 0.0), axes);
+        fig.arm_to(arm, now.p.lerp(fist - grip * held, axes), elbow, axes);
         fig.set_rotation(arm.end, nlerp(now.q, grip, axes).normalize());
     }
 }
@@ -1541,37 +1537,132 @@ fn look(fig: &mut Figure, spine: &[usize; 4], w: &Walk, pick: &Pick, landing: &L
     }
 }
 
-/// The throw: the right arm cocked, the elbow out at the shoulder's height and the ball over it, then through over the
-/// shoulder and down across the body.
-fn throw(fig: &mut Figure, spine: &[usize; 4], arm: Limb, t: f32) {
-    let release = foot::THROW_RELEASE;
-    // (the ways the upper arm and the forearm go, in the chest's own axes, and the chest's turn)
-    let keys = [
-        (0.0, Vec3::new(-0.35, -0.94, 0.0), Vec3::new(-0.10, -0.80, 0.60), 0.0),
-        (foot::THROW_WOUND, Vec3::new(-0.90, 0.02, -0.30), Vec3::new(-0.16, 0.97, 0.02), -0.50),
-        (release - 0.03, Vec3::new(-0.80, 0.30, 0.50), Vec3::new(-0.05, 0.85, 0.50), 0.10),
-        (release + 0.02, Vec3::new(-0.50, 0.25, 0.82), Vec3::new(0.02, 0.10, 1.0), 0.35),
-        (release + 0.14, Vec3::new(-0.15, -0.55, 0.80), Vec3::new(0.45, -0.75, 0.45), 0.42),
-        (foot::THROW_TIME, Vec3::new(-0.25, -0.95, 0.10), Vec3::new(0.0, -0.90, 0.40), 0.0),
+/// The throw's moments: the seconds into it, what the body does (the chest's turn to the left over the hips', the hips'
+/// own, the bow, the lean to the right, the hips' way ahead and up, in radians and metres), then the ways the right arm
+/// and the left one go (the upper arm, the forearm) in the chest's own axes.
+type ThrowKey = (f32, [f32; 6], [[Vec3; 2]; 2]);
+
+const THROW: [ThrowKey; 7] = {
+    const W: f32 = foot::THROW_WOUND;
+    const R: f32 = foot::THROW_RELEASE;
+    const HANG: [[Vec3; 2]; 2] = [
+        [Vec3::new(-0.35, -0.94, 0.0), Vec3::new(-0.10, -0.80, 0.60)],
+        [Vec3::new(0.35, -0.94, 0.0), Vec3::new(0.10, -0.80, 0.60)],
     ];
-    let k = keys.windows(2).position(|w| t < w[1].0).unwrap_or(keys.len() - 2);
-    let u = (t - keys[k].0) / (keys[k + 1].0 - keys[k].0);
-    // (eased into the wind-up and out of the swing, straight through between them)
-    let u = if k == 1 || k == 2 { u.clamp(0.0, 1.0) } else { smooth(u) };
-    let way = |a: Vec3, b: Vec3| a.normalize().lerp(b.normalize(), u).normalize_or(b);
-    let (upper, fore) = (way(keys[k].1, keys[k + 1].1), way(keys[k].2, keys[k + 1].2));
-    let twist = keys[k].3 + (keys[k + 1].3 - keys[k].3) * u;
+    [
+        (0.0, [0.0; 6], HANG),
+        // Wound up: side on, the weight on the back leg, the ball behind the head, the left arm out at what is aimed at,
+        (
+            W,
+            [-0.55, -0.45, -0.12, 0.08, -0.08, -0.05],
+            [
+                [Vec3::new(-0.90, 0.12, -0.42), Vec3::new(-0.22, 0.95, -0.20)],
+                [Vec3::new(0.76, -0.08, 0.65), Vec3::new(0.68, 0.10, 0.72)],
+            ],
+        ),
+        // the hips first, the chest after them, the ball still behind,
+        (
+            R - 0.07,
+            [-0.22, 0.10, -0.06, 0.02, 0.02, -0.06],
+            [
+                [Vec3::new(-0.92, 0.26, 0.05), Vec3::new(-0.30, 0.78, -0.55)],
+                [Vec3::new(0.84, -0.20, 0.42), Vec3::new(0.40, 0.12, 0.90)],
+            ],
+        ),
+        // it leaves over the shoulder as the left elbow is pulled in,
+        (
+            R,
+            [0.22, 0.28, 0.14, -0.10, 0.08, -0.07],
+            [
+                [Vec3::new(-0.66, 0.42, 0.62), Vec3::new(-0.12, 0.62, 0.78)],
+                [Vec3::new(0.58, -0.76, -0.05), Vec3::new(-0.20, 0.05, 0.96)],
+            ],
+        ),
+        (
+            R + 0.08,
+            [0.42, 0.34, 0.28, -0.10, 0.11, -0.08],
+            [
+                [Vec3::new(-0.28, 0.05, 0.96), Vec3::new(0.22, -0.40, 0.88)],
+                [Vec3::new(0.46, -0.84, -0.30), Vec3::new(-0.10, -0.10, 0.97)],
+            ],
+        ),
+        // and the arm swings on down across the body.
+        (
+            R + 0.20,
+            [0.46, 0.30, 0.34, -0.06, 0.10, -0.08],
+            [
+                [Vec3::new(-0.05, -0.68, 0.73), Vec3::new(0.55, -0.78, 0.32)],
+                [Vec3::new(0.42, -0.86, -0.30), Vec3::new(0.02, -0.35, 0.93)],
+            ],
+        ),
+        (foot::THROW_TIME, [0.0; 6], HANG),
+    ]
+};
+
+/// A number's smooth way through moments, at rest at both ends.
+fn through<const N: usize>(at: impl Fn(usize) -> (f32, f32), t: f32) -> f32 {
+    let k = (1..N - 1).find(|&k| t < at(k).0).unwrap_or(N - 1) - 1;
+    let (a, b) = (at(k), at(k + 1));
+    let slope = |i: usize, j: usize| (at(j).1 - at(i).1) / (at(j).0 - at(i).0);
+    let h = b.0 - a.0;
+    let u = ((t - a.0) / h).clamp(0.0, 1.0);
+    let from = if k == 0 { 0.0 } else { slope(k - 1, k + 1) };
+    let to = if k + 2 == N { 0.0 } else { slope(k, k + 2) };
+    let (u2, u3) = (u * u, u * u * u);
+    a.1 * (2.0 * u3 - 3.0 * u2 + 1.0)
+        + from * h * (u3 - 2.0 * u2 + u)
+        + b.1 * (3.0 * u2 - 2.0 * u3)
+        + to * h * (u3 - u2)
+}
+
+fn throw_body(t: f32) -> [f32; 6] {
+    std::array::from_fn(|n| through::<7>(|k| (THROW[k].0, THROW[k].1[n]), t))
+}
+
+/// The throw's legs: the left foot a step ahead, the right one turned out behind it, the hips turned and shifted over
+/// them; of a rider who walks, only some of the turn.
+fn throw_stance(fig: &mut Figure, feet: &mut [Place; 2], t: f32, still: f32) {
+    let [_, yaw, _, _, ahead, up] = throw_body(t);
+    let h = &mut fig.local[fig.hips];
+    h.p += Vec3::new(0.0, up, ahead) * still;
+    h.q = (Quat::from_rotation_y(yaw * (0.35 + 0.65 * still)) * h.q).normalize();
+    let gone = |from: f32, long: f32| ((t - from) / long).clamp(0.0, 1.0);
+    let (out, back) = (gone(0.0, foot::THROW_WOUND), gone(foot::THROW_TIME - 0.24, 0.24));
+    let stand = (smooth(out) - smooth(back)) * still;
+    let lift = ((out * PI).sin() + (back * PI).sin()).max(0.0) * still;
+    feet[0].p += Vec3::new(0.02, 0.0, 0.24) * stand + Vec3::Y * 0.07 * lift;
+    feet[1].p += Vec3::new(-0.03, 0.0, -0.15) * stand;
+    // (turned out, then up on its toes as the body goes over the other)
+    let over = smooth(gone(foot::THROW_WOUND, 0.16)) * (1.0 - smooth(back)) * still;
+    feet[1].p += Vec3::new(0.0, 0.07, 0.05) * over;
+    feet[1].q =
+        (Quat::from_rotation_y(-0.75 * (stand - over).max(0.0)) * Quat::from_rotation_x(0.55 * over) * feet[1].q)
+            .normalize();
+}
+
+/// The throw's chest and arms.
+fn throw(fig: &mut Figure, spine: &[usize; 4], arms: &[Limb; 2], t: f32) {
+    let release = foot::THROW_RELEASE;
+    let [twist, _, bow, lean, ..] = throw_body(t);
+    let by = Quat::from_rotation_y(twist / 4.0) * Quat::from_rotation_x(bow / 4.0) * Quat::from_rotation_z(lean / 4.0);
     for &s in spine {
-        fig.turn(s, Quat::from_rotation_y(twist / 4.0));
+        fig.turn(s, by);
     }
-    let weight = smooth(t / 0.10) * (1.0 - smooth((t - release - 0.12) / (foot::THROW_TIME - release - 0.12)));
+    let weight = smooth(t / 0.12) * (1.0 - smooth((t - release - 0.20) / (foot::THROW_TIME - release - 0.20)));
     let chest = trunk(fig, spine[3]).q;
-    let shoulder = fig.at(arm.root).p;
-    let length = |a: usize, b: usize| (fig.at(a).p - fig.at(b).p).length();
-    let elbow = chest * upper * length(arm.root, arm.mid);
-    let hand = elbow + chest * fore * length(arm.mid, arm.end);
-    let along = hand.normalize_or(Vec3::NEG_Y);
-    fig.arm_to(arm, shoulder + hand, elbow - along * elbow.dot(along), weight);
+    for (k, arm) in [(0, arms[1]), (1, arms[0])] {
+        let way = |part: usize| {
+            let part = |n: usize| through::<7>(|i| (THROW[i].0, THROW[i].2[k][part].normalize()[n]), t);
+            Vec3::new(part(0), part(1), part(2)).normalize_or(Vec3::NEG_Y)
+        };
+        let shoulder = fig.at(arm.root).p;
+        let length = |a: usize, b: usize| (fig.at(a).p - fig.at(b).p).length();
+        let elbow = chest * way(0) * length(arm.root, arm.mid);
+        let hand = elbow + chest * way(1) * length(arm.mid, arm.end);
+        let along = hand.normalize_or(Vec3::NEG_Y);
+        fig.arm_to(arm, shoulder + hand, elbow - along * elbow.dot(along), weight);
+    }
     let held = 1.0 - smooth((t - release + 0.03) / 0.06);
     fig.fingers[1] = bend(&fig.fingers[1], &bend(&FLAT, &BALL, held), weight.max(held));
+    fig.fingers[0] = bend(&fig.fingers[0], &bend(&FLAT, &FIST, smooth((t - foot::THROW_WOUND) / 0.12)), 0.7 * weight);
 }

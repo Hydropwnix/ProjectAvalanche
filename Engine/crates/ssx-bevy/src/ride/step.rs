@@ -296,6 +296,11 @@ impl Ride {
         };
         let free = matches!(gate, super::live::StartGate::Free) && !(self.pads_held || self.chat_held);
         self.state.foot.pad = if free { self.foot_pad } else { Default::default() };
+        self.state.foot.others.clear();
+        if let Some(race) = self.session.bots.as_ref().filter(|_| self.world.switches.on_foot) {
+            let bots = race.bots.iter().filter(|b| b.present && !b.removed).map(|b| b.position);
+            self.state.foot.others.extend(bots.chain(race.live.iter().map(|r| r.position)));
+        }
         self.state.foot.woman =
             ["alex", "elise", "kaori", "zoe"].iter().any(|n| self.character.to_ascii_lowercase().starts_with(n));
         let ready = |s: &RiderState| s.start.as_ref().and_then(|l| l.intro.as_ref()).is_some_and(|i| i.in_ready_loop());

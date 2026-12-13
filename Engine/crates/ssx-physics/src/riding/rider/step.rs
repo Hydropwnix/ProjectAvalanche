@@ -345,7 +345,12 @@ fn step_after_dispatch(
         Foot::Mounted => true,
         Foot::Walking => {
             on_foot_step(s, &start, dt, &mut x);
+            let touched = s.score.has_touched_ground;
             scoring_op(s, w, input, (cached, raises_descent), &x, dt);
+            if s.foot.walk.is_some_and(|w| !w.grounded) {
+                // (falling on foot is no landing: a folded wingsuit opens again as worn as it was)
+                s.score.has_touched_ground = touched;
+            }
             spq(s, w, dt, None);
             s.traj_cached_prev = s.traj_cached;
             s.traj_cached = s.traj;

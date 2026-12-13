@@ -21,6 +21,9 @@ use crate::rider::skin::RiderRig;
 const RADIUS: f32 = 0.055;
 const CLUMPS: usize = 12;
 const CLOUDS: usize = 3;
+/// How much of its way a ball's trail shows: the seconds behind it, the metres at most.
+const TRAIL_TIME: f32 = 0.085;
+const TRAIL_LONG: f32 = 5.0;
 
 type SnowMaterial = ExtendedMaterial<StandardMaterial, SnowLit>;
 
@@ -64,6 +67,45 @@ fn lump() -> Option<Mesh> {
     }
     mesh.compute_smooth_normals();
     Some(mesh)
+}
+
+/// A ball's trail, from the ball (the origin) back along +Y to 1, a half wide each side: round at the ball, thin to its
+/// end, clear at its edges.
+fn ribbon() -> Mesh {
+    const LONG: usize = 14;
+    let (mut at, mut spot) = (Vec::new(), Vec::new());
+    for k in 0..=LONG {
+        let u = k as f32 / LONG as f32;
+        let wide = (1.0 - u).powf(0.7);
+        for side in [-1.0f32, 1.0] {
+            at.push([side * wide, u, 0.0]);
+            spot.push([0.5 + 0.5 * side, u]);
+        }
+    }
+    let faces = (0..LONG as u32).flat_map(|k| [0, 1, 2, 1, 3, 2].map(|i| 2 * k + i)).collect();
+    Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; at.len()])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, spot)
+        .with_inserted_indices(bevy::mesh::Indices::U32(faces))
+}
+
+/// The trail's cover: soft across, coming up behind the ball (no edge over it), gone by its end.
+fn fading() -> Image {
+    const N: u32 = 64;
+    let mut data = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let across = ((x as f32 + 0.5) / N as f32 * 2.0 - 1.0).abs();
+            let along = (y as f32 + 0.5) / N as f32;
+            let edge = ((1.0 - across) / 0.55).clamp(0.0, 1.0);
+            let start = (along / 0.30).min(1.0);
+            let a = edge * edge * (3.0 - 2.0 * edge) * start * start * (3.0 - 2.0 * start) * (1.0 - along).powf(1.1);
+            data.extend([255, 255, 255, (a * 255.0) as u8]);
+        }
+    }
+    let size = Extent3d { width: N, height: N, depth_or_array_layers: 1 };
+    Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)
 }
 
 /// The crosshair, its parts in pixels from the middle of the screen.
@@ -110,6 +152,7 @@ pub(super) enum Part {
     Ball(usize),
     Clump(usize, usize),
     Cloud(usize, usize),
+    Trail(usize),
     InHand,
 }
 
@@ -163,8 +206,21 @@ pub(super) fn spawn(
         .add(SnowMaterial { base: StandardMaterial { base_color: snow(1.0), ..default() }, extension: lit(0.6) });
     let spot = images.add(soft_spot());
     let hidden = || (Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver);
+    let trail = materials.add(SnowMaterial {
+        base: StandardMaterial {
+            base_color: snow(0.80),
+            base_color_texture: Some(images.add(fading())),
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        },
+        extension: SnowLit { light: LEVEL_LIGHT, kind: Vec4::new(1.0, 1.0, 0.0, 0.0) },
+    });
+    let ribbon = meshes.add(ribbon());
     commands.spawn((Part::InHand, Mesh3d(ball.clone()), MeshMaterial3d(solid.clone()), hidden()));
     for k in 0..MAX_BALLS {
+        commands.spawn((Part::Trail(k), Mesh3d(ribbon.clone()), MeshMaterial3d(trail.clone()), hidden()));
         commands.spawn((Part::Ball(k), Mesh3d(ball.clone()), MeshMaterial3d(solid.clone()), hidden()));
         for i in 0..CLUMPS {
             commands.spawn((Part::Clump(k, i), Mesh3d(ball.clone()), MeshMaterial3d(loose.clone()), hidden()));
@@ -214,6 +270,21 @@ pub(super) fn place(
             Part::Ball(k) => foot.balls[k].filter(|b| b.burst.is_none()).map(|b| {
                 Transform::from_translation(b.position - b.velocity * lag.min(b.age))
                     .with_scale(Vec3::splat(RADIUS * far(b.position, 22.0, 6.0)))
+            }),
+            Part::Trail(k) => foot.balls[k].filter(|b| b.burst.is_none()).and_then(|b| {
+                let p = b.position - b.velocity * lag.min(b.age);
+                let speed = b.velocity.length();
+                // (no farther back than the hand it left)
+                let long = (speed * TRAIL_TIME.min(b.age - lag)).min(TRAIL_LONG);
+                let back = -b.velocity.try_normalize()?;
+                let side = back.cross(eye? - p).try_normalize()?;
+                let wide = 0.85 * RADIUS * far(p, 22.0, 6.0);
+                let turned = Quat::from_mat3(&Mat3::from_cols(side, back, side.cross(back)));
+                (long > 0.1).then(|| {
+                    Transform::from_translation(p + back * RADIUS)
+                        .with_rotation(turned)
+                        .with_scale(Vec3::new(wide, long, 1.0))
+                })
             }),
             Part::Clump(k, i) => {
                 foot.balls[k].and_then(|b| b.burst.map(|(n, t)| (b, n, (t - lag).max(0.0)))).map(|(b, n, t)| {
