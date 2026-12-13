@@ -57,10 +57,11 @@ impl Profile {
     }
 
     fn pay(&mut self, cost: i64) -> Result<(), PurchaseError> {
-        if cost > self.credits() {
+        let switches = crate::career::switches::current();
+        if !switches.affords(cost, self.credits()) {
             return Err(PurchaseError::NotEnoughCredits { cost, credits: self.credits() });
         }
-        self.spend(cost);
+        self.spend_under(cost, &switches);
         Ok(())
     }
 

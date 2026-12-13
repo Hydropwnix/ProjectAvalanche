@@ -17,6 +17,8 @@ pub const CLASS_POSTFX: u32 = fnv1("postfx");
 const CLASS_DROP: u32 = fnv1("ge_drop");
 const FIELD_DROP_POSTFX: u32 = 0x5595_A25C;
 const FIELD_LAYER: u32 = 0xE8B4_B707;
+pub const CLASS_LAYERS: u32 = fnv1("postfx_layers");
+pub const FIELD_LAYER_PRIORITY: u32 = 0xCA71_6E55;
 pub const FIELD_BLOOM_ACTIVE: u32 = 0x8E58_1409;
 const FIELD_COLOUR_CUBE_BLEND: u32 = 0x8E8B_3DA4;
 const FIELD_COLOUR_CUBE_STACK: u32 = 0x92F1_952A;
@@ -283,6 +285,7 @@ pub struct LevelPresets {
     pub base: PostFxPreset,
     pub named: Vec<(String, PostFxPreset)>,
     pub failed: Vec<String>,
+    pub layers: Vec<String>,
 }
 
 impl LevelPresets {
@@ -296,8 +299,30 @@ impl LevelPresets {
                 _ => failed.push(name.clone()),
             }
         }
-        Ok(LevelPresets { base, named, failed })
+        let layers = crate::vault_db::with_career_db(big_root, layer_list).context("the post-FX layer list")?;
+        Ok(LevelPresets { base, named, failed, layers })
     }
+}
+
+pub fn layer_list(db: &Db) -> Result<Vec<String>> {
+    let mut layers: Vec<(f32, String)> = Vec::new();
+    for (key, _) in db.collections_of_all(CLASS_LAYERS) {
+        let field = db.fields(CLASS_LAYERS, key)?.into_iter().find(|f| f.key == FIELD_LAYER_PRIORITY);
+        let priority = match field.map(|f| &f.data) {
+            None => 0.0,
+            Some(FieldData::Single(Value::Float(p))) => *p,
+            Some(d) => bail!("postfx_layers {}: priority {d:?} is no Float", db.collection_name(key)),
+        };
+        layers.push((priority, db.collection_name(key)));
+    }
+    // PORT(choice): two layers of one priority are refused: the build sorts by priority alone and leaves equals in the
+    // database's class walk order (vt+0x2C / vt+0x30), which is not decoded; the disc's ten priorities are 0 … 9, and
+    // the kind's check refuses a package's patch that makes two equal.
+    layers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some(w) = layers.windows(2).find(|w| w[0].0 == w[1].0) {
+        bail!("postfx_layers {} and {}: one priority {}", w[0].1, w[1].1, w[0].0);
+    }
+    Ok(layers.into_iter().map(|(_, name)| name).collect())
 }
 
 fn disc_presets(big_root: &Path, names: &[&str]) -> Result<Vec<(PostFxPreset, CubeBuild)>> {

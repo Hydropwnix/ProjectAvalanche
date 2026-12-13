@@ -68,3 +68,62 @@ fn career_and_rules_follow_the_session() {
     let again = lines.iter().filter(|l| l.contains("cheat started again")).count();
     assert_eq!(again, 2, "{lines:#?}");
 }
+
+#[test]
+fn view_follows_the_sessions_client_mods() {
+    use ssx_content::policy::ClientMods;
+    let dir = std::env::temp_dir().join(format!("ssx-script-view-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let probe =
+        |root: &Path| std::fs::write(root.join("client/main.luau"), "print('light', type(place.light))").unwrap();
+    let lamp = package(&dir, "lamp", "view = true");
+    let plain = package(&dir, "plain", "");
+    probe(&lamp);
+    probe(&plain);
+    let start = Start {
+        big_root: dir.join("no-disc"),
+        packages: vec![lamp, plain],
+        dev: None,
+        storage: dir.join("storage"),
+        book: Default::default(),
+        server_packages: Vec::new(),
+        server_storage: dir.join("server-storage"),
+        files: Default::default(),
+    };
+    let content = GameContent::of(&start.big_root);
+    let (tx, rx, done) = spawn(start);
+    let mut lines: Vec<String> = Vec::new();
+    let mut ask = |job: Job| {
+        tx.send(job).unwrap();
+        let out = rx.recv_timeout(Duration::from_secs(60)).expect("the host answers");
+        lines.extend(out.lines.iter().map(|(_, l)| l.clone()));
+    };
+    step(None, &mut ask);
+    let mount = content.mount_session(ClientMods::Presentation, Vec::new());
+    step(Some((4, ClientScripts::Pending)), &mut ask);
+    step(Some((4, ClientScripts::Allowed)), &mut ask);
+    content.end_session(mount);
+    let mount = content.mount_session(ClientMods::Any, Vec::new());
+    ask(Job::Frame(Box::default(), None));
+    ask(Job::Frame(Box::default(), None));
+    content.end_session(mount);
+    step(None, &mut ask);
+    tx.send(Job::Shutdown).unwrap();
+    done.recv_timeout(Duration::from_secs(10)).expect("the host goes away");
+    let _ = std::fs::remove_dir_all(&dir);
+    let of = |name: &str| -> Vec<&str> {
+        let tag = format!("[{name}] light");
+        lines
+            .iter()
+            .filter(|l| l.contains(&tag))
+            .map(|l| l.rsplit_once(r"light\t").map_or("", |(_, r)| r.trim()))
+            .collect()
+    };
+    assert_eq!(of("lamp"), ["function", "nil", "function"], "{lines:#?}");
+    assert_eq!(of("plain"), ["nil"], "started once: {lines:#?}");
+    let again: Vec<&String> = lines.iter().filter(|l| l.contains("lamp started again")).collect();
+    assert_eq!(again.len(), 2, "{lines:#?}");
+    assert!(again[0].contains("the session switches client mods' view changes off"), "{again:?}");
+    assert!(again[1].contains("client mods' view changes are on again"), "{again:?}");
+}

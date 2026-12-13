@@ -2,7 +2,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use bevy_ecs::prelude::*;
-use bevy_time::{Fixed, Real, Time, Virtual};
+use bevy_ecs::system::SystemParam;
+use bevy_time::{Fixed, Real, Time, TimeUpdateStrategy, Virtual};
 use lightyear::prelude::server::ClientOf;
 use lightyear::prelude::{LocalTimeline, PingManager};
 use ssx_gameplay::validate::Arrival;
@@ -71,6 +72,18 @@ pub struct Received {
     pub after: Instant,
 }
 
+#[derive(SystemParam)]
+pub struct FrameClock<'w> {
+    strategy: Option<Res<'w, TimeUpdateStrategy>>,
+    real: Res<'w, Time<Real>>,
+}
+
+impl FrameClock<'_> {
+    pub fn now(&self) -> Instant {
+        lightyear::core::time::frame_now(self.strategy.as_deref(), &self.real)
+    }
+}
+
 #[derive(Resource, Debug, Default)]
 pub struct ServerTime {
     lost: f64,
@@ -78,6 +91,7 @@ pub struct ServerTime {
     frames: VecDeque<Instant>,
     receive_hold: Duration,
     starts: HashMap<u16, RoundStart>,
+    reruns: HashMap<u16, (u16, RoundStart)>,
 }
 
 impl ServerTime {
@@ -93,8 +107,7 @@ impl ServerTime {
         }
     }
 
-    pub fn received(&self) -> Received {
-        let at = Instant::now();
+    pub fn received(&self, at: Instant) -> Received {
         let after = if self.receive_hold.is_zero() {
             self.frame
         } else {
@@ -115,6 +128,52 @@ impl ServerTime {
         }
         let s = instances.by_id(instance).filter(|s| s.instance.round() == round)?;
         s.instance.start_tick().map(|t| f64::from(now) - f64::from(t))
+    }
+
+    pub fn elapsed_of(
+        &self,
+        instances: &Instances,
+        (instance, round, rider): (u16, u16, u16),
+        now: u32,
+        at: Instant,
+    ) -> Option<f64> {
+        let Some(t) = rerun_tick(instances, instance, round, rider) else {
+            return self.elapsed(instances, instance, round, now, at);
+        };
+        match self.reruns.get(&rider).filter(|(i, r)| *i == instance && r.round == round && r.tick == t) {
+            Some((_, r)) => Some(signed_secs(at, r.at) / tick_s()),
+            None => Some(f64::from(now) - f64::from(t)),
+        }
+    }
+
+    pub fn started_of(&self, instances: &Instances, (instance, round, rider): (u16, u16, u16)) -> bool {
+        match rerun_tick(instances, instance, round, rider) {
+            Some(t) => self.reruns.get(&rider).is_some_and(|(i, r)| *i == instance && r.round == round && r.tick == t),
+            None => self.started(instance, round),
+        }
+    }
+
+    pub fn arrival_of(
+        &self,
+        instances: &Instances,
+        (instance, round, rider): (u16, u16, u16),
+        now: u32,
+        link: Option<&LinkTime>,
+        received: Received,
+    ) -> Option<Arrival> {
+        let Some(t) = rerun_tick(instances, instance, round, rider) else {
+            return self.arrival(instances, (instance, round), now, link, received);
+        };
+        let elapsed = self.elapsed_of(instances, (instance, round, rider), now, received.at)?;
+        let link = link.copied().unwrap_or_default();
+        let start = self.reruns.get(&rider).filter(|(i, r)| *i == instance && r.round == round && r.tick == t);
+        let lost = (start.map_or(self.lost, |(_, r)| r.lost) - link.lost_at_connect).max(0.0);
+        Some(Arrival {
+            elapsed,
+            window: signed_secs(received.at, received.after).max(0.0) / tick_s(),
+            horizon: horizon(link.one_way_max, lost, elapsed),
+            pace: link.one_way_max + JITTER_MARGIN_TICKS + 1.0,
+        })
     }
 
     pub fn lost_since(&self, link: Option<&LinkTime>) -> f64 {
@@ -144,6 +203,11 @@ impl ServerTime {
             pace: link.one_way_max + JITTER_MARGIN_TICKS + 1.0,
         })
     }
+}
+
+fn rerun_tick(instances: &Instances, instance: u16, round: u16, rider: u16) -> Option<u32> {
+    let s = instances.by_id(instance).filter(|s| s.instance.round() == round)?;
+    s.instance.member(rider).and_then(|m| m.rerun)
 }
 
 // PORT(choice): the client's half round trip within lightyear's worst case of a one-way time measured by the server
@@ -223,6 +287,23 @@ pub(super) fn track(
             let at = update.checked_sub(std::time::Duration::from_secs_f64(back)).unwrap_or(update);
             time.starts.insert(id, RoundStart { round, tick: t, at, lost });
         }
+        for s in &instances.list {
+            let (id, round) = (s.instance.id(), s.instance.round());
+            for (rider, t) in s.instance.reruns() {
+                let kept = time.reruns.get(&rider).is_some_and(|(i, r)| *i == id && r.round == round && r.tick == t);
+                if now < t || kept {
+                    continue;
+                }
+                let back = fixed.overstep().as_secs_f64() + f64::from(now - t) * tick;
+                let at = update.checked_sub(std::time::Duration::from_secs_f64(back)).unwrap_or(update);
+                time.reruns.insert(rider, (id, RoundStart { round, tick: t, at, lost }));
+            }
+        }
+        time.reruns.retain(|rider, (id, r)| {
+            instances.by_id(*id).is_some_and(|s| {
+                s.instance.round() == r.round && s.instance.member(*rider).and_then(|m| m.rerun) == Some(r.tick)
+            })
+        });
     }
     for (entity, ping, link) in &mut links {
         let one_way = ping
@@ -284,13 +365,13 @@ mod tests {
         let ago = |ms: u64| now.checked_sub(Duration::from_millis(ms)).expect("an instant before now");
         let mut time = ServerTime { frame: Some(ago(133)), ..ServerTime::default() };
         time.frames.extend([ago(2_000), ago(200), ago(167), ago(133)]);
-        assert_eq!(time.received().after, ago(133));
+        assert_eq!(time.received(now).after, ago(133));
         time.set_receive_hold(Duration::from_millis(70));
-        assert_eq!(time.received().after, ago(167));
+        assert_eq!(time.received(now).after, ago(167));
         time.set_receive_hold(Duration::from_millis(150));
-        assert_eq!(time.received().after, ago(200));
+        assert_eq!(time.received(now).after, ago(200));
         time.set_receive_hold(Duration::from_millis(180));
-        assert_eq!(time.received().after, ago(2_000));
+        assert_eq!(time.received(now).after, ago(2_000));
     }
 
     #[test]
@@ -303,7 +384,7 @@ mod tests {
             time.frame_began(ago(ms));
         }
         time.frame = Some(ago(18));
-        assert_eq!(time.received().after, ago(2_766));
+        assert_eq!(time.received(now).after, ago(2_766));
         assert_eq!(time.frames.front().copied(), Some(ago(2_766)));
         let later = |ms: u64| now + Duration::from_millis(ms);
         time.frame_began(later(14));

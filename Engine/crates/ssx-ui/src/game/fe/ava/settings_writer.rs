@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use super::port_settings::{PortSettings, SaveError, replace_unreadable, save_file};
@@ -20,16 +19,44 @@ pub enum Done {
     Failed(String),
 }
 
+#[derive(Default)]
+struct Pending {
+    state: Mutex<(usize, bool)>,
+    changed: Condvar,
+}
+
+impl Pending {
+    fn lock(&self) -> MutexGuard<'_, (usize, bool)> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn answered(&self, asks: usize) {
+        let mut s = self.lock();
+        s.0 = s.0.saturating_sub(asks);
+        drop(s);
+        self.changed.notify_all();
+    }
+}
+
+struct Ended<'a>(&'a Pending);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.lock().1 = true;
+        self.0.changed.notify_all();
+    }
+}
+
 pub struct SettingsWriter {
     to: Option<Sender<Ask>>,
     done: Mutex<Receiver<Done>>,
-    pending: Arc<AtomicUsize>,
+    pending: Arc<Pending>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl std::fmt::Debug for SettingsWriter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SettingsWriter").field("pending", &self.pending.load(Ordering::Acquire)).finish()
+        f.debug_struct("SettingsWriter").field("pending", &self.pending.lock().0).finish()
     }
 }
 
@@ -37,7 +64,7 @@ impl SettingsWriter {
     pub fn start(path: PathBuf) -> std::io::Result<Self> {
         let (to, from) = mpsc::channel();
         let (answer, done) = mpsc::channel();
-        let pending = Arc::new(AtomicUsize::new(0));
+        let pending = Arc::new(Pending::default());
         let left = Arc::clone(&pending);
         let worker = std::thread::Builder::new()
             .name("settings-save".into())
@@ -47,16 +74,24 @@ impl SettingsWriter {
 
     pub fn ask(&self, ask: Ask) -> bool {
         let Some(to) = &self.to else { return false };
-        self.pending.fetch_add(1, Ordering::AcqRel);
+        self.pending.lock().0 += 1;
         if to.send(ask).is_err() {
-            self.pending.fetch_sub(1, Ordering::AcqRel);
+            self.pending.answered(1);
             return false;
         }
         true
     }
 
     pub fn writing(&self) -> bool {
-        self.pending.load(Ordering::Acquire) > 0
+        let (asks, ended) = *self.pending.lock();
+        asks > 0 && !ended
+    }
+
+    pub fn settle(&self) {
+        let mut s = self.pending.lock();
+        while s.0 > 0 && !s.1 {
+            s = self.pending.changed.wait(s).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     pub fn take_done(&self) -> Vec<Done> {
@@ -81,7 +116,8 @@ struct Written {
     settings: PortSettings,
 }
 
-fn work(path: &Path, from: &Receiver<Ask>, answer: &Sender<Done>, pending: &AtomicUsize) {
+fn work(path: &Path, from: &Receiver<Ask>, answer: &Sender<Done>, pending: &Pending) {
+    let _ended = Ended(pending);
     let mut last: Option<Written> = None;
     let mut next = from.recv().ok();
     while let Some(ask) = next.take() {
@@ -127,7 +163,7 @@ fn work(path: &Path, from: &Receiver<Ask>, answer: &Sender<Done>, pending: &Atom
             },
         };
         let _ = answer.send(done);
-        pending.fetch_sub(taken, Ordering::AcqRel);
+        pending.answered(taken);
         if next.is_none() {
             next = from.recv().ok();
         }

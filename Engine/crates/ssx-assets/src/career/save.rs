@@ -3,11 +3,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use ssx_formats::attrib::fnv1;
-use ssx_formats::save::ProfileFile;
 use ssx_formats::save::chunks::{
     ActivityChunk, BadgeChunk, DatabaseChunk, FlowChunk, FriendsChunk, FrontEndChunk, GeotagChunk, KeySetChunk,
     ONLINE_BYTES, StatRecord, StatsChunk, TuningChunk,
 };
+use ssx_formats::save::{PROFILE_BUFFER_SIZE, ProfileFile};
 use ssx_formats::t3db::{Database, MetaSchema, Table};
 
 use super::profile::{DropCounts, DropState, ExploreScore, GeneratedItem, Profile, RiderStats};
@@ -309,7 +309,9 @@ impl Profile {
 
 fn fill(table: &mut Table, capacity: u16, rows: &[Vec<(String, u32)>]) -> Result<()> {
     // TODO(guess): the game's capacity is the live rows at the last open + `maxinsert` (0x83035628) with its insert / delete history; the port writes `maxinsert` (or the live rows) in its own order, no free list; settle: a console save.
-    table.reserve(capacity.max(rows.len() as u16));
+    let live = u16::try_from(rows.len())
+        .map_err(|_| anyhow!("{} rows for table {}: a table holds at most 65 535", rows.len(), table.name_str()))?;
+    table.reserve(capacity.max(live));
     for r in rows {
         let i = table.insert_row()?;
         for (f, v) in r {
@@ -488,7 +490,23 @@ impl Profile {
             extras.front_end.write(),
             keys.write(),
         ];
-        Ok(ProfileFile { chunks, tail })
+        let file = ProfileFile { chunks, tail };
+        // PORT(choice): a profile whose chunks pass the profile group's 0x57800-byte buffer (`SaveLoadManager`
+        // 0x8244DAE0) is not written: an error, so the save library's write fails (dialog 0x29) and the file on the disk
+        // stays as it was. The console writes on: its T3DB memory stream copies only what fits (0x83026BD8), the short
+        // write is error 0x24 (0x83014CF0), `ProfileDb`'s Save 0x824A76C0 drops the result of 0x83032340, and the save
+        // stream drops each write that passes the buffer's end (0x82558550) — its file is cut without a word. The table
+        // that grows without a bound of its own is `explore_scores`: a 48-byte row per drop ridden past its 400 (a
+        // quick-select drop's key is new whenever the session's counter gives its title another number).
+        let len = file.used_len() + file.tail.len();
+        if len > PROFILE_BUFFER_SIZE {
+            bail!(
+                "the profile takes {len} bytes, more than the save's {PROFILE_BUFFER_SIZE}-byte buffer ({} \
+                 explore_scores rows): not written, the file keeps the last save",
+                self.explore_scores.len()
+            );
+        }
+        Ok(file)
     }
 
     pub fn from_save(file: &ProfileFile, schema: &SaveSchema) -> Result<(Profile, SaveExtras)> {
@@ -630,7 +648,10 @@ impl Profile {
             online_geotags: online,
             flow_time: flow.time,
             audio: flow.audio,
-            tail: if file.tail.iter().skip(3).all(|&b| b == 0) { Vec::new() } else { file.tail.clone() },
+            tail: match file.tail.iter().rposition(|&b| b != 0) {
+                Some(last) if last >= 3 => file.tail[..=last].to_vec(),
+                _ => Vec::new(),
+            },
         };
         Ok((p, extras))
     }
@@ -807,6 +828,47 @@ mod tests {
 
     pub(super) fn schema() -> SaveSchema {
         schema_with(true, true)
+    }
+
+    #[test]
+    fn a_profile_past_the_buffer_is_refused_not_cut() {
+        let (s, extras) = (schema(), SaveExtras::fresh());
+        let mut p = Profile::new();
+        let len = |p: &Profile| p.to_save(&s, &extras).map(|f| f.used_len() + f.tail.len());
+        for k in 0..400 {
+            p.explore_scores.insert(k, ExploreScore::default());
+        }
+        let at_400 = len(&p).unwrap();
+        p.explore_scores.insert(400, ExploreScore::default());
+        let row = len(&p).unwrap() - at_400;
+        assert_eq!(row, 48);
+        let fits = 400 + (PROFILE_BUFFER_SIZE - at_400) / row;
+        for k in 401..fits as u32 {
+            p.explore_scores.insert(k, ExploreScore::default());
+        }
+        let file = p.to_save(&s, &extras).unwrap();
+        assert!(file.used_len() + file.tail.len() <= PROFILE_BUFFER_SIZE);
+        assert_eq!(file.write().len(), PROFILE_BUFFER_SIZE);
+        p.explore_scores.insert(fits as u32, ExploreScore::default());
+        let e = format!("{:#}", p.to_save(&s, &extras).unwrap_err());
+        assert!(e.contains(&format!("{} explore_scores rows): not written", fits + 1)), "{e}");
+    }
+
+    #[test]
+    fn a_kept_tail_ends_at_its_last_byte() {
+        let (s, extras) = (schema(), SaveExtras::fresh());
+        let mut file = Profile::new().to_save(&s, &extras).unwrap();
+        file.tail.extend([0, 0, 0, 0xAB]);
+        let bytes = file.write();
+        let (mut q, ex) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &s).unwrap();
+        assert_eq!(ex.tail.len(), 7);
+        assert_eq!(q.to_save(&s, &ex).unwrap().write(), bytes, "write → read → write");
+        for k in 0..401 {
+            q.explore_scores.insert(k, ExploreScore::default());
+        }
+        let grown = q.to_save(&s, &ex).unwrap();
+        assert_eq!(grown.write().len(), PROFILE_BUFFER_SIZE);
+        assert_eq!(grown.tail[3..], [0, 0, 0, 0xAB]);
     }
 
     fn board() -> GeneratedItem {
@@ -1059,6 +1121,8 @@ mod tests {
                 peak: 0,
                 range: 0,
                 ghost_drop: false,
+                deadly_descent: false,
+                rivals: Vec::new(),
             };
             rules.events.insert(rule.key, rule);
         }
@@ -1089,5 +1153,35 @@ mod tests {
         assert_eq!(fell, [u32::MAX, 0x8000_0000, u32::MAX, 0x8000_0000, 0x8000_0000, 2, 1, 0]);
         p.apply_result(&rules, &run("fell", 70_000, false, 1));
         assert_eq!(rows(&p)[1], [70_000, u32::MAX, 7, 8, 10, 3, 1, 0]);
+    }
+
+    #[test]
+    fn a_generated_items_id_survives_the_save() {
+        use ssx_content::item::generated::GeneratedId;
+        let s = schema();
+        let mut p = Profile::new();
+        for (equip_id, kind, slot) in [(0, 1, 0), (7, 2, 3), (41, 0, 0)] {
+            let row = GeneratedItem {
+                equip_id,
+                kind,
+                slot,
+                level: 2,
+                rarity: 1,
+                cost: 900,
+                wall_id: -1,
+                ..Default::default()
+            };
+            p.generated.insert(equip_id, row);
+        }
+        let ids: Vec<String> = p.generated.values().map(|r| GeneratedId(r.equip_id).to_string()).collect();
+        assert_eq!(ids, ["ssx:item/0", "ssx:item/7", "ssx:item/41"]);
+        let bytes = p.to_save(&s, &SaveExtras::fresh()).unwrap().write();
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &s).unwrap();
+        let again: Vec<String> = q.generated.values().map(|r| GeneratedId(r.equip_id).to_string()).collect();
+        assert_eq!(again, ids);
+        for id in &ids {
+            let key = id.parse::<GeneratedId>().unwrap().key();
+            assert_eq!(q.generated[&key], p.generated[&key], "{id}");
+        }
     }
 }

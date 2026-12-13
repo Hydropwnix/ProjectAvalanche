@@ -22,9 +22,11 @@ use ssx_physics::session::bots::RACER_POOL;
 use ssx_physics::session::bots::ribbon::{self, RECORD_POINTS, RibbonRecord, SIDES, TubeBuilder, TubeVertex, VERTICES};
 
 use crate::render::fx_states;
+use crate::render::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
+use crate::render::hooks::runtime::{self, HookedMaterial, PipelineEntries};
 use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_POST_PARTICLES_LABEL};
 
-const SHADER_PATH: &str = "embedded://ssx_bevy/render/ribbon.wesl";
+const SHADER_PATH: &str = "embedded://ssx_bevy/render/ribbon/ribbon.wesl";
 const EFFECT: &str = "ribbon";
 const TECHNIQUE: &str = "translucent";
 
@@ -58,17 +60,50 @@ pub struct RibbonMaterial {
     pub frames: Handle<ShaderBuffer>,
     pub states: RibbonStates,
     pub ldr: bool,
+    pub hook: Option<u64>,
+    pub hook_wanted: Option<(u64, String)>,
+    pub hook_epoch: u64,
 }
+
+impl HookedMaterial for RibbonMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.hook_wanted.as_ref()
+    }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.hook, self.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.hook = hook;
+        self.hook_epoch = epoch;
+    }
+}
+
+impl FollowedMaterial for RibbonMaterial {
+    fn set_hook_wanted(&mut self, wanted: Option<(u64, String)>) {
+        self.hook_wanted = wanted;
+    }
+}
+
+const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
+    fragment: "render/ribbon/ribbon.wesl",
+    vertex: Some("render/ribbon/ribbon.wesl"),
+    prepass_vertex: None,
+    prepass_fragment: "render/ribbon/ribbon.wesl",
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RibbonPipelineKey {
     pub ldr: bool,
     pub states: RibbonStates,
+    pub hook: Option<u64>,
+    pub hook_epoch: u64,
 }
 
 impl From<&RibbonMaterial> for RibbonPipelineKey {
     fn from(m: &RibbonMaterial) -> Self {
-        RibbonPipelineKey { ldr: m.ldr, states: m.states }
+        RibbonPipelineKey { ldr: m.ldr, states: m.states, hook: m.hook, hook_epoch: m.hook_epoch }
     }
 }
 
@@ -104,6 +139,17 @@ impl Material for RibbonMaterial {
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader_defs.push("VERTEX_COLORS".into());
         }
+        // PORT(choice): a trail drawn through a package's hook carries each point's place along it (0 the oldest
+        // point, 1 the racer's) in Bevy's `VertexOutput` UV 0 (`VERTEX_UVS_A`, and `VERTEX_UVS` as Bevy sets it with
+        // it), which the hook reads as `SurfaceIn.along`; the mesh has no UV and a trail without a hook keeps the
+        // effect's own defs. The console had no package code (the ribbon effect's pixel shader reads only the colour).
+        if key.bind_group_data.hook.is_some() {
+            for defs in std::iter::once(&mut descriptor.vertex.shader_defs)
+                .chain(descriptor.fragment.as_mut().map(|f| &mut f.shader_defs))
+            {
+                defs.extend(["VERTEX_UVS_A".into(), "VERTEX_UVS".into()]);
+            }
+        }
         let s = key.bind_group_data.states;
         descriptor.primitive.cull_mode = s.cull;
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -116,6 +162,9 @@ impl Material for RibbonMaterial {
         if key.bind_group_data.ldr {
             target.format = LDR_FRAME_FORMAT;
             descriptor.label = Some(LDR_POST_PARTICLES_LABEL.into());
+        }
+        if let Some(hash) = key.bind_group_data.hook {
+            runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
         }
         Ok(())
     }
@@ -258,7 +307,8 @@ fn spawn(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RibbonMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
-    post: Option<Res<crate::render::post::PostSettings>>,
+    (post, root): (Option<Res<crate::render::post::PostSettings>>, Option<Res<crate::render::lighting::BigRoot>>),
+    mut followed: ResMut<FollowedHooks<RibbonMaterial>>,
 ) {
     if crate::render::post::env_is("SSX_RIBBONS", "off") {
         info!("ribbons: off (SSX_RIBBONS)");
@@ -277,10 +327,22 @@ fn spawn(
     frames.buffer_usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
     frames.label = "ribbon frames".into();
     let frames = buffers.add(frames);
+    let hook = root.map(|r| HookSource::ribbon(ssx_assets::content::GameContent::of(&r.0)));
+    let hook_wanted = hook.as_ref().and_then(|h| h.found.wanted.clone());
+    let mut drawn = Vec::with_capacity(RACER_POOL);
     let mut racers = Vec::with_capacity(RACER_POOL);
     for k in 0..RACER_POOL {
         let params = RibbonParams { fade, racer: k as u32 };
-        let material = materials.add(RibbonMaterial { params, frames: frames.clone(), states, ldr });
+        let material = materials.add(RibbonMaterial {
+            params,
+            frames: frames.clone(),
+            states,
+            ldr,
+            hook: None,
+            hook_wanted: hook_wanted.clone(),
+            hook_epoch: 0,
+        });
+        drawn.push(material.id());
         if k == 0 {
             commands.spawn((
                 Mesh3d(mesh.clone()),
@@ -302,6 +364,9 @@ fn spawn(
             .id();
         let tube = TubeBuilder::new(ribbon::hexagon());
         racers.push(RibbonObject { entity, tube, vertices: Vec::with_capacity(VERTICES) });
+    }
+    if let Some(hook) = &hook {
+        followed.add("ribbons", hook, drawn);
     }
     commands.insert_resource(Ribbons { racers });
     commands.insert_resource(RibbonDraws::default());
@@ -348,9 +413,18 @@ fn write_frames(frames: Res<RibbonFrames>, buffers: Res<RenderAssets<GpuShaderBu
     }
 }
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "ribbon/ribbon.wesl");
+}
+
 pub fn register(app: &mut App) {
-    embedded_asset!(app, "ribbon.wesl");
+    embed_shaders(app);
     app.add_plugins(MaterialPlugin::<RibbonMaterial>::default())
+        .init_resource::<FollowedHooks<RibbonMaterial>>()
+        .add_systems(
+            bevy::prelude::Update,
+            (follow_content::<RibbonMaterial>, runtime::follow_hooks::<RibbonMaterial>).chain(),
+        )
         .add_systems(
             crate::shell::level::LevelStartup,
             spawn.run_if(bevy::prelude::resource_exists::<crate::ride::bots::PendingBots>),

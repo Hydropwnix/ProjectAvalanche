@@ -102,6 +102,23 @@ fn an_added_drop_is_one_the_sign_in_opens_on_a_peak() {
 }
 
 #[test]
+fn an_added_event_is_not_ridden_on_a_drop_without_ground() {
+    let f = vec![spec(
+        rules::F_GE_DROP,
+        "0xb9c2cfc5",
+        ValueKind::ClassRefSpec(0x21D3_2837),
+        text(&["ge_drop/intimidator_1_1_drop", "ge_drop/a"]),
+    )];
+    let has_ground = |s: &str| s != "ge_drop/intimidator_1_1_drop";
+    let rec = |ge: &str| table(&format!("\"0xb9c2cfc5\" = \"{ge}\""));
+    let (field, why) = rules::ground(&rec("ge_drop/intimidator_1_1_drop"), &f, &has_ground).expect("refused");
+    assert_eq!(field, "0xb9c2cfc5");
+    assert!(why.starts_with("\"ge_drop/intimidator_1_1_drop\" has no ground to ride: its Meshes list"), "{why}");
+    assert_eq!(rules::ground(&rec("ge_drop/a"), &f, &has_ground), None);
+    assert_eq!(rules::ground(&rec(""), &f, &|_| false), None);
+}
+
+#[test]
 fn the_added_schema_requires_the_layout_and_names_the_added_records() {
     let f = range_fields();
     let widen = |s: &FieldSpec| if s.key == rules::F_GLOBE { vec!["pkg:range/x".to_string()] } else { Vec::new() };
@@ -219,4 +236,86 @@ fn an_added_range_is_opened_by_an_explore_drop_on_its_peaks() {
     let drops = [(rules::EXPLORE_DROP_TYPE, 10), (1, 20), (0, 99)];
     assert_eq!(rules::unopened_ranges(&[north, south, east], &peaks, &drops), [south, east]);
     assert_eq!(rules::unopened_ranges(&[north], &peaks, &[]), [north]);
+}
+
+#[test]
+fn an_added_events_drop_is_counted_once_against_the_budget() {
+    use crate::content::data::ge_drops::{TrackMeshes, meshes_rules};
+    use crate::terrain::{MAX_REFINED_TRIANGLES, TerrainPiece, refined_within_budget};
+    use rules::DropBudget;
+    use ssx_formats::subd::{SubdFace, SubdFile, SubdMesh, SubdVertex};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    let terrain = |quads: u64| {
+        let v = |x: f32, z: f32| SubdVertex { position: [x, 0.0, z], attributes: [0.0; 8] };
+        let face = SubdFace { unk_a: 0, reversed_mask: 0, edges: vec![0, 1, 2, 3] };
+        let mesh = SubdMesh {
+            version: 0,
+            unk_header: [0; 3],
+            vertices: vec![v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)],
+            edges: vec![[0, 1], [1, 2], [2, 3], [3, 0]],
+            faces: vec![face; usize::try_from(quads).expect("a count")],
+            unk_face_flags: vec![0; usize::try_from(quads).expect("a count")],
+            unk_tail: [0; 2],
+        };
+        vec![TerrainPiece {
+            path: "t_terrain000_mesh_subd.subd".into(),
+            subd: SubdFile { nodes: Vec::new(), leaf_mesh: Vec::new(), meshes: vec![mesh] },
+        }]
+    };
+    let (within, over, patched, uncounted) = (0x0A, 0x0B, 0x0C, 0x0D);
+    let quads = BTreeMap::from([(within, 100), (over, MAX_REFINED_TRIANGLES / 32 + 1)]);
+    let calls = RefCell::new(Vec::new());
+    let mut count = |k: u32| {
+        calls.borrow_mut().push(k);
+        refined_within_budget("t", &terrain(quads[&k]))
+    };
+    let counted = rules::budgets([within, within, over, patched], &|k| k == patched, &mut count);
+    assert_eq!(*calls.borrow(), [within, over], "each drop counted once, the patched one by its list's check");
+    assert_eq!(counted[&within], DropBudget::Within(3200));
+    assert_eq!(counted[&patched], DropBudget::Patched);
+    let DropBudget::Refused(why) = &counted[&over] else { panic!("over the budget: {:?}", counted[&over]) };
+    let n = (MAX_REFINED_TRIANGLES / 32 + 1) * 32;
+    assert!(why.starts_with(&format!("t: its terrain draws {n} triangles")), "{why}");
+    let f = vec![spec(
+        rules::F_GE_DROP,
+        "0xb9c2cfc5",
+        ValueKind::ClassRefSpec(0x21D3_2837),
+        text(&["ge_drop/w", "ge_drop/o", "ge_drop/p", "ge_drop/u"]),
+    )];
+    let keys =
+        BTreeMap::from([("ge_drop/w", within), ("ge_drop/o", over), ("ge_drop/p", patched), ("ge_drop/u", uncounted)]);
+    let key_of = |s: &str| keys.get(s).copied().or((s.is_empty()).then_some(0));
+    let rec = |ge: &str| table(&format!("\"0xb9c2cfc5\" = \"{ge}\""));
+    assert_eq!(rules::budget(&rec("ge_drop/w"), &f, &key_of, &counted), None, "within: passes");
+    assert_eq!(rules::budget(&rec("ge_drop/p"), &f, &key_of, &counted), None, "patched: its list was counted");
+    let (field, why) = rules::budget(&rec("ge_drop/o"), &f, &key_of, &counted).expect("over: refused");
+    assert_eq!(field, "0xb9c2cfc5");
+    assert!(why.starts_with(&format!("\"ge_drop/o\": t: its terrain draws {n} triangles")), "{why}");
+    let (_, why) = rules::budget(&rec("ge_drop/u"), &f, &key_of, &counted).expect("not counted: refused");
+    assert!(why.ends_with("its terrain was not counted against a level's budget"), "{why}");
+    for ge in ["", "ge_drop/nothing"] {
+        let (_, why) = rules::budget(&rec(ge), &f, &key_of, &counted).expect("no drop: refused");
+        assert!(why.contains("names no disc ge_drop whose terrain could be counted"), "{why}");
+    }
+    let own = TrackMeshes { track: "t".into(), records: BTreeMap::from([(1, "a.subd".into()), (2, "b.subd".into())]) };
+    let ref_key = |s: &str| s.strip_prefix("ge_meshsubd/m").and_then(|n| n.parse().ok());
+    let list = |names: &[&str]| -> Vec<toml::Value> { names.iter().map(|n| toml::Value::from(*n)).collect() };
+    for (names, quads, refused, files) in [
+        (&["ge_meshsubd/m1", "ge_meshsubd/m2"][..], 100, 0, Some(vec!["a.subd".to_string(), "b.subd".to_string()])),
+        (&["ge_meshsubd/m1", "ge_meshsubd/m1"][..], 100, 1, None),
+        (&["ge_meshsubd/m9"][..], 100, 1, None),
+        (&["ge_meshsubd/m2"][..], MAX_REFINED_TRIANGLES / 32 + 1, 1, None),
+    ] {
+        let fits = RefCell::new(0);
+        let fit = |files: &[String]| {
+            *fits.borrow_mut() += 1;
+            assert!(!files.is_empty());
+            refined_within_budget("t", &terrain(quads)).map(|_| ())
+        };
+        let (why, got) = meshes_rules(&list(names), &own, &ref_key, &fit);
+        assert_eq!((why.len(), got), (refused, files), "{names:?}: {why:?}");
+        let counted_once = usize::from(why.is_empty() || why[0].0 == "Meshes");
+        assert_eq!(*fits.borrow(), counted_once, "{names:?}: the list's count");
+    }
 }

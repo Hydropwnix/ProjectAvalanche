@@ -5,6 +5,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use ssx_assets::content::GameContent;
+use ssx_assets::texture_slots;
 use ssx_content::ContentId;
 use ssx_content::shader::look::{EffectGlow, Look, MAX_MASK_SIDE};
 
@@ -56,9 +57,9 @@ pub(crate) fn apply(
     let effect = m.extension.params.shading.x;
     let is = |s: CharacterShading| effect == f32::from(s as u8);
     let (glow, rim, fx) = if is(CharacterShading::Apparel) {
-        (EffectGlow::Coloured, false, "player_apparel.fx")
+        (EffectGlow::Coloured, false, texture_slots::PLAYER_APPAREL_EFFECT)
     } else if is(CharacterShading::Board) {
-        (EffectGlow::Albedo, true, "player_board.fx")
+        (EffectGlow::Albedo, true, texture_slots::PLAYER_BOARD_EFFECT)
     } else {
         (EffectGlow::None, false, "")
     };

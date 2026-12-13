@@ -82,10 +82,11 @@ pub enum Measure {
     StartFirst,
     Gates,
     TimeLimit,
+    Frozen,
 }
 
 impl Measure {
-    pub const ALL: [Measure; 18] = [
+    pub const ALL: [Measure; 19] = [
         Measure::Fall,
         Measure::Horizontal,
         Measure::Step,
@@ -104,6 +105,7 @@ impl Measure {
         Measure::StartFirst,
         Measure::Gates,
         Measure::TimeLimit,
+        Measure::Frozen,
     ];
 
     pub fn check(self) -> Check {
@@ -114,7 +116,8 @@ impl Measure {
             | Self::Landing
             | Self::Execution
             | Self::StartPlace
-            | Self::StartFirst => Check::Step,
+            | Self::StartFirst
+            | Self::Frozen => Check::Step,
             Self::SplitOrder | Self::SplitHeight => Check::Splits,
             Self::Finish | Self::Gates => Check::Finish,
             Self::ClockStart | Self::ClockReady | Self::ClockBehind | Self::StartExecution | Self::TimeLimit => {
@@ -144,6 +147,7 @@ impl Measure {
             Self::StartFirst => "step: the start's first executions",
             Self::Gates => "finish: the map's gates",
             Self::TimeLimit => "clock: the map's time limit",
+            Self::Frozen => "step: a frozen rider's executions",
         }
     }
 

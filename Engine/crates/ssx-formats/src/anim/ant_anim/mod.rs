@@ -157,9 +157,13 @@ pub fn normalize(q: [f32; 4]) -> [f32; 4] {
     if n > 0.0 { q.map(|x| x / n) } else { q }
 }
 
+pub fn blends_towards(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] > 0.0
+}
+
 pub fn nlerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
-    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-    normalize(std::array::from_fn(|i| if dot > 0.0 { (b[i] - a[i]) * t + a[i] } else { a[i] - (b[i] + a[i]) * t }))
+    let towards = blends_towards(a, b);
+    normalize(std::array::from_fn(|i| if towards { (b[i] - a[i]) * t + a[i] } else { a[i] - (b[i] + a[i]) * t }))
 }
 
 fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {

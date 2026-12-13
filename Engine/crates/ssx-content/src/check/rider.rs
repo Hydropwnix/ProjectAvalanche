@@ -113,24 +113,12 @@ pub(super) fn check_entry(
     if let Some(f) = &model_file {
         let limits = model::Limits::skinned();
         if let Some(bytes) = read(c, tree, f, limits.max_file_bytes) {
-            match model::decode_file(f, &bytes, tree, &limits) {
-                Ok(m) => {
-                    for n in &m.notes {
-                        c.push(Severity::Note, f, (0, 0), n.clone());
-                    }
-                    let parts: usize = m.lods.iter().map(|l| l.parts.len()).sum();
-                    let joints: Vec<usize> = m.skins.iter().map(|s| s.joints.len()).collect();
-                    let message = format!(
-                        "{} LODs, {parts} parts, {} vertices, {} triangles, {} skins of {joints:?} joints",
-                        m.lods.len(),
-                        m.vertex_count(),
-                        m.triangle_count(),
-                        m.skins.len()
-                    );
-                    c.push(Severity::Note, f, (0, 0), message);
-                    out.model = Some((f.clone(), std::sync::Arc::new(m)));
-                }
-                Err(e) => c.push(Severity::Error, f, (0, 0), e.to_string()),
+            let decoded = model::decode_file(f, &bytes, tree, &limits);
+            for (severity, message) in rider_model_findings(&decoded) {
+                c.push(severity, f, (0, 0), message);
+            }
+            if let Ok(m) = decoded {
+                out.model = Some((f.clone(), std::sync::Arc::new(m)));
             }
         }
     }
@@ -158,6 +146,25 @@ pub(super) fn check_entry(
         }
     }
     c.riders.entries.push(out);
+}
+
+pub fn rider_model_findings(read: &Result<Model, model::ModelError>) -> Vec<(Severity, String)> {
+    let m = match read {
+        Ok(m) => m,
+        Err(e) => return vec![(Severity::Error, e.to_string())],
+    };
+    let mut out: Vec<(Severity, String)> = m.notes.iter().map(|n| (Severity::Note, n.clone())).collect();
+    let parts: usize = m.lods.iter().map(|l| l.parts.len()).sum();
+    let joints: Vec<usize> = m.skins.iter().map(|s| s.joints.len()).collect();
+    let message = format!(
+        "{} LODs, {parts} parts, {} vertices, {} triangles, {} skins of {joints:?} joints",
+        m.lods.len(),
+        m.vertex_count(),
+        m.triangle_count(),
+        m.skins.len()
+    );
+    out.push((Severity::Note, message));
+    out
 }
 
 pub(super) fn check_patch(c: &mut Checked, tree: &PackageTree, id: &ContentId, f: &str) {

@@ -22,19 +22,31 @@ use ssx_assets::anim_db::AssetDb;
 use ssx_assets::ghosts::{
     EXPLORE_GHOST_TINT, GhostAnimation, GhostModel, GhostPose, GhostReplay, GhostRig, MEDAL_LABELS, tint_rgba,
 };
+use ssx_assets::texture_slots::{GHOST_EFFECT, GHOST_TEXTURE};
 use ssx_physics::event::{Course, EventType};
 
+use crate::render::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
+use crate::render::hooks::runtime::{self, HookRequest, HookedMaterial, PipelineEntries};
 use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_PIPELINE_LABEL};
 use crate::rider::anim::{JointRecord, world_records};
 
-const SHADER_PATH: &str = "embedded://ssx_bevy/rider/ghost.wesl";
+const SHADER_PATH: &str = "embedded://ssx_bevy/rider/ghost/ghost.wesl";
 
 pub struct GhostMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "ghost/ghost.wesl");
+}
+
 impl Plugin for GhostMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "ghost.wesl");
-        app.add_plugins(MaterialPlugin::<GhostMaterial>::default());
+        embed_shaders(app);
+        app.add_plugins(MaterialPlugin::<GhostMaterial>::default())
+            .init_resource::<FollowedHooks<GhostMaterial>>()
+            .add_systems(
+                bevy::prelude::Update,
+                (follow_content::<GhostMaterial>, runtime::follow_hooks::<GhostMaterial>).chain(),
+            );
     }
 }
 
@@ -56,7 +68,38 @@ pub struct GhostMaterial {
     #[storage(3, read_only)]
     pub frame: Handle<ShaderBuffer>,
     pub ldr: bool,
+    pub hook: Option<u64>,
+    pub hook_wanted: Option<(u64, String)>,
+    pub hook_epoch: u64,
 }
+
+impl HookedMaterial for GhostMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.hook_wanted.as_ref()
+    }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.hook, self.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.hook = hook;
+        self.hook_epoch = epoch;
+    }
+}
+
+impl FollowedMaterial for GhostMaterial {
+    fn set_hook_wanted(&mut self, wanted: Option<(u64, String)>) {
+        self.hook_wanted = wanted;
+    }
+}
+
+const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
+    fragment: "rider/ghost/ghost.wesl",
+    vertex: None,
+    prepass_vertex: None,
+    prepass_fragment: "rider/ghost/ghost.wesl",
+};
 
 // PORT(choice): the values that change while a racer of type 0 fades and glitches (up to once a simulation step:
 // `Racers_UpdateFade` 0x82501BA0 hands `hologlitchCollisionBlend` to the racer's render object as an attribute, [r29+0xC]
@@ -116,11 +159,13 @@ fn ghost_frame_bytes(tint: Vec4, hologlitch: Vec4) -> [u8; 32] {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub struct GhostPipelineKey {
     pub ldr: bool,
+    pub hook: Option<u64>,
+    pub hook_epoch: u64,
 }
 
 impl From<&GhostMaterial> for GhostPipelineKey {
     fn from(m: &GhostMaterial) -> Self {
-        GhostPipelineKey { ldr: m.ldr }
+        GhostPipelineKey { ldr: m.ldr, hook: m.hook, hook_epoch: m.hook_epoch }
     }
 }
 
@@ -168,6 +213,9 @@ impl Material for GhostMaterial {
             target.format = LDR_FRAME_FORMAT;
             descriptor.label = Some(LDR_PIPELINE_LABEL.into());
         }
+        if let Some(hash) = key.bind_group_data.hook {
+            runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
+        }
         Ok(())
     }
 }
@@ -194,6 +242,7 @@ pub(crate) struct Hologram {
     pub(crate) info: GhostRigInfo,
     pub(crate) normal: Image,
     pub(crate) normal_source: (std::path::PathBuf, String),
+    pub(crate) hook: HookSource,
 }
 
 impl Hologram {
@@ -209,10 +258,25 @@ impl Hologram {
             })
             .collect();
         let info = GhostRigInfo { ghost, axes };
-        let normal_rel = model.parts().first().and_then(|p| p.material.textures.get("normalTexture").cloned());
-        let normal_rel = normal_rel.context("ghost_character_mat has no normalTexture")?;
+        let normal_rel = model.parts().first().and_then(|p| p.material.textures.get(GHOST_TEXTURE).cloned());
+        let normal_rel = normal_rel.with_context(|| format!("ghost_character_mat has no {GHOST_TEXTURE}"))?;
         let normal = load_normal(root, &normal_rel)?;
-        Ok(Self { model, info, normal, normal_source: (root.to_path_buf(), normal_rel) })
+        let material = model.parts().first().context("the ghost model has no parts")?.material.clone();
+        let hook = HookSource::disc_material(
+            ssx_assets::content::GameContent::of(root),
+            material,
+            ssx_assets::content::resolve::MaterialUse::Ghost,
+            ssx_content::material::Family::Ghost,
+            "the ghosts' materials",
+            HookRequest::ghost,
+        );
+        Ok(Self { model, info, normal, normal_source: (root.to_path_buf(), normal_rel), hook })
+    }
+
+    pub(crate) fn material(&self, normal: Handle<Image>, frame: Handle<ShaderBuffer>, ldr: bool) -> GhostMaterial {
+        let params = self.params(ldr);
+        let hook_wanted = self.hook.found.wanted.clone();
+        GhostMaterial { params, normal, frame, ldr, hook: None, hook_wanted, hook_epoch: 0 }
     }
 
     pub(crate) fn params(&self, ldr: bool) -> GhostParams {
@@ -234,7 +298,7 @@ impl Hologram {
 
     pub(crate) fn normal_handle(&self, images: &mut Assets<Image>) -> Handle<Image> {
         let mut normal = self.normal.clone();
-        match crate::render::fx_states::sampler("player_ghost.fx", "translucent", "normalTextureSampler")
+        match crate::render::fx_states::sampler(GHOST_EFFECT, "translucent", &format!("{GHOST_TEXTURE}Sampler"))
             .and_then(|s| s.image_sampler())
         {
             Ok(s) => normal.sampler = s,
@@ -491,19 +555,22 @@ fn spawn(
     mut materials: ResMut<Assets<GhostMaterial>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
-    post: Option<Res<crate::render::post::PostSettings>>,
+    (post, mut followed): (Option<Res<crate::render::post::PostSettings>>, ResMut<FollowedHooks<GhostMaterial>>),
 ) {
     let Some(loaded) = pending.0.take() else { return };
     let normal = loaded.hologram.normal_handle(&mut images);
     let ldr = post.is_some();
-    let params = loaded.hologram.params(ldr);
     let frame = GhostFrame::new(Vec4::from_array(tint_rgba(EXPLORE_GHOST_TINT)), &mut buffers).handle();
+    let hologram_material = loaded.hologram.material(normal, frame, ldr);
+    let hook = loaded.hologram.hook.clone();
+    let mut drawn = Vec::new();
     let parts = spawn_parts(loaded.hologram.model.parts(), &mut meshes, &mut bindposes);
     let info = loaded.hologram.info;
     let bind = world_records(&info.ghost.rig, &info.ghost.bind, Vec3::ZERO);
     let mut list = Vec::new();
     for (rival, anim) in loaded.rivals {
-        let material = materials.add(GhostMaterial { params, normal: normal.clone(), frame: frame.clone(), ldr });
+        let material = materials.add(hologram_material.clone());
+        drawn.push(material.id());
         let root = commands
             .spawn((Name::new(format!("ghost {}", rival.short())), Transform::default(), Visibility::Hidden))
             .id();
@@ -534,6 +601,7 @@ fn spawn(
         }
         list.push(GhostEntity { rival, anim, root, nodes });
     }
+    followed.add("ghost holograms", &hook, drawn);
     commands.insert_resource(Ghosts {
         list,
         info,

@@ -57,6 +57,7 @@ impl std::fmt::Debug for MusicFile {
 pub struct Taken {
     pub id: ContentId,
     pub package: String,
+    pub load: (Layer, i32, u64),
 }
 
 #[derive(Clone, Debug)]
@@ -495,7 +496,7 @@ pub(super) fn decide_music(
             }
             d.bytes += cost;
             files += counted.len();
-            let from = Taken { id: id.clone(), package: m.name.to_string() };
+            let from = Taken { id: id.clone(), package: m.name.to_string(), load: (m.layer, m.priority, m.seq) };
             let file = |rel: &str| MusicFile {
                 rel: rel.to_string(),
                 info: infos[rel],

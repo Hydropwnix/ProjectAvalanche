@@ -184,3 +184,28 @@ fn standings_and_their_diffs_read_strictly() {
         assert!(decode::<StandingsDiff>(&Bytes::from(out)).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn scenes_read_strictly() {
+    use ssx_net_proto::scene::{MAX_SCENE_SIZE, Scene, SceneValue};
+    let mut s = Scene::default();
+    s.set("gm", SceneValue::Lighting { id: "ssx:lighting/alps_night".into(), blend: 2.5 }).unwrap();
+    s.set("gm", SceneValue::Sky { id: "gm:sky/storm".into() }).unwrap();
+    for view in [Default::default(), s.view()] {
+        let scene = InstanceScene { instance: 9, view };
+        assert_eq!(decode::<InstanceScene>(&encode(&scene)), Ok(scene));
+    }
+    let raw = |b: &[u8]| {
+        let mut out = Vec::new();
+        to_extend_mut(&serde_bytes_of(b), &mut out).unwrap();
+        decode::<InstanceScene>(&Bytes::from(out))
+    };
+    assert!(raw(&[0]).is_err(), "shorter than its head");
+    assert!(raw(&[0, 1, 0x10, 0, 0, 0, 0]).is_err(), "an unknown field");
+    let mut over = vec![0u8, 1];
+    over.extend(std::iter::repeat_n(0, MAX_SCENE_SIZE + 1));
+    assert!(raw(&over).is_err(), "beyond its bound");
+    let mut empty = vec![0u8, 1, 0];
+    empty.extend_from_slice(&[0; 16]);
+    assert_eq!(raw(&empty), Ok(InstanceScene { instance: 1, view: Default::default() }));
+}

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use glam::{Quat, Vec3};
-use ssx_lua::ast::{Expr, FuncBody, LValue, Stat, TableItem};
+use ssx_lua::ast::{Expr, FuncBody, LValue, Stat, Suffix, TableItem};
 
 pub const SCRIPTS_DIR: &str = "memresident/data/common/scripts";
 
@@ -42,6 +42,16 @@ pub fn script_name(name: &str) -> bool {
 }
 
 pub fn intro_of_scripts(folder: &Path, scripts: &[String]) -> Result<Option<IntroChoice>> {
+    intro_of_scripts_with(folder, scripts, None)
+}
+
+pub type ScriptSource = std::sync::Arc<dyn Fn(&str, Vec<u8>) -> Vec<u8> + Send + Sync>;
+
+pub fn intro_of_scripts_with(
+    folder: &Path,
+    scripts: &[String],
+    source: Option<&ScriptSource>,
+) -> Result<Option<IntroChoice>> {
     if scripts.len() > MAX_SCRIPTS {
         bail!("{} scripts, at most {MAX_SCRIPTS}", scripts.len());
     }
@@ -52,6 +62,10 @@ pub fn intro_of_scripts(folder: &Path, scripts: &[String]) -> Result<Option<Intr
         }
         let path = folder.join(SCRIPTS_DIR).join(name.replace('\\', "/"));
         let src = crate::read::read_file(&path).with_context(|| format!("the event's script {name}"))?;
+        let src = match source {
+            Some(f) => f(&format!("scripts/{}", name.replace('\\', "/")), src),
+            None => src,
+        };
         if src.len() > MAX_SCRIPT_BYTES {
             bail!("the event's script {name}: {} bytes, at most {MAX_SCRIPT_BYTES}", src.len());
         }
@@ -406,7 +420,16 @@ impl DropIntro {
 }
 
 pub fn drop_intro(folder: &Path, event: &crate::events::UiDropRecord) -> Result<DropIntro> {
-    let choice = intro_of_scripts(folder, &event.scripts).with_context(|| format!("{}: its intro", event.name))?;
+    drop_intro_with(folder, event, None)
+}
+
+pub fn drop_intro_with(
+    folder: &Path,
+    event: &crate::events::UiDropRecord,
+    source: Option<&ScriptSource>,
+) -> Result<DropIntro> {
+    let choice =
+        intro_of_scripts_with(folder, &event.scripts, source).with_context(|| format!("{}: its intro", event.name))?;
     let Some(choice) = choice else {
         bail!("{}: its scripts play no intro at the load (no start the validator knows)", event.name);
     };
@@ -431,8 +454,8 @@ fn walk(chunk: &FuncBody, snow: &mut bool) -> Result<Option<String>> {
     for stat in &chunk.body {
         let call = match stat {
             Stat::Line(_) => continue,
-            Stat::Call(Expr::Call(f, args, line)) => match f.as_ref() {
-                Expr::Global(g) => Some((g.bytes(), args, *line)),
+            Stat::Call(Expr::Suffixed(f, sufs)) => match (f.as_ref(), sufs.as_slice()) {
+                (Expr::Global(g), [Suffix::Call(args, line)]) => Some((g.bytes(), args, *line)),
                 _ => None,
             },
             _ => None,
@@ -546,18 +569,20 @@ fn refuse_mentions(e: &Expr) -> Result<()> {
     match e {
         Expr::Global(g) | Expr::Str(g) => refuse_name(g.bytes()),
         Expr::Func(f) => f.body.iter().try_for_each(refuse_mentions_stat),
-        Expr::Index(a, b, _) | Expr::Bin(_, a, b, _) => {
-            refuse_mentions(a)?;
-            refuse_mentions(b)
-        }
-        Expr::Call(f, args, _) => {
+        Expr::Suffixed(f, sufs) => {
             refuse_mentions(f)?;
-            args.iter().try_for_each(refuse_mentions)
+            sufs.iter().try_for_each(|s| match s {
+                Suffix::Index(k, _) => refuse_mentions(k),
+                Suffix::Call(args, _) => args.iter().try_for_each(refuse_mentions),
+                Suffix::Method(m, args, _) => {
+                    refuse_name(m.bytes())?;
+                    args.iter().try_for_each(refuse_mentions)
+                }
+            })
         }
-        Expr::Method(o, m, args, _) => {
-            refuse_mentions(o)?;
-            refuse_name(m.bytes())?;
-            args.iter().try_for_each(refuse_mentions)
+        Expr::Chain(a, links) => {
+            refuse_mentions(a)?;
+            links.iter().try_for_each(|(_, b, _)| refuse_mentions(b))
         }
         Expr::Un(_, a, _) | Expr::Paren(a) => refuse_mentions(a),
         Expr::Table(items, _) => items.iter().try_for_each(|i| match i {

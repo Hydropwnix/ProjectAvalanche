@@ -25,7 +25,7 @@ pub fn gamemode_id(id: &str) -> Result<&str, DecodeError> {
     content_id(id, "gamemode")
 }
 
-fn content_id<'a>(id: &'a str, kind: &'static str) -> Result<&'a str, DecodeError> {
+pub(crate) fn content_id<'a>(id: &'a str, kind: &'static str) -> Result<&'a str, DecodeError> {
     let refused = |detail: String| DecodeError::Text { kind, detail };
     if id.is_empty() || id.len() > MAX_MAP_ID {
         return Err(refused(format!("{} bytes, 1 to {MAX_MAP_ID}", id.len())));

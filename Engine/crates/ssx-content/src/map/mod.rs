@@ -10,9 +10,12 @@ mod volume;
 mod tests;
 
 pub use boundary::{BoundaryRaster, MAX_BOUNDARY_SPANS, OUT_OF_BOUNDS, raster as boundary_raster};
-pub use build::{build, read_map};
+pub use build::{build, node_types, read_map, read_map_with_scene};
 pub use encode::sim_hash;
-pub use toml::{Intro, MAX_TIME_LIMIT_S, MAX_TITLE_CHARS, MapToml, Mode, RawMap, RawMapTable, from_table, parse_toml};
+pub use toml::{
+    Intro, MAX_TIME_LIMIT_S, MAX_TITLE_CHARS, MapToml, Mode, MusicDraw, MusicPlay, RawMap, RawMapTable, from_table,
+    parse_toml,
+};
 pub use volume::{Volume, VolumeShape};
 
 use crate::id::ContentId;

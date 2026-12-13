@@ -71,6 +71,28 @@ impl Executions {
 }
 
 impl Rounds {
+    pub(super) fn rerun(&mut self) {
+        *self = Rounds {
+            mode: self.mode,
+            state: self.state,
+            round: self.round,
+            level: self.level.clone(),
+            spectator: self.spectator,
+            watching: self.watching,
+            refused_reports: self.refused_reports,
+            executions: self.executions.next_round(),
+            ..Rounds::default()
+        };
+    }
+
+    pub(super) fn moved(&mut self) {
+        *self = Rounds {
+            refused_reports: self.refused_reports,
+            executions: self.executions.next_round(),
+            ..Rounds::default()
+        };
+    }
+
     fn start_known(&self) -> Option<u32> {
         (!self.spectator && self.mode.is_some()).then_some(self.start).flatten()
     }

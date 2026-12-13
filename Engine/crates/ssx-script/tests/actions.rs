@@ -49,7 +49,7 @@ fn out(h: &ScriptHost, name: &str) -> Vec<String> {
 fn frame(t: u64, events: &[(&str, &str, bool)], held: &[(&str, &str)]) -> GameFrame {
     let events = events
         .iter()
-        .map(|(p, a, down)| ActionEvent { package: (*p).into(), action: (*a).into(), down: *down })
+        .map(|(p, a, down)| ActionEvent { package: (*p).into(), action: (*a).into(), down: *down, engages: false })
         .collect();
     let held = held.iter().map(|(p, a)| ((*p).to_string(), (*a).to_string())).collect();
     GameFrame { now: Duration::from_millis(t * 16), actions: ActionsFrame { events, held }, ..GameFrame::default() }
@@ -105,4 +105,50 @@ fn the_binding_and_the_errors() {
     let lines = out(&h, "one");
     assert_eq!(lines[0], "nil");
     assert!(lines[1].starts_with("false") && lines[1].contains("not declared"), "{}", lines[1]);
+}
+
+fn on_menus(t: u64, events: &[(&str, &str, bool, bool)], released: u32) -> GameFrame {
+    use ssx_script::host::game::MenuKeysFrame;
+    let events = events
+        .iter()
+        .map(|&(p, a, down, engages)| ActionEvent { package: p.into(), action: a.into(), down, engages })
+        .collect();
+    GameFrame {
+        now: Duration::from_millis(t * 16),
+        actions: ActionsFrame { events, held: Default::default() },
+        menu_keys: MenuKeysFrame { riding: false, open: true, released },
+        ..GameFrame::default()
+    }
+}
+
+#[test]
+fn an_actions_press_on_the_menus_lets_its_own_package_alone_take_the_menu_keys() {
+    let book = SettingsBook::new();
+    let h = host(&book);
+    let other = "addEvent('poke') addEventHandler('poke', root, function() print('poked', captureMenuKeys(true)) end) \
+                 addEventHandler('onClientAction', root, function(a, down) print('own', a, captureMenuKeys(true)) end)";
+    h.start(package("other", 2, &["peek"], other)).unwrap();
+    let player = "addEventHandler('onClientAction', root, function(a, down) \
+                    triggerEvent('poke', root) print(a, down, captureMenuKeys(true)) end) \
+                  addEventHandler('onClientRender', root, function() \
+                    local held, why = captureMenuKeys(true) if not held then print('render', why) end end)";
+    h.start(package("player", 2, &["open"], player)).unwrap();
+    let held = |f: GameFrame| h.frame(f).unwrap().orders.menu_keys;
+    let refused = |l: &str| l.contains("false\tonly in answer to the player");
+    assert_eq!(held(on_menus(1, &[("player", "open", true, false), ("player", "open", false, false)], 0)), None);
+    let lines = out(&h, "player");
+    assert!(lines.iter().filter(|l| l.starts_with("open")).all(|l| refused(l)), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("render") && l.contains("only in answer")), "{lines:?}");
+    let poked = out(&h, "other");
+    assert!(poked.len() == 2 && poked.iter().all(|l| refused(l)), "{poked:?}");
+    assert_eq!(held(on_menus(2, &[("player", "open", true, true)], 0)), Some(0));
+    let poked = out(&h, "other");
+    assert!(poked.len() == 1 && refused(&poked[0]) && poked[0].starts_with("poked"), "{poked:?}");
+    assert!(poked[0].ends_with("or of the package's own action (its onClientAction)"), "{poked:?}");
+    assert!(out(&h, "player").contains(&"open\ttrue\ttrue\tnil".to_string()));
+    assert_eq!(held(on_menus(3, &[], 1)), None);
+    let _ = (out(&h, "player"), out(&h, "other"));
+    assert_eq!(held(on_menus(4, &[("other", "peek", true, true)], 1)), Some(1));
+    assert_eq!(out(&h, "other"), ["own\tpeek\ttrue\tnil"]);
+    assert!(out(&h, "player").iter().all(|l| l.starts_with("render")), "the player's package heard no action");
 }

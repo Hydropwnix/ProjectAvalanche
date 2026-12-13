@@ -4892,7 +4892,7 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "asset-viewer 0.4.3",
+   "package": "asset-viewer 0.4.4",
    "reason": "a package of this workspace"
   },
   {
@@ -4900,19 +4900,19 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "avalanche-game 0.4.3",
+   "package": "avalanche-game 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "avalanche-launcher 0.4.3",
+   "package": "avalanche-launcher 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "avalanche-master 0.4.3",
+   "package": "avalanche-master 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "avalanche-server 0.4.3",
+   "package": "avalanche-server 0.4.4",
    "reason": "a package of this workspace"
   },
   {
@@ -5936,87 +5936,87 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "ssx-assets 0.4.3",
+   "package": "ssx-assets 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-bevy 0.4.3",
+   "package": "ssx-bevy 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-content 0.4.3",
+   "package": "ssx-content 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-core 0.4.3",
+   "package": "ssx-core 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-discord 0.4.3",
+   "package": "ssx-discord 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-files 0.4.3",
+   "package": "ssx-files 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-formats 0.4.3",
+   "package": "ssx-formats 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-gameplay 0.4.3",
+   "package": "ssx-gameplay 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-lua 0.4.3",
+   "package": "ssx-lua 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-modindex 0.4.3",
+   "package": "ssx-modindex 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-movie 0.4.3",
+   "package": "ssx-movie 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net 0.4.3",
+   "package": "ssx-net 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-join 0.4.3",
+   "package": "ssx-net-join 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-lan 0.4.3",
+   "package": "ssx-net-lan 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-ops 0.4.3",
+   "package": "ssx-net-ops 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-portmap 0.4.3",
+   "package": "ssx-net-portmap 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-proto 0.4.3",
+   "package": "ssx-net-proto 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-physics 0.4.3",
+   "package": "ssx-physics 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-rules 0.4.3",
+   "package": "ssx-rules 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-script 0.4.3",
+   "package": "ssx-script 0.4.4",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-ui 0.4.3",
+   "package": "ssx-ui 0.4.4",
    "reason": "a package of this workspace"
   },
   {

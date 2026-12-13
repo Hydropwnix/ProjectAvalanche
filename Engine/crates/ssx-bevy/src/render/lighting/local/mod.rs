@@ -61,11 +61,17 @@ const TEXT_LAYER: u32 = 8;
 
 pub struct LocalLightsPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    load_shader_library!(app, "local_lights.wesl");
+}
+
 impl Plugin for LocalLightsPlugin {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "local_lights.wesl");
+        embed_shaders(app);
         app.init_resource::<DynamicLocalLights>()
             .init_resource::<DynamicLightReserve>()
+            .init_resource::<ScriptLightReserve>()
+            .init_resource::<LevelScriptLights>()
             .init_resource::<LiveLights>()
             .add_systems(crate::shell::level::LevelPreStartup, setup_local_lights)
             .add_systems(
@@ -171,8 +177,18 @@ pub struct DynamicLightsUpload;
 pub struct DynamicLightReserve(pub u32);
 
 #[derive(Resource, Default)]
+pub struct ScriptLightReserve(pub u32);
+
+#[derive(Resource, Default)]
+pub struct LevelScriptLights {
+    pub records: u32,
+    pub projections: Vec<String>,
+}
+
+#[derive(Resource, Default)]
 pub struct DynamicLocalLights {
     pub lights: Vec<DynamicLight>,
+    pub scripted: Vec<(DynamicLight, Option<String>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -187,6 +203,7 @@ struct LocalLightBytes {
     words: Words,
     dynamic_at: usize,
     slots: u32,
+    script_slots: u32,
     grid: Grid,
     last_count: usize,
     reported_count: usize,
@@ -363,6 +380,8 @@ impl LevelLights<'_> {
 fn setup_local_lights(
     mut commands: Commands,
     reserve: Res<DynamicLightReserve>,
+    script_reserve: Res<ScriptLightReserve>,
+    mut scripts: ResMut<LevelScriptLights>,
     mut level: LevelLights,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut images: ResMut<Assets<Image>>,
@@ -373,7 +392,15 @@ fn setup_local_lights(
     if let Some(recipe) = recipe {
         crate::render::reload::track(LOCAL_LIGHT_TEXTURES.id(), recipe);
     }
-    let slots = DYNAMIC_SLOTS + reserve.0;
+    let slots = DYNAMIC_SLOTS + reserve.0 + script_reserve.0;
+    scripts.records = script_reserve.0;
+    scripts.projections = placed
+        .iter()
+        .filter_map(|p| match &p.texture {
+            Some(Projected::File(path)) => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
     let light = lighting.map_or_else(GameLightUniform::viewer_default, GameLightUniform::from_preset);
     let grid = Grid::around(&placed);
     let (words, dynamic_at) = encode(&placed, &grid, slots, &light);
@@ -392,6 +419,7 @@ fn setup_local_lights(
         words,
         dynamic_at,
         slots,
+        script_slots: script_reserve.0,
         grid,
         last_count: 0,
         reported_count: 0,
@@ -542,7 +570,8 @@ fn upload_dynamic_lights(
     let off = *DYNAMIC_OFF.get_or_init(|| crate::render::post::env_is("SSX_DYNAMIC_LIGHTS", "off"));
     let none: &[DynamicLight] = &[];
     let requested = if off { none } else { &dynamic.lights[..] };
-    let Some(written) = bytes.write_dynamic(requested, tracks) else { return };
+    let scripted: &[(DynamicLight, Option<String>)] = if off { &[] } else { &dynamic.scripted[..] };
+    let Some(written) = bytes.write_dynamic_with(requested, scripted, tracks) else { return };
     if let Some(count) = bytes.count_to_report() {
         info!(
             "local lights: {count} dynamic record(s) of {} reserved ({} requested)",
@@ -566,16 +595,24 @@ impl LocalLightBytes {
         (self.words, self.dynamic_at, self.last_clock, self.last_count) = (words, dynamic_at, tracks, 0);
     }
 
-    fn write_dynamic(&mut self, requested: &[DynamicLight], tracks: (u32, u32)) -> Option<[std::ops::Range<usize>; 3]> {
-        if requested.is_empty() && self.last_count == 0 && (!self.animated || tracks == self.last_clock) {
+    fn write_dynamic_with(
+        &mut self,
+        requested: &[DynamicLight],
+        scripted: &[(DynamicLight, Option<String>)],
+        tracks: (u32, u32),
+    ) -> Option<[std::ops::Range<usize>; 3]> {
+        if requested.is_empty()
+            && scripted.is_empty()
+            && self.last_count == 0
+            && (!self.animated || tracks == self.last_clock)
+        {
             return None;
         }
         (self.words.0[2][3], self.words.0[3][2]) = tracks;
         self.last_clock = tracks;
-        let mut lights: Vec<Placed> = requested
-            .iter()
-            .take(self.slots as usize)
-            .map(|d| Placed {
+        let as_placed = |d: &DynamicLight, texture: Option<(Projected, u32)>| {
+            let (texture, texture_layer) = texture.map_or((None, 0), |(t, l)| (Some(t), l));
+            Placed {
                 world: d.world,
                 light: d.light.clone(),
                 factor: Some(d.factor),
@@ -585,10 +622,24 @@ impl LocalLightBytes {
                 order: (0, 1, 0, 0, 0),
                 behaviour: None,
                 entity: 0,
-                texture: None,
-                texture_layer: 0,
-            })
-            .collect();
+                texture,
+                texture_layer,
+            }
+        };
+        let own = self.slots.saturating_sub(self.script_slots) as usize;
+        let mut lights: Vec<Placed> = requested.iter().take(own).map(|d| as_placed(d, None)).collect();
+        for (d, path) in scripted.iter().take(self.script_slots as usize) {
+            let layer = path.as_ref().and_then(|path| {
+                self.placed.iter().find_map(|p| match &p.texture {
+                    Some(Projected::File(f)) if f == path => Some((Projected::File(f.clone()), p.texture_layer)),
+                    _ => None,
+                })
+            });
+            if path.is_some() && layer.is_none() {
+                continue;
+            }
+            lights.push(as_placed(d, layer));
+        }
         lights.sort_by_key(bin_of);
         let mut w = Words::default();
         lights.iter().for_each(|p| record(&mut w, p));
@@ -627,6 +678,7 @@ mod tests {
             words,
             dynamic_at,
             slots: DYNAMIC_SLOTS,
+            script_slots: 0,
             grid,
             last_count: 0,
             reported_count: 0,
@@ -660,7 +712,7 @@ mod tests {
     fn reencoding_rewrites_the_dynamic_records_and_reports_count_changes_only() {
         let mut b = bytes();
         let two = [dynamic(1.0), dynamic(2.0)];
-        assert!(b.write_dynamic(&two, (0, 0)).is_some());
+        assert!(b.write_dynamic_with(&two, &[], (0, 0)).is_some());
         assert_eq!(b.words.0[3][1], 2);
         assert_eq!(b.count_to_report(), Some(2));
         let at = b.words.0[3][3] as usize + LIGHT_WORDS;
@@ -673,17 +725,17 @@ mod tests {
         for frame in 1..5 {
             b.reencode((0, 0));
             assert_eq!(b.words.0[3][1], 0, "the encoded buffer holds no dynamic record");
-            assert!(b.write_dynamic(&two, (0, 0)).is_some());
+            assert!(b.write_dynamic_with(&two, &[], (0, 0)).is_some());
             assert_eq!(b.words.0, written, "frame {frame}: the same buffer as before the encode");
             assert_eq!(b.count_to_report(), None, "frame {frame}: the count did not change");
         }
-        assert!(b.write_dynamic(&two[..1], (4, 4)).is_some());
+        assert!(b.write_dynamic_with(&two[..1], &[], (4, 4)).is_some());
         assert_eq!(b.count_to_report(), Some(1));
-        assert!(b.write_dynamic(&[], (4, 4)).is_some());
+        assert!(b.write_dynamic_with(&[], &[], (4, 4)).is_some());
         assert_eq!((b.words.0[3][1], b.count_to_report()), (0, Some(0)));
-        assert!(b.write_dynamic(&[], (5, 5)).is_none());
+        assert!(b.write_dynamic_with(&[], &[], (5, 5)).is_none());
         b.reencode((6, 6));
-        assert!(b.write_dynamic(&[], (6, 6)).is_none());
+        assert!(b.write_dynamic_with(&[], &[], (6, 6)).is_none());
         assert_eq!(b.count_to_report(), None);
     }
 
@@ -730,7 +782,7 @@ mod tests {
             assets.get_mut_untracked(&LOCAL_LIGHT_BUFFER).and_then(|a| a.cast_slice_mut::<u8>().map(|s| s.to_vec()))
         };
         for (frame, lights) in [vec![dynamic(1.0), dynamic(2.0)], vec![dynamic(3.0)], vec![]].into_iter().enumerate() {
-            let written = b.write_dynamic(&lights, (frame as u32 + 1, frame as u32 + 1)).expect("written");
+            let written = b.write_dynamic_with(&lights, &[], (frame as u32 + 1, frame as u32 + 1)).expect("written");
             for range in written {
                 upload_range(&b.words, range, &mut assets, &mut patches);
             }
@@ -741,10 +793,25 @@ mod tests {
             }
             assert_eq!(gpu, b.words.bytes(), "frame {frame}: the GPU's copy");
         }
-        assert!(b.write_dynamic(&[dynamic(4.0)], (9, 9)).is_some());
+        assert!(b.write_dynamic_with(&[dynamic(4.0)], &[], (9, 9)).is_some());
         upload_range(&b.words, 2..4, &mut assets, &mut patches);
         upload_all(&b.words, &mut assets, &mut patches);
         assert!(patches.0.is_empty());
         assert_eq!(asset_bytes(&mut assets), Some(b.words.bytes()));
+    }
+    #[test]
+    fn the_scripts_lights_take_their_own_records() {
+        let mut b = bytes();
+        let light = GameLightUniform::default();
+        (b.words, b.dynamic_at) = encode(&[], &b.grid, 4, &light);
+        (b.slots, b.script_slots) = (4, 2);
+        let own = [dynamic(1.0), dynamic(2.0), dynamic(3.0)];
+        let scripted =
+            [(dynamic(10.0), None), (dynamic(11.0), Some("worlds\\textures\\x".to_string())), (dynamic(12.0), None)];
+        assert!(b.write_dynamic_with(&own, &scripted, (1, 1)).is_some());
+        assert_eq!(b.words.0[3][1], 3);
+        assert_eq!(b.last_count, 3);
+        assert!(b.write_dynamic_with(&own, &[], (2, 2)).is_some());
+        assert_eq!(b.words.0[3][1], 2);
     }
 }

@@ -593,6 +593,27 @@
           ["unloadView", ["avakeyboard"]]
         ]
       }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_level_lost",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_level_lost"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_level_lost_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_level_lost"]],
+          ["do_ava_level_lost_ok", []]
+        ]
+      }
     }
   ]
 }

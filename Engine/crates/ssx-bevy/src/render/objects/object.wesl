@@ -15,6 +15,8 @@ import super::hook;
 import package::render::objects::hook_types::{SurfaceIn, Surface};
 @if(SSX_HOOK_SURFACE)
 import bevy_pbr::render::{mesh_view_bindings::globals, pbr_bindings};
+@if(SSX_HOOK_SURFACE)
+import package::render::hooks::guard;
 
 @if(SSX_LOCAL_LIGHTS)
 var<private> light: gl::GameLight;
@@ -84,10 +86,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         specular_map,
         object_sampler,
     );
-    pbr_input.material.base_color = hooked.base_color;
-    tex_n = hooked.normal_xy;
-    spec_map = hooked.specular;
-    emission = hooked.emission;
+    pbr_input.material.base_color = guard::texel4(pbr_input.material.base_color, hooked.base_color);
+    tex_n = guard::texel2(tex_n, hooked.normal_xy);
+    spec_map = guard::texel(spec_map, hooked.specular);
+    emission = guard::emission(emission, hooked.emission, light.misc.y);
 }
 
     let glow_mask = pbr_input.material.base_color.a;

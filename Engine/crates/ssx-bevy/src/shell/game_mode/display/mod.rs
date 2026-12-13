@@ -265,6 +265,12 @@ impl DisplayState {
     pub(super) fn writing(&self) -> bool {
         self.keeper.as_ref().is_some_and(keeper::Keeper::writing)
     }
+
+    pub(super) fn settle(&self) {
+        if let Some(keeper) = &self.keeper {
+            keeper.settle();
+        }
+    }
 }
 
 pub fn register(

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::assemble_glb;
-use super::write::Bin;
+use super::write::{Bin, Component, View};
 use crate::skeleton::RowMatrix;
 
 #[derive(Clone, Debug)]
@@ -34,9 +34,16 @@ pub struct WriteSkinned<'a> {
     pub joints: &'a [WriteJoint],
     pub parts: Vec<WritePart<'a>>,
     pub materials: Vec<WriteMaterial>,
+    pub animations: Vec<(&'a str, &'a crate::anim::Clip)>,
 }
 
 pub fn glb(model: &WriteSkinned<'_>) -> Result<Vec<u8>, String> {
+    if model.parts.is_empty() || model.joints.is_empty() {
+        return Err("no part or no joint to write".into());
+    }
+    if let Some(p) = model.parts.iter().find(|p| p.mesh.indices.len() < 3 || p.palette.is_empty()) {
+        return Err(format!("{}: no triangle or no joint", p.slot));
+    }
     let nj = model.joints.len();
     for (i, j) in model.joints.iter().enumerate() {
         if j.parent.is_some_and(|p| p >= i) {
@@ -80,12 +87,13 @@ pub fn glb(model: &WriteSkinned<'_>) -> Result<Vec<u8>, String> {
         }
         let mut prim = bin.primitive(m, p.material);
         let joints: Vec<u8> = p.joints.iter().flatten().flat_map(|j| j.to_le_bytes()).collect();
-        let ja = bin.push(&joints, n, "VEC4", 5123, false, json!({}));
-        let wa = bin.floats(p.weights.iter().flatten().copied(), n, "VEC4", json!({}));
+        let ja = bin.push(&joints, n, "VEC4", Component::U16, View::Vertices, json!({}));
+        let wa = bin.floats(p.weights.iter().flatten().copied(), n, "VEC4", View::Vertices, json!({}));
         prim["attributes"]["JOINTS_0"] = json!(ja);
         prim["attributes"]["WEIGHTS_0"] = json!(wa);
         meshes.push(json!({"name": p.slot, "primitives": [prim]}));
-        let ibm = bin.floats(p.inverse_binds.iter().flatten().flatten().copied(), p.palette.len(), "MAT4", json!({}));
+        let binds = p.inverse_binds.iter().flatten().flatten().copied();
+        let ibm = bin.floats(binds, p.palette.len(), "MAT4", View::Other, json!({}));
         skins.push(json!({"joints": p.palette, "inverseBindMatrices": ibm}));
         roots.push(nodes.len());
         nodes.push(json!({
@@ -94,6 +102,22 @@ pub fn glb(model: &WriteSkinned<'_>) -> Result<Vec<u8>, String> {
             "skin": skins.len() - 1,
             "extras": {"ava_slot": p.slot},
         }));
+    }
+    let mut animations = Vec::with_capacity(model.animations.len());
+    if !model.animations.is_empty() {
+        let mut by_name = std::collections::BTreeMap::new();
+        for (i, j) in model.joints.iter().enumerate() {
+            if by_name.insert(j.name.as_str(), i).is_some() {
+                return Err(format!("two joints are named {}", ssx_core::text::quoted(&j.name)));
+            }
+        }
+        for (k, (name, clip)) in model.animations.iter().enumerate() {
+            if model.animations[..k].iter().any(|(n, _)| n == name) {
+                return Err(format!("two clips are named {}", ssx_core::text::quoted(name)));
+            }
+            let animation = crate::anim::write::animation(&mut bin, &by_name, name, clip);
+            animations.push(animation.map_err(|e| format!("clip {}: {e}", ssx_core::text::quoted(name)))?);
+        }
     }
     let mut materials: Vec<Value> = Vec::new();
     for m in &model.materials {
@@ -123,6 +147,9 @@ pub fn glb(model: &WriteSkinned<'_>) -> Result<Vec<u8>, String> {
     });
     if !materials.is_empty() {
         root["materials"] = json!(materials);
+    }
+    if !animations.is_empty() {
+        root["animations"] = json!(animations);
     }
     let text = serde_json::to_vec(&root).map_err(|e| format!("writing the glTF JSON: {e}"))?;
     Ok(assemble_glb(&text, Some(&bin.data)))

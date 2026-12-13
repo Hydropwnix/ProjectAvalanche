@@ -213,10 +213,25 @@ struct Sources<'a> {
     camera: Vec3,
 }
 
+#[cfg(feature = "scripts")]
+fn bound_records(w: &ParticleState) -> usize {
+    w.spray.as_ref().map_or(0, |s| s.effects.len())
+        + w.bot_sprays.iter().map(|s| s.effects.len()).sum::<usize>()
+        + w.live_sprays.pool.iter().map(|s| s.spray.effects.len()).sum::<usize>()
+        + w.rider.as_ref().map_or(0, |r| r.slots.len())
+        + w.heli.as_ref().map_or(0, |r| r.slots.len())
+        + w.track.slots.len()
+        + w.trails.len()
+        + usize::from(w.sun.is_some())
+        + w.geotags.slots.len()
+        + w.tombstones.slots.len()
+}
+
 fn manager_update(
     w: &mut ParticleState,
     src: Sources,
     geotag_bursts: Option<ResMut<crate::render::geotags::GeotagBursts>>,
+    #[cfg(feature = "scripts")] scripts: Option<&mut super::scripted::ScriptEffects>,
     dt: f32,
 ) {
     let Sources { ride, rig, bots: bot_boards, heli, avalanche, big_root, camera: cam_pos } = src;
@@ -388,6 +403,32 @@ fn manager_update(
     let geotag_blend = crate::particles::inputs::default_blend(None, &track_inputs, weather.precipitation);
     let geotag_recs = w.geotags.records(ride.and_then(|r| r.session.geotags.as_ref()), &geotag_blend);
     let tombstone_recs = w.tombstones.records(ride.and_then(|r| r.session.tombstones.as_ref()), &geotag_blend, clock);
+    #[cfg(not(feature = "scripts"))]
+    let scripted_recs = Vec::new();
+    #[cfg(feature = "scripts")]
+    let scripted_recs = match (scripts, big_root) {
+        (Some(s), Some(root)) => {
+            let bound = bound_records(w);
+            let before = w.texture_names.len();
+            let cx = super::scripted::Loader {
+                root: &root.0,
+                defs: &mut w.defs,
+                names: &mut w.texture_names,
+                arena: &mut w.arena,
+            };
+            for line in w.scripted.converge(&s.wanted, cx, clock, bound) {
+                info!("particles: {line}");
+            }
+            load_new_textures(w, &root.0, before);
+            let graph = rig.map(|r| r.anim.posed().1);
+            let find = |name: &str| graph.and_then(|g| g.find(name));
+            let joints = joints.as_deref().map(|records| super::scripted::RiderJoints { records, find: &find });
+            let recs = w.scripted.records(joints, &geotag_blend);
+            s.states = w.scripted.states(&w.arena);
+            recs
+        }
+        _ => Vec::new(),
+    };
     let sun_rec = w.sun.as_ref().map(|sun| {
         let locator = JointRecord { s: Vec3::ONE, q: Quat::IDENTITY, p: cam_pos + sun.dir * SUN_DISTANCE };
         let (scale, rotation, position) = rider::compose(&locator, &sun.node);
@@ -408,6 +449,7 @@ fn manager_update(
         sun: sun_rec,
         geotags: geotag_recs,
         tombstones: tombstone_recs,
+        scripted: scripted_recs,
     };
     w.snapshots.push(&records, clock, point, weather, ride.map_or(0, |r| r.steps));
 }
@@ -469,6 +511,7 @@ pub(super) fn update(
     bot_boards: Option<Res<crate::ride::bots::Bots>>,
     geotag_bursts: Option<ResMut<crate::render::geotags::GeotagBursts>>,
     heli: Option<Res<crate::ride::helicopter::HeliVisual>>,
+    #[cfg(feature = "scripts")] mut scripts: Option<ResMut<super::scripted::ScriptEffects>>,
 ) {
     let Some(mut world) = world else { return };
     let world = &mut world.0;
@@ -512,6 +555,9 @@ pub(super) fn update(
     };
     let updated = match manager_dt(w, ride, time.delta_secs()) {
         Some(dt) => {
+            #[cfg(feature = "scripts")]
+            manager_update(w, src, geotag_bursts, scripts.as_deref_mut(), dt);
+            #[cfg(not(feature = "scripts"))]
             manager_update(w, src, geotag_bursts, dt);
             true
         }
@@ -635,6 +681,11 @@ fn step(
         let v = view.visibility(rec, inst);
         inst.apply_record(rec, clock, frame_dt, v, arena);
     }
+    #[cfg(feature = "scripts")]
+    for (inst, rec) in w.scripted.apply(&rec.scripted) {
+        let v = view.visibility(rec, inst);
+        inst.apply_record(rec, clock, frame_dt, v, arena);
+    }
     w.last_render_time = clock;
     w.frame = w.frame.wrapping_add(1);
     if lynx_dt > 0.0 {
@@ -672,6 +723,8 @@ fn step(
     if !rec.tombstones.is_empty() {
         instances.extend(w.tombstones.slots.iter_mut());
     }
+    #[cfg(feature = "scripts")]
+    instances.extend(w.scripted.instances());
     for inst in instances.iter_mut() {
         inst.update(&ctx, &mut w.rng, arena);
     }

@@ -17,6 +17,8 @@ const MAX_REFUSED_LINES: usize = 8;
 pub(in crate::script) struct LocalOut {
     pub running: Option<String>,
     pub end_round: Vec<EndRound>,
+    pub world: Vec<ssx_script::host::server::world::WorldOrder>,
+    pub withdrawn: Vec<String>,
 }
 
 pub(super) struct Local {
@@ -77,6 +79,7 @@ impl Worker {
         if let Some(c) = &self.catalog {
             lb.server.set_catalog(c.clone());
         }
+        lb.server.set_single_player();
         let n = p.scripts.len();
         if let Err(e) = lb.server.start(p) {
             for (problem, line) in super::outputs(&lb.server, &mut None, "scripts: local server") {
@@ -165,7 +168,12 @@ impl Worker {
             }
         };
         l.lb.carry_with(Some(&self.host));
-        let out = LocalOut { running: Some(l.package.clone()), end_round: orders.end_round };
+        let out = LocalOut {
+            running: Some(l.package.clone()),
+            end_round: orders.end_round,
+            world: orders.world,
+            withdrawn: orders.withdrawn,
+        };
         self.local = Some(l);
         Some(out)
     }

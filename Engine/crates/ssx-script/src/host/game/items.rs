@@ -81,6 +81,8 @@ pub struct RestockRequest {
     pub level: Option<i64>,
     pub slot: Option<i64>,
     pub rider: Option<ContentId>,
+    pub base: Option<ContentId>,
+    pub stats: Option<Vec<(i64, u8)>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,9 +133,8 @@ pub fn image_ref(package: &str, s: &str) -> Result<ImageRef, String> {
     match named {
         Named::Content(id) if id.kind() == Kind::Texture => Ok(ImageRef::Content(id)),
         Named::Live(LiveId::Generated { name, .. }) => Ok(ImageRef::Generated(name)),
-        Named::Live(LiveId::User { name, .. }) => {
-            let id =
-                UserId::new(package, ssx_content::user::FileKind::Image, &name).map_err(|e| format!("{s}: {e}"))?;
+        Named::Live(LiveId::User { kind, name, .. }) => {
+            let id = UserId::new(package, kind, &name).map_err(|e| format!("{s}: {e}"))?;
             Ok(ImageRef::User(id))
         }
         _ => Err(format!("{s}: not a texture, a user image or a generated image")),
@@ -172,6 +173,9 @@ pub fn stats_ok(stats: &[(i64, i64)]) -> Result<Vec<(i64, u8)>, String> {
 }
 
 pub fn restock_ok(requests: &[RestockRequest]) -> Result<(), String> {
+    if let Some(i) = requests.iter().position(|r| r.stats.is_some() && r.base.is_none()) {
+        return Err(format!("requests[{}]: stats are given with a base (the design they are made for)", i + 1));
+    }
     for k in 0..RESTOCK_KINDS {
         let n = requests.iter().filter(|r| r.kind == k).count();
         if n > RESTOCK_PER_KIND {

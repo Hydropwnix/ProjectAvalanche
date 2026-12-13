@@ -461,12 +461,8 @@ pub fn insert(world: &mut World, loaded: Loaded) {
         reserve.0 += lamps;
     }
     world.insert_resource(loaded);
-    let cam = std::env::var("SSX_BOT_CAM").ok().and_then(|v| {
-        let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-        (p.len() == 4).then(|| BotCam(p[0] as usize, Vec3::new(p[1], p[2], p[3])))
-    });
-    if let Some(cam) = cam {
-        world.insert_resource(cam);
+    if let Some((k, offset)) = world.get_resource::<crate::viewer_controls::ViewerCamera>().and_then(|v| v.bot) {
+        world.insert_resource(BotCam(k, offset));
     }
 }
 
@@ -874,6 +870,7 @@ pub(super) struct RacerSpawner<'w, 's> {
     foreground: ResMut<'w, Assets<ForegroundMaterial>>,
     characters: ResMut<'w, Assets<CharacterMaterial>>,
     ghosts: ResMut<'w, Assets<GhostMaterial>>,
+    ghost_hooks: ResMut<'w, crate::render::hooks::follow::FollowedHooks<GhostMaterial>>,
     bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
     light: Res<'w, GameLightAssets>,
@@ -914,7 +911,8 @@ impl RacerSpawner<'_, '_> {
             let ldr = self.post.is_some();
             let normal = h.normal_handle(&mut self.images);
             let g = GhostFrame::new(Vec4::from_array(ssx_assets::ghosts::tint_rgba(b.tint)), &mut self.buffers);
-            let material = self.ghosts.add(GhostMaterial { params: h.params(ldr), normal, frame: g.handle(), ldr });
+            let material = self.ghosts.add(h.material(normal, g.handle(), ldr));
+            self.ghost_hooks.add(&format!("hologram racer {}", b.name), &h.hook, vec![material.id()]);
             ghost = Some(g);
             for (k, parts) in h.model.lod_parts.iter().enumerate() {
                 let lod = commands
@@ -1216,6 +1214,14 @@ impl Bots {
             out.push(RacerLabel { bot: i, position: at.p, alpha: v.alpha });
         }
         out
+    }
+
+    #[cfg(feature = "scripts")]
+    pub(crate) fn drawn_racer(&self, race: &ssx_physics::session::bots::BotRace, bot: usize) -> bool {
+        self.list.iter().enumerate().any(|(k, v)| {
+            v.as_ref().is_some_and(|v| v.alpha > RACER_ALPHA_DRAWN_ABOVE)
+                && race.request_racer(k).is_some_and(|(i, b)| i == bot && b.entry.is_some())
+        })
     }
 }
 

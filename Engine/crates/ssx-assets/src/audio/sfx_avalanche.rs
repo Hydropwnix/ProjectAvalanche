@@ -1,6 +1,5 @@
 use crate::sfx::SfxEngine;
 use crate::sfx_aems::CsisHandle;
-use crate::sfx_game::tuning;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AvalancheMsg {
@@ -95,9 +94,10 @@ impl AvalancheSounds {
         if self.position == [0.0; 3] || m.position != [0.0; 3] {
             self.position = m.position;
         }
-        self.size = percent(m.mass, tuning::AVALANCHE_MASS);
+        let (full_mass, full_speed) = sfx.tuning.avalanche();
+        self.size = percent(m.mass, full_mass);
         sfx.set_global("Avalanche_Size", self.size);
-        self.speed = percent(m.speed, tuning::AVALANCHE_SPEED);
+        self.speed = percent(m.speed, full_speed);
         sfx.set_global("Avalanche_Speed", self.speed);
         let q = m.orientation;
         self.orientation = q;
@@ -117,20 +117,13 @@ impl AvalancheSounds {
         }
     }
 
-    pub fn emitters3d(&self) -> [crate::sfx_dsp::sound3d::Emitter; 5] {
+    pub fn emitters3d(&self, table: &crate::sfx_dsp::sound3d::EmitterTable) -> [crate::sfx_dsp::sound3d::Emitter; 5] {
         let e = &self.emitters;
-        let buses = [
-            "Avalanche_Center_BUS",
-            "Avalanche_Front_Left_BUS",
-            "Avalanche_Front_Right_BUS",
-            "Avalanche_Rear_Left_BUS",
-            "Avalanche_Rear_Right_BUS",
-        ];
         let pos = [e.center, e.corners[0], e.corners[1], e.corners[2], e.corners[3]];
         let q = self.orientation;
         std::array::from_fn(|i| crate::sfx_dsp::sound3d::Emitter {
-            bus: buses[i],
-            settings: crate::sfx_dsp::sound3d::AVALANCHE,
+            bus: crate::sfx_dsp::sound3d::AVALANCHE_BUSES[i],
+            settings: table.avalanche[i],
             base: pos[i],
             rotation: q,
             velocity: e.velocity,
@@ -159,8 +152,8 @@ mod tests {
         assert!((x[0]).abs() < 1e-6 && (x[2] + 2.0).abs() < 1e-6);
         let z = rotate(q, [0.0, 0.0, 3.0]);
         assert!((z[0] - 3.0).abs() < 1e-6 && z[2].abs() < 1e-6);
-        assert_eq!(percent(80.0, tuning::AVALANCHE_MASS), 50);
-        assert_eq!(percent(500.0, tuning::AVALANCHE_MASS), 100);
-        assert_eq!(percent(0.5, tuning::AVALANCHE_SPEED), 25);
+        assert_eq!(percent(80.0, 160.0), 50);
+        assert_eq!(percent(500.0, 160.0), 100);
+        assert_eq!(percent(0.5, 2.0), 25);
     }
 }

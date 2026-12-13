@@ -256,3 +256,51 @@ fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
     let v = clamp(sqrt(lin) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(to_linear(v), 1.0);
 }
+
+struct AsIs {
+    backdrop: vec4<f32>,
+}
+
+@group(0) @binding(8) var<uniform> as_is: AsIs;
+@group(0) @binding(9) var white_tex: texture_2d<f32>;
+@group(0) @binding(10) var through_tex: texture_2d<f32>;
+@group(0) @binding(11) var picture_tex: texture_2d<f32>;
+
+@fragment
+fn fs_through(in: FullOut) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(floor(in.position.xy));
+    let l = textureLoad(src, p, 0).rgb;
+    let w = textureLoad(white_tex, p, 0).rgb;
+    return vec4<f32>((w * w - l * l) / as_is.backdrop.y, 1.0);
+}
+
+fn graded(base: vec3<f32>, bloom: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    var lin = base * base;
+    if (u.bloom.z != 0.0) {
+        lin += bloom * bloom * u.bloom.y;
+    }
+    let g = sqrt(lin);
+    let l = textureSampleLevel(lut, linear_clamp, g * (31.0 / 32.0) + 1.0 / 64.0, 0.0).rgb;
+    lin = l * l;
+    if (u.vignette.w != 0.0) {
+        let d = uv - vec2<f32>(0.5);
+        let t = saturate((sqrt(dot(d, d)) - u.bounds.x) / (u.bounds.y - u.bounds.x));
+        lin = mix(lin, u.vignette.rgb, t * t * (3.0 - 2.0 * t));
+    }
+    let v = clamp(sqrt(lin) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    return to_linear(v);
+}
+
+@fragment
+fn fs_composite_as_is(in: FullOut) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(floor(in.position.xy));
+    var bloom = vec3<f32>(0.0);
+    if (u.bloom.z != 0.0) {
+        bloom = textureSampleLevel(bloom_tex, linear_clamp, in.uv, 0.0).rgb;
+    }
+    let layer = graded(textureLoad(src, p, 0).rgb, bloom, in.uv);
+    let black = graded(vec3<f32>(0.0), vec3<f32>(0.0), in.uv);
+    let through = textureLoad(through_tex, p, 0).rgb;
+    let picture = to_linear(clamp(textureLoad(picture_tex, p, 0).rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
+    return vec4<f32>(clamp(layer + through * (picture - black), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}

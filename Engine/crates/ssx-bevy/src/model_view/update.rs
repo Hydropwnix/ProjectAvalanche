@@ -57,13 +57,13 @@ pub(super) fn update_views(mut f: Frame) {
     {
         match views.root() {
             Ok(root) => {
-                let task = Some(views.spawn_load(&root, &r.spec));
+                let task = Some(views.spawn_load(&root, &r.job));
                 let render = Some((r.id, r.size));
-                let (owner, spec, serial) = (r.owner, r.spec, r.id.0);
+                let (owner, job, serial) = (r.owner, r.job, r.id.0);
                 let slot = Slot {
                     owner,
                     serial,
-                    spec,
+                    job,
                     task,
                     scene: None,
                     previous: None,
@@ -94,7 +94,7 @@ pub(super) fn update_views(mut f: Frame) {
                 lost.despawn(&mut f.commands);
             }
             if s.task.is_none() {
-                s.task = views.root().ok().map(|root| views.spawn_load(&root, &s.spec));
+                s.task = views.root().ok().map(|root| views.spawn_load(&root, &s.job));
             }
         }
         let drawn =
@@ -131,9 +131,9 @@ pub(super) fn update_views(mut f: Frame) {
                 Ok((l, size, _)) => {
                     let c = l.cost;
                     info!(
-                        "model view {k}: {:?} loaded in {:.2} s ({} triangles, {} bytes of meshes, {} of textures, lit by \
+                        "model view {k}: {} loaded in {:.2} s ({} triangles, {} bytes of meshes, {} of textures, lit by \
                          {}){}",
-                        s.spec.subject,
+                        s.job,
                         l.seconds,
                         c.triangles,
                         c.mesh_bytes,
@@ -141,6 +141,10 @@ pub(super) fn update_views(mut f: Frame) {
                         l.light.name,
                         if l.notes.is_empty() { String::new() } else { format!("; {}", l.notes.join("; ")) }
                     );
+                    if let Some((id, _)) = s.render {
+                        views.keep_reads(id, l.reads.clone());
+                        views.keep_load(id, super::preview::LoadReport::of(&l));
+                    }
                     let Some(shared) = views.shared.as_ref() else { continue };
                     s.failed = None;
                     s.scene = Some(spawn(&mut f.commands, &mut f.assets, shared, k, l, size));
@@ -190,8 +194,13 @@ pub(super) fn update_views(mut f: Frame) {
                     scene.settling = true;
                 }
             }
+            let pending = scene.materials.iter().filter_map(|id| f.assets.characters.get(*id)).any(hook_pending)
+                || scene.objects.iter().filter_map(|id| f.assets.objects.get(*id)).any(hook_pending);
+            if parts.hooks_pending != pending {
+                parts.hooks_pending = pending;
+            }
             if camera.is_active {
-                scene.count_ready(f.board.ready(scene.camera, scene.serial));
+                scene.count_ready(!pending && f.board.ready(scene.camera, scene.serial));
                 if scene.ready_frames >= super::scene::READY_FRAMES {
                     scene.settling = false;
                 }
@@ -200,12 +209,12 @@ pub(super) fn update_views(mut f: Frame) {
             // or size or one of its materials changed, a part draws a package's hook, whose picture may change with
             // the time); a still subject under an unchanged camera keeps the picture its target holds. The console
             // had no model view.
-            let looping = scene.clip.is_some() && matches!(s.spec.clip.as_ref().map(|c| c.mode), Some(ClipMode::Loop));
+            let looping = scene.clip.is_some() && matches!(s.job.clip().map(|c| c.mode), Some(ClipMode::Loop));
             let hooked = scene.materials.iter().any(|id| {
                 let m = f.assets.characters.get(*id);
                 m.and_then(|m| m.extension.hook).is_some_and(|h| h != template)
             });
-            let now_as = (s.spec.orbit, scene.size);
+            let now_as = (*s.job.orbit(), scene.size);
             if scene.current() && scene.drawn_as.is_some_and(|d| d != now_as) {
                 scene.ready_frames = 0;
                 scene.serial += 1;
@@ -220,7 +229,7 @@ pub(super) fn update_views(mut f: Frame) {
                 camera.is_active = active;
             }
             let aspect = scene.size.x as f32 / scene.size.y.max(1) as f32;
-            let (eye, turn, p) = orbit(scene.bounds, &s.spec.orbit, aspect);
+            let (eye, turn, p) = orbit(scene.bounds, s.job.orbit(), aspect);
             *projection = Projection::Perspective(p);
             if let Ok(mut t) = f.transforms.get_mut(scene.camera) {
                 *t = eye;
@@ -228,15 +237,24 @@ pub(super) fn update_views(mut f: Frame) {
             if let Ok(mut t) = f.transforms.get_mut(scene.root) {
                 *t = turn;
             }
-            if let (Some(rig), Some(clip)) = (&scene.rig, &scene.clip) {
+            if let Some(rig) = &mut scene.rig {
                 let seconds = (now - s.clock) as f32;
-                let frame = match s.spec.clip.as_ref().map(|c| c.mode) {
-                    Some(ClipMode::Hold { seconds }) => clip.frame_at(seconds, false),
-                    _ => clip.frame_at(seconds, true),
-                };
-                scene.pose.clone_from(&rig.bind);
-                clip.sample_into(frame, &mut scene.pose);
-                for (&e, r) in scene.nodes.iter().zip(world_records(&rig.graph, &scene.pose, Vec3::ZERO)) {
+                let mode = s.job.clip().map_or(ClipMode::Loop, |c| c.mode);
+                let clip = scene.clip.as_ref().map(|c| (c, mode));
+                match (&mut rig.pass, clip) {
+                    (Some(pass), clip) => pass.records((&rig.graph, &rig.bind), clip, seconds, &mut scene.records),
+                    (None, Some((clip, mode))) => {
+                        let frame = match mode {
+                            ClipMode::Hold { seconds } => clip.frame_at(seconds, false),
+                            ClipMode::Loop => clip.frame_at(seconds, true),
+                        };
+                        scene.pose.clone_from(&rig.bind);
+                        clip.sample_into(frame, &mut scene.pose);
+                        scene.records = world_records(&rig.graph, &scene.pose, Vec3::ZERO);
+                    }
+                    (None, None) => scene.records.clear(),
+                }
+                for (&e, r) in scene.nodes.iter().zip(&scene.records) {
                     if let Ok(mut t) = f.transforms.get_mut(e) {
                         *t = Transform { translation: r.p, rotation: r.q, scale: r.s };
                     }
@@ -266,13 +284,23 @@ pub(super) fn update_views(mut f: Frame) {
         })
         .collect();
     if let Some(mut images) = f.shown
-        && images.0 != shown
+        && images.0.get(..MAX_VIEWS) != Some(&shown[..])
     {
-        images.0 = shown;
+        if images.0.len() < MAX_VIEWS {
+            images.0.resize(MAX_VIEWS, None);
+        }
+        images.0[..MAX_VIEWS].clone_from_slice(&shown);
     }
     if !views.busy() {
         views.shared = None;
     }
+}
+
+fn hook_pending<M: crate::render::hooks::runtime::HookedMaterial>(m: &M) -> bool {
+    m.hook_wanted().is_some_and(|(hash, key)| {
+        let drawn = crate::render::hooks::runtime::drawn(*hash, key);
+        m.hook_drawn() != (drawn, drawn.map_or(0, crate::render::hooks::runtime::epoch))
+    })
 }
 
 fn within(wanted: UVec2, room: u64) -> UVec2 {

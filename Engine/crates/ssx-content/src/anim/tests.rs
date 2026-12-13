@@ -133,7 +133,22 @@ fn hostile_clips_are_refused_with_the_channel_and_field() {
         ),
         (vec![track("Spine", Path::Rotation, vec![0.0, f32::NAN], q(2))], "not a finite number"),
         (
-            vec![track("Hips", Path::Rotation, vec![0.0, 1.0], vec![0.0, 0.0, 0.0, f32::INFINITY, 0.0, 0.0, 0.0, 1.0])],
+            vec![JointTrack {
+                keys: Keys {
+                    interpolation: Interpolation::CubicSpline,
+                    times: vec![0.0, 1.0],
+                    values: [
+                        [0.0; 4],
+                        [0.0, 0.0, 0.0, f32::INFINITY],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0, 0.0, 0.0, 1.0],
+                        [0.0; 4],
+                    ]
+                    .concat(),
+                },
+                ..track("Hips", Path::Rotation, Vec::new(), Vec::new())
+            }],
             "not a finite number",
         ),
     ];
@@ -237,4 +252,111 @@ fn the_hash_follows_every_value_and_no_order() {
     let mut moved = b.clone();
     moved.keys.values[1] = f32::from_bits(1.0f32.to_bits() + 1);
     assert_ne!(sim_hash(&c(vec![a.clone(), b], false)), sim_hash(&c(vec![a, moved], false)));
+}
+
+#[test]
+fn a_skinned_model_carries_its_clips_as_animations() {
+    use crate::model::write_skinned::{WritePart, WriteSkinned, glb as skinned};
+    let mesh = crate::model::Mesh {
+        name: "part".into(),
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        normals: Some(vec![[0.0, 0.0, 1.0]; 3]),
+        indices: vec![0, 1, 2],
+        ..crate::model::Mesh::default()
+    };
+    let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+    let weights = [[1.0, 0.0, 0.0, 0.0]; 3];
+    let part = || WritePart {
+        slot: "jackets",
+        mesh: &mesh,
+        material: None,
+        palette: vec![0, 1],
+        inverse_binds: vec![identity, identity],
+        joints: std::borrow::Cow::Owned(vec![[1, 0, 0, 0]; 3]),
+        weights: &weights,
+    };
+    let joints = [joint("Hips", None), joint("Spine", Some(0))];
+    let spin = Clip {
+        joints: vec![track("Spine", Path::Rotation, vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0])],
+        floats: Vec::new(),
+        additive: false,
+        duration: 1.0,
+    };
+    let lift = Clip {
+        joints: vec![track("Hips", Path::Translation, vec![0.0, 0.5], vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0])],
+        ..spin.clone()
+    };
+    let with = |joints: &[crate::model::write_skinned::WriteJoint], animations| {
+        skinned(&WriteSkinned { joints, parts: vec![part()], materials: Vec::new(), animations })
+    };
+    let bytes = with(&joints, vec![("spin", &spin), ("lift", &lift)]).expect("written");
+    let v = crate::model::validate::validate_glb(&bytes);
+    assert!(v.is_valid(), "{:?}", v.problems);
+    let model = crate::model::decode_file("rider.glb", &bytes, &(), &crate::model::Limits::skinned()).expect("read");
+    assert_eq!((model.skins.len(), model.skins[0].joints.len()), (1, 2));
+    for (name, clip) in [("spin", &spin), ("lift", &lift)] {
+        let back = gltf::read_gltf("rider.glb", &bytes, &(), Some(name)).expect("the clip");
+        assert_eq!(back.len(), 1);
+        assert_eq!(
+            (&back[0].joint, back[0].path, &back[0].keys),
+            (&clip.joints[0].joint, clip.joints[0].path, &clip.joints[0].keys)
+        );
+    }
+    let stray = Clip { joints: vec![track("Tail", Path::Scale, vec![0.0], vec![1.0, 1.0, 1.0])], ..spin.clone() };
+    assert!(with(&joints, vec![("tail", &stray)]).unwrap_err().contains("no joint node \"Tail\""));
+    assert!(with(&joints, vec![("spin", &spin), ("spin", &lift)]).unwrap_err().contains("two clips are named"));
+    let twins = [joint("Hips", None), joint("Hips", Some(0))];
+    assert!(with(&twins, vec![("spin", &spin)]).unwrap_err().contains("two joints are named"));
+    assert!(with(&twins, Vec::new()).is_ok(), "without clips the names are not read");
+}
+
+fn rotation_gap(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let dot: f32 = (0..4).map(|i| a[i] * b[i]).sum();
+    let s = if dot < 0.0 { -1.0 } else { 1.0 };
+    (0..4).map(|i| (a[i] - s * b[i]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn stored_rotation_keys_are_written_as_a_cubic_that_blends_as_the_game() {
+    let s = 0.5f32.sqrt();
+    let three = [[0.0, 0.0, 0.0, 1.03], [0.0, 0.97 * s, 0.0, -0.97 * s], [0.0, 0.0, 0.94, 0.0]];
+    let perpendicular = [[0.0, 0.0, 0.0, 1.05], [1.02, 0.0, 0.0, 0.0]];
+    let cases: [(&[[f32; 4]], Vec<f32>); 3] =
+        [(&three, vec![0.0, 0.1, 0.35]), (&three[..2], vec![0.25, 0.3]), (&perpendicular, vec![0.0, 1.0 / 60.0])];
+    let mut worst = 0.0f32;
+    for (keys, times) in cases {
+        let t = track("Spine", Path::Rotation, times.clone(), keys.iter().flatten().copied().collect());
+        let clip =
+            Clip { joints: vec![t.clone()], floats: Vec::new(), additive: false, duration: times[times.len() - 1] };
+        let back = read(GLTF, Some(glb_of(vec![t]))).expect("the written clip reads");
+        assert_eq!(back.joints[0].keys.interpolation, Interpolation::CubicSpline);
+        assert_eq!(back.joints[0].keys, write::written(&clip).expect("written").joints[0].keys, "read back as written");
+        for v in back.joints[0].keys.values.as_chunks::<12>().0.iter().map(|k| &k[4..8]) {
+            let len = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            assert!((len - 1.0).abs() < 1e-6, "a value of length {len}");
+        }
+        for k in 0..keys.len() - 1 {
+            for u in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let at = (times[k + 1] - times[k]).mul_add(u, times[k]);
+                let game = sample::nlerp(keys[k], keys[k + 1], u);
+                let gap = rotation_gap(back.joint_at(0, at), game);
+                assert!(gap < 1e-6, "segment {k} u {u}: {gap}");
+                worst = worst.max(gap);
+            }
+        }
+    }
+    ssx_core::println!("largest |port − nlerp of the stored keys|: {worst:e}");
+    let unit = track("Spine", Path::Rotation, vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]);
+    let back = read(GLTF, Some(glb_of(vec![unit.clone()]))).expect("reads");
+    assert_eq!(back.joints[0].keys, unit.keys, "unit keys stay linear, as they are");
+    let mut step = track("Spine", Path::Rotation, vec![0.0, 1.0], three[..2].iter().flatten().copied().collect());
+    step.keys.interpolation = Interpolation::Step;
+    let back = read(GLTF, Some(glb_of(vec![step]))).expect("reads");
+    for v in back.joints[0].keys.values.as_chunks::<4>().0 {
+        assert!((v.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs() < 1e-6, "{v:?}");
+    }
+    let zero = track("Spine", Path::Rotation, vec![0.0, 1.0], vec![0.0, 0.0, 0.0, 1.03, 0.0, 0.0, 0.0, 0.0]);
+    let clip = Clip { joints: vec![zero], floats: Vec::new(), additive: false, duration: 1.0 };
+    let err = write::glb(&[joint("Hips", None), joint("Spine", Some(0))], "x", &clip).unwrap_err();
+    assert!(err.contains("key 1: a rotation of length 0"), "{err}");
 }

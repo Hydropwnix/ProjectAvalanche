@@ -24,6 +24,7 @@ pub const SERVER_EVENTS: &[&str] = &[
     "onResourceStateChange",
     "onPlayerResourceStart",
     "onShutdown",
+    "onWorldOrder",
 ];
 pub const CLIENT_EVENTS: &[&str] = &[
     "onClientResourceStart",
@@ -44,7 +45,13 @@ pub const CLIENT_EVENTS: &[&str] = &[
     "onClientMovieCall",
     "onClientMovieResult",
     "onClientAnchorChange",
+    "onClientScreenOpened",
     "onClientAction",
+    "onClientTrickUpdate",
+    "onClientComboEnd",
+    "onClientPlacementInput",
+    "onClientHintClosed",
+    "onClientMovieEnd",
 ];
 
 pub struct HostEvent {
@@ -59,12 +66,20 @@ const fn arg(name: &'static str, ty: crate::api::Ty) -> crate::api::Param {
 }
 
 pub fn host_event(name: &str, side: crate::host::Side, api: u32) -> Option<&'static HostEvent> {
-    HOST_EVENTS.iter().find(|e| e.name == name && e.side.has(side) && e.api <= api)
+    HOST_EVENTS.iter().filter(|e| e.name == name && e.side.has(side) && e.api <= api).max_by_key(|e| e.api)
+}
+
+pub fn host_events_at(side: crate::host::Side, api: u32) -> impl Iterator<Item = &'static HostEvent> {
+    HOST_EVENTS.iter().filter(move |e| e.side.has(side) && e.api <= api).filter(move |e| {
+        host_event(e.name, side, api).is_some_and(|latest| (latest.name, latest.api) == (e.name, e.api))
+    })
 }
 
 pub const HOST_EVENTS: &[HostEvent] = {
     use crate::api::{Sides, Ty};
+    use crate::host::game::screen::{InputKind, MAX_INPUT_DELTA, PointerButton};
     const KEY: Ty = Ty::Enum(super::game::keys::BINDABLE);
+    const KEY_2: Ty = Ty::Enum(super::game::keys::BINDABLE_2);
     const JOIN: Ty = Ty::Int { min: 1, max: 1 << 53 };
     &[
         HostEvent { name: "onResourceStart", side: Sides::Server, api: 1, params: &[] },
@@ -166,6 +181,18 @@ pub const HOST_EVENTS: &[HostEvent] = {
             api: 1,
             params: &[arg("roundEndSecs", Ty::Int { min: 0, max: 600 })],
         },
+        HostEvent {
+            name: "onWorldOrder",
+            side: Sides::Server,
+            api: 1,
+            params: &[
+                arg("call", Ty::Enum(super::server::world::WORLD_CALLS)),
+                arg("player", Ty::Opt(&Ty::Element)),
+                arg("instance", Ty::Opt(&Ty::Element)),
+                arg("done", Ty::Bool),
+                arg("reason", Ty::Opt(&Ty::Str { max: 256 })),
+            ],
+        },
         HostEvent { name: "onClientResourceStart", side: Sides::Client, api: 1, params: &[] },
         HostEvent { name: "onClientResourceStop", side: Sides::Client, api: 1, params: &[] },
         HostEvent {
@@ -180,6 +207,12 @@ pub const HOST_EVENTS: &[HostEvent] = {
             side: Sides::Client,
             api: 1,
             params: &[arg("key", KEY), arg("down", Ty::Bool)],
+        },
+        HostEvent {
+            name: "onClientKey",
+            side: Sides::Client,
+            api: 2,
+            params: &[arg("key", KEY_2), arg("down", Ty::Bool)],
         },
         HostEvent {
             name: "onClientRiderLand",
@@ -274,10 +307,67 @@ pub const HOST_EVENTS: &[HostEvent] = {
             ],
         },
         HostEvent {
+            name: "onClientScreenOpened",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("id", Ty::Int { min: 1, max: 1 << 53 }),
+                arg("ok", Ty::Bool),
+                arg("reason", Ty::Opt(&Ty::Str { max: 256 })),
+            ],
+        },
+        HostEvent {
             name: "onClientAction",
             side: Sides::Client,
             api: 2,
             params: &[arg("action", Ty::Str { max: 64 }), arg("down", Ty::Bool)],
+        },
+        HostEvent {
+            name: "onClientTrickUpdate",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("name", Ty::Str { max: 128 }),
+                arg("tier", Ty::Int { min: 0, max: 3 }),
+                arg("points", Ty::Number { min: -1.0e12, max: 1.0e12 }),
+                arg("combo", Ty::Int { min: 0, max: 1 << 20 }),
+            ],
+        },
+        HostEvent {
+            name: "onClientComboEnd",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("success", Ty::Bool),
+                arg("trickPoints", Ty::Number { min: -1.0e12, max: 1.0e12 }),
+                arg("bonusPoints", Ty::Number { min: -1.0e12, max: 1.0e12 }),
+                arg("totalPoints", Ty::Number { min: -1.0e12, max: 1.0e12 }),
+                arg("combo", Ty::Int { min: 0, max: 1 << 20 }),
+            ],
+        },
+        HostEvent {
+            name: "onClientPlacementInput",
+            side: Sides::Client,
+            api: 2,
+            params: &[
+                arg("id", Ty::Int { min: 1, max: 1 << 53 }),
+                arg("dx", Ty::Number { min: -MAX_INPUT_DELTA, max: MAX_INPUT_DELTA }),
+                arg("dy", Ty::Number { min: -MAX_INPUT_DELTA, max: MAX_INPUT_DELTA }),
+                arg("kind", Ty::Enum(InputKind::NAMES)),
+                arg("button", Ty::Opt(&Ty::Enum(PointerButton::NAMES))),
+            ],
+        },
+        HostEvent {
+            name: "onClientHintClosed",
+            side: Sides::Client,
+            api: 2,
+            params: &[arg("id", Ty::Int { min: 1, max: 1 << 53 })],
+        },
+        HostEvent {
+            name: "onClientMovieEnd",
+            side: Sides::Client,
+            api: 2,
+            params: &[arg("id", Ty::Int { min: 1, max: 1 << 53 }), arg("reason", Ty::Opt(&Ty::Str { max: 256 }))],
         },
     ]
 };

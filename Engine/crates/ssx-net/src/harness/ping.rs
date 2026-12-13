@@ -52,9 +52,10 @@ pub fn run_pings(one_way: Duration, settle: Duration, seconds: Duration) -> Resu
     })? {
         return Err("the two riders did not get ready".into());
     }
-    let start = std::time::Instant::now();
+    let start = peers.now();
     run(&mut peers, &mut none, true, seconds, |p| {
-        watch(p, &mut o, start.elapsed() >= settle);
+        let settled = p.now().duration_since(start) >= settle;
+        watch(p, &mut o, settled);
         false
     })?;
     Ok(o)

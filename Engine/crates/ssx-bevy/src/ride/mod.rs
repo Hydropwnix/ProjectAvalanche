@@ -14,7 +14,8 @@ use crate::rider::skin::LoadedRider;
 use crate::rider::visual::{self as rider_visual, LoadedBoard};
 pub use clock::PausedFrames;
 use clock::{fixed_step, frame_step, place_rider, report};
-use controls::{PadLock, latch_frame, latch_frame_end, viewer_key_presses};
+pub(crate) use controls::viewer_key_presses;
+use controls::{PadLock, latch_frame, latch_frame_end};
 use draw::{
     animate_rider, draw_rail_debug, hide_viewer_hud, light_gear, outro_fade, screen_effects, shade_rider,
     spawn_outro_fade, terrain_ripple, toggle_viewer_hud, world_render,
@@ -36,6 +37,8 @@ mod pad_script;
 mod ride_trace;
 pub mod rumble;
 mod scripted;
+pub(crate) mod sim_clock;
+mod sim_id;
 mod start;
 mod step;
 mod strip;
@@ -45,6 +48,7 @@ mod workers;
 pub use draw::TerrainRipple;
 pub use pad_script::{PadScript, RideTest};
 pub use ride_trace::RideTraceFile;
+pub use sim_id::ResultSimId;
 
 const TRIGGER_THRESHOLD: f32 = 0.5;
 const L2_HOLD_MIN: f32 = 0.2;
@@ -85,9 +89,10 @@ pub struct RideSetup {
     pub own_ghost: Option<(usize, Option<ssx_assets::ghosts::GhostReplay>)>,
     pub live: Option<live::LiveRules>,
     pub game_mode: Option<i64>,
-    pub sim_content_id: Option<String>,
+    pub sim_content_id: ResultSimId,
     pub rewind_rings: Option<ssx_physics::session::RewindRings>,
     pub map: Option<MapRide>,
+    pub viewer: crate::viewer_controls::ViewerRide,
 }
 
 #[derive(Clone, Debug)]
@@ -302,12 +307,15 @@ pub struct OutroRun {
 #[derive(Resource)]
 pub struct Ride {
     world: std::sync::Arc<PhysicsWorld>,
+    pub camera_presets: crate::camera::graph::CameraPresets,
+    pub viewer_camera_type: Option<i32>,
     scripts_task: Option<bevy::tasks::Task<std::thread::Result<ssx_physics::session::ScriptsBuild>>>,
     spawn: (Vec3, Vec3),
     pub intro: Option<std::sync::Arc<ssx_physics::nis::IntroAssets>>,
     intro_short: Option<std::sync::Arc<ssx_physics::nis::IntroAssets>>,
+    placed: Option<(Vec3, Vec3)>,
     big_root: std::path::PathBuf,
-    sim_content_id: Option<String>,
+    sim_content_id: ResultSimId,
     pub map: Option<MapRide>,
     intro_graph: bool,
     pub cabin_seen: Option<usize>,
@@ -384,7 +392,6 @@ pub struct Ride {
     course_logged: usize,
     course_clock: scripted::CourseClock,
     flare_pushes: usize,
-    viewer_keys: bool,
     a_lock: PadLock,
     latch: latch::PadLatch,
     flush_latch: bool,
@@ -417,7 +424,7 @@ impl Ride {
     }
 
     pub fn sim_content_id(&self) -> Option<&str> {
-        self.sim_content_id.as_deref()
+        self.sim_content_id.id()
     }
 
     pub fn big_root(&self) -> &std::path::Path {
@@ -599,7 +606,8 @@ pub fn prepare(
     let board = setup.board.take();
     let mut body = setup.rider.take();
     let (load_secs, spawn, fly) = (setup.load_secs, setup.spawn, setup.fly_camera);
-    let mut ride = Ride::new(setup).context("no ground within 100 m below the spawn point")?;
+    let camera_presets = crate::camera::chase::load_presets(big_root)?;
+    let mut ride = Ride::new(setup, camera_presets).context("no ground within 100 m below the spawn point")?;
     let loadout = &ride.loadout;
     if let Some(b) = body.as_mut().filter(|_| *loadout != ssx_assets::character::Loadout::default()) {
         match b.dress(loadout) {
@@ -637,11 +645,13 @@ pub fn prepare(
     if let Some(name) = drop_postfx.as_ref().filter(|n| !presets.contains(n)) {
         presets.push(name.clone());
     }
-    let goggles = ride.world.survival.goggles_preset.as_ref().map(|(_, state)| state);
+    let goggles = ride.world.survival.goggles_preset.as_ref().map(|p| &p.state);
     let (layers, topogrid) = match ssx_assets::postfx::LevelPresets::load(big_root, &presets) {
         Ok(p) => {
             let layers = crate::render::post::layers::load(&p);
-            ride.session.postfx = ssx_assets::postfx_state::PostFxService::new(layers.scene().layer_table());
+            let scene = layers.scene();
+            ride.session.postfx =
+                ssx_assets::postfx_state::PostFxService::new(scene.layers.clone(), scene.layer_table());
             if let Some(name) = drop_postfx.as_deref()
                 && ride.session.postfx.request(name, 0.0, 1.0).is_none()
             {
@@ -717,7 +727,12 @@ pub fn insert(world: &mut World, r: RideLoad) -> anyhow::Result<()> {
         info!("{}", scene.summary());
         world.insert_resource(scene);
     }
-    if let Some(noise) = r.noise {
+    let viewer = world.get_resource::<crate::viewer_controls::ViewerCamera>().copied().unwrap_or_default();
+    if let Some(mut noise) = r.noise {
+        if viewer.noise_off {
+            info!("chase camera: the normal camera's noise layers are off (SSX_CAMERA_NOISE=off)");
+            noise.normal_layers = false;
+        }
         world.insert_resource(noise);
     }
     world.insert_resource(GearHud::default());
@@ -727,7 +742,9 @@ pub fn insert(world: &mut World, r: RideLoad) -> anyhow::Result<()> {
     }
     let (load_secs, spawn) = (r.load_secs, r.spawn);
     info!("Ride: physics world built in {load_secs:.2}s; spawn {:.1} heading {:.2}", spawn.0, spawn.1);
-    world.insert_resource(r.ride);
+    let mut ride = r.ride;
+    ride.viewer_camera_type = viewer.camera_type;
+    world.insert_resource(ride);
     world.insert_resource(RiderLabel(r.label));
     world.insert_resource(if r.fly { CameraMode::Fly } else { CameraMode::Chase });
     rider_visual::insert(world, r.board, r.body);
@@ -758,7 +775,6 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(
             Update,
             (
-                viewer_key_presses,
                 frame_step.in_set(RideStepSet),
                 place_rider,
                 crate::render::avalanche::update,
@@ -767,7 +783,6 @@ pub fn register(app: &mut App, hud: bool) {
                 light_gear,
                 terrain_ripple,
                 screen_effects,
-                crate::camera::chase::toggle,
                 crate::camera::chase::follow,
                 report,
             )
@@ -775,12 +790,15 @@ pub fn register(app: &mut App, hud: bool) {
                 .run_if(riding),
         )
         .add_systems(RunFixedMainLoop, latch_frame.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop).run_if(riding))
+        .add_systems(Update, sim_clock::draw_with_ride.after(place_rider).run_if(riding))
         .add_systems(PostUpdate, latch_frame_end.run_if(riding))
         .add_systems(Update, draw_rail_debug.after(place_rider).run_if(riding))
         .add_systems(Update, strip::capture.after(report).run_if(riding))
         .add_systems(Update, world_render.after(place_rider))
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
-        .add_systems(Update, outro_fade.after(place_rider).run_if(riding));
+        .add_systems(Update, outro_fade.after(place_rider).run_if(riding))
+        .add_systems(Update, sim_id::look_vertex_rows.run_if(riding));
+    sim_clock::register(app);
     crate::camera::chase::register(app);
     crate::render::avalanche::register(app);
     rider_visual::register(app);
@@ -790,13 +808,14 @@ pub fn register(app: &mut App, hud: bool) {
     crate::shell::level::scoped::<RiderLabel>(app);
     crate::shell::level::scoped::<CameraMode>(app);
     crate::shell::level::scoped::<strip::GrindStrip>(app);
-    app.add_systems(crate::shell::level::LevelPostStartup, hide_viewer_hud.run_if(riding))
-        .add_systems(Update, toggle_viewer_hud.run_if(riding));
     if hud {
-        app.add_systems(crate::shell::level::LevelStartup, spawn_hud.run_if(riding)).add_systems(
-            Update,
-            (update_hud.after(animate_rider), update_trick_hud.after(animate_rider)).run_if(riding),
-        );
+        app.add_systems(crate::shell::level::LevelStartup, spawn_hud.run_if(riding))
+            .add_systems(
+                Update,
+                (update_hud.after(animate_rider), update_trick_hud.after(animate_rider)).run_if(riding),
+            )
+            .add_systems(crate::shell::level::LevelPostStartup, hide_viewer_hud.run_if(riding))
+            .add_systems(Update, toggle_viewer_hud.run_if(riding));
     }
 }
 
@@ -946,5 +965,18 @@ mod audio_tag_tests {
         assert_eq!(names(log.after(0)), ["kept"]);
         log.clear();
         assert!(log.after(0).next().is_none());
+    }
+}
+
+#[cfg(test)]
+mod registration_tests {
+    #[test]
+    fn h_comes_with_the_debug_text() {
+        use crate::shell::level::{LevelPostStartup, Registration, headless_level_app, schedule_holds};
+        for text in [false, true] {
+            let app = headless_level_app(Registration { viewer_hud: text, ..Default::default() });
+            assert_eq!(schedule_holds(&app, bevy::prelude::Update, super::toggle_viewer_hud), text);
+            assert_eq!(schedule_holds(&app, LevelPostStartup, super::hide_viewer_hud), text);
+        }
     }
 }

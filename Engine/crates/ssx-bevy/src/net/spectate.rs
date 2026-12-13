@@ -192,7 +192,8 @@ pub fn spectate_inputs(view: &LiveView, finished: bool, back_press: bool) -> Inp
         heli_interact: false,
         heli_time: 0.0,
         back_press,
-        tutorial: crate::camera::graph::TutorialInputs::defaults(rotation),
+        tutorial: crate::camera::graph::TutorialInputs::defaults(rotation, &crate::camera::graph::CameraPresets::DISC),
+        presets: crate::camera::graph::CameraPresets::DISC,
     }
 }
 

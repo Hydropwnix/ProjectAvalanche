@@ -51,7 +51,7 @@ pub(super) fn select_drop_screen(fe: &mut FrontEnd, env: &mut FeEnv) {
                 fe.profile.campaign_globe.select_range(range);
             }
             let wt = fe.game_mode == 1;
-            let queue_playing = fe.progression.running() && !fe.movie_queued();
+            let queue_playing = crate::game::fe::progression::plays(fe);
             if screen == 0x42 && wt && !fe.profile.new_game_active() && !queue_playing {
                 let movie = fe.career.range(range).map(|r| r.movie.clone()).unwrap_or_default();
                 if !movie.is_empty() && range_movie_plays(fe, &movie) {

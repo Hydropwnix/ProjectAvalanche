@@ -205,6 +205,72 @@ pub fn drop_type(table: &toml::Table, fields: &[FieldSpec]) -> Option<(String, S
     }
 }
 
+// PORT(choice): an added event on a ge_drop whose Meshes list names no terrain is refused (the package's check and its
+// load) instead of offered and failing at its start: the drop's load (0x82924EC0) builds its terrain from that list
+// alone, and no ui_drop of the disc (265) or of the DLC names such a drop (the disc's two: intimidator's 0x2596D667
+// and the template default_drop 0x9F7A6694, which names no track), so the console never starts one. The game has no
+// packages.
+pub fn ground(
+    table: &toml::Table,
+    fields: &[FieldSpec],
+    has_ground: &dyn Fn(&str) -> bool,
+) -> Option<(String, String)> {
+    let ge = text(table, fields, F_GE_DROP);
+    (!ge.is_empty() && !has_ground(ge)).then(|| {
+        let n = name_of(fields, F_GE_DROP).unwrap_or("0xb9c2cfc5");
+        (
+            n.to_string(),
+            format!(
+                "{ge:?} has no ground to ride: its Meshes list names no terrain (.subd) file, and the game builds a \
+                 drop's terrain from that list alone (the disc never rides this drop); ride the event on a map of the \
+                 package's own instead"
+            ),
+        )
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropBudget {
+    Within(u64),
+    Patched,
+    Refused(String),
+}
+
+pub fn budgets(
+    keys: impl IntoIterator<Item = u32>,
+    patched: &dyn Fn(u32) -> bool,
+    count: &mut dyn FnMut(u32) -> Result<u64, String>,
+) -> BTreeMap<u32, DropBudget> {
+    let mut out = BTreeMap::new();
+    for key in keys {
+        if let std::collections::btree_map::Entry::Vacant(slot) = out.entry(key) {
+            slot.insert(match patched(key) {
+                true => DropBudget::Patched,
+                false => count(key).map_or_else(DropBudget::Refused, DropBudget::Within),
+            });
+        }
+    }
+    out
+}
+
+pub fn budget(
+    table: &toml::Table,
+    fields: &[FieldSpec],
+    key_of: &dyn Fn(&str) -> Option<u32>,
+    budgets: &BTreeMap<u32, DropBudget>,
+) -> Option<(String, String)> {
+    let ge = text(table, fields, F_GE_DROP);
+    let key = key_of(ge).filter(|&k| k != 0);
+    let shown = ssx_core::text::quoted(ge);
+    let why = match key.map(|k| budgets.get(&k)) {
+        Some(Some(DropBudget::Within(_) | DropBudget::Patched)) => return None,
+        Some(Some(DropBudget::Refused(why))) => format!("{shown}: {why}"),
+        Some(None) => format!("{shown}: its terrain was not counted against a level's budget"),
+        None => format!("{shown} names no disc ge_drop whose terrain could be counted against a level's budget"),
+    };
+    Some((name_of(fields, F_GE_DROP).unwrap_or("0xb9c2cfc5").to_string(), why))
+}
+
 pub fn drop(table: &toml::Table, fields: &[FieldSpec], peak_ok: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if text(table, fields, F_GE_DROP).is_empty() {

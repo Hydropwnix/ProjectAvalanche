@@ -130,7 +130,7 @@
       {"target": "mcTabPrev", "data": "ava_modmenu", "field": "bTabs"},
       {"target": "mcTabNext", "data": "ava_modmenu", "field": "bTabs"},
       {"target": "mcRows", "data": "ava_modmenu", "field": "bRows"},
-      {"target": "mcScrollBar", "data": "ava_modmenu", "field": "bRows"},
+      {"target": "mcScrollBar", "data": "ava_modmenu", "field": "bScroll"},
       {"target": "mcStripes", "data": "ava_modmenu", "field": "bRows"},
       {"target": "mcTiles", "data": "ava_modmenu", "field": "bTiles"},
       {"target": "mcColour", "data": "ava_modmenu", "field": "bColour"},

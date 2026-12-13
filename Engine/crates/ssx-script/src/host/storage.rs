@@ -383,5 +383,7 @@ impl Drop for Writer {
     }
 }
 
+pub mod succession;
+
 #[cfg(test)]
 mod tests;

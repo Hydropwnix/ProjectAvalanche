@@ -6,9 +6,21 @@ import bevy_pbr::render::{
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
 };
 import package::render::lighting::game_lighting as gl;
+import package::render::terrain::terrain_gbuffer::{Surface, inputs, gbuffer, material_pass};
+@if(SSX_HOOK_SURFACE)
+import super::hook;
+@if(SSX_HOOK_SURFACE)
 import package::render::terrain::terrain_gbuffer::{
-    terrain, POWDER, Surface, snow_specular, planar_weights, base_diffuse, inputs, gbuffer,
+    terrain_hook_input, rock_diffuse_1, rock_normal_1, rock_diffuse_2, rock_normal_2, snow_normal, scatter_normal,
+    terrain_sampler,
 };
+@if(SSX_HOOK_SURFACE)
+import package::render::terrain::hook_types;
+@if(SSX_HOOK_SURFACE)
+import bevy_pbr::render::mesh_view_bindings::globals;
+@if(SSX_HOOK_SURFACE)
+import package::render::hooks::guard;
+import package::render::terrain::terrain_gbuffer::terrain;
 
 @if(SSX_LOCAL_LIGHTS)
 var<private> light: gl::GameLight;
@@ -18,7 +30,6 @@ var<private> light: gl::GameLight;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var cube_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var sparkle_normal: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var sparkle_sampler: sampler;
-const SNOW_ALBEDO: f32 = 0.5;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -28,42 +39,40 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let ti = inputs(in.world_position.xyz, in.color, in.uv, in.uv_b);
     let s: Surface = ti.s;
-    let cov = ti.cov;
-    let b = ti.b;
-    let base_bits = ti.base_bits;
     let group = ti.group;
     let view_z = ti.view_z;
     let fade_snow = ti.fade_snow;
-    let fade_base = ti.fade_base;
     let wp = vec4(in.world_position.xyz, 1.0);
     let n = normalize(in.world_normal);
     let g = gbuffer(ti, in.world_normal);
-    let normal = g.normal;
-    let ecc = g.ecc;
-    let snow_spec_types = g.snow_spec_types;
+    var normal = g.normal;
+    var ecc = g.ecc;
 
-    let sb = terrain.snow_blend;
-    let fall = dot(normal, -normalize(terrain.snow_fall.xyz));
-    let x = saturate(cov + sb.x + fall);
-    let t = saturate((x - (sb.y - sb.z)) / max(2.0 * sb.z, 1e-6));
-    var cvg = mix(1.0, t * t * (3.0 - 2.0 * t), fade_base);
-    if base_bits == 0u {
-        cvg = 1.0;
-    }
-    let snow_spec = mix(snow_specular(POWDER), snow_spec_types, fade_snow);
-    var rock = vec3(0.0);
-    var rock_spec = 0.0;
-    if cvg < 1.0 {
-        let w = planar_weights(in.world_normal);
-        var d1 = vec4(0.0);
-        var d2 = vec4(0.0);
-        if b != 1.0 { d1 = base_diffuse(0u, s, w); }
-        if b != 0.0 { d2 = base_diffuse(1u, s, w); }
-        rock = mix(d1.rgb * d1.rgb, d2.rgb * d2.rgb, b);
-        rock_spec = mix(terrain.base[0].w * d1.a * d1.a, terrain.base[1].w * d2.a * d2.a, b);
-    }
-    let albedo = mix(rock, vec3(SNOW_ALBEDO), cvg);
-    let specular = mix(rock_spec, snow_spec, cvg);
+    let mp = material_pass(ti, g, in.world_normal);
+    let cvg = mp.cvg;
+    var albedo = mp.albedo;
+    var specular = mp.specular;
+
+@if(SSX_HOOK_SURFACE)
+    var emission = vec3(0.0);
+@if(SSX_HOOK_SURFACE) {
+    let hooked = hook::surface(
+        terrain_hook_input(ti, in.world_normal, cvg, globals.time),
+        hook_types::Surface(albedo, specular, normal, ecc, vec3(0.0)),
+        rock_diffuse_1,
+        rock_normal_1,
+        rock_diffuse_2,
+        rock_normal_2,
+        snow_normal,
+        scatter_normal,
+        terrain_sampler,
+    );
+    albedo = guard::texel3(albedo, hooked.albedo);
+    specular = guard::texel(specular, hooked.specular);
+    normal = guard::normal(normal, hooked.normal);
+    ecc = guard::eccentricity(ecc, hooked.eccentricity);
+    emission = guard::emission(emission, hooked.emission, light.misc.y);
+}
 
     let v = gl::to_eye(in.world_position.xyz);
     let receiver = (pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
@@ -88,9 +97,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let sp = textureSampleGrad(sparkle_normal, sparkle_sampler, s.p.xz * tile, s.dx.xz * tile, s.dy.xz * tile);
         glint = cvg * gl::snow_glint(light, sp.xyz * 2.0 - 1.0, normal, v, diffuse_light);
     }
-    let col = diffuse_light * ao_tint * albedo
+    var col = diffuse_light * ao_tint * albedo
         + specular * (light.specular.rgb * specular_light * ao + env)
         + glint;
+@if(SSX_HOOK_SURFACE)
+    col += emission;
 
     let fogged = gl::apply_fog(light, col, in.world_position.w);
     var out: FragmentOutput;

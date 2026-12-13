@@ -159,6 +159,26 @@ fn count_shift(shift: On<LocalTimelineShift>, mut shifts: ResMut<Shifts>) {
 }
 
 #[test]
+fn the_peers_apps_run_on_the_peers_clock_not_the_wall_clock() {
+    let mut peers = connected(Io::Crossbeam, 1, None);
+    let deltas = |p: &ssx_net::harness::Peers| {
+        let real = |app: &App| app.world().resource::<Time<bevy_time::Real>>().delta();
+        (real(&p.server), real(&p.clients[0]))
+    };
+    let start = peers.now();
+    peers.step();
+    assert_eq!(deltas(&peers), (FRAME, FRAME));
+    std::thread::sleep(Duration::from_millis(100));
+    peers.step();
+    assert_eq!(deltas(&peers), (FRAME, FRAME), "a late step is a frame on the apps' clock");
+    peers.stand(Duration::from_millis(200));
+    peers.step();
+    let hitch = FRAME + Duration::from_millis(200);
+    assert_eq!(deltas(&peers), (hitch, hitch));
+    assert_eq!(peers.now().duration_since(start), 3 * FRAME + Duration::from_millis(200));
+}
+
+#[test]
 fn connected_client_runs_at_wall_clock_speed() {
     let conditions = Conditions { latency: Duration::from_millis(50), jitter: Duration::from_millis(10), loss: 0.01 };
     let mut peers = connected(Io::Crossbeam, 1, Some(conditions));
@@ -175,7 +195,7 @@ fn connected_client_runs_at_wall_clock_speed() {
     let shifts0 = peers.clients[0].world().resource::<Shifts>().0;
     for frame in 0..240 {
         if frame == 60 {
-            std::thread::sleep(Duration::from_millis(200));
+            peers.stand(Duration::from_millis(200));
         }
         peers.step();
         speeds.push(peers.clients[0].world().resource::<Time<Virtual>>().relative_speed());
@@ -209,7 +229,7 @@ fn lightyears_default_sync_paces_the_client() {
     let mut speeds = Vec::new();
     for frame in 0..240 {
         if frame == 60 {
-            std::thread::sleep(Duration::from_millis(200));
+            peers.stand(Duration::from_millis(200));
         }
         peers.step();
         speeds.push(peers.clients[0].world().resource::<Time<Virtual>>().relative_speed());

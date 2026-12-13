@@ -6,6 +6,7 @@ pub(crate) use round::Rounds;
 mod send;
 mod session;
 mod spectate;
+mod world;
 
 use bevy::prelude::*;
 use ssx_net::lightyear::link::RecvLinkConditioner;
@@ -19,6 +20,7 @@ pub fn register(app: &mut App) {
     app.set_error_handler(errors::handler);
     app.add_plugins(ssx_net::NetClientPlugin);
     app.init_resource::<send::Sent>().init_resource::<round::Rounds>().init_resource::<racers::ViewMaps>();
+    app.init_resource::<world::WorldOrders>();
     fn live(a: Option<Res<LiveSession>>, b: Option<Res<session::NetSession>>) -> bool {
         a.is_some() && b.is_some()
     }
@@ -27,6 +29,8 @@ pub fn register(app: &mut App) {
         (
             session::drive,
             session::connect_granted,
+            world::orders,
+            world::scene_target,
             round::track,
             round::align,
             racers::sync,
@@ -43,6 +47,8 @@ pub fn register(app: &mut App) {
     #[cfg(not(feature = "scripts"))]
     app.add_systems(Update, |mut got: ResMut<ssx_net::client::ScriptReceived>| drop(got.take()));
     app.add_systems(FixedUpdate, (racers::step_live, round::gate).chain().before(RideStepSet).run_if(live));
+    app.add_systems(FixedUpdate, world::hold_frozen.before(RideStepSet).run_if(live));
+
     app.add_systems(FixedUpdate, (round::reports, spectate::camera_target).chain().after(RideStepSet).run_if(live));
     app.add_systems(PostUpdate, racers::clock.before(crate::ride::bots::RacersDrawSet).run_if(live));
     app.add_systems(PostUpdate, (send::control, send::sample).chain().before(ssx_net::NetSystems::Send).run_if(live));

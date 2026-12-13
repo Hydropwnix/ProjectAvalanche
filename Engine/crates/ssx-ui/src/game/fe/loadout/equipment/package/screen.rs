@@ -26,6 +26,36 @@ pub(super) fn rebuild(fe: &mut FrontEnd, env: &mut FeEnv, kind: i64) {
     fe.equipment.inv = Some(inv);
 }
 
+// PORT(choice): a package's write that built the lists again (`built`: the kind the inventory's lists were built for
+// last) while the equipment screen shows a page builds the page's kind again unless it was that one (0x82494D40 with
+// `param_3` 0, as the category's open 0x82494F90 does) and publishes the page's lists as the refresh after a purchase
+// does: `EquipmentRefreshStore` → 0x825FDC78 → `dp_equipment_items` 0x825F9480 and `dp_store_items` 0x825F9520 (the
+// cells take the new entries in place); the rider list `dp_playable_characters` as the level purchase 0x825F9928 does,
+// the inventory's window `dp_inventory_items` 0x825F95C0 as its request does. On the console the stock changes only
+// at the sign-in (0x82396B58), the screen's loadout refresh at its activate (0x82495230) and a rider's equip from the
+// rider list (0x82496B50 kind 5): the store's update 0x82495108 has no other caller, so it never changes under an
+// open category; a page's lists change under it only by the player's purchase or sale, whose refresh the movie asks
+// for (`PurchaseGearComplete`, 550 ms after the purchase). The console has no package writes.
+pub(super) fn show_rebuilt_lists(fe: &mut FrontEnd, env: &mut FeEnv, built: i64) {
+    if ![screens::id::EQUIPMENT, screens::id::EQUIPMENT_INVENTORY].contains(&fe.screen) {
+        return;
+    }
+    let lists: &[&str] = match fe.equipment.state {
+        state::INVENTORY => &["dp_inventory_items"],
+        state::RIDER => &["dp_playable_characters"],
+        state::GEAR | state::READY | state::READY_CATEGORY => &["dp_equipment_items", "dp_store_items"],
+        _ => return,
+    };
+    let kind = kind_of(fe.equipment.category);
+    if kind != built {
+        rebuild(fe, env, kind);
+    }
+    for dp in lists {
+        publish_list(fe, dp);
+    }
+    fe.note(format!("package: the open page's lists (kind {kind}) published again: {}", lists.join(", ")));
+}
+
 fn rider_available(fe: &FrontEnd, rider: u32) -> Result<(), PackageError> {
     let inv = fe.equipment.inv.as_ref();
     let catalog = inv.map(|i| &i.catalog);
@@ -76,7 +106,7 @@ pub fn buy(fe: &mut FrontEnd, env: &mut FeEnv, item: ItemRef, by: &str) -> Resul
     if item.src == 0 && fe.profile.owned_items.contains(&item.key) {
         return Err(CareerError::AlreadyOwned(item.key).into());
     }
-    if cost > fe.profile.credits() {
+    if !ssx_assets::career::switches::current().affords(cost, fe.profile.credits()) {
         return Err(PackageError::NotEnoughCredits { cost, credits: fe.profile.credits() });
     }
     let size = Inventory::inventory_size(&fe.career, &fe.profile);
@@ -88,6 +118,7 @@ pub fn buy(fe: &mut FrontEnd, env: &mut FeEnv, item: ItemRef, by: &str) -> Resul
         PurchaseError::AlreadyOwned => CareerError::AlreadyOwned(item.key).into(),
         PurchaseError::Unknown => PackageError::NotOffered(item.key),
     })?;
+    show_rebuilt_lists(fe, env, kind);
     wrote(fe, by);
     Ok(price)
 }
@@ -100,10 +131,11 @@ pub fn buy_level(fe: &mut FrontEnd, env: &mut FeEnv, rider: u32, by: &str) -> Re
     let stats = fe.profile.riders.get(&rider).cloned().unwrap_or_default();
     let (level, price) =
         ssx_assets::career::profile::level_purchase(&fe.rules, &stats).ok_or(PackageError::NoLevelToBuy(rider))?;
-    if price > fe.profile.credits() {
+    if !ssx_assets::career::switches::current().affords(price, fe.profile.credits()) {
         return Err(PackageError::NotEnoughCredits { cost: price, credits: fe.profile.credits() });
     }
     super::super::rider_purchase_level(fe, env, rider, level);
+    show_rebuilt_lists(fe, env, RIDER);
     wrote(fe, by);
     Ok(price)
 }
@@ -124,6 +156,7 @@ pub fn sell(fe: &mut FrontEnd, env: &mut FeEnv, item: ItemRef, by: &str) -> Resu
     }
     let price = super::super::sell_entry(fe, env, (item.key, item.src)).ok_or(CareerError::NotOwned(item.key))?;
     rebuild(fe, env, kind);
+    show_rebuilt_lists(fe, env, kind);
     wrote(fe, by);
     Ok(price)
 }

@@ -20,7 +20,9 @@ pub(crate) struct Transaction {
 
 fn scripts_of(name: &str, dir: &Path) -> Result<Option<PackageScripts>, String> {
     let src = PackageSource::open_as(dir, Origin::Server).map_err(|e| format!("{name}: {e}"))?;
-    let p = PackageScripts::from_source(&src, Side::Server, &HostLimits::SERVER).map_err(|e| format!("{name}: {e}"))?;
+    let mut p =
+        PackageScripts::from_source(&src, Side::Server, &HostLimits::SERVER).map_err(|e| format!("{name}: {e}"))?;
+    p.grants.world = true;
     Ok((!p.scripts.is_empty()).then_some(p))
 }
 

@@ -47,6 +47,9 @@ fn the_options_are_read_strictly() {
     let map_only =
         Recording::from_options(None, 60, 12, 0.0, Clock::Fixed, Some(dir.join("sound.tsv"))).unwrap().unwrap();
     assert!(map_only.video.is_none());
+    assert!(!r.fixed_clock() && !map_only.fixed_clock());
+    let fixed = Recording::from_options(Some(dir.join("fixed.mkv")), 30, 12, 0.0, Clock::Fixed, None).unwrap().unwrap();
+    assert!(fixed.fixed_clock());
 
     let refused = |v: Option<PathBuf>, fps, crf, from: f64, map: Option<PathBuf>| {
         Recording::from_options(v, fps, crf, from, Clock::Fixed, map).unwrap_err()

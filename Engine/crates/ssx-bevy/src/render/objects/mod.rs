@@ -1,3 +1,4 @@
+mod cascades;
 pub mod foreground;
 mod gather;
 mod load;
@@ -5,6 +6,7 @@ mod lods;
 mod map;
 pub mod material;
 mod part;
+mod placed;
 mod specs;
 mod warm_up;
 
@@ -12,6 +14,7 @@ use std::collections::BTreeMap;
 
 use bevy::camera::CameraUpdateSystems;
 use bevy::camera::visibility::VisibilitySystems;
+use bevy::light::SimulationLightSystems;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use ssx_assets::track_objects::Placement;
@@ -23,11 +26,16 @@ pub use lods::{ObjectLods, placement_transform};
 use lods::{follow_bodies, respawn_objects, spawn_objects, update_object_lods};
 pub(crate) use lods::{game_object_bounds, metric_view, model_box, select_lod, size_metric};
 pub use part::{LoadedPart, load_part, part_from_mesh};
+#[cfg(feature = "scripts")]
+pub use placed::{ScriptLook, ScriptModel, ScriptObjectState};
+pub use placed::{ScriptModelReserve, ScriptObjects};
 pub use specs::MaterialHandle;
 use specs::MaterialSpec;
 
-const SHADOW_EFFECT: &str = "object_shadow.fx";
-const FOREGROUND_EFFECT: &str = "terrain_foreground.fx";
+use ssx_assets::texture_slots;
+use ssx_assets::texture_slots::FOREGROUND_EFFECT;
+use ssx_assets::texture_slots::SHADOW_EFFECT;
+
 const ALPHA_CUTOFF: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,10 +49,10 @@ impl EffectKind {
     fn of(effect: &str) -> EffectKind {
         if effect.starts_with("object_foliage")
             || effect.starts_with("object_alpha")
-            || effect == "player_hair.fx"
-            || effect == "player_apparel.fx"
-            || effect == "player_board.fx"
-            || effect == "player_secondary.fx"
+            || effect == texture_slots::PLAYER_HAIR_EFFECT
+            || effect == texture_slots::PLAYER_APPAREL_EFFECT
+            || effect == texture_slots::PLAYER_BOARD_EFFECT
+            || effect == texture_slots::PLAYER_SECONDARY_EFFECT
         {
             EffectKind::Cutout
         } else if effect == FOREGROUND_EFFECT {
@@ -71,6 +79,7 @@ pub struct ObjectStats {
     pub package_objects: Vec<String>,
     pub decision: Option<String>,
     pub map_drawn: Option<ssx_assets::content::track_packages::Usage>,
+    pub level_drawn: ssx_assets::content::track_packages::Usage,
 }
 
 impl ObjectStats {
@@ -132,6 +141,7 @@ pub struct LoadedObjects {
     parts: Vec<Vec<Vec<(usize, usize)>>>,
     lods: Vec<ObjectLod>,
     placements: Vec<(usize, Placement)>,
+    names: Vec<load::ObjectName>,
     source: (std::path::PathBuf, ObjectsSource),
 }
 
@@ -162,7 +172,22 @@ pub fn register(app: &mut App) {
                 .after(TransformSystems::Propagate)
                 .after(CameraUpdateSystems)
                 .before(VisibilitySystems::VisibilityPropagate),
+        )
+        .add_systems(
+            PostUpdate,
+            cascades::cascade_objects
+                .after(SimulationLightSystems::CheckLightVisibility)
+                .before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
         );
+    app.init_resource::<ScriptObjects>().init_resource::<ScriptModelReserve>().add_systems(
+        PostUpdate,
+        placed::converge
+            .before(update_object_lods)
+            .before(TransformSystems::Propagate)
+            .after(follow_bodies)
+            .run_if(resource_exists::<ObjectLods>)
+            .run_if(resource_exists::<crate::render::lighting::game::GameLightAssets>),
+    );
     app.add_systems(PostUpdate, follow_bodies.before(TransformSystems::Propagate))
         .add_systems(PostUpdate, crate::render::warm_up::end.before(VisibilitySystems::VisibilityPropagate));
     crate::shell::level::scoped::<PendingObjects>(app);

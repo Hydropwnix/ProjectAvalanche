@@ -92,19 +92,10 @@ pub static SPECS: &[Spec] = &[
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
+    spec("captureMenuKeys", &[p("on", Ty::Bool)], HELD, capture_menu_keys),
 ];
 
-fn hide_game_card(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
-    let on = a.bool(0).ok_or("no on")?;
-    let host = ctx.host()?;
-    let mut w = host.lock();
-    if on {
-        w.game.song_card.insert(ctx.package.clone());
-    } else {
-        w.game.song_card.remove(&ctx.package);
-    }
-    Ok(vec![Ret::Bool(true)])
-}
+const HELD: &[Ty] = &[Ty::Bool, Ty::Opt(&Ty::Str { max: 256 })];
 
 fn num(n: f64) -> Option<NetValue> {
     Some(NetValue::Number(n))
@@ -162,7 +153,8 @@ fn get_profile(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
             ("level", num(r.level.clamp(0, 1000) as f64)),
         ])
     });
-    let items = pr.items.iter().take(MAX_PROFILE_ITEMS).map(|id| text(id.as_str()));
+    let generated = pr.generated.iter().map(|g| text(&g.id.to_string()));
+    let items = pr.items.iter().map(|id| text(id.as_str())).chain(generated).take(MAX_PROFILE_ITEMS);
     let v =
         record(vec![("credits", num(pr.credits as f64)), ("riders", Some(list(riders))), ("items", Some(list(items)))]);
     Ok(vec![Ret::Value(v)])
@@ -277,4 +269,50 @@ fn music_state(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
         ("held", Some(NetValue::Bool(s.held))),
     ]);
     Ok(vec![Ret::Value(v)])
+}
+
+fn hide_game_card(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if w.running(&ctx.package).is_none() {
+        return Err("the package is not running".into());
+    }
+    if on {
+        w.game.level2.song_card.insert(ctx.package.clone());
+    } else {
+        w.game.level2.song_card.remove(&ctx.package);
+    }
+    Ok(vec![Ret::Bool(true)])
+}
+
+fn capture_menu_keys(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if w.running(&ctx.package).is_none() {
+        return Err("the package is not running".into());
+    }
+    let l2 = &mut w.game.level2;
+    let refused = |why: &str| Ok(vec![Ret::Bool(false), Ret::Str(why.into())]);
+    if !on {
+        l2.menu_keys.remove(&ctx.package);
+        return Ok(vec![Ret::Bool(false), Ret::Nil]);
+    }
+    if l2.menu_keys.contains(&ctx.package) {
+        return Ok(vec![Ret::Bool(true), Ret::Nil]);
+    }
+    if !l2.menu_frame.open {
+        return refused(
+            "the game's screens are not up (a ride, the pause menu, the Mods screens, a popup, a text field)",
+        );
+    }
+    if !l2.engages(&ctx.package) {
+        return refused(
+            "only in answer to the player: from the press of a key the menus do not read (its bind or onClientKey) \
+             or of the package's own action (its onClientAction)",
+        );
+    }
+    l2.menu_keys.insert(ctx.package.clone());
+    Ok(vec![Ret::Bool(true), Ret::Nil])
 }

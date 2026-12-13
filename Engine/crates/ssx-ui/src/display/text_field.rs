@@ -1,11 +1,6 @@
 use super::*;
 
-pub(super) fn new_text_state(
-    lib: &Library,
-    movie: MovieId,
-    e: &Arc<EditText>,
-    live: &dyn Fn(MovieId) -> bool,
-) -> TextState {
+pub(super) fn new_text_state(lib: &Library, movie: MovieId, e: &Arc<EditText>, roots: &[MovieId]) -> TextState {
     let (default_char, default_para) = text::default_formats(e);
     let html = e.flags2 & EditText::HTML != 0;
     let (wrap, multiline) = (e.flags1 & EditText::WORD_WRAP != 0, e.flags1 & EditText::MULTILINE != 0);
@@ -36,7 +31,7 @@ pub(super) fn new_text_state(
         link_table: None,
     };
     reparse(&mut t);
-    relayout(lib, movie, &mut t, live);
+    relayout(lib, movie, &mut t, roots);
     t
 }
 
@@ -202,18 +197,18 @@ pub(crate) fn link_at(t: &TextState, x: f32, y: f32) -> Option<(std::ops::Range<
 }
 
 impl Player {
-    pub(crate) fn live_movies(&self) -> HashSet<MovieId> {
-        self.slots.iter().filter_map(|s| s.instance.as_ref().map(|i| i.movie)).collect()
+    pub fn root_movies(&self) -> Vec<MovieId> {
+        self.roots.head_first()
     }
 
     pub fn relayout_texts(&mut self, lib: &Library) -> usize {
-        let live = self.live_movies();
+        let roots = self.root_movies();
         let mut n = 0;
         for slot in self.slots.iter_mut() {
             let Some(inst) = slot.instance.as_mut() else { continue };
             let movie = inst.movie;
             if let InstanceKind::EditText(t) = &mut inst.kind {
-                relayout(lib, movie, t, &|m| live.contains(&m));
+                relayout(lib, movie, t, &roots);
                 n += 1;
             }
         }
@@ -222,7 +217,7 @@ impl Player {
 
     pub fn relayout_pending(&mut self, lib: &Library) -> usize {
         lib.text_budget().refill();
-        let live = self.live_movies();
+        let roots = self.root_movies();
         let mut n = 0;
         for slot in self.slots.iter_mut() {
             let Some(inst) = slot.instance.as_mut() else { continue };
@@ -230,7 +225,7 @@ impl Player {
             if let InstanceKind::EditText(t) = &mut inst.kind
                 && t.layout.pending
             {
-                relayout(lib, movie, t, &|m| live.contains(&m));
+                relayout(lib, movie, t, &roots);
                 n += 1;
             }
         }
@@ -238,8 +233,8 @@ impl Player {
     }
 }
 
-pub(super) fn relayout(lib: &Library, movie: MovieId, t: &mut TextState, live: &dyn Fn(MovieId) -> bool) {
-    let image = |d: &text::ImageDesc| lib.text_image(movie, &d.src, live).and_then(|b| text::ImageFit::new(b, d));
+pub(super) fn relayout(lib: &Library, movie: MovieId, t: &mut TextState, roots: &[MovieId]) {
+    let image = |d: &text::ImageDesc| lib.text_image(movie, &d.src, roots).and_then(|b| text::ImageFit::new(b, d));
     let opts = text::LayoutOptions { font_scale: t.font_scale, image: &image };
     t.layout = text::layout_with(lib, movie, t.def.font_id, &t.paragraphs, t.bounds, t.word_wrap, &opts);
     let mut valign = t.valign;
@@ -409,14 +404,7 @@ pub(crate) fn inverse_apply(m: &Mat2d, x: f32, y: f32) -> (f32, f32) {
     (inv.c.mul_add(y, inv.a * x) + inv.tx, inv.b.mul_add(x, inv.d * y) + inv.ty)
 }
 
-pub(crate) fn set_size(
-    lib: &Library,
-    movie: MovieId,
-    t: &mut TextState,
-    vertical: bool,
-    v: f64,
-    live: &dyn Fn(MovieId) -> bool,
-) {
+pub(crate) fn set_size(lib: &Library, movie: MovieId, t: &mut TextState, vertical: bool, v: f64, roots: &[MovieId]) {
     let mut r = t.bounds;
     let edge = (v * 20.0) as f32;
     if vertical {
@@ -424,11 +412,11 @@ pub(crate) fn set_size(
     } else {
         r.x1 = edge + r.x0;
     }
-    set_view_rect(lib, movie, t, r, live);
+    set_view_rect(lib, movie, t, r, roots);
     t.corner_stale = true;
 }
 
-fn set_view_rect(lib: &Library, movie: MovieId, t: &mut TextState, r: RectF, live: &dyn Fn(MovieId) -> bool) {
+fn set_view_rect(lib: &Library, movie: MovieId, t: &mut TextState, r: RectF, roots: &[MovieId]) {
     let old = t.bounds;
     if r.x0 == old.x0 && r.x1 == old.x1 && r.y0 == old.y0 && r.y1 == old.y1 {
         return;
@@ -449,7 +437,7 @@ fn set_view_rect(lib: &Library, movie: MovieId, t: &mut TextState, r: RectF, liv
     if t.text_auto_size == TextAutoSize::None && width_keeps && height_keeps {
         return;
     }
-    relayout(lib, movie, t, live);
+    relayout(lib, movie, t, roots);
 }
 
 fn realign(l: &mut TextLayout) {

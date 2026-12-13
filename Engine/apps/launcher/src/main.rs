@@ -24,6 +24,7 @@ mod mods_entries;
 mod mods_index;
 mod mods_plan;
 mod mods_record;
+mod mods_reset;
 mod pads;
 mod prepare;
 mod profile_list;

@@ -25,22 +25,15 @@ pub struct JointRecord {
     pub p: Vec3,
 }
 
-impl JointRecord {
-    fn compose(parent: &JointRecord, local: &Srt) -> JointRecord {
-        let q = Quat::from_array(local.rotation).normalize();
-        let (s, t) = (Vec3::from_array(local.scale), Vec3::from_array(local.translation));
-        JointRecord { s: parent.s * s, q: (parent.q * q).normalize(), p: parent.p + parent.q * (parent.s * t) }
-    }
-}
-
 pub fn world_records(rig: &SceneGraph, nodes: &[Srt], root: Vec3) -> Vec<JointRecord> {
-    let origin = JointRecord { s: Vec3::ONE, q: Quat::IDENTITY, p: root };
-    let mut out: Vec<JointRecord> = Vec::with_capacity(nodes.len());
-    for (node, srt) in rig.nodes.iter().zip(nodes) {
-        let parent = node.parent.map_or(origin, |p| out[p]);
-        out.push(JointRecord::compose(&parent, srt));
-    }
-    out
+    ssx_assets::anim_rigops::global_pose(rig, nodes)
+        .into_iter()
+        .map(|w| JointRecord {
+            s: Vec3::new(w.s[0], w.s[1], w.s[2]),
+            q: Quat::from_array(w.q),
+            p: root + Vec3::new(w.t[0], w.t[1], w.t[2]),
+        })
+        .collect()
 }
 
 pub fn interpolate_records(a: &[JointRecord], b: &[JointRecord], frac: f32, out: &mut Vec<JointRecord>) {
@@ -301,11 +294,39 @@ mod tests {
 
     #[test]
     fn world_records_compose_from_the_root() {
-        let parent =
-            JointRecord { s: Vec3::splat(2.0), q: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), p: Vec3::X };
-        let local = Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [1.0, 0.0, 0.0] };
-        let w = JointRecord::compose(&parent, &local);
-        assert!((w.p - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-6);
-        assert_eq!(w.s, Vec3::splat(2.0));
+        use ssx_formats::crsf::{NodeKind, SceneNode};
+        let node = |parent| SceneNode {
+            parent,
+            child_count: 0,
+            name: String::new(),
+            unk_a: 0,
+            flags: 0,
+            attributes: None,
+            unk_group_flag: 0,
+            kind: NodeKind::Group,
+        };
+        let rig = SceneGraph { nodes: vec![node(None), node(Some(0))] };
+        let (h, root) = (std::f32::consts::FRAC_1_SQRT_2, Vec3::new(0.0, 0.0, 5.0));
+        let nodes = [
+            Srt { scale: [2.0; 3], rotation: [0.0, 0.0, h, h], translation: [1.0, 0.0, 0.0] },
+            Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [1.0, 0.0, 0.0] },
+        ];
+        let w = world_records(&rig, &nodes, root);
+        assert!((w[1].p - (root + Vec3::new(1.0, 2.0, 0.0))).length() < 1e-6, "{w:?}");
+        assert_eq!(w[1].s, Vec3::splat(2.0));
+        let s = 1.01f32;
+        let long = [Srt { rotation: [0.0, 0.0, h * s, h * s], ..nodes[0] }, nodes[1]];
+        let w = world_records(&rig, &long, Vec3::ZERO);
+        let want = (1.0 - s * s) * Vec3::new(2.0, 0.0, 0.0) + s * s * Vec3::new(0.0, 2.0, 0.0) + Vec3::X;
+        assert!((w[1].p - want).length() < 1e-5, "{:?} {want:?}", w[1].p);
+        assert!((w[0].q.length() - s).abs() < 1e-6 && (w[1].q.length() - 1.0).abs() < 1e-6);
+        let rig = SceneGraph { nodes: vec![node(None), node(Some(0)), node(Some(1))] };
+        let three = [
+            nodes[0],
+            Srt { rotation: [0.0, 0.0, h * 0.98, h * 0.98], ..nodes[1] },
+            Srt { translation: [0.0, 1.0, 0.0], ..nodes[1] },
+        ];
+        let w = world_records(&rig, &three, Vec3::ZERO);
+        assert!((w[2].p - (w[1].p + Vec3::new(0.0, -2.0, 0.0))).length() < 1e-5, "{w:?}");
     }
 }

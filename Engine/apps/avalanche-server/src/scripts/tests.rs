@@ -32,7 +32,7 @@ fn package(name: &str) -> PackageScripts {
 pub(super) fn package_with(name: &str, source: &str) -> PackageScripts {
     let scripts = Scripts { client: vec![], server: vec!["server/*.luau".into()], shared: vec![] };
     let files = [("server/main.luau".to_string(), source.to_string())];
-    PackageScripts::from_memory(
+    let mut p = PackageScripts::from_memory(
         name,
         Side::Server,
         &scripts,
@@ -41,7 +41,9 @@ pub(super) fn package_with(name: &str, source: &str) -> PackageScripts {
         &files,
         &HostLimits::SERVER,
     )
-    .unwrap()
+    .unwrap();
+    p.grants.world = true;
+    p
 }
 
 fn said(s: &ServerScripts, wait: Duration) -> Vec<String> {

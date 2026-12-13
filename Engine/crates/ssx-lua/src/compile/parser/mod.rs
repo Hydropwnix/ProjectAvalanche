@@ -1,3 +1,4 @@
+mod code;
 mod expr;
 mod stat;
 
@@ -10,21 +11,36 @@ const MAXUPVALUES: usize = 60;
 const MAXCCALLS: u32 = 200;
 
 #[derive(Clone, Debug)]
-pub struct ParseError(pub String);
+pub struct ParseError(pub String, pub Option<(u32, u32)>);
+
+impl ParseError {
+    pub fn bare(message: impl Into<String>) -> ParseError {
+        ParseError(message.into(), None)
+    }
+}
 
 pub fn chunkid(source: &str) -> String {
     const IDSIZE: usize = 60;
+    let source = source.split('\0').next().unwrap_or("");
+    // PORT(choice): the port holds a chunk name as UTF-8 text (`Lua::load`'s `&str`, made from the Lua string
+    // lossily), so a cut that the console makes inside a multi-byte character (its byte limits 59, the last 52, the
+    // first 43) moves to that character's edge here: the id keeps whole characters and stays within the console's
+    // byte count; the console's `luaO_chunkid` copies bytes and may end the id in a partial character.
     if let Some(rest) = source.strip_prefix('=') {
-        return rest.chars().take(IDSIZE - 1).collect();
+        return rest[..rest.floor_char_boundary(IDSIZE - 1)].to_string();
     }
     if let Some(rest) = source.strip_prefix('@') {
         let max = IDSIZE - 8;
-        return if rest.len() > max { format!("...{}", &rest[rest.len() - max..]) } else { rest.to_string() };
+        return if rest.len() > max {
+            format!("...{}", &rest[rest.ceil_char_boundary(rest.len() - max)..])
+        } else {
+            rest.to_string()
+        };
     }
     let first = source.split(['\n', '\r']).next().unwrap_or("");
     let max = IDSIZE - 17;
     if first.len() < source.len() || first.len() > max {
-        let n = first.len().min(max);
+        let n = first.floor_char_boundary(first.len().min(max));
         format!("[string \"{}...\"]", &first[..n])
     } else {
         format!("[string \"{source}\"]")
@@ -40,6 +56,7 @@ struct FuncState {
     f: FuncBody,
     active: Vec<LocalId>,
     blocks: Vec<BlockInfo>,
+    regs: code::Regs,
 }
 
 impl FuncState {
@@ -56,9 +73,12 @@ impl FuncState {
                 num_slots: 0,
                 line,
                 last_line: line,
+                console_frame: 0,
+                console_constants: 0,
             },
             active: Vec::new(),
             blocks: Vec::new(),
+            regs: code::Regs::default(),
         }
     }
 }
@@ -75,14 +95,18 @@ pub struct Parser<'a> {
 }
 
 pub fn parse(src: &[u8], chunkname: &str) -> Result<FuncBody, ParseError> {
+    parse_at(src, chunkname, 0)
+}
+
+pub fn parse_at(src: &[u8], chunkname: &str, ccalls: u32) -> Result<FuncBody, ParseError> {
     let mut p = Parser {
         lex: Lexer::new(src),
-        tok: Token { tok: Tok::Eof, line: 1, raw: Vec::new() },
+        tok: Token { tok: Tok::Eof, line: 1, col: 1, raw: Vec::new() },
         tok_end: 1,
         ahead: None,
         last_line: 1,
         fs: vec![FuncState::new(0, true)],
-        depth: 0,
+        depth: ccalls,
         chunk: chunkid(chunkname),
     };
     p.advance()?;
@@ -92,21 +116,24 @@ pub fn parse(src: &[u8], chunkname: &str) -> Result<FuncBody, ParseError> {
         return Err(p.error_expected(&Tok::Eof));
     }
     p.close_block();
-    let mut fs = p.fs.pop().ok_or_else(|| ParseError("parser state lost".into()))?;
+    let mut fs = p.fs.pop().ok_or_else(|| ParseError::bare("parser state lost"))?;
     fs.f.body = body;
+    fs.f.console_frame = fs.regs.maxstack();
+    fs.f.console_constants = fs.regs.constants();
     Ok(fs.f)
 }
 
 impl Parser<'_> {
     fn lex_err(&self, e: LexError) -> ParseError {
         match e.near {
-            Some(n) => ParseError(format!("{}:{}: {} near '{}'", self.chunk, e.line, e.msg, n)),
-            None => ParseError(format!("{}:{}: {}", self.chunk, e.line, e.msg)),
+            Some(n) => ParseError(format!("{}:{}: {} near '{}'", self.chunk, e.line, e.msg, n), Some((e.line, e.col))),
+            None => ParseError(format!("{}:{}: {}", self.chunk, e.line, e.msg), Some((e.line, e.col))),
         }
     }
 
     fn error(&self, msg: &str) -> ParseError {
-        ParseError(format!("{}:{}: {} near '{}'", self.chunk, self.tok_end, msg, self.tok.near()))
+        let msg = format!("{}:{}: {} near '{}'", self.chunk, self.tok_end, msg, self.tok.near());
+        ParseError(msg, Some(self.at()))
     }
 
     fn error_expected(&self, t: &Tok) -> ParseError {
@@ -175,7 +202,8 @@ impl Parser<'_> {
     fn enter(&mut self) -> Result<(), ParseError> {
         self.depth += 1;
         if self.depth > MAXCCALLS {
-            return Err(ParseError(format!("{}:{}: chunk has too many syntax levels", self.chunk, self.tok_end)));
+            let msg = format!("{}:{}: chunk has too many syntax levels", self.chunk, self.tok_end);
+            return Err(ParseError(msg, Some(self.at())));
         }
         Ok(())
     }
@@ -196,11 +224,15 @@ impl Parser<'_> {
         } else {
             format!("function at line {line} has more than {limit} {what}")
         };
-        ParseError(format!("{}:{}: {}", self.chunk, self.tok_end, msg))
+        ParseError(format!("{}:{}: {}", self.chunk, self.tok_end, msg), Some(self.at()))
+    }
+
+    fn at(&self) -> (u32, u32) {
+        (self.tok.line, self.tok.col)
     }
 
     fn new_local(&mut self, name: Str, offset: usize) -> Result<LocalId, ParseError> {
-        let fs = self.fs.last().ok_or_else(|| ParseError("no function".into()))?;
+        let fs = self.fs.last().ok_or_else(|| ParseError::bare("no function"))?;
         let slot = fs.active.len() + offset;
         if slot + 1 > MAXVARS {
             return Err(self.limit_error(MAXVARS, "local variables"));
@@ -225,6 +257,8 @@ impl Parser<'_> {
         if let Some(b) = self.cur().blocks.pop() {
             self.cur().active.truncate(b.nactive);
         }
+        let n = self.cur().active.len() as u32;
+        self.k_set_free(n);
     }
 
     fn resolve(&mut self, level: usize, name: &Str, base: bool) -> Result<Option<Expr>, ParseError> {
@@ -272,6 +306,16 @@ mod tests {
 
     fn err(src: &str) -> String {
         parse(src.as_bytes(), "t").map(|_| ()).unwrap_err().0
+    }
+
+    #[test]
+    fn errors_carry_the_tokens_position() {
+        let at = |src: &str| parse(src.as_bytes(), "t").map(|_| ()).unwrap_err().1;
+        assert_eq!(at("x = = 1"), Some((1, 5)));
+        assert_eq!(at("a = 1\r\n  b c"), Some((2, 5)));
+        assert_eq!(at("f(\n"), Some((2, 1)));
+        assert_eq!(at("s = 'abc\n"), Some((1, 9)), "the unfinished string: where the line ends");
+        assert_eq!(at("x = 1 --[[ a\n b ]] y"), Some((2, 8)), "after the long comment: at the end");
     }
 
     #[test]

@@ -103,9 +103,8 @@ fn helicopter_info(big_root: &Path, helicopter: u32) -> Result<Vec<(u32, HeliVal
 
 pub const DEFAULT_HELICOPTER: u32 = 0xB48A_C47B;
 
-pub fn audio_helicopter(big_root: &Path, ui_drop: &str) -> Result<u32> {
+pub fn audio_helicopter(big_root: &Path, c: &crate::helicopter::HeliChoice) -> Result<u32> {
     const RED_BULL_OWN: u32 = 0x6368_47C9;
-    let c = crate::helicopter::drop_helicopter(big_root, ui_drop)?;
     if c.source == crate::helicopter::HeliSource::Drop && c.key == RED_BULL_OWN {
         return Ok(range_helicopter(big_root, c.range)?.unwrap_or(DEFAULT_HELICOPTER));
     }
@@ -209,6 +208,7 @@ pub struct SpeechSetup {
     pub race: game::GameInfoRace,
     pub random: Source,
     pub drop_info: Option<[i32; 27]>,
+    pub tuning: crate::sfx_game::AudioTuning,
 }
 
 const VOICES: [(&str, &str); 6] = [
@@ -306,7 +306,7 @@ impl Speech {
                 if set.is_empty() { "none set".into() } else { set.join(" ") }
             ));
         }
-        let mut game = SpeechGame::new(pilot_flag(setup.pilot_id), setup.rider_id, 2, setup.kind);
+        let mut game = SpeechGame::new(pilot_flag(setup.pilot_id), setup.rider_id, 2, setup.kind, setup.tuning);
         game.names = rivals::RivalNames::load(big_root)?;
         game.race = setup.race.clone();
         Ok(Self {

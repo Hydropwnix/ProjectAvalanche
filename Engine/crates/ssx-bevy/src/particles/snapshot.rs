@@ -14,6 +14,7 @@ pub(super) struct Records<R = RecordView> {
     pub sun: Option<R>,
     pub geotags: Vec<R>,
     pub tombstones: Vec<R>,
+    pub scripted: Vec<Option<R>>,
 }
 
 fn list<R, S, T, F: FnMut(&R, Option<&S>) -> T>(v: &[R], other: Option<&[S]>, f: &mut F) -> Vec<T> {
@@ -49,6 +50,7 @@ impl<R> Records<R> {
             sun: self.sun.as_ref().map(|r| f(r, other.and_then(|o| o.sun.as_ref()))),
             geotags: list(&self.geotags, other.map(|o| &o.geotags[..]), f),
             tombstones: list(&self.tombstones, other.map(|o| &o.tombstones[..]), f),
+            scripted: options(&self.scripted, other.map(|o| &o.scripted[..]), f),
         }
     }
 }
@@ -195,6 +197,7 @@ mod tests {
             sun: None,
             geotags: Vec::new(),
             tombstones: Vec::new(),
+            scripted: Vec::new(),
         }
     }
 

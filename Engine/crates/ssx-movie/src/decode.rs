@@ -83,6 +83,10 @@ impl<R: Read + Seek> MovieDecoder<R> {
         self.demux.info()
     }
 
+    pub fn skip_audio(&mut self) {
+        self.audio = None;
+    }
+
     pub fn keep_planes(&mut self, keep: bool) {
         if let Video::Here(v) = &mut self.video {
             v.keep_planes(keep);

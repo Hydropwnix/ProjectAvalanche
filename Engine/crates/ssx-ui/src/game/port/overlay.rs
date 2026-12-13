@@ -111,4 +111,32 @@ mod tests {
             assert!(!nav.is_active("Gameplay") && !nav.is_active("EquipmentLoading"), "from {start}");
         }
     }
+
+    #[test]
+    fn a_lost_levels_message_comes_up_over_any_screen_and_its_ok_goes_on() {
+        let files = super::super::files::PortFiles;
+        let pop = super::super::read_text(&files, &format!("{}popups/ava_level_lost.pop", super::super::ROOT)).unwrap();
+        let def = crate::game::fe::popup::parse("ava_level_lost", &pop).unwrap();
+        assert!(def.use_override, "the reason is the body");
+        assert_eq!(def.buttons, [("TXT_OK".to_string(), "ava_level_lost_ok".to_string())]);
+        let text = super::super::read_text(&files, &format!("{}nav/overlay.json", super::super::ROOT)).unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        for start in ["EquipmentLoading", "MenuHub", "bootlogo"] {
+            let mut nav = crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape(start)).unwrap()).unwrap();
+            settle(&mut nav);
+            nav.raise(crate::game::fe::level_lost::MESSAGE);
+            assert_eq!(nav.next_action().map(|a| a.to_string()), Some("pushPopup(ava_level_lost)".into()), "{start}");
+            nav.complete();
+            settle(&mut nav);
+            nav.raise("ava_level_lost_ok");
+            let mut got = Vec::new();
+            while let Some(a) = nav.next_action() {
+                got.push(a.to_string());
+                nav.complete();
+            }
+            let ok = format!("{}()", crate::game::fe::level_lost::MESSAGE_OK);
+            assert_eq!(got, ["popPopup(ava_level_lost)".to_string(), ok], "{start}");
+            assert!(nav.is_active(start), "{start}");
+        }
+    }
 }

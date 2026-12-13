@@ -9,8 +9,15 @@ pub const MAX_LAYERS: usize = 8;
 pub const MAX_STINGERS: usize = 64;
 pub const MAX_EVENTS: usize = 256;
 
+pub const NAME_BYTES: std::ops::RangeInclusive<usize> = 1..=64;
+pub const WHEN: [&str; 3] = ["now", "bar", "end"];
+pub const LEVEL: std::ops::RangeInclusive<f64> = 0.0..=1.0;
+pub const SECONDS: std::ops::RangeInclusive<f64> = 0.0..=60.0;
+pub const PITCH: std::ops::RangeInclusive<f64> = 0.0..=4.0;
+pub const CONTROL_LEVELS: std::ops::RangeInclusive<u8> = 0..=127;
+
 fn name_ok(s: &str) -> bool {
-    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    NAME_BYTES.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,7 +131,7 @@ struct RawStinger {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-struct RawAction {
+pub(crate) struct RawAction {
     section: Option<toml::Spanned<String>>,
     when: Option<toml::Spanned<String>>,
     hold: Option<bool>,
@@ -260,10 +267,13 @@ pub(super) fn parse(at: &mut At<'_>, text: &str) -> Result<Interactive, toml::de
     let mut control = BTreeMap::new();
     for (k, a) in &raw.control {
         match k.parse::<u8>() {
-            Ok(v) if v <= 127 => {
+            Ok(v) if CONTROL_LEVELS.contains(&v) => {
                 control.insert(v, action(at, &score, a));
             }
-            _ => at.at(a.span(), format!("control {}: a control level from 0 to 127", ssx_core::text::quoted(k))),
+            _ => {
+                let (lo, hi) = (CONTROL_LEVELS.start(), CONTROL_LEVELS.end());
+                at.at(a.span(), format!("control {}: a control level from {lo} to {hi}", ssx_core::text::quoted(k)))
+            }
         }
     }
     Ok(Interactive { events, control, ..score })
@@ -271,9 +281,9 @@ pub(super) fn parse(at: &mut At<'_>, text: &str) -> Result<Interactive, toml::de
 
 fn level(at: &mut At<'_>, v: &Option<toml::Spanned<f64>>, default: f32, what: &str) -> f32 {
     match v {
-        Some(x) if x.get_ref().is_finite() && (0.0..=1.0).contains(x.get_ref()) => *x.get_ref() as f32,
+        Some(x) if x.get_ref().is_finite() && LEVEL.contains(x.get_ref()) => *x.get_ref() as f32,
         Some(x) => {
-            at.at(x.span(), format!("{what}: from 0 to 1"));
+            at.at(x.span(), format!("{what}: from {} to {}", LEVEL.start(), LEVEL.end()));
             default
         }
         None => default,
@@ -293,7 +303,8 @@ fn action(at: &mut At<'_>, score: &Interactive, a: &toml::Spanned<RawAction>) ->
         }
         Some(("end", _)) => When::End,
         Some((other, s)) => {
-            at.at(s, format!("when {}: now, bar or end", ssx_core::text::quoted(other)));
+            let (last, rest) = WHEN.split_last().unwrap_or((&"", &[]));
+            at.at(s, format!("when {}: {} or {last}", ssx_core::text::quoted(other), rest.join(", ")));
             When::Now
         }
     };
@@ -317,9 +328,9 @@ fn action(at: &mut At<'_>, score: &Interactive, a: &toml::Spanned<RawAction>) ->
         out.layers.insert(k.clone(), level(at, &Some(v.clone()), 0.0, "a layer's level"));
     }
     let seconds = |v: &toml::Spanned<f64>, what: &str, at: &mut At<'_>| {
-        let ok = v.get_ref().is_finite() && (0.0..=60.0).contains(v.get_ref());
+        let ok = v.get_ref().is_finite() && SECONDS.contains(v.get_ref());
         if !ok {
-            at.at(v.span(), format!("{what}: seconds from 0 to 60"));
+            at.at(v.span(), format!("{what}: seconds from {} to {}", SECONDS.start(), SECONDS.end()));
         }
         if ok { *v.get_ref() as f32 } else { 0.0 }
     };
@@ -327,9 +338,9 @@ fn action(at: &mut At<'_>, score: &Interactive, a: &toml::Spanned<RawAction>) ->
     out.stop = r.stop.as_ref().map(|f| seconds(f, "stop", at));
     out.volume = r.volume.as_ref().map(|v| level(at, &Some(v.clone()), 1.0, "volume"));
     out.pitch = r.pitch.as_ref().map(|p| {
-        let ok = p.get_ref().is_finite() && (0.0..=4.0).contains(p.get_ref());
+        let ok = p.get_ref().is_finite() && PITCH.contains(p.get_ref());
         if !ok {
-            at.at(p.span(), "pitch: from 0 to 4".into());
+            at.at(p.span(), format!("pitch: from {} to {}", PITCH.start(), PITCH.end()));
         }
         if ok { *p.get_ref() as f32 } else { 1.0 }
     });

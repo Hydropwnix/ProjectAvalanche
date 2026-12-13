@@ -35,12 +35,23 @@ pub const SCRIPT_BUSES: [&str; 8] = [
     "Script_3D_7_BUS",
 ];
 pub const SCRIPT_ORIGIN: u32 = 0xFFFF_FF00;
-// PORT(choice): a script's positioned sound is heard with the board centre's 3-D rules (`boarder_board_center`: rolloff
-// 0.0115, 1–200 m, cut at 200 m, centre level 0.5, delay factor 0) at the script's point (its offset 0); tuning: an
-// `audio_3d_settings` collection a package names (M8's gamemodes), or measured with real packages; the game has no
-// script sounds.
-pub const SCRIPT_EMITTER: crate::sfx_dsp::sound3d::EmitterSettings =
-    crate::sfx_dsp::sound3d::EmitterSettings { offset: [0.0; 3], ..crate::sfx_dsp::sound3d::BOARD_CENTER };
+// PORT(choice): a script's positioned sound is heard with the disc's board centre's 3-D rules (`boarder_board_center`,
+// attribdb.vlt 0x137F962D: centre level 0.5, proximity 1, HF scale 1, rolloff 0.0115, 1–200 m, cut at 200 m, delay
+// 0.2 s, delay factor 0) at the script's point (its offset 0), fixed: a package's patch of that collection changes the
+// board's emitter, not the scripts'; tuning: an `audio_3d_settings` collection a package names (M8's gamemodes), or
+// measured with real packages; the game has no script sounds.
+pub const SCRIPT_EMITTER: crate::sfx_dsp::sound3d::EmitterSettings = crate::sfx_dsp::sound3d::EmitterSettings {
+    center: 0.5,
+    proximity: 1.0,
+    hf_scale: 1.0,
+    rolloff: 0.0115,
+    min_distance: 1.0,
+    max_distance: 200.0,
+    cut_distance: 200.0,
+    offset: [0.0; 3],
+    max_delay: 0.2,
+    doppler: 0.0,
+};
 
 pub struct SfxEngine {
     pub aems: Aems,
@@ -61,10 +72,13 @@ pub struct SfxEngine {
     pub frames: u64,
     pub reverb: bool,
     pub sound3d: crate::sfx_dsp::sound3d::Renderer,
+    pub emitters: crate::sfx_dsp::sound3d::EmitterTable,
     pub speech: Option<speech::Speech>,
     pub ui_goals: [i32; 4],
     pub launch_block: Option<speech::launch::LaunchBlock>,
     pub script_song: bool,
+    pub tuning: crate::sfx_game::AudioTuning,
+    since_controller: f32,
     pub settings: settings::AudioSettings,
     pub ranges: settings::FeRanges,
     faders: settings::FeFaders,
@@ -97,6 +111,8 @@ impl SfxEngine {
             aems.add_bank(bank);
         }
         let tuna = Tuna::load(big_root, &aems)?;
+        let tuning = crate::sfx_game::AudioTuning::load(big_root).context("reading audio_tuning")?;
+        let emitters = crate::sfx_dsp::sound3d::EmitterTable::load(big_root).context("reading audio_3d_settings")?;
         let ranges = settings::FeRanges::load(big_root)?;
         let mut settings = settings::AudioSettings::defaults(&ranges);
         if std::env::var("SSX_MUSIC_REMIX").is_ok_and(|v| matches!(v.as_str(), "off" | "0")) {
@@ -141,10 +157,13 @@ impl SfxEngine {
             used: FRAME_SAMPLES,
             frames: 0,
             reverb: false,
-            sound3d: Default::default(),
+            sound3d: crate::sfx_dsp::sound3d::Renderer::new(emitters.listener_factor),
+            emitters,
             speech: None,
             ui_goals: [0; 4],
             launch_block: None,
+            tuning,
+            since_controller: UPDATE_PERIOD,
             settings,
             ranges,
             faders: settings::FeFaders::default(),
@@ -549,12 +568,16 @@ impl SfxEngine {
                     }
                 }
             }
-            self.mixer.graph.controller_update(self.since_update);
+            if self.since_controller > self.tuning.mixer_interval() {
+                self.mixer.graph.controller_update(self.since_controller);
+                self.since_controller = 0.0;
+            }
             self.since_update = 0.0;
             self.pace = (self.pace - self.update_period).min(self.update_period);
         }
         let block = FRAME_SAMPLES as f32 / crate::sfx_aems::MIXER_RATE as f32;
         self.since_update += block;
+        self.since_controller += block;
         self.pace += block;
         self.audio_ms += FRAME_SAMPLES as f64 * 1000.0 / f64::from(crate::sfx_aems::MIXER_RATE);
         let ms = self.aems.now_ms;

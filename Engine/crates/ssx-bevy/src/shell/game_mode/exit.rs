@@ -8,11 +8,12 @@ use bevy::input::mouse::{MouseButtonInput, MouseWheel};
 use bevy::prelude::{
     AppExit, ButtonInput, KeyCode, MessageWriter, Messages, MouseButton, Query, Res, ResMut, Resource, error, info,
 };
+use bevy::time::TimeUpdateStrategy;
 use bevy::window::Ime;
 use ssx_ui::game::GameUi;
 
-use super::Shell;
 use super::display::DisplayState;
+use super::{GameUiRes, Shell};
 
 // PORT(choice): an exit asked while a writer still writes (the profile's, the ghosts', `settings.json`'s, the server
 // lists') waits for it with the frames going on, the dock's "Saving" icon up (the save library's 0x10AD2001 …
@@ -131,6 +132,35 @@ impl Shell {
             error!("shell: the app ends with {code:?}");
         }
         exit.write(code);
+    }
+
+    fn settle_writers(&self, ui: &GameUi, display: Option<&DisplayState>) {
+        self.save.settle();
+        self.ghosts.settle();
+        if let Some(d) = display {
+            d.settle();
+        }
+        if let Some(fe) = ui.fe.as_ref() {
+            fe.settle_files();
+        }
+    }
+}
+
+// PORT(choice): on a fixed clock every frame waits at its end for the writes it asked (the profile, the ghosts, the
+// window's state, `settings.json`, the server lists, a profile rename), so the next frame sees them done. A write ran
+// on the wall clock beside frames of fixed time: the sign-in's ghosts group took 382 ms in one run and 563 ms in
+// another, so the save library's answer, and the front end's next state with it, came at 13.17 s of the front end's
+// clock in one and at 13.53 s in the other (round determinism1: two `--record` runs of one script, the globe 143 762
+// px apart). On the wall clock the frames go on while the disk writes, as the console's frame loop ran its save jobs
+// over frames (`FlowAutoSave` 0x83173E60); the console had no fixed clock.
+pub(super) fn settle_writers(
+    strategy: Res<TimeUpdateStrategy>,
+    shell: Res<Shell>,
+    ui: Res<GameUiRes>,
+    display: Option<Res<DisplayState>>,
+) {
+    if !matches!(*strategy, TimeUpdateStrategy::Automatic) {
+        shell.settle_writers(&ui.0, display.as_deref());
     }
 }
 

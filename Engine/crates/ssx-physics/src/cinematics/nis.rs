@@ -55,7 +55,8 @@ pub fn intro_of_probe(p: &crate::objectives::Probe) -> Option<IntroChoice> {
 
 pub fn intro_of_script(name: &str, text: &str) -> Option<IntroChoice> {
     let slots = crate::character::GearStats::default_gear().slots;
-    intro_of_probe(&crate::objectives::Probe::run(&[(name.to_string(), text.as_bytes().to_vec())], None, slots))
+    let batch = [crate::objectives::BatchScript::disc(name, std::sync::Arc::from(text.as_bytes()))];
+    intro_of_probe(&crate::objectives::Probe::run(&batch, None, slots))
 }
 
 pub fn intro_of_event(big_root: &Path, event: &crate::event::EventDef) -> Result<Option<IntroChoice>> {
@@ -133,7 +134,7 @@ pub fn prepare_path(
     path: IntroPath,
 ) -> Result<Option<Arc<IntroAssets>>> {
     let Some(choice) = intro_of_event(big_root, event)? else { return Ok(None) };
-    let heli = ssx_assets::helicopter::drop_helicopter(big_root, &event.name).map_err(|e| format!("{e:#}"));
+    let heli = event.helicopter(big_root).map_err(|e| format!("{e:#}"));
     prepare_choice(world, big_root, choice, heli, &event.name, character, path).map(Some)
 }
 

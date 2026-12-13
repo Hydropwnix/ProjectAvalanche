@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 use ssx_content::PackageSource;
 
-use super::scripts::{helper_path, run_helper};
+use super::scripts::{Wait, helper_path, run_helper};
 
 const HELPER_WAIT: Duration = Duration::from_secs(60);
 pub const TYPES_DIR: &str = "types";
@@ -51,7 +51,7 @@ pub fn write_defs(dir: &Path, sides: &[Side], helper: Option<&Path>) -> Result<V
     let mut written = Vec::new();
     for side in sides {
         let args = ["--defs".as_ref(), side.name().as_ref(), dir.as_os_str()];
-        let (text, status) = run_helper(&exe, &args, HELPER_WAIT).map_err(|e| {
+        let (text, status) = run_helper(&exe, &args, Wait::Total(HELPER_WAIT)).map_err(|e| {
             anyhow::anyhow!(
                 "the definitions come from {} ({e}): it ships beside ssx-assets; name another with --script-check",
                 exe.display()

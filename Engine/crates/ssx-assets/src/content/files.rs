@@ -98,7 +98,7 @@ pub fn add(c: &mut Catalogue, dirs: &DataDirs<'_>, want: &dyn Fn(Kind) -> bool) 
     if want(Kind::Anim) {
         anims(c, big)?;
     }
-    if want(Kind::Tuning) || want(Kind::Scoring) {
+    if want(Kind::Tuning) || want(Kind::Scoring) || want(Kind::Camera) {
         super::ant::add(c, big, want)?;
     }
     Ok(())

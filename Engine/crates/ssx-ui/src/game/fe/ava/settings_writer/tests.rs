@@ -91,3 +91,21 @@ fn an_unreadable_file_is_answered_then_replaced() {
     drop(w);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_settled_frame_takes_the_answers_of_its_asks() {
+    let (dir, path) = folder("settle", r#"{"vsync": true, "music_volume": 1.0}"#);
+    let base = kept(&path);
+    let w = SettingsWriter::start(path.clone()).unwrap();
+    for volume in [0.25, 0.5] {
+        let s = PortSettings { music_volume: volume, ..base.clone() };
+        assert!(w.ask(Ask::Save { base: base.clone(), settings: s, read: 1, popup: "p".into() }));
+    }
+    w.settle();
+    assert!(!w.writing());
+    let done = w.take_done();
+    assert!(matches!(done.last(), Some(Done::Saved { settings, .. }) if settings.music_volume == 0.5), "{done:?}");
+    assert_eq!(read_file(&path).unwrap()["music_volume"], Json::from(0.5));
+    drop(w);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

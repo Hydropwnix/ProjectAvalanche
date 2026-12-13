@@ -13,6 +13,8 @@ mod rider;
 mod script;
 mod shell;
 pub mod ui;
+#[cfg(any(feature = "net", feature = "scripts"))]
+mod world_scene;
 
 pub use audio::{music, sfx, sfx_input};
 pub use camera::chase::replay as camera_replay;
@@ -26,7 +28,7 @@ pub use rider::anim as rider_anim;
 pub use script::ModSettings;
 #[cfg(feature = "scripts")]
 pub use script::{NOTICE_EVENT, NOTICE_OK};
-pub use shell::{benchmark, game_mode, level, screenshot};
+pub use shell::{benchmark, game_mode, level, preview_server, screenshot, viewer_controls};
 #[cfg(feature = "net")]
 pub use ssx_ui::game::fe::ava::browser;
 
@@ -58,8 +60,9 @@ pub struct RenderArgs {
     #[arg(long)]
     pub no_vsync: bool,
 
-    /// The terrain's view distance in metres, 200 … 8000 (the original's 600 by default): the cut-off, the streaming,
-    /// the far detail past 600 m and the proxy's push-back follow it. The launcher passes its setting.
+    /// The view distance in metres, 200 … 8000 (the original's 600 by default): the terrain's cut-off, streaming, far
+    /// detail past 600 m and proxy push-back follow it, and the placed objects' cull and fade (V / 600 times as far).
+    /// The launcher passes its setting.
     #[arg(long, value_name = "METRES", default_value_t = ssx_assets::port_options::ViewDistance::ORIGINAL)]
     pub view_distance: ssx_assets::port_options::ViewDistance,
 

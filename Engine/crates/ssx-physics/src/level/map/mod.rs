@@ -258,7 +258,8 @@ pub fn load_map_level(big_root: &Path, m: &ResolvedMap, gear_mix: f32) -> Result
             let scripts = crate::objectives::DropScripts::load(big_root, Vec::new());
             let survival = crate::spawn::survival_of_scripts(scripts);
             let starts = vec![DropStart { drop_key: 0, slots: Vec::new(), terrain_files: Vec::new() }];
-            let triggers = TriggerSet::default();
+            let weather = crate::weather::WeatherPreset::load(big_root).context("the weather preset `default`")?;
+            let triggers = TriggerSet { weather, ..TriggerSet::default() };
             let (events, switches) = (Vec::new(), ssx_assets::career::switches::RuleSwitches::OFF);
             let w = World { collision, tuning, props, starts, triggers, events, end_locator: None, survival, switches };
             (w, 0)

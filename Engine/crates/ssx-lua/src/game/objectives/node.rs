@@ -67,6 +67,31 @@ pub enum Do {
 }
 
 impl Node {
+    pub fn measure(&self) -> (usize, usize) {
+        match self {
+            Node::And { a, b, .. } | Node::Or { a, b, .. } => {
+                let (sa, da) = a.measure();
+                let (sb, db) = b.as_ref().map_or((0, 0), |b| b.measure());
+                (1 + sa + sb, 1 + da.max(db))
+            }
+            Node::Not(c) => {
+                let (sc, dc) = c.as_ref().map_or((0, 0), |c| c.measure());
+                (1 + sc, 1 + dc)
+            }
+            _ => (1, 1),
+        }
+    }
+
+    pub fn operand_depth(&self) -> usize {
+        let mut d = 1;
+        let mut n = self;
+        while let Node::And { b: Some(b), .. } | Node::Or { b: Some(b), .. } = n {
+            d += 1;
+            n = b;
+        }
+        d
+    }
+
     pub fn complete(&self) -> bool {
         match self {
             Node::And { b, .. } | Node::Or { b, .. } => b.as_ref().is_some_and(|n| n.complete()),

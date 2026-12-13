@@ -134,10 +134,11 @@ fn esrb_done(fe: &mut FrontEnd, env: &mut FeEnv) {
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: f64) {
     match action {
         "A_BootStart" => {
-            // PORT(choice): a start without a device (the boot logo's own button `mcNextButton` clicked with the
-            // pointer: `OnStartPressed` gets no argument, the parameter is NaN, which the game's conversion makes
-            // controller 0) signs in the PC's keyboard and pointer (device 4), so that no absent pad 0 is taken for the
-            // player's; the 360 has no pointer: its mouse device is never connected.
+            // PORT(choice): a start without a device (`OnStartPressed` without an argument — a package's boot logo
+            // whose button the pointer clicked; the disc's `mcNextButton` hears no pointer, as on the console — the
+            // parameter is NaN, which the game's conversion makes controller 0) signs in the PC's keyboard and pointer
+            // (device 4), so that no absent pad 0 is taken for the player's; the 360 has no pointer: its mouse device
+            // is never connected and its Scaleform root drops pointer events (mouse cursor count 0).
             let device = if param.is_nan() { i32::from(crate::game::input::KEYBOARD_DEVICE) } else { param as i32 };
             start(fe, env, device);
             env.values.set_int(BACKGROUND_TRANSITION, 1);

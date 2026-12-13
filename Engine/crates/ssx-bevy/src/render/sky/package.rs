@@ -242,7 +242,7 @@ pub fn load(l: &GameLighting, root: &Path) -> Result<Option<PackageLoad>> {
                 positions: mesh.positions,
                 indices: mesh.indices,
             };
-            let texture = match material.textures.get("skyTexture") {
+            let texture = match material.textures.get(ssx_content::material::SKY_TEXTURE) {
                 Some(TextureRef::Id(t)) => (level_texture(root, l, t)?, None),
                 _ => (white(), None),
             };

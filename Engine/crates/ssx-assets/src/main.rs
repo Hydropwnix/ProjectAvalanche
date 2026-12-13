@@ -11,6 +11,8 @@ use ssx_formats::chunk;
 use ssx_formats::xpr::{ResourceKind, XprFile};
 
 mod mod_cli;
+mod model_cli;
+mod texture_cli;
 use mod_cli::{ModCommand, run_mod};
 
 #[derive(Parser)]
@@ -171,6 +173,18 @@ enum Command {
         #[command(subcommand)]
         command: ModCommand,
     },
+    /// Textures as the port decodes them, and a file against the uses of the texture it replaces
+    /// (https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Tools).
+    Texture {
+        #[command(subcommand)]
+        command: texture_cli::TextureCommand,
+    },
+    /// A glTF file as the port reads it for one use: nodes, LODs, collision, materials, caps and findings
+    /// (https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Tools).
+    Model {
+        #[command(subcommand)]
+        command: model_cli::ModelCommand,
+    },
     /// The player's DLC packages: extract them, install a folder or `.zip` of them, list them.
     Dlc {
         #[command(subcommand)]
@@ -270,6 +284,11 @@ enum ContentCommand {
         data: Option<PathBuf>,
         #[arg(long)]
         out: Option<PathBuf>,
+        /// The installed DLC packages (the folder of `dlc.toml`), mounted as the game mounts them: a DLC track whose
+        /// folder only its package holds is listed while it is mounted; default: `<app dir>/DLC`, the folder the
+        /// launcher passes the game.
+        #[arg(long)]
+        dlc: Option<PathBuf>,
     },
     /// The sim content id of a session on a track's drop: BLAKE3 over the sorted (id, field
     /// class, content hash) of every simulation input the ride reads — the disc's files by `content.tsv`, every
@@ -294,6 +313,24 @@ enum ContentCommand {
         #[arg(long)]
         rows: bool,
     },
+    /// Every field of a kind as the port's readers and checks take it: its type, class (simulation, presentation,
+    /// view), range, allowed values and section of `content.md`, generated from the readers' own tables (a range the
+    /// port does not check is null); `--list` lists the kinds.
+    Schema {
+        /// The kind (`tuning`, `material`, `object`, `particles`, `shader-hooks` …; `--list` lists them).
+        #[arg(required_unless_present = "list")]
+        kind: Option<String>,
+        /// The data folder `ssx-assets setup` made (the kinds the disc defines: the data records, lighting, post-FX);
+        /// default: the one the launcher set up.
+        #[arg(long)]
+        data: Option<PathBuf>,
+        /// Lists the kinds (name, section, whether it reads the data folder, what it describes) instead.
+        #[arg(long, conflicts_with = "kind")]
+        list: bool,
+        /// `human` (a line a field) or `json` (one document on stdout, `version` 1).
+        #[arg(long, value_enum, default_value = "human")]
+        format: mod_cli::FormatArg,
+    },
     /// BLAKE3 of every extracted member and loose movie into `<data>/content.tsv` (path, size, hash).
     Hash {
         data: PathBuf,
@@ -309,15 +346,19 @@ enum ContentCommand {
     /// of the game's effects as its players' samples (WAV) + `sounds.toml`, a licensed song or a Pathfinder track as
     /// WAV + `music.toml`, a movie as WebM (AV1 and Vorbis; needs FFmpeg), a screen's movie as its `.gfx`, the strings
     /// of an id prefix (`ssx:string/txt_main_menu`) as `strings/<lang>.toml` (a font is not exported: the library's are
-    /// licensed typefaces), a tuning, scoring, event, drop, peak, range or store record as `<kind>/<path>.toml` with
-    /// each field's type, class and range, a clip of the riders' body as `.glb` + `anim.toml` (its keys as the disc
-    /// stores them, on the riders' skeleton); every output's BLAKE3 recorded in `<app dir>/exports.tsv` (mod tools
-    /// refuse those files). Each kind: https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Tools
+    /// licensed typefaces), a tuning, scoring, camera, event, drop, peak, range or store record as `<kind>/<path>.toml`
+    /// with each field's type, class and range, a clip of the riders' body as `.glb` + `anim.toml` (its keys as the
+    /// disc stores them, on the riders' skeleton), a track's scene as `<name>.glb` (the terrain as the game draws it
+    /// at the rider, the volumes, the start slots) + `<name>.objects.glb` (every placed object) + `<name>.toml` (its
+    /// drops, events, objects, volumes and materials by id, the summary `track-objects` prints) + `material.toml`s;
+    /// every output's BLAKE3 recorded in `<app dir>/exports.tsv` (mod tools refuse those files). Each kind:
+    /// https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Tools
     Export {
         /// The id (`ssx:texture/…`, `ssx:model/…`, `ssx:object/…`, `ssx:material/…`, `ssx:character/…`,
         /// `ssx:gear/…`, `ssx:board/…`, `ssx:lighting/…`, `ssx:postfx/…`, `ssx:particles/…`, `ssx:sound/…`,
-        /// `ssx:music/…`, `ssx:movie/…`, `ssx:ui/…`, `ssx:string/…`, `ssx:tuning/…`, `ssx:scoring/…`, `ssx:event/…`,
-        /// `ssx:drop/…`, `ssx:peak/…`, `ssx:range/…`, `ssx:store/…`, `ssx:anim/…`; `content ids` lists them).
+        /// `ssx:music/…`, `ssx:movie/…`, `ssx:ui/…`, `ssx:string/…`, `ssx:tuning/…`, `ssx:scoring/…`, `ssx:camera/…`,
+        /// `ssx:event/…`, `ssx:drop/…`, `ssx:peak/…`, `ssx:range/…`, `ssx:store/…`, `ssx:anim/…`, `ssx:track/…`;
+        /// `content ids` lists them).
         id: String,
         /// The folder the files go to.
         #[arg(long, default_value = ".")]
@@ -331,6 +372,19 @@ enum ContentCommand {
         /// The package namespace an exported object's `object.toml` names its model and materials in.
         #[arg(long, default_value = "my-mod")]
         package: String,
+        /// The installed DLC packages (the folder of `dlc.toml`) a track's export reads, mounted as the game mounts
+        /// them: a DLC track's folder, its objects' models and records, its events; default: `<app dir>/DLC`, the
+        /// folder the launcher passes the game. The other kinds export the disc's.
+        #[arg(long)]
+        dlc: Option<PathBuf>,
+        /// A rider dressed in these disc items (`ssx:gear/…`, `ssx:board/…`, comma-separated or repeated) as a ride
+        /// dresses the player: every part it draws, `outfit.toml` and `weights.toml` (characters only).
+        #[arg(long, value_delimiter = ',')]
+        wear: Vec<String>,
+        /// A rider's disc clips (`ssx:anim/…`, comma-separated or repeated) as glTF animations on its skeleton
+        /// (characters only; at most 8, no additive clip).
+        #[arg(long, value_delimiter = ',')]
+        clips: Vec<String>,
     },
 }
 
@@ -455,6 +509,13 @@ fn data_dir(given: Option<PathBuf>) -> PathBuf {
     given.unwrap_or_else(ssx_assets::setup::launcher_data_dir)
 }
 
+// PORT(choice): the content tools mount the DLC packages the launcher passes the game (`--dlc-root <app dir>/DLC`, the
+// launcher's DLC page installs them there) unless `--dlc` names another folder; a folder without packages mounts none.
+// The console mounted the packages it found on its storage devices and had no content tools.
+fn dlc_dir(given: Option<PathBuf>, app: Option<&Path>) -> Option<PathBuf> {
+    given.or_else(|| app.map(|a| a.join(ssx_assets::content::dlc::DLC_DIR)))
+}
+
 fn big_dir(given: Option<PathBuf>) -> PathBuf {
     given.unwrap_or_else(|| ssx_assets::setup::big_root(&ssx_assets::setup::launcher_data_dir()))
 }
@@ -533,7 +594,7 @@ fn run() -> Result<()> {
         }
         Command::Character { name, track, big, clips } => character_report(&big_dir(big), &track, &name, clips)?,
         Command::TrackObjects { track, big, verbose, dlc } => {
-            use ssx_assets::track_objects::{asset_file, load_track_objects};
+            use ssx_assets::track_objects::load_track_objects;
             let big = big_dir(big);
             if let Some(root) = &dlc {
                 let report = ssx_assets::content::GameContent::of(&big).mount_dlc(root);
@@ -542,48 +603,11 @@ fn run() -> Result<()> {
                 }
             }
             let objs = load_track_objects(&big, &track, None)?;
-            let (mut quat_bad, mut w_bad, mut unk_other) = (0usize, 0usize, 0usize);
-            for (_, ps) in &objs.instances {
-                for p in ps {
-                    let q = p.rotation;
-                    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-                    quat_bad += usize::from((n - 1.0).abs() > 1e-3);
-                    w_bad += usize::from(p.unk[0] != 1.0 || p.unk[1] != 1.0);
-                    unk_other += usize::from(p.unk[2..] != [1.0, 0.0, 0.0, 0.0]);
-                }
-            }
-            let (mut meshes, mut geo_missing, mut tex_missing, mut textured) = (0usize, 0usize, 0usize, 0usize);
-            let mut drawable = 0usize;
-            for o in &objs.objects {
-                drawable += usize::from(o.lods.first().is_some_and(|l| !l.is_empty()));
-                for m in o.lods.iter().flatten() {
-                    meshes += 1;
-                    geo_missing += usize::from(asset_file(&big, &m.geometry).is_none());
-                    textured += usize::from(!m.material.textures.is_empty());
-                    tex_missing += m
-                        .material
-                        .textures
-                        .values()
-                        .filter(|t| asset_file(&big, &format!("{t}.xpr")).is_none())
-                        .count();
-                }
-                if verbose {
-                    println!(
-                        "{} lods {} thresholds {:?} controller {} pob {:?}",
-                        o.name,
-                        o.lods.len(),
-                        o.lod_thresholds,
-                        o.has_controller,
-                        o.pob
-                    );
-                    for (i, lod) in o.lods.iter().enumerate() {
-                        for m in lod {
-                            println!("    lod{i} {} [{}] {:?}", m.geometry, m.material.name, m.material.effect);
-                        }
-                    }
-                }
-            }
+            let summary = ssx_assets::content::export::track::ObjectsSummary::of(&big, &objs);
             if verbose {
+                for line in ssx_assets::content::export::track::object_lines(&objs) {
+                    println!("{line}");
+                }
                 for (idx, ps) in &objs.instances {
                     let Some(o) = objs.objects.get(*idx) else { continue };
                     let wanted = o
@@ -598,15 +622,9 @@ fn run() -> Result<()> {
                     }
                 }
             }
-            println!(
-                "{track}: {} instance sets, {} placements, {} game objects ({drawable} with LOD-0 meshes), {meshes} meshes ({textured} with textures)",
-                objs.instances.len(),
-                objs.placement_count(),
-                objs.objects.len()
-            );
-            println!(
-                "checks: quaternion |q|≠1: {quat_bad}, w≠1: {w_bad}, words 12..16 ≠ (1,0,0,0): {unk_other}, missing .geom: {geo_missing}, missing textures: {tex_missing}"
-            );
+            for line in summary.lines(&track) {
+                println!("{line}");
+            }
         }
         Command::TrackLighting { track, big, verbose } => {
             let big = big_dir(big);
@@ -675,6 +693,12 @@ fn run() -> Result<()> {
                 total.positions.len(),
                 total.triangle_count(),
                 total.bounds()
+            );
+            println!(
+                "refined (the game's {} levels): tris {} (budget {})",
+                ssx_assets::subdiv::GAME_LEVELS,
+                ssx_assets::terrain::refined_triangles(&pieces),
+                ssx_assets::terrain::MAX_REFINED_TRIANGLES
             );
         }
         Command::Manifest { archives, out } => {
@@ -777,16 +801,25 @@ fn run() -> Result<()> {
             }
         }
         Command::Mod { command } => run_mod(command)?,
+        Command::Texture { command } => texture_cli::run_texture(command)?,
+        Command::Model { command } => model_cli::run_model(command)?,
         Command::Dlc { command } => run_dlc(command)?,
         Command::Tu { command } => run_tu(command)?,
         Command::Content { command } => match command {
-            ContentCommand::Ids { kind, grep, detail, data, out } => {
-                ssx_assets::content::run_ids(&data_dir(data), kind.as_deref(), grep.as_deref(), out.as_deref(), detail)?
+            ContentCommand::Ids { kind, grep, detail, data, out, dlc } => {
+                let dlc = dlc_dir(dlc, ssx_assets::app_folder::resolved().ok().map(|a| a.path.as_path()));
+                let (kind, grep) = (kind.as_deref(), grep.as_deref());
+                ssx_assets::content::run_ids(&data_dir(data), kind, grep, out.as_deref(), detail, dlc.as_deref())?
             }
-            ContentCommand::Export { id, out, blocks, data, package } => {
+            ContentCommand::Export { id, out, blocks, data, package, dlc, wear, clips } => {
                 let id: ssx_content::ContentId = id.parse().map_err(|e| anyhow::anyhow!("{id}: {e}"))?;
                 if !ssx_content::id::valid_namespace(&package) {
                     anyhow::bail!("--package {package:?}: a package name is lower case a-z, 0-9, `_`, `.`, `-`");
+                }
+                if (!wear.is_empty() || !clips.is_empty()) && id.kind() != ssx_content::Kind::Character {
+                    anyhow::bail!(
+                        "{id}: only a rider wears items and plays clips (--wear and --clips are for ssx:character/<name>)"
+                    );
                 }
                 let app = ssx_assets::app_folder::resolved()?.path.clone();
                 let big = ssx_assets::setup::big_root(&data_dir(data));
@@ -795,9 +828,27 @@ fn run() -> Result<()> {
                         ssx_assets::content::export::export_texture(&big, &id, &out, &app, blocks)?
                     }
                     ssx_content::Kind::Character | ssx_content::Kind::Gear | ssx_content::Kind::Board => {
-                        ssx_assets::content::export_rider::export(&big, &id, &out, &app, &package)?
+                        let ids = |flag: &str, list: &[String]| {
+                            list.iter()
+                                .map(|w| {
+                                    w.parse::<ssx_content::ContentId>()
+                                        .map_err(|e| anyhow::anyhow!("--{flag} {w}: {e}"))
+                                })
+                                .collect::<Result<Vec<_>>>()
+                        };
+                        let (wear, clips) = (ids("wear", &wear)?, ids("clips", &clips)?);
+                        let ask = ssx_assets::content::export_rider::RiderExport {
+                            package: &package,
+                            wear: &wear,
+                            clips: &clips,
+                        };
+                        ssx_assets::content::export_rider::export(&big, &id, &out, &app, &ask)?
                     }
                     ssx_content::Kind::Anim => ssx_assets::content::anims::export::export_anim(&big, &id, &out, &app)?,
+                    ssx_content::Kind::Track => {
+                        let dlc = dlc_dir(dlc, Some(&app));
+                        ssx_assets::content::export::track::export(&big, &id, &out, &app, dlc.as_deref())?
+                    }
                     _ => ssx_assets::content::export_records::export_record(&big, &id, &out, &app, &package)?,
                 };
                 for f in &files {
@@ -810,6 +861,23 @@ fn run() -> Result<()> {
                     anyhow::bail!("--policy {policy:?}: any, presentation or none");
                 };
                 ssx_assets::content::data::simid::run_sim_id(&data_dir(data), &track, &drop, policy, !no_mods, rows)?
+            }
+            ContentCommand::Schema { kind, data, list, format } => {
+                use ssx_assets::content::modtool::schema;
+                let json = matches!(format, mod_cli::FormatArg::Json);
+                match (list, kind) {
+                    (true, _) if json => println!("{}", serde_json::to_string_pretty(&schema::list_json())?),
+                    (true, _) => schema::list_lines().iter().for_each(|l| println!("{l}")),
+                    (false, Some(kind)) => {
+                        let document = schema::document(&schema::kind(&kind)?, &data_dir(data))?;
+                        if json {
+                            println!("{}", serde_json::to_string_pretty(&document)?);
+                        } else {
+                            schema::human_lines(&document).iter().for_each(|l| println!("{l}"));
+                        }
+                    }
+                    (false, None) => anyhow::bail!("a kind, or --list"),
+                }
             }
             ContentCommand::Hash { data, threads } => {
                 let default = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));

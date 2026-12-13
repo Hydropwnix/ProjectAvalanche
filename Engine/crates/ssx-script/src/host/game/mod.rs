@@ -5,6 +5,8 @@ pub mod items;
 pub mod keys;
 pub mod look;
 pub(crate) mod markers;
+pub mod place;
+pub mod reads;
 pub mod screen;
 mod session;
 pub mod state;
@@ -46,6 +48,7 @@ pub struct RiderView {
     pub name: String,
     pub position: [f32; 3],
     pub local: Option<LocalState>,
+    pub shown: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +72,7 @@ pub struct StandingView {
 pub enum RideEvent {
     Land { air_time: f32, bail: bool },
     Trick { name: String, points: f64 },
+    ComboEnd { success: bool, trick_points: f64, bonus_points: f64, total_points: f64, combo: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +91,7 @@ pub struct ActionEvent {
     pub package: String,
     pub action: String,
     pub down: bool,
+    pub engages: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -150,6 +155,18 @@ pub struct GameFrame {
     pub look: look::LookFrame,
     pub screen_ui: screen::ScreenFrame,
     pub actions: ActionsFrame,
+    pub menu_keys: MenuKeysFrame,
+    pub front_end: Option<Arc<reads::FrontEndView>>,
+    pub hud: Option<Arc<reads::HudView>>,
+    pub pad_axes: Option<reads::PadAxes>,
+    pub placed: Arc<place::PlacedFrame>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MenuKeysFrame {
+    pub riding: bool,
+    pub open: bool,
+    pub released: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +189,7 @@ pub struct MarkerMeta {
 pub struct Catalog {
     pub ids: BTreeMap<ContentId, ContentMeta>,
     pub markers: BTreeMap<ContentId, MarkerMeta>,
+    pub providers: BTreeMap<String, std::sync::Arc<ssx_content::ui::flow::files::Definition>>,
 }
 
 impl Catalog {
@@ -182,7 +200,7 @@ impl Catalog {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
-    Text { text: String, x: f32, y: f32, colour: u32, size: f32, align: Align, shadow: bool },
+    Text { text: String, x: f32, y: f32, colour: u32, size: f32, align: Align, shadow: bool, clip: Option<[f32; 2]> },
     Rect { x: f32, y: f32, w: f32, h: f32, colour: u32 },
     Image { x: f32, y: f32, w: f32, h: f32, texture: ssx_content::live::ImageRef, colour: u32 },
 }
@@ -203,7 +221,7 @@ pub struct SoundOrder {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CameraOrder {
-    Rider(u64),
+    Rider { key: u64, view: bool },
     Own,
 }
 
@@ -240,6 +258,8 @@ pub struct Orders {
     pub look: look::LookOrders,
     pub screen_ui: screen::ScreenOrders,
     pub hide_song_card: bool,
+    pub menu_keys: Option<u32>,
+    pub placed: Option<Arc<place::PlaceSync>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,7 +335,8 @@ pub struct GameState {
     pub(crate) files: files::FilesState,
     pub(crate) look: look::LookState,
     pub(crate) screen_ui: screen::ScreenState,
-    pub(crate) song_card: std::collections::BTreeSet<String>,
+    pub(crate) reads: reads::ReadsState,
+    pub(crate) places: place::Places,
 }
 
 #[derive(Default)]

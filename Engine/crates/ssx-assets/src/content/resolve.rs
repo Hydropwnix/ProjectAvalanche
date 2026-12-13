@@ -21,6 +21,11 @@ pub enum ModelUse {
 pub enum MaterialUse {
     Objects,
     Riders,
+    Terrain,
+    Midground,
+    Ghost,
+    Geotag,
+    Globe,
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +54,28 @@ fn material_misfit(def: &MaterialDef, use_: MaterialUse) -> Option<String> {
         (MaterialUse::Riders, _) => {
             Some(format!("the effect {:?} is not one of the riders' (the character family)", def.effect))
         }
+        (MaterialUse::Terrain, Some(Family::Terrain)) => None,
+        (MaterialUse::Terrain, _) => {
+            Some(format!("the effect {:?} is not the terrain's (the terrain family)", def.effect))
+        }
+        (MaterialUse::Midground, Some(Family::Midground)) => {
+            let missing: Vec<&str> =
+                Family::Midground.textures().iter().copied().filter(|t| !def.textures.contains_key(*t)).collect();
+            (!missing.is_empty()).then(|| {
+                format!("the mid-ground family draws six textures; this material lacks {}", missing.join(", "))
+            })
+        }
+        (MaterialUse::Midground, _) => {
+            Some(format!("the effect {:?} is not the mid-ground's (the midground family)", def.effect))
+        }
+        (MaterialUse::Ghost, Some(Family::Ghost))
+        | (MaterialUse::Geotag, Some(Family::Geotag))
+        | (MaterialUse::Globe, Some(Family::Globe)) => None,
+        (MaterialUse::Ghost, _) => Some(format!("the effect {:?} is not the ghosts' (the ghost family)", def.effect)),
+        (MaterialUse::Geotag, _) => {
+            Some(format!("the effect {:?} is not the geotags' (the geotag family)", def.effect))
+        }
+        (MaterialUse::Globe, _) => Some(format!("the effect {:?} is not the globe's (the globe family)", def.effect)),
     }
 }
 
@@ -149,9 +176,13 @@ impl GameContent {
     }
 
     pub fn material_for(&self, m: &VaultMaterial, use_: MaterialUse) -> MaterialDef {
+        self.material_override_for(m, use_).unwrap_or_else(|| material_def(m))
+    }
+
+    pub fn material_override_for(&self, m: &VaultMaterial, use_: MaterialUse) -> Option<MaterialDef> {
         let fits = |d: &MaterialDef| material_misfit(d, use_);
         let found = (m.key != 0).then(|| self.record_override(Kind::Material, CLASS_MATERIAL, m.key, fits)).flatten();
-        found.map_or_else(|| material_def(m), |f| (*f.value).clone())
+        found.map(|f| self.view_routed_material(&f.id, (*f.value).clone(), f.layer))
     }
 
     pub fn material(&self, id: &ContentId, use_: MaterialUse) -> Result<Found<MaterialDef>, LoadError> {
@@ -164,7 +195,14 @@ impl GameContent {
             });
             match value {
                 Ok(v) => match material_misfit(&v, use_) {
-                    None => return Ok(Found { id: id.clone(), value: v, source: p.source, layer: p.layer }),
+                    None => {
+                        let value = if self.view_set_aside(p.layer) {
+                            std::sync::Arc::new(self.view_routed_material(id, (*v).clone(), p.layer))
+                        } else {
+                            v
+                        };
+                        return Ok(Found { id: id.clone(), value, source: p.source, layer: p.layer });
+                    }
                     Some(why) => {
                         self.passed_over(id, &p.source, p.layer, &why, p.next.as_deref());
                         last = LoadError::Failed { id: id.clone(), message: why };

@@ -1,7 +1,13 @@
 use super::*;
-use crate::display::hit::tests::{at, hit_movie};
+use crate::display::hit::tests::{at, hit_movie_from};
 use crate::display::tests::empty_lib;
-use crate::library::Library;
+use crate::fs::PackageOrigin;
+use crate::library::{Library, MovieId};
+
+fn package() -> Option<PackageOrigin> {
+    let path = "data/common/fe/views/pkg.gfx";
+    Some(PackageOrigin { id: ssx_content::ui::movie_id(path, false).expect("a movie path"), source: "pkg".into() })
+}
 
 fn log(cx: &mut Ctx, this: &Value, event: &str) {
     let name = match this {
@@ -58,19 +64,29 @@ struct World {
     vm: Vm,
     lib: Library,
     player: Player,
+    movie: MovieId,
 }
 
 impl World {
     fn new() -> World {
+        World::with(package())
+    }
+
+    fn disc() -> World {
+        World::with(None)
+    }
+
+    fn with(origin: Option<PackageOrigin>) -> World {
         let mut lib = empty_lib();
-        let m = hit_movie(
+        let m = hit_movie_from(
             &mut lib,
             vec![at(1, 20, "a", 0, 0, 1.0), at(2, 20, "b", 20, 0, 1.0), at(3, 20, "probe", 100, 50, 2.0)],
+            origin,
         );
         let mut vm = Vm::new();
         let mut player = Player::new();
         vm.load_level(&mut lib, &mut player, m, 0);
-        let mut w = World { vm, lib, player };
+        let mut w = World { vm, lib, player, movie: m };
         {
             let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
             let list = Value::Object(cx.new_array(Vec::new()));
@@ -186,21 +202,29 @@ fn an_invisible_button_lets_the_pointer_through() {
     assert_eq!(w.send(&[mv(5.0, 5.0), DOWN, UP]), ["a.rollOver", "a.press", "a.release"]);
 }
 
+fn listen(w: &mut World, by_movie: bool) -> Value {
+    w.vm.heap.making = by_movie.then_some(w.movie);
+    let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+    let l = Value::Object(cx.new_object());
+    let (m, d) = (Value::Object(cx.new_native(mouse_move)), Value::Object(cx.new_native(mouse_down)));
+    cx.set_member(&l, "onMouseMove", m).unwrap();
+    cx.set_member(&l, "onMouseDown", d).unwrap();
+    add_listener(&mut cx, &l);
+    w.vm.heap.making = None;
+    l
+}
+
+fn add_listener(cx: &mut Ctx, l: &Value) {
+    let global = Value::Object(cx.vm.global);
+    let mouse = cx.get_member(&global, "Mouse").unwrap();
+    let (add, _) = cx.get_method(&mouse, "addListener").unwrap();
+    cx.call_top(&add, mouse, std::slice::from_ref(l));
+}
+
 #[test]
 fn mouse_listeners_and_xmouse_in_the_clips_coordinates() {
     let mut w = World::new();
-    let listener = {
-        let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
-        let l = Value::Object(cx.new_object());
-        let (m, d) = (Value::Object(cx.new_native(mouse_move)), Value::Object(cx.new_native(mouse_down)));
-        cx.set_member(&l, "onMouseMove", m).unwrap();
-        cx.set_member(&l, "onMouseDown", d).unwrap();
-        let global = Value::Object(cx.vm.global);
-        let mouse = cx.get_member(&global, "Mouse").unwrap();
-        let (add, _) = cx.get_method(&mouse, "addListener").unwrap();
-        cx.call_top(&add, mouse, std::slice::from_ref(&l));
-        l
-    };
+    let listener = listen(&mut w, true);
     assert_eq!(w.send(&[mv(110.0, 61.0)]), [".mouseMove"]);
     {
         let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
@@ -286,30 +310,35 @@ fn link_hit(cx: &mut Ctx, _: Value, a: &[Value]) -> Result<Value, super::super::
     Ok(Value::Undefined)
 }
 
-#[test]
-fn a_links_release_calls_asfunction_and_refuses_the_rest() {
+fn link_world(origin: Option<PackageOrigin>) -> World {
     let mut lib = empty_lib();
-    let m = crate::display::tests::text_movie(&mut lib);
+    let m = crate::display::tests::text_movie_from(&mut lib, origin);
     let (mut vm, mut player) = (Vm::new(), Player::new());
     vm.load_level(&mut lib, &mut player, m, 0);
     let root = player.levels[&0];
-    let field = player.child_at_depth(root, crate::display::tests::depth(1)).expect("the field");
-    let mut w = World { vm, lib, player };
-    let set_html = |w: &mut World, html: &str| {
-        let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
-        let obj = Value::Object(cx.object_for(field));
-        cx.set_member(&obj, "html", Value::Bool(true)).unwrap();
-        cx.set_member(&obj, "htmlText", Value::str(html)).unwrap();
-    };
-    {
-        let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
-        let global = Value::Object(cx.vm.global);
-        let list = Value::Object(cx.new_array(Vec::new()));
-        cx.set_member(&global, "log", list).unwrap();
-        let root_obj = Value::Object(cx.object_for(root));
-        let f = Value::Object(cx.new_native(link_hit));
-        cx.set_member(&root_obj, "hit", f).unwrap();
-    }
+    let mut w = World { vm, lib, player, movie: m };
+    let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+    let global = Value::Object(cx.vm.global);
+    let list = Value::Object(cx.new_array(Vec::new()));
+    cx.set_member(&global, "log", list).unwrap();
+    let root_obj = Value::Object(cx.object_for(root));
+    let f = Value::Object(cx.new_native(link_hit));
+    cx.set_member(&root_obj, "hit", f).unwrap();
+    w
+}
+
+fn set_html(w: &mut World, html: &str) {
+    let root = w.player.levels[&0];
+    let field = w.player.child_at_depth(root, crate::display::tests::depth(1)).expect("the field");
+    let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+    let obj = Value::Object(cx.object_for(field));
+    cx.set_member(&obj, "html", Value::Bool(true)).unwrap();
+    cx.set_member(&obj, "htmlText", Value::str(html)).unwrap();
+}
+
+#[test]
+fn a_links_release_calls_asfunction_and_refuses_the_rest() {
+    let mut w = link_world(package());
     set_html(&mut w, r#"<a href="asfunction:hit,ok">HiHiHi</a>"#);
     assert_eq!(w.send(&[mv(53.0, 30.0)]), Vec::<String>::new());
     assert_eq!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Hand, "over a link");
@@ -321,4 +350,72 @@ fn a_links_release_calls_asfunction_and_refuses_the_rest() {
     assert_eq!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Hand);
     w.send(&[mv(5.0, 200.0)]);
     assert_ne!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Hand);
+}
+
+#[test]
+fn the_discs_movies_hear_no_pointer() {
+    let mut w = World::disc();
+    let listener = listen(&mut w, false);
+    let a = w.clip("a");
+    {
+        let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+        let obj = Value::Object(cx.object_for(a));
+        let m = Value::Object(cx.new_native(mouse_move));
+        cx.set_member(&obj, "onMouseMove", m).unwrap();
+        add_listener(&mut cx, &obj);
+    }
+    let silent = Vec::<String>::new();
+    assert_eq!(w.send(&[mv(5.0, 5.0)]), silent, "no roll-over, no listener");
+    assert_eq!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Arrow);
+    assert_eq!(w.vm.ctx(&mut w.lib, &mut w.player).pointer_pick(), None);
+    assert_eq!(w.send(&[DOWN, mv(25.0, 5.0), UP]), silent, "no press, drag or release");
+    assert_eq!(w.vm.pointer.position, (500.0, 100.0), "the position is kept (twips)");
+    let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+    assert!(matches!(cx.get_member(&listener, "x").unwrap(), Value::Undefined), "the listener never ran");
+    let mut w = link_world(None);
+    set_html(&mut w, r#"<a href="asfunction:hit,ok">HiHiHi</a>"#);
+    assert_eq!(w.send(&[mv(53.0, 30.0), DOWN, UP]), silent);
+    assert_eq!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Arrow);
+}
+
+#[test]
+fn a_mouse_listener_hears_when_a_package_made_it() {
+    let mut w = World::new();
+    let disc_made = listen(&mut w, false);
+    let package_made = listen(&mut w, true);
+    let a = w.clip("a");
+    {
+        let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+        let obj = Value::Object(cx.object_for(a));
+        let m = Value::Object(cx.new_native(mouse_move));
+        cx.set_member(&obj, "onMouseMove", m).unwrap();
+        add_listener(&mut cx, &obj);
+    }
+    assert_eq!(w.send(&[mv(110.0, 61.0)]), [".mouseMove", ".mouseMove"]);
+    let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+    assert!(matches!(cx.get_member(&package_made, "x").unwrap(), Value::Number(n) if n == 5.0));
+    assert!(matches!(cx.get_member(&disc_made, "x").unwrap(), Value::Undefined));
+}
+
+#[test]
+fn a_discs_button_lets_the_pointer_through_to_a_packages() {
+    let mut lib = empty_lib();
+    let pkg = hit_movie_from(&mut lib, vec![at(1, 20, "p", 0, 0, 1.0)], package());
+    let disc = hit_movie_from(&mut lib, vec![at(1, 20, "d", 0, 0, 1.0)], None);
+    let (mut vm, mut player) = (Vm::new(), Player::new());
+    vm.load_level(&mut lib, &mut player, pkg, 0);
+    vm.load_level(&mut lib, &mut player, disc, 1);
+    let mut w = World { vm, lib, player, movie: pkg };
+    let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
+    let list = Value::Object(cx.new_array(Vec::new()));
+    let global = Value::Object(cx.vm.global);
+    cx.set_member(&global, "log", list).unwrap();
+    for (level, name) in [(0, "p"), (1, "d")] {
+        let clip = cx.player.child_by_name(cx.player.levels[&level], name, true).expect(name);
+        let obj = Value::Object(cx.object_for(clip));
+        let f = Value::Object(cx.new_native(press));
+        cx.set_member(&obj, "onPress", f).unwrap();
+    }
+    assert_eq!(w.send(&[mv(5.0, 5.0), DOWN, UP]), ["p.press"]);
+    assert_eq!(w.vm.pointer_cursor(&mut w.lib, &mut w.player), Cursor::Hand, "over the package's button");
 }

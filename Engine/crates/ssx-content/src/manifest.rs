@@ -45,7 +45,13 @@ pub struct Resource {
     pub api: u32,
     pub kind: PackageType,
     pub priority: i32,
+    pub replaces: Vec<String>,
 }
+
+// PORT(choice): a package succeeds at most 8 packages (a merge of a few older ones; hydro1's Enhanced Menus merges
+// three), so the Mods screen's question names them all and a move reads at most 8 packages' data; the console has no
+// mods.
+pub const MAX_REPLACES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -89,6 +95,10 @@ pub struct Files {
 pub struct Shaders {
     #[serde(default)]
     pub files: Vec<String>,
+    #[serde(default)]
+    pub ui: Option<String>,
+    #[serde(default)]
+    pub ribbon: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -109,6 +119,7 @@ pub struct Manifest {
     pub resource: Resource,
     pub add: BTreeMap<ContentId, Entry>,
     pub overrides: BTreeMap<ContentId, Entry>,
+    pub renders: Vec<crate::recipe::Recipe>,
     pub patches: BTreeMap<ContentId, String>,
     pub scripts: Scripts,
     pub files: Files,
@@ -126,6 +137,7 @@ pub struct Manifest {
 pub struct Positions {
     pub resource: (usize, usize),
     pub entries: BTreeMap<ContentId, (usize, usize)>,
+    pub renders: Vec<(usize, usize)>,
     pub patches: BTreeMap<ContentId, (usize, usize)>,
     pub requires: BTreeMap<String, (usize, usize)>,
     pub scripts: (usize, usize),
@@ -179,6 +191,8 @@ struct RawResource {
     kind: PackageType,
     #[serde(default)]
     priority: i32,
+    #[serde(default)]
+    replaces: Option<Spanned<Vec<Spanned<String>>>>,
 }
 
 type RawEntries = BTreeMap<Spanned<String>, Spanned<toml::Value>>;
@@ -224,6 +238,49 @@ fn extension(p: &str) -> String {
     Path::new(p).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
+fn is_recipe(value: &Spanned<toml::Value>) -> bool {
+    matches!(value.get_ref(), toml::Value::Table(t) if t.contains_key("render"))
+}
+
+fn recipe(
+    c: &mut Checker<'_>,
+    key: &Spanned<String>,
+    value: &Spanned<toml::Value>,
+    package: &str,
+    api: u32,
+) -> Option<crate::recipe::Recipe> {
+    let k = ssx_core::text::quoted(key.get_ref());
+    let table = match value.get_ref() {
+        toml::Value::Table(t) if t.len() == 1 => t.get("render").and_then(toml::Value::as_table),
+        _ => None,
+    };
+    let Some(table) = table else {
+        c.error(value.span(), format!("[override] {k}: render is a table of its own (no files beside a recipe)"));
+        return None;
+    };
+    if api < 2 {
+        c.error(
+            key.span(),
+            format!("[override] {k}: render: a declaration of API level 2 (this package states api = {api})"),
+        );
+        return None;
+    }
+    match crate::recipe::parse(key.get_ref(), table) {
+        Ok(r) if r.target.namespace() == package => {
+            c.error(
+                key.span(),
+                format!("[override] {k}: render: the package's own textures are its own files ([add])"),
+            );
+            None
+        }
+        Ok(r) => Some(r),
+        Err(e) => {
+            c.error(value.span(), format!("[override] {k}: render: {e}"));
+            None
+        }
+    }
+}
+
 struct Checker<'a> {
     text: &'a str,
     diags: Vec<Diagnostic>,
@@ -267,7 +324,7 @@ impl Checker<'_> {
                 return None;
             }
         };
-        let formats = id.kind().formats();
+        let formats = id.formats();
         if formats.is_empty() {
             self.error(span.clone(), format!("{id}: the kind `{}` is not moddable yet", id.kind()));
             return None;
@@ -340,7 +397,8 @@ fn permissions_of(c: &mut Checker, p: Spanned<permissions::RawPermissions>, api:
         }
         files.sort();
     }
-    for (key, v) in [("career", &raw.career), ("rules", &raw.rules), ("textures", &raw.textures)] {
+    let keys = [("career", &raw.career), ("rules", &raw.rules), ("textures", &raw.textures), ("view", &raw.view)];
+    for (key, v) in keys.into_iter().chain([("world", &raw.world)]) {
         if let Some(v) = v {
             level2(c, key, v.span());
         }
@@ -351,6 +409,8 @@ fn permissions_of(c: &mut Checker, p: Spanned<permissions::RawPermissions>, api:
         career: raw.career.is_some_and(|v| *v.get_ref()),
         rules: raw.rules.is_some_and(|v| *v.get_ref()),
         textures: raw.textures.is_some_and(|v| *v.get_ref()),
+        view: raw.view.is_some_and(|v| *v.get_ref()),
+        world: raw.world.is_some_and(|v| *v.get_ref()),
     }
 }
 
@@ -434,6 +494,7 @@ impl Manifest {
         if r.authors.len() > MAX_LIST || r.authors.iter().any(|a| a.is_empty() || !one_line(a, MAX_SHORT_TEXT)) {
             c.error(rspan, format!("authors: at most {MAX_LIST} names of 1 to {MAX_SHORT_TEXT} bytes on one line"));
         }
+        let replaces = replaced(&mut c, r.replaces.as_ref(), &name);
         for (section, n, span) in [
             ("add", raw.add.len(), raw.add.keys().next().map(Spanned::span)),
             ("override", raw.overrides.len(), raw.overrides.keys().next().map(Spanned::span)),
@@ -445,6 +506,11 @@ impl Manifest {
         }
         let mut add = BTreeMap::new();
         for (key, value) in &raw.add {
+            if is_recipe(value) {
+                let msg = "a rendered picture replaces a texture of another namespace: it goes in [override]";
+                c.error(value.span(), format!("[add] {}: render: {msg}", ssx_core::text::quoted(key.get_ref())));
+                continue;
+            }
             match ContentId::parse(&format!("{name}:{}", key.get_ref())) {
                 Ok(id) => {
                     if let Some(e) = c.entry(&id, value) {
@@ -459,7 +525,14 @@ impl Manifest {
             }
         }
         let mut overrides = BTreeMap::new();
+        let mut recipes = Vec::new();
         for (key, value) in &raw.overrides {
+            if is_recipe(value) {
+                if let Some(recipe) = recipe(&mut c, key, value, &name, *r.api.get_ref()) {
+                    recipes.push((key.span().start, at(key.span()), recipe));
+                }
+                continue;
+            }
             match ContentId::parse(key.get_ref()) {
                 Ok(id) if id.namespace() == name => {
                     c.error(key.span(), format!("[override] {id}: the package's own content goes in [add]"))
@@ -473,6 +546,14 @@ impl Manifest {
                 Err(e) => c.error(key.span(), format!("[override] {}: {e}", ssx_core::text::quoted(key.get_ref()))),
             }
         }
+        recipes.sort_by_key(|(start, _, _)| *start);
+        let renders: Vec<crate::recipe::Recipe> = recipes
+            .into_iter()
+            .map(|(_, position, recipe)| {
+                positions.renders.push(position);
+                recipe
+            })
+            .collect();
         let mut patches = BTreeMap::new();
         for (key, file) in &raw.patch {
             let id = match ContentId::parse(key.get_ref()) {
@@ -514,7 +595,25 @@ impl Manifest {
         }
         let (shaders, span) = raw.shaders.map_or_else(Default::default, |s| (s.get_ref().clone(), s.span()));
         positions.shaders = if span == (0..0) { (0, 0) } else { at(span.clone()) };
-        c.globs(span, "shaders.files", &shaders.files, Some(".wgsl"));
+        c.globs(span.clone(), "shaders.files", &shaders.files, Some(".wgsl"));
+        for (key, named) in [("ui", &shaders.ui), ("ribbon", &shaders.ribbon)] {
+            let Some(file) = named else { continue };
+            let declared = shaders.files.iter().filter_map(|p| crate::glob::Pattern::parse(p).ok()).any(|p| {
+                let mut budget = crate::glob::Budget(1_000_000);
+                p.matches(file, &mut budget).unwrap_or(false)
+            });
+            if let Err(e) = crate::shader::check_hook_file(file) {
+                c.error(span.clone(), format!("[shaders] {key}: {e}"));
+            } else if !declared {
+                c.error(
+                    span.clone(),
+                    format!(
+                        "[shaders] {key}: {} is not one of the files [shaders] declares",
+                        ssx_core::text::quoted(file)
+                    ),
+                );
+            }
+        }
         let (actionscript, span) = raw.actionscript.map_or_else(Default::default, |s| (s.get_ref().clone(), s.span()));
         positions.actionscript = if span == (0..0) { (0, 0) } else { at(span.clone()) };
         c.globs(span, "actionscript.files", &actionscript.files, None);
@@ -605,9 +704,11 @@ impl Manifest {
                 api: *r.api.get_ref(),
                 kind: r.kind,
                 priority: r.priority,
+                replaces,
             },
             add,
             overrides,
+            renders,
             patches,
             scripts,
             files,
@@ -623,11 +724,15 @@ impl Manifest {
     }
 
     pub fn gpu_code(&self) -> bool {
-        !self.shaders.files.is_empty()
+        !self.shaders.files.is_empty() || self.shaders.ui.is_some() || self.shaders.ribbon.is_some()
     }
 
     pub fn actionscript(&self) -> bool {
         !self.actionscript.files.is_empty()
+    }
+
+    pub fn frontend_scripts(&self) -> bool {
+        self.overrides.keys().any(|id| id.is_disc_script() && id.path().starts_with("fe/"))
     }
 
     pub fn content_ids(&self) -> impl Iterator<Item = &ContentId> {
@@ -641,6 +746,33 @@ impl Manifest {
     pub fn ids_of(&self, kind: Kind) -> impl Iterator<Item = &ContentId> {
         self.content_ids().filter(move |id| id.kind() == kind)
     }
+}
+
+fn replaced(c: &mut Checker<'_>, list: Option<&Spanned<Vec<Spanned<String>>>>, own: &str) -> Vec<String> {
+    let Some(list) = list else { return Vec::new() };
+    let errors = c.diags.len();
+    if list.get_ref().len() > MAX_REPLACES {
+        let n = list.get_ref().len();
+        c.error(list.span(), format!("replaces: {n} packages (at most {MAX_REPLACES})"));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for item in list.get_ref() {
+        let name = item.get_ref();
+        let shown = ssx_core::text::quoted(name);
+        if !valid_namespace(name) {
+            c.error(item.span(), format!("replaces: {shown} is not a package name (lower case `[a-z0-9_.-]`)"));
+        } else if name == BASE_NAMESPACE || name == PORT_NAMESPACE {
+            c.error(item.span(), format!("replaces: {shown} is the game's own, not a package"));
+        } else if name == own {
+            c.error(item.span(), format!("replaces: {shown} is this package"));
+        } else if !seen.insert(name.as_str()) {
+            c.error(item.span(), format!("replaces: {shown} named twice"));
+        }
+    }
+    if c.diags.len() > errors {
+        return Vec::new();
+    }
+    list.get_ref().iter().map(|i| i.get_ref().clone()).collect()
 }
 
 #[cfg(test)]

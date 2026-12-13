@@ -21,6 +21,19 @@ impl Plugin for DebugViewsPlugin {
     }
 }
 
+// PORT(choice): the colour-cube bypass is the asset viewer's and its test ride's, read at their start alone; the game
+// never reads `SSX_POST_LUT` (until round modhooks2 it did: an environment switch undid the night grade). The night
+// presets' cube darkens the low values, which is play in a Darkness event: Snake Bite's Survive It with the head lamp
+// out, the mean grey of the scene 4 / 8 / 12 s after the GO, the game's 2.0 / 4.5 / 10.8 (the original 2.6 / 3.8 /
+// 8.1), without the cube 13.4 / 18.6 / 28.1 (round darkloop1). The console had no such switch.
+pub fn colour_cubes() -> crate::render::post::ColourCubes {
+    if crate::render::post::env_is("SSX_POST_LUT", "identity") {
+        crate::render::post::ColourCubes::ViewerIdentity
+    } else {
+        crate::render::post::ColourCubes::Game
+    }
+}
+
 pub fn render_plugin() -> bevy::render::RenderPlugin {
     use bevy::render::render_resource::WgpuFeatures;
     use bevy::render::settings::RenderCreation;
@@ -51,40 +64,21 @@ mod tests {
 
     #[test]
     fn the_games_levels_have_no_debug_views() {
+        use crate::shell::level::{Registration, headless_level_app, schedule_holds};
         use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
-        use bevy::prelude::*;
-        let base = || {
-            let mut app = App::new();
-            app.add_plugins(
-                DefaultPlugins
-                    .build()
-                    .disable::<bevy::log::LogPlugin>()
-                    .disable::<bevy::winit::WinitPlugin>()
-                    .disable::<bevy::audio::AudioPlugin>()
-                    .disable::<bevy::gilrs::GilrsPlugin>()
-                    .set(WindowPlugin {
-                        primary_window: None,
-                        exit_condition: bevy::window::ExitCondition::DontExit,
-                        ..default()
-                    })
-                    .set(bevy::render::RenderPlugin {
-                        render_creation: RenderCreation::Automatic(Box::new(bevy::render::settings::WgpuSettings {
-                            backends: None,
-                            ..default()
-                        })),
-                        ..default()
-                    }),
-            );
-            crate::shell::level::register(&mut app, crate::shell::level::Registration::default());
-            app
-        };
-        let game = base();
-        assert!(!game.is_plugin_added::<WireframePlugin>());
-        assert!(!game.world().contains_resource::<WireframeConfig>());
-        let mut viewer = base();
-        viewer.add_plugins(super::DebugViewsPlugin { wireframe: true });
-        assert!(viewer.is_plugin_added::<WireframePlugin>());
-        assert!(viewer.world().get_resource::<WireframeConfig>().is_some_and(|c| c.global));
+        use bevy::prelude::Update;
+        for debug_text in [false, true] {
+            let r = Registration { viewer_hud: debug_text, ..Default::default() };
+            let game = headless_level_app(r);
+            assert!(!game.is_plugin_added::<WireframePlugin>());
+            assert!(!game.world().contains_resource::<WireframeConfig>());
+            assert!(!schedule_holds(&game, Update, super::toggle_wireframe));
+            let mut viewer = headless_level_app(r);
+            viewer.add_plugins(super::DebugViewsPlugin { wireframe: true });
+            assert!(viewer.is_plugin_added::<WireframePlugin>());
+            assert!(viewer.world().get_resource::<WireframeConfig>().is_some_and(|c| c.global));
+            assert!(schedule_holds(&viewer, Update, super::toggle_wireframe));
+        }
     }
 
     #[test]

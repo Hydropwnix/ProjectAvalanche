@@ -58,7 +58,8 @@ fn at(t: u64, state: &'static str, session: bool) -> GameFrame {
         textures: Vec::new(),
         look: None,
     };
-    let profile = ProfileView { credits: 0, riders: Vec::new(), items: Vec::new(), made: vec![deck] };
+    let profile =
+        ProfileView { credits: 0, riders: Vec::new(), items: Vec::new(), made: vec![deck], generated: Vec::new() };
     GameFrame { now: Duration::from_millis(t * 16), shell, profile: Some(Arc::new(profile)), ..GameFrame::default() }
 }
 
@@ -187,4 +188,51 @@ fn an_items_look_is_checked_as_look_set_checks_it() {
     assert_eq!(looks[0], Some(None), "look = {{}} takes it off");
     let glow = looks[1].clone().flatten().expect("a look").values.whole.glow.expect("a glow");
     assert_eq!((glow.colour, glow.intensity, glow.always), (Some(0x00ff80), 4.0, true));
+}
+
+#[test]
+fn a_restock_by_design_is_checked_at_the_call() {
+    let h = ScriptHost::new(config(Side::Client)).unwrap();
+    let src = r#"
+        local base = "ssx:board/board_zoe_default"
+        local function try(r) print(items.restock({ { kind = 1 }, r })) end
+        addEventHandler("onClientStateChange", root, function(new)
+            try({ kind = 1, base = "kit:board/own" })
+            try({ kind = 1, base = "ssx:character/zoe" })
+            try({ kind = 1, stats = { { stat = 1, value = 60 } } })
+            try({ kind = 1, base = base, stats = { { stat = 37, value = 1 } } })
+            try({ kind = 1, base = base, stats = { { stat = 1, value = 0 } } })
+            try({ kind = 1, base = base, stats = { { stat = 1, value = 256 } } })
+            try({ kind = 1, base = base, stats = { {stat=0,value=1}, {stat=1,value=1}, {stat=2,value=1}, {stat=3,value=1}, {stat=4,value=1}, {stat=5,value=1}, {stat=6,value=1} } })
+            try({ kind = 1, base = base, rarity = 5 })
+            try({ kind = 1, base = base, level = 16 })
+            try({ kind = 1, base = base, rarity = 4, level = 2, stats = { { stat = 1, value = 60 }, { stat = 30, value = 8 } } })
+        end)
+    "#;
+    h.start(package("kit", Side::Client, true, src)).unwrap();
+    h.frame(at(1, "boot", false)).unwrap();
+    let r = h.frame(at(2, "main_menu", false)).unwrap();
+    let lines = out(&h, "kit");
+    assert_eq!(lines.len(), 10, "{lines:?}");
+    let wants = [
+        "not a disc board or gear",
+        "not a disc board or gear",
+        "requests[2]: stats are given with a base",
+        "ItemStat.stat: a whole number in 0..36 expected, got 37",
+        "ItemStat.value: a whole number in 1..255 expected, got 0",
+        "ItemStat.value: a whole number in 1..255 expected, got 256",
+        "at most 6",
+        "RestockRequest.rarity",
+        "RestockRequest.level",
+    ];
+    for (l, want) in lines.iter().zip(wants) {
+        assert!(l.starts_with("nil\t") && l.contains(want), "{l:?} ({want})");
+    }
+    assert_eq!(lines[9], "1\tnil", "ordered with its id");
+    let [w] = r.orders.career.writes.as_slice() else { panic!("{:?}", r.orders.career.writes) };
+    let CareerOp::Restock(reqs) = &w.op else { panic!("{:?}", w.op) };
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[1].base.as_ref().map(|b| b.to_string()).as_deref(), Some("ssx:board/board_zoe_default"));
+    assert_eq!((reqs[1].rarity, reqs[1].level, reqs[1].stats.clone()), (4, Some(1), Some(vec![(1, 60), (30, 8)])));
+    assert!(reqs[0].base.is_none() && reqs[0].stats.is_none());
 }

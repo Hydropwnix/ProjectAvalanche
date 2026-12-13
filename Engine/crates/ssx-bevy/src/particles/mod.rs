@@ -6,6 +6,8 @@ mod load;
 pub(crate) use load::reload_textures;
 pub mod render;
 pub mod rider;
+#[cfg(feature = "scripts")]
+pub mod scripted;
 pub mod shadow_query;
 pub mod sim;
 mod snapshot;
@@ -178,6 +180,8 @@ pub(crate) struct ParticleState {
     trails: Vec<TrailSlot>,
     geotags: geotag::GeotagSlots,
     tombstones: tombstone::TombstoneSlots,
+    #[cfg(feature = "scripts")]
+    scripted: scripted::ScriptSlots,
     track: TrackEffects,
     weather: WeatherManager,
     arena: SetArena,

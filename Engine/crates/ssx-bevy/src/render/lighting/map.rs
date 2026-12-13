@@ -73,7 +73,7 @@ impl GameLighting {
 fn reflect_cube(big_root: &Path, preset: &LightingPreset) -> Option<(std::path::PathBuf, ssx_content::ContentId)> {
     preset
         .textures
-        .get("reflectCubeTexture")
+        .get(ssx_assets::texture_slots::PRESET_CUBE)
         .and_then(|rel| ssx_assets::content::textures::texture_id(rel))
         .filter(|id| ssx_assets::content::GameContent::of(big_root).has(id))
         .map(|id| (big_root.to_path_buf(), id))

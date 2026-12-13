@@ -73,15 +73,40 @@ pub fn compose(parent: &Sqt, child: &Sqt) -> Sqt {
     }
 }
 
-pub fn world(skeleton: &Skeleton, pose: &[Sqt], j: usize) -> Sqt {
-    let mut out = pose[j];
-    let mut p = skeleton.joints[j].parent;
-    while let Some(i) = p {
-        out = compose(&pose[i], &out);
-        p = skeleton.joints[i].parent;
+pub fn walk(j: usize, joints: usize, parent: impl Fn(usize) -> Option<usize>, local: impl Fn(usize) -> Sqt) -> Sqt {
+    let mut out = local(j);
+    let mut p = parent(j);
+    for _ in 0..joints {
+        let Some(i) = p else { break };
+        out = compose(&local(i), &out);
+        p = parent(i);
     }
     out.q = normalize4(out.q);
     out
+}
+
+pub fn global_sqts(joints: usize, parent: impl Fn(usize) -> Option<usize>, local: impl Fn(usize) -> Sqt) -> Vec<Sqt> {
+    let mut out: Vec<Sqt> = Vec::with_capacity(joints);
+    for j in 0..joints {
+        let g = match parent(j).filter(|&p| j > 0 && p < j) {
+            Some(p) => {
+                let mut g = compose(&out[p], &local(j));
+                g.q = normalize4(g.q);
+                g
+            }
+            // PORT(choice): a joint after the first whose parent is not an earlier joint takes its local SQT, as joint
+            // 0 does; a parsed rig never has one (SGRF nodes in pre-order under one root), only a hand-built graph. The
+            // console's kernel reads the parent's slot of the buffer unchecked (0x82DA94D8: parent index from +8 of the
+            // 0x54-byte joint record, no -1 test), which there holds another step's value or lies before the buffer.
+            None => local(j),
+        };
+        out.push(g);
+    }
+    out
+}
+
+pub fn world(skeleton: &Skeleton, pose: &[Sqt], j: usize) -> Sqt {
+    walk(j, skeleton.joints.len(), |i| skeleton.joints[i].parent, |i| pose[i])
 }
 
 pub fn local_from_world(parent: &Sqt, w: &Sqt) -> Sqt {
@@ -688,6 +713,38 @@ mod tests {
         let w = compose(&parent, &child);
         let l = local_from_world(&parent, &w);
         assert!(close(l.t, child.t, 1e-5) && close(l.q, child.q, 1e-5));
+    }
+
+    #[test]
+    fn global_sqts_keep_the_root_and_normalise_the_rest() {
+        let (s0, s1) = (1.01f32, 0.98f32);
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let local = [
+            Sqt { s: [2.0, 2.0, 2.0, 1.0], q: [0.0, 0.0, h * s0, h * s0], t: [5.0, 0.0, 0.0, 0.0] },
+            Sqt { s: [1.0; 4], q: [h * s1, 0.0, 0.0, h * s1], t: [1.0, 0.0, 0.0, 0.0] },
+            Sqt { s: [1.0; 4], q: [0.0, 0.0, 0.0, 1.0], t: [0.0, 0.0, 1.0, 0.0] },
+        ];
+        let parent = |i: usize| [None, Some(0), Some(1)][i];
+        let g = global_sqts(3, parent, |i| local[i]);
+        assert_eq!(g[0], local[0]);
+        let k = s0 * s0;
+        assert!(close(g[1].t, [5.0 + (1.0 - k) * 2.0, k * 2.0, 0.0, 0.0], 1e-5), "{:?}", g[1].t);
+        let unit = |q: V4| (dot3(q, q) + q[3] * q[3] - 1.0).abs() < 1e-6;
+        assert!(unit(g[1].q) && unit(g[2].q));
+        assert!(close(g[2].t, [g[1].t[0] + 2.0, g[1].t[1], g[1].t[2], 0.0], 1e-5), "{:?}", g[2].t);
+        let w = walk(2, 3, parent, |i| local[i]);
+        assert!((w.t[0] - g[2].t[0]).abs() > 1e-3, "{:?} vs {:?}", w.t, g[2].t);
+    }
+
+    #[test]
+    fn global_sqts_take_the_local_sqt_without_an_earlier_parent() {
+        let a = Sqt { s: [1.0; 4], q: [0.0, 0.0, 0.0, 1.0], t: [1.0, 2.0, 3.0, 0.0] };
+        let b = Sqt { t: [4.0, 5.0, 6.0, 0.0], ..a };
+        let c = Sqt { t: [7.0, 8.0, 9.0, 0.0], ..a };
+        let local = [a, b, c];
+        let g = global_sqts(3, |i| [None, Some(2), None][i], |i| local[i]);
+        assert_eq!(g, local.to_vec());
+        assert!(global_sqts(0, |_| None, |_| a).is_empty());
     }
 
     #[test]

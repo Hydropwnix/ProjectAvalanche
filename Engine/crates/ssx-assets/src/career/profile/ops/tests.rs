@@ -2,7 +2,7 @@ use ssx_formats::attrib::fnv1;
 
 use super::*;
 use crate::career::data::{Item, Rider};
-use crate::career::profile::{ATTRIB_CREDITS, ATTRIB_FLAGS, START_CREDITS, STAT_LIFETIME_EARNINGS};
+use crate::career::profile::{ATTRIB_CREDITS, ATTRIB_FLAGS, Rules, START_CREDITS, STAT_LIFETIME_EARNINGS};
 
 fn rider(name: &str, display: &str) -> Rider {
     Rider {
@@ -96,17 +96,23 @@ fn credits_set_and_add_through_the_one_path() {
 }
 
 #[test]
-fn xp_only_grows_and_stays_within_the_signed_field() {
-    let (d, mut p) = (db(), profile());
+fn xp_is_added_upwards_and_set_within_the_signed_field() {
+    let (d, r, mut p) = (db(), Rules::default(), profile());
     let zoe = key("zoe");
     assert_eq!(p.package_add_rider_xp(&d, 0, 9_000), Ok(9_000), "0 is the equipped rider");
     assert_eq!(p.package_add_rider_xp(&d, zoe, 0), Ok(9_000));
-    assert_eq!(p.package_set_rider_xp(&d, zoe, 12_000), Ok(12_000));
+    assert_eq!(p.package_set_rider_xp(&d, &r, zoe, 12_000), Ok(12_000));
+    assert_eq!(p.package_set_rider_xp(&d, &r, zoe, 100), Ok(100));
+    assert_eq!(p.riders[&zoe].money_earned, 100);
+    assert_eq!(p.package_set_rider_xp(&d, &r, zoe, 12_000), Ok(12_000));
+    for bad in [-1, i64::from(i32::MAX) + 1, i64::MIN] {
+        assert_eq!(p.package_set_rider_xp(&d, &r, zoe, bad), Err(CareerError::XpOutOfRange(bad)));
+    }
+    assert_eq!(p.package_set_rider_xp(&d, &r, 0x1234, 5), Err(CareerError::UnknownRider(0x1234)));
     assert_eq!(
-        p.package_set_rider_xp(&d, zoe, 100),
-        Err(CareerError::XpNotRaised { rider: zoe, xp: 12_000, wanted: 100 })
+        p.package_add_rider_xp(&d, zoe, -1),
+        Err(CareerError::XpNotRaised { rider: zoe, xp: 12_000, wanted: 11_999 })
     );
-    assert!(matches!(p.package_add_rider_xp(&d, zoe, -1), Err(CareerError::XpNotRaised { .. })));
     let over = i64::from(i32::MAX) - 11_999;
     assert_eq!(
         p.package_add_rider_xp(&d, zoe, over),

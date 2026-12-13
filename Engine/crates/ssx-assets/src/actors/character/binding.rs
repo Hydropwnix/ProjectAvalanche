@@ -107,6 +107,18 @@ fn bindings_of(db: &impl Store, class: u32, problems: &mut Vec<String>) -> Resul
     Ok(out)
 }
 
+pub(crate) type BindingPaths = (Vec<u32>, Vec<u32>, Vec<u32>);
+
+pub(crate) fn binding_paths(db: &Db, class: u32, problems: &mut Vec<String>) -> Result<Vec<BindingPaths>> {
+    Ok(bindings_of(db, class, problems)?
+        .into_iter()
+        .map(|b| {
+            let fields = |p: &[Step]| p.iter().map(|s| s.field).collect::<Vec<u32>>();
+            (fields(&b.source), fields(&b.target), b.target.iter().map(|s| s.index).collect())
+        })
+        .collect())
+}
+
 type At = (u32, u32);
 
 fn index(

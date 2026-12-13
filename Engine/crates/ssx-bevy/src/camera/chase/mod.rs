@@ -1,12 +1,13 @@
 use bevy::prelude::*;
 
 use crate::camera::graph::{
-    self as graph, CamTag, CameraNodeTags, Channels, Flow, Inputs, Lowpass, Shared, TutorialInputs,
+    self as graph, CamTag, CameraNodeTags, CameraPresets, Channels, Flow, Inputs, Lowpass, Shared, TutorialInputs,
 };
 use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 use crate::ride::Ride;
 use crate::rider::anim::player_speed;
 use crate::rider::skin::RiderRig;
+use ssx_physics::session::camera::TutorialValues;
 
 mod collision;
 mod entry;
@@ -20,12 +21,25 @@ mod update;
 use collision::{Queries, TICKS_SINCE_COLLISION};
 use follow::step;
 pub use follow::{follow, toggle};
-use meta::{TYPE_TRANSITION_SPEED_SET_DEFAULT, TutorialMetaFilters};
+pub(crate) use follow::{fov_near, set_projection};
+use meta::TutorialMetaFilters;
 use noise::CarvingNoise;
 pub use noise::{CameraNoise, load_noise};
 pub use spectate::SpectateTarget;
 #[cfg(feature = "scripts")]
 pub use spectate::spectate_inputs_at;
+
+pub fn load_presets(big_root: &std::path::Path) -> anyhow::Result<CameraPresets> {
+    let (presets, problems) = CameraPresets::load(big_root)?;
+    for problem in &problems {
+        warn!("chase camera: a preset refused, the disc's value kept: {problem}");
+    }
+    let changed = presets.differences();
+    if !changed.is_empty() {
+        info!("chase camera: the presets a package changed: {}", changed.join(", "));
+    }
+    Ok(presets)
+}
 
 pub fn register(app: &mut App) {
     app.init_resource::<ChaseCamera>().add_systems(FixedPostUpdate, step.run_if(resource_exists::<crate::ride::Ride>));
@@ -45,10 +59,12 @@ struct Snapshot {
     near: f32,
 }
 
-const CAMERA_TYPE_15P: i32 = 4;
+pub(crate) const CAMERA_TYPE_15P: i32 = 4;
 pub(crate) const CAMERA_TYPE_REVERSE: i32 = 2;
 const CAMERA_TYPE_TUTORIAL: i32 = 6;
 const MAX_TICKS_IN_INTRO_CAM: f32 = 5.0;
+
+const TYPE_TRANSITION_SPEED_SET: f32 = 0.015;
 
 #[derive(Clone, Copy, Debug)]
 struct MetaState {
@@ -95,7 +111,7 @@ impl Default for MetaState {
             gs_camera_type: 0,
             camera_type_last: 0,
             fallback_type: 0,
-            type_speed_set: TYPE_TRANSITION_SPEED_SET_DEFAULT,
+            type_speed_set: TYPE_TRANSITION_SPEED_SET,
             meta_speed: 0.0,
             meta_desired_speed: 0.0,
             type_transition_speed: 1.0,
@@ -216,8 +232,7 @@ enum CamNode {
 }
 
 const CAMERA_TYPE_NORMAL: i32 = 0;
-const CAMERA_TYPE_FAR: i32 = 5;
-const CAMERA_DISTANCE_FAR: f32 = 9.9;
+pub(crate) const CAMERA_TYPE_FAR: i32 = 5;
 
 #[derive(Clone, Copy, Debug)]
 struct StartState {
@@ -357,10 +372,15 @@ impl ChaseCamera {
         let c = self.0.as_ref()?;
         (c.graph.node == CamNode::Reverse && !c.nis).then_some(c.shared.camera_orientation)
     }
+
+    pub fn photo_target(&self) -> Option<Vec3> {
+        let c = self.0.as_ref()?;
+        c.target.filter(|t| t.is_finite() && !c.nis && !c.exited && c.spectating.is_none())
+    }
 }
 
 fn inputs(ride: &Ride, rig: Option<&mut RiderRig>) -> Inputs {
-    let s = &ride.state;
+    let (s, actor) = (&ride.state, &ride.session.camera);
     let (pose, _) = ride.step();
     let target_pos = pose.traj;
     let (target_rot, speed) = match rig {
@@ -392,14 +412,20 @@ fn inputs(ride: &Ride, rig: Option<&mut RiderRig>) -> Inputs {
         heli_time: ride.heli.as_ref().map_or(0.0, |h| h.interaction.time),
         back_press: ride.back_press,
         tutorial: TutorialInputs {
-            values: ride.session.camera.tutorial,
-            random_offset: ride.session.camera.random_offset,
+            values: actor.tutorial.resolved(&TutorialValues::with_presets(&ride.camera_presets)),
+            random_offset: actor.random_offset,
             jump_launch_velocity: s.jump.launch,
             auto_upright: s.airborne_auto_upright,
             goofy: s.goofy,
             target_rotation: target_rot,
         },
+        presets: camera_presets(ride),
     }
+}
+
+fn camera_presets(ride: &Ride) -> CameraPresets {
+    let p = &ride.camera_presets;
+    CameraPresets { avalanche_intensity_preset: ride.session.camera.avalanche_intensity(p), ..*p }
 }
 
 const WARP_HINGE_OFFSET: Vec3 = Vec3::new(0.0, 2000.0, -100.0);
@@ -507,7 +533,8 @@ impl Chase {
             ..MetaState::default()
         };
         let node = camera_node(ty).unwrap_or(CamNode::Normal);
-        let mut c = Self::base(ctx.steps, Shared::new(hinge), meta, node, rig, (Quat::IDENTITY, Vec3::ZERO));
+        let shared = Shared::new(hinge, &i.presets);
+        let mut c = Self::base(ctx.steps, shared, meta, node, rig, (Quat::IDENTITY, Vec3::ZERO));
         c.curr = c.update(ctx, i, dt, clip);
         c.prev = c.curr;
         c.meta.trigger_blend_reset = false;
@@ -522,7 +549,7 @@ impl Chase {
             ride.steps, nis.eye.1, nis.eye.0, nis.fov_deg
         );
         let rig = Channels { position: p, rotation: q, interest: p, fov_deg: nis.fov_deg };
-        let mut shared = Shared::new(nis.start_position + nis.nis_orientation * WARP_HINGE_OFFSET);
+        let mut shared = Shared::new(nis.start_position + nis.nis_orientation * WARP_HINGE_OFFSET, &i.presets);
         (shared.camera_pos, shared.camera_orientation) = (p, q);
         let ty = initial_type(ride);
         let meta = MetaState {
@@ -549,12 +576,8 @@ fn initial_type(ride: &Ride) -> i32 {
         ty
     } else if ride.world().survival.avalanche.reverse_cam {
         CAMERA_TYPE_REVERSE
-    } else if crate::render::post::env_is("SSX_CAMERA_TYPE", "15p") {
-        CAMERA_TYPE_15P
-    } else if crate::render::post::env_is("SSX_CAMERA_TYPE", "far") {
-        CAMERA_TYPE_FAR
     } else {
-        CAMERA_TYPE_NORMAL
+        ride.viewer_camera_type.unwrap_or(CAMERA_TYPE_NORMAL)
     }
 }
 

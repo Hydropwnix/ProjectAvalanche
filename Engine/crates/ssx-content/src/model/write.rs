@@ -1,13 +1,39 @@
 use serde_json::{Value, json};
 
 use super::collision::SURFACES;
-use super::{Collision, Mesh, assemble_glb};
+use super::{Collision, Mesh, assemble_glb, unit_frame};
 
 pub struct WriteModel<'a> {
     pub name: &'a str,
     pub lods: Vec<Vec<(&'a Mesh, Option<usize>)>>,
     pub materials: Vec<String>,
     pub collision: Option<&'a Collision>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum View {
+    Vertices,
+    Indices,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Component {
+    F32,
+    U32,
+    U16,
+    U8Unit,
+}
+
+impl Component {
+    fn code(self) -> u32 {
+        match self {
+            Component::F32 => 5126,
+            Component::U32 => 5125,
+            Component::U16 => 5123,
+            Component::U8Unit => 5121,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -23,18 +49,25 @@ impl Bin {
         bytes: &[u8],
         count: usize,
         kind: &str,
-        component: u32,
-        normalized: bool,
+        component: Component,
+        view: View,
         extra: Value,
     ) -> usize {
         while !self.data.len().is_multiple_of(4) {
             self.data.push(0);
         }
-        self.views.push(json!({"buffer": 0, "byteOffset": self.data.len(), "byteLength": bytes.len()}));
+        let mut v = json!({"buffer": 0, "byteOffset": self.data.len(), "byteLength": bytes.len()});
+        match view {
+            View::Vertices => v["target"] = json!(34962),
+            View::Indices => v["target"] = json!(34963),
+            View::Other => {}
+        }
+        self.views.push(v);
         self.data.extend_from_slice(bytes);
-        let mut a =
-            json!({"bufferView": self.views.len() - 1, "count": count, "type": kind, "componentType": component});
-        if normalized {
+        let mut a = json!({
+            "bufferView": self.views.len() - 1, "count": count, "type": kind, "componentType": component.code(),
+        });
+        if component == Component::U8Unit {
             a["normalized"] = json!(true);
         }
         if let (Value::Object(a), Value::Object(e)) = (&mut a, extra) {
@@ -49,40 +82,49 @@ impl Bin {
         values: impl Iterator<Item = f32>,
         count: usize,
         kind: &str,
+        view: View,
         extra: Value,
     ) -> usize {
         let bytes: Vec<u8> = values.flat_map(f32::to_le_bytes).collect();
-        self.push(&bytes, count, kind, 5126, false, extra)
+        self.push(&bytes, count, kind, Component::F32, view, extra)
     }
 
     pub(super) fn primitive(&mut self, mesh: &Mesh, material: Option<usize>) -> Value {
         let n = mesh.positions.len();
         let (lo, hi) = mesh.position_bounds().unwrap_or(([0.0; 3], [0.0; 3]));
         let mut attributes = serde_json::Map::new();
-        let pos = self.floats(mesh.positions.iter().flatten().copied(), n, "VEC3", json!({"min": lo, "max": hi}));
+        let positions = mesh.positions.iter().flatten().copied();
+        let pos = self.floats(positions, n, "VEC3", View::Vertices, json!({"min": lo, "max": hi}));
         attributes.insert("POSITION".into(), json!(pos));
-        if let Some(v) = &mesh.normals {
-            attributes.insert("NORMAL".into(), json!(self.floats(v.iter().flatten().copied(), n, "VEC3", json!({}))));
+        let normals = mesh.normals.as_ref().map(|v| unit_frame::unit_normals(mesh, v).0);
+        if let Some(v) = &normals {
+            let a = self.floats(v.iter().flatten().copied(), n, "VEC3", View::Vertices, json!({}));
+            attributes.insert("NORMAL".into(), json!(a));
         }
         if let Some(t) = &mesh.tangents {
+            let up = vec![[0.0, 0.0, 1.0]; n];
+            let (t, _) = unit_frame::unit_tangents(mesh, t, normals.as_deref().unwrap_or(&up));
             let signs = mesh.tangent_signs.as_deref();
-            let values = t
-                .iter()
-                .enumerate()
-                .flat_map(|(i, t)| [t[0], t[1], t[2], signs.and_then(|s| s.get(i)).copied().unwrap_or(1.0)]);
-            attributes.insert("TANGENT".into(), json!(self.floats(values, n, "VEC4", json!({}))));
+            let sign = |i: usize| match signs.and_then(|s| s.get(i)) {
+                Some(s) if *s < 0.0 => -1.0,
+                _ => 1.0,
+            };
+            let values = t.iter().enumerate().flat_map(|(i, t)| [t[0], t[1], t[2], sign(i)]);
+            attributes.insert("TANGENT".into(), json!(self.floats(values, n, "VEC4", View::Vertices, json!({}))));
         }
         for (name, uv) in [("TEXCOORD_0", &mesh.uv0), ("TEXCOORD_1", &mesh.uv1)] {
             if let Some(uv) = uv {
-                attributes.insert(name.into(), json!(self.floats(uv.iter().flatten().copied(), n, "VEC2", json!({}))));
+                let a = self.floats(uv.iter().flatten().copied(), n, "VEC2", View::Vertices, json!({}));
+                attributes.insert(name.into(), json!(a));
             }
         }
         if let Some(c) = &mesh.colours {
             let bytes: Vec<u8> = c.iter().flat_map(|b| [b[3], b[2], b[1], b[0]]).collect();
-            attributes.insert("COLOR_0".into(), json!(self.push(&bytes, n, "VEC4", 5121, true, json!({}))));
+            let a = self.push(&bytes, n, "VEC4", Component::U8Unit, View::Vertices, json!({}));
+            attributes.insert("COLOR_0".into(), json!(a));
         }
         let indices: Vec<u8> = mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
-        let idx = self.push(&indices, mesh.indices.len(), "SCALAR", 5125, false, json!({}));
+        let idx = self.push(&indices, mesh.indices.len(), "SCALAR", Component::U32, View::Indices, json!({}));
         let mut p = json!({"attributes": attributes, "indices": idx, "mode": 4});
         if let Some(m) = material {
             p["material"] = json!(m);
@@ -92,11 +134,20 @@ impl Bin {
 }
 
 pub fn glb(model: &WriteModel<'_>) -> Result<Vec<u8>, String> {
+    if model.lods.is_empty() {
+        return Err(format!("{}: no mesh to write", model.name));
+    }
+    if let Some(k) = model.lods.iter().position(Vec::is_empty) {
+        return Err(format!("{}: LOD {k} has no mesh", model.name));
+    }
     let meshes_of = model.lods.iter().flatten().map(|(m, _)| *m);
     for m in meshes_of {
         let finite = m.positions.iter().flatten().all(|v| v.is_finite());
         if !finite {
             return Err(format!("{}: a position that is not a finite number", m.name));
+        }
+        if m.indices.len() < 3 || m.positions.is_empty() {
+            return Err(format!("{}: a mesh without a triangle", m.name));
         }
     }
     let mut bin = Bin::default();
@@ -125,7 +176,7 @@ pub fn glb(model: &WriteModel<'_>) -> Result<Vec<u8>, String> {
             mesh.indices.extend(cluster.triangles.iter().flat_map(|t| t.map(|i| base + u32::from(i))));
         }
         let mut children = Vec::new();
-        for ((surface, group), mesh) in &sets {
+        for ((surface, group), mesh) in sets.iter().filter(|(_, m)| !m.indices.is_empty()) {
             let name = SURFACES.iter().find(|(_, id)| id == surface).map_or("powder", |(n, _)| n);
             let primitive = bin.primitive(mesh, None);
             meshes.push(json!({"name": format!("collision_{name}_{group}"), "primitives": [primitive]}));
@@ -137,8 +188,10 @@ pub fn glb(model: &WriteModel<'_>) -> Result<Vec<u8>, String> {
             nodes
                 .push(json!({"name": format!("collision_{name}_{group}"), "mesh": meshes.len() - 1, "extras": extras}));
         }
-        roots.push(nodes.len());
-        nodes.push(json!({"name": "collision", "children": children}));
+        if !children.is_empty() {
+            roots.push(nodes.len());
+            nodes.push(json!({"name": "collision", "children": children}));
+        }
     }
     let materials: Vec<Value> = model.materials.iter().map(|n| json!({"name": n})).collect();
     let mut root = json!({

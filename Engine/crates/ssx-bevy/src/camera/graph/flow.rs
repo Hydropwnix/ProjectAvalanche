@@ -3,7 +3,8 @@ use ssx_physics::tags::{BoolTag, FloatTag, TagEvent, TagTracker, TagWindow};
 
 use super::tutorial::{step_local, step_world};
 use super::{
-    Channels, GraphState, Inputs, Shared, Variant, Variant15, blend, step, step_15p, step_death, step_reverse,
+    CameraPresets, Channels, GraphState, Inputs, Shared, Variant, Variant15, blend, step, step_15p, step_death,
+    step_reverse,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,8 +105,8 @@ const fn float_tag(var: TagVar, value: f32, duration: f32, reset: Option<f32>) -
 }
 
 const SPEED_DEFAULT: Option<f32> = Some(0.300_7);
-const OFFSET_DEFAULT: Option<f32> = Some(0.8);
-const HANDYCAM_DEFAULT: bool = true;
+const OFFSET_DEFAULT: Option<f32> = Some(CameraPresets::DISC.player_offset_y);
+const HANDYCAM_DEFAULT: bool = CameraPresets::DISC.handycam;
 
 const TRIGGERED: CamTag = bool_tag(TagVar::TransitionTriggered, true, false);
 const SPEED_IN: CamTag = float_tag(TagVar::TransitionSpeedSet, 0.1, 0.0, SPEED_DEFAULT);
@@ -176,17 +177,17 @@ impl CameraNodeTags {
         self.time += dt;
     }
 
-    pub fn monitor(&mut self, flow: &mut Flow, s: &mut Shared) {
-        flow.monitor_exits(s);
+    pub fn monitor(&mut self, flow: &mut Flow, s: &mut Shared, p: &CameraPresets) {
+        flow.monitor_exits(s, p);
         for t in self.current.iter_mut().chain(self.released.iter_mut()) {
-            t.monitor_exit(s);
+            t.monitor_exit(s, p);
         }
-        flow.monitor_runs(s);
+        flow.monitor_runs(s, p);
         for t in self.current.iter_mut() {
-            t.monitor_run(s);
+            t.monitor_run(s, p);
         }
         self.released.retain_mut(|t| {
-            t.monitor_run(s);
+            t.monitor_run(s, p);
             t.processed
         });
     }
@@ -220,24 +221,24 @@ impl TagSet {
         self.registered |= self.tracker.update(t);
     }
 
-    fn monitor_exit(&mut self, s: &mut Shared) {
+    fn monitor_exit(&mut self, s: &mut Shared, p: &CameraPresets) {
         if !self.registered && self.processed && !self.updated {
             for (i, e) in self.tracker.exit() {
-                apply_tag(&self.tags[i], e, &mut self.saved[i], s);
+                apply_tag(&self.tags[i], e, &mut self.saved[i], s, p);
             }
         }
     }
 
-    fn monitor_run(&mut self, s: &mut Shared) {
+    fn monitor_run(&mut self, s: &mut Shared, p: &CameraPresets) {
         let events = if self.registered { self.tracker.process() } else { Vec::new() };
         (self.processed, self.registered, self.updated) = (self.registered, false, false);
         for (i, e) in events {
-            apply_tag(&self.tags[i], e, &mut self.saved[i], s);
+            apply_tag(&self.tags[i], e, &mut self.saved[i], s, p);
         }
     }
 }
 
-fn apply_tag(t: &CamTag, e: TagEvent, saved: &mut f32, s: &mut Shared) {
+fn apply_tag(t: &CamTag, e: TagEvent, saved: &mut f32, s: &mut Shared, p: &CameraPresets) {
     fn on_bool(tag: &BoolTag, e: TagEvent, var: &mut bool, saved: &mut f32) {
         let mut sv = *saved != 0.0;
         tag.on(e, var, &mut sv);
@@ -245,10 +246,14 @@ fn apply_tag(t: &CamTag, e: TagEvent, saved: &mut f32, s: &mut Shared) {
     }
     match (t.var, t.value) {
         (TagVar::EnableMetaBlending, TagValue::Bool(b)) => on_bool(&b, e, &mut s.enable_meta_blending, saved),
-        (TagVar::Handycam, TagValue::Bool(b)) => on_bool(&b, e, &mut s.handycam, saved),
+        (TagVar::Handycam, TagValue::Bool(b)) => {
+            on_bool(&BoolTag { reset: b.reset.map(|_| p.handycam), ..b }, e, &mut s.handycam, saved)
+        }
         (TagVar::TransitionTriggered, TagValue::Bool(b)) => on_bool(&b, e, &mut s.transition_triggered, saved),
         (TagVar::BigAir, TagValue::Bool(b)) => on_bool(&b, e, &mut s.big_air, saved),
-        (TagVar::PlayerOffsetY, TagValue::Float(f)) => f.on(e, &mut s.player_offset_y, saved),
+        (TagVar::PlayerOffsetY, TagValue::Float(f)) => {
+            FloatTag { reset: f.reset.map(|_| p.player_offset_y), ..f }.on(e, &mut s.player_offset_y, saved)
+        }
         (TagVar::TransitionSpeedSet, TagValue::Float(f)) => f.on(e, &mut s.transition_speed_set, saved),
         (TagVar::HingeDistance, TagValue::Float(f)) => f.on(e, &mut s.hinge_distance, saved),
         _ => {}
@@ -449,21 +454,21 @@ impl NodeInst {
         self.time += dt;
     }
 
-    fn monitor_exits(&mut self, s: &mut Shared) {
+    fn monitor_exits(&mut self, s: &mut Shared, p: &CameraPresets) {
         for t in self.tags.iter_mut().chain(self.trans.iter_mut()) {
-            t.monitor_exit(s);
+            t.monitor_exit(s, p);
         }
         if let Some(f) = &mut self.fade {
-            f.old.monitor_exits(s);
+            f.old.monitor_exits(s, p);
         }
     }
 
-    fn monitor_runs(&mut self, s: &mut Shared) {
+    fn monitor_runs(&mut self, s: &mut Shared, p: &CameraPresets) {
         for t in self.tags.iter_mut().chain(self.trans.iter_mut()) {
-            t.monitor_run(s);
+            t.monitor_run(s, p);
         }
         if let Some(f) = &mut self.fade {
-            f.old.monitor_runs(s);
+            f.old.monitor_runs(s, p);
         }
     }
 
@@ -564,22 +569,22 @@ impl Flow {
     }
 
     #[cfg(test)]
-    pub fn monitor(&mut self, s: &mut Shared) {
-        self.monitor_exits(s);
-        self.monitor_runs(s);
+    pub fn monitor(&mut self, s: &mut Shared, p: &CameraPresets) {
+        self.monitor_exits(s, p);
+        self.monitor_runs(s, p);
     }
 
-    pub fn monitor_exits(&mut self, s: &mut Shared) {
-        self.current.monitor_exits(s);
+    pub fn monitor_exits(&mut self, s: &mut Shared, p: &CameraPresets) {
+        self.current.monitor_exits(s, p);
         for t in &mut self.released {
-            t.monitor_exit(s);
+            t.monitor_exit(s, p);
         }
     }
 
-    pub fn monitor_runs(&mut self, s: &mut Shared) {
-        self.current.monitor_runs(s);
+    pub fn monitor_runs(&mut self, s: &mut Shared, p: &CameraPresets) {
+        self.current.monitor_runs(s, p);
         self.released.retain_mut(|t| {
-            t.monitor_run(s);
+            t.monitor_run(s, p);
             t.processed
         });
     }

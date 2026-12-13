@@ -2,10 +2,10 @@ use ssx_assets::anim_eval::curve_weight;
 
 use super::cam3p::{AVALANCHE_STRENGTH, REVERSE_Y_OFFSET, avalanche_terms, determine_carving_weight};
 use super::flow::{Blend, Node, Signals, choose};
-use super::tutorial::TUTORIAL_FOV;
 use super::*;
 
 const TARGET: Vec3 = Vec3::new(100.0, 50.0, -20.0);
+const DISC: CameraPresets = CameraPresets::DISC;
 
 fn inputs() -> Inputs {
     Inputs {
@@ -28,7 +28,8 @@ fn inputs() -> Inputs {
         heli_interact: false,
         heli_time: 0.0,
         back_press: false,
-        tutorial: TutorialInputs::defaults(Quat::IDENTITY),
+        tutorial: TutorialInputs::defaults(Quat::IDENTITY, &DISC),
+        presets: DISC,
     }
 }
 
@@ -37,11 +38,11 @@ fn avalanche_terms_follow_the_aggregate_mass() {
     let (mut g, mut s) = (GraphState::default(), shared());
     let (mut pitch, mut added) = (0.0, 0.0);
     for _ in 0..600 {
-        (pitch, added) = avalanche_terms(&mut g, &mut s, 8.0, AVALANCHE_STRENGTH, 2.0);
+        (pitch, added) = avalanche_terms(&mut g, &mut s, &DISC, 8.0, AVALANCHE_STRENGTH, 2.0);
     }
     assert!((s.avalanche_intensity - 1.0).abs() < 1e-4);
     assert!((added - 9.0).abs() < 1e-2 && (pitch + 0.5).abs() < 1e-3, "{added} {pitch}");
-    avalanche_terms(&mut g, &mut s, 0.0, AVALANCHE_STRENGTH, 2.0);
+    avalanche_terms(&mut g, &mut s, &DISC, 0.0, AVALANCHE_STRENGTH, 2.0);
     assert!(s.avalanche_intensity >= 0.99 - 1e-4, "the decay keeps 99 %");
 }
 
@@ -50,7 +51,7 @@ fn reverse_camera_is_ahead_and_looks_back() {
     let mut s = shared();
     s.hinge = TARGET + Vec3::new(-60.0, 10.0, 0.0);
     let c = step_reverse(&mut s, &inputs());
-    assert!((c.position - c.interest).length() - REVERSE_DISTANCE < 1e-3);
+    assert!((c.position - c.interest).length() - DISC.reverse_distance < 1e-3);
     assert!(c.position.x > TARGET.x + 30.0, "ahead: {:?}", c.position);
     let fwd = c.rotation * Vec3::X;
     assert!(fwd.dot((c.interest - c.position).normalize()) > 0.999);
@@ -72,7 +73,7 @@ fn edge(node: Node, g: &Signals) -> Option<(Node, Blend)> {
 }
 
 fn shared() -> Shared {
-    Shared::new(TARGET + Vec3::new(-12.0, 4.0, 0.0))
+    Shared::new(TARGET + Vec3::new(-12.0, 4.0, 0.0), &DISC)
 }
 
 #[test]
@@ -154,14 +155,14 @@ fn far_flow_and_its_handycam_tag() {
     let mut flow = Flow::far();
     flow.update(&mut s, &i, &rig, 2.0);
     assert_eq!(flow.current.node, Node::FarGround);
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     assert!(!s.handycam && s.transition_speed_set == 0.3);
     let mut air = i;
     air.airborne = true;
     flow.update(&mut s, &air, &rig, 2.0);
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     flow.update(&mut s, &air, &rig, 2.0);
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     assert_eq!(flow.current.node, Node::FarAirborne);
     assert!(s.handycam, "ResetOnLeave");
 }
@@ -301,22 +302,22 @@ fn tags_set_the_offset_the_trigger_and_meta_blending() {
     s.in_air = false;
     flow.update(&mut s, &i, &rig, 2.0);
     assert_eq!(s.y_offset, 0.8, "the ground graph read the offset before the monitor");
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     assert!(s.transition_triggered && s.transition_speed_set == 0.1 && s.player_offset_y == 0.3);
     (s.transition_triggered, s.transition_speed_set) = (false, 0.28);
     flow.update(&mut s, &i, &rig, 2.0);
     assert_eq!(s.y_offset, 0.3, "the node's second update reads the tag's value");
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     assert_eq!(s.player_offset_y, 0.8, "the window left: ResetOnLeave");
     assert_eq!(s.transition_speed_set, 0.300_7, "the released conduit's set exited: ResetOnLeave");
     i.dead = true;
     flow.update(&mut s, &i, &rig, 2.0);
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     assert!(!s.enable_meta_blending && s.transition_speed_set == 0.8 && s.transition_triggered);
     i.dead = false;
     for _ in 0..3 {
         flow.update(&mut s, &i, &rig, 2.0);
-        flow.monitor(&mut s);
+        flow.monitor(&mut s, &DISC);
     }
     assert_eq!(flow.current.node, Node::Ground);
     assert!(!s.enable_meta_blending, "no ResetOnLeave: off until a rewind restores the camera's state");
@@ -369,14 +370,14 @@ fn tutorial_takes_set_the_transition_signal_and_speeds() {
     flow.update(&mut s, &i, &rig(), 2.0);
     assert_eq!(flow.current.node, Node::TutWorld);
     assert!(s.transition_occurred, "set by the take into the world node");
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     assert!(s.transition_triggered && s.transition_speed_set == 0.1);
     s.transition_occurred = false;
     i.tutorial.values.local_enabled = true;
     flow.update(&mut s, &i, &rig(), 2.0);
     assert_eq!(flow.current.node, Node::TutLocal);
     assert!(s.transition_occurred, "the world node's exit cleared it, the local node's take set it again");
-    flow.monitor(&mut s);
+    flow.monitor(&mut s, &DISC);
     assert!(s.transition_speed_set == 0.01);
     s.transition_occurred = true;
     i.tutorial.values.local_enabled = false;
@@ -419,7 +420,7 @@ fn the_skydive_world_camera_holds_the_launch_pan() {
     let q = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(-0.2);
     assert!(out.rotation.angle_between(q) < 1e-4, "{:?}", out.rotation);
     assert!(out.position.distance(TARGET + q * Vec3::new(-7.0, 0.0, 0.0)) < 1e-4, "{:?}", out.position);
-    assert_eq!((out.fov_deg, s.fov, s.camera_pos), (TUTORIAL_FOV, TUTORIAL_FOV, out.position));
+    assert_eq!((out.fov_deg, s.fov, s.camera_pos), (DISC.fov_tutorial, DISC.fov_tutorial, out.position));
     assert_eq!(s.tutorial.jump_launch_velocity, Vec3::new(0.0, 0.0, 99_999.0), "held while auto-uprighting");
     assert!((s.tutorial.world_pan + std::f32::consts::FRAC_PI_2).abs() < 1e-5);
     assert_eq!((s.carving_trigger, s.carving_weight), (1.0, 0.0));
@@ -448,7 +449,7 @@ fn the_skydive_local_camera_looks_down_the_target_frame() {
         let above = TARGET + turn * Vec3::new(0.0, 7.0, 0.0);
         assert!(out.position.distance(above) < 1e-3, "{turn:?}: {:?} vs {above:?}", out.position);
         assert!((out.rotation * Vec3::X).distance(turn * Vec3::NEG_Y) < 1e-3);
-        assert_eq!((s.carving_trigger, s.carving_weight, out.fov_deg), (0.0, 0.05, TUTORIAL_FOV));
+        assert_eq!((s.carving_trigger, s.carving_weight, out.fov_deg), (0.0, 0.05, DISC.fov_tutorial));
     }
 }
 
@@ -460,20 +461,20 @@ fn the_tutorial_node_turns_meta_blending_off_while_it_is_active() {
     tags.take(TUTORIAL_NODE_TAGS, &mut std::mem::replace(&mut flow, Flow::tutorial()));
     tags.update(2.0);
     assert!(s.enable_meta_blending, "the take's execution before the monitor");
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert!(!s.enable_meta_blending);
     for _ in 0..200 {
         tags.update(2.0);
-        tags.monitor(&mut flow, &mut s);
+        tags.monitor(&mut flow, &mut s, &DISC);
     }
     assert!(!s.enable_meta_blending, "AlwaysActive");
     tags.take(TUTORIAL_NODE_TAGS, &mut std::mem::replace(&mut flow, Flow::tutorial()));
     tags.update(2.0);
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert!(!s.enable_meta_blending, "the left set's exit before the new set's enter");
     tags.take(NORMAL_NODE_TAGS, &mut std::mem::take(&mut flow));
     tags.update(2.0);
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert!(s.enable_meta_blending && s.handycam, "ResetOnLeave: the asset defaults");
 }
 
@@ -485,13 +486,13 @@ fn a_camera_take_exits_the_left_flows_tags() {
     let mut tags = CameraNodeTags::entered(&[]);
     flow.update(&mut s, &i, &rig, 2.0);
     tags.update(2.0);
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert_eq!(flow.current.node, Node::FarGround);
     assert!(!s.handycam);
     tags.take(TUTORIAL_NODE_TAGS, &mut std::mem::replace(&mut flow, Flow::tutorial()));
     flow.update(&mut s, &i, &rig, 2.0);
     tags.update(2.0);
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert!(s.handycam && !s.enable_meta_blending);
 }
 
@@ -520,7 +521,7 @@ fn the_hinge_rope_is_the_preset_long() {
     s.hinge_distance = 5.0;
     step(Variant::FarGround, &mut GraphState::default(), &mut s, &i, 2.0);
     let length = s.hinge.distance(ground_a0);
-    assert!((length - (0.5 + DISTANCE_FAR)).abs() < 1e-3, "{length}");
+    assert!((length - (0.5 + DISC.distance_far)).abs() < 1e-3, "{length}");
 }
 
 #[test]
@@ -529,22 +530,22 @@ fn the_far_node_writes_its_hinge_preset_after_its_first_execution() {
     let mut flow = Flow::default();
     let mut tags = CameraNodeTags::entered(NORMAL_NODE_TAGS);
     tags.update(2.0);
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert_eq!(s.hinge_distance, 13.0);
     tags.take(FAR_NODE_TAGS, &mut std::mem::replace(&mut flow, Flow::far()));
     tags.update(2.0);
     assert_eq!(s.hinge_distance, 13.0, "the far node's first execution");
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert_eq!(s.hinge_distance, 24.0);
     for _ in 0..100 {
         tags.update(2.0);
-        tags.monitor(&mut flow, &mut s);
+        tags.monitor(&mut flow, &mut s, &DISC);
     }
     assert_eq!(s.hinge_distance, 24.0, "Duration 1 without ResetOnLeave: kept");
     tags.take(P15_NODE_TAGS, &mut std::mem::replace(&mut flow, Flow::cam15p()));
     tags.update(2.0);
     assert_eq!(s.hinge_distance, 24.0, "the next node's first execution");
-    tags.monitor(&mut flow, &mut s);
+    tags.monitor(&mut flow, &mut s, &DISC);
     assert_eq!(s.hinge_distance, 13.0);
 }
 

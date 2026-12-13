@@ -202,7 +202,7 @@ fn a_servers_install_refuses_gpu_code_and_movies_before_its_check() {
         t.write_bytes(&format!("gpu/{n}"), b);
     }
     t.write_bytes("gpu.zip", &packed(gpu, false));
-    let declared = "a server's package with GPU code or movies is refused: it declares GPU code ([shaders]); shader \
+    let declared = "a server's package with client code is refused: it declares GPU code ([shaders]); shader \
                     code comes only from client mods the player installs";
     for r in [
         install_folder_as(&t.0.join("gpu"), &mods, false, Origin::Server),
@@ -233,7 +233,7 @@ fn a_servers_install_refuses_gpu_code_and_movies_before_its_check() {
         std::fs::write(src.join(file), b"bytes").unwrap();
         match install_folder_as(&src, &mods, false, Origin::Server) {
             Err(InstallError::Refused(m)) => {
-                assert_eq!(m, format!("a server's package with GPU code or movies is refused: {why}"));
+                assert_eq!(m, format!("a server's package with client code is refused: {why}"));
             }
             r => panic!("{file}: {r:?}"),
         }
@@ -248,4 +248,121 @@ fn a_servers_install_refuses_gpu_code_and_movies_before_its_check() {
     std::fs::remove_file(t.0.join("src-movies-intro.swf/movies/intro.swf")).unwrap();
     let done = install_folder_as(&t.0.join("src-movies-intro.swf"), &mods, false, Origin::Server).unwrap();
     assert_eq!((done.folder.as_str(), done.files), ("quiet", 2));
+}
+
+#[test]
+fn a_servers_install_refuses_the_front_ends_lua() {
+    use crate::package::{Origin, PackageSource};
+    let t = TestDir::new("install-server-fe");
+    let mods = t.0.join("Mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let write = |dir: &str, id: &str| {
+        let head = format!("[resource]\nname = \"{dir}\"\nversion = \"1.0.0\"\napi = 1\n[override]\n");
+        t.write_bytes(&format!("{dir}/resource.toml"), format!("{head}\"{id}\" = \"lua/x.lua\"\n").as_bytes());
+        t.write_bytes(&format!("{dir}/lua/x.lua"), b"return 1\n");
+        t.0.join(dir)
+    };
+    let fe = write("fe", "ssx:script/fe/lua/nav/harelnav");
+    let world = write("world", "ssx:script/scripts/stats/awards");
+    let refused = "a server's package with client code is refused: it overrides the front end's Lua (ssx:script/fe/…); \
+                   front-end scripts come only from client mods the player installs";
+    match install_folder_as(&fe, &mods, false, Origin::Server) {
+        Err(InstallError::Refused(m)) => assert_eq!(m, refused),
+        r => panic!("{r:?}"),
+    }
+    assert!(listing(&mods).is_empty(), "{:?}", listing(&mods));
+    let client = PackageSource::open_as(&fe, Origin::Client).expect("a client mod");
+    assert!(client.manifest.frontend_scripts());
+    let server = PackageSource::open_as(&world, Origin::Server).expect("a world script is no client code");
+    assert!(!server.manifest.frontend_scripts());
+}
+
+#[test]
+fn an_archive_is_staged_for_a_check_as_an_install_reads_it() {
+    let t = TestDir::new("stage-zip");
+    let parent = t.0.join("tmp");
+    std::fs::create_dir_all(&parent).unwrap();
+    t.write_bytes("good.zip", &packed(files("neon-pack", "1.0.0"), true));
+    let staged = stage_zip(&t.0.join("good.zip"), &parent).unwrap();
+    assert_eq!((staged.prefix.as_str(), &staged.index), ("", &ArchiveIndex::Matches));
+    assert_eq!(staged.files.keys().collect::<Vec<_>>(), ["resource.toml", "textures/rock.png"]);
+    assert!(staged.root().join("textures/rock.png").is_file());
+    let folder = staged.root().file_name().unwrap().to_string_lossy().into_owned();
+    assert!(folder.starts_with(CHECK_PREFIX), "{folder}");
+    drop(staged);
+    assert!(listing(&parent).is_empty(), "the staged folder is removed with the value");
+
+    let wrapped: Vec<(String, Vec<u8>)> =
+        files("other", "1.0.0").into_iter().map(|(n, b)| (format!("other-1.0/{n}"), b)).collect();
+    t.write_bytes("wrapped.zip", &packed(wrapped, false));
+    let staged = stage_zip(&t.0.join("wrapped.zip"), &parent).unwrap();
+    assert_eq!((staged.prefix.as_str(), &staged.index), ("other-1.0/", &ArchiveIndex::Absent));
+    assert!(staged.root().join("resource.toml").is_file());
+    drop(staged);
+
+    let orig = files("p", "1.0.0");
+    let mut idx = ContentIndex::default();
+    for (n, b) in &orig {
+        idx.entries.insert(n.clone(), (b.len() as u64, ContentHash::of(b)));
+    }
+    idx.entries.insert("gone.txt".into(), (1, ContentHash::of(b"x")));
+    let mut rows = orig.clone();
+    rows[1].1 = png_rgba(4, 4, [9, 9, 9, 255]);
+    rows.push(("extra.txt".into(), b"more".to_vec()));
+    rows.push((INDEX_FILE.into(), idx.to_tsv().into_bytes()));
+    rows.sort();
+    let mut zip = Vec::new();
+    write_zip(&mut zip, rows.into_iter().map(|(name, bytes)| Ok(PackFile { name, bytes })), &ZipLimits::default())
+        .unwrap();
+    t.write_bytes("differs.zip", &zip);
+    let staged = stage_zip(&t.0.join("differs.zip"), &parent).unwrap();
+    let ArchiveIndex::Differs(problems) = &staged.index else { panic!("{:?}", staged.index) };
+    let files: Vec<&str> = problems.iter().map(|(f, _)| f.as_str()).collect();
+    assert_eq!(files, [INDEX_FILE, "textures/rock.png", "extra.txt"], "{problems:?}");
+    assert!(problems[0].1.contains("lists gone.txt"), "{problems:?}");
+    assert!(problems[1].1.contains("differs from package-index.tsv's"), "{problems:?}");
+    assert!(problems[2].1.contains("not in its package-index.tsv"), "{problems:?}");
+    drop(staged);
+
+    let m = manifest("p", "1.0.0");
+    t.write_bytes("evil.zip", &assemble(b"", &[stored("resource.toml", m.as_bytes()), stored("../e", b"x")], b""));
+    let e = stage_zip(&t.0.join("evil.zip"), &parent).err().expect("refused").to_string();
+    assert!(e.contains("\"..\" segment"), "{e}");
+    assert!(listing(&parent).is_empty());
+}
+
+#[test]
+fn the_installers_folders_are_never_package_folders() {
+    for prefix in [STAGING_PREFIX, REPLACED_PREFIX, CHECK_PREFIX] {
+        let e = package_folder(&format!("{prefix}p-1")).unwrap_err();
+        assert!(e.contains("is hidden"), "{e}");
+    }
+    assert_eq!(package_folder("p"), Ok(()));
+    assert!(package_folder("my pack").unwrap_err().contains("contains ' '"));
+    assert!(package_folder("con").unwrap_err().contains("reserved device name"));
+    let t = TestDir::new("package-folders");
+    let mods = t.0.join("Mods");
+    for (n, b) in files("p", "1.0.0") {
+        t.write_bytes(&format!("src/{n}"), &b);
+    }
+    std::fs::create_dir_all(&mods).unwrap();
+    assert_eq!(install_folder(&t.0.join("src"), &mods, false).unwrap().folder, "p");
+    for hidden in
+        [format!("{STAGING_PREFIX}7"), format!("{REPLACED_PREFIX}p-{STAGING_PREFIX}3"), format!("{CHECK_PREFIX}2")]
+    {
+        for (n, b) in files("p", "2.0.0") {
+            t.write_bytes(&format!("Mods/{hidden}/{n}"), &b);
+        }
+    }
+    for (n, b) in files("q", "1.0.0") {
+        t.write_bytes(&format!("Mods/q/{n}"), &b);
+        t.write_bytes(&format!("Mods/my pack/{n}"), &b);
+        t.write_bytes(&format!("Mods/con/{n}"), &b);
+    }
+    t.write("Mods/notes.txt", "a file");
+    t.write_bytes("Mods/r.zip", b"PK");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(mods.join("q"), mods.join("linked")).unwrap();
+    assert_eq!(package_folders(&mods), [mods.join("p"), mods.join("q")]);
+    assert!(package_folders(&t.0.join("no such folder")).is_empty());
 }

@@ -377,6 +377,8 @@ fn tuner_progression() -> (Vec<i64>, Vec<i64>) {
 #[test]
 fn x_buys_the_highlighted_riders_next_level_not_the_equipped_ones() {
     use ssx_assets::career::profile::{RiderStats, update_rider_level};
+    use ssx_assets::career::switches::RuleSwitches;
+    const OFF: RuleSwitches = RuleSwitches::OFF;
     let (thresholds, prices) = tuner_progression();
     let mut db = CareerDb { riders: (1..=14).map(|k| rider(k, false)).collect(), ..Default::default() };
     (db.progression.level_thresholds, db.progression.level_prices) = (thresholds.clone(), prices.clone());
@@ -399,9 +401,9 @@ fn x_buys_the_highlighted_riders_next_level_not_the_equipped_ones() {
     assert_eq!(list.len(), 14);
     let at = list.iter().position(|u| u.key == 9).expect("rider 9 listed");
     assert!(list[at].has(flag::LEVEL_PURCHASEABLE) && list[at].level == 10 && list[at].cost == 1_000_000);
-    assert_eq!(level_purchase(&list, at, 50_000_000), LevelPurchase::Buy { rider: 9, level: 10 });
+    assert_eq!(level_purchase(&list, at, 50_000_000, &OFF), LevelPurchase::Buy { rider: 9, level: 10 });
     for (i, u) in list.iter().enumerate() {
-        assert_eq!(level_purchase(&list, i, 50_000_000), LevelPurchase::Buy { rider: u.key, level: 10 });
+        assert_eq!(level_purchase(&list, i, 50_000_000, &OFF), LevelPurchase::Buy { rider: u.key, level: 10 });
     }
     assert_eq!(profile.purchase_rider_level(&rules, 9, 10), Ok(1_000_000));
     assert_eq!(profile.credits(), 49_000_000);
@@ -413,11 +415,20 @@ fn x_buys_the_highlighted_riders_next_level_not_the_equipped_ones() {
     let list = inv.owned_list.clone();
     let at = list.iter().position(|u| u.key == 9).expect("rider 9 listed");
     assert!(!list[at].has(flag::LEVEL_PURCHASEABLE));
-    assert_eq!(level_purchase(&list, at, 50_000_000), LevelPurchase::NotOffered);
+    assert_eq!(level_purchase(&list, at, 50_000_000, &OFF), LevelPurchase::NotOffered);
     let other = list.iter().position(|u| u.key == 2).expect("rider 2 listed");
-    assert_eq!(level_purchase(&list, other, 999_999), LevelPurchase::NotEnoughMoney);
-    assert_eq!(level_purchase(&list, 14, i32::MAX), LevelPurchase::NoEntry);
-    assert_eq!(level_purchase(&list, usize::MAX, i32::MAX), LevelPurchase::NoEntry);
+    assert_eq!(level_purchase(&list, other, 999_999, &OFF), LevelPurchase::NotEnoughMoney);
+    let keep = RuleSwitches { credits_never_spent: true, ..OFF };
+    assert_eq!(level_purchase(&list, other, 999_999, &keep), LevelPurchase::Buy { rider: 2, level: 10 });
+    assert_eq!(profile.package_set_credits(500), Ok(500 - 49_000_000));
+    assert_eq!(
+        profile.purchase_rider_level_under(&rules, 2, 10, &OFF),
+        Err(ssx_assets::career::store::purchase::PurchaseError::NotEnoughCredits { cost: 1_000_000, credits: 500 })
+    );
+    assert_eq!(profile.purchase_rider_level_under(&rules, 2, 10, &keep), Ok(1_000_000));
+    assert_eq!((profile.credits(), profile.riders[&2].max_purchased_level), (500, 10), "bought, the bank kept");
+    assert_eq!(level_purchase(&list, 14, i32::MAX, &OFF), LevelPurchase::NoEntry);
+    assert_eq!(level_purchase(&list, usize::MAX, i32::MAX, &OFF), LevelPurchase::NoEntry);
 }
 
 const TUNER_SLOTS: [[u8; 5]; 15] = [
@@ -531,7 +542,7 @@ fn refusals_name_riders_and_items_by_content_id() {
     assert_eq!(named(CareerError::AlreadyOwned(0x11).into()), "ssx:board/sunset is owned already");
     assert_eq!(
         named(CareerError::XpNotRaised { rider: 0x405D_C1D5, xp: 10, wanted: 5 }.into()),
-        "rider ssx:character/elise: XP only grows (10 now, 5 asked)"
+        "rider ssx:character/elise: an add of XP is 0 or more (10 now, 5 asked; setRiderXp lowers it)"
     );
     assert_eq!(named(CareerError::UnknownRider(0x11).into()), "ssx:board/sunset is not a rider");
     assert_eq!(named(CareerError::UnknownRider(0x99).into()), "no rider has the key 0x00000099");

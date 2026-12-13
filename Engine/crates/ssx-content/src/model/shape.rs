@@ -68,12 +68,14 @@ struct Scan<'l> {
     targets: usize,
     children: usize,
     extension_values: usize,
+    attributes: usize,
+    primitive_targets: usize,
     longest_children: Option<(usize, usize)>,
     longest_scene: Option<(usize, usize)>,
     first: Option<String>,
 }
 
-pub fn check(json: &[u8], limits: &Limits) -> Result<(), String> {
+pub fn check(json: &[u8], limits: &Limits, measured: &mut super::json::Measured) -> Result<(), String> {
     let mut s = Scan {
         limits,
         stack: Vec::with_capacity(limits.max_json_depth.min(256)),
@@ -83,6 +85,8 @@ pub fn check(json: &[u8], limits: &Limits) -> Result<(), String> {
         targets: 0,
         children: 0,
         extension_values: 0,
+        attributes: 0,
+        primitive_targets: 0,
         longest_children: None,
         longest_scene: None,
         first: None,
@@ -91,6 +95,12 @@ pub fn check(json: &[u8], limits: &Limits) -> Result<(), String> {
     while let Some(f) = s.stack.pop() {
         s.closed(&f);
     }
+    measured.items = s.top.iter().max().map(|&n| n as u64);
+    measured.primitives = Some(s.primitives as u64);
+    measured.morph_targets = Some(s.targets as u64);
+    measured.extension_values = Some(s.extension_values as u64);
+    measured.attributes = Some(s.attributes as u64);
+    measured.primitive_targets = Some(s.primitive_targets as u64);
     s.verdict()
 }
 
@@ -255,10 +265,16 @@ impl Scan<'_> {
         let l = self.limits;
         match f.class {
             Class::Top(t) => self.top[t] = self.top[t].max(f.count),
-            Class::Attributes(m, p) if f.count > l.max_attributes => self.wrong(format!(
-                "meshes[{m}].primitives[{p}].attributes: {} attributes; at most {} are read",
-                f.count, l.max_attributes
-            )),
+            Class::Targets => self.primitive_targets = self.primitive_targets.max(f.count),
+            Class::Attributes(m, p) => {
+                self.attributes = self.attributes.max(f.count);
+                if f.count > l.max_attributes {
+                    self.wrong(format!(
+                        "meshes[{m}].primitives[{p}].attributes: {} attributes; at most {} are read",
+                        f.count, l.max_attributes
+                    ));
+                }
+            }
             Class::MinMax(i, which) if f.count > MIN_MAX_ENTRIES => self.wrong(format!(
                 "accessors[{i}].{which}: {} entries; at most {MIN_MAX_ENTRIES} (one per component)",
                 f.count
@@ -353,12 +369,12 @@ mod tests {
     use super::*;
 
     fn refused(json: &str, limits: &Limits, want: &str) {
-        let e = check(json.as_bytes(), limits).expect_err(json);
+        let e = check(json.as_bytes(), limits, &mut Default::default()).expect_err(json);
         assert!(e.contains(want), "{e}");
     }
 
     fn passes(json: &str, limits: &Limits) {
-        check(json.as_bytes(), limits).unwrap_or_else(|e| panic!("{json}: {e}"));
+        check(json.as_bytes(), limits, &mut Default::default()).unwrap_or_else(|e| panic!("{json}: {e}"));
     }
 
     #[test]

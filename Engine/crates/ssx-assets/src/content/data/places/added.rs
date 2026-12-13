@@ -9,6 +9,7 @@ use ssx_formats::attrib::{RefSpec, Value, fnv1};
 use super::on_map::{self, GhostFacts, MapFacts};
 use super::rules::{self, F_DROP_PEAK, F_GE_DROP, F_PEAK_RANGE};
 use super::{CLASS_GE_DROP, CLASS_PEAK, CLASS_RANGE, DiscPlaces};
+use super::{look, start};
 use crate::content::data::event_fields as ef;
 use crate::content::data::events::{CLASS_UI_DROP, DiscEvents};
 
@@ -29,6 +30,17 @@ pub struct Input {
     pub ghosts: BTreeMap<ContentId, Result<GhostFacts, String>>,
     pub disc_ghosts: BTreeSet<u32>,
     pub titles: BTreeMap<ContentId, Result<(), String>>,
+    pub drops_without_ground: BTreeSet<u32>,
+    pub drop_budgets: BTreeMap<u32, rules::DropBudget>,
+    pub starts: BTreeMap<ContentId, Result<StartFacts, (String, String)>>,
+    pub lightings: BTreeMap<ContentId, bool>,
+    pub drop_slots: BTreeMap<ContentId, Result<Vec<[f32; 3]>, String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StartFacts {
+    pub ge_drop: u32,
+    pub slot: ssx_rules::placement::Placement,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +61,7 @@ pub struct Added {
     pub ghosts: BTreeMap<u32, (ContentId, GhostFacts)>,
     pub titles: BTreeMap<u32, ContentId>,
     pub unopened_ranges: Vec<ContentId>,
+    pub starts: BTreeMap<u32, (ContentId, ssx_rules::placement::Placement)>,
 }
 
 impl Added {
@@ -104,6 +117,10 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn refuse(&mut self, id: &ContentId, path: &str, why: impl Into<String>) {
         self.refused.push(Refusal { id: id.clone(), path: path.to_string(), why: why.into() });
+    }
+
+    fn has_ground(&self, s: &str) -> bool {
+        self.ref_of(CLASS_GE_DROP, s).is_none_or(|r| !self.input.drops_without_ground.contains(&r.collection))
     }
 
     fn added_of(&self, class: u32) -> Vec<String> {
@@ -191,6 +208,9 @@ impl Builder<'_> {
             };
             schema.fields.insert("rivals".into(), rivals);
             schema.fields.insert(rules::TITLE.into(), rules::title_field());
+            schema.fields.insert(start::START.into(), start::start_field());
+            schema.fields.insert(look::LIGHTING.into(), look::lighting_field());
+            schema.fields.insert(look::SEAMS.into(), look::seams_field());
         }
         let problems = check_table(&schema, table, &Default::default(), ssx_content::data::Mode::Whole);
         for p in problems.iter().take(8) {
@@ -205,6 +225,9 @@ impl Builder<'_> {
             let mut t = (*t).clone();
             t.remove("rivals");
             t.remove(rules::TITLE);
+            for port_field in [start::START, look::LIGHTING, look::SEAMS] {
+                t.remove(port_field);
+            }
             if let Err(e) = vrec::apply(fields, &mut own, &t, &|c, s| self.ref_of(c, s)) {
                 return self.refuse(id, "", e);
             }
@@ -308,12 +331,17 @@ impl Builder<'_> {
             }
             let Ok(map) = self.on_map(&drop_id, rules::text(drop, &dfields, F_GE_DROP), &dfields) else { continue };
             let mut event = event.clone();
-            let map_rows = match &map {
+            let ge_text = rules::text(drop, &dfields, F_GE_DROP).to_string();
+            let (map_rows, named) = match &map {
                 Some((map, facts)) => match self.map_rows(id, &mut event, map, facts) {
-                    Some(row) => Some(row),
+                    Some(row) => (Some(row), BTreeSet::new()),
                     None => continue,
                 },
-                None => None,
+                None => match self.disc_rows(id, &mut event, &ge_text) {
+                    Ok(Some((row, named))) => (Some(row), named),
+                    Ok(None) => (None, BTreeSet::new()),
+                    Err(()) => continue,
+                },
             };
             let ok = self.fits(&drop_id, "drop (added ui_drop)", &dfields, &required_drop, drop, None)
                 & self.fits(id, "event (added ui_drop)", &efields, &required_drop, &event, map_rows);
@@ -321,6 +349,15 @@ impl Builder<'_> {
                 continue;
             }
             let Ok(title) = self.title(id, &event, map.is_some()) else { continue };
+            if map.is_none()
+                && let Some((p, w)) = rules::ground(drop, &dfields, &|s| self.has_ground(s))
+            {
+                self.refuse(&drop_id, &p, w);
+                continue;
+            }
+            if !self.look_fits(id, &event, map.is_some()) {
+                continue;
+            }
             let why = rules::drop(drop, &dfields, &|s| self.peak_on_globe(s));
             if !why.is_empty() {
                 for (p, w) in why {
@@ -328,9 +365,19 @@ impl Builder<'_> {
                 }
                 continue;
             }
+            let key_of = |s: &str| self.ref_of(CLASS_GE_DROP, s).map(|r| r.collection);
+            if map.is_none()
+                && let Some((p, w)) = rules::budget(drop, &dfields, &key_of, &self.input.drop_budgets)
+            {
+                self.refuse(&drop_id, &p, w);
+                continue;
+            }
             let rows =
                 event.get("rivals").and_then(toml::Value::as_table).and_then(ef::rivals_rows).unwrap_or_default();
-            if !self.rows_fit(id, &rows, drop, &dfields, map.is_some()) {
+            if !self.rows_fit(id, &rows, drop, &dfields, map.is_some(), &named) {
+                continue;
+            }
+            if !named.is_empty() && !self.first_samples_fit(id, &rows, &named) {
                 continue;
             }
             self.push(id, CLASS_UI_DROP, key, 0, &[(&dfields, drop), (&efields, &event)]);
@@ -342,7 +389,10 @@ impl Builder<'_> {
                 }
                 if let Some((m, _)) = map {
                     self.out.map_events.insert(key, m);
-                    self.keep_ghosts(&rows);
+                }
+                self.keep_ghosts(&rows);
+                if let Some(Ok(f)) = self.input.starts.get(id) {
+                    self.out.starts.insert(f.ge_drop, (id.clone(), f.slot));
                 }
                 if let Some(t) = title {
                     self.out.titles.insert(key, t);
@@ -367,6 +417,7 @@ impl Builder<'_> {
         drop: &toml::Table,
         dfields: &[FieldSpec],
         map: bool,
+        named: &BTreeSet<i64>,
     ) -> bool {
         if map {
             let Some(i) = rows.iter().position(|r| !on_map::end_position_ok(r)) else { return true };
@@ -379,12 +430,17 @@ impl Builder<'_> {
         }
         let ghosts = self.events.ghost_ids_on(rules::text(drop, dfields, F_GE_DROP));
         let col = ef::RIVAL_COLUMNS.iter().position(|c| *c == "ghostid").unwrap_or(1);
-        let Some((i, g)) =
-            rows.iter().enumerate().find_map(|(i, r)| r.get(col).filter(|g| !ghosts.contains(g)).map(|g| (i, *g)))
+        let Some((i, g)) = rows
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| r.get(col).filter(|g| !ghosts.contains(g) && !named.contains(g)).map(|g| (i, *g)))
         else {
             return true;
         };
-        let why = format!("ghost {g} is not a rival of the disc's events on this ge_drop (a replay of its course)");
+        let why = format!(
+            "ghost {g} is not a rival of the disc's events on this ge_drop (a replay of its course) nor a replay of the \
+             event's package"
+        );
         self.refuse(id, &format!("rivals.{i}.ghostid"), why);
         false
     }
@@ -448,7 +504,7 @@ impl Builder<'_> {
             named.insert(k, g.clone());
             Ok(k)
         };
-        let mut why = on_map::start_slots_refused(event, facts.starts, map);
+        let mut why = on_map::start_slots_refused(event, facts.starts, &format!("the map {map}"));
         why.extend(on_map::resolve_ghost_names(event, &mut resolve));
         if !why.is_empty() {
             for (p, w) in why {
@@ -472,5 +528,121 @@ impl Builder<'_> {
                 self.out.ghosts.insert(g, (id.clone(), facts.clone()));
             }
         }
+    }
+}
+
+type DiscRows = (RecordSchema, BTreeSet<i64>);
+
+impl Builder<'_> {
+    fn look_fits(&mut self, id: &ContentId, event: &toml::Table, on_map: bool) -> bool {
+        let mut ok = true;
+        if on_map {
+            for (f, set) in [
+                (start::START, event.contains_key(start::START)),
+                (look::LIGHTING, event.contains_key(look::LIGHTING)),
+                (look::SEAMS, look::seams_of(event)),
+            ] {
+                if set {
+                    let why = "an event on a package's map takes the map's spawns, lighting and terrain";
+                    self.refuse(id, f, why);
+                    ok = false;
+                }
+            }
+            return ok;
+        }
+        if event.contains_key(start::START) {
+            match self.input.starts.get(id) {
+                Some(Ok(f)) => {
+                    let other = self.out.starts.get(&f.ge_drop).filter(|(o, slot)| o != id && *slot != f.slot);
+                    if let Some((o, _)) = other {
+                        let why = format!("{o} gives this ge_drop another start; a drop starts from one");
+                        self.refuse(id, start::START, why);
+                        ok = false;
+                    }
+                }
+                Some(Err((p, w))) => {
+                    let (p, w) = (p.clone(), w.clone());
+                    self.refuse(id, &p, w);
+                    ok = false;
+                }
+                None => {
+                    self.refuse(id, start::START, "its drop's ground and bounds could not be read");
+                    ok = false;
+                }
+            }
+        }
+        if let Some(l) = look::lighting_named(event)
+            && let Some(why) = look::lighting_refused(&l, self.input.lightings.get(&l).copied().unwrap_or(false))
+        {
+            self.refuse(id, look::LIGHTING, why);
+            ok = false;
+        }
+        ok
+    }
+
+    fn disc_rows(&mut self, id: &ContentId, event: &mut toml::Table, ge: &str) -> Result<Option<DiscRows>, ()> {
+        if on_map::named_ghosts(event).is_empty() {
+            return Ok(None);
+        }
+        if self.ref_of(CLASS_GE_DROP, ge).is_none_or(|r| r.collection == 0) {
+            return Ok(None);
+        }
+        let input = self.input;
+        let kept = &self.out.ghosts;
+        let mut named: BTreeMap<u32, ContentId> = BTreeMap::new();
+        let mut resolve = |g: &ContentId| -> Result<u32, String> {
+            let taken = |k: u32| named.get(&k).or_else(|| kept.get(&k).map(|(o, _)| o)).cloned();
+            let k = on_map::replay_key(g, id.namespace(), input.ghosts.get(g), &input.disc_ghosts, &taken)?;
+            named.insert(k, g.clone());
+            Ok(k)
+        };
+        let starts = match input.drop_slots.get(id) {
+            Some(Ok(slots)) => slots.len(),
+            Some(Err(why)) => {
+                self.refuse(id, "rivals", why.clone());
+                return Err(());
+            }
+            None => 0,
+        };
+        let mut why = on_map::start_slots_refused(event, starts, &format!("the ge_drop {ge}"));
+        why.extend(on_map::resolve_ghost_names(event, &mut resolve));
+        if !why.is_empty() {
+            for (p, w) in why {
+                self.refuse(id, &p, w);
+            }
+            return Err(());
+        }
+        let named: BTreeSet<i64> = named.keys().map(|&k| i64::from(k)).collect();
+        let ghosts: BTreeSet<i64> = self.events.ghost_ids_on(ge).into_iter().chain(named.iter().copied()).collect();
+        let row = on_map::disc_row(self.events.rivals_schema(1)).ok_or(())?;
+        Ok(Some((on_map::map_row_schema(row, starts, &ghosts), named)))
+    }
+
+    fn first_samples_fit(&mut self, id: &ContentId, rows: &[Vec<i64>], named: &BTreeSet<i64>) -> bool {
+        let slots = match self.input.drop_slots.get(id) {
+            Some(Ok(s)) => s.clone(),
+            _ => Vec::new(),
+        };
+        let col = |name: &str| ef::RIVAL_COLUMNS.iter().position(|c| *c == name).unwrap_or(0);
+        let (gcol, scol) = (col("ghostid"), col("startingidx"));
+        for (i, r) in rows.iter().enumerate() {
+            let Some(&g) = r.get(gcol).filter(|g| named.contains(g)) else { continue };
+            let slot = r.get(scol).and_then(|&s| usize::try_from(s).ok()).and_then(|s| slots.get(s));
+            let first = self.input.ghosts.iter().find_map(|(gid, f)| match f {
+                Ok(f) if i64::from(on_map::ghost_key(gid)) == g => Some(f.first),
+                _ => None,
+            });
+            let (Some(slot), Some(first)) = (slot, first) else { continue };
+            let d = (0..3).map(|k| (first[k] - slot[k]).powi(2)).sum::<f32>().sqrt();
+            if d.is_nan() || d > on_map::MAX_FIRST_SAMPLE_FROM_SLOT {
+                let why = format!(
+                    "the replay's run starts {d:.2} m from its start slot; a rival's run starts at most {} m from it",
+                    on_map::MAX_FIRST_SAMPLE_FROM_SLOT
+                );
+                self.refuse(id, &format!("rivals.{i}.ghostid"), why);
+                return false;
+            }
+        }
+        true
     }
 }

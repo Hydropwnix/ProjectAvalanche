@@ -11,6 +11,8 @@ use ssx_core::print::row;
 
 const REQUIRED: wgpu::Features = wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER;
 
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn device_classes() -> Result<Vec<DeviceCaps>, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::NOOP,
@@ -36,9 +38,9 @@ fn run() -> Result<bool, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (family, file) = match args.as_slice() {
         [flag, f, file] if flag == "--family" => {
-            (HookFamily::parse(f).ok_or_else(|| format!("--family {f}: object, sky or character"))?, file.clone())
+            (HookFamily::parse(f).ok_or_else(|| format!("--family {f}: one of {}", families()))?, file.clone())
         }
-        _ => return Err("usage: ssx-shader-check --family object|sky|character <hook.wgsl>".into()),
+        _ => return Err(format!("usage: ssx-shader-check --family {} <hook.wgsl>", families().replace(", ", "|"))),
     };
     let limits = Limits::default();
     let bytes = {
@@ -60,7 +62,7 @@ fn run() -> Result<bool, String> {
     row(&[&"accepted", &accepted.summary()]);
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     let hash = ssx_bevy::hooks::runtime::hook_hash(family, &text);
-    let mut shaders = ssx_bevy::hooks::headless::loaded_shaders();
+    let mut shaders = ssx_bevy::hooks::headless::loaded_shaders().map_err(|e| format!("the game's shaders: {e}"))?;
     let source_of = |entry: &str| {
         let path = format!("{CRATE}/{entry}");
         shaders.iter().find(|(p, _, _)| *p == path).map(|(_, _, s)| s.source.as_str().to_string())
@@ -79,22 +81,33 @@ fn run() -> Result<bool, String> {
     let mut ok = true;
     for caps in device_classes()? {
         let mut composer = Composer::new(&shaders, &caps.globals);
-        match compose::check_variant(&mut composer, family, hash, &accepted, &sources, &caps, &Scope::Full) {
+        let mut reported = std::time::Instant::now();
+        let mut progress = |sets: usize| {
+            if reported.elapsed() >= PROGRESS_EVERY {
+                row(&[&"progress", &caps.name, &sets]);
+                reported = std::time::Instant::now();
+            }
+        };
+        match compose::check_variant(&mut composer, hash, &accepted, &sources, &caps, &Scope::Full, &mut progress) {
             Ok(stats) => {
                 row(&[&"composed", &caps.name, &stats.sets, &stats.validated, &stats.bevy_too]);
                 let worst = stats.analysed.as_ref().map_or_else(|| "none".to_string(), |a| a.summary());
                 row(&[&"analysed", &caps.name, &stats.entry_frame, &worst]);
                 row(&[&"family", &caps.name, &stats.entry_work]);
             }
-            Err(failures) => {
+            Err(failure) => {
                 ok = false;
-                for f in failures {
+                for f in failure.messages {
                     row(&[&"refused", &0, &0, &format!("does not compose with its family: {}", one_line(&f))]);
                 }
             }
         }
     }
     Ok(ok)
+}
+
+fn families() -> String {
+    ssx_content::shader::HOOK_FAMILIES.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 fn one_line(text: &str) -> String {

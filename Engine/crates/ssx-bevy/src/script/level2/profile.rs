@@ -5,6 +5,8 @@ use std::sync::mpsc::Receiver;
 use ssx_assets::career::profile::{Profile, update_rider_level};
 use ssx_assets::content::GameContent;
 use ssx_assets::content::characters::DiscRiders;
+use ssx_content::item::generated::GeneratedId;
+use ssx_content::live::view::GeneratedLook;
 use ssx_content::{ContentId, Kind};
 use ssx_script::host::game::items::MadeView;
 use ssx_script::host::game::state::{MAX_PROFILE_ITEMS, MAX_PROFILE_RIDERS, ProfileView, RiderProfileView};
@@ -22,6 +24,7 @@ struct Seen {
     credits: i64,
     riders: Vec<(u32, i64, i64)>,
     items: BTreeSet<u32>,
+    generated: Vec<u32>,
     made: BTreeMap<ssx_content::item::ItemId, ssx_assets::career::profile::made::MadeItem>,
     worn: BTreeSet<u32>,
     shown: BTreeSet<u32>,
@@ -46,6 +49,7 @@ impl Seen {
             credits: p.credits(),
             riders: Self::riders(p).collect(),
             items: p.owned_items.clone(),
+            generated: p.generated.keys().copied().collect(),
             made: p.made.clone(),
             worn,
             shown,
@@ -65,6 +69,7 @@ impl Seen {
         self.credits == p.credits()
             && self.riders.iter().copied().eq(Self::riders(p))
             && self.items == p.owned_items
+            && self.generated.iter().eq(p.generated.keys())
             && made
     }
 }
@@ -79,6 +84,13 @@ pub(super) struct ProfileRead {
 impl ProfileRead {
     pub(super) fn view(&self) -> Option<Arc<ProfileView>> {
         self.view.clone()
+    }
+
+    pub(super) fn disc(&self) -> Option<Arc<DiscRiders>> {
+        match &self.index {
+            Index::Ready(d) => d.clone(),
+            _ => None,
+        }
     }
 
     pub(super) fn observe(&mut self, api: u32, fe: Option<&ssx_ui::game::fe::FrontEnd>, content: &Arc<GameContent>) {
@@ -132,7 +144,12 @@ fn start(content: &Arc<GameContent>) -> Index {
     }
 }
 
-fn id_of(disc: Option<&DiscRiders>, added: &BTreeMap<u32, ContentId>, kinds: &[Kind], key: u32) -> Option<ContentId> {
+pub(super) fn id_of(
+    disc: Option<&DiscRiders>,
+    added: &BTreeMap<u32, ContentId>,
+    kinds: &[Kind],
+    key: u32,
+) -> Option<ContentId> {
     kinds.iter().find_map(|&k| disc.and_then(|d| d.id_of(k, key)).cloned()).or_else(|| added.get(&key).cloned())
 }
 
@@ -159,7 +176,24 @@ fn read(
         .filter_map(|&k| id_of(disc, added, &[Kind::Gear, Kind::Board], k))
         .take(MAX_PROFILE_ITEMS)
         .collect();
-    ProfileView { credits: p.credits(), riders, items, made: Vec::new() }
+    let generated = p
+        .generated
+        .values()
+        .filter(|r| p.made_of_row(r.equip_id).is_none())
+        .map(generated_look)
+        .take(MAX_PROFILE_ITEMS)
+        .collect();
+    ProfileView { credits: p.credits(), riders, items, made: Vec::new(), generated }
+}
+
+pub(super) fn generated_look(r: &ssx_assets::career::profile::GeneratedItem) -> GeneratedLook {
+    GeneratedLook {
+        id: GeneratedId(r.equip_id),
+        kind: r.kind,
+        slot: r.slot,
+        rider: r.charlock,
+        descriptions: r.descriptions,
+    }
 }
 
 fn made(

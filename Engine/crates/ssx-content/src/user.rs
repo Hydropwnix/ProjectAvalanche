@@ -7,6 +7,9 @@ use cap_std::fs::{Dir, OpenOptions};
 
 pub use crate::manifest::permissions::FileKind;
 
+pub mod picture;
+pub mod tags;
+
 pub const FOLDER: &str = "ModFiles";
 pub const USER: &str = "user";
 pub const MAX_NAME: usize = 64;
@@ -218,6 +221,14 @@ impl UserFolder {
         Ok(out)
     }
 
+    pub fn tags(&self, file: &str) -> tags::Reading {
+        let extension = file.rsplit_once('.').map_or("", |(_, e)| e);
+        match self.open_file(FileKind::Audio, file, crate::audio::Limits::music().max_file_bytes) {
+            Ok((mut f, len)) => tags::read(&mut f, len, extension),
+            Err(why) => tags::Reading { tags: Err(why), bytes: 0 },
+        }
+    }
+
     pub fn remove(&self, kind: FileKind, file: &str) -> Result<(), String> {
         let dir = self.kind_dir(kind, false)?.ok_or_else(|| format!("{file}: no such file"))?;
         dir.remove_file(file).map_err(io(file))
@@ -226,6 +237,16 @@ impl UserFolder {
     pub fn rename(&self, kind: FileKind, from: &str, to: &str) -> Result<(), String> {
         let dir = self.kind_dir(kind, false)?.ok_or_else(|| format!("{from}: no such file"))?;
         ssx_files::rename_new_in(&dir, from, to).map_err(|e| e.to_string())
+    }
+
+    pub fn move_to(&self, kind: FileKind, file: &str, to: &UserFolder) -> Result<(), String> {
+        if file_name_of(kind, file).is_none() {
+            return Err(format!("{file}: not a file of the kind {}", kind.name()));
+        }
+        self.kind_dir(kind, false)?.ok_or_else(|| format!("{file}: no such file"))?;
+        to.kind_dir(kind, true)?.ok_or("the folder cannot be made")?;
+        let (from_path, to_path) = (self.path(Some(kind)).join(file), to.path(Some(kind)).join(file));
+        ssx_files::rename_new(&from_path, &to_path).map_err(|e| e.to_string())
     }
 }
 

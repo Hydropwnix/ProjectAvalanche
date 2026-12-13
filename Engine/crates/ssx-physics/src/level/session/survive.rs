@@ -66,7 +66,7 @@ impl SurviveLoop {
             && play
             && let Ok(mut n) = crate::outro::start(w, outro)
         {
-            n.carry_game_state(s);
+            crate::outro::carry_bound_rider(&mut n, s);
             *s = n;
             return SurviveStep::Outro;
         }

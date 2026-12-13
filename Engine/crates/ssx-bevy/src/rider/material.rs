@@ -15,6 +15,7 @@ use bevy::shader::ShaderRef;
 
 use crate::render::hooks::runtime::{HookedMaterial, PipelineEntries};
 use crate::render::shadows::{ShadowPassKey, specialize_shadow_pass};
+use ssx_assets::texture_slots;
 use ssx_content::shader::look::{ENTRIES, Look, NO_SLOT, UNIFORM_VECTORS};
 
 use crate::render::lighting::game::GameLightUniform;
@@ -48,13 +49,13 @@ pub enum CharacterShading {
 impl CharacterShading {
     pub fn of(effect: &str) -> Option<CharacterShading> {
         match effect {
-            "player_body.fx" => Some(CharacterShading::Body),
-            "player_hair.fx" => Some(CharacterShading::Hair),
-            "player_eye.fx" => Some(CharacterShading::Eye),
-            "player_apparel.fx" => Some(CharacterShading::Apparel),
-            "player_board.fx" => Some(CharacterShading::Board),
-            "player_wingsuit.fx" => Some(CharacterShading::Wingsuit),
-            "player_secondary.fx" => Some(CharacterShading::Secondary),
+            texture_slots::PLAYER_BODY_EFFECT => Some(CharacterShading::Body),
+            texture_slots::PLAYER_HAIR_EFFECT => Some(CharacterShading::Hair),
+            texture_slots::PLAYER_EYE_EFFECT => Some(CharacterShading::Eye),
+            texture_slots::PLAYER_APPAREL_EFFECT => Some(CharacterShading::Apparel),
+            texture_slots::PLAYER_BOARD_EFFECT => Some(CharacterShading::Board),
+            texture_slots::PLAYER_WINGSUIT_EFFECT => Some(CharacterShading::Wingsuit),
+            texture_slots::PLAYER_SECONDARY_EFFECT => Some(CharacterShading::Secondary),
             _ => None,
         }
     }
@@ -62,11 +63,15 @@ impl CharacterShading {
 
 pub struct CharacterMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "character.wesl");
+    bevy::shader::load_shader_library!(app, "character_normal.wesl");
+    embedded_asset!(app, "character_gbuffer.wesl");
+}
+
 impl Plugin for CharacterMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "character.wesl");
-        bevy::shader::load_shader_library!(app, "character_normal.wesl");
-        embedded_asset!(app, "character_gbuffer.wesl");
+        embed_shaders(app);
         app.add_plugins(MaterialPlugin::<CharacterMaterial>::default())
             .add_systems(Update, crate::render::hooks::runtime::follow_hooks::<CharacterMaterial>);
         let no_mask = Image::new_fill(
@@ -328,8 +333,8 @@ impl HookedMaterial for CharacterMaterial {
 
 const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
     fragment: "rider/character.wesl",
-    vertex: "render/lighting/game_vertex.wesl",
-    prepass_vertex: "render/objects/object_prepass.wesl",
+    vertex: Some("render/lighting/game_vertex.wesl"),
+    prepass_vertex: Some("render/objects/object_prepass.wesl"),
     prepass_fragment: "rider/character_gbuffer.wesl",
 };
 

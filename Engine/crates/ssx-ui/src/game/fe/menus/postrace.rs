@@ -167,8 +167,16 @@ pub fn items(fe: &FrontEnd, values: &UiValues) -> Vec<Item> {
         out.push(RECOMMENDATION);
     }
     out.push(Item::new("TXT_LE_RESULTS_QUIT", "A_GameQuitStage", "A_MenuQuitHighlight", 5));
+    out.retain(|it| ENTRIES.iter().find(|(a, _)| *a == it.advance).is_none_or(|(_, e)| fe.shown("results", e)));
     out
 }
+
+pub const ENTRIES: [(&str, &str); 4] = [
+    ("A_GameContinue", "continue"),
+    ("A_GameRestartStage", "restart"),
+    ("A_GameRecommendation", "recommendation"),
+    ("A_GameQuitStage", "quit"),
+];
 
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization, dp: &str) -> Option<Value> {
     match dp {

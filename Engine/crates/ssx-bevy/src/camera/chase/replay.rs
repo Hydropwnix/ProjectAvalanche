@@ -3,7 +3,7 @@ use ssx_physics::collision::{CollisionWorld, Hit};
 
 use super::collision::sweep_hits;
 use super::{CAMERA_TYPE_NORMAL, Chase, Snapshot, StepContext, camera_node};
-use crate::camera::graph::{Inputs, TutorialInputs};
+use crate::camera::graph::{CameraPresets, Inputs, TutorialInputs};
 use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 
 #[derive(Clone, Copy, Debug)]
@@ -44,7 +44,8 @@ impl RecordedRider {
             heli_interact: false,
             heli_time: 0.0,
             back_press: self.back_press,
-            tutorial: TutorialInputs::defaults(Quat::IDENTITY),
+            tutorial: TutorialInputs::defaults(Quat::IDENTITY, &CameraPresets::DISC),
+            presets: CameraPresets::DISC,
         }
     }
 }

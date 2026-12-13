@@ -30,11 +30,11 @@ pub struct SnapshotDirector {
 }
 
 impl SnapshotDirector {
-    pub fn frame(&mut self, g: &mut Graph, s: &SnapshotInputs) {
-        self.select(&mut g.selectors, s);
+    pub fn frame(&mut self, g: &mut Graph, s: &SnapshotInputs, tuning: &crate::sfx_game::AudioTuning) {
+        self.select(&mut g.selectors, s, tuning);
     }
 
-    fn select(&mut self, selectors: &mut [Selector; 5], s: &SnapshotInputs) {
+    fn select(&mut self, selectors: &mut [Selector; 5], s: &SnapshotInputs, tuning: &crate::sfx_game::AudioTuning) {
         let bit = |b: u32| s.flags >> b & 1 != 0;
         let on = |c: bool| u8::from(c);
         let [_, layer1, layer2, reverb, _] = selectors;
@@ -80,7 +80,8 @@ impl SnapshotDirector {
         } else if s.nis == 2 {
             layer2.set(25, 1);
         }
-        let td = if layer2.is_set(15) { crate::sfx_game::tuning::TD_STOP } else { crate::sfx_game::tuning::TD_START };
+        let (_, td_start, td_stop) = tuning.time_dilation();
+        let td = if layer2.is_set(15) { td_stop } else { td_start };
         layer2.set(15, on(bit(7) && s.time_dilation < td));
         layer2.set(4, on((bit(0) && bit(14)) || bit(21)));
         layer2.set(5, on(bit(5)));
@@ -94,9 +95,8 @@ impl SnapshotDirector {
         layer2.set(8, on(tricky));
         layer2.set(9, on(tricky && bit(5)));
         layer2.set(11, on(bit(3) && s.wingsuit_audio));
-        use crate::sfx_game::tuning;
         if bit(28) {
-            self.landing = (tuning::BIG_LANDING_HOLD * 30.0) as i32;
+            self.landing = (tuning.big_landing_hold() * 30.0) as i32;
         } else if layer2.is_set(21) && self.landing > 0 {
             self.landing -= 1;
         } else {
@@ -106,17 +106,19 @@ impl SnapshotDirector {
         let mut big_air = false;
         let (ms_in_air, ms_to_land) = s.big_air_times.unwrap_or((-1, -1));
         if !bit(19) && !s.rewinding && s.presentation != crate::sfx::presentation::SKYDROP {
-            if ms_in_air > tuning::BIG_AIR_SNAP_MIN_AIR && ms_to_land > tuning::BIG_AIR_SNAP_START {
+            let (start, stop, min_air) = tuning.big_air_snap();
+            if ms_in_air > min_air && ms_to_land > start {
                 (big_air, self.big_air) = (true, true);
             }
             if self.big_air {
-                big_air = !(ms_to_land < tuning::BIG_AIR_SNAP_STOP || bit(0));
+                big_air = !(ms_to_land < stop || bit(0));
                 self.big_air = big_air;
             }
         }
         layer2.set(10, on(big_air));
-        for (k, m) in [16, 17, 18].into_iter().zip(tuning::AVALANCHE_SNAP_MASS) {
-            layer2.set(k, on(s.avalanche_distance < tuning::AVALANCHE_SNAP_DISTANCE && s.avalanche_mass > m));
+        let near = tuning.avalanche_snap_distance();
+        for (k, m) in [16, 17, 18].into_iter().zip(tuning.avalanche_snap_mass()) {
+            layer2.set(k, on(s.avalanche_distance < near && s.avalanche_mass > m));
         }
         layer2.set(22, on(s.rewinding));
     }
@@ -126,17 +128,18 @@ impl SnapshotDirector {
 mod tests {
     use super::*;
     use crate::sfx::presentation::{GROUND, SKYDROP};
-    use crate::sfx_game::tuning;
+    use crate::sfx_game::AudioTuning;
 
     #[test]
     fn the_presentation_type_selects_the_tutorial_snapshots_and_holds_big_air() {
-        let air = Some((tuning::BIG_AIR_SNAP_MIN_AIR + 1, tuning::BIG_AIR_SNAP_START + 1));
+        let tuning = AudioTuning::from_words(&[(0x3C, 7000), (0x40, 500), (0x44, 1000)], [0; 3]);
+        let air = Some((1001, 7001));
         for (presentation, tutorial, sky, big_air) in
             [(0, false, false, true), (GROUND, true, false, true), (SKYDROP, false, true, false)]
         {
             let mut sel = snapshot_selectors();
             let s = SnapshotInputs { mode: 3, big_air_times: air, presentation, ..Default::default() };
-            SnapshotDirector::default().select(&mut sel, &s);
+            SnapshotDirector::default().select(&mut sel, &s, &tuning);
             assert_eq!(sel[1].is_set(6), tutorial, "Tutorial at {presentation}");
             assert_eq!(sel[1].is_set(7), sky, "Tutorial_Sky at {presentation}");
             assert_eq!(sel[2].is_set(10), big_air, "Big_Air at {presentation}");

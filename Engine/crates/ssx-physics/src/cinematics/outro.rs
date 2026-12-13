@@ -96,7 +96,11 @@ const FIELD_CONTROLLER: u32 = ssx_assets::vault_db::fnv1("Controller");
 pub const GAMEEXPLORER_DIR: &str = "data/xenon/gameexplorer";
 
 pub fn camera_end_fov(name: &str, script: &str) -> Option<f32> {
-    crate::controllers::script_sets(name, script).kinds.iter().find_map(|k| match k {
+    fov_of(&crate::controllers::script_sets(name, script))
+}
+
+fn fov_of(sets: &ssx_lua::game::controllers::StateSets) -> Option<f32> {
+    sets.kinds.iter().find_map(|k| match k {
         ssx_lua::game::controllers::Track::NisDataToGameState { fov, .. } => Some(*fov),
         _ => None,
     })
@@ -147,9 +151,12 @@ pub fn vista_cameras(big_root: &Path, track: &str, triggers: &crate::triggers::T
     let mut fovs = std::collections::HashMap::new();
     for (o, path) in scripts.iter().filter(|(_, p)| p.contains("nis_cameraend_")) {
         let rel = format!("{GAMEEXPLORER_DIR}/{}", path.replace('\\', "/"));
-        let file = ssx_assets::data_roots::find(big_root, &rel).with_context(|| format!("{rel}: in no layer"))?;
-        let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-        fovs.insert(*o, camera_end_fov(path, &text).with_context(|| format!("no NISDataToGameStateTrack in {path}"))?);
+        let root = crate::objectives::ScriptRoot::GameExplorer;
+        let read =
+            crate::objectives::read_script(big_root, root, path).with_context(|| format!("{rel}: in no layer"))?;
+        let text = std::str::from_utf8(&read.source).with_context(|| format!("reading {rel}"))?;
+        let sets = crate::controllers::script_sets_of(path, text, read.over.as_ref());
+        fovs.insert(*o, fov_of(&sets).with_context(|| format!("no NISDataToGameStateTrack in {path}"))?);
     }
     Ok(triggers
         .volumes
@@ -190,9 +197,13 @@ pub fn start(world: &crate::rider::World, assets: Arc<IntroAssets>) -> Result<cr
     crate::nis::level_start(world, p, q, assets).context("no ground below the outro locator")
 }
 
-pub fn prepare_heli_pickup(big_root: &Path, event: &str, character: &str) -> Result<Arc<IntroAssets>> {
-    let heli = ssx_assets::helicopter::drop_helicopter(big_root, event).map_err(|e| format!("{e:#}"));
-    prepare_heli_pickup_with(big_root, heli, event, character)
+pub fn prepare_heli_pickup(
+    big_root: &Path,
+    event: &crate::event::EventDef,
+    character: &str,
+) -> Result<Arc<IntroAssets>> {
+    let heli = event.helicopter(big_root).map_err(|e| format!("{e:#}"));
+    prepare_heli_pickup_with(big_root, heli, &event.name, character)
 }
 
 pub fn prepare_heli_pickup_with(
@@ -301,9 +312,14 @@ impl HeliGrabOutros {
     }
 }
 
-pub fn prepare_heli_grab(big_root: &Path, event: &str, character: &str) -> Result<HeliGrabOutros> {
+pub fn prepare_heli_grab(
+    big_root: &Path,
+    event: &str,
+    drop: ssx_assets::helicopter::DropRef,
+    character: &str,
+) -> Result<HeliGrabOutros> {
     let bind = ssx_assets::nis::HeliGrabBinding::load(big_root, character)?;
-    let heli = ssx_assets::helicopter::drop_helicopter(big_root, event).map_err(|e| format!("{e:#}"));
+    let heli = ssx_assets::helicopter::helicopter_of(big_root, drop, event).map_err(|e| format!("{e:#}"));
     let outros = GRAB_REACTIONS.iter().map(|&r| Ok((r, bind.outro(r)?))).collect::<Result<Vec<_>>>()?;
     let loaded = Arc::new(bind.into_db());
     let by_reaction = outros

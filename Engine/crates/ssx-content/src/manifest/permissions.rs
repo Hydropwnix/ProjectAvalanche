@@ -38,6 +38,8 @@ pub struct Permissions {
     pub career: bool,
     pub rules: bool,
     pub textures: bool,
+    pub view: bool,
+    pub world: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -46,14 +48,22 @@ pub struct Declarations {
     pub career: bool,
     pub rules: bool,
     pub textures: bool,
+    pub view: bool,
+    pub world: bool,
 }
 
 impl Declarations {
-    pub const NONE: Declarations =
-        Declarations { files: BTreeSet::new(), career: false, rules: false, textures: false };
+    pub const NONE: Declarations = Declarations {
+        files: BTreeSet::new(),
+        career: false,
+        rules: false,
+        textures: false,
+        view: false,
+        world: false,
+    };
 
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && !self.career && !self.rules && !self.textures
+        self.files.is_empty() && !self.career && !self.rules && !self.textures && !self.view && !self.world
     }
 
     pub fn key(&self) -> String {
@@ -70,6 +80,12 @@ impl Declarations {
         }
         if self.textures {
             parts.push("textures".into());
+        }
+        if self.view {
+            parts.push("view".into());
+        }
+        if self.world {
+            parts.push("world".into());
         }
         if parts.is_empty() { "none".into() } else { parts.join(";") }
     }
@@ -91,6 +107,21 @@ impl Declarations {
         if self.textures {
             out.push("can read the pixels of the game's and other mods' textures".into());
         }
+        if self.view {
+            out.push(
+                "can show what the game keeps dark or hidden in a whiteout: its own lights, effects, models and \
+                 markers, the ground anywhere, riders the game does not show (its runs are marked as modded; servers \
+                 may switch them off)"
+                    .into(),
+            );
+        }
+        if self.world {
+            out.push(
+                "can change the ride from its scripts in single player: place, freeze and dress riders, restart the \
+                 event, change the light, the sky, the weather and the picture's colours (its runs are marked as modded)"
+                    .into(),
+            );
+        }
         out
     }
 }
@@ -102,6 +133,8 @@ impl Permissions {
             career: self.career,
             rules: self.rules,
             textures: self.textures,
+            view: self.view,
+            world: self.world,
         }
     }
 }
@@ -115,28 +148,33 @@ pub const DEFAULT_ABILITIES: &str = "its own menus, music, sounds, drawing over 
 pub const DEFAULT_ABILITIES_1: &str = "music, sounds and drawing over the screen";
 
 impl super::Manifest {
-    fn runs_on_client(&self) -> bool {
+    pub(crate) fn runs_on_client(&self) -> bool {
         !(self.scripts.client.is_empty() && self.scripts.shared.is_empty())
+    }
+
+    pub fn world_scripts(&self) -> bool {
+        self.permissions.world && !(self.scripts.server.is_empty() && self.scripts.shared.is_empty())
     }
 
     // PORT(choice): the sentences the launcher's install, its Mods page and the game's main-menu notice show (the user,
     // 2026-11-30: "we definitely should notice the player what the mod can do"); the console had no mods.
     pub fn told(&self) -> Option<String> {
+        let declared = self.permissions.declarations().abilities();
+        let words: Vec<&str> = declared.iter().map(String::as_str).collect();
         if !self.runs_on_client() {
-            return None;
+            return self.world_scripts().then(|| format!("It {}.", list_words(&words)));
         }
         let defaults = if self.resource.api >= 2 { DEFAULT_ABILITIES } else { DEFAULT_ABILITIES_1 };
-        let declared = self.permissions.declarations().abilities();
         let mut s = format!("Without asking, it has {defaults}.");
         if !declared.is_empty() {
-            let words: Vec<&str> = declared.iter().map(String::as_str).collect();
             s.push_str(&format!(" It also {}.", list_words(&words)));
         }
         Some(s)
     }
 
     pub fn told_key(&self) -> Option<String> {
-        self.runs_on_client().then(|| format!("api{}:{}", self.resource.api, self.permissions.declarations().key()))
+        (self.runs_on_client() || self.world_scripts())
+            .then(|| format!("api{}:{}", self.resource.api, self.permissions.declarations().key()))
     }
 }
 
@@ -157,4 +195,6 @@ pub(super) struct RawPermissions {
     pub career: Option<Spanned<bool>>,
     pub rules: Option<Spanned<bool>>,
     pub textures: Option<Spanned<bool>>,
+    pub view: Option<Spanned<bool>>,
+    pub world: Option<Spanned<bool>>,
 }

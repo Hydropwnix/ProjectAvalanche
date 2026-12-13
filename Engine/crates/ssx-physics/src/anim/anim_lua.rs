@@ -134,6 +134,8 @@ impl AnimScripts {
         let store = Rc::new(RefCell::new(store));
         let mut lua = Lua::new();
         open_libs(&mut lua, &LIBS_ANIM);
+        ssx_lua::game::harden(&mut lua);
+        lua.limits = ssx_lua::game::ANIM_LIMITS;
         let trace = lua.create_function("Trace", |_, _| Ok(Vec::new()));
         lua.set_global("print", trace.clone());
         let ant = lua.create_table();
@@ -401,7 +403,9 @@ impl AnimScripts {
     }
 
     pub fn collect(&mut self) {
-        self.lua.maybe_collect();
+        if let Err(e) = self.lua.maybe_collect() {
+            self.errors.entry("collect".into()).or_insert_with(|| e.message());
+        }
     }
 }
 

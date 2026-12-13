@@ -8,11 +8,13 @@ pub mod leaderboard;
 pub mod loc;
 pub mod nav;
 pub mod perf_overlay;
+pub mod plain;
 pub mod pointer;
 pub mod port;
 pub mod presence;
 pub mod prompts;
 pub mod ride;
+pub mod scripted;
 pub mod session_board;
 pub mod sim_hold;
 pub mod stats;
@@ -91,6 +93,7 @@ pub struct GameUi {
     pub hud: HudProvider,
     pub nav: nav::Nav,
     pub input: input::InputProvider,
+    pub reader: input::reader::PadReader,
     pub pointer: pointer::PointerRouter,
     pub event_type: i32,
     pub free_ride: bool,
@@ -113,6 +116,8 @@ pub struct GameUi {
     relayout: Option<relayout::Relayout>,
     views_display: display_class::DisplayClass,
     stops: stops::Stops,
+    pub published: plain::Published,
+    pub scripted: scripted::ScriptProviders,
 }
 
 impl GameUi {
@@ -137,6 +142,7 @@ impl GameUi {
             hud: HudProvider::default(),
             nav,
             input: input::InputProvider::default(),
+            reader: input::reader::PadReader::default(),
             pointer: pointer::PointerRouter::default(),
             event_type: -1,
             free_ride: false,
@@ -159,6 +165,8 @@ impl GameUi {
             relayout: None,
             views_display: display_class::DisplayClass::WIDESCREEN,
             stops: stops::Stops::default(),
+            published: plain::Published::default(),
+            scripted: scripted::ScriptProviders::default(),
         })
     }
 
@@ -185,6 +193,22 @@ impl GameUi {
 
     pub fn set_launch_data(&mut self, boot_movie: ssx_assets::port_options::BootMovie) {
         fe::boot::set_launch_data(&mut self.values, boot_movie.skip_intro());
+    }
+
+    pub fn input_frame(&mut self, device: u8, frame: input::reader::DeviceFrame) {
+        self.reader.set_frame(usize::from(device), frame);
+    }
+
+    pub fn press(&mut self, device: u8, button: input::Button) -> bool {
+        self.reader.pulse(usize::from(device), button)
+    }
+
+    pub fn script_hold(&mut self, button: input::Button, down: bool) -> bool {
+        self.reader.script_hold(button, down)
+    }
+
+    pub fn script_stick(&mut self, x: f32, y: f32) {
+        self.reader.script_stick(x, y);
     }
 
     pub fn game_input(&mut self, start: bool) {
@@ -249,6 +273,7 @@ impl GameUi {
         };
         let mut heard = false;
         let mut rebuilt = None;
+        let script_changed = self.script_changed();
         for i in 0..self.store.subscribers.len() {
             let s = &self.store.subscribers[i];
             let (dp, served, path, name) = (s.dp.clone(), s.served, s.path.clone(), s.name.clone());
@@ -270,19 +295,35 @@ impl GameUi {
                 }
                 continue;
             }
+            let provider = self.store.subscribers[i].provider.clone();
+            if scripted::is_scripted(&provider) {
+                if served && !script_changed.contains(&(provider.clone(), dp.clone())) {
+                    continue;
+                }
+                let Some(value) = self.script_value(cx, &provider, &dp) else { continue };
+                let ok = invoke_path(cx, &format!("{path}.Publish"), &[Value::str(&name), value]).is_some();
+                self.stats.published.push(format!("{name} → {path}{}", if ok { "" } else { " (no Publish)" }));
+                self.store.subscribers[i].served = true;
+                self.stats.publishes += 1;
+                continue;
+            }
             let asked = explicit.contains(&dp);
             let objects = HUD_DATA.iter().chain(hud::results::RESULTS_DATA).chain(fe::data::FE_DATA);
             let value = if let Some(obj) = objects.clone().find(|o| o.name == dp) {
                 if served && !obj.dirty(&self.values) && !asked {
                     continue;
                 }
-                let v = obj.build(cx, &self.values, &mut self.loc);
+                let mut p = obj.plain(&self.values, &mut self.loc);
                 if dp == "dp_race_results_campaign_data" {
                     let campaign = match self.fe.as_ref() {
                         Some(f) => f.results_campaign(&mut self.loc),
                         None => None,
                     };
-                    hud::results::campaign_fields(cx, &v, campaign);
+                    hud::results::campaign_fields(&mut p, campaign);
+                }
+                let v = p.to_value(cx);
+                if !fe::data::FE_DATA.iter().any(|o| o.name == obj.name) {
+                    self.published.put(obj.name, p);
                 }
                 v
             } else if let Some(front) = self.fe.as_mut() {

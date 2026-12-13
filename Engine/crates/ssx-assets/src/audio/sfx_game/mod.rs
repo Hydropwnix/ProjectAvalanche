@@ -6,6 +6,7 @@ pub mod tuning;
 
 use crate::sfx::SfxEngine;
 use crate::sfx_aems::CsisHandle;
+pub use tuning::AudioTuning;
 
 pub use rider::*;
 
@@ -49,11 +50,11 @@ impl SurfaceSummary {
         Self { coverage: w.coverage, hard, soft }
     }
 
-    pub fn class(&self, m: i32) -> i32 {
+    pub fn class(&self, m: i32, tuning: &AudioTuning) -> i32 {
         if m != 0 {
             return m;
         }
-        if self.coverage >= tuning::SNOW_COVERAGE {
+        if self.coverage >= tuning.snow_coverage() {
             return if self.soft & 2 != 0 { 1 } else { 2 };
         }
         let h = self.hard;
@@ -70,8 +71,8 @@ impl SurfaceSummary {
         }
     }
 
-    pub fn grind_class(&self) -> i32 {
-        if self.coverage >= tuning::SNOW_COVERAGE {
+    pub fn grind_class(&self, tuning: &AudioTuning) -> i32 {
+        if self.coverage >= tuning.snow_coverage() {
             return if self.soft & 2 != 0 { 1 } else { 2 };
         }
         let h = self.hard;
@@ -251,9 +252,9 @@ pub fn material_class(material: i32) -> i32 {
     }
 }
 
-fn wingsuit_params(spd: i32, r: &RideAudio, presentation: i32) -> [i32; 3] {
+fn wingsuit_params(spd: i32, r: &RideAudio, presentation: i32, tuning: &AudioTuning) -> [i32; 3] {
     let axis = |v: f32, lo: i32| ((v * 1000.0) as i32).clamp(lo, 1000);
-    let first = if presentation == crate::sfx::presentation::SKYDROP { tuning::WINGSUIT_MODE1 } else { spd };
+    let first = if presentation == crate::sfx::presentation::SKYDROP { tuning.wingsuit_mode1() } else { spd };
     [first.clamp(0, 1000), axis(r.stick[0], -1000), axis(r.stick[1], 0)]
 }
 
@@ -277,9 +278,10 @@ impl EnvironmentSounds {
         if self.ambience.is_none() {
             self.ambience = call(sfx, "SFX_Ambience", &[self.ambience_index]);
         }
-        let zone = if r.descent_percent > 66.0 {
+        let (low, high) = sfx.tuning.wind_zones();
+        let zone = if r.descent_percent > high {
             3
-        } else if r.descent_percent > 33.0 {
+        } else if r.descent_percent > low {
             2
         } else {
             1
@@ -318,8 +320,9 @@ mod tests {
         assert_eq!(wind_param(10.0, SKYDROP), 1000);
         assert_eq!(wind_param(80.0, 0), 1000);
         let r = RideAudio::default();
-        assert_eq!(wingsuit_params(350, &r, 0)[0], 350);
-        assert_eq!(wingsuit_params(350, &r, GROUND)[0], 350);
-        assert_eq!(wingsuit_params(350, &r, SKYDROP)[0], tuning::WINGSUIT_MODE1);
+        let t = AudioTuning::from_words(&[(0x68, 1000)], [0; 3]);
+        assert_eq!(wingsuit_params(350, &r, 0, &t)[0], 350);
+        assert_eq!(wingsuit_params(350, &r, GROUND, &t)[0], 350);
+        assert_eq!(wingsuit_params(350, &r, SKYDROP, &t)[0], 1000);
     }
 }

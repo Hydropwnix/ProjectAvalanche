@@ -46,6 +46,22 @@ pub const KIND_NAMES: &[&str] = &[
     "peak",
     "range",
     "ghost",
+    "camera",
+    "ge_drop",
+    "loading_tip",
+    "loading_tip_choosers",
+    "tutorial",
+    "bot_catchup",
+    "explorerewards",
+    "globe",
+    "ripple",
+    "helicopter",
+    "audio_game_info",
+    "audio_tuning",
+    "audio_3d_settings",
+    "postfx_layers",
+    "weather",
+    "fe_trickhud",
 ];
 
 pub const MAX_LIST_CONTENT: usize = 65_536;
@@ -63,12 +79,16 @@ pub static SPECS: &[Spec] = &[
     spec("getContent", &[ID], &[Ty::Opt(&Ty::Record("ContentInfo"))], content),
     spec("listContent", &[p("kind", Ty::Enum(KIND_NAMES))], &[Ty::List(&Ty::Str { max: 256 })], list_content),
     spec("preloadContent", &[ID], &[Ty::Bool], preload),
-    spec(
-        "getGroundHeight",
-        &[p("x", Ty::Number { min: -WORLD, max: WORLD }), p("z", Ty::Number { min: -WORLD, max: WORLD })],
-        &[Ty::Opt(&Ty::Number { min: -WORLD, max: WORLD })],
-        ground_height,
-    ),
+    Spec {
+        api: 2,
+        needs: Need::View,
+        ..spec(
+            "getGroundHeight",
+            &[p("x", Ty::Number { min: -WORLD, max: WORLD }), p("z", Ty::Number { min: -WORLD, max: WORLD })],
+            &[Ty::Opt(&Ty::Number { min: -WORLD, max: WORLD })],
+            ground_height,
+        )
+    },
 ];
 
 fn local_rider(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
@@ -95,6 +115,9 @@ fn rider_state(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     }
     let g = &w.game;
     let Some(r) = g.rider_key(el).and_then(|k| g.rider_view(k)) else { return Ok(vec![Ret::Nil]) };
+    if !(r.local.is_some() || r.shown || ctx.grants.view) {
+        return Ok(vec![Ret::Nil]);
+    }
     let l = r.local.as_ref();
     let num = |v: f64| Some(NetValue::Number(v));
     let v = record(vec![

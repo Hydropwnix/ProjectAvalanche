@@ -12,7 +12,7 @@ const MAX_COMMENT: usize = 160;
 
 pub fn files(big_root: &Path, id: &ContentId) -> Result<Vec<(String, Vec<u8>)>> {
     let (schema, table) = match id.kind() {
-        Kind::Tuning | Kind::Scoring => {
+        Kind::Tuning | Kind::Scoring | Kind::Camera => {
             let disc = DiscTuning::load(big_root)?;
             let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
             (schema, disc.record(id).map_err(anyhow::Error::msg)?)
@@ -29,6 +29,19 @@ pub fn files(big_root: &Path, id: &ContentId) -> Result<Vec<(String, Vec<u8>)>> 
         }
         Kind::Store => {
             let disc = super::store::DiscStore::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
+        Kind::GeDrop => {
+            let disc = super::ge_drops::DiscGeDrops::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
+        Kind::Vault(_) => {
+            let content = crate::content::GameContent::of(big_root);
+            let Some(disc) = content.disc_vault_records() else {
+                bail!("{id}: the disc's vault records cannot be read")
+            };
             let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
             (schema, disc.record(id).map_err(anyhow::Error::msg)?)
         }

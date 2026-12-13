@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gltf_json::Root;
+use gltf_json::mesh::Semantic;
 use gltf_json::validation::Checked;
 
 use super::collision::{self, CollisionTriangle};
+use super::inspect::{ReadPrimitive, Tangents, Trace, WalkedNode};
 use super::mesh::{Budget, Placing, Transform, primitive};
 use super::uri::{self, Target, truncate};
 use super::{AlphaMode, Extras, ImageRef, Limits, Lod, Model, ModelError, ModelImage, ModelMaterial, Part, glb, json};
@@ -186,18 +188,21 @@ pub(super) struct Reader<'a> {
     limits: &'a Limits,
     budget: Budget,
     notes: Vec<String>,
+    trace: Option<&'a mut Trace>,
 }
 
 pub(super) struct Held<'l> {
     limits: &'l Limits,
     total: u64,
+    wanted: u64,
+    data_uri: Option<u64>,
     files: HashMap<String, Arc<Vec<u8>>>,
     ranges: HashMap<(usize, u64, u64), Arc<Vec<u8>>>,
 }
 
 impl<'l> Held<'l> {
     fn new(limits: &'l Limits) -> Self {
-        Held { limits, total: 0, files: HashMap::new(), ranges: HashMap::new() }
+        Held { limits, total: 0, wanted: 0, data_uri: None, files: HashMap::new(), ranges: HashMap::new() }
     }
 
     fn remaining(&self) -> u64 {
@@ -212,6 +217,7 @@ impl<'l> Held<'l> {
     }
 
     fn count(&mut self, n: u64, at: &str) -> Result<(), String> {
+        self.wanted = self.wanted.max(self.total.saturating_add(n));
         if n > self.remaining() {
             return Err(format!("{at}: {n} bytes more; {}", self.total_note()));
         }
@@ -224,10 +230,16 @@ impl<'l> Held<'l> {
             return Ok(bytes.clone());
         }
         let cap = max.min(self.remaining());
-        let bytes = files.read(path, cap).map_err(|e| match cap < max {
-            true => format!("{at}: {e} ({})", self.total_note()),
-            false => format!("{at}: {e}"),
-        })?;
+        let bytes = match files.read(path, cap) {
+            Ok(b) => b,
+            Err(e) if cap < max => {
+                if let Ok(size) = files.size(path) {
+                    self.wanted = self.wanted.max(self.total.saturating_add(size));
+                }
+                return Err(format!("{at}: {e} ({})", self.total_note()));
+            }
+            Err(e) => return Err(format!("{at}: {e}")),
+        };
         self.count(bytes.len() as u64, at)?;
         let bytes = Arc::new(bytes);
         self.files.insert(path.to_string(), bytes.clone());
@@ -236,10 +248,19 @@ impl<'l> Held<'l> {
 
     fn resolve(&mut self, uri: &str, dir: &str, at: &str) -> Result<Target, String> {
         let cap = self.limits.max_data_uri_bytes.min(self.remaining());
-        let target = uri::resolve(uri, dir, cap).map_err(|e| match cap < self.limits.max_data_uri_bytes {
-            true => format!("{at}: {e} ({})", self.total_note()),
-            false => format!("{at}: {e}"),
-        })?;
+        if let Some(size) = uri::data_size(uri) {
+            self.data_uri = Some(self.data_uri.unwrap_or(0).max(size));
+        }
+        let target = match uri::resolve(uri, dir, cap) {
+            Ok(t) => t,
+            Err(e) if cap < self.limits.max_data_uri_bytes => {
+                if let Some(size) = uri::data_size(uri) {
+                    self.wanted = self.wanted.max(self.total.saturating_add(size));
+                }
+                return Err(format!("{at}: {e} ({})", self.total_note()));
+            }
+            Err(e) => return Err(format!("{at}: {e}")),
+        };
         if let Target::Data { bytes, .. } = &target {
             self.count(bytes.len() as u64, at)?;
         }
@@ -316,7 +337,21 @@ pub(super) fn read_with<R>(
     limits: &Limits,
     f: impl FnOnce(&mut Reader<'_>, &str, &mut Held<'_>) -> Result<R, String>,
 ) -> Result<R, ModelError> {
+    read_traced(rel, bytes, files, limits, None, f)
+}
+
+pub(super) fn read_traced<R>(
+    rel: &str,
+    bytes: &[u8],
+    files: &dyn FileReader,
+    limits: &Limits,
+    mut trace: Option<&mut Trace>,
+    f: impl FnOnce(&mut Reader<'_>, &str, &mut Held<'_>) -> Result<R, String>,
+) -> Result<R, ModelError> {
     let fail = |m: String| ModelError::new(rel, m);
+    if let Some(t) = trace.as_deref_mut() {
+        t.file_bytes = bytes.len() as u64;
+    }
     if bytes.len() as u64 > limits.max_file_bytes {
         return Err(fail(format!("{} bytes; at most {} are read", bytes.len(), limits.max_file_bytes)));
     }
@@ -324,7 +359,12 @@ pub(super) fn read_with<R>(
     let is_glb = bytes.starts_with(b"glTF");
     let (json, bin) = match ext.as_str() {
         "glb" if is_glb => {
-            let g = glb::split(bytes, limits.max_json_bytes).map_err(fail)?;
+            let mut stated = None;
+            let g = glb::split_measured(bytes, limits.max_json_bytes, &mut stated);
+            if let (Some(t), Some(n)) = (trace.as_deref_mut(), stated) {
+                t.json_bytes = Some(n);
+            }
+            let g = g.map_err(fail)?;
             (g.json, g.bin)
         }
         "glb" => return Err(fail("named .glb, but its content is not a binary glTF".into())),
@@ -332,18 +372,36 @@ pub(super) fn read_with<R>(
         "gltf" => (bytes, None),
         _ => return Err(fail(format!("a model is a .glb or .gltf file, not .{}", truncate(&ext)))),
     };
-    let root = json::parse(json, limits).map_err(fail)?;
+    if let Some(t) = trace.as_deref_mut() {
+        t.json_bytes = Some(json.len() as u64);
+    }
+    let mut measured = json::Measured::default();
+    let parsed = json::parse_measured(json, limits, &mut measured);
+    if let Some(t) = trace.as_deref_mut() {
+        t.json = measured;
+    }
+    let root = parsed.map_err(fail)?;
     let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
     let mut held = Held::new(limits);
-    let buffers = load_buffers(&root, bin, dir, files, &mut held).map_err(fail)?;
-    let mut r = Reader {
-        root: &root,
-        buffers: buffers.iter().map(BufferData::bytes).collect(),
-        limits,
-        budget: Budget::default(),
-        notes: Vec::new(),
+    let read = match load_buffers(&root, bin, dir, files, &mut held) {
+        Ok(buffers) => {
+            let mut r = Reader {
+                root: &root,
+                buffers: buffers.iter().map(BufferData::bytes).collect(),
+                limits,
+                budget: Budget::default(),
+                notes: Vec::new(),
+                trace: trace.as_deref_mut(),
+            };
+            f(&mut r, dir, &mut held)
+        }
+        Err(e) => Err(e),
     };
-    f(&mut r, dir, &mut held).map_err(fail)
+    if let Some(t) = trace {
+        t.held_bytes = held.total.max(held.wanted);
+        t.data_uri_bytes = held.data_uri;
+    }
+    read.map_err(fail)
 }
 
 pub(crate) fn with_buffers<R>(
@@ -388,15 +446,25 @@ impl Reader<'_> {
         let mut collision: Vec<CollisionTriangle> = Vec::new();
         let mut skins = Vec::new();
         if self.limits.read_skins {
+            if let Some(t) = self.trace.as_deref_mut() {
+                t.skins = Some(root.skins.len() as u64);
+                t.skin_joints = Some(root.skins.iter().map(|s| s.joints.len() as u64).max().unwrap_or(0));
+            }
             if root.skins.len() > self.limits.max_skins {
                 return Err(format!("{} skins (at most {} are read)", root.skins.len(), self.limits.max_skins));
             }
             for i in 0..root.skins.len() {
                 skins.push(super::skin::read_skin(root, &self.buffers, i, self.limits)?);
             }
+            if let Some(t) = self.trace.as_deref_mut() {
+                t.joint_nodes = root.skins.iter().flat_map(|s| s.joints.iter().map(|j| j.value())).collect();
+                t.joint_nodes.sort_unstable();
+                t.joint_nodes.dedup();
+            }
         }
-        for n in mesh_nodes(root, self.limits, &mut self.notes)? {
+        for n in mesh_nodes(root, self.limits, &mut self.notes, self.trace.as_deref_mut())? {
             let place = NodeAt {
+                node: n.node,
                 placing: Placing { xf: n.xf, name: n.name },
                 lod: n.lod,
                 in_collision: n.in_collision,
@@ -414,7 +482,17 @@ impl Reader<'_> {
         let collision = if collision.is_empty() {
             None
         } else {
-            let (c, degenerate) = collision::build(&collision);
+            let (c, assigned) = collision::build_assigned(&collision);
+            if let Some(t) = self.trace.as_deref_mut() {
+                for p in t.primitives.iter_mut().filter(|p| p.lod.is_none()) {
+                    let mine = assigned.get(p.collision.clone()).unwrap_or_default();
+                    p.degenerate = mine.iter().filter(|a| a.is_none()).count();
+                    p.clusters = mine.iter().flatten().copied().collect();
+                    p.clusters.dedup();
+                    p.cluster_runs = mine.chunk_by(|a, b| a == b).map(|run| (run[0], run.len() as u64)).collect();
+                }
+            }
+            let degenerate = assigned.iter().filter(|a| a.is_none()).count();
             if degenerate > 0 {
                 self.notes.push(format!("collision: {degenerate} triangles without area left out"));
             }
@@ -426,15 +504,22 @@ impl Reader<'_> {
         Ok(Model { lods, collision, materials, images, skins, source: None, notes })
     }
 
-    fn check_drawn_images(&self, materials: &[ModelMaterial], images: &[ModelImage]) -> Result<u64, String> {
+    fn check_drawn_images(&mut self, materials: &[ModelMaterial], images: &[ModelImage]) -> Result<u64, String> {
         let drawn: std::collections::BTreeSet<usize> =
             materials.iter().flat_map(ModelMaterial::drawn_images).map(|r| r.image).collect();
         let (side, cap) = (self.limits.max_image_side, self.limits.max_image_decoded_bytes);
         let mut total = 0u64;
+        if let Some(t) = self.trace.as_deref_mut() {
+            (t.image_side, t.drawn_image_bytes) = (Some(0), Some(0));
+        }
         for i in drawn {
             let img = &images[i];
             let head = &img.bytes[..img.bytes.len().min(super::probe::JPEG_HEADER_BYTES as usize)];
             let (w, h) = crate::texture::image_size(&img.file_name, head).map_err(|e| e.to_string())?;
+            if let Some(t) = self.trace.as_deref_mut() {
+                t.image_side = t.image_side.max(Some(u64::from(w.max(h))));
+                t.drawn_image_bytes = Some(total.saturating_add(crate::texture::chain_bytes(w, h)));
+            }
             if w == 0 || h == 0 || w > side || h > side {
                 return Err(format!("{}: {w}×{h}; an image a material draws is 1 to {side} a side", img.file_name));
             }
@@ -460,10 +545,20 @@ pub(super) struct MeshNode<'r> {
     pub(super) skin: Option<usize>,
 }
 
+struct Pending {
+    node: usize,
+    parent: Transform,
+    depth: usize,
+    lod: Option<usize>,
+    in_collision: bool,
+    up: Option<usize>,
+}
+
 pub(super) fn mesh_nodes<'r>(
     root: &'r Root,
     limits: &Limits,
     notes: &mut Vec<String>,
+    mut trace: Option<&mut Trace>,
 ) -> Result<Vec<MeshNode<'r>>, String> {
     let scene = match (root.scene, root.scenes.len()) {
         (Some(s), _) => s.value(),
@@ -473,9 +568,23 @@ pub(super) fn mesh_nodes<'r>(
     };
     let mut out = Vec::new();
     let mut visited = vec![false; root.nodes.len()];
-    let mut stack: Vec<(usize, Transform, usize, Option<usize>, bool)> =
-        root.scenes[scene].nodes.iter().rev().map(|n| (n.value(), Transform::IDENTITY, 1, None, false)).collect();
-    while let Some((i, parent, depth, lod, in_collision)) = stack.pop() {
+    let mut stack: Vec<Pending> = root.scenes[scene]
+        .nodes
+        .iter()
+        .rev()
+        .map(|n| Pending {
+            node: n.value(),
+            parent: Transform::IDENTITY,
+            depth: 1,
+            lod: None,
+            in_collision: false,
+            up: None,
+        })
+        .collect();
+    while let Some(Pending { node: i, parent, depth, lod, in_collision, up }) = stack.pop() {
+        if let Some(t) = trace.as_deref_mut() {
+            t.node_depth = t.node_depth.max(depth as u64);
+        }
         if depth > limits.max_node_depth {
             return Err(format!("nodes nested deeper than {}", limits.max_node_depth));
         }
@@ -487,7 +596,11 @@ pub(super) fn mesh_nodes<'r>(
         let name = node.name.as_deref().unwrap_or("");
         let xf = parent.then(&Transform::of_node(node).map_err(|e| format!("{at}: {e}"))?);
         let in_collision = in_collision || is_collision_name(name);
-        let lod = lod_of_name(name).or(lod);
+        let own_lod = lod_of_name(name);
+        let lod = own_lod.or(lod);
+        if let (Some(t), Some(k)) = (trace.as_deref_mut(), lod) {
+            t.lods = t.lods.max(k as u64 + 1);
+        }
         if let Some(k) = lod
             && k >= limits.max_lods
         {
@@ -502,6 +615,20 @@ pub(super) fn mesh_nodes<'r>(
             (Some(_), true) if in_collision => return Err(format!("{at}: a skinned mesh below `collision`")),
             (s, _) => s.map(|s| s.value()),
         };
+        if let Some(t) = trace.as_deref_mut() {
+            t.nodes.push(WalkedNode {
+                index: i,
+                parent: up,
+                name: name.chars().take(super::inspect::NAME_CHARS).collect(),
+                world: xf,
+                lod,
+                names_lod: own_lod.is_some(),
+                in_collision,
+                mesh: node.mesh.map(|m| m.value()),
+                skin,
+                depth,
+            });
+        }
         if let Some(m) = node.mesh {
             let placed = if skin.is_some() { Transform::IDENTITY } else { xf };
             out.push(MeshNode {
@@ -515,13 +642,14 @@ pub(super) fn mesh_nodes<'r>(
             });
         }
         for c in node.children.iter().flatten().rev() {
-            stack.push((c.value(), xf, depth + 1, lod, in_collision));
+            stack.push(Pending { node: c.value(), parent: xf, depth: depth + 1, lod, in_collision, up: Some(i) });
         }
     }
     Ok(out)
 }
 
 struct NodeAt<'a> {
+    node: usize,
     placing: Placing<'a>,
     lod: usize,
     in_collision: bool,
@@ -542,6 +670,8 @@ impl Reader<'_> {
         let mesh_extras = extras(&mesh.extras, &format!("meshes[{m}]"))?;
         for (pi, p) in mesh.primitives.iter().enumerate() {
             let joints = at.skin.map(|(_, n)| n);
+            let positions = p.attributes.get(&Checked::Valid(Semantic::Positions)).map(|a| a.value());
+            let stated = positions.and_then(|a| root.accessors.get(a)).map_or(0, |a| a.count.0);
             let built = primitive(
                 root,
                 &self.buffers,
@@ -551,8 +681,40 @@ impl Reader<'_> {
                 self.limits,
                 &mut self.budget,
                 &mut self.notes,
-            )?;
+            );
+            if let Some(t) = self.trace.as_deref_mut() {
+                t.reached_primitive = true;
+                t.primitive_vertices = self.budget.largest_accessor;
+                t.vertices = self.budget.vertices;
+                t.triangles = self.budget.triangles.max(self.budget.asked_triangles);
+            }
+            let built = built?;
             let material = p.material.map(|x| x.value());
+            let has = |s: Semantic| p.attributes.contains_key(&Checked::Valid(s));
+            let read = self.trace.is_some().then(|| ReadPrimitive {
+                node: at.node,
+                mesh: m,
+                primitive: pi,
+                lod: (!at.in_collision).then_some(at.lod),
+                stated_vertices: stated,
+                vertices: built.positions.len() as u64,
+                triangles: built.triangle_count() as u64,
+                attributes: p.attributes.keys().map(|k| truncate(&k.to_string())).collect(),
+                file_normals: has(Semantic::Normals),
+                tangents: match (has(Semantic::Tangents), built.tangents.is_some(), built.uv0.is_some()) {
+                    (true, _, _) => Tangents::File,
+                    (false, true, _) => Tangents::Generated,
+                    (false, false, true) => Tangents::NotGenerated,
+                    (false, false, false) => Tangents::None,
+                },
+                material,
+                surface: None,
+                group: None,
+                degenerate: 0,
+                clusters: Vec::new(),
+                cluster_runs: Vec::new(),
+                collision: collision.len()..collision.len(),
+            });
             if at.in_collision {
                 let material_extras = match material {
                     Some(k) => extras(&root.materials[k].extras, &format!("materials[{k}]"))?,
@@ -567,11 +729,24 @@ impl Reader<'_> {
                 })?;
                 let surface_id = collision::surface_id(&surface)?;
                 let group = layers.iter().find_map(|e| e.group).unwrap_or(0);
+                let start = collision.len();
                 for t in built.indices.as_chunks::<3>().0 {
                     let corners = [0, 1, 2].map(|k| built.positions[t[k] as usize]);
                     collision.push(CollisionTriangle { corners, surface_id, group });
                 }
+                if let (Some(t), Some(read)) = (self.trace.as_deref_mut(), read) {
+                    let range = start..collision.len();
+                    t.primitives.push(ReadPrimitive {
+                        surface: Some(surface),
+                        group: Some(group),
+                        collision: range,
+                        ..read
+                    });
+                }
                 continue;
+            }
+            if let (Some(t), Some(read)) = (self.trace.as_deref_mut(), read) {
+                t.primitives.push(read);
             }
             if lods.len() <= at.lod {
                 lods.resize_with(at.lod + 1, Lod::default);
