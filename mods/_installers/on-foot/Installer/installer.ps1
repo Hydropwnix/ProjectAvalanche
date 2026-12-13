@@ -12,7 +12,7 @@ $Remember = Join-Path $AppData "hydropwnix-game-folder.txt"
 $BaseBuild = "55c9b4b1ef1ae55ca06fc9e79a57cac24f0df6a0"
 $BaseVersion = "v0.4.4"
 # This game update's own number (newer updates have bigger numbers): an older package never replaces a newer one.
-$UpdateNumber = 20261230
+$UpdateNumber = 20261231
 $StampName = "hydropwnix-game-update.txt"
 $Title = "On-foot"
 $Package = Split-Path -Parent $Here
