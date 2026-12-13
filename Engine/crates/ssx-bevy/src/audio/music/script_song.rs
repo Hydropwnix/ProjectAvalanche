@@ -127,7 +127,7 @@ impl ScriptSong {
     }
 
     pub fn set_volume(&mut self, v: f32) {
-        self.target = v.clamp(0.0, 1.0);
+        self.target = v.clamp(0.0, ssx_script::api::MAX_SONG_VOLUME as f32);
     }
 
     pub fn stop(&mut self, fade: f32) {

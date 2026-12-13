@@ -94,6 +94,11 @@ end
 -- Music ----------------------------------------------------------------------------------------------------------
 
 local volume = 1
+
+-- How loud a song can go: up to 1.5 (150%) with the Enhanced Menus game update, which takes a level over 1; the game as it
+-- is refuses one (asked here, before any song plays).
+C.maxVolume = if pcall(music.setVolume, 1.5) then 1.5 else 1
+pcall(music.setVolume, volume)
 local lengths: { [string]: number } = {}
 
 -- The old player's control: "play" id [from] [fade], "pause", "resume", "stop", "seek" secs, "menuMusic" on|off.
@@ -132,7 +137,7 @@ function C.musicPlayer(cmd: string, a: string?, b: string?, c: string?)
 end
 
 function C.musicVolume(v: number)
-    volume = math.clamp(v, 0, 1)
+    volume = math.clamp(v, 0, C.maxVolume)
     pcall(music.setVolume, volume)
 end
 
@@ -141,6 +146,11 @@ function C.song(): any
     local ok, st = pcall(music.getState)
     if not ok or not st then
         return nil
+    end
+    -- (a song starts at 100% once it's read, a moment after it was asked for: the level asked for then is lost, so it's
+    -- given again)
+    if type(st.volume) == "number" and math.abs(st.volume - volume) > 0.005 then
+        pcall(music.setVolume, volume)
     end
     if st.length and st.length > 0 then
         lengths[st.id] = st.length

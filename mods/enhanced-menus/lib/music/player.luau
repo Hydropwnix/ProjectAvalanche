@@ -443,15 +443,17 @@ if music and (music :: any).hideGameCard then
     pcall((music :: any).hideGameCard, true)
 end
 
--- The music's level (0 to 1), on top of the game's own music volume. Needs music-volume.patch (musicVolume).
+-- The music's level (0 to 1, or up to MAX_VOLUME where the game takes more), on top of the game's own music volume.
+-- Needs music-volume.patch (musicVolume).
 local hasVolume = musicVolume ~= nil
+local MAX_VOLUME = Compat.maxVolume or 1
 local volume = 1
 do
     local ok, v = pcall(function()
         return storage.get("player_volume")
     end)
     if ok and type(v) == "number" then
-        volume = math.clamp(v, 0, 1)
+        volume = math.clamp(v, 0, MAX_VOLUME)
     else
         local s = tonumber(setting("volume", 100))
         volume = if s then math.clamp(s / 100, 0, 1) else 1
@@ -459,7 +461,7 @@ do
 end
 
 local function setVolume(v: number)
-    volume = math.clamp(v, 0, 1)
+    volume = math.clamp(v, 0, MAX_VOLUME)
     if hasVolume then
         pcall(musicVolume, volume)
     end
@@ -469,6 +471,17 @@ local function setVolume(v: number)
 end
 if hasVolume then
     pcall(musicVolume, volume)
+end
+
+-- The slider's place (0 to SLIDER_MAX) for a level and back: the songs' own level (100%) is in its middle where the game
+-- takes more, the left half up to it and the right half from it to MAX_VOLUME.
+local SLIDER_MAX = if MAX_VOLUME > 1 then 2 else 1
+local function sliderAt(v: number): number
+    return if v <= 1 then v else 1 + (v - 1) / (MAX_VOLUME - 1)
+end
+local function sliderLevel(at: number): number
+    at = math.clamp(math.floor(at * 20 + 0.5) / 20, 0, SLIDER_MAX)
+    return if at <= 1 then at else 1 + (at - 1) * (MAX_VOLUME - 1)
 end
 
 local function riding(): boolean
@@ -1798,10 +1811,14 @@ local function drawCard(ctx)
         draw.text(if editing then "< VOLUME >" else "VOLUME", vl, labelY, labelColor, { size = ts })
         draw.text(pct, vr, labelY, if picked then C.white else C.pale, { size = ts, align = "right" })
         local bw = vr - vl
-        local t = math.clamp(volume, 0, 1)
+        local t = math.clamp(sliderAt(volume) / SLIDER_MAX, 0, 1)
         local green = pickedGreen(C)
         draw.rect(vl, barY, bw, barH, C.tealLine)
         draw.rect(vl, barY, bw * t, barH, if editing then C.white elseif picked then green else C.teal)
+        -- (a line in the middle: the songs' own level, 100%, where the bar goes past it)
+        if MAX_VOLUME > 1 then
+            draw.rect(math.floor(vl + bw / 2 - px(1)), midY - px(7), px(2), px(17), C.white)
+        end
         -- (picked: green; being changed, white)
         draw.rect(vl + bw * t - knobW / 2, midY - knobH / 2, knobW, knobH,
             if editing then C.white elseif picked then green else C.pale)
@@ -1822,10 +1839,10 @@ local function drawCard(ctx)
                     m:warn("Volume needs music-volume.patch in the game build")
                     return
                 end
-                setVolume(math.clamp(math.floor(math.clamp((hx - vl) / bw, 0, 1) * 20 + 0.5) / 20, 0, 1))
+                setVolume(sliderLevel(math.clamp((hx - vl) / bw, 0, 1) * SLIDER_MAX))
             end, function(m, dir)
                 if hasVolume then
-                    setVolume(math.clamp(math.floor((volume + dir * 0.05) * 20 + 0.5) / 20, 0, 1))
+                    setVolume(sliderLevel(sliderAt(volume) + dir * 0.05))
                 end
             end, pick, true)
         end
@@ -2133,23 +2150,25 @@ menu:register({
                 mm.buttonAt[CONTROLS] = 1
             end,
             min = 0,
-            max = 1,
+            max = SLIDER_MAX,
             step = 0.05,
             desc = if hasVolume
-                then "The music's volume (the game's songs and yours)"
+                then if MAX_VOLUME > 1
+                    then "The music's volume (the game's songs and yours): over 100% is louder than they are"
+                    else "The music's volume (the game's songs and yours)"
                 else "Needs music-volume.patch in the game build",
             get = function()
-                return volume
+                return sliderAt(volume)
             end,
             set = function(v)
                 if not hasVolume then
                     m:warn("Volume needs music-volume.patch in the game build")
                     return
                 end
-                setVolume(v)
+                setVolume(sliderLevel(v))
             end,
             format = function(v)
-                return string.format("%d%%", math.floor(v * 100 + 0.5))
+                return string.format("%d%%", math.floor(sliderLevel(v) * 100 + 0.5))
             end,
         })
         -- The settings, always shown under the player in its window.
