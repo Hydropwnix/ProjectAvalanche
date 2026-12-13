@@ -20,6 +20,8 @@ mod tick;
 pub mod wire;
 pub(crate) mod world;
 
+pub use self::storage::merge_packages;
+
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -599,6 +601,7 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
         w.game.level2.front = None;
     }
     w.game.level2.song_card.remove(name);
+    w.game.level2.menu_music_off.remove(name);
     w.game.level2.menu_keys.remove(name);
     w.game.ui.forget(name);
     game::screen::package_stopped(&mut w.game, name);

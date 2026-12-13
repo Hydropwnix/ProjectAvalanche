@@ -507,6 +507,40 @@ pub fn selections() -> u32 {
     SELECTIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+// (the Enhanced Menus game update: a mod shows its own "now playing" card, so the game posts none of its own)
+static GAME_CARD_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_game_card_hidden(on: bool) {
+    GAME_CARD_HIDDEN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn game_card_hidden() -> bool {
+    GAME_CARD_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+// (the Enhanced Menus game update: a mod's music player switches the game's own menu music off, `music.setGameMenuMusic`)
+// 0: not known yet (the mods' scripts not yet run: held silent, so none of it plays before they say), 1: on, 2: off.
+static GAME_MENU_MUSIC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+/// The game's own menu music held silent until the mods' scripts have run (`set_game_menu_music` then says).
+pub fn hold_game_menu_music() {
+    GAME_MENU_MUSIC.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn set_game_menu_music(on: bool) {
+    GAME_MENU_MUSIC.store(if on { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the game's own menu music plays (not held, not switched off).
+pub fn game_menu_music() -> bool {
+    GAME_MENU_MUSIC.load(std::sync::atomic::Ordering::Relaxed) == 1
+}
+
+/// Whether the mods' scripts have said yet (`hold_game_menu_music` till then).
+pub fn game_menu_music_known() -> bool {
+    GAME_MENU_MUSIC.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
+
 pub fn set_controller_paused(on: bool) {
     CONTROLLER_PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
 }

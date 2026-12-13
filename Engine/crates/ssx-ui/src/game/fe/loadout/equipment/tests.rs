@@ -48,8 +48,8 @@ fn the_lists_are_built_only_in_their_states() {
     assert!(eq.inventory.is_empty(), "0x825F95C0 builds only in state 3");
     eq.rebuild("dp_equipment_items");
     eq.rebuild("dp_store_items");
-    assert_eq!(eq.list.len(), 7, "a category's first 7");
-    assert_eq!(eq.store.len(), 4, "the store's first 4");
+    assert_eq!(eq.list.len(), 8, "a category's first 8");
+    assert_eq!(eq.store.len(), if STORE_SHOWN { 4 } else { 0 }, "the store's first 4 (none: the mod's)");
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn the_view_more_info_keeps_the_entrys_other_fields() {
     assert_eq!(info.get("state"), Some(&Field::Num(1.0)));
     assert_eq!(
         (s("strItem"), s("description"), s("price")),
-        ("TXT_INV_VIEWMORE".into(), "Suits: 37 of 450".into(), "".into())
+        ("TXT_INV_VIEWMORE".into(), "".into(), "".into())
     );
     for (k, v) in [("isAvailable", true), ("isPurchaseable", false), ("isAffordable", true), ("isNew", false)] {
         assert_eq!(info.get(k), Some(&Field::Bool(v)), "{k}");

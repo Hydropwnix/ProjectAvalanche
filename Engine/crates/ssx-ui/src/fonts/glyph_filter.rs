@@ -292,14 +292,16 @@ mod tests {
     }
 
     #[test]
-    fn the_shadow_size_is_the_class_of_the_height_at_most_44() {
+    fn the_shadow_size_is_the_class_of_the_height_at_most_the_slot() {
         let px = |h: f32| f32::from(shadow_size(h)) / 16.0;
+        // (at most the slot less its padding: 188 with the Custom Event Menus mod's 192 slot, the game's 44)
+        let most = (MAX_SLOT_HEIGHT - 2 * SLOT_PADDING) as f32;
         assert_eq!(px(20.9), 22.0);
         assert_eq!(px(26.0), 26.0);
         assert_eq!(px(36.5), 36.0);
         assert_eq!(px(40.5), 40.0);
-        assert_eq!(px(41.0), 44.0);
-        assert_eq!(px(300.0), 44.0);
+        assert_eq!(px(41.0), 45.0f32.min(most));
+        assert_eq!(px(300.0), most);
     }
 
     #[test]
@@ -343,7 +345,8 @@ mod tests {
         assert_eq!((g1.x0, g1.y0), (g0.x0 - 3, g0.y0 - 3));
         let mass = |g: &crate::glyph::GlyphRaster| g.alpha.iter().map(|&v| u64::from(v)).sum::<u64>() as f64;
         assert!((mass(&g1) / mass(&g0) - 1.0).abs() < 0.02, "{} {}", mass(&g0), mass(&g1));
-        let (_, s2) = raster(rasterize_filtered(&f, 0, 64 * 16, &blur, 0.05, 64.0, &mut rows));
+        // (taller than the slot holds: 300 px against the slot's 192 (the game's 48))
+        let (_, s2) = raster(rasterize_filtered(&f, 0, 300 * 16, &blur, 0.05, 300.0, &mut rows));
         assert!(s2 > 1.0, "{s2}");
     }
 }

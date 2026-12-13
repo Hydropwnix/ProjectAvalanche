@@ -8,7 +8,13 @@ use crate::game::values::UiValues;
 pub struct UserData {
     pub drop_info_shown: bool,
     pub adjust: i64,
+    /// Infinite credits (a package's `credits.neverSpent`) were on at the last update.
+    pub infinite: bool,
 }
+
+/// The bank the menus are given while credits are infinite (the most a profile holds): the price checks the screens
+/// make on `USER_bank` (0x228) all pass, and the bank is drawn as the infinity sign.
+pub const INFINITE_BANK: i32 = 999_979_999;
 
 pub const DP_DIMMER: &str = "dp_dimmer_state";
 
@@ -48,6 +54,22 @@ pub fn dimmer_object(cx: &mut Ctx, action: i32, state: &str) -> Value {
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     let v = &mut *env.values;
+    // PORT(choice): infinite credits (a package's `credits.neverSpent`), as the cheat menus of v0.4.2 showed them:
+    // the menus' bank is held at its most (and drawn as the infinity sign) while the profile's own stays as it is;
+    // turned off, the menus get the profile's bank back.
+    let infinite = ssx_assets::career::switches::current().credits_never_spent;
+    if infinite {
+        if v.int(0x228) != INFINITE_BANK {
+            v.set_int(0x228, INFINITE_BANK);
+        }
+        v.set_int(0x93, 0);
+    } else if fe.user.infinite {
+        v.set_int(0x228, i32::try_from(fe.profile.credits()).unwrap_or(i32::MAX));
+    }
+    if infinite != fe.user.infinite {
+        fe.user.infinite = infinite;
+        fe.publish.push("dp_user_data".into());
+    }
     let adjust = v.int(0x93);
     if [0x228u16, 0x22B, 0x22F].iter().any(|&i| v.is_dirty(i)) || adjust != 0 {
         fe.publish.push("dp_user_data".into());
@@ -84,15 +106,22 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Local
         }
         return Some(o);
     }
-    let adjust = fe.user.adjust;
+    let infinite = fe.user.infinite;
+    let adjust = if infinite { 0 } else { fe.user.adjust };
     let bank = i64::from(values.int(0x228)) - adjust;
     let status = values.int(0x22F);
+    let unlimited = infinite.then(|| infinite_text(fe));
+    let mut money = |v: i64| match &unlimited {
+        Some(t) => loc.currency_tight(t),
+        None => loc.currency(v, true),
+    };
+    let (balance, adjustment, new_balance) = (money(bank), money(adjust), money(bank + adjust));
     for (k, v) in [
         ("imageurl", Value::str(values.str(0x22C))),
         ("username", Value::str(values.str(0x22B))),
-        ("bankBalance", Value::str(&loc.currency(bank, true))),
-        ("bankAdjustment", Value::str(&loc.currency(adjust, true))),
-        ("newBankBalance", Value::str(&loc.currency(bank + adjust, true))),
+        ("bankBalance", Value::str(&balance)),
+        ("bankAdjustment", Value::str(&adjustment)),
+        ("newBankBalance", Value::str(&new_balance)),
         ("isBankAdjustmentPositive", Value::Bool(adjust >= 0)),
         ("isBankAdjustmentEnabled", Value::Bool(adjust != 0)),
         ("onlinestatus", Value::str(&loc.text(&format!("TXT_ONLINE_STATUS_{status}")))),
@@ -100,6 +129,13 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Local
         let _ = cx.set_member(&o, k, v);
     }
     Some(o)
+}
+
+/// The bank shown while credits are infinite: the infinity sign when the menus' font (or a fallback) draws it.
+fn infinite_text(fe: &FrontEnd) -> String {
+    const SIGN: char = '\u{221E}';
+    let drawn = fe.ava.glyphs.as_ref().is_some_and(|g| g.contains(&SIGN)) || crate::fallback::draws(SIGN);
+    if drawn { SIGN.to_string() } else { "INFINITE".to_string() }
 }
 
 pub fn build_offline(_fe: &mut FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> Option<Value> {

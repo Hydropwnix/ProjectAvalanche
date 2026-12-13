@@ -93,9 +93,25 @@ pub static SPECS: &[Spec] = &[
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], HELD, capture_menu_keys),
+    spec("music.setGameMenuMusic", &[p("on", Ty::Bool)], B, set_game_menu_music),
 ];
 
 const HELD: &[Ty] = &[Ty::Bool, Ty::Opt(&Ty::Str { max: 256 })];
+
+// The Enhanced Menus game update, for a mod's music player: off, the game's own menu music is silent in the menus (its
+// songs play there instead, with none of the game's between them or before the first). On again when the package
+// stops.
+fn set_game_menu_music(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if on {
+        w.game.level2.menu_music_off.remove(&ctx.package);
+    } else {
+        w.game.level2.menu_music_off.insert(ctx.package.clone());
+    }
+    Ok(vec![Ret::Bool(true)])
+}
 
 fn num(n: f64) -> Option<NetValue> {
     Some(NetValue::Number(n))

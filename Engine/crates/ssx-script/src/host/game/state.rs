@@ -156,6 +156,8 @@ pub struct Level2 {
     pub profile: Option<Arc<ProfileView>>,
     pub front: Option<String>,
     pub song_card: std::collections::BTreeSet<String>,
+    /// The packages switching the game's own menu music off (`music.setGameMenuMusic`).
+    pub menu_music_off: std::collections::BTreeSet<String>,
     pub menu_keys: std::collections::BTreeSet<String>,
     pub menu_frame: super::MenuKeysFrame,
     pub engaged: Engaged,

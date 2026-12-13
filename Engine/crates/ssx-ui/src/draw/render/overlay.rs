@@ -32,6 +32,13 @@ pub enum OverlayDraw {
         texels: [u32; 2],
         color: [f32; 4],
     },
+    /// A mesh on the stage, its `paint` points in the image's texels.
+    Mesh {
+        mesh: Arc<Mesh>,
+        image: ImageId,
+        texels: [u32; 2],
+        color: [f32; 4],
+    },
     Text {
         text: String,
         x: f32,
@@ -76,16 +83,26 @@ pub fn stage_transform(viewport: (u32, u32), mode: super::ScaleMode) -> Mat2d {
     super::stage_transform(stage, viewport, mode).mul(&Mat2d::scale(20.0, 20.0))
 }
 
+/// The text as the overlay draws it: what the font lacks from the port's shipped fallback fonts (other scripts: a
+/// mod's song titles in Japanese, Cyrillic...), the text then marked as outside text so the layout takes them;
+/// anything none of them draws as `?`.
 pub fn drawable(lib: &Library, font: &str, text: &str) -> String {
     let font = lib.font_library().get(font);
-    text.chars()
+    let mut outside = false;
+    let body: String = text
+        .chars()
         .map(|c| match c {
             '\n' => c,
-            c if c.is_control() => '?',
+            c if c.is_control() || text::isolate::is_mark(c) => '?',
             c if font.is_some_and(|f| text::glyph_index(f, c).is_some()) => c,
+            c if crate::fallback::draws(c) => {
+                outside = true;
+                c
+            }
             _ => '?',
         })
-        .collect()
+        .collect();
+    if outside { text::isolate::wrap(&body) } else { body }
 }
 
 fn quad(x0: f32, y0: f32, x1: f32, y1: f32) -> Arc<Mesh> {
@@ -120,6 +137,8 @@ impl Renderer {
             return l.commands.clone();
         }
         let mut out = Vec::new();
+        // A fallback font's glyphs are converted over a few frames: a list with text still waiting is drawn again.
+        let mut waiting = false;
         let here = Inherited { xf: stage, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
         let mut clips: Vec<Arc<Mesh>> = Vec::new();
         let unclip = |q: Arc<Mesh>, out: &mut Vec<Command>| {
@@ -139,6 +158,12 @@ impl Renderer {
                     let paint = Paint::Bitmap { bitmap, matrix, repeat: false, smooth: true };
                     let tint = Cxform { mult: *color, add: [0.0; 4] };
                     out.push(item(quad(*x, *y, x + w, y + h), paint, stage, tint));
+                }
+                OverlayDraw::Mesh { mesh, image, texels, color } => {
+                    let [tw, th] = (*texels).map(|t| t.max(1));
+                    let bitmap = BitmapDef { image: image + image_base, rect: [0, 0, tw, th], size: [tw, th] };
+                    let paint = Paint::Bitmap { bitmap, matrix: Mat2d::IDENTITY, repeat: false, smooth: true };
+                    out.push(item(mesh.clone(), paint, stage, Cxform { mult: *color, add: [0.0; 4] }));
                 }
                 OverlayDraw::Text { text, x, y, size, color, align, shadow, clip } => {
                     let Some(layout) = self.overlay_layout(lib, font, text, *size, *align) else { continue };
@@ -193,7 +218,8 @@ impl Renderer {
         while let Some(q) = clips.pop() {
             unclip(q, &mut out);
         }
-        self.overlay.last = Some(LastList {
+        // (kept for the next frame only once every glyph is ready: until then it's built again)
+        self.overlay.last = (!waiting).then(|| LastList {
             draws: draws.to_vec(),
             stage,
             viewport,
@@ -342,10 +368,14 @@ mod tests {
     }
 
     #[test]
-    fn what_the_font_lacks_is_drawn_as_a_question_mark() {
+    fn what_the_font_lacks_comes_from_the_fallback_fonts_or_is_a_question_mark() {
         let lib = library();
-        assert_eq!(drawable(&lib, "Test Font", "ÜBA\n\u{7}日"), "ÜBA\n??");
-        assert_eq!(drawable(&lib, "No Such Font", "AB"), "??");
+        assert_eq!(drawable(&lib, "Test Font", "ÜBA\n\u{7}"), "ÜBA\n?", "the font's own: plain text");
+        assert_eq!(drawable(&lib, "Test Font", "\u{E000}\u{FDD0}"), "??", "nothing draws these");
+        if crate::fallback::draws('日') {
+            let wrap = crate::text::isolate::wrap;
+            assert_eq!(drawable(&lib, "Test Font", "ÜB 日本"), wrap("ÜB 日本"), "the rest from a fallback font");
+        }
     }
 
     #[test]

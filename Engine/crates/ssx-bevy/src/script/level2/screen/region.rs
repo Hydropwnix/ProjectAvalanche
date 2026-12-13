@@ -39,7 +39,7 @@ pub(super) fn shown_box(renderer: &mut Renderer, lib: &Library, font: &str, d: &
                 None => Some(b),
             }
         }
-        OverlayDraw::Fill { .. } | OverlayDraw::Clip { .. } | OverlayDraw::Unclip => None,
+        OverlayDraw::Mesh { .. } | OverlayDraw::Fill { .. } | OverlayDraw::Clip { .. } | OverlayDraw::Unclip => None,
     }
 }
 

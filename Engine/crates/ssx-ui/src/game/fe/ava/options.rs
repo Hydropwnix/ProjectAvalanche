@@ -51,10 +51,10 @@ impl GraphicsRequest {
     }
 }
 
-const BASE_CATEGORIES: [(Category, &str); 10] = [
+// Port mod: Video Calibration (Category::Game(3)) is left out of the options menu.
+const BASE_CATEGORIES: [(Category, &str); 9] = [
     (Category::Game(1), "TXT_GAMEPLAY_SETTINGS"),
     (Category::Game(2), "TXT_AUDIO_SETTINGS"),
-    (Category::Game(3), "TXT_VIDEO_CALIBRATION"),
     (Category::Port(Page::Display), "TXT_AVA_OPTIONS_DISPLAY"),
     (Category::Port(Page::Terrain), "TXT_AVA_OPTIONS_TERRAIN"),
     (Category::Port(Page::Graphics), "TXT_AVA_OPTIONS_GRAPHICS"),
@@ -312,6 +312,11 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
 }
 
 pub(super) fn save(fe: &mut FrontEnd, broken_popup: &str) {
+    if fe.ava.options.settings.stereo != fe.ava.options.kept.stereo {
+        let on = fe.ava.options.settings.stereo;
+        super::port_settings::STEREO.store(on, std::sync::atomic::Ordering::Relaxed);
+        fe.note(format!("options: stereo output {on} from now on"));
+    }
     if fe.ava.options.settings.range_movies != fe.ava.options.kept.range_movies {
         fe.range_movies = fe.ava.options.settings.range_movies;
         fe.note(format!("options: range movies {} from now on", fe.range_movies));

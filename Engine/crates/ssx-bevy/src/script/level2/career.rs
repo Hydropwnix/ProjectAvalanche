@@ -72,14 +72,40 @@ impl Career {
     }
 }
 
+/// The retro riders (the DLC's classic riders, `dlc…` in the career data): the disc's index has no id for them (their
+/// records name files only the DLC has), so the scripts know them by one made from their career name
+/// (`ssx:character/dlcmac`), by their career keys. Riders with an id of their own are left out.
+pub(super) fn retro_ids(db: &ssx_assets::career::CareerDb, disc: Option<&DiscRiders>) -> BTreeMap<u32, ContentId> {
+    db.riders
+        .iter()
+        .filter(|r| disc.and_then(|d| d.id_of(ssx_content::Kind::Character, r.key)).is_none())
+        .filter_map(|r| {
+            // (by its name or else its portrait's, as the retro riders' defaults find them)
+            let name = [&r.name, &r.portrait].into_iter().map(|n| n.to_ascii_lowercase()).find(|n| n.starts_with("dlc"))?;
+            if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return None;
+            }
+            format!("ssx:character/{name}").parse::<ContentId>().ok().map(|id| (r.key, id))
+        })
+        .collect()
+}
+
 struct Keys {
     disc: Option<Arc<DiscRiders>>,
     added: BTreeMap<u32, ContentId>,
 }
 
 impl Keys {
-    fn of(content: &GameContent) -> Keys {
-        Keys { disc: content.disc_riders_ready(), added: content.added_by_key() }
+    fn of(content: &GameContent, career: Option<&ssx_assets::career::CareerDb>) -> Keys {
+        let disc = content.disc_riders_ready();
+        let mut added = content.added_by_key();
+        // (the retro riders, by the ids the profile names them by)
+        if let Some(db) = career {
+            for (k, id) in retro_ids(db, disc.as_deref()) {
+                added.entry(k).or_insert(id);
+            }
+        }
+        Keys { disc, added }
     }
 
     fn key(&self, id: &ContentId) -> Result<u32, String> {
@@ -316,7 +342,7 @@ pub(in crate::script) fn run(
     if l2.career.writes.is_empty() && l2.career.job.is_none() {
         return;
     }
-    let keys = Keys::of(&bridge.content);
+    let keys = Keys::of(&bridge.content, ui.0.fe.as_ref().map(|fe| &fe.career));
     let save = save.as_deref().map(|s| s.0.as_path());
     let mut items_changed = false;
     if let Some(copied) = l2.career.worker.poll()

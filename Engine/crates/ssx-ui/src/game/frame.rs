@@ -214,6 +214,14 @@ impl GameUi {
         if reads && self.fe.as_ref().is_none_or(fe::FrontEnd::reader_reads) {
             let read = self.read_context();
             self.reader.read(read, &mut self.input);
+            // A port addition: back on a port popup with a back event (its No, OK or Cancel) raises that event.
+            let back = self.fe.as_ref().and_then(|f| f.popups.stack.last().and_then(|n| f.popups.def(n)));
+            let back = back.map(|d| d.back.clone()).filter(|e| !e.is_empty());
+            if let Some(event) = back
+                && self.input.take_presses(input::Button::DigitalTwo)
+            {
+                nav_events.push(event);
+            }
             let mut cx = vm.ctx(lib, player);
             self.pointer_read(&mut cx);
             self.stats.inputs += self.input.deliver(&mut cx) as u64;
@@ -247,6 +255,8 @@ impl GameUi {
         if let Some(fe) = self.fe.as_mut() {
             fe::ava::mods::overlay::collect(fe, &mut vm.ctx(lib, player));
         }
+        let mut cx = vm.ctx(lib, player);
+        self.full_list_read(&mut cx);
     }
 
     fn frame_state_step(&mut self) -> bool {

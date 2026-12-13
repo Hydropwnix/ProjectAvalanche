@@ -247,6 +247,7 @@ fn faded(mut d: OverlayDraw, alpha: f32) -> OverlayDraw {
     match &mut d {
         OverlayDraw::Rect { color, .. }
         | OverlayDraw::Image { color, .. }
+        | OverlayDraw::Mesh { color, .. }
         | OverlayDraw::Text { color, .. }
         | OverlayDraw::Fill { color } => color[3] *= a,
         OverlayDraw::Clip { .. } | OverlayDraw::Unclip => {}

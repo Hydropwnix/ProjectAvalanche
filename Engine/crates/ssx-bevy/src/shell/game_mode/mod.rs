@@ -34,8 +34,10 @@ mod exit;
 pub(crate) use exit::ExitWait;
 mod frame;
 mod ghosts;
+pub(crate) mod icon_studio;
 mod live;
 mod maps;
+mod mod_input;
 mod mod_menus;
 mod pace;
 mod pads;
@@ -44,11 +46,13 @@ mod pointer;
 #[cfg(feature = "scripts")]
 pub(crate) use pointer::PIXELS_PER_NOTCH;
 pub use pointer::{PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
+mod portrait_studio;
 mod presence;
 mod profile;
 #[cfg(feature = "scripts")]
 mod relaunch;
 mod save;
+mod showcase;
 mod stage;
 mod window;
 mod world;
@@ -406,6 +410,7 @@ struct Shell {
     movie_camera: Entity,
     backdrop: backdrop::BackdropMovie,
     ready_frames: u32,
+    startup_ahead: bool,
     started: bool,
     hold: u32,
     pending_shots: Vec<String>,
@@ -415,6 +420,7 @@ struct Shell {
     test_launch: Option<(String, f64)>,
     session_launch: bool,
     launch_start_at: f64,
+    mod_input: mod_input::ModInput,
     test_map: Option<(String, f64)>,
     test_map_mode: Option<String>,
     mod_menu_sample: bool,
@@ -443,6 +449,36 @@ struct Shell {
 }
 
 const LAUNCH_BOOT_WAIT: f64 = 20.0;
+/// The mod whose presence skips the boot's logo movie, start screen and autosave notice (a port addition).
+const SKIP_INTROS_MOD: &str = "skip-intros";
+/// The Enhanced Menus mod (Skip Intros, Custom Event Menus, Hidden Maps and HD Icons in one): its presence turns on
+/// each of theirs.
+const ENHANCED_MENUS_MOD: &str = "enhanced-menus";
+/// The equipment icons the Enhanced Menus mod ships made beforehand (in its folder).
+const ICON_PACK: &str = "icons/hd-icons.pack";
+
+/// The mods Enhanced Menus took in (v3): what they stored and the player's files they kept carry over to it, once.
+#[cfg(feature = "scripts")]
+const MERGED_MODS: [&str; 3] = ["cheat-menu", "custom-music", "custom-menu-background"];
+
+/// (`out`: what was done, logged with the mods' report: the log isn't up yet)
+#[cfg(feature = "scripts")]
+fn carry_merged_mods(out: &mut Vec<String>) {
+    let app = ssx_assets::setup::app_dir();
+    let (moved, notes) =
+        ssx_content::user::adopt_folders(&app.join(ssx_content::user::FOLDER), ENHANCED_MENUS_MOD, &MERGED_MODS);
+    out.extend(moved.into_iter().map(|m| format!("{m} is now {ENHANCED_MENUS_MOD}'s")));
+    out.extend(notes.into_iter().map(|n| format!("a merged mod's files not moved: {n}")));
+    match ssx_script::host::merge_packages(&app.join("ScriptData").join("local"), ENHANCED_MENUS_MOD, &MERGED_MODS) {
+        Ok((n, notes)) => {
+            if n > 0 {
+                out.push(format!("{n} stored values of the merged mods carried over to {ENHANCED_MENUS_MOD}"));
+            }
+            out.extend(notes.into_iter().map(|why| format!("a merged mod's stored value not carried over: {why}")));
+        }
+        Err(why) => out.push(format!("the merged mods' stored data not carried over: {why}")),
+    }
+}
 
 pub fn run(mut a: GameArgs) -> Result<AppExit> {
     use ssx_ui::game::fe::host::parse_script;
@@ -457,7 +493,49 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     // has no console region.
     let lang = Language::parse(&a.lang).with_context(|| format!("--lang {}", a.lang))?;
     let speech_lang = crate::audio::sfx_input::SpeechLanguage::of(Some(lang));
-    let (mods, dev) = mount_mods(&a);
+    #[cfg_attr(not(feature = "scripts"), allow(unused_mut))]
+    let (mut mods, dev) = mount_mods(&a);
+    // (Enhanced Menus v3: the mods it took in carry their data over to it, before its scripts start)
+    #[cfg(feature = "scripts")]
+    if let Some(r) = mods.as_mut()
+        && r.mounted.iter().any(|m| m.name == ENHANCED_MENUS_MOD && m.scripts > 0)
+    {
+        carry_merged_mods(&mut r.notes);
+    }
+    // (a mod on: its own folder mounted, or the Enhanced Menus mod's, which has them all)
+    let mod_on =
+        |name: &str| mods.iter().flat_map(|r| &r.mounted).any(|m| m.name == name || m.name == ENHANCED_MENUS_MOD);
+    // (the Hidden Maps mod: the test peak and its events are added to the game's data as it's read, so before any is)
+    use ssx_assets::content::data::dev_peak;
+    dev_peak::set_enabled(mod_on(dev_peak::MOD));
+    if dev_peak::enabled() {
+        info!("mods: {} enabled: the Rockies have the Test Peak and its drops", dev_peak::MOD);
+    }
+    // (the Custom Event Menus mod: the riders in 3-D in the character select and equipment menus, the shop; in v0.4.2
+    // its script switched this on (`setRiderShowcase`), now the game does when the mod is on)
+    ssx_core::rider_showcase::set_enabled(mod_on("custom-event-menus"));
+    if ssx_core::rider_showcase::enabled() {
+        info!("mods: custom-event-menus enabled: the riders in 3-D, the shop");
+    }
+    // (the HD Icons mod: the equipment's icons rendered from the 3-D models, and drawn for the mods and geotags)
+    use ssx_core::icon_studio as icons;
+    icons::set_enabled(mod_on(icons::MOD));
+    if icons::enabled() {
+        info!("mods: {} enabled: the equipment's icons are rendered from the 3-D models", icons::MOD);
+        // (the icons the mod ships made beforehand, unpacked into the baked icons once: shown from the first run)
+        let pack = mods
+            .iter()
+            .flat_map(|r| &r.mounted)
+            .filter(|m| m.name == ENHANCED_MENUS_MOD || m.name == icons::MOD)
+            .map(|m| {
+                ssx_assets::setup::app_dir()
+                    .join(ssx_assets::content::mods::MODS_DIR)
+                    .join(&m.folder)
+                    .join(ICON_PACK)
+            })
+            .find(|p| p.is_file());
+        icons::set_pack(pack);
+    }
     let dlc = a.dlc_root.as_ref().map(|root| ssx_assets::content::GameContent::of(&a.big_root).mount_dlc(root));
     let id = profile::parse_id(a.profile.as_deref())?;
     let played = profile::resolve(&ssx_assets::setup::app_dir(), a.save.as_deref(), id.as_ref())?;
@@ -523,6 +601,13 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             })
             .collect(),
     };
+    // PORT(choice): with a mod's scripts to run, the game's own menu music is held silent till they have said whether
+    // they want it (`music.setGameMenuMusic`: a music player's Menu Music switched off); otherwise it would play for
+    // the moments before their first frame. The Enhanced Menus game update's.
+    #[cfg(feature = "scripts")]
+    if !scripts.packages.is_empty() {
+        ssx_assets::musicbox::hold_game_menu_music();
+    }
     crate::render::fx_states::init(&a.big_root);
     let (mut game, mut scene) = boot_ui(&a.big_root, lang, a.classic_front_end, a.window.expected_display())?;
     // PORT(choice): a PC start has no launch data (the Xbox's `XamLoaderGetLaunchData`, which 0x82366560 reads and the
@@ -538,6 +623,16 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         s.lib.decode_ahead(ssx_ui::game::fe::notify::ride_icons(&fe.rules));
     }
     fe.ava.options.file = Some(ssx_assets::setup::app_dir().join("settings.json"));
+    fe.boot.skip_intros = mod_on(SKIP_INTROS_MOD);
+    if fe.boot.skip_intros {
+        ssx_ui::game::fe::boot::startup_cover();
+        info!("mods: {SKIP_INTROS_MOD} enabled: the logo movie, the start screen and the autosave notice are skipped");
+        // the logo intro in place of the startup's black (drawn in the scripts' overlay, so only with their host)
+        #[cfg(feature = "scripts")]
+        if !scripts.packages.is_empty() {
+            crate::ui::intro::start();
+        }
+    }
     ssx_ui::game::fe::ava::options::reload(&mut fe);
     fe.range_movies = a.range_movies;
     fe.menu_focus = a.menu_focus;
@@ -814,6 +909,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             movie_camera,
             backdrop: backdrop::BackdropMovie::new(ssx_assets::content::GameContent::of(&a.big_root)),
             ready_frames: 0,
+            startup_ahead: false,
             started: false,
             hold: 0,
             pending_shots: Vec::new(),
@@ -823,6 +919,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             test_launch: a.launch.clone(),
             session_launch: false,
             launch_start_at: 0.0,
+            mod_input: Default::default(),
             test_map: a.launch_map.clone(),
             test_map_mode: a.launch_mode.clone(),
             mod_menu_sample: a.mod_menu_sample,
@@ -884,8 +981,16 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .add_systems(Update, ui_reboot.after(shell_step))
         .add_systems(Last, exit::settle_writers)
         .add_systems(Update, game_level::photo_frame.after(shell_step).after(crate::camera::chase::follow))
-        .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });
+        .add_systems(Update, window::window_icon)
+        .init_resource::<crate::ui::intro::IntroOverlay>()
+        .add_systems(Update, crate::ui::intro::intro_frame)
+        .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end })
+        .init_resource::<showcase::ShowcaseState>()
+        .add_systems(Update, showcase::showcase_system.after(shell_step));
     perf_overlay::register(&mut app, a.perf_overlay);
+    lag_marks(&mut app);
+    icon_studio::register(&mut app);
+    portrait_studio::register(&mut app);
     presence::register(&mut app, a.discord_presence);
     if let Some(scene) = a.benchmark.clone() {
         app.add_plugins(crate::shell::benchmark::record::RecordPlugin(scene))
@@ -939,4 +1044,49 @@ fn mount_mods(
 
 fn audio_values(list: &[(u16, i32)]) -> Vec<(u32, i32)> {
     list.iter().filter(|(id, _)| (0x21..=0x2A).contains(id)).map(|&(id, v)| (u32::from(id), v)).collect()
+}
+
+/// The frame's stages timed (`SSX_LAG`).
+fn lag_marks(app: &mut App) {
+    use bevy::app::MainScheduleOrder;
+    use bevy::ecs::schedule::{Schedule, ScheduleLabel};
+    use bevy::app::{First, Last, PostUpdate, RunFixedMainLoop};
+    #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+    struct LagMark(&'static str);
+    if !ssx_core::lag::on() {
+        return;
+    }
+    fn add(app: &mut App, after: impl ScheduleLabel, name: &'static str) {
+        let label = LagMark(name);
+        app.add_schedule(Schedule::new(label.clone()));
+        app.world_mut().resource_mut::<MainScheduleOrder>().insert_after(after, label.clone());
+        app.add_systems(label, move || {
+            ssx_core::lag::mark(name);
+            if name == "First, render"
+                && let Some(l) = ssx_core::lag::frame()
+            {
+                info!("{l}");
+            }
+        });
+    }
+    use bevy::render::{Render, RenderSystems as Rs};
+    let r = app.sub_app_mut(RenderApp);
+    r.add_systems(
+        Render,
+        (
+            (|| ssx_core::lag::mark("extract")).in_set(Rs::ExtractCommands),
+            (|| ssx_core::lag::mark("r assets")).after(Rs::PrepareMeshes).before(Rs::CreateViews),
+            (|| ssx_core::lag::mark("r views")).after(Rs::CreateViews).before(Rs::Queue),
+            (|| ssx_core::lag::mark("r queue")).after(Rs::Queue).before(Rs::PhaseSort),
+            (|| ssx_core::lag::mark("r resources")).after(Rs::PrepareResources).before(Rs::PrepareBindGroups),
+            (|| ssx_core::lag::mark("r prepare")).after(Rs::Prepare).before(Rs::Render),
+            (|| ssx_core::lag::mark("r render")).after(Rs::Render).before(Rs::Cleanup),
+        ),
+    );
+    add(app, First, "First, render");
+    add(app, PreUpdate, "PreUpdate");
+    add(app, RunFixedMainLoop, "Fixed");
+    add(app, Update, "Update");
+    add(app, PostUpdate, "PostUpdate");
+    add(app, Last, "Last");
 }

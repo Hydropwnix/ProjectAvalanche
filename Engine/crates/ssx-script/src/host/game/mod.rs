@@ -258,6 +258,8 @@ pub struct Orders {
     pub look: look::LookOrders,
     pub screen_ui: screen::ScreenOrders,
     pub hide_song_card: bool,
+    /// A package switched the game's own menu music off (`music.setGameMenuMusic`): silent in the menus.
+    pub game_menu_music_off: bool,
     pub menu_keys: Option<u32>,
     pub placed: Option<Arc<place::PlaceSync>>,
 }

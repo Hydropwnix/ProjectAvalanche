@@ -112,6 +112,12 @@ impl Ride {
     }
 
     pub(super) fn read_step_controls(&mut self, input: &LiveInput) {
+        // (the Enhanced Menus game update: a package's menu holds the menu keys in a ride too: the ride gets none)
+        if input.capture.as_ref().is_some_and(|c| c.held()) {
+            read_live_controls(self, &ButtonInput::default(), std::iter::empty::<&Gamepad>(), input.chase());
+            self.flush_latch = true;
+            return;
+        }
         let (keys, pads) = (&*input.keys, &input.pads);
         let mut latch = std::mem::take(&mut self.latch);
         if std::mem::take(&mut self.flush_latch) {
@@ -153,6 +159,7 @@ pub(super) struct LiveInput<'w, 's> {
     pub keys: Res<'w, ButtonInput<KeyCode>>,
     pub pads: Query<'w, 's, (Entity, &'static Gamepad)>,
     mode: Option<Res<'w, CameraMode>>,
+    capture: Option<Res<'w, crate::shell::game_mode::MenuCapture>>,
 }
 
 impl LiveInput<'_, '_> {

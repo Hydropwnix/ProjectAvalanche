@@ -36,7 +36,7 @@ export type StickAxes = { x: number, y: number }
 export type PadTriggers = { left: number, right: number }
 export type UiProviderHandlers = { action: ((...any) -> ...any)?, activate: ((...any) -> ...any)?, deactivate: ((...any) -> ...any)? }
 export type UserFile = { id: string, name: string, bytes: number, title: string?, artist: string? }
-export type PickOptions = { kind: "image" | "audio" | "movie", title: string? }
+export type PickOptions = { kind: "image" | "audio" | "movie", also: ("image" | "audio" | "movie")?, title: string? }
 export type ViewCamera = { yaw: number?, pitch: number?, distance: number?, target: Vec3? }
 export type ViewOptions = { rider: string?, suit: string?, board: string?, gear: NetValue?, item: string?, model: string?, material: string?, object: string?, anim: string?, hold: number?, lighting: string?, camera: ViewCamera? }
 export type RenderOptions = { name: string, width: number, height: number, rider: string?, suit: string?, board: string?, gear: NetValue?, item: string?, model: string?, material: string?, object: string?, anim: string?, hold: number?, lighting: string?, camera: ViewCamera? }
@@ -254,6 +254,7 @@ declare music: {
     setVolume: (volume: number) -> boolean,
     getState: () -> MusicState?,
     hideGameCard: (on: boolean) -> boolean,
+    setGameMenuMusic: (on: boolean) -> boolean,
 }
 
 declare place: {
@@ -286,6 +287,7 @@ declare ui: {
     provider: (name: string, handlers: UiProviderHandlers?) -> (boolean?, string?),
     publish: (name: string, dp: string, value: NetValue) -> (boolean?, string?),
     raise: (name: string, event: string) -> (boolean?, string?),
+    hideFromMods: () -> boolean,
 }
 
 declare view: {

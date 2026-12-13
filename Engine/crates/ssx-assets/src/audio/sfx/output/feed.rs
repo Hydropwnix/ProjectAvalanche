@@ -102,6 +102,7 @@ impl DeviceFeed {
         let lead = self.lead;
         self.mix.resize(lead * need, 0.0);
         let pull = self.out.pull(&mut self.mix, wait);
+        super::post_mix(&mut self.mix, lead);
         if known && self.infer && pull.wait > held {
             stats::STARVED.fetch_add(1, Relaxed);
         }

@@ -1,10 +1,17 @@
 use eframe::{egui, egui_wgpu, wgpu};
 
+// PORT(choice): every launcher window's icon (title bar, taskbar, Alt+Tab) is the blue ice triangle, the same picture
+// as the program's own icon (build.rs); eframe would show egui's. The game's window has the red one.
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/branding/launcher-icon-256.png"))
+        .unwrap_or_default()
+}
+
 pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends(wgpu::Backends::from_env());
     eframe::NativeOptions {
-        viewport,
+        viewport: viewport.with_icon(icon()),
         wgpu_options: egui_wgpu::WgpuConfiguration {
             wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(setup),
             ..Default::default()

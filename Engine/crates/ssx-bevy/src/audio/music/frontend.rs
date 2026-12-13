@@ -28,29 +28,68 @@ struct FeMusicBus {
     preview: Arc<Mutex<Option<Preview>>>,
     menu: MenuSongs,
     preview_stopped: Arc<AtomicU64>,
+    /// The game's own menu music's level (1 on, 0 off: `music.setGameMenuMusic`), ramped.
+    menu_gain: f32,
+    /// The logo intro's sounds playing (`crate::ui::intro`).
+    intro: crate::ui::intro::IntroVoices,
     #[cfg(feature = "scripts")]
     player: super::script_song::ScriptSlot,
     #[cfg(feature = "scripts")]
     pathfinder_gain: Option<f32>,
+    /// A script's song (a player's own) played in the last block: the music bus levels it gently (see the mixer's
+    /// `Graph::script_song`).
+    #[cfg(feature = "scripts")]
+    script_song: bool,
 }
 
 type MenuSongs = Arc<Mutex<Option<(LicensedMusic, Vec<f32>)>>>;
 
+/// The `skip-intros` mod's startup: the menus' music waits, then starts with no fade, once the logo intro is over
+/// (without it: once the startup's black is gone).
+fn startup_holds() -> bool {
+    if crate::ui::intro::active() {
+        crate::ui::intro::holds_music()
+    } else {
+        ssx_ui::game::fe::boot::startup_black() > 0.0
+    }
+}
+
 impl MusicSource for FeMusicBus {
     fn render(&mut self, out: &mut [f32]) {
+        // (the game's start: all the menus' music waits at its beginning)
+        if startup_holds() {
+            out.fill(0.0);
+            #[cfg(feature = "scripts")]
+            {
+                self.script_song = super::script_song::wait(&self.player, super::script_song::Owner::FrontEnd);
+            }
+            self.intro.render_add(out);
+            return;
+        }
         #[cfg(feature = "scripts")]
         {
             let slot = self.player.clone();
-            super::script_song::render_bus(&slot, super::script_song::Owner::FrontEnd, false, out, &mut |o| {
-                self.render_game(o)
-            });
+            self.script_song =
+                super::script_song::render_bus(&slot, super::script_song::Owner::FrontEnd, false, out, &mut |o| {
+                    self.render_game(o)
+                });
         }
         #[cfg(not(feature = "scripts"))]
         self.render_game(out);
+        self.intro.render_add(out);
     }
 
     fn render_pathfinder(&mut self, out: &mut [f32]) {
         out.fill(0.0);
+        if startup_holds() {
+            // (what's asked of it meanwhile takes effect at once)
+            self.menu_gain = if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 };
+            #[cfg(feature = "scripts")]
+            {
+                self.pathfinder_gain = None;
+            }
+            return;
+        }
         if let Ok(mut m) = self.music.lock() {
             m.music.render(out);
         }
@@ -59,12 +98,30 @@ impl MusicSource for FeMusicBus {
             let to = super::script_song::game_gain(&self.player, super::script_song::Owner::FrontEnd, false);
             super::script_song::ramp_gain(out, &mut self.pathfinder_gain, to);
         }
+        // The game's own menu music off (a mod's music player, `music.setGameMenuMusic`; held silent till the mods'
+        // scripts have said): ramped over a quarter of a second, never a click.
+        let target = if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 };
+        let step = 1.0 / (0.25 * ssx_assets::content::audio::stream::MUSIC_RATE as f32);
+        for o in out.as_chunks_mut::<2>().0 {
+            if self.menu_gain != target {
+                self.menu_gain =
+                    if self.menu_gain < target { (self.menu_gain + step).min(target) } else { (self.menu_gain - step).max(target) };
+            }
+            o[0] *= self.menu_gain;
+            o[1] *= self.menu_gain;
+        }
+    }
+
+    #[cfg(feature = "scripts")]
+    fn script_song(&self) -> bool {
+        self.script_song
     }
 
     fn finished(&self) -> bool {
         self.music.lock().is_ok_and(|m| m.finished())
             && self.preview.lock().is_ok_and(|p| p.is_none())
             && self.menu.lock().is_ok_and(|m| m.is_none())
+            && self.intro.finished()
     }
 }
 
@@ -357,10 +414,14 @@ impl FrontEndAudio {
                 preview: self.preview.clone(),
                 menu: self.menu.clone(),
                 preview_stopped: self.preview_stopped.clone(),
+                menu_gain: if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 },
+                intro: crate::ui::intro::IntroVoices::default(),
                 #[cfg(feature = "scripts")]
                 player: self.game.player.slot.clone(),
                 #[cfg(feature = "scripts")]
                 pathfinder_gain: None,
+                #[cfg(feature = "scripts")]
+                script_song: false,
             }) as _
         });
         #[cfg(feature = "scripts")]

@@ -181,6 +181,7 @@ pub(super) fn keys(
     level: Option<Res<LevelGame>>,
     mut inbox: ResMut<Inbox>,
     ui: Res<GameUiRes>,
+    capture: Option<Res<crate::shell::game_mode::MenuCapture>>,
 ) {
     use heard::KeyState;
     let state = |held, pressed, released| KeyState { held, pressed, released };
@@ -209,6 +210,8 @@ pub(super) fn keys(
         }
     }
     let inbox = &mut *inbox;
+    // (the Enhanced Menus game update: a package holding the menu keys in a ride hears them, as in the menus)
+    let riding = riding && !capture.is_some_and(|c| c.held());
     inbox.riding = riding;
     now.extend(inbox.heard.sticks(&sticks));
     let (queue, dropped) = (&mut inbox.keys, &mut inbox.dropped);

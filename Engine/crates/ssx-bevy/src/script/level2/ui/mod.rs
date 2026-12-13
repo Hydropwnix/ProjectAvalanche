@@ -188,6 +188,9 @@ impl Menus {
         let mut menus: Vec<Menu> = Vec::new();
         for name in names {
             let order = self.host.iter().find(|o| o.package == name);
+            if order.is_some_and(|o| o.hidden) {
+                continue; // (`ui.hideFromMods`: a menu of its own instead)
+            }
             let pv = self.pages.iter().find(|p| p.package == name);
             let actions = controls.iter().find(|(p, ..)| p == name);
             let (shown, about) = match (order, pv, actions) {
@@ -294,6 +297,10 @@ pub(in crate::script) fn run(
     }
     m.providers.run(ui);
     m.hotkeys.load(ui);
+    // (the mods' hotkeys and actions: none while the logo intro has the screen, till its wipe is half done)
+    if crate::ui::intro::input_locked() {
+        return;
+    }
     if i.keys.get_just_pressed().next().is_some() || i.mouse.get_just_pressed().next().is_some() {
         m.frame.pad.input = PAD_INPUTS[0];
     }

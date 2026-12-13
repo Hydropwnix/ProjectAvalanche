@@ -194,7 +194,10 @@ impl ScriptHost {
         if !typing {
             for k in &keys {
                 let state = if k.down { "down" } else { "up" };
-                let engaged = if k.down && super::keys::engages(k.key) { Engaged::Every } else { Engaged::None };
+                // (the Enhanced Menus game update: a stick's click opens a package's menu too, as it goes down or comes up)
+                let click = matches!(k.key, "pad_ls" | "pad_rs");
+                let engaged =
+                    if click || (k.down && super::keys::engages(k.key)) { Engaged::Every } else { Engaged::None };
                 self.shared.lock().game.level2.engaged = engaged;
                 let binds: Vec<_> = {
                     let w = self.shared.lock();
@@ -304,6 +307,12 @@ impl ScriptHost {
         orders.views = Some(w.game.views.sync());
         orders.placed = Some(w.game.places.sync());
         orders.hide_song_card = !w.game.level2.song_card.is_empty();
+        let gone: Vec<String> =
+            w.game.level2.menu_music_off.iter().filter(|p| w.running(p).is_none()).cloned().collect();
+        for p in gone {
+            w.game.level2.menu_music_off.remove(&p);
+        }
+        orders.game_menu_music_off = !w.game.level2.menu_music_off.is_empty();
         let gone: Vec<String> = w.game.level2.menu_keys.iter().filter(|p| w.running(p).is_none()).cloned().collect();
         for p in gone {
             w.game.level2.menu_keys.remove(&p);

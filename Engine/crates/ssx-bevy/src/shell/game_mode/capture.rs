@@ -134,13 +134,10 @@ impl MenuCapture {
     }
 }
 
-pub(super) fn shut(ui: &ssx_ui::game::GameUi, riding: bool, movie: bool) -> Option<&'static str> {
+/// (The Enhanced Menus game update: a package's menu can hold the keys in a ride and on the pause menu too.)
+pub(super) fn shut(ui: &ssx_ui::game::GameUi, movie: bool) -> Option<&'static str> {
     let fe = ui.fe.as_ref();
-    if riding {
-        Some("a ride reads its input")
-    } else if fe.is_some_and(|f| f.game_pause.paused) {
-        Some("the pause menu is up")
-    } else if ui.mod_menu_active() {
+    if ui.mod_menu_active() {
         Some("the Mods screens are up")
     } else if fe.is_some_and(|f| !f.popups.stack.is_empty()) {
         Some("a popup is up")

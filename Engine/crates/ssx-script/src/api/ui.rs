@@ -39,6 +39,7 @@ pub static SPECS: &[Spec] = &[
         ..spec("ui.publish", &[p("name", NAME), p("dp", DP), p("value", Ty::Value)], OK, provider::publish)
     },
     Spec { needs: Need::Player, ..spec("ui.raise", &[p("name", NAME), p("event", EVENT)], OK, provider::raise) },
+    spec("ui.hideFromMods", &[], B, hide_from_mods),
 ];
 
 const NAME: Ty = Ty::Str { max: ssx_content::ui::flow::script::caps::NAME };
@@ -89,6 +90,20 @@ fn menu(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     ui.menus.insert(ctx.package.clone(), m);
     ui.changed = true;
     ui.refresh.insert(ctx.package.clone());
+    Ok(vec![Ret::Bool(true)])
+}
+
+/// PORT(choice): the Enhanced Menus game update: a package with a menu of its own (drawn, on its own keys) leaves the
+/// Options > Mods list, its declared settings and controls pages too, until the game restarts.
+fn hide_from_mods(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if w.running(&ctx.package).is_none() {
+        return Err("the package is not running".into());
+    }
+    if w.game.ui.hidden.insert(ctx.package.clone()) {
+        w.game.ui.changed = true;
+    }
     Ok(vec![Ret::Bool(true)])
 }
 

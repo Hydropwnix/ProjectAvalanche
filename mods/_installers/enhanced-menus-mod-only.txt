@@ -1,0 +1,52 @@
+==========================================================================================
+   ENHANCED MENUS  v3.1.0  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
+==========================================================================================
+
+A cheat menu, a music player for your own songs, and your own menu background. Just a mod: it
+runs on the game as it is.
+
+
+FEATURES
+------------------------------------------------------------------------------------------
+  Cheat Menu (F1)    Set credits or make them infinite, unlimited rewinds, keep mods, unlimited
+                     gear, store rarity, and any rider's level 1 to 15. On the Singleplayer
+                     screen, its menus and its runs only.
+  Music Player (F2)  Your own songs (MP3, M4A, OGG, FLAC, WAV) and the game's, in the menus and
+                     in runs: shuffle, repeat, favourites, playlists, search, and playlists for
+                     Race It / Trick It / Survive It. Add songs from the player. Source picks the
+                     original soundtrack, your songs, or both.
+  Menu Background    Your own picture (PNG, JPG) or video (WebM) behind the globe.
+  Icons              Sharper button pictures, and new icons for the boosts and geotags.
+
+  Options -> Mods -> Enhanced Menus
+    Custom Menu Background   pick, pause or reset your background
+    Cheat Menu (F1)          on or off (on at first)
+    Music Menu (F2)          on or off (on at first)
+
+
+CONTROLS
+------------------------------------------------------------------------------------------
+  In the menus   F1 / F2 open and close. Arrows or mouse to move, Enter to choose, Backspace
+                 to go back. Once open, a gamepad works too.
+  In a run       F1 / F2 open and close. [ ] move, , . change, / chooses, \ goes back.
+  Music          F6 play / pause, F7 previous song, F8 next song (menus and runs).
+
+
+INSTALL
+------------------------------------------------------------------------------------------
+  Needs Project Avalanche v0.4.4 or newer. In the launcher: Content -> Mods -> add the mod, and
+  switch it on.
+
+  Had Cheat Menu, Custom Music Player or Custom Menu Background on their own? Remove them:
+  they're all in this mod. Your songs, playlists, cheat settings and backgrounds carry over.
+
+
+UNINSTALL
+------------------------------------------------------------------------------------------
+  Switch it off or remove it in Content -> Mods.
+
+
+CREDITS
+------------------------------------------------------------------------------------------
+  Project Avalanche: https://github.com/MnkyArts/ProjectAvalanche. Button icons: "Button Icons
+  and Controls" by Zacksly (CC BY 3.0, zacksly.itch.io), modified.

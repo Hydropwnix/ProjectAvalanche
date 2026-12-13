@@ -83,3 +83,29 @@ pub fn hidden_frame(
         info!("shell: the window shows again: the update modes as before");
     }
 }
+
+// PORT(choice): the window's icon (title bar, taskbar, Alt+Tab) is the ice triangle in red, the same picture as the
+// program's own icon (apps/game/build.rs); winit's window class has none, so Windows would show its generic one. Set
+// once, on the first frame the window exists; the launcher's windows have the blue one.
+pub fn window_icon(
+    _main_thread: bevy::ecs::system::NonSendMarker,
+    windows: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    mut done: Local<bool>,
+) {
+    if *done {
+        return;
+    }
+    let Ok(entity) = windows.single() else { return };
+    bevy::winit::WINIT_WINDOWS.with_borrow(|w| {
+        let Some(window) = w.get_window(entity) else { return };
+        *done = true;
+        let png = include_bytes!("../../../../../assets/branding/game-icon-256.png");
+        let Ok(image) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else { return };
+        let image = image.to_rgba8();
+        let (width, height) = image.dimensions();
+        match winit::window::Icon::from_rgba(image.into_raw(), width, height) {
+            Ok(icon) => window.set_window_icon(Some(icon)),
+            Err(e) => warn!("shell: the window's icon: {e}"),
+        }
+    });
+}
