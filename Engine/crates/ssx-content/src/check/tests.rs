@@ -99,6 +99,26 @@ fn the_tree_refuses_links_reserved_names_and_bad_settings() {
 }
 
 #[test]
+fn a_folder_settings_error_has_its_file_line_and_column() {
+    let d = TestDir::new("check-settings-at");
+    d.write("resource.toml", HEAD);
+    d.write_bytes("textures/rock.png", &png_rgba(1, 1, [0; 4]));
+    d.write("textures/textures.toml", "[\"rock.png\"]\nkind = \"color\"\nfoo = 1\n");
+    d.write("other/textures.toml", "[\"a.png\"]\nkind = = 1\n");
+    let c = run(&d);
+    let at = |file: &str| {
+        let f = c.findings.iter().find(|f| f.severity == Severity::Error && f.file == file);
+        f.map(|f| (f.line, f.column, f.message.clone())).unwrap_or_else(|| panic!("{file}: {:#?}", c.findings))
+    };
+    let (line, column, message) = at("textures/textures.toml");
+    assert_eq!((line, column), (3, 1), "{message}");
+    assert!(message.starts_with("unknown field `foo`"), "{message}");
+    let (line, column, message) = at("other/textures.toml");
+    assert_eq!((line, column), (2, 8), "{message}");
+    assert!(!c.findings.iter().any(|f| f.message.contains("textures.toml:")), "{:#?}", c.findings);
+}
+
+#[test]
 fn a_broken_manifest_still_gets_the_tree_checked() {
     let d = TestDir::new("check-manifest");
     d.write("resource.toml", "[resource]\nname = \"Bad Name\"\nversion = \"1\"\napi = 1\n");
@@ -124,7 +144,7 @@ fn patterns_that_match_nothing_or_cost_too_much() {
     assert!(!texts(&c, Severity::Warning).iter().any(|t| t.contains("hud.luau")), "matched by a pattern");
 }
 
-fn prop_glb(lods: usize) -> Vec<u8> {
+pub(super) fn prop_glb(lods: usize) -> Vec<u8> {
     use crate::model::write::{WriteModel, glb};
     let quad = crate::model::Mesh {
         name: "q".into(),
@@ -380,6 +400,45 @@ fn a_server_refuses_the_textures_declaration() {
 }
 
 #[test]
+fn a_server_package_may_state_view() {
+    use crate::package::{Origin, PackageSource};
+    let d = TestDir::new("check-server-view");
+    let head = HEAD.replace("api = 1", "api = 2");
+    d.write("resource.toml", &format!("{head}[permissions]\nview = true\n"));
+    assert!(PackageSource::open_as(&d.0, Origin::Server).is_ok());
+    d.write("resource.toml", &format!("{head}[permissions]\nview = true\ntextures = true\n"));
+    let e = PackageSource::open_as(&d.0, Origin::Server).err().expect("refused").to_string();
+    assert!(e.contains("[permissions] textures;") && !e.contains("textures;view"), "{e}");
+}
+
+#[test]
+fn a_view_packages_scripts_are_hashed() {
+    use crate::package::PackageSource;
+    use crate::registry::Source;
+    let d = TestDir::new("check-view-scripts");
+    let head = HEAD.replace("api = 1", "api = 2");
+    let manifest = |extra: &str| format!("{head}[scripts]\nclient = [\"client/*.luau\"]\n{extra}");
+    d.write("resource.toml", &manifest("[permissions]\nview = true\n"));
+    d.write("client/main.luau", "print(1)");
+    let open = || PackageSource::open(&d.0).expect("opens");
+    let hash = || open().scripts_hash().expect("a package").expect("hashed");
+    assert!(open().view_scripts());
+    let first = hash();
+    d.write("notes.txt", "not a script");
+    d.write("client/types.d.luau", "declare x: number");
+    assert_eq!(hash(), first, "no script changed");
+    d.write("client/main.luau", "print(2)");
+    assert_ne!(hash(), first, "a script changed");
+    d.write("client/more.luau", "print(1)");
+    d.write("client/main.luau", "print(1)");
+    assert_ne!(hash(), first, "a script was added");
+    d.write("resource.toml", &manifest(""));
+    assert!(!open().view_scripts(), "not declared");
+    d.write("resource.toml", &format!("{head}[permissions]\nview = true\n"));
+    assert!(!open().view_scripts(), "no client scripts");
+}
+
+#[test]
 fn a_material_hook_is_read_with_its_text() {
     use crate::package::PackageSource;
     use crate::registry::Source;
@@ -410,6 +469,53 @@ fn a_material_hook_is_read_with_its_text() {
     let def = asset.value::<crate::material::MaterialDef>().expect("a material");
     let hook = def.shader.as_ref().expect("its hook");
     assert!(hook.source.is_none() && hook.problem.as_deref().is_some_and(|p| p.contains("does not declare")));
+}
+
+#[test]
+fn record_and_ui_hooks_are_checked_as_their_families() {
+    let d = TestDir::new("check-record-hooks");
+    let manifest = format!(
+        "{HEAD}[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = \"shaders/ui.wgsl\"\nribbon = \"shaders/trail.wgsl\"\n[patch]\n\
+         \"ssx:postfx/day_sunny_postfx\" = \"postfx/day.toml\"\n\
+         \"ssx:particles/fx/lynx/fx_spray_carve\" = \"particles/carve.toml\"\n"
+    );
+    d.write("resource.toml", &manifest);
+    d.write("postfx/day.toml", "shader = \"shaders/grade.wgsl\"\n");
+    d.write("particles/carve.toml", "shader = \"shaders/warm.wgsl\"\n");
+    d.write("shaders/grade.wgsl", crate::shader::POST_TEMPLATE);
+    d.write("shaders/warm.wgsl", crate::shader::PARTICLES_TEMPLATE);
+    d.write("shaders/ui.wgsl", crate::shader::UI_TEMPLATE);
+    d.write("shaders/trail.wgsl", crate::shader::RIBBON_TEMPLATE);
+    let c = run(&d);
+    #[cfg(feature = "shader")]
+    {
+        assert_eq!(c.errors(), 0, "{:#?}", c.findings);
+        has(&c, Severity::Note, "shaders/grade.wgsl:0: accepted: post family hooks, surface: at most");
+        has(&c, Severity::Note, "shaders/warm.wgsl:0: accepted: particles family hooks, surface: at most");
+        has(&c, Severity::Note, "shaders/ui.wgsl:0: accepted: ui family hooks, surface: at most");
+        has(&c, Severity::Note, "shaders/trail.wgsl:0: accepted: ribbon family hooks, surface: at most");
+        let families: Vec<_> = c.m4.shaders.iter().map(|(_, f, a)| (f.as_str(), a.family)).collect();
+        for want in [
+            ("shaders/grade.wgsl", crate::shader::HookFamily::Post),
+            ("shaders/warm.wgsl", crate::shader::HookFamily::Particles),
+            ("shaders/ui.wgsl", crate::shader::HookFamily::Ui),
+            ("shaders/trail.wgsl", crate::shader::HookFamily::Ribbon),
+        ] {
+            assert!(families.contains(&want), "{want:?} not in {families:?}");
+        }
+        d.write(
+            "shaders/grade.wgsl",
+            "fn surface(input: SurfaceIn, base: Surface) -> Surface {\n    discard;\n    return base;\n}\n",
+        );
+        d.write("particles/carve.toml", "shader = \"shaders/none.wgsl\"\n");
+        let c = run(&d);
+        has(&c, Severity::Error, "shaders/grade.wgsl:2: `discard`: the post family draws every fragment it is given");
+        has(&c, Severity::Error, "particles/carve.toml:1: shader \"shaders/none.wgsl\": the package has no such file");
+    }
+    #[cfg(not(feature = "shader"))]
+    for f in ["grade", "warm", "ui", "trail"] {
+        has(&c, Severity::Error, &format!("shaders/{f}.wgsl:0: {}", crate::shader::NOT_CHECKED));
+    }
 }
 
 #[test]

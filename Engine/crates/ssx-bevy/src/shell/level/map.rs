@@ -78,7 +78,7 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
             status.push(format!("sky: off ({e:#}); flat clear colour"));
         })
         .ok();
-    let post = post::load(&lighting, &big_root, spec.screenshot)
+    let post = post::load(&lighting, &big_root, spec.screenshot, spec.colour_cubes)
         .inspect(|p| status.push(p.status.clone()))
         .inspect_err(|e| {
             warn!("game post chain off: {e:#}");
@@ -142,7 +142,7 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
         local_lights,
         reflection,
         load_secs: start.elapsed().as_secs_f32(),
-        map_music: toml.music.clone(),
+        map_music: super::MapMusicKeys { music: toml.music.clone(), play: toml.music_play, draw: toml.music_draw },
     })
 }
 

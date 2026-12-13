@@ -380,7 +380,7 @@ BeginObjective("A")
 	DO_SetTemporaryNamedFlag("Temp", true)
 EndObjective()
 "#;
-    let batch = [("t.lua".to_string(), script.to_vec())];
+    let batch = [crate::objectives::BatchScript::disc("t.lua", std::sync::Arc::from(&script[..]))];
     let seed: Vec<u32> = s.named_flag_seed.iter().copied().collect();
     let mut o = LevelObjectives::load(&[], &batch, crate::objectives::LoadWorld::default(), false, None, &seed);
     assert!(o.report.problems.is_empty(), "{:?}", o.report.problems);
@@ -454,6 +454,60 @@ fn the_loops_fade_in_starts_after_its_heads_fader_step() {
 }
 
 #[test]
+fn the_heli_pickup_keeps_the_riders_game_state_until_the_loop() {
+    use crate::nis::{IntroVariant, SceneOrigin};
+    use crate::objectives::{Effect, NisRequest};
+    let mut w = world(plane(400.0, 0.3));
+    let still = [(0, glam::Quat::IDENTITY, Vec3::ZERO), (60, glam::Quat::IDENTITY, Vec3::ZERO)];
+    w.tuning.root_motion.ready_loop = Some(crate::rootmotion::RootClip::from_keys(&still, 60.0));
+    let (sin, cos) = 0.3f32.sin_cos();
+    w.triggers.volumes.push(TriggerVolume {
+        name: crate::outro::OUTRO_LOCATOR.into(),
+        type_text: "locator".into(),
+        groups: 0,
+        interacts: 0,
+        shape: VolumeShape::Box { half_extents: Vec3::ONE },
+        centre: Vec3::new(0.0, 1.0 - 100.0 * sin, 100.0 * cos),
+        rotation: glam::Quat::IDENTITY,
+        object: 0,
+        instance: 0,
+        placement: 0,
+        scope: TriggerScope::Track,
+    });
+    let binding = "nis_binding_outro_survive_til_die";
+    let outro = crate::testutil::held_nis(binding, SceneOrigin::LevelEnd, IntroVariant::Outro, 540);
+    let top = Vec3::new(0.0, 50.0, 0.0);
+    let mut s = RiderState::spawn(&w, top, Vec3::Z).expect("ground");
+    s.level_start = top;
+    (s.score.descent, s.score.score, s.score.flight_distance) = (2140.5, 47_156.0, 36.0);
+    assert!(s.track_started, "the fixture's track has started");
+    let mut l = survive::SurviveLoop::new(None, Some(outro), top, glam::Quat::IDENTITY);
+    let mut ev = crate::event::EventManager::default();
+    let request = NisRequest {
+        name: binding.into(),
+        for_debug: false,
+        origin: 2,
+        location: None,
+        locator: None,
+        locator_alternate: None,
+        actors: Vec::new(),
+    };
+    let effects = vec![("Heli Pickup Outro NIS".to_string(), Effect::PlayNis(request))];
+    assert_eq!(l.update(&mut s, &w, &mut ev, &effects, 1.0 / 30.0), survive::SurviveStep::Outro);
+    assert!(s.start.is_some(), "the pickup's NIS plays as the level start's scenes");
+    assert!(s.track_started, "no reset trigger: `BLN_IsTrackStarted` stays");
+    assert_eq!((s.score.descent, s.score.score, s.score.flight_distance, s.level_start), (2140.5, 47_156.0, 36.0, top));
+    ev.request_loop_to_top = true;
+    assert_eq!(l.update(&mut s, &w, &mut ev, &[], 1.0 / 30.0), survive::SurviveStep::Loop);
+    assert!(!s.track_started, "`TriggerLoopToTopReset` resets `BLN_IsTrackStarted`");
+    assert_eq!(
+        (s.score.descent, s.score.score, s.score.flight_distance),
+        (0.0, 0.0, 0.0),
+        "and the run's descent and score"
+    );
+}
+
+#[test]
 fn a_loop_binds_in_the_next_frames_head_before_its_step() {
     let mut w = world(plane(400.0, 0.3));
     let still = [(0, glam::Quat::IDENTITY, Vec3::ZERO), (60, glam::Quat::IDENTITY, Vec3::ZERO)];
@@ -521,8 +575,14 @@ fn a_restart_clears_the_heli_jump_of_the_run_before() {
         rail: (Quat::IDENTITY, Vec3::ZERO),
     };
     let mut x = Session::default();
-    let mut h =
-        heli_jump::HeliJump::new(std::sync::Arc::new(data), true, std::path::Path::new("root"), "event", "elise");
+    let mut h = heli_jump::HeliJump::new(
+        std::sync::Arc::new(data),
+        true,
+        std::path::Path::new("root"),
+        "event",
+        ssx_assets::helicopter::DropRef::named("event"),
+        "elise",
+    );
     h.contact = true;
     h.intercept = heli_jump::Intercept { valid: true, position: Vec3::ONE, angle: 1.0, length_scale: 8.0 };
     x.heli_jump = Some(h);
@@ -749,7 +809,7 @@ BeginObjective("Banner")
 	WAIT_ObjectiveMessage("Player1")
 EndObjective()
 "#;
-    let batch = [("t.lua".to_string(), script.to_vec())];
+    let batch = [crate::objectives::BatchScript::disc("t.lua", std::sync::Arc::from(&script[..]))];
     let mut o = LevelObjectives::load(&[], &batch, LoadWorld::default(), false, None, &[]);
     assert!(o.report.problems.is_empty(), "{:?}", o.report.problems);
     o.runner.flags.set(&Name::new("Kept"), true, false);
@@ -1255,4 +1315,118 @@ fn the_rings_reserved_before_the_ride_are_taken_once() {
     y.apply_rewind_switches(&sw, Some(other)).expect("reserved here");
     assert_eq!(y.buffer.snapshots(), 18_000);
     assert_ne!(y.buffer.ring_at(), other_at);
+}
+
+const BONUS_ON_THE_RESULTS: &str = r#"BeginObjective("TrackBonus_T")
+    WAIT_IsTrackBonusSet("TrackBonus_T", false)
+    WAIT_IsStat("NumDistanceDescended_Track", TRACK, GreaterThan, 0)
+    DO_AwardTrackBonus("TrackBonus_T", true)
+EndObjective()"#;
+
+#[derive(Debug, PartialEq)]
+struct ResultsRide {
+    results: usize,
+    processed: usize,
+    bonuses: Vec<String>,
+    at_results: Vec<String>,
+    result: crate::event::EventResult,
+}
+
+fn results_ride(pacing: usize, executions_first: usize, paused: usize) -> ResultsRide {
+    let mut w = world(plane(400.0, 0.3));
+    w.triggers.volumes.push(TriggerVolume {
+        name: "end".into(),
+        type_text: "gameflow".into(),
+        groups: crate::triggers::IG_GAMEFLOW,
+        interacts: crate::triggers::interaction_mask(crate::triggers::IG_GAMEFLOW),
+        shape: VolumeShape::Box { half_extents: Vec3::new(50.0, 40.0, 5.0) },
+        centre: Vec3::new(0.0, 0.0, 120.0),
+        rotation: glam::Quat::IDENTITY,
+        object: 0,
+        instance: 0,
+        placement: 0,
+        scope: TriggerScope::Track,
+    });
+    let mut d = crate::objectives::DropScripts { list: vec!["t.lua".into()], ..Default::default() };
+    d.sources.insert("t.lua".into(), std::sync::Arc::from(BONUS_ON_THE_RESULTS.as_bytes()));
+    w.survival.objectives = Some(std::sync::Arc::new(d));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    s.velocity = Vec3::Z * 0.4;
+    let mut x = Session::default();
+    x.event.on_trigger_race_start(&mut x.timer);
+    let input = Input { tuck: 1.0, ..Input::default() };
+    let (mut results, mut processed, mut at_results, mut taken) = (None, None, Vec::new(), None);
+    let mut frame = 0;
+    while taken.is_none() {
+        assert!(frame < 900, "the run reaches its results and their processing");
+        for _ in 0..pacing {
+            let after = results.map(|f| frame - f);
+            let pause = after.is_some_and(|a| a > executions_first && a <= executions_first + paused);
+            if pause {
+                if after == Some(executions_first + 1) {
+                    x.pause_begin();
+                }
+                x.paused_frame(&mut s, &w);
+            } else {
+                if after == Some(executions_first + paused + 1) && paused > 0 {
+                    x.pause_end();
+                }
+                let e = x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &RewindPad::default(), None);
+                if e.event.results {
+                    assert!(results.is_none() && x.results_job.pending());
+                    results = Some(frame);
+                    at_results = x.stats.track_bonuses();
+                }
+            }
+            if processed.is_none() && x.results_job.done() {
+                processed = Some(frame);
+            }
+            frame += 1;
+        }
+        taken = x.results_job.take_processed();
+    }
+    let o = x.objectives.as_ref().expect("objectives");
+    assert!(o.report.problems.is_empty(), "{:?}", o.report.problems);
+    let result = x.event.result.clone().expect("the result");
+    ResultsRide {
+        results: results.expect("results"),
+        processed: processed.expect("processed"),
+        bonuses: taken.expect("taken").track_bonuses,
+        at_results,
+        result,
+    }
+}
+
+#[test]
+fn the_results_read_the_track_bonuses_two_passes_later_at_any_pacing() {
+    let runs = [1, 2, 3, 4].map(|pacing| results_ride(pacing, 0, 0));
+    for r in &runs {
+        assert!(r.at_results.is_empty(), "the bonus is the next frame's objectives': {r:?}");
+        assert_eq!(r.processed, r.results + 2, "{r:?}");
+        assert_eq!(r.bonuses, ["TrackBonus_T"], "{r:?}");
+        assert!(r.result.descent_mm > 0);
+    }
+    assert!(runs.windows(2).all(|p| p[0] == p[1]), "{runs:?}");
+}
+
+#[test]
+fn paused_frames_after_the_results_complete_the_job_without_objectives() {
+    let one = results_ride(1, 1, 3);
+    assert_eq!((one.processed - one.results, one.bonuses.as_slice()), (2, &["TrackBonus_T".to_string()][..]));
+    let both = results_ride(1, 0, 3);
+    assert_eq!(both.processed - both.results, 2, "{both:?}");
+    assert!(both.bonuses.is_empty(), "no objectives ran before the read: {both:?}");
+    assert_eq!(both.result, one.result);
+}
+
+#[test]
+fn a_restart_drops_the_runs_results_job() {
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session::default();
+    x.results_job.queue();
+    x.execute(&mut s, &w, &Input::default(), &TrickInput::default(), 0.0, &RewindPad::default(), None);
+    assert!(x.results_job.pending());
+    x.reset(&mut s, &w);
+    assert!(!x.results_job.pending() && !x.results_job.done());
 }

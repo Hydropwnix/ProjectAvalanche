@@ -13,7 +13,7 @@ pub enum ModKey {
     Range { id: ContentId, visits: Vec<u32> },
 }
 
-const SLOTS: [&str; 10] =
+pub const SLOTS: [&str; 10] =
     ["suit", "board", "gear0", "gear1", "gear2", "gear3", "geotag0", "geotag1", "geotag2", "geotag3"];
 
 fn slots(s: &RiderStats) -> [(u32, u8); 10] {

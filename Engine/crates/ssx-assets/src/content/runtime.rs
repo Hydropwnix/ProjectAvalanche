@@ -194,6 +194,14 @@ mod tests {
     }
 
     #[test]
+    fn the_background_picture_agrees() {
+        let id = super::super::textures::texture_id("frontend/textures/fe_background").unwrap();
+        assert_eq!(id.as_str(), ssx_content::runtime::BACKGROUND_TEXTURE);
+        assert!(ssx_content::runtime::is_background(&id));
+        assert!(ssx_content::runtime::is_background(&super::super::fmv::port::fe_background_id()));
+    }
+
+    #[test]
     fn a_new_set_changes_only_the_ids_it_changes() {
         use super::Set;
         use ssx_content::ContentId;

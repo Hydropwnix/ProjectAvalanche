@@ -58,6 +58,7 @@ impl Player {
         inst.character = None;
         inst.scale9 = None;
         inst.created_tick = next;
+        self.roots.assign(id, movie, false);
         if let InstanceKind::Sprite(s) = old {
             for c in s.children.into_values() {
                 self.free_tree(c);
@@ -98,6 +99,7 @@ impl Player {
                 return;
             }
         };
+        self.roots.release(id);
         if let InstanceKind::Sprite(s) = old {
             for c in s.children.into_values() {
                 self.free_tree(c);
@@ -166,11 +168,7 @@ impl Player {
         depth: i32,
     ) -> Option<InstanceId> {
         let movie = self.get(parent)?.movie;
-        let r = lib.export(movie, export).or_else(|| {
-            let live: HashSet<MovieId> =
-                self.slots.iter().filter_map(|s| s.instance.as_ref().map(|i| i.movie)).collect();
-            lib.export_from_importers(movie, export, |m| live.contains(&m))
-        })?;
+        let r = lib.export(movie, export).or_else(|| lib.export_from_importers(movie, export, &self.root_movies()))?;
         self.remove_at(parent, depth);
         let id = self.instantiate(lib, Some(parent), depth, r)?;
         if let Some(i) = self.get_mut(id) {
@@ -355,7 +353,7 @@ impl Player {
     }
 
     pub fn set_text(&mut self, lib: &mut Library, id: InstanceId, source: &str, html: bool) {
-        let live = if html && mentions_image(source) { self.live_movies() } else { HashSet::new() };
+        let roots = if html && mentions_image(source) { self.root_movies() } else { Vec::new() };
         let Some(i) = self.get_mut(id) else { return };
         let movie = i.movie;
         if let InstanceKind::EditText(t) = &mut i.kind {
@@ -363,24 +361,24 @@ impl Player {
             t.html = (html && t.html_flag) || t.style_sheet.is_some();
             reparse(t);
             lib.load_text_images(movie, t.images.iter().map(|r| r.0.src.as_str()));
-            relayout(lib, movie, t, &|m| live.contains(&m));
+            relayout(lib, movie, t, &roots);
             t.corner_stale = true;
         }
     }
 
-    fn live_for_images(&self, id: InstanceId) -> HashSet<MovieId> {
+    fn roots_for_images(&self, id: InstanceId) -> Vec<MovieId> {
         match self.get(id).and_then(Instance::text) {
-            Some(t) if !t.images.is_empty() || (t.html && mentions_image(&t.source)) => self.live_movies(),
-            _ => HashSet::new(),
+            Some(t) if !t.images.is_empty() || (t.html && mentions_image(&t.source)) => self.root_movies(),
+            _ => Vec::new(),
         }
     }
 
     pub fn set_text_size(&mut self, lib: &Library, id: InstanceId, vertical: bool, v: f64) -> bool {
-        let live = self.live_for_images(id);
+        let roots = self.roots_for_images(id);
         let Some(i) = self.get_mut(id) else { return false };
         let movie = i.movie;
         let InstanceKind::EditText(t) = &mut i.kind else { return false };
-        set_size(lib, movie, t, vertical, v, &|m| live.contains(&m));
+        set_size(lib, movie, t, vertical, v, &roots);
         true
     }
 
@@ -418,23 +416,23 @@ impl Player {
     }
 
     pub fn update_text(&mut self, lib: &Library, id: InstanceId, f: impl FnOnce(&mut TextState)) {
-        let live = self.live_for_images(id);
+        let roots = self.roots_for_images(id);
         let Some(i) = self.get_mut(id) else { return };
         let movie = i.movie;
         if let InstanceKind::EditText(t) = &mut i.kind {
             f(t);
             reparse(t);
-            relayout(lib, movie, t, &|m| live.contains(&m));
+            relayout(lib, movie, t, &roots);
         }
     }
 
     pub fn restyle_text(&mut self, lib: &Library, id: InstanceId, f: impl FnOnce(&mut TextState)) {
-        let live = self.live_for_images(id);
+        let roots = self.roots_for_images(id);
         let Some(i) = self.get_mut(id) else { return };
         let movie = i.movie;
         if let InstanceKind::EditText(t) = &mut i.kind {
             f(t);
-            relayout(lib, movie, t, &|m| live.contains(&m));
+            relayout(lib, movie, t, &roots);
         }
     }
 

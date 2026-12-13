@@ -29,6 +29,7 @@ pub struct HintPanel {
     places: Option<Places>,
     presented: Option<u32>,
     again: bool,
+    takes: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,10 +112,12 @@ impl HintPanel {
         (self.container, self.gradient, self.panel, self.message, self.title) = (None, None, None, None, None);
         (self.bound, self.intro_played, self.places, self.title_text) = (false, false, None, None);
         self.again = self.presented.is_some();
+        self.takes = false;
     }
 
     pub fn unbind(&mut self, name: &str) {
         self.bound = false;
+        self.takes = false;
         self.intro_played = false;
         self.places = None;
         match name {
@@ -130,6 +133,7 @@ impl HintPanel {
 
 impl HintPanel {
     pub fn update(&mut self, cx: &mut Ctx, env: &mut HudEnv, dt: f64, records: Option<&Records>) {
+        self.takes = false;
         if !self.bound {
             return;
         }
@@ -159,6 +163,22 @@ impl HintPanel {
             self.no_input = false;
             self.presented = None;
         }
+        self.takes = self.reads_every_input(cx);
+    }
+
+    pub fn takes_input(&self) -> bool {
+        self.takes
+    }
+
+    fn reads_every_input(&mut self, cx: &mut Ctx) -> bool {
+        let (Some(view), Some(panel)) = (self.container.as_mut(), self.panel.as_mut()) else { return false };
+        if !view.visible(cx) {
+            return false;
+        }
+        ["mNoInput", "mUsingPages", "mSuspendInput"].into_iter().any(|m| {
+            let v = panel.get(cx, m);
+            cx.to_bool(&v)
+        })
     }
 
     fn present(&mut self, cx: &mut Ctx, env: &mut HudEnv, key: u32, rec: &hint::Record, again: bool) {

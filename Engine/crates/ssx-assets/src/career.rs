@@ -24,6 +24,7 @@ pub use data::{
     StoreTables, StoreTemplate, UnlockKind, Unlockable,
 };
 pub use profile::{EventOutcome, EventRule, Medal, Notice, Profile, ResultReport, Rules};
+pub use ssx_rules::quick_select;
 
 pub fn event_records(big_root: &Path) -> Result<Vec<ssx_rules::events::UiDropRecord>> {
     data::ui_drop_records(&data::Vaults::load(big_root)?)
@@ -38,10 +39,12 @@ pub struct CareerDb {
     pub event_titles: BTreeMap<u32, String>,
     pub riders: Vec<Rider>,
     pub rider_order: Vec<u32>,
+    pub drop_order: Vec<u32>,
     pub items: Vec<Item>,
     pub templates: Vec<StoreTemplate>,
     pub store: StoreTables,
     pub descriptions: Vec<Description>,
+    pub description_order: Vec<u32>,
     pub progression: Progression,
     pub explore_rewards: Vec<ExploreRewards>,
     pub graph: CampaignGraph,
@@ -56,6 +59,7 @@ pub struct CareerDb {
     pub unlock_problems: Vec<String>,
     pub unknown_classes: Vec<(u32, usize)>,
     pub table_caps: profile::ops::TableCaps,
+    pub runtime_events: Vec<Event>,
 }
 
 pub fn profile_table_caps(big_root: &Path) -> Result<profile::ops::TableCaps> {
@@ -79,10 +83,9 @@ pub fn profile_table_caps(big_root: &Path) -> Result<profile::ops::TableCaps> {
 
 pub type BadgeDefinitions = (Vec<(String, i32)>, Vec<(String, i64)>);
 
-pub fn badge_definitions(src: &[u8]) -> BadgeDefinitions {
+pub fn badge_definitions(script: &ssx_lua::game::batch::BatchScript) -> BadgeDefinitions {
     use ssx_lua::game::Binder;
-    use ssx_lua::game::graph::run_batch;
-    let g = run_batch(Binder::Badges, &[("init_badges.lua".to_string(), src.to_vec())], None);
+    let g = crate::content::script_overrides::run_scripts(Binder::Badges, std::slice::from_ref(script));
     let (mut badges, mut bonuses) = (Vec::new(), Vec::new());
     for c in &g.calls {
         let text = |i: usize| c.arg(i).str().unwrap_or_default().to_string();
@@ -133,7 +136,15 @@ impl CareerDb {
             let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
             geotags.insert(track, ssx_formats::csvdb::parse_geotags(&text)?);
         }
-        let (badges, track_bonuses) = badge_definitions(&read("memresident/data/common/scripts/init_badges.lua")?);
+        let src = std::sync::Arc::from(read("memresident/data/common/scripts/init_badges.lua")?);
+        let script = crate::content::script_overrides::common_script(
+            big_root,
+            routed,
+            "scripts/init_badges.lua",
+            "init_badges.lua",
+            src,
+        );
+        let (badges, track_bonuses) = badge_definitions(&script);
         let (unlockables, unlock_problems) = if routed {
             data::unlockables(&v, crate::content::dlc::unlockables_from_roots(&crate::content::dlc::active_roots()))
         } else {
@@ -142,6 +153,10 @@ impl CareerDb {
         let unknown_classes = v.unknown.iter().map(|(&k, &n)| (k, n)).collect();
         let character_capacity =
             globe::schema_class(big_root, data::CLASS_CHARACTER)?.map_or(0, |c| c.unk_collection_capacity);
+        let drop_capacity =
+            globe::schema_class(big_root, data::CLASS_GE_DROP)?.map_or(0, |c| c.unk_collection_capacity);
+        let description_capacity =
+            globe::schema_class(big_root, data::CLASS_EQUIPMENT_DESCRIPTION)?.map_or(0, |c| c.unk_collection_capacity);
         Ok(CareerDb {
             ranges: data::ranges(&v)?,
             peaks: data::peaks(&v)?,
@@ -150,10 +165,15 @@ impl CareerDb {
             event_titles: v.titles.clone(),
             riders: data::riders(&v)?,
             rider_order: globe::focus::class_order(&v.keys_of(data::CLASS_CHARACTER), character_capacity),
+            drop_order: globe::focus::class_order(&v.keys_of(data::CLASS_GE_DROP), drop_capacity),
             items: data::items(&v)?,
             templates: data::templates(&v)?,
             store: data::store_tables(&v)?,
             descriptions: data::descriptions(&v)?,
+            description_order: globe::focus::class_order(
+                &v.keys_of(data::CLASS_EQUIPMENT_DESCRIPTION),
+                description_capacity,
+            ),
             progression: data::progression(&v)?,
             explore_rewards: data::explore_rewards(&v)?,
             graph,
@@ -168,11 +188,23 @@ impl CareerDb {
             unlock_problems,
             unknown_classes,
             table_caps: profile_table_caps(big_root)?,
+            runtime_events: Vec::new(),
         })
     }
 
     pub fn event(&self, key: u32) -> Option<&Event> {
-        self.events.iter().find(|e| e.key == key)
+        self.events.iter().chain(&self.runtime_events).find(|e| e.key == key)
+    }
+
+    pub fn quick_select_event(&self, qs: quick_select::QuickSelectDrop) -> Option<Event> {
+        let t = self.events.iter().find(|e| e.key == quick_select::TEMPLATE)?;
+        Some(Event {
+            key: qs.key,
+            name: format!("{:08x}", qs.key),
+            drop: qs.ge_drop,
+            drop_type: DropType::from_raw(i64::from(quick_select::DROP_TYPE)),
+            ..t.clone()
+        })
     }
 
     pub fn event_named(&self, name: &str) -> Option<&Event> {
@@ -192,6 +224,16 @@ impl CareerDb {
 
     pub fn peak(&self, key: u32) -> Option<&Peak> {
         self.peaks.iter().find(|p| p.key == key)
+    }
+
+    pub fn rider_description(&self, rider: u32, description: u32, slot: i64) -> u32 {
+        let Some(id) = self.descriptions.iter().find(|d| d.key == description).map(|d| d.id) else { return 0 };
+        let by_key: BTreeMap<u32, &Description> = self.descriptions.iter().map(|d| (d.key, d)).collect();
+        self.description_order
+            .iter()
+            .filter_map(|k| by_key.get(k))
+            .find(|d| d.rider == rider && d.id == id && d.slot == slot)
+            .map_or(0, |d| d.key)
     }
 
     pub fn range(&self, key: u32) -> Option<&Range> {
@@ -232,25 +274,28 @@ impl CareerDb {
             rider_names: self.riders.iter().map(|r| (r.key, r.display_name.clone())).collect(),
             ..Default::default()
         };
-        for e in &self.events {
-            let (peak, range) = self.peak_and_range(e);
-            rules.events.insert(
-                e.key,
-                EventRule {
-                    key: e.key,
-                    name: e.name.clone(),
-                    drop_type: e.drop_type,
-                    event_type: e.event_type,
-                    reward: e.reward,
-                    places: e.places,
-                    goal: e.targets.first().copied(),
-                    cost: e.cost,
-                    peak,
-                    range,
-                    ghost_drop: e.ghost_drop,
-                },
-            );
+        for e in self.events.iter().chain(&self.runtime_events) {
+            rules.events.insert(e.key, self.event_rule(e));
         }
         rules
+    }
+
+    pub fn event_rule(&self, e: &Event) -> EventRule {
+        let (peak, range) = self.peak_and_range(e);
+        EventRule {
+            key: e.key,
+            name: e.name.clone(),
+            drop_type: e.drop_type,
+            event_type: e.event_type,
+            reward: e.reward,
+            places: e.places,
+            goal: e.targets.first().copied(),
+            cost: e.cost,
+            peak,
+            range,
+            ghost_drop: e.ghost_drop,
+            deadly_descent: e.deadly_descent,
+            rivals: e.rivals.clone(),
+        }
     }
 }

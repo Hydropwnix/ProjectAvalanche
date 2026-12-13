@@ -11,6 +11,10 @@ pub(super) enum Token {
 }
 
 pub(super) fn tokens(src: &str) -> Vec<(usize, Token)> {
+    spans(src).into_iter().map(|(_, line, t)| (line, t)).collect()
+}
+
+pub(super) fn spans(src: &str) -> Vec<(usize, usize, Token)> {
     let b = src.as_bytes();
     let (mut i, mut line, mut out) = (0usize, 1usize, Vec::new());
     let long_open = |at: usize| -> Option<usize> {
@@ -30,7 +34,7 @@ pub(super) fn tokens(src: &str) -> Vec<(usize, Token)> {
     };
     while i < b.len() {
         let c = b[i];
-        let at = line;
+        let (at, from) = (line, i);
         match c {
             b'\n' => {
                 line += 1;
@@ -61,7 +65,7 @@ pub(super) fn tokens(src: &str) -> Vec<(usize, Token)> {
                     k += 1;
                 }
                 let text = src.get(i + 1..k.min(b.len())).unwrap_or_default().to_string();
-                out.push((at, Token::Text((!escaped).then_some(text))));
+                out.push((from, at, Token::Text((!escaped).then_some(text))));
                 i = (k + 1).min(b.len());
             }
             b'`' => {
@@ -74,12 +78,12 @@ pub(super) fn tokens(src: &str) -> Vec<(usize, Token)> {
                     }
                     k += 1;
                 }
-                out.push((at, Token::Text(None)));
+                out.push((from, at, Token::Text(None)));
                 i = (k + 1).min(b.len());
             }
             b'[' if long_open(i).is_some() => {
                 let (after, text) = skip_long(i, long_open(i).unwrap_or(0), &mut line);
-                out.push((at, Token::Text(Some(text))));
+                out.push((from, at, Token::Text(Some(text))));
                 i = after;
             }
             c if c.is_ascii_alphabetic() || c == b'_' => {
@@ -87,21 +91,21 @@ pub(super) fn tokens(src: &str) -> Vec<(usize, Token)> {
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                     i += 1;
                 }
-                out.push((at, Token::Name(src[start..i].to_string())));
+                out.push((from, at, Token::Name(src[start..i].to_string())));
             }
             c if c.is_ascii_digit() => {
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || b[i] == b'_') {
                     i += 1;
                 }
-                out.push((at, Token::Other));
+                out.push((from, at, Token::Other));
             }
             c if c.is_ascii_whitespace() => i += 1,
             b'(' | b')' | b'{' | b'}' | b'[' | b']' | b',' | b'.' | b':' => {
-                out.push((at, Token::Punct(c)));
+                out.push((from, at, Token::Punct(c)));
                 i += 1;
             }
             _ => {
-                out.push((at, Token::Other));
+                out.push((from, at, Token::Other));
                 i += 1;
             }
         }

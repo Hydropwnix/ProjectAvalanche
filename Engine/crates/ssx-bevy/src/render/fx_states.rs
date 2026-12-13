@@ -4,8 +4,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerBorderColor, ImageSamplerDescriptor};
-use bevy::render::render_resource::{CompareFunction, Face};
-use ssx_formats::fxo::{Effect, Pass, RegisterSet, state};
+use bevy::render::render_resource::{
+    BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites, CompareFunction, Face,
+};
+use ssx_assets::texture_slots::sampler_slot;
+use ssx_formats::fxo::{Effect, Pass, state};
 
 struct Library {
     big_root: PathBuf,
@@ -59,18 +62,6 @@ pub fn param_default(name: &str, param: &str) -> Result<[f32; 4]> {
 fn pass<'a>(fx: &'a Effect, effect: &str, technique: &str) -> Result<&'a Pass> {
     let t = fx.technique(technique).with_context(|| format!("{effect}: no technique {technique}"))?;
     t.passes.first().with_context(|| format!("{effect} {technique}: no pass"))
-}
-
-fn sampler_slot(fx: &Effect, p: &Pass, name: &str) -> Option<u16> {
-    let shaders = [
-        p.pixel_shader.and_then(|i| fx.pixel_shaders[i].as_ref()),
-        p.vertex_shader.and_then(|i| fx.vertex_shaders[i].as_ref()),
-    ];
-    shaders
-        .into_iter()
-        .flatten()
-        .flat_map(|s| &s.constants)
-        .find_map(|c| (c.register_set == RegisterSet::Sampler && c.name == name).then_some(c.register_index))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -195,6 +186,67 @@ pub fn depth_test(effect: &str, technique: &str) -> Result<(CompareFunction, boo
         }
     };
     Ok((compare, get(state::ZWRITEENABLE)? != 0))
+}
+
+pub fn blend(effect: &str, technique: &str) -> Result<Option<BlendState>> {
+    let get = |name: &str| -> Result<u32> {
+        let (s, _, _) = state::RENDER_STATES
+            .iter()
+            .find(|(_, n, _)| *n == name)
+            .with_context(|| format!("no render state {name}"))?;
+        render_state(effect, technique, *s)
+    };
+    let component = |src: &str, dst: &str, op: &str| -> Result<BlendComponent> {
+        let (s, d, o) = (get(src)?, get(dst)?, get(op)?);
+        Ok(BlendComponent {
+            src_factor: blend_factor(s).with_context(|| format!("{effect} {technique}: {src} {s}"))?,
+            dst_factor: blend_factor(d).with_context(|| format!("{effect} {technique}: {dst} {d}"))?,
+            operation: blend_operation(o).with_context(|| format!("{effect} {technique}: {op} {o}"))?,
+        })
+    };
+    if get("ALPHABLENDENABLE")? == 0 {
+        return Ok(None);
+    }
+    let color = component("SRCBLEND", "DESTBLEND", "BLENDOP")?;
+    let alpha = if get("SEPARATEALPHABLENDENABLE")? == 0 {
+        color
+    } else {
+        component("SRCBLENDALPHA", "DESTBLENDALPHA", "BLENDOPALPHA")?
+    };
+    Ok(Some(BlendState { color, alpha }))
+}
+
+pub fn color_writes(effect: &str, technique: &str) -> Result<ColorWrites> {
+    let v = render_state(effect, technique, state::COLORWRITEENABLE)?;
+    ColorWrites::from_bits(v).with_context(|| format!("{effect} {technique}: COLORWRITEENABLE {v:#x}"))
+}
+
+fn blend_factor(v: u32) -> Option<BlendFactor> {
+    Some(match v {
+        0 => BlendFactor::Zero,
+        1 => BlendFactor::One,
+        4 => BlendFactor::Src,
+        5 => BlendFactor::OneMinusSrc,
+        6 => BlendFactor::SrcAlpha,
+        7 => BlendFactor::OneMinusSrcAlpha,
+        8 => BlendFactor::Dst,
+        9 => BlendFactor::OneMinusDst,
+        10 => BlendFactor::DstAlpha,
+        11 => BlendFactor::OneMinusDstAlpha,
+        16 => BlendFactor::SrcAlphaSaturated,
+        _ => return None,
+    })
+}
+
+fn blend_operation(v: u32) -> Option<BlendOperation> {
+    Some(match v {
+        0 => BlendOperation::Add,
+        1 => BlendOperation::Subtract,
+        2 => BlendOperation::Min,
+        3 => BlendOperation::Max,
+        4 => BlendOperation::ReverseSubtract,
+        _ => return None,
+    })
 }
 
 pub fn pixel_shader_reads(effect: &str, technique: &str, name: &str) -> Result<bool> {

@@ -51,11 +51,23 @@ impl EventKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RulesData {
     pub folder: PathBuf,
     pub events: Vec<UiDropRecord>,
     pub tracks: BTreeMap<u32, String>,
+    pub scripts: Option<crate::intro::ScriptSource>,
+}
+
+impl std::fmt::Debug for RulesData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RulesData")
+            .field("folder", &self.folder)
+            .field("events", &self.events)
+            .field("tracks", &self.tracks)
+            .field("scripts", &self.scripts.is_some())
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,7 +134,7 @@ impl RulesData {
             }
             tracks.insert(fnv1(&format!("{stem}_track")), stem.to_string());
         }
-        Ok(Self { folder: folder.to_path_buf(), events, tracks })
+        Ok(Self { folder: folder.to_path_buf(), events, tracks, scripts: None })
     }
 
     pub fn event(&self, name: &str) -> Option<&UiDropRecord> {
@@ -147,7 +159,7 @@ impl RulesData {
     }
 
     pub fn check_start(&self, name: &str, kind: EventKind) -> Result<crate::intro::DropIntro> {
-        crate::intro::drop_intro(&self.folder, self.check(name, kind)?)
+        crate::intro::drop_intro_with(&self.folder, self.check(name, kind)?, self.scripts.as_ref())
     }
 
     pub fn drop_rules(&self, names: &[(&str, EventKind)]) -> Result<Vec<DropRules>> {
@@ -155,7 +167,7 @@ impl RulesData {
         let mut intros = Vec::new();
         for &(name, kind) in names {
             let e = self.check(name, kind)?;
-            intros.push(crate::intro::drop_intro(&self.folder, e)?);
+            intros.push(crate::intro::drop_intro_with(&self.folder, e, self.scripts.as_ref())?);
             events.push(e.clone());
         }
         let keys: Vec<u32> = events.iter().map(|e| e.drop_key).collect();

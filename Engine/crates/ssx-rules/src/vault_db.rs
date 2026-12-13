@@ -145,6 +145,60 @@ pub struct Db {
     pub vaults: Vec<Loaded>,
     pub unknown: BTreeMap<u32, usize>,
     kinds: HashMap<u32, ValueKind>,
+    pub routed_starts: BTreeMap<u32, crate::placement::Placement>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Routed {
+    pub generation: u64,
+    pub drop_fields: BTreeMap<u32, Vec<Field>>,
+    pub starts: BTreeMap<u32, crate::placement::Placement>,
+    pub records: BTreeMap<(u32, u32), Vec<Field>>,
+}
+
+pub type Router = fn(&Path) -> Option<Arc<Routed>>;
+
+static ROUTER: OnceLock<Router> = OnceLock::new();
+
+pub fn set_router(router: Router) -> bool {
+    ROUTER.set(router).is_ok()
+}
+
+fn routed(big_root: &Path) -> Option<Arc<Routed>> {
+    ROUTER.get().and_then(|r| r(big_root))
+}
+
+fn apply_routed(vaults: &mut [Loaded], routed: &Routed) {
+    let drops = routed.drop_fields.iter().map(|(key, f)| ((crate::locators::CLASS_DROP, *key), f));
+    for (at, fields) in drops.chain(routed.records.iter().map(|(at, f)| (*at, f))) {
+        let Some(l) = vaults.iter_mut().find(|l| l.local.contains_key(&at)) else { continue };
+        let i = l.local[&at];
+        write_own(&mut l.decoded[i].fields, fields);
+    }
+}
+
+fn write_own(own: &mut Vec<Field>, fields: &[Field]) {
+    for f in fields {
+        match own.iter_mut().find(|o| o.key == f.key) {
+            Some(o) => *o = f.clone(),
+            None => own.push(f.clone()),
+        }
+    }
+}
+
+pub fn route_decoded(big_root: &Path, cols: &[Collection], decoded: &mut [DecodedCollection]) {
+    if let Some(r) = routed(big_root) {
+        route_records(&r, cols, decoded);
+    }
+}
+
+pub fn route_records(routed: &Routed, cols: &[Collection], decoded: &mut [DecodedCollection]) {
+    for (&(class, key), fields) in &routed.records {
+        let Some(i) = cols.iter().position(|c| c.class == class && c.key == key) else { continue };
+        if let Some(d) = decoded.get_mut(i) {
+            write_own(&mut d.fields, fields);
+        }
+    }
 }
 
 fn disc_attribdb(big_root: &Path) -> PathBuf {
@@ -157,7 +211,7 @@ fn schema_path(big_root: &Path) -> PathBuf {
 
 pub fn with_local_attribdb<R>(root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
     let dir = root.join("bootcache/data/xenon/attribdb");
-    with_vaults(root, &[Pair::File(dir.join("ge_attribdb.vlt")), Pair::File(dir.join("attribdb_schema.vlt"))], f)
+    with_vaults(root, &[Pair::File(dir.join("ge_attribdb.vlt")), Pair::File(dir.join("attribdb_schema.vlt"))], None, f)
 }
 
 pub fn ge_attribdb_vault(big_root: &Path) -> Option<PathBuf> {
@@ -186,6 +240,14 @@ fn mount_name(root: &Path) -> Option<String> {
 }
 
 pub fn with_track_db<R>(big_root: &Path, track: &str, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+    track_db(big_root, track, true, f)
+}
+
+pub fn with_track_db_unrouted<R>(big_root: &Path, track: &str, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+    track_db(big_root, track, false, f)
+}
+
+fn track_db<R>(big_root: &Path, track: &str, route: bool, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
     let track_vlt = crate::data_roots::find(big_root, &format!("data/xenon/attribdb/{track}_track.vlt"))
         .with_context(|| format!("{track}: no track vault"))?;
     let mut pairs = vec![Pair::File(track_vlt)];
@@ -198,7 +260,7 @@ pub fn with_track_db<R>(big_root: &Path, track: &str, f: impl FnOnce(&Db) -> Res
     pairs.push(Pair::File(ge));
     pairs.push(Pair::File(schema_path(big_root)));
     let key = CacheKey::new(big_root, 1, track);
-    with_vaults_maybe_cached(big_root, &pairs, (dlc || crate::data_roots::tuner().is_some()).then_some(key), f)
+    with_vaults_maybe_cached(big_root, &pairs, key, dlc || crate::data_roots::tuner().is_some(), route, f)
 }
 
 pub fn with_level_db<R>(big_root: &Path, track: Option<&str>, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
@@ -209,6 +271,14 @@ pub fn with_level_db<R>(big_root: &Path, track: Option<&str>, f: impl FnOnce(&Db
 }
 
 pub fn with_attribdb<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+    attribdb(big_root, true, f)
+}
+
+pub fn with_attribdb_unrouted<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+    attribdb(big_root, false, f)
+}
+
+fn attribdb<R>(big_root: &Path, route: bool, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
     let mut pairs = Vec::new();
     pairs.extend(tuner_pair());
     let dlc = !crate::data_roots::overlays().is_empty();
@@ -219,10 +289,11 @@ pub fn with_attribdb<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Re
     pairs.push(Pair::File(ge));
     pairs.push(Pair::File(schema_path(big_root)));
     let key = CacheKey::new(big_root, 2, "");
-    with_vaults_maybe_cached(big_root, &pairs, (dlc || crate::data_roots::tuner().is_some()).then_some(key), f)
+    with_vaults_maybe_cached(big_root, &pairs, key, dlc || crate::data_roots::tuner().is_some(), route, f)
 }
 
 pub fn with_all_db<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+    let route = true;
     let mut pairs = Vec::new();
     pairs.extend(tuner_pair());
     let dlc = !crate::data_roots::overlays().is_empty();
@@ -237,10 +308,11 @@ pub fn with_all_db<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Resu
     pairs.push(Pair::File(ge));
     pairs.push(Pair::File(schema_path(big_root)));
     let key = CacheKey::new(big_root, 3, "");
-    with_vaults_maybe_cached(big_root, &pairs, (dlc || crate::data_roots::tuner().is_some()).then_some(key), f)
+    with_vaults_maybe_cached(big_root, &pairs, key, dlc || crate::data_roots::tuner().is_some(), route, f)
 }
 
 pub fn with_career_db<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+    let route = true;
     let mut pairs = Vec::new();
     pairs.extend(tuner_pair());
     let dlc = !crate::data_roots::overlays().is_empty();
@@ -250,7 +322,7 @@ pub fn with_career_db<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> R
     pairs.push(Pair::File(disc_attribdb(big_root).join("attribdb.vlt")));
     pairs.push(Pair::File(schema_path(big_root)));
     let key = CacheKey::new(big_root, 4, "");
-    with_vaults_maybe_cached(big_root, &pairs, (dlc || crate::data_roots::tuner().is_some()).then_some(key), f)
+    with_vaults_maybe_cached(big_root, &pairs, key, dlc || crate::data_roots::tuner().is_some(), route, f)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -259,6 +331,7 @@ struct CacheKey {
     kind: u8,
     track: String,
     generation: u64,
+    routed: Option<u64>,
 }
 
 impl CacheKey {
@@ -268,6 +341,7 @@ impl CacheKey {
             kind,
             track: track.to_string(),
             generation: crate::data_roots::generation(),
+            routed: None,
         }
     }
 }
@@ -316,10 +390,16 @@ static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
 fn with_vaults_maybe_cached<R>(
     big_root: &Path,
     pairs: &[Pair],
-    key: Option<CacheKey>,
+    mut key: CacheKey,
+    cached: bool,
+    route: bool,
     f: impl FnOnce(&Db) -> Result<R>,
 ) -> Result<R> {
-    let Some(key) = key else { return with_vaults(big_root, pairs, f) };
+    let routed = if route { routed(big_root) } else { None };
+    key.routed = routed.as_ref().map(|r| r.generation);
+    if !cached && routed.is_none() {
+        return with_vaults(big_root, pairs, None, f);
+    }
     let cache = CACHE.get_or_init(|| Mutex::new(Cache::default()));
     let hit = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key);
     if let Some(db) = hit {
@@ -327,7 +407,7 @@ fn with_vaults_maybe_cached<R>(
     }
     let files: Vec<Files> = pairs.iter().map(read_pair).collect::<Result<_>>()?;
     let bytes: usize = files.iter().map(|f| f.vlt.len().saturating_add(f.bin.len())).sum();
-    let db = Arc::new(build_db(big_root, files)?);
+    let db = Arc::new(build_db(big_root, files, routed.as_deref())?);
     cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
         key,
         db.clone(),
@@ -337,13 +417,18 @@ fn with_vaults_maybe_cached<R>(
     f(&db)
 }
 
-fn with_vaults<R>(big_root: &Path, pairs: &[Pair], f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+fn with_vaults<R>(
+    big_root: &Path,
+    pairs: &[Pair],
+    routed: Option<&Routed>,
+    f: impl FnOnce(&Db) -> Result<R>,
+) -> Result<R> {
     let files: Vec<Files> = pairs.iter().map(read_pair).collect::<Result<_>>()?;
-    let db = build_db(big_root, files)?;
+    let db = build_db(big_root, files, routed)?;
     f(&db)
 }
 
-fn build_db(big_root: &Path, files: Vec<Files>) -> Result<Db> {
+fn build_db(big_root: &Path, files: Vec<Files>, routed: Option<&Routed>) -> Result<Db> {
     let vaults: Vec<Vault> = files.iter().map(|f| Vault::parse(&f.vlt, &f.bin)).collect::<ssx_formats::Result<_>>()?;
     let schema = Schema::from_vault(vaults.last().context("no schema vault")?).context("reading the schema")?;
     let known: HashSet<u32> = schema.classes.iter().map(|c| c.key).collect();
@@ -379,13 +464,17 @@ fn build_db(big_root: &Path, files: Vec<Files>) -> Result<Db> {
         tables.push((kept, decoded, local));
     }
     drop(vaults);
-    let loaded = tables
+    let mut loaded: Vec<Loaded> = tables
         .into_iter()
         .zip(files)
         .map(|((cols, decoded, local), files)| Loaded { cols, decoded, local, files })
         .collect();
+    if let Some(r) = routed {
+        apply_routed(&mut loaded, r);
+    }
     let kinds = schema.types.iter().map(|t| (t.hash, t.kind)).collect();
-    Ok(Db { dict, vaults: loaded, unknown, kinds })
+    let routed_starts = routed.map(|r| r.starts.clone()).unwrap_or_default();
+    Ok(Db { dict, vaults: loaded, unknown, kinds, routed_starts })
 }
 
 fn decode_vault(
@@ -627,11 +716,17 @@ mod tests {
     use super::*;
 
     fn key(track: &str, generation: u64) -> CacheKey {
-        CacheKey { big_root: PathBuf::from("/big"), kind: 1, track: track.into(), generation }
+        CacheKey { big_root: PathBuf::from("/big"), kind: 1, track: track.into(), generation, routed: None }
     }
 
     fn db() -> Arc<Db> {
-        Arc::new(Db { dict: NameDict::new(), vaults: Vec::new(), unknown: BTreeMap::new(), kinds: HashMap::new() })
+        Arc::new(Db {
+            dict: NameDict::new(),
+            vaults: Vec::new(),
+            unknown: BTreeMap::new(),
+            kinds: HashMap::new(),
+            routed_starts: BTreeMap::new(),
+        })
     }
 
     #[test]
@@ -676,5 +771,240 @@ mod tests {
         cache.insert(key("other half", 2), db(), MAX_CACHED_BYTES / 2 + 1, 2);
         assert!(cache.get(&key("half", 2)).is_none());
         assert!(cache.get(&key("other half", 2)).is_some());
+    }
+
+    fn vault(collections: Vec<(u32, u32, Vec<Field>)>) -> Loaded {
+        let mut out = Loaded {
+            cols: Vec::new(),
+            decoded: Vec::new(),
+            local: HashMap::new(),
+            files: Files { vlt: Vec::new(), bin: Vec::new() },
+        };
+        for (i, (class, key, fields)) in collections.into_iter().enumerate() {
+            out.cols.push(Collection {
+                key,
+                export_key: 0,
+                class,
+                parent: 0,
+                table_reserve: 0,
+                unk_table_param: 0,
+                types: Vec::new(),
+                types_capacity: 0,
+                layout: None,
+                entries: Vec::new(),
+                offset: 0,
+            });
+            out.decoded.push(DecodedCollection { fields, pointer_slots: Vec::new() });
+            out.local.insert((class, key), i);
+        }
+        out
+    }
+
+    #[test]
+    fn a_drop_without_terrain_is_one_the_first_vault_holding_it_leaves_without() {
+        use crate::locators::{CLASS_DROP, CLASS_MESHSUBD, FIELD_DROP_MESHES, drops_without_terrain};
+        use ssx_formats::attrib::RefSpec;
+        let meshes = |keys: &[u32]| Field {
+            key: FIELD_DROP_MESHES,
+            type_hash: 0,
+            source: FieldSource::OutOfLine,
+            data: FieldData::Array(
+                keys.iter().map(|&k| Value::Ref(RefSpec { class: CLASS_MESHSUBD, collection: k })).collect(),
+            ),
+        };
+        let head = vault(vec![(CLASS_DROP, 1, vec![meshes(&[0x10])]), (CLASS_DROP, 6, vec![])]);
+        let base = vault(vec![
+            (CLASS_DROP, 1, vec![]),
+            (CLASS_DROP, 2, vec![]),
+            (CLASS_DROP, 3, vec![meshes(&[])]),
+            (CLASS_DROP, 4, vec![meshes(&[0])]),
+            (CLASS_DROP, 5, vec![meshes(&[0x11, 0x12])]),
+            (CLASS_DROP, 6, vec![meshes(&[0x13])]),
+        ]);
+        let db = Db {
+            dict: NameDict::new(),
+            vaults: vec![head, base],
+            unknown: BTreeMap::new(),
+            kinds: HashMap::new(),
+            routed_starts: BTreeMap::new(),
+        };
+        let set = drops_without_terrain(&db).expect("read");
+        assert_eq!(set.into_iter().collect::<Vec<_>>(), vec![2, 3, 4, 6]);
+    }
+
+    #[test]
+    fn a_drop_starts_from_the_one_start_instance_it_reaches_or_at_the_origin() {
+        use crate::locators::{
+            CLASS_DROP, CLASS_SCENE_INSTANCE, CLASS_TRACK, FIELD_DROP_SCENE_INSTANCES, FIELD_GAMEOBJECT,
+            FIELD_INSTANCE_DATA, FIELD_TERRAIN_INSTANCES, FIELD_TRACK, FIELD_TRACK_TERRAIN, MAX_START_SLOTS,
+            ORIGIN_SLOT, START_LOCATOR_OBJECT, drop_starts, drops_at_origin,
+        };
+        use ssx_formats::attrib::RefSpec;
+        const DATA: u32 = 0x83A6_7DA7;
+        const TERRAIN: u32 = 0xD474_57E3;
+        const COLLECTION: u32 = 0xF1BA_5239;
+        let field = |key: u32, values: Vec<Value>| Field {
+            key,
+            type_hash: 0,
+            source: FieldSource::OutOfLine,
+            data: FieldData::Array(values),
+        };
+        let r = |class: u32, collection: u32| Value::Ref(RefSpec { class, collection });
+        let record = |z: f32| {
+            let mut bytes = Vec::new();
+            for w in [1.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, z, 1.0, 1.0, 0.0, 0.0, 0.0] {
+                bytes.extend(w.to_be_bytes());
+            }
+            Value::Raw { bytes, pointers: Vec::new() }
+        };
+        let instance = |key: u32, object: u32| {
+            (
+                CLASS_SCENE_INSTANCE,
+                key,
+                vec![
+                    field(FIELD_GAMEOBJECT, vec![r(0, object)]),
+                    field(FIELD_INSTANCE_DATA, vec![r(DATA, key + 0x100)]),
+                ],
+            )
+        };
+        let data = |key: u32, n: usize| {
+            (DATA, key + 0x100, vec![field(FIELD_INSTANCE_DATA, (0..n).map(|i| record(i as f32)).collect())])
+        };
+        let track = |name: &str, collection: u32| {
+            let key = fnv1(&format!("{name}_track"));
+            vec![
+                (CLASS_TRACK, key, vec![field(FIELD_TRACK_TERRAIN, vec![r(TERRAIN, key ^ 1)])]),
+                (TERRAIN, key ^ 1, vec![field(FIELD_TERRAIN_INSTANCES, vec![r(COLLECTION, collection)])]),
+            ]
+        };
+        let drop = |key: u32, name: &str, own: &[u32]| {
+            let track = Field {
+                key: FIELD_TRACK,
+                type_hash: 0,
+                source: FieldSource::Layout,
+                data: FieldData::Single(r(CLASS_TRACK, fnv1(&format!("{name}_track")))),
+            };
+            let own = field(FIELD_DROP_SCENE_INSTANCES, own.iter().map(|&k| r(CLASS_SCENE_INSTANCE, k)).collect());
+            (CLASS_DROP, key, vec![track, own])
+        };
+        let mut cols = Vec::new();
+        cols.extend(track("own", 0x50));
+        cols.extend(track("trk", 0x51));
+        cols.extend(track("bare", 0x52));
+        cols.extend(track("both", 0x53));
+        cols.extend(track("long", 0x54));
+        cols.push((COLLECTION, 0x54, vec![]));
+        cols.push((COLLECTION, 0x50, vec![field(FIELD_DROP_SCENE_INSTANCES, vec![r(CLASS_SCENE_INSTANCE, 0x21)])]));
+        cols.push((COLLECTION, 0x51, vec![field(FIELD_DROP_SCENE_INSTANCES, vec![r(CLASS_SCENE_INSTANCE, 0x22)])]));
+        cols.push((COLLECTION, 0x52, vec![field(FIELD_DROP_SCENE_INSTANCES, vec![r(CLASS_SCENE_INSTANCE, 0x21)])]));
+        cols.push((COLLECTION, 0x53, vec![field(FIELD_DROP_SCENE_INSTANCES, vec![r(CLASS_SCENE_INSTANCE, 0x22)])]));
+        cols.extend([instance(0x20, START_LOCATOR_OBJECT), data(0x20, 2)]);
+        cols.extend([instance(0x21, 0x9297_7821), data(0x21, 1)]);
+        cols.extend([instance(0x22, START_LOCATOR_OBJECT), data(0x22, 5)]);
+        cols.extend([instance(0x23, START_LOCATOR_OBJECT), data(0x23, MAX_START_SLOTS + 1)]);
+        cols.extend([
+            drop(1, "own", &[0x21, 0x20]),
+            drop(2, "trk", &[]),
+            drop(3, "bare", &[]),
+            drop(4, "both", &[0x20]),
+        ]);
+        cols.push(drop(5, "long", &[0x23]));
+        let db = Db {
+            dict: NameDict::new(),
+            vaults: vec![vault(cols.clone())],
+            unknown: BTreeMap::new(),
+            kinds: HashMap::new(),
+            routed_starts: BTreeMap::new(),
+        };
+        let zs = |track: &str| -> Vec<f32> {
+            drop_starts(&db, track).expect("read")[0].slots.iter().map(|p| p.position[2]).collect()
+        };
+        assert_eq!(zs("own"), vec![0.0, 1.0]);
+        assert_eq!(zs("trk"), vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+        let bare = drop_starts(&db, "bare").expect("read");
+        assert_eq!((bare.len(), bare[0].drop_key, &bare[0].slots), (1, 3, &vec![ORIGIN_SLOT]));
+        assert_eq!(drops_at_origin(&db, "bare").expect("read").into_iter().collect::<Vec<_>>(), vec![3]);
+        assert!(drops_at_origin(&db, "trk").expect("read").is_empty());
+        assert!(drop_starts(&db, "both").is_err());
+        assert!(drop_starts(&db, "long").is_err());
+        let p = crate::placement::Placement { position: [1.0, 2.0, 3.0], ..ORIGIN_SLOT };
+        let routed = Db {
+            dict: NameDict::new(),
+            vaults: vec![vault(cols)],
+            unknown: BTreeMap::new(),
+            kinds: HashMap::new(),
+            routed_starts: BTreeMap::from([(3, p), (2, p)]),
+        };
+        assert_eq!(drop_starts(&routed, "bare").expect("read")[0].slots, vec![p]);
+        assert_eq!(drop_starts(&routed, "trk").expect("read")[0].slots.len(), 5);
+        assert_eq!(drops_at_origin(&routed, "bare").expect("read").into_iter().collect::<Vec<_>>(), vec![3]);
+    }
+
+    #[test]
+    fn a_routed_drop_field_lands_on_the_first_vault_holding_the_drop() {
+        use crate::locators::{CLASS_DROP, CLASS_MESHSUBD, FIELD_DROP_MESHES};
+        use ssx_formats::attrib::RefSpec;
+        let meshes = |keys: &[u32]| Field {
+            key: FIELD_DROP_MESHES,
+            type_hash: 0,
+            source: FieldSource::OutOfLine,
+            data: FieldData::Array(
+                keys.iter().map(|&k| Value::Ref(RefSpec { class: CLASS_MESHSUBD, collection: k })).collect(),
+            ),
+        };
+        let mut vaults = [
+            vault(vec![(CLASS_DROP, 7, vec![meshes(&[1])])]),
+            vault(vec![(CLASS_DROP, 7, vec![meshes(&[1])]), (CLASS_DROP, 8, vec![])]),
+        ];
+        let routed = Routed {
+            generation: 1,
+            drop_fields: BTreeMap::from([(7, vec![meshes(&[2, 3])]), (8, vec![meshes(&[4])]), (9, vec![meshes(&[5])])]),
+            starts: BTreeMap::new(),
+            records: BTreeMap::new(),
+        };
+        apply_routed(&mut vaults, &routed);
+        let of = |v: usize, key: u32| vaults[v].decoded[vaults[v].local[&(CLASS_DROP, key)]].fields.clone();
+        assert_eq!(of(0, 7), vec![meshes(&[2, 3])]);
+        assert_eq!(of(1, 7), vec![meshes(&[1])]);
+        assert_eq!(of(1, 8), vec![meshes(&[4])]);
+        assert!(vaults.iter().all(|v| !v.local.contains_key(&(CLASS_DROP, 9))));
+    }
+    #[test]
+    fn routed_records_land_on_the_first_collection_and_nothing_else_moves() {
+        const CLASS: u32 = 0x479D_9D89;
+        let text = |key: u32, s: &str| Field {
+            key,
+            type_hash: 0x1111_2222,
+            source: FieldSource::OutOfLine,
+            data: FieldData::Single(Value::Text(Some(s.into()))),
+        };
+        let cols_of = |v: &Loaded| v.cols.clone();
+        let mut vaults = [
+            vault(vec![(CLASS, 7, vec![text(1, "disc"), text(2, "kept")])]),
+            vault(vec![(CLASS, 7, vec![text(1, "second")]), (CLASS, 8, vec![])]),
+        ];
+        let before: Vec<Vec<DecodedCollection>> = vaults.iter().map(|v| v.decoded.clone()).collect();
+        let none = Routed::default();
+        apply_routed(&mut vaults, &none);
+        let (cols, mut decoded) = (cols_of(&vaults[0]), vaults[0].decoded.clone());
+        route_records(&none, &cols, &mut decoded);
+        route_decoded(Path::new("/nonexistent-modrecords1"), &cols, &mut decoded);
+        let same = |a: &[DecodedCollection], b: &[DecodedCollection]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(x, y)| x.fields == y.fields && x.pointer_slots == y.pointer_slots)
+        };
+        assert!(same(&decoded, &before[0]));
+        assert!(vaults.iter().zip(&before).all(|(v, b)| same(&v.decoded, b)));
+        let routed = Routed {
+            records: BTreeMap::from([((CLASS, 7), vec![text(1, "mod"), text(3, "added")]), ((CLASS, 9), vec![])]),
+            ..Routed::default()
+        };
+        apply_routed(&mut vaults, &routed);
+        let of = |v: &Loaded, key: u32| v.decoded[v.local[&(CLASS, key)]].fields.clone();
+        assert_eq!(of(&vaults[0], 7), vec![text(1, "mod"), text(2, "kept"), text(3, "added")]);
+        assert_eq!(of(&vaults[1], 7), vec![text(1, "second")]);
+        assert!(of(&vaults[1], 8).is_empty());
+        route_records(&routed, &cols, &mut decoded);
+        assert_eq!(decoded[0].fields, vec![text(1, "mod"), text(2, "kept"), text(3, "added")]);
     }
 }

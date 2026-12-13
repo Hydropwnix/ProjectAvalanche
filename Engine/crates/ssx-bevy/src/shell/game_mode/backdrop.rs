@@ -19,7 +19,7 @@ enum State {
     Idle(Option<u64>),
     Deciding { generation: u64, rx: Mutex<Receiver<Decided>> },
     Playing { generation: u64, movie: LoopingMovie },
-    Still { generation: u64, image: Handle<Image> },
+    Still { generation: u64, image: Handle<Image>, source: String },
 }
 
 pub(super) struct BackdropMovie {
@@ -76,7 +76,7 @@ impl BackdropMovie {
                                 texture.width(),
                                 texture.height()
                             );
-                            self.state = State::Still { generation, image: image.clone() };
+                            self.state = State::Still { generation, image: image.clone(), source };
                             Some(image)
                         }
                         Err(why) => {
@@ -118,6 +118,14 @@ impl BackdropMovie {
                 }
                 None
             }
+        }
+    }
+
+    pub(super) fn source(&self) -> Option<&str> {
+        match &self.state {
+            State::Playing { movie, .. } => Some(movie.source()),
+            State::Still { source, .. } => Some(source),
+            _ => None,
         }
     }
 

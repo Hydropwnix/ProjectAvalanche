@@ -50,6 +50,10 @@ pub struct Recording {
 }
 
 impl Recording {
+    pub fn fixed_clock(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| v.clock == Clock::Fixed)
+    }
+
     pub fn from_options(
         video: Option<PathBuf>,
         fps: u32,

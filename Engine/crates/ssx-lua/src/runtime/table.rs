@@ -283,6 +283,14 @@ impl Table {
         self.resize(nasize, nh);
     }
 
+    pub fn bytes(&self) -> usize {
+        Self::bytes_for(self.array.len(), self.node.len())
+    }
+
+    pub fn bytes_for(narray: usize, nnode: usize) -> usize {
+        64usize.saturating_add(narray.saturating_mul(16)).saturating_add(nnode.saturating_mul(40))
+    }
+
     pub fn array_len(&self) -> usize {
         self.array.len()
     }

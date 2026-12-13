@@ -51,8 +51,24 @@ impl DiscTuning {
 
     pub fn schema_of(&self, id: &ContentId) -> Option<RecordSchema> {
         let obj = self.object(id)?;
-        let class = class_of(&obj.type_desc(&self.stream.schema).name);
-        Some(record_schema(&self.stream.schema, obj, &self.ranges, class))
+        let schema = record_schema(&self.stream.schema, obj, &self.ranges, self.class(id)?);
+        match self.preset(id) {
+            Some(p) => Some(p.schema(schema)),
+            None => Some(schema),
+        }
+    }
+
+    pub fn class(&self, id: &ContentId) -> Option<Class> {
+        let obj = self.object(id)?;
+        Some(match self.preset(id) {
+            Some(p) => p.record_class(),
+            None => class_of(&obj.type_desc(&self.stream.schema).name),
+        })
+    }
+
+    pub fn preset(&self, id: &ContentId) -> Option<&'static super::camera::Preset> {
+        let obj = self.object(id).filter(|_| id.kind() == Kind::Camera)?;
+        super::camera::Preset::of(&obj.type_desc(&self.stream.schema).name, obj.name(&self.stream.schema)?)
     }
 
     pub fn guid_class(&self, g: &[u8; 16]) -> Option<String> {
@@ -132,10 +148,15 @@ impl DiscTuning {
         reader: Option<BundleReader>,
     ) -> (Vec<Candidate>, Vec<(ContentId, String)>) {
         let mut refused = Vec::new();
-        let Some(reader) = reader else { return (records, refused) };
         if records.is_empty() {
             return (records, refused);
         }
+        let reader = |s: &Stream| -> Result<(), String> {
+            if let Some(r) = reader {
+                r(s)?;
+            }
+            super::camera::CameraPresets::check(s)
+        };
         let mut stream = self.stream.clone();
         for x in &records {
             if let Some(a) = stream.assets.get_mut(x.index) {
@@ -213,18 +234,22 @@ pub struct TuningCache {
 
 pub type Applied = Vec<(usize, Object)>;
 
-pub const KINDS: [Kind; 2] = [Kind::Tuning, Kind::Scoring];
+pub const KINDS: [Kind; 3] = [Kind::Tuning, Kind::Scoring, Kind::Camera];
 
 pub fn anim_all(big_root: &Path) -> Result<Stream> {
     let path = big_root.join(BUNDLE);
     let data = ssx_rules::read::read_file(&path)?;
     let mut stream = Stream::parse(&data).with_context(|| format!("parsing {}", path.display()))?;
     let content = GameContent::of(big_root);
-    if KINDS.iter().any(|&k| content.packages_provide(k)) {
-        for (i, obj) in content.tuning_records().iter() {
-            if let Some(a) = stream.assets.get_mut(*i) {
-                a.object = obj.clone();
-            }
+    for k in KINDS {
+        ssx_content::reads::note_kind(k);
+    }
+    let applied = ssx_content::reads::paused(|| {
+        KINDS.iter().any(|&k| content.packages_provide(k)).then(|| content.tuning_records())
+    });
+    for (i, obj) in applied.iter().flat_map(|a| a.iter()) {
+        if let Some(a) = stream.assets.get_mut(*i) {
+            a.object = obj.clone();
         }
     }
     Ok(stream)
@@ -316,8 +341,7 @@ impl GameContent {
                 self.notice(format!("content: {id}: the bundle has no such asset (tuning is changed, not added)"));
                 continue;
             };
-            let class =
-                disc.object(&id).map_or(Class::Simulation, |o| class_of(&o.type_desc(&disc.stream.schema).name));
+            let class = disc.class(&id).unwrap_or(Class::Simulation);
             let routed = disc.record(&id).and_then(|t| self.record_for(&id, t, class));
             match routed.and_then(|(table, source, layer)| disc.applied(&id, &table).map(|o| (o, table, source, layer)))
             {

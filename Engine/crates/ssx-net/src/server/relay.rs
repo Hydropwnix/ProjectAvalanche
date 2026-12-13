@@ -16,6 +16,7 @@ use crate::limits::{MAX_POSES_PER_SECOND, POSE_BURST, POSE_TICK_WINDOW};
 use crate::protocol::{PoseChannel, Wire};
 
 #[derive(Component, Clone, Debug)]
+#[require(super::world::Answering)]
 pub struct RiderLink {
     rider: RiderId,
     track: RiderTrack,

@@ -396,6 +396,34 @@ fn presentation_references_follow_the_games_kinds() {
 }
 
 #[test]
+fn music_play_and_draw_are_checked() {
+    use super::{MusicDraw, MusicPlay};
+    use crate::audio::opener::Opener;
+    let with = |more: &str| format!("{RACE}{more}\n");
+    let read = |more: &str| parse_toml(with(more).as_bytes());
+    let problem = |more: &str| read(more).expect_err("refused").into_iter().map(|p| p.2).collect::<Vec<_>>().join("; ");
+    let ok = read("music = \"pack:music/song\"").unwrap();
+    assert_eq!((ok.music_play, ok.music_draw), (MusicPlay::Loop, None), "today's: the song loops");
+    for (name, rule) in [("once", Opener::Once), ("session", Opener::Session), ("day", Opener::Day)] {
+        let m =
+            read(&format!("music = \"pack:music/song\"\nmusic_play = \"{name}\"\nmusic_draw = \"TrickIt\"")).unwrap();
+        assert_eq!((m.music_play, m.music_draw), (MusicPlay::Opener(rule), Some(MusicDraw::TrickIt)));
+    }
+    for (name, draw) in [("RaceIt", MusicDraw::RaceIt), ("SurviveIt", MusicDraw::SurviveIt), ("none", MusicDraw::None)]
+    {
+        assert_eq!(read(&format!("music_draw = \"{name}\"")).unwrap().music_draw, Some(draw), "without music");
+    }
+    assert!(problem("music_play = \"once\"").contains("names no music"));
+    assert!(problem("music_play = \"loop\"").contains("names no music"));
+    assert!(problem("music = \"pack:music/song\"\nmusic_play = \"twice\"").contains("\"loop\", \"once\""));
+    assert!(problem("music_draw = \"raceit\"").contains("\"RaceIt\", \"TrickIt\""));
+    assert!(problem("music = \"pack:music/song\"\nmusic_draw = \"RaceIt\"").contains("loops for the whole ride"));
+    let looped = "music = \"pack:music/song\"\nmusic_play = \"loop\"\nmusic_draw = \"none\"";
+    assert!(problem(looped).contains("loops for the whole ride"));
+    assert!(problem("music_play = 1").contains("invalid type"), "a number is no play mode");
+}
+
+#[test]
 fn an_object_prop_takes_no_material() {
     let object = race(|g| {
         vec![g.node(

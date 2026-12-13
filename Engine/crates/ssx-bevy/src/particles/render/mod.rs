@@ -1,10 +1,13 @@
+use std::sync::Arc;
+
 use bevy::asset::embedded_asset;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::view::ExtractedView;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
-use bevy::shader::load_shader_library;
+use bevy::shader::{ShaderDefVal, load_shader_library};
 
 use crate::particles::ParticleFrame;
 use crate::render::buffers::QueuedUniform;
@@ -14,16 +17,34 @@ mod passes;
 mod pipelines;
 
 pub use passes::draw;
-use pipelines::{Tech, init_pipelines};
+use pipelines::{ParticlePipelines, TECHS, Tech, init_pipelines};
+
+pub const HOOK_ENTRY: &str = "particles/render/particles.wesl";
+
+pub fn hook_sets() -> Vec<(&'static str, Vec<ShaderDefVal>)> {
+    let mut sets: Vec<(&'static str, Vec<ShaderDefVal>)> = Vec::new();
+    for t in TECHS {
+        let defs = t.defs();
+        let key = crate::render::hooks::compose::def_key(&defs);
+        if !sets.iter().any(|(_, d)| crate::render::hooks::compose::def_key(d) == key) {
+            sets.push((HOOK_ENTRY, defs));
+        }
+    }
+    sets
+}
 
 const COLOUR_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
 const DEPTH_COPY_FORMAT: TextureFormat = TextureFormat::R32Float;
 
-pub fn build(app: &mut App) {
+pub(crate) fn embed_shaders(app: &mut App) {
     load_shader_library!(app, "particle_globals.wesl");
     embedded_asset!(app, "particles.wesl");
     embedded_asset!(app, "particles_pass.wesl");
+}
+
+pub fn build(app: &mut App) {
+    embed_shaders(app);
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<ParticleGpu>()
@@ -46,6 +67,7 @@ struct Globals {
     fog_color: Vec4,
     sizes: Vec4,
     game_proj: Vec4,
+    clock: Vec4,
 }
 
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
@@ -98,6 +120,8 @@ struct DrawCmd {
     texture: usize,
     offset: u32,
     vertices: u32,
+    hook: Option<Arc<(u64, String)>>,
+    hooked: Option<CachedRenderPipelineId>,
 }
 
 struct FrameDraw {
@@ -106,6 +130,7 @@ struct FrameDraw {
     texture: usize,
     vertices: u32,
     uniform: DrawUniform,
+    hook: Option<Arc<(u64, String)>>,
 }
 
 #[derive(Default)]
@@ -174,7 +199,7 @@ pub fn frame_draws(
         };
         let first = (d.records.start * 3) as u32;
         let uniform = draw_uniform(d, registry, first, light, bin == Bin::FullRes);
-        out.draws.push(FrameDraw { tech, bin, texture, vertices, uniform });
+        out.draws.push(FrameDraw { tech, bin, texture, vertices, uniform, hook: d.render.hook.clone() });
     }
     out.records = record_bytes(&bufs.records);
     out
@@ -201,6 +226,7 @@ struct ParticleGpu {
     cmds: Vec<DrawCmd>,
     serial: u64,
     view_prev: Option<Mat4>,
+    hooked: HashMap<(AssetId<Shader>, Tech), CachedRenderPipelineId>,
 }
 
 fn texture(device: &RenderDevice, label: &'static str, size: UVec2, format: TextureFormat, mips: u32) -> Texture {
@@ -320,6 +346,27 @@ fn draw_uniform(
     }
 }
 
+fn follow_hooks(gpu: &mut ParticleGpu, pipelines: &ParticlePipelines, cache: &PipelineCache) {
+    let mut seen: Vec<(usize, Tech, Option<CachedRenderPipelineId>)> = Vec::new();
+    for c in &mut gpu.cmds {
+        let Some(hook) = &c.hook else { continue };
+        let ptr = Arc::as_ptr(hook) as usize;
+        if let Some((.., id)) = seen.iter().find(|(p, t, _)| *p == ptr && *t == c.tech) {
+            c.hooked = *id;
+            continue;
+        }
+        let tech = c.tech;
+        let id =
+            crate::render::hooks::runtime::own_variant(Some(hook), HOOK_ENTRY, &tech.defs()).map(|(shader, defs)| {
+                *gpu.hooked
+                    .entry((shader.id(), tech))
+                    .or_insert_with(|| cache.queue_render_pipeline(pipelines.draw_descriptor(tech, &shader, defs)))
+            });
+        seen.push((ptr, tech, id));
+        c.hooked = id;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prepare(
     mut gpu: ResMut<ParticleGpu>,
@@ -327,6 +374,9 @@ fn prepare(
     views: Query<&ExtractedView, With<GamePostCamera>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    pipelines: Option<Res<ParticlePipelines>>,
+    cache: Res<PipelineCache>,
+    time: Res<Time>,
 ) {
     let Ok(v) = views.single() else { return };
     let gpu = &mut *gpu;
@@ -405,9 +455,13 @@ fn prepare(
             fog_color: l.fog_color,
             sizes,
             game_proj,
+            clock: Vec4::new(time.elapsed_secs_wrapped(), 0.0, 0.0, 0.0),
         },
     );
     if gpu.serial == frame.serial {
+        if let Some(p) = &pipelines {
+            follow_hooks(gpu, p, &cache);
+        }
         return;
     }
     gpu.serial = frame.serial;
@@ -420,7 +474,12 @@ fn prepare(
         texture: d.texture,
         offset: 0,
         vertices: d.vertices,
+        hook: d.hook.clone(),
+        hooked: None,
     }));
+    if let Some(p) = &pipelines {
+        follow_hooks(gpu, p, &cache);
+    }
     if !f.draws.is_empty() {
         match gpu.draws.get_writer(f.draws.len(), &device, &queue) {
             Some(mut writer) => {

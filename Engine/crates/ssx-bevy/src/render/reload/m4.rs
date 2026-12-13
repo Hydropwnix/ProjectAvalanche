@@ -66,7 +66,7 @@ pub(super) fn presentation(
         let start = std::time::Instant::now();
         let loaded = crate::render::lighting::load(&root, &track, &DropSelect::Index(drop)).map(|lighting| {
             let sky = crate::render::sky::load(&lighting, &root);
-            let post = crate::render::post::load(&lighting, &root, false);
+            let post = crate::render::post::load(&lighting, &root, false, crate::render::post::ColourCubes::Game);
             Presentation { lighting, sky, post, seconds: start.elapsed().as_secs_f64() }
         });
         let _ = tx.send(loaded);

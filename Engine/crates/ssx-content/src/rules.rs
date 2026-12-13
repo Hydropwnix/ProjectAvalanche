@@ -151,6 +151,14 @@ impl RuleSwitches {
         if self.credits_never_spent { 0 } else { cost }
     }
 
+    pub fn affords(&self, cost: i64, credits: i64) -> bool {
+        // PORT(choice): under `credits_never_spent` every balance check before the three spends passes (the equipment
+        // screen's money check 0x825F6FC0 for an item and a level, `Inventory_Purchase` 0x82498648,
+        // `Rider_PurchaseLevel` 0x824993D0, Explore's drop price in `Globe_SelectDrop` 0x825EC100), since nothing is
+        // taken from the bank; the console always checks `cost` against `BILL` and spends it.
+        self.credits_never_spent || cost <= credits
+    }
+
     pub fn sim_names(&self) -> Vec<&'static str> {
         RULES.iter().filter(|r| r.sim && self.is_on(r.name)).map(|r| r.name).collect()
     }

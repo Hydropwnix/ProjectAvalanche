@@ -55,13 +55,15 @@ struct FadeGpu {
     draw: bool,
 }
 
+pub(crate) fn added_shaders() -> [Shader; 1] {
+    [Shader::from_wgsl(include_str!("screen_fade.wgsl"), "ui/screen_fade.wgsl")]
+}
+
 pub(super) fn build(app: &mut App) {
     app.add_plugins((ExtractResourcePlugin::<ScreenFade>::default(), ExtractComponentPlugin::<FadeCamera>::default()))
         .init_resource::<ScreenFade>();
-    let shader = app
-        .world_mut()
-        .resource_mut::<Assets<Shader>>()
-        .add(Shader::from_wgsl(include_str!("screen_fade.wgsl"), "ui/screen_fade.wgsl"));
+    let [screen_fade] = added_shaders();
+    let shader = app.world_mut().resource_mut::<Assets<Shader>>().add(screen_fade);
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };

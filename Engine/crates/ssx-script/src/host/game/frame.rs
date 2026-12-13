@@ -1,6 +1,7 @@
 use super::markers::{MarkerView, hit};
+use super::state::Engaged;
 use super::{DrawList, GameFrame, Orders, RideEvent, SoundOrder};
-use crate::host::call::{Dispatch, Errors, call_function, dispatch, enter};
+use crate::host::call::{Dispatch, Errors, call_function, dispatch, dispatch_from, enter};
 use crate::host::elements::{Creator, ROOT};
 use crate::host::{ScriptHost, Side, ops};
 use crate::value::{ElementId, NetValue};
@@ -37,6 +38,13 @@ fn session_rider(w: &crate::host::world::World, key: u64) -> Option<ElementId> {
     w.game.session.get(&n).map(|(r, _)| *r)
 }
 
+fn in_front(drawn: Vec<(String, super::Draw)>, front: Option<&str>) -> Vec<(String, super::Draw)> {
+    let Some(front) = front else { return drawn };
+    let (top, mut rest): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|(p, _)| p == front);
+    rest.extend(top);
+    rest
+}
+
 impl ScriptHost {
     pub fn frame(&self, mut f: GameFrame) -> Result<FrameReport, String> {
         if self.shared.side != Side::Client {
@@ -44,7 +52,11 @@ impl ScriptHost {
         }
         let events = std::mem::take(&mut f.events);
         let mut keys = std::mem::take(&mut f.keys);
-        keys.retain(|k| super::keys::bindable(k.key).is_some());
+        let riding = f.menu_keys.riding;
+        keys.retain(|k| {
+            super::keys::bindable_at(k.key, crate::api::API_LEVEL).is_some()
+                && !(riding && k.down && super::keys::ride_reads(k.key))
+        });
         let actions = std::mem::take(&mut f.actions.events);
         let typing = f.typing;
         let now = f.now;
@@ -53,9 +65,19 @@ impl ScriptHost {
         let local_rider;
         let state_change;
         let song_end;
+        let trick;
+        let placed_events;
         {
             let mut w = self.shared.lock();
             generation_before = w.game.markers.generation;
+            w.game.reads.new_frame();
+            let menu = f.menu_keys;
+            let l2 = &mut w.game.level2;
+            if menu.released != l2.menu_frame.released || !menu.open {
+                l2.menu_keys.clear();
+            }
+            l2.menu_frame = menu;
+            l2.engaged = Engaged::None;
             let level = f.level.as_ref().map(|l| l.id);
             if w.game.markers.level != level {
                 let old: Vec<ElementId> = w
@@ -148,6 +170,13 @@ impl ScriptHost {
                 w.game.last_position = None;
             }
             w.game.frame = f;
+            let hud = w.game.frame.hud.clone();
+            trick = w.game.reads.trick_changed(hud.as_deref());
+            let placed = w.game.frame.placed.clone();
+            let p = &mut w.game.places;
+            let mut closed = p.level(level);
+            closed.extend(p.hints_closed(&placed));
+            placed_events = (closed, p.movies_over(&placed));
             w.game.bound = Some(self.shared.limits.game.frame_bound);
             let shell = w.game.frame.shell.clone();
             state_change = match w.game.level2.last_shell.replace(shell.clone()) {
@@ -165,6 +194,8 @@ impl ScriptHost {
         if !typing {
             for k in &keys {
                 let state = if k.down { "down" } else { "up" };
+                let engaged = if k.down && super::keys::engages(k.key) { Engaged::Every } else { Engaged::None };
+                self.shared.lock().game.level2.engaged = engaged;
                 let binds: Vec<_> = {
                     let w = self.shared.lock();
                     w.game
@@ -184,15 +215,21 @@ impl ScriptHost {
                         call_function(vm, &cb.key, None, &args)
                     });
                 }
-                self.raise_engine("onClientKey", ROOT, &[s(k.key), NetValue::Bool(k.down)]);
+                let level = super::keys::level_of(k.key).unwrap_or(crate::api::API_LEVEL);
+                self.raise_engine_from("onClientKey", ROOT, &[s(k.key), NetValue::Bool(k.down)], level);
             }
+            self.shared.lock().game.level2.engaged = Engaged::None;
         }
         for a in &actions {
             let Some(root) = self.shared.lock().running(&a.package).map(|p| p.root) else { continue };
             let args = [s(&a.action), NetValue::Bool(a.down)];
             let d =
                 Dispatch { name: "onClientAction", source: root, args: &args, only: Some(&a.package), client: None };
+            if a.down && a.engages {
+                self.shared.lock().game.level2.engaged = Engaged::Package(a.package.clone());
+            }
             let _ = dispatch(&self.shared, &d);
+            self.shared.lock().game.level2.engaged = Engaged::None;
             self.settle();
         }
         if let Some((new, old)) = state_change {
@@ -210,6 +247,7 @@ impl ScriptHost {
             self.settle();
         }
         self.career_results();
+        self.placed_events(placed_events);
         if let Some(rider) = local_rider {
             for e in &events {
                 match e {
@@ -221,7 +259,28 @@ impl ScriptHost {
                     RideEvent::Trick { name, points } => {
                         self.raise_engine("onClientTrick", rider, &[s(name), NetValue::Number(*points)])
                     }
+                    RideEvent::ComboEnd { success, trick_points, bonus_points, total_points, combo } => {
+                        let n = |v: f64| NetValue::Number(if v.is_finite() { v.clamp(-1.0e12, 1.0e12) } else { 0.0 });
+                        let args = [
+                            NetValue::Bool(*success),
+                            n(*trick_points),
+                            n(*bonus_points),
+                            n(*total_points),
+                            NetValue::Number(f64::from((*combo).min(1 << 20))),
+                        ];
+                        self.raise_engine_from("onClientComboEnd", rider, &args, 2);
+                    }
                 }
+            }
+            if let Some(t) = &trick {
+                let name = crate::env::cap(&t.name, 128);
+                let args = [
+                    s(&name),
+                    NetValue::Number(t.tier as f64),
+                    NetValue::Number(t.points),
+                    NetValue::Number(t.combo as f64),
+                ];
+                self.raise_engine_from("onClientTrickUpdate", rider, &args, 2);
             }
             for (marker, forward) in &hits {
                 self.raise_engine("onClientMarkerHit", *marker, &[NetValue::Element(rider), NetValue::Bool(*forward)]);
@@ -232,20 +291,44 @@ impl ScriptHost {
         self.raise_engine("onClientRender", ROOT, &[]);
         self.ui_step();
         self.screen_step();
-        let mut drawn = self.shared.lock().game.drawing.take().map(|d| d.items).unwrap_or_default();
-        if let Some(front) = self.shared.lock().game.front.clone() {
-            let (top, rest): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|(p, _)| *p == front);
-            drawn = rest;
-            drawn.extend(top);
-        }
-        self.shared.lock().game.bound = None;
+        let drawn = {
+            let mut w = self.shared.lock();
+            w.game.bound = None;
+            let drawn = w.game.drawing.take().map(|d| d.items).unwrap_or_default();
+            in_front(drawn, w.game.level2.front.as_deref())
+        };
         self.tick(now);
         let mut w = self.shared.lock();
         let mut orders = std::mem::take(&mut w.game.orders);
         orders.draws = Some(drawn);
         orders.views = Some(w.game.views.sync());
+        orders.placed = Some(w.game.places.sync());
+        orders.hide_song_card = !w.game.level2.song_card.is_empty();
+        let gone: Vec<String> = w.game.level2.menu_keys.iter().filter(|p| w.running(p).is_none()).cloned().collect();
+        for p in gone {
+            w.game.level2.menu_keys.remove(&p);
+        }
+        let l2 = &w.game.level2;
+        orders.menu_keys = (!l2.menu_keys.is_empty()).then_some(l2.menu_frame.released);
         let markers = (w.game.markers.generation != generation_before).then(|| w.game.markers.list());
         Ok(FrameReport { orders, markers, skipped: w.game.skipped })
+    }
+
+    fn placed_events(&self, (closed, over): super::place::PlacedEvents) {
+        use crate::host::call::{Dispatch, dispatch};
+        let raise = |package: &str, name: &'static str, args: &[NetValue]| {
+            let Some(root) = self.shared.lock().running(package).map(|p| p.root) else { return };
+            let d = Dispatch { name, source: root, args, only: Some(package), client: None };
+            let _ = dispatch(&self.shared, &d);
+            self.settle();
+        };
+        for (package, id) in closed {
+            raise(&package, "onClientHintClosed", &[NetValue::Number(id as f64)]);
+        }
+        for (package, id, why) in over {
+            let reason = why.map_or(NetValue::Nil, |w| s(&crate::env::cap(&w, 256)));
+            raise(&package, "onClientMovieEnd", &[NetValue::Number(id as f64), reason]);
+        }
     }
 
     fn over_frame_bound(&self) -> bool {
@@ -254,8 +337,12 @@ impl ScriptHost {
     }
 
     pub(crate) fn raise_engine(&self, name: &'static str, source: ElementId, args: &[NetValue]) {
+        self.raise_engine_from(name, source, args, 1);
+    }
+
+    pub(crate) fn raise_engine_from(&self, name: &'static str, source: ElementId, args: &[NetValue], api: u32) {
         let d = Dispatch { name, source, args, only: None, client: None };
-        let _ = dispatch(&self.shared, &d);
+        let _ = dispatch_from(&self.shared, &d, api);
         self.settle();
     }
 }

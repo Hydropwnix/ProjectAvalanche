@@ -95,11 +95,14 @@ pub fn load(big_root: &Path, track: &str) -> Result<GeotagAssets> {
     let (schemas, _) = crate::avalanche_entities::batches(big_root, &[]).context("the schemas batch")?;
     let path = big_root.join(SCRIPTS_DIR).join(CONTROLLERS_SCRIPT);
     let src = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-    let graph = ssx_lua::game::graph::run_batch(
-        ssx_lua::game::Binder::StateSets,
-        &[(CONTROLLERS_SCRIPT.to_string(), src)],
-        None,
+    let script = crate::content::script_overrides::common_script(
+        big_root,
+        true,
+        &format!("scripts/{CONTROLLERS_SCRIPT}"),
+        CONTROLLERS_SCRIPT,
+        Arc::from(src),
     );
+    let graph = crate::content::script_overrides::run_scripts(ssx_lua::game::Binder::StateSets, &[script]);
     let mut controller = geotag_controller(Arc::new(StateSets::from_graph(&graph)))?;
     let mut tiers = Vec::new();
     for (i, s) in OFFLINE_SCHEMAS.iter().enumerate() {

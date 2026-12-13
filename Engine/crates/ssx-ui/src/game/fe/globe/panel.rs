@@ -4,6 +4,7 @@ use ssx_assets::career::profile::DropState;
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{FeEnv, FrontEnd};
+use crate::game::plain::Plain;
 use crate::game::values::{DropPanel, UiValue};
 
 pub const DROP_PANEL: u16 = 0xB8;
@@ -153,9 +154,12 @@ pub fn write_cost(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
 }
 
 pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
-    let o = Value::Object(cx.new_object());
-    let s = |t: &str| Value::str(t);
-    let n = |v: i32| Value::Number(f64::from(v));
+    plain(p).to_value(cx)
+}
+
+pub fn plain(p: &DropPanel) -> Plain {
+    let s = |t: &str| Plain::str(t);
+    let n = Plain::int;
     let warning = match p.warning {
         1 => "avalanche1",
         2 => "avalanche2",
@@ -169,7 +173,7 @@ pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
         2 => "night",
         _ => "",
     };
-    for (k, v) in [
+    Plain::Record(vec![
         ("strDropName", s(&p.drop_name)),
         ("strPeakName", s(&p.peak_name)),
         ("strIcon", s(&p.icon)),
@@ -186,11 +190,11 @@ pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
         ("iDropCost", n(p.cost)),
         ("eEventType", n(p.event_type_raw)),
         ("ePanelType", n(p.panel_type)),
-        ("bIsCustomSeed", Value::Bool(p.custom_seed)),
+        ("bIsCustomSeed", Plain::Bool(p.custom_seed)),
         ("strCustomEventsTitle", s(&p.custom_events_title)),
         ("strNumActiveCustomEvents", s(&p.active_custom_events)),
         ("strDropCost", s(&p.cost_text)),
-        ("bIsGearRestricted", Value::Bool(p.gear_restricted)),
+        ("bIsGearRestricted", Plain::Bool(p.gear_restricted)),
         ("iRestrictionLevel", n(p.restriction_level)),
         ("iNumRestrictions", n(p.restrictions)),
         ("strRestriction0", s(&p.restriction0)),
@@ -198,13 +202,10 @@ pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
         ("strMaxGear", s(&p.max_gear)),
         ("strLevel", s(&p.level)),
         ("eAnimType", n(p.anim_type)),
-        ("bHasWarning", Value::Bool(p.warning != 0)),
+        ("bHasWarning", Plain::Bool(p.warning != 0)),
         ("strWarning", s(warning)),
         ("strTime", s(time)),
-    ] {
-        let _ = cx.set_member(&o, k, v);
-    }
-    o
+    ])
 }
 
 #[cfg(test)]

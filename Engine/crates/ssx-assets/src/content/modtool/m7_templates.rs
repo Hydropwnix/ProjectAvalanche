@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-const CLIENT_DEFS: &str = include_str!("../../../../ssx-script/defs/ssx-api1-client.d.luau");
+const CLIENT_DEFS: &str = include_str!("../../../../ssx-script/defs/ssx-api2-client-view.d.luau");
 
 fn manifest(name: &str) -> String {
     format!(
@@ -15,10 +15,18 @@ version = "0.1.0"
 title = "{name}"
 authors = []
 description = "A gate course laid ahead of the rider, timed on the HUD"
-# The game's API level the scripts need (the definitions in types/ are this level's).
-api = 1
+# The game's API level the scripts need (the definitions in types/ are this level's and the declaration's below).
+api = 2
 type = "script"
 priority = 0
+
+# The gates are the package's own markers, drawn unlit through the dark and a whiteout: they can show the course where
+# the game hides it, so they need the view declaration. The player is told of it, a result ridden with the package is
+# recorded as a modded one, and a server grants it only where its client_mods policy is "any" (elsewhere the course
+# stays empty).
+# Every declaration: https://github.com/MnkyArts/ProjectAvalanche/wiki/Mod-Permissions
+[permissions]
+view = true
 
 # The package's own marker: a gate, its look and the sound it plays when passed (markers/gate.toml).
 [add]
@@ -53,7 +61,7 @@ pulse_period = 1.0
 fn main_luau(name: &str) -> String {
     format!(
         r#"-- A gate course laid ahead of the rider as it rides (lib/course.luau), timed on the HUD; each scored trick with its
--- points, a big trick and a big landing in the HUD's message. The API: types/ssx-api1-client.d.luau (luau-lsp),
+-- points, a big trick and a big landing in the HUD's message. The API: types/ssx-api2-client.d.luau (luau-lsp),
 -- https://github.com/MnkyArts/ProjectAvalanche/wiki/Client-Script-API. draw.text draws in the game's font (a character it lacks shows as ?).
 local course = require("lib/course")
 
@@ -108,8 +116,10 @@ end)
     )
 }
 
-const COURSE_LUAU: &str = r#"-- The course: the next gate 50 m ahead of the rider along its line, on the ground, placed while the rider rides
--- (not in the air); a gate passed, or left more than 25 m behind, gives way to the next, until the course is done.
+const COURSE_LUAU: &str = r#"-- The course: the next gate 50 m ahead of the rider along its line, where the rider's own slope carries it, placed
+-- while the rider rides (not in the air); a gate passed, or left more than 25 m behind, gives way to the next, until
+-- the course is done. Without the view declaration granted (a server whose client_mods policy is not "any") the
+-- package has no markers and the course stays empty.
 local M = {}
 
 local AHEAD = 50
@@ -122,7 +132,7 @@ end
 
 local function place(c, s)
     local v = s.velocity
-    if not v then
+    if not v or not createMarker then
         return
     end
     local len = math.sqrt(v.x * v.x + v.z * v.z)
@@ -131,7 +141,8 @@ local function place(c, s)
     end
     local dx, dz = v.x / len, v.z / len
     local x, z = s.position.x + dx * AHEAD, s.position.z + dz * AHEAD
-    local y = getGroundHeight(x, z) or s.position.y
+    -- the rider's slope: its velocity's rise over its run, carried 50 m on
+    local y = s.position.y + v.y / len * AHEAD
     c.current = createMarker(c.marker, { x = x, y = y, z = z }, { heading = math.deg(math.atan2(dx, dz)) })
     c.at, c.dir = { x = x, z = z }, { x = dx, z = dz }
     c.placed += 1
@@ -200,12 +211,18 @@ A client script for Project Avalanche: a gate course laid ahead of the rider as 
   onClientTrick and onClientRiderLand show a trick and a big landing).
 - lib/course.luau: the course (a module the main script requires: `require("lib/course")`).
 - markers/gate.toml: the package's own gate (the port's gate shape, its colour and the sound it plays when passed).
-- types/ssx-api1-client.d.luau: the API's type definitions for your editor.
+- types/ssx-api2-client.d.luau: the level-2 client API's type definitions for your editor, with the functions the
+  view declaration opens (createMarker, setMarkerPosition, getGroundHeight, place.light, place.effect, place.model).
+
+The gates are the package's own markers, which need `[permissions] view = true` (resource.toml): they are drawn
+through the dark and a whiteout, so they could show the course where the game hides it. The player is told of the
+declaration, a result ridden with the package is recorded as a modded one, and a server grants it only where its
+client_mods policy is "any".
 
 Type checking is your editor's: the game compiles the scripts (syntax) but does not type-check them (Luau's type
 checker is not part of the game). With luau-lsp, check a script against the definitions:
 
-    luau-lsp analyze --platform=standard --definitions=@ssx=types/ssx-api1-client.d.luau client/init.luau lib/course.luau
+    luau-lsp analyze --platform=standard --definitions=@ssx=types/ssx-api2-client.d.luau client/init.luau lib/course.luau
 
 The game finds a module from the package's root (`require("lib/course")` is lib/course.luau wherever the requiring
 script is); luau-lsp finds it from the requiring file's folder, except for a file named init.luau, whose folder's
@@ -229,7 +246,7 @@ pub fn script(root: &Path, name: &str) -> Result<()> {
     std::fs::write(root.join("client/init.luau"), main_luau(name))?;
     std::fs::write(root.join("lib/course.luau"), COURSE_LUAU)?;
     std::fs::write(root.join("markers/gate.toml"), GATE_TOML)?;
-    std::fs::write(root.join("types/ssx-api1-client.d.luau"), CLIENT_DEFS)?;
+    std::fs::write(root.join("types/ssx-api2-client.d.luau"), CLIENT_DEFS)?;
     std::fs::write(root.join("README.md"), readme(name))?;
     Ok(())
 }

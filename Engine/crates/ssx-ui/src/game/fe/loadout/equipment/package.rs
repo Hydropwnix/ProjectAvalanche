@@ -118,7 +118,7 @@ pub fn add_rider_xp(fe: &mut FrontEnd, rider: u32, amount: i64, by: &str) -> Res
 
 pub fn set_rider_xp(fe: &mut FrontEnd, rider: u32, value: i64, by: &str) -> Result<i64, PackageError> {
     may_write(fe, by)?;
-    let xp = fe.profile.package_set_rider_xp(&fe.career, rider, value)?;
+    let xp = fe.profile.package_set_rider_xp(&fe.career, &fe.rules, rider, value)?;
     fe.note(format!("package: rider {rider:#010x} XP set to {xp}"));
     wrote(fe, by);
     Ok(xp)

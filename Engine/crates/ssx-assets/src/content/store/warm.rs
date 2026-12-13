@@ -17,7 +17,7 @@ fn kinds_of(sources: &[&dyn Source], wanted: &[Kind]) -> BTreeSet<Kind> {
     kinds
 }
 
-const WANTED: [Kind; 21] = [
+const WANTED: [Kind; 22] = [
     Kind::Particles,
     Kind::Sound,
     Kind::Music,
@@ -30,6 +30,7 @@ const WANTED: [Kind; 21] = [
     Kind::Movie,
     Kind::Tuning,
     Kind::Scoring,
+    Kind::Camera,
     Kind::Event,
     Kind::Drop,
     Kind::Anim,

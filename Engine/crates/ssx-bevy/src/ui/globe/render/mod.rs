@@ -1,3 +1,4 @@
+mod as_is;
 mod pipelines;
 mod prepare;
 mod upload;
@@ -27,6 +28,10 @@ const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const LDR_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
 
+pub(crate) const HOOK_ENTRY: &str = "ui/globe/render/globe.wesl";
+
+pub(crate) const GLOBE_SOURCE: &str = include_str!("globe.wesl");
+
 #[derive(Resource)]
 struct GlobeShaders {
     globe: Handle<Shader>,
@@ -38,16 +43,22 @@ struct GlobeShaders {
     waves: Handle<Shader>,
 }
 
+pub(crate) fn added_shaders() -> [Shader; 7] {
+    [
+        Shader::from_wesl(GLOBE_SOURCE, format!("embedded://ssx_bevy/{HOOK_ENTRY}")),
+        Shader::from_wgsl(include_str!("globe_post.wgsl"), "ui/globe/render/globe_post.wgsl"),
+        Shader::from_wgsl(include_str!("midground.wgsl"), "ui/globe/render/midground.wgsl"),
+        Shader::from_wgsl(include_str!("globe_backdrop.wgsl"), "ui/globe/render/globe_backdrop.wgsl"),
+        Shader::from_wgsl(include_str!("../../screen_fade.wgsl"), "ui/screen_fade.wgsl"),
+        Shader::from_wgsl(include_str!("globe_clouds.wgsl"), "ui/globe/render/globe_clouds.wgsl"),
+        Shader::from_wesl(include_str!("oceanwave.wesl"), "embedded://ssx_bevy/ui/globe/render/oceanwave.wesl"),
+    ]
+}
+
 pub(super) fn build(app: &mut App) {
+    crate::render::sky::load_wave_library(app);
     let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
-    let globe = shaders.add(Shader::from_wgsl(include_str!("globe.wgsl"), "ui/globe/render/globe.wgsl"));
-    let post = shaders.add(Shader::from_wgsl(include_str!("globe_post.wgsl"), "ui/globe/render/globe_post.wgsl"));
-    let midground = shaders.add(Shader::from_wgsl(include_str!("midground.wgsl"), "ui/globe/render/midground.wgsl"));
-    let backdrop =
-        shaders.add(Shader::from_wgsl(include_str!("globe_backdrop.wgsl"), "ui/globe/render/globe_backdrop.wgsl"));
-    let fade = shaders.add(Shader::from_wgsl(include_str!("../../screen_fade.wgsl"), "ui/screen_fade.wgsl"));
-    let clouds = shaders.add(Shader::from_wgsl(include_str!("globe_clouds.wgsl"), "ui/globe/render/globe_clouds.wgsl"));
-    let waves = shaders.add(Shader::from_wgsl(include_str!("oceanwave.wgsl"), "ui/globe/render/oceanwave.wgsl"));
+    let [globe, post, midground, backdrop, fade, clouds, waves] = added_shaders().map(|s| shaders.add(s));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
@@ -57,7 +68,10 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<HdrAdaptation>()
         .init_resource::<Dumps>()
         .add_systems(RenderStartup, init)
-        .add_systems(Render, (prepare, prepare_backdrop_movie).in_set(RenderSystems::PrepareResources))
+        .add_systems(
+            Render,
+            (pipelines::follow_hooks, prepare, prepare_backdrop_movie).in_set(RenderSystems::PrepareResources),
+        )
         .add_systems(Render, dump::write_dumps.in_set(RenderSystems::Cleanup))
         .add_systems(
             Core2d,
@@ -99,6 +113,10 @@ struct GlobeGpu {
     midground: bool,
     sky: Option<[String; 3]>,
     bloom: bool,
+    as_is: super::BackdropAsIs,
+    as_is_targets: Option<as_is::AsIsTargets>,
+    as_is_level: f32,
+    as_is_uniform: Option<Buffer>,
     dump: Option<std::path::PathBuf>,
 }
 
@@ -192,7 +210,10 @@ fn globe_pass(
         return;
     };
     let get = |id: CachedRenderPipelineId| cache.get_render_pipeline(id).cloned();
-    let (Some(earth_p), Some(halo_p), Some(quarter_p)) = (get(p.earth), get(p.halo), get(p.quarter)) else { return };
+    let hooked = |h: &Option<pipelines::HookedDraw>| h.as_ref().and_then(|h| get(h.id));
+    let (earth_p, halo_p) =
+        (hooked(&p.hooked_earth).or_else(|| get(p.earth)), hooked(&p.hooked_halo).or_else(|| get(p.halo)));
+    let (Some(earth_p), Some(halo_p), Some(quarter_p)) = (earth_p, halo_p, get(p.quarter)) else { return };
     let (Some(background_p), Some(sky_p), Some(threshold_p)) = (get(p.background), get(p.sky), get(p.threshold)) else {
         return;
     };
@@ -298,6 +319,20 @@ fn globe_pass(
             (7, lut),
         )),
     );
+    let as_is_wanted = gpu.sky.is_none() && if movie.is_some() { gpu.as_is.slot } else { gpu.as_is.texture };
+    let as_is =
+        gpu.as_is_targets.as_ref().zip(gpu.as_is_uniform.as_ref()).filter(|_| as_is_wanted).and_then(|(a, u)| {
+            let inputs = as_is::Inputs {
+                hdr: &t.hdr_view,
+                ldr_aa: &t.ldr_aa_view,
+                bloom: &t.bloom_a_view,
+                lut,
+                post_uniform: pu,
+                level_uniform: u,
+                clamp_linear: &p.clamp_linear,
+            };
+            as_is::ready(&device, &cache, &p.as_is, target.main_texture_format(), a, &inputs).map(|r| (r, a))
+        });
     let cloud_layout = cache.get_bind_group_layout(&p.cloud_layout);
     let cloud_groups: Vec<(BindGroup, u32)> = match gpu.cloud_texture.as_ref() {
         Some(ct) => gpu
@@ -403,13 +438,22 @@ fn globe_pass(
             dumps.texture(&device, encoder, d, name, tex, size, format);
         }
     };
-    full_screen(encoder, "ssx_globe_backdrop", &t.hdr_view, backdrop_p, &backdrop_group);
+    match &as_is {
+        None => full_screen(encoder, "ssx_globe_backdrop", &t.hdr_view, backdrop_p, &backdrop_group),
+        Some((_, a)) => {
+            full_screen(encoder, "ssx_globe_as_is_picture", &a.picture_view, backdrop_p, &backdrop_group);
+            as_is::clear(encoder, "ssx_globe_as_is_black", &t.hdr_view, [0.0, 0.0, 0.0, 1.0]);
+            let s = gpu.as_is_level;
+            as_is::clear(encoder, "ssx_globe_as_is_level", &a.white_view, [s, s, s, 1.0]);
+            grab(encoder, "as_is_picture", &a.picture, t.size, HDR_FORMAT);
+        }
+    }
     grab(encoder, "backdrop", &t.hdr, t.size, HDR_FORMAT);
-    {
-        let a = attachment(&t.hdr_view, false);
-        let mut desc = color_desc("ssx_globe_midground", &a);
+    let midground = |encoder: &mut CommandEncoder, label: &'static str, colour: &TextureView, depth: &TextureView| {
+        let a = attachment(colour, false);
+        let mut desc = color_desc(label, &a);
         let depth = RenderPassDepthStencilAttachment {
-            view: &t.depth_view,
+            view: depth,
             depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }),
             stencil_ops: None,
         };
@@ -427,14 +471,18 @@ fn globe_pass(
                 rp.draw_indexed(0..g.count, 0, 0..1);
             }
         }
-    }
+    };
+    midground(encoder, "ssx_globe_midground", &t.hdr_view, &t.depth_view);
     if gpu.midground {
         grab(encoder, "midground", &t.hdr, t.size, HDR_FORMAT);
     }
-    if gpu.globe {
-        copy(encoder, &t.hdr, &t.frame, t.size);
+    if let Some((_, a)) = &as_is {
+        midground(encoder, "ssx_globe_as_is_midground", &a.white_view, &a.depth_view);
+    }
+    let render_globe = |encoder: &mut CommandEncoder, hdr: &Texture, hdr_view: &TextureView| {
+        copy(encoder, hdr, &t.frame, t.size);
         {
-            let a = attachment(&t.hdr_view, false);
+            let a = attachment(hdr_view, false);
             let mut rp = encoder.begin_render_pass(&color_desc("ssx_globe_earth", &a));
             rp.set_pipeline(&earth_p);
             rp.set_bind_group(0, &earth_group, &[]);
@@ -442,9 +490,9 @@ fn globe_pass(
             rp.set_index_buffer(*earth.indices.slice(..), IndexFormat::Uint32);
             rp.draw_indexed(0..earth.count, 0, 0..1);
         }
-        copy(encoder, &t.hdr, &t.frame, t.size);
+        copy(encoder, hdr, &t.frame, t.size);
         {
-            let a = attachment(&t.hdr_view, false);
+            let a = attachment(hdr_view, false);
             let mut rp = encoder.begin_render_pass(&color_desc("ssx_globe_halo", &a));
             rp.set_pipeline(&halo_p);
             rp.set_bind_group(0, &halo_group, &[]);
@@ -453,8 +501,19 @@ fn globe_pass(
             rp.set_index_buffer(*halo.indices.slice(..), IndexFormat::Uint32);
             rp.draw_indexed(0..halo.count, 0, 0..1);
         }
+    };
+    if gpu.globe {
+        render_globe(encoder, &t.hdr, &t.hdr_view);
+        if let Some((_, a)) = &as_is {
+            render_globe(encoder, &a.white, &a.white_view);
+        }
     }
     grab(encoder, "hdr", &t.hdr, t.size, HDR_FORMAT);
+    if let Some((r, a)) = &as_is {
+        grab(encoder, "as_is_white", &a.white, t.size, HDR_FORMAT);
+        full_screen(encoder, "ssx_globe_as_is_through", &a.through_view, &r.through_p, &r.through_group);
+        grab(encoder, "as_is_through", &a.through, t.size, HDR_FORMAT);
+    }
     full_screen(encoder, "ssx_globe_quarter", &t.quarter_view, &quarter_p, &quarter_group);
     grab(encoder, "quarter", &t.quarter, q_size, HDR_FORMAT);
     if let Some(d) = dd {
@@ -481,14 +540,15 @@ fn globe_pass(
     }
     full_screen(encoder, "ssx_globe_tonemap", &t.ldr_view, &tonemap_p, &tonemap_group);
     grab(encoder, "tonemap", &t.ldr, t.size, LDR_FORMAT);
-    if !wave_groups.is_empty()
-        && let Some(wave_p) = wave_p.as_ref()
-    {
-        grab(encoder, "depth_mg", &t.depth, t.size, DEPTH_FORMAT);
-        let a = attachment(&t.ldr_view, false);
-        let mut desc = color_desc("ssx_globe_waves", &a);
+    let waves = |encoder: &mut CommandEncoder,
+                 label: &'static str,
+                 colour: &TextureView,
+                 depth: &TextureView,
+                 wave_p: &RenderPipeline| {
+        let a = attachment(colour, false);
+        let mut desc = color_desc(label, &a);
         desc.depth_stencil_attachment = Some(RenderPassDepthStencilAttachment {
-            view: &t.depth_view,
+            view: depth,
             depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
             stencil_ops: None,
         });
@@ -504,8 +564,18 @@ fn globe_pass(
             rp.set_index_buffer(*g.indices.slice(..), IndexFormat::Uint32);
             rp.draw_indexed(0..g.count, 0, 0..1);
         }
-        drop(rp);
+    };
+    if !wave_groups.is_empty()
+        && let Some(wave_p) = wave_p.as_ref()
+    {
+        grab(encoder, "depth_mg", &t.depth, t.size, DEPTH_FORMAT);
+        waves(encoder, "ssx_globe_waves", &t.ldr_view, &t.depth_view, wave_p);
         grab(encoder, "waves", &t.ldr, t.size, LDR_FORMAT);
+        if let Some((r, a)) = &as_is
+            && let Some(through_p) = r.wave_p.as_ref()
+        {
+            waves(encoder, "ssx_globe_as_is_waves", &a.through_view, &a.depth_view, through_p);
+        }
     }
     if !cloud_groups.is_empty()
         && let (Some(cloud_p), Some(filter_p), Some(comp_p)) = (cloud_p, filter_p, comp_p)
@@ -534,6 +604,12 @@ fn globe_pass(
         grab(encoder, "clouds_half", &t.half_colour, h_size, LDR_FORMAT);
         full_screen(encoder, "ssx_globe_cloud_composite", &t.ldr_view, &comp_p, comp_group);
         grab(encoder, "clouds", &t.ldr, t.size, LDR_FORMAT);
+        if let Some((r, a)) = &as_is
+            && let Some(through_p) = r.cloud_p.as_ref()
+        {
+            full_screen(encoder, "ssx_globe_as_is_clouds", &a.through_view, through_p, comp_group);
+            grab(encoder, "as_is_through_clouds", &a.through, t.size, HDR_FORMAT);
+        }
     }
     full_screen(encoder, "ssx_globe_fxaa", &t.ldr_aa_view, &fxaa_p, &fxaa_group);
     grab(encoder, "fxaa", &t.ldr_aa, t.size, LDR_FORMAT);
@@ -543,13 +619,17 @@ fn globe_pass(
         full_screen(encoder, "ssx_globe_blur_v", &t.bloom_a_view, &blur_v_p, &blur_v_group);
         grab(encoder, "blur_v", &t.bloom_a, q_size, LDR_FORMAT);
     }
-    full_screen(encoder, "ssx_globe_composite", post.destination, &composite_p, &composite_group);
+    let (final_p, final_group) = match &as_is {
+        Some((r, _)) => (&r.composite_p, &r.composite_group),
+        None => (&composite_p, &composite_group),
+    };
+    full_screen(encoder, "ssx_globe_composite", post.destination, final_p, final_group);
     if let Some(d) = dd {
         let format = target.main_texture_format();
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC;
         let composite = target_texture(&device, "ssx_globe_dump_composite", t.size, format, usage);
         let composite_view = composite.create_view(&TextureViewDescriptor::default());
-        full_screen(encoder, "ssx_globe_dump_composite", &composite_view, &composite_p, &composite_group);
+        full_screen(encoder, "ssx_globe_dump_composite", &composite_view, final_p, final_group);
         dumps.texture(&device, encoder, d, "composite", &composite, t.size, format);
         if let (Some(fade_p), Some(fu)) = (fade_p.as_ref(), gpu.fade_uniform.as_ref()) {
             let faded = target_texture(&device, "ssx_globe_dump_fade", t.size, format, usage);

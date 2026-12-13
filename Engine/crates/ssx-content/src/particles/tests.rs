@@ -129,3 +129,22 @@ fn a_spray_table_round_trips_and_patches_slot_by_slot() {
         assert!(e.iter().any(|(_, _, m)| m.contains(want)), "{bad}: {e:?}");
     }
 }
+
+#[test]
+fn a_system_patch_may_name_only_its_hook() {
+    assert!(parse_system_patch(b"version = \"1.7.0\"\nshader = \"shaders/warm.wgsl\"\n").unwrap().is_none());
+    let t: toml::Table = toml::from_str("shader = \"shaders/warm.wgsl\"").unwrap();
+    assert_eq!(system_shader(&t).unwrap().as_deref(), Some("shaders/warm.wgsl"));
+    let whole = ParticleSystem::parse(LNX.as_bytes()).unwrap();
+    let mut table = system_to_table(&whole, &texture).unwrap();
+    table.insert("shader".into(), toml::Value::String("shaders/warm.wgsl".into()));
+    let text = toml::to_string(&table).unwrap();
+    let patched = parse_system_patch(text.as_bytes()).unwrap().expect("a whole system");
+    same(&whole, &patched, &texture);
+    let p = parse_system_patch(b"shader = \"shaders/warm.wgsl\"\nspeed = 2\n").unwrap_err();
+    assert!(p.iter().any(|(l, _, m)| *l == 2 && m.contains("unknown key \"speed\"")), "{p:?}");
+    let p = parse_system_patch(b"shader = \"shaders/warm.png\"\n").unwrap_err();
+    assert!(p.iter().any(|(l, _, m)| *l == 1 && m.starts_with("shader")), "{p:?}");
+    let p = parse_system_patch(b"version = \"1.7.0\"\n").unwrap_err();
+    assert!(p.iter().any(|(_, _, m)| m.contains("its effects or its shader hook")), "{p:?}");
+}

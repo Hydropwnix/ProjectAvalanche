@@ -7,7 +7,7 @@ use ssx_content::material::{MaterialDef, VECTOR_PARAMETERS, missing_tiles, unrea
 use ssx_content::{BASE_NAMESPACE, ContentId, Kind};
 use ssx_formats::fxo::Effect;
 
-use super::check::push;
+use super::check::{push, push_for, push_in};
 use crate::content::models::DiscModels;
 use crate::content::objects::DiscRecords;
 
@@ -61,24 +61,34 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big: &Path, base: Option<&BTr
             ns => {
                 let message =
                     format!("{} {}: names {ns}'s content, but [dependencies] does not require {ns}", r.what, r.id);
-                push(c, Severity::Error, &r.file, r.at, message);
+                push_in(c, r.entry.as_ref(), Severity::Error, &r.file, r.at, message);
                 continue;
             }
         };
         if known == Some(false) {
             let message =
                 format!("{} {}: the base game has no such id (`ssx-assets content ids` lists them)", r.what, r.id);
-            push(c, Severity::Error, &r.file, r.at, message);
+            push_in(c, r.entry.as_ref(), Severity::Error, &r.file, r.at, message);
         }
     }
     let mut done = BTreeSet::new();
-    for (f, def) in c.materials.clone().into_values() {
+    for (id, (f, mut def)) in c.materials.clone() {
         if !done.insert(f.clone()) || def.family.is_some_and(|fam| !fam.is_game()) {
             continue;
         }
         let bytes = c.tree.as_ref().and_then(|t| t.read(&f, ssx_content::limits::MAX_RECORD_BYTES).ok());
         let text = bytes.and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
-        check_parameters(c, big, &f, &text, &def);
+        if let (Some(hook), Some(tree)) = (def.shader.as_mut(), c.tree.as_ref()) {
+            let max = ssx_content::shader::Limits::default().max_bytes as u64;
+            let read = tree.read(&hook.file, max).ok().and_then(|b| String::from_utf8(b).ok());
+            hook.source = read.map(std::sync::Arc::from);
+        }
+        c.within(&id, |c| {
+            check_parameters(c, big, &f, &text, &def);
+            if let Some(note) = crate::content::view::material_check_note(&def) {
+                push(c, Severity::Note, &f, (0, 0), note);
+            }
+        });
     }
     let disc_overrides: Vec<ContentId> = m
         .overrides
@@ -103,17 +113,17 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big: &Path, base: Option<&BTr
                         d.effect,
                         unread_effect(&d.effect)
                     );
-                    push(c, Severity::Error, MANIFEST_FILE, at, message);
+                    push_for(c, &id, Severity::Error, MANIFEST_FILE, at, message);
                 }
                 Ok(_) => {}
-                Err(e) => push(c, Severity::Error, MANIFEST_FILE, at, format!("{id}: the disc's record: {e}")),
+                Err(e) => push_for(c, &id, Severity::Error, MANIFEST_FILE, at, format!("{id}: the disc's record: {e}")),
             },
             _ => {
                 let message = format!(
                     "{id}: drawn at the disc's placements; its collision, rigid body and controller are simulation \
                      content (a ride with this package is not the base game's)"
                 );
-                push(c, Severity::Note, MANIFEST_FILE, at, message);
+                push_for(c, &id, Severity::Note, MANIFEST_FILE, at, message);
             }
         }
     }

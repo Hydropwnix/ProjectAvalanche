@@ -98,6 +98,7 @@ impl Vaults {
             }
             if routed {
                 crate::content::data::store::route_store(big_root, &kept, &mut decoded);
+                ssx_rules::vault_db::route_decoded(big_root, &kept, &mut decoded);
             }
             if kept.is_empty() {
                 return Ok(());

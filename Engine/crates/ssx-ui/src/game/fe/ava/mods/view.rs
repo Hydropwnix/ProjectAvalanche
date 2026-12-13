@@ -306,7 +306,8 @@ fn head(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     let editing = matches!(m.place(), Place::Colour { .. });
     let quiet = len > 0 || editing;
     set(cx, &o, "empty", Value::str(&if quiet { String::new() } else { loc.text(empty) }));
-    set(cx, &o, "bRows", Value::Bool(!m.tiles() && !editing));
+    set(cx, &o, "bRows", Value::Bool(m.rows_shown()));
+    set(cx, &o, "bScroll", Value::Bool(m.scroll_shown()));
     set(cx, &o, "bTiles", Value::Bool(m.tiles()));
     set(cx, &o, "bColour", Value::Bool(editing));
     let keys = (matches!(m.place(), Place::Packages) && !m.menus.is_empty())

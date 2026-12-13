@@ -6,13 +6,12 @@ pub fn load_noise(root: &std::path::Path) -> Option<CameraNoise> {
     match CameraNoise::load(root) {
         Ok(clips) => {
             info!(
-                "chase camera: noise layers (shake {} frames, carving {} / {} / {}, wipeout {}){}",
+                "chase camera: noise layers (shake {} frames, carving {} / {} / {}, wipeout {})",
                 clips.shake.frames.len(),
                 clips.carving[0].frames.len(),
                 clips.carving[1].frames.len(),
                 clips.carving[2].frames.len(),
                 clips.wipeout.frames.len(),
-                if clips.normal_layers { "" } else { "; the normal camera's are off (SSX_CAMERA_NOISE=off)" }
             );
             Some(clips)
         }
@@ -28,7 +27,7 @@ pub struct CameraNoise {
     shake: EyeClip,
     carving: [EyeClip; 3],
     wipeout: EyeClip,
-    normal_layers: bool,
+    pub(crate) normal_layers: bool,
 }
 
 struct EyeClip {
@@ -75,7 +74,7 @@ impl CameraNoise {
                 clip("camera_noise_carving_boost")?,
             ],
             wipeout: clip("camera_noise_wipeout_mid")?,
-            normal_layers: !crate::render::post::env_is("SSX_CAMERA_NOISE", "off"),
+            normal_layers: true,
         })
     }
 }

@@ -93,6 +93,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             _ => {}
         },
         "A_EquipmentCategoryHighlight" if matches!(fe.equipment.state, state::READY | state::READY_CATEGORY) => {
+            fe.equipment.focus = None;
             fe.equipment.category = fctiwz(param.field("category")).wrapping_add(1);
             fe.equipment.slot = fctiwz(param.field("slot"));
             publish_list(fe, "dp_equipment_items");
@@ -195,6 +196,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
     match action {
         "A_EquipmentItemHighlighted" => {
             let Some(e) = entry(&fe.equipment.list, index) else { return };
+            fe.equipment.focus = Some((List::Items, index));
             preview(fe, env, Some(e));
             fe.equipment.score = env.values.int(0x6C);
             let item = live(fe, List::Items, index);
@@ -203,6 +205,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentRiderHighlighted" if fe.equipment.category == 0 => {
             let Some(e) = entry(&fe.equipment.list, index) else { return };
+            fe.equipment.focus = Some((List::Items, index));
             preview(fe, env, Some(e));
             let item = live(fe, List::Items, index);
             fill(fe, env, item);
@@ -226,6 +229,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentStoreItemHighlighted" => {
             let Some(e) = entry(&fe.equipment.store, index) else { return };
+            fe.equipment.focus = Some((List::Store, index));
             preview(fe, env, Some(e));
             fe.equipment.score = env.values.int(0x6C);
             let item = live(fe, List::Store, index);
@@ -238,10 +242,12 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentViewMoreSelected" => {
             fe.equipment.state = state::INVENTORY;
+            fe.equipment.focus = None;
             save_state(fe, env);
-            fe.go_to_screen(env, 0x31);
+            fe.go_to_screen(env, screens::id::EQUIPMENT_INVENTORY);
         }
         "A_EquipmentViewMoreHighlighted" if fe.equipment.state == state::GEAR => {
+            fe.equipment.focus = None;
             preview(fe, env, None);
             fe.equipment.score = env.values.int(0x6C);
             fill_view_more(&mut fe.equipment.gear_info, env.loc, env.values, fe.equipment.category);
@@ -258,6 +264,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         "A_EquipmentInventoryItemSelected" => select(fe, env, List::Inventory, index),
         "A_EquipmentInventoryItemHighlighted" => {
             let Some(e) = entry(&fe.equipment.inventory, index) else { return };
+            fe.equipment.focus = Some((List::Inventory, index));
             preview(fe, env, Some(e));
             let at = usize::try_from(fe.equipment.inv_first).ok().and_then(|f| f.checked_add(index));
             let item = at.and_then(|a| live(fe, List::Inventory, a));
@@ -266,6 +273,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentInventoryItemBack" => {
             fe.equipment.state = state::GEAR;
+            fe.equipment.focus = None;
             save_state(fe, env);
             fe.go_to_screen(env, screens::id::EQUIPMENT);
         }

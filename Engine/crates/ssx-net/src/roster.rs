@@ -190,5 +190,37 @@ impl<'de> Deserialize<'de> for InstanceInfo {
     }
 }
 
+// PORT(choice): only the view in force is replicated (each field's top entry; the packages' stacks stay on the server)
+// on an entity per instance in that instance's room: replicon's update message must carry a joiner's whole world within
+// its 16 KiB fragment bound, and the lobby room would carry every instance's scene; the console had no scripts.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct InstanceScene {
+    pub instance: u16,
+    pub view: ssx_net_proto::scene::SceneView,
+}
+
+const SCENE_HEAD: usize = 2;
+
+impl Serialize for InstanceScene {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut b = Vec::with_capacity(SCENE_HEAD + 64);
+        b.extend_from_slice(&self.instance.to_be_bytes());
+        b.extend_from_slice(&self.view.encode());
+        s.serialize_bytes(&b)
+    }
+}
+
+impl<'de> Deserialize<'de> for InstanceScene {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        bytes_of(d, SCENE_HEAD + ssx_net_proto::scene::MAX_SCENE_SIZE, "an instance's scene", |b| {
+            let Some((&[i0, i1], view)) = b.split_first_chunk::<SCENE_HEAD>() else {
+                return Err(format!("an instance's scene of {} bytes", b.len()));
+            };
+            let view = ssx_net_proto::scene::SceneView::decode(view).map_err(|e| e.to_string())?;
+            Ok(InstanceScene { instance: u16::from_be_bytes([i0, i1]), view })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests;

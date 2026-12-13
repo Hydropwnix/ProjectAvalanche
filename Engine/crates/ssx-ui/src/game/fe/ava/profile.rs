@@ -105,6 +105,12 @@ impl PlayerProfile {
         self.renamer.as_ref().is_some_and(|r| r.writer.writing())
     }
 
+    pub fn settle(&self) {
+        if let Some(r) = &self.renamer {
+            r.writer.settle();
+        }
+    }
+
     pub fn save(&mut self, name: &str, asker: Asker) -> Result<Saved, ProfileError> {
         let Some(lease) = &self.lease else { return Ok(Saved::Settings) };
         let renamer = match &mut self.renamer {

@@ -2,17 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use super::game_vars::fctiwz;
 use super::vars::{Vars, id};
-
-pub mod tuning {
-    pub const INTRO_DELAY: f32 = 6.0;
-    pub const RACE_TIME_DELAY: f32 = 1.0;
-    pub const LANDING_DELAY: f32 = 0.5;
-    pub const AVALANCHE_SIZE_MASS: f32 = 3.0;
-    pub const AVALANCHE_PROBE_MASS: f32 = 2.0;
-    pub const LANDING_AIR_TIME: f32 = 2.0;
-    pub const COLLISION_IMPACT: f32 = 0.01;
-    pub const PASSING_DISTANCE: f32 = 35.0;
-}
+use crate::sfx_game::AudioTuning;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventKind {
@@ -177,6 +167,7 @@ pub struct SpeechGame {
     pub rider: i32,
     pub weather: i32,
     pub kind: EventKind,
+    pub tuning: AudioTuning,
     pub tutorial: i32,
     cause: i32,
     pub previous_cause: i32,
@@ -221,12 +212,13 @@ fn death_mask(code: i32) -> i32 {
 }
 
 impl SpeechGame {
-    pub fn new(pilot: i32, rider: i32, weather: i32, kind: EventKind) -> Self {
+    pub fn new(pilot: i32, rider: i32, weather: i32, kind: EventKind, tuning: AudioTuning) -> Self {
         Self {
             pilot,
             rider,
             weather,
             kind,
+            tuning,
             tutorial: 0,
             cause: 0,
             previous_cause: 0,
@@ -312,7 +304,7 @@ impl SpeechGame {
         vars.set(id::DROP_AVALANCHE_PROBABILITY, (avalanche_probability * 100.0) as i32);
         self.run_ended = false;
         if !(self.dd && self.dd_hold && self.previous_cause == 0) {
-            self.timers.queue(tuning::INTRO_DELAY, Call::Intro, time);
+            self.timers.queue(self.tuning.intro_delay(), Call::Intro, time);
         }
     }
 
@@ -373,7 +365,7 @@ impl SpeechGame {
     }
 
     pub fn collision(&mut self, vars: &mut Vars, m: &CollisionMsg, out: &mut Vec<Trigger>) {
-        let counted = tuning::COLLISION_IMPACT <= m.impact;
+        let counted = self.tuning.collision_impact() <= m.impact;
         if counted && m.material != Some(0x1A) {
             let n = vars.raw(id::RIDER_CUMULATIVE_COLLISIONS);
             vars.set(id::RIDER_CUMULATIVE_COLLISIONS, n.wrapping_add(1));
@@ -390,7 +382,7 @@ impl SpeechGame {
     }
 
     pub fn split(&mut self, time: f32) {
-        self.timers.queue(tuning::RACE_TIME_DELAY, Call::RaceTime, time);
+        self.timers.queue(self.tuning.race_time_delay(), Call::RaceTime, time);
     }
 
     pub fn rival_joined(&mut self, audio: u32, character: u32) {
@@ -412,7 +404,7 @@ impl SpeechGame {
     }
 
     pub fn passing(&mut self, m: &PassingMsg, out: &mut Vec<Trigger>) {
-        let near = m.distance < tuning::PASSING_DISTANCE;
+        let near = m.distance < self.tuning.passing_distance();
         let found = self.rivals.iter().enumerate().find_map(|(k, r)| r.filter(|r| r.audio == m.rival).map(|r| (k, r)));
         let Some((k, r)) = found.filter(|_| near) else { return };
         let side = match m.side {
@@ -629,10 +621,11 @@ impl SpeechGame {
         vars.set(id::RIDER_IS_IN_A_TUNNEL, i32::from(f.tunnel));
         if let Some((distance, mass, speed, probe)) = f.avalanche {
             vars.set(id::AVALANCHE_DISTANCE_TO_RIDER, distance as i32);
-            vars.set(id::AVALANCHE_SIZE, (mass / tuning::AVALANCHE_SIZE_MASS * 100.0).min(100.0) as i32);
+            let (size_mass, probe_mass) = (self.tuning.avalanche_size_mass(), self.tuning.avalanche_probe_mass());
+            vars.set(id::AVALANCHE_SIZE, (mass / size_mass * 100.0).min(100.0) as i32);
             vars.set(id::AVALANCHE_SPEED, (speed * 3.6) as i32);
-            vars.set(id::IS_RIDING_IN_AVALANCHE, i32::from(tuning::AVALANCHE_PROBE_MASS < probe));
-            self.in_avalanche = tuning::AVALANCHE_PROBE_MASS < probe;
+            vars.set(id::IS_RIDING_IN_AVALANCHE, i32::from(probe_mass < probe));
+            self.in_avalanche = probe_mass < probe;
         }
     }
 
@@ -655,12 +648,12 @@ impl SpeechGame {
         if self.tutorial == 1 {
             return;
         }
-        if time - self.jump_time > tuning::LANDING_AIR_TIME {
+        if time - self.jump_time > self.tuning.landing_air_time() {
             self.wingsuit_param = 0;
             self.flight_param = vars.get(id::RIDER_SCORING_FLIGHT_DISTANCE);
         }
         self.timers.cancel(|c| matches!(c, Call::Landing(_)));
-        self.timers.queue(tuning::LANDING_DELAY, Call::Landing(*m), time);
+        self.timers.queue(self.tuning.landing_delay(), Call::Landing(*m), time);
     }
 
     fn trick_delayed(&mut self, m: &TrickMsg) -> Option<Trigger> {
@@ -670,7 +663,7 @@ impl SpeechGame {
                 params: vec![self.pilot, self.rider, m.grind_bank as i32],
             });
         }
-        if m.interactions_bank != 0.0 || self.air_time <= tuning::LANDING_AIR_TIME {
+        if m.interactions_bank != 0.0 || self.air_time <= self.tuning.landing_air_time() {
             return None;
         }
         self.air_time = 0.0;
@@ -693,9 +686,27 @@ impl SpeechGame {
 mod tests {
     use super::*;
 
+    fn disc_tuning() -> AudioTuning {
+        let w = |offset: usize, v: f32| (offset, v.to_bits());
+        AudioTuning::from_words(
+            &[
+                w(0x00, 6.0),
+                w(0x08, 1.0),
+                w(0x0C, 0.5),
+                w(0x10, 3.0),
+                w(0x14, 2.0),
+                w(0x18, 2.0),
+                w(0x1C, 0.01),
+                w(0x24, 35.0),
+            ],
+            [0; 3],
+        )
+    }
+
     #[test]
     fn a_paused_frame_holds_the_messages_but_not_the_clock() {
-        let (mut g, mut vars, mut out) = (SpeechGame::new(1, 2, 0, EventKind::Race), Vars::default(), Vec::new());
+        let (mut g, mut vars, mut out) =
+            (SpeechGame::new(1, 2, 0, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
         g.event_setup(&mut vars, 0.0, 0.0);
         let still = |f: SpeechFrame, g: &mut SpeechGame, vars: &mut Vars, out: &mut Vec<Trigger>| {
             g.frame(vars, &f, (0, 0), 0, out);
@@ -714,7 +725,8 @@ mod tests {
 
     #[test]
     fn the_landing_message_takes_the_air_time_from_the_jump_message() {
-        let (mut g, mut vars, mut out) = (SpeechGame::new(1, 2, 0, EventKind::Race), Vars::default(), Vec::new());
+        let (mut g, mut vars, mut out) =
+            (SpeechGame::new(1, 2, 0, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
         let f = |time, jumped, landed| SpeechFrame { time, jumped, landed, ..SpeechFrame::default() };
         g.frame(&mut vars, &f(10.0, true, 0), (0, 0), 0, &mut out);
         assert_eq!(g.jump_time, 10.0);
@@ -730,7 +742,8 @@ mod tests {
     #[test]
     fn the_tutorials_speak_their_own_line() {
         for (t, line) in [(0, "trigger_RUN_START"), (1, "trigger_TUTORIAL"), (2, "trigger_TUTORIAL")] {
-            let (mut g, mut vars, mut out) = (SpeechGame::new(1, 2, 0, EventKind::Race), Vars::default(), Vec::new());
+            let (mut g, mut vars, mut out) =
+                (SpeechGame::new(1, 2, 0, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
             g.tutorial = t;
             g.race_start(&mut vars, 0.0, &mut out);
             assert_eq!(out.first().map(|x| x.name), Some(line), "presentation {t}");
@@ -744,7 +757,7 @@ mod tests {
     #[test]
     fn the_goals_go_to_the_pair_of_the_events_kind() {
         let read = |kind| {
-            let (mut g, mut vars) = (SpeechGame::new(1, 2, 0, kind), Vars::default());
+            let (mut g, mut vars) = (SpeechGame::new(1, 2, 0, kind, disc_tuning()), Vars::default());
             g.goals = [93_500, 93_500, 110_000, 120_000];
             g.event_setup(&mut vars, 0.0, 0.0);
             [
@@ -762,7 +775,8 @@ mod tests {
 
     #[test]
     fn the_race_position_counts_the_named_rivals_further_down() {
-        let (mut g, mut vars, mut out) = (SpeechGame::new(1, 7, 0, EventKind::Race), Vars::default(), Vec::new());
+        let (mut g, mut vars, mut out) =
+            (SpeechGame::new(1, 7, 0, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
         g.rivals = [(11, 3), (12, 5), (13, -1)].map(|(audio, speech_id)| Some(Rival { audio, speech_id }));
         let frame = |distance| SpeechFrame { time: 1.0, distance, ..SpeechFrame::default() };
         g.rival_progress(11, 120.0);
@@ -790,7 +804,7 @@ mod tests {
 
     #[test]
     fn the_trick_position_is_the_medal_band_of_the_points() {
-        let mut g = SpeechGame::new(1, 7, 0, EventKind::Trick);
+        let mut g = SpeechGame::new(1, 7, 0, EventKind::Trick, disc_tuning());
         g.goals = [0, 30_000, 20_000, 10_000];
         g.event_setup(&mut Vars::default(), 0.0, 0.0);
         let at = |g: &SpeechGame, points| g.race_position(&RaceBlock { points, ..RaceBlock::default() });
@@ -799,7 +813,7 @@ mod tests {
         g.goals[3] = -1;
         assert_eq!(at(&g, 1.0e9), Some(4), "a negative goal reads as 4 294 967 295");
         for kind in [EventKind::Survive, EventKind::SurviveToDeath, EventKind::Other] {
-            let mut g = SpeechGame::new(1, 7, 0, kind);
+            let mut g = SpeechGame::new(1, 7, 0, kind, disc_tuning());
             g.event_setup(&mut Vars::default(), 0.0, 0.0);
             assert_eq!(at(&g, 0.0), Some(1), "{kind:?}");
         }
@@ -828,7 +842,8 @@ mod tests {
 
     #[test]
     fn the_weather_message_waits_out_a_pause() {
-        let (mut g, mut vars, mut out) = (SpeechGame::new(1, 7, 2, EventKind::Race), Vars::default(), Vec::new());
+        let (mut g, mut vars, mut out) =
+            (SpeechGame::new(1, 7, 2, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
         let weather = Some(WeatherMsg { wind_speed: 0.3, precipitation: 0.6 });
         let paused = SpeechFrame { time: 1.0, paused: true, weather, ..SpeechFrame::default() };
         g.frame(&mut vars, &paused, (0, 0), 0, &mut out);
@@ -843,7 +858,7 @@ mod tests {
 
     #[test]
     fn a_collision_counts_and_speaks_by_its_impact_side_and_material() {
-        let (mut g, mut vars) = (SpeechGame::new(1, 7, 0, EventKind::Race), Vars::default());
+        let (mut g, mut vars) = (SpeechGame::new(1, 7, 0, EventKind::Race, disc_tuning()), Vars::default());
         let hit = |impact, side, material| CollisionMsg { impact, side, material };
         let mut run = |m: CollisionMsg| {
             let mut out = Vec::new();
@@ -886,7 +901,8 @@ mod tests {
 
     #[test]
     fn a_pass_speaks_the_rivals_slot_and_speech_id() {
-        let (mut g, mut vars, mut out) = (SpeechGame::new(1, 7, 0, EventKind::Race), Vars::default(), Vec::new());
+        let (mut g, mut vars, mut out) =
+            (SpeechGame::new(1, 7, 0, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
         for audio in [11, 12, 13, 14] {
             g.rival_joined(audio, 0xABCD);
         }
@@ -915,7 +931,8 @@ mod tests {
 
     #[test]
     fn a_splits_time_update_is_delayed_and_dropped_by_a_rewind_or_a_restart() {
-        let (mut g, mut vars, mut out) = (SpeechGame::new(1, 7, 0, EventKind::Race), Vars::default(), Vec::new());
+        let (mut g, mut vars, mut out) =
+            (SpeechGame::new(1, 7, 0, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
         let frame = |time, rewind_speed| SpeechFrame { time, rewind_speed, ..SpeechFrame::default() };
         g.split(10.0);
         g.frame(&mut vars, &frame(10.99, 1.0), (0, 0), 0, &mut out);
@@ -937,7 +954,8 @@ mod tests {
     #[test]
     fn the_split_time_variable_is_the_races_gap() {
         for (kind, want) in [(EventKind::Race, -1234), (EventKind::Trick, 0)] {
-            let (mut g, mut vars, mut out) = (SpeechGame::new(1, 7, 0, kind), Vars::default(), Vec::new());
+            let (mut g, mut vars, mut out) =
+                (SpeechGame::new(1, 7, 0, kind, disc_tuning()), Vars::default(), Vec::new());
             let f = SpeechFrame { time: 1.0, split_gap: -1234.9, ..SpeechFrame::default() };
             g.frame(&mut vars, &f, (0, 0), 0, &mut out);
             assert_eq!(vars.raw(id::RIDER_ELAPSED_SPLIT_TIME), want, "{kind:?}");
@@ -946,7 +964,8 @@ mod tests {
 
     #[test]
     fn a_restart_hands_the_attempts_end_to_the_next_intro() {
-        let (mut g, mut vars, mut out) = (SpeechGame::new(1, 7, 0, EventKind::Race), Vars::default(), Vec::new());
+        let (mut g, mut vars, mut out) =
+            (SpeechGame::new(1, 7, 0, EventKind::Race, disc_tuning()), Vars::default(), Vec::new());
         assert_eq!(g.intro().name, "trigger_INTRO");
         g.race_start(&mut vars, 0.0, &mut out);
         g.restart();

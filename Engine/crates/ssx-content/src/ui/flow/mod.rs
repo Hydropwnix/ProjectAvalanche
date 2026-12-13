@@ -1,10 +1,12 @@
 pub mod check;
 pub mod files;
 pub mod json;
+pub mod menus;
 pub mod nav;
 pub mod patch;
 pub mod plan;
 pub mod port;
+pub mod script;
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +21,7 @@ pub enum Flow {
     Nav,
     NavPatch,
     View,
+    Menu,
 }
 
 impl Flow {
@@ -26,9 +29,9 @@ impl Flow {
     // 180 (56 popups, 73 view models, 50 data definitions, `ssxgame.nav`) lie in `popups/`, `viewmodels/`,
     // `viewmodels/datadefinitions/` and the folder itself, where no movie lies (the 263 movies: `views/`,
     // `components/`, `gfxfontlib/` …, none named `ssxgame`), so one kind holds both with no id taken twice, and a
-    // package's layers, conflicts and `[override]` / `[add]` are the movies'. A nav fragment (`<ns>:ui/nav/<n>`) and a
-    // layout (`<ns>:ui/views/<n>`, JSON) are a package's own. The console reads these files from its archives
-    // (`fecache`, `bootcache`) with no registry.
+    // package's layers, conflicts and `[override]` / `[add]` are the movies'. A nav fragment (`<ns>:ui/nav/<n>`), a
+    // layout (`<ns>:ui/views/<n>`, JSON) and a hide file (`<ns>:ui/menus/<menu>`) are a package's own. The console
+    // reads these files from its archives (`fecache`, `bootcache`) with no registry.
     pub fn of(id: &ContentId) -> Option<Flow> {
         if id.kind() != Kind::Ui {
             return None;
@@ -55,6 +58,9 @@ impl Flow {
         if let Some(n) = p.strip_prefix("views/") {
             return (own && one(n)).then_some(Flow::View);
         }
+        if let Some(n) = p.strip_prefix("menus/") {
+            return (own && one(n)).then_some(Flow::Menu);
+        }
         None
     }
 
@@ -64,7 +70,7 @@ impl Flow {
             Flow::ViewModel => Some("vm"),
             Flow::Definition => Some("dd"),
             Flow::Nav => Some("nav"),
-            Flow::NavPatch | Flow::View => None,
+            Flow::NavPatch | Flow::View | Flow::Menu => None,
         }
     }
 
@@ -84,6 +90,7 @@ impl Flow {
             Flow::Definition => Some(&caps::DEFINITION),
             Flow::Nav => Some(&caps::NAV),
             Flow::NavPatch => Some(&caps::NAV_PATCH),
+            Flow::Menu => Some(&caps::MENU),
             Flow::View => None,
         }
     }
@@ -158,6 +165,7 @@ pub mod caps {
     pub const VIEW_MODEL: Limits = Limits { bytes: 4 << 10, depth: 4, values: 64, string: 256 };
     pub const DEFINITION: Limits = Limits { bytes: 64 << 10, depth: 8, values: 2048, string: 256 };
     pub const POPUP: Limits = Limits { bytes: 4 << 10, depth: 4, values: 64, string: 256 };
+    pub const MENU: Limits = Limits { bytes: 4 << 10, depth: 4, values: 64, string: 64 };
     pub const NAME: usize = 128;
     pub const STATES: usize = 512;
     pub const STATE_DEPTH: usize = 24;

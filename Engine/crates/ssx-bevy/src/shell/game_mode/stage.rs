@@ -164,8 +164,8 @@ impl Shell {
                     }
                     Err(e) => {
                         error!("shell: the level did not start: {e:#}");
-                        self.map_refused(ui, Some(&launch), &format!("{e:#}"));
-                        self.level_lost(ui);
+                        let why = format!("{e:#}");
+                        self.level_lost(ui, Some(&launch), &why, live);
                     }
                 }
             }
@@ -181,21 +181,25 @@ impl Shell {
                         self.loading = None;
                         self.set_op(WorldOp::Spawn(Box::new(loaded)));
                         self.stage = Stage::Level;
+                        #[cfg(feature = "scripts")]
+                        {
+                            self.relaunched = false;
+                        }
                     }
                     Ok(Err(e)) => {
                         error!("shell: the level did not load: {e:#}");
                         self.loading = None;
                         let launch = self.launch.clone();
-                        self.map_refused(ui, launch.as_ref(), &format!("{e:#}"));
-                        self.level_lost(ui);
+                        let why = format!("{e:#}");
+                        self.level_lost(ui, launch.as_ref(), &why, live);
                     }
                     Err(TryRecvError::Empty) => {}
                     Err(TryRecvError::Disconnected) => {
                         error!("shell: the level's loader ended without a level");
                         self.loading = None;
                         let launch = self.launch.clone();
-                        self.map_refused(ui, launch.as_ref(), "the level's loader ended without a level");
-                        self.level_lost(ui);
+                        let why = "the level's loader ended without a level";
+                        self.level_lost(ui, launch.as_ref(), why, live);
                     }
                 }
             }
@@ -232,7 +236,7 @@ impl Shell {
                             info!("shell: a map's ride: no stats and no badge progress to the career")
                         }
                         Some(r) if !live_level => {
-                            game_level::stats_from_ride(ui, r, &self.stat_names);
+                            game_level::stats_from_ride(ui, r);
                             let n = ui.fe.as_ref().map_or(0, |f| f.badge_progress.len());
                             info!("shell: the badge manager has the progress of {n} badges");
                         }
@@ -240,6 +244,9 @@ impl Shell {
                             info!("shell: a network session's ride: no stats and no badge progress to the career")
                         }
                         None => {}
+                    }
+                    if let Some(fe) = ui.fe.as_mut() {
+                        ssx_ui::game::stats::level_end(fe);
                     }
                     self.set_op(WorldOp::Teardown);
                     self.stats_in = Some(120);
@@ -255,20 +262,36 @@ impl Shell {
         }
     }
 
-    // PORT(choice): the quit path for a level that cannot load; the game has no reachable error screen (neither its nav
-    // event `go_to_error_screen` nor its message 0x4211FC81 has a live sender — the one sender, 0x82481B28, has no
-    // caller), and a console disc has no missing level.
-    fn level_lost(&mut self, ui: &mut GameUi) {
+    fn level_lost(
+        &mut self,
+        ui: &mut GameUi,
+        launch: Option<&ssx_ui::game::fe::Launch>,
+        why: &str,
+        live: Option<&mut crate::shell::live::LiveSession>,
+    ) {
         error!("shell: the level did not come up: back to the front end (no result is posted)");
-        ui.fe_call(|fe, env| {
-            fe.busy.release(env, ssx_ui::game::fe::busy::LEVEL);
-            if fe.profile.new_game_active() && fe.profile.new_game_state != 0 {
-                ssx_ui::game::fe::flow::game_quit(fe, env);
-            } else {
-                ssx_ui::game::fe::flow::do_continue(fe, env);
-                ssx_ui::game::fe::flow::leave_level(fe, env);
+        match live {
+            // PORT(choice): a network session's level that did not come up ends the session as the player's own leave
+            // does (`LiveLevel::Left`, the session's end with the reason: the network session closes the connection
+            // with netcode's disconnect packets, the server logs "the client left" and takes the rider out of its
+            // instance, `Instance::leave`, and off the other players' rosters); the reason is shown on the menu the
+            // session came from. Kept connected, the rider stayed `Joined` on the server (status Joining on every
+            // roster: it never sent its look) and was counted present in a round mode's lobby, every round's loading
+            // waiting `load_timeout` for its `Loaded`, while this game sat on the menus with its level `Loading`. The
+            // console has no such state: its file error leaves the title for the dashboard (0x8287CFE0 →
+            // XamLoaderLaunchTitle), nothing of the title stays behind.
+            Some(l) => {
+                if l.level_lost(ssx_ui::game::fe::level_lost::session_reason(why)) {
+                    warn!("shell: the network session's level did not come up: the server is left");
+                }
             }
-        });
+            None => self.map_refused(ui, launch, why),
+        }
+        #[cfg(feature = "scripts")]
+        if std::mem::take(&mut self.relaunched) {
+            self.relaunch_lost = Some(why.to_string());
+        }
+        ui.fe_call(|fe, env| ssx_ui::game::fe::level_lost::lost(fe, env, why));
         let _ = ui.take_requests();
         self.back_to_menus(ui);
     }
@@ -313,7 +336,7 @@ impl Shell {
             self.save.music_switches_into(fe);
         }
         if let Some(r) = ride {
-            game_level::stats_from_ride(ui, r, &self.stat_names);
+            game_level::stats_from_ride(ui, r);
         }
         let ticket = ui.fe.as_ref().and_then(|fe| self.save.write(&fe.profile, why));
         ticket.map_or(DeviceWrite::Done(false), DeviceWrite::Profile)
@@ -516,10 +539,12 @@ impl Shell {
                 live,
                 event_name: Some(l.event.clone()),
                 game_mode: Some(l.game_mode),
+                quick_select: l.quick_select,
                 ..default()
             }),
             character: l.rider.clone(),
             screenshot: false,
+            colour_cubes: crate::render::post::ColourCubes::Game,
             map: None,
         };
         let shots = self.ride_shots.iter().map(|&t| (t, ride_shot_path(&self.shot_dir, n, t))).collect();
@@ -540,6 +565,7 @@ impl Shell {
         let big_root = self.big_root.clone();
         let speech_lang = self.speech_lang;
         let song_flags = fe.music.switches();
+        let openers = Some(crate::audio::music::opener::marks(&fe.profile.mod_state));
         let block_in = fe.career.event(l.drop).map(|e| {
             use ssx_assets::sfx::speech::launch;
             let words = launch::campaign_words(&fe.profile, l.drop, e.deadly_descent);
@@ -555,14 +581,25 @@ impl Shell {
                     let root = Some(big_root.as_path());
                     let drop_key = data.lighting.as_ref().map(|l| l.drop_key);
                     let event = spec.ride.as_ref().and_then(|r| r.event_key);
+                    let quick_select = spec.ride.as_ref().and_then(|r| r.quick_select);
                     let track = data.name.clone();
                     // PORT(choice): the level's music loads on a thread of its own beside its sounds, its game and its
                     // speech block, not after them (alps0101: the music 0.16 s after the sounds' 0.15 s and the game's
                     // 0.07 s, development laptop, `trace_chrome`). It reads the same files and draws from no generator
                     // they draw from (the sounds' riding banks draw from the game's global one, the music's picks from
                     // the MusicBox's own later); the console's loader threads are not decoded.
-                    let music =
-                        || crate::audio::music::load_level_event(root, &track, drop_key, event, &song_flags, false);
+                    let music = || {
+                        let launched = crate::audio::music::Launched { event_key: event, quick_select };
+                        crate::audio::music::load_level_event(
+                            root,
+                            &track,
+                            drop_key,
+                            launched,
+                            &song_flags,
+                            openers,
+                            false,
+                        )
+                    };
                     let (rest, music) = crate::load_pool::join(
                         "level music",
                         || -> Result<_> {

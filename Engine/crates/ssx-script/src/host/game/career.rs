@@ -14,6 +14,7 @@ use crate::value::NetValue;
 pub enum Named {
     Content(ContentId),
     Item(ItemId),
+    Generated(ssx_content::item::generated::GeneratedId),
 }
 
 impl std::fmt::Display for Named {
@@ -21,6 +22,7 @@ impl std::fmt::Display for Named {
         match self {
             Named::Content(id) => id.fmt(f),
             Named::Item(id) => id.fmt(f),
+            Named::Generated(id) => id.fmt(f),
         }
     }
 }

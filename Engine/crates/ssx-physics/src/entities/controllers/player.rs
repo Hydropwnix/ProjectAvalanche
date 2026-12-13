@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use ssx_assets::postfx_state::GOGGLES_PRIORITY;
 use ssx_lua::game::controllers::{ControllerWorld, Phase, Track, TrackCall};
 use ssx_lua::game::objectives::{GsValue, Name};
 
@@ -143,10 +142,11 @@ impl PlayerWorld<'_, '_, '_> {
                 let copy = ssx_formats::attrib::fnv1(format!("modified_{:08x}", self.fx.goggles_copies).as_bytes());
                 self.fx.goggles_copies = self.fx.goggles_copies.wrapping_add(1);
                 let whiteout = self.ctx.sw.w.survival.whiteout_lighting;
-                let g = GogglesTrack::begin(preset, &mods, copy, whiteout);
-                let handle =
-                    self.ctx.sw.postfx.request_state(g.key, g.holder.clone(), GOGGLES_PRIORITY, *blend_in, 1.0);
-                self.inst.insert(c.inst, InstState::PostFx { handle });
+                let g = GogglesTrack::begin((preset.key, preset.state), &mods, copy, whiteout);
+                let layer = preset.layer.as_deref();
+                if let Some(handle) = self.ctx.sw.postfx.request_state(g.key, g.holder.clone(), layer, *blend_in, 1.0) {
+                    self.inst.insert(c.inst, InstState::PostFx { handle });
+                }
                 self.fx.goggles = Some(g);
             }
             Phase::Update(dt) => {
@@ -155,7 +155,8 @@ impl PlayerWorld<'_, '_, '_> {
                 let def = GogglesDef { outer: *outer_range, threshold: *static_threshold };
                 self.fx.goggles_pulse = g.update(dt, battery, def);
                 if g.key != 0 {
-                    self.ctx.sw.postfx.reload(g.key, GOGGLES_PRIORITY, g.holder.clone());
+                    let layer = self.ctx.sw.w.survival.goggles_preset.as_ref().and_then(|p| p.layer.as_deref());
+                    self.ctx.sw.postfx.reload(g.key, layer, g.holder.clone());
                 }
             }
             Phase::End => {

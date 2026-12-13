@@ -7,6 +7,7 @@ use crate::id::Kind;
 pub enum Class {
     Simulation,
     Presentation,
+    View,
 }
 
 impl Class {
@@ -14,7 +15,12 @@ impl Class {
         match self {
             Class::Simulation => "simulation",
             Class::Presentation => "presentation",
+            Class::View => "view",
         }
+    }
+
+    pub fn like_simulation(self) -> bool {
+        matches!(self, Class::Simulation | Class::View)
     }
 }
 
@@ -97,10 +103,12 @@ impl fmt::Display for Scalar {
             Scalar::IntOf(v) if v.len() == 1 => write!(f, "the integer {}", v[0]),
             Scalar::IntOf(v) if v.len() <= 8 => write!(f, "one of {v:?}"),
             Scalar::IntOf(v) => write!(f, "one of {} integers", v.len()),
-            Scalar::Float { min, max, f32: true } if min == max => write!(f, "the number {}", *min as f32),
-            Scalar::Float { min, max, f32: true } => write!(f, "a number {} … {}", *min as f32, *max as f32),
-            Scalar::Float { min, max, .. } if min == max => write!(f, "the number {min}"),
-            Scalar::Float { min, max, .. } => write!(f, "a number {min} … {max}"),
+            Scalar::Float { min, max, f32: true } if min == max => write!(f, "the number {}", Number(*min as f32)),
+            Scalar::Float { min, max, f32: true } => {
+                write!(f, "a number {} … {}", Number(*min as f32), Number(*max as f32))
+            }
+            Scalar::Float { min, max, .. } if min == max => write!(f, "the number {}", Number(*min)),
+            Scalar::Float { min, max, .. } => write!(f, "a number {} … {}", Number(*min), Number(*max)),
             Scalar::Text { one_of, .. } if one_of.len() == 1 => write!(f, "the text {:?}", one_of[0]),
             Scalar::Text { one_of, .. } if !one_of.is_empty() => write!(f, "one of {} texts", one_of.len()),
             Scalar::Text { max, .. } => write!(f, "a text of at most {max} bytes"),
@@ -124,6 +132,15 @@ impl fmt::Display for Scalar {
     }
 }
 
+struct Number<T>(T);
+
+impl<T: Into<f64> + Copy + fmt::Display + fmt::LowerExp> fmt::Display for Number<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let x: f64 = self.0.into();
+        if x != 0.0 && x.abs() < 1e-6 { write!(f, "{:e}", self.0) } else { write!(f, "{}", self.0) }
+    }
+}
+
 impl fmt::Display for FieldType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -132,6 +149,7 @@ impl fmt::Display for FieldType {
             FieldType::List { min, max, .. } if min == max => write!(f, "a list of {min}"),
             FieldType::List { min, max, .. } => write!(f, "a list of {min} … {max}"),
             FieldType::Table(t) => write!(f, "a table ({})", t.name),
+            FieldType::Map { key, value, max: usize::MAX } => write!(f, "a table ({key} = {value})"),
             FieldType::Map { key, value, max } => write!(f, "a table of at most {max} entries ({key} = {value})"),
             FieldType::OneOf(alts) => {
                 let all: Vec<String> = alts.iter().map(ToString::to_string).collect();

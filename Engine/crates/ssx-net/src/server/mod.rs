@@ -12,6 +12,7 @@ mod scripts;
 mod session;
 mod time;
 mod validation;
+mod world;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::net::SocketAddr;
@@ -52,12 +53,13 @@ pub use scripts::{
 };
 pub use session::{Claimed, IssueError, Issued, PlayerSession, Sessions, TicketRefusal, TicketRequest};
 pub use time::{
-    CATCH_UP, CLOCK_RATE_TOLERANCE, JITTER_MARGIN_TICKS, JITTER_MULTIPLE, LONG_FRAME, LinkTime, Received, ServerTime,
-    UNALIGNED_GO_TICKS, horizon,
+    CATCH_UP, CLOCK_RATE_TOLERANCE, FrameClock, JITTER_MARGIN_TICKS, JITTER_MULTIPLE, LONG_FRAME, LinkTime, Received,
+    ServerTime, UNALIGNED_GO_TICKS, horizon,
 };
 pub use validation::{
     CheckOutcomes, LimitsLoader, ValidationConfig, ValidationEvent, ValidationLog, ValidationMeasures,
 };
+pub use world::{Answering, Awaiting, SceneCommand, WorldCommand, WorldEvent, WorldInbox, WorldLog, WorldOrder};
 
 pub struct NetServerPlugin;
 
@@ -75,6 +77,11 @@ impl Plugin for NetServerPlugin {
         app.init_resource::<StandIns>();
         app.init_resource::<ScriptInbox>().init_resource::<ScriptSessions>().init_resource::<ScriptNetStats>();
         app.init_resource::<ScriptReports>();
+        app.init_resource::<WorldInbox>().init_resource::<WorldLog>().init_resource::<world::FreeRooms>();
+        app.add_systems(
+            PostUpdate,
+            (world::freezes_ended, world::reruns_started, world::apply).chain().before(NetSystems::Send),
+        );
         app.add_observer(scripts::on_session).add_observer(scripts::on_link_removed);
         app.add_systems(
             PreUpdate,
@@ -83,6 +90,7 @@ impl Plugin for NetServerPlugin {
         app.add_systems(PostUpdate, scripts::send.in_set(NetSystems::Send).after(instance::send_welcomes));
         app.add_observer(on_connected).add_observer(on_rider_removed).add_observer(on_session_removed);
         app.add_observer(instance::on_player_removed).add_observer(ends::count_ends);
+        app.add_observer(world::on_answering_removed);
         guard::register(app);
         app.add_systems(
             PreUpdate,
@@ -190,6 +198,12 @@ pub struct ServerStats {
     pub frames_long: u64,
     pub traffic: Traffic,
     pub resources_told: u64,
+    pub world_applied: u64,
+    pub world_refused: u64,
+    pub world_followed: u64,
+    pub control_before_order: u64,
+    pub world_answered: u64,
+    pub world_answer_refusals: u64,
 }
 
 impl ServerStats {

@@ -99,7 +99,7 @@ pub(super) fn snow_noise(
         return;
     }
     let Some(mut tracks) = tracks else { return };
-    let Some(id) = ssx_assets::content::textures::texture_id("worlds/textures/snow_noise_displace") else { return };
+    let Some(id) = ssx_assets::content::textures::texture_id(ssx_assets::texture_slots::SNOW_NOISE) else { return };
     if !reload.touches(&id) {
         return;
     }

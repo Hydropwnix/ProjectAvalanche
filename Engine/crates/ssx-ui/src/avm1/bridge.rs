@@ -386,6 +386,22 @@ impl BridgeValue {
     }
 }
 
+pub(crate) fn copy_in(cx: &mut Ctx, v: &Value) -> Result<BridgeValue, String> {
+    let mut walk = Walk::default();
+    match from_avm1(cx, v, 0, &mut walk) {
+        Ok(_) if walk.bytes > caps::CALL_BYTES => {
+            Err(format!("{} bytes of strings (at most {})", walk.bytes, caps::CALL_BYTES))
+        }
+        Ok(b) => Ok(b),
+        Err(Crossing::Refused(why)) => Err(why),
+        Err(Crossing::Fault(f)) => Err(format!("the movie's heap: {f:?}")),
+    }
+}
+
+pub(crate) fn copy_out(cx: &mut Ctx, v: &BridgeValue) -> Result<Value, String> {
+    to_avm1(cx, v).map_err(|f| format!("the movie's heap: {f:?}"))
+}
+
 fn to_avm1(cx: &mut Ctx, v: &BridgeValue) -> Result<Value, Fault> {
     Ok(match v {
         BridgeValue::Nil => Value::Undefined,

@@ -408,14 +408,62 @@ impl Plugin for UiPlugin {
             ExtractResourcePlugin::<UiFrame>::default(),
             ExtractResourcePlugin::<UiViewImages>::default(),
             ExtractComponentPlugin::<UiCamera>::default(),
+            ExtractResourcePlugin::<UiHookDrawn>::default(),
         ))
         .init_resource::<UiFrame>()
         .init_resource::<UiViewImages>()
+        .init_resource::<UiHookDrawn>()
+        .add_systems(Update, follow_ui_hook)
         .add_systems(PostUpdate, build_frame)
         .add_systems(Last, finish_frame);
         gpu::build(app);
         fade::build(app);
     }
+}
+
+#[derive(Resource)]
+pub struct UiHookSource {
+    pub content: Arc<ssx_assets::content::GameContent>,
+    seen: Option<u64>,
+}
+
+impl UiHookSource {
+    pub fn new(content: Arc<ssx_assets::content::GameContent>) -> Self {
+        UiHookSource { content, seen: None }
+    }
+}
+
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct UiHookDrawn(pub Option<(u64, String)>);
+
+fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHookDrawn>) {
+    use crate::render::hooks::runtime::{self, HookRequest};
+    let Some(mut source) = source else { return };
+    let generation = source.content.generation();
+    if source.seen == Some(generation) {
+        return;
+    }
+    source.seen = Some(generation);
+    let Some(h) = source.content.ui_hook() else {
+        drawn.0 = None;
+        return;
+    };
+    let text = match h.text {
+        Ok(text) => text,
+        Err(why) => {
+            warn!("ui: {}'s shader hook {} is not used ({why}); the UI's own fill draws", h.package, h.file);
+            drawn.0 = None;
+            return;
+        }
+    };
+    let sets = vec![(gpu::HOOK_ENTRY, Vec::new())];
+    let hash = runtime::request(HookRequest::own(ssx_content::shader::HookFamily::Ui, &h.file, text, sets));
+    match runtime::refusal(hash) {
+        None => info!("ui: the fills draw through the shader hook {} ({})", h.file, h.package),
+        Some(why) => warn!("ui: {}'s shader hook {} is not used (refused: {why})", h.package, h.file),
+    }
+    drawn.0 = Some((hash, "ui".to_string()));
 }
 
 pub(crate) fn build_frame(

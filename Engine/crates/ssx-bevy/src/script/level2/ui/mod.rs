@@ -2,6 +2,7 @@ mod actions;
 mod draw;
 mod hotkeys;
 pub(in crate::script) mod keys;
+mod providers;
 mod settings;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +47,7 @@ pub(in crate::script) struct Menus {
     actions: actions::Actions,
     last_pad: Option<Entity>,
     generated: draw::Generated,
+    providers: providers::Providers,
 }
 
 impl Menus {
@@ -60,6 +62,7 @@ impl Menus {
         for c in o.canvases.drain(..) {
             self.canvases.insert((c.package, c.page, c.row), c.draws);
         }
+        self.providers.take(&mut o.providers);
     }
 
     pub(in crate::script) fn clear(&mut self) {
@@ -70,6 +73,7 @@ impl Menus {
         self.canvases.clear();
         self.frame.events.clear();
         (self.dirty, self.frame.resend) = (true, true);
+        self.providers.clear();
     }
 
     pub(in crate::script) fn fill(&mut self, f: &mut GameFrame) {
@@ -77,6 +81,11 @@ impl Menus {
         self.frame.events.clear();
         self.frame.resend = false;
         self.actions.fill(f);
+        self.providers.fill(f);
+    }
+
+    pub(in crate::script) fn last_pad(&self) -> Option<Entity> {
+        self.last_pad
     }
 
     fn route(&mut self, e: Event, settings: &mut ModSettings, ui: &GameUi) {
@@ -267,6 +276,7 @@ pub(in crate::script) struct Inputs<'w, 's> {
     level: Option<Res<'w, crate::shell::game_level::LevelGame>>,
     ride: Option<Res<'w, crate::ride::Ride>>,
     live: Option<Res<'w, crate::shell::live::LiveSession>>,
+    capture: Option<Res<'w, crate::shell::game_mode::MenuCapture>>,
 }
 
 pub(in crate::script) fn run(
@@ -282,6 +292,7 @@ pub(in crate::script) fn run(
     if ui.fe.is_none() {
         return;
     }
+    m.providers.run(ui);
     m.hotkeys.load(ui);
     if i.keys.get_just_pressed().next().is_some() || i.mouse.get_just_pressed().next().is_some() {
         m.frame.pad.input = PAD_INPUTS[0];
@@ -310,6 +321,7 @@ pub(in crate::script) fn run(
             && i.ride.as_ref().is_some_and(|r| !r.hold && !r.paused && !r.pads_held && !r.chat_held),
         hud: ui.fe.as_ref().is_some_and(|f| f.screen == ssx_ui::game::fe::screens::id::HUD && !f.pads.system_ui),
         typing: ui.text_focused(),
+        menus: i.capture.as_ref().is_some_and(|c| c.open()),
     };
     m.actions.frame(&gate, &i.keys, &pressed.pads);
     let mine: Vec<&str> = m.packages.iter().map(String::as_str).collect();

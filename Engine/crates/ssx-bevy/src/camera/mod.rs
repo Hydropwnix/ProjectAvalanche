@@ -195,8 +195,7 @@ impl Plugin for FlyCameraPlugin {
                 spawn_camera(commands, start.pose, start.bounds, post.is_some())
             })
             .run_if(resource_exists::<CameraStart>),
-        )
-        .add_systems(Update, (look, fly, adjust_speed).run_if(fly_active).run_if(resource_exists::<CameraStart>));
+        );
     }
 }
 
@@ -235,7 +234,7 @@ fn spawn_camera(mut commands: Commands, pose: Pose, bounds: Bounds, game_post: b
     }
 }
 
-fn look(
+pub(crate) fn look(
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
@@ -259,7 +258,7 @@ fn look(
     }
 }
 
-fn fly(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cameras: Query<(&mut Transform, &FlyCam)>) {
+pub(crate) fn fly(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cameras: Query<(&mut Transform, &FlyCam)>) {
     let axis = |pos, neg| f32::from(u8::from(keys.pressed(pos))) - f32::from(u8::from(keys.pressed(neg)));
     let fast = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     for (mut transform, cam) in &mut cameras {
@@ -274,7 +273,7 @@ fn fly(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cameras: Query<(&mu
     }
 }
 
-fn adjust_speed(scroll: Res<AccumulatedMouseScroll>, mut cameras: Query<&mut FlyCam>) {
+pub(crate) fn adjust_speed(scroll: Res<AccumulatedMouseScroll>, mut cameras: Query<&mut FlyCam>) {
     let notches = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_NOTCH,

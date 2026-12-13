@@ -14,21 +14,22 @@ use ssx_ui::game::fe::Launch;
 use ssx_ui::game::fe::host::Step;
 use ssx_ui::game::fe::pause::GameRequest;
 use ssx_ui::game::feed::HudFeed;
-use ssx_ui::game::input::Button;
 
 use crate::camera::FlyCam;
 use crate::ride::{Ride, RideStepSet};
-use crate::shell::game_mode::{self, GameUiRes};
+use crate::shell::game_mode::GameUiRes;
 use crate::ui;
 
 mod frame;
 mod pause;
+mod photo;
 mod prompt_player;
 mod results;
 mod step;
 
 pub use frame::level_frame;
 pub use pause::pause_frame;
+pub use photo::photo_frame;
 pub use results::stats_from_ride;
 pub use step::nis_state;
 use step::{feed_step, prompt_step};
@@ -54,6 +55,7 @@ pub struct LevelLoad {
     script: Vec<(f64, Step)>,
     rival_values: Vec<u32>,
     bot_scores: Vec<u32>,
+    tricky_warn: f32,
 }
 
 impl LevelLoad {
@@ -79,12 +81,13 @@ impl LevelLoad {
             }
         };
         let script = ssx_ui::game::fe::host::parse_script(&opts.script).context("the level's script")?;
+        let tricky_warn = ssx_ui::game::feed::tricky_warn_ticks(&opts.big_root).context("fe_trickhud")?;
         let rival_values = def.as_ref().map_or_else(Vec::new, |d| d.rivals.iter().map(|r| r.value()).collect());
         let bot_scores = match (def.as_ref(), data.ride.as_ref()) {
             (Some(d), Some(r)) => ssx_ui::game::ride::bot_scores(d, r.ride().session.bots.as_ref()),
             _ => Vec::new(),
         };
-        Ok(LevelLoad { opts, rivals, geotags, script, rival_values, bot_scores })
+        Ok(LevelLoad { opts, rivals, geotags, script, rival_values, bot_scores, tricky_warn })
     }
 }
 
@@ -108,7 +111,6 @@ impl LevelGame {
 #[derive(Resource)]
 pub struct LevelGame {
     launch: Launch,
-    stat_names: std::sync::Arc<std::collections::BTreeMap<u32, String>>,
     badges_seen: usize,
     feed: HudFeed,
     ghosts: ssx_ui::game::ride::RivalGhosts,
@@ -126,12 +128,10 @@ pub struct LevelGame {
     frame_ms: Vec<f64>,
     ui_ms: Vec<f64>,
     next_log: f32,
-    release: Vec<(Button, u8)>,
     script_a_until: Option<f64>,
     script_back_until: Option<f64>,
     script_bumper_until: Option<(KeyCode, f64)>,
     pub(crate) script_inputs: Vec<(String, bool)>,
-    stick_dpad: game_mode::StickDpad,
     requests: Vec<GameRequest>,
     restart_at: Option<RestartSwitches>,
     restarts: u32,
@@ -213,6 +213,11 @@ fn ghost_saves_due(due: &mut Vec<(u32, u32)>, halted: bool, ending: bool) -> Vec
 }
 
 impl LevelGame {
+    #[cfg(any(feature = "net", feature = "scripts"))]
+    pub fn holds_ride(&self) -> bool {
+        !self.up || self.restart_at.is_some()
+    }
+
     pub fn is_up(&self) -> bool {
         self.up
     }
@@ -394,7 +399,7 @@ pub fn end(world: &mut World) {
 }
 
 pub fn start(world: &mut World, load: LevelLoad) {
-    let LevelLoad { opts, rivals, geotags, script, rival_values, bot_scores } = load;
+    let LevelLoad { opts, rivals, geotags, script, rival_values, bot_scores, tricky_warn } = load;
     let event_type =
         world.get_resource::<Ride>().and_then(|r| r.session.event.setup.event_type).map_or(-1, |t| t as i32);
     let event_type = if opts.launch.map.is_some() { opts.launch.event_type as i32 } else { event_type };
@@ -402,8 +407,10 @@ pub fn start(world: &mut World, load: LevelLoad) {
     let mut flags = std::collections::BTreeSet::new();
     if world.contains_resource::<Ride>() {
         world.resource_scope(|world, mut ride: Mut<Ride>| {
-            if let Some(fe) = world.resource::<GameUiRes>().0.fe.as_ref() {
-                ssx_ui::game::stats::into_session(&mut ride.session.stats, &fe.profile, &opts.stat_names);
+            if let Some(fe) = world.resource_mut::<GameUiRes>().into_inner().0.fe.as_mut() {
+                let names = opts.stat_names.clone();
+                let link = ssx_ui::game::stats::StatsLink::begin(&mut ride.session.stats, &mut fe.profile, names);
+                fe.ride_stats = Some(link);
                 ride.session.seed_named_flags(fe.profile.named_flags.iter().copied());
                 flags = fe.profile.named_flags.clone();
                 info!("level: the flag store: {} permanent named flags from the profile", flags.len());
@@ -426,8 +433,6 @@ pub fn start(world: &mut World, load: LevelLoad) {
     if let Some(ride) = world.get_resource::<Ride>()
         && launched.character != 0
         && ride.game_setup.as_ref().is_none_or(|g| g.items != handed.items)
-        && std::env::var("SSX_RIDE_LOADOUT").is_err()
-        && std::env::var("SSX_RIDE_GEAR").is_err()
     {
         warn!("level: the ride was not handed the launch's game setup (`RideOptions::setup`): the event's loadout");
     }
@@ -439,7 +444,7 @@ pub fn start(world: &mut World, load: LevelLoad) {
         }
         _ => rivals,
     };
-    let mut feed = HudFeed::new(&opts.launch.rider);
+    let mut feed = HudFeed::new(&opts.launch.rider, tricky_warn);
     let mut ghosts = ssx_ui::game::ride::RivalGhosts::new(rivals.replays, &rivals.rivals);
     feed.explore.rivals = rivals.rivals;
     let mut no_drop_screen = false;
@@ -509,7 +514,6 @@ pub fn start(world: &mut World, load: LevelLoad) {
         live,
         live_rounds,
         launch: opts.launch,
-        stat_names: opts.stat_names,
         badges_seen,
         feed0: feed.clone(),
         feed,
@@ -527,12 +531,10 @@ pub fn start(world: &mut World, load: LevelLoad) {
         frame_ms: Vec::new(),
         ui_ms: Vec::new(),
         next_log: 10.0,
-        release: Vec::new(),
         script_a_until: None,
         script_back_until: None,
         script_bumper_until: None,
         script_inputs: Vec::new(),
-        stick_dpad: Default::default(),
         requests: Vec::new(),
         restart_at: None,
         restarts: 0,

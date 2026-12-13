@@ -1,3 +1,5 @@
+mod places;
+
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
@@ -8,12 +10,14 @@ use ssx_ui::game::pointer::MouseButton as UiButton;
 use ssx_ui::geom::RectF;
 use ssx_ui::render::{ScaleMode, stage_transform};
 
+pub use places::{PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
+
 use super::GameUiRes;
 use crate::ui::{UiCamera, UiScene};
 
 // PORT(choice): a pixel-unit scroll of 40 logical pixels is a wheel notch (a line-unit scroll is one per line); the
 // console has no wheel.
-const PIXELS_PER_NOTCH: f32 = 40.0;
+pub(crate) const PIXELS_PER_NOTCH: f32 = 40.0;
 
 #[derive(Default)]
 pub(super) struct PointerShell {
@@ -21,6 +25,16 @@ pub(super) struct PointerShell {
     last: Option<Vec2>,
     scroll: f32,
     applied: Option<(bool, bool)>,
+    ui_down: [bool; 3],
+    captured: bool,
+    at: Option<Vec2>,
+}
+
+impl PointerShell {
+    fn capture_edge(&mut self, held: bool) -> (bool, bool) {
+        let was = std::mem::replace(&mut self.captured, held);
+        (held && !was, was && !held)
+    }
 }
 
 #[derive(SystemParam)]
@@ -82,6 +96,8 @@ pub(super) fn pointer_system(
     mut shell: ResMut<super::Shell>,
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<crate::shell::game_level::LevelGame>>,
+    mut capture: ResMut<super::MenuCapture>,
+    mut places: ResMut<PlacementPointer>,
 ) {
     if shell.exiting.is_some() {
         return;
@@ -96,34 +112,88 @@ pub(super) fn pointer_system(
     }
     let scale = p.window.single().map_or(1.0, |w| w.scale_factor());
     let active = shell.started && !riding;
+    let mut script_moves = Vec::new();
     for (x, y) in std::mem::take(&mut shell.host.window_moves) {
         match p.script_point(Vec2::new(x, y)) {
             Some((sx, sy)) => {
                 info!("shell: pointer at window ({x}, {y}) → stage ({sx:.1}, {sy:.1}) (script)");
-                ui.pointer_move(sx, sy);
+                script_moves.push((Vec2::new(x, y) / scale.max(f32::MIN_POSITIVE), (sx, sy)));
             }
             None => warn!("shell: pointer at window ({x}, {y}): no UI viewport to map it to (script)"),
         }
     }
-    pointer_frame(&mut p, &mut ui, scale, active, other_input);
+    let f = Frame { scale, active, other_input, script_moves };
+    pointer_frame(&mut p, &mut ui, &mut capture, &mut places, f);
     for line in std::mem::take(&mut ui.pointer.log) {
         info!("{line}");
     }
 }
 
-fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: bool, other_input: bool) {
+struct Frame {
+    scale: f32,
+    active: bool,
+    other_input: bool,
+    script_moves: Vec<(Vec2, (f32, f32))>,
+}
+
+fn pointer_frame(
+    p: &mut PointerInput,
+    ui: &mut GameUiRes,
+    capture: &mut super::MenuCapture,
+    places: &mut PlacementPointer,
+    f: Frame,
+) {
+    let Frame { scale, active, other_input, script_moves } = f;
     if other_input {
         p.state.shown = false;
     }
+    let held = capture.held();
+    let (began, ended) = p.state.capture_edge(held);
+    if began {
+        for (i, b) in [UiButton::Left, UiButton::Right, UiButton::Middle].into_iter().enumerate() {
+            if std::mem::take(&mut p.state.ui_down[i]) {
+                ui.pointer_button(b, false);
+                capture.keep_pointer_button(i);
+            }
+        }
+    }
+    let gate = active && capture.open() && !held;
+    let mut drag_ended = places.frame(gate);
+    for (w, at) in script_moves {
+        p.state.at = Some(w);
+        if gate {
+            places.moved(at, w);
+        }
+        if !places.dragging() {
+            ui.pointer_move(at.0, at.1);
+        }
+    }
     let moved: Vec<Vec2> = p.moved.read().map(|m| m.position).collect();
+    let mut place = None;
     if let Some(&pos) = moved.last()
         && p.state.last != Some(pos)
     {
         p.state.last = Some(pos);
         p.state.shown = true;
-        if active && let Some((x, y)) = p.stage_point(pos, scale) {
-            ui.pointer_move(x, y);
-        }
+        p.state.at = Some(pos);
+        place = Some(pos);
+    }
+    if gate
+        && let Some(pos) = place
+        && let Some(at) = p.stage_point(pos, scale)
+    {
+        places.moved(at, pos);
+    }
+    if ended {
+        place = place.or(p.state.last);
+    }
+    if active
+        && !held
+        && !places.dragging()
+        && let Some(pos) = place
+        && let Some((x, y)) = p.stage_point(pos, scale)
+    {
+        ui.pointer_move(x, y);
     }
     let buttons: Vec<(UiButton, bool)> = p
         .buttons
@@ -142,9 +212,47 @@ fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: b
         if down {
             p.state.shown = true;
         }
-        if active || !down {
-            ui.pointer_button(b, down);
+        let i = match b {
+            UiButton::Left => 0,
+            UiButton::Right => 1,
+            UiButton::Middle => 2,
+        };
+        if down {
+            if gate
+                && let Some(w) = p.state.at
+                && let Some(at) = p.stage_point(w, scale)
+                && places.press(i, at, w)
+            {
+                continue;
+            }
+        } else {
+            match places.release(i) {
+                places::Release::Pass => {}
+                places::Release::Kept => continue,
+                places::Release::DragEnd => {
+                    drag_ended = true;
+                    continue;
+                }
+                places::Release::Click => {
+                    if capture.pointer_button(i, true) && active {
+                        ui.pointer_button(b, true);
+                        p.state.ui_down[i] = true;
+                    }
+                }
+            }
         }
+        if capture.pointer_button(i, down) && (active || !down) {
+            ui.pointer_button(b, down);
+            p.state.ui_down[i] = down;
+        }
+    }
+    if drag_ended
+        && active
+        && !held
+        && let Some(w) = p.state.at
+        && let Some((x, y)) = p.stage_point(w, scale)
+    {
+        ui.pointer_move(x, y);
     }
     let mut notches = 0i32;
     for w in p.wheel.read() {
@@ -158,7 +266,9 @@ fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: b
             }
         }
     }
-    if active && notches != 0 {
+    let at = if notches != 0 && gate { p.state.at.and_then(|w| p.stage_point(w, scale)) } else { None };
+    let placed = at.is_some_and(|at| places.wheel(notches, at));
+    if active && !held && notches != 0 && !placed {
         ui.pointer_wheel(notches);
     }
     let scene = p.scene.as_deref_mut().and_then(UiScene::state);
@@ -166,8 +276,8 @@ fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: b
         Some((vm, lib, player)) => vm.pointer_cursor(lib, player),
         None => Cursor::Arrow,
     };
-    let visible = p.state.shown && active && kind != Cursor::Hidden;
-    let hand = kind == Cursor::Hand;
+    let visible = p.state.shown && (held || (active && kind != Cursor::Hidden));
+    let hand = !held && kind == Cursor::Hand;
     if p.state.applied != Some((visible, hand)) {
         p.state.applied = Some((visible, hand));
         info!(
@@ -226,6 +336,16 @@ mod tests {
         let p = window_to_stage(Vec2::new(100.0, 50.0), vp, STAGE, ScaleMode::NoBorder).unwrap();
         assert!(near(p, (0.0, 0.0)));
         assert_eq!(window_to_stage(Vec2::ZERO, URect::new(0, 0, 0, 0), STAGE, ScaleMode::NoBorder), None);
+    }
+
+    #[test]
+    fn a_capture_begins_and_ends_once() {
+        let mut s = PointerShell::default();
+        assert_eq!(s.capture_edge(false), (false, false));
+        assert_eq!(s.capture_edge(true), (true, false));
+        assert_eq!(s.capture_edge(true), (false, false));
+        assert_eq!(s.capture_edge(false), (false, true));
+        assert_eq!(s.capture_edge(false), (false, false));
     }
 
     #[test]

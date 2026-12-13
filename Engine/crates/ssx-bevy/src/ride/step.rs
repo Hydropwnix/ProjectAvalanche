@@ -90,6 +90,23 @@ impl Ride {
         }
     }
 
+    pub fn place_next(&mut self, at: Vec3, heading: Vec3) -> Result<(), String> {
+        let Some(state) = level_start(&self.world, (at, heading), None) else {
+            return Err(format!(
+                "no ground below {at:.2}: the level start stands the rider on the surface from {} m above it to {} m \
+                 below",
+                ssx_physics::rider::SPAWN_RAY_UP,
+                ssx_physics::rider::SPAWN_RAY_LENGTH - ssx_physics::rider::SPAWN_RAY_UP
+            ));
+        };
+        let deaths = ssx_physics::map::deaths_at(&self.world.triggers, &[], state.traj);
+        if deaths.base > 0 {
+            return Err(format!("the start at {:.2} is in {} death volumes of the level", state.traj, deaths.base));
+        }
+        self.placed = Some((at, heading));
+        Ok(())
+    }
+
     pub fn respawn(&mut self) {
         self.bind = HeadBind::default();
         self.stream_from_start = true;
@@ -99,7 +116,11 @@ impl Ride {
             self.intro = Some(short);
             (self.intro_graph, self.cabin_seen) = (false, None);
         }
-        if let Some(mut state) = level_start(&self.world, self.spawn, self.intro.as_ref()) {
+        let (spawn, intro) = match self.placed.take() {
+            Some(at) => (at, None),
+            None => (self.spawn, self.intro.as_ref()),
+        };
+        if let Some(mut state) = level_start(&self.world, spawn, intro) {
             state.score.set_boost_meter(self.boost_meter, &self.world.tuning.scoring);
             state.tricks.classic = self.classic;
             let hide = super::clock::hide_goggles(&state, &self.session.nis_events);
@@ -165,7 +186,7 @@ impl Ride {
         }
     }
 
-    pub(super) fn advance(&mut self, mut anim: Option<&mut RiderAnimation>, reverse_camera: Option<Quat>) {
+    pub(super) fn advance(&mut self, mut anim: Option<&mut RiderAnimation>, reverse_camera: Option<Quat>) -> f32 {
         let last_reverse_camera = self.state.reverse_camera.is_some();
         self.state.reverse_camera = reverse_camera;
         if let Some(i) = self.state.start.as_mut().and_then(|l| l.intro.as_mut())
@@ -180,8 +201,9 @@ impl Ride {
             }
             self.steps += 1;
             self.prev = self.curr;
-            return;
+            return 0.0;
         }
+        let clock_dt = self.session.last_sim_dt_s;
         let t0 = Instant::now();
         if self.steps == 0
             && let Some(a) = anim.as_deref_mut()
@@ -609,6 +631,7 @@ impl Ride {
             }
             None => self.pose_now(),
         };
+        clock_dt
     }
 
     fn bind_after_head(&mut self, head: &ssx_physics::session::FrameHead, mut anim: Option<&mut RiderAnimation>) {

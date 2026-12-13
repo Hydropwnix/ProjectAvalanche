@@ -13,7 +13,7 @@ doctest = false
 [features]
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
 net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
-scripts = ["dep:ssx-script", "dep:toml", "dep:rfd"]
+scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire"]
 
 [[bin]]
 name = "ssx-shader-check"
@@ -34,6 +34,7 @@ winit.workspace = true
 cpal.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+chrono.workspace = true
 ssx-physics.workspace = true
 ssx-ui.workspace = true
 serde.workspace = true

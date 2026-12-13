@@ -14,9 +14,13 @@ pub type ForegroundMaterial = ExtendedMaterial<StandardMaterial, ForegroundExten
 
 pub struct ForegroundMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "foreground.wesl");
+}
+
 impl Plugin for ForegroundMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "foreground.wesl");
+        embed_shaders(app);
         app.add_plugins(MaterialPlugin::<ForegroundMaterial>::default());
     }
 }

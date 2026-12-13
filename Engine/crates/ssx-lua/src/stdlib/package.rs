@@ -69,7 +69,7 @@ pub fn search_path(l: &mut Lua, name: &str, path: &str) -> LuaResult<Vec<Value>>
     let mut msg = String::new();
     for templ in path.split(';').filter(|s| !s.is_empty()) {
         let fname = templ.replace('?', &file);
-        match l.load_file(&fname) {
+        match l.load_file(&fname)? {
             Ok(f) => return one(f),
             Err(Value::Str(e)) if e.to_str_lossy().starts_with("cannot open") => {
                 msg.push_str(&format!("\n\tno file '{fname}'"));

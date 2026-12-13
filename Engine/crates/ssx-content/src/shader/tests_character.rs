@@ -29,7 +29,8 @@ fn the_template_and_the_identity_pass_with_their_worst_case() {
     let i = check(CHARACTER_IDENTITY).expect("the identity");
     assert_eq!(i.surface.map(|c| c.texture_reads), Some(0));
     assert_eq!(HookFamily::parse("character"), Some(HookFamily::Character));
-    assert_eq!(HookFamily::parse("terrain"), None);
+    assert_eq!(HookFamily::parse("terrain"), Some(HookFamily::Terrain));
+    assert_eq!(HookFamily::parse("weather"), None);
 }
 
 #[test]
@@ -84,4 +85,18 @@ fn the_vertex_input_is_the_object_familys() {
     };
     assert_eq!(vertex_in(CHARACTER_TYPES), vertex_in(OBJECT_TYPES));
     assert_eq!(HookFamily::Character.interface(), ["SurfaceIn", "Surface", "Look", "VertexIn"]);
+}
+
+#[test]
+fn a_vertex_hook_is_told_apart_as_the_check_reads_it() {
+    let c = HookFamily::Character;
+    assert_eq!(defines_vertex_hook(c, CHARACTER_IDENTITY), Some(true));
+    let surface_only = CHARACTER_IDENTITY.split("fn vertex_offset").next().unwrap();
+    assert!(check_hook(c, surface_only.as_bytes(), &Limits::default()).is_ok_and(|a| a.vertex.is_none()));
+    assert_eq!(defines_vertex_hook(c, surface_only), Some(false));
+    let commented =
+        format!("{surface_only}// fn vertex_offset(input: VertexIn) -> vec3<f32>\n/* fn vertex_offset */\n");
+    assert_eq!(defines_vertex_hook(c, &commented), Some(false));
+    assert_eq!(defines_vertex_hook(c, "fn surface(\n  oops"), None);
+    assert_eq!(defines_vertex_hook(c, &" ".repeat(Limits::default().max_bytes + 1)), None);
 }

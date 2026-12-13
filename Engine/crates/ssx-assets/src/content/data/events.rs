@@ -266,7 +266,9 @@ impl GameContent {
 
     pub(in crate::content) fn mount_events(&self, registry: &mut ssx_content::Registry) -> bool {
         let places = self.mount_places(registry);
-        self.mount_disc_events(registry) | places
+        let ge_drops = self.mount_ge_drops(registry);
+        let records = self.mount_vault_records(registry);
+        self.mount_disc_events(registry) | places | ge_drops | records
     }
 
     fn mount_disc_events(&self, registry: &mut ssx_content::Registry) -> bool {
@@ -306,6 +308,12 @@ impl GameContent {
         }
         if super::store::KINDS.iter().any(|&k| super::super::store::provides_kind(registry, k))
             && let Some(d) = self.disc_store()
+        {
+            registry.mount(Layer::Base, 0, Box::new(super::super::store::Shared(d)));
+            any = true;
+        }
+        if super::super::store::provides_kind(registry, Kind::GeDrop)
+            && let Some(d) = self.disc_ge_drops()
         {
             registry.mount(Layer::Base, 0, Box::new(super::super::store::Shared(d)));
             any = true;
@@ -481,6 +489,7 @@ pub fn read_disc_attribdb(big_root: &Path) -> Result<AttribDb> {
     let cols = collection::collections(&vault)?;
     let mut decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
     route_ui_drops(big_root, &cols, &mut decoded);
+    ssx_rules::vault_db::route_decoded(big_root, &cols, &mut decoded);
     let index = collection::index(&cols);
     Ok((cols, decoded, index))
 }

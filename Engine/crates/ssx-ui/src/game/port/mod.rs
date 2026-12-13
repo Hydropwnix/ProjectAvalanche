@@ -1,5 +1,6 @@
 pub mod files;
 pub mod flow;
+pub mod hub_panel;
 pub mod overlay;
 pub mod scroll;
 #[cfg(feature = "net")]
@@ -86,6 +87,11 @@ pub const FILES: &[(&str, &str)] = port_files![
     // PORT(choice): the pause menu's Mods item is the action of a provider the port adds to the disc's `pausemenu`
     // view model (`avamodspause`, `viewmodels/extensions.json`); the console's pause menu has no such item.
     "viewmodels/datadefinitions/avamodspause.dd",
+    // PORT(choice): the pause menu's Photo item is the action of a second provider the port adds to the disc's
+    // `pausemenu` view model (`avaphotopause`, `viewmodels/extensions.json`; round modcam1); the console's pause menu
+    // has no camera.
+    "viewmodels/datadefinitions/avaphotopause.dd",
+    "viewmodels/datadefinitions/avascreenback.dd",
     "popups/ava_mods_confirm.pop",
     "popups/ava_mods_message.pop",
     // PORT(choice): what a newly found package may do is told once on the Project Avalanche menu in a one-button
@@ -112,6 +118,7 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_options_reset.pop",
     "popups/ava_net_message.pop",
     "popups/ava_maps_message.pop",
+    "popups/ava_level_lost.pop",
     "popups/ava_settings_broken.pop",
     "strings/eng_us.json",
     "credits.json",
@@ -678,7 +685,8 @@ mod tests {
             let net = read_text(&files, &format!("{ROOT}viewmodels/extensions_net.json")).unwrap();
             assert_eq!(parse_extensions("e", &net).unwrap(), [("pausemenu".into(), vec!["avapausemenu".into()])]);
             let base = read_text(&files, &format!("{ROOT}viewmodels/extensions.json")).unwrap();
-            assert!(parse_extensions("e", &base).unwrap().contains(&("pausemenu".into(), vec!["avamodspause".into()])));
+            let pause = ("pausemenu".into(), vec!["avamodspause".into(), "avaphotopause".into()]);
+            assert!(parse_extensions("e", &base).unwrap().contains(&pause));
             overlay::Overlay::parse(&read_text(&files, &format!("{ROOT}nav/overlay_net.json")).unwrap()).unwrap();
         }
     }

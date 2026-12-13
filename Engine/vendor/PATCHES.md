@@ -4,7 +4,7 @@ Each directory here is a crate exactly as published on crates.io (the `.crate` c
 `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`) plus the patches listed below, and nothing else. The
 workspace uses them through `[patch.crates-io]` in `Engine/Cargo.toml`; they are not workspace members (`exclude`), so
 our formatting, lints and tests do not run on them. Every patched place carries a comment that starts with
-`Project Avalanche patch` and names its patch (T1…T26 below).
+`Project Avalanche patch` and names its patch (T1…T27 below).
 
 **Licenses.** lightyear and bevy_replicon are MIT OR Apache-2.0. lightyear's published crates carry no license file;
 each lightyear directory holds `LICENSE-MIT` and `LICENSE-APACHE` from the lightyear repository at the commit the
@@ -43,7 +43,8 @@ again (or drops it if the release has an equivalent fix); the line numbers below
 | `lightyear` 0.31.0 | T2 |
 | `lightyear_netcode` 0.31.0 | T3, T8, T9, T15 |
 | `lightyear_udp` 0.31.0 | T4, T11, T16 |
-| `lightyear_core` 0.31.0 | T10 |
+| `lightyear_core` 0.31.0 | T10, T27 |
+| `lightyear_sync` 0.31.0 | T27 |
 | `bevy_replicon` 0.45.2 | T12, T14 |
 | `rav1d` 1.1.0 | T17, T18 |
 | `gilrs` 0.11.2 | T19, T20, T22, T23, T24, T25 (tests), T26 |
@@ -569,6 +570,29 @@ file (read, missing, a folder, too long); Steam's permission ("0", "0x1", "false
 Steam's pad by its own variable; a list with no entry is none); Wine (every pad read; not asked without Steam's
 permission); the log line; a GUID's version.
 
+## T27 — the ping measures on the app's own clock when its owner drives it (`lightyear_core`; `lightyear_sync`, vendored for it)
+
+**Why.** lightyear's ping plugin stamps a ping's arrival, a pong's arrival and a ping's sending with `Instant::now()`
+(`src/ping/plugin.rs:60`, `:65`, `:89`), whatever clock the app's `Time<Real>` follows. In `ssx-net`'s harness the
+peers' apps run on a simulated clock (`TimeUpdateStrategy::ManualInstant`, `crates/ssx-net/src/harness/mod.rs`), so
+that a test's delays, jitter and losses are decided by its steps, not by when a loaded machine gives the test's thread
+the CPU (round determinism1: `tests/ping.rs:8`, `tests/session.rs:215`, `tests/instance.rs:168` failed under load).
+The ping's round trip mixed both clocks: the conditioner held a packet on the simulated clock, the ping measured it
+on the wall clock.
+
+**What.** `lightyear_core` `src/time.rs`: `frame_now(strategy, real)` — `Instant::now()` when the app has no
+`TimeUpdateStrategy` or `Automatic` (upstream's value, the deployed server's and the game's), else `Time<Real>`'s last
+update (its startup before the first: the harness's peers, and the game's `--record` on its fixed clock, whose netcode
+already follows `Time<Real>`); with the `test_utils` mock clock (without `not_mock`) the mock's now, as upstream.
+`lightyear_sync` `src/ping/plugin.rs`: `receive` and `send` take `Option<Res<TimeUpdateStrategy>>` (and `send`
+`Res<Time<Real>>`) and stamp with `frame_now`. Not changed: the ping's estimator, its intervals (which already followed
+`Time<Real>`, `manager.rs:120`), and the netcode token's wall-clock expiry (a token expires in the world's time,
+`lightyear_netcode` `src/utils.rs:16`).
+
+**Tests.** `lightyear_core`: `frame_now_follows_a_driven_clock_and_the_wall_clock_otherwise` (a driven clock's instant,
+its startup before the first update; the wall clock with `Automatic` and without a strategy). The round trip on the
+peers' clock: `crates/ssx-net/tests/ping.rs` (`pings_are_the_servers_round_trips`).
+
 ## Tests of the patched crates
 
 gilrs (2026-11-10, `Game-Data/Converted/handoff/nacon-v032/vendor-tests.log`):
@@ -637,6 +661,14 @@ last line. T13's and T14's behaviour against a running server and client is in `
 T15 (after the round's commit, its window check): `lightyear_netcode` 33 + 9 (T15's test included; 1 ignored upstream)
 and `lightyear` 1 + 4 (3 ignored upstream) again, each against the other patched crates
 (`records/checks/vendor_tests_t15.txt`): all pass.
+
+lightyear_core and lightyear_sync (2026-12-13, round `determinism1`, T27;
+`Game-Data/Converted/handoff/determinism1/vendor_tests.txt`, the script `vendor_tests.sh` beside it), each from its
+folder with the features the workspace uses (`lightyear_sync`: `std,client,server`), against the other patched crates
+(the workspace's `[patch]` on the command line), standalone target, offline, the published `Cargo.lock` files restored
+after the run: `lightyear_core` **46 passed** (T27's `frame_now_follows_a_driven_clock_and_the_wall_clock_otherwise`
+and T10's included; 2 doc tests ignored upstream), `lightyear_sync` **17 + 1 passed**; no compiler warning (the only
+warnings are the command line's patches of crates the one crate does not use).
 
 rav1d (2026-11-07, `Game-Data/Converted/handoff/orchestrator/md9/`): its own tests from its folder, `cargo +stable test
 --locked --release --no-default-features --features bitdepth_8,asm` (`+stable`: the crate's `rust-toolchain.toml`

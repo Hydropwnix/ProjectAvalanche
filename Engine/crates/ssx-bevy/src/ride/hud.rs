@@ -185,13 +185,14 @@ pub(super) fn spawn_hud(mut commands: Commands) {
 const RIDE_CONTROLS: &str = "A/D or Left/Right steer (air: spin) | S/Down brake, W/Up tuck (air: flip) | Space jump (on \
 release; air: A grab) | grabs I/J/L/K = Y/X/B/A (ground / rail: J/L = X/B nose / tail press) | Shift R2 (boost / tweak) | Ctrl L2 (grind) | Ctrl+Shift signature (L2+R2) \
 | E R1 (wingsuit, oxygen) | hold Backspace rewind | Num8/4/6/2 right stick (grabs, up = jump) | pad: left stick, right stick grabs and up = jump, A/B/X/Y, R2, L2 grind, L2+R2, \
-R1 wingsuit and oxygen, L1 rewind | R respawn | N rail \
-debug | Tab chase/fly | H overlay";
+R1 wingsuit and oxygen, L1 rewind";
 
 const RIDE_CONTROLS_CLASSIC: &str = "Classic: D-pad or A/D carve (air: spin) | S/Down brake, W/Up tuck (air: flip) | Space A jump \
 (on release; air: A held wingsuit) | Q/E/Z/X = LB/RB/LT/RT grabs (exact shoulder sets; right stick (Num8/4/6/2) up/down = nose/tail) | J X \
 (boost / tweak) | Ctrl Y grind | hold L (B) or Backspace rewind | Num5 R3 (oxygen) | Ctrl+Shift signature | pad: D-pad, \
-shoulders, right stick up/down nose/tail, R3 oxygen | R respawn | N rail debug | Tab chase/fly | H overlay";
+shoulders, right stick up/down nose/tail, R3 oxygen";
+
+const VIEWER_RIDE_KEYS: &str = " | R respawn | N rail debug | Tab chase/fly";
 
 fn death_hud(ride: &Ride) -> String {
     let (d, t) = (&ride.state.death, &ride.session.timer);
@@ -434,7 +435,10 @@ pub(super) fn update_hud(
     rig: Option<Res<RiderRig>>,
     shading: Option<Res<RiderShading>>,
     mode: Res<CameraMode>,
-    wireframe: Option<Res<bevy::pbr::wireframe::WireframeConfig>>,
+    (wireframe, viewer): (
+        Option<Res<bevy::pbr::wireframe::WireframeConfig>>,
+        Option<Res<crate::shell::viewer_controls::ViewerControls>>,
+    ),
     diagnostics: Res<DiagnosticsStore>,
     real: Res<Time<Real>>,
     mut last: Local<Option<f64>>,
@@ -461,7 +465,9 @@ pub(super) fn update_hud(
     };
     let camera = if *mode == CameraMode::Chase { "chase" } else { "fly" };
     let controls = if ride.classic() { RIDE_CONTROLS_CLASSIC } else { RIDE_CONTROLS };
-    let controls = if wireframe.is_some() { format!("{controls} | F wireframe") } else { controls.to_owned() };
+    let viewer_keys = if viewer.is_some() { VIEWER_RIDE_KEYS } else { "" };
+    let wireframe_key = if wireframe.is_some() { " | F wireframe" } else { "" };
+    let controls = format!("{controls}{viewer_keys} | H overlay{wireframe_key}");
     let new = format!(
         "RIDE  {:.1} km/h | {} | ground d {} | surface {surface} | lean {:+.1} deg\n\
          t {:.1} s | distance {:.0} m | height {:.0} m | camera {camera}\n\

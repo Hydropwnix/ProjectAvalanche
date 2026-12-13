@@ -106,6 +106,27 @@ fn a_list_scrolls_tabs_and_searches() {
 }
 
 #[test]
+fn the_scroll_bar_shows_only_when_the_rows_do_not_fit() {
+    let rows = Window::default().rows;
+    let mut m = on(Place::Packages, vec![sample::settings(), sample::player()]);
+    assert!(m.rows_shown() && m.len() == 2 && m.len() <= rows);
+    assert!(!m.scroll_shown(), "two packages fit the window");
+    m.menus = (0..=rows).map(|_| sample::settings()).collect();
+    m.filter();
+    assert!(m.scroll_shown(), "{} rows past a window of {rows}", m.len());
+    m.menus.truncate(rows);
+    assert!(!m.scroll_shown(), "exactly a window");
+    let place = Place::List { package: "sample.player".into(), page: "main".into(), row: "songs".into() };
+    let m = on(place, vec![sample::player()]);
+    assert!(m.scroll_shown(), "1000 songs");
+    let place = Place::List { package: "sample.player".into(), page: "main".into(), row: "albums".into() };
+    let m = on(place, vec![sample::player()]);
+    assert!(m.len() > rows && !m.rows_shown() && !m.scroll_shown(), "tiles have no bar");
+    let view = include_str!("../../../../../../../assets/fe/views/ava_modmenu.json");
+    assert!(view.contains(r#"{"target": "mcScrollBar", "data": "ava_modmenu", "field": "bScroll"}"#));
+}
+
+#[test]
 fn tiles_move_on_their_grid() {
     let place = Place::List { package: "sample.player".into(), page: "main".into(), row: "albums".into() };
     let mut m = on(place, vec![sample::player()]);

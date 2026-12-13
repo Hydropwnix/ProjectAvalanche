@@ -3,6 +3,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use ssx_assets::content::GameContent;
+use ssx_assets::content::resolve::MaterialUse;
+use ssx_assets::texture_slots;
+use ssx_content::material::Family;
+
+use crate::render::hooks::runtime::{self, HookRequest};
 use ssx_assets::terrain_material::{TerrainMaterial as VaultMaterial, load_track_materials};
 use ssx_assets::vault_db::MaterialTextures;
 use ssx_content::ContentId;
@@ -22,14 +27,7 @@ impl SnowType {
         [SnowType::Windswept, SnowType::Crusty, SnowType::Wet, SnowType::Groomed, SnowType::Crud, SnowType::Powder];
 
     pub fn name(self) -> &'static str {
-        match self {
-            SnowType::Windswept => "Windswept",
-            SnowType::Crusty => "Crusty",
-            SnowType::Wet => "Wet",
-            SnowType::Groomed => "Groomed",
-            SnowType::Crud => "Crud",
-            SnowType::Powder => "Powder",
-        }
+        texture_slots::TERRAIN_SNOW_LAYERS[self as usize]
     }
 }
 
@@ -70,6 +68,8 @@ pub struct TerrainLook {
     pub snow_blend_range: f32,
     pub snow_fall_direction: [f32; 3],
     pub defaulted: Vec<String>,
+    pub hook: Option<(u64, String)>,
+    pub hook_problem: Option<String>,
 }
 
 impl TerrainLook {
@@ -88,10 +88,10 @@ impl TerrainLook {
             Ok(id)
         };
         let mut base = Vec::with_capacity(2);
-        for n in 1..=2 {
+        for (n, [diffuse, normal]) in (1..).zip(texture_slots::TERRAIN_BASE_SURFACES) {
             base.push(SurfaceLook {
-                diffuse: texture(format!("baseSurface{n}DiffuseMap"))?,
-                normal: texture(format!("baseSurface{n}NormalMap"))?,
+                diffuse: texture(diffuse.into())?,
+                normal: texture(normal.into())?,
                 tile: float(format!("baseSurface{n}Tile"), 0.0),
                 normal_scale: float(format!("baseSurface{n}NormalScale"), 0.0),
                 specular_intensity: float(format!("baseSurface{n}SpecularIntensity"), 0.0),
@@ -103,14 +103,14 @@ impl TerrainLook {
             let name = snow_type.name();
             snow.push(SnowLayerLook {
                 snow_type,
-                normal: texture(format!("{}NormalMap", name.to_ascii_lowercase()))?,
+                normal: texture(texture_slots::terrain_snow_map(name))?,
                 tile: float(format!("snowTile{name}"), 1.0),
                 specular_intensity: float(format!("snowSpecularIntensity{name}"), 1.0),
                 eccentricity: float(format!("snowEccentricity{name}"), 1.0),
             });
         }
-        let scatter = texture("scatterNormalMap".into())?;
-        let sparkle = texture("sparkleNormalMap".into())?;
+        let scatter = texture(texture_slots::SCATTER_NORMAL_MAP.into())?;
+        let sparkle = texture(texture_slots::SPARKLE_NORMAL_MAP.into())?;
         let reflect_env_exponent = float("reflectEnvExponent".into(), 0.0);
         let reflect_env_fresnel = float("reflectEnvFresnel".into(), 0.0);
         let scatter_tile = float("snowScatterTile".into(), 0.0);
@@ -120,6 +120,15 @@ impl TerrainLook {
         let snow_blend_offset = float("snowBlendOffset".into(), 0.0);
         let snow_blend_point = float("snowBlendPoint".into(), 0.0);
         let snow_blend_range = float("snowBlendRange".into(), 0.0);
+        let (hook, hook_problem) = match content.material_override_for(m, MaterialUse::Terrain) {
+            None => (None, None),
+            Some(def) => {
+                match runtime::material_hook(&def, Family::Terrain, "the terrain's materials", HookRequest::terrain) {
+                    Ok(h) => (h.map(|h| (h, format!("terrain:{}", m.name))), None),
+                    Err(why) => (None, Some(why)),
+                }
+            }
+        };
         let snow_fall_direction = match m.vectors.get("snowFallDirection").map(Vec::as_slice) {
             Some(&[x, y, z, ..]) => [x, y, z],
             _ => {
@@ -144,6 +153,8 @@ impl TerrainLook {
             snow_blend_range,
             snow_fall_direction,
             defaulted,
+            hook,
+            hook_problem,
         })
     }
 }

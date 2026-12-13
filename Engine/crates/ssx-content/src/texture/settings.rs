@@ -7,6 +7,7 @@ use super::TextureKind;
 use crate::id::Kind;
 use crate::limits::{MAX_RECORD_BYTES, MAX_TOML_DEPTH, table_depth};
 use crate::manifest::line_col;
+use crate::package::FileProblem;
 use crate::path::check_package_path;
 
 pub const SETTINGS_FILE: &str = "textures.toml";
@@ -25,46 +26,46 @@ pub struct FolderSettings {
 
 impl FolderSettings {
     pub fn parse(bytes: &[u8], rel: &str) -> Result<Self, String> {
+        Self::parse_at(bytes, rel).map_err(|p| p.to_string())
+    }
+
+    pub fn parse_at(bytes: &[u8], rel: &str) -> Result<Self, FileProblem> {
         if bytes.len() as u64 > MAX_RECORD_BYTES {
-            return Err(format!("{rel}: over {MAX_RECORD_BYTES} bytes"));
+            return Err(FileProblem::whole(rel, format!("over {MAX_RECORD_BYTES} bytes")));
         }
-        let text = std::str::from_utf8(bytes).map_err(|e| format!("{rel}: not UTF-8: {e}"))?;
-        let at = |span: std::ops::Range<usize>| {
-            let (line, col) = line_col(text, span.start);
-            format!("{rel}:{line}:{col}")
+        let text = std::str::from_utf8(bytes).map_err(|e| FileProblem::whole(rel, format!("not UTF-8: {e}")))?;
+        let at = |span: std::ops::Range<usize>, message: String| {
+            FileProblem::new(rel, {
+                let (line, col) = line_col(text, span.start);
+                (line, col, message)
+            })
         };
-        let raw: toml::Table = toml::from_str(text).map_err(|e| {
+        let toml_error = |e: toml::de::Error| {
             let (line, col) = e.span().map_or((0, 0), |s| line_col(text, s.start));
-            format!("{rel}:{line}:{col}: {}", ssx_core::text::message(e.message()))
-        })?;
+            FileProblem::new(rel, (line, col, ssx_core::text::message(e.message()).to_string()))
+        };
+        let raw: toml::Table = toml::from_str(text).map_err(toml_error)?;
         if table_depth(&raw) > MAX_TOML_DEPTH {
-            return Err(format!("{rel}: nested deeper than {MAX_TOML_DEPTH}"));
+            return Err(FileProblem::whole(rel, format!("nested deeper than {MAX_TOML_DEPTH}")));
         }
-        let parsed: BTreeMap<Spanned<String>, Spanned<TextureSettings>> = toml::from_str(text).map_err(|e| {
-            let (line, col) = e.span().map_or((0, 0), |s| line_col(text, s.start));
-            format!("{rel}:{line}:{col}: {}", ssx_core::text::message(e.message()))
-        })?;
+        let parsed: BTreeMap<Spanned<String>, Spanned<TextureSettings>> = toml::from_str(text).map_err(toml_error)?;
         let mut files = BTreeMap::new();
         let mut positions = BTreeMap::new();
         for (name, settings) in parsed {
             let span = name.span();
             let name = name.into_inner();
             if name.contains('/') {
-                return Err(format!(
-                    "{}: {} names a file in another folder (one name per file here)",
-                    at(span),
+                let message = format!(
+                    "{} names a file in another folder (one name per file here)",
                     ssx_core::text::quoted(&name)
-                ));
+                );
+                return Err(at(span, message));
             }
-            check_package_path(&name, false).map_err(|e| format!("{}: {e}", at(span.clone())))?;
+            check_package_path(&name, false).map_err(|e| at(span.clone(), e))?;
             let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
             if !Kind::Texture.formats().contains(&ext.as_str()) {
                 let allowed = Kind::Texture.formats().join(", ");
-                return Err(format!(
-                    "{}: {} is not a texture file ({allowed})",
-                    at(span),
-                    ssx_core::text::quoted(&name)
-                ));
+                return Err(at(span, format!("{} is not a texture file ({allowed})", ssx_core::text::quoted(&name))));
             }
             positions.insert(name.clone(), line_col(text, span.start));
             files.insert(name, settings.into_inner());

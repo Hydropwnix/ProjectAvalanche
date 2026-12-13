@@ -1,3 +1,5 @@
+mod source_tree;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -6,8 +8,9 @@ use bevy::prelude::AssetId;
 use bevy::render::renderer::RenderDevice;
 use bevy::shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ValidateShader};
 use bevy::tasks::block_on;
+use source_tree::{Registration, shader_files_on_disk, shader_files_registered};
 use ssx_bevy::hooks::compose::{error_key, view_bindings_fit};
-use ssx_bevy::hooks::headless::{Registration, loaded_shaders, shader_files_on_disk, shader_files_registered};
+use ssx_bevy::hooks::headless::loaded_shaders;
 use ssx_bevy::hooks::sets::{
     CRATE, Kind, Module, combination, condition_flags, counterpart, describe, has_entry_point, kinds_of, module_model,
     package_imports, variations, with,
@@ -162,6 +165,33 @@ impl Composer {
     }
 }
 
+#[test]
+fn the_programs_shaders_are_the_source_trees_files() {
+    let crate_prefix = format!("{CRATE}/");
+    let support: BTreeSet<String> = ssx_bevy::hooks::support_modules()
+        .into_iter()
+        .map(|(p, _)| p.trim_start_matches("embedded://").to_string())
+        .collect();
+    let loaded: BTreeMap<String, String> = loaded_shaders()
+        .expect("the crate's shaders")
+        .into_iter()
+        .filter(|(p, _, _)| p.starts_with(&crate_prefix) && !support.contains(p))
+        .map(|(p, _, s)| (p, s.source.as_str().to_string()))
+        .collect();
+    let on_disk: BTreeMap<String, String> = shader_files_on_disk()
+        .into_iter()
+        .map(|(p, f)| (p, std::fs::read_to_string(f).expect("a shader file")))
+        .collect();
+    assert_eq!(
+        loaded.keys().collect::<Vec<_>>(),
+        on_disk.keys().collect::<Vec<_>>(),
+        "the program's shaders vs. the source tree's files"
+    );
+    for (path, text) in &on_disk {
+        assert!(loaded[path] == *text, "{path}: the program's text is not the file's");
+    }
+}
+
 fn modules() -> Vec<Module> {
     let disk = shader_files_on_disk();
     let on_disk: BTreeSet<String> = disk.keys().cloned().collect();
@@ -219,6 +249,42 @@ fn every_imported_module_is_loaded_at_build() {
     assert!(late.is_empty(), "imported, but not loaded with `load_shader_library!`: {late:?}");
 }
 
+#[test]
+fn the_hook_guard_is_imported_by_hook_variants_only() {
+    let mut importers = Vec::new();
+    for (path, file) in shader_files_on_disk() {
+        let text = std::fs::read_to_string(&file).expect("a shader file");
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            if l.contains("hooks::guard") && l.trim_start().starts_with("import") {
+                let above = if i > 0 { lines[i - 1].trim() } else { "" };
+                assert!(above.starts_with("@if(SSX_HOOK_"), "{path}:{}: `{above}` above the import", i + 1);
+                importers.push(path.clone());
+            }
+        }
+    }
+    let want = [
+        "ssx_bevy/particles/render/particles.wesl",
+        "ssx_bevy/render/geotag/geotag.wesl",
+        "ssx_bevy/render/lighting/game_vertex.wesl",
+        "ssx_bevy/render/objects/object.wesl",
+        "ssx_bevy/render/objects/object_gbuffer.wesl",
+        "ssx_bevy/render/objects/object_prepass.wesl",
+        "ssx_bevy/render/post/post_final.wesl",
+        "ssx_bevy/render/ribbon/ribbon.wesl",
+        "ssx_bevy/render/sky/midground/midground.wesl",
+        "ssx_bevy/render/sky/sky_dome.wesl",
+        "ssx_bevy/render/terrain/terrain.wesl",
+        "ssx_bevy/render/terrain/terrain_normal.wesl",
+        "ssx_bevy/rider/character.wesl",
+        "ssx_bevy/rider/character_gbuffer.wesl",
+        "ssx_bevy/rider/ghost/ghost.wesl",
+        "ssx_bevy/ui/globe/render/globe.wesl",
+        "ssx_bevy/ui/gpu/ui_fill.wesl",
+    ];
+    assert_eq!(importers, want, "the twelve families' entry modules, each importing the guard once");
+}
+
 fn all_but_hooks(module: &Module) -> u64 {
     module
         .dims
@@ -271,7 +337,7 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
             src.lines().any(|l| l.trim_start().starts_with("@vertex"))
         })
         .collect();
-    let shaders = loaded_shaders();
+    let shaders = loaded_shaders().expect("the crate's shaders");
     let devices = device_classes();
     let paths: BTreeSet<&str> = shaders.iter().map(|(p, _, _)| p.as_str()).collect();
     for kind in [Kind::MainVertex, Kind::MainFragment, Kind::ShadowPrepass, Kind::CameraPrepass] {

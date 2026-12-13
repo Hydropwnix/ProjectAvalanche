@@ -86,33 +86,41 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 type TriangleSet = ((u32, u32), Vec<[[f32; 3]; 3]>);
 
 pub fn build(triangles: &[CollisionTriangle]) -> (Collision, usize) {
-    let mut sets: Vec<TriangleSet> = Vec::new();
-    let mut degenerate = 0;
-    for t in triangles {
+    let (collision, assigned) = build_assigned(triangles);
+    (collision, assigned.iter().filter(|c| c.is_none()).count())
+}
+
+pub fn build_assigned(triangles: &[CollisionTriangle]) -> (Collision, Vec<Option<usize>>) {
+    let mut sets: Vec<(TriangleSet, Vec<usize>)> = Vec::new();
+    let mut assigned = vec![None; triangles.len()];
+    for (at, t) in triangles.iter().enumerate() {
         let n = cross(sub(t.corners[1], t.corners[0]), sub(t.corners[2], t.corners[0]));
         let len2 = dot(n, n);
         if len2 == 0.0 || !len2.is_finite() {
-            degenerate += 1;
             continue;
         }
         let key = (t.surface_id, t.group);
-        match sets.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, list)) => list.push(t.corners),
-            None => sets.push((key, vec![t.corners])),
+        match sets.iter_mut().find(|((k, _), _)| *k == key) {
+            Some(((_, list), places)) => {
+                list.push(t.corners);
+                places.push(at);
+            }
+            None => sets.push(((key, vec![t.corners]), vec![at])),
         }
     }
     let mut out = Collision::default();
-    for ((surface_id, group), list) in sets {
+    for (((surface_id, group), list), places) in sets {
         let edges = edges_of(&list);
         let mut cluster = new_cluster(surface_id, group);
         let mut index: HashMap<[u32; 3], u8> = HashMap::new();
-        for (t, e) in list.iter().zip(edges) {
+        for ((t, e), at) in list.iter().zip(edges).zip(places) {
             let fresh = t.iter().filter(|p| !index.contains_key(&p.map(f32::to_bits))).count();
             if cluster.vertices.len() + fresh > MAX_CLUSTER_VERTICES || cluster.triangles.len() == MAX_CLUSTER_TRIANGLES
             {
                 out.clusters.push(std::mem::replace(&mut cluster, new_cluster(surface_id, group)));
                 index.clear();
             }
+            assigned[at] = Some(out.clusters.len());
             let tri = t.map(|p| {
                 *index.entry(p.map(f32::to_bits)).or_insert_with(|| {
                     cluster.vertices.push(p);
@@ -126,7 +134,7 @@ pub fn build(triangles: &[CollisionTriangle]) -> (Collision, usize) {
             out.clusters.push(cluster);
         }
     }
-    (out, degenerate)
+    (out, assigned)
 }
 
 fn new_cluster(surface_id: u32, group: u32) -> CollisionCluster {

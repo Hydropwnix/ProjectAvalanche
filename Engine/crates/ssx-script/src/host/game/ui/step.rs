@@ -85,6 +85,7 @@ impl ScriptHost {
     }
 
     pub(crate) fn ui_step(&self) {
+        self.provider_step();
         let (shown, canvases) = {
             let mut w = self.shared.lock();
             if std::mem::take(&mut w.game.frame.ui.resend) {

@@ -134,6 +134,28 @@ pub(super) fn prepare(
         });
         p.composite.insert(format, id);
     }
+    if !p.as_is.composite.contains_key(&format) {
+        let (layout, shader) = (p.as_is.composite_layout.clone(), p.post.clone());
+        let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("ssx_globe_as_is_composite".into()),
+            layout: vec![layout],
+            vertex: VertexState {
+                shader: shader.clone(),
+                shader_defs: Vec::new(),
+                entry_point: Some("vs_full".into()),
+                buffers: Vec::new(),
+                constants: Vec::new(),
+            },
+            fragment: Some(FragmentState {
+                shader,
+                entry_point: Some("fs_composite_as_is".into()),
+                targets: vec![Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL })],
+                ..default()
+            }),
+            ..default()
+        });
+        p.as_is.composite.insert(format, id);
+    }
     if !p.fade.contains_key(&format) {
         let (layout, shader) = (p.fade_layout.clone(), p.fade_shader.clone());
         let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
@@ -244,6 +266,17 @@ pub(super) fn prepare(
     write(&mut gpu.backdrop_uniform, "ssx_globe_backdrop_uniform", &backdrop);
     write(&mut gpu.post_uniform, "ssx_globe_post_uniform", &post);
     write(&mut gpu.fade_uniform, "ssx_screen_fade_uniform", &fade);
+    gpu.as_is = if view.raw_scale.is_none() { view.backdrop_as_is } else { Default::default() };
+    if gpu.as_is == Default::default() {
+        gpu.as_is_targets = None;
+    } else {
+        if gpu.as_is_targets.as_ref().is_none_or(|t| t.size != size) {
+            gpu.as_is_targets = Some(super::as_is::targets(&device, size));
+        }
+        let level = super::as_is::level(frame.light.float("globalLightingMult").unwrap_or(0.0));
+        gpu.as_is_level = level[0];
+        write(&mut gpu.as_is_uniform, "ssx_globe_as_is_uniform", &floats_bytes(&level));
+    }
     let half = UVec2::new((size.x / 2).max(1), (size.y / 2).max(1));
     gpu.clouds.clear();
     for d in &frame.clouds {
@@ -323,7 +356,8 @@ fn dump_inputs(dir: &std::path::Path, view: &GlobeView, frame: &GlobeFrame, size
             bytes(&format!("wave{n}_normals"), &flat(&w.mesh.normals));
             bytes(&format!("wave{n}_tangents"), &flat(&w.mesh.tangents));
             bytes(&format!("wave{n}_uvs"), &floats_bytes(&w.mesh.uvs.iter().flatten().copied().collect::<Vec<f32>>()));
-            bytes(&format!("wave{n}_colours"), &w.colours.iter().flatten().copied().collect::<Vec<u8>>());
+            let colours = crate::render::sky::midground::waves::shader_lanes(&w.colours).into_flattened();
+            bytes(&format!("wave{n}_colours"), &colours);
             let idx: Vec<u8> = w.mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
             bytes(&format!("wave{n}_indices"), &idx);
             for (k, t) in w.textures.iter().enumerate() {

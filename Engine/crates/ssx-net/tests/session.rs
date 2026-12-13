@@ -142,15 +142,9 @@ fn the_server_tells_a_riders_goodbye_from_a_timeout() {
     let stats = peers.server.world().resource::<ServerStats>();
     assert_eq!((stats.left, stats.timed_out, stats.kicked), (1, 0, 0), "the goodbye");
     let timeout = Duration::from_secs(ssx_net::limits::CONNECTION_TIMEOUT_SECS as u64);
-    let end = std::time::Instant::now() + timeout + Duration::from_secs(5);
-    while std::time::Instant::now() < end && peers.server.world().resource::<ServerStats>().timed_out == 0 {
-        std::thread::sleep(peers.frame);
-        for (i, client) in peers.clients.iter_mut().enumerate() {
-            if i != silent {
-                client.update();
-            }
-        }
-        peers.server.update();
+    let end = peers.now() + timeout + Duration::from_secs(5);
+    while peers.now() < end && peers.server.world().resource::<ServerStats>().timed_out == 0 {
+        peers.step_without(&[silent]);
     }
     let stats = peers.server.world().resource::<ServerStats>();
     assert_eq!((stats.left, stats.timed_out, stats.kicked), (1, 1, 0), "the timeout");

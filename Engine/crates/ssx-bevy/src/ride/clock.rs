@@ -6,6 +6,7 @@ use ssx_physics::rider::RiderState;
 use ssx_physics::{KMH_PER_M_PER_TICK, SIM_HZ};
 
 use super::controls::LiveInput;
+use super::sim_clock::GameTime;
 use super::{CasterContact, Clock, Pose, Ride, drawn_fraction, same_header};
 use crate::camera::FlyCam;
 use crate::camera::chase::ChaseCamera;
@@ -88,13 +89,14 @@ pub(super) fn fixed_step(
     mut ride: ResMut<Ride>,
     mut rig: Option<ResMut<RiderRig>>,
     shadow: Option<Res<crate::particles::shadow_query::PlayerShadowQuery>>,
-    mut paused_frames: ResMut<PausedFrames>,
+    (mut paused_frames, mut game_time): (ResMut<PausedFrames>, ResMut<GameTime>),
     chase: Option<Res<ChaseCamera>>,
     input: LiveInput,
 ) {
     let read = std::mem::take(&mut ride.step_read);
     if matches!(ride.clock, Clock::Fixed) && ride.hold && ride.paused {
         paused_frames.0 += 1;
+        game_time.step(0.0);
         let r = &mut *ride;
         let ev = r.session.paused_frame(&mut r.state, &r.world);
         if ev.results || ev.finished || ev.looped {
@@ -110,7 +112,9 @@ pub(super) fn fixed_step(
         }
         ride.state.survival.shade_query = ride.shade_query(shadow.as_deref());
         let before = shade_trace_before(&ride, shadow.as_deref());
-        ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
+        let sim_dt =
+            ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
+        game_time.step(sim_dt);
         shade_trace_after(&ride, before);
     }
 }
@@ -177,7 +181,7 @@ pub(super) fn frame_step(
     mut ride: ResMut<Ride>,
     mut rig: Option<ResMut<RiderRig>>,
     shadow: Option<Res<crate::particles::shadow_query::PlayerShadowQuery>>,
-    chase: Option<Res<ChaseCamera>>,
+    (chase, mut game_time): (Option<Res<ChaseCamera>>, ResMut<GameTime>),
     (mut clock, mut time, mut strategy): (
         Option<ResMut<FixedShotClock>>,
         ResMut<Time<Virtual>>,
@@ -201,6 +205,7 @@ pub(super) fn frame_step(
     };
     if let Some(clock) = clock.as_deref_mut() {
         clock.ride = true;
+        clock.ride_done |= last;
         match frame {
             Some(d) => {
                 *strategy = TimeUpdateStrategy::ManualDuration(d);
@@ -218,7 +223,9 @@ pub(super) fn frame_step(
         }
         ride.state.survival.shade_query = ride.shade_query(shadow.as_deref());
         let before = shade_trace_before(&ride, shadow.as_deref());
-        ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
+        let sim_dt =
+            ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
+        game_time.step(sim_dt);
         shade_trace_after(&ride, before);
     }
     ride.report |= last;

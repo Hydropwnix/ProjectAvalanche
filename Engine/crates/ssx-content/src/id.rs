@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::data::vault_kinds::VaultKind;
+
 pub const BASE_NAMESPACE: &str = "ssx";
 pub const PORT_NAMESPACE: &str = "ava";
 pub const MAX_ID_LEN: usize = 256;
@@ -41,10 +43,27 @@ pub enum Kind {
     Peak,
     Range,
     Ghost,
+    Camera,
+    GeDrop,
+    Vault(crate::data::vault_kinds::VaultKind),
 }
 
 impl Kind {
-    pub const ALL: [Kind; 32] = [
+    pub const ALL: [Kind; 34 + VaultKind::COUNT] = {
+        let mut all = [Kind::Texture; 34 + VaultKind::COUNT];
+        let mut i = 0;
+        while i < Self::OWN.len() {
+            all[i] = Self::OWN[i];
+            i += 1;
+        }
+        while i < all.len() {
+            all[i] = Kind::Vault(VaultKind::ALL[i - Self::OWN.len()]);
+            i += 1;
+        }
+        all
+    };
+
+    const OWN: [Kind; 34] = [
         Kind::Texture,
         Kind::Model,
         Kind::Object,
@@ -77,6 +96,8 @@ impl Kind {
         Kind::Peak,
         Kind::Range,
         Kind::Ghost,
+        Kind::Camera,
+        Kind::GeDrop,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -113,6 +134,9 @@ impl Kind {
             Kind::Peak => "peak",
             Kind::Range => "range",
             Kind::Ghost => "ghost",
+            Kind::Camera => "camera",
+            Kind::GeDrop => "ge_drop",
+            Kind::Vault(v) => v.as_str(),
         }
     }
 
@@ -137,11 +161,14 @@ impl Kind {
                 | Kind::Particles
                 | Kind::Tuning
                 | Kind::Scoring
+                | Kind::Camera
                 | Kind::Marker
                 | Kind::Map
                 | Kind::Store
                 | Kind::Peak
                 | Kind::Range
+                | Kind::GeDrop
+                | Kind::Vault(_)
         )
     }
 
@@ -170,9 +197,12 @@ impl Kind {
             | Kind::String
             | Kind::Tuning
             | Kind::Scoring
+            | Kind::Camera
             | Kind::Store
             | Kind::Peak
-            | Kind::Range => &["toml"],
+            | Kind::Range
+            | Kind::GeDrop
+            | Kind::Vault(_) => &["toml"],
             Kind::Movie => &["webm"],
             Kind::Ghost => &["bin"],
         }
@@ -288,6 +318,18 @@ impl ContentId {
     pub fn path(&self) -> &str {
         &self.text[self.colon + 1 + self.kind.as_str().len() + 1..]
     }
+
+    pub fn is_disc_script(&self) -> bool {
+        self.kind == Kind::Script && self.namespace() == BASE_NAMESPACE
+    }
+
+    pub fn formats(&self) -> &'static [&'static str] {
+        if self.is_disc_script() { &["lua"] } else { self.kind.formats() }
+    }
+
+    pub fn read_from_packages(&self) -> bool {
+        self.kind.read_from_packages() || self.is_disc_script()
+    }
 }
 
 impl fmt::Display for ContentId {
@@ -347,7 +389,7 @@ mod tests {
             assert_eq!(id.kind(), k);
             assert_eq!(id.path(), "a/b");
         }
-        assert_eq!(Kind::ALL.len(), 32);
+        assert_eq!(Kind::ALL.len(), 34 + VaultKind::COUNT);
     }
 
     #[test]
@@ -390,7 +432,9 @@ mod tests {
     #[test]
     fn kind_tables() {
         assert!(Kind::Board.patchable() && Kind::Tuning.patchable() && !Kind::Texture.patchable());
-        assert_eq!(Kind::ALL.iter().filter(|k| k.patchable()).count(), 15);
+        assert_eq!(Kind::ALL.iter().filter(|k| k.patchable()).count(), 17 + VaultKind::COUNT);
+        assert!(Kind::Camera.patchable() && Kind::GeDrop.patchable());
+        assert_eq!("ssx:ge_drop/test_rail".parse::<ContentId>().map(|id| id.kind()), Ok(Kind::GeDrop));
         assert_eq!(Kind::Movie.formats(), &["webm"]);
         assert!(Kind::ALL.iter().all(|k| !k.formats().is_empty()));
     }

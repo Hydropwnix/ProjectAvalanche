@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod dlc;
+pub mod opener;
 mod package;
 mod posts;
 pub mod selection;
@@ -179,6 +180,7 @@ pub struct MusicBox {
     pub package: PackageSongs,
     pub package_switches: std::collections::BTreeMap<ssx_content::ContentId, bool>,
     pub dlc_sets: Vec<String>,
+    pub tuning: crate::sfx_game::AudioTuning,
 }
 
 impl MusicBox {
@@ -199,6 +201,7 @@ impl MusicBox {
         let bank = SampleBank::parse(&bank_data)?;
         let sbs_path = find_file(big_root, &rel("music_samples.sbs")).context("music_samples.sbs not found")?;
         let sbs = StreamFile::open(&sbs_path)?;
+        let tuning = crate::sfx_game::AudioTuning::load(big_root).context("reading audio_tuning")?;
         let mut mb = Self {
             songs,
             selectable,
@@ -210,6 +213,7 @@ impl MusicBox {
             package: Default::default(),
             package_switches: Default::default(),
             dlc_sets: Vec::new(),
+            tuning,
         };
         for set in music_sets(big_root) {
             mb.add_music_set(set);
@@ -524,6 +528,19 @@ pub(crate) mod test_state {
     }
 }
 
+fn log_opener(pending: Option<&opener::Opener>, passed: &[String], mb: &MusicBox) {
+    match pending {
+        Some(o) => {
+            let label = mb.song(o.song).map_or_else(|| format!("{:#x}", o.song), Song::label);
+            ssx_core::eprintln!("musicbox: opener {} ({}): {label} opens the ride", o.key, o.rule.name());
+        }
+        None if !passed.is_empty() => {
+            ssx_core::eprintln!("musicbox: no opener ({})", passed.join("; "));
+        }
+        None => {}
+    }
+}
+
 struct SongStream {
     id: u32,
     source: SongSource,
@@ -565,6 +582,15 @@ pub struct LicensedMusic {
     fade: Option<(f32, f32, u64)>,
     owner: u64,
     pool: Pool,
+    openers: Option<OpenerState>,
+    script_holds: bool,
+}
+
+struct OpenerState {
+    choice: opener::OpenerChoice,
+    race: Option<RaceType>,
+    pending: Option<opener::Opener>,
+    picked: bool,
 }
 
 impl Drop for LicensedMusic {
@@ -589,6 +615,8 @@ impl LicensedMusic {
             fade: None,
             owner,
             pool: music_pool().clone(),
+            openers: None,
+            script_holds: false,
         }
     }
 
@@ -604,6 +632,35 @@ impl LicensedMusic {
         let mut player = Self::new(mb, Playlist { ids: Vec::new(), next: 0 });
         player.game = Some(posts);
         player
+    }
+
+    pub fn game_without_draw(mut mb: MusicBox) -> Self {
+        mb.set_event_class(None);
+        let mut posts = RacePosts::new(RaceEvent::new(RaceType::RaceIt), session(), remix());
+        posts.draw = false;
+        let mut player = Self::new(mb, Playlist { ids: Vec::new(), next: 0 });
+        player.game = Some(posts);
+        player
+    }
+
+    pub fn with_opener(mut self, choice: opener::OpenerChoice, race: Option<RaceType>) -> Self {
+        let (pending, passed) = self.mb.opener(&choice, race);
+        log_opener(pending.as_ref(), &passed, &self.mb);
+        if !self.mb.package.openers.is_empty() || choice.map.is_some() {
+            for d in &choice.marks.damaged {
+                ssx_core::eprintln!("warning: musicbox: an opener's mark is not taken: {d}");
+            }
+        }
+        self.openers = Some(OpenerState { choice, race, pending, picked: false });
+        self
+    }
+
+    pub fn pending_opener(&self) -> Option<&opener::Opener> {
+        self.openers.as_ref().filter(|o| !o.picked).and_then(|o| o.pending.as_ref())
+    }
+
+    pub fn set_script_holds(&mut self, holds: bool) {
+        self.script_holds = holds;
     }
 
     pub fn menu(mb: MusicBox) -> Self {
@@ -645,17 +702,23 @@ impl LicensedMusic {
         if playing_package {
             self.stop(0.5);
         }
+        if let Some(st) = self.openers.as_mut().filter(|st| !st.picked) {
+            let (pending, passed) = self.mb.opener(&st.choice, st.race);
+            log_opener(pending.as_ref(), &passed, &self.mb);
+            st.pending = pending;
+        }
     }
 
     pub fn event_setup(&mut self) {
         let mut remix_of = remix();
+        let delay = self.mb.tuning.music_race_event_delay();
         if let Some(g) = self.game.as_mut() {
-            let first = (f64::from(crate::sfx_game::tuning::MUSIC_RACE_EVENT_DELAY) * 1000.0) as u64;
+            let first = (f64::from(delay) * 1000.0) as u64;
             g.next = Some(g.clock + ms_frames(first));
             remix_of = g.remix;
         }
         if let Ok(mut r) = remix_of.lock() {
-            r.arm(std::time::Instant::now());
+            r.arm(std::time::Instant::now(), delay);
         }
     }
 
@@ -765,7 +828,14 @@ impl LicensedMusic {
         if g.held {
             return Err(period);
         }
-        let (event, session) = (g.event, g.session);
+        let (event, session, draw) = (g.event, g.session, g.draw);
+        if let Some(s) = self.open_opener(now, session) {
+            self.cur = Some(s);
+            return Ok(());
+        }
+        if !draw {
+            return Err(period);
+        }
         let pick = session.lock().ok().and_then(|mut s| Some((s.select(&self.mb, &event)?, s.seed(), s.picks.len())));
         match pick.and_then(|(id, seed, n)| Some((self.open_song(id)?, seed, n))) {
             Some((s, seed, n)) => {
@@ -776,10 +846,52 @@ impl LicensedMusic {
                     s.id
                 );
                 self.cur = Some(s);
+                if let Some(st) = self.openers.as_mut() {
+                    (st.picked, st.pending) = (true, None);
+                }
                 Ok(())
             }
             None => Err(ms_frames(RACE_EVENT_PERIOD_MS)),
         }
+    }
+
+    fn open_opener(&mut self, now: u64, session: &'static std::sync::Mutex<Session>) -> Option<SongStream> {
+        // PORT(choice): a mod's opener song takes the place of the ride's first `music_race_event` post that opens a
+        // song (1 s after the event set-up 0x830DE8E8, then every 500 ms, RemixEvents_Frame 0x830DDF58): no generator
+        // draw (FUN_82FE9C08), the song noted in its repetition pool as PlaySong 0x83111DE0 → 0x83604FE0 notes any song;
+        // a switched-off song (level 0), a script's song on the bus or a stream that does not open lets that post draw;
+        // the console's first post always drew from the licensed songs weighed for the event type.
+        let o = self.openers.as_mut().filter(|st| !st.picked)?.pending.take()?;
+        let on = self.mb.song(o.song).is_some_and(|s| s.level() >= 1);
+        let label = self.mb.song(o.song).map_or_else(|| format!("{:#x}", o.song), Song::label);
+        let (key, rule) = (&o.key, o.rule.name());
+        if !on {
+            ssx_core::eprintln!("musicbox: opener {key} ({rule}): {label} is switched off; the draw goes on");
+            return None;
+        }
+        if self.script_holds {
+            ssx_core::eprintln!("musicbox: opener {key} ({rule}): a script's song holds the stream; the draw goes on");
+            return None;
+        }
+        let Some(s) = self.open_song(o.song) else {
+            ssx_core::eprintln!("musicbox: opener {key} ({rule}): {label} does not open; the draw goes on");
+            return None;
+        };
+        if let (Some(pool), Ok(mut ses)) =
+            (self.mb.song(o.song).and_then(|s| self.mb.pools.pool(s.unk[5])), session.lock())
+        {
+            ses.note(pool.id, pool.size, o.song);
+        }
+        let t = now as f64 / f64::from(crate::pathfinder::SAMPLE_RATE);
+        ssx_core::eprintln!(
+            "musicbox: opener {key} ({rule}) at {t:.2} s → {:#x} {label} (in place of the first draw)",
+            o.song
+        );
+        opener::note_started(&o);
+        if let Some(st) = self.openers.as_mut() {
+            st.picked = true;
+        }
+        Some(s)
     }
 
     pub fn stop(&mut self, secs: f32) {
@@ -805,7 +917,7 @@ impl LicensedMusic {
     }
 
     pub fn restart(&mut self) {
-        let secs = if paused() { 0.0 } else { crate::sfx_game::tuning::MUSIC_LEVEL_END_FADE };
+        let secs = if paused() { 0.0 } else { self.mb.tuning.music_level_end_fade() };
         self.stop(secs);
         self.event_setup();
     }
@@ -815,7 +927,8 @@ impl LicensedMusic {
             g.hand_over();
         }
         (self.game, self.playlist.ids) = (None, Vec::new());
-        let secs = if paused() { 0.0 } else { crate::sfx_game::tuning::MUSIC_LEVEL_END_FADE };
+        self.openers = None;
+        let secs = if paused() { 0.0 } else { self.mb.tuning.music_level_end_fade() };
         self.stop(secs);
     }
 

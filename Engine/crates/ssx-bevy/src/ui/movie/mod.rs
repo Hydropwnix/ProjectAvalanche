@@ -143,11 +143,106 @@ impl LoopingMovie {
         self.0.failure.as_deref().map(|f| (&self.0.id, self.0.source.as_str(), f))
     }
 
+    pub fn source(&self) -> &str {
+        &self.0.source
+    }
+
     pub fn describe(&self) -> String {
         self.0.describe()
     }
 
     pub fn picture_counts(&self) -> String {
         self.0.picture_counts()
+    }
+}
+
+pub struct SilentMovie {
+    name: String,
+    looping: bool,
+    inner: Silent,
+    disc: Option<PathBuf>,
+    passes: u64,
+}
+
+enum Silent {
+    Disc(Vp6Movie),
+    Package(Box<WebmMovie>),
+}
+
+pub enum SilentStart {
+    Package(Box<webm::Started>),
+    Disc(PathBuf),
+}
+
+impl SilentMovie {
+    pub fn start(fmv: &Fmv, content: &GameContent, looping: bool) -> Result<SilentStart> {
+        match fmv {
+            Fmv::Disc(path) => Ok(SilentStart::Disc(path.clone())),
+            Fmv::Package { .. } => {
+                WebmMovie::start_silent(fmv, content, looping).map(|s| SilentStart::Package(Box::new(s)))
+            }
+        }
+    }
+
+    pub fn show(name: &str, start: SilentStart, looping: bool, images: &mut Assets<Image>) -> Result<Self> {
+        let (inner, disc) = match start {
+            SilentStart::Package(s) => (Silent::Package(Box::new(WebmMovie::silent(*s, images))), None),
+            SilentStart::Disc(path) => {
+                let m = Vp6Movie::open_with(name, std::slice::from_ref(&path), images, None)?;
+                (Silent::Disc(m), Some(path))
+            }
+        };
+        Ok(Self { name: name.to_string(), looping, inner, disc, passes: 0 })
+    }
+
+    pub fn image(&self) -> &Handle<Image> {
+        match &self.inner {
+            Silent::Disc(m) => &m.image,
+            Silent::Package(m) => &m.image,
+        }
+    }
+
+    pub fn has_picture(&self) -> bool {
+        match &self.inner {
+            Silent::Disc(m) => m.shown.is_some(),
+            Silent::Package(m) => m.frame().is_some(),
+        }
+    }
+
+    pub fn advance(&mut self, dt: f64, images: &mut Assets<Image>) -> bool {
+        let over = match &mut self.inner {
+            Silent::Disc(m) => m.advance(dt, images),
+            Silent::Package(m) => m.advance(dt, images),
+        };
+        if !over || !self.looping || self.failure().is_some() {
+            return over;
+        }
+        let Some(path) = self.disc.clone() else { return over };
+        match Vp6Movie::open_with(&self.name, std::slice::from_ref(&path), images, None) {
+            Ok(m) => {
+                self.inner = Silent::Disc(m);
+                self.passes += 1;
+                false
+            }
+            Err(e) => {
+                bevy::log::warn!("movie {}: not opened again for its next pass: {e:#}", self.name);
+                true
+            }
+        }
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        match &self.inner {
+            Silent::Package(m) => m.failure.as_deref(),
+            Silent::Disc(_) => None,
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let looping = if self.looping { format!(", looping (pass {})", self.passes + 1) } else { String::new() };
+        match &self.inner {
+            Silent::Disc(m) => format!("{}: VP6 {} frames at {:.2} fps, silent{looping}", self.name, m.frames, m.fps),
+            Silent::Package(m) => format!("{}, silent{looping}", m.describe()),
+        }
     }
 }

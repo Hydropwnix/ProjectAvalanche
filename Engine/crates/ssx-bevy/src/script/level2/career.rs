@@ -11,6 +11,7 @@ use ssx_assets::content::characters::DiscRiders;
 use ssx_content::ContentId;
 use ssx_content::item::ItemId;
 use ssx_content::item::copies;
+use ssx_content::item::generated::GeneratedId;
 use ssx_content::item::look::{ItemLook, ItemMask};
 use ssx_script::host::game::GameFrame;
 use ssx_script::host::game::career::{CareerDone, CareerOp, CareerOrder, CareerOrders, MAX_REASON, Named};
@@ -109,6 +110,19 @@ impl Keys {
     }
 }
 
+fn generated_ref(fe: &FrontEnd, g: GeneratedId) -> Result<ItemRef, String> {
+    let key = g.key();
+    if let Some((id, _)) = fe.profile.made_of_row(key) {
+        return Err(format!("{g} is the item {id}: name it by that id"));
+    }
+    let store = fe.equipment.inv.as_ref().map(|i| &i.store);
+    let made = store.and_then(|s| s.stock.iter().flatten().find(|o| o.id == key)).and_then(|o| o.made.as_ref());
+    if let Some(id) = made {
+        return Err(format!("{g} is the offer of the item {id}: name it by that id"));
+    }
+    Ok(ItemRef { key, src: 1 })
+}
+
 fn write(fe: &mut FrontEnd, env: &mut FeEnv, keys: &Keys, o: &CareerOrder) -> Result<Option<i64>, String> {
     let by = o.package.as_str();
     let name = |k: u32| keys.name(k);
@@ -116,10 +130,12 @@ fn write(fe: &mut FrontEnd, env: &mut FeEnv, keys: &Keys, o: &CareerOrder) -> Re
     let named = |fe: &FrontEnd, n: &Named, offer: bool| match n {
         Named::Content(id) => keys.key(id).map(|key| ItemRef { key, src: 0 }),
         Named::Item(id) => pkg::made_ref(fe, id, offer).map_err(e),
+        Named::Generated(g) => generated_ref(fe, *g),
     };
     let reason = |n: &Named, err: pkg::PackageError| match n {
         Named::Item(id) => pkg::made_reason(id, err, &name).named(&name),
         Named::Content(_) => err.named(&name),
+        Named::Generated(g) => err.named(&|k: u32| if k == g.key() { Some(g.to_string()) } else { name(k) }),
     };
     match &o.op {
         CareerOp::SetCredits(v) => pkg::set_credits(fe, env, *v, by).map(|_| Some(fe.profile.credits())).map_err(e),
@@ -132,6 +148,7 @@ fn write(fe: &mut FrontEnd, env: &mut FeEnv, keys: &Keys, o: &CareerOrder) -> Re
         }
         CareerOp::Grant(Named::Content(id)) => pkg::grant(fe, keys.key(id)?, by).map(|_| None).map_err(e),
         CareerOp::Grant(Named::Item(id)) => pkg::grant_made(fe, id, by).map(|_| None).map_err(e),
+        CareerOp::Grant(Named::Generated(g)) => Err(format!("{g}: a generated item is not granted (buy its offer)")),
         CareerOp::Remove(n) => {
             let item = named(fe, n, false)?;
             pkg::remove(fe, item, by).map(|_| None).map_err(|err| reason(n, err))
@@ -167,12 +184,14 @@ fn write(fe: &mut FrontEnd, env: &mut FeEnv, keys: &Keys, o: &CareerOrder) -> Re
             let orders = requests
                 .iter()
                 .map(|r| {
+                    let design = r.base.as_ref().map(|b| keys.key(b)).transpose()?;
                     Ok(pkg::RestockOrder {
                         kind: usize::try_from(r.kind).map_err(|_| format!("kind {} is not a store kind", r.kind))?,
                         rarity: r.rarity,
                         level: r.level,
                         slot: r.slot,
                         rider: keys.rider(r.rider.as_ref())?,
+                        design: design.map(|base_key| pkg::Design { base_key, stats: r.stats.clone() }),
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;

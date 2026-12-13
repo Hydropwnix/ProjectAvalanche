@@ -3,6 +3,7 @@ pub(crate) mod base64;
 pub mod collision;
 mod glb;
 mod gltf;
+pub mod inspect;
 mod json;
 mod mesh;
 mod probe;
@@ -12,8 +13,12 @@ pub mod skin;
 mod tangents;
 #[cfg(test)]
 mod tests;
+mod unit_frame;
 mod uri;
+pub mod validate;
+pub mod weights;
 pub mod write;
+pub mod write_scene;
 pub mod write_skinned;
 
 use std::ops::Range;

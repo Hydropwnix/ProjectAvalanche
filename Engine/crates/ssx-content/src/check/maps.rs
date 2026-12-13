@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::content::{locate, own_or_reference};
-use super::{Checked, Severity};
+use super::{Checked, Names, Naming, Severity};
 use crate::id::{ContentId, Kind, PORT_NAMESPACE};
 use crate::manifest::{MANIFEST_FILE, Manifest};
 use crate::map::{Map, PropLook, parse_toml, read_map, scene_limits};
@@ -17,7 +17,7 @@ pub(super) fn check_entry(
     id: &ContentId,
     f: &str,
     at: (usize, usize),
-    named: &mut BTreeSet<String>,
+    named: &mut Names,
 ) {
     if !f.to_ascii_lowercase().ends_with(".toml") {
         let message = format!("{id}: a map is its map.toml, which names its scene (`scene = \"….glb\"`)");
@@ -36,18 +36,24 @@ pub(super) fn check_entry(
             return;
         }
     };
-    named.insert(toml.scene.clone());
+    named.add(toml.scene.clone(), Naming::part(id, f, super::locate_key_in(tree, f, "scene")));
     let caps = scene_limits();
     if let Ok(scene) = tree.read(&toml.scene, caps.max_file_bytes)
         && let Ok(files) = model::files_of(&toml.scene, &scene, &caps)
     {
-        named.extend(files);
+        for file in files {
+            named.add(file, Naming::part(id, &toml.scene, (0, 0)));
+        }
     }
-    let map = match read_map(&bytes, f, tree as &dyn FileReader) {
-        Ok(map) => map,
-        Err(e) => return c.push(Severity::Error, &e.file, (0, 0), format!("{}{}", e.at, e.message)),
-    };
+    let read = read_map(&bytes, f, tree as &dyn FileReader);
     let text = String::from_utf8_lossy(&bytes).into_owned();
+    let found = map_findings(id, f, &text, &read);
+    let Ok(map) = read else {
+        for (severity, file, pos, message) in found {
+            c.push(severity, &file, pos, message);
+        }
+        return;
+    };
     let refer = |c: &mut Checked, rid: &ContentId, what: &'static str| {
         if rid.namespace() != PORT_NAMESPACE {
             own_or_reference(c, m, (f, &text), rid, what);
@@ -77,15 +83,30 @@ pub(super) fn check_entry(
             own_or_reference(c, m, (&map.toml.scene, &scene_text), &rid, what);
         }
     }
-    for n in &map.definition.notes {
-        c.push(Severity::Note, &map.toml.scene, (0, 0), n.clone());
+    for (severity, file, pos, message) in found {
+        c.push(severity, &file, pos, message);
     }
+    c.maps.insert(id.clone(), (f.to_string(), map));
+}
+
+pub fn map_findings(
+    id: &ContentId,
+    f: &str,
+    text: &str,
+    read: &Result<Map, crate::map::MapError>,
+) -> Vec<(Severity, String, (usize, usize), String)> {
+    let map = match read {
+        Ok(map) => map,
+        Err(e) => return vec![(Severity::Error, e.file.clone(), (0, 0), format!("{}{}", e.at, e.message))],
+    };
+    let mut out: Vec<_> =
+        map.definition.notes.iter().map(|n| (Severity::Note, map.toml.scene.clone(), (0, 0), n.clone())).collect();
     let d = &map.definition;
     let own = d.props.iter().filter(|p| matches!(p.look, PropLook::Mesh { .. })).count();
-    c.push(
+    out.push((
         Severity::Note,
-        f,
-        locate(&text, "scene"),
+        f.to_string(),
+        locate(text, "scene"),
         format!(
             "{id}: {} — {} terrain meshes, {} collision and {} rail meshes ({} collision triangles), {} props ({own} own \
              meshes), {} spawns, {} checkpoints, {}finish, {} triggers, {} death volumes, {}boundary, {} markers, {} \
@@ -106,6 +127,6 @@ pub(super) fn check_entry(
             d.heli_path.len(),
             d.cameras.len(),
         ),
-    );
-    c.maps.insert(id.clone(), (f.to_string(), map));
+    ));
+    out
 }

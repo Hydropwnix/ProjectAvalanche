@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-pub use ssx_lua::game::objectives::binder::{BatchReport, load_batch};
+pub use ssx_assets::content::script_overrides::{ScriptRoot, read as read_script};
+pub use ssx_lua::game::batch::{BatchScript, Override, Refusal};
+pub use ssx_lua::game::objectives::binder::{BatchReport, load_batch, load_batch_guarded};
 pub use ssx_lua::game::objectives::{
     DropMessage, Effect, GsValue, LogEntry, Logged, Name, NisRequest, Runner, SetId, World as ObjectiveWorld,
     game_state_name,
@@ -27,12 +29,16 @@ pub struct DropScripts {
     pub list: Vec<String>,
     pub scene: Vec<String>,
     pub sources: BTreeMap<String, Arc<[u8]>>,
+    pub overrides: BTreeMap<String, Override>,
     pub root: Option<std::path::PathBuf>,
 }
 
 impl PartialEq for DropScripts {
     fn eq(&self, o: &Self) -> bool {
-        self.list == o.list && self.scene == o.scene && self.sources.keys().eq(o.sources.keys())
+        self.list == o.list
+            && self.scene == o.scene
+            && self.sources.keys().eq(o.sources.keys())
+            && self.overrides == o.overrides
     }
 }
 
@@ -43,14 +49,14 @@ impl std::fmt::Debug for DropScripts {
             .field("list", &self.list)
             .field("scene", &self.scene)
             .field("sources", &keys)
+            .field("overrides", &self.overrides.keys())
             .finish()
     }
 }
 
 impl DropScripts {
     pub fn load(big_root: &Path, drop: Vec<String>) -> Self {
-        let mut d =
-            DropScripts { list: drop, scene: Vec::new(), sources: BTreeMap::new(), root: Some(big_root.to_path_buf()) };
+        let mut d = DropScripts { list: drop, root: Some(big_root.to_path_buf()), ..DropScripts::default() };
         let game = [STATE_SETS_SCRIPT, SCHEMAS_SCRIPT, BADGES_SCRIPT, SCENE_SCRIPT].into_iter().chain(GAME_SCRIPTS);
         for n in LEVEL_SCRIPTS.into_iter().chain(game).map(str::to_string).chain(d.list.clone()) {
             d.add(big_root, &n);
@@ -65,29 +71,29 @@ impl DropScripts {
         self.scene = scene;
     }
 
-    pub fn named(&self, names: &[&str]) -> Vec<(String, Vec<u8>)> {
-        names.iter().filter_map(|n| Some((n.to_string(), self.sources.get(*n)?.to_vec()))).collect()
+    fn entry(&self, n: &str) -> Option<BatchScript> {
+        let source = self.sources.get(n)?.clone();
+        let Some(o) = self.overrides.get(n) else { return Some(BatchScript::disc(n, source)) };
+        if self.root.as_deref().is_some_and(|r| ssx_assets::content::GameContent::of(r).script_dropped(o)) {
+            return Some(BatchScript::disc(n, o.disc.clone()));
+        }
+        Some(BatchScript { name: n.to_string(), source, over: Some(o.clone()) })
     }
 
-    pub fn scene_batch(&self, event: Option<&DropScripts>) -> Vec<(String, Vec<u8>)> {
+    pub fn named(&self, names: &[&str]) -> Vec<BatchScript> {
+        names.iter().filter_map(|n| self.entry(n)).collect()
+    }
+
+    pub fn scene_batch(&self, event: Option<&DropScripts>) -> Vec<BatchScript> {
         let names = std::iter::once(SCENE_SCRIPT.to_string())
             .chain(self.scene.iter().cloned())
             .chain(event.map_or_else(Vec::new, |e| e.scene.clone()));
-        names
-            .filter_map(|n| {
-                let src = self.sources.get(&n).or_else(|| event.and_then(|e| e.sources.get(&n)))?;
-                Some((n, src.to_vec()))
-            })
-            .collect()
+        names.filter_map(|n| self.entry(&n).or_else(|| event.and_then(|e| e.entry(&n)))).collect()
     }
 
     pub fn of(big_root: &Path, scripts: &[String]) -> Self {
-        let mut d = DropScripts {
-            list: scripts.to_vec(),
-            scene: Vec::new(),
-            sources: BTreeMap::new(),
-            root: Some(big_root.to_path_buf()),
-        };
+        let mut d =
+            DropScripts { list: scripts.to_vec(), root: Some(big_root.to_path_buf()), ..DropScripts::default() };
         for s in scripts {
             d.add(big_root, s);
         }
@@ -102,24 +108,22 @@ impl DropScripts {
         let path = ssx_assets::data_roots::find(big_root, &format!("data/common/scripts/{rel}"))
             .unwrap_or_else(|| big_root.join(crate::spawn::SCRIPTS_DIR).join(&rel));
         if let Ok(src) = std::fs::read(path) {
-            self.sources.insert(name.to_string(), Arc::from(src));
+            let read = ssx_assets::content::GameContent::of(big_root).script(&format!("scripts/{rel}"), Arc::from(src));
+            if let Some(o) = read.over {
+                self.overrides.insert(name.to_string(), o);
+            }
+            self.sources.insert(name.to_string(), read.source);
         }
     }
 
-    pub fn level_batch(&self, event: Option<&DropScripts>) -> Vec<(String, Vec<u8>)> {
+    pub fn level_batch(&self, event: Option<&DropScripts>) -> Vec<BatchScript> {
         let names = LEVEL_SCRIPTS.iter().map(|s| s.to_string()).chain(self.list.iter().cloned());
         let event_names = event.map_or_else(Vec::new, |e| e.list.clone());
-        names
-            .chain(event_names)
-            .filter_map(|n| {
-                let src = self.sources.get(&n).or_else(|| event.and_then(|e| e.sources.get(&n)))?;
-                Some((n, src.to_vec()))
-            })
-            .collect()
+        names.chain(event_names).filter_map(|n| self.entry(&n).or_else(|| event.and_then(|e| e.entry(&n)))).collect()
     }
 
-    pub fn batch(&self) -> Vec<(String, Vec<u8>)> {
-        self.list.iter().filter_map(|n| Some((n.clone(), self.sources.get(n)?.to_vec()))).collect()
+    pub fn batch(&self) -> Vec<BatchScript> {
+        self.list.iter().filter_map(|n| self.entry(n)).collect()
     }
 }
 
@@ -179,6 +183,23 @@ impl ObjectiveWorld for LoadWorld {
     }
 }
 
+pub fn load_guarded<W: ObjectiveWorld + Clone + Send + Sync + 'static>(
+    runner: &Runner,
+    set: SetId,
+    batch: &[BatchScript],
+    world: &W,
+) -> ssx_lua::game::batch::Guarded<(Runner, W, BatchReport)> {
+    let g = load_batch_guarded(runner, set, batch, world);
+    ssx_assets::content::script_overrides::refused(&g.refused);
+    g
+}
+
+pub fn run_guarded(binder: ssx_lua::game::Binder, batch: &[BatchScript]) -> ssx_lua::game::graph::Graph {
+    let g = ssx_lua::game::graph::run_batch_guarded(binder, batch);
+    ssx_assets::content::script_overrides::refused(&g.refused);
+    g.out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Probe {
     pub writes: Vec<(String, u16, GsValue)>,
@@ -189,10 +210,10 @@ pub struct Probe {
 }
 
 impl Probe {
-    pub fn run(batch: &[(String, Vec<u8>)], event_type: Option<i32>, slots: [bool; 15]) -> Self {
+    pub fn run(batch: &[BatchScript], event_type: Option<i32>, slots: [bool; 15]) -> Self {
         let runner = Runner { level_active: true, ..Runner::default() };
         let load = LoadWorld { slots, event_type, ..LoadWorld::default() };
-        let (mut runner, mut lw, report) = load_batch(runner, SetId::Level, batch, load, None);
+        let (mut runner, mut lw, report) = load_guarded(&runner, SetId::Level, batch, &load).out;
         // TODO(guess): the first update's dt is one simulation step (no load-time consumer depends on it); settle: the frame time of the level's first module update.
         crate::guess_hit!();
         runner.update(1.0 / 30.0, &mut lw);
@@ -259,13 +280,12 @@ impl LevelScripts {
     pub fn load(drop: &DropScripts, event: Option<&DropScripts>) -> Self {
         crate::guess_hit!();
         use ssx_lua::game::Binder;
-        use ssx_lua::game::graph::run_batch;
         use ssx_lua::game::scene::{Scene, Schemas};
         LevelScripts {
-            state_sets: run_batch(Binder::StateSets, &drop.named(&[STATE_SETS_SCRIPT]), None),
-            schemas: Schemas::from_graph(&run_batch(Binder::Schemas, &drop.named(&[SCHEMAS_SCRIPT]), None)),
-            badges: run_batch(Binder::Badges, &drop.named(&[BADGES_SCRIPT]), None),
-            scene: Scene::from_graph(&run_batch(Binder::Scene, &drop.scene_batch(event), None)),
+            state_sets: run_guarded(Binder::StateSets, &drop.named(&[STATE_SETS_SCRIPT])),
+            schemas: Schemas::from_graph(&run_guarded(Binder::Schemas, &drop.named(&[SCHEMAS_SCRIPT]))),
+            badges: run_guarded(Binder::Badges, &drop.named(&[BADGES_SCRIPT])),
+            scene: Scene::from_graph(&run_guarded(Binder::Scene, &drop.scene_batch(event))),
         }
     }
 }
@@ -280,14 +300,14 @@ pub struct LevelObjectives {
     pub nis_starts: BTreeMap<(String, String), Option<(glam::Vec3, glam::Quat)>>,
     pub nis_built: BTreeSet<String>,
     pub unapplied: std::collections::BTreeSet<String>,
-    pub level_batch: Vec<(String, Vec<u8>)>,
+    pub level_batch: Vec<BatchScript>,
     pub level_load: LoadWorld,
 }
 
 impl LevelObjectives {
     pub fn load(
-        game: &[(String, Vec<u8>)],
-        batch: &[(String, Vec<u8>)],
+        game: &[BatchScript],
+        batch: &[BatchScript],
         load: LoadWorld,
         keep_log: bool,
         root: Option<&Path>,
@@ -298,8 +318,9 @@ impl LevelObjectives {
         for &hash in permanent_flags {
             runner.flags.set_permanent_hash(hash, true);
         }
-        let (runner, load, mut game_report) = load_batch(runner, SetId::Game, game, load, None);
-        let (runner, lw, mut report) = load_batch(runner, SetId::Level, batch, load, None);
+        let (runner, load, mut game_report) = load_guarded(&runner, SetId::Game, game, &load).out;
+        let level = load_guarded(&runner, SetId::Level, batch, &load);
+        let (runner, lw, mut report) = level.out;
         game_report.scripts.append(&mut report.scripts);
         report.scripts = game_report.scripts;
         report.problems.append(&mut game_report.problems);
@@ -329,7 +350,7 @@ impl LevelObjectives {
             nis_starts,
             nis_built,
             unapplied: Default::default(),
-            level_batch: batch.to_vec(),
+            level_batch: level.scripts,
             level_load,
         }
     }
@@ -343,7 +364,9 @@ impl LevelObjectives {
 
     pub fn load_level_again(&mut self) {
         let runner = std::mem::take(&mut self.runner);
-        let (runner, lw, _) = load_batch(runner, SetId::Level, &self.level_batch, self.level_load.clone(), None);
+        let level = load_guarded(&runner, SetId::Level, &self.level_batch, &self.level_load);
+        let (runner, lw, _) = level.out;
+        self.level_batch = level.scripts;
         self.runner = runner;
         self.effects.extend(lw.effects);
     }
@@ -638,7 +661,7 @@ impl ObjectiveWorld for SessionWorld<'_> {
 impl SessionWorld<'_> {
     pub(crate) fn write(&mut self, entity: &Name, id: u16, value: GsValue) {
         if entity.is("TheCamera") && self.camera.write(game_state_name(id), value) {
-            if game_state_name(id) == "INT_CameraType" {
+            if matches!(game_state_name(id), "INT_CameraType" | "FLT_CameraAvalancheIntensityPreset") {
                 self.overlay.insert((entity.hash, id), value);
             }
             return;

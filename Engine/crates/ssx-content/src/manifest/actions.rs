@@ -67,6 +67,40 @@ pub const SUGGESTABLE_KEYS: &[&str] = &[
     "scroll_lock",
 ];
 
+pub const MENU_KEYS: &[&str] = &[
+    "enter",
+    "space",
+    "backspace",
+    "x",
+    "y",
+    "up",
+    "down",
+    "left",
+    "right",
+    "q",
+    "e",
+    "z",
+    "c",
+    "page_up",
+    "page_down",
+    "v",
+    "w",
+    "a",
+    "s",
+    "d",
+    "f",
+];
+
+pub fn menu_input(key: &str) -> Option<&'static str> {
+    if key.starts_with("pad:") {
+        Some("a pad button, which the game's screens read")
+    } else if MENU_KEYS.contains(&key) {
+        Some("a menu input (the game's screens read it)")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
     pub id: String,
@@ -134,15 +168,21 @@ pub(super) fn build(
             err(key.span(), format!("[actions] {q}: {m}, no control characters"));
             continue;
         }
-        let suggested = match &r.key {
-            None => None,
-            Some(k) if !SUGGESTABLE_KEYS.contains(&k.get_ref().as_str()) => {
+        let suggested = match (&r.key, r.key.as_ref().and_then(|k| menu_input(k.get_ref()))) {
+            (None, _) => None,
+            (Some(k), Some(what)) => {
+                let name = ssx_core::text::quoted(k.get_ref());
+                let m = "a package suggests no menu input: only the player binds one, on the Controls page";
+                err(k.span(), format!("[actions] {q}: key {name} is {what}; {m}"));
+                continue;
+            }
+            (Some(k), None) if !SUGGESTABLE_KEYS.contains(&k.get_ref().as_str()) => {
                 let free = SUGGESTABLE_KEYS.join(", ");
                 let k = ssx_core::text::quoted(k.get_ref());
                 err(key.span(), format!("[actions] {q}: key {k} is not a key the game leaves free ({free})"));
                 continue;
             }
-            Some(k) => match out.iter().find(|o| o.key.as_deref() == Some(k.get_ref().as_str())) {
+            (Some(k), None) => match out.iter().find(|o| o.key.as_deref() == Some(k.get_ref().as_str())) {
                 Some(other) => {
                     let (name, other) = (ssx_core::text::quoted(k.get_ref()), ssx_core::text::quoted(&other.id));
                     err(k.span(), format!("[actions] {q}: key {name} is suggested by {other} already"));

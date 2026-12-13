@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use ssx_physics::weather::{Channel as Stack, WeatherStacks};
+use ssx_physics::weather::{Channel as Stack, WeatherPreset, WeatherStacks};
 
 use crate::particles::sim::Weather;
 
@@ -33,9 +33,8 @@ pub struct WeatherManager {
     seen: [u32; 3],
 }
 
-impl Default for WeatherManager {
-    fn default() -> Self {
-        let stacks = WeatherStacks::default();
+impl WeatherManager {
+    pub fn new(stacks: &WeatherStacks) -> Self {
         let (p, d, s) = stacks.targets();
         WeatherManager {
             precipitation: Channel::new(p),
@@ -44,9 +43,18 @@ impl Default for WeatherManager {
             seen: stacks.changes,
         }
     }
-}
 
-impl WeatherManager {
+    pub fn of_level(big_root: &std::path::Path, ride: Option<&crate::ride::Ride>) -> Self {
+        let preset = match ride {
+            Some(r) => r.world().triggers.weather,
+            None => WeatherPreset::load(big_root).unwrap_or_else(|e| {
+                warn!("particles: the weather preset `default` unavailable, the reader's zeros: {e:#}");
+                WeatherPreset::default()
+            }),
+        };
+        Self::new(&WeatherStacks::new(&preset))
+    }
+
     pub fn follow(&mut self, stacks: &WeatherStacks) {
         let (p, d, s) = stacks.targets();
         let changed = |ch: Stack, seen: &mut [u32; 3]| {
@@ -108,7 +116,8 @@ mod tests {
 
     #[test]
     fn follows_pushes_blends_and_pops_back() {
-        let (mut m, mut stacks) = (WeatherManager::default(), WeatherStacks::default());
+        let mut stacks = WeatherStacks::new(&WeatherPreset { precipitation: 0.0, direction: Vec3::NEG_X, speed: 0.0 });
+        let mut m = WeatherManager::new(&stacks);
         m.follow(&stacks);
         m.update(1.0 / 30.0);
         assert_eq!(m.weather().precipitation, 0.0);

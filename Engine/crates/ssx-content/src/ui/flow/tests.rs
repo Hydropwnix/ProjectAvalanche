@@ -250,9 +250,9 @@ fn overrides_name_only_what_exists() {
     k.views.insert("equipment".into());
     k.providers.insert("equipment".into(), base);
     let vm = |p: &str| files::view_model(&json!({"view": "equipment", "dataproviders": [p]})).unwrap();
-    assert!(k.view_model(&vm("equipment"), &[]).is_ok());
-    assert!(k.view_model(&vm("nosuchprovider"), &[]).unwrap_err().contains("does not exist"));
-    assert!(k.view_model(&vm("other:p"), &["shop"]).unwrap_err().contains("package other"));
+    assert!(k.view_model(&vm("equipment"), &[], true).is_ok());
+    assert!(k.view_model(&vm("nosuchprovider"), &[], true).unwrap_err().contains("does not exist"));
+    assert!(k.view_model(&vm("other:p"), &["shop"], false).unwrap_err().contains("package other"));
     let pop = files::popup(&json!({"title": "T", "buttons": [{"label": "L", "event": "go_b"}]})).unwrap();
     assert!(check::popup(&pop, &["shop"], Some(&["go_b".to_string()])).is_ok());
     assert!(check::popup(&pop, &["shop"], None).is_err());
@@ -378,7 +378,10 @@ mod plan {
                     "ssx:ui/viewmodels/datadefinitions/pa".into(),
                     json!({"data": [{"viewname": "y", "type": "object", "dpname": "dp_x"}]}),
                 ),
-                ("m:ui/viewmodels/datadefinitions/own".into(), json!({"data": []})),
+                (
+                    "m:ui/viewmodels/datadefinitions/own".into(),
+                    json!({"data": [{"viewname": "y", "type": "object", "dpname": "dp_y"}]}),
+                ),
                 ("ssx:ui/viewmodels/a".into(), json!({"view": "a", "dataproviders": ["pa"]})),
             ],
         )]);
@@ -386,7 +389,8 @@ mod plan {
         let why: Vec<&str> = p.refused.iter().map(|r| r.why.as_str()).collect();
         assert_eq!(why.len(), 2, "{why:?}");
         assert!(
-            why.iter().any(|w| w.contains("adds none")) && why.iter().any(|w| w.contains("has no view model nosuch"))
+            why.iter().any(|w| w.contains("names its movies' names `m:<name>`"))
+                && why.iter().any(|w| w.contains("has no view model nosuch"))
         );
         assert_eq!((p.definitions.len(), p.view_models.len()), (1, 1));
         assert!(p.nav.is_none(), "no fragment: the nav as it is");
@@ -400,8 +404,13 @@ mod plan {
         for (i, v) in shop("shop") {
             assert_eq!(read_alone(&id(&i), &bytes(v), "shop"), Ok(()), "{i}");
         }
-        let own_dd = read_alone(&id("m:ui/viewmodels/datadefinitions/own"), &bytes(json!({"data": []})), "m");
-        assert!(own_dd.unwrap_err().contains("adds none"));
+        let own = json!({"actions": [{"viewname": "m:go", "actionname": "m:go"}]});
+        assert_eq!(read_alone(&id("m:ui/viewmodels/datadefinitions/own"), &bytes(own.clone()), "m"), Ok(()));
+        let theirs = read_alone(&id("o:ui/viewmodels/datadefinitions/own"), &bytes(own), "m").unwrap_err();
+        assert!(theirs.contains("cannot replace"), "{theirs}");
+        let bare = json!({"actions": [{"viewname": "go", "actionname": "m:go"}]});
+        let own_dd = read_alone(&id("m:ui/viewmodels/datadefinitions/own"), &bytes(bare), "m");
+        assert!(own_dd.unwrap_err().contains("`m:<name>`"));
         let pop = json!({"title": "T", "buttons": [{"label": "Y", "event": "other:yes"}]});
         let theirs = read_alone(&id("m:ui/popups/p"), &bytes(pop), "m").unwrap_err();
         assert!(theirs.contains("raises other:yes"), "{theirs}");
@@ -429,5 +438,160 @@ mod plan {
         cut["states"][1]["transitions"] = json!([]);
         let p = Plan::build(&b, &offers(&[("whole", 0, vec![("ssx:ui/ssxgame".to_string(), cut)])]));
         assert!(p.whole_nav.is_none() && p.refused[0].why.contains("the state B has no way out"), "{:?}", p.refused);
+    }
+
+    fn store(ns: &str) -> Value {
+        let n = |x: &str| format!("{ns}:{x}");
+        json!({"actions": [{"viewname": n("buy"), "actionname": n("buy"), "argumenttype": "int"}],
+            "data": [{"viewname": n("items"), "type": "array", "dpname": "items",
+                "actions": [{"viewname": n("pick"), "actionname": n("pick")}]},
+                {"viewname": n("title"), "type": "string", "dpname": "title", "deps": ["items"]}]})
+    }
+
+    fn lines(p: &Plan) -> Vec<String> {
+        p.refused.iter().map(|r| r.line()).collect()
+    }
+
+    #[test]
+    fn a_package_provider_binds_its_own_view_models_only() {
+        let dd = |ns: &str| (format!("{ns}:ui/viewmodels/datadefinitions/store"), store(ns));
+        let vm = |id: &str, providers: Value| (id.to_string(), json!({"view": "a", "dataproviders": providers}));
+        let o = offers(&[
+            ("shop", 0, vec![dd("shop"), vm("shop:ui/viewmodels/shop", json!(["pa", "shop:store"]))]),
+            ("other", 0, vec![vm("other:ui/viewmodels/v", json!(["shop:store"]))]),
+            ("m", 0, vec![dd("m"), vm("ssx:ui/viewmodels/a", json!(["pa", "m:store"]))]),
+        ]);
+        let p = Plan::build(&base(), &o);
+        let l = lines(&p);
+        assert_eq!(l.len(), 2, "{l:?}");
+        assert!(l.iter().any(|x| x.contains("other:ui/viewmodels/v") && x.contains("is the package shop's")), "{l:?}");
+        assert!(l.iter().any(|x| x.contains("ssx:ui/viewmodels/a") && x.contains("m:store is a package's")), "{l:?}");
+        let names: Vec<&str> = p.definitions.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["m:store", "shop:store"]);
+        assert_eq!(p.view_models.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["shop:shop"]);
+        let o = offers(&[("hi", 5, vec![dd("shop")]), ("shop", 0, vec![dd("shop")])]);
+        let p = Plan::build(&base(), &o);
+        assert!(lines(&p)[0].contains("hi cannot replace") && lines(&p)[0].ends_with("shop is used instead"));
+        assert_eq!((p.definitions.len(), p.definitions[0].source.as_str()), (1, "shop"));
+        let many: Vec<(String, Value)> =
+            (0..17).map(|i| (format!("m:ui/viewmodels/datadefinitions/p{i:02}"), store("m"))).collect();
+        let p = Plan::build(&base(), &offers(&[("m", 0, many)]));
+        assert_eq!((p.definitions.len(), p.refused.len()), (16, 1));
+        assert!(p.refused[0].why.contains("16 at most") && p.refused[0].id.as_str().ends_with("p16"));
+        let mut bound = store("m");
+        bound["databindings"] = json!([{"viewname": "m:b", "bindingname": "b"}]);
+        let p = Plan::build(&base(), &offers(&[("m", 0, vec![("m:ui/viewmodels/datadefinitions/s".into(), bound)])]));
+        assert!(p.refused[0].why.contains("a binding is one of the game's components"), "{:?}", lines(&p));
+    }
+
+    #[test]
+    fn a_fragment_runs_its_own_providers_actions() {
+        let frag = |action: &str| {
+            json!({"format": 1, "transitions": [{"state": "A", "transition": {"event": "m:buy_it", "targets": [],
+                "actions": [[action, ["3"]]]}}]})
+        };
+        let files = |action: &str| {
+            vec![
+                ("m:ui/viewmodels/datadefinitions/store".to_string(), store("m")),
+                ("m:ui/nav/buy".to_string(), frag(action)),
+            ]
+        };
+        for (action, why) in [
+            ("m:buy", None),
+            ("m:pick", None),
+            ("m:sell", Some("no data definition of the package declares this action")),
+            ("o:buy", Some("the package o's")),
+        ] {
+            let p = Plan::build(&base(), &offers(&[("m", 0, files(action))]));
+            match why {
+                None => assert!(p.refused.is_empty() && p.fragments.len() == 1, "{action}: {:?}", lines(&p)),
+                Some(w) => assert!(p.refused[0].why.contains(w), "{action}: {:?}", lines(&p)),
+            }
+        }
+    }
+
+    #[test]
+    fn hide_files_join_strongest_first_and_keep_the_way_back() {
+        let hide = |ns: &str, menu: &str, names: Value| (format!("{ns}:ui/menus/{menu}"), json!({"hide": names}));
+        let o = offers(&[
+            ("a", 2, vec![hide("a", "main", json!(["global_events", "ridernet"]))]),
+            ("b", 1, vec![hide("b", "main", json!(["global_events", "world_tour"]))]),
+            ("c", 0, vec![hide("c", "main", json!(["explore", "global_events", "nosuch"]))]),
+            ("d", 0, vec![hide("d", "pause", json!(["quit"]))]),
+            ("e", 0, vec![hide("e", "nomenu", json!([]))]),
+        ]);
+        let p = Plan::build(&base(), &o);
+        let l = lines(&p);
+        assert_eq!(l.len(), 4, "{l:?}");
+        assert!(l.iter().any(|x| x.contains("b:ui/menus/main") && x.contains("with the entries a hides")), "{l:?}");
+        assert!(l.iter().any(|x| x.contains("c:ui/menus/main") && x.contains("1:36: \"nosuch\" is no entry")), "{l:?}");
+        assert!(l.iter().any(|x| x.contains("d:ui/menus/pause") && x.contains("quit is the menu pause's way back")));
+        assert!(l.iter().any(|x| x.contains("e:ui/menus/nomenu") && x.contains("no menu \"nomenu\"")), "{l:?}");
+        assert_eq!(
+            super::super::menus::notices(&p.menus),
+            ["content: the menu main: explore hidden by c; global_events by a, c; ridernet by a"]
+        );
+        assert_eq!(p.menu_files.iter().map(|t| t.source.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+    }
+}
+
+mod scripted {
+    use super::super::files;
+    use super::super::menus::{self, MENUS};
+    use super::super::script::{Top, accepts, check};
+    use crate::id::ContentId;
+    use serde_json::json;
+
+    #[test]
+    fn data_objects_take_the_values_of_their_type() {
+        assert!(accepts("bool", Top::Bool).is_ok() && accepts("bool", Top::Number(1.0)).is_err());
+        assert!(accepts("int", Top::Number(-2147483648.0)).is_ok());
+        assert!(accepts("int", Top::Number(2147483648.0)).unwrap_err().contains("within 32 bits"));
+        assert!(accepts("int", Top::Number(1.5)).is_err() && accepts("number", Top::Number(1.5)).is_ok());
+        assert!(accepts("number", Top::Number(f64::INFINITY)).unwrap_err().contains("not finite"));
+        assert!(accepts("string", Top::String).is_ok() && accepts("string", Top::Nil).unwrap_err().contains("nil"));
+        assert!(accepts("array", Top::List(3)).is_ok() && accepts("array", Top::Map).is_err());
+        assert!(accepts("object", Top::Map).is_ok() && accepts("object", Top::List(0)).is_ok());
+        assert!(accepts("object", Top::List(2)).unwrap_err().contains("a list"));
+    }
+
+    #[test]
+    fn a_script_providers_names_are_its_own() {
+        let d = |j| files::definition(&j).unwrap();
+        let ok = d(json!({"data": [{"viewname": "m:a", "type": "int", "dpname": "a"},
+            {"viewname": "m:b", "type": "int", "dpname": "m:b", "deps": ["a"]}]}));
+        assert_eq!(check(&ok, "m"), Ok(()));
+        let theirs = d(json!({"data": [{"viewname": "o:a", "type": "int", "dpname": "a"}]}));
+        assert!(check(&theirs, "m").unwrap_err().contains("the package o's"));
+        let dp = d(json!({"data": [{"viewname": "m:a", "type": "int", "dpname": "o:a"}]}));
+        assert!(check(&dp, "m").unwrap_err().contains("another package's"));
+        let dep = d(json!({"data": [{"viewname": "m:a", "type": "int", "dpname": "a", "deps": ["dp_x"]}]}));
+        assert!(check(&dep, "m").unwrap_err().contains("no data object of the provider"));
+        let action = d(json!({"actions": [{"viewname": "m:a", "actionname": "A_GamePause"}]}));
+        assert!(check(&action, "m").unwrap_err().contains("the actionname A_GamePause"));
+    }
+
+    #[test]
+    fn a_hide_file_names_entries_where_they_are() {
+        let id = |s: &str| ContentId::parse(s).unwrap();
+        let h = menus::read(&id("m:ui/menus/main"), b"{\n  \"hide\": [\"ridernet\",\n    \"nope\"]\n}", "m").unwrap();
+        assert_eq!(h.entries.iter().copied().collect::<Vec<_>>(), ["ridernet"]);
+        assert_eq!(h.unknown.len(), 1);
+        assert_eq!((h.unknown[0].0.line, h.unknown[0].0.col), (3, 5));
+        let refused = |text: &str| menus::read(&id("m:ui/menus/main"), text.as_bytes(), "m").unwrap_err().line();
+        assert!(refused(r#"{"hide": ["world_tour", "ridernet"]}"#).starts_with("1:10: every one of world_tour"));
+        assert!(refused(r#"{"hide": ["ridernet", "ridernet"]}"#).contains("given twice"));
+        assert!(refused(r#"{"hide": [1]}"#).contains("a string"));
+        assert!(refused(r#"{"show": []}"#).starts_with("1:2: an unknown member `show`"));
+        assert!(refused(r#"{"hide": [}"#).starts_with("1:"));
+        let theirs = menus::read(&id("o:ui/menus/main"), b"{\"hide\": []}", "m").unwrap_err();
+        assert!(theirs.why.contains("cannot replace"));
+        for m in MENUS {
+            let all = m.entries.iter().copied().collect();
+            assert!(menus::check_set(m, &all).is_err(), "{}", m.name);
+            assert!(
+                m.keep_one_of.iter().all(|e| m.entries.contains(e)) && m.back.is_none_or(|b| m.entries.contains(&b))
+            );
+        }
     }
 }

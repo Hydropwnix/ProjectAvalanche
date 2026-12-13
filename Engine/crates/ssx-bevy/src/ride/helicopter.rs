@@ -193,10 +193,7 @@ pub fn insert(world: &mut World, loaded: Loaded) {
         reserve.0 += loaded.lights.len() as u32;
     }
     world.insert_resource(PendingHeli(Some(loaded)));
-    let offset = std::env::var("SSX_HELI_CAM").ok().and_then(|v| {
-        let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-        (p.len() == 3).then(|| Vec3::new(p[0], p[1], p[2]))
-    });
+    let offset = world.get_resource::<crate::viewer_controls::ViewerCamera>().and_then(|v| v.heli);
     if let Some(offset) = offset {
         world.insert_resource(HeliCam(offset));
     }
@@ -585,9 +582,13 @@ pub type HeliTranslucentMaterial = ExtendedMaterial<StandardMaterial, HeliTransl
 
 struct HeliTranslucentPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "heli_translucent.wesl");
+}
+
 impl Plugin for HeliTranslucentPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "heli_translucent.wesl");
+        embed_shaders(app);
         app.add_plugins(MaterialPlugin::<HeliTranslucentMaterial>::default());
     }
 }

@@ -24,7 +24,10 @@ pub struct Cache {
 pub fn data_key(game_data: &Path) -> String {
     let marker = ssx_assets::setup::read_marker(game_data);
     let print = marker.as_ref().and_then(|m| m["fingerprint"].as_str()).map(str::to_owned).unwrap_or_else(|| {
-        let file = ssx_assets::setup::big_root(game_data).join("bootcache/data/common/fe/views/bootlogo_i6.xpr");
+        let file = ssx_assets::setup::big_root(game_data)
+            .join("bootcache")
+            .join(ssx_assets::content::textures::COMMON)
+            .join(format!("{}.xpr", ssx_assets::texture_slots::LAUNCHER_LOGO_PATH));
         let meta = std::fs::metadata(file).ok();
         let time = meta.as_ref().and_then(|m| m.modified().ok());
         let secs = time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());

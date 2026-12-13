@@ -43,8 +43,9 @@ fn fitted(d: OverlayDraw, r: Rect) -> OverlayDraw {
 
 fn moved(d: &Draw, dx: f32, dy: f32) -> Draw {
     match d.clone() {
-        Draw::Text { text, x, y, colour, size, align, shadow } => {
-            Draw::Text { text, x: x + dx, y: y + dy, colour, size, align, shadow }
+        Draw::Text { text, x, y, colour, size, align, shadow, clip } => {
+            let clip = clip.map(|[cx, cw]| [cx + dx, cw]);
+            Draw::Text { text, x: x + dx, y: y + dy, colour, size, align, shadow, clip }
         }
         Draw::Rect { x, y, w, h, colour } => Draw::Rect { x: x + dx, y: y + dy, w, h, colour },
         Draw::Image { x, y, w, h, texture, colour } => Draw::Image { x: x + dx, y: y + dy, w, h, texture, colour },
@@ -247,5 +248,21 @@ mod tests {
         let at = |i: u32, j: u32| &w.rgba[((j * WHEEL + i) * 4) as usize..((j * WHEEL + i) * 4 + 4) as usize];
         assert_eq!(at(0, 0)[3], 0);
         assert!(at(WHEEL / 2, WHEEL / 2).iter().take(3).all(|&c| (126..=129).contains(&c)));
+    }
+
+    #[test]
+    fn a_canvas_line_keeps_its_band_where_the_canvas_is() {
+        let t = Draw::Text {
+            text: "Hi".into(),
+            x: 5.0,
+            y: 6.0,
+            colour: 0xFFFF_FFFF,
+            size: 20.0,
+            align: ssx_script::host::game::Align::Left,
+            shadow: false,
+            clip: Some([10.0, 40.0]),
+        };
+        let Draw::Text { x, y, clip, .. } = moved(&t, 100.0, 50.0) else { panic!("a text") };
+        assert_eq!((x, y, clip), (105.0, 56.0, Some([110.0, 40.0])));
     }
 }

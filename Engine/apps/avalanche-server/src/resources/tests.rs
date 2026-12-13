@@ -197,13 +197,13 @@ fn what_a_server_never_sends_is_refused_at_the_start() {
     let e = start(&ctx, Vec::new(), "stray").unwrap_err();
     assert_eq!(
         e,
-        "stray: a server's package with GPU code or movies is refused: shaders/stray.wgsl: GPU code; shader code comes \
+        "stray: a server's package with client code is refused: shaders/stray.wgsl: GPU code; shader code comes \
          only from client mods the player installs"
     );
     let e = start(&ctx, Vec::new(), "hooked").unwrap_err();
     assert_eq!(
         e,
-        "hooked: a server's package with GPU code or movies is refused: it declares GPU code ([shaders]); shader code \
+        "hooked: a server's package with client code is refused: it declares GPU code ([shaders]); shader code \
          comes only from client mods the player installs"
     );
     assert_eq!(installed(&t.0), Vec::<String>::new());

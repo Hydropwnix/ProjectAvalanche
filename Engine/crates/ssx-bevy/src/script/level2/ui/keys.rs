@@ -25,9 +25,7 @@ const RCLICK: &str = "TXT_AVA_MODS_GAME_RSTICK_CLICK";
 const DPAD: &str = "TXT_AVA_MODS_GAME_DPAD";
 const REWIND: &str = "TXT_AVA_MODS_GAME_REWIND";
 const SEARCH: &str = "TXT_AVA_MODS_GAME_SEARCH";
-const CAMERA: &str = "TXT_AVA_MODS_GAME_CAMERA";
 const MONITOR: &str = "TXT_AVA_MODS_GAME_MONITOR";
-const FADES: &str = "TXT_AVA_MODS_GAME_FADES";
 const ALT_ENTER: &str = "TXT_AVA_MODS_GAME_ALT_ENTER";
 const SKIP: &str = "TXT_AVA_MODS_GAME_SKIP";
 const CHAT: &str = "TXT_AVA_MODS_GAME_CHAT";
@@ -39,7 +37,7 @@ type KeyRow = (KeyCode, &'static str, &'static str, &'static [&'static str]);
 const KEYS: &[KeyRow] = &[
     (KeyCode::KeyA, "a", "A", &[LSTICK]), (KeyCode::KeyB, "b", "B", &[]), (KeyCode::KeyC, "c", "C", &[RT, BACK]),
     (KeyCode::KeyD, "d", "D", &[LSTICK]), (KeyCode::KeyE, "e", "E", &[RB]), (KeyCode::KeyF, "f", "F", &[SEARCH]),
-    (KeyCode::KeyG, "g", "G", &[FADES]), (KeyCode::KeyH, "h", "H", &[]), (KeyCode::KeyI, "i", "I", &[Y]),
+    (KeyCode::KeyG, "g", "G", &[]), (KeyCode::KeyH, "h", "H", &[]), (KeyCode::KeyI, "i", "I", &[Y]),
     (KeyCode::KeyJ, "j", "J", &[X]), (KeyCode::KeyK, "k", "K", &[A]), (KeyCode::KeyL, "l", "L", &[B]),
     (KeyCode::KeyM, "m", "M", &[]), (KeyCode::KeyN, "n", "N", &[]), (KeyCode::KeyO, "o", "O", &[]),
     (KeyCode::KeyP, "p", "P", &[]), (KeyCode::KeyQ, "q", "Q", &[LB]), (KeyCode::KeyR, "r", "R", &[]),
@@ -65,7 +63,7 @@ const KEYS: &[KeyRow] = &[
     (KeyCode::ArrowUp, "up", "Up", &[LSTICK, DPAD]), (KeyCode::ArrowDown, "down", "Down", &[LSTICK, DPAD]),
     (KeyCode::ArrowLeft, "left", "Left", &[LSTICK, DPAD]), (KeyCode::ArrowRight, "right", "Right", &[LSTICK, DPAD]),
     (KeyCode::Space, "space", "Space", &[A]), (KeyCode::Enter, "enter", "Enter", &[START]),
-    (KeyCode::Backspace, "backspace", "Backspace", &[B, REWIND]), (KeyCode::Tab, "tab", "Tab", &[CAMERA]),
+    (KeyCode::Backspace, "backspace", "Backspace", &[B, REWIND]), (KeyCode::Tab, "tab", "Tab", &[]),
     (KeyCode::Insert, "insert", "Insert", &[]), (KeyCode::Delete, "delete", "Delete", &[]),
     (KeyCode::Home, "home", "Home", &[]), (KeyCode::End, "end", "End", &[]),
     (KeyCode::PageUp, "page_up", "Page Up", &[LT]), (KeyCode::PageDown, "page_down", "Page Down", &[RT]),
@@ -255,6 +253,27 @@ mod tests {
             let key = Input::of_id(name).unwrap_or_else(|| panic!("{name}: no key of the table"));
             assert!(!key.clashes().is_empty(), "{name}: the game reads it");
         }
+    }
+
+    #[test]
+    fn the_menu_keys_are_the_keys_the_menus_read() {
+        use crate::shell::game_mode::{KeyboardStart, keyboard_frame};
+        use ssx_content::manifest::actions::{MENU_KEYS, SUGGESTABLE_KEYS};
+        use ssx_ui::game::input::reader::DeviceFrame;
+        let mut read: Vec<&str> = KEYS
+            .iter()
+            .filter(|r| {
+                let mut keys = bevy::input::ButtonInput::<KeyCode>::default();
+                keys.press(r.0);
+                keyboard_frame(&keys, KeyboardStart::Menus, true) != DeviceFrame::default()
+            })
+            .map(|r| r.1)
+            .collect();
+        read.sort_unstable();
+        let mut want = MENU_KEYS.to_vec();
+        want.sort_unstable();
+        assert_eq!(read, want);
+        assert!(MENU_KEYS.iter().all(|k| !SUGGESTABLE_KEYS.contains(k) && Input::of_id(k).is_some()));
     }
 
     #[test]

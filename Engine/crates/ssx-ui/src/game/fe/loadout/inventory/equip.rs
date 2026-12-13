@@ -237,11 +237,27 @@ impl Inventory {
 
     // PORT(choice): a launch the port adds (a network session's drop or map, the Maps page) equips the profile's last
     // rider (LURI) with their saved loadout on the launched drop before its commit — the drop's forced rider where it
-    // forces one, the profile database's default Zoe (0x824A8530) or the list's first where LURI is not listed. The
-    // console has no launch without a rider's equip: the equipment's rider select (0x825FC3A0 → 0x82497998), the new
-    // game's state 0xB (0x82590BB0), the globe's tutorial branch (0x825EC2C0) and the final drop (0x8257DD30) each
-    // equip one first.
-    pub fn equip_for_launch(&mut self, db: &CareerDb, profile: &mut Profile, drop: u32) -> Option<u32> {
+    // forces one, the profile database's default Zoe (0x824A8530) or the list's first where LURI is not listed — and
+    // saves nothing. The console has no launch without a rider's equip: the equipment's rider select (0x825FC3A0 →
+    // 0x82497998, the equip message, which saves LURI), the new game's state 0xB (0x82590BB0), the globe's tutorial
+    // branch (0x825EC2C0) and the final drop (0x8257DD30) each equip one first.
+    pub fn equip_for_launch(&mut self, db: &CareerDb, profile: &Profile, drop: u32) -> Option<u32> {
+        let rider = self.launch_rider(db, profile, drop).filter(|&r| self.kind_of(db, profile, r, 0) == RIDER)?;
+        self.select_rider(db, profile, drop, rider);
+        self.equip_survival(db, profile, drop);
+        Some(rider)
+    }
+
+    pub fn equip_rider_for_launch(&mut self, db: &CareerDb, profile: &Profile, drop: u32, rider: u32) -> Option<u32> {
+        if self.kind_of(db, profile, rider, 0) != RIDER {
+            return None;
+        }
+        self.select_rider(db, profile, drop, rider);
+        self.equip_survival(db, profile, drop);
+        Some(rider)
+    }
+
+    pub fn equip_offered_rider(&mut self, db: &CareerDb, profile: &mut Profile, drop: u32) -> Option<u32> {
         let rider = self.launch_rider(db, profile, drop)?;
         self.equip_message(db, profile, drop, rider, 0, 0).then_some(rider)
     }
@@ -565,7 +581,7 @@ mod tests {
             assert_eq!(anti_gravity(&tutorial), Some(100), "the skyboard tutorial rides the sky board");
             assert!(!tutorial.gear[1].is_cleared(), "and PATGEAR1");
             let explore = key("exp_rockies_extinguisher_drop_1_race");
-            assert_eq!(inv.equip_for_launch(&db, &mut profile, explore), Some(key("zoe")), "the last rider");
+            assert_eq!(inv.equip_for_launch(&db, &profile, explore), Some(key("zoe")), "the last rider");
             let s = committed(&inv, &db, &profile);
             assert_eq!(s.character, key("zoe"));
             assert_eq!(inv.equipped[1], [(key("board_zoe_default"), 0)], "the sky board is never saved");
@@ -585,7 +601,7 @@ mod tests {
             assert_eq!(inv.launch_rider(&db, &profile, explore), Some(elise));
             assert_eq!(inv.launch_rider(&db, &profile, 0), Some(elise), "a map");
             assert_eq!(inv.launch_rider(&db, &profile, key("chapter_2_drop_gen_4")), Some(zoe), "Zoe forced");
-            assert_eq!(inv.equip_for_launch(&db, &mut profile, explore), Some(elise));
+            assert_eq!(inv.equip_for_launch(&db, &profile, explore), Some(elise));
             assert_eq!(inv.equipped[1], [(key("board_elise_default"), 0)]);
             for hostile in [0xDEAD_BEEF, -1, i64::from(u32::MAX) + 1] {
                 profile.attribs.insert(ATTRIB_LAST_RIDER, hostile);
@@ -595,8 +611,29 @@ mod tests {
             assert_eq!(inv.launch_rider(&db, &profile, explore), Some(elise), "the list's first");
             db.riders.clear();
             let before = inv.equipped.clone();
-            assert_eq!(inv.equip_for_launch(&db, &mut profile, explore), None);
+            assert_eq!(inv.equip_for_launch(&db, &profile, explore), None);
             assert_eq!(inv.equipped, before, "nothing equipped");
+        }
+
+        #[test]
+        fn a_launch_the_port_adds_writes_nothing_into_the_profile() {
+            let db = db();
+            let (zoe, elise) = (key("zoe"), key("elise"));
+            let mut profile = Profile::new();
+            profile.set_last_rider(elise);
+            let before = profile.clone();
+            let mut inv = Inventory::new(&db);
+            assert_eq!(inv.equip_for_launch(&db, &profile, H2H), Some(zoe), "the drop's forced rider");
+            assert_eq!(inv.equipped[1], [(SKY_BOARD, 0)], "the forced, unowned sky board");
+            assert!(inv.equipped[2].contains(&(PATGEAR1, 0)), "and PATGEAR1: {:x?}", inv.equipped[2]);
+            let s = committed(&inv, &db, &profile);
+            assert_eq!((s.character, anti_gravity(&s)), (zoe, Some(100)), "the launch rides them");
+            let mut loc = Localization::empty(Language::English);
+            inv.equip_required_for_launch(&db, &profile, &mut loc, H2H);
+            assert_eq!(profile, before, "the profile is only read");
+            assert_eq!(profile.last_rider(), Some(elise));
+            assert_eq!(inv.equip_offered_rider(&db, &mut profile, H2H), Some(zoe));
+            assert_eq!(profile.last_rider(), Some(zoe));
         }
 
         const EVEREST: &str = "exp_himwest_everest_drop_1_trick";
@@ -668,7 +705,7 @@ mod tests {
                 let equipped = put_in.map(|slot| vec![(tank, slot)]).unwrap_or_default();
                 assert_eq!(got, LaunchGear { equipped, unmet: vec![] }, "saved {saved:x?}");
                 assert!(inv.survival_score(&db, &profile, Some(&d)) > 30);
-                inv.equip_for_launch(&db, &mut profile, drop);
+                inv.equip_for_launch(&db, &profile, drop);
                 assert_eq!(inv.equipped[2], saved_gear, "the saved loadout");
             }
         }

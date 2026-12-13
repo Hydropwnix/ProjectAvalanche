@@ -58,8 +58,12 @@ impl FsrUniform {
     }
 }
 
-pub(super) fn build(app: &mut App) {
+pub(crate) fn embed_shaders(app: &mut App) {
     bevy::asset::embedded_asset!(app, "post_fsr.wesl");
+}
+
+pub(super) fn build(app: &mut App) {
+    embed_shaders(app);
     app.add_plugins((
         ExtractComponentPlugin::<ScaledScene>::default(),
         ExtractComponentPlugin::<FsrUpscale>::default(),

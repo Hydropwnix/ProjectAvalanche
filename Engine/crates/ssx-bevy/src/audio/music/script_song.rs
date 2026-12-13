@@ -174,6 +174,10 @@ impl ScriptSong {
     }
 }
 
+pub(crate) fn holds(slot: &ScriptSlot, bus: Owner) -> bool {
+    slot.lock().is_ok_and(|s| s.owner == bus && s.song.as_ref().is_some_and(|sg| !sg.stopping))
+}
+
 pub(crate) fn game_gain(slot: &ScriptSlot, bus: Owner, held: bool) -> f32 {
     let Ok(s) = slot.lock() else { return 1.0 };
     if s.owner != bus || held {

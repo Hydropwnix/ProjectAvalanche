@@ -6,8 +6,8 @@ mod flow;
 mod kernel;
 mod tutorial;
 
-pub use cam3p::{REVERSE_DISTANCE, noise_layer_signals, step, step_death, step_reverse};
-pub use cam15p::{CAMERA_15P_DISTANCE, Variant15, step_15p};
+pub use cam3p::{noise_layer_signals, step, step_death, step_reverse};
+pub use cam15p::{Variant15, step_15p};
 pub use flow::{
     CamTag, CameraNodeTags, FAR_NODE_TAGS, Flow, NORMAL_NODE_TAGS, P15_NODE_TAGS, REVERSE_NODE_TAGS, TUTORIAL_NODE_TAGS,
 };
@@ -16,6 +16,7 @@ pub use kernel::{
     frame_camera_x, lerp, look_at, position_offset_filter, range_change, range_change_clamp, right_axis,
     scale_distance, stateless_lowpass,
 };
+pub use ssx_assets::content::data::camera::CameraPresets;
 pub use tutorial::{TutorialInputs, TutorialShared};
 
 #[derive(Clone, Copy, Debug)]
@@ -55,13 +56,13 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(hinge: Vec3) -> Self {
+    pub fn new(hinge: Vec3, p: &CameraPresets) -> Self {
         Self {
             up: Vec3::Y,
             hinge,
             force_hinge_reset: false,
             hinge_reset: hinge,
-            handycam: true,
+            handycam: p.handycam,
             camera_pos: Vec3::new(0.0, 0.0, 99_999.0),
             camera_orientation: Quat::IDENTITY,
             fov_base: 90.0,
@@ -74,7 +75,7 @@ impl Shared {
             player_skew: 0.5,
             lookahead_skew: 0.5,
             hinge_distance: HINGE_DISTANCE_PRESET,
-            player_offset_y: 0.8,
+            player_offset_y: p.player_offset_y,
             enable_meta_blending: true,
             transition_triggered: false,
             transition_speed_set: 0.300_7,
@@ -122,6 +123,7 @@ pub struct Inputs {
     pub heli_time: f32,
     pub back_press: bool,
     pub tutorial: TutorialInputs,
+    pub presets: CameraPresets,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,17 +161,10 @@ pub struct GraphState {
     tutorial: tutorial::TutorialFilters,
 }
 
-pub const DISTANCE: f32 = 6.0;
-const DISTANCE_AIR: f32 = 6.9;
-const DISTANCE_GRIND: f32 = 4.6;
-const DISTANCE_PRESET: f32 = 6.4;
-pub const DISTANCE_FAR: f32 = 9.9;
 const HINGE_DISTANCE_PRESET: f32 = 13.0;
 const HINGE_ANGLE: f32 = 0.7;
 const HINGE_DISTANCE_MAX: f32 = 99_999.0;
-const LOOKAHEAD: f32 = 75.0;
 const LOOKAHEAD_TICKS: f32 = 30.0;
-const PITCH_CLAMP: f32 = 1.197;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
@@ -183,8 +178,6 @@ pub enum Variant {
 fn hinge_or_reset(s: &mut Shared) -> Vec3 {
     if std::mem::take(&mut s.force_hinge_reset) { s.hinge_reset } else { s.hinge }
 }
-
-pub const CAMERA_FINISHED_OFFSET: f32 = 0.8;
 
 #[cfg(test)]
 mod tests;

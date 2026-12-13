@@ -6,7 +6,7 @@ use ssx_content::manifest::{MANIFEST_FILE, Manifest};
 use ssx_content::strings::{self, Lang};
 use ssx_content::{ContentId, Kind};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::content::m6::{DiscStrings, PortStrings};
 
 const PORT_VIEWS: [&str; 9] = [
@@ -55,7 +55,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
                         Some((_, by_lang)) => by_lang.get(&t.lang).cloned().or_else(|| by_lang.get(&Lang::En).cloned()),
                         None => {
                             let message = format!("{:?}: the game has no string of this key", e.key);
-                            push(c, Severity::Error, &t.file, e.at, message);
+                            push_for(c, id, Severity::Error, &t.file, e.at, message);
                             continue;
                         }
                     },
@@ -65,14 +65,14 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
                     Some((_, text)) => Some(text.clone()),
                     None => {
                         let message = format!("{:?}: the port has no string of this key", e.key);
-                        push(c, Severity::Error, &t.file, e.at, message);
+                        push_for(c, id, Severity::Error, &t.file, e.at, message);
                         continue;
                     }
                 },
                 _ => continue,
             };
             if let Err(why) = strings::check_against(&e.text, base.as_deref()) {
-                push(c, Severity::Error, &t.file, e.at, format!("{:?}: {why}", e.key));
+                push_for(c, id, Severity::Error, &t.file, e.at, format!("{:?}: {why}", e.key));
             }
         }
     }
@@ -94,7 +94,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
             info.blocks,
             info.actions,
         );
-        push(c, Severity::Note, MANIFEST_FILE, at, message);
+        push_for(c, id, Severity::Note, MANIFEST_FILE, at, message);
     }
     for (id, (file, info)) in &c.m6.fonts.clone() {
         let at = m.positions.entries.get(id).copied().unwrap_or((0, 0));
@@ -107,7 +107,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
             info.kerning_pairs,
             if info.kerning_dropped.is_some() { "left out" } else { info.kerning_source }
         );
-        push(c, Severity::Note, MANIFEST_FILE, at, message);
+        push_for(c, id, Severity::Note, MANIFEST_FILE, at, message);
     }
 }
 
