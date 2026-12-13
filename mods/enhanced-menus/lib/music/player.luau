@@ -481,7 +481,13 @@ local function sliderAt(v: number): number
 end
 local function sliderLevel(at: number): number
     at = math.clamp(math.floor(at * 20 + 0.5) / 20, 0, SLIDER_MAX)
-    return if at <= 1 then at else 1 + (at - 1) * (MAX_VOLUME - 1)
+    if at <= 1 then
+        return at
+    end
+    -- (5% steps there too, each two of the slider's: on to the next one the way it's being moved)
+    local n = (at - 1) * (MAX_VOLUME - 1) * 20
+    n = if at > sliderAt(volume) then math.ceil(n - 0.01) else math.floor(n + 0.01)
+    return 1 + n / 20
 end
 
 local function riding(): boolean
@@ -2154,7 +2160,7 @@ menu:register({
             step = 0.05,
             desc = if hasVolume
                 then if MAX_VOLUME > 1
-                    then "The music's volume (the game's songs and yours): over 100% is louder than they are"
+                    then "The music's volume: past the line, louder than normal"
                     else "The music's volume (the game's songs and yours)"
                 else "Needs music-volume.patch in the game build",
             get = function()
