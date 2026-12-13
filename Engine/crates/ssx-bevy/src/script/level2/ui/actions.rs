@@ -107,10 +107,10 @@ pub(super) struct Actions {
 // PORT(choice): a package's actions are read while the ride reads its controls — a level's ride up and not held (the
 // shell's hold, the pause, a session's held pads or chat), the HUD the screen with no system UI over it, no text field
 // focused — and (round modmenukeys1) while the game's screens are up with no way out, exactly when a package may hold
-// the menu keys (`MenuCapture::open`: no ride reading its input, pause menu, Mods screens, popup, tutorial hint, text
-// field, system UI or movie); beside the game's own reading (an action never takes a press from the ride or the screens), and an input
-// held through the gate's opening or a change between the two counts from its next press, as the pause menu's lock on
-// A. The console had no packages.
+// the menu keys (`MenuCapture::open`: no Mods screens, popup, tutorial hint, text field, system UI or movie); beside
+// the game's own reading (an action never takes a press from the ride or the screens), and an input held through the
+// gate's opening or a change between the two counts from its next press, as the pause menu's lock on A. The console had
+// no packages.
 pub(super) struct Gate {
     pub riding: bool,
     pub hud: bool,

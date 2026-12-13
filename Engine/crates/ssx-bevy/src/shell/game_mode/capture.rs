@@ -134,13 +134,12 @@ impl MenuCapture {
     }
 }
 
-pub(super) fn shut(ui: &ssx_ui::game::GameUi, riding: bool, movie: bool) -> Option<&'static str> {
+// PORT(choice): a package may hold the menu keys in a ride and on the pause menu too, so its menu opens anywhere; Escape
+// or a pad's Start takes them back there as in the menus, and the screens below still shut it. The console had no
+// packages.
+pub(super) fn shut(ui: &ssx_ui::game::GameUi, movie: bool) -> Option<&'static str> {
     let fe = ui.fe.as_ref();
-    if riding {
-        Some("a ride reads its input")
-    } else if fe.is_some_and(|f| f.game_pause.paused) {
-        Some("the pause menu is up")
-    } else if ui.mod_menu_active() {
+    if ui.mod_menu_active() {
         Some("the Mods screens are up")
     } else if fe.is_some_and(|f| !f.popups.stack.is_empty()) {
         Some("a popup is up")

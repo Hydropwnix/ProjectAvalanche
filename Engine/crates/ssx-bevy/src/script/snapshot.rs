@@ -180,7 +180,7 @@ pub(super) fn keys(
     pads: Query<(Entity, &Gamepad)>,
     level: Option<Res<LevelGame>>,
     mut inbox: ResMut<Inbox>,
-    ui: Res<GameUiRes>,
+    (ui, capture): (Res<GameUiRes>, Option<Res<crate::shell::game_mode::MenuCapture>>),
 ) {
     use heard::KeyState;
     let state = |held, pressed, released| KeyState { held, pressed, released };
@@ -209,6 +209,7 @@ pub(super) fn keys(
         }
     }
     let inbox = &mut *inbox;
+    let riding = riding && !capture.is_some_and(|c| c.held());
     inbox.riding = riding;
     now.extend(inbox.heard.sticks(&sticks));
     let (queue, dropped) = (&mut inbox.keys, &mut inbox.dropped);

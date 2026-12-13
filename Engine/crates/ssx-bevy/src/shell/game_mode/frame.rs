@@ -73,9 +73,8 @@ pub(super) fn shell_input(
     } else {
         None
     };
-    let riding = start == KeyboardStart::Level && !ui.fe.as_ref().is_some_and(|f| f.game_pause.paused);
     let capture = &mut *devices.capture;
-    capture.frame(way_out, super::capture::shut(&ui, riding, s.movie.is_some()));
+    capture.frame(way_out, super::capture::shut(&ui, s.movie.is_some()));
     input_frames(&mut ui, &keys, &devices.pads, &devices.slots, start, capture);
     if start == KeyboardStart::Level {
         return;
