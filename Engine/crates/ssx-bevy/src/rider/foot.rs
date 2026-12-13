@@ -1620,8 +1620,8 @@ fn rest_hips(fig: &Figure) -> Quat {
     fig.rest[fig.hips].q
 }
 
-/// Climbing: the body close over the slope, one leg pushing nearly straight while the other is drawn up, the hand of the
-/// other side up with it; what holds stays where it is on the snow.
+/// Climbing: one leg pushing nearly straight while the other is drawn up, the hand of the other side up with it; what
+/// holds stays where it is on the snow. The arms prop the chest and the head well off the slope, so they can look up it.
 fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) {
     let t = smooth(w.gait.climb);
     // The face's own plane, a steep slope's or a wall's: up it the way the rider goes, across it, off it.
@@ -1635,28 +1635,29 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     // (over the leg that pushes, and up as it pushes)
     let sway = (turn - 0.9).cos();
     let hips = on(
-        0.64 + (0.02 + 0.035 * ((w.hold - 0.95) / 0.5).clamp(0.0, 1.0)) * (2.0 * turn + 0.6).sin(),
+        0.58 + (0.02 + 0.035 * ((w.hold - 0.95) / 0.5).clamp(0.0, 1.0)) * (2.0 * turn + 0.6).sin(),
         0.045 * sway,
-        0.36,
+        0.43,
     );
     let over = FRAC_PI_2 - steep;
     let roll = Quat::from_axis_angle(out, 0.10 * sway);
     let h = &mut fig.local[fig.hips];
-    let q = roll * Quat::from_rotation_x(0.80 * over) * fig.rest[fig.hips].q;
+    let q = roll * Quat::from_rotation_x(0.76 * over - 0.06) * fig.rest[fig.hips].q;
     *h = h.lerp(&Place { p: hips, q }, t);
     h.q = h.q.normalize();
     for s in l.spine {
-        let by = Quat::from_axis_angle(out, -0.22 * sway / 4.0) * Quat::from_rotation_x((0.22 * over + 0.20) / 4.0);
-        // (the chest in to the slope, so the arms can reach up it)
+        let by = Quat::from_axis_angle(out, -0.22 * sway / 4.0) * Quat::from_rotation_x((0.16 * over + 0.02) / 4.0);
+        // (the back straight and a little up off the slope)
         fig.turn(s, Quat::IDENTITY.slerp(by, t));
     }
     // A limb's way along the slope: down as fast as the body goes up while it holds, then up again off the snow.
     const HOLD: f32 = 0.56;
+    const HANDS: f32 = 1.17;
     // (a long reach springs from hold to hold, held for less of it)
-    let held = HOLD.min(0.68 / w.hold.max(0.1));
-    let reach = w.hold * held;
+    let held = |most: f32| HOLD.min(most / w.hold.max(0.1));
     let long = ((w.hold - 0.95) / 0.5).clamp(0.0, 1.0);
-    let cycle = |phase: f32| {
+    let cycle = |phase: f32, held: f32| {
+        let reach = w.hold * held;
         let p = phase.rem_euclid(1.0);
         if p < held {
             (reach * (0.5 - p / held), 0.0)
@@ -1667,7 +1668,7 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     };
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let half = k as f32 * 0.5;
-        let (along, lift) = cycle(w.phase + half);
+        let (along, lift) = cycle(w.phase + half, held(0.68));
         let target = on(along + 0.10 + 0.07 * long, side * (0.13 + 0.03 * lift), ANKLE + (0.09 + 0.07 * long) * lift);
         // (the toes kicked into the snow, the heel off it)
         let toes = Quat::from_rotation_y(side * 0.15) * Quat::from_rotation_x(-steep.min(1.0) * 0.6 + 0.15 * lift);
@@ -1681,12 +1682,13 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
         for (j, q) in leg.into_iter().zip(before) {
             fig.local[j].q = nlerp(q, fig.local[j].q, t).normalize();
         }
-        let (along, lift) = cycle(w.phase + half + 0.46);
-        let hand = on(1.35 + 0.04 * long + along, side * 0.20, 0.04 + (0.10 + 0.06 * long) * lift);
+        // (the arms are shorter than the legs and prop the body up: their holds are shorter too, under the shoulders)
+        let (along, lift) = cycle(w.phase + half + 0.46, held(0.46));
+        let hand = on(HANDS + along, side * 0.20, 0.04 + (0.10 + 0.06 * long) * lift);
         let arm = l.arms[k];
         // The shoulder goes up with the hand, the elbow hangs straight down under the arm, close to the body (never out to
         // the side at the shoulder's height), off a wall's face.
-        let high = smooth((along + 0.10) / 0.35);
+        let high = smooth((along + 0.12) / 0.30);
         if let Some(shoulder) = fig.rig.nodes[arm.root].parent {
             fig.turn(shoulder, Quat::IDENTITY.slerp(Quat::from_axis_angle(out, -side * 0.26 * high), t));
         }
@@ -1712,7 +1714,7 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
         // (the shaft goes up the axe's -X, the pick ahead of the fist along its Z, the right one's the other way)
         let (x, z) = (-shaft, pick * side);
         let grip = (Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)) * turned.inverse()).normalize();
-        let fist = on(1.31 + 0.04 * long + along, side * 0.21, 0.10 + 0.15 * lift);
+        let fist = on(HANDS + along, side * 0.21, 0.10 + 0.15 * lift);
         let now = fig.at(arm.end);
         fig.arm_to(arm, now.p.lerp(fist - grip * held, axes), elbow, axes);
         fig.set_rotation(arm.end, nlerp(now.q, grip, axes).normalize());

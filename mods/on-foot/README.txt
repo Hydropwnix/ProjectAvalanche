@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.8.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.8.1  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
@@ -93,6 +93,13 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.8.1
+------------------------------------------------------------------------------------------
+  - Running and sprinting take longer strides and fewer steps: the legs open wide and the
+    rider bounds over the snow, with the arms swinging at the same unhurried pace.
+  - Climbing, the arms hold the chest and the head well off the slope.
 
 
 NEW IN v1.8.0

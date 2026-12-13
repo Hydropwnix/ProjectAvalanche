@@ -46,9 +46,15 @@ pub struct Moves(Vec<Move>);
 /// How far a run's feet come down nearer the body than they were recorded (metres).
 const RUN_UNDER: f32 = 0.08;
 
+/// From which length on (metres) a run's stride is a bound, and how far the legs open more and the body rises in the
+/// longest (metres).
+const BOUND_FROM: f32 = 3.0;
+const BOUND_OPEN: f32 = 0.20;
+const BOUND_RISE: f32 = 0.07;
+
 /// How much wider than recorded the legs open at most, running or walking.
 fn widest(runs: bool) -> f32 {
-    if runs { 0.86 } else { 1.06 }
+    if runs { 0.94 } else { 1.06 }
 }
 
 fn nlerp(a: Quat, b: Quat, t: f32) -> Quat {
@@ -107,7 +113,9 @@ impl Move {
     /// A stride of a length, `phase` through it (the left foot comes down at 0, the right at a half). A foot on the
     /// snow goes back exactly as fast as the rider goes on: the steps are longer for a longer stride, up to what the
     /// legs reach, then the feet are off the snow for more of it. A run's feet come down close under the body however
-    /// fast it goes: a leg thrown out ahead would brake it.
+    /// fast it goes: a leg thrown out ahead would brake it. The longer a run's stride, the more of a bound it is: off the
+    /// snow the body rises, and the legs open wide, the one behind stretched out, the other's knee carried ahead and the
+    /// foot drawn back under it before it comes down.
     fn stride(&self, phase: f32, length: f32) -> Pose {
         let runs = self.contact < 0.4;
         let scale = (length / self.length).min(widest(runs));
@@ -120,7 +128,17 @@ impl Move {
             self.contact + (p - contact) / (0.5 - contact) * (0.5 - self.contact)
         };
         let mut pose = self.at((second + from) * self.frames.len() as f32, true);
-        for s in &mut pose.sides {
+        let bound = if runs { ((length - BOUND_FROM) / 2.4).clamp(0.0, 1.0) } else { 0.0 };
+        // (how far the rider is through the air between the two feet's steps)
+        let air = ((p - contact) / (0.5 - contact)).clamp(0.0, 1.0);
+        pose.hips.y += BOUND_RISE * bound * (air * std::f32::consts::PI).sin().powi(2);
+        for (s, half) in pose.sides.iter_mut().zip([0.0, 0.5]) {
+            let own = (phase + half).rem_euclid(1.0);
+            let swung = ((own - contact) / (1.0 - contact)).clamp(0.0, 1.0);
+            let up = (swung * std::f32::consts::PI).sin();
+            // (more behind than ahead)
+            s.foot.z -= BOUND_OPEN * bound * up * ((swung * std::f32::consts::TAU).sin() + 0.25 * up);
+            s.foot.y += BOUND_RISE * bound * up * up;
             s.foot.z = s.foot.z * scale - if runs { RUN_UNDER } else { 0.0 };
             // (short steps are low ones)
             s.foot.y += (s.foot.y - ANKLE).max(0.0) * (0.75 * (scale - 1.0)).clamp(-0.55, 0.2);
@@ -133,12 +151,11 @@ impl Move {
 /// the shoulder, each with the other side's leg. `reach` (0 to 1) is how far they swing.
 pub fn pump(pose: &mut Pose, phase: f32, reach: f32, weight: f32) {
     for (k, own) in [1.0f32, -1.0].into_iter().enumerate() {
-        // (ahead as the other foot comes down; a moment at each end)
+        // (ahead as the other foot comes down; one even, unhurried swing, with the elbow opening behind)
         let swing = -(phase * std::f32::consts::TAU).cos() * own;
-        let swing = swing * (1.15 - 0.15 * swing * swing);
         let front = 0.5 + 0.5 * swing;
-        let upper = (-0.30 + (0.72 + 0.28 * reach) * 0.92 * swing).clamp(-1.12, 0.65);
-        let bent = 1.42 + 0.38 * front;
+        let upper = -0.27 + (0.70 + 0.20 * reach) * swing;
+        let bent = 1.28 + 0.50 * front;
         let way = |aside: f32, a: f32| Vec3::new(own * aside, -a.cos(), a.sin()).normalize();
         let s = &mut pose.sides[k];
         s.elbow = s.elbow.lerp(way(0.22 - 0.06 * front, upper), weight).normalize_or(s.elbow);

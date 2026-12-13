@@ -429,12 +429,12 @@ fn toward(v: Vec3, to: Vec3, step: f32) -> Vec3 {
 }
 
 /// The length of one whole stride (both feet) at a speed on a slope (radians, uphill positive): a walk's, a run's, a
-/// climb's. Faster is longer steps and somewhat quicker ones, as a runner's are: steps much longer than the legs reach
-/// would be glided through in the air. They are shorter on a slope, going down most.
+/// climb's. Faster is mostly longer steps, bounds that carry the rider through the air, and somewhat quicker ones. They
+/// are shorter on a slope, going down most.
 pub fn stride(woman: bool, run: f32, climb: f32, speed: f32, up: f32) -> f32 {
     let (length, at) = if woman { (1.44, 1.15) } else { (1.68, 1.66) };
     let walk = length * (speed / at).sqrt().clamp(0.4, 1.3);
-    let running = 3.6 * (speed / RUN_SPEED).clamp(0.35, 1.6).powf(if speed > RUN_SPEED { 0.55 } else { 0.88 });
+    let running = 4.5 * (speed / RUN_SPEED).clamp(0.35, 1.6).powf(if speed > RUN_SPEED { 0.70 } else { 0.88 });
     let rise = up.tan().clamp(-1.0, 1.0);
     let flat = (walk + (running - walk) * run) / (1.0 + if rise < 0.0 { -1.0 } else { 0.4 } * rise);
     flat + (climb_stride(speed / up.cos().max(0.2)) * up.cos() - flat) * climb
