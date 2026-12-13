@@ -269,6 +269,9 @@ pub struct Walk {
     pub air_time: f32,
     pub sliding: bool,
     pub normal: Vec3,
+    /// How far the snow `PROBE` ahead of the feet and as far behind them is over the plane of the normal (metres): where
+    /// a slope gets steeper or gentler under a stride.
+    pub bumps: [f32; 2],
     /// The stride's phase (0 to 1; the left foot comes down at 0, the right at a half).
     pub phase: f32,
     /// How long the stride is (metres along the level).
@@ -386,6 +389,11 @@ fn roll_rate(speed: f32) -> f32 {
     1.0 + (most - 1.0) * ((speed - from) / (to - from)).clamp(0.0, 1.0)
 }
 
+/// How far ahead and behind the feet the snow's height is felt, and the most it differs from a plain slope's there
+/// (metres).
+const PROBE: f32 = 0.6;
+const BUMP: f32 = 0.4;
+
 /// The most strides in a second.
 const CADENCE: f32 = 2.4;
 
@@ -475,6 +483,7 @@ impl Walk {
             air_time: 0.0,
             sliding: false,
             normal: ground.normal,
+            bumps: [0.0; 2],
             phase: 0.0,
             stride: 1.0,
             hold: CLIMB_STRIDE,
@@ -520,6 +529,27 @@ impl Walk {
 
     pub fn orientation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw)
+    }
+
+    /// How far the snow a way ahead of the feet (metres, negative behind them) is over the plane of the normal, and how
+    /// much steeper it is there.
+    pub fn curve(&self, ahead: f32) -> (f32, f32) {
+        let [front, back] = self.bumps;
+        let (lean, bow) = (0.5 * (front - back), 0.5 * (front + back));
+        let t = (ahead / PROBE).clamp(-1.4, 1.4);
+        (lean * t + bow * t * t, (lean + 2.0 * bow * t) / PROBE)
+    }
+
+    fn feel(&mut self, c: &CollisionWorld, dt: f32) {
+        let (ahead, plain) = (facing(self.yaw), self.grounded && self.wall.is_none() && self.mantle.is_none());
+        let rise = grade(self.normal, ahead).tan().clamp(-1.8, 1.8);
+        for (bump, way) in self.bumps.iter_mut().zip([PROBE, -PROBE]) {
+            let at = self.feet + ahead * way + Vec3::Y * rise * way;
+            // (an edge or a wall is none: the feet don't go down it or into it)
+            let over = ground_below(c, at, STEP_UP).map_or(0.0, |h| h.point.y - at.y);
+            let over = if plain && over.abs() < BUMP { over } else { 0.0 };
+            *bump = ease(*bump, over, 24.0, dt);
+        }
     }
 
     fn step(
@@ -872,6 +902,7 @@ impl Walk {
             }
             self.phase = self.phase.rem_euclid(1.0);
         }
+        self.feel(c, dt);
         self.look(c, pad.look, dt);
     }
 
@@ -1361,6 +1392,21 @@ mod tests {
             assert!((w.speed() - AIM_SPEED).abs() < 0.1 && wrap(w.yaw - w.camera.yaw).abs() < 0.05, "{w:?}");
             assert!((w.strafe - strafe).abs() < 0.1, "{stick}: {w:?}");
         }
+    }
+
+    #[test]
+    fn feels_where_the_slope_gets_steeper() {
+        let mut c = CollisionWorld::default();
+        let at = |x: f32, z: f32| Vec3::new(x, 0.5 * x.max(0.0), z);
+        let v = [at(-50.0, -50.0), at(0.0, -50.0), at(50.0, -50.0), at(-50.0, 50.0), at(0.0, 50.0), at(50.0, 50.0)];
+        c.push_cluster(&v, None, None, &[[0, 3, 4], [0, 4, 1], [1, 4, 5], [1, 5, 2]], 0, 0);
+        c.finish();
+        let mut w = Walk::new(&c, Vec3::new(-0.2, 0.5, 0.0), Vec3::X, Vec3::X).unwrap();
+        (0..30).for_each(|_| w.feel(&c, 1.0 / 30.0));
+        // (0.4 m of the 0.6 ahead are on the slope)
+        assert!((w.bumps[0] - 0.2).abs() < 0.01 && w.bumps[1].abs() < 0.01, "{:?}", w.bumps);
+        assert!((w.curve(PROBE).0 - w.bumps[0]).abs() < 1e-5 && (w.curve(-PROBE).0 - w.bumps[1]).abs() < 1e-5);
+        assert_eq!(w.curve(0.0).0, 0.0);
     }
 
     #[test]

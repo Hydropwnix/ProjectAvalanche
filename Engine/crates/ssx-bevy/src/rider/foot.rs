@@ -448,6 +448,7 @@ fn between(a: &Walk, b: &Walk, t: f32) -> Walk {
         yaw: round(a.yaw, b.yaw, 2.0 * PI),
         air_time: mix(a.air_time, b.air_time),
         normal: a.normal.lerp(b.normal, t).normalize_or(b.normal),
+        bumps: [mix(a.bumps[0], b.bumps[0]), mix(a.bumps[1], b.bumps[1])],
         phase: round(a.phase, b.phase, 1.0).rem_euclid(1.0),
         stride: mix(a.stride, b.stride),
         hold: mix(a.hold, b.hold),
@@ -802,7 +803,7 @@ impl FootPoser {
                     let n = Vec3::new(walk.normal.dot(Vec3::Y.cross(ahead)), walk.normal.y, walk.normal.dot(ahead));
                     for leg in [l, r] {
                         let foot = fig.at(leg.end);
-                        let under = ANKLE * 0.9 * n.y - foot.p.dot(n);
+                        let under = ANKLE * 0.9 * n.y - foot.p.dot(n) + walk.curve(foot.p.z).0 * n.y;
                         if under > 0.0 {
                             fig.reach(leg, foot.p + Vec3::Y * (under / n.y.max(0.3)), Vec3::ZERO);
                             fig.set_rotation(leg.end, foot.q);
@@ -1019,7 +1020,7 @@ fn figure<'a>(
     let (up, side) = (bound(rise(ahead)), bound(rise(left)));
     let face = Vec3::new(n.dot(left), n.y, n.dot(ahead));
     let (pitch, roll) = (up.atan(), side.atan());
-    let ground = |p: Vec3| p.z * up + p.x * side;
+    let ground = |p: Vec3| p.z * up + p.x * side + w.curve(p.z).0 * on_ground;
 
     // Standing, both feet are flat on the snow (in the cutscenes' waits one rests on the board).
     let still = (1.0 - g.moving) * (1.0 - g.slide) * (1.0 - g.climb) * on_ground;
@@ -1090,8 +1091,12 @@ fn figure<'a>(
         f.p.x += own * wider * w.strafe.cos();
     }
     let edge = 0.45 * across;
-    let tilt = Quat::from_rotation_arc(Vec3::Y, Vec3::new(-side * (1.0 - edge), 1.0, -up).normalize());
-    for f in &mut feet {
+    let lies = |f: &Place| {
+        let up = up + w.curve(f.p.z).1 * on_ground;
+        Quat::from_rotation_arc(Vec3::Y, Vec3::new(-side * (1.0 - edge), 1.0, -up).normalize())
+    };
+    let tilts = feet.map(|f| lies(&f));
+    for (f, tilt) in feet.iter_mut().zip(tilts) {
         let lifted = ((f.p.y - ANKLE - 0.06) / 0.25).clamp(0.0, 1.0);
         // (where the snow is higher, across the slope or behind going down, a foot isn't swung as high on top of that)
         let upper = ground(f.p).max(0.0) * g.moving * on_ground;
@@ -1101,7 +1106,7 @@ fn figure<'a>(
     }
     if u.hop > 0.0 && w.grounded {
         // (a hop on a slope: no boot into the hill, nor the body so low that it would go there)
-        let snow = |p: Vec3| ANKLE + 0.04 * hop + up * p.z + side * p.x;
+        let snow = |p: Vec3| ANKLE + 0.04 * hop + ground(p);
         let mut lift = 0.0f32;
         for f in &mut feet {
             let by = (snow(f.p) - f.p.y).max(0.0);
@@ -1112,7 +1117,8 @@ fn figure<'a>(
     }
     // (steep ground is taken with bent knees, more so going down)
     let bent = (0.03 * up.abs().min(0.8) + 0.07 * (-up).clamp(0.0, 0.8)) * g.moving;
-    let ahead_of = (0.10 * up.clamp(-0.6, 0.9)) * g.moving * (1.0 - g.slide);
+    // (and going up the feet come down further ahead of the hips, so the leg that pushes still reaches the snow under it)
+    let ahead_of = if up > 0.0 { -0.22 * up.min(0.9) } else { 0.10 * up.max(-0.6) } * g.moving * (1.0 - g.slide);
     fig.local[hips].p += Vec3::new(0.0, -bent, ahead_of);
     if g.climb < 1.0 {
         // The hips come down until both legs reach the snow.
@@ -1128,17 +1134,24 @@ fn figure<'a>(
         let mut whole = 0.0f32;
         if stepping > 0.0 {
             let way = Quat::from_rotation_y(w.strafe * stepping);
-            for k in 0..8 {
-                let pose = clips.moves.stride(woman, g.run, k as f32 / 8.0, w.stride);
-                for (s, own) in pose.sides.iter().zip([1.0f32, -1.0]).filter(|(s, _)| s.foot.y < ANKLE + 0.05) {
+            for k in 0..16 {
+                let pose = clips.moves.stride(woman, g.run, k as f32 / 16.0, w.stride);
+                for (s, own) in pose.sides.iter().zip([1.0f32, -1.0]) {
+                    // (a foot counts less the further it is off the snow: never all at once as the stride changes)
+                    let on = 1.0 - smooth((s.foot.y - ANKLE - 0.01) / 0.08);
+                    if on <= 0.0 {
+                        continue;
+                    }
                     let f = way * s.foot + Vec3::X * own * wider;
                     let hip = pose.hips + Vec3::new(own * 0.093, -bent, ahead_of);
                     let d = f + Vec3::Y * ground(f) - hip;
                     let long = 0.852 * 0.852 - d.x * d.x - d.z * d.z;
-                    whole = whole.max(-d.y - long.max(0.04).sqrt());
+                    whole = whole.max((-d.y - long.max(0.04).sqrt()) * on);
                 }
             }
+            // (never down to a knee for the last of a long push up a slope: the foot leaves the snow before it)
             whole = (whole - 0.045).max(0.0);
+            whole = 0.14 * (1.0 - (-whole / 0.14).exp());
         }
         short += (whole - short) * stepping * (1.0 - (landing.knees / 0.1).min(1.0));
         fig.local[hips].p.y -= short * on_ground * (1.0 - g.climb);
@@ -1214,7 +1227,7 @@ fn figure<'a>(
         fig.local[toe].q = rest[toe].q;
         let sole = feet[k].q * fig.rest_at(legs[k].end).q.inverse();
         let ball = fig.at(toe).p;
-        let flat = if g.climb > 0.5 { face } else { tilt * Vec3::Y };
+        let flat = if g.climb > 0.5 { face } else { tilts[k] * Vec3::Y };
         let over = ball.dot(flat) - 0.067;
         let heel = (sole * Vec3::Z).dot(-flat).clamp(0.0, 0.85).asin();
         let near = (1.0 - smooth(over / 0.07)) * (1.0 - smooth(g.air)) * (1.0 - landing.tuck);
