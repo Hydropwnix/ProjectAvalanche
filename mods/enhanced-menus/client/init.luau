@@ -1,6 +1,6 @@
 --!strict
 --[[
-    Enhanced Menus v3.1.1 (Project Avalanche v0.4.4) by Hydropwnix.
+    Enhanced Menus v3.1.2 (Project Avalanche v0.4.4) by Hydropwnix.
 
     Its scripts are the three mods it took in, and run on the game as it is:
       - Custom Menu Background (lib/background.luau): the mod's page in Options > Mods > Enhanced Menus.
