@@ -274,14 +274,49 @@ pub(super) fn read_live_controls<P: PadRead>(
     let released = ride.pads_held || ride.chat_held;
     ride.back_held =
         !released && (keys.pressed(KeyCode::KeyC) || pads.clone().any(|p| p.pressed(GamepadButton::Select)));
-    let live = live_read(keys, pads.clone(), chase, classic, ride.state.start.is_some());
+    let mut live = live_read(keys, pads.clone(), chase, classic, ride.state.start.is_some());
     (ride.l2, ride.l2_hold) = (live.l2 >= TRIGGER_THRESHOLD, live.l2 >= L2_HOLD_MIN);
     (ride.r1, ride.r3) = (live.r1, live.r3);
+    ride.foot_pad = live_foot(keys, pads.clone(), &live);
+    // (the Y that got the rider on the board does no trick or grind until it is let go)
+    ride.foot_y = ride.foot_pad.board && (ride.foot_y || ride.state.foot.walk.is_some());
+    live.tricks.y &= !ride.foot_y;
+    let rewind = if ride.world.switches.on_foot && classic {
+        let left = pads.clone().any(|p| p.pressed(GamepadButton::LeftTrigger));
+        let on_foot = ride.state.foot.walk.is_some();
+        // (LB rewinds on foot, and until it is let go: a rewind may go past the change)
+        ride.foot_rewind = left && (ride.foot_rewind || on_foot);
+        ride.foot_rewind || live.tricks.b || keys.pressed(KeyCode::Backspace)
+    } else {
+        live.rewind
+    };
     let travel = pads.map(|p| p.value(GamepadButton::RightTrigger2)).fold(0.0, f32::max);
     ride.r2 = if live.tricks.tweak && travel < TRIGGER_THRESHOLD { 1.0 } else { travel };
     ride.take_live_controls(live.input, live.tricks);
+    ride.foot_pad.jump = ride.input.jump;
     let takeover = TakeoverPad::of(&ride.input, &ride.tricks, live.l2, live.r1, classic).takeover();
-    ride.rewind_pad = RewindPad { rewind_held: live.rewind, takeover, ..RewindPad::default() };
+    ride.rewind_pad = RewindPad { rewind_held: rewind, takeover, ..RewindPad::default() };
+}
+
+/// The pad on foot, the same in both schemes (the On-foot mod): the left stick or WASD walks, the right stick or the
+/// numpad looks, A or Space jumps, RT or Shift sprints, LT or L held aims a snowball and let go throws it, RB or E held
+/// flies the wingsuit off a fall, Y or B on the keyboard changes between the board and the feet.
+fn live_foot<P: PadRead>(
+    keys: &ButtonInput<KeyCode>,
+    pads: impl Iterator<Item = P> + Clone,
+    live: &LiveRead,
+) -> ssx_physics::foot::FootPad {
+    let pulled = |b: GamepadButton| pads.clone().any(|p| p.value(b) >= TRIGGER_THRESHOLD || p.pressed(b));
+    let (walk, look) = (live.input.stick(), live.tricks.right_stick);
+    ssx_physics::foot::FootPad {
+        stick: walk * ((walk.length() - 0.2) / 0.8).clamp(0.0, 1.0) / walk.length().max(1e-3),
+        look: look * ((look.length() - 0.12) / 0.88).clamp(0.0, 1.0) / look.length().max(1e-3),
+        jump: false,
+        sprint: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || pulled(GamepadButton::RightTrigger2),
+        throw: keys.pressed(KeyCode::KeyL) || pulled(GamepadButton::LeftTrigger2),
+        board: keys.pressed(KeyCode::KeyB) || pads.clone().any(|p| p.pressed(GamepadButton::North)),
+        gear: live.r1,
+    }
 }
 
 pub(super) fn scheme_holds(

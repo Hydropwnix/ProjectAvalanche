@@ -51,6 +51,8 @@ pub struct RuleSwitches {
     pub unlimited_rewinds: bool,
     pub rewind_history_s: i64,
     pub rewind_held_speed: HeldSpeed,
+    /// The rider may get off the board and walk (the On-foot mod).
+    pub on_foot: bool,
 }
 
 impl Default for RuleSwitches {
@@ -81,7 +83,7 @@ pub struct Rule {
     pub sim: bool,
 }
 
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 8] = [
     "credits.neverSpent",
     "mods.kept",
     "store.rarityFloor",
@@ -89,11 +91,12 @@ pub const NAMES: [&str; 7] = [
     "rewinds.unlimited",
     "rewinds.history",
     "rewinds.heldSpeed",
+    "rider.onFoot",
 ];
 
 const FLAG: &str = "true or false";
 
-pub const RULES: [Rule; 7] = [
+pub const RULES: [Rule; 8] = [
     Rule { name: NAMES[0], kind: RuleKind::Flag, wanted: FLAG, sim: false },
     Rule { name: NAMES[1], kind: RuleKind::Flag, wanted: FLAG, sim: false },
     Rule { name: NAMES[2], kind: RuleKind::Whole, wanted: "an integer from 0 to 4", sim: false },
@@ -101,6 +104,7 @@ pub const RULES: [Rule; 7] = [
     Rule { name: NAMES[4], kind: RuleKind::Flag, wanted: FLAG, sim: true },
     Rule { name: NAMES[5], kind: RuleKind::Whole, wanted: "a whole number of seconds from 15 to 600", sim: true },
     Rule { name: NAMES[6], kind: RuleKind::Real, wanted: "a number from 0.25 to 40", sim: true },
+    Rule { name: NAMES[7], kind: RuleKind::Flag, wanted: FLAG, sim: true },
 ];
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -126,6 +130,7 @@ impl RuleSwitches {
         unlimited_rewinds: false,
         rewind_history_s: REWIND_HISTORY_GAME_S,
         rewind_held_speed: HeldSpeed::GAME,
+        on_foot: false,
     };
 
     pub fn with_rarity_floor(self, floor: i64) -> Result<Self, SwitchError> {
@@ -185,6 +190,7 @@ impl RuleSwitches {
             "rewinds.unlimited" => RuleValue::Bool(self.unlimited_rewinds),
             "rewinds.history" => RuleValue::Int(self.rewind_history_s),
             "rewinds.heldSpeed" => RuleValue::Number(self.rewind_held_speed.as_f64()),
+            "rider.onFoot" => RuleValue::Bool(self.on_foot),
             _ => return None,
         })
     }
@@ -206,6 +212,7 @@ impl RuleSwitches {
             ("mods.kept", RuleValue::Bool(b)) => s.mods_kept = b,
             ("gear.neverWears", RuleValue::Bool(b)) => s.gear_never_wears = b,
             ("rewinds.unlimited", RuleValue::Bool(b)) => s.unlimited_rewinds = b,
+            ("rider.onFoot", RuleValue::Bool(b)) => s.on_foot = b,
             _ => return Err(wrong()),
         }
         Ok(s)

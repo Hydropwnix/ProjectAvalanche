@@ -67,6 +67,10 @@ pub struct RiderAnimation {
     bind_records: Vec<JointRecord>,
     player_speed: f32,
     posed: u64,
+    bind: RigPose,
+    foot: Option<super::foot::FootPoser>,
+    /// The rider's own measures for the board on the back and the arms by the body (the On-foot mod).
+    fit: super::foot::Fit,
 }
 
 pub struct LoadedAnimation {
@@ -138,6 +142,7 @@ impl RiderAnimation {
         };
         let scripts = ssx_physics::anim_lua::AnimScripts::from_db(&db)?;
         let mut anim = RiderAnimation::new(animator, rig_ops, rig.clone(), carve, &floats, scripts);
+        anim.fit = super::foot::Fit::of(character, &rig, &bind);
         if let Some(level_start) = level_start {
             anim.set_level_start(level_start);
         }
@@ -164,6 +169,9 @@ impl RiderAnimation {
             rig_ops,
             rig,
             prev: bind.clone(),
+            bind: bind.clone(),
+            foot: None,
+            fit: super::foot::Fit::default(),
             render: Vec::new(),
             bind_records,
             curr: bind,
@@ -178,6 +186,13 @@ impl RiderAnimation {
 
     pub fn graph_mut(&mut self) -> &mut RiderGraph {
         &mut self.graph
+    }
+
+    /// Reads the clips of the rider on foot (the On-foot mod), in the background the first time.
+    pub fn load_foot(&mut self, big_root: &std::path::Path) {
+        if self.foot.is_none() {
+            self.foot = Some(super::foot::FootPoser::new(big_root, &self.rig, &self.bind, self.fit));
+        }
     }
 
     pub fn reset(&mut self) {
@@ -210,7 +225,14 @@ impl RiderAnimation {
 impl RiderAnimation {
     pub fn after_step(&mut self, s: &RiderState) {
         self.player_speed = s.player_speed;
-        let pose = self.rig_ops.apply(s, &self.graph);
+        let mut pose = self.rig_ops.apply(s, &self.graph);
+        // (a rewind plays the poses as drawn, the walk's with them)
+        let rewinding = self.graph.path().first().is_some_and(|n| n == "state_rewind");
+        if let Some(f) = self.foot.as_mut().filter(|_| !rewinding)
+            && f.apply(s, &self.rig, &mut pose)
+        {
+            self.rig_ops.rigamate_again(&mut pose);
+        }
         self.graph.set_actor_pose(&pose);
         self.prev = if self.posed == 0 { pose.clone() } else { std::mem::replace(&mut self.curr, pose.clone()) };
         self.curr = pose;
@@ -221,10 +243,38 @@ impl RiderAnimation {
         if self.posed == 0 {
             self.after_step(a.state);
         }
+        let frac = a.frac.clamp(0.0, 1.0);
+        if let Some(pose) = self.foot_between(a.state, frac) {
+            self.render = world_records(&self.rig, &pose.nodes, a.roots.0.lerp(a.roots.1, frac));
+            return &self.render;
+        }
         let a_records = world_records(&self.rig, &self.prev.nodes, a.roots.0);
         let b_records = world_records(&self.rig, &self.curr.nodes, a.roots.1);
-        interpolate_records(&a_records, &b_records, a.frac.clamp(0.0, 1.0), &mut self.render);
+        interpolate_records(&a_records, &b_records, frac, &mut self.render);
         &self.render
+    }
+
+    /// The pose on foot (the On-foot mod) as it is between two steps of the simulation: the legs of a run go round too
+    /// fast for a straight line from one step's pose to the next to look like a movement.
+    fn foot_between(&mut self, s: &RiderState, frac: f32) -> Option<RigPose> {
+        let foot = self.foot.as_mut()?;
+        if s.foot.walk.is_none() || self.prev.nodes.len() != self.curr.nodes.len() {
+            return None;
+        }
+        let mut mixed = self.prev.clone();
+        mixed.blend(&self.curr, frac);
+        let mut pose = mixed.clone();
+        if !foot.apply_between(s, &self.rig, &mut pose, frac) {
+            return None;
+        }
+        self.rig_ops.rigamate_again(&mut pose);
+        // (what swings by itself goes by the steps before: it is as they had it)
+        for ((to, from), node) in pose.nodes.iter_mut().zip(&mixed.nodes).zip(&self.rig.nodes) {
+            if node.name.ends_with("_Jiggle") {
+                *to = *from;
+            }
+        }
+        Some(pose)
     }
 
     /// A port addition (the menus' 3-D rider showcase): the level start's idle stepped by `dt`, as joint records

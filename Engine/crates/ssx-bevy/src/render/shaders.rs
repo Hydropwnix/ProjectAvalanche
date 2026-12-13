@@ -16,6 +16,7 @@ pub fn embed(app: &mut App) {
     crate::render::sky::embed_shaders(app);
     crate::render::terrain::material::embed_shaders(app);
     crate::ride::helicopter::embed_shaders(app);
+    crate::ride::snowballs::embed_shaders(app);
     crate::rider::ghosts::embed_shaders(app);
     crate::rider::material::embed_shaders(app);
 }

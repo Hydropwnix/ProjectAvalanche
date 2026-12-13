@@ -6,7 +6,7 @@ use bevy::prelude::{
 use ssx_assets::postfx_overlay::OverlayDrop;
 use ssx_physics::SIM_HZ;
 use ssx_physics::rewind::RewindPad;
-use ssx_physics::rider::{Input, RiderState, TrickInput, World as PhysicsWorld};
+use ssx_physics::rider::{Input, RiderState, TRAJECTORY_HEIGHT_DOF, TrickInput, World as PhysicsWorld};
 use ssx_physics::session::{Execution, Session};
 
 use crate::camera::CameraMode;
@@ -39,6 +39,7 @@ pub mod rumble;
 mod scripted;
 pub(crate) mod sim_clock;
 mod sim_id;
+pub(crate) mod snowballs;
 mod start;
 mod step;
 mod strip;
@@ -181,6 +182,43 @@ pub struct Pose {
     pub warps: u32,
     pub hide_goggles: bool,
     pub snapshot: bool,
+    /// The view on foot (the On-foot mod): how much of it shows, its eye and its target from the trajectory point.
+    pub foot: FootView,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FootView {
+    pub weight: f32,
+    pub eye: Vec3,
+    pub target: Vec3,
+    /// How much the rider aims a snowball.
+    pub aim: f32,
+}
+
+impl FootView {
+    pub fn of(s: &RiderState) -> Self {
+        use ssx_physics::foot::MOUNT_TIME;
+        let (w, weight) = match (&s.foot.walk, &s.foot.flying, &s.foot.left) {
+            (Some(w), ..) => (w, (w.since / MOUNT_TIME).min(1.0 - s.foot.flight).min(1.0)),
+            (None, Some(f), _) => (f, 1.0 - s.foot.flight),
+            (None, None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
+            (None, None, None) => return FootView::default(),
+        };
+        // (from the point the board's ride is drawn by, once it has one: it stands off the slope, not straight up)
+        let up = if w.grounded { w.normal } else { Vec3::Y };
+        let at = if s.foot.walk.is_some() { w.traj() } else { w.soles() + up * TRAJECTORY_HEIGHT_DOF };
+        FootView { weight, eye: w.camera.eye - at, target: w.camera.target - at, aim: w.aim }
+    }
+
+    pub fn lerp(&self, to: &Self, t: f32) -> Self {
+        let (a, b) = match (self.weight > 0.0, to.weight > 0.0) {
+            (false, _) => (to, to),
+            (_, false) => (self, self),
+            _ => (self, to),
+        };
+        let weight = self.weight + (to.weight - self.weight) * t;
+        FootView { weight, eye: a.eye.lerp(b.eye, t), target: a.target.lerp(b.target, t), aim: a.aim + (b.aim - a.aim) * t }
+    }
 }
 
 pub fn drawn_fraction(a: &Pose, b: &Pose, t: f32, hideable: bool) -> f32 {
@@ -356,6 +394,11 @@ pub struct Ride {
     pub step_ms: f32,
     pub session: Session,
     rewind_pad: RewindPad,
+    /// The pad as the rider on foot reads it.
+    foot_pad: ssx_physics::foot::FootPad,
+    foot_rewind: bool,
+    /// The pad's Y is the board button's press until it is let go, not the ride's.
+    foot_y: bool,
     pub rewinding: bool,
     l2: bool,
     l2_hold: bool,
@@ -795,11 +838,13 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(Update, draw_rail_debug.after(place_rider).run_if(riding))
         .add_systems(Update, strip::capture.after(report).run_if(riding))
         .add_systems(Update, world_render.after(place_rider))
+        .add_systems(Update, (snowballs::spawn, snowballs::place, snowballs::crosshair).chain().after(animate_rider).run_if(riding))
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
         .add_systems(Update, outro_fade.after(place_rider).run_if(riding))
         .add_systems(Update, sim_id::look_vertex_rows.run_if(riding));
     sim_clock::register(app);
     crate::camera::chase::register(app);
+    snowballs::register(app);
     crate::render::avalanche::register(app);
     rider_visual::register(app);
     crate::shell::level::scoped::<Ride>(app);

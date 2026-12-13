@@ -451,6 +451,13 @@ impl RiderGraph {
         self.updates = 0;
     }
 
+    /// The riding from its start again, whatever the graph was doing (a rider on foot who gets back on the board).
+    pub fn restart(&mut self) {
+        let random = self.animator.gs.random.clone();
+        self.animator.reset_with_random(random);
+        self.producers.carving_init = false;
+    }
+
     /// A port addition (the menus' 3-D rider showcase): the level start's idle (the rider standing at the top of a
     /// drop, before its jump) stepped by `dt` on its own, without a ride; its pose with the roots at the origin. None
     /// without a level start graph.

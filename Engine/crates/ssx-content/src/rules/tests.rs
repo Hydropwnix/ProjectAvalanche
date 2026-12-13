@@ -76,6 +76,7 @@ fn each_switch_by_its_name() {
             unlimited_rewinds: true,
             rewind_history_s: 300,
             rewind_held_speed: HeldSpeed::new(2.5).unwrap(),
+            on_foot: true,
         }
     );
     let refused = [
