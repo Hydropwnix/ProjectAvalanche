@@ -13,7 +13,7 @@ PACKAGE="$(dirname "$HERE")"
 BASE_BUILD="55c9b4b1ef1ae55ca06fc9e79a57cac24f0df6a0"
 BASE_VERSION="v0.4.4"
 # This game update's own number (newer updates have bigger numbers): an older package never replaces a newer one.
-UPDATE_NUMBER=20261231
+UPDATE_NUMBER=20261232
 STAMP_NAME="hydropwnix-game-update.txt"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hydropwnix-ssx-mods"
 REMEMBER="$CONFIG_DIR/game-folder.txt"

@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.9.1  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.9.2  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
@@ -76,7 +76,7 @@ INSTALL
             2. Copy Game Update\avalanche-game.exe into the game folder.
             3. In the launcher: Content -> Mods -> add the Mod\on-foot folder, and switch it on.
 
-  Works with Enhanced Menus v3.1.1: this game update has its changes too. Install On-foot last.
+  Works with Enhanced Menus v3.1.2: this game update has its changes too. Install On-foot last.
   If the launcher updates the game or you use "Verify files", install again.
 
 
@@ -93,6 +93,12 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.9.2
+------------------------------------------------------------------------------------------
+  - Fixed: the first start with the game update took Mac's and the shared geotags out of a
+    profile, and gave Mac mods that were only meant for testing.
 
 
 NEW IN v1.9.1
