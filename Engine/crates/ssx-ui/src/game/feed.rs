@@ -29,7 +29,23 @@ pub fn nis_is_active(s: &RiderState, x: &Session) -> bool {
     x.flow.nis_active || s.start.is_some()
 }
 
-pub const TRICKY_WARN_TICKS: f32 = 120.0;
+pub const TRICKHUD_CLASS: u32 = 0x4C4C_01E9;
+pub const TRICKHUD: u32 = 0x25CA_592B;
+pub const TRICKY_WARN: u32 = 0x3F39_C38F;
+
+pub fn tricky_warn_ticks(big_root: &std::path::Path) -> anyhow::Result<f32> {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
+        if db.find(TRICKHUD_CLASS, TRICKHUD).is_none() {
+            return Ok(0.0);
+        }
+        let field = db.field(TRICKHUD_CLASS, TRICKHUD, TRICKY_WARN)?;
+        match field.and_then(|f| ssx_assets::vault_db::single(&f.data)) {
+            None => Ok(0.0),
+            Some(ssx_formats::attrib::Value::Float(t)) => Ok(*t),
+            Some(v) => anyhow::bail!("fe_trickhud {TRICKHUD:#010x} field {TRICKY_WARN:#010x}: {v:?} is no Float"),
+        }
+    })
+}
 
 pub fn character_picture(name: &str) -> String {
     format!("assets\\gamertagIcons\\{}.dds", name.to_ascii_lowercase())
@@ -74,11 +90,15 @@ pub struct HudFeed {
     pub session: Option<super::session_board::SessionHud>,
     heights: CourseHeights,
     fed: Option<HudFeedCalls>,
+    tricky_warn: f32,
 }
 
 impl HudFeed {
-    pub fn new(rider: &str) -> Self {
-        HudFeed { rider: rider.to_string(), ..Default::default() }
+    // PORT(choice): the feed takes `fe_trickhud` 0x3F39C38F once with the level, where 0x824C2308 reads it from the
+    // database in every frame: a read here decodes the vault files; the value is the same while the level's packages
+    // stay mounted.
+    pub fn new(rider: &str, tricky_warn: f32) -> Self {
+        HudFeed { rider: rider.to_string(), tricky_warn, ..Default::default() }
     }
 
     pub fn feed(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session, world: &World, e: Option<&Execution>) {
@@ -370,7 +390,7 @@ impl HudFeed {
         v.set_int(id::FLOW_LEVEL, sc.flow_level);
         v.set_bool(id::IS_AWESOME, sc.is_awesome);
         let timer = if sc.is_super_awesome { sc.super_timer } else { sc.awesome_timer };
-        v.set_int(id::AWESOME_WARN_TIER, i32::from(timer > 0.0 && timer <= TRICKY_WARN_TICKS));
+        v.set_int(id::AWESOME_WARN_TIER, i32::from(timer > 0.0 && timer <= self.tricky_warn));
         v.set_bool(id::IS_SUPER_AWESOME, sc.is_super_awesome);
         v.set_float(id::SUPER_AWESOME_ACTIVATION_PERCENTAGE, sc.super_activation);
         v.set_float(id::TRICK_AIR_DIST, sc.flight_distance);
@@ -738,7 +758,7 @@ mod tests {
 
     #[test]
     fn the_projections_are_written_in_every_frame() {
-        let mut f = HudFeed::new("elise");
+        let mut f = HudFeed::new("elise", 120.0);
         let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         f.camera = Some(Camera { view_proj: identity, screen: [1280.0, 720.0] });
         f.ghosts = Some(vec![Ghost { id: 7, name: "Gold".into(), colour: 0xFF00_0000, position: [0.0, -0.8, 10.0] }]);

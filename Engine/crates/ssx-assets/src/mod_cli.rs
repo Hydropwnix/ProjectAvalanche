@@ -2,60 +2,21 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
+use clap::builder::TypedValueParser;
+use ssx_assets::content::modtool::{DEFAULT_TEMPLATE, TEMPLATES, Template};
 
-/// `mod new`'s templates.
+fn template_parser() -> impl TypedValueParser<Value = Template> {
+    clap::builder::PossibleValuesParser::new(
+        TEMPLATES.iter().map(|t| clap::builder::PossibleValue::new(t.template.name()).help(t.description)),
+    )
+    .try_map(|name: String| Template::from_name(&name).ok_or("not a template"))
+}
+
+/// How `mod check` writes its report.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum TemplateArg {
-    /// Texture overrides.
-    TexturePack,
-    /// A game object: a glTF model (LODs, collision), its material.toml and object.toml.
-    Prop,
-    /// A cubemap sky (six faces) a patch of a disc lighting preset draws.
-    Sky,
-    /// A patch of a disc lighting preset.
-    Lighting,
-    /// An object material with a shader hook (WGSL; client mods only).
-    Shader,
-    /// The board's carve voices replaced by a sample of the template's (sounds.toml).
-    Sound,
-    /// A playlist of one song added to the licensed soundtrack (music.toml).
-    Music,
-    /// An added rider: a mannequin skinned to the riders' skeleton (read from your disc: --data), its record, portrait.
-    Character,
-    /// A suit (jacket and pants) skinned to the riders' skeleton, and its gear.toml.
-    Gear,
-    /// A board skinned to the board's joints, and its board.toml.
-    Board,
-    /// A screen of your own in place of the game's main menu (a movie with ActionScript).
-    Ui,
-    /// String tables (strings/<language>.toml): four of the game's strings (a menu's, the ride HUD's) and one of the
-    /// package's.
-    Strings,
-    /// A font of a few Greek, Cyrillic and Polish capitals, drawn where the game's fonts lack them.
-    Font,
-    /// A client script: a gate course of the package's own markers, timed on the HUD, with the API's definitions.
-    Script,
-    /// A movie of the template's own (a test card and a tone, encoded by FFmpeg: libaom-av1, libvorbis) in place of
-    /// the boot movie.
-    Movie,
-    /// Patches of the game's data: a tuning patch, a scoring patch and an event patch (a survive drop's medal
-    /// distances), with a README.
-    Data,
-    /// A map of its own: a slope, a rail, a spawn, two checkpoints, the finish, a gate marker (map.toml, maps/).
-    Map,
-    /// A layout on a disc drop (--drop): the drop's start slots as the map's spawns, its world kept.
-    Layout,
-    /// A gamemode: a race on the map template against the clock for medals (gamemode.toml, with the map).
-    Gamemode,
-    /// A clip of the riders' body (a glTF animation and its anim.toml) in place of the carve noise.
-    Anim,
-    /// An added trick: its record, its clip (a glTF animation and its anim.toml) and its names.
-    Trick,
-    /// A server resource: a scoreboard of server and client scripts (a remote event round trip, a console command).
-    Scoreboard,
-    /// A client script at API level 2: a menu page of its own, settings on the Mods page, an action the player binds,
-    /// the speed over the ride, with the level-2 definitions.
-    Menu,
+pub enum FormatArg {
+    Human,
+    Json,
 }
 
 /// A script side.
@@ -102,9 +63,10 @@ pub enum ModCommand {
     /// template: a map and a race with medals on it).
     New {
         /// The package's name, also its namespace (lower case a-z, 0-9, `_`, `.`, `-`).
-        name: String,
-        #[arg(long, value_enum, default_value = "texture-pack")]
-        template: TemplateArg,
+        #[arg(required_unless_present = "list")]
+        name: Option<String>,
+        #[arg(long, value_parser = template_parser(), default_value = DEFAULT_TEMPLATE.name())]
+        template: Template,
         #[arg(long, default_value = ".")]
         out: PathBuf,
         /// The data folder `ssx-assets setup` made: the character, gear and board templates read the riders' skeleton
@@ -115,13 +77,41 @@ pub enum ModCommand {
         /// drop`).
         #[arg(long)]
         drop: Option<String>,
+        /// Lists the templates instead (in order: the name, what it lays out, what it needs) and makes nothing.
+        #[arg(long, conflicts_with_all = ["name", "template", "out", "data", "drop"])]
+        list: bool,
+        /// How `--list` is written: `human` (a line a template) or `json` (one JSON document on stdout: the default
+        /// template and every template's name, description, `data`, `drop` and `programs`; `modding.md` §12).
+        #[arg(long, value_enum, conflicts_with = "name")]
+        format: Option<FormatArg>,
     },
-    /// Checks a package folder: the manifest, every file it names (decoded under the caps), ids against the base game
-    /// and required packages, no disc or exported bytes; every problem with its file and line; exits 1 on an error.
+    /// Checks a package folder or a packed `.zip` (read as `mod install` reads it: its content index compared, every
+    /// finding at its path inside the archive): the manifest, every file it names (decoded under the caps), ids against
+    /// the base game and required packages, no disc or exported bytes; every problem with its file and line; exits 1
+    /// on an error.
     /// Luau scripts are compiled and their `require`s resolved by `ssx-script-check`, and each map is loaded under each
     /// of its modes as a ride and a server start it by `ssx-map-check` (both beside this program).
     Check {
         dir: PathBuf,
+        /// How the report is written: `human` (a line a finding, then a summary) or `json` (one JSON document on
+        /// stdout: the package, every finding with its severity, file, line, column, message and content id, the counts,
+        /// the archive; `modding.md` §12). The exit status is the same.
+        #[arg(long, value_enum, default_value = "human")]
+        format: FormatArg,
+        #[command(flatten)]
+        check: CheckArgs,
+    },
+    /// Lists every entry of a package folder or `.zip` as the port reads it: its path, what it is read as (`kind`), the
+    /// id it is the file of, what names it (the manifest's line, the record, the pattern group or the format's rule),
+    /// its state (file, folder, link, other, refused), why it is refused or ignored, its size. The package is checked as
+    /// `mod check` checks it and the exit status is the check's.
+    Tree {
+        package: PathBuf,
+        /// How the tree is written: `human` (a line an entry, then the check's summary) or `json` (one JSON document on
+        /// stdout: the package, its namespace, every entry with `path`, `kind`, `id`, `id_source`, `state`, `problem`,
+        /// `bytes`; `modding.md` §12).
+        #[arg(long, value_enum, default_value = "human")]
+        format: FormatArg,
         #[command(flatten)]
         check: CheckArgs,
     },
@@ -154,6 +144,25 @@ pub enum ModCommand {
         /// List it in `mods.toml` switched off.
         #[arg(long)]
         disabled: bool,
+    },
+    /// Clears what a profile keeps of an installed package (`launcher.md` "Mods", the Mods page's Reset progress…):
+    /// its entries of `ssxvprofile.mods.toml` and its scripts' per-profile values — Progress (scores, medals, attempts,
+    /// drop states, visits, records, opener marks, script values), and with `--items` also Unlocks and items (riders'
+    /// unlocks and stats, owned items, a disc rider's equipped item of it, its run-time items). The file is kept as
+    /// `….before-reset<n>` (the newest three); the disc save is never written, credits spent are not returned. Refused
+    /// while a game plays the profile.
+    Reset {
+        /// The package: an installed package's name or a package folder.
+        package: String,
+        /// The profile: its id (`Profiles/<id>`) or `active`.
+        #[arg(long)]
+        profile: String,
+        /// Also clear its unlocks and items.
+        #[arg(long)]
+        items: bool,
+        /// Only show what it would clear.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Exports your own ghost of an added event (the run kept beside your save, `<save>.mods.ghosts`) into the event's
     /// package as a rival: `ghosts/<name>.bin`, its `[add]` entry `<package>:ghost/<name>` and a row of the event's
@@ -190,37 +199,19 @@ pub enum ModCommand {
 }
 
 fn print_findings(dir: &Path, report: &ssx_assets::content::modtool::check::Report) -> usize {
-    use ssx_content::check::Severity;
-    let c = &report.checked;
-    for f in &c.findings {
-        let path = if f.file.is_empty() { dir.display().to_string() } else { dir.join(&f.file).display().to_string() };
-        let path = ssx_core::text::shown_max(&path, ssx_core::text::PATH_CHARS);
-        let what = match f.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-            Severity::Note => "note",
-        };
-        match f.line {
-            0 => println!("{path}: {what}: {}", f.message),
-            l => println!("{path}:{l}:{}: {what}: {}", f.column, f.message),
-        }
+    use ssx_assets::content::modtool::report;
+    for f in &report.checked.findings {
+        println!("{}", report::human_line(dir, f));
     }
-    let count = |s: Severity| c.findings.iter().filter(|f| f.severity == s).count();
-    println!(
-        "check: {} errors, {} warnings, {} notes; {} files compared with the disc's and the exports' hashes ({} below {} \
-         bytes not compared)",
-        count(Severity::Error),
-        count(Severity::Warning),
-        count(Severity::Note),
-        report.hashed,
-        report.short,
-        ssx_assets::content::modtool::check::MIN_REFUSED_BYTES
-    );
-    count(Severity::Error)
+    if let Some(line) = report::human_archive(report) {
+        println!("{line}");
+    }
+    println!("{}", report::human_summary(report));
+    report.checked.errors()
 }
 
 pub fn run_mod(command: ModCommand) -> Result<()> {
-    use ssx_assets::content::modtool::{self, Template, check};
+    use ssx_assets::content::modtool::{self, check};
     let app = ssx_assets::app_folder::resolved()?.path.clone();
     fn options<'a>(a: &'a CheckArgs, app: &'a Path, data: &'a Path) -> check::CheckOptions<'a> {
         let texture_limits = ssx_content::texture::Limits { max_side: a.max_texture_side, ..Default::default() };
@@ -235,116 +226,75 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
         }
     }
     match command {
-        ModCommand::New { name, template, out, data, drop } => {
+        ModCommand::New { name, template, out, data, drop, list, format } => {
+            if list {
+                match format.unwrap_or(FormatArg::Human) {
+                    FormatArg::Human => modtool::templates::list_lines().iter().for_each(|l| println!("{l}")),
+                    FormatArg::Json => println!("{}", modtool::templates::list_json()),
+                }
+                return Ok(());
+            }
+            let Some(name) = name else { anyhow::bail!("mod new needs the package's name (or --list)") };
             let data = data.unwrap_or_else(ssx_assets::setup::launcher_data_dir);
-            match (template, drop) {
-                (TemplateArg::Layout, Some(drop)) => {
+            let info = template.info();
+            let shown =
+                |p: &Path| ssx_core::text::shown_max(&p.to_string_lossy(), ssx_core::text::PATH_CHARS).to_string();
+            match (info.needs.drop, drop) {
+                (true, Some(drop)) => {
                     let root = modtool::new_layout(&name, &drop, &out, &data)?;
-                    let drop = ssx_core::text::shown(&drop);
-                    let root =
-                        ssx_core::text::shown_max(&root.to_string_lossy(), ssx_core::text::PATH_CHARS).to_string();
-                    println!("{root}: a layout on {drop}: its start slots as spawns (maps/layout.gltf)");
+                    println!("{}: a layout on {}: {}", shown(&root), ssx_core::text::shown(&drop), info.made);
                     return Ok(());
                 }
-                (TemplateArg::Layout, None) => anyhow::bail!("--template layout needs --drop <ui_drop name>"),
-                (_, Some(_)) => anyhow::bail!("--drop is the layout template's"),
-                _ => {}
+                (true, None) => anyhow::bail!("--template {} needs --drop <ui_drop name>", template.name()),
+                (false, Some(_)) => anyhow::bail!("--drop is for a template on a disc drop (--template layout)"),
+                (false, None) => {}
             }
-            let template = match template {
-                TemplateArg::TexturePack => Template::TexturePack,
-                TemplateArg::Prop => Template::Prop,
-                TemplateArg::Sky => Template::Sky,
-                TemplateArg::Lighting => Template::Lighting,
-                TemplateArg::Shader => Template::Shader,
-                TemplateArg::Sound => Template::Sound,
-                TemplateArg::Music => Template::Music,
-                TemplateArg::Character => Template::Character,
-                TemplateArg::Gear => Template::Gear,
-                TemplateArg::Board => Template::Board,
-                TemplateArg::Ui => Template::Ui,
-                TemplateArg::Strings => Template::Strings,
-                TemplateArg::Font => Template::Font,
-                TemplateArg::Movie => Template::Movie,
-                TemplateArg::Map => Template::Map,
-                TemplateArg::Layout => Template::Layout,
-                TemplateArg::Script => Template::Script,
-                TemplateArg::Data => Template::Data,
-                TemplateArg::Gamemode => Template::Gamemode,
-                TemplateArg::Anim => Template::Anim,
-                TemplateArg::Trick => Template::Trick,
-                TemplateArg::Scoreboard => Template::Scoreboard,
-                TemplateArg::Menu => Template::Menu,
-            };
-            let made = match template {
-                Template::Prop => {
-                    "a prop: a starter box in models/, its material and object; replace the model, and switch on the \
-                     [override] line to draw it in a disc object's place"
-                }
-                Template::Sky => "a cubemap sky of six faces (skies/), drawn by a patch of the disc's sunny day preset",
-                Template::Lighting => "a patch of the disc's sunny day lighting preset (lighting/)",
-                Template::Shader => {
-                    "an object material with a shader hook (materials/, shaders/), in place of a chalet's walls"
-                }
-                Template::Sound => "the board's carve voices replaced by a sample of the template's (sounds/)",
-                Template::Music => "a playlist of one song added to the licensed soundtrack (music/)",
-                Template::Character => {
-                    "an added rider standing in for Elise: a mannequin skinned to the riders' skeleton (characters/), its \
-                     record and portrait"
-                }
-                Template::Gear => "a suit (jacket and pants) skinned to the riders' skeleton, and its record (gear/)",
-                Template::Board => "a board skinned to the board's joints, and its record (boards/)",
-                Template::Ui => "the main menu replaced by a screen of the template's own (ui/), with its calls",
-                Template::Strings => {
-                    "four of the game's strings in English, three in German, one of the package's (strings/)"
-                }
-                Template::Font => "a font of a few Greek, Cyrillic and Polish capitals (fonts/), added as a fallback",
-                Template::Script => {
-                    "a client script: a gate course of markers with a timer drawn over the HUD (client/, lib/, \
-                     markers/; the API's type definitions in types/)"
-                }
-                Template::Movie => "the boot movie replaced by a test card and a tone of the template's (movies/)",
-                Template::Data => {
-                    "patches of the game's data (data/): a faster tuck, a longer combo link, and Mount Craddock's \
-                     Headshot survive drop with its medals at 250 m / 1 km / 2.5 km (its drop screen's targets and \
-                     the medal a run earns); README.md says how to export and check records"
-                }
-                Template::Map => {
-                    "a map of its own (map.toml, maps/course.gltf): a slope, a rail, a spawn, two checkpoints, the \
-                     finish, a gate marker and a death volume; README.md says what each node is"
-                }
-                Template::Gamemode => {
-                    "a gamemode (gamemodes/gully_race.toml) racing the map template's course (map.toml, \
-                     maps/course.gltf) against gold, silver and bronze times; README.md says what a gamemode states"
-                }
-                Template::Anim => {
-                    "a clip in place of the carve noise (anims/): a sway of the spine, neck, head and arms; README.md \
-                     says how to export, animate and check clips"
-                }
-                Template::Trick => {
-                    "an added trick on up-up in the Indy's places (tricks/, anims/, strings/): the Air Walk, 1300 \
-                     points; README.md says what a trick carries"
-                }
-                Template::Scoreboard => {
-                    "a server resource: a scoreboard kept by the server (server/) and drawn by every player (client/), \
-                     a remote event round trip, the console command `scoreboard`; README.md says how a server runs it"
-                }
-                Template::Menu => {
-                    "a client script at API level 2 (client/init.luau): a menu page of its own, its settings on the \
-                     Mods page, an action the player binds, the speed over the ride; the level-2 definitions in \
-                     types/, README.md says how to check them"
-                }
-                _ => "a texture pack; add files to textures/ and name them in resource.toml",
-            };
             let root = modtool::new_package(&name, template, &out, &data)?;
-            println!("{}: {made}", ssx_core::text::shown_max(&root.to_string_lossy(), ssx_core::text::PATH_CHARS));
+            println!("{}: {}", shown(&root), info.made);
         }
-        ModCommand::Check { dir, check } => {
-            let report = check::check(&dir, &options(&check, &app, &check.data()))?;
-            let errors = print_findings(&dir, &report);
+        ModCommand::Check { dir, format, check } => {
+            if let FormatArg::Json = format {
+                modtool::report::json_package(&dir).map_err(anyhow::Error::msg)?;
+            }
+            let data = check.data();
+            let opts = options(&check, &app, &data);
+            let report = if modtool::reads_as_archive(&dir)? {
+                check::check_archive(&dir, &opts)?
+            } else {
+                check::check(&dir, &opts)?
+            };
+            let errors = match format {
+                FormatArg::Human => print_findings(&dir, &report),
+                FormatArg::Json => {
+                    let document = modtool::report::json_document(&dir, &report).map_err(anyhow::Error::msg)?;
+                    println!("{document}");
+                    report.checked.errors()
+                }
+            };
             if errors > 0 {
                 anyhow::bail!(
                     "{}: {errors} errors",
                     ssx_core::text::shown_max(&dir.to_string_lossy(), ssx_core::text::PATH_CHARS)
+                );
+            }
+        }
+        ModCommand::Tree { package, format, check } => {
+            if let FormatArg::Json = format {
+                modtool::report::json_package(&package).map_err(anyhow::Error::msg)?;
+            }
+            let tree = modtool::tree::tree(&package, &options(&check, &app, &check.data()))?;
+            match format {
+                FormatArg::Human => modtool::tree::human_lines(&tree).iter().for_each(|l| println!("{l}")),
+                FormatArg::Json => {
+                    let document = modtool::tree::json_document(&package, &tree).map_err(anyhow::Error::msg)?;
+                    println!("{document}");
+                }
+            }
+            let errors = tree.report.checked.errors();
+            if errors > 0 {
+                anyhow::bail!(
+                    "{}: {errors} errors",
+                    ssx_core::text::shown_max(&package.to_string_lossy(), ssx_core::text::PATH_CHARS)
                 );
             }
         }
@@ -398,6 +348,7 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
             };
             println!("{}", ssx_core::text::Text::new(done));
         }
+        ModCommand::Reset { package, profile, items, dry_run } => reset(&app, &package, &profile, items, dry_run)?,
         ModCommand::Install { package, replace, disabled } => {
             let done = modtool::install(&package, &app, replace, disabled)?;
             for line in modtool::install_report(&done, &app) {
@@ -413,4 +364,117 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn reset(app: &Path, package: &str, profile: &str, items: bool, dry_run: bool) -> Result<()> {
+    use ssx_assets::profiles::reset::{self, Group, Groups, Owner};
+    use ssx_assets::profiles::{ProfileId, Store};
+    let shown_path = |p: &Path| ssx_core::text::shown_max(&p.to_string_lossy(), ssx_core::text::PATH_CHARS).to_string();
+    let (_, rows) = ssx_assets::content::mods::scan(app);
+    let installed = rows.iter().filter_map(|r| r.package.as_ref().ok()).find(|m| m.resource.name == package);
+    let manifest = match installed {
+        Some(m) => m.clone(),
+        None => {
+            let dir = Path::new(package);
+            if !dir.is_dir() {
+                anyhow::bail!(
+                    "{}: no installed package of that name, and no package folder",
+                    ssx_core::text::quoted_max(package, 64)
+                );
+            }
+            ssx_content::PackageSource::open(dir).map(|p| p.manifest).map_err(|e| anyhow::anyhow!("{e}"))?
+        }
+    };
+    let owner = Owner::of(&manifest);
+    let store = Store::new(app);
+    let list = store.read().map_err(|e| anyhow::anyhow!("{e}"))?.context("no profiles yet")?;
+    let id = match profile {
+        "active" => list.active.clone(),
+        p => ProfileId::parse(p).with_context(|| format!("{}: not a profile id", ssx_core::text::quoted_max(p, 64)))?,
+    };
+    let name = list.get(&id).with_context(|| format!("no profile {id} in the list"))?.name.clone();
+    let groups = Groups { progress: true, unlocks: items };
+    let namespaces: Vec<&str> = owner.namespaces.iter().map(String::as_str).collect();
+    println!(
+        "{} ({}) in the profile {} ({id})",
+        owner.name,
+        namespaces.join(", "),
+        ssx_core::text::shown(name.as_deref().unwrap_or("no name yet"))
+    );
+    for (what, rule) in reset::RULES {
+        println!("  {what}: {rule}");
+    }
+    let plan = reset::preview(&store.save_path(&id), &owner, groups).map_err(|e| anyhow::anyhow!("{e}"))?;
+    for g in [Group::Progress, Group::Unlocks].into_iter().filter(|&g| g != Group::Unlocks || items) {
+        println!("{}: {}", g.title(), plan.counts(g));
+        for (entry, fields) in reset::by_entry(&plan, g) {
+            println!("  {entry}: {}", fields.join(", "));
+        }
+        if g == Group::Unlocks {
+            plan.items.iter().for_each(|i| println!("  {i}: a run-time item"));
+        } else {
+            plan.scripts.iter().for_each(|f| println!("  {}: script values", shown_path(f)));
+        }
+    }
+    if dry_run {
+        return Ok(());
+    }
+    let done = reset::reset(&store, &id, &owner, groups).map_err(|e| anyhow::anyhow!("{e}"))?;
+    for line in reset::report(&done) {
+        println!("{}", ssx_core::text::Text::new(line));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::{CommandFactory, Parser};
+
+    use super::{DEFAULT_TEMPLATE, FormatArg, ModCommand, Template};
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: ModCommand,
+    }
+
+    fn parse(args: &[&str]) -> Result<ModCommand, clap::Error> {
+        Cli::try_parse_from(std::iter::once("mod").chain(args.iter().copied())).map(|c| c.command)
+    }
+
+    #[test]
+    fn mod_new_takes_a_name_or_the_list() {
+        Cli::command().debug_assert();
+        let ModCommand::New { name, template, list, format, .. } = parse(&["new", "x"]).unwrap() else { panic!() };
+        assert_eq!((name.as_deref(), template, list, format.is_none()), (Some("x"), DEFAULT_TEMPLATE, false, true));
+        let ModCommand::New { template, .. } = parse(&["new", "x", "--template", "movie"]).unwrap() else { panic!() };
+        assert_eq!(template, Template::Movie);
+        let ModCommand::New { name, list, format, .. } = parse(&["new", "--list", "--format", "json"]).unwrap() else {
+            panic!()
+        };
+        assert!(name.is_none() && list && matches!(format, Some(FormatArg::Json)));
+        assert!(matches!(parse(&["new", "--list"]), Ok(ModCommand::New { list: true, format: None, .. })));
+        for refused in [
+            &["new"][..],
+            &["new", "x", "--list"],
+            &["new", "--list", "--template", "prop"],
+            &["new", "x", "--format", "json"],
+            &["new", "x", "--template", "texture_pack"],
+        ] {
+            assert!(parse(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn mod_reset_takes_a_package_and_a_profile() {
+        let ModCommand::Reset { package, profile, items, dry_run } =
+            parse(&["reset", "neon", "--profile", "active"]).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((package.as_str(), profile.as_str(), items, dry_run), ("neon", "active", false, false));
+        let all = parse(&["reset", "neon", "--profile", "0123456789abcdef", "--items", "--dry-run"]);
+        assert!(matches!(all, Ok(ModCommand::Reset { items: true, dry_run: true, .. })));
+        assert!(parse(&["reset", "neon"]).is_err(), "a profile is named");
+    }
 }

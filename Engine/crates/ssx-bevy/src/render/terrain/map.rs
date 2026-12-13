@@ -5,15 +5,14 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use bevy::prelude::Vec3;
 use ssx_assets::terrain::TriMesh;
+use ssx_assets::terrain::drawn::game_vertex_normals;
 use ssx_assets::terrain_vertex;
 use ssx_content::ContentId;
 use ssx_content::map::{DEFAULT_RAIL_MATERIAL, DEFAULT_TERRAIN_MATERIAL, MapDefinition};
 
 use super::look::{TerrainLook, TrackLooks};
 use super::material::PreparedLooks;
-use super::{
-    Bounds, LoadedTrack, MeshLayers, Piece, TexturedTerrain, TrackStats, game_vertex_normals, load_snow_noise,
-};
+use super::{Bounds, LoadedTrack, MeshLayers, Piece, TexturedTerrain, TrackStats, load_snow_noise};
 
 // PORT(choice): a map's rail has no baked occlusion, so a7 is 1.0 (no occlusion); an author's occlusion for a rail node
 // (an attribute like the terrain's `_AVA_TERRAIN_B`) would set it; the disc's a7 is baked per vertex (101 values on the

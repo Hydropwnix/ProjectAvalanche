@@ -40,6 +40,29 @@ pub enum Listener {
     Settings,
 }
 
+impl Listener {
+    const COUNT: usize = 4;
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn owner(self) -> &'static str {
+        match self {
+            Listener::Pause => "the pause menu's",
+            Listener::Equipment => "the equipment screen's",
+            Listener::Music => "the music menu's",
+            Listener::Settings => "the settings'",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct Listeners {
+    nodes: Vec<Listener>,
+    owned: [bool; Listener::COUNT],
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Profile { write: bool },
@@ -113,7 +136,7 @@ pub struct SaveManager {
     device: Device,
     pub no_saving: bool,
     answer: Option<i32>,
-    listeners: Vec<Listener>,
+    listeners: Listeners,
     nav_idle: bool,
     events: Vec<Event>,
 }
@@ -135,11 +158,37 @@ impl SaveManager {
     }
 
     pub fn listen(&mut self, listener: Listener) {
-        self.listeners.push(listener);
+        self.listeners.owned[listener.index()] = true;
+        self.listeners.nodes.insert(0, listener);
     }
 
-    fn take_listeners(&mut self) -> Vec<Listener> {
-        std::mem::take(&mut self.listeners)
+    pub fn unlisten(&mut self, listener: Listener) {
+        let owned = &mut self.listeners.owned[listener.index()];
+        if !std::mem::take(owned) {
+            return;
+        }
+        if let Some(i) = self.listeners.nodes.iter().position(|&n| n == listener) {
+            self.listeners.nodes.remove(i);
+        }
+    }
+
+    pub fn destroyed(&mut self, listener: Listener) -> usize {
+        self.unlisten(listener);
+        let before = self.listeners.nodes.len();
+        // PORT(choice): the nodes a listener registered again keeps are dropped with its owner. The console's
+        // destructor unregisters once per message (0x8263ACE0 takes one node off and stops), so a second node stays on
+        // the list pointing at the freed listener: the next 0x5989A7BA calls it, through the base class's vtable
+        // 0x821879A8 (+4: `_purecall` 0x82881300, `_amsg_exit(25)`) while its memory is not reused. The port got
+        // there with a second press of the button that asked for the save, delivered in the update the save ends (a
+        // player's v0.4.3 log, the pause menu's Restart pressed twice 0.4 s apart): its pad events had delivered the
+        // first press and its release in one update, where the console's reader (a snapshot per update, 0x82576E58,
+        // skipped under the lock) last read the button down and makes no press at the first read after the lock.
+        self.listeners.nodes.retain(|&n| n != listener);
+        before - self.listeners.nodes.len()
+    }
+
+    fn send(&self) -> Vec<Listener> {
+        self.listeners.nodes.clone()
     }
 
     pub fn take_write(&mut self) -> Option<Group> {
@@ -451,8 +500,12 @@ fn ended(fe: &mut FrontEnd, env: &mut FeEnv, end: SaveEnd) {
         SaveEnd::FeManager => {
             fe.input_lock -= 1;
             env.values.set_bool(POPUP_DISABLE_INPUT, false);
-            fe.note("FE manager save ended (0x82405F50): input unlocked, 0x1C0 off, message 0x5989A7BA");
-            for l in fe.savemgr.take_listeners() {
+            let to = fe.savemgr.send();
+            fe.note(format!(
+                "FE manager save ended (0x82405F50): input unlocked, 0x1C0 off, message 0x5989A7BA to {} listener(s)",
+                to.len()
+            ));
+            for l in to {
                 match l {
                     Listener::Pause => super::pause::save_ended(fe, env),
                     Listener::Equipment => super::equipment::save_ended(fe, env),
@@ -465,6 +518,17 @@ fn ended(fe: &mut FrontEnd, env: &mut FeEnv, end: SaveEnd) {
         SaveEnd::Results => fe.note("the results' save ended (0x8251B9A0)"),
         SaveEnd::Ghosts => fe.note("the ghosts group's save ended (0x82556FB0)"),
         SaveEnd::LeadGhosts => saveload::lead_ghosts_saved(fe),
+    }
+}
+
+pub fn owner_destroyed(fe: &mut FrontEnd, listener: Listener) {
+    let dropped = fe.savemgr.destroyed(listener);
+    if dropped > 0 {
+        fe.note(format!(
+            "{} listener of the FE manager's save destroyed with its owner: {dropped} more node(s) of a registration \
+             again dropped (the console's would stay on the list, `_purecall` 0x82881300)",
+            listener.owner()
+        ));
     }
 }
 
@@ -592,19 +656,75 @@ mod tests {
         assert!(seen.iter().any(|(_, e)| *e == Event::Icon(true)));
     }
 
+    fn save_end_reaches(m: &mut SaveManager) -> Vec<Listener> {
+        m.request(SaveEnd::FeManager);
+        let (asked, _) = until_asked(m, 0);
+        m.take_write();
+        m.written(true);
+        let seen = run(m, asked, 6);
+        assert_eq!(seen.last(), Some(&(asked + 5, Event::End(SaveEnd::FeManager))));
+        m.send()
+    }
+
     #[test]
-    fn the_pause_menu_leaves_at_the_saves_end() {
+    fn a_listener_lives_as_long_as_its_owner() {
         let mut m = SaveManager::default();
         m.listen(Listener::Pause);
+        assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause]);
+        assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause], "still registered");
+        assert_eq!(m.destroyed(Listener::Pause), 0);
+        assert!(save_end_reaches(&mut m).is_empty());
+    }
+
+    #[test]
+    fn a_second_registration_runs_the_handler_twice() {
+        let mut m = SaveManager::default();
+        m.listen(Listener::Pause);
+        m.listen(Listener::Pause);
+        assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause, Listener::Pause]);
+    }
+
+    #[test]
+    fn registered_twice_the_owner_gone_before_the_second_end() {
+        let mut m = SaveManager::default();
+        m.listen(Listener::Pause);
+        assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause]);
+        m.listen(Listener::Pause);
         m.request(SaveEnd::FeManager);
+        assert_eq!(m.destroyed(Listener::Pause), 1);
         let (asked, _) = until_asked(&mut m, 0);
         m.take_write();
-        assert_eq!(m.listeners, vec![Listener::Pause], "registered until the end");
         m.written(true);
-        let seen = run(&mut m, asked, 8);
-        assert_eq!(seen.last(), Some(&(asked + 5, Event::End(SaveEnd::FeManager))));
-        assert_eq!(m.take_listeners(), vec![Listener::Pause]);
-        assert!(m.take_listeners().is_empty(), "each handler once");
+        assert!(run(&mut m, asked, 6).contains(&(asked + 5, Event::End(SaveEnd::FeManager))));
+        assert!(m.send().is_empty(), "no handler after the owner's destruction");
+    }
+
+    #[test]
+    fn the_newest_registration_is_called_first() {
+        let mut m = SaveManager::default();
+        m.listen(Listener::Settings);
+        m.listen(Listener::Pause);
+        m.listen(Listener::Pause);
+        assert_eq!(m.send(), vec![Listener::Pause, Listener::Pause, Listener::Settings]);
+        m.unlisten(Listener::Pause);
+        assert_eq!(m.send(), vec![Listener::Pause, Listener::Settings], "one node per unregister");
+        m.unlisten(Listener::Pause);
+        assert_eq!(m.send(), vec![Listener::Pause, Listener::Settings], "the owner was cleared");
+        assert_eq!(m.destroyed(Listener::Settings), 0);
+        assert_eq!(m.send(), vec![Listener::Pause]);
+    }
+
+    #[test]
+    fn the_equipment_takes_its_listener_off_at_the_end() {
+        let mut m = SaveManager::default();
+        for _ in 0..2 {
+            m.unlisten(Listener::Equipment);
+            m.listen(Listener::Equipment);
+        }
+        assert_eq!(save_end_reaches(&mut m), vec![Listener::Equipment]);
+        m.unlisten(Listener::Equipment);
+        assert!(save_end_reaches(&mut m).is_empty());
+        assert_eq!(m.destroyed(Listener::Equipment), 0);
     }
 
     #[test]

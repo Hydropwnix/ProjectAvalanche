@@ -2,20 +2,23 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use bevy::ecs::system::SystemParam;
-use bevy::input::ButtonState;
-use bevy::input::gamepad::{GamepadAxisChangedEvent, GamepadButtonChangedEvent, GamepadInput};
-use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
-use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use ssx_physics::event::EventType;
 use ssx_physics::rider::{RideState, World as PhysicsWorld};
+use ssx_physics::session::bots::{Bot, BotRace, RacerName};
 use ssx_script::host::game::{
     GameFrame, Ground, InstanceView, KeyEvent, LevelView, LocalState, MarkerBudget, RideEvent, RiderView, StandingView,
 };
+use ssx_ui::game::hud::billboards::Ghost;
 
 use crate::ride::Ride;
 use crate::shell::game_level::LevelGame;
 use crate::shell::game_mode::GameUiRes;
+
+mod heard;
+#[cfg(test)]
+mod tests;
 
 const MAX_EVENTS: usize = 64;
 const MARKERS_PER_LEVEL: usize = 1024;
@@ -75,139 +78,13 @@ pub(in crate::script) const KEYS: &[(KeyCode, &str)] = &[
     (KeyCode::ScrollLock, "scroll"),
 ];
 
-const MENU_KEYBOARD: &[(KeyCode, &str)] = &[
-    (KeyCode::F1, "f1"),
-    (KeyCode::Delete, "del"),
-    (KeyCode::ArrowUp, "up"),
-    (KeyCode::ArrowDown, "down"),
-    (KeyCode::ArrowLeft, "left"),
-    (KeyCode::ArrowRight, "right"),
-    (KeyCode::Enter, "enter"),
-    (KeyCode::NumpadEnter, "enter"),
-    (KeyCode::Backspace, "bksp"),
-    (KeyCode::KeyA, "a"),
-    (KeyCode::KeyC, "c"),
-    (KeyCode::KeyD, "d"),
-    (KeyCode::KeyE, "e"),
-    (KeyCode::KeyF, "f"),
-    (KeyCode::KeyG, "g"),
-    (KeyCode::KeyH, "h"),
-    (KeyCode::KeyI, "i"),
-    (KeyCode::KeyJ, "j"),
-    (KeyCode::KeyK, "k"),
-    (KeyCode::KeyL, "l"),
-    (KeyCode::KeyN, "n"),
-    (KeyCode::KeyQ, "q"),
-    (KeyCode::KeyR, "r"),
-    (KeyCode::KeyS, "s"),
-    (KeyCode::KeyT, "t"),
-    (KeyCode::KeyV, "v"),
-    (KeyCode::KeyW, "w"),
-    (KeyCode::KeyX, "x"),
-    (KeyCode::KeyY, "y"),
-    (KeyCode::KeyZ, "z"),
-    (KeyCode::Space, "space"),
-];
-
-const PAD_BUTTONS: &[(GamepadButton, &str)] = &[
-    (GamepadButton::DPadUp, "dp_up"),
-    (GamepadButton::DPadDown, "dp_down"),
-    (GamepadButton::DPadLeft, "dp_left"),
-    (GamepadButton::DPadRight, "dp_right"),
-    (GamepadButton::South, "pad_a"),
-    (GamepadButton::East, "pad_b"),
-    (GamepadButton::West, "pad_x"),
-    (GamepadButton::North, "pad_y"),
-    (GamepadButton::LeftTrigger, "pad_lb"),
-    (GamepadButton::RightTrigger, "pad_rb"),
-    (GamepadButton::Select, "pad_view"),
-    (GamepadButton::Start, "pad_menu"),
-    (GamepadButton::LeftThumb, "pad_ls"),
-    (GamepadButton::RightThumb, "pad_rs"),
-];
-
-const PAD_MENU: [GamepadButton; 7] = [
-    GamepadButton::DPadUp,
-    GamepadButton::DPadDown,
-    GamepadButton::DPadLeft,
-    GamepadButton::DPadRight,
-    GamepadButton::South,
-    GamepadButton::East,
-    GamepadButton::RightThumb,
-];
-
-const BUTTON_PRESS: f32 = 0.75;
-const BUTTON_RELEASE: f32 = 0.25;
-
-const STICK_PRESS: f32 = 0.6;
-const STICK_RELEASE: f32 = 0.35;
-const STICK_KEYS: [&str; 4] = ["dp_up", "dp_down", "dp_left", "dp_right"];
-
-const MENU_CODES: &[KeyCode] = &[
-    KeyCode::ArrowUp,
-    KeyCode::ArrowDown,
-    KeyCode::ArrowLeft,
-    KeyCode::ArrowRight,
-    KeyCode::Enter,
-    KeyCode::NumpadEnter,
-    KeyCode::Backspace,
-    KeyCode::KeyA,
-    KeyCode::KeyB,
-    KeyCode::KeyC,
-    KeyCode::KeyD,
-    KeyCode::KeyE,
-    KeyCode::KeyF,
-    KeyCode::KeyG,
-    KeyCode::KeyH,
-    KeyCode::KeyI,
-    KeyCode::KeyJ,
-    KeyCode::KeyK,
-    KeyCode::KeyL,
-    KeyCode::KeyM,
-    KeyCode::KeyN,
-    KeyCode::KeyO,
-    KeyCode::KeyP,
-    KeyCode::KeyQ,
-    KeyCode::KeyR,
-    KeyCode::KeyS,
-    KeyCode::KeyT,
-    KeyCode::KeyU,
-    KeyCode::KeyV,
-    KeyCode::KeyW,
-    KeyCode::KeyX,
-    KeyCode::KeyY,
-    KeyCode::KeyZ,
-    KeyCode::Space,
-];
-
-#[derive(Resource, Default)]
-pub(crate) struct MenuCapture(pub bool);
-
-pub(super) fn hold_menu_keys(
-    capture: Res<MenuCapture>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut pads: Query<&mut Gamepad>,
-) {
-    if capture.0 {
-        for &code in MENU_CODES {
-            keys.reset(code);
-        }
-        for mut pad in &mut pads {
-            for b in PAD_MENU {
-                pad.digital_mut().reset(b);
-            }
-            for axis in [GamepadAxis::LeftStickX, GamepadAxis::LeftStickY] {
-                pad.analog_mut().set(GamepadInput::Axis(axis), 0.0);
-            }
-        }
-    }
-}
-
 #[derive(Resource, Default)]
 pub(super) struct Inbox {
     events: VecDeque<RideEvent>,
     keys: VecDeque<KeyEvent>,
     pub dropped: u64,
+    heard: heard::HeardKeys,
+    pub(super) riding: bool,
     seen_steps: u64,
     in_air: bool,
     air_steps: u32,
@@ -216,14 +93,13 @@ pub(super) struct Inbox {
     seen_pushed: Option<ssx_physics::scoring::TrickRecord>,
     ride_seen: bool,
     level_markers: Option<Arc<Vec<ssx_script::host::game::LevelMarker>>>,
-    held: std::collections::BTreeSet<&'static str>,
-    wheel_px: f32,
-    wheel_lines: f32,
-    sticks: std::collections::HashMap<Entity, (Vec2, [bool; 4])>,
-    pad_buttons: std::collections::HashSet<(Entity, GamepadButton)>,
 }
 
 impl Inbox {
+    pub(super) fn level(&self) -> Option<u64> {
+        self.ride_seen.then_some(self.level)
+    }
+
     fn push_event(&mut self, e: RideEvent) {
         if self.events.len() == MAX_EVENTS {
             self.events.pop_front();
@@ -273,6 +149,15 @@ pub(super) fn ride_events(
         inbox.last_trick = None;
     }
     inbox.seen_pushed = pushed;
+    if let Some(m) = s.score.combo_ended {
+        inbox.push_event(RideEvent::ComboEnd {
+            success: m.success,
+            trick_points: f64::from(m.trick_points),
+            bonus_points: f64::from(m.bonus_points),
+            total_points: f64::from(m.total_points),
+            combo: m.combo_level,
+        });
+    }
     if let Some(r) = s.score.trick_update {
         inbox.last_trick = name_of(&r);
     }
@@ -288,137 +173,56 @@ pub(super) fn ride_events(
     inbox.in_air = air;
 }
 
-impl Inbox {
-    fn push_key(&mut self, key: &'static str, down: bool) {
-        if self.keys.len() == MAX_EVENTS {
-            self.keys.pop_front();
-            self.dropped += 1;
-        }
-        self.keys.push_back(KeyEvent { key, down });
-    }
-
-    fn let_go(&mut self) {
-        for key in std::mem::take(&mut self.held) {
-            self.push_key(key, false);
-        }
-        for (_, dirs) in self.sticks.values_mut() {
-            *dirs = [false; 4];
-        }
-        self.pad_buttons.clear();
-    }
-
-    fn press(&mut self, name: &'static str, down: bool) {
-        if down {
-            if self.held.insert(name) {
-                self.push_key(name, true);
-            }
-        } else if self.held.remove(name) {
-            self.push_key(name, false);
-        }
-    }
-}
-
 pub(super) fn keys(
-    mut typed: MessageReader<KeyboardInput>,
-    mut lost: MessageReader<KeyboardFocusLost>,
-    (mut buttons, mut axes): (MessageReader<GamepadButtonChangedEvent>, MessageReader<GamepadAxisChangedEvent>),
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut wheel: MessageReader<MouseWheel>,
+    pads: Query<(Entity, &Gamepad)>,
+    level: Option<Res<LevelGame>>,
     mut inbox: ResMut<Inbox>,
     ui: Res<GameUiRes>,
-    (mut mouse, mut wheel): (MessageReader<MouseButtonInput>, MessageReader<MouseWheel>),
 ) {
-    let focus_lost = lost.read().count() > 0;
-    if ui.text_focused() {
-        typed.clear();
-        buttons.clear();
-        axes.clear();
-        mouse.clear();
-        wheel.clear();
-        inbox.let_go();
-        return;
+    use heard::KeyState;
+    let state = |held, pressed, released| KeyState { held, pressed, released };
+    let fe = ui.fe.as_ref();
+    let deaf = ui.text_focused() || fe.is_some_and(|f| f.pads.system_ui);
+    let riding = level.is_some_and(|l| l.takes_input()) && !fe.is_some_and(|f| f.game_pause.paused);
+    let mut now = Vec::new();
+    for &(code, name) in KEYS.iter().chain(heard::LEVEL2_KEYBOARD) {
+        now.push((name, state(keys.pressed(code), keys.just_pressed(code), keys.just_released(code))));
     }
-    for e in mouse.read() {
-        let name = match e.button {
-            MouseButton::Left => "mouse1",
-            MouseButton::Right => "mouse2",
-            MouseButton::Middle => "mouse3",
-            _ => continue,
-        };
-        inbox.press(name, e.state == ButtonState::Pressed);
+    let mut sticks = Vec::new();
+    for (e, pad) in &pads {
+        for &(b, name) in heard::PAD_BUTTONS {
+            now.push((name, state(pad.pressed(b), pad.just_pressed(b), pad.just_released(b))));
+        }
+        sticks.push((e, pad.left_stick()));
     }
-    let mut notches = 0i32;
-    for e in wheel.read() {
-        match e.unit {
-            MouseScrollUnit::Line => {
-                if inbox.wheel_lines * e.y < 0.0 {
-                    inbox.wheel_lines = 0.0;
-                }
-                inbox.wheel_lines += e.y.clamp(-16.0, 16.0);
-                let n = inbox.wheel_lines.trunc();
-                inbox.wheel_lines -= n;
-                notches = notches.saturating_add(n as i32);
-            }
-            MouseScrollUnit::Pixel => {
-                if inbox.wheel_px * e.y < 0.0 {
-                    inbox.wheel_px = 0.0;
-                }
-                inbox.wheel_px += e.y.clamp(-4096.0, 4096.0);
-                let n = (inbox.wheel_px / 40.0).trunc();
-                inbox.wheel_px -= n * 40.0;
-                notches = notches.saturating_add(n as i32);
-            }
+    for &(b, name) in heard::MOUSE_BUTTONS {
+        now.push((name, state(mouse.pressed(b), mouse.just_pressed(b), mouse.just_released(b))));
+    }
+    let (mut lines, mut pixels) = (0.0f32, 0.0f32);
+    for w in wheel.read() {
+        match w.unit {
+            MouseScrollUnit::Line => lines += w.y.round().clamp(-64.0, 64.0),
+            MouseScrollUnit::Pixel => pixels += w.y,
         }
     }
-    for _ in 0..notches.unsigned_abs().min(16) {
-        let name = if notches > 0 { "wheel_up" } else { "wheel_dn" };
-        inbox.push_key(name, true);
-        inbox.push_key(name, false);
-    }
-    for e in typed.read() {
-        let Some(&(_, name)) = KEYS.iter().chain(MENU_KEYBOARD).find(|(code, _)| *code == e.key_code) else {
-            continue;
-        };
-        match e.state {
-            ButtonState::Pressed if !e.repeat && inbox.held.insert(name) => inbox.push_key(name, true),
-            ButtonState::Released if inbox.held.remove(name) => inbox.push_key(name, false),
-            _ => {}
+    let inbox = &mut *inbox;
+    inbox.riding = riding;
+    now.extend(inbox.heard.sticks(&sticks));
+    let (queue, dropped) = (&mut inbox.keys, &mut inbox.dropped);
+    let mut push = |key: &'static str, down: bool| {
+        if down && queue.len() >= MAX_EVENTS {
+            *dropped += 1;
+            return false;
         }
-    }
-    for e in buttons.read() {
-        let Some(&(_, name)) = PAD_BUTTONS.iter().find(|(b, _)| *b == e.button) else { continue };
-        let key = (e.entity, e.button);
-        let was = inbox.pad_buttons.contains(&key);
-        if !was && e.value >= BUTTON_PRESS {
-            inbox.pad_buttons.insert(key);
-            inbox.press(name, true);
-        } else if was && e.value <= BUTTON_RELEASE {
-            inbox.pad_buttons.remove(&key);
-            if !inbox.pad_buttons.iter().any(|(_, b)| *b == e.button) {
-                inbox.press(name, false);
-            }
-        }
-    }
-    for e in axes.read() {
-        let (stick, dirs) = inbox.sticks.entry(e.entity).or_insert((Vec2::ZERO, [false; 4]));
-        match e.axis {
-            GamepadAxis::LeftStickX => stick.x = e.value,
-            GamepadAxis::LeftStickY => stick.y = e.value,
-            _ => continue,
-        }
-        let values = [stick.y, -stick.y, -stick.x, stick.x];
-        let mut changes = Vec::new();
-        for (k, v) in values.into_iter().enumerate() {
-            let on = if dirs[k] { v > STICK_RELEASE } else { v >= STICK_PRESS };
-            if on != dirs[k] {
-                dirs[k] = on;
-                changes.push((STICK_KEYS[k], on));
-            }
-        }
-        for (name, on) in changes {
-            inbox.press(name, on);
-        }
-    }
-    if focus_lost {
-        inbox.let_go();
+        queue.push_back(KeyEvent { key, down });
+        true
+    };
+    inbox.heard.step(&now, deaf, riding, &mut push);
+    if !deaf {
+        inbox.heard.wheel(lines, pixels, &mut push);
     }
 }
 
@@ -459,6 +263,7 @@ pub(super) struct FrameView<'w> {
     ride: Option<Res<'w, Ride>>,
     level: Option<Res<'w, LevelGame>>,
     live: Option<Res<'w, crate::shell::live::LiveSession>>,
+    bots: Option<Res<'w, crate::ride::bots::Bots>>,
     #[cfg(feature = "net")]
     poses: Option<Res<'w, ssx_net::client::RemotePoses>>,
     #[cfg(feature = "net")]
@@ -543,19 +348,12 @@ impl FrameView<'_> {
             finished: ride.session.event.result.is_some(),
         };
         let name = feed.map_or_else(String::new, |f| f.rider.clone());
-        f.riders.push(RiderView { key: 0, name, position: s.traj.to_array(), local: Some(local) });
+        f.riders.push(RiderView { key: 0, name, position: s.traj.to_array(), local: Some(local), shown: true });
         if let Some(race) = &ride.session.bots {
-            for (k, b) in race.bots.iter().enumerate().filter(|(_, b)| !b.removed) {
-                let name = feed
-                    .and_then(|f| f.rider_titles.get(&b.request.character))
-                    .map_or_else(|| format!("Rival {}", k + 1), |key| loc.text(key));
-                f.riders.push(RiderView {
-                    key: BOT_KEYS + k as u64,
-                    name,
-                    position: b.position.to_array(),
-                    local: None,
-                });
-            }
+            let bots = self.bots.as_deref();
+            let titles = feed.map(|f| &f.rider_titles);
+            let name = |b: &Bot| leaderboard_key(b, titles).map(|key| loc.text(key));
+            f.riders.extend(racer_riders(race, name, |k| bots.is_some_and(|v| v.drawn_racer(race, k))));
         }
         #[cfg(feature = "net")]
         if seen == Seen::Session
@@ -564,22 +362,19 @@ impl FrameView<'_> {
             let own = roster.own.map(|(r, _)| r);
             for (rider, p) in &roster.players {
                 let Some(pose) = poses.riders.get(rider).filter(|_| Some(*rider) != own) else { continue };
+                let shown = self.bots.as_deref().is_some_and(|b| b.live.drawn_rider(rider.0));
                 f.riders.push(RiderView {
                     key: ssx_script::host::game::SESSION_KEYS + u64::from(rider.0),
                     name: p.name.clone(),
                     position: pose.pose.block().trajectory_position,
                     local: None,
+                    shown,
                 });
             }
         }
-        if let Some(feed) = feed {
-            for g in feed.ghosts.iter().flatten() {
-                let key = GHOST_KEYS | (g.id & 0xFFFF_FFFF);
-                if !f.riders.iter().any(|r| r.key == key) {
-                    f.riders.push(RiderView { key, name: g.name.clone(), position: g.position, local: None });
-                }
-            }
-        }
+        let ghosts = feed.and_then(|f| f.ghosts.as_deref());
+        f.riders.extend(hud_ghost_riders(ride.session.bots.is_some(), ghosts));
+        state.follow_shown(|key| f.riders.iter().any(|r| r.key == key && r.shown));
         let e = &ride.session.event;
         let state_name = if e.result.is_some() {
             "results"
@@ -607,6 +402,44 @@ impl FrameView<'_> {
         }
         f
     }
+}
+
+fn leaderboard_key<'a>(b: &Bot, titles: Option<&'a std::collections::BTreeMap<u32, String>>) -> Option<&'a str> {
+    let titles = titles?;
+    match b.request.name {
+        RacerName::Text(key) if b.request.identity_kind() != 1 => Some(key),
+        _ => titles.get(&b.request.character).map(String::as_str),
+    }
+}
+
+fn racer_riders(
+    race: &BotRace,
+    mut name: impl FnMut(&Bot) -> Option<String>,
+    drawn: impl Fn(usize) -> bool,
+) -> Vec<RiderView> {
+    race.bots
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| !b.removed)
+        .map(|(k, b)| RiderView {
+            key: BOT_KEYS + k as u64,
+            name: name(b).unwrap_or_else(|| format!("Rival {}", k + 1)),
+            position: b.position.to_array(),
+            local: None,
+            shown: drawn(k),
+        })
+        .collect()
+}
+
+fn hud_ghost_riders(racers: bool, ghosts: Option<&[Ghost]>) -> Vec<RiderView> {
+    let mut out: Vec<RiderView> = Vec::new();
+    for g in ghosts.filter(|_| !racers).into_iter().flatten() {
+        let key = GHOST_KEYS | (g.id & 0xFFFF_FFFF);
+        if !out.iter().any(|r| r.key == key) {
+            out.push(RiderView { key, name: g.name.clone(), position: g.position, local: None, shown: true });
+        }
+    }
+    out
 }
 
 fn level_marker(m: &crate::ride::MapMarker) -> ssx_script::host::game::LevelMarker {

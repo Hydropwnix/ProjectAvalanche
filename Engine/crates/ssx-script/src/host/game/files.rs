@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ssx_content::ContentId;
 use ssx_content::runtime::OverrideFrom;
+use ssx_content::user::tags::{self, Tags};
 use ssx_content::user::{FileKind, Listing, UserFolder};
 
 use crate::host::events::Callback;
@@ -45,6 +46,7 @@ pub struct FilesOrders {
     pub open_folder: Vec<(String, Option<FileKind>)>,
     pub overrides: BTreeMap<String, BTreeMap<ContentId, OverrideFrom>>,
     pub slot_paused: Vec<(String, bool)>,
+    pub slot_graded: Vec<(String, ContentId, bool)>,
 }
 
 // PORT(choice): one file dialog open at a time (for every package: two dialogs over the game would leave the player
@@ -55,6 +57,24 @@ pub const PICK_EVERY: Duration = Duration::from_secs(2);
 pub const OPEN_EVERY: Duration = Duration::from_secs(2);
 pub const LIST_EVERY: Duration = Duration::from_secs(1);
 pub const MAX_TITLE: usize = 128;
+// PORT(choice): a listing of a package's songs reads the tags of at most 128 songs not read before (or changed in size
+// or time since), and at most 16 MiB of them, stopping before a song that could pass it (a song may need its whole
+// 1 MiB); the others are read at the next listings (a listing is read again once a second at the most), their names
+// standing for their titles until then. The reads run on the scripts' thread inside the calling script's call (the
+// game never waits on that thread). Measured (round modfiles2, songs made by ffmpeg 9.0.2 in the four formats, with and
+// without a 594 KB cover picture): 55 to 445 bytes read a song (the pictures passed by seeking), 1 024 songs 161 KiB
+// in 474 ms the first time after they were written and 13 to 14 ms again (an NVMe disk); 128 songs a listing keep a
+// first listing near 60 ms there, a folder of damaged or padded files that need their 1 MiB each is read 16 songs a
+// listing. The console played no player's files.
+pub const TAG_SONGS_PER_LISTING: usize = 128;
+pub const TAGS_PER_LISTING: u64 = 16 << 20;
+const MAX_TAG_NOTES: usize = 64;
+
+struct SongTags {
+    size: u64,
+    modified: Option<SystemTime>,
+    tags: Result<Tags, String>,
+}
 
 #[derive(Default)]
 pub(crate) struct FilesState {
@@ -69,10 +89,17 @@ pub(crate) struct FilesState {
     open_at: BTreeMap<String, Duration>,
     pub(crate) overrides: BTreeMap<String, BTreeMap<ContentId, OverrideFrom>>,
     pub(crate) paused: Option<String>,
+    pub(crate) as_is: BTreeMap<String, BTreeSet<ContentId>>,
     profiles: BTreeMap<String, Store>,
+    tags: BTreeMap<(String, String), SongTags>,
+    tag_notes: BTreeMap<String, Vec<String>>,
 }
 
 impl FilesState {
+    pub(crate) fn is_server(&self, package: &str) -> bool {
+        self.servers.contains(package)
+    }
+
     pub(crate) fn folder(&mut self, package: &str) -> Result<&UserFolder, String> {
         if !self.folders.contains_key(package) {
             let root = self.root.as_ref().ok_or("the game keeps no player files here")?;
@@ -94,8 +121,58 @@ impl FilesState {
         if stale {
             let listing = self.folder(package)?.list(kind)?;
             self.listings.insert(key.clone(), (now, listing));
+            if kind == FileKind::Audio {
+                self.read_tags(package);
+            }
         }
         self.listings.get(&key).map(|(_, l)| l).ok_or_else(|| "no listing".into())
+    }
+
+    fn read_tags(&mut self, package: &str) {
+        let key = (package.to_string(), FileKind::Audio);
+        let (Some(folder), Some((_, listing))) = (self.folders.get(package), self.listings.get(&key)) else { return };
+        let listed: BTreeSet<&str> = listing.files.iter().map(|f| f.file.as_str()).collect();
+        self.tags.retain(|(p, file), _| p != package || listed.contains(file.as_str()));
+        let notes = self.tag_notes.entry(package.to_string()).or_default();
+        let (mut left, mut songs) = (TAGS_PER_LISTING, 0);
+        for f in &listing.files {
+            let at = (package.to_string(), f.file.clone());
+            if self.tags.get(&at).is_some_and(|t| t.size == f.size && t.modified == f.modified) {
+                continue;
+            }
+            if left < tags::MAX_READ || songs == TAG_SONGS_PER_LISTING {
+                break;
+            }
+            songs += 1;
+            let reading = folder.tags(&f.file);
+            left = left.saturating_sub(reading.bytes);
+            let mut note = |line: String| {
+                if notes.len() < MAX_TAG_NOTES {
+                    notes.push(line);
+                } else if notes.len() == MAX_TAG_NOTES {
+                    notes.push(format!("files: more than {MAX_TAG_NOTES} songs' tags refused; the rest is not noted"));
+                }
+            };
+            match &reading.tags {
+                Err(why) => note(format!("files: {}: its tags are not read ({why})", f.file)),
+                Ok(t) => {
+                    for (field, text) in [("title", &t.title), ("artist", &t.artist)] {
+                        if let Some(Err(why)) = text {
+                            note(format!("files: {}: its {field} tag is not used ({why})", f.file));
+                        }
+                    }
+                }
+            }
+            self.tags.insert(at, SongTags { size: f.size, modified: f.modified, tags: reading.tags });
+        }
+    }
+
+    pub(crate) fn song(&self, package: &str, file: &str) -> Option<&Tags> {
+        self.tags.get(&(package.to_string(), file.to_string())).and_then(|t| t.tags.as_ref().ok())
+    }
+
+    pub(crate) fn take_tag_notes(&mut self, package: &str) -> Vec<String> {
+        self.tag_notes.remove(package).unwrap_or_default()
     }
 
     pub(crate) fn forget_listing(&mut self, package: &str, kind: FileKind) {
@@ -163,6 +240,8 @@ pub(crate) fn package_stopped(w: &mut World, name: &str) {
     f.servers.remove(name);
     f.folders.remove(name);
     f.listings.retain(|(p, _), _| p != name);
+    f.tags.retain(|(p, _), _| p != name);
+    f.tag_notes.remove(name);
     f.pending.retain(|_, (p, _)| p != name);
     f.pick_at.remove(name);
     f.open_at.remove(name);
@@ -172,6 +251,9 @@ pub(crate) fn package_stopped(w: &mut World, name: &str) {
     if w.game.files.paused.as_deref() == Some(name) {
         w.game.files.paused = None;
         w.game.orders.files.slot_paused.push((name.to_string(), false));
+    }
+    for id in w.game.files.as_is.remove(name).unwrap_or_default() {
+        w.game.orders.files.slot_graded.push((name.to_string(), id, true));
     }
     w.game.orders.files.picks.retain(|p| p.package != name);
     w.game.orders.files.open_folder.retain(|(p, _)| p != name);

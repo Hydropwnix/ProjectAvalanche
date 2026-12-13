@@ -9,8 +9,8 @@ pub mod tick;
 pub mod traffic;
 
 pub use client::{
-    ChatInbox, ChatSend, ClientRoster, ControlOutbox, NetClientPlugin, PoseOutbox, RemotePoses, ServerClock,
-    ServerSaid, ViewClock, ViewMap, connect_token, reset_session,
+    ChatInbox, ChatSend, ClientRoster, ControlOutbox, MAX_SAID_ORDERS, NetClientPlugin, PoseOutbox, RemotePoses,
+    SaidOrder, ServerClock, ServerSaid, ViewClock, ViewMap, connect_token, reset_session,
 };
 pub use protocol::ProtocolPlugin;
 pub use server::{NetServerPlugin, ServerStats, Sessions};

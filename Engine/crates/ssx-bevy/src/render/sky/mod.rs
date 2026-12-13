@@ -15,6 +15,8 @@ use bevy::prelude::{
 use bevy::render::RenderApp;
 use bevy::render::extract_resource::ExtractResource;
 use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::shader::load_shader_library;
+use ssx_assets::texture_slots;
 
 use crate::render::lighting::GameLighting;
 
@@ -55,12 +57,24 @@ pub struct SkySettings {
     pub package: Option<package::PackageSky>,
 }
 
+pub(crate) fn load_wave_library(app: &mut App) {
+    load_shader_library!(app, "midground/oceanwave_light.wesl");
+}
+
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "sky.wesl");
+    load_shader_library!(app, "midground/midground_common.wesl");
+    load_wave_library(app);
+    embedded_asset!(app, "midground/midground.wesl");
+    embedded_asset!(app, "midground/oceanwave.wesl");
+    embedded_asset!(app, "midground/scene_depth.wesl");
+    embedded_asset!(app, "sky_cube.wesl");
+    embedded_asset!(app, "sky_dome.wesl");
+}
+
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "sky.wesl");
-        embedded_asset!(app, "midground.wgsl");
-        embedded_asset!(app, "sky_cube.wesl");
-        embedded_asset!(app, "sky_dome.wesl");
+        embed_shaders(app);
         render::build(app);
         crate::shell::level::scoped::<SkySettings>(app);
         use crate::render::lighting::fade::{LightingFadeSet, faded};
@@ -77,6 +91,9 @@ fn follow_lighting(lighting: Res<GameLighting>, settings: Option<ResMut<SkySetti
     settings.uniform = sky_uniform(&lighting);
     for part in settings.midground.iter_mut().flat_map(|m| &mut m.parts) {
         part.uniform = midground::relit(&lighting, &part.uniform);
+    }
+    for wave in settings.midground.iter_mut().flat_map(|m| &mut m.waves) {
+        wave.uniform = midground::waves::relit(&lighting, &wave.uniform);
     }
     if let (Some(p), Some(def)) = (settings.package.as_mut(), lighting.sky()) {
         match &mut p.background {
@@ -124,7 +141,7 @@ fn henyey_greenstein(l: &GameLighting) -> f32 {
 fn sky_uniform(l: &GameLighting) -> SkyUniform {
     let [beta_r, beta_dash_r, beta_m, beta_dash_m] = scattering(l);
     let glm = l.f("globalLightingMult");
-    let use_light_texture = f32::from(u8::from(l.preset.textures.contains_key("dirLightTexture")));
+    let use_light_texture = f32::from(u8::from(l.preset.textures.contains_key(texture_slots::DIR_LIGHT_TEXTURE)));
     let ramp = |name: &str, w: f32| l.v(name).truncate().extend(w);
     SkyUniform {
         beta_r: beta_r.extend(henyey_greenstein(l)),
@@ -158,9 +175,14 @@ fn sky_uniform(l: &GameLighting) -> SkyUniform {
 }
 
 fn load_texture(big_root: &Path, rel: &str, l: &GameLighting) -> Result<(Image, Option<Recipe>)> {
-    use crate::render::terrain::textures::{Texels, load_chain, plane_recipe, texture_2d};
     let id =
         ssx_assets::content::presets::preset_texture_id(rel).with_context(|| format!("{rel:?}: not a texture id"))?;
+    load_texture_id(big_root, &id, l)
+}
+
+fn load_texture_id(big_root: &Path, id: &ssx_content::ContentId, l: &GameLighting) -> Result<(Image, Option<Recipe>)> {
+    use crate::render::terrain::textures::{Texels, load_chain, plane_recipe, texture_2d};
+    let id = id.clone();
     if l.level.textures.contains_key(&id) {
         return Ok((package::decided_texture(big_root, l, &id)?, None));
     }
@@ -188,9 +210,9 @@ pub fn load(lighting: &GameLighting, root: &Path) -> Result<SkyLoad> {
         anyhow::bail!("disabled by SSX_GAME_SKY=off");
     }
     let tex = |name: &str| lighting.preset.textures.get(name).cloned();
-    let density = tex("cloudDensityTexture").context("preset has no cloudDensityTexture")?;
-    let normal = tex("cloudDensityNormalTexture").context("preset has no cloudDensityNormalTexture")?;
-    let moon = tex("dirLightTexture");
+    let [density, normal, moon] = texture_slots::PRESET_PLANES.map(tex);
+    let density = density.context("preset has no cloudDensityTexture")?;
+    let normal = normal.context("preset has no cloudDensityNormalTexture")?;
     let density_img = load_texture(root, &density, lighting)?;
     let normal_img = load_texture(root, &normal, lighting)?;
     let light_img = match &moon {

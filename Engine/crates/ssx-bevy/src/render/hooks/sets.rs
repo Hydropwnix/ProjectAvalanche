@@ -99,15 +99,15 @@ pub fn kinds_of(module: &str) -> Option<&'static [Kind]> {
     Some(match rel {
         "render/lighting/game_vertex.wesl" => &[Kind::MainVertex],
         "render/terrain/proxy_vertex.wesl" => &[Kind::MainVertex],
-        "render/ribbon.wesl" => &[Kind::MainVertex],
+        "render/ribbon/ribbon.wesl" => &[Kind::MainVertex],
         "render/terrain/terrain.wesl"
         | "render/objects/object.wesl"
         | "render/objects/foreground.wesl"
         | "render/terrain/proxy.wesl"
         | "ride/heli_translucent.wesl"
         | "rider/character.wesl"
-        | "rider/ghost.wesl"
-        | "render/geotag.wesl"
+        | "rider/ghost/ghost.wesl"
+        | "render/geotag/geotag.wesl"
         | "particles/shadow_query.wesl" => &[Kind::MainFragment],
         "render/terrain/terrain_prepass.wesl"
         | "render/terrain/terrain_normal.wesl"

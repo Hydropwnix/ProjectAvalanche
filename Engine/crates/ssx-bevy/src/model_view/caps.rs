@@ -1,17 +1,23 @@
 use bevy::math::UVec2;
 
-pub use ssx_content::live::view::{MAX_PENDING_RENDERS, MAX_RENDER_SIDE, MAX_VIEWS};
+pub use ssx_content::live::view::{
+    MAX_PENDING_RENDERS, MAX_RENDER_SIDE, MAX_VIEW_PIXELS as MAX_PIXELS, MAX_VIEW_SIDE as MAX_SIDE, MAX_VIEWS,
+};
 
-// PORT(choice): a model view is at most 2048 pixels on a side and 1920 × 1080 pixels in all (a larger drawn size
-// renders at the cap and is scaled up); a view holds 68 bytes a pixel (a 4× multisampled HDR colour and depth, two
-// resolved HDR textures and the 8-bit image: 141 MB at the cap); the console had no model view a package could open.
-pub const MAX_SIDE: u32 = 2048;
-pub const MAX_PIXELS: u64 = 1920 * 1080;
+// PORT(choice): a view (at most [`MAX_SIDE`] on a side, [`MAX_PIXELS`] in all: `ssx_content::live::view`) holds 68
+// bytes a pixel (a 4× multisampled HDR colour and depth, two resolved HDR textures and the 8-bit image: 141 MB at the
+// cap); the console had no model view a package could open.
 pub const BYTES_PER_PIXEL: u64 = 4 * 8 + 2 * 8 + 4 * 4 + 4;
 // PORT(choice): the views and the render together hold at most 512 MiB of GPU memory (their targets by
 // [`BYTES_PER_PIXEL`], their subjects' meshes and textures), and one subject draws at most a million triangles from at
 // most 256 MiB of textures (measured: a disc rider dressed with a board 14 000 – 16 700 triangles, 0.9 MB of meshes,
-// 8.5 – 10.4 MB of textures; the prayer-flag pole object 96 triangles, 0.9 MB of textures); the console had no view.
+// 8.5 – 10.4 MB of textures; the prayer-flag pole object 96 triangles, 0.9 MB of textures). Not counted: what the
+// renderer adds once, at a start's first 3-D view (measured on i915 / Vulkan with `SSX_GPU_ALLOC_LOG=1`, a render at the
+// title screen): wgpu's allocator reserves its second memory block, 128 MiB (wgpu's host blocks are 64 MiB, then 128 at
+// most), for Bevy's shadow maps that every 3-D view binds — the point lights' cube, 1024² × 6, 25.6 MiB though the game
+// draws no Bevy point light, and the sun's 1024², 4.3 MiB — and the view's targets; about 10 MiB more lie outside the
+// allocator (the driver's pipelines and pools). The process went from 147 to 285 MiB at the first render and stayed
+// flat through 1 555 renders, the allocator's reserve unchanged; the console had no view.
 pub const MAX_GPU_BYTES: u64 = 512 << 20;
 pub const MAX_TRIANGLES: u64 = 1_000_000;
 pub const MAX_TEXTURE_BYTES: u64 = 256 << 20;
@@ -66,6 +72,16 @@ pub fn render_request(size: UVec2) -> Result<UVec2, String> {
     Ok(size)
 }
 
+pub fn preview_request(size: UVec2) -> Result<UVec2, String> {
+    let (w, h) = (size.x, size.y);
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(format!(
+            "a preview is 1 … {MAX_SIDE} pixels on a side and at most {MAX_PIXELS} pixels in all, not {w} × {h}"
+        ));
+    }
+    Ok(size)
+}
+
 pub fn fits_gpu(used: u64, held: u64) -> Result<(), String> {
     match used.checked_add(held) {
         Some(total) if total <= MAX_GPU_BYTES => Ok(()),
@@ -96,6 +112,16 @@ mod tests {
         assert!(render_request(UVec2::new(MAX_RENDER_SIDE, 1)).is_ok());
         assert!(render_request(UVec2::new(MAX_RENDER_SIDE + 1, 1)).is_err());
         assert!(render_request(UVec2::new(0, 4)).is_err());
+    }
+
+    #[test]
+    fn a_preview_size_past_the_caps_is_refused() {
+        assert!(preview_request(UVec2::new(1920, 1080)).is_ok());
+        assert!(preview_request(UVec2::new(MAX_SIDE, 1)).is_ok());
+        assert!(preview_request(UVec2::new(MAX_SIDE + 1, 1)).is_err());
+        assert!(preview_request(UVec2::new(1921, 1080)).is_err());
+        assert!(preview_request(UVec2::new(0, 540)).is_err());
+        assert!(preview_request(UVec2::new(u32::MAX, u32::MAX)).is_err());
     }
 
     #[test]

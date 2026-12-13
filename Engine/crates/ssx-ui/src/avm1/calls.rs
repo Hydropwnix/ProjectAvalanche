@@ -102,6 +102,16 @@ pub(crate) fn check(cx: &mut Ctx, object: &str, method: &str, a: &[Value]) -> Re
     {
         return Ok(());
     }
+    let own = |n: &str| {
+        ssx_content::ui::flow::owner(n).is_some_and(|o| {
+            (o == origin.source || o == origin.id.namespace())
+                && o != ssx_content::BASE_NAMESPACE
+                && o != ssx_content::PORT_NAMESPACE
+        })
+    };
+    if (method == "Action" && own(&s(0))) || (method == "DataAction" && own(&s(0)) && own(&s(1))) {
+        return Ok(());
+    }
     let names = if origin.id.namespace() == ssx_content::BASE_NAMESPACE {
         cx.lib.files().content().and_then(|c| c.disc_movie_strings(&origin.id))
     } else {

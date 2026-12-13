@@ -129,12 +129,28 @@ pub struct SetArena {
     pub sets: Vec<ParticleSet>,
     shared: HashMap<(usize, usize), usize>,
     privates: HashMap<(usize, usize, usize), ActionPrivate>,
+    free: Vec<usize>,
 }
 
 impl SetArena {
     fn alloc(&mut self) -> usize {
+        if let Some(s) = self.free.pop() {
+            self.sets[s] = ParticleSet::default();
+            return s;
+        }
         self.sets.push(ParticleSet::default());
         self.sets.len() - 1
+    }
+
+    #[cfg(feature = "scripts")]
+    pub fn release(&mut self, inst: EffectInstance) {
+        inst.kill(self);
+        let key = Arc::as_ptr(&inst.def) as usize;
+        for (gi, &s) in inst.sets.iter().enumerate() {
+            if self.shared.get(&(key, gi)) != Some(&s) {
+                self.free.push(s);
+            }
+        }
     }
 }
 

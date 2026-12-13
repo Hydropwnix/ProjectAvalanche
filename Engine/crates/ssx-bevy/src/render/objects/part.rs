@@ -52,7 +52,7 @@ pub fn part_from_mesh(big_root: &Path, mesh: ObjectMesh, label: &str, material: 
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1);
     }
     let mut problems = Vec::new();
-    let (images, mut specs) =
+    let (images, mut specs, _) =
         prepare_materials(big_root, &[MaterialInput { def: material, tangent_sign }], None, &mut problems)?;
     let material = specs.pop().context("no material prepared")?;
     let images = crate::render::uploads::PartImages::Built(images);

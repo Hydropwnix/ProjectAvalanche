@@ -308,8 +308,9 @@ impl Session {
 // the build), else builds it as before, so the objects are the same. Built in that execution it took 10.9–19.3 ms
 // (alps0101, Mount Eddie, the heli scene, an online race; the objectives' sets A and B 6.9–12.8 ms, the batches
 // 2.2–4.0, the controllers 1.6–3.5; untraced, development laptop). The console built them in the first update of
-// `FMGameScripting` (0x82379D40). The Lua VM's one thread state is `math.random`'s generator, which no disc or DLC
-// script calls; the build draws nothing from the game's global generator.
+// `FMGameScripting` (0x82379D40). Every Lua state has its own `math.random` generator seeded 1 (`ssx_lua`'s, the
+// CRT's `rand` 0x833DA9D8 per thread), which no disc or DLC script calls; the build draws nothing from the game's
+// global generator.
 #[derive(Clone)]
 pub struct ScriptsBuild {
     inputs: ScriptsInputs,

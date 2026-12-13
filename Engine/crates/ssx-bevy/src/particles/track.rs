@@ -19,9 +19,23 @@ pub struct DefCache {
     defs: HashMap<(String, String), Arc<EffectDef>>,
     files: HashMap<String, Arc<ParticleSystem>>,
     behaviours: HashMap<String, Option<Arc<Script>>>,
+    hooks: HashMap<String, Option<Arc<(u64, String)>>>,
 }
 
 impl DefCache {
+    #[cfg(feature = "scripts")]
+    pub fn first_effect(&mut self, root: &Path, stored: &str) -> Result<String> {
+        let sys = match self.files.get(stored) {
+            Some(s) => s.clone(),
+            None => {
+                let sys = ssx_assets::content::GameContent::of(root).particle_system(stored)?;
+                self.files.insert(stored.to_owned(), sys.clone());
+                sys
+            }
+        };
+        sys.effects.first().map(|e| e.name.clone()).with_context(|| format!("{stored}: no effect"))
+    }
+
     pub fn node(&mut self, root: &Path, node: &ParticleNode) -> Result<(Arc<EffectDef>, Option<Arc<Script>>)> {
         let vfx = node.lynx.as_ref().with_context(|| format!("ge_particlenode {:#010x} has no effect", node.key))?;
         let key = (vfx.path.clone(), vfx.definition.clone());
@@ -37,7 +51,8 @@ impl DefCache {
                     }
                 };
                 let effect = sys.effect(&vfx.definition).with_context(|| format!("{}: no effect", vfx.path))?;
-                let d = EffectDef::compile(effect);
+                let hook = self.hooks.entry(vfx.path.clone()).or_insert_with(|| system_hook(root, &vfx.path)).clone();
+                let d = EffectDef::compile_hooked(effect, hook);
                 self.defs.insert(key, d.clone());
                 d
             }
@@ -55,6 +70,28 @@ impl DefCache {
         };
         Ok((def, behaviour))
     }
+}
+
+fn system_hook(root: &Path, stored: &str) -> Option<Arc<(u64, String)>> {
+    use crate::render::hooks::runtime::{self, HookRequest};
+    let h = ssx_assets::content::GameContent::of(root).particle_hook(stored)?;
+    let why = match h.text {
+        Ok(text) => {
+            let sets = crate::particles::render::hook_sets();
+            let hash =
+                runtime::request(HookRequest::own(ssx_content::shader::HookFamily::Particles, &h.file, text, sets));
+            match runtime::refusal(hash) {
+                None => {
+                    bevy::log::info!("particles: {stored} draws through the shader hook {} ({})", h.file, h.package);
+                    return Some(Arc::new((hash, format!("particles:{stored}"))));
+                }
+                Some(why) => format!("refused: {why}"),
+            }
+        }
+        Err(why) => why,
+    };
+    bevy::log::warn!("particles: {stored}: its shader hook is not used ({why}); the family's own shaders draw");
+    None
 }
 
 pub const GAMEPLAY_EFFECTS: [&str; 8] = [

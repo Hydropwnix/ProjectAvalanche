@@ -1,5 +1,5 @@
 use eframe::egui::{RichText, Ui};
-use ssx_assets::content::mods::{ModsReport, ROUTED_KINDS};
+use ssx_assets::content::mods::ModsReport;
 use ssx_content::Layer;
 
 use crate::app::Launcher;
@@ -113,8 +113,7 @@ fn idle(ui: &mut Ui, r: &ModsReport) {
         .mounted
         .iter()
         .flat_map(|m| {
-            let kinds: Vec<String> =
-                m.kinds.iter().filter(|(k, _)| !ROUTED_KINDS.contains(k)).map(|(k, n)| format!("{k} ×{n}")).collect();
+            let kinds: Vec<String> = m.idle.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
             let mut out = Vec::new();
             if !kinds.is_empty() {
                 out.push(format!("{}: {} — not read from mods in this version", m.name, kinds.join(", ")));

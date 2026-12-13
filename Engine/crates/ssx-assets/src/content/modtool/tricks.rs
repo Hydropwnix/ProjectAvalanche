@@ -8,7 +8,7 @@ use ssx_content::registry::Source;
 use ssx_content::trick::{BASES, ROLES, TrickToml};
 use ssx_content::{ContentId, Kind};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::anim_clip::{Replaced, bind};
 use crate::content::GameContent;
 use crate::content::tricks::base_clip;
@@ -44,7 +44,7 @@ pub(super) fn check(c: &mut Checked, big: &Path, others: &[PathBuf]) {
             };
             let Some(dc) = base_clip(&disc, &t, r) else {
                 let message = format!("clips.{role}: the disc has no clip {} to stand in", t.base_clip(r));
-                push(c, Severity::Error, &file, (0, 0), message);
+                push_for(c, &id, Severity::Error, &file, (0, 0), message);
                 bound = false;
                 continue;
             };
@@ -54,7 +54,7 @@ pub(super) fn check(c: &mut Checked, big: &Path, others: &[PathBuf]) {
             let m = match bind(Arc::new(clip), "", replaced, &disc.dofs, &skeleton.rig) {
                 Ok(m) => m,
                 Err(why) => {
-                    push(c, Severity::Error, &file, (0, 0), format!("clips.{role}: {clip_id}: {why}"));
+                    push_for(c, &id, Severity::Error, &file, (0, 0), format!("clips.{role}: {clip_id}: {why}"));
                     bound = false;
                     continue;
                 }
@@ -83,7 +83,7 @@ pub(super) fn check(c: &mut Checked, big: &Path, others: &[PathBuf]) {
                 BASES[t.base].0,
                 shown.join(", ")
             );
-            push(c, Severity::Warning, &file, (0, 0), message);
+            push_for(c, &id, Severity::Warning, &file, (0, 0), message);
         }
         if !lengths.is_empty() {
             let message = format!(
@@ -91,7 +91,7 @@ pub(super) fn check(c: &mut Checked, big: &Path, others: &[PathBuf]) {
                  pose, a longer one is cut): {}",
                 lengths.join(", ")
             );
-            push(c, Severity::Note, &file, (0, 0), message);
+            push_for(c, &id, Severity::Note, &file, (0, 0), message);
         }
         if bound {
             let message = format!(
@@ -99,7 +99,7 @@ pub(super) fn check(c: &mut Checked, big: &Path, others: &[PathBuf]) {
                  of a session changes with it",
                 BASES[t.base].0
             );
-            push(c, Severity::Note, &file, (0, 0), message);
+            push_for(c, &id, Severity::Note, &file, (0, 0), message);
         }
     }
 }
@@ -128,15 +128,13 @@ fn taken_elsewhere(c: &mut Checked, tricks: &[(ContentId, String, TrickToml)], o
                 t.input.name(),
                 other.join(", ")
             );
-            push(c, Severity::Warning, file, (0, 0), message);
+            push_for(c, id, Severity::Warning, file, (0, 0), message);
         }
     }
 }
 
 pub(super) fn other_dirs(app_dir: &Path, with: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(app_dir.join(crate::content::mods::MODS_DIR))
-        .map(|rd| rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect())
-        .unwrap_or_default();
+    let mut out = ssx_content::install::package_folders(&app_dir.join(crate::content::mods::MODS_DIR));
     out.extend(with.iter().cloned());
     out
 }

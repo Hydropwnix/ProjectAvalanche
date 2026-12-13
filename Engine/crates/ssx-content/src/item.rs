@@ -160,7 +160,7 @@ pub enum TextureParam {
 impl TextureParam {
     pub const ALL: [TextureParam; 4] =
         [TextureParam::Diffuse, TextureParam::Normal, TextureParam::Specular, TextureParam::AmbOcclusion];
-    pub const NAMES: [&'static str; 4] = ["diffuseTexture", "normalTexture", "specularTexture", "ambOcclusionTexture"];
+    pub const NAMES: [&'static str; 4] = crate::material::CHARACTER_TEXTURES;
 
     pub fn name(self) -> &'static str {
         Self::NAMES[self as usize]
@@ -208,6 +208,7 @@ pub struct WornLook {
 }
 
 pub mod copies;
+pub mod generated;
 pub mod look;
 
 #[cfg(test)]

@@ -16,6 +16,15 @@ fn the_committed_definitions_are_the_generated_ones() {
                 path.display()
             );
         }
+        if api >= 2 {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("defs").join(defs::view_file_name(api));
+            let committed = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                committed == defs::generate_view(api),
+                "{} differs from the registry: run `cargo run -p ssx-script --example api_defs`",
+                path.display()
+            );
+        }
     }
 }
 
@@ -23,7 +32,7 @@ fn the_committed_definitions_are_the_generated_ones() {
 fn the_definitions_are_luau_lsps_grammar_with_every_alias_exported() {
     let mut all = Declarations::NONE;
     all.files = ssx_content::manifest::FileKind::ALL.into_iter().collect();
-    (all.career, all.rules, all.textures) = (true, true, true);
+    (all.career, all.rules, all.textures, all.view) = (true, true, true, true);
     for api in 1..=API_LEVEL {
         for side in [Side::Server, Side::Client] {
             for grants in [&Declarations::NONE, &all] {
@@ -63,7 +72,7 @@ fn without_literals(text: &str) -> String {
 #[test]
 fn every_type_the_definitions_name_is_declared() {
     let handles = registry().flat_map(|s| s.returns.iter()).filter_map(|t| match t {
-        Ty::Handle(name) if !handle_methods(name).is_empty() => Some(*name),
+        Ty::Handle(name) | Ty::Opt(Ty::Handle(name)) if !handle_methods(name).is_empty() => Some(*name),
         _ => None,
     });
     let declared: BTreeSet<&str> = ["nil", "boolean", "number", "string", "any", "NetValue"]
@@ -79,7 +88,7 @@ fn every_type_the_definitions_name_is_declared() {
             named.insert(word.to_string());
         }
     };
-    let methods = ["View", "Image"].into_iter().flat_map(handle_methods);
+    let methods = ["View", "Image", "Placed"].into_iter().flat_map(handle_methods);
     for s in registry().chain(methods) {
         s.params.iter().for_each(|p| add(&p.ty));
         s.returns.iter().for_each(&mut add);
@@ -232,11 +241,12 @@ const fn gated(name: &'static str, needs: Need) -> Spec {
     Spec { name, sides: Sides::Client, api: 2, params: &[], rest: None, returns: &[], needs, call: nothing }
 }
 
-static GATED: [Spec; 5] = [
+static GATED: [Spec; 6] = [
     gated("files.list", Need::Files),
     gated("career.addCredits", Need::Career),
     gated("rules.set", Need::Rules),
     gated("image.fromTexture", Need::Textures),
+    gated("place.light", Need::View),
     gated("open", Need::None),
 ];
 
@@ -253,19 +263,100 @@ fn a_declared_power_is_the_only_way_to_its_functions() {
     assert_eq!(names(Side::Client, 2, &files), ["files.list", "open"]);
     let textures = Declarations { textures: true, ..Declarations::NONE };
     assert_eq!(names(Side::Client, 2, &textures), ["image.fromTexture", "open"]);
-    let all = Declarations { files: [FileKind::Image].into(), career: true, rules: true, textures: true };
-    assert_eq!(names(Side::Client, 2, &all).len(), 5);
+    let view = Declarations { view: true, ..Declarations::NONE };
+    assert_eq!(names(Side::Client, 2, &view), ["place.light", "open"]);
+    let all = Declarations {
+        files: [FileKind::Image].into(),
+        career: true,
+        rules: true,
+        textures: true,
+        view: true,
+        world: true,
+    };
+    assert_eq!(names(Side::Client, 2, &all).len(), 6);
     assert!(names(Side::Client, 1, &all).is_empty(), "a level-1 package gets no level-2 function");
     assert!(names(Side::Server, 2, &all).is_empty(), "nor the other side");
+    let provider = |n: &str| matches!(n, "ui.provider" | "ui.publish" | "ui.raise");
     let library = |s: &Spec| match s.needs {
-        Need::None => !s.name.starts_with("rules.") && !s.name.starts_with("files.") && !s.name.starts_with("items."),
+        Need::None => {
+            ["rules.", "files.", "items.", "equipment."].iter().all(|l| !s.name.starts_with(l)) && !provider(s.name)
+        }
+        Need::Player => s.name.starts_with("equipment.") || provider(s.name),
         Need::Career => {
             (s.name.starts_with("career.") || s.name.starts_with("items.")) && s.name != "career.getProfile"
         }
         Need::Rules => s.name.starts_with("rules."),
         Need::Files => s.name.starts_with("files."),
         Need::Textures => s.name == "image.fromTexture",
+        Need::View => matches!(
+            s.name,
+            "place.light" | "place.effect" | "place.model" | "getGroundHeight" | "createMarker" | "setMarkerPosition"
+        ),
+        Need::World => s.sides == Sides::Server && s.api == 1 && WORLD_CALLS.contains(&s.name),
     };
     assert!(registry().all(library));
+    for name in ["getGroundHeight", "createMarker", "setMarkerPosition"] {
+        let client: Vec<&Spec> = registry().filter(|s| s.name == name && s.sides.has(Side::Client)).collect();
+        assert!(client.len() == 1 && client[0].api == 2 && client[0].needs == Need::View, "{name}");
+    }
+    for name in ["createMarker", "setMarkerPosition"] {
+        assert!(registry().any(|s| s.name == name && s.sides == Sides::Server && s.needs == Need::None), "{name}");
+    }
     assert!(registry().any(|s| s.name == "career.getProfile" && s.needs == Need::None), "the profile's read is free");
+    for name in WORLD_CALLS {
+        assert_eq!(registry().filter(|s| s.name == name && s.needs == Need::World).count(), 1, "{name}");
+    }
+    let world_calls = |side, api, grants: &Declarations| {
+        filter_for(registry(), side, api, grants).filter(|s| s.needs == Need::World).count()
+    };
+    let world = Declarations { world: true, ..Declarations::NONE };
+    assert_eq!(world_calls(Side::Server, 1, &Declarations::NONE), 0);
+    assert_eq!(world_calls(Side::Server, 1, &world), WORLD_CALLS.len());
+    assert_eq!(world_calls(Side::Client, 2, &world), 0, "the client's side has none");
+}
+
+const WORLD_CALLS: [&str; 11] = [
+    "spawnRider",
+    "respawnRider",
+    "freezeRider",
+    "setRiderCharacter",
+    "createInstance",
+    "setPlayerInstance",
+    "startCountdown",
+    "setLighting",
+    "setSky",
+    "setWeather",
+    "setPostFx",
+];
+
+#[test]
+fn every_handled_event_is_one_overload_of_add_event_handler() {
+    use crate::host::events::{HOST_EVENTS, host_event, host_events_at};
+    for api in 1..=API_LEVEL {
+        for side in [Side::Server, Side::Client] {
+            let handled: BTreeSet<&str> =
+                HOST_EVENTS.iter().map(|e| e.name).filter(|n| host_event(n, side, api).is_some()).collect();
+            assert!(!handled.is_empty(), "{api} {side:?}");
+            let text = defs::generate(side, api);
+            let line = text.lines().find(|l| l.starts_with("declare addEventHandler: ")).expect("the declaration");
+            for name in &handled {
+                let overload = format!("((name: {name:?}, element: Element, handler: ");
+                assert_eq!(line.matches(overload.as_str()).count(), 1, "{api} {side:?}: {name}");
+            }
+            assert_eq!(line.matches("((name: \"").count(), handled.len(), "{api} {side:?}");
+            let at: BTreeSet<&str> = host_events_at(side, api).map(|e| e.name).collect();
+            assert_eq!(at, handled, "{api} {side:?}");
+        }
+    }
+}
+
+#[test]
+fn an_event_and_a_level_name_one_statement() {
+    let all = crate::host::events::HOST_EVENTS;
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            let shared = [Side::Server, Side::Client].into_iter().any(|s| a.side.has(s) && b.side.has(s));
+            assert!(!(a.name == b.name && a.api == b.api && shared), "{} is stated twice at level {}", a.name, a.api);
+        }
+    }
 }

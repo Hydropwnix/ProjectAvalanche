@@ -3,8 +3,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::core_pipeline::{Core3d, Core3dSystems};
+use bevy::pbr::{PreparedMaterial, RenderMaterialInstances, SpecializedMaterialPipelineCache};
 use bevy::prelude::*;
+use bevy::render::erased_render_asset::ErasedRenderAssets;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
+use bevy::render::gpu_readback::Readback;
 use bevy::render::mesh::RenderMesh;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{texture_2d, uniform_buffer_sized};
@@ -12,7 +15,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::sync_world::MainEntity;
 use bevy::render::texture::GpuImage;
-use bevy::render::view::ViewTarget;
+use bevy::render::view::{ExtractedView, RenderVisibleEntities, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::Shader;
 
@@ -25,14 +28,29 @@ pub(super) struct ViewParts {
     pub meshes: Vec<AssetId<Mesh>>,
     pub images: Vec<AssetId<Image>>,
     pub serial: u64,
+    pub hooks_pending: bool,
+}
+
+#[derive(Component, Clone, Debug, ExtractComponent)]
+#[extract_app(RenderApp)]
+pub(super) struct ReadbackOf {
+    pub camera: Entity,
+    pub serial: u64,
 }
 
 #[derive(Resource, Clone, Default)]
-pub(super) struct ReadyBoard(Arc<Mutex<HashMap<Entity, u64>>>);
+pub(super) struct ReadyBoard {
+    views: Arc<Mutex<HashMap<Entity, u64>>>,
+    copies: Arc<Mutex<HashMap<Entity, bool>>>,
+}
 
 impl ReadyBoard {
     pub fn ready(&self, camera: Entity, serial: u64) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&camera) == Some(&serial)
+        self.views.lock().unwrap_or_else(PoisonError::into_inner).get(&camera) == Some(&serial)
+    }
+
+    pub fn copied(&self, readback: Entity) -> Option<bool> {
+        self.copies.lock().unwrap_or_else(PoisonError::into_inner).remove(&readback)
     }
 }
 
@@ -46,16 +64,19 @@ struct ResolveGpu {
     uniforms: HashMap<Entity, Buffer>,
 }
 
+pub(crate) fn added_shaders() -> [Shader; 1] {
+    [Shader::from_wgsl(include_str!("view_resolve.wgsl"), "model_view/view_resolve.wgsl")]
+}
+
 pub(super) fn register(app: &mut App) {
-    let shader = app
-        .world_mut()
-        .resource_mut::<Assets<Shader>>()
-        .add(Shader::from_wgsl(include_str!("view_resolve.wgsl"), "model_view/view_resolve.wgsl"));
+    let [view_resolve] = added_shaders();
+    let shader = app.world_mut().resource_mut::<Assets<Shader>>().add(view_resolve);
     let board = ReadyBoard::default();
     app.insert_resource(board.clone()).add_plugins((
         ExtractComponentPlugin::<ModelViewCamera>::default(),
         ExtractComponentPlugin::<ViewTone>::default(),
         ExtractComponentPlugin::<ViewParts>::default(),
+        ExtractComponentPlugin::<ReadbackOf>::default(),
     ));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
@@ -120,25 +141,52 @@ fn prepare(
 }
 
 fn check_ready(
-    views: Query<(&MainEntity, &ViewParts), With<ModelViewCamera>>,
+    views: Query<(&MainEntity, &ViewParts, &ExtractedView, Option<&RenderVisibleEntities>), With<ModelViewCamera>>,
+    readbacks: Query<(&MainEntity, &ReadbackOf, Has<Readback>)>,
     meshes: Res<RenderAssets<RenderMesh>>,
     images: Res<RenderAssets<GpuImage>>,
     cache: Res<PipelineCache>,
+    drawn: DrawnParts,
     board: Res<ReadyBoard>,
 ) {
-    let mut b = board.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut b = board.views.lock().unwrap_or_else(PoisonError::into_inner);
     b.clear();
-    if views.is_empty() {
-        return;
-    }
-    let idle = cache.waiting_pipelines().next().is_none();
-    for (main, parts) in &views {
+    let idle = cache.waiting_pipelines().next().is_none() && !crate::render::hooks::runtime::composing();
+    for (main, parts, view, visible) in &views {
         let up = !parts.meshes.is_empty()
             && parts.meshes.iter().all(|m| meshes.get(*m).is_some())
             && parts.images.iter().all(|i| images.get(*i).is_some());
-        if idle && up {
+        if idle && up && !parts.hooks_pending && visible.is_some_and(|v| drawn.all(view, v, &cache)) {
             b.insert(main.id(), parts.serial);
         }
+    }
+    let mut copies = board.copies.lock().unwrap_or_else(PoisonError::into_inner);
+    copies.retain(|e, _| readbacks.iter().any(|(m, ..)| m.id() == *e));
+    for (main, of, copying) in &readbacks {
+        if copying {
+            copies.entry(main.id()).or_insert_with(|| b.get(&of.camera) == Some(&of.serial));
+        }
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct DrawnParts<'w> {
+    pipelines: Res<'w, SpecializedMaterialPipelineCache>,
+    instances: Res<'w, RenderMaterialInstances>,
+    materials: Res<'w, ErasedRenderAssets<PreparedMaterial>>,
+}
+
+impl DrawnParts<'_> {
+    fn all(&self, view: &ExtractedView, visible: &RenderVisibleEntities, cache: &PipelineCache) -> bool {
+        let Some(seen) = visible.get::<Mesh3d>() else { return true };
+        let pipelines = self.pipelines.get(&view.retained_view_entity);
+        seen.iter_visible().all(|(_, entity)| {
+            let material =
+                self.instances.instances.get(entity).is_some_and(|i| self.materials.get(i.asset_id).is_some());
+            let pipeline =
+                pipelines.and_then(|p| p.get(entity)).is_some_and(|id| cache.get_render_pipeline(*id).is_some());
+            material && pipeline
+        })
     }
 }
 

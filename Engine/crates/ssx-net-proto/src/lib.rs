@@ -19,13 +19,14 @@ pub mod query;
 pub mod rcon;
 pub mod resources;
 pub mod round;
+pub mod scene;
 pub mod scripts;
 pub mod ticket;
 pub mod title_update;
 mod version;
 
 pub use chat::{ChatRefusal, ClientChat, ServerChat};
-pub use control::{ClientControl, GoodbyeReason, ServerControl};
+pub use control::{Answer, ClientControl, Followed, GoodbyeReason, Ordered, Placement, ServerControl};
 pub use error::{DecodeError, JoinError, KeyError, NameError};
 pub use instance::{Appearance, GhostStyle, InstanceSpec, InstanceState, Mode, PlayerStatus, Rewinds};
 pub use pose::{MAX_EXECUTION, NET_POSE_SIZE, NetPose, PoseFlag, PoseFlags, RELAYED_POSE_SIZE, RelayedPose, RiderId};

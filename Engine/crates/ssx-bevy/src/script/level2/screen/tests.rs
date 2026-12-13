@@ -60,9 +60,11 @@ fn a_placement_follows_its_anchor() {
         size: 20.0,
         align: ssx_script::host::game::Align::Left,
         shadow: false,
+        clip: Some([10.0, 40.0]),
     };
-    let Draw::Text { size, .. } = placed(&t, [0.0, 0.0], [1.0, 1.5]) else { panic!() };
+    let Draw::Text { size, clip, .. } = placed(&t, [100.0, 0.0], [2.0, 1.5]) else { panic!() };
     assert_eq!(size, 30.0);
+    assert_eq!(clip, Some([120.0, 80.0]));
     let r = OverlayDraw::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, color: [1.0, 1.0, 1.0, 0.8] };
     let OverlayDraw::Rect { color, .. } = faded(r, 0.5) else { panic!() };
     assert!((color[3] - 0.4).abs() < 1e-6);
@@ -75,15 +77,17 @@ fn a_placement_follows_its_anchor() {
 fn orders_are_kept_within_their_caps() {
     let mut sc = Screens::default();
     let order = |id| CallOrder { package: "p".into(), id, movie: "p:ui/m".into(), name: "f".into(), args: vec![] };
+    let open = |id| OpenOrder { package: "p".into(), id, event: "go_to_quicktrack".into(), back: None, message: None };
     let mut o = ScreenOrders {
         read: vec![("p:ui/m".into(), "a".into())],
         calls: (1..=MAX_WAITING as u64 + 3).map(order).collect(),
         placed: vec![],
+        opens: (1..=MAX_WAITING as u64 + 2).map(open).collect(),
     };
     sc.take(&mut o);
-    assert_eq!((sc.calls.len(), sc.dropped, sc.read.len()), (MAX_WAITING, 3, 1));
+    assert_eq!((sc.calls.len(), sc.opens.len(), sc.dropped, sc.read.len()), (MAX_WAITING, MAX_WAITING, 5, 1));
     sc.take(&mut ScreenOrders::default());
     assert!(sc.read.is_empty());
     sc.clear();
-    assert_eq!((sc.calls.len(), sc.dropped), (0, 3));
+    assert_eq!((sc.calls.len(), sc.opens.len(), sc.dropped), (0, 0, 5));
 }

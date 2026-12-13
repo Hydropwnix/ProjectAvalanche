@@ -7,7 +7,9 @@ pub struct TriggerSet {
     pub volumes: Vec<TriggerVolume>,
     pub entities: Vec<TriggerEntity>,
     pub scripts: std::collections::BTreeMap<u32, (String, std::sync::Arc<str>)>,
+    pub script_overrides: std::collections::BTreeMap<u32, crate::objectives::Override>,
     pub bodies: std::collections::BTreeMap<u32, crate::rigid::RigidBodyDef>,
+    pub weather: crate::weather::WeatherPreset,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +118,8 @@ mod tests {
             bodies: Default::default(),
             entities: Vec::new(),
             scripts: Default::default(),
+            script_overrides: Default::default(),
+            weather: Default::default(),
             volumes: vec![
                 TriggerVolume::place(
                     &record("death", 1, Vec3::splat(4.0)),

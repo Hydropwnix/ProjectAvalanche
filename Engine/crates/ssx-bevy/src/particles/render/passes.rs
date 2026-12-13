@@ -185,7 +185,8 @@ pub fn draw(
         });
         let binds = if which == Bin::FullRes { &full_binds } else { &half_binds };
         for c in gpu.cmds.iter().filter(|c| c.bin == which) {
-            pass.set_render_pipeline(techs[TECHS.iter().position(|t| *t == c.tech).unwrap_or(0)]);
+            let own = techs[TECHS.iter().position(|t| *t == c.tech).unwrap_or(0)];
+            pass.set_render_pipeline(c.hooked.and_then(get).unwrap_or(own));
             pass.set_bind_group(0, &binds[c.texture], &[c.offset]);
             pass.draw(0..c.vertices, 0..1);
         }

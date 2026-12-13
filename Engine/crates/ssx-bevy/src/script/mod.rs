@@ -4,6 +4,7 @@ pub use level2::ModSettings;
 pub use level2::files::PlayedSave;
 pub use notice::{NOTICE_EVENT, NOTICE_OK};
 mod local;
+mod local_world;
 mod markers;
 #[cfg(feature = "net")]
 mod net;
@@ -11,8 +12,8 @@ mod notice;
 mod orders;
 mod overlay;
 mod snapshot;
-pub(crate) use snapshot::MenuCapture;
 mod sounds;
+pub mod succession;
 pub(crate) mod test_input;
 mod worker;
 
@@ -213,7 +214,6 @@ fn bridge_of(
 
 fn parts(world: &mut World, monitor: bool) {
     world.init_resource::<snapshot::Inbox>();
-    world.init_resource::<snapshot::MenuCapture>();
     world.init_resource::<local::LocalScripts>();
     world.init_resource::<markers::MarkerScene>();
     world.init_resource::<draw::DrawPool>();
@@ -306,10 +306,10 @@ impl Plugin for ScriptPlugin {
         )
         .add_systems(
             PreUpdate,
-            (snapshot::keys, snapshot::hold_menu_keys, policy)
+            (snapshot::keys, policy)
                 .chain()
                 .after(bevy::input::InputSystems)
-                .before(crate::shell::game_mode::pads_frame)
+                .after(crate::shell::game_mode::pads_frame)
                 .run_if(up),
         )
         .add_systems(
@@ -330,8 +330,10 @@ impl Plugin for ScriptPlugin {
                 orders::music,
                 overlay::update,
                 level2::observe,
+                level2::reads::observe,
                 level2::files::run,
                 level2::look::run,
+                level2::place::run,
             )
                 .chain()
                 .in_set(ScriptFrameSet)
@@ -348,6 +350,11 @@ impl Plugin for ScriptPlugin {
             PostUpdate,
             level2::screen::run.after(level2::ui::draw).before(crate::ui::build_frame).run_if(up),
         );
+        app.init_resource::<crate::particles::scripted::ScriptEffects>().add_systems(
+            PostUpdate,
+            level2::place::lights.before(crate::render::lighting::local::DynamicLightsUpload).run_if(up),
+        );
+        app.add_systems(PostUpdate, level2::screen::no_placements.run_if(not(up)));
         let riding = resource_exists::<crate::ride::Ride>;
         app.add_systems(FixedUpdate, local::apply.before(RideStepSet).run_if(riding).run_if(up))
             .add_systems(FixedUpdate, local::observe.after(RideStepSet).run_if(riding).run_if(up))
@@ -427,7 +434,7 @@ struct Routes<'w> {
     settings: ResMut<'w, level2::ModSettings>,
     audio: Option<Res<'w, crate::audio::music::GameAudio>>,
     fe_audio: Option<ResMut<'w, crate::audio::music::frontend::FrontEndAudio>>,
-    capture: ResMut<'w, snapshot::MenuCapture>,
+    capture: Option<ResMut<'w, crate::shell::game_mode::MenuCapture>>,
 }
 
 struct Effects<'a> {
@@ -441,6 +448,8 @@ struct Effects<'a> {
     audio: Option<&'a crate::audio::music::GameAudio>,
     fe_audio: Option<&'a mut crate::audio::music::frontend::FrontEndAudio>,
     content: &'a Arc<ssx_assets::content::GameContent>,
+    song_card: Option<&'a mut bool>,
+    menu_keys: Option<&'a mut crate::shell::game_mode::MenuCapture>,
 }
 
 impl Effects<'_> {
@@ -465,6 +474,11 @@ impl Effects<'_> {
         self.level2.screen_ui.take(&mut o.screen_ui);
         self.level2.views.take(&mut o.views);
         self.level2.look.take(&mut o.look, self.content);
+        self.level2.place.take(o.placed.take());
+        self.hold_song_card(o.hide_song_card);
+        if let Some(c) = self.menu_keys.as_deref_mut() {
+            c.scripts_say(o.menu_keys);
+        }
         let preload = std::mem::take(&mut o.preload);
         self.state.take(o, self.values, self.glyphs, place);
         for id in preload {
@@ -488,6 +502,22 @@ impl Effects<'_> {
         self.level2.career.clear();
         self.level2.files.clear(self.content);
         self.level2.look.clear();
+        self.level2.place.clear();
+        self.hold_song_card(false);
+        if let Some(c) = self.menu_keys.as_deref_mut() {
+            c.release("the scripts are taken down");
+        }
+    }
+
+    fn hold_song_card(&mut self, hold: bool) {
+        let Some(held) = self.song_card.as_deref_mut() else { return };
+        if *held != hold {
+            *held = hold;
+            info!(
+                "scripts: the game's own now-playing card {}",
+                if hold { "held off (a package shows its own)" } else { "let go" }
+            );
+        }
     }
 }
 
@@ -532,10 +562,11 @@ fn frame(
         audio: r.audio.as_deref(),
         fe_audio: r.fe_audio.as_deref_mut(),
         content: &content,
+        song_card: ui.fe.as_mut().map(|f| &mut f.notifications.song_card_held),
+        menu_keys: r.capture.as_deref_mut(),
     };
     if std::mem::take(&mut bridge.clear) {
         fx.clear();
-        r.capture.0 = false;
         if let Some(m) = r.music.as_ref() {
             m.end_script_song();
         }
@@ -575,12 +606,7 @@ fn frame(
                 big_root: bridge.content.big_root().to_path_buf(),
                 scope: r.music.as_ref().map(|m| m.scope().clone()),
             };
-            let capture = out.report.orders.capture;
             fx.apply(out.report, place);
-            if r.capture.0 != capture {
-                info!("scripts: the menu keys {}", if capture { "held by a package" } else { "let go" });
-                r.capture.0 = capture;
-            }
         }
     }
     let holds =
@@ -598,6 +624,12 @@ fn frame(
     let mut f = view.build(&mut inbox, fx.state, &content, fx.values, loc, seen);
     fx.level2.fill(&mut f, fx.audio, &content);
     f.typing = typing;
+    let capture = fx.menu_keys.as_deref();
+    f.menu_keys = ssx_script::host::game::MenuKeysFrame {
+        riding: inbox.riding,
+        open: capture.is_some_and(|c| c.open()),
+        released: capture.map_or(0, |c| c.released()),
+    };
     let server = match (view.ride(), player) {
         (Some(ride), Some(name)) => local::server_frame(f.now, ride, &mut local, &name).map(Box::new),
         _ => None,

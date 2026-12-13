@@ -1,5 +1,11 @@
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import package::render::post::post_common::{PostUniform, Exposure, hable};
+@if(SSX_HOOK_SURFACE)
+import super::hook;
+@if(SSX_HOOK_SURFACE)
+import package::render::post::hook_types;
+@if(SSX_HOOK_SURFACE)
+import package::render::hooks::guard;
 
 @group(0) @binding(0) var<uniform> u: PostUniform;
 @group(0) @binding(1) var scene: texture_2d<f32>;
@@ -98,7 +104,13 @@ fn composite(in: FullscreenVertexOutput) -> vec3<f32> {
         lin += b * b * u.bloom.y;
     }
     let g = sqrt(lin);
-    let l = textureSampleLevel(lut, samp, g * (31.0 / 32.0) + 1.0 / 64.0, 0.0).rgb;
+    var l = textureSampleLevel(lut, samp, g * (31.0 / 32.0) + 1.0 / 64.0, 0.0).rgb;
+@if(SSX_HOOK_SURFACE) {
+    let size = vec2<f32>(f32(u.sizes.x), f32(u.sizes.y));
+    let input = hook_types::SurfaceIn(in.uv, floor(in.position.xy), size, u.clock.x);
+    let hooked = hook::surface(input, hook_types::Surface(l));
+    l = guard::texel3(l, hooked.color);
+}
     var v = clamp(l, vec3<f32>(0.0), vec3<f32>(1.0));
     let topo = topogrid.colour.w > 0.0;
     if overlay.fadeoffbounds.w > 0.0 || topo {

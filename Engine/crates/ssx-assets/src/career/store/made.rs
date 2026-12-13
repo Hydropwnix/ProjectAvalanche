@@ -59,6 +59,7 @@ pub struct Base {
 pub enum MadeError {
     NoTemplate { kind: i64, slot: i64, level: i64, rarity: i64 },
     Offered(ItemId),
+    Design { request: usize, why: String },
 }
 
 impl std::fmt::Display for MadeError {
@@ -70,11 +71,52 @@ impl std::fmt::Display for MadeError {
                  makes none)"
             ),
             Self::Offered(id) => write!(f, "{id} is on offer already"),
+            Self::Design { request, why } => write!(f, "requests[{}]: {why}", request + 1),
         }
     }
 }
 
 impl std::error::Error for MadeError {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Restock {
+    Request { kind: usize, req: Request },
+    Design { base: Base, level: i64, rarity: i64, stats: Option<Vec<(i64, u8)>>, charlock: u32 },
+}
+
+pub fn design_takes(
+    data: &StoreData,
+    ctx: &StoreContext,
+    base: &Base,
+    (level, rarity): (i64, i64),
+    stats: Option<&[(i64, u8)]>,
+    charlock: u32,
+) -> Result<(), String> {
+    if base.rider != 0 && charlock != 0 && charlock != base.rider {
+        return Err(format!(
+            "the base's look is the rider {:#010x}'s, so the item is locked to that rider ({charlock:#010x} asked)",
+            base.rider
+        ));
+    }
+    let level = if level < 0 { ctx.level } else { level };
+    let slot = if base.kind == 2 { base.slot } else { SLOT_ANY };
+    let fitting: Vec<&StoreTemplate> = data
+        .group(base.kind)
+        .iter()
+        .filter_map(|k| data.templates.get(k))
+        .filter(|t| t.kind == base.kind && super::generate::template_fits(t, slot, level, rarity))
+        .collect();
+    let Some(first) = fitting.first() else {
+        return Err(MadeError::NoTemplate { kind: base.kind, slot: base.slot, level, rarity }.to_string());
+    };
+    match stats {
+        Some(g) if !fitting.iter().any(|t| given_stats(data, t, level, rarity, g).is_ok()) => {
+            let why = given_stats(data, first, level, rarity, g).err().unwrap_or_default();
+            Err(format!("no store template of kind {} takes the stats ({why})", base.kind))
+        }
+        _ => Ok(()),
+    }
+}
 
 impl Store {
     pub fn roll_made(
@@ -86,6 +128,18 @@ impl Store {
         roll: Roll<'_>,
         charlock: u32,
     ) -> Result<GeneratedItem, MadeError> {
+        self.designed(data, ctx, base, (level, roll), charlock, 0).map(|item| GeneratedItem::from_offer(&item))
+    }
+
+    pub fn designed(
+        &mut self,
+        data: &StoreData,
+        ctx: &StoreContext,
+        base: &Base,
+        (level, roll): (i64, Roll<'_>),
+        charlock: u32,
+        now_ms: i64,
+    ) -> Result<StoreItem, MadeError> {
         let kind = usize::try_from(base.kind).unwrap_or(KINDS);
         let slot = if base.kind == 2 { base.slot } else { SLOT_ANY };
         let none = MadeError::NoTemplate { kind: base.kind, slot: base.slot, level, rarity: roll.rarity };
@@ -93,7 +147,7 @@ impl Store {
             return Err(none);
         }
         let req = Request { special: false, charlock, level, min_rarity: roll.rarity, slot };
-        let mut item = self.made_with(data, ctx, kind, &req, roll, 0).ok_or(none.clone())?;
+        let mut item = self.made_with(data, ctx, kind, &req, roll, now_ms).ok_or(none.clone())?;
         if item.kind != base.kind {
             return Err(none);
         }
@@ -103,7 +157,7 @@ impl Store {
         if base.kind == KIND_SUIT {
             item.level = 0;
         }
-        Ok(GeneratedItem::from_offer(&item))
+        Ok(item)
     }
 
     pub fn offer_made(
@@ -165,13 +219,41 @@ impl Store {
         &mut self,
         data: &StoreData,
         ctx: &StoreContext,
-        requests: &[(usize, Request)],
+        requests: &[Restock],
         now_ms: i64,
-    ) -> Vec<usize> {
+    ) -> Result<Vec<usize>, MadeError> {
+        // PORT(choice): a design's rarity is the package's, raised to a package's rarity floor as every request's
+        // lowest rarity is (`store_rarity_floor`), with no rarity draw (as `items.create`'s); the console's requests
+        // always draw (0x82522FB8's 1000-wide roll) and have no design or stats of their own.
+        let rarity = |r: i64| r.max(ctx.rarity_floor);
+        for (i, r) in requests.iter().enumerate() {
+            if let Restock::Design { base, level, rarity: asked, stats, charlock } = r {
+                design_takes(data, ctx, base, (*level, rarity(*asked)), stats.as_deref(), *charlock)
+                    .map_err(|why| MadeError::Design { request: i, why })?;
+            }
+        }
         self.purge(true, now_ms);
         let mut failed = Vec::new();
-        for (i, (kind, req)) in requests.iter().enumerate() {
-            if *kind >= KINDS || self.generate(data, ctx, *kind, req, now_ms).is_none() {
+        for (i, r) in requests.iter().enumerate() {
+            let made = match r {
+                Restock::Request { kind, req } => {
+                    *kind < KINDS && self.generate(data, ctx, *kind, req, now_ms).is_some()
+                }
+                Restock::Design { base, level, rarity: asked, stats, charlock } => {
+                    let roll = Roll { rarity: rarity(*asked), stats: stats.as_deref() };
+                    let item = self.designed(data, ctx, base, (*level, roll), *charlock, now_ms).ok();
+                    match item.and_then(|i| usize::try_from(i.kind).ok().filter(|&k| k < KINDS).map(|k| (k, i))) {
+                        Some((k, mut item)) => {
+                            item.id = self.next_id;
+                            self.next_id += 1;
+                            self.stock[k].push(item);
+                            true
+                        }
+                        None => false,
+                    }
+                }
+            };
+            if !made {
                 failed.push(i);
             }
         }
@@ -179,7 +261,7 @@ impl Store {
             list.clear();
         }
         self.refresh(data, ctx, now_ms);
-        failed
+        Ok(failed)
     }
 }
 

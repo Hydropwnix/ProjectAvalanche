@@ -44,6 +44,7 @@ pub struct ProfileView {
     pub riders: Vec<RiderProfileView>,
     pub items: Vec<ContentId>,
     pub made: Vec<super::items::MadeView>,
+    pub generated: Vec<ssx_content::live::view::GeneratedLook>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,4 +154,42 @@ pub struct Level2 {
     pub music_owner: Option<String>,
     pub orders: OrderWindow,
     pub profile: Option<Arc<ProfileView>>,
+    pub front: Option<String>,
+    pub song_card: std::collections::BTreeSet<String>,
+    pub menu_keys: std::collections::BTreeSet<String>,
+    pub menu_frame: super::MenuKeysFrame,
+    pub engaged: Engaged,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Engaged {
+    #[default]
+    None,
+    Every,
+    Package(String),
+}
+
+impl Level2 {
+    pub fn engages(&self, package: &str) -> bool {
+        match &self.engaged {
+            Engaged::None => false,
+            Engaged::Every => true,
+            Engaged::Package(p) => p == package,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_press_engages_the_packages_it_reaches() {
+        let mut l2 = Level2::default();
+        assert!(!l2.engages("a"), "no press handed out");
+        l2.engaged = Engaged::Every;
+        assert!(l2.engages("a") && l2.engages("b"));
+        l2.engaged = Engaged::Package("a".into());
+        assert!(l2.engages("a") && !l2.engages("b") && !l2.engages(""));
+    }
 }

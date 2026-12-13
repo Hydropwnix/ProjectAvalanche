@@ -18,15 +18,18 @@ const FADE_SLOPE: f32 = 50.0;
 
 #[derive(Resource)]
 pub struct ObjectLods {
-    objects: Vec<ObjectLod>,
-    slots: Vec<PlacementSlot>,
-    buffer: Vec<[f32; 2]>,
+    pub(super) objects: Vec<ObjectLod>,
+    pub(super) slots: Vec<PlacementSlot>,
+    pub(super) buffer: Vec<[f32; 2]>,
     opaque: Vec<Option<Handle<ObjectMaterial>>>,
     low: Vec<Option<Handle<ObjectMaterial>>>,
     blend: Vec<Option<Handle<ObjectMaterial>>>,
     logged: (Vec<usize>, f32),
     by_position: std::collections::HashMap<[u32; 3], Vec<usize>>,
     source: (std::path::PathBuf, super::ObjectsSource),
+    pub(super) names: Vec<super::load::ObjectName>,
+    pub(super) scripted: super::placed::ScriptedRegion,
+    pub(super) looks: std::collections::HashMap<usize, super::placed::Look>,
 }
 
 impl ObjectLods {
@@ -35,18 +38,18 @@ impl ObjectLods {
     }
 }
 
-struct PlacementSlot {
-    centre: Vec3,
-    radius: f32,
-    object: usize,
-    placement: Placement,
-    current: Transform,
-    entities: Vec<Vec<(Entity, usize)>>,
-    state: Option<(usize, Draw)>,
+pub(super) struct PlacementSlot {
+    pub(super) centre: Vec3,
+    pub(super) radius: f32,
+    pub(super) object: usize,
+    pub(super) placement: Placement,
+    pub(super) current: Transform,
+    pub(super) entities: Vec<Vec<(Entity, usize)>>,
+    pub(super) state: Option<(usize, Draw)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Draw {
+pub(super) enum Draw {
     Base,
     LowLod,
     Fading,
@@ -54,16 +57,20 @@ enum Draw {
 
 const SPLIT_DEPTH: f32 = 400.0;
 
-fn placement_bounds(lod: &ObjectLod, p: &Placement) -> (Vec3, f32) {
+pub(super) fn placement_bounds(lod: &ObjectLod, p: &Placement) -> (Vec3, f32) {
     transform_bounds(lod, &placement_transform(p))
 }
 
-fn transform_bounds(lod: &ObjectLod, t: &Transform) -> (Vec3, f32) {
+pub(super) fn transform_bounds(lod: &ObjectLod, t: &Transform) -> (Vec3, f32) {
+    let (centre, half) = transform_box(lod, t);
+    (centre, half.length())
+}
+
+pub(super) fn transform_box(lod: &ObjectLod, t: &Transform) -> (Vec3, Vec3) {
     let centre = t.translation + t.rotation * (t.scale * lod.centre);
     let r = Mat3::from_quat(t.rotation);
     let e = t.scale * lod.half;
-    let half = r.x_axis.abs() * e.x + r.y_axis.abs() * e.y + r.z_axis.abs() * e.z;
-    (centre, half.length())
+    (centre, r.x_axis.abs() * e.x + r.y_axis.abs() * e.y + r.z_axis.abs() * e.z)
 }
 
 pub(super) fn follow_bodies(
@@ -149,6 +156,7 @@ pub(super) struct SpawnAssets<'w> {
     light: Res<'w, GameLightAssets>,
     post: Option<Res<'w, crate::render::post::PostSettings>>,
     uploads: Option<ResMut<'w, crate::render::uploads::LevelUploads>>,
+    reserve: Option<Res<'w, super::placed::ScriptModelReserve>>,
 }
 
 pub(super) fn spawn_objects(mut commands: Commands, mut pending: ResMut<PendingObjects>, assets: SpawnAssets) {
@@ -164,7 +172,8 @@ pub(super) fn respawn_objects(
     assets: SpawnAssets,
 ) {
     let Some(loaded) = reloaded.0.take() else { return };
-    for slot in old.iter().flat_map(|o| &o.slots) {
+    let scripted = old.iter().flat_map(|o| o.scripted.models.iter().flatten().map(|m| &m.slot));
+    for slot in old.iter().flat_map(|o| &o.slots).chain(scripted) {
         for &(entity, _) in slot.entities.iter().flatten() {
             commands.entity(entity).despawn();
         }
@@ -173,7 +182,7 @@ pub(super) fn respawn_objects(
     commands.remove_resource::<ReloadedObjects>();
 }
 
-fn spawn(commands: &mut Commands, loaded: LoadedObjects, mut a: SpawnAssets) {
+fn spawn(commands: &mut Commands, mut loaded: LoadedObjects, mut a: SpawnAssets) {
     let source = loaded.source.clone();
     let stats = &loaded.stats;
     info!(
@@ -197,31 +206,9 @@ fn spawn(commands: &mut Commands, loaded: LoadedObjects, mut a: SpawnAssets) {
     for p in &stats.package_objects {
         info!("track objects: drawn from a package: {p}");
     }
-    let image_handles: Vec<Handle<Image>> = loaded.images.into_handles(&mut a.images);
-    let material_handles: Vec<MaterialHandle> = loaded
-        .materials
-        .iter()
-        .map(|m| m.add(&image_handles, &a.light, &mut a.materials, &mut a.foreground_materials))
-        .collect();
-    let blend: Vec<Option<Handle<ObjectMaterial>>> = loaded
-        .materials
-        .iter()
-        .map(|m| m.add_low(&image_handles, &a.light, &mut a.materials, true, a.post.is_some()))
-        .collect();
-    let low: Vec<Option<Handle<ObjectMaterial>>> =
-        loaded.materials.iter().map(|m| m.add_low(&image_handles, &a.light, &mut a.materials, false, false)).collect();
-    let opaque: Vec<Option<Handle<ObjectMaterial>>> = material_handles
-        .iter()
-        .map(|h| if let MaterialHandle::Object(m) = h { Some(m.clone()) } else { None })
-        .collect();
-    let mesh_handles: Vec<(Name, Handle<Mesh>)> = loaded
-        .meshes
-        .into_iter()
-        .map(|(label, mesh)| {
-            (Name::new(label), crate::render::uploads::add_mesh(a.uploads.as_deref_mut(), &mut a.meshes, mesh))
-        })
-        .collect();
-
+    let names = std::mem::take(&mut loaded.names);
+    let h = make_handles(&mut loaded, &mut a);
+    let (material_handles, opaque, low, blend, mesh_handles) = (h.materials, h.opaque, h.low, h.blend, h.meshes);
     let mut buffer = vec![[1.0, 1.0]];
     let mut slots = Vec::with_capacity(loaded.placements.len());
     let last = drawn_last(&loaded.placements);
@@ -234,26 +221,8 @@ fn spawn(commands: &mut Commands, loaded: LoadedObjects, mut a: SpawnAssets) {
         let slot = buffer.len();
         buffer.push([placement.unk[2].max(0.0), 1.0]);
         let tag = MeshTag::new(slot as u32);
-        let mut entities = Vec::with_capacity(lods.len());
-        for lod in lods {
-            let mut lod_entities = Vec::with_capacity(lod.len());
-            for &(mesh, material) in lod {
-                let (name, mesh) = (mesh_handles[mesh].0.clone(), Mesh3d(mesh_handles[mesh].1.clone()));
-                let id = match &material_handles[material] {
-                    MaterialHandle::Object(m) => commands
-                        .spawn((name, mesh, MeshMaterial3d(m.clone()), transform, tag.clone(), Visibility::Hidden))
-                        .id(),
-                    MaterialHandle::Foreground(m) => {
-                        commands.spawn((name, mesh, MeshMaterial3d(m.clone()), transform, Visibility::Hidden)).id()
-                    }
-                };
-                if last {
-                    commands.entity(id).insert(NoAutomaticBatching);
-                }
-                lod_entities.push((id, material));
-            }
-            entities.push(lod_entities);
-        }
+        let parts = Parts { meshes: &mesh_handles, materials: &material_handles };
+        let entities = spawn_entities(commands, lods, &parts, transform, tag, last);
         let (centre, radius) = placement_bounds(&loaded.lods[*object], placement);
         slots.push(PlacementSlot {
             centre,
@@ -279,6 +248,8 @@ fn spawn(commands: &mut Commands, loaded: LoadedObjects, mut a: SpawnAssets) {
     for (i, slot) in slots.iter().enumerate() {
         by_position.entry(slot.placement.position.map(f32::to_bits)).or_default().push(i);
     }
+    let scripted = super::placed::ScriptedRegion::new(buffer.len(), a.reserve.as_ref().map_or(0, |r| r.0));
+    buffer.resize(buffer.len() + scripted.models.len(), [1.0, 1.0]);
     let data = ShaderBuffer::new(placement_bytes(&buffer), RenderAssetUsages::default());
     if let Err(e) = a.buffers.insert(PLACEMENT_BUFFER.id(), data) {
         error!("placement buffer: {e}");
@@ -300,12 +271,95 @@ fn spawn(commands: &mut Commands, loaded: LoadedObjects, mut a: SpawnAssets) {
         logged,
         by_position,
         source,
+        names,
+        scripted,
+        looks: Default::default(),
     });
 }
 
-fn choose_lod(thresholds: &[f32], metric: f32) -> (Option<usize>, f32) {
-    let fade = thresholds.last().map_or(1.0, |&last| ((metric - last) * FADE_SLOPE).min(1.0));
-    (select_lod(thresholds, metric), fade)
+pub(super) struct Handles {
+    pub(super) materials: Vec<MaterialHandle>,
+    pub(super) opaque: Vec<Option<Handle<ObjectMaterial>>>,
+    pub(super) low: Vec<Option<Handle<ObjectMaterial>>>,
+    pub(super) blend: Vec<Option<Handle<ObjectMaterial>>>,
+    pub(super) meshes: Vec<(Name, Handle<Mesh>)>,
+}
+
+pub(super) fn make_handles(loaded: &mut LoadedObjects, a: &mut SpawnAssets) -> Handles {
+    let images = std::mem::replace(&mut loaded.images, crate::render::uploads::PartImages::Built(Vec::new()));
+    let image_handles: Vec<Handle<Image>> = images.into_handles(&mut a.images);
+    let materials: Vec<MaterialHandle> = loaded
+        .materials
+        .iter()
+        .map(|m| m.add(&image_handles, &a.light, &mut a.materials, &mut a.foreground_materials))
+        .collect();
+    let blend = loaded
+        .materials
+        .iter()
+        .map(|m| m.add_low(&image_handles, &a.light, &mut a.materials, true, a.post.is_some()))
+        .collect();
+    let low =
+        loaded.materials.iter().map(|m| m.add_low(&image_handles, &a.light, &mut a.materials, false, false)).collect();
+    let opaque =
+        materials.iter().map(|h| if let MaterialHandle::Object(m) = h { Some(m.clone()) } else { None }).collect();
+    let meshes = std::mem::take(&mut loaded.meshes)
+        .into_iter()
+        .map(|(label, mesh)| {
+            (Name::new(label), crate::render::uploads::add_mesh(a.uploads.as_deref_mut(), &mut a.meshes, mesh))
+        })
+        .collect();
+    Handles { materials, opaque, low, blend, meshes }
+}
+
+pub(super) struct Parts<'a> {
+    pub(super) meshes: &'a [(Name, Handle<Mesh>)],
+    pub(super) materials: &'a [MaterialHandle],
+}
+
+pub(super) fn spawn_entities(
+    commands: &mut Commands,
+    lods: &[Vec<(usize, usize)>],
+    parts: &Parts<'_>,
+    transform: Transform,
+    tag: MeshTag,
+    last: bool,
+) -> Vec<Vec<(Entity, usize)>> {
+    let mut entities = Vec::with_capacity(lods.len());
+    for lod in lods {
+        let mut lod_entities = Vec::with_capacity(lod.len());
+        for &(mesh, material) in lod {
+            let (name, mesh) = (parts.meshes[mesh].0.clone(), Mesh3d(parts.meshes[mesh].1.clone()));
+            let id = match &parts.materials[material] {
+                MaterialHandle::Object(m) => commands
+                    .spawn((name, mesh, MeshMaterial3d(m.clone()), transform, tag.clone(), Visibility::Hidden))
+                    .id(),
+                MaterialHandle::Foreground(m) => {
+                    commands.spawn((name, mesh, MeshMaterial3d(m.clone()), transform, Visibility::Hidden)).id()
+                }
+            };
+            if last {
+                commands.entity(id).insert(NoAutomaticBatching);
+            }
+            lod_entities.push((id, material));
+        }
+        entities.push(lod_entities);
+    }
+    entities
+}
+
+fn choose_lod(thresholds: &[f32], metric: f32, reach: f32) -> (Option<usize>, f32) {
+    // PORT(choice): the view distance reaches the placed objects: the view-0 size cull (0.002), the last threshold's
+    // test and the low-LOD fade take the metric scaled by V / 600 (V the slider's metres, 200–8000; exactly the game's
+    // at 600), so an object is drawn and fades in V / 600 times as far; the LOD among the nearer ones (the near
+    // picture and its triangles) and the 400 m technique split keep the game's metric, and the shadow cascades draw the
+    // LOD shown here with their own tests unscaled (their 400 m of shadows). Beyond the game's last-LOD range an object
+    // kept by the scaled test shows its last LOD. The console had one object reach: the metric r / (d·tan(min fov / 2))
+    // against fixed thresholds, at which the port's objects appear where Xenia's do (Broken Pass: 134 placements,
+    // median +0.5 % in distance).
+    let far = metric * reach;
+    let fade = thresholds.last().map_or(1.0, |&last| ((far - last) * FADE_SLOPE).min(1.0));
+    let kept = far > VIEW_SIZE_CULL && thresholds.iter().any(|&t| t <= far.max(0.0));
+    (if kept { select_lod(thresholds, metric).or(thresholds.len().checked_sub(1)) } else { None }, fade)
 }
 
 pub(crate) fn select_lod(thresholds: &[f32], metric: f32) -> Option<usize> {
@@ -357,6 +411,71 @@ fn fade_alpha(fade: f32) -> f32 {
     f32::from((fade * 1000.0) as i64 as u16) * 0.001
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct LodView {
+    eye: Vec3,
+    tan_min: f32,
+    forward: Vec3,
+    reach: f32,
+}
+
+pub(super) struct Materials<'a> {
+    pub(super) opaque: &'a [Option<Handle<ObjectMaterial>>],
+    pub(super) low: &'a [Option<Handle<ObjectMaterial>>],
+    pub(super) blend: &'a [Option<Handle<ObjectMaterial>>],
+}
+
+fn show_slot(
+    slot: &mut PlacementSlot,
+    object: &ObjectLod,
+    hidden: bool,
+    view: LodView,
+    mats: &Materials<'_>,
+    visibility: &mut Query<&mut Visibility>,
+    object_materials: &mut Query<&mut MeshMaterial3d<ObjectMaterial>>,
+) -> (Option<(usize, Draw)>, f32) {
+    let metric = size_metric(slot.centre, slot.radius, (view.eye, view.tan_min));
+    let (lod, fade) = choose_lod(&object.thresholds, metric, view.reach);
+    let lod = lod.filter(|&k| k < slot.entities.len() && !hidden);
+    let near_depth = (slot.centre - view.eye).dot(view.forward) - slot.radius;
+    let draw = match object.class {
+        ModelClass::Prelight if fade < 1.0 => Draw::Fading,
+        ModelClass::Prelight if near_depth >= SPLIT_DEPTH => Draw::LowLod,
+        _ => Draw::Base,
+    };
+    let state = lod.map(|k| (k, draw));
+    let alpha = if state.is_some_and(|(_, d)| d == Draw::Fading) { fade_alpha(fade) } else { 1.0 };
+    if state == slot.state {
+        return (state, alpha);
+    }
+    if let Some((k, _)) = slot.state {
+        for &(e, _) in &slot.entities[k] {
+            if let Ok(mut v) = visibility.get_mut(e) {
+                *v = Visibility::Hidden;
+            }
+        }
+    }
+    if let Some((k, draw)) = state {
+        for &(e, material) in &slot.entities[k] {
+            if let Ok(mut v) = visibility.get_mut(e) {
+                *v = Visibility::Inherited;
+            }
+            let handle = match draw {
+                Draw::Base => &mats.opaque[material],
+                Draw::LowLod => &mats.low[material],
+                Draw::Fading => &mats.blend[material],
+            };
+            if let (Some(handle), Ok(mut m)) = (handle, object_materials.get_mut(e))
+                && m.0 != *handle
+            {
+                m.0 = handle.clone();
+            }
+        }
+    }
+    slot.state = state;
+    (state, alpha)
+}
+
 pub(super) fn update_object_lods(
     lods: Option<ResMut<ObjectLods>>,
     cameras: Query<(&Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
@@ -364,27 +483,24 @@ pub(super) fn update_object_lods(
     mut object_materials: Query<&mut MeshMaterial3d<ObjectMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     time: Res<Time>,
+    distance: Option<Res<crate::render::terrain::ViewDistance>>,
 ) {
     let Some(mut lods) = lods else { return };
     let Some((camera, view)) = cameras.iter().find(|(c, _)| c.is_active) else { return };
     let Some((eye, tan_min)) = metric_view(camera, view) else { return };
-    let forward = view.forward().as_vec3();
+    let reach = distance.map_or(1.0, |d| d.object_reach());
+    let view = LodView { eye, tan_min, forward: view.forward().as_vec3(), reach };
     let lods = &mut *lods;
     let max_lods = lods.objects.iter().map(|o| o.thresholds.len()).max().unwrap_or(0);
     let mut counts = vec![0usize; max_lods + 3];
     let mut buffer_changed = false;
+    let mats = Materials { opaque: &lods.opaque, low: &lods.low, blend: &lods.blend };
     for (i, slot) in lods.slots.iter_mut().enumerate() {
-        let metric = size_metric(slot.centre, slot.radius, (eye, tan_min));
-        let object = &lods.objects[slot.object];
-        let (lod, fade) = choose_lod(&object.thresholds, metric);
-        let lod = lod.filter(|&k| k < slot.entities.len());
-        let near_depth = (slot.centre - eye).dot(forward) - slot.radius;
-        let draw = match object.class {
-            ModelClass::Prelight if fade < 1.0 => Draw::Fading,
-            ModelClass::Prelight if near_depth >= SPLIT_DEPTH => Draw::LowLod,
-            _ => Draw::Base,
-        };
-        let state = lod.map(|k| (k, draw));
+        let look = lods.looks.get(&i);
+        let hidden = look.is_some_and(|l| l.visible == Some(false));
+        let ao = look.and_then(|l| l.ao).unwrap_or(slot.placement.unk[2].max(0.0));
+        let (state, alpha) =
+            show_slot(slot, &lods.objects[slot.object], hidden, view, &mats, &mut visibility, &mut object_materials);
         match state {
             Some((k, draw)) => {
                 counts[k + 1] += 1;
@@ -393,39 +509,22 @@ pub(super) fn update_object_lods(
             }
             None => counts[0] += 1,
         }
-        let alpha = if state.is_some_and(|(_, d)| d == Draw::Fading) { fade_alpha(fade) } else { 1.0 };
-        if lods.buffer[i + 1][1] != alpha {
-            lods.buffer[i + 1][1] = alpha;
+        if lods.buffer[i + 1] != [ao, alpha] {
+            lods.buffer[i + 1] = [ao, alpha];
             buffer_changed = true;
         }
-        if state == slot.state {
-            continue;
+    }
+    let first = lods.scripted.first;
+    for (k, m) in lods.scripted.models.iter_mut().enumerate() {
+        let Some(m) = m.as_mut() else { continue };
+        let mats = Materials { opaque: &m.model.opaque, low: &m.model.low, blend: &m.model.blend };
+        let (_, alpha) =
+            show_slot(&mut m.slot, &m.model.lod, !m.shown, view, &mats, &mut visibility, &mut object_materials);
+        let at = first + k;
+        if lods.buffer[at] != [m.ao, alpha] {
+            lods.buffer[at] = [m.ao, alpha];
+            buffer_changed = true;
         }
-        if let Some((k, _)) = slot.state {
-            for &(e, _) in &slot.entities[k] {
-                if let Ok(mut v) = visibility.get_mut(e) {
-                    *v = Visibility::Hidden;
-                }
-            }
-        }
-        if let Some((k, draw)) = state {
-            for &(e, material) in &slot.entities[k] {
-                if let Ok(mut v) = visibility.get_mut(e) {
-                    *v = Visibility::Inherited;
-                }
-                let handle = match draw {
-                    Draw::Base => &lods.opaque[material],
-                    Draw::LowLod => &lods.low[material],
-                    Draw::Fading => &lods.blend[material],
-                };
-                if let (Some(handle), Ok(mut m)) = (handle, object_materials.get_mut(e))
-                    && m.0 != *handle
-                {
-                    m.0 = handle.clone();
-                }
-            }
-        }
-        slot.state = state;
     }
     if buffer_changed && let Some(mut b) = buffers.get_mut(&PLACEMENT_BUFFER) {
         b.clear();
@@ -453,16 +552,36 @@ mod tests {
     #[test]
     fn lod_choice_follows_0x82d474c8() {
         let t = [0.6, 0.4, 0.2, 0.02];
-        assert_eq!(choose_lod(&t, 0.7).0, Some(0));
-        assert_eq!(choose_lod(&t, 0.4).0, Some(1));
-        assert_eq!(choose_lod(&t, 0.03).0, Some(3));
-        assert_eq!(choose_lod(&t, 0.019).0, None);
-        assert_eq!(choose_lod(&[0.0], 0.0021).0, Some(0));
-        assert_eq!(choose_lod(&[0.0], 0.002).0, None);
-        assert_eq!(choose_lod(&t, 0.5).1, 1.0);
-        assert!((choose_lod(&t, 0.03).1 - 0.5).abs() < 1e-5);
+        assert_eq!(choose_lod(&t, 0.7, 1.0).0, Some(0));
+        assert_eq!(choose_lod(&t, 0.4, 1.0).0, Some(1));
+        assert_eq!(choose_lod(&t, 0.03, 1.0).0, Some(3));
+        assert_eq!(choose_lod(&t, 0.019, 1.0).0, None);
+        assert_eq!(choose_lod(&[0.0], 0.0021, 1.0).0, Some(0));
+        assert_eq!(choose_lod(&[0.0], 0.002, 1.0).0, None);
+        assert_eq!(choose_lod(&t, 0.5, 1.0).1, 1.0);
+        assert!((choose_lod(&t, 0.03, 1.0).1 - 0.5).abs() < 1e-5);
         assert_eq!(fade_alpha(0.5), 0.5);
         assert_eq!(fade_alpha(0.9999), 999.0 * 0.001);
+    }
+
+    #[test]
+    fn the_view_distance_scales_the_cull_and_the_fade_only() {
+        let t = [0.4, 0.2, 0.05];
+        for i in 0..2000 {
+            let m = i as f32 * 0.0005;
+            let game = (select_lod(&t, m), ((m - 0.05) * FADE_SLOPE).min(1.0));
+            assert_eq!(choose_lod(&t, m, 1.0), game, "metric {m}");
+        }
+        assert_eq!(choose_lod(&t, 0.03, 2.0).0, Some(2));
+        assert_eq!(choose_lod(&t, 0.0249, 2.0).0, None);
+        assert!((choose_lod(&t, 0.03, 2.0).1 - 0.5).abs() < 1e-5);
+        assert_eq!(choose_lod(&t, 0.3, 2.0).0, Some(1));
+        assert_eq!(choose_lod(&t, 0.5, 2.0).0, Some(0));
+        assert_eq!(choose_lod(&t, 0.09, 0.5).0, None);
+        assert_eq!(choose_lod(&t, 0.11, 0.5).0, Some(2));
+        assert_eq!(choose_lod(&[0.0], 0.0011, 2.0).0, Some(0));
+        assert_eq!(choose_lod(&[0.0], 0.001, 2.0).0, None);
+        assert_eq!(choose_lod(&t, f32::NAN, 2.0).0, None);
     }
 
     #[test]

@@ -74,6 +74,7 @@ impl Player {
             owner: lib.origin(movie).map(|_| movie).or(self.making_for),
         };
         let id = self.alloc(inst);
+        self.roots.assign(id, movie, false);
         self.levels.insert(level, id);
         self.run_frame(lib, id, 1);
         id

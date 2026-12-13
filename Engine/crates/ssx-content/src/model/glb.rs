@@ -23,6 +23,15 @@ pub fn layout(
     read: &mut dyn FnMut(u64, usize) -> Result<Vec<u8>, String>,
     max_json: u64,
 ) -> Result<Layout, String> {
+    layout_measured(size, read, max_json, &mut None)
+}
+
+fn layout_measured(
+    size: u64,
+    read: &mut dyn FnMut(u64, usize) -> Result<Vec<u8>, String>,
+    max_json: u64,
+    json_len: &mut Option<u64>,
+) -> Result<Layout, String> {
     let header = if size >= 12 { read(0, 12)? } else { Vec::new() };
     if header.len() < 12 || u32_at(&header, 0) != Some(MAGIC) {
         return Err("not a binary glTF (no \"glTF\" header)".into());
@@ -53,6 +62,7 @@ pub fn layout(
         };
         match kind {
             CHUNK_JSON if json.is_none() && bin.is_none() => {
+                *json_len = Some(len);
                 if len > max_json {
                     return Err(format!("the JSON chunk has {len} bytes; at most {max_json} are read"));
                 }
@@ -71,10 +81,14 @@ pub fn layout(
 }
 
 pub fn split(data: &[u8], max_json: u64) -> Result<Glb<'_>, String> {
+    split_measured(data, max_json, &mut None)
+}
+
+pub fn split_measured<'a>(data: &'a [u8], max_json: u64, json_len: &mut Option<u64>) -> Result<Glb<'a>, String> {
     let mut read = |at: u64, len: usize| -> Result<Vec<u8>, String> {
         Ok(data.get(at as usize..at as usize + len).map(<[u8]>::to_vec).unwrap_or_default())
     };
-    let l = layout(data.len() as u64, &mut read, max_json)?;
+    let l = layout_measured(data.len() as u64, &mut read, max_json, json_len)?;
     let slice = |r: &std::ops::Range<u64>| &data[r.start as usize..r.end as usize];
     Ok(Glb { json: slice(&l.json), bin: l.bin.as_ref().map(slice) })
 }

@@ -35,15 +35,19 @@ pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 
 pub struct TerrainMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "terrain.wesl");
+    embedded_asset!(app, "terrain_prepass.wesl");
+    embedded_asset!(app, "terrain_normal.wesl");
+    embedded_asset!(app, "proxy.wesl");
+    embedded_asset!(app, "proxy_vertex.wesl");
+    bevy::shader::load_shader_library!(app, "terrain_gbuffer.wesl");
+    bevy::shader::load_shader_library!(app, "terrain_ripple.wesl");
+}
+
 impl Plugin for TerrainMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "terrain.wesl");
-        embedded_asset!(app, "terrain_prepass.wesl");
-        embedded_asset!(app, "terrain_normal.wesl");
-        embedded_asset!(app, "proxy.wesl");
-        embedded_asset!(app, "proxy_vertex.wesl");
-        bevy::shader::load_shader_library!(app, "terrain_gbuffer.wesl");
-        bevy::shader::load_shader_library!(app, "terrain_ripple.wesl");
+        embed_shaders(app);
         app.add_plugins((
             GameLightingPlugin,
             MaterialPlugin::<TerrainMaterial>::default(),
@@ -51,8 +55,8 @@ impl Plugin for TerrainMaterialPlugin {
             ObjectMaterialPlugin,
             CharacterMaterialPlugin,
         ))
-        .add_systems(Update, toggle_fades)
-        .add_systems(PostUpdate, terrain_ripple);
+        .add_systems(PostUpdate, terrain_ripple)
+        .add_systems(Update, crate::render::hooks::runtime::follow_hooks::<TerrainMaterial>);
     }
 
     fn finish(&self, app: &mut App) {
@@ -105,7 +109,7 @@ fn terrain_ripple(
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct TerrainFades(pub bool);
 
-fn toggle_fades(
+pub(crate) fn toggle_fades(
     keys: Res<ButtonInput<KeyCode>>,
     fades: Option<ResMut<TerrainFades>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
@@ -162,17 +166,44 @@ pub struct TerrainExtension {
     pub ripple: TerrainRippleUniform,
     pub shadow_pass: ShadowPassKey,
     pub simple: bool,
+    pub hook: Option<u64>,
+    pub hook_wanted: Option<(u64, String)>,
+    pub hook_epoch: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TerrainKey {
     shadow_pass: ShadowPassKey,
     simple: bool,
+    hook: Option<u64>,
+    hook_epoch: u64,
 }
 
 impl From<&TerrainExtension> for TerrainKey {
     fn from(e: &TerrainExtension) -> Self {
-        TerrainKey { shadow_pass: e.shadow_pass, simple: e.simple }
+        TerrainKey { shadow_pass: e.shadow_pass, simple: e.simple, hook: e.hook, hook_epoch: e.hook_epoch }
+    }
+}
+
+const HOOK_ENTRIES: crate::render::hooks::runtime::PipelineEntries = crate::render::hooks::runtime::PipelineEntries {
+    fragment: "render/terrain/terrain.wesl",
+    vertex: None,
+    prepass_vertex: None,
+    prepass_fragment: "render/terrain/terrain_normal.wesl",
+};
+
+impl crate::render::hooks::runtime::HookedMaterial for TerrainMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.extension.hook_wanted.as_ref()
+    }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.extension.hook, self.extension.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.extension.hook = hook;
+        self.extension.hook_epoch = epoch;
     }
 }
 
@@ -224,6 +255,9 @@ impl MaterialExtension for TerrainExtension {
             && let Some(fragment) = descriptor.fragment.as_mut()
         {
             fragment.shader_defs.push("SSX_TERRAIN_SIMPLE".into());
+        }
+        if let Some(hash) = key.bind_group_data.hook {
+            crate::render::hooks::runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
         }
         Ok(())
     }
@@ -291,8 +325,15 @@ fn terrain_samplers() -> anyhow::Result<[crate::render::fx_states::SamplerStates
 }
 
 pub struct PreparedLooks {
-    looks: Vec<(TerrainParams, LookImages)>,
+    looks: Vec<PreparedLook>,
+    hook_problems: Vec<String>,
     images: crate::render::uploads::PartImages,
+}
+
+struct PreparedLook {
+    params: TerrainParams,
+    images: LookImages,
+    hook: Option<(u64, String)>,
 }
 
 struct LookImages {
@@ -364,9 +405,10 @@ impl PreparedLooks {
             };
             let mut params = TerrainParams::from_look(look, true);
             params.reflect.z = scatter_s.lod_bias;
-            out.push((params, ids));
+            out.push(PreparedLook { params, images: ids, hook: look.hook.clone() });
         }
-        Ok(PreparedLooks { looks: out, images: crate::render::uploads::PartImages::Built(images) })
+        let hook_problems = looks.iter().filter_map(|l| l.hook_problem.clone()).collect();
+        Ok(PreparedLooks { looks: out, hook_problems, images: crate::render::uploads::PartImages::Built(images) })
     }
 
     pub fn queue_textures(&mut self, uploads: &mut crate::render::uploads::LevelUploads, images: &mut Assets<Image>) {
@@ -380,34 +422,48 @@ impl PreparedLooks {
         tracks: &SnowTrackTextures,
     ) -> Vec<[TerrainMaterial; SIMPLE_SET + 1]> {
         let handles = self.images.into_handles(images);
+        for p in &self.hook_problems {
+            warn!("terrain: {p}");
+        }
         let shadow_pass = shadow_pass();
         self.looks
             .into_iter()
-            .map(|(params, LookImages { diffuse, normal, snow, scatter, sparkle })| {
-                std::array::from_fn(|group| TerrainMaterial {
-                    base: StandardMaterial { base_color: Color::WHITE, ..default() },
-                    extension: TerrainExtension {
-                        params: TerrainParams { snow_fall: params.snow_fall.with_w(group as f32), ..params },
-                        rock_diffuse_1: handles[diffuse[0]].clone(),
-                        rock_normal_1: handles[normal[0]].clone(),
-                        rock_diffuse_2: handles[diffuse[1]].clone(),
-                        rock_normal_2: handles[normal[1]].clone(),
-                        snow_normal: handles[snow].clone(),
-                        scatter_normal: handles[scatter].clone(),
-                        light: light.uniform,
-                        local_lights: crate::render::lighting::local::LOCAL_LIGHT_BUFFER,
-                        local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
-                        reflect_cube: light.reflect_cube.clone(),
-                        sparkle_normal: handles[sparkle].clone(),
-                        tracks: tracks.params,
-                        track_lookup: tracks.lookup.clone(),
-                        track_tiles: tracks.tiles.clone(),
-                        ripple: TerrainRippleUniform::default(),
-                        shadow_pass,
-                        simple: group == SIMPLE_SET,
-                    },
-                })
-            })
+            .map(
+                |PreparedLook {
+                     params,
+                     images: LookImages { diffuse, normal, snow, scatter, sparkle },
+                     hook: hook_wanted,
+                 }| {
+                    let hook = hook_wanted.as_ref().and_then(|(h, key)| crate::render::hooks::runtime::drawn(*h, key));
+                    let hook_epoch = hook.map_or(0, crate::render::hooks::runtime::epoch);
+                    std::array::from_fn(|group| TerrainMaterial {
+                        base: StandardMaterial { base_color: Color::WHITE, ..default() },
+                        extension: TerrainExtension {
+                            params: TerrainParams { snow_fall: params.snow_fall.with_w(group as f32), ..params },
+                            rock_diffuse_1: handles[diffuse[0]].clone(),
+                            rock_normal_1: handles[normal[0]].clone(),
+                            rock_diffuse_2: handles[diffuse[1]].clone(),
+                            rock_normal_2: handles[normal[1]].clone(),
+                            snow_normal: handles[snow].clone(),
+                            scatter_normal: handles[scatter].clone(),
+                            light: light.uniform,
+                            local_lights: crate::render::lighting::local::LOCAL_LIGHT_BUFFER,
+                            local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
+                            reflect_cube: light.reflect_cube.clone(),
+                            sparkle_normal: handles[sparkle].clone(),
+                            tracks: tracks.params,
+                            track_lookup: tracks.lookup.clone(),
+                            track_tiles: tracks.tiles.clone(),
+                            ripple: TerrainRippleUniform::default(),
+                            shadow_pass,
+                            simple: group == SIMPLE_SET,
+                            hook,
+                            hook_wanted: hook_wanted.clone(),
+                            hook_epoch,
+                        },
+                    })
+                },
+            )
             .collect()
     }
 }

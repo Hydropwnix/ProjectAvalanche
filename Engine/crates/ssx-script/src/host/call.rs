@@ -258,6 +258,10 @@ pub struct Dispatch<'a> {
 }
 
 pub fn dispatch(shared: &Arc<HostShared>, d: &Dispatch) -> Result<bool, String> {
+    dispatch_from(shared, d, 1)
+}
+
+pub fn dispatch_from(shared: &Arc<HostShared>, d: &Dispatch, api: u32) -> Result<bool, String> {
     let ids = {
         let mut w = shared.lock();
         let max = shared.limits.event_depth;
@@ -284,7 +288,7 @@ pub fn dispatch(shared: &Arc<HostShared>, d: &Dispatch) -> Result<bool, String> 
             let w = shared.lock();
             w.events
                 .handler(id)
-                .filter(|h| w.running(&h.package).is_some())
+                .filter(|h| w.running(&h.package).is_some_and(|p| p.api >= api))
                 .map(|h| (h.package.clone(), h.callback.key.clone(), h.callback.at.clone(), h.element))
         };
         let Some((package, key, at, this)) = found else { continue };

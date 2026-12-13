@@ -11,6 +11,10 @@ fn hostile_ids_are_refused() {
     assert!(base_id("ssx:character/elise").is_err());
     assert_eq!(image_ref("boards", "boards:generated/design").unwrap(), ImageRef::Generated("design".into()));
     assert!(matches!(image_ref("boards", "boards:user/image/pic").unwrap(), ImageRef::User(_)));
+    let ImageRef::User(still) = image_ref("boards", "boards:user/movie/clip").unwrap() else {
+        panic!("not a user file")
+    };
+    assert_eq!(still.kind(), ssx_content::user::FileKind::Movie, "a movie's first picture");
     assert!(matches!(image_ref("boards", "boards:texture/neon").unwrap(), ImageRef::Content(_)));
     for bad in ["other:generated/design", "boards:user/audio/song", "boards:view/1", "boards:model/x", "ssx:texture/a"]
     {
@@ -32,9 +36,14 @@ fn counts_and_ranges_are_held() {
     for bad in [vec![(37, 1)], vec![(-1, 1)], vec![(0, 0)], vec![(0, 256)], vec![(0, 1), (0, 2)], vec![(0, 1); 7]] {
         assert!(stats_ok(&bad).is_err(), "{bad:?}");
     }
-    let r = |kind| RestockRequest { kind, rarity: 4, level: None, slot: None, rider: None };
+    let r = |kind| RestockRequest { kind, rarity: 4, level: None, slot: None, rider: None, base: None, stats: None };
     assert!(restock_ok(&vec![r(1); RESTOCK_PER_KIND]).is_ok());
     assert!(restock_ok(&vec![r(1); RESTOCK_PER_KIND + 1]).is_err());
+    let base = Some(base_id("ssx:board/board_zoe_default").unwrap());
+    let design = RestockRequest { base: base.clone(), stats: Some(vec![(1, 60)]), ..r(1) };
+    assert!(restock_ok(&[r(1), design.clone(), RestockRequest { stats: None, ..design }]).is_ok());
+    let loose = RestockRequest { stats: Some(vec![(1, 60)]), ..r(1) };
+    assert!(restock_ok(&[r(1), loose]).unwrap_err().starts_with("requests[2]: stats are given with a base"));
 }
 
 #[test]

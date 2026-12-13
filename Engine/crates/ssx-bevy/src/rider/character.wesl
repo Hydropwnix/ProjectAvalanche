@@ -18,6 +18,8 @@ import package::rider::hook_types::{SurfaceIn, Surface};
 import bevy_pbr::render::{mesh_view_bindings::globals, pbr_bindings};
 @if(SSX_HOOK_SURFACE)
 import package::rider::character_normal::{look, part_mask, base_surface, look_slot};
+@if(SSX_HOOK_SURFACE)
+import package::render::hooks::guard;
 
 @if(SSX_LOCAL_LIGHTS)
 var<private> light: gl::GameLight;
@@ -43,6 +45,21 @@ fn player_shadow_test(frag_coord: vec2<f32>) -> f32 {
 fn hook_glow(s: Surface, mask: f32, albedo: vec3<f32>) -> vec3<f32> {
     let g = s.glow.rgb * mask * s.glow_mult;
     return select(g, g * albedo, s.glow.a > 0.5);
+}
+
+@if(SSX_HOOK_SURFACE)
+fn kept_surface(game: Surface, hook: Surface, glm: f32) -> Surface {
+    return Surface(
+        guard::texel4(game.base_color, hook.base_color),
+        guard::texel2(game.normal_xy, hook.normal_xy),
+        guard::texel3(game.specular, hook.specular),
+        guard::kept(game.specular_intensity, hook.specular_intensity, 0.0, guard::SPECULAR_INTENSITY_MAX),
+        guard::eccentricity(game.eccentricity, hook.eccentricity),
+        guard::kept(game.rim, hook.rim, 0.0, guard::RIM_MAX),
+        vec4(guard::kept3(game.glow.rgb, hook.glow.rgb, 0.0, guard::GLOW_MAX), guard::texel(game.glow.a, hook.glow.a)),
+        guard::texel(game.glow_mult, hook.glow_mult),
+        guard::emission(game.emission, hook.emission, glm),
+    );
 }
 
 @fragment
@@ -83,11 +100,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(SSX_HOOK_SURFACE && VERTEX_UVS_B)
     hook_uv_b = in.uv_b;
 @if(SSX_HOOK_SURFACE)
-    let hooked = hook::surface(
+    let base = base_surface(effect, pbr_input.material.base_color, tex_n, s);
+@if(SSX_HOOK_SURFACE)
+    let hooked = kept_surface(base, hook::surface(
         SurfaceIn(
             hook_uv, hook_uv_b, p, normalize(in.world_normal), gl::to_eye(p), globals.time, look_slot(), effect,
         ),
-        base_surface(effect, pbr_input.material.base_color, tex_n, s),
+        base,
         look,
         pbr_bindings::base_color_texture,
         pbr_bindings::base_color_sampler,
@@ -95,7 +114,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         specular_map,
         part_mask,
         character_sampler,
-    );
+    ), light.misc.y);
 @if(SSX_HOOK_SURFACE) {
     pbr_input.material.base_color = hooked.base_color;
     tex_n = hooked.normal_xy;

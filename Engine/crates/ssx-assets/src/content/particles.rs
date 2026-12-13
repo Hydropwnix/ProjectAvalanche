@@ -104,6 +104,9 @@ impl Source for DiscParticles {
 impl GameContent {
     pub fn particle_system(&self, stored: &str) -> Result<Arc<ParticleSystem>> {
         if let Ok(id) = stored.parse::<ContentId>() {
+            if id.namespace() == BASE_NAMESPACE && !self.packages_provide(Kind::Particles) {
+                return self.disc_particle_system(&id);
+            }
             return self.particle_system_by_id(&id);
         }
         let disc = || -> Result<Arc<ParticleSystem>> {
@@ -129,6 +132,18 @@ impl GameContent {
                 disc()
             }
         }
+    }
+
+    pub fn disc_particle_ids(&self) -> Vec<ContentId> {
+        self.particles_index().map(|p| p.files.keys().cloned().collect()).unwrap_or_default()
+    }
+
+    fn disc_particle_system(&self, id: &ContentId) -> Result<Arc<ParticleSystem>> {
+        let index =
+            self.particles_index().ok_or_else(|| anyhow::anyhow!("the disc's particle systems are not indexed"))?;
+        let path = index.file(id).ok_or_else(|| anyhow::anyhow!("{id}: no particle system of the disc"))?;
+        let data = std::fs::read(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+        Ok(Arc::new(ParticleSystem::parse(&data).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?))
     }
 
     fn particle_system_by_id(&self, id: &ContentId) -> Result<Arc<ParticleSystem>> {

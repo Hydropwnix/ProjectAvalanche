@@ -1,5 +1,11 @@
 import package::render::post::post_common::LUMA;
 import package::particles::render::particle_globals::Globals;
+@if(SSX_HOOK_SURFACE)
+import super::hook;
+@if(SSX_HOOK_SURFACE)
+import package::particles::render::hook_types;
+@if(SSX_HOOK_SURFACE)
+import package::render::hooks::guard;
 
 struct Draw {
     world: mat4x4<f32>,
@@ -380,168 +386,283 @@ fn apply_fog(c: vec3<f32>, fog: vec4<f32>) -> vec3<f32> {
     return mix(grey, fog.rgb, fog.a);
 }
 
-@fragment
-fn fs_spray(in: VsOut) -> @location(0) vec4<f32> {
-    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+fn tested(c: vec4<f32>) -> vec4<f32> {
+    if c.a <= 1.0 / 255.0 {
+        discard;
+    }
+    return c;
+}
+
+@if(SSX_HOOK_SURFACE)
+fn hooked(in: VsOut, technique: u32, texel: vec4<f32>) -> hook_types::Surface {
+    let input = hook_types::SurfaceIn(in.uvt.xy, in.uvt.z, technique, g.clock.x);
+    let h = hook::surface(input, hook_types::Surface(texel, in.color), tex, tex_sampler);
+    return hook_types::Surface(guard::texel4(texel, h.texel), guard::kept_finite4(in.color, h.color));
+}
+
+@if(SSX_HOOK_SURFACE)
+fn alpha_kept(game: vec4<f32>, hook: vec4<f32>) -> vec4<f32> {
+    return alpha_cover(game, guard::texel4(game, hook));
+}
+
+@if(SSX_HOOK_SURFACE)
+fn additive_kept(game: vec4<f32>, hook: vec4<f32>) -> vec4<f32> {
+    return additive_cover(game, guard::texel4(game, hook));
+}
+
+fn alpha_cover(game: vec4<f32>, hook: vec4<f32>) -> vec4<f32> {
+    return vec4(hook.rgb, select(game.a, hook.a, hook.a > game.a));
+}
+
+fn additive_cover(game: vec4<f32>, hook: vec4<f32>) -> vec4<f32> {
+    return select(game, hook, hook > game);
+}
+
+fn spray(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
     let dz = scene_dz(in.screen.xy, in.screen.z);
     let size = in.screen.w;
     let soft = saturate(d.feather.x * dz / size - d.feather.y);
     let contact = saturate(d.feather.z * dz / size - d.feather.w + 1.0 / size);
     let k = texel.y * in.ao_shadow.w * contact;
-    var c = (mix(g.ramp1.rgb, g.ramp0.rgb, k) * g.ramp0.w + in.light.rgb) * in.color.rgb * in.ao_shadow.rgb;
+    var c = (mix(g.ramp1.rgb, g.ramp0.rgb, k) * g.ramp0.w + in.light.rgb) * color.rgb * in.ao_shadow.rgb;
     c = apply_fog(c, in.fog);
-    let a = in.color.a * texel.w * soft;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
+    let a = color.a * texel.w * soft;
+    return vec4(sqrt(max(c, vec3(0.0))), a);
+}
+
+@fragment
+fn fs_spray(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = spray(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 0u, texel);
+    out = alpha_kept(out, spray(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn avalanche(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let dz = scene_dz(in.screen.xy, in.screen.z);
+    let size = in.screen.w;
+    let soft = saturate(d.feather.x * dz / size - d.feather.y);
+    let contact = saturate(d.feather.z * dz / size - d.feather.w + 1.0 / size);
+    let k = texel.y * in.ao_shadow.w * contact;
+    let c = mix(g.ramp1.rgb, g.ramp0.rgb, k) * g.ramp0.w * color.rgb * in.ao_shadow.rgb;
+    let a = color.a * texel.w * soft;
     return vec4(sqrt(max(c, vec3(0.0))), a);
 }
 
 @fragment
 fn fs_avalanche(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
-    let dz = scene_dz(in.screen.xy, in.screen.z);
-    let size = in.screen.w;
-    let soft = saturate(d.feather.x * dz / size - d.feather.y);
-    let contact = saturate(d.feather.z * dz / size - d.feather.w + 1.0 / size);
-    let k = texel.y * in.ao_shadow.w * contact;
-    let c = mix(g.ramp1.rgb, g.ramp0.rgb, k) * g.ramp0.w * in.color.rgb * in.ao_shadow.rgb;
-    let a = in.color.a * texel.w * soft;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
-    return vec4(sqrt(max(c, vec3(0.0))), a);
+    var out = avalanche(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 8u, texel);
+    out = alpha_kept(out, avalanche(in, h.texel, h.color));
+}
+    return tested(out);
 }
 
-@fragment
-fn fs_additive(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0) * in.color;
+fn additive(texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let c = texel * color;
     let a = max(c.r, max(c.g, c.b));
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
     return vec4(c.rgb * c.a, a);
 }
 
 @fragment
-fn fs_zfeather_additive(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0) * in.color;
+fn fs_additive(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = additive(texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 1u, texel);
+    out = additive_kept(out, additive(h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn zfeather_additive(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let c = texel * color;
     let soft = saturate(scene_dz(in.screen.xy, in.screen.z) * d.feather.x - d.feather.y);
     let a = max(c.r, max(c.g, c.b));
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
     return vec4(c.rgb * c.a * soft, a);
 }
 
 @fragment
-fn fs_zfeather_alpha(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0) * in.color;
+fn fs_zfeather_additive(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = zfeather_additive(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 12u, texel);
+    out = additive_kept(out, zfeather_additive(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn zfeather_alpha(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let c = texel * color;
     let soft = saturate(scene_dz(in.screen.xy, in.screen.z) * d.feather.x - d.feather.y);
     let a = c.a * soft;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
     return vec4(sqrt(max(c.rgb, vec3(0.0))), a);
+}
+
+@fragment
+fn fs_zfeather_alpha(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = zfeather_alpha(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 13u, texel);
+    out = alpha_kept(out, zfeather_alpha(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn lynx_alpha(texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let a = texel.a * color.a;
+    return vec4(sqrt(max(texel.rgb * color.rgb, vec3(0.0))), a);
 }
 
 @fragment
 fn fs_lynx_alpha(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
-    let a = texel.a * in.color.a;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
-    return vec4(sqrt(max(texel.rgb * in.color.rgb, vec3(0.0))), a);
+    var out = lynx_alpha(texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 2u, texel);
+    out = alpha_kept(out, lynx_alpha(h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn snow_ramp(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let soft = saturate(d.feather.x * scene_dz(in.screen.xy, in.screen.z) - d.feather.y);
+    var c = mix(g.ramp1.rgb, g.ramp0.rgb, texel.y) * g.ramp0.w * color.rgb * in.ao_shadow.rgb;
+    c = apply_fog(c, in.fog);
+    let a = texel.a * color.a * soft;
+    return vec4(sqrt(max(c, vec3(0.0))), a);
 }
 
 @fragment
 fn fs_snow_ramp(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = snow_ramp(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 3u, texel);
+    out = alpha_kept(out, snow_ramp(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn snow_alpha(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
     let soft = saturate(d.feather.x * scene_dz(in.screen.xy, in.screen.z) - d.feather.y);
-    var c = mix(g.ramp1.rgb, g.ramp0.rgb, texel.y) * g.ramp0.w * in.color.rgb * in.ao_shadow.rgb;
-    c = apply_fog(c, in.fog);
-    let a = texel.a * in.color.a * soft;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
+    let c = apply_fog(texel.rgb * color.rgb, in.fog);
+    let a = texel.a * color.a * soft;
     return vec4(sqrt(max(c, vec3(0.0))), a);
 }
 
 @fragment
 fn fs_snow_alpha(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
-    let soft = saturate(d.feather.x * scene_dz(in.screen.xy, in.screen.z) - d.feather.y);
-    let c = apply_fog(texel.rgb * in.color.rgb, in.fog);
-    let a = texel.a * in.color.a * soft;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
+    var out = snow_alpha(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 4u, texel);
+    out = alpha_kept(out, snow_alpha(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn instance_ramp(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let ndc = in.clip_pos.xyz / in.clip_pos.w;
+    let s = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+    let soft = saturate(d.feather.x * scene_dz(s, ndc.z) - d.feather.y);
+    let zp = view_z(ndc.z);
+    let near = saturate((-d.fade.y - zp) / (d.fade.x - d.fade.y));
+    var c = mix(g.ramp1.rgb, g.ramp0.rgb, texel.y) * g.ramp0.w * color.rgb * in.ao_shadow.rgb;
+    c = apply_fog(c, in.fog);
+    let a = color.a * texel.a * soft * near;
     return vec4(sqrt(max(c, vec3(0.0))), a);
 }
 
 @fragment
 fn fs_instance_ramp(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
-    let ndc = in.clip_pos.xyz / in.clip_pos.w;
-    let s = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
-    let soft = saturate(d.feather.x * scene_dz(s, ndc.z) - d.feather.y);
-    let zp = view_z(ndc.z);
-    let near = saturate((-d.fade.y - zp) / (d.fade.x - d.fade.y));
-    var c = mix(g.ramp1.rgb, g.ramp0.rgb, texel.y) * g.ramp0.w * in.color.rgb * in.ao_shadow.rgb;
-    c = apply_fog(c, in.fog);
-    let a = in.color.a * texel.a * soft * near;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
+    var out = instance_ramp(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 5u, texel);
+    out = alpha_kept(out, instance_ramp(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn snowfall(texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let c = texel.rgb * g.ramp0.rgb * g.ramp0.w * color.rgb;
+    let a = texel.a * color.a;
     return vec4(sqrt(max(c, vec3(0.0))), a);
 }
 
 @fragment
 fn fs_snowfall(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
-    let c = texel.rgb * g.ramp0.rgb * g.ramp0.w * in.color.rgb;
-    let a = texel.a * in.color.a;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
-    return vec4(sqrt(max(c, vec3(0.0))), a);
+    var out = snowfall(texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 6u, texel);
+    out = alpha_kept(out, snowfall(h.texel, h.color));
+}
+    return tested(out);
 }
 
-@fragment
-fn fs_ribbon(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0) * in.color;
+fn ribbon(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let c = texel * color;
     let soft = saturate(scene_dz(in.screen.xy, in.screen.z) * d.feather.x - d.feather.y);
     let a = max(c.r, max(c.g, c.b));
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
     return vec4(c.rgb * c.a * soft, a);
 }
 
 @fragment
-fn fs_ribbon_alpha(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0) * in.color;
+fn fs_ribbon(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = ribbon(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 7u, texel);
+    out = additive_kept(out, ribbon(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn ribbon_alpha(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let c = texel * color;
     let soft = saturate(scene_dz(in.screen.xy, in.screen.z) * d.feather.x - d.feather.y);
     let a = c.a * soft;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
     return vec4(sqrt(max(c.rgb, vec3(0.0))), a);
+}
+
+@fragment
+fn fs_ribbon_alpha(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = ribbon_alpha(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 10u, texel);
+    out = alpha_kept(out, ribbon_alpha(in, h.texel, h.color));
+}
+    return tested(out);
+}
+
+fn spray_ramp(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let soft = saturate(d.feather.x * scene_dz(in.screen.xy, in.screen.z) - d.feather.y);
+    let k = texel.y * in.ao_shadow.w;
+    var c = (mix(g.ramp1.rgb, g.ramp0.rgb, k) * g.ramp0.w + in.light.rgb) * color.rgb * in.ao_shadow.rgb;
+    c = apply_fog(c, in.fog);
+    let a = color.a * texel.w * soft;
+    return vec4(sqrt(max(c, vec3(0.0))), a);
 }
 
 @fragment
 fn fs_spray_ramp(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
-    let soft = saturate(d.feather.x * scene_dz(in.screen.xy, in.screen.z) - d.feather.y);
-    let k = texel.y * in.ao_shadow.w;
-    var c = (mix(g.ramp1.rgb, g.ramp0.rgb, k) * g.ramp0.w + in.light.rgb) * in.color.rgb * in.ao_shadow.rgb;
-    c = apply_fog(c, in.fog);
-    let a = in.color.a * texel.w * soft;
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
-    return vec4(sqrt(max(c, vec3(0.0))), a);
+    var out = spray_ramp(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 9u, texel);
+    out = alpha_kept(out, spray_ramp(in, h.texel, h.color));
+}
+    return tested(out);
 }
 
 fn glare_acos(a: f32) -> f32 {
@@ -619,16 +740,23 @@ fn vs_glare(@builtin(vertex_index) vi: u32) -> VsOut {
     return out;
 }
 
-@fragment
-fn fs_glare(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0) * in.color;
+fn glare(in: VsOut, texel: vec4<f32>, color: vec4<f32>) -> vec4<f32> {
+    let c = texel * color;
     let size = bin_size();
     let px = clamp(vec2<i32>(in.screen.xy * size), vec2(0), vec2<i32>(size) - 1);
     let scene = textureLoad(particle_depth, px, 0).x;
     let vis = select(0.0, 1.0, -view_z(scene) >= in.screen.z);
     let a = max(c.r, max(c.g, c.b));
-    if a <= 1.0 / 255.0 {
-        discard;
-    }
     return vec4(c.rgb * c.a * vis, a);
+}
+
+@fragment
+fn fs_glare(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleBias(tex, tex_sampler, in.uvt.xy, -1.0);
+    var out = glare(in, texel, in.color);
+@if(SSX_HOOK_SURFACE) {
+    let h = hooked(in, 11u, texel);
+    out = additive_kept(out, glare(in, h.texel, h.color));
+}
+    return tested(out);
 }

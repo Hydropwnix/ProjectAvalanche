@@ -142,3 +142,42 @@ fn an_added_event_never_has_a_disc_events_id() {
     c.extend(added_event_rows(&id, (&drop, &riv), (&fields, &fields), &layer).unwrap());
     assert_ne!(SimContentId::of(&c).unwrap(), ia);
 }
+
+#[test]
+fn an_added_events_start_and_lighting_are_simulation_and_its_seams_view() {
+    let fields = vec![field("UI_DropType", Class::Simulation)];
+    let drop: toml::Table = "UI_DropType = 0".parse().unwrap();
+    let event: toml::Table = "UI_DropType = 0\nlighting = \"ssx:lighting/rockies_day_lighting\"\nseams = false\n\
+        [start]\nposition = [0.0, 1.0, 0.0]\nheading = [0.0, 0.0, 1.0]"
+        .parse()
+        .unwrap();
+    let layer = |id: &ContentId| format!("{} (package)", id.namespace());
+    let id = ContentId::new("pkg-a", Kind::Event, "test_scene").unwrap();
+    let rows_of = |event: &toml::Table| {
+        let mut rows = file_rows();
+        rows.extend(added_event_rows(&id, (&drop, event), (&fields, &fields), &layer).unwrap());
+        rows
+    };
+    let of = |event: &toml::Table| SimContentId::of(&rows_of(event)).unwrap();
+    let sim_row = |event: &toml::Table| {
+        rows_of(event).into_iter().find(|r| r.id == "pkg-a:event/test_scene" && r.class == "simulation").unwrap().hash
+    };
+    let base = of(&event);
+    let with = |key: &str, text: &str| {
+        let mut e = event.clone();
+        e.insert(key.into(), format!("x = {text}").parse::<toml::Table>().unwrap()["x"].clone());
+        of(&e)
+    };
+    assert_ne!(with("start", "{ position = [0.0, 1.5, 0.0], heading = [0.0, 0.0, 1.0] }"), base);
+    assert_ne!(with("start", "{ position = [0.0, 1.0, 0.0], heading = [1.0, 0.0, 0.0] }"), base);
+    assert_ne!(with("lighting", "\"ssx:lighting/default_lighting\""), base);
+    assert!(!rows_of(&event).iter().any(|r| r.class == "view"));
+    let mut without = event.clone();
+    without.remove("seams");
+    assert_eq!(of(&without), base);
+    let mut closed = event.clone();
+    closed.insert("seams".into(), toml::Value::Boolean(true));
+    assert_eq!(sim_row(&closed), sim_row(&event));
+    assert!(rows_of(&closed).iter().any(|r| r.id == "pkg-a:event/test_scene" && r.class == "view"));
+    assert_ne!(of(&closed), base);
+}

@@ -387,11 +387,11 @@ impl Library {
         }
     }
 
-    pub fn text_image(&self, movie: MovieId, src: &str, live: impl Fn(MovieId) -> bool) -> Option<BitmapDef> {
+    pub fn text_image(&self, movie: MovieId, src: &str, roots: &[MovieId]) -> Option<BitmapDef> {
         if let Some(key) = self.text_image_key(movie, src) {
             return self.text_images.get(&key).copied().flatten();
         }
-        let r = self.export(movie, src).or_else(|| self.export_from_importers(movie, src, live))?;
+        let r = self.export(movie, src).or_else(|| self.export_from_importers(movie, src, roots))?;
         match self.resolve(r)? {
             (_, Character::Bitmap(b)) => Some(*b),
             _ => None,
@@ -593,18 +593,13 @@ impl Library {
         self.resolve(CharRef { movie, id: *id }).map(|(r, _)| r)
     }
 
-    // TODO(guess): the root's definition list (+0x3C) is walked in the library's order, newest first (only that order lets the main menu's `ListMenu` find the `CellWrapper`, as the console does); the list itself puts a movie at its head when a sprite loaded separately first holds it (0x82689BC0) and drops it with the last (0x8268AF00), so a movie loaded again moves to the front; settle: which sprites take a node with the import flag (0x8268D0E8 from 0x827397F0).
-    pub fn export_from_importers(
-        &self,
-        movie: MovieId,
-        name: &str,
-        loaded: impl Fn(MovieId) -> bool,
-    ) -> Option<CharRef> {
+    pub fn export_from_importers(&self, movie: MovieId, name: &str, roots: &[MovieId]) -> Option<CharRef> {
         let mut current = movie;
-        for (i, m) in self.movies.iter().enumerate().rev() {
-            if i == movie || !loaded(i) {
+        for &i in roots {
+            if i == movie {
                 continue;
             }
+            let Some(m) = self.movies.get(i) else { continue };
             if m.imports.values().any(|imp| imp.target.is_some_and(|t| t.movie == current)) {
                 if let Some(r) = self.export(i, name) {
                     return Some(r);

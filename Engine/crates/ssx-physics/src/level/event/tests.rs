@@ -464,6 +464,7 @@ fn the_launched_event_is_the_level_event() {
         message: Default::default(),
         places: None,
         goal: None,
+        quick_select: false,
     };
     let events = [
         event("exp_x_drop_7_race", 1, EventType::RaceGhosts, [11, 12, 13]),

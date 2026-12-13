@@ -148,7 +148,7 @@ fn commit_with(
                 let mut item = GearItem::CLEARED;
                 item.set_slot(slot as i32);
                 item.description = if rec.rider != 0 && rec.rider != setup.character {
-                    rider_description(db, looks, rec.descriptions[0], slot)
+                    db.rider_description(looks, rec.descriptions[0], slot)
                 } else {
                     rec.descriptions[0]
                 };
@@ -189,12 +189,6 @@ fn commit_with(
     setup.gear = gear;
     setup.sources = sources;
     setup
-}
-
-// TODO(guess): the class iterator's order (class 0x837E7E00, `+0x2C` / `+0x30`) is taken as the vaults' collection order; matters for 15 of 912 looks; settle: the attribute class's iteration (0x8391B814 vtable +0x2C / +0x30).
-pub fn rider_description(db: &CareerDb, rider: u32, description: u32, slot: i64) -> u32 {
-    let Some(id) = db.descriptions.iter().find(|d| d.key == description).map(|d| d.id) else { return 0 };
-    db.descriptions.iter().find(|d| d.rider == rider && d.id == id && d.slot == slot).map_or(0, |d| d.key)
 }
 
 impl GameSetup {
@@ -306,6 +300,7 @@ mod tests {
                 item(0x104, 2, 3, ELISE, &[(11, 34), (12, 52), (37, 9), (12, 99)], &[0x905]),
             ],
             descriptions: vec![description(0x905, ELISE, 4, 3), description(0x906, ZOE, 4, 3)],
+            description_order: vec![0x906, 0x905],
             boost_max,
             ..Default::default()
         }

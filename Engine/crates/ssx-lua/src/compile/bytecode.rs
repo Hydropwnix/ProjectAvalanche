@@ -109,6 +109,26 @@ pub struct Proto {
 }
 
 impl Proto {
+    pub fn bytes(&self) -> usize {
+        let consts: usize = self
+            .consts
+            .iter()
+            .map(|v| match v {
+                Value::Str(s) => crate::heap::str_bytes(s) + 16,
+                _ => 16,
+            })
+            .sum();
+        let own = 160
+            + self.code.len() * std::mem::size_of::<Op>()
+            + self.lines.len() * 4
+            + consts
+            + self.captures.len() * 8
+            + self.upval_names.len() * 40
+            + self.hints.len() * 64
+            + self.concat_hints.iter().map(|c| 32 + c.1.len() * 32).sum::<usize>();
+        own + self.protos.iter().map(|p| p.bytes()).sum::<usize>()
+    }
+
     pub fn hint(&self, pc: usize) -> (Option<&VarDesc>, Option<&VarDesc>) {
         match self.hints.binary_search_by_key(&(pc as u32), |h| h.0) {
             Ok(i) => (self.hints[i].1.as_ref(), self.hints[i].2.as_ref()),

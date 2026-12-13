@@ -38,6 +38,9 @@ impl GameUi {
         let providers = self.store.view_models.get(vm_name).map(|v| v.providers.clone()).unwrap_or_default();
         self.store.deactivate(vm_name);
         let released: Vec<String> = providers.into_iter().filter(|p| !self.store.active.contains(p)).collect();
+        for p in released.iter().filter(|p| scripted::is_scripted(p)) {
+            self.script_activated(p, vm_name, false);
+        }
         for p in &released {
             if p == "hint" {
                 self.hint_panel(false);
@@ -104,6 +107,9 @@ impl GameUi {
                         fe.activate(env, p, &name);
                     }
                 });
+                for p in providers.iter().filter(|p| scripted::is_scripted(p)) {
+                    self.script_activated(p, &name, true);
+                }
                 self.pending_views.push(view.clone());
                 return Some(NavWait::Enter(view));
             }
@@ -163,6 +169,10 @@ impl GameUi {
             }
             name @ ("set_dimmer_state" | "push_dimmer_state" | "pop_dimmer_state") if self.fe.is_none() => {
                 self.dimmer.nav(name, a.args.first().map_or("", String::as_str));
+            }
+            name if ssx_content::ui::flow::owner(name).is_some() => {
+                let (name, args) = (name.to_string(), a.args.clone());
+                self.script_nav_action(&name, &args);
             }
             name => {
                 let args = a.args.clone();

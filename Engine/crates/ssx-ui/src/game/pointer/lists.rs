@@ -61,6 +61,7 @@ pub(super) enum Kind {
     Popup,
     Label,
     Billboards,
+    Toggle,
 }
 
 impl Kind {
@@ -71,6 +72,9 @@ impl Kind {
             Kind::Popup => (&["HandleInput", "Publish", "mNumButtons"], &["mcPopup"]),
             Kind::Label => (&["SetButtonIcon", "SetEventType", "GetButtonWidth"], &[]),
             Kind::Billboards => (&["AddBillboardDataProvider", "EnsureCorrectNumberOfBillboards"], &[]),
+            Kind::Toggle => {
+                (&["Next", "Previous", "SetOnPublishCallback", "IsHighlighted"], &["mcArrowLeft", "mcArrowRight"])
+            }
         }
     }
 }
@@ -494,6 +498,43 @@ pub(super) fn cell_hit(cx: &Ctx, hit: &mut Hit, c: &Cell, stage: (f32, f32)) -> 
     inside && hit.shown_at(c.clip, stage) && drawn(cx, c.clip)
 }
 
+pub(super) fn toggle_arrows(cx: &Ctx, cell: InstanceId) -> Vec<(InstanceId, Button)> {
+    let mut out = Vec::new();
+    let mut stack = vec![cell];
+    let mut visits = 0;
+    while let Some(id) = stack.pop() {
+        visits += 1;
+        if visits > MAX_VISITS {
+            break;
+        }
+        let Some(inst) = cx.player.get(id) else { continue };
+        if !inst.visible || inst.clip_depth.is_some() {
+            continue;
+        }
+        if is(cx, id, Kind::Toggle) {
+            for (name, b) in [("mcArrowLeft", Button::DpadLeft), ("mcArrowRight", Button::DpadRight)] {
+                if let Some(a) = cx.player.child_by_name(id, name, true)
+                    && cx.player.get(a).is_some_and(|i| i.visible)
+                {
+                    out.push((a, b));
+                }
+            }
+        }
+        for (_, c) in cx.player.children(id).into_iter().rev() {
+            stack.push(c);
+        }
+    }
+    out
+}
+
+pub(super) fn toggle_arrow(cx: &Ctx, hit: &mut Hit, cell: InstanceId, stage: (f32, f32)) -> Option<Button> {
+    toggle_arrows(cx, cell)
+        .into_iter()
+        .filter(|&(a, _)| hit.drawn(a, stage) && hit.shown_at(a, stage) && drawn(cx, a))
+        .last()
+        .map(|(_, b)| b)
+}
+
 pub(super) fn drawn(cx: &Ctx, clip: InstanceId) -> bool {
     let mut chain = Vec::new();
     let mut cur = Some(clip);
@@ -614,3 +655,6 @@ pub(super) fn billboards(cx: &mut Ctx, order: &[InstanceId]) -> Vec<(u32, Instan
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

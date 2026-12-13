@@ -273,7 +273,7 @@ fn model_glb(b: &Bones, parts: &[(String, Built)]) -> Result<Vec<u8>> {
         })
         .collect();
     let write = parts.iter().enumerate().map(|(i, (slot, p))| write_part(b.sk, slot, p, i)).collect();
-    glb(&WriteSkinned { joints: &joints, parts: write, materials }).map_err(anyhow::Error::msg)
+    glb(&WriteSkinned { joints: &joints, parts: write, materials, animations: Vec::new() }).map_err(anyhow::Error::msg)
 }
 
 fn portrait_png() -> Result<Vec<u8>> {

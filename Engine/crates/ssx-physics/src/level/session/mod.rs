@@ -15,6 +15,7 @@ pub const LOOP_STEP_S: f32 = DT_TICKS / TICKS_PER_SECOND;
 pub mod heli_jump;
 pub mod read_ahead;
 pub mod recorder;
+pub mod results_job;
 pub mod survive;
 pub mod tombstones;
 pub mod tutorial;
@@ -35,6 +36,7 @@ pub struct Session {
     pub timer: DeathTimer,
     pub flow: GameFlowFlags,
     pub event_ended: bool,
+    pub results_job: results_job::ResultsJob,
     pub pads_released: bool,
     pub event: EventManager,
     pub ui_rewind_count: i32,
@@ -158,6 +160,7 @@ impl Session {
             timer: DeathTimer::default(),
             flow: GameFlowFlags::default(),
             event_ended: false,
+            results_job: results_job::ResultsJob::Idle,
             pads_released: false,
             event: EventManager::default(),
             ui_rewind_count: 0,
@@ -241,6 +244,7 @@ impl Session {
         self.tracker = TriggerTracker::default();
         self.timer = DeathTimer::default();
         self.event_ended = false;
+        self.results_job = results_job::ResultsJob::Idle;
         self.pads_released = false;
         if let Some(c) = self.controllers.as_mut() {
             c.reset_bodies();
@@ -277,6 +281,7 @@ impl Session {
 
     pub fn paused_frame(&mut self, s: &mut RiderState, w: &World) -> EventUpdate {
         let rewinding = self.rewind_backwards;
+        self.job_pass();
         if let Some(t) = self.tutorial.as_mut() {
             t.update(LOOP_STEP_S);
         }
@@ -286,6 +291,10 @@ impl Session {
         }
         self.recorder.after_execution(None);
         self.score_manager(s, w, self.last_sim_dt_s, (rewinding, None), true)
+    }
+
+    fn job_pass(&mut self) {
+        self.results_job.pass(&self.stats);
     }
 
     pub fn update_live_racers(&mut self, now: f64, player: glam::Vec3) {

@@ -31,6 +31,8 @@ use crate::render::buffers::QueuedUniform;
 use crate::render::objects::material::{
     LDR_PIPELINE_LABEL, LDR_POST_PARTICLES_LABEL, LDR_TONEMAP_BUFFER, LDR_TONEMAP_EXPOSURE_OFFSET,
 };
+use crate::render::sky::midground::gpu::{self as sky_midground, SceneDepthPass, SceneDepthPipelines, ViewMidground};
+use crate::render::sky::midground::waves::gpu::{self as sky_waves, ViewWaves, WaveBuffers};
 
 const SHADER_DIR: &str = "embedded://ssx_bevy/render/post/";
 const QUARTER_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
@@ -53,8 +55,9 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<HdrAdaptation>()
         .init_resource::<LdrTranslucents>()
         .init_resource::<PostHandoff>()
+        .init_resource::<PostHooked>()
         .add_systems(RenderStartup, init_pipelines)
-        .add_systems(Render, prepare_targets.in_set(RenderSystems::PrepareResources))
+        .add_systems(Render, (prepare_targets, prepare_hooked).in_set(RenderSystems::PrepareResources))
         .add_systems(
             Core3d,
             (
@@ -86,6 +89,7 @@ struct PostPipelines {
     tonemap: CachedRenderPipelineId,
     fxaa: CachedRenderPipelineId,
     composite: CachedRenderPipelineId,
+    composite_vertex: VertexState,
     composite_codes: CachedRenderPipelineId,
     adapt: CachedComputePipelineId,
     reduce_levels: [CachedComputePipelineId; 2],
@@ -198,6 +202,7 @@ fn init_pipelines(
         tonemap: render("ssx_post_tonemap", &final_layout, "post_final", "tonemap_pass", FRAME_FORMAT),
         fxaa: render("ssx_post_fxaa", &fxaa_layout, "post_fxaa", "fxaa_pass", FRAME_FORMAT),
         composite: render("ssx_post_composite", &final_layout, "post_final", "composite_pass", HDR_FORMAT),
+        composite_vertex: fullscreen.to_vertex_state(),
         composite_codes: render(
             "ssx_post_composite_codes",
             &final_layout,
@@ -218,6 +223,51 @@ fn init_pipelines(
         fxaa_layout,
     };
     commands.insert_resource(pipelines);
+}
+
+#[derive(Resource, Default)]
+struct PostHooked {
+    key: Option<(Handle<Shader>, Vec<bevy::shader::ShaderDefVal>)>,
+    composite: Option<(CachedRenderPipelineId, CachedRenderPipelineId)>,
+}
+
+fn prepare_hooked(
+    settings: Option<Res<PostSettings>>,
+    pipelines: Option<Res<PostPipelines>>,
+    cache: Res<PipelineCache>,
+    mut hooked: ResMut<PostHooked>,
+) {
+    let (Some(settings), Some(p)) = (settings, pipelines) else { return };
+    let key = crate::render::hooks::runtime::own_variant(settings.hook.as_ref(), super::HOOK_ENTRY, &[]);
+    if key == hooked.key {
+        return;
+    }
+    hooked.composite = key.as_ref().map(|(shader, defs)| {
+        let queue = |label: &'static str, entry: &'static str| {
+            cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some(label.into()),
+                layout: vec![p.final_layout.clone()],
+                vertex: p.composite_vertex.clone(),
+                fragment: Some(FragmentState {
+                    shader: shader.clone(),
+                    shader_defs: defs.clone(),
+                    entry_point: Some(entry.into()),
+                    targets: vec![Some(ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    ..default()
+                }),
+                ..default()
+            })
+        };
+        (
+            queue("ssx_post_composite_hooked", "composite_pass"),
+            queue("ssx_post_composite_codes_hooked", "composite_codes_pass"),
+        )
+    });
+    hooked.key = key;
 }
 
 struct ViewTargets {
@@ -412,7 +462,7 @@ fn post_chain(
     cache: Res<PipelineCache>,
     session: Res<HdrAdaptation>,
     levels: Option<Res<PostLevels>>,
-    handoff: Res<PostHandoff>,
+    (handoff, hooked): (Res<PostHandoff>, Res<PostHooked>),
     mut binds: Local<BindGroupCache>,
     mut ctx: RenderContext,
 ) {
@@ -444,6 +494,10 @@ fn post_chain(
         codes
     } else {
         composite
+    };
+    let composite = match hooked.composite.and_then(|(c, s)| render(if scaled { s } else { c })) {
+        Some(h) => h,
+        None => composite,
     };
     let compute = |id| cache.get_compute_pipeline(id);
     let (Some(adapt), Some(level1), Some(level2), Some(reduce)) =
@@ -556,13 +610,27 @@ fn post_chain(
     let tonemap_bg = final_bg("ssx_post_tonemap", post.source);
     let composite_bg = final_bg("ssx_post_composite", if levels.fxaa_drawn() { &t.frame_aa } else { &t.frame });
     fullscreen_pass(&mut ctx, "ssx_post_tonemap", &t.frame, tonemap, &tonemap_bg);
+    let waves = world.get::<ViewWaves>(view_entity);
     if let Some(tonemap_buffer) = shader_buffers.get(&LDR_TONEMAP_BUFFER)
-        && !(ldr.pre.items.is_empty() && ldr.post.items.is_empty())
+        && (waves.is_some() || !(ldr.pre.items.is_empty() && ldr.post.items.is_empty()))
     {
         let tonemap = &tonemap_buffer.buffer;
         ctx.command_encoder().copy_buffer_to_buffer(&t.exposure, 8, tonemap, LDR_TONEMAP_EXPOSURE_OFFSET, 4);
     }
+    let midground = world.get::<ViewMidground>(view_entity);
+    let scene_depth_pipelines = world.get_resource::<SceneDepthPipelines>();
+    let midground_depth = |ctx: &mut RenderContext, pass| match (midground, scene_depth_pipelines) {
+        (Some(mg), Some(p)) => sky_midground::scene_depth(ctx, pass, mg, depth, p, &cache),
+        _ => false,
+    };
+    let copied = (waves.is_some() || !ldr.pre.items.is_empty()) && midground_depth(&mut ctx, SceneDepthPass::Copy);
+    if let (Some(w), Some(b)) = (waves, world.get_resource::<WaveBuffers>()) {
+        sky_waves::draw(&mut ctx, w, b, &cache, &t.frame, depth);
+    }
     draw_ldr_translucents(world, &mut ctx, &ldr.pre, LDR_PIPELINE_LABEL, view_entity, depth, &t.frame);
+    if copied {
+        midground_depth(&mut ctx, SceneDepthPass::Clear);
+    }
     let fxaa = levels.fxaa_drawn().then(|| {
         let bind = binds.get(
             &device,

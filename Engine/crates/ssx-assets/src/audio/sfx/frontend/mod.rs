@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn picks_avoid_the_last_piece_and_rotate() {
-        let mut m = FeMusicModule::new(Source::Own(crate::career::random::Mt19937::seeded(1)));
+        let mut m = FeMusicModule::new(Source::Own(crate::career::random::Mt19937::seeded(1)), [12, 12, 11]);
         m.refill(70);
         assert_eq!(m.picks[0].last(), Some(&7));
         assert_eq!(m.picks[2].len(), 11);

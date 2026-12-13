@@ -14,7 +14,8 @@ pub mod trick;
 
 use super::clip::Clip;
 use super::loc::Localization;
-use super::values::{UiValue, UiValues, id};
+use super::plain::Plain;
+use super::values::{LeaderboardRow, UiValue, UiValues, id};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 
@@ -106,102 +107,54 @@ impl DataObject {
     }
 
     pub fn build(&self, cx: &mut Ctx, values: &UiValues, loc: &mut Localization) -> Value {
-        let o = Value::Object(cx.new_object());
+        self.plain(values, loc).to_value(cx)
+    }
+
+    pub fn plain(&self, values: &UiValues, loc: &mut Localization) -> Plain {
+        let mut o = Vec::with_capacity(self.fields.len() + self.statics.len());
         for fd in self.fields {
             if fd.fmt > 6 {
                 continue;
             }
             if fd.fmt != 0 {
-                let v = formatted(cx, values, loc, fd);
-                let _ = cx.set_member(&o, fd.name, v);
+                o.push((fd.name, formatted(values, loc, fd)));
                 continue;
             }
             let v = match fd.kind {
-                0 => Value::Bool(values.bool(fd.value)),
-                1 => Value::Number(f64::from(values.int(fd.value))),
-                3 => Value::Number(f64::from(values.float(fd.value))),
-                4 => Value::str(values.str(fd.value)),
-                8 => {
-                    let mut rows = Vec::new();
-                    for r in values.rows(fd.value) {
-                        let row = Value::Object(cx.new_object());
-                        for (k, v) in [
-                            ("strGamertag", Value::str(&r.name)),
-                            ("strGamertagIcon", Value::str(&r.icon)),
-                            ("strScore", Value::str(&r.score)),
-                            ("strRank", Value::str(&r.rank_text)),
-                            ("strAccumReward", Value::str(&r.reward)),
-                            ("iMedal", Value::Number(f64::from(r.medal))),
-                            ("iRank", Value::Number(f64::from(r.rank))),
-                            ("bIsPlayer", Value::Bool(r.is_player)),
-                            ("bScoreIsIcon", Value::Bool(r.score_is_icon)),
-                            ("bPlayerPassed", Value::Bool(r.player_passed)),
-                        ] {
-                            let _ = cx.set_member(&row, k, v);
-                        }
-                        rows.push(row);
-                    }
-                    Value::Object(cx.new_array(rows))
-                }
-                9 => {
-                    let p = values.rival(fd.value).cloned().unwrap_or_default();
-                    let panel = Value::Object(cx.new_object());
-                    for (k, v) in [
-                        ("strTitle", Value::str(&p.title)),
-                        ("strGamertagIcon", Value::str(&p.gamertag_icon)),
-                        ("strScoreHeading", Value::str(&p.score_heading)),
-                        ("strScoreValue", Value::str(&p.score_value)),
-                        ("strRewardHeading", Value::str(&p.reward_heading)),
-                        ("strRewardValue", Value::str(&p.reward_value)),
-                        ("strRivalName", Value::str(&p.rival_name)),
-                        ("iReward", Value::Number(f64::from(p.reward))),
-                        ("bIsVisible", Value::Bool(p.visible)),
-                    ] {
-                        let _ = cx.set_member(&panel, k, v);
-                    }
-                    panel
-                }
+                0 => Plain::Bool(values.bool(fd.value)),
+                1 => Plain::int(values.int(fd.value)),
+                3 => Plain::Num(f64::from(values.float(fd.value))),
+                4 => Plain::str(values.str(fd.value)),
+                8 => Plain::List(values.rows(fd.value).iter().map(LeaderboardRow::plain).collect()),
+                9 => values.rival(fd.value).cloned().unwrap_or_default().plain(),
                 10 => match values.panel(fd.value) {
-                    Some(p) => crate::game::fe::globe::panel::object(cx, p),
-                    None => crate::game::fe::globe::panel::object(cx, &Default::default()),
+                    Some(p) => crate::game::fe::globe::panel::plain(p),
+                    None => crate::game::fe::globe::panel::plain(&Default::default()),
                 },
-                7 => {
-                    let items = values.list(fd.value).iter().map(|s| Value::Number(s.parse().unwrap_or(0.0))).collect();
-                    Value::Object(cx.new_array(items))
-                }
-                6 => {
-                    let items = values.list(fd.value).iter().map(|s| Value::Bool(s == "true" || s == "1")).collect();
-                    Value::Object(cx.new_array(items))
-                }
-                _ => {
-                    let items = values.list(fd.value).iter().map(|s| Value::str(s)).collect();
-                    Value::Object(cx.new_array(items))
-                }
+                7 => Plain::List(values.list(fd.value).iter().map(|s| Plain::Num(s.parse().unwrap_or(0.0))).collect()),
+                6 => Plain::List(values.list(fd.value).iter().map(|s| Plain::Bool(s == "true" || s == "1")).collect()),
+                _ => Plain::List(values.list(fd.value).iter().map(|s| Plain::str(s)).collect()),
             };
-            let _ = cx.set_member(&o, fd.name, v);
+            o.push((fd.name, v));
         }
         for (name, key) in self.statics {
-            let text = loc.text(key);
-            let _ = cx.set_member(&o, name, Value::str(&text));
+            o.push((name, Plain::Str(loc.text(key))));
         }
-        o
+        Plain::Record(o)
     }
 }
 
-fn formatted(cx: &mut Ctx, values: &UiValues, loc: &mut Localization, fd: &DataField) -> Value {
+fn formatted(values: &UiValues, loc: &mut Localization, fd: &DataField) -> Plain {
     match fd.fmt {
-        1 => Value::str(&loc.race_time(values.int(fd.value).max(0) as u32)),
-        2 => Value::str(&loc.currency(i64::from(values.int(fd.value)), true)),
+        1 => Plain::Str(loc.race_time(values.int(fd.value).max(0) as u32)),
+        2 => Plain::Str(loc.currency(i64::from(values.int(fd.value)), true)),
         3 => {
             let key = values.str(fd.value).to_string();
-            Value::str(&if key.is_empty() { String::new() } else { loc.text(&key) })
+            Plain::Str(if key.is_empty() { String::new() } else { loc.text(&key) })
         }
-        4 => {
-            let items: Vec<Value> = values.list(fd.value).to_vec().iter().map(|k| Value::str(&loc.text(k))).collect();
-            Value::Object(cx.new_array(items))
-        }
-        5 => Value::str(&loc.int(i64::from(values.int(fd.value)))),
-        _ => Value::str(&loc.abbreviated_int(values.int(fd.value) as u32)),
+        4 => Plain::List(values.list(fd.value).to_vec().iter().map(|k| Plain::Str(loc.text(k))).collect()),
+        5 => Plain::Str(loc.int(i64::from(values.int(fd.value)))),
+        _ => Plain::Str(loc.abbreviated_int(values.int(fd.value) as u32)),
     }
 }
 
@@ -708,6 +661,39 @@ mod tests {
         show_drop_elements(&mut v, 0xE389_832F, false);
         assert!(v.bool(id::RACE_STARTED) && v.bool(id::METERS_ACTIVE));
         assert!(!v.bool(id::SCORE_ACTIVE) && !v.bool(id::TIME_ACTIVE));
+    }
+
+    #[test]
+    fn the_hint_view_takes_the_screens_input_while_it_shows_modal() {
+        with_hud(&["view", "panel"], |cx, env| {
+            let mut hint = hint::HintPanel::construct(env);
+            let dt = 1.0 / 30.0;
+            hint.update(cx, env, dt, None);
+            assert!(!hint.takes_input(), "no view bound");
+            let mut view = Clip::resolve(cx, "_level0.view").expect("the placed view");
+            let mut panel = Clip::resolve(cx, "_level0.panel").expect("the placed panel");
+            hint.bind("db_hud_hint_container", view.clone());
+            hint.bind("db_hud_hint_panel", panel.clone());
+            let mut step = |hint: &mut hint::HintPanel, cx: &mut Ctx, env: &mut HudEnv, member: &str, on: bool| {
+                panel.set(cx, member, Value::Bool(on));
+                hint.update(cx, env, dt, None);
+                hint.takes_input()
+            };
+            assert!(!step(&mut hint, cx, env, "mSuspendInput", false), "a single presentation that suspends nothing");
+            assert!(step(&mut hint, cx, env, "mSuspendInput", true), "one that suspends input");
+            step(&mut hint, cx, env, "mSuspendInput", false);
+            assert!(step(&mut hint, cx, env, "mNoInput", true), "TUTORIALHINT_NoInput");
+            step(&mut hint, cx, env, "mNoInput", false);
+            assert!(step(&mut hint, cx, env, "mUsingPages", true), "the pages take every input");
+            view.set_visible(cx, false);
+            hint.update(cx, env, dt, None);
+            assert!(!hint.takes_input(), "the view hidden (its OnOutroDone)");
+            view.set_visible(cx, true);
+            hint.update(cx, env, dt, None);
+            assert!(hint.takes_input());
+            hint.unbind("db_hud_hint_container");
+            assert!(!hint.takes_input(), "the view gone");
+        });
     }
 
     #[test]

@@ -1,5 +1,6 @@
 mod list;
 mod migrate;
+pub mod reset;
 mod store;
 #[cfg(test)]
 mod tests;

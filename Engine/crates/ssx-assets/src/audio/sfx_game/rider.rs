@@ -128,15 +128,15 @@ impl RiderSounds {
             tricky_clip: sfx.tricky.clip_playing(),
             presentation: sfx.presentation(),
         };
-        self.snapshots.frame(&mut sfx.mixer.graph, &inputs);
+        self.snapshots.frame(&mut sfx.mixer.graph, &inputs, &sfx.tuning);
         if r.eog && !self.eog {
             sfx.results();
             self.hud.race_over();
         }
         self.eog = r.eog;
         let s = SurfaceSummary::new(&r.weights);
-        let spd = norm(r.speed, tuning::SPEED, 1000.0);
-        let cls4 = s.class(0).clamp(1, 4);
+        let spd = norm(r.speed, sfx.tuning.speed(), 1000.0);
+        let cls4 = s.class(0, &sfx.tuning).clamp(1, 4);
         if !self.started {
             self.start(sfx, spd, cls4);
         }
@@ -204,11 +204,12 @@ impl RiderSounds {
             if let Some(k) = sfx.aems.resolve(0x274F_2A01, "Board_or_body") {
                 sfx.aems.set_global(k, 0);
             }
-            let glance = (1.0 / tuning::OBJECT_COLLISION_GLANCE * 100.0).min(100.0) as i32;
+            let (full_speed, full_glance) = sfx.tuning.object_collision();
+            let glance = (1.0 / full_glance * 100.0).min(100.0) as i32;
             if let Some(k) = sfx.aems.resolve(0x274F_697B, "Hit_or_Glance") {
                 sfx.aems.set_global(k, (100 - glance).clamp(0, 100));
             }
-            let intensity = (r.speed / tuning::OBJECT_COLLISION_SPEED * 1000.0).min(1000.0) as i32;
+            let intensity = (r.speed / full_speed * 1000.0).min(1000.0) as i32;
             if let Some(k) = sfx.aems.resolve(0x08C9_398B, "Flare") {
                 sfx.fire(k, &[intensity]);
             }
@@ -219,8 +220,8 @@ impl RiderSounds {
     }
 
     fn board_and_grind(&mut self, sfx: &mut SfxEngine, r: &RideAudio, f: u32, s: &SurfaceSummary, spd: i32) {
-        let cls = s.class(material_class(r.ground_material)).clamp(1, 8);
-        let spray = norm(r.spray, tuning::SPRAY, 1000.0);
+        let cls = s.class(material_class(r.ground_material), &sfx.tuning).clamp(1, 8);
+        let spray = norm(r.spray, sfx.tuning.spray(), 1000.0);
         let angle = board_angle_param(r.board_velocity_angle);
         let lean = (if bit(f, 6) { 1 } else { -1 }) * (r.lean * 100.0) as i32;
         let nose_tail = (r.nose_tail * 100.0) as i32;
@@ -232,7 +233,7 @@ impl RiderSounds {
             let m = if r.ground_material != 0 {
                 r.ground_material
             } else {
-                tuning::GRIND_MATERIAL.get(s.grind_class() as usize - 1).copied().unwrap_or(0)
+                sfx.tuning.grind_material(s.grind_class(&sfx.tuning))
             };
             match m {
                 1..=19 => m,
@@ -279,7 +280,7 @@ impl RiderSounds {
     fn gear(&mut self, sfx: &mut SfxEngine, r: &RideAudio, f: u32, spd: i32, cls4: i32) {
         if bit(f, 3) {
             if !bit(self.prev, 3) && self.wingsuit.is_none() {
-                let p = wingsuit_params(spd, r, sfx.presentation());
+                let p = wingsuit_params(spd, r, sfx.presentation(), &sfx.tuning);
                 self.wingsuit = call(sfx, "SFX_Wingsuit", &p);
             }
         } else if bit(self.prev, 3) {
@@ -299,8 +300,8 @@ impl RiderSounds {
 
     pub fn paused_frame(&mut self, sfx: &mut SfxEngine, r: &RideAudio) {
         let s = SurfaceSummary::new(&r.weights);
-        let spd = norm(r.speed, tuning::SPEED, 1000.0);
-        self.module_update(sfx, r, spd, s.class(0).clamp(1, 4));
+        let spd = norm(r.speed, sfx.tuning.speed(), 1000.0);
+        self.module_update(sfx, r, spd, s.class(0, &sfx.tuning).clamp(1, 4));
         self.hud_update(sfx);
     }
 
@@ -312,7 +313,7 @@ impl RiderSounds {
             sfx.update(h, &[spd, cls4, 1]);
         }
         if let Some(h) = self.wingsuit {
-            let p = wingsuit_params(spd, r, sfx.presentation());
+            let p = wingsuit_params(spd, r, sfx.presentation(), &sfx.tuning);
             sfx.update(h, &p);
         }
         if let Some(h) = self.ice_scrape {
@@ -397,20 +398,21 @@ impl RiderSounds {
     }
 
     pub(super) fn time_dilation(&mut self, sfx: &mut SfxEngine, r: &RideAudio, f: u32) {
-        let td = r.time_dilation.clamp(0.0, tuning::TD_MAX);
+        let (td_max, td_start, td_stop) = sfx.tuning.time_dilation();
+        let td = r.time_dilation.clamp(0.0, td_max);
         let speed = if td < 1.0 { (td * 100.0) as i32 - 100 } else { ((td - 1.0) / 3.0 * 100.0) as i32 };
         sfx.set_global("TimeDilation_Speed", speed);
         let a = (r.boost_percent * 100.0) as i32;
         let b = (r.awesome_percent * 100.0) as i32;
         let d = if bit(f, 9) { 2 } else { 0 };
         if self.dilating {
-            if r.time_dilation > tuning::TD_STOP || !bit(f, 7) {
+            if r.time_dilation > td_stop || !bit(f, 7) {
                 sfx.fire_event("trigger_Stop_SFX_Awesome_TimeDialtion", &[a, b, 0, d]);
                 self.dilating = false;
                 sfx.set_global("Is_Time_Dilating", 0);
                 sfx.set_global("Is_Time_Dilating_Boards", 0);
             }
-        } else if bit(f, 7) && r.time_dilation < tuning::TD_START {
+        } else if bit(f, 7) && r.time_dilation < td_start {
             sfx.fire_event("trigger_SFX_Awesome_TimeDialtion", &[a, b, 0, d]);
             sfx.set_global("Is_Time_Dilating", 1);
             sfx.set_global("Is_Time_Dilating_Boards", 1);
@@ -433,11 +435,12 @@ impl RiderSounds {
             stop(sfx, &mut self.big_air);
             return;
         };
-        if air > tuning::BIG_AIR_MIN_AIR && land > tuning::BIG_AIR_START && self.big_air.is_none() {
+        let (start, stop_at, min_air) = sfx.tuning.big_air();
+        if air > min_air && land > start && self.big_air.is_none() {
             self.big_air = call(sfx, "SFX_Big_Air", &[land]);
         }
         if let Some(h) = self.big_air {
-            if land < tuning::BIG_AIR_STOP || bit(f, 0) {
+            if land < stop_at || bit(f, 0) {
                 stop(sfx, &mut self.big_air);
             } else {
                 sfx.update(h, &[land.clamp(0, 10000)]);
@@ -457,9 +460,10 @@ impl RiderSounds {
             let h = if r.board_particle {
                 call(sfx, "SFX_Body_Impact", &[])
             } else {
-                let cls4 = SurfaceSummary::new(&r.weights).class(0).clamp(1, 4);
+                let cls4 = SurfaceSummary::new(&r.weights).class(0, &sfx.tuning).clamp(1, 4);
                 self.impact_sent = true;
-                call(sfx, "SFX_Board_Impact", &[norm(r.speed, tuning::CRASH, 1000.0), cls4])
+                let impact = norm(r.speed, sfx.tuning.crash(), 1000.0);
+                call(sfx, "SFX_Board_Impact", &[impact, cls4])
             };
             if let Some(h) = h {
                 sfx.stop(h);
@@ -478,7 +482,8 @@ impl RiderSounds {
             self.trick_latch = true;
         }
         let (flip, spin) = if self.trick_latch || sfx.presentation() == crate::sfx::presentation::SKYDROP {
-            (norm(r.flip_speed.abs(), tuning::FLIP, 100.0), norm(r.spin_speed.abs(), tuning::SPIN, 100.0))
+            let (full_flip, full_spin) = sfx.tuning.flip_spin();
+            (norm(r.flip_speed.abs(), full_flip, 100.0), norm(r.spin_speed.abs(), full_spin, 100.0))
         } else {
             (0, 0)
         };
@@ -524,7 +529,7 @@ impl RiderSounds {
     }
 
     fn land(&mut self, sfx: &mut SfxEngine, l: &LandMsg, cls4: i32) {
-        if let Some(impact) = self.land_latches(l)
+        if let Some(impact) = self.land_latches(l, sfx.tuning.land())
             && let Some(h) = call(sfx, "SFX_Land", &[impact, cls4])
         {
             sfx.stop(h);
@@ -533,12 +538,12 @@ impl RiderSounds {
         sfx.fire_event("Stop_Spin_Trick", &[]);
     }
 
-    fn land_latches(&mut self, l: &LandMsg) -> Option<i32> {
+    fn land_latches(&mut self, l: &LandMsg, land: f32) -> Option<i32> {
         self.trick_latch = false;
         if std::mem::take(&mut self.jump_latch) {
             self.remix.push(RemixEvent { name: "Land", value: l.speed_into_terrain });
         }
-        (!l.crashed).then(|| land_impact(l.speed_into_terrain))
+        (!l.crashed).then(|| land_impact(l.speed_into_terrain, land))
     }
 
     fn remix_jump(&mut self) {
@@ -547,8 +552,8 @@ impl RiderSounds {
     }
 }
 
-pub fn land_impact(speed_into_terrain: f32) -> i32 {
-    let x = speed_into_terrain / tuning::LAND * 1000.0;
+pub fn land_impact(speed_into_terrain: f32, land: f32) -> i32 {
+    let x = speed_into_terrain / land * 1000.0;
     let x = if x - 1000.0 >= 0.0 { 1000.0 } else { x };
     (x as i32).clamp(0, 1000)
 }
@@ -640,7 +645,7 @@ mod tests {
         let l = |speed_into_terrain, crashed| super::LandMsg { speed_into_terrain, crashed };
         let land = |s: &mut super::RiderSounds, m| {
             s.remix.clear();
-            let impact = s.land_latches(&m);
+            let impact = s.land_latches(&m, 0.85);
             (impact, s.remix.iter().map(|e| (e.name, e.value)).collect::<Vec<_>>())
         };
         assert_eq!(land(&mut s, l(0.3, false)), (Some(352), vec![]), "the drop's first contact: no jump");
@@ -656,11 +661,11 @@ mod tests {
 
     #[test]
     fn the_landing_impact_is_the_speed_over_0_85_in_thousandths() {
-        assert_eq!(super::land_impact(0.0), 0);
-        assert_eq!(super::land_impact(0.425), 500);
-        assert_eq!(super::land_impact(0.85), 1000);
-        assert_eq!(super::land_impact(3.0), 1000);
-        assert_eq!(super::land_impact(f32::INFINITY), 1000);
-        assert_eq!(super::land_impact(f32::NAN), 0);
+        assert_eq!(super::land_impact(0.0, 0.85), 0);
+        assert_eq!(super::land_impact(0.425, 0.85), 500);
+        assert_eq!(super::land_impact(0.85, 0.85), 1000);
+        assert_eq!(super::land_impact(3.0, 0.85), 1000);
+        assert_eq!(super::land_impact(f32::INFINITY, 0.85), 1000);
+        assert_eq!(super::land_impact(f32::NAN, 0.85), 0);
     }
 }

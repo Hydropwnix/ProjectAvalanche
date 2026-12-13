@@ -1,5 +1,5 @@
 use core::time::Duration;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 
 use bevy_app::{App, Plugin, PostUpdate, PreUpdate};
@@ -124,7 +124,31 @@ pub struct ServerSaid {
     pub invalidated: Option<(u16, ssx_net_proto::Check)>,
     pub resources_changed: Option<[u8; 32]>,
     pub resources_changes: u64,
+    pub orders: VecDeque<SaidOrder>,
+    pub frozen: bool,
+    pub freeze_changed: bool,
+    pub moved: Option<u16>,
+    pub world_orders: u64,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SaidOrder {
+    Place { round: u16, placement: ssx_net_proto::Placement, rerun: bool },
+    Character(String),
+    Moved(u16),
+}
+
+impl SaidOrder {
+    pub fn ordered(&self) -> ssx_net_proto::Ordered {
+        match self {
+            Self::Place { .. } => ssx_net_proto::Ordered::Place,
+            Self::Character(_) => ssx_net_proto::Ordered::Character,
+            Self::Moved(_) => ssx_net_proto::Ordered::Move,
+        }
+    }
+}
+
+pub const MAX_SAID_ORDERS: usize = ssx_gameplay::instance::MAX_UNANSWERED_FORCED;
 
 #[derive(Message, Clone, Debug)]
 pub struct RemotePoseReceived {
@@ -236,6 +260,18 @@ fn receive_control(
                     said.resources_changed = Some(manifest);
                     said.resources_changes += 1;
                 }
+                Ok(
+                    order @ (ServerControl::Place { .. }
+                    | ServerControl::Freeze { .. }
+                    | ServerControl::Character { .. }
+                    | ServerControl::Moved { .. }),
+                ) => {
+                    if let Err(why) = world_order(&mut said, order) {
+                        poses.refused = Some(why);
+                        commands.trigger(Disconnect { entity });
+                        break;
+                    }
+                }
                 Err(e) => {
                     poses.refused = Some(format!("the server sent a malformed control message: {e}"));
                     commands.trigger(Disconnect { entity });
@@ -244,6 +280,43 @@ fn receive_control(
             }
         }
     }
+}
+
+fn world_order(said: &mut ServerSaid, order: ServerControl) -> Result<(), String> {
+    let Some((rider, _)) = said.welcome else {
+        return Err("the server sent a script's order before its welcome".into());
+    };
+    let said_order = match order {
+        ServerControl::Place { round, placement, rerun } => {
+            if rerun {
+                said.start = None;
+            }
+            SaidOrder::Place { round, placement, rerun }
+        }
+        ServerControl::Freeze { frozen } => {
+            said.freeze_changed |= said.frozen != frozen;
+            said.frozen = frozen;
+            said.world_orders += 1;
+            return Ok(());
+        }
+        ServerControl::Character { character } => SaidOrder::Character(character),
+        ServerControl::Moved { rider: r, instance } => {
+            if r != rider.0 {
+                return Err(format!("the server moved rider {r}, not this connection's {}", rider.0));
+            }
+            said.welcome = Some((rider, instance));
+            said.moved = Some(instance);
+            (said.start, said.frozen, said.freeze_changed) = (None, false, said.freeze_changed || said.frozen);
+            SaidOrder::Moved(instance)
+        }
+        _ => return Ok(()),
+    };
+    if said.orders.len() >= MAX_SAID_ORDERS {
+        return Err(format!("the server sent more than {MAX_SAID_ORDERS} orders without their answers"));
+    }
+    said.orders.push_back(said_order);
+    said.world_orders += 1;
+    Ok(())
 }
 
 fn refuse_malformed(

@@ -27,15 +27,23 @@ pub fn open(l: &mut Lua) {
         let mut out = Vec::new();
         let mut k = i;
         while k <= last {
+            l.charge(1)?;
             match geti(l, t, i64::from(k)).to_str_coerce() {
-                Some(s) => out.extend_from_slice(s.bytes()),
+                Some(s) => {
+                    l.charge((s.bytes().len() / 16) as u64)?;
+                    l.check_room(out.len().saturating_add(s.bytes().len()))?;
+                    out.extend_from_slice(s.bytes());
+                }
                 None => return Err(l.arg_error(1, "table contains non-strings")),
             }
-            if k != last {
-                out.extend_from_slice(sep.bytes());
+            if k == last {
+                break;
             }
+            l.check_room(out.len().saturating_add(sep.bytes().len()))?;
+            out.extend_from_slice(sep.bytes());
             k += 1;
         }
+        l.reserve_str(out.len())?;
         one(Value::bytes(&out))
     });
     l.lib_fn(t, "foreach", |l, a| {
@@ -43,6 +51,7 @@ pub fn open(l: &mut Lua) {
         let f = l.check_func(a, 2)?;
         let mut k = Value::Nil;
         loop {
+            l.charge(1)?;
             let Ok(Some((nk, v))) = l.heap.table(t).next(&k) else { return none() };
             let r = l.call(f.clone(), &[nk.clone(), v])?.into_iter().next().unwrap_or_default();
             if !r.is_nil() {
@@ -56,6 +65,7 @@ pub fn open(l: &mut Lua) {
         let f = l.check_func(a, 2)?;
         let n = getn(l, t);
         for i in 1..=n {
+            l.charge(1)?;
             let v = geti(l, t, i);
             let r = l.call(f.clone(), &[Value::Num(i as f64), v])?.into_iter().next().unwrap_or_default();
             if !r.is_nil() {
@@ -73,6 +83,7 @@ pub fn open(l: &mut Lua) {
         let mut max = 0.0f64;
         let mut k = Value::Nil;
         while let Ok(Some((nk, _))) = l.heap.table(t).next(&k) {
+            l.charge(1)?;
             if let Value::Num(n) = nk
                 && n > max
             {
@@ -94,6 +105,7 @@ pub fn open(l: &mut Lua) {
                 }
                 let mut i = e;
                 while i > pos {
+                    l.charge(1)?;
                     let v = geti(l, t, i - 1);
                     seti(l, t, i, v)?;
                     i -= 1;
@@ -115,6 +127,7 @@ pub fn open(l: &mut Lua) {
         }
         let r = geti(l, t, pos);
         while pos < e {
+            l.charge(1)?;
             let v = geti(l, t, pos + 1);
             seti(l, t, pos, v)?;
             pos += 1;
@@ -140,6 +153,7 @@ pub fn open(l: &mut Lua) {
 }
 
 fn less(l: &mut Lua, cmp: Option<&Value>, a: &Value, b: &Value) -> LuaResult<bool> {
+    l.charge(1)?;
     match cmp {
         Some(f) => Ok(l.call(f.clone(), &[a.clone(), b.clone()])?.first().is_some_and(Value::truthy)),
         None => l.less_than(a, b),

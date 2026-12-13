@@ -84,6 +84,16 @@ pub fn movie_language(lang: &str) -> Option<[u8; 2]> {
 
 impl Vp6Movie {
     pub fn open_lang(name: &str, paths: &[PathBuf], images: &mut Assets<Image>, lang: Option<[u8; 2]>) -> Result<Self> {
+        Self::open_with(name, paths, images, Some(lang))
+    }
+
+    pub fn open_with(
+        name: &str,
+        paths: &[PathBuf],
+        images: &mut Assets<Image>,
+        sound: Option<Option<[u8; 2]>>,
+    ) -> Result<Self> {
+        let lang = sound.flatten();
         let path = paths.iter().find(|p| p.is_file()).with_context(|| format!("movie {name} not found"))?;
         let head = read_head(path)?;
         let v = VideoHeader::parse(&head[8..32]).context("the movie's MVhd")?;
@@ -96,7 +106,7 @@ impl Vp6Movie {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::default(),
         ));
-        let audio = audio_header(&head, lang).map(|(ch, rate)| MovieAudio::new(ch, rate));
+        let audio = sound.and_then(|lang| audio_header(&head, lang)).map(|(ch, rate)| MovieAudio::new(ch, rate));
         let (tx, rx) = sync_channel::<FrameMsg>(4);
         let (file, feed) = (path.clone(), audio.clone());
         std::thread::spawn(move || {

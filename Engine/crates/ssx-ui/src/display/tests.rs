@@ -329,6 +329,10 @@ fn a_parent_hide_and_show_keeps_a_hidden_childs_visible_flag() {
 }
 
 pub(crate) fn text_movie(lib: &mut Library) -> MovieId {
+    text_movie_from(lib, None)
+}
+
+pub(crate) fn text_movie_from(lib: &mut Library, origin: Option<crate::fs::PackageOrigin>) -> MovieId {
     let id = lib.movies().len();
     let field = EditText {
         id: 3,
@@ -348,7 +352,7 @@ pub(crate) fn text_movie(lib: &mut Library) -> MovieId {
     chars.insert(3, Character::EditText(Arc::new(field)));
     let mut at = po(1, Some(3), false, 1000);
     at.matrix = Some(Matrix { tx: 1000, ty: 500, ..Matrix::IDENTITY });
-    lib.insert_movie(MovieDef {
+    let movie = MovieDef {
         path: format!("test{id}.gfx"),
         dir: String::new(),
         version: 8,
@@ -361,7 +365,8 @@ pub(crate) fn text_movie(lib: &mut Library) -> MovieId {
         exports: HashMap::new(),
         imports: HashMap::new(),
         scaling_grids: HashMap::new(),
-    })
+    };
+    lib.insert_movie_from(movie, origin)
 }
 
 #[test]
@@ -423,12 +428,12 @@ fn a_texts_files_stay_inside_the_front_end() {
     let srcs = ["img://../../x.png", "imgps://c:/x", "img://mods/other/x.png", "img://http://x"];
     lib.load_text_images(m, srcs.iter().copied().chain(["img://fine.png"]));
     for src in srcs.iter().chain(&["img://fine.png"]) {
-        assert_eq!(lib.text_image(m, src, |_| false), None, "{src}");
+        assert_eq!(lib.text_image(m, src, &[]), None, "{src}");
     }
     let refused = lib.log.iter().filter(|l| l.starts_with("text image refused")).count();
     assert_eq!(refused, srcs.len(), "{:?}", lib.log);
     assert!(lib.log.iter().any(|l| l.starts_with("text image img://fine.png")), "a failed load is logged");
-    assert_eq!(lib.text_image(m, "../x", |_| false), None);
+    assert_eq!(lib.text_image(m, "../x", &[]), None);
 }
 
 #[test]
@@ -500,15 +505,15 @@ fn one_packages_text_images_leave_anothers_loading() {
     lib.load_text_images(a, bad.iter().map(String::as_str));
     lib.load_text_images(a, ["img://mods/a/ok.dds"]);
     assert_eq!(lib.text_image_sources(Some("a")), MAX_TEXT_IMAGE_FILES);
-    assert_eq!(lib.text_image(a, "img://mods/a/ok.dds", |_| false), None, "a's budget is spent");
+    assert_eq!(lib.text_image(a, "img://mods/a/ok.dds", &[]), None, "a's budget is spent");
     assert_eq!(lib.log.len() - before, MAX_TEXT_IMAGE_LOG + 1);
     lib.load_text_images(b, ["img://mods/b/ok.dds"]);
     lib.load_text_images(disc, ["img://components/ok.dds"]);
-    assert!(lib.text_image(b, "img://mods/b/ok.dds", |_| false).is_some(), "{:?}", lib.log);
-    assert!(lib.text_image(disc, "img://components/ok.dds", |_| false).is_some());
+    assert!(lib.text_image(b, "img://mods/b/ok.dds", &[]).is_some(), "{:?}", lib.log);
+    assert!(lib.text_image(disc, "img://components/ok.dds", &[]).is_some());
     let big: Vec<String> = (0..5).map(|i| format!("img://mods/c/big{i}.dds")).collect();
     lib.load_text_images(c, big.iter().map(String::as_str));
-    let drawn: Vec<bool> = big.iter().map(|s| lib.text_image(c, s, |_| false).is_some()).collect();
+    let drawn: Vec<bool> = big.iter().map(|s| lib.text_image(c, s, &[]).is_some()).collect();
     assert_eq!(drawn, [true, true, true, true, false]);
     assert!(lib.log.last().is_some_and(|l| l.contains("past") && l.contains("package c")), "{:?}", lib.log.last());
 }
@@ -562,6 +567,39 @@ fn an_unloaded_movie_leaves_the_importers_attach_searches() {
     assert_eq!((kept.movie, kept.name.as_str()), (stage, "keyboard"), "an empty clip of the parent's movie");
     assert!(p.children(k).is_empty());
     assert!(p.attach_movie(&lib, g, "Tile", "t", 1).is_some(), "the menu's export is found again");
+}
+
+#[test]
+fn the_walk_follows_the_roots_list_not_the_parse_order() {
+    let mut lib = empty_lib();
+    let stage = movie(&mut lib, vec![vec![]]);
+    let column = movie(&mut lib, vec![vec![]]);
+    let menu = importer(&mut lib, column, None);
+    let first = importer(&mut lib, menu, None);
+    let later = importer(&mut lib, menu, Some("Cell"));
+    let mut p = Player::new();
+    let root = p.load_level(&lib, stage, 0);
+    let clip = |p: &mut Player, name: &str, depth: i32| p.create_empty_movie_clip(root, name, depth).unwrap();
+    let (a, b, m, c) = (clip(&mut p, "a", 1), clip(&mut p, "b", 2), clip(&mut p, "m", 3), clip(&mut p, "c", 4));
+    p.load_into(&lib, a, first);
+    p.load_into(&lib, m, menu);
+    p.load_into(&lib, c, column);
+    assert_eq!(p.root_movies(), [column, menu, first, stage]);
+    assert!(p.attach_movie(&lib, c, "Cell", "x", 1).is_none(), "the first view exports no cell");
+    p.unload_clip(a);
+    p.unload_clip(m);
+    p.load_into(&lib, b, later);
+    p.load_into(&lib, m, menu);
+    assert_eq!(p.root_movies(), [menu, later, column, stage], "the menu's node is new, before the later view");
+    assert!(p.attach_movie(&lib, c, "Cell", "x", 1).is_some(), "the menu, then the view that imports it");
+    let cell = [later, menu, later, column, stage];
+    assert_eq!(p.root_movies(), cell, "the attached cell, of another definition than its parent's, holds a node");
+    p.load_into(&lib, m, menu);
+    assert_eq!(p.root_movies(), cell, "a movie loaded again over itself keeps its node where it is");
+    p.remove(b);
+    assert_eq!(p.root_movies(), [later, menu, column, stage], "a node goes with its last sprite");
+    p.remove(root);
+    assert!(p.root_movies().is_empty());
 }
 
 #[test]

@@ -17,7 +17,7 @@ pub fn open(l: &mut Lua) {
             Some(Value::Thread(r)) => *r,
             v => return Err(l.tag_error(1, "coroutine", v)),
         };
-        match resume(l, co, a[1..].to_vec()) {
+        match resume(l, co, a[1..].to_vec())? {
             Ok(mut v) => {
                 v.insert(0, Value::Bool(true));
                 Ok(v)
@@ -43,7 +43,7 @@ pub fn open(l: &mut Lua) {
             "wrap",
             std::rc::Rc::new(|l: &mut Lua, a: &[Value]| {
                 let Value::Thread(co) = l.upvalue(0) else { return Err(l.rt_error("wrap: no thread")) };
-                match resume(l, co, a.to_vec()) {
+                match resume(l, co, a.to_vec())? {
                     Ok(v) => Ok(v),
                     Err(e) => {
                         let e = match e {
@@ -78,14 +78,14 @@ pub fn status(l: &Lua, co: GcRef) -> &'static str {
     }
 }
 
-pub fn resume(l: &mut Lua, co: GcRef, args: Vec<Value>) -> Result<Vec<Value>, Value> {
+pub fn resume(l: &mut Lua, co: GcRef, args: Vec<Value>) -> LuaResult<Result<Vec<Value>, Value>> {
     match status(l, co) {
         "suspended" => {}
-        "dead" => return Err(Value::str("cannot resume dead coroutine")),
-        _ => return Err(Value::str("cannot resume non-suspended coroutine")),
+        "dead" => return Ok(Err(Value::str("cannot resume dead coroutine"))),
+        _ => return Ok(Err(Value::str("cannot resume non-suspended coroutine"))),
     }
     if l.ccalls >= MAXCCALLS {
-        return Err(Value::str("C stack overflow"));
+        return Ok(Err(Value::str("C stack overflow")));
     }
     let mut co_state = std::mem::take(l.heap.thread_mut(co));
     co_state.status = Some(CoStatus::Running);
@@ -106,18 +106,21 @@ pub fn resume(l: &mut Lua, co: GcRef, args: Vec<Value>) -> Result<Vec<Value>, Va
     let out = match r {
         Ok(v) => {
             co_state.status = Some(CoStatus::Dead);
-            Ok(v)
+            Ok(Ok(v))
         }
         Err(LuaError::Yield(v)) => {
             co_state.status = Some(CoStatus::Suspended);
-            Ok(v)
+            Ok(Ok(v))
         }
-        Err(LuaError::Error(e)) => {
+        Err(e) => {
             co_state.status = Some(CoStatus::Dead);
             co_state.frames.clear();
             co_state.stack.clear();
             co_state.cells.clear();
-            Err(e)
+            match e {
+                LuaError::Error(v) => Ok(Err(v)),
+                other => Err(other),
+            }
         }
     };
     *l.heap.thread_mut(co) = co_state;

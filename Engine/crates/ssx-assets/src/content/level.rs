@@ -240,7 +240,7 @@ impl Decider<'_> {
         self.d.outcomes.push(o);
         self.d.sky = match dome {
             Some((model, material)) => {
-                if let Some(TextureRef::Id(t)) = material.textures.get("skyTexture") {
+                if let Some(TextureRef::Id(t)) = material.textures.get(ssx_content::material::SKY_TEXTURE) {
                     self.texture(t);
                 }
                 LevelSky::Dome { id, source, sky, model, material }

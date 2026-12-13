@@ -133,7 +133,7 @@ impl Probe<'_> {
         let mut cost = ModelCost::default();
         let mut notes = Vec::new();
         let skin_joints = self.skins()?;
-        for n in mesh_nodes(root, self.limits, &mut notes)? {
+        for n in mesh_nodes(root, self.limits, &mut notes, None)? {
             for (pi, p) in root.meshes[n.mesh].primitives.iter().enumerate() {
                 let (vertices, triangles) = primitive_counts(root, (n.mesh, pi), p, self.limits)?;
                 if n.in_collision {

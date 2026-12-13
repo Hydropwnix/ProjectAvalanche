@@ -35,15 +35,27 @@ pub struct MountSlot {
     slot: Arc<Mutex<Slot>>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SwitchedOff {
+    pub serial: u64,
+    pub mods: Vec<(String, Vec<ssx_content::ContentId>)>,
+    pub view_scripts: Vec<String>,
+}
+
 impl MountSlot {
     pub fn checker(&self, data: std::path::PathBuf) -> ContentCheck {
         let (content, slot) = (self.content.clone(), self.slot.clone());
         Box::new(move |f: &Fetched| check(&content, &data, &slot, f))
     }
 
-    pub fn switched_off(&self) -> (u64, Vec<(String, Vec<ssx_content::ContentId>)>) {
+    pub fn switched_off(&self) -> SwitchedOff {
         let s = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
-        (s.serial, s.mount.as_ref().map(|m| m.switched_off.clone()).unwrap_or_default())
+        let m = s.mount.as_ref();
+        SwitchedOff {
+            serial: s.serial,
+            mods: m.map(|m| m.switched_off.clone()).unwrap_or_default(),
+            view_scripts: m.map(|m| m.view_scripts.clone()).unwrap_or_default(),
+        }
     }
 
     pub fn serial(&self) -> u64 {
@@ -150,13 +162,20 @@ fn check(
         match ids.is_empty() {
             true => info!("content: the server's policy switches the client mod {} off", shown(name)),
             false => info!(
-                "content: the server's policy switches off {} simulation ids of the client mod {} ({}{})",
+                "content: the server's policy switches off {} simulation and view ids of the client mod {} ({}{})",
                 ids.len(),
                 shown(name),
                 ids.iter().take(4).map(ToString::to_string).collect::<Vec<_>>().join(", "),
                 if ids.len() > 4 { ", …" } else { "" }
             ),
         }
+    }
+    for name in &mount.view_scripts {
+        info!(
+            "content: the server's policy takes what the client mod {}'s scripts could show of the course (their \
+             lights, effects, models and markers, the ground's height, riders the game does not show)",
+            shown(name)
+        );
     }
     let id = match f.manifest.levels.is_empty() {
         true => Ok(None),
@@ -432,7 +451,8 @@ mod tests {
             assert!(live_content(&f, "../../escape", &dir, true).is_err(), "a key that is not one names no folder");
         }
         assert!(slot.serial() > 0, "a mount kept has its serial");
-        assert_eq!(slot.switched_off(), (slot.serial(), Vec::new()), "no client mod mounted");
+        let off = slot.switched_off();
+        assert_eq!(off, SwitchedOff { serial: slot.serial(), ..Default::default() }, "no client mod mounted");
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(SessionContentPlugin);
         let held = SessionContent {

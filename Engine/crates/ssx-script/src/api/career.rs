@@ -1,4 +1,5 @@
 use mlua::{Lua, Value};
+use ssx_content::item::generated::GeneratedId;
 use ssx_content::rules::{NAMES, RULES, RuleValue, SwitchError};
 use ssx_content::{ContentId, Kind};
 
@@ -119,6 +120,21 @@ fn set_rider_level(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
 
 fn item(ctx: &Ctx, a: &Args) -> Result<Result<Named, String>, ApiError> {
     let s = a.str(0).ok_or("no id")?;
+    if GeneratedId::is_generated_text(s) {
+        let g = GeneratedId::parse(s).map_err(|e| ApiError::Refused(format!("{s:?}: {e}")))?;
+        let host = ctx.host()?;
+        let w = host.lock();
+        let known = if g.is_stock() {
+            w.game.frame.front_end.as_ref().is_some_and(|f| f.items.offers.iter().any(|o| o.id == g))
+        } else {
+            w.game.frame.profile.as_ref().is_some_and(|p| p.generated.iter().any(|o| o.id == g))
+        };
+        if !known {
+            let what = if g.is_stock() { "no such offer on the store's lists" } else { "no such item in the profile" };
+            return Ok(Err(format!("{g}: {what}")));
+        }
+        return Ok(Ok(Named::Generated(g)));
+    }
     if ssx_content::item::ItemId::is_item_text(s) {
         let id = ssx_content::item::ItemId::parse(s).map_err(|e| ApiError::Refused(format!("{s:?}: {e}")))?;
         if id.package() != ctx.package {
@@ -146,6 +162,9 @@ fn with_item(ctx: &Ctx, a: &Args, op: fn(Named) -> CareerOp) -> Result<Vec<Ret>,
 }
 
 fn grant_item(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    if a.str(0).is_some_and(GeneratedId::is_generated_text) {
+        return refused("a generated item is not granted (buy its offer)".into());
+    }
     with_item(ctx, &a, CareerOp::Grant)
 }
 

@@ -1,4 +1,6 @@
 use super::*;
+use ssx_assets::anim_rigops;
+use ssx_assets::rigamate::{compose, rotate};
 use ssx_formats::ghost;
 
 impl RiderGraph {
@@ -25,14 +27,15 @@ impl RiderGraph {
     pub fn joint_below_trajectory(&self, joint: &str) -> Option<(Quat, Vec3)> {
         let t = self.trajectory?;
         let mut i = self.rig.find(joint)?;
-        let (mut q, mut p) = (Quat::IDENTITY, Vec3::ZERO);
-        while i != t {
-            let n = self.pose.nodes.get(i)?;
-            let (lq, lt) = (Quat::from_array(n.rotation).normalize(), Vec3::from_array(n.translation));
-            (q, p) = ((lq * q).normalize(), lq * p + lt);
+        let mut acc = ssx_assets::rigamate::Sqt::IDENTITY;
+        for _ in 0..self.rig.nodes.len() {
+            if i == t {
+                return Some((Quat::from_array(acc.q), Vec3::new(acc.t[0], acc.t[1], acc.t[2])));
+            }
+            acc = compose(&anim_rigops::sqt(self.pose.nodes.get(i)?), &acc);
             i = self.rig.nodes.get(i)?.parent?;
         }
-        Some((q, p))
+        None
     }
 
     pub fn update(
@@ -242,13 +245,13 @@ impl RiderGraph {
 
     pub(super) fn feedback(&self, path: &[(String, f32)], rotation: Quat) -> GraphFeedback {
         let ground = self.ground.filter(|_| self.pose.nodes.len() == self.rig.nodes.len()).map(|g| {
-            let m = model_matrix(&self.rig, &self.pose.nodes, g);
-            Vec3::new(m[3][0], m[3][1], m[3][2])
+            let t = anim_rigops::world(&self.rig, &self.pose.nodes, g).t;
+            Vec3::new(t[0], t[1], t[2])
         });
         let board = self.board.filter(|_| self.pose.nodes.len() == self.rig.nodes.len()).map(|b| {
-            let m = model_matrix(&self.rig, &self.pose.nodes, b);
-            let axis = |r: usize| Vec3::new(m[r][0], m[r][1], m[r][2]).normalize_or_zero();
-            (axis(0), axis(2), Vec3::new(m[3][0], m[3][1], m[3][2]))
+            let w = anim_rigops::world(&self.rig, &self.pose.nodes, b);
+            let axis = |a: [f32; 4]| Vec3::from_slice(&rotate(w.q, a)[..3]);
+            (axis([1.0, 0.0, 0.0, 0.0]), axis([0.0, 0.0, 1.0, 0.0]), Vec3::new(w.t[0], w.t[1], w.t[2]))
         });
         let dof = self.height_dof.and_then(|i| self.pose.floats.get(i)).copied();
         let recover = path.iter().find(|n| n.0 == "state_uber_bail_recover").map(|n| n.1);

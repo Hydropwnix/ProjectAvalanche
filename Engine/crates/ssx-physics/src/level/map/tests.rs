@@ -331,7 +331,7 @@ fn map_entities_are_placed_as_scene_instances_and_hostile_ones_refused() {
         &["pack:object/bad"],
         "node \"p0\": pack:object/bad's controller scripts/fails.lua does not run",
     );
-    refused(&mut fresh, &["pack:object/runaway"], "instruction budget exhausted");
+    refused(&mut fresh, &["pack:object/runaway"], "call work limit is used up");
     refused(&mut fresh, &["pack:object/gone"], "its controller ssx:script/scripts/absent is not on the disc");
     refused(&mut fresh, &["pack:object/x"], "node \"p0\": pack:object/x is not resolved");
     let drop = |object: u32, instance: u32| TriggerEntity {

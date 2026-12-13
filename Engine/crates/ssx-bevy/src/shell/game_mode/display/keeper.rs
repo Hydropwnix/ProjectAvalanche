@@ -25,6 +25,10 @@ impl Keeper {
         self.writer.writing()
     }
 
+    pub(super) fn settle(&self) {
+        self.writer.settle();
+    }
+
     pub(super) fn finish(&mut self) {
         if !self.writer.finish() {
             warn!("display: the settings' writer stopped with a panic");

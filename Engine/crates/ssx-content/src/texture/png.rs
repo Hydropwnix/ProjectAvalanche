@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use super::{Level, Limits, TextureError, check_size};
+use super::{Bound, Level, Limits, TextureError};
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -101,7 +101,7 @@ fn plain(text: &str) -> String {
     out.trim_end_matches('.').to_string()
 }
 
-pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits) -> Result<Level, TextureError> {
+pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits, bound: Bound) -> Result<Level, TextureError> {
     let fail = |e: &dyn std::fmt::Display| TextureError::new(file, format!("PNG: {e}"));
     let refused = |e: &png::DecodingError| TextureError::new(file, refusal(e, bytes));
     let cap = usize::try_from(limits.max_decoded_bytes.saturating_mul(2)).unwrap_or(usize::MAX);
@@ -111,7 +111,7 @@ pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits) -> Result<Level,
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let header = decoder.read_header_info().map_err(|e| refused(&e))?;
     let (width, height) = (header.width, header.height);
-    check_size(file, width, height, 1, limits)?;
+    bound.check(file, width, height, limits)?;
     let mut reader = decoder.read_info().map_err(|e| refused(&e))?;
     let size = reader.output_buffer_size().ok_or_else(|| fail(&"the image does not fit in memory"))?;
     let (colour, depth) = reader.output_color_type();
@@ -157,13 +157,13 @@ mod tests {
     }
 
     fn message(bytes: &[u8]) -> String {
-        decode(bytes, "x.png", &Limits::default()).err().map(|e| e.message).unwrap_or_default()
+        decode(bytes, "x.png", &Limits::default(), Bound::Chain).err().map(|e| e.message).unwrap_or_default()
     }
 
     #[test]
     fn a_refused_png_is_told_in_a_sentence() {
         let good = picture();
-        assert!(decode(&good, "x.png", &Limits::default()).is_ok());
+        assert!(decode(&good, "x.png", &Limits::default(), Bound::Chain).is_ok());
         assert_eq!(structure_fault(&good), None);
         let mut both = good.clone();
         let idat_at = both.windows(4).position(|w| w == b"IDAT").unwrap();

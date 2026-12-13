@@ -28,7 +28,18 @@ pub(super) struct Packages {
     pub(super) wrote: bool,
 }
 
-pub(super) type Writer = ssx_files::writer::Writer<Job>;
+pub(super) struct StateJob {
+    pub(super) why: String,
+    pub(super) path: PathBuf,
+    pub(super) state: ModState,
+}
+
+pub(super) enum Work {
+    Save(Job),
+    State(StateJob),
+}
+
+pub(super) type Writer = ssx_files::writer::Writer<Work>;
 
 #[derive(Default)]
 pub(super) struct Asides {
@@ -40,17 +51,36 @@ pub(super) struct Asides {
 }
 
 pub(super) fn start(asides: Arc<Asides>) -> std::io::Result<Writer> {
-    Writer::start("profile-save", move |job| write_job(job, &asides))
+    Writer::start("profile-save", move |work| match work {
+        Work::Save(job) => write_job(job, &asides),
+        Work::State(job) => write_state_job(job, &asides),
+    })
 }
 
 pub(super) fn ask(writer: &Writer, job: Job) {
     let why = job.why.clone();
-    match writer.ask(job) {
-        Asked::Queued => {}
-        Asked::Replaced(old) => {
+    match writer.ask(Work::Save(job)) {
+        Asked::Queued | Asked::Replaced(Work::State(_)) => {}
+        Asked::Replaced(Work::Save(old)) => {
             info!("save ({}): not written, the newer save ({why}) holds the whole profile", old.why)
         }
         Asked::Ended(_) => error!("save ({why}) not written: the save writer has stopped"),
+    }
+}
+
+pub(super) fn ask_state(writer: &Writer, job: StateJob) {
+    let state = job.state.clone();
+    match writer.ask(Work::State(job)) {
+        Asked::Queued | Asked::Replaced(Work::State(_)) => {}
+        Asked::Replaced(Work::Save(mut save)) => {
+            save.state = state;
+            let why = save.why.clone();
+            match writer.ask(Work::Save(save)) {
+                Asked::Queued | Asked::Replaced(_) => {}
+                Asked::Ended(_) => error!("save ({why}) not written: the save writer has stopped"),
+            }
+        }
+        Asked::Ended(_) => error!("save (the mod state alone) not written: the save writer has stopped"),
     }
 }
 
@@ -109,6 +139,35 @@ pub(super) fn write_job(job: Job, asides: &Asides) {
             job.asked.elapsed().as_millis(),
         ),
         Err(e) => error!("save ({}) failed: {} — {e:#}", job.why, job.path.display()),
+    }
+}
+
+pub(super) fn write_state_job(job: StateJob, asides: &Asides) {
+    let started = Instant::now();
+    if asides.damaged.load(Ordering::Acquire) {
+        info!(
+            "save ({}): the mod state beside {} waits for the profile's save (the damaged file is kept aside first)",
+            job.why,
+            job.path.display()
+        );
+        return;
+    }
+    let r = (|| -> Result<()> {
+        if let Some(dir) = job.path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            ssx_files::create_dir_all(dir)?;
+        }
+        write_mod_state(&job.path, &job.state, &asides.state_unread)
+    })();
+    let n = job.state.entries.len();
+    match r {
+        Ok(()) => info!(
+            "save ({}): the mod state beside {} ({n} entr{}) written in {} ms; the profile's file waits for its next save",
+            job.why,
+            job.path.display(),
+            if n == 1 { "y" } else { "ies" },
+            started.elapsed().as_millis()
+        ),
+        Err(e) => error!("save ({}) failed: the mod state beside {} — {e:#}", job.why, job.path.display()),
     }
 }
 

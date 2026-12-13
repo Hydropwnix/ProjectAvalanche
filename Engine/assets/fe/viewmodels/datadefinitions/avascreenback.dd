@@ -1,0 +1,9 @@
+{
+	"actions":
+		[
+			{ "viewname": "A_AvaScreenBack", "actionname": "A_AvaScreenBack" }
+		],
+	"data":
+		[
+		]
+}

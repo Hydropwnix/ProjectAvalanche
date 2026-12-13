@@ -46,6 +46,14 @@ pub struct RacerStats {
     pub in_air: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CareerResultsStats<'a> {
+    pub rider: Option<(&'a str, u32)>,
+    pub explore: bool,
+    pub drop: Option<(u32, Option<i32>)>,
+    pub failed: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct StatsStore {
     pub writeable: bool,
@@ -118,6 +126,14 @@ impl StatsStore {
         match self.maps[sc].get(&self.ids[i]).map(|r| r.value) {
             Some(StatValue::Float(f)) => f,
             _ => 0.0,
+        }
+    }
+
+    fn word(&self, h: u32, sc: usize) -> u32 {
+        match self.maps[sc].get(&h).map(|r| r.value) {
+            Some(StatValue::Int(v)) => v,
+            Some(StatValue::Float(f)) => f.to_bits(),
+            None => 0,
         }
     }
 

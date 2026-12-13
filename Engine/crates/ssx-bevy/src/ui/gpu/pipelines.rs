@@ -1,11 +1,14 @@
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 
 use bevy::mesh::VertexBufferLayout;
 use bevy::prelude::*;
-use bevy::render::render_resource::binding_types::{sampler, storage_buffer_read_only_sized, texture_2d};
+use bevy::render::render_resource::binding_types::{
+    sampler, storage_buffer_read_only_sized, texture_2d, uniform_buffer_sized,
+};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::RenderDevice;
-use bevy::shader::Shader;
+use bevy::shader::{Shader, ShaderDefVal};
 
 use super::super::UiBlend;
 use super::{SAMPLES, STENCIL_FORMAT, UI_FORMAT, UiShaders};
@@ -23,6 +26,69 @@ pub(super) struct UiPipelines {
     pub(super) linear: Sampler,
     pub(super) nearest: Sampler,
     pub(super) post_shader: Handle<Shader>,
+    vertex: VertexState,
+    pub(super) hooked: Option<HookedFills>,
+}
+
+pub(super) struct HookedFills {
+    variant: (Handle<Shader>, Vec<ShaderDefVal>),
+    pub(super) pipelines: HashMap<UiBlend, CachedRenderPipelineId>,
+}
+
+impl UiPipelines {
+    pub(super) fn follow_hook(&mut self, cache: &PipelineCache, variant: Option<(Handle<Shader>, Vec<ShaderDefVal>)>) {
+        if self.hooked.as_ref().map(|h| &h.variant) == variant.as_ref() {
+            return;
+        }
+        self.hooked = variant.map(|(shader, defs)| {
+            let vertex = VertexState { shader: shader.clone(), shader_defs: defs.clone(), ..self.vertex.clone() };
+            let ids = UiBlend::ALL
+                .iter()
+                .map(|&b| {
+                    let depth = Some(stencil(CompareFunction::Equal, StencilOperation::Keep, false));
+                    let id = cache.queue_render_pipeline(fill_descriptor(
+                        format!("ssx_ui_fill_hooked_{b:?}"),
+                        (&self.fill_layout, &self.paint_layout),
+                        vertex.clone(),
+                        FragmentState {
+                            shader: shader.clone(),
+                            shader_defs: defs.clone(),
+                            entry_point: Some("fs".into()),
+                            targets: vec![Some(ColorTargetState {
+                                format: UI_FORMAT,
+                                blend: Some(blend_state(b)),
+                                write_mask: ColorWrites::ALL,
+                            })],
+                            ..default()
+                        },
+                        depth,
+                    ));
+                    (b, id)
+                })
+                .collect();
+            HookedFills { variant: (shader, defs), pipelines: ids }
+        });
+    }
+}
+
+fn fill_descriptor(
+    label: String,
+    (fill_layout, paint_layout): (&BindGroupLayoutDescriptor, &BindGroupLayoutDescriptor),
+    vertex: VertexState,
+    fragment: FragmentState,
+    depth: Option<DepthStencilState>,
+) -> RenderPipelineDescriptor {
+    let multisample = MultisampleState { count: SAMPLES, mask: !0, alpha_to_coverage_enabled: false };
+    RenderPipelineDescriptor {
+        label: Some(label.into()),
+        layout: vec![fill_layout.clone(), paint_layout.clone()],
+        vertex,
+        fragment: Some(fragment),
+        primitive: PrimitiveState { cull_mode: None, ..default() },
+        depth_stencil: depth,
+        multisample,
+        ..default()
+    }
 }
 
 fn component(src: BlendFactor, dst: BlendFactor, operation: BlendOperation) -> BlendComponent {
@@ -66,7 +132,10 @@ pub(super) fn init_pipelines(
     let float = TextureSampleType::Float { filterable: true };
     let fill_layout = BindGroupLayoutDescriptor::new(
         "ssx_ui_draws",
-        &BindGroupLayoutEntries::single(both, storage_buffer_read_only_sized(false, None)),
+        &BindGroupLayoutEntries::sequential(
+            both,
+            (storage_buffer_read_only_sized(false, None), uniform_buffer_sized(false, NonZeroU64::new(16))),
+        ),
     );
     let paint_layout = BindGroupLayoutDescriptor::new(
         "ssx_ui_paint",
@@ -92,21 +161,18 @@ pub(super) fn init_pipelines(
                 blend: Option<BlendState>,
                 writes: ColorWrites,
                 depth: Option<DepthStencilState>| {
-        cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some(label.into()),
-            layout: vec![fill_layout.clone(), paint_layout.clone()],
-            vertex: vertex.clone(),
-            fragment: Some(FragmentState {
+        cache.queue_render_pipeline(fill_descriptor(
+            label,
+            (&fill_layout, &paint_layout),
+            vertex.clone(),
+            FragmentState {
                 shader: shaders.fill.clone(),
                 entry_point: Some(entry.into()),
                 targets: vec![Some(ColorTargetState { format: UI_FORMAT, blend, write_mask: writes })],
                 ..default()
-            }),
-            primitive: PrimitiveState { cull_mode: None, ..default() },
-            depth_stencil: depth,
-            multisample,
-            ..default()
-        })
+            },
+            depth,
+        ))
     };
     let content = UiBlend::ALL
         .iter()
@@ -164,6 +230,8 @@ pub(super) fn init_pipelines(
         linear: device.create_sampler(&sampler_desc(FilterMode::Linear)),
         nearest: device.create_sampler(&sampler_desc(FilterMode::Nearest)),
         post_shader: shaders.post.clone(),
+        vertex,
+        hooked: None,
     });
 }
 

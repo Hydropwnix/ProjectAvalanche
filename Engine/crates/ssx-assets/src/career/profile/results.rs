@@ -83,7 +83,8 @@ impl Profile {
                 }
                 let c = self.drop_counts.entry(o.event).or_default();
                 if r.success {
-                    c.completions += 1
+                    c.completions += 1;
+                    self.record_drop_stats(rules, o.event, Some((o.rider, o.rewinds)));
                 } else {
                     c.failures += 1
                 }
@@ -103,9 +104,11 @@ impl Profile {
                     r.medal = Medal::from_rank(rank);
                     r.success = r.medal.is_some();
                     if let Some(m) = r.medal {
-                        let counts = self.medals.entry(o.event).or_default();
-                        for (k, c) in counts.iter_mut().enumerate() {
-                            *c += u32::from(k <= m as usize);
+                        if self.stats.writeable {
+                            let counts = self.medals.entry(o.event).or_default();
+                            for (k, c) in counts.iter_mut().enumerate() {
+                                *c += u32::from(k <= m as usize);
+                            }
                         }
                         let tier = rules.explore_rewards.get(rule.reward.clamp(0, 4) as usize);
                         r.reward = tier.map_or(0, |t| t[m as usize]);
@@ -137,7 +140,7 @@ impl Profile {
             }
         }
         r.total = r.reward + r.bonus + r.leaderboard;
-        if !o.failed {
+        if !o.failed && o.geotag_credits > 0 {
             self.add_credits(-o.geotag_credits, true);
         }
         self.add_credits(r.total, true);

@@ -7,7 +7,8 @@ use ssx_net_proto::{Appearance, ClientControl, PlayerStatus, RiderId};
 use super::{RemotePoses, ServerSaid};
 use crate::protocol::{ControlChannel, Standings, Wire};
 use crate::roster::{
-    InInstance, InstanceInfo, PlayerAppearance, PlayerKeyId, PlayerName, PlayerPing, PlayerState, RiderNumber,
+    InInstance, InstanceInfo, InstanceScene, PlayerAppearance, PlayerKeyId, PlayerName, PlayerPing, PlayerState,
+    RiderNumber,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub struct ClientRoster {
     pub instance: Option<InstanceInfo>,
     pub players: BTreeMap<RiderId, RosterPlayer>,
     pub standings: Option<(u16, Vec<ssx_net_proto::StandingRow>)>,
+    pub scene: Option<ssx_net_proto::scene::SceneView>,
     pub unknown_samples: u64,
 }
 
@@ -53,6 +55,7 @@ type Player<'a> = (
 
 pub(super) fn update_roster(
     (players, instances, tables): (Query<Player>, Query<&InstanceInfo>, Query<&Standings>),
+    scenes: Query<&InstanceScene>,
     said: Res<ServerSaid>,
     mut roster: ResMut<ClientRoster>,
     mut poses: ResMut<RemotePoses>,
@@ -102,6 +105,13 @@ pub(super) fn update_roster(
         }
         standings = Some((t.round(), rows));
     }
+    let mut scene = None;
+    for s in scenes.iter().filter(|s| Some(s.instance) == wanted) {
+        if scene.is_some() {
+            refused = Some(format!("the server names the scene of instance {} twice", s.instance));
+        }
+        scene = Some(s.view.clone());
+    }
     if let Some(reason) = refused {
         if poses.refused.is_none() {
             poses.refused = Some(reason);
@@ -114,6 +124,7 @@ pub(super) fn update_roster(
     roster.instance = instance;
     roster.players = table;
     roster.standings = standings;
+    roster.scene = scene;
     poses.riders.retain(|r, _| roster.players.contains_key(r));
 }
 

@@ -1,3 +1,4 @@
+pub mod alloc_report;
 pub mod avalanche;
 pub mod bind_cache;
 pub mod buffers;
@@ -13,11 +14,14 @@ pub mod post;
 pub mod reload;
 pub mod ribbons;
 pub mod scene;
+pub mod shaders;
 pub mod shadows;
 pub mod sky;
 pub mod snow_tracks;
 pub mod surface_guard;
 pub mod swap_chain;
 pub mod terrain;
+#[cfg(test)]
+mod texture_slots_tests;
 pub mod uploads;
 pub mod warm_up;

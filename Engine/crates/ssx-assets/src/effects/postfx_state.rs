@@ -186,18 +186,6 @@ impl PostFxValues {
     }
 }
 
-pub const GOGGLES_PRIORITY: u32 = 5;
-
-pub fn layer_priority(layer: &str) -> Option<u32> {
-    let order =
-        ["default", "track", "environment", "player", "frontend", "goggles", "overlay_layer2", "overlay_layer1"];
-    match layer {
-        "motion_blur" => Some(8),
-        "fade" => Some(9),
-        _ => order.iter().position(|l| *l == layer).and_then(|i| u32::try_from(i).ok()),
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer<S> {
     pub key: u32,
@@ -292,20 +280,20 @@ pub enum LayerPreset {
     State(Box<PostFxState>),
 }
 
-pub const LAYER_COUNT: usize = 10;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Request {
     preset: u32,
     layer: usize,
     weight: f32,
     handle: u32,
+    shown: LayerPreset,
 }
 
 #[derive(Clone, Debug)]
 pub struct PostFxService {
     layer_of: BTreeMap<String, u32>,
-    pub layers: [Layer<LayerPreset>; LAYER_COUNT],
+    layer_names: Vec<String>,
+    pub layers: Vec<Layer<LayerPreset>>,
     requests: Vec<Request>,
     next_handle: u32,
     pub refused: BTreeSet<String>,
@@ -313,20 +301,23 @@ pub struct PostFxService {
 
 impl Default for PostFxService {
     fn default() -> Self {
-        Self::new(BTreeMap::new())
+        Self::new(Vec::new(), BTreeMap::new())
     }
 }
 
 impl PostFxService {
-    pub fn new(layer_of: BTreeMap<String, u32>) -> Self {
+    pub fn new(layer_names: Vec<String>, layer_of: BTreeMap<String, u32>) -> Self {
         let mut s = PostFxService {
             layer_of,
-            layers: std::array::from_fn(|_| Layer::default()),
+            layers: layer_names.iter().map(|_| Layer::default()).collect(),
+            layer_names,
             requests: Vec::new(),
             next_handle: 0,
             refused: BTreeSet::new(),
         };
-        s.layers[0].start(fnv1(DEFAULT_PRESET.as_bytes()), LayerPreset::Named(DEFAULT_PRESET.into()), 0.0, 1.0);
+        if !s.layers.is_empty() {
+            s.start(DEFAULT_PRESET, 0.0, 1.0);
+        }
         s
     }
 
@@ -334,11 +325,30 @@ impl PostFxService {
     // collection's `e8b4b707` (0x8313E240), falls back to an empty attribute (0x82EAA0D8) and writes through the layer
     // the search then did not find (0x82FCCCE4); every preset on the disc names one of the ten layers.
     fn place(&mut self, name: &str) -> Option<(usize, u32)> {
-        let layer = self.layer_of.get(name).copied().filter(|&p| (p as usize) < LAYER_COUNT);
+        let layer = self.layer_of.get(name).copied().filter(|&p| (p as usize) < self.layers.len());
         if layer.is_none() {
             self.refused.insert(name.to_string());
         }
         layer.map(|p| (p as usize, fnv1(name.as_bytes())))
+    }
+
+    // PORT(choice): a state whose source preset names no layer of the list is refused (kept in `refused`), as a preset
+    // is; the console's copy (`modified_%08x`, 0x83145598) keeps the source's `e8b4b707` and its start writes through
+    // the layer the search did not find (0x82FCCCE4); the disc's goggles preset names `postfx_layers/goggles`.
+    fn layer_index(&mut self, layer: Option<&str>) -> Option<usize> {
+        let i = layer.and_then(|l| self.layer_names.iter().position(|n| n == l));
+        if i.is_none() {
+            self.refused.insert(layer.map_or_else(|| "(a state without a layer)".to_string(), str::to_string));
+        }
+        i
+    }
+
+    pub fn add_preset(&mut self, name: &str, layer: u32) {
+        self.layer_of.insert(name.to_string(), layer);
+    }
+
+    pub fn layer_names(&self) -> &[String] {
+        &self.layer_names
     }
 
     pub fn request(&mut self, name: &str, blend_in: f32, weight: f32) -> Option<u32> {
@@ -346,9 +356,16 @@ impl PostFxService {
         Some(self.request_on(layer, key, LayerPreset::Named(name.to_string()), blend_in, weight))
     }
 
-    pub fn request_state(&mut self, key: u32, state: PostFxState, priority: u32, blend_in: f32, weight: f32) -> u32 {
-        let layer = (priority as usize).min(LAYER_COUNT - 1);
-        self.request_on(layer, key, LayerPreset::State(Box::new(state)), blend_in, weight)
+    pub fn request_state(
+        &mut self,
+        key: u32,
+        state: PostFxState,
+        layer: Option<&str>,
+        blend_in: f32,
+        weight: f32,
+    ) -> Option<u32> {
+        let layer = self.layer_index(layer)?;
+        Some(self.request_on(layer, key, LayerPreset::State(Box::new(state)), blend_in, weight))
     }
 
     fn request_on(&mut self, layer: usize, key: u32, preset: LayerPreset, blend_in: f32, weight: f32) -> u32 {
@@ -357,27 +374,27 @@ impl PostFxService {
         }
         let handle = self.next_handle;
         self.next_handle = self.next_handle.wrapping_add(1);
-        match self.requests.iter().rev().find(|r| r.layer == layer).copied() {
-            None => self.layers[layer].start(key, preset, blend_in, weight),
+        match self.requests.iter().rev().find(|r| r.layer == layer) {
+            None => self.layers[layer].start(key, preset.clone(), blend_in, weight),
             Some(top) if top.preset == key || top.weight == weight => {}
             Some(top) => {
-                self.layers[layer].stop(top.preset, blend_in);
-                self.layers[layer].start(key, preset, blend_in, weight);
+                let stopped = top.preset;
+                self.layers[layer].stop(stopped, blend_in);
+                self.layers[layer].start(key, preset.clone(), blend_in, weight);
             }
         }
-        self.requests.push(Request { preset: key, layer, weight, handle });
+        self.requests.push(Request { preset: key, layer, weight, handle, shown: preset });
         handle
     }
 
     pub fn release(&mut self, handle: u32, blend_out: f32) {
         let Some(i) = self.requests.iter().position(|r| r.handle == handle) else { return };
-        let r = self.requests[i];
-        let newest = self.requests.iter().rposition(|x| x.layer == r.layer) == Some(i);
-        self.requests.remove(i);
+        let newest = self.requests.iter().rposition(|x| x.layer == self.requests[i].layer) == Some(i);
+        let r = self.requests.remove(i);
         if !newest {
             return;
         }
-        match self.requests.iter().rev().find(|x| x.layer == r.layer).copied() {
+        match self.requests.iter().rev().find(|x| x.layer == r.layer) {
             Some(below) if below.preset == r.preset => self.layers[r.layer].set_weight(r.preset, below.weight),
             Some(below) => {
                 self.layers[r.layer].stop(r.preset, blend_out);
@@ -399,15 +416,39 @@ impl PostFxService {
         }
     }
 
+    // PORT(choice): the level's own post-FX again after a script's preset: the console's direct callers leave the layer
+    // empty after their stop (`DO_PostFXStart` 0x824E9630 starts by name, slot +0x10; its reset 0x824E96E0 stops,
+    // slot +0x24), the drop's request (0x82924EC0: blend 0, weight 1) still on the stack beneath; a script's scene is
+    // taken back to the level's own, so the stack's newest request on the layer starts again (slot +0x10 with its
+    // preset and weight). The console has no scripts.
+    pub fn start_requested(&mut self, name: &str, blend: f32) {
+        let Some((layer, key)) = self.place(name) else { return };
+        if self.layers[layer].key != key {
+            return;
+        }
+        match self.requests.iter().rev().find(|r| r.layer == layer) {
+            Some(top) => {
+                let (preset, shown, weight) = (top.preset, top.shown.clone(), top.weight);
+                self.layers[layer].start(preset, shown, blend, weight);
+            }
+            None => self.layers[layer].stop(key, blend),
+        }
+    }
+
+    pub fn layer_of_preset(&self, name: &str) -> Option<usize> {
+        self.layer_of.get(name).map(|&p| p as usize).filter(|&p| p < self.layers.len())
+    }
+
     pub fn set_weight(&mut self, name: &str, weight: f32) {
         if let Some((layer, key)) = self.place(name) {
             self.layers[layer].set_weight(key, weight);
         }
     }
 
-    pub fn reload(&mut self, key: u32, priority: u32, state: PostFxState) {
-        let layer = (priority as usize).min(LAYER_COUNT - 1);
-        self.layers[layer].reload(key, LayerPreset::State(Box::new(state)));
+    pub fn reload(&mut self, key: u32, layer: Option<&str>, state: PostFxState) {
+        if let Some(layer) = self.layer_index(layer) {
+            self.layers[layer].reload(key, LayerPreset::State(Box::new(state)));
+        }
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -427,25 +468,44 @@ impl PostFxService {
 
 pub const DEFAULT_PRESET: &str = "default";
 
+#[cfg(test)]
+pub(crate) fn disc_layers() -> Vec<String> {
+    let names = ["default", "track", "environment", "player", "frontend", "goggles"];
+    let more = ["overlay_layer2", "overlay_layer1", "motion_blur", "fade"];
+    names.into_iter().chain(more).map(String::from).collect()
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PostFxScene {
     pub base: PostFxState,
+    pub base_layer: Option<u32>,
     pub presets: BTreeMap<String, (Option<u32>, PostFxState)>,
+    pub layers: Vec<String>,
     pub held: PostFxValues,
 }
 
 impl PostFxScene {
     pub fn of(presets: &LevelPresets) -> PostFxScene {
-        let mut scene = PostFxScene { base: PostFxState::of(&presets.base), ..PostFxScene::default() };
+        let layers = presets.layers.clone();
+        let index = |p: &crate::postfx::PostFxPreset| {
+            let l = p.layer.as_deref()?;
+            layers.iter().position(|n| n == l).and_then(|i| u32::try_from(i).ok())
+        };
+        let mut scene = PostFxScene {
+            base: PostFxState::of(&presets.base),
+            base_layer: index(&presets.base),
+            ..PostFxScene::default()
+        };
         for (name, p) in &presets.named {
-            let priority = p.layer.as_deref().and_then(layer_priority);
-            scene.presets.insert(name.clone(), (priority, PostFxState::of(p)));
+            scene.presets.insert(name.clone(), (index(p), PostFxState::of(p)));
         }
+        scene.layers = layers;
         scene
     }
 
     pub fn layer_table(&self) -> BTreeMap<String, u32> {
-        self.presets.iter().filter_map(|(n, (p, _))| p.map(|p| (n.clone(), p))).collect()
+        let base = self.base_layer.map(|l| (DEFAULT_PRESET.to_string(), l));
+        self.presets.iter().filter_map(|(n, (p, _))| p.map(|p| (n.clone(), p))).chain(base).collect()
     }
 
     fn state_of<'a>(&'a self, p: &'a LayerPreset) -> Option<&'a PostFxState> {
@@ -593,23 +653,34 @@ mod tests {
     }
 
     #[test]
-    fn layer_priorities_follow_the_vault() {
-        assert_eq!(layer_priority("default"), Some(0));
-        assert_eq!(layer_priority("goggles"), Some(GOGGLES_PRIORITY));
-        assert_eq!(layer_priority("overlay_layer1"), Some(7));
-        assert_eq!(layer_priority("fade"), Some(9));
-        assert_eq!(layer_priority("nothing"), None);
+    fn the_presets_take_the_layer_they_name() {
+        let with_layer = |l: &str| PostFxPreset { layer: Some(l.into()), ..PostFxPreset::default() };
+        let presets = LevelPresets {
+            base: with_layer("default"),
+            named: vec![("g".into(), with_layer("goggles")), ("x".into(), with_layer("nothing"))],
+            failed: Vec::new(),
+            layers: disc_layers(),
+        };
+        let scene = PostFxScene::of(&presets);
+        assert_eq!(scene.layer_table(), BTreeMap::from([("default".to_string(), 0), ("g".to_string(), 5)]));
+        let mut fx = PostFxService::new(scene.layers.clone(), scene.layer_table());
+        assert_eq!(fx.layers[0].current, LayerPreset::Named(DEFAULT_PRESET.into()));
+        assert!(fx.request("x", 0.0, 1.0).is_none() && fx.refused.contains("x"));
+        assert!(fx.request_state(7, PostFxState::default(), Some("goggles"), 0.0, 1.0).is_some());
+        assert_eq!(fx.layers[5].key, 7);
+        assert!(fx.request_state(8, PostFxState::default(), None, 0.0, 1.0).is_none());
+        assert!(fx.refused.contains("(a state without a layer)") && PostFxService::default().refused.is_empty());
     }
 
     #[test]
     fn running_presets_blend_by_layer() {
         let i1 = key("overlay_1_intensity");
         let base = state(&[("overlay_1_intensity", &[0.0]), ("overlay_2_intensity", &[0.0])]);
-        let mut scene = PostFxScene { base, ..PostFxScene::default() };
+        let mut scene = PostFxScene { base, base_layer: Some(0), ..PostFxScene::default() };
         scene.presets.insert("a2".into(), (Some(6), state(&[("overlay_2_intensity", &[1.0])])));
         scene.presets.insert("b1".into(), (Some(7), state(&[("overlay_1_intensity", &[1.0])])));
         scene.presets.insert("c1".into(), (Some(7), PostFxState::default()));
-        let mut fx = PostFxService::new(scene.layer_table());
+        let mut fx = PostFxService::new(disc_layers(), scene.layer_table());
         fx.start("b1", 0.0, 0.5);
         fx.start("a2", 0.0, 0.25);
         let v = scene.frame(&fx);
@@ -621,8 +692,8 @@ mod tests {
     }
 
     fn service() -> PostFxService {
-        let table = [("flash", 9), ("white", 9), ("day", 3), ("track_a", 1), ("track_b", 1)];
-        PostFxService::new(table.into_iter().map(|(n, p)| (n.to_string(), p)).collect())
+        let table = [("default", 0), ("flash", 9), ("white", 9), ("day", 3), ("track_a", 1), ("track_b", 1)];
+        PostFxService::new(disc_layers(), table.into_iter().map(|(n, p)| (n.to_string(), p)).collect())
     }
 
     #[test]
@@ -643,6 +714,39 @@ mod tests {
         fx.release(h, 1.0);
         fx.update(0.75);
         assert_eq!(fx.weight_of("day"), Some(0.25));
+    }
+
+    #[test]
+    fn a_scripts_preset_is_taken_back_to_the_request() {
+        let mut fx = service();
+        fx.request("track_a", 0.0, 1.0).unwrap();
+        fx.request("track_b", 0.0, 1.0).unwrap();
+        assert_eq!(fx.weight_of("track_b"), None, "a request at the same weight only stacks");
+        fx.start("track_b", 1.0, 1.0);
+        fx.update(1.0);
+        assert_eq!((fx.weight_of("track_a"), fx.weight_of("track_b")), (None, Some(1.0)));
+        fx.start_requested("track_b", 0.5);
+        assert_eq!(fx.weight_of("track_b"), Some(0.0), "started again from 0");
+        fx.update(0.5);
+        assert_eq!(fx.weight_of("track_b"), Some(1.0));
+        let mut fx = service();
+        fx.request("track_a", 0.0, 1.0).unwrap();
+        fx.start("track_b", 0.0, 1.0);
+        assert_eq!((fx.weight_of("track_a"), fx.weight_of("track_b")), (None, Some(1.0)));
+        fx.start_requested("track_b", 0.5);
+        fx.update(0.25);
+        assert_eq!(fx.weight_of("track_a"), Some(0.5), "the drop's preset blends in again");
+        fx.update(0.25);
+        assert_eq!((fx.weight_of("track_a"), fx.weight_of("track_b")), (Some(1.0), None));
+        fx.start("track_b", 0.0, 1.0);
+        fx.start("track_a", 0.0, 0.5);
+        fx.start_requested("track_b", 0.0);
+        assert_eq!(fx.weight_of("track_a"), Some(0.5));
+        fx.start("day", 0.0, 1.0);
+        fx.start_requested("day", 0.0);
+        assert_eq!(fx.weight_of("day"), None);
+        assert_eq!(fx.layer_of_preset("track_b"), Some(1));
+        assert_eq!(fx.layer_of_preset("nothing"), None);
     }
 
     #[test]

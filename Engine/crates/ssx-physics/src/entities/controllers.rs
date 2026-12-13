@@ -14,7 +14,7 @@ use ssx_lua::game::objectives::{GsValue, Name, NamedFlags};
 
 pub use entity::{EntityHost, OfflineHost};
 
-use crate::objectives::SessionWorld;
+use crate::objectives::{ScriptRoot, SessionWorld};
 use crate::weather::{Channel, WeatherStacks};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,8 +181,16 @@ impl EntityController {
 }
 
 pub fn script_sets(name: &str, src: &str) -> Arc<StateSets> {
-    let batch = [(name.to_string(), src.as_bytes().to_vec())];
-    let g = ssx_lua::game::graph::run_batch(ssx_lua::game::Binder::StateSets, &batch, None);
+    script_sets_of(name, src, None)
+}
+
+pub fn script_sets_of(name: &str, src: &str, over: Option<&crate::objectives::Override>) -> Arc<StateSets> {
+    let batch = [crate::objectives::BatchScript {
+        name: name.to_string(),
+        source: Arc::from(src.as_bytes()),
+        over: over.cloned(),
+    }];
+    let g = crate::objectives::run_guarded(ssx_lua::game::Binder::StateSets, &batch);
     Arc::new(StateSets::from_graph(&g))
 }
 
@@ -193,7 +201,7 @@ pub const MAP_CONTROLLER_BUDGET: u64 = 1 << 20;
 pub fn script_sets_within(name: &str, src: &str, budget: u64) -> Result<Arc<StateSets>, String> {
     let batch = [(name.to_string(), src.as_bytes().to_vec())];
     let g = ssx_lua::game::graph::run_batch_with(ssx_lua::game::Binder::StateSets, &batch, None, &move |l| {
-        l.budget = budget;
+        l.limits.call_work = budget;
     });
     match &g.scripts[0].1 {
         Some(e) => Err(e.clone()),
@@ -225,7 +233,8 @@ impl Controllers {
         let mut rigid = crate::rigid::RigidWorld::default();
         for e in &triggers.entities {
             let Some((script, src)) = triggers.scripts.get(&e.object) else { continue };
-            let sets = by_script.entry(script.as_str()).or_insert_with(|| script_sets(script, src)).clone();
+            let over = triggers.script_overrides.get(&e.object);
+            let sets = by_script.entry(script.as_str()).or_insert_with(|| script_sets_of(script, src, over)).clone();
             let volumes = (0..triggers.volumes.len())
                 .filter(|&i| {
                     let v = &triggers.volumes[i];
@@ -253,7 +262,7 @@ impl Controllers {
             fx: PlayerFx { world_ao: WORLD_AO_CONSTRUCTED, ..PlayerFx::default() },
             entities,
             rigid,
-            weather: WeatherStacks::default(),
+            weather: WeatherStacks::new(&triggers.weather),
             pushed: BTreeMap::new(),
             inst: BTreeMap::new(),
             log: None,
@@ -504,13 +513,10 @@ pub fn postfx_presets(
     drop: &crate::objectives::DropScripts,
     event: Option<&crate::objectives::DropScripts>,
 ) -> Vec<String> {
+    use crate::objectives::run_guarded;
     use ssx_lua::game::Binder;
-    use ssx_lua::game::graph::run_batch;
-    let sets = StateSets::from_graph(&run_batch(
-        Binder::StateSets,
-        &drop.named(&[crate::objectives::STATE_SETS_SCRIPT]),
-        None,
-    ));
+    let sets =
+        StateSets::from_graph(&run_guarded(Binder::StateSets, &drop.named(&[crate::objectives::STATE_SETS_SCRIPT])));
     let mut out: Vec<String> = sets
         .kinds
         .iter()
@@ -519,7 +525,7 @@ pub fn postfx_presets(
             _ => None,
         })
         .collect();
-    let level = run_batch(Binder::Objectives, &drop.level_batch(event), None);
+    let level = run_guarded(Binder::Objectives, &drop.level_batch(event));
     out.extend(
         level.calls.iter().filter(|c| c.name() == "DO_PostFXStart").filter_map(|c| c.arg(1).str().map(str::to_string)),
     );
@@ -534,6 +540,7 @@ pub struct NamedEntity {
     pub object: u32,
     pub script: String,
     pub source: Arc<str>,
+    pub over: Option<crate::objectives::Override>,
 }
 
 impl NamedEntity {
@@ -547,13 +554,13 @@ impl NamedEntity {
         })
         .ok()?;
         let script = scripts.get(&object)?.clone();
-        let path = ssx_assets::track_objects::asset_file(big_root, &script)?;
-        let source = Arc::from(std::fs::read_to_string(path).ok()?);
-        Some(NamedEntity { name: name.to_string(), object, script, source })
+        let read = crate::objectives::read_script(big_root, ScriptRoot::GameExplorer, &script)?;
+        let source = Arc::from(std::str::from_utf8(&read.source).ok()?);
+        Some(NamedEntity { name: name.to_string(), object, script, source, over: read.over })
     }
 
     pub fn controller(&self) -> Option<EntityController> {
-        let sets = script_sets(&self.script, &self.source);
+        let sets = script_sets_of(&self.script, &self.source, self.over.as_ref());
         let frame = (Vec3::ZERO, Quat::IDENTITY);
         EntityController::new(sets, self.object, 0, 0, self.script.clone(), Some(Name::new(&self.name)), frame, vec![])
     }

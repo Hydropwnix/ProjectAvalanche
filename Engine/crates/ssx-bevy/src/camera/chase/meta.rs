@@ -8,12 +8,9 @@ use crate::camera::graph::{self as graph, Channels, Inputs, SafeInputs};
 
 pub(super) const REVERSE_ANCHOR_Y: f32 = 3.0;
 
-const TRANSITION_SPEED_SET_DEFAULT: f32 = 0.280_72;
-pub(super) const TYPE_TRANSITION_SPEED_SET_DEFAULT: f32 = 0.015;
 const SPEED_FILTER_RATE: f32 = 0.01;
 
 const TUTORIAL_SPEED_SET: f32 = 0.1;
-const TRANSITION_SPEED_DEFAULT: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct TutorialMetaFilters {
@@ -41,7 +38,7 @@ impl Chase {
         let fwd = c.rotation * Vec3::X;
         s.transition_triggered = false;
         if !triggered {
-            s.transition_speed_set = TRANSITION_SPEED_SET_DEFAULT;
+            s.transition_speed_set = i.presets.transition_speed_set_default;
         }
         let target_speed = if triggered { s.transition_speed_set } else { 1.0 };
         (m.filtered_speed, m.filtered_desired_speed) = graph::stateless_lowpass(
@@ -97,7 +94,7 @@ impl Chase {
         let look = pos + fwd * depth;
         let settling = f.reset.step(f32::from(u8::from(reset)), speed, speed, reset, dt);
         let distance = f.distance.step(pos.distance(look), 0.1, 0.1, false, dt);
-        let target = if settling < 0.01 { TRANSITION_SPEED_DEFAULT } else { speed };
+        let target = if settling < 0.01 { i.presets.transition_speed_default } else { speed };
         let target = if reset { s.transition_speed_set } else { target };
         m.transition_speed_current = f.speed.step(target, 0.05, 0.05, reset, dt);
         let k = m.transition_speed_current;
@@ -109,14 +106,14 @@ impl Chase {
     pub(super) fn meta15p(&mut self, f: &mut MetaFilters, i: &Inputs, c: &Channels, dt: f32) -> Channels {
         let (s, m) = (&mut self.shared, &mut self.meta);
         let triggered = s.transition_triggered;
-        m.ideal_distance = graph::CAMERA_15P_DISTANCE;
+        m.ideal_distance = i.presets.p15_distance;
         let velocity = f.velocity.step(i.velocity, 1.0, 0.8, false, dt);
         let anchor = i.target_pos + i.target_up * 0.3;
         let roll = graph::decompose(c.rotation).2;
         let fwd = c.rotation * Vec3::X;
         s.transition_triggered = false;
         if !triggered {
-            s.transition_speed_set = TRANSITION_SPEED_SET_DEFAULT;
+            s.transition_speed_set = i.presets.transition_speed_set_default;
         }
         let rel = f.pivot.step(i.target_pos + velocity - anchor, 0.05, 0.05, false, dt);
         let reference = anchor + rel;
@@ -171,7 +168,7 @@ impl Chase {
         let blend_type = switched || restart;
         m.fallback_type = if switched { m.camera_type } else { fallback };
         if !blend_type {
-            m.type_speed_set = TYPE_TRANSITION_SPEED_SET_DEFAULT;
+            m.type_speed_set = i.presets.type_transition_speed_set_default;
         }
         let k_set = if keep_set { m.type_speed_set } else { 1.0 };
         let target_speed = if blend_type { k_set } else { 1.0 };

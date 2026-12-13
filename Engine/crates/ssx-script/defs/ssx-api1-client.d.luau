@@ -8,7 +8,7 @@ declare extern type LatentHandle with
 end
 
 export type NetValue = nil | boolean | number | string | Element | { [any]: any }
-export type BindableKey = "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f10" | "f11" | "f12" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "num_0" | "num_1" | "num_3" | "num_7" | "num_9" | "num_add" | "num_sub" | "num_mul" | "num_div" | "num_dec" | "b" | "m" | "o" | "p" | "u" | "," | "." | "/" | ";" | "'" | "[" | "]" | "-" | "=" | "`" | "\\" | "insert" | "pause" | "scroll" | "del" | "up" | "down" | "left" | "right" | "enter" | "bksp" | "dp_up" | "dp_down" | "dp_left" | "dp_right" | "pad_a" | "pad_b" | "pad_x" | "pad_y" | "pad_lb" | "pad_rb" | "pad_view" | "pad_menu" | "pad_ls" | "pad_rs" | "a" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "n" | "q" | "r" | "s" | "t" | "v" | "w" | "x" | "y" | "z" | "space" | "mouse1" | "mouse2" | "mouse3" | "wheel_up" | "wheel_dn" | "f1"
+export type BindableKey = "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f10" | "f11" | "f12" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "num_0" | "num_1" | "num_3" | "num_7" | "num_9" | "num_add" | "num_sub" | "num_mul" | "num_div" | "num_dec" | "b" | "m" | "o" | "p" | "u" | "," | "." | "/" | ";" | "'" | "[" | "]" | "-" | "=" | "`" | "\\" | "insert" | "pause" | "scroll"
 export type LatentStatus = { total: number, sent: number, percent: number }
 export type Vec3 = { x: number, y: number, z: number }
 export type RiderState = { name: string, position: Vec3, velocity: Vec3?, speed: number?, air: boolean?, grind: boolean?, trick: string?, score: number?, health: number?, finished: boolean?, isLocal: boolean }
@@ -20,6 +20,8 @@ export type ServerStanding = { rider: Element?, name: string, place: number, sta
 export type ServerRiderState = { name: string, number: number, progress: "joined" | "dressed" | "loaded" | "ready" | "away", status: "joining" | "loading" | "intro" | "riding" | "away" | "spectating" | "finished", ping: number, position: Vec3?, velocity: Vec3?, speed: number?, split: number?, clock: number?, points: number?, finished: boolean }
 export type MarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean? }
 export type ServerMarkerOptions = { heading: number?, size: number?, color: number?, visible: boolean?, instance: Element? }
+export type NewInstance = { mode: ("freeride" | "race" | "trick" | "survive" | "death")?, capacity: number?, gamemode: string? }
+export type Weather = { precipitation: number?, windSpeed: number?, windDirection: Vec3? }
 export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean? }
 export type OnClientResourceStartHandler = () -> ()
 export type OnClientResourceStopHandler = () -> ()
@@ -79,11 +81,8 @@ declare function getRiderState(rider: Element): RiderState?
 declare function getInstance(): Instance?
 declare function getStandings(): { Standing }
 declare function getContent(id: string): ContentInfo?
-declare function listContent(kind: "texture" | "model" | "object" | "material" | "character" | "gear" | "board" | "anim" | "track" | "drop" | "event" | "lighting" | "sky" | "postfx" | "particles" | "sound" | "music" | "movie" | "ui" | "font" | "string" | "tuning" | "scoring" | "script" | "marker" | "map" | "gamemode" | "trick" | "store" | "peak" | "range" | "ghost"): { string }
+declare function listContent(kind: "texture" | "model" | "object" | "material" | "character" | "gear" | "board" | "anim" | "track" | "drop" | "event" | "lighting" | "sky" | "postfx" | "particles" | "sound" | "music" | "movie" | "ui" | "font" | "string" | "tuning" | "scoring" | "script" | "marker" | "map" | "gamemode" | "trick" | "store" | "peak" | "range" | "ghost" | "camera" | "ge_drop" | "loading_tip" | "loading_tip_choosers" | "tutorial" | "bot_catchup" | "explorerewards" | "globe" | "ripple" | "helicopter" | "audio_game_info" | "audio_tuning" | "audio_3d_settings" | "postfx_layers" | "weather" | "fe_trickhud"): { string }
 declare function preloadContent(id: string): boolean
-declare function getGroundHeight(x: number, z: number): number?
-declare function createMarker(id: string, position: Vec3, options: MarkerOptions?): Element
-declare function setMarkerPosition(marker: Element, position: Vec3): boolean
 declare function getMarkerPosition(marker: Element): Vec3
 declare function setMarkerColor(marker: Element, color: number): boolean
 declare function setMarkerVisible(marker: Element, visible: boolean): boolean

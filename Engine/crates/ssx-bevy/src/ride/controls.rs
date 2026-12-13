@@ -43,6 +43,17 @@ impl Ride {
         self.session.pause_begin();
     }
 
+    pub fn freeze(&mut self, on: bool, shell_holds: bool) {
+        if on {
+            if !(self.hold && self.paused) {
+                self.pause();
+            }
+        } else if self.paused {
+            self.resume();
+            self.hold = shell_holds;
+        }
+    }
+
     pub fn resume(&mut self) {
         self.hold = false;
         self.paused = false;
@@ -128,11 +139,11 @@ impl Ride {
     }
 }
 
-pub(super) fn viewer_key_presses(keys: Res<ButtonInput<KeyCode>>, mut ride: ResMut<Ride>) {
-    if keys.just_pressed(KeyCode::KeyR) && ride.viewer_keys {
+pub(crate) fn viewer_key_presses(keys: Res<ButtonInput<KeyCode>>, mut ride: ResMut<Ride>) {
+    if keys.just_pressed(KeyCode::KeyR) {
         ride.respawn();
     }
-    if keys.just_pressed(KeyCode::KeyN) && ride.viewer_keys {
+    if keys.just_pressed(KeyCode::KeyN) {
         ride.rail_debug = !ride.rail_debug;
     }
 }

@@ -6,7 +6,7 @@ use super::super::store::GameContent;
 use crate::landscape::terrain_material::TerrainMaterial;
 use crate::track_objects::TrackMidground;
 
-pub const TERRAIN_EFFECT: &str = "terrain_default.fx";
+pub use crate::texture_slots::TERRAIN_EFFECT;
 pub const MAX_LISTED_MAPS: usize = 256;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +60,11 @@ impl GameContent {
         let names = records.names().map_err(anyhow::Error::msg)?;
         let &(class, key) = names.by_id.get(id).with_context(|| format!("{id}: no object of the disc"))?;
         crate::vault_db::with_attribdb(self.big_root(), |db| crate::track_objects::game_object(db, class, key))
+    }
+
+    pub fn disc_object_ids(&self) -> Result<Vec<ContentId>, String> {
+        let records = self.disc_records().ok_or("the disc's records are not indexed")?;
+        Ok(records.names()?.by_id.keys().filter(|id| id.kind() == Kind::Object).cloned().collect())
     }
 
     pub fn map_midground(&self, id: &ContentId) -> Result<TrackMidground> {

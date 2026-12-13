@@ -13,6 +13,8 @@ import package::rider::hook_types::SurfaceIn;
 import bevy_render::globals::Globals;
 @if(SSX_HOOK_SURFACE)
 import package::rider::character_normal::{look, part_mask, base_surface, look_slot};
+@if(SSX_HOOK_SURFACE)
+import package::render::hooks::guard;
 
 @if(SSX_HOOK_SURFACE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var specular_map: texture_2d<f32>;
@@ -55,8 +57,8 @@ fn gbuffer(in: prepass_io::VertexOutput) -> vec3<f32> {
         part_mask,
         character_sampler,
     );
-    base = hooked.base_color;
-    tex_n = hooked.normal_xy;
+    base = guard::texel4(base, hooked.base_color);
+    tex_n = guard::texel2(tex_n, hooked.normal_xy);
 }
     _ = ps5_alpha(effect, base, m.flags, m.alpha_cutoff);
     var tangent = vec4(0.0);

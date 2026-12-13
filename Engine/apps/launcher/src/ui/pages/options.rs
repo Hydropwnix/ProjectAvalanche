@@ -148,8 +148,9 @@ impl Launcher {
         let detail = || {
             Detail::new("View distance")
                 .text(
-                    "How far the terrain's detail reaches. Nearer is lighter; farther draws the far slopes in detail \
-                     instead of the coarse far terrain, at a cost.",
+                    "How far the terrain's detail and the objects (rocks, trees, buildings) reach. Nearer is lighter; \
+                     farther draws the far slopes in detail instead of the coarse far terrain and shows the objects \
+                     from farther away, at a cost.",
                 )
                 .now(format!("{meters} m"), Some((format!("{original} m"), meters == original)))
                 .applies(details::APPLIES_GAME)

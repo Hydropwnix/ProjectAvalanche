@@ -52,6 +52,9 @@ pub struct GameContent {
     tu_sources: Mutex<Vec<String>>,
     tu_set: RwLock<Option<Arc<TuSet>>>,
     pub(super) run_time: super::runtime::Mounted,
+    pub(super) scripts: super::script_overrides::ScriptStops,
+    pub(super) recipes: super::recipes::RecipeState,
+    pub(super) view: super::view::ViewCache,
 }
 
 pub(super) type TrackCell = OnceLock<Arc<TrackPackages>>;
@@ -68,6 +71,27 @@ pub struct Notice {
     pub text: ssx_core::text::Text,
 }
 
+pub(super) fn all() -> Vec<Arc<GameContent>> {
+    let Some(stores) = STORES.get() else { return Vec::new() };
+    stores.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().cloned().collect()
+}
+
+thread_local! {
+    static MAKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct Making(bool);
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        MAKING.with(|m| m.set(self.0));
+    }
+}
+
+pub fn making_content() -> bool {
+    MAKING.with(std::cell::Cell::get)
+}
+
 pub fn drain_notices() -> Vec<Notice> {
     let Some(stores) = STORES.get() else { return Vec::new() };
     let stores: Vec<Arc<GameContent>> =
@@ -78,9 +102,21 @@ pub fn drain_notices() -> Vec<Notice> {
 impl GameContent {
     pub fn of(big_root: &Path) -> Arc<GameContent> {
         let key = std::fs::canonicalize(big_root).unwrap_or_else(|_| big_root.to_path_buf());
+        ssx_rules::vault_db::set_router(super::data::ge_drops::router);
         let stores = STORES.get_or_init(|| Mutex::new(BTreeMap::new()));
         let mut stores = stores.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        stores.entry(key.clone()).or_insert_with(|| Arc::new(GameContent::new(&key))).clone()
+        stores
+            .entry(key.clone())
+            .or_insert_with(|| {
+                let _making = Making(MAKING.with(|m| m.replace(true)));
+                Arc::new(GameContent::new(&key))
+            })
+            .clone()
+    }
+
+    pub fn existing(big_root: &Path) -> Option<Arc<GameContent>> {
+        let key = std::fs::canonicalize(big_root).unwrap_or_else(|_| big_root.to_path_buf());
+        STORES.get()?.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned()
     }
 
     fn new(big_root: &Path) -> Self {
@@ -154,6 +190,9 @@ impl GameContent {
             tu_sources: Mutex::new(Vec::new()),
             tu_set: RwLock::new(None),
             run_time: Default::default(),
+            scripts: Default::default(),
+            recipes: Default::default(),
+            view: Default::default(),
         }
     }
 
@@ -251,6 +290,8 @@ impl GameContent {
     pub fn mount_client_mods_except(&self, app_dir: &Path, except: Option<&str>) -> ModsReport {
         let opened = mods::open_enabled_except(app_dir, except);
         self.warm_for(&opened.sources());
+        let recipes = opened.recipes();
+        self.warm_recipes(&recipes);
         let mut registry = self.registry.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         registry.unmount(Layer::ClientMods);
         self.tracks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
@@ -258,13 +299,20 @@ impl GameContent {
         if self.mount_records(&mut registry) {
             report.registry = registry.report();
         }
+        let was_rendered = self.mount_recipes(&mut registry, Layer::ClientMods, None, recipes, Some(app_dir));
+        drop(registry);
         *self.cache.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(TextureCache::new(&app_dir.join(TEXTURE_CACHE)));
+        if !was_rendered.is_empty() {
+            self.note_change(was_rendered);
+        }
         report
     }
 
-    pub fn swap_dev_package(&self, previous: Option<&str>, source: PackageSource, changed: BTreeSet<ContentId>) {
+    pub fn swap_dev_package(&self, previous: Option<&str>, source: PackageSource, mut changed: BTreeSet<ContentId>) {
         self.warm_for(&[&source]);
+        let recipes: Vec<_> = super::recipes::Declared::of(&source).into_iter().collect();
+        self.warm_recipes(&recipes);
         {
             let mut registry = self.registry.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(name) = previous {
@@ -272,8 +320,11 @@ impl GameContent {
             }
             registry.unmount_named(Layer::ClientMods, &source.manifest.resource.name);
             let priority = source.manifest.resource.priority;
+            let names: Vec<String> =
+                previous.into_iter().map(str::to_string).chain([source.manifest.resource.name.clone()]).collect();
             registry.mount(Layer::ClientMods, priority, Box::new(source));
             self.mount_records(&mut registry);
+            changed.extend(self.mount_recipes(&mut registry, Layer::ClientMods, Some(&names), recipes, None));
         }
         self.note_change(changed);
     }
@@ -365,7 +416,7 @@ impl GameContent {
         true
     }
 
-    fn particles_index(&self) -> Option<Arc<super::particles::DiscParticles>> {
+    pub(in crate::content) fn particles_index(&self) -> Option<Arc<super::particles::DiscParticles>> {
         self.particles
             .get_or_init(|| match super::particles::DiscParticles::index(&self.big_root) {
                 Ok(p) => Some(Arc::new(p)),
@@ -615,6 +666,7 @@ impl GameContent {
     }
 
     pub fn texture(&self, id: &ContentId, want: &Want) -> Result<Found, LoadError> {
+        self.recipe_wanted(id);
         let mut passed = Vec::new();
         let found = {
             let registry = self.registry.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -687,11 +739,7 @@ impl GameContent {
         if found.layer == Layer::Base || !device_bc || found.texture.shape != Shape::Plane {
             return Ok(found);
         }
-        let target = self.disc.as_ref().and_then(|d| d.block_format(id)).unwrap_or(match want.sampling {
-            Sampling::NormalXy => BlockFormat::Bc5,
-            Sampling::Texels if found.texture.has_alpha() => BlockFormat::Bc3,
-            Sampling::Texels => BlockFormat::Bc1,
-        });
+        let target = self.block_target(id, want, &found.texture);
         let fits = found
             .texture
             .blocks
@@ -710,6 +758,14 @@ impl GameContent {
             }
         }
         Ok(found)
+    }
+
+    pub fn block_target(&self, id: &ContentId, want: &Want, texture: &Texture) -> BlockFormat {
+        self.disc.as_ref().and_then(|d| d.block_format(id)).unwrap_or(match want.sampling {
+            Sampling::NormalXy => BlockFormat::Bc5,
+            Sampling::Texels if texture.has_alpha() => BlockFormat::Bc3,
+            Sampling::Texels => BlockFormat::Bc1,
+        })
     }
 
     pub fn blocks(&self, texture: &Texture, format: BlockFormat, kind: TextureKind) -> Result<BlockChain, String> {

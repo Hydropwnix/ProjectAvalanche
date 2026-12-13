@@ -1,7 +1,9 @@
 mod catalog;
+mod create;
 mod frame;
 mod joins;
 mod lifecycle;
+mod orders;
 mod rights;
 mod thread;
 mod world;
@@ -118,9 +120,13 @@ pub fn register(app: &mut App, scripts: ServerScripts) {
     app.insert_resource(scripts).init_resource::<HeldJoins>().init_resource::<Pending>().init_resource::<ScriptStats>();
     app.insert_resource(identities).init_resource::<OperationOrders>().init_resource::<OrderStats>();
     app.init_resource::<ShutdownHeard>().add_observer(shutdown_begun);
+    app.init_resource::<orders::FromScripts>().init_resource::<create::InstanceChecks>();
     app.add_systems(
         Update,
-        (collect, apply_orders, step).chain().before(crate::rounds::log_rounds).before(crate::systems::decide_joins),
+        (collect, apply_orders, orders::hand_over, step)
+            .chain()
+            .before(crate::rounds::log_rounds)
+            .before(crate::systems::decide_joins),
     );
     app.add_systems(Update, record_requests.after(crate::resources::run_queue));
 }

@@ -8,7 +8,7 @@ use ssx_content::ui::flow::json::Read;
 use ssx_content::ui::flow::plan::{Base, Offer, Plan};
 use ssx_content::ui::flow::port;
 
-use super::check::push;
+use super::check::{push, push_for};
 
 pub(crate) fn base(big_root: &Path) -> Result<Base, String> {
     let mut base = Base::default();
@@ -63,10 +63,11 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
         })
         .collect();
     let plan = Plan::build(&base, &offers);
-    for r in plan.refused.iter().filter(|r| r.source == *name) {
+    let menu = |id| ssx_content::ui::flow::Flow::of(id) == Some(ssx_content::ui::flow::Flow::Menu);
+    for r in plan.refused.iter().filter(|r| r.source == *name && !menu(&r.id)) {
         let at = m.positions.entries.get(&r.id).copied().unwrap_or((0, 0));
         let file = flow.get(&r.id).map_or("", |(f, _)| f.as_str());
-        push(c, Severity::Error, MANIFEST_FILE, at, format!("{}: {file}: {}", r.id, r.why));
+        push_for(c, &r.id, Severity::Error, MANIFEST_FILE, at, format!("{}: {file}: {}", r.id, r.why));
     }
     c.m6.flow = flow;
 }

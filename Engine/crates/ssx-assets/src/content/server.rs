@@ -48,6 +48,7 @@ pub struct SessionMount {
     aside: Option<SetAside>,
     pub resources: Vec<String>,
     pub switched_off: Vec<(String, Vec<ContentId>)>,
+    pub view_scripts: Vec<String>,
 }
 
 impl GameContent {
@@ -57,6 +58,8 @@ impl GameContent {
         let mut switched_off = Vec::new();
         let resources: Vec<String> = sources.iter().map(|s| s.manifest.resource.name.clone()).collect();
         self.warm_for(&sources.iter().map(|s| s as &dyn ssx_content::Source).collect::<Vec<_>>());
+        let recipes: Vec<_> = sources.iter().filter_map(super::recipes::Declared::of).collect();
+        self.warm_recipes(&recipes);
         let aside = {
             let mut registry = self.registry.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             registry.unmount(Layer::Server);
@@ -89,13 +92,31 @@ impl GameContent {
                 changed.extend(registry.ids_of(Layer::Server, &name));
             }
             self.mount_records(&mut registry);
+            changed.extend(self.mount_recipes(&mut registry, Layer::Server, None, recipes, None));
             self.set_session_policy(Some(policy));
             aside
         };
         self.set_sim_policy(policy);
+        let (moved, rendered_aside) = self.recipes_follow_policy();
+        changed.extend(moved);
+        if policy == ClientMods::Presentation {
+            for (name, ids) in self.client_view_ids().into_iter().chain(rendered_aside) {
+                match switched_off.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, list)) => {
+                        let new: Vec<ContentId> = ids.into_iter().filter(|id| !list.contains(id)).collect();
+                        list.extend(new);
+                    }
+                    None => switched_off.push((name, ids)),
+                }
+            }
+        }
+        let view_scripts = match policy {
+            ClientMods::Presentation => self.client_view_scripts(),
+            ClientMods::Any | ClientMods::None => Vec::new(),
+        };
         self.clear_track_decisions();
         self.note_change(changed);
-        SessionMount { policy_before, aside, resources, switched_off }
+        SessionMount { policy_before, aside, resources, switched_off, view_scripts }
     }
 
     pub fn end_session(&self, mount: SessionMount) {
@@ -106,6 +127,7 @@ impl GameContent {
                 changed.extend(registry.ids_of(Layer::Server, name));
             }
             registry.unmount(Layer::Server);
+            changed.extend(self.mount_recipes(&mut registry, Layer::Server, None, Vec::new(), None));
             if let Some(aside) = mount.aside {
                 registry.put_back(aside);
                 for (name, _) in &mount.switched_off {
@@ -115,6 +137,7 @@ impl GameContent {
             self.set_session_policy(None);
         }
         self.set_sim_policy(mount.policy_before);
+        changed.extend(self.recipes_follow_policy().0);
         self.clear_track_decisions();
         self.note_change(changed);
     }
@@ -132,11 +155,14 @@ impl GameContent {
         if let Some(s) = &source {
             self.warm_for(&[s]);
         }
+        let recipes: Vec<_> = source.iter().filter_map(super::recipes::Declared::of).collect();
+        self.warm_recipes(&recipes);
         {
             let mut registry = self.registry.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             changed.extend(registry.ids_of(Layer::Server, name));
             registry.unmount_named(Layer::Server, name);
             mount.resources.retain(|r| r != name);
+            let names = [name.to_string()];
             if let Some(s) = source {
                 let priority = s.manifest.resource.priority;
                 registry.mount(Layer::Server, priority, Box::new(s));
@@ -144,6 +170,7 @@ impl GameContent {
                 mount.resources.push(name.to_string());
             }
             self.mount_records(&mut registry);
+            changed.extend(self.mount_recipes(&mut registry, Layer::Server, Some(&names), recipes, None));
         }
         self.clear_track_decisions();
         self.note_change(changed);

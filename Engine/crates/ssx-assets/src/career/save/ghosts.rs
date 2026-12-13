@@ -253,6 +253,8 @@ mod tests {
             peak: 0,
             range: 0,
             ghost_drop,
+            deadly_descent: false,
+            rivals: Vec::new(),
         };
         r.events.insert(DROP, rule);
         r

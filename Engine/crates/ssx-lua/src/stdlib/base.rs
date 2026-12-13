@@ -19,7 +19,7 @@ pub fn open(l: &mut Lua) {
     l.register("collectgarbage", collectgarbage);
     l.register("dofile", |l, a| {
         let name = l.opt_str(a, 1, "")?.to_str_lossy();
-        let f = match l.load_file(&name) {
+        let f = match l.load_file(&name)? {
             Ok(f) => f,
             Err(e) => return Err(LuaError::Error(e)),
         };
@@ -57,7 +57,7 @@ pub fn open(l: &mut Lua) {
     });
     l.register("loadfile", |l, a| {
         let name = l.opt_str(a, 1, "")?.to_str_lossy();
-        match l.load_file(&name) {
+        match l.load_file(&name)? {
             Ok(f) => one(f),
             Err(e) => Ok(vec![Value::Nil, e]),
         }
@@ -99,10 +99,17 @@ pub fn open(l: &mut Lua) {
                 r.insert(0, Value::Bool(true));
                 Ok(r)
             }
-            Err(e) => Ok(vec![Value::Bool(false), error_value(e)]),
+            Err(e) => {
+                let v = caught(l, e)?;
+                Ok(vec![Value::Bool(false), v])
+            }
         }
     });
     l.register("print", |l, a| {
+        if l.printed.len() >= crate::vm::MAX_PRINTED {
+            l.printed_dropped += 1;
+            return none();
+        }
         let mut line = String::new();
         for (i, v) in a.iter().enumerate() {
             let ts = l.get_global("tostring");
@@ -117,7 +124,13 @@ pub fn open(l: &mut Lua) {
             if i > 0 {
                 line.push('\t');
             }
-            line.push_str(&s.to_str_lossy());
+            let room = crate::vm::MAX_ERROR_TEXT.saturating_sub(line.len());
+            let b = s.bytes();
+            line.push_str(&String::from_utf8_lossy(&b[..b.len().min(room)]));
+            if line.len() >= crate::vm::MAX_ERROR_TEXT {
+                line.truncate(line.floor_char_boundary(crate::vm::MAX_ERROR_TEXT));
+                break;
+            }
         }
         l.printed.push(line);
         none()
@@ -234,6 +247,7 @@ pub fn open(l: &mut Lua) {
         if a.len() as i64 + i64::from(n) > i64::from(crate::vm::MAXCSTACK) {
             return Err(l.rt_error("stack overflow (table too big to unpack)"));
         }
+        l.charge(n as u64)?;
         Ok((i..=e).map(|k| l.heap.table(t).get_int(i64::from(k))).collect())
     });
     l.register("xpcall", |l, a| {
@@ -247,8 +261,11 @@ pub fn open(l: &mut Lua) {
             Err(e) => {
                 // PORT(choice): here the handler runs after the unwind; it only matters for tracebacks, which no game
                 // script reads; Lua runs the handler at the error point (the stack still there for `debug.traceback`).
-                let hv = l.call(h, &[error_value(e)]).map(|r| r.into_iter().next().unwrap_or_default());
-                let hv = hv.unwrap_or_else(error_value);
+                let v = caught(l, e)?;
+                let hv = match l.call(h, &[v]) {
+                    Ok(r) => r.into_iter().next().unwrap_or_default(),
+                    Err(e) => caught(l, e)?,
+                };
                 Ok(vec![Value::Bool(false), hv])
             }
         }
@@ -293,17 +310,23 @@ pub fn open(l: &mut Lua) {
     super::coroutine::open(l);
 }
 
-pub fn error_value(e: LuaError) -> Value {
+pub fn error_value(e: LuaError) -> LuaResult<Value> {
     match e {
-        LuaError::Error(v) => v,
-        LuaError::Yield(_) => Value::str("attempt to yield across metamethod/C-call boundary"),
+        LuaError::Error(v) => Ok(v),
+        LuaError::Yield(_) => Ok(Value::str("attempt to yield across metamethod/C-call boundary")),
+        LuaError::Limit(k) => Err(LuaError::Limit(k)),
     }
+}
+
+fn caught(l: &mut Lua, e: LuaError) -> LuaResult<Value> {
+    l.th.restore_ci();
+    error_value(e)
 }
 
 fn load_result(r: LuaResult<Value>) -> LuaResult<Vec<Value>> {
     match r {
         Ok(f) => one(f),
-        Err(e) => Ok(vec![Value::Nil, error_value(e)]),
+        Err(e) => Ok(vec![Value::Nil, error_value(e)?]),
     }
 }
 
@@ -345,10 +368,10 @@ fn collectgarbage(l: &mut Lua, a: &[Value]) -> LuaResult<Vec<Value>> {
 }
 
 impl Lua {
-    pub fn load_file(&mut self, name: &str) -> Result<Value, Value> {
+    pub fn load_file(&mut self, name: &str) -> LuaResult<Result<Value, Value>> {
         let data = self.file_reader.as_ref().and_then(|r| r(name));
         let Some(src) = data else {
-            return Err(Value::str(&format!("cannot open {name}")));
+            return Ok(Err(Value::str(&format!("cannot open {name}"))));
         };
         let src = if src.first() == Some(&b'#') {
             let end = src.iter().position(|c| *c == b'\n').unwrap_or(src.len());
@@ -356,6 +379,9 @@ impl Lua {
         } else {
             src
         };
-        self.load(&src, &format!("@{name}")).map_err(error_value)
+        match self.load(&src, &format!("@{name}")) {
+            Ok(f) => Ok(Ok(f)),
+            Err(e) => error_value(e).map(Err),
+        }
     }
 }

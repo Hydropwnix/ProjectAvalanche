@@ -46,49 +46,104 @@ impl DropStart {
     }
 }
 
+pub const MAX_START_SLOTS: usize = 10;
+
+pub const ORIGIN_SLOT: Placement = Placement {
+    scale: [1.0; 3],
+    rotation: [0.0, 0.0, 0.0, 1.0],
+    position: [0.0; 3],
+    unk: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+};
+
 pub fn load_drop_starts(big_root: &Path, track: &str) -> Result<Vec<DropStart>> {
     with_track_db(big_root, track, |db| drop_starts(db, track))
 }
 
 pub fn drop_starts(db: &Db, track: &str) -> Result<Vec<DropStart>> {
+    Ok(drop_starts_read(db, track)?.into_iter().map(|(start, _)| start).collect())
+}
+
+pub fn drops_at_origin(db: &Db, track: &str) -> Result<std::collections::BTreeSet<u32>> {
+    Ok(drop_starts_read(db, track)?.into_iter().filter(|(_, origin)| *origin).map(|(s, _)| s.drop_key).collect())
+}
+
+fn drop_starts_read(db: &Db, track: &str) -> Result<Vec<(DropStart, bool)>> {
     let track_key = fnv1(&format!("{track}_track"));
-    {
-        let mut out = Vec::new();
-        for (key, _) in db.collections_of_all(CLASS_DROP) {
-            let fields = db.fields(CLASS_DROP, key)?;
-            let field = |k: u32| fields.iter().find(|f| f.key == k);
-            if !matches!(field(FIELD_TRACK).and_then(|f| single(&f.data)), Some(Value::Ref(r)) if r.collection == track_key)
+    let track_starts = match db.find(CLASS_TRACK, track_key) {
+        Some(_) => start_instances(db, &track_scene_instances(db, track)?)?,
+        None => Vec::new(),
+    };
+    let mut out = Vec::new();
+    for (key, _) in db.collections_of_all(CLASS_DROP) {
+        let fields = db.fields(CLASS_DROP, key)?;
+        let field = |k: u32| fields.iter().find(|f| f.key == k);
+        if !matches!(field(FIELD_TRACK).and_then(|f| single(&f.data)), Some(Value::Ref(r)) if r.collection == track_key)
+        {
+            continue;
+        }
+        let mut terrain_files = Vec::new();
+        for m in field(FIELD_DROP_MESHES).map(|f| refs(&f.data)).unwrap_or_default() {
+            if let Some(path) =
+                db.field(CLASS_MESHSUBD, m.collection, FIELD_FILE_REF)?.and_then(|f| single_text(&f.data))
             {
-                continue;
-            }
-            let mut terrain_files = Vec::new();
-            for m in field(FIELD_DROP_MESHES).map(|f| refs(&f.data)).unwrap_or_default() {
-                if let Some(path) =
-                    db.field(CLASS_MESHSUBD, m.collection, FIELD_FILE_REF)?.and_then(|f| single_text(&f.data))
-                {
-                    terrain_files.push(path.rsplit(['\\', '/']).next().unwrap_or(&path).to_owned());
-                }
-            }
-            let Some(instances) = field(FIELD_DROP_SCENE_INSTANCES) else { continue };
-            for si in refs(&instances.data).into_iter().filter(|r| r.collection != 0) {
-                let sif = db.fields(CLASS_SCENE_INSTANCE, si.collection)?;
-                let reference = |k: u32| sif.iter().find(|f| f.key == k).and_then(|f| refs(&f.data).first().copied());
-                if reference(FIELD_GAMEOBJECT).is_none_or(|o| o.collection != START_LOCATOR_OBJECT) {
-                    continue;
-                }
-                let Some(data) = reference(FIELD_INSTANCE_DATA).filter(|d| d.collection != 0) else { continue };
-                let slots = match db.field(data.class, data.collection, FIELD_INSTANCE_DATA)? {
-                    Some(f) => decode_placements(&f.data),
-                    None => Vec::new(),
-                };
-                if !slots.is_empty() {
-                    out.push(DropStart { drop_key: key, slots, terrain_files });
-                    break;
-                }
+                terrain_files.push(path.rsplit(['\\', '/']).next().unwrap_or(&path).to_owned());
             }
         }
-        Ok(out)
+        let mut starts = start_instances(db, &drop_scene_instances(db, key)?)?;
+        starts.extend(track_starts.iter().cloned());
+        let (mut slots, origin) = start_slots(key, starts)?;
+        if let Some(p) = db.routed_starts.get(&key).filter(|_| origin) {
+            slots = vec![*p];
+        }
+        out.push((DropStart { drop_key: key, slots, terrain_files }, origin));
     }
+    Ok(out)
+}
+
+fn start_instances(db: &Db, list: &[(u32, u32)]) -> Result<Vec<Vec<Placement>>> {
+    let mut out = Vec::new();
+    for &si in list {
+        let sif = db.fields(si.0, si.1)?;
+        let reference = |k: u32| sif.iter().find(|f| f.key == k).and_then(|f| refs(&f.data).first().copied());
+        if reference(FIELD_GAMEOBJECT).is_none_or(|o| o.collection != START_LOCATOR_OBJECT) {
+            continue;
+        }
+        let Some(data) = reference(FIELD_INSTANCE_DATA).filter(|d| d.collection != 0) else { continue };
+        let slots = instance_placements(db, data)?;
+        if !slots.is_empty() {
+            out.push(slots);
+        }
+    }
+    Ok(out)
+}
+
+fn start_slots(drop_key: u32, starts: Vec<Vec<Placement>>) -> Result<(Vec<Placement>, bool)> {
+    let mut starts = starts.into_iter();
+    let Some(slots) = starts.next() else { return Ok((vec![ORIGIN_SLOT], true)) };
+    if starts.next().is_some() {
+        anyhow::bail!(
+            "ge_drop {drop_key:#010x} reaches more than one start instance (0x829241C8 writes each from the first slot)"
+        );
+    }
+    if slots.len() > MAX_START_SLOTS {
+        anyhow::bail!(
+            "ge_drop {drop_key:#010x}: {} start slots, the drop holds {MAX_START_SLOTS} (0x82923C10)",
+            slots.len()
+        );
+    }
+    Ok((slots, false))
+}
+
+pub fn drops_without_terrain(db: &Db) -> Result<std::collections::BTreeSet<u32>> {
+    let mut out = std::collections::BTreeSet::new();
+    for (key, _) in db.collections_of_all(CLASS_DROP) {
+        let fields = db.fields(CLASS_DROP, key)?;
+        let meshes = fields.iter().find(|f| f.key == FIELD_DROP_MESHES).map(|f| refs(&f.data)).unwrap_or_default();
+        if !meshes.iter().any(|m| m.collection != 0) {
+            out.insert(key);
+        }
+    }
+    Ok(out)
 }
 
 pub const END_LOCATOR_OBJECT: u32 = 0x9297_7821;

@@ -6,6 +6,7 @@ mod path;
 pub(crate) mod proxy;
 pub mod textures;
 
+pub(crate) use lods::{CascadeView, Containment, cascade_slots};
 pub use lods::{Reach, TerrainLods, reach};
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -14,6 +15,10 @@ pub struct ViewDistance(pub ssx_assets::port_options::ViewDistance);
 impl ViewDistance {
     pub fn meters(self) -> f32 {
         self.0.meters() as f32
+    }
+
+    pub fn object_reach(self) -> f32 {
+        self.meters() / ssx_assets::port_options::ViewDistance::ORIGINAL.meters() as f32
     }
 }
 
@@ -36,7 +41,8 @@ use bevy::render::render_resource::PrimitiveTopology;
 use ssx_assets::lod::{LOD_COUNT, LodList, face_group, lod_lists};
 use ssx_assets::object_mesh::ObjectMesh;
 use ssx_assets::subdiv::{GAME_LEVELS, SubdLevel};
-use ssx_assets::terrain::{TriMesh, cage_trimesh, is_hidden_face, load_track_files};
+use ssx_assets::terrain::drawn::game_vertex_normals;
+use ssx_assets::terrain::{TriMesh, cage_trimesh, is_hidden_face, load_track_files, seams};
 use ssx_assets::terrain_vertex;
 use ssx_formats::subd::SubdMesh;
 
@@ -203,7 +209,7 @@ pub fn load_textured(big_root: Option<&Path>, track: &str) -> Result<TexturedTer
 
 pub(crate) fn load_snow_noise(big_root: &Path) -> Result<Noise> {
     let id =
-        ssx_assets::content::textures::texture_id("worlds/textures/snow_noise_displace").context("the noise's id")?;
+        ssx_assets::content::textures::texture_id(ssx_assets::texture_slots::SNOW_NOISE).context("the noise's id")?;
     let chain = crate::render::terrain::textures::rgba_chain(big_root, &id, &ssx_content::texture::Want::PLANE)?;
     let level = &chain.levels[0];
     let size = level.width as usize;
@@ -232,6 +238,16 @@ pub fn track_name(dir: &Path) -> String {
 }
 
 pub fn load(dir: &Path, big_root: Option<&Path>, subdivide: u32, drop_files: Option<&[String]>) -> Result<LoadedTrack> {
+    load_with_seams(dir, big_root, subdivide, drop_files, false)
+}
+
+pub fn load_with_seams(
+    dir: &Path,
+    big_root: Option<&Path>,
+    subdivide: u32,
+    drop_files: Option<&[String]>,
+    seams: bool,
+) -> Result<LoadedTrack> {
     let start = Instant::now();
     let files = load_track_files(dir, drop_files)?;
     if files.is_empty() {
@@ -239,6 +255,7 @@ pub fn load(dir: &Path, big_root: Option<&Path>, subdivide: u32, drop_files: Opt
     }
 
     let name = track_name(dir);
+    ssx_assets::terrain::refined_within_budget(&name, &files).map_err(anyhow::Error::msg)?;
     let meshes = files.iter().map(|f| f.subd.meshes.len()).sum();
     let snow_depth = big_root.context("no extracted archive root").and_then(terrain_vertex::snow_depths);
     let displacement = match &snow_depth {
@@ -248,7 +265,7 @@ pub fn load(dir: &Path, big_root: Option<&Path>, subdivide: u32, drop_files: Opt
             format!("CPU displacement not applied: {e:#}")
         }
     };
-    let surface = match subdivide as usize {
+    let mut surface = match subdivide as usize {
         0 => format!("control cage as stored; {displacement}"),
         GAME_LEVELS => format!("catmull-clark x{subdivide} per patch (game rules); {displacement}"),
         _ => format!("catmull-clark x{subdivide} per patch (game uses x{GAME_LEVELS}); {displacement}"),
@@ -356,6 +373,11 @@ pub fn load(dir: &Path, big_root: Option<&Path>, subdivide: u32, drop_files: Opt
         (layer_counts.0, layer_counts.1) = (layer_counts.0 + counts.0, layer_counts.1 + counts.1);
         pieces.push(piece);
     }
+    if seams {
+        let closed = close_seams(&files, &mut pieces)?;
+        info!("{name}: seams: {} drawn-edge vertices moved, widest gap {:.3} m", closed.moved, closed.widest);
+        surface.push_str(&format!("; seams closed: {} vertices (gaps up to {:.3} m)", closed.moved, closed.widest));
+    }
     let snow_box = crate::render::snow_tracks::drop_world_box(files.iter().map(|f| &f.subd));
     let bounds = pieces
         .iter()
@@ -385,6 +407,33 @@ pub fn load(dir: &Path, big_root: Option<&Path>, subdivide: u32, drop_files: Opt
         surface,
     };
     Ok(LoadedTrack { stats, bounds, pieces, draws: None, layer_counts, snow_box, proxy, proxy_cut: None, tracks: None })
+}
+
+fn close_seams(files: &[ssx_assets::terrain::TerrainPiece], pieces: &mut [Piece]) -> Result<seams::Closed> {
+    let cages: Vec<&SubdMesh> = files.iter().flat_map(|f| &f.subd.meshes).collect();
+    let marks = seams::neighbours(&cages);
+    let mut patches = Vec::with_capacity(cages.len());
+    for piece in pieces.iter_mut() {
+        let TriMesh { positions, indices, .. } = &mut piece.mesh;
+        let indices: &[u32] = indices;
+        let mut rest: &mut [[f32; 3]] = positions;
+        let (mut base, mut tri) = (0usize, 0usize);
+        for &(vertices, triangles) in &piece.parts {
+            let (head, tail) = std::mem::take(&mut rest)
+                .split_at_mut_checked(vertices)
+                .with_context(|| format!("{}: a part past its vertices", piece.label))?;
+            rest = tail;
+            let corners = indices
+                .get(tri * 3..(tri + triangles) * 3)
+                .with_context(|| format!("{}: a part past its triangles", piece.label))?;
+            patches.push(seams::Patch { positions: head, triangles: corners, base: u32::try_from(base)? });
+            (base, tri) = (base + vertices, tri + triangles);
+        }
+    }
+    if patches.len() != cages.len() {
+        bail!("{} drawn patches for {} .subd meshes", patches.len(), cages.len());
+    }
+    Ok(seams::close(&mut patches, &marks))
 }
 
 pub fn register(app: &mut App) {
@@ -662,25 +711,6 @@ fn carrier_mesh() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; 3])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32; 2]; 3])
         .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
-}
-
-fn game_vertex_normals(positions: &[[f32; 3]], faces: &[Vec<u32>]) -> Vec<[f32; 3]> {
-    let mut sum = vec![Vec3::ZERO; positions.len()];
-    let mut count = vec![0u32; positions.len()];
-    let p = |i: u32| Vec3::from_array(positions[i as usize]);
-    for face in faces {
-        let n = match *face.as_slice() {
-            [a, b, c] => (p(b) - p(a)).cross(p(c) - p(a)),
-            [a, b, c, d] => (p(b) - p(d)).cross(p(c) - p(a)),
-            _ => continue,
-        };
-        let unit = n.normalize_or_zero();
-        for &i in face {
-            sum[i as usize] += unit;
-            count[i as usize] += 1;
-        }
-    }
-    sum.iter().zip(&count).map(|(s, &k)| if k == 0 { [0.0, 1.0, 0.0] } else { (*s / k as f32).to_array() }).collect()
 }
 
 type Part = (TriMesh, Vec<MeshLayers>, Vec<u8>, Option<UnitLods>);

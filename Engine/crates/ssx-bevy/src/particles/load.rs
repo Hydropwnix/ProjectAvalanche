@@ -37,9 +37,11 @@ pub(super) fn build(
         texture_names: Vec::new(),
         trails: Vec::new(),
         geotags: Default::default(),
+        #[cfg(feature = "scripts")]
+        scripted: Default::default(),
         tombstones: Default::default(),
         track: TrackEffects::default(),
-        weather: WeatherManager::default(),
+        weather: WeatherManager::of_level(root, ride),
         arena: SetArena::default(),
         rng: Rng::default(),
         snapshots: Default::default(),

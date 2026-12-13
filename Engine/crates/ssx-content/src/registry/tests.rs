@@ -189,3 +189,39 @@ fn a_source_beside_a_package_ranks_right_above_it() {
     assert_eq!(winner(&r, &rock), "pkg");
     assert_eq!(winner(&r, &snow), "mid");
 }
+
+#[test]
+fn a_record_key_is_named_by_the_strongest_source_that_sets_it() {
+    let preset = id("ssx:postfx/day_sunny_postfx");
+    let mut r = Registry::new();
+    r.mount(Layer::Base, 0, Box::new(MemorySource::new("ssx").with(preset.clone(), record("bloom = 1.0"))));
+    assert_eq!(r.record_key_source(&preset, "shader").unwrap(), None);
+    let patch = |name: &str, text: &str| Box::new(MemorySource::new(name).with_patch(preset.clone(), table(text)));
+    r.mount(Layer::ClientMods, 0, patch("grade", "shader = \"shaders/a.wgsl\""));
+    r.mount(Layer::ClientMods, 0, patch("bloom", "bloom = 2.0"));
+    let named = |r: &Registry| {
+        let (who, layer, v) = r.record_key_source(&preset, "shader").unwrap().unwrap();
+        (who, layer, v.as_str().unwrap().to_string())
+    };
+    assert_eq!(named(&r), ("grade".into(), Layer::ClientMods, "shaders/a.wgsl".into()));
+    r.mount(Layer::ClientMods, 5, patch("vignette", "shader = \"shaders/b.wgsl\""));
+    assert_eq!(named(&r), ("vignette".into(), Layer::ClientMods, "shaders/b.wgsl".into()));
+    let own = MemorySource::new("srv").with(preset.clone(), record("shader = \"shaders/c.wgsl\""));
+    r.mount(Layer::Server, 0, Box::new(own));
+    assert_eq!(named(&r), ("vignette".into(), Layer::ClientMods, "shaders/b.wgsl".into()));
+    let kept = r.record_key_source_in(&preset, "shader", |l| l != Layer::ClientMods).unwrap().unwrap();
+    assert_eq!((kept.0.as_str(), kept.1, kept.2.as_str()), ("srv", Layer::Server, Some("shaders/c.wgsl")));
+    let mut alone = Registry::new();
+    alone.mount(Layer::Base, 0, Box::new(base()));
+    alone.mount(
+        Layer::Server,
+        0,
+        Box::new(MemorySource::new("srv").with(preset.clone(), record("shader = \"x.wgsl\""))),
+    );
+    let (who, layer, _) = alone.record_key_source(&preset, "shader").unwrap().unwrap();
+    assert_eq!((who.as_str(), layer), ("srv", Layer::Server));
+    assert_eq!(
+        alone.record_key_source(&id("ssx:postfx/none"), "shader").unwrap_err(),
+        LoadError::Missing(id("ssx:postfx/none"))
+    );
+}

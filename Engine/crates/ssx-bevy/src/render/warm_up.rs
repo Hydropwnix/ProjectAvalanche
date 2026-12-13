@@ -20,7 +20,7 @@ pub fn end(
     mut draws: Query<(Entity, &mut WarmUp)>,
     uploads: Option<Res<crate::render::uploads::LevelUploads>>,
 ) {
-    if uploads.is_some_and(|u| u.pending()) {
+    if uploads.is_some_and(|u| u.pending()) || crate::render::hooks::runtime::composing() {
         return;
     }
     for (e, mut w) in &mut draws {

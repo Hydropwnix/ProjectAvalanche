@@ -37,6 +37,10 @@ impl Progression {
     }
 }
 
+pub fn plays(fe: &FrontEnd) -> bool {
+    fe.progression.running() && !fe.movie_queued()
+}
+
 pub fn take_calls(fe: &mut FrontEnd) {
     for call in std::mem::take(&mut fe.profile.globe_progressions) {
         let node = |d: u32| fe.career.event(d).map_or((0, 0), |e| fe.career.peak_and_range(e));
@@ -227,6 +231,7 @@ pub fn load_to_final_track(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn quit_return(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let lost = std::mem::take(&mut fe.level_lost.returning);
     if fe.ava.maps.riding.take().is_some() {
         fe.change_gear = false;
         fe.ava.maps.return_due = true;
@@ -260,6 +265,10 @@ pub fn quit_return(fe: &mut FrontEnd, env: &mut FeEnv) {
             go_to_node(fe, node, level as u32);
         }
         screen
+    } else if lost {
+        let screen = super::level_lost::return_screen(fe.game_mode);
+        fe.note(format!("the quit's return: the level did not come up → screen {screen:#x}"));
+        screen
     } else {
         PREVIOUS
     };
@@ -267,6 +276,9 @@ pub fn quit_return(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn pending_navigation(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if fe.level_lost.message_up {
+        return;
+    }
     if std::mem::take(&mut fe.ava.maps.return_due) {
         fe.go_to_screen_by(env, super::screens::id::MAIN_MENU, super::ava::maps::OPEN);
         return;

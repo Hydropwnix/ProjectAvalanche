@@ -176,8 +176,13 @@ impl Gather {
         found: &Found<ObjectDef>,
         stats: &mut ObjectStats,
     ) -> Option<ObjectParts> {
-        let ObjectLods::Model { model, .. } = &found.value.lods else { return None };
-        self.object_with_model(content, found, packages.object_model(model), stats)
+        match &found.value.lods {
+            ObjectLods::Model { model, .. } => {
+                self.object_with_model(content, found, packages.object_model(model), stats)
+            }
+            ObjectLods::None => Some(ObjectParts { lods: Vec::new(), thresholds: Vec::new() }),
+            ObjectLods::Records(_) => None,
+        }
     }
 
     pub(super) fn object_with_model(

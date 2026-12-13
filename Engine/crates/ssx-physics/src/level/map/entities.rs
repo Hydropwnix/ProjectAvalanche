@@ -34,13 +34,24 @@ fn object_key(o: &MapObject) -> u32 {
     o.key.unwrap_or_else(|| ssx_formats::attrib::fnv1(o.id.to_string().as_bytes()))
 }
 
-fn controller_source(big_root: &Path, o: &MapObject) -> Result<Option<(String, std::sync::Arc<str>)>> {
+type ControllerSource = (String, std::sync::Arc<str>, Option<crate::objectives::Override>);
+
+fn controller_source(big_root: &Path, o: &MapObject) -> Result<Option<ControllerSource>> {
     let Some(id) = &o.controller else { return Ok(None) };
     let script = format!("{}.lua", id.path());
-    let path = ssx_assets::track_objects::asset_file(big_root, &script)
+    let read = crate::objectives::read_script(big_root, crate::objectives::ScriptRoot::GameExplorer, &script)
         .with_context(|| format!("{}: its controller {id} is not on the disc", o.id))?;
-    let src = std::fs::read_to_string(&path).with_context(|| format!("{}: {}", o.id, path.display()))?;
-    Ok(Some((script, std::sync::Arc::from(src))))
+    let text = |b: &[u8]| -> Result<std::sync::Arc<str>> {
+        Ok(std::sync::Arc::from(std::str::from_utf8(b).with_context(|| format!("{}: its controller {id}", o.id))?))
+    };
+    let Some(over) = read.over else { return Ok(Some((script.clone(), text(&read.source)?, None))) };
+    let batch =
+        [crate::objectives::BatchScript { name: script.clone(), source: read.source.clone(), over: Some(over) }];
+    let g = ssx_lua::game::graph::run_batch_guarded(ssx_lua::game::Binder::StateSets, &batch);
+    ssx_assets::content::script_overrides::refused(&g.refused);
+    let kept = g.scripts.into_iter().next().map(|s| (s.source, s.over));
+    let (source, over) = kept.unwrap_or((read.source, None));
+    Ok(Some((script, text(&source)?, over)))
 }
 
 pub fn place_entities(
@@ -74,7 +85,7 @@ fn place_with(
     let mut stats = MapEntityStats::default();
     let mut records: BTreeMap<u32, Vec<RefSpec>> = BTreeMap::new();
     let mut keys: BTreeMap<u32, &ContentId> = BTreeMap::new();
-    let mut sources: BTreeMap<&ContentId, Option<(String, std::sync::Arc<str>)>> = BTreeMap::new();
+    let mut sources: BTreeMap<&ContentId, Option<ControllerSource>> = BTreeMap::new();
     let props = def.props.iter().enumerate().filter_map(|(i, p)| match &p.look {
         PropLook::Object(id) => Some((i, p, id)),
         PropLook::Mesh { .. } => None,
@@ -112,15 +123,20 @@ fn place_with(
         };
         if !sources.contains_key(id) {
             let source = controller_source(big_root, o).with_context(|| format!("node \"{}\"", prop.node))?;
-            if let Some((name, src)) = &source {
-                crate::controllers::script_sets_within(name, src, crate::controllers::MAP_CONTROLLER_BUDGET).map_err(
-                    |e| {
+            if let Some((name, src, over)) = &source {
+                let disc = match over {
+                    Some(o) => std::sync::Arc::from(
+                        std::str::from_utf8(&o.disc).with_context(|| format!("{}: its controller {id}", o.id))?,
+                    ),
+                    None => src.clone(),
+                };
+                crate::controllers::script_sets_within(name, &disc, crate::controllers::MAP_CONTROLLER_BUDGET)
+                    .map_err(|e| {
                         anyhow::anyhow!(
                             "node \"{}\": {id}'s controller {name} does not run as a controller: {e}",
                             prop.node
                         )
-                    },
-                )?;
+                    })?;
             }
             sources.insert(id, source);
         }
@@ -142,7 +158,7 @@ fn place_with(
                 prop.node
             );
         }
-        if let Some((name, src)) = script {
+        if let Some((name, src, over)) = script {
             stats.scripted += 1;
             match set.scripts.get(&key) {
                 Some((n, s)) if (n, s) != (&name, &src) => {
@@ -150,6 +166,9 @@ fn place_with(
                 }
                 _ => {
                     set.scripts.insert(key, (name, src));
+                    if let Some(o) = over {
+                        set.script_overrides.insert(key, o);
+                    }
                 }
             }
             if let Some(body) = &o.rigid_body {

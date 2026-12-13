@@ -259,11 +259,12 @@ impl Lua {
             while n < top && is_sn(&vals[top - n - 1]) {
                 n += 1;
             }
-            let mut buf = Vec::new();
-            for v in &vals[top - n..] {
-                if let Some(s) = v.to_str_coerce() {
-                    buf.extend_from_slice(s.bytes());
-                }
+            let parts: Vec<Str> = vals[top - n..].iter().filter_map(Value::to_str_coerce).collect();
+            let len = parts.iter().fold(0usize, |a, s| a.saturating_add(s.bytes().len()));
+            self.reserve_str(len)?;
+            let mut buf = Vec::with_capacity(len);
+            for s in &parts {
+                buf.extend_from_slice(s.bytes());
             }
             vals.truncate(top - n);
             vals.push(Value::Str(Str::new(&buf)));

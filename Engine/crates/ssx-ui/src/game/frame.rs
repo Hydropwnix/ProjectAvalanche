@@ -59,6 +59,7 @@ impl GameUi {
         if self.fe.as_ref().is_some_and(|f| fe::pads::poll_change(f, &self.values).is_some()) {
             self.fe_call(fe::pads::poll);
         }
+        self.reader.frame(dt, STEP);
         self.fe_clock += dt.max(0.0);
         let mut scene = Some(dt);
         let mut steps = 0;
@@ -127,8 +128,8 @@ impl GameUi {
         dt: f64,
         scene: Option<f64>,
     ) {
+        let reads = self.frame_state_step();
         if self.fe.as_ref().is_some_and(fe::FrontEnd::movie_queued) {
-            self.input.defer();
             self.pointer_lost();
             let mut nav_events = Vec::new();
             if let Some(fe) = self.fe.as_mut() {
@@ -210,18 +211,14 @@ impl GameUi {
         }
         self.port_register(vm, lib, player);
         self.due_views = std::mem::take(&mut self.pending_views);
-        if self.fe.as_ref().is_some_and(|f| f.input_lock > 0) {
-            self.input.defer();
-            self.pointer_lost();
-        } else {
-            if let Some(device) = self.fe.as_mut().and_then(|f| fe::pads::disconnect_input(f, &self.values)) {
-                let i = input::Input::Button { button: input::Button::Disconnect, down: true };
-                self.input.push_from(i, device);
-            }
-            self.input.resume();
+        if reads && self.fe.as_ref().is_none_or(fe::FrontEnd::reader_reads) {
+            let read = self.read_context();
+            self.reader.read(read, &mut self.input);
             let mut cx = vm.ctx(lib, player);
             self.pointer_read(&mut cx);
             self.stats.inputs += self.input.deliver(&mut cx) as u64;
+        } else {
+            self.pointer_lost();
         }
         for e in nav_events {
             self.nav.raise(&e);
@@ -246,8 +243,37 @@ impl GameUi {
         }
         self.dimmer_seen(vm, lib, player);
         vm.advance_hosted(lib, player, dt, self.host());
+        self.hub_panel(vm, lib, player);
         if let Some(fe) = self.fe.as_mut() {
             fe::ava::mods::overlay::collect(fe, &mut vm.ctx(lib, player));
         }
+    }
+
+    fn frame_state_step(&mut self) -> bool {
+        use input::reader::DEVICES;
+        let mut switching = false;
+        self.fe_call(|fe, env| switching = fe.frame_state_start(env));
+        let Some(fe) = self.fe.as_mut() else {
+            self.reader.poll([true; DEVICES]);
+            return true;
+        };
+        if switching || !fe.frame_state.polls() {
+            return false;
+        }
+        let mut connected = [true; DEVICES];
+        connected[..input::PADS].copy_from_slice(&fe.pads.connected);
+        let polled = *self.reader.poll(connected);
+        fe::ava::photo::poll(fe, &polled, (1.0 / FE_HZ) as f32);
+        if fe::frame_state::step(fe, &polled) {
+            self.reader.clear_pads();
+        }
+        true
+    }
+
+    fn read_context(&mut self) -> input::reader::ReadContext {
+        let search = self.browser_active() || self.mod_menu_search();
+        let Some(fe) = self.fe.as_mut() else { return input::reader::ReadContext { search, ..Default::default() } };
+        let disconnect = fe::pads::disconnect_input(fe, &self.values);
+        input::reader::ReadContext { active_pad: fe.pads.active_pad(), disconnect, search }
     }
 }

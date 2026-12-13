@@ -45,7 +45,7 @@ pub struct GameLighting {
     pub midground: Option<String>,
 }
 
-fn preset_key(name: &str) -> u32 {
+pub(crate) fn preset_key(name: &str) -> u32 {
     let hex = name.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok());
     hex.unwrap_or_else(|| ssx_formats::attrib::fnv1(name.as_bytes()))
 }
@@ -172,7 +172,7 @@ pub fn load(big_root: &Path, track: &str, select: &DropSelect) -> Result<GameLig
     let Directions { sun, sun_offset, bounce, fill, rim_offset_dir } = Directions::of(&preset);
     let reflect_cube = preset
         .textures
-        .get("reflectCubeTexture")
+        .get(ssx_assets::texture_slots::PRESET_CUBE)
         .and_then(|rel| ssx_assets::content::textures::texture_id(rel))
         .filter(|id| ssx_assets::content::GameContent::of(big_root).has(id))
         .map(|id| (big_root.to_path_buf(), id));

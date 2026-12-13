@@ -22,7 +22,7 @@ impl RideRider {
 }
 
 pub fn package_items(content: &GameContent, keys: &[u32]) -> Vec<ContentId> {
-    let by_key = content.package_item_keys();
+    let by_key = content.package_item_keys(keys);
     let mut out = Vec::new();
     for id in keys.iter().filter_map(|k| by_key.get(k)) {
         if !out.contains(id) {

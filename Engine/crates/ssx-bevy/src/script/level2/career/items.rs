@@ -260,8 +260,17 @@ fn picture(content: &GameContent, p: &Picture) -> Result<(u32, u32, Vec<u8>), St
         }
         Picture::User { root, id } => {
             let folder = UserFolder::open(root, id.package())?;
-            let listing = folder.list(FileKind::Image)?;
+            let listing = folder.list(id.kind())?;
             let file = listing.find(id.name()).ok_or_else(|| format!("{id}: no such file"))?;
+            if id.kind() == FileKind::Movie {
+                let (w, h, rgba) =
+                    super::super::files::still::first_picture(&folder, &file.file).map_err(|e| format!("{id}: {e}"))?;
+                side(w, h, &id.to_string())?;
+                return Ok((w, h, rgba));
+            }
+            if id.kind() != FileKind::Image {
+                return Err(format!("{id} is not a picture"));
+            }
             let bytes = folder.read(FileKind::Image, &file.file, MAX_TEXTURE_FILE)?;
             let texture = decode_file(&file.file, &bytes, &TextureSettings::default(), &copies::limits())
                 .map_err(|e| format!("{id}: {e}"))?;
