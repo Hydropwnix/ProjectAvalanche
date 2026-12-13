@@ -13,6 +13,8 @@ const RATE: f32 = 48_000.0;
 const TAKES: usize = 4;
 const MAX_VOICES: usize = 20;
 const VOICE: &str = "FE_Button_SFX_Voice";
+/// How hard an axe strikes, as the game's sound of it takes a ride's speed (0 to 1000).
+const AXE_STRIKE: i32 = 700;
 /// The loudest 50 ms of every sound before its gain, so no material is louder than another by accident.
 const LOUDNESS: f32 = 0.17;
 
@@ -30,7 +32,7 @@ struct Move {
     gain: f32,
 }
 
-const MOVES: [Move; 10] = [
+const MOVES: [Move; 11] = [
     Move {
         tag: "OnFoot_Step",
         presses: &[Press(0.0, 0.75, 0.07, 0.006), Press(0.10, 0.6, 0.12, 0.030)],
@@ -62,6 +64,15 @@ const MOVES: [Move; 10] = [
         ring: 0.35,
         weight: 0.1,
         gain: 0.60,
+    },
+    // (an ice axe's pick: hard, at once, no sole behind it; the game's own strikes play on snow, ice and rock)
+    Move {
+        tag: "OnFoot_Axe",
+        presses: &[Press(0.0, 1.0, 0.035, 0.002), Press(0.05, 0.35, 0.09, 0.012)],
+        brush: 0.25,
+        ring: 1.6,
+        weight: 0.35,
+        gain: 1.15,
     },
     Move {
         tag: "OnFoot_Jump",
@@ -411,6 +422,20 @@ pub fn warm() {
 pub fn play(engine: &mut SfxEngine, tag: &str, turn: &mut u32) -> bool {
     if !tag.starts_with("OnFoot_") {
         return false;
+    }
+    // The game's ice axe strikes by its classes of surface; it has none on wood or metal.
+    let class = match tag.strip_prefix("OnFoot_Axe_") {
+        Some("Crust") => Some(1),
+        Some("Snow" | "Wet" | "Powder") => Some(2),
+        Some("Ice") => Some(3),
+        Some("Rock") => Some(4),
+        _ => None,
+    };
+    if let Some(class) = class
+        && let Some(h) = engine.call("SFX_Ice_Axe_Impact", &[AXE_STRIKE, class])
+    {
+        engine.stop(h);
+        return true;
     }
     let Some(of) = takes().get(tag).or_else(|| takes().get(&format!("{tag}_Snow"))) else { return false };
     if engine.mixer.released_voices() >= MAX_VOICES {

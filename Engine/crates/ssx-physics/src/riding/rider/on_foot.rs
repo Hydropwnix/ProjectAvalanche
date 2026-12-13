@@ -17,6 +17,7 @@ fn tag(sound: Sound) -> &'static str {
         Sound::Skid => "OnFoot_Skid",
         Sound::Kick => "OnFoot_Kick",
         Sound::Reach => "OnFoot_Reach",
+        Sound::Axe => "OnFoot_Axe",
         Sound::Throw => "trigger_Spin_Swish",
         Sound::Unstrap => "trigger_F_BootBinding_Out",
         Sound::Grab => "trigger_F_Board_Grab",
@@ -71,6 +72,44 @@ fn step_on(s: &mut RiderState) {
     s.audio_tags.push(audio(Sound::Grab));
 }
 
+/// Off a fall into the wingsuit: the ride's own flight from here, the board staying on the back.
+fn take_off(s: &mut RiderState) {
+    let Some(walk) = s.foot.walk else { return };
+    step_on(s);
+    // (none of the hop onto the board)
+    s.audio_tags.pop();
+    (s.foot.left, s.foot.launch) = (None, None);
+    s.foot.flying = Some(Walk { throw: None, since: 0.0, ..walk });
+    // (opened by this step, whenever the button went down)
+    (s.wingsuit.hold_prev, s.wingsuit.hold, s.wingsuit.pad_r1) = (false, true, true);
+}
+
+/// On foot again: the wingsuit folded, or the ground (or a wall) right ahead of the flight.
+fn fold_up(s: &mut RiderState, w: &World) {
+    let Some(flown) = s.foot.flying.take() else { return };
+    let view = if s.foot.view == Vec3::ZERO { s.traj_velocity } else { s.foot.view };
+    let velocity = s.traj_velocity * TICKS_PER_SECOND;
+    let walk = flown.fold(&w.collision, s.traj, s.traj_orientation, velocity, view);
+    (s.foot.walk, s.foot.left, s.get_going) = (Some(walk), None, None);
+    (s.wingsuit.signal, s.wingsuit.ticks) = (false, 0.0);
+    (s.wingsuit.controller, s.wingsuit.blend, s.wingsuit.aerial_layer) = (None, None, None);
+    (s.wingsuit.handle_weight, s.state_airborne, s.jump_airborne) = (0.0, false, false);
+    (s.landing.uber_crash, s.landing.tumbling, s.uber_trigger) = (false, false, false);
+    s.janked = JankedState::new(s.traj);
+    s.tricks.land();
+}
+
+/// Whether the flight of a rider on foot is over: folded, or about to meet something.
+fn flight_ends(s: &RiderState, w: &World) -> bool {
+    let v = s.traj_velocity;
+    let (far, way) = (v.length(), v.normalize_or(-Vec3::Y));
+    let opening = s.foot.flying.is_some_and(|f| f.since < 0.15);
+    !(s.state.is_wingsuit() || opening)
+        || s.close.is_very_close
+        || w.collision.sphere_cast(s.traj, way, far * 3.0 + 0.5, 0.35).is_some()
+        || w.collision.ray_cast(s.traj, -Vec3::Y, TRAJ_HEIGHT + 0.5).is_some()
+}
+
 /// A sound of the walk's, the boots' ones by what they are on (`OnFoot_Run_Rock`).
 fn heard(sound: Sound, ground: Ground) -> ssx_assets::anim_eval::AudioTagEvent {
     let mut a = audio(sound);
@@ -123,7 +162,19 @@ pub(super) fn foot_flow(s: &mut RiderState, w: &World, finished: bool, stick: Ve
     }
     let pressed = s.foot.pressed_board();
     let mut change = Foot::Board;
-    if s.foot.walk.is_some() {
+    s.foot.has_axes = w.survival.slots[crate::character::SLOT_ICE_AXE];
+    if s.foot.flying.is_some() {
+        if finished || !s.death.is_alive() {
+            s.foot.flying = None;
+        } else if flight_ends(s, w) {
+            fold_up(s, w);
+        }
+    } else if let Some(walk) = s.foot.walk.filter(|_| !pressed && !finished && s.death.is_alive()) {
+        if s.foot.pad.gear && s.wingsuit.enabled && s.wingsuit.can_use() && walk.can_fly(&w.collision) {
+            take_off(s);
+            change = Foot::Mounted;
+        }
+    } else if s.foot.walk.is_some() {
         if pressed || finished || !s.death.is_alive() {
             step_on(s);
             change = Foot::Mounted;
@@ -137,6 +188,9 @@ pub(super) fn foot_flow(s: &mut RiderState, w: &World, finished: bool, stick: Ve
     let snow = s.weights[SNOW_COVERAGE] * s.surface.snow_depth;
     s.foot.step(&w.collision, snow, dt / TICKS_PER_SECOND);
     s.foot.prev = s.foot.pad;
+    if let Some(f) = s.foot.flying.as_mut() {
+        f.since += dt / TICKS_PER_SECOND;
+    }
     let ground = s.foot.walk.as_ref().or(s.foot.left.as_ref()).map_or(Ground::Snow, |w| w.ground);
     for k in 0..s.foot.sounds.len() {
         s.audio_tags.push(heard(s.foot.sounds[k], ground));
@@ -152,6 +206,8 @@ fn publish(s: &mut RiderState, walk: &Walk) {
     (s.velocity, s.traj_velocity, s.filtered_velocity) = (v, v, v);
     (s.state, s.on_ground, s.stopped) = (RideState::Riding, true, walk.speed() < 0.3);
     s.gameplay.get_or_insert_with(GameplayNode::new);
+    // (the axes hang on the belt but for a climb)
+    s.ice_axe.blend_weight = walk.axes * walk.axes * (3.0 - 2.0 * walk.axes);
     s.graph = GraphFeedback {
         driven: true,
         traj_height_dof: TRAJ_HEIGHT,

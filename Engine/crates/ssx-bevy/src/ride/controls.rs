@@ -281,8 +281,8 @@ pub(super) fn read_live_controls<P: PadRead>(
 }
 
 /// The pad on foot, the same in both schemes (the On-foot mod): the left stick or WASD walks, the right stick or the
-/// numpad looks, A or Space jumps, RT or Shift sprints, LT or L held aims a snowball and let go throws it, Y or B on the
-/// keyboard changes between the board and the feet.
+/// numpad looks, A or Space jumps, RT or Shift sprints, LT or L held aims a snowball and let go throws it, RB or E held
+/// flies the wingsuit off a fall, Y or B on the keyboard changes between the board and the feet.
 fn live_foot<P: PadRead>(
     keys: &ButtonInput<KeyCode>,
     pads: impl Iterator<Item = P> + Clone,
@@ -297,6 +297,7 @@ fn live_foot<P: PadRead>(
         sprint: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || pulled(GamepadButton::RightTrigger2),
         throw: keys.pressed(KeyCode::KeyL) || pulled(GamepadButton::LeftTrigger2),
         board: keys.pressed(KeyCode::KeyB) || pads.clone().any(|p| p.pressed(GamepadButton::North)),
+        gear: live.r1,
     }
 }
 

@@ -76,6 +76,8 @@ pub struct RiderAnimation {
     posed: u64,
     bind: RigPose,
     foot: Option<super::foot::FootPoser>,
+    /// The rider's own measures for the board on the back and the arms by the body (the On-foot mod).
+    fit: super::foot::Fit,
 }
 
 pub struct LoadedAnimation {
@@ -147,6 +149,7 @@ impl RiderAnimation {
         };
         let scripts = ssx_physics::anim_lua::AnimScripts::from_db(&db)?;
         let mut anim = RiderAnimation::new(animator, rig_ops, rig.clone(), carve, &floats, scripts);
+        anim.fit = super::foot::Fit::of(character, &rig, &bind);
         if let Some(level_start) = level_start {
             anim.set_level_start(level_start);
         }
@@ -175,6 +178,7 @@ impl RiderAnimation {
             prev: bind.clone(),
             bind: bind.clone(),
             foot: None,
+            fit: super::foot::Fit::default(),
             render: Vec::new(),
             bind_records,
             curr: bind,
@@ -194,7 +198,7 @@ impl RiderAnimation {
     /// Reads the clips of the rider on foot (the On-foot mod), in the background the first time.
     pub fn load_foot(&mut self, big_root: &std::path::Path) {
         if self.foot.is_none() {
-            self.foot = Some(super::foot::FootPoser::new(big_root, &self.rig, &self.bind));
+            self.foot = Some(super::foot::FootPoser::new(big_root, &self.rig, &self.bind, self.fit));
         }
     }
 

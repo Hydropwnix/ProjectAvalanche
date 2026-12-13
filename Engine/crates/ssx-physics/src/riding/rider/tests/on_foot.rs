@@ -14,7 +14,7 @@ fn press(w: &World, s: &mut RiderState, pad: FootPad) {
 }
 
 const BOARD: FootPad =
-    FootPad { stick: Vec2::ZERO, look: Vec2::ZERO, jump: false, sprint: false, throw: false, board: true };
+    FootPad { stick: Vec2::ZERO, look: Vec2::ZERO, jump: false, sprint: false, throw: false, board: true, gear: false };
 
 fn standing(w: &World) -> RiderState {
     let mut s = RiderState::spawn(w, Vec3::new(0.0, 1.0, 0.0), Vec3::X).expect("ground");
@@ -87,4 +87,33 @@ fn back_on_the_board_in_the_air_flies_on() {
     assert!(s.foot.walk.is_none() && s.in_air(), "{:?}", s.state);
     ride(&w, &mut s, &Input::default(), 60, |_| {});
     assert!(!s.in_air() && s.velocity.x * 60.0 > 2.0, "{:?} {}", s.state, s.velocity * 60.0);
+}
+
+#[test]
+fn the_wingsuit_flies_off_a_fall_and_folds_back_to_the_feet() {
+    let w = on_foot_world(0.3);
+    let mut s = standing(&w);
+    press(&w, &mut s, BOARD);
+    ride(&w, &mut s, &Input::default(), 60, |_| {});
+    let started = |s: &mut RiderState, n: usize| {
+        let x = || StepContext {
+            flow: crate::death::GameFlowFlags { race_proper_started: true, ..Default::default() },
+            ..StepContext::default()
+        };
+        for _ in 0..n {
+            step_full(s, &w, &Input::default(), &TrickInput::default(), DT_TICKS, x());
+        }
+    };
+    let walk = s.foot.walk.as_mut().expect("on foot");
+    (walk.feet, walk.velocity, walk.grounded) = (walk.feet + Vec3::Y * 120.0, Vec3::X * 8.0, false);
+    started(&mut s, 10);
+    assert!(s.foot.walk.is_some_and(|w| !w.grounded));
+    s.foot.pad.gear = true;
+    started(&mut s, 40);
+    assert!(s.foot.flying.is_some() && s.foot.walk.is_none() && s.state.is_wingsuit(), "{:?}", s.state);
+    s.foot.pad.gear = false;
+    started(&mut s, 40);
+    assert!(s.foot.flying.is_none() && s.foot.walk.is_some_and(|w| !w.grounded), "{:?}", s.state);
+    started(&mut s, 400);
+    assert!(s.foot.walk.is_some_and(|w| w.grounded) && !s.janked.janked, "{:?}", s.foot.walk);
 }

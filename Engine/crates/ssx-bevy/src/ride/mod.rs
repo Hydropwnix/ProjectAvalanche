@@ -193,8 +193,8 @@ pub struct FootView {
 impl FootView {
     pub fn of(s: &RiderState) -> Self {
         use ssx_physics::foot::MOUNT_TIME;
-        let (w, weight) = match (&s.foot.walk, &s.foot.left) {
-            (Some(w), _) => (w, (w.since / MOUNT_TIME).min(1.0)),
+        let (w, weight) = match (&s.foot.walk, s.foot.left.as_ref().or(s.foot.flying.as_ref())) {
+            (Some(w), _) => (w, (w.since / MOUNT_TIME).min(w.folded / MOUNT_TIME).min(1.0)),
             (None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
             (None, None) => return FootView::default(),
         };

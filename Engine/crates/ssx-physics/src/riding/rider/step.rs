@@ -126,10 +126,19 @@ pub fn step_with_trigger(
     resolve_item_flags(s, w);
     // (on foot the pad is the walk's: [`crate::foot::FootPad`])
     let idle = (Input::default(), TrickInput::default());
+    let flight;
     let (input, tricks, r2) = if s.foot.walk.is_some() {
         s.grind.release_l2();
         s.wingsuit.pad_r1 = false;
         (&idle.0, &idle.1, 0.0)
+    } else if s.foot.flying.is_some() {
+        // (the wingsuit from on foot: the stick flies it, the gear's button holds it open in both schemes)
+        s.grind.release_l2();
+        s.wingsuit.pad_r1 = s.foot.pad.gear;
+        // (its press lasts until it opens)
+        s.wingsuit.hold &= s.state.is_wingsuit();
+        flight = Input { jump: false, dpad: Vec2::ZERO, dpad_held: false, ..*input };
+        (&flight, &idle.1, 0.0)
     } else {
         (input, tricks, r2)
     };
@@ -375,6 +384,9 @@ fn step_after_dispatch(
     let (carving, taken) = if enter_gameplay {
         s.tricks.fresh_ride();
         conduit_init(s, w, dt);
+        if s.foot.flying.is_some() {
+            (s.state, s.first_air_tick, s.stopped, s.state_airborne) = (RideState::Airborne, true, false, true);
+        }
         (None, true)
     } else {
         transition(s, w, raw_stick, dt, x.graph.is_some())

@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.5.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.6.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
@@ -23,6 +23,7 @@ CONTROLS
   Let go of it       A                          Space
   Aim a snowball     Hold LT                    Hold L
   Throw it           Let go of LT               Let go of L
+  Wingsuit, oxygen   Hold RB                    Hold E
   Look around        Right stick                Numpad
   Rewind             LB                         Backspace
 
@@ -37,6 +38,10 @@ WHAT IT DOES
   Board      Picked up off the snow and slung on the back, where it stays. Step back on
              standing, at a run, in a skid or in mid-air: the board swings under the feet, and
              the speed goes into the ride, with a push on top.
+  Gear       Hold RB (E) in a jump or a fall to fly the wingsuit; let go to fold it, and you are
+             back on foot, with the board still on your back. Oxygen works as on the board.
+             Ice axes come out by themselves when you climb: much faster, and they sound like
+             what they strike.
   Camera     Turns all the way round with the right stick, and stays where you put it until
              you have walked on for a moment.
   Snowballs  Hold to aim: the view goes over the shoulder with a crosshair, and the rider can
@@ -87,6 +92,17 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.6.0
+------------------------------------------------------------------------------------------
+  - Gear works on foot: the wingsuit and oxygen with RB (E), ice axes for faster climbing.
+  - Arms stay out of the body walking and running, on every rider.
+  - Taking the board off the back and putting it on is a new, natural move of the arm.
+  - The board lies flat on the backpack: it is fitted to each rider's own pack.
+  - A jump comes down a little faster.
+  - The legs no longer stay bent after a slide.
+  - A very long fall always ends on the snow.
 
 
 NEW IN v1.5.0
