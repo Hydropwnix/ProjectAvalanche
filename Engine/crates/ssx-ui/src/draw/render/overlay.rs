@@ -18,6 +18,8 @@ const SHADOW_ALPHA: f32 = 0.75;
 pub enum OverlayDraw {
     Rect { x: f32, y: f32, w: f32, h: f32, color: [f32; 4] },
     Image { x: f32, y: f32, w: f32, h: f32, image: ImageId, texels: [u32; 2], color: [f32; 4] },
+    /// A mesh on the stage, its `paint` points in the image's texels.
+    Mesh { mesh: Arc<Mesh>, image: ImageId, texels: [u32; 2], color: [f32; 4] },
     /// `clip`: shown only between x and x + w, as `[x, w]`.
     Text { text: String, x: f32, y: f32, size: f32, color: [f32; 4], align: Align, shadow: bool, clip: Option<[f32; 2]> },
     Fill { color: [f32; 4] },
@@ -122,6 +124,12 @@ impl Renderer {
                     let paint = Paint::Bitmap { bitmap, matrix, repeat: false, smooth: true };
                     let tint = Cxform { mult: *color, add: [0.0; 4] };
                     out.push(item(quad(*x, *y, x + w, y + h), paint, stage, tint));
+                }
+                OverlayDraw::Mesh { mesh, image, texels, color } => {
+                    let [tw, th] = (*texels).map(|t| t.max(1));
+                    let bitmap = BitmapDef { image: image + image_base, rect: [0, 0, tw, th], size: [tw, th] };
+                    let paint = Paint::Bitmap { bitmap, matrix: Mat2d::IDENTITY, repeat: false, smooth: true };
+                    out.push(item(mesh.clone(), paint, stage, Cxform { mult: *color, add: [0.0; 4] }));
                 }
                 OverlayDraw::Text { text, x, y, size, color, align, shadow, clip } => {
                     let Some(layout) = self.overlay_layout(lib, font, text, *size, *align) else { continue };

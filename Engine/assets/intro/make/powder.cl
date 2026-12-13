@@ -2,6 +2,7 @@
 // looking along +z), its back thinning into dust.
 __constant sampler_t S=CLK_NORMALIZED_COORDS_TRUE|CLK_ADDRESS_REPEAT|CLK_FILTER_LINEAR;
 #define U (float2)(.55f,.835f)      // (y,z) up the slope, where it comes from
+#define WHITE 36.f                 // how much longer its solid white middle is (powder_snow.py has the same)
 #define Wp (float2)(.835f,-.55f)
 static float dens(__read_only image3d_t N,float3 p,float dist,float time,int lod){
   float4 big=read_imagef(N,S,(float4)(p.x/60.f,.3f,.7f,0));
@@ -15,17 +16,20 @@ static float dens(__read_only image3d_t N,float3 p,float dist,float time,int lod
   float puff=(.5f-a.x)*4.2f+(.5f-a.y)*2.6f+(.5f-b.y)*1.5f; 
   float4 f=(float4)(.5f);
   if(lod==0){ f=read_imagef(N,S,(float4)(n/4.6f+.11f,0)); puff+=(.5f-b.z)*.8f+(.5f-f.y)*.75f+(.5f-f.z)*.35f; float4 c=read_imagef(N,S,(float4)(n/1.7f+.23f,0)); puff+=(.5f-c.y)*.55f+(.5f-c.z)*.45f; }
-  float k=smoothstep(8.8f,20.8f,al);     // toward its back
+  float k=smoothstep(8.8f,20.8f,al-WHITE);     // toward its back
   float m=smoothstep(0.f,.32f+k*5.f,puff-d);
-  // the dust off the back: torn wisps, drawn out along its way
-  float3 e=(float3)(p.x,al*.38f,pe); float4 w=read_imagef(N,S,(float4)(e/17.f+.2f,0)), v=read_imagef(N,S,(float4)(e/5.5f+w.xyz*.16f,0));
-  float dust=smoothstep(.50f,.92f,w.w*.50f+v.w*.55f+(f.w-.5f)*.50f);
-  float far=smoothstep(25.f,40.f,al);
-  return m*(1-k*.985f)*3.1f+m*k*(1-far)*dust*.30f;
+  // the dust off the back: torn wisps, drawn out along its way, breaking up into fewer and smaller ones to its very
+  // end, so it's gone when the last of them has flown past (it never fades where it is)
+  float3 e=(float3)(p.x,(al-WHITE)*.38f,pe); float4 w=read_imagef(N,S,(float4)(e/17.f+.2f,0)), v=read_imagef(N,S,(float4)(e/5.5f+w.xyz*.16f,0));
+  float far=smoothstep(19.f,46.f,al-WHITE);
+  float dust=smoothstep(.50f+far*.30f,.92f-far*.02f,w.w*.50f+v.w*.55f+(f.w-.5f)*.50f);
+  return m*(1-k)*3.1f+(al-WHITE<48.f? m*k*dust*(.36f+far*.9f) : 0.f);
 }
-__kernel void render(__read_only image3d_t N,__global float4*o,int W,int H,float dist,float time,float jit,int seed){
+__kernel void render(__read_only image3d_t N,__global float4*o,int W,int H,float dist,float time,float ddist,float dtime,int seed){
   int x=get_global_id(0),y=get_global_id(1);
   uint h=x*1973u+y*9277u+seed*26699u; h=(h^(h>>13))*1274126177u; h^=h>>16; float rnd=(h&0xffff)/65536.f;
+  // (each pixel at its own moment of this slice of the shutter, so the slices run into one smooth blur, never steps)
+  h=h*2654435769u; h^=h>>15; h*=2246822519u; h^=h>>13; float when=(h&0xffff)/65536.f-.5f; dist+=when*ddist; time+=when*dtime;
   float3 r=normalize((float3)(((x+.5f)/W-.5f)*1.5f,(.5f-(y+.5f)/H)*1.5f*H/W,1.f)), sun=normalize((float3)(-.50f,.50f,-.71f));
   float t=.5f+rnd*.35f, T=1.f; float3 C=0;
   for(int i=0;i<230&&t<62.f&&T>.004f;i++){

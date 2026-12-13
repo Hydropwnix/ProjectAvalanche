@@ -1,8 +1,8 @@
 //! PORT(choice): the logo intro, the Enhanced Menus start (`skip-intros`: no EA logo movie, no start screen). The
 //! Project Avalanche logo on the menus' dark blue: its black lines and its words fade in, then ice spreads over the
 //! mountain and the triangle, crackling softly; once the logo is set and the main menu is up behind it, an
-//! avalanche rushes down at the viewer and through the screen, and the menu shows as its back passes in trailing
-//! dust. The menus take no input till the avalanche has covered the screen. It stands in for the startup's black screen
+//! avalanche rushes down at the viewer and through the screen, and the menu shows as its back breaks up
+//! and the last of its debris flies past, off the screen. The menus take no input till the avalanche has covered the screen. It stands in for the startup's black screen
 //! (`ssx_ui::game::fe::boot::startup_black`), drawn over everything in the overlay (`script::draw`), and the menus'
 //! music starts, with no fade, as it ends. The console had the EA logo movie and the start screen here.
 //!
@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use bevy::prelude::*;
 use ssx_ui::image::ImageData;
 use ssx_ui::render::overlay::OverlayDraw;
+use ssx_ui::tess::Mesh;
 
 macro_rules! asset {
     ($name:literal) => {
@@ -92,12 +93,19 @@ const GUST_FROM: (f32, f32) = (640.0, 150.0);
 const SNOW_GUST: usize = 380;
 /// How near the viewer a flake comes before it's gone past (and another comes from afar).
 const SNOW_NEAR: f32 = 0.07;
-/// The avalanche's frame rate; how long the last of it fades; and, without its pictures, how long the intro fades out.
-const FALL_FPS: f32 = 60.0;
+/// The avalanche's frame rate (1.4 times the pace it was rendered at), till the last of its debris has flown off the
+/// screen; and, without its pictures, how long the intro fades out.
+const FALL_FPS: f32 = 84.0;
 /// Where its pictures go across the stage (x, width): as wide as an ultrawide window sees.
 const FALL_X: (f32, f32) = (-220.0, 1720.0);
-const FALL_OUT: f32 = 0.2;
 const NO_FALL: f32 = 0.6;
+
+// --- the motion blur ---------------------------------------------------------------------------------------------
+/// The shutter's open this long (seconds; or a whole frame where the game runs slower): the snow's streaks and the
+/// avalanche's frames are spread over it. The snow's opens wider as the strong wind rises, this many times as long.
+const SHUTTER: f32 = 1.0 / 60.0;
+const SHUTTER_MOST: f32 = 1.0 / 24.0;
+const SNOW_SHUTTER: f32 = 3.0;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The menus' input back (the avalanche over the whole screen, or the intro over).
@@ -380,9 +388,6 @@ fn frames(name: &str, b: &[u8], mut at: usize, count: usize) -> Result<Vec<Arc<I
 struct Avalanche {
     frames: Vec<Arc<ImageData>>,
     cover: usize,
-    /// Each frame's time, seconds from its first sight (`avalanche_pace.bin`, `make/av_retime.py`): quicker than it was
-    /// rendered, and its clearing quickened so it keeps one pace till it's gone.
-    pace: Vec<f32>,
 }
 
 impl Avalanche {
@@ -396,41 +401,64 @@ impl Avalanche {
         if count == 0 || cover >= count {
             return Err(format!("{count} frames, covering at {cover}"));
         }
-        // "PACE", the frame count, each frame's time (f32)
-        let p: &[u8] = asset!("avalanche_pace.bin");
-        if p.get(..4) != Some(b"PACE") || word(p, 4)? as usize != count {
-            return Err("the avalanche's pace doesn't fit it".into());
-        }
-        let pace = (0..count).map(|i| word(p, 8 + 4 * i).map(f32::from_bits)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Avalanche { frames: frames("avalanche", b, 12, count)?, cover, pace })
+        Ok(Avalanche { frames: frames("avalanche", b, 12, count)?, cover })
     }
 
-    /// Its seconds (from its first sight): to its last frame, and that frame's own share.
+    /// Its seconds (from its first sight), till the shutter has seen the last of it.
     fn secs(&self) -> f32 {
-        let n = self.pace.len();
-        self.pace[n - 1] + if n > 1 { self.pace[n - 1] - self.pace[n - 2] } else { 1.0 / FALL_FPS }
+        self.frames.len() as f32 / FALL_FPS + 0.5 * SHUTTER
     }
 
-    /// When it covers everything (seconds from its first sight).
+    /// When it covers everything (seconds from its first sight), all the while the shutter's open.
     fn cover_secs(&self) -> f32 {
-        self.pace[self.cover]
+        (self.cover as f32 + 0.5) / FALL_FPS + 0.5 * SHUTTER
     }
 
-    /// Where it is `s` seconds from its first sight: the frame, how far on to the next (0 to 1), and how many frames
-    /// go by in a 60th of a second there.
-    fn at(&self, s: f32) -> (usize, f32, f32) {
-        let n = self.pace.len();
-        let i = self.pace.partition_point(|&p| p <= s).saturating_sub(1).min(n - 1);
-        if i + 1 >= n {
-            return (n - 1, 0.0, 1.0);
+    /// What the shutter sees of it, open for `shutter` seconds about `s` seconds from its first sight, into `out`: the
+    /// light of each frame (itself blurred over the whole of its own time, `make/powder.py`) for as long as it was in
+    /// it. So the blur is whole and even at any frame rate, with no frame seen over another.
+    fn exposed(&self, s: f32, shutter: f32, out: &mut Vec<u8>) {
+        let (a, b) = ((s - 0.5 * shutter) * FALL_FPS, (s + 0.5 * shutter) * FALL_FPS);
+        // (before its first frame there's nothing of it, nor after its last)
+        let parts: Vec<(&[u8], f32)> = (0..self.frames.len())
+            .filter_map(|i| {
+                let w = (b.min(i as f32 + 0.5) - a.max(i as f32 - 0.5)) / (b - a);
+                (w > 0.002).then(|| (&self.frames[i].rgba[..], w))
+            })
+            .collect();
+        let size = self.frames[0].rgba.len();
+        out.resize(size, 0);
+        let rows = self.frames[0].width as usize * 4 * 32;
+        bevy::tasks::ComputeTaskPool::get_or_init(Default::default).scope(|scope| {
+            for (k, out) in out.chunks_mut(rows).enumerate() {
+                let parts = &parts;
+                scope.spawn(async move { mix(parts, k * rows, out) });
+            }
+        });
+    }
+}
+
+/// Pictures (straight alpha) averaged, each by its weight: their light, not their colours (`from`: where `out` is in them).
+fn mix(parts: &[(&[u8], f32)], from: usize, out: &mut [u8]) {
+    let mut sum = vec![[0.0f32; 4]; out.len() / 4];
+    for (rgba, w) in parts {
+        for (s, p) in sum.iter_mut().zip(rgba[from..from + out.len()].as_chunks::<4>().0) {
+            let a = w * f32::from(p[3]);
+            s[0] += a * f32::from(p[0]);
+            s[1] += a * f32::from(p[1]);
+            s[2] += a * f32::from(p[2]);
+            s[3] += a;
         }
-        let span = (self.pace[i + 1] - self.pace[i]).max(1e-4);
-        (i, ((s - self.pace[i]) / span).clamp(0.0, 1.0), 1.0 / (FALL_FPS * span))
+    }
+    for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(&sum) {
+        let k = 1.0 / s[3].max(1e-3);
+        *o = [(s[0] * k + 0.5) as u8, (s[1] * k + 0.5) as u8, (s[2] * k + 0.5) as u8, (s[3] + 0.5) as u8];
     }
 }
 
 struct Assets {
     backdrop: Arc<ImageData>,
+    /// What the flakes are drawn with (`streak_picture`).
     flake: Arc<ImageData>,
     lines: Layer,
     project: Layer,
@@ -478,7 +506,7 @@ impl Assets {
         ];
         Ok(Assets {
             backdrop: rgba("backdrop", asset!("backdrop.png"))?,
-            flake: rgba("flake", asset!("flake.png"))?,
+            flake: Arc::new(streak_picture()),
             lines,
             project,
             avalanche,
@@ -538,11 +566,16 @@ pub struct IntroClock {
     fall: Option<Arc<Avalanche>>,
     cover: f32,
     len: f32,
+    /// The last few pictures the avalanche was shown by, the oldest written anew. (A picture is known to the graphics
+    /// card by where it's kept, so the next must never be where the last one was.)
+    shown: std::collections::VecDeque<Arc<ImageData>>,
     snow: Vec<Flake>,
     /// How far the wind has drifted the snow (in gusts: stage pixels over DRIFT), and how fast it's drifting now
     /// (eased toward the wind's pace, so it never jumps).
     drift: f32,
     drift_rate: f32,
+    /// How far the strong wind has risen (0 to 1).
+    rising: f32,
 }
 
 // image slots of a frame's pictures
@@ -592,6 +625,7 @@ pub fn intro_frame(time: Res<Time<Real>>, mut clock: Local<IntroClock>, mut out:
         let over = WIND_RISE + APPROACH * 0.5 - WIND_FLARE_LATE;
         let x = c.rise.map_or(0.0, |r| ((c.t - r - WIND_FLARE_LATE) / over).clamp(0.0, 1.0));
         let rising = x * x * x * (x * (6.0 * x - 15.0) + 10.0);
+        c.rising = rising;
         let want = (0.3 + gust(c.t - SOUND_LAG)) * (1.0 + DRIFT_RISE * rising);
         c.drift_rate += (want - c.drift_rate) * (1.0 - (-step / 0.35).exp());
         c.drift += step * c.drift_rate;
@@ -685,14 +719,17 @@ pub fn intro_frame(time: Res<Time<Real>>, mut clock: Local<IntroClock>, mut out:
         // (without the frames: the ice fades in)
         set = 0.0;
     }
-    // (the avalanche at its pace: the frame it's at and the next, blended by how far on it is, so it moves smoothly at
-    // any frame rate; under them where it was a moment ago, for its motion blur)
+    // (the avalanche at its pace, as the shutter sees it)
+    let shutter = time.delta_secs().clamp(SHUTTER, SHUTTER_MOST);
     let fall_slot = fall.zip(c.fall.as_ref()).map(|(s, f)| {
-        let (k, on, rate) = f.at(s);
-        let last = f.frames.len() - 1;
-        let back = (k as f32 + on - 0.8 * rate.max(1.0)).round().max(0.0) as usize;
-        images.extend([f.frames[back.min(last)].clone(), f.frames[k].clone(), f.frames[(k + 1).min(last)].clone()]);
-        (images.len() - 3, on)
+        let oldest = if c.shown.len() >= 5 { c.shown.pop_front() } else { None };
+        let mut rgba = oldest.and_then(|p| Arc::try_unwrap(p).ok()).map(|p| p.rgba).unwrap_or_default();
+        f.exposed(s, shutter, &mut rgba);
+        let (width, height) = (f.frames[0].width, f.frames[0].height);
+        let shown = Arc::new(ImageData { width, height, rgba, source: "intro/avalanche".into() });
+        c.shown.push_back(shown.clone());
+        images.push(shown);
+        images.len() - 1
     });
 
     let mut d = std::mem::take(&mut out.draws);
@@ -706,9 +743,16 @@ pub fn intro_frame(time: Res<Time<Real>>, mut clock: Local<IntroClock>, mut out:
         // a light snowfall behind the logo (blown at the viewer just before the avalanche)
         let blown = c.gust.map_or(0.0, |g| t - g);
         let snow_a = a * smooth(0.2, 1.4, t);
-        for f in c.snow.iter().filter(|f| !f.front) {
-            f.draw(t, blown, (c.drift, c.drift_rate), snow_a, &images, &mut d);
-        }
+        let wind =
+            Wind { drift: c.drift, rate: c.drift_rate, shutter: shutter * (1.0 + (SNOW_SHUTTER - 1.0) * c.rising) };
+        let snow = |front: bool, d: &mut Vec<OverlayDraw>| {
+            let mut streaks = Streaks::default();
+            for f in c.snow.iter().filter(|f| f.front == front) {
+                f.draw(t, blown, wind, snow_a, &mut streaks);
+            }
+            streaks.draw(d);
+        };
+        snow(false, &mut d);
         let mut logo = |slot: usize, at: (f32, f32), alpha: f32, rise: f32| {
             if alpha > 0.0 {
                 let (img, s, (x, y)) = (&images[slot], scale(), stage(at.0, at.1));
@@ -728,19 +772,11 @@ pub fn intro_frame(time: Res<Time<Real>>, mut clock: Local<IntroClock>, mut out:
         let v = smooth(AVALANCHE_IN.0, AVALANCHE_IN.1, t);
         logo(AVALANCHE, assets.avalanche.at, v, 8.0 * (1.0 - v));
         // (and the few flakes before it)
-        for f in c.snow.iter().filter(|f| f.front) {
-            f.draw(t, blown, (c.drift, c.drift_rate), snow_a, &images, &mut d);
-        }
+        snow(true, &mut d);
     }
-    // the avalanche over it all, the last of it fading
-    if let Some(((slot, on), s)) = fall_slot.zip(fall) {
-        let a = 1.0 - smooth(c.len - FALL_OUT, c.len, s);
-        // (where it was a moment ago first, then where it is over it, the next frame blended in by how far on)
-        for (k, w) in [(0, 1.0), (1, 0.6), (2, 0.6 * on)] {
-            if w > 0.0 {
-                d.push(image_draw(&images, slot + k, FALL_X.0, 0.0, FALL_X.1, 720.0, [1.0, 1.0, 1.0, a * w]));
-            }
-        }
+    // the avalanche over it all, till it has all flown past
+    if let Some(slot) = fall_slot {
+        d.push(image_draw(&images, slot, FALL_X.0, 0.0, FALL_X.1, 720.0, [1.0; 4]));
     }
     // the black at the start
     let black = 1.0 - smooth(0.0, BLACK_FADE, t);
@@ -774,13 +810,16 @@ struct Flake {
 }
 
 impl Flake {
-    /// Its middle on the stage, its size and how bright it is, `t` seconds in, the wind having blown for `blown`.
-    fn at(&self, t: f32, blown: f32, drift: f32) -> (f32, f32, f32, f32) {
+    /// Where it is `t` seconds in, the wind having blown for `blown`.
+    fn at(&self, t: f32, blown: f32, drift: f32) -> Seen {
         // (drifted by the wind, the nearer and the lighter more; round again past the stage's right)
-        let x0 = (self.x + 300.0 + DRIFT * self.drift_k * drift / self.depth.max(0.25)).rem_euclid(1880.0) - 300.0;
+        let x0 = self.x + 300.0 + DRIFT * self.drift_k * drift / self.depth.max(0.25);
+        let round = (x0 / 1880.0).floor() as i32;
+        let x0 = x0.rem_euclid(1880.0) - 300.0;
         // (falling at its own pace, now a little quicker, now slower, as the air holds it up and lets it go)
         let wf = self.fall_f;
         let fall = self.speed * t - 0.18 * self.speed / wf * ((t * wf + self.phase).cos() - self.phase.cos());
+        let fallen = ((self.y + fall) / 820.0).floor() as i32;
         let y0 = (self.y + fall).rem_euclid(820.0) - 50.0;
         // (the air's own eddies, slow and broad, the same for flakes near each other, so they move together as real
         // snow does; the nearer seem to move more)
@@ -803,7 +842,13 @@ impl Flake {
         if z > SNOW_NEAR {
             let k = self.depth / z;
             let (cx, cy) = GUST_FROM;
-            return (cx + (x - cx) * k, cy + (y + down - cy) * k, size(z), if come > 0.0 { near(z) } else { 1.0 });
+            return Seen {
+                x: cx + (x - cx) * k,
+                y: cy + (y + down - cy) * k,
+                size: size(z),
+                seen: if come > 0.0 { near(z) } else { 1.0 },
+                life: (round, fallen, 0),
+            };
         }
         // (gone past: another in its place, from afar)
         let span = 1.0 - SNOW_NEAR;
@@ -813,23 +858,17 @@ impl Flake {
         rng.next();
         let spread = rng.range(0.15, 1.0);
         let (dx, dy) = (spread * rng.range(-900.0, 900.0), spread * rng.range(-520.0, 520.0));
-        (
-            GUST_FROM.0 + dx / z,
-            GUST_FROM.1 + (dy - 180.0 + 420.0 * (1.0 - z)) / z,
-            size(z),
-            near(z) * smooth(1.0, 0.75, z),
-        )
+        Seen {
+            x: GUST_FROM.0 + dx / z,
+            y: GUST_FROM.1 + (dy - 180.0 + 420.0 * (1.0 - z)) / z,
+            size: size(z),
+            seen: near(z) * smooth(1.0, 0.75, z),
+            life: (0, 0, n as i32),
+        }
     }
 
-    fn draw(
-        &self,
-        t: f32,
-        blown: f32,
-        (drift, rate): (f32, f32),
-        alpha: f32,
-        images: &[Arc<ImageData>],
-        d: &mut Vec<OverlayDraw>,
-    ) {
+    /// Adds it to `out`, drawn out along its way while the shutter was open.
+    fn draw(&self, t: f32, blown: f32, wind: Wind, alpha: f32, out: &mut Streaks) {
         // (the ones the wind brings: not there till it blows)
         let alpha = alpha * if self.gust_only { smooth(0.03, 0.35, blown) } else { 1.0 };
         if alpha < 0.01 {
@@ -839,37 +878,160 @@ impl Flake {
         let lit = (self.alpha * (1.0 + 0.9 * smooth(0.05, 0.5, blown))).min(1.0);
         // (catching the light now and then as it turns)
         let lit = lit * (0.82 + 0.18 * (t * self.glint_f + self.phase * 3.1).sin().powi(2));
-        let (x, y, size, seen) = self.at(t, blown, drift);
-        let alpha = alpha * lit * seen;
-        if alpha < 0.01 || x < -420.0 || x > 1700.0 || y < -280.0 || y > 1000.0 {
+        let now = self.at(t, blown, wind.drift);
+        let alpha = alpha * lit * now.seen;
+        if alpha < 0.01 || !(-420.0..=1700.0).contains(&now.x) || !(-280.0..=1000.0).contains(&now.y) {
             return;
         }
-        // (moving fast: drawn out along its way, as the eye would blur it. Over a frame once the gust blows it at the
-        // viewer; before that only as the wind carries it, over two frames, never its gentle fall (a falling flake
-        // drawn out looks like rain))
-        const BLUR: f32 = 1.0 / 60.0;
-        let (px, py, ps, pseen) = if blown > BLUR {
-            self.at(t - BLUR, blown - BLUR, drift - rate * BLUR)
-        } else {
-            self.at(t, blown, drift - rate * 2.0 * BLUR)
-        };
-        let far = if pseen > 0.0 && ps <= size { (x - px).hypot(y - py) } else { 0.0 };
-        // (not when it's just come round again from the stage's far side)
-        let far = if far > 160.0 + 4.0 * size { 0.0 } else { far };
-        // (the streak grows smoothly with the speed: copies close enough to read as one, its light spread over them
-        // the same whatever their number, so nothing pops from frame to frame)
-        let streak = smooth(size * 0.3, size * 1.5, far);
-        let copies = ((far * streak / (size * 0.25)).ceil() as usize).clamp(1, 32);
-        let total = alpha * (1.0 + streak * far / size).powf(0.55);
-        let weights: f32 = (0..copies).map(|k| 1.0 - 0.6 * k as f32 / copies as f32).sum();
-        for k in 0..copies {
-            let m = k as f32 / copies as f32;
-            let reach = streak * m;
-            let (x, y, s) = (x + (px - x) * reach, y + (py - y) * reach, size + (ps - size) * reach);
-            let a = (total * (1.0 - 0.6 * m) / weights).min(1.0);
-            d.push(image_draw(images, FLAKE, x - s / 2.0, y - s / 2.0, s, s, [1.0, 1.0, 1.0, a]));
+        // (motion blur: its light spread along the way it came while the shutter was open, the steps of it back from now;
+        // one that has just come round again, or past the viewer, only as far as that)
+        let mut way = [(0.0, 0.0, 0.0); STEPS + 1];
+        let mut steps = 0;
+        for (k, w) in way.iter_mut().enumerate() {
+            let back = wind.shutter * k as f32 / STEPS as f32;
+            let p = self.at(t - back, blown - back, wind.drift - wind.rate * back);
+            if p.life != now.life {
+                break;
+            }
+            *w = (p.x, p.y, p.size * SPOT);
+            steps = k;
+        }
+        out.add(&way[..=steps], alpha);
+    }
+}
+
+/// The steps a flake's way is followed in while the shutter is open.
+const STEPS: usize = 6;
+/// A flake's picture as a soft round spot: its spread (a Gaussian's sigma) over its size.
+const SPOT: f32 = 0.1465;
+/// The flakes' picture: how bright (down it, 0 to 1) by how far off the streak's middle (across it, 0 to REACH sigmas).
+const STREAK: (u32, u32) = (64, 256);
+const REACH: f32 = 3.0;
+
+/// The picture the streaks are drawn with (`STREAK`).
+fn streak_picture() -> ImageData {
+    let (width, height) = STREAK;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let r = REACH * x as f32 / (width - 1) as f32;
+            // (down to nothing at its edge)
+            let edge = (-REACH * REACH / 2.0).exp();
+            let a = ((-r * r / 2.0).exp() - edge) / (1.0 - edge) * y as f32 / (height - 1) as f32;
+            rgba.extend([255, 255, 255, (a * 255.0).round() as u8]);
         }
     }
+    ImageData { width, height, rgba, source: "intro/streak".into() }
+}
+
+/// The snow's streaks in one mesh: each flake the light of a soft round spot moving along its way, worked out exactly
+/// (a still one is its spot; a fast one a streak that narrows and fades to its ends), so there are no copies to see.
+#[derive(Default)]
+struct Streaks {
+    mesh: Mesh,
+}
+
+impl Streaks {
+    /// A flake's way (x, y, its spot's sigma), and how bright it is when still.
+    fn add(&mut self, way: &[(f32, f32, f32)], alpha: f32) {
+        let n = way.len();
+        let Some(&(hx, hy, hs)) = way.first() else { return };
+        let mut along = [0.0f32; STEPS + 1];
+        for k in 1..n {
+            along[k] = along[k - 1] + (way[k].0 - way[k - 1].0).hypot(way[k].1 - way[k - 1].1);
+        }
+        let (tx, ty, ts) = way[n - 1];
+        let len = along[n - 1];
+        // (never thinner than the screen can show: the same light spread a little wider)
+        const FINEST: f32 = 0.4;
+        let wide = |s: f32| s.hypot(FINEST);
+        let dim = (hs / wide(hs)).powi(2);
+        // (drawn out, its light would thin away: part of that made up for, so the streaks stay to be seen)
+        let alpha = alpha * dim * (1.0 + len / (2.5 * wide(hs))).powf(0.5);
+        let (dx, dy) = if len > 1e-3 {
+            let d = (tx - hx).hypot(ty - hy).max(1e-3);
+            ((tx - hx) / d, (ty - hy) / d)
+        } else {
+            (1.0, 0.0)
+        };
+        // how bright it is `s` along its way: each step's share of the time, its spot swept over that step
+        let light = |s: f32| -> f32 {
+            let erf = |x: f32| (1.2 * x).tanh();
+            if n < 2 {
+                return (-0.5 * (s / wide(hs)).powi(2)).exp();
+            }
+            let sum: f32 = (1..n)
+                .map(|k| {
+                    let (a, b) = (along[k - 1], along[k]);
+                    let w = wide(0.5 * (way[k - 1].2 + way[k].2));
+                    if b - a < 0.3 * w {
+                        (-0.5 * ((s - 0.5 * (a + b)) / w).powi(2)).exp()
+                    } else {
+                        let r = std::f32::consts::SQRT_2 * w;
+                        0.886_23 * r / (b - a) * (erf((s - a) / r) - erf((s - b) / r))
+                    }
+                })
+                .sum();
+            sum / (n - 1) as f32
+        };
+        let place = |s: f32| -> (f32, f32, f32) {
+            if s <= 0.0 || len < 1e-3 {
+                return (hx + dx * s, hy + dy * s, wide(hs));
+            }
+            if s >= len {
+                return (tx + dx * (s - len), ty + dy * (s - len), wide(ts));
+            }
+            let k = along[..n].partition_point(|a| *a <= s).clamp(1, n - 1);
+            let u = (s - along[k - 1]) / (along[k] - along[k - 1]).max(1e-4);
+            let (a, b) = (way[k - 1], way[k]);
+            (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u, wide(a.2 + (b.2 - a.2) * u))
+        };
+        const ENDS: [f32; 6] = [3.0, 2.2, 1.6, 1.1, 0.7, 0.35];
+        let middle = ((len / (1.2 * wide(hs))).ceil() as usize).clamp(1, 14);
+        let stations = ENDS
+            .iter()
+            .map(|e| -e * wide(hs))
+            .chain((0..=middle).map(|k| len * k as f32 / middle as f32))
+            .chain(ENDS.iter().rev().map(|e| len + e * wide(ts)));
+        let (tw, th) = (STREAK.0 as f32, STREAK.1 as f32);
+        for (i, s) in stations.enumerate() {
+            let (x, y, w) = place(s);
+            let v = 0.5 + (alpha * light(s)).clamp(0.0, 1.0) * (th - 1.0);
+            let (ox, oy) = (-dy * w * REACH, dx * w * REACH);
+            let base = self.mesh.vertices.len() as u32;
+            self.mesh.vertices.extend([[x - ox, y - oy], [x, y], [x + ox, y + oy]]);
+            self.mesh.paint.extend([[tw - 0.5, v], [0.5, v], [tw - 0.5, v]]);
+            if i > 0 {
+                let (a, b) = (base - 3, base);
+                self.mesh.indices.extend([a, a + 1, b + 1, a, b + 1, b, a + 1, a + 2, b + 2, a + 1, b + 2, b + 1]);
+            }
+        }
+    }
+
+    fn draw(self, d: &mut Vec<OverlayDraw>) {
+        if !self.mesh.is_empty() {
+            let texels = [STREAK.0, STREAK.1];
+            d.push(OverlayDraw::Mesh { mesh: Arc::new(self.mesh), image: FLAKE, texels, color: [1.0; 4] });
+        }
+    }
+}
+
+/// The wind on the snow now: how far it has drifted it, how fast it's drifting it, and how long the shutter's open.
+#[derive(Clone, Copy)]
+struct Wind {
+    drift: f32,
+    rate: f32,
+    shutter: f32,
+}
+
+/// Where a flake is: its middle on the stage, its size, how much it's to be seen, and which of its lives this is (it
+/// comes round again).
+struct Seen {
+    x: f32,
+    y: f32,
+    size: f32,
+    seen: f32,
+    life: (i32, i32, i32),
 }
 
 fn image_draw(images: &[Arc<ImageData>], slot: usize, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) -> OverlayDraw {
@@ -919,5 +1081,42 @@ impl IntroClock {
                 }
             })
             .collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_averaged_by_their_light() {
+        // (half an opaque white and half nothing: white, half there; opaque ones stay opaque)
+        let (white, clear, grey) = ([255u8; 4], [0u8; 4], [101u8, 101, 101, 255]);
+        let mut out = [0u8; 4];
+        mix(&[(&white, 0.5), (&clear, 0.5)], 0, &mut out);
+        assert_eq!(out, [255, 255, 255, 128]);
+        mix(&[(&white, 0.3), (&grey, 0.7)], 0, &mut out);
+        assert_eq!(out, [147, 147, 147, 255]);
+    }
+
+    #[test]
+    fn a_flake_is_a_spot_when_still_and_one_even_streak_when_fast() {
+        let alpha = |s: &Streaks| -> Vec<f32> {
+            s.mesh.paint.as_chunks::<3>().0.iter().map(|p| (p[1][1] - 0.5) / 255.0).collect()
+        };
+        let mut still = Streaks::default();
+        still.add(&[(10.0, 10.0, 2.0); STEPS + 1], 0.5);
+        let peak = alpha(&still).into_iter().fold(0.0, f32::max);
+        assert!((peak - 0.5).abs() < 0.03, "as bright as it is: {peak}");
+        let mut fast = Streaks::default();
+        let way: [_; STEPS + 1] = std::array::from_fn(|k| (10.0 + 15.0 * k as f32, 10.0, 2.0));
+        fast.add(&way, 0.5);
+        let a = alpha(&fast);
+        // (its middle: no steps seen in it)
+        let middle = &a[a.len() / 2 - 3..a.len() / 2 + 3];
+        let (lo, hi) = middle.iter().fold((1.0f32, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+        assert!(hi < 0.5 && lo > 0.05 && hi - lo < 0.1 * hi, "{lo} to {hi}");
+        assert!(a[0] < 0.02 && a[a.len() - 1] < 0.02, "nothing at its ends");
+        assert!(fast.mesh.indices.iter().all(|i| (*i as usize) < fast.mesh.vertices.len()));
     }
 }

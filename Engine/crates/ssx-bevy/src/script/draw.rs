@@ -253,6 +253,9 @@ pub(super) fn overlay(
             OverlayDraw::Image { x, y, w, h, image, texels, color } => {
                 OverlayDraw::Image { x, y, w, h, image: image + intro_base, texels, color }
             }
+            OverlayDraw::Mesh { mesh, image, texels, color } => {
+                OverlayDraw::Mesh { mesh, image: image + intro_base, texels, color }
+            }
             d => d,
         }));
     } else {
