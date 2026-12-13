@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.7.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.8.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
@@ -93,6 +93,19 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.8.0
+------------------------------------------------------------------------------------------
+  - Smoother movement: it is worked out for every frame drawn, not 30 times a second, and a
+    jump, a landing, a roll, a skid or a stop now flows into what comes next.
+  - Climbing: both arms work alike with the elbows down, the hands and feet stay where they
+    take hold, and the rider no longer slows or stops where a face gets steeper.
+  - The steps of a run and a sprint match the speed, without gliding.
+  - The roll is smoother and faster, and faster still the faster you land, up to a point.
+  - A little more room between the legs, standing, walking and running.
+  - The skid starts on gentler slopes.
+  - The snowball sits in the palm with the fingers round it until it is let go.
 
 
 NEW IN v1.7.0

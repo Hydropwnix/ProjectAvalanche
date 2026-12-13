@@ -23,6 +23,8 @@ use super::moves::{Moves, Pose, pump};
 const ANKLE: f32 = 0.118;
 /// How much farther apart the feet's tracks are across a steep slope, each.
 const SPREAD: f32 = 0.045;
+/// How much farther out each foot goes than it was recorded, walking and running: these boots and trousers are wide.
+const WIDER: f32 = 0.04;
 /// A stretch of a cutscene played there and back, the rider standing.
 struct Source {
     bundle: &'static str,
@@ -145,8 +147,9 @@ const FIST: Fingers =
     [0.47, 0.60, 0.45, 0.52, 0.65, 0.45, 0.56, 0.70, 0.55, 0.62, 0.74, 0.70, -0.20, -0.59, 0.0, 0.20, 0.22, 0.10];
 const FLAT: Fingers =
     [0.10, 0.16, 0.12, 0.10, 0.16, 0.12, 0.12, 0.18, 0.14, 0.14, 0.20, 0.16, 0.10, -0.60, 0.05, 0.10, 0.05, 0.60];
+/// Round a snowball in the palm (its place there in `ride::snowballs`): every fingertip and the thumb's on it.
 const BALL: Fingers =
-    [0.42, 0.42, 0.32, 0.42, 0.42, 0.32, 0.42, 0.44, 0.34, 0.44, 0.46, 0.36, 0.75, -0.35, -0.10, 0.20, 0.20, 0.35];
+    [0.51, 0.34, 0.21, 0.48, 0.36, 0.29, 0.46, 0.33, 0.25, 0.47, 0.29, 0.02, -0.80, -1.00, -0.05, 0.20, 0.13, -0.35];
 
 fn bend(a: &Fingers, b: &Fingers, t: f32) -> Fingers {
     std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t.clamp(0.0, 1.0))
@@ -412,7 +415,159 @@ pub struct FootPoser {
     rest: Vec<Place>,
     /// The board's tail is ahead (the rider rode it so when stepping off).
     tail_ahead: bool,
+    flow: Flow,
 }
+
+/// Whether one movement breaks off into another between two steps.
+fn breaks(a: &Walk, b: &Walk) -> bool {
+    let stands = |w: &Walk| w.velocity.length() < 0.3;
+    (a.grounded, a.sliding, a.left_leads) != (b.grounded, b.sliding, b.left_leads)
+        || (a.roll.is_some(), a.wall.is_some(), a.mantle.is_some())
+            != (b.roll.is_some(), b.wall.is_some(), b.mantle.is_some())
+        || stands(a) != stands(b)
+}
+
+/// The walk part of the way from one step to the next, for the frames drawn between them.
+fn between(a: &Walk, b: &Walk, t: f32) -> Walk {
+    let mix = |a: f32, b: f32| if a == b { b } else { a + (b - a) * t };
+    let round = |a: f32, b: f32, whole: f32| a + ((b - a + 0.5 * whole).rem_euclid(whole) - 0.5 * whole) * t;
+    let moment = |a: Option<f32>, b: Option<f32>| match (a, b) {
+        (Some(a), Some(b)) => Some(mix(a, b)),
+        (_, b) => b,
+    };
+    let gait = foot::Gait {
+        moving: mix(a.gait.moving, b.gait.moving),
+        run: mix(a.gait.run, b.gait.run),
+        climb: mix(a.gait.climb, b.gait.climb),
+        slide: mix(a.gait.slide, b.gait.slide),
+        air: mix(a.gait.air, b.gait.air),
+    };
+    Walk {
+        feet: a.feet.lerp(b.feet, t),
+        velocity: a.velocity.lerp(b.velocity, t),
+        yaw: round(a.yaw, b.yaw, 2.0 * PI),
+        air_time: mix(a.air_time, b.air_time),
+        normal: a.normal.lerp(b.normal, t).normalize_or(b.normal),
+        phase: round(a.phase, b.phase, 1.0).rem_euclid(1.0),
+        stride: mix(a.stride, b.stride),
+        hold: mix(a.hold, b.hold),
+        strafe: round(a.strafe, b.strafe, 2.0 * PI),
+        gait,
+        bank: mix(a.bank, b.bank),
+        throw: moment(a.throw, b.throw),
+        aim: mix(a.aim, b.aim),
+        since: mix(a.since, b.since),
+        clock: mix(a.clock, b.clock),
+        landed: mix(a.landed, b.landed),
+        roll: moment(a.roll, b.roll),
+        wall: a.wall.zip(b.wall).map(|(a, b)| a.lerp(b, t).normalize_or(b)).or(b.wall),
+        mantle: a.mantle.zip(b.mantle).map(|(a, b)| (mix(a.0, b.0), b.1, b.2)).or(b.mantle),
+        stow: mix(a.stow, b.stow),
+        climbed: mix(a.climbed, b.climbed),
+        axes: mix(a.axes, b.axes),
+        folded: mix(a.folded, b.folded),
+        ..*b
+    }
+}
+
+/// How much of a joint's way from the movement shown is left over from the one before it, and how fast that changes.
+#[derive(Clone, Copy, Default)]
+struct Left {
+    was: Vec3,
+    now: Vec3,
+    speed: Vec3,
+}
+
+impl Left {
+    /// A step of it running out, softly from any speed.
+    fn fade(&mut self, rate: f32) {
+        let push = (self.speed + self.now * rate) * STEP;
+        let less = (-rate * STEP).exp();
+        self.was = self.now;
+        (self.now, self.speed) = ((self.now + push) * less, (self.speed - push * rate) * less);
+    }
+
+    /// Takes a jerk (the change of a step's way) out of what is shown.
+    fn take(&mut self, jerk: Vec3) {
+        self.now -= jerk;
+        self.speed -= jerk / STEP;
+    }
+}
+
+/// The simulation's step.
+const STEP: f32 = 1.0 / ssx_physics::SIM_HZ as f32;
+
+/// What makes the movements flow into each other: where one breaks off into another (a jump, a landing, a roll, a
+/// stop), the body goes on as it went and comes over to the new one, not at once.
+#[derive(Default)]
+struct Flow {
+    /// The last steps' walks and their joints, the older first; the hips' turn with the rider's own.
+    walks: [Option<Walk>; 2],
+    joints: [Vec<Place>; 2],
+    turns: Vec<Left>,
+    hips: Left,
+    /// For how many more steps the jerk is taken out.
+    open: u8,
+}
+
+impl Flow {
+    fn stop(&mut self) {
+        self.walks = [None; 2];
+    }
+
+    fn step(&mut self, w: &Walk, fig: &Figure, legs: &[usize]) {
+        let mut joints = fig.local.clone();
+        joints[fig.hips].q = w.orientation() * joints[fig.hips].q;
+        let [older, last] = self.walks;
+        if last.is_none_or(|l| w.since <= l.since) || self.turns.len() != joints.len() {
+            self.turns = vec![Left::default(); joints.len()];
+            (self.hips, self.open) = (Left::default(), 0);
+            self.walks = [None, Some(*w)];
+            self.joints = [Vec::new(), joints];
+            return;
+        }
+        self.open = if last.is_some_and(|l| breaks(&l, w)) { 3 } else { self.open.saturating_sub(1) };
+        self.hips.fade(FADE_LEGS);
+        for (j, t) in self.turns.iter_mut().enumerate() {
+            t.fade(if legs.contains(&j) { FADE_LEGS } else { FADE });
+        }
+        if self.open > 0 && older.is_some() {
+            let way = |to: Quat, from: Quat| {
+                let q = to * from.inverse();
+                (if q.w < 0.0 { -q } else { q }).to_scaled_axis()
+            };
+            let [a, b] = &self.joints;
+            for (j, t) in self.turns.iter_mut().enumerate() {
+                t.take(way(joints[j].q, b[j].q) - way(b[j].q, a[j].q));
+            }
+            let h = fig.hips;
+            self.hips.take(joints[h].p - 2.0 * b[h].p + a[h].p);
+        }
+        self.joints = [std::mem::take(&mut self.joints[1]), joints];
+        self.walks = [last, Some(*w)];
+    }
+
+    /// Puts what is left of the movement before on the figure, `t` of the way from the last step to this one.
+    fn put(&self, w: &Walk, fig: &mut Figure, t: f32) {
+        for (j, (l, left)) in fig.local.iter_mut().zip(&self.turns).enumerate() {
+            let by = left.was.lerp(left.now, t);
+            if by.length_squared() > 1e-8 {
+                let by = if j == fig.hips { w.orientation().inverse() * by } else { by };
+                l.q = (Quat::from_scaled_axis(by) * l.q).normalize();
+            }
+        }
+        fig.local[fig.hips].p += self.hips.was.lerp(self.hips.now, t);
+    }
+
+    fn rests(&self) -> bool {
+        self.turns.iter().chain([&self.hips]).all(|l| l.was.length_squared() + l.now.length_squared() < 1e-7)
+    }
+}
+
+/// How fast (a second) what is left of a movement runs out of the body and out of the legs, which have the ground to
+/// be on.
+const FADE: f32 = 17.0;
+const FADE_LEGS: f32 = 26.0;
 
 /// The body's joints placed in the rider's frame, changed in place.
 struct Figure<'a> {
@@ -567,6 +722,11 @@ impl Figure<'_> {
     }
 }
 
+fn leg_of(rig: &SceneGraph, side: &str) -> Option<Limb> {
+    let find = |n: &str| rig.find(&format!("{side}{n}"));
+    Some(Limb { root: find("UpLeg")?, mid: find("Leg")?, end: find("Foot")? })
+}
+
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -580,15 +740,36 @@ impl FootPoser {
             map: None,
             rest: bind.nodes.iter().map(place).collect(),
             tail_ahead: false,
+            flow: Flow::default(),
         }
     }
 
     /// The pose on foot over the riding pose, faded in and out as the rider gets off and on the board. True when it
     /// changed the pose.
     pub fn apply(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose) -> bool {
+        self.place(s, rig, pose, None)
+    }
+
+    /// The pose of a frame drawn part of the way from the last step to this one, over the two steps' mixed. False when
+    /// there is none of its own.
+    pub fn apply_between(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose, t: f32) -> bool {
+        let [Some(a), Some(b)] = self.flow.walks else { return false };
+        let whole = |w: &Walk| w.since >= CHANGE_TIME;
+        if s.foot.walk != Some(b) || s.foot.flight > 0.0 || !whole(&a) || breaks(&a, &b) {
+            return false;
+        }
+        self.place(s, rig, pose, Some((&between(&a, &b, t), t)))
+    }
+
+    fn place(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose, drawn: Option<(&Walk, f32)>) -> bool {
         let flying = s.foot.flying.is_some();
+        if s.foot.walk.is_none() {
+            self.flow.stop();
+        }
         let (walk, weight, mounting) = match (&s.foot.walk, &s.foot.flying, &s.foot.left) {
-            (Some(w), ..) => (w, smooth(w.since / CHANGE_TIME).min(1.0 - smooth(s.foot.flight)), None),
+            (Some(w), ..) => {
+                (drawn.map_or(w, |(w, _)| w), smooth(w.since / CHANGE_TIME).min(1.0 - smooth(s.foot.flight)), None)
+            }
             (None, Some(f), _) => (f, 1.0 - smooth(s.foot.flight), None),
             (None, None, Some(l)) => {
                 (l, 1.0 - smooth((l.since - 0.20) / (MOUNT_TIME - 0.24)), Some(l.since / MOUNT_TIME))
@@ -600,11 +781,39 @@ impl FootPoser {
             let index: HashMap<&str, usize> = rig.nodes.iter().enumerate().map(|(i, n)| (n.name.as_str(), i)).collect();
             clips.joints.iter().map(|j| index.get(j.as_str()).copied().unwrap_or(usize::MAX)).collect()
         });
-        let Some((mut fig, board)) =
+        let Some((mut fig, mut board)) =
             figure(clips, map, (rig, &self.rest, &self.fit), walk, s.foot.woman, &Pick::of(walk, mounting))
         else {
             return false;
         };
+        let find = |n: &str| rig.find(n);
+        if s.foot.walk.is_some()
+            && let (Some(chest), Some(l), Some(r)) = (find("Spine3"), leg_of(rig, "Left"), leg_of(rig, "Right"))
+        {
+            if drawn.is_none() {
+                self.flow.step(walk, &fig, &[l.root, l.mid, l.end, r.root, r.mid, r.end]);
+            }
+            if !self.flow.rests() {
+                let own = trunk(&fig, chest);
+                self.flow.put(walk, &mut fig, drawn.map_or(1.0, |(_, t)| t));
+                if walk.grounded && walk.roll.is_none() {
+                    // (no boot goes into the snow on the way over)
+                    let ahead = foot::facing(walk.yaw);
+                    let n = Vec3::new(walk.normal.dot(Vec3::Y.cross(ahead)), walk.normal.y, walk.normal.dot(ahead));
+                    for leg in [l, r] {
+                        let foot = fig.at(leg.end);
+                        let under = ANKLE * 0.9 * n.y - foot.p.dot(n);
+                        if under > 0.0 {
+                            fig.reach(leg, foot.p + Vec3::Y * (under / n.y.max(0.3)), Vec3::ZERO);
+                            fig.set_rotation(leg.end, foot.q);
+                        }
+                    }
+                }
+                let moved = trunk(&fig, chest).then(&own.within(&board));
+                board = board.lerp(&moved, smooth(walk.stow));
+                board.q = board.q.normalize();
+            }
+        }
         // The trajectory joint looks along the ride's ahead: the rider's frame turned half round, at its height.
         // Back on the board it leans with the slope and steers, and stands lower: the walk stays upright in it.
         let side = Quat::from_rotation_y(-FRAC_PI_2);
@@ -660,8 +869,7 @@ impl FootPoser {
         let legs: Vec<(Limb, Place)> = ["Left", "Right"]
             .iter()
             .filter_map(|side| {
-                let find = |n: &str| rig.find(&format!("{side}{n}"));
-                let leg = Limb { root: find("UpLeg")?, mid: find("Leg")?, end: find("Foot")? };
+                let leg = leg_of(rig, side)?;
                 mounting.is_some().then(|| (leg, world_of(rig, &pose.nodes, leg.end)))
             })
             .collect();
@@ -816,7 +1024,7 @@ fn figure<'a>(
     // Standing, both feet are flat on the snow (in the cutscenes' waits one rests on the board).
     let still = (1.0 - g.moving) * (1.0 - g.slide) * (1.0 - g.climb) * on_ground;
     // (closer together across a steep slope, where the upper leg would be folded up)
-    let apart = 0.13 - 0.06 * side.abs().min(1.0);
+    let apart = 0.17 - 0.07 * side.abs().min(1.0);
     for (k, (f, side)) in feet.iter_mut().zip([1.0f32, -1.0]).enumerate() {
         let toes_out = Quat::from_rotation_y(side * 0.22);
         let stand =
@@ -877,8 +1085,9 @@ fn figure<'a>(
     // Across a slope each foot has its own track, the upper one up the hill under a bent knee, the lower one down it, and
     // the hips go over to the hill; the boots dig their edges in, as no ankle bends that far over.
     let across = side.abs().min(1.0) * g.moving * (1.0 - g.slide) * (1.0 - g.climb) * on_ground;
+    let wider = WIDER * stepping * on_ground + SPREAD * across;
     for (f, own) in feet.iter_mut().zip([1.0f32, -1.0]) {
-        f.p.x += own * SPREAD * across * w.strafe.cos();
+        f.p.x += own * wider * w.strafe.cos();
     }
     let edge = 0.45 * across;
     let tilt = Quat::from_rotation_arc(Vec3::Y, Vec3::new(-side * (1.0 - edge), 1.0, -up).normalize());
@@ -922,7 +1131,7 @@ fn figure<'a>(
             for k in 0..8 {
                 let pose = clips.moves.stride(woman, g.run, k as f32 / 8.0, w.stride);
                 for (s, own) in pose.sides.iter().zip([1.0f32, -1.0]).filter(|(s, _)| s.foot.y < ANKLE + 0.05) {
-                    let f = way * s.foot + Vec3::X * own * SPREAD * across;
+                    let f = way * s.foot + Vec3::X * own * wider;
                     let hip = pose.hips + Vec3::new(own * 0.093, -bent, ahead_of);
                     let d = f + Vec3::Y * ground(f) - hip;
                     let long = 0.852 * 0.852 - d.x * d.x - d.z * d.z;
@@ -1016,23 +1225,21 @@ fn figure<'a>(
     }
 
     if landing.tuck > 0.0 {
-        // The left arm goes down curved ahead of its shoulder, the right hand beside it; then both round the shins, and out
-        // ahead for the balance.
-        let turned = trunk(&fig, hips).q;
+        // Both arms reach ahead, down to the snow as the body tips over, then come round the shins, and out ahead for the
+        // balance: ways in the chest's own axes, so they turn with it and go softly from one to the next.
         let t = landing.roll;
-        let hug = smooth((t - 0.26) / 0.14) * (1.0 - smooth((t - 0.58) / 0.14));
+        let hug = smooth((t - 0.20) / 0.22) * (1.0 - smooth((t - 0.56) / 0.22));
         for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let chest = trunk(&fig, spine[3]);
-            let shin = fig.at(legs[k].mid).p.lerp(fig.at(legs[k].end).p, 0.35);
-            let shin = shin + turned * Vec3::new(side * 0.07, 0.0, 0.08);
             let shoulder = fig.at(arms[k].root).p;
-            let (aside, ahead) = if k == 0 { (0.04, 0.30) } else { (0.06, 0.16) };
-            let snow = Vec3::new(shoulder.x + side * aside, 0.0, shoulder.z + ahead - 0.9 * (t - 0.10).max(0.0));
-            let snow = snow + Vec3::Y * (ground(snow) + 0.05);
-            let out = shoulder + chest.q * Vec3::new(side * 0.20, -0.26, 0.34);
-            let first = 1.0 - smooth((t - 0.26) / 0.12);
-            let to = out.lerp(snow, first).lerp(shin, hug);
-            let pole = turned * Vec3::new(side * 0.9, -0.5, -0.4);
+            let reach = if k == 0 { Vec3::new(0.10, -0.02, 0.46) } else { Vec3::new(-0.14, -0.10, 0.42) };
+            let first = 1.0 - smooth((t - 0.16) / 0.24);
+            let out = Vec3::new(side * 0.20, -0.26, 0.34);
+            let way = out.lerp(reach, first).lerp(Vec3::new(side * 0.10, -0.27, 0.33), hug);
+            let mut to = shoulder + chest.q * way;
+            let over = to.y - ground(to) - 0.05;
+            to.y += (0.5 * ((over * over + 0.0016).sqrt() - over)).max(0.0);
+            let pole = chest.q * Vec3::new(side * 0.9, -0.6, -0.2);
             fig.arm_to(arms[k], to, pole, landing.tuck);
             let name = if k == 0 { "Left" } else { "Right" };
             let palm = hand_by(&fig, arms[k], name, Vec3::new(side * 0.2, 0.05, 1.0), Vec3::new(-side, 0.0, 0.2));
@@ -1196,7 +1403,9 @@ struct Landing {
 impl Landing {
     fn of(w: &Walk) -> Landing {
         if let Some(t) = w.roll {
-            let tuck = smooth(t / 0.10) * (1.0 - smooth((t - 0.78) / (foot::ROLL_TIME - 0.80)));
+            // (its moments are for a second's roll)
+            let t = t / foot::ROLL_TIME;
+            let tuck = smooth(t / 0.16) * (1.0 - smooth((t - 0.74) / 0.25));
             return Landing { knees: 0.0, tuck, roll: t };
         }
         let hard = ((w.impact - 1.8) / 5.5).clamp(0.0, 1.0);
@@ -1253,15 +1462,15 @@ fn swing(fig: &mut Figure, l: &Limbs, w: &Walk, landing: &Landing) {
 const ROLL: [[f32; 6]; 9] = [
     // On the feet, down into a crouch with the hands to the snow,
     [0.00, 12.0, 15.0, 25.0, 0.80, 0.0],
-    [0.12, 42.0, 45.0, 56.0, 0.50, 12.0],
+    [0.12, 42.0, 45.0, 52.0, 0.58, 12.0],
     // pushed off over the head onto the upper back,
-    [0.25, 98.0, 72.0, 48.0, 0.66, 62.0],
-    [0.38, 165.0, 80.0, 72.0, 0.56, 125.0],
-    [0.52, 236.0, 78.0, 84.0, 0.46, 205.0],
+    [0.25, 100.0, 70.0, 56.0, 0.58, 62.0],
+    [0.38, 168.0, 80.0, 70.0, 0.53, 130.0],
+    [0.52, 238.0, 78.0, 74.0, 0.47, 212.0],
     // the feet swung down ahead, and up from them.
-    [0.64, 300.0, 66.0, 42.0, 0.44, 300.0],
-    [0.74, 342.0, 52.0, 28.0, 0.42, 350.0],
-    [0.86, 372.0, 40.0, 26.0, 0.56, 360.0],
+    [0.64, 298.0, 66.0, 48.0, 0.44, 296.0],
+    [0.74, 339.0, 53.0, 32.0, 0.45, 344.0],
+    [0.86, 368.0, 38.0, 25.0, 0.58, 360.0],
     [1.00, 374.0, 20.0, 20.0, 0.76, 360.0],
 ];
 
@@ -1318,9 +1527,14 @@ fn roll_over(
         }
         fig.reach(leg, to[k].p, turned * Vec3::new(side * 0.22, 0.25, 1.0));
     }
-    // Whatever is lowest lies on the snow.
-    let mut low = f32::MAX;
-    let mut touch = |p: Vec3, r: f32| low = low.min(p.y - r - ground(p));
+    // Whatever is lowest lies on the snow; one part takes the weight over from another softly, not at once.
+    const SOFT: f32 = 0.022;
+    let (mut low, mut parts) = (f32::MAX, Vec::with_capacity(13));
+    let mut touch = |p: Vec3, r: f32| {
+        let y = p.y - r - ground(p);
+        low = low.min(y);
+        parts.push(y);
+    };
     for (k, leg) in legs.iter().enumerate() {
         let sole = to[k].q * fig.rest_at(leg.end).q.inverse();
         touch(to[k].p + sole * Vec3::new(0.0, -ANKLE, -0.05), 0.0);
@@ -1339,6 +1553,7 @@ fn roll_over(
         let head = trunk(fig, j);
         touch(head.p + head.q * Vec3::new(0.0, 0.10, 0.01), 0.11);
     }
+    let low = low - SOFT * parts.iter().map(|y| ((low - y) / SOFT).exp()).sum::<f32>().ln();
     // (the body's middle stays over where the rider is)
     let middle = (fig.local[fig.hips].p + fig.at(spine[3]).p) * 0.5;
     let over = smooth(landing.roll / 0.2) * (1.0 - smooth((landing.roll - 0.55) / 0.3));
@@ -1422,16 +1637,16 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     let hips = on(
         0.64 + (0.02 + 0.035 * ((w.hold - 0.95) / 0.5).clamp(0.0, 1.0)) * (2.0 * turn + 0.6).sin(),
         0.045 * sway,
-        0.39,
+        0.36,
     );
     let over = FRAC_PI_2 - steep;
     let roll = Quat::from_axis_angle(out, 0.10 * sway);
     let h = &mut fig.local[fig.hips];
-    let q = roll * Quat::from_rotation_x(0.45 * over) * fig.rest[fig.hips].q;
+    let q = roll * Quat::from_rotation_x(0.80 * over) * fig.rest[fig.hips].q;
     *h = h.lerp(&Place { p: hips, q }, t);
     h.q = h.q.normalize();
     for s in l.spine {
-        let by = Quat::from_axis_angle(out, -0.22 * sway / 4.0) * Quat::from_rotation_x((0.62 * over + 0.26) / 4.0);
+        let by = Quat::from_axis_angle(out, -0.22 * sway / 4.0) * Quat::from_rotation_x((0.22 * over + 0.20) / 4.0);
         // (the chest in to the slope, so the arms can reach up it)
         fig.turn(s, Quat::IDENTITY.slerp(by, t));
     }
@@ -1453,7 +1668,7 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
         let half = k as f32 * 0.5;
         let (along, lift) = cycle(w.phase + half);
-        let target = on(along + 0.10 + 0.07 * long, side * (0.13 + 0.03 * lift), ANKLE + 0.09 * lift);
+        let target = on(along + 0.10 + 0.07 * long, side * (0.13 + 0.03 * lift), ANKLE + (0.09 + 0.07 * long) * lift);
         // (the toes kicked into the snow, the heel off it)
         let toes = Quat::from_rotation_y(side * 0.15) * Quat::from_rotation_x(-steep.min(1.0) * 0.6 + 0.15 * lift);
         let flat = fig.rest_at(l.legs[k].end).q;
@@ -1467,15 +1682,16 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
             fig.local[j].q = nlerp(q, fig.local[j].q, t).normalize();
         }
         let (along, lift) = cycle(w.phase + half + 0.46);
-        let hand = on(1.35 + 0.04 * long + along * 0.95, side * 0.20, 0.04 + 0.10 * lift);
+        let hand = on(1.35 + 0.04 * long + along, side * 0.20, 0.04 + (0.10 + 0.06 * long) * lift);
         let arm = l.arms[k];
-        // The shoulder goes up with the hand, the elbow hangs under it, a little off the snow and out from the body.
+        // The shoulder goes up with the hand, the elbow hangs straight down under the arm, close to the body (never out to
+        // the side at the shoulder's height), off a wall's face.
         let high = smooth((along + 0.10) / 0.35);
         if let Some(shoulder) = fig.rig.nodes[arm.root].parent {
             fig.turn(shoulder, Quat::IDENTITY.slerp(Quat::from_axis_angle(out, -side * 0.26 * high), t));
         }
-        let aside = (0.42 - 0.12 * high) * (1.0 - 0.6 * w.axes);
-        let elbow = -slope + left * side * aside + out * (0.30 + 0.25 * w.axes);
+        // (and behind it where the hand is low)
+        let elbow = Vec3::NEG_Y + left * side * 0.12 + out * (0.45 - 0.15 * high);
         let now = fig.at(arm.end).p;
         fig.arm_to(arm, now.lerp(hand, t), elbow, t);
         // The palm on the snow, the fingers up the slope.
@@ -1496,7 +1712,7 @@ fn climb(fig: &mut Figure, feet: &mut [Place; 2], l: &Limbs, w: &Walk, n: Vec3) 
         // (the shaft goes up the axe's -X, the pick ahead of the fist along its Z, the right one's the other way)
         let (x, z) = (-shaft, pick * side);
         let grip = (Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)) * turned.inverse()).normalize();
-        let fist = on(1.31 + 0.04 * long + along * 0.95, side * 0.21, 0.10 + 0.15 * lift);
+        let fist = on(1.31 + 0.04 * long + along, side * 0.21, 0.10 + 0.15 * lift);
         let now = fig.at(arm.end);
         fig.arm_to(arm, now.p.lerp(fist - grip * held, axes), elbow, axes);
         fig.set_rotation(arm.end, nlerp(now.q, grip, axes).normalize());
@@ -1662,7 +1878,29 @@ fn throw(fig: &mut Figure, spine: &[usize; 4], arms: &[Limb; 2], t: f32) {
         let along = hand.normalize_or(Vec3::NEG_Y);
         fig.arm_to(arm, shoulder + hand, elbow - along * elbow.dot(along), weight);
     }
-    let held = 1.0 - smooth((t - release + 0.03) / 0.06);
-    fig.fingers[1] = bend(&fig.fingers[1], &bend(&FLAT, &BALL, held), weight.max(held));
+    // (closed round the ball until it is let go)
+    let round = if t < release { smooth(t / foot::THROW_PRESSED) } else { weight };
+    fig.fingers[1] = bend(&fig.fingers[1], &bend(&BALL, &FLAT, smooth((t - release) / 0.07)), round);
     fig.fingers[0] = bend(&fig.fingers[0], &bend(&FLAT, &FIST, smooth((t - foot::THROW_WOUND) / 0.12)), 0.7 * weight);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_left_of_a_movement_goes_on_and_runs_out() {
+        // A joint that turns at an even speed and is stopped at once: it goes on a little, then comes back to rest.
+        let mut left = Left::default();
+        let way = Vec3::X * 0.2;
+        left.fade(FADE);
+        left.take(-way);
+        let (first, mut most) = (left.now.x, 0.0f32);
+        for _ in 0..20 {
+            left.fade(FADE);
+            most = most.max((left.now.x - left.was.x).abs());
+        }
+        assert!((first - 0.2).abs() < 1e-5 && most < 0.2, "{first} {most}");
+        assert!(left.now.length() < 1e-2, "{}", left.now);
+    }
 }

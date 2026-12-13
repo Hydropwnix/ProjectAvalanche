@@ -250,10 +250,38 @@ impl RiderAnimation {
         if self.posed == 0 {
             self.after_step(a.state);
         }
+        let frac = a.frac.clamp(0.0, 1.0);
+        if let Some(pose) = self.foot_between(a.state, frac) {
+            self.render = world_records(&self.rig, &pose.nodes, a.roots.0.lerp(a.roots.1, frac));
+            return &self.render;
+        }
         let a_records = world_records(&self.rig, &self.prev.nodes, a.roots.0);
         let b_records = world_records(&self.rig, &self.curr.nodes, a.roots.1);
-        interpolate_records(&a_records, &b_records, a.frac.clamp(0.0, 1.0), &mut self.render);
+        interpolate_records(&a_records, &b_records, frac, &mut self.render);
         &self.render
+    }
+
+    /// The pose on foot (the On-foot mod) as it is between two steps of the simulation: the legs of a run go round too
+    /// fast for a straight line from one step's pose to the next to look like a movement.
+    fn foot_between(&mut self, s: &RiderState, frac: f32) -> Option<RigPose> {
+        let foot = self.foot.as_mut()?;
+        if s.foot.walk.is_none() || self.prev.nodes.len() != self.curr.nodes.len() {
+            return None;
+        }
+        let mut mixed = self.prev.clone();
+        mixed.blend(&self.curr, frac);
+        let mut pose = mixed.clone();
+        if !foot.apply_between(s, &self.rig, &mut pose, frac) {
+            return None;
+        }
+        self.rig_ops.rigamate_again(&mut pose);
+        // (what swings by itself goes by the steps before: it is as they had it)
+        for ((to, from), node) in pose.nodes.iter_mut().zip(&mixed.nodes).zip(&self.rig.nodes) {
+            if node.name.ends_with("_Jiggle") {
+                *to = *from;
+            }
+        }
+        Some(pose)
     }
 
     /// A port addition (the menus' 3-D rider showcase): the level start's idle stepped by `dt`, as joint records

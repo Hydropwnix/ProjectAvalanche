@@ -11,14 +11,16 @@ use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, Tex
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use ssx_physics::SIM_HZ;
-use ssx_physics::foot::{MAX_BALLS, PUFF_TIME, THROW_RELEASE};
+use ssx_physics::foot::{MAX_BALLS, PUFF_TIME, THROW_PRESSED, THROW_RELEASE};
 
 use super::Ride;
 use crate::camera::FlyCam;
 use crate::render::lighting::game::LEVEL_LIGHT;
 use crate::rider::skin::RiderRig;
 
-const RADIUS: f32 = 0.055;
+const RADIUS: f32 = 0.045;
+/// A ball's middle in the right hand, in its joint's axes: on the palm, where the fingers close round it.
+const IN_PALM: Vec3 = Vec3::new(0.096, 0.006, -0.065);
 const CLUMPS: usize = 12;
 const CLOUDS: usize = 3;
 /// How much of its way a ball's trail shows: the seconds behind it, the metres at most.
@@ -265,8 +267,12 @@ pub(super) fn place(
                 .walk
                 .and_then(|w| w.throw)
                 .filter(|t| *t < THROW_RELEASE)
-                .and_then(|_| rig.as_ref()?.anim.drawn_joint("RightHand"))
-                .map(|j| Transform::from_translation(j.p + j.q * Vec3::X * 0.09).with_scale(Vec3::splat(RADIUS))),
+                .and_then(|t| Some((t, rig.as_ref()?.anim.drawn_joint("RightHand")?)))
+                .map(|(t, j)| {
+                    // (the snow gathers as the hand closes on it)
+                    let size = RADIUS * (0.3 + 0.7 * (t / THROW_PRESSED).min(1.0));
+                    Transform::from_translation(j.p + j.q * IN_PALM).with_rotation(j.q).with_scale(Vec3::splat(size))
+                }),
             Part::Ball(k) => foot.balls[k].filter(|b| b.burst.is_none()).map(|b| {
                 Transform::from_translation(b.position - b.velocity * lag.min(b.age))
                     .with_scale(Vec3::splat(RADIUS * far(b.position, 22.0, 6.0)))
