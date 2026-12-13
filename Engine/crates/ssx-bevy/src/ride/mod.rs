@@ -6,7 +6,7 @@ use bevy::prelude::{
 use ssx_assets::postfx_overlay::OverlayDrop;
 use ssx_physics::SIM_HZ;
 use ssx_physics::rewind::RewindPad;
-use ssx_physics::rider::{Input, RiderState, TrickInput, World as PhysicsWorld};
+use ssx_physics::rider::{Input, RiderState, TRAJECTORY_HEIGHT_DOF, TrickInput, World as PhysicsWorld};
 use ssx_physics::session::{Execution, Session};
 
 use crate::camera::CameraMode;
@@ -198,7 +198,9 @@ impl FootView {
             (None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
             (None, None) => return FootView::default(),
         };
-        let at = w.traj();
+        // (from the point the board's ride is drawn by, once it has one: it stands off the slope, not straight up)
+        let up = if w.grounded { w.normal } else { Vec3::Y };
+        let at = if s.foot.walk.is_some() { w.traj() } else { w.soles() + up * TRAJECTORY_HEIGHT_DOF };
         FootView { weight, eye: w.camera.eye - at, target: w.camera.target - at, aim: w.aim }
     }
 

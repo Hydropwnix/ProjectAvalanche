@@ -78,10 +78,12 @@ pub const ASIDE: f32 = 0.3;
 pub const MOUNT_TIME: f32 = 0.8;
 /// When the feet are on it, and the push that carries a run on into the ride: how long it lasts.
 pub const MOUNTED_AT: f32 = 0.45;
+/// Faster than this (m/s) the board is ridden on at once, slower it starts from its standstill.
+pub const RIDE_ON_SPEED: f32 = 1.0;
 const PUSH_TIME: f32 = 0.9;
-/// The board slung from the hand to the back, and taken off it again.
-const STOW_TIME: f32 = 0.9;
-const UNSTOW_TIME: f32 = 0.75;
+/// The board slung from the hand to the back: when it starts (seconds since the step off), how long it takes.
+const SLING_AT: f32 = 0.92;
+const STOW_TIME: f32 = 0.75;
 /// Falling faster than this (m/s) the rider slings the board at once, to land in a roll with it on the back.
 const BRACE_SPEED: f32 = 5.6;
 const BRACE_TIME: f32 = 0.35;
@@ -93,8 +95,6 @@ const MANTLE_TIME: f32 = 0.8;
 /// How long after a boot the other side's hand takes hold (a share of the stride), and how often a slide is heard.
 const REACH_AT: f32 = 0.11;
 const SKID_TIME: f32 = 0.34;
-/// How long after a climb the board stays on the back.
-const STOW_HOLD: f32 = 0.7;
 const CAMERA_CLASS_MASK: u32 = 0x1C00;
 /// The right stick's fastest turns of the camera (radians a second), and how long the view stays where it was put.
 const LOOK_YAW: f32 = 3.8;
@@ -319,7 +319,7 @@ pub fn stride(woman: bool, run: f32, climb: f32, speed: f32, up: f32) -> f32 {
     let walk = length * (speed / at).sqrt().clamp(0.4, 1.3);
     let running = 4.2 * (speed / RUN_SPEED).clamp(0.35, 1.6).powf(0.88);
     let rise = up.tan().clamp(-1.0, 1.0);
-    let flat = (walk + (running - walk) * run) / (1.0 + if rise < 0.0 { -1.0 } else { 0.45 } * rise);
+    let flat = (walk + (running - walk) * run) / (1.0 + if rise < 0.0 { -0.5 } else { 0.4 } * rise);
     flat + (climb_stride(speed / up.cos().max(0.2)) * up.cos() - flat) * climb
 }
 
@@ -597,13 +597,17 @@ impl Walk {
             self.phase = (self.phase + self.speed() * dt / self.stride.max(0.5)).fract();
         }
         self.air_time += dt;
-        self.velocity.y = JUMP_SPEED * (0.8 - 1.7 * hop(self.since));
-        let up = f32::from(u8::from(before > 0.05));
-        self.gait.air = ease(self.gait.air, up, 13.0, dt);
+        // (from wherever a jump was)
+        let rise = JUMP_SPEED * (0.8 - 1.7 * hop(self.since));
+        self.velocity.y = if self.grounded { rise } else { ease(self.velocity.y, rise.min(0.0), 7.0, dt) };
+        let up = f32::from(u8::from(before > 0.02));
+        self.gait.air = ease(self.gait.air, up, 10.0, dt);
         self.gait.climb = ease(self.gait.climb, 0.0, 14.0, dt);
         self.gait.slide = ease(self.gait.slide, 0.0, 14.0, dt);
         self.bank = ease(self.bank, 0.0, 8.0, dt);
-        self.stow = (self.stow - dt / 0.3).max(0.0);
+        self.aim = ease(self.aim, 0.0, 10.0, dt);
+        self.strafe = ease(self.strafe, 0.0, 10.0, dt);
+        self.stow = (self.stow - dt / 0.34).max(0.0);
     }
 
     /// What every step ends with: the board's way to the back, the gait, the stride, the camera.
@@ -619,20 +623,14 @@ impl Walk {
         // (a step back: the stride runs backwards)
         let dt = step.abs();
         let speed = self.speed();
-        let slope = self.normal.y.clamp(-1.0, 1.0).acos();
-        // The board goes on the back to climb, and stays there while the rider rests on a steep slope.
         self.climbed = if climbing { 0.0 } else { self.climbed + dt };
-        let resting = self.grounded && speed < 0.3 && slope > CLIMB_ANGLE * 0.85;
-        let stow = climbing || self.stow > 0.0 && self.grounded && (resting || self.climbed < STOW_HOLD);
-        // It goes there faster for a roll.
+        // The board goes on the back in one swing up from the snow, faster for a roll, and stays there.
         let brace = self.roll.is_some() || !self.grounded && self.velocity.y < -BRACE_SPEED;
-        if brace {
-            self.climbed = 0.0;
-        }
         let before = self.stow;
-        let sling = if brace { BRACE_TIME } else { STOW_TIME };
-        self.stow = (before + if stow || brace { dt / sling } else { -dt / UNSTOW_TIME }).clamp(0.0, 1.0);
-        if before < 0.75 && self.stow >= 0.75 || before > 0.3 && self.stow <= 0.3 {
+        if self.since >= SLING_AT || brace {
+            self.stow = (before + dt / if brace { BRACE_TIME } else { STOW_TIME }).min(1.0);
+        }
+        if before < 0.75 && self.stow >= 0.75 {
             sounds.push(Sound::Grab);
         }
 
@@ -963,7 +961,10 @@ impl FootState {
         let speed = walk.speed();
         let target = if speed > 1.0 { speed * 1.35 + 1.5 } else { 0.0 };
         self.launch = walk.grounded.then_some((0.0, target));
-        (walk.since, walk.air_time, walk.left_leads) = (0.0, 0.0, walk.phase >= 0.5);
+        walk.since = 0.0;
+        if walk.grounded {
+            (walk.air_time, walk.left_leads) = (0.0, walk.phase >= 0.5);
+        }
         (walk.roll, walk.throw, walk.wall, walk.mantle) = (None, None, None, None);
         (walk.landed, walk.impact) = (f32::MAX, 0.0);
         self.left = Some(walk);
@@ -1136,6 +1137,21 @@ mod tests {
             assert!(pace(1.0, 0.0, SPRINT_SPEED) < 1.10 * pace(1.0, 0.0, RUN_SPEED));
             assert!(pace(0.0, 1.0, CLIMB_SPRINT_SPEED) < 1.05 * pace(0.0, 1.0, CLIMB_SPEED));
         }
+    }
+
+    #[test]
+    fn the_board_goes_on_the_back_and_stays_there_until_the_rider_gets_on_it() {
+        let (c, mut f) = on(0.0);
+        assert!(run(&c, &mut f, FootPad::default(), 2.0).stow == 1.0);
+        for pad in [FootPad { stick: Vec2::Y, sprint: true, ..FootPad::default() }, FootPad::default()] {
+            assert!(run(&c, &mut f, pad, 2.0).stow == 1.0);
+        }
+        let w = f.walk.take().unwrap();
+        f.step_on(w);
+        for _ in 0..(MOUNTED_AT / DT) as usize {
+            f.step(&c, 0.0, DT);
+        }
+        assert!(f.left.is_some_and(|l| l.stow == 0.0), "{:?}", f.left);
     }
 
     #[test]

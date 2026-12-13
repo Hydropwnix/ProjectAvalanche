@@ -1,5 +1,5 @@
 ==========================================================================================
-   ON-FOOT  v1.4.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
+   ON-FOOT  v1.5.0  for Project Avalanche v0.4.3 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Get off your board and walk. Stroll, run, sprint, climb walls, skid down on your boots, jump and
@@ -30,19 +30,20 @@ CONTROLS
 WHAT IT DOES
 ------------------------------------------------------------------------------------------
   Slopes     The rider leans into the hill going up, holds back going down, and steps
-             across it sideways. Too steep to walk up: they sling the board on their back and
-             climb on hands and feet. Sprinting down a steep slope: they skid on their boots.
+             across it sideways. Too steep to walk up: they climb on hands and feet. Sprinting
+             down a steep slope: they skid on their boots.
   Walls      Walk into a steep or vertical wall to climb it: up, down, sideways, and over the
              top. They hold on when you let go of the stick.
-  Board      Picked up off the snow and carried under the arm. Step back on at a run or in a
-             skid and the speed goes into the ride, with a push on top.
+  Board      Picked up off the snow and slung on the back, where it stays. Step back on
+             standing, at a run, in a skid or in mid-air: the board swings under the feet, and
+             the speed goes into the ride, with a push on top.
   Camera     Turns all the way round with the right stick, and stays where you put it until
              you have walked on for a moment.
   Snowballs  Hold to aim: the view goes over the shoulder with a crosshair, and the rider can
              still walk any way. Let go, and the ball flies to what the crosshair is on, even
              far across the mountain. Burst in a puff of snow on whatever they hit. They don't hurt anybody.
   Jump       A plain jump. A high fall is taken in the knees, a higher one in a roll that
-             carries the rider on, the board on their back.
+             carries the rider on.
   Sounds     Boots and hands sound like what they touch: snow, powder, crust, wet snow, rock,
              ice, wood and metal.
   Riders     Men and women walk and stand in their own way.
@@ -86,6 +87,18 @@ IF SOMETHING GOES WRONG
                               switched on in Content -> Mods, and start a new run.
   Still nothing               The game file isn't the one from this package: install again and
                               pick the folder you play from.
+
+
+NEW IN v1.5.0
+------------------------------------------------------------------------------------------
+  - The board goes on the rider's back as soon as it is picked up, and stays there.
+  - Getting back on the board is one connected move, on the ground and in mid-air: a hand
+    takes the board off the back and swings it under the feet, the boots go into the
+    bindings, and a run rolls straight on into the ride without stopping first.
+  - Walking and running legs fixed: no bobbing or limping on long strides and across slopes,
+    knees that stay ahead, lower and shorter steps on steep ground.
+  - The snowball throw is new: elbow out at the shoulder, the ball over it, then through. The
+    elbow and its pad bend the right way.
 
 
 NEW IN v1.4.0

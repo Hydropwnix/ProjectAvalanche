@@ -114,7 +114,8 @@ impl Move {
         for s in &mut pose.sides {
             // (ahead of the body, or the hips sink to keep the last of the step)
             s.foot.z = s.foot.z * scale + 0.30 * (scale - 1.0).max(0.0) * f32::from(u8::from(self.contact < 0.4));
-            s.foot.y += (s.foot.y - ANKLE).max(0.0) * 0.5 * (scale - 1.0).max(0.0);
+            // (short steps are low ones)
+            s.foot.y += (s.foot.y - ANKLE).max(0.0) * (0.75 * (scale - 1.0)).clamp(-0.55, 0.2);
         }
         pose
     }

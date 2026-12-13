@@ -361,6 +361,13 @@ fn step_after_dispatch(
     if enter_gameplay {
         s.gameplay = Some(GameplayNode::new());
         s.ice_axe.enter_gameplay();
+        // (a runner gets on the board already moving, as a start of a run hands the rider over: not from a standstill)
+        if mounted
+            && s.velocity.length() * TICKS_PER_SECOND > crate::foot::RIDE_ON_SPEED
+            && let Some(g) = x.graph.as_deref_mut()
+        {
+            g.restart();
+        }
     }
     let (before, goofy_before) = (s.state, s.goofy);
     let in_air = s.in_air();
