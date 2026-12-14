@@ -473,21 +473,9 @@ if hasVolume then
     pcall(musicVolume, volume)
 end
 
--- The slider's place (0 to SLIDER_MAX) for a level and back: the songs' own level (100%) is in its middle where the game
--- takes more, the left half up to it and the right half from it to MAX_VOLUME.
-local SLIDER_MAX = if MAX_VOLUME > 1 then 2 else 1
-local function sliderAt(v: number): number
-    return if v <= 1 then v else 1 + (v - 1) / (MAX_VOLUME - 1)
-end
-local function sliderLevel(at: number): number
-    at = math.clamp(math.floor(at * 20 + 0.5) / 20, 0, SLIDER_MAX)
-    if at <= 1 then
-        return at
-    end
-    -- (5% steps there too, each two of the slider's: on to the next one the way it's being moved)
-    local n = (at - 1) * (MAX_VOLUME - 1) * 20
-    n = if at > sliderAt(volume) then math.ceil(n - 0.01) else math.floor(n + 0.01)
-    return 1 + n / 20
+-- A level in the slider's 5% steps.
+local function inSteps(v: number): number
+    return math.clamp(math.floor(v * 20 + 0.5) / 20, 0, MAX_VOLUME)
 end
 
 local function riding(): boolean
@@ -1817,16 +1805,18 @@ local function drawCard(ctx)
         draw.text(if editing then "< VOLUME >" else "VOLUME", vl, labelY, labelColor, { size = ts })
         draw.text(pct, vr, labelY, if picked then C.white else C.pale, { size = ts, align = "right" })
         local bw = vr - vl
-        local t = math.clamp(sliderAt(volume) / SLIDER_MAX, 0, 1)
+        local t = math.clamp(volume / MAX_VOLUME, 0, 1)
+        local barMid = barY + barH / 2
         local green = pickedGreen(C)
         draw.rect(vl, barY, bw, barH, C.tealLine)
         draw.rect(vl, barY, bw * t, barH, if editing then C.white elseif picked then green else C.teal)
-        -- (a line in the middle: the songs' own level, 100%, where the bar goes past it)
+        -- (a line at the songs' own level, 100%, where the bar goes past it: as far above the bar as below)
         if MAX_VOLUME > 1 then
-            draw.rect(math.floor(vl + bw / 2 - px(1)), midY - px(7), px(2), px(17), C.white)
+            local lineW, over = px(2), px(6)
+            draw.rect(vl + bw / MAX_VOLUME - lineW / 2, barY - over, lineW, barH + over * 2, C.white)
         end
         -- (picked: green; being changed, white)
-        draw.rect(vl + bw * t - knobW / 2, midY - knobH / 2, knobW, knobH,
+        draw.rect(vl + bw * t - knobW / 2, barMid - knobH / 2, knobW, knobH,
             if editing then C.white elseif picked then green else C.pale)
         if not hasVolume then
             draw.text("needs music-volume.patch", vl, midY + knobH / 2 + px(4), C.dim, { size = ctx.size(10) })
@@ -1845,10 +1835,10 @@ local function drawCard(ctx)
                     m:warn("Volume needs music-volume.patch in the game build")
                     return
                 end
-                setVolume(sliderLevel(math.clamp((hx - vl) / bw, 0, 1) * SLIDER_MAX))
+                setVolume(inSteps((hx - vl) / bw * MAX_VOLUME))
             end, function(m, dir)
                 if hasVolume then
-                    setVolume(sliderLevel(sliderAt(volume) + dir * 0.05))
+                    setVolume(inSteps(volume + dir * 0.05))
                 end
             end, pick, true)
         end
@@ -2156,7 +2146,7 @@ menu:register({
                 mm.buttonAt[CONTROLS] = 1
             end,
             min = 0,
-            max = SLIDER_MAX,
+            max = MAX_VOLUME,
             step = 0.05,
             desc = if hasVolume
                 then if MAX_VOLUME > 1
@@ -2164,17 +2154,17 @@ menu:register({
                     else "The music's volume (the game's songs and yours)"
                 else "Needs music-volume.patch in the game build",
             get = function()
-                return sliderAt(volume)
+                return volume
             end,
             set = function(v)
                 if not hasVolume then
                     m:warn("Volume needs music-volume.patch in the game build")
                     return
                 end
-                setVolume(sliderLevel(v))
+                setVolume(inSteps(v))
             end,
             format = function(v)
-                return string.format("%d%%", math.floor(sliderLevel(v) * 100 + 0.5))
+                return string.format("%d%%", math.floor(v * 100 + 0.5))
             end,
         })
         -- The settings, always shown under the player in its window.

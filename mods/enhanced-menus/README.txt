@@ -1,5 +1,5 @@
 ==========================================================================================
-   ENHANCED MENUS  v3.1.2  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
+   ENHANCED MENUS  v3.1.3  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Reworked menus with mouse and keyboard support, 3D riders, a shop, HD icons, a cheat menu, a
@@ -86,6 +86,8 @@ CREDITS
 
 CHANGES
 ------------------------------------------------------------------------------------------
+  v3.1.3  The music player's volume bar is even from 0 to 150%, and its line stands at 100%,
+          centred on the bar.
   v3.1.2  Fixed: the first start with the game file took Mac's and the shared geotags out of a
           profile, and gave Mac mods that were only meant for testing.
   v3.1.1  The music player goes louder: its volume bar has a line in the middle for the
