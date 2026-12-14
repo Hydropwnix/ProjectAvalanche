@@ -7,7 +7,7 @@
 
 [resource]
 name = "enhanced-menus"
-version = "3.1.3"
+version = "3.1.4"
 title = "Enhanced Menus"
 authors = ["Hydropwnix"]
 description = "Cleaner menus with mouse and keyboard, no intros, your rider in 3-D in reworked character select and equipment menus with a shop, icons made from the 3-D models, the developers' Test Peak, your own menu background, a cheat menu (F1) and a music player for your own songs (F2). The menus, 3-D riders, shop and icons need the Enhanced Menus game file (see README.txt); the rest works without it."
@@ -410,6 +410,20 @@ menu_scale = 0.7
 "ssx:texture/fe/assets/riderportraitslarge/locked/zoe" = "textures/zoe/locked.png"
 
 
+# ---- The riders' round heads (a drop's medal targets, the globe's markers), from the portraits above ----
+"ssx:texture/fe/assets/gamertagicons/alex_round" = "textures/heads/alex.png"
+"ssx:texture/fe/assets/gamertagicons/eddie_round" = "textures/heads/eddie.png"
+"ssx:texture/fe/assets/gamertagicons/elise_round" = "textures/heads/elise.png"
+"ssx:texture/fe/assets/gamertagicons/griff_round" = "textures/heads/griff.png"
+"ssx:texture/fe/assets/gamertagicons/kaori_round" = "textures/heads/kaori.png"
+"ssx:texture/fe/assets/gamertagicons/mac_round" = "textures/heads/mac.png"
+"ssx:texture/fe/assets/gamertagicons/moby_round" = "textures/heads/moby.png"
+"ssx:texture/fe/assets/gamertagicons/psymon_round" = "textures/heads/psymon.png"
+"ssx:texture/fe/assets/gamertagicons/tane_round" = "textures/heads/tane.png"
+"ssx:texture/fe/assets/gamertagicons/travis_round" = "textures/heads/travis.png"
+"ssx:texture/fe/assets/gamertagicons/ty_round" = "textures/heads/ty.png"
+"ssx:texture/fe/assets/gamertagicons/zoe_round" = "textures/heads/zoe.png"
+
 # ---- Icons and portraits drawn for the game (twice the game's size, sharp at 1440p) ----
 "ssx:texture/fe/assets/equipmenticons/missingicon" = "textures/equipmenticons/missingicon.png"
 "ssx:texture/fe/assets/equipmenticons/mystery" = "textures/equipmenticons/mystery.png"
@@ -561,6 +575,7 @@ menu_scale = 0.7
 "texture/repeat" = "icons/repeat.png"
 "texture/ring" = "icons/ring.png"
 "texture/shuffle" = "icons/shuffle.png"
+"texture/tab_glow" = "icons/tab_glow.png"
 "texture/switch_glow" = "icons/switch_glow.png"
 "texture/arrow_left_glow" = "icons/arrow_left_glow.png"
 "texture/arrow_right_glow" = "icons/arrow_right_glow.png"

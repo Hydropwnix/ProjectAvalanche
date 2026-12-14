@@ -1,5 +1,5 @@
 ==========================================================================================
-   ENHANCED MENUS  v3.1.3  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
+   ENHANCED MENUS  v3.1.4  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 Reworked menus with mouse and keyboard support, 3D riders, a shop, HD icons, a cheat menu, a
@@ -26,7 +26,7 @@ FEATURES
   Test Peak          The developers' unused test peak, in Explore -> Rockies.
 
   Cheat Menu (F1)    Set credits or make them infinite, unlimited rewinds, keep mods, unlimited
-                     gear, store rarity, and any rider's level 1 to 15. On the Singleplayer
+                     gear, and any rider's level 1 to 15. On the Singleplayer
                      screen, its menus and its runs only.
   Music Player (F2)  Your own songs (MP3, M4A, OGG, FLAC, WAV) and the game's, in the menus and
                      in runs: shuffle, repeat, favourites, playlists, search, and playlists for
@@ -86,6 +86,9 @@ CREDITS
 
 CHANGES
 ------------------------------------------------------------------------------------------
+  v3.1.4  The riders' heads in a drop's Medal Targets come from the updated portraits. The song
+          list's tab glows green while the list is open. The Cheat Menu no longer changes the
+          store's rarity.
   v3.1.3  The music player's volume bar is even from 0 to 150%, and its line stands at 100%,
           centred on the bar.
   v3.1.2  Fixed: the first start with the game file took Mac's and the shared geotags out of a

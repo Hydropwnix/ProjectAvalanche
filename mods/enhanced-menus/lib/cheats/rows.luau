@@ -3,7 +3,7 @@
     of v1.x. Everything goes through the game's own single-player switches and profile calls ([permissions] career and
     rules in resource.toml):
       - rules.set: credits.neverSpent, rewinds.unlimited, rewinds.history, rewinds.heldSpeed, mods.kept,
-        gear.neverWears, store.rarityFloor. The game drops a package's rules when it stops, so the switches are kept
+        gear.neverWears. The game drops a package's rules when it stops, so the switches are kept
         in the package's storage (under "rules", shared with lib/native.luau) and put back each time the game starts.
       - career.setCredits / career.setRiderLevel: the profile, changed in the menus only (not in a run, not online).
 ]]
@@ -16,7 +16,6 @@ local LEVEL_MIN, LEVEL_MAX = 1, 15
 local HISTORY_GAME = 15
 local HISTORIES = { 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600 }
 local SPEEDS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }
-local RARITIES = { "Any", "Uncommon+", "Rare+", "Epic+", "Legendary" }
 
 local DEFAULTS: { [string]: any } = {
     ["credits.neverSpent"] = false,
@@ -25,7 +24,6 @@ local DEFAULTS: { [string]: any } = {
     ["rewinds.heldSpeed"] = 1,
     ["mods.kept"] = false,
     ["gear.neverWears"] = false,
-    ["store.rarityFloor"] = 0,
 }
 local ORDER = {
     "credits.neverSpent",
@@ -34,7 +32,6 @@ local ORDER = {
     "rewinds.heldSpeed",
     "mods.kept",
     "gear.neverWears",
-    "store.rarityFloor",
 }
 
 local function seconds(s: number): string
@@ -151,7 +148,7 @@ return function(settings)
         }
     end
 
-    -- A drop-down of values (the rewind's length and speed, the store's rarity).
+    -- A drop-down of values (the rewind's length and speed).
     local function choice(name: string, text: string, desc: string, values: { any }, label: (any) -> string)
         return {
             kind = "choice",
@@ -228,12 +225,6 @@ return function(settings)
             "The mods you equip for a run stay equipped and in your inventory instead of being used up"))
         add(toggle("gear.neverWears", "Unlimited Gear",
             "Wingsuit, ice axe, armour, head lamp, pulse goggles and oxygen never run out"))
-
-        add({ kind = "header", text = "Store" })
-        add(choice("store.rarityFloor", "Rarity", "The stores only stock gear of this rarity or better",
-            { 0, 1, 2, 3, 4 }, function(i)
-                return RARITIES[i + 1]
-            end))
 
         add({ kind = "header", text = "Rider Levels" })
         add({

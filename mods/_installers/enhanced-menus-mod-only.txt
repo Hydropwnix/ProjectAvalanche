@@ -1,5 +1,5 @@
 ==========================================================================================
-   ENHANCED MENUS  v3.1.3  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
+   ENHANCED MENUS  v3.1.4  for Project Avalanche v0.4.4 (SSX 2012 on PC)  by Hydropwnix
 ==========================================================================================
 
 A cheat menu, a music player for your own songs, and your own menu background. Just a mod: it
@@ -9,7 +9,7 @@ runs on the game as it is.
 FEATURES
 ------------------------------------------------------------------------------------------
   Cheat Menu (F1)    Set credits or make them infinite, unlimited rewinds, keep mods, unlimited
-                     gear, store rarity, and any rider's level 1 to 15. On the Singleplayer
+                     gear, and any rider's level 1 to 15. On the Singleplayer
                      screen, its menus and its runs only.
   Music Player (F2)  Your own songs (MP3, M4A, OGG, FLAC, WAV) and the game's, in the menus and
                      in runs: shuffle, repeat, favourites, playlists, search, and playlists for

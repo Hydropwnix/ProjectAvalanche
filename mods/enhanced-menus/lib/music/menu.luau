@@ -3319,6 +3319,11 @@ function Menu:renderDrawer(frame, panelY: number, mainFocused: boolean, visible:
     local listX = math.floor(X - SW * out - math.max(SW - W, 0) * (1 - out) + 0.5)
     if out > 0.001 then
         SX = listX
+        -- The tab's green glow while the list is out (coming and going with it), under the list and the page.
+        local gw, gh = px(TAB_W), px(TAB_H)
+        local edge = gw * 0.55 -- (the glow's reach past the tab: icons/tab_glow.png)
+        pcall(draw.image, listX - gw - edge, panelY - edge, gw + edge * 2, gh + edge * 2,
+            getResourceName() .. ":texture/tab_glow", tocolor(0x80, 0xFF, 0xC8, math.floor(0xFF * out + 0.5)))
         -- Its title once there's room for it beside the page's own.
         local title = resolve(frame.page.side.title) or ""
         local room = X - listX - px(12) - textWidth(string.upper(title), HEAD_SIZE)
@@ -3331,12 +3336,12 @@ function Menu:renderDrawer(frame, panelY: number, mainFocused: boolean, visible:
     local opening = self:drawerOut()
     local onTab = frame.focus == "tab"
     draw.rect(tx, panelY, tw, th, C.ink)
-    draw.rect(tx, panelY, tw, th, if onTab then C.pale elseif opening then C.tealGlow else C.panel)
+    draw.rect(tx, panelY, tw, th, if onTab then C.pale elseif opening then C.switch.on else C.panel)
     self:topLine(tx, panelY, tw, opening or onTab)
     border(tx, panelY, tw + 1, th) -- (its right edge under the list's or the page's)
     local is = math.floor(tw * 0.48)
     listIcon(tx + math.floor((tw - is) / 2), panelY + math.floor((th - is) / 2) + px(2), is,
-        if onTab then C.ink elseif opening then C.white else C.pale)
+        if onTab or opening then C.ink else C.pale)
     self:addHit(tx, panelY, tw, th, function(m)
         if m:drawerOut() then
             m:setDrawer(false)
