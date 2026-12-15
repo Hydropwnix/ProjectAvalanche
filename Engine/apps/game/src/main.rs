@@ -350,6 +350,7 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         }
     };
     let vsync = !cli.render.no_vsync;
+    ssx_bevy::set_anisotropic_filtering(cli.render.anisotropic_filtering);
     let settings = ssx_assets::setup::app_dir().join("settings.json");
     let window = game_mode::WindowSpec::new(cli.window.as_deref(), &cli.display, vsync, Some(&settings))?;
     let classic_front_end = cli.classic_front_end || std::env::var("SSX_FE_HUB").is_ok_and(|v| v == "off");

@@ -2,8 +2,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    AnisotropicFiltering, BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
+    ShadowQuality, ViewDistance,
 };
 
 use ssx_assets::profiles::ProfileId;
@@ -94,6 +94,9 @@ fn level_graphics(s: &Settings, push: &mut impl FnMut(&[&str])) {
         if on {
             push(&[name]);
         }
+    }
+    if s.anisotropic_filtering != AnisotropicFiltering::Off {
+        push(&[AnisotropicFiltering::FLAG, s.anisotropic_filtering.arg()]);
     }
 }
 

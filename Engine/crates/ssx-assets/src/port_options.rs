@@ -415,6 +415,82 @@ impl FromStr for ShadowQuality {
     }
 }
 
+// PORT(choice): forced anisotropic filtering of the textures that are mipmapped and filtered linearly: the console asks
+// for it only where its effects do (`FILTER_ANISOTROPIC`), so Off is the original picture and a texture that asks for
+// more keeps its own level. A level the graphics card does not offer is drawn at the nearest one below it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AnisotropicFiltering {
+    #[default]
+    Off,
+    X2,
+    X4,
+    X8,
+    X16,
+}
+
+impl AnisotropicFiltering {
+    pub const ALL: [AnisotropicFiltering; 5] = [
+        AnisotropicFiltering::Off,
+        AnisotropicFiltering::X2,
+        AnisotropicFiltering::X4,
+        AnisotropicFiltering::X8,
+        AnisotropicFiltering::X16,
+    ];
+    pub const MEMBER: &str = "anisotropic_filtering";
+    pub const FLAG: &str = "--anisotropic-filtering";
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AnisotropicFiltering::Off => "Off",
+            AnisotropicFiltering::X2 => "2x",
+            AnisotropicFiltering::X4 => "4x",
+            AnisotropicFiltering::X8 => "8x",
+            AnisotropicFiltering::X16 => "16x",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<AnisotropicFiltering> {
+        AnisotropicFiltering::ALL.into_iter().find(|q| q.name() == name)
+    }
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            AnisotropicFiltering::Off => "off",
+            AnisotropicFiltering::X2 => "2x",
+            AnisotropicFiltering::X4 => "4x",
+            AnisotropicFiltering::X8 => "8x",
+            AnisotropicFiltering::X16 => "16x",
+        }
+    }
+
+    pub fn samples(self) -> u16 {
+        match self {
+            AnisotropicFiltering::Off => 1,
+            AnisotropicFiltering::X2 => 2,
+            AnisotropicFiltering::X4 => 4,
+            AnisotropicFiltering::X8 => 8,
+            AnisotropicFiltering::X16 => 16,
+        }
+    }
+}
+
+impl fmt::Display for AnisotropicFiltering {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.arg())
+    }
+}
+
+impl FromStr for AnisotropicFiltering {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        AnisotropicFiltering::ALL.into_iter().find(|q| q.arg() == s).ok_or_else(|| {
+            let values: Vec<&str> = AnisotropicFiltering::ALL.iter().map(|q| q.arg()).collect();
+            format!("{}: one of {}", ssx_core::text::quoted_max(s, 64), values.join(", "))
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsLevers {
     pub resolution_scale: ResolutionScale,
@@ -627,6 +703,26 @@ mod tests {
         }
         for bad in ["", "original", "Low ", "High"] {
             assert_eq!(ShadowQuality::from_name(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_anisotropic_filtering_reads_back_and_off_is_the_originals() {
+        assert_eq!(AnisotropicFiltering::default(), AnisotropicFiltering::Off);
+        assert_eq!(AnisotropicFiltering::Off.samples(), 1);
+        for q in AnisotropicFiltering::ALL {
+            assert_eq!(AnisotropicFiltering::from_name(q.name()), Some(q));
+            assert_eq!(q.arg().parse::<AnisotropicFiltering>(), Ok(q));
+            assert_eq!(q.to_string(), q.arg());
+        }
+        for w in AnisotropicFiltering::ALL.windows(2) {
+            assert!(w[1].samples() > w[0].samples(), "{w:?}");
+        }
+        for bad in ["", "Off", "32x", "16X", "on"] {
+            assert!(bad.parse::<AnisotropicFiltering>().is_err(), "{bad:?}");
+        }
+        for bad in ["", "off", "32x", "4X"] {
+            assert_eq!(AnisotropicFiltering::from_name(bad), None, "{bad:?}");
         }
     }
 }

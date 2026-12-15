@@ -1,6 +1,7 @@
 use eframe::egui::{RichText, Ui};
 use ssx_assets::port_options::{
-    BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality, ViewDistance,
+    AnisotropicFiltering, BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale,
+    ShadowQuality, ViewDistance,
 };
 
 use crate::app::Launcher;
@@ -189,6 +190,22 @@ impl Launcher {
             switch_facts(Detail::new("FXAA").text("The original's anti-aliasing of the edges."), fxaa, true)
                 .applies(details::APPLIES_GAME)
         });
+        let original = AnisotropicFiltering::default();
+        let mut aniso = s.anisotropic_filtering;
+        let row = Row::new("Anisotropic filtering").original(aniso == original);
+        let now = aniso.name();
+        let detail = || {
+            Detail::new("Anisotropic filtering")
+                .text(
+                    "Keeps the textures sharp when they are seen at a slant: the snow under the board, the slopes \
+                     ahead, the walls along the course. A texture that asks for more keeps its own level, and a level \
+                     the graphics card does not offer is drawn at the nearest one below.",
+                )
+                .now(now, Some((original.name().to_owned(), now == original.name())))
+                .applies(details::APPLIES_NEXT_START)
+        };
+        rows::pick(ui, row, &mut aniso, &AnisotropicFiltering::ALL, |q| q.name().to_owned(), detail);
+        s.anisotropic_filtering = aniso;
         self.effects_rows(ui);
     }
 

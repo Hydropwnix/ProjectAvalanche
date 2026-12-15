@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    AnisotropicFiltering, BootMovie, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay, RangeMovies,
+    ResolutionScale, ShadowQuality, ViewDistance,
 };
 use ssx_assets::settings_file::{self, UpdateError};
 
@@ -72,6 +72,8 @@ pub struct Settings {
     pub shadow_quality: ShadowQuality,
     pub bloom: bool,
     pub fxaa: bool,
+    #[serde(deserialize_with = "anisotropic_filtering_in", serialize_with = "anisotropic_filtering_out")]
+    pub anisotropic_filtering: AnisotropicFiltering,
     pub wireframe: bool,
     pub music: Music,
     pub music_volume: f32,
@@ -178,6 +180,15 @@ fn shadow_quality_out<S: serde::Serializer>(q: &ShadowQuality, out: S) -> Result
     out.serialize_str(q.name())
 }
 
+fn anisotropic_filtering_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AnisotropicFiltering, D::Error> {
+    let name = String::deserialize(d)?;
+    AnisotropicFiltering::from_name(&name).ok_or_else(|| serde::de::Error::custom("not an anisotropic filtering level"))
+}
+
+fn anisotropic_filtering_out<S: serde::Serializer>(q: &AnisotropicFiltering, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(q.name())
+}
+
 fn range_movies_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RangeMovies, D::Error> {
     let name = String::deserialize(d)?;
     RangeMovies::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a range movies choice"))
@@ -254,6 +265,7 @@ impl Default for Settings {
             shadow_quality: ShadowQuality::Original,
             bloom: true,
             fxaa: true,
+            anisotropic_filtering: AnisotropicFiltering::Off,
             wireframe: false,
             music: Music::Auto,
             music_volume: 1.0,
@@ -758,6 +770,7 @@ mod tests {
             shadow_quality: ShadowQuality::Low,
             bloom: false,
             fxaa: false,
+            anisotropic_filtering: AnisotropicFiltering::X8,
             wireframe: true,
             music: Music::Licensed,
             music_volume: 0.25,

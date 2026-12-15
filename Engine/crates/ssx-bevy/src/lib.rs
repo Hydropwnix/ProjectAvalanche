@@ -19,6 +19,7 @@ mod world_scene;
 pub use audio::{music, sfx, sfx_input};
 pub use camera::chase::replay as camera_replay;
 pub use camera::schedules::CameraSchedulesPlugin;
+pub use render::fx_states::set_anisotropic_filtering;
 pub use render::surface_guard::SurfaceGuardPlugin;
 pub use render::swap_chain::SwapChainPlugin;
 pub use render::terrain::look as terrain_look;
@@ -78,6 +79,12 @@ pub struct RenderArgs {
     /// Draw the scene without its FXAA (the game draws it). The launcher passes its setting.
     #[arg(long)]
     pub no_fxaa: bool,
+
+    /// Anisotropic filtering of the mipmapped textures: `off` (the default, the original's), `2x`, `4x`, `8x` or
+    /// `16x`; a level the graphics card does not offer is drawn at the nearest one below. Read when the game starts.
+    /// The launcher passes its setting.
+    #[arg(long, value_name = "LEVEL", default_value_t = ssx_assets::port_options::AnisotropicFiltering::Off)]
+    pub anisotropic_filtering: ssx_assets::port_options::AnisotropicFiltering,
 }
 
 /// The asset viewer's debug views of a level (the viewer and its test ride, never the game:

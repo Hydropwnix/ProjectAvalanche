@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail};
@@ -62,6 +63,12 @@ pub fn param_default(name: &str, param: &str) -> Result<[f32; 4]> {
 fn pass<'a>(fx: &'a Effect, effect: &str, technique: &str) -> Result<&'a Pass> {
     let t = fx.technique(technique).with_context(|| format!("{effect}: no technique {technique}"))?;
     t.passes.first().with_context(|| format!("{effect} {technique}: no pass"))
+}
+
+static FORCED_ANISOTROPY: AtomicU16 = AtomicU16::new(1);
+
+pub fn set_anisotropic_filtering(level: ssx_assets::port_options::AnisotropicFiltering) {
+    FORCED_ANISOTROPY.store(level.samples(), Ordering::Relaxed);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +135,16 @@ impl SamplerStates {
         };
         let aniso = [self.mag, self.min].contains(&state::FILTER_ANISOTROPIC);
         let border = self.address.contains(&6);
+        let original = if aniso { self.max_anisotropy.clamp(1, 16) as u16 } else { 1 };
+        // PORT(choice): the forced level (the launcher's anisotropic filtering) reaches only the samplers of a
+        // mipmapped texture whose magnification and minification filters are linear, the only ones wgpu allows it on;
+        // such a sampler that steps between mip levels (a nearest mip filter) blends them linearly instead, since
+        // wgpu allows no other.
+        let forceable =
+            [self.mag, self.min].iter().all(|f| [state::FILTER_LINEAR, state::FILTER_ANISOTROPIC].contains(f))
+                && [state::FILTER_LINEAR, state::FILTER_POINT].contains(&self.mip);
+        let forced = if forceable { FORCED_ANISOTROPY.load(Ordering::Relaxed) } else { 1 };
+        let anisotropy_clamp = original.max(forced);
         Ok(ImageSamplerDescriptor {
             label: None,
             address_mode_u: address(self.address[0])?,
@@ -135,7 +152,7 @@ impl SamplerStates {
             address_mode_w: address(self.address[2])?,
             mag_filter: filter(self.mag)?,
             min_filter: filter(self.min)?,
-            mipmap_filter: if self.mip == state::FILTER_LINEAR {
+            mipmap_filter: if self.mip == state::FILTER_LINEAR || forced > 1 {
                 ImageFilterMode::Linear
             } else {
                 ImageFilterMode::Nearest
@@ -143,7 +160,7 @@ impl SamplerStates {
             lod_min_clamp: self.max_mip_level as f32,
             lod_max_clamp: if self.mip == state::FILTER_NONE { self.max_mip_level as f32 } else { 32.0 },
             compare: None,
-            anisotropy_clamp: if aniso { self.max_anisotropy.clamp(1, 16) as u16 } else { 1 },
+            anisotropy_clamp,
             border_color: border.then_some(ImageSamplerBorderColor::TransparentBlack),
         })
     }
