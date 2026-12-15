@@ -1,6 +1,7 @@
 use eframe::egui::{RichText, Ui};
 use ssx_assets::port_options::{
-    BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality, ViewDistance,
+    BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing,
+    ViewDistance,
 };
 
 use crate::app::Launcher;
@@ -189,6 +190,22 @@ impl Launcher {
             switch_facts(Detail::new("FXAA").text("The original's anti-aliasing of the edges."), fxaa, true)
                 .applies(details::APPLIES_GAME)
         });
+        let original = UiAntiAliasing::default();
+        let mut ui_aa = s.ui_anti_aliasing;
+        let row = Row::new("Menu & HUD anti-aliasing").original(ui_aa == original);
+        let now = ui_aa.name();
+        let detail = || {
+            Detail::new("Menu & HUD anti-aliasing")
+                .text(
+                    "Multisampling of the menus, the HUD and the outlines of large text. FXAA does not reach them, \
+                     because the interface is drawn after it. A level the graphics card does not offer is drawn at \
+                     the nearest one below.",
+                )
+                .now(now, Some((original.name().to_owned(), now == original.name())))
+                .applies(details::APPLIES_GAME)
+        };
+        rows::pick(ui, row, &mut ui_aa, &UiAntiAliasing::ALL, |q| q.name().to_owned(), detail);
+        s.ui_anti_aliasing = ui_aa;
         self.effects_rows(ui);
     }
 

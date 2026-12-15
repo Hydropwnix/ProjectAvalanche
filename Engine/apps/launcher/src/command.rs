@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use ssx_assets::port_options::{
     BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    UiAntiAliasing, ViewDistance,
 };
 
 use ssx_assets::profiles::ProfileId;
@@ -94,6 +94,9 @@ fn level_graphics(s: &Settings, push: &mut impl FnMut(&[&str])) {
         if on {
             push(&[name]);
         }
+    }
+    if s.ui_anti_aliasing != UiAntiAliasing::Off {
+        push(&[UiAntiAliasing::FLAG, s.ui_anti_aliasing.arg()]);
     }
 }
 

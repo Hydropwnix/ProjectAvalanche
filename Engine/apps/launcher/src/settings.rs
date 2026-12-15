@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use ssx_assets::port_options::{
     BootMovie, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    UiAntiAliasing, ViewDistance,
 };
 use ssx_assets::settings_file::{self, UpdateError};
 
@@ -72,6 +72,8 @@ pub struct Settings {
     pub shadow_quality: ShadowQuality,
     pub bloom: bool,
     pub fxaa: bool,
+    #[serde(deserialize_with = "ui_anti_aliasing_in", serialize_with = "ui_anti_aliasing_out")]
+    pub ui_anti_aliasing: UiAntiAliasing,
     pub wireframe: bool,
     pub music: Music,
     pub music_volume: f32,
@@ -178,6 +180,15 @@ fn shadow_quality_out<S: serde::Serializer>(q: &ShadowQuality, out: S) -> Result
     out.serialize_str(q.name())
 }
 
+fn ui_anti_aliasing_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<UiAntiAliasing, D::Error> {
+    let name = String::deserialize(d)?;
+    UiAntiAliasing::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a UI anti-aliasing level"))
+}
+
+fn ui_anti_aliasing_out<S: serde::Serializer>(q: &UiAntiAliasing, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(q.name())
+}
+
 fn range_movies_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RangeMovies, D::Error> {
     let name = String::deserialize(d)?;
     RangeMovies::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a range movies choice"))
@@ -254,6 +265,7 @@ impl Default for Settings {
             shadow_quality: ShadowQuality::Original,
             bloom: true,
             fxaa: true,
+            ui_anti_aliasing: UiAntiAliasing::Off,
             wireframe: false,
             music: Music::Auto,
             music_volume: 1.0,
@@ -758,6 +770,7 @@ mod tests {
             shadow_quality: ShadowQuality::Low,
             bloom: false,
             fxaa: false,
+            ui_anti_aliasing: UiAntiAliasing::X2,
             wireframe: true,
             music: Music::Licensed,
             music_volume: 0.25,

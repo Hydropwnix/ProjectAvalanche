@@ -415,6 +415,69 @@ impl FromStr for ShadowQuality {
     }
 }
 
+// PORT(choice): multisampling of the UI (the menus, the HUD, the text drawn as outlines): the post chain's FXAA runs
+// before the UI and does not reach it, and the UI has no anti-aliasing of its own; the console drew the UI without
+// multisampling, so Off is the original picture. A level the graphics card does not offer is drawn at the nearest one
+// below it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UiAntiAliasing {
+    #[default]
+    Off,
+    X2,
+    X4,
+}
+
+impl UiAntiAliasing {
+    pub const ALL: [UiAntiAliasing; 3] = [UiAntiAliasing::Off, UiAntiAliasing::X2, UiAntiAliasing::X4];
+    pub const MEMBER: &str = "ui_anti_aliasing";
+    pub const FLAG: &str = "--ui-anti-aliasing";
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UiAntiAliasing::Off => "Off",
+            UiAntiAliasing::X2 => "2x",
+            UiAntiAliasing::X4 => "4x",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<UiAntiAliasing> {
+        UiAntiAliasing::ALL.into_iter().find(|q| q.name() == name)
+    }
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            UiAntiAliasing::Off => "off",
+            UiAntiAliasing::X2 => "2x",
+            UiAntiAliasing::X4 => "4x",
+        }
+    }
+
+    pub fn samples(self) -> u32 {
+        match self {
+            UiAntiAliasing::Off => 1,
+            UiAntiAliasing::X2 => 2,
+            UiAntiAliasing::X4 => 4,
+        }
+    }
+}
+
+impl fmt::Display for UiAntiAliasing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.arg())
+    }
+}
+
+impl FromStr for UiAntiAliasing {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        UiAntiAliasing::ALL.into_iter().find(|q| q.arg() == s).ok_or_else(|| {
+            let values: Vec<&str> = UiAntiAliasing::ALL.iter().map(|q| q.arg()).collect();
+            format!("{}: one of {}", ssx_core::text::quoted_max(s, 64), values.join(", "))
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsLevers {
     pub resolution_scale: ResolutionScale,
@@ -627,6 +690,26 @@ mod tests {
         }
         for bad in ["", "original", "Low ", "High"] {
             assert_eq!(ShadowQuality::from_name(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_ui_anti_aliasing_reads_back_and_off_is_the_originals() {
+        assert_eq!(UiAntiAliasing::default(), UiAntiAliasing::Off);
+        assert_eq!(UiAntiAliasing::Off.samples(), 1);
+        for q in UiAntiAliasing::ALL {
+            assert_eq!(UiAntiAliasing::from_name(q.name()), Some(q));
+            assert_eq!(q.arg().parse::<UiAntiAliasing>(), Ok(q));
+            assert_eq!(q.to_string(), q.arg());
+        }
+        for w in UiAntiAliasing::ALL.windows(2) {
+            assert!(w[1].samples() > w[0].samples(), "{w:?}");
+        }
+        for bad in ["", "Off", "8x", "2X", "on"] {
+            assert!(bad.parse::<UiAntiAliasing>().is_err(), "{bad:?}");
+        }
+        for bad in ["", "off", "8x", "4X"] {
+            assert_eq!(UiAntiAliasing::from_name(bad), None, "{bad:?}");
         }
     }
 }

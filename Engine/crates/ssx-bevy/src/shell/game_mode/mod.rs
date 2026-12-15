@@ -320,9 +320,10 @@ fn take_graphics(
     shadows.set_if_neq(crate::render::shadows::ShadowSettings(g.shadow_quality));
     let levels = crate::render::post::PostLevels { bloom: g.bloom, fxaa: g.fxaa, ..*post };
     post.set_if_neq(levels);
+    crate::ui::gpu::set_anti_aliasing(g.ui_anti_aliasing);
     info!(
-        "shell: frame limit {}, resolution scale {}, shadows {}, bloom {}, FXAA {} (the Options)",
-        g.frame_limit, g.resolution_scale, g.shadow_quality, g.bloom, g.fxaa
+        "shell: frame limit {}, resolution scale {}, shadows {}, bloom {}, FXAA {}, UI anti-aliasing {} (the Options)",
+        g.frame_limit, g.resolution_scale, g.shadow_quality, g.bloom, g.fxaa, g.ui_anti_aliasing
     );
 }
 

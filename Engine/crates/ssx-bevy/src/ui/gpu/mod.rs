@@ -19,7 +19,20 @@ use super::{DRAW_FLOATS, GRADIENT_ROWS, UiBlend, UiCamera, UiFrame, UiOp, UiText
 use crate::render::bind_cache::BindGroupCache;
 use pipelines::{UiPipelines, init_pipelines, result_out_pipeline};
 
-const SAMPLES: u32 = 1;
+// PORT(choice): the UI can be drawn with multisampling (Options, Graphics, Menu & HUD Anti-Aliasing: Off, 2x, 4x) so the
+// edges of the vector shapes and of the glyphs drawn as outlines are smoothed; the post chain's anti-aliasing runs
+// before the UI and does not reach them. The choice lives in an atomic because the render world draws the UI and the
+// Options change it while the game runs; a level the card does not offer falls back to the nearest one below. The
+// console's UI had no multisampling, so Off is the original picture.
+static REQUESTED_SAMPLES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub fn set_anti_aliasing(level: ssx_assets::port_options::UiAntiAliasing) {
+    REQUESTED_SAMPLES.store(level.samples(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn requested_samples() -> u32 {
+    REQUESTED_SAMPLES.load(std::sync::atomic::Ordering::Relaxed)
+}
 const UI_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const STENCIL_FORMAT: TextureFormat = TextureFormat::Depth24PlusStencil8;
 
@@ -64,8 +77,16 @@ pub(super) fn build(app: &mut App) {
 
 struct Targets {
     pub(super) size: UVec2,
+    samples: u32,
     color: TextureView,
+    resolved: Option<TextureView>,
     stencil: TextureView,
+}
+
+impl Targets {
+    fn sampled(&self) -> &TextureView {
+        self.resolved.as_ref().unwrap_or(&self.color)
+    }
 }
 
 #[derive(Resource, Default)]
@@ -218,7 +239,8 @@ fn prepare(
     let (Some(frame), Some(mut p)) = (frame, pipelines) else { return };
     let gpu = &mut *gpu;
     let variant = crate::render::hooks::runtime::own_variant(hook.as_ref().and_then(|h| h.0.as_ref()), HOOK_ENTRY, &[]);
-    p.follow_hook(&cache, variant);
+    let samples = p.effective_samples(requested_samples());
+    p.follow_hook(&cache, variant, samples);
     for view in &views {
         let format = view.main_texture_format();
         if !p.result_out.contains_key(&format) {
@@ -293,19 +315,22 @@ fn prepare(
         queue.write_buffer(clock, 0, &bytes);
     }
     let size = frame.viewport;
-    if size.x > 0 && gpu.targets.as_ref().is_none_or(|t| t.size != size) {
+    if size.x > 0 && gpu.targets.as_ref().is_none_or(|t| t.size != size || t.samples != samples) {
         let attach = TextureUsages::RENDER_ATTACHMENT;
         let view = |d: TextureDescriptor| device.create_texture(&d).create_view(&TextureViewDescriptor::default());
+        let bound = attach | TextureUsages::TEXTURE_BINDING;
         gpu.targets = Some(Targets {
             size,
+            samples,
             color: view(texture_2d_desc(
                 "ssx_ui_target",
                 size,
                 UI_FORMAT,
-                SAMPLES,
-                attach | TextureUsages::TEXTURE_BINDING,
+                samples,
+                if samples > 1 { attach } else { bound },
             )),
-            stencil: view(texture_2d_desc("ssx_ui_stencil", size, STENCIL_FORMAT, SAMPLES, attach)),
+            resolved: (samples > 1).then(|| view(texture_2d_desc("ssx_ui_resolved", size, UI_FORMAT, 1, bound))),
+            stencil: view(texture_2d_desc("ssx_ui_stencil", size, STENCIL_FORMAT, samples, attach)),
         });
     }
     if let Some(a) = &frame.glyphs
@@ -495,18 +520,21 @@ fn ui_pass(
     };
     let get = |id: CachedRenderPipelineId| cache.get_render_pipeline(id).cloned();
     let Some(out) = p.result_out.get(&target.main_texture_format()).and_then(|id| get(*id)) else { return };
-    let (Some(scene_in), Some(mask_incr), Some(mask_decr)) = (get(p.scene_in), get(p.mask_incr), get(p.mask_decr))
+    let Some(set) = p.set(t.samples) else { return };
+    let (Some(scene_in), Some(mask_incr), Some(mask_decr)) =
+        (get(set.scene_in), get(set.mask_incr), get(set.mask_decr))
     else {
         return;
     };
     let content: HashMap<UiBlend, RenderPipeline> =
-        p.content.iter().filter_map(|(b, id)| Some((*b, get(*id)?))).collect();
-    if content.len() != p.content.len() {
+        set.content.iter().filter_map(|(b, id)| Some((*b, get(*id)?))).collect();
+    if content.len() != set.content.len() {
         return;
     }
     let hooked: Option<HashMap<UiBlend, RenderPipeline>> = p
         .hooked
         .as_ref()
+        .filter(|h| h.samples == t.samples)
         .and_then(|h| h.pipelines.iter().map(|(b, id)| Some((*b, get(*id)?))).collect::<Option<HashMap<_, _>>>());
     let content = hooked.unwrap_or(content);
     let device = ctx.render_device().clone();
@@ -558,8 +586,11 @@ fn ui_pass(
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: &t.color,
                 depth_slice: None,
-                resolve_target: None,
-                ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                resolve_target: t.resolved.as_deref(),
+                ops: Operations {
+                    load: LoadOp::Load,
+                    store: if t.resolved.is_some() { StoreOp::Discard } else { StoreOp::Store },
+                },
             })],
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                 view: &t.stencil,
@@ -585,7 +616,7 @@ fn ui_pass(
             });
         }
     }
-    let g = binds.get(&device, "ssx_ui_result", &full_layout, &BindGroupEntries::sequential((&t.color, &p.linear)));
+    let g = binds.get(&device, "ssx_ui_result", &full_layout, &BindGroupEntries::sequential((t.sampled(), &p.linear)));
     fullscreen(
         ctx.command_encoder(),
         "ssx_ui_result_out",

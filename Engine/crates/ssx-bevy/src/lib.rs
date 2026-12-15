@@ -78,6 +78,11 @@ pub struct RenderArgs {
     /// Draw the scene without its FXAA (the game draws it). The launcher passes its setting.
     #[arg(long)]
     pub no_fxaa: bool,
+
+    /// Multisampling of the menus and the HUD: `off` (the default, the original's), `2x` or `4x`; a level the graphics
+    /// card does not offer is drawn at the nearest one below. The launcher passes its setting.
+    #[arg(long, value_name = "LEVEL", default_value_t = ssx_assets::port_options::UiAntiAliasing::Off)]
+    pub ui_anti_aliasing: ssx_assets::port_options::UiAntiAliasing,
 }
 
 /// The asset viewer's debug views of a level (the viewer and its test ride, never the game:

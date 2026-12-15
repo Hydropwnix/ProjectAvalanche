@@ -7,21 +7,25 @@ use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only_sized, texture_2d, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
-use bevy::render::renderer::RenderDevice;
+use bevy::render::renderer::{RenderAdapter, RenderDevice};
 use bevy::shader::{Shader, ShaderDefVal};
 
 use super::super::UiBlend;
-use super::{SAMPLES, STENCIL_FORMAT, UI_FORMAT, UiShaders};
+use super::{STENCIL_FORMAT, UI_FORMAT, UiShaders};
+
+pub(super) struct FillSet {
+    pub(super) content: HashMap<UiBlend, CachedRenderPipelineId>,
+    pub(super) mask_incr: CachedRenderPipelineId,
+    pub(super) mask_decr: CachedRenderPipelineId,
+    pub(super) scene_in: CachedRenderPipelineId,
+}
 
 #[derive(Resource)]
 pub(super) struct UiPipelines {
     pub(super) fill_layout: BindGroupLayoutDescriptor,
     pub(super) paint_layout: BindGroupLayoutDescriptor,
     pub(super) full_layout: BindGroupLayoutDescriptor,
-    pub(super) content: HashMap<UiBlend, CachedRenderPipelineId>,
-    pub(super) mask_incr: CachedRenderPipelineId,
-    pub(super) mask_decr: CachedRenderPipelineId,
-    pub(super) scene_in: CachedRenderPipelineId,
+    sets: Vec<(u32, FillSet)>,
     pub(super) result_out: HashMap<TextureFormat, CachedRenderPipelineId>,
     pub(super) linear: Sampler,
     pub(super) nearest: Sampler,
@@ -32,12 +36,26 @@ pub(super) struct UiPipelines {
 
 pub(super) struct HookedFills {
     variant: (Handle<Shader>, Vec<ShaderDefVal>),
+    pub(super) samples: u32,
     pub(super) pipelines: HashMap<UiBlend, CachedRenderPipelineId>,
 }
 
 impl UiPipelines {
-    pub(super) fn follow_hook(&mut self, cache: &PipelineCache, variant: Option<(Handle<Shader>, Vec<ShaderDefVal>)>) {
-        if self.hooked.as_ref().map(|h| &h.variant) == variant.as_ref() {
+    pub(super) fn set(&self, samples: u32) -> Option<&FillSet> {
+        self.sets.iter().find(|(n, _)| *n == samples).map(|(_, set)| set)
+    }
+
+    pub(super) fn effective_samples(&self, requested: u32) -> u32 {
+        self.sets.iter().map(|(n, _)| *n).filter(|&n| n <= requested).max().unwrap_or(1)
+    }
+
+    pub(super) fn follow_hook(
+        &mut self,
+        cache: &PipelineCache,
+        variant: Option<(Handle<Shader>, Vec<ShaderDefVal>)>,
+        samples: u32,
+    ) {
+        if self.hooked.as_ref().map(|h| (&h.variant, h.samples)) == variant.as_ref().map(|v| (v, samples)) {
             return;
         }
         self.hooked = variant.map(|(shader, defs)| {
@@ -49,6 +67,7 @@ impl UiPipelines {
                     let id = cache.queue_render_pipeline(fill_descriptor(
                         format!("ssx_ui_fill_hooked_{b:?}"),
                         (&self.fill_layout, &self.paint_layout),
+                        samples,
                         vertex.clone(),
                         FragmentState {
                             shader: shader.clone(),
@@ -66,7 +85,7 @@ impl UiPipelines {
                     (b, id)
                 })
                 .collect();
-            HookedFills { variant: (shader, defs), pipelines: ids }
+            HookedFills { variant: (shader, defs), samples, pipelines: ids }
         });
     }
 }
@@ -74,11 +93,12 @@ impl UiPipelines {
 fn fill_descriptor(
     label: String,
     (fill_layout, paint_layout): (&BindGroupLayoutDescriptor, &BindGroupLayoutDescriptor),
+    samples: u32,
     vertex: VertexState,
     fragment: FragmentState,
     depth: Option<DepthStencilState>,
 ) -> RenderPipelineDescriptor {
-    let multisample = MultisampleState { count: SAMPLES, mask: !0, alpha_to_coverage_enabled: false };
+    let multisample = MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: false };
     RenderPipelineDescriptor {
         label: Some(label.into()),
         layout: vec![fill_layout.clone(), paint_layout.clone()],
@@ -124,6 +144,7 @@ fn stencil(compare: CompareFunction, pass_op: StencilOperation, write: bool) -> 
 pub(super) fn init_pipelines(
     mut commands: Commands,
     device: Res<RenderDevice>,
+    adapter: Res<RenderAdapter>,
     shaders: Res<UiShaders>,
     cache: Res<PipelineCache>,
 ) {
@@ -155,57 +176,84 @@ pub(super) fn init_pipelines(
             .to_vec(),
         constants: Vec::new(),
     };
-    let multisample = MultisampleState { count: SAMPLES, mask: !0, alpha_to_coverage_enabled: false };
-    let fill = |label: String,
-                entry: &'static str,
-                blend: Option<BlendState>,
-                writes: ColorWrites,
-                depth: Option<DepthStencilState>| {
-        cache.queue_render_pipeline(fill_descriptor(
-            label,
-            (&fill_layout, &paint_layout),
-            vertex.clone(),
-            FragmentState {
-                shader: shaders.fill.clone(),
-                entry_point: Some(entry.into()),
-                targets: vec![Some(ColorTargetState { format: UI_FORMAT, blend, write_mask: writes })],
-                ..default()
-            },
-            depth,
-        ))
+    let supported = |n: u32| {
+        n == 1
+            || [UI_FORMAT, STENCIL_FORMAT]
+                .into_iter()
+                .all(|f| adapter.get_texture_format_features(f).flags.sample_count_supported(n))
     };
-    let content = UiBlend::ALL
-        .iter()
-        .map(|&b| {
-            let depth = Some(stencil(CompareFunction::Equal, StencilOperation::Keep, false));
-            (b, fill(format!("ssx_ui_fill_{b:?}"), "fs", Some(blend_state(b)), ColorWrites::ALL, depth))
+    let sets: Vec<(u32, FillSet)> = [1, 2, 4]
+        .into_iter()
+        .filter(|&n| supported(n))
+        .map(|samples| {
+            let multisample = MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: false };
+            let fill = |label: String,
+                        entry: &'static str,
+                        blend: Option<BlendState>,
+                        writes: ColorWrites,
+                        depth: Option<DepthStencilState>| {
+                cache.queue_render_pipeline(fill_descriptor(
+                    label,
+                    (&fill_layout, &paint_layout),
+                    samples,
+                    vertex.clone(),
+                    FragmentState {
+                        shader: shaders.fill.clone(),
+                        entry_point: Some(entry.into()),
+                        targets: vec![Some(ColorTargetState { format: UI_FORMAT, blend, write_mask: writes })],
+                        ..default()
+                    },
+                    depth,
+                ))
+            };
+            let content = UiBlend::ALL
+                .iter()
+                .map(|&b| {
+                    let depth = Some(stencil(CompareFunction::Equal, StencilOperation::Keep, false));
+                    (
+                        b,
+                        fill(
+                            format!("ssx_ui_fill_{b:?}_{samples}"),
+                            "fs",
+                            Some(blend_state(b)),
+                            ColorWrites::ALL,
+                            depth,
+                        ),
+                    )
+                })
+                .collect();
+            let mask = |label: &str, op| {
+                let depth = Some(stencil(CompareFunction::Equal, op, true));
+                fill(format!("{label}_{samples}"), "fs_mask", None, ColorWrites::empty(), depth)
+            };
+            let mask_incr = mask("ssx_ui_mask_incr", StencilOperation::IncrementClamp);
+            let mask_decr = mask("ssx_ui_mask_decr", StencilOperation::DecrementClamp);
+            let scene_in = cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some(format!("ssx_ui_scene_in_{samples}").into()),
+                layout: vec![full_layout.clone()],
+                vertex: VertexState {
+                    shader: shaders.post.clone(),
+                    shader_defs: Vec::new(),
+                    entry_point: Some("vs_full".into()),
+                    buffers: Vec::new(),
+                    constants: Vec::new(),
+                },
+                fragment: Some(FragmentState {
+                    shader: shaders.post.clone(),
+                    entry_point: Some("fs_scene_in".into()),
+                    targets: vec![Some(ColorTargetState {
+                        format: UI_FORMAT,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    ..default()
+                }),
+                multisample,
+                ..default()
+            });
+            (samples, FillSet { content, mask_incr, mask_decr, scene_in })
         })
         .collect();
-    let mask = |label: &str, op| {
-        let depth = Some(stencil(CompareFunction::Equal, op, true));
-        fill(label.into(), "fs_mask", None, ColorWrites::empty(), depth)
-    };
-    let mask_incr = mask("ssx_ui_mask_incr", StencilOperation::IncrementClamp);
-    let mask_decr = mask("ssx_ui_mask_decr", StencilOperation::DecrementClamp);
-    let scene_in = cache.queue_render_pipeline(RenderPipelineDescriptor {
-        label: Some("ssx_ui_scene_in".into()),
-        layout: vec![full_layout.clone()],
-        vertex: VertexState {
-            shader: shaders.post.clone(),
-            shader_defs: Vec::new(),
-            entry_point: Some("vs_full".into()),
-            buffers: Vec::new(),
-            constants: Vec::new(),
-        },
-        fragment: Some(FragmentState {
-            shader: shaders.post.clone(),
-            entry_point: Some("fs_scene_in".into()),
-            targets: vec![Some(ColorTargetState { format: UI_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
-            ..default()
-        }),
-        multisample,
-        ..default()
-    });
     let sampler_desc = |filter: FilterMode| SamplerDescriptor {
         label: Some("ssx_ui_sampler"),
         address_mode_u: AddressMode::ClampToEdge,
@@ -222,10 +270,7 @@ pub(super) fn init_pipelines(
         fill_layout,
         paint_layout,
         full_layout,
-        content,
-        mask_incr,
-        mask_decr,
-        scene_in,
+        sets,
         result_out,
         linear: device.create_sampler(&sampler_desc(FilterMode::Linear)),
         nearest: device.create_sampler(&sampler_desc(FilterMode::Nearest)),

@@ -5,7 +5,7 @@ use serde_json::{Map, Value as Json};
 use ssx_assets::display::{DisplaySettings, WindowMode};
 use ssx_assets::port_options::{
     BootMovie, Fps, FrameLimit, GraphicsLevers, GraphicsPreset, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
-    ShadowQuality, ViewDistance,
+    ShadowQuality, UiAntiAliasing, ViewDistance,
 };
 
 use crate::game::loc::Localization;
@@ -60,6 +60,11 @@ const SHADOWS: [(ShadowQuality, &str); 3] = [
     (ShadowQuality::Medium, "TXT_AVA_OPT_SHADOWS_MEDIUM"),
     (ShadowQuality::Low, "TXT_AVA_OPT_SHADOWS_LOW"),
 ];
+const UI_ANTI_ALIASINGS: [(UiAntiAliasing, &str); 3] = [
+    (UiAntiAliasing::Off, "TXT_OFF"),
+    (UiAntiAliasing::X2, "TXT_AVA_OPT_UI_AA_2X"),
+    (UiAntiAliasing::X4, "TXT_AVA_OPT_UI_AA_4X"),
+];
 const MUSICS: [(Music, &str, &str); 4] = [
     (Music::Auto, "Auto", "TXT_AVA_OPT_MUSIC_AUTO"),
     (Music::DeadlyDescent, "DeadlyDescent", "TXT_AVA_OPT_MUSIC_DEADLY_DESCENT"),
@@ -80,6 +85,7 @@ pub struct PortSettings {
     pub shadow_quality: ShadowQuality,
     pub bloom: bool,
     pub fxaa: bool,
+    pub ui_anti_aliasing: UiAntiAliasing,
     pub particles: bool,
     pub snow_tracks: bool,
     pub local_lights: bool,
@@ -120,6 +126,7 @@ impl Default for PortSettings {
             shadow_quality: ShadowQuality::Original,
             bloom: true,
             fxaa: true,
+            ui_anti_aliasing: UiAntiAliasing::Off,
             particles: true,
             snow_tracks: true,
             local_lights: true,
@@ -203,6 +210,12 @@ impl PortSettings {
             match x.as_str().and_then(ShadowQuality::from_name) {
                 Some(v) => s.shadow_quality = v,
                 None => bad(ShadowQuality::MEMBER),
+            }
+        }
+        if let Some(x) = m.get(UiAntiAliasing::MEMBER) {
+            match x.as_str().and_then(UiAntiAliasing::from_name) {
+                Some(v) => s.ui_anti_aliasing = v,
+                None => bad(UiAntiAliasing::MEMBER),
             }
         }
         if let Some(x) = m.get("music") {
@@ -290,6 +303,7 @@ impl PortSettings {
         }
         m.insert(ResolutionScale::MEMBER.into(), Json::String(self.resolution_scale.name().into()));
         m.insert(ShadowQuality::MEMBER.into(), Json::String(self.shadow_quality.name().into()));
+        m.insert(UiAntiAliasing::MEMBER.into(), Json::String(self.ui_anti_aliasing.name().into()));
         for (k, b) in [
             ("vsync", self.vsync),
             ("bloom", self.bloom),
@@ -377,6 +391,7 @@ pub enum Item {
     ShadowQuality,
     Bloom,
     Fxaa,
+    UiAntiAliasing,
     Particles,
     SnowTracks,
     LocalLights,
@@ -417,9 +432,15 @@ impl Page {
                 &[Item::WindowMode, Item::RenderResolution, Item::Vsync, Item::FrameLimit, Item::PerfOverlay]
             }
             Page::Terrain => &[Item::Subdivide],
-            Page::Graphics => {
-                &[Item::Preset, Item::ResolutionScale, Item::ViewDistance, Item::ShadowQuality, Item::Bloom, Item::Fxaa]
-            }
+            Page::Graphics => &[
+                Item::Preset,
+                Item::ResolutionScale,
+                Item::ViewDistance,
+                Item::ShadowQuality,
+                Item::Bloom,
+                Item::Fxaa,
+                Item::UiAntiAliasing,
+            ],
             Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
             Page::Movies => &[Item::RangeMovies, Item::BootMovie],
@@ -435,7 +456,7 @@ const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::Se
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 24] = [
+const ALL: [Item; 25] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -448,6 +469,7 @@ const ALL: [Item; 24] = [
     Item::ShadowQuality,
     Item::Bloom,
     Item::Fxaa,
+    Item::UiAntiAliasing,
     Item::Particles,
     Item::SnowTracks,
     Item::LocalLights,
@@ -488,6 +510,7 @@ impl Item {
             Item::ShadowQuality => "ava_opt_shadow_quality",
             Item::Bloom => "ava_opt_bloom",
             Item::Fxaa => "ava_opt_fxaa",
+            Item::UiAntiAliasing => "ava_opt_ui_anti_aliasing",
             Item::Particles => "ava_opt_particles",
             Item::SnowTracks => "ava_opt_snow_tracks",
             Item::LocalLights => "ava_opt_local_lights",
@@ -523,6 +546,7 @@ impl Item {
             Item::ShadowQuality => "TXT_AVA_OPT_SHADOW_QUALITY",
             Item::Bloom => "TXT_AVA_OPT_BLOOM",
             Item::Fxaa => "TXT_AVA_OPT_FXAA",
+            Item::UiAntiAliasing => "TXT_AVA_OPT_UI_AA",
             Item::Particles => "TXT_AVA_OPT_PARTICLES",
             Item::SnowTracks => "TXT_AVA_OPT_SNOW_TRACKS",
             Item::LocalLights => "TXT_AVA_OPT_LOCAL_LIGHTS",
@@ -584,6 +608,7 @@ impl Item {
             Item::Preset => s.set_levers(defaults.levers()),
             Item::ResolutionScale => s.resolution_scale = defaults.resolution_scale,
             Item::ShadowQuality => s.shadow_quality = defaults.shadow_quality,
+            Item::UiAntiAliasing => s.ui_anti_aliasing = defaults.ui_anti_aliasing,
             Item::Music => s.music = defaults.music,
             Item::MusicVolume => s.music_volume = defaults.music_volume,
             Item::SfxVolume => s.sfx_volume = defaults.sfx_volume,
@@ -637,6 +662,9 @@ impl Item {
             },
             Item::ResolutionScale => loc.text(SCALES.iter().find(|x| x.0 == s.resolution_scale).map_or("", |x| x.1)),
             Item::ShadowQuality => loc.text(SHADOWS.iter().find(|x| x.0 == s.shadow_quality).map_or("", |x| x.1)),
+            Item::UiAntiAliasing => {
+                loc.text(UI_ANTI_ALIASINGS.iter().find(|x| x.0 == s.ui_anti_aliasing).map_or("", |x| x.1))
+            }
             Item::Music => loc.text(MUSICS.iter().find(|x| x.0 == s.music).map_or("", |x| x.2)),
             Item::MusicVolume => volume_step(s.music_volume).to_string(),
             Item::SfxVolume => volume_step(s.sfx_volume).to_string(),
@@ -712,6 +740,10 @@ impl Item {
             }
             Item::ShadowQuality => {
                 s.shadow_quality = wrap(&ShadowQuality::ALL, s.shadow_quality, next);
+                true
+            }
+            Item::UiAntiAliasing => {
+                s.ui_anti_aliasing = wrap(&UiAntiAliasing::ALL, s.ui_anti_aliasing, next);
                 true
             }
             Item::Music => {
