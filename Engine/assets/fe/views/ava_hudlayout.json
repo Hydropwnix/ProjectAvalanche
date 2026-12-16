@@ -1,0 +1,130 @@
+{
+  "format": 1,
+  "view": "ava_hudlayout",
+  "layer": "activityfeed",
+  "also": [
+    {
+      "view": "ava_hudlayout_pause",
+      "layer": "screen"
+    }
+  ],
+  "stage": [
+    1280,
+    720
+  ],
+  "frame_rate": 30,
+  "imports": [],
+  "symbols": [
+    {
+      "name": "AvaHudLayout",
+      "export": true,
+      "children": [
+        {
+          "instance": "mcInput",
+          "alpha": 0,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#000000"
+          }
+        }
+      ]
+    }
+  ],
+  "view_symbol": {
+    "symbol": "AvaHudLayout"
+  },
+  "logic": {
+    "base": "activity_feed_view",
+    "input_priority": "medium",
+    "consume_unmapped": true,
+    "data": [],
+    "inputs": [
+      {
+        "key": "LEFT_BUMPER",
+        "action": "A_AvaHudSelect",
+        "param": -1
+      },
+      {
+        "key": "RIGHT_BUMPER",
+        "action": "A_AvaHudSelect",
+        "param": 1
+      },
+      {
+        "key": "DPAD_LEFT",
+        "action": "A_AvaHudMoveX",
+        "param": -1
+      },
+      {
+        "key": "LAS_LEFT",
+        "action": "A_AvaHudMoveX",
+        "param": -1
+      },
+      {
+        "key": "DPAD_RIGHT",
+        "action": "A_AvaHudMoveX",
+        "param": 1
+      },
+      {
+        "key": "LAS_RIGHT",
+        "action": "A_AvaHudMoveX",
+        "param": 1
+      },
+      {
+        "key": "DPAD_UP",
+        "action": "A_AvaHudMoveY",
+        "param": -1
+      },
+      {
+        "key": "LAS_UP",
+        "action": "A_AvaHudMoveY",
+        "param": -1
+      },
+      {
+        "key": "DPAD_DOWN",
+        "action": "A_AvaHudMoveY",
+        "param": 1
+      },
+      {
+        "key": "LAS_DOWN",
+        "action": "A_AvaHudMoveY",
+        "param": 1
+      },
+      {
+        "key": "LEFT_TRIGGER",
+        "action": "A_AvaHudOpacity",
+        "param": -1
+      },
+      {
+        "key": "RIGHT_TRIGGER",
+        "action": "A_AvaHudOpacity",
+        "param": 1
+      },
+      {
+        "key": "ADVANCE",
+        "action": "A_AvaHudMode"
+      },
+      {
+        "key": "DIGITAL_FOUR",
+        "action": "A_AvaHudReset"
+      },
+      {
+        "key": "DIGITAL_THREE",
+        "action": "A_AvaHudResetAll"
+      },
+      {
+        "key": "RAS",
+        "action": "A_AvaHudStep"
+      },
+      {
+        "key": "START",
+        "action": "A_AvaHudSave"
+      },
+      {
+        "key": "BACK",
+        "action": "A_AvaHudBack",
+        "sound": "menu_back"
+      }
+    ]
+  }
+}

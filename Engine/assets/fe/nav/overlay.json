@@ -144,6 +144,10 @@
             "targets": ["AvaOptionsCalibration"]
           },
           {
+            "event": "go_to_ava_hud_layout",
+            "targets": ["AvaHudLayout"]
+          },
+          {
             "event": "ava_options_close",
             "targets": ["ActivityFeedClosed"],
             "actions": [
@@ -442,6 +446,60 @@
       }
     },
     {
+      "parent": "ActivityFeed",
+      "state": {
+        "name": "AvaHudLayout",
+        "onEnter": [
+          ["loadView", ["hud"]],
+          ["loadView", ["hud_hudmeters"]],
+          ["loadView", ["hud_boostnotification"]],
+          ["loadView", ["hud_dynamicleaderboard"]],
+          ["showHUD", []],
+          ["loadView", ["avahudlayout"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avahudlayout"]],
+          ["hideHUD", []],
+          ["unloadView", ["hud_dynamicleaderboard"]],
+          ["unloadView", ["hud_boostnotification"]],
+          ["unloadView", ["hud_hudmeters"]],
+          ["unloadView", ["hud"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_layout_close",
+            "targets": ["AvaOptions"]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "HUDLoaded",
+      "state": {
+        "name": "AvaHudLayoutPause",
+        "onEnter": [
+          ["showHUD", []],
+          ["loadView", ["hud_hudmeters"]],
+          ["loadView", ["hud_boostnotification"]],
+          ["loadView", ["hud_dynamicleaderboard"]],
+          ["loadView", ["avahudlayoutpause"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avahudlayoutpause"]],
+          ["unloadView", ["hud_dynamicleaderboard"]],
+          ["unloadView", ["hud_boostnotification"]],
+          ["unloadView", ["hud_hudmeters"]],
+          ["hideHUD", []]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_layout_close_pause",
+            "targets": ["InGameSettingsMenu"]
+          }
+        ]
+      }
+    },
+    {
       "parent": "HUDLoaded",
       "state": {
         "name": "AvaModMenuPause",
@@ -574,6 +632,13 @@
       "transition": {
         "event": "go_to_ava_mods_pause",
         "targets": ["AvaModMenuPause"]
+      }
+    },
+    {
+      "state": "InGameSettingsMenu",
+      "transition": {
+        "event": "go_to_ava_hud_layout_pause",
+        "targets": ["AvaHudLayoutPause"]
       }
     },
     {

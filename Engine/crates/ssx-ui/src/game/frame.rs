@@ -189,6 +189,7 @@ impl GameUi {
                 }
             }
             self.hud.hint.update(&mut cx, &mut env, dt, self.fe.as_ref().map(|f| &f.hints.records));
+            fe::ava::hud_layout::place(self.fe.as_mut(), &self.hud, &mut cx);
             if let Some(fe) = self.fe.as_mut() {
                 let mut fenv = fe::FeEnv {
                     values: &mut self.values,

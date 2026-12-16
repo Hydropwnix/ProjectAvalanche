@@ -208,8 +208,15 @@ impl Renderer {
             inst.blend
         };
         let matrix = wide_leaderboard(lib, player, inst).unwrap_or(inst.matrix);
+        let (matrix, cxform) = match player.hud_placements.get(&id) {
+            Some(&[dx, dy, alpha, scale, px, py]) => (
+                hud_placed(player, inst, matrix, [dx, dy, scale, px, py]),
+                inst.cxform.concat(&Cxform { mult: [1.0, 1.0, 1.0, alpha], add: [0.0; 4] }),
+            ),
+            None => (matrix, inst.cxform),
+        };
         let here =
-            Inherited { xf: inh.xf.mul(&matrix), cx: inh.cx.concat(&inst.cxform), blend, mask: inh.mask, slice: None };
+            Inherited { xf: inh.xf.mul(&matrix), cx: inh.cx.concat(&cxform), blend, mask: inh.mask, slice: None };
         match &inst.kind {
             InstanceKind::Sprite(s) => {
                 // TODO(guess): the nine regions' mapping is Flash's model; settle: the consumer of the key data 0x82687D48 fills (kept at the mesh's +0x34, 0x82688BE8 → 0x82687250).
@@ -758,6 +765,19 @@ fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<M
     let dx = extra * 20.0;
     let m = inst.matrix;
     Some(Mat2d { tx: m.tx + up.d * dx / det, ty: m.ty - up.b * dx / det, ..m })
+}
+
+// PORT(choice): a HUD part the player moved or sized (the HUD layout, issue 154) is drawn sized by their size about
+// its box's centre and moved by their offset, both in stage pixels whatever its parents' transforms, and faded by
+// their opacity; the console's HUD has fixed places and sizes.
+fn hud_placed(player: &Player, inst: &Instance, m: Mat2d, [dx, dy, scale, px, py]: [f32; 5]) -> Mat2d {
+    let Some(up) = parent_to_root(player, inst) else { return m };
+    let Some(down) = up.inverse() else { return m };
+    let (px, py) = (px * 20.0, py * 20.0);
+    let at = Mat2d::translate(px + dx * 20.0, py + dy * 20.0)
+        .mul(&Mat2d::scale(scale, scale))
+        .mul(&Mat2d::translate(-px, -py));
+    down.mul(&at).mul(&up).mul(&m)
 }
 
 fn is_side_dimmer(lib: &Library, player: &Player, inst: &Instance) -> bool {

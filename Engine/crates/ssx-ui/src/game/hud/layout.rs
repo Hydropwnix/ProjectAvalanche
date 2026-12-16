@@ -1,0 +1,225 @@
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value as Json};
+
+use crate::avm1::Ctx;
+use crate::display::InstanceId;
+use crate::geom::RectF;
+
+pub const MEMBER: &str = "hud_layout";
+pub const GRID: f32 = 8.0;
+pub const STAGE: (f32, f32) = (1280.0, 720.0);
+pub const OPACITY_STEP: u8 = 5;
+pub const SIZE_STEP: u16 = 5;
+pub const SIZES: (u16, u16) = (50, 200);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Element {
+    pub id: &'static str,
+    pub binding: &'static str,
+    pub label: &'static str,
+}
+
+const fn el(id: &'static str, binding: &'static str, label: &'static str) -> Element {
+    Element { id, binding, label }
+}
+
+// PORT(choice): the HUD's layout (issue 154): each of these clips, the root the port's HUD binds for one of the HUD's
+// parts, is drawn moved by the player's offset, sized by their size about its box's centre and faded by their
+// opacity; the console's HUD has fixed places and sizes and no opacity setting.
+pub const ELEMENTS: [Element; 13] = [
+    el("frame", "db_hud_frame", "TXT_AVA_HUD_FRAME"),
+    el("time", "db_hud_time_panel", "TXT_AVA_HUD_TIME"),
+    el("score", "db_hud_scoring_component", "TXT_AVA_HUD_SCORE"),
+    el("trick", "db_hud_trick_combo", "TXT_AVA_HUD_TRICK"),
+    el("grab", "db_hud_trick_grabindicator", "TXT_AVA_HUD_GRAB"),
+    el("wingsuit", "db_hud_trick_wingsuit_timer", "TXT_AVA_HUD_WINGSUIT"),
+    el("rewind", "db_hud_rewindindicator", "TXT_AVA_HUD_REWIND"),
+    el("meters", "db_hud_meters", "TXT_AVA_HUD_METERS"),
+    el("boost", "db_hud_boostnotification", "TXT_AVA_HUD_BOOST"),
+    el("leaderboard", "db_hud_dynamic_leaderboard", "TXT_AVA_HUD_LEADERBOARD"),
+    el("finish", "db_hud_finishmessage_container", "TXT_AVA_HUD_FINISH"),
+    el("hint", "db_hud_hint_container", "TXT_AVA_HUD_HINT"),
+    el("nis", "db_hud_nisprompt_container", "TXT_AVA_HUD_NIS"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub x: f32,
+    pub y: f32,
+    pub opacity: u8,
+    pub size: u16,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Placement { x: 0.0, y: 0.0, opacity: 100, size: 100 }
+    }
+}
+
+impl Placement {
+    pub fn is_default(&self) -> bool {
+        *self == Placement::default()
+    }
+
+    pub fn alpha(&self) -> f32 {
+        f32::from(self.opacity.min(100)) / 100.0
+    }
+
+    pub fn scale(&self) -> f32 {
+        f32::from(self.size.clamp(SIZES.0, SIZES.1)) / 100.0
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HudLayout {
+    placed: BTreeMap<String, Placement>,
+}
+
+fn clamp_offset(v: f32, span: f32) -> f32 {
+    if v.is_finite() { v.clamp(-span, span) } else { 0.0 }
+}
+
+impl HudLayout {
+    pub fn get(&self, id: &str) -> Placement {
+        self.placed.get(id).copied().unwrap_or_default()
+    }
+
+    pub fn set(&mut self, id: &str, p: Placement) {
+        let p = Placement {
+            x: clamp_offset(p.x, STAGE.0),
+            y: clamp_offset(p.y, STAGE.1),
+            opacity: p.opacity.min(100),
+            size: p.size.clamp(SIZES.0, SIZES.1),
+        };
+        if p.is_default() {
+            self.placed.remove(id);
+        } else {
+            self.placed.insert(id.to_string(), p);
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.placed.is_empty()
+    }
+
+    pub fn from_json(v: Option<&Json>, problems: &mut Vec<String>) -> HudLayout {
+        let mut out = HudLayout::default();
+        let Some(v) = v else { return out };
+        let Some(m) = v.as_object() else {
+            problems.push(format!("settings.json: `{MEMBER}` is not an object"));
+            return out;
+        };
+        for (id, p) in m {
+            if !ELEMENTS.iter().any(|e| e.id == id) {
+                problems.push(format!("settings.json: `{MEMBER}` names no HUD part `{id}`"));
+                continue;
+            }
+            let num = |k: &str| p.get(k).and_then(Json::as_f64).filter(|f| f.is_finite());
+            let (Some(x), Some(y), Some(opacity)) = (num("x"), num("y"), num("opacity")) else {
+                problems.push(format!("settings.json: `{MEMBER}.{id}` needs the numbers x, y and opacity"));
+                continue;
+            };
+            let size = match p.get("size") {
+                None => 100.0,
+                Some(v) => match v.as_f64().filter(|f| f.is_finite()) {
+                    Some(f) => f,
+                    None => {
+                        problems.push(format!("settings.json: `{MEMBER}.{id}.size` is not a number"));
+                        100.0
+                    }
+                },
+            };
+            let size = size.clamp(f64::from(SIZES.0), f64::from(SIZES.1)).round() as u16;
+            let opacity = opacity.clamp(0.0, 100.0).round() as u8;
+            out.set(id, Placement { x: x as f32, y: y as f32, opacity, size });
+        }
+        out
+    }
+
+    pub fn to_json(&self) -> Json {
+        let mut m = Map::new();
+        for (id, p) in &self.placed {
+            let mut o = Map::new();
+            o.insert("x".into(), Json::from(f64::from(p.x)));
+            o.insert("y".into(), Json::from(f64::from(p.y)));
+            o.insert("opacity".into(), Json::from(p.opacity));
+            o.insert("size".into(), Json::from(p.size));
+            m.insert(id.clone(), Json::Object(o));
+        }
+        Json::Object(m)
+    }
+}
+
+pub fn snap(v: f32) -> f32 {
+    (v / GRID).round() * GRID
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub element: usize,
+    pub instance: InstanceId,
+    pub rect: Option<RectF>,
+    pub visible: bool,
+}
+
+pub fn find(cx: &mut Ctx, bound: &[(String, String)]) -> Vec<Shown> {
+    let mut out = Vec::new();
+    for (k, e) in ELEMENTS.iter().enumerate() {
+        let Some((_, path)) = bound.iter().find(|(n, _)| n == e.binding) else { continue };
+        let mut clip = crate::game::clip::Clip::bind(cx, path);
+        let Some(instance) = clip.instance(cx) else { continue };
+        let drawn = crate::display::hit::drawn_bounds(cx.player, cx.lib, instance);
+        let visible = !drawn.is_empty() && cx.player.get(instance).is_some_and(|i| i.visible);
+        let local = if visible { drawn } else { crate::display::hit::layout_bounds(cx.player, cx.lib, instance) };
+        let rect =
+            (!local.is_empty() && [local.x0, local.y0, local.x1, local.y1].iter().all(|v| v.is_finite())).then(|| {
+                let world = local.transform(&cx.player.world_matrix(instance));
+                RectF::new(world.x0 / 20.0, world.y0 / 20.0, world.x1 / 20.0, world.y1 / 20.0)
+            });
+        out.push(Shown { element: k, instance, rect, visible });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layout_keeps_only_moved_or_faded_parts_and_reads_back() {
+        let mut l = HudLayout::default();
+        l.set("time", Placement { x: 16.0, y: -8.0, opacity: 60, size: 120 });
+        l.set("score", Placement::default());
+        assert_eq!(l.to_json(), serde_json::json!({"time": {"x": 16.0, "y": -8.0, "opacity": 60, "size": 120}}));
+        let mut problems = Vec::new();
+        let back = HudLayout::from_json(Some(&l.to_json()), &mut problems);
+        assert_eq!(back, l);
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn a_bad_entry_is_told_and_left_out() {
+        let mut problems = Vec::new();
+        let v = serde_json::json!({"nope": {"x": 1, "y": 1, "opacity": 1}, "time": {"x": "a"}, "score": {"x": 1e9, "y": 0, "opacity": 250}});
+        let l = HudLayout::from_json(Some(&v), &mut problems);
+        assert_eq!(problems.len(), 2);
+        assert_eq!(l.get("score"), Placement { x: STAGE.0, y: 0.0, opacity: 100, size: 100 });
+        assert_eq!(l.get("time"), Placement::default());
+    }
+
+    #[test]
+    fn offsets_snap_to_the_grid() {
+        assert_eq!(snap(11.0), 8.0);
+        assert_eq!(snap(13.0), 16.0);
+        assert_eq!(snap(-3.0), 0.0);
+    }
+
+    #[test]
+    fn every_part_binds_a_name_the_hud_binds() {
+        let names = super::super::HudProvider::default().binding_names();
+        for e in ELEMENTS {
+            assert!(names.contains(&e.binding), "{}", e.binding);
+        }
+    }
+}

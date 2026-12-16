@@ -3,6 +3,7 @@ pub mod boost;
 pub mod dynlb;
 pub mod finish;
 pub mod hint;
+pub mod layout;
 pub mod meters;
 pub mod nis;
 pub mod results;
@@ -190,6 +191,10 @@ pub struct HudProvider {
 }
 
 impl HudProvider {
+    pub fn bound(&self) -> &[(String, String)] {
+        &self.bound_at
+    }
+
     pub fn release(&mut self, provider: &str) -> bool {
         let names: Vec<&'static str> = match provider {
             "hud" => self.own_bindings(),

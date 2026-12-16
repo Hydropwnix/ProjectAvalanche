@@ -92,6 +92,7 @@ pub struct PortSettings {
     pub range_movies: RangeMovies,
     pub boot_movie: BootMovie,
     pub menu_focus: MenuFocus,
+    pub hud_layout: crate::game::hud::layout::HudLayout,
     #[cfg(feature = "net")]
     pub player_name: Option<String>,
     #[cfg(feature = "net")]
@@ -132,6 +133,7 @@ impl Default for PortSettings {
             range_movies: RangeMovies::EveryTime,
             boot_movie: BootMovie::EveryStart,
             menu_focus: MenuFocus::FirstItem,
+            hud_layout: Default::default(),
             #[cfg(feature = "net")]
             player_name: None,
             #[cfg(feature = "net")]
@@ -261,6 +263,8 @@ impl PortSettings {
                 }
             }
         }
+        s.hud_layout =
+            crate::game::hud::layout::HudLayout::from_json(m.get(crate::game::hud::layout::MEMBER), &mut problems);
         #[cfg(feature = "net")]
         if let Some(x) = m.get("player_name") {
             match x.as_str().map(ssx_net_proto::name::player_name) {
@@ -284,6 +288,9 @@ impl PortSettings {
         m.insert(BootMovie::MEMBER.into(), Json::String(self.boot_movie.name().into()));
         m.insert(MenuFocus::MEMBER.into(), Json::String(self.menu_focus.name().into()));
         m.insert(PerfOverlay::MEMBER.into(), Json::String(self.perf_overlay.name().into()));
+        if !self.hud_layout.is_default() {
+            m.insert(crate::game::hud::layout::MEMBER.into(), self.hud_layout.to_json());
+        }
         m.insert(FrameLimit::MEMBER.into(), self.frame_limit.to_json());
         if let Some(c) = self.frame_limit_custom {
             m.insert(FrameLimit::CUSTOM_MEMBER.into(), Json::from(c.get()));

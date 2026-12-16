@@ -26,6 +26,7 @@ pub const BROKEN_POPUP: &str = "ava_settings_broken";
 pub enum Category {
     Game(i32),
     Port(Page),
+    Hud,
     #[cfg(feature = "net")]
     PlayerName,
 }
@@ -51,7 +52,7 @@ impl GraphicsRequest {
     }
 }
 
-const BASE_CATEGORIES: [(Category, &str); 10] = [
+const BASE_CATEGORIES: [(Category, &str); 11] = [
     (Category::Game(1), "TXT_GAMEPLAY_SETTINGS"),
     (Category::Game(2), "TXT_AUDIO_SETTINGS"),
     (Category::Game(3), "TXT_VIDEO_CALIBRATION"),
@@ -62,6 +63,9 @@ const BASE_CATEGORIES: [(Category, &str); 10] = [
     (Category::Port(Page::Sound), "TXT_AVA_OPTIONS_SOUND"),
     (Category::Port(Page::Movies), "TXT_AVA_OPTIONS_MOVIES"),
     (Category::Port(Page::Menus), "TXT_AVA_OPTIONS_MENUS"),
+    // PORT(choice): the HUD's layout (issue 154): a screen of the port's own over the HUD's views (`hud_layout`); the
+    // console's HUD has fixed places and no such screen.
+    (Category::Hud, "TXT_AVA_HUD"),
 ];
 
 #[cfg(not(feature = "net"))]
@@ -215,6 +219,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                     fe.ava.options.page = Some(p);
                     env.nav_events.push("go_to_ava_options_page".into());
                 }
+                Category::Hud => super::hud_layout::open(fe, env, super::hud_layout::Origin::Options),
                 #[cfg(feature = "net")]
                 Category::PlayerName => {
                     let saving = fe.ava.profile.saving().map(str::to_owned);

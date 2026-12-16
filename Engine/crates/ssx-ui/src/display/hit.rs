@@ -364,6 +364,24 @@ pub fn drawn_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
     walk(player, lib, id, crate::geom::Cxform::IDENTITY, 0)
 }
 
+pub fn layout_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
+    fn walk(player: &Player, lib: &Library, id: InstanceId, depth: u32) -> RectF {
+        let Some(inst) = player.get(id) else { return RectF::EMPTY };
+        if inst.clip_depth.is_some() || depth > 64 {
+            return RectF::EMPTY;
+        }
+        match &inst.kind {
+            InstanceKind::Sprite(s) => s.children.values().fold(RectF::EMPTY, |acc, &c| {
+                let m = player.get(c).map_or(Mat2d::IDENTITY, |i| i.matrix);
+                let b = walk(player, lib, c, depth + 1);
+                if b.is_empty() { acc } else { acc.union(&b.transform(&m)) }
+            }),
+            _ => player.local_bounds(lib, id),
+        }
+    }
+    walk(player, lib, id, 0)
+}
+
 pub fn text_char_at(player: &Player, id: InstanceId, stage: (f32, f32)) -> Option<u32> {
     let p = player.to_local(id, stage)?;
     let t = player.get(id)?.text()?;

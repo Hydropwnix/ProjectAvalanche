@@ -81,6 +81,13 @@ pub const FILES: &[(&str, &str)] = port_files![
     // value column of 336 whose focused row shows ‹ › and steps with left / right as the disc's settings rows do; the
     // console has no mods and no such screen.
     "views/ava_modmenu.json",
+    // PORT(choice): the HUD's layout (issue 154) is a screen of the port's own over the HUD's views: no frame, only
+    // the inputs; its grid, boxes and opacity sliders are drawn by the host (`fe::ava::hud_layout`); the console's HUD
+    // has fixed places.
+    "views/ava_hudlayout.json",
+    "viewmodels/avahudlayout.vm",
+    "viewmodels/avahudlayoutpause.vm",
+    "viewmodels/datadefinitions/avahudlayout.dd",
     "viewmodels/avamodmenu.vm",
     "viewmodels/avamodmenupause.vm",
     "viewmodels/datadefinitions/avamodmenu.dd",

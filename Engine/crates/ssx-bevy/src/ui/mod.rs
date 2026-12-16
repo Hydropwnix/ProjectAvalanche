@@ -466,19 +466,31 @@ fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHook
     drawn.0 = Some((hash, "ui".to_string()));
 }
 
+const HUD_EDITOR_FONT: &str = "DIN Mittelschrift Std";
+
 pub(crate) fn build_frame(
     time: Res<Time>,
     scene: Option<ResMut<UiScene>>,
     cameras: Query<&Camera, With<UiCamera>>,
     overlay: Option<Res<UiOverlay>>,
+    game: Option<Res<crate::shell::game_mode::GameUiRes>>,
 ) {
     let Some(mut scene) = scene else { return };
     let Some(size) = cameras.iter().find_map(|c| c.physical_viewport_size()) else { return };
-    let overlay = overlay.as_deref().filter(|o| !o.draws.is_empty()).map(|o| OverlayInput {
+    let mut overlay = overlay.as_deref().filter(|o| !o.draws.is_empty()).map(|o| OverlayInput {
         draws: o.draws.clone(),
         font: o.font.clone(),
         images: o.images.clone(),
     });
+    let editor = game.as_deref().map(|g| g.0.hud_editor_draws()).unwrap_or_default();
+    if !editor.is_empty() {
+        let o =
+            overlay.get_or_insert_with(|| OverlayInput { draws: Vec::new(), font: String::new(), images: Vec::new() });
+        if o.font.is_empty() {
+            o.font = HUD_EDITOR_FONT.to_string();
+        }
+        o.draws.extend(editor);
+    }
     let dt = time.delta_secs_f64();
     // PORT(choice): the build (the timelines' advance when playing, the render list, its flattening) runs as a task
     // of Bevy's compute pool beside the frame's later systems, and `finish_frame` joins it in `Last`, before the

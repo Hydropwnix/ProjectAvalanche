@@ -3,6 +3,7 @@ pub mod browser;
 pub mod credits;
 pub mod files;
 pub mod hub;
+pub mod hud_layout;
 pub mod keyboard;
 pub mod maps;
 pub mod mods;
@@ -33,6 +34,7 @@ pub struct Ava {
     pub maps: maps::Maps,
     pub mods: mods::Mods,
     pub photo: photo::Photo,
+    pub hud: hud_layout::HudEditor,
     #[cfg(feature = "net")]
     pub browser: browser::Browser,
     #[cfg(feature = "net")]
