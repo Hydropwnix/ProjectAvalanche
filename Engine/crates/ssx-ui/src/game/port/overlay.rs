@@ -69,7 +69,10 @@ mod tests {
             {"name": "main", "initial": {"targets": [start]}, "states": [
                 {"name": "BootFlow", "states": [{"name": "bootlogo"}]},
                 {"name": "ActivityFeedEnabled", "states": [
-                    {"name": "MainFrontEndGlobe", "states": [{"name": "FrontEndGlobe", "states": [{"name": "MenuHub"}]}]},
+                    {"name": "MainFrontEndGlobe", "states": [{"name": "FrontEndGlobe", "states": [
+                        {"name": "MenuHub"},
+                        {"name": "Equipment", "initial": {"targets": ["EquipmentUser"]}, "states": [{"name": "EquipmentUser"}]}
+                    ]}]},
                     {"name": "MainActivityFeed", "states": [{"name": "ActivityFeed", "states": [{"name": "ActivityFeedClosed"}]}]}
                 ]},
                 {"name": "EquipmentLoading"},
@@ -110,6 +113,26 @@ mod tests {
             assert!(nav.is_active("AvaMaps") && nav.is_active("FrontEndGlobe"), "from {start}");
             assert!(!nav.is_active("Gameplay") && !nav.is_active("EquipmentLoading"), "from {start}");
         }
+    }
+
+    #[test]
+    fn the_maps_page_goes_to_the_equipment_screen_and_back() {
+        let text = super::super::read_text(
+            &super::super::files::PortFiles,
+            &format!("{}nav/overlay.json", super::super::ROOT),
+        )
+        .unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        let mut nav = crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape("MenuHub")).unwrap()).unwrap();
+        settle(&mut nav);
+        nav.raise("go_to_ava_maps");
+        settle(&mut nav);
+        nav.raise("go_to_equipment");
+        settle(&mut nav);
+        assert!(nav.is_active("EquipmentUser") && !nav.is_active("AvaMaps"));
+        nav.raise("go_to_ava_maps");
+        settle(&mut nav);
+        assert!(nav.is_active("AvaMaps") && !nav.is_active("Equipment"));
     }
 
     #[test]

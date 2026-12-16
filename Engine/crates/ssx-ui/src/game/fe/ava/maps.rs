@@ -56,7 +56,7 @@ pub fn event_type(mode: &str) -> Option<i64> {
     ssx_content::map::Mode::parse(mode).map(|m| m.event_type() as i64)
 }
 
-pub fn ride(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) -> Result<(), String> {
+fn resolve(fe: &FrontEnd, id: &str, mode: Option<&str>) -> Result<(crate::game::fe::MapLaunch, i64), String> {
     let row = fe.ava.maps.rows.iter().find(|r| r.id == id).ok_or_else(|| format!("{id}: no such map is installed"))?;
     let info = row.entry.as_ref().map_err(Clone::clone)?;
     let m = match mode {
@@ -79,9 +79,27 @@ pub fn ride(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) ->
             fe.career.drop(e.drop).map(|d| d.track.clone()).ok_or_else(|| format!("{id}: {drop} has no track"))?
         }
     };
-    let map = crate::game::fe::MapLaunch { id: id.to_string(), title: info.title.clone(), track, mode: mode.clone() };
-    fe.note(format!("maps: ride {id} ({mode}: event type {event_type})"));
+    Ok((crate::game::fe::MapLaunch { id: id.to_string(), title: info.title.clone(), track, mode }, event_type))
+}
+
+pub fn ride(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) -> Result<(), String> {
+    let (map, event_type) = resolve(fe, id, mode)?;
+    fe.note(format!("maps: ride {id} ({}: event type {event_type})", map.mode));
     crate::game::fe::flow::launch_map(fe, env, map, event_type);
+    Ok(())
+}
+
+// PORT(choice): the Maps page's Ride opens the equipment screen first, its rider select and then the gear, as a disc
+// drop's Start does (the drop screen's select → equipment, 0x759464C1); its launch rides the map with the rider and
+// gear picked there. A map has no drop of its own, so the screen runs on none: no forced rider, no restricted gear, no
+// fee and no survival check. `ride` (the `--launch-map` test option) still launches at once on the last rider.
+pub fn choose(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) -> Result<(), String> {
+    let (map, event_type) = resolve(fe, id, mode)?;
+    fe.note(format!("maps: {id} ({}: event type {event_type}) → the equipment screen", map.mode));
+    fe.equipment.map = Some((map, event_type));
+    fe.current_drop = 0;
+    fe.equipment.drop = 0;
+    fe.go_to_screen(env, crate::game::fe::screens::id::EQUIPMENT);
     Ok(())
 }
 
@@ -234,7 +252,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             let mode =
                 row.and_then(|r| r.entry.as_ref().ok()).and_then(|i| i.modes.get(m.mode)).map(|x| x.choice.clone());
             if let Some(id) = row.map(|r| r.id.clone())
-                && let Err(why) = ride(fe, env, &id, mode.as_deref())
+                && let Err(why) = choose(fe, env, &id, mode.as_deref())
             {
                 refused(fe, &why);
             }

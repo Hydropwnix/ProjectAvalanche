@@ -146,6 +146,10 @@ pub const MAP_GAME_MODE: i64 = 2;
 
 pub fn launch_map(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, event_type: i64) {
     super::equipment::launch_loadout(fe, env, 0);
+    launch_map_equipped(fe, env, map, event_type);
+}
+
+pub fn launch_map_equipped(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, event_type: i64) {
     #[cfg(feature = "net")]
     {
         fe.ava.session.launch_notice = None;

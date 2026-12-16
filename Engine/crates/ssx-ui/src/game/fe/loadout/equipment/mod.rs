@@ -73,6 +73,7 @@ pub struct Equipment {
     pub offer_ms: i32,
     offer_shown: Option<i64>,
     pub focus: Option<(List, usize)>,
+    pub map: Option<(crate::game::fe::MapLaunch, i64)>,
 }
 
 impl Equipment {
@@ -484,7 +485,9 @@ pub fn advance(fe: &mut FrontEnd, env: &mut FeEnv) {
         env.nav_events.push("equipment_open_gear_restricted".into());
         return;
     }
-    if let Some(body) = low_survival_body(env.loc, env.values, fe.equipment.score) {
+    if fe.equipment.map.is_none()
+        && let Some(body) = low_survival_body(env.loc, env.values, fe.equipment.score)
+    {
         env.values.set_str(0x99, body);
         env.nav_events.push("go_to_low_survive_popup".into());
         return;
@@ -535,10 +538,19 @@ pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.savemgr.unlisten(crate::game::fe::savemgr::Listener::Equipment);
     save_state_reset(env);
     env.values.set_int(0x231, 0);
+    let map = fe.equipment.map.take();
     if fe.equipment.state == state::ADVANCE {
         fe.note("equipment: the save ended (0x825FAFC8): the launch");
-        let drop = fe.equipment.drop;
-        crate::game::fe::flow::launch(fe, env, drop, false);
+        match map {
+            Some((map, event_type)) => crate::game::fe::flow::launch_map_equipped(fe, env, map, event_type),
+            None => {
+                let drop = fe.equipment.drop;
+                crate::game::fe::flow::launch(fe, env, drop, false);
+            }
+        }
+    } else if map.is_some() {
+        fe.note("equipment: the save ended (0x825FAFC8): back to the Maps page");
+        env.nav_events.push(crate::game::fe::ava::maps::OPEN.into());
     } else {
         fe.note("equipment: the save ended (0x825FAFC8): back");
         crate::game::fe::globe::back_from_equipment(fe, env);

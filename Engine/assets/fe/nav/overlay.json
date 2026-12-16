@@ -553,6 +553,20 @@
       }
     },
     {
+      "state": "AvaMaps",
+      "transition": {
+        "event": "go_to_equipment",
+        "targets": ["Equipment"]
+      }
+    },
+    {
+      "state": "Equipment",
+      "transition": {
+        "event": "go_to_ava_maps",
+        "targets": ["AvaMaps"]
+      }
+    },
+    {
       "state": "ActivityFeed",
       "transition": {
         "event": "go_to_ava_credits",
