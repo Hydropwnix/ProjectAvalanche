@@ -426,8 +426,11 @@ pub const SAVED_CAMERA_TYPES: [i32; 3] = [4, 0, 5];
 pub const CAMERA_TYPE_REVERSE: i32 = 2;
 pub const SPLITS_CALLOUT_FORCE_OFF: u16 = 0x12F;
 
-pub fn store_camera_type(fe: &mut FrontEnd) {
-    let Some(t) = stored_camera_type(fe.camera_type) else { return };
+// PORT(choice): the profile takes the camera type at the press that picks it, so every later start has it: a free
+// ride's next descent, a restart, a run after a wipeout; the console stored the camera's type of the moment at the
+// pause menu's leave and the won results only, where the finish's cutscene had already put the default type back.
+pub fn store_camera_type(fe: &mut FrontEnd, picked: i32) {
+    let Some(t) = kept_camera_type(picked) else { return };
     if fe.profile.camera_type() != t {
         fe.note(format!("the camera type {t} into the profile (CTYP, 0x82399190)"));
     }
@@ -443,14 +446,13 @@ pub fn race_start_camera(fe: &mut FrontEnd, values: &mut crate::game::values::Ui
     values.set_bool(SPLITS_CALLOUT_FORCE_OFF, reverse);
 }
 
-fn stored_camera_type(camera_type: Option<i32>) -> Option<i32> {
-    camera_type.filter(|t| SAVED_CAMERA_TYPES.contains(t))
+pub fn kept_camera_type(camera_type: i32) -> Option<i32> {
+    SAVED_CAMERA_TYPES.contains(&camera_type).then_some(camera_type)
 }
 
 fn camera_restore(saved: i32, camera_type: Option<i32>) -> (Option<i32>, bool) {
     let reverse = camera_type == Some(CAMERA_TYPE_REVERSE);
-    let restore = (saved >= 0 && SAVED_CAMERA_TYPES.contains(&saved) && !reverse).then_some(saved);
-    (restore, reverse)
+    (kept_camera_type(saved).filter(|_| !reverse), reverse)
 }
 
 pub fn front_end_entered(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -751,12 +753,12 @@ mod tests {
 
     #[test]
     fn the_camera_type_is_kept_and_restored() {
-        assert_eq!(stored_camera_type(Some(5)), Some(5));
-        assert_eq!(stored_camera_type(Some(4)), Some(4));
-        assert_eq!(stored_camera_type(Some(0)), Some(0));
-        assert_eq!(stored_camera_type(Some(CAMERA_TYPE_REVERSE)), None, "a drop's reverse camera is not kept");
-        assert_eq!(stored_camera_type(Some(6)), None, "nor the tutorial's");
-        assert_eq!(stored_camera_type(None), None);
+        assert_eq!(kept_camera_type(5), Some(5));
+        assert_eq!(kept_camera_type(4), Some(4));
+        assert_eq!(kept_camera_type(0), Some(0));
+        assert_eq!(kept_camera_type(CAMERA_TYPE_REVERSE), None, "a drop's reverse camera is not kept");
+        assert_eq!(kept_camera_type(6), None, "nor the tutorial's");
+        assert_eq!(kept_camera_type(-1), None);
         assert_eq!(camera_restore(5, Some(4)), (Some(5), false), "after the hand-over's 15P intro type");
         assert_eq!(camera_restore(0, Some(4)), (Some(0), false));
         assert_eq!(camera_restore(-1, Some(4)), (None, false), "no saved type");

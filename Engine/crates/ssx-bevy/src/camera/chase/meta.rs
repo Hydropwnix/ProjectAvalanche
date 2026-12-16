@@ -167,6 +167,9 @@ impl Chase {
         let switched = m.camera_type != ty;
         let blend_type = switched || restart;
         m.fallback_type = if switched { m.camera_type } else { fallback };
+        if m.snap {
+            self.picked = Some(cycled);
+        }
         if !blend_type {
             m.type_speed_set = i.presets.type_transition_speed_set_default;
         }

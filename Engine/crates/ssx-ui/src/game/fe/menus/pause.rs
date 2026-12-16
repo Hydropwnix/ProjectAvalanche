@@ -253,7 +253,6 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
 fn save_and_leave(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("pause menu: save (FE manager +0xC0, +0xC4), its end's handler 0x825D2830 registered");
     fe.savemgr.listen(savemgr::Listener::Pause);
-    crate::game::fe::flow::store_camera_type(fe);
     savemgr::fe_manager_save(fe, env);
 }
 

@@ -396,9 +396,13 @@ impl Chase {
     }
 
     fn restore(&mut self, sn: &CamSnapshot) {
-        let live = (self.meta.camera_type, self.meta.cycle_index, self.meta.snap);
+        // PORT(choice): a rewind past a press of the camera button keeps the camera the player picked; the console
+        // restored the fallback type with the block, which put the camera back to the one before the press.
+        let live = self.meta;
         (self.shared, self.meta, self.queries) = (sn.shared, sn.meta, sn.queries);
-        (self.meta.camera_type, self.meta.cycle_index, self.meta.snap) = live;
+        (self.meta.camera_type, self.meta.cycle_index, self.meta.snap) =
+            (live.camera_type, live.cycle_index, live.snap);
+        (self.meta.gs_camera_type, self.meta.fallback_type) = (live.gs_camera_type, live.fallback_type);
         (self.ticks_since_collision, self.previous, self.camera_pos, self.target) =
             (sn.ticks_since_collision, sn.previous, sn.camera_pos, sn.target);
         self.rig = sn.pose;
@@ -468,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rewind_restore_keeps_the_excluded_camera_type() {
+    fn the_rewind_restore_keeps_the_picked_camera_type() {
         let pose = Channels {
             position: Vec3::new(-8.0, 5.0, 0.0),
             rotation: Quat::IDENTITY,
@@ -490,15 +494,15 @@ mod tests {
         back.back_press = true;
         c.meta(&back, &pose, None, 2.0);
         assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_15P, 0, true));
-        assert_eq!(c.meta.fallback_type, CAMERA_TYPE_15P);
+        assert_eq!((c.meta.fallback_type, c.picked), (CAMERA_TYPE_15P, Some(CAMERA_TYPE_15P)));
         c.shared.hinge_distance = 24.0;
         let sn = c.snapshots[5].expect("recorded");
         c.restore(&sn);
         assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_15P, 0, true), "excluded");
-        assert_eq!((c.meta.fallback_type, c.meta.camera_type_last), (CAMERA_TYPE_NORMAL, CAMERA_TYPE_NORMAL));
+        assert_eq!((c.meta.fallback_type, c.meta.camera_type_last), (CAMERA_TYPE_15P, CAMERA_TYPE_NORMAL));
         assert_eq!(c.shared.hinge_distance, 13.0);
         c.meta(&airborne_at(Vec3::ZERO), &pose, None, 2.0);
-        assert_eq!((c.meta.camera_type, c.meta.snap), (CAMERA_TYPE_NORMAL, false), "the fallback's type");
+        assert_eq!((c.meta.camera_type, c.meta.snap), (CAMERA_TYPE_15P, false), "the picked type");
     }
 
     #[test]
@@ -626,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hand_back_takes_the_snapshots_camera_type() {
+    fn the_hand_back_keeps_the_picked_camera_type() {
         use ssx_physics::{death::DeathTimerEvent, event::EventUpdate, rewind, session};
         let pose = pose_at(0.0, 0.0, 90.0).channels;
         let ty = CAMERA_TYPE_15P;
@@ -682,8 +686,8 @@ mod tests {
         let ctx = StepContext { collision: &w, steps: 1, exec: Some(exec), playback: None };
         c.update(ctx, &airborne_at(Vec3::new(0.0, 0.0, 1.0)), 2.0, None);
         assert!(!c.rewinding);
-        assert_eq!(c.graph.node, CamNode::P15, "the snapshot's type node");
-        assert_eq!((c.meta.camera_type, c.meta.fallback_type), (ty, ty), "the restored fallback");
+        assert_eq!(c.graph.node, CamNode::Far, "the picked type's node");
+        assert_eq!((c.meta.camera_type, c.meta.fallback_type), (CAMERA_TYPE_FAR, CAMERA_TYPE_FAR));
     }
 
     #[test]

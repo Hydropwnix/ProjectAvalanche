@@ -77,7 +77,7 @@ fn catch_up(
     rig: Option<&mut RiderRig>,
     clip: Option<&CameraNoise>,
     view: impl FnOnce() -> Snapshot,
-    (restore, spectate): (Option<i32>, Option<&super::SpectateTarget>),
+    (restore, kept, spectate): (Option<i32>, Option<i32>, Option<&super::SpectateTarget>),
 ) {
     if let (Some(saved), Some(c)) = (restore, camera.0.as_mut()) {
         c.restore_fallback(saved);
@@ -99,7 +99,7 @@ fn catch_up(
             }
             _ => {
                 info!("chase camera: the spectator's camera on rider {rider} at step {}", ride.steps);
-                let mut c = Chase::new(ride, &i, view(), clip);
+                let mut c = Chase::new(ride, &i, view(), clip, kept);
                 c.spectating = Some(rider);
                 camera.0 = Some(c);
             }
@@ -109,7 +109,7 @@ fn catch_up(
     if camera.0.as_ref().is_some_and(|c| c.spectating.is_some()) {
         info!("chase camera: the spectator's camera ends at step {}: the player's own", ride.steps);
         camera.0 = None;
-        return catch_up(camera, ride, rig, clip, view, (None, None));
+        return catch_up(camera, ride, rig, clip, view, (None, kept, None));
     }
     let i = inputs(ride, rig);
     if let Some((v, nis_rig, warped)) = nis_view(ride) {
@@ -121,7 +121,7 @@ fn catch_up(
                 c.view_warps = (c.view_warps.1, c.view_warps.1.wrapping_add(u32::from(warped)));
             }
             _ => {
-                let mut c = Chase::new(ride, &i, v, clip);
+                let mut c = Chase::new(ride, &i, v, clip, kept);
                 (c.prev, c.curr, c.nis, c.nis_rig) = (v, v, true, nis_rig);
                 if let Some(old) = camera.0.take().filter(|_| fresh == Some(1)) {
                     c.prev = old.curr;
@@ -143,8 +143,8 @@ fn catch_up(
     // TODO(guess): without a camera-end object the outro's `SF_Cam_Vista` takes `CameraController3PFar_Ground`; the normal 3P camera stands in (no disc drop lacks one); settle: porting the far camera graph.
     if let Some((v, nis_rig)) = camera.0.as_ref().filter(|c| c.nis).map(|c| (c.curr, c.nis_rig)) {
         camera.0 = Some(match nis_rig {
-            Some(r) => Chase::after_nis(ride, &i, r, v, clip),
-            None => Chase::new(ride, &i, v, clip),
+            Some(r) => Chase::after_nis(ride, &i, r, v, clip, kept),
+            None => Chase::new(ride, &i, v, clip, kept),
         });
         return;
     }
@@ -154,7 +154,7 @@ fn catch_up(
             let s = c.update(StepContext::of(ride), &i, ride.step().1, clip);
             (c.prev, c.curr, c.steps) = (c.curr, s, ride.steps);
         }
-        _ => camera.0 = Some(Chase::new(ride, &i, view(), clip)),
+        _ => camera.0 = Some(Chase::new(ride, &i, view(), clip, kept)),
     }
 }
 
@@ -210,18 +210,24 @@ pub(super) fn step(
     mut link: Option<ResMut<crate::shell::game_level::CameraTypeLink>>,
 ) {
     if *mode == CameraMode::Chase {
-        let restore = link.as_mut().and_then(|l| l.restore.take());
+        let (restore, kept) = kept_types(link.as_deref_mut());
         let view = || current_view(cameras.iter());
-        catch_up(&mut camera, &ride, rig.as_deref_mut(), clip.as_deref(), view, (restore, spectate.as_deref()));
+        catch_up(&mut camera, &ride, rig.as_deref_mut(), clip.as_deref(), view, (restore, kept, spectate.as_deref()));
     }
-    report_type(&camera, link);
+    report_type(&mut camera, link);
 }
 
-fn report_type(camera: &ChaseCamera, link: Option<ResMut<crate::shell::game_level::CameraTypeLink>>) {
-    if let (Some(mut l), Some(c)) = (link, camera.0.as_ref())
-        && l.current != Some(c.meta.camera_type)
-    {
+fn kept_types(link: Option<&mut crate::shell::game_level::CameraTypeLink>) -> (Option<i32>, Option<i32>) {
+    link.map_or((None, None), |l| (l.restore.take(), l.kept))
+}
+
+fn report_type(camera: &mut ChaseCamera, link: Option<ResMut<crate::shell::game_level::CameraTypeLink>>) {
+    let (Some(mut l), Some(c)) = (link, camera.0.as_mut()) else { return };
+    if l.current != Some(c.meta.camera_type) {
         l.current = Some(c.meta.camera_type);
+    }
+    if let Some(picked) = c.picked.take() {
+        (l.kept, l.picked) = (Some(picked), Some(picked));
     }
 }
 
@@ -245,10 +251,10 @@ pub fn follow(
         return;
     }
     let FollowSources { clip, spectate, viewer } = sources;
-    let restore = link.as_mut().and_then(|l| l.restore.take());
+    let (restore, kept) = kept_types(link.as_deref_mut());
     let view = || current_view(cameras.iter());
-    catch_up(&mut camera, &ride, rig.as_deref_mut(), clip.as_deref(), view, (restore, spectate.as_deref()));
-    report_type(&camera, link);
+    catch_up(&mut camera, &ride, rig.as_deref_mut(), clip.as_deref(), view, (restore, kept, spectate.as_deref()));
+    report_type(&mut camera, link);
     let Some(c) = camera.0.as_ref() else { return };
     let t = (ride.render_time * SIM_HZ - (c.steps as f32 - 1.0)).clamp(0.0, 1.0);
     let view = render_blend(&c.prev, &c.curr, view_fraction(c.view_warps.0 == c.view_warps.1, t));

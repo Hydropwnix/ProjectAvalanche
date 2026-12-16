@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use bevy::camera::Hdr;
 use bevy::prelude::{
     App, ButtonInput, Commands, DetectChangesMut, Entity, FixedUpdate, Has, IntoScheduleConfigs, KeyCode, Msaa, Mut,
-    PostUpdate, Query, Res, ResMut, Resource, Update, With, Without, World, info, resource_exists, warn,
+    PostUpdate, Query, ResMut, Resource, Update, With, Without, World, info, resource_exists, warn,
 };
 use bevy::ui::IsDefaultUiCamera;
 use ssx_formats::csvdb::Geotag;
@@ -372,10 +372,19 @@ pub fn register(app: &mut App) {
 pub struct CameraTypeLink {
     pub restore: Option<i32>,
     pub current: Option<i32>,
+    pub kept: Option<i32>,
+    pub picked: Option<i32>,
 }
 
-fn camera_type_to_fe(link: Option<Res<CameraTypeLink>>, mut ui: ResMut<GameUiRes>) {
-    let Some(t) = link.and_then(|l| l.current) else { return };
+fn camera_type_to_fe(link: Option<ResMut<CameraTypeLink>>, mut ui: ResMut<GameUiRes>) {
+    let Some(mut link) = link else { return };
+    if link.picked.is_some()
+        && let Some(fe) = ui.0.fe.as_mut()
+        && let Some(t) = link.picked.take()
+    {
+        ssx_ui::game::fe::flow::store_camera_type(fe, t);
+    }
+    let Some(t) = link.current else { return };
     if let Some(fe) = ui.0.fe.as_mut()
         && fe.camera_type != Some(t)
     {
@@ -492,7 +501,8 @@ pub fn start(world: &mut World, load: LevelLoad) {
     world.resource_mut::<GameUiRes>().fe_call(|fe, _| ssx_ui::game::fe::flow::simulation_begins(fe));
     let saved = world.resource::<GameUiRes>().0.fe.as_ref().map_or(-1, |f| f.profile.camera_type());
     info!("level: the profile's camera type (CTYP) {saved}");
-    world.insert_resource(CameraTypeLink::default());
+    let kept = ssx_ui::game::fe::flow::kept_camera_type(saved);
+    world.insert_resource(CameraTypeLink { kept, ..CameraTypeLink::default() });
     if let Some(mut ride) = world.get_resource_mut::<Ride>() {
         ride.hold = true;
     }

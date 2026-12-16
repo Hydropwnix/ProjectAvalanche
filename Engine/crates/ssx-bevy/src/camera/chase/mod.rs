@@ -361,6 +361,7 @@ pub struct Chase {
     entry: Option<entry::EntryBlend>,
     exited: bool,
     spectating: Option<u16>,
+    picked: Option<i32>,
     logs: Logs,
 }
 
@@ -488,14 +489,15 @@ impl Chase {
             entry: None,
             exited: false,
             spectating: None,
+            picked: None,
             logs: Logs::from_env(),
         }
     }
 
-    fn new(ride: &Ride, i: &Inputs, view: Snapshot, clip: Option<&CameraNoise>) -> Self {
+    fn new(ride: &Ride, i: &Inputs, view: Snapshot, clip: Option<&CameraNoise>, kept: Option<i32>) -> Self {
         let dt = if ride.steps == 0 { 0.0 } else { ride.step().1 };
-        let mut c =
-            Self::without_nis(StepContext::of(ride), ride.state.level_start, initial_type(ride), i, view, dt, clip);
+        let ty = initial_type(ride, kept);
+        let mut c = Self::without_nis(StepContext::of(ride), ride.state.level_start, ty, i, view, dt, clip);
         c.camera_type_writes = ride.session.camera.camera_type_writes;
         c
     }
@@ -541,7 +543,14 @@ impl Chase {
         c
     }
 
-    fn after_nis(ride: &Ride, i: &Inputs, nis: NisRig, last: Snapshot, clip: Option<&CameraNoise>) -> Self {
+    fn after_nis(
+        ride: &Ride,
+        i: &Inputs,
+        nis: NisRig,
+        last: Snapshot,
+        clip: Option<&CameraNoise>,
+        kept: Option<i32>,
+    ) -> Self {
         let (q, p) = nis.trajectory;
         info!(
             "chase camera: the gameplay camera after the NIS at step {}: the rig's Trajectory {p:.2}, CameraEye local \
@@ -551,7 +560,7 @@ impl Chase {
         let rig = Channels { position: p, rotation: q, interest: p, fov_deg: nis.fov_deg };
         let mut shared = Shared::new(nis.start_position + nis.nis_orientation * WARP_HINGE_OFFSET, &i.presets);
         (shared.camera_pos, shared.camera_orientation) = (p, q);
-        let ty = initial_type(ride);
+        let ty = initial_type(ride, kept);
         let meta = MetaState {
             camera_type: ty,
             gs_camera_type: ty,
@@ -571,13 +580,13 @@ impl Chase {
     }
 }
 
-fn initial_type(ride: &Ride) -> i32 {
+fn initial_type(ride: &Ride, kept: Option<i32>) -> i32 {
     if let Some(ty) = ride.session.camera.camera_type {
         ty
     } else if ride.world().survival.avalanche.reverse_cam {
         CAMERA_TYPE_REVERSE
     } else {
-        ride.viewer_camera_type.unwrap_or(CAMERA_TYPE_NORMAL)
+        ride.viewer_camera_type.or(kept).unwrap_or(CAMERA_TYPE_NORMAL)
     }
 }
 
