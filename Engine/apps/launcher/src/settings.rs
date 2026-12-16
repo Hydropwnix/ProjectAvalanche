@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    AntiAliasing, BootMovie, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
+    ShadowQuality, ViewDistance,
 };
 use ssx_assets::settings_file::{self, UpdateError};
 
@@ -71,7 +71,10 @@ pub struct Settings {
     #[serde(deserialize_with = "shadow_quality_in", serialize_with = "shadow_quality_out")]
     pub shadow_quality: ShadowQuality,
     pub bloom: bool,
-    pub fxaa: bool,
+    #[serde(deserialize_with = "anti_aliasing_in", serialize_with = "anti_aliasing_out")]
+    pub anti_aliasing: AntiAliasing,
+    #[serde(rename = "fxaa", skip_serializing)]
+    pub old_fxaa: Option<bool>,
     pub wireframe: bool,
     pub music: Music,
     pub music_volume: f32,
@@ -178,6 +181,15 @@ fn shadow_quality_out<S: serde::Serializer>(q: &ShadowQuality, out: S) -> Result
     out.serialize_str(q.name())
 }
 
+fn anti_aliasing_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AntiAliasing, D::Error> {
+    let name = String::deserialize(d)?;
+    AntiAliasing::from_name(&name).ok_or_else(|| serde::de::Error::custom("not an anti-aliasing method"))
+}
+
+fn anti_aliasing_out<S: serde::Serializer>(a: &AntiAliasing, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(a.name())
+}
+
 fn range_movies_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RangeMovies, D::Error> {
     let name = String::deserialize(d)?;
     RangeMovies::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a range movies choice"))
@@ -253,7 +265,8 @@ impl Default for Settings {
             resolution_scale: ResolutionScale::Native,
             shadow_quality: ShadowQuality::Original,
             bloom: true,
-            fxaa: true,
+            anti_aliasing: AntiAliasing::Fxaa,
+            old_fxaa: None,
             wireframe: false,
             music: Music::Auto,
             music_volume: 1.0,
@@ -332,6 +345,11 @@ impl Settings {
             ssx_assets::display::DisplaySettings::from_json(m.get(ssx_assets::display::MEMBER));
         // PORT(choice): a Discord presence member the launcher cannot read turns the presence off (it is noted with
         // the others): a switch the player may have turned off is not taken as on. The console had no Discord.
+        if !m.contains_key(AntiAliasing::MEMBER)
+            && let Some(on) = s.old_fxaa
+        {
+            s.anti_aliasing = AntiAliasing::of_fxaa(on);
+        }
         if m.get(DiscordPresence::MEMBER).is_some_and(|v| v.as_str().and_then(DiscordPresence::from_name).is_none()) {
             s.discord_presence = DiscordPresence::Off;
         }
@@ -501,15 +519,21 @@ mod tests {
     fn the_graphics_settings_read_back_and_a_bad_value_keeps_the_default() {
         let d = Settings::default();
         assert_eq!(
-            (d.frame_limit, d.resolution_scale, d.shadow_quality, d.bloom, d.fxaa),
-            (FrameLimit::Off, ResolutionScale::Native, ShadowQuality::Original, true, true)
+            (d.frame_limit, d.resolution_scale, d.shadow_quality, d.bloom, d.anti_aliasing),
+            (FrameLimit::Off, ResolutionScale::Native, ShadowQuality::Original, true, AntiAliasing::Fxaa)
         );
         let text = r#"{"frame_limit": 60, "resolution_scale": "Quality", "shadow_quality": "Low", "bloom": false,
-            "fxaa": false}"#;
+            "anti_aliasing": "SmaaMedium"}"#;
         let s: Settings = serde_json::from_str(text).unwrap();
         assert_eq!(
-            (s.frame_limit, s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa),
-            (FrameLimit::at(60).unwrap(), ResolutionScale::Quality, ShadowQuality::Low, false, false)
+            (s.frame_limit, s.resolution_scale, s.shadow_quality, s.bloom, s.anti_aliasing),
+            (
+                FrameLimit::at(60).unwrap(),
+                ResolutionScale::Quality,
+                ShadowQuality::Low,
+                false,
+                AntiAliasing::SmaaMedium
+            )
         );
         let back = serde_json::to_string(&s).unwrap();
         for part in [r#""frame_limit":60"#, r#""resolution_scale":"Quality""#, r#""shadow_quality":"Low""#] {
@@ -553,6 +577,8 @@ mod tests {
             ("shadow_quality", r#""low""#),
             ("shadow_quality", "[]"),
             ("bloom", r#""off""#),
+            ("anti_aliasing", r#""smaa-medium""#),
+            ("anti_aliasing", "true"),
             ("fxaa", "0"),
         ] {
             let m: Map<String, Json> = serde_json::from_str(&format!(r#"{{"{member}": {bad}, "vsync": false}}"#))
@@ -560,12 +586,40 @@ mod tests {
             let s = Settings::from_object(&m);
             assert!(!s.vsync, "{member} {bad}: the rest read");
             assert_eq!(
-                (s.frame_limit, s.frame_limit_custom, s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa),
-                (d.frame_limit, d.frame_limit_custom, d.resolution_scale, d.shadow_quality, d.bloom, d.fxaa),
+                (s.frame_limit, s.frame_limit_custom, s.resolution_scale, s.shadow_quality, s.bloom, s.anti_aliasing),
+                (d.frame_limit, d.frame_limit_custom, d.resolution_scale, d.shadow_quality, d.bloom, d.anti_aliasing),
                 "{member} {bad}: the default kept"
             );
             assert!(s.notes.len() == 1 && s.notes[0].contains(member), "{member} {bad}: {:?}", s.notes);
         }
+    }
+
+    #[test]
+    fn an_old_fxaa_switch_reads_as_fxaa_or_off_and_is_left_in_the_file() {
+        let read = |text: &str| Settings::from_object(&serde_json::from_str::<Map<String, Json>>(text).unwrap());
+        for (text, aa) in [
+            (r#"{"fxaa": true}"#, AntiAliasing::Fxaa),
+            (r#"{"fxaa": false}"#, AntiAliasing::Off),
+            (r#"{"fxaa": false, "anti_aliasing": "SmaaHigh"}"#, AntiAliasing::SmaaHigh),
+            (r#"{"fxaa": true, "anti_aliasing": "Off"}"#, AntiAliasing::Off),
+            (r#"{"vsync": false}"#, AntiAliasing::Fxaa),
+        ] {
+            let s = read(text);
+            assert!(s.anti_aliasing == aa && s.notes.is_empty(), "{text}: {:?}", s.notes);
+        }
+        let s = read(r#"{"fxaa": false}"#);
+        let back = serde_json::to_string(&s).unwrap();
+        assert!(back.contains(r#""anti_aliasing":"Off""#) && !back.contains("fxaa"), "{back}");
+        let path = temp("old-fxaa");
+        std::fs::write(&path, r#"{"fxaa": false, "vsync": true}"#).unwrap();
+        let base = Settings::load_from(&path);
+        assert_eq!(base.anti_aliasing, AntiAliasing::Off);
+        let chosen = Settings { anti_aliasing: AntiAliasing::SmaaLow, ..base.clone() };
+        let written = chosen.save_to(&path, &base).unwrap();
+        assert_eq!(written.anti_aliasing, AntiAliasing::SmaaLow);
+        let m = settings_file::read_object(&path).unwrap();
+        assert_eq!((m["anti_aliasing"].as_str(), m["fxaa"].as_bool()), (Some("SmaaLow"), Some(false)));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -757,7 +811,8 @@ mod tests {
             resolution_scale: ResolutionScale::Performance,
             shadow_quality: ShadowQuality::Low,
             bloom: false,
-            fxaa: false,
+            anti_aliasing: AntiAliasing::SmaaUltra,
+            old_fxaa: None,
             wireframe: true,
             music: Music::Licensed,
             music_volume: 0.25,

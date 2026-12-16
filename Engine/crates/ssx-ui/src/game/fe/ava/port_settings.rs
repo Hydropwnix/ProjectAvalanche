@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use serde_json::{Map, Value as Json};
 use ssx_assets::display::{DisplaySettings, WindowMode};
 use ssx_assets::port_options::{
-    BootMovie, Fps, FrameLimit, GraphicsLevers, GraphicsPreset, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
-    ShadowQuality, ViewDistance,
+    AntiAliasing, BootMovie, Fps, FrameLimit, GraphicsLevers, GraphicsPreset, MenuFocus, PerfOverlay, RangeMovies,
+    ResolutionScale, ShadowQuality, ViewDistance,
 };
 
 use crate::game::loc::Localization;
@@ -60,6 +60,14 @@ const SHADOWS: [(ShadowQuality, &str); 3] = [
     (ShadowQuality::Medium, "TXT_AVA_OPT_SHADOWS_MEDIUM"),
     (ShadowQuality::Low, "TXT_AVA_OPT_SHADOWS_LOW"),
 ];
+const ANTI_ALIASINGS: [(AntiAliasing, &str); 6] = [
+    (AntiAliasing::Off, "TXT_OFF"),
+    (AntiAliasing::Fxaa, "TXT_AVA_OPT_AA_FXAA"),
+    (AntiAliasing::SmaaLow, "TXT_AVA_OPT_AA_SMAA_LOW"),
+    (AntiAliasing::SmaaMedium, "TXT_AVA_OPT_AA_SMAA_MEDIUM"),
+    (AntiAliasing::SmaaHigh, "TXT_AVA_OPT_AA_SMAA_HIGH"),
+    (AntiAliasing::SmaaUltra, "TXT_AVA_OPT_AA_SMAA_ULTRA"),
+];
 const MUSICS: [(Music, &str, &str); 4] = [
     (Music::Auto, "Auto", "TXT_AVA_OPT_MUSIC_AUTO"),
     (Music::DeadlyDescent, "DeadlyDescent", "TXT_AVA_OPT_MUSIC_DEADLY_DESCENT"),
@@ -79,7 +87,7 @@ pub struct PortSettings {
     pub resolution_scale: ResolutionScale,
     pub shadow_quality: ShadowQuality,
     pub bloom: bool,
-    pub fxaa: bool,
+    pub anti_aliasing: AntiAliasing,
     pub particles: bool,
     pub snow_tracks: bool,
     pub local_lights: bool,
@@ -119,7 +127,7 @@ impl Default for PortSettings {
             resolution_scale: ResolutionScale::Native,
             shadow_quality: ShadowQuality::Original,
             bloom: true,
-            fxaa: true,
+            anti_aliasing: AntiAliasing::Fxaa,
             particles: true,
             snow_tracks: true,
             local_lights: true,
@@ -149,7 +157,7 @@ impl PortSettings {
             resolution_scale: self.resolution_scale,
             shadow_quality: self.shadow_quality,
             bloom: self.bloom,
-            fxaa: self.fxaa,
+            anti_aliasing: self.anti_aliasing,
             view_distance: self.view_distance,
         }
     }
@@ -158,7 +166,7 @@ impl PortSettings {
         self.resolution_scale = l.resolution_scale;
         self.shadow_quality = l.shadow_quality;
         self.bloom = l.bloom;
-        self.fxaa = l.fxaa;
+        self.anti_aliasing = l.anti_aliasing;
         self.view_distance = l.view_distance;
     }
 
@@ -205,6 +213,17 @@ impl PortSettings {
                 None => bad(ShadowQuality::MEMBER),
             }
         }
+        match (m.get(AntiAliasing::MEMBER), m.get(AntiAliasing::OLD_MEMBER)) {
+            (Some(x), _) => match x.as_str().and_then(AntiAliasing::from_name) {
+                Some(v) => s.anti_aliasing = v,
+                None => bad(AntiAliasing::MEMBER),
+            },
+            (None, Some(x)) => match x.as_bool() {
+                Some(b) => s.anti_aliasing = AntiAliasing::of_fxaa(b),
+                None => bad(AntiAliasing::OLD_MEMBER),
+            },
+            (None, None) => {}
+        }
         if let Some(x) = m.get("music") {
             match MUSICS.iter().find(|(_, n, _)| x.as_str() == Some(n)) {
                 Some(&(v, _, _)) => s.music = v,
@@ -238,7 +257,6 @@ impl PortSettings {
         for (k, field) in [
             ("vsync", &mut s.vsync),
             ("bloom", &mut s.bloom),
-            ("fxaa", &mut s.fxaa),
             ("particles", &mut s.particles),
             ("snow_tracks", &mut s.snow_tracks),
             ("local_lights", &mut s.local_lights),
@@ -290,10 +308,10 @@ impl PortSettings {
         }
         m.insert(ResolutionScale::MEMBER.into(), Json::String(self.resolution_scale.name().into()));
         m.insert(ShadowQuality::MEMBER.into(), Json::String(self.shadow_quality.name().into()));
+        m.insert(AntiAliasing::MEMBER.into(), Json::String(self.anti_aliasing.name().into()));
         for (k, b) in [
             ("vsync", self.vsync),
             ("bloom", self.bloom),
-            ("fxaa", self.fxaa),
             ("particles", self.particles),
             ("snow_tracks", self.snow_tracks),
             ("local_lights", self.local_lights),
@@ -376,7 +394,7 @@ pub enum Item {
     ResolutionScale,
     ShadowQuality,
     Bloom,
-    Fxaa,
+    AntiAliasing,
     Particles,
     SnowTracks,
     LocalLights,
@@ -417,9 +435,14 @@ impl Page {
                 &[Item::WindowMode, Item::RenderResolution, Item::Vsync, Item::FrameLimit, Item::PerfOverlay]
             }
             Page::Terrain => &[Item::Subdivide],
-            Page::Graphics => {
-                &[Item::Preset, Item::ResolutionScale, Item::ViewDistance, Item::ShadowQuality, Item::Bloom, Item::Fxaa]
-            }
+            Page::Graphics => &[
+                Item::Preset,
+                Item::ResolutionScale,
+                Item::ViewDistance,
+                Item::ShadowQuality,
+                Item::Bloom,
+                Item::AntiAliasing,
+            ],
             Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
             Page::Movies => &[Item::RangeMovies, Item::BootMovie],
@@ -447,7 +470,7 @@ const ALL: [Item; 24] = [
     Item::ResolutionScale,
     Item::ShadowQuality,
     Item::Bloom,
-    Item::Fxaa,
+    Item::AntiAliasing,
     Item::Particles,
     Item::SnowTracks,
     Item::LocalLights,
@@ -487,7 +510,7 @@ impl Item {
             Item::ResolutionScale => "ava_opt_resolution_scale",
             Item::ShadowQuality => "ava_opt_shadow_quality",
             Item::Bloom => "ava_opt_bloom",
-            Item::Fxaa => "ava_opt_fxaa",
+            Item::AntiAliasing => "ava_opt_anti_aliasing",
             Item::Particles => "ava_opt_particles",
             Item::SnowTracks => "ava_opt_snow_tracks",
             Item::LocalLights => "ava_opt_local_lights",
@@ -522,7 +545,7 @@ impl Item {
             Item::ResolutionScale => "TXT_AVA_OPT_RESOLUTION_SCALE",
             Item::ShadowQuality => "TXT_AVA_OPT_SHADOW_QUALITY",
             Item::Bloom => "TXT_AVA_OPT_BLOOM",
-            Item::Fxaa => "TXT_AVA_OPT_FXAA",
+            Item::AntiAliasing => "TXT_AVA_OPT_ANTI_ALIASING",
             Item::Particles => "TXT_AVA_OPT_PARTICLES",
             Item::SnowTracks => "TXT_AVA_OPT_SNOW_TRACKS",
             Item::LocalLights => "TXT_AVA_OPT_LOCAL_LIGHTS",
@@ -552,7 +575,6 @@ impl Item {
         Some(match self {
             Item::Vsync => &mut s.vsync,
             Item::Bloom => &mut s.bloom,
-            Item::Fxaa => &mut s.fxaa,
             Item::Particles => &mut s.particles,
             Item::SnowTracks => &mut s.snow_tracks,
             Item::LocalLights => &mut s.local_lights,
@@ -584,6 +606,7 @@ impl Item {
             Item::Preset => s.set_levers(defaults.levers()),
             Item::ResolutionScale => s.resolution_scale = defaults.resolution_scale,
             Item::ShadowQuality => s.shadow_quality = defaults.shadow_quality,
+            Item::AntiAliasing => s.anti_aliasing = defaults.anti_aliasing,
             Item::Music => s.music = defaults.music,
             Item::MusicVolume => s.music_volume = defaults.music_volume,
             Item::SfxVolume => s.sfx_volume = defaults.sfx_volume,
@@ -637,6 +660,7 @@ impl Item {
             },
             Item::ResolutionScale => loc.text(SCALES.iter().find(|x| x.0 == s.resolution_scale).map_or("", |x| x.1)),
             Item::ShadowQuality => loc.text(SHADOWS.iter().find(|x| x.0 == s.shadow_quality).map_or("", |x| x.1)),
+            Item::AntiAliasing => loc.text(ANTI_ALIASINGS.iter().find(|x| x.0 == s.anti_aliasing).map_or("", |x| x.1)),
             Item::Music => loc.text(MUSICS.iter().find(|x| x.0 == s.music).map_or("", |x| x.2)),
             Item::MusicVolume => volume_step(s.music_volume).to_string(),
             Item::SfxVolume => volume_step(s.sfx_volume).to_string(),
@@ -712,6 +736,10 @@ impl Item {
             }
             Item::ShadowQuality => {
                 s.shadow_quality = wrap(&ShadowQuality::ALL, s.shadow_quality, next);
+                true
+            }
+            Item::AntiAliasing => {
+                s.anti_aliasing = wrap(&AntiAliasing::ALL, s.anti_aliasing, next);
                 true
             }
             Item::Music => {
@@ -967,12 +995,19 @@ mod tests {
     #[test]
     fn the_graphics_settings_are_read_stepped_and_the_preset_follows_them() {
         let (s, p) = PortSettings::from_json(&serde_json::json!({
-            "frame_limit": 144, "resolution_scale": "Balanced", "shadow_quality": "Medium", "bloom": false, "fxaa": true
+            "frame_limit": 144, "resolution_scale": "Balanced", "shadow_quality": "Medium", "bloom": false,
+            "anti_aliasing": "SmaaHigh"
         }));
         assert!(p.is_empty(), "{p:?}");
         assert_eq!(
-            (s.frame_limit, s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa),
-            (FrameLimit::at(144).unwrap(), ResolutionScale::Balanced, ShadowQuality::Medium, false, true)
+            (s.frame_limit, s.resolution_scale, s.shadow_quality, s.bloom, s.anti_aliasing),
+            (
+                FrameLimit::at(144).unwrap(),
+                ResolutionScale::Balanced,
+                ShadowQuality::Medium,
+                false,
+                AntiAliasing::SmaaHigh
+            )
         );
         let mut m = Map::new();
         s.write_json(&mut m);
@@ -998,6 +1033,9 @@ mod tests {
             ("resolution_scale", serde_json::json!("quality")),
             ("shadow_quality", serde_json::json!(2)),
             ("bloom", serde_json::json!("off")),
+            ("anti_aliasing", serde_json::json!("smaa-high")),
+            ("anti_aliasing", serde_json::json!(true)),
+            ("fxaa", serde_json::json!("off")),
         ] {
             let (s, p) = PortSettings::from_json(&serde_json::json!({ member: bad }));
             assert!(s == PortSettings::default() && p.len() == 1 && p[0].contains(member), "{member} {bad}: {p:?}");
@@ -1008,7 +1046,8 @@ mod tests {
         assert_eq!(s.resolution_scale, GraphicsPreset::High.levers().resolution_scale);
         assert!(Item::Preset.step(&mut s, false) && s.levers() == GraphicsPreset::Original.levers());
         assert!(Item::Preset.step(&mut s, false) && s.levers() == GraphicsPreset::Low.levers());
-        assert!(Item::Fxaa.step(&mut s, true) && GraphicsPreset::of(&s.levers()).is_none());
+        assert!(Item::AntiAliasing.step(&mut s, true) && GraphicsPreset::of(&s.levers()).is_none());
+        assert_eq!(s.anti_aliasing, AntiAliasing::SmaaLow);
         assert!(Item::Preset.step(&mut s, true) && s.levers() == GraphicsPreset::Original.levers());
         assert!(Item::ViewDistance.step(&mut s, true) && GraphicsPreset::of(&s.levers()).is_none());
         Item::Preset.reset(&mut s, &PortSettings::default());
@@ -1023,6 +1062,31 @@ mod tests {
             Item::reset(*i, &mut s, &PortSettings::default());
         }
         assert_eq!(s.levers(), PortSettings::default().levers());
+    }
+
+    #[test]
+    fn an_old_fxaa_switch_reads_as_fxaa_or_off_and_the_new_member_wins() {
+        let read = |v: Json| PortSettings::from_json(&v);
+        for (file, aa) in [
+            (serde_json::json!({"fxaa": true}), AntiAliasing::Fxaa),
+            (serde_json::json!({"fxaa": false}), AntiAliasing::Off),
+            (serde_json::json!({"fxaa": false, "anti_aliasing": "SmaaUltra"}), AntiAliasing::SmaaUltra),
+            (serde_json::json!({"fxaa": true, "anti_aliasing": "Off"}), AntiAliasing::Off),
+            (serde_json::json!({}), AntiAliasing::Fxaa),
+        ] {
+            let (s, p) = read(file.clone());
+            assert!(p.is_empty() && s.anti_aliasing == aa, "{file}: {p:?}");
+        }
+        let (s, p) = read(serde_json::json!({"fxaa": false, "anti_aliasing": "Smaa"}));
+        assert!(s.anti_aliasing == AntiAliasing::Fxaa && p.len() == 1 && p[0].contains("anti_aliasing"), "{p:?}");
+        let mut m = Map::new();
+        PortSettings { anti_aliasing: AntiAliasing::SmaaMedium, ..Default::default() }.write_json(&mut m);
+        assert!(m["anti_aliasing"] == "SmaaMedium" && !m.contains_key("fxaa"), "{m:?}");
+        let mut s = PortSettings::default();
+        assert!(Item::AntiAliasing.step(&mut s, false) && s.anti_aliasing == AntiAliasing::Off);
+        assert!(Item::AntiAliasing.step(&mut s, false) && s.anti_aliasing == AntiAliasing::SmaaUltra);
+        Item::AntiAliasing.reset(&mut s, &PortSettings::default());
+        assert_eq!(s.anti_aliasing, AntiAliasing::Fxaa);
     }
 
     #[test]

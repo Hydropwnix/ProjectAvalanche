@@ -318,11 +318,11 @@ fn take_graphics(
         scale.scale = g.resolution_scale;
     }
     shadows.set_if_neq(crate::render::shadows::ShadowSettings(g.shadow_quality));
-    let levels = crate::render::post::PostLevels { bloom: g.bloom, fxaa: g.fxaa, ..*post };
+    let levels = crate::render::post::PostLevels { bloom: g.bloom, anti_aliasing: g.anti_aliasing, ..*post };
     post.set_if_neq(levels);
     info!(
-        "shell: frame limit {}, resolution scale {}, shadows {}, bloom {}, FXAA {} (the Options)",
-        g.frame_limit, g.resolution_scale, g.shadow_quality, g.bloom, g.fxaa
+        "shell: frame limit {}, resolution scale {}, shadows {}, bloom {}, anti-aliasing {} (the Options)",
+        g.frame_limit, g.resolution_scale, g.shadow_quality, g.bloom, g.anti_aliasing
     );
 }
 

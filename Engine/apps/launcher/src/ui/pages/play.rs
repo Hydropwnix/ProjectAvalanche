@@ -180,7 +180,7 @@ impl Launcher {
                     resolution_scale: s.resolution_scale,
                     shadow_quality: s.shadow_quality,
                     bloom: s.bloom,
-                    fxaa: s.fxaa,
+                    anti_aliasing: s.anti_aliasing,
                     view_distance: s.view_distance,
                 };
                 let preset = GraphicsPreset::of(&levers).map_or("Custom", GraphicsPreset::name);

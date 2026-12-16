@@ -868,6 +868,8 @@ fn draw_ldr_translucents(
 
 #[cfg(test)]
 mod tests {
+    use ssx_assets::port_options::AntiAliasing;
+
     use super::*;
 
     fn loaded() -> PostUniform {
@@ -882,8 +884,8 @@ mod tests {
     #[test]
     fn post_off_is_bloom_and_fxaa_off() {
         let size = UVec2::new(1280, 720);
-        let post_off = PostLevels { bloom: true, fxaa: true, post: false };
-        let neither = PostLevels { bloom: false, fxaa: false, post: true };
+        let post_off = PostLevels { bloom: true, anti_aliasing: AntiAliasing::Fxaa, post: false };
+        let neither = PostLevels { bloom: false, anti_aliasing: AntiAliasing::Off, post: true };
         assert!(!post_off.bloom_drawn() && !post_off.fxaa_drawn());
         let off = view_uniform(loaded(), post_off, size);
         assert_eq!(off, view_uniform(loaded(), neither, size));

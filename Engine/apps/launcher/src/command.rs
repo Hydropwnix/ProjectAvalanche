@@ -2,8 +2,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    AntiAliasing, BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
+    ShadowQuality, ViewDistance,
 };
 
 use ssx_assets::profiles::ProfileId;
@@ -90,10 +90,11 @@ fn level_graphics(s: &Settings, push: &mut impl FnMut(&[&str])) {
     if s.shadow_quality != ShadowQuality::Original {
         push(&[ShadowQuality::FLAG, s.shadow_quality.arg()]);
     }
-    for (on, name) in [(!s.bloom, "--no-bloom"), (!s.fxaa, "--no-fxaa")] {
-        if on {
-            push(&[name]);
-        }
+    if !s.bloom {
+        push(&["--no-bloom"]);
+    }
+    if s.anti_aliasing != AntiAliasing::Fxaa {
+        push(&[AntiAliasing::FLAG, s.anti_aliasing.arg()]);
     }
 }
 
@@ -309,24 +310,28 @@ mod tests {
             resolution_scale: ResolutionScale::Balanced,
             shadow_quality: ShadowQuality::Low,
             bloom: false,
-            fxaa: false,
+            anti_aliasing: AntiAliasing::Off,
             ..Settings::default()
         };
         let pair = |args: &[String], flag: &str, value: &str| args.windows(2).any(|w| w[0] == flag && w[1] == value);
         for args in [strings(game(&low, big, None)), strings(benchmark(&low, big))] {
             assert!(pair(&args, "--frame-limit", "60") && pair(&args, "--resolution-scale", "balanced"), "{args:?}");
             assert!(pair(&args, "--shadow-quality", "low"), "{args:?}");
-            assert!(args.iter().any(|a| a == "--no-bloom") && args.iter().any(|a| a == "--no-fxaa"), "{args:?}");
+            assert!(args.iter().any(|a| a == "--no-bloom") && pair(&args, "--anti-aliasing", "off"), "{args:?}");
         }
         for (limit, arg) in [(FrameLimit::RefreshRate, "refresh"), (FrameLimit::at(165).unwrap(), "165")] {
             let args = strings(game(&Settings { frame_limit: limit, ..Settings::default() }, big, None));
             assert!(pair(&args, "--frame-limit", arg), "{args:?}");
         }
         let tool = strings(viewer(&low, big));
-        assert!(pair(&tool, "--shadow-quality", "low") && tool.iter().any(|a| a == "--no-fxaa"), "{tool:?}");
+        assert!(pair(&tool, "--shadow-quality", "low") && pair(&tool, "--anti-aliasing", "off"), "{tool:?}");
+        let smaa = Settings { anti_aliasing: AntiAliasing::SmaaHigh, ..Settings::default() };
+        for args in [strings(game(&smaa, big, None)), strings(viewer(&smaa, big)), strings(benchmark(&smaa, big))] {
+            assert!(pair(&args, "--anti-aliasing", "smaa-high"), "{args:?}");
+        }
         assert!(!tool.iter().any(|a| a == "--frame-limit" || a == "--resolution-scale"), "{tool:?}");
         for args in [strings(game(&Settings::default(), big, None)), strings(viewer(&Settings::default(), big))] {
-            for flag in ["--frame-limit", "--resolution-scale", "--shadow-quality", "--no-bloom", "--no-fxaa"] {
+            for flag in ["--frame-limit", "--resolution-scale", "--shadow-quality", "--no-bloom", "--anti-aliasing"] {
                 assert!(!args.iter().any(|a| a == flag), "{flag}: {args:?}");
             }
         }

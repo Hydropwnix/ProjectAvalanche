@@ -9,16 +9,18 @@ pub mod topogrid;
 use std::f32::consts::PI;
 
 use anyhow::{Context, Result};
+use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::prelude::{
-    Added, App, Assets, Component, Handle, Image, IntoScheduleConfigs, Mesh3d, Msaa, Plugin, Query, Res, ResMut,
-    Resource, Time, UVec4, Update, Vec4, With, World, info, resource_exists,
+    Added, App, Assets, Commands, Component, DetectChanges, Entity, Handle, Image, IntoScheduleConfigs, Mesh3d, Msaa,
+    Plugin, Query, Ref, Res, ResMut, Resource, Time, UVec4, Update, Vec4, With, World, info, resource_exists,
 };
 use bevy::render::RenderApp;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::extract_resource::ExtractResource;
 use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::load_shader_library;
+use ssx_assets::port_options::AntiAliasing;
 use ssx_assets::postfx;
 use ssx_content::shader::HookFamily;
 
@@ -79,19 +81,19 @@ pub struct PostSettings {
 #[extract_app(RenderApp)]
 pub struct PostLevels {
     pub bloom: bool,
-    pub fxaa: bool,
+    pub anti_aliasing: AntiAliasing,
     pub post: bool,
 }
 
 impl Default for PostLevels {
     fn default() -> PostLevels {
-        PostLevels { bloom: true, fxaa: true, post: true }
+        PostLevels { bloom: true, anti_aliasing: AntiAliasing::Fxaa, post: true }
     }
 }
 
 impl PostLevels {
-    pub fn of(bloom: bool, fxaa: bool) -> PostLevels {
-        PostLevels { bloom, fxaa, post: !env_is("SSX_GAME_POST", "off") }
+    pub fn of(bloom: bool, anti_aliasing: AntiAliasing) -> PostLevels {
+        PostLevels { bloom, anti_aliasing, post: !env_is("SSX_GAME_POST", "off") }
     }
 
     pub fn bloom_drawn(self) -> bool {
@@ -99,7 +101,47 @@ impl PostLevels {
     }
 
     pub fn fxaa_drawn(self) -> bool {
-        self.fxaa && self.post
+        self.anti_aliasing.fxaa() && self.post
+    }
+
+    pub fn smaa_drawn(self) -> Option<SmaaPreset> {
+        if !self.post {
+            return None;
+        }
+        match self.anti_aliasing {
+            AntiAliasing::Off | AntiAliasing::Fxaa => None,
+            AntiAliasing::SmaaLow => Some(SmaaPreset::Low),
+            AntiAliasing::SmaaMedium => Some(SmaaPreset::Medium),
+            AntiAliasing::SmaaHigh => Some(SmaaPreset::High),
+            AntiAliasing::SmaaUltra => Some(SmaaPreset::Ultra),
+        }
+    }
+}
+
+// PORT(choice): SMAA in the FXAA's place is Bevy's (`bevy::anti_alias::smaa`, its search and area tables built in):
+// it runs after the tone mapping in the post-processing, so right after the chain's composite (`post_rest`) and
+// before the UI, on the same finished frame the FXAA would have smoothed, and the chain skips its FXAA pass while it
+// is on. The console had only the FXAA.
+fn follow_anti_aliasing(
+    mut commands: Commands,
+    levels: Res<PostLevels>,
+    cameras: Query<(Entity, Option<&Smaa>, Ref<GamePostCamera>)>,
+) {
+    let want = levels.smaa_drawn();
+    for (camera, smaa, added) in &cameras {
+        if !levels.is_changed() && !added.is_added() {
+            continue;
+        }
+        match (want, smaa) {
+            (Some(preset), Some(s)) if s.preset == preset => {}
+            (Some(preset), _) => {
+                commands.entity(camera).insert(Smaa { preset });
+            }
+            (None, Some(_)) => {
+                commands.entity(camera).remove::<Smaa>();
+            }
+            (None, None) => {}
+        }
     }
 }
 
@@ -122,7 +164,8 @@ pub(crate) fn embed_shaders(app: &mut App) {
 impl Plugin for PostPlugin {
     fn build(&self, app: &mut App) {
         embed_shaders(app);
-        app.init_resource::<PostLevels>().add_systems(Update, (tick.run_if(resource_exists::<PostSettings>), msaa_off));
+        app.init_resource::<PostLevels>()
+            .add_systems(Update, (tick.run_if(resource_exists::<PostSettings>), msaa_off, follow_anti_aliasing));
         use crate::render::lighting::fade::{LightingFadeSet, faded};
         app.add_systems(Update, follow_lighting.after(LightingFadeSet).run_if(faded));
         layers::build(app);
@@ -330,5 +373,49 @@ mod tests {
         let curve = [0.22, 0.3, 0.1, 0.2, 0.01, 0.3];
         assert!(hable(0.0, curve).abs() < 1e-7);
         assert!(hable(3.0, curve) > hable(1.0, curve));
+    }
+
+    #[test]
+    fn smaa_takes_the_fxaas_place_and_post_off_drops_both() {
+        let on = |anti_aliasing| PostLevels { bloom: true, anti_aliasing, post: true };
+        assert!(PostLevels::default().fxaa_drawn() && PostLevels::default().smaa_drawn().is_none());
+        assert!(!on(AntiAliasing::Off).fxaa_drawn() && on(AntiAliasing::Off).smaa_drawn().is_none());
+        for (a, preset) in [
+            (AntiAliasing::SmaaLow, SmaaPreset::Low),
+            (AntiAliasing::SmaaMedium, SmaaPreset::Medium),
+            (AntiAliasing::SmaaHigh, SmaaPreset::High),
+            (AntiAliasing::SmaaUltra, SmaaPreset::Ultra),
+        ] {
+            assert!(!on(a).fxaa_drawn() && on(a).smaa_drawn() == Some(preset), "{a:?}");
+            assert!(PostLevels { post: false, ..on(a) }.smaa_drawn().is_none(), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn the_game_cameras_smaa_follows_the_levels() {
+        let mut app = App::new();
+        app.insert_resource(PostLevels::default()).add_systems(Update, follow_anti_aliasing);
+        let cam = app.world_mut().spawn(GamePostCamera).id();
+        let other = app.world_mut().spawn_empty().id();
+        let preset = |app: &App| app.world().get::<Smaa>(cam).map(|s| s.preset);
+        app.update();
+        assert!(preset(&app).is_none());
+        app.world_mut().resource_mut::<PostLevels>().anti_aliasing = AntiAliasing::SmaaUltra;
+        app.update();
+        assert!(preset(&app) == Some(SmaaPreset::Ultra) && app.world().get::<Smaa>(other).is_none());
+        app.world_mut().resource_mut::<PostLevels>().anti_aliasing = AntiAliasing::SmaaLow;
+        app.update();
+        assert!(preset(&app) == Some(SmaaPreset::Low));
+        app.world_mut().resource_mut::<PostLevels>().post = false;
+        app.update();
+        assert!(preset(&app).is_none());
+        app.world_mut().resource_mut::<PostLevels>().post = true;
+        app.update();
+        let late = app.world_mut().spawn(GamePostCamera).id();
+        app.update();
+        assert!(app.world().get::<Smaa>(late).map(|s| s.preset) == Some(SmaaPreset::Low));
+        app.world_mut().resource_mut::<PostLevels>().anti_aliasing = AntiAliasing::Fxaa;
+        app.update();
+        assert!(preset(&app).is_none() && app.world().get::<Smaa>(late).is_none());
     }
 }

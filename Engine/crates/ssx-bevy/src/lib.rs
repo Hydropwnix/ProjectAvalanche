@@ -75,8 +75,13 @@ pub struct RenderArgs {
     #[arg(long)]
     pub no_bloom: bool,
 
-    /// Draw the scene without its FXAA (the game draws it). The launcher passes its setting.
-    #[arg(long)]
+    /// The scene's anti-aliasing: `fxaa` (the default, the game's), `off`, or SMAA in its place: `smaa-low`,
+    /// `smaa-medium`, `smaa-high` or `smaa-ultra`. The launcher passes its setting.
+    #[arg(long, value_name = "METHOD", default_value_t = ssx_assets::port_options::AntiAliasing::Fxaa)]
+    pub anti_aliasing: ssx_assets::port_options::AntiAliasing,
+
+    /// The same as `--anti-aliasing off` (the flag of before).
+    #[arg(long, hide = true, conflicts_with = "anti_aliasing")]
     pub no_fxaa: bool,
 }
 
@@ -96,7 +101,8 @@ pub struct DebugViewArgs {
 
 impl RenderArgs {
     pub fn post_levels(&self) -> render::post::PostLevels {
-        render::post::PostLevels::of(!self.no_bloom, !self.no_fxaa)
+        let anti_aliasing = if self.no_fxaa { ssx_assets::port_options::AntiAliasing::Off } else { self.anti_aliasing };
+        render::post::PostLevels::of(!self.no_bloom, anti_aliasing)
     }
 }
 

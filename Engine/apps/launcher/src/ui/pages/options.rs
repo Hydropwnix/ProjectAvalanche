@@ -1,6 +1,7 @@
 use eframe::egui::{RichText, Ui};
 use ssx_assets::port_options::{
-    BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality, ViewDistance,
+    AntiAliasing, BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality,
+    ViewDistance,
 };
 
 use crate::app::Launcher;
@@ -100,7 +101,7 @@ impl Launcher {
             resolution_scale: s.resolution_scale,
             shadow_quality: s.shadow_quality,
             bloom: s.bloom,
-            fxaa: s.fxaa,
+            anti_aliasing: s.anti_aliasing,
             view_distance: s.view_distance,
         };
         let preset = GraphicsPreset::of(&levers);
@@ -126,8 +127,8 @@ impl Launcher {
             && let Some(p) = chosen
         {
             let l = p.levers();
-            (s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa, s.view_distance) =
-                (l.resolution_scale, l.shadow_quality, l.bloom, l.fxaa, l.view_distance);
+            (s.resolution_scale, s.shadow_quality, s.bloom, s.anti_aliasing, s.view_distance) =
+                (l.resolution_scale, l.shadow_quality, l.bloom, l.anti_aliasing, l.view_distance);
         }
         let original = ResolutionScale::default();
         let row = Row::new("Resolution scale").original(s.resolution_scale == original);
@@ -184,11 +185,22 @@ impl Launcher {
             switch_facts(Detail::new("Bloom").text("The glow around bright snow and lights."), bloom, true)
                 .applies(details::APPLIES_GAME)
         });
-        let fxaa = s.fxaa;
-        rows::toggle(ui, Row::new("FXAA").original(fxaa), &mut s.fxaa, || {
-            switch_facts(Detail::new("FXAA").text("The original's anti-aliasing of the edges."), fxaa, true)
+        let original = AntiAliasing::default();
+        let mut aa = s.anti_aliasing;
+        let row = Row::new("Anti-aliasing").original(aa == original);
+        let now = aa.label();
+        let is_original = aa == original;
+        let detail = || {
+            Detail::new("Anti-aliasing")
+                .text(
+                    "The smoothing of the edges. FXAA is the original's. SMAA takes its place; its higher levels \
+                     search further along the edges, for a little more cost.",
+                )
+                .now(now, Some((original.label().to_owned(), is_original)))
                 .applies(details::APPLIES_GAME)
-        });
+        };
+        rows::pick(ui, row, &mut aa, &AntiAliasing::ALL, |a| a.label().to_owned(), detail);
+        s.anti_aliasing = aa;
         self.effects_rows(ui);
     }
 
@@ -216,7 +228,7 @@ impl Launcher {
             (
                 "Post-processing",
                 &mut s.game_post,
-                "The game's bloom and anti-aliasing (FXAA) together; off can be faster.",
+                "The game's bloom and anti-aliasing together; off can be faster.",
                 Some(
                     "Off keeps the game's colour grading and exposure, so the night drops stay as dark as in the game, \
                      and the screen warnings (low oxygen, cold, damage) and the pulse goggles' grid.",

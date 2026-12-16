@@ -109,15 +109,19 @@
       "defaults": { "bloom": "true" }
     },
     {
-      "id": "fxaa",
-      "label": "FXAA",
+      "id": "anti_aliasing",
+      "label": "Anti-aliasing",
       "group": "Graphics",
-      "help": "Smooths jagged edges, as the console's post-processing did.",
+      "help": "Smooths jagged edges. FXAA is the console's; SMAA takes its place, its higher levels at a little more cost.",
       "choices": [
-        { "label": "On", "set": { "fxaa": "true" } },
-        { "label": "Off", "set": { "fxaa": "false" } }
+        { "label": "FXAA", "set": { "anti_aliasing": "\"Fxaa\"" } },
+        { "label": "SMAA Low", "set": { "anti_aliasing": "\"SmaaLow\"" } },
+        { "label": "SMAA Medium", "set": { "anti_aliasing": "\"SmaaMedium\"" } },
+        { "label": "SMAA High", "set": { "anti_aliasing": "\"SmaaHigh\"" } },
+        { "label": "SMAA Ultra", "set": { "anti_aliasing": "\"SmaaUltra\"" } },
+        { "label": "Off", "set": { "anti_aliasing": "\"Off\"" } }
       ],
-      "defaults": { "fxaa": "true" }
+      "defaults": { "anti_aliasing": "\"Fxaa\"" }
     },
     {
       "id": "boot_movie",

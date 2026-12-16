@@ -36,7 +36,7 @@ pub struct GraphicsRequest {
     pub resolution_scale: ssx_assets::port_options::ResolutionScale,
     pub shadow_quality: ssx_assets::port_options::ShadowQuality,
     pub bloom: bool,
-    pub fxaa: bool,
+    pub anti_aliasing: ssx_assets::port_options::AntiAliasing,
 }
 
 impl GraphicsRequest {
@@ -46,7 +46,7 @@ impl GraphicsRequest {
             resolution_scale: s.resolution_scale,
             shadow_quality: s.shadow_quality,
             bloom: s.bloom,
-            fxaa: s.fxaa,
+            anti_aliasing: s.anti_aliasing,
         }
     }
 }
@@ -324,8 +324,8 @@ pub(super) fn save(fe: &mut FrontEnd, broken_popup: &str) {
     if now != kept {
         fe.ava.options.graphics_request = Some(now);
         fe.note(format!(
-            "options: frame limit {}, resolution scale {}, shadows {}, bloom {}, FXAA {} from now on",
-            now.frame_limit, now.resolution_scale, now.shadow_quality, now.bloom, now.fxaa
+            "options: frame limit {}, resolution scale {}, shadows {}, bloom {}, anti-aliasing {} from now on",
+            now.frame_limit, now.resolution_scale, now.shadow_quality, now.bloom, now.anti_aliasing
         ));
     }
     if fe.ava.options.settings.perf_overlay != fe.ava.options.kept.perf_overlay {

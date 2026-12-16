@@ -415,12 +415,109 @@ impl FromStr for ShadowQuality {
     }
 }
 
+// PORT(choice): the scene's anti-aliasing, the game's FXAA (the original's, forced on by FUN_82FD08B0) or Bevy's
+// SMAA at one of its four presets in its place, or none; FXAA is the original picture. A settings file of before,
+// with only the on/off `fxaa` member, reads as FXAA or Off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AntiAliasing {
+    Off,
+    #[default]
+    Fxaa,
+    SmaaLow,
+    SmaaMedium,
+    SmaaHigh,
+    SmaaUltra,
+}
+
+impl AntiAliasing {
+    pub const ALL: [AntiAliasing; 6] = [
+        AntiAliasing::Off,
+        AntiAliasing::Fxaa,
+        AntiAliasing::SmaaLow,
+        AntiAliasing::SmaaMedium,
+        AntiAliasing::SmaaHigh,
+        AntiAliasing::SmaaUltra,
+    ];
+    pub const MEMBER: &str = "anti_aliasing";
+    pub const OLD_MEMBER: &str = "fxaa";
+    pub const FLAG: &str = "--anti-aliasing";
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AntiAliasing::Off => "Off",
+            AntiAliasing::Fxaa => "Fxaa",
+            AntiAliasing::SmaaLow => "SmaaLow",
+            AntiAliasing::SmaaMedium => "SmaaMedium",
+            AntiAliasing::SmaaHigh => "SmaaHigh",
+            AntiAliasing::SmaaUltra => "SmaaUltra",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<AntiAliasing> {
+        AntiAliasing::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    pub fn of_fxaa(on: bool) -> AntiAliasing {
+        if on { AntiAliasing::Fxaa } else { AntiAliasing::Off }
+    }
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            AntiAliasing::Off => "off",
+            AntiAliasing::Fxaa => "fxaa",
+            AntiAliasing::SmaaLow => "smaa-low",
+            AntiAliasing::SmaaMedium => "smaa-medium",
+            AntiAliasing::SmaaHigh => "smaa-high",
+            AntiAliasing::SmaaUltra => "smaa-ultra",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AntiAliasing::Off => "Off",
+            AntiAliasing::Fxaa => "FXAA",
+            AntiAliasing::SmaaLow => "SMAA Low",
+            AntiAliasing::SmaaMedium => "SMAA Medium",
+            AntiAliasing::SmaaHigh => "SMAA High",
+            AntiAliasing::SmaaUltra => "SMAA Ultra",
+        }
+    }
+
+    pub fn fxaa(self) -> bool {
+        self == AntiAliasing::Fxaa
+    }
+
+    pub fn smaa(self) -> bool {
+        matches!(
+            self,
+            AntiAliasing::SmaaLow | AntiAliasing::SmaaMedium | AntiAliasing::SmaaHigh | AntiAliasing::SmaaUltra
+        )
+    }
+}
+
+impl fmt::Display for AntiAliasing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.arg())
+    }
+}
+
+impl FromStr for AntiAliasing {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        AntiAliasing::ALL.into_iter().find(|a| a.arg() == s).ok_or_else(|| {
+            let values: Vec<&str> = AntiAliasing::ALL.iter().map(|a| a.arg()).collect();
+            format!("{}: one of {}", ssx_core::text::quoted_max(s, 64), values.join(", "))
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsLevers {
     pub resolution_scale: ResolutionScale,
     pub shadow_quality: ShadowQuality,
     pub bloom: bool,
-    pub fxaa: bool,
+    pub anti_aliasing: AntiAliasing,
     pub view_distance: ViewDistance,
 }
 
@@ -454,7 +551,7 @@ impl GraphicsPreset {
             resolution_scale: ResolutionScale::Native,
             shadow_quality: ShadowQuality::Original,
             bloom: true,
-            fxaa: true,
+            anti_aliasing: AntiAliasing::Fxaa,
             view_distance: ViewDistance::ORIGINAL,
         };
         match self {
@@ -597,14 +694,16 @@ mod tests {
     fn the_presets_are_told_apart_and_original_is_every_default() {
         let original = GraphicsPreset::Original.levers();
         assert_eq!(
-            (original.resolution_scale, original.shadow_quality, original.bloom, original.fxaa),
-            (ResolutionScale::default(), ShadowQuality::default(), true, true)
+            (original.resolution_scale, original.shadow_quality, original.bloom, original.anti_aliasing),
+            (ResolutionScale::default(), ShadowQuality::default(), true, AntiAliasing::default())
         );
         assert!(original.view_distance.is_original());
         for p in GraphicsPreset::ALL {
             assert_eq!(GraphicsPreset::of(&p.levers()), Some(p), "{p:?}");
         }
-        let custom = GraphicsLevers { fxaa: false, ..original };
+        let custom = GraphicsLevers { anti_aliasing: AntiAliasing::Off, ..original };
+        assert_eq!(GraphicsPreset::of(&custom), None);
+        let custom = GraphicsLevers { anti_aliasing: AntiAliasing::SmaaHigh, ..original };
         assert_eq!(GraphicsPreset::of(&custom), None);
         let moved = GraphicsLevers { view_distance: ViewDistance::nearest(800.0).unwrap(), ..original };
         assert_eq!(GraphicsPreset::of(&moved), None);
@@ -627,6 +726,30 @@ mod tests {
         }
         for bad in ["", "original", "Low ", "High"] {
             assert_eq!(ShadowQuality::from_name(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_anti_aliasing_reads_back_and_fxaa_is_the_originals() {
+        assert_eq!(AntiAliasing::default(), AntiAliasing::Fxaa);
+        assert!(AntiAliasing::Fxaa.fxaa() && !AntiAliasing::Fxaa.smaa());
+        assert!(!AntiAliasing::Off.fxaa() && !AntiAliasing::Off.smaa());
+        for a in AntiAliasing::ALL {
+            assert_eq!(AntiAliasing::from_name(a.name()), Some(a));
+            assert_eq!(a.arg().parse::<AntiAliasing>(), Ok(a));
+            assert_eq!(a.to_string(), a.arg());
+            assert!(!(a.fxaa() && a.smaa()), "{a:?}");
+        }
+        assert_eq!(AntiAliasing::ALL.iter().filter(|a| a.smaa()).count(), 4);
+        assert_eq!(
+            (AntiAliasing::of_fxaa(true), AntiAliasing::of_fxaa(false)),
+            (AntiAliasing::Fxaa, AntiAliasing::Off)
+        );
+        for bad in ["", "Fxaa", "FXAA", "smaa", "smaa_high", "on", "true"] {
+            assert!(bad.parse::<AntiAliasing>().is_err(), "{bad:?}");
+        }
+        for bad in ["", "fxaa", "FXAA", "SMAA High", "smaa-high", "true"] {
+            assert_eq!(AntiAliasing::from_name(bad), None, "{bad:?}");
         }
     }
 }
