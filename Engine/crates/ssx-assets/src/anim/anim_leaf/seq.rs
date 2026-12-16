@@ -74,6 +74,7 @@ pub struct SeqInst {
     drivers: TagTracker,
     queries: TagTracker,
     pins: TagTracker,
+    face: Option<Box<SeqInst>>,
 }
 
 fn seq_anims<'a>(env: &Env<'a>, ctrl: CtrlId) -> &'a [crate::anim_graph::SeqAnim] {
@@ -108,6 +109,7 @@ impl SeqInst {
             drivers: TagTracker::new(&driver_windows),
             queries: TagTracker::new(&query_windows),
             pins: TagTracker::new(&pin_windows),
+            face: env.g.face_tracks.get(&ctrl).map(|&f| Box::new(SeqInst::new(env, gs, f))),
         };
         s.jump(env, gs, start);
         // TODO(guess): a start tick above 0 (`DefaultInitParam.StartTick`) moves the trackers there with the
@@ -314,6 +316,9 @@ impl SeqInst {
 
 impl Controller for SeqInst {
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
+        if let Some(f) = &mut self.face {
+            f.update(env, gs, dt);
+        }
         let mut dt = dt.clamp(0.0, (self.length - self.time).max(0.0));
         let anims = seq_anims(env, self.ctrl);
         let mut parts: Vec<Delta> = Vec::new();
@@ -347,6 +352,16 @@ impl Controller for SeqInst {
         if let Some(e) = &self.current {
             e.pose(env, gs, out);
         }
+        if let Some(f) = &self.face {
+            let mut face = AnimPose::empty(env.bind);
+            f.pose(env, gs, &mut face);
+            for (i, &valid) in face.valid_floats.iter().enumerate() {
+                if valid && i < out.pose.floats.len() {
+                    out.pose.floats[i] = face.pose.floats[i];
+                    out.valid_floats[i] = true;
+                }
+            }
+        }
     }
     fn time(&self) -> f32 {
         self.time.min(self.length)
@@ -359,6 +374,9 @@ impl Controller for SeqInst {
     // 0x831A4B00, vtable-called) were not traced to the jump; settle: the caller of the tag set's time set in the
     // sequence jump (state-flow transitions' `DestinationPhase`, 0x82B78B50's family).
     fn set_time(&mut self, env: &Env, gs: &GameState, t: f32) {
+        if let Some(f) = &mut self.face {
+            f.set_time(env, gs, t);
+        }
         self.jump(env, gs, t);
         self.tags.set_time(self.time);
         self.game.set_time(self.time);
@@ -398,6 +416,9 @@ impl Controller for SeqInst {
     fn exit(&mut self, env: &Env, gs: &GameState) {
         if let Some(e) = &mut self.current {
             e.exit(env, gs);
+        }
+        if let Some(f) = &mut self.face {
+            f.exit(env, gs);
         }
         self.game_exit(env, gs);
     }

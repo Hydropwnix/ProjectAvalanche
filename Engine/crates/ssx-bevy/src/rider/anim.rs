@@ -127,7 +127,14 @@ impl RiderAnimation {
                 None
             }
         };
-        let rig_ops = RiderRigOps::new(legs, Curve::new(curve), rigamate, big_head, &floats);
+        let face = match ssx_assets::face_poser::FacePoser::load(&db, &rig, &floats) {
+            Ok(f) => f,
+            Err(e) => {
+                problems.push(format!("the face poser not loaded: {e:#}"));
+                None
+            }
+        };
+        let rig_ops = RiderRigOps::new(legs, Curve::new(curve), rigamate, big_head, &floats).with_face(face);
         let carve = CarveAnimTuning::load(&db)?;
         let level_start = match ssx_physics::graph::LevelStartGraph::load(&db, &rig, bind.clone(), &floats) {
             Ok(s) => Some(s),
@@ -197,6 +204,9 @@ impl RiderAnimation {
         v.extend(a.problems.iter().map(|p| format!("clip problem: {p}")));
         if let Some(summary) = self.rig_ops.rigamate_summary() {
             v.push(format!("rigamate: {summary}"));
+        }
+        if let Some(face) = self.rig_ops.face_summary() {
+            v.push(format!("face poser: {face}"));
         }
         if let Some(joints) = self.rig_ops.big_head_joints() {
             let name = |j: Option<usize>| j.and_then(|i| self.rig.nodes.get(i)).map_or("-", |n| n.name.as_str());

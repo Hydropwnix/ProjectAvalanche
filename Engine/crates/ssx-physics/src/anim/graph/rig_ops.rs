@@ -1,5 +1,6 @@
 use super::*;
 use ssx_assets::anim_rigops::{Compression, LegRigOps};
+use ssx_assets::face_poser::FacePoser;
 use ssx_assets::rigamate::RigamateRig;
 
 pub struct RiderRigOps {
@@ -7,6 +8,7 @@ pub struct RiderRigOps {
     lean_curve: crate::curve::Curve,
     rigamate: Option<(RigamateRig, Vec<Option<usize>>)>,
     big_head: Option<super::BigHeadOp>,
+    face: Option<FacePoser>,
 }
 
 impl RiderRigOps {
@@ -21,7 +23,16 @@ impl RiderRigOps {
             let slots = r.float_names.iter().map(|n| floats.iter().position(|f| f == n)).collect();
             (r, slots)
         });
-        Self { legs, lean_curve, rigamate, big_head }
+        Self { legs, lean_curve, rigamate, big_head, face: None }
+    }
+
+    pub fn with_face(mut self, face: Option<FacePoser>) -> Self {
+        self.face = face;
+        self
+    }
+
+    pub fn face_summary(&self) -> Option<String> {
+        self.face.as_ref().map(|f| format!("{} ({} poses on {} joints)", f.library, f.poses.len(), f.joints()))
     }
 
     pub fn load(big_root: &Path, track: &str, name: &str, graph: &RiderGraph) -> Result<(Self, Vec<String>)> {
@@ -48,6 +59,13 @@ impl RiderRigOps {
         let floats = float_dofs(big_root)?;
         let legs = LegRigOps::new(&rig, &floats).context("the rig lacks a leg or effector joint")?;
         let db = ssx_assets::anim_db::AssetDb::load(big_root, &[RIG_BUNDLE])?;
+        let own = format!("{name}.cba");
+        let face = if ssx_assets::rig_anim::has_bundle(big_root, &own) {
+            let own_db = ssx_assets::anim_db::AssetDb::load(big_root, &[RIG_BUNDLE, own.as_str()])?;
+            FacePoser::load(&own_db, &rig, &floats)?
+        } else {
+            None
+        };
         let points = db
             .by_name("curve_traj_height_lean_modifier_blend_curve")
             .context("no curve_traj_height_lean_modifier_blend_curve")?
@@ -61,7 +79,7 @@ impl RiderRigOps {
         let big_head = super::BigHeadOp::load(&db, &rig)?;
         let (rm, problems) = RigamateRig::load(big_root, &rig, &bind, name)?;
         let curve = crate::curve::Curve::new(points);
-        Ok((Self::new(Some(legs), curve, Some(rm), Some(big_head), &floats), problems))
+        Ok((Self::new(Some(legs), curve, Some(rm), Some(big_head), &floats).with_face(face), problems))
     }
 
     pub fn reset(&mut self) {
@@ -111,6 +129,9 @@ impl RiderRigOps {
             }
             let floats: Vec<f32> = slots.iter().map(|s| s.map_or(0.0, |i| pose.floats[i])).collect();
             rm.apply(&mut pose.nodes, &floats);
+        }
+        if let Some(face) = &self.face {
+            face.apply(&mut pose.nodes, &pose.floats);
         }
         pose
     }
