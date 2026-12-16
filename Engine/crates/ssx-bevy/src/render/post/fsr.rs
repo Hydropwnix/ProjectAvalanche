@@ -24,6 +24,14 @@ pub const SCENE_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 // names only the scale: 0 the maximum, each stop half as sharp); the console's scaler had no sharpening setting.
 pub const RCAS_SHARPNESS_STOPS: f32 = 0.2;
 
+// PORT(choice): a supersampled scene (Resolution Scale above the screen's) is brought down to the screen by a box
+// filter in FSR 1's place (FSR 1 only scales up): four bilinear taps a quarter of a screen pixel from its centre, each
+// decoded to linear light before they are averaged; at 200 % each tap falls on one scene pixel's centre, so the four
+// are exactly the 2 × 2 pixels the screen pixel covers. The console had no supersampling.
+pub fn downsamples(input: UVec2, output: UVec2) -> bool {
+    input.x >= output.x && input.y >= output.y
+}
+
 #[derive(Component, Clone, Copy, Debug, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub struct ScaledScene;
@@ -84,6 +92,7 @@ struct FsrPipelines {
     sampler: Sampler,
     easu: CachedRenderPipelineId,
     rcas: CachedRenderPipelineId,
+    downsample: CachedRenderPipelineId,
 }
 
 fn init_pipelines(
@@ -128,6 +137,7 @@ fn init_pipelines(
         }),
         easu: pipeline("ssx_fsr_easu", "easu_pass", EASU_FORMAT),
         rcas: pipeline("ssx_fsr_rcas", "rcas_pass", HDR_FORMAT),
+        downsample: pipeline("ssx_supersample_down", "downsample_pass", HDR_FORMAT),
         layout,
     };
     commands.insert_resource(pipelines);
@@ -191,12 +201,23 @@ fn upscale(
         return;
     }
     let Some(input) = images.get(&fsr.input) else { return };
-    let (Some(easu), Some(rcas)) = (cache.get_render_pipeline(p.easu), cache.get_render_pipeline(p.rcas)) else {
-        return;
-    };
     let device = ctx.render_device().clone();
     let layout = cache.get_bind_group_layout(&p.layout);
     binds.next_frame();
+    if downsamples(input.size_2d(), t.size) {
+        let Some(down) = cache.get_render_pipeline(p.downsample) else { return };
+        let bind = binds.get(
+            &device,
+            "ssx_supersample_down",
+            &layout,
+            &BindGroupEntries::sequential((&t.uniform, &input.texture_view, &p.sampler)),
+        );
+        super::render::fullscreen_pass(&mut ctx, "ssx_supersample_down", target.main_texture_view(), down, &bind);
+        return;
+    }
+    let (Some(easu), Some(rcas)) = (cache.get_render_pipeline(p.easu), cache.get_render_pipeline(p.rcas)) else {
+        return;
+    };
     let easu_bg = binds.get(
         &device,
         "ssx_fsr_easu",
@@ -225,5 +246,17 @@ mod tests {
         assert!((u.rcas.x - 0.870_550_6).abs() < 1e-6);
         let p0 = 0.0 * u.con0.x + u.con0.z;
         assert!((p0 - (0.5 * sx - 0.5)).abs() < 1e-7);
+    }
+
+    #[test]
+    fn a_larger_scene_is_brought_down_and_a_smaller_one_up() {
+        let screen = UVec2::new(2560, 1440);
+        assert!(downsamples(UVec2::new(5120, 2880), screen) && downsamples(UVec2::new(3413, 1920), screen));
+        assert!(!downsamples(UVec2::new(1969, 1108), screen) && !downsamples(UVec2::new(1280, 720), screen));
+        let u = FsrUniform::new(UVec2::new(5120, 2880), screen, RCAS_SHARPNESS_STOPS);
+        let tap = 0.25 * u.con0.truncate().truncate() * u.con1.truncate().truncate();
+        assert!(tap.abs_diff_eq(Vec2::new(0.25 / 2560.0, 0.25 / 1440.0), 1e-9));
+        let texel = Vec2::new(1.0 / 5120.0, 1.0 / 2880.0);
+        assert!((tap * 2.0).abs_diff_eq(texel, 1e-9), "the taps a scene pixel apart, on its centres");
     }
 }

@@ -41,6 +41,8 @@ fn menu_focus_label(m: MenuFocus) -> &'static str {
 
 pub fn scale_label(r: ResolutionScale) -> &'static str {
     match r {
+        ResolutionScale::Supersampling200 => "Supersampling (×2)",
+        ResolutionScale::Supersampling133 => "Supersampling (×1.33)",
         ResolutionScale::Native => "Native (the original's)",
         ResolutionScale::UltraQuality => "Ultra Quality (÷1.3)",
         ResolutionScale::Quality => "Quality (÷1.5)",
@@ -137,6 +139,10 @@ impl Launcher {
                 .text(
                     "The mountain drawn at fewer pixels and brought up to the screen by AMD FidelityFX Super \
                      Resolution 1; the menus and the HUD stay at the screen's resolution.",
+                )
+                .text(
+                    "Supersampling draws it at more pixels and brings it down to the screen: smoother edges and \
+                     finer detail, for much more work from the graphics card (×2 draws four times the pixels).",
                 )
                 .now(now, Some((scale_label(original).to_owned(), now == scale_label(original))))
                 .applies(details::APPLIES_GAME)

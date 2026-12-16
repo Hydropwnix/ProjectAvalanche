@@ -261,9 +261,13 @@ mod perf_overlay;
 pub use perf_overlay::PerfOverlay;
 
 // PORT(choice): the resolution scale with FSR 1's four modes (AMD's factors: Ultra Quality 1.3, Quality 1.5, Balanced
-// 1.7, Performance 2.0 per axis); the console rendered at 1280 × 720 and its scaler brought that to the TV.
+// 1.7, Performance 2.0 per axis), and two supersampling steps above the screen's resolution (133 % and 200 % per axis,
+// brought down to the screen by a box filter: FSR 1 only scales up), no side past 8192 pixels (wgpu's default
+// largest texture); the console rendered at 1280 × 720 and its scaler brought that to the TV.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ResolutionScale {
+    Supersampling200,
+    Supersampling133,
     #[default]
     Native,
     UltraQuality,
@@ -273,7 +277,9 @@ pub enum ResolutionScale {
 }
 
 impl ResolutionScale {
-    pub const ALL: [ResolutionScale; 5] = [
+    pub const ALL: [ResolutionScale; 7] = [
+        ResolutionScale::Supersampling200,
+        ResolutionScale::Supersampling133,
         ResolutionScale::Native,
         ResolutionScale::UltraQuality,
         ResolutionScale::Quality,
@@ -282,9 +288,12 @@ impl ResolutionScale {
     ];
     pub const MEMBER: &str = "resolution_scale";
     pub const FLAG: &str = "--resolution-scale";
+    pub const MAX_SIDE: u32 = 8192;
 
     pub fn name(self) -> &'static str {
         match self {
+            ResolutionScale::Supersampling200 => "Supersampling200",
+            ResolutionScale::Supersampling133 => "Supersampling133",
             ResolutionScale::Native => "Native",
             ResolutionScale::UltraQuality => "UltraQuality",
             ResolutionScale::Quality => "Quality",
@@ -299,6 +308,8 @@ impl ResolutionScale {
 
     pub fn arg(self) -> &'static str {
         match self {
+            ResolutionScale::Supersampling200 => "supersampling-200",
+            ResolutionScale::Supersampling133 => "supersampling-133",
             ResolutionScale::Native => "native",
             ResolutionScale::UltraQuality => "ultra-quality",
             ResolutionScale::Quality => "quality",
@@ -309,6 +320,8 @@ impl ResolutionScale {
 
     pub fn factor(self) -> Option<f64> {
         match self {
+            ResolutionScale::Supersampling200 => Some(0.5),
+            ResolutionScale::Supersampling133 => Some(0.75),
             ResolutionScale::Native => None,
             ResolutionScale::UltraQuality => Some(1.3),
             ResolutionScale::Quality => Some(1.5),
@@ -317,11 +330,19 @@ impl ResolutionScale {
         }
     }
 
+    pub fn supersampled(self) -> bool {
+        self.factor().is_some_and(|f| f < 1.0)
+    }
+
     pub fn render_size(self, display: (u32, u32)) -> (u32, u32) {
-        let side = |d: u32| match self.factor() {
-            Some(f) => ((f64::from(d) / f).round() as u32).max(1),
-            None => d,
+        let Some(f) = self.factor() else { return display };
+        let longest = f64::from(display.0.max(display.1)) / f;
+        let f = if self.supersampled() && longest > f64::from(Self::MAX_SIDE) {
+            f * longest / f64::from(Self::MAX_SIDE)
+        } else {
+            f
         };
+        let side = |d: u32| ((f64::from(d) / f).round() as u32).max(1);
         (side(display.0), side(display.1))
     }
 }
@@ -582,7 +603,20 @@ mod tests {
             assert_eq!(r.to_string(), r.arg());
         }
         let sizes: Vec<_> = ResolutionScale::ALL.iter().map(|r| r.render_size((2560, 1440))).collect();
-        assert_eq!(sizes, [(2560, 1440), (1969, 1108), (1707, 960), (1506, 847), (1280, 720)]);
+        assert_eq!(
+            sizes,
+            [(5120, 2880), (3413, 1920), (2560, 1440), (1969, 1108), (1707, 960), (1506, 847), (1280, 720)]
+        );
+        assert_eq!(ResolutionScale::Supersampling200.render_size((3840, 2160)), (7680, 4320));
+        assert_eq!(ResolutionScale::Supersampling200.render_size((5120, 1440)), (8192, 2304));
+        assert_eq!(ResolutionScale::Supersampling133.render_size((7680, 4320)), (8192, 4608));
+        assert_eq!(ResolutionScale::Supersampling200.render_size((8192, 4608)), (8192, 4608));
+        assert_eq!(ResolutionScale::Supersampling200.render_size((1, 1)), (2, 2));
+        let supersampled: Vec<_> = ResolutionScale::ALL.into_iter().filter(|r| r.supersampled()).collect();
+        assert_eq!(supersampled, [ResolutionScale::Supersampling200, ResolutionScale::Supersampling133]);
+        for w in ResolutionScale::ALL.windows(2) {
+            assert!(w[0].render_size((2560, 1440)).0 > w[1].render_size((2560, 1440)).0, "{w:?}");
+        }
         assert_eq!(ResolutionScale::Performance.render_size((1, 1)), (1, 1));
         assert_eq!(ResolutionScale::Performance.render_size((u32::MAX, 3)), (2_147_483_648, 2));
         for bad in ["", "Native", "ultra_quality", "UltraQuality", " quality", "perf", "1.5"] {

@@ -526,6 +526,12 @@ mod tests {
         );
         let s: Settings = serde_json::from_str(r#"{"frame_limit": 165}"#).unwrap();
         assert_eq!(s.frame_limit, FrameLimit::at(165).unwrap());
+        for r in [ResolutionScale::Supersampling200, ResolutionScale::Supersampling133] {
+            let text = format!(r#"{{"resolution_scale": "{}"}}"#, r.name());
+            let s: Settings = serde_json::from_str(&text).unwrap();
+            assert_eq!(s.resolution_scale, r);
+            assert!(serde_json::to_string(&s).unwrap().contains(&text[1..text.len() - 1].replace(": ", ":")));
+        }
         for (member, bad) in [
             ("frame_limit", "9"),
             ("frame_limit", "1001"),

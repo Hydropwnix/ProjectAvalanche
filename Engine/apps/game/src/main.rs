@@ -78,9 +78,10 @@ struct Cli {
     #[arg(long, value_name = "LEVEL", default_value_t = PerfOverlay::Off)]
     perf_overlay: PerfOverlay,
 
-    /// The 3-D scene's resolution: `native` (the default: the screen's), or rendered smaller and brought up to the
-    /// screen by AMD FSR 1: `ultra-quality` (÷1.3 per side), `quality` (÷1.5), `balanced` (÷1.7), `performance` (÷2).
-    /// The HUD and the menus stay at the screen's resolution. The launcher passes its setting.
+    /// The 3-D scene's resolution: `native` (the default: the screen's), rendered smaller and brought up to the
+    /// screen by AMD FSR 1: `ultra-quality` (÷1.3 per side), `quality` (÷1.5), `balanced` (÷1.7), `performance` (÷2),
+    /// or rendered larger and brought down by a box filter: `supersampling-133` (×1.33 per side), `supersampling-200`
+    /// (×2). The HUD and the menus stay at the screen's resolution. The launcher passes its setting.
     #[arg(long, value_name = "MODE", default_value_t = ResolutionScale::Native)]
     resolution_scale: ResolutionScale,
 

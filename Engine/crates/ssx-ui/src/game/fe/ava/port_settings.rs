@@ -48,7 +48,9 @@ const PRESETS: [(GraphicsPreset, &str); 4] = [
     (GraphicsPreset::Medium, "TXT_AVA_OPT_PRESET_MEDIUM"),
     (GraphicsPreset::Low, "TXT_AVA_OPT_PRESET_LOW"),
 ];
-const SCALES: [(ResolutionScale, &str); 5] = [
+const SCALES: [(ResolutionScale, &str); 7] = [
+    (ResolutionScale::Supersampling200, "TXT_AVA_OPT_SCALE_SUPERSAMPLING_200"),
+    (ResolutionScale::Supersampling133, "TXT_AVA_OPT_SCALE_SUPERSAMPLING_133"),
     (ResolutionScale::Native, "TXT_AVA_OPT_SCALE_NATIVE"),
     (ResolutionScale::UltraQuality, "TXT_AVA_OPT_SCALE_ULTRA_QUALITY"),
     (ResolutionScale::Quality, "TXT_AVA_OPT_SCALE_QUALITY"),
@@ -1016,6 +1018,18 @@ mod tests {
         assert!(Item::FrameLimit.step(&mut s, false) && s.frame_limit == FrameLimit::at(144).unwrap());
         assert!(Item::FrameLimit.step(&mut s, true) && s.frame_limit == FrameLimit::Off);
         assert!(Item::FrameLimit.step(&mut s, true) && s.frame_limit == FrameLimit::RefreshRate);
+        assert!(Item::ResolutionScale.step(&mut s, true) && s.resolution_scale == ResolutionScale::UltraQuality);
+        assert!(Item::ResolutionScale.step(&mut s, false) && s.resolution_scale == ResolutionScale::Native);
+        assert!(Item::ResolutionScale.step(&mut s, false) && s.resolution_scale == ResolutionScale::Supersampling133);
+        assert!(Item::ResolutionScale.step(&mut s, false) && s.resolution_scale == ResolutionScale::Supersampling200);
+        assert!(Item::ResolutionScale.step(&mut s, false) && s.resolution_scale == ResolutionScale::Performance);
+        assert!(Item::ResolutionScale.step(&mut s, true) && s.resolution_scale == ResolutionScale::Supersampling200);
+        let (r, p) = PortSettings::from_json(&serde_json::json!({"resolution_scale": "Supersampling133"}));
+        assert!(p.is_empty() && r.resolution_scale == ResolutionScale::Supersampling133, "{p:?}");
+        let mut m = Map::new();
+        r.write_json(&mut m);
+        assert_eq!(m["resolution_scale"], "Supersampling133");
+        Item::ResolutionScale.reset(&mut s, &PortSettings::default());
         assert!(Item::ResolutionScale.step(&mut s, true) && s.resolution_scale == ResolutionScale::UltraQuality);
         assert!(Item::ShadowQuality.step(&mut s, false) && s.shadow_quality == ShadowQuality::Low);
         assert!(Item::Bloom.step(&mut s, true) && !s.bloom);

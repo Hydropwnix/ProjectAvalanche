@@ -67,8 +67,10 @@
       "id": "resolution_scale",
       "label": "Resolution scale",
       "group": "Graphics",
-      "help": "Draws the mountain below the screen's resolution and scales it up with AMD FSR 1. Native is the sharpest.",
+      "help": "Draws the mountain below the screen's resolution and scales it up with AMD FSR 1, or above it (supersampling) and scales it down. Native is the original's.",
       "choices": [
+        { "label": "Supersampling 200%", "set": { "resolution_scale": "\"Supersampling200\"" } },
+        { "label": "Supersampling 133%", "set": { "resolution_scale": "\"Supersampling133\"" } },
         { "label": "Native", "set": { "resolution_scale": "\"Native\"" } },
         { "label": "Ultra Quality", "set": { "resolution_scale": "\"UltraQuality\"" } },
         { "label": "Quality", "set": { "resolution_scale": "\"Quality\"" } },

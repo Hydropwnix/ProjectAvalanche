@@ -156,8 +156,9 @@ fn follow(
     }
     if state.logged != Some((state.scale, size)) {
         state.logged = Some((state.scale, size));
+        let to_screen = if state.scale.supersampled() { "box filter" } else { "FSR 1" };
         info!(
-            "display: the 3-D scene at {}x{} ({}), FSR 1 to the screen's {}x{}",
+            "display: the 3-D scene at {}x{} ({}), {to_screen} to the screen's {}x{}",
             size.x, size.y, state.scale, screen.x, screen.y
         );
     }
@@ -205,6 +206,15 @@ mod tests {
 
         app.update();
         assert_eq!(ui_cameras(app.world_mut()), scaled);
+
+        app.world_mut().resource_mut::<SceneScale>().scale = ResolutionScale::Supersampling200;
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(ui_cameras(w), scaled, "the same camera brings the scene down");
+        let input = w.entity(scaled[0]).get::<FsrUpscale>().map(|f| f.input.clone()).expect("the scaled scene's image");
+        let size = w.resource::<Assets<Image>>().get(&input).map(|i| i.size());
+        assert_eq!(size, Some(UVec2::new(2560, 1440)), "1280 × 720 × 2");
+        assert_eq!(w.resource::<Assets<Image>>().len(), 1, "the smaller image dropped");
 
         app.world_mut().resource_mut::<SceneScale>().scale = ResolutionScale::Native;
         app.update();

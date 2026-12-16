@@ -322,6 +322,10 @@ mod tests {
             let args = strings(game(&Settings { frame_limit: limit, ..Settings::default() }, big, None));
             assert!(pair(&args, "--frame-limit", arg), "{args:?}");
         }
+        let sharp = Settings { resolution_scale: ResolutionScale::Supersampling200, ..Settings::default() };
+        for args in [strings(game(&sharp, big, None)), strings(benchmark(&sharp, big))] {
+            assert!(pair(&args, "--resolution-scale", "supersampling-200"), "{args:?}");
+        }
         let tool = strings(viewer(&low, big));
         assert!(pair(&tool, "--shadow-quality", "low") && tool.iter().any(|a| a == "--no-fxaa"), "{tool:?}");
         assert!(!tool.iter().any(|a| a == "--frame-limit" || a == "--resolution-scale"), "{tool:?}");

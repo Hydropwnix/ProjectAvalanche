@@ -182,3 +182,16 @@ fn rcas_pass(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let pix = rcas(vec2<i32>(floor(in.position.xy)));
     return vec4<f32>(srgb_to_linear(clamp(pix, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
 }
+
+fn downsample_tap(uv: vec2<f32>) -> vec3<f32> {
+    let c = textureSampleLevel(source, clamp_sampler, uv, 0.0).rgb;
+    return srgb_to_linear(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+@fragment
+fn downsample_pass(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let d = 0.25 * fsr.con0.xy * fsr.con1.xy;
+    let sum = downsample_tap(in.uv + vec2<f32>(-d.x, -d.y)) + downsample_tap(in.uv + vec2<f32>(d.x, -d.y))
+        + downsample_tap(in.uv + vec2<f32>(-d.x, d.y)) + downsample_tap(in.uv + vec2<f32>(d.x, d.y));
+    return vec4<f32>(sum * 0.25, 1.0);
+}
