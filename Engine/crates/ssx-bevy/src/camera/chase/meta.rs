@@ -262,16 +262,14 @@ fn game_entry_camera_type(ticks: f32, ty: i32, fallback: i32, dt: f32) -> (i32, 
     }
 }
 
-const CAMERA_TYPE_CYCLE: [i32; 3] = [CAMERA_TYPE_15P, CAMERA_TYPE_NORMAL, CAMERA_TYPE_FAR];
+// PORT(choice): the camera button steps from the default camera to the far one, to the close one and around again, so
+// the first press always moves the camera out; the console's list {4, 0, 5} walked backwards, default, close, far.
+const CAMERA_TYPE_CYCLE: [i32; 3] = [CAMERA_TYPE_NORMAL, CAMERA_TYPE_FAR, CAMERA_TYPE_15P];
 
 fn cycle_camera_type(ty: i32, index: &mut i32) -> i32 {
-    let n = CAMERA_TYPE_CYCLE.len() as i32;
-    *index = match CAMERA_TYPE_CYCLE.iter().rposition(|&t| t == ty) {
-        Some(0) => n - 1,
-        Some(k) => k as i32 - 1,
-        None => 0,
-    };
-    CAMERA_TYPE_CYCLE[*index as usize]
+    let next = CAMERA_TYPE_CYCLE.iter().position(|&t| t == ty).map_or(0, |k| (k + 1) % CAMERA_TYPE_CYCLE.len());
+    *index = next as i32;
+    CAMERA_TYPE_CYCLE[next]
 }
 
 #[cfg(test)]
@@ -287,13 +285,14 @@ mod tests {
     }
 
     #[test]
-    fn back_cycles_normal_15p_far() {
+    fn back_cycles_default_far_close() {
         let mut index = -1;
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_NORMAL, &mut index), CAMERA_TYPE_15P);
-        assert_eq!(index, 0);
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_15P, &mut index), CAMERA_TYPE_FAR);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_NORMAL, &mut index), CAMERA_TYPE_FAR);
+        assert_eq!(index, 1);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_FAR, &mut index), CAMERA_TYPE_15P);
         assert_eq!(index, 2);
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_FAR, &mut index), CAMERA_TYPE_NORMAL);
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_TUTORIAL, &mut index), CAMERA_TYPE_15P);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_15P, &mut index), CAMERA_TYPE_NORMAL);
+        assert_eq!(index, 0);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_TUTORIAL, &mut index), CAMERA_TYPE_NORMAL);
     }
 }

@@ -489,12 +489,12 @@ mod tests {
         let mut back = airborne_at(Vec3::ZERO);
         back.back_press = true;
         c.meta(&back, &pose, None, 2.0);
-        assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_15P, 0, true));
-        assert_eq!(c.meta.fallback_type, CAMERA_TYPE_15P);
+        assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_FAR, 1, true));
+        assert_eq!(c.meta.fallback_type, CAMERA_TYPE_FAR);
         c.shared.hinge_distance = 24.0;
         let sn = c.snapshots[5].expect("recorded");
         c.restore(&sn);
-        assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_15P, 0, true), "excluded");
+        assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_FAR, 1, true), "excluded");
         assert_eq!((c.meta.fallback_type, c.meta.camera_type_last), (CAMERA_TYPE_NORMAL, CAMERA_TYPE_NORMAL));
         assert_eq!(c.shared.hinge_distance, 13.0);
         c.meta(&airborne_at(Vec3::ZERO), &pose, None, 2.0);
