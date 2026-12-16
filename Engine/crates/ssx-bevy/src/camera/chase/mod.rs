@@ -38,7 +38,20 @@ pub fn load_presets(big_root: &std::path::Path) -> anyhow::Result<CameraPresets>
     if !changed.is_empty() {
         info!("chase camera: the presets a package changed: {}", changed.join(", "));
     }
-    Ok(presets)
+    Ok(close_follow(presets))
+}
+
+// PORT(choice): the close camera's hinge stands 8 m behind the rider (11 m in the air), about as far back for its
+// distance as the default camera's, so it no longer swings at every change of direction; the disc's: 4 m and 8 m. A
+// value a package changed stays the package's.
+fn close_follow(mut p: CameraPresets) -> CameraPresets {
+    let d = CameraPresets::DISC;
+    for (value, disc, ours) in [(&mut p.p15_hinge, d.p15_hinge, 8.0), (&mut p.p15_hinge_air, d.p15_hinge_air, 11.0)] {
+        if *value == disc {
+            *value = ours;
+        }
+    }
+    p
 }
 
 pub fn register(app: &mut App) {

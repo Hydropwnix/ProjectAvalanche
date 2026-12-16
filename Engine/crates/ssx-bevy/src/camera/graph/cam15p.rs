@@ -46,6 +46,11 @@ fn params15(v: Variant15, p: &CameraPresets) -> Params15 {
 
 const HELI_YAW: f32 = 0.99;
 
+// PORT(choice): the close camera keeps its offset from the rider through two low-pass stages, as the default camera
+// does, so bumps and quick turns no longer jerk it; the disc's took the offset as it came.
+const SMOOTH_POSITION: (f32, f32) = (0.4, 0.25);
+const SMOOTH_AIM: (f32, f32) = (0.4, 0.4);
+
 pub fn step_15p(v: Variant15, g: &mut GraphState, s: &mut Shared, i: &Inputs, camera_pos: Vec3, dt: f32) -> Channels {
     let presets = &i.presets;
     let p = params15(v, presets);
@@ -94,5 +99,9 @@ pub fn step_15p(v: Variant15, g: &mut GraphState, s: &mut Shared, i: &Inputs, ca
     let turn = pitch * yaw;
     s.in_air = i.airborne && !i.wipeout;
     s.fov = fov;
-    Channels { position: a + turn * (cam - a), rotation: (turn * q).normalize(), interest: b, fov_deg: fov }
+    let pos = a + turn * (cam - a);
+    let look = pos + (turn * q) * Vec3::X * b.distance(a);
+    let pos_f = g.camera.step(pos - a, SMOOTH_POSITION.0, SMOOTH_POSITION.1, false, dt) + a;
+    let look_f = g.target.step(look - a, SMOOTH_AIM.0, SMOOTH_AIM.1, false, dt) + a;
+    Channels { position: pos_f, rotation: look_at(pos_f, look_f, 0.0), interest: b, fov_deg: fov }
 }
