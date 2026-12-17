@@ -168,6 +168,8 @@ impl GameUi {
                 nav_events: &mut nav_events,
                 gear: self.gear,
             };
+            let examples = self.fe.as_ref().is_some_and(|f| f.ava.hud.open.is_some());
+            self.hud.examples(&mut cx, &mut env, self.fe.as_ref().map(|f| &f.hints.records), examples);
             let active = |p: &str| self.store.active.iter().any(|x| x == p);
             if self.fe.is_none() || active("hud") {
                 self.hud.update(&mut cx, &mut env, dt);

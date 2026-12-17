@@ -183,8 +183,12 @@ fn stand_in_bounds(id: &str) -> Option<RectF> {
     (id == "leaderboard").then_some(RectF { x0: 1338.0, y0: 0.0, x1: 6250.0, y1: 2680.0 })
 }
 
-fn on_stage(r: RectF) -> Option<RectF> {
-    let r = RectF::new(r.x0.max(0.0), r.y0.max(0.0), r.x1.min(STAGE.0), r.y1.min(STAGE.1));
+// PORT(choice): in windows wider than 16:9 the leaderboard is drawn moved right by the window's extra stage width
+// (`draw::render`, past its clips' own places), so its box is moved with it.
+const WIDE_SHIFTED: [&str; 1] = ["leaderboard"];
+
+fn on_stage(r: RectF, extra: f32) -> Option<RectF> {
+    let r = RectF::new(r.x0.max(-extra), r.y0.max(0.0), r.x1.min(STAGE.0 + extra), r.y1.min(STAGE.1));
     (r.x1 - r.x0 >= 4.0 && r.y1 - r.y0 >= 4.0).then_some(r)
 }
 
@@ -219,12 +223,14 @@ pub fn find(cx: &mut Ctx, bound: &[(String, String)], examples: bool) -> Vec<Sho
                 .unwrap_or_else(|| crate::display::hit::layout_bounds(cx.player, cx.lib, instance));
         }
         let finite = [local.x0, local.y0, local.x1, local.y1].iter().all(|v| v.is_finite());
+        let extra = cx.player.hud_extra as f32;
+        let shift = if WIDE_SHIFTED.contains(&e.id) { extra } else { 0.0 };
         let rect = (!local.is_empty() && finite)
             .then(|| {
                 let world = local.transform(&cx.player.world_matrix(instance));
-                RectF::new(world.x0 / 20.0, world.y0 / 20.0, world.x1 / 20.0, world.y1 / 20.0)
+                RectF::new(world.x0 / 20.0 + shift, world.y0 / 20.0, world.x1 / 20.0 + shift, world.y1 / 20.0)
             })
-            .and_then(|r| if stand_in { on_stage(r) } else { Some(r) });
+            .and_then(|r| if stand_in { on_stage(r, extra) } else { Some(r) });
         out.push(Shown { element: k, instance: Some(instance), rect, example, stand_in });
     }
     out

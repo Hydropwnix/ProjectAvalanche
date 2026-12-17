@@ -450,24 +450,28 @@
       "state": {
         "name": "AvaHudLayout",
         "onEnter": [
+          ["loadView", ["avahudlayoutbg"]],
           ["loadView", ["hud"]],
           ["loadView", ["hud_hudmeters"]],
           ["loadView", ["hud_boostnotification"]],
           ["loadView", ["hud_dynamicleaderboard"]],
           ["loadView", ["hud_finishmessage"]],
           ["loadView", ["hud_nisprompt"]],
+          ["loadView", ["hint"]],
           ["showHUD", []],
           ["loadView", ["avahudlayout"]]
         ],
         "onExit": [
           ["unloadView", ["avahudlayout"]],
           ["hideHUD", []],
+          ["unloadView", ["hint"]],
           ["unloadView", ["hud_nisprompt"]],
           ["unloadView", ["hud_finishmessage"]],
           ["unloadView", ["hud_dynamicleaderboard"]],
           ["unloadView", ["hud_boostnotification"]],
           ["unloadView", ["hud_hudmeters"]],
-          ["unloadView", ["hud"]]
+          ["unloadView", ["hud"]],
+          ["unloadView", ["avahudlayoutbg"]]
         ],
         "transitions": [
           {
@@ -488,6 +492,7 @@
           ["loadView", ["hud_dynamicleaderboard"]],
           ["loadView", ["hud_finishmessage"]],
           ["loadView", ["hud_nisprompt"]],
+          ["loadView", ["hint"]],
           ["loadView", ["avahudlayoutpause"]]
         ],
         "onExit": [

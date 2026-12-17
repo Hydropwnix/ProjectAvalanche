@@ -222,6 +222,10 @@ fn clip_hidden(cx: &mut Ctx, c: &Clip) {
 }
 
 impl TrickIndicator {
+    pub fn is_bound(&self) -> bool {
+        self.bound && self.combo.is_some() && self.grab.is_some()
+    }
+
     pub fn banks_flushed(&mut self, cx: &mut Ctx, env: &mut HudEnv, captured: bool, duplicate: bool) {
         if self.grab.is_none() || self.capture {
             return;

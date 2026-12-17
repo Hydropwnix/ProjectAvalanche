@@ -15,6 +15,7 @@ pub struct FinishMessage {
     timer: f64,
     frame: i32,
     resumed: bool,
+    example: bool,
 }
 
 const BINDINGS: &[&str] = &[
@@ -65,6 +66,30 @@ impl Component for FinishMessage {
 }
 
 impl FinishMessage {
+    pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
+        if on == self.example || (on && (self.shown || self.container.is_none())) {
+            return;
+        }
+        self.example = on;
+        let text = if on { env.loc.text("TXT_HUDMESSAGE_FINISHED") } else { " ".to_string() };
+        for (clip, last) in &mut self.layers {
+            if let Some(l) = clip.as_mut() {
+                l.set_text(cx, &text);
+                *last = None;
+            }
+        }
+        if let Some(c) = self.container.as_mut()
+            && !self.shown
+        {
+            if on {
+                c.goto_label(cx, "Intro", false);
+            } else {
+                c.goto_frame(cx, 1, true);
+            }
+            c.set_visible(cx, on);
+        }
+    }
+
     fn message(&mut self, cx: &mut Ctx, env: &mut HudEnv, dt: f64) {
         let Some(c) = self.container.as_mut() else { return };
         if !env.values.bool(id::FINISH_MESSAGE_ACTIVE) {

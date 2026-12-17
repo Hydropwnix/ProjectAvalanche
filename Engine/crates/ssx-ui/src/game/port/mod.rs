@@ -85,6 +85,11 @@ pub const FILES: &[(&str, &str)] = port_files![
     // the inputs; its grid, boxes and opacity sliders are drawn by the host (`fe::ava::hud_layout`); the console's HUD
     // has fixed places.
     "views/ava_hudlayout.json",
+    // PORT(choice): from the options the HUD's layout screen shows a picture of a ride (the player's
+    // `hud_backdrop.png`, when there is one) under the HUD's views and over the menu behind, so that the HUD is seen as
+    // over a ride; the console's HUD has no layout screen.
+    "views/ava_hudlayoutbg.json",
+    "viewmodels/avahudlayoutbg.vm",
     "viewmodels/avahudlayout.vm",
     "viewmodels/avahudlayoutpause.vm",
     "viewmodels/datadefinitions/avahudlayout.dd",
@@ -844,7 +849,7 @@ mod tests {
                 assert_eq!(scale, None, "{view}");
             }
             if let Some(c) = &l.logic.callouts
-                && !["ava_keyboard", "ava_quickchat"].contains(&l.view.as_str())
+                && !["ava_keyboard", "ava_quickchat", "ava_hudlayout"].contains(&l.view.as_str())
             {
                 assert_eq!(at(&c.target), Some((90.0, 634.0)), "{view}");
             }

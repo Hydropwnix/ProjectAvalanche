@@ -13,6 +13,8 @@ pub const FILES: &[PortFile] = port_flow![
     false "views/ava_options.json",
     false "views/ava_modmenu.json",
     false "views/ava_hudlayout.json",
+    false "views/ava_hudlayoutbg.json",
+    false "viewmodels/avahudlayoutbg.vm",
     false "viewmodels/avahudlayout.vm",
     false "viewmodels/avahudlayoutpause.vm",
     false "viewmodels/datadefinitions/avahudlayout.dd",

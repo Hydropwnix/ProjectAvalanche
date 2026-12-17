@@ -188,6 +188,8 @@ pub struct HudProvider {
     sent: [bool; 5],
     pub unknown: Vec<String>,
     bound_at: Vec<(String, String)>,
+    trick_example: Option<Vec<(u16, Option<UiValue>)>>,
+    trick_frames: u8,
 }
 
 impl HudProvider {
@@ -223,6 +225,7 @@ impl HudProvider {
                     std::mem::take(&mut self.hint),
                 );
                 let bound_at = std::mem::take(&mut self.bound_at);
+                let trick_example = self.trick_example.take();
                 *self = HudProvider {
                     finish,
                     meters,
@@ -233,6 +236,7 @@ impl HudProvider {
                     unknown,
                     hint,
                     bound_at,
+                    trick_example,
                     ..Default::default()
                 };
             }
@@ -375,6 +379,70 @@ impl HudProvider {
             n if self.nis_title.bindings().contains(&n) => self.nis_title.unbind(n),
             n if hint::HintPanel::BINDINGS.contains(&n) => self.hint.unbind(n),
             _ => {}
+        }
+    }
+
+    // PORT(choice): while the HUD's layout screen is up the parts that show only now and then (the finish message, the
+    // cutscene prompt, a grab's name and a hint) hold an example of what they show, so that each has something to
+    // place; the console's HUD has no layout screen.
+    pub fn examples(
+        &mut self,
+        cx: &mut Ctx,
+        env: &mut HudEnv,
+        records: Option<&crate::game::fe::hint::Records>,
+        on: bool,
+    ) {
+        self.finish.example(cx, env, on);
+        self.nis_prompt.example(cx, env, on);
+        self.trick_example(env, on);
+        self.hint.example(cx, env, records, on);
+    }
+
+    // PORT(choice): the layout screen's example of a trick is one the port's test rider landed (a grab being spun up
+    // in the third trick of a combo), told to the HUD as the ride tells it (the combo's list told over its first frames, as
+    // the combo shows a list only once it is up); the values it replaced come back when the screen closes.
+    fn trick_example(&mut self, env: &mut HudEnv, on: bool) {
+        const IDS: [u16; 8] = [
+            id::TRICK_INDICATOR_ACTIVE,
+            id::COMBO_INDICATOR_ACTIVE,
+            id::TRICK_GRAB_NAME,
+            id::TRICK_TIER,
+            id::TRICK_IS_DUPLICATE,
+            id::COMBO_LEVEL,
+            id::COMBO_TRICK_LIST,
+            id::COMBO_TOTAL_POINTS,
+        ];
+        match (on, self.trick_example.is_some()) {
+            (true, false) if self.trick.is_bound() => {
+                self.trick_example = Some(IDS.iter().map(|&i| (i, env.values.get(i).cloned())).collect());
+                let v = &mut *env.values;
+                v.set_bool(id::TRICK_INDICATOR_ACTIVE, true);
+                v.set_bool(id::COMBO_INDICATOR_ACTIVE, true);
+                v.set_str(id::TRICK_GRAB_NAME, "BS 1,260 Rocket");
+                v.set_int(id::TRICK_TIER, 1);
+                v.set_bool(id::TRICK_IS_DUPLICATE, false);
+                v.set_int(id::COMBO_LEVEL, 3);
+                v.set_float(id::COMBO_TOTAL_POINTS, 3_000.0);
+                self.trick_frames = 0;
+            }
+            (false, true) => {
+                for (i, old) in self.trick_example.take().unwrap_or_default() {
+                    let old = old.unwrap_or(match i {
+                        id::TRICK_GRAB_NAME => UiValue::Str(String::new()),
+                        id::COMBO_TRICK_LIST => UiValue::List(Vec::new()),
+                        id::TRICK_TIER | id::COMBO_LEVEL => UiValue::Int(0),
+                        id::COMBO_TOTAL_POINTS => UiValue::Float(0.0),
+                        _ => UiValue::Bool(false),
+                    });
+                    env.values.set(i, old);
+                }
+            }
+            _ => {}
+        }
+        if self.trick_example.is_some() && self.trick_frames < 4 {
+            self.trick_frames += 1;
+            let list = ["FS 180", "Pieces of Flare", "FS 720 Switch Rocket"].map(String::from).to_vec();
+            env.values.set(id::COMBO_TRICK_LIST, UiValue::List(list));
         }
     }
 
