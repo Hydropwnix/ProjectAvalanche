@@ -53,7 +53,7 @@ struct Words {
     ask_save: String,
     ask_discard: String,
     ask_keep: String,
-    help: String,
+    guide: [String; 7],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -382,7 +382,16 @@ pub fn open(fe: &mut FrontEnd, env: &mut FeEnv, origin: Origin) {
         ask_save: env.loc.text("TXT_AVA_HUD_ASK_SAVE"),
         ask_discard: env.loc.text("TXT_AVA_HUD_ASK_DISCARD"),
         ask_keep: env.loc.text("TXT_AVA_HUD_ASK_KEEP"),
-        help: env.loc.text("TXT_AVA_HUD_HELP"),
+        guide: [
+            "TXT_AVA_HUD_CHOOSE",
+            "TXT_AVA_HUD_NEXT",
+            "TXT_AVA_HUD_EDIT",
+            "TXT_AVA_HUD_RESET_ALL",
+            "TXT_AVA_HUD_SAVE",
+            "TXT_AVA_HUD_BACK",
+            "TXT_AVA_HUD_MOUSE",
+        ]
+        .map(|k| env.loc.text(k)),
     };
     h.mouse = None;
     h.spot = [PANEL_X[1], PANEL_Y[0]];
@@ -655,7 +664,8 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx) -> Option<Value> {
     let p = h.placement();
     let name = h.labels.get(h.focus).cloned().unwrap_or_default();
     let mode = if h.editing { format!("{} · {} px", h.words.editing, h.step()) } else { String::new() };
-    let fields: [(&str, Value); 13] = [
+    let g = &h.words.guide;
+    let fields: [(&str, Value); 21] = [
         ("part", Value::str(&name)),
         ("mode", Value::str(&mode)),
         ("opacityLabel", Value::str(&h.words.opacity)),
@@ -669,6 +679,14 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx) -> Option<Value> {
         ("askDiscard", Value::str(&h.words.ask_discard)),
         ("askKeep", Value::str(&h.words.ask_keep)),
         ("bAsk", Value::Bool(h.asking)),
+        ("bGuide", Value::Bool(!h.editing && !h.asking)),
+        ("guideChoose", Value::str(&g[0])),
+        ("guideNext", Value::str(&g[1])),
+        ("guideEdit", Value::str(&g[2])),
+        ("guideResetAll", Value::str(&g[3])),
+        ("guideSave", Value::str(&g[4])),
+        ("guideBack", Value::str(&g[5])),
+        ("guideMouse", Value::str(&g[6])),
     ];
     for (k, v) in fields {
         let _ = cx.set_member(&o, k, v);
@@ -916,8 +934,6 @@ const STAND_IN: [f32; 4] = [0.35, 0.85, 1.0, 0.16];
 const TRACK: [f32; 4] = [1.0, 1.0, 1.0, 0.2];
 const MAJOR_EVERY: i32 = 8;
 const FRAME_EDGE: f32 = 40.0;
-const HELP: [f32; 4] = [0.76, 0.99, 0.98, 1.0];
-const HELP_BACK: [f32; 4] = [0.016, 0.075, 0.1, 0.85];
 const PANEL_X: [f32; 2] = [90.0, 590.0];
 const PANEL_AWAY: f32 = -8000.0;
 const GUIDE: (f32, f32) = (12.0, 158.0);
@@ -927,6 +943,8 @@ const SPOT_REACH: f32 = 140.0;
 const SPOT_COVER_COST: f32 = 0.002;
 const SPOT_EDGE: f32 = 12.0;
 const PANEL_W: f32 = 600.0;
+// (the button guide's bar while no part is picked: `mcGuide` in the view ava_hudlayout, with a margin)
+const GUIDE_BAR: [f32; 4] = [125.0, 662.0, 1030.0, 48.0];
 const PANEL_H: f32 = 200.0;
 const SLIDER: [f32; 2] = [165.0, 315.0];
 const ROWS_Y: f32 = 46.0;
@@ -940,7 +958,8 @@ impl HudEditor {
         }
         let [px, py] = self.spot;
         let panel = [[px - 6.0, py - 5.0, PANEL_W + 12.0, PANEL_H + 12.0]];
-        let holes: &[[f32; 4]] = if self.editing { &panel } else { &[] };
+        let bar = [GUIDE_BAR];
+        let holes: &[[f32; 4]] = if self.editing { &panel } else { &bar };
         let line = |k: i32, n: i32| {
             if k * 2 == n {
                 GRID_CENTRE
@@ -955,12 +974,12 @@ impl HudEditor {
         for k in (left / GRID).ceil() as i32..=(right / GRID).floor() as i32 {
             let w = if k * 2 == cols { CENTRE_W } else { 1.0 };
             let x = k as f32 * GRID - (w - 1.0) / 2.0;
-            out.push(OverlayDraw::Rect { x, y: 0.0, w, h: STAGE.1, color: line(k, cols) });
+            rect(&mut out, [x, 0.0, w, STAGE.1], holes, line(k, cols));
         }
         for k in 1..rows {
             let h = if k * 2 == rows { CENTRE_W } else { 1.0 };
             let y = k as f32 * GRID - (h - 1.0) / 2.0;
-            out.push(OverlayDraw::Rect { x: left, y, w: right - left, h, color: line(k, rows) });
+            rect(&mut out, [left, y, right - left, h], holes, line(k, rows));
         }
         let mut boxes = self.boxes();
         boxes.sort_by_key(|b| b.0 == self.focus);
@@ -988,12 +1007,6 @@ impl HudEditor {
             text(&mut out, label, r[0], ly, 14.0, colour, Align::Left, holes);
         }
         if !self.editing {
-            if !self.words.help.is_empty() {
-                let (size, y) = (16.0, STAGE.1 - 30.0);
-                let w = self.words.help.chars().count() as f32 * size * 0.45 + 24.0;
-                out.push(OverlayDraw::Rect { x: STAGE.0 / 2.0 - w / 2.0, y: y - 5.0, w, h: 27.0, color: HELP_BACK });
-                text(&mut out, &self.words.help, STAGE.0 / 2.0, y, size, HELP, Align::Center, &[]);
-            }
             return out;
         }
         let p = self.placement();

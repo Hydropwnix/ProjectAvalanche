@@ -271,6 +271,143 @@
       ]
     },
     {
+      "name": "AvaHudLayoutGuide",
+      "children": [
+        {
+          "instance": "mcGuidePanel",
+          "symbol": "Panel",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "instance": "mcGuideIcon0",
+          "symbol": "Glyph",
+          "x": 48,
+          "y": 21
+        },
+        {
+          "instance": "txtGuideChoose",
+          "x": 50,
+          "y": 6,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 72,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcGuideIcon1",
+          "symbol": "Glyph",
+          "x": 166,
+          "y": 21
+        },
+        {
+          "instance": "mcGuideIcon2",
+          "symbol": "Glyph",
+          "x": 200,
+          "y": 21
+        },
+        {
+          "instance": "txtGuideNext",
+          "x": 202,
+          "y": 6,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 54,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcGuideIcon3",
+          "symbol": "Glyph",
+          "x": 300,
+          "y": 21
+        },
+        {
+          "instance": "txtGuideEdit",
+          "x": 302,
+          "y": 6,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 50,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcGuideIcon4",
+          "symbol": "Glyph",
+          "x": 396,
+          "y": 21
+        },
+        {
+          "instance": "txtGuideResetAll",
+          "x": 398,
+          "y": 6,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 86,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcGuideIcon5",
+          "symbol": "Glyph",
+          "x": 528,
+          "y": 21
+        },
+        {
+          "instance": "txtGuideSave",
+          "x": 530,
+          "y": 6,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 54,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcGuideIcon6",
+          "symbol": "Glyph",
+          "x": 628,
+          "y": 21
+        },
+        {
+          "instance": "txtGuideBack",
+          "x": 630,
+          "y": 6,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 54,
+            "height": 30
+          }
+        },
+        {
+          "instance": "txtGuideMouse",
+          "x": 692,
+          "y": 8,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 17,
+            "color": "#6eb7c6",
+            "width": 330,
+            "height": 28
+          }
+        }
+      ]
+    },
+    {
       "name": "AvaHudLayout",
       "export": true,
       "children": [
@@ -292,6 +429,12 @@
         {
           "instance": "mcAsk",
           "symbol": "AvaHudLayoutAsk"
+        },
+        {
+          "instance": "mcGuide",
+          "symbol": "AvaHudLayoutGuide",
+          "x": 129,
+          "y": 666
         },
         {
           "instance": "mcCallouts",
@@ -372,6 +515,41 @@
         "target": "mcAsk.txtAskKeep",
         "data": "ava_hudlayout",
         "field": "askKeep"
+      },
+      {
+        "target": "mcGuide.txtGuideChoose",
+        "data": "ava_hudlayout",
+        "field": "guideChoose"
+      },
+      {
+        "target": "mcGuide.txtGuideNext",
+        "data": "ava_hudlayout",
+        "field": "guideNext"
+      },
+      {
+        "target": "mcGuide.txtGuideEdit",
+        "data": "ava_hudlayout",
+        "field": "guideEdit"
+      },
+      {
+        "target": "mcGuide.txtGuideResetAll",
+        "data": "ava_hudlayout",
+        "field": "guideResetAll"
+      },
+      {
+        "target": "mcGuide.txtGuideSave",
+        "data": "ava_hudlayout",
+        "field": "guideSave"
+      },
+      {
+        "target": "mcGuide.txtGuideBack",
+        "data": "ava_hudlayout",
+        "field": "guideBack"
+      },
+      {
+        "target": "mcGuide.txtGuideMouse",
+        "data": "ava_hudlayout",
+        "field": "guideMouse"
       }
     ],
     "visibles": [
@@ -379,6 +557,11 @@
         "target": "mcAsk",
         "data": "ava_hudlayout",
         "field": "bAsk"
+      },
+      {
+        "target": "mcGuide",
+        "data": "ava_hudlayout",
+        "field": "bGuide"
       }
     ],
     "panels": [
@@ -399,6 +582,12 @@
         "width": 500,
         "height": 130,
         "dimmer": 100
+      },
+      {
+        "target": "mcGuide.mcGuidePanel",
+        "width": 1022,
+        "height": 40,
+        "dimmer": 80
       }
     ],
     "icons": [
@@ -429,6 +618,34 @@
       {
         "target": "mcAsk.mcAskKeep",
         "icon": "CALLOUT_FACE_BUTTON_SECONDARY"
+      },
+      {
+        "target": "mcGuide.mcGuideIcon0",
+        "icon": "CALLOUT_DPAD"
+      },
+      {
+        "target": "mcGuide.mcGuideIcon1",
+        "icon": "CALLOUT_L1"
+      },
+      {
+        "target": "mcGuide.mcGuideIcon2",
+        "icon": "CALLOUT_R1"
+      },
+      {
+        "target": "mcGuide.mcGuideIcon3",
+        "icon": "CALLOUT_FACE_BUTTON_PRIMARY"
+      },
+      {
+        "target": "mcGuide.mcGuideIcon4",
+        "icon": "CALLOUT_FACE_BUTTON_QUATERNARY"
+      },
+      {
+        "target": "mcGuide.mcGuideIcon5",
+        "icon": "CALLOUT_START"
+      },
+      {
+        "target": "mcGuide.mcGuideIcon6",
+        "icon": "CALLOUT_BACK"
       }
     ],
     "callouts": {
@@ -443,7 +660,7 @@
           "label": "TXT_AVA_HUD_MOVE"
         },
         {
-          "icon": "CALLOUT_FACE_BUTTON_QUATERNARY",
+          "icon": "CALLOUT_FACE_BUTTON_TERTIARY",
           "label": "TXT_AVA_HUD_RESET"
         },
         {
