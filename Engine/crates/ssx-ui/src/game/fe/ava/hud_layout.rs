@@ -53,6 +53,7 @@ struct Words {
     ask_save: String,
     ask_discard: String,
     ask_keep: String,
+    help: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -104,6 +105,25 @@ pub struct HudEditor {
     moves: Repeat,
     fades: Repeat,
     sizes: Repeat,
+    mouse: Option<Drag>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Drag {
+    Move { from: [f32; 2], start: Placement, moved: bool },
+    Fade { from: f32, start: u8 },
+    Slider { row: usize },
+}
+
+/// One read of the pointer for the HUD's layout screen, in stage pixels.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pointer {
+    pub at: [f32; 2],
+    pub moved: bool,
+    /// [went down, is down]
+    pub left: [bool; 2],
+    pub middle: [bool; 2],
+    pub wheel: i32,
 }
 
 fn centre(r: &RectF) -> [f32; 2] {
@@ -211,29 +231,116 @@ impl HudEditor {
         self.placement().size != p.size
     }
 
+    fn take(&mut self, k: usize) -> bool {
+        let changed = self.focus != k;
+        self.focus = k;
+        changed
+    }
+
+    // PORT(choice): the layout screen's D-pad goes to the nearest part's box in that direction, measured from the
+    // picked box's edge (boxes level with it first), and round to the far side when none is left that way; the
+    // frame, a box over the whole screen, is reached with the bumpers or the pointer only.
     fn step_focus(&mut self, dx: f32, dy: f32) -> bool {
         let boxes: Vec<(usize, [f32; 4])> = self.boxes().into_iter().map(|b| (b.0, b.1)).collect();
-        let mid = |r: &[f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
-        let Some(here) = boxes.iter().find(|b| b.0 == self.focus).map(|b| mid(&b.1)) else {
-            return boxes.first().is_some_and(|b| {
-                self.focus = b.0;
-                true
-            });
+        let Some(&(_, here)) = boxes.iter().find(|b| b.0 == self.focus) else {
+            return self.cycle(1.0);
         };
-        let next = boxes
-            .iter()
-            .filter(|b| b.0 != self.focus)
-            .filter_map(|b| {
-                let [x, y] = mid(&b.1);
-                let (ax, ay) = (x - here[0], y - here[1]);
-                let along = ax * dx + ay * dy;
-                (along > 1.0).then(|| (along + 2.0 * (ax * dy - ay * dx).abs(), b.0))
+        let frame = ELEMENTS.iter().position(|e| e.id == "frame");
+        let span = |r: &[f32; 4], x: bool| if x { [r[0], r[0] + r[2]] } else { [r[1], r[1] + r[3]] };
+        let horizontal = dx != 0.0;
+        let way = if horizontal { dx } else { dy };
+        let [h0, h1] = span(&here, horizontal);
+        let [p0, p1] = span(&here, !horizontal);
+        let mid = |r: &[f32; 4], x: bool| {
+            let [a, b] = span(r, x);
+            (a + b) / 2.0
+        };
+        let scored = |wrap: bool| {
+            boxes
+                .iter()
+                .filter(|b| b.0 != self.focus && Some(b.0) != frame)
+                .filter_map(|&(k, r)| {
+                    let [b0, b1] = span(&r, horizontal);
+                    let ahead = (mid(&r, horizontal) - mid(&here, horizontal)) * way;
+                    let along = if way > 0.0 { b0 - h1 } else { h0 - b1 };
+                    let [q0, q1] = span(&r, !horizontal);
+                    let apart = (q0 - p1).max(p0 - q1).max(0.0);
+                    let off = (mid(&r, !horizontal) - mid(&here, !horizontal)).abs();
+                    let level = if apart > 0.0 { 1.0 } else { 0.0 };
+                    if wrap {
+                        (ahead < -1.0).then_some((level * 10_000.0 + apart * 2.0 + off * 0.25 - ahead.abs(), k))
+                    } else {
+                        (ahead > 1.0).then_some((level * 10_000.0 + along.max(0.0) + apart * 2.0 + off * 0.25, k))
+                    }
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        };
+        scored(false).or_else(|| scored(true)).is_some_and(|(_, k)| self.take(k))
+    }
+
+    // PORT(choice): the bumpers (while no part is picked) step through every part's box in reading order (by its top,
+    // then its left), round from the last to the first.
+    fn cycle(&mut self, d: f32) -> bool {
+        let mut order: Vec<(usize, [f32; 4])> = self.boxes().into_iter().map(|b| (b.0, b.1)).collect();
+        if order.is_empty() {
+            return false;
+        }
+        order.sort_by(|a, b| {
+            let row = |r: &[f32; 4]| (r[1] / 40.0).floor();
+            row(&a.1).total_cmp(&row(&b.1)).then(a.1[0].total_cmp(&b.1[0]))
+        });
+        let n = order.len();
+        let next = match order.iter().position(|b| b.0 == self.focus) {
+            Some(i) if d > 0.0 => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None => 0,
+        };
+        self.take(order[next].0)
+    }
+
+    // PORT(choice): the frame's box spans the screen, so the pointer takes it only near its edge (where its corners
+    // draw); elsewhere a press over no other part lets the picked part go.
+    fn part_at(&self, [x, y]: [f32; 2]) -> Option<usize> {
+        self.boxes()
+            .into_iter()
+            .filter(|(_, r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+            .filter(|(k, r, _)| {
+                ELEMENTS[*k].id != "frame" || {
+                    let edge = (x - r[0]).min(r[0] + r[2] - x).min(y - r[1]).min(r[1] + r[3] - y);
+                    edge < FRAME_EDGE
+                }
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        next.is_some_and(|(_, k)| {
-            self.focus = k;
-            true
+            .min_by(|a, b| (a.1[2] * a.1[3]).total_cmp(&(b.1[2] * b.1[3])))
+            .map(|b| b.0)
+    }
+
+    fn panel_rect(&self) -> Option<[f32; 4]> {
+        (self.editing && !self.asking).then(|| [self.spot[0], self.spot[1], PANEL_W, PANEL_H])
+    }
+
+    fn slider_at(&self, [x, y]: [f32; 2]) -> Option<usize> {
+        let [px, py, ..] = self.panel_rect()?;
+        let (x0, x1) = (px + SLIDER[0] - 12.0, px + SLIDER[0] + SLIDER[1] + 12.0);
+        (0..2).find(|&row| {
+            let top = py + ROWS_Y + ROW_H * row as f32;
+            x >= x0 && x <= x1 && y >= top && y < top + ROW_H
         })
+    }
+
+    fn slide(&mut self, row: usize, x: f32) -> bool {
+        let f = ((x - self.spot[0] - SLIDER[0]) / SLIDER[1]).clamp(0.0, 1.0);
+        let p = self.placement();
+        let q = if row == 0 {
+            Placement { opacity: (f * 100.0).round() as u8, ..p }
+        } else {
+            Placement { size: SIZES.0 + (f * f32::from(SIZES.1 - SIZES.0)).round() as u16, ..p }
+        };
+        self.set(q);
+        self.placement() != p
+    }
+
+    fn has_box(&self, k: usize) -> bool {
+        self.boxes().iter().any(|b| b.0 == k)
     }
 }
 
@@ -275,7 +382,9 @@ pub fn open(fe: &mut FrontEnd, env: &mut FeEnv, origin: Origin) {
         ask_save: env.loc.text("TXT_AVA_HUD_ASK_SAVE"),
         ask_discard: env.loc.text("TXT_AVA_HUD_ASK_DISCARD"),
         ask_keep: env.loc.text("TXT_AVA_HUD_ASK_KEEP"),
+        help: env.loc.text("TXT_AVA_HUD_HELP"),
     };
+    h.mouse = None;
     h.spot = [PANEL_X[1], PANEL_Y[0]];
     fe.publish.push(DP.into());
     fe.note(format!("hud layout: opened from {origin:?}"));
@@ -365,6 +474,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                 h.step_focus(0.0, d)
             }
         }
+        "A_AvaHudOpacity" if d != 0.0 && !h.editing => h.cycle(d),
         "A_AvaHudResetAll" if !h.editing => {
             let was = !h.draft.is_default();
             h.draft = HudLayout::default();
@@ -433,6 +543,109 @@ pub fn hold(fe: Option<&mut FrontEnd>, held: Held, dt: f32) {
         fe.play_sound(SOUND_STEP);
         fe.publish.push(DP.into());
     }
+}
+
+// PORT(choice): the pointer on the HUD's layout screen: the part under it is the one picked out, a left press picks it
+// for editing and dragging moves it (snapped to the grid's step), the wheel sizes the part under it, and the middle
+// button held and dragged left or right fades it; the window's sliders follow a press or a drag along them. A press
+// on the window elsewhere (its button guide) goes on to the menus. The console has no pointer. Returns whether the
+// read goes on to the menus.
+pub fn pointer(fe: &mut FrontEnd, m: Pointer) -> bool {
+    let h = &mut fe.ava.hud;
+    if h.open.is_none() {
+        return true;
+    }
+    if h.asking {
+        h.mouse = None;
+        return true;
+    }
+    let mut publish = false;
+    let mut sound = None;
+    let inside = |r: [f32; 4], [x, y]: [f32; 2]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+    let on_panel = h.panel_rect().is_some_and(|r| inside(r, m.at));
+    if m.left[0] {
+        if let Some(row) = h.slider_at(m.at) {
+            h.mouse = Some(Drag::Slider { row });
+            publish |= h.slide(row, m.at[0]);
+        } else if on_panel {
+            h.mouse = None;
+            return true;
+        } else if let Some(k) = h.part_at(m.at) {
+            publish |= h.take(k) || !h.editing;
+            h.editing = true;
+            h.mouse = Some(Drag::Move { from: m.at, start: h.placement(), moved: false });
+            sound = Some(SOUND_STEP);
+        } else if h.editing {
+            h.editing = false;
+            h.mouse = None;
+            publish = true;
+            sound = Some(SOUND_STEP);
+        }
+    } else if m.middle[0] && !on_panel {
+        if let Some(k) = h.part_at(m.at).or_else(|| h.has_box(h.focus).then_some(h.focus)) {
+            publish |= h.take(k) || !h.editing;
+            h.editing = true;
+            h.mouse = Some(Drag::Fade { from: m.at[0], start: h.placement().opacity });
+        }
+    }
+    match h.mouse {
+        Some(Drag::Move { from, start, moved }) if m.left[1] => {
+            let step = h.step();
+            let (dx, dy) = (m.at[0] - from[0], m.at[1] - from[1]);
+            let moved = moved || dx.abs() >= 3.0 || dy.abs() >= 3.0;
+            if moved {
+                let snap = |v: f32| (v / step).round() * step;
+                let before = h.placement();
+                h.set(Placement { x: snap(start.x + dx), y: snap(start.y + dy), ..before });
+                publish |= h.placement() != before;
+            }
+            h.mouse = Some(Drag::Move { from, start, moved });
+        }
+        Some(Drag::Slider { row }) if m.left[1] => {
+            if m.moved {
+                publish |= h.slide(row, m.at[0]);
+            }
+        }
+        Some(Drag::Fade { from, start }) if m.middle[1] => {
+            let before = h.placement();
+            let opacity = (f32::from(start) + (m.at[0] - from) / 2.0).round().clamp(0.0, 100.0) as u8;
+            h.set(Placement { opacity, ..before });
+            publish |= h.placement() != before;
+        }
+        Some(Drag::Move { moved: true, .. }) | Some(Drag::Fade { .. }) => {
+            h.mouse = None;
+            sound = Some(SOUND_STEP);
+        }
+        Some(_) => h.mouse = None,
+        None => {}
+    }
+    if m.wheel != 0
+        && !on_panel
+        && let Some(k) = h.part_at(m.at).or_else(|| (h.editing && h.has_box(h.focus)).then_some(h.focus))
+    {
+        publish |= h.take(k) || !h.editing;
+        h.editing = true;
+        let mut changed = false;
+        for _ in 0..m.wheel.unsigned_abs() {
+            changed |= h.grow(m.wheel.signum() as f32);
+        }
+        publish |= changed;
+        sound = Some(if changed { SOUND_STEP } else { SOUND_REFUSED });
+    }
+    if m.moved
+        && h.mouse.is_none()
+        && !h.editing
+        && let Some(k) = h.part_at(m.at)
+    {
+        publish |= h.take(k);
+    }
+    if let Some(s) = sound {
+        fe.play_sound(s);
+    }
+    if publish {
+        fe.publish.push(DP.into());
+    }
+    false
 }
 
 pub fn build(fe: &FrontEnd, cx: &mut Ctx) -> Option<Value> {
@@ -672,6 +885,9 @@ const PICKED: [f32; 4] = [1.0, 0.8, 0.12, 1.0];
 const STAND_IN: [f32; 4] = [0.35, 0.85, 1.0, 0.16];
 const TRACK: [f32; 4] = [1.0, 1.0, 1.0, 0.2];
 const MAJOR_EVERY: i32 = 8;
+const FRAME_EDGE: f32 = 40.0;
+const HELP: [f32; 4] = [0.76, 0.99, 0.98, 1.0];
+const HELP_BACK: [f32; 4] = [0.016, 0.075, 0.1, 0.85];
 const PANEL_X: [f32; 2] = [90.0, 590.0];
 const PANEL_AWAY: f32 = -8000.0;
 const GUIDE: (f32, f32) = (12.0, 158.0);
@@ -741,6 +957,12 @@ impl HudEditor {
             text(&mut out, label, r[0], ly, 14.0, colour, Align::Left, holes);
         }
         if !self.editing {
+            if !self.words.help.is_empty() {
+                let (size, y) = (16.0, STAGE.1 - 30.0);
+                let w = self.words.help.chars().count() as f32 * size * 0.45 + 24.0;
+                out.push(OverlayDraw::Rect { x: STAGE.0 / 2.0 - w / 2.0, y: y - 5.0, w, h: 27.0, color: HELP_BACK });
+                text(&mut out, &self.words.help, STAGE.0 / 2.0, y, size, HELP, Align::Center, &[]);
+            }
             return out;
         }
         let p = self.placement();

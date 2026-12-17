@@ -76,6 +76,7 @@
   "TXT_AVA_HUD_ASK_DISCARD": "Don't Save",
   "TXT_AVA_HUD_ASK_KEEP": "Keep Editing",
   "TXT_AVA_HUD_EDITING": "EDITING",
+  "TXT_AVA_HUD_HELP": "D-pad: nearby part   LB / RB: next part   A: edit   Mouse: point to choose, drag to move, wheel to size, hold the wheel and drag for opacity",
   "TXT_AVA_HUD_OPACITY": "Opacity",
   "TXT_AVA_HUD_SIZE": "Size",
   "TXT_AVA_HUD_ASK": "Save your HUD layout?",

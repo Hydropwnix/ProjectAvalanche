@@ -336,18 +336,32 @@ impl Hit<'_> {
 }
 
 pub fn drawn_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
-    drawn_walk(player, lib, id, false)
+    drawn_walk(player, lib, id, false, false)
 }
 
 pub fn example_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
-    drawn_walk(player, lib, id, true)
+    drawn_walk(player, lib, id, true, false)
 }
 
-fn drawn_walk(player: &Player, lib: &Library, id: InstanceId, shown: bool) -> RectF {
-    fn walk(player: &Player, lib: &Library, id: InstanceId, cx: crate::geom::Cxform, depth: u32, shown: bool) -> RectF {
+/// As [`drawn_bounds`] (`shown`: [`example_bounds`]), with the parts drawn in a lightening blend (glows, and bars
+/// drawn as light) counted too.
+pub fn drawn_bounds_lit(player: &Player, lib: &Library, id: InstanceId, shown: bool) -> RectF {
+    drawn_walk(player, lib, id, shown, true)
+}
+
+fn drawn_walk(player: &Player, lib: &Library, id: InstanceId, shown: bool, lit: bool) -> RectF {
+    fn walk(
+        player: &Player,
+        lib: &Library,
+        id: InstanceId,
+        cx: crate::geom::Cxform,
+        depth: u32,
+        shown: bool,
+        lit: bool,
+    ) -> RectF {
         use super::BlendMode;
         let Some(inst) = player.get(id) else { return RectF::EMPTY };
-        let light = matches!(inst.blend, BlendMode::Add | BlendMode::Screen | BlendMode::Lighten);
+        let light = !lit && matches!(inst.blend, BlendMode::Add | BlendMode::Screen | BlendMode::Lighten);
         let forced = shown && depth == 0;
         if !(inst.visible || forced) || inst.clip_depth.is_some() || light || depth > 64 {
             return RectF::EMPTY;
@@ -360,7 +374,7 @@ fn drawn_walk(player: &Player, lib: &Library, id: InstanceId, shown: bool) -> Re
         match &inst.kind {
             InstanceKind::Sprite(s) => s.children.values().fold(RectF::EMPTY, |acc, &c| {
                 let m = player.get(c).map_or(Mat2d::IDENTITY, |i| i.matrix);
-                let b = walk(player, lib, c, cx, depth + 1, false);
+                let b = walk(player, lib, c, cx, depth + 1, false, lit);
                 if b.is_empty() { acc } else { acc.union(&b.transform(&m)) }
             }),
             _ if cx.apply([1.0; 4])[3] <= 1.0 / 255.0 => RectF::EMPTY,
@@ -374,7 +388,7 @@ fn drawn_walk(player: &Player, lib: &Library, id: InstanceId, shown: bool) -> Re
             _ => player.local_bounds(lib, id),
         }
     }
-    walk(player, lib, id, crate::geom::Cxform::IDENTITY, 0, shown)
+    walk(player, lib, id, crate::geom::Cxform::IDENTITY, 0, shown, lit)
 }
 
 pub fn layout_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {

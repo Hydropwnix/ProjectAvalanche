@@ -23,9 +23,14 @@ pub enum Step {
     PointerMove(f32, f32),
     WindowMove(f32, f32),
     Click(crate::game::pointer::MouseButton),
+    /// A pointer button held down (`true`) or let go, for drags.
+    PointerHold(crate::game::pointer::MouseButton, bool),
     Wheel(i32),
     Display(crate::game::display_class::DisplayClass),
-    Input { id: String, down: bool },
+    Input {
+        id: String,
+        down: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +127,16 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
                 "quickchat" => Step::Chat(true),
                 "click" => Step::Click(crate::game::pointer::MouseButton::Left),
                 "rclick" => Step::Click(crate::game::pointer::MouseButton::Right),
+                w if w.starts_with("mhold=") || w.starts_with("mlift=") => {
+                    use crate::game::pointer::MouseButton as M;
+                    let b = match &w[6..] {
+                        "left" => M::Left,
+                        "right" => M::Right,
+                        "middle" => M::Middle,
+                        _ => anyhow::bail!("script step {w:?}: mhold=<left|right|middle>"),
+                    };
+                    Step::PointerHold(b, w.starts_with("mhold="))
+                }
                 w if w.starts_with("wheel:") => {
                     let n: i32 = w[6..].parse().with_context(|| format!("script step {w:?}: wheel:<notches>"))?;
                     anyhow::ensure!((-64..=64).contains(&n), "script step {w:?}: at most 64 notches");
@@ -456,6 +471,11 @@ impl Host {
                     self.note(format!("pointer {b:?} click (script)"));
                     ui.pointer_button(b, true);
                     self.pointer_release.push(b);
+                    self.script_pointer = true;
+                }
+                Step::PointerHold(b, down) => {
+                    self.note(format!("pointer {b:?} {} (script)", if down { "held" } else { "let go" }));
+                    ui.pointer_button(b, down);
                     self.script_pointer = true;
                 }
                 Step::Wheel(n) => {

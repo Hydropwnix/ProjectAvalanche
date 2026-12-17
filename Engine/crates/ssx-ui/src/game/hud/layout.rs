@@ -187,6 +187,11 @@ fn stand_in_bounds(id: &str) -> Option<RectF> {
 // (`draw::render`, past its clips' own places), so its box is moved with it.
 const WIDE_SHIFTED: [&str; 1] = ["leaderboard"];
 
+// PORT(choice): the score's flow bar (its glowing fill and the lines out from it) is drawn in a lightening blend, which
+// a part's box otherwise leaves out (as glows); the score's box takes it in, so that it holds the score, the bar and
+// the multiplier.
+const LIT: [&str; 1] = ["score"];
+
 fn on_stage(r: RectF, extra: f32) -> Option<RectF> {
     let r = RectF::new(r.x0.max(-extra), r.y0.max(0.0), r.x1.min(STAGE.0 + extra), r.y1.min(STAGE.1));
     (r.x1 - r.x0 >= 4.0 && r.y1 - r.y0 >= 4.0).then_some(r)
@@ -213,10 +218,19 @@ pub fn find(cx: &mut Ctx, bound: &[(String, String)], examples: bool) -> Vec<Sho
             }
             continue;
         };
-        let drawn = crate::display::hit::drawn_bounds(cx.player, cx.lib, instance);
+        let lit = LIT.contains(&e.id);
+        let drawn = if lit {
+            crate::display::hit::drawn_bounds_lit(cx.player, cx.lib, instance, false)
+        } else {
+            crate::display::hit::drawn_bounds(cx.player, cx.lib, instance)
+        };
         let visible = !drawn.is_empty() && cx.player.get(instance).is_some_and(|i| i.visible);
         let example = !visible && examples;
-        let mut local = if example { crate::display::hit::example_bounds(cx.player, cx.lib, instance) } else { drawn };
+        let mut local = match (example, lit) {
+            (false, _) => drawn,
+            (true, false) => crate::display::hit::example_bounds(cx.player, cx.lib, instance),
+            (true, true) => crate::display::hit::drawn_bounds_lit(cx.player, cx.lib, instance, true),
+        };
         let stand_in = example && local.is_empty();
         if stand_in {
             local = stand_in_bounds(e.id)
