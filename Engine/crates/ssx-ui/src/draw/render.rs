@@ -112,6 +112,8 @@ pub struct Renderer {
     pub no_filters: bool,
     overlay: overlay::OverlayCache,
     grid: Mat2d,
+    on_top: Vec<(InstanceId, Inherited)>,
+    top_pass: bool,
 }
 
 #[derive(Default)]
@@ -177,6 +179,11 @@ impl Renderer {
             let inh = Inherited { xf: stage, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
             self.instance(lib, player, r, inh, &mut out.commands);
         }
+        self.top_pass = true;
+        for (id, inh) in std::mem::take(&mut self.on_top) {
+            self.instance(lib, player, id, inh, &mut out.commands);
+        }
+        self.top_pass = false;
         out
     }
 
@@ -196,6 +203,12 @@ impl Renderer {
 
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
         let Some(inst) = player.get(id) else { return };
+        // PORT(choice): an instance the host names to be on top (the HUD layout screen's window) draws after the rest
+        // of the stage, over the layers above its own; the console draws in its layers' order.
+        if !self.top_pass && !inh.mask && player.on_top.contains(&id) {
+            self.on_top.push((id, inh));
+            return;
+        }
         let placed = player.hud_placements.get(&id);
         if !inst.visible && !inh.mask && !placed.is_some_and(|p| p.example) {
             return;

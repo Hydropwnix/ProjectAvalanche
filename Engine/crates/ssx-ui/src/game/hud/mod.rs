@@ -190,6 +190,7 @@ pub struct HudProvider {
     bound_at: Vec<(String, String)>,
     trick_example: Option<Vec<(u16, Option<UiValue>)>>,
     trick_frames: u8,
+    trick_list: Vec<String>,
 }
 
 impl HudProvider {
@@ -396,11 +397,10 @@ impl HudProvider {
         self.nis_prompt.example(cx, env, on);
         self.trick_example(env, on);
         self.hint.example(cx, env, records, on);
+        self.meters.example(cx, env, on);
+        self.dynlb.example(cx, env, on);
     }
 
-    // PORT(choice): the layout screen's example of a trick is one the port's test rider landed (a grab being spun up
-    // in the third trick of a combo), told to the HUD as the ride tells it (the combo's list told over its first frames, as
-    // the combo shows a list only once it is up); the values it replaced come back when the screen closes.
     fn trick_example(&mut self, env: &mut HudEnv, on: bool) {
         const IDS: [u16; 8] = [
             id::TRICK_INDICATOR_ACTIVE,
@@ -414,15 +414,30 @@ impl HudProvider {
         ];
         match (on, self.trick_example.is_some()) {
             (true, false) if self.trick.is_bound() => {
+                let v = &*env.values;
+                let grab = !(v.bool(id::TRICK_INDICATOR_ACTIVE) && !v.str(id::TRICK_GRAB_NAME).trim().is_empty());
+                let combo = !(v.bool(id::COMBO_INDICATOR_ACTIVE)
+                    && v.int(id::COMBO_LEVEL) > 0
+                    && !v.list(id::COMBO_TRICK_LIST).is_empty());
+                if !grab && !combo {
+                    return;
+                }
                 self.trick_example = Some(IDS.iter().map(|&i| (i, env.values.get(i).cloned())).collect());
+                let (name, list) = longest_tricks(env.loc);
                 let v = &mut *env.values;
                 v.set_bool(id::TRICK_INDICATOR_ACTIVE, true);
-                v.set_bool(id::COMBO_INDICATOR_ACTIVE, true);
-                v.set_str(id::TRICK_GRAB_NAME, "BS 1,260 Rocket");
-                v.set_int(id::TRICK_TIER, 1);
-                v.set_bool(id::TRICK_IS_DUPLICATE, false);
-                v.set_int(id::COMBO_LEVEL, 3);
-                v.set_float(id::COMBO_TOTAL_POINTS, 3_000.0);
+                if grab {
+                    v.set_str(id::TRICK_GRAB_NAME, name);
+                    v.set_int(id::TRICK_TIER, 1);
+                    v.set_bool(id::TRICK_IS_DUPLICATE, false);
+                }
+                self.trick_list = Vec::new();
+                if combo {
+                    v.set_bool(id::COMBO_INDICATOR_ACTIVE, true);
+                    v.set_int(id::COMBO_LEVEL, list.len() as i32);
+                    v.set_float(id::COMBO_TOTAL_POINTS, 3_000.0);
+                    self.trick_list = list;
+                }
                 self.trick_frames = 0;
             }
             (false, true) => {
@@ -439,10 +454,9 @@ impl HudProvider {
             }
             _ => {}
         }
-        if self.trick_example.is_some() && self.trick_frames < 4 {
+        if self.trick_example.is_some() && !self.trick_list.is_empty() && self.trick_frames < 4 {
             self.trick_frames += 1;
-            let list = ["FS 180", "Pieces of Flare", "FS 720 Switch Rocket"].map(String::from).to_vec();
-            env.values.set(id::COMBO_TRICK_LIST, UiValue::List(list));
+            env.values.set(id::COMBO_TRICK_LIST, UiValue::List(self.trick_list.clone()));
         }
     }
 
@@ -635,6 +649,48 @@ fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
         gear: [false; 15],
     };
     f(&mut cx, &mut env);
+}
+
+// PORT(choice): the layout screen's trick examples (for the grab line and the combo, each only when it is not on
+// screen in the ride) are the longest the HUD can be told: the grab line is the longest
+// grab name with every part a trick can add (a 1,980 spin, switch, tweaked, two flips), the combo the most rows it
+// shows (6) of the next longest, in their short form (told over its first frames, as it shows a list only once up); the
+// values they replaced come back when the screen closes; the console's HUD has no layout screen.
+fn longest_tricks(loc: &mut crate::game::loc::Localization) -> (String, Vec<String>) {
+    use crate::game::tricks::{TrickRecordView, trick_name, trick_type_name};
+    const COMBO_ROWS: usize = 6;
+    let mut grabs: Vec<(usize, u32, bool, bool)> = (2..=13)
+        .flat_map(|t| [(t, false, false), (t, true, false), (t, true, true)])
+        .map(|(t, a, sa)| (trick_type_name(loc, t, a, sa, "").chars().count(), t, a, sa))
+        .collect();
+    grabs.sort_by_key(|g| std::cmp::Reverse(g.0));
+    let fwd = loc.text("TXT_SSX_TRICK_FLIP_FWD").chars().count();
+    let bwd = loc.text("TXT_SSX_TRICK_FLIP_BWD").chars().count();
+    let view = |k: usize, &(_, trick, awesome, super_awesome): &(usize, u32, bool, bool)| TrickRecordView {
+        trick,
+        awesome,
+        super_awesome,
+        goofy: true,
+        tweaked: true,
+        spin_fs: if k.is_multiple_of(2) { 1_980.0 } else { 0.0 },
+        spin_bs: if k.is_multiple_of(2) { 0.0 } else { 1_980.0 },
+        flips_fwd: if fwd >= bwd { 2 } else { 0 },
+        flips_bwd: if fwd >= bwd { 0 } else { 2 },
+        ..Default::default()
+    };
+    let grab = grabs.first().map(|g| trick_name(loc, &view(0, g), "", false)).unwrap_or_default();
+    let mut list = Vec::new();
+    for (k, g) in grabs.iter().enumerate() {
+        let name = trick_name(loc, &view(k, g), "", true);
+        if !list.contains(&name) {
+            list.push(name);
+        }
+        if list.len() == COMBO_ROWS {
+            break;
+        }
+    }
+    list.reverse();
+    (grab, list)
 }
 
 #[cfg(test)]

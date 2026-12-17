@@ -31,6 +31,8 @@ pub struct HintPanel {
     again: bool,
     takes: bool,
     example: bool,
+    example_hold: Option<i32>,
+    example_last: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,6 +166,21 @@ impl HintPanel {
             self.no_input = false;
             self.presented = None;
         }
+        // PORT(choice): the layout screen's example hint stays up: the panel plays its outro on the confirm press the
+        // layout screen also reads, so it is held at the frame its intro stopped on; the console's HUD has no layout
+        // screen.
+        if self.example
+            && self.presented.is_none()
+            && let Some(p) = self.panel.as_mut()
+        {
+            let f = p.current_frame(cx);
+            match self.example_hold {
+                Some(h) if f > h => p.goto_frame(cx, h as u32, true),
+                None if f > 1 && f == self.example_last => self.example_hold = Some(f),
+                _ => {}
+            }
+            self.example_last = f;
+        }
         self.takes = self.reads_every_input(cx);
     }
 
@@ -172,6 +189,8 @@ impl HintPanel {
             return;
         }
         self.example = on;
+        self.example_hold = None;
+        self.example_last = 0;
         self.title_text = None;
         if !on {
             if self.presented.is_none() {

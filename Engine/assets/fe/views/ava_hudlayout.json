@@ -35,6 +35,17 @@
       "name": "AvaHudLayoutPanel",
       "children": [
         {
+          "instance": "mcBacking",
+          "x": 0,
+          "y": 0,
+          "alpha": 92,
+          "rect": {
+            "width": 600,
+            "height": 200,
+            "color": "#04131a"
+          }
+        },
+        {
           "instance": "mcHeaderPanel",
           "symbol": "Panel",
           "x": 0,

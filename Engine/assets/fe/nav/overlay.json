@@ -144,10 +144,6 @@
             "targets": ["AvaOptionsCalibration"]
           },
           {
-            "event": "go_to_ava_hud_layout",
-            "targets": ["AvaHudLayout"]
-          },
-          {
             "event": "ava_options_close",
             "targets": ["ActivityFeedClosed"],
             "actions": [
@@ -441,42 +437,6 @@
               ["popPopup", ["ava_mods_message"]],
               ["do_ava_mods_message_ok", []]
             ]
-          }
-        ]
-      }
-    },
-    {
-      "parent": "ActivityFeed",
-      "state": {
-        "name": "AvaHudLayout",
-        "onEnter": [
-          ["loadView", ["avahudlayoutbg"]],
-          ["loadView", ["hud"]],
-          ["loadView", ["hud_hudmeters"]],
-          ["loadView", ["hud_boostnotification"]],
-          ["loadView", ["hud_dynamicleaderboard"]],
-          ["loadView", ["hud_finishmessage"]],
-          ["loadView", ["hud_nisprompt"]],
-          ["loadView", ["hint"]],
-          ["showHUD", []],
-          ["loadView", ["avahudlayout"]]
-        ],
-        "onExit": [
-          ["unloadView", ["avahudlayout"]],
-          ["hideHUD", []],
-          ["unloadView", ["hint"]],
-          ["unloadView", ["hud_nisprompt"]],
-          ["unloadView", ["hud_finishmessage"]],
-          ["unloadView", ["hud_dynamicleaderboard"]],
-          ["unloadView", ["hud_boostnotification"]],
-          ["unloadView", ["hud_hudmeters"]],
-          ["unloadView", ["hud"]],
-          ["unloadView", ["avahudlayoutbg"]]
-        ],
-        "transitions": [
-          {
-            "event": "ava_hud_layout_close",
-            "targets": ["AvaOptions"]
           }
         ]
       }

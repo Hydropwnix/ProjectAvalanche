@@ -14,9 +14,7 @@ use crate::text::Align;
 
 pub const PROVIDER: &str = "avahudlayout";
 pub const DP: &str = "dp_ava_hudlayout";
-pub const OPEN: &str = "go_to_ava_hud_layout";
 pub const OPEN_PAUSE: &str = "go_to_ava_hud_layout_pause";
-pub const CLOSE: &str = "ava_hud_layout_close";
 pub const CLOSE_PAUSE: &str = "ava_hud_layout_close_pause";
 const SOUND_STEP: i32 = 7;
 const SOUND_REFUSED: i32 = 8;
@@ -33,7 +31,6 @@ const MOVE_FAST: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
-    Options,
     Pause,
 }
 
@@ -104,8 +101,6 @@ pub struct HudEditor {
     words: Words,
     spot: [f32; 2],
     extra: f32,
-    backdrop: bool,
-    menu_hidden: bool,
     moves: Repeat,
     fades: Repeat,
     sizes: Repeat,
@@ -282,16 +277,17 @@ pub fn open(fe: &mut FrontEnd, env: &mut FeEnv, origin: Origin) {
         ask_keep: env.loc.text("TXT_AVA_HUD_ASK_KEEP"),
     };
     h.spot = [PANEL_X[1], PANEL_Y[0]];
-    h.backdrop = false;
     fe.publish.push(DP.into());
     fe.note(format!("hud layout: opened from {origin:?}"));
-    env.nav_events.push(if origin == Origin::Pause { OPEN_PAUSE } else { OPEN }.into());
+    env.nav_events.push(OPEN_PAUSE.into());
 }
 
 fn close(fe: &mut FrontEnd, env: &mut FeEnv) {
-    let Some(origin) = fe.ava.hud.open.take() else { return };
+    if fe.ava.hud.open.take().is_none() {
+        return;
+    }
     fe.ava.hud.shown.clear();
-    env.nav_events.push(if origin == Origin::Pause { CLOSE_PAUSE } else { CLOSE }.into());
+    env.nav_events.push(CLOSE_PAUSE.into());
 }
 
 fn save(fe: &mut FrontEnd) {
@@ -479,65 +475,68 @@ pub fn deactivate(fe: &mut FrontEnd) {
 // where its views place it.
 pub fn place(fe: Option<&mut FrontEnd>, hud: &HudProvider, cx: &mut Ctx) {
     cx.player.hud_placements.clear();
+    cx.player.on_top.clear();
     let Some(fe) = fe else { return };
     load_once(fe);
     let editing = fe.ava.hud.open.is_some();
-    if !editing && std::mem::take(&mut fe.ava.hud.menu_hidden) {
-        show_menu(cx, true);
-    }
     if !editing && fe.ava.hud.saved.is_default() {
         return;
     }
     let shown = layout::find(cx, hud.bound(), editing);
     let h = &mut fe.ava.hud;
-    let mut under = Vec::new();
     if editing {
         h.freeze(&shown);
         h.shown = shown.clone();
-        let focused = h.boxes().iter().find(|b| b.0 == h.focus).map(|b| b.1);
-        h.spot = focused.map_or(h.spot, spot);
-        if h.editing && !h.asking {
-            let window = [h.spot[0], h.spot[1], PANEL_W, PANEL_H];
-            under = h.boxes().iter().filter(|b| b.0 != h.focus && covered(b.1, window)).map(|b| b.0).collect();
+        h.extra = cx.player.hud_extra as f32;
+        let boxes = h.boxes();
+        if let Some(focused) = boxes.iter().find(|b| b.0 == h.focus).map(|b| b.1) {
+            let others: Vec<[f32; 4]> =
+                boxes.iter().filter(|b| b.0 != h.focus && b.1[2] < STAGE.0 / 2.0).map(|b| b.1).collect();
+            h.spot = spot(h.spot, focused, &others, h.extra);
         }
     }
     let l = h.live();
     for s in &shown {
         let p = l.get(ELEMENTS[s.element].id);
-        let hidden = under.contains(&s.element);
-        if p.is_default() && !s.example && !hidden {
+        if p.is_default() && !s.example {
             continue;
         }
         let pivot = p.pivot.or_else(|| h.anchor(s.element)).or_else(|| s.rect.as_ref().map(centre)).unwrap_or_default();
         let example = s.example && !s.stand_in;
-        let alpha = if hidden { 0.0 } else { p.alpha() };
-        let placed = HudPlaced { offset: [p.x, p.y], alpha, scale: p.scale(), pivot, example };
+        let placed = HudPlaced { offset: [p.x, p.y], alpha: p.alpha(), scale: p.scale(), pivot, example };
         if let Some(instance) = s.instance {
             cx.player.hud_placements.insert(instance, placed);
         }
     }
     if editing {
-        h.extra = cx.player.hud_extra as f32;
+        cx.player.on_top = view_ids(cx);
         put_panel(cx, if h.editing && !h.asking { h.spot } else { [PANEL_AWAY, PANEL_Y[0]] });
-        if h.open == Some(Origin::Options) {
-            if !std::mem::replace(&mut h.menu_hidden, true) {
-                show_menu(cx, false);
-            }
-            backdrop(fe, cx);
-        }
     } else {
         h.shown.clear();
     }
 }
 
 const VIEWS: [&str; 2] = ["ava_hudlayout", "ava_hudlayout_pause"];
-const BACKDROP_VIEW: &str = "ava_hudlayout_backdrop";
-const BACKDROP_FILE: &str = "hud_backdrop.png";
-const BACKDROP_PATH: &str = "ava/hud_backdrop.png";
 
 // PORT(choice): the layout screen's window sits on the side of the screen away from the part being edited, so that the
 // part shows, and off the screen while no part is being edited (kept shown, so that its button guide lays itself out);
 // the port's views place their clips where the view's file puts them.
+fn view_ids(cx: &Ctx) -> Vec<InstanceId> {
+    let mut level: Vec<InstanceId> = cx.player.levels.values().copied().collect();
+    for _ in 0..6 {
+        let found: Vec<InstanceId> = level
+            .iter()
+            .copied()
+            .filter(|&id| cx.player.get(id).is_some_and(|i| VIEWS.contains(&i.name.as_str())))
+            .collect();
+        if !found.is_empty() {
+            return found;
+        }
+        level = level.iter().flat_map(|&id| cx.player.children(id)).map(|(_, c)| c).collect();
+    }
+    Vec::new()
+}
+
 fn find_in_view(cx: &Ctx, views: &[&str], names: &[&str]) -> Vec<(usize, InstanceId)> {
     let mut level: Vec<InstanceId> = cx.player.levels.values().copied().collect();
     let mut view = None;
@@ -565,31 +564,6 @@ fn find_in_view(cx: &Ctx, views: &[&str], names: &[&str]) -> Vec<(usize, Instanc
     Vec::new()
 }
 
-const MENU_LAYERS: [&str; 2] = ["ssx_screen", "ssx_dock"];
-
-// PORT(choice): while the layout screen from the options is up the menu's own layers (the screens and the profile's
-// dock) are hidden, so that the picture of a ride and the HUD over it stand in front of the menu; the console's HUD
-// has no layout screen.
-fn show_menu(cx: &mut Ctx, shown: bool) {
-    let mut level: Vec<InstanceId> = cx.player.levels.values().copied().collect();
-    for _ in 0..6 {
-        let found: Vec<InstanceId> = level
-            .iter()
-            .copied()
-            .filter(|&id| cx.player.get(id).is_some_and(|i| MENU_LAYERS.contains(&i.name.as_str())))
-            .collect();
-        if !found.is_empty() {
-            for id in found {
-                if let Some(i) = cx.player.get_mut(id) {
-                    i.visible = shown;
-                }
-            }
-            return;
-        }
-        level = level.iter().flat_map(|&id| cx.player.children(id)).map(|(_, c)| c).collect();
-    }
-}
-
 fn put_panel(cx: &mut Ctx, [x, y]: [f32; 2]) {
     for (k, id) in find_in_view(cx, &VIEWS, &["mcPanel", "mcCallouts"]) {
         if let Some(i) = cx.player.get_mut(id) {
@@ -600,77 +574,36 @@ fn put_panel(cx: &mut Ctx, [x, y]: [f32; 2]) {
     }
 }
 
-// PORT(choice): the editing window goes on the side away from the picked part, at the top, or at the bottom when it
-// would cover the part there (the least covering place when every place does); the console's HUD has no layout screen.
-fn spot(part: [f32; 4]) -> [f32; 2] {
-    let side = usize::from(part[0] + part[2] / 2.0 < STAGE.0 / 2.0);
-    let places = [[side, 0], [1 - side, 0], [side, 1], [1 - side, 1]].map(|[x, y]| [PANEL_X[x], PANEL_Y[y]]);
-    let cover = |p: &[f32; 2]| {
-        let w = (part[0] + part[2]).min(p[0] + PANEL_W) - part[0].max(p[0]);
-        let h = (part[1] + part[3]).min(p[1] + PANEL_H) - part[1].max(p[1]);
-        w.max(0.0) * h.max(0.0)
-    };
-    places.into_iter().min_by(|a, b| cover(a).total_cmp(&cover(b))).unwrap_or(places[0])
+fn cover(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+    let h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+    w.max(0.0) * h.max(0.0)
 }
 
-fn read_backdrop(path: &std::path::Path) -> anyhow::Result<crate::assets::image::ImageData> {
-    use ssx_content::texture::{Limits, decode_picture};
-    let bytes = std::fs::read(path)?;
-    let mut level = decode_picture(BACKDROP_FILE, &bytes, &Limits::default()).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let rgba = level.images.pop().unwrap_or_default();
-    Ok(crate::assets::image::ImageData {
-        width: level.width,
-        height: level.height,
-        rgba,
-        source: BACKDROP_PATH.to_string(),
-    })
-}
-
-// PORT(choice): the picture behind the layout screen from the options covers the window (its extra width included),
-// centred; the console's HUD has no layout screen.
-fn backdrop(fe: &mut FrontEnd, cx: &mut Ctx) {
-    let Some((_, shot)) = find_in_view(cx, &[BACKDROP_VIEW], &["mcShot"]).first().copied() else { return };
-    let extra = cx.player.hud_extra as f32;
-    let drawn = crate::display::hit::drawn_bounds(cx.player, cx.lib, shot);
-    let (w, h) = (drawn.width() / 20.0, drawn.height() / 20.0);
-    if w > 1.0 && h > 1.0 {
-        let k = ((STAGE.0 + 2.0 * extra) / w).max(STAGE.1 / h);
-        if let Some(i) = cx.player.get_mut(shot) {
-            i.matrix.a = k;
-            i.matrix.d = k;
-            i.matrix.tx = (STAGE.0 / 2.0 - (drawn.x0 / 20.0 + w / 2.0) * k) * 20.0;
-            i.matrix.ty = (STAGE.1 / 2.0 - (drawn.y0 / 20.0 + h / 2.0) * k) * 20.0;
-        }
+// PORT(choice): the editing window stays where it is until the picked part (with a margin) comes under it, then goes to
+// the place of six (two columns, three rows, the columns out to the window's edges on wide screens) that covers the
+// part least, then the other parts least, then is nearest; so it follows a part being moved in a few steps, not every
+// frame; the console's HUD has no layout screen.
+fn spot(now: [f32; 2], part: [f32; 4], others: &[[f32; 4]], extra: f32) -> [f32; 2] {
+    let near = [part[0] - SPOT_MARGIN, part[1] - SPOT_MARGIN, part[2] + 2.0 * SPOT_MARGIN, part[3] + 2.0 * SPOT_MARGIN];
+    let window = |p: [f32; 2]| [p[0], p[1], PANEL_W, PANEL_H];
+    if cover(near, window(now)) <= 0.0 {
+        return now;
     }
-    if std::mem::replace(&mut fe.ava.hud.backdrop, true) {
-        return;
-    }
-    let Some(file) = fe.ava.options.file.as_ref().and_then(|f| f.parent()).map(|d| d.join(BACKDROP_FILE)) else {
-        return;
+    let xs = [SPOT_EDGE - extra, STAGE.0 + extra - SPOT_EDGE - PANEL_W];
+    let key = |p: &[f32; 2]| {
+        let mine = cover(near, window(*p));
+        let theirs: f32 = others.iter().map(|o| cover(*o, window(*p))).sum();
+        let far = (p[0] - now[0]).hypot(p[1] - now[1]);
+        (mine, theirs, far)
     };
-    if !file.exists() {
-        return;
-    }
-    let image = match read_backdrop(&file) {
-        Ok(i) => i,
-        Err(e) => {
-            fe.note(format!("hud layout: ERROR {}: {e:#}", file.display()));
-            return;
-        }
-    };
-    if let Err(e) = cx.lib.add_image_movie(BACKDROP_PATH, image) {
-        fe.note(format!("hud layout: {BACKDROP_PATH} kept from before ({e:#})"));
-    }
-    crate::game::clip::Clip::of(shot).invoke(cx, "LoadImage", &[Value::str(BACKDROP_PATH)]);
-}
-
-// PORT(choice): while a part is being edited, the parts the editing window covers by a third or more of their area are
-// hidden (the game draws texts over every shape, so another part's text would show through the window); the console's
-// HUD has no layout screen.
-fn covered(part: [f32; 4], window: [f32; 4]) -> bool {
-    let w = (part[0] + part[2]).min(window[0] + window[2]) - part[0].max(window[0]);
-    let h = (part[1] + part[3]).min(window[1] + window[3]) - part[1].max(window[1]);
-    w > 0.0 && h > 0.0 && w * h >= part[2] * part[3] / 3.0
+    xs.iter()
+        .flat_map(|&x| SPOT_Y.map(|y| [x, y]))
+        .min_by(|a, b| {
+            let (a, b) = (key(a), key(b));
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))
+        })
+        .unwrap_or(now)
 }
 
 fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -731,7 +664,8 @@ fn text(
 
 const GRID_LINE: [f32; 4] = [1.0, 1.0, 1.0, 0.07];
 const GRID_MAJOR: [f32; 4] = [1.0, 1.0, 1.0, 0.16];
-const GRID_CENTRE: [f32; 4] = [0.4, 0.8, 1.0, 0.35];
+const GRID_CENTRE: [f32; 4] = [0.4, 0.8, 1.0, 0.45];
+const CENTRE_W: f32 = 3.0;
 const BOX: [f32; 4] = [1.0, 1.0, 1.0, 0.55];
 const FOCUS: [f32; 4] = [1.0, 0.62, 0.1, 1.0];
 const PICKED: [f32; 4] = [1.0, 0.8, 0.12, 1.0];
@@ -742,6 +676,9 @@ const PANEL_X: [f32; 2] = [90.0, 590.0];
 const PANEL_AWAY: f32 = -8000.0;
 const GUIDE: (f32, f32) = (12.0, 158.0);
 const PANEL_Y: [f32; 2] = [181.0, 470.0];
+const SPOT_Y: [f32; 3] = [40.0, 260.0, 480.0];
+const SPOT_MARGIN: f32 = 12.0;
+const SPOT_EDGE: f32 = 12.0;
 const PANEL_W: f32 = 600.0;
 const PANEL_H: f32 = 200.0;
 const SLIDER: [f32; 2] = [165.0, 315.0];
@@ -769,10 +706,14 @@ impl HudEditor {
         let (left, right) = (-self.extra, STAGE.0 + self.extra);
         let (cols, rows) = ((STAGE.0 / GRID) as i32, (STAGE.1 / GRID) as i32);
         for k in (left / GRID).ceil() as i32..=(right / GRID).floor() as i32 {
-            out.push(OverlayDraw::Rect { x: k as f32 * GRID, y: 0.0, w: 1.0, h: STAGE.1, color: line(k, cols) });
+            let w = if k * 2 == cols { CENTRE_W } else { 1.0 };
+            let x = k as f32 * GRID - (w - 1.0) / 2.0;
+            out.push(OverlayDraw::Rect { x, y: 0.0, w, h: STAGE.1, color: line(k, cols) });
         }
         for k in 1..rows {
-            out.push(OverlayDraw::Rect { x: left, y: k as f32 * GRID, w: right - left, h: 1.0, color: line(k, rows) });
+            let h = if k * 2 == rows { CENTRE_W } else { 1.0 };
+            let y = k as f32 * GRID - (h - 1.0) / 2.0;
+            out.push(OverlayDraw::Rect { x: left, y, w: right - left, h, color: line(k, rows) });
         }
         let mut boxes = self.boxes();
         boxes.sort_by_key(|b| b.0 == self.focus);
