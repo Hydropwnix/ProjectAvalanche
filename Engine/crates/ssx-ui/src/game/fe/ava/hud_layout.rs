@@ -102,7 +102,7 @@ pub struct HudEditor {
     frozen: Vec<Frozen>,
     labels: Vec<String>,
     words: Words,
-    left: bool,
+    spot: [f32; 2],
     extra: f32,
     backdrop: bool,
     menu_hidden: bool,
@@ -281,7 +281,7 @@ pub fn open(fe: &mut FrontEnd, env: &mut FeEnv, origin: Origin) {
         ask_discard: env.loc.text("TXT_AVA_HUD_ASK_DISCARD"),
         ask_keep: env.loc.text("TXT_AVA_HUD_ASK_KEEP"),
     };
-    h.left = false;
+    h.spot = [PANEL_X[1], PANEL_Y[0]];
     h.backdrop = false;
     fe.publish.push(DP.into());
     fe.note(format!("hud layout: opened from {origin:?}"));
@@ -490,31 +490,35 @@ pub fn place(fe: Option<&mut FrontEnd>, hud: &HudProvider, cx: &mut Ctx) {
     }
     let shown = layout::find(cx, hud.bound(), editing);
     let h = &mut fe.ava.hud;
+    let mut under = Vec::new();
     if editing {
         h.freeze(&shown);
         h.shown = shown.clone();
+        let focused = h.boxes().iter().find(|b| b.0 == h.focus).map(|b| b.1);
+        h.spot = focused.map_or(h.spot, spot);
+        if h.editing && !h.asking {
+            let window = [h.spot[0], h.spot[1], PANEL_W, PANEL_H];
+            under = h.boxes().iter().filter(|b| b.0 != h.focus && covered(b.1, window)).map(|b| b.0).collect();
+        }
     }
     let l = h.live();
     for s in &shown {
         let p = l.get(ELEMENTS[s.element].id);
-        if p.is_default() && !s.example {
+        let hidden = under.contains(&s.element);
+        if p.is_default() && !s.example && !hidden {
             continue;
         }
         let pivot = p.pivot.or_else(|| h.anchor(s.element)).or_else(|| s.rect.as_ref().map(centre)).unwrap_or_default();
         let example = s.example && !s.stand_in;
-        let placed = HudPlaced { offset: [p.x, p.y], alpha: p.alpha(), scale: p.scale(), pivot, example };
+        let alpha = if hidden { 0.0 } else { p.alpha() };
+        let placed = HudPlaced { offset: [p.x, p.y], alpha, scale: p.scale(), pivot, example };
         if let Some(instance) = s.instance {
             cx.player.hud_placements.insert(instance, placed);
         }
     }
     if editing {
         h.extra = cx.player.hud_extra as f32;
-        let focused = h.boxes().iter().find(|b| b.0 == h.focus).map(|b| b.1);
-        let left = focused.is_some_and(|r| r[0] + r[2] / 2.0 >= STAGE.0 / 2.0);
-        if left != h.left {
-            h.left = left;
-        }
-        put_panel(cx, if h.editing && !h.asking { PANEL_X[usize::from(!h.left)] } else { PANEL_AWAY });
+        put_panel(cx, if h.editing && !h.asking { h.spot } else { [PANEL_AWAY, PANEL_Y[0]] });
         if h.open == Some(Origin::Options) {
             if !std::mem::replace(&mut h.menu_hidden, true) {
                 show_menu(cx, false);
@@ -586,12 +590,27 @@ fn show_menu(cx: &mut Ctx, shown: bool) {
     }
 }
 
-fn put_panel(cx: &mut Ctx, x: f32) {
+fn put_panel(cx: &mut Ctx, [x, y]: [f32; 2]) {
     for (k, id) in find_in_view(cx, &VIEWS, &["mcPanel", "mcCallouts"]) {
         if let Some(i) = cx.player.get_mut(id) {
-            i.matrix.tx = (x + if k == 0 { 0.0 } else { GUIDE_X }) * 20.0;
+            let (dx, dy) = if k == 0 { (0.0, 0.0) } else { GUIDE };
+            i.matrix.tx = (x + dx) * 20.0;
+            i.matrix.ty = (y + dy) * 20.0;
         }
     }
+}
+
+// PORT(choice): the editing window goes on the side away from the picked part, at the top, or at the bottom when it
+// would cover the part there (the least covering place when every place does); the console's HUD has no layout screen.
+fn spot(part: [f32; 4]) -> [f32; 2] {
+    let side = usize::from(part[0] + part[2] / 2.0 < STAGE.0 / 2.0);
+    let places = [[side, 0], [1 - side, 0], [side, 1], [1 - side, 1]].map(|[x, y]| [PANEL_X[x], PANEL_Y[y]]);
+    let cover = |p: &[f32; 2]| {
+        let w = (part[0] + part[2]).min(p[0] + PANEL_W) - part[0].max(p[0]);
+        let h = (part[1] + part[3]).min(p[1] + PANEL_H) - part[1].max(p[1]);
+        w.max(0.0) * h.max(0.0)
+    };
+    places.into_iter().min_by(|a, b| cover(a).total_cmp(&cover(b))).unwrap_or(places[0])
 }
 
 fn read_backdrop(path: &std::path::Path) -> anyhow::Result<crate::assets::image::ImageData> {
@@ -643,6 +662,15 @@ fn backdrop(fe: &mut FrontEnd, cx: &mut Ctx) {
         fe.note(format!("hud layout: {BACKDROP_PATH} kept from before ({e:#})"));
     }
     crate::game::clip::Clip::of(shot).invoke(cx, "LoadImage", &[Value::str(BACKDROP_PATH)]);
+}
+
+// PORT(choice): while a part is being edited, the parts the editing window covers by a third or more of their area are
+// hidden (the game draws texts over every shape, so another part's text would show through the window); the console's
+// HUD has no layout screen.
+fn covered(part: [f32; 4], window: [f32; 4]) -> bool {
+    let w = (part[0] + part[2]).min(window[0] + window[2]) - part[0].max(window[0]);
+    let h = (part[1] + part[3]).min(window[1] + window[3]) - part[1].max(window[1]);
+    w > 0.0 && h > 0.0 && w * h >= part[2] * part[3] / 3.0
 }
 
 fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -712,8 +740,8 @@ const TRACK: [f32; 4] = [1.0, 1.0, 1.0, 0.2];
 const MAJOR_EVERY: i32 = 8;
 const PANEL_X: [f32; 2] = [90.0, 590.0];
 const PANEL_AWAY: f32 = -8000.0;
-const GUIDE_X: f32 = 12.0;
-const PANEL_Y: f32 = 181.0;
+const GUIDE: (f32, f32) = (12.0, 158.0);
+const PANEL_Y: [f32; 2] = [181.0, 470.0];
 const PANEL_W: f32 = 600.0;
 const PANEL_H: f32 = 200.0;
 const SLIDER: [f32; 2] = [165.0, 315.0];
@@ -726,8 +754,8 @@ impl HudEditor {
         if self.open.is_none() || self.asking {
             return out;
         }
-        let px = PANEL_X[usize::from(!self.left)];
-        let panel = [[px - 6.0, PANEL_Y - 5.0, PANEL_W + 12.0, PANEL_H + 12.0]];
+        let [px, py] = self.spot;
+        let panel = [[px - 6.0, py - 5.0, PANEL_W + 12.0, PANEL_H + 12.0]];
         let holes: &[[f32; 4]] = if self.editing { &panel } else { &[] };
         let line = |k: i32, n: i32| {
             if k * 2 == n {
@@ -780,7 +808,7 @@ impl HudEditor {
         let size = f32::from(p.size.saturating_sub(SIZES.0)) / f32::from(SIZES.1 - SIZES.0);
         for (row, f) in [opacity, size].into_iter().enumerate() {
             let (x, w) = (px + SLIDER[0], SLIDER[1]);
-            let y = PANEL_Y + ROWS_Y + ROW_H * row as f32 + 13.0;
+            let y = py + ROWS_Y + ROW_H * row as f32 + 13.0;
             out.push(OverlayDraw::Rect { x, y, w, h: 4.0, color: TRACK });
             out.push(OverlayDraw::Rect { x, y, w: w * f, h: 4.0, color: c });
             out.push(OverlayDraw::Rect { x: x + w * f - 3.0, y: y - 5.0, w: 6.0, h: 14.0, color: c });
