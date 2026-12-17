@@ -454,12 +454,16 @@
           ["loadView", ["hud_hudmeters"]],
           ["loadView", ["hud_boostnotification"]],
           ["loadView", ["hud_dynamicleaderboard"]],
+          ["loadView", ["hud_finishmessage"]],
+          ["loadView", ["hud_nisprompt"]],
           ["showHUD", []],
           ["loadView", ["avahudlayout"]]
         ],
         "onExit": [
           ["unloadView", ["avahudlayout"]],
           ["hideHUD", []],
+          ["unloadView", ["hud_nisprompt"]],
+          ["unloadView", ["hud_finishmessage"]],
           ["unloadView", ["hud_dynamicleaderboard"]],
           ["unloadView", ["hud_boostnotification"]],
           ["unloadView", ["hud_hudmeters"]],
@@ -482,13 +486,12 @@
           ["loadView", ["hud_hudmeters"]],
           ["loadView", ["hud_boostnotification"]],
           ["loadView", ["hud_dynamicleaderboard"]],
+          ["loadView", ["hud_finishmessage"]],
+          ["loadView", ["hud_nisprompt"]],
           ["loadView", ["avahudlayoutpause"]]
         ],
         "onExit": [
           ["unloadView", ["avahudlayoutpause"]],
-          ["unloadView", ["hud_dynamicleaderboard"]],
-          ["unloadView", ["hud_boostnotification"]],
-          ["unloadView", ["hud_hudmeters"]],
           ["hideHUD", []]
         ],
         "transitions": [

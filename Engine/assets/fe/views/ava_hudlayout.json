@@ -41,14 +41,8 @@
     "data": [],
     "inputs": [
       {
-        "key": "LEFT_BUMPER",
-        "action": "A_AvaHudSelect",
-        "param": -1
-      },
-      {
-        "key": "RIGHT_BUMPER",
-        "action": "A_AvaHudSelect",
-        "param": 1
+        "key": "ADVANCE",
+        "action": "A_AvaHudSelect"
       },
       {
         "key": "DPAD_LEFT",
@@ -91,18 +85,24 @@
         "param": 1
       },
       {
-        "key": "LEFT_TRIGGER",
+        "key": "LEFT_BUMPER",
         "action": "A_AvaHudOpacity",
         "param": -1
       },
       {
-        "key": "RIGHT_TRIGGER",
+        "key": "RIGHT_BUMPER",
         "action": "A_AvaHudOpacity",
         "param": 1
       },
       {
-        "key": "ADVANCE",
-        "action": "A_AvaHudMode"
+        "key": "LEFT_TRIGGER",
+        "action": "A_AvaHudSize",
+        "param": -1
+      },
+      {
+        "key": "RIGHT_TRIGGER",
+        "action": "A_AvaHudSize",
+        "param": 1
       },
       {
         "key": "DIGITAL_FOUR",

@@ -49,17 +49,18 @@ pub struct Placement {
     pub y: f32,
     pub opacity: u8,
     pub size: u16,
+    pub pivot: Option<[f32; 2]>,
 }
 
 impl Default for Placement {
     fn default() -> Self {
-        Placement { x: 0.0, y: 0.0, opacity: 100, size: 100 }
+        Placement { x: 0.0, y: 0.0, opacity: 100, size: 100, pivot: None }
     }
 }
 
 impl Placement {
     pub fn is_default(&self) -> bool {
-        *self == Placement::default()
+        Placement { pivot: None, ..*self } == Placement::default()
     }
 
     pub fn alpha(&self) -> f32 {
@@ -91,6 +92,7 @@ impl HudLayout {
             y: clamp_offset(p.y, STAGE.1),
             opacity: p.opacity.min(100),
             size: p.size.clamp(SIZES.0, SIZES.1),
+            pivot: p.pivot.filter(|c| c.iter().all(|v| v.is_finite())),
         };
         if p.is_default() {
             self.placed.remove(id);
@@ -132,7 +134,11 @@ impl HudLayout {
             };
             let size = size.clamp(f64::from(SIZES.0), f64::from(SIZES.1)).round() as u16;
             let opacity = opacity.clamp(0.0, 100.0).round() as u8;
-            out.set(id, Placement { x: x as f32, y: y as f32, opacity, size });
+            let pivot = match (num("px"), num("py")) {
+                (Some(px), Some(py)) => Some([px as f32, py as f32]),
+                _ => None,
+            };
+            out.set(id, Placement { x: x as f32, y: y as f32, opacity, size, pivot });
         }
         out
     }
@@ -145,6 +151,10 @@ impl HudLayout {
             o.insert("y".into(), Json::from(f64::from(p.y)));
             o.insert("opacity".into(), Json::from(p.opacity));
             o.insert("size".into(), Json::from(p.size));
+            if let Some([px, py]) = p.pivot {
+                o.insert("px".into(), Json::from(f64::from(px)));
+                o.insert("py".into(), Json::from(f64::from(py)));
+            }
             m.insert(id.clone(), Json::Object(o));
         }
         Json::Object(m)
@@ -158,26 +168,57 @@ pub fn snap(v: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
     pub element: usize,
-    pub instance: InstanceId,
+    pub instance: Option<InstanceId>,
     pub rect: Option<RectF>,
-    pub visible: bool,
+    pub example: bool,
+    pub stand_in: bool,
 }
 
-pub fn find(cx: &mut Ctx, bound: &[(String, String)]) -> Vec<Shown> {
+// TODO(guess): where the hint panel shows when the layout screen has none to measure; each hint places its own panel.
+const HINT_STAND_IN: RectF = RectF { x0: 440.0, y0: 150.0, x1: 840.0, y1: 280.0 };
+
+fn on_stage(r: RectF) -> Option<RectF> {
+    let r = RectF::new(r.x0.max(0.0), r.y0.max(0.0), r.x1.min(STAGE.0), r.y1.min(STAGE.1));
+    (r.x1 - r.x0 >= 4.0 && r.y1 - r.y0 >= 4.0).then_some(r)
+}
+
+// PORT(choice): on the layout screen (`examples`) a part the HUD hides is measured and drawn as if shown; a part that
+// would still draw nothing gets a stand-in block over the space its clips take, so that every part has a box.
+pub fn find(cx: &mut Ctx, bound: &[(String, String)], examples: bool) -> Vec<Shown> {
     let mut out = Vec::new();
     for (k, e) in ELEMENTS.iter().enumerate() {
-        let Some((_, path)) = bound.iter().find(|(n, _)| n == e.binding) else { continue };
-        let mut clip = crate::game::clip::Clip::bind(cx, path);
-        let Some(instance) = clip.instance(cx) else { continue };
+        let instance = bound.iter().find(|(n, _)| n == e.binding).and_then(|(_, path)| {
+            let mut clip = crate::game::clip::Clip::bind(cx, path);
+            clip.instance(cx)
+        });
+        let Some(instance) = instance else {
+            if examples && e.id == "hint" {
+                out.push(Shown {
+                    element: k,
+                    instance: None,
+                    rect: Some(HINT_STAND_IN),
+                    example: true,
+                    stand_in: true,
+                });
+            }
+            continue;
+        };
         let drawn = crate::display::hit::drawn_bounds(cx.player, cx.lib, instance);
         let visible = !drawn.is_empty() && cx.player.get(instance).is_some_and(|i| i.visible);
-        let local = if visible { drawn } else { crate::display::hit::layout_bounds(cx.player, cx.lib, instance) };
-        let rect =
-            (!local.is_empty() && [local.x0, local.y0, local.x1, local.y1].iter().all(|v| v.is_finite())).then(|| {
+        let example = !visible && examples;
+        let mut local = if example { crate::display::hit::example_bounds(cx.player, cx.lib, instance) } else { drawn };
+        let stand_in = example && local.is_empty();
+        if stand_in {
+            local = crate::display::hit::layout_bounds(cx.player, cx.lib, instance);
+        }
+        let finite = [local.x0, local.y0, local.x1, local.y1].iter().all(|v| v.is_finite());
+        let rect = (!local.is_empty() && finite)
+            .then(|| {
                 let world = local.transform(&cx.player.world_matrix(instance));
                 RectF::new(world.x0 / 20.0, world.y0 / 20.0, world.x1 / 20.0, world.y1 / 20.0)
-            });
-        out.push(Shown { element: k, instance, rect, visible });
+            })
+            .and_then(|r| if stand_in { on_stage(r) } else { Some(r) });
+        out.push(Shown { element: k, instance: Some(instance), rect, example, stand_in });
     }
     out
 }
@@ -189,9 +230,12 @@ mod tests {
     #[test]
     fn a_layout_keeps_only_moved_or_faded_parts_and_reads_back() {
         let mut l = HudLayout::default();
-        l.set("time", Placement { x: 16.0, y: -8.0, opacity: 60, size: 120 });
-        l.set("score", Placement::default());
-        assert_eq!(l.to_json(), serde_json::json!({"time": {"x": 16.0, "y": -8.0, "opacity": 60, "size": 120}}));
+        l.set("time", Placement { x: 16.0, y: -8.0, opacity: 60, size: 120, pivot: Some([150.0, 116.0]) });
+        l.set("score", Placement { pivot: Some([1.0, 2.0]), ..Placement::default() });
+        assert_eq!(
+            l.to_json(),
+            serde_json::json!({"time": {"x": 16.0, "y": -8.0, "opacity": 60, "size": 120, "px": 150.0, "py": 116.0}})
+        );
         let mut problems = Vec::new();
         let back = HudLayout::from_json(Some(&l.to_json()), &mut problems);
         assert_eq!(back, l);
@@ -204,7 +248,7 @@ mod tests {
         let v = serde_json::json!({"nope": {"x": 1, "y": 1, "opacity": 1}, "time": {"x": "a"}, "score": {"x": 1e9, "y": 0, "opacity": 250}});
         let l = HudLayout::from_json(Some(&v), &mut problems);
         assert_eq!(problems.len(), 2);
-        assert_eq!(l.get("score"), Placement { x: STAGE.0, y: 0.0, opacity: 100, size: 100 });
+        assert_eq!(l.get("score"), Placement { x: STAGE.0, ..Placement::default() });
         assert_eq!(l.get("time"), Placement::default());
     }
 

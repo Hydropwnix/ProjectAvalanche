@@ -336,18 +336,31 @@ impl Hit<'_> {
 }
 
 pub fn drawn_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
-    fn walk(player: &Player, lib: &Library, id: InstanceId, cx: crate::geom::Cxform, depth: u32) -> RectF {
+    drawn_walk(player, lib, id, false)
+}
+
+pub fn example_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
+    drawn_walk(player, lib, id, true)
+}
+
+fn drawn_walk(player: &Player, lib: &Library, id: InstanceId, shown: bool) -> RectF {
+    fn walk(player: &Player, lib: &Library, id: InstanceId, cx: crate::geom::Cxform, depth: u32, shown: bool) -> RectF {
         use super::BlendMode;
         let Some(inst) = player.get(id) else { return RectF::EMPTY };
         let light = matches!(inst.blend, BlendMode::Add | BlendMode::Screen | BlendMode::Lighten);
-        if !inst.visible || inst.clip_depth.is_some() || light || depth > 64 {
+        let forced = shown && depth == 0;
+        if !(inst.visible || forced) || inst.clip_depth.is_some() || light || depth > 64 {
             return RectF::EMPTY;
         }
-        let cx = cx.concat(&inst.cxform);
+        let mut own = inst.cxform;
+        if forced && own.mult[3] < 0.05 {
+            own.mult[3] = 1.0;
+        }
+        let cx = cx.concat(&own);
         match &inst.kind {
             InstanceKind::Sprite(s) => s.children.values().fold(RectF::EMPTY, |acc, &c| {
                 let m = player.get(c).map_or(Mat2d::IDENTITY, |i| i.matrix);
-                let b = walk(player, lib, c, cx, depth + 1);
+                let b = walk(player, lib, c, cx, depth + 1, false);
                 if b.is_empty() { acc } else { acc.union(&b.transform(&m)) }
             }),
             _ if cx.apply([1.0; 4])[3] <= 1.0 / 255.0 => RectF::EMPTY,
@@ -361,7 +374,7 @@ pub fn drawn_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
             _ => player.local_bounds(lib, id),
         }
     }
-    walk(player, lib, id, crate::geom::Cxform::IDENTITY, 0)
+    walk(player, lib, id, crate::geom::Cxform::IDENTITY, 0, shown)
 }
 
 pub fn layout_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {

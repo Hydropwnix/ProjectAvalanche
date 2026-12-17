@@ -76,7 +76,7 @@ mod tests {
                 {"name": "Gameplay", "states": [
                     {"name": "HUDLoaded", "states": [{"name": "HUD", "transitions": [
                         {"event": "go_to_quit_stage", "targets": ["QuitStaging"]}
-                    ]}, {"name": "PauseMenu"}]},
+                    ]}, {"name": "PauseMenu"}, {"name": "InGameSettingsMenu"}]},
                     {"name": "HUDUnloaded", "states": [{"name": "QuitStaging"}]}
                 ]}
             ]}

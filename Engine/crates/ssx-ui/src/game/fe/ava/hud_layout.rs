@@ -1,9 +1,11 @@
 use super::port_settings::read_file;
 use crate::avm1::Ctx;
+use crate::display::{HudPlaced, InstanceId};
 use crate::draw::render::overlay::OverlayDraw;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};
 use crate::game::hud::HudProvider;
 use crate::game::hud::layout::{self, ELEMENTS, GRID, HudLayout, OPACITY_STEP, Placement, SIZE_STEP, STAGE, Shown};
+use crate::geom::RectF;
 use crate::text::Align;
 
 pub const PROVIDER: &str = "avahudlayout";
@@ -15,11 +17,34 @@ const SOUND_STEP: i32 = 7;
 const SOUND_REFUSED: i32 = 8;
 const SOUND_SAVE: i32 = 1;
 const COARSE: f32 = 4.0;
+const STILL_FRAMES: u32 = 10;
+const SETTLE_MAX_FRAMES: u32 = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Options,
     Pause,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Frozen {
+    instance: Option<InstanceId>,
+    rect: Option<RectF>,
+    frames: u32,
+    still: u32,
+}
+
+#[derive(Debug, Default)]
+struct Words {
+    title: String,
+    help_pick: String,
+    help_edit: String,
+    editing: String,
+    opacity: String,
+    size: String,
+    example: String,
+    ask: String,
+    ask_keys: String,
 }
 
 #[derive(Debug, Default)]
@@ -28,15 +53,18 @@ pub struct HudEditor {
     loaded: bool,
     pub open: Option<Origin>,
     pub draft: HudLayout,
-    pub selected: usize,
+    pub focus: usize,
+    pub editing: bool,
+    pub asking: bool,
     pub coarse: bool,
-    pub sizing: bool,
     pub shown: Vec<Shown>,
+    frozen: Vec<Frozen>,
     labels: Vec<String>,
-    help: String,
-    move_word: String,
-    size_word: String,
-    title: String,
+    words: Words,
+}
+
+fn centre(r: &RectF) -> [f32; 2] {
+    [(r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0]
 }
 
 impl HudEditor {
@@ -45,7 +73,7 @@ impl HudEditor {
     }
 
     fn element(&self) -> &'static layout::Element {
-        &ELEMENTS[self.selected.min(ELEMENTS.len() - 1)]
+        &ELEMENTS[self.focus.min(ELEMENTS.len() - 1)]
     }
 
     fn placement(&self) -> Placement {
@@ -53,8 +81,86 @@ impl HudEditor {
     }
 
     fn set(&mut self, p: Placement) {
+        let pivot = p.pivot.or_else(|| self.anchor(self.focus));
         let id = self.element().id;
-        self.draft.set(id, p);
+        self.draft.set(id, Placement { pivot, ..p });
+    }
+
+    fn changed(&self) -> bool {
+        self.draft != self.saved
+    }
+
+    // PORT(choice): a part's box on the layout screen follows the part only until it has held still for a few frames
+    // (or a few seconds have gone by) and is then held, so that the part's own animations (the score's and the trick
+    // combo's) neither move nor size it.
+    fn freeze(&mut self, shown: &[Shown]) {
+        self.frozen.resize(ELEMENTS.len(), Frozen::default());
+        for s in shown {
+            let f = &mut self.frozen[s.element];
+            if f.instance != s.instance {
+                *f = Frozen { instance: s.instance, ..Frozen::default() };
+            }
+            if f.still >= STILL_FRAMES || f.frames >= SETTLE_MAX_FRAMES {
+                continue;
+            }
+            f.frames += 1;
+            let Some(r) = s.rect else { continue };
+            let same = f
+                .rect
+                .is_some_and(|o| [o.x0 - r.x0, o.y0 - r.y0, o.x1 - r.x1, o.y1 - r.y1].iter().all(|d| d.abs() < 0.5));
+            f.still = if same { f.still + 1 } else { 0 };
+            f.rect = Some(r);
+        }
+    }
+
+    fn rect(&self, s: &Shown) -> Option<RectF> {
+        self.frozen.get(s.element).and_then(|f| f.rect).or(s.rect)
+    }
+
+    fn anchor(&self, element: usize) -> Option<[f32; 2]> {
+        let s = self.shown.iter().find(|s| s.element == element)?;
+        self.rect(s).as_ref().map(centre)
+    }
+
+    fn boxes(&self) -> Vec<(usize, [f32; 4], &Shown)> {
+        self.shown
+            .iter()
+            .filter_map(|s| {
+                let r = self.rect(s)?;
+                let p = self.draft.get(ELEMENTS[s.element].id);
+                let [px, py] = p.pivot.unwrap_or_else(|| centre(&r));
+                let k = p.scale();
+                let x0 = (r.x0 - px) * k + px + p.x;
+                let y0 = (r.y0 - py) * k + py + p.y;
+                let (w, h) = ((r.x1 - r.x0) * k, (r.y1 - r.y0) * k);
+                Some((s.element, [x0, y0, w.max(4.0), h.max(4.0)], s))
+            })
+            .collect()
+    }
+
+    fn step_focus(&mut self, dx: f32, dy: f32) -> bool {
+        let boxes: Vec<(usize, [f32; 4])> = self.boxes().into_iter().map(|b| (b.0, b.1)).collect();
+        let mid = |r: &[f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        let Some(here) = boxes.iter().find(|b| b.0 == self.focus).map(|b| mid(&b.1)) else {
+            return boxes.first().is_some_and(|b| {
+                self.focus = b.0;
+                true
+            });
+        };
+        let next = boxes
+            .iter()
+            .filter(|b| b.0 != self.focus)
+            .filter_map(|b| {
+                let [x, y] = mid(&b.1);
+                let (ax, ay) = (x - here[0], y - here[1]);
+                let along = ax * dx + ay * dy;
+                (along > 1.0).then(|| (along + 2.0 * (ax * dy - ay * dx).abs(), b.0))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        next.is_some_and(|(_, k)| {
+            self.focus = k;
+            true
+        })
     }
 }
 
@@ -81,13 +187,23 @@ pub fn open(fe: &mut FrontEnd, env: &mut FeEnv, origin: Origin) {
     let h = &mut fe.ava.hud;
     h.draft = h.saved.clone();
     h.open = Some(origin);
+    h.focus = 1;
+    h.editing = false;
+    h.asking = false;
     h.coarse = false;
-    h.sizing = false;
+    h.frozen.clear();
     h.labels = ELEMENTS.iter().map(|e| env.loc.text(e.label)).collect();
-    h.help = env.loc.text("TXT_AVA_HUD_HELP");
-    h.move_word = env.loc.text("TXT_AVA_HUD_MOVE");
-    h.size_word = env.loc.text("TXT_AVA_HUD_SIZE");
-    h.title = env.loc.text("TXT_AVA_HUD_TITLE");
+    h.words = Words {
+        title: env.loc.text("TXT_AVA_HUD_TITLE"),
+        help_pick: env.loc.text("TXT_AVA_HUD_HELP_PICK"),
+        help_edit: env.loc.text("TXT_AVA_HUD_HELP_EDIT"),
+        editing: env.loc.text("TXT_AVA_HUD_EDITING"),
+        opacity: env.loc.text("TXT_AVA_HUD_OPACITY"),
+        size: env.loc.text("TXT_AVA_HUD_SIZE"),
+        example: env.loc.text("TXT_AVA_HUD_EXAMPLE"),
+        ask: env.loc.text("TXT_AVA_HUD_ASK"),
+        ask_keys: env.loc.text("TXT_AVA_HUD_ASK_KEYS"),
+    };
     fe.note(format!("hud layout: opened from {origin:?}"));
     env.nav_events.push(if origin == Origin::Pause { OPEN_PAUSE } else { OPEN }.into());
 }
@@ -115,66 +231,94 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
     if fe.ava.hud.open.is_none() {
         return;
     }
-    let d = if param.number.is_finite() { param.number.signum() } else { 0.0 };
-    let step = if fe.ava.hud.coarse { GRID * COARSE } else { GRID };
-    let p = fe.ava.hud.placement();
+    let d = if param.number.is_finite() { param.number.signum() as f32 } else { 0.0 };
+    if fe.ava.hud.asking {
+        match action {
+            "A_AvaHudSelect" | "A_AvaHudSave" => {
+                save(fe);
+                fe.play_sound(SOUND_SAVE);
+                close(fe, env);
+            }
+            "A_AvaHudReset" => {
+                fe.note("hud layout: left without saving");
+                close(fe, env);
+            }
+            "A_AvaHudBack" => fe.ava.hud.asking = false,
+            _ => {}
+        }
+        return;
+    }
+    let h = &mut fe.ava.hud;
+    let step = if h.coarse { GRID * COARSE } else { GRID };
+    let p = h.placement();
     let changed = match action {
-        "A_AvaHudSelect" if d != 0.0 => {
-            let n = ELEMENTS.len() as i64;
-            let k = (fe.ava.hud.selected as i64 + d as i64).rem_euclid(n);
-            fe.ava.hud.selected = k as usize;
-            true
-        }
-        "A_AvaHudMoveX" | "A_AvaHudMoveY" if d != 0.0 && fe.ava.hud.sizing => {
-            let grow = if action == "A_AvaHudMoveX" { d > 0.0 } else { d < 0.0 };
-            let size = if grow { p.size.saturating_add(SIZE_STEP) } else { p.size.saturating_sub(SIZE_STEP) };
-            fe.ava.hud.set(Placement { size, ..p });
-            fe.ava.hud.placement() != p
-        }
-        "A_AvaHudMode" => {
-            fe.ava.hud.sizing = !fe.ava.hud.sizing;
-            true
-        }
-        "A_AvaHudMoveX" if d != 0.0 => {
-            fe.ava.hud.set(Placement { x: layout::snap(p.x) + d as f32 * step, ..p });
-            fe.ava.hud.placement() != p
-        }
-        "A_AvaHudMoveY" if d != 0.0 => {
-            fe.ava.hud.set(Placement { y: layout::snap(p.y) + d as f32 * step, ..p });
-            fe.ava.hud.placement() != p
-        }
-        "A_AvaHudOpacity" if d != 0.0 => {
-            let o = if d > 0.0 {
-                p.opacity.saturating_add(OPACITY_STEP).min(100)
-            } else {
-                p.opacity.saturating_sub(OPACITY_STEP)
-            };
-            fe.ava.hud.set(Placement { opacity: o, ..p });
-            o != p.opacity
-        }
-        "A_AvaHudStep" => {
-            fe.ava.hud.coarse = !fe.ava.hud.coarse;
-            true
-        }
-        "A_AvaHudReset" => {
-            fe.ava.hud.set(Placement::default());
-            !p.is_default()
-        }
-        "A_AvaHudResetAll" => {
-            let was = !fe.ava.hud.draft.is_default();
-            fe.ava.hud.draft = HudLayout::default();
-            was
-        }
         "A_AvaHudSave" => {
             save(fe);
             fe.play_sound(SOUND_SAVE);
             close(fe, env);
             return;
         }
+        "A_AvaHudBack" if h.editing => {
+            h.editing = false;
+            true
+        }
         "A_AvaHudBack" => {
-            fe.note("hud layout: left without saving");
-            close(fe, env);
+            if h.changed() {
+                h.asking = true;
+            } else {
+                close(fe, env);
+            }
             return;
+        }
+        "A_AvaHudSelect" => {
+            let has_box = h.boxes().iter().any(|b| b.0 == h.focus);
+            if has_box {
+                h.editing = !h.editing;
+            }
+            has_box
+        }
+        "A_AvaHudMoveX" | "A_AvaHudMoveY" if d != 0.0 && !h.editing => {
+            if action == "A_AvaHudMoveX" {
+                h.step_focus(d, 0.0)
+            } else {
+                h.step_focus(0.0, d)
+            }
+        }
+        "A_AvaHudResetAll" if !h.editing => {
+            let was = !h.draft.is_default();
+            h.draft = HudLayout::default();
+            was
+        }
+        _ if !h.editing => return,
+        "A_AvaHudMoveX" if d != 0.0 => {
+            h.set(Placement { x: layout::snap(p.x) + d * step, ..p });
+            h.placement() != p
+        }
+        "A_AvaHudMoveY" if d != 0.0 => {
+            h.set(Placement { y: layout::snap(p.y) + d * step, ..p });
+            h.placement() != p
+        }
+        "A_AvaHudOpacity" if d != 0.0 => {
+            let opacity = if d > 0.0 {
+                p.opacity.saturating_add(OPACITY_STEP).min(100)
+            } else {
+                p.opacity.saturating_sub(OPACITY_STEP)
+            };
+            h.set(Placement { opacity, ..p });
+            h.placement().opacity != p.opacity
+        }
+        "A_AvaHudSize" if d != 0.0 => {
+            let size = if d > 0.0 { p.size.saturating_add(SIZE_STEP) } else { p.size.saturating_sub(SIZE_STEP) };
+            h.set(Placement { size, ..p });
+            h.placement().size != p.size
+        }
+        "A_AvaHudStep" => {
+            h.coarse = !h.coarse;
+            true
+        }
+        "A_AvaHudReset" => {
+            h.set(Placement::default());
+            !p.is_default()
         }
         _ => return,
     };
@@ -199,16 +343,28 @@ pub fn place(fe: Option<&mut FrontEnd>, hud: &HudProvider, cx: &mut Ctx) {
     if !editing && fe.ava.hud.saved.is_default() {
         return;
     }
-    let shown = layout::find(cx, hud.bound());
-    let l = fe.ava.hud.live();
+    let shown = layout::find(cx, hud.bound(), editing);
+    let h = &mut fe.ava.hud;
+    if editing {
+        h.freeze(&shown);
+        h.shown = shown.clone();
+    }
+    let l = h.live();
     for s in &shown {
         let p = l.get(ELEMENTS[s.element].id);
-        if !p.is_default() {
-            let (cx_, cy_) = s.rect.map_or((0.0, 0.0), |r| ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0));
-            cx.player.hud_placements.insert(s.instance, [p.x, p.y, p.alpha(), p.scale(), cx_, cy_]);
+        if p.is_default() && !s.example {
+            continue;
+        }
+        let pivot = p.pivot.or_else(|| h.anchor(s.element)).or_else(|| s.rect.as_ref().map(centre)).unwrap_or_default();
+        let example = s.example && !s.stand_in;
+        let placed = HudPlaced { offset: [p.x, p.y], alpha: p.alpha(), scale: p.scale(), pivot, example };
+        if let Some(instance) = s.instance {
+            cx.player.hud_placements.insert(instance, placed);
         }
     }
-    fe.ava.hud.shown = if editing { shown } else { Vec::new() };
+    if !editing {
+        h.shown.clear();
+    }
 }
 
 fn rect(out: &mut Vec<OverlayDraw>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
@@ -230,15 +386,16 @@ fn text(out: &mut Vec<OverlayDraw>, s: &str, x: f32, y: f32, size: f32, color: [
 const GRID_LINE: [f32; 4] = [1.0, 1.0, 1.0, 0.07];
 const GRID_MAJOR: [f32; 4] = [1.0, 1.0, 1.0, 0.16];
 const GRID_CENTRE: [f32; 4] = [0.4, 0.8, 1.0, 0.35];
-const BOX: [f32; 4] = [1.0, 1.0, 1.0, 0.7];
-const BOX_HIDDEN: [f32; 4] = [1.0, 1.0, 1.0, 0.3];
+const BOX: [f32; 4] = [1.0, 1.0, 1.0, 0.55];
+const FOCUS: [f32; 4] = [0.35, 0.85, 1.0, 1.0];
 const PICKED: [f32; 4] = [1.0, 0.8, 0.1, 1.0];
 const PANEL: [f32; 4] = [0.0, 0.0, 0.0, 0.72];
+const DIM: [f32; 4] = [0.0, 0.0, 0.0, 0.55];
 const TRACK: [f32; 4] = [1.0, 1.0, 1.0, 0.2];
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const MAJOR_EVERY: usize = 8;
-const ROW: f32 = 24.0;
-const PANEL_W: f32 = 380.0;
+const ROW: f32 = 26.0;
+const PANEL_W: f32 = 360.0;
 
 impl HudEditor {
     pub fn draws(&self) -> Vec<OverlayDraw> {
@@ -247,81 +404,105 @@ impl HudEditor {
             return out;
         }
         let (cols, rows) = ((STAGE.0 / GRID) as usize, (STAGE.1 / GRID) as usize);
-        for k in 1..cols {
-            let c = if k * 2 == cols {
+        let line = |k: usize, n: usize| {
+            if k * 2 == n {
                 GRID_CENTRE
-            } else if k % MAJOR_EVERY == 0 {
+            } else if k.is_multiple_of(MAJOR_EVERY) {
                 GRID_MAJOR
             } else {
                 GRID_LINE
-            };
-            rect(&mut out, k as f32 * GRID, 0.0, 1.0, STAGE.1, c);
+            }
+        };
+        for k in 1..cols {
+            rect(&mut out, k as f32 * GRID, 0.0, 1.0, STAGE.1, line(k, cols));
         }
         for k in 1..rows {
-            let c = if k * 2 == rows {
-                GRID_CENTRE
-            } else if k % MAJOR_EVERY == 0 {
-                GRID_MAJOR
-            } else {
-                GRID_LINE
-            };
-            rect(&mut out, 0.0, k as f32 * GRID, STAGE.0, 1.0, c);
+            rect(&mut out, 0.0, k as f32 * GRID, STAGE.0, 1.0, line(k, rows));
         }
-        let mut picked_rect = None;
-        for s in &self.shown {
-            let Some(r) = s.rect else { continue };
-            let p = self.draft.get(ELEMENTS[s.element].id);
-            let (w, h) = ((r.x1 - r.x0) * p.scale(), (r.y1 - r.y0) * p.scale());
-            let (mx, my) = ((r.x0 + r.x1) / 2.0 + p.x, (r.y0 + r.y1) / 2.0 + p.y);
-            let r = [mx - w / 2.0, my - h / 2.0, w.max(4.0), h.max(4.0)];
-            let picked = s.element == self.selected;
-            let colour = if picked {
-                PICKED
-            } else if s.visible {
-                BOX
-            } else {
-                BOX_HIDDEN
+        let mut focus_box = None;
+        let mut boxes = self.boxes();
+        boxes.sort_by_key(|b| b.0 == self.focus);
+        for (k, r, s) in boxes {
+            let focused = k == self.focus;
+            if s.stand_in {
+                let p = self.draft.get(ELEMENTS[k].id);
+                rect(&mut out, r[0], r[1], r[2], r[3], [0.35, 0.85, 1.0, 0.16 * p.alpha()]);
+                let name = self.labels.get(k).map_or(ELEMENTS[k].id, String::as_str);
+                let size = (15.0 * p.scale()).clamp(10.0, 28.0);
+                text(
+                    &mut out,
+                    name,
+                    r[0] + r[2] / 2.0,
+                    r[1] + r[3] / 2.0 - size * 0.6,
+                    size,
+                    [1.0, 1.0, 1.0, p.alpha()],
+                    Align::Center,
+                );
+            }
+            let (colour, t) = match (focused, self.editing) {
+                (true, true) => (PICKED, 3.0),
+                (true, false) => (FOCUS, 2.0),
+                _ => (BOX, 1.0),
             };
-            frame(&mut out, r, if picked { 2.0 } else { 1.0 }, colour);
-            let label = self.labels.get(s.element).map_or(ELEMENTS[s.element].id, String::as_str);
-            let ly = if r[1] > 18.0 { r[1] - 17.0 } else { r[1] + r[3] + 2.0 };
-            text(&mut out, label, r[0], ly, 14.0, colour, Align::Left);
-            if picked {
-                picked_rect = Some(r);
+            frame(&mut out, r, t, colour);
+            let mut label = self.labels.get(k).cloned().unwrap_or_else(|| ELEMENTS[k].id.to_string());
+            if s.example {
+                label = format!("{label} · {}", self.words.example);
+            }
+            let ly = if r[1] > 18.0 { r[1] - 17.0 - t } else { r[1] + r[3] + 2.0 + t };
+            text(&mut out, &label, r[0], ly, 14.0, colour, Align::Left);
+            if focused {
+                focus_box = Some(r);
             }
         }
-        let h = ROW * (ELEMENTS.len() as f32 + 4.0);
-        let x = match picked_rect {
-            Some(r) if r[0] + r[2] / 2.0 < STAGE.0 / 2.0 => STAGE.0 - PANEL_W - 140.0,
-            _ => 140.0,
+        let p = self.placement();
+        let lines = if self.editing { &self.words.help_edit } else { &self.words.help_pick };
+        let h = ROW * 4.6 + 17.0 * lines.lines().count() as f32;
+        let x = match focus_box {
+            Some(r) if r[0] + r[2] / 2.0 < STAGE.0 / 2.0 => STAGE.0 - PANEL_W - 120.0,
+            _ => 120.0,
         };
         let y = (STAGE.1 - h) / 2.0;
         rect(&mut out, x, y, PANEL_W, h, PANEL);
-        text(&mut out, &self.title, x + 12.0, y + 6.0, 20.0, WHITE, Align::Left);
-        let step = if self.coarse { GRID * COARSE } else { GRID };
-        let mode = if self.sizing { self.size_word.clone() } else { format!("{} · {step} px", self.move_word) };
-        text(&mut out, &mode, x + PANEL_W - 12.0, y + 9.0, 14.0, PICKED, Align::Right);
-        for (k, e) in ELEMENTS.iter().enumerate() {
-            let ry = y + ROW * (k as f32 + 1.5);
-            let p = self.draft.get(e.id);
-            let picked = k == self.selected;
-            if picked {
-                rect(&mut out, x + 4.0, ry - 2.0, PANEL_W - 8.0, ROW, [1.0, 0.8, 0.1, 0.22]);
-            }
-            let c = if picked { PICKED } else { WHITE };
-            let label = self.labels.get(k).map_or(e.id, String::as_str);
-            text(&mut out, label, x + 12.0, ry, 15.0, c, Align::Left);
-            let (bx, bw) = (x + 170.0, 150.0);
-            rect(&mut out, bx, ry + 8.0, bw, 4.0, TRACK);
-            rect(&mut out, bx, ry + 8.0, bw * p.alpha(), 4.0, c);
-            rect(&mut out, bx + bw * p.alpha() - 3.0, ry + 4.0, 6.0, 12.0, c);
-            text(&mut out, &format!("{}%", p.opacity), x + PANEL_W - 12.0, ry, 15.0, c, Align::Right);
-            if p.size != 100 {
-                text(&mut out, &format!("×{:.2}", p.scale()), x + 166.0, ry, 13.0, c, Align::Right);
-            }
+        text(&mut out, &self.words.title, x + 12.0, y + 6.0, 20.0, WHITE, Align::Left);
+        if self.editing {
+            let step = if self.coarse { GRID * COARSE } else { GRID };
+            text(
+                &mut out,
+                &format!("{} · {step} px", self.words.editing),
+                x + PANEL_W - 12.0,
+                y + 9.0,
+                14.0,
+                PICKED,
+                Align::Right,
+            );
         }
-        for (k, line) in self.help.lines().enumerate() {
-            text(&mut out, line, x + 12.0, y + h - ROW * 1.9 + k as f32 * 17.0, 13.0, WHITE, Align::Left);
+        let c = if self.editing { PICKED } else { FOCUS };
+        let name = self.labels.get(self.focus).map_or(self.element().id, String::as_str);
+        text(&mut out, name, x + 12.0, y + ROW * 1.2, 17.0, c, Align::Left);
+        let ry = y + ROW * 2.2;
+        text(&mut out, &self.words.opacity, x + 12.0, ry, 15.0, WHITE, Align::Left);
+        let (bx, bw) = (x + 120.0, 160.0);
+        rect(&mut out, bx, ry + 8.0, bw, 4.0, TRACK);
+        rect(&mut out, bx, ry + 8.0, bw * p.alpha(), 4.0, c);
+        rect(&mut out, bx + bw * p.alpha() - 3.0, ry + 4.0, 6.0, 12.0, c);
+        text(&mut out, &format!("{}%", p.opacity), x + PANEL_W - 12.0, ry, 15.0, WHITE, Align::Right);
+        let ry = y + ROW * 3.2;
+        text(&mut out, &self.words.size, x + 12.0, ry, 15.0, WHITE, Align::Left);
+        text(&mut out, &format!("{}%", p.size), x + 120.0, ry, 15.0, WHITE, Align::Left);
+        let at = format!("{:+} , {:+}", p.x.round() as i32, p.y.round() as i32);
+        text(&mut out, &at, x + PANEL_W - 12.0, ry, 15.0, WHITE, Align::Right);
+        for (k, l) in lines.lines().enumerate() {
+            text(&mut out, l, x + 12.0, y + ROW * 4.3 + k as f32 * 17.0, 13.0, WHITE, Align::Left);
+        }
+        if self.asking {
+            rect(&mut out, 0.0, 0.0, STAGE.0, STAGE.1, DIM);
+            let (w, h) = (560.0, 120.0);
+            let (x, y) = ((STAGE.0 - w) / 2.0, (STAGE.1 - h) / 2.0);
+            rect(&mut out, x, y, w, h, [0.0, 0.0, 0.0, 0.85]);
+            frame(&mut out, [x, y, w, h], 2.0, FOCUS);
+            text(&mut out, &self.words.ask, STAGE.0 / 2.0, y + 22.0, 24.0, WHITE, Align::Center);
+            text(&mut out, &self.words.ask_keys, STAGE.0 / 2.0, y + 72.0, 16.0, FOCUS, Align::Center);
         }
         out
     }

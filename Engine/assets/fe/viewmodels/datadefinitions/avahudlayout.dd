@@ -1,12 +1,12 @@
 {
 	"actions":
 		[
-			{ "viewname": "A_AvaHudSelect", "actionname": "A_AvaHudSelect", "argumenttype": "float" },
+			{ "viewname": "A_AvaHudSelect", "actionname": "A_AvaHudSelect" },
 			{ "viewname": "A_AvaHudMoveX", "actionname": "A_AvaHudMoveX", "argumenttype": "float" },
 			{ "viewname": "A_AvaHudMoveY", "actionname": "A_AvaHudMoveY", "argumenttype": "float" },
 			{ "viewname": "A_AvaHudOpacity", "actionname": "A_AvaHudOpacity", "argumenttype": "float" },
 			{ "viewname": "A_AvaHudStep", "actionname": "A_AvaHudStep" },
-			{ "viewname": "A_AvaHudMode", "actionname": "A_AvaHudMode" },
+			{ "viewname": "A_AvaHudSize", "actionname": "A_AvaHudSize", "argumenttype": "float" },
 			{ "viewname": "A_AvaHudReset", "actionname": "A_AvaHudReset" },
 			{ "viewname": "A_AvaHudResetAll", "actionname": "A_AvaHudResetAll" },
 			{ "viewname": "A_AvaHudSave", "actionname": "A_AvaHudSave" },

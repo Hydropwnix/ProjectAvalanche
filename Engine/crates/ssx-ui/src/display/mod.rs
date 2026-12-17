@@ -327,6 +327,15 @@ struct GotoPlace {
     frame: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudPlaced {
+    pub offset: [f32; 2],
+    pub alpha: f32,
+    pub scale: f32,
+    pub pivot: [f32; 2],
+    pub example: bool,
+}
+
 pub struct Player {
     slots: Vec<Slot>,
     free: Vec<u32>,
@@ -340,7 +349,7 @@ pub struct Player {
     pub script_events: bool,
     pub no_invisible_advance: bool,
     pub hud_extra: f64,
-    pub hud_placements: HashMap<InstanceId, [f32; 6]>,
+    pub hud_placements: HashMap<InstanceId, HudPlaced>,
     live: usize,
     pub peak_instances: usize,
     pub peak_nesting: usize,

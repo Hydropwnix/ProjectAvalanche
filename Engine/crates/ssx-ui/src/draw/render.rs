@@ -196,7 +196,8 @@ impl Renderer {
 
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
         let Some(inst) = player.get(id) else { return };
-        if !inst.visible && !inh.mask {
+        let placed = player.hud_placements.get(&id);
+        if !inst.visible && !inh.mask && !placed.is_some_and(|p| p.example) {
             return;
         }
         // TODO(guess): an instance with normal (or layer) blending pushes nothing, so the innermost other mode of its ancestors applies; settle: which render-tree nodes push.
@@ -208,11 +209,8 @@ impl Renderer {
             inst.blend
         };
         let matrix = wide_leaderboard(lib, player, inst).unwrap_or(inst.matrix);
-        let (matrix, cxform) = match player.hud_placements.get(&id) {
-            Some(&[dx, dy, alpha, scale, px, py]) => (
-                hud_placed(player, inst, matrix, [dx, dy, scale, px, py]),
-                inst.cxform.concat(&Cxform { mult: [1.0, 1.0, 1.0, alpha], add: [0.0; 4] }),
-            ),
+        let (matrix, cxform) = match placed {
+            Some(p) => (hud_placed(player, inst, matrix, p), hud_faded(inst.cxform, p)),
             None => (matrix, inst.cxform),
         };
         let here =
@@ -770,14 +768,22 @@ fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<M
 // PORT(choice): a HUD part the player moved or sized (the HUD layout, issue 154) is drawn sized by their size about
 // its box's centre and moved by their offset, both in stage pixels whatever its parents' transforms, and faded by
 // their opacity; the console's HUD has fixed places and sizes.
-fn hud_placed(player: &Player, inst: &Instance, m: Mat2d, [dx, dy, scale, px, py]: [f32; 5]) -> Mat2d {
+fn hud_placed(player: &Player, inst: &Instance, m: Mat2d, p: &crate::display::HudPlaced) -> Mat2d {
     let Some(up) = parent_to_root(player, inst) else { return m };
     let Some(down) = up.inverse() else { return m };
-    let (px, py) = (px * 20.0, py * 20.0);
-    let at = Mat2d::translate(px + dx * 20.0, py + dy * 20.0)
-        .mul(&Mat2d::scale(scale, scale))
-        .mul(&Mat2d::translate(-px, -py));
+    let ([px, py], [dx, dy]) = (p.pivot.map(|v| v * 20.0), p.offset.map(|v| v * 20.0));
+    let at = Mat2d::translate(px + dx, py + dy).mul(&Mat2d::scale(p.scale, p.scale)).mul(&Mat2d::translate(-px, -py));
     down.mul(&at).mul(&up).mul(&m)
+}
+
+// PORT(choice): while the HUD's layout screen is up a part the HUD hides (or has faded out) is drawn anyway as an
+// example of where it goes.
+fn hud_faded(own: Cxform, p: &crate::display::HudPlaced) -> Cxform {
+    let mut own = own;
+    if p.example && own.mult[3] < 0.05 {
+        own.mult[3] = 1.0;
+    }
+    own.concat(&Cxform { mult: [1.0, 1.0, 1.0, p.alpha], add: [0.0; 4] })
 }
 
 fn is_side_dimmer(lib: &Library, player: &Player, inst: &Instance) -> bool {
