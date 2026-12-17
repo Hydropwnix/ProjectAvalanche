@@ -177,6 +177,12 @@ pub struct Shown {
 // TODO(guess): where the hint panel shows when the layout screen has none to measure; each hint places its own panel.
 const HINT_STAND_IN: RectF = RectF { x0: 440.0, y0: 150.0, x1: 840.0, y1: 280.0 };
 
+// TODO(guess): the dynamic leaderboard's clips hold a fifth row and a wider backer than it shows; its stand-in takes
+// the four rows a race against three riders shows (measured in twips in its clip).
+fn stand_in_bounds(id: &str) -> Option<RectF> {
+    (id == "leaderboard").then_some(RectF { x0: 1338.0, y0: 0.0, x1: 6250.0, y1: 2680.0 })
+}
+
 fn on_stage(r: RectF) -> Option<RectF> {
     let r = RectF::new(r.x0.max(0.0), r.y0.max(0.0), r.x1.min(STAGE.0), r.y1.min(STAGE.1));
     (r.x1 - r.x0 >= 4.0 && r.y1 - r.y0 >= 4.0).then_some(r)
@@ -209,7 +215,8 @@ pub fn find(cx: &mut Ctx, bound: &[(String, String)], examples: bool) -> Vec<Sho
         let mut local = if example { crate::display::hit::example_bounds(cx.player, cx.lib, instance) } else { drawn };
         let stand_in = example && local.is_empty();
         if stand_in {
-            local = crate::display::hit::layout_bounds(cx.player, cx.lib, instance);
+            local = stand_in_bounds(e.id)
+                .unwrap_or_else(|| crate::display::hit::layout_bounds(cx.player, cx.lib, instance));
         }
         let finite = [local.x0, local.y0, local.x1, local.y1].iter().all(|v| v.is_finite());
         let rect = (!local.is_empty() && finite)

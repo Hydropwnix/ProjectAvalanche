@@ -13,8 +13,264 @@
     720
   ],
   "frame_rate": 30,
-  "imports": [],
+  "imports": [
+    {
+      "name": "Panel",
+      "url": "components/Panel.swf",
+      "symbol": "components.Panel"
+    },
+    {
+      "name": "Callouts",
+      "url": "components/ButtonCalloutBar.swf",
+      "symbol": "components.ButtonCalloutBar"
+    },
+    {
+      "name": "Glyph",
+      "url": "components/ButtonCallout.swf",
+      "symbol": "components.ButtonCallout"
+    }
+  ],
   "symbols": [
+    {
+      "name": "AvaHudLayoutPanel",
+      "children": [
+        {
+          "instance": "txtTitle",
+          "x": 0,
+          "y": 0,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 30,
+            "color": "#b8f3ff",
+            "width": 500,
+            "height": 38
+          }
+        },
+        {
+          "instance": "mcHeaderPanel",
+          "symbol": "Panel",
+          "x": 0,
+          "y": 38
+        },
+        {
+          "instance": "txtPart",
+          "x": 12,
+          "y": 45,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 300,
+            "height": 30
+          }
+        },
+        {
+          "instance": "txtMode",
+          "x": 288,
+          "y": 45,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#ffc845",
+            "width": 200,
+            "height": 30,
+            "align": "right"
+          }
+        },
+        {
+          "instance": "mcBodyPanel",
+          "symbol": "Panel",
+          "x": 2,
+          "y": 76
+        },
+        {
+          "instance": "txtOpacityLabel",
+          "x": 12,
+          "y": 84,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#6eb7c6",
+            "width": 110,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcOpLess",
+          "symbol": "Glyph",
+          "x": 160,
+          "y": 99
+        },
+        {
+          "instance": "mcOpMore",
+          "symbol": "Glyph",
+          "x": 423,
+          "y": 99
+        },
+        {
+          "instance": "txtOpacity",
+          "x": 420,
+          "y": 84,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 68,
+            "height": 30,
+            "align": "right"
+          }
+        },
+        {
+          "instance": "txtSizeLabel",
+          "x": 12,
+          "y": 118,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#6eb7c6",
+            "width": 110,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcSizeLess",
+          "symbol": "Glyph",
+          "x": 160,
+          "y": 133
+        },
+        {
+          "instance": "mcSizeMore",
+          "symbol": "Glyph",
+          "x": 423,
+          "y": 133
+        },
+        {
+          "instance": "txtSize",
+          "x": 420,
+          "y": 118,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 68,
+            "height": 30,
+            "align": "right"
+          }
+        },
+        {
+          "instance": "txtPosLabel",
+          "x": 12,
+          "y": 152,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#6eb7c6",
+            "width": 110,
+            "height": 30
+          }
+        },
+        {
+          "instance": "txtPos",
+          "x": 130,
+          "y": 152,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 358,
+            "height": 30,
+            "align": "right"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHudLayoutAsk",
+      "children": [
+        {
+          "instance": "mcDim",
+          "alpha": 60,
+          "rect": {
+            "width": 1280,
+            "height": 720,
+            "color": "#000000"
+          }
+        },
+        {
+          "instance": "mcAskPanel",
+          "symbol": "Panel",
+          "x": 390,
+          "y": 285
+        },
+        {
+          "instance": "txtAsk",
+          "x": 390,
+          "y": 300,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 26,
+            "color": "#b8f3ff",
+            "width": 500,
+            "height": 36,
+            "align": "center"
+          }
+        },
+        {
+          "instance": "mcAskSave",
+          "symbol": "Glyph",
+          "x": 455,
+          "y": 370
+        },
+        {
+          "instance": "txtAskSave",
+          "x": 457,
+          "y": 355,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 110,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcAskDiscard",
+          "symbol": "Glyph",
+          "x": 585,
+          "y": 370
+        },
+        {
+          "instance": "txtAskDiscard",
+          "x": 587,
+          "y": 355,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 130,
+            "height": 30
+          }
+        },
+        {
+          "instance": "mcAskKeep",
+          "symbol": "Glyph",
+          "x": 735,
+          "y": 370
+        },
+        {
+          "instance": "txtAskKeep",
+          "x": 737,
+          "y": 355,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c3fdf9",
+            "width": 130,
+            "height": 30
+          }
+        }
+      ]
+    },
     {
       "name": "AvaHudLayout",
       "export": true,
@@ -27,6 +283,28 @@
             "height": 1,
             "color": "#000000"
           }
+        },
+        {
+          "instance": "mcPanelL",
+          "symbol": "AvaHudLayoutPanel",
+          "x": 90,
+          "y": 181
+        },
+        {
+          "instance": "mcPanelR",
+          "symbol": "AvaHudLayoutPanel",
+          "x": 690,
+          "y": 181
+        },
+        {
+          "instance": "mcAsk",
+          "symbol": "AvaHudLayoutAsk"
+        },
+        {
+          "instance": "mcCallouts",
+          "symbol": "Callouts",
+          "x": 90,
+          "y": 634
         }
       ]
     }
@@ -38,7 +316,340 @@
     "base": "activity_feed_view",
     "input_priority": "medium",
     "consume_unmapped": true,
-    "data": [],
+    "data": [
+      "ava_hudlayout"
+    ],
+    "texts": [
+      {
+        "target": "mcPanelL.txtTitle",
+        "data": "ava_hudlayout",
+        "field": "title"
+      },
+      {
+        "target": "mcPanelL.txtPart",
+        "data": "ava_hudlayout",
+        "field": "part"
+      },
+      {
+        "target": "mcPanelL.txtMode",
+        "data": "ava_hudlayout",
+        "field": "mode"
+      },
+      {
+        "target": "mcPanelL.txtOpacityLabel",
+        "data": "ava_hudlayout",
+        "field": "opacityLabel"
+      },
+      {
+        "target": "mcPanelL.txtOpacity",
+        "data": "ava_hudlayout",
+        "field": "opacity"
+      },
+      {
+        "target": "mcPanelL.txtSizeLabel",
+        "data": "ava_hudlayout",
+        "field": "sizeLabel"
+      },
+      {
+        "target": "mcPanelL.txtSize",
+        "data": "ava_hudlayout",
+        "field": "size"
+      },
+      {
+        "target": "mcPanelL.txtPosLabel",
+        "data": "ava_hudlayout",
+        "field": "posLabel"
+      },
+      {
+        "target": "mcPanelL.txtPos",
+        "data": "ava_hudlayout",
+        "field": "pos"
+      },
+      {
+        "target": "mcPanelR.txtTitle",
+        "data": "ava_hudlayout",
+        "field": "title"
+      },
+      {
+        "target": "mcPanelR.txtPart",
+        "data": "ava_hudlayout",
+        "field": "part"
+      },
+      {
+        "target": "mcPanelR.txtMode",
+        "data": "ava_hudlayout",
+        "field": "mode"
+      },
+      {
+        "target": "mcPanelR.txtOpacityLabel",
+        "data": "ava_hudlayout",
+        "field": "opacityLabel"
+      },
+      {
+        "target": "mcPanelR.txtOpacity",
+        "data": "ava_hudlayout",
+        "field": "opacity"
+      },
+      {
+        "target": "mcPanelR.txtSizeLabel",
+        "data": "ava_hudlayout",
+        "field": "sizeLabel"
+      },
+      {
+        "target": "mcPanelR.txtSize",
+        "data": "ava_hudlayout",
+        "field": "size"
+      },
+      {
+        "target": "mcPanelR.txtPosLabel",
+        "data": "ava_hudlayout",
+        "field": "posLabel"
+      },
+      {
+        "target": "mcPanelR.txtPos",
+        "data": "ava_hudlayout",
+        "field": "pos"
+      },
+      {
+        "target": "mcAsk.txtAsk",
+        "data": "ava_hudlayout",
+        "field": "ask"
+      },
+      {
+        "target": "mcAsk.txtAskSave",
+        "data": "ava_hudlayout",
+        "field": "askSave"
+      },
+      {
+        "target": "mcAsk.txtAskDiscard",
+        "data": "ava_hudlayout",
+        "field": "askDiscard"
+      },
+      {
+        "target": "mcAsk.txtAskKeep",
+        "data": "ava_hudlayout",
+        "field": "askKeep"
+      }
+    ],
+    "visibles": [
+      {
+        "target": "mcPanelL",
+        "data": "ava_hudlayout",
+        "field": "bLeft"
+      },
+      {
+        "target": "mcPanelL.mcOpLess",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelL.mcOpMore",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelL.mcSizeLess",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelL.mcSizeMore",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelL.txtMode",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelR",
+        "data": "ava_hudlayout",
+        "field": "bRight"
+      },
+      {
+        "target": "mcPanelR.mcOpLess",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelR.mcOpMore",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelR.mcSizeLess",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelR.mcSizeMore",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcPanelR.txtMode",
+        "data": "ava_hudlayout",
+        "field": "bEdit"
+      },
+      {
+        "target": "mcAsk",
+        "data": "ava_hudlayout",
+        "field": "bAsk"
+      },
+      {
+        "target": "mcCallouts",
+        "data": "ava_hudlayout",
+        "field": "bGuide"
+      }
+    ],
+    "panels": [
+      {
+        "target": "mcPanelL.mcHeaderPanel",
+        "width": 500,
+        "height": 38,
+        "dimmer": 60
+      },
+      {
+        "target": "mcPanelL.mcBodyPanel",
+        "width": 498,
+        "height": 124,
+        "dimmer": 60
+      },
+      {
+        "target": "mcPanelR.mcHeaderPanel",
+        "width": 500,
+        "height": 38,
+        "dimmer": 60
+      },
+      {
+        "target": "mcPanelR.mcBodyPanel",
+        "width": 498,
+        "height": 124,
+        "dimmer": 60
+      },
+      {
+        "target": "mcAsk.mcAskPanel",
+        "width": 500,
+        "height": 130,
+        "dimmer": 100
+      }
+    ],
+    "icons": [
+      {
+        "target": "mcPanelL.mcOpLess",
+        "icon": "CALLOUT_L1"
+      },
+      {
+        "target": "mcPanelL.mcOpMore",
+        "icon": "CALLOUT_R1"
+      },
+      {
+        "target": "mcPanelL.mcSizeLess",
+        "icon": "CALLOUT_L2"
+      },
+      {
+        "target": "mcPanelL.mcSizeMore",
+        "icon": "CALLOUT_R2"
+      },
+      {
+        "target": "mcPanelR.mcOpLess",
+        "icon": "CALLOUT_L1"
+      },
+      {
+        "target": "mcPanelR.mcOpMore",
+        "icon": "CALLOUT_R1"
+      },
+      {
+        "target": "mcPanelR.mcSizeLess",
+        "icon": "CALLOUT_L2"
+      },
+      {
+        "target": "mcPanelR.mcSizeMore",
+        "icon": "CALLOUT_R2"
+      },
+      {
+        "target": "mcAsk.mcAskSave",
+        "icon": "CALLOUT_FACE_BUTTON_PRIMARY"
+      },
+      {
+        "target": "mcAsk.mcAskDiscard",
+        "icon": "CALLOUT_FACE_BUTTON_TERTIARY"
+      },
+      {
+        "target": "mcAsk.mcAskKeep",
+        "icon": "CALLOUT_FACE_BUTTON_SECONDARY"
+      }
+    ],
+    "callouts": {
+      "target": "mcCallouts",
+      "buttons": [
+        {
+          "icon": "CALLOUT_ADVANCE",
+          "label": "TXT_AVA_HUD_EDIT",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bPick"
+          }
+        },
+        {
+          "icon": "CALLOUT_FACE_BUTTON_PRIMARY",
+          "label": "TXT_AVA_HUD_DONE",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bEdit"
+          }
+        },
+        {
+          "icon": "CALLOUT_DPAD",
+          "label": "TXT_AVA_HUD_MOVE",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bMove"
+          }
+        },
+        {
+          "icon": "CALLOUT_FACE_BUTTON_QUATERNARY",
+          "label": "TXT_AVA_HUD_RESET",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bPick"
+          }
+        },
+        {
+          "icon": "CALLOUT_FACE_BUTTON_TERTIARY",
+          "label": "TXT_AVA_HUD_RESET_PART",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bEdit"
+          }
+        },
+        {
+          "icon": "CALLOUT_R3",
+          "label": "TXT_AVA_HUD_STEP",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bEdit"
+          }
+        },
+        {
+          "icon": "CALLOUT_START",
+          "label": "TXT_AVA_HUD_SAVE",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bPick"
+          }
+        },
+        {
+          "icon": "CALLOUT_BACK",
+          "label": "TXT_AVA_HUD_BACK",
+          "shown": {
+            "data": "ava_hudlayout",
+            "field": "bPick"
+          }
+        }
+      ]
+    },
     "inputs": [
       {
         "key": "ADVANCE",

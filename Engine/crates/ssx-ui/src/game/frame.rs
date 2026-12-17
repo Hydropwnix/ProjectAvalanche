@@ -189,6 +189,8 @@ impl GameUi {
                 }
             }
             self.hud.hint.update(&mut cx, &mut env, dt, self.fe.as_ref().map(|f| &f.hints.records));
+            let held = fe::ava::hud_layout::held(self.reader.polled());
+            fe::ava::hud_layout::hold(self.fe.as_mut(), held, dt as f32);
             fe::ava::hud_layout::place(self.fe.as_mut(), &self.hud, &mut cx);
             if let Some(fe) = self.fe.as_mut() {
                 let mut fenv = fe::FeEnv {

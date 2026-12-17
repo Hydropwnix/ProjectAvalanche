@@ -14,5 +14,6 @@
 		],
 	"data":
 		[
+			{ "viewname": "ava_hudlayout", "type": "object", "dpname": "dp_ava_hudlayout" }
 		]
 }
