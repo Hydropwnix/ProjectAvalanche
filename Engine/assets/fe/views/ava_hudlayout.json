@@ -396,12 +396,12 @@
         {
           "instance": "txtGuideMouse",
           "x": 692,
-          "y": 8,
+          "y": 7,
           "text": {
             "font": "DIN Engschrift Std",
-            "size": 17,
+            "size": 18,
             "color": "#6eb7c6",
-            "width": 330,
+            "width": 350,
             "height": 28
           }
         }
@@ -433,7 +433,7 @@
         {
           "instance": "mcGuide",
           "symbol": "AvaHudLayoutGuide",
-          "x": 129,
+          "x": 119,
           "y": 666
         },
         {
@@ -585,7 +585,7 @@
       },
       {
         "target": "mcGuide.mcGuidePanel",
-        "width": 1022,
+        "width": 1042,
         "height": 40,
         "dimmer": 80
       }

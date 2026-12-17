@@ -944,7 +944,7 @@ const SPOT_COVER_COST: f32 = 0.002;
 const SPOT_EDGE: f32 = 12.0;
 const PANEL_W: f32 = 600.0;
 // (the button guide's bar while no part is picked: `mcGuide` in the view ava_hudlayout, with a margin)
-const GUIDE_BAR: [f32; 4] = [125.0, 662.0, 1030.0, 48.0];
+const GUIDE_BAR: [f32; 4] = [115.0, 662.0, 1050.0, 48.0];
 const PANEL_H: f32 = 200.0;
 const SLIDER: [f32; 2] = [165.0, 315.0];
 const ROWS_Y: f32 = 46.0;
