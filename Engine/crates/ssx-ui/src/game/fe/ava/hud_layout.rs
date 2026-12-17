@@ -793,29 +793,59 @@ fn cover(a: [f32; 4], b: [f32; 4]) -> f32 {
     w.max(0.0) * h.max(0.0)
 }
 
-// PORT(choice): the editing window stays where it is until the picked part (with a margin) comes under it, then goes to
-// the place of six (two columns, three rows, the columns out to the window's edges on wide screens) that covers the
-// part least, then the other parts least, then is nearest; so it follows a part being moved in a few steps, not every
-// frame; the console's HUD has no layout screen.
+fn gap(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let dx = (a[0] - (b[0] + b[2])).max(b[0] - (a[0] + a[2])).max(0.0);
+    let dy = (a[1] - (b[1] + b[3])).max(b[1] - (a[1] + a[3])).max(0.0);
+    dx.hypot(dy)
+}
+
+// PORT(choice): the editing window sits beside the picked part (below it, above it, or to a side, on screen), and
+// stays put while the part (with a margin) stays clear of it and within reach of it; when the part being moved comes
+// under it or goes too far, it goes to the place beside the part that covers the part least, then is nearest to it,
+// then covers the other parts least, so it keeps close without following every step. The console's HUD has no layout
+// screen.
 fn spot(now: [f32; 2], part: [f32; 4], others: &[[f32; 4]], extra: f32) -> [f32; 2] {
     let near = [part[0] - SPOT_MARGIN, part[1] - SPOT_MARGIN, part[2] + 2.0 * SPOT_MARGIN, part[3] + 2.0 * SPOT_MARGIN];
     let window = |p: [f32; 2]| [p[0], p[1], PANEL_W, PANEL_H];
-    if cover(near, window(now)) <= 0.0 {
+    let (x_lo, x_hi) = (SPOT_EDGE - extra, STAGE.0 + extra - SPOT_EDGE - PANEL_W);
+    let (y_lo, y_hi) = (SPOT_EDGE, STAGE.1 - SPOT_EDGE - PANEL_H);
+    let on_screen = |[x, y]: [f32; 2]| [x.clamp(x_lo, x_hi), y.clamp(y_lo, y_hi)];
+    if on_screen(now) == now && cover(near, window(now)) <= 0.0 && gap(window(now), part) <= SPOT_REACH {
         return now;
     }
-    let xs = [SPOT_EDGE - extra, STAGE.0 + extra - SPOT_EDGE - PANEL_W];
+    let [x, y, w, h] = part;
+    let g = SPOT_MARGIN + 4.0;
+    let (mid_x, mid_y) = (x + w / 2.0 - PANEL_W / 2.0, y + h / 2.0 - PANEL_H / 2.0);
+    let (below, above) = (y + h + g, y - g - PANEL_H);
+    let (right, left) = (x + w + g, x - g - PANEL_W);
+    let places = [
+        [mid_x, below],
+        [mid_x, above],
+        [x, below],
+        [x, above],
+        [x + w - PANEL_W, below],
+        [x + w - PANEL_W, above],
+        [right, mid_y],
+        [left, mid_y],
+        [right, y],
+        [left, y],
+        [right, y + h - PANEL_H],
+        [left, y + h - PANEL_H],
+    ]
+    .map(on_screen);
     let key = |p: &[f32; 2]| {
         let mine = cover(near, window(*p));
+        let far = gap(window(*p), part);
         let theirs: f32 = others.iter().map(|o| cover(*o, window(*p))).sum();
-        let far = (p[0] - now[0]).hypot(p[1] - now[1]);
-        (mine, theirs, far)
+        (mine, far + theirs * SPOT_COVER_COST)
     };
-    xs.iter()
-        .flat_map(|&x| SPOT_Y.map(|y| [x, y]))
+    places
+        .iter()
         .min_by(|a, b| {
             let (a, b) = (key(a), key(b));
-            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
         })
+        .copied()
         .unwrap_or(now)
 }
 
@@ -892,8 +922,9 @@ const PANEL_X: [f32; 2] = [90.0, 590.0];
 const PANEL_AWAY: f32 = -8000.0;
 const GUIDE: (f32, f32) = (12.0, 158.0);
 const PANEL_Y: [f32; 2] = [181.0, 470.0];
-const SPOT_Y: [f32; 3] = [40.0, 260.0, 480.0];
 const SPOT_MARGIN: f32 = 12.0;
+const SPOT_REACH: f32 = 140.0;
+const SPOT_COVER_COST: f32 = 0.002;
 const SPOT_EDGE: f32 = 12.0;
 const PANEL_W: f32 = 600.0;
 const PANEL_H: f32 = 200.0;
