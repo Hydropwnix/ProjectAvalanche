@@ -187,6 +187,7 @@ pub(crate) mod gpu {
     use bevy::shader::Shader;
 
     use super::{WaveMesh, WavePartUniform, WaveStates};
+    use crate::render::anisotropy::SurfaceSampler;
     use crate::render::buffers::{QueuedUniform, filled_buffer};
     use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_TONEMAP_BUFFER};
     use crate::render::sky::SkySettings;
@@ -198,7 +199,7 @@ pub(crate) mod gpu {
     pub struct WavePipeline {
         layout: BindGroupLayoutDescriptor,
         shader: Handle<Shader>,
-        sampler: Sampler,
+        sampler: SurfaceSampler,
     }
 
     impl SpecializedRenderPipeline for WavePipeline {
@@ -266,7 +267,7 @@ pub(crate) mod gpu {
             ),
         );
         let sampler = match super::sampler_descriptor() {
-            Ok(d) => device.create_sampler(&SamplerDescriptor { label: Some("ssx_midground_waves"), ..d.as_wgpu() }),
+            Ok(d) => SurfaceSampler::new(&device, "ssx_midground_waves", d),
             Err(e) => {
                 warn!("ocean waves off: {e:#}");
                 return;
@@ -300,7 +301,7 @@ pub(crate) mod gpu {
 
     #[derive(bevy::ecs::system::SystemParam)]
     pub struct WaveParams<'w> {
-        pipeline: Option<Res<'w, WavePipeline>>,
+        pipeline: Option<ResMut<'w, WavePipeline>>,
         pipelines: ResMut<'w, SpecializedRenderPipelines<WavePipeline>>,
         buffers: ResMut<'w, WaveBuffers>,
         shader_buffers: Res<'w, RenderAssets<GpuShaderBuffer>>,
@@ -329,11 +330,12 @@ pub(crate) mod gpu {
             device: &RenderDevice,
             cache: &PipelineCache,
         ) -> Option<ViewWaves> {
-            let (Some(pipeline), Some(states)) = (self.pipeline.as_ref(), settings.wave_states) else {
+            let (Some(pipeline), Some(states)) = (self.pipeline.as_mut(), settings.wave_states) else {
                 return None;
             };
             let tonemap = self.shader_buffers.get(&LDR_TONEMAP_BUFFER)?;
             let layout = cache.get_bind_group_layout(&pipeline.layout);
+            let sampler = pipeline.sampler.now(device);
             let mut draws = Vec::with_capacity(settings.waves.len());
             for (w, part) in settings.waves.iter().zip(&self.buffers.parts) {
                 let tex: Option<Vec<&GpuImage>> = w.textures.iter().map(|h| images.get(h)).collect();
@@ -347,7 +349,7 @@ pub(crate) mod gpu {
                         &tex[0].texture_view,
                         &tex[1].texture_view,
                         &tex[2].texture_view,
-                        &pipeline.sampler,
+                        &sampler,
                         tonemap.buffer.as_entire_binding(),
                     )),
                 );

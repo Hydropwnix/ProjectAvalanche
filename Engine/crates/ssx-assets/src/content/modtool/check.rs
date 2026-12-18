@@ -27,6 +27,7 @@ pub struct CheckOptions<'a> {
     pub shader_check: Option<&'a Path>,
     pub script_check: Option<&'a Path>,
     pub map_check: Option<&'a Path>,
+    pub dlc: Option<&'a Path>,
 }
 
 pub struct Report {
@@ -297,7 +298,7 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
         .filter(|id| id.namespace() == BASE_NAMESPACE)
         .map(ContentId::kind)
         .collect();
-    let base = base_ids(c, opts, &base_kinds);
+    let (base, dlc_mounted) = base_ids(c, opts, &base_kinds);
     let disc = base_kinds.contains(&Kind::Texture).then(|| DiscTextures::index(&crate::setup::big_root(opts.data)));
     for (id, at, section) in targets {
         let ns = id.namespace();
@@ -328,7 +329,15 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
             }
             Some(false) => {
                 let whose = match ns {
-                    BASE_NAMESPACE => "the base game has no such id (`ssx-assets content ids` lists them)".to_string(),
+                    BASE_NAMESPACE if dlc_mounted == 0 => {
+                        "the base game has no such id (`ssx-assets content ids` lists \
+                                                           them; no DLC package was mounted: a DLC's ids need it in \
+                                                           `<app dir>/DLC` or `--dlc`)"
+                            .to_string()
+                    }
+                    BASE_NAMESPACE => "the base game and its DLC packages have no such id (`ssx-assets content ids` \
+                                       lists them)"
+                        .to_string(),
                     PORT_NAMESPACE => "the port's own content is `ava:sky/scattering`, its built views \
                                        (`ava:ui/views/ava_*`), its popups, view models and data definitions \
                                        (`ava:ui/popups/ava_*`, `ava:ui/viewmodels/ava*`, \
@@ -365,21 +374,30 @@ fn check_ids(c: &mut Checked, m: &Manifest, opts: &CheckOptions<'_>) {
     }
 }
 
-fn base_ids(c: &mut Checked, opts: &CheckOptions<'_>, kinds: &BTreeSet<Kind>) -> Option<BTreeSet<ContentId>> {
+fn base_ids(c: &mut Checked, opts: &CheckOptions<'_>, kinds: &BTreeSet<Kind>) -> (Option<BTreeSet<ContentId>>, usize) {
     if kinds.is_empty() {
-        return Some(BTreeSet::new());
+        return (Some(BTreeSet::new()), 0);
     }
     let (big, disc) = (opts.data.join("big"), opts.data.join("disc"));
     let only = (kinds.len() == 1).then(|| kinds.first().copied()).flatten();
-    match catalogue(&DataDirs { big: &big, disc: &disc }, only) {
-        Ok(ids) => Some(ids.rows.into_iter().map(|(id, _)| id).collect()),
+    let content = opts.dlc.map(|_| GameContent::of(&big));
+    let mounted = opts.dlc.zip(content.as_ref()).map(|(root, content)| content.mount_dlc(root));
+    let listed = catalogue(&DataDirs { big: &big, disc: &disc }, only).and_then(|mut ids| {
+        if let Some((content, report)) = content.as_ref().zip(mounted.as_ref()) {
+            super::super::records::add_dlc(&mut ids, content, report, &|k| only.is_none_or(|o| o == k))?;
+        }
+        Ok(ids)
+    });
+    let count = mounted.as_ref().map_or(0, |m| m.mounted.len());
+    match listed {
+        Ok(ids) => (Some(ids.rows.into_iter().map(|(id, _)| id).collect()), count),
         Err(e) => {
             let message = format!(
                 "the base game's ids cannot be listed from {} ({e:#}): ids are not checked",
                 opts.data.display()
             );
             push(c, Severity::Error, "", (0, 0), message);
-            None
+            (None, count)
         }
     }
 }

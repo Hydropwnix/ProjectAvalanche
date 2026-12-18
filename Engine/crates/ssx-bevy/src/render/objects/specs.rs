@@ -355,7 +355,7 @@ pub(super) fn prepare_materials(
     let mut image = |tex: Option<&TexFile>, texels: Texels| -> Option<usize> {
         let tex = tex?;
         let chain = chains.get(&(tex.src.clone(), tex.origin.clone(), tex.want))?;
-        let sampler = match tex.sampler.image_sampler() {
+        let sampler = match tex.sampler.surface_sampler() {
             Ok(s) => s,
             Err(e) => {
                 sampler_problems.push(format!("{}: {e:#}", texture_name(&tex.src)));

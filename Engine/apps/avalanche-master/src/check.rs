@@ -6,7 +6,7 @@ use http_body_util::{BodyExt, Empty, Limited};
 use hyper::Request;
 use hyper::header::{HOST, USER_AGENT};
 use hyper_util::rt::TokioIo;
-use ssx_net_proto::BUILD_ID;
+use ssx_net_proto::build_id;
 use ssx_net_proto::info::{MAX_INFO_BYTES, ServerInfo};
 use ssx_net_proto::keys::{ServerKey, random_bytes};
 use ssx_net_proto::master::{Heartbeat, heartbeat_against_info};
@@ -47,7 +47,7 @@ async fn fetch_info(addr: SocketAddr) -> Result<Vec<u8>, String> {
         let driver = tokio::spawn(conn);
         let request = Request::get("/info")
             .header(HOST, addr.to_string())
-            .header(USER_AGENT, BUILD_ID)
+            .header(USER_AGENT, build_id())
             .body(Empty::<Bytes>::new())
             .map_err(|e| e.to_string())?;
         let result = async {

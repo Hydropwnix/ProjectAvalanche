@@ -103,8 +103,32 @@ impl Player {
         m
     }
 
+    pub fn drawn_matrix(&self, id: InstanceId) -> Mat2d {
+        self.placements_over(id).mul(&self.world_matrix(id))
+    }
+
+    pub fn placements_over(&self, id: InstanceId) -> Mat2d {
+        let mut m = Mat2d::IDENTITY;
+        if self.hud_placements.is_empty() {
+            return m;
+        }
+        let mut cur = Some(id);
+        let mut steps = 0;
+        while let Some(c) = cur {
+            if let Some(p) = self.hud_placements.get(&c) {
+                m = p.matrix().mul(&m);
+            }
+            cur = self.get(c).and_then(|i| i.parent);
+            steps += 1;
+            if steps > super::MAX_NESTING {
+                break;
+            }
+        }
+        m
+    }
+
     pub fn to_local(&self, id: InstanceId, stage: (f32, f32)) -> Option<(f32, f32)> {
-        let inv = self.world_matrix(id).inverse()?;
+        let inv = self.drawn_matrix(id).inverse()?;
         Some(inv.apply(stage.0, stage.1))
     }
 }
@@ -113,7 +137,7 @@ impl Hit<'_> {
     pub fn shape(&mut self, id: InstanceId, stage: (f32, f32), vis: Visibility) -> bool {
         let Some(inst) = self.player.get(id) else { return false };
         let parent = inst.parent.map_or(Mat2d::IDENTITY, |p| self.player.world_matrix(p));
-        let Some(inv) = parent.inverse() else { return false };
+        let Some(inv) = self.player.placements_over(id).mul(&parent).inverse() else { return false };
         self.geometry(id, inv.apply(stage.0, stage.1), None, vis)
     }
 
@@ -336,18 +360,44 @@ impl Hit<'_> {
 }
 
 pub fn drawn_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
-    fn walk(player: &Player, lib: &Library, id: InstanceId, cx: crate::geom::Cxform, depth: u32) -> RectF {
+    drawn_walk(player, lib, id, Drawn::default())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drawn {
+    pub as_example: bool,
+    pub light: bool,
+}
+
+pub fn drawn_bounds_with(player: &Player, lib: &Library, id: InstanceId, rules: Drawn) -> RectF {
+    drawn_walk(player, lib, id, rules)
+}
+
+fn drawn_walk(player: &Player, lib: &Library, id: InstanceId, rules: Drawn) -> RectF {
+    fn walk(
+        player: &Player,
+        lib: &Library,
+        id: InstanceId,
+        cx: crate::geom::Cxform,
+        depth: u32,
+        rules: Drawn,
+    ) -> RectF {
         use super::BlendMode;
         let Some(inst) = player.get(id) else { return RectF::EMPTY };
-        let light = matches!(inst.blend, BlendMode::Add | BlendMode::Screen | BlendMode::Lighten);
-        if !inst.visible || inst.clip_depth.is_some() || light || depth > 64 {
+        let light = !rules.light && matches!(inst.blend, BlendMode::Add | BlendMode::Screen | BlendMode::Lighten);
+        let example = rules.as_example && depth == 0;
+        if !(inst.visible || example) || inst.clip_depth.is_some() || light || depth > 64 {
             return RectF::EMPTY;
         }
-        let cx = cx.concat(&inst.cxform);
+        let mut own = inst.cxform;
+        if example && own.mult[3] < 0.05 {
+            own.mult[3] = 1.0;
+        }
+        let cx = cx.concat(&own);
         match &inst.kind {
             InstanceKind::Sprite(s) => s.children.values().fold(RectF::EMPTY, |acc, &c| {
                 let m = player.get(c).map_or(Mat2d::IDENTITY, |i| i.matrix);
-                let b = walk(player, lib, c, cx, depth + 1);
+                let b = walk(player, lib, c, cx, depth + 1, rules);
                 if b.is_empty() { acc } else { acc.union(&b.transform(&m)) }
             }),
             _ if cx.apply([1.0; 4])[3] <= 1.0 / 255.0 => RectF::EMPTY,
@@ -361,7 +411,7 @@ pub fn drawn_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
             _ => player.local_bounds(lib, id),
         }
     }
-    walk(player, lib, id, crate::geom::Cxform::IDENTITY, 0)
+    walk(player, lib, id, crate::geom::Cxform::IDENTITY, 0, rules)
 }
 
 pub fn text_char_at(player: &Player, id: InstanceId, stage: (f32, f32)) -> Option<u32> {
@@ -382,6 +432,11 @@ pub fn text_char_at(player: &Player, id: InstanceId, stage: (f32, f32)) -> Optio
 pub fn stage_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
     let b = player.local_bounds(lib, id);
     if b.is_empty() { b } else { b.transform(&player.world_matrix(id)) }
+}
+
+pub fn drawn_stage_bounds(player: &Player, lib: &Library, id: InstanceId) -> RectF {
+    let b = player.local_bounds(lib, id);
+    if b.is_empty() { b } else { b.transform(&player.drawn_matrix(id)) }
 }
 
 #[cfg(test)]

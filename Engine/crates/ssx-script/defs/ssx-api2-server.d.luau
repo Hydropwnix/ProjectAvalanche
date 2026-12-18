@@ -79,7 +79,7 @@ export type OnResourcePreStartHandler = (resource: string) -> ()
 export type OnResourceStateChangeHandler = (resource: string, old: "loaded" | "starting" | "running" | "stopping" | "stopped", new: "loaded" | "starting" | "running" | "stopping" | "stopped") -> ()
 export type OnPlayerResourceStartHandler = (resource: string) -> ()
 export type OnShutdownHandler = (roundEndSecs: number) -> ()
-export type OnWorldOrderHandler = (call: "spawnRider" | "respawnRider" | "freezeRider" | "setRiderCharacter" | "startCountdown" | "createInstance" | "setPlayerInstance" | "setLighting" | "setSky" | "setWeather" | "setPostFx", player: Element?, instance: Element?, done: boolean, reason: string?) -> ()
+export type OnWorldOrderHandler = (call: "spawnRider" | "respawnRider" | "freezeRider" | "setRiderCharacter" | "startCountdown" | "createInstance" | "setPlayerInstance" | "setLighting" | "setSky" | "setWeather" | "setPostFx" | "createProp" | "moveProp" | "removeProp", player: Element?, instance: Element?, done: boolean, reason: string?, prop: Element?) -> ()
 
 declare root: Element
 declare resourceRoot: Element

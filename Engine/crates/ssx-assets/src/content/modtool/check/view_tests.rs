@@ -35,6 +35,7 @@ fn notes(name: &str, hook: &str) -> Vec<String> {
         shader_check: None,
         script_check: None,
         map_check: None,
+        dlc: None,
     };
     let report = check(&pkg, &opts).unwrap();
     report

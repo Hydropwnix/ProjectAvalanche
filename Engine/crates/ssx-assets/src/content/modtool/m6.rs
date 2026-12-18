@@ -9,7 +9,7 @@ use ssx_content::{ContentId, Kind};
 use super::check::{push, push_for};
 use crate::content::m6::{DiscStrings, PortStrings};
 
-const PORT_VIEWS: [&str; 9] = [
+const PORT_VIEWS: [&str; 10] = [
     "ava_hub",
     "ava_keyboard",
     "ava_maps",
@@ -19,6 +19,7 @@ const PORT_VIEWS: [&str; 9] = [
     "ava_chat",
     "ava_quickchat",
     "ava_modmenu",
+    "ava_hudlayout",
 ];
 
 pub fn is_port_id(id: &ContentId) -> bool {

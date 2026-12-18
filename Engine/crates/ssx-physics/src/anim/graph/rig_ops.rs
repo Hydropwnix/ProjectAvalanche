@@ -1,12 +1,15 @@
 use super::*;
 use ssx_assets::anim_rigops::{Compression, LegRigOps};
+use ssx_assets::face_poser::FacePoser;
 use ssx_assets::rigamate::RigamateRig;
 
 pub struct RiderRigOps {
     legs: Option<LegRigOps>,
     lean_curve: crate::curve::Curve,
     rigamate: Option<(RigamateRig, Vec<Option<usize>>)>,
+    again: Option<(RigamateRig, Vec<f32>)>,
     big_head: Option<super::BigHeadOp>,
+    face: Option<FacePoser>,
 }
 
 impl RiderRigOps {
@@ -15,13 +18,14 @@ impl RiderRigOps {
         lean_curve: crate::curve::Curve,
         rigamate: Option<RigamateRig>,
         big_head: Option<super::BigHeadOp>,
+        face: Option<FacePoser>,
         floats: &[String],
     ) -> Self {
         let rigamate = rigamate.map(|r| {
             let slots = r.float_names.iter().map(|n| floats.iter().position(|f| f == n)).collect();
             (r, slots)
         });
-        Self { legs, lean_curve, rigamate, big_head }
+        Self { legs, lean_curve, rigamate, again: None, big_head, face }
     }
 
     pub fn load(big_root: &Path, track: &str, name: &str, graph: &RiderGraph) -> Result<(Self, Vec<String>)> {
@@ -61,7 +65,7 @@ impl RiderRigOps {
         let big_head = super::BigHeadOp::load(&db, &rig)?;
         let (rm, problems) = RigamateRig::load(big_root, &rig, &bind, name)?;
         let curve = crate::curve::Curve::new(points);
-        Ok((Self::new(Some(legs), curve, Some(rm), Some(big_head), &floats), problems))
+        Ok((Self::new(Some(legs), curve, Some(rm), Some(big_head), None, &floats), problems))
     }
 
     pub fn reset(&mut self) {
@@ -78,12 +82,28 @@ impl RiderRigOps {
         self.big_head.map(|b| b.joints())
     }
 
+    pub fn face(&self) -> Option<&FacePoser> {
+        self.face.as_ref()
+    }
+
     pub fn rigamate_summary(&self) -> Option<String> {
         self.rigamate.as_ref().map(|(r, _)| r.summary())
     }
 
+    pub fn rigamate_again(&mut self, pose: &mut RigPose) {
+        let Some((rm, slots)) = &self.rigamate else { return };
+        let (again, floats) = self.again.get_or_insert_with(|| (rm.clone(), Vec::with_capacity(slots.len())));
+        floats.clear();
+        floats.extend(slots.iter().map(|s| s.map_or(0.0, |i| pose.floats.get(i).copied().unwrap_or(0.0))));
+        if !again.apply_as(rm, &mut pose.nodes, floats) {
+            *again = rm.clone();
+            again.apply_as(rm, &mut pose.nodes, floats);
+        }
+    }
+
     pub fn apply(&mut self, s: &RiderState, g: &RiderGraph) -> RigPose {
         let mut pose = g.pose().clone();
+        let placement = s.board_particle.placement;
         if let Some(legs) = &mut self.legs {
             let riding = g.path().first().is_some_and(|n| n == "state_riding");
             let c = s.kin.lean.abs().cos().max(0.0);
@@ -95,12 +115,14 @@ impl RiderRigOps {
                 reach: s.carving.reach,
                 ground_up: s.ground_normal.to_array(),
             });
-            let placement = s.board_particle.placement;
             legs.apply_with(&g.rig, &mut pose.nodes, &pose.floats, compression, placement.is_some());
-            if let Some((p, q)) = placement {
-                let t = p - (s.traj - s.correction_shift);
-                legs.place_board(&g.rig, &mut pose.nodes, q.to_array(), [t.x, t.y, t.z, 0.0]);
-            }
+        }
+        if let Some(face) = &self.face {
+            face.apply(&mut pose.nodes, &pose.floats);
+        }
+        if let (Some(legs), Some((p, q))) = (&self.legs, placement) {
+            let t = p - (s.traj - s.correction_shift);
+            legs.place_board(&g.rig, &mut pose.nodes, q.to_array(), [t.x, t.y, t.z, 0.0]);
         }
         if let Some(b) = &self.big_head {
             b.apply(&mut pose.nodes, s.big_head);

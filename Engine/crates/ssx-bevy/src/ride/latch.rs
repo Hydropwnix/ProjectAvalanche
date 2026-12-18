@@ -59,6 +59,40 @@ pub(super) const BUTTONS: [GamepadButton; 14] = [
 
 type PadPolls = [Poll; BUTTONS.len()];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Keep {
+    own: bool,
+    kept: bool,
+}
+
+impl Keep {
+    fn turn(&mut self, on: bool, held: bool, pressed: bool) {
+        *self = if on {
+            Keep { own: held && !pressed && !self.kept, kept: false }
+        } else {
+            Keep { own: false, kept: held && !pressed && !self.own }
+        };
+    }
+
+    fn look(&mut self, held: bool, released: bool) {
+        if !held || released {
+            *self = Keep::default();
+        }
+    }
+}
+
+fn observe(p: &mut Poll, k: &mut Keep, (held, pressed, released): (bool, bool, bool), span: FrameSpan) {
+    let was = k.kept;
+    k.look(held, released);
+    if k.kept {
+        p.observe(false, false, false, span);
+    } else if was {
+        p.observe(held, pressed, pressed && !held, span);
+    } else {
+        p.observe(held, pressed, released, span);
+    }
+}
+
 fn button_index(b: GamepadButton) -> Option<usize> {
     BUTTONS.iter().position(|&x| x == b)
 }
@@ -78,7 +112,8 @@ pub(super) fn frame_span(virt: &Time<Virtual>, fixed: &Time<Fixed>) -> FrameSpan
 #[derive(Debug, Default)]
 pub(super) struct PadLatch {
     keys: [Poll; KEYS.len()],
-    pads: Vec<(Entity, PadPolls)>,
+    pads: Vec<(Entity, PadPolls, [Keep; BUTTONS.len()])>,
+    kept: [Keep; KEYS.len()],
     view: ButtonInput<KeyCode>,
     span: FrameSpan,
 }
@@ -91,10 +126,24 @@ impl PadLatch {
         span: FrameSpan,
     ) {
         self.span = span;
-        for (p, &k) in self.keys.iter_mut().zip(&KEYS) {
-            p.observe(keys.pressed(k), keys.just_pressed(k), keys.just_released(k), span);
+        for ((p, kept), &k) in self.keys.iter_mut().zip(&mut self.kept).zip(&KEYS) {
+            observe(p, kept, (keys.pressed(k), keys.just_pressed(k), keys.just_released(k)), span);
         }
-        self.sync_pads(pads, |p, pad, b| p.observe(pad.pressed(b), pad.just_pressed(b), pad.just_released(b), span));
+        self.sync_pads(pads, |p, kept, pad, b| {
+            observe(p, kept, (pad.pressed(b), pad.just_pressed(b), pad.just_released(b)), span);
+        });
+    }
+
+    pub fn keep<'a>(
+        &mut self,
+        on: bool,
+        keys: &ButtonInput<KeyCode>,
+        pads: impl Iterator<Item = (Entity, &'a Gamepad)>,
+    ) {
+        for (kept, &k) in self.kept.iter_mut().zip(&KEYS) {
+            kept.turn(on, keys.pressed(k), keys.just_pressed(k));
+        }
+        self.sync_pads(pads, |_, kept, pad, b| kept.turn(on, pad.pressed(b), pad.just_pressed(b)));
     }
 
     pub fn step<'a>(&mut self, keys: &ButtonInput<KeyCode>, pads: impl Iterator<Item = (Entity, &'a Gamepad)>) {
@@ -103,8 +152,9 @@ impl PadLatch {
         for k in keys.get_pressed() {
             self.view.press(*k);
         }
-        for (p, &k) in self.keys.iter_mut().zip(&KEYS) {
-            p.changed(keys.pressed(k), span);
+        for ((p, kept), &k) in self.keys.iter_mut().zip(&mut self.kept).zip(&KEYS) {
+            kept.look(keys.pressed(k), false);
+            p.changed(keys.pressed(k) && !kept.kept, span);
             if p.step() {
                 self.view.press(k);
             } else {
@@ -112,41 +162,47 @@ impl PadLatch {
             }
         }
         self.view.clear();
-        self.sync_pads(pads, |p, pad, b| {
-            p.changed(pad.pressed(b), span);
+        self.sync_pads(pads, |p, kept, pad, b| {
+            kept.look(pad.pressed(b), false);
+            p.changed(pad.pressed(b) && !kept.kept, span);
             p.step();
         });
     }
 
     pub fn flush<'a>(&mut self, keys: &ButtonInput<KeyCode>, pads: impl Iterator<Item = (Entity, &'a Gamepad)>) {
         let at = self.span.end;
-        for (p, &k) in self.keys.iter_mut().zip(&KEYS) {
-            *p = Poll::at(keys.pressed(k), at);
+        for ((p, kept), &k) in self.keys.iter_mut().zip(&mut self.kept).zip(&KEYS) {
+            kept.look(keys.pressed(k), keys.just_released(k));
+            *p = Poll::at(keys.pressed(k) && !kept.kept, at);
         }
-        self.sync_pads(pads, |p, pad, b| *p = Poll::at(pad.pressed(b), at));
+        self.sync_pads(pads, |p, kept, pad, b| {
+            kept.look(pad.pressed(b), pad.just_released(b));
+            *p = Poll::at(pad.pressed(b) && !kept.kept, at);
+        });
     }
 
     fn sync_pads<'a>(
         &mut self,
         pads: impl Iterator<Item = (Entity, &'a Gamepad)>,
-        mut look: impl FnMut(&mut Poll, &Gamepad, GamepadButton),
+        mut look: impl FnMut(&mut Poll, &mut Keep, &Gamepad, GamepadButton),
     ) {
         let (mut kept, at) = (0, self.span.start);
         for (entity, pad) in pads {
-            let i = match self.pads.iter().position(|(e, _)| *e == entity) {
+            let i = match self.pads.iter().position(|(e, ..)| *e == entity) {
                 Some(i) => i,
                 None => {
                     let mut polls = PadPolls::default();
                     for (p, &b) in polls.iter_mut().zip(&BUTTONS) {
                         *p = Poll::at(pad.pressed(b), at);
                     }
-                    self.pads.push((entity, polls));
+                    self.pads.push((entity, polls, Default::default()));
                     self.pads.len() - 1
                 }
             };
             self.pads.swap(kept, i);
-            for (p, &b) in self.pads[kept].1.iter_mut().zip(&BUTTONS) {
-                look(p, pad, b);
+            let (_, polls, keeps) = &mut self.pads[kept];
+            for ((p, k), &b) in polls.iter_mut().zip(keeps).zip(&BUTTONS) {
+                look(p, k, pad, b);
             }
             kept += 1;
         }
@@ -158,26 +214,29 @@ impl PadLatch {
     }
 
     pub fn pad<'a>(&'a self, entity: Entity, pad: &'a Gamepad) -> StepPad<'a> {
-        StepPad { pad, buttons: self.pads.iter().find(|(e, _)| *e == entity).map(|(_, p)| p) }
+        StepPad { pad, buttons: self.pads.iter().find(|(e, ..)| *e == entity).map(|(_, p, k)| (p, k)) }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct StepPad<'a> {
     pad: &'a Gamepad,
-    buttons: Option<&'a PadPolls>,
+    buttons: Option<(&'a PadPolls, &'a [Keep; BUTTONS.len()])>,
 }
 
 impl PadRead for StepPad<'_> {
     fn pressed(&self, button: GamepadButton) -> bool {
         match (self.buttons, button_index(button)) {
-            (Some(p), Some(i)) => p[i].read(),
+            (Some((p, _)), Some(i)) => p[i].read(),
             _ => self.pad.pressed(button),
         }
     }
 
     fn value(&self, button: GamepadButton) -> f32 {
-        self.pad.get(button).unwrap_or(0.0)
+        match (self.buttons, button_index(button)) {
+            (Some((_, k)), Some(i)) if k[i].kept => 0.0,
+            _ => self.pad.get(button).unwrap_or(0.0),
+        }
     }
 
     fn left_stick(&self) -> bevy::math::Vec2 {

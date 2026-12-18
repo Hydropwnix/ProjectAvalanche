@@ -10,6 +10,7 @@ use ssx_assets::career::save::ghosts::OwnGhosts;
 use ssx_assets::career::save::ghosts::added::{self as added_file, AddedGhosts};
 use ssx_assets::ghosts::GhostReplay;
 use ssx_content::ContentId;
+use ssx_files::newer::Syntax;
 use ssx_files::writer::{Asked, Writer};
 use ssx_formats::ghost::GhostFile;
 use ssx_formats::save::ghosts as group;
@@ -512,6 +513,9 @@ fn write_job(job: WriteJob, aside: &Mutex<Option<String>>) -> bool {
 }
 
 fn write_file(job: &WriteJob, aside: &Mutex<Option<String>>) -> Result<()> {
+    Syntax::Binary(added_file::MAGIC)
+        .check_file(&job.path, i64::from(added_file::VERSION))
+        .with_context(|| job.path.display().to_string())?;
     let unread = aside.lock().unwrap_or_else(PoisonError::into_inner).take();
     // PORT(choice): a file that failed the group's checks is kept as `<file>.unread<n>` (never written over) before
     // the new one is written; the console's save writes the group's file again in its place (the failed load's

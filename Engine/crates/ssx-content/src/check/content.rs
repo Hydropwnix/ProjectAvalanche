@@ -279,6 +279,26 @@ pub fn object_model_fit(o: &object::ObjectDef, mf: &ModelFile, text: &str) -> Ve
         );
         out.push((Severity::Warning, locate_key(text, "lod_thresholds"), message));
     }
+    let read: Vec<f32> = (0..mf.lods.len()).map(|k| o.lod_thresholds.get(k).copied().unwrap_or(0.0)).collect();
+    for (k, w) in read.windows(2).enumerate().filter(|(_, w)| w[1] >= w[0]) {
+        let message = format!(
+            "lod_thresholds: LOD {}'s threshold {} is not below LOD {k}'s {}: LOD {} is never drawn",
+            k + 1,
+            w[1],
+            w[0],
+            k + 1
+        );
+        out.push((Severity::Warning, locate_key(text, "lod_thresholds"), message));
+    }
+    if read.last() == Some(&0.0) {
+        let message = format!(
+            "lod_thresholds: the last LOD's is 0, so the object is drawn at any distance until it is smaller on screen \
+             than the view's size cull ({}); the disc's placed objects end at 0.02 to 0.2 (0 only on \
+             its markers and foreground mountains)",
+            object::VIEW_SIZE_CULL
+        );
+        out.push((Severity::Note, locate_key(text, "lod_thresholds"), message));
+    }
     let names: BTreeSet<&str> = mf.materials.iter().flatten().map(String::as_str).collect();
     for name in materials.keys().filter(|n| !names.contains(n.as_str())) {
         out.push((

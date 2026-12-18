@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use super::load::{ModelClass, ObjectLod};
 use super::lods::{ObjectLods, PlacementSlot, transform_box};
 use crate::render::shadows::{CASCADES, CascadeFit, GameSun};
-use crate::render::terrain::{CascadeView, Containment, cascade_slots};
+use crate::render::terrain::{CascadeView, Containment, cascade_slots, inside_an_earlier_cascade};
 
 const LAST_DEPTH_FROM: f32 = 100.0;
 const LAST_DEPTH_SLOPE: f32 = 0.004;
@@ -22,7 +22,7 @@ pub(super) fn shadow_cascades(
     let slots = cascade_slots(views, centre, half, radius);
     std::array::from_fn(|i| {
         let (containment, metric, _) = slots[i];
-        let inside_earlier = slots[..i].iter().any(|s| s.0 == Containment::Inside);
+        let inside_earlier = inside_an_earlier_cascade(&slots, i);
         let weighted = i + 1 < CASCADES
             || metric * (1.0 - (near_depth.abs() - LAST_DEPTH_FROM) * LAST_DEPTH_SLOPE) > LAST_MIN_METRIC;
         containment != Containment::Outside && !inside_earlier && weighted

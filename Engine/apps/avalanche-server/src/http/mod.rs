@@ -25,7 +25,7 @@ use ssx_net_proto::join::HELD_ASK_BODY;
 use ssx_net_proto::join::MAX_JOIN_BODY;
 use ssx_net_proto::keys::{ServerKey, ServerSecret};
 use ssx_net_proto::players::PlayerList;
-use ssx_net_proto::{API_LEVEL, BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{API_LEVEL, PROTOCOL_VERSION, build_id};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, mpsc};
 
@@ -147,7 +147,7 @@ impl HttpState {
             description: self.description.clone(),
             protocol_version: PROTOCOL_VERSION,
             api_level: API_LEVEL,
-            build: BUILD_ID.into(),
+            build: build_id().into(),
             players: self.shared.players.load(Ordering::Acquire).min(u32::from(self.max_players)),
             max_players: u32::from(self.max_players),
             password: self.password_hash.is_some(),

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use bevy::prelude::AppExit;
 use clap::Parser;
 use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale,
+    BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, UiAntiAliasing,
 };
 use ssx_bevy::{RenderArgs, game_mode, terrain_look};
 
@@ -13,7 +13,8 @@ use ssx_bevy::{RenderArgs, game_mode, terrain_look};
 /// Space A, Backspace B, X, Y, arrows the D-pad, Q / E the bumpers, Z / C or Page Up / Page Down the triggers, W / A /
 /// S / D the globe's stick (or a gamepad); riding: the ride's controls, Esc the pause menu.
 #[derive(Parser, Debug)]
-#[command(name = "avalanche-game", version)]
+#[command(name = "avalanche-game", version = ssx_core::build::shown())]
+#[command(after_help = "--self-check alone: exits with 0 when this computer can start the program, nothing else done")]
 struct Cli {
     /// The asset viewer's former switch for the game (`asset-viewer --game`): accepted and ignored, so the command
     /// lines of before keep working.
@@ -58,6 +59,11 @@ struct Cli {
     #[arg(long, value_name = "WHERE", default_value_t = MenuFocus::FirstItem)]
     menu_focus: MenuFocus,
 
+    /// Start also when the player's saves and settings, last written by another version, could not be copied to a backup
+    /// first (a full disk, a game playing a profile). Without it the game says why and does not start.
+    #[arg(long)]
+    without_backup: bool,
+
     /// Whether the player's Discord profile shows what they are doing in the game (`on`, through the Discord app on
     /// this computer) or not (`off`: no connection to Discord at all). The launcher passes its setting; without it,
     /// off.
@@ -78,11 +84,19 @@ struct Cli {
     #[arg(long, value_name = "LEVEL", default_value_t = PerfOverlay::Off)]
     perf_overlay: PerfOverlay,
 
-    /// The 3-D scene's resolution: `native` (the default: the screen's), or rendered smaller and brought up to the
-    /// screen by AMD FSR 1: `ultra-quality` (÷1.3 per side), `quality` (÷1.5), `balanced` (÷1.7), `performance` (÷2).
-    /// The HUD and the menus stay at the screen's resolution. The launcher passes its setting.
+    /// The 3-D scene's resolution: `native` (the default: the screen's), rendered smaller and brought up to the screen
+    /// by AMD FSR 1: `ultra-quality` (÷1.3 per side), `quality` (÷1.5), `balanced` (÷1.7), `performance` (÷2), or
+    /// larger and brought down by a box filter: `supersampling-200` (×2 per side), `supersampling-133` (×4/3; a step
+    /// too large for the graphics card is drawn at native). The HUD and the menus stay at the screen's resolution. The
+    /// launcher passes its setting.
     #[arg(long, value_name = "MODE", default_value_t = ResolutionScale::Native)]
     resolution_scale: ResolutionScale,
+
+    /// The anti-aliasing of the menus and the HUD: `off` (the default: the original's one sample a pixel), `2x`, `4x` or
+    /// `8x`; a level the graphics card does not have is drawn at the nearest one it has. The launcher passes its
+    /// setting.
+    #[arg(long, value_name = "LEVEL", default_value_t = UiAntiAliasing::Off)]
+    ui_anti_aliasing: UiAntiAliasing,
 
     /// A test option: every frame of the run on a fixed clock (1/60 s of game time a frame, `--record-fps 30`: 1/30 s),
     /// whatever the machine's speed, encoded as it goes by the system's `ffmpeg` (H.264 in Matroska) into FILE, which
@@ -304,13 +318,52 @@ struct Cli {
 
 const APP_FOLDER_EXIT: std::num::NonZero<u8> = std::num::NonZero::<u8>::MIN.saturating_add(2);
 
+const BACKUP_EXIT: std::num::NonZero<u8> = std::num::NonZero::<u8>::MIN.saturating_add(3);
+
+fn backed_up(app: &std::path::Path, without: bool) -> bool {
+    use ssx_assets::app_folder::backup::{self, Before};
+    match backup::before_start(app) {
+        Ok(Before::Made(made)) => {
+            ssx_core::println!(
+                "your saves and settings (version {}) were copied to {}/{} first",
+                made.version(),
+                backup::BACKUPS_DIR,
+                made.name
+            );
+            true
+        }
+        Ok(Before::SameBuild | Before::NoData) => true,
+        Err(stopped) => {
+            ssx_core::eprintln!("error: your saves and settings could not be copied to a backup first: {stopped}");
+            if without && stopped.may_go_on {
+                if let Err(e) = backup::without(app) {
+                    ssx_core::eprintln!("note: {e}");
+                }
+                return true;
+            }
+            ssx_core::eprintln!(
+                "the game did not start, and nothing was changed: start the launcher, which asks what to do, or start \
+                 the game with --without-backup"
+            );
+            false
+        }
+    }
+}
+
 fn main() -> AppExit {
+    ssx_core::self_check::answer();
+    ssx_core::program_build!();
     let cli = Cli::parse();
     if cli.display.list_displays {
         return game_mode::print_displays();
     }
     match ssx_assets::app_folder::checked() {
-        Ok(folder) => folder.ignored.iter().for_each(|note| ssx_core::eprintln!("note: {note}")),
+        Ok(folder) => {
+            folder.ignored.iter().for_each(|note| ssx_core::eprintln!("note: {note}"));
+            if !backed_up(&folder.path, cli.without_backup) {
+                return AppExit::Error(BACKUP_EXIT);
+            }
+        }
         Err(e) => {
             ssx_core::eprintln!("error: {e}");
             return AppExit::Error(APP_FOLDER_EXIT);
@@ -331,6 +384,7 @@ fn main() -> AppExit {
             }
         };
     }
+    ssx_core::println!("Project Avalanche {}", ssx_core::build::shown());
     match game_args(cli).and_then(game_mode::run) {
         Ok(exit) => exit,
         Err(e) => {
@@ -350,7 +404,6 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         }
     };
     let vsync = !cli.render.no_vsync;
-    ssx_bevy::set_anisotropic_filtering(cli.render.anisotropic_filtering);
     let settings = ssx_assets::setup::app_dir().join("settings.json");
     let window = game_mode::WindowSpec::new(cli.window.as_deref(), &cli.display, vsync, Some(&settings))?;
     let classic_front_end = cli.classic_front_end || std::env::var("SSX_FE_HUB").is_ok_and(|v| v == "off");
@@ -419,6 +472,8 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         resolution_scale: cli.resolution_scale,
         shadow_quality: cli.render.shadow_quality,
         post_levels: cli.render.post_levels(),
+        anisotropic_filtering: cli.render.anisotropic_filtering,
+        ui_anti_aliasing: cli.ui_anti_aliasing,
         mods: !cli.no_mods,
         classic_front_end,
         open_view: cli.open_view,

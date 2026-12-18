@@ -191,6 +191,7 @@ pub const HOST_EVENTS: &[HostEvent] = {
                 arg("instance", Ty::Opt(&Ty::Element)),
                 arg("done", Ty::Bool),
                 arg("reason", Ty::Opt(&Ty::Str { max: 256 })),
+                arg("prop", Ty::Opt(&Ty::Element)),
             ],
         },
         HostEvent { name: "onClientResourceStart", side: Sides::Client, api: 1, params: &[] },

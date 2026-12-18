@@ -53,6 +53,7 @@ fn options<'a>(data: &'a Path, app: &'a Path) -> CheckOptions<'a> {
         shader_check: None,
         script_check: None,
         map_check: None,
+        dlc: None,
     }
 }
 
