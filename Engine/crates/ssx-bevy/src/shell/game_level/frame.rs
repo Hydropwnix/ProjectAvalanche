@@ -414,6 +414,23 @@ fn pause_input(
                 );
                 l.script_inputs.push((id, down));
             }
+            Step::PointerMove(x, y) => {
+                info!("level: pointer at ({x}, {y}) (script)");
+                ui.pointer_move(x, y);
+            }
+            Step::Click(b) => {
+                info!("level: pointer {b:?} click (script)");
+                ui.pointer_button(b, true);
+                ui.pointer_button(b, false);
+            }
+            Step::PointerHold(b, down) => {
+                info!("level: pointer {b:?} {} (script)", if down { "held" } else { "let go" });
+                ui.pointer_button(b, down);
+            }
+            Step::Wheel(n) => {
+                info!("level: pointer wheel {n} (script)");
+                ui.pointer_wheel(n);
+            }
             _ => {}
         }
     }

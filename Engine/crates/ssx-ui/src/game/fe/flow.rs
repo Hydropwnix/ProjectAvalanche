@@ -146,6 +146,10 @@ pub const MAP_GAME_MODE: i64 = 2;
 
 pub fn launch_map(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, event_type: i64) {
     super::equipment::launch_loadout(fe, env, 0);
+    launch_map_equipped(fe, env, map, event_type);
+}
+
+pub fn launch_map_equipped(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, event_type: i64) {
     #[cfg(feature = "net")]
     {
         fe.ava.session.launch_notice = None;
@@ -159,7 +163,6 @@ pub fn launch_map(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, eve
         map: Some(map),
         ..Launch::default()
     };
-    fe.ava.maps.riding = l.map.as_ref().map(|m| m.id.clone());
     launch_with(fe, env, l);
 }
 
@@ -168,6 +171,7 @@ fn launch_with(fe: &mut FrontEnd, env: &mut FeEnv, mut l: Launch) {
     let rider = commit_setup(fe, env, &mut l);
     fe.game_mode = l.game_mode;
     fe.current_drop = drop;
+    fe.ava.maps.riding = l.map.as_ref().map(|m| m.id.clone());
     level_set_up(fe);
     fe.equipment.drop = drop;
     fe.note(format!(
@@ -427,11 +431,33 @@ pub const CAMERA_TYPE_REVERSE: i32 = 2;
 pub const SPLITS_CALLOUT_FORCE_OFF: u16 = 0x12F;
 
 pub fn store_camera_type(fe: &mut FrontEnd) {
-    let Some(t) = stored_camera_type(fe.camera_type) else { return };
+    let Some(t) = results_store(fe.qol.keep_camera, fe.camera_type) else { return };
     if fe.profile.camera_type() != t {
         fe.note(format!("the camera type {t} into the profile (CTYP, 0x82399190)"));
     }
     fe.profile.set_camera_type(t);
+}
+
+pub fn store_camera_pick(fe: &mut FrontEnd, picked: i32) {
+    let Some(t) = pick_store(fe.qol.keep_camera, picked) else { return };
+    if fe.profile.camera_type() != t {
+        fe.note(format!("the camera type {t} the player picked into the profile (CTYP; the switch keep_camera)"));
+    }
+    fe.profile.set_camera_type(t);
+}
+
+// PORT(choice): with the Camera Settings' switch `keep_camera` on (the user's decision of 2026-12-18) the profile's
+// CTYP takes the player's Back presses as they are made and the results' (0x82399D90) and the pause menu's
+// (0x82401D28) calls of 0x82399190 leave it alone; the race start (0x82399DA8) restores it as before. So a failed run
+// (0x82396070 stores nothing), a survive or Freeride run's next loop, a Freeride death, the pause menu before the race
+// start (the new actor's normal) and a script's type write keep the pick. The console stores the camera's type only at
+// those two calls.
+fn results_store(keep: bool, camera_type: Option<i32>) -> Option<i32> {
+    if keep { None } else { stored_camera_type(camera_type) }
+}
+
+fn pick_store(keep: bool, picked: i32) -> Option<i32> {
+    stored_camera_type(Some(picked)).filter(|_| keep)
 }
 
 pub fn race_start_camera(fe: &mut FrontEnd, values: &mut crate::game::values::UiValues) {
@@ -762,5 +788,50 @@ mod tests {
         assert_eq!(camera_restore(-1, Some(4)), (None, false), "no saved type");
         assert_eq!(camera_restore(6, Some(4)), (None, false));
         assert_eq!(camera_restore(5, Some(CAMERA_TYPE_REVERSE)), (None, true), "the reverse camera keeps its type");
+    }
+
+    #[derive(Clone, Copy)]
+    enum Run {
+        Pick(i32),
+        Results(i32),
+        Failed,
+        Pause(i32),
+        RaceStart,
+    }
+
+    fn kept_types(keep: bool, mut ctyp: i32, events: &[Run]) -> (i32, Vec<Option<i32>>) {
+        let mut restored = Vec::new();
+        for e in events {
+            match *e {
+                Run::Pick(t) => ctyp = pick_store(keep, t).unwrap_or(ctyp),
+                Run::Results(t) | Run::Pause(t) => ctyp = results_store(keep, Some(t)).unwrap_or(ctyp),
+                Run::Failed => {}
+                Run::RaceStart => restored.push(camera_restore(ctyp, Some(0)).0),
+            }
+        }
+        (ctyp, restored)
+    }
+
+    #[test]
+    fn the_keep_camera_switch_keeps_the_pick_where_the_console_loses_it() {
+        use Run::*;
+        let failed = [RaceStart, Pick(5), Failed, RaceStart];
+        assert_eq!(kept_types(false, 0, &failed), (0, vec![Some(0), Some(0)]), "off: lost");
+        assert_eq!(kept_types(true, 0, &failed), (5, vec![Some(0), Some(5)]), "on: kept");
+        let next_loop = [RaceStart, Pick(5), RaceStart];
+        assert_eq!(kept_types(false, 4, &next_loop), (4, vec![Some(4), Some(4)]), "off: lost");
+        assert_eq!(kept_types(true, 4, &next_loop), (5, vec![Some(4), Some(5)]), "on: kept");
+        let death = [RaceStart, Pick(4), Failed, RaceStart];
+        assert_eq!(kept_types(false, 0, &death), (0, vec![Some(0), Some(0)]), "off: lost");
+        assert_eq!(kept_types(true, 0, &death), (4, vec![Some(0), Some(4)]), "on: kept");
+        let pause = [Pause(0), RaceStart];
+        assert_eq!(kept_types(false, 5, &pause), (0, vec![Some(0)]), "off: the default over the pick");
+        assert_eq!(kept_types(true, 5, &pause), (5, vec![Some(5)]), "on: kept");
+        let won = [RaceStart, Pick(4), Results(4), RaceStart];
+        assert_eq!(kept_types(false, 0, &won), (4, vec![Some(0), Some(4)]));
+        assert_eq!(kept_types(true, 0, &won), (4, vec![Some(0), Some(4)]));
+        assert_eq!(kept_types(false, -1, &[Results(0)]).0, 0, "off: the results store the type");
+        assert_eq!(kept_types(true, -1, &[Results(0)]).0, -1, "on: only a pick is stored");
+        assert_eq!(kept_types(true, 0, &[Pick(2), Pick(6)]).0, 0, "neither reverse nor the skydive's type");
     }
 }

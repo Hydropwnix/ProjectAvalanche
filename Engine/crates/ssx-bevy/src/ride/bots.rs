@@ -28,6 +28,7 @@ use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
 use crate::render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
 use crate::render::ribbons::Ribbons;
+use crate::render::warm_up;
 use crate::rider::anim::{JointRecord, world_records};
 use crate::rider::ghosts::{GhostFrame, GhostMaterial, Hologram};
 use crate::rider::material::{CharacterMaterial, RacerFrame};
@@ -927,7 +928,9 @@ impl RacerSpawner<'_, '_> {
                 for (mesh, inverse_bindposes, palette, label) in
                     crate::rider::ghosts::spawn_parts(parts, &mut self.meshes, &mut self.bindposes)
                 {
-                    let joints = palette.iter().map(|&n| nodes[n]).collect();
+                    let joints: Vec<Entity> = palette.iter().map(|&n| nodes[n]).collect();
+                    let warm = (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), bevy::light::NotShadowCaster);
+                    warm_up::spawn_skinned(commands, warm, inverse_bindposes.clone(), joints.len());
                     commands.spawn((
                         Name::new(format!("bot {} {label}", b.name)),
                         Mesh3d(mesh),
@@ -953,7 +956,8 @@ impl RacerSpawner<'_, '_> {
             lods.push(lod);
             for p in parts {
                 let inverse_bindposes = self.bindposes.add(SkinnedMeshInverseBindposes::from(p.inverse_binds));
-                let joints = p.palette.iter().map(|&n| nodes[n]).collect();
+                let joints: Vec<Entity> = p.palette.iter().map(|&n| nodes[n]).collect();
+                let warm_skin = (inverse_bindposes.clone(), joints.len());
                 let bundle = (
                     Name::new(format!("bot {} {}", b.name, p.label)),
                     SkinnedMesh { inverse_bindposes, joints },
@@ -969,6 +973,8 @@ impl RacerSpawner<'_, '_> {
                     {
                         f.bind(&mut m);
                     }
+                    let warm = (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()));
+                    warm_up::spawn_skinned(commands, warm, warm_skin.0, warm_skin.1);
                     commands.spawn((bundle, Mesh3d(mesh), MeshMaterial3d(material)));
                     continue;
                 }
@@ -979,6 +985,15 @@ impl RacerSpawner<'_, '_> {
                     &mut self.objects,
                     &mut self.foreground,
                 );
+                let (skin, n) = warm_skin;
+                match &material {
+                    MaterialHandle::Object(m) => {
+                        warm_up::spawn_skinned(commands, (Mesh3d(mesh.clone()), MeshMaterial3d(m.clone())), skin, n)
+                    }
+                    MaterialHandle::Foreground(m) => {
+                        warm_up::spawn_skinned(commands, (Mesh3d(mesh.clone()), MeshMaterial3d(m.clone())), skin, n)
+                    }
+                };
                 let mut e = commands.spawn((bundle, Mesh3d(mesh)));
                 match material {
                     MaterialHandle::Object(m) => e.insert(MeshMaterial3d(m)),
@@ -996,6 +1011,7 @@ impl RacerSpawner<'_, '_> {
                     self.characters.add(m)
                 },
             );
+            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), warm_up::draw()));
             commands
                 .spawn((
                     Name::new(format!("bot {} snowboard", b.name)),
@@ -1041,6 +1057,9 @@ impl RacerSpawner<'_, '_> {
 fn spawn(mut pending: ResMut<PendingBots>, mut spawner: RacerSpawner, paused: Option<Res<crate::ride::PausedFrames>>) {
     // TODO(guess): `dynamicAOMult` stays 1 (the racer's `AoGroundContactTrack` needs interface 0x57EF8508, creator 0x82928AB0); settle: the `ghost_<character>` animatable's QueryInterface (0x82AC0440 / 0x82ACA240).
     let board_mesh = pending.board.take().map(|p| spawner.board(p));
+    if let Some((mesh, material)) = &board_mesh {
+        spawner.commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), warm_up::draw()));
+    }
     let list: Vec<Option<BotVisual>> = std::mem::take(&mut pending.bots)
         .into_iter()
         .map(|b| b.map(|b| spawner.spawn_racer(board_mesh.as_ref(), b)))

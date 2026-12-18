@@ -6,7 +6,7 @@ use std::time::Duration;
 use ssx_content::ContentHash;
 use ssx_content::delivery::Mirror;
 use ssx_content::delivery::mirror::Host;
-use ssx_net_proto::BUILD_ID;
+use ssx_net_proto::build_id;
 use ureq::Agent;
 use ureq::config::Config;
 use ureq::http::Uri;
@@ -115,7 +115,7 @@ fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(BUILD_ID)
+        .user_agent(build_id())
 }
 
 pub fn agent(source: &Source, server: SocketAddr, cancel: Option<Arc<AtomicBool>>) -> Agent {

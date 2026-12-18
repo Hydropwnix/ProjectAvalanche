@@ -88,34 +88,48 @@ pub fn offer(folder: &AppFolder, system: Result<PathBuf, AppFolderError>) -> Opt
     if from_c == to_c || has_player_data(&to) {
         return None;
     }
-    let mut blocked = None;
+    let mut there = items_of(&from);
     if to_c.starts_with(&from_c) {
-        blocked = Some("the new folder lies inside the old one".to_owned());
+        there.blocked = Some("the new folder lies inside the old one".to_owned());
     }
-    let mut items = Vec::new();
+    let offer = there.into_offer(from, to);
+    (!offer.items.is_empty() || offer.settings || offer.game_data.is_some()).then_some(offer)
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct There {
+    items: Vec<Found>,
+    settings: bool,
+    game_data: Option<Found>,
+    blocked: Option<String>,
+}
+
+pub(super) fn items_of(from: &Path) -> There {
+    let mut there = There::default();
     for item in ITEMS.iter().copied().filter(|i| std::fs::symlink_metadata(from.join(i.name)).is_ok()) {
         match size_of(&from.join(item.name), item.folder) {
-            Ok((bytes, files)) => items.push(Found { item, bytes, files }),
-            Err(why) => blocked = blocked.or(Some(why)),
+            Ok((bytes, files)) => there.items.push(Found { item, bytes, files }),
+            Err(why) => there.blocked = there.blocked.or(Some(why)),
         }
     }
-    let settings = std::fs::symlink_metadata(from.join(SETTINGS)).is_ok();
-    let inside = game_data_inside(&from);
-    let own_data = std::fs::symlink_metadata(to.join(GAME_DATA)).is_ok();
-    let game_data = match (inside, own_data) {
-        (true, false) => match size_of(&from.join(GAME_DATA), true) {
-            Ok((bytes, files)) => Some(Found { item: item(GAME_DATA, true, "the game data"), bytes, files }),
-            Err(why) => {
-                blocked = blocked.or(Some(why));
-                None
+    there.settings = std::fs::symlink_metadata(from.join(SETTINGS)).is_ok();
+    if game_data_inside(from) {
+        match size_of(&from.join(GAME_DATA), true) {
+            Ok((bytes, files)) => {
+                there.game_data = Some(Found { item: item(GAME_DATA, true, "the game data"), bytes, files });
             }
-        },
-        _ => None,
-    };
-    if items.is_empty() && !settings && game_data.is_none() {
-        return None;
+            Err(why) => there.blocked = there.blocked.or(Some(why)),
+        }
     }
-    Some(Offer { from, to, items, settings, game_data, blocked })
+    there
+}
+
+impl There {
+    pub(super) fn into_offer(self, from: PathBuf, to: PathBuf) -> Offer {
+        let There { items, settings, game_data, blocked } = self;
+        let own_data = std::fs::symlink_metadata(to.join(GAME_DATA)).is_ok();
+        Offer { from, to, items, settings, game_data: game_data.filter(|_| !own_data), blocked }
+    }
 }
 
 pub fn has_player_data(dir: &Path) -> bool {
@@ -144,12 +158,12 @@ fn size_of(path: &Path, folder: bool) -> Result<(u64, u64), String> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Folder,
     File,
 }
 
-fn shown(p: &Path) -> String {
+pub(super) fn shown(p: &Path) -> String {
     ssx_core::text::shown_max(&p.to_string_lossy(), ssx_core::text::PATH_CHARS).to_string()
 }
 
@@ -162,7 +176,7 @@ fn walk_root_kind(path: &Path) -> Result<Kind, String> {
     }
 }
 
-fn walk(root: &Path) -> Result<Vec<(PathBuf, Kind, u64)>, String> {
+pub(super) fn walk(root: &Path) -> Result<Vec<(PathBuf, Kind, u64)>, String> {
     let base = root.parent().unwrap_or(Path::new(""));
     let mut out = Vec::new();
     let mut todo = vec![root.to_path_buf()];
@@ -247,21 +261,53 @@ pub fn copy(
     Ok(copied)
 }
 
-fn copy_entries(
+#[derive(Debug)]
+pub(super) enum Cut {
+    Stopped,
+    Full,
+    Failed(String),
+}
+
+impl Cut {
+    pub(super) fn of(kind: std::io::ErrorKind, text: String) -> Self {
+        use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+        if matches!(kind, StorageFull | QuotaExceeded) { Cut::Full } else { Cut::Failed(text) }
+    }
+}
+
+impl From<ssx_files::Error> for Cut {
+    fn from(e: ssx_files::Error) -> Self {
+        Cut::of(e.kind(), e.to_string())
+    }
+}
+
+impl From<Cut> for String {
+    fn from(cut: Cut) -> Self {
+        match cut {
+            Cut::Stopped => "the copy was stopped: nothing was copied".to_owned(),
+            Cut::Full => "the disk is full: nothing was copied".to_owned(),
+            Cut::Failed(why) => why,
+        }
+    }
+}
+
+pub(super) fn copy_entries(
     from: &Path,
     to: &Path,
     entries: &[(PathBuf, Kind, u64)],
     cancel: &AtomicBool,
     each: &mut dyn FnMut(u64),
-) -> Result<(), String> {
+) -> Result<(), Cut> {
     for (rel, kind, len) in entries {
         if cancel.load(Ordering::Acquire) {
-            return Err("the copy was stopped: nothing was copied".to_owned());
+            return Err(Cut::Stopped);
         }
         let (src, dst) = (from.join(rel), to.join(rel));
         match kind {
-            Kind::Folder => std::fs::create_dir(&dst).map_err(|e| format!("{}: {e}", shown(&dst)))?,
-            Kind::File => ssx_files::copy_new(&src, &dst).map_err(|e| e.to_string())?,
+            Kind::Folder => {
+                std::fs::create_dir(&dst).map_err(|e| Cut::of(e.kind(), format!("{}: {e}", shown(&dst))))?;
+            }
+            Kind::File => ssx_files::copy_new(&src, &dst)?,
         }
         each(*len);
     }

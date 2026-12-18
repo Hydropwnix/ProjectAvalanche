@@ -97,7 +97,7 @@ fn the_popups_events_are_the_menus_alone() {
     let hub = |event: &str| {
         transitions.iter().filter(|t| t["transition"]["event"] == event).map(|t| t["state"].clone()).collect::<Vec<_>>()
     };
-    for popup in [REFUSED, BROKEN] {
+    for popup in [REFUSED, POPUPS.broken, POPUPS.newer] {
         assert_eq!(hub(popup), [serde_json::json!("AvaHub")], "{popup}");
     }
     let events = [
@@ -110,6 +110,10 @@ fn the_popups_events_are_the_menus_alone() {
             "ava_name_settings_broken_no",
             include_str!("../../../../../../../assets/fe/popups/ava_name_settings_broken.pop"),
         ),
+        (
+            "ava_name_settings_newer_ok",
+            include_str!("../../../../../../../assets/fe/popups/ava_name_settings_newer.pop"),
+        ),
     ];
     for (event, pop) in events {
         assert!(pop.contains(&format!("\"event\": \"{event}\"")), "{event}");
@@ -118,7 +122,11 @@ fn the_popups_events_are_the_menus_alone() {
     let base: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../../../assets/fe/nav/overlay.json")).expect("overlay");
     let text = base.to_string();
-    for event in [REFUSED, BROKEN, "ava_name_refused_ok", "ava_name_settings_broken_yes"] {
+    for event in [options::POPUPS.broken, options::POPUPS.newer, "ava_settings_newer_ok"] {
+        assert!(hub(event).is_empty() && text.contains(&format!("\"{event}\"")), "{event} only in the Options'");
+    }
+    let hubs = [REFUSED, POPUPS.broken, POPUPS.newer, "ava_name_refused_ok", "ava_name_settings_broken_yes"];
+    for event in hubs.into_iter().chain(["ava_name_settings_newer_ok"]) {
         assert!(!text.contains(&format!("\"{event}\"")), "{event} only in the net overlay");
     }
     let strings: std::collections::BTreeMap<String, String> =

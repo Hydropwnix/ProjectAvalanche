@@ -97,6 +97,7 @@ pub struct Prop {
     pub ao: f32,
     pub gltf_node: usize,
     pub material: Option<ContentId>,
+    pub lod_threshold: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

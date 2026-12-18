@@ -1,0 +1,7 @@
+{
+	"view": "ava_hudlayout_pause",
+	"dataproviders":
+	[
+		"avahudlayout"
+	]
+}

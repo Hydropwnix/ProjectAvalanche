@@ -81,6 +81,10 @@ impl InputProvider {
         self.queue.push((i, device));
     }
 
+    pub fn last_press_device(&self) -> Option<u8> {
+        self.queue.iter().rev().find(|(Input::Button { down, .. }, _)| *down).map(|(_, d)| *d)
+    }
+
     pub fn deliver(&mut self, cx: &mut Ctx) -> usize {
         let mut n = 0;
         for (i, device) in std::mem::take(&mut self.queue) {

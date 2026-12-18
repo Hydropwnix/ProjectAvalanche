@@ -860,3 +860,40 @@ fn a_frozen_riders_executions_are_held() {
         }
     }
 }
+
+#[test]
+fn a_run_through_a_prop_is_found_while_the_prop_is_surely_there() {
+    let lim = limits(EventType::RaceClock);
+    let passage = time_at_y(60.0);
+    let solid = |from: u32, until: Option<u32>, at: Vec3| {
+        let mut c = super::props::tests::cube(at, 2.0);
+        (c.from, c.until) = (from, until);
+        Arc::<[PropSolid]>::from(vec![c])
+    };
+    let run = |solids: Arc<[PropSolid]>| {
+        let mut v = RiderValidation::new(Arc::clone(&lim), Mode::Race, None);
+        v.props(solids, S);
+        let mut out = ready(&mut v);
+        let finish = (time_at_y(20.0) - 1.0).ceil();
+        for k in (RACE_START - 1)..(finish as u32 + 4) {
+            let t = f64::from(S + k);
+            if k % 2 == 1 {
+                out.extend(v.sample(&honest_pose(t), arrival(t)));
+            }
+        }
+        out.extend(v.end());
+        (out, v.counts.of(Measure::Prop))
+    };
+    let on_path = place(passage);
+    let (found, count) = run(solid(S + 10, None, on_path));
+    assert!(found.iter().any(|f| f.check == Check::Step && f.detail.contains("through prop 7")), "{found:#?}");
+    let (deepest, _) = count.worst.expect("measured");
+    assert!((0.9..=1.0).contains(&deepest), "{deepest}");
+    let gone = (passage - 30.0) as u32;
+    let (found, count) = run(solid(S + 10, Some(gone), on_path));
+    assert!(found.is_empty() && count.made == 0, "{found:#?}");
+    let (found, count) = run(solid((passage + 30.0) as u32, None, on_path));
+    assert!(found.is_empty() && count.made == 0, "{found:#?}");
+    let (found, count) = run(solid(S + 10, None, on_path + Vec3::new(0.0, 0.6, 0.3).normalize() * 1.45));
+    assert!(found.is_empty() && count.made > 0 && count.worst.is_some_and(|(v, _)| v == 0.0), "{found:#?} {count:?}");
+}

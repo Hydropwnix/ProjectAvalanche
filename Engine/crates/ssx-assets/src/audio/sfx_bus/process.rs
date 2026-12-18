@@ -27,6 +27,7 @@ fn matrix_mix(buf: &[Vec<f32>], gains: &[[f32; 8]], last: &mut Vec<[f32; 8]>, ou
 
 impl Graph {
     pub fn process(&mut self, host: &mut dyn SourceHost, ended: &mut Vec<usize>) -> Vec<Vec<f32>> {
+        self.songs = None;
         for k in 0..self.order.len() {
             let slot = self.order[k];
             let Some(mut v) = self.voices[slot].take() else { continue };
@@ -213,26 +214,44 @@ impl Graph {
                     p.attrs.get(2).copied().unwrap_or(1.0),
                     &mut buf,
                 ),
-                Stage::Compressor { state, side } => {
+                Stage::Compressor { state, side, key } => {
                     let setup =
                         dsp::CompressorSetup::new(p.attrs[0], p.attrs[1], p.attrs[2], p.attrs[3], p.attrs[4] as i32);
                     let mut sc = None;
                     if let Some(a) = *side {
                         let acc = &mut self.accs[a];
-                        if acc.fed {
+                        if acc.fed && matches!(key, Key::Fixed(_)) {
+                            sc = Some(acc.chans.clone());
+                        } else if acc.fed {
                             let n = acc.chans.len();
                             sc = Some(std::mem::replace(&mut acc.chans, vec![vec![0.0; BLOCK]; n]));
                             (acc.fed, acc.dirty) = (false, false);
                         }
                     }
-                    state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref());
+                    let mut own = None;
+                    match key {
+                        Key::Own => {}
+                        Key::WithSongs => {
+                            if let Some(mut songs) = self.songs.take().filter(|_| sc.is_none()) {
+                                for (s, b) in songs.iter_mut().zip(&buf) {
+                                    s.iter_mut().zip(b).for_each(|(s, x)| *s += x);
+                                }
+                                sc = Some(songs);
+                            }
+                        }
+                        Key::Fixed(gain) => {
+                            self.songs = Some(buf.clone());
+                            own = Some(*gain);
+                        }
+                    }
+                    state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref(), own);
                     still &= state.settled;
                 }
                 Stage::Limiter(state) => {
                     let release = p.attrs.get(1).copied().unwrap_or(0.1).clamp(0.0, 10.0);
                     let mode = p.attrs.get(2).copied().unwrap_or(1.0) as i32;
                     let setup = dsp::CompressorSetup::new(p.attrs[0], 10.0, 0.05, release, mode);
-                    state.process(p.attrs[0], 10.0, &setup, &mut buf, None);
+                    state.process(p.attrs[0], 10.0, &setup, &mut buf, None, None);
                     still &= state.settled;
                 }
                 Stage::Clip => dsp::distortion_clip(p.attrs[0], &mut buf),
@@ -385,8 +404,10 @@ impl Graph {
                     }
                 }
                 Stage::Filter(kind, f) => f.rest(*kind, p.attrs[0], p.attrs.get(1).copied().unwrap_or(1.0)),
-                Stage::Compressor { state, side } => {
-                    if let Some(a) = *side {
+                Stage::Compressor { state, side, key } => {
+                    if let Some(a) = *side
+                        && !matches!(key, Key::Fixed(_))
+                    {
                         self.accs[a].fed = false;
                     }
                     state.rest(p.attrs[0], p.attrs[1]);

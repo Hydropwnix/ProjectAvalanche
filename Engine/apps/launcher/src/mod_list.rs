@@ -6,11 +6,13 @@ use ssx_assets::content::mods::{self, EnabledEntry, EnabledList, ModFolder, Mods
 use ssx_assets::content::{GameContent, modtool};
 use ssx_content::install::InstallError;
 use ssx_content::{ContentId, Layer, Registry};
+use ssx_files::newer::Syntax;
 
 use crate::jobs::Background;
 
 pub struct Snapshot {
     pub list: Result<EnabledList, String>,
+    pub newer: bool,
     pub rows: Vec<ModFolder>,
     pub report: Option<ModsReport>,
     pub unknown: Vec<(String, ContentId)>,
@@ -101,7 +103,8 @@ fn snapshot(app_dir: &Path, big_root: Option<PathBuf>) -> Snapshot {
         report = Some(r);
     }
     let (records, record_note) = crate::mods_record::Records::read(app_dir);
-    Snapshot { list, rows, report, unknown, base, records, record_note, seconds: start.elapsed().as_secs_f64() }
+    let newer = Syntax::Toml.check_file(&app_dir.join(mods::ENABLED_FILE), i64::from(mods::ENABLED_FORMAT)).is_err();
+    Snapshot { list, newer, rows, report, unknown, base, records, record_note, seconds: start.elapsed().as_secs_f64() }
 }
 
 impl ModsPage {

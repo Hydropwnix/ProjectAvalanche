@@ -155,7 +155,7 @@ pub fn dress_lod(
     let built = match &req.look {
         LookChoice::Disc => None,
         LookChoice::Package(at) => {
-            let made = (|| -> Result<(CharacterDef, std::sync::Arc<RiderSkeleton>, Look)> {
+            let made = (|| -> Result<(CharacterDef, String, std::sync::Arc<RiderSkeleton>, Look)> {
                 let def = content.character_def(&req.id).map_err(anyhow::Error::from)?.value;
                 let face = look::face_set(&req.id, &def).unwrap_or_else(|| req.stand_in.clone());
                 let sk = content.riders.skeletons.get(big_root, Some(&face))?;
@@ -163,7 +163,7 @@ pub fn dress_lod(
                 let model = content.look_model(&req.id, at)?;
                 let look = look::build(&content, &req.id, at, model, LookKind::Character, &def.materials, &skeletons)
                     .map_err(|p| anyhow::anyhow!("{}: {}", req.id, p.join("; ")))?;
-                Ok((def, sk, look))
+                Ok((def, face, sk, look))
             })();
             match made {
                 Ok(b) => Some((at, b)),
@@ -178,13 +178,13 @@ pub fn dress_lod(
         }
     };
     let sk = match &built {
-        Some((_, (_, sk, _))) => sk.clone(),
+        Some((_, (_, _, sk, _))) => sk.clone(),
         None => content.riders.skeletons.get(big_root, Some(&req.stand_in))?,
     };
     let skeletons = Skeletons { face: Some(&sk.skeleton), plain: &plain.skeleton };
     let mut c = match &built {
         None => character_on(big_root, track, &req.stand_in, &vault)?,
-        Some((at, (def, _, look))) => {
+        Some((at, (def, face, _, look))) => {
             let rig_file = crate::track_objects::asset_file(big_root, RIG_FILE).context("the riders' rig")?;
             let mut c = Character {
                 name: req.stand_in.clone(),
@@ -194,6 +194,7 @@ pub fn dress_lod(
                 rig_file,
                 rig: sk.base_rig.clone(),
                 face_offsets: sk.face_offsets.clone(),
+                face_set: face.clone(),
                 snowboard_mesh: None,
                 light_nodes: Vec::new(),
                 problems: look.notes.clone(),

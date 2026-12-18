@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use ssx_files::newer::Syntax;
 
 pub const FORMAT: i64 = 1;
 pub const MAX_FILE_BYTES: u64 = 64 * 1024;
@@ -82,6 +83,7 @@ impl PackageRecord {
         if text.len() as u64 > MAX_FILE_BYTES {
             return Err(format!("{} bytes (at most {MAX_FILE_BYTES})", text.len()));
         }
+        Syntax::Toml.check(text.as_bytes(), FORMAT).map_err(|newer| newer.to_string())?;
         let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
         if let Some(k) = table.keys().find(|k| *k != "format" && *k != "writes") {
             return Err(format!("unknown key {}", ssx_core::text::quoted(k)));
@@ -145,6 +147,7 @@ impl PackageRecord {
 
 pub fn write_record(save: &Path, record: &PackageRecord, unread: bool) -> Result<Option<PathBuf>> {
     let path = record_path(save);
+    Syntax::Toml.check_file(&path, FORMAT).with_context(|| path.display().to_string())?;
     let mut aside = None;
     if unread && path.exists() {
         let names = (1..100).map(|n| beside(save, &format!(".packages.unread{n}")));

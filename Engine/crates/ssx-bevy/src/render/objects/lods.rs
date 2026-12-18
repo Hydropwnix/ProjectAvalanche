@@ -29,6 +29,7 @@ pub struct ObjectLods {
     source: (std::path::PathBuf, super::ObjectsSource),
     pub(super) names: Vec<super::load::ObjectName>,
     pub(super) scripted: super::placed::ScriptedRegion,
+    pub(super) props: super::placed::ScriptedRegion,
     pub(super) looks: std::collections::HashMap<usize, super::placed::Look>,
 }
 
@@ -157,6 +158,7 @@ pub(super) struct SpawnAssets<'w> {
     post: Option<Res<'w, crate::render::post::PostSettings>>,
     uploads: Option<ResMut<'w, crate::render::uploads::LevelUploads>>,
     reserve: Option<Res<'w, super::placed::ScriptModelReserve>>,
+    prop_reserve: Option<Res<'w, super::placed::PropModelReserve>>,
 }
 
 pub(super) fn spawn_objects(mut commands: Commands, mut pending: ResMut<PendingObjects>, assets: SpawnAssets) {
@@ -250,6 +252,8 @@ fn spawn(commands: &mut Commands, mut loaded: LoadedObjects, mut a: SpawnAssets)
     }
     let scripted = super::placed::ScriptedRegion::new(buffer.len(), a.reserve.as_ref().map_or(0, |r| r.0));
     buffer.resize(buffer.len() + scripted.models.len(), [1.0, 1.0]);
+    let props = super::placed::ScriptedRegion::new(buffer.len(), a.prop_reserve.as_ref().map_or(0, |r| r.0));
+    buffer.resize(buffer.len() + props.models.len(), [1.0, 1.0]);
     let data = ShaderBuffer::new(placement_bytes(&buffer), RenderAssetUsages::default());
     if let Err(e) = a.buffers.insert(PLACEMENT_BUFFER.id(), data) {
         error!("placement buffer: {e}");
@@ -273,6 +277,7 @@ fn spawn(commands: &mut Commands, mut loaded: LoadedObjects, mut a: SpawnAssets)
         source,
         names,
         scripted,
+        props,
         looks: Default::default(),
     });
 }
@@ -514,16 +519,18 @@ pub(super) fn update_object_lods(
             buffer_changed = true;
         }
     }
-    let first = lods.scripted.first;
-    for (k, m) in lods.scripted.models.iter_mut().enumerate() {
-        let Some(m) = m.as_mut() else { continue };
-        let mats = Materials { opaque: &m.model.opaque, low: &m.model.low, blend: &m.model.blend };
-        let (_, alpha) =
-            show_slot(&mut m.slot, &m.model.lod, !m.shown, view, &mats, &mut visibility, &mut object_materials);
-        let at = first + k;
-        if lods.buffer[at] != [m.ao, alpha] {
-            lods.buffer[at] = [m.ao, alpha];
-            buffer_changed = true;
+    for region in [&mut lods.scripted, &mut lods.props] {
+        let first = region.first;
+        for (k, m) in region.models.iter_mut().enumerate() {
+            let Some(m) = m.as_mut() else { continue };
+            let mats = Materials { opaque: &m.model.opaque, low: &m.model.low, blend: &m.model.blend };
+            let (_, alpha) =
+                show_slot(&mut m.slot, &m.model.lod, !m.shown, view, &mats, &mut visibility, &mut object_materials);
+            let at = first + k;
+            if lods.buffer[at] != [m.ao, alpha] {
+                lods.buffer[at] = [m.ao, alpha];
+                buffer_changed = true;
+            }
         }
     }
     if buffer_changed && let Some(mut b) = buffers.get_mut(&PLACEMENT_BUFFER) {

@@ -9,7 +9,7 @@ use ssx_bevy::{DebugViewArgs, RenderArgs, WINDOW_SIZE, level, lighting, music, s
 
 #[derive(Parser, Debug)]
 #[command(
-    version,
+    version = ssx_core::build::shown(),
     about = "View SSX (2012) track terrain and objects (a development tool; the game is avalanche-game)"
 )]
 struct Cli {
@@ -181,6 +181,7 @@ impl GrabDir {
 }
 
 fn main() -> AppExit {
+    ssx_core::program_build!();
     if std::env::args_os().skip(1).any(|a| a == "--game") {
         ssx_core::eprintln!(
             "error: the game is its own program now: run avalanche-game (next to the launcher), not asset-viewer --game"
@@ -282,6 +283,7 @@ fn run(cli: Cli) -> Result<AppExit> {
         colour_cubes: ssx_bevy::debug_views::colour_cubes(),
         map: None,
     };
+    ssx_bevy::anisotropy::set(cli.render.anisotropic_filtering);
     let data = level::LevelData::load(&spec)?;
     let name = data.name.clone();
     let big_root = data.big_root.clone();

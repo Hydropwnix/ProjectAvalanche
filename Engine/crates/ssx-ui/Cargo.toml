@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 ssx-formats.workspace = true
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 ssx-core.workspace = true
 ssx-assets.workspace = true
 ssx-content.workspace = true

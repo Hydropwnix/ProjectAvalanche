@@ -7,7 +7,7 @@ use ssx_assets::content::track_packages::{
     MAX_HELD_BYTES, MAX_IMAGE_BYTES, MAX_TRIANGLES, MAX_VERTICES, MeshPass, Usage,
 };
 use ssx_assets::track_objects::Placement;
-use ssx_content::map::{Map, PropLook};
+use ssx_content::map::{Map, Prop, PropLook};
 use ssx_content::model::Model;
 use ssx_content::object::ObjectLods;
 use ssx_content::{ContentId, material};
@@ -76,7 +76,7 @@ pub(super) fn gather(
             PropLook::Mesh { .. } => {
                 let k = own;
                 own += 1;
-                let parts = own_mesh(gather, content, found, k, prop.material.as_ref(), stats);
+                let parts = own_mesh(gather, content, found, (k, prop), stats);
                 objects.push(parts);
                 ids.push(None);
                 Some(objects.len() - 1)
@@ -196,14 +196,14 @@ fn own_mesh(
     gather: &mut Gather,
     content: &GameContent,
     found: &Found<Map>,
-    k: usize,
-    material: Option<&ContentId>,
+    (k, prop): (usize, &Prop),
     stats: &mut ObjectStats,
 ) -> ObjectParts {
     let (id, source) = (&found.id, found.source.as_str());
-    let Some(p) = &found.value.props else { return ObjectParts { lods: vec![Vec::new()], thresholds: Vec::new() } };
+    let thresholds = vec![prop.lod_threshold];
+    let Some(p) = &found.value.props else { return ObjectParts { lods: vec![Vec::new()], thresholds } };
     let range = p.ranges.get(k).cloned().unwrap_or_default();
-    let bound = material.map(|mid| (mid, content.material(mid, MaterialUse::Objects)));
+    let bound = prop.material.as_ref().map(|mid| (mid, content.material(mid, MaterialUse::Objects)));
     let mut lod = Vec::new();
     for (i, part) in p.model.lods.first().map(|l| &l.parts[..]).unwrap_or_default().iter().enumerate() {
         if !range.contains(&i) {
@@ -222,7 +222,7 @@ fn own_mesh(
         };
         lod.push((mesh, mat));
     }
-    ObjectParts { lods: vec![lod], thresholds: Vec::new() }
+    ObjectParts { lods: vec![lod], thresholds }
 }
 
 fn gltf_material(

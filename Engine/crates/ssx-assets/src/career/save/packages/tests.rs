@@ -92,14 +92,20 @@ fn the_keep_aside_copies_the_save_as_it_is_on_the_disk() {
 fn an_unread_record_is_moved_aside_never_written_over() {
     let dir = scratch("unread");
     let save = dir.join("profile.sav");
-    std::fs::write(record_path(&save), "format = 9\n").unwrap();
+    std::fs::write(record_path(&save), "format = 1\nwrites = 3\n").unwrap();
     assert!(PackageRecord::read_file(&save).is_err());
     let mut r = PackageRecord::default();
     r.add("cheat-menu").unwrap();
     let aside = write_record(&save, &r, true).unwrap();
     assert_eq!(aside, Some(dir.join("profile.sav.packages.unread1")));
-    assert_eq!(std::fs::read_to_string(dir.join("profile.sav.packages.unread1")).unwrap(), "format = 9\n");
+    assert_eq!(std::fs::read_to_string(dir.join("profile.sav.packages.unread1")).unwrap(), "format = 1\nwrites = 3\n");
     assert_eq!(PackageRecord::read_file(&save).unwrap(), Some(r.clone()));
     assert_eq!(write_record(&save, &r, false).unwrap(), None, "a read record is written over");
+    std::fs::write(record_path(&save), "format = 9\n").unwrap();
+    for unread in [true, false] {
+        let e = format!("{:#}", write_record(&save, &r, unread).unwrap_err());
+        assert!(e.contains("newer version"), "{e}");
+    }
+    assert_eq!(std::fs::read_to_string(record_path(&save)).unwrap(), "format = 9\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }

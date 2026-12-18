@@ -433,6 +433,10 @@ fn spawn(
     console: bool,
     note: &mut Option<(bool, String)>,
 ) -> Option<Process> {
+    if crate::updater::start::half_done() {
+        *note = Some((false, "Not started: an update is being put in place. Start the launcher again.".into()));
+        return None;
+    }
     match Process::spawn(ctx, inv, log, console) {
         Ok(p) => {
             *note = None;

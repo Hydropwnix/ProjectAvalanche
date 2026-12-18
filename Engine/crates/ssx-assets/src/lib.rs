@@ -37,7 +37,8 @@ mod vaults;
 pub use actors::{character, ghosts, helicopter, nis};
 #[cfg(feature = "pipeline")]
 pub use anim::{
-    anim_clip, anim_db, anim_eval, anim_graph, anim_leaf, anim_pose, anim_rigops, anim_space, rig_anim, rigamate, tags,
+    anim_clip, anim_db, anim_eval, anim_graph, anim_leaf, anim_pose, anim_rigops, anim_space, face_poser, rig_anim,
+    rigamate, tags,
 };
 #[cfg(feature = "pipeline")]
 pub use audio::{
@@ -45,7 +46,7 @@ pub use audio::{
     sfx_stream, sfx_tuna,
 };
 #[cfg(feature = "pipeline")]
-pub use disc::folder;
+pub use disc::{copy, folder, owned};
 pub use disc::{exe, setup, subset};
 #[cfg(feature = "pipeline")]
 pub use effects::{
