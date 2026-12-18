@@ -2,6 +2,8 @@ use std::io::Read;
 
 mod child;
 mod parent;
+#[cfg(target_os = "macos")]
+mod videotoolbox;
 
 pub use child::{ChildSession, enter_child, serve, serve_measured};
 pub use parent::{HANG, Isolated, Out, find_program, program};

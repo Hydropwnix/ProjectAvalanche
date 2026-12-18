@@ -9,7 +9,23 @@ use linux as platform;
 mod windows;
 #[cfg(windows)]
 use windows as platform;
-#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), windows)))]
+#[cfg(target_os = "macos")]
+mod platform {
+    pub fn attempt(name: &str, arg: &str) -> i32 {
+        // PORT(choice): stat needs no new descriptor, so this tests the macOS policy independently of RLIMIT_NOFILE.
+        if name == "metadata" {
+            match std::fs::metadata(arg) {
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    eprintln!("sandbox denied file metadata");
+                    return 1;
+                }
+                _ => {}
+            }
+        }
+        super::not_stopped(name)
+    }
+}
+#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), windows, target_os = "macos")))]
 mod platform {
     pub fn attempt(_: &str, _: &str) -> i32 {
         super::not_stopped("this system has no sandbox")

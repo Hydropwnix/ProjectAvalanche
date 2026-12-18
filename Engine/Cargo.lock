@@ -9126,6 +9126,7 @@ dependencies = [
 name = "ssx-movie"
 version = "0.4.4"
 dependencies = [
+ "cc",
  "libc",
  "libtest-mimic",
  "rav1d",

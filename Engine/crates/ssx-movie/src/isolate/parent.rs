@@ -113,6 +113,8 @@ impl Isolated {
         });
         let me = Isolated { child, units: Some(units), out, stderr: said, owed: 0, since: std::time::Instant::now() };
         read.map_err(|e| format!("no thread for the movie decoder: {e}"))?;
+        #[cfg(target_os = "macos")]
+        Process::monitor(&me.child)?;
         Ok(me)
     }
 

@@ -3,7 +3,7 @@ use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 
-use super::{Seal, Spawned};
+use super::Spawned;
 
 pub struct Process(Child);
 pub struct Status(ExitStatus);
@@ -54,14 +54,25 @@ pub fn spawn(exe: &Path, mode: Option<&str>) -> Result<Spawned, String> {
     Ok(Spawned { process: Process(child), stdin: file(i.into()), stdout: file(o.into()), stderr: file(e.into()) })
 }
 
-pub fn prepare(_: Seal) -> Result<(), String> {
-    Err("this system has no sandbox for the movie decoder (Linux on x86-64 and Windows have one)".into())
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod policy;
+
+#[cfg(not(target_os = "macos"))]
+mod policy {
+    use crate::isolate_os::Seal;
+
+    pub fn prepare(_: Seal) -> Result<(), String> {
+        Err("this system has no sandbox for the movie decoder (Linux on x86-64, Windows and macOS have one)".into())
+    }
+
+    pub fn seal(_: Seal) -> Result<(), String> {
+        Err("this system has no sandbox for the movie decoder".into())
+    }
+
+    pub fn measure_from_here() -> Result<(), String> {
+        Err("the sandbox's list is measured on Linux".into())
+    }
 }
 
-pub fn seal(_: Seal) -> Result<(), String> {
-    Err("this system has no sandbox for the movie decoder".into())
-}
-
-pub fn measure_from_here() -> Result<(), String> {
-    Err("the sandbox's list is measured on Linux".into())
-}
+pub(crate) use policy::{measure_from_here, prepare, seal};

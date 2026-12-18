@@ -32,6 +32,8 @@ fn run(seal: Seal) -> ! {
 
 pub struct ChildSession {
     dec: av1::Decoder,
+    #[cfg(target_os = "macos")]
+    hardware: Option<super::videotoolbox::Hardware>,
     mono: bool,
     r: BufReader<std::io::StdinLock<'static>>,
     w: BufWriter<std::io::StdoutLock<'static>>,
@@ -40,16 +42,25 @@ pub struct ChildSession {
 pub fn enter_child(seal: Seal) -> Result<ChildSession, String> {
     panic_report();
     isolate_os::prepare(seal).map_err(|e| format!("the movie decoder's sandbox: {e}"))?;
-    let mut r = BufReader::new(std::io::stdin().lock());
+    let mut input = std::io::stdin().lock();
     let w = BufWriter::with_capacity(1 << 20, std::io::stdout().lock());
-    let (settings, expect) = hello(&mut r)?;
+    let (settings, expect) = hello(&mut input)?;
     if seal == Seal::Measure {
         isolate_os::measure_from_here().map_err(|e| format!("the movie decoder's sandbox: {e}"))?;
     }
+    #[cfg(target_os = "macos")]
+    let hardware = super::videotoolbox::Hardware::open(&settings, expect)?;
     let mut dec = av1::Decoder::new(&settings, expect)?;
     dec.planes_only();
     isolate_os::seal(seal).map_err(|e| format!("the movie decoder's sandbox: {e}"))?;
-    Ok(ChildSession { dec, mono: expect.mono, r, w })
+    Ok(ChildSession {
+        dec,
+        #[cfg(target_os = "macos")]
+        hardware,
+        mono: expect.mono,
+        r: BufReader::new(input),
+        w,
+    })
 }
 
 fn panic_report() {
@@ -109,6 +120,15 @@ impl ChildSession {
                     }
                     return Ok(());
                 };
+                #[cfg(target_os = "macos")]
+                if let Some(hw) = &mut self.hardware {
+                    if let Some(f) = hw.decode(&unit, pts)? {
+                        out(&mut self.w, self.mono, f)?;
+                        self.w.flush().map_err(|e| format!("the pipe: {e}"))?;
+                        continue;
+                    }
+                    self.hardware = None;
+                }
                 let mut taken = self.dec.send(&unit, pts)?;
                 let mut turns = 0;
                 while !taken {
