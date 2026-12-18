@@ -36,6 +36,7 @@ pub(super) enum Input {
     Gone { rider: u16 },
     Rerun { rider: u16 },
     Frozen { rider: u16, link: Entity, frozen: bool },
+    Props { instance: u16, solids: Arc<[ssx_gameplay::validate::PropSolid]> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +129,7 @@ pub(super) struct Validation {
     riders: HashMap<u16, RiderRun>,
     early: HashMap<u16, Early>,
     begun: HashMap<u16, (u16, u16)>,
+    props: HashMap<u16, Arc<[ssx_gameplay::validate::PropSolid]>>,
 }
 
 fn spawn_worker(loader: LimitsLoader) -> Result<Worker, String> {
@@ -427,7 +429,10 @@ pub(super) fn run(
                 let character = character_of(s, rider, act.stand_ins);
                 state.begun.insert(rider, (id, round));
                 let Some(limits) = state.drops.get(&id).and_then(|d| d.limits.clone()) else { continue };
-                let v = RiderValidation::new(limits, mode, character);
+                let mut v = RiderValidation::new(limits, mode, character);
+                if let (Some(solids), Some(start)) = (state.props.get(&id), s.instance.run_start(rider)) {
+                    v.props(Arc::clone(solids), start);
+                }
                 let mut run = RiderRun { instance: id, round, link, v, acted: [false; 6] };
                 let Some(at) = arrival(act.instances, (id, round, rider), link, received) else { continue };
                 if act.instances.by_id(id).is_some_and(|s| s.instance.frozen(rider)) {
@@ -510,6 +515,15 @@ pub(super) fn run(
                     run.v.freeze(frozen, at);
                 }
             }
+            Input::Props { instance, solids } => {
+                for (&rider, run) in state.riders.iter_mut().filter(|(_, r)| r.instance == instance) {
+                    let start = act.instances.by_id(instance).and_then(|s| s.instance.run_start(rider));
+                    if let Some(start) = start {
+                        run.v.props(Arc::clone(&solids), start);
+                    }
+                }
+                state.props.insert(instance, solids);
+            }
         }
     }
     state.early.retain(|_, e| {
@@ -519,6 +533,7 @@ pub(super) fn run(
         })
     });
     state.begun.retain(|_, &mut (id, round)| act.instances.by_id(id).is_some_and(|s| s.instance.round() == round));
+    state.props.retain(|id, _| act.instances.by_id(*id).is_some());
     let ended: Vec<u16> = state
         .riders
         .iter()

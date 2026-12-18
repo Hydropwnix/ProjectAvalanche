@@ -138,11 +138,18 @@ fn pending_moves_are_kept_and_checked() {
     assert_eq!(read_pending(&path), Ok(Vec::new()));
     let m = Move { new: "merged".into(), olds: olds(&["a", "b", "c"]) };
     write_pending(&path, std::slice::from_ref(&m)).unwrap();
-    assert_eq!(read_pending(&path), Ok(vec![m]));
+    assert_eq!(read_pending(&path), Ok(vec![m.clone()]));
     d.write("succession.toml", "format = 1\n[[move]]\nnew = \"a\"\nolds = [\"a\"]\n");
     assert!(read_pending(&path).unwrap_err().contains("not a succession"));
     d.write("succession.toml", "format = 1\n[[move]]\nnew = \"a\"\nolds = [\"b\"]\nevil = 1\n");
     assert!(read_pending(&path).is_err(), "unknown keys refused");
+    d.write("succession.toml", "format = 2\nother = 1\n");
+    for r in [read_pending(&path).map(drop), write_pending(&path, &[]), write_pending(&path, std::slice::from_ref(&m))]
+    {
+        assert!(r.unwrap_err().contains("newer version"));
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "format = 2\nother = 1\n");
+    d.write("succession.toml", "format = 1\n");
     write_pending(&path, &[]).unwrap();
     assert!(!path.exists());
     assert_eq!(profile_pending(Path::new("/p/slot.sav")), Path::new("/p/slot.sav.succession.toml"));

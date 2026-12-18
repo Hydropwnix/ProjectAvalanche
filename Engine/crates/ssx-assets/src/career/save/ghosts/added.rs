@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use ssx_content::id::MAX_ID_LEN;
 use ssx_content::{ContentId, Kind};
+use ssx_files::newer::Syntax;
 use ssx_formats::save::ghosts::MAX_SLOT_CONTAINER;
 
 pub const MAGIC: [u8; 8] = *b"SSXMGHST";
@@ -86,6 +87,7 @@ impl AddedGhosts {
             bail!("not an added events' ghosts file (its first bytes)");
         }
         let version = u32_at(bytes, 8).unwrap_or(0);
+        Syntax::Binary(MAGIC).check(bytes, i64::from(VERSION))?;
         if version != VERSION {
             bail!("version {version} (this game reads {VERSION})");
         }

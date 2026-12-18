@@ -28,6 +28,32 @@ enum HeldGraph {
 }
 
 impl Ride {
+    pub(super) fn on_foot(&mut self) -> Option<&mut ssx_physics::foot::FootState> {
+        if !self.world.switches.on_foot {
+            return None;
+        }
+        Some(self.state.foot.get_or_insert_with(Default::default))
+    }
+
+    pub(super) fn foot_view(&mut self, forward: Option<Vec3>) {
+        if let Some(f) = self.on_foot() {
+            f.view = forward.unwrap_or(Vec3::ZERO);
+        }
+    }
+
+    fn foot_inputs(&mut self, free: bool) {
+        if !self.world.switches.on_foot {
+            return;
+        }
+        let f = self.state.foot.get_or_insert_with(Default::default);
+        (f.pad, f.woman) = (if free { self.foot_pad } else { Default::default() }, self.foot_woman);
+        f.others.clear();
+        if let Some(race) = self.session.bots.as_ref() {
+            let bots = race.bots.iter().filter(|b| b.present && !b.removed).map(|b| b.position);
+            f.others.extend(bots.chain(race.live.iter().map(|r| r.position)));
+        }
+    }
+
     fn outro_after_head(&mut self) {
         use ssx_physics::outro::{OutroScript, game_mode, outro_of_scripts, track_end_reaction};
         if self.outro.is_none() {
@@ -216,6 +242,10 @@ impl Ride {
                 }
             }
             a.reset();
+            if self.world.switches.on_foot {
+                a.load_foot(&self.big_root);
+                crate::audio::foot_sounds::warm();
+            }
         }
         if let Some(race) = self.session.bots.as_mut()
             && let Some((at, k)) = std::env::var("SSX_BOT_WIPEOUT").ok().and_then(|v| {
@@ -276,6 +306,8 @@ impl Ride {
         let pad =
             RewindPad { flip_accel: input.matched().flip_acceleration(self.classic), rewind_held, ..self.rewind_pad };
         let gate = if at_start { self.start_gate } else { super::live::StartGate::Free };
+        let foot_free = matches!(gate, super::live::StartGate::Free) && !self.reads_released();
+        self.foot_inputs(foot_free);
         let released =
             || (ssx_physics::rider::Input::default(), ssx_physics::rider::TrickInput::default(), RewindPad::default());
         let (input, tricks, pad) = match gate {
@@ -304,7 +336,7 @@ impl Ride {
                     (i, t, p)
                 }
             }
-            super::live::StartGate::Free if self.pads_held || self.chat_held => {
+            super::live::StartGate::Free if self.reads_released() => {
                 self.state.grind.release_l2();
                 self.state.wingsuit.pad_r1 = false;
                 self.state.survival.oxygen_pad = OxygenPad::default();
@@ -347,6 +379,8 @@ impl Ride {
                 );
             }
         }
+        let held = self.reads_released() || gate != super::live::StartGate::Free;
+        let r2 = if held { 0.0 } else { self.r2 };
         let (heli, world, steps) = (&mut self.heli, &self.world, self.steps);
         let mut actors = |session: &mut ssx_physics::session::Session, state: &mut RiderState, dt: f32| {
             if let Some(h) = heli.as_mut() {
@@ -364,8 +398,6 @@ impl Ride {
             }
             session.interaction_toolkit(heli.as_ref(), state, dt);
         };
-        let held = self.pads_held || self.chat_held || gate != super::live::StartGate::Free;
-        let r2 = if held { 0.0 } else { self.r2 };
         let graph = anim.as_deref_mut().map(RiderAnimation::graph_mut);
         let pads = ssx_physics::session::Pads { input, tricks, r2, rewind: pad };
         let e = self.session.simulate_with(&mut self.state, &self.world, pads, graph, &mut actors);

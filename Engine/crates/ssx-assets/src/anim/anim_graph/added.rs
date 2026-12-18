@@ -22,7 +22,7 @@ fn child_slots(c: &mut Ctrl) -> Vec<&mut Option<CtrlId>> {
         | Ctrl::AutoMirror { subject, .. }
         | Ctrl::Mirror { subject, .. } => vec![subject],
         Ctrl::Chooser { entries, .. } => entries.iter_mut().map(|e| &mut e.controller).collect(),
-        Ctrl::Sequence { anims, .. } => anims.iter_mut().map(|a| &mut a.controller).collect(),
+        Ctrl::Sequence { tracks, .. } => tracks.iter_mut().flatten().map(|a| &mut a.controller).collect(),
         Ctrl::ReferencePoseBlend { subject, reference, .. } | Ctrl::OffsetPose { subject, reference, .. } => {
             vec![subject, reference]
         }

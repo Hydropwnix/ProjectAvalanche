@@ -21,6 +21,8 @@ impl SegmentQuery {
 
 pub const SEGMENT_MIN_DELTA: f32 = 1.525_878_9e-5;
 
+pub const PARTICLE_BOX_MARGIN: f32 = 0.05;
+
 pub const SEGMENT_MIN_LENGTH: f32 = 0.1;
 
 #[derive(Clone, Copy, Debug)]
@@ -109,55 +111,64 @@ impl CollisionWorld {
         let r = q.radius;
         let cull = SegmentCull::new(q.start, q.end);
         let best = std::cell::Cell::new(f32::INFINITY);
-        let mut hit: Option<(f32, TriHit, u32, u32)> = None;
+        let mut hit: Option<(f32, TriHit, usize, u32, u32)> = None;
         let reach = |b: f32| b.min(len + r);
         let end = q.start + dir * len;
         let grow = Vec3::splat(r + SEGMENT_BOX_MARGIN);
         let (box_lo, box_hi) = (q.start.min(end).min(q.end) - grow, q.start.max(end).max(q.end) + grow);
-        self.bvh.traverse(
-            |lo, hi| segment_hits_box(q.start, inv, reach(best.get()), lo, hi, r),
-            |ci| {
-                let c = &self.clusters[ci as usize];
-                if !class_passes(q.class_mask, c.class)
-                    || !segment_hits_box(q.start, inv, reach(best.get()), c.min, c.max, r)
-                    || !cull.pierces(c.entry_min, c.entry_max)
-                {
-                    return;
-                }
-                for tri in c.tri_start as usize..(c.tri_start + c.tri_count as u32) as usize {
-                    let [a, b, cc] = self.corners(c, tri);
-                    let (lo, hi) = (a.min(b).min(cc), a.max(b).max(cc));
-                    let slack = Vec3::splat((hi - lo).max_element() * 0.01);
-                    if reject && ((lo - slack).cmpgt(box_hi).any() || (hi + slack).cmplt(box_lo).any()) {
-                        continue;
+        let mut near = Vec::new();
+        let layers = self.layers();
+        for (k, (world, _, _)) in layers.each().enumerate() {
+            world.bvh.traverse(
+                |lo, hi| segment_hits_box(q.start, inv, reach(best.get()), lo, hi, r),
+                |ci| {
+                    let c = &world.clusters[ci as usize];
+                    if !class_passes(q.class_mask, c.class)
+                        || !segment_hits_box(q.start, inv, reach(best.get()), c.min, c.max, r)
+                        || !cull.pierces(c.entry_min, c.entry_max)
+                    {
+                        return;
                     }
-                    let found = if r > 0.0 {
-                        sweep_sphere_triangle(q.start, dir, len, r, a, b, cc, q.two_sided)
-                    } else {
-                        ray_triangle(q.start, dir, a, b, cc).filter(|t| t.0 <= len).map(|(t, _, _)| {
-                            let n = face_normal(a, b, cc).unwrap_or(-dir);
-                            TriHit { t, point: q.start + dir * t, normal: n }
-                        })
-                    };
-                    if let Some(h) = found {
-                        let score = h.t + h.point.distance(q.start + dir * h.t);
-                        if score < best.get() {
-                            best.set(score);
-                            hit = Some((score, h, ci, tri as u32));
+                    let mut test = |tri: usize| {
+                        let [a, b, cc] = world.corners(c, tri);
+                        let (lo, hi) = triangle_reach(a, b, cc);
+                        if reject && (lo.cmpgt(box_hi).any() || hi.cmplt(box_lo).any()) {
+                            return;
                         }
+                        let found = if r > 0.0 {
+                            sweep_sphere_triangle(q.start, dir, len, r, a, b, cc, q.two_sided)
+                        } else {
+                            ray_triangle(q.start, dir, a, b, cc).filter(|t| t.0 <= len).map(|(t, _, _)| {
+                                let n = face_normal(a, b, cc).unwrap_or(-dir);
+                                TriHit { t, point: q.start + dir * t, normal: n }
+                            })
+                        };
+                        if let Some(h) = found {
+                            let score = h.t + h.point.distance(q.start + dir * h.t);
+                            if score < best.get() {
+                                best.set(score);
+                                hit = Some((score, h, k, ci, tri as u32));
+                            }
+                        }
+                    };
+                    if reject && world.indexed_triangles(ci, box_lo, box_hi, &mut near) {
+                        near.iter().for_each(|&tri| test(tri as usize));
+                    } else {
+                        (c.tri_start as usize..(c.tri_start + c.tri_count as u32) as usize).for_each(test);
                     }
-                }
-            },
-        );
-        let (_, h, ci, tri) = hit?;
-        let [a, b, cc] = self.corners(&self.clusters[ci as usize], tri as usize);
+                },
+            );
+        }
+        let (_, h, k, ci, tri) = hit?;
+        let (world, offset, _) = layers.each().nth(k)?;
+        let [a, b, cc] = world.corners(&world.clusters[ci as usize], tri as usize);
         let (_, bary) = closest_point_triangle(h.point, a, b, cc);
         Some(Hit {
             t: h.t,
             point: h.point,
-            normal: self.smooth_normal(ci, tri, bary, h.normal),
+            normal: world.smooth_normal_here(ci, tri, bary, h.normal),
             contact_normal: h.normal,
-            cluster: ci,
+            cluster: offset + ci,
             tri,
             bary,
         })
@@ -170,62 +181,81 @@ impl CollisionWorld {
         }
         let inv = (delta / len).recip();
         let mut best: Option<(f32, Vec3, Vec3)> = None;
-        self.bvh.traverse(
-            |lo, hi| segment_hits_box(start, inv, len, lo, hi, 0.0),
-            |ci| {
-                let c = &self.clusters[ci as usize];
-                if !segment_hits_box(start, inv, len, c.min, c.max, 0.0) {
-                    return;
-                }
-                let mut last = None;
-                for tri in c.tri_start as usize..(c.tri_start + c.tri_count as u32) as usize {
-                    let [a, b, cc] = self.corners(c, tri);
-                    if let Some(h) = particle_triangle(start, delta, a, b, cc) {
-                        last = Some(h);
+        let margin = Vec3::splat(PARTICLE_BOX_MARGIN);
+        let (box_lo, box_hi) = (start.min(start + delta) - margin, start.max(start + delta) + margin);
+        let mut near = Vec::new();
+        let layers = self.layers();
+        for (world, _, _) in layers.each() {
+            world.bvh.traverse(
+                |lo, hi| segment_hits_box(start, inv, len, lo, hi, 0.0),
+                |ci| {
+                    let c = &world.clusters[ci as usize];
+                    if !segment_hits_box(start, inv, len, c.min, c.max, 0.0) {
+                        return;
                     }
-                }
-                // TODO(guess): the nearest cluster result is kept (game: per job part the first cluster with a hit, the merge 0x82C665C8 the last part — order from `FUN_82C6F738`'s gather and the four-part split 0x83454580 / 0x83454228); settle: the RW world's candidate order and the job runtime's part assignment.
-                if last.is_some() && best.is_some() {
-                    crate::guess_hit!();
-                }
-                if let Some((t, p, n)) = last
-                    && best.is_none_or(|b| t < b.0)
-                {
-                    best = Some((t, p, n));
-                }
-            },
-        );
+                    let mut last = None;
+                    let mut test = |tri: usize| {
+                        let [a, b, cc] = world.corners(c, tri);
+                        if let Some(h) = particle_triangle(start, delta, a, b, cc) {
+                            last = Some(h);
+                        }
+                    };
+                    if world.indexed_triangles(ci, box_lo, box_hi, &mut near) {
+                        near.iter().for_each(|&tri| test(tri as usize));
+                    } else {
+                        (c.tri_start as usize..(c.tri_start + c.tri_count as u32) as usize).for_each(test);
+                    }
+                    // TODO(guess): the nearest cluster result is kept (game: per job part the first cluster with a hit, the merge 0x82C665C8 the last part — order from `FUN_82C6F738`'s gather and the four-part split 0x83454580 / 0x83454228); settle: the RW world's candidate order and the job runtime's part assignment.
+                    if last.is_some() && best.is_some() {
+                        crate::guess_hit!();
+                    }
+                    if let Some((t, p, n)) = last
+                        && best.is_none_or(|b| t < b.0)
+                    {
+                        best = Some((t, p, n));
+                    }
+                },
+            );
+        }
         best.map(|(_, p, n)| (p, n))
     }
 
     pub fn overlap_sphere(&self, center: Vec3, radius: f32, out: &mut Vec<Contact>) {
         out.clear();
-        self.bvh.traverse(
-            |lo, hi| sphere_hits_box(center, radius, lo, hi),
-            |ci| {
-                let c = &self.clusters[ci as usize];
-                if !sphere_hits_box(center, radius, c.min, c.max) {
-                    return;
-                }
-                for tri in c.tri_start as usize..(c.tri_start + c.tri_count as u32) as usize {
-                    let [a, b, cc] = self.corners(c, tri);
-                    let Some(n) = face_normal(a, b, cc) else { continue };
-                    if (center - a).dot(n) < 0.0 {
-                        continue;
+        let layers = self.layers();
+        for (world, offset, _) in layers.each() {
+            world.bvh.traverse(
+                |lo, hi| sphere_hits_box(center, radius, lo, hi),
+                |ci| {
+                    let c = &world.clusters[ci as usize];
+                    if !sphere_hits_box(center, radius, c.min, c.max) {
+                        return;
                     }
-                    let (point, bary) = closest_point_triangle(center, a, b, cc);
-                    let d = center.distance(point);
-                    if d >= radius {
-                        continue;
+                    for tri in c.tri_start as usize..(c.tri_start + c.tri_count as u32) as usize {
+                        let [a, b, cc] = world.corners(c, tri);
+                        let Some(n) = face_normal(a, b, cc) else { continue };
+                        if (center - a).dot(n) < 0.0 {
+                            continue;
+                        }
+                        let (point, bary) = closest_point_triangle(center, a, b, cc);
+                        let d = center.distance(point);
+                        if d >= radius {
+                            continue;
+                        }
+                        let normal = if d > 1e-6 { (center - point) / d } else { n };
+                        let cluster = offset + ci;
+                        out.push(Contact { point, normal, depth: radius - d, cluster, tri: tri as u32, bary });
                     }
-                    let normal = if d > 1e-6 { (center - point) / d } else { n };
-                    out.push(Contact { point, normal, depth: radius - d, cluster: ci, tri: tri as u32, bary });
-                }
-            },
-        );
+                },
+            );
+        }
     }
 
     pub fn surface_weights(&self, cluster: u32, tri: u32, bary: [f32; 3], normal_y: f32) -> Weights {
+        self.at(cluster, |w, c| w.surface_weights_here(c, tri, bary, normal_y)).unwrap_or_default()
+    }
+
+    fn surface_weights_here(&self, cluster: u32, tri: u32, bary: [f32; 3], normal_y: f32) -> Weights {
         let c = &self.clusters[cluster as usize];
         if c.is_terrain() && c.surface_id == TERRAIN_SURFACE_ID {
             let v = self.triangle_vertices(cluster, tri);
@@ -236,6 +266,10 @@ impl CollisionWorld {
     }
 
     pub fn smooth_normal(&self, cluster: u32, tri: u32, bary: [f32; 3], contact: Vec3) -> Vec3 {
+        self.at(cluster, |w, c| w.smooth_normal_here(c, tri, bary, contact)).unwrap_or(contact)
+    }
+
+    fn smooth_normal_here(&self, cluster: u32, tri: u32, bary: [f32; 3], contact: Vec3) -> Vec3 {
         if !self.clusters[cluster as usize].is_terrain() {
             return contact;
         }

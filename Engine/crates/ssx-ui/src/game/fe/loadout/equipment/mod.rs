@@ -73,9 +73,17 @@ pub struct Equipment {
     pub offer_ms: i32,
     offer_shown: Option<i64>,
     pub focus: Option<(List, usize)>,
+    pub map: Option<(crate::game::fe::MapLaunch, i64)>,
 }
 
 impl Equipment {
+    pub(crate) fn screen_changes(&mut self, from: u32, to: u32) {
+        use screens::id::{EQUIPMENT, EQUIPMENT_INVENTORY};
+        if !matches!((from, to), (EQUIPMENT, EQUIPMENT_INVENTORY) | (EQUIPMENT_INVENTORY, EQUIPMENT)) {
+            self.map = None;
+        }
+    }
+
     fn new_view(&mut self) {
         self.list.clear();
         self.store.clear();
@@ -106,7 +114,9 @@ fn drop_info(fe: &FrontEnd) -> Option<DropInfo> {
 }
 
 fn inv(fe: &mut FrontEnd) -> Box<Inventory> {
-    fe.equipment.inv.take().unwrap_or_else(|| Box::new(Inventory::new(&fe.career)))
+    let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(Inventory::new(&fe.career)));
+    inv.gear_by_perk = fe.qol.gear_by_perk;
+    inv
 }
 
 pub fn write_boosts(inv: &mut Inventory, values: &mut UiValues) {
@@ -484,7 +494,9 @@ pub fn advance(fe: &mut FrontEnd, env: &mut FeEnv) {
         env.nav_events.push("equipment_open_gear_restricted".into());
         return;
     }
-    if let Some(body) = low_survival_body(env.loc, env.values, fe.equipment.score) {
+    if fe.equipment.map.is_none()
+        && let Some(body) = low_survival_body(env.loc, env.values, fe.equipment.score)
+    {
         env.values.set_str(0x99, body);
         env.nav_events.push("go_to_low_survive_popup".into());
         return;
@@ -535,10 +547,20 @@ pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.savemgr.unlisten(crate::game::fe::savemgr::Listener::Equipment);
     save_state_reset(env);
     env.values.set_int(0x231, 0);
+    let map = fe.equipment.map.take();
     if fe.equipment.state == state::ADVANCE {
         fe.note("equipment: the save ended (0x825FAFC8): the launch");
-        let drop = fe.equipment.drop;
-        crate::game::fe::flow::launch(fe, env, drop, false);
+        match map {
+            Some((map, event_type)) => crate::game::fe::flow::launch_map_equipped(fe, env, map, event_type),
+            None => {
+                let drop = fe.equipment.drop;
+                crate::game::fe::flow::launch(fe, env, drop, false);
+            }
+        }
+    } else if map.is_some() {
+        fe.note("equipment: the save ended (0x825FAFC8): back to the Maps page");
+        let main = screens::id::MAIN_MENU;
+        fe.go_to_screen_by(env, main, crate::game::fe::ava::maps::OPEN);
     } else {
         fe.note("equipment: the save ended (0x825FAFC8): back");
         crate::game::fe::globe::back_from_equipment(fe, env);

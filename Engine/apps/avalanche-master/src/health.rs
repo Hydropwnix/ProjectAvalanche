@@ -104,7 +104,7 @@ where
     let result = async {
         let request = Request::get("/v1/health")
             .header(HOST, addr.to_string())
-            .header(USER_AGENT, concat!("avalanche-master-health/", env!("CARGO_PKG_VERSION")))
+            .header(USER_AGENT, ssx_core::build::agent())
             .body(Empty::<Bytes>::new())
             .map_err(|e| e.to_string())?;
         let response = sender.send_request(request).await.map_err(|e| format!("HTTP: {e}"))?;

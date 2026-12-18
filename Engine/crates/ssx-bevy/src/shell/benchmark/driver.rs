@@ -82,7 +82,7 @@ pub fn run(args: DriverArgs) -> Result<(PathBuf, bool)> {
     let report = Report {
         format: FORMAT,
         program: "Project Avalanche".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: ssx_core::build::shown().into(),
         started: stamp.text(),
         machine,
         options: args.forwarded.iter().map(|a| private(a.to_string_lossy().into_owned())).collect(),

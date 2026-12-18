@@ -65,7 +65,8 @@ pub(super) fn shell_input(
     if !s.started {
         return;
     }
-    let start = if level.is_some_and(|l| l.takes_input()) { KeyboardStart::Level } else { KeyboardStart::Menus };
+    let start =
+        if level.as_ref().is_some_and(|l| l.takes_input()) { KeyboardStart::Level } else { KeyboardStart::Menus };
     let way_out = if keys.just_pressed(KeyCode::Escape) {
         Some("Escape")
     } else if devices.pads.iter().any(|(_, p)| p.just_pressed(GamepadButton::Start)) {
@@ -73,9 +74,9 @@ pub(super) fn shell_input(
     } else {
         None
     };
-    let riding = start == KeyboardStart::Level && !ui.fe.as_ref().is_some_and(|f| f.game_pause.paused);
     let capture = &mut *devices.capture;
-    capture.frame(way_out, super::capture::shut(&ui, riding, s.movie.is_some()));
+    let place = super::capture::place(&ui, level.as_deref());
+    capture.frame(way_out, super::capture::shut(&ui, s.movie.is_some()), place);
     input_frames(&mut ui, &keys, &devices.pads, &devices.slots, start, capture);
     if start == KeyboardStart::Level {
         return;

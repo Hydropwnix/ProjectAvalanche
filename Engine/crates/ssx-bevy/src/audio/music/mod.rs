@@ -47,6 +47,8 @@ struct MusicBus {
     player: script_song::ScriptSlot,
     #[cfg(feature = "scripts")]
     dd: bool,
+    #[cfg(feature = "scripts")]
+    songs: Vec<f32>,
 }
 
 impl MusicSource for MusicBus {
@@ -56,13 +58,32 @@ impl MusicSource for MusicBus {
             let slot = self.player.clone();
             let held = self.dd;
             let holds = !held && script_song::holds(&slot, script_song::Owner::Level);
-            let had = script_song::render_bus(&slot, script_song::Owner::Level, held, out, &mut |o| {
-                self.render_game(o, holds)
+            let mut songs = std::mem::take(&mut self.songs);
+            songs.clear();
+            songs.resize(out.len(), 0.0);
+            let had = script_song::render_bus(&slot, script_song::Owner::Level, held, out, &mut songs, &mut |o, s| {
+                self.render_game(o, s, holds)
             });
             self.script_song |= had;
+            if !self.script_song {
+                songs.clear();
+            }
+            self.songs = songs;
         }
         #[cfg(not(feature = "scripts"))]
-        self.render_game(out, false);
+        self.render_game(out, &mut [], false);
+    }
+
+    #[cfg(feature = "scripts")]
+    fn render_script(&mut self, out: &mut [f32]) {
+        script_song::hand_over(&mut self.songs, out);
+    }
+
+    #[cfg(feature = "scripts")]
+    fn script_part(&self) -> bool {
+        !self.songs.is_empty()
+            || self.shared.lock().is_ok_and(|s| s.level.is_some())
+            || (!self.dd && script_song::waits(&self.player, script_song::Owner::Level))
     }
 
     fn render_pathfinder(&mut self, out: &mut [f32]) {
@@ -87,13 +108,14 @@ impl MusicSource for MusicBus {
 }
 
 impl MusicBus {
-    fn render_game(&mut self, out: &mut [f32], script_holds: bool) {
+    fn render_game(&mut self, out: &mut [f32], songs: &mut [f32], script_holds: bool) {
         out.fill(0.0);
         let Ok(mut s) = self.shared.lock() else { return };
         #[cfg(feature = "scripts")]
         {
             self.script_song = s.level.is_some();
         }
+        let out = if self.script_song { songs } else { out };
         let volume = s.volume;
         if let Engine::Licensed(lm) = &mut s.engine {
             lm.set_script_holds(script_holds);
@@ -137,6 +159,11 @@ impl GameAudio {
     pub fn post_as(&self, kind: &'static str, f: impl FnOnce(&mut OutputMix, &Back) + Send + 'static) -> bool {
         let back = self.back.clone();
         self.queue.post_as(kind, move |m| f(m, &back))
+    }
+
+    #[cfg(all(test, feature = "scripts"))]
+    pub(crate) fn silent() -> Self {
+        Self { queue: mix_queue().0, back: Back(sfx_queue::queue().0), player: script_song::Player::new() }
     }
 }
 
@@ -341,6 +368,8 @@ pub fn start_level(world: &mut World, level: Option<MusicLevel>, drop_key: Optio
         player: game.player.slot.clone(),
         #[cfg(feature = "scripts")]
         dd,
+        #[cfg(feature = "scripts")]
+        songs: Vec::new(),
     };
     let remix_type = l.remix_type;
     #[cfg(feature = "scripts")]

@@ -30,6 +30,16 @@ pub(super) fn by_value(a: &UiItem, b: &UiItem) -> std::cmp::Ordering {
     (b.sort, b.rarity).cmp(&(a.sort, a.rarity))
 }
 
+// PORT(choice): with the Menu Settings' switch `gear_by_perk` on (PR #68) View More's suits and boards
+// (EQUIPMENT_inventory_list 0x63, kinds 0 and 1) are grouped by their perk type (the highest non-empty stats pair of
+// 3…5, the one TXT_PERK_DESC_<type> names), the types in ascending order and the entries without a perk last, each
+// group in the list's order by value (a stable sort after 0x8249BBA8 with 0x8248B628). The entries keep their flags;
+// the equipped mark is set by key after the sort, and the cursor, the new marks and the actions index the same list.
+// The console lists them by value only.
+pub(super) fn group_by_perk(list: &mut [UiItem]) {
+    list.sort_by_key(|u| (u.perk.is_none(), u.perk.unwrap_or(0)));
+}
+
 fn move_to(list: &mut Vec<UiItem>, i: usize, at: usize) {
     let it = list.remove(i);
     list.insert(at.min(list.len()), it);
@@ -221,6 +231,17 @@ mod tests {
 
     fn keys(list: &[UiItem]) -> Vec<u32> {
         list.iter().map(|u| u.key).collect()
+    }
+
+    #[test]
+    fn grouping_by_perk_is_stable_and_puts_no_perk_last() {
+        let e = |key: u32, perk: Option<i64>| UiItem { key, perk, ..Default::default() };
+        let mut list = vec![e(1, None), e(2, Some(12)), e(3, Some(4)), e(4, None), e(5, Some(12)), e(6, Some(4))];
+        group_by_perk(&mut list);
+        assert_eq!(keys(&list), [3, 6, 2, 5, 1, 4]);
+        let mut none = vec![e(1, None), e(2, None)];
+        group_by_perk(&mut none);
+        assert_eq!(keys(&none), [1, 2], "no perks: the order stays");
     }
 
     #[test]
