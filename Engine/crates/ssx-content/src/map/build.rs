@@ -38,10 +38,11 @@ struct Ava {
     marker: Option<ContentId>,
     ao: Option<f32>,
     material: Option<ContentId>,
+    lod_threshold: Option<f32>,
     keys: Vec<&'static str>,
 }
 
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 13] = [
     "ava_type",
     "ava_surface",
     "ava_group",
@@ -54,6 +55,7 @@ const KEYS: [&str; 12] = [
     "ava_marker",
     "ava_ao",
     "ava_material",
+    "ava_lod_threshold",
 ];
 
 fn name_of(v: &Value) -> Result<String, String> {
@@ -125,6 +127,9 @@ fn ava(text: Option<&str>) -> Result<Ava, (String, String)> {
             "ava_marker" => a.marker = Some(id_value(v, crate::id::Kind::Marker).map_err(field)?),
             "ava_ao" => a.ao = Some(float_in(v, 0.0, MAX_AO).map_err(field)?),
             "ava_material" => a.material = Some(id_value(v, crate::id::Kind::Material).map_err(field)?),
+            "ava_lod_threshold" => {
+                a.lod_threshold = Some(float_in(v, 0.0, crate::object::MAX_LOD_THRESHOLD).map_err(field)?);
+            }
             _ => {}
         }
         a.keys.push(key);
@@ -135,7 +140,7 @@ fn ava(text: Option<&str>) -> Result<Ava, (String, String)> {
 fn reads(ty: &str) -> &'static [&'static str] {
     match ty {
         "terrain" => &["ava_surface", "ava_material"],
-        "prop" => &["ava_object", "ava_ao", "ava_material"],
+        "prop" => &["ava_object", "ava_ao", "ava_material", "ava_lod_threshold"],
         "collision" => &["ava_surface", "ava_group"],
         "rail" => &["ava_surface", "ava_hidden", "ava_material"],
         "spawn" => &["ava_slot"],
@@ -279,9 +284,17 @@ impl Builder<'_> {
                         "an object's materials are its record's (only an own mesh takes one)",
                     ));
                 }
+                if a.lod_threshold.is_some() && matches!(look, PropLook::Object(_)) {
+                    return Err(self.err(
+                        i,
+                        "ava_lod_threshold",
+                        "an object's LOD thresholds are its record's lod_thresholds (only an own mesh takes one)",
+                    ));
+                }
                 let placement = place(self)?;
                 let (ao, gltf_node, material) = (a.ao.unwrap_or(1.0), n.index, a.material.clone());
-                self.def.props.push(Prop { node: path, look, placement, ao, gltf_node, material });
+                let lod_threshold = a.lod_threshold.unwrap_or(0.0);
+                self.def.props.push(Prop { node: path, look, placement, ao, gltf_node, material, lod_threshold });
             }
             "spawn" => {
                 let slot =

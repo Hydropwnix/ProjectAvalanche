@@ -167,3 +167,22 @@ fn the_rewind_switches_take_their_ranges() {
     assert_eq!((rules.switches.rewind_history_s, rules.switches.rewind_held_speed.get()), (600, 2.5));
     assert_eq!((rules.by("rewinds.history"), rules.by("rewinds.heldSpeed")), (Some("rewinder"), Some("rewinder")));
 }
+
+#[test]
+fn the_walk_off_the_board_takes_a_boolean_and_no_session() {
+    let h = host();
+    let src = "print(rules.set('rider.onFoot', 1)) print(rules.set('rider.onFoot', 'yes')) \
+               print(rules.set('rider.onFoot', 0/0)) print(rules.set('rider.onFoot', true)) \
+               print(rules.get('rider.onFoot')) \
+               addEventHandler('onClientStateChange', root, function(new) \
+                 print(new, rules.set('rider.onFoot', false)) end)";
+    h.start(package("walker", false, true, src)).unwrap();
+    let lines = out(&h, "walker");
+    let wrong = "false\trider.onFoot takes true or false";
+    assert_eq!(lines[..5], [wrong, wrong, wrong, "true\tnil", "true"]);
+    let r = h.frame(at(1, "menu", false)).unwrap();
+    let rules = r.orders.career.rules.expect("the switches handed over");
+    assert_eq!((rules.switches.on_foot, rules.by("rider.onFoot")), (true, Some("walker")));
+    h.frame(at(2, "ride", true)).unwrap();
+    assert_eq!(out(&h, "walker"), ["ride\tfalse\tthe rules are not changed in a network session"]);
+}

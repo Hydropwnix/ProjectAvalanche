@@ -67,8 +67,10 @@
       "id": "resolution_scale",
       "label": "Resolution scale",
       "group": "Graphics",
-      "help": "Draws the mountain below the screen's resolution and scales it up with AMD FSR 1. Native is the sharpest.",
+      "help": "Draws the mountain below the screen's resolution and scales it up with AMD FSR 1, or above it and brings it down (supersampling: smoother, at up to four times the cost). Native is the original's.",
       "choices": [
+        { "label": "Supersampling 200 %", "set": { "resolution_scale": "\"Supersampling200\"" } },
+        { "label": "Supersampling 133 %", "set": { "resolution_scale": "\"Supersampling133\"" } },
         { "label": "Native", "set": { "resolution_scale": "\"Native\"" } },
         { "label": "Ultra Quality", "set": { "resolution_scale": "\"UltraQuality\"" } },
         { "label": "Quality", "set": { "resolution_scale": "\"Quality\"" } },
@@ -109,15 +111,19 @@
       "defaults": { "bloom": "true" }
     },
     {
-      "id": "fxaa",
-      "label": "FXAA",
+      "id": "anti_aliasing",
+      "label": "Anti-aliasing",
       "group": "Graphics",
-      "help": "Smooths jagged edges, as the console's post-processing did.",
+      "help": "Smooths jagged edges. FXAA is the console's; SMAA takes its place, its higher levels at more cost.",
       "choices": [
-        { "label": "On", "set": { "fxaa": "true" } },
-        { "label": "Off", "set": { "fxaa": "false" } }
+        { "label": "Off", "set": { "anti_aliasing": "\"Off\"" } },
+        { "label": "FXAA", "set": { "anti_aliasing": "\"Fxaa\"" } },
+        { "label": "SMAA Low", "set": { "anti_aliasing": "\"SmaaLow\"" } },
+        { "label": "SMAA Medium", "set": { "anti_aliasing": "\"SmaaMedium\"" } },
+        { "label": "SMAA High", "set": { "anti_aliasing": "\"SmaaHigh\"" } },
+        { "label": "SMAA Ultra", "set": { "anti_aliasing": "\"SmaaUltra\"" } }
       ],
-      "defaults": { "fxaa": "true" }
+      "defaults": { "anti_aliasing": "\"Fxaa\"" }
     },
     {
       "id": "boot_movie",

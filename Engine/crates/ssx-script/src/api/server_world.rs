@@ -5,10 +5,12 @@ use super::server::{client_of, content_id, instance_id};
 use super::{ApiError, Arg, Args, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty, WORLD};
 use crate::host::elements::{ClientId, Creator, ROOT};
 use crate::host::outbox::{Body, Recipients};
+use crate::host::server::ServerProp;
 use crate::host::server::rights::require;
 use crate::host::server::world::{
-    MAX_BLEND_S, MAX_CAPACITY, MAX_PACKAGES_PER_FIELD, MAX_PRECIPITATION, MAX_ROTATION, MAX_WIND_SPEED, NewInstance,
-    Placement, SceneChange, SceneField, WeatherSet, WorldKind, WorldOrder,
+    MAX_BLEND_S, MAX_CAPACITY, MAX_PACKAGES_PER_FIELD, MAX_PRECIPITATION, MAX_PROP_COORD, MAX_PROP_SCALE, MAX_ROTATION,
+    MAX_WIND_SPEED, MIN_PROP_SCALE, NewInstance, PROPS_ALL, PROPS_PER_INSTANCE, PROPS_PER_PACKAGE, Placement,
+    PropChange, PropPlacement, SceneChange, SceneField, WeatherSet, WorldKind, WorldOrder,
 };
 use crate::host::world::World;
 
@@ -50,7 +52,21 @@ pub static SPECS: &[Spec] = &[
     spec("setSky", &[p("instance", EL), p("id", ID)], set_sky),
     spec("setWeather", &[p("instance", EL), p("weather", Ty::Opt(&Ty::Record("Weather")))], set_weather),
     spec("setPostFx", &[p("instance", EL), p("id", ID), BLEND], set_postfx),
+    Spec {
+        returns: &[Ty::Opt(&Ty::Element), Ty::Opt(&Ty::Str { max: 1024 })],
+        ..spec(
+            "createProp",
+            &[p("instance", EL), p("object", Ty::Name(NameKind::ContentId)), POSITION, ROTATION, SCALE],
+            create_prop,
+        )
+    },
+    spec("moveProp", &[p("prop", EL), POSITION, ROTATION, SCALE], move_prop),
+    spec("removeProp", &[p("prop", EL)], remove_prop),
 ];
+
+const POSITION: Param = p("position", Ty::Vec3 { max: MAX_PROP_COORD });
+const ROTATION: Param = p("rotation", Ty::Opt(&Ty::Vec3 { max: 360.0 }));
+const SCALE: Param = p("scale", Ty::Opt(&Ty::Number { min: MIN_PROP_SCALE, max: MAX_PROP_SCALE }));
 
 pub const NEW_INSTANCE: &[(&str, Ty)] = &[
     ("mode", Ty::Opt(&Ty::Enum(MODES))),
@@ -410,4 +426,108 @@ fn set_weather(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
         }
         Ok(SceneChange::Weather(w))
     })
+}
+
+fn prop_placement(a: &Args, at: usize) -> Result<PropPlacement, String> {
+    let position = a.vec3(at).ok_or("no position")?;
+    let degrees = a.vec3(at + 1).unwrap_or([0.0; 3]);
+    let scale = number(fixed(a, at + 2)).unwrap_or(1.0);
+    let placement = PropPlacement::of(position, degrees, scale);
+    if !placement.rotation.iter().all(|c| c.is_finite()) {
+        return Err("the rotation is not finite".into());
+    }
+    Ok(placement)
+}
+
+fn create_prop(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let object = content_id(&a, 1, Kind::Object)?;
+    let host = ctx.host()?;
+    let limits = host.limits;
+    let mut w = host.lock();
+    let instance = instance_id(&w, &a, 0)?;
+    let made = (|| {
+        w.server.instance(instance).ok_or("the instance is not made yet")?;
+        if !w.game.catalog.ids.contains_key(&object) {
+            return Err(format!("{object}: the session's content has no such object"));
+        }
+        let placement = prop_placement(&a, 2)?;
+        let p = w.running(&ctx.package).ok_or("the package is not running")?;
+        if p.elements >= limits.package.elements {
+            return Err(format!("the package has {} elements (at most {})", p.elements, limits.package.elements));
+        }
+        let props = &w.server.props;
+        let mine = props.values().filter(|p| p.package == ctx.package).count();
+        if mine >= PROPS_PER_PACKAGE {
+            return Err(format!("the package has {mine} props (at most {PROPS_PER_PACKAGE})"));
+        }
+        let here = props.values().filter(|p| p.instance == instance).count();
+        if here >= PROPS_PER_INSTANCE {
+            return Err(format!("instance {instance} has {here} props (at most {PROPS_PER_INSTANCE})"));
+        }
+        if props.len() >= PROPS_ALL {
+            return Err(format!("the packages have {} props (at most {PROPS_ALL})", props.len()));
+        }
+        let now = w.now;
+        w.server.world.prop(&ctx.package, now)?;
+        Ok(placement)
+    })();
+    let placement = match made {
+        Ok(p) => p,
+        Err(e) => {
+            if let Some(p) = w.packages.get(&ctx.package) {
+                p.vm.note(format!("createProp: refused: {e}"));
+            }
+            return Ok(vec![Ret::Nil, Ret::Str(e)]);
+        }
+    };
+    let creator = Creator::Package(ctx.package.clone());
+    let e = w.tree.create("prop", ctx.root, creator, None, false, limits.tree_depth)?;
+    if let Some(p) = w.packages.get_mut(&ctx.package) {
+        p.elements += 1;
+    }
+    let body = Body::Created { element: e, kind: "prop".into(), name: String::new(), parent: ctx.root };
+    crate::host::ops::replicate(&mut w, crate::host::Side::Server, Some(&ctx.package), Recipients::All, body);
+    w.server.props.insert(e, ServerProp { package: ctx.package.clone(), instance, applied: false });
+    let kind = WorldKind::Prop { instance, prop: e, change: PropChange::Create { object, placement } };
+    w.server.orders.world.push(WorldOrder { package: ctx.package.clone(), kind });
+    Ok(vec![Ret::Element(e), Ret::Nil])
+}
+
+fn own_prop(w: &World, package: &str, a: &Args) -> Result<(crate::value::ElementId, u16), String> {
+    let e = a.element(0).ok_or("a prop expected")?;
+    let p = w.server.props.get(&e).ok_or_else(|| format!("element {e} is not a prop"))?;
+    if p.package != package {
+        return Err(format!("prop {e} is another package's"));
+    }
+    Ok((e, p.instance))
+}
+
+fn move_prop(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    let made = (|| {
+        let (prop, instance) = own_prop(&w, &ctx.package, &a)?;
+        let placement = prop_placement(&a, 1)?;
+        let moved =
+            |k: &WorldKind| matches!(k, WorldKind::Prop { prop: p, change: PropChange::Move { .. }, .. } if *p == prop);
+        if w.server.orders.world.iter().any(|o| moved(&o.kind)) {
+            return Err("the prop has a move this tick already".into());
+        }
+        let now = w.now;
+        w.server.world.prop(&ctx.package, now)?;
+        Ok(WorldKind::Prop { instance, prop, change: PropChange::Move { placement } })
+    })();
+    answer(&mut w, &ctx.package, "moveProp", made)
+}
+
+fn remove_prop(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    match own_prop(&w, &ctx.package, &a) {
+        Ok((prop, _)) => {
+            crate::host::ops::destroy(&mut w, crate::host::Side::Server, prop);
+            Ok(vec![Ret::Bool(true), Ret::Nil])
+        }
+        Err(e) => answer(&mut w, &ctx.package, "removeProp", Err(e)),
+    }
 }

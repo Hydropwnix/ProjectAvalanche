@@ -3,12 +3,12 @@ use crate::timeline::sync::SyncTargetTimeline;
 use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::prelude::*;
 use bevy_reflect::Reflect;
-use bevy_time::{Real, Time};
+use bevy_time::{Real, Time, TimeUpdateStrategy};
 use core::time::Duration;
 use lightyear_connection::client::Connected;
 use lightyear_core::prelude::Rollback;
 use lightyear_core::tick::{Tick, TickDuration};
-use lightyear_core::time::{TickDelta, TickInstant};
+use lightyear_core::time::{since_frame_update, TickDelta, TickInstant};
 use lightyear_core::timeline::{NetworkTimeline, Timeline, TimelineConfig};
 use lightyear_link::Linked;
 use lightyear_transport::plugin::PacketReceived;
@@ -29,6 +29,12 @@ pub struct RemoteEstimate {
     received_packet: bool,
     /// Most recent tick received from the Server
     last_received_tick: Option<Tick>,
+    /// Project Avalanche patch (`Engine/vendor/PATCHES.md`, T29): the newest remote tick this frame's packets carried
+    /// and how long after the frame's `Time<Real>` instant it was read (`lightyear_core::time::since_frame_update`);
+    /// [`apply_remote_estimate`] takes it once per frame. Upstream took every packet against the timeline's `now`
+    /// as each arrived.
+    #[reflect(ignore)]
+    pending: Option<(Tick, Duration)>,
     /// Our estimate of the offset of the remote timeline compared with our estimate
     /// if we just updated the timeline without any adjustments
     ///
@@ -53,6 +59,7 @@ impl Default for RemoteEstimate {
         Self {
             received_packet: false,
             last_received_tick: None,
+            pending: None,
             offset: TickDelta::from(0),
             min_ema_alpha: 0.02,
             max_ema_alpha: 0.10,
@@ -100,6 +107,8 @@ impl RemoteTimeline {
     /// # Arguments
     ///
     /// * `remote_tick` - The tick from the remote peer's timeline included in the received packet
+    /// * `read_after` - Project Avalanche patch (T29): how long after the frame's `Time<Real>` instant the packet was
+    ///   read (`lightyear_core::time::since_frame_update`)
     /// * `ping_manager` - Reference to the PingManager that tracks network latency measurements
     ///
     /// # Note
@@ -109,6 +118,7 @@ impl RemoteTimeline {
     pub(crate) fn update(
         &mut self,
         remote_tick: Tick,
+        read_after: Duration,
         ping_manager: &PingManager,
         tick_duration: Duration,
     ) {
@@ -137,7 +147,13 @@ impl RemoteTimeline {
             // we have received the packet now, so the remote must already be at RTT/2 ahead
             let network_delay = TickDelta::from_duration(ping_manager.rtt() / 2, tick_duration);
             let new_estimate = TickInstant::from(remote_tick) + network_delay;
-            let ideal_estimate = self.now();
+            // Project Avalanche patch (T29): the timeline at the instant the packet was read. `now` was advanced by
+            // `Time<Real>`'s delta to the instant `Time<Real>` was updated to; the packet was read `read_after` later
+            // in the frame. Upstream compared with `now` itself: when a stall fell between that instant and the
+            // receive (the game's pipelined renderer hands over the instant its last frame ended), the packets that
+            // queued during it were taken a stall early, the offset rose by part of it, and the next frame's delta
+            // added the stall again (a client stopped 0.65 s at that place led the server by 9.4 ticks, `PATCHES.md`).
+            let ideal_estimate = self.now() + TickDelta::from_duration(read_after, tick_duration);
 
             let raw_offset = new_estimate - ideal_estimate;
             let old_offset = self.offset;
@@ -175,6 +191,21 @@ impl RemoteTimeline {
         }
     }
 
+    /// Project Avalanche patch (T29): notes a packet's remote tick and how long after the frame's `Time<Real>` instant
+    /// it was read; of a frame's packets the newest is kept. The older ones sat in the socket while the newer arrived
+    /// (after a stall of the reader, up to the whole stall), so their tick plus half the round trip is not the remote
+    /// time at the instant they were read; the newest waited at most one of the remote's send intervals, as a packet
+    /// of an ordinary frame does.
+    pub(crate) fn note_packet(&mut self, remote_tick: Tick, read_after: Duration) {
+        if self
+            .context
+            .pending
+            .is_none_or(|(newest, _)| remote_tick >= newest)
+        {
+            self.context.pending = Some((remote_tick, read_after));
+        }
+    }
+
     /// On connection, reset the Remote timeline.
     pub(crate) fn handle_connect(
         trigger: On<Add<Connected>>,
@@ -185,6 +216,8 @@ impl RemoteTimeline {
             timeline.offset = TickDelta::from(0);
             timeline.first_estimate = true;
             timeline.last_received_tick = None;
+            // Project Avalanche patch (T29)
+            timeline.pending = None;
         }
     }
 
@@ -225,12 +258,18 @@ impl RemoteTimeline {
 // TODO: instead of a trigger, should this be after MessageReceivedSet?
 /// Update the timeline in FixedUpdate based on the Pings received
 /// Should we use this only in FixedUpdate::First? because we need the tick in FixedUpdate to be correct for the timeline
+///
+/// Project Avalanche patch (T29): notes the packet ([`RemoteTimeline::note_packet`]); [`apply_remote_estimate`]
+/// takes the frame's newest once the frame's packets are read and the timeline has advanced. Upstream updated the
+/// estimate here with every packet, against `now` whether or not the timeline had advanced this frame yet (the two
+/// systems had no order).
 pub(crate) fn update_remote_timeline(
     trigger: On<PacketReceived>,
-    tick_duration: Res<TickDuration>,
-    mut query: Query<(&mut RemoteTimeline, &PingManager)>,
+    strategy: Option<Res<TimeUpdateStrategy>>,
+    real: Res<Time<Real>>,
+    mut query: Query<&mut RemoteTimeline>,
 ) {
-    if let Ok((mut t, ping_manager)) = query.get_mut(trigger.entity) {
+    if let Ok(mut t) = query.get_mut(trigger.entity) {
         trace!(
             "Received packet received with remote tick {:?}",
             trigger.remote_tick
@@ -244,7 +283,32 @@ pub(crate) fn update_remote_timeline(
             remote_tick = trigger.remote_tick.0,
             "packet carried remote timeline tick"
         );
-        t.update(trigger.remote_tick, ping_manager, tick_duration.0);
+        let read_after = since_frame_update(strategy.as_deref(), &real);
+        t.note_packet(trigger.remote_tick, read_after);
+    }
+}
+
+/// Project Avalanche patch (T29): updates the estimate with the frame's newest packet
+/// ([`RemoteTimeline::note_packet`]), after the transport has read the frame's packets and the timeline has advanced
+/// by the frame's delta (both ordered in `ClientPlugin`), before anything that reads the estimate after
+/// [`TimelineSystems::Advance`](lightyear_core::timeline::TimelineSystems::Advance).
+// PORT(choice): one update of the estimate a frame, with the frame's newest packet at the instant it was read;
+// lightyear 0.31 updated it with every packet against the frame's instant. Measured in round netkick1 (two game
+// clients on loopback, 29 509 frames under 40 ms): 98.1-99.4 % of the frames read no packet or one (as many updates
+// as upstream's), 0.4-0.6 % two; bursts of 3 to 54 came after a stall of the reader, where upstream's updates led the
+// estimate by 9.4 ticks after 0.65 s and 20.0 after 1 s. The console had no real-time network play.
+pub(crate) fn apply_remote_estimate(
+    tick_duration: Res<TickDuration>,
+    mut query: Query<(&mut RemoteTimeline, &PingManager)>,
+) {
+    for (mut t, ping_manager) in query.iter_mut() {
+        // read first: taking the note through `Mut` marks the timeline changed in every frame
+        if t.context.pending.is_none() {
+            continue;
+        }
+        if let Some((remote_tick, read_after)) = t.context.pending.take() {
+            t.update(remote_tick, read_after, ping_manager, tick_duration.0);
+        }
     }
 }
 
@@ -284,5 +348,98 @@ impl SyncTargetTimeline for RemoteTimeline {
 
     fn received_packet(&self) -> bool {
         self.received_packet
+    }
+}
+
+/// Project Avalanche patch (T29): the estimate after a stall of the reader. Ticks of 1/30 s, a 30 ms round trip (half a
+/// tick less a little, as on the game's loopback), the remote's packets one per tick, each tick's packet arriving
+/// half the round trip after the remote's tick began.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TICK: Duration = Duration::from_nanos(33_333_333);
+    const RTT: Duration = Duration::from_millis(30);
+
+    fn connected() -> (RemoteTimeline, PingManager) {
+        let mut ping = PingManager::default();
+        ping.record_rtt_samples_for_test(RTT, 3);
+        let mut timeline = RemoteTimeline::default();
+        // tick 100's packet read the instant it arrived: the first estimate is the remote's time exactly
+        timeline.note_packet(Tick(100), Duration::ZERO);
+        let (tick, read_after) = timeline.context.pending.take().unwrap();
+        timeline.update(tick, read_after, &ping, TICK);
+        (timeline, ping)
+    }
+
+    /// The remote's time `elapsed` after tick 100's packet arrived.
+    fn remote_at(elapsed: Duration) -> f32 {
+        100.0 + RTT.as_secs_f32() / 2.0 / TICK.as_secs_f32() + elapsed.as_secs_f32() / TICK.as_secs_f32()
+    }
+
+    fn error_at(timeline: &RemoteTimeline, elapsed: Duration) -> f32 {
+        (timeline.current_estimate() - TickInstant::from(Tick(0))).to_f32() - remote_at(elapsed)
+    }
+
+    /// The frame's `Time<Real>` instant 16 ms after the arrival, then 660 ms in which the reader did not run (ticks
+    /// 101 to 120 queue), then the read; the next frame's delta holds the stall. Taken at the instant it was read, the
+    /// newest packet keeps the estimate within a tenth of a tick; taken against the frame's instant, as upstream took
+    /// every packet, the estimate led by a third of the stall.
+    #[test]
+    fn a_stall_between_the_frames_instant_and_its_receive_moves_no_estimate() {
+        let frame = Duration::from_millis(16);
+        let stall = Duration::from_millis(660);
+        let next = Duration::from_millis(10);
+        let (mut patched, ping) = connected();
+        let (mut upstream, _) = connected();
+        for timeline in [&mut patched, &mut upstream] {
+            timeline.apply_duration(frame, TICK);
+        }
+        for tick in 101..=120 {
+            patched.note_packet(Tick(tick), stall);
+            upstream.update(Tick(tick), Duration::ZERO, &ping, TICK);
+        }
+        let (tick, read_after) = patched.context.pending.take().unwrap();
+        assert_eq!(tick, Tick(120), "the frame's newest packet");
+        patched.update(tick, read_after, &ping, TICK);
+        for timeline in [&mut patched, &mut upstream] {
+            timeline.apply_duration(stall + next, TICK);
+        }
+        let at = frame + stall + next;
+        let patched_error = error_at(&patched, at);
+        let upstream_error = error_at(&upstream, at);
+        std::println!(
+            "after the stall: patched {patched_error:+.3} ticks, upstream's comparator {upstream_error:+.3} ticks"
+        );
+        assert!(patched_error.abs() < 0.1, "patched: {patched_error} ticks");
+        assert!(upstream_error > 5.0, "upstream: {upstream_error} ticks");
+    }
+
+    /// Of one frame's packets the newest is taken, whatever order they were read in; an older one never replaces it.
+    #[test]
+    fn the_frames_newest_packet_is_kept() {
+        let mut timeline = RemoteTimeline::default();
+        timeline.note_packet(Tick(105), Duration::from_millis(3));
+        timeline.note_packet(Tick(103), Duration::from_millis(4));
+        timeline.note_packet(Tick(104), Duration::from_millis(5));
+        assert_eq!(timeline.context.pending, Some((Tick(105), Duration::from_millis(3))));
+        timeline.note_packet(Tick(105), Duration::from_millis(6));
+        assert_eq!(timeline.context.pending, Some((Tick(105), Duration::from_millis(6))));
+    }
+
+    /// A frame without a stall (its packets read the instant the frame's time was taken) gives the estimate upstream
+    /// gave: the packet against `now`.
+    #[test]
+    fn without_a_lag_the_estimate_is_upstreams() {
+        let (mut patched, ping) = connected();
+        let (mut upstream, _) = connected();
+        for timeline in [&mut patched, &mut upstream] {
+            timeline.apply_duration(Duration::from_millis(40), TICK);
+        }
+        patched.note_packet(Tick(101), Duration::ZERO);
+        let (tick, read_after) = patched.context.pending.take().unwrap();
+        patched.update(tick, read_after, &ping, TICK);
+        upstream.update(Tick(101), Duration::ZERO, &ping, TICK);
+        assert_eq!(patched.current_estimate(), upstream.current_estimate());
     }
 }

@@ -5,9 +5,15 @@ use std::thread::JoinHandle;
 
 use super::port_settings::{PortSettings, SaveError, replace_unreadable, save_file};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Popups {
+    pub broken: &'static str,
+    pub newer: &'static str,
+}
+
 #[derive(Debug)]
 pub enum Ask {
-    Save { base: PortSettings, settings: PortSettings, read: u64, popup: String },
+    Save { base: PortSettings, settings: PortSettings, read: u64, popups: Popups },
     Replace { base: PortSettings, settings: PortSettings, read: u64 },
 }
 
@@ -15,7 +21,8 @@ pub enum Ask {
 pub enum Done {
     Saved { path: PathBuf, settings: PortSettings, read: u64 },
     Replaced { path: PathBuf, aside: PathBuf, settings: PortSettings, read: u64 },
-    Unreadable { path: PathBuf, why: String, popup: String },
+    Unreadable { path: PathBuf, why: String, popup: &'static str },
+    Newer { path: PathBuf, newer: ssx_files::newer::Newer, popup: &'static str },
     Failed(String),
 }
 
@@ -123,11 +130,11 @@ fn work(path: &Path, from: &Receiver<Ask>, answer: &Sender<Done>, pending: &Pend
     while let Some(ask) = next.take() {
         let mut taken = 1;
         let ask = match ask {
-            Ask::Save { base, mut settings, read, mut popup } => {
+            Ask::Save { base, mut settings, read, mut popups } => {
                 loop {
                     match from.try_recv() {
-                        Ok(Ask::Save { settings: s, popup: p, .. }) => {
-                            (settings, popup) = (s, p);
+                        Ok(Ask::Save { settings: s, popups: p, .. }) => {
+                            (settings, popups) = (s, p);
                             taken += 1;
                         }
                         Ok(other) => {
@@ -137,7 +144,7 @@ fn work(path: &Path, from: &Receiver<Ask>, answer: &Sender<Done>, pending: &Pend
                         Err(_) => break,
                     }
                 }
-                Ask::Save { base, settings, read, popup }
+                Ask::Save { base, settings, read, popups }
             }
             other => other,
         };
@@ -146,12 +153,15 @@ fn work(path: &Path, from: &Receiver<Ask>, answer: &Sender<Done>, pending: &Pend
             _ => base.clone(),
         };
         let done = match ask {
-            Ask::Save { base, settings, read, popup } => match save_file(path, &since(&base, read), &settings) {
+            Ask::Save { base, settings, read, popups } => match save_file(path, &since(&base, read), &settings) {
                 Ok(()) => {
                     last = Some(Written { read, base, settings: settings.clone() });
                     Done::Saved { path: path.to_path_buf(), settings, read }
                 }
-                Err(SaveError::Unreadable(why)) => Done::Unreadable { path: path.to_path_buf(), why, popup },
+                Err(SaveError::Unreadable(why)) => {
+                    Done::Unreadable { path: path.to_path_buf(), why, popup: popups.broken }
+                }
+                Err(SaveError::Newer(newer)) => Done::Newer { path: path.to_path_buf(), newer, popup: popups.newer },
                 Err(SaveError::Io(e)) => Done::Failed(format!("{e:#}")),
             },
             Ask::Replace { base, settings, read } => match replace_unreadable(path, &settings) {

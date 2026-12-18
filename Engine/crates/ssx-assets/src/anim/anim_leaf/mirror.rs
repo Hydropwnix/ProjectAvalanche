@@ -280,7 +280,7 @@ mod tests {
         let tag =
             AudioTag { name: "trigger_F_Board_Release".into(), time: 3.0, duration: 0.0, system: 4139, event: 17014 };
         let seq = Ctrl::Sequence {
-            anims: Vec::new(),
+            tracks: Vec::new(),
             length: 10.0,
             windows: Vec::new(),
             start_tick: 0.0,
@@ -320,7 +320,7 @@ mod tests {
         g.ctrls.push(("layer_carv_and_grind".into(), mirror));
         g.ctrls.push(("carve".into(), Ctrl::Physics { class: "CarvingControllerAsset".into(), subject: Some(2) }));
         let seq = Ctrl::Sequence {
-            anims: Vec::new(),
+            tracks: Vec::new(),
             length: 100.0,
             windows: Vec::new(),
             start_tick: 0.0,

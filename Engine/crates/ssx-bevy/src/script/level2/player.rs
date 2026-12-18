@@ -21,8 +21,15 @@ struct Opened {
 
 #[derive(Clone)]
 enum Want {
-    Play { package: String, id: SongId, from: f64, fade: f32 },
-    Seek { serial: u64, id: SongId, seconds: f64 },
+    Play { package: String, id: SongId, from: f64, fade: f32, volume: f32, paused: bool },
+    Seek { package: String, serial: u64, id: SongId, seconds: f64 },
+}
+
+impl Want {
+    fn package(&self) -> &str {
+        let (Want::Play { package, .. } | Want::Seek { package, .. }) = self;
+        package
+    }
 }
 
 type Opening = (Want, Mutex<Receiver<Result<Opened, String>>>);
@@ -53,32 +60,70 @@ impl Player {
         content: &std::sync::Arc<GameContent>,
     ) {
         for o in orders {
-            match o {
-                MusicOrder::Play { package, id, from, fade } => {
-                    if let SongSource::User(u) = id.source()
-                        && u.package() != package
-                    {
-                        bevy::log::warn!("scripts: [{package}] music: {id}: another package's file");
-                        continue;
-                    }
-                    self.want(Want::Play { package, id, from, fade }, content);
-                }
-                MusicOrder::Seek { package, seconds } => {
-                    let Some(c) = self.current.as_ref().filter(|c| c.package == package) else { continue };
-                    let w = Want::Seek { serial: c.serial, id: c.id.clone(), seconds };
-                    self.want(w, content);
-                }
-                MusicOrder::Pause { package } => self.on_song(&package, audio, |s| s.pause(true)),
-                MusicOrder::Resume { package } => self.on_song(&package, audio, |s| s.pause(false)),
-                MusicOrder::Volume { package, volume } => {
-                    if let Some(c) = self.current.as_mut().filter(|c| c.package == package) {
-                        c.volume = volume;
-                    }
-                    self.on_song(&package, audio, move |s| s.set_volume(volume));
-                }
-                MusicOrder::Stop { package, fade } => self.stop(&package, fade, audio),
+            if let Some(w) = self.order(o, audio) {
+                self.want(w, content);
             }
         }
+    }
+
+    fn order(&mut self, o: MusicOrder, audio: Option<&GameAudio>) -> Option<Want> {
+        match o {
+            MusicOrder::Play { package, id, from, fade } => {
+                if let SongSource::User(u) = id.source()
+                    && u.package() != package
+                {
+                    bevy::log::warn!("scripts: [{package}] music: {id}: another package's file");
+                    return None;
+                }
+                return Some(Want::Play { package, id, from, fade, volume: 1.0, paused: false });
+            }
+            MusicOrder::Seek { package, seconds } => {
+                let next = self.serial + 1;
+                return match self.pending(&package) {
+                    Some((Want::Play { from, .. }, false)) => {
+                        *from = seconds;
+                        None
+                    }
+                    Some((Want::Play { id, .. }, true)) => {
+                        Some(Want::Seek { package, serial: next, id: id.clone(), seconds })
+                    }
+                    _ => {
+                        let c = self.current.as_ref().filter(|c| c.package == package)?;
+                        Some(Want::Seek { package, serial: c.serial, id: c.id.clone(), seconds })
+                    }
+                };
+            }
+            MusicOrder::Pause { package } => self.pause(&package, true, audio),
+            MusicOrder::Resume { package } => self.pause(&package, false, audio),
+            MusicOrder::Volume { package, volume: v } => {
+                if let Some((Want::Play { volume, .. }, _)) = self.pending(&package) {
+                    *volume = v;
+                    return None;
+                }
+                if let Some(c) = self.current.as_mut().filter(|c| c.package == package) {
+                    c.volume = v;
+                }
+                self.on_song(&package, audio, move |s| s.set_volume(v));
+            }
+            MusicOrder::Stop { package, fade } => self.stop(&package, fade, audio),
+        }
+        None
+    }
+
+    fn pause(&mut self, package: &str, on: bool, audio: Option<&GameAudio>) {
+        if let Some((Want::Play { paused, .. }, _)) = self.pending(package) {
+            *paused = on;
+            return;
+        }
+        self.on_song(package, audio, move |s| s.pause(on));
+    }
+
+    fn pending(&mut self, package: &str) -> Option<(&mut Want, bool)> {
+        let mine = |w: &Want| matches!(w, Want::Play { package: p, .. } if p == package);
+        if self.wanted.as_ref().is_some_and(mine) {
+            return self.wanted.as_mut().map(|w| (w, false));
+        }
+        self.opening.as_mut().map(|(w, _)| w).filter(|w| mine(w)).map(|w| (w, true))
     }
 
     fn want(&mut self, w: Want, content: &std::sync::Arc<GameContent>) {
@@ -126,14 +171,10 @@ impl Player {
     }
 
     fn stop(&mut self, package: &str, fade: f32, audio: Option<&GameAudio>) {
-        let mine = |w: &Want, current: Option<&Current>| match w {
-            Want::Play { package: p, .. } => p == package,
-            Want::Seek { serial, .. } => current.is_some_and(|c| c.serial == *serial && c.package == package),
-        };
-        if self.wanted.as_ref().is_some_and(|w| mine(w, self.current.as_ref())) {
+        if self.wanted.as_ref().is_some_and(|w| w.package() == package) {
             self.wanted = None;
         }
-        if self.opening.as_ref().is_some_and(|(w, _)| mine(w, self.current.as_ref())) {
+        if self.opening.as_ref().is_some_and(|(w, _)| w.package() == package) {
             self.opening = None;
         }
         self.on_song(package, audio, move |s| s.stop(fade));
@@ -202,10 +243,7 @@ impl Player {
             (Ok(o), Some(audio)) => self.start(want, o, audio),
             (Ok(_), None) => bevy::log::warn!("scripts: the music player: the game's audio does not run"),
             (Err(e), _) => {
-                let (package, id) = match &want {
-                    Want::Play { package, id, .. } => (package.as_str(), id),
-                    Want::Seek { id, .. } => ("", id),
-                };
+                let (Want::Play { package, id, .. } | Want::Seek { package, id, .. }) = &want;
                 bevy::log::warn!("scripts: [{package}] music: {id}: {e}");
             }
         }
@@ -217,18 +255,18 @@ impl Player {
     fn start(&mut self, want: Want, o: Opened, audio: &GameAudio) {
         let (slot, status) = (audio.player.slot.clone(), audio.player.status.clone());
         match want {
-            Want::Play { package, id, fade, .. } => {
+            Want::Play { package, id, fade, volume, paused, .. } => {
                 self.serial += 1;
                 let serial = self.serial;
                 let stream = MusicStream::play(id.to_string(), o.src);
                 let at = o.at;
                 audio.post(move |_, _| {
                     if let Ok(mut s) = slot.lock() {
-                        s.play(ScriptSong::new(serial, stream, at, fade, status), fade);
+                        s.play(ScriptSong::new(serial, stream, at, fade, status).starting(volume, paused), fade);
                     }
                 });
                 bevy::log::info!("scripts: [{package}] music: {id} plays");
-                self.current = Some(Current { package, id, serial, length: o.length, volume: 1.0 });
+                self.current = Some(Current { package, id, serial, length: o.length, volume });
             }
             Want::Seek { serial, id, .. } => {
                 if self.current.as_ref().is_none_or(|c| c.serial != serial) {
@@ -325,6 +363,50 @@ mod tests {
         b.extend_from_slice(&data.to_le_bytes());
         b.resize(b.len() + data as usize, 0);
         b
+    }
+
+    #[test]
+    fn what_a_package_orders_while_its_song_opens_is_that_songs() {
+        let id = |n: u32| SongId::from(format!("ssx:music/licensed/{n}").parse::<ContentId>().expect("an id"));
+        let dj = || "dj".to_string();
+        let audio = GameAudio::silent();
+        let opened = || {
+            let limits = ssx_content::audio::Limits::music();
+            let song = ssx_content::audio::Decoder::open("a.wav", wav(16_000).into(), &limits).expect("a song");
+            Opened { src: Box::new(song), at: 0, length: 0.5 }
+        };
+        let mut p = Player { serial: 1, ..Default::default() };
+        p.current = Some(Current { package: dj(), id: id(1), serial: 1, length: 9.0, volume: 0.25 });
+        let w = p.order(MusicOrder::Play { package: dj(), id: id(2), from: 3.0, fade: 0.0 }, Some(&audio));
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.opening = Some((w.expect("it opens"), Mutex::new(rx)));
+        for (package, volume) in [("dj", 1.5), ("other", 0.0)] {
+            let o = MusicOrder::Volume { package: package.into(), volume };
+            assert!(p.order(o, Some(&audio)).is_none());
+        }
+        assert!(p.order(MusicOrder::Pause { package: dj() }, Some(&audio)).is_none());
+        assert_eq!(p.current.as_ref().map(|c| c.volume), Some(0.25), "song 1 keeps its own");
+        p.wanted = p.order(MusicOrder::Seek { package: dj(), seconds: 7.0 }, Some(&audio));
+        assert!(matches!(&p.wanted, Some(Want::Seek { serial: 2, seconds: 7.0, .. })), "from its place once it is in");
+        assert!(tx.send(Ok(opened())).is_ok());
+        let (w, _) = p.opening.take().expect("the play");
+        assert!(matches!(&w, Want::Play { volume: 1.5, paused: true, from: 3.0, .. }));
+        p.start(w, opened(), &audio);
+        assert_eq!(p.current.as_ref().map(|c| (c.serial, c.volume)), Some((2, 1.5)));
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut open = |n| p.order(MusicOrder::Play { package: dj(), id: id(n), from: 0.0, fade: 0.0 }, None);
+        let (first, second) = (open(3).expect("a play"), open(4).expect("a play"));
+        (p.opening, p.wanted) = (Some((first, Mutex::new(rx))), Some(second));
+        for o in [
+            MusicOrder::Seek { package: dj(), seconds: 5.0 },
+            MusicOrder::Pause { package: dj() },
+            MusicOrder::Resume { package: dj() },
+        ] {
+            assert!(p.order(o, None).is_none());
+        }
+        assert!(matches!(&p.wanted, Some(Want::Play { from: 5.0, paused: false, volume: 1.0, .. })));
+        assert!(p.order(MusicOrder::Stop { package: dj(), fade: 0.0 }, None).is_none());
+        assert!(p.opening.is_none() && p.wanted.is_none() && p.current.is_none());
     }
 
     #[test]

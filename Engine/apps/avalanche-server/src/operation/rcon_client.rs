@@ -12,7 +12,7 @@ use ssx_net_proto::info::{MAX_INFO_BYTES, ServerInfo};
 use ssx_net_proto::join::CHALLENGE_SIZE;
 use ssx_net_proto::keys::{ReplySecret, ServerKey};
 use ssx_net_proto::rcon::{MAX_ANSWER_BODY, RCON_VERSION, RconAnswer, RconRequest};
-use ssx_net_proto::{BUILD_ID, DEFAULT_PORT};
+use ssx_net_proto::{DEFAULT_PORT, build_id};
 
 pub const PIN_FILE: &str = "rcon-servers.toml";
 const MAX_PIN_FILE: u64 = 256 * 1024;
@@ -66,7 +66,7 @@ async fn fetch(addr: SocketAddr, post: Option<Vec<u8>>, path: &str, max: usize) 
         .method(if post.is_some() { "POST" } else { "GET" })
         .uri(path)
         .header(HOST, addr.to_string())
-        .header(USER_AGENT, BUILD_ID);
+        .header(USER_AGENT, build_id());
     let request = match post {
         Some(body) => builder.header(CONTENT_TYPE, "application/octet-stream").body(Full::new(Bytes::from(body))),
         None => builder.body(Full::new(Bytes::new())),

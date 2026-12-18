@@ -7,7 +7,7 @@ use avalanche_server::{ServerOptions, ServerThread};
 use ssx_net_join::{JoinFailure, JoinParams, join_showing};
 use ssx_net_proto::join::{CHALLENGE_SIZE, HeldAsk, JoinAnswer, JoinContent, JoinRequest, RefusalCode};
 use ssx_net_proto::keys::{PlayerSecret, ReplySecret, ServerKey};
-use ssx_net_proto::{API_LEVEL, BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{API_LEVEL, PROTOCOL_VERSION, build_id};
 use zeroize::Zeroizing;
 
 use crate::common::{Player, get, post, temp_dir};
@@ -85,7 +85,7 @@ fn join_by_hand(server: SocketAddr, key: &ServerKey, local: IpAddr, name: &str) 
         player: player.public(),
         server_addr: server,
         name: name.into(),
-        build: BUILD_ID.into(),
+        build: build_id().into(),
         password: Zeroizing::new(Vec::new()),
         content: content(server, local),
     };

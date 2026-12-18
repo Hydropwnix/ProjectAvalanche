@@ -404,6 +404,26 @@
     {
       "state": "AvaHub",
       "transition": {
+        "event": "ava_name_settings_newer",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_name_settings_newer"]]
+        ]
+      }
+    },
+    {
+      "state": "AvaHub",
+      "transition": {
+        "event": "ava_name_settings_newer_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_name_settings_newer"]]
+        ]
+      }
+    },
+    {
+      "state": "AvaHub",
+      "transition": {
         "event": "ava_name_settings_broken",
         "targets": [],
         "actions": [

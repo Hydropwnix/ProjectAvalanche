@@ -191,6 +191,32 @@ pub fn scene_target(
     }
 }
 
+pub fn props_target(
+    live: Res<LiveSession>,
+    roster: Res<ClientRoster>,
+    rounds: Res<super::round::Rounds>,
+    (clock, timeline): (Res<ssx_net::ServerClock>, Res<ssx_net::lightyear::prelude::LocalTimeline>),
+    mut target: ResMut<crate::world_props::PropsTarget>,
+) {
+    let view = if live.ending() { None } else { roster.props.as_ref() };
+    let time = rounds.step_clock(&clock, &timeline);
+    let feed = target.network.get_or_insert_with(Default::default);
+    if feed.view.as_ref() != view {
+        feed.view = view.cloned();
+    }
+    feed.time = time;
+}
+
+pub fn props_end(live: Option<Res<LiveSession>>, mut target: ResMut<crate::world_props::PropsTarget>) {
+    if live.is_some() {
+        if !target.reserve_network {
+            target.reserve_network = true;
+        }
+    } else if target.network.is_some() || target.reserve_network {
+        (target.network, target.reserve_network) = (None, false);
+    }
+}
+
 pub fn hold_frozen(
     said: Res<ServerSaid>,
     live: Res<LiveSession>,

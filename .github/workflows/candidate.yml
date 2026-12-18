@@ -1,0 +1,150 @@
+name: release candidate
+
+# A build that lies in the builds repository as a draft becomes a candidate: its files for the launchers are published,
+# and a pre-release v<version>-rc.<n> on the snapshot's commit gets the files for people. Started by hand on the release
+# branch. The pointer that brings it to the candidate channel is signed on the maintainer's computer afterwards
+# (Engine/apps/avalanche-publish/ci/to-sign.sh).
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: The build's number
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builds
+  cancel-in-progress: false
+
+jobs:
+  files:
+    name: The files for people
+    if: vars.BUILDS_REPOSITORY != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.snapshot.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The snapshot and its run
+        id: snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+        run: Engine/apps/avalanche-publish/ci/snapshot.sh "$BUILD"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: packages
+          pattern: ProjectAvalanche-*
+          run-id: ${{ steps.snapshot.outputs.run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: storage
+          path: storage
+          run-id: ${{ steps.snapshot.outputs.run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: publisher
+          path: program
+          run-id: ${{ steps.snapshot.outputs.run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - name: The archives
+        env:
+          PUBLISH: program/avalanche-publish
+        run: |
+          chmod +x "$PUBLISH"
+          Engine/apps/avalanche-publish/ci/people.sh packages storage people
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: people
+          path: people
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: storage
+          path: storage
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: publisher
+          path: program
+          if-no-files-found: error
+
+  attest:
+    name: Attestation of the archives
+    needs: [files]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: people
+          path: people
+          digest-mismatch: error
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: people/SHA256SUMS
+
+  candidate:
+    name: The candidate
+    needs: [files, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # (the app's key is in this environment, which only the trunk and the release branches may use)
+    environment: builds
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.BUILDS_REPOSITORY }}
+          path: builds
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: run
+          digest-mismatch: error
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: app
+        with:
+          client-id: ${{ vars.BUILDS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUILDS_APP_KEY }}
+          owner: ${{ vars.BUILDS_OWNER }}
+          repositories: ${{ vars.BUILDS_NAME }}
+          permission-contents: write
+      - name: The candidate
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          BUILDS_REPOSITORY: ${{ vars.BUILDS_REPOSITORY }}
+          GH_TOKEN: ${{ github.token }}
+          BUILDS_TOKEN: ${{ steps.app.outputs.token }}
+          COMMIT: ${{ needs.files.outputs.commit }}
+          PUBLISH: run/publisher/avalanche-publish
+          RECORD: builds
+        run: |
+          chmod +x "$PUBLISH"
+          Engine/apps/avalanche-publish/ci/candidate.sh run/people run/storage

@@ -81,7 +81,19 @@ fn fetch(url: &str, not_found: &str) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
+pub fn setup_of(current: &Version) -> Result<Release, String> {
+    let missing = format!("GitHub has no release v{current}");
+    let body = fetch(&tag_url(current), &missing)?;
+    read_release_of(&body, Want::Same(current), SETUP_ASSET)?.ok_or(missing)
+}
+
+pub const SETUP_ASSET: &str = "ProjectAvalanche-windows-x64-setup.exe";
+
 fn read_release(body: &[u8], want: Want<'_>) -> Result<Option<Release>, String> {
+    read_release_of(body, want, asset_name())
+}
+
+fn read_release_of(body: &[u8], want: Want<'_>, name: &str) -> Result<Option<Release>, String> {
     if body.len() as u64 > MAX_API_BYTES {
         return Err("GitHub's answer is larger than a release should be".into());
     }
@@ -101,7 +113,6 @@ fn read_release(body: &[u8], want: Want<'_>) -> Result<Option<Release>, String> 
         }
         _ => {}
     }
-    let name = asset_name();
     let asset = api
         .assets
         .iter()
@@ -124,13 +135,8 @@ fn read_release(body: &[u8], want: Want<'_>) -> Result<Option<Release>, String> 
 }
 
 pub(crate) fn agent(global: Duration, connect: Duration, redirects: u32) -> Result<Agent, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let roots = system_roots();
-    if roots.is_empty() {
-        return Err("no trusted certificates were found on this system".into());
-    }
-    let tls = TlsConfig::builder().root_certs(RootCerts::Specific(roots)).build();
-    let user_agent = format!("ProjectAvalanche-Launcher/{}", env!("CARGO_PKG_VERSION"));
+    let tls = tls()?;
+    let user_agent = user_agent();
     Ok(Agent::config_builder()
         .timeout_global(Some(global))
         .timeout_connect(Some(connect))
@@ -142,6 +148,19 @@ pub(crate) fn agent(global: Duration, connect: Duration, redirects: u32) -> Resu
         .tls_config(tls)
         .build()
         .into())
+}
+
+pub(crate) fn tls() -> Result<TlsConfig, String> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let roots = system_roots();
+    if roots.is_empty() {
+        return Err("no trusted certificates were found on this system".into());
+    }
+    Ok(TlsConfig::builder().root_certs(RootCerts::Specific(roots)).build())
+}
+
+pub(crate) fn user_agent() -> String {
+    format!("ProjectAvalanche-Launcher/{}", ssx_core::build::shown())
 }
 
 // PORT(choice): 20 s, the website's own limit for the index (`index.ts` `TIMEOUT`), and 10 s to connect as for
@@ -279,6 +298,18 @@ mod tests {
         })
         .to_string()
         .into_bytes()
+    }
+
+    #[test]
+    fn setup_comes_from_this_versions_own_release() {
+        let current = Version::parse("0.5.0").unwrap();
+        let tag = "v0.5.0";
+        let with_setup = String::from_utf8(answer(tag, false)).unwrap().replace(asset_name(), SETUP_ASSET);
+        let setup = read_release_of(with_setup.as_bytes(), Want::Same(&current), SETUP_ASSET).unwrap().unwrap();
+        assert_eq!((setup.asset.name.as_str(), setup.asset.sha256), (SETUP_ASSET, [0xab; 32]));
+        assert!(setup.asset.url.ends_with(&format!("/releases/download/{tag}/{SETUP_ASSET}")));
+        assert!(read_release_of(&answer(tag, false), Want::Same(&current), SETUP_ASSET).is_err(), "only the archive");
+        assert!(read_release(with_setup.as_bytes(), Want::Same(&current)).is_err(), "only Setup");
     }
 
     #[test]
