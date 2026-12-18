@@ -128,9 +128,14 @@ pub(super) fn spawn(
                 continue;
             }
         };
+        let mesh = crate::render::uploads::add_mesh(uploads.as_deref_mut(), meshes, mesh);
+        if spawned == 0 {
+            let warm = (NotShadowCaster, NotShadowReceiver, crate::render::warm_up::draw());
+            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), warm));
+        }
         commands.spawn((
             Name::new(format!("{} group {g}", proxy.name)),
-            Mesh3d(crate::render::uploads::add_mesh(uploads.as_deref_mut(), meshes, mesh)),
+            Mesh3d(mesh),
             MeshMaterial3d(material.clone()),
             Transform::IDENTITY,
             NotShadowCaster,

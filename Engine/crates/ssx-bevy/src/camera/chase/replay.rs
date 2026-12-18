@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use ssx_physics::collision::{CollisionWorld, Hit};
 
 use super::collision::sweep_hits;
-use super::{CAMERA_TYPE_NORMAL, Chase, Snapshot, StepContext, camera_node};
+use super::{CAMERA_TYPE_NORMAL, Chase, MetaState, Snapshot, StepContext, camera_node};
 use crate::camera::graph::{CameraPresets, Inputs, TutorialInputs};
 use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 
@@ -46,6 +46,7 @@ impl RecordedRider {
             back_press: self.back_press,
             tutorial: TutorialInputs::defaults(Quat::IDENTITY, &CameraPresets::DISC),
             presets: CameraPresets::DISC,
+            qol: Default::default(),
         }
     }
 }
@@ -74,7 +75,7 @@ impl ReplayCamera {
         let view =
             Snapshot { position: view.position, rotation: view.rotation, fov_deg: view.fov_deg, near: view.near };
         let ty = if camera_node(camera_type).is_some() { camera_type } else { CAMERA_TYPE_NORMAL };
-        let chase = Chase::without_nis(ctx, level_start, ty, &first.inputs(), view, 0.0, None);
+        let chase = Chase::without_nis(ctx, level_start, &MetaState::typed(ty), &first.inputs(), view, 0.0, None);
         Self { chase }
     }
 

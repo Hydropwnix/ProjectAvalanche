@@ -2,6 +2,10 @@ use bevy::prelude::*;
 use ssx_ui::game::input::KEYBOARD_DEVICE;
 use ssx_ui::game::input::reader::{self as r, BUTTONS, ButtonFrame, DEVICES, DeviceFrame};
 
+use super::pads::KeyboardStart;
+use crate::ride::Ride;
+use crate::shell::game_level::LevelGame;
+
 const STICK_REST: f32 = 0.28;
 const TRIGGER_PRESS: f32 = 0.5;
 
@@ -12,10 +16,46 @@ struct DeviceMask {
     triggers: [bool; 2],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    #[default]
+    Menus,
+    Loading,
+    Ride,
+    Pause,
+    Results,
+}
+
+impl Place {
+    fn name(self) -> &'static str {
+        match self {
+            Place::Menus => "the menus",
+            Place::Loading => "a level's loading",
+            Place::Ride => "a ride",
+            Place::Pause => "the pause menu",
+            Place::Results => "the results",
+        }
+    }
+}
+
+pub(super) fn place(ui: &ssx_ui::game::GameUi, level: Option<&LevelGame>) -> Place {
+    use ssx_ui::game::fe::screens::id;
+    let fe = ui.fe.as_ref();
+    match level {
+        _ if fe.is_some_and(|f| f.screen == id::LOADING) => Place::Loading,
+        None => Place::Menus,
+        Some(l) if !l.is_up() => Place::Loading,
+        Some(l) if !l.takes_input() => Place::Results,
+        Some(_) if fe.is_some_and(|f| f.game_pause.paused || f.screen != id::HUD) => Place::Pause,
+        Some(_) => Place::Ride,
+    }
+}
+
 #[derive(Resource, Debug, Default)]
 pub struct MenuCapture {
     wanted: bool,
     released: u32,
+    place: Place,
     open: bool,
     held: bool,
     masks: [DeviceMask; DEVICES],
@@ -35,6 +75,10 @@ impl MenuCapture {
         self.open
     }
 
+    pub fn placements_open(&self) -> bool {
+        self.open && !self.held && !self.in_ride()
+    }
+
     pub fn held(&self) -> bool {
         self.held
     }
@@ -48,9 +92,17 @@ impl MenuCapture {
         self.held = false;
     }
 
-    pub fn frame(&mut self, way_out: Option<&str>, shut: Option<&str>) {
+    pub fn in_ride(&self) -> bool {
+        matches!(self.place, Place::Ride | Place::Pause)
+    }
+
+    pub fn frame(&mut self, way_out: Option<&str>, shut: Option<&str>, place: Place) {
         if let Some(why) = way_out {
             self.release(why);
+        }
+        let was = std::mem::replace(&mut self.place, place);
+        if was != place {
+            self.release(&format!("from {} to {}", was.name(), place.name()));
         }
         if let Some(why) = shut
             && self.wanted
@@ -65,12 +117,13 @@ impl MenuCapture {
         self.held = held;
     }
 
-    pub fn device_frame(&mut self, device: usize, mut f: DeviceFrame) -> DeviceFrame {
-        let keyboard = device == usize::from(KEYBOARD_DEVICE);
+    pub fn device_frame(&mut self, device: usize, mut f: DeviceFrame, start: KeyboardStart) -> DeviceFrame {
+        let menu_start = device == usize::from(KEYBOARD_DEVICE) && start == KeyboardStart::Menus;
         let held = self.held;
         let Some(m) = self.masks.get_mut(device) else { return f };
         for (s, (kept, b)) in m.buttons.iter_mut().zip(f.buttons.iter_mut()).enumerate() {
-            if s == r::START && !keyboard {
+            if s == r::START && !menu_start {
+                *kept = false;
                 continue;
             }
             *kept |= held;
@@ -134,9 +187,22 @@ impl MenuCapture {
     }
 }
 
-// PORT(choice): a package may hold the menu keys in a ride and on the pause menu too, so its menu opens anywhere; Escape
-// or a pad's Start takes them back there as in the menus, and the screens below still shut it. The console had no
-// packages.
+pub(super) fn hold_ride(
+    capture: Res<MenuCapture>,
+    ride: Option<ResMut<Ride>>,
+    (keys, pads): (Res<ButtonInput<KeyCode>>, Query<(Entity, &Gamepad)>),
+) {
+    if let Some(mut ride) = ride
+        && ride.menu_keys_held() != capture.held()
+    {
+        ride.hold_for_menu_keys(capture.held(), &keys, pads.iter());
+    }
+}
+
+// PORT(choice): a package may hold the menu keys on the front end's screens, in a ride, on the pause menu and on the
+// results, so its menu opens anywhere (`captureMenuKeys`; a server's resource not in a ride or on the pause menu), and
+// never over a screen the player must be able to leave or to answer: the packages' Mods screens (where a package is
+// switched off), a popup, a tutorial hint, the chat, a text field, the system UI, a movie. The console had no packages.
 pub(super) fn shut(ui: &ssx_ui::game::GameUi, movie: bool) -> Option<&'static str> {
     let fe = ui.fe.as_ref();
     if ui.mod_menu_active() {
@@ -145,6 +211,8 @@ pub(super) fn shut(ui: &ssx_ui::game::GameUi, movie: bool) -> Option<&'static st
         Some("a popup is up")
     } else if ui.hud.hint.takes_input() {
         Some("a tutorial hint is up")
+    } else if ui.chat_held() {
+        Some("the chat is up")
     } else if ui.text_focused() {
         Some("a text field has the keyboard")
     } else if fe.is_some_and(|f| f.pads.system_ui) {

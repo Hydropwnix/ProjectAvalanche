@@ -327,6 +327,26 @@ struct GotoPlace {
     frame: u16,
 }
 
+// PORT(choice): a HUD part's placement is applied where it is drawn and where the pointer hits it, never to its clips'
+// own properties, so the movies' scripts read the places, sizes and alphas they set (`_x`, `localToGlobal`,
+// `getBounds`); the console's HUD has fixed places and sizes and no opacity setting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudPlaced {
+    pub offset: [f32; 2],
+    pub alpha: f32,
+    pub scale: f32,
+    pub pivot: [f32; 2],
+    pub example: bool,
+}
+
+impl HudPlaced {
+    pub fn matrix(&self) -> Mat2d {
+        let [px, py] = self.pivot.map(|v| v * 20.0);
+        let [dx, dy] = self.offset.map(|v| v * 20.0);
+        Mat2d::translate(px + dx, py + dy).mul(&Mat2d::scale(self.scale, self.scale)).mul(&Mat2d::translate(-px, -py))
+    }
+}
+
 pub struct Player {
     slots: Vec<Slot>,
     free: Vec<u32>,
@@ -340,6 +360,8 @@ pub struct Player {
     pub script_events: bool,
     pub no_invisible_advance: bool,
     pub hud_extra: f64,
+    pub hud_placements: HashMap<InstanceId, HudPlaced>,
+    pub on_top: Vec<InstanceId>,
     live: usize,
     pub peak_instances: usize,
     pub peak_nesting: usize,
@@ -376,6 +398,8 @@ impl Player {
             script_events: false,
             no_invisible_advance: false,
             hud_extra: 0.0,
+            hud_placements: HashMap::new(),
+            on_top: Vec::new(),
             live: 0,
             peak_instances: 0,
             peak_nesting: 0,

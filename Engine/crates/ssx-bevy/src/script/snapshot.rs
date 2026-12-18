@@ -183,10 +183,11 @@ pub(super) fn keys(
     (ui, capture): (Res<GameUiRes>, Option<Res<crate::shell::game_mode::MenuCapture>>),
 ) {
     use heard::KeyState;
+    let (held_back, released) = capture.map_or((false, 0), |c| (c.held(), c.released()));
     let state = |held, pressed, released| KeyState { held, pressed, released };
     let fe = ui.fe.as_ref();
     let deaf = ui.text_focused() || fe.is_some_and(|f| f.pads.system_ui);
-    let riding = level.is_some_and(|l| l.takes_input()) && !fe.is_some_and(|f| f.game_pause.paused);
+    let riding = level.is_some_and(|l| l.takes_input()) && !fe.is_some_and(|f| f.game_pause.paused) && !held_back;
     let mut now = Vec::new();
     for &(code, name) in KEYS.iter().chain(heard::LEVEL2_KEYBOARD) {
         now.push((name, state(keys.pressed(code), keys.just_pressed(code), keys.just_released(code))));
@@ -209,7 +210,6 @@ pub(super) fn keys(
         }
     }
     let inbox = &mut *inbox;
-    let riding = riding && !capture.is_some_and(|c| c.held());
     inbox.riding = riding;
     now.extend(inbox.heard.sticks(&sticks));
     let (queue, dropped) = (&mut inbox.keys, &mut inbox.dropped);
@@ -218,7 +218,7 @@ pub(super) fn keys(
             *dropped += 1;
             return false;
         }
-        queue.push_back(KeyEvent { key, down });
+        queue.push_back(KeyEvent { key, down, released });
         true
     };
     inbox.heard.step(&now, deaf, riding, &mut push);

@@ -225,7 +225,7 @@ fn agent() -> ureq::Agent {
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(ssx_net_proto::BUILD_ID)
+        .user_agent(ssx_net_proto::build_id())
         .build()
         .into()
 }

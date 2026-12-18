@@ -16,7 +16,9 @@ use crate::shell::live::LiveSession;
 // no Discord.
 pub const APPLICATION_ID: &str = "1571572936433995906";
 pub const LARGE_IMAGE: &str = "logo";
-pub const LARGE_TEXT: &str = concat!("Project Avalanche ", env!("CARGO_PKG_VERSION"));
+pub fn large_text() -> String {
+    format!("Project Avalanche {}", ssx_core::build::shown())
+}
 pub const BUTTONS: [(&str, &str); 2] = [
     ("Get Project Avalanche", "https://github.com/MnkyArts/ProjectAvalanche/releases"),
     ("Join the Discord", "https://discord.com/invite/XrFGQEfwdJ"),
@@ -98,7 +100,7 @@ fn activity(lines: &Lines, start: Option<u64>) -> Activity {
     a.state = lines.state.as_deref().and_then(Text::new);
     a.start = start;
     a.large_image = AssetKey::new(LARGE_IMAGE);
-    a.large_text = Text::new(LARGE_TEXT);
+    a.large_text = Text::new(&large_text());
     for b in BUTTONS.into_iter().filter_map(|(label, url)| Button::new(label, url)) {
         a.push_button(b);
     }

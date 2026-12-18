@@ -9,7 +9,7 @@ fn info() -> ServerInfo {
         description: "Freeride on Vorassay, all welcome. Zoë's server €".into(),
         protocol_version: crate::PROTOCOL_VERSION,
         api_level: crate::API_LEVEL,
-        build: crate::BUILD_ID.into(),
+        build: crate::build_id().into(),
         players: 3,
         max_players: 16,
         password: false,

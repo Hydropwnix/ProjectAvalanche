@@ -100,6 +100,7 @@ pub(super) struct Actions {
     heard: Heard,
     active: BTreeSet<&'static str>,
     held: BTreeMap<(String, String), u32>,
+    released: u32,
     events: VecDeque<ActionEvent>,
     dropped: u64,
 }
@@ -107,15 +108,17 @@ pub(super) struct Actions {
 // PORT(choice): a package's actions are read while the ride reads its controls — a level's ride up and not held (the
 // shell's hold, the pause, a session's held pads or chat), the HUD the screen with no system UI over it, no text field
 // focused — and (round modmenukeys1) while the game's screens are up with no way out, exactly when a package may hold
-// the menu keys (`MenuCapture::open`: no Mods screens, popup, tutorial hint, text field, system UI or movie); beside
-// the game's own reading (an action never takes a press from the ride or the screens), and an input held through the
-// gate's opening or a change between the two counts from its next press, as the pause menu's lock on A. The console had
-// no packages.
+// the menu keys (`MenuCapture::open`: no Mods screens, popup, tutorial hint, chat, text field, system UI or movie);
+// beside the game's own reading (an action never takes a press from the ride or the screens; a ride whose keys a
+// package holds goes on counting as the ride, so an action held down to open a menu has its release when it is let go),
+// and an input held through the gate's opening or a change between the two counts from its next press, as the pause
+// menu's lock on A. The console had no packages.
 pub(super) struct Gate {
     pub riding: bool,
     pub hud: bool,
     pub typing: bool,
     pub menus: bool,
+    pub released: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,8 +143,8 @@ impl Gate {
     }
 }
 
-fn engages(heard: Heard, input: Input) -> bool {
-    heard == Heard::Menus && input != Input::Pad(GamepadButton::Start)
+fn engages(input: Input) -> bool {
+    input != Input::Pad(GamepadButton::Start)
 }
 
 impl Actions {
@@ -341,7 +344,7 @@ impl Actions {
 
     fn release_all(&mut self) {
         for ((package, action), _) in std::mem::take(&mut self.held) {
-            self.push(ActionEvent { package, action, down: false, engages: false });
+            self.push(ActionEvent { package, action, down: false, engages: false, released: self.released });
         }
         self.active.clear();
     }
@@ -359,6 +362,7 @@ impl Actions {
 
     pub(super) fn frame(&mut self, gate: &Gate, keys: &ButtonInput<KeyCode>, pads: &[&Gamepad]) {
         let heard = gate.heard();
+        self.released = gate.released;
         if heard != self.heard {
             self.release_all();
             self.heard = heard;
@@ -381,7 +385,8 @@ impl Actions {
                 let n = self.held.entry(a.clone()).or_default();
                 *n += 1;
                 if *n == 1 {
-                    self.push(ActionEvent { package: a.0, action: a.1, down: true, engages: engages(heard, i) });
+                    let (package, action, released) = (a.0, a.1, self.released);
+                    self.push(ActionEvent { package, action, down: true, engages: engages(i), released });
                 }
             }
         }
@@ -398,7 +403,8 @@ impl Actions {
                 *n = n.saturating_sub(1);
                 if *n == 0 {
                     self.held.remove(&a);
-                    self.push(ActionEvent { package: a.0, action: a.1, down: false, engages: false });
+                    let (package, action, released) = (a.0, a.1, self.released);
+                    self.push(ActionEvent { package, action, down: false, engages: false, released });
                 }
             }
         }

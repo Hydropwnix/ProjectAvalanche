@@ -41,6 +41,26 @@ pub fn frame_now(
     Instant::now()
 }
 
+/// Project Avalanche patch (`Engine/vendor/PATCHES.md`, T29): how long after the instant the app's `Time<Real>` was
+/// last updated to the frame's network systems run (`frame_now` minus that instant). A timeline advanced by
+/// `Time<Real>`'s delta stands at that instant, but the frame's packets are read later: after the thread was not
+/// scheduled, or (with a pipelined renderer, whose last frame's end is the instant `Time<Real>` takes) after a stall
+/// between that frame's end and this frame's receive. Zero when the app's owner drives the clock (`frame_now` is
+/// `Time<Real>`'s instant then), before the first update, and with the `test_utils` mock clock (without `not_mock`),
+/// whose instants are not `Time<Real>`'s.
+pub fn since_frame_update(
+    strategy: Option<&bevy_time::TimeUpdateStrategy>,
+    real: &bevy_time::Time<bevy_time::Real>,
+) -> Duration {
+    #[cfg(any(not(feature = "test_utils"), feature = "not_mock"))]
+    if let Some(updated) = real.last_update() {
+        return frame_now(strategy, real).saturating_duration_since(updated);
+    }
+    #[cfg(all(feature = "test_utils", not(feature = "not_mock")))]
+    let _ = (strategy, real);
+    Duration::ZERO
+}
+
 // TODO: maybe let the user choose between u8 or u16 for quantization?
 // quantization error for u8 is about 0.2%, for u16 is 0.0008%
 /// Overstep fraction towards the next tick
@@ -610,6 +630,32 @@ mod tests {
         assert_eq!(frame_now(Some(&step), &real), at);
         for wall in [frame_now(Some(&TimeUpdateStrategy::Automatic), &real), frame_now(None, &real)] {
             assert!(wall >= start && wall < at, "the wall clock's now, not the frame's instant an hour ahead");
+        }
+    }
+
+    /// Project Avalanche patch (T29): a driven clock's frames read their packets at its instant; the wall clock's at
+    /// its now, however long after `Time<Real>`'s instant that is.
+    #[test]
+    #[cfg(any(not(feature = "test_utils"), feature = "not_mock"))]
+    fn since_frame_update_is_the_wall_clocks_lag_behind_the_frames_instant() {
+        use bevy_time::{Real, Time, TimeUpdateStrategy};
+        let start = Instant::now();
+        let mut real = Time::<Real>::new(start);
+        // never updated: nothing to measure from
+        assert_eq!(since_frame_update(None, &real), Duration::ZERO);
+        // a driven clock: its instant is the frame's
+        let ahead = start + Duration::from_secs(3600);
+        real.update_with_instant(ahead);
+        assert_eq!(since_frame_update(Some(&TimeUpdateStrategy::ManualInstant(ahead)), &real), Duration::ZERO);
+        let step = TimeUpdateStrategy::ManualDuration(Duration::from_millis(16));
+        assert_eq!(since_frame_update(Some(&step), &real), Duration::ZERO);
+        // the wall clock: an instant ahead of now saturates to zero; one from 2 s ago measures at least 2 s
+        assert_eq!(since_frame_update(Some(&TimeUpdateStrategy::Automatic), &real), Duration::ZERO);
+        let mut stalled = Time::<Real>::new(start);
+        stalled.update_with_instant(Instant::now() - Duration::from_secs(2));
+        let automatic = since_frame_update(Some(&TimeUpdateStrategy::Automatic), &stalled);
+        for since in [automatic, since_frame_update(None, &stalled)] {
+            assert!(since >= Duration::from_secs(2) && since < Duration::from_secs(3600), "{since:?}");
         }
     }
 

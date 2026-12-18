@@ -3,10 +3,15 @@ use core::time::Duration;
 use ssx_gameplay::round::CycleRules;
 use ssx_net::harness::{Io, Peers, round};
 use ssx_net::lightyear::prelude::Disconnect;
+use std::sync::Arc;
+
+use ssx_gameplay::instance::props::PropShape;
 use ssx_net::server::{
-    InstanceSetup, Instances, SceneCommand, ServerStats, WorldCommand, WorldEvent, WorldInbox, WorldLog, WorldOrder,
+    InstanceSetup, Instances, PropCommand, SceneCommand, ServerStats, WorldCommand, WorldEvent, WorldInbox, WorldLog,
+    WorldOrder,
 };
 use ssx_net::{ClientRoster, SaidOrder, ServerSaid};
+use ssx_net_proto::props::PropTransform;
 use ssx_net_proto::scene::{SceneField, SceneValue};
 use ssx_net_proto::{
     Answer, ClientControl, Followed, GhostStyle, InstanceSpec, InstanceState, Mode, Ordered, Placement, Rewinds,
@@ -277,4 +282,105 @@ fn an_instance_made_takes_a_moved_player_and_its_packages_stop_takes_it_down() {
         "{resolved:?}"
     );
     assert!(resolved.iter().all(|e| e.text.contains("the player left before its client answered")), "{resolved:?}");
+}
+
+fn unit_box() -> Arc<PropShape> {
+    let v = glam::Vec3::new;
+    let c = [v(0., 0., 0.), v(1., 0., 0.), v(1., 1., 0.), v(0., 1., 0.)];
+    let t = [v(0., 0., 1.), v(1., 0., 1.), v(1., 1., 1.), v(0., 1., 1.)];
+    let quad = |a, b, c, d| [[a, b, c], [a, c, d]];
+    let quads = [
+        quad(c[0], c[3], c[2], c[1]),
+        quad(t[0], t[1], t[2], t[3]),
+        quad(c[0], c[1], t[1], t[0]),
+        quad(c[1], c[2], t[2], t[1]),
+        quad(c[2], c[3], t[3], t[2]),
+        quad(c[3], c[0], t[0], t[3]),
+    ];
+    let tris: Vec<_> = quads.into_iter().flatten().collect();
+    Arc::new(PropShape::new(&tris).expect("a box"))
+}
+
+fn at(x: f32) -> PropTransform {
+    PropTransform { position: [x, 0.0, 0.0], rotation: [0.0, 0.0, 0.0, 1.0], scale: 2.0 }
+}
+
+fn tick_of(e: &WorldEvent) -> u32 {
+    e.text.rsplit("from tick ").next().and_then(|t| t.parse().ok()).expect("a tick")
+}
+
+#[test]
+fn props_are_placed_ahead_and_replicate_and_a_packages_stop_removes_them() {
+    let mut peers = freeride();
+    let create = |key, x| WorldCommand::Prop {
+        instance: 1,
+        key,
+        change: PropCommand::Create { object: "ssx:object/box".into(), shape: unit_box(), transform: at(x) },
+    };
+    let events = order(
+        &mut peers,
+        vec![
+            create(11, 10.0),
+            create(11, 20.0),
+            WorldCommand::Prop {
+                instance: 3,
+                key: 12,
+                change: PropCommand::Create { object: "ssx:object/box".into(), shape: unit_box(), transform: at(0.0) },
+            },
+            create(13, 30.0),
+            WorldCommand::Prop { instance: 1, key: 14, change: PropCommand::Remove },
+        ],
+    );
+    let got = outcome(&events);
+    println!("{got:#?}");
+    assert_eq!(
+        got.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(),
+        [
+            ("createProp", false),
+            ("createProp", true),
+            ("createProp", true),
+            ("createProp", false),
+            ("removeProp", true)
+        ]
+    );
+    assert!(got[1].2.contains("placed already"), "{}", got[1].2);
+    assert!(got[2].2.contains("instance 3"), "{}", got[2].2);
+    assert!(events.iter().all(|e| e.settles), "a prop order settles with the server's outcome");
+    assert_eq!(events.iter().map(|e| e.prop).collect::<Vec<_>>(), [Some(11), Some(11), Some(12), Some(13), Some(14)]);
+    let from = tick_of(&events[0]);
+    assert!(from > 0, "placed from a tick ahead");
+    let placed = |p: &mut Peers| (0..2).all(|c| roster(p, c).props.as_ref().is_some_and(|v| v.spans().len() == 2));
+    assert!(peers.steps_for(Duration::from_secs(5), placed), "the props reach the riders");
+    let view = roster(&peers, 0).props.clone().expect("the view");
+    assert_eq!(view.objects(), ["ssx:object/box"]);
+    assert!(view.spans().iter().all(|s| s.from == from && s.until.is_none()), "{view:?}");
+    assert_eq!(view.spans()[0].transform, at(10.0));
+    let events = order(
+        &mut peers,
+        vec![
+            WorldCommand::Prop { instance: 1, key: 11, change: PropCommand::Move { transform: at(15.0) } },
+            WorldCommand::Prop { instance: 1, key: 13, change: PropCommand::Remove },
+        ],
+    );
+    assert_eq!(
+        outcome(&events).iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(),
+        [("moveProp", false), ("removeProp", false)]
+    );
+    let (moved, removed) = (tick_of(&events[0]), tick_of(&events[1]));
+    assert!(moved > from && removed >= moved, "orders take effect in their order: {from} {moved} {removed}");
+    let changed = |p: &mut Peers| roster(p, 1).props.as_ref().is_some_and(|v| v.spans().len() == 3);
+    assert!(peers.steps_for(Duration::from_secs(5), changed), "the move and the removal reach the riders");
+    let view = roster(&peers, 1).props.clone().expect("the view");
+    let spans: Vec<_> = view.spans().iter().map(|s| (s.transform.position[0], s.from, s.until)).collect();
+    assert_eq!(spans, [(10.0, from, Some(moved)), (15.0, moved, None), (30.0, from, Some(removed))]);
+    peers.add_client(3).expect("client 2");
+    let late = |p: &mut Peers| p.connected(2) && roster(p, 2).props.as_ref().is_some_and(|v| !v.is_empty());
+    assert!(peers.steps_for(Duration::from_secs(10), late), "the late joiner gets the props");
+    let live = |v: &ssx_net_proto::props::PropsView| v.spans().iter().filter(|s| s.until.is_none()).count();
+    assert_eq!(roster(&peers, 2).props.as_ref().map(live), Some(1));
+    let events = order(&mut peers, vec![WorldCommand::Withdraw]);
+    assert_eq!(outcome(&events).iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), [("the package's stop", false)]);
+    let gone = |p: &mut Peers| (0..3).all(|c| roster(p, c).props.as_ref().is_some_and(|v| live(v) == 0));
+    assert!(peers.steps_for(Duration::from_secs(5), gone), "the props are removed");
+    assert_eq!(stats(&peers).props_view_failed, 0);
 }

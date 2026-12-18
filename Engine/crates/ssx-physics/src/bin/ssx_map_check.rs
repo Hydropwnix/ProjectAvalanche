@@ -156,6 +156,7 @@ fn deaths_message(d: &StartDeaths, spawn: &str) -> String {
 }
 
 fn main() -> ExitCode {
+    ssx_core::program_build!();
     let a = match args() {
         Ok(a) => a,
         Err(e) => {

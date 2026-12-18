@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
+ssx-update = { workspace = true, features = ["testkit"] }
+rcgen.workspace = true
 
 [dependencies]
 ssx-assets = { path = "../../crates/ssx-assets", default-features = false, features = ["pipeline", "shader"] }
@@ -23,7 +25,7 @@ image = { workspace = true, features = ["webp"] }
 base64.workspace = true
 pulldown-cmark = { version = "0.13.5", default-features = false }
 url.workspace = true
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 ssx-core.workspace = true
 anyhow.workspace = true
 eframe.workspace = true
@@ -36,6 +38,9 @@ serde_json.workspace = true
 png.workspace = true
 toml.workspace = true
 
+ssx-update.workspace = true
+ssx-install.workspace = true
+
 ureq = { workspace = true, features = ["rustls-no-provider"] }
 rustls.workspace = true
 rustls-native-certs.workspace = true
@@ -43,6 +48,9 @@ sha2.workspace = true
 semver.workspace = true
 tar.workspace = true
 flate2.workspace = true
+
+[build-dependencies]
+ssx-winres.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = [

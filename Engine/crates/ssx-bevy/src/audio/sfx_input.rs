@@ -114,7 +114,7 @@ pub fn ground_material(
     objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
 ) -> i32 {
     let Some(c) = s.contact.as_ref() else { return 0 };
-    let Some(a) = world.collision.entity(c.entity).and_then(|e| e.audio.as_ref()) else { return 0 };
+    let Some(a) = world.collision.entity(c.entity).and_then(|e| e.audio) else { return 0 };
     objects.get(&a.type_name, &a.sub_type).map_or(0, |m| m.board)
 }
 
@@ -230,6 +230,7 @@ pub fn ride_audio(s: &RiderState, rewind: Option<&RewindStep>, ev: FrameEvents, 
     }
     t.dead_by_death_plane = s.death.dead_by_death_plane;
     let sv = &s.survival;
+    let walking = s.walking();
     RideAudio {
         grounded: s.close.is_very_close && s.contact.is_some(),
         wingsuit: s.wingsuit.signal,
@@ -244,9 +245,9 @@ pub fn ride_audio(s: &RiderState, rewind: Option<&RewindStep>, ev: FrameEvents, 
         ice_axe: s.ice_axe.frame.active,
         ice_axe_blend: s.ice_axe.blend_weight,
         big_landing: s.score.is_big_landing,
-        speed: s.player_speed,
+        speed: if walking { 0.0 } else { s.player_speed },
         board_velocity_angle: s.board_velocity_angle,
-        spray: s.spray.carving.length(),
+        spray: if walking { 0.0 } else { s.spray.carving.length() },
         lean: s.kin.lean_norm,
         nose_tail: s.nose_tail,
         weights,
@@ -499,7 +500,7 @@ impl BoarderTrack {
         let mut out = Vec::new();
         if self.race_flag(e.race_start, e.event.results, death_timer_end) {
             let v = s.impact.impact_velocity;
-            let entity = world.collision.entity(s.collision_entity).and_then(|x| x.audio.as_ref());
+            let entity = world.collision.entity(s.collision_entity).and_then(|x| x.audio);
             out.push(CollisionMsg {
                 impact: v.length(),
                 side: impact_side(v.to_array(), s.board_particle.enabled),
