@@ -42,8 +42,9 @@ pub(super) struct Promotion {
 }
 
 impl Promotion {
-    pub(super) fn start(scheduling: Scheduling) -> Self {
-        let audio = scheduling == Scheduling::Audio;
+    pub(super) fn start(_scheduling: Scheduling) -> Self {
+        #[cfg(any(target_os = "linux", windows))]
+        let audio = _scheduling == Scheduling::Audio;
         Self {
             #[cfg(target_os = "linux")]
             grant: audio.then(linux::promote).flatten(),
