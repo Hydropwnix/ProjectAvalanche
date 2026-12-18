@@ -4,6 +4,8 @@ mod camera;
 mod frame;
 mod math;
 
+use camera::{ScreenDisc, stage_point};
+
 pub use math::*;
 
 pub fn level_of_screen(screen: u16) -> Option<u32> {
@@ -94,9 +96,7 @@ pub fn render_object(radius: f32, atmosphere: f32, rotation: Quat, camera: V3) -
 pub trait GlobeFlow {
     fn shown(&self, key: u32) -> bool;
     fn focusable(&self, key: u32) -> bool;
-    fn range_valid(&self, _key: u32) -> bool {
-        true
-    }
+    fn range_valid(&self, key: u32) -> bool;
     fn mode(&self) -> i64;
     fn recommended(&self) -> u32;
     fn is_new(&self, key: u32) -> bool;
@@ -111,7 +111,6 @@ pub struct SceneEvents {
     pub transitioning: bool,
     pub list_type: Option<i32>,
     pub recommendation: Option<bool>,
-    pub audio: Option<i32>,
 }
 
 #[derive(Clone, Debug)]
@@ -134,6 +133,8 @@ pub struct GlobeScene {
     pub lighting_slot: u32,
     pub transition: i32,
     pub shots: ShotBlend,
+    pub hd: bool,
+    pub scene_shot: Option<usize>,
     pub peak_shot: Shot,
     pub drop_shot: Shot,
     pub scene_peak: u32,
@@ -145,7 +146,6 @@ pub struct GlobeScene {
     pub pitch: Spring,
     pub yaw: Spring,
     pub focus: u32,
-    pub steering: bool,
     pub stick: (f32, f32),
     pub dpad: f32,
     pub follow_focus: bool,
@@ -163,6 +163,7 @@ pub struct GlobeScene {
     pub postfx: crate::game::fe::globe::look::PostFxLayer,
     pub fades: Vec<(i32, f32, f32)>,
     pub sounds: Vec<i32>,
+    pub audio: crate::game::fe::globe::audio::FeAudio,
     pub fade_posted: bool,
     pub clouds: crate::game::fe::globe::clouds::CloudTransition,
 }
@@ -193,6 +194,8 @@ impl GlobeScene {
             lighting_slot: 0,
             transition: 0,
             shots: ShotBlend::default(),
+            hd: true,
+            scene_shot: Some(3),
             peak_shot: Shot::default(),
             drop_shot: Shot::default(),
             scene_peak: 0,
@@ -204,7 +207,6 @@ impl GlobeScene {
             pitch: Spring::default(),
             yaw: Spring::default(),
             focus: 0,
-            steering: false,
             stick: (0.0, 0.0),
             dpad: 0.0,
             follow_focus: true,
@@ -222,6 +224,7 @@ impl GlobeScene {
             postfx: Default::default(),
             fades: Vec::new(),
             sounds: Vec::new(),
+            audio: Default::default(),
             fade_posted: false,
             clouds: Default::default(),
         };
@@ -232,7 +235,7 @@ impl GlobeScene {
                 .filter_map(|p| crate::game::fe::globe::clouds::CloudEffect::new(&p.effect))
                 .collect(),
         );
-        s.shots.current = s.data.globe.shots[3];
+        s.shots.current = s.data.globe.scene_shot(3, s.hd).unwrap_or_default();
         s.yaw.x = -0.0;
         s.wrap_yaw();
         s.dd = true;
@@ -284,6 +287,186 @@ mod tests {
             s.step(1.0 / 30.0);
         }
         assert!((s.x - 1.0).abs() < 1e-4 && s.v.abs() < 1e-3);
+    }
+
+    struct Ranges {
+        invalid: Vec<u32>,
+        new: Vec<u32>,
+    }
+
+    impl GlobeFlow for Ranges {
+        fn shown(&self, _key: u32) -> bool {
+            true
+        }
+        fn focusable(&self, _key: u32) -> bool {
+            true
+        }
+        fn range_valid(&self, key: u32) -> bool {
+            !self.invalid.contains(&key)
+        }
+        fn mode(&self) -> i64 {
+            1
+        }
+        fn recommended(&self) -> u32 {
+            0
+        }
+        fn is_new(&self, key: u32) -> bool {
+            self.new.contains(&key)
+        }
+        fn drop_point(&self, _drop: u32) -> (f32, f32) {
+            (0.0, 0.0)
+        }
+    }
+
+    const FOCUS: u32 = 1;
+    const EAST: u32 = 2;
+    const NORTH_EAST: u32 = 3;
+    const WEST: u32 = 4;
+
+    fn range_screen() -> GlobeScene {
+        let mut data = GlobeData::default();
+        data.globe.radius = 1200.0;
+        let range = |key, lon: f32, lat: f32| ssx_assets::career::globe::RangeView {
+            key,
+            lon_lat: [lon, lat],
+            ..Default::default()
+        };
+        data.ranges = vec![
+            range(FOCUS, 0.0, 30.0),
+            range(EAST, 15.0, 30.0),
+            range(NORTH_EAST, 15.0, 38.0),
+            range(WEST, -15.0, 30.0),
+        ];
+        let mut s = GlobeScene::new(data);
+        s.level = Some(3);
+        s.focus = FOCUS;
+        s.pitch.x = 30f32.to_radians();
+        s.yaw.x = 0.0;
+        s.shots.current = Shot { offset: [0.0, 5000.0, 100.0], look: [0.0; 3], target: [0.0; 3], fov: 0.87 };
+        s
+    }
+
+    fn listed(s: &GlobeScene, flow: &Ranges) -> Vec<u32> {
+        let stage = crate::game::fe::globe::STAGE;
+        s.entries(stage, stage.0 / stage.1, flow).iter().map(|e| e.key).collect()
+    }
+
+    #[test]
+    fn the_range_screens_list_only_the_modes_ranges() {
+        let s = range_screen();
+        assert_eq!(listed(&s, &Ranges { invalid: vec![], new: vec![] }), vec![FOCUS, EAST, NORTH_EAST, WEST]);
+        assert_eq!(listed(&s, &Ranges { invalid: vec![EAST, WEST], new: vec![] }), vec![FOCUS, NORTH_EAST]);
+        assert_eq!(listed(&s, &Ranges { invalid: vec![FOCUS], new: vec![] }), vec![EAST, NORTH_EAST, WEST]);
+        let mut menu = range_screen();
+        menu.level = Some(2);
+        assert_eq!(listed(&menu, &Ranges { invalid: vec![FOCUS], new: vec![] }), vec![FOCUS]);
+    }
+
+    #[test]
+    fn the_range_screens_mark_the_ranges_the_fe_manager_calls_new() {
+        let stage = crate::game::fe::globe::STAGE;
+        let new = |s: &GlobeScene, flow: &Ranges| -> Vec<(u32, bool)> {
+            s.entries(stage, stage.0 / stage.1, flow).iter().map(|e| (e.key, e.is_new)).collect()
+        };
+        let s = range_screen();
+        let flow = Ranges { invalid: vec![WEST], new: vec![EAST, WEST] };
+        assert_eq!(new(&s, &flow), vec![(FOCUS, false), (EAST, true), (NORTH_EAST, false)]);
+        let flow = Ranges { invalid: vec![], new: vec![FOCUS] };
+        assert_eq!(new(&s, &flow), vec![(FOCUS, true), (EAST, false), (NORTH_EAST, false), (WEST, false)]);
+        let mut menu = range_screen();
+        menu.level = Some(2);
+        assert_eq!(new(&menu, &flow), vec![(FOCUS, false)]);
+    }
+
+    #[test]
+    fn the_stick_picks_past_an_invalid_range() {
+        let all = Ranges { invalid: vec![], new: vec![] };
+        let mut s = range_screen();
+        let stage = crate::game::fe::globe::STAGE;
+        let entries = s.entries(stage, stage.0 / stage.1, &all);
+        let at = |k: u32| entries.iter().find(|e| e.key == k).map(|e| (e.x, e.y)).unwrap();
+        let (focus, east) = (at(FOCUS), at(EAST));
+        let (dx, dy) = (east.0 - focus.0, east.1 - focus.1);
+        let l = (dx * dx + dy * dy).sqrt();
+        s.stick = (dx / l, -dy / l);
+        assert_eq!(s.pick(&all), Some(EAST));
+        assert_eq!(s.pick(&Ranges { invalid: vec![EAST], new: vec![] }), Some(NORTH_EAST));
+        assert_eq!(
+            s.pick(&Ranges { invalid: vec![EAST, NORTH_EAST], new: vec![] }),
+            None,
+            "only the focus is left that way"
+        );
+    }
+
+    #[test]
+    fn the_stick_picks_on_the_globe_its_update_turned() {
+        const FAR: u32 = 5;
+        let all = Ranges { invalid: vec![], new: vec![] };
+        let mut s = range_screen();
+        s.data.ranges.retain(|r| r.key == FOCUS);
+        s.data.ranges.push(ssx_assets::career::globe::RangeView {
+            key: FAR,
+            lon_lat: [80.0, 30.0],
+            ..Default::default()
+        });
+        s.stick = (1.0, 0.0);
+        s.yaw.v = -20.0;
+        assert_eq!(s.pick(&all), None, "before the step the far range lies past the reach");
+        assert_eq!(s.camera_range(1.0 / 30.0, true, &all), Some(FAR));
+        assert_eq!((s.focus, s.repeat), (FAR, 0.225));
+    }
+
+    fn opacities(s: &GlobeScene) -> Vec<(u32, f32)> {
+        let stage = crate::game::fe::globe::STAGE;
+        let all = Ranges { invalid: vec![], new: vec![] };
+        s.entries(stage, stage.0 / stage.1, &all).iter().map(|e| (e.key, e.opacity)).collect()
+    }
+
+    #[test]
+    fn the_billboards_fade_from_where_the_globe_faces_while_it_turns() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let mut s = range_screen();
+        let rest = opacities(&s);
+        let east = 1.0 - 15f32.to_radians() / 1.586_504;
+        assert!(rest.iter().any(|&(k, o)| k == FOCUS && o == 1.0), "{rest:?}");
+        assert!(rest.iter().any(|&(k, o)| k == EAST && near(o, east)), "{rest:?}");
+        let all = Ranges { invalid: vec![], new: vec![] };
+        s.stick = (1.0, 0.0);
+        for _ in 0..3 {
+            s.camera_range(1.0 / 30.0, true, &all);
+        }
+        let turning = opacities(&s);
+        for &(k, o) in &turning {
+            let r = s.data.range(k).unwrap();
+            let expected =
+                if k == s.focus { 1.0 } else { s.opacity(r.lon_lat[1].to_radians(), r.lon_lat[0].to_radians()) };
+            assert!(near(o, expected.max(0.1)) || near(o, expected), "{k}: {o} against {expected} ({turning:?})");
+        }
+        assert!(turning.iter().any(|&(k, o)| k == WEST && o < 1.0), "{turning:?}");
+        let mut s = range_screen();
+        s.yaw.x = -15f32.to_radians();
+        let facing_east = opacities(&s);
+        let west = 1.0 - 30f32.to_radians() / 1.586_504;
+        assert!(facing_east.iter().any(|&(k, o)| k == EAST && near(o, 1.0)), "{facing_east:?}");
+        assert!(facing_east.iter().any(|&(k, o)| k == WEST && near(o, west)), "{facing_east:?}");
+        assert!(facing_east.iter().any(|&(k, o)| k == FOCUS && o == 1.0), "{facing_east:?}");
+    }
+
+    #[test]
+    fn a_billboards_opacity_has_the_reachs_floor() {
+        let mut s = range_screen();
+        s.pitch.x = 0.0;
+        s.yaw.x = 0.0;
+        let disc = ScreenDisc { centre: [0.0, 0.0], depth: 0.5, reach: 100.0 };
+        let (inside, outside) = ([3.0, 4.0], [30.0, 40.0]);
+        let (lat, lon) = (0.0, 85f32.to_radians());
+        assert!(s.opacity(lat, lon) < 0.1);
+        assert_eq!(s.billboard_opacity(false, &disc, inside, 0.4, lat, lon), 0.1);
+        assert_eq!(s.billboard_opacity(false, &disc, outside, 0.4, lat, lon), s.opacity(lat, lon));
+        assert_eq!(s.billboard_opacity(true, &disc, outside, 0.4, lat, lon), 1.0);
+        assert_eq!(s.billboard_opacity(true, &disc, inside, 0.6, 0.0, 0.0), 0.0);
+        assert_eq!(s.billboard_opacity(false, &disc, inside, 0.6, 0.0, 0.0), 0.0);
+        assert_eq!(s.billboard_opacity(false, &disc, inside, 0.4, 0.0, 0.0), 1.0);
     }
 
     #[test]

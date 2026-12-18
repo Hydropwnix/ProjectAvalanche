@@ -6,15 +6,28 @@ use ssx_content::manifest::{MANIFEST_FILE, Manifest};
 use ssx_content::strings::{self, Lang};
 use ssx_content::{ContentId, Kind};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::content::m6::{DiscStrings, PortStrings};
 
-const PORT_VIEWS: [&str; 8] =
-    ["ava_hub", "ava_keyboard", "ava_maps", "ava_options", "ava_browser", "ava_players", "ava_chat", "ava_quickchat"];
+const PORT_VIEWS: [&str; 10] = [
+    "ava_hub",
+    "ava_keyboard",
+    "ava_maps",
+    "ava_options",
+    "ava_browser",
+    "ava_players",
+    "ava_chat",
+    "ava_quickchat",
+    "ava_modmenu",
+    "ava_hudlayout",
+];
 
 pub fn is_port_id(id: &ContentId) -> bool {
     match id.kind() {
-        Kind::Ui => id.path().strip_prefix("views/").is_some_and(|v| PORT_VIEWS.contains(&v)),
+        Kind::Ui => {
+            id.path().strip_prefix("views/").is_some_and(|v| PORT_VIEWS.contains(&v))
+                || ssx_content::ui::flow::port::has(id)
+        }
         Kind::String => PortStrings::parse().is_ok_and(|p| p.texts.contains_key(id)),
         _ => false,
     }
@@ -22,7 +35,8 @@ pub fn is_port_id(id: &ContentId) -> bool {
 
 pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
     let tables = std::mem::take(&mut c.m6.tables);
-    let base_keys = tables.iter().any(|t| t.entries.keys().any(|id| id.namespace() != m.resource.name));
+    let base_keys =
+        tables.iter().any(|t| t.entries.keys().any(|id| [BASE_NAMESPACE, PORT_NAMESPACE].contains(&id.namespace())));
     let disc = if base_keys { DiscStrings::index(big_root).map_err(|e| format!("{e:#}")) } else { Err(String::new()) };
     let port = PortStrings::parse().map_err(|e| format!("{e:#}"));
     if let (true, Err(e)) = (base_keys, &disc) {
@@ -42,7 +56,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
                         Some((_, by_lang)) => by_lang.get(&t.lang).cloned().or_else(|| by_lang.get(&Lang::En).cloned()),
                         None => {
                             let message = format!("{:?}: the game has no string of this key", e.key);
-                            push(c, Severity::Error, &t.file, e.at, message);
+                            push_for(c, id, Severity::Error, &t.file, e.at, message);
                             continue;
                         }
                     },
@@ -52,14 +66,14 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
                     Some((_, text)) => Some(text.clone()),
                     None => {
                         let message = format!("{:?}: the port has no string of this key", e.key);
-                        push(c, Severity::Error, &t.file, e.at, message);
+                        push_for(c, id, Severity::Error, &t.file, e.at, message);
                         continue;
                     }
                 },
                 _ => continue,
             };
             if let Err(why) = strings::check_against(&e.text, base.as_deref()) {
-                push(c, Severity::Error, &t.file, e.at, format!("{:?}: {why}", e.key));
+                push_for(c, id, Severity::Error, &t.file, e.at, format!("{:?}: {why}", e.key));
             }
         }
     }
@@ -81,7 +95,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
             info.blocks,
             info.actions,
         );
-        push(c, Severity::Note, MANIFEST_FILE, at, message);
+        push_for(c, id, Severity::Note, MANIFEST_FILE, at, message);
     }
     for (id, (file, info)) in &c.m6.fonts.clone() {
         let at = m.positions.entries.get(id).copied().unwrap_or((0, 0));
@@ -94,7 +108,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
             info.kerning_pairs,
             if info.kerning_dropped.is_some() { "left out" } else { info.kerning_source }
         );
-        push(c, Severity::Note, MANIFEST_FILE, at, message);
+        push_for(c, id, Severity::Note, MANIFEST_FILE, at, message);
     }
 }
 

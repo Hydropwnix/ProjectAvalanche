@@ -27,6 +27,48 @@ impl<T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>> Lowpass
     }
 }
 
+const SLERP_NLERP_COS: f32 = 0.996_194_7;
+
+fn orient_stage(from: Quat, to: Quat, t: f32) -> Quat {
+    let d = from.dot(to);
+    let from = if d < 0.0 { -from } else { from };
+    let c = d.abs();
+    if c > SLERP_NLERP_COS {
+        let v = bevy::math::Vec4::from(from).lerp(bevy::math::Vec4::from(to), t);
+        return Quat::from_vec4(v / v.length());
+    }
+    let theta = c.min(1.0).acos();
+    let s = theta.sin();
+    let (a, b) = (((1.0 - t) * theta).sin() / s, (t * theta).sin() / s);
+    Quat::from_vec4(bevy::math::Vec4::from(from) * a + bevy::math::Vec4::from(to) * b)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct OrientLowpass {
+    mid: Quat,
+    out: Quat,
+    started: bool,
+}
+
+impl Default for OrientLowpass {
+    fn default() -> Self {
+        Self { mid: Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), out: Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), started: false }
+    }
+}
+
+impl OrientLowpass {
+    pub fn step(&mut self, x: Quat, rate: f32, value: f32, force: bool, dt: f32) -> Quat {
+        if !self.started || force {
+            (self.mid, self.out) = (x, x);
+        } else {
+            self.mid = orient_stage(self.mid, x, alpha(rate, dt));
+            self.out = orient_stage(self.out, self.mid, alpha(value, dt));
+        }
+        self.started = true;
+        self.out
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spring {
     pos: f32,
@@ -76,6 +118,12 @@ pub fn position_offset_filter(
     let desired = desired + (p - r - desired) * a;
     let offset = offset + (desired - offset) * a;
     (r + offset, offset, desired)
+}
+
+pub fn clamp_float(x: f32, a: f32, b: f32) -> f32 {
+    let (lo, hi) = if a - b >= 0.0 { (b, a) } else { (a, b) };
+    let x = if lo - x >= 0.0 { lo } else { x };
+    if hi - x >= 0.0 { x } else { hi }
 }
 
 pub fn range_change(x: f32, from1: f32, from2: f32, to1: f32, to2: f32) -> f32 {

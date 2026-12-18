@@ -213,3 +213,79 @@ fn routed_kinds_are_the_kinds_the_check_calls_read() {
     routed.sort_by_key(|k| Kind::ALL.iter().position(|a| a == k));
     assert_eq!(routed, read);
 }
+
+#[test]
+fn hidden_folders_are_never_mounted_or_listed() {
+    let app = App::new("hidden");
+    app.package("p", "p", 0, 40, "");
+    app.package(".install-7", "staged", 9, 50, "");
+    app.package(".replaced-p-.install-3", "old", 9, 60, "");
+    app.package(".check-2", "checked", 9, 70, "");
+    app.package("my pack", "mine", 9, 80, "");
+    app.list(&[(".install-7", true), ("p", true)]);
+    let mut r = registry();
+    let report = mount_enabled(&mut r, &app.0);
+    assert_eq!(report.mounted.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["p"]);
+    let skipped: Vec<(&str, &str)> = report.skipped.iter().map(|k| (k.folder.as_str(), k.reason.as_str())).collect();
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped[0].0, ".install-7");
+    assert!(skipped[0].1.contains("is hidden"), "{skipped:?}");
+    assert_eq!(texel(&r), (40, "p".into()));
+    let (list, rows) = scan(&app.0);
+    assert_eq!(list.unwrap().entries.len(), 2);
+    let shown: Vec<(&str, bool, Result<&str, &str>)> = rows
+        .iter()
+        .map(|m| {
+            let package = m.package.as_ref().map(|p| p.resource.name.as_str()).map_err(String::as_str);
+            (m.folder.as_str(), m.listed, package)
+        })
+        .collect();
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(shown[0].0, ".install-7");
+    assert!(shown[0].1 && shown[0].2.is_err_and(|e| e.contains("is hidden")), "{shown:?}");
+    assert_eq!(shown[1], ("p", true, Ok("p")));
+    assert_eq!(shown[2].0, "my pack");
+    assert!(!shown[2].1 && shown[2].2.is_err_and(|e| e.contains("' '")), "{shown:?}");
+}
+
+#[test]
+fn a_newer_versions_lists_are_left_as_they_are() {
+    use crate::content::{dlc::DlcList, title_update::TuList};
+    let t = App::new("newer-lists");
+    let text = "format = 2\nanother = \"shape\"\n";
+    type Write = fn(&Path) -> Result<(), String>;
+    type Read = fn(&Path) -> Option<String>;
+    let lists: [(&str, Write, Read); 3] = [
+        (ENABLED_FILE, |d| EnabledList::default().write(d), |d| EnabledList::read(d).err()),
+        ("dlc.toml", |d| DlcList::default().write(d), |d| DlcList::read(d).err()),
+        ("tu.toml", |d| TuList::default().write(d), |d| TuList::read(d).err()),
+    ];
+    for (file, write, read) in lists {
+        write(&t.0).unwrap();
+        std::fs::write(t.0.join(file), text).unwrap();
+        for why in [read(&t.0).expect("not read"), write(&t.0).unwrap_err()] {
+            assert!(why.contains("newer version") && why.contains("format 2"), "{file}: {why}");
+        }
+        assert_eq!(std::fs::read_to_string(t.0.join(file)).unwrap(), text, "{file}");
+    }
+}
+
+#[test]
+fn an_install_waits_for_a_list_that_reads() {
+    use crate::content::modtool::install;
+    let (t, other) = (App::new("install-newer"), App::new("install-newer-source"));
+    t.package("neon", "neon", 0, 1, "");
+    other.package("neon", "neon", 0, 2, "");
+    let source = other.0.join(MODS_DIR).join("neon");
+    let installed = t.0.join(MODS_DIR).join("neon/t/rock.png");
+    for list in ["format = 2\n", "format = \n"] {
+        t.write(ENABLED_FILE, list.as_bytes());
+        assert!(install(&source, &t.0, true, false).is_err(), "{list}");
+        assert_eq!(std::fs::read(&installed).unwrap(), png1(1), "{list}");
+        assert_eq!(std::fs::read_dir(t.0.join(MODS_DIR)).unwrap().count(), 1, "{list}");
+        assert_eq!(std::fs::read_to_string(t.0.join(ENABLED_FILE)).unwrap(), list);
+    }
+    t.list(&[("neon", true)]);
+    install(&source, &t.0, true, false).unwrap();
+    assert_eq!(std::fs::read(&installed).unwrap(), png1(2));
+}

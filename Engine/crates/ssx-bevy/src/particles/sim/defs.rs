@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ssx_formats::lynx::{Action, Effect, Param};
 
 use super::Params;
+use super::draw::RenderConsts;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -61,6 +62,7 @@ pub struct ActionDef {
     pub class: String,
     pub instance_name: Option<String>,
     pub params: Params,
+    pub render: Option<Arc<RenderConsts>>,
 }
 
 impl ActionDef {
@@ -68,7 +70,7 @@ impl ActionDef {
         if self.kind != Kind::Render {
             return None;
         }
-        self.params.map.get("sTexture").and_then(|d| d.text.as_deref())
+        super::View::new(&self.params, &super::Weights::NONE).text("sTexture")
     }
 }
 
@@ -89,26 +91,40 @@ fn state_number(id: &str) -> u8 {
 }
 
 impl EffectDef {
+    #[cfg(test)]
     pub fn compile(e: &Effect) -> Arc<EffectDef> {
+        EffectDef::compile_hooked(e, None)
+    }
+
+    pub fn compile_hooked(e: &Effect, hook: Option<Arc<(u64, String)>>) -> Arc<EffectDef> {
         let groups = e
             .groups
             .iter()
             .map(|g| GroupDef {
                 name: g.name.clone(),
                 params: Params::new("ParticleGroup", &g.params, &[]),
-                actions: g.actions.iter().map(compile_action).collect(),
+                actions: g.actions.iter().map(|a| compile_hooked_action(a, hook.clone())).collect(),
             })
             .collect();
         Arc::new(EffectDef { name: e.name.clone(), params: Params::new("ParticleEffect", &e.params, &[]), groups })
     }
 }
 
+#[cfg(test)]
 pub(super) fn compile_action(a: &Action) -> ActionDef {
+    compile_hooked_action(a, None)
+}
+
+fn compile_hooked_action(a: &Action, hook: Option<Arc<(u64, String)>>) -> ActionDef {
     let states: Vec<(u8, &[Param])> = a.states.iter().map(|s| (state_number(&s.id), s.params.as_slice())).collect();
+    let kind = Kind::of(&a.class_name);
+    let params = Params::new(&a.class_name, &a.params, &states);
+    let render = (kind == Kind::Render).then(|| Arc::new(RenderConsts::of(&params, hook)));
     ActionDef {
-        kind: Kind::of(&a.class_name),
+        kind,
         class: a.class_name.clone(),
         instance_name: a.instance_name.clone().or_else(|| a.name.clone()),
-        params: Params::new(&a.class_name, &a.params, &states),
+        params,
+        render,
     }
 }

@@ -7,10 +7,14 @@ pub mod kept;
 pub mod leaderboard;
 pub mod loc;
 pub mod nav;
+pub mod perf_overlay;
+pub mod plain;
 pub mod pointer;
 pub mod port;
+pub mod presence;
 pub mod prompts;
 pub mod ride;
+pub mod scripted;
 pub mod session_board;
 pub mod sim_hold;
 pub mod stats;
@@ -26,6 +30,7 @@ pub mod display_class;
 mod frame;
 mod navigation;
 mod relayout;
+mod stops;
 
 use anyhow::Result;
 
@@ -42,6 +47,11 @@ use store::DataStore;
 use values::UiValues;
 
 pub const FE_HZ: f64 = 30.0;
+
+// PORT(choice): the host runs the bootstrapper's frames at once, before the front end's first update, until it traces
+// `OnAllSwfsLoaded`, and gives up after 60 frames (two seconds of the movie's 30 a second); the console's boot runs
+// them in its UI's updates.
+pub const BOOT_FRAMES: usize = 60;
 
 const CPP_ACTIONS: &[(&str, &str)] = &[
     ("gameactions", "A_GameQuitComplete"),
@@ -83,8 +93,10 @@ pub struct GameUi {
     pub hud: HudProvider,
     pub nav: nav::Nav,
     pub input: input::InputProvider,
+    pub reader: input::reader::PadReader,
     pub pointer: pointer::PointerRouter,
     pub event_type: i32,
+    pub free_ride: bool,
     pub gear: [bool; 15],
     pub sounds: Vec<u32>,
     pub tutorial: tutorial::TutorialManager,
@@ -100,9 +112,13 @@ pub struct GameUi {
     pub port: Option<port::PortFe>,
     fe_clock: f64,
     pub display: display_class::DisplayClass,
+    pub window_ratio: f64,
     relayout_due: bool,
     relayout: Option<relayout::Relayout>,
     views_display: display_class::DisplayClass,
+    stops: stops::Stops,
+    pub published: plain::Published,
+    pub scripted: scripted::ScriptProviders,
 }
 
 impl GameUi {
@@ -127,8 +143,10 @@ impl GameUi {
             hud: HudProvider::default(),
             nav,
             input: input::InputProvider::default(),
+            reader: input::reader::PadReader::default(),
             pointer: pointer::PointerRouter::default(),
             event_type: -1,
+            free_ride: false,
             gear: [false; 15],
             sounds: Vec::new(),
             tutorial: Default::default(),
@@ -144,10 +162,55 @@ impl GameUi {
             port: None,
             fe_clock: 0.0,
             display: display_class::DisplayClass::WIDESCREEN,
+            window_ratio: 16.0 / 9.0,
             relayout_due: false,
             relayout: None,
             views_display: display_class::DisplayClass::WIDESCREEN,
+            stops: stops::Stops::default(),
+            published: plain::Published::default(),
+            scripted: scripted::ScriptProviders::default(),
         })
+    }
+
+    pub fn boot(
+        &mut self,
+        vm: &mut Vm,
+        lib: &mut Library,
+        player: &mut Player,
+        display: display_class::DisplayClass,
+    ) -> Result<usize> {
+        let boot = lib.load_movie("bootstrapper.gfx")?;
+        vm.load_level(lib, player, boot, 0);
+        self.set_display(vm, lib, player, display);
+        let mut frames = 0;
+        while frames < BOOT_FRAMES && !vm.trace_log.iter().any(|l| l.contains("OnAllSwfsLoaded")) {
+            vm.step_frame(lib, player);
+            frames += 1;
+        }
+        if !display_class::install(&mut vm.ctx(lib, player)) {
+            anyhow::bail!("no `utility.ViewUtil` after the bootstrapper (the ClassLoader movie defines it)");
+        }
+        Ok(frames)
+    }
+
+    pub fn set_launch_data(&mut self, boot_movie: ssx_assets::port_options::BootMovie) {
+        fe::boot::set_launch_data(&mut self.values, boot_movie.skip_intro());
+    }
+
+    pub fn input_frame(&mut self, device: u8, frame: input::reader::DeviceFrame) {
+        self.reader.set_frame(usize::from(device), frame);
+    }
+
+    pub fn press(&mut self, device: u8, button: input::Button) -> bool {
+        self.reader.pulse(usize::from(device), button)
+    }
+
+    pub fn script_hold(&mut self, button: input::Button, down: bool) -> bool {
+        self.reader.script_hold(button, down)
+    }
+
+    pub fn script_stick(&mut self, x: f32, y: f32) {
+        self.reader.script_stick(x, y);
     }
 
     pub fn game_input(&mut self, start: bool) {
@@ -175,7 +238,29 @@ impl GameUi {
     }
 
     pub fn take_ui_sounds(&mut self) -> Vec<i32> {
-        self.fe.as_mut().map(|f| std::mem::take(&mut f.ui_sounds)).unwrap_or_default()
+        let mut out = self.fe.as_mut().map(|f| std::mem::take(&mut f.ui_sounds)).unwrap_or_default();
+        out.extend(std::mem::take(&mut self.sounds).into_iter().map(|id| id as i32));
+        out
+    }
+
+    pub fn take_ui_posts(&mut self) -> Vec<fe::globe::audio::Post> {
+        self.fe
+            .as_mut()
+            .and_then(|f| f.globe_scene.as_mut())
+            .map(|s| std::mem::take(&mut s.audio.posts))
+            .unwrap_or_default()
+    }
+
+    pub fn fe_audio_message(&mut self, screen: u32, state: i32, beat: Option<fe::globe::audio::Beat>) {
+        let Some(audio) = self.fe.as_mut().and_then(|f| f.globe_scene.as_mut()).map(|s| &mut s.audio) else { return };
+        audio.adopt(screen, state);
+        if let Some(b) = beat {
+            audio.beat_message(b);
+        }
+    }
+
+    pub fn fe_audio_wind(&self) -> i32 {
+        self.fe.as_ref().and_then(|f| f.globe_scene.as_ref()).map_or(0, |s| s.audio.wind_param)
     }
 
     pub fn take_fe_messages(&mut self) -> Vec<fe::FeMessage> {
@@ -188,11 +273,19 @@ impl GameUi {
             Some(f) => f.dimmer.drain(),
             None => self.dimmer.drain(),
         };
+        let mut heard = false;
+        let mut rebuilt = None;
+        let script_changed = self.script_changed();
         for i in 0..self.store.subscribers.len() {
             let s = &self.store.subscribers[i];
             let (dp, served, path, name) = (s.dp.clone(), s.served, s.path.clone(), s.name.clone());
             if dp == fe::user::DP_DIMMER {
-                for (action, state) in &dimmer {
+                heard = true;
+                let again = if served { Vec::new() } else { self.stops.dimmer.subscribed() };
+                if !again.is_empty() {
+                    rebuilt = Some(self.stops.dimmer.shown().clone());
+                }
+                for (action, state) in again.iter().chain(&dimmer) {
                     let value = fe::user::dimmer_object(cx, *action, state);
                     let ok = invoke_path(cx, &format!("{path}.Publish"), &[Value::str(&name), value]).is_some();
                     self.stats.published.push(format!(
@@ -204,19 +297,35 @@ impl GameUi {
                 }
                 continue;
             }
+            let provider = self.store.subscribers[i].provider.clone();
+            if scripted::is_scripted(&provider) {
+                if served && !script_changed.contains(&(provider.clone(), dp.clone())) {
+                    continue;
+                }
+                let Some(value) = self.script_value(cx, &provider, &dp) else { continue };
+                let ok = invoke_path(cx, &format!("{path}.Publish"), &[Value::str(&name), value]).is_some();
+                self.stats.published.push(format!("{name} → {path}{}", if ok { "" } else { " (no Publish)" }));
+                self.store.subscribers[i].served = true;
+                self.stats.publishes += 1;
+                continue;
+            }
             let asked = explicit.contains(&dp);
             let objects = HUD_DATA.iter().chain(hud::results::RESULTS_DATA).chain(fe::data::FE_DATA);
             let value = if let Some(obj) = objects.clone().find(|o| o.name == dp) {
                 if served && !obj.dirty(&self.values) && !asked {
                     continue;
                 }
-                let v = obj.build(cx, &self.values, &mut self.loc);
+                let mut p = obj.plain(&self.values, &mut self.loc);
                 if dp == "dp_race_results_campaign_data" {
                     let campaign = match self.fe.as_ref() {
                         Some(f) => f.results_campaign(&mut self.loc),
                         None => None,
                     };
-                    hud::results::campaign_fields(cx, &v, campaign);
+                    hud::results::campaign_fields(&mut p, campaign);
+                }
+                let v = p.to_value(cx);
+                if !fe::data::FE_DATA.iter().any(|o| o.name == obj.name) {
+                    self.published.put(obj.name, p);
                 }
                 v
             } else if let Some(front) = self.fe.as_mut() {
@@ -235,13 +344,29 @@ impl GameUi {
             self.store.subscribers[i].served = true;
             self.stats.publishes += 1;
         }
+        if heard {
+            self.stops.dimmer.sent(&dimmer);
+        } else {
+            self.stops.dimmer.unheard(&dimmer);
+        }
+        if let Some(s) = rebuilt {
+            let shown = s.label.map_or("its first frame".to_string(), |(a, b)| format!("`{a}->{b}`"));
+            self.stop_note(format!(
+                "ui: the dimmer view comes back: the states {:?}, `{}` (shown: {shown})",
+                s.stack, s.current
+            ));
+        }
     }
 
-    pub fn set_drop(&mut self, drop_key: u32, event_type: i32) {
+    pub fn set_drop(&mut self, drop_key: u32, event_type: i32, free_ride: bool, nis_active: bool) {
         self.nav.drop_key = drop_key;
         self.event_type = event_type;
+        self.free_ride = free_ride;
         self.tutorial_level_start();
-        hud::level_start(&mut self.values);
+        hud::level_start(&mut self.values, nis_active);
+        if let Some(fe) = self.fe.as_mut() {
+            fe.level_start.nis = nis_active;
+        }
     }
 }
 

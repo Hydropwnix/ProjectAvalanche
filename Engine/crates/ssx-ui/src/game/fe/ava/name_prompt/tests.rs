@@ -48,7 +48,7 @@ fn a_cancel_saves_nothing() {
 fn a_refused_name_shows_the_refusal_then_asks_again() {
     let mut p = NamePrompt { stage: Stage::Asking };
     let why = ssx_net_proto::name::player_name("   ").unwrap_err().to_string();
-    assert_eq!(p.step(true, false, Some(Outcome::Done("   ".into()))), Do::Refuse(why));
+    assert_eq!(p.step(true, false, Some(Outcome::Done("   ".into()))), Do::Refuse(RULE_REFUSED, why));
     assert!(p.waiting());
     assert_eq!(p.step(true, false, None), Do::Nothing, "the popup not seen yet: not asked over it");
     assert_eq!(p.step(false, true, None), Do::Nothing);
@@ -57,9 +57,28 @@ fn a_refused_name_shows_the_refusal_then_asks_again() {
     assert_eq!(p.step(true, false, None), Do::Ask("   ".into()));
     assert_eq!(p.stage, Stage::Asking);
     let long = "W".repeat(ssx_net_proto::name::MAX_PLAYER_NAME_CHARS + 1);
-    assert!(matches!(p.step(true, false, Some(Outcome::Done(long))), Do::Refuse(_)), "too long");
+    assert!(matches!(p.step(true, false, Some(Outcome::Done(long))), Do::Refuse(..)), "too long");
     let mut p = NamePrompt { stage: Stage::Asking };
-    assert!(matches!(p.step(true, false, Some(Outcome::Done("a\u{7}b".into()))), Do::Refuse(_)), "a control");
+    assert!(matches!(p.step(true, false, Some(Outcome::Done("a\u{7}b".into()))), Do::Refuse(..)), "a control");
+}
+
+#[test]
+fn a_profiles_rename_waits_for_the_lists_answer() {
+    let mut p = NamePrompt { stage: Stage::Saving("Moby".into()) };
+    assert!(p.waiting());
+    assert_eq!(p.step(true, false, None), Do::Nothing, "no answer yet");
+    assert_eq!(p.answered("Moby".into(), Ok("Moby".into())), Some("Moby".into()));
+    assert_eq!((p.stage.clone(), p.waiting()), (Stage::Named("Moby".into()), false));
+    assert_eq!(p.answered("Moby".into(), Ok("Moby".into())), None, "answered once: no stage waits for it");
+    let mut p = NamePrompt { stage: Stage::Saving("elise".into()) };
+    let taken = ("TXT_AVA_PLAYER_NAME_TAKEN", "Elise".to_string());
+    assert_eq!(p.answered("elise".into(), Err(taken.clone())), None);
+    assert!(p.waiting());
+    assert_eq!(p.step(false, false, None), Do::Nothing, "the menu not idle: not shown over it");
+    assert_eq!(p.step(true, false, None), Do::Refuse(taken.0, taken.1));
+    assert_eq!(p.stage, Stage::Refused { text: "elise".into(), shown: false });
+    assert_eq!(p.step(false, true, None), Do::Nothing);
+    assert_eq!(p.step(true, false, None), Do::Ask("elise".into()));
 }
 
 #[test]
@@ -78,7 +97,7 @@ fn the_popups_events_are_the_menus_alone() {
     let hub = |event: &str| {
         transitions.iter().filter(|t| t["transition"]["event"] == event).map(|t| t["state"].clone()).collect::<Vec<_>>()
     };
-    for popup in [REFUSED, BROKEN] {
+    for popup in [REFUSED, POPUPS.broken, POPUPS.newer] {
         assert_eq!(hub(popup), [serde_json::json!("AvaHub")], "{popup}");
     }
     let events = [
@@ -91,6 +110,10 @@ fn the_popups_events_are_the_menus_alone() {
             "ava_name_settings_broken_no",
             include_str!("../../../../../../../assets/fe/popups/ava_name_settings_broken.pop"),
         ),
+        (
+            "ava_name_settings_newer_ok",
+            include_str!("../../../../../../../assets/fe/popups/ava_name_settings_newer.pop"),
+        ),
     ];
     for (event, pop) in events {
         assert!(pop.contains(&format!("\"event\": \"{event}\"")), "{event}");
@@ -99,12 +122,24 @@ fn the_popups_events_are_the_menus_alone() {
     let base: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../../../assets/fe/nav/overlay.json")).expect("overlay");
     let text = base.to_string();
-    for event in [REFUSED, BROKEN, "ava_name_refused_ok", "ava_name_settings_broken_yes"] {
+    for event in [options::POPUPS.broken, options::POPUPS.newer, "ava_settings_newer_ok"] {
+        assert!(hub(event).is_empty() && text.contains(&format!("\"{event}\"")), "{event} only in the Options'");
+    }
+    let hubs = [REFUSED, POPUPS.broken, POPUPS.newer, "ava_name_refused_ok", "ava_name_settings_broken_yes"];
+    for event in hubs.into_iter().chain(["ava_name_settings_newer_ok"]) {
         assert!(!text.contains(&format!("\"{event}\"")), "{event} only in the net overlay");
     }
     let strings: std::collections::BTreeMap<String, String> =
         serde_json::from_str(include_str!("../../../../../../../assets/fe/strings/eng_us.json")).expect("strings");
-    for k in [TITLE, NOTE, "TXT_AVA_PLAYER_NAME_REFUSED", "TXT_AVA_OPTIONS_PLAYER_NAME_TITLE"] {
+    for k in [
+        TITLE,
+        NOTE,
+        "TXT_AVA_PLAYER_NAME_REFUSED",
+        "TXT_AVA_PLAYER_NAME_TAKEN",
+        "TXT_AVA_PLAYER_NAME_NOT_SAVED",
+        "TXT_AVA_PLAYER_NAME_SAVING",
+        "TXT_AVA_OPTIONS_PLAYER_NAME_TITLE",
+    ] {
         assert!(strings.contains_key(k), "{k}");
     }
 }

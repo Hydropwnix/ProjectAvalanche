@@ -15,6 +15,16 @@ pub const TEXTURE_PARAMETER: &str = "sTexture";
 
 pub const SPRAY_PREFIX: &str = "snowspray/";
 
+pub const SYSTEM_KEYS: [&str; 3] = ["version", "effect", crate::shader::SHADER_KEY];
+pub const EFFECT_KEYS: [&str; 3] = ["name", "parameters", "group"];
+pub const GROUP_KEYS: [&str; 3] = ["name", "parameters", "action"];
+pub const ACTION_KEYS: [&str; 5] = ["class", "instance", "name", "parameters", "state"];
+pub const STATE_KEYS: [&str; 2] = ["id", "parameters"];
+pub const SLOT_KEYS: [&str; 3] = ["node", "particles", "effect"];
+pub const NAME_BYTES: usize = 63;
+pub const REFERENCE_BYTES: usize = 255;
+pub const VECTOR4_LEN: std::ops::RangeInclusive<usize> = 3..=4;
+
 fn names(t: &toml::Table, keys: &[&str]) -> Result<(), String> {
     match t.keys().find(|k| !keys.contains(&k.as_str())) {
         Some(k) => Err(format!("unknown key {} (one of {})", ssx_core::text::quoted(k), keys.join(", "))),
@@ -24,10 +34,10 @@ fn names(t: &toml::Table, keys: &[&str]) -> Result<(), String> {
 
 fn text<'a>(t: &'a toml::Table, key: &str, required: bool) -> Result<Option<&'a str>, String> {
     match t.get(key) {
-        Some(toml::Value::String(s)) if !s.is_empty() && s.len() <= 63 && !s.chars().any(char::is_control) => {
+        Some(toml::Value::String(s)) if !s.is_empty() && s.len() <= NAME_BYTES && !s.chars().any(char::is_control) => {
             Ok(Some(s))
         }
-        Some(_) => Err(format!("{key}: a name of 1 to 63 bytes")),
+        Some(_) => Err(format!("{key}: a name of 1 to {NAME_BYTES} bytes")),
         None if required => Err(format!("{key}: missing")),
         None => Ok(None),
     }
@@ -63,8 +73,9 @@ fn param(class: &str, v: &toml::Value) -> Result<Param, String> {
         .as_array()
         .ok_or("a parameter is [name, value], [name, index, value] or [name, index, value, numElements]")?;
     let name = a.first().and_then(toml::Value::as_str).ok_or("a parameter starts with its name")?;
-    if name.is_empty() || name.len() > 63 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err(format!("{}: a parameter name is 1 to 63 letters, digits or `_`", ssx_core::text::quoted(name)));
+    if name.is_empty() || name.len() > NAME_BYTES || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        let quoted = ssx_core::text::quoted(name);
+        return Err(format!("{quoted}: a parameter name is 1 to {NAME_BYTES} letters, digits or `_`"));
     }
     let int = |v: &toml::Value, what: &str| {
         v.as_integer()
@@ -94,7 +105,7 @@ fn param(class: &str, v: &toml::Value) -> Result<Param, String> {
             let (lo, hi) = match ty {
                 ParamType::Vector2 => (2, 2),
                 ParamType::Vector3 => (3, 3),
-                _ => (3, 4),
+                _ => VECTOR4_LEN.into_inner(),
             };
             let xs: Option<Vec<f32>> =
                 value.as_array().and_then(|a| a.iter().map(|x| number(x).map(|v| v as f32)).collect());
@@ -104,7 +115,9 @@ fn param(class: &str, v: &toml::Value) -> Result<Param, String> {
             }
         }
         ParamType::Reference => {
-            let s = value.as_str().filter(|s| !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control));
+            let s = value
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= REFERENCE_BYTES && !s.chars().any(char::is_control));
             Value::Reference(s.ok_or_else(|| format!("{name}: a `group/action/parameter` path"))?.to_string())
         }
         ParamType::String64 if name == TEXTURE_PARAMETER => {
@@ -116,8 +129,8 @@ fn param(class: &str, v: &toml::Value) -> Result<Param, String> {
             Value::String(id.to_string())
         }
         ParamType::String64 => {
-            let s = value.as_str().filter(|s| s.len() < 64 && !s.chars().any(char::is_control));
-            Value::String(s.ok_or_else(|| format!("{name}: a text of at most 63 bytes"))?.to_string())
+            let s = value.as_str().filter(|s| s.len() <= NAME_BYTES && !s.chars().any(char::is_control));
+            Value::String(s.ok_or_else(|| format!("{name}: a text of at most {NAME_BYTES} bytes"))?.to_string())
         }
         ParamType::Matrix33 | ParamType::Matrix44 => {
             return Err(format!("{name}: a matrix (the game's loader sets none from a file)"));
@@ -148,24 +161,24 @@ fn params(class: &str, t: &toml::Table, at: &str) -> Result<Vec<Param>, String> 
 
 pub fn system_from_table(t: &toml::Table) -> Result<ParticleSystem, Vec<String>> {
     let run = || -> Result<ParticleSystem, String> {
-        names(t, &["version", "effect"])?;
+        names(t, &SYSTEM_KEYS)?;
+        system_shader(t)?;
         let version = text(t, "version", false)?.map(str::to_string);
         let mut effects = Vec::new();
         for (e, et) in tables(t, "effect", MAX_EFFECTS)?.into_iter().enumerate() {
             let at = format!("effect[{e}]");
-            names(et, &["name", "parameters", "group"]).map_err(|m| format!("{at}: {m}"))?;
+            names(et, &EFFECT_KEYS).map_err(|m| format!("{at}: {m}"))?;
             let name = text(et, "name", true).map_err(|m| format!("{at}: {m}"))?.unwrap_or_default().to_string();
             let mut groups = Vec::new();
             for (g, gt) in tables(et, "group", MAX_GROUPS).map_err(|m| format!("{at}: {m}"))?.into_iter().enumerate() {
                 let at = format!("{at}.group[{g}]");
-                names(gt, &["name", "parameters", "action"]).map_err(|m| format!("{at}: {m}"))?;
+                names(gt, &GROUP_KEYS).map_err(|m| format!("{at}: {m}"))?;
                 let gname = text(gt, "name", true).map_err(|m| format!("{at}: {m}"))?.unwrap_or_default().to_string();
                 let mut actions = Vec::new();
                 let list = tables(gt, "action", MAX_ACTIONS).map_err(|m| format!("{at}: {m}"))?;
                 for (a, atab) in list.into_iter().enumerate() {
                     let at = format!("{at}.action[{a}]");
-                    names(atab, &["class", "instance", "name", "parameters", "state"])
-                        .map_err(|m| format!("{at}: {m}"))?;
+                    names(atab, &ACTION_KEYS).map_err(|m| format!("{at}: {m}"))?;
                     let class = text(atab, "class", true).map_err(|m| format!("{at}: {m}"))?.unwrap_or_default();
                     if lynx_schema::class(class).is_none_or(|c| c.vtable.is_none()) {
                         return Err(format!(
@@ -178,7 +191,7 @@ pub fn system_from_table(t: &toml::Table) -> Result<ParticleSystem, Vec<String>>
                         tables(atab, "state", MAX_STATES).map_err(|m| format!("{at}: {m}"))?.into_iter().enumerate()
                     {
                         let at = format!("{at}.state[{s}]");
-                        names(st, &["id", "parameters"]).map_err(|m| format!("{at}: {m}"))?;
+                        names(st, &STATE_KEYS).map_err(|m| format!("{at}: {m}"))?;
                         let id =
                             text(st, "id", true).map_err(|m| format!("{at}: {m}"))?.unwrap_or_default().to_string();
                         states.push(State { id, params: params(class, st, &at)? });
@@ -203,6 +216,32 @@ pub fn system_from_table(t: &toml::Table) -> Result<ParticleSystem, Vec<String>>
         Ok(ParticleSystem { version, effects })
     };
     run().map_err(|e| vec![e])
+}
+
+pub fn system_shader(t: &toml::Table) -> Result<Option<String>, String> {
+    t.get(crate::shader::SHADER_KEY).map(crate::shader::record_hook_file).transpose()
+}
+
+pub fn parse_system_patch(bytes: &[u8]) -> Result<Option<ParticleSystem>, Vec<Problem>> {
+    let table = crate::package::parse_record_at(bytes).map_err(|p| vec![p])?;
+    if table.contains_key("effect") {
+        return system_from_table(&table).map(Some).map_err(|ps| ps.into_iter().map(|m| (0, 0, m)).collect());
+    }
+    let lines = crate::lighting::key_lines(bytes);
+    let at = |key: &str, m: String| {
+        let (l, c) = lines.get(key).copied().unwrap_or((0, 0));
+        vec![(l, c, m)]
+    };
+    if let Some(k) = table.keys().find(|k| k.as_str() == "effect" || !SYSTEM_KEYS.contains(&k.as_str())) {
+        let keys = SYSTEM_KEYS.join(", ");
+        return Err(at(k, format!("unknown key {} (one of {keys})", ssx_core::text::quoted(k))));
+    }
+    text(&table, "version", false).map_err(|m| at("version", m))?;
+    match system_shader(&table) {
+        Ok(Some(_)) => Ok(None),
+        Ok(None) => Err(vec![(0, 0, "a patch of a system gives its effects or its shader hook (`shader`)".into())]),
+        Err(m) => Err(at(crate::shader::SHADER_KEY, m)),
+    }
 }
 
 pub fn parse_system(bytes: &[u8]) -> Result<ParticleSystem, Vec<Problem>> {
@@ -363,7 +402,7 @@ struct SlotFields {
 
 fn slot_fields(v: &toml::Value, whole: bool) -> Result<SlotFields, String> {
     let t = v.as_table().ok_or("a table { node, particles, effect }")?;
-    names(t, &["node", "particles", "effect"])?;
+    names(t, &SLOT_KEYS)?;
     let node = match t.get("node") {
         Some(v) => Some(
             v.as_str()

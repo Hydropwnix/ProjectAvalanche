@@ -9,8 +9,35 @@ pub fn advance(fe: &mut FrontEnd, env: &mut FeEnv) {
         fe.play_sound(3);
         return;
     }
+    fe.free_ride_drop = None;
     select_drop_screen(fe, env);
     fe.globe.advance_free = false;
+}
+
+pub fn freeride(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if !fe.globe.advance_free || !fe.globe.provider_is_drop {
+        return;
+    }
+    let drop = fe.globe.drop;
+    let Some(e) = fe.career.event(drop) else { return };
+    if !offers_free_ride(e, fe.profile.purchased.contains(&drop)) {
+        fe.note(format!("A_GameFreeride: drop {drop:#010x} is not a free drop; refused"));
+        return;
+    }
+    fe.free_ride_drop = Some(drop);
+    fe.note(format!("A_GameFreeride: drop {drop:#010x} as a free ride"));
+    select_drop_screen(fe, env);
+    fe.globe.advance_free = false;
+}
+
+fn offers_free_ride(e: &ssx_assets::career::Event, purchased: bool) -> bool {
+    use ssx_assets::career::DropType;
+    let drop_cost = if purchased { 0 } else { e.cost };
+    // PORT(choice): `A_GameFreeride` re-checks the button's condition (the view's X handler 0x2690 dispatches
+    // `freeride` only under `mAllowFreeride`) and refuses the online-only custom / type-2 records, so a mod's view
+    // cannot start a free ride the disc's view never offers; the console's handler (TU2 0x825BA214…0x825BA26C)
+    // checks only the provider's byte +0xC, the flow's +0x10738 and +0x14 <= 0 and trusts the view.
+    drop_cost <= 0 && e.event_type != 4 && !matches!(e.drop_type, DropType::Custom | DropType::Type2)
 }
 
 pub(super) fn select_drop_screen(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -24,10 +51,10 @@ pub(super) fn select_drop_screen(fe: &mut FrontEnd, env: &mut FeEnv) {
                 fe.profile.campaign_globe.select_range(range);
             }
             let wt = fe.game_mode == 1;
-            let queue_playing = fe.progression.running() && !fe.movie_queued();
+            let queue_playing = crate::game::fe::progression::plays(fe);
             if screen == 0x42 && wt && !fe.profile.new_game_active() && !queue_playing {
                 let movie = fe.career.range(range).map(|r| r.movie.clone()).unwrap_or_default();
-                if !movie.is_empty() {
+                if !movie.is_empty() && range_movie_plays(fe, &movie) {
                     fe.note(format!("FLOW_PlayMovie {movie} (range)"));
                     fe.queue_movie(MovieRequest::new(movie, "range"));
                 }
@@ -45,6 +72,24 @@ pub(super) fn select_drop_screen(fe: &mut FrontEnd, env: &mut FeEnv) {
         _ => {}
     }
     fe.note("FEGlobeNodeSelection (0x32B67D88)");
+}
+
+fn range_movie_plays(fe: &mut FrontEnd, movie: &str) -> bool {
+    use ssx_assets::career::profile::range_movies::RangeMovieOutcome;
+    let outcome = fe.profile.range_movie(fe.range_movies, movie);
+    match &outcome {
+        RangeMovieOutcome::EveryTime => {}
+        RangeMovieOutcome::FirstTime => {
+            fe.note(format!("range movie {movie}: first selection in this profile, recorded (first time only)"))
+        }
+        RangeMovieOutcome::PlayedBefore => {
+            fe.note(format!("range movie {movie}: played before in this profile, not posted (first time only)"))
+        }
+        RangeMovieOutcome::NotRecorded(why) => {
+            fe.note(format!("range movie {movie}: WARNING the record: {why}; posted (first time only)"))
+        }
+    }
+    outcome.plays()
 }
 
 pub(super) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -67,7 +112,8 @@ pub(super) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv) {
             Ok(cost) => {
                 env.values.set_int(0xB9, drop as i32);
                 let adj = env.values.int(0x93);
-                env.values.set_int(0x93, adj - cost as i32);
+                let taken = ssx_assets::career::switches::current().spent(cost);
+                env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(taken).unwrap_or(i32::MAX)));
                 if cost > 0 {
                     fe.note(format!("Explore drop bought for {cost}"));
                 }
@@ -106,13 +152,13 @@ pub fn tutorial_launch(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) -> bool {
     fe.messages.push(crate::game::fe::FeMessage::LoadoutRefresh);
     fe.note("tutorial drop: 0x17D251BE, Zoe and her items equipped, ForceStartTrackMessage");
     for key in items {
-        crate::game::fe::equipment::flow_equip(fe, key, 0);
+        crate::game::fe::equipment::flow_equip(fe, env, key, 0);
     }
     crate::game::fe::flow::launch(fe, env, drop, true);
     true
 }
 
-pub(super) fn chapter_done(fe: &FrontEnd, drop: u32) -> bool {
+pub(crate) fn chapter_done(fe: &FrontEnd, drop: u32) -> bool {
     use ssx_assets::career::world_tour::{CHAPTERS, chapter_drops};
     (1..=CHAPTERS)
         .map(chapter_drops)
@@ -154,6 +200,72 @@ pub fn previous(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn back_from_equipment(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.free_ride_drop = None;
     fe.note("equipment: save end (0x825FAFC8) → previous");
     env.nav_events.push("previous".into());
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use ssx_assets::career::{DropType, Event};
+
+    use super::offers_free_ride;
+
+    pub(crate) fn event(event_type: i64, drop_type: DropType, cost: i64) -> Event {
+        Event {
+            key: 0,
+            name: String::new(),
+            drop: 0,
+            event_type,
+            drop_type,
+            mode: String::new(),
+            slot: String::new(),
+            peak_short: String::new(),
+            hud_title: String::new(),
+            hud_body: String::new(),
+            goal_body: String::new(),
+            results_title: String::new(),
+            results_body: String::new(),
+            unlock_text: String::new(),
+            deadly_descent: false,
+            warning: 0,
+            time_of_day: 0,
+            cost,
+            difficulty: 0,
+            reward: 0,
+            places: None,
+            targets: Vec::new(),
+            required: Vec::new(),
+            unk_b683b553: Vec::new(),
+            rivals: Vec::new(),
+            forced: Vec::new(),
+            ghost_drop: false,
+            unk_89d02fa4: false,
+            unk_12bccfb5: 0,
+            unk_0b03fc19: None,
+            unk_98e9ebcc: Vec::new(),
+            custom_status: 0,
+            unk_links: [0; 3],
+            peak_ref: 0,
+            helicopter: 0,
+            map_point: [0.0; 2],
+        }
+    }
+
+    #[test]
+    fn a_bought_drop_offers_its_free_ride() {
+        let race = event(6, DropType::Explore, 15_000);
+        assert!(!offers_free_ride(&race, false), "priced and not bought");
+        assert!(offers_free_ride(&race, true), "bought");
+        assert!(offers_free_ride(&event(2, DropType::Explore, 0), false), "free");
+    }
+
+    #[test]
+    fn no_free_ride_for_survive_to_death_or_the_online_records() {
+        for purchased in [false, true] {
+            assert!(!offers_free_ride(&event(4, DropType::Explore, 0), purchased));
+            assert!(!offers_free_ride(&event(6, DropType::Custom, 0), purchased));
+            assert!(!offers_free_ride(&event(6, DropType::Type2, 0), purchased));
+        }
+    }
 }

@@ -71,9 +71,19 @@ pub struct EventDef {
     pub message: crate::objectives::DropMessage,
     pub places: Option<i64>,
     pub goal: Option<i64>,
+    pub quick_select: bool,
 }
 
 impl EventDef {
+    pub fn drop_ref(&self) -> ssx_assets::helicopter::DropRef {
+        use ssx_assets::helicopter::DropRef;
+        if self.quick_select { DropRef::QuickSelect { ge_drop: self.drop_key } } else { DropRef::named(&self.name) }
+    }
+
+    pub fn helicopter(&self, big_root: &Path) -> Result<ssx_assets::helicopter::HeliChoice> {
+        ssx_assets::helicopter::helicopter_of(big_root, self.drop_ref(), &self.name)
+    }
+
     pub(super) fn probe(&self) -> Option<&crate::objectives::Probe> {
         self.objectives.as_ref().map(|o| &o.probe)
     }
@@ -102,37 +112,21 @@ impl EventDef {
 pub fn rider_display_names(big_root: &Path) -> Result<HashMap<String, String>> {
     const FIELD_SHORT_NAME: u32 = 0x8097_DCBE;
     const FIELD_DISPLAY_NAME: u32 = 0xEAA0_A6F7;
-    let dir = big_root.join("bootcache/data/xenon/attribdb");
-    let (svlt, sbin) = read_pair(&dir.join("attribdb_schema.vlt"))?;
-    let schema = Schema::from_vault(&Vault::parse(&svlt, &sbin)?).context("reading the schema")?;
-    let mut out = HashMap::new();
-    for file in ["attribdb.vlt", "ge_attribdb.vlt"] {
-        let (v, b) = read_pair(&dir.join(file))?;
-        let vault = Vault::parse(&v, &b).with_context(|| format!("parsing {file}"))?;
-        let cols = collection::collections(&vault)?;
-        let decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-        let index = collection::index(&cols);
-        for (i, _) in cols.iter().enumerate().filter(|(_, c)| c.class == crate::gear::CLASS_CHARACTER) {
-            let fields = collection::with_inherited(&cols, &decoded, &index, i)?;
-            let text = |k: u32| {
-                fields.iter().find(|(_, f)| f.key == k).and_then(|(_, f)| {
-                    values(&f.data)
-                        .into_iter()
-                        .find_map(|v| if let Value::Text(Some(t)) = v { Some(t.clone()) } else { None })
-                })
-            };
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
+        let mut out = HashMap::new();
+        for (key, _) in db.collections_of_all(crate::gear::CLASS_CHARACTER) {
+            let fields = db.fields(crate::gear::CLASS_CHARACTER, key)?;
+            let text =
+                |k: u32| fields.iter().find(|f| f.key == k).and_then(|f| ssx_assets::vault_db::single_text(&f.data));
             if let (Some(short), Some(display)) = (text(FIELD_SHORT_NAME), text(FIELD_DISPLAY_NAME)) {
                 out.insert(short, display);
             }
         }
-    }
-    Ok(out)
+        Ok(out)
+    })
 }
 
-#[allow(clippy::type_complexity)]
-pub(super) fn read_attribdb(
-    big_root: &Path,
-) -> Result<(Vec<collection::Collection>, Vec<collection::DecodedCollection>, HashMap<(u32, u32), usize>, GearDb)> {
+pub fn load_gear_db(big_root: &Path) -> Result<GearDb> {
     let dir = big_root.join("bootcache/data/xenon/attribdb");
     let (vlt, bin) = read_pair(&dir.join("attribdb.vlt"))?;
     let (svlt, sbin) = read_pair(&dir.join("attribdb_schema.vlt"))?;
@@ -140,67 +134,84 @@ pub(super) fn read_attribdb(
     let schema = Schema::from_vault(&schema_vault).context("reading the schema")?;
     let vault = Vault::parse(&vlt, &bin).context("parsing attribdb.vlt")?;
     let cols = collection::collections(&vault)?;
-    let mut decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-    ssx_assets::content::data::events::route_ui_drops(big_root, &cols, &mut decoded);
-    let index = collection::index(&cols);
-    let mut gear = GearDb::from_vault(&cols, &decoded, &index)?;
+    let decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
+    let mut gear = GearDb::from_vault(&cols, &decoded, &collection::index(&cols))?;
     if let Ok((gv, gb)) = read_pair(&dir.join("ge_attribdb.vlt")) {
         let gvault = Vault::parse(&gv, &gb).context("parsing ge_attribdb.vlt")?;
         let gcols = collection::collections(&gvault)?;
         let gdec = gcols.iter().map(|c| c.decode(&gvault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
         gear.add_riders(&gcols, &gdec, &collection::index(&gcols))?;
     }
-    Ok((cols, decoded, index, gear))
-}
-
-pub fn load_gear_db(big_root: &Path) -> Result<GearDb> {
-    Ok(read_attribdb(big_root)?.3)
+    Ok(gear)
 }
 
 pub fn load_events(big_root: &Path) -> Result<Vec<EventDef>> {
-    let (cols, decoded, index, gear) = read_attribdb(big_root)?;
+    let gear = load_gear_db(big_root)?;
     let ghosts =
         ssx_assets::content::data::events::ghost_db_text(big_root).map(|t| parse_ghost_db(&t)).unwrap_or_default();
-    let mut out = Vec::new();
-    for r in ssx_rules::events::ui_drop_records(&cols, &decoded, &index)? {
-        let rivals = ghosts.iter().filter(|(id, _)| *id == r.key).map(|(_, rival)| *rival).collect();
-        let forced_rider = r.forced[5];
-        let forced_items: crate::gear::ForcedItems = std::array::from_fn(|k| r.forced[k]);
-        let loadout = match (r.key == crate::gear::FINAL_DROP, r.slot_counts) {
-            (true, Some(slots)) => gear.equipped_loadout(forced_rider, &crate::gear::FINAL_DROP_EQUIPS, slots),
-            _ => (forced_rider != 0)
-                .then(|| gear.fresh_profile_loadout(forced_rider, &forced_items, &r.required_equipment))
-                .flatten(),
-        };
-        let message =
-            crate::objectives::DropMessage { title: r.title, body: r.body, parameter: r.parameter, kind: r.kind };
-        out.push(EventDef {
-            name: r.name,
-            key: r.key,
-            drop_key: r.drop_key,
-            event_type: r.event_type,
-            scripts: r.scripts,
-            rivals,
-            required_equipment: r.required_equipment,
-            avalanche_scripts: r.avalanche_scripts,
-            forced_rider,
-            forced_items,
-            loadout,
-            objectives: None,
-            message,
-            places: r.places,
-            goal: r.goal,
-        });
+    Ok(ssx_assets::career::event_records(big_root)?.into_iter().map(|r| event_def(r, &gear, &ghosts)).collect())
+}
+
+pub fn quick_select_def(big_root: &Path, qs: &ssx_rules::quick_select::QuickSelectDrop) -> Result<EventDef> {
+    let gear = load_gear_db(big_root)?;
+    let ghosts =
+        ssx_assets::content::data::events::ghost_db_text(big_root).map(|t| parse_ghost_db(&t)).unwrap_or_default();
+    let template = ssx_assets::career::event_records(big_root)?
+        .into_iter()
+        .find(|r| r.key == ssx_rules::quick_select::TEMPLATE)
+        .context("no quick-select template (ui_drop 0xAF44F70D)")?;
+    Ok(EventDef { quick_select: true, ..event_def(qs.record(&template), &gear, &ghosts) })
+}
+
+fn event_def(r: ssx_rules::events::UiDropRecord, gear: &GearDb, ghosts: &[(u32, Rival)]) -> EventDef {
+    let rivals = ghosts.iter().filter(|(id, _)| *id == r.key).map(|(_, rival)| *rival).collect();
+    let forced_rider = r.forced[5];
+    let forced_items: crate::gear::ForcedItems = std::array::from_fn(|k| r.forced[k]);
+    let loadout = match (r.key == crate::gear::FINAL_DROP, r.slot_counts) {
+        (true, Some(slots)) => gear.equipped_loadout(forced_rider, &crate::gear::FINAL_DROP_EQUIPS, slots),
+        _ => (forced_rider != 0)
+            .then(|| gear.fresh_profile_loadout(forced_rider, &forced_items, &r.required_equipment))
+            .flatten(),
+    };
+    let message = crate::objectives::DropMessage { title: r.title, body: r.body, parameter: r.parameter, kind: r.kind };
+    EventDef {
+        name: r.name,
+        key: r.key,
+        drop_key: r.drop_key,
+        event_type: r.event_type,
+        scripts: r.scripts,
+        rivals,
+        required_equipment: r.required_equipment,
+        avalanche_scripts: r.avalanche_scripts,
+        forced_rider,
+        forced_items,
+        loadout,
+        objectives: None,
+        message,
+        places: r.places,
+        goal: r.goal,
+        quick_select: false,
     }
-    Ok(out)
 }
 
 pub fn pick_event<'a>(events: &'a [EventDef], drop_key: u32, want: &str) -> Option<&'a EventDef> {
     choose_event(events.iter().filter(|e| e.drop_key == drop_key), want)
 }
 
+pub fn level_event(events: &[EventDef], launched: Option<u32>, want: impl FnOnce() -> String) -> Option<&EventDef> {
+    match launched {
+        Some(key) => events.iter().find(|e| e.key == key),
+        None => match want().as_str() {
+            "none" => None,
+            want => choose_event(events.iter(), want),
+        },
+    }
+}
+
 pub fn choose_event<'a>(events: impl Iterator<Item = &'a EventDef>, want: &str) -> Option<&'a EventDef> {
-    // TODO(guess): which of a drop's events plays without a front end (by type, one with `ghostdb.csv` rows of starting index 0 first: the Explore events') is a port choice; settle: the front end's selection once ported (the player picks a `ui_drop`).
+    // PORT(choice): which of a drop's events plays without a front end (by type, one with `ghostdb.csv` rows of
+    // starting index 0 first: the Explore events'), the port hosts' choice; the game's front end has the player pick a
+    // `ui_drop`.
     let fits = |e: &EventDef| match (want, e.event_type) {
         (_, None) => false,
         ("race", Some(t)) => t.is_race(),

@@ -1,0 +1,26 @@
+{
+	"actions":
+		[
+			{ "viewname": "A_AvaModsSetup", "actionname": "A_AvaModsSetup", "argumenttype": "object" },
+			{ "viewname": "A_AvaModsMove", "actionname": "A_AvaModsMove", "argumenttype": "float" },
+			{ "viewname": "A_AvaModsPage", "actionname": "A_AvaModsPage", "argumenttype": "float" },
+			{ "viewname": "A_AvaModsStep", "actionname": "A_AvaModsStep", "argumenttype": "float" },
+			{ "viewname": "A_AvaModsTab", "actionname": "A_AvaModsTab", "argumenttype": "float" },
+			{ "viewname": "A_AvaModsSelect", "actionname": "A_AvaModsSelect", "argumenttype": "float" },
+			{ "viewname": "A_AvaModsBack", "actionname": "A_AvaModsBack" },
+			{ "viewname": "A_AvaModsSearch", "actionname": "A_AvaModsSearch" },
+			{ "viewname": "A_AvaModsKey", "actionname": "A_AvaModsKey" },
+			{ "viewname": "A_AvaModsClearKey", "actionname": "A_AvaModsClearKey" }
+		],
+	"data":
+		[
+			{ "viewname": "ava_modmenu", "type": "object", "dpname": "dp_ava_modmenu" },
+			{ "viewname": "ava_modmenu_rows", "type": "array", "dpname": "dp_ava_modmenu_rows" },
+			{ "viewname": "ava_modmenu_rows_index", "type": "int", "dpname": "dp_ava_modmenu_rows_index" },
+			{ "viewname": "ava_modmenu_window", "type": "object", "dpname": "dp_ava_modmenu_window" },
+			{ "viewname": "ava_modmenu_details", "type": "object", "dpname": "dp_ava_modmenu_details" },
+			{ "viewname": "ava_modmenu_tiles", "type": "array", "dpname": "dp_ava_modmenu_tiles" },
+			{ "viewname": "ava_modmenu_tiles_index", "type": "int", "dpname": "dp_ava_modmenu_tiles_index" },
+			{ "viewname": "ava_modmenu_colour", "type": "object", "dpname": "dp_ava_modmenu_colour" }
+		]
+}

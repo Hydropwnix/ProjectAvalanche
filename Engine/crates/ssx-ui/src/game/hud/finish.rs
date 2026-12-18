@@ -14,6 +14,8 @@ pub struct FinishMessage {
     intro: bool,
     timer: f64,
     frame: i32,
+    resumed: bool,
+    example: bool,
 }
 
 const BINDINGS: &[&str] = &[
@@ -24,6 +26,10 @@ const BINDINGS: &[&str] = &[
 ];
 
 impl Component for FinishMessage {
+    fn view_gone(&mut self) {
+        *self = Self { resumed: self.shown || self.resumed, ..Self::default() };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -60,6 +66,31 @@ impl Component for FinishMessage {
 }
 
 impl FinishMessage {
+    pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
+        if on == self.example || (on && (self.shown || self.container.is_none())) {
+            return;
+        }
+        self.example = on;
+        if self.shown {
+            return;
+        }
+        let text = if on { env.loc.text("TXT_HUDMESSAGE_FINISHED") } else { " ".to_string() };
+        for (clip, last) in &mut self.layers {
+            if let Some(l) = clip.as_mut() {
+                l.set_text(cx, &text);
+                *last = None;
+            }
+        }
+        if let Some(c) = self.container.as_mut() {
+            if on {
+                c.goto_label(cx, "Intro", false);
+            } else {
+                c.goto_frame(cx, 1, true);
+            }
+            c.set_visible(cx, on);
+        }
+    }
+
     fn message(&mut self, cx: &mut Ctx, env: &mut HudEnv, dt: f64) {
         let Some(c) = self.container.as_mut() else { return };
         if !env.values.bool(id::FINISH_MESSAGE_ACTIVE) {
@@ -67,6 +98,7 @@ impl FinishMessage {
                 c.set_visible(cx, false);
                 self.shown = false;
             }
+            self.resumed = false;
             return;
         }
         if !self.shown {
@@ -88,7 +120,9 @@ impl FinishMessage {
                 self.frame = c.current_frame(cx);
                 c.set_visible(cx, true);
                 self.shown = true;
-                env.sounds.push(0x77);
+                if !std::mem::take(&mut self.resumed) {
+                    env.sounds.push(0x77);
+                }
             }
             return;
         }

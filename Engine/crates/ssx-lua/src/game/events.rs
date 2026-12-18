@@ -83,4 +83,23 @@ mod tests {
         e.reset();
         assert!(!e.global(RACE_STARTED) && e.current().is_empty());
     }
+
+    #[test]
+    fn a_restart_clears_every_race_flag_and_keeps_the_read_index() {
+        let mut e = PostedEvents::default();
+        e.swap();
+        e.on_race_started();
+        e.on_crossed_finish_line();
+        e.on_race_ended();
+        e.post(Name::new("RaceStarted"), None);
+        e.swap();
+        e.post(Name::new("Late"), None);
+        assert!(e.global(RACE_ENDED) && e.read == 0);
+        e.reset();
+        assert_eq!(e.flags, [false; 3]);
+        assert!(e.lists.iter().all(Vec::is_empty));
+        assert_eq!(e.read, 0, "the read index is not the reset's");
+        e.on_race_started();
+        assert_eq!(e.flags, [true, false, false], "a race start after the restart: RaceEnded no longer set");
+    }
 }

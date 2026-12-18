@@ -1,5 +1,5 @@
 use super::bc::decode_level;
-use super::{BlockChain, BlockFormat, BlockLevel, Level, Limits, Shape, TextureError, chain_len, check_size};
+use super::{BlockChain, BlockFormat, BlockLevel, Level, Limits, Parts, Shape, TextureError, chain_len, check_size};
 
 const MAGIC: &[u8; 4] = b"DDS ";
 const HEADER_SIZE: u32 = 124;
@@ -115,11 +115,7 @@ pub(super) fn size(bytes: &[u8], file: &str) -> Result<(u32, u32, u32), TextureE
     Ok((width, height, if cube { 6 } else { 1 }))
 }
 
-pub(super) fn decode(
-    bytes: &[u8],
-    file: &str,
-    limits: &Limits,
-) -> Result<(Shape, Vec<Level>, Option<BlockChain>), TextureError> {
+pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits) -> Result<Parts, TextureError> {
     let fail = |m: String| TextureError::new(file, format!("DDS: {m}"));
     if bytes.get(..4) != Some(MAGIC) {
         return Err(fail("no `DDS ` magic".into()));
@@ -197,9 +193,10 @@ pub(super) fn decode(
             levels[l as usize].images.push(rgba);
         }
     }
-    let chain = match texels {
-        Texels::Blocks(format) if !cube => Some(BlockChain { format, levels: blocks }),
-        _ => None,
+    let (chain, stored) = match texels {
+        Texels::Blocks(format) if !cube => (Some(BlockChain { format, levels: blocks }), Some(format)),
+        Texels::Blocks(format) => (None, Some(format)),
+        Texels::Bytes { .. } => (None, None),
     };
-    Ok((if cube { Shape::Cube } else { Shape::Plane }, levels, chain))
+    Ok(Parts { shape: if cube { Shape::Cube } else { Shape::Plane }, levels, blocks: chain, stored })
 }

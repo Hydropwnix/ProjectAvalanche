@@ -84,6 +84,7 @@ impl Tok {
 pub struct Token {
     pub tok: Tok,
     pub line: u32,
+    pub col: u32,
     pub raw: Vec<u8>,
 }
 
@@ -100,6 +101,7 @@ impl Token {
 pub struct LexError {
     pub msg: String,
     pub line: u32,
+    pub col: u32,
     pub near: Option<String>,
 }
 
@@ -107,6 +109,8 @@ pub struct Lexer<'a> {
     src: &'a [u8],
     pos: usize,
     pub line: u32,
+    line_start: usize,
+    tok_col: u32,
     buf: Vec<u8>,
 }
 
@@ -120,7 +124,7 @@ fn is_newline(c: Option<u8>) -> bool {
 
 impl<'a> Lexer<'a> {
     pub fn new(src: &'a [u8]) -> Self {
-        Lexer { src, pos: 0, line: 1, buf: Vec::new() }
+        Lexer { src, pos: 0, line: 1, line_start: 0, tok_col: 1, buf: Vec::new() }
     }
 
     fn cur(&self) -> Option<u8> {
@@ -139,7 +143,11 @@ impl<'a> Lexer<'a> {
     }
 
     fn err(&self, msg: &str, near: Option<String>) -> LexError {
-        LexError { msg: msg.into(), line: self.line, near }
+        LexError { msg: msg.into(), line: self.line, col: self.col(), near }
+    }
+
+    fn col(&self) -> u32 {
+        u32::try_from(self.pos.saturating_sub(self.line_start) + 1).unwrap_or(u32::MAX)
     }
 
     fn near_buf(&self) -> Option<String> {
@@ -153,6 +161,7 @@ impl<'a> Lexer<'a> {
             self.next();
         }
         self.line += 1;
+        self.line_start = self.pos;
         if self.line >= i32::MAX as u32 - 2 {
             return Err(self.err("chunk has too many lines", None));
         }
@@ -237,7 +246,7 @@ impl Lexer<'_> {
             self.save_next();
         }
         match str2d(&self.buf) {
-            Some(n) => Ok(Token { tok: Tok::Num(n), line, raw: self.buf.clone() }),
+            Some(n) => Ok(Token { tok: Tok::Num(n), line, col: self.tok_col, raw: self.buf.clone() }),
             None => Err(self.err("malformed number", self.near_buf())),
         }
     }
@@ -295,14 +304,16 @@ impl Lexer<'_> {
             }
         }
         self.save_next();
-        Ok(Token { tok: Tok::Str(val), line, raw: self.buf.clone() })
+        Ok(Token { tok: Tok::Str(val), line, col: self.tok_col, raw: self.buf.clone() })
     }
 
     pub fn token(&mut self) -> Result<Token, LexError> {
         self.buf.clear();
         loop {
             let line = self.line;
-            let t = |tok| Ok(Token { tok, line, raw: Vec::new() });
+            self.tok_col = self.col();
+            let col = self.tok_col;
+            let t = |tok| Ok(Token { tok, line, col, raw: Vec::new() });
             let Some(c) = self.cur() else { return t(Tok::Eof) };
             match c {
                 b'\n' | b'\r' => self.inc_line()?,
@@ -329,7 +340,7 @@ impl Lexer<'_> {
                     let sep = self.skip_sep();
                     if sep >= 0 {
                         let s = self.read_long_string(sep, true)?;
-                        return Ok(Token { tok: Tok::Str(s), line, raw: self.buf.clone() });
+                        return Ok(Token { tok: Tok::Str(s), line, col, raw: self.buf.clone() });
                     } else if sep == -1 {
                         return t(Tok::Char(b'['));
                     }
@@ -375,10 +386,10 @@ impl Lexer<'_> {
                     let name = self.buf.clone();
                     for (s, r) in RESERVED.iter() {
                         if s.as_bytes() == name.as_slice() {
-                            return Ok(Token { tok: r.clone(), line, raw: name });
+                            return Ok(Token { tok: r.clone(), line, col, raw: name });
                         }
                     }
-                    return Ok(Token { tok: Tok::Name(name.clone()), line, raw: name });
+                    return Ok(Token { tok: Tok::Name(name.clone()), line, col, raw: name });
                 }
                 c => {
                     self.next();

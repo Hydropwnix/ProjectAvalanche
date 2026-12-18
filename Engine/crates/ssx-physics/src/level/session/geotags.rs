@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use glam::{Quat, Vec3};
 use ssx_assets::career::geotags::{RIDE_GEOTAGS, geotag_key, pickup_value};
+use ssx_assets::career::random::GameRandom;
 use ssx_assets::track_objects::Placement;
 use ssx_assets::track_objects::geotags::{GeotagController, offline_tier};
 use ssx_assets::vault_db::{fnv1, with_track_db};
@@ -11,12 +12,10 @@ use ssx_formats::csvdb::Geotag;
 use ssx_lua::game::controllers::{Controller, ControllerWorld, Phase, Track, TrackCall};
 use ssx_lua::game::objectives::Name;
 
-use crate::session::bots::Mt19937;
 use crate::triggers::{IG_PLAYER, PLAYER_TOUCH_RADIUS, TriggerVolume, TriggerVolumeRecord};
 
 pub const MIN_SPACING_M: i32 = 100;
 
-// TODO(guess): the game draws from its global generator (0x831500D0, time-seeded, shared): which geotags a crowded track keeps is random per play; the port's own generator seeded with 1 (`ride_sim --geotag-seed`, `SSX_GEOTAG_SEED`); settle: none — the game's choice is not reproducible.
 pub const DEFAULT_GEOTAG_SEED: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,7 +26,12 @@ pub struct GeotagRecord {
     pub tier: usize,
 }
 
-pub fn place(rows: &[Geotag], track_key: u32, collected: impl Fn(u64) -> bool, rng: &mut Mt19937) -> Vec<GeotagRecord> {
+pub fn place(
+    rows: &[Geotag],
+    track_key: u32,
+    collected: impl Fn(u64) -> bool,
+    rng: &mut dyn GameRandom,
+) -> Vec<GeotagRecord> {
     let mut list = records(rows, track_key, collected);
     thin(&mut list, RIDE_GEOTAGS, MIN_SPACING_M, rng);
     list
@@ -47,7 +51,7 @@ pub fn records(rows: &[Geotag], track_key: u32, collected: impl Fn(u64) -> bool)
         .collect()
 }
 
-pub fn thin(list: &mut Vec<GeotagRecord>, max: usize, spacing: i32, rng: &mut Mt19937) {
+pub fn thin(list: &mut Vec<GeotagRecord>, max: usize, spacing: i32, rng: &mut dyn GameRandom) {
     let d2 = (spacing.wrapping_mul(spacing) as u32) as f32;
     let mut i = 0;
     while i < list.len() {
@@ -142,7 +146,7 @@ pub struct GeotagEntity {
     inst: std::collections::BTreeMap<u64, GeotagInst>,
     pub phase: GeotagPhase,
     pub collected: bool,
-    // TODO(guess): +0x50 (render interface 0x992F2472 slot 0x14 / 0x18) is read as "drawn" from its writers alone (spawn, pickup, the manager's ¬BLN_DisableWorldRender, 0x82448D38); settle: the renderer's read of the render instance's +0x50 (the class of vtable 0x8210CEF4).
+    pub pickups: u32,
     pub visible: bool,
 }
 
@@ -150,6 +154,7 @@ pub struct GeotagEntity {
 pub enum GeotagEvent {
     Touched { entity: usize },
     Collected { entity: usize, key: u64, id: u32, value: i64, tier: usize, position: Vec3, rotation: Quat },
+    CollectedAgain { entity: usize, tier: usize, position: Vec3, rotation: Quat },
 }
 
 #[derive(Clone, Debug)]
@@ -163,7 +168,7 @@ pub struct GeotagRun {
 }
 
 impl GeotagRun {
-    pub fn new(data: Arc<GeotagData>, collected: impl Fn(u64) -> bool, rng: &mut Mt19937) -> Self {
+    pub fn new(data: Arc<GeotagData>, collected: impl Fn(u64) -> bool, rng: &mut dyn GameRandom) -> Self {
         let records = place(&data.rows, data.track_key, collected, rng);
         let entities = records
             .into_iter()
@@ -176,6 +181,7 @@ impl GeotagRun {
                 inst: Default::default(),
                 phase: GeotagPhase::Idle,
                 collected: false,
+                pickups: 0,
                 visible: false,
             })
             .collect();
@@ -219,23 +225,48 @@ impl GeotagRun {
                 }
                 controller.update(dt_s, &mut w);
             }
-            let states = controller.states();
-            e.phase = if states.iter().any(|s| s == "PostCollected") {
-                GeotagPhase::PostCollected
-            } else if states.iter().any(|s| s == "Collecting") {
-                GeotagPhase::Collecting
-            } else {
-                GeotagPhase::Idle
-            };
+            e.phase = GeotagPhase::of(&controller);
             if before == GeotagPhase::Idle && e.phase != GeotagPhase::Idle {
-                let at = self
-                    .events
-                    .iter()
-                    .position(|ev| matches!(ev, GeotagEvent::Collected { entity, .. } if *entity == i));
+                let at = self.events.iter().position(|ev| match ev {
+                    GeotagEvent::Collected { entity, .. } | GeotagEvent::CollectedAgain { entity, .. } => *entity == i,
+                    GeotagEvent::Touched { .. } => false,
+                });
                 self.events.insert(at.unwrap_or(self.events.len()), GeotagEvent::Touched { entity: i });
             }
             e.controller = controller;
             self.entities[i] = e;
+        }
+    }
+
+    pub fn reset_in_place(&mut self, player: Vec3) {
+        let active = self.started;
+        for i in 0..self.entities.len() {
+            let mut e = self.entities[i].clone();
+            let mut controller = std::mem::replace(&mut e.controller, Controller::new(Default::default(), 0));
+            if active {
+                controller.exit(&mut GeotagWorld { run: self, e: &mut e, i, player });
+            }
+            (e.position, e.rotation) = (Vec3::from_array(e.record.row.position), Quat::IDENTITY);
+            if active {
+                let default = self.data.controller.default_states[e.record.tier].as_deref().map(Name::new);
+                controller.set_state(default.as_ref(), &mut GeotagWorld { run: self, e: &mut e, i, player });
+            }
+            e.phase = GeotagPhase::of(&controller);
+            e.controller = controller;
+            self.entities[i] = e;
+        }
+    }
+}
+
+impl GeotagPhase {
+    fn of(controller: &Controller) -> Self {
+        let states = controller.states();
+        if states.iter().any(|s| s == "PostCollected") {
+            GeotagPhase::PostCollected
+        } else if states.iter().any(|s| s == "Collecting") {
+            GeotagPhase::Collecting
+        } else {
+            GeotagPhase::Idle
         }
     }
 }
@@ -291,6 +322,13 @@ impl ControllerWorld for GeotagWorld<'_> {
                 e.inst.remove(&c.inst);
             }
             (Track::GeoCache, Phase::Begin) => {
+                e.pickups += 1;
+                if e.collected {
+                    e.visible = false;
+                    let (entity, tier, position, rotation) = (self.i, e.record.tier, e.position, e.rotation);
+                    self.run.events.push(GeotagEvent::CollectedAgain { entity, tier, position, rotation });
+                    return;
+                }
                 (e.visible, e.collected) = (false, true);
                 let r = &e.record;
                 self.run.result_list.push(r.value);
@@ -312,6 +350,7 @@ impl ControllerWorld for GeotagWorld<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx_assets::career::random::Mt19937;
 
     const SET: &str = r#"
 local s = CreateStateSet( "GeoCache" )
@@ -403,5 +442,50 @@ st = s:AddState( "PostCollected" )
         assert_eq!(run.credits(), pickup_value(6, 1));
         assert_eq!(run.entities[0].phase, GeotagPhase::PostCollected);
         assert!(!run.entities[0].visible);
+    }
+
+    #[test]
+    fn a_loop_reset_brings_a_collected_geotag_back_unpaid() {
+        let mut rng = Mt19937::seeded(1);
+        let mut run = GeotagRun::new(data(vec![row(9, 0.0, 6)]), |_| false, &mut rng);
+        let dt = 1.0 / 30.0;
+        let rider = Vec3::new(2.0, 1.0, 2.5);
+        let mut collected = 0;
+        for _ in 0..140 {
+            run.update(dt, rider, false);
+            collected += run.events.iter().filter(|ev| matches!(ev, GeotagEvent::Collected { .. })).count();
+        }
+        assert_eq!((collected, run.entities[0].phase, run.entities[0].pickups), (1, GeotagPhase::PostCollected, 1));
+        assert!(run.entities[0].position.length() > 1.0, "flown off its record towards the rider");
+        let paid = run.credits();
+        run.reset_in_place(rider);
+        let e = &run.entities[0];
+        assert_eq!((e.position, e.rotation, e.phase), (Vec3::ZERO, Quat::IDENTITY, GeotagPhase::Idle));
+        assert!(!e.visible, "the reset leaves the render flag (the GeoCache component's +0x20 is empty)");
+        let mut events = Vec::new();
+        for _ in 0..10 {
+            run.update(dt, rider, false);
+            events.extend(run.events.iter().cloned());
+        }
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0], GeotagEvent::Touched { entity: 0 });
+        assert!(matches!(events[1], GeotagEvent::CollectedAgain { entity: 0, .. }), "{events:?}");
+        assert_eq!((run.credits(), run.result_list.len(), run.entities[0].pickups), (paid, 1, 2));
+    }
+
+    #[test]
+    fn the_flag_follows_the_world_render_switch_only_when_it_changes() {
+        let mut rng = Mt19937::seeded(1);
+        let mut run = GeotagRun::new(data(vec![row(1, 0.0, 2), row(2, 300.0, 9)]), |_| false, &mut rng);
+        let (dt, far) = (1.0 / 30.0, Vec3::new(0.0, 0.0, 5_000.0));
+        run.update(dt, far, true);
+        assert!(run.entities.iter().all(|e| !e.visible));
+        run.update(dt, far, false);
+        assert!(run.entities.iter().all(|e| e.visible));
+        run.entities[1].visible = false;
+        run.update(dt, far, false);
+        assert!(run.entities[0].visible && !run.entities[1].visible);
+        run.update(dt, far, true);
+        assert!(run.entities.iter().all(|e| !e.visible));
     }
 }

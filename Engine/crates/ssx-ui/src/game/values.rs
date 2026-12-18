@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
+use super::plain::Plain;
 use super::value_names::UI_VALUE_NAMES;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -9,6 +10,7 @@ pub enum UiValue {
     Float(f32),
     Str(String),
     List(Vec<String>),
+    Ints(Vec<i64>),
     Splits(SplitsCallout),
     Rows(Vec<LeaderboardRow>),
     Boosts(Vec<BoostEntry>),
@@ -35,6 +37,7 @@ pub struct RivalPanel {
     pub reward_heading: String,
     pub reward_value: String,
     pub rival_name: String,
+    pub target: u32,
     pub reward: i32,
     pub visible: bool,
     pub personal_best: bool,
@@ -71,6 +74,7 @@ pub struct DropPanel {
     pub level: String,
     pub warning: i32,
     pub time_of_day: i32,
+    pub event_type_raw: i32,
 }
 
 impl Default for DropPanel {
@@ -105,6 +109,7 @@ impl Default for DropPanel {
             level: String::new(),
             warning: 0,
             time_of_day: 0,
+            event_type_raw: -1,
         }
     }
 }
@@ -123,7 +128,9 @@ pub struct Marker {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoostEntry {
-    pub id: i32,
+    pub gear_type: i32,
+    pub key: u32,
+    pub src: u8,
     pub image: String,
 }
 
@@ -159,12 +166,13 @@ pub struct UiValues {
     slots: HashMap<u16, UiValue>,
     dirty: BTreeSet<u16>,
     by_name: HashMap<&'static str, u16>,
+    writes: u64,
 }
 
 impl UiValues {
     pub fn new() -> Self {
         let by_name = UI_VALUE_NAMES.iter().map(|&(id, n)| (n, id)).collect();
-        UiValues { slots: HashMap::new(), dirty: BTreeSet::new(), by_name }
+        UiValues { slots: HashMap::new(), dirty: BTreeSet::new(), by_name, writes: 0 }
     }
 
     pub fn id(&self, name: &str) -> Option<u16> {
@@ -178,6 +186,17 @@ impl UiValues {
     pub fn set(&mut self, id: u16, v: UiValue) {
         self.slots.insert(id, v);
         self.dirty.insert(id);
+        self.writes = self.writes.wrapping_add(1);
+    }
+
+    pub fn writes(&self) -> u64 {
+        self.writes
+    }
+
+    pub fn slots(&self) -> impl Iterator<Item = (u16, &UiValue)> {
+        let mut v: Vec<(u16, &UiValue)> = self.slots.iter().map(|(&k, v)| (k, v)).collect();
+        v.sort_unstable_by_key(|&(k, _)| k);
+        v.into_iter()
     }
 
     pub fn set_bool(&mut self, id: u16, v: bool) {
@@ -241,6 +260,13 @@ impl UiValues {
     pub fn list(&self, id: u16) -> &[String] {
         match self.slots.get(&id) {
             Some(UiValue::List(l)) => l,
+            _ => &[],
+        }
+    }
+
+    pub fn ints(&self, id: u16) -> &[i64] {
+        match self.slots.get(&id) {
+            Some(UiValue::Ints(l)) => l,
             _ => &[],
         }
     }
@@ -310,7 +336,12 @@ impl UiValues {
     }
 
     pub fn held_copy(&self) -> UiValues {
-        UiValues { slots: self.slots.clone(), dirty: BTreeSet::new(), by_name: self.by_name.clone() }
+        UiValues {
+            slots: self.slots.clone(),
+            dirty: BTreeSet::new(),
+            by_name: self.by_name.clone(),
+            writes: self.writes,
+        }
     }
 
     pub fn copy_written(&mut self, from: &UiValues) {
@@ -328,10 +359,115 @@ impl UiValues {
     }
 }
 
-#[allow(dead_code)]
+impl UiValue {
+    pub fn plain(&self) -> Plain {
+        let s = |t: &str| Plain::str(t);
+        let f = |v: f32| Plain::Num(f64::from(v));
+        match self {
+            UiValue::Bool(b) => Plain::Bool(*b),
+            UiValue::Int(i) => Plain::int(*i),
+            UiValue::Float(x) => f(*x),
+            UiValue::Str(t) => s(t),
+            UiValue::List(l) => Plain::List(l.iter().map(|t| s(t)).collect()),
+            UiValue::Ints(l) => Plain::List(l.iter().map(|&n| Plain::Num(n as f64)).collect()),
+            UiValue::Splits(c) => Plain::Record(vec![
+                ("ahead", Plain::Bool(c.ahead)),
+                ("showTime", Plain::Bool(c.show_time)),
+                ("kind", Plain::Num(f64::from(c.kind))),
+                ("image", s(&c.image)),
+                ("body", s(&c.body)),
+                ("time", s(&c.time)),
+                ("medal", Plain::Num(f64::from(c.medal))),
+                ("name", s(&c.name)),
+            ]),
+            UiValue::Rows(r) => Plain::List(r.iter().map(LeaderboardRow::plain).collect()),
+            UiValue::Boosts(b) => Plain::List(
+                b.iter()
+                    .map(|e| Plain::Record(vec![("gearItemType", Plain::int(e.gear_type)), ("image", s(&e.image))]))
+                    .collect(),
+            ),
+            UiValue::Markers(m) => Plain::List(
+                m.iter()
+                    .map(|e| {
+                        Plain::Record(vec![
+                            ("id", Plain::Num(e.id as f64)),
+                            ("name", s(&e.name)),
+                            ("x", f(e.x)),
+                            ("y", f(e.y)),
+                            ("scale", f(e.scale)),
+                            ("alpha", f(e.alpha)),
+                            ("colour", Plain::Num(f64::from(e.colour))),
+                            ("distance", Plain::int(e.distance)),
+                        ])
+                    })
+                    .collect(),
+            ),
+            UiValue::Panel(p) => super::fe::globe::panel::plain(p),
+            UiValue::Rival(p) => p.plain(),
+            UiValue::Buttons(b) => Plain::List(
+                b.iter()
+                    .map(|e| {
+                        Plain::Record(vec![
+                            ("label", s(&e.label)),
+                            ("event", s(&e.event)),
+                            ("eventData", Plain::int(e.event_data)),
+                        ])
+                    })
+                    .collect(),
+            ),
+            UiValue::Item(i) => Plain::Record(vec![
+                ("name", s(&i.name)),
+                ("description", s(&i.description)),
+                ("assetUrl", s(&i.asset)),
+                ("level", Plain::Num(i.level as f64)),
+                ("quality", Plain::Num(i.quality as f64)),
+                ("gearItemType", Plain::Num(i.slot as f64)),
+            ]),
+        }
+    }
+}
+
+impl LeaderboardRow {
+    pub fn plain(&self) -> Plain {
+        let s = |t: &str| Plain::str(t);
+        Plain::Record(vec![
+            ("strGamertag", s(&self.name)),
+            ("strGamertagIcon", s(&self.icon)),
+            ("strScore", s(&self.score)),
+            ("strRank", s(&self.rank_text)),
+            ("strAccumReward", s(&self.reward)),
+            ("iMedal", Plain::int(self.medal)),
+            ("iRank", Plain::int(self.rank)),
+            ("bIsPlayer", Plain::Bool(self.is_player)),
+            ("bScoreIsIcon", Plain::Bool(self.score_is_icon)),
+            ("bPlayerPassed", Plain::Bool(self.player_passed)),
+        ])
+    }
+}
+
+impl RivalPanel {
+    pub fn plain(&self) -> Plain {
+        let s = |t: &str| Plain::str(t);
+        Plain::Record(vec![
+            ("strTitle", s(&self.title)),
+            ("strGamertagIcon", s(&self.gamertag_icon)),
+            ("strScoreHeading", s(&self.score_heading)),
+            ("strScoreValue", s(&self.score_value)),
+            ("strRewardHeading", s(&self.reward_heading)),
+            ("strRewardValue", s(&self.reward_value)),
+            ("strRivalName", s(&self.rival_name)),
+            ("iReward", Plain::int(self.reward)),
+            ("bIsVisible", Plain::Bool(self.visible)),
+        ])
+    }
+}
+
 pub mod id {
+    pub const EQUIPMENT_LIMITED_TIME_OFFER: u16 = 0x66;
     pub const FE_OFFSET_X: u16 = 0x97;
     pub const FE_OFFSET_Y: u16 = 0x98;
+    pub const FLOW_RECEIVE_NOTIFICATIONS: u16 = 0xA6;
+    pub const GEOCACHE_RESULT_LIST: u16 = 0xB1;
     pub const HUDMESSAGE_DROPS_SURVIVED_LABEL: u16 = 0xCF;
     pub const HUDMESSAGE_DROPS_SURVIVED_TEXT: u16 = 0xD0;
     pub const HUDMESSAGE_IS_ENABLED: u16 = 0xD1;
@@ -389,6 +525,7 @@ pub mod id {
     pub const IS_THERMAL_REQUIRED: u16 = 0x109;
     pub const LEADER_IS_ACTIVE: u16 = 0x10B;
     pub const LEADER_NAME: u16 = 0x10C;
+    pub const UNNAMED_10E: u16 = 0x10E;
     pub const LEADERBOARD: u16 = 0x10F;
     pub const LEADERBOARD_IS_ACTIVE: u16 = 0x110;
     pub const METERS_ACTIVE: u16 = 0x111;
@@ -402,6 +539,7 @@ pub mod id {
     pub const NIS_TITLE_MESSAGE: u16 = 0x119;
     pub const NO_NIS_PROMPT: u16 = 0x11A;
     pub const NIS_IS_ACTIVE: u16 = 0x1B7;
+    pub const PAUSE_MENU_DISABLE: u16 = 0x1BB;
     pub const OXYGEN_TANK_LEVEL: u16 = 0x11B;
     pub const PLAYER_DESCENT: u16 = 0x11C;
     pub const PLAYER_DESCENT_WITH_LAPS: u16 = 0x11D;

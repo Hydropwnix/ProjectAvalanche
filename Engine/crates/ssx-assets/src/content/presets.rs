@@ -87,6 +87,7 @@ pub fn postfx_record(p: &PostFxPreset) -> PostFxRecord {
             .map(|b| Blend { stack: b.stack, mode: b.mode, group: b.group.clone(), weight: b.weight })
             .collect(),
         cube: None,
+        shader: None,
     }
 }
 
@@ -98,7 +99,7 @@ pub struct PresetCache {
 fn lighting_schema(big_root: &Path) -> Result<BTreeMap<String, FieldType>> {
     with_attribdb(big_root, |db| {
         let mut out = BTreeMap::new();
-        let keys: Vec<u32> = db.collections_of(0, CLASS_LIGHTING).map(|(k, _)| k).collect();
+        let keys: Vec<u32> = db.collections_of_all(CLASS_LIGHTING).into_iter().map(|(k, _)| k).collect();
         for key in keys {
             let p = crate::track_lighting::preset(db, key, None)?;
             for k in p.floats.keys() {
@@ -116,6 +117,12 @@ fn lighting_schema(big_root: &Path) -> Result<BTreeMap<String, FieldType>> {
 }
 
 impl GameContent {
+    pub fn disc_scene_ids(&self) -> Result<Vec<ContentId>, String> {
+        let records = self.disc_records().ok_or("the disc's records are not indexed")?;
+        let names = records.names()?;
+        Ok(names.by_id.keys().filter(|id| matches!(id.kind(), Kind::Lighting | Kind::Postfx)).cloned().collect())
+    }
+
     pub fn lighting_schema(&self) -> Result<Arc<BTreeMap<String, FieldType>>, String> {
         self.presets
             .schema
@@ -168,7 +175,7 @@ impl GameContent {
         if !changed {
             return disc;
         }
-        match self.lighting_from_registry(&id, &disc) {
+        match self.lighting_from_registry(key, &id, &disc) {
             Ok((p, source)) => {
                 self.info(format!("content: {id}: the lighting preset from {source}"));
                 p
@@ -182,6 +189,7 @@ impl GameContent {
 
     fn lighting_from_registry(
         &self,
+        key: u32,
         id: &ContentId,
         disc: &LightingPreset,
     ) -> Result<(LightingPreset, String), String> {
@@ -194,6 +202,9 @@ impl GameContent {
                     Some(v) => table.insert(k.to_string(), v.clone()),
                     None => table.remove(k),
                 };
+            }
+            if self.role_presets().holds(key, super::view::roles::night(&table)) {
+                table = super::view::with_view_keys(table, &sim, |k| super::view::LIGHTING_VIEW_FIELDS.contains(&k));
             }
         }
         let record = LightingRecord::from_table(&table).map_err(|ps| ps.join("; "))?;
@@ -249,7 +260,12 @@ impl GameContent {
         disc: &PostFxPreset,
         build: &CubeBuild,
     ) -> Result<(PostFxPreset, CubeBuild, String), String> {
-        let (table, source, _) = self.routed_record(id, postfx_record(disc).to_table())?;
+        let disc_table = postfx_record(disc).to_table();
+        let (mut table, source, _) = self.routed_record(id, disc_table.clone())?;
+        if !self.view_from_client_mods() {
+            let (kept, _, _) = self.record_for(id, disc_table, ssx_content::data::Class::View)?;
+            table = super::view::with_view_keys(table, &kept, super::view::postfx_view_key);
+        }
         let r = PostFxRecord::from_table(&table).map_err(|ps| ps.join("; "))?;
         let colour_cubes: Vec<ColourCubeBlend> = r
             .colour_cubes
@@ -271,6 +287,7 @@ impl GameContent {
                     cube: ColourCube { texels },
                     stages: vec![format!("the cube {cube}")],
                     needs_second_lut: false,
+                    strip: true,
                 }
             }
             None if colour_cubes == disc.colour_cubes => build.clone(),

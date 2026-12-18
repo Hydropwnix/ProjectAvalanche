@@ -72,6 +72,14 @@ impl ObjectLod {
 pub enum ObjectsSource {
     Track { track: String, drop: Option<u32> },
     Map { base: Option<String>, map: Found<Map>, terrain: Usage },
+    Placed { object: ssx_content::ContentId, budget: Usage },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObjectName {
+    Key(u32),
+    Id(ssx_content::ContentId),
+    None,
 }
 
 pub fn load(big_root: &Path, track: &str, drop: Option<u32>) -> Result<LoadedObjects> {
@@ -84,9 +92,11 @@ pub fn load_from(big_root: &Path, source: &ObjectsSource) -> Result<LoadedObject
     let mut stats = ObjectStats::default();
     let mut gather = Gather::default();
     let (mut parts, mut thresholds_of, mut placements) = (Vec::new(), Vec::new(), Vec::new());
+    let mut names = Vec::new();
     let (track, drop) = match source {
         ObjectsSource::Track { track, drop } => (Some(track.as_str()), *drop),
         ObjectsSource::Map { base, .. } => (base.as_deref(), None),
+        ObjectsSource::Placed { .. } => (None, None),
     };
     let mut disc = None;
     if let Some(track) = track {
@@ -108,6 +118,7 @@ pub fn load_from(big_root: &Path, source: &ObjectsSource) -> Result<LoadedObject
             stats.objects_drawn += usize::from(o.lods.iter().any(|l| !l.is_empty()));
             parts.push(o.lods);
             thresholds_of.push(o.thresholds);
+            names.push(ObjectName::Key(object.key));
         }
         placements.extend(vault.instances.iter().flat_map(|(object, list)| list.iter().map(move |p| (*object, *p))));
         let used = meshes_pass.used;
@@ -123,15 +134,26 @@ pub fn load_from(big_root: &Path, source: &ObjectsSource) -> Result<LoadedObject
         let m = super::map::gather(&mut gather, &content, map, base, *terrain, &mut stats)?;
         let offset = parts.len();
         stats.objects += m.objects.len();
-        for o in m.objects {
+        for (o, id) in m.objects.into_iter().zip(m.ids) {
             stats.objects_drawn += usize::from(o.lods.iter().any(|l| !l.is_empty()));
             parts.push(o.lods);
             thresholds_of.push(o.thresholds);
+            names.push(id.map_or(ObjectName::None, ObjectName::Id));
         }
         placements.extend(m.placements.into_iter().map(|(o, p)| (o + offset, p)));
         info!("{}", m.summary);
         stats.map_drawn = Some(m.used);
         beside = m.used;
+    }
+    if let ObjectsSource::Placed { object, budget } = source {
+        let none = MeshPass::default();
+        let (o, cost) = super::map::placed_object(&mut gather, &content, object, (&none, *budget), &mut stats)?;
+        beside = cost;
+        stats.objects = 1;
+        stats.objects_drawn = usize::from(o.lods.iter().any(|l| !l.is_empty()));
+        parts.push(o.lods);
+        thresholds_of.push(o.thresholds);
+        names.push(ObjectName::Id(object.clone()));
     }
 
     let loaded: Vec<(String, Mesh, (Vec3, Vec3))> = parallel_map(&gather.meshes, |job| -> Result<_> {
@@ -166,7 +188,8 @@ pub fn load_from(big_root: &Path, source: &ObjectsSource) -> Result<LoadedObject
     let inputs: Vec<MaterialInput<'_>> =
         gather.materials.iter().map(|(def, tangent_sign)| MaterialInput { def, tangent_sign: *tangent_sign }).collect();
     let track_pass = disc.as_ref().map(|(packages, vault, _)| (&**packages, vault, beside));
-    let (images, materials) = prepare_materials(big_root, &inputs, track_pass, &mut stats.problems)?;
+    let (images, materials, drawn) = prepare_materials(big_root, &inputs, track_pass, &mut stats.problems)?;
+    stats.level_drawn = drawn.unwrap_or(beside);
 
     let placements: Vec<(usize, Placement)> = placements;
     for (object, _) in &placements {
@@ -183,17 +206,20 @@ pub fn load_from(big_root: &Path, source: &ObjectsSource) -> Result<LoadedObject
     stats.textures = images.len();
     stats.load_secs = start.elapsed().as_secs_f32();
     let source = (big_root.to_path_buf(), source.clone());
-    Ok(LoadedObjects { stats, meshes, images, materials, parts, lods, placements, source })
+    let images = crate::render::uploads::PartImages::Built(images);
+    Ok(LoadedObjects { stats, meshes, images, materials, parts, lods, placements, names, source })
 }
 
 pub(super) fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(items.len()).max(1);
     let next = AtomicUsize::new(0);
     let mut out: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
+    let recording = ssx_content::reads::current();
     std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
+                    let _recording = recording.as_ref().map(ssx_content::reads::Recorder::enter);
                     let mut done = Vec::new();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);

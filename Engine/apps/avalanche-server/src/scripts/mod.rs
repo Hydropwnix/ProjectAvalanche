@@ -1,7 +1,10 @@
 mod catalog;
+mod create;
 mod frame;
 mod joins;
 mod lifecycle;
+mod orders;
+mod props;
 mod rights;
 mod thread;
 mod world;
@@ -34,9 +37,10 @@ pub const STORAGE_FOLDER: &str = "script-data";
 
 const JOBS: usize = 64;
 
-// TODO(guess): 30 s; each call of a change is cut at the server's call backstop (400 ms) and each chain at 800 ms, so a
-// change of up to about 25 resources whose scripts each spend a whole call and a whole chain starting still answers, a
-// larger change of such scripts is refused (and undone by the thread); settle: the start times of real servers' sets.
+// PORT(choice): 30 s; each call of a change is cut at the server's call backstop (400 ms) and each chain at 800 ms, so
+// a change of up to about 25 resources whose scripts each spend a whole call and a whole chain starting still answers,
+// a larger change of such scripts is refused (and undone by the thread); tuning: the start times of real servers' sets;
+// the original runs no mod scripts.
 pub(crate) const ANSWER_BOUND: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -117,9 +121,14 @@ pub fn register(app: &mut App, scripts: ServerScripts) {
     app.insert_resource(scripts).init_resource::<HeldJoins>().init_resource::<Pending>().init_resource::<ScriptStats>();
     app.insert_resource(identities).init_resource::<OperationOrders>().init_resource::<OrderStats>();
     app.init_resource::<ShutdownHeard>().add_observer(shutdown_begun);
+    app.init_resource::<orders::FromScripts>().init_resource::<create::InstanceChecks>();
+    app.init_resource::<props::PropShapes>();
     app.add_systems(
         Update,
-        (collect, apply_orders, step).chain().before(crate::rounds::log_rounds).before(crate::systems::decide_joins),
+        (collect, apply_orders, orders::hand_over, step)
+            .chain()
+            .before(crate::rounds::log_rounds)
+            .before(crate::systems::decide_joins),
     );
     app.add_systems(Update, record_requests.after(crate::resources::run_queue));
 }

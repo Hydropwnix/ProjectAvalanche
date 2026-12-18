@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-pub const SCRIPTS_DIR: &str = "memresident/data/common/scripts";
+pub const SCRIPTS_DIR: &str = "data/common/scripts";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SceneOrigin {
@@ -26,6 +26,7 @@ pub struct IntroChoice {
     pub origin: SceneOrigin,
     pub locator_alternate: Option<String>,
     pub variant: IntroVariant,
+    pub binds_ghost: bool,
 }
 
 pub fn intro_of_probe(p: &crate::objectives::Probe) -> Option<IntroChoice> {
@@ -48,12 +49,14 @@ pub fn intro_of_probe(p: &crate::objectives::Probe) -> Option<IntroChoice> {
         origin,
         locator_alternate: r.locator_alternate.as_ref().map(|n| n.text.to_string()),
         variant: if snow { IntroVariant::Snow } else { IntroVariant::Heli },
+        binds_ghost: crate::objectives::binds_role(r, ssx_assets::nis::ROLE_GHOST1),
     })
 }
 
 pub fn intro_of_script(name: &str, text: &str) -> Option<IntroChoice> {
     let slots = crate::character::GearStats::default_gear().slots;
-    intro_of_probe(&crate::objectives::Probe::run(&[(name.to_string(), text.as_bytes().to_vec())], None, slots))
+    let batch = [crate::objectives::BatchScript::disc(name, std::sync::Arc::from(text.as_bytes()))];
+    intro_of_probe(&crate::objectives::Probe::run(&batch, None, slots))
 }
 
 pub fn intro_of_event(big_root: &Path, event: &crate::event::EventDef) -> Result<Option<IntroChoice>> {
@@ -72,13 +75,13 @@ pub fn intro_of_scripts(big_root: &Path, scripts: &[String]) -> Result<Option<In
 mod pose;
 mod side;
 
-pub use side::{SceneFade, SceneRef, Side, random_pick};
+pub use side::{Element, SceneFade, SceneRef, Side, random_pick};
 
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 pub use ssx_assets::nis::IntroPath;
-use ssx_assets::nis::{IntroNis, NisActor, NisScene, ROLE_CHARACTER1};
+use ssx_assets::nis::{IntroNis, NisActor, NisScene, ROLE_CAMERA1, ROLE_CHARACTER1};
 
 use crate::tags::{TagEvent, TagTracker, TagWindow};
 
@@ -88,8 +91,10 @@ pub struct IntroAssets {
     pub nis: IntroNis,
     pub jump_clip: usize,
     pub jump_clips: Vec<usize>,
+    pub piece_clips: Vec<usize>,
     pub event: String,
     pub heli: Result<ssx_assets::helicopter::HeliChoice, String>,
+    pub loaded: Option<Arc<ssx_assets::anim_db::AssetDb>>,
 }
 
 impl IntroAssets {
@@ -105,9 +110,9 @@ impl IntroAssets {
             Scene::Ready { ticks } => ticks,
             Scene::Jump { ticks } => self.nis.jump_start + ticks,
         };
-        match self.scene(s).loop_end {
-            Some(end) if end > 0.0 => ticks.rem_euclid(end),
-            _ => ticks,
+        match &self.scene(s).looping {
+            Some(l) => l.time(ticks),
+            None => ticks,
         }
     }
 }
@@ -129,7 +134,7 @@ pub fn prepare_path(
     path: IntroPath,
 ) -> Result<Option<Arc<IntroAssets>>> {
     let Some(choice) = intro_of_event(big_root, event)? else { return Ok(None) };
-    let heli = ssx_assets::helicopter::drop_helicopter(big_root, &event.name).map_err(|e| format!("{e:#}"));
+    let heli = event.helicopter(big_root).map_err(|e| format!("{e:#}"));
     prepare_choice(world, big_root, choice, heli, &event.name, character, path).map(Some)
 }
 
@@ -161,7 +166,15 @@ pub fn prepare_choice(
     }
     let first = clips.iter().position(|c| c.name == rider.clip.name).unwrap_or(0);
     let jump_clip = jump_clips[first];
-    Ok(Arc::new(IntroAssets { choice, nis, jump_clip, jump_clips, event: event.to_string(), heli }))
+    let mut piece_clips = Vec::with_capacity(rider.pieces.len());
+    for p in &rider.pieces {
+        piece_clips.push(match p.clip.delta_trajectory {
+            true => world.tuning.root_motion.push_go(crate::rootmotion::RootClip::from_nis(&p.clip)?),
+            false => usize::MAX,
+        });
+    }
+    let event = event.to_string();
+    Ok(Arc::new(IntroAssets { choice, nis, jump_clip, jump_clips, piece_clips, event, heli, loaded: None }))
 }
 
 pub fn profile_path(
@@ -185,12 +198,12 @@ pub fn snow_picks(nis: &mut IntroNis) -> Result<()> {
     let pick = |state: &mut u32, a: &NisActor| random_pick(state, &a.choices.iter().map(|c| c.1).collect::<Vec<_>>());
     let ready = nis.ready.actors.iter_mut().find(|a| a.role == ROLE_CHARACTER1).context("no Character1")?;
     let k = pick(&mut state, ready);
-    ready.clip = ready.choices[k].0.clone();
+    (ready.clip, ready.clock) = (ready.choices[k].0.clone(), ready.choices[k].2);
     ready.length = ready.sequences[k].1;
     nis.ready.sequence = ready.sequences[k].0.clone();
     if let Some(go) = nis.jump.actors.iter_mut().find(|a| a.role == ROLE_CHARACTER1 && a.choices.len() > 1) {
         let k = pick(&mut state, go);
-        go.clip = go.choices[k].0.clone();
+        (go.clip, go.clock) = (go.choices[k].0.clone(), go.choices[k].2);
         nis.jump.sequence = go.clip.name.clone();
     }
     Ok(())
@@ -238,8 +251,10 @@ pub struct NisView {
     pub position: Vec3,
     pub rotation: Quat,
     pub hfov_deg: f32,
+    pub near: Option<f32>,
     pub trajectory: Rt,
     pub eye: Rt,
+    pub interest: Vec3,
 }
 
 #[derive(Clone, Debug)]
@@ -257,13 +272,20 @@ pub struct IntroState {
     stop: TagTracker,
     game: TagTracker,
     game_events: Vec<(usize, TagEvent)>,
+    node_game: TagTracker,
+    node_events: Vec<(usize, TagEvent)>,
+    camera_game: TagTracker,
+    camera_events: Vec<(usize, TagEvent)>,
     pub rider_pick: usize,
     pub camera_pick: usize,
     rider_random: u32,
     fades: Vec<SceneFade>,
     ghost_root: Option<(Rt, SceneRef, f32)>,
+    ghost_bound: bool,
     hold: RoundHold,
     fresh: bool,
+    node_base: f32,
+    camera_wind: Option<f32>,
 }
 
 impl PartialEq for IntroState {
@@ -271,6 +293,19 @@ impl PartialEq for IntroState {
         Arc::ptr_eq(&self.assets, &o.assets)
             && (self.position, self.orientation, self.scene, self.dt, self.attached, self.hold)
                 == (o.position, o.orientation, o.scene, o.dt, o.attached, o.hold)
+    }
+}
+
+pub fn apply_warp_tags<'a>(
+    events: impl IntoIterator<Item = (&'a ssx_assets::nis::GameStateTag, TagEvent)>,
+    flag: &mut bool,
+) {
+    let mut saved = *flag;
+    for (t, e) in events {
+        if t.state == "BLN_WarpedThisFrame" && !t.float {
+            let reset = t.reset_on_leave.then_some(t.default != 0.0);
+            crate::tags::BoolTag { value: t.value != 0.0, mode: t.mode, reset }.on(e, flag, &mut saved);
+        }
     }
 }
 
@@ -309,6 +344,8 @@ impl IntroState {
         };
         let stop = TagTracker::new(&windows(rider.tags.stop.into_iter().filter(|_| direct)));
         let game = Self::game_tracker(rider);
+        let node_game = Self::node_tracker(first);
+        let camera_game = Self::actor_tracker(first.actor(ROLE_CAMERA1));
         let seed = assets.nis.ready.actor(ROLE_CHARACTER1).and_then(|a| a.seed);
         let mut rider_random =
             seed.or_else(|| assets.nis.jump.actor(ROLE_CHARACTER1).and_then(|a| a.seed)).unwrap_or(0);
@@ -316,6 +353,7 @@ impl IntroState {
         if let Some(a) = assets.nis.ready.actor(ROLE_CHARACTER1).filter(|a| a.choices.len() > 1 && seed.is_some()) {
             rider_pick = random_pick(&mut rider_random, &a.choices.iter().map(|c| c.1).collect::<Vec<_>>());
         }
+        let ghost_bound = assets.choice.binds_ghost;
         Some(Self {
             scene: if direct { Scene::Jump { ticks: 0.0 } } else { Scene::Ready { ticks: 0.0 } },
             assets,
@@ -330,13 +368,20 @@ impl IntroState {
             stop,
             game,
             game_events: Vec::new(),
+            node_game,
+            node_events: Vec::new(),
+            camera_game,
+            camera_events: Vec::new(),
             rider_pick,
             camera_pick: 0,
             rider_random,
             fades: Vec::new(),
             ghost_root: None,
+            ghost_bound,
             hold: RoundHold::Off,
             fresh: true,
+            node_base: 0.0,
+            camera_wind: world.survival.camera_nis_wind,
         })
         .map(|mut x| {
             x.update_ghost();
@@ -348,13 +393,37 @@ impl IntroState {
         TagTracker::new(&windows(a.tags.game_state.iter().map(|t| t.window)))
     }
 
+    fn actor_tracker(a: Option<&NisActor>) -> TagTracker {
+        a.map_or_else(|| TagTracker::new(&[]), Self::game_tracker)
+    }
+
+    fn node_tracker(scene: &NisScene) -> TagTracker {
+        TagTracker::new(&windows(scene.node_tags.game_state.iter().map(|t| t.window)))
+    }
+
     pub fn game_state_events(&self) -> Vec<(&ssx_assets::nis::GameStateTag, TagEvent)> {
-        let Some(a) = self.actor(ROLE_CHARACTER1) else { return Vec::new() };
-        self.game_events.iter().filter_map(|&(i, e)| Some((a.tags.game_state.get(i)?, e))).collect()
+        let actor = self.actor(ROLE_CHARACTER1).map_or(&[][..], |a| &a.tags.game_state[..]);
+        let actor = self.game_events.iter().filter_map(|&(i, e)| Some((actor.get(i)?, e)));
+        actor.chain(self.node_game_state_events()).collect()
+    }
+
+    pub fn camera_warped(&self) -> bool {
+        let actor = self.actor(ROLE_CAMERA1).map_or(&[][..], |a| &a.tags.game_state[..]);
+        let actor = self.camera_events.iter().filter_map(|&(i, e)| Some((actor.get(i)?, e)));
+        let mut warped = false;
+        apply_warp_tags(actor.chain(self.node_game_state_events()), &mut warped);
+        warped
+    }
+
+    pub fn node_game_state_events(&self) -> impl Iterator<Item = (&ssx_assets::nis::GameStateTag, TagEvent)> {
+        let node = &self.current().node_tags.game_state[..];
+        self.node_events.iter().filter_map(move |&(i, e)| Some((node.get(i)?, e)))
     }
 
     pub fn in_ready_loop(&self) -> bool {
-        self.cabin.is_none() && matches!(self.scene, Scene::Ready { .. })
+        self.cabin.is_none()
+            && matches!(self.scene, Scene::Ready { .. })
+            && self.signals().iter().any(|s| s == "BLN_IsNisReadyLoop")
     }
 
     pub fn waits_for_go(&self) -> bool {
@@ -440,7 +509,7 @@ impl IntroState {
     pub fn root_motion(&self) -> bool {
         matches!(self.scene, Scene::Jump { .. })
             && !self.attached
-            && self.actor(ROLE_CHARACTER1).is_some_and(|a| a.clip.delta_trajectory)
+            && self.actor(ROLE_CHARACTER1).is_some_and(|a| self.side_element(&self.side(), a).clip.delta_trajectory)
     }
 
     pub fn transition(&mut self) {
@@ -455,6 +524,7 @@ impl IntroState {
 
     fn enter_jump(&mut self, ticks: f32) {
         self.scene = Scene::Jump { ticks };
+        self.node_base = 0.0;
         self.go_pick();
         let jump = &self.assets.nis.jump;
         if let Some(t) = jump.node_tags.tuning_offset {
@@ -465,6 +535,8 @@ impl IntroState {
             TagTracker::new(&windows(rider.into_iter().flat_map(|a| a.tags.drivers.iter().map(|d| d.window))));
         self.stop = TagTracker::new(&windows(rider.and_then(|a| a.tags.stop).into_iter()));
         self.game = rider.map_or_else(|| TagTracker::new(&[]), Self::game_tracker);
+        self.node_game = Self::node_tracker(jump);
+        self.camera_game = Self::actor_tracker(jump.actor(ROLE_CAMERA1));
     }
 
     pub fn advance(&mut self, dt: f32) {
@@ -486,6 +558,7 @@ impl IntroState {
                 (Scene::Ready { ticks }, Some(len)) if len - ticks <= dt => {
                     self.update_fades((len - ticks).max(0.0));
                     let rest = dt - (len - ticks).max(0.0);
+                    self.node_base += len;
                     self.ready_rechoose(rest);
                     self.update_fades(rest);
                 }
@@ -507,6 +580,9 @@ impl IntroState {
         self.drivers.update(t);
         self.attached = self.drivers.process().iter().any(|(_, e)| matches!(e, TagEvent::Apply(_)));
         self.game_events = if self.game.update(t) { self.game.process() } else { Vec::new() };
+        self.camera_events = if self.camera_game.update(t) { self.camera_game.process() } else { Vec::new() };
+        let node = (self.ticks() - dt).max(0.0);
+        self.node_events = if self.node_game.update(node) { self.node_game.process() } else { Vec::new() };
     }
 
     fn advance_cabin(&mut self, dt: f32) {
@@ -606,6 +682,7 @@ impl IntroState {
 
     fn enter_cabin(&mut self, index: usize) {
         self.cabin = Some(CabinClock { index, ticks: 0.0 });
+        self.node_base = 0.0;
         let next = &self.assets.nis.cabin[index];
         if let Some(t) = next.tuning_offset {
             self.tuning = Vec3::from_array(t);
@@ -614,11 +691,14 @@ impl IntroState {
         self.drivers =
             TagTracker::new(&windows(rider.into_iter().flat_map(|a| a.tags.drivers.iter().map(|d| d.window))));
         self.game = rider.map_or_else(|| TagTracker::new(&[]), Self::game_tracker);
+        self.node_game = Self::node_tracker(&next.scene);
+        self.camera_game = Self::actor_tracker(next.scene.actor(ROLE_CAMERA1));
     }
 
     fn enter_ready(&mut self, ticks: f32) {
         self.cabin = None;
         self.scene = Scene::Ready { ticks };
+        self.node_base = 0.0;
         let ready = &self.assets.nis.ready;
         if let Some(t) = ready.node_tags.tuning_offset {
             self.tuning = Vec3::from_array(t);
@@ -627,6 +707,8 @@ impl IntroState {
         self.drivers =
             TagTracker::new(&windows(rider.into_iter().flat_map(|a| a.tags.drivers.iter().map(|d| d.window))));
         self.game = rider.map_or_else(|| TagTracker::new(&[]), Self::game_tracker);
+        self.node_game = Self::node_tracker(ready);
+        self.camera_game = Self::actor_tracker(ready.actor(ROLE_CAMERA1));
     }
 }
 
@@ -676,6 +758,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn node_warp_tag_steps() {
+        let tag = |state: &str, float: bool, reset_on_leave: bool| ssx_assets::nis::GameStateTag {
+            state: state.into(),
+            window: ssx_assets::nis::Window { time: 0.0, duration: 3.0, always_active: false },
+            float,
+            value: 1.0,
+            mode: 1,
+            reset_on_leave,
+            default: 0.0,
+            spline: Vec::new(),
+        };
+        let warp = tag("BLN_WarpedThisFrame", false, false);
+        let steps = |rest: f32| -> Vec<bool> {
+            let mut tracker = TagTracker::new(&[TagWindow::new(0.0, 3.0, false)]);
+            let mut ticks = rest;
+            (0..4)
+                .map(|_| {
+                    let events = if tracker.update((ticks - DT).max(0.0)) { tracker.process() } else { Vec::new() };
+                    ticks += DT;
+                    let mut flag = false;
+                    apply_warp_tags(events.iter().map(|&(_, e)| (&warp, e)), &mut flag);
+                    flag
+                })
+                .collect()
+        };
+        const DT: f32 = 2.0;
+        assert_eq!(steps(1.0), [true, true, true, false]);
+        assert_eq!(steps(0.0), [true, true, true, false]);
+        assert_eq!(steps(2.0), [true, true, false, false]);
+        let mut flag = false;
+        let other = tag("BLN_State_Wingsuit", false, false);
+        let float = tag("BLN_WarpedThisFrame", true, false);
+        apply_warp_tags([(&other, TagEvent::Apply(1.0)), (&float, TagEvent::Apply(1.0))], &mut flag);
+        assert!(!flag);
+        apply_warp_tags([(&warp, TagEvent::Enter), (&warp, TagEvent::Apply(1.0))], &mut flag);
+        assert!(flag);
+        apply_warp_tags([(&warp, TagEvent::Leave(1.0))], &mut flag);
+        assert!(flag, "no ResetOnLeave: the leave writes nothing");
+        apply_warp_tags([(&tag("BLN_WarpedThisFrame", false, true), TagEvent::Leave(1.0))], &mut flag);
+        assert!(!flag);
+    }
+
+    #[test]
     fn intro_of_a_script() {
         let race = r#"BeginObjective("Race Intro NIS")
 	DO_PlayNis(
@@ -691,6 +816,12 @@ EndObjective()"#;
         assert_eq!(i.origin, SceneOrigin::LevelStart);
         assert_eq!(i.locator_alternate.as_deref(), Some("nis_intro_locator"));
         assert_eq!(i.variant, IntroVariant::Heli);
+        assert!(!i.binds_ghost);
+        let lhotse = race.replace(
+            r#"{ {role = "Character",  entity = "Player1"} }"#,
+            r#"{ {role = "Character",  entity = "Player1"}, {role = "Ghost", entitySet = "ghost", index = 0} }"#,
+        );
+        assert!(intro_of_script("eventtype_dd_lhotse.lua", &lhotse).expect("intro").binds_ghost);
         let snow = format!(
             "BeginObjective(\"x\")\n\tDO_SetGameStateValue(\"Player1\", \tBLN_NisSnowStart, true)\n{}",
             &race[race.find("\tDO_PlayNis").unwrap_or(0)..]

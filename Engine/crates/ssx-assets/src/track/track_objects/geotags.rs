@@ -95,11 +95,14 @@ pub fn load(big_root: &Path, track: &str) -> Result<GeotagAssets> {
     let (schemas, _) = crate::avalanche_entities::batches(big_root, &[]).context("the schemas batch")?;
     let path = big_root.join(SCRIPTS_DIR).join(CONTROLLERS_SCRIPT);
     let src = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-    let graph = ssx_lua::game::graph::run_batch(
-        ssx_lua::game::Binder::StateSets,
-        &[(CONTROLLERS_SCRIPT.to_string(), src)],
-        None,
+    let script = crate::content::script_overrides::common_script(
+        big_root,
+        true,
+        &format!("scripts/{CONTROLLERS_SCRIPT}"),
+        CONTROLLERS_SCRIPT,
+        Arc::from(src),
     );
+    let graph = crate::content::script_overrides::run_scripts(ssx_lua::game::Binder::StateSets, &[script]);
     let mut controller = geotag_controller(Arc::new(StateSets::from_graph(&graph)))?;
     let mut tiers = Vec::new();
     for (i, s) in OFFLINE_SCHEMAS.iter().enumerate() {
@@ -130,7 +133,7 @@ fn first_ref(d: &FieldData) -> Option<ssx_formats::attrib::RefSpec> {
     refs(d).into_iter().find(|r| r.collection != 0)
 }
 
-fn game_object(db: &Db<'_>, schema: &str, name: &str) -> Result<GeotagObject> {
+fn game_object(db: &Db, schema: &str, name: &str) -> Result<GeotagObject> {
     let key = fnv1(name);
     let field = |k: u32| db.field(CLASS_GAMEOBJECT, key, k);
     let lod_thresholds = match field(FIELD_LOD_THRESHOLDS)?.map(|f| &f.data) {
@@ -185,7 +188,9 @@ fn game_object(db: &Db<'_>, schema: &str, name: &str) -> Result<GeotagObject> {
 }
 
 pub fn geotag_file(big_root: &Path, track: &str) -> PathBuf {
-    big_root.join(GEOCACHE_DIR).join(format!("{track}_track_geotagdb.csv"))
+    let rel = format!("data/common/geocaches/{track}_track_geotagdb.csv");
+    crate::data_roots::find(big_root, &rel)
+        .unwrap_or_else(|| big_root.join(GEOCACHE_DIR).join(format!("{track}_track_geotagdb.csv")))
 }
 
 pub fn load_rows(big_root: &Path, track: &str) -> Result<Option<Vec<Geotag>>> {
@@ -221,11 +226,10 @@ impl DistanceScale {
     }
 }
 
-pub const GEOTAG_EFFECT: &str = "cache1/data/xenon/shaders/object_geotag.fxo";
+pub const GEOTAG_EFFECT: &str = "object_geotag";
 
 pub fn distance_scale(big_root: &Path) -> Result<DistanceScale> {
-    let path = big_root.join(GEOTAG_EFFECT);
-    let data = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let (path, data) = crate::shaders::read_effect(big_root, GEOTAG_EFFECT)?;
     let fx = ssx_formats::fxo::Effect::parse(&data).with_context(|| path.display().to_string())?;
     let image = data.get(12..).context("effect without an image")?;
     let word = |o: usize| -> Result<u32> {

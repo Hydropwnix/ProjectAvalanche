@@ -1,0 +1,30 @@
+[package]
+name = "ssx-update"
+description = "The updater (port feature): update format 1's signed documents read and judged, the plan of what an update changes, the journal and the swap on the disk, the downloads by hash. No egui, no Bevy, no network: the program gives the transport."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+testkit = []
+
+[dependencies]
+ssx-core.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+blake2.workspace = true
+ed25519-dalek.workspace = true
+sha2.workspace = true
+ruzstd.workspace = true
+bzip2.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+qbsdiff.workspace = true
+
+[lints]
+workspace = true

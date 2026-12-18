@@ -131,3 +131,12 @@ fn hostile_records_are_refused_without_a_crash() {
     assert_eq!(p.len(), MAX_PROBLEMS + 1);
     assert!(p.last().unwrap().contains("4800 more problems"));
 }
+
+#[test]
+fn a_tiny_range_end_reads_in_exponent_form() {
+    let s = |min: f64, max: f64| Scalar::Float { min, max, f32: true }.to_string();
+    assert_eq!(s(f64::from(f32::from_bits(1)), 7999.9995), "a number 1e-45 … 7999.9995");
+    assert_eq!(s(0.25, 64.0), "a number 0.25 … 64");
+    assert_eq!(s(-4.0e-7, 0.0), "a number -4e-7 … 0");
+    assert_eq!(Scalar::Float { min: 1.0e-9, max: 1.0e-9, f32: false }.to_string(), "the number 1e-9");
+}

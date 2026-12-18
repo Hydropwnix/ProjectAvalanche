@@ -6,7 +6,7 @@ use ssx_content::id::BASE_NAMESPACE;
 use ssx_content::manifest::{MANIFEST_FILE, Manifest};
 use ssx_content::{ContentId, Kind, PackageSource};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::content::GameContent;
 use crate::content::models::model_id;
 use crate::track_objects::load_track_objects;
@@ -63,7 +63,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path, app_d
             let at = m.positions.entries.get(&o.id).copied().unwrap_or((0, 0));
             let placements = if o.placements > 0 { format!(" at {} placements", o.placements) } else { String::new() };
             let message = format!("{}: on {track}{placements} the disc's is used instead: {why}", o.id);
-            push(c, Severity::Warning, MANIFEST_FILE, at, message);
+            push_for(c, &o.id, Severity::Warning, MANIFEST_FILE, at, message);
         }
     }
     let message = format!("the tracks' package decisions measured on {measured} tracks its overrides reach");

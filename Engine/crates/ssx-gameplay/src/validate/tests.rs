@@ -203,6 +203,26 @@ fn an_honest_run_passes_every_check() {
 }
 
 #[test]
+fn samples_that_never_arrive_leave_an_honest_run_whole() {
+    let mid = time_at_y(60.0);
+    let cases: [(&str, &dyn Fn(f64) -> bool); 3] = [
+        ("a second within the run", &|t| (mid..mid + 30.0).contains(&t)),
+        ("from the middle through the finish", &|t| t >= mid),
+        ("all after the race start's", &|t| t > f64::from(S + RACE_START + 1)),
+    ];
+    for (what, lost) in cases {
+        let (findings, counts) = ride(EventType::RaceClock, Mode::Race, &mut |t, sample, _| {
+            if lost(t) {
+                *sample = None;
+            }
+        });
+        assert!(findings.is_empty(), "{what}: {findings:#?}");
+        assert!(counts.of(Measure::Finish).made > 0, "{what}: the finish measured");
+        assert_eq!(counts.check(Check::Splits).0, 2 * 9 + 1, "{what}: every split and the finish checked");
+    }
+}
+
+#[test]
 fn a_speed_beyond_the_tuning_is_found() {
     let lim = limits(EventType::RaceClock);
     let fast = Vec3::new(0.0, 0.0, lim.horizontal * 1.01);
@@ -791,4 +811,89 @@ fn a_maps_limits_come_from_its_definition() {
     let mut splits = map.splits;
     splits[3] = f32::INFINITY;
     assert!(Limits::of_map(MapLimits { splits, ..map }, &t).is_err());
+}
+
+#[test]
+fn a_frozen_riders_executions_are_held() {
+    let lim = limits(EventType::RaceClock);
+    let (freeze, go) = (f64::from(S + 61), f64::from(S + 121));
+    let reached = freeze + 2.0;
+    for honest in [true, false] {
+        let mut v = RiderValidation::new(Arc::clone(&lim), Mode::Race, None);
+        let mut out = ready(&mut v);
+        let mut held: Option<(f64, f64)> = None;
+        for k in (RACE_START - 1)..181 {
+            let t = f64::from(S + k);
+            if t == freeze {
+                v.freeze(true, arrival(t));
+            }
+            if t == go {
+                v.freeze(false, arrival(t));
+            }
+            if k % 2 == 0 {
+                continue;
+            }
+            let (run_time, execution) = match held {
+                Some((at, exec)) if t > go => (at + (t - go), exec + (t - go)),
+                Some((at, exec)) if honest => (at, exec),
+                Some((at, _)) => (at, t - f64::from(S)),
+                None if t > reached && t < go => {
+                    held = Some((t, t - f64::from(S)));
+                    (t, t - f64::from(S))
+                }
+                None => (t, t - f64::from(S)),
+            };
+            let frozen = held.is_some() && t <= go;
+            let vel = if frozen { Vec3::ZERO } else { velocity(run_time) };
+            let sample = NetPose::at(t, PoseFlags::default(), block(place(run_time), vel))
+                .and_then(|p| p.with_execution(execution as u32))
+                .expect("a sample");
+            out.extend(v.sample(&sample, arrival(t)));
+        }
+        out.extend(v.end());
+        let frozen = v.counts.of(Measure::Frozen);
+        if honest {
+            assert!(out.is_empty(), "an honest frozen ride: {out:#?}");
+            assert!(frozen.made > 0, "the frozen check measured");
+        } else {
+            assert!(out.iter().any(|f| f.detail.contains("while frozen")), "{out:#?}");
+        }
+    }
+}
+
+#[test]
+fn a_run_through_a_prop_is_found_while_the_prop_is_surely_there() {
+    let lim = limits(EventType::RaceClock);
+    let passage = time_at_y(60.0);
+    let solid = |from: u32, until: Option<u32>, at: Vec3| {
+        let mut c = super::props::tests::cube(at, 2.0);
+        (c.from, c.until) = (from, until);
+        Arc::<[PropSolid]>::from(vec![c])
+    };
+    let run = |solids: Arc<[PropSolid]>| {
+        let mut v = RiderValidation::new(Arc::clone(&lim), Mode::Race, None);
+        v.props(solids, S);
+        let mut out = ready(&mut v);
+        let finish = (time_at_y(20.0) - 1.0).ceil();
+        for k in (RACE_START - 1)..(finish as u32 + 4) {
+            let t = f64::from(S + k);
+            if k % 2 == 1 {
+                out.extend(v.sample(&honest_pose(t), arrival(t)));
+            }
+        }
+        out.extend(v.end());
+        (out, v.counts.of(Measure::Prop))
+    };
+    let on_path = place(passage);
+    let (found, count) = run(solid(S + 10, None, on_path));
+    assert!(found.iter().any(|f| f.check == Check::Step && f.detail.contains("through prop 7")), "{found:#?}");
+    let (deepest, _) = count.worst.expect("measured");
+    assert!((0.9..=1.0).contains(&deepest), "{deepest}");
+    let gone = (passage - 30.0) as u32;
+    let (found, count) = run(solid(S + 10, Some(gone), on_path));
+    assert!(found.is_empty() && count.made == 0, "{found:#?}");
+    let (found, count) = run(solid((passage + 30.0) as u32, None, on_path));
+    assert!(found.is_empty() && count.made == 0, "{found:#?}");
+    let (found, count) = run(solid(S + 10, None, on_path + Vec3::new(0.0, 0.6, 0.3).normalize() * 1.45));
+    assert!(found.is_empty() && count.made > 0 && count.worst.is_some_and(|(v, _)| v == 0.0), "{found:#?} {count:?}");
 }

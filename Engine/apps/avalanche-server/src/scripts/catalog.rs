@@ -45,6 +45,33 @@ pub fn catalog_of(content: &GameContent) -> (Catalog, Vec<String>) {
         }
     }
     let mut problems = Vec::new();
+    match content.disc_scene_ids() {
+        Ok(ids) => {
+            for id in ids {
+                cat.ids.entry(id).or_insert_with(disc);
+            }
+        }
+        Err(e) => problems.push(format!("the disc's lighting and post-FX presets are not named: {e}")),
+    }
+    match content.disc_object_ids() {
+        Ok(ids) => {
+            for id in ids {
+                cat.ids.entry(id).or_insert_with(disc);
+            }
+        }
+        Err(e) => problems.push(format!("the disc's objects are not named: {e}")),
+    }
+    if let Err(e) = content.warm_disc_objects() {
+        problems.push(format!("the disc's objects' records are not decoded ahead: {e:#}"));
+    }
+    match content.disc_character_ids() {
+        Ok(ids) => {
+            for id in ids {
+                cat.ids.entry(id).or_insert_with(disc);
+            }
+        }
+        Err(e) => problems.push(format!("the disc's characters are not named: {e}")),
+    }
     for id in content.marker_ids() {
         match content.marker(&id) {
             Ok(look) => {

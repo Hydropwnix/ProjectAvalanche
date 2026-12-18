@@ -1,5 +1,6 @@
 use bevy::window::{MonitorSelection, VideoModeSelection, WindowMode as BevyMode, WindowPosition};
 
+use super::surface::TakenOut;
 use super::*;
 
 fn mode(w: u32, h: u32, hz: u32, depth: u16) -> bevy::window::VideoMode {
@@ -42,30 +43,51 @@ fn the_settings_resolve_against_the_monitors_and_the_windowing_system() {
     let list = screens(&modes);
     let (dp1, dp2) = (list[0].entity, list[1].entity);
     let uw = VideoMode { width: 3440, height: 1440, refresh_mhz: 100_000 };
-    let r = resolve(&settings(WindowMode::Exclusive, Some("DP-2"), Some(uw)), &list, Some(Backend::X11));
+    let r = resolve(
+        &settings(WindowMode::Exclusive, Some("DP-2"), Some(uw)),
+        &list,
+        Some(Backend::X11),
+        TakenOut::default(),
+    );
     assert_eq!(r.mode, BevyMode::Fullscreen(MonitorSelection::Entity(dp2), VideoModeSelection::Specific(modes[1])));
     assert_eq!((r.monitor, r.effective, r.video, r.notes.len()), (Some(dp2), WindowMode::Exclusive, Some(uw), 0));
     let odd = VideoMode { width: 2560, height: 1080, refresh_mhz: 75_000 };
-    let r = resolve(&settings(WindowMode::Exclusive, Some("DP-2"), Some(odd)), &list, Some(Backend::Windows));
+    let r = resolve(
+        &settings(WindowMode::Exclusive, Some("DP-2"), Some(odd)),
+        &list,
+        Some(Backend::Windows),
+        TakenOut::default(),
+    );
     assert_eq!(r.mode, BevyMode::Fullscreen(MonitorSelection::Entity(dp2), VideoModeSelection::Current));
     assert!(r.notes[0].contains("2560x1080@75") && r.notes[0].contains("\"DP-2\""), "{:?}", r.notes);
-    let r = resolve(&settings(WindowMode::Exclusive, Some("DP-2"), Some(uw)), &list, Some(Backend::Wayland));
+    let r = resolve(
+        &settings(WindowMode::Exclusive, Some("DP-2"), Some(uw)),
+        &list,
+        Some(Backend::Wayland),
+        TakenOut::default(),
+    );
     assert_eq!(
         (r.mode, r.effective),
         (BevyMode::BorderlessFullscreen(MonitorSelection::Entity(dp2)), WindowMode::Borderless)
     );
     assert!(r.notes[0].contains("not available on wayland"), "{:?}", r.notes);
-    let r = resolve(&settings(WindowMode::Borderless, Some("HDMI-A-1"), None), &list, Some(Backend::X11));
+    let r = resolve(
+        &settings(WindowMode::Borderless, Some("HDMI-A-1"), None),
+        &list,
+        Some(Backend::X11),
+        TakenOut::default(),
+    );
     assert_eq!((r.mode, r.monitor), (BevyMode::BorderlessFullscreen(MonitorSelection::Entity(dp1)), Some(dp1)));
     assert!(r.notes[0].contains("\"HDMI-A-1\" is not connected") && r.notes[0].contains("\"DP-1\""), "{:?}", r.notes);
-    let r = resolve(&settings(WindowMode::Windowed, Some("DP-2"), None), &list, None);
+    let r = resolve(&settings(WindowMode::Windowed, Some("DP-2"), None), &list, None, TakenOut::default());
     assert_eq!(
         (r.mode, r.position),
         (BevyMode::Windowed, Some(WindowPosition::Centered(MonitorSelection::Entity(dp2))))
     );
-    let r = resolve(&settings(WindowMode::Windowed, None, None), &list, None);
+    let r = resolve(&settings(WindowMode::Windowed, None, None), &list, None, TakenOut::default());
     assert_eq!((r.position, r.monitor, r.notes.len()), (None, Some(dp1), 0));
-    let r = resolve(&settings(WindowMode::Borderless, Some("DP-2"), None), &[], Some(Backend::X11));
+    let r =
+        resolve(&settings(WindowMode::Borderless, Some("DP-2"), None), &[], Some(Backend::X11), TakenOut::default());
     assert_eq!(
         (r.mode, r.monitor, r.notes.len()),
         (BevyMode::BorderlessFullscreen(MonitorSelection::Primary), None, 0)
@@ -104,6 +126,41 @@ fn the_options_override_the_files_member_and_window_reads_no_file() {
     std::fs::write(&file, "[]").unwrap();
     let s = WindowSpec::new(None, &none, true, Some(&file)).unwrap();
     assert_eq!((s.display, s.notes.len()), (DisplaySettings::default(), 1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_display_member_is_written_off_the_main_thread_and_kept_at_the_exit() {
+    let dir = std::env::temp_dir().join(format!("ssx-bevy-display-keep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("settings.json");
+    std::fs::write(&file, r#"{"vsync": true}"#).unwrap();
+    let base = DisplaySettings::default();
+    let mut keeper = keeper::Keeper::start(file.clone(), base.clone()).unwrap();
+    let held = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let (started, launcher_file) = (held.clone(), file.clone());
+    let launcher = std::thread::spawn(move || {
+        ssx_assets::settings_file::update_object(&launcher_file, |m| {
+            started.wait();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            m.insert("vsync".into(), serde_json::Value::Bool(false));
+            Ok(())
+        })
+        .unwrap();
+    });
+    held.wait();
+    let t = std::time::Instant::now();
+    for width in [800, 1024, 1600] {
+        keeper.keep(DisplaySettings { window: Some((width, 900)), mode: WindowMode::Borderless, ..base.clone() });
+    }
+    assert!(t.elapsed() < std::time::Duration::from_millis(100), "the requests waited {:?}", t.elapsed());
+    launcher.join().unwrap();
+    keeper.finish();
+    let (kept, notes) = ssx_assets::display::read_member(&file);
+    assert_eq!((kept.window, kept.mode, notes.len()), (Some((1600, 900)), WindowMode::Borderless, 0));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""vsync": false"#) || text.contains(r#""vsync":false"#), "the launcher's change: {text}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -217,4 +274,59 @@ fn the_movies_display_follows_the_window_once_it_settles() {
     assert_eq!(display_due(&mut pending, sd, wide, true, 10.6), None);
     assert_eq!(display_due(&mut pending, sd, wide, true, 11.0), None);
     assert_eq!(display_due(&mut pending, sd, wide, true, 11.1), Some(sd));
+}
+
+#[test]
+fn the_modes_taken_out_give_the_next_one_on_the_same_monitor() {
+    let list = screens(&[]);
+    let dp2 = list[1].entity;
+    let uw = VideoMode { width: 3440, height: 1440, refresh_mhz: 100_000 };
+    let exclusive = settings(WindowMode::Exclusive, Some("DP-2"), Some(uw));
+    let no_exclusive = TakenOut { exclusive: true, borderless: false };
+    let r = resolve(&exclusive, &list, Some(Backend::Windows), no_exclusive);
+    assert_eq!(
+        (r.mode, r.effective, r.video),
+        (BevyMode::BorderlessFullscreen(MonitorSelection::Entity(dp2)), WindowMode::Borderless, None)
+    );
+    assert!(r.notes[0].contains("exclusive fullscreen's surface failed"), "{:?}", r.notes);
+    let neither = TakenOut { exclusive: true, borderless: true };
+    let r = resolve(&exclusive, &list, Some(Backend::Windows), neither);
+    assert_eq!(
+        (r.mode, r.effective, r.position),
+        (BevyMode::Windowed, WindowMode::Windowed, Some(WindowPosition::Centered(MonitorSelection::Entity(dp2))))
+    );
+    assert_eq!(r.notes.len(), 2, "{:?}", r.notes);
+    let borderless = settings(WindowMode::Borderless, None, None);
+    let r = resolve(&borderless, &list, Some(Backend::X11), TakenOut { exclusive: false, borderless: true });
+    assert_eq!(
+        (r.effective, r.position),
+        (WindowMode::Windowed, Some(WindowPosition::Centered(MonitorSelection::Entity(list[0].entity))))
+    );
+    let r = resolve(&borderless, &list, Some(Backend::X11), no_exclusive);
+    assert_eq!((r.effective, r.notes.len()), (WindowMode::Borderless, 0));
+    let r = resolve(&settings(WindowMode::Windowed, None, None), &list, None, neither);
+    assert_eq!((r.effective, r.position, r.notes.len()), (WindowMode::Windowed, None, 0));
+}
+
+#[test]
+fn a_failed_surface_is_retried_once_then_its_mode_goes() {
+    use surface::{Step, SurfaceSteps};
+    let mut s = SurfaceSteps::default();
+    assert!(!s.saw_passed(0) && !s.answering());
+    assert_eq!(s.failed(WindowMode::Exclusive, 10.0), Step::Retry(WindowMode::Exclusive));
+    assert!(s.answering() && s.open(WindowMode::Exclusive) && s.notice.is_none());
+    assert!(!s.ask_due(10.5, 0.0, SETTLE));
+    assert!(!s.ask_due(11.5, 10.8, SETTLE));
+    assert!(s.ask_due(11.9, 10.8, SETTLE));
+    assert!(!s.ask_due(13.0, 10.8, SETTLE), "once per failure");
+    assert_eq!(s.failed(WindowMode::Exclusive, 12.0), Step::TakeOut(WindowMode::Exclusive));
+    assert_eq!((s.taken, s.notice), (TakenOut { exclusive: true, borderless: false }, Some(WindowMode::Exclusive)));
+    assert_eq!(s.failed(WindowMode::Borderless, 14.0), Step::Retry(WindowMode::Borderless));
+    assert_eq!(s.failed(WindowMode::Borderless, 16.0), Step::TakeOut(WindowMode::Borderless));
+    assert_eq!(s.taken, TakenOut { exclusive: true, borderless: true });
+    assert_eq!(s.failed(WindowMode::Windowed, 18.0), Step::Retry(WindowMode::Windowed));
+    assert!(!s.open(WindowMode::Windowed), "the window's retry spent: the next failure stops the renderer");
+    assert!(s.saw_passed(1) && !s.answering() && s.open(WindowMode::Windowed));
+    assert_eq!(s.failed(WindowMode::Windowed, 30.0), Step::Retry(WindowMode::Windowed));
+    assert_eq!(s.taken, TakenOut { exclusive: true, borderless: true });
 }

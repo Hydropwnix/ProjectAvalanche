@@ -107,8 +107,12 @@ pub mod id {
     pub const EXPLORE_POST_MENU: u32 = 0x25;
     pub const DEATH_SCREEN: u32 = 0x27;
     pub const UNLOCKS: u32 = 0x28;
+    pub const EXPLORE_AWARDS: u32 = 0x24;
     pub const QUICKTRACK: u32 = 0x2B;
+    pub const QUICKBOARDER: u32 = 0x2C;
+    pub const QUICKBOARD: u32 = 0x2D;
     pub const EQUIPMENT: u32 = 0x30;
+    pub const EQUIPMENT_INVENTORY: u32 = 0x31;
     pub const LOADING: u32 = 0x33;
     pub const ACTIVITY_FEED_CONTENT: u32 = 0x36;
     pub const HUD: u32 = 0x37;
@@ -146,6 +150,7 @@ mod tests {
         assert_eq!(nav_event(0xB), None);
         assert_eq!(screen_of("go_to_welcome_hub"), Some(id::WELCOME_HUB));
         assert_eq!(screen_of("go_to_equipment"), Some(id::EQUIPMENT));
+        assert_eq!(screen_of("go_to_equipment_inventory"), Some(id::EQUIPMENT_INVENTORY));
         assert!(writes_breadcrumb(id::CAMPAIGN_RANGE) && !writes_breadcrumb(id::CAMPAIGN_DROP));
         assert!(writes_breadcrumb(id::EQUIPMENT) && !writes_breadcrumb(id::MAIN_MENU));
     }

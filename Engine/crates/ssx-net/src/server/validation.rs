@@ -14,7 +14,7 @@ use ssx_net_proto::{InstanceState, Mode, NetPose, ProgressReport, ServerControl}
 use super::ServerStats;
 use super::guard::{KickReason, Kicked, leave};
 use super::instance::Instances;
-use super::time::{LinkTime, Received, ServerTime};
+use super::time::{FrameClock, LinkTime, Received, ServerTime};
 use crate::protocol::{ControlChannel, Wire};
 
 pub type LimitsLoader = Arc<dyn Fn(&Level, Mode) -> Result<Limits, String> + Send + Sync>;
@@ -34,6 +34,9 @@ pub(super) enum Input {
     Ready { rider: u16, link: Entity, received: Received, sample: Box<NetPose>, second: Box<NetPose> },
     Report { rider: u16, report: Box<ProgressReport>, over: bool, received: Received },
     Gone { rider: u16 },
+    Rerun { rider: u16 },
+    Frozen { rider: u16, link: Entity, frozen: bool },
+    Props { instance: u16, solids: Arc<[ssx_gameplay::validate::PropSolid]> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,8 +55,8 @@ pub struct ValidationLog {
     pub events: VecDeque<ValidationEvent>,
 }
 
-// TODO(guess): 1 024 events, a port bound (the dedicated server drains it every frame; a test app keeps the newest);
-// settle: none needed.
+// PORT(choice): 1 024 events, a port bound (the dedicated server drains it every frame; a test app keeps the newest);
+// the original has no validation.
 const MAX_VALIDATION_LOG: usize = 1024;
 
 impl ValidationLog {
@@ -92,11 +95,11 @@ struct Early {
     samples: VecDeque<(Box<NetPose>, Arrival)>,
 }
 
-// TODO(guess): 64 samples (4.3 s of samples every 2 ticks), a port bound over a resent `Ready` (lightyear resends after
-// about 1.5 round trips); a character of interest's own way reaches it (round net3d's coi proof: 64 for one run, 187
-// dropped) — its samples between the earliest hand-over its character may take (the short path's) and its own come
-// before its `Ready`, and the run takes none not after `Ready`'s execution; settle: `samples_before_ready_most` over
-// the network proofs and their stalls, counted after the run's own hand-over.
+// PORT(choice): 64 samples (4.3 s of samples every 2 ticks), a port bound over a resent `Ready` (lightyear resends
+// after about 1.5 round trips); a character of interest's own way reaches it (round net3d's coi proof: 64 for one run,
+// 187 dropped) — its samples between the earliest hand-over its character may take (the short path's) and its own come
+// before its `Ready`, and the run takes none not after `Ready`'s execution; tuning: `samples_before_ready_most` over
+// the network proofs and their stalls, counted after the run's own hand-over; the original has no validation.
 const MAX_EARLY_SAMPLES: usize = 64;
 
 struct RiderRun {
@@ -126,6 +129,7 @@ pub(super) struct Validation {
     riders: HashMap<u16, RiderRun>,
     early: HashMap<u16, Early>,
     begun: HashMap<u16, (u16, u16)>,
+    props: HashMap<u16, Arc<[ssx_gameplay::validate::PropSolid]>>,
 }
 
 fn spawn_worker(loader: LimitsLoader) -> Result<Worker, String> {
@@ -333,6 +337,7 @@ fn drops(state: &mut Validation, config: &ValidationConfig, act: &mut Act<'_, '_
         }
     }
     let generation = config.generation.load(Ordering::Acquire);
+    state.drops.retain(|id, _| act.instances.by_id(*id).is_some());
     for s in &mut act.instances.list {
         if !s.instance.spec().mode.has_rounds() {
             continue;
@@ -382,7 +387,7 @@ pub(super) fn run(
     (instances, stand_ins): (Option<ResMut<Instances>>, Option<Res<super::resources::StandIns>>),
     (inbox, log, measures): Books,
     mut stats: ResMut<ServerStats>,
-    (timeline, time, clock): (Res<LocalTimeline>, Res<Time<Real>>, Res<ServerTime>),
+    (timeline, time, clock, frame): (Res<LocalTimeline>, Res<Time<Real>>, Res<ServerTime>, FrameClock),
     (mut links, link_times): (Links, Query<&LinkTime>),
     mut commands: Commands,
 ) {
@@ -406,11 +411,12 @@ pub(super) fn run(
         wall: time.elapsed(),
     };
     drops(state, &config, &mut act, now);
-    let read = clock.received();
-    let arrival = |instances: &Instances, (instance, round): (u16, u16), link: Entity, received: Received| {
-        let link = link_times.get(link).ok();
-        clock.arrival(instances, (instance, round), now, link, received)
-    };
+    let read = clock.received(frame.now());
+    let arrival =
+        |instances: &Instances, (instance, round, rider): (u16, u16, u16), link: Entity, received: Received| {
+            let link = link_times.get(link).ok();
+            clock.arrival_of(instances, (instance, round, rider), now, link, received)
+        };
     for input in std::mem::take(&mut inbox.0) {
         match input {
             Input::Ready { rider, link, received, sample, second } => {
@@ -423,9 +429,15 @@ pub(super) fn run(
                 let character = character_of(s, rider, act.stand_ins);
                 state.begun.insert(rider, (id, round));
                 let Some(limits) = state.drops.get(&id).and_then(|d| d.limits.clone()) else { continue };
-                let v = RiderValidation::new(limits, mode, character);
+                let mut v = RiderValidation::new(limits, mode, character);
+                if let (Some(solids), Some(start)) = (state.props.get(&id), s.instance.run_start(rider)) {
+                    v.props(Arc::clone(solids), start);
+                }
                 let mut run = RiderRun { instance: id, round, link, v, acted: [false; 6] };
-                let Some(at) = arrival(act.instances, (id, round), link, received) else { continue };
+                let Some(at) = arrival(act.instances, (id, round, rider), link, received) else { continue };
+                if act.instances.by_id(id).is_some_and(|s| s.instance.frozen(rider)) {
+                    run.v.freeze(true, at);
+                }
                 let mut found = run.v.ready(&sample, &second, at);
                 let go = sample.time() - f64::from(sample.execution());
                 for (pose, at) in
@@ -442,7 +454,7 @@ pub(super) fn run(
             }
             Input::Sample { rider, link, pose } => {
                 if let Some(run) = state.riders.get_mut(&rider) {
-                    if let Some(at) = arrival(act.instances, (run.instance, run.round), run.link, read) {
+                    if let Some(at) = arrival(act.instances, (run.instance, run.round, rider), run.link, read) {
                         let found = run.v.sample(&pose, at);
                         act.findings(rider, run, found);
                     }
@@ -457,7 +469,7 @@ pub(super) fn run(
                 if f64::from(pose.execution()) <= limits.earliest_handover(character_of(s, rider, act.stand_ins)) {
                     continue;
                 }
-                let Some(at) = arrival(act.instances, (id, round), link, read) else { continue };
+                let Some(at) = arrival(act.instances, (id, round, rider), link, read) else { continue };
                 let e =
                     state.early.entry(rider).or_insert_with(|| Early { instance: id, round, samples: VecDeque::new() });
                 if (e.instance, e.round) != (id, round) {
@@ -473,7 +485,7 @@ pub(super) fn run(
             }
             Input::Report { rider, report, over, received } => {
                 if let Some(run) = state.riders.get_mut(&rider)
-                    && let Some(at) = arrival(act.instances, (run.instance, run.round), run.link, received)
+                    && let Some(at) = arrival(act.instances, (run.instance, run.round, rider), run.link, received)
                 {
                     let found = run.v.report(&report, at);
                     act.findings(rider, run, found);
@@ -489,6 +501,29 @@ pub(super) fn run(
                     act.finish(rider, run);
                 }
             }
+            Input::Rerun { rider } => {
+                state.early.remove(&rider);
+                state.begun.remove(&rider);
+                if let Some(run) = state.riders.remove(&rider) {
+                    act.finish(rider, run);
+                }
+            }
+            Input::Frozen { rider, link, frozen } => {
+                if let Some(run) = state.riders.get_mut(&rider)
+                    && let Some(at) = arrival(act.instances, (run.instance, run.round, rider), link, read)
+                {
+                    run.v.freeze(frozen, at);
+                }
+            }
+            Input::Props { instance, solids } => {
+                for (&rider, run) in state.riders.iter_mut().filter(|(_, r)| r.instance == instance) {
+                    let start = act.instances.by_id(instance).and_then(|s| s.instance.run_start(rider));
+                    if let Some(start) = start {
+                        run.v.props(Arc::clone(&solids), start);
+                    }
+                }
+                state.props.insert(instance, solids);
+            }
         }
     }
     state.early.retain(|_, e| {
@@ -498,6 +533,7 @@ pub(super) fn run(
         })
     });
     state.begun.retain(|_, &mut (id, round)| act.instances.by_id(id).is_some_and(|s| s.instance.round() == round));
+    state.props.retain(|id, _| act.instances.by_id(*id).is_some());
     let ended: Vec<u16> = state
         .riders
         .iter()

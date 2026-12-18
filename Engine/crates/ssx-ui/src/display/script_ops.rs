@@ -58,12 +58,53 @@ impl Player {
         inst.character = None;
         inst.scale9 = None;
         inst.created_tick = next;
+        self.roots.assign(id, movie, false);
         if let InstanceKind::Sprite(s) = old {
             for c in s.children.into_values() {
                 self.free_tree(c);
             }
         }
         self.run_frame(lib, id, 1);
+    }
+
+    pub fn unload_clip(&mut self, id: InstanceId) {
+        let Some(inst) = self.get(id) else { return };
+        let parent = inst.parent;
+        let old_owner = inst.owner;
+        let parent_movie = parent.and_then(|p| self.get(p)).map(|p| p.movie);
+        let owner = parent.map_or(old_owner, |p| self.owner_for(Some(p), None));
+        if owner != old_owner {
+            self.disown(old_owner);
+            if let Some(o) = owner {
+                *self.owned.entry(o).or_default() += 1;
+            }
+        }
+        let Some(inst) = self.get_mut(id) else { return };
+        inst.owner = owner;
+        let old = match parent_movie {
+            Some(movie) => {
+                let timeline = Arc::new(TimelineDef { movie, id: 0xFFFF, frames: vec![Default::default()] });
+                inst.movie = movie;
+                inst.character = None;
+                inst.scale9 = None;
+                let empty = SpriteState { timeline, current_frame: 1, playing: false, children: BTreeMap::new() };
+                std::mem::replace(&mut inst.kind, InstanceKind::Sprite(empty))
+            }
+            None => {
+                let children = inst.sprite_mut().map(|s| std::mem::take(&mut s.children)).unwrap_or_default();
+                for c in children.into_values() {
+                    self.free_tree(c);
+                }
+                self.stop(id);
+                return;
+            }
+        };
+        self.roots.release(id);
+        if let InstanceKind::Sprite(s) = old {
+            for c in s.children.into_values() {
+                self.free_tree(c);
+            }
+        }
     }
 
     pub fn play(&mut self, id: InstanceId) {
@@ -127,11 +168,7 @@ impl Player {
         depth: i32,
     ) -> Option<InstanceId> {
         let movie = self.get(parent)?.movie;
-        let r = lib.export(movie, export).or_else(|| {
-            let live: HashSet<MovieId> =
-                self.slots.iter().filter_map(|s| s.instance.as_ref().map(|i| i.movie)).collect();
-            lib.export_from_importers(movie, export, |m| live.contains(&m))
-        })?;
+        let r = lib.export(movie, export).or_else(|| lib.export_from_importers(movie, export, &self.root_movies()))?;
         self.remove_at(parent, depth);
         let id = self.instantiate(lib, Some(parent), depth, r)?;
         if let Some(i) = self.get_mut(id) {
@@ -170,6 +207,7 @@ impl Player {
             blend: BlendMode::Normal,
             filter: None,
             visible: true,
+            advance_hidden: false,
             cache_as_bitmap: false,
             placed_frame: None,
             transformed_by_script: false,
@@ -288,52 +326,131 @@ impl Player {
         }
     }
 
-    /// `_visible` (`Sprite::SetVisible` 0x8268CEA0): the clip's own flag, and — with `noInvisibleAdvance` on — copied
-    /// to every child sprite through slot +0x184 (0x8268C160) when the clip's parent is visible (the parent's own flag
-    /// clear). A hidden parent therefore freezes its subtree; a child set visible again clears only its own flag (its
-    /// parent is hidden, so the copy stops there), which is how the equipment's hidden image buffer keeps its loader's
-    /// `onEnterFrame` alive (`frontend.md` §10.2).
     pub fn set_visible(&mut self, id: InstanceId, v: bool) {
-        let Some(i) = self.get(id) else { return };
-        if i.visible == v {
+        let hidden = !v && self.no_invisible_advance;
+        let Some(i) = self.get_mut(id) else { return };
+        i.visible = v;
+        if i.sprite().is_none() || i.advance_hidden == hidden {
             return;
         }
+        i.advance_hidden = hidden;
         let parent = i.parent;
-        if let Some(i) = self.get_mut(id) {
-            i.visible = v;
-        }
-        let copy_down = parent.is_some_and(|p| self.get(p).is_some_and(|p| p.visible));
-        if !self.no_invisible_advance || !copy_down {
+        let copy_down = parent.and_then(|p| self.get(p)).is_some_and(|p| !p.advance_hidden);
+        if !copy_down {
             return;
         }
         let mut stack = vec![id];
         while let Some(p) = stack.pop() {
-            let children: Vec<InstanceId> = self.children(p).into_iter().map(|(_, c)| c).collect();
-            for c in children {
-                if let Some(ci) = self.get_mut(c) {
-                    ci.visible = v;
+            for (_, c) in self.children(p) {
+                if let Some(ci) = self.get_mut(c)
+                    && ci.sprite().is_some()
+                {
+                    ci.advance_hidden = hidden;
+                    stack.push(c);
                 }
-                stack.push(c);
             }
         }
     }
 
-    pub fn set_text(&mut self, lib: &Library, id: InstanceId, source: &str, html: bool) {
+    pub fn set_text(&mut self, lib: &mut Library, id: InstanceId, source: &str, html: bool) {
+        let roots = if html && mentions_image(source) { self.root_movies() } else { Vec::new() };
         let Some(i) = self.get_mut(id) else { return };
         let movie = i.movie;
         if let InstanceKind::EditText(t) = &mut i.kind {
             t.source = source.to_string();
-            t.html = html && t.def.flags2 & EditText::HTML != 0;
-            relayout(lib, movie, t);
+            t.html = (html && t.html_flag) || t.style_sheet.is_some();
+            reparse(t);
+            lib.load_text_images(movie, t.images.iter().map(|r| r.0.src.as_str()));
+            relayout(lib, movie, t, &roots);
+            t.corner_stale = true;
+        }
+    }
+
+    fn roots_for_images(&self, id: InstanceId) -> Vec<MovieId> {
+        match self.get(id).and_then(Instance::text) {
+            Some(t) if !t.images.is_empty() || (t.html && mentions_image(&t.source)) => self.root_movies(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_text_size(&mut self, lib: &Library, id: InstanceId, vertical: bool, v: f64) -> bool {
+        let roots = self.roots_for_images(id);
+        let Some(i) = self.get_mut(id) else { return false };
+        let movie = i.movie;
+        let InstanceKind::EditText(t) = &mut i.kind else { return false };
+        set_size(lib, movie, t, vertical, v, &roots);
+        true
+    }
+
+    pub fn mark_text_corner(&mut self, id: InstanceId) {
+        if let Some(InstanceKind::EditText(t)) = self.get_mut(id).map(|i| &mut i.kind) {
+            t.corner_stale = true;
+        }
+    }
+
+    pub fn text_geom(&mut self, id: InstanceId) -> Option<GeomData> {
+        let i = self.get_mut(id)?;
+        let m = i.matrix;
+        let mut g = i.geom.unwrap_or_else(|| GeomData::from_matrix(&m));
+        let InstanceKind::EditText(t) = &mut i.kind else { return None };
+        if t.corner_stale {
+            (g.x, g.y) = corner(&m, &t.bounds);
+            t.corner_stale = false;
+            i.geom = Some(g);
+        }
+        Some(g)
+    }
+
+    pub(super) fn load_text(&mut self, id: InstanceId) {
+        let Some(i) = self.get_mut(id) else { return };
+        let m = i.matrix;
+        let InstanceKind::EditText(t) = &mut i.kind else { return };
+        if i.geom.is_none() {
+            let mut g = GeomData::from_matrix(&m);
+            (g.x, g.y) = corner(&m, &t.bounds);
+            t.corner_stale = false;
+            i.geom = Some(g);
+        } else {
+            t.corner_stale = true;
         }
     }
 
     pub fn update_text(&mut self, lib: &Library, id: InstanceId, f: impl FnOnce(&mut TextState)) {
+        let roots = self.roots_for_images(id);
         let Some(i) = self.get_mut(id) else { return };
         let movie = i.movie;
         if let InstanceKind::EditText(t) = &mut i.kind {
             f(t);
-            relayout(lib, movie, t);
+            reparse(t);
+            relayout(lib, movie, t, &roots);
+        }
+    }
+
+    pub fn restyle_text(&mut self, lib: &Library, id: InstanceId, f: impl FnOnce(&mut TextState)) {
+        let roots = self.roots_for_images(id);
+        let Some(i) = self.get_mut(id) else { return };
+        let movie = i.movie;
+        if let InstanceKind::EditText(t) = &mut i.kind {
+            f(t);
+            relayout(lib, movie, t, &roots);
+        }
+    }
+
+    pub fn text_state_mut(&mut self, id: InstanceId) -> Option<&mut TextState> {
+        match &mut self.get_mut(id)?.kind {
+            InstanceKind::EditText(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn set_style_sheet(&mut self, lib: &Library, id: InstanceId, sheet: Option<Arc<text::StyleSheet>>) {
+        self.restyle_text(lib, id, |t| set_style_sheet(t, sheet));
+    }
+
+    pub fn text_link_event(&mut self, lib: &Library, id: InstanceId, ev: LinkEvent, at: Option<std::ops::Range<u32>>) {
+        let changed = self.text_state_mut(id).is_some_and(|t| link_event(t, ev, at));
+        if changed {
+            self.restyle_text(lib, id, |_| {});
         }
     }
 

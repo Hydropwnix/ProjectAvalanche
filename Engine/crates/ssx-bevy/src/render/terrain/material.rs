@@ -3,7 +3,9 @@ use std::collections::HashMap;
 
 use bevy::asset::embedded_asset;
 use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MeshPipelineKey,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
@@ -18,6 +20,7 @@ use crate::rider::material::CharacterMaterialPlugin;
 
 const SHADER_PATH: &str = "embedded://ssx_bevy/render/terrain/terrain.wesl";
 const PREPASS_SHADER_PATH: &str = "embedded://ssx_bevy/render/terrain/terrain_prepass.wesl";
+const PREPASS_FRAGMENT_PATH: &str = "embedded://ssx_bevy/render/terrain/terrain_normal.wesl";
 
 pub const SHADER_STATUS: &str = "\
 terrain (microcode port): tri-planar max(|n|*7-1.4,0), UDN base normals, <=4 top-down snow types + scatter, \
@@ -32,19 +35,28 @@ pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
 
 pub struct TerrainMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "terrain.wesl");
+    embedded_asset!(app, "terrain_prepass.wesl");
+    embedded_asset!(app, "terrain_normal.wesl");
+    embedded_asset!(app, "proxy.wesl");
+    embedded_asset!(app, "proxy_vertex.wesl");
+    bevy::shader::load_shader_library!(app, "terrain_gbuffer.wesl");
+    bevy::shader::load_shader_library!(app, "terrain_ripple.wesl");
+}
+
 impl Plugin for TerrainMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "terrain.wesl");
-        embedded_asset!(app, "terrain_prepass.wesl");
-        bevy::shader::load_shader_library!(app, "terrain_ripple.wesl");
+        embed_shaders(app);
         app.add_plugins((
             GameLightingPlugin,
             MaterialPlugin::<TerrainMaterial>::default(),
+            MaterialPlugin::<crate::render::terrain::proxy::ProxyMaterial>::default(),
             ObjectMaterialPlugin,
             CharacterMaterialPlugin,
         ))
-        .add_systems(Update, toggle_fades)
-        .add_systems(PostUpdate, terrain_ripple);
+        .add_systems(PostUpdate, terrain_ripple)
+        .add_systems(Update, crate::render::hooks::runtime::follow_hooks::<TerrainMaterial>);
     }
 
     fn finish(&self, app: &mut App) {
@@ -97,7 +109,7 @@ fn terrain_ripple(
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct TerrainFades(pub bool);
 
-fn toggle_fades(
+pub(crate) fn toggle_fades(
     keys: Res<ButtonInput<KeyCode>>,
     fades: Option<ResMut<TerrainFades>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
@@ -113,7 +125,7 @@ fn toggle_fades(
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-#[bind_group_data(ShadowPassKey)]
+#[bind_group_data(TerrainKey)]
 pub struct TerrainExtension {
     #[uniform(100)]
     pub params: TerrainParams,
@@ -153,13 +165,49 @@ pub struct TerrainExtension {
     #[uniform(117)]
     pub ripple: TerrainRippleUniform,
     pub shadow_pass: ShadowPassKey,
+    pub simple: bool,
+    pub hook: Option<u64>,
+    pub hook_wanted: Option<(u64, String)>,
+    pub hook_epoch: u64,
 }
 
-impl From<&TerrainExtension> for ShadowPassKey {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TerrainKey {
+    shadow_pass: ShadowPassKey,
+    simple: bool,
+    hook: Option<u64>,
+    hook_epoch: u64,
+}
+
+impl From<&TerrainExtension> for TerrainKey {
     fn from(e: &TerrainExtension) -> Self {
-        e.shadow_pass
+        TerrainKey { shadow_pass: e.shadow_pass, simple: e.simple, hook: e.hook, hook_epoch: e.hook_epoch }
     }
 }
+
+const HOOK_ENTRIES: crate::render::hooks::runtime::PipelineEntries = crate::render::hooks::runtime::PipelineEntries {
+    fragment: "render/terrain/terrain.wesl",
+    vertex: None,
+    prepass_vertex: None,
+    prepass_fragment: "render/terrain/terrain_normal.wesl",
+};
+
+impl crate::render::hooks::runtime::HookedMaterial for TerrainMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.extension.hook_wanted.as_ref()
+    }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.extension.hook, self.extension.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.extension.hook = hook;
+        self.extension.hook_epoch = epoch;
+    }
+}
+
+pub const SIMPLE_SET: usize = 3;
 
 impl MaterialExtension for TerrainExtension {
     fn vertex_shader() -> ShaderRef {
@@ -174,16 +222,43 @@ impl MaterialExtension for TerrainExtension {
         PREPASS_SHADER_PATH.into()
     }
 
+    fn prepass_fragment_shader() -> ShaderRef {
+        PREPASS_FRAGMENT_PATH.into()
+    }
+
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        specialize_shadow_pass(descriptor, key.mesh_key, key.bind_group_data);
+        let shadow = key.mesh_key.contains(MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO);
+        specialize_shadow_pass(descriptor, key.mesh_key, key.bind_group_data.shadow_pass);
+        if crate::render::gbuffer::is_depth_prepass(descriptor, key.mesh_key) {
+            crate::render::gbuffer::depth_prepass_writes(descriptor, true);
+        }
+        crate::render::gbuffer::invariant_main_pass(descriptor);
+        crate::render::gbuffer::specialize_main_pass(descriptor);
         crate::render::lighting::game::specialize_game_vertex(descriptor, 106);
         descriptor.vertex.shader_defs.push("SSX_RAW_NORMAL".into());
-        descriptor.vertex.shader_defs.push("SSX_TERRAIN_RIPPLE".into());
+        if !key.bind_group_data.simple || shadow {
+            descriptor.vertex.shader_defs.push("SSX_TERRAIN_RIPPLE".into());
+        }
+        // PORT(choice): the simple techniques' set (3) is compiled into its own fragment shaders (the main pass and
+        // the normal prepass) instead of read from `snowFallDirection.w` at run time: with the set a constant the
+        // compiler drops what set 3 never runs (the snow detail and its fade, the reflection that set 3 multiplies by
+        // a fade of 0, the sparkle), the same values on what it runs. The key already splits the simple materials'
+        // pipelines (the ripple), so no pipeline is added. The console drew set 3 with terrain_default_simple.fxo's
+        // own techniques (0x829BE6FC / 0x829BE788).
+        if key.bind_group_data.simple
+            && !shadow
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("SSX_TERRAIN_SIMPLE".into());
+        }
+        if let Some(hash) = key.bind_group_data.hook {
+            crate::render::hooks::runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
+        }
         Ok(())
     }
 }
@@ -250,8 +325,15 @@ fn terrain_samplers() -> anyhow::Result<[crate::render::fx_states::SamplerStates
 }
 
 pub struct PreparedLooks {
-    looks: Vec<(TerrainParams, LookImages)>,
-    images: crate::render::reload::BuiltImages,
+    looks: Vec<PreparedLook>,
+    hook_problems: Vec<String>,
+    images: crate::render::uploads::PartImages,
+}
+
+struct PreparedLook {
+    params: TerrainParams,
+    images: LookImages,
+    hook: Option<(u64, String)>,
 }
 
 struct LookImages {
@@ -283,7 +365,7 @@ impl PreparedLooks {
             [diffuse_s, normal_s, scatter_s].iter().all(|s| s.descriptor().ok().as_ref() == Some(&shared)),
             "terrain_default.fxo: the base-surface / snow / scatter samplers differ"
         );
-        let sampler_of = |kind: usize| -> anyhow::Result<bevy::image::ImageSampler> { states[kind].image_sampler() };
+        let sampler_of = |kind: usize| -> anyhow::Result<bevy::image::ImageSampler> { states[kind].surface_sampler() };
         let mut images = Vec::new();
         let mut index: HashMap<(Vec<ContentId>, Texels, usize), usize> = HashMap::new();
         let mut image = |layers: Vec<ContentId>, texels: Texels, array: bool, kind: usize| -> anyhow::Result<usize> {
@@ -323,9 +405,14 @@ impl PreparedLooks {
             };
             let mut params = TerrainParams::from_look(look, true);
             params.reflect.z = scatter_s.lod_bias;
-            out.push((params, ids));
+            out.push(PreparedLook { params, images: ids, hook: look.hook.clone() });
         }
-        Ok(PreparedLooks { looks: out, images })
+        let hook_problems = looks.iter().filter_map(|l| l.hook_problem.clone()).collect();
+        Ok(PreparedLooks { looks: out, hook_problems, images: crate::render::uploads::PartImages::Built(images) })
+    }
+
+    pub fn queue_textures(&mut self, uploads: &mut crate::render::uploads::LevelUploads, images: &mut Assets<Image>) {
+        self.images.queue(uploads, images);
     }
 
     pub fn into_materials(
@@ -333,39 +420,50 @@ impl PreparedLooks {
         images: &mut Assets<Image>,
         light: &GameLightAssets,
         tracks: &SnowTrackTextures,
-    ) -> Vec<[TerrainMaterial; 3]> {
-        let handles: Vec<Handle<Image>> = self
-            .images
-            .into_iter()
-            .map(|(image, recipe)| crate::render::reload::add(images, image, Some(recipe)))
-            .collect();
+    ) -> Vec<[TerrainMaterial; SIMPLE_SET + 1]> {
+        let handles = self.images.into_handles(images);
+        for p in &self.hook_problems {
+            warn!("terrain: {p}");
+        }
         let shadow_pass = shadow_pass();
         self.looks
             .into_iter()
-            .map(|(params, LookImages { diffuse, normal, snow, scatter, sparkle })| {
-                std::array::from_fn(|group| TerrainMaterial {
-                    base: StandardMaterial { base_color: Color::WHITE, ..default() },
-                    extension: TerrainExtension {
-                        params: TerrainParams { snow_fall: params.snow_fall.with_w(group as f32), ..params },
-                        rock_diffuse_1: handles[diffuse[0]].clone(),
-                        rock_normal_1: handles[normal[0]].clone(),
-                        rock_diffuse_2: handles[diffuse[1]].clone(),
-                        rock_normal_2: handles[normal[1]].clone(),
-                        snow_normal: handles[snow].clone(),
-                        scatter_normal: handles[scatter].clone(),
-                        light: light.uniform,
-                        local_lights: crate::render::lighting::local::LOCAL_LIGHT_BUFFER,
-                        local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
-                        reflect_cube: light.reflect_cube.clone(),
-                        sparkle_normal: handles[sparkle].clone(),
-                        tracks: tracks.params,
-                        track_lookup: tracks.lookup.clone(),
-                        track_tiles: tracks.tiles.clone(),
-                        ripple: TerrainRippleUniform::default(),
-                        shadow_pass,
-                    },
-                })
-            })
+            .map(
+                |PreparedLook {
+                     params,
+                     images: LookImages { diffuse, normal, snow, scatter, sparkle },
+                     hook: hook_wanted,
+                 }| {
+                    let hook = hook_wanted.as_ref().and_then(|(h, key)| crate::render::hooks::runtime::drawn(*h, key));
+                    let hook_epoch = hook.map_or(0, crate::render::hooks::runtime::epoch);
+                    std::array::from_fn(|group| TerrainMaterial {
+                        base: StandardMaterial { base_color: Color::WHITE, ..default() },
+                        extension: TerrainExtension {
+                            params: TerrainParams { snow_fall: params.snow_fall.with_w(group as f32), ..params },
+                            rock_diffuse_1: handles[diffuse[0]].clone(),
+                            rock_normal_1: handles[normal[0]].clone(),
+                            rock_diffuse_2: handles[diffuse[1]].clone(),
+                            rock_normal_2: handles[normal[1]].clone(),
+                            snow_normal: handles[snow].clone(),
+                            scatter_normal: handles[scatter].clone(),
+                            light: light.uniform,
+                            local_lights: crate::render::lighting::local::LOCAL_LIGHT_BUFFER,
+                            local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
+                            reflect_cube: light.reflect_cube.clone(),
+                            sparkle_normal: handles[sparkle].clone(),
+                            tracks: tracks.params,
+                            track_lookup: tracks.lookup.clone(),
+                            track_tiles: tracks.tiles.clone(),
+                            ripple: TerrainRippleUniform::default(),
+                            shadow_pass,
+                            simple: group == SIMPLE_SET,
+                            hook,
+                            hook_wanted: hook_wanted.clone(),
+                            hook_epoch,
+                        },
+                    })
+                },
+            )
             .collect()
     }
 }

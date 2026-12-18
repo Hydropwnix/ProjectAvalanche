@@ -56,8 +56,8 @@ pub(super) fn run(
     timeout: Duration,
     mut done: impl FnMut(&mut Peers) -> bool,
 ) -> Result<bool, String> {
-    let end = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < end {
+    let end = peers.now() + timeout;
+    while peers.now() < end {
         peers.step();
         if let Some(p) = proxy.as_mut() {
             if downstream { p.pump() } else { p.pump_upstream() }.map_err(|e| e.to_string())?;
@@ -199,8 +199,8 @@ pub fn run_instance(case: InstanceCase) -> Result<InstanceOutcome, String> {
         C::PlayerChurn => {
             let mut batch: Vec<Entity> = Vec::new();
             let mut next = 100u16;
-            let end = std::time::Instant::now() + Duration::from_secs(3);
-            while std::time::Instant::now() < end {
+            let end = peers.now() + Duration::from_secs(3);
+            while peers.now() < end {
                 for e in batch.drain(..) {
                     peers.server.world_mut().despawn(e);
                 }

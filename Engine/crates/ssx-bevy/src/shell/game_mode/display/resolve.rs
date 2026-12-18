@@ -2,6 +2,8 @@ use bevy::prelude::{Entity, UVec2};
 use bevy::window::{MonitorSelection, VideoModeSelection, WindowMode as BevyMode, WindowPosition};
 use ssx_assets::display::{Backend, DisplaySettings, VideoMode, WindowMode};
 
+use super::surface::TakenOut;
+
 pub struct Screen<'a> {
     pub entity: Entity,
     pub name: Option<&'a str>,
@@ -28,7 +30,7 @@ pub fn shown(name: &str) -> String {
     format!("\"{s}\"")
 }
 
-pub fn resolve(s: &DisplaySettings, screens: &[Screen], backend: Option<Backend>) -> Resolved {
+pub fn resolve(s: &DisplaySettings, screens: &[Screen], backend: Option<Backend>, taken: TakenOut) -> Resolved {
     let mut notes = Vec::new();
     let primary = || screens.iter().find(|m| m.primary).or_else(|| screens.first());
     let screen = match s.monitor.as_deref() {
@@ -57,11 +59,20 @@ pub fn resolve(s: &DisplaySettings, screens: &[Screen], backend: Option<Backend>
         ));
         effective = WindowMode::Borderless;
     }
+    if effective == WindowMode::Exclusive && taken.exclusive {
+        let instead = "borderless fullscreen instead (the desktop's resolution)";
+        notes.push(format!("exclusive fullscreen's surface failed this session: {instead}"));
+        effective = WindowMode::Borderless;
+    }
+    if effective == WindowMode::Borderless && taken.borderless {
+        notes.push("borderless fullscreen's surface failed this session: a window instead".into());
+        effective = WindowMode::Windowed;
+    }
     let mut video = None;
     let (mode, position) = match effective {
         WindowMode::Windowed => {
-            let at = s.monitor.as_ref().map(|_| WindowPosition::Centered(selection));
-            (BevyMode::Windowed, at)
+            let centred = s.monitor.is_some() || s.mode.fullscreen();
+            (BevyMode::Windowed, centred.then_some(WindowPosition::Centered(selection)))
         }
         WindowMode::Borderless => (BevyMode::BorderlessFullscreen(selection), None),
         WindowMode::Exclusive => {

@@ -11,8 +11,8 @@ use super::{Asset, LATEST_URL, REPO, Release, asset_name, tag_url};
 const MAX_API_BYTES: u64 = 1024 * 1024;
 const MAX_HEADERS: usize = 16 * 1024;
 pub(crate) const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
-// TODO(guess): 30 s for the API and 10 s to connect; settle: the checks against GitHub from slow links (a release
-// is a few kilobytes, the archive is streamed separately).
+// PORT(choice): 30 s for the API and 10 s to connect; tuning: the checks against GitHub from slow links (a release is a
+// few kilobytes, the archive is streamed separately); the original has no launcher.
 const API_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -81,7 +81,19 @@ fn fetch(url: &str, not_found: &str) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
+pub fn setup_of(current: &Version) -> Result<Release, String> {
+    let missing = format!("GitHub has no release v{current}");
+    let body = fetch(&tag_url(current), &missing)?;
+    read_release_of(&body, Want::Same(current), SETUP_ASSET)?.ok_or(missing)
+}
+
+pub const SETUP_ASSET: &str = "ProjectAvalanche-windows-x64-setup.exe";
+
 fn read_release(body: &[u8], want: Want<'_>) -> Result<Option<Release>, String> {
+    read_release_of(body, want, asset_name())
+}
+
+fn read_release_of(body: &[u8], want: Want<'_>, name: &str) -> Result<Option<Release>, String> {
     if body.len() as u64 > MAX_API_BYTES {
         return Err("GitHub's answer is larger than a release should be".into());
     }
@@ -101,7 +113,6 @@ fn read_release(body: &[u8], want: Want<'_>) -> Result<Option<Release>, String> 
         }
         _ => {}
     }
-    let name = asset_name();
     let asset = api
         .assets
         .iter()
@@ -124,13 +135,8 @@ fn read_release(body: &[u8], want: Want<'_>) -> Result<Option<Release>, String> 
 }
 
 pub(crate) fn agent(global: Duration, connect: Duration, redirects: u32) -> Result<Agent, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let roots = system_roots();
-    if roots.is_empty() {
-        return Err("no trusted certificates were found on this system".into());
-    }
-    let tls = TlsConfig::builder().root_certs(RootCerts::Specific(roots)).build();
-    let user_agent = format!("ProjectAvalanche-Launcher/{}", env!("CARGO_PKG_VERSION"));
+    let tls = tls()?;
+    let user_agent = user_agent();
     Ok(Agent::config_builder()
         .timeout_global(Some(global))
         .timeout_connect(Some(connect))
@@ -142,6 +148,45 @@ pub(crate) fn agent(global: Duration, connect: Duration, redirects: u32) -> Resu
         .tls_config(tls)
         .build()
         .into())
+}
+
+pub(crate) fn tls() -> Result<TlsConfig, String> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let roots = system_roots();
+    if roots.is_empty() {
+        return Err("no trusted certificates were found on this system".into());
+    }
+    Ok(TlsConfig::builder().root_certs(RootCerts::Specific(roots)).build())
+}
+
+pub(crate) fn user_agent() -> String {
+    format!("ProjectAvalanche-Launcher/{}", ssx_core::build::shown())
+}
+
+// PORT(choice): 20 s, the website's own limit for the index (`index.ts` `TIMEOUT`), and 10 s to connect as for
+// GitHub; the console had no launcher and no mods index.
+const SITE_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub(crate) fn fetch_capped(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    let agent = agent(SITE_TIMEOUT, CONNECT_TIMEOUT, 0)?;
+    let mut response = agent.get(url).call().map_err(|e| format!("{url}: could not be fetched: {e}"))?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(match status {
+            301..=308 => format!("{url}: the address moved (HTTP {status}); the launcher follows no redirect for it"),
+            _ => format!("{url}: answered HTTP {status}"),
+        });
+    }
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(max + 1)
+        .read_to_vec()
+        .map_err(|e| format!("{url}: the answer does not read: {e}"))?;
+    if body.len() as u64 > max {
+        return Err(format!("{url}: larger than {max} bytes"));
+    }
+    Ok(body)
 }
 
 fn system_roots() -> Arc<Vec<Certificate<'static>>> {
@@ -161,6 +206,11 @@ pub(crate) fn check_final_url(uri: &ureq::http::Uri) -> Result<(), String> {
         Some(other) => Err(format!("the download came from an unexpected host: {other}")),
         None => Err("the download has no host".into()),
     }
+}
+
+pub(crate) fn check_final_url_str(url: &str) -> Result<(), String> {
+    let uri: ureq::http::Uri = url.parse().map_err(|_| format!("the download's final address does not read: {url}"))?;
+    check_final_url(&uri)
 }
 
 fn parse_tag(tag: &str) -> Option<Version> {
@@ -248,6 +298,18 @@ mod tests {
         })
         .to_string()
         .into_bytes()
+    }
+
+    #[test]
+    fn setup_comes_from_this_versions_own_release() {
+        let current = Version::parse("0.5.0").unwrap();
+        let tag = "v0.5.0";
+        let with_setup = String::from_utf8(answer(tag, false)).unwrap().replace(asset_name(), SETUP_ASSET);
+        let setup = read_release_of(with_setup.as_bytes(), Want::Same(&current), SETUP_ASSET).unwrap().unwrap();
+        assert_eq!((setup.asset.name.as_str(), setup.asset.sha256), (SETUP_ASSET, [0xab; 32]));
+        assert!(setup.asset.url.ends_with(&format!("/releases/download/{tag}/{SETUP_ASSET}")));
+        assert!(read_release_of(&answer(tag, false), Want::Same(&current), SETUP_ASSET).is_err(), "only the archive");
+        assert!(read_release(with_setup.as_bytes(), Want::Same(&current)).is_err(), "only Setup");
     }
 
     #[test]

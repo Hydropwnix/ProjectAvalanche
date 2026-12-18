@@ -8,14 +8,32 @@ pub enum Capture {
     Pos(usize),
 }
 
+// PORT(choice): "pattern too complex" past 200 nested `match` calls (Lua 5.2's `MAXCCALLS` check in `match`); Lua
+// 5.1.3's `match` recurses without a limit and a long pattern overflows the console's stack.
+pub const MAXMATCHDEPTH: u32 = 200;
+
 pub struct MatchState<'a> {
     pub src: &'a [u8],
     pub pat: &'a [u8],
     pub level: usize,
     cap: [(usize, isize); MAXCAPTURES],
+    pub fuel: u64,
+    depth: u32,
 }
 
-pub type PResult<T> = Result<T, String>;
+#[derive(Debug, PartialEq)]
+pub enum PErr {
+    Msg(String),
+    Fuel,
+}
+
+impl From<&str> for PErr {
+    fn from(m: &str) -> PErr {
+        PErr::Msg(m.into())
+    }
+}
+
+pub type PResult<T> = Result<T, PErr>;
 
 fn class_match(c: u8, cl: u8) -> bool {
     let res = match cl.to_ascii_lowercase() {
@@ -36,7 +54,16 @@ fn class_match(c: u8, cl: u8) -> bool {
 
 impl<'a> MatchState<'a> {
     pub fn new(src: &'a [u8], pat: &'a [u8]) -> Self {
-        MatchState { src, pat, level: 0, cap: [(0, 0); MAXCAPTURES] }
+        MatchState { src, pat, level: 0, cap: [(0, 0); MAXCAPTURES], fuel: u64::MAX, depth: 0 }
+    }
+
+    fn tick(&mut self, n: u64) -> PResult<()> {
+        if self.fuel < n {
+            self.fuel = 0;
+            return Err(PErr::Fuel);
+        }
+        self.fuel -= n;
+        Ok(())
     }
 
     fn pat_at(&self, p: usize) -> u8 {
@@ -101,17 +128,18 @@ impl<'a> MatchState<'a> {
         !sig
     }
 
-    fn single(&self, s: usize, p: usize, ep: usize) -> bool {
-        let Some(&c) = self.src.get(s) else { return false };
-        match self.pat_at(p) {
+    fn single(&mut self, s: usize, p: usize, ep: usize) -> PResult<bool> {
+        self.tick(1 + (ep - p) as u64 / 16)?;
+        let Some(&c) = self.src.get(s) else { return Ok(false) };
+        Ok(match self.pat_at(p) {
             b'.' => true,
             b'%' => class_match(c, self.pat_at(p + 1)),
             b'[' => self.bracket(c, p, ep - 1),
             pc => pc == c,
-        }
+        })
     }
 
-    fn match_balance(&self, s: usize, p: usize) -> PResult<Option<usize>> {
+    fn match_balance(&mut self, s: usize, p: usize) -> PResult<Option<usize>> {
         if p + 1 >= self.pat.len() {
             return Err("unbalanced pattern".into());
         }
@@ -122,6 +150,9 @@ impl<'a> MatchState<'a> {
         let mut cont = 1;
         let mut s = s + 1;
         while s < self.src.len() {
+            if s.is_multiple_of(16) {
+                self.tick(1)?;
+            }
             let c = self.src[s];
             if c == e {
                 cont -= 1;
@@ -138,7 +169,7 @@ impl<'a> MatchState<'a> {
 
     fn max_expand(&mut self, s: usize, p: usize, ep: usize) -> PResult<Option<usize>> {
         let mut i = 0;
-        while self.single(s + i, p, ep) {
+        while self.single(s + i, p, ep)? {
             i += 1;
         }
         loop {
@@ -158,7 +189,7 @@ impl<'a> MatchState<'a> {
             if let Some(r) = self.do_match(s, ep + 1)? {
                 return Ok(Some(r));
             }
-            if self.single(s, p, ep) {
+            if self.single(s, p, ep)? {
                 s += 1;
             } else {
                 return Ok(None);
@@ -207,9 +238,20 @@ impl<'a> MatchState<'a> {
     }
 
     pub fn do_match(&mut self, s: usize, p: usize) -> PResult<Option<usize>> {
+        if self.depth >= MAXMATCHDEPTH {
+            return Err("pattern too complex".into());
+        }
+        self.depth += 1;
+        let r = self.match_at(s, p);
+        self.depth -= 1;
+        r
+    }
+
+    fn match_at(&mut self, s: usize, p: usize) -> PResult<Option<usize>> {
         let mut s = s;
         let mut p = p;
         loop {
+            self.tick(1)?;
             if p >= self.pat.len() {
                 return Ok(Some(s));
             }
@@ -236,6 +278,7 @@ impl<'a> MatchState<'a> {
                         return Err("missing '[' after '%f' in pattern".into());
                     }
                     let ep = self.class_end(p)?;
+                    self.tick(1 + (ep - p) as u64 / 8)?;
                     let prev = if s == 0 { 0 } else { self.src[s - 1] };
                     let cur = self.src.get(s).copied().unwrap_or(0);
                     if !self.bracket(prev, p, ep - 1) && self.bracket(cur, p, ep - 1) {
@@ -258,7 +301,7 @@ impl<'a> MatchState<'a> {
                 _ => {}
             }
             let ep = self.class_end(p)?;
-            let m = s < self.src.len() && self.single(s, p, ep);
+            let m = s < self.src.len() && self.single(s, p, ep)?;
             match self.pat_at(ep) {
                 b'?' => {
                     if m && let Some(r) = self.do_match(s + 1, ep + 1)? {

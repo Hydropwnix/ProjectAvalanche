@@ -16,9 +16,9 @@ use crate::shell::live::{LiveEnd, LiveLevel, LiveOrigin, LiveSession};
 
 const MAX_PASSWORD_FILE: u64 = 1024;
 
-// TODO(guess): 60 s (the boot movies run to their end unless skipped, the sign-in waits for its job); settle: the
-// launch times of real sessions from a cold start.
-const LAUNCH_WAIT: Duration = Duration::from_secs(60);
+// PORT(choice): 60 s (the boot movies run to their end unless skipped, the sign-in waits for its job); tuning: the
+// launch times of real sessions from a cold start; the original has no real-time multiplayer.
+pub(super) const LAUNCH_WAIT: Duration = Duration::from_secs(60);
 
 enum State {
     Joining(JoinTask),
@@ -34,6 +34,7 @@ pub struct NetSession {
     state: State,
     pub hologram: bool,
     joining: Option<Joining>,
+    pinned: Option<std::sync::Mutex<std::sync::mpsc::Receiver<ssx_net_join::browse::Pinned>>>,
 }
 
 struct Joining {
@@ -79,12 +80,6 @@ fn read_password(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-pub fn stored_player_name() -> Option<String> {
-    use ssx_ui::game::fe::ava::port_settings::{PortSettings, read_file};
-    let path = ssx_assets::setup::app_dir().join("settings.json");
-    read_file(&path).ok().and_then(|m| PortSettings::from_json(&serde_json::Value::Object(m)).0.player_name)
-}
-
 pub fn spec_of(connect: &NetConnect, name: String) -> Result<JoinSpec, String> {
     let address = ServerAddress::parse(connect.server.trim(), Some(ssx_net_proto::DEFAULT_PORT))
         .map_err(|e| format!("the server {}: {e}", connect.server))?;
@@ -103,15 +98,17 @@ impl NetSession {
         let settings = crate::shell::session_content::stored_resource_settings();
         let (with, slot) = crate::shell::session_content::resource_join(big_root, &app_dir, settings);
         let (progress, options) = (with.progress.clone(), with.options.clone());
-        let req = JoinRequest { address: spec.address, name: spec.name, password: spec.password, app_dir };
+        let title_update = ssx_ui::game::fe::ava::browser::title_update_source();
+        let req =
+            JoinRequest { address: spec.address, name: spec.name, password: spec.password, app_dir, title_update };
         let task = JoinTask::spawn(req, spec.key, with).map_err(|e| format!("the join's thread: {e}"))?;
         info!("network: joining {server}");
         let joining = Some(Joining { slot, progress, options, shown: None });
-        Ok(Self { server, state: State::Joining(task), hologram: false, joining })
+        Ok(Self { server, state: State::Joining(task), hologram: false, joining, pinned: None })
     }
 
     pub fn ended(server: String) -> Self {
-        Self { server, state: State::Ended, hologram: false, joining: None }
+        Self { server, state: State::Ended, hologram: false, joining: None, pinned: None }
     }
 
     pub fn client(&self) -> Option<Entity> {
@@ -247,11 +244,30 @@ pub fn drive(
     mut commands: Commands,
 ) {
     let s = &mut *session;
+    if let Some(rx) = &s.pinned {
+        let got = rx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).try_recv();
+        match got {
+            Ok(p) => {
+                s.pinned = None;
+                match p.result {
+                    Ok(()) => info!(
+                        "network: the server's key kept in {} ({} ms after the join's token was handed on)",
+                        p.path.display(),
+                        p.after.as_millis()
+                    ),
+                    Err(e) => warn!("network: the server's key was not kept ({e}): the next join to it pins it anew"),
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => s.pinned = None,
+        }
+    }
     if s.is_ended() {
         return;
     }
-    if live.end.is_some() {
-        end(s, &mut live, None, &mut commands);
+    if let Some(e) = live.end.as_ref() {
+        let reason = e.reason.clone();
+        end(s, &mut live, reason, &mut commands);
         return;
     }
     if let Some(e) = super::errors::take() {
@@ -300,6 +316,7 @@ pub fn drive(
                     };
                     commands.insert_resource(content);
                 }
+                s.pinned = joined.pinned.map(std::sync::Mutex::new);
                 let granted = joined.granted;
                 if joined.identity_created {
                     info!("network: made this install's player identity");
@@ -322,6 +339,13 @@ pub fn drive(
             Some(Err(f)) => {
                 log_blocklists(s.joining.as_ref());
                 let why = format!("could not join {}: {}", s.server, f.text);
+                let why = match &f.title_update {
+                    Some(block) => {
+                        warn!("network: {why}");
+                        ssx_ui::game::fe::ava::browser::title_update_text(&mut ui.0.loc, block)
+                    }
+                    None => why,
+                };
                 end_refused(s, &mut live, Some(why), f.refusal, &mut commands)
             }
             None => {}
@@ -380,13 +404,10 @@ pub fn drive(
                             return;
                         }
                     };
-                    let rewinds = match spec.rewinds {
-                        Rewinds::On => LiveRewinds::Event,
-                        Rewinds::Off => LiveRewinds::Off,
-                        Rewinds::Limit(n) => LiveRewinds::Limit(n),
-                    };
-                    live.rules =
-                        Some(LiveRules { explore_ghosts: spec.ghosts, rewinds, rounds: spec.mode.has_rounds() });
+                    live.rules = Some(instance_rules(spec));
+                    if let Some(fe) = ui.fe.as_mut() {
+                        fe.session_rider = None;
+                    }
                     live.launch = Some(level.clone());
                     live.ridden = Some(level);
                     ui.net_progress(NetProgress::Launching);
@@ -405,6 +426,15 @@ pub fn drive(
         }
         State::Granted { .. } | State::Ended => {}
     }
+}
+
+pub(super) fn instance_rules(spec: &ssx_net_proto::InstanceSpec) -> LiveRules {
+    let rewinds = match spec.rewinds {
+        Rewinds::On => LiveRewinds::Event,
+        Rewinds::Off => LiveRewinds::Off,
+        Rewinds::Limit(n) => LiveRewinds::Limit(n),
+    };
+    LiveRules { explore_ghosts: spec.ghosts, rewinds, rounds: spec.mode.has_rounds() }
 }
 
 pub fn connect_granted(world: &mut World) {

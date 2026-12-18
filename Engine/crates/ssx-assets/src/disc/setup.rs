@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
+#[cfg(feature = "pipeline")]
+use ssx_files::newer::Syntax;
 use ssx_formats::big::BigArchive;
 use ssx_formats::xdvdfs::{Disc, Extent, Layout};
 use ssx_formats::xex::Xex;
@@ -42,24 +44,39 @@ pub fn disc_root(out: &Path) -> PathBuf {
 }
 
 pub fn app_dir() -> PathBuf {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(home) = env("PROJECT_AVALANCHE_HOME") {
-        return home;
-    }
-    if cfg!(windows) {
-        let base = env("LOCALAPPDATA").or_else(|| env("USERPROFILE").map(|h| h.join("AppData").join("Local")));
-        return base.unwrap_or_else(|| PathBuf::from(".")).join("Project Avalanche");
-    }
-    if cfg!(target_os = "macos") {
-        let home = env("HOME").unwrap_or_else(|| PathBuf::from("."));
-        return home.join("Library").join("Application Support").join("Project Avalanche");
-    }
-    let base = env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local").join("share")));
-    base.unwrap_or_else(|| PathBuf::from(".")).join("project-avalanche")
+    crate::app_folder::path()
+}
+
+// PORT(choice): the file manager is the system's own (`explorer` on Windows, `open` on macOS, `xdg-open` elsewhere),
+// handed the folder's path alone; the console had no file manager.
+pub fn open_folder(dir: &Path) -> std::result::Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(dir).spawn().map_err(|e| format!("{program}: {e}"))?;
+    let _ = std::thread::Builder::new().name("file manager".into()).spawn(move || child.wait());
+    Ok(())
 }
 
 pub fn default_data_dir() -> PathBuf {
     app_dir().join("GameData")
+}
+
+pub fn launcher_data_dir() -> PathBuf {
+    data_dir_of(&app_dir())
+}
+
+pub fn data_dir_of(app: &Path) -> PathBuf {
+    crate::settings_file::read_object(&app.join("settings.json"))
+        .ok()
+        .and_then(|m| m.get("game_data")?.as_str().map(PathBuf::from))
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| app.join("GameData"))
 }
 
 #[derive(Debug)]
@@ -73,6 +90,41 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
+// PORT(choice): a lock file setup.lock in the game data folder, held for the whole run (flock on Unix, a byte range on
+// Windows: ssx_files::try_lock_writers); a second setup is refused at once (Busy) rather than waiting, so a script and
+// the Content page each say it. The console read its disc in place and had no setup.
+pub const SETUP_LOCK: &str = "setup.lock";
+
+#[derive(Debug)]
+pub struct Busy;
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("another setup is writing into this game data folder: wait for it to end, then start it again")
+    }
+}
+
+impl std::error::Error for Busy {}
+
+#[cfg(feature = "pipeline")]
+pub fn hold_folder(out: &Path) -> Result<File> {
+    let path = out.join(SETUP_LOCK);
+    match ssx_files::create(&path, b"", &ssx_files::Options::new()) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    let file = ssx_files::open_plain(&path)?
+        .ok_or_else(|| anyhow::anyhow!("{}: a link or a folder, not the setup's lock", path.display()))?;
+    match ssx_files::try_lock_writers(&file) {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Busy.into()),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(anyhow::Error::new(e).context(format!("locking {}", path.display())))
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DiscCheck {
     pub layout: Layout,
@@ -82,6 +134,7 @@ pub struct DiscCheck {
     pub archives: Vec<(String, u64)>,
     pub movies: Vec<(String, u64)>,
     pub fingerprint: String,
+    pub xex_header: Option<Vec<u8>>,
 }
 
 impl DiscCheck {
@@ -180,6 +233,7 @@ pub(super) fn check_disc(disc: &mut Disc<File>) -> Result<DiscCheck> {
         h.update(&[n.entry.attributes]);
     }
     h.update(&xex[..xex.len().min(0x10000)]);
+    let xex_header = xex.get(..XEX_HEADER_BYTES).map(<[u8]>::to_vec);
     Ok(DiscCheck {
         layout: disc.layout,
         image_size: disc.image_size,
@@ -188,7 +242,32 @@ pub(super) fn check_disc(disc: &mut Disc<File>) -> Result<DiscCheck> {
         archives,
         movies,
         fingerprint: format!("{:016x}", h.0),
+        xex_header,
     })
+}
+
+pub const XEX_HEADER_BYTES: usize = crate::content::title_update::MAX_RETAIL_HEADER_BYTES;
+pub const MARKER_XEX_HEADER: &str = "xex_header";
+
+pub fn xex_header_hex(header: &[u8]) -> String {
+    use std::fmt::Write;
+    header.iter().fold(String::with_capacity(header.len() * 2), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+pub fn marker_xex_header(marker: &Value) -> Option<Vec<u8>> {
+    let text = marker.get(MARKER_XEX_HEADER)?.as_str()?.as_bytes();
+    if text.len() != XEX_HEADER_BYTES * 2 {
+        return None;
+    }
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    text.as_chunks::<2>().0.iter().map(|&[hi, lo]| Some(digit(hi)? << 4 | digit(lo)?)).collect()
 }
 
 pub(super) fn movie_files(disc: &Disc<File>) -> Vec<(String, Extent)> {
@@ -227,6 +306,14 @@ pub fn marker(out: &Path) -> Result<Option<Value>, String> {
         Ok(_) => Err(format!("{}: not a JSON object", shown())),
         Err(e) => Err(format!("{}: {e}", shown())),
     }
+}
+
+#[cfg(feature = "pipeline")]
+pub(super) fn not_newer(out: &Path, marker: &str, reads: u64) -> Result<()> {
+    let reads = i64::try_from(reads).unwrap_or(i64::MAX);
+    Syntax::Json
+        .check_file(&out.join(marker), reads)
+        .map_err(|newer| anyhow::anyhow!("{}: {newer}. Choose another folder, or use that version", out.display()))
 }
 
 #[cfg(feature = "pipeline")]
@@ -287,10 +374,52 @@ mod tests {
     }
 
     #[test]
+    fn the_tools_read_the_data_folder_the_launcher_names() {
+        let app = std::env::temp_dir().join(format!("ssx-data-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        std::fs::create_dir_all(&app).unwrap();
+        let settings = app.join("settings.json");
+        assert_eq!(data_dir_of(&app), app.join("GameData"), "no settings file");
+        let elsewhere = std::env::temp_dir().join("Games").join("SSX data");
+        let json = serde_json::json!({ "game_data": elsewhere, "mode": "game" }).to_string();
+        std::fs::write(&settings, json).unwrap();
+        assert_eq!(data_dir_of(&app), elsewhere, "the launcher's choice");
+        for other in [r#"{"game_data": "relative/folder"}"#, r#"{"game_data": 7}"#, "{ not json", r#"{"mode": "game"}"#]
+        {
+            std::fs::write(&settings, other).unwrap();
+            assert_eq!(data_dir_of(&app), app.join("GameData"), "{other}");
+        }
+        std::fs::remove_dir_all(&app).unwrap();
+    }
+
+    #[test]
     fn fingerprint_hash_is_fnv1a_64() {
         let mut h = Fnv::new();
         h.update(b"a");
         assert_eq!(h.0, 0xAF63_DC4C_8601_EC8C);
+    }
+
+    #[test]
+    fn the_markers_xex_header_is_read_strictly() {
+        let header: Vec<u8> = (0..XEX_HEADER_BYTES).map(|i| (i * 7 % 251) as u8).collect();
+        let hex = xex_header_hex(&header);
+        assert_eq!(hex.len(), XEX_HEADER_BYTES * 2);
+        let with = |v: Value| serde_json::json!({ "format": 2, MARKER_XEX_HEADER: v });
+        assert_eq!(marker_xex_header(&with(Value::from(hex.clone()))), Some(header));
+        let bad = [
+            Value::from(&hex[..hex.len() - 2]),
+            Value::from(&hex[..hex.len() - 1]),
+            Value::from(format!("{hex}00")),
+            Value::from(format!("g{}", &hex[1..])),
+            Value::from(hex.to_uppercase()),
+            Value::from(format!("{} {}", &hex[..10], &hex[11..])),
+            Value::from(1234),
+            Value::Null,
+        ];
+        for v in bad {
+            assert_eq!(marker_xex_header(&with(v.clone())), None, "{}", v.to_string().get(..40).unwrap_or(""));
+        }
+        assert_eq!(marker_xex_header(&serde_json::json!({ "format": 2 })), None, "a marker without it");
     }
 
     #[test]
@@ -309,6 +438,27 @@ mod tests {
         std::fs::remove_file(dir.join(MARKER)).unwrap();
         std::fs::create_dir(dir.join(MARKER)).unwrap();
         assert!(marker(&dir).is_err(), "a folder");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(feature = "pipeline")]
+    #[test]
+    fn a_folder_takes_one_setup_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("ssx-setup-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = hold_folder(&dir).unwrap();
+        assert!(hold_folder(&dir).unwrap_err().is::<Busy>());
+        drop(first);
+        drop(hold_folder(&dir).unwrap());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(dir.join(SETUP_LOCK)).unwrap();
+            std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join(SETUP_LOCK)).unwrap();
+            let e = hold_folder(&dir).unwrap_err();
+            assert!(!e.is::<Busy>(), "{e:#}");
+            assert!(!dir.join("elsewhere").exists(), "never made through the link");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

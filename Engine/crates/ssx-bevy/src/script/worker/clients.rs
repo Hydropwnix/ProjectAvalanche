@@ -72,6 +72,7 @@ impl Worker {
                 self.hold_clients(p.reason());
             }
         }
+        self.regrant();
         self.release_held_off();
         self.refresh();
         self.collect();
@@ -172,7 +173,8 @@ impl Worker {
     pub(super) fn refresh(&mut self) {
         let sees = self.sees();
         let g = self.content.generation();
-        if self.generation == Some(g) && (sees || !self.catalogue_session) {
+        let riders = self.content.disc_riders_ready().is_some();
+        if self.generation == Some(g) && (sees || !self.catalogue_session) && riders == self.catalogue_riders {
             return;
         }
         if let Some(looks) = self.catalogue(!sees, g) {

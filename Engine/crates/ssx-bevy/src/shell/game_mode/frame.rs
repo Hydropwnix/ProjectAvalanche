@@ -4,7 +4,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::{
-    GameUiRes, LAUNCH_BOOT_WAIT, PadSlots, Shell, Stage, UiPipelinesReady, WorldCheck, pad_presses, screenshot,
+    GameUiRes, KeyboardStart, LAUNCH_BOOT_WAIT, PadSlots, Shell, Stage, UiPipelinesReady, WorldCheck, input_frames,
+    screenshot,
 };
 use crate::audio::music::frontend::FrontEndAudio;
 use crate::shell::game_level;
@@ -19,16 +20,27 @@ pub(super) struct TextKeys<'w, 's> {
     clipboard: Option<ResMut<'w, bevy::clipboard::Clipboard>>,
 }
 
+#[derive(SystemParam)]
+pub(super) struct Devices<'w, 's> {
+    pads: Query<'w, 's, (Entity, &'static Gamepad)>,
+    slots: Res<'w, PadSlots>,
+    capture: ResMut<'w, super::MenuCapture>,
+}
+
 pub(super) fn shell_input(
     keys: Res<ButtonInput<KeyCode>>,
-    pads: Query<(Entity, &Gamepad)>,
-    slots: Res<PadSlots>,
+    mut devices: Devices,
     mut shell: ResMut<Shell>,
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<game_level::LevelGame>>,
     mut text: TextKeys,
 ) {
     let s = &mut *shell;
+    if s.exiting.is_some() {
+        text.typed.clear();
+        text.ime.clear();
+        return;
+    }
     let focused = s.started && ui.text_focused();
     if let Ok(mut w) = text.windows.single_mut()
         && w.ime_enabled != focused
@@ -50,30 +62,25 @@ pub(super) fn shell_input(
         text.typed.clear();
         text.ime.clear();
     }
-    if !s.started || level.is_some_and(|l| l.takes_input()) {
+    if !s.started {
         return;
     }
-    let keyboard = ssx_ui::game::input::KEYBOARD_DEVICE;
-    let search = ui.browser_active();
-    for (b, device) in pad_presses(&keys, &pads, &slots, &mut s.stick_dpad, search) {
-        if focused && device == keyboard {
-            continue;
-        }
-        s.host.press_from(&mut ui, b, device);
+    let start =
+        if level.as_ref().is_some_and(|l| l.takes_input()) { KeyboardStart::Level } else { KeyboardStart::Menus };
+    let way_out = if keys.just_pressed(KeyCode::Escape) {
+        Some("Escape")
+    } else if devices.pads.iter().any(|(_, p)| p.just_pressed(GamepadButton::Start)) {
+        Some("a pad's Start")
+    } else {
+        None
+    };
+    let capture = &mut *devices.capture;
+    let place = super::capture::place(&ui, level.as_deref());
+    capture.frame(way_out, super::capture::shut(&ui, s.movie.is_some()), place);
+    input_frames(&mut ui, &keys, &devices.pads, &devices.slots, start, capture);
+    if start == KeyboardStart::Level {
+        return;
     }
-    let mut stick = Vec2::ZERO;
-    for (_, pad) in &pads {
-        stick +=
-            Vec2::new(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0), pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
-    }
-    let key = |k: KeyCode| if keys.pressed(k) && !focused { 1.0 } else { 0.0 };
-    stick += Vec2::new(key(KeyCode::KeyD) - key(KeyCode::KeyA), key(KeyCode::KeyW) - key(KeyCode::KeyS));
-    if (stick != Vec2::ZERO || s.last_stick != Vec2::ZERO)
-        && let Some(fe) = ui.fe.as_mut()
-    {
-        ssx_ui::game::fe::globe::stick(fe, stick.x, stick.y);
-    }
-    s.last_stick = stick;
     if keys.just_pressed(KeyCode::F1) && s.movie.is_some() {
         s.movie = None;
         s.movie_ended = ui.fe.as_ref().map(|x| x.movie_serial);
@@ -115,7 +122,8 @@ fn text_input(text: &mut TextKeys, ui: &mut GameUiRes, ctrl: bool) {
     }
 }
 
-// TODO(guess): a port choice — Enter confirms and Escape cancels a text field, Backspace / Delete / the arrows / Home / End edit it (the game has no text entry and no keyboard text); settle: none.
+// PORT(choice): Enter confirms and Escape cancels a text field, Backspace / Delete / the arrows / Home / End edit it;
+// the game has no text entry and no keyboard text.
 pub(super) fn key_text(key: KeyCode, text: Option<&str>) -> Vec<ssx_ui::game::fe::ava::keyboard::TextInput> {
     use ssx_ui::game::fe::ava::keyboard::TextInput as T;
     let edit = match key {
@@ -151,12 +159,43 @@ pub(super) struct Frame<'w, 's> {
     audio: Option<ResMut<'w, FrontEndAudio>>,
     world_check: Res<'w, WorldCheck>,
     exit: MessageWriter<'w, AppExit>,
+    closes: MessageReader<'w, 's, bevy::window::WindowCloseRequested>,
+    display: Option<ResMut<'w, super::display::DisplayState>>,
+    exit_wait: ResMut<'w, super::exit::ExitWait>,
     live: Option<ResMut<'w, crate::shell::live::LiveSession>>,
+    #[cfg(feature = "scripts")]
+    relaunch: Option<ResMut<'w, crate::shell::relaunch::MapRelaunch>>,
     render_scale: Option<Res<'w, super::display::RenderScale>>,
+    render_stopped: Option<Res<'w, crate::shell::device_loss::RenderStopped>>,
+    benchmark_end: Option<Res<'w, crate::shell::benchmark::record::SceneEnd>>,
+    render_stop_end: Option<ResMut<'w, crate::shell::device_loss::ShellEndsOnRenderStop>>,
+    #[cfg(feature = "scripts")]
+    script_inputs: Option<ResMut<'w, crate::script::test_input::ScriptInputs>>,
+}
+
+fn frame_clocks(time: &Time, real: &Time<Real>) -> (f64, f64) {
+    (time.delta_secs_f64().min(0.1), real.delta_secs_f64())
 }
 
 pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mut f: Frame) {
     let s = &mut *shell;
+    if f.closes.read().count() > 0 {
+        s.ask_exit(AppExit::Success, "the window's close");
+    }
+    if let Some(stopped) = f.render_stopped.as_ref().filter(|r| r.is_added()) {
+        let why = if stopped.device_lost { "the graphics device was lost" } else { "the renderer stopped on an error" };
+        s.ask_exit(AppExit::error(), why);
+    }
+    if let Some(end) = f.benchmark_end.as_ref().filter(|e| e.is_added()) {
+        s.ask_exit(if end.ok { AppExit::Success } else { AppExit::error() }, "the benchmark scene's end");
+    }
+    s.exit_frame(&ui, f.display.as_deref_mut(), &mut f.exit_wait, &mut f.exit);
+    if s.exit_written()
+        && let Some(end) = f.render_stop_end.as_deref_mut()
+        && !end.exit_written
+    {
+        end.exit_written = true;
+    }
     if let Some(ms) = s.frame_sleep {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
@@ -174,9 +213,11 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
             _ => ui.fe.as_ref().and_then(|fe| fe.globe_frame(aspect)),
         };
     }
-    if let Some(window) = f.windows.iter().next() {
+    if let Some(window) = f.windows.iter().next()
+        && let Some(scene) = f.scene.state()
+    {
         let now = f.real.elapsed_secs_f64();
-        super::display::display_class_frame(&mut s.display_pending, s.started, &mut ui, &mut f.scene, window, now);
+        super::display::display_class_frame(&mut s.display_pending, s.started, &mut ui, scene, window, now);
     }
     let drawn = f.ready.0 && f.ui_frame.viewport.x > 0;
     s.ready_frames = if drawn { s.ready_frames + 1 } else { 0 };
@@ -203,8 +244,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
             s.op_stats = true;
         }
     }
-    let dt = f.time.delta_secs_f64().min(0.1);
-    if !f.level.as_ref().is_some_and(|l| l.takes_input()) {
+    let (dt, movie_dt) = frame_clocks(&f.time, &f.real);
+    if !f.level.as_ref().is_some_and(|l| l.takes_input()) && s.exiting.is_none() {
         let shots = s.host.frame(&mut ui, dt);
         if !shots.is_empty() {
             s.pending_shots = shots;
@@ -215,9 +256,24 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
                 "shell: --script display=…: the game's display follows its window (resize it or Alt+Enter); not taken"
             );
         }
+        let inputs = std::mem::take(&mut s.host.inputs);
+        #[cfg(feature = "scripts")]
+        let inputs = match f.script_inputs.as_deref_mut() {
+            Some(t) => t.take(inputs),
+            None => inputs,
+        };
+        if !inputs.is_empty() {
+            warn!("shell: --script down=… / up=…: {} steps not taken (no test input, or 256 wait)", inputs.len());
+        }
     }
     if f.level.as_ref().is_some_and(|l| l.results_shown()) {
         s.next_segment();
+    }
+    #[cfg(feature = "scripts")]
+    if f.live.is_none()
+        && let Some(r) = f.relaunch.as_deref_mut()
+    {
+        s.relaunch_frame(&mut ui, f.level.as_deref(), r);
     }
     if let Some(live) = f.live.as_deref_mut()
         && s.live_frame(&mut ui, f.level.as_deref(), live)
@@ -245,11 +301,16 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         let menu = !ui.nav.is_active("backgroundcontainer_on") && screen != Some(ssx_ui::game::fe::screens::id::BOOT);
         if menu && !ui.views_loading() {
             s.test_launch = None;
+            let session = std::mem::take(&mut s.session_launch);
             let key = ui.fe.as_ref().and_then(|fe| fe.career.event_named(&name)).map(|e| e.key);
+            let free = !session && s.test_map_mode.as_deref() == Some("freeride");
             match key {
-                Some(key) => ui.fe_call(|fe, env| {
-                    if !ssx_ui::game::fe::globe::tutorial_launch(fe, env, key) {
-                        ssx_ui::game::fe::flow::launch(fe, env, key, true)
+                Some(key) => ui.fe_call(move |fe, env| {
+                    ssx_ui::game::fe::progression::go_to_node(fe, key, 2);
+                    if session {
+                        ssx_ui::game::fe::flow::launch_session(fe, env, key);
+                    } else {
+                        ssx_ui::game::fe::flow::test_launch(fe, env, key, free);
                     }
                 }),
                 None => error!("shell: --launch {name}: no such ui_drop"),
@@ -267,6 +328,7 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         }
     }
     s.maps_frame(&mut ui);
+    s.mod_menus_frame(&mut ui);
     #[cfg(feature = "net")]
     if s.name_prompt_after_launch && s.test_launch.is_none() && s.test_map.is_none() {
         s.name_prompt_after_launch = false;
@@ -277,14 +339,42 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         .as_deref()
         .filter(|r| r.enabled)
         .map_or_else(|| f.windows.iter().next().map_or(Vec2::new(1280.0, 720.0), |w| w.size()), |r| r.size.as_vec2());
-    s.play_movie(&mut ui, dt, window, &mut f.images, &mut f.sprites, &mut f.cameras, f.audio.as_deref_mut());
+    s.play_movie(&mut ui, movie_dt, window, &mut f.images, &mut f.sprites, &mut f.cameras, f.audio.as_deref_mut());
+    let backdrop_shown = s.movie.is_none() && f.globe.frame.as_ref().is_some_and(|g| g.visible);
+    let backdrop_dt = if f.globe.backdrop_paused { 0.0 } else { movie_dt };
+    f.globe.backdrop_movie = s.backdrop.frame(backdrop_shown, backdrop_dt, &mut f.images);
+    let source = f.globe.backdrop_movie.as_ref().and(s.backdrop.source());
+    if f.globe.backdrop_source.as_deref() != source {
+        f.globe.backdrop_source = source.map(str::to_string);
+    }
+    if s.stage == Stage::Level
+        && let (Some(l), Some(ride)) = (f.level.as_mut(), f.ride.as_deref())
+    {
+        let leaving = ui.fe.as_ref().is_some_and(|fe| !fe.in_drop);
+        let gamertag = ui.values.str(0x22B).to_string();
+        for g in l.take_ghost(ride, &gamertag, leaving) {
+            s.keep_ghost(g, &mut ui);
+        }
+    }
+    if s.stage == Stage::Level
+        && let Some(l) = f.level.as_mut()
+        && let Some((drop, slot)) = l.own_ghost_reload_due()
+        && let Some(replay) = s.own_slot_load(&mut ui, drop, slot)
+    {
+        l.own_ghost_reloaded(replay);
+    }
+    let was_loading = s.loading.is_some();
     s.stage_step(&mut ui, f.level.as_deref(), f.ride.as_deref(), f.live.as_deref_mut());
-    let sc = &mut *f.scene;
+    let Some(sc) = f.scene.state() else { return };
+    if !was_loading && s.loading.is_some() {
+        sc.lib.parse_ahead([super::world::HUD_VIEW.to_string()]);
+    }
     let t0 = Instant::now();
     if let Some(vm) = sc.vm.as_mut() {
         ui.update(vm, &mut sc.lib, &mut sc.player, dt);
     }
-    sc.hidden = ui.fe.as_ref().is_some_and(ssx_ui::game::fe::FrontEnd::movie_queued);
+    // camera is open over the pause (`game_level::photo`; its PORT(choice) is at `game_level::photo::Bounds::about`)
+    sc.hidden = ui.fe.as_ref().is_some_and(|fe| fe.movie_queued() || fe.ava.photo.is_open());
     if let Some(fe) = ui.fe.as_ref() {
         f.fade.set(fe.screen_fade());
     }
@@ -308,18 +398,11 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         use ssx_ui::game::fe::pause::GameRequest;
         info!("shell: game request {r:?}");
         match (r, f.level.as_mut()) {
-            (GameRequest::ExitGame, _) => {
-                info!("shell: Exit: the game closes (the profile {})", s.save.describe());
-                f.exit.write(AppExit::Success);
-            }
+            (GameRequest::ExitGame, _) => s.ask_exit(AppExit::Success, "the menu's Exit"),
             (GameRequest::SaveSettings, _) => {
                 s.save.front_end_from(&ui.values);
-                s.write_save(&mut ui, "settings", f.audio.as_deref(), f.ride.as_deref());
                 s.notes.push("shell: the audio settings applied".into());
                 s.op_audio = true;
-            }
-            (GameRequest::Save, _) => {
-                s.write_save(&mut ui, "the front end's save", f.audio.as_deref(), f.ride.as_deref())
             }
             (r, Some(l)) => l.request(r),
             _ => {}
@@ -337,27 +420,47 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     let asked = ui.fe.as_mut().map(|fe| std::mem::take(&mut fe.saveload.requests)).unwrap_or_default();
     for r in asked {
-        use ssx_ui::game::fe::saveload::{self, LoadError, Request};
+        use ssx_ui::game::fe::saveload::{self, GhostsLoad, LoadError, Request};
         info!("shell: save library request {r:?}");
         match r {
             Request::Load => {
                 if let Some(profile) = s.save.retry() {
-                    s.op_audio |= s.save.profile_into(&mut ui, profile).is_some();
+                    s.op_audio |= s.save.profile_into(&mut ui, profile, &s.big_root).is_some();
                 }
                 let error = s.save.damaged.then_some(LoadError::Corrupt);
                 ui.fe_call(|fe, env| saveload::loaded(fe, env, error));
             }
-            Request::SaveNew => {
-                s.save.replace_damaged();
-                s.write_save(&mut ui, "a new profile for the damaged one", f.audio.as_deref(), f.ride.as_deref());
+            Request::SaveNew => s.save.replace_damaged(),
+            Request::NoSaving => s.ghosts.not_loaded(),
+            Request::LoadGhosts(load) => {
+                let read = s.ghosts.reread(&s.save.schema, load == GhostsLoad::SignIn);
+                info!("shell: the ghosts file read again: {read:?}");
+                if load == GhostsLoad::SignIn {
+                    ui.fe_call(|fe, env| saveload::ghosts_loaded(fe, env, read));
+                }
             }
-            Request::NoSaving => s.save.no_saving = true,
+            Request::NewGhosts => s.new_ghosts(),
+            Request::NoOwnGhost => s.own_ghost_cancelled = true,
+        }
+    }
+    if let Some(fe) = ui.fe.as_mut() {
+        let started = ssx_assets::musicbox::opener::take_started();
+        if !started.is_empty() {
+            for l in crate::audio::music::opener::mark_profile(&mut fe.profile.mod_state, &started) {
+                fe.note(l);
+            }
+            if let Some(l) = s.save.write_marks(&started, fe.savemgr.no_saving) {
+                fe.note(l);
+            }
         }
     }
     if f.level.as_mut().is_some_and(|l| l.take_save()) {
-        s.write_save(&mut ui, "results", f.audio.as_deref(), f.ride.as_deref());
+        ui.fe_call(|fe, _| fe.savemgr.request(ssx_ui::game::fe::savemgr::SaveEnd::Results));
     }
+    s.device_frame(&mut ui, f.audio.as_deref(), f.ride.as_deref());
+    s.update_save_icon(&mut ui);
     let sounds = ui.take_ui_sounds();
+    let posts = ui.take_ui_posts();
     let messages = ui.take_fe_messages();
     let music_requests = ui.fe.as_mut().map(|fe| std::mem::take(&mut fe.music.requests)).unwrap_or_default();
     if let Some(audio) = f.audio.as_mut() {
@@ -371,6 +474,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         audio.set_level_loading(s.loading.is_some());
         if let Some(fe) = ui.fe.as_mut() {
             fe.music.controller_playing = audio.preview_playing();
+            fe.notifications.music_selections(ssx_assets::musicbox::selections());
+            fe.notifications.song = ssx_assets::musicbox::now_playing();
             if fe.music.take_switches_changed() {
                 audio.set_song_switches(&fe.music.switches());
             }
@@ -380,6 +485,10 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         let boost = ui.values.float(ssx_ui::game::values::id::BOOST_PERCENT);
         for id in sounds {
             audio.ui_sfx(id, boost);
+        }
+        let now_ms = s.host.time * 1000.0;
+        for p in posts {
+            audio.ui_post(p.id, p.delay_ms, now_ms);
         }
         use ssx_ui::game::fe::FeMessage;
         for m in messages {
@@ -399,9 +508,19 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         let kind = s.launch.as_ref().map_or(1, |l| ssx_assets::sfx_game::event_kind(l.event_type as u32));
         let nis = f.ride.as_deref().map_or(0, game_level::nis_state);
         audio.set_setting_67(ui.values.bool(0x67));
-        audio.frame(fe.screen, kind, ui.values.bool(0x30), nis);
+        audio.frame(fe.screen, kind, ui.values.bool(0x30), nis, ui.fe_audio_wind(), s.host.time * 1000.0);
         audio.watch_ui(|id| ui.values.bool(id));
         audio.results(ui.values.bool(0x1ED), ui.values.bool(0x1D7));
+    }
+    if let Some(audio) = f.audio.as_ref() {
+        let msg = audio.state();
+        let beat = audio.beat().map(|b| ssx_ui::game::fe::globe::audio::Beat {
+            beat: b.beat,
+            to_beat: b.to_beat,
+            bar: b.bar,
+            to_bar: b.to_bar,
+        });
+        ui.fe_audio_message(msg.screen, msg.state, beat);
     }
     let presses = s.host.log[s.log_seen.1.min(s.host.log.len())..].iter().filter(|l| l.contains("host: press")).count();
     if presses > 0 && s.input_log {
@@ -415,15 +534,28 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     s.print_logs(&ui);
     let t = s.host.time;
-    let rides_over = s.max_rides.is_some_and(|n| s.rides_done >= n) && s.stage == Stage::Menus;
-    if rides_over || s.seconds.is_some_and(|x| t >= x) {
+    let results_held = s.max_rides.is_some_and(|n| s.rides >= n)
+        && s.stage == Stage::Level
+        && !s.follow_prompts
+        && s.segment_started
+        && s.segments.is_empty()
+        && s.host.script.is_empty()
+        && f.level.as_ref().is_some_and(|l| l.results_shown() && l.test_run_done() && !l.ghost_pending());
+    if results_held && s.done_at.is_none() {
+        info!("shell: level {}'s results are up and nothing scripted leaves them: the run ends", s.rides);
+    }
+    let rides_over = s.max_rides.is_some_and(|n| s.rides_done >= n) && s.stage == Stage::Menus || results_held;
+    if s.exiting.is_some() {
+    } else if !rides_over && !s.seconds.is_some_and(|x| t >= x) {
+        s.done_at = None;
+    } else {
         let at = *s.done_at.get_or_insert(t);
         let pending = s.host.script.first().is_some_and(|(due, _)| *due <= at + 5.0);
         if (t - at >= 2.0 && !pending) || t - at >= 5.0 || s.seconds.is_some_and(|x| t >= x) {
             info!("shell: the scripted run ends at {t:.2} s (levels played {})", s.rides_done);
             let check = &*f.world_check;
             if check.covered.is_empty() {
-                f.exit.write(AppExit::Success);
+                s.ask_exit(AppExit::Success, "the scripted run's end");
             } else {
                 error!(
                     "world check: the level's world was covered in {} of {} ride screenshots: {}",
@@ -431,13 +563,13 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
                     check.shots,
                     check.covered.join(", ")
                 );
-                f.exit.write(AppExit::error());
+                s.ask_exit(AppExit::error(), "the scripted run's end");
             }
         }
     }
 }
 
-fn input_report(sc: &mut ui::UiScene) -> String {
+fn input_report(sc: &mut ui::UiSceneState) -> String {
     const VIEW: &str = "_level0.instance1.mc10.mView";
     let Some(vm) = sc.vm.as_mut() else { return String::new() };
     let mut cx = vm.ctx(&mut sc.lib, &mut sc.player);
@@ -474,7 +606,7 @@ fn input_report(sc: &mut ui::UiScene) -> String {
     out.join("; ")
 }
 
-fn report_popup(sc: &mut ui::UiScene) {
+fn report_popup(sc: &mut ui::UiSceneState) {
     const VIEW: &str = "_level0.instance1.mc10.mView.ssx_tutorial.tutorialpausemenu.mView.mcTutorialPopup";
     let Some(vm) = sc.vm.as_mut() else { return };
     let mut traces: Vec<String> =
@@ -546,5 +678,20 @@ mod tests {
         assert_eq!(key_text(KeyCode::Tab, Some("\t")), []);
         assert_eq!(key_text(KeyCode::ShiftLeft, None), []);
         assert_eq!(key_text(KeyCode::Digit2, Some("\u{e9}")), [T::Char('\u{e9}')]);
+    }
+
+    #[test]
+    fn a_slow_frame_counts_in_full_for_the_movies() {
+        let mut time = Time::<()>::default();
+        let mut real = Time::<Real>::default();
+        real.update_with_duration(std::time::Duration::ZERO);
+        for ms in [16, 800, 33] {
+            let d = std::time::Duration::from_millis(ms);
+            time.advance_by(d);
+            real.update_with_duration(d);
+            let (fe, movie) = frame_clocks(&time, &real);
+            assert_eq!(fe, (ms as f64 / 1000.0).min(0.1));
+            assert_eq!(movie, ms as f64 / 1000.0);
+        }
     }
 }

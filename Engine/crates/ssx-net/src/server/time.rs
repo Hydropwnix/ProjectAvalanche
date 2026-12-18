@@ -2,7 +2,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use bevy_ecs::prelude::*;
-use bevy_time::{Fixed, Real, Time, Virtual};
+use bevy_ecs::system::SystemParam;
+use bevy_time::{Fixed, Real, Time, TimeUpdateStrategy, Virtual};
 use lightyear::prelude::server::ClientOf;
 use lightyear::prelude::{LocalTimeline, PingManager};
 use ssx_gameplay::validate::Arrival;
@@ -10,15 +11,33 @@ use ssx_gameplay::validate::Arrival;
 use super::ServerStats;
 use super::instance::Instances;
 use super::validation::{ValidationEvent, ValidationLog};
+use crate::limits::CONNECTION_TIMEOUT_SECS;
 use crate::tick::tick_duration;
 
 pub const JITTER_MULTIPLE: f64 = 4.0;
 pub const JITTER_MARGIN_TICKS: f64 = 1.0;
 
+// PORT(choice): the connection's timeout, 10 s (300 ticks): a stall any connection survives is caught up, so the
+// server's tick keeps to its real time as the clients' estimates of it do; after a longer one every connection has
+// ended (netcode's timeout on both sides), no estimate is left to agree with, and one frame's steps stay bounded.
+// Bevy's own 250 ms guards an app whose fixed steps simulate; the server's only advance its tick (lightyear's timeline,
+// replicon's tick; the network's and the server's own systems run once a frame, outside the fixed schedules), so a
+// catch-up is cheap: measured (round srv2, one server on a laptop's efficiency core) the 91 steps of a 3 s stall in a
+// frame of 7.2 ms, the 286 of 9.5 s in 1.7 ms, the full 300 of a 12 s stall in 15.4 ms; the original has no real-time
+// multiplayer.
+pub const CATCH_UP: Duration = Duration::from_secs(CONNECTION_TIMEOUT_SECS.unsigned_abs() as u64);
+
+// PORT(choice): 250 ms, Bevy's default max delta: the length beyond which the server lost ticks before round srv2, so the
+// operators' earlier warnings and these count the same frames; 7.5 ticks, which no busy frame comes near (measured,
+// round srv2: an idle server's frames at most 66 ms apart, four servers on one laptop core; a frame's work with 8
+// riders at most 2.3 ms); the original has no dedicated server.
+pub const LONG_FRAME: Duration = Duration::from_millis(250);
+
 pub const UNALIGNED_GO_TICKS: f64 = 0.5;
 
-// TODO(guess): 2e-4, twice 100 ppm — a quartz clock's tolerance is commonly given as 20 to 100 ppm, one machine's
-// clocks agree (loopback: 0); settle: the clients' execution counts against the server's real time over long rounds.
+// PORT(choice): 2e-4, twice 100 ppm — a quartz clock's tolerance is commonly given as 20 to 100 ppm, one machine's
+// clocks agree (loopback: 0); tuning: the clients' execution counts against the server's real time over long rounds;
+// the original has no real-time multiplayer.
 pub const CLOCK_RATE_TOLERANCE: f64 = 2.0e-4;
 
 fn tick_s() -> f64 {
@@ -41,6 +60,10 @@ pub struct LinkTime {
 }
 
 impl LinkTime {
+    pub fn one_way_max(&self) -> f64 {
+        self.one_way_max
+    }
+
     pub fn rates_since_connect(&self, at: Instant) -> f64 {
         self.connected_at
             .map_or(0.0, |c| CLOCK_RATE_TOLERANCE * at.saturating_duration_since(c).as_secs_f64() / tick_s())
@@ -53,6 +76,18 @@ pub struct Received {
     pub after: Instant,
 }
 
+#[derive(SystemParam)]
+pub struct FrameClock<'w> {
+    strategy: Option<Res<'w, TimeUpdateStrategy>>,
+    real: Res<'w, Time<Real>>,
+}
+
+impl FrameClock<'_> {
+    pub fn now(&self) -> Instant {
+        lightyear::core::time::frame_now(self.strategy.as_deref(), &self.real)
+    }
+}
+
 #[derive(Resource, Debug, Default)]
 pub struct ServerTime {
     lost: f64,
@@ -60,6 +95,7 @@ pub struct ServerTime {
     frames: VecDeque<Instant>,
     receive_hold: Duration,
     starts: HashMap<u16, RoundStart>,
+    reruns: HashMap<u16, (u16, RoundStart)>,
 }
 
 impl ServerTime {
@@ -75,8 +111,7 @@ impl ServerTime {
         }
     }
 
-    pub fn received(&self) -> Received {
-        let at = Instant::now();
+    pub fn received(&self, at: Instant) -> Received {
         let after = if self.receive_hold.is_zero() {
             self.frame
         } else {
@@ -97,6 +132,52 @@ impl ServerTime {
         }
         let s = instances.by_id(instance).filter(|s| s.instance.round() == round)?;
         s.instance.start_tick().map(|t| f64::from(now) - f64::from(t))
+    }
+
+    pub fn elapsed_of(
+        &self,
+        instances: &Instances,
+        (instance, round, rider): (u16, u16, u16),
+        now: u32,
+        at: Instant,
+    ) -> Option<f64> {
+        let Some(t) = rerun_tick(instances, instance, round, rider) else {
+            return self.elapsed(instances, instance, round, now, at);
+        };
+        match self.reruns.get(&rider).filter(|(i, r)| *i == instance && r.round == round && r.tick == t) {
+            Some((_, r)) => Some(signed_secs(at, r.at) / tick_s()),
+            None => Some(f64::from(now) - f64::from(t)),
+        }
+    }
+
+    pub fn started_of(&self, instances: &Instances, (instance, round, rider): (u16, u16, u16)) -> bool {
+        match rerun_tick(instances, instance, round, rider) {
+            Some(t) => self.reruns.get(&rider).is_some_and(|(i, r)| *i == instance && r.round == round && r.tick == t),
+            None => self.started(instance, round),
+        }
+    }
+
+    pub fn arrival_of(
+        &self,
+        instances: &Instances,
+        (instance, round, rider): (u16, u16, u16),
+        now: u32,
+        link: Option<&LinkTime>,
+        received: Received,
+    ) -> Option<Arrival> {
+        let Some(t) = rerun_tick(instances, instance, round, rider) else {
+            return self.arrival(instances, (instance, round), now, link, received);
+        };
+        let elapsed = self.elapsed_of(instances, (instance, round, rider), now, received.at)?;
+        let link = link.copied().unwrap_or_default();
+        let start = self.reruns.get(&rider).filter(|(i, r)| *i == instance && r.round == round && r.tick == t);
+        let lost = (start.map_or(self.lost, |(_, r)| r.lost) - link.lost_at_connect).max(0.0);
+        Some(Arrival {
+            elapsed,
+            window: signed_secs(received.at, received.after).max(0.0) / tick_s(),
+            horizon: horizon(link.one_way_max, lost, elapsed),
+            pace: link.one_way_max + JITTER_MARGIN_TICKS + 1.0,
+        })
     }
 
     pub fn lost_since(&self, link: Option<&LinkTime>) -> f64 {
@@ -128,10 +209,16 @@ impl ServerTime {
     }
 }
 
-// TODO(guess): the client's half round trip within lightyear's worst case of a one-way time measured by the server
+fn rerun_tick(instances: &Instances, instance: u16, round: u16, rider: u16) -> Option<u32> {
+    let s = instances.by_id(instance).filter(|s| s.instance.round() == round)?;
+    s.instance.member(rider).and_then(|m| m.rerun)
+}
+
+// PORT(choice): the client's half round trip within lightyear's worst case of a one-way time measured by the server
 // (half the server's smoothed round trip, 4 jitters, 1 tick — `SyncConfig::jitter_margin`; both sides smooth the same
-// path's round trips with lightyear's EWMA, the client's own samples are not on the wire); settle: the clients' round
-// trip estimates at their GO logged beside the server's over the network runs.
+// path's round trips with lightyear's EWMA, the client's own samples are not on the wire); tuning: the clients' round
+// trip estimates at their GO logged beside the server's over the network runs; the original has no real-time
+// multiplayer.
 pub fn horizon(one_way_max: f64, lost: f64, elapsed: f64) -> f64 {
     one_way_max + JITTER_MARGIN_TICKS + UNALIGNED_GO_TICKS + lost + CLOCK_RATE_TOLERANCE * elapsed.max(0.0)
 }
@@ -160,13 +247,16 @@ pub(super) fn track(
     mut commands: Commands,
 ) {
     let tick = tick_s();
+    let ms = u64::try_from(real.delta().as_millis()).unwrap_or(u64::MAX);
+    stats.frame_ms_most = stats.frame_ms_most.max(ms);
+    if real.delta() > LONG_FRAME {
+        stats.frames_long += 1;
+    }
     let clamped = real.delta().saturating_sub(virt.delta());
     if !clamped.is_zero() {
         let lost = clamped.as_secs_f64() / tick;
         time.lost += lost;
         stats.frames_clamped += 1;
-        let ms = u64::try_from(real.delta().as_millis()).unwrap_or(u64::MAX);
-        stats.frame_ms_most = stats.frame_ms_most.max(ms);
         if let Some(mut log) = log {
             log.push(ValidationEvent {
                 instance: 0,
@@ -176,8 +266,9 @@ pub(super) fn track(
                 check: None,
                 action: None,
                 text: format!(
-                    "a frame of {ms} ms: Bevy's fixed steps took 250 ms of it, {lost:.1} ticks are lost for good (the \
+                    "a frame of {ms} ms: the fixed steps caught up {} ms of it, {lost:.1} ticks are lost for good (the \
                      server's tick lags its real time by {:.1} ticks in all; the validation measures real time)",
+                    virt.delta().as_millis(),
                     time.lost
                 ),
             });
@@ -200,6 +291,23 @@ pub(super) fn track(
             let at = update.checked_sub(std::time::Duration::from_secs_f64(back)).unwrap_or(update);
             time.starts.insert(id, RoundStart { round, tick: t, at, lost });
         }
+        for s in &instances.list {
+            let (id, round) = (s.instance.id(), s.instance.round());
+            for (rider, t) in s.instance.reruns() {
+                let kept = time.reruns.get(&rider).is_some_and(|(i, r)| *i == id && r.round == round && r.tick == t);
+                if now < t || kept {
+                    continue;
+                }
+                let back = fixed.overstep().as_secs_f64() + f64::from(now - t) * tick;
+                let at = update.checked_sub(std::time::Duration::from_secs_f64(back)).unwrap_or(update);
+                time.reruns.insert(rider, (id, RoundStart { round, tick: t, at, lost }));
+            }
+        }
+        time.reruns.retain(|rider, (id, r)| {
+            instances.by_id(*id).is_some_and(|s| {
+                s.instance.round() == r.round && s.instance.member(*rider).and_then(|m| m.rerun) == Some(r.tick)
+            })
+        });
     }
     for (entity, ping, link) in &mut links {
         let one_way = ping
@@ -261,13 +369,13 @@ mod tests {
         let ago = |ms: u64| now.checked_sub(Duration::from_millis(ms)).expect("an instant before now");
         let mut time = ServerTime { frame: Some(ago(133)), ..ServerTime::default() };
         time.frames.extend([ago(2_000), ago(200), ago(167), ago(133)]);
-        assert_eq!(time.received().after, ago(133));
+        assert_eq!(time.received(now).after, ago(133));
         time.set_receive_hold(Duration::from_millis(70));
-        assert_eq!(time.received().after, ago(167));
+        assert_eq!(time.received(now).after, ago(167));
         time.set_receive_hold(Duration::from_millis(150));
-        assert_eq!(time.received().after, ago(200));
+        assert_eq!(time.received(now).after, ago(200));
         time.set_receive_hold(Duration::from_millis(180));
-        assert_eq!(time.received().after, ago(2_000));
+        assert_eq!(time.received(now).after, ago(2_000));
     }
 
     #[test]
@@ -280,7 +388,7 @@ mod tests {
             time.frame_began(ago(ms));
         }
         time.frame = Some(ago(18));
-        assert_eq!(time.received().after, ago(2_766));
+        assert_eq!(time.received(now).after, ago(2_766));
         assert_eq!(time.frames.front().copied(), Some(ago(2_766)));
         let later = |ms: u64| now + Duration::from_millis(ms);
         time.frame_began(later(14));

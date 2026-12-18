@@ -1,6 +1,7 @@
 pub mod joins;
 pub mod lifecycle;
 pub mod rights;
+pub mod world;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -52,15 +53,44 @@ pub struct InstanceFrame {
     pub round: u16,
     pub clock_ms: f64,
     pub standings: Vec<StandingFrame>,
+    pub scene: Vec<(world::SceneField, String)>,
+    pub props: Vec<ElementId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServerEvent {
-    Checkpoint { client: ClientId, split: u8, clock_ms: u32 },
-    Finish { client: ClientId, clock_ms: u32, points: u32, failed: bool },
-    RoundStart { instance: u16, round: u16, drop: String },
-    RoundEnd { instance: u16, round: u16 },
-    Shutdown { round_end_secs: u32 },
+    Checkpoint {
+        client: ClientId,
+        split: u8,
+        clock_ms: u32,
+    },
+    Finish {
+        client: ClientId,
+        clock_ms: u32,
+        points: u32,
+        failed: bool,
+    },
+    RoundStart {
+        instance: u16,
+        round: u16,
+        drop: String,
+    },
+    RoundEnd {
+        instance: u16,
+        round: u16,
+    },
+    Shutdown {
+        round_end_secs: u32,
+    },
+    WorldOutcome {
+        package: String,
+        call: &'static str,
+        client: Option<ClientId>,
+        instance: Option<u16>,
+        done: bool,
+        reason: Option<String>,
+        prop: Option<ElementId>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,12 +99,15 @@ pub struct ServerFrame {
     pub instances: Vec<InstanceFrame>,
     pub players: Vec<PlayerView>,
     pub events: Vec<ServerEvent>,
+    pub making: Vec<u16>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ServerOrders {
     pub end_round: Vec<EndRound>,
     pub operation: Vec<rights::Privileged>,
+    pub world: Vec<world::WorldOrder>,
+    pub withdrawn: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +156,13 @@ impl ServerMarker {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ServerProp {
+    pub package: String,
+    pub instance: u16,
+    pub applied: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RiderRec {
     pub element: ElementId,
@@ -144,6 +184,9 @@ pub struct ServerState {
     pub(crate) pre_start: Option<lifecycle::PreStart>,
     pub(crate) lifecycle: lifecycle::LifecycleCounts,
     pub(crate) spent: BTreeMap<String, Duration>,
+    pub(crate) world: world::WorldCaps,
+    pub(crate) single: bool,
+    pub(crate) props: BTreeMap<ElementId, ServerProp>,
 }
 
 impl ServerState {
@@ -151,6 +194,12 @@ impl ServerState {
         self.markers.retain(|e, _| !gone.contains(e));
         self.riders.retain(|_, r| !gone.contains(&r.element));
         self.instances.retain(|_, e| !gone.contains(e));
+        for e in gone {
+            if let Some(p) = self.props.remove(e) {
+                let kind = world::WorldKind::Prop { instance: p.instance, prop: *e, change: world::PropChange::Remove };
+                self.orders.world.push(world::WorldOrder { package: p.package, kind });
+            }
+        }
     }
 
     pub(crate) fn player(&self, client: ClientId) -> Option<&PlayerView> {
@@ -175,6 +224,13 @@ impl ServerState {
 }
 
 type Raise = (&'static str, ElementId, Vec<NetValue>);
+type Outcome = (String, Vec<NetValue>);
+
+struct Taken {
+    raised: Vec<Raise>,
+    outcomes: Vec<Outcome>,
+    refused_props: Vec<ElementId>,
+}
 
 fn num(v: impl Into<f64>) -> NetValue {
     NetValue::Number(v.into())
@@ -220,6 +276,7 @@ impl ScriptHost {
         for m in w.server.markers.values_mut() {
             m.inside.remove(&client);
         }
+        w.server.world.client_left(client);
         drop(w);
         self.disconnect_client(client);
     }
@@ -234,27 +291,80 @@ impl ScriptHost {
         self.raise_engine("onPlayerEventFlood", player, &[NetValue::Number(n)]);
     }
 
+    pub fn set_single_player(&self) {
+        self.shared.lock().server.single = true;
+    }
+
     pub fn server_frame(&self, f: ServerFrame) -> Result<ServerOrders, String> {
         if self.shared.side != Side::Server {
             return Err("the server's frame is the server's".into());
         }
         let now = f.now;
-        let raised = self.take_frame(f)?;
+        let Taken { raised, outcomes, refused_props } = self.take_frame(f)?;
         for (name, source, args) in raised {
             self.raise_engine(name, source, &args);
+        }
+        for (package, args) in outcomes {
+            use crate::host::call::{Dispatch, dispatch};
+            let Some(root) = self.shared.lock().running(&package).map(|p| p.root) else { continue };
+            let d = Dispatch { name: "onWorldOrder", source: root, args: &args, only: Some(&package), client: None };
+            let _ = dispatch(&self.shared, &d);
+            self.settle();
+        }
+        if !refused_props.is_empty() {
+            let mut w = self.shared.lock();
+            for e in refused_props {
+                if w.server.props.remove(&e).is_some() {
+                    ops::destroy(&mut w, Side::Server, e);
+                }
+            }
         }
         self.tick(now);
         Ok(std::mem::take(&mut self.shared.lock().server.orders))
     }
 
-    fn take_frame(&self, mut f: ServerFrame) -> Result<Vec<Raise>, String> {
+    fn take_frame(&self, mut f: ServerFrame) -> Result<Taken, String> {
         let depth = self.shared.limits.tree_depth;
         let mut w = self.shared.lock();
-        let events = std::mem::take(&mut f.events);
+        let mut events = std::mem::take(&mut f.events);
+        let mut refused_props = Vec::new();
+        for e in &events {
+            if let ServerEvent::WorldOutcome { call: "createProp", prop: Some(p), done, .. } = e
+                && let Some(rec) = w.server.props.get_mut(p)
+            {
+                if *done {
+                    rec.applied = true;
+                } else {
+                    refused_props.push(*p);
+                }
+            }
+        }
+        let outcomes = world_outcomes(&w, &mut events);
         let ids: BTreeSet<u16> = f.instances.iter().map(|i| i.id).collect();
+        let waiting: BTreeSet<u16> = w
+            .server
+            .orders
+            .world
+            .iter()
+            .filter_map(|o| match &o.kind {
+                world::WorldKind::Create(n) => Some(n.id),
+                _ => None,
+            })
+            .collect();
+        let mut waiting = waiting;
+        waiting.extend(f.making.iter().copied());
+        w.server.world.made.retain(|id, _| ids.contains(id) || waiting.contains(id));
+        let kept = waiting;
         let gone: Vec<ElementId> =
-            w.server.instances.iter().filter(|(i, _)| !ids.contains(i)).map(|(_, e)| *e).collect();
+            w.server.instances.iter().filter(|(i, _)| !ids.contains(i) && !kept.contains(i)).map(|(_, e)| *e).collect();
         for e in gone {
+            ops::destroy(&mut w, Side::Server, e);
+        }
+        let listed: BTreeSet<ElementId> = f.instances.iter().flat_map(|i| i.props.iter().copied()).collect();
+        let taken: Vec<ElementId> =
+            w.server.props.iter().filter(|(e, p)| p.applied && !listed.contains(e)).map(|(e, _)| *e).collect();
+        for e in taken {
+            w.server.props.remove(&e);
             ops::destroy(&mut w, Side::Server, e);
         }
         for i in &f.instances {
@@ -362,11 +472,12 @@ impl ScriptHost {
                     }
                 }
                 ServerEvent::Shutdown { round_end_secs } => own.push(("onShutdown", ROOT, vec![num(round_end_secs)])),
+                ServerEvent::WorldOutcome { .. } => {}
             }
         }
         w.server.frame = f;
         own.extend(raised);
-        Ok(own)
+        Ok(Taken { raised: own, outcomes, refused_props })
     }
 
     pub fn recipients(&self, m: &Message) -> Vec<ClientId> {
@@ -388,6 +499,26 @@ impl ScriptHost {
             None => list,
         }
     }
+}
+
+fn world_outcomes(w: &super::world::World, events: &mut Vec<ServerEvent>) -> Vec<Outcome> {
+    let mut out = Vec::new();
+    events.retain(|e| {
+        let ServerEvent::WorldOutcome { package, call, client, instance, done, reason, prop } = e else { return true };
+        if !world::WORLD_CALLS.contains(call) {
+            return false;
+        }
+        let element = |e: Option<ElementId>| e.map_or(NetValue::Nil, NetValue::Element);
+        let player = element(client.and_then(|c| w.player_of(c)));
+        let instance = element(instance.and_then(|i| w.server.instances.get(&i).copied()));
+        let reason = reason.as_deref().map_or(NetValue::Nil, |r| NetValue::String(ssx_core_text(r).into_bytes()));
+        let prop = element(prop.filter(|p| w.tree.get(*p).is_some()));
+        let call = NetValue::String(call.as_bytes().to_vec());
+        let args = vec![call, player, instance, NetValue::Bool(*done), reason, prop];
+        out.push((package.clone(), args));
+        false
+    });
+    out
 }
 
 fn instance_of(w: &super::world::World, element: ElementId, depth: usize) -> Option<u16> {

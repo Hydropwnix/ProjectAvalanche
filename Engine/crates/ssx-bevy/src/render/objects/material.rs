@@ -9,13 +9,14 @@ use bevy::render::render_resource::{
     SpecializedMeshPipelineError, TextureFormat,
 };
 use bevy::render::storage::ShaderBuffer;
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderRef, load_shader_library};
 
 use crate::render::lighting::game::GameLightUniform;
 use crate::render::shadows::{ShadowPassKey, specialize_shadow_pass};
 
 const SHADER_PATH: &str = "embedded://ssx_bevy/render/objects/object.wesl";
-pub const SHADOW_ALPHA_PATH: &str = "embedded://ssx_bevy/render/objects/shadow_alpha.wesl";
+const PREPASS_PATH: &str = "embedded://ssx_bevy/render/objects/object_prepass.wesl";
+const GBUFFER_PATH: &str = "embedded://ssx_bevy/render/objects/object_gbuffer.wesl";
 
 pub const PLACEMENT_BUFFER: Handle<ShaderBuffer> = uuid_handle!("4b5d0a52-8a3e-4f63-9a51-1d9e1f2c6b70");
 
@@ -44,9 +45,9 @@ impl ObjectShading {
     pub fn of(effect: &str) -> ObjectShading {
         if effect.starts_with("object_foliage") {
             ObjectShading::Foliage
-        } else if effect == "object_advanced.fx" {
+        } else if effect == ssx_assets::texture_slots::ADVANCED_EFFECT {
             ObjectShading::Advanced
-        } else if effect == "object_shadow.fx" {
+        } else if effect == ssx_assets::texture_slots::SHADOW_EFFECT {
             ObjectShading::ShadowOnly
         } else {
             ObjectShading::Default
@@ -56,12 +57,19 @@ impl ObjectShading {
 
 pub struct ObjectMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "object.wesl");
+    load_shader_library!(app, "shadow_alpha.wesl");
+    load_shader_library!(app, "object_normal.wesl");
+    embedded_asset!(app, "object_gbuffer.wesl");
+    embedded_asset!(app, "object_prepass.wesl");
+}
+
 impl Plugin for ObjectMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "object.wesl");
-        embedded_asset!(app, "shadow_alpha.wesl");
-        embedded_asset!(app, "object_prepass.wesl");
-        app.add_plugins(MaterialPlugin::<ObjectMaterial>::default()).add_systems(Update, follow_hooks);
+        embed_shaders(app);
+        app.add_plugins(MaterialPlugin::<ObjectMaterial>::default())
+            .add_systems(Update, crate::render::hooks::runtime::follow_hooks::<ObjectMaterial>);
         if let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() {
             let neutral = ShaderBuffer::new(placement_bytes(&[[1.0, 1.0]]), RenderAssetUsages::default());
             if let Err(e) = buffers.insert(PLACEMENT_BUFFER.id(), neutral) {
@@ -114,6 +122,7 @@ pub struct ObjectExtension {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub struct ObjectPipelineKey {
     pub shadow: ShadowPassKey,
+    pub shadow_only: bool,
     pub ldr: bool,
     pub tangent_sign: bool,
     pub hook: Option<u64>,
@@ -124,6 +133,7 @@ impl From<&ObjectExtension> for ObjectPipelineKey {
     fn from(e: &ObjectExtension) -> Self {
         ObjectPipelineKey {
             shadow: e.shadow_pass,
+            shadow_only: e.params.shading.x == f32::from(ObjectShading::ShadowOnly as u8),
             ldr: e.ldr,
             tangent_sign: e.tangent_sign,
             hook: e.hook,
@@ -135,6 +145,8 @@ impl From<&ObjectExtension> for ObjectPipelineKey {
 pub const LDR_FRAME_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
 pub const LDR_PIPELINE_LABEL: &str = "ssx_translucent_low_lod_ldr";
+
+pub const LDR_POST_PARTICLES_LABEL: &str = "ssx_translucent_post_particles_ldr";
 
 pub const LDR_TONEMAP_BUFFER: Handle<ShaderBuffer> = uuid_handle!("9f3e2a61-5b7c-4d1e-8a20-6c4b3d2e1f90");
 pub const LDR_TONEMAP_BYTES: u64 = 48;
@@ -149,8 +161,12 @@ impl MaterialExtension for ObjectExtension {
         SHADER_PATH.into()
     }
 
+    fn prepass_vertex_shader() -> ShaderRef {
+        PREPASS_PATH.into()
+    }
+
     fn prepass_fragment_shader() -> ShaderRef {
-        SHADOW_ALPHA_PATH.into()
+        GBUFFER_PATH.into()
     }
 
     fn specialize(
@@ -160,8 +176,23 @@ impl MaterialExtension for ObjectExtension {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         specialize_shadow_pass(descriptor, key.mesh_key, key.bind_group_data.shadow);
-        crate::render::lighting::game::specialize_game_vertex(descriptor, 100);
+        let key_data = key.bind_group_data;
         let blend = key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) == MeshPipelineKey::BLEND_ALPHA;
+        if !key_data.shadow_only
+            && key_data.hook.is_none()
+            && !key.mesh_key.contains(MeshPipelineKey::MORPH_TARGETS)
+            && !blend
+        {
+            if crate::render::gbuffer::is_depth_prepass(descriptor, key.mesh_key) {
+                crate::render::gbuffer::depth_prepass_writes(descriptor, true);
+                if let Some(fragment) = descriptor.fragment.as_mut() {
+                    fragment.shader_defs.push("SSX_DEPTH_PREPASS".into());
+                }
+            }
+            crate::render::gbuffer::invariant_main_pass(descriptor);
+        }
+        crate::render::gbuffer::specialize_main_pass(descriptor);
+        crate::render::lighting::game::specialize_game_vertex(descriptor, 100);
         if blend && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_write_enabled = Some(true);
         }
@@ -174,76 +205,31 @@ impl MaterialExtension for ObjectExtension {
             fragment.shader_defs.push("SSX_TANGENT_SIGN".into());
         }
         if let Some(hash) = key.bind_group_data.hook {
-            specialize_hook(descriptor, hash);
+            crate::render::hooks::runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
         }
         Ok(())
     }
 }
 
-fn specialize_hook(descriptor: &mut RenderPipelineDescriptor, hash: u64) {
-    use crate::render::hooks::runtime::{admit, hook_defs, variant_shader};
-    const PREPASS: &str = "render/objects/object_prepass.wesl";
-    const FRAGMENT: &str = "render/objects/object.wesl";
-    const VERTEX: &str = "render/lighting/game_vertex.wesl";
-    let Some(flags) = hook_defs(hash) else { return };
-    let with_flags = |defs: &[bevy::shader::ShaderDefVal]| {
-        let mut out = defs.to_vec();
-        out.extend(flags.iter().cloned());
-        out
-    };
-    let prepass = descriptor
-        .vertex
-        .shader_defs
-        .iter()
-        .any(|d| matches!(d, bevy::shader::ShaderDefVal::Bool(n, true) if n == "PREPASS_PIPELINE"));
-    if prepass {
-        if let Some((shader, _, true)) = variant_shader(hash, PREPASS) {
-            let defs = with_flags(&descriptor.vertex.shader_defs);
-            if admit(hash, PREPASS, &defs) {
-                descriptor.vertex.shader = shader;
-                descriptor.vertex.shader_defs = defs;
-            }
-        }
-        return;
-    }
-    let (Some((fragment, ..)), Some((vertex, ..)), Some(f)) =
-        (variant_shader(hash, FRAGMENT), variant_shader(hash, VERTEX), descriptor.fragment.as_mut())
-    else {
-        return;
-    };
-    let fragment_defs = with_flags(&f.shader_defs);
-    let vertex_defs = with_flags(&descriptor.vertex.shader_defs);
-    let (fragment_ok, vertex_ok) = (admit(hash, FRAGMENT, &fragment_defs), admit(hash, VERTEX, &vertex_defs));
-    if !(fragment_ok && vertex_ok) {
-        return;
-    }
-    f.shader = fragment;
-    f.shader_defs = fragment_defs;
-    descriptor.vertex.shader = vertex;
-    descriptor.vertex.shader_defs = vertex_defs;
-}
+const HOOK_ENTRIES: crate::render::hooks::runtime::PipelineEntries = crate::render::hooks::runtime::PipelineEntries {
+    fragment: "render/objects/object.wesl",
+    vertex: Some("render/lighting/game_vertex.wesl"),
+    prepass_vertex: Some("render/objects/object_prepass.wesl"),
+    prepass_fragment: "render/objects/object_gbuffer.wesl",
+};
 
-fn follow_hooks(mut seen: Local<u64>, mut materials: ResMut<Assets<ObjectMaterial>>) {
-    use crate::render::hooks::runtime::{drawn, epoch, settled};
-    let now = settled();
-    if now == *seen {
-        return;
+impl crate::render::hooks::runtime::HookedMaterial for ObjectMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.extension.hook_wanted.as_ref()
     }
-    *seen = now;
-    let changes: Vec<(AssetId<ObjectMaterial>, Option<u64>, u64)> = materials
-        .iter()
-        .filter_map(|(id, m)| {
-            let (hash, key) = m.extension.hook_wanted.as_ref()?;
-            let d = drawn(*hash, key);
-            let round = d.map_or(0, epoch);
-            (d != m.extension.hook || round != m.extension.hook_epoch).then_some((id, d, round))
-        })
-        .collect();
-    for (id, d, round) in changes {
-        if let Some(mut m) = materials.get_mut(id) {
-            m.extension.hook = d;
-            m.extension.hook_epoch = round;
-        }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.extension.hook, self.extension.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.extension.hook = hook;
+        self.extension.hook_epoch = epoch;
     }
 }
 

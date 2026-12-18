@@ -416,7 +416,8 @@ impl Controller {
     }
 
     fn test(&self, c: usize, w: &mut dyn ControllerWorld) -> bool {
-        match &self.sets.conditions[c] {
+        let Some(cond) = self.sets.conditions.get(c) else { return false };
+        match cond {
             CondDef::And(a, b) => self.test(*a, w) && self.test(*b, w),
             CondDef::Or(a, b) => self.test(*a, w) || self.test(*b, w),
             CondDef::Not(a) => !self.test(*a, w),

@@ -1,15 +1,16 @@
 use crate::avm1::Ctx;
 use crate::display::InstanceId;
-use crate::display::hit::{Hit, text_char_at};
+use crate::display::hit::{Hit, stage_bounds, text_char_at};
 use crate::game::fe::FrontEnd;
 use crate::game::input::Button;
 use crate::game::loc::Localization;
 
-use super::rows::{TabPart, tab_parts};
+use super::rows::tab_parts;
 use super::{TABS, Tab};
 
 const VIEW: &str = "ava_browser";
 const TABS_FIELD: &str = "txtTabs";
+const BUMPER_GLYPHS: [(&str, Button); 2] = [("mcTabPrev", Button::LeftBumper), ("mcTabNext", Button::RightBumper)];
 const STATUS_FIELD: &str = "txtStatus";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,10 +47,18 @@ pub fn click(
         && shown(cx, &mut meshes, tabs)
         && let Some(c) = text_char_at(cx.player, tabs, stage)
     {
-        out = tab_parts(loc).into_iter().find(|(_, r)| r.contains(&c)).map(|(p, _)| match p {
-            TabPart::Bumper(b) => Click::Press(b),
-            TabPart::Tab(t) => Click::Tab(t),
-        });
+        out = tab_parts(loc).into_iter().find(|(_, r)| r.contains(&c)).map(|(t, _)| Click::Tab(t));
+    }
+    for (name, button) in BUMPER_GLYPHS {
+        if out.is_none()
+            && let Some(glyph) = field(cx, order, name)
+        {
+            let b = stage_bounds(cx.player, cx.lib, glyph);
+            let inside = !b.is_empty() && (b.x0..b.x1).contains(&stage.0) && (b.y0..b.y1).contains(&stage.1);
+            if inside && shown(cx, &mut meshes, glyph) {
+                out = Some(Click::Press(button));
+            }
+        }
     }
     if out.is_none()
         && let Some(status) = field(cx, order, STATUS_FIELD)

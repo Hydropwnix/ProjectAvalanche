@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{BlendMode, Command, Cxform, DrawItem, Inherited, Mat2d, Paint, RectF, Renderer, TextGlyph, TextLayers};
+use super::{
+    BlendMode, Command, Cxform, DrawItem, Inherited, Mat2d, Paint, RectF, Renderer, TextGlyph, TextLayers,
+    missing_glyph,
+};
 use crate::library::{BitmapDef, ImageId, Library};
 use crate::tess::Mesh;
 use crate::text::{self, Align, CharFormat, ParaFormat, TextLayout};
@@ -13,10 +16,42 @@ const SHADOW_ALPHA: f32 = 0.75;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OverlayDraw {
-    Rect { x: f32, y: f32, w: f32, h: f32, color: [f32; 4] },
-    Image { x: f32, y: f32, w: f32, h: f32, image: ImageId, texels: [u32; 2], color: [f32; 4] },
-    Text { text: String, x: f32, y: f32, size: f32, color: [f32; 4], align: Align, shadow: bool },
-    Fill { color: [f32; 4] },
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: [f32; 4],
+    },
+    Image {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        image: ImageId,
+        texels: [u32; 2],
+        color: [f32; 4],
+    },
+    Text {
+        text: String,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: [f32; 4],
+        align: Align,
+        shadow: bool,
+        clip: Option<[f32; 2]>,
+    },
+    Fill {
+        color: [f32; 4],
+    },
+    Clip {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    },
+    Unclip,
 }
 
 struct LastList {
@@ -86,6 +121,12 @@ impl Renderer {
         }
         let mut out = Vec::new();
         let here = Inherited { xf: stage, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
+        let mut clips: Vec<Arc<Mesh>> = Vec::new();
+        let unclip = |q: Arc<Mesh>, out: &mut Vec<Command>| {
+            out.push(Command::MaskPopBegin);
+            out.push(item(q, Paint::Solid([1.0; 4]), stage, Cxform::IDENTITY));
+            out.push(Command::MaskPopEnd);
+        };
         for d in draws {
             match d {
                 OverlayDraw::Rect { x, y, w, h, color } => {
@@ -99,8 +140,22 @@ impl Renderer {
                     let tint = Cxform { mult: *color, add: [0.0; 4] };
                     out.push(item(quad(*x, *y, x + w, y + h), paint, stage, tint));
                 }
-                OverlayDraw::Text { text, x, y, size, color, align, shadow } => {
+                OverlayDraw::Text { text, x, y, size, color, align, shadow, clip } => {
                     let Some(layout) = self.overlay_layout(lib, font, text, *size, *align) else { continue };
+                    let band = match clip {
+                        Some([cx, cw]) if *cw > 0.0 => {
+                            let Some(inv) = stage.inverse() else { continue };
+                            let (_, top) = inv.apply(0.0, 0.0);
+                            let (_, bottom) = inv.apply(viewport.0 as f32, viewport.1 as f32);
+                            let q = quad(*cx, top.min(bottom), cx + cw, top.max(bottom));
+                            out.push(Command::MaskBegin);
+                            out.push(item(q.clone(), Paint::Solid([1.0; 4]), stage, Cxform::IDENTITY));
+                            out.push(Command::MaskEnd);
+                            Some(q)
+                        }
+                        Some(_) => continue,
+                        None => None,
+                    };
                     let at = stage.mul(&Mat2d::translate(*x, *y)).mul(&Mat2d::scale(0.05, 0.05));
                     let mut layers = TextLayers::default();
                     if *shadow {
@@ -113,12 +168,30 @@ impl Renderer {
                     }
                     self.overlay_glyphs(&layout, &at, Some(*color), &here, &mut layers);
                     layers.emit(&mut out);
+                    if let Some(q) = band {
+                        unclip(q, &mut out);
+                    }
                 }
                 OverlayDraw::Fill { color } => {
                     let (w, h) = (viewport.0 as f32, viewport.1 as f32);
                     out.push(item(quad(0.0, 0.0, w, h), Paint::Solid(*color), Mat2d::IDENTITY, Cxform::IDENTITY));
                 }
+                OverlayDraw::Clip { x, y, w, h } => {
+                    let q = quad(*x, *y, x + w.max(0.0), y + h.max(0.0));
+                    out.push(Command::MaskBegin);
+                    out.push(item(q.clone(), Paint::Solid([1.0; 4]), stage, Cxform::IDENTITY));
+                    out.push(Command::MaskEnd);
+                    clips.push(q);
+                }
+                OverlayDraw::Unclip => {
+                    if let Some(q) = clips.pop() {
+                        unclip(q, &mut out);
+                    }
+                }
             }
+        }
+        while let Some(q) = clips.pop() {
+            unclip(q, &mut out);
         }
         self.overlay.last = Some(LastList {
             draws: draws.to_vec(),
@@ -131,6 +204,26 @@ impl Renderer {
         out
     }
 
+    pub fn overlay_text_box(
+        &mut self,
+        lib: &Library,
+        font: &str,
+        text: &str,
+        size: f32,
+        align: Align,
+        shadow: bool,
+    ) -> Option<[f32; 4]> {
+        let layout = self.overlay_layout(lib, font, text, size, align)?;
+        let (w, h) = (layout.text_width / 20.0, layout.text_height / 20.0);
+        let x = match align {
+            Align::Center => -w / 2.0,
+            Align::Right => -w,
+            Align::Left | Align::Justify => 0.0,
+        };
+        let pad = if shadow { SHADOW_OFFSET } else { 0.0 };
+        Some([x, 0.0, w + pad, h + pad])
+    }
+
     fn overlay_glyphs(
         &mut self,
         layout: &TextLayout,
@@ -140,10 +233,15 @@ impl Renderer {
         layers: &mut TextLayers,
     ) {
         for g in &layout.glyphs {
-            let size = g.scale * text::em_units(&g.font);
-            let glyph =
-                TextGlyph { font: &g.font, index: g.index, size, at: (g.x, g.y), color: color.unwrap_or(g.color) };
-            self.text_glyph(&glyph, node, here, None, layers);
+            let size = if g.missing { g.px * 20.0 } else { g.scale * text::em_units(&g.font) };
+            let faux = crate::faux::Faux { bold: g.faux_bold, italic: g.faux_italic };
+            let color = color.unwrap_or(g.color);
+            let glyph = TextGlyph { font: &g.font, index: g.index, size, at: (g.x, g.y), color, faux };
+            if g.missing {
+                missing_glyph(&glyph, node, here, None, layers);
+            } else {
+                self.text_glyph(&glyph, node, here, None, layers);
+            }
         }
     }
 
@@ -170,8 +268,19 @@ impl Renderer {
             bold: false,
             italic: false,
             underline: false,
+            url: None,
+            image: None,
         };
-        let para = ParaFormat { align, left_margin: 0.0, right_margin: 0.0, indent: 0.0, leading: 0.0 };
+        let para = ParaFormat {
+            align,
+            block_indent: None,
+            left_margin: 0.0,
+            right_margin: 0.0,
+            indent: 0.0,
+            leading: None,
+            bullet: None,
+            tab_stops: None,
+        };
         let (w, g) = (STAGE.0 * 20.0, text::GUTTER);
         let x0 = match align {
             Align::Center => -w / 2.0,
@@ -180,7 +289,7 @@ impl Renderer {
         } - g;
         let bounds = RectF { x0, y0: -g, x1: x0 + w + 2.0 * g, y1: STAGE.1 * 20.0 };
         let paras = text::plain(&shown, &ch, &para);
-        let layout = Arc::new(text::layout(lib, 0, None, &paras, &ch, bounds, false));
+        let layout = Arc::new(text::layout(lib, 0, None, &paras, bounds, false));
         if self.overlay.layouts.len() >= KEPT_LAYOUTS {
             self.overlay.layouts.clear();
         }
@@ -258,6 +367,7 @@ mod tests {
                 color: [1.0; 4],
                 align: Align::Center,
                 shadow: true,
+                clip: None,
             },
         ];
         let out = r.overlay(&lib, "Test Font", &draws, stage, (1920, 1080), 5);
@@ -272,5 +382,50 @@ mod tests {
         let again = r.overlay(&lib, "Test Font", &draws, stage, (1920, 1080), 5);
         assert_eq!(again.len(), out.len());
         assert!(matches!((&again[1], &out[1]), (Command::Draw(a), Command::Draw(b)) if Arc::ptr_eq(&a.mesh, &b.mesh)));
+    }
+
+    #[test]
+    fn a_clipped_text_is_masked_to_its_band() {
+        let lib = library();
+        let mut r = Renderer::new();
+        let stage = stage_transform((1920, 1080), super::super::ScaleMode::NoBorder);
+        let text = |clip| OverlayDraw::Text {
+            text: "AB".into(),
+            x: 100.0,
+            y: 50.0,
+            size: 24.0,
+            color: [1.0; 4],
+            align: Align::Left,
+            shadow: false,
+            clip,
+        };
+        let plain = r.overlay(&lib, "Test Font", &[text(None)], stage, (1920, 1080), 0);
+        assert!(!plain.iter().any(|c| matches!(c, Command::MaskBegin | Command::MaskPopBegin)));
+        let out = r.overlay(&lib, "Test Font", &[text(Some([120.0, 40.0]))], stage, (1920, 1080), 0);
+        assert_eq!(out.len(), plain.len() + 6);
+        assert!(matches!(out[0], Command::MaskBegin) && matches!(out[2], Command::MaskEnd));
+        assert!(
+            matches!(out[out.len() - 3], Command::MaskPopBegin) && matches!(out[out.len() - 1], Command::MaskPopEnd)
+        );
+        let Command::Draw(band) = &out[1] else { panic!("the band's quad") };
+        let (x0, y0) = band.transform.apply(band.mesh.vertices[0][0], band.mesh.vertices[0][1]);
+        let (x1, y1) = band.transform.apply(band.mesh.vertices[2][0], band.mesh.vertices[2][1]);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-2;
+        assert!(near(x0, 180.0) && near(x1, 240.0), "120..160 stage px on a 1.5× viewport: {x0} {x1}");
+        assert!(near(y0, 0.0) && near(y1, 1080.0), "the viewport's whole height: {y0} {y1}");
+        let empty = r.overlay(&lib, "Test Font", &[text(Some([120.0, 0.0]))], stage, (1920, 1080), 0);
+        assert!(empty.is_empty(), "an empty band draws nothing");
+        let nested =
+            [OverlayDraw::Clip { x: 0.0, y: 0.0, w: 300.0, h: 100.0 }, text(Some([120.0, 40.0])), OverlayDraw::Unclip];
+        let out = r.overlay(&lib, "Test Font", &nested, stage, (1920, 1080), 0);
+        let masks: Vec<&str> = out
+            .iter()
+            .filter_map(|c| match c {
+                Command::MaskBegin => Some("begin"),
+                Command::MaskPopBegin => Some("pop"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(masks, ["begin", "begin", "pop", "pop"], "the band inside the clip");
     }
 }

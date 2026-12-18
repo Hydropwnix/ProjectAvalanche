@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ssx_content::Kind;
 use ssx_formats::attrib::{Collection, Value, fnv1};
 
@@ -261,10 +261,61 @@ pub fn add(c: &mut Catalogue, big: &Path, want: &dyn Fn(Kind) -> bool) -> Result
             c.note(kind, format!("one per ui_drop: {}", counts.note("ui_drops")));
         }
     }
+    for (class, kind) in [
+        (super::data::places::CLASS_RANGE, Kind::Range),
+        (super::data::places::CLASS_PEAK, Kind::Peak),
+        (super::data::places::CLASS_GE_DROP, Kind::GeDrop),
+    ] {
+        if want(kind) {
+            named_records(c, &idx, class, kind);
+        }
+    }
+    for k in ssx_content::data::vault_kinds::VaultKind::ALL {
+        if want(Kind::Vault(k)) {
+            named_records(c, &idx, k.spec().class, Kind::Vault(k));
+        }
+    }
     if want(Kind::Gear) || want(Kind::Board) {
         gear(c, &idx, big, want)?;
     }
+    if want(Kind::Store) {
+        let paths = store_paths(&idx);
+        for (path, (file, col)) in &paths {
+            c.add(Kind::Store, path, record_source(&idx, file, col, path.rsplit('/').next().unwrap_or(path)));
+        }
+        let templates = paths.len().saturating_sub(1);
+        c.note(Kind::Store, format!("`info` and {templates} store templates and template groups"));
+    }
     Ok(())
+}
+
+fn store_paths(idx: &VaultIndex) -> BTreeMap<String, (&str, &Collection)> {
+    use crate::career::data::{INFO, STORE_TEMPLATES};
+    let mut seen = std::collections::BTreeSet::new();
+    let mut by_path: BTreeMap<String, Vec<(&str, &Collection)>> = BTreeMap::new();
+    for (v, i) in idx.of_class(CLASS_EQUIPMENT) {
+        let col = &v.cols[i];
+        if !seen.insert(col.key) {
+            continue;
+        }
+        let path = if col.key == INFO {
+            "info".to_string()
+        } else if col.parent == STORE_TEMPLATES {
+            format!("template/{}", record_name(idx, col).0)
+        } else {
+            continue;
+        };
+        by_path.entry(path).or_default().push((v.file.as_str(), col));
+    }
+    by_path.into_iter().filter(|(_, l)| l.len() == 1).map(|(p, l)| (p, l[0])).collect()
+}
+
+pub fn store_records(big: &Path, field_keys: &[u32]) -> Result<(BTreeMap<String, u32>, VaultNames)> {
+    let mut idx = VaultIndex::load(big)?;
+    add_lighting_names(&mut idx)?;
+    idx.recover_names(NAME_WINDOW, NAME_ROUNDS);
+    let paths = store_paths(&idx).into_iter().map(|(p, (_, c))| (p, c.key)).collect();
+    Ok((paths, vault_names(&idx, field_keys)))
 }
 
 fn tracks(c: &mut Catalogue, idx: &VaultIndex, big: &Path) -> Result<()> {
@@ -277,15 +328,9 @@ fn tracks(c: &mut Catalogue, idx: &VaultIndex, big: &Path) -> Result<()> {
             c.note(Kind::Track, format!("ge_track {:08x} has no `<name>_track` text (left out)", col.key));
             continue;
         };
-        let mut holders = Vec::new();
-        for a in archives(big)? {
-            let folder = a.join("data/xenon/gameexplorer").join(name);
-            if folder.is_dir() {
-                holders.push(rel(big, &folder));
-            }
-        }
-        match (holders.first(), super::segment(name)) {
-            (Some(folder), Some(id)) => c.add(Kind::Track, &id, folder.clone()),
+        let folder = crate::data_roots::track_dir(big, name).map(|f| track_source(big, &f));
+        match (folder, super::segment(name)) {
+            (Some(folder), Some(id)) => c.add(Kind::Track, &id, folder),
             (None, _) => no_folder.push(name.to_string()),
             (_, None) => c.note(Kind::Track, format!("{name:?} is not a valid id segment (left out)")),
         }
@@ -293,10 +338,27 @@ fn tracks(c: &mut Catalogue, idx: &VaultIndex, big: &Path) -> Result<()> {
     if !no_folder.is_empty() {
         c.note(
             Kind::Track,
-            format!("{} ge_track records have no track folder (left out): {}", no_folder.len(), no_folder.join(", ")),
+            format!(
+                "{} ge_track records have no track folder on the disc or in a mounted DLC package (left out): {}",
+                no_folder.len(),
+                no_folder.join(", ")
+            ),
         );
     }
     Ok(())
+}
+
+pub(crate) fn track_source(big: &Path, folder: &Path) -> String {
+    if folder.starts_with(big) {
+        return rel(big, folder);
+    }
+    for root in crate::data_roots::overlays() {
+        if folder.starts_with(&root) {
+            let package = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return format!("{package}/{}", rel(&root, folder));
+        }
+    }
+    folder.display().to_string()
 }
 
 fn gear(c: &mut Catalogue, idx: &VaultIndex, big: &Path, want: &dyn Fn(Kind) -> bool) -> Result<()> {
@@ -347,6 +409,13 @@ fn gear(c: &mut Catalogue, idx: &VaultIndex, big: &Path, want: &dyn Fn(Kind) -> 
 type RecordOf = (String, (u32, u32));
 
 pub fn record_ids(big: &Path, classes: &[(u32, Kind)]) -> Result<BTreeMap<(u32, u32), ssx_content::ContentId>> {
+    Ok(record_sources(big, classes)?.into_iter().map(|(key, (id, _))| (key, id)).collect())
+}
+
+pub fn record_sources(
+    big: &Path,
+    classes: &[(u32, Kind)],
+) -> Result<BTreeMap<(u32, u32), (ssx_content::ContentId, String)>> {
     let mut idx = VaultIndex::load(big)?;
     add_lighting_names(&mut idx)?;
     idx.recover_names(NAME_WINDOW, NAME_ROUNDS);
@@ -364,7 +433,74 @@ pub fn record_ids(big: &Path, classes: &[(u32, Kind)]) -> Result<BTreeMap<(u32, 
             }
         }
     }
-    Ok(by_id.into_iter().filter(|(_, l)| l.len() == 1).map(|(id, l)| (l[0].1, id)).collect())
+    Ok(by_id.into_iter().filter(|(_, l)| l.len() == 1).map(|(id, mut l)| (l[0].1, (id, l.remove(0).0))).collect())
+}
+
+const DLC_RECORD_CLASSES: [(u32, Kind); 8] = [
+    (CLASS_GAMEOBJECT, Kind::Object),
+    (CLASS_MATERIAL, Kind::Material),
+    (CLASS_LIGHTING, Kind::Lighting),
+    (CLASS_POSTFX, Kind::Postfx),
+    (CLASS_UI_DROP, Kind::Event),
+    (super::data::places::CLASS_GE_DROP, Kind::GeDrop),
+    (super::data::places::CLASS_PEAK, Kind::Peak),
+    (super::data::places::CLASS_RANGE, Kind::Range),
+];
+
+pub(super) fn add_dlc(
+    ids: &mut super::Ids,
+    content: &super::GameContent,
+    report: &super::store::DlcMountReport,
+    want: &dyn Fn(Kind) -> bool,
+) -> Result<()> {
+    use ssx_content::ContentId;
+    let mut rows: BTreeMap<ContentId, String> = std::mem::take(&mut ids.rows).into_iter().collect();
+    let mut taken: std::collections::BTreeSet<ContentId> = std::collections::BTreeSet::new();
+    let mut counts: BTreeMap<Kind, (usize, usize)> = BTreeMap::new();
+    let mut put = |id: ContentId, source: String| {
+        if !want(id.kind()) || !taken.insert(id.clone()) {
+            return;
+        }
+        let c = counts.entry(id.kind()).or_default();
+        match rows.insert(id, source) {
+            Some(_) => c.1 += 1,
+            None => c.0 += 1,
+        }
+    };
+    for entry in report.set.mounted() {
+        let name = entry.info.name.as_str();
+        let Some(m) = report.mounted.iter().find(|m| m.name == name) else { continue };
+        content.with_registry(|r| {
+            for (kind, part) in [(Kind::Texture, "textures"), (Kind::Model, "models")] {
+                let Some(source) = r.source_named(ssx_content::Layer::Base, &format!("{name}/{part}")) else {
+                    continue;
+                };
+                for id in source.list(kind) {
+                    let file = source.file_of(&id).unwrap_or_default();
+                    put(id, format!("{name}/{file}"));
+                }
+            }
+        });
+        if !m.records {
+            continue;
+        }
+        let named = record_sources(&entry.root, &DLC_RECORD_CLASSES)
+            .with_context(|| format!("naming the records of the DLC package {name}"))?;
+        for ((class, _), (id, record)) in named {
+            if class == CLASS_UI_DROP
+                && let Ok(drop) = ContentId::new(ssx_content::BASE_NAMESPACE, Kind::Drop, id.path())
+            {
+                put(drop, format!("{name}/{record}"));
+            }
+            put(id, format!("{name}/{record}"));
+        }
+    }
+    ids.rows = rows.into_iter().collect();
+    for (kind, (new, answered)) in counts {
+        let note = format!("{new} ids from the mounted DLC packages; {answered} the disc lists answered by a package");
+        ids.notes.entry(kind).or_default().push(note);
+    }
+    Ok(())
 }
 
 pub struct VaultNames {
@@ -393,16 +529,38 @@ pub fn ids_and_names(big: &Path, classes: &[(u32, Kind)], field_keys: &[u32]) ->
         }
     }
     let ids = by_id.into_iter().filter(|(_, l)| l.len() == 1).map(|(id, l)| (l[0].1, id)).collect();
+    Ok((ids, vault_names(&idx, field_keys)))
+}
+
+fn vault_names(idx: &VaultIndex, field_keys: &[u32]) -> VaultNames {
     let fields = field_keys.iter().filter_map(|&k| idx.names.unique(k).map(|n| (k, n.to_string()))).collect();
     let mut refs = BTreeMap::new();
     for v in &idx.vaults {
-        for c in &v.cols {
+        for (i, c) in v.cols.iter().enumerate() {
             let class = idx.class_name(c.class).map_or_else(|| format!("0x{:08x}", c.class), str::to_string);
-            let name = idx.collection_name(c).map_or_else(|| format!("0x{:08x}", c.key), str::to_string);
+            let name = idx
+                .collection_name(c)
+                .map(str::to_string)
+                .or_else(|| meshsubd_name(v, i, &class))
+                .unwrap_or_else(|| format!("0x{:08x}", c.key));
             refs.entry((c.class, c.key)).or_insert_with(|| format!("{class}/{name}"));
         }
     }
-    Ok((ids, VaultNames { fields, refs }))
+    VaultNames { fields, refs }
+}
+
+fn meshsubd_name(v: &super::vaults::VaultFile, i: usize, class: &str) -> Option<String> {
+    use ssx_rules::locators::{CLASS_MESHSUBD, FIELD_FILE_REF};
+    let c = v.cols.get(i).filter(|c| c.class == CLASS_MESHSUBD)?;
+    let fields = ssx_formats::attrib::collection::with_inherited(&v.cols, &v.decoded, &v.index, i).ok()?;
+    let file = fields.iter().find(|(_, f)| f.key == FIELD_FILE_REF).and_then(|(_, f)| text(&f.data))?;
+    name_of_file(file, class, c.key, c.export_key)
+}
+
+fn name_of_file(file: &str, class: &str, key: u32, export_key: u32) -> Option<String> {
+    let name = file.rsplit(['\\', '/']).next()?.strip_suffix("_subd.subd")?;
+    let confirmed = fnv1(name.as_bytes()) == key && fnv1(format!("{class}/{name}").as_bytes()) == export_key;
+    confirmed.then(|| name.to_string())
 }
 
 pub const CLASS_KEYS: [(u32, Kind); 4] = [
@@ -413,6 +571,14 @@ pub const CLASS_KEYS: [(u32, Kind); 4] = [
 ];
 
 pub fn rider_ids(big: &Path) -> Result<BTreeMap<ssx_content::ContentId, (Kind, u32)>> {
+    named_riders(big, true)
+}
+
+pub fn character_ids(big: &Path) -> Result<BTreeMap<ssx_content::ContentId, u32>> {
+    Ok(named_riders(big, false)?.into_iter().map(|(id, (_, key))| (id, key)).collect())
+}
+
+fn named_riders(big: &Path, items: bool) -> Result<BTreeMap<ssx_content::ContentId, (Kind, u32)>> {
     let mut idx = VaultIndex::load(big)?;
     add_lighting_names(&mut idx)?;
     idx.recover_names(NAME_WINDOW, NAME_ROUNDS);
@@ -429,21 +595,36 @@ pub fn rider_ids(big: &Path) -> Result<BTreeMap<ssx_content::ContentId, (Kind, u
         let (name, _) = record_name(&idx, &v.cols[i]);
         put(Kind::Character, &name, v.cols[i].key);
     }
-    let db = CareerDb::load_disc(big)?;
-    let by_key: BTreeMap<u32, &Collection> =
-        idx.of_class(CLASS_EQUIPMENT).map(|(v, i)| (v.cols[i].key, &v.cols[i])).collect();
-    for item in db.items.iter().filter(|i| i.kind != KIND_GEOTAG) {
-        let (Some(col), Some(slot)) =
-            (by_key.get(&item.key), usize::try_from(item.slot).ok().and_then(|s| GEAR_SLOTS.get(s)))
-        else {
-            continue;
-        };
-        let (name, _) = record_name(&idx, col);
-        if item.kind == KIND_BOARD {
-            put(Kind::Board, &name, item.key);
-        } else {
-            put(Kind::Gear, &format!("{slot}/{name}"), item.key);
+    if items {
+        let db = CareerDb::load_disc(big)?;
+        let by_key: BTreeMap<u32, &Collection> =
+            idx.of_class(CLASS_EQUIPMENT).map(|(v, i)| (v.cols[i].key, &v.cols[i])).collect();
+        for item in db.items.iter().filter(|i| i.kind != KIND_GEOTAG) {
+            let (Some(col), Some(slot)) =
+                (by_key.get(&item.key), usize::try_from(item.slot).ok().and_then(|s| GEAR_SLOTS.get(s)))
+            else {
+                continue;
+            };
+            let (name, _) = record_name(&idx, col);
+            if item.kind == KIND_BOARD {
+                put(Kind::Board, &name, item.key);
+            } else {
+                put(Kind::Gear, &format!("{slot}/{name}"), item.key);
+            }
         }
     }
     Ok(found.into_iter().filter(|(_, l)| l.len() == 1).map(|(id, l)| (id, l[0])).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_meshsubd_is_named_by_its_file_when_both_hashes_confirm_it() {
+        let file = "intimidator\\intimidator_terrain000_mesh_subd.subd";
+        let named = super::name_of_file(file, "ge_meshsubd", 0x85C8_FF73, 0x8FF9_C7FC);
+        assert_eq!(named.as_deref(), Some("intimidator_terrain000_mesh"));
+        assert_eq!(super::name_of_file(file, "ge_meshsubd", 0x85C8_FF73, 0x1234_5678), None, "the export key");
+        assert_eq!(super::name_of_file(file, "ge_meshsubd", 0x9BEE_D64C, 0x8FF9_C7FC), None, "the key");
+        assert_eq!(super::name_of_file("intimidator\\x.subd", "ge_meshsubd", 0, 0), None, "no _subd.subd");
+    }
 }

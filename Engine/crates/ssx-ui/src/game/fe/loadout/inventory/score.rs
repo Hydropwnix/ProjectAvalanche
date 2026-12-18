@@ -138,6 +138,11 @@ impl Inventory {
         let ctx = self.store_context(db, profile, drop);
         for (kind, empty) in EMPTY.iter().enumerate().take(4).skip(1) {
             let slots = self.category_slots.get(kind).copied().unwrap_or(0).max(0) as usize;
+            if kind == 3 {
+                for item in self.equipped[3].clone() {
+                    self.boost_erase(db, profile, item);
+                }
+            }
             self.equipped[kind] = vec![(fnv1(empty.as_bytes()), 0); slots];
             self.update_worn(db, profile);
             self.build_lists(db, profile, loc, drop, &ctx, kind as i64);
@@ -148,6 +153,9 @@ impl Inventory {
                     break;
                 }
                 if u.sort <= 0 || u.has(flag::EMPTY) {
+                    continue;
+                }
+                if kind == 2 && !super::order::meets_requirement(drop, u.slot) {
                     continue;
                 }
                 let group = match kind {

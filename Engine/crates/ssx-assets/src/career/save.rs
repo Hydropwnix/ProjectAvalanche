@@ -3,17 +3,20 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use ssx_formats::attrib::fnv1;
-use ssx_formats::save::ProfileFile;
 use ssx_formats::save::chunks::{
     ActivityChunk, BadgeChunk, DatabaseChunk, FlowChunk, FriendsChunk, FrontEndChunk, GeotagChunk, KeySetChunk,
     ONLINE_BYTES, StatRecord, StatsChunk, TuningChunk,
 };
+use ssx_formats::save::{PROFILE_BUFFER_SIZE, ProfileFile};
 use ssx_formats::t3db::{Database, MetaSchema, Table};
 
 use super::profile::{DropCounts, DropState, ExploreScore, GeneratedItem, Profile, RiderStats};
 use super::world_tour;
 use crate::sfx::settings::AudioSettings;
 use crate::sfx::store::AudioStore;
+
+pub mod ghosts;
+pub mod packages;
 
 pub const PROFILE_GROUP: &str = "SSXV_PROFILE";
 
@@ -58,8 +61,71 @@ impl SaveSchema {
     }
 
     fn short(&self, table: &str, field: &str) -> Result<String> {
+        self.field(table, field).map(|f| f.short.clone())
+    }
+
+    fn coding(&self, table: &str, field: &str) -> Result<(String, Coding)> {
+        let f = self.field(table, field)?;
+        Ok((f.short.clone(), Coding::of(f)))
+    }
+
+    fn field<'a>(&'a self, table: &str, field: &str) -> Result<&'a ssx_formats::t3db::MetaField> {
         let t = self.meta.table(table).ok_or_else(|| anyhow!("schema has no table {table}"))?;
-        t.fields.iter().find(|f| f.name == field).map(|f| f.short.clone()).ok_or_else(|| anyhow!("no {table}.{field}"))
+        t.fields.iter().find(|f| f.name == field).ok_or_else(|| anyhow!("no {table}.{field}"))
+    }
+
+    fn layout(&self, db: &Database) -> Layout {
+        if !self.offset_binary(db) {
+            Layout::PortRaw
+        } else if self.narrow_raw(db) {
+            Layout::PortNarrowRaw
+        } else {
+            Layout::Game
+        }
+    }
+
+    // PORT(choice): saves the port wrote from 2026-11-12 to 2026-11-15 hold the 32-bit fields encoded but `GEARTYPE` /
+    // `STATTYPE1…6` raw; such a save is recognised by a stored value the game's layout cannot hold — every generated
+    // row has one, as the disc's and the packages' templates carry at most three stats and the perk, so two of the
+    // six stat types are −1 (127); the console writes only its own layout.
+    fn narrow_raw(&self, db: &Database) -> bool {
+        self.meta.tables.iter().any(|mt| {
+            let Some(t) = db.table(&mt.short) else { return false };
+            mt.fields.iter().filter(|f| f.depth < 32 && f.range.0 != 0).any(|f| {
+                let c = Coding::of(f);
+                t.live_rows().any(|r| t.get(r, &f.short).is_some_and(|v| c.beyond_range(v)))
+            })
+        })
+    }
+
+    fn offset_binary(&self, db: &ssx_formats::t3db::Database) -> bool {
+        let known: [u32; 7] = [
+            crate::career::profile::ATTRIB_CREDITS,
+            crate::career::profile::ATTRIB_EARNED,
+            crate::career::profile::ATTRIB_MPUR,
+            crate::career::profile::ATTRIB_CPRO,
+            crate::career::profile::ATTRIB_CTYP,
+            crate::career::profile::ATTRIB_LAST_RIDER,
+            crate::career::profile::ATTRIB_FLAGS,
+        ];
+        let vote = |table: &str, field: &str, keys: &dyn Fn(u32) -> bool| -> (usize, usize) {
+            let Ok(short_table) = self.table_short(table) else { return (0, 0) };
+            let Some(t) = db.table(&short_table) else { return (0, 0) };
+            let Ok(name) = self.short(table, field) else { return (0, 0) };
+            let mut raw = 0;
+            let mut coded = 0;
+            for row in t.live_rows() {
+                if let Some(v) = t.get(row, &name) {
+                    raw += usize::from(keys(v));
+                    coded += usize::from(keys(v ^ 0x8000_0000));
+                }
+            }
+            (raw, coded)
+        };
+        let (ra, ca) = vote("attribs", "NAME", &|v| known.contains(&v));
+        let (rc, cc) = vote("character_stats", "CHARID", &|v| self.riders.iter().any(|r| r.0 == v));
+        let (raw, coded) = (ra + rc, ca + cc);
+        if raw == coded { true } else { coded > raw }
     }
 
     fn table_short(&self, table: &str) -> Result<String> {
@@ -128,6 +194,69 @@ impl SaveExtras {
 const RIDER_SLOTS: [&str; 10] =
     ["SUIT", "BOARD", "GEAR0", "GEAR1", "GEAR2", "GEAR3", "GEOTAG0", "GEOTAG1", "GEOTAG2", "GEOTAG3"];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Coding {
+    low: i64,
+    high: i64,
+    depth: u32,
+}
+
+impl Coding {
+    fn of(f: &ssx_formats::t3db::MetaField) -> Self {
+        Coding { low: f.range.0, high: f.range.1, depth: f.depth }
+    }
+
+    fn encode(self, value: u32) -> u32 {
+        value.wrapping_sub(self.low as u32)
+    }
+
+    fn decode(self, stored: u32) -> u32 {
+        stored.wrapping_add(self.low as u32)
+    }
+
+    fn decode_raw(self, stored: u32) -> u32 {
+        if self.depth < 32 && self.low < 0 && i64::from(stored) > self.high {
+            stored.wrapping_sub(1 << self.depth)
+        } else {
+            stored
+        }
+    }
+
+    fn beyond_range(self, stored: u32) -> bool {
+        i64::from(stored) > self.high - self.low
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Game,
+    PortNarrowRaw,
+    PortRaw,
+}
+
+impl Layout {
+    fn decode(self, c: Coding, stored: u32) -> u32 {
+        match self {
+            Layout::Game => c.decode(stored),
+            Layout::PortNarrowRaw if c.depth >= 32 => c.decode(stored),
+            Layout::PortNarrowRaw | Layout::PortRaw => c.decode_raw(stored),
+        }
+    }
+}
+
+type ModeRecords = BTreeMap<u32, [u32; 5]>;
+
+// PORT(choice): the port wrote these records as `{mode 0…3, 0}` until 2026-11-15, one word off the game's; such a save
+// is recognised by no record holding its key in word 0 — the game's sign-in runs `Profile_UnlockDrop` 0x8258DE58, which
+// writes the key there, on every Explore drop, so a console profile with records always has one (the user's level-15
+// save: all 30 peaks and 11 ranges) — and its words move up by one behind the key (its fifth word, never written by the
+// port, is dropped); the console writes only its own layout.
+fn mode_records(peaks: &[(u32, [u32; 5])], ranges: &[(u32, [u32; 5])]) -> (ModeRecords, ModeRecords) {
+    let game = peaks.iter().chain(ranges).any(|&(key, words)| words[0] == key);
+    let record = |&(key, w): &(u32, [u32; 5])| (key, if game { w } else { [key, w[0], w[1], w[2], w[3]] });
+    (peaks.iter().map(record).collect(), ranges.iter().map(record).collect())
+}
+
 fn stat(key: u32, value: u32) -> StatRecord {
     StatRecord { key, value, key_again: key, scope: 2, kind: 0, initial: 0 }
 }
@@ -180,7 +309,9 @@ impl Profile {
 
 fn fill(table: &mut Table, capacity: u16, rows: &[Vec<(String, u32)>]) -> Result<()> {
     // TODO(guess): the game's capacity is the live rows at the last open + `maxinsert` (0x83035628) with its insert / delete history; the port writes `maxinsert` (or the live rows) in its own order, no free list; settle: a console save.
-    table.reserve(capacity.max(rows.len() as u16));
+    let live = u16::try_from(rows.len())
+        .map_err(|_| anyhow!("{} rows for table {}: a table holds at most 65 535", rows.len(), table.name_str()))?;
+    table.reserve(capacity.max(live));
     for r in rows {
         let i = table.insert_row()?;
         for (f, v) in r {
@@ -191,6 +322,36 @@ fn fill(table: &mut Table, capacity: u16, rows: &[Vec<(String, u32)>]) -> Result
 }
 
 impl Profile {
+    pub fn as_loaded(&self, schema: &SaveSchema) -> Profile {
+        let mut p = self.clone();
+        p.riders = self.rider_rows(schema).into_iter().collect();
+        p.load_new_game_state(self.new_game_state);
+        p
+    }
+
+    fn rider_rows(&self, schema: &SaveSchema) -> Vec<(u32, RiderStats)> {
+        let mut riders = schema.riders.clone();
+        for &key in self.riders.keys() {
+            if !riders.iter().any(|(k, _)| *k == key) {
+                riders.push((key, String::new()));
+            }
+        }
+        riders
+            .iter()
+            .map(|(key, name)| {
+                let created = RiderStats::created(name, |k| schema.items.contains(&k));
+                let mut s = self.riders.get(key).cloned().unwrap_or_else(|| created.clone());
+                if s.last_suit == RiderStats::default().last_suit {
+                    s.last_suit = created.last_suit;
+                }
+                if s.last_board == RiderStats::default().last_board {
+                    s.last_board = created.last_board;
+                }
+                (*key, s)
+            })
+            .collect()
+    }
+
     pub fn to_save(&self, schema: &SaveSchema, extras: &SaveExtras) -> Result<ProfileFile> {
         if self.mod_keys.is_empty() {
             return self.disc_save(schema, extras);
@@ -214,8 +375,22 @@ impl Profile {
         }
         let cap = |s: &str| group_tables.iter().find(|(n, _)| n == s).map_or(0, |(_, c)| *c);
         let f = |t: &str, n: &str| schema.short(t, n);
-        let mut put_table = |name: &str, rows: Vec<Vec<(String, u32)>>| -> Result<()> {
+        let codings: BTreeMap<(String, String), Coding> = schema
+            .meta
+            .tables
+            .iter()
+            .flat_map(|t| t.fields.iter().map(move |f| ((t.short.clone(), f.short.clone()), Coding::of(f))))
+            .collect();
+        let mut put_table = |name: &str, mut rows: Vec<Vec<(String, u32)>>| -> Result<()> {
             let short = schema.table_short(name)?;
+            for row in &mut rows {
+                for (field, value) in row {
+                    let c = codings
+                        .get(&(short.clone(), field.clone()))
+                        .ok_or_else(|| anyhow!("the schema has no {name}.{field}"))?;
+                    *value = c.encode(*value);
+                }
+            }
             let t = db.table_mut(&short).ok_or_else(|| anyhow!("ssxv.db has no {short}"))?;
             fill(t, cap(&short), &rows)
         };
@@ -226,17 +401,9 @@ impl Profile {
             .collect::<Result<Vec<_>>>()?;
         put_table("attribs", rows)?;
         let mut rows = Vec::new();
-        for (key, name) in &schema.riders {
-            let created = RiderStats::created(name, |k| schema.items.contains(&k));
-            let mut s = self.riders.get(key).cloned().unwrap_or_else(|| created.clone());
-            if s.last_suit == RiderStats::default().last_suit {
-                s.last_suit = created.last_suit;
-            }
-            if s.last_board == RiderStats::default().last_board {
-                s.last_board = created.last_board;
-            }
+        for (key, s) in self.rider_rows(schema) {
             let mut r = vec![
-                (f("character_stats", "CHARID")?, *key),
+                (f("character_stats", "CHARID")?, key),
                 (f("character_stats", "MONEYEARNED")?, s.money_earned as u32),
                 (f("character_stats", "NEXTLEVELOFFSET")?, s.next_level_offset as u32),
                 (f("character_stats", "MAXACHIEVEDLEVEL")?, s.max_achieved_level as u32),
@@ -265,7 +432,7 @@ impl Profile {
             let mut r = vec![
                 (f(t, "DROPID")?, drop),
                 (f(t, "SCORE")?, e.score),
-                (f(t, "SCOREMODIFIED")?, e.unk_score_modified),
+                (f(t, "SCOREMODIFIED")?, e.score_modified),
                 (f(t, "ATTEMPTS")?, e.attempts),
                 (f(t, "ATTEMPTSREMAINING")?, e.unk_attempts_remaining),
                 (f(t, "DEATHS")?, e.deaths),
@@ -323,7 +490,23 @@ impl Profile {
             extras.front_end.write(),
             keys.write(),
         ];
-        Ok(ProfileFile { chunks, tail })
+        let file = ProfileFile { chunks, tail };
+        // PORT(choice): a profile whose chunks pass the profile group's 0x57800-byte buffer (`SaveLoadManager`
+        // 0x8244DAE0) is not written: an error, so the save library's write fails (dialog 0x29) and the file on the disk
+        // stays as it was. The console writes on: its T3DB memory stream copies only what fits (0x83026BD8), the short
+        // write is error 0x24 (0x83014CF0), `ProfileDb`'s Save 0x824A76C0 drops the result of 0x83032340, and the save
+        // stream drops each write that passes the buffer's end (0x82558550) — its file is cut without a word. The table
+        // that grows without a bound of its own is `explore_scores`: a 48-byte row per drop ridden past its 400 (a
+        // quick-select drop's key is new whenever the session's counter gives its title another number).
+        let len = file.used_len() + file.tail.len();
+        if len > PROFILE_BUFFER_SIZE {
+            bail!(
+                "the profile takes {len} bytes, more than the save's {PROFILE_BUFFER_SIZE}-byte buffer ({} \
+                 explore_scores rows): not written, the file keeps the last save",
+                self.explore_scores.len()
+            );
+        }
+        Ok(file)
     }
 
     pub fn from_save(file: &ProfileFile, schema: &SaveSchema) -> Result<(Profile, SaveExtras)> {
@@ -333,13 +516,15 @@ impl Profile {
         let c = &file.chunks;
         let mut p = Profile::default();
         let db = DatabaseChunk::parse(&c[0])?.database()?;
-        let f = |t: &str, n: &str| schema.short(t, n);
+        let layout = schema.layout(&db);
         let table = |name: &str| -> Result<&Table> {
             let s = schema.table_short(name)?;
             db.table(&s).ok_or_else(|| anyhow!("the save has no table {name}"))
         };
         let get = |t: &Table, row: usize, name: &str, field: &str| -> Result<u32> {
-            t.get(row, &f(name, field)?).ok_or_else(|| anyhow!("{name}.{field} row {row}"))
+            let (short, coding) = schema.coding(name, field)?;
+            let v = t.get(row, &short).ok_or_else(|| anyhow!("{name}.{field} row {row}"))?;
+            Ok(layout.decode(coding, v))
         };
         let t = table("attribs")?;
         for r in t.live_rows() {
@@ -385,6 +570,11 @@ impl Profile {
             let g = read_generated(&|field: &str| get(t, r, "equip_generated", field))?;
             p.generated.insert(g.equip_id, g);
         }
+        p.rows_at_open = crate::career::profile::ops::TableRows {
+            equipment: table("equipment")?.live_rows().count(),
+            generated: table("equip_generated")?.live_rows().count(),
+            character_stats: table("character_stats")?.live_rows().count(),
+        };
         let t = table("explore_scores")?;
         for r in t.live_rows() {
             let g = |field: &str| get(t, r, "explore_scores", field);
@@ -394,14 +584,13 @@ impl Profile {
                 attempts: g("ATTEMPTS")?,
                 deaths: g("DEATHS")?,
                 rewinds: g("REWINDS")?,
-                unk_score_modified: g("SCOREMODIFIED")?,
+                score_modified: g("SCOREMODIFIED")?,
                 unk_attempts_remaining: g("ATTEMPTSREMAINING")?,
             };
             p.explore_scores.insert(g("DROPID")?, e);
         }
         let flow = FlowChunk::parse(&c[2])?;
-        p.peak_modes = flow.peaks.iter().copied().collect();
-        p.range_modes = flow.ranges.iter().copied().collect();
+        (p.peak_modes, p.range_modes) = mode_records(&flow.peaks, &flow.ranges);
         for &(k, s) in &flow.drops {
             let s = match s {
                 0 => DropState::Locked,
@@ -459,7 +648,10 @@ impl Profile {
             online_geotags: online,
             flow_time: flow.time,
             audio: flow.audio,
-            tail: if file.tail.iter().skip(3).all(|&b| b == 0) { Vec::new() } else { file.tail.clone() },
+            tail: match file.tail.iter().rposition(|&b| b != 0) {
+                Some(last) if last >= 3 => file.tail[..=last].to_vec(),
+                _ => Vec::new(),
+            },
         };
         Ok((p, extras))
     }
@@ -492,11 +684,11 @@ fn generated_row(g: &GeneratedItem, f: &dyn Fn(&str, &str) -> Result<String>) ->
 }
 
 fn read_generated(g: &dyn Fn(&str) -> Result<u32>) -> Result<GeneratedItem> {
-    let signed7 = |v: u32| if v == 0x7F { -1 } else { i64::from(v) };
+    let signed = |v: u32| i64::from(v as i32);
     let mut item = GeneratedItem {
         equip_id: g("EQUIPID")?,
         kind: i64::from(g("TYPE")?),
-        slot: signed7(g("GEARTYPE")?),
+        slot: signed(g("GEARTYPE")?),
         level: i64::from(g("LEVEL")?),
         rarity: i64::from(g("RARITY")?),
         cost: i64::from(g("COST")? as i32),
@@ -513,7 +705,7 @@ fn read_generated(g: &dyn Fn(&str) -> Result<u32>) -> Result<GeneratedItem> {
         ..Default::default()
     };
     for (i, stat) in item.stats.iter_mut().enumerate() {
-        *stat = (signed7(g(&format!("STATTYPE{}", i + 1))?), g(&format!("STAT{}", i + 1))? as u8);
+        *stat = (signed(g(&format!("STATTYPE{}", i + 1))?), g(&format!("STAT{}", i + 1))? as u8);
     }
     Ok(item)
 }
@@ -532,7 +724,7 @@ mod tests {
 
     type TestTable = (&'static str, &'static str, i64, &'static str, Vec<(String, u32)>);
 
-    fn schema() -> SaveSchema {
+    pub(super) fn schema_with(wide: bool, narrow: bool) -> SaveSchema {
         let slots = RIDER_SLOTS
             .iter()
             .flat_map(|s| [(format!("LASTEQUIPPED_{s}_ID"), 32), (format!("LASTEQUIPPED_{s}_SRC"), 2)]);
@@ -590,7 +782,13 @@ mod tests {
                 .map(|n| (n.to_string(), 32))
                 .collect(),
             ),
-            ("common_explore_scores", "tggg", 300, "SSXV_COMMON", vec![("TRACKID".into(), 32)]),
+            (
+                "common_explore_scores",
+                "tggg",
+                300,
+                "SSXV_COMMON",
+                vec![("TRACKID".into(), 32), ("SCORE".into(), 32), ("GHOSTID".into(), 9)],
+            ),
         ];
         let mut xml = String::from("<database name=\"x\" shortname=\"y\" version=\"6\">");
         let mut n = 0;
@@ -600,8 +798,16 @@ mod tests {
             );
             for (f, d) in fields {
                 n += 1;
+                let narrow_signed = f == "GEARTYPE" || (f.starts_with("STATTYPE") && f != "STATTYPEID");
+                let (low, high) = if wide && *d == 32 {
+                    ("-2147483648", "2147483647")
+                } else if narrow && narrow_signed {
+                    ("-1", "100")
+                } else {
+                    ("0", "1")
+                };
                 xml += &format!(
-                    "<field name=\"{f}\" shortname=\"f{n:03}\" type=\"FIELDTYPE_INTEGER\" depth=\"{d}\" rangelow=\"0\" rangehigh=\"1\" />"
+                    "<field name=\"{f}\" shortname=\"f{n:03}\" type=\"FIELDTYPE_INTEGER\" depth=\"{d}\" rangelow=\"{low}\" rangehigh=\"{high}\" />"
                 );
             }
             xml += "</fields></table>";
@@ -618,6 +824,163 @@ mod tests {
             drops: vec![77],
             audio: None,
         }
+    }
+
+    pub(super) fn schema() -> SaveSchema {
+        schema_with(true, true)
+    }
+
+    #[test]
+    fn a_profile_past_the_buffer_is_refused_not_cut() {
+        let (s, extras) = (schema(), SaveExtras::fresh());
+        let mut p = Profile::new();
+        let len = |p: &Profile| p.to_save(&s, &extras).map(|f| f.used_len() + f.tail.len());
+        for k in 0..400 {
+            p.explore_scores.insert(k, ExploreScore::default());
+        }
+        let at_400 = len(&p).unwrap();
+        p.explore_scores.insert(400, ExploreScore::default());
+        let row = len(&p).unwrap() - at_400;
+        assert_eq!(row, 48);
+        let fits = 400 + (PROFILE_BUFFER_SIZE - at_400) / row;
+        for k in 401..fits as u32 {
+            p.explore_scores.insert(k, ExploreScore::default());
+        }
+        let file = p.to_save(&s, &extras).unwrap();
+        assert!(file.used_len() + file.tail.len() <= PROFILE_BUFFER_SIZE);
+        assert_eq!(file.write().len(), PROFILE_BUFFER_SIZE);
+        p.explore_scores.insert(fits as u32, ExploreScore::default());
+        let e = format!("{:#}", p.to_save(&s, &extras).unwrap_err());
+        assert!(e.contains(&format!("{} explore_scores rows): not written", fits + 1)), "{e}");
+    }
+
+    #[test]
+    fn a_kept_tail_ends_at_its_last_byte() {
+        let (s, extras) = (schema(), SaveExtras::fresh());
+        let mut file = Profile::new().to_save(&s, &extras).unwrap();
+        file.tail.extend([0, 0, 0, 0xAB]);
+        let bytes = file.write();
+        let (mut q, ex) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &s).unwrap();
+        assert_eq!(ex.tail.len(), 7);
+        assert_eq!(q.to_save(&s, &ex).unwrap().write(), bytes, "write → read → write");
+        for k in 0..401 {
+            q.explore_scores.insert(k, ExploreScore::default());
+        }
+        let grown = q.to_save(&s, &ex).unwrap();
+        assert_eq!(grown.write().len(), PROFILE_BUFFER_SIZE);
+        assert_eq!(grown.tail[3..], [0, 0, 0, 0xAB]);
+    }
+
+    fn board() -> GeneratedItem {
+        GeneratedItem {
+            equip_id: 0x249,
+            kind: 1,
+            slot: 0,
+            level: 14,
+            charlock: 0x50C4_98EB,
+            descriptions: [0x5BD0_D2B2, 0],
+            stats: [(0, 95), (1, 95), (2, 95), (-1, 0), (-1, 0), (31, 80)],
+            wall_id: -1,
+            ..Default::default()
+        }
+    }
+
+    fn stored_generated(s: &SaveSchema, file: &ProfileFile, field: &str) -> u32 {
+        let db = DatabaseChunk::parse(&file.chunks[0]).unwrap().database().unwrap();
+        let t = db.table(&s.table_short("equip_generated").unwrap()).unwrap();
+        let row = t.live_rows().next().unwrap();
+        t.get(row, &s.short("equip_generated", field).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn an_integer_is_stored_as_its_value_minus_rangelow() {
+        let s = schema();
+        let mut p = Profile::new();
+        p.generated.insert(0x249, board());
+        let file = p.to_save(&s, &SaveExtras::fresh()).unwrap();
+        let stored = |f: &str| stored_generated(&s, &file, f);
+        assert_eq!([stored("GEARTYPE"), stored("STATTYPE1"), stored("STATTYPE4"), stored("STATTYPE6")], [1, 1, 0, 32]);
+        assert_eq!([stored("TYPE"), stored("LEVEL"), stored("STAT6")], [1, 14, 80]);
+        assert_eq!([stored("EQUIPID"), stored("WALLID")], [0x8000_0249, 0x7FFF_FFFF]);
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&file.write()).unwrap(), &s).unwrap();
+        assert_eq!(q.generated[&0x249], board());
+    }
+
+    #[test]
+    fn a_port_save_with_raw_narrow_fields_still_reads() {
+        let port = schema_with(true, false);
+        let s = schema();
+        let mut p = Profile::new();
+        p.generated.insert(0x249, board());
+        let file = p.to_save(&port, &SaveExtras::fresh()).unwrap();
+        assert_eq!([stored_generated(&s, &file, "GEARTYPE"), stored_generated(&s, &file, "STATTYPE4")], [0, 127]);
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&file.write()).unwrap(), &s).unwrap();
+        assert_eq!(q.generated[&0x249], board());
+        let again = q.to_save(&s, &SaveExtras::fresh()).unwrap();
+        assert_eq!([stored_generated(&s, &again, "GEARTYPE"), stored_generated(&s, &again, "STATTYPE4")], [1, 0]);
+    }
+
+    #[test]
+    fn an_old_port_save_reads_its_mode_records() {
+        let s = schema();
+        let (japan, rockies, peak) = (0x1FB5_DE13, 0xF78F_F173, 0x89E6_E130);
+        let mut p = Profile::new();
+        p.range_modes.insert(japan, [japan, 1, 0, 0, 1]);
+        p.range_modes.insert(rockies, [rockies, 1, 2, 0, 1]);
+        p.peak_modes.insert(peak, [peak, 1, 1, 0, 1]);
+        let file = p.to_save(&s, &SaveExtras::fresh()).unwrap();
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&file.write()).unwrap(), &s).unwrap();
+        assert_eq!((q.range_modes.clone(), q.peak_modes.clone()), (p.range_modes.clone(), p.peak_modes.clone()));
+        assert_eq!((q.range_word(1, japan), q.range_word(0, japan), q.range_word(1, rockies)), (0, 1, 2));
+        let mut old = file.clone();
+        let mut flow = FlowChunk::parse(&old.chunks[2]).unwrap();
+        for (_, w) in flow.ranges.iter_mut().chain(flow.peaks.iter_mut()) {
+            *w = [w[1], w[2], w[3], w[4], 0];
+        }
+        old.chunks[2] = flow.write();
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&old.write()).unwrap(), &s).unwrap();
+        assert_eq!((q.range_modes.clone(), q.peak_modes.clone()), (p.range_modes.clone(), p.peak_modes.clone()));
+        let again = FlowChunk::parse(&q.to_save(&s, &SaveExtras::fresh()).unwrap().chunks[2]).unwrap();
+        assert_eq!(again.ranges, vec![(japan, [japan, 1, 0, 0, 1]), (rockies, [rockies, 1, 2, 0, 1])]);
+    }
+
+    #[test]
+    fn a_signed_32_bit_field_is_stored_offset_binary() {
+        let s = schema();
+        let p = Profile::new();
+        let file = p.to_save(&s, &SaveExtras::fresh()).unwrap();
+        let db = DatabaseChunk::parse(&file.chunks[0]).unwrap().database().unwrap();
+        let t = db.table("taaa").unwrap();
+        let name = s.short("attribs", "NAME").unwrap();
+        let mut found = false;
+        for row in t.live_rows() {
+            let v = t.get(row, &name).unwrap();
+            assert_ne!(v, crate::career::profile::ATTRIB_CREDITS, "a console save's BILL is not stored raw");
+            if v == crate::career::profile::ATTRIB_CREDITS ^ 0x8000_0000 {
+                found = true;
+            }
+        }
+        assert!(found, "the BILL row is stored with its sign bit flipped");
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&file.write()).unwrap(), &s).unwrap();
+        assert_eq!((q.credits(), q.earned()), (p.credits(), p.earned()));
+    }
+
+    #[test]
+    fn an_old_raw_save_still_reads() {
+        let raw = schema_with(false, false);
+        let signed = schema();
+        let mut p = Profile::new();
+        p.add_credits(12_345, true);
+        let bytes = p.to_save(&raw, &SaveExtras::fresh()).unwrap().write();
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &signed).unwrap();
+        assert_eq!((q.credits(), q.earned()), (p.credits(), p.earned()));
+        let again = q.to_save(&signed, &SaveExtras::fresh()).unwrap();
+        let db = DatabaseChunk::parse(&again.chunks[0]).unwrap().database().unwrap();
+        let name = signed.short("attribs", "NAME").unwrap();
+        assert!(
+            db.table("taaa").unwrap().live_rows().any(|r| db.table("taaa").unwrap().get(r, &name)
+                == Some(crate::career::profile::ATTRIB_CREDITS ^ 0x8000_0000))
+        );
     }
 
     #[test]
@@ -646,7 +1009,7 @@ mod tests {
         p.explore_scores.insert(77, ExploreScore { score: 90_000, attempts: 2, ..Default::default() });
         p.drop_states.insert(77, DropState::Completed);
         p.drop_states.insert(78, DropState::Unlocked);
-        p.peak_modes.insert(3, [1, 0, 0, 1, 0]);
+        p.peak_modes.insert(3, [3, 1, 0, 0, 1]);
         p.chapter_drops = vec![78, 77];
         p.purchased.insert(77);
         p.medals.insert(77, [1, 1, 0]);
@@ -707,6 +1070,28 @@ mod tests {
     }
 
     #[test]
+    fn a_new_game_reads_back_as_loaded() {
+        let s = schema();
+        let extras = SaveExtras::fresh();
+        let mut p = Profile::new();
+        p.new_game_state = 12;
+        let zoe = fnv1(b"zoe");
+        p.riders.insert(zoe, RiderStats { money_earned: 500, ..Default::default() });
+        let bytes = p.to_save(&s, &extras).unwrap().write();
+        let (q, extras_read) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &s).unwrap();
+        let expected = p.as_loaded(&s);
+        assert_eq!(q.new_game_state, 22);
+        assert_eq!(q.riders, expected.riders, "every rider's row, the written numbers kept");
+        assert_eq!((q.new_game_state, q.credits(), &q.attribs), (expected.new_game_state, p.credits(), &p.attribs));
+        assert_eq!(q.riders[&zoe].money_earned, 500);
+        assert_eq!(q.riders[&fnv1(b"elise")], RiderStats::created("elise", |k| s.items.contains(&k)));
+        let again = q.to_save(&s, &extras_read).unwrap().write();
+        assert_eq!(expected.to_save(&s, &extras).unwrap().write(), again);
+        let (r, extras_again) = Profile::from_save(&ProfileFile::parse(&again).unwrap(), &s).unwrap();
+        assert_eq!(r.to_save(&s, &extras_again).unwrap().write(), again);
+    }
+
+    #[test]
     fn a_loaded_save_that_grows_still_fills_the_buffer() {
         let s = schema();
         let bytes = Profile::new().to_save(&s, &SaveExtras::fresh()).unwrap().write();
@@ -715,5 +1100,88 @@ mod tests {
         q.medals.insert(77, [1, 0, 0]);
         let again = q.to_save(&s, &ex).unwrap().write();
         assert_eq!(again.len(), ssx_formats::save::PROFILE_BUFFER_SIZE);
+    }
+
+    #[test]
+    fn explore_score_rows_are_the_consoles() {
+        use crate::career::data::DropType;
+        use crate::career::profile::{EventOutcome, EventRule, Rules};
+        let s = schema();
+        let mut rules = Rules::default();
+        for name in ["best", "fell"] {
+            let rule = EventRule {
+                key: fnv1(name.as_bytes()),
+                name: name.into(),
+                drop_type: DropType::Explore,
+                event_type: 6,
+                reward: 0,
+                places: None,
+                goal: None,
+                cost: 0,
+                peak: 0,
+                range: 0,
+                ghost_drop: false,
+                deadly_descent: false,
+                rivals: Vec::new(),
+            };
+            rules.events.insert(rule.key, rule);
+        }
+        let run = |name: &str, value, failed, rewinds| EventOutcome {
+            event: fnv1(name.as_bytes()),
+            value,
+            failed,
+            rewinds,
+            splits: [7, 8, 9, 10],
+            ..Default::default()
+        };
+        let mut p = Profile::new();
+        p.apply_result(&rules, &run("best", 90_000, false, 2));
+        p.apply_result(&rules, &run("fell", 80_000, true, 3));
+        let fields = ["SCORE", "SCOREMODIFIED", "SPLIT1", "SPLIT2", "SPLIT4", "ATTEMPTS", "DEATHS", "REWINDS"];
+        let rows = |p: &Profile| {
+            let file = p.to_save(&s, &SaveExtras::fresh()).unwrap();
+            let db = DatabaseChunk::parse(&file.chunks[0]).unwrap().database().unwrap();
+            let t = db.table(&s.table_short("explore_scores").unwrap()).unwrap();
+            let value = |r, f: &str| t.get(r, &s.short("explore_scores", f).unwrap()).unwrap() ^ 0x8000_0000;
+            ["best", "fell"].map(|name| {
+                let r = t.live_rows().find(|&r| value(r, "DROPID") == fnv1(name.as_bytes())).unwrap();
+                fields.map(|f| value(r, f))
+            })
+        };
+        let [best, fell] = rows(&p);
+        assert_eq!(best, [90_000, u32::MAX, 7, 8, 10, 1, 0, 0]);
+        assert_eq!(fell, [u32::MAX, 0x8000_0000, u32::MAX, 0x8000_0000, 0x8000_0000, 2, 1, 0]);
+        p.apply_result(&rules, &run("fell", 70_000, false, 1));
+        assert_eq!(rows(&p)[1], [70_000, u32::MAX, 7, 8, 10, 3, 1, 0]);
+    }
+
+    #[test]
+    fn a_generated_items_id_survives_the_save() {
+        use ssx_content::item::generated::GeneratedId;
+        let s = schema();
+        let mut p = Profile::new();
+        for (equip_id, kind, slot) in [(0, 1, 0), (7, 2, 3), (41, 0, 0)] {
+            let row = GeneratedItem {
+                equip_id,
+                kind,
+                slot,
+                level: 2,
+                rarity: 1,
+                cost: 900,
+                wall_id: -1,
+                ..Default::default()
+            };
+            p.generated.insert(equip_id, row);
+        }
+        let ids: Vec<String> = p.generated.values().map(|r| GeneratedId(r.equip_id).to_string()).collect();
+        assert_eq!(ids, ["ssx:item/0", "ssx:item/7", "ssx:item/41"]);
+        let bytes = p.to_save(&s, &SaveExtras::fresh()).unwrap().write();
+        let (q, _) = Profile::from_save(&ProfileFile::parse(&bytes).unwrap(), &s).unwrap();
+        let again: Vec<String> = q.generated.values().map(|r| GeneratedId(r.equip_id).to_string()).collect();
+        assert_eq!(again, ids);
+        for id in &ids {
+            let key = id.parse::<GeneratedId>().unwrap().key();
+            assert_eq!(q.generated[&key], p.generated[&key], "{id}");
+        }
     }
 }

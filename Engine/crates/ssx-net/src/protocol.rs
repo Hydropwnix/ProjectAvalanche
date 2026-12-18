@@ -16,7 +16,8 @@ use ssx_net_proto::round::STANDING_SIZE;
 use ssx_net_proto::{ClientChat, ClientControl, NetPose, RelayedPose, ServerChat, ServerControl, StandingRow};
 
 use crate::roster::{
-    InInstance, InstanceInfo, PlayerAppearance, PlayerKeyId, PlayerName, PlayerPing, PlayerState, RiderNumber,
+    InInstance, InstanceInfo, InstanceScene, PlayerAppearance, PlayerKeyId, PlayerName, PlayerPing, PlayerState,
+    RiderNumber,
 };
 
 pub struct ControlChannel;
@@ -290,6 +291,8 @@ impl Plugin for ProtocolPlugin {
 
         app.component::<Standings>().replicate_diff();
         app.component::<InstanceInfo>().replicate();
+        app.component::<InstanceScene>().replicate();
+        app.component::<crate::roster::InstanceProps>().replicate();
         app.component::<RiderNumber>().replicate();
         app.component::<PlayerName>().replicate();
         app.component::<PlayerKeyId>().replicate();

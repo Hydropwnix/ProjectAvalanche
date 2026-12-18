@@ -29,7 +29,8 @@ pub enum KeyError {
     NaN,
 }
 
-// TODO(guess): the game hashes these keys by their memory address, so their order in `next` cannot match the game's; settle: not possible (addresses are run-time values).
+// PORT(choice): these keys hash by the heap object's index; the game hashes them by their memory address, so their
+// order in `next` cannot match the game's (addresses are run-time values).
 fn pointer_hash(v: &Value) -> u32 {
     match v {
         Value::LightUserData(p) => *p as u32,
@@ -280,6 +281,14 @@ impl Table {
     pub fn resize_array(&mut self, nasize: usize) {
         let nh = if self.is_dummy() { 0 } else { self.size_node() };
         self.resize(nasize, nh);
+    }
+
+    pub fn bytes(&self) -> usize {
+        Self::bytes_for(self.array.len(), self.node.len())
+    }
+
+    pub fn bytes_for(narray: usize, nnode: usize) -> usize {
+        64usize.saturating_add(narray.saturating_mul(16)).saturating_add(nnode.saturating_mul(40))
     }
 
     pub fn array_len(&self) -> usize {

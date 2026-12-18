@@ -27,6 +27,7 @@ fn matrix_mix(buf: &[Vec<f32>], gains: &[[f32; 8]], last: &mut Vec<[f32; 8]>, ou
 
 impl Graph {
     pub fn process(&mut self, host: &mut dyn SourceHost, ended: &mut Vec<usize>) -> Vec<Vec<f32>> {
+        self.songs = None;
         for k in 0..self.order.len() {
             let slot = self.order[k];
             let Some(mut v) = self.voices[slot].take() else { continue };
@@ -47,20 +48,41 @@ impl Graph {
                 let e = m.entry(v.name.clone()).or_default();
                 e.0 += v.meter;
                 e.1 += BLOCK;
+                e.2 += usize::from(v.tail.ended);
             }
             v.first = false;
             self.voices[slot] = Some(v);
         }
         if let Some((n, m)) = self.meter.as_mut() {
             *n += 1;
-            if *n % 188 == 0 {
+            if *n % self.meter_blocks == 0 {
                 let line: Vec<String> = m
                     .iter()
                     .filter(|e| e.1.0 > 0.0)
-                    .map(|(k, (s, c))| format!("{k} {:.4}", (s / *c as f64).sqrt()))
+                    .map(|(k, (s, c, _))| format!("{k} {:.4}", (s / *c as f64).sqrt()))
                     .collect();
                 self.log.push(format!("meter {}", line.join(", ")));
+                let ends: Vec<String> =
+                    m.iter().filter(|e| e.1.2 > 0).map(|(k, (_, c, e))| format!("{k} {e}/{}", c / BLOCK)).collect();
+                if !ends.is_empty() {
+                    self.log.push(format!("meter ends {}", ends.join(", ")));
+                }
                 m.clear();
+                for (name, last) in &mut self.meter_attrs {
+                    let Some(v) = self.voices.iter().flatten().find(|v| v.name == *name) else { continue };
+                    last.resize(v.plugins.len(), Vec::new());
+                    let mut changed = Vec::new();
+                    for (k, (p, seen)) in v.plugins.iter().zip(last.iter_mut()).enumerate() {
+                        if *seen != p.attrs {
+                            let values: Vec<String> = p.attrs.iter().map(|a| format!("{a:.4}")).collect();
+                            changed.push(format!("{k}.{} {}", String::from_utf8_lossy(&p.fourcc), values.join(" ")));
+                            seen.clone_from(&p.attrs);
+                        }
+                    }
+                    if !changed.is_empty() {
+                        self.log.push(format!("meter attrs {name}: {}", changed.join(", ")));
+                    }
+                }
             }
         }
         let dac = &mut self.accs[self.dac];
@@ -78,6 +100,7 @@ impl Graph {
 
     fn run_voice(&mut self, v: &mut MixVoice, host: &mut dyn SourceHost) -> bool {
         let restable = self.rest && Self::restable(v);
+        v.tail.ended = false;
         if restable && v.rest >= REST_BLOCKS && !v.first && self.inputs_quiet(v) {
             self.rest_voice(v);
             v.meter = 0.0;
@@ -85,6 +108,7 @@ impl Graph {
         }
         let mut still = restable;
         let mut alive = true;
+        let mut cut = false;
         let mut buf: Vec<Vec<f32>> = vec![vec![0.0; BLOCK]];
         let n = v.plugins.len();
         let mut i = 0;
@@ -95,6 +119,7 @@ impl Graph {
                 i += 1;
                 continue;
             }
+            let t_stage = self.profile.is_some().then(std::time::Instant::now);
             match &mut p.stage {
                 Stage::Source => {
                     let mut ch = p.outputs;
@@ -164,6 +189,7 @@ impl Graph {
                 }
                 Stage::SubMix { input } => {
                     buf = vec![vec![0.0; BLOCK]; p.outputs];
+                    let mut fed = false;
                     if let Some(a) = *input {
                         let acc = &mut self.accs[a];
                         if acc.dirty {
@@ -172,7 +198,13 @@ impl Graph {
                                 s.fill(0.0);
                             }
                         }
+                        fed = acc.fed;
                         (acc.fed, acc.dirty) = (false, false);
+                    }
+                    if fed {
+                        v.tail.produced(i);
+                    } else {
+                        cut = v.tail.ends();
                     }
                 }
                 Stage::Filter(kind, f) => f.process(
@@ -182,26 +214,44 @@ impl Graph {
                     p.attrs.get(2).copied().unwrap_or(1.0),
                     &mut buf,
                 ),
-                Stage::Compressor { state, side } => {
+                Stage::Compressor { state, side, key } => {
                     let setup =
                         dsp::CompressorSetup::new(p.attrs[0], p.attrs[1], p.attrs[2], p.attrs[3], p.attrs[4] as i32);
                     let mut sc = None;
                     if let Some(a) = *side {
                         let acc = &mut self.accs[a];
-                        if acc.fed {
+                        if acc.fed && matches!(key, Key::Fixed(_)) {
+                            sc = Some(acc.chans.clone());
+                        } else if acc.fed {
                             let n = acc.chans.len();
                             sc = Some(std::mem::replace(&mut acc.chans, vec![vec![0.0; BLOCK]; n]));
                             (acc.fed, acc.dirty) = (false, false);
                         }
                     }
-                    state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref());
+                    let mut own = None;
+                    match key {
+                        Key::Own => {}
+                        Key::WithSongs => {
+                            if let Some(mut songs) = self.songs.take().filter(|_| sc.is_none()) {
+                                for (s, b) in songs.iter_mut().zip(&buf) {
+                                    s.iter_mut().zip(b).for_each(|(s, x)| *s += x);
+                                }
+                                sc = Some(songs);
+                            }
+                        }
+                        Key::Fixed(gain) => {
+                            self.songs = Some(buf.clone());
+                            own = Some(*gain);
+                        }
+                    }
+                    state.process(p.attrs[0], p.attrs[1], &setup, &mut buf, sc.as_deref(), own);
                     still &= state.settled;
                 }
                 Stage::Limiter(state) => {
                     let release = p.attrs.get(1).copied().unwrap_or(0.1).clamp(0.0, 10.0);
                     let mode = p.attrs.get(2).copied().unwrap_or(1.0) as i32;
                     let setup = dsp::CompressorSetup::new(p.attrs[0], 10.0, 0.05, release, mode);
-                    state.process(p.attrs[0], 10.0, &setup, &mut buf, None);
+                    state.process(p.attrs[0], 10.0, &setup, &mut buf, None, None);
                     still &= state.settled;
                 }
                 Stage::Clip => dsp::distortion_clip(p.attrs[0], &mut buf),
@@ -252,8 +302,16 @@ impl Graph {
                     p.attrs[..5].copy_from_slice(&b.outputs());
                 }
             }
+            if let (Some(prof), Some(t0)) = (self.profile.as_mut(), t_stage) {
+                let e = prof.entry(format!("stage {}", String::from_utf8_lossy(&v.plugins[i].fourcc))).or_default();
+                e.0 += t0.elapsed().as_nanos() as u64;
+                e.1 += 1;
+            }
             if still && !matches!(v.plugins[i].stage, Stage::Send { .. } | Stage::Route { .. }) {
                 still = quiet(&buf);
+            }
+            if cut {
+                break;
             }
             i += 1;
         }
@@ -268,6 +326,10 @@ impl Graph {
 
     pub fn voice_paused(&self, slot: usize) -> bool {
         self.voices.get(slot).and_then(Option::as_ref).is_some_and(Self::paused)
+    }
+
+    pub fn voice_tails(&self) -> Vec<(&str, Option<f32>)> {
+        self.order.iter().filter_map(|&i| self.voices[i].as_ref()).map(|v| (v.name.as_str(), v.tail.samples)).collect()
     }
 
     fn restable(v: &MixVoice) -> bool {
@@ -304,7 +366,7 @@ impl Graph {
 
     fn rest_voice(&mut self, v: &mut MixVoice) {
         let mut ch = 1;
-        for p in &mut v.plugins {
+        for (i, p) in v.plugins.iter_mut().enumerate() {
             if p.bypass && !matches!(p.stage, Stage::SubMix { .. }) {
                 continue;
             }
@@ -334,13 +396,18 @@ impl Graph {
                 }
                 Stage::SubMix { input } => {
                     ch = p.outputs;
-                    if let Some(a) = *input {
-                        self.accs[a].fed = false;
+                    let fed = input.is_some_and(|a| std::mem::take(&mut self.accs[a].fed));
+                    if fed {
+                        v.tail.produced(i);
+                    } else if v.tail.ends() {
+                        return;
                     }
                 }
                 Stage::Filter(kind, f) => f.rest(*kind, p.attrs[0], p.attrs.get(1).copied().unwrap_or(1.0)),
-                Stage::Compressor { state, side } => {
-                    if let Some(a) = *side {
+                Stage::Compressor { state, side, key } => {
+                    if let Some(a) = *side
+                        && !matches!(key, Key::Fixed(_))
+                    {
                         self.accs[a].fed = false;
                     }
                     state.rest(p.attrs[0], p.attrs[1]);
@@ -410,9 +477,18 @@ pub fn downmix(dac: &[Vec<f32>], out: &mut [f32]) {
 }
 
 pub fn fold_interleaved(six: &[f32], out: &mut [f32]) {
-    for (f, o) in six.as_chunks::<DAC_CHANNELS>().0.iter().zip(out.as_chunks_mut::<2>().0.iter_mut()) {
-        let (l, r) = fold(f[0], f[2], f[1], f[4], f[5]);
-        o[0] += l;
-        o[1] += r;
-    }
+    // PORT(choice): run in the FMA build of `fused` where the CPU has FMA, so the fold's 2 multiply-adds a frame are
+    // the instruction in line instead of calls to the runtime's `fmaf` (the same single rounding: the same samples bit
+    // for bit); the flag is not used (they stay fused without FMA too, as before); the console's own fold is not on
+    // the disc (this is EAAudioCore's, see `fold`).
+    dsp::fused(
+        #[inline(always)]
+        |_| {
+            for (f, o) in six.as_chunks::<DAC_CHANNELS>().0.iter().zip(out.as_chunks_mut::<2>().0.iter_mut()) {
+                let (l, r) = fold(f[0], f[2], f[1], f[4], f[5]);
+                o[0] += l;
+                o[1] += r;
+            }
+        },
+    );
 }

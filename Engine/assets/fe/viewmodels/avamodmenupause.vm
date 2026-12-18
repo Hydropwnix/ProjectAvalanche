@@ -1,0 +1,7 @@
+{
+	"view": "ava_modmenu_pause",
+	"dataproviders":
+	[
+		"avamodmenu"
+	]
+}

@@ -5,15 +5,16 @@ use crate::join::MAX_BUILD_BYTES;
 use crate::keys::ServerKey;
 use crate::name::server_name;
 use crate::resources::ResourceSummary;
+use crate::title_update::TitleUpdate;
 
-pub const INFO_VERSION: u32 = 6;
+pub const INFO_VERSION: u32 = 7;
 
 pub const MAX_INFO_BYTES: usize = 4096;
 
 pub const MAX_ANNOUNCED_PLAYERS: u32 = 64;
 
-// TODO(guess): 250 characters, the plan's cap (FiveM's for a server's description); settle: the server browser's
-// details pane measured with the longest descriptions operators write.
+// PORT(choice): 250 characters, the plan's cap (FiveM's for a server's description); tuning: the server browser's
+// details pane measured with the longest descriptions operators write; the original has no server browser.
 pub const MAX_DESCRIPTION_CHARS: usize = 250;
 
 pub fn description(text: &str) -> Result<&str, String> {
@@ -51,6 +52,8 @@ pub struct ServerInfo {
     pub region: String,
     pub tags: Vec<String>,
     pub icon: String,
+    #[serde(deserialize_with = "present")]
+    pub title_update: Option<TitleUpdate>,
 }
 
 pub fn icon_hash(text: &str) -> Result<Option<[u8; 32]>, String> {

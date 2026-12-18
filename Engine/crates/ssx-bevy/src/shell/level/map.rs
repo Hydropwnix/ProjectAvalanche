@@ -9,7 +9,7 @@ use ssx_content::ContentId;
 use ssx_physics::character::DEFAULT_GEAR_MIX;
 use ssx_physics::map::{ResolvedMap, load_map_level};
 
-use super::{LevelData, LevelSpec, RideOptions, RideWorld, ShadingArg, ride_setup};
+use super::{LevelData, LevelSpec, RideOptions, RideWorld, ShadingArg, TerrainShading, ride_setup};
 use crate::camera;
 use crate::render::{lighting, objects, post, sky, terrain};
 use crate::ride;
@@ -44,16 +44,18 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
     let name = base_track.clone().unwrap_or_else(|| id.path().to_string());
     let (track, materials) = match &base_track {
         Some(t) => {
-            let mut track = terrain::load(&big_root.join(TRACKS).join(t), spec.subdivide, None)?;
+            let mut track = terrain::load(&big_root.join(TRACKS).join(t), Some(&big_root), spec.subdivide, None)?;
             let materials = map_terrain.add_to(&mut track);
             (track, materials)
         }
         None => map_terrain.into_track(&name)?,
     };
     let shading = match spec.shading {
-        Some(ShadingArg::Height) => terrain::Shading::Vertex(terrain::ColorMode::Height),
-        Some(ShadingArg::Material) => terrain::Shading::Vertex(terrain::ColorMode::Material),
-        _ => terrain::Shading::Textured(terrain::map_textured(&big_root, base_track.as_deref(), &materials)?),
+        TerrainShading::Viewer(Some(ShadingArg::Height)) => terrain::Shading::Vertex(terrain::ColorMode::Height),
+        TerrainShading::Viewer(Some(ShadingArg::Material)) => terrain::Shading::Vertex(terrain::ColorMode::Material),
+        TerrainShading::Game | TerrainShading::Viewer(None | Some(ShadingArg::Textured)) => {
+            terrain::Shading::Textured(terrain::map_textured(&big_root, base_track.as_deref(), &materials)?)
+        }
     };
     let camera = camera::CameraStart {
         pose: camera::initial_pose(&track, spec.camera, spec.look_at, spec.aspect),
@@ -76,7 +78,7 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
             status.push(format!("sky: off ({e:#}); flat clear colour"));
         })
         .ok();
-    let post = post::load(&lighting, &big_root, spec.screenshot)
+    let post = post::load(&lighting, &big_root, spec.screenshot, spec.colour_cubes)
         .inspect(|p| status.push(p.status.clone()))
         .inspect_err(|e| {
             warn!("game post chain off: {e:#}");
@@ -93,18 +95,33 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
         None => (None, None),
     };
     let live = spec.ride.as_ref().is_some_and(|o| o.live.is_some());
-    let bots = live.then(|| ride::bots::load_live_only(&big_root, base_track.as_deref(), riders.as_ref())).flatten();
+    let bots = match ride.as_ref() {
+        _ if live => ride::bots::load_live_only(&big_root, base_track.as_deref(), riders.as_ref()),
+        Some(r) => {
+            let start = base.map_or(0, |b| b.index);
+            let starts = r.ride().world().starts.get(start);
+            starts.and_then(|s| {
+                ride::bots::load_map_level(&big_root, base_track.as_deref(), s, r.ride(), riders.as_ref())
+            })
+        }
+        None => None,
+    };
     let heli = ride::helicopter::load_level(
         Some(&big_root),
         base_track.as_deref(),
         ride.as_ref().and_then(ride::RideLoad::heli_intro),
     );
-    let particles = crate::particles::load_level(
+    let mut particles = crate::particles::load_level(
         &big_root,
         ride.as_ref().map(ride::RideLoad::ride),
         Some(&lighting),
         ride.as_ref().and_then(ride::RideLoad::avalanche),
     );
+    super::load_particle_effects(&mut particles, &big_root, Some(&lighting), ride.as_ref(), heli.as_ref());
+    let particles = Some(particles);
+    let local_lights =
+        lighting::local::load_level(Some(&big_root), Some(&lighting), ride.as_ref().map(ride::RideLoad::ride));
+    let reflection = Some(lighting::game::load_reflection(&lighting));
     Ok(LevelData {
         name,
         big_root: Some(big_root),
@@ -122,8 +139,10 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
         geotags: None,
         bots,
         particles,
+        local_lights,
+        reflection,
         load_secs: start.elapsed().as_secs_f32(),
-        map_music: toml.music.clone(),
+        map_music: super::MapMusicKeys { music: toml.music.clone(), play: toml.music_play, draw: toml.music_draw },
     })
 }
 
@@ -198,21 +217,46 @@ fn map_ride(
     };
     content.set_sim_policy(policy);
     let mut level = load_map_level(big_root, m, DEFAULT_GEAR_MIX)?;
-    let mode = level.ride_mode(big_root, &content, m, cli.map_mode.as_deref())?;
-    let r = &mode.rules;
-    info!(
-        "map {}: mode {} ({:?}), targets {:?}, time limit {:?} ms ({}), loops {}",
-        m.map.id,
-        mode.choice.name(),
-        r.event_type(),
-        r.targets(),
-        r.time_limit_ms(),
-        r.time_up().name(),
-        r.loops()
-    );
+    let mut rules = super::rule_switches(cli.live.is_some());
+    let rewind_rings = super::rewind_rings(&mut rules);
+    level.world.switches = rules.switches;
+    let mode = match cli.event_key {
+        Some(key) => {
+            let def = level.apply_event(big_root, &m.map.id, key)?;
+            info!(
+                "map {}: the event {} (0x{key:08x}, {:?}), {} rival rows",
+                m.map.id,
+                def.name,
+                def.event_type,
+                def.rivals.len()
+            );
+            None
+        }
+        None => {
+            let mode = level.ride_mode(big_root, &content, m, cli.map_mode.as_deref())?;
+            let r = &mode.rules;
+            info!(
+                "map {}: mode {} ({:?}), targets {:?}, time limit {:?} ms ({}), loops {}",
+                m.map.id,
+                mode.choice.name(),
+                r.event_type(),
+                r.targets(),
+                r.time_limit_ms(),
+                r.time_up().name(),
+                r.loops()
+            );
+            Some(mode)
+        }
+    };
     let spawn = ssx_physics::spawn::spawn_pose_for_drop(&level.world, level.drop, cli.spawn, cli.heading)?;
     let data = big_root.parent().unwrap_or(big_root);
-    let sim_content_id = match content.map_sim_content_id(data, &m.map, m.base.as_ref(), &m.object_list(), Some(&mode))
+    let sim_content_id = match content
+        .map_sim_content_id(data, &m.map, m.base.as_ref(), &m.object_list(), mode.as_ref())
+        .and_then(|sid| match cli.event_key {
+            Some(key) => ssx_assets::content::data::simid::with_rows(sid, content.map_event_rows(key)?),
+            None => Ok(sid),
+        })
+        .and_then(|sid| ssx_assets::content::data::simid::with_rules(sid, &rules))
     {
         Ok(sid) => {
             info!("map {}: sim content id {} ({} rows)", m.map.id, sid.id.short(), sid.rows.len());
@@ -235,7 +279,7 @@ fn map_ride(
     );
     let mut map_ride = ride::MapRide::new(m.map.id.clone(), m.map.value.toml.title.clone(), level.gates, level.setup);
     (map_ride.markers, map_ride.drawn) = (markers, drawn);
-    map_ride.mode = Some(ride::MapRideMode::of(&mode));
+    map_ride.mode = mode.as_ref().map(ride::MapRideMode::of);
     if let Some(h) = level.heli {
         match &h.choice {
             Ok(c) => info!(
@@ -244,7 +288,7 @@ fn map_ride(
                 c.name,
                 c.source,
                 c.gameobject,
-                h.grid.as_ref().map_or("none".to_string(), |g| format!("{} × {}", g.width, g.height))
+                h.grid.as_ref().map_or_else(|e| format!("none ({e})"), |g| format!("{} × {}", g.width, g.height))
             ),
             Err(e) => warn!("map {}: no helicopter ({e})", m.map.id),
         }
@@ -283,6 +327,7 @@ fn map_ride(
         vault_track: m.base.as_ref().map(|b| b.track.as_str()),
         track_name: &track_name,
         sim_content_id,
+        rewind_rings,
     };
     let (setup, decision) = ride_setup(cli, character, big_root, Some(&lighting.level), w)?;
     let load = ride::prepare(setup, big_root, Some(lighting))?;

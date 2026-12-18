@@ -32,6 +32,35 @@ impl Ctx<'_> {
         }
     }
 
+    pub fn peek_member(&self, obj: &Value, name: &str) -> Option<Value> {
+        let id = obj.as_object()?;
+        let o = self.vm.heap.get(id)?;
+        if let Kind::Display(d) = &o.kind {
+            if self.player.get(d.id).is_none() || crate::avm1::display::is_display_property(name) {
+                return None;
+            }
+            if !o.props.contains(name)
+                && let Some(child) = self.child_named(d.id, name)
+            {
+                return self
+                    .vm
+                    .display_objs
+                    .get(&child)
+                    .filter(|c| self.vm.heap.get(**c).is_some())
+                    .map(|c| Value::Object(*c));
+            }
+        }
+        let mut cur = Some(id);
+        for _ in 0..MAX_CHAIN {
+            let o = self.vm.heap.get(cur?)?;
+            if let Some(p) = o.props.get(name) {
+                return p.accessor.is_none().then(|| p.value.clone());
+            }
+            cur = o.proto.as_object();
+        }
+        None
+    }
+
     pub(super) fn own_special(&mut self, id: ObjId, name: &str) -> Result<Option<Value>, Fault> {
         let Some(o) = self.vm.heap.get(id) else { return Ok(None) };
         if name == "__proto__" {
@@ -177,7 +206,10 @@ impl Ctx<'_> {
                 }
                 if depth == 0 {
                     if p.flags & flags::READ_ONLY == 0 {
-                        p.value = v;
+                        self.journal_write(id, name, Left::Value(v.clone()))?;
+                        if let Some(p) = self.vm.heap.get_mut(id).and_then(|o| o.props.get_mut(name)) {
+                            p.value = v;
+                        }
                     }
                     return Ok(());
                 }
@@ -189,6 +221,7 @@ impl Ctx<'_> {
         if props >= super::super::sandbox::caps::PROPS {
             return Err(Fault::Abort("an object of more than 65 536 properties"));
         }
+        self.journal_write(id, name, Left::Value(v.clone()))?;
         self.new_property(name);
         if let Some(o) = self.vm.heap.get_mut(id) {
             o.props.insert(Str::from(name), Property::new(v, 0));
@@ -212,10 +245,37 @@ impl Ctx<'_> {
         match o.props.get(name) {
             Some(p) if p.flags & flags::DONT_DELETE != 0 => false,
             Some(_) => {
-                o.props.remove(name);
+                if self.journal_write(id, name, Left::Deleted).is_err() {
+                    return false;
+                }
+                if let Some(o) = self.vm.heap.get_mut(id) {
+                    o.props.remove(name);
+                }
                 true
             }
             None => false,
+        }
+    }
+
+    pub(crate) fn journal_write(&mut self, id: ObjId, name: &str, last: Left) -> Result<(), Fault> {
+        let Some(m) = self.vm.sandbox.charged else { return Ok(()) };
+        let Some(o) = self.vm.heap.get(id) else { return Ok(()) };
+        if o.made_by == Some(m) || matches!(o.kind, Kind::Activation) {
+            return Ok(());
+        }
+        if let Kind::Display(d) = &o.kind
+            && self.player.get(d.id).is_some_and(|i| i.owner == Some(m))
+        {
+            return Ok(());
+        }
+        let heap = &self.vm.heap;
+        let before = || heap.get(id).and_then(|o| o.props.get(name)).cloned();
+        match self.vm.sandbox.journal_prop(m, id, name, before, last) {
+            Ok(()) => Ok(()),
+            Err(why) => {
+                self.vm.sandbox.stop(m, why);
+                Err(Fault::Stopped(m))
+            }
         }
     }
 }

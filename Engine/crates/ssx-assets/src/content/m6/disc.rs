@@ -21,6 +21,11 @@ impl DiscUi {
                 files.insert(id, holders[0].clone());
             }
         }
+        for (path, file) in super::super::files::flow_files(big_root)? {
+            if let Some(id) = ssx_content::ui::flow::disc_id(&path) {
+                files.insert(id, file);
+            }
+        }
         Ok(DiscUi { files })
     }
 }

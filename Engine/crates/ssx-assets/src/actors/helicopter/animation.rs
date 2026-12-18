@@ -49,6 +49,12 @@ impl HeliPose {
         p
     }
 
+    pub fn default_of(rig: &Rig, joint: &str) -> Option<([f32; 4], [f32; 3])> {
+        rig.skeleton.find(joint)?;
+        let d = rig.defaults.get(joint).copied().unwrap_or(crate::rigamate::Sqt::IDENTITY);
+        Some((d.q, [d.t[0], d.t[1], d.t[2]]))
+    }
+
     pub fn write_nis(&mut self, clip: &NisClip, tick: f32) {
         self.write_clip(clip, tick, |_| true);
     }
@@ -132,10 +138,7 @@ impl HeliPose {
                 continue;
             }
             let a = self.q.get(j).copied().unwrap_or([0.0, 0.0, 0.0, 1.0]);
-            let s = if (0..4).map(|k| a[k] * b[k]).sum::<f32>() < 0.0 { -1.0 } else { 1.0 };
-            let q: [f32; 4] = std::array::from_fn(|k| a[k] + (s * b[k] - a[k]) * w);
-            let n = q.iter().map(|x| x * x).sum::<f32>().sqrt();
-            self.q.insert(j.clone(), if n > 0.0 { q.map(|x| x / n) } else { a });
+            self.q.insert(j.clone(), blend_rotation(a, *b, w));
         }
         for (j, b) in &other.t {
             let w = weight(j, 't');
@@ -143,9 +146,20 @@ impl HeliPose {
                 continue;
             }
             let a = self.t.get(j).copied().unwrap_or([0.0; 3]);
-            self.t.insert(j.clone(), std::array::from_fn(|k| a[k] + (b[k] - a[k]) * w));
+            self.t.insert(j.clone(), blend_translation(a, *b, w));
         }
     }
+}
+
+pub fn blend_rotation(a: [f32; 4], b: [f32; 4], w: f32) -> [f32; 4] {
+    let s = if (0..4).map(|k| a[k] * b[k]).sum::<f32>() < 0.0 { -1.0 } else { 1.0 };
+    let q: [f32; 4] = std::array::from_fn(|k| a[k] + (s * b[k] - a[k]) * w);
+    let n = q.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if n > 0.0 { q.map(|x| x / n) } else { a }
+}
+
+pub fn blend_translation(a: [f32; 3], b: [f32; 3], w: f32) -> [f32; 3] {
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * w)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -273,13 +287,12 @@ pub struct HeliAnimator {
 #[derive(Clone, Debug)]
 pub struct HoverNoise {
     pub items: Vec<(f32, NisClip)>,
-    pub loop_end: f32,
+    pub length: f32,
 }
 
 impl HoverNoise {
     pub fn load_disc(big_root: &Path) -> Result<Self> {
-        let dir = big_root.join(crate::rig_anim::ANIM_DIR);
-        let db = AssetDb::load(&dir, &[crate::rig_anim::RIG_BUNDLE])?;
+        let db = AssetDb::load(big_root, &[crate::rig_anim::RIG_BUNDLE])?;
         let all = &db.streams.iter().find(|(n, _)| n == crate::rig_anim::RIG_BUNDLE).context("no anim_all.cba")?.1;
         Self::load(&db, all)
     }
@@ -296,11 +309,24 @@ impl HoverNoise {
             items.push((x, NisClip::load(db, all, &clip, HELI_RIG)?));
         }
         anyhow::ensure!(!items.is_empty(), "sba_helicopter_noise: no items");
-        Ok(Self { items, loop_end: looping.f32("LoopEndTime").unwrap_or(0.0) })
+        let fields = crate::anim_graph::LoopFields::of_asset(&looping);
+        anyhow::ensure!(
+            !fields.loop_control && fields.start == 0.0,
+            "sba_helicopter_noise (Looping): IsLoopControl {} / StartTime {} (not ported)",
+            fields.loop_control,
+            fields.start
+        );
+        let length = items[0].1.num_ticks;
+        anyhow::ensure!(
+            length > 0.0 && items.iter().all(|i| i.1.num_ticks == length),
+            "sba_helicopter_noise: items of {:?} ticks (the array's length follows the signal; not ported)",
+            items.iter().map(|i| i.1.num_ticks).collect::<Vec<_>>()
+        );
+        Ok(Self { items, length })
     }
 
     pub fn write(&self, pose: &mut HeliPose, speed_ratio: f32, ticks: f32) {
-        let t = if self.loop_end > 0.0 { ticks.rem_euclid(self.loop_end) } else { ticks };
+        let t = ticks.rem_euclid(self.length);
         let xs: Vec<f32> = self.items.iter().map(|i| i.0).collect();
         let (lo, hi) = (xs[0].min(xs[xs.len() - 1]), xs[0].max(xs[xs.len() - 1]));
         let pos = speed_ratio.clamp(0.0, 1.0).clamp(lo, hi);
@@ -340,14 +366,13 @@ impl HoverNoise {
 
 impl HeliAnimator {
     pub fn load(big_root: &Path, name: &str) -> Result<Self> {
-        let dir = big_root.join(crate::rig_anim::ANIM_DIR);
         let own = format!("{name}.cba");
-        let bundles: Vec<&str> = if dir.join(&own).exists() {
+        let bundles: Vec<&str> = if crate::rig_anim::has_bundle(big_root, &own) {
             vec![&own, crate::rig_anim::RIG_BUNDLE]
         } else {
             vec![crate::rig_anim::RIG_BUNDLE]
         };
-        let db = AssetDb::load(&dir, &bundles)?;
+        let db = AssetDb::load(big_root, &bundles)?;
         let all = &db.streams.iter().find(|(n, _)| n == crate::rig_anim::RIG_BUNDLE).context("no anim_all.cba")?.1;
         let rig = Rig::load(all, HELI_RIG)?;
         let mut problems = Vec::new();
@@ -425,11 +450,7 @@ impl HeliAnimator {
     }
 
     pub fn pose(&self, base: &HeliPose, nis_active: bool) -> HeliPose {
-        self.pose_at(base, nis_active, 0.0)
-    }
-
-    pub fn pose_at(&self, base: &HeliPose, nis_active: bool, lag: f32) -> HeliPose {
-        let time = self.pilot_time - lag;
+        let time = self.pilot_time;
         let mut out = base.clone();
         let mut pilot = self.default_pose.clone();
         if nis_active {
@@ -447,15 +468,11 @@ impl HeliAnimator {
         }
         out.blend_from(&pilot, |j, c| self.pilot_mask.weight_of(j, c));
         for r in self.rotors.iter().filter(|r| self.blades_mask.weight_of(&r.joint, 'q') > 0.0) {
-            let (s, c) = (0.5 * rotor_angle(r.angle, r.rpm, lag)).sin_cos();
+            let (s, c) = (0.5 * r.angle).sin_cos();
             out.q.insert(r.joint.clone(), [r.axis[0] * s, r.axis[1] * s, r.axis[2] * s, c]);
         }
         out
     }
-}
-
-fn rotor_angle(angle: f32, rpm: f32, lag: f32) -> f32 {
-    angle - rpm * lag
 }
 
 fn twist_angle(q: [f32; 4], axis: [f32; 3]) -> f32 {
@@ -492,8 +509,7 @@ impl HeliModel {
 }
 
 pub fn end_level_clip(big_root: &Path) -> Result<NisClip> {
-    let dir = big_root.join(crate::rig_anim::ANIM_DIR);
-    let db = AssetDb::load(&dir, &[crate::rig_anim::RIG_BUNDLE])?;
+    let db = AssetDb::load(big_root, &[crate::rig_anim::RIG_BUNDLE])?;
     let all = &db.streams.iter().find(|(n, _)| n == crate::rig_anim::RIG_BUNDLE).context("no anim_all.cba")?.1;
     let ctrl = db.by_name("nis_default_helicopter_end_level").context("no nis_default_helicopter_end_level")?;
     NisClip::load(&db, all, &ctrl, HELI_RIG)
@@ -516,8 +532,7 @@ pub fn heli_trick_sequences(big_root: &Path) -> Result<Vec<HeliTrickSeq>> {
 
 pub fn trick_sequences(big_root: &Path, chooser: &str, rig: &str) -> Result<Vec<HeliTrickSeq>> {
     use ssx_formats::ant::Value as AntValue;
-    let dir = big_root.join(crate::rig_anim::ANIM_DIR);
-    let db = AssetDb::load(&dir, &[crate::rig_anim::RIG_BUNDLE])?;
+    let db = AssetDb::load(big_root, &[crate::rig_anim::RIG_BUNDLE])?;
     let all = &db.streams.iter().find(|(n, _)| n == crate::rig_anim::RIG_BUNDLE).context("no anim_all.cba")?.1;
     let chooser = db.by_name(chooser).with_context(|| format!("no {chooser}"))?;
     let names = |e: &Asset, f: &str| -> Vec<String> {
@@ -585,13 +600,5 @@ mod tests {
         assert_eq!(b.q["Root"], id);
         let f = b.q["Floor"];
         assert!((f[1].abs() - 1.0).abs() < 1e-6 && f[3].abs() < 1e-6);
-    }
-
-    #[test]
-    fn the_rotor_angle_follows_the_render_lag() {
-        let (angle, rpm) = (0.838, -0.419);
-        assert_eq!(rotor_angle(angle, rpm, 0.0), angle);
-        assert!((rotor_angle(angle, rpm, 1.0) - 1.257).abs() < 1e-6);
-        assert!((rotor_angle(angle, rpm, 2.0) - 1.676).abs() < 1e-6);
     }
 }

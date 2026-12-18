@@ -132,6 +132,18 @@ impl Inventory {
         loc: &mut Localization,
         key: u32,
     ) -> Option<Record> {
+        self.generated_record_named(profile, key, |g| generated_name(db, loc, g))
+    }
+
+    // PORT(choice): a run-time item's offer or row is named by its title, not by `StoreGen_Name` 0x82520BC0's words of
+    // its columns, wherever the game shows the one name a generated item has (0x82492128: the lists, the store's
+    // tiles, the info panel). The console had no run-time items.
+    fn generated_record_named(
+        &self,
+        profile: &Profile,
+        key: u32,
+        mut name: impl FnMut(&GenLook) -> String,
+    ) -> Option<Record> {
         let key = match self.store.last_bought {
             Some((stock, equip_id)) if stock == key => equip_id,
             _ => key,
@@ -150,7 +162,10 @@ impl Inventory {
                 key,
                 src: 1,
                 kind: o.kind,
-                name: generated_name(db, loc, &GenLook::of_offer(o)),
+                name: match o.made.as_ref().and_then(|id| profile.made.get(id)) {
+                    Some(m) => m.title.clone(),
+                    None => name(&GenLook::of_offer(o)),
+                },
                 slot: o.slot,
                 stats: o.stats,
                 ..Default::default()
@@ -167,7 +182,10 @@ impl Inventory {
             key,
             src: 1,
             kind: r.kind,
-            name: generated_name(db, loc, &GenLook::of_row(r)),
+            name: match profile.made_of_row(key) {
+                Some((_, m)) => m.title.clone(),
+                None => name(&GenLook::of_row(r)),
+            },
             slot: r.slot,
             stats: r.stats,
             ..Default::default()
@@ -183,5 +201,13 @@ impl Inventory {
         src: u8,
     ) -> Option<Record> {
         if src == 1 { self.generated_record(db, profile, loc, key) } else { self.fixed_record(db, profile, loc, key) }
+    }
+
+    pub fn record_unnamed(&self, db: &CareerDb, profile: &Profile, key: u32, src: u8) -> Option<Record> {
+        if src == 1 {
+            self.generated_record_named(profile, key, |_| String::new())
+        } else {
+            self.fixed_record_named(db, profile, key, |_| String::new())
+        }
     }
 }

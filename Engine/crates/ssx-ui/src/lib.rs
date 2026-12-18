@@ -8,4 +8,4 @@ pub mod game;
 
 pub use assets::{fs, image, library};
 pub use draw::{geom, raster, render, scale9, shape, tess};
-pub use fonts::{bidi, fallback, glyph, glyph_filter, ot, text};
+pub use fonts::{bidi, fallback, faux, glyph, glyph_filter, ot, text};

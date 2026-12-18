@@ -7,28 +7,61 @@ use ssx_content::manifest::{MANIFEST_FILE, Manifest};
 use ssx_content::path::PackageTree;
 use ssx_content::{ContentId, Kind};
 
-use super::check::push;
+use super::check::{push, push_for};
 use crate::content::data::DATA_KINDS as KINDS;
 use crate::content::data::events::DiscEvents;
+use crate::content::data::places::DiscPlaces;
+use crate::content::data::store::DiscStore;
 use crate::content::data::tuning::DiscTuning;
 
 struct Disc {
     tuning: Option<DiscTuning>,
     events: Option<DiscEvents>,
+    store: Option<DiscStore>,
+    places: Option<DiscPlaces>,
+    ge_drops: Option<crate::content::data::ge_drops::DiscGeDrops>,
+    vault_records: Option<std::sync::Arc<crate::content::data::vault_records::DiscVaultRecords>>,
+    big: std::path::PathBuf,
+    patched: std::cell::RefCell<std::collections::BTreeMap<u32, Vec<String>>>,
 }
 
 impl Disc {
     fn schema(&self, id: &ContentId) -> Option<RecordSchema> {
         match id.kind() {
-            Kind::Tuning | Kind::Scoring => self.tuning.as_ref()?.schema_of(id),
+            Kind::Tuning | Kind::Scoring | Kind::Camera => self.tuning.as_ref()?.schema_of(id),
+            Kind::Store => self.store.as_ref()?.schema_of(id),
+            Kind::Peak | Kind::Range => self.places.as_ref()?.schema_of(id),
+            Kind::GeDrop => self.ge_drops.as_ref()?.schema_of(id),
+            Kind::Vault(_) => self.vault_records.as_ref()?.schema_of(id),
             _ => self.events.as_ref()?.schema_of(id),
         }
     }
 
     fn record(&self, id: &ContentId) -> Option<toml::Table> {
         match id.kind() {
-            Kind::Tuning | Kind::Scoring => self.tuning.as_ref()?.record(id).ok(),
+            Kind::Tuning | Kind::Scoring | Kind::Camera => self.tuning.as_ref()?.record(id).ok(),
+            Kind::Store => self.store.as_ref()?.record(id).ok(),
+            Kind::Peak | Kind::Range => self.places.as_ref()?.record(id).ok(),
+            Kind::GeDrop => self.ge_drops.as_ref()?.record(id).ok(),
+            Kind::Vault(_) => self.vault_records.as_ref()?.record(id).ok(),
             _ => self.events.as_ref()?.record(id).ok(),
+        }
+    }
+
+    fn rules(&self, id: &ContentId, table: &toml::Table) -> Vec<(String, String)> {
+        use crate::content::data::ge_drops;
+        match (id.kind(), &self.store, &self.ge_drops) {
+            (Kind::Store, Some(s), _) => s.rules(id, table),
+            (Kind::GeDrop, _, Some(g)) => {
+                let meshes = |track: &str| ge_drops::track_meshes(&self.big, track).map_err(|e| format!("{e:#}"));
+                let rules = ge_drops::unrouted(|| g.rules(&self.big, id, table, &meshes));
+                if let (Some(key), Some(files)) = (g.key_of(id), &rules.files) {
+                    self.patched.borrow_mut().insert(key, files.clone());
+                }
+                rules.refused
+            }
+            (Kind::Vault(_), _, _) => self.vault_records.as_ref().map(|v| v.rules(id, table)).unwrap_or_default(),
+            _ => Vec::new(),
         }
     }
 
@@ -50,15 +83,28 @@ impl Disc {
 
 pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
     let ours = |id: &ContentId| KINDS.contains(&id.kind());
-    for (id, _) in m.add.iter().filter(|(id, _)| ours(id)) {
+    let added_kinds = crate::content::data::places::routed::ADDED_KINDS;
+    for (id, _) in m.add.iter().filter(|(id, _)| ours(id) && !added_kinds.contains(&id.kind())) {
         let at = m.positions.entries.get(id).copied().unwrap_or((0, 0));
-        let message = format!(
-            "{id}: {} records are changed, not added (the game's lists, saves and rules know the disc's ids only); \
-             override or patch a disc record",
-            id.kind()
-        );
-        push(c, Severity::Error, MANIFEST_FILE, at, message);
+        let message = match id.kind() {
+            Kind::Vault(_) => format!(
+                "{id}: not added ({}); override or patch a disc record",
+                crate::content::data::vault_records::added_why(id)
+            ),
+            _ => format!(
+                "{id}: {} records are changed, not added (the game reads the disc's records by their keys); override \
+                 or patch a disc record",
+                id.kind()
+            ),
+        };
+        push_for(c, id, Severity::Error, MANIFEST_FILE, at, message);
     }
+    let patched = changes(c, m, dir, big);
+    super::places::check(c, m, dir, big, &patched);
+}
+
+fn changes(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) -> std::collections::BTreeMap<u32, Vec<String>> {
+    let ours = |id: &ContentId| KINDS.contains(&id.kind());
     let overrides: Vec<(&ContentId, &str)> = m
         .overrides
         .iter()
@@ -68,11 +114,14 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
     let patches: Vec<(&ContentId, &str)> =
         m.patches.iter().filter(|(id, _)| ours(id)).map(|(id, f)| (id, f.as_str())).collect();
     if overrides.is_empty() && patches.is_empty() {
-        return;
+        return Default::default();
     }
     let tree = match PackageTree::open(dir) {
         Ok(t) => t,
-        Err(e) => return push(c, Severity::Error, MANIFEST_FILE, (0, 0), e.to_string()),
+        Err(e) => {
+            push(c, Severity::Error, MANIFEST_FILE, (0, 0), e.to_string());
+            return Default::default();
+        }
     };
     let wants = |kinds: &[Kind]| overrides.iter().chain(&patches).any(|(id, _)| kinds.contains(&id.kind()));
     let load_note = |c: &mut Checked, what: &str, e: anyhow::Error| {
@@ -84,7 +133,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
             format!("the disc's {what} cannot be read ({e:#}): not checked"),
         )
     };
-    let tuning = if wants(&[Kind::Tuning, Kind::Scoring]) {
+    let tuning = if wants(&[Kind::Tuning, Kind::Scoring, Kind::Camera]) {
         DiscTuning::load(big).map_err(|e| load_note(c, "tuning", e)).ok()
     } else {
         None
@@ -94,7 +143,40 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
     } else {
         None
     };
-    let disc = Disc { tuning, events };
+    let store = if wants(&[Kind::Store]) {
+        DiscStore::load(big).map_err(|e| load_note(c, "store records", e)).ok()
+    } else {
+        None
+    };
+    let places = if wants(&[Kind::Peak, Kind::Range]) {
+        DiscPlaces::load(big).map_err(|e| load_note(c, "ranges and peaks", e)).ok()
+    } else {
+        None
+    };
+    let ge_drops = if wants(&[Kind::GeDrop]) {
+        crate::content::data::ge_drops::DiscGeDrops::load(big).map_err(|e| load_note(c, "ge_drops", e)).ok()
+    } else {
+        None
+    };
+    let vault_kinds = crate::content::data::vault_records::kinds();
+    let vault_records = if wants(&vault_kinds) {
+        crate::content::data::vault_records::DiscVaultRecords::load(big)
+            .map(std::sync::Arc::new)
+            .map_err(|e| load_note(c, "vault records", e))
+            .ok()
+    } else {
+        None
+    };
+    let disc = Disc {
+        tuning,
+        events,
+        store,
+        places,
+        ge_drops,
+        vault_records,
+        big: big.to_path_buf(),
+        patched: Default::default(),
+    };
     let mut results: std::collections::BTreeMap<ContentId, toml::Table> = std::collections::BTreeMap::new();
     for (mode, list) in [(Mode::Whole, &overrides), (Mode::Patch, &patches)] {
         for (id, file) in list {
@@ -104,7 +186,16 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
             }
             .copied()
             .unwrap_or((0, 0));
-            if let Some(t) = entry(c, &tree, &disc, id, file, at, mode) {
+            let errors = |c: &Checked| c.findings.iter().filter(|x| x.severity == Severity::Error).count();
+            let before = errors(c);
+            let checked = c.within(id, |c| entry(c, &tree, &disc, id, file, at, mode));
+            if id.kind() == Kind::GeDrop
+                && (checked.is_none() || errors(c) > before)
+                && let Some(key) = disc.ge_drops.as_ref().and_then(|g| g.key_of(id))
+            {
+                disc.patched.borrow_mut().remove(&key);
+            }
+            if let Some(t) = checked {
                 let merged = match (mode, results.get(*id)) {
                     (Mode::Patch, Some(over)) => ssx_content::patch::apply(over, [&t]),
                     (Mode::Patch, None) => match disc.record(id) {
@@ -118,6 +209,59 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
         }
     }
     linked(c, m, &disc, &results);
+    camera(c, m, &disc, &results);
+    vault_ties(c, m, &disc, &results);
+    disc.patched.take()
+}
+
+fn vault_ties(
+    c: &mut Checked,
+    m: &Manifest,
+    disc: &Disc,
+    results: &std::collections::BTreeMap<ContentId, toml::Table>,
+) {
+    let Some(records) = disc.vault_records.as_ref() else { return };
+    let ours: std::collections::BTreeMap<ContentId, toml::Table> = results
+        .iter()
+        .filter(|(id, _)| matches!(id.kind(), Kind::Vault(_)))
+        .map(|(id, t)| (id.clone(), t.clone()))
+        .collect();
+    if ours.is_empty() {
+        return;
+    }
+    for (id, why) in records.ties(&ours) {
+        let at = m.positions.entries.get(&id).or_else(|| m.positions.patches.get(&id)).copied().unwrap_or((0, 0));
+        push_for(c, &id, Severity::Error, MANIFEST_FILE, at, format!("{id}: {why}"));
+    }
+}
+
+fn camera(c: &mut Checked, m: &Manifest, disc: &Disc, results: &std::collections::BTreeMap<ContentId, toml::Table>) {
+    let Some(tuning) = disc.tuning.as_ref() else { return };
+    let ours: Vec<(&ContentId, &toml::Table)> = results.iter().filter(|(id, _)| id.kind() == Kind::Camera).collect();
+    let Some((first, _)) = ours.first() else { return };
+    let at = |id: &ContentId| m.positions.entries.get(id).or_else(|| m.positions.patches.get(id)).copied();
+    let mut stream = tuning.stream.clone();
+    for (id, table) in &ours {
+        let (Some(&i), Ok(obj)) = (tuning.by_id.get(*id), tuning.applied(id, table)) else { continue };
+        if let Some(a) = stream.assets.get_mut(i) {
+            a.object = obj;
+        }
+    }
+    if let Err(why) = crate::content::data::camera::CameraPresets::check(&stream) {
+        let shown = ssx_core::text::shown_max(&why, 480).to_string();
+        let message = format!("{shown} (the game reads the disc's values of a group that breaks a rule)");
+        push(c, Severity::Error, MANIFEST_FILE, at(first).unwrap_or((0, 0)), message);
+    }
+    let view: Vec<&str> = ours
+        .iter()
+        .filter_map(|(id, _)| tuning.preset(id).filter(|p| p.record_class() == ssx_content::data::Class::View))
+        .map(|p| p.name)
+        .collect();
+    if !view.is_empty() {
+        let names = crate::content::view::shown_names(&view);
+        let note = crate::content::view::check_note(&format!("sets the camera preset(s) {names}"));
+        push(c, Severity::Note, MANIFEST_FILE, at(first).unwrap_or((0, 0)), note);
+    }
 }
 
 fn linked(c: &mut Checked, m: &Manifest, disc: &Disc, results: &std::collections::BTreeMap<ContentId, toml::Table>) {
@@ -131,7 +275,7 @@ fn linked(c: &mut Checked, m: &Manifest, disc: &Disc, results: &std::collections
         if let Some(d) = ssx_content::data::ant_schema::floats_differ(&ta, &tb) {
             let id = if results.contains_key(&a) { &a } else { &b };
             let at = m.positions.entries.get(id).or_else(|| m.positions.patches.get(id)).copied().unwrap_or((0, 0));
-            push(c, Severity::Error, MANIFEST_FILE, at, format!("{a} and {b} differ ({d}): {source}"));
+            push_for(c, id, Severity::Error, MANIFEST_FILE, at, format!("{a} and {b} differ ({d}): {source}"));
         }
     }
 }
@@ -152,7 +296,11 @@ fn entry(
     }
     let Some(schema) = disc.schema(id) else {
         let loaded = match id.kind() {
-            Kind::Tuning | Kind::Scoring => disc.tuning.is_some(),
+            Kind::Tuning | Kind::Scoring | Kind::Camera => disc.tuning.is_some(),
+            Kind::Store => disc.store.is_some(),
+            Kind::Peak | Kind::Range => disc.places.is_some(),
+            Kind::GeDrop => disc.ge_drops.is_some(),
+            Kind::Vault(_) => disc.vault_records.is_some(),
             _ => disc.events.is_some(),
         };
         if loaded {
@@ -181,6 +329,14 @@ fn entry(
             return None;
         }
     };
+    let rules = disc.rules(id, &table);
+    if !rules.is_empty() {
+        let spans = ssx_content::data::spans::Spans::of(&String::from_utf8_lossy(&bytes));
+        for (at, why) in rules {
+            let shown = ssx_core::text::shown_max(&at, ssx_core::text::PATH_CHARS);
+            push(c, Severity::Error, file, spans.find(&at), format!("{shown}: {why}"));
+        }
+    }
     if mode == Mode::Patch
         && let Some(base) = disc.record(id)
     {
@@ -222,7 +378,7 @@ pub(super) fn check_earlier(c: &mut Checked, m: &Manifest, dir: &Path, big: &Pat
         if let Err(problems) = check_text(schema, &bytes, Mode::Patch, None) {
             for p in problems {
                 let message = format!("{id}: {} (its kind's schema)", described(&p));
-                push(c, Severity::Error, file, (p.line, p.column), message);
+                push_for(c, id, Severity::Error, file, (p.line, p.column), message);
             }
         }
     }

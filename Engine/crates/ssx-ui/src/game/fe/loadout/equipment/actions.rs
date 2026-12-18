@@ -1,4 +1,5 @@
 use super::*;
+use ssx_formats::attrib::fnv1;
 
 pub(super) fn fctiwz(v: f64) -> i32 {
     if v.is_nan() { i32::MIN } else { v as i32 }
@@ -67,9 +68,8 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
         "A_GameAdvanceFlow" => advance(fe, env),
         "A_EquipmentBackCategory" => match fe.equipment.state {
             state::RIDER => {
-                fe.note("equipment: back (FE manager +0x88(4), save)");
-                save_state_reset(env);
-                crate::game::fe::globe::back_from_equipment(fe, env);
+                fe.play_sound(4);
+                back_out(fe, env);
             }
             state::GEAR => {
                 let (k, slot) = (kind_of(fe.equipment.category), usize::try_from(fe.equipment.slot).unwrap_or(0));
@@ -93,6 +93,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             _ => {}
         },
         "A_EquipmentCategoryHighlight" if matches!(fe.equipment.state, state::READY | state::READY_CATEGORY) => {
+            fe.equipment.focus = None;
             fe.equipment.category = fctiwz(param.field("category")).wrapping_add(1);
             fe.equipment.slot = fctiwz(param.field("slot"));
             publish_list(fe, "dp_equipment_items");
@@ -123,9 +124,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
         }
         "A_EquipmentBackReady" => {
             if fe.equipment.rider_count == 1 {
-                fe.note("equipment: back (one rider: save and leave)");
-                save_state_reset(env);
-                crate::game::fe::globe::back_from_equipment(fe, env);
+                back_out(fe, env);
                 return;
             }
             fe.equipment.slot = 0;
@@ -152,9 +151,44 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                 purchase(fe, env, List::Items, index);
                 return;
             }
+            let drop = fe.current_drop;
+            if crate::game::fe::globe::TUTORIAL_DROPS.contains(&drop) || drop == crate::game::fe::globe::FINAL_DROP {
+                scripted_drop_rider(fe, env, &item, drop);
+                return;
+            }
             select(fe, env, List::Items, index);
         }
         _ => highlight_action(fe, env, action, param, index),
+    }
+}
+
+fn scripted_drop_rider(fe: &mut FrontEnd, env: &mut FeEnv, item: &UiItem, drop: u32) {
+    fe.note("equipment: a scripted drop's rider (0x825FDC78): message 0x17D251BE, the rider and the drop's items");
+    fe.messages.push(crate::game::fe::FeMessage::LoadoutRefresh);
+    loadout_refresh(fe, env);
+    equip_entry(fe, env, item);
+    scripted_drop_items(fe, env, item.key, drop);
+    fe.equipment.state = state::ADVANCE;
+    advance_confirmed(fe, env);
+}
+
+pub(super) fn scripted_drop_items(fe: &mut FrontEnd, env: &mut FeEnv, rider: u32, drop: u32) {
+    let name = fe.career.riders.iter().find(|r| r.key == rider).map(|r| r.display_name.to_ascii_lowercase());
+    if let Some(name) = name {
+        flow_equip(fe, env, fnv1(format!("suit_default_{name}").as_bytes()), 0);
+    }
+    if drop == SKYBOARDING_DROP {
+        for key in TUTORIAL_ITEMS {
+            flow_equip(fe, env, key, 0);
+        }
+    } else if drop == GROUND_TUTORIAL_DROP {
+        flow_equip(fe, env, GROUND_TUTORIAL_BOARD, 0);
+    } else if drop == crate::game::fe::globe::FINAL_DROP {
+        fe.messages.push(crate::game::fe::FeMessage::LoadoutRefresh);
+        loadout_refresh(fe, env);
+        for &(key, slot) in &crate::game::fe::progression::FINAL_DROP_ITEMS[2..] {
+            flow_equip(fe, env, key, i64::from(slot));
+        }
     }
 }
 
@@ -162,6 +196,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
     match action {
         "A_EquipmentItemHighlighted" => {
             let Some(e) = entry(&fe.equipment.list, index) else { return };
+            fe.equipment.focus = Some((List::Items, index));
             preview(fe, env, Some(e));
             fe.equipment.score = env.values.int(0x6C);
             let item = live(fe, List::Items, index);
@@ -170,6 +205,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentRiderHighlighted" if fe.equipment.category == 0 => {
             let Some(e) = entry(&fe.equipment.list, index) else { return };
+            fe.equipment.focus = Some((List::Items, index));
             preview(fe, env, Some(e));
             let item = live(fe, List::Items, index);
             fill(fe, env, item);
@@ -182,6 +218,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
             inv.save_loadout(&fe.career, &mut fe.profile);
             env.values.set_int(0x6C, inv.survival);
             env.values.set_int(0x64, inv.inventory_size);
+            write_boosts(&mut inv, env.values);
             fe.equipment.inv = Some(inv);
             fe.equipment.score = env.values.int(0x6C);
             fe.publish.extend(["dp_equipment_score", "dp_equipment_categories"].map(String::from));
@@ -192,6 +229,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentStoreItemHighlighted" => {
             let Some(e) = entry(&fe.equipment.store, index) else { return };
+            fe.equipment.focus = Some((List::Store, index));
             preview(fe, env, Some(e));
             fe.equipment.score = env.values.int(0x6C);
             let item = live(fe, List::Store, index);
@@ -204,10 +242,12 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentViewMoreSelected" => {
             fe.equipment.state = state::INVENTORY;
+            fe.equipment.focus = None;
             save_state(fe, env);
-            fe.go_to_screen(env, 0x31);
+            fe.go_to_screen(env, screens::id::EQUIPMENT_INVENTORY);
         }
         "A_EquipmentViewMoreHighlighted" if fe.equipment.state == state::GEAR => {
+            fe.equipment.focus = None;
             preview(fe, env, None);
             fe.equipment.score = env.values.int(0x6C);
             fill_view_more(&mut fe.equipment.gear_info, env.loc, env.values, fe.equipment.category);
@@ -224,6 +264,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         "A_EquipmentInventoryItemSelected" => select(fe, env, List::Inventory, index),
         "A_EquipmentInventoryItemHighlighted" => {
             let Some(e) = entry(&fe.equipment.inventory, index) else { return };
+            fe.equipment.focus = Some((List::Inventory, index));
             preview(fe, env, Some(e));
             let at = usize::try_from(fe.equipment.inv_first).ok().and_then(|f| f.checked_add(index));
             let item = at.and_then(|a| live(fe, List::Inventory, a));
@@ -232,6 +273,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         }
         "A_EquipmentInventoryItemBack" => {
             fe.equipment.state = state::GEAR;
+            fe.equipment.focus = None;
             save_state(fe, env);
             fe.go_to_screen(env, screens::id::EQUIPMENT);
         }
@@ -239,6 +281,7 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
             fe.equipment.pending = Some((List::Inventory, index));
             env.nav_events.push("equip_sell_confirm_popup".into());
         }
+        "A_EquipmentPurchaseRiderLevel" => purchase_rider_level(fe, env, fctiwz(param.number)),
         "A_EquipmentShowHelp" => crate::game::fe::hint::gear_help(fe, env, param.number, true),
         _ => {}
     }

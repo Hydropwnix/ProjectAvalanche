@@ -2,10 +2,11 @@ use bevy::prelude::*;
 use ssx_ui::game::GameUi;
 use ssx_ui::game::fe::host::Step;
 use ssx_ui::game::fe::pause::GameRequest;
-use ssx_ui::game::input::{Button, Input};
+use ssx_ui::game::input::Button;
 
-use super::LevelGame;
-use super::results::{RideOutcome, post_results, stats_from_ride, sync_named_flags};
+use super::results::{RideOutcome, exchange_stats, post_results, results_message, sync_named_flags};
+use super::{LevelGame, OwnGhostReload, RestartSwitches};
+use crate::audio::music::Music;
 use crate::audio::music::frontend::FrontEndAudio;
 use crate::ride::Ride;
 use crate::shell::game_mode::{self, GameUiRes, UiPipelinesReady};
@@ -15,8 +16,13 @@ const AUTOPLAY_POPUP_SECONDS: f64 = 2.0;
 
 const SCRIPT_A_HOLD: f64 = 0.1;
 
-// TODO(guess): one UI frame per link (gate update, loading switch + step, simulation switch); settle: the main loop's frame-state request reader (0x828954A8, `[0x838F1E24]`).
-const RESTART_FRAMES: u32 = 3;
+// PORT(choice): one loop and no streaming in the port: the switches come on the iterations above, the fewest the
+// console takes. The console's frame-state machine switches once both loop threads' clients have answered the request
+// (the render loop's 0x8236E158 answers 1 in its next 60 Hz frame; the simulation loop's is the master, 0x82895968
+// at 0x8236F1C8), and its loading state waits for the resource manager's pending reads (`[0x838F2298]+0x400A0`); the
+// port's level stays resident through a restart.
+pub(super) const RESTART_SWITCH_OUT: u64 = 2;
+pub(super) const RESTART_SWITCH_IN: u64 = 4;
 
 const DRAWN_FRAMES: u32 = 20;
 
@@ -30,8 +36,8 @@ pub fn level_frame(
     ride: Option<ResMut<Ride>>,
     mut ui: ResMut<GameUiRes>,
     ready: Res<UiPipelinesReady>,
-    meshes: Query<(), With<Mesh3d>>,
-    mut audio: Option<ResMut<FrontEndAudio>>,
+    (meshes, uploads): (Query<(), With<Mesh3d>>, Option<ResMut<crate::render::uploads::LevelUploads>>),
+    (mut audio, music): (Option<ResMut<FrontEndAudio>>, Option<Res<Music>>),
     (ui_frame, mut world_check): (Res<ui::UiFrame>, ResMut<game_mode::WorldCheck>),
 ) {
     let (Some(mut level), Some(mut ride)) = (level, ride) else { return };
@@ -39,14 +45,21 @@ pub fn level_frame(
     let ui = &mut ui.0;
     let dt = time.delta_secs_f64();
     if !l.up {
-        l.ready_frames = if ready.0 && !meshes.is_empty() { l.ready_frames + 1 } else { 0 };
+        let uploaded = uploads.as_ref().is_none_or(|u| !u.pending());
+        let hooks = !crate::render::hooks::runtime::composing();
+        l.ready_frames = if ready.0 && !meshes.is_empty() && uploaded && hooks { l.ready_frames + 1 } else { 0 };
         if l.ready_frames >= DRAWN_FRAMES && !ui.views_loading() {
             l.up = true;
             ride.hold = false;
+            if let Some(mut uploads) = uploads {
+                info!("{}", crate::render::uploads::finish(&mut uploads));
+            }
             ui.values.set_bool(ssx_ui::game::values::id::READY, true);
             ui.fe_call(ssx_ui::game::fe::pads::hud_ready);
             ui.fe_call(ssx_ui::game::fe::flow::hud_ready);
-            // TODO(guess): the world drawn for `DRAWN_FRAMES` frames stands for the camera's streaming query finding its entries resident (0x824D1998 +0x74, 0x82980620); settle: none (0x824D0A00 / 0x824D1AC8 only place it in the level's start).
+            // PORT(choice): the world drawn for `DRAWN_FRAMES` frames stands for the camera's streaming query finding
+            // its entries resident (0x824D1998 +0x74, 0x82980620; 0x824D0A00 / 0x824D1AC8 only place it in the level's
+            // start); the port does not stream the level from a disc.
             ui.fe_call(ssx_ui::game::fe::flow::stream_ready);
             if let Some(a) = audio.as_mut() {
                 a.gameplay_start();
@@ -63,15 +76,17 @@ pub fn level_frame(
         ui.fe_call(ssx_ui::game::fe::flow::stream_ready);
     }
     let badges = ride.session.stats.awarded[2].len();
-    if badges != l.badges_seen {
-        l.badges_seen = badges;
-        if l.live {
+    let badge_new = std::mem::replace(&mut l.badges_seen, badges) != badges;
+    if l.live {
+        if badge_new {
             info!("level: a network session's ride awarded a badge: not into the profile, no notification");
-        } else if l.launch.map.is_some() {
-            info!("level: a map's ride awarded a badge: not into the profile, no notification");
-        } else {
-            stats_from_ride(ui, &ride, &l.stat_names);
         }
+    } else if l.launch.map.is_some() {
+        if badge_new {
+            info!("level: a map's ride awarded a badge: not into the profile, no notification");
+        }
+    } else {
+        exchange_stats(ui, &mut ride.session.stats);
     }
     sync_named_flags(l, &mut ride, ui);
     for id in [ssx_ui::game::values::id::READY, ssx_ui::game::values::id::RACE_STARTED] {
@@ -117,43 +132,61 @@ pub fn level_frame(
     }
     for r in std::mem::take(&mut l.requests) {
         match r {
-            GameRequest::Restart => {
+            GameRequest::Restart { update } => {
                 ride.hold = true;
-                l.restart_at = Some(l.ui_frames + RESTART_FRAMES);
+                l.restart_at = Some(RestartSwitches { asked: update, out_done: false });
             }
             GameRequest::Quit => ride.hold = true,
             _ => {}
         }
     }
     l.ui_frames += 1;
-    if l.restart_at.is_some_and(|f| l.ui_frames >= f) {
-        l.restart_at = None;
+    let updates = ui.fe.as_ref().map_or(0, |fe| fe.updates);
+    if let Some(r) = l.restart_at.as_mut().filter(|r| r.out_due(updates)) {
+        r.out_done = true;
+        if let Some(fe) = ui.fe.as_mut() {
+            fe.switch_frame_state(ssx_ui::game::fe::frame_state::FrameState::Loading);
+        }
+        if let Some(m) = music.as_deref() {
+            m.restart();
+        }
+        // PORT(choice): the port posts the pause's end to the audio at a restart, so the next song plays at once (the
+        // user's decision, 2026-11-15: keep the music playing) and the speech with it. The console posts none: the
+        // audio event 0xEA473DCC comes only from the BE step's pause end 0x823D2D40, and the BE shutdown 0x823D1198
+        // frees the pause manager and clears +0x22 without it. Its SFX level end 0x83094808 sets the eight
+        // `*_send_pause_on` globals to 1 as the pause end 0x83094530 does, so the SFX are the same; the music and the
+        // speech stay paused. The MusicBox player's +0x24 and its voice's Pause input are cleared only by
+        // `UnpauseMusic` 0x8310FA90 (its one caller the MusicBox's handler 0x831125E0), not by `StopMusic` 0x83110C68
+        // or a song's start 0x8310BF18; the speech level end 0x8308E468 posts `StopSpeech`, `Clear Follow`, `Clear
+        // Triggered Contexts`, `Reset Context Variables` and clears +0x49 but not +0x18, `UnpauseSpeech` is posted
+        // only by 0x8308E288 / 0x8308E2E8 and the speech voices' Pause input is written only by 0x835E90A8 /
+        // 0x835E9100. On the console the new song and the speech were silent until the next pause ended.
         if std::mem::take(&mut l.paused)
             && let Some(a) = audio.as_mut()
         {
             a.game_pause(false);
         }
-        ride.respawn();
-        l.feed = l.feed0.clone();
-        l.sim_hold = None;
-        l.ghosts = l.ghosts0.clone();
-        l.result = None;
-        l.results_posted = false;
-        let launch = l.launch.clone();
-        let name = ui.fe.as_ref().and_then(|fe| ssx_ui::game::fe::flow::range_visit_name(fe, &launch));
-        if let Some(n) = ui.fe.as_mut().and_then(|fe| ssx_ui::game::fe::flow::count_range_visit(fe, &launch)) {
-            info!("level: the restart's game simulation counts visit {n} of the range by {}", launch.rider);
+        let gamertag = ui.values.str(0x22B).to_string();
+        l.take_ghost_at_restart(&ride, &gamertag);
+    }
+    if l.restart_at.is_some_and(|r| r.in_due(updates)) {
+        l.restart_at = None;
+        if let Some(fe) = ui.fe.as_mut() {
+            fe.switch_frame_state(ssx_ui::game::fe::frame_state::FrameState::Level);
+            fe.game_pause.reset();
         }
-        if let Some(name) = name {
-            let key = ssx_formats::attrib::fnv1(name.as_bytes());
-            ride.session.stats.add_int_key(key, ssx_physics::stats::PERSISTENT, 1, true);
+        match ride.session.bots.as_ref().and_then(ssx_physics::session::bots::BotRace::own_ghost_slot) {
+            Some(slot) => {
+                info!("level: the restart loads the own ghost's request (slot {slot}) again");
+                l.own_ghost_reload = OwnGhostReload::Due(slot);
+            }
+            None => restart_level(l, &mut ride, ui, None),
         }
-        ui.values.set_bool(ssx_ui::game::values::id::READY, true);
-        ui.fe_call(ssx_ui::game::fe::pads::hud_ready);
-        ui.fe_call(ssx_ui::game::fe::flow::hud_ready);
-        ui.fe_call(ssx_ui::game::fe::flow::stream_ready);
-        ride.hold = false;
-        info!("level: the event starts over");
+    }
+    if let OwnGhostReload::Loaded(_) = l.own_ghost_reload
+        && let OwnGhostReload::Loaded(replay) = std::mem::take(&mut l.own_ghost_reload)
+    {
+        restart_level(l, &mut ride, ui, Some(replay));
     }
     if !l.stopped && l.result.is_none() && l.stop_after.is_some_and(|s| secs >= s) {
         l.stopped = true;
@@ -174,9 +207,16 @@ pub fn level_frame(
     }
     if !l.live
         && !l.results_posted
-        && let Some(r) = l.result.clone()
+        && let Some(r) = l.result.as_ref()
     {
         l.results_posted = true;
+        results_message(ui, ride.session.event.setup.course, r);
+    }
+    if !l.live
+        && l.results_posted
+        && let Some(r) = l.result.clone()
+        && let Some(done) = ride.session.results_job.take_processed()
+    {
         let posted = if l.launch.map.is_some() {
             let event_type = l.launch.event_type as i32;
             let mode = ride.map.as_ref().and_then(|m| Some((m.id.to_string(), m.mode.as_ref()?)));
@@ -187,58 +227,95 @@ pub fn level_frame(
                 gamemode: mode.gamemode.is_some(),
                 sim_content_id: ride.sim_content_id(),
             });
-            let posted = ssx_ui::game::ride::post_map_results(ui, event_type, &l.launch.rider, &r, run.as_ref());
-            if r.failed {
-                ssx_ui::game::ride::post_death_body(ui, ride.session.event.setup.course, &r);
-            }
-            posted
+            let exe = ride.world().tuning.executable;
+            ssx_ui::game::ride::post_map_results(ui, event_type, &l.launch.rider, &r, run.as_ref(), exe)
         } else {
-            stats_from_ride(ui, &ride, &l.stat_names);
-            let bonuses = ride.session.stats.track_bonuses();
+            let bonuses = done.track_bonuses;
             if !bonuses.is_empty() {
                 info!("level: track bonuses awarded: {bonuses:?}");
             }
             let splits = ride.session.event.explore_splits().unwrap_or_default();
-            post_results(
-                ui,
-                &l.launch,
-                &r,
-                ride.session.event.setup.course,
-                RideOutcome {
-                    track_bonuses: bonuses,
-                    bot_scores: l.bot_scores.clone(),
-                    splits,
-                    sim_content_id: ride.sim_content_id().map(str::to_string),
-                },
-            )
+            let outcome = RideOutcome {
+                track_bonuses: bonuses,
+                bot_scores: l.bot_scores.clone(),
+                splits,
+                sim_content_id: ride.sim_content_id().map(str::to_string),
+                executable: ride.world().tuning.executable,
+            };
+            post_results(ui, &l.launch, &r, outcome, &mut ride.session.stats)
         };
         if let Some(why) = posted.best_not_kept {
             ssx_assets::content::data::simid::best_not_kept(ride.big_root(), &l.launch.event, why);
         }
         let won = posted.won;
         l.save_due = true;
+        if posted.keep_ghost {
+            let best = ui.fe.as_ref().and_then(|f| f.profile.explore_scores.get(&l.launch.drop)).map(|e| e.score);
+            l.ghost_due.extend(best.map(|b| (l.launch.drop, b)));
+        }
         let summary = ui.fe.as_ref().map_or_else(String::new, |f| game_mode::summary(&f.profile));
         info!(
-            "level: results posted ({}, medal {:?} against the rows {:?}): {summary}",
+            "level: results posted ({}, medal {:?} against the rows {:?}): {summary}; Results_Process at step {}",
             if won { "won" } else { "not won" },
             posted.medal,
-            r.rivals
+            r.rivals,
+            ride.steps
         );
-        let death = r.failed;
-        ui.fe_call(|fe, env| ssx_ui::game::fe::flow::results_posted(fe, env, death));
+        ui.fe_call(ssx_ui::game::fe::flow::results_processed);
     }
 }
 
-fn results_script(commands: &mut Commands, l: &mut LevelGame, ui: &mut GameUi) {
-    for (b, device) in std::mem::take(&mut l.release) {
-        ui.input.push_from(Input::Button { button: b, down: false }, device);
+fn restart_level(
+    l: &mut LevelGame,
+    ride: &mut Ride,
+    ui: &mut GameUi,
+    own: Option<Option<ssx_assets::ghosts::GhostReplay>>,
+) {
+    ride.respawn();
+    if let Some(replay) = own {
+        match &replay {
+            Some(g) => info!(
+                "level: the restart's own ghost: {} samples over {:.2} s (score {})",
+                g.times.len(),
+                g.duration(),
+                g.header.score
+            ),
+            None => info!("level: the restart's own ghost did not load: its request has no racer in this run"),
+        }
+        if let Some(race) = ride.session.bots.as_mut() {
+            race.reload_own_ghost(replay);
+        }
     }
+    l.feed = l.feed0.clone();
+    l.feed.score_manager_feed(ui, &ride.state, &ride.session);
+    l.sim_hold = None;
+    l.ghosts = l.ghosts0.clone();
+    l.result = None;
+    l.results_posted = false;
+    l.restarts += 1;
+    let launch = l.launch.clone();
+    let name = ui.fe.as_ref().and_then(|fe| ssx_ui::game::fe::flow::range_visit_name(fe, &launch));
+    if let Some(n) = ui.fe.as_mut().and_then(|fe| ssx_ui::game::fe::flow::count_range_visit(fe, &launch)) {
+        info!("level: the restart's game simulation counts visit {n} of the range by {}", launch.rider);
+    }
+    if let Some(name) = name {
+        let key = ssx_formats::attrib::fnv1(name.as_bytes());
+        ride.session.stats.add_int_key(key, ssx_physics::stats::PERSISTENT, 1, true);
+    }
+    ui.values.set_bool(ssx_ui::game::values::id::READY, true);
+    ui.fe_call(ssx_ui::game::fe::pads::hud_ready);
+    ui.fe_call(ssx_ui::game::fe::flow::hud_ready);
+    ui.fe_call(ssx_ui::game::fe::flow::stream_ready);
+    ride.hold = false;
+    info!("level: the event starts over");
+}
+
+fn results_script(commands: &mut Commands, l: &mut LevelGame, ui: &mut GameUi) {
     while l.script.first().is_some_and(|(t, _)| *t <= l.clock) {
         match l.script.remove(0).1 {
             Step::Press(b) => {
                 info!("level: press {b:?} (script, under the round's results), UI frame {}", l.ui_frames);
-                ui.input.push_from(Input::Button { button: b, down: true }, ssx_ui::game::input::SCRIPT_DEVICE);
-                l.release.push((b, ssx_ui::game::input::SCRIPT_DEVICE));
+                ui.press(ssx_ui::game::input::SCRIPT_DEVICE, b);
             }
             Step::Shot(name) => game_mode::screenshot(commands, l.shot_dir.join(format!("{name}.png")), false),
             step => info!("level: {step:?} (script) is not taken under the round's results"),
@@ -254,9 +331,6 @@ fn pause_input(
     pads: &Query<(Entity, &Gamepad)>,
     slots: &game_mode::PadSlots,
 ) {
-    for (b, device) in std::mem::take(&mut l.release) {
-        ui.input.push_from(Input::Button { button: b, down: false }, device);
-    }
     if l.script_a_until.is_some_and(|t| l.clock >= t) {
         keys.release(KeyCode::Space);
         l.script_a_until = None;
@@ -270,12 +344,8 @@ fn pause_input(
         l.script_bumper_until = None;
     }
     let typing = ui.text_focused();
-    let pad_start = pads
-        .iter()
-        .find(|(_, p)| p.just_pressed(GamepadButton::Start))
-        .and_then(|(e, _)| slots.device(e))
-        .or((!typing && keys.just_pressed(KeyCode::Escape)).then_some(ssx_ui::game::input::KEYBOARD_DEVICE));
-    let mut start = pad_start.is_some();
+    let pad_start = pads.iter().any(|(e, p)| p.just_pressed(GamepadButton::Start) && slots.device(e).is_some());
+    let mut start = pad_start || (!typing && keys.just_pressed(KeyCode::Escape));
     let mut script_presses = Vec::new();
     while l.script.first().is_some_and(|(t, _)| *t <= l.clock) {
         match l.script.remove(0).1 {
@@ -305,6 +375,10 @@ fn pause_input(
                 start |= b == Button::Start;
                 script_presses.push(b);
             }
+            Step::Hold(b, down) => {
+                info!("level: {} {b:?} (script), UI frame {}", if down { "hold" } else { "lift" }, l.ui_frames);
+                ui.script_hold(b, down);
+            }
             Step::Shot(name) => game_mode::screenshot(commands, l.shot_dir.join(format!("{name}.png")), false),
             Step::Nav(e) => {
                 info!("level: nav event {e} (script)");
@@ -332,17 +406,35 @@ fn pause_input(
                 info!("level: {step:?} (script) at ride UI frame {}", l.ui_frames);
                 ssx_ui::game::fe::host::script_interrupt(ui, &step);
             }
+            Step::Input { id, down } => {
+                info!(
+                    "level: {} {id} (script) at ride UI frame {}",
+                    if down { "press" } else { "release" },
+                    l.ui_frames
+                );
+                l.script_inputs.push((id, down));
+            }
+            Step::PointerMove(x, y) => {
+                info!("level: pointer at ({x}, {y}) (script)");
+                ui.pointer_move(x, y);
+            }
+            Step::Click(b) => {
+                info!("level: pointer {b:?} click (script)");
+                ui.pointer_button(b, true);
+                ui.pointer_button(b, false);
+            }
+            Step::PointerHold(b, down) => {
+                info!("level: pointer {b:?} {} (script)", if down { "held" } else { "let go" });
+                ui.pointer_button(b, down);
+            }
+            Step::Wheel(n) => {
+                info!("level: pointer wheel {n} (script)");
+                ui.pointer_wheel(n);
+            }
             _ => {}
         }
     }
-    let mut presses: Vec<(Button, u8)> = game_mode::pad_presses(keys, pads, slots, &mut l.stick_dpad, false)
-        .into_iter()
-        .filter(|&(b, device)| b != Button::Start && !(typing && device == ssx_ui::game::input::KEYBOARD_DEVICE))
-        .collect();
-    if let Some(device) = pad_start {
-        presses.push((Button::Start, device));
-    }
-    presses.extend(script_presses.into_iter().map(|b| (b, ssx_ui::game::input::SCRIPT_DEVICE)));
+    let mut presses = script_presses;
     if l.autoplay {
         let popup = ui.fe.as_ref().filter(|f| f.tutorial_pause.shown && !f.tutorial_pause.hidden);
         let text = popup.and_then(|f| f.tutorial_pause.current.as_ref()).map(|p| p.message.clone());
@@ -353,16 +445,15 @@ fn pause_input(
             (true, None) => l.popup_since = Some(l.clock),
             (true, Some(since)) if l.clock - since >= AUTOPLAY_POPUP_SECONDS => {
                 info!("level: press DigitalOne (autoplay: the tutorial popup)");
-                presses.push((Button::DigitalOne, ssx_ui::game::input::SCRIPT_DEVICE));
+                presses.push(Button::DigitalOne);
                 l.popup_since = None;
                 l.popup_presses += 1;
             }
             _ => {}
         }
     }
-    for (b, device) in presses {
-        ui.input.push_from(Input::Button { button: b, down: true }, device);
-        l.release.push((b, device));
+    for b in presses {
+        ui.press(ssx_ui::game::input::SCRIPT_DEVICE, b);
     }
     ui.game_input(start && !ui.chat_held());
 }

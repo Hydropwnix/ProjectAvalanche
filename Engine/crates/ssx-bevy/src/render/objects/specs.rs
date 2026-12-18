@@ -7,13 +7,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::Face;
 use ssx_assets::content::GameContent;
 use ssx_assets::content::track_packages::{TextureChoice, TrackPackages, Usage};
+use ssx_assets::texture_slots;
 use ssx_assets::track_objects::TrackObjects;
 use ssx_content::ContentId;
 use ssx_content::material::{MaterialDef, TextureRef};
 use ssx_content::texture::Want;
 
 use super::load::parallel_map;
-use super::{ALPHA_CUTOFF, EffectKind, FOREGROUND_EFFECT, SHADOW_EFFECT};
+use super::{ALPHA_CUTOFF, EffectKind};
 use crate::render::fx_states::{self, SamplerStates};
 use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::{ForegroundExtension, ForegroundMaterial, ForegroundParams};
@@ -88,26 +89,25 @@ pub(super) struct MaterialInput<'a> {
     pub(super) tangent_sign: bool,
 }
 
-fn visible_techniques(effect: &str) -> &'static [&'static str] {
-    if effect == FOREGROUND_EFFECT { &["forward"] } else { &["prelight_gbuffer", "prelight_material", "forward"] }
-}
-
 impl MaterialFiles {
     fn new(big_root: &Path, m: &MaterialDef, problems: &mut Vec<String>) -> MaterialFiles {
         let effect = m.effect.as_str();
         let mut kind = EffectKind::of(effect);
-        if (effect == "player_apparel.fx" || effect == "player_board.fx")
+        if (effect == texture_slots::PLAYER_APPAREL_EFFECT || effect == texture_slots::PLAYER_BOARD_EFFECT)
             && m.float("glowEnable").unwrap_or(0.0) >= ALPHA_CUTOFF
         {
             kind = EffectKind::Opaque;
         }
         let shading = ObjectShading::of(effect);
-        let shadow_only = effect == SHADOW_EFFECT;
         let character_shading = CharacterShading::of(effect);
         let player = effect.starts_with("player_");
-        let techniques = if shadow_only { &["render_bc_shadowbuffer"][..] } else { visible_techniques(effect) };
+        let techniques = texture_slots::techniques(effect);
         let content = GameContent::of(big_root);
+        let slots = texture_slots::object_slots(effect);
         let mut file = |param: &str| -> Option<TexFile> {
+            if !slots.contains(&param) {
+                return None;
+            }
             let src = m.textures.get(param)?;
             let sampler = match fx_states::sampler_in(effect, techniques, &format!("{param}Sampler")) {
                 Ok(s) => s,
@@ -127,7 +127,7 @@ impl MaterialFiles {
                 }
                 TextureRef::Id(_) | TextureRef::ModelImage { .. } => {}
             }
-            let want = if param == "normalTexture" { Want::NORMAL } else { Want::PLANE };
+            let want = texture_slots::slot_want(param);
             Some(TexFile { src: src.clone(), origin: Origin::Registry, want, sampler })
         };
         let tile = |name: &str| match m.vectors.get(name).map(Vec::as_slice) {
@@ -146,8 +146,7 @@ impl MaterialFiles {
         let mut params = ObjectParams::default();
         let mut character = None;
         let (base_color, uv_scale) = if kind == EffectKind::Foreground {
-            let names = ["mask", "baseChannel", "redChannel", "greenChannel", "ambOcclusion"];
-            foreground = names.map(|p| file(&format!("{p}Texture")));
+            foreground = texture_slots::FOREGROUND_TEXTURES.map(&mut file);
             let [base, red, green, ao] = ["baseChannelTile", "redChannelTile", "greenChannelTile", "aoTile"].map(tile);
             foreground_params = ForegroundParams {
                 tiles: Vec4::new(base.x, red.x, green.x, float("snowBias", 0.0)),
@@ -223,7 +222,7 @@ impl MaterialFiles {
             }
             let has_tile = fx_states::effect(effect)
                 .is_ok_and(|fx| fx.parameters.iter().any(|p| p.name.as_deref() == Some("diffuseTile")));
-            (file("diffuseTexture"), if has_tile { tile("diffuseTile") } else { Vec2::ONE })
+            (file(texture_slots::DIFFUSE_TEXTURE), if has_tile { tile("diffuseTile") } else { Vec2::ONE })
         };
         let advanced = shading == ObjectShading::Advanced && kind != EffectKind::Foreground;
         let cull = techniques.iter().find_map(|t| fx_states::cull(effect, t).ok());
@@ -236,18 +235,18 @@ impl MaterialFiles {
             shadow_pass: ShadowPassKey::of(effect, shadow_technique),
             shadow_alpha: crate::render::shadows::shadow_alpha(effect, shadow_technique, glow_enable),
             base_color,
-            normal: file("normalTexture"),
-            specular: if kind == EffectKind::Foreground { None } else { file("specularTexture") },
-            scatter: if advanced { file("scatterNormalMap") } else { None },
-            sparkle: if advanced { file("sparkleNormalMap") } else { None },
-            ambient: if character_shading.is_some() { file("ambOcclusionTexture") } else { None },
+            normal: file(texture_slots::NORMAL_TEXTURE),
+            specular: if kind == EffectKind::Foreground { None } else { file(texture_slots::SPECULAR_TEXTURE) },
+            scatter: if advanced { file(texture_slots::SCATTER_NORMAL_MAP) } else { None },
+            sparkle: if advanced { file(texture_slots::SPARKLE_NORMAL_MAP) } else { None },
+            ambient: if character_shading.is_some() { file(texture_slots::AMB_OCCLUSION_TEXTURE) } else { None },
             character,
             foreground,
             foreground_params,
             params,
             uv_scale,
             base_colour: m.base_colour,
-            hook: request_hook(m, problems),
+            hook: request_hook(m, character_shading.is_some(), problems),
         };
         let cull = cull.unwrap_or_else(|| {
             problems.push(format!("{}: no render states for {effect:?}; back faces culled", m.name));
@@ -273,7 +272,7 @@ fn decide_textures(
     (packages, vault, beside): (&TrackPackages, &TrackObjects, Usage),
     files: &mut [MaterialFiles],
     problems: &mut Vec<String>,
-) {
+) -> Usage {
     let ids: BTreeSet<ContentId> = files
         .iter_mut()
         .flat_map(slots)
@@ -285,7 +284,7 @@ fn decide_textures(
     let content = GameContent::of(big_root);
     let pass = packages.textures(&content, vault, &ids, beside);
     if pass.outcomes.is_empty() {
-        return;
+        return pass.used;
     }
     let refused = pass.outcomes.iter().filter(|o| o.refused.is_some()).count();
     problems.push(format!(
@@ -317,6 +316,7 @@ fn decide_textures(
             }
         }
     }
+    pass.used
 }
 
 pub(super) fn prepare_materials(
@@ -324,12 +324,10 @@ pub(super) fn prepare_materials(
     materials: &[MaterialInput<'_>],
     track: Option<(&TrackPackages, &TrackObjects, Usage)>,
     problems: &mut Vec<String>,
-) -> Result<(BuiltImages, Vec<MaterialSpec>)> {
+) -> Result<(BuiltImages, Vec<MaterialSpec>, Option<Usage>)> {
     let mut files: Vec<MaterialFiles> =
         materials.iter().map(|m| MaterialFiles::new(big_root, m.def, problems)).collect();
-    if let Some(track) = track {
-        decide_textures(big_root, track, &mut files, problems);
-    }
+    let drawn = track.map(|track| decide_textures(big_root, track, &mut files, problems));
     let mut items: Vec<(TextureRef, Origin, Want)> = files
         .iter()
         .flat_map(|f| {
@@ -357,7 +355,7 @@ pub(super) fn prepare_materials(
     let mut image = |tex: Option<&TexFile>, texels: Texels| -> Option<usize> {
         let tex = tex?;
         let chain = chains.get(&(tex.src.clone(), tex.origin.clone(), tex.want))?;
-        let sampler = match tex.sampler.image_sampler() {
+        let sampler = match tex.sampler.surface_sampler() {
             Ok(s) => s,
             Err(e) => {
                 sampler_problems.push(format!("{}: {e:#}", texture_name(&tex.src)));
@@ -419,17 +417,16 @@ pub(super) fn prepare_materials(
         });
     }
     problems.extend(sampler_problems);
-    Ok((images, specs))
+    Ok((images, specs, drawn))
 }
 
 impl MaterialSpec {
     pub(super) fn standard_material(&self, images: &[Handle<Image>]) -> StandardMaterial {
         let cutout = self.kind == EffectKind::Cutout;
         StandardMaterial {
-            base_color: match (self.base_colour, self.base_color.is_some()) {
-                (Some([r, g, b, a]), _) => Color::linear_rgba(r, g, b, a),
-                (None, true) => Color::WHITE,
-                (None, false) => Color::linear_rgb(0.6, 0.6, 0.6),
+            base_color: match self.base_colour {
+                Some([r, g, b, a]) => Color::linear_rgba(r, g, b, a),
+                None => Color::WHITE,
             },
             base_color_texture: self.base_color.map(|i| images[i].clone()),
             alpha_mode: if cutout { AlphaMode::Mask(ALPHA_CUTOFF) } else { AlphaMode::Opaque },
@@ -509,7 +506,7 @@ impl MaterialSpec {
                 base,
                 red,
                 green,
-                light: light.uniform,
+                light: crate::render::lighting::game::LEVEL_LIGHT,
                 occlusion: image_or(fg.occlusion, &light.white),
                 normal: image_or(fg.normal, &light.flat_normal),
                 shadow_pass: self.shadow_pass,
@@ -525,15 +522,20 @@ pub enum MaterialHandle {
     Foreground(Handle<ForegroundMaterial>),
 }
 
-fn request_hook(m: &MaterialDef, problems: &mut Vec<String>) -> Option<u64> {
+fn request_hook(m: &MaterialDef, character: bool, problems: &mut Vec<String>) -> Option<u64> {
     use crate::render::hooks::runtime::{HookRequest, refusal, request};
+    use ssx_content::material::Family;
     let hook = m.shader.as_ref()?;
-    let why = if m.family != Some(ssx_content::material::Family::Object) {
-        format!("the objects draw the object family's hooks, not the {:?} family's", m.family)
+    let (family, drawn_by) =
+        if character { (Family::Character, "the riders") } else { (Family::Object, "the objects") };
+    let why = if m.family != Some(family) {
+        format!("{drawn_by} draw the {family:?} family's hooks, not the {:?} family's", m.family)
     } else if let Some(p) = &hook.problem {
         p.clone()
     } else if let Some(text) = hook.source.clone() {
-        let hash = request(HookRequest::object(&hook.file, text));
+        let r =
+            if character { HookRequest::character(&hook.file, text) } else { HookRequest::object(&hook.file, text) };
+        let hash = request(r);
         match refusal(hash) {
             None => return Some(hash),
             Some(why) => format!("refused: {why}"),

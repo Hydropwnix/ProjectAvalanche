@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "asset-viewer"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "bevy",
@@ -662,7 +662,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "avalanche-game"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "bevy",
@@ -670,16 +670,23 @@ dependencies = [
  "ssx-assets",
  "ssx-bevy",
  "ssx-core",
+ "ssx-winres",
 ]
 
 [[package]]
 name = "avalanche-launcher"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "ed25519-dalek",
  "eframe",
  "flate2",
+ "gilrs",
+ "image",
  "png",
+ "pulldown-cmark",
+ "rcgen",
  "rfd",
  "rustls",
  "rustls-native-certs",
@@ -692,16 +699,22 @@ dependencies = [
  "ssx-core",
  "ssx-files",
  "ssx-formats",
+ "ssx-install",
+ "ssx-modindex",
+ "ssx-update",
+ "ssx-winres",
  "tar",
  "toml",
  "trash",
  "ureq",
+ "url",
+ "wgpu",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "avalanche-master"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "bytes",
  "clap",
@@ -727,8 +740,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "avalanche-publish"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "blake2",
+ "clap",
+ "ed25519-dalek",
+ "qbsdiff",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssx-assets",
+ "ssx-core",
+ "ssx-files",
+ "ssx-net-proto",
+ "ssx-update",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
 name = "avalanche-server"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "avalanche-master",
@@ -765,6 +799,7 @@ dependencies = [
  "ssx-physics",
  "ssx-rules",
  "ssx-script",
+ "ssx-winres",
  "subtle",
  "thiserror 2.0.21",
  "tokio",
@@ -904,6 +939,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8bd0e4ea5ec677698955f9f285221eab78606d8c27b57b889def199c16ce36e6"
 dependencies = [
  "bevy_internal",
+ "tracing",
 ]
 
 [[package]]
@@ -1015,6 +1051,7 @@ dependencies = [
  "downcast-rs 2.0.2",
  "log",
  "thiserror 2.0.21",
+ "tracing",
  "variadics_please",
  "wasm-bindgen",
  "web-sys",
@@ -1285,10 +1322,12 @@ dependencies = [
  "indexmap",
  "log",
  "nonmax",
+ "rand 0.10.3",
  "serde",
  "slotmap",
  "smallvec",
  "thiserror 2.0.21",
+ "tracing",
  "variadics_please",
 ]
 
@@ -1714,6 +1753,8 @@ dependencies = [
  "bevy_platform",
  "bevy_utils",
  "tracing",
+ "tracing-chrome",
+ "tracing-error",
  "tracing-log",
  "tracing-oslog",
  "tracing-subscriber",
@@ -2033,6 +2074,7 @@ dependencies = [
  "js-sys",
  "nonmax",
  "offset-allocator",
+ "profiling",
  "send_wrapper",
  "smallvec",
  "static_assertions",
@@ -2314,6 +2356,7 @@ dependencies = [
  "derive_more",
  "serde",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -2708,6 +2751,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bzip2"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
+dependencies = [
+ "libbz2-rs-sys",
+]
+
+[[package]]
 name = "calloop"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2815,6 +2867,16 @@ dependencies = [
  "jobserver",
  "libc",
  "shlex",
+]
+
+[[package]]
+name = "cdivsufsort"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edefce019197609da416762da75bb000bbd2224b2d89a7e722c2296cbff79b8c"
+dependencies = [
+ "cc",
+ "sacabase",
 ]
 
 [[package]]
@@ -3012,8 +3074,6 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
- "serde",
- "termcolor",
  "unicode-width",
 ]
 
@@ -3709,7 +3769,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "pollster 1.0.1",
+ "pollster",
  "profiling",
  "raw-window-handle",
  "static_assertions",
@@ -3778,6 +3838,7 @@ dependencies = [
  "raw-window-handle",
  "smithay-clipboard",
  "web-time",
+ "webbrowser",
  "winit",
 ]
 
@@ -4356,8 +4417,6 @@ dependencies = [
 [[package]]
 name = "gilrs-core"
 version = "0.6.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc7f0ce6237abcc0523f2a5502b1e3fe5802daaae47ac14e166fe49551301ea9"
 dependencies = [
  "inotify",
  "js-sys",
@@ -5019,10 +5078,21 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "tiff",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -5417,6 +5487,12 @@ checksum = "409851a618475d2d5796377cad353802345cba92c867d9fbcde9cf4eac4e14df"
 dependencies = [
  "lexical-util",
 ]
+
+[[package]]
+name = "libbz2-rs-sys"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d7ec35daa100c021d93d843dffb47767f7a042751403fccb254424fb4ba9252"
 
 [[package]]
 name = "libc"
@@ -6037,8 +6113,6 @@ dependencies = [
 [[package]]
 name = "lightyear_sync"
 version = "0.31.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82eceb35d8eace3b1808e19e27582ed3b669964a335df4abf7723bfe922403e8"
 dependencies = [
  "bevy_app",
  "bevy_derive",
@@ -6775,6 +6849,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
+ "objc2-uniform-type-identifiers 0.3.2",
 ]
 
 [[package]]
@@ -7055,7 +7130,7 @@ dependencies = [
  "objc2-link-presentation",
  "objc2-quartz-core 0.2.2",
  "objc2-symbols",
- "objc2-uniform-type-identifiers",
+ "objc2-uniform-type-identifiers 0.2.2",
  "objc2-user-notifications",
 ]
 
@@ -7080,6 +7155,16 @@ dependencies = [
  "block2 0.5.1",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "objc2-uniform-type-identifiers"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7902ac02859fc1f7045f8b598c63f1ae0cc7efeaa06a9bc9f3d9a3c955974fa4"
+dependencies = [
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -7598,12 +7683,6 @@ dependencies = [
 
 [[package]]
 name = "pollster"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
-
-[[package]]
-name = "pollster"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc6355899e1c9462875b6757c79f3caa011a1fdae12bbb1a2e72dd1f234f8336"
@@ -7742,6 +7821,31 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+dependencies = [
+ "profiling-procmacros",
+ "tracing",
+]
+
+[[package]]
+name = "profiling-procmacros"
+version = "1.0.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4488a4a36b9a4ba6b9334a32a39971f77c1436ec82c38707bce707699cc3bbcb"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "278e9268c93b9e498a2da46c34d90ba93a3255eb99009646398f34bc73ab36eb"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "unicase",
+]
 
 [[package]]
 name = "pulp"
@@ -7771,6 +7875,18 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qbsdiff"
+version = "1.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdc7f24528be166f08f2c7becaca5618865499b6ded2565d5afcd795cc0d7596"
+dependencies = [
+ "byteorder",
+ "bzip2",
+ "rayon",
+ "suffix_array",
+]
 
 [[package]]
 name = "quanta"
@@ -8186,9 +8302,9 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rfd"
-version = "0.17.2"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20dafead71c16a34e1ff357ddefc8afc11e7d51d6d2b9fbd07eaa48e3e540220"
+checksum = "c4b9d4857b10297ffb0f64cae711e983a7aeaee561848d56d429d3858bd8ed93"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -8199,8 +8315,9 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-uniform-type-identifiers 0.3.2",
  "percent-encoding",
- "pollster 0.4.0",
+ "pollster",
  "raw-window-handle",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -8402,6 +8519,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
 dependencies = [
  "twox-hash",
+]
+
+[[package]]
+name = "sacabase"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9883fc3d6ce3d78bb54d908602f8bc1f7b5f983afe601dabe083009d86267a84"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]
@@ -8906,11 +9032,15 @@ dependencies = [
 
 [[package]]
 name = "ssx-assets"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "blake3",
+ "cap-fs-ext",
+ "cap-std",
+ "clap",
  "glam",
+ "libc",
  "memmap2",
  "png",
  "serde",
@@ -8922,24 +9052,31 @@ dependencies = [
  "ssx-lua",
  "ssx-movie",
  "ssx-rules",
+ "ssx-winres",
  "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "ssx-bevy"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "bevy",
+ "chrono",
  "clap",
  "cpal",
  "half",
+ "libc",
  "naga",
+ "png",
+ "rfd",
  "serde",
  "serde_json",
  "ssx-assets",
  "ssx-content",
  "ssx-core",
+ "ssx-discord",
  "ssx-files",
  "ssx-formats",
  "ssx-gameplay",
@@ -8951,15 +9088,18 @@ dependencies = [
  "ssx-physics",
  "ssx-script",
  "ssx-ui",
+ "ssx-winres",
+ "toml",
  "wesl",
  "wgpu",
  "wgpu-naga-bridge",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
 [[package]]
 name = "ssx-content"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "bcdec_rs",
  "bevy_mikktspace",
@@ -8992,27 +9132,40 @@ dependencies = [
 
 [[package]]
 name = "ssx-core"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
+name = "ssx-discord"
+version = "0.5.0-dev"
+dependencies = [
+ "libc",
+ "serde_json",
+ "ssx-core",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ssx-files"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
  "libc",
  "libtest-mimic",
+ "serde_json",
  "ssx-core",
+ "toml",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "ssx-formats"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "aes",
  "flate2",
@@ -9022,21 +9175,45 @@ dependencies = [
 
 [[package]]
 name = "ssx-gameplay"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "glam",
+ "ssx-core",
  "ssx-formats",
  "ssx-net-proto",
  "ssx-rules",
 ]
 
 [[package]]
+name = "ssx-install"
+version = "0.5.0-dev"
+dependencies = [
+ "libc",
+ "serde_json",
+ "ssx-core",
+ "ssx-files",
+ "ssx-update",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ssx-lua"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
+
+[[package]]
+name = "ssx-modindex"
+version = "0.5.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "serde_json",
+ "ssx-core",
+ "url",
+]
 
 [[package]]
 name = "ssx-movie"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "libc",
  "libtest-mimic",
@@ -9044,13 +9221,14 @@ dependencies = [
  "seccompiler",
  "ssx-content",
  "ssx-core",
+ "ssx-winres",
  "symphonia",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "ssx-net"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -9074,7 +9252,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-join"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "avalanche-master",
  "rcgen",
@@ -9083,6 +9261,7 @@ dependencies = [
  "serde",
  "serde_json",
  "socket2",
+ "ssx-assets",
  "ssx-content",
  "ssx-core",
  "ssx-files",
@@ -9095,7 +9274,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-lan"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -9103,7 +9282,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-ops"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "serde",
  "ssx-core",
@@ -9115,7 +9294,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-portmap"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "getrandom 0.3.4",
  "quick-xml",
@@ -9126,7 +9305,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-net-proto"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "crypto_box",
  "ed25519-dalek",
@@ -9146,20 +9325,24 @@ dependencies = [
 
 [[package]]
 name = "ssx-physics"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "glam",
  "ssx-assets",
  "ssx-content",
+ "ssx-core",
  "ssx-formats",
+ "ssx-gameplay",
  "ssx-lua",
+ "ssx-net-proto",
  "ssx-rules",
+ "ssx-winres",
 ]
 
 [[package]]
 name = "ssx-rules"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "glam",
@@ -9170,7 +9353,7 @@ dependencies = [
 
 [[package]]
 name = "ssx-script"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "blake3",
  "cap-fs-ext",
@@ -9181,18 +9364,20 @@ dependencies = [
  "ssx-core",
  "ssx-files",
  "ssx-net-proto",
+ "ssx-winres",
  "thiserror 2.0.21",
  "toml",
 ]
 
 [[package]]
 name = "ssx-ui"
-version = "0.3.3-dev"
+version = "0.5.0-dev"
 dependencies = [
  "anyhow",
  "harfrust",
  "icu_properties",
  "icu_segmenter",
+ "png",
  "serde_json",
  "ssx-assets",
  "ssx-content",
@@ -9204,6 +9389,32 @@ dependencies = [
  "ssx-net-proto",
  "ssx-physics",
  "zeroize",
+]
+
+[[package]]
+name = "ssx-update"
+version = "0.5.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "blake2",
+ "bzip2",
+ "ed25519-dalek",
+ "qbsdiff",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssx-core",
+ "ssx-files",
+ "url",
+]
+
+[[package]]
+name = "ssx-winres"
+version = "0.5.0-dev"
+dependencies = [
+ "ssx-core",
+ "winresource",
 ]
 
 [[package]]
@@ -9286,6 +9497,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "suffix_array"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "907d9ca9637a22e3a7d7c7818f6105a7898857359e187ad3325d986684b9ec3f"
+dependencies = [
+ "cdivsufsort",
+]
+
+[[package]]
 name = "swash"
 version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9304,9 +9524,12 @@ checksum = "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
 dependencies = [
  "lazy_static",
  "symphonia-bundle-flac",
+ "symphonia-bundle-mp3",
+ "symphonia-codec-aac",
  "symphonia-codec-pcm",
  "symphonia-codec-vorbis",
  "symphonia-core",
+ "symphonia-format-isomp4",
  "symphonia-format-ogg",
  "symphonia-format-riff",
  "symphonia-metadata",
@@ -9322,6 +9545,29 @@ dependencies = [
  "symphonia-common",
  "symphonia-core",
  "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-bundle-mp3"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98ea5ffc8716bff677dfb3b01b420c7b758de901a72b8c330bf2040ab74b4add"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-aac"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5bf8e39552d34a3c4c98333370e62f48c92456d2e814f273b5c3ad7c4a5f45c"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-common",
+ "symphonia-core",
 ]
 
 [[package]]
@@ -9368,6 +9614,18 @@ dependencies = [
  "log",
  "num-complex",
  "smallvec",
+]
+
+[[package]]
+name = "symphonia-format-isomp4"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e681a70e1870d34e02abf1dbc51e4267c3f1827801474e8870be8c689fc4dc3"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+ "symphonia-metadata",
 ]
 
 [[package]]
@@ -9507,15 +9765,6 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
-]
-
-[[package]]
-name = "termcolor"
-version = "1.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
-dependencies = [
- "winapi-util",
 ]
 
 [[package]]
@@ -9847,6 +10096,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-chrome"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf0a738ed5d6450a9fb96e86a23ad808de2b727fd1394585da5cdd6788ffe724"
+dependencies = [
+ "serde_json",
+ "tracing-core",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "tracing-core"
 version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9854,6 +10114,16 @@ checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
  "valuable",
+]
+
+[[package]]
+name = "tracing-error"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b1581020d7a273442f5b45074a6a57d5757ad0a47dac0e9f0bd57b81936f3db"
+dependencies = [
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -9999,6 +10269,12 @@ name = "typewit"
 version = "1.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
+
+[[package]]
+name = "unicase"
+version = "2.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142"
 
 [[package]]
 name = "unicode-general-category"
@@ -10502,6 +10778,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "webbrowser"
+version = "1.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe8d20d0214027baf11b8b0cc307c1da7657d8f4db9aa956f7de27a6fb1acbd5"
+dependencies = [
+ "jni 0.22.4",
+ "log",
+ "ndk-context",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "url",
+ "web-sys",
+]
+
+[[package]]
 name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10549,9 +10841,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu"
-version = "30.0.1"
+version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "527ccdf43dd5b2e8676eed9984ce00e2bbb0a1b85b70c1969dcb6cd2eb55ab9e"
+checksum = "146fc3d654250e6207921a66c87534c621bc886c70df83dcf466c1d66813810e"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.2",
@@ -10562,8 +10854,6 @@ dependencies = [
  "hashbrown 0.17.1",
  "js-sys",
  "log",
- "naga",
- "parking_lot",
  "portable-atomic",
  "profiling",
  "raw-window-handle",
@@ -10579,9 +10869,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core"
-version = "30.0.1"
+version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14c018fce9b6270aa203c2fdd56f3cce996713534bd757e4ea58c8560b121f14"
+checksum = "ad661da2ee99f208c30090b585284b2ab5b8bf2358ddf2d2215592808ec62f1a"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -10604,7 +10894,6 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.21",
  "wgpu-core-deps-apple",
- "wgpu-core-deps-emscripten",
  "wgpu-core-deps-wasm",
  "wgpu-core-deps-windows-linux-android",
  "wgpu-hal",
@@ -10617,15 +10906,6 @@ name = "wgpu-core-deps-apple"
 version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "061f3d319a40d39d00b1ecc2c33b89fe21d4e6fe01859df3500a3a8ecccd6b68"
-dependencies = [
- "wgpu-hal",
-]
-
-[[package]]
-name = "wgpu-core-deps-emscripten"
-version = "30.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d98b86cf4abf524a902dd35f18ca6a3f08fc2ae9847c8f10b48e30491b1f0b86"
 dependencies = [
  "wgpu-hal",
 ]
@@ -10650,9 +10930,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu-hal"
-version = "30.0.1"
+version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58"
+checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -11202,6 +11482,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "version_check",
+]
+
+[[package]]
 name = "winx"
 version = "0.36.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11615,6 +11904,34 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "8.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.0+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zune-core"

@@ -31,16 +31,19 @@ pub fn batches(
     big_root: &Path,
     scene_scripts: &[String],
 ) -> Result<(ssx_lua::game::scene::Schemas, ssx_lua::game::scene::Scene)> {
+    use crate::content::script_overrides::{common_script, run_scripts};
     use ssx_lua::game::Binder;
-    use ssx_lua::game::graph::run_batch;
     use ssx_lua::game::scene::{Scene, Schemas};
-    let read = |n: &str| read_script(big_root, n).map(|t| (n.to_string(), t.into_bytes()));
-    let schemas = Schemas::from_graph(&run_batch(Binder::Schemas, &[read(SCHEMAS_SCRIPT)?], None));
+    let read = |n: &str| {
+        read_script(big_root, n)
+            .map(|t| common_script(big_root, true, &format!("scripts/{n}"), n, std::sync::Arc::from(t.into_bytes())))
+    };
+    let schemas = Schemas::from_graph(&run_scripts(Binder::Schemas, &[read(SCHEMAS_SCRIPT)?]));
     let mut batch = vec![read(SCENE_SCRIPT)?];
     for s in scene_scripts {
         batch.push(read(s)?);
     }
-    let scene = Scene::from_graph(&run_batch(Binder::Scene, &batch, None));
+    let scene = Scene::from_graph(&run_scripts(Binder::Scene, &batch));
     for (name, error) in schemas.scripts.iter().chain(&scene.scripts) {
         if let Some(e) = error {
             bail!("{name}: {e}");
@@ -149,7 +152,7 @@ pub fn load(big_root: &Path, track: &str, avalanche_scripts: &[String]) -> Resul
     load_bound(big_root, track, avalanche_scripts, &[2, 3])
 }
 
-fn entity_model(db: &Db<'_>, schema: &str, object: &str) -> Result<EntityModel> {
+fn entity_model(db: &Db, schema: &str, object: &str) -> Result<EntityModel> {
     let key = fnv1(object);
     let models = db.field(CLASS_GAMEOBJECT, key, FIELD_MODELS)?.with_context(|| format!("{object}: no models"))?;
     let model = refs(&models.data).into_iter().find(|r| r.collection != 0).context("no LOD-0 model")?;

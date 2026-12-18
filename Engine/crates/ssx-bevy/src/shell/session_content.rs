@@ -35,15 +35,27 @@ pub struct MountSlot {
     slot: Arc<Mutex<Slot>>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SwitchedOff {
+    pub serial: u64,
+    pub mods: Vec<(String, Vec<ssx_content::ContentId>)>,
+    pub view_scripts: Vec<String>,
+}
+
 impl MountSlot {
     pub fn checker(&self, data: std::path::PathBuf) -> ContentCheck {
         let (content, slot) = (self.content.clone(), self.slot.clone());
         Box::new(move |f: &Fetched| check(&content, &data, &slot, f))
     }
 
-    pub fn switched_off(&self) -> (u64, Vec<(String, Vec<ssx_content::ContentId>)>) {
+    pub fn switched_off(&self) -> SwitchedOff {
         let s = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
-        (s.serial, s.mount.as_ref().map(|m| m.switched_off.clone()).unwrap_or_default())
+        let m = s.mount.as_ref();
+        SwitchedOff {
+            serial: s.serial,
+            mods: m.map(|m| m.switched_off.clone()).unwrap_or_default(),
+            view_scripts: m.map(|m| m.view_scripts.clone()).unwrap_or_default(),
+        }
     }
 
     pub fn serial(&self) -> u64 {
@@ -114,6 +126,8 @@ pub fn incomplete_text(state: &State, text: &mut dyn FnMut(&str, &[&str]) -> Str
         State::NoIndex => ("TXT_AVA_DATA_NO_INDEX", REPAIR),
         State::IndexDamaged(_) => ("TXT_AVA_DATA_INDEX_DAMAGED", REPAIR),
         State::MarkerDamaged(_) => ("TXT_AVA_DATA_MARKER_DAMAGED", REPAIR),
+        State::Newer(_) => ("TXT_AVA_DATA_NEWER", "TXT_AVA_DATA_TODO_NEWER"),
+        State::FilesDamaged(_) => ("TXT_AVA_DATA_FILES_DAMAGED", REPAIR),
     };
     let (what, todo) = (text(what, &[]), text(todo, &[]));
     text("TXT_AVA_JOIN_DATA_INCOMPLETE", &[&what, &todo])
@@ -149,13 +163,20 @@ fn check(
         match ids.is_empty() {
             true => info!("content: the server's policy switches the client mod {} off", shown(name)),
             false => info!(
-                "content: the server's policy switches off {} simulation ids of the client mod {} ({}{})",
+                "content: the server's policy switches off {} simulation and view ids of the client mod {} ({}{})",
                 ids.len(),
                 shown(name),
                 ids.iter().take(4).map(ToString::to_string).collect::<Vec<_>>().join(", "),
                 if ids.len() > 4 { ", …" } else { "" }
             ),
         }
+    }
+    for name in &mount.view_scripts {
+        info!(
+            "content: the server's policy takes what the client mod {}'s scripts could show of the course (their \
+             lights, effects, models and markers, the ground's height, riders the game does not show)",
+            shown(name)
+        );
     }
     let id = match f.manifest.levels.is_empty() {
         true => Ok(None),
@@ -247,7 +268,7 @@ pub fn follow_mount(
     root: Option<Res<SessionRoot>>,
     held: Option<Res<SessionContent>>,
     mut game: Option<ResMut<crate::shell::game_mode::GameUiRes>>,
-    scene: Option<ResMut<crate::ui::UiScene>>,
+    mut scene: Option<ResMut<crate::ui::UiScene>>,
 ) {
     let Some(root) = root else { return };
     let content = GameContent::of(&root.0);
@@ -268,9 +289,9 @@ pub fn follow_mount(
             Err(e) => warn!("session: the riders' records not read again: {e:#}"),
         }
     }
-    let Some(mut scene) = scene else { return };
+    let Some(scene) = scene.as_deref_mut().and_then(crate::ui::UiScene::state) else { return };
     if changed(&[Kind::Font]) {
-        let n = crate::render::reload::ui_content::apply_fonts(&mut scene, game.as_deref_mut().map(|g| &mut g.0));
+        let n = crate::render::reload::ui_content::apply_fonts(scene, game.as_deref_mut().map(|g| &mut g.0));
         info!("session: the fonts converted again, {n} text fields laid out anew");
     }
     if (riders || changed(&[Kind::String]))
@@ -283,12 +304,46 @@ pub fn follow_mount(
     }
 }
 
+// PORT(choice): a network session leaves the player's tuner pack (a level-15 save's chunk 7 or `--tuner`: 150
+// `ui_drop`s, 25 `ge_drop`s and `equipment/info`'s 15-level table) out of everything it reads, so every peer rides what
+// the dedicated server validates: the server loads no tuner, and a tuner client launched the tuner's `ge_drop`
+// 0xA524FAFF for `exp_himwest_everest_drop_1_trick` where the server checks the disc's 0x5C63C9A0 (its `Ready` 2.581 m
+// from the hand-over, invalidated at execution 39 every round); the four moved himwest events, 25 drops' lighting and
+// the level table differ. The console had no live sessions; online, every signed-in player had the tuner EA's service
+// sent (message 0xEB75AC33 `updates\updates`, 0x824B5160), which the port cannot hand out.
+pub fn hold_tuner_for_session(
+    mut was: Local<bool>,
+    live: Option<Res<LiveSession>>,
+    root: Option<Res<SessionRoot>>,
+    mut game: Option<ResMut<crate::shell::game_mode::GameUiRes>>,
+) {
+    let session = live.is_some();
+    if std::mem::replace(&mut *was, session) == session {
+        return;
+    }
+    ssx_assets::data_roots::hold_tuner(session);
+    ssx_assets::career::switches::hold(session);
+    let Some(tuner) = ssx_assets::data_roots::player_tuner() else { return };
+    info!(
+        "session: the player's tuner pack ({}) {}",
+        tuner.source,
+        if session { "is left out while the session lasts" } else { "is back" }
+    );
+    if let (Some(root), Some(fe)) = (root, game.as_mut().and_then(|g| g.fe.as_mut())) {
+        match fe.reload_riders(&root.0) {
+            Ok(()) => info!("session: the career's records read again ({} events)", fe.career.events.len()),
+            Err(e) => warn!("session: the career's records not read again: {e:#}"),
+        }
+    }
+}
+
 pub struct SessionContentPlugin;
 
 impl Plugin for SessionContentPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<super::session_follow::Follow>();
         app.add_systems(Last, end_with_session).add_systems(Update, follow_mount);
+        app.add_systems(Update, hold_tuner_for_session.before(follow_mount));
         app.add_systems(Update, note_data_folder.run_if(resource_added::<SessionRoot>));
         app.add_systems(Update, super::session_follow::follow_changes.before(follow_mount));
     }
@@ -309,6 +364,8 @@ mod tests {
             (State::NoMovies, "TXT_AVA_DATA_NO_MOVIES", "TXT_AVA_DATA_TODO_REPAIR"),
             (State::IndexDamaged("line 3".into()), "TXT_AVA_DATA_INDEX_DAMAGED", "TXT_AVA_DATA_TODO_REPAIR"),
             (State::MarkerDamaged("not JSON".into()), "TXT_AVA_DATA_MARKER_DAMAGED", "TXT_AVA_DATA_TODO_REPAIR"),
+            (State::FilesDamaged("1 file: 1 missing".into()), "TXT_AVA_DATA_FILES_DAMAGED", "TXT_AVA_DATA_TODO_REPAIR"),
+            (State::Newer(3), "TXT_AVA_DATA_NEWER", "TXT_AVA_DATA_TODO_NEWER"),
             (State::Unfinished, "TXT_AVA_DATA_UNFINISHED", "TXT_AVA_DATA_TODO_SETUP"),
             (State::Missing, "TXT_AVA_DATA_MISSING", "TXT_AVA_DATA_TODO_SETUP"),
         ];
@@ -396,7 +453,8 @@ mod tests {
             assert!(live_content(&f, "../../escape", &dir, true).is_err(), "a key that is not one names no folder");
         }
         assert!(slot.serial() > 0, "a mount kept has its serial");
-        assert_eq!(slot.switched_off(), (slot.serial(), Vec::new()), "no client mod mounted");
+        let off = slot.switched_off();
+        assert_eq!(off, SwitchedOff { serial: slot.serial(), ..Default::default() }, "no client mod mounted");
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(SessionContentPlugin);
         let held = SessionContent {
@@ -491,5 +549,47 @@ mod tests {
         assert_eq!(to_follow(Some(4), true, 4, true), Follow::Nothing);
         assert_eq!(to_follow(Some(4), true, 6, true), Follow::Since(4), "a restarted resource");
         assert_eq!(to_follow(Some(6), true, 7, false), Follow::Everything, "the session's end");
+    }
+
+    #[test]
+    fn a_session_rides_without_the_players_tuner() {
+        use ssx_assets::data_roots::{TunerVault, set_tuner};
+        use ssx_formats::attrib::fixtures::{ui_drop_schema_pair, ui_drops_pair};
+        use ssx_formats::attrib::fnv1;
+
+        let write_pair = |dir: &Path, stem: &str, (vlt, bin): (Vec<u8>, Vec<u8>)| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(format!("{stem}.vlt")), vlt).unwrap();
+            std::fs::write(dir.join(format!("{stem}.bin")), bin).unwrap();
+        };
+        let dir = std::env::temp_dir().join(format!("ssx-session-tuner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let big = dir.join("big");
+        let disc = big.join("bootcache/data/xenon/attribdb");
+        write_pair(&disc, "attribdb_schema", ui_drop_schema_pair());
+        let (a, b) = ("session_tuner_a", "session_tuner_b");
+        write_pair(&disc, "attribdb", ui_drops_pair(&[(a, None, Some(0x1111)), (b, None, Some(0x2222))]));
+        write_pair(&disc, "ge_attribdb", ui_drops_pair(&[]));
+        let (vlt, bin) = ui_drops_pair(&[(b, None, Some(0x6666))]);
+        set_tuner(Some(TunerVault { vlt: Arc::from(vlt), bin: Arc::from(bin), version: 4, source: "test".into() }));
+        let drops = || {
+            let events = ssx_physics::event::load_events(&big).expect("the ride's events load");
+            [a, b].map(|n| events.iter().find(|e| e.key == fnv1(n.as_bytes())).map(|e| e.drop_key))
+        };
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(SessionContentPlugin);
+        app.update();
+        assert_eq!(drops(), [Some(0x1111), Some(0x6666)], "single player: the tuner's `ge_drop`");
+        app.insert_resource(LiveSession::default());
+        app.update();
+        let in_session = drops();
+        app.world_mut().remove_resource::<LiveSession>();
+        app.update();
+        let after = drops();
+        set_tuner(None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(in_session, [Some(0x1111), Some(0x2222)], "the session: the disc's `ge_drop`, the server's");
+        assert_eq!(after, [Some(0x1111), Some(0x6666)], "the session's end: the tuner's again");
     }
 }

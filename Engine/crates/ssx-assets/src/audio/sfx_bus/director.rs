@@ -17,7 +17,10 @@ pub struct SnapshotInputs {
     pub deadly_descent: bool,
     pub kind: i32,
     pub front_end: bool,
-    pub tricky_song: bool,
+    pub wingsuit_audio: bool,
+    pub script_song: bool,
+    pub tricky_clip: bool,
+    pub presentation: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -27,10 +30,14 @@ pub struct SnapshotDirector {
 }
 
 impl SnapshotDirector {
-    pub fn frame(&mut self, g: &mut Graph, s: &SnapshotInputs) {
+    pub fn frame(&mut self, g: &mut Graph, s: &SnapshotInputs, tuning: &crate::sfx_game::AudioTuning) {
+        self.select(&mut g.selectors, s, tuning);
+    }
+
+    fn select(&mut self, selectors: &mut [Selector; 5], s: &SnapshotInputs, tuning: &crate::sfx_game::AudioTuning) {
         let bit = |b: u32| s.flags >> b & 1 != 0;
         let on = |c: bool| u8::from(c);
-        let [_, layer1, layer2, reverb, _] = &mut g.selectors;
+        let [_, layer1, layer2, reverb, _] = selectors;
         let room = if !s.reverb {
             0
         } else if bit(17) {
@@ -47,6 +54,8 @@ impl SnapshotDirector {
                 layer1.set(k, on(!nis && s.mode == m));
                 layer2.set(k, on(!nis && s.mode == m));
             }
+            layer1.set(6, on(s.presentation == crate::sfx::presentation::GROUND));
+            layer1.set(7, on(s.presentation == crate::sfx::presentation::SKYDROP));
         }
         layer1.set(4, on(s.deadly_descent));
         if nis {
@@ -71,24 +80,23 @@ impl SnapshotDirector {
         } else if s.nis == 2 {
             layer2.set(25, 1);
         }
-        let td = if layer2.is_set(15) { crate::sfx_game::tuning::TD_STOP } else { crate::sfx_game::tuning::TD_START };
+        let (_, td_start, td_stop) = tuning.time_dilation();
+        let td = if layer2.is_set(15) { td_stop } else { td_start };
         layer2.set(15, on(bit(7) && s.time_dilation < td));
         layer2.set(4, on((bit(0) && bit(14)) || bit(21)));
         layer2.set(5, on(bit(5)));
-        // Super Tricky (bit 18) holds the Tricky mixes (music pulled under the "It's Tricky" song) for its whole
-        // length, as the game does (0x830EB7D8 keeps Tricky_State 2). A mod's script song has no Tricky remix, so
-        // once "It's Tricky" is over, the rest of Super Tricky mixes as Awesome and the mod's song comes back (a port
-        // behaviour; the game ships no mod songs).
-        let tricky = bit(18) && s.tricky_song;
-        let awesome = bit(4) || bit(18);
-        layer2.set(6, on(awesome));
-        layer2.set(7, on(bit(5) && awesome));
+        layer2.set(6, on(bit(4)));
+        layer2.set(7, on(bit(5) && bit(4)));
+        // PORT(choice): for music mods — with a client script's song the Super Tricky mixes (8 / 9, the music pulled
+        // under "It's Tricky") hold only while the clip plays, so the mod's song comes back for the rest of Super
+        // Tricky (PR #53); the game's 0x830AA320 sets them from bit 18 for its whole length and ships no script songs
+        // (the mod music contract).
+        let tricky = bit(18) && (!s.script_song || s.tricky_clip);
         layer2.set(8, on(tricky));
         layer2.set(9, on(tricky && bit(5)));
-        layer2.set(11, on(bit(3)));
-        use crate::sfx_game::tuning;
+        layer2.set(11, on(bit(3) && s.wingsuit_audio));
         if bit(28) {
-            self.landing = (tuning::BIG_LANDING_HOLD * 30.0) as i32;
+            self.landing = (tuning.big_landing_hold() * 30.0) as i32;
         } else if layer2.is_set(21) && self.landing > 0 {
             self.landing -= 1;
         } else {
@@ -97,19 +105,44 @@ impl SnapshotDirector {
         layer2.set(21, on(self.landing > 0));
         let mut big_air = false;
         let (ms_in_air, ms_to_land) = s.big_air_times.unwrap_or((-1, -1));
-        if !bit(19) && !s.rewinding {
-            if ms_in_air > tuning::BIG_AIR_SNAP_MIN_AIR && ms_to_land > tuning::BIG_AIR_SNAP_START {
+        if !bit(19) && !s.rewinding && s.presentation != crate::sfx::presentation::SKYDROP {
+            let (start, stop, min_air) = tuning.big_air_snap();
+            if ms_in_air > min_air && ms_to_land > start {
                 (big_air, self.big_air) = (true, true);
             }
             if self.big_air {
-                big_air = !(ms_to_land < tuning::BIG_AIR_SNAP_STOP || bit(0));
+                big_air = !(ms_to_land < stop || bit(0));
                 self.big_air = big_air;
             }
         }
         layer2.set(10, on(big_air));
-        for (k, m) in [16, 17, 18].into_iter().zip(tuning::AVALANCHE_SNAP_MASS) {
-            layer2.set(k, on(s.avalanche_distance < tuning::AVALANCHE_SNAP_DISTANCE && s.avalanche_mass > m));
+        let near = tuning.avalanche_snap_distance();
+        for (k, m) in [16, 17, 18].into_iter().zip(tuning.avalanche_snap_mass()) {
+            layer2.set(k, on(s.avalanche_distance < near && s.avalanche_mass > m));
         }
         layer2.set(22, on(s.rewinding));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sfx::presentation::{GROUND, SKYDROP};
+    use crate::sfx_game::AudioTuning;
+
+    #[test]
+    fn the_presentation_type_selects_the_tutorial_snapshots_and_holds_big_air() {
+        let tuning = AudioTuning::from_words(&[(0x3C, 7000), (0x40, 500), (0x44, 1000)], [0; 3]);
+        let air = Some((1001, 7001));
+        for (presentation, tutorial, sky, big_air) in
+            [(0, false, false, true), (GROUND, true, false, true), (SKYDROP, false, true, false)]
+        {
+            let mut sel = snapshot_selectors();
+            let s = SnapshotInputs { mode: 3, big_air_times: air, presentation, ..Default::default() };
+            SnapshotDirector::default().select(&mut sel, &s, &tuning);
+            assert_eq!(sel[1].is_set(6), tutorial, "Tutorial at {presentation}");
+            assert_eq!(sel[1].is_set(7), sky, "Tutorial_Sky at {presentation}");
+            assert_eq!(sel[2].is_set(10), big_air, "Big_Air at {presentation}");
+        }
     }
 }

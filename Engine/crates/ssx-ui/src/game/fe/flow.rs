@@ -1,4 +1,5 @@
 use ssx_assets::career::new_game::{FlowAction, FrontEnd as FlowState, NEW_GAME_DONE};
+use ssx_assets::career::profile::DropState;
 
 use super::{FeEnv, FrontEnd, Launch, MovieRequest, screens};
 
@@ -8,7 +9,11 @@ pub struct NewGameHost {
 }
 
 pub fn signed_in(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
-    // TODO(guess): a port choice — the gamertag (`USER_gamertag`, UI 0x22B; in the port this sign-in and a confirmed player name are its only writers) and picture come from Xbox Live; the port's sign-in writes the player name (the launcher's `settings.json` `player_name`, else `Player`), which the Options and the name prompt write again when it changes; settle: none (no Live in the port).
+    // PORT(choice): the port's sign-in writes the player name — the profile's (the launcher's profiles; without a
+    // profile, `--save FILE` alone, `settings.json`'s `player_name`), else `Player` —, which the Options and the name
+    // prompt write again when they rename it (in the port this sign-in and a confirmed player name are the only writers
+    // of `USER_gamertag`, UI 0x22B); the game's gamertag and picture are the dashboard profile's (`XamUserGetName` at
+    // 0x82413128, the picture by 0x823BD358).
     env.values.set_str(0x22B, super::ava::profile_name(fe));
     env.values.set_bool(0x22D, false);
     env.values.set_bool(0x22E, false);
@@ -19,11 +24,16 @@ pub fn signed_in(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
     profile_into_sign_in(fe, env);
     fe.note(format!("Profile_OnSignIn (controller {device}): Explore drops unlocked"));
     super::pads::sign_in(fe, device);
-    // TODO(guess): the job's step order against these writes, a failed job's callback (0x82396B58, 0x825081E8) and a profile without a file: the save step 0x825082B0 posts 0x10AD0001 and waits for 0x10AD1001 (0 → state 5: the manager's 0x8244E0A0 with the callback 0x825081E8, not traced; else the job ends with result 1);
-    // `FlowLeadProfileLoad` goes from a failed `OperationFind` to `FlowFindError` (→ state 3 or 0x17); settle: the find's failure `FlowFindError`.
     if super::saveload::lead_profile_load(fe, env, device) {
-        profile_job_done(fe, env, device);
+        fe.savemgr.sign_in_lead_done(device);
     }
+}
+
+/// own job after it). The port runs it at the job's step after state 7 (`savemgr`, a `PORT(choice)` there).
+pub fn sign_in_online(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.note("do_bootlogin_fail (0x8259E698): message 0xDA43403F, the sign-in job's state 11; the FE manager's save");
+    fe.savemgr.online_sign_in_ended();
+    super::savemgr::fe_manager_save(fe, env);
 }
 
 pub fn profile_into_sign_in(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -32,15 +42,17 @@ pub fn profile_into_sign_in(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn profile_job_done(fe: &mut FrontEnd, env: &mut FeEnv, _device: i32) {
+    if !fe.scene_made {
+        fe.note("the front end's 3-D scene made (0x823F5D38): the globe is drawn from now on");
+    }
+    fe.scene_made = true;
     fe.busy.release(env, super::busy::LEVEL);
-    fe.requests.push(super::pause::GameRequest::Save);
-    fe.note("the save manager's save after the sign-in (0x82457FE8)");
-    // TODO(guess): the save completes at once in the port, so the front end's frame state begins with the request (its 0x82469EB8: the second count off, message 0xCC21B341) (the game's after the callback 0x82395F50 switched the frame state: the sign-in adds two busy-icon counts, 0x8246A020 and 0x82396D78; the job's end 0x82396B58 takes one off and asks for the save, 0x82457FE8 → job 0x8250B278;
-    // its end requests frame state 2, whose begin 0x82469EB8 takes the other off); settle: the save manager's job queue and callback timing.
-    front_end_frame_state_begins(fe, env);
-    fe.note("the profile job's end: message 0xDDA6AD47");
-    fe.messages.push(super::FeMessage::BootFlowLoaded);
+    fe.note("the sign-in job's callback (0x82396B58): the save manager's job (0x82457FE8 {user, 0})");
+}
+
+pub fn sign_in_save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("FEBootFlowCompleteMessage (0xB17A59F5)");
+    fe.frame_state_due = true;
     let earnings: i32 =
         [(0u16, 5u16), (1, 6), (3, 4)].iter().map(|&(a, b)| (env.values.int(a) - env.values.int(b)).max(0)).sum();
     if earnings == 0 {
@@ -63,12 +75,85 @@ pub fn launch(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32, direct: bool) {
     env.values.set_int(0xB4, drop as i32);
     let mut l: Launch = super::globe::launch_info(fe, drop);
     l.direct = direct;
+    if fe.free_ride_drop == Some(drop) {
+        fe.free_ride_drop = None;
+        l.free_ride = true;
+    }
     launch_with(fe, env, l);
+}
+
+pub fn launch_session(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) {
+    super::equipment::launch_loadout(fe, env, drop);
+    #[cfg(feature = "net")]
+    super::equipment::session_low_survival(fe, env, drop);
+    launch(fe, env, drop, true);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchLoadout {
+    Tutorial,
+    FinalDrop,
+    Equipment,
+}
+
+pub fn launch_loadout(drop: u32, state: DropState, chapter_done: bool, free_ride: bool) -> LaunchLoadout {
+    use super::globe::{FINAL_DROP, TUTORIAL_DROPS};
+    if free_ride {
+        LaunchLoadout::Equipment
+    } else if TUTORIAL_DROPS.contains(&drop) && !chapter_done {
+        LaunchLoadout::Tutorial
+    } else if drop == FINAL_DROP && state != DropState::Completed {
+        LaunchLoadout::FinalDrop
+    } else {
+        LaunchLoadout::Equipment
+    }
+}
+
+// PORT(choice): the test launch equips what the globe's path to the drop equips — the tutorial branch (Zoe and her
+// items), the final drop's start 0x82577D60 → 0x8257DD30(1) (Zoe, her suit and the drop's four items) or the equipment
+// screen's rider (the drop's forced rider while its World Tour chapter is unfinished, which the screen picks itself;
+// where the player picks, the last rider, Zoe or the list's first) — and launches at once, without that path's screens
+// and pre-launch movies; a locked drop is launched as its first play. The console launches a drop only from those
+// menus (a locked World Tour drop is refused on the drop screen 0x44, 0x82578148) and every one of its launches equips
+// a rider first; a launch with nothing equipped commits the inventory constructor's `default_equipment` (Elise,
+// 0x824996C8).
+pub fn test_launch(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32, free_ride: bool) {
+    let state = fe.profile.drop_state(drop);
+    let chapter_done = super::globe::chapter_done(fe, drop);
+    match launch_loadout(drop, state, chapter_done, free_ride) {
+        LaunchLoadout::Tutorial => {
+            super::globe::tutorial_launch(fe, env, drop);
+            return;
+        }
+        LaunchLoadout::FinalDrop => super::progression::final_drop_loadout(fe, env),
+        LaunchLoadout::Equipment => {
+            super::equipment::launch_offered_rider(fe, env, drop);
+        }
+    }
+    if free_ride {
+        launch_free_ride(fe, env, drop, true);
+    } else {
+        launch(fe, env, drop, true);
+    }
+}
+
+pub fn launch_free_ride(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32, direct: bool) {
+    fe.free_ride_drop = Some(drop);
+    launch(fe, env, drop, direct);
 }
 
 pub const MAP_GAME_MODE: i64 = 2;
 
 pub fn launch_map(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, event_type: i64) {
+    super::equipment::launch_loadout(fe, env, 0);
+    launch_map_equipped(fe, env, map, event_type);
+}
+
+pub fn launch_map_equipped(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, event_type: i64) {
+    #[cfg(feature = "net")]
+    {
+        fe.ava.session.launch_notice = None;
+    }
     env.values.set_int(0xB4, 0);
     let l = Launch {
         event: map.title.clone(),
@@ -78,7 +163,6 @@ pub fn launch_map(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLaunch, eve
         map: Some(map),
         ..Launch::default()
     };
-    fe.ava.maps.riding = l.map.as_ref().map(|m| m.id.clone());
     launch_with(fe, env, l);
 }
 
@@ -87,6 +171,7 @@ fn launch_with(fe: &mut FrontEnd, env: &mut FeEnv, mut l: Launch) {
     let rider = commit_setup(fe, env, &mut l);
     fe.game_mode = l.game_mode;
     fe.current_drop = drop;
+    fe.ava.maps.riding = l.map.as_ref().map(|m| m.id.clone());
     level_set_up(fe);
     fe.equipment.drop = drop;
     fe.note(format!(
@@ -99,6 +184,9 @@ fn launch_with(fe: &mut FrontEnd, env: &mut FeEnv, mut l: Launch) {
         rider,
         if direct { ", direct" } else { "" }
     ));
+    if l.free_ride {
+        fe.note("free ride: the drop's event with the Freeride flag (no explore ghosts or objective messages, a loop)");
+    }
     fe.in_drop = true;
     fe.game_pause.reset();
     fe.go_to_screen(env, screens::id::LOADING);
@@ -107,7 +195,8 @@ fn launch_with(fe: &mut FrontEnd, env: &mut FeEnv, mut l: Launch) {
 }
 
 fn commit_setup(fe: &mut FrontEnd, env: &mut FeEnv, l: &mut Launch) -> String {
-    let inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(super::inventory::Inventory::new(&fe.career)));
+    let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(super::inventory::Inventory::new(&fe.career)));
+    inv.store.clear_shown_special();
     l.setup = super::setup::commit(&inv, &fe.career, &fe.profile, env.loc);
     fe.equipment.inv = Some(inv);
     l.rider = match fe.career.riders.iter().find(|r| r.key == l.setup.character && l.setup.character != 0) {
@@ -141,7 +230,6 @@ pub fn loading_screen_loaded(fe: &mut FrontEnd) {
     fe.note("FELoadingScreenLoaded (0x142C97B6): +0xF57");
 }
 
-// TODO(guess): one job step per FE update, before the latch test, the stats groups resolved at state 1's first test; settle: the job queue's update (service 0xC666D625) and 0x82BF0170 offline.
 fn prepare_job_step(fe: &mut FrontEnd) {
     let Some(state) = fe.load_latches.job else { return };
     fe.load_latches.job = match state {
@@ -172,6 +260,7 @@ pub fn load_latches(fe: &mut FrontEnd, env: &mut FeEnv) {
             l.setup.describe(&fe.career)
         ));
         fe.launch = Some(l);
+        fe.request_frame_state(super::frame_state::FrameState::Loading);
         fe.busy.add(env, super::busy::LEVEL);
         fe.game_actions.push(("Loaded".into(), super::ActionParam::default()));
     }
@@ -191,6 +280,7 @@ pub fn load_latches(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn simulation_begins(fe: &mut FrontEnd) {
+    fe.switch_frame_state(super::frame_state::FrameState::Level);
     fe.game_pause.reset();
     fe.simulation = true;
     fe.note("FSGameSimulationBE begins: a new pause manager");
@@ -203,11 +293,12 @@ pub struct LevelStart {
     pub streamed: bool,
     pub countdown: i32,
     pub query: bool,
+    pub nis: bool,
 }
 
 impl Default for LevelStart {
     fn default() -> Self {
-        LevelStart { set_up: false, due: false, streamed: false, countdown: -1, query: false }
+        LevelStart { set_up: false, due: false, streamed: false, countdown: -1, query: false, nis: false }
     }
 }
 
@@ -246,7 +337,7 @@ pub fn survive_loop(fe: &mut FrontEnd, env: &mut FeEnv, loops: u32, descent_mm: 
     env.values.set_str(0xD0, loops.to_string());
     let label = env.loc.text("TXT_TOTAL_DESCENT_COLON");
     env.values.set_str(0xD5, label);
-    let descent = env.loc.distance_with_unit(f64::from(descent_mm as f32 / 1000.0));
+    let descent = env.loc.distance_with_unit(descent_mm as f32 / 1000.0, 0);
     env.values.set_str(0xD6, descent);
     let message = env.loc.text("TXT_RESTART_DROP_HUD_MESSAGE");
     env.values.set_str(0xD3, message);
@@ -298,13 +389,38 @@ pub fn do_continue(fe: &mut FrontEnd, _env: &mut FeEnv) {
     (fe.load_latches.quit_pending, fe.load_latches.screen_loaded) = (true, false);
 }
 
+fn consume_mods(fe: &mut FrontEnd, env: &mut FeEnv) {
+    // PORT(choice): a package's `mods_kept` skips the consumer: the worn mods and their owned rows stay, and reach the
+    // next ride through the launch's commit as bought ones would. The console's case 5 always calls `FUN_82493450`.
+    if ssx_assets::career::switches::current().mods_kept {
+        fe.note("FUN_82493450 not called: the session keeps the mods (a package's rule)");
+        return;
+    }
+    let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(super::inventory::Inventory::new(&fe.career)));
+    let consumed = inv.consume_mods(&mut fe.profile);
+    if !inv.equipped[3].is_empty() && !inv.equipped[0].is_empty() {
+        let drop = super::inventory::DropInfo::of(&fe.career, &fe.profile, fe.equipment.drop);
+        inv.survival = inv.survival_score(&fe.career, &fe.profile, drop.as_ref());
+        env.values.set_int(0x6C, inv.survival);
+    }
+    super::equipment::write_boosts(&mut inv, env.values);
+    if !consumed.is_empty() {
+        fe.note(format!("FUN_82493450: the mods {consumed:x?} consumed"));
+    }
+    fe.equipment.inv = Some(inv);
+    fe.equipment.rebuild("dp_equipment_items");
+    fe.publish.push("dp_equipment_items".into());
+}
+
 pub fn leave_level(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.load_latches.quit_pending = false;
+    consume_mods(fe, env);
     fe.level_start = LevelStart::default();
     fe.busy.add(env, super::busy::LEVEL);
     fe.requests.push(super::pause::GameRequest::Quit);
     fe.in_drop = false;
     fe.launch = None;
+    fe.request_frame_state(super::frame_state::FrameState::Loading);
     fe.game_pause.reset();
     fe.simulation = false;
     env.values.set_bool(0x1AE, false);
@@ -315,11 +431,33 @@ pub const CAMERA_TYPE_REVERSE: i32 = 2;
 pub const SPLITS_CALLOUT_FORCE_OFF: u16 = 0x12F;
 
 pub fn store_camera_type(fe: &mut FrontEnd) {
-    let Some(t) = stored_camera_type(fe.camera_type) else { return };
+    let Some(t) = results_store(fe.qol.keep_camera, fe.camera_type) else { return };
     if fe.profile.camera_type() != t {
         fe.note(format!("the camera type {t} into the profile (CTYP, 0x82399190)"));
     }
     fe.profile.set_camera_type(t);
+}
+
+pub fn store_camera_pick(fe: &mut FrontEnd, picked: i32) {
+    let Some(t) = pick_store(fe.qol.keep_camera, picked) else { return };
+    if fe.profile.camera_type() != t {
+        fe.note(format!("the camera type {t} the player picked into the profile (CTYP; the switch keep_camera)"));
+    }
+    fe.profile.set_camera_type(t);
+}
+
+// PORT(choice): with the Camera Settings' switch `keep_camera` on (the user's decision of 2026-12-18) the profile's
+// CTYP takes the player's Back presses as they are made and the results' (0x82399D90) and the pause menu's
+// (0x82401D28) calls of 0x82399190 leave it alone; the race start (0x82399DA8) restores it as before. So a failed run
+// (0x82396070 stores nothing), a survive or Freeride run's next loop, a Freeride death, the pause menu before the race
+// start (the new actor's normal) and a script's type write keep the pick. The console stores the camera's type only at
+// those two calls.
+fn results_store(keep: bool, camera_type: Option<i32>) -> Option<i32> {
+    if keep { None } else { stored_camera_type(camera_type) }
+}
+
+fn pick_store(keep: bool, picked: i32) -> Option<i32> {
+    stored_camera_type(Some(picked)).filter(|_| keep)
 }
 
 pub fn race_start_camera(fe: &mut FrontEnd, values: &mut crate::game::values::UiValues) {
@@ -348,6 +486,7 @@ pub fn front_end_entered(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn front_end_frame_state_begins(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.switch_frame_state(super::frame_state::FrameState::FrontEnd);
     if front_end_meta_values(env.values, &mut fe.hud_ready_seen) {
         fe.messages.push(super::FeMessage::PopupState(1));
     }
@@ -388,11 +527,13 @@ fn quit_or_quick_select(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn game_quit(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("FE manager +0x40 (message 0xB0E2239A)");
+    consume_mods(fe, env);
     fe.level_start = LevelStart::default();
     fe.busy.add(env, super::busy::LEVEL);
     fe.requests.push(super::pause::GameRequest::Quit);
     fe.in_drop = false;
     fe.launch = None;
+    fe.request_frame_state(super::frame_state::FrameState::Loading);
     fe.game_pause.reset();
     fe.simulation = false;
     quit_or_quick_select(fe, env);
@@ -473,6 +614,9 @@ pub fn results_posted(fe: &mut FrontEnd, env: &mut FeEnv, death: bool) {
     env.values.set_bool(0x1B2, false);
     fe.note(format!("FEShowResultsScreenMessage {{{}}}", if death { 4 } else { 2 }));
     fe.go_to_screen(env, if death { 0x27 } else { screens::id::EXPLORE_RESULTS });
+}
+
+pub fn results_processed(fe: &mut FrontEnd, env: &mut FeEnv) {
     // TODO(guess): the upload request's offline end (its caller of 0x8247C180) is taken to come at once; settle: that caller's timing offline.
     env.values.set_bool(0x1B2, true);
     env.values.set_bool(0x1B3, true);
@@ -491,25 +635,7 @@ pub fn results_update(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn evaluate_previous(fe: &mut FrontEnd, env: &mut FeEnv, args: &[String]) {
-    let mode = fe.game_mode;
-    let index = if args.len() < 2 {
-        0
-    } else {
-        match fe.screen {
-            0x30 => match mode {
-                3 => 1,
-                1 => 2,
-                _ => 0,
-            },
-            0x1E | 0x22..=0x26 | 0x28 | 0x37 | 0x40 => match mode {
-                3 => 3,
-                1 => 5,
-                _ => 2,
-            },
-            0x45 if mode == 3 => 1,
-            _ => 0,
-        }
-    };
+    let index = if args.len() < 2 { 0 } else { previous_index(fe.screen, fe.game_mode) };
     let Some(event) = args.get(index) else { return };
     match screens::SCREENS.iter().position(|s| s.0 == event.as_str()) {
         Some(screen) => {
@@ -517,6 +643,23 @@ pub fn evaluate_previous(fe: &mut FrontEnd, env: &mut FeEnv, args: &[String]) {
             fe.go_to_screen(env, screen as u32);
         }
         None => env.nav_events.push(event.clone()),
+    }
+}
+
+pub fn previous_index(screen: u32, mode: i64) -> usize {
+    match screen {
+        0x30 => match mode {
+            3 => 1,
+            1 => 2,
+            _ => 0,
+        },
+        0x1E | 0x22..=0x26 | 0x28 | 0x37 | 0x40 => match mode {
+            3 => 3,
+            1 => 5,
+            _ => 2,
+        },
+        0x45 if mode == 3 => 1,
+        _ => 0,
     }
 }
 
@@ -546,7 +689,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
     }
     let state = FlowState {
         hint_done: env.values.bool(super::hint::HINT_DONE),
-        front_end_idle: true,
+        front_end_idle: !fe.level_lost.message_up,
         movie_playing: fe.movie.is_some(),
         in_drop: fe.in_drop,
         screen: fe.screen,
@@ -583,9 +726,9 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
             FlowAction::LaunchDrop(d) => {
                 fe.messages.push(super::FeMessage::LoadoutRefresh);
                 let rider = ssx_formats::attrib::fnv1(ssx_assets::career::world_tour::NEW_GAME_RIDER.as_bytes());
-                super::equipment::flow_equip(fe, rider, 0);
+                super::equipment::flow_equip(fe, env, rider, 0);
                 for key in ssx_assets::career::world_tour::NEW_GAME_ITEMS {
-                    super::equipment::flow_equip(fe, key, 0);
+                    super::equipment::flow_equip(fe, env, key, 0);
                 }
                 launch(fe, env, d, true);
             }
@@ -596,7 +739,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
             FlowAction::LockInput(b) => {
                 if b {
                     fe.note("new game: save (FE manager +0xC4)");
-                    fe.requests.push(super::pause::GameRequest::Save);
+                    super::savemgr::fe_manager_save(fe, env);
                 }
                 fe.note(format!("Input_{} (slot 0)", if b { "Lock" } else { "Unlock" }))
             }
@@ -612,6 +755,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_test_launch_equips_what_the_globes_path_does() {
+        use super::super::globe::{FINAL_DROP, TUTORIAL_DROPS};
+        use LaunchLoadout::{Equipment, FinalDrop, Tutorial};
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Locked, false, false), FinalDrop);
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Unlocked, false, false), FinalDrop);
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Completed, true, false), Equipment, "a replay");
+        assert_eq!(launch_loadout(FINAL_DROP, DropState::Unlocked, false, true), Equipment, "a Freeride");
+        for t in TUTORIAL_DROPS {
+            assert_eq!(launch_loadout(t, DropState::Unlocked, false, false), Tutorial);
+            assert_eq!(launch_loadout(t, DropState::Completed, false, false), Tutorial, "its chapter undone");
+            assert_eq!(launch_loadout(t, DropState::Completed, true, false), Equipment, "chapter 2 done");
+        }
+        for name in ["chapter_1_drop_h2h", "chapter_8_drop_gen_1", "chapter_10_drop_dd", "exp_alps_vorassay_drop_3"] {
+            let drop = ssx_formats::attrib::fnv1(name.as_bytes());
+            for state in [DropState::Locked, DropState::Unlocked, DropState::Completed] {
+                assert_eq!(launch_loadout(drop, state, false, false), Equipment, "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn the_camera_type_is_kept_and_restored() {
         assert_eq!(stored_camera_type(Some(5)), Some(5));
         assert_eq!(stored_camera_type(Some(4)), Some(4));
@@ -624,5 +788,50 @@ mod tests {
         assert_eq!(camera_restore(-1, Some(4)), (None, false), "no saved type");
         assert_eq!(camera_restore(6, Some(4)), (None, false));
         assert_eq!(camera_restore(5, Some(CAMERA_TYPE_REVERSE)), (None, true), "the reverse camera keeps its type");
+    }
+
+    #[derive(Clone, Copy)]
+    enum Run {
+        Pick(i32),
+        Results(i32),
+        Failed,
+        Pause(i32),
+        RaceStart,
+    }
+
+    fn kept_types(keep: bool, mut ctyp: i32, events: &[Run]) -> (i32, Vec<Option<i32>>) {
+        let mut restored = Vec::new();
+        for e in events {
+            match *e {
+                Run::Pick(t) => ctyp = pick_store(keep, t).unwrap_or(ctyp),
+                Run::Results(t) | Run::Pause(t) => ctyp = results_store(keep, Some(t)).unwrap_or(ctyp),
+                Run::Failed => {}
+                Run::RaceStart => restored.push(camera_restore(ctyp, Some(0)).0),
+            }
+        }
+        (ctyp, restored)
+    }
+
+    #[test]
+    fn the_keep_camera_switch_keeps_the_pick_where_the_console_loses_it() {
+        use Run::*;
+        let failed = [RaceStart, Pick(5), Failed, RaceStart];
+        assert_eq!(kept_types(false, 0, &failed), (0, vec![Some(0), Some(0)]), "off: lost");
+        assert_eq!(kept_types(true, 0, &failed), (5, vec![Some(0), Some(5)]), "on: kept");
+        let next_loop = [RaceStart, Pick(5), RaceStart];
+        assert_eq!(kept_types(false, 4, &next_loop), (4, vec![Some(4), Some(4)]), "off: lost");
+        assert_eq!(kept_types(true, 4, &next_loop), (5, vec![Some(4), Some(5)]), "on: kept");
+        let death = [RaceStart, Pick(4), Failed, RaceStart];
+        assert_eq!(kept_types(false, 0, &death), (0, vec![Some(0), Some(0)]), "off: lost");
+        assert_eq!(kept_types(true, 0, &death), (4, vec![Some(0), Some(4)]), "on: kept");
+        let pause = [Pause(0), RaceStart];
+        assert_eq!(kept_types(false, 5, &pause), (0, vec![Some(0)]), "off: the default over the pick");
+        assert_eq!(kept_types(true, 5, &pause), (5, vec![Some(5)]), "on: kept");
+        let won = [RaceStart, Pick(4), Results(4), RaceStart];
+        assert_eq!(kept_types(false, 0, &won), (4, vec![Some(0), Some(4)]));
+        assert_eq!(kept_types(true, 0, &won), (4, vec![Some(0), Some(4)]));
+        assert_eq!(kept_types(false, -1, &[Results(0)]).0, 0, "off: the results store the type");
+        assert_eq!(kept_types(true, -1, &[Results(0)]).0, -1, "on: only a pick is stored");
+        assert_eq!(kept_types(true, 0, &[Pick(2), Pick(6)]).0, 0, "neither reverse nor the skydive's type");
     }
 }

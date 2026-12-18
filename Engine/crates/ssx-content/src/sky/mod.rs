@@ -119,7 +119,7 @@ pub struct SkyCost {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawSky {
+pub(crate) struct RawSky {
     #[serde(rename = "type")]
     kind: toml::Spanned<String>,
     cube: Option<toml::Spanned<String>>,
@@ -138,9 +138,15 @@ struct RawSky {
     reflection: Option<bool>,
 }
 
-const CUBE_FILES: [&str; 2] = ["ktx2", "dds"];
-const FACE_FILES: [&str; 3] = ["png", "jpg", "jpeg"];
-const EQUIRECT_FILES: [&str; 2] = ["hdr", "exr"];
+pub const CUBE_FILES: [&str; 2] = ["ktx2", "dds"];
+pub const FACE_FILES: [&str; 3] = ["png", "jpg", "jpeg"];
+pub const EQUIRECT_FILES: [&str; 2] = ["hdr", "exr"];
+
+pub const SKY_TYPES: [&str; 2] = ["cubemap", "dome"];
+pub const COLOR_ENCODINGS: [&str; 2] = ["srgb", "linear"];
+pub const CUBE_FACES: usize = 6;
+pub const FACE_SIZE: std::ops::RangeInclusive<u32> = 1..=8192;
+pub const ROTATION_DEGREES: f64 = 360.0;
 
 fn ext(p: &str) -> String {
     p.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
@@ -188,9 +194,9 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<SkyDef, Vec<Problem>> {
         None => 1.0,
     };
     let rotation = match &raw.rotation {
-        Some(r) if finite(*r.get_ref()) && r.get_ref().abs() <= 360.0 => *r.get_ref() as f32,
+        Some(r) if finite(*r.get_ref()) && r.get_ref().abs() <= ROTATION_DEGREES => *r.get_ref() as f32,
         Some(r) => {
-            at(r.span(), "rotation: degrees from -360 to 360".into());
+            at(r.span(), format!("rotation: degrees from -{ROTATION_DEGREES} to {ROTATION_DEGREES}"));
             0.0
         }
         None => 0.0,
@@ -216,7 +222,7 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<SkyDef, Vec<Problem>> {
                 raw.equirect.as_ref().map(|e| CubeSource::Equirect(path(e, &EQUIRECT_FILES, &mut at))),
                 raw.faces.as_ref().map(|f| {
                     let list = f.get_ref();
-                    if list.len() != 6 {
+                    if list.len() != CUBE_FACES {
                         at(f.span(), format!("faces: six files (+X, -X, +Y, -Y, +Z, -Z), not {}", list.len()));
                     }
                     let mut six: [String; 6] = Default::default();
@@ -236,9 +242,10 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<SkyDef, Vec<Problem>> {
             let source = sources.into_iter().next().unwrap_or(CubeSource::Cube(String::new()));
             let face_size = match &raw.face_size {
                 Some(s) if matches!(source, CubeSource::Equirect(_)) => match u32::try_from(*s.get_ref()) {
-                    Ok(v) if (1..=8192).contains(&v) && v.is_power_of_two() => Some(v),
+                    Ok(v) if FACE_SIZE.contains(&v) && v.is_power_of_two() => Some(v),
                     _ => {
-                        at(s.span(), "face_size: a power of two from 1 to 8192".into());
+                        let (lo, hi) = (FACE_SIZE.start(), FACE_SIZE.end());
+                        at(s.span(), format!("face_size: a power of two from {lo} to {hi}"));
                         None
                     }
                 },
@@ -306,7 +313,8 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<SkyDef, Vec<Problem>> {
             }
         }
         other => {
-            at(kind_span.clone(), format!("type {}: \"cubemap\" or \"dome\"", ssx_core::text::quoted(other)));
+            let types: Vec<String> = SKY_TYPES.iter().map(|t| format!("\"{t}\"")).collect();
+            at(kind_span.clone(), format!("type {}: {}", ssx_core::text::quoted(other), types.join(" or ")));
             SkyKind::Scattering
         }
     };

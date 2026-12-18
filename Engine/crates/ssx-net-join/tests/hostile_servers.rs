@@ -46,8 +46,9 @@ fn info_json(name: &str, info_version: u32, protocol: u32) -> String {
     };
     let operation = if info_version >= 5 { r#","region":"","tags":[],"icon":"""#.to_string() } else { String::new() };
     let map = if info_version >= 6 { r#","map":null"# } else { "" };
+    let title_update = if info_version >= 7 { r#","title_update":null"# } else { "" };
     format!(
-        r#"{{"info_version":{info_version},"name":"{name}","description":"d","protocol_version":{protocol},"api_level":0,"build":"b","players":1,"max_players":8,"password":false,"mode":"freeride","drop":"exp_alps_vorassay_drop_3"{map},"rewinds":"on","ghosts":false,"ghost_style":"character","identity_key":"{}"{resources}{operation}}}"#,
+        r#"{{"info_version":{info_version},"name":"{name}","description":"d","protocol_version":{protocol},"api_level":0,"build":"b","players":1,"max_players":8,"password":false,"mode":"freeride","drop":"exp_alps_vorassay_drop_3"{map},"rewinds":"on","ghosts":false,"ghost_style":"character","identity_key":"{}"{resources}{operation}{title_update}}}"#,
         "1".repeat(64)
     )
 }

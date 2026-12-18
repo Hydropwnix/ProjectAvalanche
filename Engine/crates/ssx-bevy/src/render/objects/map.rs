@@ -7,7 +7,7 @@ use ssx_assets::content::track_packages::{
     MAX_HELD_BYTES, MAX_IMAGE_BYTES, MAX_TRIANGLES, MAX_VERTICES, MeshPass, Usage,
 };
 use ssx_assets::track_objects::Placement;
-use ssx_content::map::{Map, PropLook};
+use ssx_content::map::{Map, Prop, PropLook};
 use ssx_content::model::Model;
 use ssx_content::object::ObjectLods;
 use ssx_content::{ContentId, material};
@@ -17,6 +17,7 @@ use super::gather::{Gather, ObjectParts};
 
 pub(super) struct MapObjects {
     pub(super) objects: Vec<ObjectParts>,
+    pub(super) ids: Vec<Option<ContentId>>,
     pub(super) placements: Vec<(usize, Placement)>,
     pub(super) used: Usage,
     pub(super) summary: String,
@@ -26,7 +27,7 @@ fn placement(p: &ssx_content::map::Placement, ao: f32) -> Placement {
     Placement { scale: p.scale, rotation: p.rotation, position: p.position, unk: [1.0, 1.0, ao, 0.0, 0.0, 0.0] }
 }
 
-fn over(used: &Usage) -> Option<String> {
+pub(super) fn over(used: &Usage) -> Option<String> {
     let rows = [
         ("vertices drawn", used.vertices, MAX_VERTICES),
         ("triangles drawn", used.triangles, MAX_TRIANGLES),
@@ -48,6 +49,7 @@ pub(super) fn gather(
     let first_material = gather.materials.len();
     let mut used = terrain;
     let mut objects: Vec<ObjectParts> = Vec::new();
+    let mut ids: Vec<Option<ContentId>> = Vec::new();
     let mut by_id: BTreeMap<ContentId, Option<usize>> = BTreeMap::new();
     let mut placements = Vec::new();
     if let Some(p) = &map.props {
@@ -64,6 +66,7 @@ pub(super) fn gather(
                 None => {
                     let k = object_of(gather, content, oid, (meshes, base, &mut used), stats)?.map(|parts| {
                         objects.push(parts);
+                        ids.push(Some(oid.clone()));
                         objects.len() - 1
                     });
                     by_id.insert(oid.clone(), k);
@@ -73,8 +76,9 @@ pub(super) fn gather(
             PropLook::Mesh { .. } => {
                 let k = own;
                 own += 1;
-                let parts = own_mesh(gather, content, found, k, prop.material.as_ref(), stats);
+                let parts = own_mesh(gather, content, found, (k, prop), stats);
                 objects.push(parts);
+                ids.push(None);
                 Some(objects.len() - 1)
             }
         };
@@ -102,7 +106,7 @@ pub(super) fn gather(
         total.held_bytes,
         total.image_bytes
     );
-    Ok(MapObjects { objects, placements, used, summary })
+    Ok(MapObjects { objects, ids, placements, used, summary })
 }
 
 fn sum(a: &Usage, b: &Usage) -> Usage {
@@ -136,6 +140,23 @@ fn package_textures(content: &GameContent, materials: &[(material::MaterialDef, 
     Ok(bytes)
 }
 
+pub(super) fn placed_object(
+    gather: &mut Gather,
+    content: &GameContent,
+    oid: &ContentId,
+    (meshes, base): (&MeshPass, Usage),
+    stats: &mut ObjectStats,
+) -> Result<(ObjectParts, Usage)> {
+    let mut used = Usage::default();
+    if oid.namespace() == ssx_content::BASE_NAMESPACE && !content.has(oid) {
+        let object = content.disc_game_object(oid)?;
+        return Ok((gather.disc_object(content, meshes, &object, stats), used));
+    }
+    let parts = object_of(gather, content, oid, (meshes, base, &mut used), stats)?
+        .ok_or_else(|| anyhow::anyhow!("{oid}: not an object to draw"))?;
+    Ok((parts, used))
+}
+
 fn object_of(
     gather: &mut Gather,
     content: &GameContent,
@@ -144,9 +165,13 @@ fn object_of(
     stats: &mut ObjectStats,
 ) -> Result<Option<ObjectParts>> {
     let found = content.map_object_def(oid).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let ObjectLods::Model { model, .. } = &found.value.lods else {
-        let object = content.disc_game_object(oid)?;
-        return Ok(Some(gather.disc_object(content, meshes, &object, stats)));
+    let model = match &found.value.lods {
+        ObjectLods::Model { model, .. } => model,
+        ObjectLods::None => return Ok(Some(ObjectParts { lods: Vec::new(), thresholds: Vec::new() })),
+        ObjectLods::Records(_) => {
+            let object = content.disc_game_object(oid)?;
+            return Ok(Some(gather.disc_object(content, meshes, &object, stats)));
+        }
     };
     let Some((source, layer, _)) = content.package_providers(model).first().cloned() else {
         bail!("{oid}: its model {model} is in no mounted package")
@@ -171,14 +196,14 @@ fn own_mesh(
     gather: &mut Gather,
     content: &GameContent,
     found: &Found<Map>,
-    k: usize,
-    material: Option<&ContentId>,
+    (k, prop): (usize, &Prop),
     stats: &mut ObjectStats,
 ) -> ObjectParts {
     let (id, source) = (&found.id, found.source.as_str());
-    let Some(p) = &found.value.props else { return ObjectParts { lods: vec![Vec::new()], thresholds: Vec::new() } };
+    let thresholds = vec![prop.lod_threshold];
+    let Some(p) = &found.value.props else { return ObjectParts { lods: vec![Vec::new()], thresholds } };
     let range = p.ranges.get(k).cloned().unwrap_or_default();
-    let bound = material.map(|mid| (mid, content.material(mid, MaterialUse::Objects)));
+    let bound = prop.material.as_ref().map(|mid| (mid, content.material(mid, MaterialUse::Objects)));
     let mut lod = Vec::new();
     for (i, part) in p.model.lods.first().map(|l| &l.parts[..]).unwrap_or_default().iter().enumerate() {
         if !range.contains(&i) {
@@ -197,7 +222,7 @@ fn own_mesh(
         };
         lod.push((mesh, mat));
     }
-    ObjectParts { lods: vec![lod], thresholds: Vec::new() }
+    ObjectParts { lods: vec![lod], thresholds }
 }
 
 fn gltf_material(

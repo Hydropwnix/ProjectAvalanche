@@ -28,6 +28,7 @@ pub fn common_texture_id(archive_path: &str) -> Option<ContentId> {
     ContentId::new(BASE_NAMESPACE, Kind::Texture, &super::path_segments(stem)?).ok()
 }
 
+// PORT(choice): `mods`, a folder no disc file lies in, below the front end's root; the console loads no packages.
 pub const UI_PACKAGE_DIR: &str = "mods";
 
 pub fn ui_image_path(id: &ContentId) -> Option<String> {
@@ -105,9 +106,17 @@ pub struct DiscTextures {
 
 impl DiscTextures {
     pub fn index(big_root: &Path) -> Result<Self> {
+        Self::index_roots(game_archives(big_root)?)
+    }
+
+    pub fn index_archive(root: &Path) -> Result<Self> {
+        Self::index_roots(vec![root.to_path_buf()])
+    }
+
+    fn index_roots(roots: Vec<PathBuf>) -> Result<Self> {
         let mut found: BTreeMap<ContentId, BTreeMap<String, PathBuf>> = BTreeMap::new();
         let mut common: BTreeMap<ContentId, [Option<(String, PathBuf)>; 2]> = BTreeMap::new();
-        for a in game_archives(big_root)? {
+        for a in roots {
             let ge = a.join(GAME_EXPLORER);
             for f in game_files(&ge, "xpr")? {
                 let below = rel(&ge, &f);
@@ -172,20 +181,48 @@ impl DiscTextures {
         self.files.is_empty()
     }
 
-    pub fn layout(&self, id: &ContentId) -> Result<Option<(Shape, bool)>> {
+    pub fn shape(&self, id: &ContentId) -> Result<Option<Shape>> {
         let Some(path) = self.files.get(id) else { return Ok(None) };
-        if path.extension().and_then(|e| e.to_str()) != Some("xpr") {
-            return Ok(Some((Shape::Plane, false)));
+        Ok(Some(header_of(path)?.shape))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscHeader {
+    pub container: &'static str,
+    pub shape: Shape,
+    pub format: &'static str,
+    pub stored: Option<BlockFormat>,
+}
+
+pub fn header_of(path: &Path) -> Result<DiscHeader> {
+    let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("xpr") => {
+            let xpr = XprFile::parse(&data).with_context(|| format!("parsing {}", path.display()))?;
+            let fetch = &xpr.resources.first().with_context(|| format!("{}: no resource", path.display()))?.fetch;
+            let shape = if fetch.linear_volume().is_some() {
+                Shape::Volume
+            } else {
+                let s = fetch.surface_2d().with_context(|| format!("{}: not a 2D or cube texture", path.display()))?;
+                if s.array_size == 6 { Shape::Cube } else { Shape::Plane }
+            };
+            let stored = match fetch.format {
+                TextureFormat::Dxt5a => Some(BlockFormat::Bc4),
+                f => block_format(f),
+            };
+            Ok(DiscHeader { container: "xpr", shape, format: fetch.format.name(), stored })
         }
-        let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let xpr = XprFile::parse(&data).with_context(|| format!("parsing {}", path.display()))?;
-        let fetch = &xpr.resources.first().with_context(|| format!("{}: no resource", path.display()))?.fetch;
-        if fetch.linear_volume().is_some() {
-            return Ok(Some((Shape::Volume, false)));
+        Some("dds") => {
+            let dds = DdsFile::parse(&data).with_context(|| format!("parsing {}", path.display()))?;
+            let (format, stored) = match dds.format {
+                DdsFormat::Dxt1 => ("DXT1", BlockFormat::Bc1),
+                DdsFormat::Dxt3 => ("DXT3", BlockFormat::Bc2),
+                DdsFormat::Dxt5 => ("DXT5", BlockFormat::Bc3),
+            };
+            Ok(DiscHeader { container: "dds", shape: Shape::Plane, format, stored: Some(stored) })
         }
-        let surface = fetch.surface_2d().with_context(|| format!("{}: not a 2D or cube texture", path.display()))?;
-        let shape = if surface.array_size == 6 { Shape::Cube } else { Shape::Plane };
-        Ok(Some((shape, fetch.format == TextureFormat::Dxn)))
+        _ => bail!("{}: not a texture file", path.display()),
     }
 }
 

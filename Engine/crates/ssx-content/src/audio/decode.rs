@@ -4,9 +4,9 @@ use std::sync::Arc;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::default::codecs::{FlacDecoder, PcmDecoder, VorbisDecoder};
-use symphonia::default::formats::{FlacReader, OggReader, WavReader};
+use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions, ReadOnlySource};
+use symphonia::default::codecs::{AacDecoder, FlacDecoder, MpaDecoder, PcmDecoder, VorbisDecoder};
+use symphonia::default::formats::{FlacReader, IsoMp4Reader, MpaReader, OggReader, WavReader};
 
 use super::{AudioError, AudioInfo, Format, Limits, MAX_ABS_SAMPLE, Pcm, probe};
 
@@ -145,14 +145,33 @@ struct Built {
     track: u32,
 }
 
+struct Part(Arc<[u8]>, std::ops::Range<usize>);
+
+impl AsRef<[u8]> for Part {
+    fn as_ref(&self) -> &[u8] {
+        &self.0[self.1.clone()]
+    }
+}
+
 fn build(name: &str, info: &AudioInfo, bytes: Arc<[u8]>) -> Result<Built, AudioError> {
     let fail = |m: String| AudioError::new(name, m);
-    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), MediaSourceStreamOptions::default());
+    let range = match info.format {
+        Format::Mp3 => super::mp3::audio_range(&bytes).map(|(s, e)| s..e).map_err(&fail)?,
+        _ => 0..bytes.len(),
+    };
+    let part = Cursor::new(Part(bytes, range));
+    let source: Box<dyn MediaSource> = match info.format {
+        Format::Mp3 => Box::new(ReadOnlySource::new(part)),
+        _ => Box::new(part),
+    };
+    let mss = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
     let opts = FormatOptions::default();
     let reader: Box<dyn FormatReader> = match info.format {
         Format::OggVorbis => Box::new(OggReader::try_new(mss, opts).map_err(|e| fail(format!("OGG: {e}")))?),
         Format::Flac => Box::new(FlacReader::try_new(mss, opts).map_err(|e| fail(format!("FLAC: {e}")))?),
         Format::Wav => Box::new(WavReader::try_new(mss, opts).map_err(|e| fail(format!("WAV: {e}")))?),
+        Format::Mp3 => Box::new(MpaReader::try_new(mss, opts).map_err(|e| fail(format!("MP3: {e}")))?),
+        Format::M4a => Box::new(IsoMp4Reader::try_new(mss, opts).map_err(|e| fail(format!("MP4: {e}")))?),
     };
     let audio_tracks = reader.tracks().iter().filter(|t| matches!(t.codec_params, Some(CodecParameters::Audio(_))));
     if audio_tracks.count() != 1 {
@@ -170,6 +189,8 @@ fn build(name: &str, info: &AudioInfo, bytes: Arc<[u8]>) -> Result<Built, AudioE
         }
         Format::Flac => Box::new(FlacDecoder::try_new(params, &dopts).map_err(|e| fail(format!("FLAC: {e}")))?),
         Format::Wav => Box::new(PcmDecoder::try_new(params, &dopts).map_err(|e| fail(format!("WAV: {e}")))?),
+        Format::Mp3 => Box::new(MpaDecoder::try_new(params, &dopts).map_err(|e| fail(format!("MP3: {e}")))?),
+        Format::M4a => Box::new(AacDecoder::try_new(params, &dopts).map_err(|e| fail(format!("AAC: {e}")))?),
     };
     Ok(Built { reader, decoder, track: id })
 }

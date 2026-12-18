@@ -20,9 +20,20 @@ pub enum SignalKind {
     Float(f32),
     Int(i64),
     Enum(i64),
-    Vector,
+    Vector([f32; 4]),
     Script { script: String, ordinal: i64, float: bool, function: String },
     Other(String),
+}
+
+impl SignalKind {
+    pub fn default_value(&self) -> f32 {
+        match *self {
+            SignalKind::Bool(b) => f32::from(u8::from(b)),
+            SignalKind::Float(x) => x,
+            SignalKind::Int(i) | SignalKind::Enum(i) => i as f32,
+            _ => 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +59,22 @@ pub struct Blend {
     pub weight: Option<SigId>,
     pub samples: Vec<f32>,
     pub dof_curves: Option<DofCurves>,
+    pub pivot: Option<Box<JointPivot>>,
+}
+
+pub const PIVOT_BLEND: &str = "BlendCurveWithJointPivotAsset";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct JointPivot {
+    pub joint: String,
+    pub root_children: Vec<String>,
+    pub correct_rotation: bool,
+    pub correct_translation: bool,
+    pub instant_correction: bool,
+    pub instant_traj_blend: bool,
+    pub translation_correction: Option<SigId>,
+    pub rotation_correction: Option<SigId>,
+    pub correction_pending: Option<SigId>,
 }
 
 impl Blend {
@@ -61,11 +88,12 @@ impl Blend {
             weight: None,
             samples: Vec::new(),
             dof_curves: None,
+            pivot: None,
         }
     }
 
     pub fn of_asset(a: &Asset) -> Option<Self> {
-        if !a.is("IBlendAsset") {
+        if !a.is("IBlendAsset") || a.class() == PIVOT_BLEND {
             return None;
         }
         Some(Blend {
@@ -77,6 +105,7 @@ impl Blend {
             weight: None,
             samples: a.array("Samples").iter().filter_map(Value::as_f32).collect(),
             dof_curves: None,
+            pivot: None,
         })
     }
 
@@ -147,6 +176,7 @@ pub struct Transition {
     pub branch_in_phase: u8,
     pub destination_phase: f32,
     pub branch_in_any: bool,
+    pub game_tags: Vec<GameTag>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +220,61 @@ pub struct SeqAnim {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct AudioTag {
+    pub name: String,
+    pub time: f32,
+    pub duration: f32,
+    pub system: i64,
+    pub event: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameTag {
+    pub name: String,
+    pub signal: SigId,
+    pub window: crate::tags::TagWindow,
+    pub value: GameTagValue,
+    pub mode: u32,
+    pub reset_on_leave: bool,
+    pub default: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum GameTagValue {
+    Bool(bool),
+    Float { value: f32, spline: Vec<f32> },
+    Int(i32),
+    Vector3 { value: [f32; 3], splines: Vec<[f32; 3]> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriverTag {
+    pub window: crate::tags::TagWindow,
+    pub target: String,
+    pub source_template: String,
+    pub source_joint: Option<String>,
+    pub target_template: String,
+    pub target_joints: Vec<(String, String)>,
+    pub offset_t: [f32; 3],
+    pub offset_q: [f32; 4],
+    pub blend_in: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueryTag {
+    pub window: crate::tags::TagWindow,
+    pub task: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PinTag {
+    pub window: crate::tags::TagWindow,
+    pub position: Option<String>,
+    pub orientation: Option<String>,
+    pub ticks_until_activation: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct BranchWindow {
     pub kind: String,
     pub filter: u32,
@@ -213,6 +298,30 @@ pub struct Mask {
     pub defaults: Vec<(String, f32)>,
 }
 
+impl Mask {
+    pub fn load(db: &AssetDb, g: Guid) -> Option<Mask> {
+        let m = db.get(g)?;
+        if !m.is("BlendMaskListAsset") {
+            return None;
+        }
+        let layout = |g: Guid| db.get(g).map(|l| l.name().to_string()).unwrap_or_default();
+        let slots = m
+            .guids("MaskKeys")
+            .into_iter()
+            .filter_map(|k| db.get(k))
+            .map(|k| {
+                (
+                    k.guid("DofSetKey").map(layout).unwrap_or_default(),
+                    k.array("Values").iter().filter_map(Value::as_f32).collect(),
+                )
+            })
+            .collect();
+        let values: Vec<f32> = m.array("DefaultValues").iter().filter_map(Value::as_f32).collect();
+        let defaults = m.guids("DefaultDofSetKeys").into_iter().zip(values).map(|(g, v)| (layout(g), v)).collect();
+        Some(Mask { name: m.name().to_string(), slots, defaults })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub controller: Option<CtrlId>,
@@ -232,6 +341,31 @@ pub struct MaskArray {
     pub max_dec: f32,
     pub max_inc: f32,
     pub items: Vec<(Mask, f32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoopFields {
+    pub loop_control: bool,
+    pub start: f32,
+    pub loop_start: f32,
+    pub loop_end: f32,
+}
+
+impl LoopFields {
+    pub fn of_asset(a: &Asset) -> Self {
+        let f = |name: &str| a.f32(name).unwrap_or(0.0);
+        Self {
+            loop_control: a.bool("IsLoopControl").unwrap_or(false),
+            start: f("StartTime"),
+            loop_start: f("LoopStartTime"),
+            loop_end: f("LoopEndTime"),
+        }
+    }
+
+    pub fn ctrl(self, subject: Option<CtrlId>) -> Ctrl {
+        let Self { loop_control, start, loop_start, loop_end } = self;
+        Ctrl::Looping { subject, loop_control, start, loop_start, loop_end }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,10 +407,15 @@ pub enum Ctrl {
         distance: f32,
     },
     Sequence {
-        anims: Vec<SeqAnim>,
+        tracks: Vec<Vec<SeqAnim>>,
         length: f32,
         windows: Vec<BranchWindow>,
         start_tick: f32,
+        audio_tags: Vec<AudioTag>,
+        game_tags: Vec<GameTag>,
+        drivers: Vec<DriverTag>,
+        queries: Vec<QueryTag>,
+        pins: Vec<PinTag>,
     },
     Looping {
         subject: Option<CtrlId>,
@@ -398,11 +537,15 @@ impl Graph {
     }
 
     pub fn clip_guids(&self) -> Vec<(Guid, String)> {
+        self.clips_on(crate::rig_anim::ANIM_RIG)
+    }
+
+    pub fn clips_on(&self, hierarchy: &str) -> Vec<(Guid, String)> {
         let mut seen = std::collections::HashSet::new();
         self.ctrls
             .iter()
             .filter_map(|c| match &c.1 {
-                Ctrl::Clip { anim, anim_guid: Some(g), target, .. } if target == "AnimRig" && seen.insert(*g) => {
+                Ctrl::Clip { anim, anim_guid: Some(g), target, .. } if target == hierarchy && seen.insert(*g) => {
                     Some((*g, anim.clone()))
                 }
                 _ => None,
@@ -415,14 +558,37 @@ impl Graph {
     pub fn load(db: &AssetDb, root: &str) -> Result<(Graph, CtrlId)> {
         let a = db.by_name(root).ok_or_else(|| anyhow::anyhow!("no asset {root}"))?;
         let overrides = db.character_config().map(|c| db.config_overrides(c)).unwrap_or_default();
-        let mut b = Builder { db, g: Graph::default(), overrides };
+        let mut b = Builder::new(db, overrides, HashMap::new());
         let id = b.ctrl(Some(a.guid)).ok_or_else(|| anyhow::anyhow!("{root} is not a controller"))?;
+        b.check()?;
         let mut g = b.g;
-        if let Some(tricks) = crate::content::tricks::tricks_for(db.data_root()) {
+        if let Some(tricks) = crate::content::tricks::tricks_for(Some(db.data_root())) {
             for p in added::add_tricks(&mut g, &tricks, db) {
-                crate::content::tricks::notice(db.data_root(), p);
+                crate::content::tricks::notice(Some(db.data_root()), p);
             }
         }
         Ok((g, id))
+    }
+
+    pub fn transition_blend(db: &AssetDb, transition: &str, banks: HashMap<String, Guid>) -> Result<Blend> {
+        Self::transition_blend_for(db, transition, db.character_config(), banks)
+    }
+
+    pub fn transition_blend_for(
+        db: &AssetDb,
+        transition: &str,
+        config: Option<Asset<'_>>,
+        banks: HashMap<String, Guid>,
+    ) -> Result<Blend> {
+        let t = db.by_name(transition).ok_or_else(|| anyhow::anyhow!("no transition {transition}"))?;
+        let Some(over) = t.guid("OverrideBlend") else { return Ok(Blend::default_transition()) };
+        let overrides = config.map(|c| db.config_overrides(c)).unwrap_or_default();
+        let mut b = Builder::new(db, overrides, banks);
+        let id = b.blend(Some(over)).ok_or_else(|| anyhow::anyhow!("{transition}'s OverrideBlend is not a blend"))?;
+        b.check()?;
+        if b.g.blends.get(id).is_some_and(|x| x.class == PIVOT_BLEND) {
+            anyhow::bail!("{transition}'s OverrideBlend is a {PIVOT_BLEND}, which runs only in a graph's state flow");
+        }
+        b.g.blends.get(id).cloned().ok_or_else(|| anyhow::anyhow!("{transition}: no blend {id}"))
     }
 }

@@ -14,9 +14,16 @@ pub struct Materials {
     pub collision: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ObjectInfo {
+    pub radius: f32,
+    pub active: bool,
+    pub materials: Materials,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AudioObjects {
-    by_name: HashMap<(String, String), Materials>,
+    by_name: HashMap<(String, String), ObjectInfo>,
 }
 
 impl AudioObjects {
@@ -52,14 +59,26 @@ impl AudioObjects {
                 continue;
             }
             let word = |at: usize| i32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-            let m = Materials { board: word(0xC), collision: word(0x10) };
-            by_name.insert((type_name.clone(), vault.cstr(p.target)?), m);
+            let info = ObjectInfo {
+                radius: f32::from_bits(word(4) as u32),
+                active: bytes[8] != 0,
+                materials: Materials { board: word(0xC), collision: word(0x10) },
+            };
+            by_name.insert((type_name.clone(), vault.cstr(p.target)?), info);
         }
         Ok(Self { by_name })
     }
 
     pub fn get(&self, type_name: &str, sub_type: &str) -> Option<Materials> {
+        self.info(type_name, sub_type).map(|i| i.materials)
+    }
+
+    pub fn info(&self, type_name: &str, sub_type: &str) -> Option<ObjectInfo> {
         self.by_name.get(&(type_name.to_string(), sub_type.to_string())).copied()
+    }
+
+    pub fn insert(&mut self, type_name: &str, sub_type: &str, info: ObjectInfo) {
+        self.by_name.insert((type_name.to_string(), sub_type.to_string()), info);
     }
 
     pub fn len(&self) -> usize {

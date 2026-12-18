@@ -83,7 +83,11 @@ impl Default for HostSettings {
 
 impl HostSettings {
     pub fn folder(&self) -> PathBuf {
-        self.folder.clone().unwrap_or_else(|| crate::settings::app_dir().join("Server"))
+        self.folder_in(&crate::settings::app_dir())
+    }
+
+    pub fn folder_in(&self, app_dir: &Path) -> PathBuf {
+        self.folder.clone().unwrap_or_else(|| app_dir.join("Server"))
     }
 
     pub fn config_path(&self) -> PathBuf {
@@ -130,7 +134,12 @@ pub fn problems(h: &HostSettings) -> Vec<String> {
     out
 }
 
-pub fn config_text(h: &HostSettings, map: Option<&HostedMap>) -> Result<String, String> {
+pub fn title_update_folder(app_dir: &Path) -> Option<PathBuf> {
+    let folder = app_dir.join("DLC").join(ssx_assets::content::title_update::TU_DIR);
+    folder.is_dir().then_some(folder)
+}
+
+pub fn config_text(h: &HostSettings, map: Option<&HostedMap>, title_update: Option<&Path>) -> Result<String, String> {
     use toml::{Table, Value};
     let mut server = Table::new();
     server.insert("name".into(), Value::String(h.name.clone()));
@@ -154,7 +163,7 @@ pub fn config_text(h: &HostSettings, map: Option<&HostedMap>) -> Result<String, 
         }
         (Some(m), _) => {
             return Err(format!(
-                "the map {} in the mode {} is not installed (the Mods page installs packages)",
+                "the map {} in the mode {} is not installed (Content, Mods installs packages)",
                 m.id, m.mode
             ));
         }
@@ -179,6 +188,14 @@ pub fn config_text(h: &HostSettings, map: Option<&HostedMap>) -> Result<String, 
     root.insert("stop".into(), Value::Table(stop));
     if let Some(r) = resources {
         root.insert("resources".into(), Value::Table(r));
+    }
+    // PORT(choice): the Host page points the server at the player's own title updates' folder, so the host plays on
+    // their own server; the console hosted no dedicated server.
+    if let Some(folder) = title_update {
+        let text = folder.to_str().ok_or_else(|| format!("{}: not a UTF-8 path", folder.display()))?;
+        let mut data = Table::new();
+        data.insert("title_update".into(), Value::String(text.into()));
+        root.insert("data".into(), Value::Table(data));
     }
     let body = toml::to_string(&root).map_err(|e| e.to_string())?;
     Ok(format!("{HEADER}{body}"))
@@ -264,13 +281,14 @@ pub fn run(h: &HostSettings) -> Invocation {
     Invocation { program: crate::command::server_exe(), args, env: Vec::new() }
 }
 
-// TODO(guess): 2 000 lines (the viewer's output list's), 400 characters a line, 6 s for the server's own stop (its 2 s
-// grace, the master's goodbye at most 3 s, a second's margin); settle: a busy server's stop measured.
+// PORT(choice): 2 000 lines (the viewer's output list's), 400 characters a line, 6 s for the server's own stop (its 2 s
+// grace, the master's goodbye at most 3 s, a second's margin); tuning: a busy server's stop measured; the original has
+// no launcher.
 const LINES: usize = 2000;
 const LINE: usize = 400;
 pub const STOP_WAIT: Duration = Duration::from_secs(6 + HOST_ROUND_END_SECS as u64 + 5 + 2);
-// TODO(guess): 15 s (the server's own default is 60 s; a player stopping a server of their own, or closing the
-// launcher, waits at most STOP_WAIT, 28 s); settle: players' stops of hosted servers.
+// PORT(choice): 15 s (the server's own default is 60 s; a player stopping a server of their own, or closing the
+// launcher, waits at most STOP_WAIT, 28 s); tuning: players' stops of hosted servers; the original has no launcher.
 pub const HOST_ROUND_END_SECS: u32 = 15;
 
 pub struct Process {
@@ -438,17 +456,97 @@ fn push(lines: &Mutex<Vec<String>>, raw: &[u8]) {
 
 const TUTORIAL_DROPS: [u32; 2] = [0xC145_699A, 0xB0F3_51A2];
 
-pub fn drops(big_root: &Path) -> Result<Vec<String>, String> {
+const EVENT_TYPE_NAMES: [&str; 9] = [
+    "TXT_EVENTTYPE_TRICK_SCORE",
+    "TXT_EVENTTYPE_TRICK_BOTS",
+    "TXT_EVENTTYPE_TRICK_GHOSTS",
+    "TXT_EVENTTYPE_SURVIVE_TO_BOTTOM",
+    "TXT_EVENTTYPE_SURVIVE_TO_DEATH",
+    "TXT_EVENTTYPE_RACE_CLOCK",
+    "TXT_EVENTTYPE_RACE_GHOSTS",
+    "TXT_EVENTTYPE_RACE_BOTS",
+    "TXT_EVENTTYPE_FREERIDE",
+];
+
+const TITLE_LANGUAGE: &str = "eng_us";
+const MAX_TITLE_CHARS: usize = 96;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drops {
+    pub ids: Vec<String>,
+    titles: std::collections::BTreeMap<String, String>,
+}
+
+impl Drops {
+    pub fn title<'a>(&'a self, id: &'a str) -> &'a str {
+        self.titles.get(id).map_or(id, String::as_str)
+    }
+}
+
+pub fn drops(big_root: &Path) -> Result<Drops, String> {
     let db = ssx_assets::career::CareerDb::load_disc(big_root).map_err(|e| format!("{e:#}"))?;
-    let mut v: Vec<String> = db
+    let strings = crate::language::strings(big_root, TITLE_LANGUAGE);
+    let v: Vec<(String, String)> = db
         .events
         .iter()
         .filter(|e| !TUTORIAL_DROPS.contains(&e.key) && db.event_named(&e.name).is_some_and(|f| f.key == e.key))
-        .map(|e| e.name.clone())
+        .map(|e| (strings.as_ref().and_then(|s| event_title(&db, s, e)).unwrap_or_default(), e.name.clone()))
         .collect();
+    Ok(titled(v))
+}
+
+fn titled(mut v: Vec<(String, String)>) -> Drops {
     v.sort();
     v.dedup();
-    Ok(v)
+    let mut shared = std::collections::BTreeMap::<&str, usize>::new();
+    for (title, _) in &v {
+        *shared.entry(title.as_str()).or_default() += 1;
+    }
+    let mut titles = std::collections::BTreeMap::new();
+    for (title, id) in &v {
+        let shown = match shared.get(title.as_str()) {
+            _ if title.is_empty() => continue,
+            Some(n) if *n > 1 => format!("{title} ({id})"),
+            _ => title.clone(),
+        };
+        titles.insert(id.clone(), shown);
+    }
+    Drops { ids: v.into_iter().map(|(_, id)| id).collect(), titles }
+}
+
+fn event_title(
+    db: &ssx_assets::career::CareerDb,
+    strings: &ssx_formats::t3db::LocStrings,
+    e: &ssx_assets::career::Event,
+) -> Option<String> {
+    let text = |key: &str| strings.get(key).map(plain).filter(|t| !t.is_empty());
+    let drop = db.drop(e.drop).and_then(|d| text(&d.title));
+    let peak = db.peak(db.peak_and_range(e).0).and_then(|p| text(&p.title));
+    let kind = usize::try_from(e.event_type).ok().and_then(|t| EVENT_TYPE_NAMES.get(t)).and_then(|k| text(k));
+    let place = match (peak, drop) {
+        (Some(p), Some(d)) => format!("{p} \u{2022} {d}"),
+        (Some(t), None) | (None, Some(t)) => t,
+        (None, None) => return None,
+    };
+    let title = match kind {
+        Some(k) => format!("{place}: {k}"),
+        None => place,
+    };
+    Some(title.chars().take(MAX_TITLE_CHARS).collect())
+}
+
+fn plain(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in s.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            c if !in_tag && !c.is_control() => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -541,7 +639,7 @@ impl HostMaps {
     pub fn hosted(&self, choice: &HostMap) -> Result<HostedMap, String> {
         let shown = |s: &str| ssx_core::text::shown(s).to_string();
         let map = self.maps.iter().find(|x| x.id == choice.id).ok_or_else(|| {
-            format!("the map {} is not installed (the Mods page installs packages)", shown(&choice.id))
+            format!("the map {} is not installed (Content, Mods installs packages)", shown(&choice.id))
         })?;
         if map.modes.contains(&choice.mode) {
             return Ok(HostedMap { map: map.clone(), gamemode: None, builtin: Some(choice.mode.clone()) });
@@ -563,9 +661,9 @@ impl HostMaps {
     }
 }
 
-// TODO(guess): 256 maps and 32 packages (port caps: round net6's delivery carries at most 256 resources a server —
-// `ssx_content::delivery::MAX_RESOURCES` —, the test maps' requirements are 0 and 1); settle: players' mods folders
-// once maps are shared.
+// PORT(choice): 256 maps and 32 packages (port caps: round net6's delivery carries at most 256 resources a server —
+// `ssx_content::delivery::MAX_RESOURCES` —, the test maps' requirements are 0 and 1); tuning: players' mods folders
+// once maps are shared; the original has no launcher.
 pub const MAX_HOST_MAPS: usize = 256;
 const MAX_MAP_PACKAGES: usize = 32;
 
@@ -758,8 +856,8 @@ pub struct HostPage {
     pub shown: Shown,
     pub note: Option<(bool, String)>,
     pub edited_by_hand: bool,
-    pub drops: Option<Result<Vec<String>, String>>,
-    pub loading_drops: Option<crate::jobs::Background<Result<Vec<String>, String>>>,
+    pub drops: Option<Result<Drops, String>>,
+    pub loading_drops: Option<crate::jobs::Background<Result<Drops, String>>>,
     pub maps: Option<HostMaps>,
     pub loading_maps: Option<crate::jobs::Background<HostMaps>>,
     pub staging: Option<crate::jobs::Background<Result<Vec<String>, String>>>,
@@ -809,18 +907,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drop_titles_read_as_the_drop_panel_names_them() {
+        assert_eq!(plain(r##"<font color="#FAE574">RACE IT!</font>"##), "RACE IT!");
+        assert_eq!(plain("Punch\u{7}Up <b>x</b> "), "PunchUp x");
+        let d = titled(vec![
+            ("Vorassay \u{2022} Punch Up: RACE IT!".into(), "exp_b".into()),
+            ("Alps \u{2022} Twin: TRICK IT!".into(), "exp_c".into()),
+            ("Alps \u{2022} Twin: TRICK IT!".into(), "exp_a".into()),
+            (String::new(), "custom_z".into()),
+        ]);
+        assert_eq!(d.ids, ["custom_z", "exp_a", "exp_c", "exp_b"]);
+        assert_eq!(d.title("exp_b"), "Vorassay \u{2022} Punch Up: RACE IT!");
+        assert_eq!(d.title("exp_a"), "Alps \u{2022} Twin: TRICK IT! (exp_a)");
+        assert_eq!(d.title("custom_z"), "custom_z");
+        assert_eq!(d.title("not_a_drop"), "not_a_drop");
+    }
+
+    #[test]
     fn the_config_is_written_the_one_way_and_hand_edits_are_kept() {
         let dir = std::env::temp_dir().join(format!("avalanche-host-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut h =
             HostSettings { folder: Some(dir.clone()), name: "Ann \"the\" Rider's".into(), ..HostSettings::default() };
         h.password = "a\"b\\c".into();
-        let text = config_text(&h, None).expect("toml");
+        let text = config_text(&h, None, None).expect("toml");
         let parsed: toml::Table = text.parse().expect("reads back");
         assert_eq!(parsed["server"]["name"].as_str(), Some("Ann \"the\" Rider's"));
+        assert!(!parsed.contains_key("data"), "{parsed:?}");
+        let tu = dir.join("DLC").join("Title Updates");
+        let with: toml::Table = config_text(&h, None, Some(&tu)).expect("toml").parse().expect("reads back");
+        assert_eq!(with["data"]["title_update"].as_str(), tu.to_str());
         assert_eq!(parsed["server"]["password"].as_str(), Some("a\"b\\c"));
         let discovery = |h: &HostSettings| -> toml::Table {
-            let t: toml::Table = config_text(h, None).expect("toml").parse().expect("reads back");
+            let t: toml::Table = config_text(h, None, None).expect("toml").parse().expect("reads back");
             t["discovery"].as_table().expect("[discovery]").clone()
         };
         let listed = discovery(&h);
@@ -880,7 +999,7 @@ mod tests {
         assert!(problems(&h).is_empty(), "{:?}", problems(&h));
         let hosted = found.hosted(h.map.as_ref().expect("a map")).expect("hosted");
         assert_eq!((hosted.mode(), hosted.server_mode()), ("race", "race"));
-        let parsed: toml::Table = config_text(&h, Some(&hosted)).expect("toml").parse().expect("reads back");
+        let parsed: toml::Table = config_text(&h, Some(&hosted), None).expect("toml").parse().expect("reads back");
         assert_eq!(parsed["game"]["map"].as_str(), Some("dep:map/course"));
         assert_eq!(parsed["game"]["mode"].as_str(), Some("race"));
         assert!(parsed["game"].get("drop").is_none());
@@ -888,7 +1007,7 @@ mod tests {
         let start: Vec<&str> =
             parsed["resources"]["start"].as_array().expect("start").iter().filter_map(|v| v.as_str()).collect();
         assert_eq!(start, ["tpl", "dep"]);
-        assert!(config_text(&h, None).is_err(), "a map not installed");
+        assert!(config_text(&h, None, None).is_err(), "a map not installed");
         for _ in 0..2 {
             let done = stage_map(&h, &hosted, &app).expect("staged");
             assert_eq!(done.len(), 2, "{done:?}");
@@ -950,14 +1069,14 @@ mod tests {
         assert!(problems(&h).is_empty(), "{:?}", problems(&h));
         let hosted = found.hosted(h.map.as_ref().expect("a map")).expect("hosted");
         assert_eq!(hosted.server_mode(), "race");
-        let parsed: toml::Table = config_text(&h, Some(&hosted)).expect("toml").parse().expect("reads back");
+        let parsed: toml::Table = config_text(&h, Some(&hosted), None).expect("toml").parse().expect("reads back");
         assert_eq!(parsed["game"]["map"].as_str(), Some("gm:map/course"));
         assert_eq!(parsed["game"]["mode"].as_str(), Some("race"));
         assert_eq!(parsed["game"]["gamemode"].as_str(), Some("gm:gamemode/gully_race"));
         h.map = Some(HostMap { id: gm_map.id.clone(), mode: "anyone:gamemode/gully_race".into() });
         let hosted = found.hosted(h.map.as_ref().expect("a map")).expect("hosted");
         assert_eq!(hosted.server_mode(), "survive", "survive to death is a survive instance");
-        let parsed: toml::Table = config_text(&h, Some(&hosted)).expect("toml").parse().expect("reads back");
+        let parsed: toml::Table = config_text(&h, Some(&hosted), None).expect("toml").parse().expect("reads back");
         let start: Vec<&str> =
             parsed["resources"]["start"].as_array().expect("start").iter().filter_map(|v| v.as_str()).collect();
         assert_eq!(start, ["gm", "tpl", "anyone"]);
@@ -969,7 +1088,7 @@ mod tests {
         assert!(e.contains("intro = \"heli\""), "{e}");
         let e = found.hosted(&HostMap { id: tpl.id.clone(), mode: "x:gamemode/none".into() }).unwrap_err();
         assert!(e.contains("no installed gamemode is"), "{e}");
-        assert!(config_text(&h, None).is_err(), "a gamemode not installed");
+        assert!(config_text(&h, None, None).is_err(), "a gamemode not installed");
         std::fs::remove_dir_all(&app).expect("cleaned");
     }
 

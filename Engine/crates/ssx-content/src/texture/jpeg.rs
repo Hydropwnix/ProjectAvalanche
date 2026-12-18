@@ -3,7 +3,7 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-use super::{Level, Limits, TextureError, check_size};
+use super::{Bound, Level, Limits, TextureError};
 
 pub(super) fn size(bytes: &[u8], file: &str) -> Result<(u32, u32), TextureError> {
     let fail = |e: &dyn std::fmt::Display| TextureError::new(file, format!("JPEG: {e}"));
@@ -15,7 +15,7 @@ pub(super) fn size(bytes: &[u8], file: &str) -> Result<(u32, u32), TextureError>
     Ok((u32::from(info.width), u32::from(info.height)))
 }
 
-pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits) -> Result<Level, TextureError> {
+pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits, bound: Bound) -> Result<Level, TextureError> {
     let fail = |e: &dyn std::fmt::Display| TextureError::new(file, format!("JPEG: {e}"));
     let side = limits.max_side as usize;
     let options = DecoderOptions::default()
@@ -28,7 +28,7 @@ pub(super) fn decode(bytes: &[u8], file: &str, limits: &Limits) -> Result<Level,
     decoder.decode_headers().map_err(|e| fail(&e))?;
     let info = decoder.info().ok_or_else(|| fail(&"no image header"))?;
     let (width, height) = (u32::from(info.width), u32::from(info.height));
-    check_size(file, width, height, 1, limits)?;
+    bound.check(file, width, height, limits)?;
     let size = decoder.output_buffer_size().ok_or_else(|| fail(&"the image does not fit in memory"))?;
     if size as u64 != u64::from(width) * u64::from(height) * 4 {
         return Err(fail(&format!("{size} bytes of output for {width}×{height} RGBA")));

@@ -26,10 +26,67 @@ fn the_templates_pass_with_their_worst_case() {
     let s = check_hook(HookFamily::Sky, SKY_TEMPLATE.as_bytes(), &Limits::default()).expect("the sky template");
     assert!(s.surface.is_some() && s.vertex.is_none());
     assert!(a.summary().contains("surface: at most"), "{}", a.summary());
-    for f in [HookFamily::Object, HookFamily::Sky] {
+    for f in HOOK_FAMILIES {
         let i = check_hook(f, f.identity().as_bytes(), &Limits::default()).expect("the identity hooks");
-        assert!(i.surface.is_some() && i.vertex.is_some());
+        assert!(i.surface.is_some() && i.vertex.is_some() == f.has_vertex(), "{f:?}: {i:?}");
+        let t = check_hook(f, f.template().as_bytes(), &Limits::default()).expect("the templates");
+        assert!(t.surface.is_some(), "{f:?}: {t:?}");
+        assert_eq!(HookFamily::parse(f.as_str()), Some(f));
     }
+}
+
+#[test]
+fn the_new_families_refuse_a_discard() {
+    let post = "fn surface(input: SurfaceIn, base: Surface) -> Surface {\n    if base.color.r > 2.0 { discard; }\n    return base;\n}\n";
+    let e = check_hook(HookFamily::Post, post.as_bytes(), &Limits::default()).unwrap_err();
+    assert!(e.iter().any(|(l, _, m)| *l == 2 && m.contains("`discard`")), "{e:?}");
+    let particles = PARTICLES_IDENTITY.replace("return base;", "if input.age > 1.0 { discard; }\n    return base;");
+    assert!(check_hook(HookFamily::Particles, particles.as_bytes(), &Limits::default()).is_err());
+    let object = OBJECT_IDENTITY.replace("return base;", "if input.uv.x > 2.0 { discard; }\n    return base;");
+    assert!(check_hook(HookFamily::Object, object.as_bytes(), &Limits::default()).is_ok());
+    for f in [HookFamily::Globe, HookFamily::Ghost, HookFamily::Geotag, HookFamily::Ribbon] {
+        let text = f.identity().replace("return base;", "if input.time > 1.0e30 { discard; }\n    return base;");
+        let p = check_hook(f, text.as_bytes(), &Limits::default()).expect_err("a discard");
+        assert!(p.iter().any(|(_, _, m)| m.contains("`discard`")), "{f:?}: {p:?}");
+    }
+}
+
+#[test]
+fn the_surface_only_families_refuse_a_vertex_hook() {
+    let vertex = "\nfn vertex_offset(position: vec3<f32>) -> vec3<f32> {\n    return position;\n}\n";
+    let surface_only = [
+        HookFamily::Terrain,
+        HookFamily::Particles,
+        HookFamily::Post,
+        HookFamily::Ui,
+        HookFamily::Globe,
+        HookFamily::Ghost,
+        HookFamily::Geotag,
+        HookFamily::Ribbon,
+    ];
+    for f in surface_only {
+        let text = format!("{}{vertex}", f.identity());
+        let p = check_hook(f, text.as_bytes(), &Limits::default()).expect_err("a vertex hook");
+        assert!(p.iter().any(|(_, _, m)| m.contains("has no vertex hook")), "{f:?}: {p:?}");
+    }
+    let midground = HookFamily::Midground.identity();
+    let a = check_hook(HookFamily::Midground, midground.as_bytes(), &Limits::default()).expect("mid-ground");
+    assert!(a.vertex.is_some());
+    let wrong =
+        HookFamily::Terrain.identity().replace("snow_normal: texture_2d_array<f32>", "snow_normal: texture_2d<f32>");
+    let p = check_hook(HookFamily::Terrain, wrong.as_bytes(), &Limits::default()).expect_err("the wrong type");
+    assert!(p.iter().any(|(_, _, m)| m.contains("must be `fn surface")), "{p:?}");
+    let sampled = "fn surface(input: SurfaceIn, base: Surface, t: texture_2d<f32>, s: sampler) -> Surface {\n    return base;\n}\n";
+    let p = check_hook(HookFamily::Post, sampled.as_bytes(), &Limits::default()).expect_err("a texture");
+    assert!(
+        p.iter().any(|(_, _, m)| m.contains("must be `fn surface(input: SurfaceIn, base: Surface) -> Surface`")),
+        "{p:?}"
+    );
+    let p = check_hook(HookFamily::Ribbon, sampled.as_bytes(), &Limits::default()).expect_err("a texture");
+    assert!(p.iter().any(|(_, _, m)| m.contains("must be `fn surface(input: SurfaceIn, base: Surface) -> Surface`")));
+    let one = "fn surface(input: SurfaceIn, base: Surface, t: texture_2d<f32>, s: sampler) -> Surface {\n    return base;\n}\n";
+    assert!(check_hook(HookFamily::Globe, one.as_bytes(), &Limits::default()).is_err());
+    assert!(check_hook(HookFamily::Ghost, one.as_bytes(), &Limits::default()).is_ok());
 }
 
 #[test]

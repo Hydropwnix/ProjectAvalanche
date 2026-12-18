@@ -17,6 +17,7 @@ impl EventManager {
     ) -> EventUpdate {
         use crate::death::DeathTimerEvent;
         let mut out = EventUpdate::default();
+        self.feed_racer_points(i);
         if let Some(result) = self.round_over
             && self.result.is_none()
             && self.on_at_round_end()
@@ -30,10 +31,17 @@ impl EventManager {
                 if i.rewinding && !timer.rewinding {
                     self.rewinds += 1;
                 }
-                let ev = timer.update(i.dt_s, i.rewinding);
+                // PORT(choice): a held speed's execution (`rewinds.heldSpeed` ≠ 1) counts in the death timer's
+                // rewind time as the game's steps it went back over (`RewindManager::held_steps`): that time is put
+                // back on the timer when the rewind ends (0x824C5B0C…) and held against the time since the death for
+                // the hint and the way out of it (0x824C5B88…0x824C5C04, `RewoundOutOfDeath`), so it follows how far
+                // back the rider is. The event clock above (`EventClock_Advance` 0x82542AC8, the time the player sees
+                // and the ghosts' feed) keeps the game's count per execution. The game steps 2 ticks a held
+                // execution: a weight of 1.
+                let ev = timer.update(i.dt_s * i.rewind_held.unwrap_or(1.0), i.rewinding, i.janked);
                 out.timer = Some(ev);
                 if ev == DeathTimerEvent::EventEnds {
-                    self.end_on_death(i, &mut out);
+                    self.end_on_death(timer, i, &mut out);
                 }
                 if std::mem::take(&mut self.time_up) && self.result.is_none() {
                     self.end_by_time(i, &mut out);
@@ -41,22 +49,41 @@ impl EventManager {
                 if !i.rewinding {
                     self.progress_and_finish(i, &mut out);
                 }
+                self.hud_feed.fed(self.state);
             }
             EventState::DelayedFinish => {
                 let ev = timer.countdown(i.dt_s);
                 out.timer = Some(ev);
                 if ev == DeathTimerEvent::EventEnds {
-                    self.end_on_death(i, &mut out);
+                    self.end_on_death(timer, i, &mut out);
                 }
+                self.hud_feed.fed(self.state);
                 self.after_finish(i, &mut out);
             }
-            EventState::Finished | EventState::LoopOutro => self.after_finish(i, &mut out),
+            EventState::Finished | EventState::LoopOutro => {
+                self.hud_feed.fed(self.state);
+                self.after_finish(i, &mut out);
+            }
             _ => {}
+        }
+        if !self.waiting {
+            self.ghost_clock.advance(i.dt_s);
+            out.ghost_clock_ms = Some(self.ghost_clock.ms());
         }
         if self.finish_message.as_mut().is_some_and(|m| m.update(widget_dt_s)) {
             self.finish_message = None;
         }
+        out.hint = std::mem::take(&mut timer.ui);
         out
+    }
+
+    fn feed_racer_points(&mut self, i: &EventInputs) {
+        for (k, r) in i.racers.iter().map_while(Option::as_ref).enumerate() {
+            if self.racers.len() <= k {
+                self.racers.push(RacerProgress::default());
+            }
+            self.racers[k].points = r.points;
+        }
     }
 
     pub(super) fn progress_and_finish(&mut self, i: &EventInputs, out: &mut EventUpdate) {
@@ -68,22 +95,24 @@ impl EventManager {
                 let ms = self.clock.ms();
                 self.split_times.push((k, ms));
                 out.split = Some((k, ms));
+                let race = matches!(self.setup.event_type, Some(EventType::RaceGhosts | EventType::RaceBots));
+                if race && k >= 1 {
+                    self.race_split_gap(i, c.start_y, ms);
+                }
             }
         }
         let ms = self.clock.ms();
-        for (k, r) in i.racers.iter().enumerate() {
-            let Some(r) = r else { break };
-            if self.racers.len() <= k {
-                self.racers.push(RacerProgress::default());
-            }
-            let p = &mut self.racers[k];
-            p.points = r.points;
+        let course = self.setup.course;
+        for (r, p) in i.racers.iter().map_while(Option::as_ref).zip(&mut self.racers) {
             if p.finish_ms.is_some() {
                 continue;
             }
-            if let Some(c) = self.setup.course {
+            p.clock_ms = ms;
+            if let Some(c) = course {
                 p.progress = c.progress(r.y);
                 p.split = p.split.max(c.split_index(r.y));
+                p.descent = course_descent(&c, r.y);
+                p.descent_lead = p.descent - course_descent(&c, i.player_y);
             }
             if r.touching_end {
                 p.finish_ms = Some(ms);
@@ -96,13 +125,26 @@ impl EventManager {
             out.crossed = true;
             if self.setup.delayed_finish {
                 self.state = EventState::DelayedFinish;
-                self.rewind_disabled = true;
-                self.result = Some(self.build_result(i, false));
+                self.saved_rewind_enabled = Some(i.rewind_enabled);
+                out.rewind_enabled = Some(false);
+                self.built = Some(self.build_result(i, false));
             } else {
                 self.finish_track();
                 out.finished = true;
             }
         }
+    }
+
+    fn race_split_gap(&mut self, i: &EventInputs, start: f32, ms: u32) {
+        let mut low = None::<f32>;
+        for r in i.racers.iter().map_while(Option::as_ref) {
+            if r.y < low.unwrap_or(f32::MAX) {
+                low = Some(r.y);
+            }
+        }
+        let Some(low) = low else { return };
+        let (ahead, gap) = split_gap(ms as f32, start, i.player_y, low);
+        self.split_gap = if ahead { -gap } else { gap };
     }
 
     pub(super) fn finish_track(&mut self) {
@@ -119,13 +161,13 @@ impl EventManager {
         if self.state == EventState::DelayedFinish {
             self.finish_track();
             out.finished = true;
-            self.rewind_disabled = false;
+            out.rewind_enabled = self.saved_rewind_enabled.take();
             return;
         }
         if self.finish_message.is_some() {
             return;
         }
-        if self.setup.event_type != Some(EventType::SurviveToDeath) {
+        if !self.loops_after_finish() {
             self.allow_outro = true;
             self.state = EventState::Results;
             self.result = Some(self.build_result(i, false));
@@ -143,6 +185,10 @@ impl EventManager {
             EventState::LoopOutro if !i.nis_outro_active => self.count_loop(out),
             _ => {}
         }
+    }
+
+    pub fn loops_after_finish(&self) -> bool {
+        self.setup.event_type == Some(EventType::SurviveToDeath) || self.setup.free_ride
     }
 
     fn count_loop(&mut self, out: &mut EventUpdate) {
@@ -170,18 +216,22 @@ impl EventManager {
     fn on_at_round_end(&self) -> bool {
         match self.state {
             EventState::Running => true,
-            EventState::Finished | EventState::LoopOutro | EventState::LoopRestart => {
-                self.setup.event_type == Some(EventType::SurviveToDeath)
-            }
+            EventState::Finished | EventState::LoopOutro | EventState::LoopRestart => self.loops_after_finish(),
             EventState::Idle | EventState::DelayedFinish | EventState::Results => false,
         }
     }
 
-    pub(super) fn end_on_death(&mut self, i: &EventInputs, out: &mut EventUpdate) {
+    pub(super) fn end_on_death(
+        &mut self,
+        timer: &mut crate::death::DeathTimer,
+        i: &EventInputs,
+        out: &mut EventUpdate,
+    ) {
         let survive = self.setup.event_type == Some(EventType::SurviveToDeath);
         self.state = if survive { EventState::Results } else { EventState::Idle };
         if !survive {
             self.clock.stop();
+            timer.end_failed();
         }
         self.result = Some(self.build_result(i, !survive));
         out.results = true;
@@ -249,4 +299,11 @@ impl EventManager {
             geotag_count: i.geotag_count,
         }
     }
+}
+
+pub(super) fn course_descent(c: &Course, y: f32) -> f32 {
+    let length = c.start_y - c.end_y;
+    let d = c.start_y - y;
+    let d = if -d >= 0.0 { 0.0 } else { d };
+    if length - d >= 0.0 { d } else { length }
 }

@@ -8,7 +8,8 @@ pub const TOML_PATH: &str = "anims/carve_sway.toml";
 
 fn manifest(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §23).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its clips: https://github.com/MnkyArts/ProjectAvalanche/wiki/Animations-and-Tricks
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -32,7 +33,7 @@ priority = 0
 const README: &str = r#"# A clip package
 
 `anims/carve_sway.toml` replaces `ssx:anim/anim_all/carv_regular_noise`, the additive noise the riding graph layers
-on the regular carve (Docs/architecture/content.md §23): its joint tracks come from the animation `carve_sway` of
+on the regular carve (https://github.com/MnkyArts/ProjectAvalanche/wiki/Animations-and-Tricks): its joint tracks come from the animation `carve_sway` of
 `anims/carve_sway.glb` — a sway of `Spine2`, `Neck`, `Head`, `LeftArm` and `RightArm`, 61 keys over 3 s. The glTF
 names its joints as the riders' skeleton names them, each under the parent the skeleton gives it; the keys are
 offsets (`additive = true`), as the clip it replaces is additive.

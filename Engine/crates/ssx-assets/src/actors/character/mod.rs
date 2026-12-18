@@ -1,3 +1,5 @@
+mod binding;
+pub(crate) use binding::binding_paths;
 mod gear;
 mod outfit;
 
@@ -6,14 +8,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use ssx_formats::ant_anim::euler_xyz_to_quat;
-use ssx_formats::attrib::{Schema, Value, Vault, collection};
+use ssx_formats::attrib::Value;
 use ssx_formats::crsf::{CrsfFile, Mat4, SceneGraph};
 
 use crate::object_mesh::ObjectMesh;
 use crate::track_objects::asset_file;
-use crate::vault_db::{Db, Material, fnv1, refs, single, single_text, with_track_db};
+use crate::vault_db::{Db, Material, fnv1, single, single_text, with_track_db};
 
 pub use gear::{SlotParts, equipped_parts, mesh_part};
+pub use outfit::gear_postfx_key;
 pub(crate) use outfit::*;
 
 pub const DEFAULT_CHARACTER: &str = "alex";
@@ -89,11 +92,12 @@ pub const GEAR_SLOTS: [GearSlot; 10] = [
     GearSlot { item: GearItem::Pants, field: "Pants", keep_default: true },
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loadout {
     pub items: Vec<(GearItem, u32)>,
     pub descriptions: Vec<(GearItem, u32)>,
     pub head_lamp_stats: [Option<u8>; 2],
+    pub looks: Vec<(GearItem, ssx_content::item::ItemDraw)>,
 }
 
 pub fn head_lamp_scale(stats: [Option<u8>; 2]) -> (f32, f32) {
@@ -110,7 +114,7 @@ impl Loadout {
             .iter()
             .filter_map(|&(t, d)| GEAR_SLOTS.iter().find(|g| g.item as usize == t).map(|g| (g.item, d)))
             .collect();
-        Loadout { items: Vec::new(), descriptions, head_lamp_stats }
+        Loadout { items: Vec::new(), descriptions, head_lamp_stats, looks: Vec::new() }
     }
 
     pub fn from_slots(slots: &[bool], id: u32) -> Loadout {
@@ -169,6 +173,14 @@ impl PartMaterial {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartLook {
+    pub item: ssx_content::item::ItemId,
+    pub values: std::sync::Arc<ssx_content::shader::look::Look>,
+    pub hook: Option<Result<std::sync::Arc<str>, String>>,
+    pub mask: Option<ssx_content::ContentId>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CharacterPart {
     pub slot: String,
@@ -179,6 +191,7 @@ pub struct CharacterPart {
     pub material: PartMaterial,
     pub face_offsets: bool,
     pub bind_error: f32,
+    pub item_look: Option<PartLook>,
 }
 
 #[derive(Clone, Debug)]
@@ -190,6 +203,7 @@ pub struct Character {
     pub rig_file: PathBuf,
     pub rig: SceneGraph,
     pub face_offsets: HashMap<String, [f32; 3]>,
+    pub face_set: String,
     pub snowboard_mesh: Option<String>,
     pub light_nodes: Vec<GearLightNode>,
     pub problems: Vec<String>,
@@ -267,8 +281,31 @@ pub fn bind_pose_of(rig: &SceneGraph, face_offsets: &HashMap<String, [f32; 3]>) 
 
 pub fn outfit_crsf_files(big_root: &Path, name: &str) -> Result<Vec<String>> {
     crate::vault_db::with_attribdb(big_root, |db| {
-        Ok(outfit(db, name, &EquippedRefs::new())?.meshes.into_iter().map(|m| m.crsf).collect())
+        Ok(outfit(db, name, &Equipment::default())?.meshes.into_iter().map(|m| m.crsf).collect())
     })
+}
+
+#[derive(Clone, Debug)]
+pub struct OutfitMaterial {
+    pub slot: String,
+    pub mesh: String,
+    pub material: Material,
+}
+
+pub fn outfit_materials(
+    big_root: &Path,
+    track: &str,
+    name: &str,
+    loadout: &Loadout,
+) -> Result<(Vec<OutfitMaterial>, Vec<String>)> {
+    let equipment = equipment_refs(big_root, name, loadout)?;
+    let outfit = with_track_db(big_root, track, |db| outfit(db, name, &equipment))?;
+    let meshes = outfit
+        .meshes
+        .into_iter()
+        .map(|m| OutfitMaterial { slot: m.slot, mesh: m.mesh_name, material: m.material })
+        .collect();
+    Ok((meshes, outfit.left_out))
 }
 
 fn bind_pose(rig: &SceneGraph, face_offsets: &HashMap<String, [f32; 3]>) -> Vec<Srt> {
@@ -293,15 +330,15 @@ pub fn load_character(big_root: &Path, track: &str, name: &str) -> Result<Charac
 }
 
 pub fn load_character_with(big_root: &Path, track: &str, name: &str, loadout: &Loadout) -> Result<Character> {
-    let (equipped, lamp_accessory) = equipment_refs(big_root, name, loadout)?;
-    let outfit = with_track_db(big_root, track, |db| outfit(db, name, &equipped))?;
-    dressed(big_root, name, loadout, outfit, lamp_accessory)
+    let equipment = equipment_refs(big_root, name, loadout)?;
+    let outfit = with_track_db(big_root, track, |db| outfit(db, name, &equipment))?;
+    dressed(big_root, name, loadout, outfit, equipment.lamp_accessory)
 }
 
 pub fn load_character_untracked(big_root: &Path, name: &str, loadout: &Loadout) -> Result<Character> {
-    let (equipped, lamp_accessory) = equipment_refs(big_root, name, loadout)?;
-    let outfit = crate::vault_db::with_attribdb(big_root, |db| outfit(db, name, &equipped))?;
-    dressed(big_root, name, loadout, outfit, lamp_accessory)
+    let equipment = equipment_refs(big_root, name, loadout)?;
+    let outfit = crate::vault_db::with_attribdb(big_root, |db| outfit(db, name, &equipment))?;
+    dressed(big_root, name, loadout, outfit, equipment.lamp_accessory)
 }
 
 fn dressed(
@@ -356,6 +393,7 @@ fn dressed(
         rig_file,
         rig,
         face_offsets,
+        face_set: name.to_string(),
         snowboard_mesh: outfit.snowboard,
         light_nodes: outfit.light_nodes,
         problems,
@@ -399,6 +437,7 @@ fn disc_parts(
             material: PartMaterial::Disc(m.material),
             face_offsets: has_fpof,
             bind_error,
+            item_look: None,
         });
     }
     Ok((parts, face_offsets))

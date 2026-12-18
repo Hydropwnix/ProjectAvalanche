@@ -5,7 +5,7 @@ use ssx_net_join::JoinFailure;
 use ssx_net_join::known::KnownError;
 use ssx_net_proto::join::{CHALLENGE_SIZE, JoinAnswer, JoinRequest, MAX_JOIN_BODY, RefusalCode, seal_inner};
 use ssx_net_proto::keys::{PlayerSecret, ReplySecret};
-use ssx_net_proto::{API_LEVEL, BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{API_LEVEL, PROTOCOL_VERSION, build_id};
 use zeroize::Zeroizing;
 
 use crate::common::*;
@@ -17,7 +17,11 @@ fn from(c: u8) -> IpAddr {
 fn manifest_content(server: SocketAddr, local: IpAddr) -> ssx_net_proto::join::JoinContent {
     let (status, body) = get(server, local, "/resources");
     assert_eq!(status, 200, "the manifest");
-    ssx_net_proto::join::JoinContent { content_id: None, manifest: Some(ssx_content::ContentHash::of(&body).0) }
+    ssx_net_proto::join::JoinContent {
+        content_id: None,
+        manifest: Some(ssx_content::ContentHash::of(&body).0),
+        title_update: None,
+    }
 }
 
 fn request(server: SocketAddr, local: IpAddr, name: &str, password: &str) -> (JoinRequest, PlayerSecret, ReplySecret) {
@@ -33,7 +37,7 @@ fn request(server: SocketAddr, local: IpAddr, name: &str, password: &str) -> (Jo
         player: player.public(),
         server_addr: server,
         name: name.into(),
-        build: BUILD_ID.into(),
+        build: build_id().into(),
         password: Zeroizing::new(password.as_bytes().to_vec()),
         content: manifest_content(server, local),
     };
@@ -236,6 +240,7 @@ fn a_cancelled_join_leaves_nothing_behind() {
         name: "Elise".into(),
         password: zeroize::Zeroizing::new(Vec::new()),
         app_dir: home.clone(),
+        title_update: ssx_net_join::browse::no_title_update(),
     };
     let wait = |task: &JoinTask| {
         let end = std::time::Instant::now() + Duration::from_secs(15);
@@ -254,11 +259,14 @@ fn a_cancelled_join_leaves_nothing_behind() {
     assert!(out.cancelled, "{out:?}");
     let known = std::fs::read_to_string(home.join(ssx_net_join::KNOWN_SERVERS_FILE)).unwrap_or_default();
     assert!(!known.contains(&addr.to_string()), "no key pinned: {known}");
-    let joined = match wait(&JoinTask::spawn(request(), None, with()).expect("thread")) {
+    let mut joined = match wait(&JoinTask::spawn(request(), None, with()).expect("thread")) {
         Ok(joined) => joined,
         Err(failed) => panic!("the next join is granted: {failed:?}"),
     };
     assert_eq!(joined.server, addr);
+    let pinned = joined.pinned.take().expect("a new key is pinned").recv_timeout(Duration::from_secs(15));
+    let pinned = pinned.expect("the pin's write is reported");
+    assert_eq!(pinned.result, Ok(()), "the pin is written: {pinned:?}");
     let known = std::fs::read_to_string(home.join(ssx_net_join::KNOWN_SERVERS_FILE)).expect("pinned now");
     assert!(known.contains(&addr.to_string()));
     server.stop();

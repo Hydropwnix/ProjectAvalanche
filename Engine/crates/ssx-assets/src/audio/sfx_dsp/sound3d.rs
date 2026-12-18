@@ -1,4 +1,10 @@
+use std::path::Path;
+
+use anyhow::{Result, bail};
+use ssx_formats::attrib::Value;
+
 use super::pan3d::Packet;
+use crate::vault_db::{Db, single};
 
 type V3 = [f32; 3];
 
@@ -27,10 +33,12 @@ pub struct Listener {
     pub pos: V3,
     pub forward: V3,
     pub up: V3,
+    pub velocity: V3,
+    pub factor: f32,
 }
 
 impl Listener {
-    pub fn from_camera(eye: V3, look: V3) -> Self {
+    pub fn from_camera(eye: V3, look: V3, factor: f32) -> Self {
         let (pos, f) = (audio_frame(eye), audio_frame(look));
         let f = scale(f, 1.0 / dot(f, f).sqrt());
         let u0 = if f[1] >= 0.999 {
@@ -42,7 +50,7 @@ impl Listener {
         };
         let r = cross(u0, f);
         let r = scale(r, 1.0 / dot(r, r).sqrt());
-        Self { pos, forward: f, up: cross(f, r) }
+        Self { pos, forward: f, up: cross(f, r), velocity: [0.0; 3], factor }
     }
 }
 
@@ -60,54 +68,124 @@ pub struct EmitterSettings {
     pub doppler: f32,
 }
 
-pub const BOARD_CENTER: EmitterSettings = EmitterSettings {
-    center: 0.5,
-    proximity: 1.0,
-    hf_scale: 1.0,
-    rolloff: 0.0115,
-    min_distance: 1.0,
-    max_distance: 200.0,
-    cut_distance: 200.0,
-    offset: [0.0, -1.0, 0.0],
-    max_delay: 0.2,
-    doppler: 1.0,
-};
+pub const CLASS: u32 = 0xE9B5_44FB;
 
-pub const RIDER_VOICE: EmitterSettings = EmitterSettings { center: 1.0, ..BOARD_CENTER };
+pub mod field {
+    pub const CENTER: u32 = 0x6567_9E5D;
+    pub const PROXIMITY: u32 = 0x6619_9797;
+    pub const HF_SCALE: u32 = 0xF9EC_CCBA;
+    pub const ROLLOFF: u32 = 0xF6AA_0360;
+    pub const MIN_DISTANCE: u32 = 0x80D7_9024;
+    pub const MAX_DISTANCE: u32 = 0x975A_5582;
+    pub const CUT_DISTANCE: u32 = 0xBBAB_6EA9;
+    pub const POSITION: u32 = 0xC3FE_63B1;
+    pub const MAX_DELAY: u32 = 0x3072_B525;
+    pub const DOPPLER: u32 = 0x0C84_F8CD;
+}
 
-pub const AVALANCHE: EmitterSettings = EmitterSettings {
-    center: 0.3,
-    proximity: 1.0,
-    hf_scale: 1.0,
-    rolloff: 0.0001,
-    min_distance: 1.0,
-    max_distance: 50.0,
-    cut_distance: 200.0,
-    offset: [0.0, 0.0, 0.0],
-    max_delay: 0.2,
-    doppler: 1.0,
-};
+pub mod collection {
+    pub const BOARD_CENTER: u32 = 0x137F_962D;
+    pub const RIDER_VOICE: u32 = 0xC381_E388;
+    pub const AVALANCHE: [u32; 5] = [0x066C_4518, 0xE5C9_4A74, 0xB1E6_BF13, 0x7FA7_515B, 0x0A3F_DFD6];
+    pub const HELICOPTER: [u32; 5] = [0xD596_DB72, 0xB12A_8E6E, 0xDF66_57B3, 0x5556_5FD3, 0x0F8B_598D];
+    pub const LISTENER: u32 = 0xF9E2_FE9E;
+}
 
-pub const HELICOPTER_EMITTERS: [(&str, V3); 5] = [
-    ("Helicopter_Center_BUS", [-2.0, 0.0, 0.0]),
-    ("Helicopter_Left_BUS", [1.0, 4.0, 0.0]),
-    ("Helicopter_Head_BUS", [7.0, 0.0, 0.0]),
-    ("Helicopter_Tail_BUS", [-18.0, 0.0, 0.0]),
-    ("Helicopter_Right_BUS", [2.0, -6.0, 0.0]),
+pub const AVALANCHE_BUSES: [&str; 5] = [
+    "Avalanche_Center_BUS",
+    "Avalanche_Front_Left_BUS",
+    "Avalanche_Front_Right_BUS",
+    "Avalanche_Rear_Left_BUS",
+    "Avalanche_Rear_Right_BUS",
 ];
 
-pub const HELICOPTER: EmitterSettings = EmitterSettings {
-    center: 0.3,
-    proximity: 1.0,
-    hf_scale: 1.0,
-    rolloff: 0.0028,
-    min_distance: 1.0,
-    max_distance: 3000.0,
-    cut_distance: 3100.0,
-    offset: [0.0, 0.0, 0.0],
-    max_delay: 0.2,
-    doppler: 1.0,
-};
+pub const HELICOPTER_BUSES: [&str; 5] = [
+    "Helicopter_Center_BUS",
+    "Helicopter_Left_BUS",
+    "Helicopter_Head_BUS",
+    "Helicopter_Tail_BUS",
+    "Helicopter_Right_BUS",
+];
+
+fn value(db: &Db, collection: u32, key: u32) -> Result<Option<Value>> {
+    if db.find(CLASS, collection).is_none() {
+        return Ok(None);
+    }
+    Ok(db.field(CLASS, collection, key)?.and_then(|f| single(&f.data).cloned()))
+}
+
+fn float(db: &Db, collection: u32, key: u32) -> Result<f32> {
+    match value(db, collection, key)? {
+        None => Ok(0.0),
+        Some(Value::Float(f)) => Ok(f),
+        Some(v) => bail!("audio_3d_settings {collection:#010x} field {key:#010x}: {v:?} is no Float"),
+    }
+}
+
+fn doppler(db: &Db, collection: u32) -> Result<f32> {
+    match value(db, collection, field::DOPPLER)? {
+        None => Ok(0.0),
+        Some(Value::Bool(b)) => Ok(if b { 1.0 } else { 0.0 }),
+        Some(v) => bail!("audio_3d_settings {collection:#010x} field {:#010x}: {v:?} is no Bool", field::DOPPLER),
+    }
+}
+
+impl EmitterSettings {
+    pub fn read(db: &Db, collection: u32) -> Result<Self> {
+        let f = |key| float(db, collection, key);
+        let offset = match value(db, collection, field::POSITION)? {
+            None => [0.0; 3],
+            Some(Value::Raw { bytes, .. }) if bytes.len() == 0x18 => std::array::from_fn(|i| {
+                f32::from_be_bytes([bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]])
+            }),
+            Some(v) => bail!("audio_3d_settings {collection:#010x}: {v:?} is no EmitterPosition"),
+        };
+        Ok(Self {
+            center: f(field::CENTER)?,
+            proximity: f(field::PROXIMITY)?,
+            hf_scale: f(field::HF_SCALE)?,
+            rolloff: f(field::ROLLOFF)?,
+            min_distance: f(field::MIN_DISTANCE)?,
+            max_distance: f(field::MAX_DISTANCE)?,
+            cut_distance: f(field::CUT_DISTANCE)?,
+            offset,
+            max_delay: f(field::MAX_DELAY)?,
+            doppler: doppler(db, collection)?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmitterTable {
+    pub board_center: EmitterSettings,
+    pub rider_voice: EmitterSettings,
+    pub avalanche: [EmitterSettings; 5],
+    pub helicopter: [EmitterSettings; 5],
+    pub listener_factor: f32,
+}
+
+impl EmitterTable {
+    pub fn read(db: &Db) -> Result<Self> {
+        let each = |keys: [u32; 5]| -> Result<[EmitterSettings; 5]> {
+            let mut out = [EmitterSettings::read(db, keys[0])?; 5];
+            for (o, k) in out.iter_mut().zip(keys).skip(1) {
+                *o = EmitterSettings::read(db, k)?;
+            }
+            Ok(out)
+        };
+        Ok(Self {
+            board_center: EmitterSettings::read(db, collection::BOARD_CENTER)?,
+            rider_voice: EmitterSettings::read(db, collection::RIDER_VOICE)?,
+            avalanche: each(collection::AVALANCHE)?,
+            helicopter: each(collection::HELICOPTER)?,
+            listener_factor: doppler(db, collection::LISTENER)?,
+        })
+    }
+
+    pub fn load(big_root: &Path) -> Result<Self> {
+        crate::vault_db::with_all_db(big_root, Self::read)
+    }
+}
 
 pub const SPEED_OF_SOUND: f32 = 1125.0;
 
@@ -158,12 +236,11 @@ pub fn direct_path(l: &Listener, pos: V3, velocity: V3, s: &EmitterSettings) -> 
     } else {
         hf = 1.0;
     }
-    let (mut g, mut h) = if dist > s.cut_distance { (0.0, 0.0) } else { (gain, hf) };
-    // TODO(guess): the occlusion by the track's audio geometry (0x83575F88 on the `_3dGeometry` assets) is not ported — factor 1; settle: port the geometry and its rays.
-    (g, h) = (g.clamp(0.0, 1.0), h.clamp(0.0, 1.0));
+    let (g, h) = if dist > s.cut_distance { (0.0, 0.0) } else { (gain, hf) };
+    let (g, h) = (g.clamp(0.0, 1.0), h.clamp(0.0, 1.0));
     let (angle, distance) = pan(l, pos);
     let shelf = if a > dist { s.proximity.mul_add(1.0 - dist * (1.0 / a), 1.0) } else { 1.0 };
-    let (delay, delay_rate) = delay_path(d, dist, velocity, s);
+    let (delay, delay_rate) = delay_path(l, d, dist, velocity, s);
     Packet {
         center: s.center,
         angle,
@@ -177,16 +254,16 @@ pub fn direct_path(l: &Listener, pos: V3, velocity: V3, s: &EmitterSettings) -> 
     }
 }
 
-// TODO(guess): the listener record's factor (+0x64) and velocity (+0x30) taken as 1 and 0 (the emitter defaults 0x83571D34 / 0x8387F160; commit 0x835601B0, update 0x83560FE8 from +0x110, no writer found in 0x83550000…0x83580000 but 0x83560A80; camera listener 0x830B8480); settle: the listener's setter and the record's +0x64 initialiser.
-fn delay_path(d: V3, dist: f32, velocity: V3, s: &EmitterSettings) -> (f32, f32) {
-    let k = s.doppler;
+fn delay_path(l: &Listener, d: V3, dist: f32, velocity: V3, s: &EmitterSettings) -> (f32, f32) {
+    let k = l.factor * s.doppler;
     let inv_c = 1.0 / SPEED_OF_SOUND;
     let delay = (dist * inv_c * k).min(s.max_delay);
     if dist < 0.001 {
         return (delay, 0.0);
     }
     let n = scale(d, 1.0 / dist);
-    let rate = (dot(velocity, n) * inv_c * k).clamp(-0.99, 0.99);
+    let toward = scale(n, -1.0);
+    let rate = ((dot(velocity, n) + dot(l.velocity, toward)) * inv_c * k).clamp(-0.99, 0.99);
     (delay, rate)
 }
 
@@ -227,8 +304,9 @@ struct Memory {
     gain: f32,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Renderer {
+    listener_factor: f32,
     listener: Option<Listener>,
     listener_pos: V3,
     memory: Vec<(&'static str, Memory)>,
@@ -236,10 +314,15 @@ pub struct Renderer {
     script_listener_pos: V3,
 }
 
-fn hear(listener: &mut Option<Listener>, last: &mut V3, camera: Option<(V3, V3)>) -> (Option<Listener>, bool) {
+fn hear(
+    listener: &mut Option<Listener>,
+    last: &mut V3,
+    camera: Option<(V3, V3)>,
+    factor: f32,
+) -> (Option<Listener>, bool) {
     let mut jumped = false;
     if let Some((eye, look)) = camera {
-        let l = Listener::from_camera(eye, look);
+        let l = Listener::from_camera(eye, look, factor);
         jumped = moved(l.pos, *last);
         *last = l.pos;
         *listener = Some(l);
@@ -253,8 +336,19 @@ fn moved(a: V3, b: V3) -> bool {
 }
 
 impl Renderer {
+    pub fn new(listener_factor: f32) -> Self {
+        Self {
+            listener_factor,
+            listener: None,
+            listener_pos: [0.0; 3],
+            memory: Vec::new(),
+            script_listener: None,
+            script_listener_pos: [0.0; 3],
+        }
+    }
+
     pub fn frame(&mut self, camera: Option<(V3, V3)>, emitters: &[Emitter], dt: f32) -> Vec<(&'static str, Packet)> {
-        let (listener, jumped) = hear(&mut self.listener, &mut self.listener_pos, camera);
+        let (listener, jumped) = hear(&mut self.listener, &mut self.listener_pos, camera, self.listener_factor);
         let Some(l) = listener else { return Vec::new() };
         self.packets(&l, jumped, emitters, dt)
     }
@@ -265,7 +359,8 @@ impl Renderer {
         emitters: &[Emitter],
         dt: f32,
     ) -> Vec<(&'static str, Packet)> {
-        let (listener, jumped) = hear(&mut self.script_listener, &mut self.script_listener_pos, camera);
+        let (listener, jumped) =
+            hear(&mut self.script_listener, &mut self.script_listener_pos, camera, self.listener_factor);
         let Some(l) = listener else { return Vec::new() };
         self.packets(&l, jumped, emitters, dt)
     }
@@ -297,8 +392,32 @@ impl Renderer {
 mod tests {
     use super::*;
 
+    const BOARD_CENTER: EmitterSettings = EmitterSettings {
+        center: 0.5,
+        proximity: 1.0,
+        hf_scale: 1.0,
+        rolloff: 0.0115,
+        min_distance: 1.0,
+        max_distance: 200.0,
+        cut_distance: 200.0,
+        offset: [0.0, -1.0, 0.0],
+        max_delay: 0.2,
+        doppler: 0.0,
+    };
+    const RIDER_VOICE: EmitterSettings = EmitterSettings { center: 1.0, doppler: 1.0, ..BOARD_CENTER };
+    const AVALANCHE: EmitterSettings = EmitterSettings {
+        center: 0.3,
+        rolloff: 0.0001,
+        max_distance: 50.0,
+        offset: [0.0; 3],
+        doppler: 1.0,
+        ..BOARD_CENTER
+    };
+    const HELICOPTER: EmitterSettings =
+        EmitterSettings { rolloff: 0.0028, max_distance: 3000.0, cut_distance: 3100.0, ..AVALANCHE };
+
     fn listener() -> Listener {
-        Listener::from_camera([0.0; 3], [0.0, 0.0, -1.0])
+        Listener::from_camera([0.0; 3], [0.0, 0.0, -1.0], 1.0)
     }
 
     #[test]
@@ -306,7 +425,7 @@ mod tests {
         let l = listener();
         assert_eq!(l.forward, [0.0, 0.0, 1.0]);
         assert!((l.up[1] - 1.0).abs() < 1e-6 && l.up[0].abs() < 1e-6 && l.up[2].abs() < 1e-6);
-        let down = Listener::from_camera([0.0; 3], [0.0, -1.0, 0.0]);
+        let down = Listener::from_camera([0.0; 3], [0.0, -1.0, 0.0], 1.0);
         assert!((dot(down.up, down.forward)).abs() < 1e-6 && (dot(down.up, down.up) - 1.0).abs() < 1e-5);
     }
 
@@ -325,7 +444,7 @@ mod tests {
     }
 
     fn stereo_energy(game: V3) -> (f32, f32) {
-        let mut r = Renderer::default();
+        let mut r = Renderer::new(1.0);
         let mut p = super::super::pan3d::Pan3d::new(6, 0.0, 30.0, 110.0);
         let e = Emitter {
             bus: "Avalanche_Center_BUS",
@@ -395,11 +514,71 @@ mod tests {
     }
 
     #[test]
+    fn the_board_centre_has_no_delay_or_doppler() {
+        let l = listener();
+        let (at, away) = (audio_frame([0.0, 0.0, -112.5]), audio_frame([0.0, 0.0, -11.25]));
+        let board = direct_path(&l, at, away, &BOARD_CENTER);
+        assert_eq!((board.delay, board.delay_rate), (0.0, 0.0));
+        let voice = direct_path(&l, at, away, &RIDER_VOICE);
+        assert!((voice.delay - 0.1).abs() < 1e-6 && (voice.delay_rate - 0.01).abs() < 1e-6, "{voice:?}");
+        assert_eq!((voice.gain, voice.cutoff, voice.angle), (board.gain, board.cutoff, board.angle));
+    }
+
+    #[test]
+    fn the_board_centre_factor_changes_packets_not_sound() {
+        let block = super::super::BLOCK;
+        let render = |settings: EmitterSettings| {
+            let (mut r, mut p) = (Renderer::new(1.0), super::super::pan3d::Pan3d::new(6, 0.0, 30.0, 110.0));
+            let cam = Some(([0.0; 3], [0.0, 0.0, -1.0]));
+            let (mut out, mut packets) = (Vec::new(), Vec::new());
+            for k in 0..24 {
+                let e = Emitter {
+                    bus: "Board_Center_BUS",
+                    settings,
+                    base: [2.0, 0.0, -20.0 - 3.0 * k as f32],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    velocity: [0.0, 0.0, -3.0],
+                };
+                for (_, packet) in r.frame(cam, &[e], block as f32 / 48_000.0) {
+                    p.send(Some(&packet));
+                    packets.push(packet);
+                }
+                let mut buf = vec![(0..block).map(|i| ((k * block + i) as f32 * 0.07).sin()).collect::<Vec<f32>>()];
+                p.process(k == 0, 1.0, &mut buf);
+                out.push(buf);
+            }
+            (out, packets)
+        };
+        let (board, board_packets) = render(BOARD_CENTER);
+        let (delayed, delayed_packets) = render(EmitterSettings { doppler: 1.0, ..BOARD_CENTER });
+        assert!(board_packets.iter().all(|q| q.delay == 0.0 && q.delay_rate == 0.0));
+        assert!(delayed_packets.iter().all(|q| q.delay > 0.017 && q.delay_rate > 0.0026));
+        assert!(board.iter().flatten().flatten().any(|&v| v != 0.0));
+        assert_eq!(board, delayed);
+    }
+
+    #[test]
+    fn the_listener_factor_and_velocity() {
+        let l = listener();
+        assert_eq!((l.factor, l.velocity), (1.0, [0.0; 3]));
+        let at = audio_frame([0.0, 0.0, -112.5]);
+        let still = direct_path(&l, at, [0.0; 3], &HELICOPTER);
+        let with = Listener { velocity: audio_frame([0.0, 0.0, -11.25]), ..l };
+        let p = direct_path(&with, at, audio_frame([0.0, 0.0, -11.25]), &HELICOPTER);
+        assert!((p.delay - still.delay).abs() < 1e-9 && p.delay_rate.abs() < 1e-7, "{p:?}");
+        let p = direct_path(&with, at, [0.0; 3], &HELICOPTER);
+        assert!((p.delay_rate + 0.01).abs() < 1e-6, "{p:?}");
+        let off = Listener { factor: 0.0, ..with };
+        let p = direct_path(&off, at, [0.0; 3], &HELICOPTER);
+        assert_eq!((p.delay, p.delay_rate), (0.0, 0.0));
+    }
+
+    #[test]
     fn emitter_offset_turns_with_the_owner_and_restarts_follow_jumps() {
         let h = std::f32::consts::FRAC_1_SQRT_2;
         let p = emitter_position([1.0, 2.0, 3.0], [h, 0.0, 0.0, h], [0.0, -1.0, 0.0]);
         assert!((p[0] - 1.0).abs() < 1e-6 && (p[1] - 2.0).abs() < 1e-6 && (p[2] - 2.0).abs() < 1e-6);
-        let mut r = Renderer::default();
+        let mut r = Renderer::new(1.0);
         let e = Emitter {
             bus: "Board_Center_BUS",
             settings: BOARD_CENTER,
@@ -427,7 +606,7 @@ mod tests {
         let script = Emitter { bus: "Script_3D_0_BUS", base: [3.0, 0.0, -2.0], ..board };
         let look = [0.0, 0.0, -1.0];
         let cams = [([0.0; 3], look), ([0.0, 0.0, -50.0], look), ([0.0, 0.0, -51.0], look)];
-        let (mut alone, mut shared) = (Renderer::default(), Renderer::default());
+        let (mut alone, mut shared) = (Renderer::new(1.0), Renderer::new(1.0));
         for (k, cam) in cams.into_iter().enumerate() {
             let a = alone.frame(Some(cam), &[board], 1.0 / 60.0);
             let s = shared.frame_scripts(Some(([100.0, 0.0, 0.0], look)), &[script], 1.0 / 60.0);

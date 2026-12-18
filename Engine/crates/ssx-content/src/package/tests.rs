@@ -188,3 +188,83 @@ fn model_ids_naming_one_file_share_one_decode() {
         assert!(e.contains("models/m.glb"), "{e}");
     }
 }
+
+#[test]
+fn the_ui_hook_is_the_strongest_client_mods() {
+    let dir = TestDir::new("ui-hooks");
+    let pkg = |name: &str, ui: Option<&str>, file: Option<&str>| {
+        let ui = ui.map_or(String::new(), |u| format!("ui = \"{u}\"\n"));
+        let manifest = format!(
+            "[resource]\nname = \"{name}\"\nversion = \"1.0.0\"\napi = 1\n[shaders]\nfiles = [\"shaders/*.wgsl\"]\n{ui}"
+        );
+        dir.write(&format!("{name}/resource.toml"), &manifest);
+        if let Some(f) = file {
+            dir.write(&format!("{name}/{f}"), &format!("// {name}\n{}", crate::shader::UI_IDENTITY));
+        }
+        PackageSource::open(&dir.0.join(name)).unwrap()
+    };
+    let mut r = Registry::new();
+    assert!(r.ui_shader(Layer::ClientMods).is_none());
+    r.mount(Layer::ClientMods, 0, Box::new(pkg("ice", Some("shaders/ice.wgsl"), Some("shaders/ice.wgsl"))));
+    r.mount(Layer::ClientMods, 0, Box::new(pkg("warm", Some("shaders/warm.wgsl"), Some("shaders/warm.wgsl"))));
+    r.mount(Layer::ClientMods, 9, Box::new(pkg("plain", None, Some("shaders/other.wgsl"))));
+    let (who, file, text) = r.ui_shader(Layer::ClientMods).unwrap();
+    assert_eq!((who.as_str(), file.as_str()), ("warm", "shaders/warm.wgsl"), "the later of two on one priority");
+    assert!(text.unwrap().starts_with("// warm\n"));
+    r.mount(Layer::ClientMods, 5, Box::new(pkg("gone", Some("shaders/gone.wgsl"), None)));
+    let (who, _, text) = r.ui_shader(Layer::ClientMods).unwrap();
+    assert_eq!(who, "gone");
+    assert!(text.is_err(), "a missing file is why, not text");
+    assert!(r.ui_shader(Layer::Server).is_none());
+}
+
+#[test]
+fn the_ribbon_hook_is_the_strongest_client_mods() {
+    let dir = TestDir::new("ribbon-hooks");
+    let pkg = |name: &str, key: &str, file: &str| {
+        let manifest = format!(
+            "[resource]\nname = \"{name}\"\nversion = \"1.0.0\"\napi = 1\n[shaders]\nfiles = [\"shaders/*.wgsl\"]\n\
+             {key} = \"{file}\"\n"
+        );
+        dir.write(&format!("{name}/resource.toml"), &manifest);
+        dir.write(&format!("{name}/{file}"), &format!("// {name}\n{}", crate::shader::RIBBON_IDENTITY));
+        PackageSource::open(&dir.0.join(name)).unwrap()
+    };
+    let mut r = Registry::new();
+    assert!(r.ribbon_shader(Layer::ClientMods).is_none());
+    r.mount(Layer::ClientMods, 0, Box::new(pkg("pulse", "ribbon", "shaders/pulse.wgsl")));
+    r.mount(Layer::ClientMods, 9, Box::new(pkg("menus", "ui", "shaders/menus.wgsl")));
+    let (who, file, text) = r.ribbon_shader(Layer::ClientMods).unwrap();
+    assert_eq!((who.as_str(), file.as_str()), ("pulse", "shaders/pulse.wgsl"), "the UI's hook is not the trails'");
+    assert!(text.unwrap().starts_with("// pulse\n"));
+    r.mount(Layer::ClientMods, 5, Box::new(pkg("glow", "ribbon", "shaders/glow.wgsl")));
+    assert_eq!(r.ribbon_shader(Layer::ClientMods).unwrap().0, "glow", "the stronger priority");
+    assert!(r.ribbon_shader(Layer::Server).is_none());
+}
+
+#[test]
+fn load_errors_carry_the_files_line_and_column() {
+    let (dir, root) = package();
+    dir.write("pkg/patches/elise.toml", "[stats]\nspeed = = 8\n");
+    dir.write("pkg/data/dawn.toml", "\n\nfog = [1, 2\n");
+    dir.write("pkg/textures/textures.toml", "[\"elise_d.png\"]\nkind = 3\n");
+    let pkg = PackageSource::open(&root).unwrap();
+    let apart = |id_text: &str, e: LoadError| {
+        let shown = e.to_string();
+        let LoadError::InFile { id: of, problems } = e else { panic!("{id_text}: not a file's problems: {shown}") };
+        assert_eq!(of, id(id_text));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let p = problems[0].clone();
+        assert_eq!(shown, format!("{id_text}: {}:{}:{}: {}", p.file, p.line, p.column, p.message));
+        assert!(p.column > 0 && !p.message.contains(".toml:"), "{p:?}");
+        (p.file, p.line)
+    };
+    let e = pkg.patch(&id("ssx:board/elise_default")).unwrap_err();
+    assert_eq!(apart("ssx:board/elise_default", e), ("patches/elise.toml".to_string(), 2));
+    let e = pkg.load(&id("ssx:lighting/dawn_lighting")).unwrap_err();
+    let (file, line) = apart("ssx:lighting/dawn_lighting", e);
+    assert_eq!(file, "data/dawn.toml");
+    assert!(line >= 3, "{line}");
+    let e = pkg.load(&id("ssx:texture/boards/elise_d")).unwrap_err();
+    assert_eq!(apart("ssx:texture/boards/elise_d", e), ("textures/textures.toml".to_string(), 2));
+}

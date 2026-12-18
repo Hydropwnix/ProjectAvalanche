@@ -18,11 +18,11 @@ pub fn stage_scale(stage: (f32, f32), viewport: (f32, f32), mode: ScaleMode) -> 
             (k, k)
         }
         ScaleMode::NoBorder => {
-            // TODO(guess): a viewport wider than the stage (21:9, 32:9 — wider than any display the game knew: 16:9
-            // at 1280 × 720, or 4:3 at 960 × 720, 0x82FB57A0) shows the whole stage at the viewport's height, centred,
-            // the sides beyond it showing what the movies draw there and the 3-D scene behind (`noBorder` would scale
-            // to the width and crop the top and bottom: the HUD's and the menus' edges lost); 16:9 and narrower keep
-            // `noBorder` exactly (the FE view set-up's SetViewScaleMode(3), 0x82593800); settle: none (a port choice).
+            // PORT(choice): a viewport wider than the stage (21:9, 32:9 — wider than any display the game knew: 16:9 at
+            // 1280 × 720, or 4:3 at 960 × 720, 0x82FB57A0) shows the whole stage at the viewport's height, centred, the
+            // sides beyond it showing what the movies draw there and the 3-D scene behind (`noBorder` would scale to
+            // the width and crop the top and bottom: the HUD's and the menus' edges lost); 16:9 and narrower keep
+            // `noBorder` exactly (the FE view set-up's SetViewScaleMode(3), 0x82593800); the console never drew wider.
             let k = if vw * sh > vh * sw { vh / sh } else { (vw / sw).max(vh / sh) };
             (k, k)
         }
@@ -35,6 +35,14 @@ pub fn stage_transform(stage: RectF, viewport: (u32, u32), mode: ScaleMode) -> M
     let (kx, ky) = stage_scale((sw, sh), (vw, vh), mode);
     let (ox, oy) = ((vw - sw * kx) / 2.0, (vh - sh * ky) / 2.0);
     Mat2d::translate(ox, oy).mul(&Mat2d::scale(kx / 20.0, ky / 20.0)).mul(&Mat2d::translate(-stage.x0, -stage.y0))
+}
+
+pub fn stage_grid(stage: RectF, viewport: (u32, u32), mode: ScaleMode) -> Mat2d {
+    let (sw, sh) = ((stage.width() / 20.0).max(1.0), (stage.height() / 20.0).max(1.0));
+    let (vw, vh) = (viewport.0 as f32, viewport.1 as f32);
+    let (kx, ky) = stage_scale((sw, sh), (vw, vh), mode);
+    let (ox, oy) = ((vw - sw * kx) / 2.0, (vh - sh * ky) / 2.0);
+    Mat2d::scale(1.0 / kx, 1.0 / ky).mul(&Mat2d::translate(-ox, -oy))
 }
 
 #[cfg(test)]

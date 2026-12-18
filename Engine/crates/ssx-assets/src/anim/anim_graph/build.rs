@@ -4,10 +4,42 @@ pub(super) struct Builder<'a> {
     pub(super) db: &'a AssetDb,
     pub(super) g: Graph,
     pub(super) overrides: HashMap<String, Guid>,
+    pub(super) banks: HashMap<String, Guid>,
+    pub(super) rigs: HashMap<&'static str, Option<crate::nis::Rig>>,
+    pub(super) refused: Vec<String>,
+}
+
+fn pivot_root_children(sk: &ssx_formats::ant_anim::Skeleton, joint: &str) -> Result<Vec<String>, String> {
+    let i = sk.find(joint).ok_or_else(|| format!("{joint} is not on {}", sk.name))?;
+    // PORT(choice): a pivot whose parent is a joint other than joint 0 is refused when the graph is built: the job
+    // builder 0x82DC82D0 walks the pivot's ancestors by calling 0x82D0A958 (a joint's parent) with the pivot every time
+    // (r4 = r28 at 0x82DC851C), so the walk ends only at a parent 0 or −1 and the console hangs on any deeper pivot.
+    // The disc's four pivot on `Hips` (parent `AITrajectory`, joint 0 of `psymon_rig`).
+    if sk.joints[i].parent.is_some_and(|p| p != 0) {
+        return Err(format!("{joint}'s parent is not joint 0 of {}", sk.name));
+    }
+    Ok(sk.joints.iter().filter(|j| j.parent == Some(0)).map(|j| j.name.clone()).collect())
+}
+
+impl<'a> Builder<'a> {
+    pub(super) fn new(db: &'a AssetDb, overrides: HashMap<String, Guid>, banks: HashMap<String, Guid>) -> Self {
+        Builder { db, g: Graph::default(), overrides, banks, rigs: HashMap::new(), refused: Vec::new() }
+    }
+
+    pub(super) fn check(&self) -> Result<()> {
+        if self.refused.is_empty() { Ok(()) } else { anyhow::bail!("refused: {}", self.refused.join("; ")) }
+    }
 }
 
 fn f(a: &Asset, name: &str) -> f32 {
     a.f32(name).unwrap_or(0.0)
+}
+
+pub(super) fn vector2(v: Option<&Value>) -> Option<[f32; 2]> {
+    match v? {
+        Value::Vector2(p) => Some(*p),
+        _ => None,
+    }
 }
 
 impl Builder<'_> {
@@ -38,7 +70,11 @@ impl Builder<'_> {
                 .unwrap_or_default();
             SignalKind::Script { script, ordinal, float: a.is("FloatScriptExpressionAsset"), function }
         } else if a.is("Vector3Asset") || a.is("QuaternionAsset") || a.is("Vector4Asset") {
-            SignalKind::Vector
+            SignalKind::Vector(match a.value("Default") {
+                Some(Value::Vector3(v)) => [v[0], v[1], v[2], 0.0],
+                Some(Value::Vector4(v) | Value::Quaternion(v)) => *v,
+                _ => [0.0; 4],
+            })
         } else {
             SignalKind::Other(a.class().to_string())
         };
@@ -80,6 +116,16 @@ impl Builder<'_> {
         let samples = a.array("Samples").iter().filter_map(Value::as_f32).collect();
         let dof_curves = a.guid("WeightCurves").and_then(|g| self.dof_curves(g));
         let weight = self.signal(a.guid("BlendWeight"));
+        let pivot = match a.class() {
+            PIVOT_BLEND => match self.joint_pivot(&a) {
+                Ok(p) => Some(Box::new(p)),
+                Err(e) => {
+                    self.refused.push(format!("{PIVOT_BLEND} {:?} ({}): {e}", a.name(), a.guid));
+                    None
+                }
+            },
+            _ => None,
+        };
         let b = Blend {
             class: a.class().to_string(),
             blend_time: f(&a, "BlendTime"),
@@ -89,10 +135,19 @@ impl Builder<'_> {
             weight,
             samples,
             dof_curves,
+            pivot,
         };
         let id = self.g.blends.len();
         self.g.blends.push(b);
         self.g.blend_ids.insert(guid, id);
+        Some(id)
+    }
+
+    fn element_blend(&mut self, guid: Option<Guid>, owner: &str) -> Option<BlendId> {
+        let id = self.blend(guid)?;
+        if self.g.blends[id].class == PIVOT_BLEND {
+            self.refused.push(format!("{PIVOT_BLEND} as {owner}"));
+        }
         Some(id)
     }
 
@@ -107,12 +162,12 @@ impl Builder<'_> {
                 }
                 break;
             }
-            let bank = self.name_of(p.guid("BankPointerAsset"));
-            let paired = bank
-                .as_ref()
-                .and_then(|b| self.proxy_subject(b, p.guid))
-                .or_else(|| p.guid("DefaultProxyBankAsset").and_then(|bank| self.bank_subject(Some(bank), p.guid)));
-            cur = paired.or_else(|| p.guid("DefaultBlendAsset"));
+            let default = p.guid("DefaultBlendAsset");
+            let bank = self.pointer_bank(p.guid("BankPointerAsset")).or_else(|| p.guid("DefaultProxyBankAsset"));
+            let paired = default
+                .and_then(|d| self.bank_subject(bank, d))
+                .filter(|&s| self.db.get(s).is_some_and(|s| s.class() == "ProxyBlendAsset" || s.is("IBlendAsset")));
+            cur = paired.or(default);
         }
         let id = self.g.blends.len();
         self.g.blends.push(Blend {
@@ -124,6 +179,7 @@ impl Builder<'_> {
             weight: None,
             samples: Vec::new(),
             dof_curves: None,
+            pivot: None,
         });
         self.g.blend_ids.insert(a.guid, id);
         id
@@ -206,13 +262,7 @@ impl<'a> Builder<'a> {
                 None => Ctrl::Other("SequenceContainerAsset (no actor)".into()),
             },
             "ActorControllerAsset" => self.sequence(a),
-            "LoopingControllerAsset" => Ctrl::Looping {
-                subject: sub(self, "SubjectControllerAsset"),
-                loop_control: a.bool("IsLoopControl").unwrap_or(false),
-                start: f(a, "StartTime"),
-                loop_start: f(a, "LoopStartTime"),
-                loop_end: f(a, "LoopEndTime"),
-            },
+            "LoopingControllerAsset" => LoopFields::of_asset(a).ctrl(sub(self, "SubjectControllerAsset")),
             "SignalBlendArrayControllerAsset" => {
                 let arr = a.guid("BlendArray").and_then(|g| self.db.get(g));
                 let mut items = Vec::new();
@@ -315,15 +365,13 @@ impl<'a> Builder<'a> {
             return Ctrl::Other("BlendSpace (no VoronoiDiagram)".into());
         };
         let list = |v: &'a Value, name: &str| field(sch, v, name).and_then(Value::as_array).unwrap_or_default();
-        let vec2 = |v: Option<&Value>| -> [f32; 2] {
-            let a = v.and_then(Value::as_array).unwrap_or_default();
-            [a.first().and_then(Value::as_f32).unwrap_or(0.0), a.get(1).and_then(Value::as_f32).unwrap_or(0.0)]
-        };
         let mut items = Vec::new();
         let mut snap = Vec::new();
         for it in list(diagram, "Items") {
             let c = field(sch, it, "BlendAsset").and_then(Value::as_guid).filter(|g| !g.is_null());
-            let pos = vec2(field(sch, it, "Position"));
+            let Some(pos) = vector2(field(sch, it, "Position")) else {
+                return Ctrl::Other("BlendSpace (an item without a Vector2 Position)".into());
+            };
             let c = self.ctrl(c);
             items.push((pos, c));
             snap.push(matches!(field(sch, it, "Snap"), Some(Value::Bool(true))));
@@ -343,13 +391,16 @@ impl<'a> Builder<'a> {
                 [0, 1, 2].map(|k| v.get(k).and_then(Value::as_i64).unwrap_or(0).max(0) as usize)
             })
             .collect();
-        let hull = list(diagram, "Edges")
+        let hull: Option<Vec<_>> = list(diagram, "Edges")
             .iter()
             .map(|e| {
                 let t = field(sch, e, "TriangleIndex").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
-                (vec2(field(sch, e, "PosBegin")), vec2(field(sch, e, "PosEnd")), t)
+                Some((vector2(field(sch, e, "PosBegin"))?, vector2(field(sch, e, "PosEnd"))?, t))
             })
             .collect();
+        let Some(hull) = hull else {
+            return Ctrl::Other("BlendSpace (a hull edge without Vector2 ends)".into());
+        };
         let (x, y) = (self.signal(a.guid("SignalAssetX")), self.signal(a.guid("SignalAssetY")));
         Ctrl::BlendSpace { x, y, axes, items, triangles, inverse_area, hull, snap, snap_tolerance }
     }
@@ -386,6 +437,15 @@ impl<'a> Builder<'a> {
             entries.push((ctrl, cells));
         }
         Ctrl::ContextDb { fields, entries }
+    }
+
+    fn pointer_bank(&self, pointer: Option<Guid>) -> Option<Guid> {
+        let p = self.db.get(pointer?)?;
+        if let Some(&bank) = self.banks.get(p.name()) {
+            return Some(bank);
+        }
+        let value = self.overrides.get(p.name()).and_then(|&o| self.db.get(o)).and_then(|o| o.guid("SubjectBankAsset"));
+        value.or_else(|| p.guid("SubjectBankAsset"))
     }
 
     fn proxy_subject(&self, bank: &str, proxy: Guid) -> Option<Guid> {
@@ -447,6 +507,7 @@ impl<'a> Builder<'a> {
                 branch_in_phase: t.int("BranchInPhase").unwrap_or(0) as u8,
                 destination_phase: f(&t, "DestinationPhase"),
                 branch_in_any: t.bool("BranchInAny").unwrap_or(false),
+                game_tags: self.game_tags(&t),
             });
         }
         let mut nodes = Vec::new();
@@ -533,37 +594,35 @@ impl<'a> Builder<'a> {
             looping: a.bool("Looping").unwrap_or(false),
             choose_on_loop: a.bool("ChooseOnLoop").unwrap_or(false),
             phase_match_previous: a.bool("PhaseMatchPrevious").unwrap_or(false),
-            blend: self.blend(a.guid("BlendTag")),
+            blend: self.element_blend(a.guid("BlendTag"), "a chooser's BlendTag"),
         }
+    }
+
+    fn track(&mut self, sc: &'a ssx_formats::ant::Schema, track: &'a Value) -> Vec<SeqAnim> {
+        let mut anims = Vec::new();
+        for an in field(sc, track, "Anims").and_then(Value::as_array).unwrap_or_default() {
+            let gv = |n: &str| field(sc, an, n).and_then(Value::as_guid).filter(|g| !g.is_null());
+            let fv = |n: &str| {
+                field(sc, an, n).and_then(|v| v.as_f32().or_else(|| v.as_i64().map(|x| x as f32))).unwrap_or(0.0)
+            };
+            anims.push(SeqAnim {
+                controller: self.ctrl(gv("Asset")),
+                blend: self.element_blend(gv("BlendAsset"), "a sequence element's BlendAsset"),
+                flags: field(sc, an, "Flags").and_then(Value::as_i64).unwrap_or(0),
+                start_time: fv("StartTime"),
+                start_in_time: fv("StartInTime"),
+                end_in_time: fv("EndInTime"),
+                start_hold_time: fv("StartHoldTime"),
+                end_hold_time: fv("EndHoldTime"),
+                scale: fv("Scale"),
+            });
+        }
+        anims
     }
 
     fn sequence(&mut self, actor: &Asset<'a>) -> Ctrl {
         let sc = actor.schema;
-        let tracks = actor.array("Tracks");
-        let target = |t: &Value| {
-            field(sc, t, "Target").and_then(Value::as_guid).and_then(|g| self.db.get(g)).map(|x| x.name().to_string())
-        };
-        let track = tracks.iter().find(|t| target(t).as_deref() == Some("AnimRig")).or(tracks.first());
-        let mut anims = Vec::new();
-        if let Some(t) = track {
-            for an in field(sc, t, "Anims").and_then(Value::as_array).unwrap_or_default() {
-                let gv = |n: &str| field(sc, an, n).and_then(Value::as_guid).filter(|g| !g.is_null());
-                let fv = |n: &str| {
-                    field(sc, an, n).and_then(|v| v.as_f32().or_else(|| v.as_i64().map(|x| x as f32))).unwrap_or(0.0)
-                };
-                anims.push(SeqAnim {
-                    controller: self.ctrl(gv("Asset")),
-                    blend: self.blend(gv("BlendAsset")),
-                    flags: field(sc, an, "Flags").and_then(Value::as_i64).unwrap_or(0),
-                    start_time: fv("StartTime"),
-                    start_in_time: fv("StartInTime"),
-                    end_in_time: fv("EndInTime"),
-                    start_hold_time: fv("StartHoldTime"),
-                    end_hold_time: fv("EndHoldTime"),
-                    scale: fv("Scale"),
-                });
-            }
-        }
+        let tracks = actor.array("Tracks").iter().map(|t| self.track(sc, t)).collect();
         let mut windows = Vec::new();
         for g in actor.guids("BranchTable") {
             let Some(w) = self.db.get(g) else { continue };
@@ -582,29 +641,244 @@ impl<'a> Builder<'a> {
             .and_then(|v| field(sc, v, "StartTick"))
             .and_then(Value::as_f32)
             .unwrap_or(0.0);
-        Ctrl::Sequence { anims, length: f(actor, "Length"), windows, start_tick }
+        let audio_tags = self.audio_tags(actor);
+        let game_tags = self.game_tags(actor);
+        let drivers = self.driver_tags(actor);
+        let queries = self.query_tags(actor);
+        let pins = self.pin_tags(actor);
+        Ctrl::Sequence {
+            tracks,
+            length: f(actor, "Length"),
+            windows,
+            start_tick,
+            audio_tags,
+            game_tags,
+            drivers,
+            queries,
+            pins,
+        }
+    }
+
+    fn pin_tags(&self, a: &Asset) -> Vec<crate::anim_graph::PinTag> {
+        let db = self.db;
+        let mut out = Vec::new();
+        let Some(set) = a.guid("TagCollectionSet").and_then(|g| db.get(g)) else { return out };
+        for c in set.guids("TagCollectionKeys").into_iter().filter_map(|g| db.get(g)) {
+            for t in c.guids("TagKeys").into_iter().filter_map(|g| db.get(g)) {
+                if !t.is("PinTrajectoryTag") {
+                    continue;
+                }
+                let num = |field: &str| t.f32(field).or_else(|| t.int(field).map(|v| v as f32)).unwrap_or(0.0);
+                let name = |field: &str| t.guid(field).and_then(|g| db.get(g)).map(|x| x.name().to_string());
+                out.push(crate::anim_graph::PinTag {
+                    window: crate::tags::TagWindow::new(
+                        num("Time"),
+                        num("Duration"),
+                        t.bool("AlwaysActive").unwrap_or(false),
+                    ),
+                    position: name("PositionAsset"),
+                    orientation: name("OrientationAsset"),
+                    ticks_until_activation: num("TicksUntilActivation"),
+                });
+            }
+        }
+        out
+    }
+
+    fn query_tags(&self, a: &Asset) -> Vec<crate::anim_graph::QueryTag> {
+        let db = self.db;
+        let mut out = Vec::new();
+        let Some(set) = a.guid("TagCollectionSet").and_then(|g| db.get(g)) else { return out };
+        for c in set.guids("TagCollectionKeys").into_iter().filter_map(|g| db.get(g)) {
+            for t in c.guids("TagKeys").into_iter().filter_map(|g| db.get(g)) {
+                if !t.is("QueryTaskTag") {
+                    continue;
+                }
+                let num = |field: &str| t.f32(field).or_else(|| t.int(field).map(|v| v as f32)).unwrap_or(0.0);
+                out.push(crate::anim_graph::QueryTag {
+                    window: crate::tags::TagWindow::new(
+                        num("Time"),
+                        num("Duration"),
+                        t.bool("AlwaysActive").unwrap_or(false),
+                    ),
+                    task: t
+                        .guid("QueryTaskAsset")
+                        .and_then(|g| db.get(g))
+                        .map(|x| x.name().to_string())
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        out
+    }
+
+    fn driver_tags(&mut self, a: &Asset) -> Vec<crate::anim_graph::DriverTag> {
+        use crate::nis::{HELI_RIG, RIDER_RIG};
+        let db = self.db;
+        let mut out = Vec::new();
+        let Some(set) = a.guid("TagCollectionSet").and_then(|g| db.get(g)) else { return out };
+        for c in set.guids("TagCollectionKeys").into_iter().filter_map(|g| db.get(g)) {
+            for t in c.guids("TagKeys").into_iter().filter_map(|g| db.get(g)) {
+                if !t.is("JointToJointAttachmentDriverTag") {
+                    continue;
+                }
+                let num = |field: &str| t.f32(field).or_else(|| t.int(field).map(|v| v as f32)).unwrap_or(0.0);
+                let name = |field: &str| t.guid(field).and_then(|g| db.get(g)).map(|x| x.name().to_string());
+                let (source, target) = (t.guid("SourceJoint"), t.guid("TargetJoint"));
+                let source_joint = self.template_joint(RIDER_RIG, source);
+                let target_joints = [RIDER_RIG, HELI_RIG]
+                    .into_iter()
+                    .filter_map(|r| Some((r.to_string(), self.template_joint(r, target)?)))
+                    .collect();
+                let v3 = |field: &str| match t.value(field) {
+                    Some(Value::Vector3(v)) => *v,
+                    Some(Value::Vector4(v)) => [v[0], v[1], v[2]],
+                    _ => [0.0; 3],
+                };
+                let offset_q = match t.value("OffsetRotation") {
+                    Some(Value::Quaternion(v) | Value::Vector4(v)) => *v,
+                    _ => [0.0, 0.0, 0.0, 1.0],
+                };
+                out.push(crate::anim_graph::DriverTag {
+                    window: crate::tags::TagWindow::new(
+                        num("Time"),
+                        num("Duration"),
+                        t.bool("AlwaysActive").unwrap_or(false),
+                    ),
+                    target: name("TargetAnimatableIdAsset").unwrap_or_default(),
+                    source_template: name("SourceJoint").unwrap_or_default(),
+                    source_joint,
+                    target_template: name("TargetJoint").unwrap_or_default(),
+                    target_joints,
+                    offset_t: v3("OffsetTranslation"),
+                    offset_q,
+                    blend_in: num("BlendInTicks"),
+                });
+            }
+        }
+        out
+    }
+
+    fn template_joint(&mut self, rig: &'static str, id: Option<Guid>) -> Option<String> {
+        let db = self.db;
+        let id = db.get(id?)?;
+        let rig = self.rig(rig)?;
+        crate::nis::template_joint(db, rig, &id)
+    }
+
+    fn rig(&mut self, name: &'static str) -> Option<&crate::nis::Rig> {
+        let db = self.db;
+        self.rigs
+            .entry(name)
+            .or_insert_with(|| {
+                let all = &db.streams.iter().find(|(n, _)| n == crate::rig_anim::RIG_BUNDLE)?.1;
+                crate::nis::Rig::load(all, name).ok()
+            })
+            .as_ref()
+    }
+
+    fn joint_pivot(&mut self, a: &Asset) -> Result<JointPivot, String> {
+        let template = a.guid("PivotJointAsset");
+        let joint =
+            self.template_joint(crate::nis::RIDER_RIG, template).ok_or("its PivotJointAsset maps to no joint")?;
+        let rig = self.rig(crate::nis::RIDER_RIG).ok_or("no rider rig")?;
+        let root_children = pivot_root_children(&rig.skeleton, &joint)?;
+        let flag = |name: &str| a.bool(name).unwrap_or(false);
+        let mut signal = |field: &str, vector: bool| -> Result<Option<SigId>, String> {
+            let Some(id) = self.signal(a.guid(field)) else { return Ok(None) };
+            match (&self.g.signals[id].kind, vector) {
+                (SignalKind::Vector(_), true) | (SignalKind::Bool(_), false) => Ok(Some(id)),
+                (k, _) => Err(format!("its {field} is a {k:?}")),
+            }
+        };
+        Ok(JointPivot {
+            joint,
+            root_children,
+            correct_rotation: flag("CorrectRotation"),
+            correct_translation: flag("CorrectTranslation"),
+            instant_correction: flag("InstantCorrection"),
+            instant_traj_blend: flag("InstantTrajBlend"),
+            translation_correction: signal("TranslationCorrectionAsset", true)?,
+            rotation_correction: signal("RotationCorrectionAsset", true)?,
+            correction_pending: signal("CorrectionPendingAsset", false)?,
+        })
+    }
+
+    fn game_tags(&mut self, a: &Asset) -> Vec<crate::anim_graph::GameTag> {
+        use crate::anim_graph::GameTagValue;
+        let mut out = Vec::new();
+        let Some(set) = a.guid("TagCollectionSet").and_then(|g| self.db.get(g)) else { return out };
+        for c in set.guids("TagCollectionKeys").into_iter().filter_map(|g| self.db.get(g)) {
+            for t in c.guids("TagKeys").into_iter().filter_map(|g| self.db.get(g)) {
+                let v3 = |v: &Value| match v {
+                    Value::Vector3(v) => Some(*v),
+                    _ => None,
+                };
+                let value = if t.is("BoolGameStateTag") {
+                    GameTagValue::Bool(t.bool("Value").unwrap_or(false))
+                } else if t.is("FloatGameStateTag") {
+                    GameTagValue::Float {
+                        value: t.f32("Value").unwrap_or(0.0),
+                        spline: t.array("Spline").iter().filter_map(Value::as_f32).collect(),
+                    }
+                } else if t.is("IntegerGameStateTag") {
+                    GameTagValue::Int(t.int("Value").and_then(|v| i32::try_from(v).ok()).unwrap_or(0))
+                } else if t.is("Vector3GameStateTag") {
+                    GameTagValue::Vector3 {
+                        value: t.value("Value").and_then(v3).unwrap_or([0.0; 3]),
+                        splines: t.array("Splines").iter().filter_map(v3).collect(),
+                    }
+                } else {
+                    continue;
+                };
+                let Some(signal) = self.signal(t.guid("ValueAsset")) else { continue };
+                let num = |field: &str| t.f32(field).or_else(|| t.int(field).map(|v| v as f32)).unwrap_or(0.0);
+                out.push(crate::anim_graph::GameTag {
+                    name: t
+                        .guid("ValueAsset")
+                        .and_then(|g| self.db.get(g))
+                        .map(|a| a.name().to_string())
+                        .unwrap_or_default(),
+                    signal,
+                    window: crate::tags::TagWindow::new(
+                        num("Time"),
+                        num("Duration"),
+                        t.bool("AlwaysActive").unwrap_or(false),
+                    ),
+                    value,
+                    mode: t.int("Mode").unwrap_or(0) as u32,
+                    reset_on_leave: t.bool("ResetOnLeave").unwrap_or(false),
+                    default: self.g.signals.get(signal).map_or(0.0, |s| s.kind.default_value()),
+                });
+            }
+        }
+        out
+    }
+
+    fn audio_tags(&self, a: &Asset) -> Vec<crate::anim_graph::AudioTag> {
+        let mut out = Vec::new();
+        let Some(set) = a.guid("TagCollectionSet").and_then(|g| self.db.get(g)) else { return out };
+        for c in set.guids("TagCollectionKeys").into_iter().filter_map(|g| self.db.get(g)) {
+            for t in c.guids("TagKeys").into_iter().filter_map(|g| self.db.get(g)) {
+                if !t.is("AudioEventTag") {
+                    continue;
+                }
+                let num = |field: &str| t.f32(field).or_else(|| t.int(field).map(|v| v as f32)).unwrap_or(0.0);
+                out.push(crate::anim_graph::AudioTag {
+                    name: t.value("EventName").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    time: num("Time"),
+                    duration: num("Duration"),
+                    system: t.int("SystemID").unwrap_or(0),
+                    event: t.int("EventID").unwrap_or(0),
+                });
+            }
+        }
+        out.sort_by(|a, b| a.time.total_cmp(&b.time));
+        out
     }
 
     pub(super) fn mask(&self, g: Guid) -> Option<Mask> {
-        let m = self.db.get(g)?;
-        if !m.is("BlendMaskListAsset") {
-            return None;
-        }
-        let layout = |g: Guid| self.db.get(g).map(|l| l.name().to_string()).unwrap_or_default();
-        let slots = m
-            .guids("MaskKeys")
-            .into_iter()
-            .filter_map(|k| self.db.get(k))
-            .map(|k| {
-                (
-                    k.guid("DofSetKey").map(layout).unwrap_or_default(),
-                    k.array("Values").iter().filter_map(Value::as_f32).collect(),
-                )
-            })
-            .collect();
-        let values: Vec<f32> = m.array("DefaultValues").iter().filter_map(Value::as_f32).collect();
-        let defaults = m.guids("DefaultDofSetKeys").into_iter().zip(values).map(|(g, v)| (layout(g), v)).collect();
-        Some(Mask { name: m.name().to_string(), slots, defaults })
+        Mask::load(self.db, g)
     }
 
     pub(super) fn mask_array(&mut self, g: Guid) -> Option<MaskArray> {
@@ -641,5 +915,36 @@ impl<'a> Builder<'a> {
             });
         }
         Ctrl::Layers(layers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voronoi_positions_are_vector2_values() {
+        assert_eq!(vector2(Some(&Value::Vector2([0.9, -0.4]))), Some([0.9, -0.4]));
+        assert_eq!(vector2(Some(&Value::Array(vec![Value::Float(0.9), Value::Float(-0.4)]))), None);
+        assert_eq!(vector2(None), None);
+    }
+
+    use ssx_formats::ant_anim::{Skeleton, SkeletonJoint};
+
+    fn skeleton(joints: &[(&str, Option<usize>)]) -> Skeleton {
+        let joints = joints
+            .iter()
+            .map(|&(name, parent)| SkeletonJoint { name: name.into(), parent, unk_joint_type: 0 })
+            .collect();
+        Skeleton { name: "rig".into(), joints }
+    }
+
+    #[test]
+    fn a_pivot_sits_below_the_skeleton_root() {
+        let sk = skeleton(&[("AITrajectory", None), ("Hips", Some(0)), ("Spine", Some(1)), ("Board", Some(0))]);
+        assert_eq!(pivot_root_children(&sk, "Hips"), Ok(vec!["Hips".to_string(), "Board".to_string()]));
+        assert!(pivot_root_children(&sk, "AITrajectory").is_ok());
+        assert!(pivot_root_children(&sk, "Spine").is_err());
+        assert!(pivot_root_children(&sk, "Tail").is_err());
     }
 }

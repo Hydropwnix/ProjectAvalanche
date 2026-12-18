@@ -22,7 +22,39 @@ impl Animator {
         floats: &[String],
     ) -> anyhow::Result<Self> {
         let (graph, root_id) = Graph::load(db, root)?;
-        let (clips, clip_index, problems) = crate::rig_anim::load_clips_db(db, rig, &graph.clip_guids())?;
+        Self::of_graph(db, graph, root_id, rig, bind, floats)
+    }
+
+    pub fn new_looping(
+        db: &crate::anim_db::AssetDb,
+        root: &str,
+        looping: crate::anim_graph::LoopFields,
+        rig: &ssx_formats::crsf::SceneGraph,
+        bind: Vec<crate::character::Srt>,
+        floats: &[String],
+    ) -> anyhow::Result<Self> {
+        let (mut graph, subject) = Graph::load(db, root)?;
+        let id = graph.ctrls.len();
+        graph.ctrls.push((format!("{root} (Looping)"), looping.ctrl(Some(subject))));
+        Self::of_graph(db, graph, id, rig, bind, floats)
+    }
+
+    fn of_graph(
+        db: &crate::anim_db::AssetDb,
+        graph: Graph,
+        root_id: CtrlId,
+        rig: &ssx_formats::crsf::SceneGraph,
+        bind: Vec<crate::character::Srt>,
+        floats: &[String],
+    ) -> anyhow::Result<Self> {
+        let (mut clips, mut clip_index, mut problems) = crate::rig_anim::load_clips_db(db, rig, &graph.clip_guids())?;
+        let face = graph.clips_on(crate::rig_anim::FACE_POSER);
+        if !face.is_empty() {
+            let (face, index, failed) = crate::rig_anim::load_face_clips_db(db, rig, &face)?;
+            clip_index.extend(index.into_iter().map(|(g, i)| (g, i + clips.len())));
+            clips.extend(face);
+            problems.extend(failed);
+        }
         let (_, all) = db
             .streams
             .iter()
@@ -30,6 +62,11 @@ impl Animator {
             .ok_or_else(|| anyhow::anyhow!("anim_all.cba not loaded"))?;
         let dofs = ssx_formats::ant_anim::dof_list(all, "genchar_rig", "AnimRig")?;
         let pose_rig = crate::anim_pose::PoseRig::new(rig, &dofs, floats);
+        if let Some(p) =
+            graph.blends.iter().filter_map(|b| b.pivot.as_deref()).find(|p| pose_rig.node(&p.joint).is_none())
+        {
+            anyhow::bail!("a {} pivots on {}, which the rig does not have", crate::anim_graph::PIVOT_BLEND, p.joint);
+        }
         let bind = RigPose { nodes: bind, floats: vec![0.0; floats.len()] };
         let gs = GameState::new(&graph);
         let root = {
@@ -49,6 +86,18 @@ impl Animator {
             rig: &self.rig,
             physics: self.physics.as_ref(),
         }
+    }
+
+    pub fn exit(&mut self) {
+        let env = Env {
+            g: &self.graph,
+            clips: &self.clips,
+            clip_index: &self.clip_index,
+            bind: &self.bind,
+            rig: &self.rig,
+            physics: self.physics.as_ref(),
+        };
+        self.root.exit(&env, &self.gs);
     }
 
     pub fn set_physics(&mut self, physics: Option<StepPhysics>) {
@@ -92,6 +141,29 @@ impl Animator {
         self.root.set_time(&env, &self.gs, t);
     }
 
+    pub fn take_audio_tags(&mut self) -> Vec<AudioTagEvent> {
+        std::mem::take(&mut self.gs.audio_tags)
+    }
+
+    pub fn clear_audio_tags(&mut self) {
+        self.gs.audio_tags.clear();
+        self.gs.drivers.clear();
+        self.gs.queries.clear();
+        self.gs.pins.clear();
+    }
+
+    pub fn take_driver_events(&mut self) -> Vec<DriverEvent> {
+        std::mem::take(&mut self.gs.drivers)
+    }
+
+    pub fn take_pin_events(&mut self) -> Vec<PinEvent> {
+        std::mem::take(&mut self.gs.pins)
+    }
+
+    pub fn take_queued_queries(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.gs.queries)
+    }
+
     pub fn update(&mut self, dt: f32) {
         let env = Env {
             g: &self.graph,
@@ -101,6 +173,8 @@ impl Animator {
             rig: &self.rig,
             physics: self.physics.as_ref(),
         };
+        self.gs.updated_nodes.clear();
+        self.gs.transition_tags.clear();
         self.root.update(&env, &mut self.gs, dt);
     }
 
@@ -130,10 +204,22 @@ impl Animator {
     }
 
     pub fn path_times(&self) -> Vec<(String, f32)> {
+        self.path_nodes().into_iter().map(|n| (n.name, n.time)).collect()
+    }
+
+    pub fn path_nodes(&self) -> Vec<PathNode> {
         let env = self.env();
         let mut out = Vec::new();
         self.root.path(&env, &mut out);
         out
+    }
+
+    pub fn updated_nodes(&self) -> &[u64] {
+        &self.gs.updated_nodes
+    }
+
+    pub fn take_transition_tags(&mut self) -> Vec<crate::anim_graph::GameTag> {
+        std::mem::take(&mut self.gs.transition_tags)
     }
 
     pub fn running_nodes(&self, dt: f32) -> Vec<String> {
@@ -145,5 +231,19 @@ impl Animator {
         if let Some(i) = self.graph.signal_id(name) {
             self.gs.set(i, v);
         }
+    }
+
+    pub fn get(&self, name: &str) -> f32 {
+        self.graph.signal_id(name).map_or(0.0, |i| self.gs.get(i))
+    }
+
+    pub fn set_vector(&mut self, name: &str, v: [f32; 4]) {
+        if let Some(i) = self.graph.signal_id(name) {
+            self.gs.set_vector(i, v);
+        }
+    }
+
+    pub fn vector(&self, name: &str) -> [f32; 4] {
+        self.graph.signal_id(name).map_or([0.0; 4], |i| self.gs.vector(i))
     }
 }

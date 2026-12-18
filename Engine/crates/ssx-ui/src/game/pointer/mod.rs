@@ -43,7 +43,16 @@ pub struct Entry {
     pub item: i32,
 }
 
-// TODO(guess): a port choice — a hover on an entry of a list the pad drives presses the pad's D-pad (one step a read, toward the entry's slot, the other axis when a step moved nothing within 8 reads, at most 64 steps) until the list's selection is that entry, and a click is the pad's A on it once selected; the wheel's notches are capped at 8 a read; settle: none (the console has no pointer: the disc's lists answer only the pad's input).
+// PORT(choice): a hover on an entry of a list the pad drives presses the pad's D-pad (one step a read, toward the
+// entry's slot, the other axis when a step moved nothing within 8 reads, at most 64 steps) until the list's selection
+// is that entry, and a click is the pad's A on it once selected; an entry a carousel shows outside the band its
+// selection stays in (`components.RiderMenu`'s `mUnselectableLeft` / `mUnselectableRight` cells, a `GridMenu`'s
+// unselectable grids) takes no hover — a step toward it turns the carousel and puts another item under a pointer that
+// did not move — and a click on it only selects it; a click on a toggle's arrow in an entry (a settings row's
+// `components.ToggleImpl`: `mcArrowLeft`, `mcArrowRight`) is the pad's D-pad left or right on it once selected, the
+// press the row takes for the toggle's `Previous` / `Next`; the wheel's notches are capped at 8 a read; the console
+// has no pointer: the disc's lists answer only the pad's input, and its Scaleform root drops pointer events (mouse
+// cursor count 0, `crate::avm1::pointer`), so the arrows' own `onPress` never ran there.
 #[derive(Clone, Copy, Debug)]
 struct Focus {
     entry: Entry,
@@ -101,11 +110,13 @@ pub struct PointerRouter {
     read_down: [bool; 3],
     release: Vec<Button>,
     focus: Option<Focus>,
-    click: Option<Entry>,
+    click: Option<(Entry, Button)>,
     globe: Option<GlobeFocus>,
     globe_click: Option<u32>,
     #[cfg(feature = "net")]
     tab: Option<(super::fe::ava::browser::Tab, Step<super::fe::ava::browser::Tab>)>,
+    mods_tab: Option<(usize, Step<usize>)>,
+    mods_drag: Option<((f32, f32), super::fe::ava::mods::overlay::InputRow)>,
     pub log: Vec<String>,
 }
 
@@ -127,7 +138,9 @@ struct GlobeFocus {
     step: Step<u32>,
 }
 
-// TODO(guess): a port choice — the pointer steers the ranges' globe with a light push of the stick (0.26 on its larger axis) toward the hovered node's billboard, so the pick follows its direction while the globe turns little; settle: none (the console has no pointer).
+// PORT(choice): the pointer steers the ranges' globe with a light push of the stick (0.26 on its larger axis) toward
+// the hovered node's billboard, so the pick follows its direction while the globe turns little; the console has no
+// pointer.
 const STICK_PUSH: f32 = 0.26;
 
 const MAX_GLOBE_STEPS: u32 = 32;
@@ -137,6 +150,8 @@ struct Under {
     prompts_shown: bool,
     globe: Option<(u32, usize)>,
     entry: Option<(Entry, usize)>,
+    preview: bool,
+    arrow: Option<Button>,
     prompt: Option<(Button, usize)>,
 }
 
@@ -176,11 +191,36 @@ impl GameUi {
         self.pointer.latch.wheel = 0;
         let pressed = |i: usize| latch.went_down[i] || (latch.down[i] && !self.pointer.read_down[i]);
         let released = |i: usize| !latch.down[i] && (self.pointer.read_down[i] || latch.went_down[i]);
-        let (left_down, left_up, right_down) = (pressed(0), released(0), pressed(1));
+        let (left_down, left_up, right_down, middle_down) = (pressed(0), released(0), pressed(1), pressed(2));
         self.pointer.read_down = latch.down;
         let Some(pos) = latch.position else { return };
         let moved = self.pointer.read_position != Some(pos);
         self.pointer.read_position = Some(pos);
+        let mut wheel = latch.wheel;
+        if let Some(fe) = self.fe.as_mut().filter(|f| f.ava.hud.open) {
+            use super::fe::ava::hud_layout::input::{Pointer, pointer};
+            let read = Pointer {
+                at: [pos.0, pos.1],
+                moved,
+                left: [left_down, latch.down[0]],
+                middle: [middle_down, latch.down[2]],
+                wheel,
+            };
+            wheel = 0;
+            if !pointer(fe, read) {
+                if moved {
+                    cx.vm.pointer_event(PointerEvent::Move { x: pos.0, y: pos.1 });
+                }
+                if left_up {
+                    cx.vm.pointer_event(PointerEvent::Button { down: false });
+                }
+                if right_down {
+                    self.pointer_press(Button::DigitalTwo, "the right button: B");
+                }
+                return;
+            }
+        }
+        self.mods_drag(pos, left_down, latch.down[0]);
         // TODO(guess): a move only when the position changed (the game's handler 0x825757F0 posts one every read; whether GFx's mouse state 0x82667938 reports an unchanged point to the movies was not read); settle: 0x82667938 and the AS2 root's mouse processing.
         if moved {
             cx.vm.pointer_event(PointerEvent::Move { x: pos.0, y: pos.1 });
@@ -189,7 +229,7 @@ impl GameUi {
         let need = moved
             || left_down
             || right_down
-            || latch.wheel != 0
+            || wheel != 0
             || self.pointer.focus.is_some()
             || self.pointer.globe.is_some()
             || self.pointer_tab_pending();
@@ -207,7 +247,10 @@ impl GameUi {
         if let Some((_, nodes)) = &globe {
             under.globe = globe_under(cx, &order, nodes, stage);
         }
-        if moved && let Some((e, _)) = under.entry {
+        if moved
+            && let Some((e, _)) = under.entry
+            && !under.preview
+        {
             let same = self.pointer.focus.is_some_and(|f| f.entry == e);
             if !same {
                 self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
@@ -231,11 +274,13 @@ impl GameUi {
         if left_up {
             cx.vm.pointer_event(PointerEvent::Button { down: false });
         }
-        // TODO(guess): a port choice — the right button is the pad's B and the wheel the D-pad (up away from the player) on the screen under it (the game reads no wheel: its mouse handler 0x825757F0 posts buttons 0…3 only, and the movies' button events take the primary one); settle: none (the console has no mouse).
+        // PORT(choice): the right button is the pad's B and the wheel the D-pad (up away from the player) on the screen
+        // under it (the game reads no wheel: its mouse handler 0x825757F0 posts buttons 0…3 only, and the movies'
+        // button events take the primary one); the console has no mouse.
         if right_down {
             self.pointer_press(Button::DigitalTwo, "the right button: B");
         }
-        let w = latch.wheel;
+        let w = wheel;
         for _ in 0..w.unsigned_abs() {
             let b = if w > 0 { Button::DpadUp } else { Button::DpadDown };
             self.pointer_press(b, "the wheel");
@@ -243,6 +288,7 @@ impl GameUi {
         self.focus_step(cx, &reach);
         #[cfg(feature = "net")]
         self.tab_step();
+        self.mods_tab_step();
         if let Some((level, nodes)) = globe {
             self.globe_step(level, &nodes);
         } else if self.pointer.globe.is_some() {
@@ -262,9 +308,28 @@ impl GameUi {
 
     fn pointer_tab_pending(&self) -> bool {
         #[cfg(feature = "net")]
-        return self.pointer.tab.is_some();
+        return self.pointer.tab.is_some() || self.pointer.mods_tab.is_some();
         #[cfg(not(feature = "net"))]
-        false
+        self.pointer.mods_tab.is_some()
+    }
+
+    fn mods_tab_step(&mut self) {
+        let Some((target, mut step)) = self.pointer.mods_tab else { return };
+        let Some(fe) = self.fe.as_ref() else { return };
+        use super::fe::ava::mods::pointer::{open_tab, tab_step};
+        let (Some(open), Some(b)) = (open_tab(fe), tab_step(fe, target)) else {
+            self.pointer.mods_tab = None;
+            return;
+        };
+        match step.next(open, MAX_FOCUS_STEPS, 1) {
+            Next::Wait => self.pointer.mods_tab = Some((target, step)),
+            Next::Stalled => self.pointer.mods_tab = None,
+            Next::Step => {
+                step.made(open);
+                self.pointer.mods_tab = Some((target, step));
+                self.pointer_press(b, &format!("the mods list's tab {open} → {target}"));
+            }
+        }
     }
 
     #[cfg(feature = "net")]
@@ -299,9 +364,7 @@ impl GameUi {
     }
 
     fn globe_nodes(&self) -> Vec<super::fe::globe_scene::GlobeEntry> {
-        let stage = super::fe::globe::STAGE;
-        let scene = self.fe.as_ref().and_then(|f| f.globe_scene.as_ref());
-        scene.map(|s| s.entries(stage, stage.0 / stage.1)).unwrap_or_default()
+        self.fe.as_ref().map(super::fe::globe::entries).unwrap_or_default()
     }
 
     fn globe_step(&mut self, level: u8, nodes: &[super::fe::globe_scene::GlobeEntry]) {
@@ -358,6 +421,30 @@ impl GameUi {
         self.pointer.globe_click = None;
     }
 
+    fn mods_drag(&mut self, pos: (f32, f32), pressed: bool, held: bool) {
+        if pressed {
+            let row = self.fe.as_ref().and_then(|f| f.ava.mods.overlay.input.clone());
+            let inside = |r: &[f32; 4]| (r[0]..r[0] + r[2]).contains(&pos.0) && (r[1]..r[1] + r[3]).contains(&pos.1);
+            self.pointer.mods_drag = row.filter(|r| inside(&r.rect)).map(|r| (pos, r));
+            return;
+        }
+        if !held {
+            self.pointer.mods_drag = None;
+            return;
+        }
+        let Some((last, row)) = self.pointer.mods_drag.clone() else { return };
+        if last == pos {
+            return;
+        }
+        self.pointer.mods_drag = Some((pos, row.clone()));
+        let (dx, dy) = (pos.0 - last.0, pos.1 - last.1);
+        self.fe_call(|fe, _| {
+            use super::fe::ava::mods::{Event, InputKind};
+            let (package, page, row) = (row.package, row.page, row.row);
+            let _ = fe.ava.mods.push_event(Event::RowInput { package, page, row, dx, dy, kind: InputKind::Drag });
+        });
+    }
+
     fn click_at(&mut self, cx: &mut Ctx, stage: (f32, f32), under: &Under, reach: &Reach, order: &[InstanceId]) {
         let flash = cx.pointer_pick_at(stage);
         if let Some((b, _)) = under.prompt {
@@ -380,8 +467,37 @@ impl GameUi {
                 None => {}
             }
         }
-        #[cfg(not(feature = "net"))]
-        let _ = order;
+        if let Some(fe) = self.fe.as_mut()
+            && super::fe::ava::mods::overlay::colour_click(fe, (stage.0 / 20.0, stage.1 / 20.0))
+        {
+            self.pointer.note("pointer: a click on the mods colour editor".into());
+            return;
+        }
+        if let Some(fe) = self.fe.as_ref() {
+            use super::fe::ava::mods::pointer::{Click, click};
+            let selected =
+                under.entry.map(|(e, _)| reach.lists.iter().any(|l| l.clip == e.menu && l.selected == e.item));
+            match click(fe, cx, order, stage, selected) {
+                Some(Click::Press(b)) => {
+                    self.pointer_press(b, "a click on the mods menu's line");
+                    return;
+                }
+                Some(Click::Tab(t)) => {
+                    self.pointer.note(format!("pointer: a click on the mods list's tab {t}"));
+                    self.pointer.mods_tab = Some((t, Step::default()));
+                    return;
+                }
+                Some(Click::Focus) => {
+                    if let Some((e, _)) = under.entry {
+                        self.pointer.note("pointer: a click on another row's value: select it".into());
+                        self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
+                        self.pointer.click = None;
+                    }
+                    return;
+                }
+                None => {}
+            }
+        }
         if let Some(f) = flash {
             let name = cx.player.path(f);
             self.pointer.note(format!("pointer: a click on the movies' button {name}"));
@@ -400,17 +516,25 @@ impl GameUi {
             return;
         }
         let Some((e, _)) = under.entry else {
-            // TODO(guess): a port choice — a click anywhere on a screen that offers the pad no list and no prompt is that screen's A (the results' continue); settle: none (the console has no pointer).
+            // PORT(choice): a click anywhere on a screen that offers the pad no list and no prompt is that screen's A
+            // (the results' continue); the console has no pointer.
             if reach.lists.is_empty() && !under.prompts_shown && under.globe.is_none() && self.globe_level().is_none() {
                 self.pointer_press(Button::DigitalOne, "a click on a screen of one action: A");
             }
             return;
         };
+        let press = under.arrow.unwrap_or(Button::DigitalOne);
         match reach.lists.iter().find(|l| l.clip == e.menu).map(|l| l.selected) {
-            Some(s) if s == e.item => self.pointer_press(Button::DigitalOne, "a click on the selected entry: A"),
+            Some(s) if s == e.item && under.arrow.is_some() => {
+                self.pointer_press(press, "a click on the selected entry's arrow")
+            }
+            Some(s) if s == e.item => self.pointer_press(press, "a click on the selected entry: A"),
             Some(_) => {
                 self.pointer.focus = Some(Focus { entry: e, step: Step::default() });
-                self.pointer.click = Some(e);
+                self.pointer.click = (!under.preview).then_some((e, press));
+                if under.preview {
+                    self.pointer.note(format!("pointer: a click on {} outside the carousel's band: select it", e.item));
+                }
             }
             None => {}
         }
@@ -425,8 +549,12 @@ impl GameUi {
         };
         if menu.selected == f.entry.item {
             self.pointer.focus = None;
-            if self.pointer.click.take() == Some(f.entry) {
-                self.pointer_press(Button::DigitalOne, "a click on an entry, now selected: A");
+            match self.pointer.click.take() {
+                Some((e, Button::DigitalOne)) if e == f.entry => {
+                    self.pointer_press(Button::DigitalOne, "a click on an entry, now selected: A")
+                }
+                Some((e, b)) if e == f.entry => self.pointer_press(b, "a click on an entry's arrow, now selected"),
+                _ => {}
             }
             return;
         }
@@ -465,7 +593,13 @@ impl Ctx<'_> {
     }
 }
 
-// TODO(guess): a port choice — an entry is hit anywhere in the slot its menu lays it out in (`mCellWidth` × the row's height from the cell's `_x` / `_y`; the rows a view stacks itself — a popup's buttons, a settings page's rows, RiderNet's music rows — bands from each row's top to the next's, as wide as the rows are drawn together), a prompt in its own button area (`mcHitArea`), a globe's billboard where its body is drawn (the union of the bounds of its visible, not faded, not additive / screen / lighten parts; the menus' cells, prompts and billboards are not the movies' buttons, and their invisible, faded or glowing decorations reach over their neighbours); settle: none (the console has no pointer).
+// PORT(choice): an entry is hit anywhere in the slot its menu lays it out in (`mCellWidth` × the row's height from the
+// cell's `_x` / `_y`; the rows a view stacks itself — a popup's buttons, a settings page's rows, RiderNet's music rows
+// — bands from each row's top to the next's, as wide as the rows are drawn together), a toggle's arrow in an entry
+// where the arrow is drawn, a prompt in its own button area (`mcHitArea`), a globe's billboard where its body is drawn
+// (the union of the bounds of its visible, not faded, not additive / screen / lighten parts; the menus' cells, prompts
+// and billboards are not the movies' buttons, and their invisible, faded or glowing decorations reach over their
+// neighbours); the console has no pointer.
 fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -> Under {
     let rank: std::collections::HashMap<InstanceId, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let prompts = reach.prompts(cx, lists::instances_of(cx, order, lists::Kind::Label));
@@ -474,14 +608,18 @@ fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -
     let mut shown_prompts = Vec::new();
     {
         let mut hit = Hit { player: cx.player, lib: cx.lib, meshes: &mut meshes };
+        let mut cell = None;
         for l in &reach.lists {
             for c in &l.cells {
                 let Some(&r) = rank.get(&c.clip) else { continue };
                 if lists::cell_hit(cx, &mut hit, c, stage) && out.entry.is_none_or(|(_, o)| r > o) {
                     out.entry = Some((Entry { menu: l.clip, item: c.item }, r));
+                    out.preview = c.preview;
+                    cell = Some(c.clip);
                 }
             }
         }
+        out.arrow = cell.and_then(|c| lists::toggle_arrow(cx, &mut hit, c, stage));
         for id in prompts {
             let area = cx.player.child_by_name(id, "mcHitArea", true);
             let inside = match area {
@@ -503,6 +641,10 @@ fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -
         }
     }
     out
+}
+
+pub(crate) fn menu_cell_clips(cx: &mut Ctx, clip: InstanceId) -> Vec<(i32, InstanceId)> {
+    lists::menu_cells(cx, clip).map(|l| l.cells.iter().map(|c| (c.item, c.clip)).collect()).unwrap_or_default()
 }
 
 pub fn targets(cx: &mut Ctx, subscribers: &[String]) -> Vec<String> {
@@ -536,7 +678,13 @@ pub fn targets(cx: &mut Ctx, subscribers: &[String]) -> Vec<String> {
         for c in &l.cells {
             let parent = cx.player.get(c.clip).and_then(|i| i.parent);
             let w = parent.map_or(crate::geom::Mat2d::IDENTITY, |p| cx.player.world_matrix(p));
-            out.push(format!("  entry {} {}", c.item, px(c.slot.transform(&w))));
+            let outside = if c.preview { " outside the band" } else { "" };
+            out.push(format!("  entry {} {}{outside}", c.item, px(c.slot.transform(&w))));
+            for (arrow, b) in lists::toggle_arrows(cx, c.clip) {
+                let r = crate::display::hit::drawn_bounds(cx.player, cx.lib, arrow)
+                    .transform(&cx.player.world_matrix(arrow));
+                out.push(format!("    arrow {b:?} {} {}", cx.player.path(arrow), px(r)));
+            }
         }
     }
     {
@@ -559,7 +707,9 @@ pub fn targets(cx: &mut Ctx, subscribers: &[String]) -> Vec<String> {
     }
     for id in order {
         let Some(&obj) = cx.vm.display_objs.get(&id) else { continue };
-        if crate::avm1::pointer::BUTTON_EVENTS.iter().any(|n| cx.has_property(obj, n)) {
+        if crate::avm1::pointer::reaches(cx.player, id)
+            && crate::avm1::pointer::BUTTON_EVENTS.iter().any(|n| cx.has_property(obj, n))
+        {
             let r = crate::display::hit::stage_bounds(cx.player, cx.lib, id);
             out.push(format!("button {} {}", cx.player.path(id), px(r)));
         }

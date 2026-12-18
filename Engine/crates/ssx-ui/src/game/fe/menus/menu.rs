@@ -1,8 +1,17 @@
+use ssx_assets::port_options::MenuFocus;
+
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{FeEnv, FrontEnd, screens};
 
 pub const GROUND_TUTORIAL: u32 = 0xB0F3_51A2;
+
+pub const ENTRIES: [(&str, &str); 4] = [
+    ("A_MenuCampaign", "world_tour"),
+    ("A_MenuExplore", "explore"),
+    ("A_MenuLiveEvents", "global_events"),
+    ("A_MenuRiderNet", "ridernet"),
+];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuItem {
@@ -22,6 +31,7 @@ pub struct MainMenu {
     pub index: i32,
     pub locked: bool,
     pub active: bool,
+    pub last: Option<&'static str>,
 }
 
 pub fn write_progress(fe: &FrontEnd, env: &mut FeEnv) {
@@ -36,9 +46,9 @@ pub fn write_progress(fe: &FrontEnd, env: &mut FeEnv) {
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.game_mode = -1;
-    fe.screen = screens::id::MAIN_MENU;
+    fe.set_screen(screens::id::MAIN_MENU);
     let unlocked = fe.profile.drop_state(GROUND_TUTORIAL) == ssx_assets::career::profile::DropState::Completed;
-    env.values.set_bool(0xA6, true);
+    env.values.set_bool(crate::game::values::id::FLOW_RECEIVE_NOTIFICATIONS, true);
     env.values.set_bool(0xA1, true);
     env.values.set_bool(0xA2, unlocked);
     env.values.set_bool(0xA3, unlocked);
@@ -110,15 +120,24 @@ pub fn build_list(fe: &mut FrontEnd, env: &mut FeEnv) {
             back,
         },
     ];
-    fe.menu.index = if campaign {
-        0
-    } else if explore {
-        1
-    } else if live {
-        2
-    } else {
-        0
+    let hidden = fe.hidden.get("main").cloned().unwrap_or_default();
+    fe.menu.items.retain(|it| ENTRIES.iter().find(|(a, _)| *a == it.advance).is_none_or(|(_, e)| !hidden.contains(e)));
+    let at = |advance: &str| fe.menu.items.iter().position(|it| it.advance == advance);
+    let modes = [(campaign, "A_MenuCampaign"), (explore, "A_MenuExplore"), (live, "A_MenuLiveEvents")];
+    let first_open = modes.iter().find_map(|&(open, a)| if open { at(a) } else { None });
+    let first_open = first_open.and_then(|i| i32::try_from(i).ok()).unwrap_or(0);
+    fe.menu.index = match fe.menu_focus {
+        MenuFocus::FirstItem => first_open,
+        // PORT(choice): the option "Menus: the last item picked" focuses the item last picked while it is enabled and
+        // focusable (else the first open mode); the game's build 0x825DC168 always focuses the first open mode.
+        MenuFocus::LastItem => last_picked(&fe.menu).unwrap_or(first_open),
     };
+}
+
+fn last_picked(menu: &MainMenu) -> Option<i32> {
+    let last = menu.last?;
+    let at = menu.items.iter().position(|it| it.advance == last && it.enabled && it.focusable)?;
+    i32::try_from(at).ok()
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -134,6 +153,9 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
+    if let Some(it) = fe.menu.items.iter().find(|it| it.advance == action) {
+        fe.menu.last = Some(it.advance);
+    }
     match action {
         "A_MenuCampaign" => {
             fe.note("FE manager event 5 (FEMoveFromModeSelectToGlobe {1}): game mode 1");
@@ -239,4 +261,28 @@ pub fn no_sponsored_events(cx: &mut Ctx) -> Value {
     let _ = cx.set_member(&o, "arrEventsList", list);
     let _ = cx.set_member(&o, "bIsMenuItemList", Value::Bool(false));
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(advance: &'static str, open: bool) -> MenuItem {
+        MenuItem { enabled: open, focusable: open, advance, ..MenuItem::default() }
+    }
+
+    #[test]
+    fn the_last_pick_is_found_only_while_it_can_be_picked() {
+        let mut m = MainMenu {
+            items: vec![item("A_MenuCampaign", true), item("A_MenuExplore", true), item("A_MenuRiderNet", true)],
+            ..MainMenu::default()
+        };
+        assert_eq!(last_picked(&m), None, "nothing picked yet");
+        m.last = Some("A_MenuExplore");
+        assert_eq!(last_picked(&m), Some(1));
+        m.items[1] = item("A_MenuExplore", false);
+        assert_eq!(last_picked(&m), None, "a locked item is not focused");
+        m.last = Some("A_MenuQuickSelect");
+        assert_eq!(last_picked(&m), None, "an item the list does not have");
+    }
 }

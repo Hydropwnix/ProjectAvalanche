@@ -26,7 +26,10 @@ impl Default for ExploreLeaderboard {
 }
 
 pub(crate) fn ghost_name(loc: &mut Localization, key: &str) -> String {
-    let mut t = loc.text(key);
+    cut_16(loc.text(key))
+}
+
+fn cut_16(mut t: String) -> String {
     if t.len() > 16 {
         let mut end = 16;
         while !t.is_char_boundary(end) {
@@ -54,23 +57,44 @@ pub(crate) fn value_text(loc: &mut Localization, kind: u8, value: i32, with_unit
             let t = loc.race_time(value as u32);
             if with_unit { format!("{t} {}", loc.text("TXT_RANK_TIME_ABBR")) } else { t }
         }
-        1 => loc.int(i64::from(value)),
-        _ => {
-            let m = f64::from(value as u32 as f32 / 1000.0);
-            if with_unit { loc.distance_with_unit(m) } else { loc.distance(m) }
-        }
+        1 => loc.abbreviated_int(value as u32),
+        2 => distance_mm(loc, value as u32, with_unit),
+        _ => String::new(),
     }
 }
 
+pub(crate) fn distance_mm(loc: &mut Localization, mm: u32, with_unit: bool) -> String {
+    let metres = mm as f32 / 1000.0;
+    if with_unit { loc.distance_with_unit(metres, 2) } else { loc.distance(metres, 2) }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ExploreFrame<'a> {
+    pub event_type: EventType,
+    pub player: &'a str,
+    pub picture: &'a str,
+    pub value: f32,
+    pub own_best: Option<u32>,
+}
+
 impl ExploreLeaderboard {
-    pub fn update(
-        &mut self,
-        v: &mut UiValues,
-        loc: &mut Localization,
-        event_type: EventType,
-        player: &str,
-        value: f32,
-    ) {
+    pub fn race_start(&mut self, v: &mut UiValues) {
+        self.beat_shown = false;
+        self.rank = -1;
+        v.set_int(id::PLAYER_RANK, 0);
+        v.set_str(id::LEADER_NAME, "");
+        v.set_str(id::UNNAMED_10E, "");
+        v.set_str(id::GHOST1_NAME, "");
+        v.set_str(id::GHOST1_TIME, "");
+        v.set_int(id::GHOST1_RANK, 0);
+        v.set_str(id::GHOST2_NAME, "");
+        v.set_str(id::GHOST2_TIME, "");
+        v.set_int(id::GHOST2_RANK, 0);
+        v.set_bool(id::SPLITS_CALLOUT_ENABLED, false);
+    }
+
+    pub fn update(&mut self, v: &mut UiValues, loc: &mut Localization, f: ExploreFrame) {
+        let ExploreFrame { event_type, player, picture, value, own_best } = f;
         let mut list: Vec<Entry> = self
             .rivals
             .iter()
@@ -81,11 +105,21 @@ impl ExploreLeaderboard {
                 picture: self.pictures.get(n).cloned().unwrap_or_default(),
             })
             .collect();
-        list.push(Entry { kind: 2, value: value.max(0.0) as i32, name: player.to_string(), picture: String::new() });
-        sort_entries(&mut list, event_type.ranks_ascending(), false);
+        list.push(Entry {
+            kind: 2,
+            value: value.max(0.0) as i32,
+            name: player.to_string(),
+            picture: picture.to_string(),
+        });
+        let ascending = event_type.ranks_ascending();
+        sort_entries(&mut list, ascending, false);
         let place = list.iter().position(|e| e.kind == 2).map_or(-1, |p| p as i32);
         if self.rank < 0 {
             self.rank = list.len() as i32 - 1;
+        }
+        if let Some(best) = own_best {
+            list.push(Entry { kind: 1, value: best as i32, name: cut_16(player.to_string()), picture: picture.into() });
+            sort_entries(&mut list, ascending, false);
         }
         if place < self.rank && place < 3 {
             let medal_key =
@@ -200,6 +234,16 @@ pub struct TrickBot {
     pub recorded: u32,
 }
 
+#[derive(Clone, Copy)]
+pub struct TrickFrame<'a> {
+    pub event_type: EventType,
+    pub player: &'a RaceEntrant,
+    pub points: f32,
+    pub progress: f32,
+    pub world_tour: bool,
+    pub bots: &'a [TrickBot],
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrickStandings {
     seen: Vec<u32>,
@@ -240,18 +284,8 @@ impl TrickStandings {
         v as i32
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn update(
-        &mut self,
-        v: &mut UiValues,
-        loc: &mut Localization,
-        event_type: EventType,
-        player: &RaceEntrant,
-        points: f32,
-        progress: f32,
-        world_tour: bool,
-        bots: &[TrickBot],
-    ) {
+    pub fn update(&mut self, v: &mut UiValues, loc: &mut Localization, f: TrickFrame) {
+        let TrickFrame { event_type, player, points, progress, world_tour, bots } = f;
         let mut list = vec![Entry {
             kind: 2,
             value: points as i64 as i32,
@@ -312,6 +346,39 @@ mod tests {
         Entry { kind, value, name: format!("{kind}/{value}"), picture: String::new() }
     }
 
+    fn metres() -> Localization {
+        let mut loc = Localization::empty(Language::English);
+        loc.add_port_string("TXT_METER_SHORT_LOWER_CAPS", "%1s m").expect("a free key");
+        loc
+    }
+
+    #[test]
+    fn value_texts_as_0x82436a60_writes_them() {
+        let mut loc = metres();
+        assert_eq!(value_text(&mut loc, 2, 55_468_370, true), "55,468.37 m");
+        assert_eq!(value_text(&mut loc, 2, 328_110, false), "328.11");
+        assert_eq!(value_text(&mut loc, 2, 100_005, true), "100.00 m");
+        assert_eq!(value_text(&mut loc, 2, 1_125, true), "1.13 m");
+        assert_eq!(value_text(&mut loc, 2, 0, true), "0.00 m");
+        assert_eq!(value_text(&mut loc, 2, i32::MIN, false), "2,147,483.75");
+        assert_eq!(value_text(&mut loc, 2, -1, true), "TXT_N_A");
+        assert_eq!(value_text(&mut loc, 1, 123_456, true), "123,456");
+        assert_eq!(value_text(&mut loc, 1, -2, false), "4.3 TXT_CURRENCY_BILLIONS");
+        assert_eq!(value_text(&mut loc, 0, 83_456, false), "01:23.45");
+        assert_eq!(value_text(&mut loc, 3, 5_000, true), "");
+        assert_eq!(value_text(&mut loc, u8::MAX, 5_000, true), "");
+    }
+
+    #[test]
+    fn the_survive_standings_show_two_decimals() {
+        let mut loc = metres();
+        let list = [e(3, 4_389_830), e(3, 333_620), e(2, 108_610), e(3, -1)];
+        let scores: Vec<_> = rows(&mut loc, &list, EventType::SurviveToDeath).into_iter().map(|r| r.score).collect();
+        assert_eq!(scores, ["4,389.83 m", "333.62 m", "108.61 m", "TXT_N_A"]);
+        let race = rows(&mut loc, &[e(2, 83_456)], EventType::RaceBots);
+        assert_eq!(race[0].score, "01:23.45");
+    }
+
     #[test]
     fn the_sort_puts_none_last_and_breaks_ties_by_the_flag() {
         let mut l = vec![e(3, 500), e(3, -1), e(2, 300), e(3, 300), e(3, 100)];
@@ -334,7 +401,16 @@ mod tests {
         let mut t = TrickStandings::default();
         t.reset(1);
         let mut values = |t: &mut TrickStandings, points: f32, progress: f32, live: f32| {
-            t.update(&mut v, &mut loc, EventType::TrickBots, &player, points, progress, true, &[bot(live)]);
+            let bots = [bot(live)];
+            let f = TrickFrame {
+                event_type: EventType::TrickBots,
+                player: &player,
+                points,
+                progress,
+                world_tour: true,
+                bots: &bots,
+            };
+            t.update(&mut v, &mut loc, f);
             v.rows(id::LEADERBOARD).iter().map(|r| (r.name.clone(), r.value)).collect::<Vec<_>>()
         };
         assert_eq!(values(&mut t, 0.0, 0.2, 0.0), [("me".into(), 0), ("bot".into(), 0)]);
@@ -347,7 +423,16 @@ mod tests {
         assert_eq!(values(&mut t, 12_000.0, 0.95, 6_100.0), [("me".into(), 12_000), ("bot".into(), 10_000)]);
         assert!(v.bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE));
         let mut u = TrickStandings::default();
-        u.update(&mut v, &mut loc, EventType::TrickBots, &player, 1.0, 0.5, false, &[bot(777.9)]);
+        let bots = [bot(777.9)];
+        let f = TrickFrame {
+            event_type: EventType::TrickBots,
+            player: &player,
+            points: 1.0,
+            progress: 0.5,
+            world_tour: false,
+            bots: &bots,
+        };
+        u.update(&mut v, &mut loc, f);
         assert_eq!(v.rows(id::LEADERBOARD)[0].value, 777);
     }
 
@@ -391,5 +476,98 @@ mod tests {
         let names: Vec<_> = rows.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["gold", "silver", "me", "odd"]);
         assert_eq!(rows.iter().map(|x| x.value).collect::<Vec<_>>(), [13_000, 15_000, 900, -1]);
+    }
+
+    #[test]
+    fn the_own_best_joins_the_explore_board_after_the_player_s_place() {
+        let mut v = UiValues::new();
+        let mut loc = Localization::empty(Language::English);
+        let mut b = ExploreLeaderboard {
+            rivals: vec![("gold".into(), 900), ("silver".into(), 600), ("bronze".into(), 300)],
+            ..Default::default()
+        };
+        let pic = "img://gamerpic://0_ARiderWithALongTag_0@local.dds";
+        let frame = |value| ExploreFrame {
+            event_type: EventType::TrickGhosts,
+            player: "ARiderWithALongTag",
+            picture: pic,
+            value,
+            own_best: Some(500),
+        };
+        b.update(&mut v, &mut loc, frame(100.0));
+        let rows = v.rows(id::LEADERBOARD);
+        let names: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.value, r.is_player)).collect();
+        assert_eq!(
+            names,
+            [
+                ("gold", 900, false),
+                ("silver", 600, false),
+                ("ARiderWithALongT", 500, false),
+                ("bronze", 300, false),
+                ("ARiderWithALongTag", 100, true)
+            ]
+        );
+        assert_eq!((rows[2].icon.as_str(), rows[4].icon.as_str()), (pic, pic));
+        assert_eq!(rows.iter().map(|r| r.medal).collect::<Vec<_>>(), [2, 1, -1, 0, -1]);
+        assert!(!v.bool(id::SPLITS_CALLOUT_ENABLED), "last of four: no medal");
+        b.update(&mut v, &mut loc, frame(400.0));
+        assert!(v.bool(id::SPLITS_CALLOUT_ENABLED));
+        match v.get(id::SPLITS_CALLOUT) {
+            Some(UiValue::Splits(c)) => assert_eq!((c.medal, c.name.as_str()), (2, "ARiderWithALongT")),
+            other => panic!("{other:?}"),
+        }
+        let mut b = ExploreLeaderboard { rivals: vec![("gold".into(), 900)], ..Default::default() };
+        b.update(&mut v, &mut loc, ExploreFrame { player: "me", own_best: None, ..frame(100.0) });
+        assert_eq!(v.rows(id::LEADERBOARD).len(), 2);
+    }
+
+    #[test]
+    fn the_race_start_drops_a_callout_the_last_ride_left_pending() {
+        let mut v = UiValues::new();
+        v.set(id::SPLITS_CALLOUT, UiValue::Splits(SplitsCallout { kind: 2, ..Default::default() }));
+        v.set_bool(id::SPLITS_CALLOUT_ENABLED, true);
+        v.set_bool(id::SPLITS_CALLOUT_FORCE_OFF, true);
+        for k in [id::LEADER_NAME, id::UNNAMED_10E, id::GHOST1_NAME, id::GHOST1_TIME, id::GHOST2_NAME, id::GHOST2_TIME]
+        {
+            v.set_str(k, "left over");
+        }
+        for k in [id::PLAYER_RANK, id::GHOST1_RANK, id::GHOST2_RANK] {
+            v.set_int(k, 3);
+        }
+        ExploreLeaderboard::default().race_start(&mut v);
+        assert!(!v.bool(id::SPLITS_CALLOUT_ENABLED));
+        assert!(v.bool(id::SPLITS_CALLOUT_FORCE_OFF), "the force-off is the race start's tail's (0x82399DA8)");
+        for k in [id::LEADER_NAME, id::UNNAMED_10E, id::GHOST1_NAME, id::GHOST1_TIME, id::GHOST2_NAME, id::GHOST2_TIME]
+        {
+            assert_eq!(v.str(k), "", "{k:#X}");
+        }
+        for k in [id::PLAYER_RANK, id::GHOST1_RANK, id::GHOST2_RANK] {
+            assert_eq!(v.int(k), 0, "{k:#X}");
+        }
+    }
+
+    #[test]
+    fn the_race_start_resets_the_place_the_medal_callout_compares() {
+        let mut v = UiValues::new();
+        let mut loc = Localization::empty(Language::English);
+        let mut b = ExploreLeaderboard {
+            rivals: vec![("gold".into(), 900), ("silver".into(), 600), ("bronze".into(), 300)],
+            ..Default::default()
+        };
+        let frame = |value| ExploreFrame {
+            event_type: EventType::TrickGhosts,
+            player: "me",
+            picture: "",
+            value,
+            own_best: None,
+        };
+        b.update(&mut v, &mut loc, frame(400.0));
+        assert!(v.bool(id::SPLITS_CALLOUT_ENABLED), "third of four: bronze");
+        v.set_bool(id::SPLITS_CALLOUT_ENABLED, false);
+        b.update(&mut v, &mut loc, frame(400.0));
+        assert!(!v.bool(id::SPLITS_CALLOUT_ENABLED), "the place held: no callout");
+        b.race_start(&mut v);
+        b.update(&mut v, &mut loc, frame(400.0));
+        assert!(v.bool(id::SPLITS_CALLOUT_ENABLED), "from the last place again");
     }
 }

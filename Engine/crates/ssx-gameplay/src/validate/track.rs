@@ -8,17 +8,18 @@ use ssx_rules::intro::START_FIRST;
 use super::limits::*;
 use super::{Counts, Finding, Measure};
 
-// TODO(guess): 90 executions (3 s), port bounds — a report waits for the samples of its execution, which come within
-// the round trip and its resends (measured under 1 s); settle: the reports' largest lag behind their samples.
+// PORT(choice): 90 executions (3 s), port bounds — a report waits for the samples of its execution, which come within
+// the round trip and its resends (measured under 1 s); tuning: the reports' largest lag behind their samples; the
+// original has no validation.
 const RECENT_EXECUTIONS: f64 = 90.0;
-// TODO(guess): 64 reports (a run reports 9 splits, a trick round a combo every few seconds), a port bound; settle: the
-// most reports waiting at once in the network runs.
+// PORT(choice): 64 reports (a run reports 9 splits, a trick round a combo every few seconds), a port bound; tuning: the
+// most reports waiting at once in the network runs; the original has no validation.
 const MAX_PENDING: usize = 64;
-// TODO(guess): 4 096 intervals, a port bound (a sample's step each: about 4.5 minutes of samples before merging);
-// settle: none needed (merging keeps the allowance).
+// PORT(choice): 4 096 intervals, a port bound (a sample's step each: about 4.5 minutes of samples before merging;
+// merging keeps the allowance); the original has no validation.
 const MAX_SLOWED: usize = 4096;
-// TODO(guess): 300 executions (10 s): a longer gap is a stall, not a ride, and the step's envelope grows with it;
-// settle: the largest honest gap between samples in the network runs.
+// PORT(choice): 300 executions (10 s): a longer gap is a stall, not a ride, and the step's envelope grows with it;
+// tuning: the largest honest gap between samples in the network runs; the original has no validation.
 const MAX_STEP_GAP: f64 = 300.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,6 +97,10 @@ pub struct RiderValidation {
     pub(super) points: (u32, f64),
     pub(super) pending: VecDeque<Pending>,
     pub counts: Counts,
+    frozen: Option<(f64, Option<f64>)>,
+    pub(super) props: super::props::RunProps,
+    pub(super) horizon: f64,
+    pub(super) frozen_ticks: f64,
 }
 
 impl RiderValidation {
@@ -128,7 +133,41 @@ impl RiderValidation {
             points: (0, 0.0),
             pending: VecDeque::new(),
             counts: Counts::default(),
+            frozen: None,
+            props: Default::default(),
+            horizon: 0.0,
+            frozen_ticks: 0.0,
         }
+    }
+
+    pub fn freeze(&mut self, frozen: bool, at: Arrival) {
+        if let (false, Some((since, _))) = (frozen, self.frozen) {
+            self.frozen_ticks += (at.elapsed - since).max(0.0) + 2.0 * at.pace;
+        }
+        self.frozen = match (frozen, self.frozen) {
+            (true, Some(f)) => Some(f),
+            (true, None) => Some((at.elapsed, None)),
+            (false, _) => None,
+        };
+    }
+
+    fn check_frozen(&mut self, p: &Point, at: Arrival, out: &mut Vec<Finding>) {
+        let Some((since, held)) = self.frozen else { return };
+        if p.arrival <= since + 2.0 * at.pace {
+            return;
+        }
+        let Some(held) = held else {
+            self.frozen = Some((since, Some(p.exec)));
+            return;
+        };
+        self.finding(
+            out,
+            Measure::Frozen,
+            p.exec,
+            p.exec - held,
+            0.0,
+            format!("execution {:.0} while frozen (held at {held:.0} since the freeze reached the rider)", p.exec),
+        );
     }
 
     pub fn limits(&self) -> &Limits {
@@ -240,7 +279,9 @@ impl RiderValidation {
     fn take(&mut self, p: Point, at: Arrival) -> Vec<Finding> {
         let mut out = Vec::new();
         self.pace = at.pace;
+        self.horizon = at.horizon;
         self.check_execution(&p, at, &mut out);
+        self.check_frozen(&p, at, &mut out);
         if let Some(a) = self.last
             && p.exec <= a.exec
         {
@@ -400,6 +441,7 @@ impl RiderValidation {
             self.slow(a.exec, p.exec, n);
         } else if n <= MAX_STEP_GAP {
             self.check_step(&a, p, out);
+            self.check_props(&a, p, out);
             self.slow(a.exec, p.exec, slowed(&a, p, n));
             self.place_path(a.pos, p.pos);
         } else {

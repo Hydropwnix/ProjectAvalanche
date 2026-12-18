@@ -217,7 +217,7 @@ pub fn build(
         "dp_equipment_score" => {
             let o = Value::Object(cx.new_object());
             let label = loc.text("TXT_EQUIP_SCORE_LABEL");
-            let s = eq.score;
+            let s = if eq.map.is_some() { -1 } else { eq.score };
             let text = if s < 0 { loc.text("TXT_N_A") } else { loc.percent(i64::from(s)) };
             set(cx, &o, "scoreLabel", Value::str(&label));
             set(cx, &o, "scoreValue", Value::Number(f64::from(s)));
@@ -228,13 +228,7 @@ pub fn build(
         }
         "dp_limited_time_offer" => {
             let special = eq.store.iter().any(|u| u.has(flag::SPECIAL));
-            let left = eq.inv.as_ref().and_then(|i| {
-                i.store.stock.iter().flatten().filter(|o| o.special).map(|o| o.expires_ms - i.now_ms).max()
-            });
-            Some(Value::str(&match (special, left) {
-                (true, Some(ms)) => offer_clock(ms),
-                _ => String::new(),
-            }))
+            Some(Value::str(&if special { offer_clock(i64::from(eq.offer_ms)) } else { String::new() }))
         }
         "dp_equipment_purchase_result" => Some(Value::Bool(eq.purchase_result)),
         "dp_selected_gear_info" => Some(eq.gear_info.to_value(cx)),

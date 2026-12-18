@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-pub use ssx_lua::game::objectives::binder::{BatchReport, load_batch};
+pub use ssx_assets::content::script_overrides::{ScriptRoot, read as read_script};
+pub use ssx_lua::game::batch::{BatchScript, Override, Refusal};
+pub use ssx_lua::game::objectives::binder::{BatchReport, load_batch, load_batch_guarded};
 pub use ssx_lua::game::objectives::{
     DropMessage, Effect, GsValue, LogEntry, Logged, Name, NisRequest, Runner, SetId, World as ObjectiveWorld,
     game_state_name,
@@ -27,12 +29,16 @@ pub struct DropScripts {
     pub list: Vec<String>,
     pub scene: Vec<String>,
     pub sources: BTreeMap<String, Arc<[u8]>>,
+    pub overrides: BTreeMap<String, Override>,
     pub root: Option<std::path::PathBuf>,
 }
 
 impl PartialEq for DropScripts {
     fn eq(&self, o: &Self) -> bool {
-        self.list == o.list && self.scene == o.scene && self.sources.keys().eq(o.sources.keys())
+        self.list == o.list
+            && self.scene == o.scene
+            && self.sources.keys().eq(o.sources.keys())
+            && self.overrides == o.overrides
     }
 }
 
@@ -43,14 +49,14 @@ impl std::fmt::Debug for DropScripts {
             .field("list", &self.list)
             .field("scene", &self.scene)
             .field("sources", &keys)
+            .field("overrides", &self.overrides.keys())
             .finish()
     }
 }
 
 impl DropScripts {
     pub fn load(big_root: &Path, drop: Vec<String>) -> Self {
-        let mut d =
-            DropScripts { list: drop, scene: Vec::new(), sources: BTreeMap::new(), root: Some(big_root.to_path_buf()) };
+        let mut d = DropScripts { list: drop, root: Some(big_root.to_path_buf()), ..DropScripts::default() };
         let game = [STATE_SETS_SCRIPT, SCHEMAS_SCRIPT, BADGES_SCRIPT, SCENE_SCRIPT].into_iter().chain(GAME_SCRIPTS);
         for n in LEVEL_SCRIPTS.into_iter().chain(game).map(str::to_string).chain(d.list.clone()) {
             d.add(big_root, &n);
@@ -65,29 +71,29 @@ impl DropScripts {
         self.scene = scene;
     }
 
-    pub fn named(&self, names: &[&str]) -> Vec<(String, Vec<u8>)> {
-        names.iter().filter_map(|n| Some((n.to_string(), self.sources.get(*n)?.to_vec()))).collect()
+    fn entry(&self, n: &str) -> Option<BatchScript> {
+        let source = self.sources.get(n)?.clone();
+        let Some(o) = self.overrides.get(n) else { return Some(BatchScript::disc(n, source)) };
+        if self.root.as_deref().is_some_and(|r| ssx_assets::content::GameContent::of(r).script_dropped(o)) {
+            return Some(BatchScript::disc(n, o.disc.clone()));
+        }
+        Some(BatchScript { name: n.to_string(), source, over: Some(o.clone()) })
     }
 
-    pub fn scene_batch(&self, event: Option<&DropScripts>) -> Vec<(String, Vec<u8>)> {
+    pub fn named(&self, names: &[&str]) -> Vec<BatchScript> {
+        names.iter().filter_map(|n| self.entry(n)).collect()
+    }
+
+    pub fn scene_batch(&self, event: Option<&DropScripts>) -> Vec<BatchScript> {
         let names = std::iter::once(SCENE_SCRIPT.to_string())
             .chain(self.scene.iter().cloned())
             .chain(event.map_or_else(Vec::new, |e| e.scene.clone()));
-        names
-            .filter_map(|n| {
-                let src = self.sources.get(&n).or_else(|| event.and_then(|e| e.sources.get(&n)))?;
-                Some((n, src.to_vec()))
-            })
-            .collect()
+        names.filter_map(|n| self.entry(&n).or_else(|| event.and_then(|e| e.entry(&n)))).collect()
     }
 
     pub fn of(big_root: &Path, scripts: &[String]) -> Self {
-        let mut d = DropScripts {
-            list: scripts.to_vec(),
-            scene: Vec::new(),
-            sources: BTreeMap::new(),
-            root: Some(big_root.to_path_buf()),
-        };
+        let mut d =
+            DropScripts { list: scripts.to_vec(), root: Some(big_root.to_path_buf()), ..DropScripts::default() };
         for s in scripts {
             d.add(big_root, s);
         }
@@ -98,26 +104,26 @@ impl DropScripts {
         if self.sources.contains_key(name) {
             return;
         }
-        let path = big_root.join(crate::spawn::SCRIPTS_DIR).join(name.replace('\\', "/"));
+        let rel = name.replace('\\', "/");
+        let path = ssx_assets::data_roots::find(big_root, &format!("data/common/scripts/{rel}"))
+            .unwrap_or_else(|| big_root.join(crate::spawn::SCRIPTS_DIR).join(&rel));
         if let Ok(src) = std::fs::read(path) {
-            self.sources.insert(name.to_string(), Arc::from(src));
+            let read = ssx_assets::content::GameContent::of(big_root).script(&format!("scripts/{rel}"), Arc::from(src));
+            if let Some(o) = read.over {
+                self.overrides.insert(name.to_string(), o);
+            }
+            self.sources.insert(name.to_string(), read.source);
         }
     }
 
-    pub fn level_batch(&self, event: Option<&DropScripts>) -> Vec<(String, Vec<u8>)> {
+    pub fn level_batch(&self, event: Option<&DropScripts>) -> Vec<BatchScript> {
         let names = LEVEL_SCRIPTS.iter().map(|s| s.to_string()).chain(self.list.iter().cloned());
         let event_names = event.map_or_else(Vec::new, |e| e.list.clone());
-        names
-            .chain(event_names)
-            .filter_map(|n| {
-                let src = self.sources.get(&n).or_else(|| event.and_then(|e| e.sources.get(&n)))?;
-                Some((n, src.to_vec()))
-            })
-            .collect()
+        names.chain(event_names).filter_map(|n| self.entry(&n).or_else(|| event.and_then(|e| e.entry(&n)))).collect()
     }
 
-    pub fn batch(&self) -> Vec<(String, Vec<u8>)> {
-        self.list.iter().filter_map(|n| Some((n.clone(), self.sources.get(n)?.to_vec()))).collect()
+    pub fn batch(&self) -> Vec<BatchScript> {
+        self.list.iter().filter_map(|n| self.entry(n)).collect()
     }
 }
 
@@ -177,6 +183,23 @@ impl ObjectiveWorld for LoadWorld {
     }
 }
 
+pub fn load_guarded<W: ObjectiveWorld + Clone + Send + Sync + 'static>(
+    runner: &Runner,
+    set: SetId,
+    batch: &[BatchScript],
+    world: &W,
+) -> ssx_lua::game::batch::Guarded<(Runner, W, BatchReport)> {
+    let g = load_batch_guarded(runner, set, batch, world);
+    ssx_assets::content::script_overrides::refused(&g.refused);
+    g
+}
+
+pub fn run_guarded(binder: ssx_lua::game::Binder, batch: &[BatchScript]) -> ssx_lua::game::graph::Graph {
+    let g = ssx_lua::game::graph::run_batch_guarded(binder, batch);
+    ssx_assets::content::script_overrides::refused(&g.refused);
+    g.out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Probe {
     pub writes: Vec<(String, u16, GsValue)>,
@@ -187,10 +210,10 @@ pub struct Probe {
 }
 
 impl Probe {
-    pub fn run(batch: &[(String, Vec<u8>)], event_type: Option<i32>, slots: [bool; 15]) -> Self {
+    pub fn run(batch: &[BatchScript], event_type: Option<i32>, slots: [bool; 15]) -> Self {
         let runner = Runner { level_active: true, ..Runner::default() };
         let load = LoadWorld { slots, event_type, ..LoadWorld::default() };
-        let (mut runner, mut lw, report) = load_batch(runner, SetId::Level, batch, load, None);
+        let (mut runner, mut lw, report) = load_guarded(&runner, SetId::Level, batch, &load).out;
         // TODO(guess): the first update's dt is one simulation step (no load-time consumer depends on it); settle: the frame time of the level's first module update.
         crate::guess_hit!();
         runner.update(1.0 / 30.0, &mut lw);
@@ -257,13 +280,12 @@ impl LevelScripts {
     pub fn load(drop: &DropScripts, event: Option<&DropScripts>) -> Self {
         crate::guess_hit!();
         use ssx_lua::game::Binder;
-        use ssx_lua::game::graph::run_batch;
         use ssx_lua::game::scene::{Scene, Schemas};
         LevelScripts {
-            state_sets: run_batch(Binder::StateSets, &drop.named(&[STATE_SETS_SCRIPT]), None),
-            schemas: Schemas::from_graph(&run_batch(Binder::Schemas, &drop.named(&[SCHEMAS_SCRIPT]), None)),
-            badges: run_batch(Binder::Badges, &drop.named(&[BADGES_SCRIPT]), None),
-            scene: Scene::from_graph(&run_batch(Binder::Scene, &drop.scene_batch(event), None)),
+            state_sets: run_guarded(Binder::StateSets, &drop.named(&[STATE_SETS_SCRIPT])),
+            schemas: Schemas::from_graph(&run_guarded(Binder::Schemas, &drop.named(&[SCHEMAS_SCRIPT]))),
+            badges: run_guarded(Binder::Badges, &drop.named(&[BADGES_SCRIPT])),
+            scene: Scene::from_graph(&run_guarded(Binder::Scene, &drop.scene_batch(event))),
         }
     }
 }
@@ -276,28 +298,36 @@ pub struct LevelObjectives {
     pub effects: Vec<(String, Effect)>,
     pub heli: HeliOrders,
     pub nis_starts: BTreeMap<(String, String), Option<(glam::Vec3, glam::Quat)>>,
+    pub nis_built: BTreeSet<String>,
     pub unapplied: std::collections::BTreeSet<String>,
-    pub postfx: BTreeMap<String, (f32, f32)>,
+    pub level_batch: Vec<BatchScript>,
+    pub level_load: LoadWorld,
 }
 
 impl LevelObjectives {
     pub fn load(
-        game: &[(String, Vec<u8>)],
-        batch: &[(String, Vec<u8>)],
+        game: &[BatchScript],
+        batch: &[BatchScript],
         load: LoadWorld,
         keep_log: bool,
         root: Option<&Path>,
         permanent_flags: &[u32],
     ) -> Self {
+        let level_load = LoadWorld { effects: Vec::new(), ..load.clone() };
         let mut runner = Runner { level_active: true, log: keep_log.then(Vec::new), ..Runner::default() };
         for &hash in permanent_flags {
             runner.flags.set_permanent_hash(hash, true);
         }
-        let (runner, load, mut game_report) = load_batch(runner, SetId::Game, game, load, None);
-        let (runner, lw, mut report) = load_batch(runner, SetId::Level, batch, load, None);
+        let (runner, load, mut game_report) = load_guarded(&runner, SetId::Game, game, &load).out;
+        let level = load_guarded(&runner, SetId::Level, batch, &load);
+        let (runner, lw, mut report) = level.out;
         game_report.scripts.append(&mut report.scripts);
         report.scripts = game_report.scripts;
         report.problems.append(&mut game_report.problems);
+        let mut nis_built = BTreeSet::new();
+        for o in runner.sets.iter().flatten() {
+            o.nodes.iter().for_each(|n| nis_plays(n, &mut nis_built));
+        }
         let mut nis_starts = BTreeMap::new();
         if let Some(root) = root {
             let mut wanted = Vec::new();
@@ -318,9 +348,27 @@ impl LevelObjectives {
             effects: lw.effects,
             heli: HeliOrders::default(),
             nis_starts,
+            nis_built,
             unapplied: Default::default(),
-            postfx: BTreeMap::new(),
+            level_batch: level.scripts,
+            level_load,
         }
+    }
+
+    pub fn shut_down_level(&mut self) {
+        let mut world = LoadWorld::default();
+        self.runner.restart_set(SetId::Level, &mut world);
+        self.runner.unload_level(&mut world);
+        self.effects.append(&mut world.effects);
+    }
+
+    pub fn load_level_again(&mut self) {
+        let runner = std::mem::take(&mut self.runner);
+        let level = load_guarded(&runner, SetId::Level, &self.level_batch, &self.level_load);
+        let (runner, lw, _) = level.out;
+        self.level_batch = level.scripts;
+        self.runner = runner;
+        self.effects.extend(lw.effects);
     }
 }
 
@@ -339,15 +387,35 @@ fn nis_moves(n: &ssx_lua::game::objectives::Node, out: &mut Vec<(String, String)
     }
 }
 
-// TODO(guess): the role enumeration's names are taken as the roles' without the digit (`Character` → `NIS_Role_Character1` 0, `Camera1` 10, `Helicopter1` 20; `FUN_82C745A0` compares exactly via 0x82FF0138, loader 0x82D5F5E0, 0x831AE2F0; the image holds no `NIS_Role` string); settle: the name the ANT loader hands 0x82D5F5E0.
+fn nis_plays(n: &ssx_lua::game::objectives::Node, out: &mut BTreeSet<String>) {
+    use ssx_lua::game::objectives::{Do, Node};
+    match n {
+        Node::Do(Do::Effect(Effect::PlayNis(r))) if !r.for_debug => {
+            out.insert(r.name.clone());
+        }
+        Node::And { a, b, .. } | Node::Or { a, b, .. } => {
+            nis_plays(a, out);
+            b.iter().for_each(|b| nis_plays(b, out));
+        }
+        Node::Not(Some(c)) => nis_plays(c, out),
+        _ => {}
+    }
+}
+
+// TODO(guess): the role enumeration's names are taken as the roles' without the digit (`Character` → `NIS_Role_Character1` 0, `Camera1` 10, `Helicopter1` 20, `Ghost1` 30; `FUN_82C745A0` compares exactly via 0x82FF0138, loader 0x82D5F5E0, 0x831AE2F0; the image holds no `NIS_Role` string); settle: the name the ANT loader hands 0x82D5F5E0.
 fn nis_role_id(role: &str) -> Option<i64> {
-    use ssx_assets::nis::{ROLE_CAMERA1, ROLE_CHARACTER1, ROLE_HELICOPTER1};
+    use ssx_assets::nis::{ROLE_CAMERA1, ROLE_CHARACTER1, ROLE_GHOST1, ROLE_HELICOPTER1};
     match role {
         "Character" => Some(ROLE_CHARACTER1),
         "Camera" => Some(ROLE_CAMERA1),
         "Helicopter" => Some(ROLE_HELICOPTER1),
+        "Ghost" => Some(ROLE_GHOST1),
         _ => None,
     }
+}
+
+pub fn binds_role(r: &ssx_lua::game::objectives::NisRequest, role: i64) -> bool {
+    r.actors.iter().any(|a| nis_role_id(&a.role.text) == Some(role))
 }
 
 pub struct SessionWorld<'a> {
@@ -366,10 +434,12 @@ pub struct SessionWorld<'a> {
     pub tutorial: Option<&'a mut crate::session::tutorial::Tutorial>,
     pub unapplied: &'a mut std::collections::BTreeSet<String>,
     pub nis: &'a crate::nis_events::NisEvents,
-    pub postfx: &'a mut BTreeMap<String, (f32, f32)>,
+    pub postfx: &'a mut ssx_assets::postfx_state::PostFxService,
     pub backwards: bool,
     pub stats: &'a mut crate::stats::StatsStore,
     pub ui_flags: &'a BTreeMap<u16, bool>,
+    pub presentation: &'a mut i32,
+    pub camera: &'a mut crate::session::camera::CameraActor,
 }
 
 pub const UI_HUD_READY: u16 = 0x124;
@@ -412,8 +482,14 @@ fn player_value(x: &SessionWorld, name: &str) -> Option<GsValue> {
         "BLN_RewindEnabled" => Bool(x.rewind.enabled),
         "BLN_RewindCountInfinite" => Bool(x.rewind.infinite),
         "BLN_WingsuitEnabled" => Bool(s.wingsuit.enabled),
+        "BLN_HeliInteractionAllowed" => Bool(s.heli_interaction_allowed),
+        "BLN_GroundRayQueryEnabled" => Bool(s.ground_ray_query_enabled),
+        "BLN_ForceSpatialDataOutOfBoundsCorrectionOff" => Bool(s.boundary.correction_off),
         "BLN_EnableAirborneAutoUprighting" => Bool(s.airborne_auto_upright),
+        "FLT_BigHeadScale" => Float(s.big_head.head),
+        "FLT_BigHandsScale" => Float(s.big_head.hands),
         "FLT_HeadLampBatteryLevel" => Float(s.survival.head_lamp_battery),
+        "FLT_PulseGogglesBatteryLevel" => Float(s.survival.pulse_goggles_battery),
         "FLT_VignetteHealth" => Float(s.survival.vignette_health),
         "FLT_VignetteTemperature" => Float(s.survival.vignette_temperature),
         "BLN_IsBoosting" => Bool(s.boost.is_boosting),
@@ -421,9 +497,7 @@ fn player_value(x: &SessionWorld, name: &str) -> Option<GsValue> {
         "BLN_ImpactThisFrame" => Bool(s.impact.impact_this_frame),
         "FLT_SurfaceWeightMetal" => Float(s.weights[9]),
         "FLT_SurfaceWeightSnowCoverage" => Float(s.weights[crate::surface::SNOW_COVERAGE]),
-        "BLN_HideGoggles" | "BLN_InsideHeli" => Bool(
-            intro.is_some_and(|i| i.signals().iter().any(|n| n == name)) || x.nis.value("Player1", name) == Some(true),
-        ),
+        "BLN_HideGoggles" | "BLN_InsideHeli" => Bool(x.nis.player_bool(intro, name)),
         "BLN_ForceDescentInAir" => Bool(x.event.setup.force_descent_in_air),
         "BLN_ForceCaptureScoring" => Bool(s.score.force_capture),
         "BLN_ForceResetScoring" => Bool(s.score.overrides.force_reset),
@@ -441,6 +515,9 @@ fn player_value(x: &SessionWorld, name: &str) -> Option<GsValue> {
 }
 
 fn camera_value(x: &SessionWorld, name: &str) -> Option<GsValue> {
+    if let Some(v) = x.camera.read(name) {
+        return Some(v);
+    }
     let intro = x.s.start.as_ref().and_then(|l| l.intro.as_ref());
     match name {
         // TODO(guess): the camera's flow is the rider's node's (one `IntroState` per binding, 0x82CDE0E0); settle: the camera actor's own transitions (its windows on its own sequence time).
@@ -476,6 +553,9 @@ impl ObjectiveWorld for SessionWorld<'_> {
     }
     fn ui_flag(&mut self, id: u16) -> Option<bool> {
         self.ui_flags.get(&id).copied().or((id == UI_HUD_READY).then_some(true))
+    }
+    fn free_ride(&mut self) -> Option<bool> {
+        Some(self.event.setup.free_ride)
     }
     fn drop_message(&mut self) -> Option<DropMessage> {
         Some(self.event.setup.message.clone())
@@ -548,12 +628,9 @@ impl ObjectiveWorld for SessionWorld<'_> {
                     self.heli.generation += 1;
                 }
             }
-            Effect::PostFxStart { name, start, end } => {
-                self.postfx.insert(name.text.to_string(), (*start, *end));
-            }
-            Effect::PostFxStop { name, .. } => {
-                self.postfx.remove(&*name.text);
-            }
+            Effect::PostFxStart { name, start, end } => self.postfx.start(&name.text, *start, *end),
+            Effect::PostFxStop { name, blend } => self.postfx.stop(&name.text, *blend),
+            Effect::AudioSetPresentationType(t) => *self.presentation = *t,
             Effect::SetStatsWriteable(b) => self.stats.writeable = *b,
             Effect::AwardTrackBonus { bonus, .. } => self.stats.award(&bonus.text, 0),
             Effect::AwardBadge { badge, .. } => self.stats.award(&badge.text, 2),
@@ -583,12 +660,20 @@ impl ObjectiveWorld for SessionWorld<'_> {
 
 impl SessionWorld<'_> {
     pub(crate) fn write(&mut self, entity: &Name, id: u16, value: GsValue) {
+        if entity.is("TheCamera") && self.camera.write(game_state_name(id), value) {
+            if matches!(game_state_name(id), "INT_CameraType" | "FLT_CameraAvalancheIntensityPreset") {
+                self.overlay.insert((entity.hash, id), value);
+            }
+            return;
+        }
         match (entity.is("Player1"), game_state_name(id), value) {
-            (true, "BLN_RewindCountInfinite", GsValue::Bool(b)) => self.rewind.infinite = b,
+            (true, "BLN_RewindCountInfinite", GsValue::Bool(b)) => self.rewind.write_infinite(b),
             (true, "BLN_RewindEnabled", GsValue::Bool(b)) => self.rewind.enabled = b,
             (true, "BLN_WingsuitEnabled", GsValue::Bool(b)) => self.s.wingsuit.enabled = b,
             (true, "BLN_EnableAirborneAutoUprighting", GsValue::Bool(b)) => self.s.airborne_auto_upright = b,
             (true, "BLN_ForceDescentInAir", GsValue::Bool(b)) => self.event.setup.force_descent_in_air = b,
+            (true, "FLT_BigHeadScale", GsValue::Float(v)) => self.s.big_head.head = v,
+            (true, "FLT_BigHandsScale", GsValue::Float(v)) => self.s.big_head.hands = v,
             (true, "BLN_ForceCaptureScoring", GsValue::Bool(b)) => self.s.score.force_capture = b,
             (true, "BLN_ForceResetScoring", GsValue::Bool(b)) => self.s.score.overrides.force_reset = b,
             (true, "BLN_ForceAwesomeOn", GsValue::Bool(b)) => self.s.score.overrides.force_awesome_on = b,
@@ -609,6 +694,10 @@ impl SessionWorld<'_> {
             }
             (false, "BLN_HeliReverseCamLevel", GsValue::Bool(b)) if entity.is("DropHeli") => self.heli.reverse_cam = b,
             (true, "BLN_HeliInteractionAllowed", GsValue::Bool(b)) => self.s.heli_interaction_allowed = b,
+            (true, "BLN_GroundRayQueryEnabled", GsValue::Bool(b)) => self.s.ground_ray_query_enabled = b,
+            (true, "BLN_ForceSpatialDataOutOfBoundsCorrectionOff", GsValue::Bool(b)) => {
+                self.s.boundary.correction_off = b
+            }
             (true, "BLN_AllowRaceEnd", GsValue::Bool(b)) => self.s.allow_race_end = b,
             (true, "BLN_InterceptPositionValid", GsValue::Bool(b)) if self.intercept.is_some() => {
                 self.intercept.as_deref_mut().into_iter().for_each(|i| i.valid = b)

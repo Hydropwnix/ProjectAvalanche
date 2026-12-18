@@ -1,5 +1,6 @@
 use super::interp::Frame;
 use super::object::{Func, FuncCode, Kind, NativeFn, ObjId, Object, Property, ScopeKind, flags};
+use super::sandbox::Left;
 use super::value::{Str, Value, number_to_string, primitive_to_bool, primitive_to_number};
 use super::{Ctx, Fault};
 

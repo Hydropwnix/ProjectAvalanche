@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod clouds;
 pub mod levels;
 pub mod look;
@@ -15,8 +16,12 @@ pub use drop_panels::*;
 pub use scene_link::*;
 pub use select::*;
 
+#[cfg(test)]
+pub(crate) use select::tests::event as event_record;
+
 use ssx_assets::career::DropType;
 use ssx_assets::career::profile::DropState;
+use ssx_assets::career::profile::globe_memory::GlobeLevel;
 use ssx_formats::attrib::fnv1;
 
 use super::{FeEnv, FrontEnd, Launch, MovieRequest, screens};
@@ -170,41 +175,72 @@ pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
     }
 }
 
-// TODO(guess): a port choice — each globe mode (Explore, World Tour, Freeride, Global Events) opens on the range, peak
-// and drop last looked at in it, kept in the profile's attributes (`PGR0`..`PGD3`: port, globe, range / peak / drop,
-// mode) so they last across restarts; not while the World Tour leads the way (its progression or the new game's
-// guide); settle: none (the disc opens on its own pick each time).
-fn memory_key(level: u32, mode: i64) -> Option<u32> {
-    let mode = u8::try_from(mode).ok().filter(|m| *m <= 3)?;
-    let what = *b"RPD".get(level as usize)?;
-    Some(u32::from_be_bytes([b'P', b'G', what, b'0' + mode]))
-}
-
 fn guided(fe: &FrontEnd) -> bool {
     fe.progression.running() || fe.profile.new_game_active()
 }
 
+// PORT(choice): with the Menu Settings' switch `globe_memory` on (PR #67) each globe mode (Explore 0, World Tour 1,
+// Freeride 2, Global Events 3) keeps the range, peak and drop last focused in it — the stick's picks, a provider's
+// selection, the child focus's picks (0x8238E5E0) — and the next child focus of that level gives it back before the
+// World Tour's campaign memory (0x82580820) and the open drops, while it is still one to focus there: a range of the
+// career the mode's range word opens, a peak of the parent range, an open drop of the parent peak, shown in the World
+// Tour; else the console's pick. Not while the progression or the new game's guide leads. Kept per profile in the
+// port's state beside the save (`ava:ui/globe_memory`), never in the console save. The console focuses its own pick
+// each time.
+fn memory_on(switch: bool, guided: bool) -> bool {
+    switch && !guided
+}
+
 pub(super) fn remember(fe: &mut FrontEnd, level: u32, node: u32) {
-    if node == 0 || guided(fe) {
+    if node == 0 || !memory_on(fe.qol.globe_memory, guided(fe)) {
         return;
     }
-    if let Some(key) = memory_key(level, fe.game_mode) {
-        fe.profile.attribs.insert(key, i64::from(node as i32));
+    let Some(level) = GlobeLevel::of_child(level) else { return };
+    if let Err(why) = fe.profile.remember_globe(fe.game_mode, level, node) {
+        fe.note(format!("globe memory: {why}"));
     }
 }
 
 fn remembered(fe: &FrontEnd, level: u32, parent: u32) -> Option<u32> {
-    use scene::GlobeFlow;
-    if guided(fe) {
+    if !memory_on(fe.qol.globe_memory, guided(fe)) {
         return None;
     }
-    let last = *fe.profile.attribs.get(&memory_key(level, fe.game_mode)?)? as u32;
-    let flow = scene_link::Flow(fe);
-    let ok = flow.shown(last)
+    let last = fe.profile.globe_memory(fe.game_mode, GlobeLevel::of_child(level)?);
+    memory_pick(&FeNodes(fe), level, parent, last)
+}
+
+trait MemoryNodes {
+    fn shown(&self, key: u32) -> bool;
+    fn open_range(&self, key: u32) -> bool;
+    fn peak_range(&self, key: u32) -> Option<u32>;
+    fn open_drops(&self, peak: u32) -> Vec<u32>;
+}
+
+struct FeNodes<'a>(&'a FrontEnd);
+
+impl MemoryNodes for FeNodes<'_> {
+    fn shown(&self, key: u32) -> bool {
+        node_shown(self.0, key)
+    }
+    fn open_range(&self, key: u32) -> bool {
+        self.0.career.range(key).is_some() && range_valid(self.0, key)
+    }
+    fn peak_range(&self, key: u32) -> Option<u32> {
+        self.0.career.peak(key).map(|p| p.range)
+    }
+    fn open_drops(&self, peak: u32) -> Vec<u32> {
+        open_drops(self.0, 2, peak)
+    }
+}
+
+fn memory_pick(n: &impl MemoryNodes, level: u32, parent: u32, last: Option<u32>) -> Option<u32> {
+    let last = last?;
+    let ok = n.shown(last)
         && match level {
-            0 => fe.career.range(last).is_some() && scene_link::range_valid(fe, last),
-            1 => fe.career.peak(last).is_some_and(|p| p.range == parent),
-            _ => open_drops(fe, 2, parent).contains(&last),
+            0 => n.open_range(last),
+            1 => n.peak_range(last) == Some(parent),
+            2 => n.open_drops(parent).contains(&last),
+            _ => false,
         };
     ok.then_some(last)
 }
@@ -232,7 +268,7 @@ pub fn provider_update(fe: &mut FrontEnd, env: &mut FeEnv) {
     if fe.game_mode == 2 || !arrived(fe, env) {
         return;
     }
-    let entries = fe.globe_scene.as_ref().map(|s| s.entries(STAGE, STAGE.0 / STAGE.1)).unwrap_or_default();
+    let entries = entries(fe);
     fe.globe.provider_selectable = false;
     let Some(e) = entries.iter().find(|e| e.selected) else { return };
     let selectable = e.selectable
@@ -247,12 +283,13 @@ pub fn provider_update(fe: &mut FrontEnd, env: &mut FeEnv) {
     if !changed {
         return;
     }
-    if let Some(level) = match e.kind {
+    let level = match e.kind {
         1 => Some(0),
         2 => Some(1),
         3 => Some(2),
         _ => None,
-    } {
+    };
+    if let Some(level) = level {
         remember(fe, level, e.key);
     }
     fe.globe.provider_is_drop = e.kind == 3;
@@ -263,19 +300,22 @@ pub fn provider_update(fe: &mut FrontEnd, env: &mut FeEnv) {
     write_panels(fe, env);
 }
 
+pub fn mode_name_key(game_mode: i64) -> Option<&'static str> {
+    match game_mode {
+        1 => Some("TXT_M_GLOBE_CAMPAIGN"),
+        2 => Some("TXT_M_GLOBE_FREERIDE"),
+        3 => Some("TXT_M_GLOBAL_EVENTS"),
+        0 => Some("TXT_M_GLOBE_EXPLORE"),
+        _ => None,
+    }
+}
+
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv, _view_model: &str) {
-    if fe.screen != screens::id::MAIN_MENU {
-        let key = match fe.game_mode {
-            1 => Some("TXT_M_GLOBE_CAMPAIGN"),
-            2 => Some("TXT_M_GLOBE_FREERIDE"),
-            3 => Some("TXT_M_GLOBAL_EVENTS"),
-            0 => Some("TXT_M_GLOBE_EXPLORE"),
-            _ => None,
-        };
-        if let Some(key) = key {
-            let t = env.loc.text(key);
-            env.values.set_str(0x32, t);
-        }
+    if fe.screen != screens::id::MAIN_MENU
+        && let Some(key) = mode_name_key(fe.game_mode)
+    {
+        let t = env.loc.text(key);
+        env.values.set_str(0x32, t);
     }
     fe.globe.input = true;
     fe.publish.extend(["dp_globe_data".into(), "dp_drop_overlay_data".into(), "dp_drop_metadata".into()]);
@@ -288,3 +328,60 @@ pub fn activate_modes(fe: &mut FrontEnd, env: &mut FeEnv, _view_model: &str) {
 
 pub const DROP_INDICATOR_X: u16 = 0xB5;
 pub const DROP_INDICATOR_Y: u16 = 0xB6;
+
+#[cfg(test)]
+mod memory_tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Nodes {
+        ranges: BTreeMap<u32, bool>,
+        peaks: BTreeMap<u32, u32>,
+        drops: BTreeMap<u32, Vec<u32>>,
+        hidden: Vec<u32>,
+    }
+
+    impl MemoryNodes for Nodes {
+        fn shown(&self, key: u32) -> bool {
+            !self.hidden.contains(&key)
+        }
+        fn open_range(&self, key: u32) -> bool {
+            self.ranges.get(&key).copied().unwrap_or(false)
+        }
+        fn peak_range(&self, key: u32) -> Option<u32> {
+            self.peaks.get(&key).copied()
+        }
+        fn open_drops(&self, peak: u32) -> Vec<u32> {
+            self.drops.get(&peak).cloned().unwrap_or_default()
+        }
+    }
+
+    #[test]
+    fn a_remembered_node_is_given_back_only_while_it_is_still_there() {
+        let n = Nodes {
+            ranges: [(1, true), (2, false)].into(),
+            peaks: [(10, 1), (20, 2)].into(),
+            drops: [(10, vec![100, 101])].into(),
+            hidden: vec![101],
+        };
+        assert_eq!(memory_pick(&n, 0, 0, Some(1)), Some(1), "an open range");
+        assert_eq!(memory_pick(&n, 0, 0, Some(2)), None, "a range the mode's word does not open");
+        assert_eq!(memory_pick(&n, 0, 0, Some(3)), None, "a range that is gone");
+        assert_eq!(memory_pick(&n, 1, 1, Some(10)), Some(10), "a peak of the range");
+        assert_eq!(memory_pick(&n, 1, 1, Some(20)), None, "a peak of another range");
+        assert_eq!(memory_pick(&n, 2, 10, Some(100)), Some(100), "an open drop of the peak");
+        assert_eq!(memory_pick(&n, 2, 10, Some(102)), None, "a drop that no longer exists: the console's pick");
+        assert_eq!(memory_pick(&n, 2, 20, Some(100)), None, "a drop of another peak");
+        assert_eq!(memory_pick(&n, 2, 10, Some(101)), None, "a drop the globe does not show");
+        assert_eq!(memory_pick(&n, 2, 10, None), None, "no memory");
+        assert_eq!(memory_pick(&n, 3, 10, Some(100)), None, "no such level");
+    }
+
+    #[test]
+    fn the_globe_memory_is_off_unless_the_switch_is_on_and_the_globe_not_led() {
+        assert!(!memory_on(false, false) && !memory_on(false, true) && !memory_on(true, true));
+        assert!(memory_on(true, false));
+    }
+}

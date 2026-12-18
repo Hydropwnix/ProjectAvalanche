@@ -56,6 +56,7 @@ impl Player {
             blend: BlendMode::Normal,
             filter: None,
             visible: true,
+            advance_hidden: false,
             cache_as_bitmap: false,
             placed_frame: None,
             transformed_by_script: false,
@@ -73,6 +74,7 @@ impl Player {
             owner: lib.origin(movie).map(|_| movie).or(self.making_for),
         };
         let id = self.alloc(inst);
+        self.roots.assign(id, movie, false);
         self.levels.insert(level, id);
         self.run_frame(lib, id, 1);
         id
@@ -116,12 +118,7 @@ impl Player {
         if inst.created_tick == self.tick {
             return;
         }
-        // A hidden sprite is dropped from the play list (`Sprite::SetVisible` 0x8268CEA0 clears its bit 0x80000
-        // through 0x8268C000; `GFxMovieImpl::AdvanceFrame` 0x82644CF8 only calls the advance slot +0xFC on the
-        // clips in it), so its own timeline and enter-frame events stop. Its children keep their own flags and are
-        // listed on their own (`frontend.md` §10.2); hiding this sprite copied its flag to them through 0x8268C160
-        // unless they set `_visible` again.
-        let frozen = self.no_invisible_advance && !inst.visible;
+        let frozen = inst.advance_hidden;
         let Some(s) = inst.sprite() else { return };
         let (count, cur, playing) = (s.timeline.frame_count(), s.current_frame, s.playing);
         if inst.scripted && self.script_events && !frozen {
@@ -360,6 +357,12 @@ impl Player {
 
     pub fn goto(&mut self, lib: &Library, id: InstanceId, frame: u16) {
         self.run_goto(lib, id, frame);
+    }
+
+    pub fn playing_label(&self, id: InstanceId) -> Option<&str> {
+        let s = self.get(id).and_then(Instance::sprite)?;
+        let n = usize::from(s.current_frame).min(s.timeline.frames.len());
+        s.timeline.frames[..n].iter().rev().find_map(|f| f.labels.first()).map(String::as_str)
     }
 
     pub fn label_frame(&self, id: InstanceId, label: &str) -> Option<u16> {

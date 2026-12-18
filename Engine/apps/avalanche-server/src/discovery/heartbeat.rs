@@ -10,7 +10,7 @@ use hyper::Request;
 use hyper::header::{CONTENT_TYPE, HOST, RETRY_AFTER, USER_AGENT};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
-use ssx_net_proto::BUILD_ID;
+use ssx_net_proto::build_id;
 use ssx_net_proto::keys::ServerSecret;
 use ssx_net_proto::master::{
     HEARTBEAT_VERSION, Heartbeat, HeartbeatAnswer, MASTER_CHALLENGE_SIZE, MAX_ANSWER_BODY, MasterChallenge, MasterUrl,
@@ -24,8 +24,8 @@ use super::Stats;
 use crate::bridge::Shared;
 use crate::http::HttpState;
 
-// TODO(guess): 2 s for the lookup, 3 s to connect, 5 s for the handshake, 5 s for a challenge, 20 s for a heartbeat;
-// settle: heartbeats to real masters over real links.
+// PORT(choice): 2 s for the lookup, 3 s to connect, 5 s for the handshake, 5 s for a challenge, 20 s for a heartbeat;
+// tuning: heartbeats to real masters over real links; the original has no dedicated server.
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -152,7 +152,7 @@ async fn request(
         .method(if post.is_some() { "POST" } else { "GET" })
         .uri(path)
         .header(HOST, url.authority())
-        .header(USER_AGENT, BUILD_ID);
+        .header(USER_AGENT, build_id());
     let req = match post {
         Some(body) => builder.header(CONTENT_TYPE, "application/octet-stream").body(Full::new(Bytes::from(body))),
         None => builder.body(Full::new(Bytes::new())),
@@ -204,6 +204,7 @@ impl Beat {
             contact: self.contact.clone(),
             leaving,
             resources: info.resources,
+            title_update: info.title_update,
         }
     }
 

@@ -1,6 +1,5 @@
 use crate::sfx::SfxEngine;
 use crate::sfx_aems::CsisHandle;
-use crate::sfx_game::tuning;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AvalancheMsg {
@@ -44,32 +43,36 @@ pub struct AvalancheSounds {
 
 pub fn ui_drop_warning(big_root: &std::path::Path, ui_drop: u32) -> anyhow::Result<i32> {
     use anyhow::Context as _;
-    use ssx_formats::attrib::{Schema, Value, Vault, collection};
-    let dir = big_root.join("bootcache/data/xenon/attribdb");
-    let read = |stem: &str| -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
-        Ok((std::fs::read(dir.join(format!("{stem}.vlt")))?, std::fs::read(dir.join(format!("{stem}.bin")))?))
-    };
-    let (sv, sb) = read("attribdb_schema")?;
-    let schema = Schema::from_vault(&Vault::parse(&sv, &sb)?).context("reading the schema")?;
-    let (v, b) = read("attribdb")?;
-    let vault = Vault::parse(&v, &b)?;
-    let cols = collection::collections(&vault)?;
-    let mut decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-    crate::content::data::events::route_ui_drops(big_root, &cols, &mut decoded);
-    let index = collection::index(&cols);
+    use ssx_formats::attrib::collection;
+    let (cols, decoded, index) = crate::content::data::events::read_attribdb(big_root)?;
     let class = crate::vault_db::fnv1("ui_drop");
-    let i = *index.get(&(class, ui_drop)).with_context(|| format!("no ui_drop {ui_drop:#010x}"))?;
-    let w = collection::with_inherited(&cols, &decoded, &index, i)?
-        .into_iter()
-        .find_map(|(_, f)| match crate::vault_db::single(&f.data) {
-            Some(Value::Raw { bytes, .. }) if f.key == 0x9A4C_11BE && bytes.len() == 4 => {
-                Some(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-            }
-            Some(Value::Int32(v)) if f.key == 0x9A4C_11BE => Some(*v),
-            _ => None,
-        })
-        .unwrap_or(0);
+    let w = match index.get(&(class, ui_drop)) {
+        Some(&i) => collection::with_inherited(&cols, &decoded, &index, i)?
+            .into_iter()
+            .find_map(|(_, f)| warning(&f.data, f.key))
+            .unwrap_or(0),
+        None => crate::vault_db::with_all_db(big_root, |db| {
+            let w = db
+                .fields(class, ui_drop)
+                .with_context(|| format!("no ui_drop {ui_drop:#010x}"))?
+                .into_iter()
+                .find_map(|f| warning(&f.data, f.key))
+                .unwrap_or(0);
+            Ok(w)
+        })?,
+    };
     Ok(if (1..=3).contains(&w) { w } else { 0 })
+}
+
+fn warning(data: &ssx_formats::attrib::FieldData, key: u32) -> Option<i32> {
+    use ssx_formats::attrib::Value;
+    match crate::vault_db::single(data) {
+        Some(Value::Raw { bytes, .. }) if key == 0x9A4C_11BE && bytes.len() == 4 => {
+            Some(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        }
+        Some(Value::Int32(v)) if key == 0x9A4C_11BE => Some(*v),
+        _ => None,
+    }
 }
 
 fn percent(x: f32, norm: f32) -> i32 {
@@ -91,9 +94,10 @@ impl AvalancheSounds {
         if self.position == [0.0; 3] || m.position != [0.0; 3] {
             self.position = m.position;
         }
-        self.size = percent(m.mass, tuning::AVALANCHE_MASS);
+        let (full_mass, full_speed) = sfx.tuning.avalanche();
+        self.size = percent(m.mass, full_mass);
         sfx.set_global("Avalanche_Size", self.size);
-        self.speed = percent(m.speed, tuning::AVALANCHE_SPEED);
+        self.speed = percent(m.speed, full_speed);
         sfx.set_global("Avalanche_Speed", self.speed);
         let q = m.orientation;
         self.orientation = q;
@@ -113,20 +117,13 @@ impl AvalancheSounds {
         }
     }
 
-    pub fn emitters3d(&self) -> [crate::sfx_dsp::sound3d::Emitter; 5] {
+    pub fn emitters3d(&self, table: &crate::sfx_dsp::sound3d::EmitterTable) -> [crate::sfx_dsp::sound3d::Emitter; 5] {
         let e = &self.emitters;
-        let buses = [
-            "Avalanche_Center_BUS",
-            "Avalanche_Front_Left_BUS",
-            "Avalanche_Front_Right_BUS",
-            "Avalanche_Rear_Left_BUS",
-            "Avalanche_Rear_Right_BUS",
-        ];
         let pos = [e.center, e.corners[0], e.corners[1], e.corners[2], e.corners[3]];
         let q = self.orientation;
         std::array::from_fn(|i| crate::sfx_dsp::sound3d::Emitter {
-            bus: buses[i],
-            settings: crate::sfx_dsp::sound3d::AVALANCHE,
+            bus: crate::sfx_dsp::sound3d::AVALANCHE_BUSES[i],
+            settings: table.avalanche[i],
             base: pos[i],
             rotation: q,
             velocity: e.velocity,
@@ -155,8 +152,8 @@ mod tests {
         assert!((x[0]).abs() < 1e-6 && (x[2] + 2.0).abs() < 1e-6);
         let z = rotate(q, [0.0, 0.0, 3.0]);
         assert!((z[0] - 3.0).abs() < 1e-6 && z[2].abs() < 1e-6);
-        assert_eq!(percent(80.0, tuning::AVALANCHE_MASS), 50);
-        assert_eq!(percent(500.0, tuning::AVALANCHE_MASS), 100);
-        assert_eq!(percent(0.5, tuning::AVALANCHE_SPEED), 25);
+        assert_eq!(percent(80.0, 160.0), 50);
+        assert_eq!(percent(500.0, 160.0), 100);
+        assert_eq!(percent(0.5, 2.0), 25);
     }
 }

@@ -14,12 +14,29 @@ pub const RATE: f32 = 48_000.0;
 const W_MIN: f64 = 0.003_141_592_955_216_765_4;
 const W_MAX: f64 = 3.138_451_099_395_752;
 
+// PORT(choice): positions wrapped by comparing instead of dividing (the same index for every x: the same samples) in the
+// per-sample loops of the delay lines (Delay, Chorus / Vibrato, ReverbModel1's combs, Pan3D's line), where a 64-bit
+// division costs tens of cycles on some CPUs; the console's kernels index their lines with their own PowerPC
+// arithmetic, which the samples do not depend on.
+#[inline(always)]
+pub(crate) fn wrap(x: usize, n: usize) -> usize {
+    if x < n {
+        x
+    } else if x - n < n {
+        x - n
+    } else {
+        x % n
+    }
+}
+
 #[inline(always)]
 pub fn madd(fused: bool, a: f32, b: f32, c: f32) -> f32 {
     if fused { a.mul_add(b, c) } else { a * b + c }
 }
 
-// TODO(guess): a port approximation on CPUs without FMA only — two roundings where the console has one: at most 2 of the 16-bit steps in 0.02–1.9 % of the reference rides' samples (0.02 % of a ride's, 1.9 % of `fe_audio`'s front-end walk; `SSX_SFX_FMA=off` forces this path); settle: nothing to decode (a soft-float `fmaf` is exact and far too slow).
+// PORT(choice): on CPUs without FMA only — two roundings where the console has one: at most 2 of the 16-bit steps in
+// 0.02–1.9 % of the reference rides' samples (0.02 % of a ride's, 1.9 % of `fe_audio`'s front-end walk;
+// `SSX_SFX_FMA=off` forces this path); nothing to decode (a soft-float `fmaf` is exact and far too slow).
 #[inline(always)]
 pub fn fused<R>(kernel: impl FnOnce(bool) -> R) -> R {
     #[cfg(target_arch = "x86_64")]
@@ -248,6 +265,15 @@ pub fn apply_gain(buf: &mut [f32], old: f32, new: f32) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wrap_is_the_remainder() {
+        for n in [1usize, 2, 3, 7, 256, 1_000] {
+            for x in (0..5 * n).chain([usize::MAX - 1, usize::MAX]) {
+                assert_eq!(wrap(x, n), x % n, "{x} mod {n}");
+            }
+        }
+    }
+
     fn rbj(kind: &str, w: f64, gain: f64, q: f64) -> [f64; 5] {
         let (s, c) = (w.sin(), w.cos());
         let a = gain.sqrt();
@@ -366,14 +392,14 @@ mod tests {
         let mut last = 0.0;
         for _ in 0..200 {
             let mut buf = vec![vec![level; BLOCK]];
-            c.process(-12.0, 4.0, &setup, &mut buf, None);
+            c.process(-12.0, 4.0, &setup, &mut buf, None, None);
             last = buf[0][BLOCK - 1];
         }
         let thr = 10f32.powf(-12.0 / 20.0);
         let want = level * (level / thr).powf(1.0 / 4.0 - 1.0);
         assert!((last - want).abs() < 2e-3, "{last} vs {want}");
         let mut quiet = vec![vec![0.1f32; BLOCK]];
-        c.process(20.0, 4.0, &setup, &mut quiet, None);
+        c.process(20.0, 4.0, &setup, &mut quiet, None, None);
         assert_eq!(quiet[0][0], 0.1);
     }
 

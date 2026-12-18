@@ -74,9 +74,17 @@ impl Picture {
 
     pub fn read_png(path: &Path) -> Result<Self> {
         let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let mut decoder = png::Decoder::new(BufReader::new(file));
+        Self::decode_png(BufReader::new(file), &path.display().to_string())
+    }
+
+    pub fn from_png(bytes: &[u8], what: &str) -> Result<Self> {
+        Self::decode_png(std::io::Cursor::new(bytes), what)
+    }
+
+    fn decode_png(from: impl std::io::BufRead + std::io::Seek, what: &str) -> Result<Self> {
+        let mut decoder = png::Decoder::new(from);
         decoder.set_transformations(png::Transformations::normalize_to_color8());
-        let mut reader = decoder.read_info().with_context(|| format!("{} is not a PNG", path.display()))?;
+        let mut reader = decoder.read_info().with_context(|| format!("{what} is not a PNG"))?;
         let mut buf = vec![0; reader.output_buffer_size().context("PNG too large")?];
         let info = reader.next_frame(&mut buf)?;
         let data = &buf[..info.buffer_size()];
@@ -87,7 +95,7 @@ impl Picture {
             png::ColorType::GrayscaleAlpha => {
                 data.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect()
             }
-            png::ColorType::Indexed => bail!("{}: palette not expanded", path.display()),
+            png::ColorType::Indexed => bail!("{what}: palette not expanded"),
         };
         Self::new(info.width as usize, info.height as usize, rgba)
     }
@@ -95,15 +103,25 @@ impl Picture {
     pub fn write_png(&self, path: &Path) -> Result<()> {
         ssx_files::replace_with(path, &ssx_files::Options::new(), |file| -> Result<()> {
             let mut out = BufWriter::new(file);
-            let mut encoder = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder.set_compression(png::Compression::Fast);
-            let mut writer = encoder.write_header()?;
-            writer.write_image_data(&self.rgba)?;
-            writer.finish()?;
+            self.encode_png(&mut out)?;
             std::io::Write::flush(&mut out).with_context(|| format!("writing {}", path.display()))
         })
+    }
+
+    pub fn png(&self) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.encode_png(&mut out)?;
+        Ok(out)
+    }
+
+    fn encode_png(&self, out: impl std::io::Write) -> Result<()> {
+        let mut encoder = png::Encoder::new(out, self.width as u32, self.height as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&self.rgba)?;
+        Ok(writer.finish()?)
     }
 
     pub fn to_egui(&self) -> ColorImage {

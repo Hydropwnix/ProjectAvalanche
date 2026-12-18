@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::path::Path;
+use std::time::SystemTime;
 
 use crate::error::{Error, at};
 use crate::sys::{self, FileId};
@@ -19,4 +20,8 @@ impl Identity {
 
 pub fn open_plain(path: &Path) -> Result<Option<File>, Error> {
     at(|| path.to_path_buf(), sys::open_regular(path))
+}
+
+pub fn set_modified_plain(path: &Path, time: SystemTime) -> Result<bool, Error> {
+    at(|| path.to_path_buf(), sys::set_modified_regular(path, time))
 }

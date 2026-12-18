@@ -7,6 +7,7 @@ pub struct DropInfo {
     pub required: Vec<i64>,
     pub weights: Vec<i64>,
     pub forced: Vec<u32>,
+    pub campaign: bool,
     pub rider_forced: bool,
 }
 
@@ -15,7 +16,8 @@ impl DropInfo {
         use ssx_assets::career::world_tour::{CHAPTERS, chapter_drops};
         let e = db.event(drop)?;
         let mut rider_forced = false;
-        if e.drop_type == ssx_assets::career::DropType::Campaign {
+        let campaign = e.drop_type == ssx_assets::career::DropType::Campaign;
+        if campaign {
             for c in 1..=CHAPTERS {
                 let list = chapter_drops(c);
                 if list.iter().any(|n| fnv1(n.as_bytes()) == drop) {
@@ -30,6 +32,7 @@ impl DropInfo {
             required: e.required.clone(),
             weights: e.unk_b683b553.clone(),
             forced: e.forced.clone(),
+            campaign,
             rider_forced,
         })
     }
@@ -96,7 +99,7 @@ impl Inventory {
 
     pub fn sort_value(&self, db: &CareerDb, profile: &Profile, drop: Option<&DropInfo>, rec: &Record) -> i64 {
         if rec.kind == 0 || rec.kind == 4 || rec.kind == RIDER {
-            return self.record_score(rec).clamp(0, 100);
+            return self.record_score(db, rec).clamp(0, 100);
         }
         let mut relevant: Vec<i64> = Vec::new();
         if let Some(d) = drop {
@@ -141,7 +144,10 @@ impl Inventory {
         }
     }
 
-    pub fn record_score(&self, rec: &Record) -> i64 {
+    pub fn record_score(&self, db: &CareerDb, rec: &Record) -> i64 {
+        if rec.kind == RIDER {
+            return db.riders.iter().find(|r| r.key == rec.key).map_or(0, |r| r.score).clamp(0, 100);
+        }
         let item =
             StoreItem { kind: rec.kind, level: rec.level, rarity: rec.rarity, stats: rec.stats, ..Default::default() };
         ssx_assets::career::store::score(&self.data, &item)

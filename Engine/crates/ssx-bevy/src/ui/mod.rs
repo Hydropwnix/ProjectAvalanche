@@ -6,10 +6,12 @@ pub mod movie;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use ssx_assets::port_options::UiAntiAliasing;
 use ssx_ui::display::{BlendMode, Player};
 use ssx_ui::geom::Mat2d;
 use ssx_ui::glyph::GlyphAtlas;
@@ -17,6 +19,8 @@ use ssx_ui::image::ImageData;
 use ssx_ui::library::{ImageId, Library};
 use ssx_ui::render::{Command, DrawItem, RenderList, Renderer, ScaleMode};
 use ssx_ui::shape::{GradientKind, GradientPaint, Paint};
+
+use crate::frame_task::FrameTask;
 
 pub const GRADIENT_ROWS: usize = 256;
 pub const DRAW_FLOATS: usize = 32;
@@ -28,8 +32,11 @@ pub struct UiPassSystems;
 #[extract_app(RenderApp)]
 pub struct UiCamera;
 
-#[derive(Resource)]
-pub struct UiScene {
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct UiEdges(pub UiAntiAliasing);
+
+pub struct UiSceneState {
     pub lib: Library,
     pub player: Player,
     pub vm: Option<ssx_ui::avm1::Vm>,
@@ -42,11 +49,12 @@ pub struct UiScene {
     pub last_cpu: std::time::Duration,
     glyph_atlas: Option<Arc<GlyphAtlas>>,
     opaque: ssx_ui::render::cover::OpaqueBitmaps,
+    stack: u64,
 }
 
-impl UiScene {
+impl UiSceneState {
     pub fn new(lib: Library, player: Player) -> Self {
-        UiScene {
+        UiSceneState {
             lib,
             player,
             vm: None,
@@ -59,8 +67,45 @@ impl UiScene {
             last_cpu: std::time::Duration::ZERO,
             glyph_atlas: None,
             opaque: Default::default(),
+            stack: 0,
         }
     }
+
+    pub fn new_stack(&mut self, lib: Library) {
+        self.lib = lib;
+        let generation = self.renderer.glyphs.atlas.generation + 1;
+        let no_filters = self.renderer.no_filters;
+        self.renderer = Renderer::new();
+        self.renderer.glyphs.atlas.generation = generation;
+        self.renderer.no_filters = no_filters;
+        self.glyph_atlas = None;
+        self.opaque = Default::default();
+        self.stack += 1;
+    }
+}
+
+#[derive(Resource)]
+pub struct UiScene(FrameTask<UiSceneState, Built>);
+
+impl UiScene {
+    pub fn new(state: UiSceneState) -> Self {
+        UiScene(FrameTask::new(state))
+    }
+
+    pub fn state(&mut self) -> Option<&mut UiSceneState> {
+        self.0.settle()
+    }
+}
+
+struct Built {
+    frame: Option<UiFrame>,
+    overlay_cpu: Option<std::time::Duration>,
+}
+
+struct OverlayInput {
+    draws: Vec<ssx_ui::render::overlay::OverlayDraw>,
+    font: String,
+    images: Vec<Arc<ImageData>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -96,7 +141,15 @@ pub enum UiTexture {
     Image { image: ImageId, smooth: bool },
     Gradients,
     Glyphs,
+    View { slot: u32, smooth: bool },
 }
+
+pub const VIEW_IMAGE_BASE: usize = 1 << 20;
+pub const MAX_VIEW_SLOTS: u32 = 64;
+
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct UiViewImages(pub Vec<Option<AssetId<Image>>>);
 
 #[derive(Clone, Copy, Debug)]
 pub enum UiOp {
@@ -122,6 +175,8 @@ pub struct UiFrame {
     pub images: Arc<Vec<Arc<ImageData>>>,
     pub glyphs: Option<Arc<GlyphAtlas>>,
     pub clear: Option<[f32; 3]>,
+    pub views: Arc<Vec<(u32, UVec2)>>,
+    pub stack: u64,
 }
 
 impl UiFrame {
@@ -157,6 +212,7 @@ struct FrameBuilder<'a> {
     gradients: Vec<[u8; 4]>,
     gradient_rows: HashMap<*const GradientPaint, u32>,
     glyph_size: (u32, u32),
+    views: Vec<(u32, UVec2)>,
 }
 
 impl FrameBuilder<'_> {
@@ -197,6 +253,20 @@ impl FrameBuilder<'_> {
                 let v = (row as f32 + 0.5) / GRADIENT_ROWS as f32;
                 let inv = g.matrix.inverse().unwrap_or(Mat2d::scale(0.0, 0.0));
                 (inv, kind, [v, focal, f32::from(g.spread), 0.0], [256.0, GRADIENT_ROWS as f32], UiTexture::Gradients)
+            }
+            Paint::Bitmap { bitmap, matrix, smooth, .. }
+                if let Some(slot) = bitmap.image.checked_sub(self.lib.images().len() + VIEW_IMAGE_BASE) =>
+            {
+                match u32::try_from(slot).ok().filter(|&s| s < MAX_VIEW_SLOTS) {
+                    Some(slot) => {
+                        self.view_drawn(slot, d);
+                        let r = bitmap.rect.map(|v| v as f32);
+                        let inv = matrix.inverse().unwrap_or(Mat2d::scale(0.0, 0.0));
+                        let tex = [(r[2] - r[0]).max(1.0), (r[3] - r[1]).max(1.0)];
+                        (inv, 6.0, r, tex, UiTexture::View { slot, smooth: *smooth })
+                    }
+                    None => (Mat2d::IDENTITY, 0.0, [0.0; 4], [1.0, 1.0], UiTexture::None),
+                }
             }
             Paint::Bitmap { bitmap, matrix, repeat, smooth } => {
                 let n = self.lib.images().len();
@@ -266,6 +336,24 @@ impl FrameBuilder<'_> {
         (self.draws.len() as u32 - 1, texture)
     }
 
+    fn view_drawn(&mut self, slot: u32, d: &DrawItem) {
+        let xf = d.transform;
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for &[x, y] in &d.mesh.vertices {
+            let p = Vec2::from(xf.apply(x, y));
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+        let size = (hi - lo).max(Vec2::ZERO);
+        if !size.is_finite() {
+            return;
+        }
+        let size = UVec2::new(size.x.ceil().min(65_536.0) as u32, size.y.ceil().min(65_536.0) as u32);
+        match self.views.iter_mut().find(|(s, _)| *s == slot) {
+            Some((_, at)) => *at = at.max(size),
+            None => self.views.push((slot, size)),
+        }
+    }
+
     fn op(&mut self, d: &DrawItem, target: Vec2) -> Option<UiOp> {
         let blend = UiBlend::from_mode(d.blend)?;
         let (draw, texture) = self.draw(d, target);
@@ -286,6 +374,7 @@ pub fn flatten(lib: &Library, list: &RenderList, glyphs: Option<Arc<GlyphAtlas>>
         gradients: vec![[0; 4]; GRADIENT_ROWS * 256],
         gradient_rows: HashMap::new(),
         glyph_size: glyphs.as_ref().map_or((1, 1), |a| (a.width, a.height)),
+        views: Vec::new(),
     };
     let vp = Vec2::new(list.viewport.0 as f32, list.viewport.1 as f32);
     let mut ops = Vec::new();
@@ -311,6 +400,8 @@ pub fn flatten(lib: &Library, list: &RenderList, glyphs: Option<Arc<GlyphAtlas>>
         images: Arc::new(lib.images().iter().chain(extra).cloned().collect()),
         glyphs,
         clear: None,
+        views: Arc::new(b.views),
+        stack: 0,
     }
 }
 
@@ -318,76 +409,189 @@ pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((ExtractResourcePlugin::<UiFrame>::default(), ExtractComponentPlugin::<UiCamera>::default()))
-            .init_resource::<UiFrame>()
-            .add_systems(PostUpdate, build_frame);
+        app.add_plugins((
+            ExtractResourcePlugin::<UiFrame>::default(),
+            ExtractResourcePlugin::<UiViewImages>::default(),
+            ExtractComponentPlugin::<UiCamera>::default(),
+            ExtractResourcePlugin::<UiHookDrawn>::default(),
+            ExtractResourcePlugin::<UiEdges>::default(),
+        ))
+        .init_resource::<UiFrame>()
+        .init_resource::<UiViewImages>()
+        .init_resource::<UiHookDrawn>()
+        .add_systems(Update, follow_ui_hook)
+        .add_systems(PostUpdate, build_frame)
+        .add_systems(Last, finish_frame);
         gpu::build(app);
         fade::build(app);
     }
 }
 
-fn build_frame(
+#[derive(Resource)]
+pub struct UiHookSource {
+    pub content: Arc<ssx_assets::content::GameContent>,
+    seen: Option<u64>,
+}
+
+impl UiHookSource {
+    pub fn new(content: Arc<ssx_assets::content::GameContent>) -> Self {
+        UiHookSource { content, seen: None }
+    }
+}
+
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct UiHookDrawn(pub Option<(u64, String)>);
+
+fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHookDrawn>) {
+    use crate::render::hooks::runtime::{self, HookRequest};
+    let Some(mut source) = source else { return };
+    let generation = source.content.generation();
+    if source.seen == Some(generation) {
+        return;
+    }
+    source.seen = Some(generation);
+    let Some(h) = source.content.ui_hook() else {
+        drawn.0 = None;
+        return;
+    };
+    let text = match h.text {
+        Ok(text) => text,
+        Err(why) => {
+            warn!("ui: {}'s shader hook {} is not used ({why}); the UI's own fill draws", h.package, h.file);
+            drawn.0 = None;
+            return;
+        }
+    };
+    let sets = vec![(gpu::HOOK_ENTRY, Vec::new())];
+    let hash = runtime::request(HookRequest::own(ssx_content::shader::HookFamily::Ui, &h.file, text, sets));
+    match runtime::refusal(hash) {
+        None => info!("ui: the fills draw through the shader hook {} ({})", h.file, h.package),
+        Some(why) => warn!("ui: {}'s shader hook {} is not used (refused: {why})", h.package, h.file),
+    }
+    drawn.0 = Some((hash, "ui".to_string()));
+}
+
+const HUD_LAYOUT_FONT: &str = "DIN Mittelschrift Std";
+
+pub(crate) fn build_frame(
     time: Res<Time>,
     scene: Option<ResMut<UiScene>>,
     cameras: Query<&Camera, With<UiCamera>>,
-    mut frame: ResMut<UiFrame>,
-    overlay: Option<ResMut<UiOverlay>>,
+    overlay: Option<Res<UiOverlay>>,
+    game: Option<Res<crate::shell::game_mode::GameUiRes>>,
 ) {
     let Some(mut scene) = scene else { return };
     let Some(size) = cameras.iter().find_map(|c| c.physical_viewport_size()) else { return };
+    let mut overlay = overlay.as_deref().filter(|o| !o.draws.is_empty()).map(|o| OverlayInput {
+        draws: o.draws.clone(),
+        font: o.font.clone(),
+        images: o.images.clone(),
+    });
+    let editor = game.as_deref().map(|g| g.hud_editor_draws()).unwrap_or_default();
+    if !editor.is_empty() {
+        use ssx_ui::render::overlay::OverlayDraw;
+        let o = overlay.get_or_insert_with(|| OverlayInput {
+            draws: Vec::new(),
+            font: HUD_LAYOUT_FONT.to_string(),
+            images: Vec::new(),
+        });
+        let open = o.draws.iter().fold(0usize, |n, d| match d {
+            OverlayDraw::Clip { .. } => n + 1,
+            OverlayDraw::Unclip => n.saturating_sub(1),
+            _ => n,
+        });
+        o.draws.extend(std::iter::repeat_n(OverlayDraw::Unclip, open));
+        o.draws.extend(editor);
+    }
+    let dt = time.delta_secs_f64();
+    // PORT(choice): the build (the timelines' advance when playing, the render list, its flattening) runs as a task
+    // of Bevy's compute pool beside the frame's later systems, and `finish_frame` joins it in `Last`, before the
+    // frame's extract: the same work in the same order on the same player, so the same frame. Run in the system it
+    // held PostUpdate's first command sync and every system after it (the racers, the transforms, the visibility) for
+    // its 1.5–2 ms on every frame. Bevy's schedule and its command syncs are the port's engine; the console had
+    // neither.
+    scene.0.spawn(move |s| build(s, size, dt, overlay));
+}
+
+fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInput>) -> Built {
     let t0 = std::time::Instant::now();
-    let scene = &mut *scene;
-    if scene.playing {
-        match scene.vm.as_mut() {
-            Some(vm) => drop(vm.advance(&mut scene.lib, &mut scene.player, time.delta_secs_f64())),
-            None => drop(scene.player.tick(&scene.lib, time.delta_secs_f64())),
+    if s.playing {
+        match s.vm.as_mut() {
+            Some(vm) => drop(vm.advance(&mut s.lib, &mut s.player, dt)),
+            None => drop(s.player.tick(&s.lib, dt)),
         }
     }
-    if scene.window_hidden {
-        scene.last_cpu = t0.elapsed();
-        return;
+    if s.window_hidden {
+        s.last_cpu = t0.elapsed();
+        return Built { frame: None, overlay_cpu: None };
     }
-    let mut list = if scene.hidden {
+    let mut list = if s.hidden {
         RenderList { viewport: (size.x, size.y), ..Default::default() }
     } else {
-        let list = scene.renderer.build(&scene.lib, &scene.player, (size.x, size.y), scene.scale_mode);
-        for note in scene.renderer.take_refused() {
+        let list = s.renderer.build(&s.lib, &s.player, (size.x, size.y), s.scale_mode);
+        for note in s.renderer.take_refused() {
             warn!("ui: a shape not drawn: {note}");
         }
         list
     };
-    // TODO(guess): beside a stage that a screen covers opaquely (the title's backdrop) a wider window shows black, not
+    // PORT(choice): beside a stage that a screen covers opaquely (the title's backdrop) a wider window shows black, not
     // the 3-D layer under the screen (the globe), which the game's 16:9 picture never showed under such a screen; black
-    // is what the title's backdrop ends in at both edges (at 1920 x 1080: (0, 0, 0) to (0, 1, 2)); settle: none (the
-    // game drew nothing beside its 16:9 stage).
-    // TODO(guess): a colour or gradient backdrop over the whole stage (the pause's and the results' dimmers) reaches the
-    // window's edges, so the side is dimmed as the stage is; settle: none (the game drew nothing beside its stage).
+    // is what the title's backdrop ends in at both edges (at 1920 x 1080: (0, 0, 0) to (0, 1, 2)); the game drew
+    // nothing beside its 16:9 stage.
+    // PORT(choice): a colour or gradient backdrop over the whole stage (the pause's and the results' dimmers) reaches
+    // the window's edges, so the side is dimmed as the stage is; the game drew nothing beside its stage.
     let beside = list.shows_beside_stage();
-    let hidden_beside = beside && list.covers_stage(&scene.lib, &mut scene.opaque);
+    let hidden_beside = beside && list.covers_stage(&s.lib, &mut s.opaque);
     if beside {
         list.extend_backdrops();
     }
-    let mut overlay = overlay;
-    let extra = match overlay.as_deref_mut() {
-        Some(o) if !scene.hidden && !o.draws.is_empty() => {
+    let mut overlay_cpu = None;
+    let extra = match overlay {
+        Some(o) if !s.hidden => {
             let t = std::time::Instant::now();
             let viewport = (size.x, size.y);
-            let stage = ssx_ui::render::overlay::stage_transform(viewport, scene.scale_mode);
-            let base = scene.lib.images().len();
-            let more = scene.renderer.overlay(&scene.lib, &o.font, &o.draws, stage, viewport, base);
+            let stage = ssx_ui::render::overlay::stage_transform(viewport, s.scale_mode);
+            let base = s.lib.images().len();
+            let more = s.renderer.overlay(&s.lib, &o.font, &o.draws, stage, viewport, base);
             list.commands.extend(more);
-            o.cpu = t.elapsed();
-            o.images.clone()
+            overlay_cpu = Some(t.elapsed());
+            o.images
         }
         _ => Vec::new(),
     };
-    let atlas = &scene.renderer.glyphs.atlas;
-    if scene.glyph_atlas.as_ref().is_none_or(|a| a.generation != atlas.generation) {
-        scene.glyph_atlas = Some(Arc::new(atlas.clone()));
+    let atlas = &s.renderer.glyphs.atlas;
+    if s.glyph_atlas.as_ref().is_none_or(|a| a.generation != atlas.generation) {
+        s.glyph_atlas = Some(Arc::new(atlas.clone()));
     }
-    *frame = flatten(&scene.lib, &list, scene.glyph_atlas.clone(), &extra);
-    frame.clear = scene.clear.or(hidden_beside.then_some([0.0; 3]));
-    scene.last_cpu = t0.elapsed();
+    let mut frame = flatten(&s.lib, &list, s.glyph_atlas.clone(), &extra);
+    frame.clear = s.clear.or(hidden_beside.then_some([0.0; 3]));
+    frame.stack = s.stack;
+    s.last_cpu = t0.elapsed();
+    Built { frame: Some(frame), overlay_cpu }
+}
+
+// PORT(choice): it runs on the main thread (`NonSendMarker`), as the particles' and the snow tracks' joins in `Last`
+// do: a join that waits there, while a pool thread runs the build, takes no thread of Bevy's compute pool from the
+// frame's other systems; the console had no task pool.
+fn finish_frame(
+    _main_thread: NonSendMarker,
+    scene: Option<ResMut<UiScene>>,
+    mut frame: ResMut<UiFrame>,
+    overlay: Option<ResMut<UiOverlay>>,
+) {
+    let Some(mut scene) = scene else { return };
+    if !scene.0.pending() {
+        return;
+    }
+    scene.0.settle();
+    let Some(built) = scene.0.take_done() else { return };
+    if let (Some(mut o), Some(cpu)) = (overlay, built.overlay_cpu) {
+        o.cpu = cpu;
+    }
+    if let Some(f) = built.frame {
+        *frame = f;
+    }
 }
 
 #[cfg(test)]

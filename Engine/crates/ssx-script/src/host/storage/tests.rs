@@ -18,7 +18,7 @@ fn s(t: &str) -> NetValue {
 
 fn write(store: &Store) {
     let (dir, bytes) = store.snapshot().unwrap();
-    write_synced(&dir, &bytes).unwrap();
+    write_file(&dir, store.file, &bytes).unwrap();
 }
 
 #[test]
@@ -107,5 +107,28 @@ fn the_writer_writes_off_the_caller_and_reports_back() {
     assert!(writer.queue_final("pkg", &mut st));
     drop(writer);
     assert_eq!(Store::open(&r, "pkg", &CAPS).get("a"), Some(NetValue::Number(2.0)), "written before the writer went");
+    let _ = std::fs::remove_dir_all(&r);
+}
+
+#[test]
+fn the_players_settings_are_a_file_of_their_own() {
+    let r = root("settings");
+    let mut st = Store::open(&r, "pkg", &CAPS);
+    st.set("best", Some(&NetValue::Number(1.0)), &CAPS).unwrap();
+    write(&st);
+    let mut set = Store::open_file(&r, "pkg", StoreFile::Settings, &SETTINGS_CAPS);
+    assert!(set.unavailable.is_none());
+    assert_eq!(set.keys(), 0, "the script's storage is not the player's settings");
+    set.set("hud.scale", Some(&NetValue::Number(1.5)), &SETTINGS_CAPS).unwrap();
+    write(&set);
+    let back = Store::open_file(&r, "pkg", StoreFile::Settings, &SETTINGS_CAPS);
+    assert_eq!(back.get("hud.scale"), Some(NetValue::Number(1.5)));
+    assert_eq!(Store::open(&r, "pkg", &CAPS).get("hud.scale"), None);
+    std::fs::copy(r.join("pkg").join("storage.bin"), r.join("pkg").join("settings.bin")).unwrap();
+    let mut wrong = Store::open_file(&r, "pkg", StoreFile::Settings, &SETTINGS_CAPS);
+    assert!(wrong.unavailable.as_deref().is_some_and(|w| w.contains("magic")), "{:?}", wrong.unavailable);
+    assert!(wrong.set("x", Some(&NetValue::Bool(true)), &SETTINGS_CAPS).is_err());
+    assert!(StoreFile::Settings.check_key(&[b'a'; 128]).is_ok());
+    assert!(StoreFile::Settings.check_key(b"a b").is_err());
     let _ = std::fs::remove_dir_all(&r);
 }

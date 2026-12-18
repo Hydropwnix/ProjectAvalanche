@@ -1,5 +1,7 @@
 use super::settings::TextureSettings;
-use super::{Limits, Shape, Texture, TextureError, TextureKind, dds, jpeg, ktx2, mips, png};
+use super::{
+    BlockFormat, Bound, Level, Limits, Parts, Shape, Texture, TextureError, TextureKind, dds, jpeg, ktx2, mips, png,
+};
 use crate::hash::ContentHash;
 
 pub const FORMATS: [&str; 5] = ["png", "jpg", "jpeg", "ktx2", "dds"];
@@ -73,12 +75,28 @@ pub fn probe_file(
     Ok(TextureProbe { width, height, faces })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decoded {
+    pub texture: Texture,
+    pub file_levels: usize,
+    pub stored: Option<BlockFormat>,
+}
+
 pub fn decode_file(
     name: &str,
     bytes: &[u8],
     settings: &TextureSettings,
     limits: &Limits,
 ) -> Result<Texture, TextureError> {
+    decode_file_parts(name, bytes, settings, limits).map(|d| d.texture)
+}
+
+pub fn decode_file_parts(
+    name: &str,
+    bytes: &[u8],
+    settings: &TextureSettings,
+    limits: &Limits,
+) -> Result<Decoded, TextureError> {
     if bytes.len() as u64 > limits.max_file_bytes {
         let cap = limits.max_file_bytes;
         return Err(TextureError::new(name, format!("{} bytes, over the texture file cap of {cap}", bytes.len())));
@@ -94,17 +112,24 @@ pub fn decode_file(
     if !bytes.starts_with(magic) {
         return Err(TextureError::new(name, format!("named .{ext}, but its content is {}", sniff(bytes))));
     }
-    let (shape, mut levels, mut blocks) = match format {
-        "PNG" => (Shape::Plane, vec![png::decode(bytes, name, limits)?], None),
-        "JPEG" => (Shape::Plane, vec![jpeg::decode(bytes, name, limits)?], None),
+    let Parts { shape, mut levels, mut blocks, stored } = match format {
+        "PNG" => Parts {
+            shape: Shape::Plane,
+            levels: vec![png::decode(bytes, name, limits, Bound::Chain)?],
+            blocks: None,
+            stored: None,
+        },
+        "JPEG" => Parts {
+            shape: Shape::Plane,
+            levels: vec![jpeg::decode(bytes, name, limits, Bound::Chain)?],
+            blocks: None,
+            stored: None,
+        },
         "KTX2" => ktx2::decode(bytes, name, limits)?,
         _ => dds::decode(bytes, name, limits)?,
     };
-    if settings.kind == Some(TextureKind::Normal) {
-        for t in levels.iter_mut().flat_map(|l| &mut l.images).flat_map(|i| i.as_chunks_mut::<4>().0.iter_mut()) {
-            (t[2], t[3]) = (0, 255);
-        }
-    }
+    kind_channels(&mut levels, settings.kind);
+    let file_levels = levels.len();
     if levels.len() == 1
         && let Some(level0) = levels.pop()
     {
@@ -117,5 +142,42 @@ pub fn decode_file(
     // flag is applied), as the game keeps its texels raw and squares colours in its shaders; the disc's UI and splash
     // textures shown raw look as authored, so the disc stores display-encoded colours as an author's image does;
     // settle: EA's texture pipeline (whether it converted colours before block compression).
-    Ok(Texture { shape, levels, blocks, kind: settings.kind, source: Some(ContentHash::of(bytes)) })
+    let texture = Texture { shape, levels, blocks, kind: settings.kind, source: Some(ContentHash::of(bytes)) };
+    Ok(Decoded { texture, file_levels, stored })
+}
+
+pub fn picture_size(name: &str, bytes: &[u8]) -> Result<(u32, u32), TextureError> {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" if bytes.starts_with(PNG_MAGIC) => png::size(bytes, name),
+        "jpg" | "jpeg" if bytes.starts_with(JPEG_MAGIC) => jpeg::size(bytes, name),
+        "png" | "jpg" | "jpeg" => {
+            Err(TextureError::new(name, format!("named .{ext}, but its content is {}", sniff(bytes))))
+        }
+        _ => Err(TextureError::new(name, "not a picture (png, jpg, jpeg)")),
+    }
+}
+
+pub fn decode_picture(name: &str, bytes: &[u8], limits: &Limits) -> Result<Level, TextureError> {
+    if bytes.len() as u64 > limits.max_file_bytes {
+        let cap = limits.max_file_bytes;
+        return Err(TextureError::new(name, format!("{} bytes, over the texture file cap of {cap}", bytes.len())));
+    }
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" if bytes.starts_with(PNG_MAGIC) => png::decode(bytes, name, limits, Bound::Level0),
+        "jpg" | "jpeg" if bytes.starts_with(JPEG_MAGIC) => jpeg::decode(bytes, name, limits, Bound::Level0),
+        "png" | "jpg" | "jpeg" => {
+            Err(TextureError::new(name, format!("named .{ext}, but its content is {}", sniff(bytes))))
+        }
+        _ => Err(TextureError::new(name, "not a picture (png, jpg, jpeg)")),
+    }
+}
+
+pub fn kind_channels(levels: &mut [Level], kind: Option<TextureKind>) {
+    if kind == Some(TextureKind::Normal) {
+        for t in levels.iter_mut().flat_map(|l| &mut l.images).flat_map(|i| i.as_chunks_mut::<4>().0.iter_mut()) {
+            (t[2], t[3]) = (0, 255);
+        }
+    }
 }

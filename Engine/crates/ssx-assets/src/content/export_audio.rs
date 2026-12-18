@@ -103,7 +103,7 @@ fn write_text(out_dir: &Path, rel: &str, text: &str, written: &mut Vec<std::path
 
 fn header(id: &ContentId, what: &str) -> String {
     format!(
-        "# {id}: {what} — an export for your own use (Docs/architecture/content.md §16).\n\
+        "# {id}: {what} — an export for your own use (https://github.com/MnkyArts/ProjectAvalanche/wiki/Sounds, https://github.com/MnkyArts/ProjectAvalanche/wiki/Adding-Music).\n\
          # A package may not ship these files: `mod check` and `mod pack` refuse exported bytes. Make your own and\n\
          # name them here, then add this file to your package's [override].\n\n"
     )
@@ -178,11 +178,13 @@ fn decode_entry(bank: &crate::sfx_aems::Bank, e: &ssx_formats::abk::SampleEntry)
     let s =
         bank.abk.s10a.sounds.get(usize::from(e.sound_index)).and_then(Option::as_ref).context("an empty S10A slot")?;
     let h = &s.header;
+    let ast_bytes;
     let blocks = match h.storage {
         Storage::Ram => read_v0_blocks(h, &bank.data, s.offset as usize + h.size)?,
         Storage::Stream => {
             let ast = bank.ast.as_ref().context("a streamed sound without its .ast")?;
-            read_v0_blocks(h, ast, e.stream_offset as usize)?
+            ast_bytes = ast.read_v0_sound(h, u64::from(e.stream_offset), 256 << 20)?;
+            read_v0_blocks(h, &ast_bytes, 0)?
         }
         Storage::Gigasample => bail!("a gigasample sound"),
     };

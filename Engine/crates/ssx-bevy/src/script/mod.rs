@@ -1,12 +1,20 @@
 mod draw;
+mod level2;
+pub use level2::ModSettings;
+pub use level2::files::PlayedSave;
+pub use notice::{NOTICE_EVENT, NOTICE_OK};
 mod local;
+mod local_world;
 mod markers;
 #[cfg(feature = "net")]
 mod net;
+mod notice;
 mod orders;
 mod overlay;
 mod snapshot;
 mod sounds;
+pub mod succession;
+pub(crate) mod test_input;
 mod worker;
 
 use std::path::PathBuf;
@@ -28,11 +36,40 @@ pub struct ScriptPlugin {
     pub sessions: bool,
     pub server_packages: Vec<(String, PathBuf)>,
     pub server_storage: PathBuf,
+    pub settings_pages: Vec<MountedPage>,
+}
+
+pub struct MountedPage {
+    pub name: String,
+    pub page: ssx_content::manifest::SettingsPage,
+    pub shown: (String, String),
 }
 
 impl ScriptPlugin {
     pub fn wanted(&self) -> bool {
-        self.now() || self.sessions
+        self.now() || self.sessions || !self.settings_pages.is_empty()
+    }
+
+    // PORT(choice): every mounted package's settings page is in the Mods list from the game's start, its
+    // `settings.bin` (at most 96 KiB) read then on the main thread and written on a thread of the book's own; the
+    // script host reads and tells its packages through the same book, so a package without a script gets its page and
+    // keeps its values; the console had no packages.
+    fn settings_book(&self) -> ssx_script::host::book::SettingsBook {
+        let book = ssx_script::host::book::SettingsBook::new();
+        let root = match ssx_files::create_dir_all(&self.storage) {
+            Ok(()) => Some(self.storage.as_path()),
+            Err(e) => {
+                warn!("mods: the settings pages keep no values (no storage folder: {e})");
+                None
+            }
+        };
+        for p in &self.settings_pages {
+            let owner = ssx_script::host::book::Owner::Game;
+            if let Err(e) = book.add(&p.name, p.page.clone(), root, owner, p.shown.clone()) {
+                warn!("mods: [{}] its settings page is not shown: {e}", p.name);
+            }
+        }
+        book
     }
 
     fn now(&self) -> bool {
@@ -65,10 +102,21 @@ pub(crate) struct ScriptBridge {
     pub(crate) monitor: String,
     pub(crate) skipped: u64,
     content: Arc<ssx_assets::content::GameContent>,
+    exit: Option<ExitStop>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ExitStop {
+    Sending(std::time::Instant),
+    Sent(std::time::Instant),
+    Done,
 }
 
 impl ScriptBridge {
     fn send(&mut self, job: worker::Job) -> bool {
+        if matches!(self.exit, Some(ExitStop::Sent(_) | ExitStop::Done)) {
+            return false;
+        }
         match self.tx.try_send(job) {
             Ok(()) => true,
             Err(std::sync::mpsc::TrySendError::Full(_)) => false,
@@ -79,8 +127,10 @@ impl ScriptBridge {
         }
     }
 
-    #[cfg(feature = "net")]
     fn send_or_return(&mut self, job: worker::Job) -> Result<(), worker::Job> {
+        if matches!(self.exit, Some(ExitStop::Sent(_) | ExitStop::Done)) {
+            return Err(job);
+        }
         match self.tx.try_send(job) {
             Ok(()) => Ok(()),
             Err(std::sync::mpsc::TrySendError::Full(job)) => Err(job),
@@ -158,6 +208,7 @@ fn bridge_of(
         monitor: String::new(),
         skipped: 0,
         content,
+        exit: None,
     }
 }
 
@@ -168,6 +219,9 @@ fn parts(world: &mut World, monitor: bool) {
     world.init_resource::<draw::DrawPool>();
     world.init_resource::<orders::OrderState>();
     world.init_resource::<sounds::ScriptSounds>();
+    world.init_resource::<level2::Level2>();
+    world.init_resource::<level2::ModSettings>();
+    world.resource_mut::<level2::ModSettings>().host_up();
     world.init_resource::<crate::ui::UiOverlay>();
     world.insert_resource(overlay::Overlay { shown: monitor });
 }
@@ -175,7 +229,9 @@ fn parts(world: &mut World, monitor: bool) {
 fn start_for_session(
     mut commands: Commands,
     starter: Res<ScriptStarter>,
+    settings: Res<level2::ModSettings>,
     live: Option<Res<crate::shell::live::LiveSession>>,
+    save: Option<Res<level2::files::PlayedSave>>,
     #[cfg(feature = "net")] got: Option<Res<ssx_net::client::ScriptReceived>>,
 ) {
     let Some(live) = live else { return };
@@ -193,8 +249,10 @@ fn start_for_session(
         packages: Vec::new(),
         dev: None,
         storage: starter.storage.clone(),
+        book: settings.book().clone(),
         server_packages: Vec::new(),
         server_storage: starter.storage.clone(),
+        files: level2::files::roots(save.as_deref()),
     };
     let monitor = starter.monitor;
     let b = bridge(start, None);
@@ -208,20 +266,28 @@ fn start_for_session(
 
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
+        let book = self.settings_book();
+        app.insert_resource(level2::ModSettings::new(book.clone())).init_resource::<level2::Level2>();
+        app.init_resource::<test_input::ScriptInputs>()
+            .add_systems(PreUpdate, test_input::send.before(bevy::input::InputSystems));
         if self.now() {
             let start = worker::Start {
                 big_root: self.big_root.clone(),
                 packages: self.packages.clone(),
                 dev: self.dev.as_ref().map(|d| d.status().root),
                 storage: self.storage.clone(),
+                book,
                 server_packages: self.server_packages.iter().map(|(_, f)| f.clone()).collect(),
                 server_storage: self.server_storage.clone(),
+                files: level2::files::roots(app.world().get_resource::<level2::files::PlayedSave>()),
             };
             let b = bridge(start, self.dev.as_ref());
             parts(app.world_mut(), self.monitor);
             app.world_mut().resource_mut::<local::LocalScripts>().names =
                 self.server_packages.iter().map(|(n, _)| n.clone()).collect();
             app.insert_resource(b).add_systems(Startup, overlay::spawn);
+            app.insert_resource(notice::ModNotices::start(self.packages.clone()))
+                .add_systems(Update, notice::show.after(ScriptFrameSet).run_if(resource_exists::<notice::ModNotices>));
         } else {
             app.insert_resource(ScriptStarter {
                 big_root: self.big_root.clone(),
@@ -238,21 +304,36 @@ impl Plugin for ScriptPlugin {
             FixedUpdate,
             snapshot::ride_events.after(RideStepSet).run_if(resource_exists::<crate::ride::Ride>).run_if(up),
         )
-        .add_systems(PreUpdate, (snapshot::keys, policy).chain().after(bevy::input::InputSystems).run_if(up))
+        .add_systems(
+            PreUpdate,
+            (snapshot::keys, policy)
+                .chain()
+                .after(bevy::input::InputSystems)
+                .after(crate::shell::game_mode::pads_frame)
+                .run_if(up),
+        )
         .add_systems(
             Update,
             (
                 frame,
+                level2::ui::run,
+                level2::career::run,
                 orders::fade,
                 markers::level,
                 markers::gates,
                 markers::sync,
                 markers::animate,
+                level2::view::run,
                 draw::overlay,
                 sounds::play,
                 orders::hud_timeout,
                 orders::music,
                 overlay::update,
+                level2::observe,
+                level2::reads::observe,
+                level2::files::run,
+                level2::look::run,
+                level2::place::run,
             )
                 .chain()
                 .in_set(ScriptFrameSet)
@@ -263,11 +344,27 @@ impl Plugin for ScriptPlugin {
             FixedUpdate,
             orders::camera_target.after(RideStepSet).run_if(resource_exists::<crate::ride::Ride>).run_if(up),
         );
+        app.add_systems(PostUpdate, level2::ui::draw.before(crate::ui::build_frame).run_if(up));
+        app.add_systems(Update, level2::ui::run.in_set(ScriptFrameSet).after(RideStepSet).run_if(not(up)));
+        app.add_systems(
+            PostUpdate,
+            level2::screen::run.after(level2::ui::draw).before(crate::ui::build_frame).run_if(up),
+        );
+        app.init_resource::<crate::particles::scripted::ScriptEffects>().add_systems(
+            PostUpdate,
+            level2::place::lights.before(crate::render::lighting::local::DynamicLightsUpload).run_if(up),
+        );
+        app.add_systems(PostUpdate, level2::screen::no_placements.run_if(not(up)));
         let riding = resource_exists::<crate::ride::Ride>;
-        app.add_systems(FixedUpdate, local::apply.before(RideStepSet).run_if(riding).run_if(up))
-            .add_systems(FixedUpdate, local::observe.after(RideStepSet).run_if(riding).run_if(up))
-            .add_systems(Update, local::decide.before(ScriptFrameSet).after(RideStepSet).run_if(up));
-        app.add_systems(Last, shutdown_on_exit.run_if(up));
+        app.add_systems(
+            FixedUpdate,
+            local::apply.before(RideStepSet).before(crate::world_props::PropsSet).run_if(riding).run_if(up),
+        )
+        .add_systems(FixedUpdate, local::observe.after(RideStepSet).run_if(riding).run_if(up))
+        .add_systems(Update, local::decide.before(ScriptFrameSet).after(RideStepSet).run_if(up))
+        .add_systems(Update, local::reserve_props.run_if(up));
+        app.add_systems(PreUpdate, stop_for_exit.after(bevy::input::InputSystems).run_if(up))
+            .add_systems(Last, shutdown_on_exit.run_if(up));
         #[cfg(feature = "net")]
         app.add_systems(
             Update,
@@ -337,6 +434,11 @@ struct Routes<'w> {
     music: Option<Res<'w, crate::audio::music::Music>>,
     #[cfg(feature = "net")]
     script_send: Option<ResMut<'w, ssx_net::client::ScriptSend>>,
+    level2: ResMut<'w, level2::Level2>,
+    settings: ResMut<'w, level2::ModSettings>,
+    audio: Option<Res<'w, crate::audio::music::GameAudio>>,
+    fe_audio: Option<ResMut<'w, crate::audio::music::frontend::FrontEndAudio>>,
+    capture: Option<ResMut<'w, crate::shell::game_mode::MenuCapture>>,
 }
 
 struct Effects<'a> {
@@ -346,6 +448,12 @@ struct Effects<'a> {
     sounds: &'a mut sounds::ScriptSounds,
     values: &'a mut ssx_ui::game::values::UiValues,
     glyphs: Option<&'a std::collections::BTreeSet<char>>,
+    level2: &'a mut level2::Level2,
+    audio: Option<&'a crate::audio::music::GameAudio>,
+    fe_audio: Option<&'a mut crate::audio::music::frontend::FrontEndAudio>,
+    content: &'a Arc<ssx_assets::content::GameContent>,
+    song_card: Option<&'a mut bool>,
+    menu_keys: Option<&'a mut crate::shell::game_mode::MenuCapture>,
 }
 
 impl Effects<'_> {
@@ -358,6 +466,24 @@ impl Effects<'_> {
             self.markers.set(m);
         }
         self.sounds.push(std::mem::take(&mut o.sounds));
+        self.level2.player.take(std::mem::take(&mut o.music_player), self.audio, self.content);
+        self.level2.career.take(&mut o.career);
+        self.level2.files.take(std::mem::take(&mut o.files), self.content);
+        for (_, id) in std::mem::take(&mut o.menu_sounds) {
+            if let Some(fe) = self.fe_audio.as_deref_mut() {
+                fe.ui_sfx(id, 0.0);
+            }
+        }
+        self.level2.ui.take(&mut o.ui);
+        self.level2.screen_ui.take(&mut o.screen_ui);
+        self.level2.views.take(&mut o.views);
+        self.level2.look.take(&mut o.look, self.content);
+        self.level2.place.take(o.placed.take());
+        self.hold_song_card(o.hide_song_card);
+        self.hold_menu_music(o.menu_music_off);
+        if let Some(c) = self.menu_keys.as_deref_mut() {
+            c.scripts_say(o.menu_keys);
+        }
         let preload = std::mem::take(&mut o.preload);
         self.state.take(o, self.values, self.glyphs, place);
         for id in preload {
@@ -373,7 +499,37 @@ impl Effects<'_> {
         self.draws.set(Vec::new());
         self.markers.set(Vec::new());
         self.sounds.clear();
+        self.level2.views.clear();
         self.state.clear(self.values);
+        self.level2.player.clear(self.audio);
+        self.level2.ui.clear();
+        self.level2.screen_ui.clear();
+        self.level2.career.clear();
+        self.level2.files.clear(self.content);
+        self.level2.look.clear();
+        self.level2.place.clear();
+        self.hold_song_card(false);
+        self.hold_menu_music(false);
+        if let Some(c) = self.menu_keys.as_deref_mut() {
+            c.release("the scripts are taken down");
+        }
+    }
+
+    fn hold_menu_music(&self, off: bool) {
+        if self.audio.is_some_and(|a| a.player.hold_menu_music(off)) {
+            info!("scripts: the menus' own music {}", if off { "held silent by a package" } else { "let go" });
+        }
+    }
+
+    fn hold_song_card(&mut self, hold: bool) {
+        let Some(held) = self.song_card.as_deref_mut() else { return };
+        if *held != hold {
+            *held = hold;
+            info!(
+                "scripts: the game's own now-playing card {}",
+                if hold { "held off (a package shows its own)" } else { "let go" }
+            );
+        }
     }
 }
 
@@ -388,6 +544,9 @@ fn frame(
     mut r: Routes,
     mut local: ResMut<local::LocalScripts>,
 ) {
+    if bridge.exit.is_some() {
+        return;
+    }
     if bridge.gone.is_some() && !bridge.gone_handled {
         let why = bridge.gone.clone().unwrap_or_default();
         error!("scripts: {why}; no script runs from now on");
@@ -403,6 +562,7 @@ fn frame(
     let typing = ui.text_focused();
     let glyphs = ui.fe.as_ref().and_then(|f| f.ava.glyphs.clone());
     let loc = &mut ui.loc;
+    let content = bridge.content.clone();
     let mut fx = Effects {
         state: &mut r.state,
         draws: &mut r.draws,
@@ -410,6 +570,12 @@ fn frame(
         sounds: &mut r.sounds,
         values: &mut ui.values,
         glyphs: glyphs.as_ref(),
+        level2: &mut r.level2,
+        audio: r.audio.as_deref(),
+        fe_audio: r.fe_audio.as_deref_mut(),
+        content: &content,
+        song_card: ui.fe.as_mut().map(|f| &mut f.notifications.song_card_held),
+        menu_keys: r.capture.as_deref_mut(),
     };
     if std::mem::take(&mut bridge.clear) {
         fx.clear();
@@ -440,6 +606,7 @@ fn frame(
         }
         bridge.monitor = out.monitor;
         bridge.skipped = out.report.skipped;
+        fx.level2.api = out.api;
         if out.frame {
             local.answer(out.local);
         }
@@ -459,10 +626,23 @@ fn frame(
     if bridge.told.is_none() || bridge.in_flight || (holds && bridge.session.is_none()) {
         return;
     }
-    let content = bridge.content.clone();
+    while let Some(job) = r.settings.next() {
+        if let Err(job) = bridge.send_or_return(job) {
+            r.settings.give_back(job);
+            break;
+        }
+    }
     let seen = bridge.seen(view.live());
     let mut f = view.build(&mut inbox, fx.state, &content, fx.values, loc, seen);
+    fx.level2.fill(&mut f, fx.audio, &content);
     f.typing = typing;
+    let capture = fx.menu_keys.as_deref();
+    f.menu_keys = ssx_script::host::game::MenuKeysFrame {
+        riding: inbox.riding,
+        open: capture.is_some_and(|c| c.open()),
+        ride: capture.is_some_and(|c| c.in_ride()),
+        released: capture.map_or(0, |c| c.released()),
+    };
     let server = match (view.ride(), player) {
         (Some(ride), Some(name)) => local::server_frame(f.now, ride, &mut local, &name).map(Box::new),
         _ => None,
@@ -475,12 +655,73 @@ fn frame(
 
 const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(7);
 
+const EXIT_HOLD: &str = "the scripts' storage";
+
+// PORT(choice): the game's exit (`shell::game_mode::exit`) asks the host to stop its packages, which write their
+// storage on the host's thread, and holds the exit until it has (at most `EXIT_WAIT`, 7 s: a package's storage takes
+// at most 5 s for its last writes) while the frames go on with the Saving icon; before (main 407047ec) the exit's last
+// frame waited for it on the frame's thread. The console has no script host (a port feature).
+fn stop_for_exit(mut bridge: ResMut<ScriptBridge>, wait: Option<ResMut<crate::shell::game_mode::ExitWait>>) {
+    let Some(mut wait) = wait else { return };
+    if !wait.asked() {
+        return;
+    }
+    let b = &mut *bridge;
+    let now = std::time::Instant::now();
+    let state = match b.exit {
+        Some(ExitStop::Done) => return,
+        None => {
+            wait.hold(EXIT_HOLD);
+            ExitStop::Sending(now)
+        }
+        Some(s) => s,
+    };
+    let next = match state {
+        _ if b.gone.is_some() => ExitStop::Done,
+        ExitStop::Sending(at) => {
+            b.exit = Some(state);
+            if b.send(worker::Job::Shutdown) {
+                ExitStop::Sent(at)
+            } else {
+                let _ = b.take();
+                state
+            }
+        }
+        s => s,
+    };
+    let next = match next {
+        ExitStop::Sent(at) => match b.done.lock().map(|d| d.try_recv()) {
+            Ok(Ok(())) | Ok(Err(TryRecvError::Disconnected)) => {
+                info!(
+                    "scripts: the script host stopped its packages ({} ms, the frames going on)",
+                    at.elapsed().as_millis()
+                );
+                ExitStop::Done
+            }
+            _ => next,
+        },
+        s => s,
+    };
+    let next = match next {
+        ExitStop::Sending(at) | ExitStop::Sent(at) if at.elapsed() >= EXIT_WAIT => {
+            warn!("scripts: the script host did not stop within {} s: the game exits without it", EXIT_WAIT.as_secs());
+            ExitStop::Done
+        }
+        s => s,
+    };
+    if matches!(next, ExitStop::Done) {
+        wait.release(EXIT_HOLD);
+    }
+    b.exit = Some(next);
+}
+
 fn shutdown_on_exit(mut bridge: ResMut<ScriptBridge>, mut exits: MessageReader<AppExit>) {
-    if exits.read().next().is_none() {
+    if exits.read().next().is_none() || matches!(bridge.exit, Some(ExitStop::Done)) {
         return;
     }
     let start = std::time::Instant::now();
-    while !bridge.send(worker::Job::Shutdown) && bridge.gone.is_none() && start.elapsed() < EXIT_WAIT {
+    let sent = matches!(bridge.exit, Some(ExitStop::Sent(_)));
+    while !sent && !bridge.send(worker::Job::Shutdown) && bridge.gone.is_none() && start.elapsed() < EXIT_WAIT {
         let _ = bridge.take();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

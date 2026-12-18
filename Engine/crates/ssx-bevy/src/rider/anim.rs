@@ -6,7 +6,7 @@ use ssx_assets::rig_anim::RigPose;
 use ssx_assets::rigamate::RigamateRig;
 use ssx_formats::crsf::SceneGraph;
 use ssx_physics::curve::Curve;
-use ssx_physics::graph::{RiderGraph, RiderRigOps};
+use ssx_physics::graph::{BigHeadOp, RiderGraph, RiderRigOps};
 use ssx_physics::rider::RiderState;
 
 pub use ssx_physics::graph::CarveAnimTuning;
@@ -25,22 +25,15 @@ pub struct JointRecord {
     pub p: Vec3,
 }
 
-impl JointRecord {
-    fn compose(parent: &JointRecord, local: &Srt) -> JointRecord {
-        let q = Quat::from_array(local.rotation).normalize();
-        let (s, t) = (Vec3::from_array(local.scale), Vec3::from_array(local.translation));
-        JointRecord { s: parent.s * s, q: (parent.q * q).normalize(), p: parent.p + parent.q * (parent.s * t) }
-    }
-}
-
 pub fn world_records(rig: &SceneGraph, nodes: &[Srt], root: Vec3) -> Vec<JointRecord> {
-    let origin = JointRecord { s: Vec3::ONE, q: Quat::IDENTITY, p: root };
-    let mut out: Vec<JointRecord> = Vec::with_capacity(nodes.len());
-    for (node, srt) in rig.nodes.iter().zip(nodes) {
-        let parent = node.parent.map_or(origin, |p| out[p]);
-        out.push(JointRecord::compose(&parent, srt));
-    }
-    out
+    ssx_assets::anim_rigops::global_pose(rig, nodes)
+        .into_iter()
+        .map(|w| JointRecord {
+            s: Vec3::new(w.s[0], w.s[1], w.s[2]),
+            q: Quat::from_array(w.q),
+            p: root + Vec3::new(w.t[0], w.t[1], w.t[2]),
+        })
+        .collect()
 }
 
 pub fn interpolate_records(a: &[JointRecord], b: &[JointRecord], frac: f32, out: &mut Vec<JointRecord>) {
@@ -74,6 +67,15 @@ pub struct RiderAnimation {
     bind_records: Vec<JointRecord>,
     player_speed: f32,
     posed: u64,
+    foot: Option<Box<OnFoot>>,
+}
+
+struct OnFoot {
+    fit: super::foot::Fit,
+    bind: RigPose,
+    poser: Option<super::foot::FootPoser>,
+    mixed: RigPose,
+    drawn: RigPose,
 }
 
 pub struct LoadedAnimation {
@@ -90,7 +92,7 @@ impl RiderAnimation {
         name: &str,
     ) -> anyhow::Result<LoadedAnimation> {
         use anyhow::Context;
-        use ssx_assets::rig_anim::{ANIM_DIR, RIG_BUNDLE, float_dofs};
+        use ssx_assets::rig_anim::{RIG_BUNDLE, float_dofs, has_bundle};
         let mut problems = Vec::new();
         let (rig, bind, _) =
             ssx_assets::anim_rigops::extend_character_rig(big_root, &character.rig, &character.bind_pose())?;
@@ -107,10 +109,9 @@ impl RiderAnimation {
             }
         };
         let own = format!("{name}.cba");
-        let anim_dir = big_root.join(ANIM_DIR);
         let bundles: Vec<&str> =
-            if anim_dir.join(&own).exists() { vec![RIG_BUNDLE, own.as_str()] } else { vec![RIG_BUNDLE] };
-        let db = ssx_assets::anim_db::AssetDb::load(&anim_dir, &bundles)?;
+            if has_bundle(big_root, &own) { vec![RIG_BUNDLE, own.as_str()] } else { vec![RIG_BUNDLE] };
+        let db = ssx_assets::anim_db::AssetDb::load(big_root, &bundles)?;
         let animator = Animator::new(&db, ssx_physics::graph::RIDER_GRAPH_ROOT, &rig, bind.clone(), &floats)?;
         let legs = LegRigOps::new(&rig, &floats);
         if legs.is_none() {
@@ -128,6 +129,26 @@ impl RiderAnimation {
                     .collect()
             })
             .unwrap_or_default();
+        let big_head = match BigHeadOp::load(&db, &rig) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                problems.push(format!("PlayerBigHeadSceneOp not loaded: {e:#}"));
+                None
+            }
+        };
+        let faces = [name, character.face_set.as_str()];
+        let face = match ssx_assets::face_poser::FacePoser::of_character(big_root, &db, faces, &rig, &floats) {
+            Ok(Some((face, missing))) => {
+                problems.extend(missing.iter().map(|dof| format!("{}: the rig has no {dof}", face.library)));
+                Some(face)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                problems.push(format!("face poser not loaded: {e:#}"));
+                None
+            }
+        };
+        let rig_ops = RiderRigOps::new(legs, Curve::new(curve), rigamate, big_head, face, &floats);
         let carve = CarveAnimTuning::load(&db)?;
         let level_start = match ssx_physics::graph::LevelStartGraph::load(&db, &rig, bind.clone(), &floats) {
             Ok(s) => Some(s),
@@ -137,8 +158,7 @@ impl RiderAnimation {
             }
         };
         let scripts = ssx_physics::anim_lua::AnimScripts::from_db(&db)?;
-        let mut anim =
-            RiderAnimation::new(animator, rigamate, legs, rig.clone(), Curve::new(curve), carve, &floats, scripts);
+        let mut anim = RiderAnimation::new(animator, rig_ops, rig.clone(), carve, &floats, scripts);
         if let Some(level_start) = level_start {
             anim.set_level_start(level_start);
         }
@@ -149,18 +169,14 @@ impl RiderAnimation {
         Ok(LoadedAnimation { anim, rig, bind, problems })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         animator: Animator,
-        rigamate: Option<RigamateRig>,
-        legs: Option<LegRigOps>,
+        rig_ops: RiderRigOps,
         rig: SceneGraph,
-        lean_curve: Curve,
         carve: CarveAnimTuning,
         floats: &[String],
         scripts: ssx_physics::anim_lua::AnimScripts,
     ) -> Self {
-        let rig_ops = RiderRigOps::new(legs, lean_curve, rigamate, floats);
         let graph = RiderGraph::new(animator, rig.clone(), floats, carve, scripts);
         let bind = graph.pose().clone();
         let bind_records = world_records(&rig, &bind.nodes, Vec3::ZERO);
@@ -174,6 +190,21 @@ impl RiderAnimation {
             curr: bind,
             player_speed: 0.0,
             posed: 0,
+            foot: None,
+        }
+    }
+
+    pub fn prepare_foot(&mut self, fit: super::foot::Fit) {
+        let bind = self.graph.pose().clone();
+        let (mixed, drawn) = (bind.clone(), bind.clone());
+        self.foot = Some(Box::new(OnFoot { fit, bind, poser: None, mixed, drawn }));
+    }
+
+    pub fn load_foot(&mut self, big_root: &std::path::Path) {
+        if let Some(f) = self.foot.as_deref_mut()
+            && f.poser.is_none()
+        {
+            f.poser = Some(super::foot::FootPoser::new(big_root, &self.rig, &f.bind, f.fit));
         }
     }
 
@@ -203,6 +234,14 @@ impl RiderAnimation {
         if let Some(summary) = self.rig_ops.rigamate_summary() {
             v.push(format!("rigamate: {summary}"));
         }
+        if let Some(face) = self.rig_ops.face() {
+            v.push(format!("face poser: {}, {} poses on {} joints", face.library, face.len(), face.joints().len()));
+        }
+        if let Some(joints) = self.rig_ops.big_head_joints() {
+            let name = |j: Option<usize>| j.and_then(|i| self.rig.nodes.get(i)).map_or("-", |n| n.name.as_str());
+            let [head, left, right] = joints.map(name);
+            v.push(format!("PlayerBigHeadSceneOp: head {head}, hands {left} / {right}"));
+        }
         v
     }
 }
@@ -210,7 +249,14 @@ impl RiderAnimation {
 impl RiderAnimation {
     pub fn after_step(&mut self, s: &RiderState) {
         self.player_speed = s.player_speed;
-        let pose = self.rig_ops.apply(s, &self.graph);
+        let mut pose = self.rig_ops.apply(s, &self.graph);
+        if let Some(poser) = self.foot.as_deref_mut().and_then(|f| f.poser.as_mut())
+            && !self.graph.path().first().is_some_and(|n| n == "state_rewind")
+            && poser.apply(s, &self.rig, &mut pose)
+        {
+            self.rig_ops.rigamate_again(&mut pose);
+        }
+        self.graph.set_actor_pose(&pose);
         self.prev = if self.posed == 0 { pose.clone() } else { std::mem::replace(&mut self.curr, pose.clone()) };
         self.curr = pose;
         self.posed += 1;
@@ -220,18 +266,44 @@ impl RiderAnimation {
         if self.posed == 0 {
             self.after_step(a.state);
         }
+        let frac = a.frac.clamp(0.0, 1.0);
+        if self.foot_between(a.state, frac)
+            && let Some(f) = self.foot.as_deref()
+        {
+            self.render = world_records(&self.rig, &f.drawn.nodes, a.roots.0.lerp(a.roots.1, frac));
+            return &self.render;
+        }
         let a_records = world_records(&self.rig, &self.prev.nodes, a.roots.0);
         let b_records = world_records(&self.rig, &self.curr.nodes, a.roots.1);
-        interpolate_records(&a_records, &b_records, a.frac.clamp(0.0, 1.0), &mut self.render);
+        interpolate_records(&a_records, &b_records, frac, &mut self.render);
         &self.render
+    }
+
+    fn foot_between(&mut self, s: &RiderState, frac: f32) -> bool {
+        let Some(f) = self.foot.as_deref_mut() else { return false };
+        let Some(poser) = f.poser.as_mut() else { return false };
+        if !s.walking() || self.prev.nodes.len() != self.curr.nodes.len() {
+            return false;
+        }
+        f.mixed.nodes.clone_from(&self.prev.nodes);
+        f.mixed.floats.clone_from(&self.prev.floats);
+        f.mixed.blend(&self.curr, frac);
+        f.drawn.nodes.clone_from(&f.mixed.nodes);
+        f.drawn.floats.clone_from(&f.mixed.floats);
+        if !poser.apply_between(s, &self.rig, &mut f.drawn, frac) {
+            return false;
+        }
+        self.rig_ops.rigamate_again(&mut f.drawn);
+        for ((to, from), node) in f.drawn.nodes.iter_mut().zip(&f.mixed.nodes).zip(&self.rig.nodes) {
+            if node.name.ends_with("_Jiggle") {
+                *to = *from;
+            }
+        }
+        true
     }
 
     pub fn posed(&self) -> (&RigPose, &SceneGraph, Option<[ssx_assets::anim_rigops::Effector; 2]>) {
         (&self.curr, &self.rig, self.rig_ops.effectors())
-    }
-
-    pub fn drawn_records(&self) -> &[JointRecord] {
-        &self.render
     }
 
     pub fn drawn_joint(&self, name: &str) -> Option<JointRecord> {
@@ -297,11 +369,39 @@ mod tests {
 
     #[test]
     fn world_records_compose_from_the_root() {
-        let parent =
-            JointRecord { s: Vec3::splat(2.0), q: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), p: Vec3::X };
-        let local = Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [1.0, 0.0, 0.0] };
-        let w = JointRecord::compose(&parent, &local);
-        assert!((w.p - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-6);
-        assert_eq!(w.s, Vec3::splat(2.0));
+        use ssx_formats::crsf::{NodeKind, SceneNode};
+        let node = |parent| SceneNode {
+            parent,
+            child_count: 0,
+            name: String::new(),
+            unk_a: 0,
+            flags: 0,
+            attributes: None,
+            unk_group_flag: 0,
+            kind: NodeKind::Group,
+        };
+        let rig = SceneGraph { nodes: vec![node(None), node(Some(0))] };
+        let (h, root) = (std::f32::consts::FRAC_1_SQRT_2, Vec3::new(0.0, 0.0, 5.0));
+        let nodes = [
+            Srt { scale: [2.0; 3], rotation: [0.0, 0.0, h, h], translation: [1.0, 0.0, 0.0] },
+            Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [1.0, 0.0, 0.0] },
+        ];
+        let w = world_records(&rig, &nodes, root);
+        assert!((w[1].p - (root + Vec3::new(1.0, 2.0, 0.0))).length() < 1e-6, "{w:?}");
+        assert_eq!(w[1].s, Vec3::splat(2.0));
+        let s = 1.01f32;
+        let long = [Srt { rotation: [0.0, 0.0, h * s, h * s], ..nodes[0] }, nodes[1]];
+        let w = world_records(&rig, &long, Vec3::ZERO);
+        let want = (1.0 - s * s) * Vec3::new(2.0, 0.0, 0.0) + s * s * Vec3::new(0.0, 2.0, 0.0) + Vec3::X;
+        assert!((w[1].p - want).length() < 1e-5, "{:?} {want:?}", w[1].p);
+        assert!((w[0].q.length() - s).abs() < 1e-6 && (w[1].q.length() - 1.0).abs() < 1e-6);
+        let rig = SceneGraph { nodes: vec![node(None), node(Some(0)), node(Some(1))] };
+        let three = [
+            nodes[0],
+            Srt { rotation: [0.0, 0.0, h * 0.98, h * 0.98], ..nodes[1] },
+            Srt { translation: [0.0, 1.0, 0.0], ..nodes[1] },
+        ];
+        let w = world_records(&rig, &three, Vec3::ZERO);
+        assert!((w[2].p - (w[1].p + Vec3::new(0.0, -2.0, 0.0))).length() < 1e-5, "{w:?}");
     }
 }

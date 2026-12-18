@@ -26,6 +26,7 @@ impl Reader<'_> {
             let m = node.mesh.ok_or_else(|| format!("nodes[{i}]: no mesh"))?.value();
             let start = lods[0].parts.len();
             let place = NodeAt {
+                node: i,
                 placing: Placing { xf: Transform::IDENTITY, name: node.name.as_deref().unwrap_or("") },
                 lod: 0,
                 in_collision: false,

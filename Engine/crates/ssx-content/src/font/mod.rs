@@ -155,21 +155,21 @@ pub fn convert(bytes: &[u8], name: &str, limits: &Limits) -> Result<Converted, S
             return Err(format!("more than {} outline records in all (subset the font)", limits.max_records));
         }
         let adv = (f64::from(hmtx.advance(g).unwrap_or(0)) * scale).round();
-        if adv > f64::from(i16::MAX) {
+        if adv > f64::from(u16::MAX) {
             info.clamped_advances += 1;
         }
-        advances.push(adv.clamp(0.0, f64::from(i16::MAX)) as i16);
+        advances.push(adv.clamp(0.0, f64::from(u16::MAX)) as u16);
         bounds.push(outline::bounds(&shape));
         font_glyphs.push(shape);
     }
     info.mapped_glyphs = shapes.len();
     info.records = records;
     let metric = |v: i16| (f64::from(v) * scale).round();
-    // TODO(guess): a port choice — the line's metrics are hhea's ascender, descender and line gap (FreeType's and most
-    // engines' default; OS/2's typo metrics would differ for some fonts); the disc's fonts came through Adobe's exporter,
-    // whose mapping from a font file is not known; settle: none (a package font is the author's, not the disc's).
-    let ascent = metric(hhea.ascender().to_i16()).clamp(0.0, f64::from(u16::MAX)) as u16;
-    let descent = (-metric(hhea.descender().to_i16())).clamp(0.0, f64::from(u16::MAX)) as u16;
+    // PORT(choice): the line's metrics are hhea's ascender, descender and line gap (FreeType's and most engines'
+    // default; OS/2's typo metrics would differ for some fonts); the disc's fonts came through Adobe's exporter, whose
+    // mapping from a font file is not known; a package font is the author's, not the disc's.
+    let ascent = metric(hhea.ascender().to_i16()).clamp(0.0, f64::from(i16::MAX)) as i16;
+    let descent = (-metric(hhea.descender().to_i16())).clamp(0.0, f64::from(i16::MAX)) as i16;
     let leading = metric(hhea.line_gap().to_i16()).clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
     let kerning = match kerning(&font, &codes, scale, limits) {
         Ok((pairs, source)) => {

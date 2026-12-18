@@ -1,0 +1,10 @@
+{
+	"title": "TXT_AVA_MODS_CONFIRM_TITLE",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 1,
+	"buttons":	[
+					{"label": "TXT_YES", "event": "ava_mods_confirm_yes"},
+					{"label": "TXT_NO", "event": "ava_mods_confirm_no"}
+				]
+}

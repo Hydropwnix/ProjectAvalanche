@@ -92,7 +92,10 @@ impl AttribDb {
         let (vlt, bin) = (read("attribdb.vlt")?, read("attribdb.bin")?);
         let v = Vault::parse(&vlt, &bin)?;
         let cols = collection::collections(&v)?;
-        let decoded = cols.iter().map(|c| c.decode(&v, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
+        let mut decoded = cols.iter().map(|c| c.decode(&v, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
+        if let Some(c) = files.content() {
+            ssx_assets::vault_db::route_decoded(c.big_root(), &cols, &mut decoded);
+        }
         let local = collection::index(&cols);
         Ok(AttribDb { cols, decoded, local })
     }
@@ -193,7 +196,7 @@ fn filler(tips: &Tips, chooser: u32) -> Option<String> {
     if list.is_empty() {
         return None;
     }
-    list.get(random::below(list.len() as i64) as usize).cloned()
+    list.get(random::below(list.len() as u32) as usize).cloned()
 }
 
 fn tip(tips: &Tips, key: u32, chooser: u32) -> TipEntry {
@@ -206,7 +209,7 @@ fn of_chooser(tips: &Tips, chooser: u32) -> Option<TipEntry> {
     if list.is_empty() {
         return None;
     }
-    let key = list[random::below(list.len() as i64) as usize];
+    let key = list[random::below(list.len() as u32) as usize];
     Some(tip(tips, key, chooser))
 }
 

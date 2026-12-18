@@ -1,4 +1,5 @@
 mod animator;
+mod pivot;
 mod state_flow;
 
 use std::collections::HashMap;
@@ -9,12 +10,47 @@ use crate::anim_pose::{AnimPose, Delta, StepPhysics};
 use crate::rig_anim::{RigClip, RigPose};
 
 pub use animator::*;
+pub use pivot::{PivotCmd, PivotRun};
 pub use state_flow::*;
 
 #[derive(Debug)]
 pub struct GameState {
     values: Vec<std::sync::atomic::AtomicU32>,
+    vectors: Vec<[std::sync::atomic::AtomicU32; 4]>,
     pub random: RandomState,
+    pub audio_tags: Vec<AudioTagEvent>,
+    pub drivers: Vec<DriverEvent>,
+    pub queries: Vec<String>,
+    pub pins: Vec<PinEvent>,
+    pub updated_nodes: Vec<u64>,
+    pub transition_tags: Vec<crate::anim_graph::GameTag>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriverEvent {
+    pub tag: crate::anim_graph::DriverTag,
+    pub event: crate::tags::TagEvent,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PinEvent {
+    pub tag: crate::anim_graph::PinTag,
+    pub event: crate::tags::TagEvent,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathNode {
+    pub flow: String,
+    pub name: String,
+    pub time: f32,
+    pub serial: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioTagEvent {
+    pub name: String,
+    pub system: i64,
+    pub event: i64,
 }
 
 #[derive(Debug, Default)]
@@ -28,13 +64,25 @@ impl Clone for RandomState {
 
 impl Clone for GameState {
     fn clone(&self) -> Self {
-        Self::from_values((0..self.values.len()).map(|i| self.get(i)).collect(), self.random.clone())
+        let c = Self::from_values((0..self.values.len()).map(|i| self.get(i)).collect(), self.random.clone());
+        (0..self.values.len()).for_each(|i| c.set_vector(i, self.vector(i)));
+        c
     }
 }
 
 impl GameState {
     pub fn from_values(values: Vec<f32>, random: RandomState) -> Self {
-        Self { values: values.into_iter().map(|v| std::sync::atomic::AtomicU32::new(v.to_bits())).collect(), random }
+        Self {
+            vectors: values.iter().map(|_| Default::default()).collect(),
+            values: values.into_iter().map(|v| std::sync::atomic::AtomicU32::new(v.to_bits())).collect(),
+            random,
+            audio_tags: Vec::new(),
+            drivers: Vec::new(),
+            queries: Vec::new(),
+            pins: Vec::new(),
+            updated_nodes: Vec::new(),
+            transition_tags: Vec::new(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -53,18 +101,14 @@ impl GameState {
     }
 
     pub fn new(g: &Graph) -> Self {
-        use crate::anim_graph::SignalKind::*;
-        let values = g
-            .signals
-            .iter()
-            .map(|s| match s.kind {
-                Bool(b) => f32::from(u8::from(b)),
-                Float(x) => x,
-                Int(i) | Enum(i) => i as f32,
-                _ => 0.0,
-            })
-            .collect();
-        Self::from_values(values, RandomState(std::sync::atomic::AtomicU32::new(g.random_seed.unwrap_or(0))))
+        let values = g.signals.iter().map(|s| s.kind.default_value()).collect();
+        let gs = Self::from_values(values, RandomState(std::sync::atomic::AtomicU32::new(g.random_seed.unwrap_or(0))));
+        for (i, s) in g.signals.iter().enumerate() {
+            if let crate::anim_graph::SignalKind::Vector(v) = s.kind {
+                gs.set_vector(i, v);
+            }
+        }
+        gs
     }
 
     pub fn get(&self, s: SigId) -> f32 {
@@ -81,10 +125,25 @@ impl GameState {
         }
     }
 
+    pub fn vector(&self, s: SigId) -> [f32; 4] {
+        self.vectors.get(s).map_or([0.0; 4], |v| {
+            std::array::from_fn(|k| f32::from_bits(v[k].load(std::sync::atomic::Ordering::Relaxed)))
+        })
+    }
+
+    pub fn set_vector(&self, s: SigId, v: [f32; 4]) {
+        if let Some(x) = self.vectors.get(s) {
+            for (x, v) in x.iter().zip(v) {
+                x.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn merge_from(&self, other: &GameState, keep: &[SigId]) {
         for i in 0..self.len().min(other.len()) {
             if !keep.contains(&i) {
                 self.set(i, other.get(i));
+                self.set_vector(i, other.vector(i));
             }
         }
         self.random
@@ -144,7 +203,7 @@ pub trait Controller: Send + Sync {
         Vec::new()
     }
     fn label(&self, env: &Env, weight: f32, out: &mut Vec<(String, f32)>);
-    fn path(&self, _env: &Env, _out: &mut Vec<(String, f32)>) {}
+    fn path(&self, _env: &Env, _out: &mut Vec<PathNode>) {}
     fn as_flow(&self) -> Option<&SfInst> {
         None
     }
@@ -157,7 +216,7 @@ pub trait Controller: Send + Sync {
 pub fn blend_delta(env: &Env, blend: &Blend, elapsed: f32, old: Delta, new: Delta) -> Delta {
     match blend.class.as_str() {
         "AccelBlendAsset" => new,
-        "BlendCurveWithJointPivotAsset" | "DiffBlendAsset" => Delta::Untraced,
+        "DiffBlendAsset" => Delta::Untraced,
         "TimeScaleBlendAsset" if blend.dof_curves.is_some() => {
             let t = blend_new_weight(blend, elapsed);
             let set = blend.dof_curves.as_ref().and_then(|c| c.sets.iter().find(|s| s.layout == "DeltaTrajectory"));
@@ -168,9 +227,13 @@ pub fn blend_delta(env: &Env, blend: &Blend, elapsed: f32, old: Delta, new: Delt
 }
 
 pub fn apply_blend(env: &Env, blend: &Blend, elapsed: f32, old: &mut AnimPose, new: &AnimPose) {
+    blend_on_rig(env.rig, blend, elapsed, old, new);
+}
+
+pub fn blend_on_rig(rig: &crate::anim_pose::PoseRig, blend: &Blend, elapsed: f32, old: &mut AnimPose, new: &AnimPose) {
     let w = blend_new_weight(blend, elapsed);
     match &blend.dof_curves {
-        Some(c) => crate::anim_pose::blend_masked(old, new, 1.0, Some(&env.rig.dof_weights(c, w))),
+        Some(c) => crate::anim_pose::blend_masked(old, new, 1.0, Some(&rig.dof_weights(c, w))),
         None => old.blend(new, w),
     }
 }
@@ -179,6 +242,7 @@ pub struct BlendInst {
     pub blend: Blend,
     pub elapsed: f32,
     pub prev: Box<NodeInst>,
+    pub pivot: Option<PivotRun>,
 }
 
 pub fn blend_new_weight(blend: &Blend, elapsed: f32) -> f32 {
@@ -202,12 +266,23 @@ pub fn blend_new_weight(blend: &Blend, elapsed: f32) -> f32 {
 }
 
 impl BlendInst {
+    pub fn new(blend: Blend, prev: Box<NodeInst>) -> Self {
+        let pivot = blend.pivot.as_deref().map(PivotRun::new);
+        BlendInst { blend, elapsed: 0.0, prev, pivot }
+    }
+
     pub fn new_weight(&self) -> f32 {
-        blend_new_weight(&self.blend, self.elapsed)
+        match &self.pivot {
+            Some(p) => 1.0 - p.cmd.w_old,
+            None => blend_new_weight(&self.blend, self.elapsed),
+        }
     }
 
     fn done(&self, dt: f32) -> bool {
-        self.blend.blend_time - self.elapsed <= dt || self.new_weight() >= 0.99
+        match &self.pivot {
+            Some(p) => p.remaining(self.blend.blend_time) <= dt,
+            None => self.blend.blend_time - self.elapsed <= dt || self.new_weight() >= 0.99,
+        }
     }
 }
 

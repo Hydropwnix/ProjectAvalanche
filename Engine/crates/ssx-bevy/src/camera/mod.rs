@@ -1,5 +1,6 @@
 pub mod chase;
 pub mod graph;
+pub mod schedules;
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -45,16 +46,19 @@ impl Default for GameProjection {
 impl GameProjection {
     pub fn tan_half(&self) -> (f32, f32) {
         let h = (self.hfov_deg.to_radians() * 0.5).tan();
-        // TODO(guess): wider than 16:9 the view widens sideways ("Hor+"): the game's aspect is the asset value 16:9
-        // (`FLT_CameraViewAspectRatio` = 1.7777778, anim_all.cba; its id 0a4bae12-3345ce4d-88e7fcc2-6ff49954 is
-        // nowhere in the executable: no code sets it from the display), the projection horizontal (`FovIsHorizontal`,
-        // 0x82DF45E0), so the game never drew wider than 16:9; narrower (4:3, 16:10) the game's width is kept and more
-        // shows above and below, where the game put the same 16:9 projection into the 960 × 720 back buffer of a 4:3
-        // display (0x82FB57A0); settle: none wider (a port choice), narrower a 4:3 console capture.
         if self.aspect > GAME_ASPECT {
+            // PORT(choice): a window wider than 16:9 widens the view sideways ("Hor+"), the 16:9 view's vertical FOV
+            // kept; the console never drew wider than 16:9: its aspect is the asset value `FLT_CameraViewAspectRatio`
+            // 1.7777778 (anim_all.cba; the asset id 0a4bae12-3345ce4d-88e7fcc2-6ff49954 is nowhere in the executable,
+            // no code sets it from the display) and the projection takes the FOV horizontally (`FovIsHorizontal`,
+            // 0x82DF45E0).
             let v = h / GAME_ASPECT;
             (v * self.aspect, v)
         } else {
+            // TODO(guess): narrower than 16:9 (4:3, 16:10) the horizontal FOV is kept and more shows above and below;
+            // the console put the same 16:9 projection (`FLT_CameraViewAspectRatio` 1.7777778) into the 960 × 720
+            // back buffer of a 4:3 display (0x82FB57A0) and how that buffer reached the screen (letterboxed or
+            // stretched) was not traced; settle: a 4:3 console capture or the video scaler setup after 0x82FB57A0.
             (h, h / self.aspect)
         }
     }
@@ -184,14 +188,14 @@ pub struct FlyCameraPlugin;
 
 impl Plugin for FlyCameraPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(schedules::CameraSchedulesPlugin);
         app.add_systems(
             crate::shell::level::LevelStartup,
             (|commands: Commands, start: Res<CameraStart>, post: Option<Res<PostSettings>>| {
                 spawn_camera(commands, start.pose, start.bounds, post.is_some())
             })
             .run_if(resource_exists::<CameraStart>),
-        )
-        .add_systems(Update, (look, fly, adjust_speed).run_if(fly_active).run_if(resource_exists::<CameraStart>));
+        );
     }
 }
 
@@ -215,6 +219,13 @@ fn spawn_camera(mut commands: Commands, pose: Pose, bounds: Bounds, game_post: b
         Projection::custom(projection),
         transform,
         FlyCam { yaw, pitch, speed: (extent / 20.0).clamp(SPEED_RANGE.0, SPEED_RANGE.1) },
+        // PORT(choice): direct draws with CPU culling (`NoIndirectDrawing`), not Bevy 0.20's GPU-driven path (indirect
+        // multi-draws, the meshes' data and culling prepared on the GPU). Its draws do merge (Mount Eddie's opaque
+        // phase 7–22 multi-draw batch sets against 139–571 direct draws), but Bevy writes every batch set's bin buffers
+        // and the preprocessing's bind groups again on every frame for every view (the main view, the sun's four
+        // cascades). Re-measured 2026-11-17 on Mount Eddie (1080p, `--benchmark`, all cores): direct 13.9 ms a frame,
+        // render thread 12.3; GPU-driven 22.6 and 21.3. How the console issued its draws is not the port's to copy:
+        // how the game runs is the port's choice, only its picture and play are the original's.
         NoIndirectDrawing,
         ClusterConfig::None,
     ));
@@ -223,7 +234,7 @@ fn spawn_camera(mut commands: Commands, pose: Pose, bounds: Bounds, game_post: b
     }
 }
 
-fn look(
+pub(crate) fn look(
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
@@ -247,7 +258,7 @@ fn look(
     }
 }
 
-fn fly(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cameras: Query<(&mut Transform, &FlyCam)>) {
+pub(crate) fn fly(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cameras: Query<(&mut Transform, &FlyCam)>) {
     let axis = |pos, neg| f32::from(u8::from(keys.pressed(pos))) - f32::from(u8::from(keys.pressed(neg)));
     let fast = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     for (mut transform, cam) in &mut cameras {
@@ -262,7 +273,7 @@ fn fly(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut cameras: Query<(&mu
     }
 }
 
-fn adjust_speed(scroll: Res<AccumulatedMouseScroll>, mut cameras: Query<&mut FlyCam>) {
+pub(crate) fn adjust_speed(scroll: Res<AccumulatedMouseScroll>, mut cameras: Query<&mut FlyCam>) {
     let notches = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_NOTCH,

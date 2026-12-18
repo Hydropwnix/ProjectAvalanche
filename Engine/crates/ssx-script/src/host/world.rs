@@ -43,6 +43,10 @@ pub struct Pkg {
     pub acknowledged: std::collections::BTreeSet<super::elements::ClientId>,
     pub root: ElementId,
     pub settings: NetValue,
+    pub api: u32,
+    pub page: Option<ssx_content::manifest::SettingsPage>,
+    pub title: String,
+    pub about: String,
     pub elements: usize,
     pub data_keys: usize,
     pub data_bytes: usize,
@@ -128,6 +132,8 @@ pub struct World {
     pub side_tick_time: Duration,
     pub rotation: usize,
     pub writer: Option<Writer>,
+    pub book: Option<super::book::SettingsBook>,
+    pub own_book: bool,
     pub game: super::game::GameState,
     pub server: super::server::ServerState,
 }
@@ -173,6 +179,8 @@ impl HostShared {
             side_tick_time: Duration::ZERO,
             rotation: 0,
             writer,
+            book: None,
+            own_book: false,
             game: Default::default(),
             server: Default::default(),
         };

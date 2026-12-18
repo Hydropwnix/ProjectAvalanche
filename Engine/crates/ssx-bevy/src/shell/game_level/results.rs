@@ -6,14 +6,24 @@ use ssx_ui::game::fe::Launch;
 use super::LevelGame;
 use crate::ride::Ride;
 
+pub(super) fn results_message(ui: &mut GameUi, course: Option<ssx_physics::event::Course>, r: &EventResult) {
+    if r.failed {
+        ssx_ui::game::ride::post_death_body(ui, course, r);
+    } else if let Some(f) = ui.fe.as_mut() {
+        ssx_ui::game::fe::flow::store_camera_type(f);
+    }
+    let death = r.failed;
+    ui.fe_call(|fe, env| ssx_ui::game::fe::flow::results_posted(fe, env, death));
+}
+
 pub(super) fn post_results(
     ui: &mut GameUi,
     l: &Launch,
     r: &EventResult,
-    course: Option<ssx_physics::event::Course>,
     o: RideOutcome,
+    stats: &mut ssx_physics::stats::StatsStore,
 ) -> ssx_ui::game::ride::Posted {
-    let RideOutcome { track_bonuses, bot_scores, splits, sim_content_id } = o;
+    let RideOutcome { track_bonuses, bot_scores, splits, sim_content_id, executable } = o;
     let ctx = ssx_ui::game::ride::ResultsContext {
         drop_key: l.drop,
         event_type: r.event_type.map_or(-1, |t| t as i32),
@@ -23,26 +33,17 @@ pub(super) fn post_results(
         bot_scores,
         event_id: ssx_assets::content::data::events::event_id(&l.event),
         sim_content_id,
+        executable,
     };
-    let Some((mut profile, rules)) = ui.fe.as_mut().map(|f| (std::mem::take(&mut f.profile), f.rules.clone())) else {
-        return ssx_ui::game::ride::Posted { won: false, best_not_kept: None, medal: None };
+    let Some(rules) = ui.fe.as_ref().map(|f| f.rules.clone()) else {
+        return ssx_ui::game::ride::Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
     };
-    use ssx_assets::career::profile::DropState;
-    let before = profile.drop_state(l.drop);
-    let posted = ssx_ui::game::ride::post_event_results_with_splits(ui, &ctx, r, splits, &mut profile, &rules);
-    if r.failed {
-        ssx_ui::game::ride::post_death_body(ui, course, r);
-    }
-    if before == DropState::Unlocked && profile.drop_state(l.drop) == DropState::Completed {
-        ssx_ui::game::fe::flow::campaign_drop_completed(&mut ui.values, l.drop);
-    }
-    if let Some(f) = ui.fe.as_mut() {
-        f.profile = profile;
-        ssx_ui::game::fe::flow::store_camera_type(f);
-        f.last_success = Some(posted.won);
-        f.last_result_drop = l.drop;
-    }
-    posted
+    let Some(p) = ssx_ui::game::ride::process_results(ui, &ctx, r, splits, l.drop, &rules, stats) else {
+        return ssx_ui::game::ride::Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
+    };
+    info!("level: the results' stats (0x8251B008): {}", p.stats_line);
+    log_badges(&p.badges);
+    p.posted
 }
 
 pub(super) struct RideOutcome {
@@ -50,6 +51,7 @@ pub(super) struct RideOutcome {
     pub bot_scores: Vec<u32>,
     pub splits: [u32; 4],
     pub sim_content_id: Option<String>,
+    pub executable: ssx_physics::executable::Executable,
 }
 
 pub(super) fn sync_named_flags(l: &mut LevelGame, ride: &mut Ride, ui: &mut GameUi) {
@@ -81,16 +83,16 @@ pub(super) fn sync_named_flags(l: &mut LevelGame, ride: &mut Ride, ui: &mut Game
     l.flags = fe.profile.named_flags.clone();
 }
 
-pub fn stats_from_ride(ui: &mut GameUi, ride: &Ride, names: &std::collections::BTreeMap<u32, String>) {
-    let Some(fe) = ui.fe.as_mut() else { return };
-    let new: Vec<ssx_assets::career::profile::BadgeText> =
-        ssx_ui::game::stats::from_session(&mut fe.profile, &ride.session.stats, names, &fe.rules)
-            .into_iter()
-            .cloned()
-            .collect();
-    for b in &new {
+pub fn stats_from_ride(ui: &mut GameUi, ride: &Ride) {
+    log_badges(&ssx_ui::game::stats::level_take(ui, &ride.session.stats));
+}
+
+pub(super) fn exchange_stats(ui: &mut GameUi, stats: &mut ssx_physics::stats::StatsStore) {
+    log_badges(&ssx_ui::game::stats::level_exchange(ui, stats));
+}
+
+fn log_badges(new: &[ssx_assets::career::profile::BadgeText]) {
+    for b in new {
         info!("level: badge {} awarded ({})", b.name, b.title);
-        ssx_ui::game::fe::notify::post_badge(fe, &mut ui.loc, b);
     }
-    fe.badge_progress.extend(ride.session.stats.badge_progress.iter().map(|(&k, &v)| (k, v)));
 }

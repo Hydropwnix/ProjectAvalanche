@@ -42,37 +42,49 @@ Draft pull requests run no CI until they are marked ready for review.
 - Rust 2024, formatted by `rustfmt` (`Engine/rustfmt.toml`, width 120); clippy clean with `-D warnings`.
 - Parsers read from `&[u8]` with bounds checks and return errors: no panics or unwraps on data from the disc.
 - Name things after what the data is; unknown fields stay in the structure as `unk_*`.
-- **Guess markers**: every guess, approximation, port choice or stand-in for undecoded game behaviour gets a comment
-  at the code site, readable on its own:
+- **Guess markers**: every guess, approximation or stand-in for undecoded game behaviour gets a comment at the code
+  site, readable on its own:
 
   ```rust
   // TODO(guess): <what is guessed>; <what is known: addresses, names, numbers, what was tried>; settle: <what would settle it>
   ```
 
   A change that decodes the behaviour removes the marker.
+- **Port choices**: a decision of the port's own where the original has nothing to decode (the PC's keyboard, mouse,
+  windows and files, aspect ratios wider than 16:9, the launcher, mods, online play and servers, engine mechanics
+  with no console counterpart) gets a comment of its own:
+
+  ```rust
+  // PORT(choice): <the choice and its facts>; <what the console had instead>
+  ```
+
+  A choice that replaces undecoded game behaviour is a guess, not a port choice.
 - The published code carries no comments except these markers and the command-line help texts. Explain your change
   in the pull request's description instead; reviewers keep what matters.
 
 ## Pull requests
 
-- Target the `release/<version>` branch (the next version), not `main`: `main` stays the last release.
+- Target `main`. It is the trunk: every pull request and every snapshot lands there. When a version is complete a
+  short-lived `release/X.Y` branch is cut for its release candidates; it takes only fixes for blockers, and those go to
+  `main` first.
 - One topic per pull request; link the issue or name the marker it settles.
 - Describe what you changed, how you verified it (the checks, and what you saw in the game) and what is left open.
-- Pull requests are squash-merged; the title becomes the commit's subject, so make it a short sentence.
+- Keep the title a short sentence: it becomes the commit's subject.
+- Pull requests to `main` go through the merge queue, which runs the fast check (`fmt`, `clippy`, the tests) once
+  more on top of the current `main`.
 
 **Review.** Maintainers check the **whole** diff — every hunk and test — against the original executable and disc. A
 pull request that adds a new unresolved `TODO(guess)`, an invented behaviour, or code that does not build on the
-current branch is not merged as-is. The verified behaviour is ported into the development tree, then either the clean
-pull request is squash-merged (your authorship kept) or, if it was superseded or still guesses, it is closed with the
-evidence and the verified version lands in the next snapshot. Either way you are credited.
+current `main` is not merged as-is. The verified behaviour is ported into the development tree first. Then either the
+clean pull request is squash-merged, or, when the ported version differs, it lands with the next snapshot and your
+pull request is merged on top of that snapshot (its diff is then empty), so it shows as merged with your authorship.
+Either way you are credited, in the commit and in the snapshot's notes.
 
-**How changes land.** The code here is published as snapshots of the project's working tree. A merged pull request
-is carried into that tree by the maintainers, so it stays in every later snapshot; the snapshot commits that follow
-contain it again together with the other changes of the time. The `release/<version>` branch receives the snapshots
-and the merged pull requests; at release it is merged into `main` and tagged. Snapshots are deliberate — the next
-version is exported only when its content is ready to build and test — and a snapshot build is not a release: the
-release is tagged from a green snapshot run. The full matrix runs only on a snapshot (and a manual dispatch), never
-per pull request or merge.
+**How changes land.** The code here is published as snapshots of the project's working tree, each a commit
+`Snapshot build <n>: …` on `main`. A snapshot runs the full Windows and Linux matrix, builds the downloads and, from
+0.5 on, becomes a dev build that launchers on the dev channel can update to. A release candidate is one of those
+builds; the release is the candidate's own files, unchanged, so nothing is built twice. Snapshots are deliberate, not
+one per change, and the full matrix runs only on a snapshot and on a manual dispatch, never per pull request or merge.
 
 ## License
 

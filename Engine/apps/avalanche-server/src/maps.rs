@@ -15,9 +15,8 @@ use ssx_rules::subset::TuningLimits;
 
 use crate::config::Config;
 
-mod load;
-
-pub use load::{LoadedStart, MapLoad, START_RIDER, load_resolved, mode_choice, record_rules};
+use ssx_physics::map::server_load::check_toml;
+pub use ssx_physics::map::server_load::{LoadedStart, MapLoad, START_RIDER, load_resolved, mode_choice, record_rules};
 
 pub const MAX_LOADED_MAPS: usize = 256;
 
@@ -88,42 +87,43 @@ impl ServerMaps {
 
     pub fn check(&mut self, config: &mut Config) -> Result<(), String> {
         for (k, g) in config.instances.iter_mut().enumerate() {
-            let mode = g.spec.mode;
-            let levels: Vec<&mut Level> = match &mut g.rounds {
-                Some((_, rotation)) => rotation.iter_mut().collect(),
-                None => vec![&mut g.spec.level],
-            };
-            for level in levels {
-                let Level::Map { id, event_type, gamemode } = &mut *level else { continue };
-                let checked = check_record(&self.folder, id, *event_type, gamemode.as_deref())
-                    .map_err(|e| format!("instance {}: {e}", k + 1))?;
-                *event_type = checked.event_type;
-                if !level.fits(mode) {
-                    return Err(format!(
-                        "instance {}: {level} rides {} ({}), not a {} instance's event type (race 5…7, trick 0…2, \
-                         survive and death 3…4, freeride 8)",
-                        k + 1,
-                        checked.event_name,
-                        checked.event_type,
-                        mode.name()
-                    ));
-                }
-                let Level::Map { id, event_type, gamemode } = &*level else { continue };
-                if mode == Mode::Freeride {
-                    self.loader
-                        .load(id, *event_type, gamemode.as_deref())
-                        .map_err(|e| format!("instance {}: {e}", k + 1))?;
-                }
-                self.titles.insert(id.clone(), checked.toml.title);
-                if let (Some(g), Some(t)) = (gamemode, checked.gamemode_title) {
-                    self.gamemode_titles.insert(g.clone(), t);
-                }
+            self.check_instance(g).map_err(|e| format!("instance {}: {e}", k + 1))?;
+        }
+        Ok(())
+    }
+
+    pub fn check_instance(&mut self, g: &mut crate::game_config::GameConfig) -> Result<(), String> {
+        let mode = g.spec.mode;
+        let levels: Vec<&mut Level> = match &mut g.rounds {
+            Some((_, rotation)) => rotation.iter_mut().collect(),
+            None => vec![&mut g.spec.level],
+        };
+        for level in levels {
+            let Level::Map { id, event_type, gamemode } = &mut *level else { continue };
+            let checked = check_record(&self.folder, id, *event_type, gamemode.as_deref())?;
+            *event_type = checked.event_type;
+            if !level.fits(mode) {
+                return Err(format!(
+                    "{level} rides {} ({}), not a {} instance's event type (race 5…7, trick 0…2, survive and death \
+                     3…4, freeride 8)",
+                    checked.event_name,
+                    checked.event_type,
+                    mode.name()
+                ));
             }
-            if let Some((_, rotation)) = &g.rounds
-                && let Some(first) = rotation.first()
-            {
-                g.spec.level.clone_from(first);
+            let Level::Map { id, event_type, gamemode } = &*level else { continue };
+            if mode == Mode::Freeride {
+                self.loader.load(id, *event_type, gamemode.as_deref())?;
             }
+            self.titles.insert(id.clone(), checked.toml.title);
+            if let (Some(g), Some(t)) = (gamemode, checked.gamemode_title) {
+                self.gamemode_titles.insert(g.clone(), t);
+            }
+        }
+        if let Some((_, rotation)) = &g.rounds
+            && let Some(first) = rotation.first()
+        {
+            g.spec.level.clone_from(first);
         }
         Ok(())
     }
@@ -227,7 +227,7 @@ pub fn check_record(folder: &Path, id: &str, event_type: u8, gamemode: Option<&s
         Some(t) => t.map_err(|e| ssx_core::text::message(&e).to_string())?,
         None => return Err(format!("{id}: no package of the server's resources provides it")),
     };
-    load::check_toml(folder, &content, id, &toml)?;
+    check_toml(folder, &content, id, &toml)?;
     let (rules, gamemode_title) = record_rules(&content, &cid, &toml, &choice)?;
     let t = rules.event_type();
     Ok(CheckedRecord { toml, event_type: t as u8, event_name: t.name(), gamemode_title })

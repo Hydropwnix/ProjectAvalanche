@@ -42,7 +42,7 @@ fn hud_projection(
 
 pub(super) fn prompt_step(
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    pads: Query<&Gamepad>,
+    pads: Query<(Entity, &Gamepad)>,
     mode: Option<Res<crate::camera::CameraMode>>,
     mut level: ResMut<LevelGame>,
     ride: Option<ResMut<Ride>>,
@@ -52,7 +52,7 @@ pub(super) fn prompt_step(
     let Some(p) = l.prompts.as_mut().filter(|_| l.up && !l.results_posted && !ride.hold) else { return };
     p.step(f64::from(ride.seconds()), l.clock, &ui.0, &ride, keys.bypass_change_detection());
     let chase = mode.is_none_or(|m| *m == crate::camera::CameraMode::Chase);
-    crate::ride::read_live_controls(&mut ride, &keys, &pads, chase);
+    ride.read_by_test_player(&keys, &pads, chase);
 }
 
 pub(super) fn feed_step(
@@ -61,6 +61,7 @@ pub(super) fn feed_step(
     mut ui: ResMut<GameUiRes>,
     cams: Query<(&Camera, &GlobalTransform), With<FlyCam>>,
     mut audio: Option<ResMut<FrontEndAudio>>,
+    mut ghost_models: Option<ResMut<crate::rider::ghosts::Ghosts>>,
     (link, bots, paused_frames): (
         Option<ResMut<CameraTypeLink>>,
         Option<Res<crate::ride::bots::Bots>>,
@@ -75,18 +76,19 @@ pub(super) fn feed_step(
         if paused_frame {
             l.feed.camera = cams.iter().next().map(|(c, t)| hud_camera(c, t));
             l.feed.paused_frame(&mut ui.0, &ride.state, &ride.session);
+            ui.0.tutorial_paused_frame(&ride.session);
         }
         return;
     }
     l.fed = ride.steps;
     let Some(e) = ride.last_exec else { return };
     let ui = &mut ui.0;
-    // TODO(guess): a port choice — the game's pause holds the simulation and with it every write the simulation makes
-    // into the UI (0x823D2590: the step +0x22, the scripts +0x1BC, the score manager +0x1DC; in game mode 3 also the
-    // live-event manager, 0x823833E8 → 0x82422640), so a ride never steps under it; a session's ride does, and its HUD
-    // feed and tutorial step write into held copies of the value table, the HUD's messages, the gear slots and the
-    // screen fader that the pause's end hands over (each value's last, the messages in order, the held fader when a
-    // fade message reached it); settle: none (the original has no ride stepping under a pause).
+    // PORT(choice): a session's ride steps under the pause, and its HUD feed and tutorial step write into held copies
+    // of the value table, the HUD's messages, the gear slots and the screen fader that the pause's end hands over (each
+    // value's last, the messages in order, the held fader when a fade message reached it); the game's pause holds the
+    // simulation and with it every write the simulation makes into the UI (0x823D2590: the step +0x22, the scripts
+    // +0x1BC, the score manager +0x1DC; in game mode 3 also the live-event manager, 0x823833E8 → 0x82422640), so a ride
+    // never steps under it.
     let held = l.live && l.paused;
     if held && l.sim_hold.is_none() {
         l.sim_hold = Some(SimHold::new(ui));
@@ -99,20 +101,52 @@ pub(super) fn feed_step(
     }
     let clock = &ride.session.event.clock;
     let (ghosts, racers) = l.ghosts.step(clock.seconds, clock.ms(), &ride.world().triggers, &mut ui.loc);
-    l.feed.ghosts =
-        if ssx_physics::event::shows_explore_ghosts(ride.session.event.setup.event_type, ride.session.bots.is_some()) {
-            ghosts
-        } else {
-            Vec::new()
-        };
-    if let Some(b) = bots.as_deref() {
-        l.feed.ghosts.extend(b.live.billboards());
-    }
-    l.feed.ghost_racers = racers;
+    let explore = ssx_physics::event::shows_explore_ghosts(ride.session.event.setup.event_type);
+    l.feed.ghost_racers = if explore { racers } else { Vec::new() };
+    let ui_loc = &mut ui.loc;
+    let listed = ride.session.ghost_manager.hud_list;
+    l.feed.ghosts = match (bots.as_deref(), ride.session.bots.as_ref()) {
+        (Some(b), Some(race)) => listed.then(|| {
+            let titles = &l.feed.rider_titles;
+            let mut list: Vec<_> = b
+                .labels(race)
+                .into_iter()
+                .map(|r| {
+                    let req = &race.bots[r.bot].request;
+                    ssx_ui::game::hud::billboards::racer_ghost(
+                        r.bot,
+                        req,
+                        r.alpha,
+                        r.position.to_array(),
+                        titles,
+                        ui_loc,
+                    )
+                })
+                .collect();
+            list.extend(b.live.billboards());
+            list
+        }),
+        _ => listed.then(|| match ghost_models.as_mut().filter(|_| explore) {
+            Some(g) => {
+                let t = g.drawn_time(&ride);
+                let drawn = g.drawn(t);
+                let mut ghosts = ghosts;
+                ghosts.retain_mut(|b| match drawn.iter().find(|(id, _)| *id == b.id) {
+                    Some((_, p)) => {
+                        b.position = p.to_array();
+                        true
+                    }
+                    None => false,
+                });
+                ghosts
+            }
+            None => Vec::new(),
+        }),
+    };
     l.feed.camera = cams.iter().next().map(|(c, t)| hud_camera(c, t));
     match l.sim_hold.as_mut() {
         Some(hold) => {
-            l.feed.paused_frame(ui, &ride.state, &ride.session);
+            l.feed.frame_modules(ui, &ride.state, &ride.session);
             let feed = &mut l.feed;
             hold.run(ui, |ui| feed.feed(ui, &ride.state, &ride.session, ride.world(), Some(&e)));
         }
@@ -127,12 +161,15 @@ pub(super) fn feed_step(
     if let Some(g) = &ride.session.geotags {
         for ev in &g.events {
             if let ssx_physics::session::geotags::GeotagEvent::Collected { id, value, .. } = ev {
-                let row = l.geotag_rows.iter().find(|r| r.id == *id);
-                let paid = match (row, ui.fe.as_mut()) {
-                    (Some(row), Some(fe)) => fe.profile.collect_geotag(g.data.track_key, row),
-                    _ => None,
-                };
-                info!("level: geotag {id} picked up ({value} credits): paid {paid:?}");
+                let paid =
+                    l.geotag_rows.iter().find(|r| r.id == *id).and_then(|row| {
+                        ssx_ui::game::ride::geotag_collected(ui, g.data.track_key, row, g.data.disc_total)
+                    });
+                info!(
+                    "level: geotag {id} picked up ({value} credits): paid {paid:?}, USER_bank {}, GEOCACHE_ResultList {:?}",
+                    ui.values.int(0x228),
+                    ui.values.ints(ssx_ui::game::values::id::GEOCACHE_RESULT_LIST)
+                );
             }
         }
     }
@@ -140,13 +177,14 @@ pub(super) fn feed_step(
         && let Some(r) = &ride.session.event.result
     {
         info!(
-            "level: results at {:.2} s: time {} ms, points {}, place {:?}, medal {:?}, failed {}",
+            "level: results at {:.2} s: time {} ms, points {}, place {:?}, medal {:?}, failed {}, step {}",
             ride.seconds(),
             r.time_ms,
             r.points,
             r.rank.map(|k| k + 1),
             r.medal,
-            r.failed
+            r.failed,
+            ride.steps
         );
         l.result = Some(r.clone());
     }
@@ -161,6 +199,7 @@ pub(super) fn feed_step(
             r.points,
             l.rival_values.len()
         );
+        ride.session.results_job.queue();
         l.result = Some(r);
     }
     let events = ride.session.tutorial.as_mut().map_or_else(Vec::new, |t| t.take_events());

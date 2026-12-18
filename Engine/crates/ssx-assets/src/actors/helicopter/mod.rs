@@ -1,11 +1,13 @@
 mod animation;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use ssx_formats::attrib::collection::{self, Collection, DecodedCollection, Field, FieldData};
-use ssx_formats::attrib::{Schema, Value, Vault, fnv1};
+use ssx_formats::attrib::collection::FieldData;
+use ssx_formats::attrib::{Value, fnv1};
 use ssx_formats::crsf::{CrsfFile, SceneGraph};
 
 use crate::character::{Skin, Srt};
@@ -51,66 +53,67 @@ pub struct HeliChoice {
     pub gameobject: u32,
 }
 
-pub(crate) struct Vaults {
-    cols: Vec<Vec<Collection>>,
-    decoded: Vec<Vec<DecodedCollection>>,
-    index: Vec<HashMap<(u32, u32), usize>>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropRef {
+    Vault(u32),
+    QuickSelect { ge_drop: u32 },
 }
+
+impl DropRef {
+    pub fn named(name: &str) -> Self {
+        DropRef::Vault(fnv1(name.as_bytes()))
+    }
+
+    fn record(self) -> u32 {
+        match self {
+            DropRef::Vault(key) => key,
+            DropRef::QuickSelect { .. } => ssx_rules::quick_select::TEMPLATE,
+        }
+    }
+}
+
+trait DropFields {
+    fn holds(&self, class: u32, coll: u32) -> bool;
+    fn reference(&self, class: u32, coll: u32, key: u32) -> Result<u32>;
+    fn text(&self, class: u32, coll: u32, key: u32) -> Result<Option<String>>;
+}
+
+pub(crate) struct Vaults(crate::career::data::Vaults);
 
 impl Vaults {
     pub(crate) fn load(big_root: &Path) -> Result<Self> {
-        let dir = big_root.join("bootcache/data/xenon/attribdb");
-        let read = |name: &str| -> Result<(Vec<u8>, Vec<u8>)> {
-            let p = dir.join(name);
-            Ok((
-                std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?,
-                std::fs::read(p.with_extension("bin")).with_context(|| format!("reading {}", p.display()))?,
-            ))
-        };
-        let (svlt, sbin) = read("attribdb_schema.vlt")?;
-        let schema = Schema::from_vault(&Vault::parse(&svlt, &sbin)?).context("reading the schema")?;
-        let mut out = Self { cols: Vec::new(), decoded: Vec::new(), index: Vec::new() };
-        for name in ["attribdb.vlt", "ge_attribdb.vlt"] {
-            let (vlt, bin) = read(name)?;
-            let vault = Vault::parse(&vlt, &bin).with_context(|| format!("parsing {name}"))?;
-            let cols = collection::collections(&vault)?;
-            let mut decoded =
-                cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-            if name == "attribdb.vlt" {
-                crate::content::data::events::route_ui_drops(big_root, &cols, &mut decoded);
-            }
-            out.index.push(collection::index(&cols));
-            out.cols.push(cols);
-            out.decoded.push(decoded);
-        }
-        Ok(out)
-    }
-
-    fn field(&self, class: u32, coll: u32, key: u32) -> Result<Option<&Field>> {
-        for v in 0..self.cols.len() {
-            if let Some(&i) = self.index[v].get(&(class, coll)) {
-                let fields = collection::with_inherited(&self.cols[v], &self.decoded[v], &self.index[v], i)?;
-                return Ok(fields.into_iter().map(|(_, f)| f).find(|f| f.key == key));
-            }
-        }
-        bail!("collection {class:#010x}/{coll:#010x} not found")
+        Ok(Self(crate::career::data::Vaults::load(big_root)?))
     }
 
     pub(crate) fn reference(&self, class: u32, coll: u32, key: u32) -> Result<u32> {
-        Ok(self.field(class, coll, key)?.map_or(0, |f| refs(&f.data).first().map_or(0, |r| r.collection)))
+        Ok(self.0.rec(class, coll)?.reference(key))
     }
 
     fn text(&self, class: u32, coll: u32, key: u32) -> Result<Option<String>> {
-        Ok(self.field(class, coll, key)?.and_then(|f| match &f.data {
-            FieldData::Single(Value::Text(t)) => t.clone(),
-            FieldData::Array(v) => v.iter().find_map(|x| if let Value::Text(t) = x { t.clone() } else { None }),
-            _ => None,
-        }))
+        Ok(self.0.rec(class, coll)?.text(key))
+    }
+}
+
+impl DropFields for Vaults {
+    fn holds(&self, class: u32, coll: u32) -> bool {
+        self.0.keys_of(class).contains(&coll)
+    }
+
+    fn reference(&self, class: u32, coll: u32, key: u32) -> Result<u32> {
+        Vaults::reference(self, class, coll, key)
+    }
+
+    fn text(&self, class: u32, coll: u32, key: u32) -> Result<Option<String>> {
+        Vaults::text(self, class, coll, key)
     }
 }
 
 pub fn drop_helicopter(big_root: &Path, ui_drop: &str) -> Result<HeliChoice> {
-    choice(&Vaults::load(big_root)?, fnv1(ui_drop.as_bytes())).with_context(|| format!("ui_drop {ui_drop}"))
+    helicopter_of(big_root, DropRef::named(ui_drop), ui_drop)
+}
+
+pub fn helicopter_of(big_root: &Path, drop: DropRef, name: &str) -> Result<HeliChoice> {
+    choice(&Vaults::load(big_root)?, drop).with_context(|| format!("ui_drop {name}"))
 }
 
 pub fn default_helicopter(big_root: &Path) -> Result<HeliChoice> {
@@ -119,40 +122,64 @@ pub fn default_helicopter(big_root: &Path) -> Result<HeliChoice> {
 
 pub fn survey(big_root: &Path) -> Result<Vec<(u32, Result<HeliChoice>)>> {
     let v = Vaults::load(big_root)?;
-    let keys: Vec<u32> = v.cols[0].iter().filter(|c| c.class == CLASS_UI_DROP).map(|c| c.key).collect();
-    Ok(keys.into_iter().map(|k| (k, choice(&v, k))).collect())
+    let keys = v.0.keys_of(CLASS_UI_DROP);
+    Ok(keys.into_iter().map(|k| (k, choice(&v, DropRef::Vault(k)))).collect())
+}
+
+pub struct QuickSelectRow {
+    pub ge_drop: u32,
+    pub quick: Result<HeliChoice>,
+    pub drops: Vec<(u32, Result<HeliChoice>)>,
+}
+
+pub fn quick_select_survey(big_root: &Path) -> Result<Vec<QuickSelectRow>> {
+    let v = Vaults::load(big_root)?;
+    let mut drops: HashMap<u32, Vec<(u32, Result<HeliChoice>)>> = HashMap::new();
+    for k in v.0.keys_of(CLASS_UI_DROP) {
+        let ge_drop = v.reference(CLASS_UI_DROP, k, FIELD_UI_DROP_GE_DROP)?;
+        drops.entry(ge_drop).or_default().push((k, choice(&v, DropRef::Vault(k))));
+    }
+    let rows = v.0.keys_of(CLASS_GE_DROP).into_iter().map(|ge_drop| QuickSelectRow {
+        ge_drop,
+        quick: choice(&v, DropRef::QuickSelect { ge_drop }),
+        drops: drops.remove(&ge_drop).unwrap_or_default(),
+    });
+    Ok(rows.collect())
 }
 
 pub fn drop_range(big_root: &Path, ui_drop: &str) -> Result<(u32, u32)> {
-    peak_range(&Vaults::load(big_root)?, fnv1(ui_drop.as_bytes())).with_context(|| format!("ui_drop {ui_drop}"))
+    peak_range(&Vaults::load(big_root)?, DropRef::named(ui_drop)).with_context(|| format!("ui_drop {ui_drop}"))
 }
 
-fn peak_range(v: &Vaults, drop: u32) -> Result<(u32, u32)> {
-    let mut peak = v.reference(CLASS_UI_DROP, drop, FIELD_UI_DROP_PEAK)?;
+fn peak_range(v: &impl DropFields, drop: DropRef) -> Result<(u32, u32)> {
+    let mut peak = v.reference(CLASS_UI_DROP, drop.record(), FIELD_UI_DROP_PEAK)?;
     if peak == 0 {
-        let ge_drop = v.reference(CLASS_UI_DROP, drop, FIELD_UI_DROP_GE_DROP)?;
+        let ge_drop = match drop {
+            DropRef::Vault(key) => v.reference(CLASS_UI_DROP, key, FIELD_UI_DROP_GE_DROP)?,
+            DropRef::QuickSelect { ge_drop } => ge_drop,
+        };
         let name = v
             .text(CLASS_GE_DROP, ge_drop, FIELD_GE_DROP_PEAK)?
             .with_context(|| format!("ge_drop {ge_drop:08x} names no peak"))?;
         peak = fnv1(name.as_bytes());
     }
-    Ok((peak, v.reference(CLASS_PEAK, peak, FIELD_PEAK_RANGE)?))
+    let range = if v.holds(CLASS_PEAK, peak) { v.reference(CLASS_PEAK, peak, FIELD_PEAK_RANGE)? } else { 0 };
+    Ok((peak, range))
 }
 
-fn choice(v: &Vaults, drop: u32) -> Result<HeliChoice> {
-    let own = v.reference(CLASS_UI_DROP, drop, FIELD_UI_DROP_HELICOPTER)?;
+fn choice(v: &impl DropFields, drop: DropRef) -> Result<HeliChoice> {
+    let own = v.reference(CLASS_UI_DROP, drop.record(), FIELD_UI_DROP_HELICOPTER)?;
     let (peak, range) = peak_range(v, drop)?;
     let (key, source) = if own != 0 {
         (own, HeliSource::Drop)
     } else {
-        let r = v.reference(CLASS_RANGE, range, FIELD_RANGE_HELICOPTER)?;
-        anyhow::ensure!(r != 0, "neither the drop nor its range {range:08x} names a helicopter");
-        (r, HeliSource::Range)
+        let r = if v.holds(CLASS_RANGE, range) { v.reference(CLASS_RANGE, range, FIELD_RANGE_HELICOPTER)? } else { 0 };
+        if r != 0 { (r, HeliSource::Range) } else { (DEFAULT_HELICOPTER, HeliSource::Default) }
     };
     helicopter(v, key, source, peak, range)
 }
 
-fn helicopter(v: &Vaults, key: u32, source: HeliSource, peak: u32, range: u32) -> Result<HeliChoice> {
+fn helicopter(v: &impl DropFields, key: u32, source: HeliSource, peak: u32, range: u32) -> Result<HeliChoice> {
     let gameobject = v.reference(CLASS_HELICOPTER, key, FIELD_HELI_GAMEOBJECT)?;
     anyhow::ensure!(gameobject != 0, "helicopter {key:08x} has no game object");
     Ok(HeliChoice {
@@ -179,8 +206,15 @@ pub struct HeliModel {
     pub lod_thresholds: Vec<f32>,
     pub rig: SceneGraph,
     pub bind: Vec<Srt>,
-    pub parts: Vec<HeliPart>,
+    pub lod_parts: Vec<Vec<HeliPart>>,
+    pub model_box: Option<([f32; 3], [f32; 3])>,
     pub problems: Vec<String>,
+}
+
+impl HeliModel {
+    pub fn parts(&self) -> &[HeliPart] {
+        self.lod_parts.first().map_or(&[], Vec::as_slice)
+    }
 }
 
 pub fn load_model(big_root: &Path, track: &str, key: u32) -> Result<HeliModel> {
@@ -188,7 +222,7 @@ pub fn load_model(big_root: &Path, track: &str, key: u32) -> Result<HeliModel> {
 }
 
 pub fn load_model_in(big_root: &Path, track: Option<&str>, key: u32) -> Result<HeliModel> {
-    let (lod_thresholds, lod0) = with_level_db(big_root, track, |db| {
+    let (lod_thresholds, models) = with_level_db(big_root, track, |db| {
         let mut thresholds = Vec::new();
         let mut models = Vec::new();
         for f in db.fields(CLASS_GAMEOBJECT, key)? {
@@ -209,68 +243,87 @@ pub fn load_model_in(big_root: &Path, track: Option<&str>, key: u32) -> Result<H
                 _ => {}
             }
         }
-        Ok((thresholds, models.into_iter().next().with_context(|| format!("game object {key:08x} has no model"))?))
+        if models.is_empty() {
+            bail!("game object {key:08x} has no model");
+        }
+        Ok((thresholds, models))
     })?;
     let mut problems = Vec::new();
-    let mut loaded = Vec::new();
+    let mut loaded_lods = Vec::new();
     let mut rig: Option<SceneGraph> = None;
-    for p in lod0 {
-        let read = || -> Result<(ObjectMesh, CrsfFile)> {
-            let crsf_rel = p.crsf.as_deref().context("no FileRef (.crsf)")?;
-            let mesh = crate::content::models::rider_mesh(big_root, &p.geom)?;
-            let crsf = asset_file(big_root, crsf_rel).with_context(|| format!("{crsf_rel} not found"))?;
-            let file = CrsfFile::parse(&std::fs::read(&crsf).with_context(|| format!("reading {}", crsf.display()))?)
-                .with_context(|| format!("parsing {}", crsf.display()))?;
-            Ok((mesh, file))
-        };
-        match read() {
-            Ok((mesh, file)) => {
-                if let Some(scene) = &file.scene {
-                    let joints = |g: &SceneGraph| -> Vec<(String, Option<String>)> {
-                        g.nodes
-                            .iter()
-                            .filter(|n| matches!(n.kind, ssx_formats::crsf::NodeKind::Joint(_)))
-                            .map(|n| (n.name.clone(), n.parent.map(|q| g.nodes[q].name.clone())))
-                            .collect()
-                    };
-                    match &rig {
-                        None => rig = Some(scene.clone()),
-                        Some(r) if joints(r) != joints(scene) => {
-                            problems.push(format!("{}: its skeleton differs from the first part's", p.name));
+    for (lod, refs) in models.into_iter().enumerate() {
+        let mut loaded = Vec::new();
+        for p in refs {
+            let read = || -> Result<(ObjectMesh, CrsfFile)> {
+                let crsf_rel = p.crsf.as_deref().context("no FileRef (.crsf)")?;
+                let mesh = crate::content::models::rider_mesh(big_root, &p.geom)?;
+                let crsf = asset_file(big_root, crsf_rel).with_context(|| format!("{crsf_rel} not found"))?;
+                let file =
+                    CrsfFile::parse(&std::fs::read(&crsf).with_context(|| format!("reading {}", crsf.display()))?)
+                        .with_context(|| format!("parsing {}", crsf.display()))?;
+                Ok((mesh, file))
+            };
+            match read() {
+                Ok((mesh, file)) => {
+                    if let Some(scene) = &file.scene {
+                        let joints = |g: &SceneGraph| -> Vec<(String, Option<String>)> {
+                            g.nodes
+                                .iter()
+                                .filter(|n| matches!(n.kind, ssx_formats::crsf::NodeKind::Joint(_)))
+                                .map(|n| (n.name.clone(), n.parent.map(|q| g.nodes[q].name.clone())))
+                                .collect()
+                        };
+                        match &rig {
+                            None => rig = Some(scene.clone()),
+                            Some(r) if joints(r) != joints(scene) => {
+                                problems
+                                    .push(format!("LOD {lod} {}: its skeleton differs from the first part's", p.name));
+                            }
+                            Some(_) => {}
                         }
-                        Some(_) => {}
                     }
+                    loaded.push((p, mesh, file));
                 }
-                loaded.push((p, mesh, file));
+                Err(e) => problems.push(format!("LOD {lod} {}: {e:#}", p.name)),
             }
-            Err(e) => problems.push(format!("{}: {e:#}", p.name)),
         }
+        loaded_lods.push(loaded);
     }
     let rig = rig.context("no helicopter part has a scene graph")?;
     let mut face_offsets = HashMap::new();
-    for (_, _, file) in &loaded {
+    for (_, _, file) in loaded_lods.first().into_iter().flatten() {
         for o in file.face_offsets.iter().flatten() {
             face_offsets.insert(o.joint.clone(), o.translate);
         }
     }
     let bind = bind_pose(&rig, &face_offsets);
-    let mut parts = Vec::new();
-    for (p, mesh, file) in loaded {
-        let skin = if file.weights.is_some() {
-            match skin_of(&file, &rig, mesh.positions.len()) {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    problems.push(format!("{}: {e:#}", p.name));
-                    continue;
+    let mut lod_parts = Vec::new();
+    for (lod, loaded) in loaded_lods.into_iter().enumerate() {
+        let mut parts = Vec::new();
+        for (p, mesh, file) in loaded {
+            let skin = if file.weights.is_some() {
+                match skin_of(&file, &rig, mesh.positions.len()) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        problems.push(format!("LOD {lod} {}: {e:#}", p.name));
+                        continue;
+                    }
                 }
-            }
-        } else {
-            None
-        };
-        parts.push(HeliPart { mesh_name: p.name, mesh, skin, material: p.material });
+            } else {
+                None
+            };
+            parts.push(HeliPart { mesh_name: p.name, mesh, skin, material: p.material });
+        }
+        if parts.is_empty() {
+            problems.push(format!("LOD {lod}: no part loaded"));
+        }
+        lod_parts.push(parts);
     }
-    if parts.is_empty() {
-        bail!("game object {key:08x}: no part loaded ({})", problems.join("; "));
+    if lod_parts.first().is_none_or(Vec::is_empty) {
+        bail!("game object {key:08x}: no LOD-0 part loaded ({})", problems.join("; "));
     }
-    Ok(HeliModel { lod_thresholds, rig, bind, parts, problems })
+    let model_box = lod_parts.first().into_iter().flatten().filter_map(|p| p.mesh.bounds).reduce(|(lo, hi), (l, h)| {
+        (std::array::from_fn(|i| lo[i].min(l[i])), std::array::from_fn(|i| hi[i].max(h[i])))
+    });
+    Ok(HeliModel { lod_thresholds, rig, bind, lod_parts, model_box, problems })
 }

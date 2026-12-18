@@ -4,19 +4,24 @@ mod commit;
 mod error;
 mod folder;
 mod identity;
+#[cfg(feature = "formats")]
+pub mod newer;
 mod slot;
+mod space;
 mod sys;
 #[cfg(test)]
 mod tests;
 mod tree;
 mod write;
+pub mod writer;
 
 #[cfg(feature = "cap-std")]
-pub use cap::replace_in;
+pub use cap::{create_in, rename_new_in, replace_in};
 pub use commit::{Committer, committing};
 pub use error::Error;
-pub use identity::{Identity, open_plain};
+pub use identity::{Identity, open_plain, set_modified_plain};
 pub use slot::{SLOTS, partial_target};
+pub use space::free_space;
 pub use tree::{
     copy_new, create_dir_all, install_folder, keep_copy, move_aside, rename_new, rename_over, sync_folder, sync_tree,
 };

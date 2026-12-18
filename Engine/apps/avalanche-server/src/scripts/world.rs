@@ -75,6 +75,10 @@ impl Pending {
     pub fn link(&self, client: u32) -> Option<Entity> {
         self.links.get(&client).copied()
     }
+
+    pub fn outcome(&mut self, event: ServerEvent) {
+        self.job.frame.events.push(event);
+    }
 }
 
 #[derive(Resource, Default, Debug)]
@@ -98,7 +102,7 @@ pub fn step(
     (mut inbox, mut sessions, mut reports): Net,
     (log, list): (Res<RoundLog>, Option<Res<Instances>>),
     (timeline, time): Clocks,
-    (mut held, identities): (ResMut<HeldJoins>, Res<Identities>),
+    (mut held, identities, checks): (ResMut<HeldJoins>, Res<Identities>, Res<super::create::InstanceChecks>),
     live: Query<Live, (With<ClientOf>, Without<Kicked>)>,
     pings: Query<&PlayerPing>,
 ) {
@@ -167,8 +171,13 @@ pub fn step(
     }
     p.drops.retain(|c, _| views.iter().any(|v| v.client == *c));
     let events = std::mem::take(&mut p.job.frame.events);
-    p.job.frame =
-        ServerFrame { now, instances: instances(list, &names, tick, tick_ms), players: players(list, views), events };
+    p.job.frame = ServerFrame {
+        now,
+        instances: instances(list, &names, tick, tick_ms),
+        players: players(list, views),
+        events,
+        making: checks.making.keys().copied().collect(),
+    };
     p.job.resync = std::mem::take(&mut p.resync).into_iter().collect();
     p.job.connecting = std::mem::take(&mut held.to_ask);
     p.job.forgotten = std::mem::take(&mut held.forgotten);
@@ -200,7 +209,7 @@ pub fn collect(
     (timeline, time): Clocks,
     mut held: ResMut<HeldJoins>,
     (mut orders, mut heard, ops): (ResMut<OperationOrders>, ResMut<ShutdownHeard>, Option<Res<OperationHttpRes>>),
-    mut commands: Commands,
+    (mut commands, mut world): (Commands, ResMut<super::orders::FromScripts>),
 ) {
     let now = time.elapsed();
     held.expire(now);
@@ -217,6 +226,8 @@ pub fn collect(
             heard.answered |= std::mem::take(&mut pending.shutdown_in_flight);
         }
         orders.orders.append(&mut d.orders.operation);
+        world.orders.append(&mut d.orders.world);
+        world.withdrawn.append(&mut d.orders.withdrawn);
         for (resource, spent) in std::mem::take(&mut d.spent) {
             if let Some(ops) = &ops
                 && let Err(e) = ops.0.script_time(&resource, spent)

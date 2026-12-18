@@ -24,7 +24,7 @@ pub struct RiderRecord {
     pub round_icon: Option<ContentId>,
     pub icon: Option<ContentId>,
     pub default: bool,
-    pub unk_940b9b22: i64,
+    pub score: i64,
 }
 
 pub const CLEARED_SLOTS: [&str; 3] = ["iceaxe", "oxygentank", "wingsuit"];
@@ -74,7 +74,7 @@ pub(crate) struct RawCareer {
     #[serde(default)]
     default: bool,
     #[serde(rename = "0x940b9b22")]
-    unk_940b9b22: Option<toml::Spanned<i64>>,
+    score: Option<toml::Spanned<i64>>,
 }
 
 pub const MAX_VOICE_LINES: usize = 1024;
@@ -179,9 +179,9 @@ fn career(at: &mut At, c: &RawCareer) -> Option<RiderRecord> {
         at.push(c.cost.span(), format!("cost: 0 to {MAX_COST} credits"));
     }
     let stat_bonuses = c.stat_bonuses.as_ref().map(|s| at.stat_pairs(s, "stat_bonuses")).unwrap_or_default();
-    let unk_940b9b22 = c.unk_940b9b22.as_ref().map_or(0, |v| *v.get_ref());
-    if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&unk_940b9b22) {
-        at.push(c.unk_940b9b22.as_ref().map_or(0..0, |v| v.span()), "0x940b9b22: a 32-bit integer".into());
+    let score = c.score.as_ref().map_or(0, |v| *v.get_ref());
+    if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&score) {
+        at.push(c.score.as_ref().map_or(0..0, |v| v.span()), "0x940b9b22: a 32-bit integer".into());
     }
     Some(RiderRecord {
         title: title?,
@@ -194,7 +194,7 @@ fn career(at: &mut At, c: &RawCareer) -> Option<RiderRecord> {
         round_icon,
         icon,
         default: c.default,
-        unk_940b9b22,
+        score,
     })
 }
 
@@ -256,7 +256,7 @@ impl RiderRecord {
             }
         }
         t.insert("default".into(), toml::Value::Boolean(self.default));
-        t.insert("0x940b9b22".into(), toml::Value::Integer(self.unk_940b9b22));
+        t.insert("0x940b9b22".into(), toml::Value::Integer(self.score));
         t
     }
 }

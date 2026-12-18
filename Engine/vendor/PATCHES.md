@@ -4,7 +4,7 @@ Each directory here is a crate exactly as published on crates.io (the `.crate` c
 `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`) plus the patches listed below, and nothing else. The
 workspace uses them through `[patch.crates-io]` in `Engine/Cargo.toml`; they are not workspace members (`exclude`), so
 our formatting, lints and tests do not run on them. Every patched place carries a comment that starts with
-`Project Avalanche patch` and names its patch (T1…T20 below).
+`Project Avalanche patch` and names its patch (T1…T30 below; T28 adds an upstream file unchanged and has no comment).
 
 **Licenses.** lightyear and bevy_replicon are MIT OR Apache-2.0. lightyear's published crates carry no license file;
 each lightyear directory holds `LICENSE-MIT` and `LICENSE-APACHE` from the lightyear repository at the commit the
@@ -16,7 +16,10 @@ Security Research Group; published from `782dab2135ea64a057c097088a13eb8ed3cc332
 gilrs 0.11.2 is MIT OR Apache-2.0; its published crate omits the root license files, so its directory also carries
 `LICENSE-MIT` and `LICENSE-APACHE` from its published commit `07e286e24b046cf39e5c367daa2770b805a64692` in
 `https://gitlab.com/gilrs-project/gilrs` (the commit recorded in `.cargo_vcs_info.json`). Its bundled
-`SDL_GameControllerDB/LICENSE` is retained unchanged (zlib, Sam Lantinga).
+`SDL_GameControllerDB/LICENSE` is retained unchanged (zlib, Sam Lantinga). gilrs-core 0.6.8 (MIT OR Apache-2.0) was
+published from the same commit and its crate omits the same files, so its directory carries the same two license
+files. T23's `src/mapping/automatic.rs` is a translation of SDL 3.4.20 code (zlib): it is marked as altered and keeps
+SDL's licence notice in full, as the zlib licence's conditions 2 and 3 ask.
 
 **Decisions.** The user, 2026-10-23 (`Docs/architecture/multiplayer.md` §16, D18 and D19): patch lightyear in the
 workspace, keep `std` maths, fix the crash bugs in our copy, report nothing upstream. Measurements:
@@ -40,10 +43,12 @@ again (or drops it if the release has an equivalent fix); the line numbers below
 | `lightyear` 0.31.0 | T2 |
 | `lightyear_netcode` 0.31.0 | T3, T8, T9, T15 |
 | `lightyear_udp` 0.31.0 | T4, T11, T16 |
-| `lightyear_core` 0.31.0 | T10 |
+| `lightyear_core` 0.31.0 | T10, T27, T29 |
+| `lightyear_sync` 0.31.0 | T27, T29 |
 | `bevy_replicon` 0.45.2 | T12, T14 |
-| `rav1d` 1.1.0 | T17, T18 |
-| `gilrs` 0.11.2 | T19, T20 |
+| `rav1d` 1.1.0 | T17, T18, T28, T30 |
+| `gilrs` 0.11.2 | T19, T20, T22, T23, T24, T25 (tests), T26 |
+| `gilrs-core` 0.6.8 | T21, T25, T26 (the Wine check) |
 
 ## T1 — fragment reassembly is bounded (`lightyear_transport`)
 
@@ -409,6 +414,266 @@ deprecated module constant. Both warnings are in the unmodified published source
 primitive `f32` associated constant, whose value is identical. No gain-clamping behaviour changes and no lint
 is suppressed. Its T20 comment identifies the modification.
 
+## T21 — gilrs-core keeps the evdev facts SDL's automatic mapping reads (`gilrs-core`, vendored for it)
+
+**Why.** T23 ports SDL's automatic gamepad mapping, which reads three facts per Linux device: the key and absolute-axis
+capability bits (gilrs-core already keeps them), each absolute axis' `EVIOCGABS` answer (SDL 3.4.20
+`GuessIfAxesAreDigitalHat`, `src/joystick/linux/SDL_sysjoystick.c:1192-1223`, tells a digital hat by its range;
+`HandleHat`, 1730-1777, reads it by that range) and the device's kernel driver (the xpad d-pad rule, 2672-2688).
+gilrs-core 0.6.8 used the `EVIOCGABS` answer only for its own normalisation and dropped it, and never asked udev for
+the driver.
+
+**What.** `src/platform/linux/gamepad.rs`: `AxesInfo` keeps each axis' `EvdevAbsInfo` (minimum, maximum, fuzz, flat,
+resolution) where the ioctl succeeded (SDL skips an axis whose `EVIOCGABS` fails); the device's driver is read as
+SDL's `SDL_UDEV_GetProductInfo` reads it (`src/core/linux/SDL_udev.c:279-287`: `udev_device_get_driver`, else the
+`ID_USB_DRIVER` property; a name that is not UTF-8 counts as none), at enumeration and hotplug; without udev (the
+inotify fallback) there is none, as in SDL without libudev. `udev.rs` adds `Device::driver`. The crate root exports
+`EvdevAbsInfo`, `Gamepad::evdev_abs_info(code)`, `Gamepad::udev_driver()` and `EvCode::from_evdev(kind, code)` on
+Linux only. Nothing else changes: no event, value or normalisation differs, other platforms compile none of it.
+
+## T22 — gilrs looks a gamepad's mapping row up in SDL's order (`gilrs`)
+
+**Why.** gilrs 0.11.2 finds a row only by the device's exact GUID. SDL 3.4.20 (`SDL_PrivateGetGamepadMappingForGUID`,
+`src/joystick/SDL_gamepad.c:1426-1462`, its matcher 1372-1421) tries the exact GUID, then — for a GUID whose layout
+carries a version (`SDL_JoystickGUIDUsesVersion`, `SDL_joystick.c:3132-3146`) — the first row in list order that
+matches with the version cleared; and a row replaces an older one for the same GUID only at the same or a higher
+priority, keeping its place in the list (`SDL_PrivateAddMappingForGUID`, 2133-2256, the replacement 2199-2246; the
+priorities `SDL_GamepadMappingPriority`, 92-97: default, API, user). The Nacon GC-100's 0110 GUID is an example: its
+0112 row would have matched without the version (T19 added the exact row before this was known).
+
+**What.** `src/mapping/mod.rs`, Linux only: `MappingDb` records each row's origin (`Origin`: the bundled rows as
+SDL's DEFAULT, rows the application adds as API, `SDL_GAMECONTROLLERCONFIG`'s as USER) and the GUIDs' list order;
+`insert_from` keeps a row against a lower-priority one and keeps its place when replaced; `lookup` answers exact, then
+without the version in list order. `src/mapping/select.rs` reads SDL's GUID layout (`sdl_guid`: the standard form of
+`SDL_CreateJoystickGUID`, `SDL_joystick.c:2933-2975`; vendor and product as `SDL_GetJoystickGUIDInfo`, 2860-2921).
+The previous exact `get` stays for the other platforms.
+
+## T23 — a Linux gamepad no row names gets SDL's automatic mapping (`gilrs`)
+
+**Why.** A player's pad without a row in the bundled database (Linux) got gilrs' default mapping, which turns
+`ABS_Z` / `ABS_RZ` into `Axis::LeftZ` / `Axis::RightZ`: the game, which reads `LeftTrigger2` / `RightTrigger2`, had dead
+analog triggers (`Docs/research/controller-input.md`). T19 fixed one pad. SDL itself does not need a row for such a
+pad: when its lookup misses, SDL 3.4.20 builds a mapping from the device's evdev capabilities
+(`SDL_PrivateGetGamepadMapping`, `src/joystick/SDL_gamepad.c:2368-2392` → `SDL_PrivateGenerateAutomaticGamepadMapping`,
+2306-2366 → `LINUX_JoystickGetGamepadMapping`, `src/joystick/linux/SDL_sysjoystick.c:2287-2820`).
+
+**What.** `src/mapping/automatic.rs` translates that rule (it carries SDL's licence notice and SDL's line numbers at
+each step): no `BTN_GAMEPAD`, no mapping (2350); SDL's button, axis and hat indices (`ConfigJoystick`, 1225-1345; a hat
+whose axes span −1…1 is digital, 1192-1223); face buttons with Sony's west/north swap; Back, Start, the stick clicks,
+Guide; the shoulders `BTN_TL`/`BTN_TR`, else digital hat 1, else analog `ABS_HAT1Y`/`ABS_HAT1X`; the triggers
+`ABS_HAT2Y`/`ABS_BRAKE`/`ABS_Z` and `ABS_HAT2X`/`ABS_GAS`/`ABS_RZ`, else digital hat 2, else `BTN_TL2`/`BTN_TR2`
+(2515-2600); the d-pad `BTN_DPAD_*`, else digital hat 0, else analog hat 0, else xpad's `BTN_TRIGGER_HAPPY1…4`
+(2658-2688); the sticks `ABS_X`/`ABS_Y` and `ABS_RX`/`ABS_RY`, else `ABS_Z`/`ABS_RZ` (2725-2732); the paddles
+`BTN_GRIPR`/`GRIPL`/`GRIPR2`/`GRIPL2`, else on a Microsoft pad `BTN_TRIGGER_HAPPY5…8` (2739-2795), and `KEY_RECORD` as
+misc1 (2797-2803). The elements are written in SDL's order (its row string,
+`SDL_gamepad.c:2743`), and an input bound to two elements drives only the first, as SDL's bindings do
+(`HandleJoystickAxis` / `HandleJoystickButton`, 247-321). A digital hat is read as `HandleHat` reads it (1730-1777: the
+range in thirds, growing extremes), its directions on hat 0 as the d-pad axes, which gilrs' d-pad filter turns into the
+d-pad buttons, bound to the native `BTN_DPAD_*` codes as gilrs' parser binds a row's `h0.*`.
+`src/mapping/select.rs` chooses on Linux: a row (T22), else this mapping, else gilrs' default mapping, and logs one
+line per gamepad: its name, GUID, vendor and product, and which of the three it got (the row's origin and whether it
+matched only without the version; the automatic mapping as SDL's elements string, so a player can paste it).
+`Gamepad::mapping_source()` answers the new `MappingSource::Automatic` for it, not `SdlMappings`.
+`src/gamepad.rs` applies the selection and the digital hats' values.
+
+Port choices, each marked `PORT(choice):` at its place: an analog hat 0 used as the d-pad becomes gilrs' `DPadX` /
+`DPadY` (SDL binds both directions to the whole axis, `dpup:a7,dpdown:a7`, which reads up and left as held at rest);
+SDL's hints are at their defaults (`SDL_JOYSTICK_LINUX_HAT_DEADZONES` on, `SDL_JOYSTICK_LINUX_DIGITAL_HATS` off); the
+name is cut at SDL's 127 bytes on a character boundary; a device without `BTN_GAMEPAD` keeps gilrs' default mapping (SDL
+on Linux has no default mapping and would not open it as a gamepad; gilrs keeps offering it as before). Unlike SDL, the
+generated row is not added to the mapping list (SDL adds it at DEFAULT priority, where a later API or user row for that
+GUID replaces it; gilrs' `set_mapping` replaces a gamepad's mapping directly). Not ported: SDL's name-CRC GUIDs for
+devices without a vendor (gilrs' GUIDs carry no name CRC) and the rows' `crc:` field (no Linux row has one).
+
+## T24 — the bundled SDL_GameControllerDB is SDL_GameControllerDB c0f11d40 (`gilrs`)
+
+**Why.** gilrs 0.11.2 bundles an older copy; the newer one has rows for 32 more Linux pads.
+
+**What.** `SDL_GameControllerDB/gamecontrollerdb.txt` is upstream commit `c0f11d40b91f57853ce9714c703e119d8243f91c`
+(2026-11-09, `https://github.com/mdqinc/SDL_GameControllerDB`; the file's SHA-256
+`a2299ef257b68c62b9fcce39fc59b5fb3a5a7068214f766a96c21595b55a11c3`) with T19's comment and row put back before the 0112
+row (upstream still lacks the 0110 GUID): SHA-256 `d414808d077f6dbe74bfe43636402452872ae8c3cde0043e766d257149394a4b`.
+`README.md` is upstream's at that commit; `LICENSE`, `duplicates.py`, `mapping_guide.png` and `check.yml` were already
+identical. Linux rows 718 → 749 (rows with a GUID 717 → 748): 32 added, 40 changed, 1 removed upstream (ODROID Go 2,
+`19000000010000000100000001010000`); no Linux row has a `crc:` field or a hat above 0. The new test
+`every_bundled_linux_row_is_read` parses every Linux row with gilrs' own parser (749 of 749; before the refresh the same
+count gave 718 of 718).
+
+## T25 — the Windows.Gaming.Input backend loses no change and survives a failed read (`gilrs-core`)
+
+**Why.** Issue #108 (a DualSense on Windows, through Steam Input: presses needed twice, triggers read as held). The
+WGI backend's thread polls every controller every 8 ms. gilrs-core 0.6.8 swapped its two readings before it looked at
+the timestamp, so a reading it skipped for an unchanged timestamp became the base of the next comparison: a press or a
+release that reading carried was never reported, and a controller whose timestamp stays 0 reported nothing at all (SDL
+commit 1cdd6dc8, "Fixed reading input from the Razer Atrox Arcade Stick using Windows Gaming Input": such devices
+exist). A failed read was compared all the same, against the buffer of two polls before (a release and a new press
+that never happened), and logged at every poll; a failed first reading unwrapped and ended the thread, and with it
+every pad's input. SDL 3.4.20 takes a reading when its timestamp is 0 or differs from the last taken one and sends each
+value against its own state (`WGI_JoystickUpdate`, `src/joystick/windows/SDL_windows_gaming_input.c:856`).
+
+**What.** `src/wgi_reading.rs` (new; compiled for the WGI backend and for tests on every platform): `Readings` keeps
+the last taken reading and the poll's buffer; `poll` takes a reading as SDL does and hands it to the comparison with
+the last taken one, which then becomes the base; a skipped reading or a failed read changes nothing. A raw controller's
+GUID (`raw_controller_guid`) and axis value (`raw_axis_value`) moved there unchanged from the backend, so their tests
+run here. `src/platform/windows_wgi/gamepad.rs`: the thread uses `Readings`; a failed first reading is tried again at
+the next poll; a failing read is logged once a minute (as the thread already logged a failing id). Not changed: the
+first reading is still the base and reported as nothing; WGI's all-zero reading when the window loses focus is reported
+as values (SDL recentres such a controller, `SDL_windows_gaming_input.c:862-873`, to each axis' zero, which it
+tracks per axis: `SDL_PrivateJoystickForceRecentering`, `SDL_joystick.c:2439-2468`, the zero 2517-2527; recorded in
+`Docs/research/controller-input.md` 2026-11-20 as open).
+
+**Tests.** gilrs-core: the change carried by a reading with an unchanged timestamp (press and release), a controller
+whose timestamp stays 0, a failed read, an unchanged reading; the GUIDs of the DualSense, the DualSense Edge and both
+DualShock 4 models (the database's Windows rows), equal to gilrs-core 0.6.8's expression for 42 vendor/product pairs;
+the axis range. gilrs: the bundled Windows rows of the DualSense and the Edge bind SDL 3.4.20's own WGI indices
+(`SDL_gamepad_db.h:43`: Cross b1 = South, Circle b2, Square b0, Triangle b3, L2/R2 a3/a4, the right stick a2/a5, the
+d-pad hat 0), and a trigger at rest reads 0 through both WGI ranges.
+
+## T26 — gilrs does not offer the gamepads SDL's environment variables exclude (`gilrs`; the Wine check in `gilrs-core`)
+
+**Why.** Steam Input reads a physical pad itself and offers it again as its virtual pad (Steam Virtual Gamepad,
+28de:11ff). It tells the games it starts which pads to leave alone through SDL's variables
+(`SDL_GAMECONTROLLER_IGNORE_DEVICES`, `…_EXCEPT`, `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`; Valve: SDL 2.0.8 or
+later "allows Steam to tell SDL to ignore input for controllers configured by Steam Input, which avoids double-input
+bugs"). gilrs read none of them: a pad that both the OS and Steam list was read twice (issue #108).
+
+**What.** `src/ignore.rs` ports SDL 3.4.20's rule (`SDL_ShouldIgnoreGamepad`, `src/joystick/SDL_gamepad.c:3260-3319`,
+after its name words): under Wine with Steam's permission every pad is read (`WIN_IsWine`, Windows only); Steam's
+virtual gamepad (`SDL_IsJoystickSteamVirtualGamepad`, `SDL_joystick.c:3272-3279`: 28de:11ff, on macOS 045e:028e with
+version 0) only with `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD` on (`SDL_GetStringBoolean`); then, if `…_EXCEPT`
+names any pad, only the pads it names; else not the pads `SDL_GAMECONTROLLER_IGNORE_DEVICES` names. The lists are read
+as SDL reads them (`SDL_LoadVIDPIDListFromHint`, `SDL_joystick.c:3876-3915`: `@file`, each "0x" a number as `strtol`
+reads it, cut to 16 bits, up to the first NUL). `src/gamepad.rs`: the variables are read once when gilrs starts and one
+log line says what they held; a gamepad's data decides at its `Connected` (and at start); a gamepad SDL would not open
+is never offered (`gamepads()`, `connected_gamepad()`), its events are dropped before the application sees them (no
+`Connected`, no input, no `Disconnected`; a blocking wait keeps its timeout), it gets no mapping and no force feedback,
+and one log line says why. The backend lists and reads it as before (gilrs-core opens every joystick node read-only,
+without a grab; WGI lists every controller): gilrs drops what it reports. Every gamepad now gets one log line on every
+platform: its name, GUID, vendor, product and mapping (on Linux T23's line; elsewhere new, where gilrs 0.11.2 only
+warned about a GUID without a row). gilrs-core's `utils::is_wine()` is SDL's `WIN_IsWine`
+(`src/core/windows/SDL_windows.c:335-351`: ntdll.dll exports `wine_get_version`), asked once and only when Steam's
+permission is on, as SDL asks it.
+
+Port choice, marked `PORT(choice):` at its place: a list longer than 64 KiB, or an `@file` that is not a regular file,
+is not read and the log says so (SDL reads any length and any file; Steam's list holds 13 bytes per pad). Not ported:
+SDL's name words (" Motion Sensors", "Keyboard", …: SDL matches them against its own name of the device, which comes
+from its controller table, `GuessControllerName`) and `SDL_ShouldIgnoreJoystick`'s list of VID/PIDs that are no gamepads
+(`blacklist_devices`, the ROG mice); which devices are joysticks at all is gilrs-core's (udev's `ID_INPUT_JOYSTICK` on
+Linux, WGI's controller list on Windows). Recorded as open for the user in `Docs/research/controller-input.md`
+(2026-11-20).
+
+**Tests.** Steam's lists (one pad, two, spaces and upper-case digits); SDL's corners (upper-case "0X", a vendor without
+a product, "0x" without a digit, the 16-bit cut, `strtol`'s overflow at the platform's `long`, the NUL); hostile lists
+at the size limit (pseudo-random bytes, "0x" repeated, digits without end, 8192 entries); a value over the limit; a list
+file (read, missing, a folder, too long); Steam's permission ("0", "0x1", "false", "FALSE", "" off; "1", "yes", "true",
+"on" on); Steam's environment (its pad read, the DualSense not, another pad read); the except list (alone it decides;
+Steam's pad by its own variable; a list with no entry is none); Wine (every pad read; not asked without Steam's
+permission); the log line; a GUID's version.
+
+## T27 — the ping measures on the app's own clock when its owner drives it (`lightyear_core`; `lightyear_sync`, vendored for it)
+
+**Why.** lightyear's ping plugin stamps a ping's arrival, a pong's arrival and a ping's sending with `Instant::now()`
+(`src/ping/plugin.rs:60`, `:65`, `:89`), whatever clock the app's `Time<Real>` follows. In `ssx-net`'s harness the
+peers' apps run on a simulated clock (`TimeUpdateStrategy::ManualInstant`, `crates/ssx-net/src/harness/mod.rs`), so
+that a test's delays, jitter and losses are decided by its steps, not by when a loaded machine gives the test's thread
+the CPU (round determinism1: `tests/ping.rs:8`, `tests/session.rs:215`, `tests/instance.rs:168` failed under load).
+The ping's round trip mixed both clocks: the conditioner held a packet on the simulated clock, the ping measured it
+on the wall clock.
+
+**What.** `lightyear_core` `src/time.rs`: `frame_now(strategy, real)` — `Instant::now()` when the app has no
+`TimeUpdateStrategy` or `Automatic` (upstream's value, the deployed server's and the game's), else `Time<Real>`'s last
+update (its startup before the first: the harness's peers, and the game's `--record` on its fixed clock, whose netcode
+already follows `Time<Real>`); with the `test_utils` mock clock (without `not_mock`) the mock's now, as upstream.
+`lightyear_sync` `src/ping/plugin.rs`: `receive` and `send` take `Option<Res<TimeUpdateStrategy>>` (and `send`
+`Res<Time<Real>>`) and stamp with `frame_now`. Not changed: the ping's estimator, its intervals (which already followed
+`Time<Real>`, `manager.rs:120`), and the netcode token's wall-clock expiry (a token expires in the world's time,
+`lightyear_netcode` `src/utils.rs:16`).
+
+**Tests.** `lightyear_core`: `frame_now_follows_a_driven_clock_and_the_wall_clock_otherwise` (a driven clock's instant,
+its startup before the first update; the wall clock with `Automatic` and without a strategy). The round trip on the
+peers' clock: `crates/ssx-net/tests/ping.rs` (`pings_are_the_servers_round_trips`).
+
+## T29 — the remote estimate takes a frame's newest packet when it was read (`lightyear_core`; `lightyear_sync`)
+
+**Why.** lightyear's estimate of the server's time (`RemoteTimeline`, `src/timeline/remote.rs`) is a timeline advanced
+by `Time<Real>`'s delta each frame (`advance_remote_timeline`, `PreUpdate`, `TimelineSystems::Advance`) plus an offset
+that every packet moves by an EMA (α 0.02–0.10): the packet's tick plus half the round trip against the timeline's
+`now` (`update`, called from the `PacketReceived` observer during `TransportSystems::Receive`; the two systems had no
+order). `now` stands at the instant `Time<Real>` was updated to, and in the game that instant lies before the frame's
+receive: the frame cap waits in winit between two updates, and the pipelined renderer hands `Time<Real>` the instant its
+last frame ended (`bevy_render`'s `send_time`, read by `bevy_time`'s `time_system`). When the client stalls in between
+(its process not scheduled, a long wait), the packets that queued during the stall were all taken against a `now`
+without it: the offset rose by part of the stall, and the next frame's delta added the stall again, so the estimate led
+the server's time. Measured (round netkick1, loopback, the diagnostics' per-frame and per-packet lines): a client
+stopped 0.65 s at that place read 20 packets in one frame and led by 9.39 ticks the frame after (the server's time from its
+own frames), slewing back over about 1.5 s; the round's alignment fixed the client's step grid in that frame and its GO
+came 8.42 ticks early. A 1 s stall there (a hook that sleeps before the receive) led by 19.97 ticks, the GO came 12.80
+ticks early, and the server ended the honest client (`Round(ReportFuture)`: a report 6.52 ticks ahead, beyond the run's
+horizon of 3.60). Every packet but a frame's newest also sat in the socket while the newer arrived, so its tick plus
+half the round trip is not the server's time at the instant it is read (up to the whole stall older).
+
+**What.** `lightyear_core` `src/time.rs`: `since_frame_update(strategy, real)` — `frame_now` (T27) less `Time<Real>`'s
+last update, zero on a driven clock (where `frame_now` is that instant), before the first update and with the mock
+clock. `lightyear_sync` `src/timeline/remote.rs`: the `PacketReceived` observer only notes the packet
+(`RemoteTimeline::note_packet`: of a frame's packets the newest tick, with how long after the frame's instant it was
+read); `apply_remote_estimate` updates the estimate once with it, against `now` plus that time (`update`'s new argument
+`read_after`); `handle_connect` clears the note. `src/client.rs`: `apply_remote_estimate` runs in `PreUpdate` in
+`TimelineSystems::Advance` after `advance_remote_timeline` and after `TransportSystems::Receive`, so what orders itself
+after `Advance` (lightyear's timeline messages, `ssx-net`'s clock) reads the frame's estimate. `src/ping/manager.rs`: a
+test helper (`record_rtt_samples_for_test`, `cfg(test)`). Not changed: the estimate's EMA and its α, the round trip's
+estimator, the sync of the local timeline (`SyncSystems::Sync`, `PostUpdate`), the ping's stamps (T27). On a driven
+clock (the harness's peers, the game's `--record`) `read_after` is zero, so only the newest-packet rule applies there.
+
+Port choice, marked `PORT(choice):` at its place: one update of the estimate a frame, with the frame's newest packet
+(upstream: one per packet). In the round's loopback sessions 98.1–99.4 % of the frames under 40 ms read no packet or
+one and 0.4–0.6 % two (29 509 frames), so ordinary frames take as many updates as upstream's; bursts of 3 to 54 came
+after a stall of the reader.
+
+**Tests.** `lightyear_core`: `since_frame_update_is_the_wall_clocks_lag_behind_the_frames_instant`. `lightyear_sync`:
+`a_stall_between_the_frames_instant_and_its_receive_moves_no_estimate` (16 ms after the frame's instant a 660 ms stall,
+ticks 101–120 queued and read at once: the patched estimate −0.018 ticks from the server's time the frame after,
+upstream's comparator +8.960), `the_frames_newest_packet_is_kept`, `without_a_lag_the_estimate_is_upstreams`. The
+behaviour against a running server and two game clients under load, before and after: `Docs/architecture/
+net-protocol.md` §27.6 ("The estimate after a client's stall") and `Docs/research/log.md` (2026-12-18, round netkick1).
+
+## T28 — rav1d's ARM assembly has its offsets header (`rav1d`)
+
+**Why.** rav1d 1.1.0's published crate leaves out every `*.h` (`exclude` in its `Cargo.toml`), and with it
+`src/arm/asm-offsets.h`, which its ARM assembly includes (`src/arm/64/filmgrain.S`, `filmgrain16.S`, `refmvs.S`,
+`src/arm/32/filmgrain.S`, `filmgrain16.S`: `#include "src/arm/asm-offsets.h"`). x86_64 builds never assemble those
+files; an aarch64 build with `asm` (`ssx-movie`'s default) stops at the first of them. The mod indexer's aarch64 checker
+build of 0.4.4 stopped there and was built with the header copied in by hand.
+
+**What.** `src/arm/asm-offsets.h` added, byte for byte as it is at the commit the crate was published from
+(`782dab2135ea64a057c097088a13eb8ed3cc3320`, `.cargo_vcs_info.json`; the git blob
+`538de71b32f73894f0855b23ea625a89108929b6`, 2 452 bytes, BSD-2-Clause, VideoLAN and the dav1d authors). It carries no
+patch comment, so it stays identical to upstream's file. Checked: GitHub's blob of that path at that commit has the
+same id; the indexer's three aarch64 builds (0.4.2, 0.4.3, 0.4.4 sources on its server) used the same blob. Not built
+on this x86_64 machine (no aarch64 target or cross assembler here); the x86_64 builds do not read the file.
+
+## T30 — rav1d builds on aarch64 with `bitdepth_8` and `asm` alone, without warnings (`rav1d`)
+
+**Why.** `rav1d_ipred_pixel_set_neon` (`src/ipred.rs`, aarch64 with `asm` only) declares its 16-bit kernel
+`dav1d_ipred_pixel_set_16bpc_neon` only with `bitdepth_16`, but called it in its `BPC::BPC16` arm whatever the
+features. Name resolution runs before a generic function is instantiated, so an aarch64 build with `bitdepth_8` alone
+(the game's: `ssx-movie`'s default `asm`) stopped with E0425 ("cannot find function
+`dav1d_ipred_pixel_set_16bpc_neon`"), even though no 16-bit context is ever built then (T17). Seen 2026-12-18 building
+`avalanche-publish` (which reaches rav1d through `ssx-assets`' default `movie-decode`) on the aarch64 server of the
+first update address. The mod indexer's three aarch64 checker builds (0.4.2, 0.4.3, 0.4.4) had the same change made
+by a script in their build copy (`patch-rav1d.py`), never in Dev.
+
+**What.** The 16-bit arm carries `#[cfg(feature = "bitdepth_16")]`; without the feature the arm is
+`unreachable!`, which no input reaches: without `bitdepth_16`, `Rav1dBitDepthDSPContext::get` builds no 16-bit
+context (T17), so nothing calls this function with a 16-bit `BD`. With `bitdepth_16` nothing changes; x86_64 builds do
+not compile this module.
+
+The same build printed two warnings (T18 keeps the vendored crate warning-free): `bpc_fn` (`include/common/bitdepth.rs`)
+is defined and re-exported on aarch64 with `asm`, and imported there by `src/mc.rs`, but its one aarch64 use is the
+dot-product kernels behind `asm_arm64_dotprod` (rav1d's default; the workspace takes no default features). The macro,
+its re-export and that import are now gated by `asm_arm64_dotprod` on aarch64, as the use is; x86 and x86_64 are as
+before. Checked: `avalanche-publish` built for aarch64 (rust 1.100.0, `--locked`) on that server, before and after the
+gate; `ssx-movie`'s clippy on x86_64.
+
 ## Tests of the patched crates
 
 gilrs (2026-11-10, `Game-Data/Converted/handoff/nacon-v032/vendor-tests.log`):
@@ -418,6 +683,32 @@ included. A scratch copy with the original published database restored fails the
 missing-row assertion; restoring the patched database passes. No live vendor source was reverted for that negative
 proof. Physical Bevy trigger-input A/B evidence predates the patch and is described under T19; the root session
 owns the final actual-game and complete-binding acceptance.
+
+gilrs and gilrs-core (2026-11-13, round `triggers`, `Game-Data/Converted/handoff/triggers/vendor_tests.txt`; the
+script `vendor_tests.sh` beside it), each from its folder, standalone target: gilrs-core
+`cargo test --lib --locked`: **1 passed**; gilrs `cargo test --lib --config
+'patch.crates-io.gilrs-core.path="<Engine>/vendor/gilrs-core-0.6.8"'` (its published lock names the registry
+gilrs-core; the script restores both published `Cargo.lock` files after the run): **26 passed, 0 failed**,
+warning-free. The release repository's Linux check runs the same two commands (its step "Bundled controller
+mappings (gilrs)"); until 2026-11-13 it still ran gilrs with `--locked` and without the patch, which builds it against
+the registry's gilrs-core and fails on T23 (the v0.4.0 snapshot run 43473803067). New: T23's nine tests on synthetic capability sets (the xpad layout as SDL writes it, with its triggers
+on the trigger buttons; no `BTN_GAMEPAD`; no `ABS_RX`/`ABS_RY`; only `BTN_TL2`/`BTN_TR2`; hats 2 as triggers, digital
+and analog; hat 1 as the shoulders; Sony's face buttons, xpad's d-pad buttons and the Xbox paddles; the hat guess and
+`HandleHat`; the name), T22's three (the lookup order, the priorities, the GUID reading) and T24's whole-database read
+(749 of 749 Linux rows). Before the refresh the same read gave 718 of 718. T21 has no unit test of its own (its facts
+come from ioctls and udev); the `/dev/uinput` pads in `Docs/research/controller-input.md` exercise it on devices the
+kernel made.
+
+gilrs and gilrs-core (2026-11-20, round `pad1`, T25 and T26; `Game-Data/Converted/handoff/pad1/vendor_tests.txt`, the
+same two commands): gilrs-core **7 passed** (T25's six on the WGI reading run on every platform: the GUIDs of Sony's
+pads as the database's Windows rows and as 0.6.8 built them for 42 vendor / product pairs, the raw axis' range, the take
+rule: a change under an unchanged timestamp, timestamp 0, a failed read, no change), gilrs **39 passed** (T26's eleven:
+Steam's lists read as SDL reads them, the corners of `strtol`, hostile lists without a panic, the 64 KiB limit, `@file`,
+Steam's virtual pad, the EXCEPT list, Wine, the log line, the GUID's version; T25's trigger at rest on the WGI ranges;
+the DualSense's Windows rows against SDL's WGI row), warning-free. Clippy over both crates standalone (`--lib --tests`,
+Linux and `x86_64-pc-windows-gnu`; `vendor_clippy_*.txt` beside the record): none in this round's lines (its one, the
+Wine check's export name, is a `c""` literal since); gilrs' others are older: `build.rs:47` and
+`src/mapping/automatic.rs:534` on both, `src/gamepad.rs:302` on Windows only (T23's hat value, `None` there).
 
 Each crate's own tests, run standalone with the features the workspace uses, each against the other patched crates
 (`Game-Data/Converted/handoff/net0/d19/vendor_tests.txt`): `lightyear_transport` 76 + 1 (85 + 1 with `compression_lz4`;
@@ -451,6 +742,19 @@ last line. T13's and T14's behaviour against a running server and client is in `
 T15 (after the round's commit, its window check): `lightyear_netcode` 33 + 9 (T15's test included; 1 ignored upstream)
 and `lightyear` 1 + 4 (3 ignored upstream) again, each against the other patched crates
 (`records/checks/vendor_tests_t15.txt`): all pass.
+
+lightyear_core and lightyear_sync (2026-12-13, round `determinism1`, T27;
+`Game-Data/Converted/handoff/determinism1/vendor_tests.txt`, the script `vendor_tests.sh` beside it), each from its
+folder with the features the workspace uses (`lightyear_sync`: `std,client,server`), against the other patched crates
+(the workspace's `[patch]` on the command line), standalone target, offline, the published `Cargo.lock` files restored
+after the run: `lightyear_core` **46 passed** (T27's `frame_now_follows_a_driven_clock_and_the_wall_clock_otherwise`
+and T10's included; 2 doc tests ignored upstream), `lightyear_sync` **17 + 1 passed**; no compiler warning (the only
+warnings are the command line's patches of crates the one crate does not use).
+
+lightyear_core and lightyear_sync (2026-12-18, round `netkick1`, T29; `Game-Data/Converted/handoff/netkick1/
+vendor_tests.txt`, the script `vendor_tests.sh` beside it; the same commands as T27's): `lightyear_core` **47 passed**
+(T29's `since_frame_update_is_the_wall_clocks_lag_behind_the_frames_instant` included; 2 doc tests ignored upstream),
+`lightyear_sync` **20 + 1 passed** (T29's three included); no compiler warning (the same command-line warnings only).
 
 rav1d (2026-11-07, `Game-Data/Converted/handoff/orchestrator/md9/`): its own tests from its folder, `cargo +stable test
 --locked --release --no-default-features --features bitdepth_8,asm` (`+stable`: the crate's `rust-toolchain.toml`

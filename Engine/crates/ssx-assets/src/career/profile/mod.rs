@@ -1,5 +1,10 @@
 mod campaign;
+pub mod globe_memory;
+pub mod made;
+pub mod mod_events;
 pub mod mod_state;
+pub mod ops;
+pub mod range_movies;
 mod results;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +15,7 @@ use ssx_formats::rnf::{CampaignGraph, NodeKind};
 use super::data::DropType;
 use super::globe::focus::{self, CampaignGlobe};
 use super::world_tour::{self, MovieWhen};
+use super::{CareerDb, UnlockKind};
 
 pub use campaign::*;
 pub use results::*;
@@ -53,6 +59,9 @@ pub struct EventRule {
     pub cost: i64,
     pub peak: u32,
     pub range: u32,
+    pub ghost_drop: bool,
+    pub deadly_descent: bool,
+    pub rivals: Vec<u32>,
 }
 
 impl EventRule {
@@ -87,10 +96,11 @@ pub struct BadgeText {
     pub order: i32,
 }
 
-pub fn badge_texts(src: &[u8]) -> (BTreeMap<u32, BadgeText>, BTreeMap<String, BadgeText>) {
+pub fn badge_texts(
+    script: &ssx_lua::game::batch::BatchScript,
+) -> (BTreeMap<u32, BadgeText>, BTreeMap<String, BadgeText>) {
     use ssx_lua::game::Binder;
-    use ssx_lua::game::graph::run_batch;
-    let g = run_batch(Binder::Badges, &[("init_badges.lua".to_string(), src.to_vec())], None);
+    let g = crate::content::script_overrides::run_scripts(Binder::Badges, std::slice::from_ref(script));
     let (mut badges, mut bonuses) = (BTreeMap::new(), BTreeMap::new());
     let mut order = 0;
     for c in &g.calls {
@@ -137,7 +147,14 @@ impl Rules {
         use anyhow::Context;
         let rel = "memresident/data/common/scripts/init_badges.lua";
         let src = std::fs::read(big_root.join(rel)).with_context(|| format!("reading {rel}"))?;
-        (self.badge_texts, self.track_bonus_texts) = badge_texts(&src);
+        let script = crate::content::script_overrides::common_script(
+            big_root,
+            true,
+            "scripts/init_badges.lua",
+            "init_badges.lua",
+            std::sync::Arc::from(src),
+        );
+        (self.badge_texts, self.track_bonus_texts) = badge_texts(&script);
         Ok(())
     }
 
@@ -234,9 +251,13 @@ pub struct ExploreScore {
     pub attempts: u32,
     pub deaths: u32,
     pub rewinds: u32,
-    pub unk_score_modified: u32,
+    pub score_modified: u32,
     pub unk_attempts_remaining: u32,
 }
+
+pub const SCORE_MODIFIED_OFFLINE: u32 = u32::MAX;
+pub const UNWRITTEN: u32 = 0x8000_0000;
+pub const COUNT_CAP: u32 = 0x7FFF_FFFE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -266,6 +287,12 @@ pub const ATTRIB_CTYP: u32 = u32::from_be_bytes(*b"CTYP");
 pub const ATTRIB_LAST_RIDER: u32 = u32::from_be_bytes(*b"LURI");
 pub const ATTRIB_FLAGS: u32 = u32::from_be_bytes(*b"GLFG");
 
+pub const STAT_CURRENT_FUNDS: &str = "CurrentFunds";
+pub const STAT_LIFETIME_EARNINGS: &str = "LifetimeEarnings";
+pub const STAT_LIFETIME_SPENDING: &str = "LifetimeSpending";
+pub const STAT_UNLOCK_DEADLY_DESCENTS: &str = "NumUnlockDeadlyDescents";
+pub const STAT_DEADLY_DESCENTS_WITHOUT_REWIND: &str = "NumUniqueDeadlyDescentsBeatenWithoutRewind";
+
 pub const START_CREDITS: i64 = 4500;
 pub const START_FLAG_BIT: u32 = 3;
 pub const CAMPAIGN_REPLAY_CAP: i64 = 3000;
@@ -273,6 +300,7 @@ pub const FIRST_RUN_BONUS: i64 = 500;
 pub const REPEAT_BONUS: i64 = 200;
 pub const PAID_TRACK_BONUSES: usize = 3;
 pub const RIDER_UNLOCK_STATS: [&str; 9] = ["Alex", "Elise", "Kaori", "Mac", "Moby", "Psymon", "Tane", "Tyler", "Zoe"];
+pub const GRIFF: u32 = 0xDA29_6FBF;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
@@ -298,20 +326,33 @@ pub struct Profile {
     pub globe_progressions: Vec<GlobeProgression>,
     pub movie_queue: Vec<String>,
     pub game_mode: i64,
+    pub rows_at_open: ops::TableRows,
+    pub package_record: super::save::packages::PackageRecord,
+    pub package_wrote: bool,
     pub stats: PersistentStats,
     pub recent_badges: Vec<u32>,
     pub named_flags: BTreeSet<u32>,
     pub mod_state: ssx_content::profile_state::ModState,
     pub mod_keys: BTreeMap<u32, mod_state::ModKey>,
     pub mod_disc_riders: BTreeMap<u32, String>,
+    pub made: BTreeMap<ssx_content::item::ItemId, made::MadeItem>,
+    pub made_problems: Vec<String>,
+    pub released_copies: std::collections::BTreeSet<ssx_content::hash::ContentHash>,
 }
 
 pub const RECENT_BADGES: usize = 5;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistentStats {
     pub records: BTreeMap<u32, ssx_formats::save::chunks::StatRecord>,
     pub awards: BTreeMap<u32, u32>,
+    pub writeable: bool,
+}
+
+impl Default for PersistentStats {
+    fn default() -> Self {
+        PersistentStats { records: BTreeMap::new(), awards: BTreeMap::new(), writeable: true }
+    }
 }
 
 impl PersistentStats {
@@ -324,12 +365,15 @@ impl Profile {
     pub fn new() -> Self {
         let mut p = Profile::default();
         p.attribs.insert(ATTRIB_CREDITS, START_CREDITS);
-        p.attribs.insert(ATTRIB_LAST_RIDER, i64::from(fnv1(world_tour::NEW_GAME_RIDER.as_bytes())));
+        p.set_last_rider(fnv1(world_tour::NEW_GAME_RIDER.as_bytes()));
         p.attribs.insert(ATTRIB_FLAGS, 1 << START_FLAG_BIT);
         p
     }
 
     pub fn add_persistent_stat(&mut self, name: &str, n: u32) {
+        if !self.stats.writeable {
+            return;
+        }
         let key = fnv1(name.as_bytes());
         let r = self.stats.records.entry(key).or_insert(ssx_formats::save::chunks::StatRecord {
             key,
@@ -342,7 +386,8 @@ impl Profile {
         r.value = r.value.saturating_add(n);
     }
 
-    // TODO(guess): a port choice for the port's own older saves, not the game's behaviour (a console save never has these rows); settle: remove once no such save is in use.
+    // PORT(choice): for the port's own older saves, not the game's behaviour; to be removed once no such save is in
+    // use; a console save never has these rows.
     pub fn own_campaign_riders(&mut self, rules: &Rules) {
         let nodes: Vec<(i32, Vec<String>)> = rules
             .graph
@@ -362,6 +407,44 @@ impl Profile {
                 }
             }
         }
+    }
+
+    pub fn apply_unlockables(&mut self, db: &CareerDb) -> Vec<String> {
+        let mut lines = Vec::new();
+        for u in &db.unlockables {
+            let what = match u.kind {
+                UnlockKind::Rider => "rider",
+                UnlockKind::Geotag => "geotag",
+                UnlockKind::Item => "item",
+                UnlockKind::Ignored => {
+                    lines.push(format!("dlc: {} ({:#010x}) is left alone by the unlock", u.token, u.key));
+                    continue;
+                }
+                UnlockKind::Unknown => continue,
+            };
+            let new = !self.unlocked_riders.contains(&u.key) && !self.unlocked_items.contains(&u.key);
+            if !new {
+                lines.push(format!("dlc: {what} {} ({:#010x}) already unlocked", u.token, u.key));
+                continue;
+            }
+            match u.kind {
+                UnlockKind::Rider => {
+                    self.unlocked_riders.insert(u.key);
+                    self.riders
+                        .entry(u.key)
+                        .or_insert_with(|| RiderStats::created_for(db, u.key, |k| db.items.iter().any(|i| i.key == k)));
+                }
+                UnlockKind::Geotag => {
+                    self.unlocked_items.insert(u.key);
+                    self.owned_items.insert(u.key);
+                }
+                _ => {
+                    self.unlocked_items.insert(u.key);
+                }
+            }
+            lines.push(format!("dlc: {what} {} ({:#010x}) unlocked", u.token, u.key));
+        }
+        lines
     }
 
     pub fn credits(&self) -> i64 {
@@ -396,6 +479,14 @@ impl Profile {
         self.attribs.get(&ATTRIB_EARNED).copied().unwrap_or(0)
     }
 
+    pub fn last_rider(&self) -> Option<u32> {
+        self.attribs.get(&ATTRIB_LAST_RIDER).and_then(|&v| i32::try_from(v).ok()).map(|v| v as u32)
+    }
+
+    pub fn set_last_rider(&mut self, key: u32) {
+        self.attribs.insert(ATTRIB_LAST_RIDER, i64::from(key as i32));
+    }
+
     pub fn camera_type(&self) -> i32 {
         self.attribs.get(&ATTRIB_CTYP).map_or(-1, |&v| v as i32)
     }
@@ -408,7 +499,17 @@ impl Profile {
         self.drop_states.get(&drop).copied().unwrap_or_default()
     }
 
+    pub fn range_word(&self, mode: i64, range: u32) -> u32 {
+        let Some(record) = self.range_modes.get(&range) else { return 0 };
+        // PORT(choice): a mode outside −1…3 reads 0; the game has no such mode (0x8258DE58 takes 0…3, the flow's mode
+        // is −1…3) and its lookup would read past the node's five-word record (the EASTL node ends at +0x28).
+        usize::try_from(mode + 1).ok().and_then(|i| record.get(i)).copied().unwrap_or(0)
+    }
+
     pub fn add_credits(&mut self, amount: i64, earned: bool) {
+        // PORT(choice): the port's callers pass an i64; it is saturated to i32's range first. The console's parameter
+        // is a 32-bit int, so none of its callers can pass more; the balance's clamp gives the same result either way.
+        let amount = amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
         let max = i64::from(i32::MAX);
         let bill = match self.attribs.get(&ATTRIB_CREDITS) {
             None => amount.max(0),
@@ -420,7 +521,26 @@ impl Profile {
             let earn =
                 self.attribs.get(&ATTRIB_EARNED).map_or(amount, |&e| if max - amount <= e { max } else { e + amount });
             self.attribs.insert(ATTRIB_EARNED, earn);
+            self.add_persistent_stat(STAT_LIFETIME_EARNINGS, u32::try_from(amount).unwrap_or(u32::MAX));
+        } else if amount < 0 {
+            self.add_persistent_stat(STAT_LIFETIME_SPENDING, u32::try_from(-amount).unwrap_or(u32::MAX));
         }
+        self.add_persistent_stat(STAT_CURRENT_FUNDS, u32::try_from(bill).unwrap_or(u32::MAX));
+    }
+
+    pub fn spend(&mut self, cost: i64) -> i64 {
+        self.spend_under(cost, &super::switches::current())
+    }
+
+    pub fn spend_under(&mut self, cost: i64, switches: &super::switches::RuleSwitches) -> i64 {
+        // PORT(choice): a package's `credits_never_spent` skips the spend's `Profile_AddCredits(−cost)` itself (the
+        // balance check before it stays the caller's), so neither `BILL` nor the stats 44 / 0 move; the purchase's
+        // own writes (the item, the purchased flags and levels, the stats 45–47) stay. The console always spends.
+        if switches.credits_never_spent {
+            return 0;
+        }
+        self.add_credits(-cost, true);
+        cost
     }
 
     pub fn new_game(rules: &Rules) -> (Self, Vec<Notice>) {
@@ -463,16 +583,18 @@ impl Profile {
             return;
         }
         let peak = self.peak_modes.entry(e.peak).or_default();
-        peak[mode] = 1;
+        peak[0] = e.peak;
+        peak[mode + 1] = 1;
         if mode == 0 {
-            peak[3] = 1;
+            peak[4] = 1;
         }
         let range = self.range_modes.entry(e.range).or_default();
-        if range[mode] == 0 {
-            range[mode] = 1;
+        range[0] = e.range;
+        if range[mode + 1] == 0 {
+            range[mode + 1] = 1;
         }
         if mode == 0 {
-            range[3] = 1;
+            range[4] = 1;
         } else if mode == 3 {
             return;
         }

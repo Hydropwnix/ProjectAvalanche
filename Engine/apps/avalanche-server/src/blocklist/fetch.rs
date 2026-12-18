@@ -9,14 +9,14 @@ use hyper::header::{ETAG, HOST, IF_NONE_MATCH, USER_AGENT};
 use hyper_util::rt::TokioIo;
 use ssx_content::blocklist::{Answer, cache::MAX_ETAG, from_hex_list};
 use ssx_core::text::{PATH_CHARS, shown_max};
-use ssx_net_proto::BUILD_ID;
+use ssx_net_proto::build_id;
 use ssx_net_proto::master::{Blocklist, MAX_BLOCKLIST_BYTES, MasterUrl};
 use tokio::time::timeout;
 
 use super::Sources;
 
-// TODO(guess): 15 s, the browser's bound for a master's list (an 8 MiB list at about 4.5 Mbit/s); settle: the
-// master's list over real links.
+// PORT(choice): 15 s, the browser's bound for a master's list (an 8 MiB list at about 4.5 Mbit/s); tuning: the master's
+// list over real links; the original has no dedicated server.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_HEAD: usize = 8192;
 const MAX_TEXT: usize = 512;
@@ -46,7 +46,7 @@ async fn ask(
         b.handshake::<_, Empty<Bytes>>(TokioIo::new(io)).await.map_err(|e| format!("HTTP: {e}"))?;
     let driver = tokio::spawn(conn);
     let mut req = Request::builder().method("GET").uri("/v1/blocklist").header(HOST, url.authority());
-    req = req.header(USER_AGENT, BUILD_ID);
+    req = req.header(USER_AGENT, build_id());
     if let Some(tag) = etag {
         req = req.header(IF_NONE_MATCH, tag);
     }

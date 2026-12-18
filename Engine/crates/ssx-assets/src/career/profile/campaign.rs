@@ -30,7 +30,9 @@ impl Profile {
                     | (MovieWhen::Unlocked, None)
             );
             if fires {
-                self.movies.insert(movie.to_string());
+                if self.stats.writeable {
+                    self.movies.insert(movie.to_string());
+                }
                 self.movie_queue.push(movie.to_string());
                 notes.push(Notice::Movie(movie.to_string()));
             }
@@ -54,7 +56,7 @@ impl Profile {
         }
         let h2h = fnv1(format!("chapter_{chapter}_drop_h2h").as_bytes());
         if let Some(range) = rules.event(h2h).map(|e| e.range).filter(|&r| r != 0) {
-            self.range_modes.entry(range).or_default()[1] = 2;
+            self.range_modes.entry(range).or_default()[2] = 2;
         }
     }
 
@@ -148,6 +150,7 @@ impl Profile {
             return notes;
         }
         self.drop_counts.entry(drop).or_default().completions += 1;
+        self.record_drop_stats(rules, drop, None);
         self.globe_last_drop = drop;
         if self.drop_state(drop) == DropState::Unlocked {
             notes = self.complete_campaign_drop(rules, drop);
@@ -157,15 +160,49 @@ impl Profile {
         notes
     }
 
+    pub(super) fn record_drop_stats(&mut self, rules: &Rules, drop: u32, run: Option<(u32, u32)>) {
+        let Some(rule) = rules.event(drop).filter(|e| e.drop_type == DropType::Campaign) else { return };
+        let (range, dd) = (rule.range, rule.deadly_descent);
+        if dd && self.drop_state(drop) == DropState::Unlocked {
+            self.count_unique(&format!("BeatDeadlyDescent{range}"), STAT_UNLOCK_DEADLY_DESCENTS);
+        }
+        let Some((rider, rewinds)) = run else { return };
+        if dd && rewinds == 0 {
+            self.count_unique(&format!("BeatDeadlyDescentWithoutRewind{range}"), STAT_DEADLY_DESCENTS_WITHOUT_REWIND);
+        }
+        let name = rules.rider_names.get(&rider).filter(|n| RIDER_UNLOCK_STATS.contains(&n.as_str()));
+        for _ in rule.rivals.iter().filter(|&&r| r == GRIFF) {
+            let Some(name) = name else { break };
+            let unique = format!("NumUniqueCharactersBeatGriff{range}");
+            self.count_unique(&format!("CharacterBeatGriff_{name}_{range}"), &unique);
+        }
+    }
+
+    fn count_unique(&mut self, stat: &str, unique: &str) {
+        if self.persistent_stat(stat) == 0 {
+            self.add_persistent_stat(unique, 1);
+        }
+        self.add_persistent_stat(stat, 1);
+    }
+
     pub fn buy_drop(&mut self, rules: &Rules, drop: u32) -> Result<i64, BuyError> {
+        self.buy_drop_under(rules, drop, &super::super::switches::current())
+    }
+
+    pub fn buy_drop_under(
+        &mut self,
+        rules: &Rules,
+        drop: u32,
+        switches: &super::super::switches::RuleSwitches,
+    ) -> Result<i64, BuyError> {
         let e = rules.event(drop).ok_or(BuyError::UnknownDrop)?;
         let cost = if self.purchased.contains(&drop) || e.cost == 0 { 0 } else { e.cost };
-        if self.credits() < cost {
+        if !switches.affords(cost, self.credits()) {
             return Err(BuyError::NotEnoughCredits { cost, credits: self.credits() });
         }
         if cost > 0 {
             self.purchased.insert(drop);
-            self.add_credits(-cost, true);
+            self.spend_under(cost, switches);
         }
         Ok(cost)
     }
@@ -186,21 +223,35 @@ impl Profile {
     }
 }
 
-pub fn update_rider_level(stats: &mut RiderStats, thresholds: &[i64], prices: &[i64]) -> (i64, i64) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelRow {
+    pub lo: i64,
+    pub hi: i64,
+    pub stop: bool,
+}
+
+pub fn level_row(stats: &RiderStats, thresholds: &[i64], prices: &[i64], i: usize) -> LevelRow {
     let n = thresholds.len();
     let price = |i: usize| prices.get(i).copied().unwrap_or(0);
-    let (money, purchased) = (stats.money_earned, stats.max_purchased_level);
+    let purchased = stats.max_purchased_level;
+    let mut hi = thresholds.get(i).copied().unwrap_or(0);
+    let mut lo = if i == 0 { 0 } else { thresholds.get(i - 1).copied().unwrap_or(0) };
+    let gate = i + 1 < n && price(i + 1) != 0;
+    let stop = i + 1 >= n || (gate && purchased < i as i64 + 1);
+    let shifted = purchased >= 1 && i as i64 >= purchased - 1 && (price(i) != 0 || gate);
+    if shifted {
+        hi += stats.next_level_offset;
+        lo += stats.next_level_offset;
+    }
+    LevelRow { lo, hi, stop }
+}
+
+pub fn update_rider_level(stats: &mut RiderStats, thresholds: &[i64], prices: &[i64]) -> (i64, i64) {
+    let price = |i: usize| prices.get(i).copied().unwrap_or(0);
+    let money = stats.money_earned;
     let (mut level, mut percent) = (0, 0);
-    for i in 0..n {
-        let mut hi = thresholds[i];
-        let mut lo = if i == 0 { 0 } else { thresholds[i - 1] };
-        let gate = i + 1 < n && price(i + 1) != 0;
-        let stop = i + 1 == n || (gate && purchased < i as i64 + 1);
-        let shifted = purchased >= 1 && i as i64 >= purchased - 1 && (price(i) != 0 || gate);
-        if shifted {
-            hi += stats.next_level_offset;
-            lo += stats.next_level_offset;
-        }
+    for i in 0..thresholds.len() {
+        let LevelRow { lo, hi, stop } = level_row(stats, thresholds, prices, i);
         if money <= hi || stop {
             if !stop && hi != lo {
                 percent = ((money - lo) * 100 / (hi - lo)).min(100);
@@ -214,4 +265,53 @@ pub fn update_rider_level(stats: &mut RiderStats, thresholds: &[i64], prices: &[
         }
     }
     (level, percent)
+}
+
+pub fn level_purchase(rules: &Rules, stats: &RiderStats) -> Option<(i64, i64)> {
+    level_purchase_tables(stats, &rules.level_thresholds, &rules.level_prices)
+}
+
+pub fn level_purchase_tables(stats: &RiderStats, thresholds: &[i64], prices: &[i64]) -> Option<(i64, i64)> {
+    let (level, percent) = update_rider_level(&mut stats.clone(), thresholds, prices);
+    if percent != 0 {
+        return None;
+    }
+    let next = level.checked_add(1)?;
+    let price = prices.get(usize::try_from(next).ok()?)?;
+    (*price > 0 && stats.max_purchased_level < next).then_some((next, *price))
+}
+
+impl Profile {
+    pub fn purchase_rider_level(
+        &mut self,
+        rules: &Rules,
+        rider: u32,
+        level: i64,
+    ) -> Result<i64, super::super::store::purchase::PurchaseError> {
+        self.purchase_rider_level_under(rules, rider, level, &super::super::switches::current())
+    }
+
+    pub fn purchase_rider_level_under(
+        &mut self,
+        rules: &Rules,
+        rider: u32,
+        level: i64,
+        switches: &super::super::switches::RuleSwitches,
+    ) -> Result<i64, super::super::store::purchase::PurchaseError> {
+        use super::super::store::purchase::PurchaseError;
+        let row = |table: &[i64], index: Option<i64>| {
+            index.and_then(|i| usize::try_from(i).ok()).and_then(|i| table.get(i)).copied().unwrap_or(0)
+        };
+        let price = row(&rules.level_prices, Some(level));
+        let previous = row(&rules.level_thresholds, level.checked_sub(2));
+        if !switches.affords(price, self.credits()) {
+            return Err(PurchaseError::NotEnoughCredits { cost: price, credits: self.credits() });
+        }
+        self.spend_under(price, switches);
+        let stats = self.riders.entry(rider).or_default();
+        update_rider_level(stats, &rules.level_thresholds, &rules.level_prices);
+        stats.max_purchased_level = level;
+        stats.next_level_offset = stats.money_earned - previous;
+        Ok(price)
+    }
 }

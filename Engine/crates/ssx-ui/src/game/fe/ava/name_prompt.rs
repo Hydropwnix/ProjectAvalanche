@@ -1,6 +1,7 @@
 use super::keyboard::{self, Outcome, Requester, TextRequest};
 use super::options;
 use super::port_settings::DEFAULT_PLAYER_NAME;
+use super::settings_writer::Popups;
 use crate::game::GameUi;
 use crate::game::fe::{FeEnv, FrontEnd};
 
@@ -8,7 +9,8 @@ pub const PROVIDER: &str = "avanameprompt";
 pub const TITLE: &str = "TXT_AVA_NAME_PROMPT_TITLE";
 pub const NOTE: &str = "TXT_AVA_NAME_PROMPT_NOTE";
 pub const REFUSED: &str = "ava_name_refused";
-pub const BROKEN: &str = "ava_name_settings_broken";
+pub const POPUPS: Popups = Popups { broken: "ava_name_settings_broken", newer: "ava_name_settings_newer" };
+const RULE_REFUSED: &str = "TXT_AVA_PLAYER_NAME_REFUSED";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
@@ -16,6 +18,12 @@ pub enum Stage {
     Off,
     Due,
     Asking,
+    Saving(String),
+    Unsaved {
+        text: String,
+        key: &'static str,
+        why: String,
+    },
     Refused {
         text: String,
         shown: bool,
@@ -30,7 +38,7 @@ pub enum Do {
     Read,
     Ask(String),
     Save(String),
-    Refuse(String),
+    Refuse(&'static str, String),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -40,7 +48,10 @@ pub struct NamePrompt {
 
 impl NamePrompt {
     pub fn waiting(&self) -> bool {
-        matches!(self.stage, Stage::Due | Stage::Asking | Stage::Refused { .. })
+        matches!(
+            self.stage,
+            Stage::Due | Stage::Asking | Stage::Saving(_) | Stage::Unsaved { .. } | Stage::Refused { .. }
+        )
     }
 
     pub fn step(&mut self, idle: bool, refusal_up: bool, result: Option<Outcome>) -> Do {
@@ -59,10 +70,15 @@ impl NamePrompt {
                     }
                     Err(e) => {
                         self.stage = Stage::Refused { text, shown: false };
-                        Do::Refuse(e.to_string())
+                        Do::Refuse(RULE_REFUSED, e.to_string())
                     }
                 },
             },
+            Stage::Unsaved { text, key, why } if idle => {
+                let (text, key, why) = (std::mem::take(text), *key, std::mem::take(why));
+                self.stage = Stage::Refused { text, shown: false };
+                Do::Refuse(key, why)
+            }
             Stage::Refused { shown, .. } if refusal_up => {
                 *shown = true;
                 Do::Nothing
@@ -73,6 +89,22 @@ impl NamePrompt {
                 Do::Ask(text)
             }
             _ => Do::Nothing,
+        }
+    }
+
+    pub fn answered(&mut self, asked: String, result: Result<String, (&'static str, String)>) -> Option<String> {
+        if !matches!(self.stage, Stage::Saving(_)) {
+            return None;
+        }
+        match result {
+            Ok(name) => {
+                self.stage = Stage::Named(name.clone());
+                Some(name)
+            }
+            Err((key, why)) => {
+                self.stage = Stage::Unsaved { text: asked, key, why };
+                None
+            }
         }
     }
 
@@ -91,15 +123,17 @@ impl NamePrompt {
 }
 
 pub fn join_name(fe: &FrontEnd) -> String {
-    name_for_join(fe.ava.confirmed_name.as_deref(), fe.ava.options.settings.player_name.as_deref())
+    name_for_join(fe.ava.confirmed_name.as_deref(), super::profile::stored_name(fe).as_deref())
 }
 
 fn name_for_join(confirmed: Option<&str>, file: Option<&str>) -> String {
     confirmed.or(file).unwrap_or(DEFAULT_PLAYER_NAME).to_string()
 }
 
-pub fn confirm(fe: &mut FrontEnd, name: String) {
-    fe.ava.options.settings.player_name = Some(name.clone());
+pub fn confirm(fe: &mut FrontEnd, name: String, saved: &super::profile::Saved) {
+    if *saved == super::profile::Saved::Settings {
+        fe.ava.options.settings.player_name = Some(name.clone());
+    }
     fe.ava.confirmed_name = Some(name);
     fe.ava.profile_name_due = true;
 }
@@ -119,9 +153,10 @@ fn run(fe: &mut FrontEnd, env: &mut FeEnv, ready: bool) {
     }
     if todo == Do::Read {
         options::reload(fe);
-        todo = fe.ava.name_prompt.found(fe.ava.options.settings.player_name.clone());
+        todo = fe.ava.name_prompt.found(super::profile::stored_name(fe));
         if let Stage::Named(name) = &fe.ava.name_prompt.stage {
-            fe.note(format!("name prompt: the settings name {name:?}; not asked"));
+            let whose = if fe.ava.profile.id().is_some() { "profile" } else { "settings" };
+            fe.note(format!("name prompt: the {whose} name {name:?}; not asked"));
         }
     }
     match todo {
@@ -143,19 +178,47 @@ fn run(fe: &mut FrontEnd, env: &mut FeEnv, ready: bool) {
                 }
             }
         }
-        Do::Save(name) => {
-            fe.note(format!("name prompt: player name {name:?}"));
-            confirm(fe, name);
-            options::save(fe, env, BROKEN);
-        }
-        Do::Refuse(why) => {
-            fe.note(format!("name prompt: refused: {why}"));
-            let body = env.loc.format("TXT_AVA_PLAYER_NAME_REFUSED", &[&why]);
-            let glyphs = fe.ava.glyphs.clone();
-            env.values.set_str(crate::game::fe::popup::POPUP_BODY, super::shown(&body, glyphs.as_ref()));
-            env.nav_events.push(REFUSED.into());
-        }
+        Do::Save(name) => match super::profile::save_name(fe, &name, super::profile::Asker::Prompt) {
+            Ok(super::profile::Saved::Asked) => {
+                fe.note(format!("name prompt: player name {name:?}: saving to the profile list"));
+                fe.ava.name_prompt.stage = Stage::Saving(name);
+            }
+            Ok(saved) => {
+                fe.note(format!("name prompt: player name {name:?} ({saved:?})"));
+                let settings = saved == super::profile::Saved::Settings;
+                confirm(fe, name, &saved);
+                if settings {
+                    options::save(fe, POPUPS);
+                }
+            }
+            Err(e) => {
+                fe.ava.name_prompt.stage = Stage::Refused { text: name, shown: false };
+                let (key, why) = super::profile::refusal(&e);
+                refuse(fe, env, key, &why);
+            }
+        },
+        Do::Refuse(key, why) => refuse(fe, env, key, &why),
     }
+}
+
+pub fn renamed(fe: &mut FrontEnd, answer: super::profile::Answer) {
+    let asked = answer.asked.clone();
+    match fe.ava.name_prompt.answered(answer.asked, answer.result) {
+        Some(name) => {
+            fe.note(format!("name prompt: player name {name:?} saved to the profile list"));
+            let saved = super::profile::Saved::Profile(name.clone());
+            confirm(fe, name, &saved);
+        }
+        None => fe.note(format!("name prompt: player name {asked:?} not saved; the refusal once the menu is idle")),
+    }
+}
+
+fn refuse(fe: &mut FrontEnd, env: &mut FeEnv, key: &str, why: &str) {
+    fe.note(format!("name prompt: refused ({key}): {why}"));
+    let body = env.loc.format(key, &[why]);
+    let glyphs = fe.ava.glyphs.clone();
+    env.values.set_str(crate::game::fe::popup::POPUP_BODY, super::shown(&body, glyphs.as_ref()));
+    env.nav_events.push(REFUSED.into());
 }
 
 impl GameUi {
@@ -188,7 +251,11 @@ impl GameUi {
         {
             let name = join_name(fe);
             fe.note(format!("name prompt: the profile shows {name:?}"));
-            // TODO(guess): a port choice — the profile's shown name (`USER_gamertag`, UI 0x22B, which the sign-in 0x82393A18 writes from Live's gamertag, unchanged for the session) follows the player name the moment it is confirmed; written after the seen flags' clearing (0x8256C9A8), so `userdata`'s next update (0x825BA5E8) sees the change and republishes `dp_user_data` (the dock's `username`); settle: none (no Live in the port).
+            // PORT(choice): the profile's shown name follows the player name the moment it is confirmed; written after
+            // the seen flags' clearing (0x8256C9A8), so `userdata`'s next update (0x825BA5E8) sees the change and
+            // republishes `dp_user_data` (the dock's `username`); the console writes `USER_gamertag` (UI 0x22B) with
+            // 0x82393A18 from the dashboard profile's gamertag, at the sign-in and again when that profile's settings
+            // change (`XN_SYS_PROFILESETTINGCHANGED`, the FE meta notifier 0x82393B20), the name being the dashboard's.
             self.values.set_str(USER_GAMERTAG, name);
         }
         self.name_prompt_waiting()

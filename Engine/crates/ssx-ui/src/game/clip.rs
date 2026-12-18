@@ -101,6 +101,13 @@ impl Clip {
 
     pub fn set_info(&mut self, cx: &mut Ctx, info: &DisplayInfo, set: u16) {
         let Some(id) = self.instance(cx) else { return };
+        let text = cx.player.text_state(id).is_some();
+        let at = |bit: u16, v: f64| (set & bit != 0).then_some(v);
+        let moved = if text && set & (DI_X | DI_Y) != 0 {
+            cx.text_info_translation(id, at(DI_X, info.x), at(DI_Y, info.y))
+        } else {
+            None
+        };
         let fields = [
             (DI_X, "_x", info.x),
             (DI_Y, "_y", info.y),
@@ -110,12 +117,17 @@ impl Clip {
             (DI_ALPHA, "_alpha", info.alpha),
         ];
         for (bit, name, v) in fields {
-            if set & bit != 0 {
+            if set & bit != 0 && !(text && bit & (DI_X | DI_Y) != 0) {
                 let _ = cx.display_set(id, name, &Value::Number(v));
             }
         }
         if set & DI_VISIBLE != 0 {
             let _ = cx.display_set(id, "_visible", &Value::Bool(info.visible));
+        }
+        if let Some((x, y)) = moved {
+            cx.set_text_info_translation(id, ((set & DI_X != 0).then_some(x), (set & DI_Y != 0).then_some(y)));
+        } else if text && set & (DI_X | DI_Y | DI_ROTATION | DI_XSCALE | DI_YSCALE) != 0 {
+            cx.player.mark_text_corner(id);
         }
     }
 
@@ -154,5 +166,38 @@ impl Clip {
 
     pub fn current_frame(&mut self, cx: &mut Ctx) -> i32 {
         self.instance(cx).and_then(|id| cx.player.frames(id)).map_or(0, |(c, _)| i32::from(c))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::avm1::Vm;
+    use crate::display::Player;
+    use crate::display::tests::{depth, empty_lib, text_movie};
+
+    #[test]
+    fn set_display_info_puts_a_text_fields_corner() {
+        let mut lib = empty_lib();
+        let m = text_movie(&mut lib);
+        let (mut vm, mut player) = (Vm::new(), Player::new());
+        vm.load_level(&mut lib, &mut player, m, 0);
+        let field = player.child_at_depth(player.levels[&0], depth(1)).expect("the field");
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let mut clip = Clip { path: String::new(), id: Some(field) };
+        clip.set_info(&mut cx, &DisplayInfo { x: 100.0, y: 50.0, ..Default::default() }, DI_X | DI_Y);
+        let m = cx.player.get(field).unwrap().matrix;
+        assert_eq!((m.tx, m.ty), (2040.0, 1040.0), "the corner (−40, −40) lands on (2000, 1000)");
+        let i = clip.info(&mut cx);
+        assert_eq!((i.x, i.y), (100.0, 50.0));
+        clip.set_info(&mut cx, &DisplayInfo { x: 100.0, y: 50.0, rotation: 90.0, ..Default::default() }, 0x07);
+        let m = cx.player.get(field).unwrap().matrix;
+        assert_eq!((m.tx, m.ty), (2040.0, 1040.0));
+        let i = clip.info(&mut cx);
+        assert_eq!((i.x, i.y), (104.0, 50.0), "the corner turned to (+40, −40) from the origin");
+        let root = cx.player.levels[&0];
+        let mut r = Clip { path: String::new(), id: Some(root) };
+        r.set_info(&mut cx, &DisplayInfo { x: 10.0, ..Default::default() }, DI_X);
+        assert_eq!(cx.player.get(root).unwrap().matrix.tx, 200.0);
     }
 }

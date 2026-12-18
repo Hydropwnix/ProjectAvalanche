@@ -4,11 +4,12 @@ use std::time::Instant;
 
 use ssx_net_proto::info::{INFO_VERSION, InfoHead, MAX_INFO_BYTES, ServerInfo};
 use ssx_net_proto::players::{MAX_PLAYERS_BYTES, PlayerList};
-use ssx_net_proto::{BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{PROTOCOL_VERSION, build_id};
 use ureq::Agent;
 
-// TODO(guess): 4 s in all and 2 s to connect (the join takes 10 s / 5 s; a list of 100 servers is asked 8 at a time, so
-// a dead server must not hold a worker long); settle: the browser over real links (phase 5's masters and queries).
+// PORT(choice): 4 s in all and 2 s to connect (the join takes 10 s / 5 s; a list of 100 servers is asked 8 at a time,
+// so a dead server must not hold a worker long); tuning: the browser over real links (phase 5's masters and queries);
+// the original has no server browser.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(4);
 pub const QUERY_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_HEADERS: usize = 8 * 1024;
@@ -27,7 +28,7 @@ fn agent() -> Agent {
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(BUILD_ID)
+        .user_agent(build_id())
         .build()
         .into()
 }
@@ -63,7 +64,8 @@ pub fn ask_info(server: SocketAddr) -> Result<(InfoAnswer, Duration), String> {
     let head = InfoHead::from_json(&body)?;
     if head.info_version != INFO_VERSION || head.protocol_version != PROTOCOL_VERSION {
         let why = if head.protocol_version != PROTOCOL_VERSION {
-            format!("the server speaks protocol {}, this game {PROTOCOL_VERSION}", head.protocol_version)
+            let hint = ssx_core::install::protocol_hint(head.protocol_version, PROTOCOL_VERSION);
+            format!("the server speaks protocol {}, this game {PROTOCOL_VERSION}: {hint}", head.protocol_version)
         } else {
             format!("the server's info is version {}, this game reads {INFO_VERSION}", head.info_version)
         };

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use ssx_lua::game::objectives::binder::load_batch;
+use ssx_lua::game::objectives::binder::load_batch_guarded;
 use ssx_lua::game::objectives::{
     Do, Effect, GsType, GsValue, Name, NoWorld, Node, Runner, SetId, World as ObjectiveWorld, game_state_name,
     game_state_type,
@@ -94,6 +94,7 @@ impl GameMusicState {
 pub struct ObjectiveScript {
     pub name: String,
     pub source: Arc<[u8]>,
+    pub over: Option<ssx_lua::game::batch::Override>,
     pub objectives: Vec<String>,
     pub path_events: Vec<(i32, i32)>,
 }
@@ -112,22 +113,29 @@ fn path_events(n: &Node, out: &mut Vec<(i32, i32)>) {
 
 impl ObjectiveScript {
     pub fn parse(name: &str, src: &str) -> Self {
-        let source: Arc<[u8]> = Arc::from(src.as_bytes());
-        let (runner, _, _) =
-            load_batch(Runner::default(), SetId::Level, &[(name.to_string(), source.to_vec())], NoWorld, None);
+        Self::of(name, ssx_lua::game::batch::BatchScript::disc(name, Arc::from(src.as_bytes())))
+    }
+
+    pub fn of(name: &str, script: ssx_lua::game::batch::BatchScript) -> Self {
+        let g = load_batch_guarded(&Runner::default(), SetId::Level, std::slice::from_ref(&script), &NoWorld);
+        crate::content::script_overrides::refused(&g.refused);
+        let (runner, _, _) = g.out;
+        let kept = g.scripts.into_iter().next().unwrap_or(script);
         let objectives = runner.sets[1].iter().map(|o| o.name.text.to_string()).collect();
         let mut events = Vec::new();
         for o in &runner.sets[1] {
             o.nodes.iter().for_each(|n| path_events(n, &mut events));
         }
-        Self { name: name.to_string(), source, objectives, path_events: events }
+        Self { name: name.to_string(), source: kept.source, over: kept.over, objectives, path_events: events }
     }
 
     pub fn load(big_root: &Path, name: &str) -> Result<Self> {
         let rel = format!("data/common/scripts/{name}.lua");
         let path = crate::music::find_file(big_root, &rel).with_context(|| format!("{rel} not found"))?;
-        let src = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-        Ok(Self::parse(name, &src))
+        let src = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        std::str::from_utf8(&src).with_context(|| format!("reading {}", path.display()))?;
+        let read = crate::content::GameContent::of(big_root).script(&format!("scripts/{name}.lua"), Arc::from(src));
+        Ok(Self::of(name, read.batch_script(name)))
     }
 
     pub fn song(&self) -> Option<u8> {
@@ -275,8 +283,14 @@ pub struct ScriptRunner {
 impl ScriptRunner {
     pub fn new(script: ObjectiveScript) -> Self {
         let runner = Runner { level_active: true, ..Runner::default() };
-        let batch = [(format!("{}.lua", script.name), script.source.to_vec())];
-        let (objectives, _, _) = load_batch(runner, SetId::Level, &batch, NoWorld, None);
+        let batch = [ssx_lua::game::batch::BatchScript {
+            name: format!("{}.lua", script.name),
+            source: script.source.clone(),
+            over: script.over.clone(),
+        }];
+        let g = load_batch_guarded(&runner, SetId::Level, &batch, &NoWorld);
+        crate::content::script_overrides::refused(&g.refused);
+        let (objectives, _, _) = g.out;
         Self { script, objectives, missing: Vec::new() }
     }
 
@@ -352,15 +366,12 @@ pub fn track_drop_scripts(big_root: &Path, track: &str) -> Result<Vec<(u32, Stri
             drops.push(c.key);
         }
     }
+    let (cols, decoded, index) = crate::content::data::events::read_attribdb(big_root)?;
     let (v, b) = read("attribdb")?;
     let mut names = ssx_formats::attrib::NameDict::new();
     names.add_strings_from(&v);
     names.add_strings_from(&b);
-    let vault = Vault::parse(&v, &b)?;
-    let cols = collection::collections(&vault)?;
-    let mut decoded = cols.iter().map(|c| c.decode(&vault, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-    crate::content::data::events::route_ui_drops(big_root, &cols, &mut decoded);
-    let index = collection::index(&cols);
+    let added = crate::content::store::GameContent::of(big_root).added_places();
     let mut out = Vec::new();
     for (i, c) in cols.iter().enumerate().filter(|(_, c)| c.class == fnv1("ui_drop")) {
         let fields = collection::with_inherited(&cols, &decoded, &index, i)?;
@@ -380,7 +391,11 @@ pub fn track_drop_scripts(big_root: &Path, track: &str) -> Result<Vec<(u32, Stri
                 |v| if let Value::Text(Some(t)) = v { Some(t.trim_end_matches(".lua").to_string()) } else { None },
             )
             .collect();
-        let name = names.get(c.key).map_or_else(|| format!("{:#010x}", c.key), str::to_string);
+        let name = names
+            .get(c.key)
+            .map(str::to_string)
+            .or_else(|| added.id_of(c.class, c.key).map(crate::content::data::places::added::added_name))
+            .unwrap_or_else(|| format!("{:#010x}", c.key));
         out.push((drop, name, scripts));
     }
     Ok(out)

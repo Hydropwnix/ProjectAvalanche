@@ -2,7 +2,6 @@ use super::one;
 use crate::value::Value;
 use crate::vm::{Lua, LuaResult};
 
-// TODO(guess): the game's `rand` state is the runtime's (per thread, shared with other C++ callers), so its draws depend on what else called it; settle: trace `rand`'s callers in the exe. The generator is Microsoft's (x·214013 + 2531011, bits 16…30).
 #[derive(Clone, Debug)]
 pub struct CRand(pub u32);
 
@@ -11,10 +10,6 @@ impl CRand {
         self.0 = self.0.wrapping_mul(214_013).wrapping_add(2_531_011);
         (self.0 >> 16) & 0x7FFF
     }
-}
-
-thread_local! {
-    static RAND: std::cell::RefCell<CRand> = const { std::cell::RefCell::new(CRand(1)) };
 }
 
 fn f1(l: &mut Lua, name: &str, f: fn(f64) -> f64) {
@@ -64,7 +59,7 @@ pub fn open(l: &mut Lua) {
     l.lib_fn(t, "max", |l, a| minmax(l, a, true));
     l.lib_fn(t, "min", |l, a| minmax(l, a, false));
     l.lib_fn(t, "random", |l, a| {
-        let r = RAND.with(|g| g.borrow_mut().draw());
+        let r = l.rand.draw();
         let r = f64::from(r % 0x7FFF) / f64::from(0x7FFF);
         match a.len() {
             0 => one(r),
@@ -88,7 +83,7 @@ pub fn open(l: &mut Lua) {
     });
     l.lib_fn(t, "randomseed", |l, a| {
         let s = l.check_int(a, 1)?;
-        RAND.with(|g| g.borrow_mut().0 = s as u32);
+        l.rand.0 = s as u32;
         Ok(Vec::new())
     });
     let _ = l.heap.table_mut(t).set(Value::str("pi"), Value::Num(std::f64::consts::PI));

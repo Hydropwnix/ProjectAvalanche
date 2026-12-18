@@ -119,7 +119,7 @@ pub fn trick_name(loc: &mut Localization, r: &TrickRecordView, rider: &str, shor
             }
         }
         1 => {
-            out.push_str(&loc.distance_with_unit(f64::from(r.distance)));
+            out.push_str(&loc.distance_with_unit(r.distance, 0));
             out.push(' ');
             if r.spin_fs > 0.0 {
                 out.push_str(&loc.text("TXT_SSX_TRICK_SPIN_FS"));
@@ -140,7 +140,7 @@ pub fn trick_name(loc: &mut Localization, r: &TrickRecordView, rider: &str, shor
             out.push_str(&loc.text(if r.tweaked { "TXT_SSX_TRICK_BOARDSLIDE" } else { "TXT_SSX_TRICK_GRIND" }));
         }
         2 => {
-            out.push_str(&loc.distance_with_unit(f64::from(r.distance)));
+            out.push_str(&loc.distance_with_unit(r.distance, 0));
             out.push(' ');
             out.push_str(&loc.text(if r.nose_press { "TXT_SSX_TRICK_NOSEPRESS" } else { "TXT_SSX_TRICK_TAILPRESS" }));
         }
@@ -154,4 +154,26 @@ fn added_trick_key(loc: &Localization, trick: u32, awesome: bool, super_awesome:
     let t = routes.by_value(trick)?;
     let level = usize::from(awesome || super_awesome) + usize::from(super_awesome);
     t.trick.names.get(level).map(ToString::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::loc::Language;
+
+    #[test]
+    fn a_press_and_a_grind_name_their_whole_metres() {
+        let mut loc = Localization::empty(Language::English);
+        for (k, t) in [
+            ("TXT_METER_SHORT_LOWER_CAPS", "%1s m"),
+            ("TXT_SSX_TRICK_TAILPRESS", "Tail Press"),
+            ("TXT_SSX_TRICK_GRIND", "Grind"),
+        ] {
+            loc.add_port_string(k, t).expect("a free key");
+        }
+        let press = TrickRecordView { kind: 2, distance: 12.5, ..Default::default() };
+        assert_eq!(trick_name(&mut loc, &press, "", false), "13 m Tail Press");
+        let grind = TrickRecordView { kind: 1, distance: 1_234.4, ..Default::default() };
+        assert_eq!(trick_name(&mut loc, &grind, "", false), "1,234 m Grind");
+    }
 }

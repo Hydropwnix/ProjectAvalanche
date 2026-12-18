@@ -13,14 +13,20 @@ doctest = false
 [features]
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
 net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
-scripts = ["dep:ssx-script"]
+scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
+
+[[bin]]
+name = "ssx-shader-check"
+path = "src/bin/ssx_shader_check.rs"
+required-features = ["shader-check"]
 
 [dependencies]
 ssx-assets.workspace = true
 ssx-content = { workspace = true, features = ["shader"] }
 ssx-core = { workspace = true, features = ["log"] }
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 ssx-movie.workspace = true
+ssx-discord.workspace = true
 ssx-formats.workspace = true
 ssx-lua.workspace = true
 bevy = { workspace = true, features = ["default"] }
@@ -28,6 +34,7 @@ winit.workspace = true
 cpal.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+chrono.workspace = true
 ssx-physics.workspace = true
 ssx-ui.workspace = true
 serde.workspace = true
@@ -42,9 +49,28 @@ ssx-net-proto = { workspace = true, optional = true }
 ssx-net-join = { workspace = true, optional = true }
 ssx-gameplay = { workspace = true, optional = true }
 ssx-script = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+rfd = { workspace = true, optional = true }
+
+[build-dependencies]
+ssx-winres.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Devices_Display",
+    "Win32_Graphics_Gdi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
+png.workspace = true
 ssx-core = { workspace = true, features = ["dev-master"] }
+ssx-formats = { workspace = true, features = ["test-fixtures"] }
 wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
 
 [lints]

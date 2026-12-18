@@ -18,6 +18,7 @@ pub struct BigRoot(pub std::path::PathBuf);
 pub enum DropSelect {
     Index(usize),
     Preset(String),
+    Key(u32),
 }
 
 #[derive(Resource, Clone, Debug)]
@@ -44,7 +45,7 @@ pub struct GameLighting {
     pub midground: Option<String>,
 }
 
-fn preset_key(name: &str) -> u32 {
+pub(crate) fn preset_key(name: &str) -> u32 {
     let hex = name.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok());
     hex.unwrap_or_else(|| ssx_formats::attrib::fnv1(name.as_bytes()))
 }
@@ -148,6 +149,9 @@ pub fn load(big_root: &Path, track: &str, select: &DropSelect) -> Result<GameLig
     let drop_index = match select {
         DropSelect::Index(i) if *i < drops.len() => *i,
         DropSelect::Index(i) => bail!("{track} has {} drops, no drop {}", drops.len(), i + 1),
+        DropSelect::Key(key) => {
+            drops.iter().position(|d| d.key == *key).with_context(|| format!("{track} has no ge_drop {key:#010x}"))?
+        }
         DropSelect::Preset(name) => {
             let want = if name.ends_with("_lighting") { name.clone() } else { format!("{name}_lighting") };
             drops.iter().position(|d| d.lighting.name == want).with_context(|| {
@@ -168,7 +172,7 @@ pub fn load(big_root: &Path, track: &str, select: &DropSelect) -> Result<GameLig
     let Directions { sun, sun_offset, bounce, fill, rim_offset_dir } = Directions::of(&preset);
     let reflect_cube = preset
         .textures
-        .get("reflectCubeTexture")
+        .get(ssx_assets::texture_slots::PRESET_CUBE)
         .and_then(|rel| ssx_assets::content::textures::texture_id(rel))
         .filter(|id| ssx_assets::content::GameContent::of(big_root).has(id))
         .map(|id| (big_root.to_path_buf(), id));

@@ -12,8 +12,6 @@ pub mod fe_event {
 const STREAM1: u32 = 0x1100_0001;
 const STREAM2: u32 = 0x1100_0002;
 
-pub const PICKS: [usize; 3] = [12, 12, 11];
-
 #[derive(Clone, Debug)]
 pub struct FeMusicModule {
     loaded: bool,
@@ -26,12 +24,16 @@ pub struct FeMusicModule {
     quit: bool,
     pending: [u32; 2],
     pub(super) picks: [Vec<u32>; 3],
-    pub rng: Mt19937,
+    sizes: [usize; 3],
+    pub rng: Source,
     pub log: Vec<String>,
 }
 
 impl FeMusicModule {
-    pub fn new(seed: u32) -> Self {
+    // PORT(choice): the sizes are read once, with the module, where the refill 0x830CD5F8 reads 0xBE5E89BC's three
+    // fields from the database at each refill: a read there decodes the vault files; the values are the same while
+    // the packages stay mounted.
+    pub fn new(rng: Source, sizes: [usize; 3]) -> Self {
         Self {
             loaded: false,
             load_requested: false,
@@ -43,7 +45,8 @@ impl FeMusicModule {
             quit: false,
             pending: [0; 2],
             picks: Default::default(),
-            rng: Mt19937::new(seed),
+            sizes,
+            rng,
             log: Vec::new(),
         }
     }
@@ -115,12 +118,12 @@ impl FeMusicModule {
         }
         let excl = [(fe7 & 0xFFFF).min(0x78), (fe7 >> 16).min(0x78), 0];
         for (k, list) in self.picks.iter_mut().enumerate() {
-            let n = PICKS[k];
+            let n = self.sizes[k];
             list.clear();
             list.extend(0..n as u32);
             for _ in 0..list.len() {
-                let i = self.rng.below(list.len() as i64 - 1) as usize;
-                let j = self.rng.below(list.len() as i64 - 1) as usize;
+                let i = self.rng.below(list.len() as u32 - 1) as usize;
+                let j = self.rng.below(list.len() as u32 - 1) as usize;
                 list.swap(i, j);
             }
             for i in 0..n.saturating_sub(1) {
@@ -133,7 +136,7 @@ impl FeMusicModule {
 
     pub(super) fn pick(&mut self, k: usize) -> u32 {
         let list = &mut self.picks[k];
-        let i = self.rng.below((list.len() / 2) as i64) as usize;
+        let i = self.rng.below((list.len() / 2) as u32) as usize;
         let v = list.remove(i);
         list.push(v);
         v * 10
@@ -274,6 +277,10 @@ impl FeMusicModule {
         self.play = 0;
     }
 
+    pub fn awake(&self, rt: &crate::pathfinder::Pathfinder) -> bool {
+        !Self::silent(rt) && !self.muted
+    }
+
     pub fn finished(&self, rt: &crate::pathfinder::Pathfinder) -> bool {
         Self::silent(rt) && self.pending == [0; 2]
     }
@@ -285,8 +292,18 @@ pub struct FrontEndMusic {
 }
 
 impl FrontEndMusic {
-    pub fn load(big_root: &Path, seed: u32) -> Result<Self> {
-        Ok(Self { music: PathfinderMusic::load(big_root, "ssx_fe", &[])?, module: FeMusicModule::new(seed) })
+    pub fn load(big_root: &Path, rng: Source, tuning: &crate::sfx_game::AudioTuning) -> Result<Self> {
+        let module = FeMusicModule::new(rng, tuning.fe_picks());
+        Ok(Self { music: PathfinderMusic::load(big_root, "ssx_fe", &[])?, module })
+    }
+
+    pub fn awake(&self) -> bool {
+        self.module.awake(&self.music.rt)
+    }
+
+    pub fn beat_status(&self) -> Option<super::BeatStatus> {
+        let s = self.music.rt.first_status()?;
+        Some(super::BeatStatus { beat: s.beat, to_beat: s.to_beat, bar: s.bar, to_bar: s.to_bar })
     }
 
     pub fn state_msg(&mut self, m: &StateMsg, settings: &mut AudioSettings) {
@@ -296,6 +313,7 @@ impl FrontEndMusic {
 
     pub fn gameplay_start(&mut self) {
         self.module.gameplay_start(&mut self.music.rt);
+        self.music.sync_slots();
     }
 
     pub fn finished(&self) -> bool {

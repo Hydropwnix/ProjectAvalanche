@@ -7,7 +7,8 @@ pub const GLB: &[u8] = include_bytes!("../../../../../assets/templates/trick/ani
 
 fn manifest(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §25).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its tricks: https://github.com/MnkyArts/ProjectAvalanche/wiki/Animations-and-Tricks
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -31,7 +32,7 @@ priority = 0
 
 const README: &str = r#"# An added trick
 
-`tricks/air_walk.toml` adds the Air Walk (Docs/architecture/content.md §25): it plays in the places of the disc's
+`tricks/air_walk.toml` adds the Air Walk (https://github.com/MnkyArts/ProjectAvalanche/wiki/Animations-and-Tricks): it plays in the places of the disc's
 Indy (`base`: its enter, loop, tweak and exit sequences, their timing, blends and landing windows, at each Tricky
 level), with the package's clip `anim/air_walk` in all 12 of the Indy's clip places (`[trick.clips]`; give each
 place a clip of its own for a finished trick). Its input is up-up — Y twice, or the right stick up twice — one of the

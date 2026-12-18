@@ -10,7 +10,8 @@ use crate::Options;
 use crate::error::Error;
 use crate::folder::Folder;
 use crate::sys::{self, FileId};
-use crate::write::{replace_at, write_bytes};
+use crate::write::{claimed, replace_at, write_bytes};
+use crate::{Step, fault};
 
 #[derive(Clone, Copy)]
 struct DirFolder<'a>(&'a Dir);
@@ -114,9 +115,46 @@ impl Folder for DirFolder<'_> {
 }
 
 pub fn replace_in(dir: &Dir, name: &str, bytes: &[u8], opts: &Options) -> Result<(), Error> {
+    one_name(name)?;
+    replace_at(&DirFolder(dir), OsStr::new(name), opts, write_bytes(bytes))
+}
+
+fn one_name(name: &str) -> Result<(), Error> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
         let why = "not one name in the folder";
         return Err(Error::new(name, io::Error::new(io::ErrorKind::InvalidInput, why)));
     }
-    replace_at(&DirFolder(dir), OsStr::new(name), opts, write_bytes(bytes))
+    Ok(())
+}
+
+pub fn create_in<E: From<Error>>(
+    dir: &Dir,
+    name: &str,
+    opts: &Options,
+    fill: impl FnOnce(&mut File) -> Result<(), E>,
+) -> Result<(), E> {
+    one_name(name)?;
+    let folder = DirFolder(dir);
+    let target = OsStr::new(name);
+    let mut claim = claimed(&folder, target, opts.mode)?;
+    let partial = folder.shown(&claim.name);
+    fault::check(Step::Write).map_err(|e| Error::new(&partial, e))?;
+    fill(&mut claim.file)?;
+    fault::check(Step::Sync).and_then(|()| claim.file.sync_all()).map_err(|e| Error::new(&partial, e))?;
+    fault::check(Step::Rename)
+        .and_then(|()| sys::rename_noreplace_in(dir, &claim.name, target))
+        .map_err(|e| Error::new(name, e))?;
+    claim.done();
+    drop(claim);
+    if opts.sync_folder {
+        fault::check(Step::FolderSync).and_then(|()| folder.sync()).map_err(|e| Error::new(".", e))?;
+    }
+    Ok(())
+}
+
+pub fn rename_new_in(dir: &Dir, from: &str, to: &str) -> Result<(), Error> {
+    one_name(from)?;
+    one_name(to)?;
+    sys::rename_noreplace_in(dir, OsStr::new(from), OsStr::new(to)).map_err(|e| Error::new(to, e))?;
+    DirFolder(dir).sync().map_err(|e| Error::new(".", e))
 }

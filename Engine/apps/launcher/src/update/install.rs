@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use ssx_core::layout::{APP_FOLDER, Layout};
+
 use super::journal::{self, BACKUP, Recovered};
 use super::{Staged, is_staging_name};
 
@@ -13,8 +15,13 @@ pub(crate) fn allowed_files() -> &'static [&'static str] {
             "avalanche-game.exe",
             "avalanche-movie.exe",
             "avalanche-server.exe",
+            "ssx-assets.exe",
+            "ssx-script-check.exe",
+            "ssx-map-check.exe",
+            "ssx-shader-check.exe",
             "THIRD_PARTY_NOTICES.txt",
             "THIRD_PARTY_NOTICES-server.txt",
+            "THIRD_PARTY_NOTICES-tools.txt",
             "README.txt",
             "fonts/NotoSans-Regular.ttf",
             "fonts/NotoSansArabic-Regular.ttf",
@@ -33,8 +40,13 @@ pub(crate) fn allowed_files() -> &'static [&'static str] {
             "avalanche-game",
             "avalanche-movie",
             "avalanche-server",
+            "ssx-assets",
+            "ssx-script-check",
+            "ssx-map-check",
+            "ssx-shader-check",
             "THIRD_PARTY_NOTICES.txt",
             "THIRD_PARTY_NOTICES-server.txt",
+            "THIRD_PARTY_NOTICES-tools.txt",
             "README.txt",
             "fonts/NotoSans-Regular.ttf",
             "fonts/NotoSansArabic-Regular.ttf",
@@ -86,17 +98,45 @@ pub(crate) fn decoder_name() -> &'static str {
     "avalanche-movie"
 }
 
+#[cfg(windows)]
+pub(crate) const TOOLS: [&str; 5] = [
+    "ssx-assets.exe",
+    "ssx-script-check.exe",
+    "ssx-map-check.exe",
+    "ssx-shader-check.exe",
+    "THIRD_PARTY_NOTICES-tools.txt",
+];
+
+#[cfg(not(windows))]
+pub(crate) const TOOLS: [&str; 5] =
+    ["ssx-assets", "ssx-script-check", "ssx-map-check", "ssx-shader-check", "THIRD_PARTY_NOTICES-tools.txt"];
+
+pub(crate) fn is_tool(name: &str) -> bool {
+    TOOLS.contains(&name)
+}
+
 #[cfg(unix)]
 pub(crate) fn is_program(name: &str) -> bool {
-    matches!(name, "project-avalanche" | "avalanche-game" | "avalanche-movie" | "avalanche-server")
+    matches!(
+        name,
+        "project-avalanche"
+            | "avalanche-game"
+            | "avalanche-movie"
+            | "avalanche-server"
+            | "ssx-assets"
+            | "ssx-script-check"
+            | "ssx-map-check"
+            | "ssx-shader-check"
+    )
 }
 
 pub fn release_build() -> bool {
     option_env!("GITHUB_SHA").is_some_and(|s| s.len() >= 7 && s.is_ascii())
 }
 
-pub fn missing(dir: &Path) -> Vec<&'static str> {
+pub fn missing(layout: &Layout) -> Vec<&'static str> {
     let shipped = |name: &str| {
+        let dir = if name == launcher_name() { layout.root() } else { layout.files() };
         let Ok(meta) = std::fs::symlink_metadata(path_of(dir, name)) else { return false };
         let folder_ok = folder_of(name).is_none_or(|f| {
             std::fs::symlink_metadata(dir.join(f)).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
@@ -111,8 +151,20 @@ pub fn missing(dir: &Path) -> Vec<&'static str> {
 }
 
 pub fn install_dir() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find the launcher's folder: {e}"))?;
-    exe.parent().map(Path::to_path_buf).ok_or_else(|| "the launcher has no folder".to_string())
+    layout().map(|layout| layout.root().to_path_buf())
+}
+
+pub fn layout() -> Result<&'static Layout, String> {
+    Layout::this().as_ref().map_err(|e| format!("cannot find the launcher's folder: {e}"))
+}
+
+pub fn refuses(layout: &Layout) -> Option<String> {
+    layout.has_app_folder().then(|| {
+        format!(
+            "the programs are in the folder {APP_FOLDER}, which this launcher's updater does not replace: download the new \
+             version from the project's releases page and unpack it into a folder of its own"
+        )
+    })
 }
 
 pub fn apply(staged: &Staged) -> Result<(), String> {
@@ -178,7 +230,7 @@ fn validate(staged: &Staged) -> Result<(), String> {
             return Err(format!("{f} in the update is not executable"));
         }
     }
-    for need in [launcher_name(), game_name(), decoder_name()] {
+    for need in [launcher_name(), game_name(), decoder_name()].into_iter().chain(TOOLS) {
         if !staged.files.iter().any(|f| f == need) {
             return Err(format!("the update has no {need}"));
         }
@@ -305,7 +357,7 @@ pub fn helper(args: &[String]) -> i32 {
 }
 
 #[cfg(windows)]
-fn wait_for_exit(pid: u32) {
+pub(crate) fn wait_for_exit(pid: u32) {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
     const INFINITE: u32 = u32::MAX;
@@ -391,6 +443,33 @@ mod tests {
         dir
     }
 
+    fn lacking_of(dir: &Path) -> Vec<&'static str> {
+        missing(&Layout::of(&dir.join(launcher_name())))
+    }
+
+    #[test]
+    fn an_installation_with_an_app_folder_is_whole_and_left_alone() {
+        let root = temp_dir("app-folder");
+        for name in allowed_files().iter().filter(|n| **n != launcher_name()) {
+            let path = path_of(&root.join(APP_FOLDER), name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(lacking_of(&root), [launcher_name()]);
+        std::fs::write(root.join(launcher_name()), b"x").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(root.join(launcher_name()), std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        assert!(lacking_of(&root).is_empty());
+        std::fs::remove_file(path_of(&root.join(APP_FOLDER), "fonts/OFL.txt")).unwrap();
+        assert_eq!(lacking_of(&root), ["fonts/OFL.txt"]);
+        assert!(refuses(&Layout::of(&root.join(launcher_name()))).is_some_and(|why| why.contains("folder app")));
+        assert!(refuses(&Layout::of(&root.join("elsewhere").join(launcher_name()))).is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     fn backup_left(install: &Path) -> bool {
         std::fs::read_dir(install).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(BACKUP))
     }
@@ -451,17 +530,28 @@ mod tests {
         Staged { release, dir: dir.to_path_buf(), install: install.to_path_buf(), files }
     }
 
-    #[test]
-    fn an_update_is_validated_before_it_is_installed() {
-        let names = [launcher_name(), game_name(), decoder_name()];
-        let (root, install, dir) = folders("validate", &names);
+    fn required() -> Vec<&'static str> {
+        [launcher_name(), game_name(), decoder_name()].into_iter().chain(TOOLS).collect()
+    }
+
+    fn executable(dir: &Path, names: &[&str]) {
         #[cfg(unix)]
-        for name in names {
+        for name in names.iter().filter(|n| is_program(n)) {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        #[cfg(not(unix))]
+        let _ = (dir, names);
+    }
+
+    #[test]
+    fn an_update_is_validated_before_it_is_installed() {
+        let names = required();
+        let (root, install, dir) = folders("validate", &names);
+        executable(&dir, &names);
         validate(&staged(&install, &dir, &names)).unwrap();
-        let refused = validate(&staged(&install, &dir, &[launcher_name(), game_name()])).unwrap_err();
+        let without: Vec<&str> = names.iter().copied().filter(|n| *n != decoder_name()).collect();
+        let refused = validate(&staged(&install, &dir, &without)).unwrap_err();
         assert!(refused.contains(&format!("has no {}", decoder_name())), "{refused}");
         let backup = install.join(BACKUP);
         std::fs::rename(&dir, &backup).unwrap();
@@ -523,28 +613,24 @@ mod tests {
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
         }
-        assert!(missing(&root).is_empty());
+        assert!(lacking_of(&root).is_empty());
         std::fs::remove_file(root.join(decoder_name())).unwrap();
         std::fs::remove_dir_all(root.join(FONTS)).unwrap();
-        let lacks = missing(&root);
+        let lacks = lacking_of(&root);
         assert_eq!(lacks.len(), 1 + allowed_files().iter().filter(|n| n.starts_with("fonts/")).count());
         assert!(lacks.contains(&decoder_name()), "{lacks:?}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(root.join(game_name()), std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert!(missing(&root).contains(&game_name()), "a program that cannot run");
+            assert!(lacking_of(&root).contains(&game_name()), "a program that cannot run");
             std::fs::remove_file(root.join(game_name())).unwrap();
             std::os::unix::fs::symlink("/bin/true", root.join(game_name())).unwrap();
-            assert!(missing(&root).contains(&game_name()), "a link is not the shipped file");
+            assert!(lacking_of(&root).contains(&game_name()), "a link is not the shipped file");
         }
-        let names = [launcher_name(), game_name(), decoder_name()];
+        let names = required();
         let (root2, install, dir) = folders("reinstall", &names);
-        #[cfg(unix)]
-        for name in names {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        executable(&dir, &names);
         let mut repair = staged(&install, &dir, &names);
         repair.release.reinstall = vec![decoder_name().to_string()];
         validate(&repair).unwrap();
@@ -569,5 +655,143 @@ mod tests {
     fn an_install_folder_is_the_launcher_folder() {
         let dir = install_dir().unwrap();
         assert!(dir.is_dir());
+    }
+
+    #[test]
+    fn an_update_carries_every_mod_tool_and_their_notices() {
+        for name in TOOLS {
+            assert!(allowed_files().contains(&name), "{name}");
+        }
+        #[cfg(unix)]
+        {
+            let programs: Vec<&str> = TOOLS.into_iter().filter(|n| is_program(n)).collect();
+            assert_eq!(programs, ["ssx-assets", "ssx-script-check", "ssx-map-check", "ssx-shader-check"]);
+        }
+        let names = required();
+        let (root, install, dir) = folders("tools", &names);
+        executable(&dir, &names);
+        validate(&staged(&install, &dir, &names)).unwrap();
+        for tool in TOOLS {
+            let without: Vec<&str> = names.iter().copied().filter(|n| *n != tool).collect();
+            let refused = validate(&staged(&install, &dir, &without)).unwrap_err();
+            assert_eq!(refused, format!("the update has no {tool}"));
+        }
+        #[cfg(unix)]
+        for tool in TOOLS.into_iter().filter(|n| is_program(n)) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join(tool), std::fs::Permissions::from_mode(0o644)).unwrap();
+            let refused = validate(&staged(&install, &dir, &names)).unwrap_err();
+            assert_eq!(refused, format!("{tool} in the update is not executable"));
+            std::fs::set_permissions(dir.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(dir.join(TOOLS[0])).unwrap();
+            std::os::unix::fs::symlink("/bin/sh", dir.join(TOOLS[0])).unwrap();
+            let refused = validate(&staged(&install, &dir, &names)).unwrap_err();
+            assert_eq!(refused, format!("{} in the update is not a plain file", TOOLS[0]));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn release_archive(path: &Path, prefix: &str, files: &[(&str, &[u8])]) {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(gz);
+        for (name, data) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_entry_type(tar::EntryType::Regular);
+            builder.append_data(&mut header, format!("{prefix}{name}"), *data).unwrap();
+        }
+        std::fs::write(path, builder.into_inner().unwrap().finish().unwrap()).unwrap();
+    }
+
+    fn release_files(bytes: &'static [u8]) -> Vec<(&'static str, &'static [u8])> {
+        allowed_files().iter().map(|n| (*n, bytes)).chain([("recomplauncher.json", b"{}" as &[u8])]).collect()
+    }
+
+    fn update(install: &Path, archive: &Path, version: &str, reinstall: Vec<String>) -> Result<(), String> {
+        let dir = super::super::fresh_dir(install, version)?;
+        let files = super::super::archive::extract(archive, &dir).inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+        })?;
+        let mut staged = staged(install, &dir, &[]);
+        staged.files = files;
+        staged.release.version = semver::Version::parse(version).unwrap();
+        staged.release.reinstall = reinstall;
+        let result = validate(&staged).and_then(|()| journal::install(&dir, install, &staged.files).map(|_| ()));
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    fn contents(install: &Path) -> Vec<(String, Vec<u8>)> {
+        allowed_files()
+            .iter()
+            .map(|n| (n.to_string(), std::fs::read(path_of(install, n)).unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn the_tools_an_older_updater_skipped_are_repaired_and_a_later_update_replaces_them() {
+        let _no_child = crate::jobs::child_start::shared();
+        let root = temp_dir("tools-update");
+        let install = root.join("ProjectAvalanche");
+        let left: Vec<&str> = allowed_files().iter().copied().filter(|n| !TOOLS.contains(n)).collect();
+        for name in &left {
+            let path = path_of(&install, name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"0.4.3").unwrap();
+        }
+        executable(&install, &left);
+        assert_eq!(lacking_of(&install), TOOLS);
+        let archive = root.join("0.4.3.tar.gz");
+        release_archive(&archive, "", &release_files(b"0.4.3"));
+        let lacking: Vec<String> = lacking_of(&install).iter().map(|n| n.to_string()).collect();
+        update(&install, &archive, "0.4.3", lacking).unwrap();
+        assert_eq!(lacking_of(&install), Vec::<&str>::new());
+        assert!(contents(&install).iter().all(|(_, bytes)| bytes == b"0.4.3"));
+        assert!(!install.join("recomplauncher.json").exists(), "not a file the updater installs");
+        for (tool, kind, target) in
+            [(TOOLS[0], tar::EntryType::Symlink, "/bin/sh"), (TOOLS[3], tar::EntryType::Link, game_name())]
+        {
+            let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            let mut builder = tar::Builder::new(gz);
+            for (name, bytes) in release_files(b"0.4.4").into_iter().filter(|(n, _)| *n != tool) {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(bytes.len() as u64);
+                header.set_mode(0o644);
+                header.set_entry_type(tar::EntryType::Regular);
+                builder.append_data(&mut header, format!("ProjectAvalanche/{name}"), bytes).unwrap();
+            }
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_size(0);
+            header.set_mode(0o755);
+            builder.append_link(&mut header, format!("ProjectAvalanche/{tool}"), target).unwrap();
+            let bad = root.join("link.tar.gz");
+            std::fs::write(&bad, builder.into_inner().unwrap().finish().unwrap()).unwrap();
+            let error = update(&install, &bad, "0.4.4", Vec::new()).unwrap_err();
+            assert_eq!(error, format!("the update archive holds {tool} as something other than a plain file"));
+            assert!(contents(&install).iter().all(|(_, bytes)| bytes == b"0.4.3"), "{tool}");
+        }
+        let mut twice = release_files(b"0.4.4");
+        twice.push((TOOLS[2], b"0.4.4"));
+        release_archive(&archive, "ProjectAvalanche/", &twice);
+        let error = update(&install, &archive, "0.4.4", Vec::new()).unwrap_err();
+        assert_eq!(error, format!("the update archive holds {} twice", TOOLS[2]));
+        let short: Vec<_> = release_files(b"0.4.4").into_iter().filter(|(n, _)| *n != TOOLS[1]).collect();
+        release_archive(&archive, "ProjectAvalanche/", &short);
+        let error = update(&install, &archive, "0.4.4", Vec::new()).unwrap_err();
+        assert_eq!(error, format!("the update has no {}", TOOLS[1]));
+        assert!(contents(&install).iter().all(|(_, bytes)| bytes == b"0.4.3"));
+        release_archive(&archive, "ProjectAvalanche/", &release_files(b"0.4.4"));
+        update(&install, &archive, "0.4.4", Vec::new()).unwrap();
+        assert_eq!(lacking_of(&install), Vec::<&str>::new());
+        for (name, bytes) in contents(&install) {
+            assert_eq!(bytes, b"0.4.4", "{name}");
+        }
+        assert!(!backup_left(&install));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

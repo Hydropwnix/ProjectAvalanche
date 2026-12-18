@@ -32,6 +32,7 @@ fn server(name: &str, players: u32, max: u32, password: bool, mode: &str, drop: 
         region: String::new(),
         tags: Vec::new(),
         icon: String::new(),
+        title_update: None,
     }));
     e.ping = Some(Duration::from_millis(ping_ms));
     e

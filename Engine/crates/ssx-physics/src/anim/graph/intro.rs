@@ -4,6 +4,7 @@ use super::*;
 pub struct StepStart {
     pub velocity: Vec3,
     pub wipeout: bool,
+    pub raw_stick: Vec2,
 }
 
 pub struct LevelStartGraph {
@@ -11,6 +12,7 @@ pub struct LevelStartGraph {
     pub(super) blend: ssx_assets::anim_graph::Blend,
     pub(super) running: bool,
     pub(super) elapsed: Option<f32>,
+    pub(super) entry: Option<f32>,
     pub(super) intro: Option<IntroGraph>,
 }
 
@@ -20,6 +22,7 @@ pub struct IntroGraph {
     pub(super) jump: Vec<Animator>,
     shown: Vec<(SideKey, f32)>,
     blends: Vec<(ssx_assets::anim_graph::Blend, f32)>,
+    pub(super) entry_blend: ssx_assets::anim_graph::Blend,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,20 +40,34 @@ impl IntroGraph {
         bind: Vec<Srt>,
         floats: &[String],
     ) -> Result<Self> {
-        let dir = big_root.join(ssx_assets::rig_anim::ANIM_DIR);
-        let db = ssx_assets::anim_db::AssetDb::load(&dir, &nis.bundles.iter().map(String::as_str).collect::<Vec<_>>())?;
-        let new = |root: &str| Animator::new(&db, root, rig, bind.clone(), floats);
-        let cabin = nis.cabin.iter().map(|c| new(&c.scene.sequence)).collect::<Result<Vec<_>>>()?;
+        let db =
+            ssx_assets::anim_db::AssetDb::load(big_root, &nis.bundles.iter().map(String::as_str).collect::<Vec<_>>())?;
+        Self::from_db(&db, nis, rig, bind, floats)
+    }
+
+    pub fn from_db(
+        db: &ssx_assets::anim_db::AssetDb,
+        nis: &ssx_assets::nis::IntroNis,
+        rig: &SceneGraph,
+        bind: Vec<Srt>,
+        floats: &[String],
+    ) -> Result<Self> {
+        let new = |root: &str| Animator::new(db, root, rig, bind.clone(), floats);
+        let scene = |sc: &ssx_assets::nis::NisScene| match &sc.looping {
+            Some(l) if !l.in_root => Animator::new_looping(db, &sc.sequence, l.fields, rig, bind.clone(), floats),
+            _ => new(&sc.sequence),
+        };
+        let cabin = nis.cabin.iter().map(|c| scene(&c.scene)).collect::<Result<Vec<_>>>()?;
         let rider = |sc: &ssx_assets::nis::NisScene| sc.actor(ssx_assets::nis::ROLE_CHARACTER1).cloned();
         let ready = match rider(&nis.ready).filter(|a| a.choices.len() > 1 && a.sequences.len() == a.choices.len()) {
             Some(a) => a.sequences.iter().map(|(seq, _)| new(seq)).collect::<Result<Vec<_>>>()?,
-            None => vec![new(&nis.ready.sequence)?],
+            None => vec![scene(&nis.ready)?],
         };
         let jump = match rider(&nis.jump).filter(|a| a.choices.len() > 1) {
-            Some(a) => a.choices.iter().map(|(clip, _)| new(&clip.name)).collect::<Result<Vec<_>>>()?,
-            None => vec![new(&nis.jump.sequence)?],
+            Some(a) => a.choices.iter().map(|(clip, ..)| new(&clip.name)).collect::<Result<Vec<_>>>()?,
+            None => vec![scene(&nis.jump)?],
         };
-        Ok(Self { cabin, ready, jump, shown: Vec::new(), blends: Vec::new() })
+        Ok(Self { cabin, ready, jump, shown: Vec::new(), blends: Vec::new(), entry_blend: nis.entry_blend.clone() })
     }
 
     fn key(&self, s: &crate::nis::Side) -> SideKey {
@@ -193,7 +210,8 @@ impl LevelStartGraph {
             weight: None,
             samples: Vec::new(),
             dof_curves: None,
+            pivot: None,
         };
-        Ok(Self { animator, blend, running: false, elapsed: None, intro: None })
+        Ok(Self { animator, blend, running: false, elapsed: None, entry: None, intro: None })
     }
 }

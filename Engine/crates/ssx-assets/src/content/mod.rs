@@ -5,6 +5,7 @@ pub mod blocklist;
 pub mod characters;
 pub mod data;
 pub mod dev;
+pub mod dlc;
 pub mod export;
 pub mod export_audio;
 pub mod export_m4;
@@ -24,15 +25,22 @@ pub mod modtool;
 pub mod objects;
 pub mod particles;
 pub mod presets;
+pub mod recipes;
+pub mod record_hooks;
 mod records;
 pub mod resolve;
+pub mod runtime;
 mod script_audio;
+pub mod script_overrides;
 pub mod server;
 pub mod store;
 pub mod textures;
+pub mod title_update;
 pub mod track_packages;
 pub mod tricks;
+pub mod tuner;
 pub mod vaults;
+pub mod view;
 
 pub use store::GameContent;
 
@@ -125,9 +133,14 @@ pub fn catalogue(dirs: &DataDirs<'_>, only: Option<Kind>) -> Result<Ids> {
         Kind::Track,
         Kind::Drop,
         Kind::Event,
+        Kind::Range,
+        Kind::Peak,
         Kind::Lighting,
         Kind::Postfx,
+        Kind::Store,
+        Kind::GeDrop,
     ];
+    let vault_kinds: Vec<Kind> = vault_kinds.into_iter().chain(data::vault_records::kinds()).collect();
     if vault_kinds.iter().any(|&k| want(k)) {
         records::add(&mut c, dirs.big, &want)?;
     }
@@ -154,14 +167,25 @@ impl Ids {
     }
 }
 
-pub fn run_ids(data: &Path, kind: Option<&str>, grep: Option<&str>, out: Option<&Path>) -> Result<()> {
+pub fn run_ids(
+    data: &Path,
+    kind: Option<&str>,
+    grep: Option<&str>,
+    out: Option<&Path>,
+    detail: bool,
+    dlc: Option<&Path>,
+) -> Result<()> {
     let only = match kind {
         Some(k) => Some(Kind::parse(k).ok_or_else(|| anyhow::anyhow!("unknown kind {k:?}"))?),
         None => None,
     };
     let (big, disc) = (data.join("big"), data.join("disc"));
     let start = std::time::Instant::now();
+    let mounted = dlc.map(|root| (root, GameContent::of(&big).mount_dlc(root)));
     let mut ids = catalogue(&DataDirs { big: &big, disc: &disc }, only)?;
+    if let Some((_, report)) = &mounted {
+        records::add_dlc(&mut ids, &GameContent::of(&big), report, &|k| only.is_none_or(|o| o == k))?;
+    }
     if let Some(g) = grep {
         ids.rows.retain(|(id, source)| id.as_str().contains(g) || source.contains(g));
     }
@@ -177,12 +201,22 @@ pub fn run_ids(data: &Path, kind: Option<&str>, grep: Option<&str>, out: Option<
         }
     };
     writeln!(report, "{} ids in {:.1} s", ids.rows.len(), start.elapsed().as_secs_f32())?;
-    for i in &ids.info {
+    match &mounted {
+        Some((root, m)) => {
+            let names: Vec<&str> = m.mounted.iter().map(|p| p.name.as_str()).collect();
+            writeln!(report, "DLC {}: {} packages mounted ({})", root.display(), names.len(), names.join(", "))?;
+            for line in m.notes.iter().filter(|_| detail) {
+                writeln!(report, "  {line}")?;
+            }
+        }
+        None => writeln!(report, "DLC: none (no app folder and no --dlc)")?,
+    }
+    for i in ids.info.iter().filter(|_| detail) {
         writeln!(report, "  {i}")?;
     }
     for k in Kind::ALL.into_iter().filter(|&k| only.is_none_or(|o| o == k)) {
         writeln!(report, "  {:<10} {:>6}", k.as_str(), ids.count(k))?;
-        for n in ids.notes.get(&k).into_iter().flatten() {
+        for n in ids.notes.get(&k).into_iter().flatten().filter(|_| detail) {
             writeln!(report, "             {n}")?;
         }
     }

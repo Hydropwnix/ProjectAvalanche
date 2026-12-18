@@ -14,8 +14,32 @@ pub struct SetupProgress {
 }
 
 impl Launcher {
+    fn end_for_the_update(&mut self, ends: crate::updater::Ends) {
+        use crate::updater::{Ends, start, words};
+        self.settings_save.flush(&mut self.settings, &mut self.saved);
+        let why = match ends {
+            Ends::Exit => std::process::exit(0),
+            Ends::Restart => start::restart(),
+        };
+        if let Some(updates) = &mut self.updates {
+            updates.told = Some(words::not_restarted(why));
+        }
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.update.poll(ctx);
+        if let Ok(layout) = ssx_core::layout::Layout::this()
+            && self.setup_offer.poll(layout.root())
+        {
+            self.settings_save.flush(&mut self.settings, &mut self.saved);
+            std::process::exit(0);
+        }
+        if self.setup_offer.progress().is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(ends) = self.updates.as_mut().and_then(|updates| updates.poll(ctx)) {
+            self.end_for_the_update(ends);
+        }
         if let Some(result) = self.checking.as_ref().and_then(Background::take) {
             self.checking = None;
             if result.is_ok()
@@ -56,8 +80,8 @@ impl Launcher {
             });
         }
         self.displays.poll();
-        self.settings_frame();
-        if self.job.is_some() || self.checking.is_some() {
+        self.poll_data_place();
+        if self.job.is_some() || self.checking.is_some() || crate::data_place::wants_frames(&self.data_place) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
@@ -74,19 +98,6 @@ impl Launcher {
             self.settings.iso = Some(path.clone());
             self.check = None;
             self.checking = Some(jobs::inspect(ctx, path));
-        }
-    }
-
-    pub fn pick_data_dir(&mut self) {
-        let start = self.settings.game_data();
-        let dialog = rfd::FileDialog::new().set_title("Folder for the game data (about 4.7 GB)");
-        let dialog = match start.parent().filter(|p| p.is_dir()) {
-            Some(p) => dialog.set_directory(p),
-            None => dialog,
-        };
-        if let Some(dir) = dialog.pick_folder() {
-            self.settings.game_data = Some(dir);
-            self.data_changed();
         }
     }
 

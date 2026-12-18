@@ -1,8 +1,8 @@
-use super::pattern::{Capture, MatchState};
+use super::pattern::{Capture, MatchState, PErr};
 use super::{arg, none, one};
 use crate::number::{self, to_int};
 use crate::value::{Str, Value};
-use crate::vm::{Lua, LuaResult};
+use crate::vm::{Lua, LuaError, LuaResult};
 
 const SPECIALS: &[u8] = b"^$*+?.([%-";
 
@@ -23,9 +23,15 @@ pub fn open(l: &mut Lua) {
         if posi > pose {
             return none();
         }
+        let n = pose - posi + 1;
+        if a.len() as i64 + n > i64::from(crate::vm::MAXCSTACK) {
+            return Err(l.rt_error("stack overflow (string slice too long)"));
+        }
+        l.charge(n as u64)?;
         Ok((posi..=pose).map(|i| Value::Num(f64::from(b[i as usize - 1]))).collect())
     });
     l.lib_fn(t, "char", |l, a| {
+        l.reserve_str(a.len())?;
         let mut out = Vec::new();
         for i in 1..=a.len() {
             let c = l.check_int(a, i)?;
@@ -38,7 +44,8 @@ pub fn open(l: &mut Lua) {
     });
     l.lib_fn(t, "dump", |l, a| {
         l.check_func(a, 1)?;
-        // TODO(guess): our bytecode is not Lua's, so no precompiled chunk can be produced (no game script calls `string.dump`); settle: implement Lua 5.1's dump format if a script needs it.
+        // PORT(choice): our bytecode is not Lua's, so no precompiled chunk can be produced (no game script calls
+        // `string.dump`); Lua 5.1's dump format would be implemented if a script needs it.
         Err(l.rt_error("unable to dump given function"))
     });
     l.lib_fn(t, "find", |l, a| find_aux(l, a, true));
@@ -47,19 +54,27 @@ pub fn open(l: &mut Lua) {
     l.lib_fn(t, "gfind", gmatch);
     l.lib_fn(t, "gsub", gsub);
     l.lib_fn(t, "len", |l, a| one(l.check_str(a, 1)?.bytes().len() as f64));
-    l.lib_fn(t, "lower", |l, a| one(Value::bytes(&l.check_str(a, 1)?.bytes().to_ascii_lowercase())));
+    l.lib_fn(t, "lower", |l, a| {
+        let s = l.check_str(a, 1)?;
+        l.reserve_str(s.bytes().len())?;
+        one(Value::bytes(&s.bytes().to_ascii_lowercase()))
+    });
     l.lib_fn(t, "match", |l, a| find_aux(l, a, false));
     l.lib_fn(t, "rep", |l, a| {
         let s = l.check_str(a, 1)?;
         let n = l.check_int(a, 2)?;
         let n = n.max(0) as usize;
-        if s.bytes().len().saturating_mul(n) > 1 << 28 {
+        let len = s.bytes().len().saturating_mul(n);
+        l.reserve_str(len)?;
+        if len > 1 << 28 {
             return Err(l.rt_error("not enough memory"));
         }
         one(Value::bytes(&s.bytes().repeat(n)))
     });
     l.lib_fn(t, "reverse", |l, a| {
-        let mut b = l.check_str(a, 1)?.bytes().to_vec();
+        let s = l.check_str(a, 1)?;
+        l.reserve_str(s.bytes().len())?;
+        let mut b = s.bytes().to_vec();
         b.reverse();
         one(Value::bytes(&b))
     });
@@ -68,9 +83,17 @@ pub fn open(l: &mut Lua) {
         let b = s.bytes();
         let start = posrelat(i64::from(l.check_int(a, 2)?), b.len()).max(1);
         let end = posrelat(i64::from(l.opt_int(a, 3, -1)?), b.len()).min(b.len() as i64);
-        if start <= end { one(Value::bytes(&b[start as usize - 1..end as usize])) } else { one("") }
+        if start > end {
+            return one("");
+        }
+        l.reserve_str((end - start + 1) as usize)?;
+        one(Value::bytes(&b[start as usize - 1..end as usize]))
     });
-    l.lib_fn(t, "upper", |l, a| one(Value::bytes(&l.check_str(a, 1)?.bytes().to_ascii_uppercase())));
+    l.lib_fn(t, "upper", |l, a| {
+        let s = l.check_str(a, 1)?;
+        l.reserve_str(s.bytes().len())?;
+        one(Value::bytes(&s.bytes().to_ascii_uppercase()))
+    });
     let mt = l.new_table(0, 1);
     let _ = l.heap.table_mut(mt).set(Value::str("__index"), Value::Table(t));
     l.type_meta.retain(|(n, _)| *n != "string");
@@ -82,6 +105,35 @@ fn cap_value(src: &[u8], c: Capture) -> Value {
         Capture::Str(s, e) => Value::bytes(&src[s..e]),
         Capture::Pos(p) => Value::Num(p as f64),
     }
+}
+
+fn cap_values(l: &mut Lua, src: &[u8], caps: Vec<Capture>) -> LuaResult<Vec<Value>> {
+    let len = caps.iter().fold(0usize, |a, c| match c {
+        Capture::Str(s, e) => a.saturating_add(e - s),
+        Capture::Pos(_) => a,
+    });
+    l.reserve_str(len)?;
+    Ok(caps.into_iter().map(|c| cap_value(src, c)).collect())
+}
+
+fn perr(l: &mut Lua, e: PErr) -> LuaError {
+    match e {
+        PErr::Msg(m) => l.rt_error(&m),
+        PErr::Fuel => l.out_of_work(),
+    }
+}
+
+fn run_match(l: &mut Lua, ms: &mut MatchState, s: usize) -> LuaResult<Option<usize>> {
+    ms.fuel = l.fuel();
+    let start = ms.fuel;
+    let r = ms.do_match(s, 0);
+    l.charge(start - ms.fuel)?;
+    r.map_err(|e| perr(l, e))
+}
+
+fn room(l: &mut Lua, have: usize, add: usize) -> LuaResult<()> {
+    l.charge((add / 16) as u64)?;
+    l.check_room(have.saturating_add(add))
 }
 
 fn find_aux(l: &mut Lua, a: &[Value], find: bool) -> LuaResult<Vec<Value>> {
@@ -101,8 +153,24 @@ fn find_aux(l: &mut Lua, a: &[Value], find: bool) -> LuaResult<Vec<Value>> {
         if pb.is_empty() {
             return Ok(vec![Value::Num(init as f64 + 1.0), Value::Num(init as f64)]);
         }
-        if let Some(i) = sb[init..].windows(pb.len()).position(|w| w == pb) {
-            let st = init + i;
+        let unit = 1 + pb.len() as u64 / 16;
+        let mut spent = 0u64;
+        let mut found = None;
+        if pb.len() <= sb.len() - init {
+            for st in init..=sb.len() - pb.len() {
+                spent += unit;
+                if spent >= 4096 {
+                    l.charge(spent)?;
+                    spent = 0;
+                }
+                if sb[st..st + pb.len()] == *pb {
+                    found = Some(st);
+                    break;
+                }
+            }
+        }
+        l.charge(spent)?;
+        if let Some(st) = found {
             return Ok(vec![Value::Num(st as f64 + 1.0), Value::Num((st + pb.len()) as f64)]);
         }
         return one(Value::Nil);
@@ -111,15 +179,15 @@ fn find_aux(l: &mut Lua, a: &[Value], find: bool) -> LuaResult<Vec<Value>> {
     let mut s1 = init;
     loop {
         let mut ms = MatchState::new(sb, pat);
-        if let Some(e) = ms.do_match(s1, 0).map_err(|m| l.rt_error(&m))? {
+        if let Some(e) = run_match(l, &mut ms, s1)? {
             if find {
                 let mut out = vec![Value::Num(s1 as f64 + 1.0), Value::Num(e as f64)];
-                let caps = ms.captures(s1, e, false).map_err(|m| l.rt_error(&m))?;
-                out.extend(caps.into_iter().map(|c| cap_value(sb, c)));
+                let caps = ms.captures(s1, e, false).map_err(|m| perr(l, m))?;
+                out.extend(cap_values(l, sb, caps)?);
                 return Ok(out);
             }
-            let caps = ms.captures(s1, e, true).map_err(|m| l.rt_error(&m))?;
-            return Ok(caps.into_iter().map(|c| cap_value(sb, c)).collect());
+            let caps = ms.captures(s1, e, true).map_err(|m| perr(l, m))?;
+            return cap_values(l, sb, caps);
         }
         s1 += 1;
         if s1 > sb.len() || anchor {
@@ -142,11 +210,11 @@ fn gmatch(l: &mut Lua, a: &[Value]) -> LuaResult<Vec<Value>> {
             let mut src = start as usize;
             while src <= sb.len() {
                 let mut ms = MatchState::new(sb, pb);
-                if let Some(e) = ms.do_match(src, 0).map_err(|m| l.rt_error(&m))? {
+                if let Some(e) = run_match(l, &mut ms, src)? {
                     let next = if e == src { e + 1 } else { e };
                     set_upvalue(l, 2, Value::Num(next as f64));
-                    let caps = ms.captures(src, e, true).map_err(|m| l.rt_error(&m))?;
-                    return Ok(caps.into_iter().map(|c| cap_value(sb, c)).collect());
+                    let caps = ms.captures(src, e, true).map_err(|m| perr(l, m))?;
+                    return cap_values(l, sb, caps);
                 }
                 src += 1;
             }
@@ -183,7 +251,7 @@ fn gsub(l: &mut Lua, a: &[Value]) -> LuaResult<Vec<Value>> {
     let mut n = 0;
     while n < max_s {
         let mut ms = MatchState::new(sb, pat);
-        let e = ms.do_match(src, 0).map_err(|m| l.rt_error(&m))?;
+        let e = run_match(l, &mut ms, src)?;
         if let Some(e) = e {
             n += 1;
             add_value(l, &ms, &mut out, src, e, &repl)?;
@@ -191,6 +259,7 @@ fn gsub(l: &mut Lua, a: &[Value]) -> LuaResult<Vec<Value>> {
         match e {
             Some(e) if e > src => src = e,
             _ if src < sb.len() => {
+                room(l, out.len(), 1)?;
                 out.push(sb[src]);
                 src += 1;
             }
@@ -200,7 +269,9 @@ fn gsub(l: &mut Lua, a: &[Value]) -> LuaResult<Vec<Value>> {
             break;
         }
     }
+    room(l, out.len(), sb.len() - src)?;
     out.extend_from_slice(&sb[src..]);
+    l.reserve_str(out.len())?;
     Ok(vec![Value::bytes(&out), Value::Num(f64::from(n))])
 }
 
@@ -210,6 +281,7 @@ fn add_value(l: &mut Lua, ms: &MatchState, out: &mut Vec<u8>, s: usize, e: usize
         Value::Num(_) | Value::Str(_) => {
             let news = repl.to_str_coerce().unwrap_or_else(|| Str::from(""));
             let nb = news.bytes();
+            room(l, out.len(), nb.len())?;
             let mut i = 0;
             while i < nb.len() {
                 if nb[i] != b'%' {
@@ -220,12 +292,20 @@ fn add_value(l: &mut Lua, ms: &MatchState, out: &mut Vec<u8>, s: usize, e: usize
                     if !c.is_ascii_digit() {
                         out.push(c);
                     } else if c == b'0' {
+                        room(l, out.len(), e - s)?;
                         out.extend_from_slice(&src[s..e]);
                     } else {
-                        let cap = ms.capture(usize::from(c - b'1'), s, e).map_err(|m| l.rt_error(&m))?;
-                        if let Some(t) = cap_value(src, cap).to_str_coerce() {
-                            out.extend_from_slice(t.bytes());
-                        }
+                        let cap = ms.capture(usize::from(c - b'1'), s, e).map_err(|m| perr(l, m))?;
+                        let pos;
+                        let t: &[u8] = match cap {
+                            Capture::Str(cs, ce) => &src[cs..ce],
+                            Capture::Pos(p) => {
+                                pos = crate::number::tostring(p as f64);
+                                pos.as_bytes()
+                            }
+                        };
+                        room(l, out.len(), t.len())?;
+                        out.extend_from_slice(t);
                     }
                 }
                 i += 1;
@@ -233,19 +313,22 @@ fn add_value(l: &mut Lua, ms: &MatchState, out: &mut Vec<u8>, s: usize, e: usize
             return Ok(());
         }
         Value::Func(_) => {
-            let caps = ms.captures(s, e, true).map_err(|m| l.rt_error(&m))?;
-            let args: Vec<Value> = caps.into_iter().map(|c| cap_value(src, c)).collect();
+            let caps = ms.captures(s, e, true).map_err(|m| perr(l, m))?;
+            let args = cap_values(l, src, caps)?;
             l.call(repl.clone(), &args)?.into_iter().next().unwrap_or_default()
         }
         Value::Table(_) => {
-            let k = cap_value(src, ms.capture(0, s, e).map_err(|m| l.rt_error(&m))?);
+            let cap = ms.capture(0, s, e).map_err(|m| perr(l, m))?;
+            let k = cap_values(l, src, vec![cap])?.pop().unwrap_or_default();
             l.index(repl, &k, None)?
         }
         _ => Value::Nil,
     };
     if !v.truthy() {
+        room(l, out.len(), e - s)?;
         out.extend_from_slice(&src[s..e]);
     } else if let Some(t) = v.to_str_coerce() {
+        room(l, out.len(), t.bytes().len())?;
         out.extend_from_slice(t.bytes());
     } else {
         return Err(l.rt_error(&format!("invalid replacement value (a {})", v.type_name())));
@@ -437,7 +520,9 @@ fn format(l: &mut Lua, a: &[Value]) -> LuaResult<Vec<Value>> {
             }
         };
         let item = if conv == b'c' { item.split(|c| *c == 0).next().unwrap_or(&[]).to_vec() } else { item };
+        room(l, out.len(), item.len())?;
         out.extend_from_slice(&item);
     }
+    l.reserve_str(out.len())?;
     one(Value::bytes(&out))
 }

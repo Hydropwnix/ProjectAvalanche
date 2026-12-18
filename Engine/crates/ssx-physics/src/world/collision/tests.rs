@@ -82,6 +82,89 @@ fn the_triangle_rejection_changes_no_query() {
 }
 
 #[test]
+fn the_triangle_index_changes_no_query() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut f = |lo: f32, hi: f32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (hi - lo) * ((seed >> 40) as f32 / (1u64 << 24) as f32)
+    };
+    let mut indexed = CollisionWorld::default();
+    for k in 0..10 {
+        let size = [4000.0, 300.0, 20.0, 2.0][k % 4];
+        let centre = Vec3::new(f(-500.0, 500.0), f(-50.0, 50.0) + 800.0, f(-500.0, 500.0) + 2000.0);
+        let v: Vec<Vec3> =
+            (0..250).map(|_| centre + Vec3::new(f(-size, size), f(-size, size) * 0.2, f(-size, size))).collect();
+        let n = [1000, 700, 65, 30][k % 4];
+        let tris: Vec<[u8; 3]> = (0..n).map(|_| [0; 3].map(|_| (f(0.0, 249.99) as u8).min(249))).collect();
+        indexed.push_cluster(&v, None, None, &tris, 0, (k % 3) as u8);
+    }
+    indexed.finish();
+    assert_eq!(indexed.triangle_index.iter().filter(|i| i.is_some()).count(), 8, "the clusters over 64 triangles");
+    let mut whole = indexed.clone();
+    whole.triangle_index.clear();
+    let (mut hits, mut particle_hits) = (0, 0);
+    for i in 0..4_000 {
+        let c = &indexed.clusters[i % indexed.clusters.len()];
+        let tri = c.tri_start as usize + (f(0.0, 0.999) * f32::from(c.tri_count)) as usize;
+        let [a, b, cc] = indexed.corners(c, tri);
+        let (u, v) = match i % 4 {
+            0 => (0.0, 0.0),
+            1 => (f(0.0, 1.0), 0.0),
+            _ => {
+                let (u, v) = (f(0.0, 1.0), f(0.0, 1.0));
+                if u + v > 1.0 { (1.0 - u, 1.0 - v) } else { (u, v) }
+            }
+        };
+        let target = a + (b - a) * u + (cc - a) * v;
+        let normal = face_normal(a, b, cc).unwrap_or(Vec3::Y);
+        let across = Vec3::new(f(-1.0, 1.0), f(-1.0, 1.0), f(-1.0, 1.0)).normalize_or(Vec3::X);
+        let dir = if i % 5 == 0 {
+            (across - normal * across.dot(normal) - normal * 1e-4).normalize_or(-normal)
+        } else {
+            across
+        };
+        let len = [0.05, 1.0, 12.0, 400.0][(i / 4) % 4];
+        let start = target - dir * len * f(0.2, 0.8);
+        let radius = [0.0, 0.0, 0.3, 1.5][(i / 16) % 4];
+        let mut q = SegmentQuery::sphere(start, start + dir * len, radius, if i % 7 == 0 { 0x2 } else { 0 });
+        q.two_sided = i % 3 == 0;
+        let found = indexed.segment_query(&q);
+        assert_eq!(found, whole.segment_query(&q), "query {i}: {q:?}");
+        assert_eq!(found, whole.segment_query_with(&q, false), "query {i}: {q:?}");
+        hits += usize::from(found.is_some());
+        let swept = indexed.particle_sweep(start, dir * len);
+        assert_eq!(swept, whole.particle_sweep(start, dir * len), "sweep {i}: {start} {}", dir * len);
+        particle_hits += usize::from(swept.is_some());
+    }
+    assert!(hits > 1_000 && particle_hits > 400, "{hits} hits, {particle_hits} particle hits of 4 000");
+}
+
+#[test]
+fn the_cluster_cull_tests_the_bare_segment() {
+    let (lo, hi) = (Vec3::new(1.0, -1.0, -1.0), Vec3::new(2.0, 1.0, 1.0));
+    let pierces = |start: Vec3, len: f32| SegmentCull::new(start, start + Vec3::X * len).pierces(lo, hi);
+    assert!(pierces(Vec3::ZERO, 1.5) && !pierces(Vec3::ZERO, 0.99));
+    assert!(pierces(Vec3::new(0.95, 0.0, 0.0), 0.01) && !pierces(Vec3::new(0.85, 0.0, 0.0), 0.01));
+    assert!(pierces(Vec3::new(0.0, 1.0, 0.0), 3.0) && !pierces(Vec3::new(0.0, 1.001, 0.0), 3.0));
+    let far = |y: f32| SegmentCull::new(Vec3::new(1000.0, y, 0.0), Vec3::new(1003.0, y, 0.0));
+    let (lo, hi) = (Vec3::new(1001.0, 990.0, -1.0), Vec3::new(1002.0, 1000.0, 1.0));
+    assert!(far(1000.0005).pierces(lo, hi) && !far(1000.002).pierces(lo, hi));
+}
+
+#[test]
+fn a_sphere_beside_a_clusters_box_never_reaches_its_triangles() {
+    let mut w = CollisionWorld::default();
+    crate::testutil::add_floor(&mut w, [-5.0, 5.0], [-5.0, 5.0], 0.0, 0);
+    w.finish();
+    let beside = SegmentQuery::sphere(Vec3::new(-6.0, 0.25, 0.0), Vec3::new(6.0, 0.05, 0.0), 0.3, 0);
+    assert_eq!(w.segment_query(&beside), None);
+    let into = SegmentQuery::sphere(Vec3::new(-6.0, 0.2, 0.0), Vec3::new(6.0, -0.2, 0.0), 0.3, 0);
+    assert!(w.segment_query(&into).is_some_and(|h| h.t < 6.0));
+}
+
+#[test]
 fn class_mask_skips_excluded_classes() {
     use crate::testutil::add_floor;
     let mut w = CollisionWorld::default();
@@ -100,13 +183,19 @@ fn class_mask_skips_excluded_classes() {
 
 #[test]
 fn sphere_cast_face_edge_vertex_and_overlap() {
-    let w = plane(10.0, 0.0);
-    let h = w.sphere_cast(Vec3::new(0.0, 3.0, 0.0), -Vec3::Y, 10.0, 0.5).expect("face");
+    let flat = plane(10.0, 0.0);
+    let h = flat.sphere_cast(Vec3::new(0.0, 3.0, 0.0), -Vec3::Y, 10.0, 0.5).expect("face");
     assert!((h.t - 2.5).abs() < 1e-5 && h.normal.distance(Vec3::Y) < 1e-5 && h.point.y.abs() < 1e-5);
     assert!((h.contact_normal - Vec3::Y).length() < 1e-5);
-    let two = |o: Vec3, d: Vec3| {
+    let two_in = |w: &CollisionWorld, o: Vec3, d: Vec3| {
         w.segment_query(&SegmentQuery { start: o, end: o + d * 10.0, radius: 0.5, two_sided: true, class_mask: 0 })
     };
+    assert!(two_in(&flat, Vec3::new(13.0, 0.3, 0.0), -Vec3::X).is_none());
+    assert!(flat.sphere_cast(Vec3::new(10.3, 2.0, 0.0), -Vec3::Y, 10.0, 0.5).is_none());
+    assert!(flat.sphere_cast(Vec3::new(0.0, -0.2, 0.0), -Vec3::Y, 1.0, 0.5).is_none());
+    let mut w = plane(10.0, 0.0);
+    w.set_cluster_entry_box(Vec3::new(-11.0, -1.0, -11.0), Vec3::new(11.0, 1.0, 11.0));
+    let two = |o: Vec3, d: Vec3| two_in(&w, o, d);
     assert!(w.sphere_cast(Vec3::new(13.0, 0.3, 0.0), -Vec3::X, 10.0, 0.5).is_none());
     let h = two(Vec3::new(13.0, 0.3, 0.0), -Vec3::X).expect("edge");
     assert!((h.t - 2.6).abs() < 1e-4, "{}", h.t);

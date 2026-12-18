@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use bevy::core_pipeline::{Core2d, Core2dSystems};
+use bevy::core_pipeline::upscaling::upscaling;
+use bevy::core_pipeline::{Core2d, Core2dSystems, Core3d};
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{texture_2d, uniform_buffer_sized};
@@ -54,13 +55,15 @@ struct FadeGpu {
     draw: bool,
 }
 
+pub(crate) fn added_shaders() -> [Shader; 1] {
+    [Shader::from_wgsl(include_str!("screen_fade.wgsl"), "ui/screen_fade.wgsl")]
+}
+
 pub(super) fn build(app: &mut App) {
     app.add_plugins((ExtractResourcePlugin::<ScreenFade>::default(), ExtractComponentPlugin::<FadeCamera>::default()))
         .init_resource::<ScreenFade>();
-    let shader = app
-        .world_mut()
-        .resource_mut::<Assets<Shader>>()
-        .add(Shader::from_wgsl(include_str!("screen_fade.wgsl"), "ui/screen_fade.wgsl"));
+    let [screen_fade] = added_shaders();
+    let shader = app.world_mut().resource_mut::<Assets<Shader>>().add(screen_fade);
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
@@ -68,7 +71,8 @@ pub(super) fn build(app: &mut App) {
         .insert_resource(FadeShader(shader))
         .add_systems(RenderStartup, init)
         .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources))
-        .add_systems(Core2d, fade_pass.in_set(Core2dSystems::PostProcess).after(super::UiPassSystems));
+        .add_systems(Core2d, fade_pass.in_set(Core2dSystems::PostProcess).after(super::UiPassSystems))
+        .add_systems(Core3d, fade_pass.after(super::UiPassSystems).before(upscaling));
 }
 
 fn init(mut commands: Commands, shader: Res<FadeShader>, cache: Res<PipelineCache>) {

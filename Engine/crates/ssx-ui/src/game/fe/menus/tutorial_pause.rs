@@ -22,6 +22,7 @@ pub struct Popup {
     pub lower: String,
     pub menu_type: i32,
     pub enabled: bool,
+    pub tag: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -103,8 +104,54 @@ fn enqueue(fe: &mut FrontEnd, env: &mut FeEnv) {
         lower: v.str(LOWER_MESSAGE).to_string(),
         menu_type: v.int(MENU_TYPE),
         enabled: true,
+        tag: None,
     };
     fe.tutorial_pause.queue.push_back(popup);
+}
+
+// PORT(choice): a script's hint is queued as the record the popup action makes (0x825BD678) when no popup action of
+// the game's waits, instead of through the Flash's action: the record carries the port's tag, by which the script is
+// told the hint shown and closed. The console showed the game's own strings only (`DO_TutorialPopup` takes a key).
+pub fn show_tagged(fe: &mut FrontEnd, env: &mut FeEnv, tag: u64, message: &str) -> bool {
+    let waiting = fe.game_actions.iter().any(|(a, _)| a == "PopupTutorial" || a == "HintTutorial");
+    if fe.network_session || waiting {
+        return false;
+    }
+    let title = env.loc.text("TXT_TUTORIAL_POPUP_TITLE");
+    popup_show(fe, env, &title, message, "");
+    env.values.set_int(MENU_TYPE, 0);
+    fe.note(format!("tutorial popup of a script (tag {tag}): message 0xFCCD4EB8 {{0}}"));
+    fe.messages.push(FeMessage::HintShown(0));
+    let popup = Popup {
+        title,
+        message: message.to_string(),
+        menu_type: 0,
+        enabled: true,
+        tag: Some(tag),
+        ..Default::default()
+    };
+    fe.tutorial_pause.queue.push_back(popup);
+    show_next(fe);
+    true
+}
+
+pub fn tagged_state(fe: &FrontEnd, tag: u64) -> Option<bool> {
+    let tp = &fe.tutorial_pause;
+    if tp.shown && tp.current.as_ref().is_some_and(|p| p.tag == Some(tag)) {
+        return Some(true);
+    }
+    tp.queue.iter().any(|p| p.tag == Some(tag)).then_some(false)
+}
+
+pub fn withdraw_tagged(fe: &mut FrontEnd, keep: impl Fn(u64) -> bool) {
+    let gone = |p: &Popup| p.tag.is_some_and(|t| !keep(t));
+    fe.tutorial_pause.queue.retain(|p| !gone(p));
+    if fe.tutorial_pause.shown && fe.tutorial_pause.current.as_ref().is_some_and(gone) {
+        fe.note("tutorial popup of a script taken down (its package or level went)");
+        hide(fe);
+        fe.tutorial_pause.shown = false;
+        show_next(fe);
+    }
 }
 
 fn show_next(fe: &mut FrontEnd) {

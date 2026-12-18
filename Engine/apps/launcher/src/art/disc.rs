@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use ssx_assets::content::GameContent;
-use ssx_assets::setup;
-use ssx_content::ContentId;
+use ssx_assets::content::textures::texture_id;
+use ssx_assets::{setup, texture_slots};
 use ssx_formats::ea_movie::Movie;
 use ssx_formats::vp6::Decoder;
 
@@ -12,14 +12,8 @@ use super::image::Picture;
 
 // TODO(guess): the rectangles and frame numbers were measured on the one disc we have (USA, En / Fr / De / Es / It); other pressings with the same atlas size and frame count are assumed to match (sizes are checked, contents cannot be); settle: a second disc image.
 
-const LOGO_XPR: &str = "ssx:texture/fe/views/bootlogo_i6";
 const LOGO_ATLAS: (usize, usize) = (991, 981);
 const LOGO_RECT: [usize; 4] = [1, 393, 593, 380];
-const SPLASH_XPR: [&str; 3] = [
-    "ssx:texture/frontend/textures/fe_splashscreen_eu",
-    "ssx:texture/frontend/textures/fe_splashscreen_na_eng",
-    "ssx:texture/frontend/textures/fe_splashscreen_na_fre",
-];
 const SPLASH_BAND: [usize; 4] = [0, 8, 1280, 412];
 
 pub const MOVIE: &str = "intromovie.vp6";
@@ -43,8 +37,8 @@ const MOVIE_SHOTS: [Shot; 4] = [
     shot(Slot::TileExtras, 2128, [140, 81, 1000, 639], (576, 368)),
 ];
 
-fn xpr(big_root: &Path, id: &str) -> Result<(Picture, String)> {
-    let id: ContentId = id.parse().map_err(|e| anyhow::anyhow!("{id}: {e}"))?;
+fn xpr(big_root: &Path, path: &str) -> Result<(Picture, String)> {
+    let id = texture_id(path).with_context(|| format!("{path}: not a texture id"))?;
     let content = GameContent::of(big_root);
     let found = content.base_texture(&id, &ssx_content::texture::Want::PLANE)?;
     let file = content.base_file(&id).context("no file")?;
@@ -55,7 +49,7 @@ fn xpr(big_root: &Path, id: &str) -> Result<(Picture, String)> {
 }
 
 pub fn logo(big_root: &Path) -> Result<(Picture, String)> {
-    let (atlas, from) = xpr(big_root, LOGO_XPR)?;
+    let (atlas, from) = xpr(big_root, texture_slots::LAUNCHER_LOGO_PATH)?;
     if (atlas.width, atlas.height) != LOGO_ATLAS {
         bail!("{from} is {} x {}, not the atlas the logo was measured in", atlas.width, atlas.height);
     }
@@ -64,8 +58,10 @@ pub fn logo(big_root: &Path) -> Result<(Picture, String)> {
 }
 
 pub fn hero(big_root: &Path) -> Result<(Picture, String)> {
-    let (splash, name) =
-        SPLASH_XPR.iter().find_map(|n| xpr(big_root, n).ok()).context("no splash screen in bootcache")?;
+    let (splash, name) = texture_slots::LAUNCHER_SPLASH_PATHS
+        .iter()
+        .find_map(|n| xpr(big_root, n).ok())
+        .context("no splash screen in bootcache")?;
     if (splash.width, splash.height) != MOVIE_SIZE {
         bail!("{name} is {} x {}, not 1280 x 720", splash.width, splash.height);
     }

@@ -12,7 +12,7 @@ use crate::shell::game_mode::GameUiRes;
 
 #[derive(Resource, Default)]
 pub(crate) struct OrderState {
-    camera: Option<u64>,
+    camera: Option<(u64, bool)>,
     camera_refused: bool,
     fade_alpha: f32,
     fade_to: f32,
@@ -178,6 +178,20 @@ impl OrderState {
         (self.fade_alpha > 0.0).then_some([r, g, b, a * self.fade_alpha])
     }
 
+    pub(super) fn follow_shown(&mut self, shown: impl Fn(u64) -> bool) {
+        if let Some((key, false)) = self.camera
+            && !shown(key)
+        {
+            info!("scripts: setCameraTarget: rider key {key} is no longer shown: the player's own camera");
+            (self.camera, self.camera_refused) = (None, false);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn follows(&self) -> Option<u64> {
+        self.camera.map(|(k, _)| k)
+    }
+
     #[cfg(test)]
     pub(super) fn idle(&self) -> bool {
         self.camera.is_none() && self.fade_alpha == 0.0 && self.fade_to == 0.0 && !self.music.in_flight()
@@ -201,8 +215,8 @@ impl OrderState {
         self.music_place = Some(place);
         match camera {
             Some(CameraOrder::Own) => self.camera = None,
-            Some(CameraOrder::Rider(k)) => {
-                self.camera = Some(k);
+            Some(CameraOrder::Rider { key, view }) => {
+                self.camera = Some((key, view));
                 self.camera_refused = false;
             }
             None => {}
@@ -265,7 +279,11 @@ fn load_song(
     if mb.song(song).is_none() {
         return Err(format!("{id}: the MusicBox has no song {song}"));
     }
-    Ok(ssx_assets::musicbox::LicensedMusic::song(mb, song))
+    // PORT(choice): a script's song (the port's client scripts, `playMusic`) plays while the level's own song is kept
+    // where it was, with its `Music` slot, so it reads through a slot of its own and the Tricky stinger and song find
+    // the pool as without the script; the console's MusicBox has one player (its songs one `Music` slot of three, the
+    // Tricky voices the other two) and no scripts.
+    Ok(ssx_assets::musicbox::LicensedMusic::song(mb, song).beside_the_music_pool())
 }
 
 pub(super) fn music(mut state: ResMut<OrderState>, music: Option<Res<crate::audio::music::Music>>) {
@@ -306,7 +324,7 @@ pub(super) fn camera_target(
     mut commands: Commands,
 ) {
     let ours = target.as_ref().is_some_and(|t| t.rider.is_some_and(|r| r >= SCRIPT_SPECTATE));
-    let Some(key) = state.camera else {
+    let Some((key, _)) = state.camera else {
         if ours {
             commands.insert_resource(SpectateTarget::default());
         }
