@@ -293,11 +293,14 @@ pub fn cascade_slots(
     })
 }
 
+pub fn inside_an_earlier_cascade(slots: &[(Containment, f32, f32); CASCADES], i: usize) -> bool {
+    slots[..i.min(CASCADES)].iter().any(|s| s.0 == Containment::Inside)
+}
+
 pub fn cascade_lods(slots: &[(Containment, f32, f32); CASCADES], cut_off: f32) -> [Option<usize>; CASCADES] {
     std::array::from_fn(|i| {
         let (containment, metric, near_depth) = slots[i];
-        let inside_earlier = slots[..i].iter().any(|s| s.0 == Containment::Inside);
-        if containment == Containment::Outside || inside_earlier || near_depth >= cut_off {
+        if containment == Containment::Outside || inside_an_earlier_cascade(slots, i) || near_depth >= cut_off {
             return None;
         }
         choose_lod(metric)
@@ -421,6 +424,7 @@ pub struct TerrainLods {
     pub(super) units: Vec<TerrainUnit>,
     records: Option<Vec<usize>>,
     camera: Option<Entity>,
+    cascade_views: Option<[CascadeView; CASCADES]>,
     priorities: Vec<f32>,
     order: Vec<(f32, usize)>,
     streamed: Vec<bool>,
@@ -441,6 +445,10 @@ impl TerrainLods {
         self.camera
     }
 
+    pub(super) fn cascade_views(&self) -> Option<&[CascadeView; CASCADES]> {
+        self.cascade_views.as_ref()
+    }
+
     pub(super) fn candidates(&self, view: SlotView) -> impl Iterator<Item = usize> + '_ {
         self.units.iter().flat_map(move |unit| {
             let lods = unit.lods_in(view);
@@ -455,6 +463,13 @@ impl TerrainLods {
             SlotView::Cascade(i) => unit.cascade_carrier(i, part.lod, part.set, own),
             SlotView::Other => unit.shown_carrier(part.lod, part.set, own),
         }
+    }
+}
+
+#[cfg(test)]
+impl TerrainLods {
+    pub(super) fn with_cascade_views(views: [CascadeView; CASCADES]) -> Self {
+        TerrainLods { cascade_views: Some(views), ..default() }
     }
 }
 
@@ -508,8 +523,9 @@ fn update_terrain_lods(
         .map(|f| f.boxes.map(|(min, max)| CascadeView::of_box(f.light, min, max)));
     let start = ride.as_deref().and_then(crate::ride::Ride::stream_from_start);
     let position = stream_position(start, eye);
-    let TerrainLods { units, records, camera: chosen_for, priorities, order, streamed, logged } = &mut *lods;
-    *chosen_for = Some(camera);
+    let TerrainLods { units, records, camera: chosen_for, cascade_views, priorities, order, streamed, logged } =
+        &mut *lods;
+    (*chosen_for, *cascade_views) = (Some(camera), views);
     let records = records.get_or_insert_with(|| record_order(units));
     priorities.clear();
     priorities.extend(units.iter().map(|u| stream_priority(u.stream_centre, u.stream_reach, position)));

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+use bevy::camera::visibility::{DynamicSkinnedMeshBounds, RenderLayers};
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::{
     AlphaMode, Assets, ChildOf, Commands, Component, Entity, Handle, Image, Mat4, Mesh, Mesh3d, MeshMaterial3d, Name,
@@ -124,7 +124,7 @@ pub struct GearLight {
     pub light: SceneLight,
 }
 
-pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest) -> Result<LoadedRider> {
+pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest, on_foot: bool) -> Result<LoadedRider> {
     let start = Instant::now();
     let name = req.stand_in.as_str();
     let character = dress(big_root, track, req, &Loadout::default())?;
@@ -135,7 +135,10 @@ pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest) -> R
     let mut problems = character.problems.clone();
     let loaded = RiderAnimation::load(big_root, &character, name)?;
     problems.extend(loaded.problems);
-    let (anim, rig, bind) = (loaded.anim, loaded.rig, loaded.bind);
+    let (mut anim, rig, bind) = (loaded.anim, loaded.rig, loaded.bind);
+    if on_foot {
+        anim.prepare_foot(super::foot::Fit::of(&character, &rig, &bind));
+    }
     let board = rig.find("Board").context("the rig has no Board joint")?;
     let (parts, gear_lights) = load_parts(big_root, character, &rig, &mut problems);
     let source = (big_root.to_path_buf(), track.map(str::to_string), req.clone());
@@ -347,6 +350,7 @@ pub(crate) fn spawn_parts(
     nodes: &[Entity],
     parts: Vec<SkinnedPart>,
     a: &mut PartAssets,
+    warm: Option<&RenderLayers>,
 ) -> SpawnedParts {
     let mut out = SpawnedParts {
         entities: Vec::new(),
@@ -358,7 +362,8 @@ pub(crate) fn spawn_parts(
     for mut p in parts {
         let goggles = GOGGLE_SLOTS.contains(&p.slot.as_str());
         let inverse_bindposes = a.bindposes.add(SkinnedMeshInverseBindposes::from(p.inverse_binds));
-        let joints = p.palette.iter().filter_map(|&n| nodes.get(n).copied()).collect();
+        let joints: Vec<Entity> = p.palette.iter().filter_map(|&n| nodes.get(n).copied()).collect();
+        let warm_skin = warm.map(|layers| (layers.clone(), inverse_bindposes.clone(), joints.len()));
         let slot =
             ssx_content::shader::look::slot_index(&p.slot).map_or(ssx_content::shader::look::NO_SLOT, |i| i as u32);
         let bundle = (
@@ -385,6 +390,10 @@ pub(crate) fn spawn_parts(
                 _ => None,
             };
             out.character_materials.push(material.clone());
+            if let Some((layers, skin, n)) = warm_skin {
+                let draw = (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), layers);
+                crate::render::warm_up::spawn_skinned(commands, draw, skin, n);
+            }
             let mut entity = commands.spawn((bundle, Mesh3d(mesh), MeshMaterial3d(material)));
             if let Some(h) = look_hook {
                 entity.insert(h);
@@ -397,6 +406,18 @@ pub(crate) fn spawn_parts(
             continue;
         }
         let (mesh, material) = p.part.add(a.meshes, a.images, a.light, a.objects, a.foreground);
+        if let Some((layers, skin, n)) = warm_skin {
+            match &material {
+                MaterialHandle::Object(m) => {
+                    let draw = (Mesh3d(mesh.clone()), MeshMaterial3d(m.clone()), layers);
+                    crate::render::warm_up::spawn_skinned(commands, draw, skin, n)
+                }
+                MaterialHandle::Foreground(m) => {
+                    let draw = (Mesh3d(mesh.clone()), MeshMaterial3d(m.clone()), layers);
+                    crate::render::warm_up::spawn_skinned(commands, draw, skin, n)
+                }
+            };
+        }
         let mut entity = commands.spawn((bundle, Mesh3d(mesh)));
         match &material {
             MaterialHandle::Object(m) => entity.insert(MeshMaterial3d(m.clone())),
@@ -513,7 +534,8 @@ pub fn spawn(
         .map(|(node, r)| commands.spawn((Name::new(node.name.clone()), record_transform(r), ChildOf(rig_root))).id())
         .collect();
     let mut assets = PartAssets { meshes, images, light, objects, foreground, characters, bindposes };
-    let spawned = spawn_parts(commands, root, &nodes, rider.parts, &mut assets);
+    let warm = RenderLayers::layer(crate::render::shadows::CHARACTER_LAYER);
+    let spawned = spawn_parts(commands, root, &nodes, rider.parts, &mut assets, Some(&warm));
     let SpawnedParts {
         entities: part_entities, goggles: goggle_parts, character_materials, wingsuit_materials, ..
     } = spawned;

@@ -118,6 +118,7 @@ pub struct Mixer {
     voices: Vec<Option<AemsVoice>>,
     music_slot: Option<usize>,
     pathfinder_slot: Option<usize>,
+    script_slot: Option<usize>,
     movie_slot: Option<usize>,
     pcm: Vec<Option<(usize, u32)>>,
     released: Vec<u32>,
@@ -179,6 +180,7 @@ impl Mixer {
             voices: Vec::new(),
             music_slot: None,
             pathfinder_slot: None,
+            script_slot: None,
             movie_slot: None,
             pcm: Vec::new(),
             released: Vec::new(),
@@ -218,6 +220,21 @@ impl Mixer {
             (false, Some(s)) => {
                 self.graph.remove_voice(s);
                 self.pathfinder_slot = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn set_script_music(&mut self, on: bool) {
+        match self.script_slot {
+            None if on => {
+                self.script_slot = self.graph.add_script_music(SCRIPT_SOURCE);
+                self.sources.script_voice(self.script_slot.is_some());
+            }
+            Some(slot) if !on && (self.music_slot.is_none() || !self.sources.script_waits()) => {
+                self.graph.remove_voice(slot);
+                self.script_slot = None;
+                self.sources.script_voice(false);
             }
             _ => {}
         }
@@ -401,7 +418,6 @@ impl Mixer {
             finished: false,
             label,
             fade: None,
-            sides: None,
         })
     }
 
@@ -512,7 +528,6 @@ impl VoiceHost for Mixer {
                     paused: false,
                     finished: false,
                     fade: None,
-                    sides: None,
                 };
                 (src, sound.volume, draw.pitch, Some(sound.route.clone()))
             }
@@ -784,5 +799,75 @@ mod tests {
         }
         s.music = None;
         assert!(s.fill(PATHFINDER_SOURCE, 1.0, &mut out));
+    }
+
+    struct Counted {
+        at: f32,
+        left: usize,
+    }
+
+    impl crate::sfx::MusicSource for Counted {
+        fn render(&mut self, out: &mut [f32]) {
+            for f in out.as_chunks_mut::<2>().0 {
+                self.at += 1.0;
+                f.fill(self.at);
+            }
+        }
+        fn render_script(&mut self, out: &mut [f32]) {
+            self.left -= 1;
+            let n = out.len() / 2;
+            for (k, f) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                f.fill(2.0 * (self.at - (n - 1 - k) as f32));
+            }
+        }
+        fn script_part(&self) -> bool {
+            self.left > 0
+        }
+    }
+
+    #[test]
+    fn the_packages_songs_play_in_step_with_the_music() {
+        let source = |left| {
+            let mut s = Sources::default();
+            s.music = Some(Box::new(Counted { at: 0.0, left }));
+            s.music_rate = 44_100;
+            s
+        };
+        let block = |s: &mut Sources, source: u32, pitch: f32| {
+            let mut out = vec![vec![0.0; BLOCK]; 2];
+            assert!(s.fill(source, pitch, &mut out));
+            out.swap_remove(0)
+        };
+        let mut s = source(3);
+        let before = block(&mut s, MUSIC_SOURCE, 1.0);
+        assert!(
+            (before[100] - 3.0 * (1.0 + 100.0 * 44.1 / 48.0)).abs() < 0.05,
+            "one voice: both parts, {}",
+            before[100]
+        );
+        s.script_voice(true);
+        assert!(!s.script_waits());
+        let mut played = 0;
+        for k in 0..40 {
+            let pitch = if k % 2 == 0 { 1.0 } else { 0.5 };
+            let (music, song) = (block(&mut s, MUSIC_SOURCE, pitch), block(&mut s, SCRIPT_SOURCE, pitch));
+            for (m, x) in music.iter().zip(&song) {
+                if *x == 0.0 {
+                    continue;
+                }
+                let want = if *x < 2049.9 && *m < 3072.0 {
+                    3.0 * 1024.0 + (3072.0 - m) / 2047.0 * 3.0 - m
+                } else if *m > 3072.0 {
+                    6144.0 * (3073.0 - m)
+                } else {
+                    2.0 * m
+                };
+                assert!((x - want).abs() < 2.1, "music at {m}, the song at {x}, not {want}");
+                played += 1;
+            }
+        }
+        assert!(!s.script_waits(), "over");
+        assert!((played as f32 - 2048.0 * 48.0 / 44.1 * 4.0 / 3.0).abs() < 260.0, "{played} frames of the song");
+        assert!(block(&mut s, SCRIPT_SOURCE, 1.0).iter().all(|x| *x == 0.0), "a block is played once");
     }
 }

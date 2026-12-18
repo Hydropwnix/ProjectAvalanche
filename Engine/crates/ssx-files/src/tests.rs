@@ -41,6 +41,13 @@ pub(super) fn names(dir: &Path) -> Vec<String> {
     out
 }
 
+#[test]
+fn the_free_space_of_a_folder_is_known() {
+    let folder = Scratch::new("space");
+    assert!(crate::free_space(&folder.0).expect("a number") > 0);
+    assert!(crate::free_space(&folder.join("nothing")).is_err());
+}
+
 pub(super) fn failing_at<T>(step: crate::Step, f: impl FnOnce() -> T) -> T {
     crate::fault::set(Some(step));
     let out = f();

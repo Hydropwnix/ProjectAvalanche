@@ -708,7 +708,7 @@ mod tests {
         assert!((mid - 0.25).abs() < 1e-3, "the level's music alone: {mid}");
     }
 
-    struct Parts(f32, f32);
+    struct Parts(f32, f32, bool);
 
     impl MusicSource for Parts {
         fn render(&mut self, out: &mut [f32]) {
@@ -717,17 +717,23 @@ mod tests {
         fn render_pathfinder(&mut self, out: &mut [f32]) {
             out.fill(self.1);
         }
+        fn render_script(&mut self, out: &mut [f32]) {
+            out.fill(0.0625);
+        }
+        fn script_part(&self) -> bool {
+            self.2
+        }
     }
 
     #[test]
-    fn without_the_engine_both_parts_of_the_music_and_its_tail_sound() {
-        let mut mix = OutputMix::new(Some(Box::new(Parts(0.125, 0.25))), 44_100, None);
-        mix.music_tail = Some(Box::new(Parts(0.0, 0.5)));
+    fn without_the_engine_every_part_of_the_music_and_its_tail_sounds() {
+        let mut mix = OutputMix::new(Some(Box::new(Parts(0.125, 0.25, true))), 44_100, None);
+        mix.music_tail = Some(Box::new(Parts(0.0, 0.5, false)));
         let mut out = vec![0f32; 2 * 4800];
         for _ in 0..4 {
             mix.render(&mut out);
         }
         let mid = out[out.len() / 2];
-        assert!((mid - 0.875).abs() < 1e-3, "the four parts summed: {mid}");
+        assert!((mid - 0.9375).abs() < 1e-3, "the five parts summed: {mid}");
     }
 }

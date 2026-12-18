@@ -14,6 +14,8 @@ mod script;
 mod shell;
 pub mod ui;
 #[cfg(any(feature = "net", feature = "scripts"))]
+mod world_props;
+#[cfg(any(feature = "net", feature = "scripts"))]
 mod world_scene;
 
 pub use audio::{music, sfx, sfx_input};
@@ -22,7 +24,7 @@ pub use camera::schedules::CameraSchedulesPlugin;
 pub use render::surface_guard::SurfaceGuardPlugin;
 pub use render::swap_chain::SwapChainPlugin;
 pub use render::terrain::look as terrain_look;
-pub use render::{debug_views, hooks, lighting};
+pub use render::{anisotropy, debug_views, hooks, lighting};
 pub use rider::anim as rider_anim;
 #[cfg(feature = "scripts")]
 pub use script::ModSettings;
@@ -71,12 +73,22 @@ pub struct RenderArgs {
     #[arg(long, value_name = "LEVEL", default_value_t = ssx_assets::port_options::ShadowQuality::Original)]
     pub shadow_quality: ssx_assets::port_options::ShadowQuality,
 
+    /// The anisotropic filtering of the world's surfaces: `off` (the default: the game's filtering), `2x`, `4x`, `8x`
+    /// or `16x`; a graphics card without it draws the game's. The launcher passes its setting.
+    #[arg(long, value_name = "LEVEL", default_value_t = ssx_assets::port_options::AnisotropicFiltering::Off)]
+    pub anisotropic_filtering: ssx_assets::port_options::AnisotropicFiltering,
+
     /// Draw the scene without its bloom (the game draws it). The launcher passes its setting.
     #[arg(long)]
     pub no_bloom: bool,
 
-    /// Draw the scene without its FXAA (the game draws it). The launcher passes its setting.
-    #[arg(long)]
+    /// The scene's anti-aliasing: `fxaa` (the default, the game's), `off`, or SMAA in the FXAA's place: `smaa-low`,
+    /// `smaa-medium`, `smaa-high` or `smaa-ultra`. The launcher passes its setting.
+    #[arg(long, value_name = "METHOD", default_value_t = ssx_assets::port_options::AntiAliasing::Fxaa)]
+    pub anti_aliasing: ssx_assets::port_options::AntiAliasing,
+
+    /// Draw the scene without anti-aliasing: the same as `--anti-aliasing off` (the flag of before).
+    #[arg(long, conflicts_with = "anti_aliasing")]
     pub no_fxaa: bool,
 }
 
@@ -96,7 +108,14 @@ pub struct DebugViewArgs {
 
 impl RenderArgs {
     pub fn post_levels(&self) -> render::post::PostLevels {
-        render::post::PostLevels::of(!self.no_bloom, !self.no_fxaa)
+        render::post::PostLevels::of(!self.no_bloom, self.anti_aliasing())
+    }
+
+    pub fn anti_aliasing(&self) -> ssx_assets::port_options::AntiAliasing {
+        match self.no_fxaa {
+            true => ssx_assets::port_options::AntiAliasing::Off,
+            false => self.anti_aliasing,
+        }
     }
 }
 

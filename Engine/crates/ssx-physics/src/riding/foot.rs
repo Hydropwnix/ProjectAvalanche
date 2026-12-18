@@ -1,5 +1,7 @@
-// PORT(choice): SSX 2012 never lets the rider off the board in a ride; all of this is the port's own, and nothing of it
-// runs without the rule. Lengths in metres, times in seconds here (the ride's own velocities are metres per tick).
+// PORT(choice): SSX 2012 never lets the rider off the board in a ride (no walking state, no input for it, no
+// animation for it on the disc), so the walk, its speeds, collision shape, climbing, camera and snowballs are the
+// port's own design (the contributor's tuning, pull request #147), and none of it runs without the rule: a ride
+// without it never makes a `FootState`.
 use glam::{Quat, Vec2, Vec3};
 
 use crate::collision::{CollisionWorld, Hit, RIDABLE_CLASS_MASK};
@@ -796,7 +798,7 @@ impl Walk {
                 sounds.push(if t >= 0.5 { Sound::Kick } else { self.hold_sound() });
             }
             self.phase = self.phase.fract();
-            self.velocity = (self.feet - was) / dt;
+            self.velocity = (self.feet - was) / dt.max(1e-4);
             self.mantle = Some((t, from, to));
             if t >= 1.0 {
                 (self.feet, self.normal, self.mantle, self.wall) = (to, top, None, None);
@@ -1410,6 +1412,25 @@ mod tests {
             }
             assert!(held > 10 && w.feet.x > 5.0 && (w.feet.y - height).abs() < 0.01, "{height} {held}: {w:?}");
         }
+    }
+
+    #[test]
+    fn a_mantle_step_of_no_time_stays_finite() {
+        let (c, mut f) = walled(2.5);
+        let mut mantling = false;
+        for _ in 0..300 {
+            let stick = towards(&f, Vec3::X);
+            run(&c, &mut f, FootPad { stick, ..FootPad::default() }, DT * 1.01);
+            if f.walk.unwrap().mantle.is_some() {
+                mantling = true;
+                break;
+            }
+        }
+        assert!(mantling, "{:?}", f.walk);
+        f.step(&c, 0.0, 0.0);
+        f.step(&c, 0.0, DT);
+        let w = f.walk.unwrap();
+        assert!(w.velocity.is_finite() && w.feet.is_finite(), "{w:?}");
     }
 
     #[test]

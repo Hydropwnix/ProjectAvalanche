@@ -29,6 +29,9 @@ pub fn read_bundle(big_root: &Path, file: &str) -> Result<Stream> {
     Stream::parse(&data).with_context(|| format!("parsing {}", path.display()))
 }
 
+pub const ANIM_RIG: &str = "AnimRig";
+pub const FACE_POSER: &str = "FacePoser";
+
 pub const FPS: f32 = 60.0;
 pub const RIDE_CLIPS: [&str; 7] = [
     "carv_regular_lean",
@@ -239,7 +242,8 @@ pub fn load_clips(big_root: &Path, rig: &SceneGraph, bind: &[Srt], names: &[&str
         bail!("rest pose has {} nodes, the rig {}", bind.len(), rig.nodes.len());
     }
     let stream = crate::content::data::tuning::anim_all(big_root)?;
-    let dofs = dof_list(&stream, "genchar_rig", "AnimRig").context("genchar_rig AnimRig DOF list")?;
+    let dofs = dof_list(&stream, "genchar_rig", ANIM_RIG).context("genchar_rig AnimRig DOF list")?;
+    let slots = float_dof_names(&dofs);
     let mut tables = HashMap::new();
     for a in stream.assets_of_class(ChannelToDof::CLASS) {
         if let Some(g) = a.object.guid(&stream.schema) {
@@ -262,7 +266,7 @@ pub fn load_clips(big_root: &Path, rig: &SceneGraph, bind: &[Srt], names: &[&str
             .get(&anim.info().channel_to_dof)
             .with_context(|| format!("{name}: its ChannelToDof table is not in {RIG_BUNDLE}"))?;
         let (clip, indices) = crate::content::anims::clip_for(Some(big_root), guid, anim, table.indices.clone());
-        out.push(bind_clip(name, &clip, &indices, &dofs, rig)?);
+        out.push(bind_clip(name, &clip, &indices, &dofs, rig, &slots)?);
     }
     Ok(out)
 }
@@ -275,17 +279,15 @@ pub fn load_clips_db(
     clips: &[(ssx_formats::ant::Guid, String)],
 ) -> Result<LoadedClips> {
     let (_, all) = db.streams.iter().find(|(n, _)| n == RIG_BUNDLE).context("anim_all.cba not loaded")?;
-    let dofs = dof_list(all, "genchar_rig", "AnimRig").context("genchar_rig AnimRig DOF list")?;
-    let mut tables = HashMap::new();
-    for a in db.all_of_class(ChannelToDof::CLASS) {
-        tables.insert(a.guid, ChannelToDof::parse(a.schema, a.obj)?);
-    }
+    let dofs = dof_list(all, "genchar_rig", ANIM_RIG).context("genchar_rig AnimRig DOF list")?;
+    let slots = float_dof_names(&dofs);
+    let tables = channel_tables(db)?;
     let (mut out, mut index, mut problems) = (Vec::new(), HashMap::new(), Vec::new());
     let tricks = crate::content::tricks::tricks_for(Some(db.data_root()));
     for (g, name) in clips {
         if let Some(m) = tricks.as_ref().and_then(|t| t.by_guid.get(g)).filter(|_| db.get(*g).is_none()) {
             let clip = crate::anim_clip::ClipData::Mod(m.clone());
-            match bind_clip(name, &clip, &m.channel_to_dof, &dofs, rig) {
+            match bind_clip(name, &clip, &m.channel_to_dof, &dofs, rig, &slots) {
                 Ok(c) => {
                     index.insert(*g, out.len());
                     out.push(c);
@@ -306,7 +308,7 @@ pub fn load_clips_db(
                     tables.get(&anim.info().channel_to_dof).with_context(|| format!("{name}: no channel table"))?;
                 let (clip, indices) =
                     crate::content::anims::clip_for(Some(db.data_root()), *g, anim, table.indices.clone());
-                bind_clip(name, &clip, &indices, &dofs, rig)
+                bind_clip(name, &clip, &indices, &dofs, rig, &slots)
             });
         match bound {
             Ok(c) => {
@@ -319,6 +321,38 @@ pub fn load_clips_db(
     Ok((out, index, problems))
 }
 
+pub fn load_face_clips_db(
+    db: &crate::anim_db::AssetDb,
+    rig: &SceneGraph,
+    clips: &[(ssx_formats::ant::Guid, String)],
+) -> Result<LoadedClips> {
+    let (_, all) = db.streams.iter().find(|(n, _)| n == RIG_BUNDLE).context("anim_all.cba not loaded")?;
+    let list = |h: &str| dof_list(all, "genchar_rig", h).with_context(|| format!("genchar_rig {h} DOF list"));
+    let (dofs, slots) = (list(FACE_POSER)?, float_dof_names(&list(ANIM_RIG)?));
+    let tables = channel_tables(db)?;
+    let (mut out, mut index, mut problems) = (Vec::new(), HashMap::new(), Vec::new());
+    for (g, name) in clips {
+        let bound = db.get(*g).with_context(|| format!("{name}: animation not loaded")).and_then(|a| {
+            let anim = Animation::from_object(a.schema, a.obj)?.with_context(|| format!("{name}: not an animation"))?;
+            let table = tables.get(&anim.info().channel_to_dof).with_context(|| format!("{name}: no channel table"))?;
+            let clip = crate::anim_clip::ClipData::Disc(Box::new(anim));
+            bind_clip(name, &clip, &table.indices, &dofs, rig, &slots)
+        });
+        match bound {
+            Ok(c) => {
+                index.insert(*g, out.len());
+                out.push(c);
+            }
+            Err(e) => problems.push(format!("{e:#}")),
+        }
+    }
+    Ok((out, index, problems))
+}
+
+fn channel_tables(db: &crate::anim_db::AssetDb) -> Result<HashMap<ssx_formats::ant::Guid, ChannelToDof>> {
+    db.all_of_class(ChannelToDof::CLASS).map(|a| Ok((a.guid, ChannelToDof::parse(a.schema, a.obj)?))).collect()
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Binding {
     node: usize,
@@ -326,12 +360,13 @@ struct Binding {
     slot: usize,
 }
 
-fn bind_clip(
+pub(crate) fn bind_clip(
     name: &str,
     anim: &crate::anim_clip::ClipData,
     table: &[u16],
     dofs: &[ssx_formats::ant_anim::Dof],
     rig: &SceneGraph,
+    float_list: &[String],
 ) -> Result<RigClip> {
     let counts = anim.counts();
     if table.len() != counts.total() {
@@ -339,7 +374,6 @@ fn bind_clip(
     }
     let mut bindings = Vec::new();
     let mut unbound = 0;
-    let float_list = float_dof_names(dofs);
     let mut floats: Vec<(usize, usize)> = Vec::new();
     for (c, &d) in table.iter().enumerate() {
         if c >= counts.quats + counts.vec3s {
@@ -393,7 +427,7 @@ pub fn float_dof_names(dofs: &[ssx_formats::ant_anim::Dof]) -> Vec<String> {
 
 pub fn float_dofs(big_root: &Path) -> Result<Vec<String>> {
     let stream = crate::content::data::tuning::anim_all(big_root)?;
-    Ok(float_dof_names(&dof_list(&stream, "genchar_rig", "AnimRig")?))
+    Ok(float_dof_names(&dof_list(&stream, "genchar_rig", ANIM_RIG)?))
 }
 
 pub fn inverse_rigid(m: &Mat4) -> Mat4 {

@@ -30,6 +30,9 @@ pub struct HintPanel {
     presented: Option<u32>,
     again: bool,
     takes: bool,
+    example: bool,
+    example_hold: Option<i32>,
+    example_last: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -163,11 +166,69 @@ impl HintPanel {
             self.no_input = false;
             self.presented = None;
         }
+        // PORT(choice): the HUD layout screen's example hint stays up: its panel plays its outro on the confirm press
+        // the layout screen also reads, so it is held at the frame its intro stopped on; the console's HUD has no
+        // layout screen.
+        if self.example
+            && self.presented.is_none()
+            && let Some(p) = self.panel.as_mut()
+        {
+            let f = p.current_frame(cx);
+            match self.example_hold {
+                Some(h) if f > h => p.goto_frame(cx, h as u32, true),
+                None if f > 1 && f == self.example_last => self.example_hold = Some(f),
+                _ => {}
+            }
+            self.example_last = f;
+        }
         self.takes = self.reads_every_input(cx);
     }
 
+    pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, records: Option<&Records>, on: bool) {
+        if on == self.example || (on && (self.presented.is_some() || self.panel.is_none())) {
+            return;
+        }
+        self.example = on;
+        self.example_hold = None;
+        self.example_last = 0;
+        self.title_text = None;
+        if !on {
+            if self.presented.is_none() {
+                for c in [self.panel.as_mut(), self.gradient.as_mut(), self.container.as_mut()].into_iter().flatten() {
+                    c.set_visible(cx, false);
+                }
+            }
+            return;
+        }
+        let one_page = |r: &&hint::Record| r.pages.len() == 1 && r.pages[0].screen_type == 0 && !r.title.is_empty();
+        let Some(rec) = records.and_then(|r| r.0.values().find(one_page)) else { return };
+        let title = env.loc.text(&rec.title);
+        if let Some(t) = self.title.as_mut() {
+            t.set_text(cx, &title);
+        }
+        let body = env.loc.text(&rec.pages[0].body);
+        if let Some(m) = self.message.as_mut() {
+            m.invoke(cx, "SetText", &[Value::str(&body)]);
+        }
+        let places = Places::of(rec);
+        let [[x, y], [gx, gy]] = if self.wide { places.wide } else { places.narrow };
+        let shown =
+            |x: f32, y: f32| DisplayInfo { x: f64::from(x), y: f64::from(y), visible: true, ..Default::default() };
+        if let Some(p) = self.panel.as_mut() {
+            p.invoke(cx, "SetSuspendInput", &[Value::Bool(false), Value::Bool(false)]);
+            p.set_info(cx, &shown(x, y), DI_X | DI_Y | DI_VISIBLE);
+            p.goto_label(cx, "intro", false);
+        }
+        if let Some(g) = self.gradient.as_mut() {
+            g.set_info(cx, &shown(gx, gy), DI_X | DI_Y | DI_VISIBLE);
+        }
+        if let Some(c) = self.container.as_mut() {
+            c.set_visible(cx, true);
+        }
+    }
+
     pub fn takes_input(&self) -> bool {
-        self.takes
+        self.takes && !self.example
     }
 
     fn reads_every_input(&mut self, cx: &mut Ctx) -> bool {

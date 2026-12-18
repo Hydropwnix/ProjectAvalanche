@@ -124,20 +124,26 @@ pub fn step_with_trigger(
         s.tricks.signature = sig;
     }
     resolve_item_flags(s, w);
+    let (walking, flying) = match s.foot.as_deref() {
+        Some(f) => (f.walk.is_some(), f.flying.is_some().then_some(f.pad.gear)),
+        None => (false, None),
+    };
     let idle = (Input::default(), TrickInput::default());
     let flight;
-    let (input, tricks, r2) = if s.foot.walk.is_some() {
-        s.grind.release_l2();
-        s.wingsuit.pad_r1 = false;
-        (&idle.0, &idle.1, 0.0)
-    } else if s.foot.flying.is_some() {
-        s.grind.release_l2();
-        s.wingsuit.pad_r1 = s.foot.pad.gear;
-        s.wingsuit.hold &= s.state.is_wingsuit();
-        flight = Input { jump: false, dpad: Vec2::ZERO, dpad_held: false, ..*input };
-        (&flight, &idle.1, 0.0)
-    } else {
-        (input, tricks, r2)
+    let (input, tricks, r2) = match (walking, flying) {
+        (true, _) => {
+            s.grind.release_l2();
+            s.wingsuit.pad_r1 = false;
+            (&idle.0, &idle.1, 0.0)
+        }
+        (false, Some(gear)) => {
+            s.grind.release_l2();
+            s.wingsuit.pad_r1 = gear;
+            s.wingsuit.hold &= s.state.is_wingsuit();
+            flight = Input { jump: false, dpad: Vec2::ZERO, dpad_held: false, ..*input };
+            (&flight, &idle.1, 0.0)
+        }
+        (false, None) => (input, tricks, r2),
     };
     s.impacts = 0;
     let in_air = s.bln_in_air();
@@ -344,7 +350,7 @@ fn step_after_dispatch(
             on_foot_step(s, &start, dt, &mut x);
             let touched = s.score.has_touched_ground;
             scoring_op(s, w, input, (cached, raises_descent), &x, dt);
-            if s.foot.walk.is_some_and(|w| !w.grounded) {
+            if s.foot.as_ref().and_then(|f| f.walk).is_some_and(|w| !w.grounded) {
                 s.score.has_touched_ground = touched;
             }
             spq(s, w, dt, None);
@@ -384,7 +390,7 @@ fn step_after_dispatch(
     let (carving, taken) = if enter_gameplay {
         s.tricks.fresh_ride();
         conduit_init(s, w, dt);
-        if s.foot.flying.is_some() {
+        if s.flying_off_foot() {
             (s.state, s.first_air_tick, s.stopped, s.state_airborne) = (RideState::Airborne, true, false, true);
         }
         (None, true)

@@ -407,7 +407,7 @@ pub enum Ctrl {
         distance: f32,
     },
     Sequence {
-        anims: Vec<SeqAnim>,
+        tracks: Vec<Vec<SeqAnim>>,
         length: f32,
         windows: Vec<BranchWindow>,
         start_tick: f32,
@@ -537,11 +537,15 @@ impl Graph {
     }
 
     pub fn clip_guids(&self) -> Vec<(Guid, String)> {
+        self.clips_on(crate::rig_anim::ANIM_RIG)
+    }
+
+    pub fn clips_on(&self, hierarchy: &str) -> Vec<(Guid, String)> {
         let mut seen = std::collections::HashSet::new();
         self.ctrls
             .iter()
             .filter_map(|c| match &c.1 {
-                Ctrl::Clip { anim, anim_guid: Some(g), target, .. } if target == "AnimRig" && seen.insert(*g) => {
+                Ctrl::Clip { anim, anim_guid: Some(g), target, .. } if target == hierarchy && seen.insert(*g) => {
                     Some((*g, anim.clone()))
                 }
                 _ => None,

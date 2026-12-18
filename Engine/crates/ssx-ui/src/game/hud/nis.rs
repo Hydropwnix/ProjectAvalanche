@@ -77,6 +77,7 @@ pub struct NisPrompt {
     active: bool,
     bound: bool,
     pending: bool,
+    example: bool,
 }
 
 impl NisPrompt {
@@ -86,6 +87,35 @@ impl NisPrompt {
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
+        if on == self.example || (on && (self.active || self.panel.shown || self.panel.clip.is_none())) {
+            return;
+        }
+        self.example = on;
+        if on {
+            let text = env.loc.text("TXT_NISPROMPT_MESSAGE");
+            if let Some(m) = self.message.as_mut() {
+                m.set_text(cx, &text);
+            }
+            if let Some(c) = self.callout.as_mut() {
+                c.invoke(cx, "SetButtonIcon", &[Value::Number(4.0)]);
+            }
+        }
+        self.message_text = None;
+        self.pending = true;
+        if let Some(c) = self.panel.clip.as_mut()
+            && !self.active
+            && !self.panel.shown
+        {
+            if on {
+                c.goto_label(cx, "Intro", false);
+            } else {
+                c.goto_frame(cx, 1, true);
+            }
+            c.set_visible(cx, on);
+        }
     }
 }
 
@@ -99,6 +129,7 @@ impl Default for NisPrompt {
             active: false,
             bound: false,
             pending: true,
+            example: false,
         }
     }
 }

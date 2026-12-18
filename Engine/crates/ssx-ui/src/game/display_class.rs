@@ -154,6 +154,11 @@ fn scale_about(cx: &mut Ctx, clip: &Value, k: f64, centre: (f64, f64)) -> Result
     Ok(())
 }
 
+pub(crate) fn sd_translation(cx: &mut Ctx) -> f64 {
+    let vu = view_util(cx);
+    number(cx, &vu, "WIDESCREEN_TO_SD_TRANSLATION").ok().filter(|t| t.is_finite()).unwrap_or(0.0)
+}
+
 fn move_kept(cx: &mut Ctx, widescreen: bool) -> usize {
     let vu = view_util(cx);
     let t = number(cx, &vu, "WIDESCREEN_TO_SD_TRANSLATION").unwrap_or(f64::NAN);
@@ -183,6 +188,12 @@ fn move_kept(cx: &mut Ctx, widescreen: bool) -> usize {
 }
 
 impl GameUi {
+    pub fn set_window_ratio(&mut self, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            self.window_ratio = f64::from(width) / f64::from(height);
+        }
+    }
+
     pub fn set_hud_extra(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player, extra: f64) {
         if (extra - player.hud_extra).abs() < 0.5 {
             return;

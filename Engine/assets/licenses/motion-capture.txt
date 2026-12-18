@@ -7,3 +7,7 @@ Open Motion Project, Advanced Computing Center for the Arts and Design (ACCAD), 
 
 The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF
 EIA-0196217.
+
+The CMU Graphics Lab Motion Capture Database's terms (https://mocap.cs.cmu.edu, read 2026-12-18): "This dataset of
+motions is free for all uses." "You may include this data in commercially-sold products, but you may not resell this
+data directly, even in converted form." Project Avalanche is given away; the data is part of the game, not sold.

@@ -5,11 +5,12 @@ pub const RARITIES: i64 = 5;
 pub const REWIND_HISTORY_GAME_S: i64 = 15;
 pub const REWIND_SNAPSHOTS_PER_S: u64 = 30;
 // PORT(choice): 600 s (18 000 snapshots). The console's snapshot is 0x3B30 = 15 152 bytes (rider 0x2400, camera
-// 0xD73, helicopter 0x9B4), so 600 s would be 272.7 MB of its 512 MB; the port's slot is 8 448 bytes in place, 152.1 MB
-// at 600 s, and a ride_sim run at 600 s measured +145 MiB resident against the game's ring. Single player rides one
-// rider; the longest runs of the scripted sweep (every event of the disc) are a trick event's 391 s, a survive
-// event's 367 s and a race's 273 s, so 600 s holds every event's run from its start; a free ride has no end and keeps
-// its last 600 s. The console keeps 15 s.
+// 0xD73, helicopter 0x9B4), so 600 s would be 272.7 MB of its 512 MB; the port's slot is 8 464 bytes in place, 152.4 MB
+// at 600 s (8 448 and 152.1 MB before the rider's pointer to its state on foot), and a ride_sim run at 600 s measured
+// +145 MiB resident against the game's ring (at 8 448 bytes a slot). Single player rides one rider; the longest runs
+// of the scripted sweep (every event of the disc) are a trick event's 391 s, a survive event's 367 s and a race's
+// 273 s, so 600 s holds every event's run from its start; a free ride has no end and keeps its last 600 s. The console
+// keeps 15 s.
 pub const REWIND_HISTORY_MAX_S: i64 = 600;
 // PORT(choice): 0.25 to 40. 40 rewinds the cap's 600 s (18 000 snapshots) in the 450 executions (15 s) the game
 // takes for its own 450; the loop walks back at most 40 snapshots an execution. 0.25 is a quarter of the game's step,

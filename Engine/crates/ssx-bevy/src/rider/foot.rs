@@ -1,5 +1,6 @@
-// PORT(choice): the game has no walking rider in a ride. Every rider's skeleton has the same body joints, so one
-// movement fits them all.
+// PORT(choice): SSX 2012 never lets the rider off the board in a ride and has no pose for it; the poser is the
+// contributor's (pull request #147), on the joints every disc rider's rig has (`Hips` … `Head`, the legs and arms).
+// The idle clips are the disc's `neut_outro_sc01_snow_mac_p00` (from 1.2 s, 3.5 s) and `…_zoe_p00` (2.3 s).
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,7 +13,7 @@ use ssx_assets::anim_db::AssetDb;
 use ssx_assets::character::Srt;
 use ssx_assets::rig_anim::{FPS, RIG_BUNDLE, RigClip, RigPose, float_dofs, has_bundle, load_clips_db};
 use ssx_formats::crsf::SceneGraph;
-use ssx_physics::foot::{self, CHANGE_TIME, MOUNT_TIME, TRAJ_HEIGHT, Walk};
+use ssx_physics::foot::{self, CHANGE_TIME, FootState, MOUNT_TIME, TRAJ_HEIGHT, Walk};
 use ssx_physics::rider::{RiderState, TRAJECTORY_HEIGHT_DOF};
 
 use super::moves::{Moves, Pose, pump};
@@ -260,16 +261,33 @@ impl FootClips {
 
 type Loaded = Arc<OnceLock<Option<FootClips>>>;
 
+const MAX_KEPT: usize = 8;
+
+#[derive(PartialEq)]
+struct Baked {
+    big_root: PathBuf,
+    nodes: Vec<(String, Option<usize>)>,
+    bind: Vec<Srt>,
+}
+
 pub fn clips(big_root: &Path, rig: &SceneGraph, bind: &RigPose) -> Loaded {
-    static KEPT: Mutex<Vec<(PathBuf, Loaded)>> = Mutex::new(Vec::new());
+    static KEPT: Mutex<Vec<(Baked, Loaded)>> = Mutex::new(Vec::new());
+    let key = Baked {
+        big_root: big_root.to_path_buf(),
+        nodes: rig.nodes.iter().map(|n| (n.name.clone(), n.parent)).collect(),
+        bind: bind.nodes.clone(),
+    };
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, l)) = kept.iter().find(|(p, _)| p == big_root) {
+    if let Some((_, l)) = kept.iter().find(|(k, _)| *k == key) {
         return l.clone();
     }
     let loaded = Loaded::default();
-    kept.push((big_root.to_path_buf(), loaded.clone()));
+    if kept.len() >= MAX_KEPT {
+        kept.remove(0);
+    }
+    kept.push((key, loaded.clone()));
     let (to, root, rig, bind) = (loaded.clone(), big_root.to_path_buf(), rig.clone(), bind.clone());
-    std::thread::spawn(move || {
+    let read = move || {
         let t = std::time::Instant::now();
         let read = FootClips::load(&root, &rig, &bind);
         match &read {
@@ -277,7 +295,11 @@ pub fn clips(big_root: &Path, rig: &SceneGraph, bind: &RigPose) -> Loaded {
             Err(e) => warn!("on foot: the clips were not read, the rider walks without them: {e:#}"),
         }
         let _ = to.set(read.ok());
-    });
+    };
+    if let Err(e) = std::thread::Builder::new().name("foot-clips".into()).spawn(read) {
+        warn!("on foot: no thread to read the clips ({e}), the rider walks without them");
+        let _ = loaded.set(None);
+    }
     loaded
 }
 
@@ -697,28 +719,37 @@ impl FootPoser {
     }
 
     pub fn apply(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose) -> bool {
-        self.place(s, rig, pose, None)
+        let Some(foot) = s.foot.as_deref() else { return false };
+        self.place(s, foot, rig, pose, None)
     }
 
     pub fn apply_between(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose, t: f32) -> bool {
+        let Some(foot) = s.foot.as_deref() else { return false };
         let [Some(a), Some(b)] = self.flow.walks else { return false };
         let whole = |w: &Walk| w.since >= CHANGE_TIME;
-        if s.foot.walk != Some(b) || s.foot.flight > 0.0 || !whole(&a) || breaks(&a, &b) {
+        if foot.walk != Some(b) || foot.flight > 0.0 || !whole(&a) || breaks(&a, &b) {
             return false;
         }
-        self.place(s, rig, pose, Some((&between(&a, &b, t), t)))
+        self.place(s, foot, rig, pose, Some((&between(&a, &b, t), t)))
     }
 
-    fn place(&mut self, s: &RiderState, rig: &SceneGraph, pose: &mut RigPose, drawn: Option<(&Walk, f32)>) -> bool {
-        let flying = s.foot.flying.is_some();
-        if s.foot.walk.is_none() {
+    fn place(
+        &mut self,
+        s: &RiderState,
+        foot: &FootState,
+        rig: &SceneGraph,
+        pose: &mut RigPose,
+        drawn: Option<(&Walk, f32)>,
+    ) -> bool {
+        let flying = foot.flying.is_some();
+        if foot.walk.is_none() {
             self.flow.stop();
         }
-        let (walk, weight, mounting) = match (&s.foot.walk, &s.foot.flying, &s.foot.left) {
+        let (walk, weight, mounting) = match (&foot.walk, &foot.flying, &foot.left) {
             (Some(w), ..) => {
-                (drawn.map_or(w, |(w, _)| w), smooth(w.since / CHANGE_TIME).min(1.0 - smooth(s.foot.flight)), None)
+                (drawn.map_or(w, |(w, _)| w), smooth(w.since / CHANGE_TIME).min(1.0 - smooth(foot.flight)), None)
             }
-            (None, Some(f), _) => (f, 1.0 - smooth(s.foot.flight), None),
+            (None, Some(f), _) => (f, 1.0 - smooth(foot.flight), None),
             (None, None, Some(l)) => {
                 (l, 1.0 - smooth((l.since - 0.20) / (MOUNT_TIME - 0.24)), Some(l.since / MOUNT_TIME))
             }
@@ -730,12 +761,12 @@ impl FootPoser {
             clips.joints.iter().map(|j| index.get(j.as_str()).copied().unwrap_or(usize::MAX)).collect()
         });
         let Some((mut fig, mut board)) =
-            figure(clips, map, (rig, &self.rest, &self.fit), walk, s.foot.woman, &Pick::of(walk, mounting))
+            figure(clips, map, (rig, &self.rest, &self.fit), walk, foot.woman, &Pick::of(walk, mounting))
         else {
             return false;
         };
         let find = |n: &str| rig.find(n);
-        if s.foot.walk.is_some()
+        if foot.walk.is_some()
             && let (Some(chest), Some(l), Some(r)) = (find("Spine3"), leg_of(rig, "Left"), leg_of(rig, "Right"))
         {
             if drawn.is_none() {
@@ -813,8 +844,8 @@ impl FootPoser {
                 mounting.is_some().then(|| (leg, world_of(rig, &pose.nodes, leg.end)))
             })
             .collect();
-        if s.foot.flight > 0.0 && !flying && mounting.is_none() {
-            let turned = side.inverse() * Quat::IDENTITY.slerp(walk.tilt, s.foot.flight) * side;
+        if foot.flight > 0.0 && !flying && mounting.is_none() {
+            let turned = side.inverse() * Quat::IDENTITY.slerp(walk.tilt, foot.flight) * side;
             if let Some(n) = pose.nodes.get_mut(fig.hips) {
                 let h = place(n);
                 (n.translation, n.rotation) = ((turned * h.p).to_array(), (turned * h.q).normalize().to_array());
@@ -1736,5 +1767,22 @@ mod tests {
         }
         assert!((first - 0.2).abs() < 1e-5 && most < 0.2, "{first} {most}");
         assert!(left.now.length() < 1e-2, "{}", left.now);
+    }
+
+    #[test]
+    fn each_rig_gets_clips_baked_against_it() {
+        let root = Path::new("/nonexistent/foot1-clips-test");
+        let rig = SceneGraph::default();
+        let bind = |height: f32| RigPose {
+            nodes: vec![Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [0.0, height, 0.0] }],
+            floats: Vec::new(),
+        };
+        let first = clips(root, &rig, &bind(1.0));
+        assert!(Arc::ptr_eq(&first, &clips(root, &rig, &bind(1.0))), "the same rig: the same clips");
+        assert!(!Arc::ptr_eq(&first, &clips(root, &rig, &bind(1.1))), "another rider's bind pose: clips of its own");
+        for k in 0..MAX_KEPT {
+            clips(root, &rig, &bind(2.0 + k as f32));
+        }
+        assert!(!Arc::ptr_eq(&first, &clips(root, &rig, &bind(1.0))), "the oldest rig was let go");
     }
 }

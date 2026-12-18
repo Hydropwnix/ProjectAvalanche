@@ -10,9 +10,9 @@ use bevy::pbr::wireframe::{NoWireframe, WireframeConfig};
 use bevy::prelude::*;
 use bevy::render::view::RetainedViewEntity;
 
-use super::lods::{SlotView, TerrainLods, TerrainPart};
+use super::lods::{CascadeView, SlotView, TerrainLods, TerrainPart, cascade_slots, inside_an_earlier_cascade};
 use super::material::TerrainMaterial;
-use crate::render::shadows::GameSun;
+use crate::render::shadows::{CASCADES, GameSun};
 
 pub(super) struct PathPart {
     mesh: Handle<Mesh>,
@@ -107,8 +107,30 @@ impl TerrainPath {
 }
 
 fn part_carrier(lods: Option<&TerrainLods>, part: &PathPart, view: SlotView) -> Option<usize> {
-    let Some(slot) = &part.slot else { return Some(part.carrier) };
+    let Some(slot) = &part.slot else {
+        let skipped = match (view, lods.and_then(TerrainLods::cascade_views), part.aabb.as_ref()) {
+            (SlotView::Cascade(i), Some(views), Some(aabb)) => skipped_in_cascade(views, aabb, i),
+            _ => false,
+        };
+        return (!skipped).then_some(part.carrier);
+    };
     lods?.carrier(slot, view, part.carrier)
+}
+
+// PORT(choice): a map's terrain and rail parts (the port's cut of a map mesh, `map.rs` `split_for_views`) take the disc
+// slots' cascade skip with their part's box as a slot's bounds (centre (min + max) / 2, half extents max − centre,
+// radius their length, as `VisManager_SetBounds` 0x82D46048 gives a slot's); their own cascade's draw stays Bevy's cull
+// of the box, with no LOD, size cull or cut-off (a map has no LOD meshes and no proxy: those would change what it
+// shows). A part is skipped only when an earlier cascade's box holds it whole: at the 400 m shadow distance the first
+// two boxes are about 50 m and 121 m wide, and Airwave 1.3.1's 296 parts are 106 m across at the median (none under a
+// 50 m diagonal, 62 under 121 m), so its cascades keep 12 / 17 / 33 parts at the median, as before. The console had
+// no maps.
+fn skipped_in_cascade(views: &[CascadeView; CASCADES], aabb: &Aabb, i: usize) -> bool {
+    if i == 0 {
+        return false;
+    }
+    let (centre, half) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+    inside_an_earlier_cascade(&cascade_slots(views, centre, half, half.length()), i)
 }
 
 fn camera_keeps(frustum: &Frustum, aabb: &Aabb) -> bool {
@@ -285,5 +307,34 @@ mod tests {
         let draws = view_draws(&path, None, SlotView::Main, &mut list, Cull::Camera { frustum: &frustum, all: true });
         assert_eq!(draws, vec![(0, 0)]);
         assert_eq!(list, left);
+    }
+
+    #[test]
+    fn a_maps_part_is_skipped_in_a_cascade_by_what_an_earlier_one_holds() {
+        let b =
+            |w: f32| CascadeView::of_box(Mat3::IDENTITY, Vec3::new(0.0, -w / 2.0, -1000.0), Vec3::new(w, w / 2.0, 0.0));
+        let lods = TerrainLods::with_cascade_views([b(40.0), b(120.0), b(400.0)]);
+        let part = |x: f32, half: f32| PathPart {
+            mesh: Handle::default(),
+            aabb: Some(Aabb::from_min_max(
+                Vec3::new(x - half, -half, 500.0 - half),
+                Vec3::new(x + half, half, 500.0 + half),
+            )),
+            slot: None,
+            carrier: 3,
+        };
+        let drawn = |p: &PathPart| {
+            [SlotView::Main, SlotView::Cascade(0), SlotView::Cascade(1), SlotView::Cascade(2), SlotView::Other]
+                .map(|v| part_carrier(Some(&lods), p, v).is_some())
+        };
+        assert_eq!(drawn(&part(20.0, 2.0)), [true, true, false, false, true]);
+        assert_eq!(drawn(&part(39.0, 2.0)), [true, true, true, false, true]);
+        assert_eq!(drawn(&part(60.0, 8.0)), [true, true, true, false, true]);
+        assert_eq!(drawn(&part(119.0, 8.0)), [true; 5]);
+        assert_eq!(drawn(&part(20.0, 0.1)), [true; 5]);
+        assert_eq!(part_carrier(Some(&lods), &part(20.0, 2.0), SlotView::Cascade(0)), Some(3));
+        assert_eq!(part_carrier(None, &part(20.0, 2.0), SlotView::Cascade(2)), Some(3));
+        let no_box = PathPart { aabb: None, ..part(20.0, 2.0) };
+        assert_eq!(drawn(&no_box), [true; 5]);
     }
 }

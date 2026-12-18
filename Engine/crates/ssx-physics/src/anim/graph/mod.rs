@@ -376,6 +376,12 @@ impl RiderGraph {
         Ok(())
     }
 
+    pub fn restart(&mut self) {
+        let random = self.animator.gs.random.clone();
+        self.animator.reset_with_random(random);
+        self.producers.carving_init = false;
+    }
+
     fn put_intro(&mut self, intro: Option<IntroGraph>) {
         if let Some(st) = &mut self.start {
             st.intro = intro;
@@ -449,12 +455,6 @@ impl RiderGraph {
         self.traj_rotation = Quat::from_rotation_y(-FRAC_PI_2);
         self.actor = None;
         self.updates = 0;
-    }
-
-    pub fn restart(&mut self) {
-        let random = self.animator.gs.random.clone();
-        self.animator.reset_with_random(random);
-        self.producers.carving_init = false;
     }
 
     pub fn animator(&self) -> &Animator {

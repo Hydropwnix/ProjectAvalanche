@@ -96,6 +96,30 @@ impl Ride {
         }
     }
 
+    // PORT(choice): the ride goes on under a package's hold with its pads released, in single player and in a session (a
+    // session's other riders see the rider coast), as under a session's chat; the rule at its end is the one the game
+    // has for its pause on A, BACK and START (0x823D2590, 0x823D2D40 → 0x82BD6CA8: a button not held at the pause's
+    // begin stays unseen until its next press edge) taken for every key and button the ride reads, so the press that
+    // closes a package's menu (B, Backspace) grabs or rewinds nothing. The console had no packages.
+    pub fn hold_for_menu_keys<'a>(
+        &mut self,
+        on: bool,
+        keys: &ButtonInput<KeyCode>,
+        pads: impl Iterator<Item = (Entity, &'a Gamepad)>,
+    ) {
+        self.keys_held = on;
+        self.flush_latch = true;
+        self.latch.keep(on, keys, pads);
+    }
+
+    pub fn menu_keys_held(&self) -> bool {
+        self.keys_held
+    }
+
+    pub(super) fn reads_released(&self) -> bool {
+        self.pads_held || self.chat_held || self.keys_held
+    }
+
     fn take_live_controls(&mut self, mut input: Input, mut tricks: TrickInput) {
         if !self.a_lock.update(input.jump || tricks.a) {
             (input.jump, tricks.a) = (false, false);
@@ -264,46 +288,48 @@ pub(super) fn read_live_controls<P: PadRead>(
     chase: bool,
 ) {
     let classic = ride.classic;
-    let released = ride.pads_held || ride.chat_held;
+    let released = ride.reads_released();
     ride.back_held =
         !released && (keys.pressed(KeyCode::KeyC) || pads.clone().any(|p| p.pressed(GamepadButton::Select)));
     let mut live = live_read(keys, pads.clone(), chase, classic, ride.state.start.is_some());
+    if ride.world.switches.on_foot {
+        let pad = live_foot(&live, classic);
+        ride.foot_y = pad.board && (ride.foot_y || ride.state.walking());
+        live.tricks.y &= !ride.foot_y;
+        ride.foot_pad = pad;
+    }
     (ride.l2, ride.l2_hold) = (live.l2 >= TRIGGER_THRESHOLD, live.l2 >= L2_HOLD_MIN);
     (ride.r1, ride.r3) = (live.r1, live.r3);
-    ride.foot_pad = live_foot(keys, pads.clone(), &live);
-    ride.foot_y = ride.foot_pad.board && (ride.foot_y || ride.state.foot.walk.is_some());
-    live.tricks.y &= !ride.foot_y;
-    let rewind = if ride.world.switches.on_foot && classic {
-        let left = pads.clone().any(|p| p.pressed(GamepadButton::LeftTrigger));
-        let on_foot = ride.state.foot.walk.is_some();
-        ride.foot_rewind = left && (ride.foot_rewind || on_foot);
-        ride.foot_rewind || live.tricks.b || keys.pressed(KeyCode::Backspace)
-    } else {
-        live.rewind
-    };
     let travel = pads.map(|p| p.value(GamepadButton::RightTrigger2)).fold(0.0, f32::max);
     ride.r2 = if live.tricks.tweak && travel < TRIGGER_THRESHOLD { 1.0 } else { travel };
     ride.take_live_controls(live.input, live.tricks);
-    ride.foot_pad.jump = ride.input.jump;
+    if ride.world.switches.on_foot {
+        ride.foot_pad.jump = ride.input.jump;
+        ride.foot_pad.gear |= classic && ride.input.jump;
+    }
     let takeover = TakeoverPad::of(&ride.input, &ride.tricks, live.l2, live.r1, classic).takeover();
-    ride.rewind_pad = RewindPad { rewind_held: rewind, takeover, ..RewindPad::default() };
+    ride.rewind_pad = RewindPad { rewind_held: live.rewind, takeover, ..RewindPad::default() };
 }
 
-fn live_foot<P: PadRead>(
-    keys: &ButtonInput<KeyCode>,
-    pads: impl Iterator<Item = P> + Clone,
-    live: &LiveRead,
-) -> ssx_physics::foot::FootPad {
-    let pulled = |b: GamepadButton| pads.clone().any(|p| p.value(b) >= TRIGGER_THRESHOLD || p.pressed(b));
-    let (walk, look) = (live.input.stick(), live.tricks.right_stick);
+const WALK_DEAD_ZONE: f32 = 0.2;
+const LOOK_DEAD_ZONE: f32 = 0.12;
+
+// PORT(choice): on foot every button but Y rests on the board (the step idles the board's controls while the rider
+// walks), so the walk takes the scheme's buttons and reads no key of its own: B and L stay the rewind (classic) and
+// the scripts' bindable keys stay free. Y steps off only at a stop on the ground, where neither of its board roles
+// works (a grind needs a rail and speed, a grab the air). The sticks' dead zones (0.2 walk, 0.12 look, rescaled to
+// 0 … 1) are the contributor's tuning (pull request #147); the board's stick takes the game's 0.25. SSX 2012 has no
+// rider on foot and so no controls for it.
+fn live_foot(live: &LiveRead, classic: bool) -> ssx_physics::foot::FootPad {
+    let past = |v: Vec2, zone: f32| v * ((v.length() - zone) / (1.0 - zone)).clamp(0.0, 1.0) / v.length().max(1e-3);
     ssx_physics::foot::FootPad {
-        stick: walk * ((walk.length() - 0.2) / 0.8).clamp(0.0, 1.0) / walk.length().max(1e-3),
-        look: look * ((look.length() - 0.12) / 0.88).clamp(0.0, 1.0) / look.length().max(1e-3),
+        stick: past(live.input.stick(), WALK_DEAD_ZONE),
+        look: past(live.tricks.right_stick, LOOK_DEAD_ZONE),
         jump: false,
-        sprint: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || pulled(GamepadButton::RightTrigger2),
-        throw: keys.pressed(KeyCode::KeyL) || pulled(GamepadButton::LeftTrigger2),
-        board: keys.pressed(KeyCode::KeyB) || pads.clone().any(|p| p.pressed(GamepadButton::North)),
-        gear: live.r1,
+        sprint: if classic { live.tricks.rt } else { live.tricks.tweak },
+        throw: live.l2 >= TRIGGER_THRESHOLD,
+        board: live.tricks.y,
+        gear: !classic && live.r1,
     }
 }
 
@@ -1128,5 +1154,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn foot_of_keys(classic: bool, chase: bool, held: &[KeyCode]) -> (LiveRead, ssx_physics::foot::FootPad) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins(bevy::input::InputPlugin);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        for &k in held {
+            keys.press(k);
+        }
+        app.world_mut()
+            .run_system_once(move |keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>| {
+                let live = live_read(&keys, pads.iter(), chase, classic, false);
+                (live, live_foot(&live, classic))
+            })
+            .expect("the live read")
+    }
+
+    #[test]
+    fn on_foot_the_rewind_and_the_scripts_keys_stay_theirs() {
+        use ssx_physics::foot::FootPad;
+        let idle = |f: &FootPad| f.stick == Vec2::ZERO && !f.throw && !f.sprint && !f.board && !f.gear;
+        for classic in [false, true] {
+            for chase in [false, true] {
+                for key in [KeyCode::KeyB, KeyCode::KeyL, KeyCode::Backspace, KeyCode::KeyM, KeyCode::KeyP] {
+                    let (live, foot) = foot_of_keys(classic, chase, &[key]);
+                    assert!(idle(&foot), "{key:?}, classic {classic}, chase {chase}: {foot:?}");
+                    let rewinds = key == KeyCode::Backspace || (classic && key == KeyCode::KeyL);
+                    assert_eq!(live.rewind, rewinds, "{key:?}, classic {classic}");
+                }
+            }
+        }
+        let pressed = |classic: bool, key: KeyCode| foot_of_keys(classic, true, &[key]).1;
+        assert!(pressed(false, KeyCode::ControlLeft).throw && pressed(true, KeyCode::KeyZ).throw);
+        assert!(pressed(false, KeyCode::ShiftLeft).sprint && pressed(true, KeyCode::KeyX).sprint);
+        assert!(pressed(false, KeyCode::KeyI).board && pressed(true, KeyCode::ControlLeft).board);
+        assert!(pressed(false, KeyCode::KeyE).gear && !pressed(true, KeyCode::KeyE).gear);
+        let walk = foot_of_keys(false, true, &[KeyCode::KeyW]).1;
+        assert!((walk.stick - Vec2::Y).length() < 1e-6, "{walk:?}");
     }
 }

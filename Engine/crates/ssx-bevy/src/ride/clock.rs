@@ -115,7 +115,7 @@ pub(super) fn fixed_step(
         }
         ride.state.survival.shade_query = ride.shade_query(shadow.as_deref());
         let before = shade_trace_before(&ride, shadow.as_deref());
-        ride.state.foot.view = chase.as_ref().and_then(|c| c.forward()).unwrap_or(Vec3::ZERO);
+        ride.foot_view(chase.as_ref().and_then(|c| c.forward()));
         let sim_dt =
             ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
         game_time.step(sim_dt);
@@ -227,7 +227,7 @@ pub(super) fn frame_step(
         }
         ride.state.survival.shade_query = ride.shade_query(shadow.as_deref());
         let before = shade_trace_before(&ride, shadow.as_deref());
-        ride.state.foot.view = chase.as_ref().and_then(|c| c.forward()).unwrap_or(Vec3::ZERO);
+        ride.foot_view(chase.as_ref().and_then(|c| c.forward()));
         let sim_dt =
             ride.advance(rig.as_deref_mut().map(|r| &mut r.anim), chase.as_ref().and_then(|c| c.reverse_camera()));
         game_time.step(sim_dt);
@@ -378,8 +378,8 @@ mod tests {
             contact,
             warps,
             hide_goggles,
-            foot: FootView::default(),
             snapshot: true,
+            foot: FootView::default(),
         }
     }
 

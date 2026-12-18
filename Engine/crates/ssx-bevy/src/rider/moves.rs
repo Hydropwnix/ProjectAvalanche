@@ -1,9 +1,12 @@
-// PORT(choice): the game has no walking rider in a ride, and its cutscenes' few steps look ahead at nothing and slide
-// once they are played faster; these were recorded as whole, even strides.
+// PORT(choice): SSX 2012 has no rider on foot, and its cutscenes' few steps (`neut_outro_*`) slide once played
+// faster, so the strides are the contributor's: whole, even strides from motion capture (pull request #147 names the
+// ACCAD and CMU motion-capture databases, not the clips; `THIRD_PARTY_NOTICES.txt`), 27 968 bytes.
 use bevy::math::{Quat, Vec3};
 
 const DATA: &[u8] = include_bytes!("moves.bin");
 const FLOATS: usize = 43;
+const MOVES: usize = 6;
+const MAX_FRAMES: usize = 256;
 const ANKLE: f32 = 0.118;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,12 +27,14 @@ pub struct Pose {
     pub sides: [Side; 2],
 }
 
+#[derive(Debug)]
 struct Move {
     frames: Vec<Pose>,
     length: f32,
     contact: f32,
 }
 
+#[derive(Debug)]
 pub struct Moves(Vec<Move>);
 
 const RUN_UNDER: f32 = 0.08;
@@ -136,23 +141,43 @@ pub fn pump(pose: &mut Pose, phase: f32, reach: f32, weight: f32) {
 }
 
 impl Moves {
-    pub fn read() -> Option<Moves> {
-        let word = |at: usize| <[u8; 4]>::try_from(DATA.get(at..at + 4)?).ok();
-        let float = |at: usize| word(at).map(f32::from_le_bytes);
+    pub fn read() -> anyhow::Result<Moves> {
+        Self::parse(DATA)
+    }
+
+    pub fn parse(data: &[u8]) -> anyhow::Result<Moves> {
+        use anyhow::{bail, ensure};
+        let word = |at: usize| data.get(at..at.checked_add(4)?).and_then(|b| <[u8; 4]>::try_from(b).ok());
+        let float = |at: usize| word(at).map(f32::from_le_bytes).filter(|v| v.is_finite());
         let count = |at: usize| word(at).map(|w| u32::from_le_bytes(w) as usize);
-        if word(0)? != *b"MOV1" {
-            return None;
-        }
+        ensure!(word(0) == Some(*b"MOV1"), "no MOV1 at the start");
+        ensure!(count(4) == Some(MOVES), "{:?} movements, not {MOVES}", count(4));
         let mut at = 8;
-        let mut moves = Vec::new();
-        for _ in 0..count(4)? {
-            let (n, length, contact, out) = (count(at)?, float(at + 4)?, float(at + 8)?, float(at + 12)?);
+        let mut moves = Vec::with_capacity(MOVES);
+        for m in 0..MOVES {
+            let head = (count(at), float(at + 4), float(at + 8), float(at + 12));
+            let (Some(n), Some(length), Some(contact), Some(out)) = head else {
+                bail!("movement {m}: its head at byte {at} is cut or not finite")
+            };
+            ensure!((2..=MAX_FRAMES).contains(&n), "movement {m}: {n} frames");
+            ensure!(
+                m >= 4 || (length > 0.0 && contact > 0.0 && contact <= 0.5),
+                "movement {m}: stride {length} m, foot down {contact}"
+            );
             at += 16;
+            ensure!(
+                data.len() >= at + n * FLOATS * 4,
+                "movement {m}: {n} frames, the data ends at byte {}",
+                data.len()
+            );
             let mut frames = Vec::with_capacity(n);
-            for _ in 0..n {
+            for k in 0..n {
                 let mut f = [0.0f32; FLOATS];
                 for v in &mut f {
-                    *v = float(at)?;
+                    let Some(x) = float(at) else {
+                        bail!("movement {m}, frame {k}: a value at byte {at} is not finite")
+                    };
+                    *v = x;
                     at += 4;
                 }
                 let v = |k: usize| Vec3::new(f[k], f[k + 1], f[k + 2]);
@@ -165,11 +190,14 @@ impl Moves {
                     elbow: v(k + 8),
                     hand: v(k + 11),
                 };
-                frames.push(Pose { hips: v(0), pelvis: q(3), chest: q(7), sides: [side(15), side(29)] });
+                let pose = Pose { hips: v(0), pelvis: q(3), chest: q(7), sides: [side(15), side(29)] };
+                ensure!(pose.pelvis.is_finite() && pose.chest.is_finite(), "movement {m}, frame {k}: a zero rotation");
+                frames.push(pose);
             }
             moves.push(Move { frames, length, contact });
         }
-        (moves.len() == 6 && moves.iter().all(|m| !m.frames.is_empty())).then_some(Moves(moves))
+        ensure!(at == data.len(), "{} bytes after the last movement", data.len() - at);
+        Ok(Moves(moves))
     }
 
     pub fn stride(&self, woman: bool, run: f32, phase: f32, length: f32) -> Pose {
@@ -186,6 +214,42 @@ impl Moves {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shipped_movements_are_whole() {
+        let moves = Moves::read().unwrap();
+        let frames: Vec<usize> = moves.0.iter().map(|m| m.frames.len()).collect();
+        assert_eq!((DATA.len(), frames), (27_968, vec![32, 32, 32, 32, 17, 17]));
+        let unit = |q: Quat| (q.length() - 1.0).abs() < 1e-4;
+        assert!(moves.0.iter().flat_map(|m| &m.frames).all(|p| unit(p.pelvis) && unit(p.chest)));
+    }
+
+    #[test]
+    fn a_file_not_whole_is_refused() {
+        let cut = &DATA[..DATA.len() - 1];
+        assert!(Moves::parse(cut).is_err());
+        let mut huge = DATA.to_vec();
+        huge[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Moves::parse(&huge).unwrap_err().to_string().contains("frames"));
+        let mut many = DATA.to_vec();
+        many[8..12].copy_from_slice(&200u32.to_le_bytes());
+        assert!(Moves::parse(&many).is_err());
+        let mut nan = DATA.to_vec();
+        nan[24..28].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(Moves::parse(&nan).is_err());
+        let mut longer = DATA.to_vec();
+        longer.push(0);
+        assert!(Moves::parse(&longer).is_err());
+        let mut five = DATA.to_vec();
+        five[4..8].copy_from_slice(&5u32.to_le_bytes());
+        assert!(Moves::parse(&five).is_err());
+        assert!(Moves::parse(&[]).is_err() && Moves::parse(b"MOV1").is_err());
+        for contact in [0.0f32, 0.6, -0.1] {
+            let mut foot_down = DATA.to_vec();
+            foot_down[16..20].copy_from_slice(&contact.to_le_bytes());
+            assert!(Moves::parse(&foot_down).unwrap_err().to_string().contains("foot down"), "{contact}");
+        }
+    }
 
     #[test]
     fn a_foot_on_the_snow_stays_where_it_is() {

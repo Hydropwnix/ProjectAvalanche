@@ -1,4 +1,6 @@
-// PORT(choice): snowballs a rider on foot throws, with their puff, trail and crosshair; the game has none.
+// PORT(choice): SSX 2012 has no snowballs and no crosshair; their look (a 4.5 cm ball, 12 clumps and 3 clouds a burst,
+// an 85 ms trail at most 5 m long, the snow lit by the level light at albedo 0.5) is the contributor's (pull request
+// #147). The crosshair hides in the game's pause and in a rewind.
 use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
@@ -135,7 +137,8 @@ fn spawn_crosshair(commands: &mut Commands) {
 }
 
 pub(super) fn crosshair(ride: Res<Ride>, mut shown: Query<&mut Visibility, With<Crosshair>>) {
-    let aims = ride.state.foot.walk.is_some_and(|w| w.aims()) && !ride.session.buffer.is_active();
+    let walk = ride.state.foot.as_deref().and_then(|f| f.walk);
+    let aims = walk.is_some_and(|w| w.aims()) && !ride.session.buffer.is_active() && !ride.paused;
     for mut v in &mut shown {
         v.set_if_neq(if aims { Visibility::Inherited } else { Visibility::Hidden });
     }
@@ -179,17 +182,17 @@ fn snow(alpha: f32) -> Color {
 
 pub(super) fn spawn(
     mut commands: Commands,
-    ride: Res<Ride>,
     parts: Query<(), With<Part>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<SnowMaterial>>,
 ) {
-    if !ride.world().switches.on_foot || ride.state.foot.walk.is_none() || !parts.is_empty() {
+    if !parts.is_empty() {
         return;
     }
     let Some(ball) = lump() else { return };
     spawn_crosshair(&mut commands);
+    commands.spawn(crate::render::warm_up::ui_draw());
     let (ball, quad) = (meshes.add(ball), meshes.add(Rectangle::new(2.0, 2.0)));
     let lit = |puff: f32| SnowLit { light: LEVEL_LIGHT, kind: Vec4::X * puff };
     let solid = materials
@@ -229,9 +232,18 @@ pub(super) fn spawn(
                 },
                 extension: lit(1.0),
             });
+            if k == 0 && i == 0 {
+                commands.spawn(warm((quad.clone(), cloud.clone())));
+            }
             commands.spawn((Part::Cloud(k, i), Mesh3d(quad.clone()), MeshMaterial3d(cloud), hidden()));
         }
     }
+    commands.spawn(warm((ball.clone(), solid)));
+    commands.spawn(warm((ribbon, trail)));
+}
+
+fn warm((mesh, material): (Handle<Mesh>, Handle<SnowMaterial>)) -> impl Bundle {
+    (Mesh3d(mesh), MeshMaterial3d(material), NotShadowCaster, NotShadowReceiver, crate::render::warm_up::draw())
 }
 
 pub(super) fn place(
@@ -248,7 +260,8 @@ pub(super) fn place(
     let eye = cameras.iter().next().map(|c| c.translation);
     let far = |p: Vec3, each: f32, most: f32| eye.map_or(1.0, |e| (1.0 + (e - p).length() / each).min(most));
     let lag = ride.render_lag.min(1.0 / SIM_HZ);
-    let foot = &ride.state.foot;
+    let none = ssx_physics::foot::FootState::default();
+    let foot = ride.state.foot.as_deref().unwrap_or(&none);
     let shown = !ride.session.buffer.is_active();
     for (part, mut at, mut visible, material) in &mut parts {
         let place = match *part {

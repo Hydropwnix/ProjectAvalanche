@@ -16,6 +16,9 @@ use crate::render::objects::material::ObjectMaterial;
 #[derive(Resource, Default)]
 pub struct ScriptModelReserve(pub usize);
 
+#[derive(Resource, Default)]
+pub struct PropModelReserve(pub usize);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptModel {
     pub key: (String, u32),
@@ -52,6 +55,7 @@ pub enum ScriptObjectState {
 #[derive(Resource, Default)]
 pub struct ScriptObjects {
     pub models: Vec<ScriptModel>,
+    pub props: Vec<ScriptModel>,
     pub looks: Vec<ScriptLook>,
     pub locators: Vec<(ContentId, Vec3)>,
     pub states: BTreeMap<(String, u32), (u64, ScriptObjectState)>,
@@ -161,100 +165,125 @@ fn models(
     assets: &mut SpawnAssets,
     transforms: &mut Query<&mut Transform>,
 ) {
-    let wanted: HashMap<&(String, u32), &ScriptModel> = want.models.iter().map(|m| (&m.key, m)).collect();
-    let region = &mut lods.scripted;
-    for slot in &mut region.models {
-        if slot.as_ref().is_some_and(|m| wanted.get(&m.key).is_none_or(|w| w.object != m.object)) {
-            let m = slot.take().expect("checked");
-            region.by_key.remove(&m.key);
-            for &(e, _) in m.slot.entities.iter().flatten() {
-                commands.entity(e).despawn();
+    let lists = [std::mem::take(&mut want.models), std::mem::take(&mut want.props)];
+    {
+        let wanted: [HashMap<&(String, u32), &ScriptModel>; 2] =
+            [0, 1].map(|k| lists[k].iter().map(|m| (&m.key, m)).collect());
+        for (k, region) in [&mut lods.scripted, &mut lods.props].into_iter().enumerate() {
+            for slot in &mut region.models {
+                if slot.as_ref().is_some_and(|m| wanted[k].get(&m.key).is_none_or(|w| w.object != m.object)) {
+                    let m = slot.take().expect("checked");
+                    region.by_key.remove(&m.key);
+                    for &(e, _) in m.slot.entities.iter().flatten() {
+                        commands.entity(e).despawn();
+                    }
+                    info!("objects: script model {}#{} taken down", m.key.0, m.key.1);
+                }
             }
-            info!("objects: script model {}#{} taken down", m.key.0, m.key.1);
         }
+        let objects: BTreeSet<&ContentId> = lists.iter().flatten().map(|w| &w.object).collect();
+        want.shared.retain(|o, _| objects.contains(o));
+        want.loads.retain(|o, _| objects.contains(o));
+        want.failed_objects.retain(|o, _| objects.contains(o));
+        want.failed.retain(|k, _| wanted.iter().any(|w| w.contains_key(k)));
     }
-    let objects: BTreeSet<&ContentId> = want.models.iter().map(|w| &w.object).collect();
-    want.shared.retain(|o, _| objects.contains(o));
-    want.loads.retain(|o, _| objects.contains(o));
-    want.failed_objects.retain(|o, _| objects.contains(o));
-    want.failed.retain(|k, _| wanted.contains_key(k));
     want.used = want.shared.values().fold(Usage::default(), |u, m| u.plus(&m.cost));
     want.states.clear();
-    for w in &want.models {
-        let region = &mut lods.scripted;
-        if let Some(m) = region.by_key.get(&w.key).and_then(|&k| region.models[k].as_mut()) {
-            if m.slot.current != w.transform {
-                m.slot.current = w.transform;
-                (m.slot.centre, m.slot.radius) = super::lods::transform_bounds(&m.model.lod, &w.transform);
-                for &(e, _) in m.slot.entities.iter().flatten() {
-                    if let Ok(mut t) = transforms.get_mut(e) {
-                        *t = w.transform;
-                    }
+    for (k, list) in lists.iter().enumerate() {
+        for w in list {
+            converge_model(commands, want, (lods, k == 1), (root, drawn), assets, transforms, w);
+        }
+    }
+    let [models, props] = lists;
+    (want.models, want.props) = (models, props);
+}
+
+fn converge_model(
+    commands: &mut Commands,
+    want: &mut ScriptObjects,
+    (lods, props): (&mut ObjectLods, bool),
+    (root, drawn): (&std::path::Path, Usage),
+    assets: &mut SpawnAssets,
+    transforms: &mut Query<&mut Transform>,
+    w: &ScriptModel,
+) {
+    let region = if props { &mut lods.props } else { &mut lods.scripted };
+    if let Some(m) = region.by_key.get(&w.key).and_then(|&k| region.models[k].as_mut()) {
+        if m.slot.current != w.transform {
+            m.slot.current = w.transform;
+            (m.slot.centre, m.slot.radius) = super::lods::transform_bounds(&m.model.lod, &w.transform);
+            for &(e, _) in m.slot.entities.iter().flatten() {
+                if let Ok(mut t) = transforms.get_mut(e) {
+                    *t = w.transform;
                 }
             }
-            (m.ao, m.shown) = (w.ao.clamp(0.0, 1.0), w.shown);
-            want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Shown));
-            continue;
         }
-        if lods.scripted.models.is_empty() {
-            let why = "the level started before a package of API level 2 ran: it holds no model slots for the scripts";
-            want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why.into())));
-            continue;
-        }
-        if let Some(why) = want.failed.get(&w.key).or_else(|| want.failed_objects.get(&w.object)) {
-            want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why.clone())));
-            continue;
-        }
-        let model = match want.shared.get(&w.object) {
-            Some(m) => m.clone(),
-            None => {
-                let done = match want.loads.get_mut(&w.object) {
-                    Some(task) => block_on(poll_once(task)),
-                    None => {
-                        let source = ObjectsSource::Placed { object: w.object.clone(), budget: drawn.plus(&want.used) };
-                        let root = root.to_path_buf();
-                        let task =
-                            AsyncComputeTaskPool::get().spawn(async move { super::load::load_from(&root, &source) });
-                        want.loads.insert(w.object.clone(), task);
-                        None
-                    }
-                };
-                let Some(loaded) = done else {
-                    want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Loading));
-                    continue;
-                };
-                want.loads.remove(&w.object);
-                let made = loaded.map_err(|e| format!("{e:#}")).and_then(|l| {
-                    match super::map::over(&drawn.plus(&want.used).plus(&l.stats.level_drawn)) {
-                        Some(why) => Err(format!("{}: would bring the level to {why}", w.object)),
-                        None => shared_model(l, assets, &w.object),
-                    }
-                });
-                match made {
-                    Ok(m) => {
-                        let m = Arc::new(m);
-                        want.used = want.used.plus(&m.cost);
-                        want.shared.insert(w.object.clone(), m.clone());
-                        m
-                    }
-                    Err(why) => {
-                        info!("objects: script models of {} not placed: {why}", w.object);
-                        want.failed_objects.insert(w.object.clone(), why.clone());
-                        want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why)));
-                        continue;
-                    }
-                }
-            }
+        (m.ao, m.shown) = (w.ao.clamp(0.0, 1.0), w.shown);
+        want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Shown));
+        return;
+    }
+    if region.models.is_empty() {
+        let why = if props {
+            "the level started before props could come: it holds no slots for them"
+        } else {
+            "the level started before a package of API level 2 ran: it holds no model slots for the scripts"
         };
-        match spawn_model(commands, lods, w, model) {
-            Ok(()) => {
-                want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Shown));
+        want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why.into())));
+        return;
+    }
+    if let Some(why) = want.failed.get(&w.key).or_else(|| want.failed_objects.get(&w.object)) {
+        want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why.clone())));
+        return;
+    }
+    let model = match want.shared.get(&w.object) {
+        Some(m) => m.clone(),
+        None => {
+            let done = match want.loads.get_mut(&w.object) {
+                Some(task) => block_on(poll_once(task)),
+                None => {
+                    let source = ObjectsSource::Placed { object: w.object.clone(), budget: drawn.plus(&want.used) };
+                    let root = root.to_path_buf();
+                    let task = AsyncComputeTaskPool::get().spawn(async move { super::load::load_from(&root, &source) });
+                    want.loads.insert(w.object.clone(), task);
+                    None
+                }
+            };
+            let Some(loaded) = done else {
+                want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Loading));
+                return;
+            };
+            want.loads.remove(&w.object);
+            let made = loaded.map_err(|e| format!("{e:#}")).and_then(|l| {
+                match super::map::over(&drawn.plus(&want.used).plus(&l.stats.level_drawn)) {
+                    Some(why) => Err(format!("{}: would bring the level to {why}", w.object)),
+                    None => shared_model(l, assets, &w.object),
+                }
+            });
+            match made {
+                Ok(m) => {
+                    let m = Arc::new(m);
+                    want.used = want.used.plus(&m.cost);
+                    want.shared.insert(w.object.clone(), m.clone());
+                    m
+                }
+                Err(why) => {
+                    info!("objects: script models of {} not placed: {why}", w.object);
+                    want.failed_objects.insert(w.object.clone(), why.clone());
+                    want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why)));
+                    return;
+                }
             }
-            Err(why) => {
-                info!("objects: script model {}#{} ({}) not placed: {why}", w.key.0, w.key.1, w.object);
-                want.failed.insert(w.key.clone(), why.clone());
-                want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why)));
-            }
+        }
+    };
+    let region = if props { &mut lods.props } else { &mut lods.scripted };
+    match spawn_model(commands, region, w, model) {
+        Ok(()) => {
+            want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Shown));
+        }
+        Err(why) => {
+            info!("objects: script model {}#{} ({}) not placed: {why}", w.key.0, w.key.1, w.object);
+            want.failed.insert(w.key.clone(), why.clone());
+            want.states.insert(w.key.clone(), (w.version, ScriptObjectState::Failed(why)));
         }
     }
 }
@@ -285,14 +314,14 @@ fn shared_model(
 
 fn spawn_model(
     commands: &mut Commands,
-    lods: &mut ObjectLods,
+    region: &mut ScriptedRegion,
     w: &ScriptModel,
     model: Arc<SharedModel>,
 ) -> Result<(), String> {
-    let Some(k) = lods.scripted.models.iter().position(Option::is_none) else {
-        return Err(format!("the level's {} model slots for the scripts are in use", lods.scripted.models.len()));
+    let Some(k) = region.models.iter().position(Option::is_none) else {
+        return Err(format!("the level's {} model slots of its kind are in use", region.models.len()));
     };
-    let tag = MeshTag::new((lods.scripted.first + k) as u32);
+    let tag = MeshTag::new((region.first + k) as u32);
     let p = Parts { meshes: &model.meshes, materials: &model.materials };
     let entities = spawn_entities(commands, &model.parts, &p, w.transform, tag, false);
     let (centre, radius) = super::lods::transform_bounds(&model.lod, &w.transform);
@@ -315,12 +344,12 @@ fn spawn_model(
         w.key.0,
         w.key.1,
         w.object,
-        lods.scripted.first + k,
+        region.first + k,
         model.parts.len(),
         model.meshes.len()
     );
-    lods.scripted.by_key.insert(w.key.clone(), k);
-    lods.scripted.models[k] = Some(ScriptedModel {
+    region.by_key.insert(w.key.clone(), k);
+    region.models[k] = Some(ScriptedModel {
         key: w.key.clone(),
         object: w.object.clone(),
         model,

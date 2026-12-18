@@ -490,6 +490,7 @@ impl Ride {
             None => None,
         };
         let stream_start = stream_start(&setup.world, setup.drop_key, setup.spawn.0);
+        let foot_woman = setup.world.switches.on_foot && takes_womens_strides(&setup.character);
         Some(Self {
             camera_presets,
             viewer_camera_type: None,
@@ -542,8 +543,8 @@ impl Ride {
             session,
             rewind_pad: RewindPad::default(),
             foot_pad: ssx_physics::foot::FootPad::default(),
-            foot_rewind: false,
             foot_y: false,
+            foot_woman,
             rewinding: false,
             auto_rewind: AutoRewind::default(),
             autoplay_waited: 0,
@@ -592,6 +593,7 @@ impl Ride {
             live: setup.live,
             pads_held: false,
             chat_held: false,
+            keys_held: false,
             pose_blocks: setup.live.map(|_| ssx_physics::graph::LiveBlocks::default()),
             ghost_rumble: ssx_physics::graph::LandingRumble::default(),
             rumble: super::rumble::RumblePost::default(),
@@ -752,6 +754,14 @@ pub(super) fn level_start(
         Some(i) => ssx_physics::nis::level_start_or_below(world, at, q, i.clone()),
         None => RiderState::level_start(world, at, q),
     }
+}
+
+// PORT(choice): the disc's 15 rider bundles (alex, dragonfly, eddie, elise, griff, kaori, mac, moby, psymon, red, tane,
+// travis, tyler, wizard, zoe) and the executable carry no gender field (its one "FEMALE" string is the online
+// account's), and SSX 2012 has no rider on foot whose strides would differ. The four are the contributor's list (pull
+// request #147), whose version matched name prefixes on every step; here the exact bundle name once a ride.
+fn takes_womens_strides(character: &str) -> bool {
+    matches!(character, "alex" | "elise" | "kaori" | "zoe")
 }
 
 fn goggles_preset(

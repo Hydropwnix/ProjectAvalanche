@@ -1,5 +1,5 @@
 use bevy::prelude::{
-    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, Mat3, PostUpdate, PreUpdate, Quat, Resource,
+    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, Mat3, PostUpdate, PreUpdate, Quat, Res, Resource,
     RunFixedMainLoop, RunFixedMainLoopSystems, SystemSet, Update, Vec2, Vec3, World, debug, info, not, resource_exists,
     warn,
 };
@@ -196,14 +196,15 @@ pub struct FootView {
 impl FootView {
     pub fn of(s: &RiderState) -> Self {
         use ssx_physics::foot::MOUNT_TIME;
-        let (w, weight) = match (&s.foot.walk, &s.foot.flying, &s.foot.left) {
-            (Some(w), ..) => (w, (w.since / MOUNT_TIME).min(1.0 - s.foot.flight).min(1.0)),
-            (None, Some(f), _) => (f, 1.0 - s.foot.flight),
+        let Some(foot) = s.foot.as_deref() else { return FootView::default() };
+        let (w, weight) = match (&foot.walk, &foot.flying, &foot.left) {
+            (Some(w), ..) => (w, (w.since / MOUNT_TIME).min(1.0 - foot.flight).min(1.0)),
+            (None, Some(f), _) => (f, 1.0 - foot.flight),
             (None, None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
             (None, None, None) => return FootView::default(),
         };
         let up = if w.grounded { w.normal } else { Vec3::Y };
-        let at = if s.foot.walk.is_some() { w.traj() } else { w.soles() + up * TRAJECTORY_HEIGHT_DOF };
+        let at = if foot.walk.is_some() { w.traj() } else { w.soles() + up * TRAJECTORY_HEIGHT_DOF };
         FootView { weight, eye: w.camera.eye - at, target: w.camera.target - at, aim: w.aim }
     }
 
@@ -213,9 +214,8 @@ impl FootView {
             (_, false) => (self, self),
             _ => (self, to),
         };
-        let weight = self.weight + (to.weight - self.weight) * t;
         FootView {
-            weight,
+            weight: self.weight + (to.weight - self.weight) * t,
             eye: a.eye.lerp(b.eye, t),
             target: a.target.lerp(b.target, t),
             aim: a.aim + (b.aim - a.aim) * t,
@@ -397,8 +397,8 @@ pub struct Ride {
     pub session: Session,
     rewind_pad: RewindPad,
     foot_pad: ssx_physics::foot::FootPad,
-    foot_rewind: bool,
     foot_y: bool,
+    foot_woman: bool,
     pub rewinding: bool,
     l2: bool,
     l2_hold: bool,
@@ -447,6 +447,7 @@ pub struct Ride {
     pub live: Option<live::LiveRules>,
     pub pads_held: bool,
     pub chat_held: bool,
+    keys_held: bool,
     pub pose_blocks: Option<ssx_physics::graph::LiveBlocks>,
     pub ghost_rumble: ssx_physics::graph::LandingRumble,
     rumble: rumble::RumblePost,
@@ -838,13 +839,14 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(Update, draw_rail_debug.after(place_rider).run_if(riding))
         .add_systems(Update, strip::capture.after(report).run_if(riding))
         .add_systems(Update, world_render.after(place_rider))
-        .add_systems(
-            Update,
-            (snowballs::spawn, snowballs::place, snowballs::crosshair).chain().after(animate_rider).run_if(riding),
-        )
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
         .add_systems(Update, outro_fade.after(place_rider).run_if(riding))
-        .add_systems(Update, sim_id::look_vertex_rows.run_if(riding));
+        .add_systems(Update, sim_id::look_vertex_rows.run_if(riding))
+        .add_systems(crate::shell::level::LevelStartup, snowballs::spawn.run_if(on_foot_ride))
+        .add_systems(
+            Update,
+            (snowballs::place, snowballs::crosshair).chain().after(animate_rider).run_if(on_foot_ride),
+        );
     sim_clock::register(app);
     crate::camera::chase::register(app);
     snowballs::register(app);
@@ -865,6 +867,10 @@ pub fn register(app: &mut App, hud: bool) {
             .add_systems(crate::shell::level::LevelPostStartup, hide_viewer_hud.run_if(riding))
             .add_systems(Update, toggle_viewer_hud.run_if(riding));
     }
+}
+
+fn on_foot_ride(ride: Option<Res<Ride>>) -> bool {
+    ride.is_some_and(|r| r.world().switches.on_foot)
 }
 
 #[derive(Clone, Debug, Default)]

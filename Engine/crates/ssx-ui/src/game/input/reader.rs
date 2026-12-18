@@ -223,8 +223,9 @@ impl PadReader {
 }
 
 // PORT(choice): the right stick's click (the PC keyboard's F) posts `RAS` while a screen with a search is up (the
-// server browser, a package's list in the Mods screens), the one input those port screens need beyond the game's
-// controller map; `controllermap.cfg` names no stick click (2022, 2023), so the console posts none.
+// server browser, a package's list in the Mods screens) or the HUD layout screen (its fine or coarse step), the one
+// input those port screens need beyond the game's controller map; `controllermap.cfg` names no stick click (2022,
+// 2023), so the console posts none.
 fn post_changes(cur: &PadValues, last: &PadValues, device: u8, search: bool, out: &mut InputProvider) {
     for s in 0..BUTTONS {
         let (c, l) = (cur.buttons[s], last.buttons[s]);

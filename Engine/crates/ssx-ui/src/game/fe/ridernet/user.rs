@@ -76,8 +76,9 @@ pub fn feed_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
 pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization, dp: &str) -> Option<Value> {
     let o = Value::Object(cx.new_object());
     if dp == "dp_drop_data" {
-        let _ = cx.set_member(&o, "dropSelected", Value::Bool(fe.user.drop_info_shown));
-        if fe.user.drop_info_shown {
+        let shown = fe.user.drop_info_shown && fe.equipment.map.is_none();
+        let _ = cx.set_member(&o, "dropSelected", Value::Bool(shown));
+        if shown {
             let panel = values.panel(crate::game::fe::globe::panel::DROP_PANEL).cloned().unwrap_or_default();
             let p = crate::game::fe::globe::panel::object(cx, &panel);
             let _ = cx.set_member(&o, "dropPanel", p);

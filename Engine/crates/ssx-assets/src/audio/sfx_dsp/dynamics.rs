@@ -56,6 +56,7 @@ impl Compressor {
         setup: &CompressorSetup,
         chans: &mut [Vec<f32>],
         side: Option<&[Vec<f32>]>,
+        own: Option<f32>,
     ) {
         let n = chans.len();
         if threshold_db >= 20.0 || ratio <= 1.0 {
@@ -63,6 +64,7 @@ impl Compressor {
             return;
         }
         self.active = true;
+        let fresh = own.is_some() && self.gain.is_empty();
         self.env.resize(n, 0.0);
         self.gain.resize(n, 0.0);
         let before = |v: &[f32]| v.iter().fold(0u64, |h, x| h.rotate_left(7) ^ u64::from(x.to_bits()));
@@ -78,7 +80,13 @@ impl Compressor {
             #[inline(always)]
             |f| {
                 for ch in 0..n {
-                    let input = side.and_then(|s| s.get(ch)).unwrap_or(&chans[ch]);
+                    let side = side.and_then(|s| s.get(ch));
+                    if let (Some(own), None) = (own, side) {
+                        curves[ch].fill(own);
+                        envs[ch] *= c.powi(len as i32);
+                        continue;
+                    }
+                    let input = side.unwrap_or(&chans[ch]);
                     let mut env = envs[ch];
                     for (k, x) in input.iter().enumerate().take(len) {
                         env = madd(f, x.abs(), one_c, c * env) + 1e-18;
@@ -87,6 +95,10 @@ impl Compressor {
                         }
                     }
                     envs[ch] = env;
+                }
+                if fresh {
+                    let at = curves.iter().filter_map(|c| c.first()).fold(1.0, |a: f32, g| a.min(*g));
+                    gains.fill(at);
                 }
                 #[inline(always)]
                 fn smooth(f: bool, setup: &CompressorSetup, g: &mut f32, curve: &mut [f32]) {

@@ -1,5 +1,8 @@
+// PORT(choice): the hand-over is the port's own (pull request #147): SSX 2012 has no rider off the board, so no state
+// of the game's is left for a walk; the rider's state reads as a stopped rider in `SF_Ride` (`publish`) while it
+// walks, the board's sounds and tricks rest, and the survival, timers and scoring go on as on the board.
 use super::*;
-use crate::foot::{Ground, MOUNTED_AT, STOPPED_SPEED, Sound, TRAJ_HEIGHT, UNFOLD_TIME, Walk};
+use crate::foot::{FootState, Ground, MOUNTED_AT, STOPPED_SPEED, Sound, TRAJ_HEIGHT, UNFOLD_TIME, Walk};
 
 fn tag(sound: Sound) -> &'static str {
     match sound {
@@ -35,18 +38,18 @@ fn can_step_off(s: &RiderState, finished: bool) -> bool {
         && s.heli_trick.is_none()
 }
 
-fn step_off(s: &mut RiderState, w: &World) {
+fn step_off(s: &mut RiderState, foot: &mut FootState, w: &World) {
     let heading = s.traj_orientation * Vec3::X * if s.kin.fwd < 0.0 { -1.0 } else { 1.0 };
-    let view = if s.foot.view == Vec3::ZERO { heading } else { s.foot.view };
+    let view = if foot.view == Vec3::ZERO { heading } else { foot.view };
     let Some(mut walk) = Walk::new(&w.collision, s.board_point(), heading, view) else { return };
     walk.velocity = s.velocity * TICKS_PER_SECOND;
-    (s.foot.walk, s.foot.left) = (Some(walk), None);
+    (foot.walk, foot.left) = (Some(walk), None);
     s.get_going = None;
     s.audio_tags.push(audio(Sound::Unstrap));
 }
 
-fn step_on(s: &mut RiderState) {
-    let Some(mut walk) = s.foot.walk.take() else { return };
+fn step_on(s: &mut RiderState, foot: &mut FootState) {
+    let Some(mut walk) = foot.walk.take() else { return };
     let flat = Vec3::new(walk.velocity.x, 0.0, walk.velocity.z);
     let ahead = if flat.length() > 1.0 { flat.normalize() } else { crate::foot::facing(walk.yaw) };
     let off = walk.wall.take().unwrap_or(Vec3::ZERO);
@@ -64,28 +67,28 @@ fn step_on(s: &mut RiderState) {
     (s.angular_velocity, s.angular_velocity_q) = (Vec3::ZERO, Quat::IDENTITY);
     s.filtered_angular_velocity = Quat::IDENTITY;
     s.janked = JankedState::new(s.traj);
-    s.foot.step_on(walk);
+    foot.step_on(walk);
     s.audio_tags.push(audio(Sound::Grab));
 }
 
-fn take_off(s: &mut RiderState) {
-    let Some(walk) = s.foot.walk else { return };
-    step_on(s);
+fn take_off(s: &mut RiderState, foot: &mut FootState) {
+    let Some(walk) = foot.walk else { return };
+    step_on(s, foot);
     s.audio_tags.pop();
-    (s.foot.left, s.foot.launch) = (None, None);
-    s.foot.flying = Some(Walk { throw: None, since: 0.0, ..walk });
-    let q = (s.traj_orientation * Quat::IDENTITY.slerp(walk.tilt, s.foot.flight)).normalize();
+    (foot.left, foot.launch) = (None, None);
+    foot.flying = Some(Walk { throw: None, since: 0.0, ..walk });
+    let q = (s.traj_orientation * Quat::IDENTITY.slerp(walk.tilt, foot.flight)).normalize();
     (s.traj, s.traj_orientation, s.alignment) = (walk.traj(), q, q);
     (s.traj_cached, s.traj_cached_prev, s.janked) = (s.traj, s.traj, JankedState::new(s.traj));
     (s.wingsuit.hold_prev, s.wingsuit.hold, s.wingsuit.pad_r1) = (false, true, true);
 }
 
-fn fold_up(s: &mut RiderState, w: &World) {
-    let Some(flown) = s.foot.flying.take() else { return };
-    let view = if s.foot.view == Vec3::ZERO { s.traj_velocity } else { s.foot.view };
+fn fold_up(s: &mut RiderState, foot: &mut FootState, w: &World) {
+    let Some(flown) = foot.flying.take() else { return };
+    let view = if foot.view == Vec3::ZERO { s.traj_velocity } else { foot.view };
     let velocity = s.traj_velocity * TICKS_PER_SECOND;
     let walk = flown.fold(&w.collision, s.traj, s.traj_orientation, velocity, view);
-    (s.foot.walk, s.foot.left, s.get_going) = (Some(walk), None, None);
+    (foot.walk, foot.left, s.get_going) = (Some(walk), None, None);
     (s.wingsuit.signal, s.wingsuit.ticks) = (false, 0.0);
     (s.wingsuit.controller, s.wingsuit.blend, s.wingsuit.aerial_layer) = (None, None, None);
     (s.wingsuit.handle_weight, s.state_airborne, s.jump_airborne) = (0.0, false, false);
@@ -94,10 +97,10 @@ fn fold_up(s: &mut RiderState, w: &World) {
     s.tricks.land();
 }
 
-fn flight_ends(s: &RiderState, w: &World) -> bool {
+fn flight_ends(s: &RiderState, foot: &FootState, w: &World) -> bool {
     let v = s.traj_velocity;
     let (far, way) = (v.length(), v.normalize_or(-Vec3::Y));
-    let opening = s.foot.flying.is_some_and(|f| f.since < 0.15);
+    let opening = foot.flying.is_some_and(|f| f.since < 0.15);
     !(s.state.is_wingsuit() || opening)
         || s.close.is_very_close
         || w.collision.sphere_cast(s.traj, way, far * 3.0 + 0.5, 0.35).is_some()
@@ -116,20 +119,20 @@ fn audio(sound: Sound) -> ssx_assets::anim_eval::AudioTagEvent {
     ssx_assets::anim_eval::AudioTagEvent { name: tag(sound).into(), system: 0, event: 0 }
 }
 
-fn push(s: &mut RiderState, stick: Vec2, dt: f32) {
-    if s.foot.walk.is_some() || s.janked.janked || stick.y < -0.4 {
-        s.foot.launch = None;
+fn push(s: &mut RiderState, foot: &mut FootState, stick: Vec2, dt: f32) {
+    if foot.walk.is_some() || s.janked.janked || stick.y < -0.4 {
+        foot.launch = None;
         return;
     }
-    if let Some((t, 0.0)) = s.foot.launch.as_mut() {
+    if let Some((t, 0.0)) = foot.launch.as_mut() {
         *t += dt;
         if *t >= MOUNTED_AT {
-            (s.foot.launch, s.stick_prev) = (None, Vec2::ZERO);
+            (foot.launch, s.stick_prev) = (None, Vec2::ZERO);
         }
         return;
     }
     let v = s.velocity;
-    let more = s.foot.push(v.length() * TICKS_PER_SECOND, dt) / TICKS_PER_SECOND;
+    let more = foot.push(v.length() * TICKS_PER_SECOND, dt) / TICKS_PER_SECOND;
     if more > 0.0 && s.contact.is_some() {
         let ahead = s.traj_orientation * Vec3::X * if s.kin.fwd < 0.0 { -1.0 } else { 1.0 };
         let by = v.try_normalize().filter(|_| v.length() * TICKS_PER_SECOND > 0.5).unwrap_or(ahead) * more;
@@ -147,46 +150,53 @@ pub(super) fn foot_flow(s: &mut RiderState, w: &World, finished: bool, stick: Ve
     if !w.switches.on_foot {
         return Foot::Board;
     }
-    let pressed = s.foot.pressed_board();
+    let mut foot = s.foot.take().unwrap_or_default();
+    let change = foot_flow_on(s, &mut foot, w, finished, stick, dt);
+    s.foot = Some(foot);
+    change
+}
+
+fn foot_flow_on(s: &mut RiderState, foot: &mut FootState, w: &World, finished: bool, stick: Vec2, dt: f32) -> Foot {
+    let pressed = foot.pressed_board();
     let mut change = Foot::Board;
-    s.foot.has_axes = w.survival.slots[crate::character::SLOT_ICE_AXE];
-    if s.foot.flying.is_some() {
+    foot.has_axes = w.survival.slots[crate::character::SLOT_ICE_AXE];
+    if foot.flying.is_some() {
         if finished || !s.death.is_alive() {
-            s.foot.flying = None;
-        } else if flight_ends(s, w) {
-            fold_up(s, w);
+            foot.flying = None;
+        } else if flight_ends(s, foot, w) {
+            fold_up(s, foot, w);
         }
-    } else if let Some(walk) = s.foot.walk.filter(|_| !pressed && !finished && s.death.is_alive()) {
-        if s.foot.pad.gear && s.wingsuit.enabled && s.wingsuit.can_use() && walk.can_fly(&w.collision) {
-            take_off(s);
+    } else if let Some(walk) = foot.walk.filter(|_| !pressed && !finished && s.death.is_alive()) {
+        if foot.pad.gear && s.wingsuit.enabled && s.wingsuit.can_use() && walk.can_fly(&w.collision) {
+            take_off(s, foot);
             change = Foot::Mounted;
         }
-    } else if s.foot.walk.is_some() {
+    } else if foot.walk.is_some() {
         if pressed || finished || !s.death.is_alive() {
-            step_on(s);
+            step_on(s, foot);
             change = Foot::Mounted;
         }
     } else if pressed && can_step_off(s, finished) {
-        step_off(s, w);
+        step_off(s, foot, w);
     }
-    if s.foot.launch.is_some() {
-        push(s, stick, dt / TICKS_PER_SECOND);
+    if foot.launch.is_some() {
+        push(s, foot, stick, dt / TICKS_PER_SECOND);
     }
     let snow = s.weights[SNOW_COVERAGE] * s.surface.snow_depth;
-    s.foot.step(&w.collision, snow, dt / TICKS_PER_SECOND);
-    s.foot.prev = s.foot.pad;
+    foot.step(&w.collision, snow, dt / TICKS_PER_SECOND);
+    foot.prev = foot.pad;
     let by = dt / TICKS_PER_SECOND / UNFOLD_TIME;
-    s.foot.flight = (s.foot.flight + if s.foot.flying.is_some() { by } else { -by }).clamp(0.0, 1.0);
-    if let Some(f) = s.foot.flying.as_mut() {
+    foot.flight = (foot.flight + if foot.flying.is_some() { by } else { -by }).clamp(0.0, 1.0);
+    if let Some(f) = foot.flying.as_mut() {
         f.since += dt / TICKS_PER_SECOND;
     }
-    let ground = s.foot.walk.as_ref().or(s.foot.left.as_ref()).map_or(Ground::Snow, |w| w.ground);
-    for k in 0..s.foot.sounds.len() {
-        if !matches!(s.foot.sounds[k], Sound::Throw | Sound::Burst | Sound::Hit) {
-            s.audio_tags.push(heard(s.foot.sounds[k], ground));
+    let ground = foot.walk.as_ref().or(foot.left.as_ref()).map_or(Ground::Snow, |w| w.ground);
+    for &sound in &foot.sounds {
+        if !matches!(sound, Sound::Throw | Sound::Burst | Sound::Hit) {
+            s.audio_tags.push(heard(sound, ground));
         }
     }
-    if s.foot.walk.is_some() { Foot::Walking } else { change }
+    if foot.walk.is_some() { Foot::Walking } else { change }
 }
 
 fn publish(s: &mut RiderState, walk: &Walk) {
@@ -210,7 +220,7 @@ fn publish(s: &mut RiderState, walk: &Walk) {
 }
 
 pub(super) fn on_foot_step(s: &mut RiderState, start: &StepStart, dt: f32, x: &mut StepContext) {
-    let Some(walk) = s.foot.walk else { return };
+    let Some(walk) = s.foot.as_ref().and_then(|f| f.walk) else { return };
     publish(s, &walk);
     let feedback = s.graph;
     if let Some(g) = x.graph.as_deref_mut() {
@@ -225,5 +235,15 @@ pub(super) fn on_foot_step(s: &mut RiderState, start: &StepStart, dt: f32, x: &m
         g.take_queued_queries();
         publish(s, &walk);
         s.graph = feedback;
+    }
+}
+
+impl RiderState {
+    pub fn walking(&self) -> bool {
+        self.foot.as_ref().is_some_and(|f| f.walk.is_some())
+    }
+
+    pub fn flying_off_foot(&self) -> bool {
+        self.foot.as_ref().is_some_and(|f| f.flying.is_some())
     }
 }

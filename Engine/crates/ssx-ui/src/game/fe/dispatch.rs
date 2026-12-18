@@ -67,6 +67,7 @@ impl FrontEnd {
             "avahub" => ava::hub::deactivate(self),
             "avamaps" => ava::maps::deactivate(self),
             "avamodmenu" => ava::mods::deactivate(self, env),
+            ava::hud_layout::PROVIDER => ava::hud_layout::deactivate(self),
             #[cfg(feature = "net")]
             "avaserverbrowser" => ava::browser::deactivate(self),
             #[cfg(feature = "net")]
@@ -104,6 +105,7 @@ impl FrontEnd {
             "avaoptions" => ava::options::action(self, env, action, param),
             "avamaps" => ava::maps::action(self, env, action, param),
             "avamodmenu" => ava::mods::action(self, env, action, param),
+            ava::hud_layout::PROVIDER => ava::hud_layout::action(self, env, action, param),
             "avamodspause" => pause::mods(self, env, action),
             "avaphotopause" => ava::photo::action(self, env, action),
             #[cfg(feature = "net")]

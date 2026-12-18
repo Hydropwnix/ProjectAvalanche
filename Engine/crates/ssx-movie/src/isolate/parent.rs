@@ -6,6 +6,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ssx_core::layout::Layout;
+
 use super::{MAGIC, MAX_THREADS, PROGRAM, read_exact, u32le};
 use crate::av1::{self, Expect};
 use crate::check::bounded_text;
@@ -21,9 +23,8 @@ pub fn program() -> Result<PathBuf, String> {
 }
 
 pub fn find_program(name: &str) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
-    let dir = exe.parent().ok_or_else(|| format!("this program's folder ({})", exe.display()))?;
-    beside(dir, name)
+    let layout = Layout::this().as_ref().map_err(|e| format!("this program's path: {e}"))?;
+    beside(layout.files(), name)
 }
 
 fn beside(dir: &Path, name: &str) -> Result<PathBuf, String> {
@@ -37,7 +38,7 @@ fn beside(dir: &Path, name: &str) -> Result<PathBuf, String> {
     {
         return Ok(there);
     }
-    Err(format!("the movie decoder's program {name} is not beside this program (in {})", dir.display()))
+    Err(format!("the movie decoder's program {name} is missing (looked for in {})", dir.display()))
 }
 
 #[derive(Debug)]
@@ -294,7 +295,7 @@ mod tests {
         let (examples, other) = (root.join("examples"), root.join("deps"));
         std::fs::create_dir_all(&examples).unwrap();
         std::fs::create_dir_all(&other).unwrap();
-        assert!(beside(&examples, "decoder").unwrap_err().contains("is not beside this program"));
+        assert!(beside(&examples, "decoder").unwrap_err().contains("decoder is missing"));
         std::fs::write(root.join("decoder"), b"x").unwrap();
         assert_eq!(beside(&examples, "decoder").unwrap(), root.join("decoder"));
         assert_eq!(beside(&root, "decoder").unwrap(), root.join("decoder"));

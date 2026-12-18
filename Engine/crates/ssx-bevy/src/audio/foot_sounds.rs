@@ -1,13 +1,19 @@
-// PORT(choice): footsteps, landings, the skid and snowballs on foot are made from noise here; the disc has no sounds for a
-// rider off the board.
-use bevy::math::Vec3;
+// PORT(choice): the disc has no sound of a rider off the board, so these are made here (the contributor's synthesis:
+// 11 movements × 8 grounds × 4 takes and the whoosh); heard with the board centre's 3-D rules (`SCRIPT_EMITTER`:
+// attribdb.vlt 0x137F962D, no Doppler) on buses that copy `Board_Center_BUS`, so the in-game sound volume and the
+// launcher's sound trim apply as to the board. The contributor's version played them on the menus' bus (the menu /
+// HUD volume) with a pan and a Doppler of its own.
+
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::{Arc, OnceLock};
 
-use ssx_assets::sfx::SfxEngine;
+use ssx_assets::sfx::{SCRIPT_EMITTER, SfxEngine};
+use ssx_assets::sfx_dsp::sound3d::Emitter;
+use ssx_assets::sfx_game::SurfaceWeights;
+use ssx_assets::sfx_mixer::Mixer;
 use ssx_assets::sfx_override::Samples48;
-use ssx_physics::foot::{Snowball, Struck};
+use ssx_physics::foot::{MAX_BALLS, Snowball, Struck};
 
 const RATE: f32 = 48_000.0;
 const TAKES: usize = 4;
@@ -15,6 +21,18 @@ const MAX_VOICES: usize = 20;
 const VOICE: &str = "FE_Button_SFX_Voice";
 const AXE_STRIKE: i32 = 700;
 const LOUDNESS: f32 = 0.17;
+
+pub const FOOT_BUSES: [&str; 1 + MAX_BALLS] = [
+    "OnFoot_Feet_BUS",
+    "OnFoot_Ball_0_BUS",
+    "OnFoot_Ball_1_BUS",
+    "OnFoot_Ball_2_BUS",
+    "OnFoot_Ball_3_BUS",
+    "OnFoot_Ball_4_BUS",
+    "OnFoot_Ball_5_BUS",
+    "OnFoot_Ball_6_BUS",
+    "OnFoot_Ball_7_BUS",
+];
 
 #[derive(Clone, Copy)]
 struct Press(f32, f32, f32, f32);
@@ -28,7 +46,7 @@ struct Move {
     gain: f32,
 }
 
-const MOVES: [Move; 12] = [
+const MOVES: [Move; 11] = [
     Move {
         tag: "OnFoot_Step",
         presses: &[Press(0.0, 0.75, 0.07, 0.006), Press(0.10, 0.6, 0.12, 0.030)],
@@ -60,14 +78,6 @@ const MOVES: [Move; 12] = [
         ring: 0.35,
         weight: 0.1,
         gain: 0.60,
-    },
-    Move {
-        tag: "OnFoot_Axe",
-        presses: &[Press(0.0, 1.0, 0.035, 0.002), Press(0.05, 0.35, 0.09, 0.012)],
-        brush: 0.25,
-        ring: 1.6,
-        weight: 0.35,
-        gain: 1.15,
     },
     Move {
         tag: "OnFoot_Jump",
@@ -396,55 +406,20 @@ fn set((_, made, m, s): &(f32, OnceLock<Vec<Arc<Samples48>>>, usize, usize)) -> 
 pub fn warm() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = std::thread::Builder::new().name("foot-sounds".into()).spawn(|| {
+        let made = std::thread::Builder::new().name("foot-sounds".into()).spawn(|| {
             whoosh();
             for of in takes().values() {
                 set(of);
             }
         });
+        if let Err(e) = made {
+            ssx_core::eprintln!("sfx: the sounds on foot are made at their first use (no thread: {e})");
+        }
     });
 }
 
-pub fn play(engine: &mut SfxEngine, tag: &str, turn: &mut u32) -> bool {
-    if !tag.starts_with("OnFoot_") {
-        return false;
-    }
-    let class = match tag.strip_prefix("OnFoot_Axe_") {
-        Some("Crust") => Some(1),
-        Some("Snow" | "Wet" | "Powder") => Some(2),
-        Some("Ice") => Some(3),
-        Some("Rock") => Some(4),
-        _ => None,
-    };
-    if let Some(class) = class
-        && let Some(h) = engine.call("SFX_Ice_Axe_Impact", &[AXE_STRIKE, class])
-    {
-        engine.stop(h);
-        return true;
-    }
-    if !takes().contains_key(tag) {
-        return false;
-    }
-    start(engine, tag, turn, false);
-    true
-}
-
-fn start(engine: &mut SfxEngine, tag: &str, turn: &mut u32, placed: bool) -> Option<u32> {
-    let of = takes().get(tag)?;
-    if engine.mixer.released_voices() >= MAX_VOICES {
-        return None;
-    }
-    let (patch, voice) = engine.mixer.voice_table().values().find(|(_, v)| v == VOICE).cloned()?;
-    *turn = turn.wrapping_add(1);
-    let pitch = 0.94 + 0.03 * ((*turn * 7) % 5) as f32;
-    let gain = of.0 * (0.88 + 0.06 * ((*turn * 5) % 7) as f32 / 1.5);
-    let set = set(of);
-    let take = set[*turn as usize % set.len()].clone();
-    let take = if placed { both_sides(&take) } else { take };
-    let h = engine.mixer.start_package(&patch, &voice, take, pitch, gain, tag.to_string())?;
-    engine.mixer.release_when_ended(h);
-    Some(h)
-}
+const WHOOSH_TIME: f32 = 2.4;
+const WHOOSH_GAIN: f32 = 1.5;
 
 fn whoosh() -> &'static Arc<Samples48> {
     static MADE: OnceLock<Arc<Samples48>> = OnceLock::new();
@@ -469,124 +444,236 @@ fn whoosh() -> &'static Arc<Samples48> {
             .collect();
         let peak = out.iter().fold(1e-6f32, |m, x| m.max(x.abs()));
         out.iter_mut().for_each(|x| *x = (*x / peak * 1.3).tanh() * 0.8);
-        both_sides(&Samples48 { file: "OnFoot_Throw".into(), channels: 1, samples: out })
+        Arc::new(Samples48 { file: "OnFoot_Throw".into(), channels: 1, samples: out })
     })
 }
 
-const WHOOSH_TIME: f32 = 2.4;
-const WHOOSH_GAIN: f32 = 1.5;
-const SOUND_SPEED: f32 = 343.0;
+#[derive(Clone, Copy, Debug)]
+pub struct FootFrame {
+    pub feet: [f32; 3],
+    pub balls: [Option<Snowball>; MAX_BALLS],
+    pub rewinding: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BallSound {
+    number: u32,
+    whoosh: Option<u32>,
+    burst: bool,
+}
 
 #[derive(Default)]
-pub struct Snowballs {
-    flying: Vec<(u32, u32)>,
-    thrown: u32,
-    burst: Vec<u32>,
+pub struct FootSounds {
+    turn: u32,
+    buses: Option<bool>,
+    balls: [Option<BallSound>; MAX_BALLS],
+    placed: [Option<[f32; 3]>; MAX_BALLS],
+    fading: Vec<u32>,
+    paused: bool,
 }
 
-fn both_sides(s: &Samples48) -> Arc<Samples48> {
-    let samples = s.samples.iter().flat_map(|x| [*x, *x]).collect();
-    Arc::new(Samples48 { file: s.file.clone(), channels: 2, samples })
+const BURST_HEARD: f32 = 0.2;
+const WHOOSH_FADE: f32 = 0.04;
+
+trait Voices {
+    fn voice(&self) -> Option<(String, String)>;
+    fn start(
+        &mut self,
+        at: &(String, String),
+        sample: Arc<Samples48>,
+        pitch: f32,
+        gain: f32,
+        label: &str,
+    ) -> Option<u32>;
+    fn route(&mut self, h: u32, bus: &str) -> bool;
+    fn hand_over(&mut self, h: u32);
+    fn handed_over(&self) -> usize;
+    fn remaining(&mut self, h: u32) -> Option<f32>;
+    fn fade(&mut self, h: u32, secs: f32);
+    fn pause(&mut self, h: u32, paused: bool);
 }
 
-fn heard_at(camera: ([f32; 3], [f32; 3]), at: Vec3) -> ([f32; 2], f32) {
-    let (eye, look) = (Vec3::from_array(camera.0), Vec3::from_array(camera.1));
-    let d = at - eye;
-    let right = look.cross(Vec3::Y).normalize_or(Vec3::X);
-    let aside = 0.8 * d.dot(right) / d.length().max(1.0);
-    ([(1.0 - aside).sqrt(), (1.0 + aside).sqrt()], d.length())
+impl Voices for Mixer {
+    fn voice(&self) -> Option<(String, String)> {
+        self.voice_table().values().find(|(_, v)| v == VOICE).cloned()
+    }
+    fn start(
+        &mut self,
+        at: &(String, String),
+        sample: Arc<Samples48>,
+        pitch: f32,
+        gain: f32,
+        label: &str,
+    ) -> Option<u32> {
+        self.start_package(&at.0, &at.1, sample, pitch, gain, label.to_string())
+    }
+    fn route(&mut self, h: u32, bus: &str) -> bool {
+        self.route_pcm(h, bus)
+    }
+    fn hand_over(&mut self, h: u32) {
+        self.release_when_ended(h);
+    }
+    fn handed_over(&self) -> usize {
+        self.released_voices()
+    }
+    fn remaining(&mut self, h: u32) -> Option<f32> {
+        self.pcm_remaining(h)
+    }
+    fn fade(&mut self, h: u32, secs: f32) {
+        self.fade_pcm(h, secs);
+    }
+    fn pause(&mut self, h: u32, paused: bool) {
+        self.pause_pcm(h, paused);
+    }
 }
 
-impl Snowballs {
+impl FootSounds {
+    pub fn play(&mut self, engine: &mut SfxEngine, tag: &str, weights: &SurfaceWeights) -> bool {
+        if tag.starts_with("OnFoot_Axe") {
+            let class = ssx_assets::sfx_game::SurfaceSummary::new(weights).class(0, &engine.tuning).clamp(1, 4);
+            if let Some(h) = engine.call("SFX_Ice_Axe_Impact", &[AXE_STRIKE, class]) {
+                engine.stop(h);
+            }
+            return true;
+        }
+        if !tag.starts_with("OnFoot_") || !takes().contains_key(tag) {
+            return false;
+        }
+        if self.buses == Some(true) {
+            self.start(&mut engine.mixer, tag, 0);
+        }
+        true
+    }
+
+    fn start(&mut self, v: &mut impl Voices, tag: &str, bus: usize) {
+        let Some(of) = takes().get(tag) else { return };
+        if v.handed_over() >= MAX_VOICES {
+            return;
+        }
+        let Some(at) = v.voice() else { return };
+        self.turn = self.turn.wrapping_add(1);
+        let pitch = 0.94 + 0.03 * (self.turn.wrapping_mul(7) % 5) as f32;
+        let gain = of.0 * (0.88 + 0.06 * (self.turn.wrapping_mul(5) % 7) as f32 / 1.5);
+        let takes = set(of);
+        let take = takes[self.turn as usize % takes.len()].clone();
+        let Some(h) = v.start(&at, take, pitch, gain, tag) else { return };
+        v.route(h, FOOT_BUSES[bus]);
+        v.hand_over(h);
+    }
+
+    fn whoosh(v: &mut impl Voices, slot: usize) -> Option<u32> {
+        let at = v.voice()?;
+        let h = v.start(&at, whoosh().clone(), 1.0, WHOOSH_GAIN, "OnFoot_Throw")?;
+        v.route(h, FOOT_BUSES[1 + slot]);
+        Some(h)
+    }
+
+    fn fade(&mut self, v: &mut impl Voices, h: u32) {
+        v.fade(h, WHOOSH_FADE);
+        v.pause(h, false);
+        self.fading.push(h);
+    }
+
     pub fn frame(
         &mut self,
         engine: &mut SfxEngine,
-        balls: &[Snowball],
+        f: Option<&FootFrame>,
         camera: Option<([f32; 3], [f32; 3])>,
-        turn: &mut u32,
+        (paused, dt): (bool, f32),
     ) {
-        let Some(camera) = camera else { return };
-        let newest = balls.iter().map(|b| b.number).max().unwrap_or(self.thrown);
-        self.thrown = self.thrown.min(newest);
-        self.burst.retain(|n| balls.iter().any(|b| b.number == *n && b.burst.is_some()));
-        for b in balls {
-            if b.number > self.thrown && b.burst.is_none() {
-                self.start(engine, b.number);
+        let f = f.filter(|_| !paused && self.ready(engine));
+        self.voices(&mut engine.mixer, f, paused);
+        let Some(f) = f else { return };
+        let mut emitters = Vec::with_capacity(FOOT_BUSES.len());
+        emitters.push(emitter(FOOT_BUSES[0], f.feet));
+        for (k, ball) in f.balls.iter().enumerate() {
+            if let Some(b) = ball {
+                self.placed[k] = Some(b.position.to_array());
+            } else if self.placed[k].is_some() && engine.bus_senders(FOOT_BUSES[1 + k]) == 0 {
+                self.placed[k] = None;
             }
-            let (sides, far) = heard_at(camera, b.position);
-            if b.burst.is_some_and(|(_, t)| t < 0.2) && !self.burst.contains(&b.number) {
-                self.burst.push(b.number);
-                let tag = match b.on {
-                    Struck::Rider => "OnFoot_Hit_Snow".to_string(),
-                    Struck::Ground(g) => format!("OnFoot_Burst_{g:?}"),
-                    Struck::Nothing => "OnFoot_Burst_Snow".to_string(),
-                };
-                let loud = (14.0 / (10.0 + far)).clamp(0.30, 1.0);
-                if let Some(h) = start(engine, &tag, turn, true) {
-                    engine.mixer.place_pcm(h, sides.map(|s| s * loud), 1.0 - 0.10 * (1.0 - loud));
-                }
+            if let Some(at) = self.placed[k] {
+                emitters.push(emitter(FOOT_BUSES[1 + k], at));
             }
         }
-        self.thrown = self.thrown.max(newest);
-        let eye = Vec3::from_array(camera.0);
-        self.flying.retain(|&(number, voice)| {
-            if engine.mixer.pcm_left(voice).is_none() {
-                return false;
-            }
-            let Some(b) = balls.iter().find(|b| b.number == number && b.burst.is_none()) else {
-                engine.mixer.fade_pcm(voice, 0.04);
-                return false;
-            };
-            let (sides, far) = heard_at(camera, b.position);
-            let away = b.velocity.dot((b.position - eye).normalize_or_zero());
-            let pitch = SOUND_SPEED / (SOUND_SPEED + away);
-            engine.mixer.place_pcm(voice, sides.map(|s| s * (7.0 / (5.0 + far)).min(1.0)), pitch);
-            true
-        });
+        engine.sound3d_frame_scripts(camera, &emitters, dt);
     }
 
-    fn start(&mut self, engine: &mut SfxEngine, number: u32) {
-        let Some((patch, voice)) = engine.mixer.voice_table().values().find(|(_, v)| v == VOICE).cloned() else {
-            return;
-        };
-        let tag = "OnFoot_Throw".to_string();
-        let Some(h) = engine.mixer.start_package(&patch, &voice, whoosh().clone(), 1.0, WHOOSH_GAIN, tag) else {
-            return;
-        };
-        engine.mixer.release_when_ended(h);
-        self.flying.push((number, h));
+    fn ready(&mut self, engine: &mut SfxEngine) -> bool {
+        if self.buses.is_none() {
+            let made = engine.mixer.graph.add_bus_copies("Board_Center_BUS", &FOOT_BUSES);
+            self.buses = Some(made == FOOT_BUSES.len());
+            if made != FOOT_BUSES.len() {
+                ssx_core::eprintln!("sfx: no copies of Board_Center_BUS for the sounds on foot ({made}): none plays");
+            }
+        }
+        self.buses == Some(true)
     }
+
+    fn voices(&mut self, v: &mut impl Voices, f: Option<&FootFrame>, paused: bool) {
+        if !self.fading.is_empty() {
+            self.fading.retain(|&h| v.remaining(h).is_some());
+        }
+        if paused != self.paused {
+            self.paused = paused;
+            for h in self.balls.iter().flatten().filter_map(|b| b.whoosh) {
+                v.pause(h, paused);
+            }
+        }
+        let Some(f) = f else { return };
+        for (k, ball) in f.balls.iter().enumerate() {
+            let mut sound = self.balls[k];
+            if sound.is_some_and(|s| ball.is_none_or(|b| b.number != s.number))
+                && let Some(h) = sound.take().and_then(|s| s.whoosh)
+            {
+                self.fade(v, h);
+            }
+            if let Some(b) = ball {
+                let s = sound.get_or_insert_with(|| BallSound {
+                    number: b.number,
+                    whoosh: if b.burst.is_none() && !f.rewinding { Self::whoosh(v, k) } else { None },
+                    burst: b.burst.is_some(),
+                });
+                if let (Some((_, t)), false) = (b.burst, s.burst) {
+                    s.burst = true;
+                    if let Some(h) = s.whoosh.take() {
+                        self.fade(v, h);
+                    }
+                    if t < BURST_HEARD && !f.rewinding {
+                        let tag = match b.on {
+                            Struck::Rider => "OnFoot_Hit_Snow".to_string(),
+                            Struck::Ground(g) => format!("OnFoot_Burst_{g:?}"),
+                            Struck::Nothing => "OnFoot_Burst_Snow".to_string(),
+                        };
+                        self.start(v, &tag, 1 + k);
+                    }
+                }
+                if let Some(h) = s.whoosh
+                    && v.remaining(h).is_none()
+                {
+                    s.whoosh = None;
+                }
+            }
+            self.balls[k] = sound;
+        }
+    }
+
+    pub fn respawn(&mut self, engine: &mut SfxEngine) {
+        self.let_go(&mut engine.mixer);
+    }
+
+    fn let_go(&mut self, v: &mut impl Voices) {
+        for k in 0..MAX_BALLS {
+            if let Some(h) = self.balls[k].take().and_then(|b| b.whoosh) {
+                self.fade(v, h);
+            }
+        }
+    }
+}
+
+fn emitter(bus: &'static str, at: [f32; 3]) -> Emitter {
+    Emitter { bus, settings: SCRIPT_EMITTER, base: at, rotation: [0.0, 0.0, 0.0, 1.0], velocity: [0.0; 3] }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_sounds_are_short_heard_and_end_in_silence() {
-        assert_eq!(takes().len(), MOVES.len() * STUFFS.len());
-        for (tag, of) in takes() {
-            let set = set(of);
-            assert_eq!(set.len(), TAKES);
-            for s in set {
-                let peak = s.samples.iter().fold(0.0f32, |a, b| a.max(b.abs()));
-                assert!((0.25..=1.0).contains(&peak), "{tag}: {peak}");
-                assert!(s.samples.len() < 90_000 && s.samples.last().is_some_and(|x| x.abs() < 0.01), "{tag}");
-            }
-            assert_ne!(set[0].samples, set[1].samples, "{tag}");
-        }
-        assert!(takes().contains_key("OnFoot_Hit_Snow") && takes().contains_key("OnFoot_Burst_Snow"));
-    }
-
-    #[test]
-    fn a_snowball_is_heard_on_its_side() {
-        let camera = ([0.0, 2.0, 0.0], [0.0, 0.0, -1.0]);
-        let (ahead, far) = heard_at(camera, Vec3::new(0.0, 2.0, -20.0));
-        assert!((ahead[0] - ahead[1]).abs() < 1e-5 && (far - 20.0).abs() < 1e-4);
-        let (right, _) = heard_at(camera, Vec3::new(20.0, 2.0, -2.0));
-        assert!(right[1] > 2.5 * right[0] && right[0] > 0.2, "{right:?}");
-        let w = whoosh();
-        assert!(w.channels == 2 && w.samples.len() == 2 * (WHOOSH_TIME * RATE) as usize);
-        assert!(w.samples.last().is_some_and(|x| x.abs() < 0.01));
-    }
-}
+mod tests;

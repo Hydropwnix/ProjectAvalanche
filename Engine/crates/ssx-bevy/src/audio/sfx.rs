@@ -53,15 +53,14 @@ struct RideSide {
     verbose: bool,
     speech_log: bool,
     profile_t: f32,
-    foot_turn: u32,
-    snowballs: crate::audio::foot_sounds::Snowballs,
+    foot: crate::audio::foot_sounds::FootSounds,
 }
 
 struct AudioFrame {
     r: ssx_assets::sfx_game::RideAudio,
     paused: bool,
     events: Vec<String>,
-    balls: Vec<ssx_physics::foot::Snowball>,
+    foot: Option<crate::audio::foot_sounds::FootFrame>,
     geotags: usize,
     race_start: bool,
     speech: SpeechIn,
@@ -92,8 +91,7 @@ impl RideSide {
             verbose,
             speech_log: !std::env::var("SSX_SPEECH_LOG").is_ok_and(|v| v == "0"),
             profile_t: 0.0,
-            foot_turn: 0,
-            snowballs: Default::default(),
+            foot: Default::default(),
         }
     }
 
@@ -102,6 +100,7 @@ impl RideSide {
         self.env.shutdown(engine);
         self.avalanche.shutdown(engine);
         self.heli.shutdown(engine);
+        self.foot.respawn(engine);
         engine.kill_level_banks();
         self.speech.respawn(engine);
         self.finished = false;
@@ -125,14 +124,14 @@ impl RideSide {
         } else {
             self.rider.update(engine, &f.r);
             for tag in &f.events {
-                if !crate::audio::foot_sounds::play(engine, tag, &mut self.foot_turn) {
+                if f.foot.is_none() || !self.foot.play(engine, tag, &f.r.weights) {
                     engine.fire_event(tag, &[]);
                 }
             }
-            self.snowballs.frame(engine, &f.balls, f.camera, &mut self.foot_turn);
             self.env.update(engine, &f.r);
             self.avalanche.update(engine, &f.r.avalanche);
         }
+        self.foot.frame(engine, f.foot.as_ref(), f.camera, (f.paused, FRAME_DT));
         for m in f.generic.iter().flatten() {
             let (warn, line) = self.rider.generic.receive(engine, m, f.camera);
             if warn || self.verbose {
@@ -993,11 +992,16 @@ fn drive_sfx(
             game_vars: &frame_vars,
             weather,
         });
+        let foot = ride.state.foot.as_deref().map(|ft| crate::audio::foot_sounds::FootFrame {
+            feet: ft.walk.or(ft.left).map_or(ride.state.traj, |w| w.feet).to_array(),
+            balls: ft.balls,
+            rewinding: ride.rewinding,
+        });
         frames.push(AudioFrame {
             r,
             paused,
             events,
-            balls: ride.state.foot.balls.iter().flatten().copied().collect(),
+            foot,
             geotags: std::mem::take(&mut geotag_pickups),
             race_start: step.race_start,
             speech,
