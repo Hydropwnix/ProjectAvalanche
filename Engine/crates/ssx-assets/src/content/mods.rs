@@ -6,6 +6,7 @@ use ssx_content::limits::MAX_LIST;
 use ssx_content::manifest::line_col;
 use ssx_content::path::check_package_path;
 use ssx_content::{DependencyError, Kind, Layer, Manifest, PackageSource, Registry, Report, start_order};
+use ssx_files::newer::Syntax;
 
 pub const MODS_DIR: &str = "Mods";
 pub const ENABLED_FILE: &str = "mods.toml";
@@ -88,15 +89,14 @@ impl EnabledList {
             return Err(format!("{file}: over {MAX_ENABLED_BYTES} bytes"));
         }
         let text = std::str::from_utf8(bytes).map_err(|e| format!("{file}: not UTF-8: {e}"))?;
+        Syntax::Toml.check(bytes, i64::from(ENABLED_FORMAT)).map_err(|newer| format!("{file}: {newer}"))?;
         let parsed: EnabledFile = toml::from_str(text).map_err(|e| {
             let (line, col) = e.span().map_or((0, 0), |s| line_col(text, s.start));
             format!("{file}:{line}:{col}: {}", ssx_core::text::message(e.message()))
         })?;
         if parsed.format != ENABLED_FORMAT {
             let f = parsed.format;
-            return Err(format!(
-                "{file}: format {f}; this game reads format {ENABLED_FORMAT} (a newer launcher wrote it?)"
-            ));
+            return Err(format!("{file}: format {f}; this game reads format {ENABLED_FORMAT}"));
         }
         if parsed.mods.len() > MAX_LIST {
             return Err(format!("{file}: {} entries (at most {MAX_LIST})", parsed.mods.len()));
@@ -122,9 +122,10 @@ impl EnabledList {
     pub fn write(&self, app_dir: &Path) -> Result<(), String> {
         let text = self.to_toml();
         Self::parse(text.as_bytes(), ENABLED_FILE)?;
+        let path = app_dir.join(ENABLED_FILE);
+        Syntax::Toml.check_file(&path, i64::from(ENABLED_FORMAT)).map_err(|newer| newer.to_string())?;
         ssx_files::create_dir_all(app_dir).map_err(|e| e.to_string())?;
-        ssx_files::replace(&app_dir.join(ENABLED_FILE), text.as_bytes(), &ssx_files::Options::new())
-            .map_err(|e| e.to_string())
+        ssx_files::replace(&path, text.as_bytes(), &ssx_files::Options::new()).map_err(|e| e.to_string())
     }
 
     pub fn read(app_dir: &Path) -> Result<Option<Self>, String> {

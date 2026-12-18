@@ -1,5 +1,6 @@
+use std::path::Path;
 #[cfg(not(windows))]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[cfg(not(windows))]
 pub const DESKTOP_FILE: &str = "project-avalanche-link.desktop";
@@ -20,20 +21,29 @@ pub enum Status {
     Unavailable(String),
 }
 
-#[cfg(not(windows))]
 pub fn exec_quoted(path: &Path) -> String {
-    let mut out = String::from("\"");
+    let mut quoted = String::from("\"");
     for c in path.to_string_lossy().chars() {
         match c {
             '"' | '`' | '$' | '\\' => {
-                out.push('\\');
-                out.push(c);
+                quoted.push('\\');
+                quoted.push(c);
             }
-            '%' => out.push_str("%%"),
+            '%' => quoted.push_str("%%"),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    let mut out = String::with_capacity(quoted.len());
+    for c in quoted.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
             c => out.push(c),
         }
     }
-    out.push('"');
     out
 }
 
@@ -211,6 +221,10 @@ pub fn register() -> Result<String, String> {
     platform::register(&exe)
 }
 
+pub fn register_for(exe: &Path) -> Result<String, String> {
+    platform::register(exe)
+}
+
 pub fn unregister() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("the launcher's own path: {e}"))?;
     platform::unregister(&exe)
@@ -303,12 +317,12 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn the_exec_line_quotes_as_the_spec_asks() {
-        use std::path::Path;
         assert_eq!(
             exec_quoted(Path::new("/opt/Project Avalanche/project-avalanche")),
             "\"/opt/Project Avalanche/project-avalanche\""
         );
-        assert_eq!(exec_quoted(Path::new("/a\"b$c`d\\e%f")), "\"/a\\\"b\\$c\\`d\\\\e%%f\"");
+        assert_eq!(exec_quoted(Path::new("/a\"b$c`d\\e%f")), r#""/a\\"b\\$c\\`d\\\\e%%f""#);
+        assert_eq!(exec_quoted(Path::new("/a\nb\tc")), r#""/a\nb\tc""#);
         assert!(desktop_entry(Path::new("/x")).contains("Exec=\"/x\" --link %u\n"));
     }
 

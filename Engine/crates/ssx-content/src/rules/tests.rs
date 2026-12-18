@@ -76,6 +76,7 @@ fn each_switch_by_its_name() {
             unlimited_rewinds: true,
             rewind_history_s: 300,
             rewind_held_speed: HeldSpeed::new(2.5).unwrap(),
+            on_foot: true,
         }
     );
     let refused = [
@@ -92,6 +93,8 @@ fn each_switch_by_its_name() {
         ("rewinds.heldSpeed", RuleValue::Number(0.1), "a held rewind speed of 0.1 is outside 0.25 to 40"),
         ("rewinds.heldSpeed", RuleValue::Bool(true), "rewinds.heldSpeed takes a number from 0.25 to 40"),
         ("rewinds.unlimited", RuleValue::Number(1.0), "rewinds.unlimited takes true or false"),
+        ("rider.onFoot", RuleValue::Int(1), "rider.onFoot takes true or false"),
+        ("rider.onFoot", RuleValue::Number(f64::NAN), "rider.onFoot takes true or false"),
     ];
     for (name, value, why) in refused {
         assert_eq!(s.with(name, value).map_err(|e| e.to_string()), Err(why.to_string()), "{name}");

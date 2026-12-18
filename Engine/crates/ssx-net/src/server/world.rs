@@ -1,9 +1,12 @@
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use bevy_ecs::prelude::*;
 use lightyear::prelude::server::ClientOf;
 use lightyear::prelude::{LocalTimeline, MessageSender, RoomAllocator, Rooms};
+use ssx_gameplay::instance::props::PropShape;
 use ssx_gameplay::instance::{Placed, Progress, Unanswered};
+use ssx_net_proto::props::PropTransform;
 use ssx_net_proto::scene::{SceneField, SceneValue};
 use ssx_net_proto::{Answer, Followed, Ordered, Placement, ServerControl};
 
@@ -11,10 +14,11 @@ use super::guard::{KickReason, Kicked, Leaving, leave};
 use super::instance::{Following, Holds, InstanceSetup, Instances, PlacedIn, PlayerEntity, make};
 use super::relay::RiderLink;
 use super::scripts::ScriptLink;
+use super::time::{JITTER_MARGIN_TICKS, LinkTime};
 use super::validation::{Input, ValidationConfig, ValidationInbox};
 use super::{Lobby, ServerStats};
 use crate::protocol::{ControlChannel, Wire};
-use crate::roster::{InInstance, InstanceScene, PlayerState};
+use crate::roster::{InInstance, InstanceProps, InstanceScene, PlayerState};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneCommand {
@@ -31,8 +35,27 @@ pub enum WorldCommand {
     Create { id: u16, setup: InstanceSetup },
     Move { link: Entity, to: u16 },
     Scene { instance: u16, change: SceneCommand },
+    Prop { instance: u16, key: u64, change: PropCommand },
     Withdraw,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PropCommand {
+    Create { object: String, shape: Arc<PropShape>, transform: PropTransform },
+    Move { transform: PropTransform },
+    Remove,
+}
+
+// PORT(choice): 65 536 a package (two instances' worth, `ssx_gameplay::instance::props::MAX_INSTANCE_PROP_TRIANGLES`),
+// 262 144 together (eight instances' worth); the validation replays each instance's props for its riders' runs; the
+// console had no scripts.
+pub const MAX_PACKAGE_PROP_TRIANGLES: usize = 65_536;
+pub const MAX_PROP_TRIANGLES: usize = 262_144;
+// PORT(choice): 2 ticks more, at most 30 (1 s): the server applies the order in its frame and replicates it at that
+// frame's send, a client sets its collision before its next step; a client whose link is slower takes the prop in late
+// (its own collision, which the validation's horizon allows for); the console had no scripts.
+pub const PROP_LEAD_TICKS: f64 = 2.0;
+pub const MAX_PROP_LEAD_TICKS: u32 = 30;
 
 impl WorldCommand {
     pub fn name(&self) -> &'static str {
@@ -56,7 +79,19 @@ impl WorldCommand {
                 SceneField::Weather => "setWeather",
                 SceneField::PostFx => "setPostFx",
             },
+            Self::Prop { change, .. } => match change {
+                PropCommand::Create { .. } => "createProp",
+                PropCommand::Move { .. } => "moveProp",
+                PropCommand::Remove => "removeProp",
+            },
             Self::Withdraw => "the package's stop",
+        }
+    }
+
+    pub fn prop(&self) -> Option<u64> {
+        match self {
+            Self::Prop { key, .. } => Some(*key),
+            _ => None,
         }
     }
 }
@@ -79,6 +114,7 @@ pub struct WorldEvent {
     pub client: Option<u32>,
     pub instance: Option<u16>,
     pub settles: bool,
+    pub prop: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +162,7 @@ impl WorldLog {
             client: a.client,
             instance: a.instance,
             settles: a.reported,
+            prop: None,
         };
         self.push(event);
     }
@@ -221,6 +258,7 @@ struct Apply<'a, 'lw, 'ls, 'sw, 'ss, 'cw, 'cs> {
     moved: HashMap<Entity, u16>,
     now: u32,
     wall: std::time::Duration,
+    one_way: HashMap<u16, f64>,
 }
 
 pub(super) fn apply(
@@ -232,7 +270,7 @@ pub(super) fn apply(
         Option<ResMut<ValidationInbox>>,
         ResMut<Holds>,
     ),
-    (mut links, mut scenes): (Links, Scenes),
+    (mut links, mut scenes, times): (Links, Scenes, Query<(&PlacedIn, &LinkTime), Reachable>),
     (mut log, mut stats): (ResMut<WorldLog>, ResMut<ServerStats>),
     mut commands: Commands,
 ) {
@@ -241,9 +279,9 @@ pub(super) fn apply(
         for o in orders {
             stats.world_refused += 1;
             let (client, instance) = target(&links, &o.command);
-            let (call, settles) = (o.command.name(), o.command != WorldCommand::Withdraw);
+            let (call, settles, prop) = (o.command.name(), o.command != WorldCommand::Withdraw, o.command.prop());
             let text = "this server runs no instances".to_string();
-            log.push(WorldEvent { package: o.package, call, refused: true, text, client, instance, settles });
+            log.push(WorldEvent { package: o.package, call, refused: true, text, client, instance, settles, prop });
         }
         return;
     };
@@ -262,7 +300,12 @@ pub(super) fn apply(
         moved: HashMap::new(),
         now: timeline.tick().0,
         wall: time.elapsed(),
+        one_way: HashMap::new(),
     };
+    for (placed, t) in &times {
+        let w = a.one_way.entry(placed.0).or_insert(0.0);
+        *w = w.max(t.one_way_max());
+    }
     for o in orders {
         let call = o.command.name();
         let (client, instance) = target(a.links, &o.command);
@@ -271,6 +314,7 @@ pub(super) fn apply(
             WorldCommand::Place { .. } | WorldCommand::Character { .. } | WorldCommand::Move { .. }
         );
         let reported = o.command != WorldCommand::Withdraw;
+        let prop = o.command.prop();
         let (refused, text) = match a.order(&o.package, o.command) {
             Ok(t) => {
                 stats.world_applied += 1;
@@ -282,7 +326,7 @@ pub(super) fn apply(
             }
         };
         let settles = reported && (refused || !answered);
-        log.push(WorldEvent { package: o.package, call, refused, text, client, instance, settles });
+        log.push(WorldEvent { package: o.package, call, refused, text, client, instance, settles, prop });
     }
 }
 
@@ -292,7 +336,9 @@ fn target(links: &Links, command: &WorldCommand) -> (Option<u32>, Option<u16>) {
         WorldCommand::Place { link, instance, .. }
         | WorldCommand::Freeze { link, instance, .. }
         | WorldCommand::Character { link, instance, .. } => (client(link), Some(*instance)),
-        WorldCommand::Countdown { instance, .. } | WorldCommand::Scene { instance, .. } => (None, Some(*instance)),
+        WorldCommand::Countdown { instance, .. }
+        | WorldCommand::Scene { instance, .. }
+        | WorldCommand::Prop { instance, .. } => (None, Some(*instance)),
         WorldCommand::Create { id, .. } => (None, Some(*id)),
         WorldCommand::Move { link, to } => (client(link), Some(*to)),
         WorldCommand::Withdraw => (None, None),
@@ -318,6 +364,7 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
                 self.relocate(link, Some(to), (package, call)).map(|to| format!("moved to instance {to}"))
             }
             WorldCommand::Scene { instance, change } => self.scene(package, instance, change),
+            WorldCommand::Prop { instance, key, change } => self.prop(package, instance, key, change),
             WorldCommand::Withdraw => Ok(self.withdraw(package)),
         }
     }
@@ -527,8 +574,63 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         Ok(text)
     }
 
+    fn prop_at(&self, instance: u16) -> u32 {
+        let one_way = self.one_way.get(&instance).copied().unwrap_or(0.0);
+        let lead = (one_way + JITTER_MARGIN_TICKS + PROP_LEAD_TICKS).ceil();
+        let lead = if lead.is_finite() { (lead as u32).min(MAX_PROP_LEAD_TICKS) } else { MAX_PROP_LEAD_TICKS };
+        self.now.saturating_add(lead)
+    }
+
+    fn prop(&mut self, package: &str, instance: u16, key: u64, change: PropCommand) -> Result<String, String> {
+        let at = self.prop_at(instance);
+        if let PropCommand::Create { shape, .. } = &change {
+            let (mut mine, mut all) = (0usize, 0usize);
+            for (_, p, t) in self.instances.list.iter().flat_map(|s| s.instance.props().live_props()) {
+                all += t;
+                if p == package {
+                    mine += t;
+                }
+            }
+            let t = shape.triangles();
+            if mine + t > MAX_PACKAGE_PROP_TRIANGLES {
+                return Err(format!(
+                    "the package's props would be {} collision triangles (at most {MAX_PACKAGE_PROP_TRIANGLES})",
+                    mine + t
+                ));
+            }
+            if all + t > MAX_PROP_TRIANGLES {
+                return Err(format!(
+                    "the packages' props would be {} collision triangles (at most {MAX_PROP_TRIANGLES})",
+                    all + t
+                ));
+            }
+        }
+        let now = self.now;
+        let s = self.instances.by_id_mut(instance).ok_or_else(|| gone(instance))?;
+        let props = s.instance.props_mut();
+        match change {
+            PropCommand::Create { object, shape, transform } => {
+                let id = props.create(key, package, &object, shape, transform, (now, at)).map_err(|e| e.0)?;
+                Ok(format!("instance {instance}: prop {id} ({object}) placed from tick {at}"))
+            }
+            PropCommand::Move { transform } => {
+                props.moved(key, package, transform, (now, at)).map_err(|e| e.0)?;
+                Ok(format!("instance {instance}: prop moved from tick {at}"))
+            }
+            PropCommand::Remove => {
+                props.remove(key, package, at).map_err(|e| e.0)?;
+                Ok(format!("instance {instance}: prop removed from tick {at}"))
+            }
+        }
+    }
+
     fn withdraw(&mut self, package: &str) -> String {
         let mut scenes = 0;
+        let mut props = 0;
+        let ats: Vec<u32> = self.instances.list.iter().map(|s| self.prop_at(s.instance.id())).collect();
+        for (s, at) in self.instances.list.iter_mut().zip(ats) {
+            props += s.instance.props_mut().withdraw(package, at).len();
+        }
         for s in &mut self.instances.list {
             if s.instance.withdraw_scene(package) {
                 scenes += 1;
@@ -563,7 +665,7 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
             }
             if let Some(k) = self.instances.list.iter().position(|s| s.instance.id() == *id) {
                 let s = self.instances.list.remove(k);
-                for e in [Some(s.entity), s.standings, Some(s.scene)].into_iter().flatten() {
+                for e in [Some(s.entity), s.standings, Some(s.scene), Some(s.props)].into_iter().flatten() {
                     if let Ok(mut e) = self.commands.get_entity(e) {
                         e.despawn();
                     }
@@ -572,8 +674,8 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
             }
         }
         format!(
-            "its scene entries taken back in {scenes} instances, {} instances it made taken down ({sent_away} players \
-             sent away for want of room)",
+            "its scene entries taken back in {scenes} instances, {props} props removed, {} instances it made taken down \
+             ({sent_away} players sent away for want of room)",
             made.len()
         )
     }
@@ -581,4 +683,39 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
 
 fn gone(instance: u16) -> String {
     format!("instance {instance} is gone")
+}
+
+pub(super) fn props_tick(
+    (instances, timeline): (Option<ResMut<Instances>>, Res<LocalTimeline>),
+    (mut views, validation): (Query<&mut InstanceProps>, Option<ResMut<ValidationInbox>>),
+    mut stats: ResMut<ServerStats>,
+    mut seen: Local<HashMap<u16, u64>>,
+) {
+    let Some(mut instances) = instances else { return };
+    let now = timeline.tick().0;
+    let mut validation = validation;
+    for s in &mut instances.list {
+        let id = s.instance.id();
+        let props = s.instance.props_mut();
+        props.prune(now);
+        let Ok(mut entity) = views.get_mut(s.props) else { continue };
+        if !props.records().is_empty() || !entity.view.is_empty() {
+            match props.view(now) {
+                Ok(view) => {
+                    if entity.view != view {
+                        entity.view = view;
+                    }
+                }
+                Err(_) => stats.props_view_failed += 1,
+            }
+        }
+        let generation = props.generation();
+        if seen.get(&id) != Some(&generation) {
+            seen.insert(id, generation);
+            if let Some(v) = validation.as_deref_mut() {
+                v.0.push(Input::Props { instance: id, solids: props.solids().into() });
+            }
+        }
+    }
+    seen.retain(|id, _| instances.by_id(*id).is_some());
 }

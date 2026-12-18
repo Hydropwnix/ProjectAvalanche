@@ -206,12 +206,12 @@ pub fn back_from_equipment(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ssx_assets::career::{DropType, Event};
 
     use super::offers_free_ride;
 
-    fn event(event_type: i64, drop_type: DropType, cost: i64) -> Event {
+    pub(crate) fn event(event_type: i64, drop_type: DropType, cost: i64) -> Event {
         Event {
             key: 0,
             name: String::new(),

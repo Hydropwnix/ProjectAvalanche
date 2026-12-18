@@ -56,7 +56,7 @@ pub fn event_type(mode: &str) -> Option<i64> {
     ssx_content::map::Mode::parse(mode).map(|m| m.event_type() as i64)
 }
 
-pub fn ride(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) -> Result<(), String> {
+fn resolve(fe: &FrontEnd, id: &str, mode: Option<&str>) -> Result<(crate::game::fe::MapLaunch, i64), String> {
     let row = fe.ava.maps.rows.iter().find(|r| r.id == id).ok_or_else(|| format!("{id}: no such map is installed"))?;
     let info = row.entry.as_ref().map_err(Clone::clone)?;
     let m = match mode {
@@ -79,9 +79,27 @@ pub fn ride(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) ->
             fe.career.drop(e.drop).map(|d| d.track.clone()).ok_or_else(|| format!("{id}: {drop} has no track"))?
         }
     };
-    let map = crate::game::fe::MapLaunch { id: id.to_string(), title: info.title.clone(), track, mode: mode.clone() };
-    fe.note(format!("maps: ride {id} ({mode}: event type {event_type})"));
+    Ok((crate::game::fe::MapLaunch { id: id.to_string(), title: info.title.clone(), track, mode }, event_type))
+}
+
+pub fn ride(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) -> Result<(), String> {
+    let (map, event_type) = resolve(fe, id, mode)?;
+    fe.note(format!("maps: ride {id} ({}: event type {event_type})", map.mode));
     crate::game::fe::flow::launch_map(fe, env, map, event_type);
+    Ok(())
+}
+
+// PORT(choice): a map is ridden through the game's equipment screen, as a disc drop's Start goes (the drop screen's
+// select → the equipment screen 0x30, message 0x759464C1), so the player picks the rider and the gear a map is ridden
+// with; its back out returns to the Maps page. A map has no drop record, so the screen runs on drop 0: no forced rider,
+// no drop's gear to require or restrict, no fee, no survival score (shown as the game shows none, TXT_N_A) and no
+// low-survival popup. The console had no maps.
+pub fn choose(fe: &mut FrontEnd, env: &mut FeEnv, id: &str, mode: Option<&str>) -> Result<(), String> {
+    let (map, event_type) = resolve(fe, id, mode)?;
+    fe.note(format!("maps: {id} ({}: event type {event_type}) → the equipment screen", map.mode));
+    (fe.current_drop, fe.equipment.drop) = (0, 0);
+    fe.go_to_screen(env, crate::game::fe::screens::id::EQUIPMENT);
+    fe.equipment.map = Some((map, event_type));
     Ok(())
 }
 
@@ -157,7 +175,7 @@ pub struct Maps {
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.game_mode = -1;
-    fe.screen = crate::game::fe::screens::id::MAIN_MENU;
+    fe.set_screen(crate::game::fe::screens::id::MAIN_MENU);
     env.nav_events.push("backgroundcontainer_disable".into());
     env.values.set_str(0x32, env.loc.text("TXT_AVA_HUB_TITLE"));
     env.values.set_str(0x33, env.loc.text("TXT_AVA_MAPS_TITLE"));
@@ -234,7 +252,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             let mode =
                 row.and_then(|r| r.entry.as_ref().ok()).and_then(|i| i.modes.get(m.mode)).map(|x| x.choice.clone());
             if let Some(id) = row.map(|r| r.id.clone())
-                && let Err(why) = ride(fe, env, &id, mode.as_deref())
+                && let Err(why) = choose(fe, env, &id, mode.as_deref())
             {
                 refused(fe, &why);
             }
@@ -517,6 +535,128 @@ mod tests {
         let head = mode_head(&mut loc, &mode("p:gamemode/x", Some("A & <b>B</b>")), 2, 12, None);
         let title = crate::text::isolate::wrap("A ? ?b?B?/b?");
         assert!(head.starts_with(&format!("Mode 2 of 12: {title}<br>")), "{head}");
+    }
+
+    const DROP: u32 = 0x00C0_FFEE;
+    const MAP: &str = "author.pack:map/gully";
+
+    struct Screens {
+        fe: FrontEnd,
+        values: crate::game::values::UiValues,
+        loc: Localization,
+        nav: Vec<String>,
+    }
+
+    impl Screens {
+        fn new() -> Self {
+            let mut event = crate::game::fe::globe::event_record(0, ssx_assets::career::DropType::Explore, 0);
+            (event.key, event.name) = (DROP, "exp_alps_x".into());
+            let career = ssx_assets::career::CareerDb { events: vec![event], ..Default::default() };
+            let mut fe = FrontEnd::without_data(career);
+            let race = ModeInfo {
+                choice: "race".into(),
+                title: None,
+                event_type: 5,
+                targets: Vec::new(),
+                time_limit_ms: None,
+                refused: None,
+            };
+            let info = MapInfo { title: "The Gully".into(), modes: vec![race], base: None };
+            listed(&mut fe, vec![MapRow { id: MAP.into(), package: "author.pack".into(), entry: Ok(info) }], 0);
+            let loc = Localization::empty(crate::game::loc::Language::English);
+            Screens { fe, values: crate::game::values::UiValues::new(), loc, nav: Vec::new() }
+        }
+
+        fn call<R>(&mut self, f: impl FnOnce(&mut FrontEnd, &mut FeEnv) -> R) -> R {
+            let (values, loc, nav_events) = (&mut self.values, &mut self.loc, &mut self.nav);
+            f(&mut self.fe, &mut FeEnv { values, loc, nav_events, nav_idle: true })
+        }
+
+        fn choose(&mut self) {
+            self.call(activate);
+            self.call(|fe, env| action(fe, env, "A_AvaMapsRide", &ActionParam::default()));
+            assert_eq!(self.fe.screen, crate::game::fe::screens::id::EQUIPMENT);
+            assert_eq!(self.nav.last().map(String::as_str), Some("go_to_equipment"));
+            let map = self.fe.equipment.map.as_ref().expect("the visit is the map's");
+            assert_eq!((map.0.id.as_str(), map.0.mode.as_str(), map.1), (MAP, "race", 5));
+        }
+
+        fn select_drop(&mut self) {
+            self.call(|fe, env| fe.go_to_screen(env, crate::game::fe::screens::id::EXPLORE_DROP));
+            let g = &mut self.fe.globe;
+            (g.drop, g.provider_is_drop, g.provider_selectable, g.advance_free) = (DROP, true, true, true);
+            self.call(crate::game::fe::globe::advance);
+            assert_eq!(self.fe.screen, crate::game::fe::screens::id::EQUIPMENT);
+            assert_eq!(self.fe.equipment.drop, DROP);
+        }
+
+        fn start(&mut self) -> Option<String> {
+            self.fe.log.clear();
+            self.call(crate::game::fe::equipment::advance);
+            if self.fe.equipment.state != crate::game::fe::equipment::state::ADVANCE {
+                return None;
+            }
+            self.call(crate::game::fe::equipment::save_ended);
+            self.fe.log.iter().find_map(|l| l.split_once("] launch ")).map(|(_, l)| l.to_string())
+        }
+    }
+
+    #[test]
+    fn a_map_goes_through_the_equipment_screen() {
+        use crate::game::fe::screens::id;
+        let mut s = Screens::new();
+        s.choose();
+        s.call(|fe, env| fe.go_to_screen(env, id::EQUIPMENT_INVENTORY));
+        s.call(|fe, env| fe.go_to_screen(env, id::EQUIPMENT));
+        let launch = s.start().expect("no popup");
+        assert!(
+            launch.starts_with("The Gully (0x00000000)") && launch.contains("event type 5, game mode 2"),
+            "{launch}"
+        );
+        assert_eq!((s.fe.ava.maps.riding.as_deref(), s.fe.screen), (Some(MAP), id::LOADING));
+        assert_eq!(s.fe.equipment.map, None);
+        let mut s = Screens::new();
+        s.choose();
+        s.call(crate::game::fe::equipment::save_ended);
+        assert_eq!((s.nav.last().map(String::as_str), s.fe.screen), (Some(OPEN), id::MAIN_MENU));
+        assert_eq!((s.fe.equipment.map.is_none(), s.fe.ava.maps.riding.is_none()), (true, true));
+    }
+
+    #[test]
+    fn a_map_not_launched_is_not_the_next_drops() {
+        use crate::game::fe::{boot, flow, menu, screens::id};
+        type Way = fn(&mut FrontEnd, &mut FeEnv);
+        let ways: &[(&str, Way)] = &[
+            ("the Project Avalanche menu", crate::game::fe::ava::hub::activate),
+            ("the Maps page", activate),
+            ("the main menu", menu::activate),
+            ("the boot", boot::activate),
+            ("a session's launch", |fe, env| flow::launch_session(fe, env, DROP)),
+            ("a session's map", |fe, env| {
+                let map =
+                    crate::game::fe::MapLaunch { id: "a.b:map/c".into(), title: "C".into(), ..Default::default() };
+                flow::launch_map(fe, env, map, 8);
+            }),
+            ("the quit's way", |fe, env| fe.go_to_screen(env, id::EXPLORE_DROP)),
+            ("a package's screen", |fe, env| fe.go_to_screen_by(env, id::QUICKTRACK, "go_to_mine")),
+            ("the screen opened again", |fe, env| fe.go_to_screen(env, id::EQUIPMENT)),
+        ];
+        for (name, way) in ways {
+            let mut s = Screens::new();
+            s.choose();
+            s.call(*way);
+            assert_eq!(s.fe.equipment.map, None, "{name}");
+            s.select_drop();
+            assert_eq!(
+                (s.start(), s.nav.last().map(String::as_str)),
+                (None, Some("go_to_low_survive_popup")),
+                "{name}"
+            );
+            s.fe.equipment.score = 100;
+            let launch = s.start().expect("the launch");
+            assert!(launch.starts_with("exp_alps_x (0x00c0ffee)"), "{name}: {launch}");
+            assert_eq!(s.fe.ava.maps.riding, None, "{name}");
+        }
     }
 
     #[test]

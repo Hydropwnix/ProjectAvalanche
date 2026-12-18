@@ -79,6 +79,7 @@ pub enum RideEvent {
 pub struct KeyEvent {
     pub key: &'static str,
     pub down: bool,
+    pub released: u32,
 }
 
 // PORT(choice): at most 64 presses and releases of the packages' actions wait for the host's next frame (the oldest
@@ -92,6 +93,7 @@ pub struct ActionEvent {
     pub action: String,
     pub down: bool,
     pub engages: bool,
+    pub released: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -166,6 +168,7 @@ pub struct GameFrame {
 pub struct MenuKeysFrame {
     pub riding: bool,
     pub open: bool,
+    pub ride: bool,
     pub released: u32,
 }
 
@@ -258,7 +261,7 @@ pub struct Orders {
     pub look: look::LookOrders,
     pub screen_ui: screen::ScreenOrders,
     pub hide_song_card: bool,
-    pub game_menu_music_off: bool,
+    pub menu_music_off: bool,
     pub menu_keys: Option<u32>,
     pub placed: Option<Arc<place::PlaceSync>>,
 }

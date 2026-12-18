@@ -7,6 +7,14 @@ pub trait MusicSource: Send {
         out.fill(0.0);
     }
 
+    fn render_script(&mut self, out: &mut [f32]) {
+        out.fill(0.0);
+    }
+
+    fn script_part(&self) -> bool {
+        false
+    }
+
     fn finished(&self) -> bool {
         false
     }
@@ -64,6 +72,8 @@ impl OutputMix {
             sfx.set_trims(self.sfx_volume, self.music_volume);
             sfx.script_song = self.music.as_ref().is_some_and(|m| m.script_song());
             sfx.mixer.set_music(self.music.is_some() || self.music_tail.is_some());
+            let script = [&self.music, &self.music_tail].into_iter().flatten().any(|m| m.script_part());
+            sfx.mixer.set_script_music(script);
             sfx.mixer.sources.music = self.music.take();
             sfx.mixer.sources.music_tail = self.music_tail.take();
             sfx.mixer.sources.music_rate = self.music_rate;
@@ -89,7 +99,14 @@ impl OutputMix {
         for (m, (musicbox, pathfinder)) in [(&mut self.music, (r0, r2)), (&mut self.music_tail, (r1, r3))] {
             let Some(m) = m.as_mut() else { continue };
             scratch.resize(out.len(), 0.0);
-            musicbox.render(scratch, &mut |b| m.render(b));
+            musicbox.render(scratch, &mut |b| {
+                m.render(b);
+                if m.script_part() {
+                    let mut script = vec![0.0; b.len()];
+                    m.render_script(&mut script);
+                    b.iter_mut().zip(&script).for_each(|(o, x)| *o += x);
+                }
+            });
             for (o, x) in out.iter_mut().zip(scratch.iter()) {
                 *o += x * volume;
             }

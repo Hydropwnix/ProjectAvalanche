@@ -3,7 +3,10 @@ use bevy::camera::{Hdr, RenderTarget};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::image::Image;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureUsages};
+use bevy::render::render_resource::{
+    Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
+};
+use bevy::render::renderer::RenderDevice;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::{PrimaryWindow, WindowRef};
 use ssx_assets::port_options::ResolutionScale;
@@ -18,16 +21,84 @@ pub struct SceneScale {
     pub scale: ResolutionScale,
     image: Option<(Handle<Image>, UVec2)>,
     logged: Option<(ResolutionScale, UVec2)>,
+    tried: (UVec2, u32, [Option<bool>; 2]),
 }
 
 impl SceneScale {
     pub fn new(scale: ResolutionScale) -> SceneScale {
-        SceneScale { scale, image: None, logged: None }
+        SceneScale { scale, image: None, logged: None, tried: (UVec2::ZERO, 0, [None; 2]) }
     }
 }
 
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SupersamplingHolds(pub [bool; 2]);
+
 pub(super) fn register(app: &mut App, scale: ResolutionScale) {
-    app.insert_resource(SceneScale::new(scale)).add_systems(Update, follow.after(super::render_scale::Retarget));
+    app.insert_resource(SceneScale::new(scale))
+        .insert_resource(SupersamplingHolds([true; 2]))
+        .add_systems(Update, follow.after(super::render_scale::Retarget));
+}
+
+// PORT(choice): a supersampling step is drawn only when the card holds it: no side of the scene longer than the
+// device's `max_texture_dimension_2d` (the adapter's own limit, which Bevy creates the device with), and its targets
+// allocated once beforehand inside an out-of-memory error scope (TARGET_BYTES_PER_PIXEL bytes a scene pixel as textures
+// of the scene's size, freed at once; tried again when the screen's size or that largest side changes), so a step too
+// large draws the scene at native and the Options say so instead of a validation error or a renderer stopped for
+// memory. The 64 bytes: wgpu's allocator report (`SSX_GPU_ALLOC_LOG=1`, Vulkan on Intel Arc, SMAA Ultra, 200 % of 1920
+// × 1080, a 3840 × 2160 scene) lists 430.5 MiB of scene-sized targets (the two Rgba16Float main textures 8 bytes a
+// pixel each; the depth, the prepass depth and the mid-ground depth about 4.1 each; the post frame, its anti-aliased
+// copy, SMAA's weights, the particles' full depth and the scaled scene's image 4 each; SMAA's edges 2; the particles'
+// three half-size targets 1 each), 54.4 bytes a pixel, plus SMAA's Stencil8 (not among the listed allocations: 1 to 4)
+// and the TOPOGRID's Rgb10a2Unorm normal prepass while the goggles' grid is on (4): at most 62.4. The console rendered
+// at 1280 × 720 with no supersampling.
+const TARGET_BYTES_PER_PIXEL: u64 = 64;
+
+fn memory_holds(device: &RenderDevice, size: UVec2) -> Result<(), String> {
+    let descriptor = TextureDescriptor {
+        label: Some("ssx_supersample_memory_check"),
+        size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    };
+    let scope = device.wgpu_device().push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let textures: Vec<_> =
+        (0..TARGET_BYTES_PER_PIXEL.div_ceil(8)).map(|_| device.create_texture(&descriptor)).collect();
+    drop(textures.iter().map(|t| t.create_view(&TextureViewDescriptor::default())).collect::<Vec<_>>());
+    let error = bevy::tasks::block_on(scope.pop());
+    for t in &textures {
+        t.destroy();
+    }
+    error.map_or(Ok(()), |e| Err(e.to_string()))
+}
+
+fn holds(state: &mut SceneScale, device: Option<&RenderDevice>, screen: UVec2, drawn: bool) -> [bool; 2] {
+    let Some(device) = device else { return [true; 2] };
+    let max_side = device.limits().max_texture_dimension_2d;
+    if (state.tried.0, state.tried.1) != (screen, max_side) {
+        state.tried = (screen, max_side, [None; 2]);
+    }
+    let steps = [ResolutionScale::Supersampling200, ResolutionScale::Supersampling133];
+    let mut held = [true; 2];
+    for (i, step) in steps.into_iter().enumerate() {
+        if !step.fits((screen.x, screen.y), max_side) {
+            held[i] = false;
+            continue;
+        }
+        if drawn && state.scale == step && state.tried.2[i].is_none() {
+            let (w, h) = step.render_size((screen.x, screen.y));
+            let tried = memory_holds(device, UVec2::new(w, h));
+            if let Err(e) = &tried {
+                warn!("display: {step} at {w}x{h} does not fit the graphics card's memory ({e}): the scene at native");
+            }
+            state.tried.2[i] = Some(tried.is_ok());
+        }
+        held[i] = state.tried.2[i] != Some(false);
+    }
+    held
 }
 
 fn scene_image(size: UVec2) -> Image {
@@ -46,7 +117,7 @@ type SceneCameras<'w, 's> = Query<
     (
         Entity,
         &'static mut RenderTarget,
-        Has<ScaledScene>,
+        Option<&'static ScaledScene>,
         Has<IsDefaultUiCamera>,
         Has<ui::UiCamera>,
         Has<Hdr>,
@@ -72,17 +143,27 @@ fn follow(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
     mut scenes: SceneCameras,
-    uis: UiCameras,
+    (uis, device, mut held): (UiCameras, Option<Res<RenderDevice>>, ResMut<SupersamplingHolds>),
 ) {
     let Ok(window) = windows.single() else { return };
     let screen = if render.enabled { render.size } else { window.physical_size() };
     let ui_camera = uis.iter().next();
-    let Some((cam, mut target, was_scaled, scene_default_ui, scene_ui, hdr, msaa)) = scenes.iter_mut().next() else {
+    let Some((cam, mut target, scaled_scene, scene_default_ui, scene_ui, hdr, msaa)) = scenes.iter_mut().next() else {
+        held.set_if_neq(SupersamplingHolds(holds(&mut state, device.as_deref(), screen, false)));
         drop_image(&mut state, &mut images);
         return;
     };
+    let was_scaled = scaled_scene.is_some();
     let has_ui = scene_ui || ui_camera.is_some();
-    let scaled = state.scale.factor().is_some() && has_ui && screen.min_element() > 0;
+    let drawable = state.scale.factor().is_some() && has_ui && screen.min_element() > 0;
+    let now = holds(&mut state, device.as_deref(), screen, drawable);
+    held.set_if_neq(SupersamplingHolds(now));
+    let unheld = match state.scale {
+        ResolutionScale::Supersampling200 => !now[0],
+        ResolutionScale::Supersampling133 => !now[1],
+        _ => false,
+    };
+    let scaled = drawable && !unheld;
     if !scaled {
         if was_scaled {
             *target = if render.enabled {
@@ -91,7 +172,7 @@ fn follow(
                 RenderTarget::Window(WindowRef::Primary)
             };
             commands.entity(cam).remove::<ScaledScene>();
-            info!("display: the 3-D scene at the screen's resolution ({}x{}), no upscaling", screen.x, screen.y);
+            info!("display: the 3-D scene at the screen's resolution ({}x{}), not scaled", screen.x, screen.y);
         }
         if let Some((ui_cam, _, ui_default)) = ui_camera {
             commands.entity(ui_cam).despawn();
@@ -119,8 +200,8 @@ fn follow(
     if target.as_image() != Some(&handle) {
         *target = RenderTarget::Image(handle.clone().into());
     }
-    if !was_scaled {
-        commands.entity(cam).insert(ScaledScene);
+    if scaled_scene.map(|s| s.screen) != Some(screen) {
+        commands.entity(cam).insert(ScaledScene { screen });
     }
     let fsr = FsrUpscale { input: handle, sharpness: RCAS_SHARPNESS_STOPS };
     match ui_camera {
@@ -156,8 +237,9 @@ fn follow(
     }
     if state.logged != Some((state.scale, size)) {
         state.logged = Some((state.scale, size));
+        let way = if state.scale.supersampled() { "a box filter" } else { "FSR 1" };
         info!(
-            "display: the 3-D scene at {}x{} ({}), FSR 1 to the screen's {}x{}",
+            "display: the 3-D scene at {}x{} ({}), {way} to the screen's {}x{}",
             size.x, size.y, state.scale, screen.x, screen.y
         );
     }

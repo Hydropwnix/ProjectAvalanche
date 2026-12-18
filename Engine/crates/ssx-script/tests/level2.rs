@@ -157,6 +157,7 @@ fn the_music_player_orders_caps_and_end() {
     let h = host();
     let src = "print(music.pause()) print(pcall(music.play, 'ava:music/none')) print(pcall(music.play, 'ssx:sound/hud/gate')) \
                print(music.play('ava:music/song', {from = 30, fade = 2})) print(music.seek(45)) print(music.setVolume(0.5)) \
+               print(music.setVolume(1.5)) print(pcall(music.setVolume, 1.6)) \
                for i = 1, 3 do music.play('ssx:music/licensed/145') end print(pcall(music.play, 'ava:music/song')) \
                addEventHandler('onClientSongEnd', root, function(id) print('end', id, music.getState()) end) \
                addEventHandler('onClientRender', root, function() local s = music.getState() \
@@ -167,8 +168,9 @@ fn the_music_player_orders_caps_and_end() {
     assert_eq!(lines[0], "false", "no song yet: nothing to pause");
     assert!(lines[1].starts_with("false") && lines[1].contains("no source provides it"), "{}", lines[1]);
     assert!(lines[2].starts_with("false") && lines[2].contains("not a music id"), "{}", lines[2]);
-    assert_eq!(lines[3..6], ["true", "true", "true"]);
-    assert!(lines[6].starts_with("false") && lines[6].contains("at most 4"), "{}", lines[6]);
+    assert_eq!(lines[3..7], ["true"; 4], "a volume of 1.5, past the licensed songs' level, too");
+    assert!(lines[7].starts_with("false") && lines[7].contains("a number in 0..1.5"), "past the bound: {}", lines[7]);
+    assert!(lines[8].starts_with("false") && lines[8].contains("at most 4"), "{}", lines[8]);
     let song = SongView {
         package: "dj".into(),
         id: id("ssx:music/licensed/145").into(),
@@ -182,7 +184,8 @@ fn the_music_player_orders_caps_and_end() {
     let play = MusicOrder::Play { package: "dj".into(), id: id("ava:music/song").into(), from: 30.0, fade: 2.0 };
     assert_eq!(r.orders.music_player[0], play);
     assert_eq!(r.orders.music_player[1], MusicOrder::Seek { package: "dj".into(), seconds: 45.0 });
-    assert_eq!(r.orders.music_player.len(), 6);
+    assert_eq!(r.orders.music_player[3], MusicOrder::Volume { package: "dj".into(), volume: 1.5 });
+    assert_eq!(r.orders.music_player.len(), 7);
     assert_eq!(out(&h, "dj"), ["ssx:music/licensed/145\t12.5\t240\ttrue\t0.5\tfalse"]);
     let ended = GameFrame {
         song_ended: Some(("dj".into(), id("ssx:music/licensed/145").into())),
@@ -330,19 +333,27 @@ fn a_package_hides_the_games_song_card_while_it_says_so_and_runs() {
 }
 
 #[test]
-fn a_package_holds_the_games_menu_music_silent_while_it_says_so_and_runs() {
+fn a_package_holds_the_menus_own_music_silent_while_it_says_so_and_runs() {
     let h = host();
-    let off = |t: u64| h.frame(at(t, shell("menu", None))).unwrap().orders.game_menu_music_off;
+    let off = |t: u64| h.frame(at(t, shell("menu", None))).unwrap().orders.menu_music_off;
     assert!(!off(1));
     h.start(package("player", 2, "print(music.setGameMenuMusic(false))")).unwrap();
     assert_eq!(out(&h, "player"), ["true"]);
     assert!(off(2));
+    assert!(off(3), "held with every frame, not once");
     h.start(package("other", 2, "music.setGameMenuMusic(true)")).unwrap();
-    assert!(off(3), "another package wanting it changes nothing");
+    assert!(off(4), "another package wanting it changes nothing");
+    h.start(package("second", 2, "music.setGameMenuMusic(false)")).unwrap();
     h.stop("player", "test");
-    assert!(!off(4), "back as the package stops");
+    assert!(off(5), "the other holder still holds it");
+    h.stop("second", "test");
+    assert!(!off(6), "back as the last holder stops");
     h.start(package("toggle", 2, "music.setGameMenuMusic(false) music.setGameMenuMusic(true)")).unwrap();
-    assert!(!off(5));
+    assert!(!off(7));
+    h.start(package("wrong", 2, "print(pcall(music.setGameMenuMusic, 0)) print(pcall(music.setGameMenuMusic))"))
+        .unwrap();
+    assert!(out(&h, "wrong").iter().all(|l| l.starts_with("false")), "a boolean and nothing else");
+    assert!(!off(8));
 }
 
 #[test]
@@ -394,8 +405,8 @@ fn a_level_2_text_carries_its_band_and_level_1_keeps_its_options() {
 fn keyed(t: u64, keys: &[(&'static str, bool)], open: bool, released: u32) -> GameFrame {
     use ssx_script::host::game::{KeyEvent, MenuKeysFrame};
     GameFrame {
-        keys: keys.iter().map(|&(key, down)| KeyEvent { key, down }).collect(),
-        menu_keys: MenuKeysFrame { riding: false, open, released },
+        keys: keys.iter().map(|&(key, down)| KeyEvent { key, down, released }).collect(),
+        menu_keys: MenuKeysFrame { riding: false, open, ride: false, released },
         ..at(t, shell("menu", None))
     }
 }
@@ -445,6 +456,45 @@ fn a_package_holds_the_menu_keys_only_in_answer_to_the_player() {
 }
 
 #[test]
+fn a_package_holds_the_keys_in_a_ride_and_a_servers_does_not() {
+    let menu = r#"
+        addEventHandler("onClientKey", root, function(key, down)
+            if down then print(key, captureMenuKeys(true)) end
+        end)
+    "#;
+    let in_ride = |t: u64, keys: &[(&'static str, bool)], riding: bool, released: u32| {
+        let mut f = keyed(t, keys, true, released);
+        (f.menu_keys.riding, f.menu_keys.ride) = (riding, true);
+        f
+    };
+    let h = host();
+    h.start(package("own", 2, menu)).unwrap();
+    let held = |h: &ScriptHost, f: GameFrame| h.frame(f).unwrap().orders.menu_keys;
+    assert_eq!(held(&h, in_ride(1, &[("up", true), ("k", true)], true, 1)), None);
+    assert_eq!(out(&h, "own"), [""; 0], "the ride's keys are the ride's");
+    assert_eq!(held(&h, in_ride(2, &[("f5", true)], true, 1)), Some(1));
+    assert_eq!(held(&h, in_ride(3, &[("up", true)], false, 1)), Some(1));
+    assert_eq!(out(&h, "own"), ["f5\ttrue\tnil", "up\ttrue\tnil"], "held: the ride's keys are the package's");
+    let mut late = keyed(4, &[("f5", true)], true, 1);
+    late.menu_keys.released = 2;
+    assert_eq!(held(&h, late), None);
+    assert!(out(&h, "own")[0].starts_with("f5\tfalse\tonly in answer to the player"));
+    assert_eq!(held(&h, keyed(5, &[("f5", true)], true, 2)), Some(2), "a press after it");
+
+    let dir = std::env::temp_dir().join(format!("ssx-script-level2-ride-keys-{}", std::process::id()));
+    let h = host();
+    h.start_server_resource(package("srv", 2, menu), &dir).unwrap();
+    for riding in [true, false] {
+        assert_eq!(held(&h, in_ride(1, &[("f5", true), ("f5", false)], riding, 0)), None);
+        let lines = out(&h, "srv");
+        assert_eq!(lines, ["f5\tfalse\ta server's resource does not take the keys in a ride or on its pause menu"]);
+    }
+    assert_eq!(held(&h, keyed(2, &[("f5", true)], true, 0)), Some(0), "the menus between two levels");
+    assert_eq!(held(&h, in_ride(3, &[], true, 1)), None, "the next ride: let go");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn level_2_keys_reach_level_2_packages_only() {
     use ssx_script::host::game::{KeyEvent, MenuKeysFrame};
     let h = host();
@@ -464,8 +514,8 @@ fn level_2_keys_reach_level_2_packages_only() {
         ["f5\ttrue", "up\ttrue", "mouse1\ttrue", "bind\tmouse1\tup", "mouse1\tfalse", "wheel_up\ttrue"]
     );
     let riding = |t: u64, keys: &[(&'static str, bool)]| GameFrame {
-        keys: keys.iter().map(|&(key, down)| KeyEvent { key, down }).collect(),
-        menu_keys: MenuKeysFrame { riding: true, open: false, released: 0 },
+        keys: keys.iter().map(|&(key, down)| KeyEvent { key, down, released: 0 }).collect(),
+        menu_keys: MenuKeysFrame { riding: true, open: true, ride: true, released: 0 },
         ..at(t, shell("ride", None))
     };
     h.frame(riding(2, &[("up", false), ("w", true), ("pad_a", true), ("mouse3", true), ("del", true)])).unwrap();

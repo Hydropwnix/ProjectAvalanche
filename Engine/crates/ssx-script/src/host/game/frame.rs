@@ -52,7 +52,8 @@ impl ScriptHost {
         }
         let events = std::mem::take(&mut f.events);
         let mut keys = std::mem::take(&mut f.keys);
-        let riding = f.menu_keys.riding;
+        let menu = f.menu_keys;
+        let riding = menu.riding;
         keys.retain(|k| {
             super::keys::bindable_at(k.key, crate::api::API_LEVEL).is_some()
                 && !(riding && k.down && super::keys::ride_reads(k.key))
@@ -71,7 +72,6 @@ impl ScriptHost {
             let mut w = self.shared.lock();
             generation_before = w.game.markers.generation;
             w.game.reads.new_frame();
-            let menu = f.menu_keys;
             let l2 = &mut w.game.level2;
             if menu.released != l2.menu_frame.released || !menu.open {
                 l2.menu_keys.clear();
@@ -194,7 +194,8 @@ impl ScriptHost {
         if !typing {
             for k in &keys {
                 let state = if k.down { "down" } else { "up" };
-                let engaged = if k.down && super::keys::engages(k.key) { Engaged::Every } else { Engaged::None };
+                let answers = k.down && k.released == menu.released && super::keys::engages(k.key);
+                let engaged = if answers { Engaged::Every } else { Engaged::None };
                 self.shared.lock().game.level2.engaged = engaged;
                 let binds: Vec<_> = {
                     let w = self.shared.lock();
@@ -225,7 +226,7 @@ impl ScriptHost {
             let args = [s(&a.action), NetValue::Bool(a.down)];
             let d =
                 Dispatch { name: "onClientAction", source: root, args: &args, only: Some(&a.package), client: None };
-            if a.down && a.engages {
+            if a.down && a.engages && a.released == menu.released {
                 self.shared.lock().game.level2.engaged = Engaged::Package(a.package.clone());
             }
             let _ = dispatch(&self.shared, &d);
@@ -304,7 +305,7 @@ impl ScriptHost {
         orders.views = Some(w.game.views.sync());
         orders.placed = Some(w.game.places.sync());
         orders.hide_song_card = !w.game.level2.song_card.is_empty();
-        orders.game_menu_music_off = !w.game.level2.menu_music_off.is_empty();
+        orders.menu_music_off = !w.game.level2.menu_music_off.is_empty();
         let gone: Vec<String> = w.game.level2.menu_keys.iter().filter(|p| w.running(p).is_none()).cloned().collect();
         for p in gone {
             w.game.level2.menu_keys.remove(&p);

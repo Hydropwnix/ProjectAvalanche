@@ -80,7 +80,7 @@ fn entry(address: &str, port: u16, key: &str, name: &str) -> ListedServer {
         password: false,
         region: String::new(),
         tags: Vec::new(),
-        build: BUILD_ID.into(),
+        build: build_id().into(),
         api_level: 0,
         info_version: ssx_net_proto::info::INFO_VERSION,
         info_hash: "ab".repeat(32),

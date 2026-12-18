@@ -33,7 +33,9 @@ struct FeMusicBus {
     #[cfg(feature = "scripts")]
     pathfinder_gain: Option<f32>,
     #[cfg(feature = "scripts")]
-    menu_music_gain: Option<f32>,
+    holds: [super::script_song::MenuHold; 2],
+    #[cfg(feature = "scripts")]
+    songs: Vec<f32>,
 }
 
 type MenuSongs = Arc<Mutex<Option<(LicensedMusic, Vec<f32>)>>>;
@@ -43,12 +45,27 @@ impl MusicSource for FeMusicBus {
         #[cfg(feature = "scripts")]
         {
             let slot = self.player.clone();
-            super::script_song::render_bus(&slot, super::script_song::Owner::FrontEnd, false, out, &mut |o| {
-                self.render_game(o)
-            });
+            let mut songs = std::mem::take(&mut self.songs);
+            songs.clear();
+            songs.resize(out.len(), 0.0);
+            let bus = super::script_song::Owner::FrontEnd;
+            if !super::script_song::render_bus(&slot, bus, false, out, &mut songs, &mut |o, _| self.render_game(o)) {
+                songs.clear();
+            }
+            self.songs = songs;
         }
         #[cfg(not(feature = "scripts"))]
         self.render_game(out);
+    }
+
+    #[cfg(feature = "scripts")]
+    fn render_script(&mut self, out: &mut [f32]) {
+        super::script_song::hand_over(&mut self.songs, out);
+    }
+
+    #[cfg(feature = "scripts")]
+    fn script_part(&self) -> bool {
+        !self.songs.is_empty() || super::script_song::waits(&self.player, super::script_song::Owner::FrontEnd)
     }
 
     fn render_pathfinder(&mut self, out: &mut [f32]) {
@@ -60,10 +77,7 @@ impl MusicSource for FeMusicBus {
         {
             let to = super::script_song::game_gain(&self.player, super::script_song::Owner::FrontEnd, false);
             super::script_song::ramp_gain(out, &mut self.pathfinder_gain, to);
-            // PORT(choice): the menus' own music is silent, its songs going on unheard, while a package says so
-            // (`music.setGameMenuMusic`); the console has no scripts' music player.
-            let to = if ssx_assets::musicbox::game_menu_music() { 1.0 } else { 0.0 };
-            super::script_song::ramp_gain(out, &mut self.menu_music_gain, to);
+            self.holds[0].apply(out);
         }
     }
 
@@ -91,6 +105,8 @@ impl FeMusicBus {
         {
             buf.resize(out.len(), 0.0);
             lm.render(buf, MUSIC_SUBMIX_LEVEL);
+            #[cfg(feature = "scripts")]
+            self.holds[1].apply(buf);
             for (o, x) in out.iter_mut().zip(buf.iter()) {
                 *o += x;
             }
@@ -368,7 +384,9 @@ impl FrontEndAudio {
                 #[cfg(feature = "scripts")]
                 pathfinder_gain: None,
                 #[cfg(feature = "scripts")]
-                menu_music_gain: None,
+                holds: std::array::from_fn(|_| super::script_song::MenuHold::new(&self.game.player)),
+                #[cfg(feature = "scripts")]
+                songs: Vec::new(),
             }) as _
         });
         #[cfg(feature = "scripts")]
@@ -624,6 +642,10 @@ impl FrontEndAudio {
         let (music, preview, menu) = (self.music.clone(), self.preview.clone(), self.menu.clone());
         let (plugged, level_loading, verbose, settings) =
             (self.plugged, self.level_loading, self.verbose, self.settings);
+        #[cfg(feature = "scripts")]
+        let held_silent = self.game.player.menu_music_off.load(Relaxed);
+        #[cfg(not(feature = "scripts"))]
+        let held_silent = false;
         // PORT(choice): the audio service's beat message (0x8F554D9D, read in its update 0x83099190) reaches the FE
         // audio object a game frame later than in the game: the port's front-end music runs on the mixer thread, in
         // this command, and the game thread takes its result with the next frame's replies; the game reads the music
@@ -638,7 +660,7 @@ impl FrontEndAudio {
             if let Ok(mut menu) = menu.lock()
                 && let Some((lm, _)) = menu.as_mut()
             {
-                lm.hold_posts(level_song || preview_on || level_loading);
+                lm.hold_posts(level_song || preview_on || level_loading || held_silent);
             }
             let Some(e) = m.sfx.as_mut() else { return };
             if plugged {

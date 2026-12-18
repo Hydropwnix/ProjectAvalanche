@@ -521,6 +521,7 @@ pub struct Sources {
     pub music_tail: Option<Box<dyn crate::sfx::MusicSource>>,
     musicbox_pull: MusicPull,
     pathfinder_pull: MusicPull,
+    script_block: Vec<Vec<f32>>,
     pub movie: Option<Arc<crate::sfx::movie::MovieAudio>>,
 }
 
@@ -529,11 +530,14 @@ struct MusicPull {
     buf: Vec<f32>,
     tail_buf: Vec<f32>,
     pos: Resampler,
+    script: Option<Vec<f32>>,
 }
 
 pub const MUSIC_SOURCE: u32 = u32::MAX;
 
 pub const PATHFINDER_SOURCE: u32 = u32::MAX - 2;
+
+pub const SCRIPT_SOURCE: u32 = u32::MAX - 3;
 
 pub const PATHFINDER_PLUGINS: [&[u8; 4]; 5] = [b"SnP1", b"Rch0", b"Rsp0", b"Sen0", b"Sen0"];
 pub const PATHFINDER_SEND: usize = 3;
@@ -548,10 +552,18 @@ impl MusicPull {
         pathfinder: bool,
         step: u32,
         native: &mut [Vec<f32>],
+        script: &mut [Vec<f32>],
     ) {
-        let (buf, tail_buf, pos) = (&mut self.buf, &mut self.tail_buf, &mut self.pos);
+        let (buf, tail_buf, pos, own) = (&mut self.buf, &mut self.tail_buf, &mut self.pos, &mut self.script);
         let part = |m: &mut Box<dyn crate::sfx::MusicSource>, out: &mut [f32]| {
             if pathfinder { m.render_pathfinder(out) } else { m.render(out) }
+        };
+        let songs = |m: &mut Box<dyn crate::sfx::MusicSource>, out: &mut [f32], tmp: &mut Vec<f32>| {
+            if !pathfinder && m.script_part() {
+                tmp.resize(out.len(), 0.0);
+                m.render_script(tmp);
+                out.iter_mut().zip(tmp.iter()).for_each(|(o, x)| *o += x);
+            }
         };
         // PORT(choice): run in the FMA build of `fused` where the CPU has FMA, so the interpolation's multiply-add
         // a sample is the instruction in line instead of a call to the runtime's `fmaf` (the same single rounding:
@@ -565,6 +577,9 @@ impl MusicPull {
                     while buf.len() / 2 < i + 2 {
                         let n = buf.len();
                         buf.resize(n + 2048, 0.0);
+                        if let Some(s) = own.as_mut() {
+                            s.resize(n + 2048, 0.0);
+                        }
                         if let Some(m) = music.as_mut() {
                             part(m, &mut buf[n..]);
                         }
@@ -575,9 +590,17 @@ impl MusicPull {
                                 *o += x;
                             }
                         }
+                        for m in [&mut *music, &mut *tail].into_iter().flatten() {
+                            songs(m, own.as_mut().map_or(&mut buf[n..], |s| &mut s[n..]), tail_buf);
+                        }
                     }
                     for (c, n) in native.iter_mut().enumerate() {
                         n[k] = pos.sample_in(true, buf[2 * i + c], buf[2 * i + 2 + c]);
+                    }
+                    if let Some(s) = own.as_ref() {
+                        for (c, n) in script.iter_mut().enumerate() {
+                            n[k] = pos.sample_in(true, s[2 * i + c], s[2 * i + 2 + c]);
+                        }
                     }
                     pos.advance(step);
                 }
@@ -585,7 +608,21 @@ impl MusicPull {
         );
         let used = (self.pos.index as usize).min(self.buf.len() / 2);
         self.buf.drain(..used * 2);
+        if let Some(s) = self.script.as_mut() {
+            s.drain(..(used * 2).min(s.len()));
+        }
         self.pos.index -= used as u64;
+    }
+}
+
+impl Sources {
+    pub(super) fn script_voice(&mut self, on: bool) {
+        self.musicbox_pull.script = on.then(|| vec![0.0; self.musicbox_pull.buf.len()]);
+        self.script_block.clear();
+    }
+
+    pub(super) fn script_waits(&self) -> bool {
+        self.musicbox_pull.script.as_ref().is_some_and(|s| s.iter().any(|x| *x != 0.0))
     }
 }
 
@@ -593,6 +630,12 @@ impl SourceHost for Sources {
     fn fill(&mut self, source: u32, pitch: f32, out: &mut [Vec<f32>]) -> bool {
         if source == crate::sfx::movie::MOVIE_SOURCE {
             return self.movie.as_ref().is_some_and(|m| m.fill(pitch, out));
+        }
+        if source == SCRIPT_SOURCE {
+            for (o, c) in out.iter_mut().zip(self.script_block.drain(..)) {
+                o.copy_from_slice(&c);
+            }
+            return true;
         }
         if source == MUSIC_SOURCE || source == PATHFINDER_SOURCE {
             let rate = self.music_rate;
@@ -603,7 +646,11 @@ impl SourceHost for Sources {
             let mut native = vec![vec![0.0f32; BLOCK]; 2];
             let pathfinder = source == PATHFINDER_SOURCE;
             let pull = if pathfinder { &mut self.pathfinder_pull } else { &mut self.musicbox_pull };
-            pull.fill(&mut self.music, &mut self.music_tail, pathfinder, step, &mut native);
+            let mut script = if pull.script.is_some() { vec![vec![0.0f32; BLOCK]; 2] } else { Vec::new() };
+            pull.fill(&mut self.music, &mut self.music_tail, pathfinder, step, &mut native, &mut script);
+            if !pathfinder {
+                self.script_block = script;
+            }
             let conv = sfx_dsp::rechannel(&native, out.len());
             for (o, c) in out.iter_mut().zip(conv) {
                 o.copy_from_slice(&c);

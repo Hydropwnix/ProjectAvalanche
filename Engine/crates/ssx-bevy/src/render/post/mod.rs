@@ -4,6 +4,7 @@ pub mod fsr;
 pub mod layers;
 pub mod overlay;
 mod render;
+mod smaa;
 pub mod topogrid;
 
 use std::f32::consts::PI;
@@ -19,6 +20,7 @@ use bevy::render::extract_component::ExtractComponent;
 use bevy::render::extract_resource::ExtractResource;
 use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::load_shader_library;
+use ssx_assets::port_options::AntiAliasing;
 use ssx_assets::postfx;
 use ssx_content::shader::HookFamily;
 
@@ -74,32 +76,36 @@ pub struct PostSettings {
 // game's 2.0 / 4.5 / 10.8 (the original 2.6 / 3.8 / 8.1): what the player could see was not the game's. The cube costs
 // next to nothing: 1280 × 720 on the development laptop's Arc iGPU, `--benchmark alps whitehorn` twice each, the post
 // pass 1.25 → 1.28 ms on alps and 1.20 → 1.23 ms on whitehorn with the cube kept, within the runs' own spread. The
-// console always drew the whole chain (FXAA forced on by FUN_82FD08B0).
+// console always drew the whole chain (FXAA forced on by FUN_82FD08B0). The anti-aliasing's choices besides the FXAA:
+// `AntiAliasing`'s.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct PostLevels {
     pub bloom: bool,
-    pub fxaa: bool,
+    pub anti_aliasing: AntiAliasing,
     pub post: bool,
 }
 
 impl Default for PostLevels {
     fn default() -> PostLevels {
-        PostLevels { bloom: true, fxaa: true, post: true }
+        PostLevels { bloom: true, anti_aliasing: AntiAliasing::Fxaa, post: true }
     }
 }
 
 impl PostLevels {
-    pub fn of(bloom: bool, fxaa: bool) -> PostLevels {
-        PostLevels { bloom, fxaa, post: !env_is("SSX_GAME_POST", "off") }
+    pub fn of(bloom: bool, anti_aliasing: AntiAliasing) -> PostLevels {
+        PostLevels { bloom, anti_aliasing, post: !env_is("SSX_GAME_POST", "off") }
     }
 
     pub fn bloom_drawn(self) -> bool {
         self.bloom && self.post
     }
 
-    pub fn fxaa_drawn(self) -> bool {
-        self.fxaa && self.post
+    pub fn anti_aliasing_asked(self) -> AntiAliasing {
+        match self.post {
+            true => self.anti_aliasing,
+            false => AntiAliasing::Off,
+        }
     }
 }
 

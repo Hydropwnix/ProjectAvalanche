@@ -1,5 +1,5 @@
 use crate::musicbox;
-use crate::sfx_bus::Graph;
+use crate::sfx_bus::{Graph, SCRIPT_MASTER};
 
 pub trait Faders {
     fn fade_by_name(&mut self, bus: &str, to: f32, secs: f32);
@@ -47,6 +47,10 @@ impl MusicPause {
 
     fn pause(&mut self, g: &mut impl Faders, secs: f32) {
         self.sync();
+        // PORT(choice): the packages' songs, on a bus of their own, go out over the pause's 0.5 s and come back over the
+        // resume's whatever the MusicBox's song does; before they had that bus they went through the MusicBox's two,
+        // with the same times. The console has no packages.
+        g.fade_by_name(SCRIPT_MASTER, 0.0, FADE);
         let mut fading = true;
         if !self.pausing {
             if musicbox::playing() && !g.fading(SUBMIX) {
@@ -74,6 +78,7 @@ impl MusicPause {
     fn resume(&mut self, g: &mut impl Faders, secs: f32) {
         self.sync();
         g.fade_by_name(MASTER, 1.0, MASTER_IN);
+        g.fade_by_name(SCRIPT_MASTER, 1.0, secs);
         if musicbox::paused() {
             musicbox::set_paused(false);
             self.log.push("UnpauseMusic".into());
@@ -123,6 +128,7 @@ impl MusicPause {
         }
         if !self.restart && restart {
             g.fade_by_name(MASTER, 1.0, FADE);
+            g.fade_by_name(SCRIPT_MASTER, 1.0, FADE);
         }
         self.restart = restart;
     }
@@ -195,8 +201,10 @@ mod tests {
         musicbox::test_state::set_playing(true);
         p.update(&mut g);
         assert_eq!(g.level(SUBMIX), SUBMIX_PLAYING);
+        assert_eq!(g.level(SCRIPT_MASTER), 1.0);
         p.pause_event(&mut g, false);
         assert_eq!((g.level(SUBMIX), p.pausing), (0.0, true));
+        assert_eq!((g.level(SCRIPT_MASTER), g.fading(SCRIPT_MASTER)), (0.0, true));
         g.settle();
         p.update(&mut g);
         assert!(musicbox::paused() && p.paused && !p.pausing);
@@ -206,6 +214,7 @@ mod tests {
         p.unpause_event(&mut g);
         assert!(!musicbox::paused());
         assert_eq!(g.level(SUBMIX), 0.0);
+        assert_eq!((g.level(SCRIPT_MASTER), g.fading(SCRIPT_MASTER)), (1.0, true), "with the MusicBox's song gone too");
         g.settle();
         musicbox::test_state::set_playing(true);
         p.update(&mut g);
