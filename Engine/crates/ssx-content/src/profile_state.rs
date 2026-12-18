@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use ssx_files::newer::Syntax;
+
 use crate::id::ContentId;
 use crate::item::ItemId;
 use crate::manifest::line_col;
@@ -134,6 +136,9 @@ impl ModState {
         };
         let mut problems = Vec::new();
         let mut out = ModState::default();
+        if let Err(newer) = Syntax::Toml.check(bytes, FORMAT) {
+            return Err(vec![(at("format").0, at("format").1, newer.to_string())]);
+        }
         match table.get("format") {
             Some(toml::Value::Integer(FORMAT)) => {}
             Some(v) => problems.push((at("format"), format!("format {v}: this game reads format {FORMAT}"))),
@@ -243,6 +248,7 @@ impl ModState {
     }
 
     pub fn write_file(&self, path: &Path) -> Result<(), String> {
+        Syntax::Toml.check_file(path, FORMAT).map_err(|newer| format!("{}: {newer}", path.display()))?;
         ssx_files::replace(path, self.write().as_bytes(), &ssx_files::Options::new())
             .map_err(|e| format!("{}: {}", path.display(), e.io()))
     }

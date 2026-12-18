@@ -6,6 +6,7 @@ use crate::jobs::Program;
 use crate::ui::footer::Status;
 use crate::ui::layout::{self, Layout};
 use crate::ui::{self, MenuItem, OnlineTab, Page, nav, theme};
+use crate::updater::Updates;
 
 impl Launcher {
     pub fn status(&self) -> Status {
@@ -16,6 +17,9 @@ impl Launcher {
             };
         }
         if !self.running() {
+            if let Some(line) = self.updates.as_ref().and_then(Updates::line) {
+                return Status { colour: if line.warn { theme::WARN } else { theme::CYAN }, label: line.short };
+            }
             if let Some(p) = self.update.progress() {
                 return Status { colour: theme::CYAN, label: format!("Updating… {:.0} %", p.fraction * 100.0) };
             }
@@ -39,6 +43,9 @@ impl Launcher {
             (false, _, true) => status(theme::GOOD, "Game data ready"),
             (false, _, false) => match crate::data_state::status(&self.data_state) {
                 (colour, "Repair needed") => status(colour, "Game data: repair needed"),
+                (colour, _) if !crate::data_state::may_set_up(&self.data_state) => {
+                    status(colour, "Game data: a newer version's")
+                }
                 _ if self.data_state == ssx_assets::folder::State::Unfinished => {
                     status(theme::WARN, "Setup unfinished")
                 }
@@ -92,6 +99,9 @@ impl Launcher {
             && !self.tuner.busy()
             && !self.tu.busy()
             && !self.profiles.busy()
+            && !self.updates.as_ref().is_some_and(Updates::busy)
+            && !self.install_offer.busy()
+            && !self.removal.busy()
             && self.host.script.is_empty()
             && self.host.scripted_done()
             && (self.page != Page::Online
@@ -128,14 +138,20 @@ impl eframe::App for Launcher {
     }
 
     fn on_exit(&mut self) {
-        self.settings_save.flush(&mut self.settings, &mut self.saved);
+        if !self.removal.gone() {
+            self.settings_save.flush(&mut self.settings, &mut self.saved);
+        }
         if let Some(server) = &mut self.host.server {
             server.stop_and_wait();
         }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        let due = self.frame >= 12 && self.frame.is_multiple_of(4) && self.window_pixels.is_none();
+        let due = self.frame >= 12
+            && self.frame.is_multiple_of(4)
+            && self.window_pixels.is_none()
+            && !self.install_offer.busy()
+            && !self.removal.busy();
         if self.scroll != 0.0 && self.frame == 14 {
             raw_input.events.push(egui::Event::PointerMoved(egui::Pos2::new(640.0, 500.0)));
             raw_input.events.push(egui::Event::MouseWheel {
@@ -190,6 +206,17 @@ impl eframe::App for Launcher {
         let ctx = ui.ctx().clone();
         self.frame += 1;
         nav::begin_frame(&ctx);
+        if self.removal.gone() {
+            let l = Layout::new(ctx.content_rect(), ctx.pixels_per_point());
+            let painter = ui.painter().clone();
+            ui::backdrop::draw(&painter, &l, &self.gallery);
+            ui::header::draw(&painter, &l, &self.gallery);
+            self.removed_page(ui, &l);
+            ui::titlebar::show(ui, &l, self.forced_hover.as_deref());
+            self.layout = Some(l);
+            self.screenshot_step(&ctx);
+            return;
+        }
         self.poll(&ctx);
         let big = self.data_ready.then(|| self.settings.big_root());
         let opened = self.page == Page::Content && self.last_page != Page::Content;

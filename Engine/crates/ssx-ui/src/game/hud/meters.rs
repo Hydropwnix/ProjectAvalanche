@@ -56,7 +56,8 @@ pub struct HudMeters {
     last_armour: f32,
     last_health: f32,
     last_health_max: f32,
-    example: Option<Vec<(u16, Option<crate::game::values::UiValue>)>>,
+    example_lent: super::examples::Lent,
+    example: bool,
     example_gear: bool,
 }
 
@@ -83,7 +84,8 @@ impl Default for HudMeters {
             last_armour: -1.0,
             last_health: -1.0,
             last_health_max: -1.0,
-            example: None,
+            example_lent: Default::default(),
+            example: false,
             example_gear: false,
         }
     }
@@ -246,8 +248,8 @@ impl Component for HudMeters {
 }
 
 // PORT(choice): on the HUD layout screen, a ride with no gear that has a meter shows the meters of three pieces of gear
-// (a rider carries at most three: the ice axe, armour and the oxygen tank, the tallest set) at example levels, put back
-// and hidden when the screen closes; the console's HUD has no layout screen.
+// (a rider carries at most three: the ice axe, armour and the oxygen tank, the tallest set) at example levels, given
+// back and hidden when the screen closes; the console's HUD has no layout screen.
 const EXAMPLE_GEAR: [usize; 3] = [2, 3, 5];
 const EXAMPLE: [(u16, f32); 9] = [
     (id::ICE_AXE_EFFECTIVENESS, 0.8),
@@ -262,6 +264,10 @@ const EXAMPLE: [(u16, f32); 9] = [
 ];
 
 impl HudMeters {
+    pub(super) fn example_lent(&self) -> &super::examples::Lent {
+        &self.example_lent
+    }
+
     pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
         use crate::game::values::UiValue;
         if on {
@@ -269,17 +275,13 @@ impl HudMeters {
             let worn = self.bars.iter().any(|b| b.assigned)
                 || self.batteries.iter().any(|b| b.assigned)
                 || self.oxygen_equipped;
-            if self.example.is_some() || !self.bound || self.container.is_none() || (active && (worn || !self.assigned))
-            {
+            if self.example || !self.bound || self.container.is_none() || (active && (worn || !self.assigned)) {
                 return;
             }
-            let mut old: Vec<(u16, Option<UiValue>)> =
-                vec![(id::METERS_ACTIVE, env.values.get(id::METERS_ACTIVE).cloned())];
-            old.extend(EXAMPLE.iter().map(|&(i, _)| (i, env.values.get(i).cloned())));
-            self.example = Some(old);
-            env.values.set_bool(id::METERS_ACTIVE, true);
+            self.example = true;
+            self.example_lent.set(env.values, id::METERS_ACTIVE, UiValue::Bool(true));
             for (i, v) in EXAMPLE {
-                env.values.set_float(i, v);
+                self.example_lent.set(env.values, i, UiValue::Float(v));
             }
             self.example_gear = !worn;
             if !worn {
@@ -288,11 +290,10 @@ impl HudMeters {
             self.assigned = true;
             return;
         }
-        let Some(old) = self.example.take() else { return };
-        for (i, v) in old {
-            env.values
-                .set(i, v.unwrap_or(if i == id::METERS_ACTIVE { UiValue::Bool(false) } else { UiValue::Float(0.0) }));
+        if !std::mem::take(&mut self.example) {
+            return;
         }
+        self.example_lent.give_back(env.values);
         hide(cx, self.container.as_mut());
         self.container_shown = false;
         if !std::mem::take(&mut self.example_gear) {
@@ -307,7 +308,7 @@ impl HudMeters {
             (b.assigned, b.shown) = (false, false);
         }
         hide(cx, self.oxygen.as_mut());
-        (self.oxygen_equipped, self.oxygen_shown) = (false, false);
+        (self.oxygen_equipped, self.oxygen_shown, self.assigned) = (false, false, false);
     }
 
     fn assign(&mut self, env: &mut HudEnv) {

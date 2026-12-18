@@ -46,7 +46,8 @@ use crate::include::common::bitdepth::bd_fn;
 #[cfg(all(feature = "asm", any(target_arch = "x86", target_arch = "x86_64")))]
 use crate::include::common::bitdepth::{bpc_fn, BPC};
 
-#[cfg(all(feature = "asm", target_arch = "aarch64"))]
+// Project Avalanche patch T30: only with `asm_arm64_dotprod`, as its one use below (the dot-product kernels).
+#[cfg(all(feature = "asm_arm64_dotprod", target_arch = "aarch64"))]
 use crate::include::common::bitdepth::bpc_fn;
 
 #[inline(never)]

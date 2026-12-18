@@ -168,6 +168,10 @@ pub(crate) struct RawObject {
 
 pub const MAX_LODS: usize = 8;
 
+pub const MAX_LOD_THRESHOLD: f32 = 8.0;
+
+pub const VIEW_SIZE_CULL: f32 = 0.002;
+
 pub const MATERIAL_NAME_BYTES: RangeInclusive<usize> = 1..=256;
 
 pub const COLLISION_NONE: &str = "none";
@@ -205,11 +209,17 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<ObjectDef, Vec<Problem>> {
         (Some(_), None) => at(0..0, "lod_thresholds: missing (one value per LOD of the model)".into()),
         (None, Some(l)) => at(l.span(), "lod_thresholds: an object without a model has no LODs".into()),
         (Some(_), Some(l)) => {
-            if t.is_empty()
-                || t.len() > MAX_LODS
-                || t.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > f64::from(f32::MAX))
+            if t.is_empty() || t.len() > MAX_LODS || t.iter().any(|x| !(0.0..=f64::from(MAX_LOD_THRESHOLD)).contains(x))
             {
-                at(l.span(), format!("lod_thresholds: 1 to {MAX_LODS} finite numbers, none below 0"));
+                at(l.span(), format!("lod_thresholds: 1 to {MAX_LODS} numbers from 0 to {MAX_LOD_THRESHOLD}"));
+            } else if let Some(k) = t.windows(2).position(|w| w[1] > w[0]) {
+                let message = format!(
+                    "lod_thresholds: LOD {}'s {} is above LOD {k}'s {}; each is at most the one before",
+                    k + 1,
+                    t[k + 1],
+                    t[k]
+                );
+                at(l.span(), message);
             }
         }
         (None, None) => {}
@@ -336,5 +346,19 @@ material = [0.2, 0.2, 0.1]
         assert!(p.iter().all(|(_, _, m)| m.contains("without a model")), "{p:?}");
         let p = parse_toml(b"model = \"a:model/b\"\n", "o").unwrap_err();
         assert_eq!((p[0].0, p[0].2.contains("lod_thresholds: missing")), (1, true), "{p:?}");
+    }
+
+    #[test]
+    fn lod_thresholds_are_bounded_and_ordered() {
+        let read = |t: &str| parse_toml(format!("model = \"a:model/b\"\nlod_thresholds = {t}\n").as_bytes(), "o");
+        assert_eq!(read("[3.0, 2.0, 0.02]").unwrap().lod_thresholds, [3.0, 2.0, 0.02], "the disc's buddha_head_a");
+        assert_eq!(read("[8.0, 0.5, 0.5, 0.0]").unwrap().lod_thresholds, [8.0, 0.5, 0.5, 0.0]);
+        for bad in ["[]", "[8.001]", "[-0.0001]", "[1e39]", "[nan]", "[inf]", "[0, 0, 0, 0, 0, 0, 0, 0, 0]"] {
+            let p = read(bad).unwrap_err();
+            assert!(p[0].2.contains("numbers from 0 to 8"), "{bad}: {p:?}");
+            assert_eq!(p[0].0, 2, "{bad}");
+        }
+        let p = read("[0.5, 0.2, 0.3]").unwrap_err();
+        assert!(p[0].2.contains("LOD 2's 0.3 is above LOD 1's 0.2"), "{p:?}");
     }
 }

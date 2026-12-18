@@ -350,6 +350,22 @@ fn a_format_1_folder_gets_its_movies_and_index() {
 }
 
 #[test]
+fn a_newer_versions_folder_is_not_set_up_again() {
+    let f = Fixture::new("newer");
+    f.run();
+    let mut m = f.marker();
+    m["format"] = 3.into();
+    f.set_marker(&m);
+    fs::remove_file(f.out().join("big/cache4/data/a_6.bin")).unwrap();
+    let before = fs::read(f.out().join(MARKER)).unwrap();
+    let e = setup::run(&f.iso, &f.out(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+    assert!(e.contains("newer version") && e.contains("format 3"), "{e}");
+    assert_eq!(fs::read(f.out().join(MARKER)).unwrap(), before);
+    assert!(!f.out().join("big/cache4/data/a_6.bin").exists());
+    assert_eq!(folder::state(&f.out()), State::Newer(3));
+}
+
+#[test]
 fn a_damaged_index_reads_only_the_parts_it_lost() {
     let f = Fixture::new("damaged");
     f.run();

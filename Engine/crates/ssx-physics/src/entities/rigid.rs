@@ -296,33 +296,36 @@ pub fn contacts(b: &Body, geo: &CollisionWorld, tolerance: f32) -> Vec<Contact> 
     let (min, max) = (lo - Vec3::splat(tolerance), hi + Vec3::splat(tolerance));
     let mut out = Vec::new();
     let [bs, bd, be] = b.def.material;
-    for ci in geo.clusters_in_box(min, max) {
-        let cl = &geo.clusters[ci as usize];
-        let [gs, gd, ge] =
-            geo.cluster_material.get(ci as usize).copied().unwrap_or(crate::collision::DEFAULT_PART_MATERIAL);
-        let static_frame = geo.cluster_frame.get(ci as usize).copied().unwrap_or(Quat::IDENTITY);
-        let widen = Vec3::splat(if cl.terrain { TERRAIN_QUERY_WIDENING } else { 0.0 });
-        let (qmin, qmax) = (min - widen, max + widen);
-        for local in geo.query_order(ci) {
-            let ti = cl.tri_start + local;
-            let v = geo.triangle_vertices(ci, ti).map(|i| geo.vertices[i]);
-            let (tmin, tmax) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
-            if tmin.cmpgt(qmax).any() || tmax.cmplt(qmin).any() {
-                continue;
-            }
-            let e = geo.triangle_edges(ci, ti);
-            let t = TriangleGp { v, radius: 0.0, flags: e.flags, edge_cos: e.edge_cos };
-            let Some(m) = narrow::cylinder_triangle(&c, &t, tolerance) else { continue };
-            for (tp, cp) in m.points {
-                out.push(Contact {
-                    mu_s: bs.max(gs),
-                    mu_d: bd.max(gd),
-                    restitution: be.min(ge),
-                    normal: m.normal,
-                    r_a: tp,
-                    r_b: cp - b.motion.position,
-                    static_frame,
-                });
+    let layers = geo.layers();
+    for (geo, _, _) in layers.each() {
+        for ci in geo.clusters_in_box(min, max) {
+            let cl = &geo.clusters[ci as usize];
+            let [gs, gd, ge] =
+                geo.cluster_material.get(ci as usize).copied().unwrap_or(crate::collision::DEFAULT_PART_MATERIAL);
+            let static_frame = geo.cluster_frame.get(ci as usize).copied().unwrap_or(Quat::IDENTITY);
+            let widen = Vec3::splat(if cl.terrain { TERRAIN_QUERY_WIDENING } else { 0.0 });
+            let (qmin, qmax) = (min - widen, max + widen);
+            for local in geo.query_order(ci) {
+                let ti = cl.tri_start + local;
+                let v = geo.triangle_vertices(ci, ti).map(|i| geo.vertices[i]);
+                let (tmin, tmax) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
+                if tmin.cmpgt(qmax).any() || tmax.cmplt(qmin).any() {
+                    continue;
+                }
+                let e = geo.triangle_edges(ci, ti);
+                let t = TriangleGp { v, radius: 0.0, flags: e.flags, edge_cos: e.edge_cos };
+                let Some(m) = narrow::cylinder_triangle(&c, &t, tolerance) else { continue };
+                for (tp, cp) in m.points {
+                    out.push(Contact {
+                        mu_s: bs.max(gs),
+                        mu_d: bd.max(gd),
+                        restitution: be.min(ge),
+                        normal: m.normal,
+                        r_a: tp,
+                        r_b: cp - b.motion.position,
+                        static_frame,
+                    });
+                }
             }
         }
     }

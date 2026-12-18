@@ -157,7 +157,7 @@ fn pointer_frame(
             }
         }
     }
-    let gate = active && capture.open() && !held;
+    let gate = active && capture.placements_open();
     let mut drag_ended = places.frame(gate);
     for (w, at) in script_moves {
         p.state.at = Some(w);

@@ -71,6 +71,9 @@ impl FinishMessage {
             return;
         }
         self.example = on;
+        if self.shown {
+            return;
+        }
         let text = if on { env.loc.text("TXT_HUDMESSAGE_FINISHED") } else { " ".to_string() };
         for (clip, last) in &mut self.layers {
             if let Some(l) = clip.as_mut() {
@@ -78,9 +81,7 @@ impl FinishMessage {
                 *last = None;
             }
         }
-        if let Some(c) = self.container.as_mut()
-            && !self.shown
-        {
+        if let Some(c) = self.container.as_mut() {
             if on {
                 c.goto_label(cx, "Intro", false);
             } else {

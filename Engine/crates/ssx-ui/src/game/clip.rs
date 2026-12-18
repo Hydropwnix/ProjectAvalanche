@@ -33,10 +33,6 @@ impl Clip {
         Some(Clip { path: path.to_string(), id: Some(id) })
     }
 
-    pub fn of(id: InstanceId) -> Clip {
-        Clip { path: String::new(), id: Some(id) }
-    }
-
     pub fn bind(cx: &mut Ctx, path: &str) -> Clip {
         Clip { path: path.to_string(), id: Self::find(cx, path) }
     }

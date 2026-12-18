@@ -23,14 +23,10 @@ pub enum Step {
     PointerMove(f32, f32),
     WindowMove(f32, f32),
     Click(crate::game::pointer::MouseButton),
-    /// A pointer button held down (`true`) or let go, for drags.
     PointerHold(crate::game::pointer::MouseButton, bool),
     Wheel(i32),
     Display(crate::game::display_class::DisplayClass),
-    Input {
-        id: String,
-        down: bool,
-    },
+    Input { id: String, down: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,7 +129,7 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
                         "left" => M::Left,
                         "right" => M::Right,
                         "middle" => M::Middle,
-                        _ => anyhow::bail!("script step {w:?}: mhold=<left|right|middle>"),
+                        _ => anyhow::bail!("script step {w:?}: mhold=<left|right|middle> or mlift=<…>"),
                     };
                     Step::PointerHold(b, w.starts_with("mhold="))
                 }
@@ -773,12 +769,17 @@ mod tests {
     #[test]
     fn pointer_steps() {
         use crate::game::pointer::MouseButton;
-        let s = parse_script("6.5:move:1000,335.5,7:click,7.5:rclick,8:wheel:-3,9:wmove:-20,16384").unwrap();
+        let s = parse_script(
+            "6.5:move:1000,335.5,7:click,7.5:rclick,8:wheel:-3,9:wmove:-20,16384,10:mhold=middle,11:mlift=left",
+        )
+        .unwrap();
         assert_eq!(s[0], (6.5, Step::PointerMove(1000.0, 335.5)));
         assert_eq!(s[1], (7.0, Step::Click(MouseButton::Left)));
         assert_eq!(s[2], (7.5, Step::Click(MouseButton::Right)));
         assert_eq!(s[3], (8.0, Step::Wheel(-3)));
         assert_eq!(s[4], (9.0, Step::WindowMove(-20.0, 16_384.0)));
+        assert_eq!(s[5], (10.0, Step::PointerHold(MouseButton::Middle, true)));
+        assert_eq!(s[6], (11.0, Step::PointerHold(MouseButton::Left, false)));
         for bad in [
             "1:move:10",
             "1:move:10,",
@@ -791,6 +792,9 @@ mod tests {
             "1:wheel:-65",
             "1:wheel:two",
             "1:wheel:",
+            "1:mhold=",
+            "1:mhold=back",
+            "1:mlift=Left",
         ] {
             assert!(parse_script(bad).is_err(), "{bad}");
         }

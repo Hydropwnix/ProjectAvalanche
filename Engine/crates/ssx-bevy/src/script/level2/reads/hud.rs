@@ -6,7 +6,7 @@ use ssx_script::value::NetValue;
 use ssx_ui::game::GameUi;
 use ssx_ui::game::plain::Plain;
 use ssx_ui::game::value_names::UI_VALUE_NAMES;
-use ssx_ui::game::values::UiValues;
+use ssx_ui::game::values::{UiValue, UiValues};
 
 #[derive(Default)]
 pub(super) struct HudRead {
@@ -24,14 +24,26 @@ impl HudRead {
         if self.seen == Some(seen) && self.view.is_some() {
             return;
         }
-        self.view = Some(Arc::new(view_of(&ui.values, ui.published.objects())));
+        // PORT(choice): while the HUD layout screen shows its examples (a six-trick combo of 3,000 points, gear
+        // meters), a script reads the slots they lent as they were before: the examples are no ride's values, and the
+        // running trick (`onClientTrickUpdate`) comes from this view. The console had no layout screen and no scripts.
+        let lent: Vec<_> = ui.hud.lent_values(&ui.values).collect();
+        self.view = Some(Arc::new(view_of(&ui.values, &lent, ui.published.objects())));
         self.seen = Some(seen);
     }
 }
 
-pub(super) fn view_of<'a>(values: &UiValues, objects: impl Iterator<Item = (&'static str, &'a Plain)>) -> HudView {
+pub(super) fn view_of<'a>(
+    values: &UiValues,
+    lent: &[(u16, Option<&UiValue>)],
+    objects: impl Iterator<Item = (&'static str, &'a Plain)>,
+) -> HudView {
     let values = values
         .slots()
+        .filter_map(|(id, v)| match lent.iter().find(|l| l.0 == id) {
+            Some(&(_, before)) => before.map(|b| (id, b)),
+            None => Some((id, v)),
+        })
         .filter(|&(id, _)| UiValues::name(id).is_some_and(|n| tier(n) != Tier::Never))
         .map(|(id, v)| (id, net(&v.plain())))
         .collect();

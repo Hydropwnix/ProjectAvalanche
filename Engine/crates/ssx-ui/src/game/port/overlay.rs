@@ -69,7 +69,15 @@ mod tests {
             {"name": "main", "initial": {"targets": [start]}, "states": [
                 {"name": "BootFlow", "states": [{"name": "bootlogo"}]},
                 {"name": "ActivityFeedEnabled", "states": [
-                    {"name": "MainFrontEndGlobe", "states": [{"name": "FrontEndGlobe", "states": [{"name": "MenuHub"}]}]},
+                    {"name": "MainFrontEndGlobe", "states": [{"name": "FrontEndGlobe", "states": [
+                        {"name": "MenuHub"},
+                        {"name": "Equipment", "initial": {"targets": ["EquipmentUser"]}, "states": [
+                            {"name": "EquipmentUser", "transitions": [
+                                {"event": "go_to_equipment_inventory", "targets": ["EquipmentInventory"]}
+                            ]},
+                            {"name": "EquipmentInventory"}
+                        ]}
+                    ]}]},
                     {"name": "MainActivityFeed", "states": [{"name": "ActivityFeed", "states": [{"name": "ActivityFeedClosed"}]}]}
                 ]},
                 {"name": "EquipmentLoading"},
@@ -79,7 +87,20 @@ mod tests {
                     ]}, {"name": "PauseMenu"}, {"name": "InGameSettingsMenu"}]},
                     {"name": "HUDUnloaded", "states": [{"name": "QuitStaging"}]}
                 ]}
-            ]}
+            ]},
+            toggled("finishmessage", "finishmessage", "hud_finishmessage"),
+            toggled("nisprompt", "nisprompt", "hud_nisprompt"),
+            toggled("hintpanel", "hint", "hint"),
+            toggled("hudmeters", "hudmeters", "hud_hudmeters")
+        ]})
+    }
+
+    fn toggled(region: &str, name: &str, view: &str) -> Json {
+        let (on, off) = (format!("{name}_on"), format!("{name}_off"));
+        serde_json::json!({"name": region, "initial": {"targets": [off]}, "states": [
+            {"name": on, "onEnter": [["loadView", [view]]], "onExit": [["unloadView", [view]]],
+                "transitions": [{"event": format!("{name}_disable"), "targets": [off]}]},
+            {"name": off, "transitions": [{"event": format!("{name}_enable"), "targets": [on]}]}
         ]})
     }
 
@@ -110,6 +131,76 @@ mod tests {
             assert!(nav.is_active("AvaMaps") && nav.is_active("FrontEndGlobe"), "from {start}");
             assert!(!nav.is_active("Gameplay") && !nav.is_active("EquipmentLoading"), "from {start}");
         }
+    }
+
+    #[test]
+    fn the_maps_page_goes_to_the_equipment_screen_and_back() {
+        let text = super::super::read_text(
+            &super::super::files::PortFiles,
+            &format!("{}nav/overlay.json", super::super::ROOT),
+        )
+        .unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        for inventory in [false, true] {
+            let mut nav = crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape("MenuHub")).unwrap()).unwrap();
+            settle(&mut nav);
+            nav.raise("go_to_ava_maps");
+            settle(&mut nav);
+            nav.raise("go_to_equipment");
+            settle(&mut nav);
+            assert!(nav.is_active("EquipmentUser") && !nav.is_active("AvaMaps"));
+            if inventory {
+                nav.raise("go_to_equipment_inventory");
+                settle(&mut nav);
+                assert!(nav.is_active("EquipmentInventory"));
+            }
+            nav.raise("go_to_ava_maps");
+            settle(&mut nav);
+            assert!(nav.is_active("AvaMaps") && !nav.is_active("Equipment"), "inventory {inventory}");
+        }
+    }
+
+    #[test]
+    fn the_hud_layout_screen_loads_its_examples_and_leaves_the_rest() {
+        use crate::game::fe::ava::hud_layout::{CLOSE_PAUSE, OPEN_PAUSE};
+        let text = super::super::read_text(
+            &super::super::files::PortFiles,
+            &format!("{}nav/overlay.json", super::super::ROOT),
+        )
+        .unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        let run = |nav: &mut crate::game::nav::Nav, event: &str| {
+            nav.raise(event);
+            let mut got = Vec::new();
+            while let Some(a) = nav.next_action() {
+                got.push(a.to_string());
+                nav.complete();
+            }
+            got
+        };
+        let mut nav =
+            crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape("InGameSettingsMenu")).unwrap()).unwrap();
+        settle(&mut nav);
+        run(&mut nav, "nisprompt_enable");
+        let opened = run(&mut nav, OPEN_PAUSE);
+        assert!(nav.is_active("AvaHudLayoutPause") && !nav.is_active("InGameSettingsMenu"));
+        for view in ["avahudlayoutpause", "hud_hudmeters", "hud_finishmessage", "hint"] {
+            assert!(opened.contains(&format!("loadView({view})")), "{view}: {opened:?}");
+        }
+        assert!(!opened.iter().any(|a| a.contains("hud_nisprompt")), "{opened:?}");
+        assert!(
+            nav.is_active("finishmessage_example") && nav.is_active("hint_example") && nav.is_active("nisprompt_on")
+        );
+        let finish = run(&mut nav, "finishmessage_enable");
+        assert_eq!(finish, ["unloadView(hud_finishmessage)", "loadView(hud_finishmessage)"]);
+        let closed = run(&mut nav, CLOSE_PAUSE);
+        assert!(nav.is_active("InGameSettingsMenu"));
+        assert!(
+            closed.contains(&"unloadView(hint)".to_string())
+                && closed.contains(&"unloadView(hud_hudmeters)".to_string())
+        );
+        assert!(!closed.iter().any(|a| a.contains("nisprompt") || a.contains("finishmessage")), "{closed:?}");
+        assert!(nav.is_active("finishmessage_on") && nav.is_active("nisprompt_on") && nav.is_active("hint_off"));
     }
 
     #[test]

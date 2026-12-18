@@ -197,18 +197,17 @@ impl GameUi {
         let moved = self.pointer.read_position != Some(pos);
         self.pointer.read_position = Some(pos);
         let mut wheel = latch.wheel;
-        if let Some(fe) = self.fe.as_mut().filter(|f| f.ava.hud.open.is_some()) {
-            use super::fe::ava::hud_layout;
-            let read = hud_layout::Pointer {
+        if let Some(fe) = self.fe.as_mut().filter(|f| f.ava.hud.open) {
+            use super::fe::ava::hud_layout::input::{Pointer, pointer};
+            let read = Pointer {
                 at: [pos.0, pos.1],
                 moved,
                 left: [left_down, latch.down[0]],
                 middle: [middle_down, latch.down[2]],
                 wheel,
             };
-            let on = hud_layout::pointer(fe, read);
             wheel = 0;
-            if !on {
+            if !pointer(fe, read) {
                 if moved {
                     cx.vm.pointer_event(PointerEvent::Move { x: pos.0, y: pos.1 });
                 }

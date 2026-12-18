@@ -7,7 +7,7 @@ use ssx_net_proto::join::{CHALLENGE_SIZE, JoinAnswer, JoinRequest, MAX_ANSWER_BO
 use ssx_net_proto::join::{HeldAsk, MAX_ASK_AFTER_MS, MAX_HOLD};
 use ssx_net_proto::keys::{ReplySecret, ServerKey};
 use ssx_net_proto::name::player_name;
-use ssx_net_proto::{API_LEVEL, BUILD_ID, NameError, PROTOCOL_VERSION};
+use ssx_net_proto::{API_LEVEL, NameError, PROTOCOL_VERSION, build_id};
 use thiserror::Error;
 use ureq::Agent;
 use zeroize::Zeroizing;
@@ -118,7 +118,7 @@ fn agent() -> Agent {
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(BUILD_ID)
+        .user_agent(build_id())
         .build()
         .into()
 }
@@ -258,7 +258,7 @@ fn run(
         player: identity.key(),
         server_addr: server,
         name,
-        build: BUILD_ID.into(),
+        build: build_id().into(),
         password: Zeroizing::new(params.password.to_vec()),
         content: params.content,
     };

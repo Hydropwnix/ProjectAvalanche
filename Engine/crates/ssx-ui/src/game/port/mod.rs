@@ -81,16 +81,19 @@ pub const FILES: &[(&str, &str)] = port_files![
     // value column of 336 whose focused row shows ‹ › and steps with left / right as the disc's settings rows do; the
     // console has no mods and no such screen.
     "views/ava_modmenu.json",
-    // PORT(choice): the HUD's layout (issue 154) is a screen of the port's own over the HUD's views: no frame, only
-    // the inputs; its grid, boxes and opacity sliders are drawn by the host (`fe::ava::hud_layout`); the console's HUD
-    // has fixed places.
+    "viewmodels/avamodmenu.vm",
+    "viewmodels/avamodmenupause.vm",
+    "viewmodels/datadefinitions/avamodmenu.dd",
+    // PORT(choice): the HUD layout screen (hudlayout1, from PR #166; issue 154) is a view of the port's own over the
+    // ride's HUD in the pause (`ava_hudlayout_pause`, the screen layer; its state `AvaHudLayoutPause` shows the HUD
+    // with the views of the disc's `HUD` state and the parts' examples): no frame, a 600 × 200 window beside the part
+    // being edited, the button guide at the bottom (the pad's glyphs, or the keyboard's and the pointer's keys); its
+    // grid and the parts' boxes are drawn by the host (`fe::ava::hud_layout`). The console's HUD has fixed places and no
+    // setting.
     "views/ava_hudlayout.json",
     "viewmodels/avahudlayout.vm",
     "viewmodels/avahudlayoutpause.vm",
     "viewmodels/datadefinitions/avahudlayout.dd",
-    "viewmodels/avamodmenu.vm",
-    "viewmodels/avamodmenupause.vm",
-    "viewmodels/datadefinitions/avamodmenu.dd",
     // PORT(choice): the pause menu's Mods item is the action of a provider the port adds to the disc's `pausemenu`
     // view model (`avamodspause`, `viewmodels/extensions.json`); the console's pause menu has no such item.
     "viewmodels/datadefinitions/avamodspause.dd",
@@ -127,6 +130,9 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_maps_message.pop",
     "popups/ava_level_lost.pop",
     "popups/ava_settings_broken.pop",
+    "popups/ava_settings_newer.pop",
+    "popups/ava_hud_settings_broken.pop",
+    "popups/ava_hud_settings_newer.pop",
     "strings/eng_us.json",
     "credits.json",
     "third_party.json",
@@ -157,6 +163,7 @@ pub const NET_FILES: &[(&str, &str)] = port_files![
     "popups/ava_options_message.pop",
     "popups/ava_name_refused.pop",
     "popups/ava_name_settings_broken.pop",
+    "popups/ava_name_settings_newer.pop",
     // PORT(choice): the Players screen's list is laid out in the track listing's frame (a header band at (90, 219),
     // the rows' panel at (92, 257), 826 wide, 8 rows of 34 px as the listing's over its 4 stripes, DIN Engschrift 20;
     // the disc's scroll bar at (923, 258), its track 8 px right of the panel's edge, 275 = 8 · 34 + 3 long as the

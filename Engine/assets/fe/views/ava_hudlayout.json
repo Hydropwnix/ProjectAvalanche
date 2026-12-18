@@ -2,767 +2,183 @@
   "format": 1,
   "view": "ava_hudlayout",
   "layer": "activityfeed",
-  "also": [
-    {
-      "view": "ava_hudlayout_pause",
-      "layer": "screen"
-    }
-  ],
-  "stage": [
-    1280,
-    720
-  ],
+  "also": [{"view": "ava_hudlayout_pause", "layer": "screen"}],
+  "stage": [1280, 720],
   "frame_rate": 30,
   "imports": [
-    {
-      "name": "Panel",
-      "url": "components/Panel.swf",
-      "symbol": "components.Panel"
-    },
-    {
-      "name": "Callouts",
-      "url": "components/ButtonCalloutBar.swf",
-      "symbol": "components.ButtonCalloutBar"
-    },
-    {
-      "name": "Glyph",
-      "url": "components/ButtonCallout.swf",
-      "symbol": "components.ButtonCallout"
-    }
+    {"name": "Panel", "url": "components/Panel.swf", "symbol": "components.Panel"},
+    {"name": "Callouts", "url": "components/ButtonCalloutBar.swf", "symbol": "components.ButtonCalloutBar"},
+    {"name": "Glyph", "url": "components/ButtonCallout.swf", "symbol": "components.ButtonCallout"}
   ],
   "symbols": [
-    {
-      "name": "AvaHudLayoutPanel",
-      "children": [
-        {
-          "instance": "mcBacking",
-          "x": 0,
-          "y": 0,
-          "alpha": 92,
-          "rect": {
-            "width": 600,
-            "height": 200,
-            "color": "#04131a"
-          }
-        },
-        {
-          "instance": "mcHeaderPanel",
-          "symbol": "Panel",
-          "x": 0,
-          "y": 0
-        },
-        {
-          "instance": "txtPart",
-          "x": 12,
-          "y": 7,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 300,
-            "height": 30
-          }
-        },
-        {
-          "instance": "txtMode",
-          "x": 388,
-          "y": 7,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#ffc845",
-            "width": 200,
-            "height": 30,
-            "align": "right"
-          }
-        },
-        {
-          "instance": "mcBodyPanel",
-          "symbol": "Panel",
-          "x": 2,
-          "y": 38
-        },
-        {
-          "instance": "txtOpacityLabel",
-          "x": 12,
-          "y": 46,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#6eb7c6",
-            "width": 110,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcOpLess",
-          "symbol": "Glyph",
-          "x": 160,
-          "y": 61
-        },
-        {
-          "instance": "mcOpMore",
-          "symbol": "Glyph",
-          "x": 523,
-          "y": 61
-        },
-        {
-          "instance": "txtOpacity",
-          "x": 520,
-          "y": 46,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 68,
-            "height": 30,
-            "align": "right"
-          }
-        },
-        {
-          "instance": "txtSizeLabel",
-          "x": 12,
-          "y": 80,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#6eb7c6",
-            "width": 110,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcSizeLess",
-          "symbol": "Glyph",
-          "x": 160,
-          "y": 95
-        },
-        {
-          "instance": "mcSizeMore",
-          "symbol": "Glyph",
-          "x": 523,
-          "y": 95
-        },
-        {
-          "instance": "txtSize",
-          "x": 520,
-          "y": 80,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 68,
-            "height": 30,
-            "align": "right"
-          }
-        },
-        {
-          "instance": "txtPosLabel",
-          "x": 12,
-          "y": 114,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#6eb7c6",
-            "width": 110,
-            "height": 30
-          }
-        },
-        {
-          "instance": "txtPos",
-          "x": 130,
-          "y": 114,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 458,
-            "height": 30,
-            "align": "right"
-          }
-        }
-      ]
-    },
-    {
-      "name": "AvaHudLayoutAsk",
-      "children": [
-        {
-          "instance": "mcDim",
-          "alpha": 60,
-          "rect": {
-            "width": 1280,
-            "height": 720,
-            "color": "#000000"
-          }
-        },
-        {
-          "instance": "mcAskPanel",
-          "symbol": "Panel",
-          "x": 390,
-          "y": 285
-        },
-        {
-          "instance": "txtAsk",
-          "x": 390,
-          "y": 300,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 26,
-            "color": "#b8f3ff",
-            "width": 500,
-            "height": 36,
-            "align": "center"
-          }
-        },
-        {
-          "instance": "mcAskSave",
-          "symbol": "Glyph",
-          "x": 455,
-          "y": 370
-        },
-        {
-          "instance": "txtAskSave",
-          "x": 457,
-          "y": 355,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 110,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcAskDiscard",
-          "symbol": "Glyph",
-          "x": 585,
-          "y": 370
-        },
-        {
-          "instance": "txtAskDiscard",
-          "x": 587,
-          "y": 355,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 130,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcAskKeep",
-          "symbol": "Glyph",
-          "x": 735,
-          "y": 370
-        },
-        {
-          "instance": "txtAskKeep",
-          "x": 737,
-          "y": 355,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 130,
-            "height": 30
-          }
-        }
-      ]
-    },
-    {
-      "name": "AvaHudLayoutGuide",
-      "children": [
-        {
-          "instance": "mcGuidePanel",
-          "symbol": "Panel",
-          "x": 0,
-          "y": 0
-        },
-        {
-          "instance": "mcGuideIcon0",
-          "symbol": "Glyph",
-          "x": 48,
-          "y": 21
-        },
-        {
-          "instance": "txtGuideChoose",
-          "x": 50,
-          "y": 6,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 72,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcGuideIcon1",
-          "symbol": "Glyph",
-          "x": 166,
-          "y": 21
-        },
-        {
-          "instance": "mcGuideIcon2",
-          "symbol": "Glyph",
-          "x": 200,
-          "y": 21
-        },
-        {
-          "instance": "txtGuideNext",
-          "x": 202,
-          "y": 6,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 54,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcGuideIcon3",
-          "symbol": "Glyph",
-          "x": 300,
-          "y": 21
-        },
-        {
-          "instance": "txtGuideEdit",
-          "x": 302,
-          "y": 6,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 50,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcGuideIcon4",
-          "symbol": "Glyph",
-          "x": 396,
-          "y": 21
-        },
-        {
-          "instance": "txtGuideResetAll",
-          "x": 398,
-          "y": 6,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 86,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcGuideIcon5",
-          "symbol": "Glyph",
-          "x": 528,
-          "y": 21
-        },
-        {
-          "instance": "txtGuideSave",
-          "x": 530,
-          "y": 6,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 54,
-            "height": 30
-          }
-        },
-        {
-          "instance": "mcGuideIcon6",
-          "symbol": "Glyph",
-          "x": 628,
-          "y": 21
-        },
-        {
-          "instance": "txtGuideBack",
-          "x": 630,
-          "y": 6,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 20,
-            "color": "#c3fdf9",
-            "width": 54,
-            "height": 30
-          }
-        },
-        {
-          "instance": "txtGuideMouse",
-          "x": 692,
-          "y": 7,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#6eb7c6",
-            "width": 350,
-            "height": 28
-          }
-        }
-      ]
-    },
-    {
-      "name": "AvaHudLayout",
-      "export": true,
-      "children": [
-        {
-          "instance": "mcInput",
-          "alpha": 0,
-          "rect": {
-            "width": 1,
-            "height": 1,
-            "color": "#000000"
-          }
-        },
-        {
-          "instance": "mcPanel",
-          "symbol": "AvaHudLayoutPanel",
-          "x": 90,
-          "y": 181
-        },
-        {
-          "instance": "mcAsk",
-          "symbol": "AvaHudLayoutAsk"
-        },
-        {
-          "instance": "mcGuide",
-          "symbol": "AvaHudLayoutGuide",
-          "x": 119,
-          "y": 666
-        },
-        {
-          "instance": "mcCallouts",
-          "x": 102,
-          "y": 339,
-          "symbol": "Callouts"
-        }
-      ]
-    }
+    {"name": "AvaHudLayoutPanel", "children": [
+      {"instance": "mcBacking", "x": 0, "y": 0, "alpha": 92, "rect": {"width": 600, "height": 200,
+        "color": "#04131a"}},
+      {"instance": "mcHeaderPanel", "symbol": "Panel", "x": 0, "y": 0},
+      {"instance": "txtPart", "x": 12, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20, "color": "#c3fdf9",
+        "width": 300, "height": 30}},
+      {"instance": "txtMode", "x": 388, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20, "color": "#ffc845",
+        "width": 200, "height": 30, "align": "right"}},
+      {"instance": "mcBodyPanel", "symbol": "Panel", "x": 2, "y": 38},
+      {"instance": "txtOpacityLabel", "x": 12, "y": 46, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#6eb7c6", "width": 110, "height": 30}},
+      {"instance": "mcOpLess", "symbol": "Glyph", "x": 160, "y": 61},
+      {"instance": "mcOpMore", "symbol": "Glyph", "x": 523, "y": 61},
+      {"instance": "txtOpacity", "x": 520, "y": 46, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 68, "height": 30, "align": "right"}},
+      {"instance": "txtSizeLabel", "x": 12, "y": 80, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#6eb7c6", "width": 110, "height": 30}},
+      {"instance": "mcSizeLess", "symbol": "Glyph", "x": 160, "y": 95},
+      {"instance": "mcSizeMore", "symbol": "Glyph", "x": 523, "y": 95},
+      {"instance": "txtSize", "x": 520, "y": 80, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 68, "height": 30, "align": "right"}},
+      {"instance": "txtPosLabel", "x": 12, "y": 114, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#6eb7c6", "width": 110, "height": 30}},
+      {"instance": "txtPos", "x": 130, "y": 114, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 458, "height": 30, "align": "right"}},
+      {"instance": "txtKeysEdit", "x": 12, "y": 148, "text": {"font": "DIN Engschrift Std", "size": 18,
+        "color": "#6eb7c6", "width": 576, "height": 52, "multiline": true, "wrap": true}}
+    ]},
+    {"name": "AvaHudLayoutAsk", "children": [
+      {"instance": "mcDim", "alpha": 60, "rect": {"width": 1280, "height": 720, "color": "#000000"}},
+      {"instance": "mcAskPanel", "symbol": "Panel", "x": 320, "y": 285},
+      {"instance": "txtAsk", "x": 320, "y": 300, "text": {"font": "DIN Engschrift Std", "size": 26,
+        "color": "#b8f3ff", "width": 640, "height": 36, "align": "center"}},
+      {"instance": "mcAskSave", "symbol": "Glyph", "x": 350, "y": 370},
+      {"instance": "txtAskSave", "x": 352, "y": 355, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 175, "height": 30}},
+      {"instance": "mcAskDiscard", "symbol": "Glyph", "x": 540, "y": 370},
+      {"instance": "txtAskDiscard", "x": 542, "y": 355, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 185, "height": 30}},
+      {"instance": "mcAskKeep", "symbol": "Glyph", "x": 740, "y": 370},
+      {"instance": "txtAskKeep", "x": 742, "y": 355, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 205, "height": 30}}
+    ]},
+    {"name": "AvaHudLayoutGuide", "children": [
+      {"instance": "mcGuidePanel", "symbol": "Panel", "x": 0, "y": 0},
+      {"instance": "mcGuideIcon0", "symbol": "Glyph", "x": 48, "y": 21},
+      {"instance": "txtGuideChoose", "x": 50, "y": 6, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 72, "height": 30}},
+      {"instance": "mcGuideIcon1", "symbol": "Glyph", "x": 166, "y": 21},
+      {"instance": "mcGuideIcon2", "symbol": "Glyph", "x": 200, "y": 21},
+      {"instance": "txtGuideNext", "x": 202, "y": 6, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 54, "height": 30}},
+      {"instance": "mcGuideIcon3", "symbol": "Glyph", "x": 300, "y": 21},
+      {"instance": "txtGuideEdit", "x": 302, "y": 6, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 50, "height": 30}},
+      {"instance": "mcGuideIcon4", "symbol": "Glyph", "x": 396, "y": 21},
+      {"instance": "txtGuideResetAll", "x": 398, "y": 6, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 86, "height": 30}},
+      {"instance": "mcGuideIcon5", "symbol": "Glyph", "x": 528, "y": 21},
+      {"instance": "txtGuideSave", "x": 530, "y": 6, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 54, "height": 30}},
+      {"instance": "mcGuideIcon6", "symbol": "Glyph", "x": 628, "y": 21},
+      {"instance": "txtGuideBack", "x": 630, "y": 6, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 54, "height": 30}}
+    ]},
+    {"name": "AvaHudLayoutKeys", "children": [
+      {"instance": "mcKeysPanel", "symbol": "Panel", "x": 0, "y": 0},
+      {"instance": "txtKeys", "x": 12, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 18, "color": "#c3fdf9",
+        "width": 916, "height": 28, "align": "center"}}
+    ]},
+    {"name": "AvaHudLayout", "export": true, "children": [
+      {"instance": "mcInput", "alpha": 0, "rect": {"width": 1, "height": 1, "color": "#000000"}},
+      {"instance": "mcPanel", "symbol": "AvaHudLayoutPanel", "x": 90, "y": 181},
+      {"instance": "mcAsk", "symbol": "AvaHudLayoutAsk"},
+      {"instance": "mcGuide", "symbol": "AvaHudLayoutGuide", "x": 290, "y": 666},
+      {"instance": "mcKeys", "symbol": "AvaHudLayoutKeys", "x": 170, "y": 666},
+      {"instance": "mcCallouts", "symbol": "Callouts", "x": 102, "y": 339}
+    ]}
   ],
-  "view_symbol": {
-    "symbol": "AvaHudLayout"
-  },
+  "view_symbol": {"symbol": "AvaHudLayout"},
   "logic": {
     "base": "activity_feed_view",
     "input_priority": "medium",
     "consume_unmapped": true,
-    "data": [
-      "ava_hudlayout"
-    ],
+    "data": ["ava_hudlayout"],
     "texts": [
-      {
-        "target": "mcPanel.txtPart",
-        "data": "ava_hudlayout",
-        "field": "part"
-      },
-      {
-        "target": "mcPanel.txtMode",
-        "data": "ava_hudlayout",
-        "field": "mode"
-      },
-      {
-        "target": "mcPanel.txtOpacityLabel",
-        "data": "ava_hudlayout",
-        "field": "opacityLabel"
-      },
-      {
-        "target": "mcPanel.txtOpacity",
-        "data": "ava_hudlayout",
-        "field": "opacity"
-      },
-      {
-        "target": "mcPanel.txtSizeLabel",
-        "data": "ava_hudlayout",
-        "field": "sizeLabel"
-      },
-      {
-        "target": "mcPanel.txtSize",
-        "data": "ava_hudlayout",
-        "field": "size"
-      },
-      {
-        "target": "mcPanel.txtPosLabel",
-        "data": "ava_hudlayout",
-        "field": "posLabel"
-      },
-      {
-        "target": "mcPanel.txtPos",
-        "data": "ava_hudlayout",
-        "field": "pos"
-      },
-      {
-        "target": "mcAsk.txtAsk",
-        "data": "ava_hudlayout",
-        "field": "ask"
-      },
-      {
-        "target": "mcAsk.txtAskSave",
-        "data": "ava_hudlayout",
-        "field": "askSave"
-      },
-      {
-        "target": "mcAsk.txtAskDiscard",
-        "data": "ava_hudlayout",
-        "field": "askDiscard"
-      },
-      {
-        "target": "mcAsk.txtAskKeep",
-        "data": "ava_hudlayout",
-        "field": "askKeep"
-      },
-      {
-        "target": "mcGuide.txtGuideChoose",
-        "data": "ava_hudlayout",
-        "field": "guideChoose"
-      },
-      {
-        "target": "mcGuide.txtGuideNext",
-        "data": "ava_hudlayout",
-        "field": "guideNext"
-      },
-      {
-        "target": "mcGuide.txtGuideEdit",
-        "data": "ava_hudlayout",
-        "field": "guideEdit"
-      },
-      {
-        "target": "mcGuide.txtGuideResetAll",
-        "data": "ava_hudlayout",
-        "field": "guideResetAll"
-      },
-      {
-        "target": "mcGuide.txtGuideSave",
-        "data": "ava_hudlayout",
-        "field": "guideSave"
-      },
-      {
-        "target": "mcGuide.txtGuideBack",
-        "data": "ava_hudlayout",
-        "field": "guideBack"
-      },
-      {
-        "target": "mcGuide.txtGuideMouse",
-        "data": "ava_hudlayout",
-        "field": "guideMouse"
-      }
+      {"target": "mcPanel.txtPart", "data": "ava_hudlayout", "field": "part"},
+      {"target": "mcPanel.txtMode", "data": "ava_hudlayout", "field": "mode"},
+      {"target": "mcPanel.txtOpacityLabel", "data": "ava_hudlayout", "field": "opacityLabel"},
+      {"target": "mcPanel.txtOpacity", "data": "ava_hudlayout", "field": "opacity"},
+      {"target": "mcPanel.txtSizeLabel", "data": "ava_hudlayout", "field": "sizeLabel"},
+      {"target": "mcPanel.txtSize", "data": "ava_hudlayout", "field": "size"},
+      {"target": "mcPanel.txtPosLabel", "data": "ava_hudlayout", "field": "posLabel"},
+      {"target": "mcPanel.txtPos", "data": "ava_hudlayout", "field": "pos"},
+      {"target": "mcAsk.txtAsk", "data": "ava_hudlayout", "field": "ask"},
+      {"target": "mcAsk.txtAskSave", "data": "ava_hudlayout", "field": "askSave"},
+      {"target": "mcAsk.txtAskDiscard", "data": "ava_hudlayout", "field": "askDiscard"},
+      {"target": "mcAsk.txtAskKeep", "data": "ava_hudlayout", "field": "askKeep"},
+      {"target": "mcGuide.txtGuideChoose", "data": "ava_hudlayout", "field": "guideChoose"},
+      {"target": "mcGuide.txtGuideNext", "data": "ava_hudlayout", "field": "guideNext"},
+      {"target": "mcGuide.txtGuideEdit", "data": "ava_hudlayout", "field": "guideEdit"},
+      {"target": "mcGuide.txtGuideResetAll", "data": "ava_hudlayout", "field": "guideResetAll"},
+      {"target": "mcGuide.txtGuideSave", "data": "ava_hudlayout", "field": "guideSave"},
+      {"target": "mcGuide.txtGuideBack", "data": "ava_hudlayout", "field": "guideBack"},
+      {"target": "mcKeys.txtKeys", "data": "ava_hudlayout", "field": "keys"},
+      {"target": "mcPanel.txtKeysEdit", "data": "ava_hudlayout", "field": "keys"}
     ],
     "visibles": [
-      {
-        "target": "mcAsk",
-        "data": "ava_hudlayout",
-        "field": "bAsk"
-      },
-      {
-        "target": "mcGuide",
-        "data": "ava_hudlayout",
-        "field": "bGuide"
-      }
+      {"target": "mcAsk", "data": "ava_hudlayout", "field": "bAsk"},
+      {"target": "mcGuide", "data": "ava_hudlayout", "field": "bPadGuide"},
+      {"target": "mcCallouts", "data": "ava_hudlayout", "field": "bPadEdit"},
+      {"target": "mcKeys", "data": "ava_hudlayout", "field": "bKeysGuide"},
+      {"target": "mcPanel.txtKeysEdit", "data": "ava_hudlayout", "field": "bKeysEdit"},
+      {"target": "mcPanel.mcOpLess", "data": "ava_hudlayout", "field": "bPad"},
+      {"target": "mcPanel.mcOpMore", "data": "ava_hudlayout", "field": "bPad"},
+      {"target": "mcPanel.mcSizeLess", "data": "ava_hudlayout", "field": "bPad"},
+      {"target": "mcPanel.mcSizeMore", "data": "ava_hudlayout", "field": "bPad"},
+      {"target": "mcAsk.mcAskSave", "data": "ava_hudlayout", "field": "bPad"},
+      {"target": "mcAsk.mcAskDiscard", "data": "ava_hudlayout", "field": "bPad"},
+      {"target": "mcAsk.mcAskKeep", "data": "ava_hudlayout", "field": "bPad"}
     ],
     "panels": [
-      {
-        "target": "mcPanel.mcHeaderPanel",
-        "width": 600,
-        "height": 38,
-        "dimmer": 60
-      },
-      {
-        "target": "mcPanel.mcBodyPanel",
-        "width": 598,
-        "height": 160,
-        "dimmer": 60
-      },
-      {
-        "target": "mcAsk.mcAskPanel",
-        "width": 500,
-        "height": 130,
-        "dimmer": 100
-      },
-      {
-        "target": "mcGuide.mcGuidePanel",
-        "width": 1042,
-        "height": 40,
-        "dimmer": 80
-      }
+      {"target": "mcPanel.mcHeaderPanel", "width": 600, "height": 38, "dimmer": 60},
+      {"target": "mcPanel.mcBodyPanel", "width": 598, "height": 160, "dimmer": 60},
+      {"target": "mcAsk.mcAskPanel", "width": 640, "height": 130, "dimmer": 100},
+      {"target": "mcGuide.mcGuidePanel", "width": 700, "height": 40, "dimmer": 80},
+      {"target": "mcKeys.mcKeysPanel", "width": 940, "height": 40, "dimmer": 80}
     ],
     "icons": [
-      {
-        "target": "mcPanel.mcOpLess",
-        "icon": "CALLOUT_L1"
-      },
-      {
-        "target": "mcPanel.mcOpMore",
-        "icon": "CALLOUT_R1"
-      },
-      {
-        "target": "mcPanel.mcSizeLess",
-        "icon": "CALLOUT_L2"
-      },
-      {
-        "target": "mcPanel.mcSizeMore",
-        "icon": "CALLOUT_R2"
-      },
-      {
-        "target": "mcAsk.mcAskSave",
-        "icon": "CALLOUT_FACE_BUTTON_PRIMARY"
-      },
-      {
-        "target": "mcAsk.mcAskDiscard",
-        "icon": "CALLOUT_FACE_BUTTON_TERTIARY"
-      },
-      {
-        "target": "mcAsk.mcAskKeep",
-        "icon": "CALLOUT_FACE_BUTTON_SECONDARY"
-      },
-      {
-        "target": "mcGuide.mcGuideIcon0",
-        "icon": "CALLOUT_DPAD"
-      },
-      {
-        "target": "mcGuide.mcGuideIcon1",
-        "icon": "CALLOUT_L1"
-      },
-      {
-        "target": "mcGuide.mcGuideIcon2",
-        "icon": "CALLOUT_R1"
-      },
-      {
-        "target": "mcGuide.mcGuideIcon3",
-        "icon": "CALLOUT_FACE_BUTTON_PRIMARY"
-      },
-      {
-        "target": "mcGuide.mcGuideIcon4",
-        "icon": "CALLOUT_FACE_BUTTON_QUATERNARY"
-      },
-      {
-        "target": "mcGuide.mcGuideIcon5",
-        "icon": "CALLOUT_START"
-      },
-      {
-        "target": "mcGuide.mcGuideIcon6",
-        "icon": "CALLOUT_BACK"
-      }
+      {"target": "mcPanel.mcOpLess", "icon": "CALLOUT_L1"},
+      {"target": "mcPanel.mcOpMore", "icon": "CALLOUT_R1"},
+      {"target": "mcPanel.mcSizeLess", "icon": "CALLOUT_L2"},
+      {"target": "mcPanel.mcSizeMore", "icon": "CALLOUT_R2"},
+      {"target": "mcAsk.mcAskSave", "icon": "CALLOUT_FACE_BUTTON_PRIMARY"},
+      {"target": "mcAsk.mcAskDiscard", "icon": "CALLOUT_FACE_BUTTON_TERTIARY"},
+      {"target": "mcAsk.mcAskKeep", "icon": "CALLOUT_FACE_BUTTON_SECONDARY"},
+      {"target": "mcGuide.mcGuideIcon0", "icon": "CALLOUT_DPAD"},
+      {"target": "mcGuide.mcGuideIcon1", "icon": "CALLOUT_L1"},
+      {"target": "mcGuide.mcGuideIcon2", "icon": "CALLOUT_R1"},
+      {"target": "mcGuide.mcGuideIcon3", "icon": "CALLOUT_FACE_BUTTON_PRIMARY"},
+      {"target": "mcGuide.mcGuideIcon4", "icon": "CALLOUT_FACE_BUTTON_QUATERNARY"},
+      {"target": "mcGuide.mcGuideIcon5", "icon": "CALLOUT_START"},
+      {"target": "mcGuide.mcGuideIcon6", "icon": "CALLOUT_BACK"}
     ],
-    "callouts": {
-      "target": "mcCallouts",
-      "buttons": [
-        {
-          "icon": "CALLOUT_FACE_BUTTON_PRIMARY",
-          "label": "TXT_AVA_HUD_DONE"
-        },
-        {
-          "icon": "CALLOUT_DPAD",
-          "label": "TXT_AVA_HUD_MOVE"
-        },
-        {
-          "icon": "CALLOUT_FACE_BUTTON_TERTIARY",
-          "label": "TXT_AVA_HUD_RESET"
-        },
-        {
-          "icon": "CALLOUT_R3",
-          "label": "TXT_AVA_HUD_STEP"
-        },
-        {
-          "icon": "CALLOUT_START",
-          "label": "TXT_AVA_HUD_SAVE"
-        },
-        {
-          "icon": "CALLOUT_BACK",
-          "label": "TXT_AVA_HUD_BACK"
-        }
-      ]
-    },
+    "callouts": {"target": "mcCallouts", "buttons": [{"icon": "CALLOUT_FACE_BUTTON_PRIMARY",
+      "label": "TXT_AVA_HUD_DONE"}, {"icon": "CALLOUT_DPAD", "label": "TXT_AVA_HUD_MOVE"},
+      {"icon": "CALLOUT_FACE_BUTTON_TERTIARY", "label": "TXT_AVA_HUD_RESET"}, {"icon": "CALLOUT_R3",
+      "label": "TXT_AVA_HUD_STEP"}, {"icon": "CALLOUT_START", "label": "TXT_AVA_HUD_SAVE"}, {"icon": "CALLOUT_BACK",
+      "label": "TXT_AVA_HUD_BACK"}]},
     "inputs": [
-      {
-        "key": "ADVANCE",
-        "action": "A_AvaHudSelect"
-      },
-      {
-        "key": "DPAD_LEFT",
-        "action": "A_AvaHudMoveX",
-        "param": -1
-      },
-      {
-        "key": "LAS_LEFT",
-        "action": "A_AvaHudMoveX",
-        "param": -1
-      },
-      {
-        "key": "DPAD_RIGHT",
-        "action": "A_AvaHudMoveX",
-        "param": 1
-      },
-      {
-        "key": "LAS_RIGHT",
-        "action": "A_AvaHudMoveX",
-        "param": 1
-      },
-      {
-        "key": "DPAD_UP",
-        "action": "A_AvaHudMoveY",
-        "param": -1
-      },
-      {
-        "key": "LAS_UP",
-        "action": "A_AvaHudMoveY",
-        "param": -1
-      },
-      {
-        "key": "DPAD_DOWN",
-        "action": "A_AvaHudMoveY",
-        "param": 1
-      },
-      {
-        "key": "LAS_DOWN",
-        "action": "A_AvaHudMoveY",
-        "param": 1
-      },
-      {
-        "key": "LEFT_BUMPER",
-        "action": "A_AvaHudOpacity",
-        "param": -1
-      },
-      {
-        "key": "RIGHT_BUMPER",
-        "action": "A_AvaHudOpacity",
-        "param": 1
-      },
-      {
-        "key": "LEFT_TRIGGER",
-        "action": "A_AvaHudSize",
-        "param": -1
-      },
-      {
-        "key": "RIGHT_TRIGGER",
-        "action": "A_AvaHudSize",
-        "param": 1
-      },
-      {
-        "key": "DIGITAL_FOUR",
-        "action": "A_AvaHudReset"
-      },
-      {
-        "key": "DIGITAL_THREE",
-        "action": "A_AvaHudResetAll"
-      },
-      {
-        "key": "RAS",
-        "action": "A_AvaHudStep"
-      },
-      {
-        "key": "START",
-        "action": "A_AvaHudSave"
-      },
-      {
-        "key": "BACK",
-        "action": "A_AvaHudBack",
-        "sound": "menu_back"
-      }
+      {"key": "ADVANCE", "action": "A_AvaHudSelect"},
+      {"key": "DPAD_LEFT", "action": "A_AvaHudMoveX", "param": -1},
+      {"key": "LAS_LEFT", "action": "A_AvaHudMoveX", "param": -1},
+      {"key": "DPAD_RIGHT", "action": "A_AvaHudMoveX", "param": 1},
+      {"key": "LAS_RIGHT", "action": "A_AvaHudMoveX", "param": 1},
+      {"key": "DPAD_UP", "action": "A_AvaHudMoveY", "param": -1},
+      {"key": "LAS_UP", "action": "A_AvaHudMoveY", "param": -1},
+      {"key": "DPAD_DOWN", "action": "A_AvaHudMoveY", "param": 1},
+      {"key": "LAS_DOWN", "action": "A_AvaHudMoveY", "param": 1},
+      {"key": "LEFT_BUMPER", "action": "A_AvaHudOpacity", "param": -1},
+      {"key": "RIGHT_BUMPER", "action": "A_AvaHudOpacity", "param": 1},
+      {"key": "LEFT_TRIGGER", "action": "A_AvaHudSize", "param": -1},
+      {"key": "RIGHT_TRIGGER", "action": "A_AvaHudSize", "param": 1},
+      {"key": "DIGITAL_FOUR", "action": "A_AvaHudReset"},
+      {"key": "DIGITAL_THREE", "action": "A_AvaHudResetAll"},
+      {"key": "RAS", "action": "A_AvaHudStep"},
+      {"key": "START", "action": "A_AvaHudSave"},
+      {"key": "BACK", "action": "A_AvaHudBack", "sound": "menu_back"}
     ]
   }
 }

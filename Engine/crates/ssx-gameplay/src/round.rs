@@ -84,6 +84,7 @@ pub struct Changes {
     pub state: bool,
     pub start: Option<(u16, u32, Vec<u16>)>,
     pub scene: bool,
+    pub props: Vec<u64>,
     pub roles: bool,
     pub standings: bool,
 }
@@ -246,6 +247,7 @@ impl Instance {
             (m.frozen, m.rerun, m.rerun_waits) = (false, None, false);
         }
         out.scene |= self.scene.reset();
+        out.props.extend(self.props.reset());
         out.roles = true;
         c.rows_changed = true;
         self.enter(c, InstanceState::Lobby, now, out);

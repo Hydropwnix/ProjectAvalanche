@@ -327,6 +327,9 @@ struct GotoPlace {
     frame: u16,
 }
 
+// PORT(choice): a HUD part's placement is applied where it is drawn and where the pointer hits it, never to its clips'
+// own properties, so the movies' scripts read the places, sizes and alphas they set (`_x`, `localToGlobal`,
+// `getBounds`); the console's HUD has fixed places and sizes and no opacity setting.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HudPlaced {
     pub offset: [f32; 2],
@@ -334,6 +337,14 @@ pub struct HudPlaced {
     pub scale: f32,
     pub pivot: [f32; 2],
     pub example: bool,
+}
+
+impl HudPlaced {
+    pub fn matrix(&self) -> Mat2d {
+        let [px, py] = self.pivot.map(|v| v * 20.0);
+        let [dx, dy] = self.offset.map(|v| v * 20.0);
+        Mat2d::translate(px + dx, py + dy).mul(&Mat2d::scale(self.scale, self.scale)).mul(&Mat2d::translate(-px, -py))
+    }
 }
 
 pub struct Player {

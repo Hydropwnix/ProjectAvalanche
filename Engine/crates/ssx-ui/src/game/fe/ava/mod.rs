@@ -32,9 +32,9 @@ pub struct Ava {
     #[cfg(feature = "net")]
     pub profile_name_due: bool,
     pub maps: maps::Maps,
+    pub hud: hud_layout::HudEditor,
     pub mods: mods::Mods,
     pub photo: photo::Photo,
-    pub hud: hud_layout::HudEditor,
     #[cfg(feature = "net")]
     pub browser: browser::Browser,
     #[cfg(feature = "net")]

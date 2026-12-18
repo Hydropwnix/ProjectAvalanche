@@ -175,7 +175,8 @@ impl Component for DynamicLeaderboard {
 }
 
 // PORT(choice): on the HUD layout screen, a ride whose leaderboard is not up shows one of four rows (gold, the player,
-// silver, bronze), taken away when the screen closes; the console's HUD has no layout screen.
+// silver, bronze; four riders, a race against three), taken away when the screen closes and built again from the
+// ride's values; the console's HUD has no layout screen.
 const EXAMPLE_ROWS: [(&str, i32, i32, bool); 4] = [
     ("Mac", 1_250_000, 2, false),
     ("Elise", 1_100_000, -1, true),
@@ -187,14 +188,8 @@ impl DynamicLeaderboard {
     pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
         if on {
             let up = env.values.bool(id::DYNAMIC_LEADERBOARD_ENABLED) && !env.values.rows(id::LEADERBOARD).is_empty();
-            if self.example
-                || up
-                || !self.bound
-                || self.built
-                || self.shown
-                || self.animating
-                || self.container.is_none()
-            {
+            let busy = self.built || self.shown || self.animating || self.container.is_none();
+            if self.example || up || !self.bound || busy {
                 return;
             }
             let rows = EXAMPLE_ROWS

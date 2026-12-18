@@ -168,7 +168,7 @@ impl GameUi {
                 nav_events: &mut nav_events,
                 gear: self.gear,
             };
-            let examples = self.fe.as_ref().is_some_and(|f| f.ava.hud.open.is_some());
+            let examples = self.fe.as_ref().is_some_and(|f| f.ava.hud.open);
             self.hud.examples(&mut cx, &mut env, self.fe.as_ref().map(|f| &f.hints.records), examples);
             let active = |p: &str| self.store.active.iter().any(|x| x == p);
             if self.fe.is_none() || active("hud") {
@@ -191,9 +191,7 @@ impl GameUi {
                 }
             }
             self.hud.hint.update(&mut cx, &mut env, dt, self.fe.as_ref().map(|f| &f.hints.records));
-            let held = fe::ava::hud_layout::held(self.reader.polled());
-            fe::ava::hud_layout::hold(self.fe.as_mut(), held, dt as f32);
-            fe::ava::hud_layout::place(self.fe.as_mut(), &self.hud, &mut cx);
+            self.place_hud(&mut cx);
             if let Some(fe) = self.fe.as_mut() {
                 let mut fenv = fe::FeEnv {
                     values: &mut self.values,
@@ -219,6 +217,7 @@ impl GameUi {
         if reads && self.fe.as_ref().is_none_or(fe::FrontEnd::reader_reads) {
             let read = self.read_context();
             self.reader.read(read, &mut self.input);
+            fe::ava::hud_layout::input::pressed(self.fe.as_mut(), self.input.last_press_device());
             let mut cx = vm.ctx(lib, player);
             self.pointer_read(&mut cx);
             self.stats.inputs += self.input.deliver(&mut cx) as u64;
@@ -269,6 +268,8 @@ impl GameUi {
         connected[..input::PADS].copy_from_slice(&fe.pads.connected);
         let polled = *self.reader.poll(connected);
         fe::ava::photo::poll(fe, &polled, (1.0 / FE_HZ) as f32);
+        let held = fe::ava::hud_layout::input::held(&polled);
+        fe::ava::hud_layout::input::hold(Some(&mut *fe), held, (1.0 / FE_HZ) as f32);
         if fe::frame_state::step(fe, &polled) {
             self.reader.clear_pads();
         }
@@ -276,7 +277,7 @@ impl GameUi {
     }
 
     fn read_context(&mut self) -> input::reader::ReadContext {
-        let search = self.browser_active() || self.mod_menu_search();
+        let search = self.browser_active() || self.mod_menu_search() || self.hud_editor_open();
         let Some(fe) = self.fe.as_mut() else { return input::reader::ReadContext { search, ..Default::default() } };
         let disconnect = fe::pads::disconnect_input(fe, &self.values);
         input::reader::ReadContext { active_pad: fe.pads.active_pad(), disconnect, search }

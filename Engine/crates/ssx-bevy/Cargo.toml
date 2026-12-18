@@ -13,7 +13,7 @@ doctest = false
 [features]
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
 net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
-scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire"]
+scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
 
 [[bin]]
 name = "ssx-shader-check"
@@ -24,7 +24,7 @@ required-features = ["shader-check"]
 ssx-assets.workspace = true
 ssx-content = { workspace = true, features = ["shader"] }
 ssx-core = { workspace = true, features = ["log"] }
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 ssx-movie.workspace = true
 ssx-discord.workspace = true
 ssx-formats.workspace = true
@@ -51,6 +51,9 @@ ssx-gameplay = { workspace = true, optional = true }
 ssx-script = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
+
+[build-dependencies]
+ssx-winres.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 ssx-net-proto = { workspace = true, features = ["icon"] }
 ssx-core.workspace = true
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true

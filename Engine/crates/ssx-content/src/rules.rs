@@ -5,11 +5,12 @@ pub const RARITIES: i64 = 5;
 pub const REWIND_HISTORY_GAME_S: i64 = 15;
 pub const REWIND_SNAPSHOTS_PER_S: u64 = 30;
 // PORT(choice): 600 s (18 000 snapshots). The console's snapshot is 0x3B30 = 15 152 bytes (rider 0x2400, camera
-// 0xD73, helicopter 0x9B4), so 600 s would be 272.7 MB of its 512 MB; the port's slot is 8 448 bytes in place, 152.1 MB
-// at 600 s, and a ride_sim run at 600 s measured +145 MiB resident against the game's ring. Single player rides one
-// rider; the longest runs of the scripted sweep (every event of the disc) are a trick event's 391 s, a survive
-// event's 367 s and a race's 273 s, so 600 s holds every event's run from its start; a free ride has no end and keeps
-// its last 600 s. The console keeps 15 s.
+// 0xD73, helicopter 0x9B4), so 600 s would be 272.7 MB of its 512 MB; the port's slot is 8 464 bytes in place, 152.4 MB
+// at 600 s (8 448 and 152.1 MB before the rider's pointer to its state on foot), and a ride_sim run at 600 s measured
+// +145 MiB resident against the game's ring (at 8 448 bytes a slot). Single player rides one rider; the longest runs
+// of the scripted sweep (every event of the disc) are a trick event's 391 s, a survive event's 367 s and a race's
+// 273 s, so 600 s holds every event's run from its start; a free ride has no end and keeps its last 600 s. The console
+// keeps 15 s.
 pub const REWIND_HISTORY_MAX_S: i64 = 600;
 // PORT(choice): 0.25 to 40. 40 rewinds the cap's 600 s (18 000 snapshots) in the 450 executions (15 s) the game
 // takes for its own 450; the loop walks back at most 40 snapshots an execution. 0.25 is a quarter of the game's step,
@@ -51,6 +52,7 @@ pub struct RuleSwitches {
     pub unlimited_rewinds: bool,
     pub rewind_history_s: i64,
     pub rewind_held_speed: HeldSpeed,
+    pub on_foot: bool,
 }
 
 impl Default for RuleSwitches {
@@ -81,7 +83,7 @@ pub struct Rule {
     pub sim: bool,
 }
 
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 8] = [
     "credits.neverSpent",
     "mods.kept",
     "store.rarityFloor",
@@ -89,11 +91,12 @@ pub const NAMES: [&str; 7] = [
     "rewinds.unlimited",
     "rewinds.history",
     "rewinds.heldSpeed",
+    "rider.onFoot",
 ];
 
 const FLAG: &str = "true or false";
 
-pub const RULES: [Rule; 7] = [
+pub const RULES: [Rule; 8] = [
     Rule { name: NAMES[0], kind: RuleKind::Flag, wanted: FLAG, sim: false },
     Rule { name: NAMES[1], kind: RuleKind::Flag, wanted: FLAG, sim: false },
     Rule { name: NAMES[2], kind: RuleKind::Whole, wanted: "an integer from 0 to 4", sim: false },
@@ -101,6 +104,7 @@ pub const RULES: [Rule; 7] = [
     Rule { name: NAMES[4], kind: RuleKind::Flag, wanted: FLAG, sim: true },
     Rule { name: NAMES[5], kind: RuleKind::Whole, wanted: "a whole number of seconds from 15 to 600", sim: true },
     Rule { name: NAMES[6], kind: RuleKind::Real, wanted: "a number from 0.25 to 40", sim: true },
+    Rule { name: NAMES[7], kind: RuleKind::Flag, wanted: FLAG, sim: true },
 ];
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -126,6 +130,7 @@ impl RuleSwitches {
         unlimited_rewinds: false,
         rewind_history_s: REWIND_HISTORY_GAME_S,
         rewind_held_speed: HeldSpeed::GAME,
+        on_foot: false,
     };
 
     pub fn with_rarity_floor(self, floor: i64) -> Result<Self, SwitchError> {
@@ -185,6 +190,7 @@ impl RuleSwitches {
             "rewinds.unlimited" => RuleValue::Bool(self.unlimited_rewinds),
             "rewinds.history" => RuleValue::Int(self.rewind_history_s),
             "rewinds.heldSpeed" => RuleValue::Number(self.rewind_held_speed.as_f64()),
+            "rider.onFoot" => RuleValue::Bool(self.on_foot),
             _ => return None,
         })
     }
@@ -206,6 +212,7 @@ impl RuleSwitches {
             ("mods.kept", RuleValue::Bool(b)) => s.mods_kept = b,
             ("gear.neverWears", RuleValue::Bool(b)) => s.gear_never_wears = b,
             ("rewinds.unlimited", RuleValue::Bool(b)) => s.unlimited_rewinds = b,
+            ("rider.onFoot", RuleValue::Bool(b)) => s.on_foot = b,
             _ => return Err(wrong()),
         }
         Ok(s)

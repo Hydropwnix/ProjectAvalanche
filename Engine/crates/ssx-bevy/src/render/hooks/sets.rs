@@ -105,6 +105,7 @@ pub fn kinds_of(module: &str) -> Option<&'static [Kind]> {
         | "render/objects/foreground.wesl"
         | "render/terrain/proxy.wesl"
         | "ride/heli_translucent.wesl"
+        | "ride/snowball.wesl"
         | "rider/character.wesl"
         | "rider/ghost/ghost.wesl"
         | "render/geotag/geotag.wesl"
