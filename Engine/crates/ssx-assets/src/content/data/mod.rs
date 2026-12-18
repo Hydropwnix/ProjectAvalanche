@@ -1,10 +1,17 @@
+pub mod camera;
 pub mod event_fields;
 pub mod events;
 pub mod export;
+pub mod ge_drops;
+pub mod items;
 pub mod kinds;
+pub mod places;
 pub mod simid;
+pub mod store;
 pub mod tuning;
+pub mod vault_records;
 
+use ssx_content::data::vault_kinds::VaultKind;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use ssx_content::policy::ClientMods;
@@ -12,12 +19,24 @@ use ssx_content::{ContentId, Kind, Layer};
 
 use super::store::GameContent;
 
-pub const DATA_KINDS: [Kind; 4] = [Kind::Tuning, Kind::Scoring, Kind::Event, Kind::Drop];
+pub const DATA_KINDS: [Kind; 9 + VaultKind::COUNT] = with_vault_kinds(OWN_DATA_KINDS);
+
+const OWN_DATA_KINDS: [Kind; 9] = [
+    Kind::Tuning,
+    Kind::Scoring,
+    Kind::Event,
+    Kind::Drop,
+    Kind::Store,
+    Kind::Peak,
+    Kind::Range,
+    Kind::Camera,
+    Kind::GeDrop,
+];
 
 pub const LIGHTING_SIM_FIELDS: [&str; 4] =
     ["dirLight_Direction", "dirLight_Offset", "isNightCondition", "headLampScaleFactor"];
 
-pub const SIM_KINDS: [Kind; 12] = [
+pub const SIM_KINDS: [Kind; 16] = [
     Kind::Tuning,
     Kind::Scoring,
     Kind::Event,
@@ -30,12 +49,34 @@ pub const SIM_KINDS: [Kind; 12] = [
     Kind::Board,
     Kind::Anim,
     Kind::Trick,
+    Kind::Ghost,
+    Kind::GeDrop,
+    Kind::Vault(VaultKind::BotCatchup),
+    Kind::Vault(VaultKind::Helicopter),
 ];
+
+const fn with_vault_kinds<const N: usize, const M: usize>(own: [Kind; N]) -> [Kind; M] {
+    let mut all = [Kind::Texture; M];
+    let mut i = 0;
+    while i < N {
+        all[i] = own[i];
+        i += 1;
+    }
+    while i < M {
+        all[i] = Kind::Vault(VaultKind::ALL[i - N]);
+        i += 1;
+    }
+    all
+}
 
 #[derive(Default)]
 pub struct DataCache {
     pub(in crate::content) tuning: tuning::TuningCache,
     pub(in crate::content) events: events::EventCache,
+    pub(in crate::content) store: store::StoreCache,
+    pub(in crate::content) places: places::PlaceCache,
+    pub(in crate::content) ge_drops: ge_drops::GeDropCache,
+    pub(in crate::content) vault_records: vault_records::VaultRecordsCache,
     policy: AtomicU8,
     pub(in crate::content) session: AtomicU8,
 }
@@ -98,7 +139,7 @@ impl GameContent {
     }
 
     pub fn sim_changed(&self) -> bool {
-        SIM_KINDS.iter().any(|&k| self.packages_provide(k))
+        SIM_KINDS.iter().any(|&k| self.packages_provide(k)) || self.scripts_overridden()
     }
 
     pub(in crate::content) fn changed_ids(&self, kinds: &[Kind]) -> Vec<ContentId> {
@@ -176,8 +217,16 @@ impl GameContent {
         use ssx_content::Source as _;
         use ssx_content::data::{Mode, check_table_with};
         let tuning = self.disc_tuning();
+        let store = if id.kind() == Kind::Store { self.disc_store() } else { None };
+        if places::routed::ADDED_KINDS.contains(&id.kind()) && id.namespace() != ssx_content::BASE_NAMESPACE {
+            return self.dev_added_problem(source, id);
+        }
         let schema = match id.kind() {
-            Kind::Tuning | Kind::Scoring => tuning.as_ref()?.schema_of(id),
+            Kind::Tuning | Kind::Scoring | Kind::Camera => tuning.as_ref()?.schema_of(id),
+            Kind::Store => store.as_ref()?.schema_of(id),
+            Kind::Peak | Kind::Range => self.disc_places()?.schema_of(id),
+            Kind::GeDrop => self.disc_ge_drops()?.schema_of(id),
+            Kind::Vault(_) => self.disc_vault_records()?.schema_of(id),
             _ => self.disc_events()?.schema_of(id),
         };
         let Some(schema) = schema else { return Some(format!("{id}: the disc has no such record")) };
@@ -199,12 +248,69 @@ impl GameContent {
             Ok(None) => {}
             Err(e) => return Some(e.to_string()),
         }
-        let shown: Vec<String> = problems.iter().take(8).map(|p| format!("{}: {}", p.path, p.message)).collect();
+        let mut shown: Vec<String> = problems.iter().take(8).map(|p| format!("{}: {}", p.path, p.message)).collect();
+        if let Some(store) = store.as_ref().filter(|_| shown.is_empty()) {
+            let whole = source.manifest.entry(id).and_then(|_| source.load(id).ok()).and_then(|a| a.record().cloned());
+            let patch = source.patch(id).ok().flatten();
+            for t in whole.iter().chain(&patch) {
+                shown.extend(store.rules(id, t).into_iter().map(|(at, why)| format!("{at}: {why}")));
+            }
+        }
+        if id.kind() == Kind::GeDrop
+            && shown.is_empty()
+            && let Some(disc) = self.disc_ge_drops()
+        {
+            let whole = source.manifest.entry(id).and_then(|_| source.load(id).ok()).and_then(|a| a.record().cloned());
+            let base = whole.or_else(|| disc.record(id).ok()).unwrap_or_default();
+            let t = match source.patch(id) {
+                Ok(Some(p)) => ssx_content::patch::apply(&base, [&p]),
+                _ => base,
+            };
+            let meshes = |track: &str| ge_drops::track_meshes(self.big_root(), track).map_err(|e| format!("{e:#}"));
+            let rules = ge_drops::unrouted(|| disc.rules(self.big_root(), id, &t, &meshes));
+            shown.extend(rules.refused.into_iter().map(|(at, why)| format!("{at}: {why}")));
+        }
+        if matches!(id.kind(), Kind::Vault(_))
+            && shown.is_empty()
+            && let Some(disc) = self.disc_vault_records()
+        {
+            let whole = source.manifest.entry(id).and_then(|_| source.load(id).ok()).and_then(|a| a.record().cloned());
+            let patch = source.patch(id).ok().flatten();
+            for t in whole.iter().chain(&patch) {
+                shown.extend(disc.rules(id, t).into_iter().map(|(at, why)| format!("{at}: {why}")));
+            }
+        }
         if !shown.is_empty() {
             return Some(format!("{id}: {}", shown.join("; ")));
         }
-        tuning.as_ref().and_then(|t| dev_linked(t, source, id))
+        tuning.as_ref().and_then(|t| dev_linked(t, source, id).or_else(|| dev_camera(t, source, id)))
     }
+}
+
+fn dev_camera(disc: &tuning::DiscTuning, source: &ssx_content::PackageSource, id: &ContentId) -> Option<String> {
+    use ssx_content::Source as _;
+    if id.kind() != Kind::Camera {
+        return None;
+    }
+    let mut ids: std::collections::BTreeSet<ContentId> = source.list(Kind::Camera).into_iter().collect();
+    ids.extend(source.patches().into_iter().filter(|x| x.kind() == Kind::Camera));
+    let mut stream = disc.stream.clone();
+    for x in &ids {
+        let whole = match source.manifest.entry(x) {
+            Some(_) => source.load(x).ok().and_then(|a| a.record().cloned()),
+            None => disc.record(x).ok(),
+        };
+        let table = match (whole, source.patch(x)) {
+            (Some(w), Ok(Some(p))) => ssx_content::patch::apply(&w, [&p]),
+            (Some(w), _) => w,
+            (None, _) => continue,
+        };
+        let (Some(&i), Ok(obj)) = (disc.by_id.get(x), disc.applied(x, &table)) else { continue };
+        if let Some(a) = stream.assets.get_mut(i) {
+            a.object = obj;
+        }
+    }
+    camera::CameraPresets::check(&stream).err().map(|why| ssx_core::text::shown_max(&why, 480).to_string())
 }
 
 fn dev_linked(disc: &tuning::DiscTuning, source: &ssx_content::PackageSource, id: &ContentId) -> Option<String> {

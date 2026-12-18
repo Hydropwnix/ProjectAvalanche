@@ -1,18 +1,17 @@
 use bevy::prelude::{Quat, Resource, Vec3, info, warn};
 
-use super::{Chase, NoiseSignals, Wipeout};
+use super::{Chase, NodeGraph, NoiseSignals, Wipeout};
 
 pub fn load_noise(root: &std::path::Path) -> Option<CameraNoise> {
     match CameraNoise::load(root) {
         Ok(clips) => {
             info!(
-                "chase camera: noise layers (shake {} frames, carving {} / {} / {}, wipeout {}){}",
+                "chase camera: noise layers (shake {} frames, carving {} / {} / {}, wipeout {})",
                 clips.shake.frames.len(),
                 clips.carving[0].frames.len(),
                 clips.carving[1].frames.len(),
                 clips.carving[2].frames.len(),
                 clips.wipeout.frames.len(),
-                if clips.normal_layers { "" } else { "; the normal camera's are off (SSX_CAMERA_NOISE=off)" }
             );
             Some(clips)
         }
@@ -28,7 +27,7 @@ pub struct CameraNoise {
     shake: EyeClip,
     carving: [EyeClip; 3],
     wipeout: EyeClip,
-    normal_layers: bool,
+    pub(crate) normal_layers: bool,
 }
 
 struct EyeClip {
@@ -75,7 +74,7 @@ impl CameraNoise {
                 clip("camera_noise_carving_boost")?,
             ],
             wipeout: clip("camera_noise_wipeout_mid")?,
-            normal_layers: !crate::render::post::env_is("SSX_CAMERA_NOISE", "off"),
+            normal_layers: true,
         })
     }
 }
@@ -177,58 +176,79 @@ impl CarvingNoise {
     }
 }
 
-impl Chase {
-    pub(super) fn shake(&mut self, clip: Option<&CameraNoise>, w: f32, dt: f32) {
-        const EPS: f32 = 1.5e-5;
-        let Some(clip) = clip else { return };
-        if self.shake_time.is_none() && w > EPS {
-            self.shake_time = Some(0.0);
+const LAYER_EPS: f32 = 1.0 / 65536.0;
+
+const NOISE_LOOP: f32 = 90.0;
+
+fn update_mode_1(time: &mut f32, w: f32, dt: f32) -> Option<f32> {
+    *time = (*time + dt).rem_euclid(NOISE_LOOP);
+    (w > LAYER_EPS).then_some(*time)
+}
+
+fn update_mode_3(time: &mut f32, w: f32, dt: f32) -> Option<f32> {
+    if w > LAYER_EPS {
+        *time = (*time + dt).rem_euclid(NOISE_LOOP);
+        Some(*time)
+    } else {
+        if (*time - LAYER_EPS).abs() > LAYER_EPS {
+            *time = 0.0;
         }
-        let Some(t) = self.shake_time.as_mut() else { return };
-        *t = (*t + dt).rem_euclid(90.0);
-        if w > EPS {
-            let (q, p) = clip.shake.sample(*t);
-            let (eq, et) = self.eye;
+        None
+    }
+}
+
+impl Chase {
+    pub(super) fn shake(&self, g: &mut NodeGraph, eye: &mut (Quat, Vec3), clip: Option<&CameraNoise>, w: f32, dt: f32) {
+        let Some(clip) = clip else { return };
+        if let Some(t) = update_mode_3(&mut g.shake_time, w, dt) {
+            let (q, p) = clip.shake.sample(t);
+            let (eq, et) = *eye;
             let q = if eq.dot(q) < 0.0 { -q } else { q };
-            self.eye = (eq.lerp(q, w).normalize(), et.lerp(p, w));
-            if crate::render::post::env_is("SSX_AVALANCHE_LOG", "on") {
-                let deg = 2.0 * self.eye.0.w.clamp(-1.0, 1.0).acos().to_degrees();
-                info!("avalanche shake: clip tick {t:.0}, CameraEye {:.3} m, {deg:.2} deg", self.eye.1);
+            *eye = (eq.lerp(q, w).normalize(), et.lerp(p, w));
+            if self.logs.avalanche {
+                let deg = 2.0 * eye.0.w.clamp(-1.0, 1.0).acos().to_degrees();
+                info!("avalanche shake: clip tick {t:.0}, CameraEye {:.3} m, {deg:.2} deg", eye.1);
             }
         }
     }
 
-    pub(super) fn noise(&mut self, clips: Option<&CameraNoise>, sig: NoiseSignals, wipeout_layer: Wipeout, dt: f32) {
-        const EPS: f32 = 1.5e-5;
+    pub(super) fn noise(
+        &self,
+        g: &mut NodeGraph,
+        eye: &mut (Quat, Vec3),
+        clips: Option<&CameraNoise>,
+        sig: NoiseSignals,
+        wipeout_layer: Wipeout,
+        dt: f32,
+    ) {
         let Some(clips) = clips.filter(|c| c.normal_layers) else { return };
         let (w1, carving_weight) = sig.carving;
-        self.carving.update(carving_weight, dt);
-        if w1.abs() > EPS {
-            self.eye = blend_eye(self.eye, self.carving.pose(clips), w1);
+        g.carving.update(carving_weight, dt);
+        if w1 > LAYER_EPS {
+            *eye = blend_eye(*eye, g.carving.pose(clips), w1);
         }
         let (w2, wipeout_weight) = if wipeout_layer == Wipeout::None { (0.0, 0.0) } else { sig.wipeout };
-        if self.wipeout_time.is_none() && (w2 > EPS || wipeout_layer == Wipeout::Always) {
-            self.wipeout_time = Some(0.0);
+        let drawn = match wipeout_layer {
+            Wipeout::None => None,
+            Wipeout::Always => update_mode_1(&mut g.wipeout_time, w2, dt),
+            Wipeout::OnWeight => update_mode_3(&mut g.wipeout_time, w2, dt),
+        };
+        if let Some(t) = drawn {
+            let pose = blend_eye(clips.wipeout.sample(1.0), clips.wipeout.sample(t), wipeout_weight);
+            *eye = blend_eye(*eye, pose, w2);
         }
-        if let Some(t) = self.wipeout_time.as_mut() {
-            *t = (*t + dt).rem_euclid(90.0);
-            if w2.abs() > EPS {
-                let pose = blend_eye(clips.wipeout.sample(1.0), clips.wipeout.sample(*t), wipeout_weight);
-                self.eye = blend_eye(self.eye, pose, w2);
-            }
-        }
-        if crate::render::post::env_is("SSX_CAMERA_NOISE_LOG", "on") {
-            let (sel, n) = self.carving.active();
-            let deg = 2.0 * self.eye.0.w.abs().clamp(-1.0, 1.0).acos().to_degrees();
+        if self.logs.noise {
+            let (sel, n) = g.carving.active();
+            let deg = 2.0 * eye.0.w.abs().clamp(-1.0, 1.0).acos().to_degrees();
             info!(
                 "camera noise: carving signal {:.3} items {:?} phase {:.3}; wipeout {:?} weight {:.3}; CameraEye \
                  {:.3} m, {deg:.2} deg",
-                self.carving.cur,
+                g.carving.cur,
                 &sel[..n],
-                self.carving.phase,
-                self.wipeout_time.filter(|_| w2 > EPS),
+                g.carving.phase,
+                drawn,
                 wipeout_weight,
-                self.eye.1.length()
+                eye.1.length()
             );
         }
     }
@@ -237,6 +257,35 @@ impl Chase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_mode_3_restarts_the_clip_at_each_activation() {
+        let mut t = 0.0;
+        assert_eq!(update_mode_3(&mut t, 0.0, 2.0), None);
+        assert_eq!(t, 0.0);
+        assert_eq!(update_mode_3(&mut t, 0.86, 2.0), Some(2.0));
+        assert_eq!(update_mode_3(&mut t, 0.86, 2.0), Some(4.0));
+        for _ in 0..44 {
+            update_mode_3(&mut t, 1.0, 2.0);
+        }
+        assert_eq!(t, 2.0, "loops at 90 ticks");
+        assert_eq!(update_mode_3(&mut t, 1.0, 2.0), Some(4.0));
+        assert_eq!(update_mode_3(&mut t, LAYER_EPS, 2.0), None);
+        assert_eq!(t, 0.0);
+        assert_eq!(update_mode_3(&mut t, 0.5, 2.0), Some(2.0), "the next activation starts at the clip's start");
+        let mut t = 1.5 * LAYER_EPS;
+        assert_eq!(update_mode_3(&mut t, 0.0, 2.0), None);
+        assert_eq!(t, 1.5 * LAYER_EPS);
+    }
+
+    #[test]
+    fn update_mode_1_runs_on_while_off() {
+        let mut t = 0.0;
+        assert_eq!(update_mode_1(&mut t, 1.0, 2.0), Some(2.0));
+        assert_eq!(update_mode_1(&mut t, 0.0, 2.0), None);
+        assert_eq!(update_mode_1(&mut t, 0.0, 2.0), None);
+        assert_eq!(update_mode_1(&mut t, 1.0, 2.0), Some(8.0));
+    }
+
     #[test]
     fn carving_array_selects_and_loops() {
         assert_eq!(CarvingNoise::new(0.2).active(), ([(0, 1.0), (0, 0.0)], 1));

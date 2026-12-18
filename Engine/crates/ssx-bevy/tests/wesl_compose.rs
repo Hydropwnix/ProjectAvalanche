@@ -1,3 +1,5 @@
+mod source_tree;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -6,14 +8,25 @@ use bevy::prelude::AssetId;
 use bevy::render::renderer::RenderDevice;
 use bevy::shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ValidateShader};
 use bevy::tasks::block_on;
+use source_tree::{Registration, shader_files_on_disk, shader_files_registered};
 use ssx_bevy::hooks::compose::{error_key, view_bindings_fit};
-use ssx_bevy::hooks::headless::{loaded_shaders, shader_files_on_disk, shader_files_registered};
+use ssx_bevy::hooks::headless::loaded_shaders;
 use ssx_bevy::hooks::sets::{
-    CRATE, Kind, Module, combination, condition_flags, counterpart, describe, has_entry_point, kind_of, module_model,
+    CRATE, Kind, Module, combination, condition_flags, counterpart, describe, has_entry_point, kinds_of, module_model,
     package_imports, variations, with,
 };
 
-const REQUIRED: wgpu::Features = wgpu::Features::POLYGON_MODE_LINE.union(wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER);
+fn invariant(path: &str, defs: &[ShaderDefVal]) -> bool {
+    match path {
+        "ssx_bevy/render/terrain/terrain_prepass.wesl" | "ssx_bevy/render/objects/object_prepass.wesl" => true,
+        "ssx_bevy/render/lighting/game_vertex.wesl" => {
+            defs.iter().any(|d| matches!(d, ShaderDefVal::Bool(n, true) if n == "SSX_INVARIANT_POSITION"))
+        }
+        _ => false,
+    }
+}
+
+const REQUIRED: wgpu::Features = wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER;
 
 struct DeviceClass {
     name: &'static str,
@@ -84,6 +97,48 @@ fn validate(device: &RenderDevice, wgsl: &str) -> Result<(), String> {
     }
 }
 
+fn vertex_outputs(wgsl: &str) -> Result<Option<(Vec<String>, bool)>, String> {
+    let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
+    let Some(entry) = module.entry_points.iter().find(|e| e.stage == naga::ShaderStage::Vertex) else {
+        return Ok(None);
+    };
+    let result = entry.function.result.as_ref().ok_or("a vertex entry point without a result")?;
+    let naga::TypeInner::Struct { members, .. } = &module.types[result.ty].inner else {
+        return Err("a vertex entry point's result that is not a struct".into());
+    };
+    let mut invariant = false;
+    let mut outputs = Vec::new();
+    for member in members {
+        let binding = match member.binding {
+            Some(naga::Binding::BuiltIn(naga::BuiltIn::Position { invariant: i })) => {
+                invariant = i;
+                "position".to_string()
+            }
+            ref other => format!("{other:?}"),
+        };
+        outputs.push(format!("{binding}: {:?}", module.types[member.ty].inner));
+    }
+    outputs.sort();
+    Ok(Some((outputs, invariant)))
+}
+
+fn same_outputs(ours: &str, bevy: &str, invariant: bool) -> Result<(), String> {
+    let Some((ours, is_invariant)) = vertex_outputs(ours)? else {
+        return Err("no vertex entry point".into());
+    };
+    let Ok(bevy) = vertex_outputs(bevy) else { return Ok(()) };
+    let Some((bevy, _)) = bevy else {
+        return Err("Bevy's module: no vertex entry point".into());
+    };
+    if ours != bevy {
+        return Err(format!("vertex outputs differ from Bevy's: {ours:?} vs. {bevy:?}"));
+    }
+    if invariant != is_invariant {
+        return Err(format!("vertex output position @invariant: {is_invariant}, expected {invariant}"));
+    }
+    Ok(())
+}
+
 struct Composer {
     cache: ShaderCache<String, ()>,
     shaders: HashMap<String, (AssetId<Shader>, Shader)>,
@@ -107,6 +162,33 @@ impl Composer {
         let out = self.cache.get(0, id, defs).map(|wgsl| wgsl.as_ref().clone()).map_err(|e| e.to_string());
         self.cache.set_shader(id, shader);
         out
+    }
+}
+
+#[test]
+fn the_programs_shaders_are_the_source_trees_files() {
+    let crate_prefix = format!("{CRATE}/");
+    let support: BTreeSet<String> = ssx_bevy::hooks::support_modules()
+        .into_iter()
+        .map(|(p, _)| p.trim_start_matches("embedded://").to_string())
+        .collect();
+    let loaded: BTreeMap<String, String> = loaded_shaders()
+        .expect("the crate's shaders")
+        .into_iter()
+        .filter(|(p, _, _)| p.starts_with(&crate_prefix) && !support.contains(p))
+        .map(|(p, _, s)| (p, s.source.as_str().to_string()))
+        .collect();
+    let on_disk: BTreeMap<String, String> = shader_files_on_disk()
+        .into_iter()
+        .map(|(p, f)| (p, std::fs::read_to_string(f).expect("a shader file")))
+        .collect();
+    assert_eq!(
+        loaded.keys().collect::<Vec<_>>(),
+        on_disk.keys().collect::<Vec<_>>(),
+        "the program's shaders vs. the source tree's files"
+    );
+    for (path, text) in &on_disk {
+        assert!(loaded[path] == *text, "{path}: the program's text is not the file's");
     }
 }
 
@@ -136,11 +218,13 @@ fn modules() -> Vec<Module> {
         if !has_entry_point(src) {
             continue;
         }
-        let kind = kind_of(path).unwrap_or_else(|| panic!("{path}: an entry point but no kind in kind_of()"));
+        let kinds = kinds_of(path).unwrap_or_else(|| panic!("{path}: an entry point but no kind in kinds_of()"));
         let modules = closure(path);
         let flags: BTreeSet<String> = modules.iter().flat_map(|m| condition_flags(&sources[m])).collect();
         imported.extend(modules.into_iter().filter(|m| m != path));
-        out.push(module_model(path, kind, flags));
+        for kind in kinds {
+            out.push(module_model(path, *kind, flags.clone()));
+        }
     }
     for (path, src) in &sources {
         if !has_entry_point(src) {
@@ -148,6 +232,57 @@ fn modules() -> Vec<Module> {
         }
     }
     out
+}
+
+#[test]
+fn every_imported_module_is_loaded_at_build() {
+    let disk = shader_files_on_disk();
+    let registrations = shader_files_registered();
+    let wesl: BTreeSet<String> = disk.keys().filter(|p| p.ends_with(".wesl")).cloned().collect();
+    let mut imported = BTreeSet::new();
+    for path in &wesl {
+        imported.extend(package_imports(&std::fs::read_to_string(&disk[path]).expect("a shader file"), &wesl));
+    }
+    assert!(!imported.is_empty(), "no crate module imports another");
+    let late: Vec<&String> =
+        imported.iter().filter(|m| registrations.get(*m) != Some(&Registration::Library)).collect();
+    assert!(late.is_empty(), "imported, but not loaded with `load_shader_library!`: {late:?}");
+}
+
+#[test]
+fn the_hook_guard_is_imported_by_hook_variants_only() {
+    let mut importers = Vec::new();
+    for (path, file) in shader_files_on_disk() {
+        let text = std::fs::read_to_string(&file).expect("a shader file");
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            if l.contains("hooks::guard") && l.trim_start().starts_with("import") {
+                let above = if i > 0 { lines[i - 1].trim() } else { "" };
+                assert!(above.starts_with("@if(SSX_HOOK_"), "{path}:{}: `{above}` above the import", i + 1);
+                importers.push(path.clone());
+            }
+        }
+    }
+    let want = [
+        "ssx_bevy/particles/render/particles.wesl",
+        "ssx_bevy/render/geotag/geotag.wesl",
+        "ssx_bevy/render/lighting/game_vertex.wesl",
+        "ssx_bevy/render/objects/object.wesl",
+        "ssx_bevy/render/objects/object_gbuffer.wesl",
+        "ssx_bevy/render/objects/object_prepass.wesl",
+        "ssx_bevy/render/post/post_final.wesl",
+        "ssx_bevy/render/ribbon/ribbon.wesl",
+        "ssx_bevy/render/sky/midground/midground.wesl",
+        "ssx_bevy/render/sky/sky_dome.wesl",
+        "ssx_bevy/render/terrain/terrain.wesl",
+        "ssx_bevy/render/terrain/terrain_normal.wesl",
+        "ssx_bevy/rider/character.wesl",
+        "ssx_bevy/rider/character_gbuffer.wesl",
+        "ssx_bevy/rider/ghost/ghost.wesl",
+        "ssx_bevy/ui/globe/render/globe.wesl",
+        "ssx_bevy/ui/gpu/ui_fill.wesl",
+    ];
+    assert_eq!(importers, want, "the twelve families' entry modules, each importing the guard once");
 }
 
 fn all_but_hooks(module: &Module) -> u64 {
@@ -173,6 +308,7 @@ struct Stats {
     variations: AtomicUsize,
     unproducible: AtomicUsize,
     validated: AtomicUsize,
+    outputs_compared: AtomicUsize,
     bevy_too: AtomicUsize,
     failures: AtomicUsize,
     unproducible_failures: AtomicUsize,
@@ -193,10 +329,18 @@ type Outcomes = BTreeMap<(usize, &'static str, String), (usize, String)>;
 fn every_wesl_module_composes_and_validates_for_every_def_set() {
     let modules = modules();
     let kinds: Vec<Kind> = modules.iter().map(|m| m.kind).collect();
-    let shaders = loaded_shaders();
+    let disk = shader_files_on_disk();
+    let vertex: Vec<bool> = modules
+        .iter()
+        .map(|m| {
+            let src = std::fs::read_to_string(&disk[&m.path]).expect("a shader file");
+            src.lines().any(|l| l.trim_start().starts_with("@vertex"))
+        })
+        .collect();
+    let shaders = loaded_shaders().expect("the crate's shaders");
     let devices = device_classes();
     let paths: BTreeSet<&str> = shaders.iter().map(|(p, _, _)| p.as_str()).collect();
-    for kind in [Kind::MainVertex, Kind::MainFragment, Kind::ShadowPrepass] {
+    for kind in [Kind::MainVertex, Kind::MainFragment, Kind::ShadowPrepass, Kind::CameraPrepass] {
         let c = counterpart(kind).expect("a counterpart");
         assert!(paths.contains(c), "{c} is not among Bevy's shaders");
     }
@@ -236,34 +380,46 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
                 let devices = device_classes();
                 let mut composers: Vec<Composer> =
                     devices.iter().map(|d| Composer::new(&shaders, &d.globals)).collect();
-                let mut check = |m: usize, d: usize, path: &str, defs: &[ShaderDefVal]| -> Result<(), String> {
-                    let t0 = std::time::Instant::now();
-                    let wgsl = composers[d].compose(path, defs);
-                    stats[m].compose_ns.fetch_add(t0.elapsed().as_nanos() as usize, Ordering::Relaxed);
-                    let wgsl = wgsl?;
-                    let hash = hash_of(&wgsl);
-                    if let Some((_, lines)) = &dump
-                        && path.starts_with(CRATE)
-                    {
-                        let mut sorted: Vec<&str> = wgsl.lines().collect();
-                        sorted.sort_unstable();
-                        let lines_hash = hash_of(&sorted.join("\n"));
-                        lines.lock().expect("lock").push(format!(
-                            "{path}\t{}\t{}\t{lines_hash:016x}",
-                            devices[d].name,
-                            describe(defs)
-                        ));
-                    }
-                    if let Some(known) = validated[d].lock().expect("lock").get(&hash) {
-                        return known.clone().map_or(Ok(()), Err);
-                    }
-                    stats[m].validated.fetch_add(1, Ordering::Relaxed);
-                    let t1 = std::time::Instant::now();
-                    let result = validate(&devices[d].device, &wgsl).and_then(|()| view_bindings_fit(kinds[m], &wgsl));
-                    stats[m].validate_ns.fetch_add(t1.elapsed().as_nanos() as usize, Ordering::Relaxed);
-                    validated[d].lock().expect("lock").insert(hash, result.clone().err());
-                    result
-                };
+                let mut check =
+                    |m: usize, d: usize, path: &str, defs: &[ShaderDefVal], bevy: Option<&str>| -> Result<(), String> {
+                        let t0 = std::time::Instant::now();
+                        let wgsl = composers[d].compose(path, defs);
+                        let theirs =
+                            bevy.filter(|_| wgsl.is_ok()).and_then(|bevy| composers[d].compose(bevy, defs).ok());
+                        stats[m].compose_ns.fetch_add(t0.elapsed().as_nanos() as usize, Ordering::Relaxed);
+                        let wgsl = wgsl?;
+                        let outputs = |wgsl: &str| match &theirs {
+                            Some(theirs) => {
+                                stats[m].outputs_compared.fetch_add(1, Ordering::Relaxed);
+                                same_outputs(wgsl, theirs, invariant(path, defs))
+                            }
+                            None => Ok(()),
+                        };
+                        let hash = hash_of(&wgsl);
+                        if let Some((_, lines)) = &dump
+                            && path.starts_with(CRATE)
+                        {
+                            let mut sorted: Vec<&str> = wgsl.lines().collect();
+                            sorted.sort_unstable();
+                            let lines_hash = hash_of(&sorted.join("\n"));
+                            lines.lock().expect("lock").push(format!(
+                                "{path}\t{}\t{}\t{lines_hash:016x}",
+                                devices[d].name,
+                                describe(defs)
+                            ));
+                        }
+                        let known = validated[d].lock().expect("lock").get(&hash).cloned();
+                        if let Some(known) = known {
+                            return known.map_or_else(|| outputs(&wgsl), Err);
+                        }
+                        stats[m].validated.fetch_add(1, Ordering::Relaxed);
+                        let t1 = std::time::Instant::now();
+                        let result =
+                            validate(&devices[d].device, &wgsl).and_then(|()| view_bindings_fit(kinds[m], &wgsl));
+                        stats[m].validate_ns.fetch_add(t1.elapsed().as_nanos() as usize, Ordering::Relaxed);
+                        validated[d].lock().expect("lock").insert(hash, result.clone().err());
+                        result.and_then(|()| outputs(&wgsl))
+                    };
                 loop {
                     let start = next.fetch_add(32, Ordering::Relaxed);
                     if start >= jobs.len() {
@@ -301,10 +457,13 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
                             Job::Variation { .. } => s.variations.fetch_add(1, Ordering::Relaxed),
                             Job::Unproducible { .. } => s.unproducible.fetch_add(1, Ordering::Relaxed),
                         };
-                        let Err(error) = check(m, d, &module.path, &defs) else { continue };
+                        let compare = (vertex[m] && d == 0 && !matches!(job, Job::Unproducible { .. }))
+                            .then(|| counterpart(module.kind))
+                            .flatten();
+                        let Err(error) = check(m, d, &module.path, &defs, compare) else { continue };
                         let key = error_key(&error);
                         let bevy_too = counterpart(module.kind)
-                            .map(|c| check(m, d, c, &defs))
+                            .map(|c| check(m, d, c, &defs, None))
                             .is_some_and(|bevy| bevy.err().is_some_and(|e| error_key(&e) == key));
                         let outcome = if bevy_too {
                             s.bevy_too.fetch_add(1, Ordering::Relaxed);
@@ -334,7 +493,7 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
         started.elapsed().as_secs_f64()
     );
     ssx_core::println!(
-        "{:<42} {:<13} {:>4} {:>7} {:>6} {:>5} {:>6} {:>9} {:>6} {:>6} {:>6} {:>8}",
+        "{:<42} {:<13} {:>4} {:>7} {:>6} {:>5} {:>6} {:>9} {:>7} {:>6} {:>6} {:>6} {:>8}",
         "module",
         "kind",
         "dims",
@@ -343,6 +502,7 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
         "views",
         "unprod",
         "validated",
+        "outputs",
         "bevy",
         "unp.f",
         "FAILED",
@@ -353,7 +513,7 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
         let n = |a: &AtomicUsize| a.load(Ordering::Relaxed);
         failed += n(&s.failures);
         ssx_core::println!(
-            "{:<42} {:<13} {:>4} {:>7} {:>6} {:>5} {:>6} {:>9} {:>6} {:>6} {:>6} {:>8.1}",
+            "{:<42} {:<13} {:>4} {:>7} {:>6} {:>5} {:>6} {:>9} {:>7} {:>6} {:>6} {:>6} {:>8.1}",
             module.path.trim_start_matches("ssx_bevy/"),
             format!("{:?}", module.kind),
             module.dims.len(),
@@ -362,6 +522,7 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
             n(&s.variations),
             n(&s.unproducible),
             n(&s.validated),
+            n(&s.outputs_compared),
             n(&s.bevy_too),
             n(&s.unproducible_failures),
             n(&s.failures),

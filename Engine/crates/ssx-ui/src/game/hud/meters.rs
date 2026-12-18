@@ -56,6 +56,9 @@ pub struct HudMeters {
     last_armour: f32,
     last_health: f32,
     last_health_max: f32,
+    example_lent: super::examples::Lent,
+    example: bool,
+    example_gear: bool,
 }
 
 impl Default for HudMeters {
@@ -81,6 +84,9 @@ impl Default for HudMeters {
             last_armour: -1.0,
             last_health: -1.0,
             last_health_max: -1.0,
+            example_lent: Default::default(),
+            example: false,
+            example_gear: false,
         }
     }
 }
@@ -163,6 +169,10 @@ fn slot<'a>(m: &'a mut HudMeters, name: &str) -> Option<&'a mut Option<Clip>> {
 }
 
 impl Component for HudMeters {
+    fn view_gone(&mut self) {
+        *self = Self::default();
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -237,10 +247,76 @@ impl Component for HudMeters {
     }
 }
 
+// PORT(choice): on the HUD layout screen, a ride with no gear that has a meter shows the meters of three pieces of gear
+// (a rider carries at most three: the ice axe, armour and the oxygen tank, the tallest set) at example levels, given
+// back and hidden when the screen closes; the console's HUD has no layout screen.
+const EXAMPLE_GEAR: [usize; 3] = [2, 3, 5];
+const EXAMPLE: [(u16, f32); 9] = [
+    (id::ICE_AXE_EFFECTIVENESS, 0.8),
+    (id::TEMPERATURE, 0.7),
+    (id::TEMPERATURE_MAX, 1.0),
+    (id::HEALTH, 0.9),
+    (id::HEALTH_MAX, 1.0),
+    (id::ARMOUR, 0.0),
+    (id::HEAD_LAMP_LEVEL, 0.6),
+    (id::PULSE_GOGGLE_LEVEL, 0.8),
+    (id::OXYGEN_TANK_LEVEL, 0.7),
+];
+
 impl HudMeters {
+    pub(super) fn example_lent(&self) -> &super::examples::Lent {
+        &self.example_lent
+    }
+
+    pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
+        use crate::game::values::UiValue;
+        if on {
+            let active = env.values.bool(id::METERS_ACTIVE);
+            let worn = self.bars.iter().any(|b| b.assigned)
+                || self.batteries.iter().any(|b| b.assigned)
+                || self.oxygen_equipped;
+            if self.example || !self.bound || self.container.is_none() || (active && (worn || !self.assigned)) {
+                return;
+            }
+            self.example = true;
+            self.example_lent.set(env.values, id::METERS_ACTIVE, UiValue::Bool(true));
+            for (i, v) in EXAMPLE {
+                self.example_lent.set(env.values, i, UiValue::Float(v));
+            }
+            self.example_gear = !worn;
+            if !worn {
+                self.assign_with(env, |n| EXAMPLE_GEAR.contains(&n));
+            }
+            self.assigned = true;
+            return;
+        }
+        if !std::mem::take(&mut self.example) {
+            return;
+        }
+        self.example_lent.give_back(env.values);
+        hide(cx, self.container.as_mut());
+        self.container_shown = false;
+        if !std::mem::take(&mut self.example_gear) {
+            return;
+        }
+        for b in &mut self.bars {
+            hide(cx, b.meter.as_mut());
+            (b.assigned, b.shown) = (false, false);
+        }
+        for b in &mut self.batteries {
+            hide(cx, b.meter.as_mut());
+            (b.assigned, b.shown) = (false, false);
+        }
+        hide(cx, self.oxygen.as_mut());
+        (self.oxygen_equipped, self.oxygen_shown, self.assigned) = (false, false, false);
+    }
+
     fn assign(&mut self, env: &mut HudEnv) {
-        // TODO(guess): the game object's +0xE0 query is taken as "the `GearItem` slot is equipped" (`DropSurvival::slots`); settle: the object passed to 0x82596848 and its vtable +0xE0.
-        let has = |n: usize| env.gear.get(n).copied().unwrap_or(false);
+        let gear = env.gear;
+        self.assign_with(env, |n| gear.get(n).copied().unwrap_or(false));
+    }
+
+    fn assign_with(&mut self, env: &mut HudEnv, has: impl Fn(usize) -> bool) {
         let mut k = 0;
         if has(2) {
             (self.bars[0].assigned, self.bars[0].kind) = (true, 2);
@@ -577,5 +653,52 @@ fn show(cx: &mut Ctx, c: Option<&mut Clip>) {
 fn hide(cx: &mut Ctx, c: Option<&mut Clip>) {
     if let Some(c) = c {
         c.set_visible(cx, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::feed::race_start_survival_values;
+    use crate::game::loc::{Language, Localization};
+    use crate::game::values::UiValues;
+
+    fn bars(gear: &[usize], cold_drop: bool, death_permanent: bool) -> (Vec<i32>, bool) {
+        let mut values = UiValues::new();
+        race_start_survival_values(&mut values, cold_drop, death_permanent);
+        let mut loc = Localization::empty(Language::English);
+        let (mut sounds, mut nav_events) = (Vec::new(), Vec::new());
+        let mut slots = [false; 15];
+        for &n in gear {
+            slots[n] = true;
+        }
+        let mut env = HudEnv {
+            values: &mut values,
+            loc: &mut loc,
+            event_type: 4,
+            sounds: &mut sounds,
+            nav_events: &mut nav_events,
+            gear: slots,
+        };
+        let mut m = HudMeters::default();
+        m.assign(&mut env);
+        (m.bars.iter().filter(|b| b.assigned).map(|b| b.kind).collect(), m.armour_mode)
+    }
+
+    #[test]
+    fn a_permanent_death_drop_has_the_health_bar_without_armour() {
+        let wingsuit = [0, 1, 12, 13];
+        assert_eq!(bars(&wingsuit, false, true), (vec![3], true));
+        assert_eq!(bars(&[0, 3, 7], false, true), (vec![3], true));
+        assert_eq!(bars(&[0, 3, 7], false, false), (vec![3], true));
+        assert_eq!(bars(&wingsuit, false, false), (vec![], false));
+    }
+
+    #[test]
+    fn a_cold_drop_has_the_thermal_bar_without_the_item() {
+        assert_eq!(bars(&[0], true, false), (vec![4], false));
+        assert_eq!(bars(&[0, 2], true, true), (vec![2, 4, 3], true));
+        assert_eq!(bars(&[0, 2, 4], false, false), (vec![2, 4], false));
+        assert_eq!(bars(&[0], false, false), (vec![], false));
     }
 }

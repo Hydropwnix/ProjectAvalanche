@@ -29,7 +29,8 @@ impl RippleTuning {
             .iter()
             .position(|c| c.class == fnv1(b"ripple") && c.key == fnv1(b"default"))
             .context("no ripple/default collection")?;
-        let fields = cols[i].decode(&vault, &schema)?;
+        let mut fields = cols[i].decode(&vault, &schema)?;
+        ssx_rules::vault_db::route_decoded(big_root, &cols[i..=i], std::slice::from_mut(&mut fields));
         let f = |key: u32| {
             fields
                 .field(key)

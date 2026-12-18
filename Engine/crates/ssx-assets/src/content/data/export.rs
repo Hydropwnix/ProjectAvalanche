@@ -12,13 +12,36 @@ const MAX_COMMENT: usize = 160;
 
 pub fn files(big_root: &Path, id: &ContentId) -> Result<Vec<(String, Vec<u8>)>> {
     let (schema, table) = match id.kind() {
-        Kind::Tuning | Kind::Scoring => {
+        Kind::Tuning | Kind::Scoring | Kind::Camera => {
             let disc = DiscTuning::load(big_root)?;
             let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
             (schema, disc.record(id).map_err(anyhow::Error::msg)?)
         }
         Kind::Event | Kind::Drop => {
             let disc = DiscEvents::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
+        Kind::Peak | Kind::Range => {
+            let disc = super::places::DiscPlaces::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
+        Kind::Store => {
+            let disc = super::store::DiscStore::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
+        Kind::GeDrop => {
+            let disc = super::ge_drops::DiscGeDrops::load(big_root)?;
+            let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
+            (schema, disc.record(id).map_err(anyhow::Error::msg)?)
+        }
+        Kind::Vault(_) => {
+            let content = crate::content::GameContent::of(big_root);
+            let Some(disc) = content.disc_vault_records() else {
+                bail!("{id}: the disc's vault records cannot be read")
+            };
             let Some(schema) = disc.schema_of(id) else { bail!("{id}: the disc has no such record") };
             (schema, disc.record(id).map_err(anyhow::Error::msg)?)
         }
@@ -29,7 +52,10 @@ pub fn files(big_root: &Path, id: &ContentId) -> Result<Vec<(String, Vec<u8>)>> 
 
 pub fn text(id: &ContentId, schema: &RecordSchema, table: &toml::Table) -> Result<String> {
     let mut out = String::new();
-    writeln!(out, "# {id}: the disc's record, exported for your own use (Docs/architecture/content.md §21).")?;
+    writeln!(
+        out,
+        "# {id}: the disc's record, exported for your own use (https://github.com/MnkyArts/ProjectAvalanche/wiki/Data-Patches)."
+    )?;
     writeln!(out, "# Override it whole under [override], or name only the fields you change in a file under [patch].")?;
     writeln!(out, "# A field read by the simulation changes the ride (and the session's sim content id).")?;
     let (plain, tables): (Vec<_>, Vec<_>) = table.iter().partition(|(_, v)| !v.is_table());

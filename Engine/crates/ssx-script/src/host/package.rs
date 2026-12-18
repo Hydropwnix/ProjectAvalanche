@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use ssx_content::PackageSource;
 use ssx_content::glob::{Budget, Pattern};
-use ssx_content::manifest::{Files, Scripts};
+use ssx_content::manifest::{Declarations, Files, Scripts, SettingsPage};
 
 use super::Side;
 use super::limits::HostLimits;
@@ -21,10 +24,16 @@ struct Input<'a> {
 pub struct PackageScripts {
     pub name: String,
     pub api: u32,
+    pub grants: Declarations,
     pub settings: toml::Table,
+    pub settings_ui: Option<SettingsPage>,
     pub scripts: Vec<(String, String)>,
     pub modules: FileMap,
     pub client_scripts: bool,
+    pub title: String,
+    pub about: String,
+    pub shaders: BTreeMap<String, Result<Arc<str>, String>>,
+    pub actions: Vec<ssx_content::manifest::Action>,
 }
 
 pub fn check_name(name: &str) -> Result<(), String> {
@@ -73,6 +82,13 @@ impl PackageScripts {
         };
         let mut p = Self::build(input, m.settings.clone(), side, limits)?;
         p.api = m.resource.api;
+        p.grants = m.permissions.declarations();
+        p.settings_ui = m.settings_ui.clone();
+        p.actions = m.actions.clone();
+        (p.title, p.about) = super::game::ui::shown_of(&m.resource);
+        if side == Side::Client && m.resource.api >= 2 && m.gpu_code() {
+            p.shaders = shaders_of(src, limits);
+        }
         Ok(p)
     }
 
@@ -165,12 +181,47 @@ impl PackageScripts {
         Ok(PackageScripts {
             name: name.to_string(),
             api: crate::api::API_LEVEL,
+            grants: Declarations::NONE,
             settings,
+            settings_ui: None,
             scripts,
             modules: map,
             client_scripts,
+            title: name.to_string(),
+            about: String::new(),
+            shaders: BTreeMap::new(),
+            actions: Vec::new(),
         })
     }
+}
+
+fn shaders_of(src: &PackageSource, limits: &HostLimits) -> BTreeMap<String, Result<Arc<str>, String>> {
+    let cap = ssx_content::shader::Limits::default().max_bytes as u64;
+    let mut out = BTreeMap::new();
+    let (mut read, mut total) = (0usize, 0u64);
+    for f in src.tree().files() {
+        if !f.to_ascii_lowercase().ends_with(".wgsl") || src.declares_shader(f).is_err() {
+            continue;
+        }
+        let size = src.tree().size(f).unwrap_or(u64::MAX);
+        let text = if size > cap {
+            Err(format!("over the shader cap of {cap} bytes"))
+        } else if read == limits.source_files {
+            Err(format!("past the package's {} shader files", limits.source_files))
+        } else if total + size > limits.source_bytes as u64 {
+            Err(format!("past the package's {} bytes of shaders", limits.source_bytes))
+        } else {
+            read += 1;
+            total += size;
+            src.tree()
+                .read(f, cap)
+                .map_err(|e| e.to_string())
+                .and_then(|b| String::from_utf8(b).map_err(|_| "not UTF-8".to_string()))
+                .map(Arc::from)
+        };
+        out.insert(f.to_string(), text);
+    }
+    out
 }
 
 pub fn setting_value(v: &toml::Value, depth: usize) -> Result<crate::value::NetValue, String> {

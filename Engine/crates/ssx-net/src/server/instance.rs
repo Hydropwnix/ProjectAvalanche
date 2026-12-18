@@ -14,12 +14,12 @@ use super::guard::{KickReason, Kicked, Leaving, kick};
 use super::hold::{Ahead, Due, Hold, Offer};
 use super::relay::RiderLink;
 use super::session::PlayerSession;
-use super::time::{LinkTime, Received, ServerTime};
+use super::time::{FrameClock, LinkTime, Received, ServerTime};
 use super::validation::{Input, ValidationInbox};
 use crate::protocol::{ControlChannel, Standings, Wire};
-use crate::roster::{InInstance, InstanceInfo, PlayerKeyId, PlayerName, PlayerState, RiderNumber};
+use crate::roster::{InInstance, InstanceInfo, InstanceScene, PlayerKeyId, PlayerName, PlayerState, RiderNumber};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct InstanceSetup {
     pub spec: InstanceSpec,
     pub capacity: usize,
@@ -44,6 +44,9 @@ pub struct ServerInstance {
     pub room: RoomId,
     pub entity: Entity,
     pub standings: Option<Entity>,
+    pub scene: Entity,
+    pub props: Entity,
+    pub made_by: Option<String>,
 }
 
 #[derive(Resource, Default)]
@@ -85,19 +88,35 @@ pub(super) fn start(world: &mut World, lobby: RoomId) {
     for (k, setup) in config.instances.into_iter().enumerate() {
         let Ok(id) = u16::try_from(k).map(|k| INSTANCE_ID.saturating_add(k)) else { break };
         let room = world.resource_mut::<RoomAllocator>().allocate();
-        let instance = match setup.rounds {
-            Some((rules, rotation)) => Instance::rounds(id, setup.spec, setup.capacity, rules, rotation, now),
-            None => Instance::freeride(id, setup.spec, setup.capacity),
-        };
-        let info = InstanceInfo { id, spec: instance.spec().clone(), state: instance.state(), round: instance.round() };
-        let entity = world.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(lobby), info)).id();
-        let standings = instance.spec().mode.has_rounds().then(|| {
-            let table = Standings::new(id, instance.round());
-            world.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(room), table)).id()
-        });
-        list.push(ServerInstance { instance, room, entity, standings });
+        list.push(make(&mut world.commands(), (lobby, room), id, setup, now, None));
     }
+    world.flush();
     world.insert_resource(Instances { list });
+}
+
+pub(super) fn make(
+    commands: &mut Commands,
+    (lobby, room): (RoomId, RoomId),
+    id: u16,
+    setup: InstanceSetup,
+    now: u32,
+    made_by: Option<String>,
+) -> ServerInstance {
+    let instance = match setup.rounds {
+        Some((rules, rotation)) => Instance::rounds(id, setup.spec, setup.capacity, rules, rotation, now),
+        None => Instance::freeride(id, setup.spec, setup.capacity),
+    };
+    let info = InstanceInfo { id, spec: instance.spec().clone(), state: instance.state(), round: instance.round() };
+    let entity = commands.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(lobby), info)).id();
+    let standings = instance.spec().mode.has_rounds().then(|| {
+        let table = Standings::new(id, instance.round());
+        commands.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(room), table)).id()
+    });
+    let scene = InstanceScene { instance: id, view: Default::default() };
+    let scene = commands.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(room), scene)).id();
+    let props = crate::roster::InstanceProps { instance: id, view: Default::default() };
+    let props = commands.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(room), props)).id();
+    ServerInstance { instance, room, entity, standings, scene, props, made_by }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,9 +125,9 @@ pub(super) enum PlaceError {
     Name(String),
 }
 
-// TODO(guess): the first instance with room takes a joining player, a port choice (the join names no instance; MTA's
-// dimensions and FiveM's routing buckets are the scripts' choice); settle: the resources' placement API (phases 6+)
-// and the browser's instance choice once servers run several.
+// PORT(choice): the first instance with room takes a joining player (the join names no instance; MTA's dimensions and
+// FiveM's routing buckets are the scripts' choice); tuning: the resources' placement API (phases 6+) and the browser's
+// instance choice once servers run several; the original has no real-time multiplayer.
 pub(super) fn place(
     commands: &mut Commands,
     instances: Option<&mut Instances>,
@@ -194,7 +213,11 @@ type ControlLink<'a> = (
     Option<&'a mut RiderLink>,
     Option<&'a PlacedIn>,
     Option<&'a LinkTime>,
+    (Option<&'a mut Following>, Option<&'a mut super::world::Answering>),
 );
+
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Following(pub std::collections::VecDeque<ssx_net_proto::Followed>);
 
 type Listening = (With<ClientOf>, Without<Kicked>, Without<Leaving>);
 
@@ -206,7 +229,7 @@ fn refusal_kick(rule: Refusal) -> KickReason {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct Holds(HashMap<Entity, Hold>);
+pub(super) struct Holds(pub(super) HashMap<Entity, Hold>);
 
 struct Control<'a> {
     instances: Option<&'a mut Instances>,
@@ -219,8 +242,8 @@ struct Control<'a> {
 pub(super) fn receive_client_control(
     mut links: Query<ControlLink, Listening>,
     (mut instances, mut validation): (Option<ResMut<Instances>>, Option<ResMut<ValidationInbox>>),
-    (timeline, time): (Res<LocalTimeline>, Res<ServerTime>),
-    mut holds: ResMut<Holds>,
+    (timeline, time, clock): (Res<LocalTimeline>, Res<ServerTime>, FrameClock),
+    (mut holds, mut world_log): (ResMut<Holds>, ResMut<super::world::WorldLog>),
     mut stats: ResMut<ServerStats>,
     mut commands: Commands,
 ) {
@@ -232,19 +255,23 @@ pub(super) fn receive_client_control(
         now: timeline.tick().0,
     };
     let mut listening = Vec::new();
-    for (link, mut receiver, mut rider, placed, link_time) in &mut links {
+    for (link, mut receiver, mut rider, placed, link_time, (mut following, mut answering)) in &mut links {
         listening.push(link);
         let hold = holds.0.entry(link).or_default();
-        let released = match c.instances.as_deref() {
-            Some(i) => hold.release(|d| {
+        let rider_id = rider.as_deref().map(|r| r.rider().0);
+        let released = match (c.instances.as_deref(), rider_id) {
+            (Some(i), Some(r)) => hold.release(|d| {
                 c.time
-                    .elapsed(i, d.instance, d.round, c.now, std::time::Instant::now())
+                    .elapsed_of(i, (d.instance, d.round, r), c.now, clock.now())
                     .filter(|_| i.by_id(d.instance).is_some_and(|s| s.instance.round() == d.round))
             }),
-            None => hold.release(|_| None),
+            _ => hold.release(|_| None),
         };
         let mut ended = false;
         for h in released {
+            if !follow(&mut c, following.as_deref_mut(), &h.message) {
+                continue;
+            }
             if !handle(&mut c, link, rider.as_deref_mut(), placed, h.message, h.received, &mut commands) {
                 ended = true;
                 break;
@@ -262,8 +289,20 @@ pub(super) fn receive_client_control(
                     break;
                 }
             };
-            let received = c.time.received();
-            let ahead = ahead_of(&c, placed, link_time, hold, &message, received);
+            let received = c.time.received(clock.now());
+            if let ClientControl::Answered(answer) = &message {
+                if let Err(why) = super::world::answered(answering.as_deref_mut(), answer, &mut world_log, c.stats) {
+                    let id = rider.as_deref().map_or(0, |r| r.rider().0);
+                    c.stats.note_refusal(id, &format!("{}: {why}", Refusal::Order.name()));
+                    kick(&mut commands, link, refusal_kick(Refusal::Order));
+                    break;
+                }
+                continue;
+            }
+            if !follow(&mut c, following.as_deref_mut(), &message) {
+                continue;
+            }
+            let ahead = ahead_of(&c, (placed, rider_id), link_time, hold, &message, received);
             match hold.offer(message, received, ahead) {
                 Offer::Now(message, received) => {
                     if !handle(&mut c, link, rider.as_deref_mut(), placed, *message, received, &mut commands) {
@@ -288,22 +327,22 @@ pub(super) fn receive_client_control(
 
 fn ahead_of(
     c: &Control<'_>,
-    placed: Option<&PlacedIn>,
+    (placed, rider): (Option<&PlacedIn>, Option<u16>),
     link: Option<&LinkTime>,
     hold: &Hold,
     message: &ClientControl,
     received: Received,
 ) -> Option<Ahead> {
     let instances = c.instances.as_deref()?;
-    let instance = placed?.0;
+    let (instance, rider) = (placed?.0, rider?);
     match message {
         ClientControl::Ready { round, sample, .. } => {
             let s = instances.by_id(instance).filter(|s| s.instance.round() == *round)?;
-            let t = s.instance.start_tick()?;
+            let t = s.instance.run_start(rider)?;
             if c.now >= t {
                 return None;
             }
-            let at = c.time.arrival(instances, (instance, *round), c.now, link, received)?;
+            let at = c.time.arrival_of(instances, (instance, *round, rider), c.now, link, received)?;
             if -at.elapsed > super::time::ready_early_allowed(at.horizon, f64::from(sample.execution()) + 2.0) {
                 return None;
             }
@@ -311,16 +350,29 @@ fn ahead_of(
             Some(Ahead { elapsed: at.elapsed, horizon: at.horizon, due })
         }
         ClientControl::Report(r) => {
-            let run_started = c.time.started(r.instance, r.round) || hold.holds_ready(r.instance, r.round);
+            let run_started =
+                c.time.started_of(instances, (r.instance, r.round, rider)) || hold.holds_ready(r.instance, r.round);
             if instance != r.instance || !run_started {
                 return None;
             }
-            let at = c.time.arrival(instances, (r.instance, r.round), c.now, link, received)?;
+            let at = c.time.arrival_of(instances, (r.instance, r.round, rider), c.now, link, received)?;
             let due = Due { instance: r.instance, round: r.round, execution: f64::from(r.sample.execution()) };
             Some(Ahead { elapsed: at.elapsed, horizon: at.horizon, due })
         }
         _ => None,
     }
+}
+
+fn follow(c: &mut Control<'_>, following: Option<&mut Following>, message: &ClientControl) -> bool {
+    let Some(f) = following.filter(|f| !f.0.is_empty()) else { return true };
+    match message {
+        ClientControl::Followed(x) if f.0.front() == Some(x) => {
+            f.0.pop_front();
+            c.stats.world_followed += 1;
+        }
+        _ => c.stats.control_before_order += 1,
+    }
+    false
 }
 
 fn handle(
@@ -338,6 +390,7 @@ fn handle(
         return false;
     };
     let (start, id, round) = (s.instance.start_tick(), s.instance.id(), s.instance.round());
+    let frozen = s.instance.frozen(rider.rider().0);
     match s.instance.control(rider.rider().0, &message, c.now) {
         Ok(a) if a.stale => c.stats.control_stale += 1,
         Ok(a) if a.dropped => c.stats.reports_dropped += 1,
@@ -345,12 +398,18 @@ fn handle(
             let rider_id = rider.rider().0;
             if message == ClientControl::LevelLeft {
                 rider.restart_track();
+                if frozen {
+                    commands.entity(link).insert(super::world::FreezeEnded);
+                }
+            }
+            if let Some((round, tick)) = a.rerun_start {
+                commands.entity(link).insert(super::world::RerunStart(round, tick));
             }
             if let ClientControl::Report(r) = &message
                 && start.is_some()
                 && let Some(instances) = c.instances.as_deref()
             {
-                let elapsed = c.time.elapsed(instances, id, round, c.now, received.at);
+                let elapsed = c.time.elapsed_of(instances, (id, round, rider_id), c.now, received.at);
                 note_report(c.stats, r, elapsed);
             }
             if let ClientControl::Report(r) = &message {

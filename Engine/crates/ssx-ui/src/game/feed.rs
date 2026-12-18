@@ -1,4 +1,6 @@
-use ssx_physics::event::{Course, EventState, EventType};
+use ssx_physics::death::HintWrites;
+use ssx_physics::event::{Course, EventState, EventType, HudFeedCalls};
+use ssx_physics::objectives::Name;
 use ssx_physics::rider::{RiderState, World};
 
 const USER_GAMERTAG: u16 = 0x22B;
@@ -16,11 +18,38 @@ use super::loc::Localization;
 use super::tricks::{TrickRecordView, trick_name};
 use super::values::{SplitsCallout, UiValue, UiValues, id};
 
-pub const TRICKY_WARN_TICKS: f32 = 120.0;
+const COLD_DROP_FLAG: &str = "ColdDrop";
 
-// TODO(guess): true for every racer of the port (bots and ghosts keep their slot after their playback ended); the race leaderboard 0x824CC8B8 calls vt+0x28 of the racer record's +0x14 interface 0xD6FEE28B (at 0x824CCDD4; false → value −1, last); the player's actor component 0x82ABCFF0 registers 0xD6FEE28B with seven methods (0x82132568),
-// so the racers' answer is another component's; the record's +0x10 interface 0x3D4D6AFE (vtable 0x821325CC) has a flag +0x454 (set by +0x24 0x82ABCB90, read by +0x28 0x82ABCB98, 0 from the constructor); settle: the component that answers 0xD6FEE28B for the racers and its +0x28.
-pub const RACER_PRESENT: bool = true;
+pub fn race_start_survival_values(values: &mut UiValues, cold_drop: bool, death_permanent: bool) {
+    values.set_bool(id::IS_THERMAL_REQUIRED, cold_drop);
+    values.set_bool(id::IS_DEATH_PERMANENT, death_permanent);
+}
+
+pub fn nis_is_active(s: &RiderState, x: &Session) -> bool {
+    x.flow.nis_active || s.start.is_some()
+}
+
+pub const TRICKHUD_CLASS: u32 = 0x4C4C_01E9;
+pub const TRICKHUD: u32 = 0x25CA_592B;
+pub const TRICKY_WARN: u32 = 0x3F39_C38F;
+
+pub fn tricky_warn_ticks(big_root: &std::path::Path) -> anyhow::Result<f32> {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
+        if db.find(TRICKHUD_CLASS, TRICKHUD).is_none() {
+            return Ok(0.0);
+        }
+        let field = db.field(TRICKHUD_CLASS, TRICKHUD, TRICKY_WARN)?;
+        match field.and_then(|f| ssx_assets::vault_db::single(&f.data)) {
+            None => Ok(0.0),
+            Some(ssx_formats::attrib::Value::Float(t)) => Ok(*t),
+            Some(v) => anyhow::bail!("fe_trickhud {TRICKHUD:#010x} field {TRICKY_WARN:#010x}: {v:?} is no Float"),
+        }
+    })
+}
+
+pub fn character_picture(name: &str) -> String {
+    format!("assets\\gamertagIcons\\{}.dds", name.to_ascii_lowercase())
+}
 
 pub fn record_view(r: &TrickRecord) -> TrickRecordView {
     TrickRecordView {
@@ -53,18 +82,23 @@ pub struct HudFeed {
     event_state: EventState,
     pub explore: ExploreLeaderboard,
     pub camera: Option<Camera>,
-    pub ghosts: Vec<Ghost>,
+    pub ghosts: Option<Vec<Ghost>>,
     pub rider: String,
     pub ghost_racers: Vec<RaceEntrant>,
     pub rider_titles: std::collections::BTreeMap<u32, String>,
     pub trick: TrickStandings,
     pub session: Option<super::session_board::SessionHud>,
     heights: CourseHeights,
+    fed: Option<HudFeedCalls>,
+    tricky_warn: f32,
 }
 
 impl HudFeed {
-    pub fn new(rider: &str) -> Self {
-        HudFeed { rider: rider.to_string(), ..Default::default() }
+    // PORT(choice): the feed takes `fe_trickhud` 0x3F39C38F once with the level, where 0x824C2308 reads it from the
+    // database in every frame: a read here decodes the vault files; the value is the same while the level's packages
+    // stay mounted.
+    pub fn new(rider: &str, tricky_warn: f32) -> Self {
+        HudFeed { rider: rider.to_string(), tricky_warn, ..Default::default() }
     }
 
     pub fn feed(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session, world: &World, e: Option<&Execution>) {
@@ -98,19 +132,21 @@ impl HudFeed {
                 ui.values.set_bool(id::HUDMESSAGE_IS_SURVIVAL_LOOP_MSG, false);
                 ui.values.set_bool(id::HUDMESSAGE_IS_ENABLED, false);
             }
+            let cold_drop = x.objectives.as_ref().is_some_and(|o| o.runner.flags.check(&Name::new(COLD_DROP_FLAG)));
+            race_start_survival_values(&mut ui.values, cold_drop, world.survival.death_permanent);
             self.trick.reset(x.bots.as_ref().map_or(0, |b| b.bots.len()));
             if !self.race_started {
                 self.race_started = true;
+                self.explore.race_start(&mut ui.values);
                 ui.values.set_bool(id::RESULT_SCREEN_DATA_READY_FOR_PUBLISH, false);
                 ui.values.set_bool(0x188, false);
             }
             let drop = ui.nav.drop_key;
-            super::hud::show_drop_elements(&mut ui.values, drop);
+            super::hud::show_drop_elements(&mut ui.values, drop, x.event.setup.free_ride);
             if let Some(fe) = ui.fe.as_mut() {
                 super::fe::flow::race_start_camera(fe, &mut ui.values);
             }
         }
-        let running = x.event.state == EventState::Running;
         self.messages(ui, s, x, world);
         if let Some((k, _ms)) = e.and_then(|e| e.event.split) {
             match split_callout_kind(x.event.setup.event_type, k) {
@@ -119,9 +155,10 @@ impl HudFeed {
                 SplitCallout::None => {}
             }
         }
-        if running {
-            self.feed_hud(ui, s, x, world);
+        if let Some(e) = e {
+            rewind_hint_values(&mut ui.values, &mut ui.loc, e.event.hint);
         }
+        self.score_manager_feed(ui, s, x);
         self.project(ui, s, x);
         if e.is_some_and(|e| e.event.results) {
             self.race_started = false;
@@ -143,7 +180,16 @@ impl HudFeed {
                     ui.values.float(id::PLAYER_DESCENT_WITH_LAPS) * 1000.0
                 };
                 let player = self.player_name(ui);
-                self.explore.update(&mut ui.values, &mut ui.loc, t, &player, value);
+                let picture = ui.values.str(USER_GAMERPIC).to_string();
+                let own_best = ui.fe.as_ref().and_then(|f| f.explore_list.own_best(ui.nav.drop_key));
+                let frame = super::leaderboard::ExploreFrame {
+                    event_type: t,
+                    player: &player,
+                    picture: &picture,
+                    value,
+                    own_best,
+                };
+                self.explore.update(&mut ui.values, &mut ui.loc, frame);
             }
         }
         let lb = matches!(x.event.state, EventState::Running | EventState::Finished) && !x.event.waiting;
@@ -184,10 +230,10 @@ impl HudFeed {
             self.finish_posted = true;
         }
         if x.event.state == EventState::LoopOutro && self.event_state != EventState::LoopOutro {
-            super::hud::set_hud_shown(&mut ui.values, false, false, ui.nav.drop_key);
+            super::hud::set_hud_shown(&mut ui.values, false, false, ui.nav.drop_key, x.event.setup.free_ride);
         }
         self.event_state = x.event.state;
-        ui.values.set_bool(id::NIS_IS_ACTIVE, x.flow.nis_active || s.start.is_some());
+        ui.values.set_bool(id::NIS_IS_ACTIVE, nis_is_active(s, x));
     }
 
     fn player_name(&self, ui: &GameUi) -> String {
@@ -211,30 +257,17 @@ impl HudFeed {
             .and_then(|f| f.career.event(drop))
             .is_none_or(|e| e.drop_type == ssx_assets::career::DropType::Campaign);
         let racers = self.racers(ui, x, world);
-        let bots: Vec<TrickBot> = x.bots.as_ref().map_or_else(Vec::new, |b| {
-            b.bots
-                .iter()
-                .zip(racers)
-                .enumerate()
-                .map(|(k, (bot, r))| TrickBot {
-                    name: r.name,
-                    picture: r.picture,
-                    live: x.event.racers.get(k).map_or(0.0, |p| p.points),
-                    recorded: bot.replay.header.score,
-                })
-                .collect()
-        });
+        let bots = x.bots.as_ref().map_or_else(Vec::new, |b| trick_bots(b, racers, &x.event.racers));
         let progress = x.event.progress;
-        self.trick.update(
-            &mut ui.values,
-            &mut ui.loc,
-            EventType::TrickBots,
-            &player,
-            s.score.score,
+        let frame = crate::game::leaderboard::TrickFrame {
+            event_type: EventType::TrickBots,
+            player: &player,
+            points: s.score.score,
             progress,
             world_tour,
-            &bots,
-        );
+            bots: &bots,
+        };
+        self.trick.update(&mut ui.values, &mut ui.loc, frame);
     }
 
     fn session_entrants(
@@ -273,6 +306,14 @@ impl HudFeed {
         out
     }
 
+    fn player_racer_picture(values: &UiValues, name: &str) -> String {
+        if values.rival(crate::game::fe::globe::RIVAL_PANEL).is_some_and(|p| p.personal_best) {
+            values.str(USER_GAMERPIC).to_string()
+        } else {
+            format!("img://gamerpic://{}_{name}_0.dds", values.int(crate::game::fe::pads::USER_CONTROLLER_ID))
+        }
+    }
+
     fn racers(&self, ui: &mut GameUi, x: &Session, world: &World) -> Vec<RaceEntrant> {
         let Some(b) = x.bots.as_ref() else { return self.ghost_racers.clone() };
         let inputs = b.racers(world);
@@ -280,12 +321,25 @@ impl HudFeed {
             .iter()
             .enumerate()
             .map(|(k, bot)| {
-                let key = self.rider_titles.get(&bot.request.character).cloned().unwrap_or_default();
-                let name = ui.loc.text(&key);
+                let (name, picture) = if bot.request.identity_kind() == 1 {
+                    let key = self.rider_titles.get(&bot.request.character).cloned().unwrap_or_default();
+                    let name = ui.loc.text(&key);
+                    let picture = character_picture(&name);
+                    (name, picture)
+                } else {
+                    let name = match bot.request.name {
+                        ssx_physics::session::bots::RacerName::Text(key) => ui.loc.text(key),
+                        ssx_physics::session::bots::RacerName::Character => {
+                            ui.loc.text(self.rider_titles.get(&bot.request.character).map_or("", String::as_str))
+                        }
+                    };
+                    let picture = Self::player_racer_picture(&ui.values, &name);
+                    (name, picture)
+                };
                 RaceEntrant {
-                    picture: format!("assets\\gamertagIcons\\{}.dds", name.to_ascii_lowercase()),
+                    picture,
                     name,
-                    active: RACER_PRESENT,
+                    active: bot.present,
                     finish_ms: x.event.racers.get(k).and_then(|r| r.finish_ms),
                     y: Some(inputs.get(k).copied().flatten().map_or(bot.position.y, |r| r.y)),
                 }
@@ -293,7 +347,25 @@ impl HudFeed {
             .collect()
     }
 
-    fn feed_hud(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session, world: &World) {
+    pub fn score_manager_feed(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session) {
+        let calls = x.event.hud_feed;
+        let last = self.fed.replace(calls);
+        if last == Some(calls) {
+            return;
+        }
+        if last.map(|l| l.resets) != Some(calls.resets) {
+            self.combo.clear();
+            self.record = TrickRecord::default();
+        }
+        if last.map(|l| l.loop_restarts) != Some(calls.loop_restarts) {
+            self.record = TrickRecord::default();
+        }
+        if last.map(|l| l.feeds) != Some(calls.feeds) {
+            self.feed_hud(ui, s, x, calls.state);
+        }
+    }
+
+    fn feed_hud(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session, state: EventState) {
         let sc = &s.score;
         let rider = self.rider.clone();
         let name = match self.record.kind {
@@ -306,20 +378,19 @@ impl HudFeed {
         v.set_float(id::PLAYER_DESCENT_WITH_LAPS, x.event.descent_mm(sc.descent) as f32 * 0.001);
         v.set_float(id::PLAYER_DESCENT, ((sc.descent * 1000.0) as i64 as f32) * 0.001);
         v.set_float(id::SCORE, sc.score);
-        // TODO(guess): derived from the boost at each feed (the game stores it when the scoring op runs, 0x82CF0230); settle: the frames the op is skipped (pause, NIS, rewind snapshots, 0x82CF1C70).
-        v.set_float(id::BOOST_PERCENT, sc.boost / world.tuning.scoring.max_boost);
+        v.set_float(id::BOOST_PERCENT, sc.boost_percent);
         v.set_bool(id::IS_BOOSTING, s.boost.is_boosting);
         v.set_bool(id::IS_REWINDING, sc.is_rewinding_backwards);
         let count = x.manager.count;
         v.set_int(id::REWIND_COUNT, count.rewinds_left);
-        v.set_int(id::REWIND_COUNT_INITIAL, x.manager.tuning.max_rewind_count);
+        v.set_int(id::REWIND_COUNT_INITIAL, count.initial);
         v.set_bool(id::REWIND_COUNT_INFINITE, count.infinite);
         v.set_bool(id::REWIND_COUNT_ENABLED, count.enabled);
         v.set_float(id::REWIND_SCORE, if sc.is_rewinding_backwards { sc.rewind_bank } else { 0.0 });
         v.set_int(id::FLOW_LEVEL, sc.flow_level);
         v.set_bool(id::IS_AWESOME, sc.is_awesome);
         let timer = if sc.is_super_awesome { sc.super_timer } else { sc.awesome_timer };
-        v.set_int(id::AWESOME_WARN_TIER, i32::from(timer > 0.0 && timer <= TRICKY_WARN_TICKS));
+        v.set_int(id::AWESOME_WARN_TIER, i32::from(timer > 0.0 && timer <= self.tricky_warn));
         v.set_bool(id::IS_SUPER_AWESOME, sc.is_super_awesome);
         v.set_float(id::SUPER_AWESOME_ACTIVATION_PERCENTAGE, sc.super_activation);
         v.set_float(id::TRICK_AIR_DIST, sc.flight_distance);
@@ -328,7 +399,7 @@ impl HudFeed {
         v.set_str(id::TRICK_GRAB_NAME, name);
         v.set_float(id::COMBO_CURRENT_TIMER_PERCENTAGE, sc.combo_pct);
         v.set_float(id::WINGSUIT_USAGE, s.wingsuit.use_percentage);
-        v.set_bool(id::WINGSUIT_ACTIVE, s.wingsuit.signal && x.event.state == EventState::Running);
+        v.set_bool(id::WINGSUIT_ACTIVE, s.wingsuit.signal && state == EventState::Running);
         let h = s.survival.hud();
         v.set_float(id::ARMOUR, h.armour);
         v.set_float(id::HEAD_LAMP_LEVEL, h.head_lamp_battery);
@@ -344,7 +415,7 @@ impl HudFeed {
     }
 
     pub fn project(&self, ui: &mut GameUi, s: &RiderState, x: &Session) {
-        let in_air = s.in_air().then_some([s.position.x, s.position.y, s.position.z]);
+        let in_air = s.bln_in_air().then_some([s.position.x, s.position.y, s.position.z]);
         self.project_into(&mut ui.values, &mut ui.loc, in_air, x.tombstones.as_ref());
     }
 
@@ -358,7 +429,9 @@ impl HudFeed {
         let latch = self.race_started;
         let tombstones = if latch { tombstone_points(tombstones, loc) } else { Vec::new() };
         if let Some(cam) = &self.camera {
-            v.set(id::GHOST_LIST, UiValue::Markers(ghost_list(cam, &self.ghosts)));
+            if let Some(ghosts) = &self.ghosts {
+                v.set(id::GHOST_LIST, UiValue::Markers(ghost_list(cam, ghosts)));
+            }
             if let Some(p) = in_air.filter(|_| latch) {
                 let [x, y] = wingsuit_timer_pos(cam, p);
                 v.set_float(id::WINGSUIT_TIMER_POS_X, x);
@@ -366,22 +439,28 @@ impl HudFeed {
             }
             v.set(id::TOMBSTONE_LIST, UiValue::Markers(tombstone_list(cam, &tombstones)));
         } else if latch {
-            // TODO(guess): without a camera (the headless tools) the wingsuit timer sits at the stage centre (640, 541); settle: none (the viewer passes its camera, `HudFeed::camera`).
+            // PORT(choice): without a camera (the headless tools) the wingsuit timer sits at the stage centre (640,
+            // 541); the viewer passes its camera (`HudFeed::camera`), and the game always has one.
             v.set_float(id::WINGSUIT_TIMER_POS_X, 640.0);
             v.set_float(id::WINGSUIT_TIMER_POS_Y, 541.0);
         }
     }
 
-    pub fn paused_frame(&self, ui: &mut GameUi, s: &RiderState, x: &Session) {
+    pub fn paused_frame(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session) {
         self.project(ui, s, x);
-        ui.values.set_bool(id::NIS_IS_ACTIVE, x.flow.nis_active || s.start.is_some());
+        self.score_manager_feed(ui, s, x);
+        ui.values.set_bool(id::NIS_IS_ACTIVE, nis_is_active(s, x));
+    }
+
+    pub fn frame_modules(&self, ui: &mut GameUi, s: &RiderState, x: &Session) {
+        self.project(ui, s, x);
+        ui.values.set_bool(id::NIS_IS_ACTIVE, nis_is_active(s, x));
     }
 
     fn messages(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session, world: &World) {
         let sc = &s.score;
         let rider = self.rider.clone();
         let mut list_changed = false;
-        // TODO(guess): the messages are delivered after the step in the order sent (posted via 0x831A3AE0 / 0x82AB7AA0); settle: the entity message queue's dispatch point.
         if let Some(r) = sc.trick_update {
             self.record = r;
         }
@@ -396,7 +475,8 @@ impl HudFeed {
             ui.values.set_float(id::COMBO_TRICK_POINTS, sc.combo_points);
             ui.values.set_float(id::COMBO_TOTAL_POINTS, sc.combo_points);
             list_changed = true;
-            ui.hud.messages.push(HudMessage::BanksFlushed { captured: f.is_points_captured });
+            let duplicate = ui.values.bool(id::TRICK_IS_DUPLICATE);
+            ui.hud.messages.push(HudMessage::BanksFlushed { captured: f.is_points_captured, duplicate });
         }
         if let Some(m) = sc.combo_ended {
             ui.values.set_float(id::COMBO_BONUS_POINTS, m.bonus_points);
@@ -440,7 +520,7 @@ impl HudFeed {
         else {
             return;
         };
-        let (ahead, gap) = split_gap(x.event.clock.ms() as f32, course.start_y, s.position.y, y);
+        let (ahead, gap) = ssx_physics::event::split_gap(x.event.clock.ms() as f32, course.start_y, s.position.y, y);
         let kind = x.event.setup.event_type.map_or(2, super::leaderboard::value_kind);
         let gap = super::leaderboard::value_text(&mut ui.loc, kind, gap as u32 as i32, true);
         let key = if ahead { "TXT_SPLITS_YOU_ARE_AHEAD" } else { "TXT_SPLITS_YOU_ARE_BEHIND" };
@@ -453,7 +533,7 @@ impl HudFeed {
     fn survive_callout(&mut self, ui: &mut GameUi, s: &RiderState, x: &Session) {
         let Some(course) = x.event.setup.course else { return };
         let Some(left) = survive_left(s.position.y, course.end_y) else { return };
-        let text = ui.loc.distance_long(f64::from(left));
+        let text = ui.loc.distance_long(left, 0);
         let body = ui.loc.format("TXT_SPLITS_DISTANCE_REMAINING", &[&text]);
         let callout = SplitsCallout { ahead: true, show_time: false, kind: 2, body, ..Default::default() };
         ui.values.set(id::SPLITS_CALLOUT, UiValue::Splits(callout));
@@ -486,16 +566,23 @@ enum SplitCallout {
     Survive,
 }
 
+fn rewind_hint_values(v: &mut UiValues, loc: &mut Localization, w: HintWrites) {
+    if w.shown {
+        v.set_bool(id::HUDMESSAGE_IS_ENABLED, true);
+        v.set_str(id::HUDMESSAGE_TITLE, loc.text("TXT_HUDMESSAGE_REWIND_DEATH_HINT_TITLE"));
+        v.set_str(id::HUDMESSAGE_MESSAGE, loc.text("TXT_HUDMESSAGE_REWIND_DEATH_HINT_MSG"));
+    }
+    if let Some(on) = w.enabled {
+        v.set_bool(id::HUDMESSAGE_IS_ENABLED, on);
+    }
+}
+
 fn split_callout_kind(event_type: Option<EventType>, split: i32) -> SplitCallout {
     match event_type {
         Some(EventType::RaceGhosts | EventType::RaceBots) if split >= 1 => SplitCallout::Race,
         Some(EventType::SurviveToBottom | EventType::SurviveToDeath) => SplitCallout::Survive,
         _ => SplitCallout::None,
     }
-}
-
-fn split_gap(clock_ms: f32, start: f32, me: f32, low: f32) -> (bool, f32) {
-    if low > me { (true, clock_ms / (start - me) * (low - me)) } else { (false, clock_ms / (start - low) * (me - low)) }
 }
 
 fn survive_left(y: f32, end: f32) -> Option<f32> {
@@ -506,7 +593,10 @@ fn survive_left(y: f32, end: f32) -> Option<f32> {
 const NO_PROMPT_DROPS: [u32; 3] = [0x28F6_34F8, 0xC145_699A, 0xB0F3_51A2];
 
 pub fn nis_prompt_shown(drop: u32, no_prompt: bool, tutorial: bool, loops: u32, session: bool) -> bool {
-    // TODO(guess): a port choice (the user's, 2026-11-08: a change of equipment makes no sense in a multiplayer session) — a network session's level counts as HUD_NONISPROMPT (UI 0x11A) raised: the game has no network sessions, and its own rule (0x11A set when the front end's frame state begins, 0x82381C88) leaves the prompt to a level restarted in place, which a session's next round on the same drop is (A_GameRestartStage); settle: none (no network sessions on the disc).
+    // PORT(choice): the user's, 2026-11-08 (a change of equipment makes no sense in a multiplayer session) — a network
+    // session's level counts as HUD_NONISPROMPT (UI 0x11A) raised; the game's own rule (0x11A set when the front end's
+    // frame state begins, 0x82381C88) leaves the prompt to a level restarted in place, which a session's next round on
+    // the same drop is (A_GameRestartStage); the game has no network sessions.
     !no_prompt && !session && !tutorial && loops == 0 && !NO_PROMPT_DROPS.contains(&drop)
 }
 
@@ -536,12 +626,48 @@ fn ready_loop_values(v: &mut UiValues, loc: &mut Localization, drop: u32, tutori
     }
 }
 
+fn trick_bots(
+    race: &ssx_physics::session::bots::BotRace,
+    racers: Vec<RaceEntrant>,
+    live: &[ssx_physics::event::RacerProgress],
+) -> Vec<TrickBot> {
+    race.bots
+        .iter()
+        .zip(racers)
+        .enumerate()
+        .map(|(k, (bot, r))| TrickBot {
+            name: r.name,
+            picture: r.picture,
+            live: live.get(k).map_or(0.0, |p| p.points),
+            recorded: bot.request.score,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ssx_assets::career::Profile;
     use ssx_assets::career::profile::DropState;
     use ssx_formats::attrib::fnv1;
+
+    #[test]
+    fn the_rewind_hint_writes_the_hud_message() {
+        let mut loc = Localization::empty(crate::game::loc::Language::English);
+        let mut v = UiValues::new();
+        v.set_str(id::HUDMESSAGE_TITLE, "tip".to_string());
+        rewind_hint_values(&mut v, &mut loc, HintWrites::default());
+        assert!(!v.bool(id::HUDMESSAGE_IS_ENABLED) && v.str(id::HUDMESSAGE_TITLE) == "tip");
+        rewind_hint_values(&mut v, &mut loc, HintWrites { shown: true, enabled: Some(true) });
+        assert!(v.bool(id::HUDMESSAGE_IS_ENABLED));
+        assert_eq!(v.str(id::HUDMESSAGE_TITLE), "TXT_HUDMESSAGE_REWIND_DEATH_HINT_TITLE");
+        assert_eq!(v.str(id::HUDMESSAGE_MESSAGE), "TXT_HUDMESSAGE_REWIND_DEATH_HINT_MSG");
+        rewind_hint_values(&mut v, &mut loc, HintWrites { shown: false, enabled: Some(false) });
+        assert!(!v.bool(id::HUDMESSAGE_IS_ENABLED));
+        assert_eq!(v.str(id::HUDMESSAGE_TITLE), "TXT_HUDMESSAGE_REWIND_DEATH_HINT_TITLE", "the texts stay");
+        rewind_hint_values(&mut v, &mut loc, HintWrites { shown: true, enabled: Some(false) });
+        assert!(!v.bool(id::HUDMESSAGE_IS_ENABLED));
+    }
 
     #[test]
     fn the_ready_loops_prompt_follows_the_profile_and_the_loops() {
@@ -609,15 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn the_split_gap_is_the_clock_scaled_by_the_heights() {
-        let (ahead, gap) = split_gap(60_000.0, 1_000.0, 400.0, 300.0);
-        assert!(!ahead && (gap - 8_571.428).abs() < 0.01);
-        let (ahead, gap) = split_gap(60_000.0, 1_000.0, 300.0, 400.0);
-        assert!(ahead && (gap - 8_571.428).abs() < 0.01);
-        assert_eq!(split_gap(60_000.0, 1_000.0, 400.0, 400.0), (false, 0.0));
-    }
-
-    #[test]
     fn the_survive_callout_is_the_height_above_the_end() {
         assert_eq!(survive_left(-519.6, -1_280.0), Some(760.4), "760.4 m above the end");
         assert_eq!(survive_left(-1_280.0, -1_280.0), None, "at the end");
@@ -641,10 +758,10 @@ mod tests {
 
     #[test]
     fn the_projections_are_written_in_every_frame() {
-        let mut f = HudFeed::new("elise");
+        let mut f = HudFeed::new("elise", 120.0);
         let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         f.camera = Some(Camera { view_proj: identity, screen: [1280.0, 720.0] });
-        f.ghosts = vec![Ghost { id: 7, name: "Gold".into(), colour: 0xFF00_0000, position: [0.0, -0.8, 10.0] }];
+        f.ghosts = Some(vec![Ghost { id: 7, name: "Gold".into(), colour: 0xFF00_0000, position: [0.0, -0.8, 10.0] }]);
         let mut v = UiValues::new();
         let mut loc = Localization::empty(crate::game::loc::Language::English);
         for _ in 0..2 {
@@ -659,5 +776,84 @@ mod tests {
         f.race_started = true;
         f.project_into(&mut v, &mut loc, Some([0.0, 0.0, 10.0]), None);
         assert_eq!((v.float(id::WINGSUIT_TIMER_POS_X), v.float(id::WINGSUIT_TIMER_POS_Y)), (715.0, 360.0));
+        f.ghosts = None;
+        v.clear_dirty();
+        f.project_into(&mut v, &mut loc, Some([0.0, 0.0, 10.0]), None);
+        assert!(!v.is_dirty(id::GHOST_LIST) && v.is_dirty(id::TOMBSTONE_LIST));
+        assert_eq!(v.markers(id::GHOST_LIST).len(), 1);
+    }
+
+    #[test]
+    fn the_own_ghosts_row_shows_the_players_picture() {
+        use crate::game::values::{RivalPanel, UiValue};
+        let mut v = UiValues::new();
+        v.set_str(USER_GAMERPIC, "assets/gamertagIcons/player.dds");
+        v.set_int(crate::game::fe::pads::USER_CONTROLLER_ID, 2);
+        assert_eq!(HudFeed::player_racer_picture(&v, "Personal Best"), "img://gamerpic://2_Personal Best_0.dds");
+        let panel = RivalPanel { personal_best: true, ..Default::default() };
+        v.set(crate::game::fe::globe::RIVAL_PANEL, UiValue::Rival(Box::new(panel)));
+        assert_eq!(HudFeed::player_racer_picture(&v, "Personal Best"), "assets/gamertagIcons/player.dds");
+    }
+
+    #[test]
+    fn a_trick_bots_recorded_score_is_its_rows() {
+        use ssx_physics::Vec3;
+        use ssx_physics::session::bots::{Bot, BotClock, BotRace, BotRequest, RacerName};
+        let header =
+            ssx_formats::ghost::UserHeader { gamertag: String::new(), gear_flags: 0, score: 7_742_509, build: 0 };
+        let replay = ssx_assets::ghosts::GhostReplay {
+            id: 967_363_868,
+            header,
+            times: vec![0.0],
+            positions: vec![[0.0; 3]],
+            scores: vec![0.0],
+            poses: Vec::new(),
+            rejected: 0,
+        };
+        let request = BotRequest {
+            ghost_id: 967_363_868,
+            ghost_type: ssx_physics::session::bots::GHOST_TYPE_DISC,
+            start_slot: 3,
+            character: 0x405D_C1D5,
+            catchup: 0,
+            racer_type: 1,
+            racer_kind: 1,
+            collision: true,
+            tint: 0,
+            score: 2_500_000,
+            name: RacerName::Character,
+        };
+        let bot = Bot {
+            request,
+            replay,
+            curve: None,
+            clock: BotClock::default(),
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            factor: 1.0,
+            lead: 0.0,
+            finish_ms: None,
+            removed: false,
+            kept: None,
+            ended: None,
+            entry: None,
+            fed: false,
+            present: false,
+            trigger_wipeout: false,
+            player_is_grinding: false,
+            in_air: false,
+            avoid_grind_collision: false,
+            player_location: Vec3::ZERO,
+            player_velocity: Vec3::ZERO,
+            contacts: 0,
+            wipeout: None,
+        };
+        let race = BotRace { bots: vec![bot], scores: vec![2_500_000], ..BotRace::default() };
+        let racers = vec![RaceEntrant { name: "Zoe".into(), picture: "zoe.dds".into(), ..Default::default() }];
+        let live = [ssx_physics::event::RacerProgress { points: 6_500.0, ..Default::default() }];
+        let bots = trick_bots(&race, racers, &live);
+        let zoe = TrickBot { name: "Zoe".into(), picture: "zoe.dds".into(), live: 6_500.0, recorded: 2_500_000 };
+        assert_eq!(bots, [zoe]);
+        assert_eq!(bots[0].recorded, race.scores[0], "the board's target is the results' bot score");
     }
 }

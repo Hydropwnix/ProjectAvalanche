@@ -8,9 +8,10 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin};
 use bevy::prelude::{
-    AlphaMode, App, Asset, Assets, ChildOf, Commands, Entity, Handle, Image, IntoScheduleConfigs, Mat4, Mesh, Mesh3d,
-    MeshMaterial3d, Name, Plugin, PostUpdate, Quat, Query, Reflect, Res, ResMut, Resource, StandardMaterial, Transform,
-    Vec3, Vec4, Visibility, With, World, info, resource_exists, warn,
+    AlphaMode, App, Asset, Assets, Camera, ChildOf, Commands, Entity, FixedUpdate, GlobalTransform, Handle, Image,
+    IntoScheduleConfigs, Mat4, Mesh, Mesh3d, MeshMaterial3d, Name, Plugin, PostUpdate, Quat, Query, Reflect, Res,
+    ResMut, Resource, StandardMaterial, Transform, Update, Vec3, Vec4, Visibility, With, World, debug, info,
+    resource_exists, warn,
 };
 use bevy::render::render_resource::{
     AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, RenderPipelineDescriptor, ShaderType,
@@ -25,11 +26,14 @@ use ssx_formats::crsf::SceneGraph;
 use ssx_physics::helicopter::downwash::Downwash;
 use ssx_physics::nis::IntroAssets;
 
-use crate::render::lighting::game::{GameLightAssets, GameLightUniform};
+use crate::render::lighting::game::{GameLightAssets, LEVEL_LIGHT};
 use crate::render::objects::foreground::ForegroundMaterial;
-use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_PIPELINE_LABEL, LDR_TONEMAP_BUFFER, ObjectMaterial};
+use crate::render::objects::material::{
+    LDR_FRAME_FORMAT, LDR_POST_PARTICLES_LABEL, LDR_TONEMAP_BUFFER, ObjectMaterial,
+};
 use crate::render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
-use crate::rider::anim::{JointRecord, world_records};
+use crate::render::warm_up;
+use crate::rider::anim::{JointRecord, interpolate_records, world_records};
 
 pub const HELI_LAYER: usize = 2;
 
@@ -45,7 +49,7 @@ struct HeliLight {
 pub struct LoadedHeli {
     model: HeliModel,
     animator: HeliAnimator,
-    parts: Vec<HeliPartLoad>,
+    parts: Vec<Vec<HeliPartLoad>>,
     lights: Vec<HeliLight>,
     particles: Vec<ParticleNode>,
     wash: Option<(usize, usize)>,
@@ -56,21 +60,33 @@ struct PendingHeli(Option<LoadedHeli>);
 
 #[derive(Resource)]
 pub struct HeliVisual {
-    model: HeliModel,
-    animator: HeliAnimator,
+    model: Arc<HeliModel>,
     root: Entity,
     nodes: Vec<Entity>,
-    seen_steps: u64,
-    traj: Option<((Quat, Vec3), (Quat, Vec3))>,
-    handover: Option<HeliPose>,
-    tilt: Option<(Quat, Quat)>,
+    lods: Vec<Vec<Entity>>,
+    lod: Option<usize>,
+    bound_joints: Vec<usize>,
+    model_box: (Vec3, Vec3),
+    snap: crate::frame_task::FrameTask<HeliSnapshot, ()>,
+    handed: Option<u64>,
     pub drawn_floor: Option<Vec3>,
     lights: Vec<HeliLight>,
     pub particle_nodes: Vec<ParticleNode>,
-    wash: Option<(usize, usize)>,
     pub newest: Vec<JointRecord>,
     drawn: Vec<JointRecord>,
     pub downwash: Option<Downwash>,
+}
+
+struct HeliSnapshot {
+    model: Arc<HeliModel>,
+    animator: HeliAnimator,
+    seen_steps: u64,
+    handover: Option<HeliPose>,
+    steps: (Vec<JointRecord>, Vec<JointRecord>),
+    warps: (u32, u32),
+    wash: Option<(usize, usize)>,
+    newest: Vec<JointRecord>,
+    downwash: Option<Downwash>,
 }
 
 impl HeliVisual {
@@ -81,23 +97,26 @@ impl HeliVisual {
 
 fn load(root: &Path, track: Option<&str>, intro: &IntroAssets) -> Result<LoadedHeli> {
     let choice = intro.heli.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
-    // TODO(guess): LOD 0 at every distance (`LODThresholds` 1.6, 1.15, 0.02 not applied); settle: run the helicopter through `objects::update_object_lods` with its LOD 1 / 2 meshes.
     let model = ssx_assets::helicopter::load_model_in(root, track, choice.gameobject)?;
     let animator = HeliAnimator::load(root, &choice.name)?;
     let mut parts = Vec::new();
-    for p in &model.parts {
-        let Some(skin) = &p.skin else { continue };
-        let material = ssx_assets::content::GameContent::of(root)
-            .material_for(&p.material, ssx_assets::content::resolve::MaterialUse::Riders);
-        let part = part_from_mesh(root, p.mesh.clone(), &p.mesh_name, &material)
-            .and_then(|part| part.with_skin(skin.joints.clone(), skin.weights.clone()))
-            .with_context(|| p.mesh_name.clone())?;
-        let nodes = skin.palette.iter().map(|j| j.node).collect();
-        let inv = skin.palette.iter().map(|j| Mat4::from_cols_array_2d(&j.inverse_bind)).collect();
-        let m = &p.material;
-        let translucent = (m.technique.as_deref() == Some("translucent"))
-            .then(|| (m.float("glowEnable").unwrap_or(0.0), m.float("glowIntensity").unwrap_or(0.0)));
-        parts.push((part, nodes, inv, p.mesh_name.clone(), translucent));
+    for lod in &model.lod_parts {
+        let mut lod_parts = Vec::new();
+        for p in lod {
+            let Some(skin) = &p.skin else { continue };
+            let material = ssx_assets::content::GameContent::of(root)
+                .material_for(&p.material, ssx_assets::content::resolve::MaterialUse::Riders);
+            let part = part_from_mesh(root, p.mesh.clone(), &p.mesh_name, &material)
+                .and_then(|part| part.with_skin(skin.joints.clone(), skin.weights.clone()))
+                .with_context(|| p.mesh_name.clone())?;
+            let nodes = skin.palette.iter().map(|j| j.node).collect();
+            let inv = skin.palette.iter().map(|j| Mat4::from_cols_array_2d(&j.inverse_bind)).collect();
+            let m = &p.material;
+            let translucent = (m.technique.as_deref() == Some("translucent"))
+                .then(|| (m.float("glowEnable").unwrap_or(0.0), m.float("glowIntensity").unwrap_or(0.0)));
+            lod_parts.push((part, nodes, inv, p.mesh_name.clone(), translucent));
+        }
+        parts.push(lod_parts);
     }
     let (particles, light_nodes) = match ssx_assets::vault_db::with_level_db(root, track, |db| {
         ssx_assets::track_particles::game_object_nodes(db, choice.gameobject)
@@ -134,9 +153,24 @@ fn load(root: &Path, track: Option<&str>, intro: &IntroAssets) -> Result<LoadedH
 
 pub type Loaded = LoadedHeli;
 
+impl LoadedHeli {
+    pub fn queue_images(&mut self, uploads: &mut crate::render::uploads::LevelUploads, images: &mut Assets<Image>) {
+        for p in self.parts.iter_mut().flatten() {
+            p.0.queue_images(uploads, images);
+        }
+    }
+
+    pub fn effect_inputs(&self) -> (&[ParticleNode], &SceneGraph) {
+        (&self.particles, &self.model.rig)
+    }
+}
+
 pub fn register(app: &mut App) {
+    let (ride, heli) = (resource_exists::<crate::ride::Ride>, resource_exists::<HeliVisual>);
     app.add_plugins(HeliTranslucentPlugin)
         .add_systems(crate::shell::level::LevelStartup, spawn.run_if(resource_exists::<PendingHeli>))
+        .add_systems(FixedUpdate, snapshot.after(crate::ride::RideStepSet).run_if(ride).run_if(heli))
+        .add_systems(Update, snapshot.after(crate::ride::RideStepSet).run_if(ride).run_if(heli))
         .add_systems(
             PostUpdate,
             update
@@ -160,10 +194,7 @@ pub fn insert(world: &mut World, loaded: Loaded) {
         reserve.0 += loaded.lights.len() as u32;
     }
     world.insert_resource(PendingHeli(Some(loaded)));
-    let offset = std::env::var("SSX_HELI_CAM").ok().and_then(|v| {
-        let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-        (p.len() == 3).then(|| Vec3::new(p[0], p[1], p[2]))
-    });
+    let offset = world.get_resource::<crate::viewer_controls::ViewerCamera>().and_then(|v| v.heli);
     if let Some(offset) = offset {
         world.insert_resource(HeliCam(offset));
     }
@@ -184,12 +215,14 @@ pub fn load_level(big_root: Option<&Path>, track: Option<&str>, intro: Option<Ar
     };
     if let Ok(c) = &intro.heli {
         info!(
-            "helicopter: {} \"{}\" ({:?}; game object {:08x}): {} parts, rig {} nodes | {}",
+            "helicopter: {} \"{}\" ({:?}; game object {:08x}): parts per LOD {:?} (LODThresholds {:?}), rig {} nodes \
+             | {}",
             c.name,
             c.display,
             c.source,
             c.gameobject,
-            loaded.parts.len(),
+            loaded.parts.iter().map(Vec::len).collect::<Vec<_>>(),
+            loaded.model.lod_thresholds,
             loaded.model.rig.nodes.len(),
             loaded.animator.problems.join("; ")
         );
@@ -249,19 +282,34 @@ fn spawn(
         .zip(&bind)
         .map(|(n, r)| commands.spawn((Name::new(n.name.clone()), record_transform(r), ChildOf(rig_root))).id())
         .collect();
-    for (part, palette, inv, name, translucent_glow) in loaded.parts {
-        let joints = palette.iter().map(|&n| nodes[n]).collect();
+    let mut bound_joints: Vec<usize> = loaded.parts.iter().flatten().flat_map(|p| p.1.iter().copied()).collect();
+    bound_joints.sort_unstable();
+    bound_joints.dedup();
+    let mut lods = Vec::new();
+    for (lod, (part, palette, inv, name, translucent_glow)) in
+        loaded.parts.into_iter().enumerate().flat_map(|(k, parts)| parts.into_iter().map(move |p| (k, p)))
+    {
+        let joints: Vec<Entity> = palette.iter().map(|&n| nodes[n]).collect();
         let inverse_bindposes = bindposes.add(SkinnedMeshInverseBindposes::from(inv));
         let (mesh, material) = part.add(&mut meshes, &mut images, &light, &mut objects, &mut foreground);
-        let mut e = commands.spawn((
-            Name::new(format!("helicopter {name}")),
-            Mesh3d(mesh),
-            SkinnedMesh { inverse_bindposes, joints },
-            DynamicSkinnedMeshBounds,
-            Transform::default(),
-            ChildOf(root),
-            bevy::camera::visibility::RenderLayers::from_layers(&[0, HELI_LAYER]),
-        ));
+        let layers = bevy::camera::visibility::RenderLayers::from_layers(&[0, HELI_LAYER]);
+        let (warm, skin) = ((Mesh3d(mesh.clone()), layers.clone()), (inverse_bindposes.clone(), joints.len()));
+        let e = commands
+            .spawn((
+                Name::new(format!("helicopter {name}")),
+                Mesh3d(mesh),
+                SkinnedMesh { inverse_bindposes, joints },
+                DynamicSkinnedMeshBounds,
+                Transform::default(),
+                Visibility::Hidden,
+                ChildOf(root),
+                layers,
+            ))
+            .id();
+        if lods.len() <= lod {
+            lods.resize_with(lod + 1, Vec::new);
+        }
+        lods[lod].push(e);
         let object = match &material {
             MaterialHandle::Object(m) if translucent_glow.is_some() => objects.get(m).cloned(),
             _ => None,
@@ -272,7 +320,7 @@ fn spawn(
             let m = translucent.add(HeliTranslucentMaterial {
                 base,
                 extension: HeliTranslucentExtension {
-                    light: light.uniform,
+                    light: LEVEL_LIGHT,
                     params: HeliTranslucentParams {
                         shading: Vec4::new(
                             o.extension.params.shading.y,
@@ -288,27 +336,48 @@ fn spawn(
                     ldr: post.is_some(),
                 },
             });
-            e.insert((MeshMaterial3d(m), bevy::light::NotShadowCaster));
+            let shadowless = bevy::light::NotShadowCaster;
+            warm_up::spawn_skinned(&mut commands, (warm, MeshMaterial3d(m.clone()), shadowless), skin.0, skin.1);
+            commands.entity(e).insert((MeshMaterial3d(m), bevy::light::NotShadowCaster));
             continue;
         }
         match material {
-            MaterialHandle::Object(m) => e.insert(MeshMaterial3d(m)),
-            MaterialHandle::Foreground(m) => e.insert(MeshMaterial3d(m)),
+            MaterialHandle::Object(m) => {
+                warm_up::spawn_skinned(&mut commands, (warm, MeshMaterial3d(m.clone())), skin.0, skin.1);
+                commands.entity(e).insert(MeshMaterial3d(m));
+            }
+            MaterialHandle::Foreground(m) => {
+                warm_up::spawn_skinned(&mut commands, (warm, MeshMaterial3d(m.clone())), skin.0, skin.1);
+                commands.entity(e).insert(MeshMaterial3d(m));
+            }
         };
     }
-    commands.insert_resource(HeliVisual {
-        model: loaded.model,
+    let model_box = crate::render::objects::model_box(loaded.model.model_box);
+    let model = Arc::new(loaded.model);
+    let snap = HeliSnapshot {
+        model: model.clone(),
         animator: loaded.animator,
+        seen_steps: 0,
+        handover: None,
+        steps: (Vec::new(), Vec::new()),
+        warps: (0, 0),
+        wash: loaded.wash,
+        newest: Vec::new(),
+        downwash: None,
+    };
+    commands.insert_resource(HeliVisual {
+        model,
         root,
         nodes,
-        seen_steps: 0,
-        traj: None,
-        handover: None,
-        tilt: None,
+        lods,
+        lod: None,
+        bound_joints,
+        model_box,
+        snap: crate::frame_task::FrameTask::new(snap),
+        handed: None,
         drawn_floor: None,
         lights: loaded.lights,
         particle_nodes: loaded.particles,
-        wash: loaded.wash,
         newest: Vec::new(),
         drawn: Vec::new(),
         downwash: None,
@@ -319,54 +388,111 @@ fn record_transform(r: &JointRecord) -> Transform {
     Transform { translation: r.p, rotation: r.q, scale: r.s }
 }
 
-fn update(
-    ride: Option<Res<crate::ride::Ride>>,
-    heli: Option<ResMut<HeliVisual>>,
-    mut lights: ResMut<crate::render::lighting::local::DynamicLocalLights>,
-    mut transforms: Query<&mut Transform>,
-    mut visibility: Query<&mut Visibility>,
-) {
-    let (Some(ride), Some(mut heli)) = (ride, heli) else { return };
-    let h = &mut *heli;
+fn snapshot(ride: Res<crate::ride::Ride>, mut heli: ResMut<HeliVisual>) {
+    let heli = &mut *heli;
     let Some(state) = ride.heli.as_ref() else {
-        if let Ok(mut v) = visibility.get_mut(h.root) {
-            *v = Visibility::Hidden;
+        if let Some(h) = heli.snap.settle() {
+            (h.steps, h.newest) = ((Vec::new(), Vec::new()), Vec::new());
         }
-        (h.newest, h.drawn) = (Vec::new(), Vec::new());
+        heli.handed = None;
         return;
     };
-    if ride.steps < h.seen_steps {
-        (h.seen_steps, h.traj, h.handover, h.tilt) = (0, None, None, None);
+    if heli.handed == Some(ride.steps) {
+        return;
     }
-    let ticks = (ride.steps - h.seen_steps) as f32 * ssx_physics::DT_TICKS;
-    let root = Quat::from_array(state.gameplay_pose(0.0).q.get("Root").copied().unwrap_or([0.0, 0.0, 0.0, 1.0]));
-    let new_step = ride.steps != h.seen_steps;
-    if new_step {
-        h.traj = Some((h.traj.map_or(state.traj, |t| t.1), state.traj));
-        h.tilt = Some((h.tilt.map_or(root, |t| t.1), root));
-    }
-    h.seen_steps = ride.steps;
-    h.animator.update(ticks);
-    if new_step || h.newest.is_empty() {
-        h.newest = pose_records(h, state, root, 0.0, false);
-        h.downwash = ride.session.downwash;
+    heli.handed = Some(ride.steps);
+    // PORT(choice): the step's pose of the helicopter (its layers, the pose block's snapshot: 0.9 ms a step on Mount
+    // Eddie, traced) is worked out on the compute pool from a copy of its state while the frame goes on, and joined
+    // where it is first read (the drawn frame's `update`); the same work in the same order, so the same records. The
+    // console's render-state updates ran after the simulation phase on the game thread (0x829E18E0).
+    let (state, steps, downwash) = (state.clone(), ride.steps, ride.session.downwash);
+    heli.snap.spawn(move |h| h.step(&state, steps, downwash));
+}
+
+impl HeliSnapshot {
+    fn step(&mut self, state: &ssx_physics::helicopter::Helicopter, steps: u64, downwash: Option<Downwash>) {
+        let h = self;
+        if steps < h.seen_steps {
+            (h.seen_steps, h.handover, h.steps) = (0, None, (Vec::new(), Vec::new()));
+        }
+        if steps == h.seen_steps && !h.steps.1.is_empty() {
+            return;
+        }
+        let ticks = (steps - h.seen_steps) as f32 * ssx_physics::DT_TICKS;
+        h.seen_steps = steps;
+        h.animator.update(ticks);
+        let root = Quat::from_array(state.gameplay_joint("Root").0.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+        let (newest, reference) = pose_records(h, state, root);
+        let before = std::mem::replace(&mut h.steps.1, snapshot_block(&newest, reference));
+        let count = state.warp_state.count;
+        h.warps = (if before.is_empty() { count } else { h.warps.1 }, count);
+        h.steps.0 = if before.is_empty() { h.steps.1.clone() } else { before };
+        h.newest = newest;
+        h.downwash = downwash;
         if let (Some((_, wash)), Some(d)) = (h.wash, h.downwash)
             && let Some((q, p)) = d.wash
         {
             h.newest[wash] = JointRecord { s: Vec3::ONE, q, p };
         }
     }
+}
+
+fn update(
+    ride: Option<Res<crate::ride::Ride>>,
+    heli: Option<ResMut<HeliVisual>>,
+    cameras: Query<(&Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
+    mut lights: ResMut<crate::render::lighting::local::DynamicLocalLights>,
+    mut transforms: Query<&mut Transform>,
+    mut visibility: Query<&mut Visibility>,
+) {
+    let (Some(ride), Some(mut heli)) = (ride, heli) else { return };
+    let h = &mut *heli;
+    let Some(snap) = h.snap.settle() else { return };
+    h.newest.clone_from(&snap.newest);
+    h.downwash = snap.downwash;
+    if ride.heli.is_none() || snap.steps.1.is_empty() {
+        if let Ok(mut v) = visibility.get_mut(h.root) {
+            *v = Visibility::Hidden;
+        }
+        h.drawn = Vec::new();
+        return;
+    }
     let lag_ticks = ((ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time).max(0.0)) * 60.0;
-    let records = pose_records(h, state, root, lag_ticks, true);
-    for (&e, r) in h.nodes.iter().zip(&records) {
+    let frac = 1.0 - (lag_ticks / ssx_physics::DT_TICKS).clamp(0.0, 1.0);
+    let frac = crate::ride::snapshot_fraction(snap.warps.0 == snap.warps.1, frac);
+    interpolate_records(&snap.steps.0, &snap.steps.1, frac, &mut h.drawn);
+    for (&e, r) in h.nodes.iter().zip(&h.drawn) {
         if let Ok(mut tr) = transforms.get_mut(e) {
             *tr = record_transform(r);
         }
     }
-    h.drawn_floor = h.model.rig.find("Floor").map(|f| records[f].p);
-    h.drawn = records;
+    h.drawn_floor = h.model.rig.find("Floor").map(|f| h.drawn[f].p);
     if let Ok(mut v) = visibility.get_mut(h.root) {
         *v = Visibility::Inherited;
+    }
+    let view = cameras.iter().find(|(c, _)| c.is_active).and_then(|(c, t)| crate::render::objects::metric_view(c, t));
+    let lod = match view {
+        Some(view) => {
+            let joints = h.bound_joints.iter().filter_map(|&j| h.drawn.get(j)).map(|r| r.p);
+            let (centre, radius) = crate::render::objects::game_object_bounds(joints, h.model_box.0, h.model_box.1);
+            let metric = crate::render::objects::size_metric(centre, radius, view);
+            let lod = crate::render::objects::select_lod(&h.model.lod_thresholds, metric).filter(|&k| k < h.lods.len());
+            if lod != h.lod {
+                debug!("helicopter: LOD {lod:?} (size metric {metric:.4}, bounds {centre:.1} r {radius:.2})");
+            }
+            lod
+        }
+        None => Some(0),
+    };
+    if lod != h.lod {
+        for (k, parts) in h.lods.iter().enumerate() {
+            for &e in parts {
+                if let Ok(mut v) = visibility.get_mut(e) {
+                    *v = if Some(k) == lod { Visibility::Inherited } else { Visibility::Hidden };
+                }
+            }
+        }
+        h.lod = lod;
     }
     if let Some(fx) = drop_heli(&ride) {
         for l in &h.lights {
@@ -400,33 +526,44 @@ fn light_factor(fx: &ssx_physics::controllers::EntityFx, group: &str) -> Option<
     }
 }
 
+fn snapshot_block(records: &[JointRecord], reference: Vec3) -> Vec<JointRecord> {
+    use ssx_formats::vmx::{add, pack_half, sub, unpack_half};
+    let half = |x: f32| unpack_half(pack_half(x));
+    let r = reference.to_array();
+    records
+        .iter()
+        .map(|j| {
+            let p = j.p.to_array();
+            JointRecord {
+                s: Vec3::from_array(j.s.to_array().map(half)),
+                q: Quat::from_array(j.q.to_array().map(half)),
+                p: Vec3::from_array(std::array::from_fn(|i| add(half(sub(p[i], r[i])), r[i]))),
+            }
+        })
+        .collect()
+}
+
 fn pose_records(
-    h: &mut HeliVisual,
+    h: &mut HeliSnapshot,
     state: &ssx_physics::helicopter::Helicopter,
     root: Quat,
-    lag_ticks: f32,
-    drawn: bool,
-) -> Vec<JointRecord> {
+) -> (Vec<JointRecord>, Vec3) {
     let mut base;
-    let frame = match state.nis_pose(lag_ticks) {
+    let frame = match state.nis_pose() {
         Some(nis) => {
             base = nis;
-            if drawn {
-                h.handover = Some(base.clone());
-            }
+            h.handover = Some(base.clone());
             state.frame
         }
         None => {
-            let f = 1.0 - (lag_ticks / ssx_physics::DT_TICKS).clamp(0.0, 1.0);
             let posing = !crate::render::post::env_is("SSX_HELI_POSING", "off");
-            base = state.gameplay_pose(lag_ticks);
+            base = state.gameplay_pose();
             let clip_node = matches!(
                 state.node,
                 ssx_physics::helicopter::HeliNode::IdleEnd { .. } | ssx_physics::helicopter::HeliNode::Trick { .. }
             );
             if posing && !clip_node {
-                let (r0, r1) = h.tilt.unwrap_or((root, root));
-                base.q.insert("Root".into(), r0.slerp(r1, f).to_array());
+                base.q.insert("Root".into(), root.to_array());
             } else if !clip_node {
                 let d = h.animator.default_pose();
                 for j in ["Root", "Roll"] {
@@ -436,21 +573,20 @@ fn pose_records(
             }
             if let (Some(last), ssx_physics::helicopter::HeliPhase::Gameplay { ticks, .. }) = (&h.handover, state.phase)
             {
-                let w = 1.0 - ssx_assets::anim_eval::curve_weight((ticks - lag_ticks).max(0.0) / 20.0, 1);
+                let w = 1.0 - ssx_assets::anim_eval::curve_weight(ticks.max(0.0) / 20.0, 1);
                 let mut blended = last.clone();
                 blended.blend_from(&base, |_, _| w);
                 base = blended;
             }
             base.q.insert("AITrajectory".into(), [0.0, 0.0, 0.0, 1.0]);
             base.t.insert("AITrajectory".into(), [0.0; 3]);
-            let (a, b) = h.traj.unwrap_or((state.traj, state.traj));
-            (a.0.slerp(b.0, f), a.1.lerp(b.1, f))
+            state.traj
         }
     };
-    let pose = h.animator.pose_at(&base, state.nis_active(), lag_ticks);
+    let pose = h.animator.pose(&base, state.nis_active());
     let (fq, fp) = frame;
     let nodes = h.model.node_pose(&pose, (fq.to_array(), fp.to_array()));
-    world_records(&h.model.rig, &nodes, Vec3::ZERO)
+    (world_records(&h.model.rig, &nodes, Vec3::ZERO), state.traj.1)
 }
 
 const TRANSLUCENT_SHADER: &str = "embedded://ssx_bevy/ride/heli_translucent.wesl";
@@ -459,9 +595,13 @@ pub type HeliTranslucentMaterial = ExtendedMaterial<StandardMaterial, HeliTransl
 
 struct HeliTranslucentPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "heli_translucent.wesl");
+}
+
 impl Plugin for HeliTranslucentPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "heli_translucent.wesl");
+        embed_shaders(app);
         app.add_plugins(MaterialPlugin::<HeliTranslucentMaterial>::default());
     }
 }
@@ -475,8 +615,8 @@ pub struct HeliTranslucentParams {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[bind_group_data(HeliTranslucentKey)]
 pub struct HeliTranslucentExtension {
-    #[uniform(100)]
-    pub light: GameLightUniform,
+    #[storage(100, read_only)]
+    pub light: Handle<ShaderBuffer>,
     #[uniform(101)]
     pub params: HeliTranslucentParams,
     #[texture(102)]
@@ -536,7 +676,7 @@ impl MaterialExtension for HeliTranslucentExtension {
         if key.bind_group_data.ldr {
             target.format = LDR_FRAME_FORMAT;
             fragment.shader_defs.push("SSX_LDR_TRANSLUCENT".into());
-            descriptor.label = Some(LDR_PIPELINE_LABEL.into());
+            descriptor.label = Some(LDR_POST_PARTICLES_LABEL.into());
         }
         Ok(())
     }

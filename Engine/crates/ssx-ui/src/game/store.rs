@@ -94,19 +94,40 @@ impl DataStore {
         Self::load(files, &vms, &dds)
     }
 
-    // TODO(guess): `.dd` files with a trailing comma (`badges.dd`) are read by dropping it; settle: the game's JSON reader for `.dd` files (the provider's loader).
     fn read_json(&mut self, files: &dyn FileSource, path: &str) -> Result<Json> {
         let data = files.read(path).with_context(|| format!("{path} not found"))?;
-        let text = String::from_utf8_lossy(&data);
-        let text = text.trim_start_matches('\u{feff}');
-        match serde_json::from_str(text) {
-            Ok(j) => Ok(j),
-            Err(_) => {
-                let j = serde_json::from_str(&drop_trailing_commas(text)).with_context(|| format!("parsing {path}"))?;
-                self.lenient.push(path.to_string());
-                Ok(j)
-            }
+        let (j, stopped) = read_disc(path, &data)?;
+        if let Some(why) = stopped {
+            self.lenient.push(format!("{path}: {why}"));
         }
+        Ok(j)
+    }
+
+    pub fn put_view_model(&mut self, name: &str, vm: &ssx_content::ui::flow::files::ViewModel) {
+        let v = ViewModel { name: name.to_string(), view: vm.view.clone(), providers: vm.providers.clone() };
+        self.view_models.insert(name.to_string(), v);
+    }
+
+    pub fn put_definition(&mut self, provider: &str, d: &ssx_content::ui::flow::files::Definition) {
+        let def = DataDefinition {
+            actions: d.actions.iter().map(|a| (a.view.clone(), a.action.clone())).collect(),
+            data: d.data.iter().map(|x| (x.view.clone(), x.dp.clone(), x.kind.clone())).collect(),
+            bindings: d.bindings.clone(),
+            data_actions: d
+                .data
+                .iter()
+                .flat_map(|x| x.actions.iter().map(|a| (x.view.clone(), a.view.clone(), a.action.clone())))
+                .collect(),
+        };
+        self.definitions.insert(provider.to_string(), def);
+    }
+
+    pub fn constructs(&self, view_model: &str) -> Vec<String> {
+        if self.loaded_view_models.iter().any(|v| v == view_model) {
+            return Vec::new();
+        }
+        let Some(vm) = self.view_models.get(view_model) else { return Vec::new() };
+        vm.providers.iter().filter(|p| !self.active.contains(p)).cloned().collect()
     }
 
     pub fn activate(&mut self, view_model: &str) -> Option<&ViewModel> {
@@ -248,31 +269,16 @@ fn definition(j: &Json) -> DataDefinition {
     }
 }
 
-pub(crate) fn drop_trailing_commas(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut in_str = false;
-    let mut escaped = false;
-    let chars: Vec<char> = text.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        if in_str {
-            out.push(c);
-            match (escaped, c) {
-                (true, _) => escaped = false,
-                (false, '\\') => escaped = true,
-                (false, '"') => in_str = false,
-                _ => {}
-            }
-            continue;
-        }
-        if c == '"' {
-            in_str = true;
-        }
-        if c == ',' && chars[i + 1..].iter().find(|c| !c.is_whitespace()).is_some_and(|n| matches!(n, ']' | '}')) {
-            continue;
-        }
-        out.push(c);
-    }
-    out
+pub(crate) fn read_disc(path: &str, bytes: &[u8]) -> Result<(Json, Option<String>)> {
+    use ssx_content::ui::flow::{caps, json};
+    let lim = match path.rsplit_once('.').map(|(_, e)| e) {
+        Some("pop") => &caps::POPUP,
+        Some("vm") => &caps::VIEW_MODEL,
+        Some("dd") => &caps::DEFINITION,
+        _ => &caps::NAV,
+    };
+    let p = json::read(bytes, lim, json::Read::Disc).map_err(|e| anyhow::anyhow!("parsing {path}: {e}"))?;
+    Ok((p.root, p.stopped))
 }
 
 #[cfg(test)]
@@ -306,9 +312,33 @@ mod tests {
     }
 
     #[test]
-    fn trailing_commas() {
-        let j: Json = serde_json::from_str(&drop_trailing_commas(r#"{"a": [1, 2, ], "b": "x,]", }"#)).unwrap();
-        assert_eq!(j["a"].as_array().map(Vec::len), Some(2));
-        assert_eq!(j["b"], "x,]");
+    fn a_provider_is_constructed_once_while_a_loaded_view_model_names_it() {
+        let mut s = DataStore::default();
+        for (name, providers) in [("hint", &["hint"][..]), ("equipment", &["equipment", "hint"][..])] {
+            let j = serde_json::json!({"view": name, "dataproviders": providers});
+            s.view_models.insert(name.into(), view_model(name, &j));
+        }
+        assert_eq!(s.constructs("equipment"), ["equipment", "hint"]);
+        s.activate("equipment");
+        assert!(s.constructs("hint").is_empty(), "the equipment's hint provider is the hint's");
+        s.activate("hint");
+        assert!(s.constructs("hint").is_empty(), "a loaded view model");
+        s.deactivate("equipment");
+        assert_eq!(s.active, ["hint"]);
+        assert_eq!(s.constructs("equipment"), ["equipment"]);
+        s.deactivate("hint");
+        assert_eq!(s.constructs("hint"), ["hint"]);
+        s.activate("hint");
+        assert_eq!(s.constructs("equipment"), ["equipment"]);
+    }
+
+    #[test]
+    fn a_comma_after_the_last_datum_keeps_the_data() {
+        let (j, stopped) =
+            read_disc("b.dd", br#"{"actions": [], "data": [{"viewname": "x"}, {"viewname": "y", "dpname": "z"}, ]}"#)
+                .unwrap();
+        assert!(stopped.is_some());
+        assert_eq!(definition(&j).data.len(), 2);
+        assert!(read_disc("b.dd", b"nothing").is_err());
     }
 }

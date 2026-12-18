@@ -1,5 +1,8 @@
 mod intro;
+mod layers;
 mod outro;
+#[cfg(test)]
+mod tests;
 mod walk;
 
 use std::collections::HashMap;
@@ -11,10 +14,12 @@ use ssx_formats::ant_anim::{Animation, ChannelToDof, Pose, Skeleton, dof_list};
 
 use crate::anim_db::{Asset, AssetDb, field};
 pub use crate::anim_graph::Blend;
-use crate::rig_anim::{ANIM_DIR, RIG_BUNDLE};
+use crate::anim_graph::LoopFields;
+use crate::rig_anim::{RIG_BUNDLE, has_bundle};
 use crate::rigamate::{Sqt, rig_defaults};
 
 pub use intro::*;
+pub use layers::*;
 pub use outro::*;
 use walk::*;
 
@@ -26,6 +31,14 @@ pub const ROLE_CHARACTER1: i64 = 0;
 pub const ROLE_CAMERA1: i64 = 10;
 pub const ROLE_HELICOPTER1: i64 = 20;
 pub const ROLE_GHOST1: i64 = 30;
+
+pub const TARGET_PLAYER: &str = "ID_NisTargetPlayer";
+pub const TARGET_HELICOPTER: &str = "ID_NisTargetHelicopter";
+pub const TARGET_GHOST: &str = "ID_NisTargetGhost";
+
+pub const GAMEPLAY_TO_NIS: &str = "Transition state_gameloop_gameplay to state_gameloop_playnis";
+pub const PER_ACTOR_BANK: &str = "PTR_proxybank_nis_per_actor";
+pub const CAMERA_CONFIG: &str = "Camera_Config";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
@@ -52,7 +65,7 @@ impl NisClip {
         let anim = Animation::from_object(a.schema, a.obj)?.with_context(|| format!("{name}: Anim is no animation"))?;
         let t = db.get(anim.info().channel_to_dof).with_context(|| format!("{name}: no ChannelToDof"))?;
         let table = ChannelToDof::parse(t.schema, t.obj)?;
-        let (anim, indices) = crate::content::anims::clip_for(db.data_root(), anim_g, anim, table.indices);
+        let (anim, indices) = crate::content::anims::clip_for(Some(db.data_root()), anim_g, anim, table.indices);
         let target = ctrl.guid("Target").and_then(|g| db.get(g)).map_or("AnimRig", |t| t.name());
         let dofs = dof_list(all, rig, target)?;
         let c = anim.counts();
@@ -81,7 +94,7 @@ impl NisClip {
     }
 
     pub fn sample(&self, tick: f32) -> Result<Pose> {
-        Ok(self.anim.sample(tick.clamp(0.0, self.num_ticks) * self.fps_scale)?)
+        Ok(self.anim.sample(self.anim.frame(tick.clamp(0.0, self.num_ticks) * self.fps_scale))?)
     }
 
     pub fn quat(&self, p: &Pose, dof: &str) -> Option<[f32; 4]> {
@@ -106,11 +119,8 @@ impl NisClip {
     }
 
     pub fn joint(&self, p: &Pose, rig: &Rig, joint: &str) -> ([f32; 4], [f32; 3]) {
-        let d = rig.defaults.get(joint).copied().unwrap_or(Sqt::IDENTITY);
-        (
-            self.quat(p, &format!("{joint}.q")).unwrap_or(d.q),
-            self.vec3(p, &format!("{joint}.t")).unwrap_or([d.t[0], d.t[1], d.t[2]]),
-        )
+        let (q, t) = rig.joint_default(joint);
+        (self.quat(p, &format!("{joint}.q")).unwrap_or(q), self.vec3(p, &format!("{joint}.t")).unwrap_or(t))
     }
 }
 
@@ -124,6 +134,11 @@ pub struct Rig {
 impl Rig {
     pub fn load(all: &Stream, name: &str) -> Result<Self> {
         Ok(Self { name: name.to_string(), skeleton: Skeleton::of_rig(all, name)?, defaults: rig_defaults(all, name)? })
+    }
+
+    pub fn joint_default(&self, joint: &str) -> ([f32; 4], [f32; 3]) {
+        let d = self.defaults.get(joint).copied().unwrap_or(Sqt::IDENTITY);
+        (d.q, [d.t[0], d.t[1], d.t[2]])
     }
 
     pub fn chain(&self, joint: &str, root: &str) -> Option<Vec<String>> {
@@ -158,9 +173,10 @@ pub fn template_joint(db: &AssetDb, rig: &Rig, id: &Asset) -> Option<String> {
 }
 
 pub fn intro_bundles(big_root: &Path, binding: &str, character: &str) -> Vec<String> {
-    let dir = big_root.join(ANIM_DIR);
-    let mut out: Vec<String> =
-        [format!("{binding}.cba"), format!("{character}.cba")].into_iter().filter(|b| dir.join(b).exists()).collect();
+    let mut out: Vec<String> = [format!("{binding}.cba"), format!("{character}.cba")]
+        .into_iter()
+        .filter(|b| has_bundle(big_root, b))
+        .collect();
     out.push(RIG_BUNDLE.to_string());
     out
 }
@@ -203,12 +219,62 @@ pub struct NisActor {
     pub length: f32,
     pub clip: NisClip,
     pub offset: Option<(String, String)>,
-    pub choices: Vec<(NisClip, f32)>,
+    pub choices: Vec<(NisClip, f32, ElementClock)>,
     pub seed: Option<u32>,
     pub chooser: Option<NisChooser>,
     pub sequences: Vec<(String, f32)>,
-    pub root: Option<(String, Option<f32>)>,
+    pub root: Option<NisRoot>,
     pub tags: Tags,
+    pub clock: ElementClock,
+    pub pieces: Vec<NisPiece>,
+    pub layers: Vec<NisLayer>,
+}
+
+impl NisActor {
+    pub fn piece_at(&self, t: f32) -> Option<(usize, &NisPiece)> {
+        self.pieces.iter().enumerate().rev().find(|(_, p)| p.clock.begin <= t + PIECE_START_EPSILON)
+    }
+
+    pub fn clip_at(&self, t: f32) -> (&NisClip, f32) {
+        match self.piece_at(t) {
+            Some((_, p)) => (&p.clip, p.clock.clip_time(t)),
+            None => (&self.clip, self.clock.clip_time(t)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElementClock {
+    pub begin: f32,
+    pub start_in: f32,
+    pub scale: f32,
+    pub end: f32,
+}
+
+impl ElementClock {
+    pub const SEQUENCE: Self = Self { begin: 0.0, start_in: 0.0, scale: 1.0, end: f32::INFINITY };
+
+    pub fn clip_time(&self, t: f32) -> f32 {
+        (self.start_in + (t.min(self.end) - self.begin)) * self.scale
+    }
+
+    pub fn then(&self, inner: &Self) -> Self {
+        Self {
+            begin: self.begin,
+            start_in: self.start_in + (inner.start_in - inner.begin) / self.scale,
+            scale: self.scale * inner.scale,
+            end: self.end.min(inner.end / self.scale - self.start_in + self.begin),
+        }
+    }
+}
+
+const PIECE_START_EPSILON: f32 = 1e-4;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NisPiece {
+    pub clock: ElementClock,
+    pub clip: NisClip,
+    pub offset: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,7 +299,7 @@ pub struct Tags {
     pub game_state: Vec<GameStateTag>,
 }
 
-pub const GAME_STATE_TAGS: [&str; 2] = ["BLN_State_Wingsuit", "FLT_Wingsuit_BlendWeight"];
+pub const GAME_STATE_TAGS: [&str; 3] = ["BLN_State_Wingsuit", "FLT_Wingsuit_BlendWeight", "BLN_WarpedThisFrame"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameStateTag {
@@ -243,6 +309,7 @@ pub struct GameStateTag {
     pub value: f32,
     pub mode: u32,
     pub reset_on_leave: bool,
+    pub default: f32,
     pub spline: Vec<f32>,
 }
 
@@ -253,10 +320,46 @@ impl Tags {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct NisRoot {
+    pub controller: String,
+    pub looping: Option<LoopFields>,
+    pub loop_in_root: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NisLoop {
+    pub fields: LoopFields,
+    pub length: f32,
+    pub in_root: bool,
+}
+
+impl NisLoop {
+    pub fn of_scene(fields: LoopFields, in_root: bool, actors: &[NisActor]) -> Result<Self> {
+        anyhow::ensure!(
+            !fields.loop_control && fields.start == 0.0,
+            "a loop with IsLoopControl {} / StartTime {} (not ported)",
+            fields.loop_control,
+            fields.start
+        );
+        let length = actors.first().map_or(0.0, |a| a.length);
+        anyhow::ensure!(
+            length > 0.0 && actors.iter().all(|a| a.length == length),
+            "a loop over actors of the lengths {:?} (not ported)",
+            actors.iter().map(|a| a.length).collect::<Vec<_>>()
+        );
+        Ok(Self { fields, length, in_root })
+    }
+
+    pub fn time(&self, ticks: f32) -> f32 {
+        ticks.rem_euclid(self.length)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct NisScene {
     pub node: String,
     pub sequence: String,
-    pub loop_end: Option<f32>,
+    pub looping: Option<NisLoop>,
     pub actors: Vec<NisActor>,
     pub node_tags: Tags,
     pub problems: Vec<String>,
@@ -277,6 +380,8 @@ pub struct IntroNis {
     pub ready: NisScene,
     pub jump: NisScene,
     pub transition_blend: Blend,
+    pub entry_blend: Blend,
+    pub camera_entry_blend: Blend,
     pub branch_out: Option<f32>,
     pub bundles: Vec<String>,
     pub rider: Rig,

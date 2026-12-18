@@ -396,6 +396,80 @@ fn presentation_references_follow_the_games_kinds() {
 }
 
 #[test]
+fn music_play_and_draw_are_checked() {
+    use super::{MusicDraw, MusicPlay};
+    use crate::audio::opener::Opener;
+    let with = |more: &str| format!("{RACE}{more}\n");
+    let read = |more: &str| parse_toml(with(more).as_bytes());
+    let problem = |more: &str| read(more).expect_err("refused").into_iter().map(|p| p.2).collect::<Vec<_>>().join("; ");
+    let ok = read("music = \"pack:music/song\"").unwrap();
+    assert_eq!((ok.music_play, ok.music_draw), (MusicPlay::Loop, None), "today's: the song loops");
+    for (name, rule) in [("once", Opener::Once), ("session", Opener::Session), ("day", Opener::Day)] {
+        let m =
+            read(&format!("music = \"pack:music/song\"\nmusic_play = \"{name}\"\nmusic_draw = \"TrickIt\"")).unwrap();
+        assert_eq!((m.music_play, m.music_draw), (MusicPlay::Opener(rule), Some(MusicDraw::TrickIt)));
+    }
+    for (name, draw) in [("RaceIt", MusicDraw::RaceIt), ("SurviveIt", MusicDraw::SurviveIt), ("none", MusicDraw::None)]
+    {
+        assert_eq!(read(&format!("music_draw = \"{name}\"")).unwrap().music_draw, Some(draw), "without music");
+    }
+    assert!(problem("music_play = \"once\"").contains("names no music"));
+    assert!(problem("music_play = \"loop\"").contains("names no music"));
+    assert!(problem("music = \"pack:music/song\"\nmusic_play = \"twice\"").contains("\"loop\", \"once\""));
+    assert!(problem("music_draw = \"raceit\"").contains("\"RaceIt\", \"TrickIt\""));
+    assert!(problem("music = \"pack:music/song\"\nmusic_draw = \"RaceIt\"").contains("loops for the whole ride"));
+    let looped = "music = \"pack:music/song\"\nmusic_play = \"loop\"\nmusic_draw = \"none\"";
+    assert!(problem(looped).contains("loops for the whole ride"));
+    assert!(problem("music_play = 1").contains("invalid type"), "a number is no play mode");
+}
+
+#[test]
+fn an_own_mesh_takes_a_lod_threshold() {
+    let own = |extra: &str| {
+        race(|g| {
+            let q = g.quad(2.0, 1.0);
+            vec![g.node(&format!("{{\"name\":\"p\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\"{extra}}}}}"))]
+        })
+    };
+    let threshold = |scene: &str| read(RACE, scene).expect("an own mesh").definition.props[0].lod_threshold;
+    assert_eq!(threshold(&own("")), 0.0, "the game's 0 for a missing threshold");
+    assert_eq!(threshold(&own(",\"ava_lod_threshold\":0.05")), 0.05);
+    let unlimited = |scene: &str| {
+        let id: crate::ContentId = "pack:map/m".parse().unwrap();
+        crate::check::map_findings(&id, "map.toml", RACE, &read(RACE, scene)).into_iter().any(
+            |(severity, file, _, m)| {
+                severity == crate::check::Severity::Note
+                    && file == "s.gltf"
+                    && m.contains(
+                        "1 of the 1 own meshes have no ava_lod_threshold (or 0): each is drawn at any distance",
+                    )
+            },
+        )
+    };
+    assert!(unlimited(&own("")) && unlimited(&own(",\"ava_lod_threshold\":0")));
+    assert!(!unlimited(&own(",\"ava_lod_threshold\":0.05")));
+    assert_eq!(threshold(&own(",\"ava_lod_threshold\":8")), 8.0);
+    for bad in ["-0.01", "8.5", "1e40", "\"0.05\"", "[0.05]", "null"] {
+        refused(RACE, &own(&format!(",\"ava_lod_threshold\":{bad}")), "a number from 0 to 8");
+    }
+    let object = race(|g| {
+        vec![g.node(
+            "{\"name\":\"p\",\"translation\":[0,0,0],\"extras\":{\"ava_type\":\"prop\",\"ava_object\":\"ssx:object/x\",\
+             \"ava_lod_threshold\":0.05}}",
+        )]
+    });
+    refused(RACE, &object, "its record's lod_thresholds");
+    let spawn = race(|g| {
+        vec![g.node(
+            "{\"name\":\"s1\",\"translation\":[0,1,0],\"extras\":{\"ava_type\":\"spawn\",\"ava_slot\":1,\
+             \"ava_lod_threshold\":0.05}}",
+        )]
+    });
+    let e = refused(RACE, &spawn, "not read on a spawn node");
+    assert!(e.to_string().contains("ava_lod_threshold"), "{e}");
+}
+
+#[test]
 fn an_object_prop_takes_no_material() {
     let object = race(|g| {
         vec![g.node(

@@ -1,12 +1,20 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError};
+use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use bevy::prelude::{error, info, warn};
 use ssx_assets::career::Profile;
 use ssx_assets::career::save::{SaveExtras, SaveSchema};
+use ssx_assets::musicbox::opener::Opener;
+use ssx_content::audio::opener::mark;
+use ssx_content::profile_state::ModState;
 use ssx_ui::game::GameUi;
 
 use super::summary;
+
+mod writer;
 
 const MAX_REASONS_SHOWN: usize = 2048;
 
@@ -14,71 +22,132 @@ pub struct SaveSlot {
     path: PathBuf,
     pub(super) schema: SaveSchema,
     pub(super) extras: SaveExtras,
+    headed: bool,
     pub(super) damaged: bool,
-    pub(super) no_saving: bool,
-    state_unread: std::sync::Mutex<Option<String>>,
+    pub(super) found: bool,
+    tickets: u64,
+    asides: Arc<writer::Asides>,
+    written_state: ModState,
+    // PORT(choice): the profile is written on a thread of its own, the save writer (the newest save asked for, each
+    // after the one before: the file whole with `ssx_files::replace`, synced, renamed, the folder synced), so that the
+    // frames go on while the disk takes its time — on the frame's thread a boot's save stopped them for up to 1.3 s
+    // by itself (the syncs of the new folder and the file), 16–48 s with another program writing 3 GB, and 17.5 s
+    // once ended a network session (btrfs, 2026-11-16); the reads of the file and the game's exit wait for it. The
+    // console's save is a job of the save-load manager (0x82457FE8 → 0x8250B278 → 0x8244E038 → `FlowProgressSave`
+    // 0x8316C588 → `FlowAutoSave` 0x83173E60) that the frame loop runs over frames through the save library, the
+    // dock's "Saving" icon up meanwhile.
+    writer: writer::Writer,
 }
 
 struct SaveRead {
-    bytes: usize,
+    bytes: Option<u64>,
+    headed: bool,
     profile: Result<(Profile, SaveExtras)>,
+}
+
+fn size(bytes: Option<u64>) -> String {
+    match bytes {
+        Some(n) => format!("{n} bytes"),
+        None => "not a plain file".to_string(),
+    }
 }
 
 impl SaveSlot {
     fn read(path: &Path, schema: &SaveSchema) -> Result<Option<SaveRead>> {
-        if !path.is_file() {
-            return Ok(None);
+        let max = ssx_formats::save::MAX_FILE_LEN;
+        let refused = |bytes, why: String| Ok(Some(SaveRead { bytes, headed: false, profile: Err(anyhow!(why)) }));
+        let file = match ssx_files::open_plain(path) {
+            Ok(Some(file)) => file,
+            // PORT(choice): a link, a folder, a pipe or a device at the profile's path is not read (never through a
+            // link, never waiting on a pipe) and counts as a damaged profile, the dialog's "Create a new …" moving it
+            // aside; the file beside it (`ssxvghosts`) and the mod state are read the same way. The console's save is
+            // a file of the content package (`XamContentCreateEx` 0x833C6818), never a link.
+            Ok(None) => return refused(None, "a link, a folder or another kind of file is not read".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        let len = file.metadata().with_context(|| format!("reading {}", path.display()))?.len();
+        if len > max as u64 {
+            return refused(Some(len), format!("larger than a profile file, {max} bytes"));
         }
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let profile = ssx_formats::save::ProfileFile::parse(&bytes)
-            .map_err(anyhow::Error::from)
-            .and_then(|file| Profile::from_save(&file, schema));
-        Ok(Some(SaveRead { bytes: bytes.len(), profile }))
+        let mut bytes = Vec::with_capacity(len as usize);
+        file.take(max as u64 + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
+        if bytes.len() > max {
+            return refused(Some(bytes.len() as u64), format!("larger than a profile file, {max} bytes"));
+        }
+        let (headed, profile) = match ssx_formats::save::split(&bytes) {
+            Ok((header, buffer)) => {
+                let profile = ssx_formats::save::ProfileFile::parse(buffer)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|file| Profile::from_save(&file, schema));
+                (header.is_some(), profile)
+            }
+            Err(e) => (false, Err(anyhow::Error::from(e))),
+        };
+        Ok(Some(SaveRead { bytes: Some(bytes.len() as u64), headed, profile }))
     }
 
     pub fn load(path: PathBuf, schema: SaveSchema) -> Result<(Self, Profile, String)> {
-        let slot = |path, schema, extras, damaged| SaveSlot {
+        let asides = Arc::new(writer::Asides::default());
+        let writer =
+            writer::start(Arc::clone(&asides)).context("the profile's save writer (a thread) could not start")?;
+        let slot = |path, schema, extras, headed, damaged| SaveSlot {
             path,
             schema,
             extras,
+            headed,
             damaged,
-            no_saving: false,
-            state_unread: Default::default(),
+            found: true,
+            tickets: 0,
+            asides,
+            written_state: ModState::default(),
+            writer,
         };
         match Self::read(&path, &schema)? {
             None => {
                 let note = format!("save: {} does not exist: a new profile", path.display());
-                Ok((slot(path, schema, SaveExtras::fresh(), false), Profile::new(), note))
+                let mut s = slot(path, schema, SaveExtras::fresh(), false, false);
+                s.found = false;
+                Ok((s, Profile::new(), note))
             }
-            Some(SaveRead { bytes: n, profile: Ok((mut profile, extras)) }) => {
-                let mut note = format!("save: loaded {} ({n} bytes): {}", path.display(), summary(&profile));
-                let s = slot(path, schema, extras, false);
+            Some(SaveRead { bytes, headed, profile: Ok((mut profile, extras)) }) => {
+                let mut note = format!("save: loaded {} ({}): {}", path.display(), size(bytes), summary(&profile));
+                let mut s = slot(path, schema, extras, headed, false);
                 note.push_str(&s.read_mod_state(&mut profile));
+                note.push_str(&s.read_package_record(&mut profile));
                 Ok((s, profile, note))
             }
-            Some(SaveRead { bytes: n, profile: Err(e) }) => {
-                // TODO(guess): a file with a right CRC whose chunks the port cannot read counts as corrupt too; settle: what the chunk loader 0x825580D0 does with another chunk count (0x8315F1C0 → 0x82506BD0).
+            Some(SaveRead { bytes, headed: _, profile: Err(e) }) => {
+                // PORT(choice): a file whose CRC is right but whose chunks the port cannot read (another chunk count, a
+                // chunk refused) is damaged too: the dialog asks and the file is kept aside before a write. The console
+                // never writes such a file; reading one, its chunk loader 0x825580D0 (from 0x82506BD0) loads nothing
+                // when the count is not the registered count (+8) and reports no error, so the game starts a fresh
+                // profile without a dialog and its next save replaces the file.
                 let note = format!(
-                    "save: ERROR: {} ({n} bytes) is not a profile the game can read ({e:#}); a new profile starts \
-                     and the sign-in asks what to do with the file",
+                    "save: ERROR: {} ({}) is not a profile the game can read ({e:#}); a new profile starts and the \
+                     sign-in asks what to do with the file",
                     path.display(),
+                    size(bytes),
                 );
-                Ok((slot(path, schema, SaveExtras::fresh(), true), Profile::new(), note))
+                Ok((slot(path, schema, SaveExtras::fresh(), false, true), Profile::new(), note))
             }
         }
     }
 
-    pub(super) fn describe(&self) -> String {
-        let state = if self.no_saving {
+    pub(super) fn describe(&self, no_saving: bool) -> String {
+        self.writer.settle();
+        let state = if no_saving {
             "not written in this session (continue without saving)".to_string()
         } else if self.damaged {
             "damaged and not written (the dialog was not answered)".to_string()
         } else {
             match Self::read(&self.path, &self.schema) {
-                Ok(Some(SaveRead { bytes: n, profile: Ok((p, _)) })) => {
-                    format!("{n} bytes, reads back: {}", summary(&p))
+                Ok(Some(SaveRead { bytes, profile: Ok((p, _)), .. })) => {
+                    format!("{}, reads back: {}", size(bytes), summary(&p))
                 }
-                Ok(Some(SaveRead { bytes: n, profile: Err(e) })) => format!("ERROR {n} bytes, not a profile: {e:#}"),
+                Ok(Some(SaveRead { bytes, profile: Err(e), .. })) => {
+                    format!("ERROR {}, not a profile: {e:#}", size(bytes))
+                }
                 Ok(None) => "not written yet".to_string(),
                 Err(e) => format!("ERROR {e:#}"),
             }
@@ -86,13 +155,15 @@ impl SaveSlot {
         format!("{}: {state}", self.path.display())
     }
 
-    fn read_mod_state(&self, profile: &mut Profile) -> String {
+    fn read_mod_state(&mut self, profile: &mut Profile) -> String {
         let state = ssx_content::profile_state::state_path(&self.path);
-        let mut unread = self.state_unread.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match ssx_content::profile_state::ModState::read_file(&state) {
+        let mut unread = self.asides.state_unread.lock().unwrap_or_else(PoisonError::into_inner);
+        self.written_state = ModState::default();
+        match ModState::read_file(&state) {
             Ok(Some(st)) => {
                 *unread = None;
                 let note = format!("; mod state: {} entries", st.entries.len());
+                self.written_state = st.clone();
                 profile.mod_state = st;
                 note
             }
@@ -109,12 +180,37 @@ impl SaveSlot {
         }
     }
 
+    fn read_package_record(&self, profile: &mut Profile) -> String {
+        use ssx_assets::career::save::packages::PackageRecord;
+        let unread = &self.asides.record_unread;
+        match PackageRecord::read_file(&self.path) {
+            Ok(r) => {
+                unread.store(false, std::sync::atomic::Ordering::Release);
+                profile.package_record = r.unwrap_or_default();
+                let n = profile.package_record.writes.len();
+                if n > 0 {
+                    format!("; written by {n} package(s) (their record beside the save)")
+                } else {
+                    String::new()
+                }
+            }
+            Err(e) => {
+                unread.store(true, std::sync::atomic::Ordering::Release);
+                let shown = ssx_core::text::shown_max(&format!("{e:#}"), MAX_REASONS_SHOWN).to_string();
+                format!("; ERROR: the packages' record is not read ({shown}); it is kept aside at the next save")
+            }
+        }
+    }
+
     pub(super) fn retry(&mut self) -> Option<Profile> {
+        self.writer.settle();
         match Self::read(&self.path, &self.schema) {
-            Ok(Some(SaveRead { bytes: n, profile: Ok((mut profile, extras)) })) => {
-                let state = self.read_mod_state(&mut profile);
-                info!("save: retry: loaded {} ({n} bytes): {}{state}", self.path.display(), summary(&profile));
+            Ok(Some(SaveRead { bytes, headed, profile: Ok((mut profile, extras)) })) => {
+                let mut state = self.read_mod_state(&mut profile);
+                state.push_str(&self.read_package_record(&mut profile));
+                info!("save: retry: loaded {} ({}): {}{state}", self.path.display(), size(bytes), summary(&profile));
                 self.extras = extras;
+                self.headed = headed;
                 self.damaged = false;
                 Some(profile)
             }
@@ -123,8 +219,8 @@ impl SaveSlot {
                 self.damaged = false;
                 None
             }
-            Ok(Some(SaveRead { bytes: n, profile: Err(e) })) => {
-                error!("save: retry: {} ({n} bytes) still is not a profile ({e:#})", self.path.display());
+            Ok(Some(SaveRead { bytes, profile: Err(e), .. })) => {
+                error!("save: retry: {} ({}) still is not a profile ({e:#})", self.path.display(), size(bytes));
                 None
             }
             Err(e) => {
@@ -134,52 +230,41 @@ impl SaveSlot {
         }
     }
 
-    // TODO(guess): the game deletes the corrupt file; the port keeps it aside under another name (its reader is unchecked against a console save); settle: a console save read by `save_verify`.
+    // PORT(choice): the damaged file is kept aside under another name: the port deletes no player's file (deleting one
+    // needs the user's word, none given; kept aside as recommended). The console deletes it:
+    // the load flow's save (state 0x11, `FlowAutoSave`) finds the content (0x16 → 0x18), deletes the file it replaces
+    // (`FlowSave` state 2, `OperationDelete` 0x83176FF0) and creates a new content package — each save of the game a
+    // new timestamped name, the old one gone (Xenia, 2026-11-30: `ssxvprofile 20261114100828A` replaced by
+    // `ssxvprofile 20261130020235A` at one save).
     pub(super) fn replace_damaged(&mut self) {
-        let names = (1..100).map(|n| self.path.with_extension(format!("damaged{n}")));
-        match ssx_files::move_aside(&self.path, names) {
-            Ok(Some(a)) => {
-                info!("save: the damaged file is kept as {}", a.display());
-                self.damaged = false;
-                self.state_aside_with(&a);
-            }
-            Err(e) => error!("save: the damaged {} could not be moved aside: {}", self.path.display(), e.io()),
-            Ok(None) => error!("save: a hundred damaged saves are kept already; {} stays", self.path.display()),
-        }
-    }
-
-    fn state_aside_with(&self, aside: &Path) {
-        let state = ssx_content::profile_state::state_path(&self.path);
-        if !state.exists() {
-            return;
-        }
-        let to = ssx_content::profile_state::state_path(aside);
-        let moved = ssx_files::rename_new(&state, &to).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => format!("{} exists", to.display()),
-            _ => e.io().to_string(),
-        });
-        let mut unread = self.state_unread.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match moved {
-            Ok(()) => {
-                info!("save: the damaged profile's mod state is kept as {}", to.display());
-                *unread = None;
-            }
-            Err(e) => {
-                error!("save: the damaged profile's mod state {} could not be moved aside: {e}", state.display());
-                *unread = Some("the damaged profile's".to_string());
-            }
-        }
+        self.damaged = false;
+        self.asides.damaged.store(true, std::sync::atomic::Ordering::Release);
+        info!("save: {} is kept aside by the save writer before the new profile is written", self.path.display());
     }
 
     pub(super) fn profile_into(
         &self,
         game: &mut GameUi,
         profile: Profile,
+        big_root: &Path,
     ) -> Option<ssx_assets::sfx::settings::AudioSettings> {
         let stored_audio = self.extras.audio_settings();
         if let Some(fe) = game.fe.as_mut() {
             fe.profile = profile;
             fe.profile.adopt_mod_state(&fe.career);
+            for p in &fe.profile.made_problems {
+                warn!("save: a run-time item's entry is not read: {p}");
+            }
+            let folder = ssx_content::item::copies::folder_of(&self.path);
+            let n =
+                ssx_assets::content::GameContent::of(big_root).set_item_textures(&folder, fe.profile.made_textures());
+            if !fe.profile.made.is_empty() {
+                info!(
+                    "save: {} run-time items, {n} of their textures' copies in {}",
+                    fe.profile.made.len(),
+                    folder.display()
+                );
+            }
             fe.music.set_flags(&self.extras.song_flags());
             Self::music_switches_from(fe);
             fe.profile.campaign_globe.merge_start(&fe.campaign_start);
@@ -246,48 +331,91 @@ impl SaveSlot {
         values.set_bool(0x9D, c.restart_never_show != 0);
     }
 
-    fn write_mod_state(&self, profile: &Profile) -> Result<()> {
-        let path = ssx_content::profile_state::state_path(&self.path);
-        let mut unread = self.state_unread.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(why) = unread.as_ref()
-            && path.exists()
-        {
-            let names = (1..100).map(|n| path.with_extension(format!("toml.unread{n}")));
-            let aside = ssx_files::move_aside(&path, names)?
-                .with_context(|| format!("{}: a hundred unread states are kept already", path.display()))?;
-            warn!("save: the mod state {} ({why}) is kept as {}", path.display(), aside.display());
+    pub(super) fn write(&mut self, profile: &Profile, why: &str) -> Option<u64> {
+        if self.damaged {
+            warn!("save ({why}) not written: {} is damaged and the dialog is not answered", self.path.display());
+            return None;
         }
-        *unread = None;
-        drop(unread);
+        let asked = Instant::now();
+        let file = match profile.to_save(&self.schema, &self.extras) {
+            Ok(file) => file,
+            Err(e) => {
+                error!("save ({why}) failed: {} — {e:#}", self.path.display());
+                return None;
+            }
+        };
+        let bytes = if self.headed { file.write_headed() } else { file.write() };
         let state = profile.state_to_write();
-        if state.entries.is_empty() && !path.exists() {
-            return Ok(());
-        }
-        state.write_file(&path).map_err(anyhow::Error::msg)
+        self.written_state = state.clone();
+        self.tickets += 1;
+        writer::ask(
+            &self.writer,
+            writer::Job {
+                why: why.to_string(),
+                path: self.path.clone(),
+                bytes,
+                state,
+                released: profile.released_copies.clone(),
+                summary: summary(profile),
+                asked,
+                made: asked.elapsed(),
+                ticket: self.tickets,
+                packages: writer::Packages { record: profile.package_record.clone(), wrote: profile.package_wrote },
+            },
+        );
+        Some(self.tickets)
     }
 
-    pub(super) fn write(&self, profile: &Profile, why: &str) {
-        if self.no_saving {
-            // TODO(guess): "Continue without saving" skips every save of the session; settle: the flag's readers in the save flows (0x83160D00's callers) and what clears it (0x83160D38).
-            info!("save ({why}) skipped: the player continues without saving");
-            return;
+    // PORT(choice): a ride's opener marks are written to the mod state file beside the save when the song starts, alone
+    // and on the last save's state, so that a ride without results (a free ride, a quit) keeps them when the game is
+    // closed before its next save; the console's MusicBox has no opener and writes nothing of its picks.
+    pub(super) fn write_marks(&mut self, started: &[Opener], no_saving: bool) -> Option<String> {
+        let what = "a ride's opener marks";
+        if no_saving {
+            return Some(format!("save ({what}): not written (continue without saving)"));
         }
         if self.damaged {
-            warn!("save ({why}) skipped: {} is damaged and the dialog is not answered", self.path.display());
-            return;
+            return Some(format!(
+                "save ({what}): not written: {} is damaged and the dialog is not answered",
+                self.path.display()
+            ));
         }
-        let r = (|| -> Result<usize> {
-            let bytes = profile.to_save(&self.schema, &self.extras)?.write();
-            if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                ssx_files::create_dir_all(dir)?;
-            }
-            ssx_files::replace(&self.path, &bytes, &ssx_files::Options::new())?;
-            self.write_mod_state(profile)?;
-            Ok(bytes.len())
-        })();
-        match r {
-            Ok(n) => info!("save ({why}): {} ({n} bytes): {}", self.path.display(), summary(profile)),
-            Err(e) => error!("save ({why}) failed: {} — {e:#}", self.path.display()),
+        if !self.found && self.tickets == 0 {
+            return Some(format!("save ({what}): the profile's first save writes them"));
+        }
+        let mut state = self.written_state.clone();
+        for o in started {
+            mark(&mut state, &o.key, o.rule, o.day);
+        }
+        if state == self.written_state {
+            return None;
+        }
+        self.written_state = state.clone();
+        writer::ask_state(&self.writer, writer::StateJob { why: what.into(), path: self.path.clone(), state });
+        None
+    }
+
+    pub(super) fn outcome(&self, ticket: u64) -> Option<bool> {
+        let (done, ok) = *self.asides.finished.lock().unwrap_or_else(PoisonError::into_inner);
+        (done >= ticket).then_some(ok)
+    }
+
+    pub(super) fn writing(&self) -> bool {
+        self.writer.writing()
+    }
+
+    pub(super) fn settle(&self) {
+        self.writer.settle();
+    }
+}
+
+impl Drop for SaveSlot {
+    fn drop(&mut self) {
+        if !self.writer.finish() {
+            error!("save: the save writer stopped with a panic");
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

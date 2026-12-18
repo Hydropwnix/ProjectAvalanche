@@ -1,7 +1,7 @@
 use core::time::Duration;
 
 use ssx_net_proto::info::{INFO_VERSION, InfoHead, ServerInfo};
-use ssx_net_proto::{API_LEVEL, BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{API_LEVEL, PROTOCOL_VERSION, build_id};
 
 use super::address::{Host, ServerAddress};
 use super::list::{Entry, State};
@@ -101,7 +101,7 @@ pub fn fake_servers(count: usize, drops: &[String]) -> Vec<Entry> {
                     description: format!("A generated server of the fake list (number {}).", i + 1),
                     protocol_version: PROTOCOL_VERSION,
                     api_level: API_LEVEL,
-                    build: BUILD_ID.into(),
+                    build: build_id().into(),
                     players,
                     max_players,
                     password: rng.below(5) == 0,
@@ -128,6 +128,9 @@ pub fn fake_servers(count: usize, drops: &[String]) -> Vec<Entry> {
                     region: String::new(),
                     tags: Vec::new(),
                     icon: String::new(),
+                    title_update: (i % 6 == 5)
+                        .then(|| ssx_net_proto::TitleUpdate::new(0x0302, [i as u8; 32]).ok())
+                        .flatten(),
                 }))
             };
             entry.need = entry.info().filter(|s| s.resources.count > 0).map(|s| match i % 3 {

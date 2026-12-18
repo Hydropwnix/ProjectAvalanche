@@ -1,6 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use super::{Checked, Severity};
+use super::{Checked, Names, Naming, Severity};
 use crate::font;
 use crate::id::{ContentId, Kind};
 use crate::manifest::{MANIFEST_FILE, Manifest};
@@ -13,6 +13,7 @@ pub struct M6Files {
     pub movies: BTreeMap<ContentId, (String, MovieInfo)>,
     pub fonts: BTreeMap<ContentId, (String, font::FontInfo)>,
     pub tables: Vec<Table>,
+    pub flow: BTreeMap<ContentId, (String, std::sync::Arc<[u8]>)>,
 }
 
 pub(super) fn check_entry(
@@ -32,12 +33,18 @@ pub(super) fn check_entry(
 
 fn check_movie(c: &mut Checked, tree: &PackageTree, m: &Manifest, id: &ContentId, f: &str, at: (usize, usize)) {
     let ext = f.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    if ext == "json" {
-        let message = format!(
-            "{id}: a layout of a generated view (JSON) is not read from packages: a screen is a movie (.swf / .gfx)"
-        );
-        c.push(Severity::Note, MANIFEST_FILE, at, message);
-        return;
+    match ui::flow::Flow::of(id) {
+        Some(flow) if flow != ui::flow::Flow::View || ext == "json" => return check_flow(c, tree, m, id, f, at, flow),
+        None if ext == "json" => {
+            let message = format!(
+                "{id}: a layout (JSON) adds a package's own view (`{}:ui/views/<name>`); the disc's and the port's \
+                 screens are replaced by a movie (.swf / .gfx)",
+                m.resource.name
+            );
+            c.push(Severity::Error, MANIFEST_FILE, at, message);
+            return;
+        }
+        _ => {}
     }
     if !declared(m, f) {
         let message = format!(
@@ -56,6 +63,46 @@ fn check_movie(c: &mut Checked, tree: &PackageTree, m: &Manifest, id: &ContentId
             }
             c.m6.movies.insert(id.clone(), (f.to_string(), info));
         }
+        Err(e) => c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {f}: {e}")),
+    }
+}
+
+fn check_flow(
+    c: &mut Checked,
+    tree: &PackageTree,
+    m: &Manifest,
+    id: &ContentId,
+    f: &str,
+    at: (usize, usize),
+    flow: ui::flow::Flow,
+) {
+    let max = flow.limits().map_or(ui::layout::limits::JSON.max_bytes, |l| l.bytes);
+    if flow == ui::flow::Flow::Menu {
+        let bytes = match tree.read(f, max as u64) {
+            Ok(b) => b,
+            Err(e) => return c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {f}: {e}")),
+        };
+        let pos = |p: ui::layout::json::Pos| (p.line as usize, p.col as usize);
+        match ui::flow::menus::read(id, &bytes, &m.resource.name) {
+            Ok(h) => {
+                for (p, why) in &h.unknown {
+                    c.push(Severity::Error, f, pos(*p), format!("{id}: {why}"));
+                }
+                c.m6.flow.insert(id.clone(), (f.to_string(), bytes.into()));
+            }
+            Err(r) => match r.pos {
+                Some(p) => c.push(Severity::Error, f, pos(p), format!("{id}: {}", r.why)),
+                None => c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {f}: {}", r.why)),
+            },
+        }
+        return;
+    }
+    let read = tree.read(f, max as u64).map_err(|e| e.to_string()).and_then(|b| {
+        ui::flow::plan::read_alone(id, &b, &m.resource.name)?;
+        Ok(b)
+    });
+    match read {
+        Ok(b) => drop(c.m6.flow.insert(id.clone(), (f.to_string(), b.into()))),
         Err(e) => c.push(Severity::Error, MANIFEST_FILE, at, format!("{id}: {f}: {e}")),
     }
 }
@@ -93,7 +140,7 @@ fn declared(m: &Manifest, f: &str) -> bool {
         .any(|p| p.matches(f, &mut budget).unwrap_or(false))
 }
 
-pub(super) fn check_package(c: &mut Checked, tree: &PackageTree, m: &Manifest, named: &mut BTreeSet<String>) {
+pub(super) fn check_package(c: &mut Checked, tree: &PackageTree, m: &Manifest, named: &mut Names) {
     let movies: Vec<String> = tree
         .entries()
         .filter(|(p, k)| {
@@ -105,7 +152,7 @@ pub(super) fn check_package(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
         .collect();
     for f in movies {
         if declared(m, &f) {
-            named.insert(f);
+            named.add(f, Naming::pattern("actionscript.files", m.positions.actionscript));
         } else {
             let message = "a movie the manifest does not declare: list it in [actionscript] files (a movie is a program \
                            the player runs; the Mods page says \"contains ActionScript\", servers refuse such packages)";
@@ -115,7 +162,7 @@ pub(super) fn check_package(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
     for id in m.content_ids().filter(|id| id.kind() == Kind::String) {
         let at = m.positions.entries.get(id).copied().unwrap_or((0, 0));
         let message = format!("{id}: strings come from the tables `strings/<language>.toml`, by key, not from entries");
-        c.push(Severity::Error, MANIFEST_FILE, at, message);
+        c.push_for(id, Severity::Error, MANIFEST_FILE, at, message);
     }
     let tables: Vec<String> = tree
         .entries()
@@ -125,7 +172,7 @@ pub(super) fn check_package(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
     let ns = &m.resource.name;
     let mut seen: BTreeMap<Lang, String> = BTreeMap::new();
     for f in tables {
-        named.insert(f.clone());
+        named.add(f.clone(), Naming::rule(super::names::STRING_TABLE));
         let lang = match strings::table_lang(&f) {
             Some(Ok(l)) => l,
             Some(Err(e)) => {
@@ -145,10 +192,11 @@ pub(super) fn check_package(c: &mut Checked, tree: &PackageTree, m: &Manifest, n
         match parsed {
             Ok(t) => {
                 for (id, e) in &t.entries {
-                    if id.namespace() == ns.as_str()
+                    if ![crate::BASE_NAMESPACE, crate::PORT_NAMESPACE].contains(&id.namespace())
                         && let Err(why) = strings::check_against(&e.text, None)
                     {
-                        c.push(Severity::Error, &f, e.at, format!("{}: {why}", ssx_core::text::quoted(&e.key)));
+                        let message = format!("{}: {why}", ssx_core::text::quoted(&e.key));
+                        c.push_for(id, Severity::Error, &f, e.at, message);
                     }
                 }
                 c.m6.tables.push(t);

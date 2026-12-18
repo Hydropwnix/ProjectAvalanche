@@ -6,6 +6,16 @@ use crate::material::Problem;
 
 pub const SKY_KEY: &str = "sky";
 pub const SUN_NODE_KEY: &str = "sun_node";
+pub const SUN_DIRECTION: &str = "dirLight_Direction";
+
+// PORT(choice): a record's dirLight_Direction must be a direction the port can normalise in f32 (x² + y² + z² from
+// 2⁻¹²⁶ to f32::MAX): the level's light frame (`render::lighting::Directions::of`) and the sky family's shader hook
+// (`SurfaceIn.sun_direction`, `sky_dome.wesl`) normalise it, and a zero vector normalises to NaN in every light of the
+// level; the disc's 39 presets are unit vectors (lengths 1 ± 6·10⁻⁸). The console had no package presets.
+pub fn normalisable(v: [f32; 4]) -> bool {
+    let l2: f64 = v[..3].iter().map(|&x| f64::from(x) * f64::from(x)).sum();
+    (f64::from(f32::MIN_POSITIVE)..=f64::from(f32::MAX)).contains(&l2)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FieldType {
@@ -107,7 +117,13 @@ impl LightingRecord {
                 let xs: Option<Vec<f64>> = a.iter().map(number).collect();
                 match xs.filter(|x| x.len() == 4 && x.iter().all(|v| finite(*v))) {
                     Some(x) => {
-                        self.vectors.insert(key.into(), [x[0] as f32, x[1] as f32, x[2] as f32, x[3] as f32]);
+                        let v = [x[0] as f32, x[1] as f32, x[2] as f32, x[3] as f32];
+                        if key == SUN_DIRECTION && !normalisable(v) {
+                            return Err(format!(
+                                "{key}: a direction (x, y, z with a length: the sun's, normalised for every light)"
+                            ));
+                        }
+                        self.vectors.insert(key.into(), v);
                     }
                     None => return Err(format!("{key}: a vector is four finite numbers")),
                 }
@@ -226,5 +242,20 @@ sun_node = "123"
         assert!(misfit("rampIntensity", FieldType::Vector4, &schema).unwrap().contains("a number on the disc"));
         assert!(misfit("rampIntensty", FieldType::Float, &schema).unwrap().contains("no lighting preset"));
         assert_eq!(misfit("rampIntensity", FieldType::Float, &schema), None);
+    }
+
+    #[test]
+    fn the_sun_s_direction_has_a_length() {
+        for bad in ["[0.0, 0.0, 0.0, 1.0]", "[1.0e-30, 0.0, 0.0, 0.0]", "[3.0e38, 3.0e38, 0.0, 0.0]"] {
+            let text = format!("rampIntensity = 1.0\ndirLight_Direction = {bad}\n");
+            let p = parse_toml(text.as_bytes()).unwrap_err();
+            assert_eq!(p.len(), 1, "{bad}: {p:?}");
+            assert!(p[0].0 == 2 && p[0].2.contains("a direction"), "{bad}: {p:?}");
+        }
+        for good in ["[0.0, -1.0, 0.0, 0.0]", "[1.0e-10, 0.0, 0.0, 0.0]", "[0.5, 0.5, 0.5, 9.0]"] {
+            let text = format!("dirLight_Direction = {good}\n");
+            assert!(parse_toml(text.as_bytes()).is_ok(), "{good}");
+        }
+        assert!(normalisable([0.0, 1.0, 0.0, 0.0]) && !normalisable([0.0, 0.0, 0.0, 1.0]));
     }
 }

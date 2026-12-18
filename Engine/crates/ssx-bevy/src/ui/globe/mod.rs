@@ -1,7 +1,7 @@
 mod backdrop;
 mod dump;
 mod midground;
-mod render;
+pub(crate) mod render;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use ssx_assets::career::globe::GlobeData;
 use ssx_assets::career::globe::look::PostFxState;
 use ssx_assets::postfx::ColourCubeBlend;
+use ssx_assets::texture_slots::{DIFFUSE_TEXTURE, GLOBE_TEXTURES, PRESET_PLANES};
 use ssx_assets::vault_db::Material;
 use ssx_ui::game::fe::globe_look::LightState;
 use ssx_ui::game::fe::globe_scene::{GlobeFrame, M4};
@@ -28,13 +29,79 @@ pub struct GlobePlugin;
 
 impl Plugin for GlobePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(ExtractResourcePlugin::<GlobeView>::default())
-            .init_resource::<GlobeView>()
-            .init_resource::<MidgroundLoad>()
-            .init_resource::<PostCache>()
-            .add_systems(Last, (load_midground, update_post));
+        app.add_plugins((
+            ExtractResourcePlugin::<GlobeView>::default(),
+            ExtractResourcePlugin::<GlobeHooks>::default(),
+        ))
+        .init_resource::<GlobeView>()
+        .init_resource::<GlobeHooks>()
+        .init_resource::<MidgroundLoad>()
+        .init_resource::<PostCache>()
+        .add_systems(Last, (load_midground, update_post, follow_hooks));
         render::build(app);
     }
+}
+
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct GlobeHooks {
+    pub earth: Option<(u64, String)>,
+    pub halo: Option<(u64, String)>,
+}
+
+struct GlobeHookSources {
+    assets: std::sync::Weak<GlobeAssets>,
+    earth: crate::render::hooks::follow::HookSource,
+    halo: crate::render::hooks::follow::HookSource,
+}
+
+fn follow_hooks(
+    view: Res<GlobeView>,
+    mut hooks: ResMut<GlobeHooks>,
+    mut sources: bevy::prelude::Local<Option<GlobeHookSources>>,
+) {
+    use crate::render::hooks::follow::HookSource;
+    use crate::render::hooks::runtime::HookRequest;
+    use ssx_content::shader::HookFamily;
+    let Some(assets) = view.assets.as_ref() else { return };
+    let fresh = match sources.as_mut() {
+        Some(s) if std::ptr::eq(s.assets.as_ptr(), Arc::as_ptr(assets)) => {
+            let generation = s.earth.content.generation();
+            if generation == s.earth.found.generation {
+                return;
+            }
+            for source in [&mut s.earth, &mut s.halo] {
+                source.found = (source.lookup)(&source.content);
+            }
+            false
+        }
+        _ => true,
+    };
+    if fresh {
+        let content = ssx_assets::content::GameContent::of(&assets.big_root);
+        let request =
+            |file: &str, text| HookRequest::own(HookFamily::Globe, file, text, vec![(render::HOOK_ENTRY, Vec::new())]);
+        let source = |m: &Material| {
+            HookSource::disc_material(
+                content.clone(),
+                m.clone(),
+                ssx_assets::content::resolve::MaterialUse::Globe,
+                ssx_content::material::Family::Globe,
+                "the globe's materials",
+                request,
+            )
+        };
+        let (earth, halo) = (source(&assets.earth_material), source(&assets.halo_material));
+        *sources = Some(GlobeHookSources { assets: Arc::downgrade(assets), earth, halo });
+    }
+    let Some(s) = sources.as_ref() else { return };
+    for source in [&s.earth, &s.halo] {
+        if let Some(why) = &source.found.problem {
+            bevy::prelude::warn!("globe: {why}; the globe's own shader draws");
+        }
+    }
+    hooks.earth = s.earth.found.wanted.clone();
+    hooks.halo = s.halo.found.wanted.clone();
 }
 
 #[derive(Resource, Clone, Default, ExtractResource)]
@@ -47,6 +114,16 @@ pub struct GlobeView {
     pub post: Option<Arc<FePost>>,
     pub dt: f32,
     pub dump: Option<Arc<PathBuf>>,
+    pub backdrop_movie: Option<bevy::prelude::Handle<bevy::prelude::Image>>,
+    pub backdrop_paused: bool,
+    pub backdrop_source: Option<String>,
+    pub backdrop_as_is: BackdropAsIs,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackdropAsIs {
+    pub slot: bool,
+    pub texture: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -160,6 +237,7 @@ pub struct GlobeAssets {
     pub earth_material: Material,
     pub halo_material: Material,
     pub background: GlobeTexture,
+    pub background_source: String,
     pub sky_textures: BTreeMap<String, MipTexture>,
     pub particle_textures: BTreeMap<String, MipTexture>,
     pub data: Arc<GlobeData>,
@@ -197,10 +275,14 @@ impl GlobeAssets {
 const BACKGROUND: &str = "frontend/textures/fe_background";
 
 fn texture(big_root: &Path, rel: &str) -> Result<GlobeTexture> {
+    texture_and_source(big_root, rel).map(|(t, _)| t)
+}
+
+fn texture_and_source(big_root: &Path, rel: &str) -> Result<(GlobeTexture, String)> {
     let id = ssx_assets::content::textures::texture_id(rel).with_context(|| format!("{rel:?}: not a texture id"))?;
-    let t = midground::texture_by_id(big_root, &id, true)?;
+    let (t, source) = midground::texture_and_source_by_id(big_root, &id, true)?;
     let rgba = t.levels.into_iter().next().context("no texture level")?;
-    Ok(GlobeTexture { width: t.width, height: t.height, rgba, blocks: t.blocks })
+    Ok((GlobeTexture { width: t.width, height: t.height, rgba, blocks: t.blocks }, source))
 }
 
 fn mesh(big_root: &Path, rel: &str) -> Result<GlobeMesh> {
@@ -218,7 +300,7 @@ impl GlobeAssets {
         };
         let mut sky_textures = BTreeMap::new();
         for p in data.lighting.values() {
-            for t in ["cloudDensityTexture", "cloudDensityNormalTexture", "dirLightTexture"] {
+            for t in PRESET_PLANES {
                 if let Some(rel) = p.textures.get(t).map(|r| r.replace('\\', "/"))
                     && !sky_textures.contains_key(&rel)
                 {
@@ -227,6 +309,7 @@ impl GlobeAssets {
             }
         }
         let mut particle_textures = BTreeMap::new();
+        let [diffuse, relief] = GLOBE_TEXTURES;
         for fx in &data.globe_particles {
             for a in fx.effect.groups.iter().flat_map(|g| &g.actions).filter(|a| a.class_name == "ParticleActionRender")
             {
@@ -240,15 +323,17 @@ impl GlobeAssets {
                 }
             }
         }
+        let (background, background_source) = texture_and_source(big_root, BACKGROUND)?;
         Ok(GlobeAssets {
-            background: texture(big_root, BACKGROUND)?,
+            background,
+            background_source,
             sky_textures,
             particle_textures,
             earth: mesh(big_root, &earth_mesh.geometry.replace('\\', "/"))?,
             halo: mesh(big_root, &halo_mesh.geometry.replace('\\', "/"))?,
-            diffuse: tex(&earth_mesh.material, "diffuseTexture")?,
-            relief: tex(&earth_mesh.material, "reliefTexture")?,
-            frost: tex(&halo_mesh.material, "diffuseTexture")?,
+            diffuse: tex(&earth_mesh.material, diffuse)?,
+            relief: tex(&earth_mesh.material, relief)?,
+            frost: tex(&halo_mesh.material, DIFFUSE_TEXTURE)?,
             earth_material: earth_mesh.material.clone(),
             halo_material: halo_mesh.material.clone(),
             data: Arc::new(data.clone()),

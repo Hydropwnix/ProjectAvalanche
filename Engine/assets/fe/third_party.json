@@ -334,6 +334,14 @@
   },
   {
    "name": "base64",
+   "version": "0.22.1",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "Marshall Pierce <marshall@mpierce.org>"
+   ]
+  },
+  {
+   "name": "base64",
    "version": "0.23.1",
    "license": "MIT OR Apache-2.0",
    "authors": [
@@ -889,6 +897,12 @@
     "Carl Lerche <me@carllerche.com>",
     "Sean McArthur <sean@seanmonstar.com>"
    ]
+  },
+  {
+   "name": "bzip2",
+   "version": "0.6.1",
+   "license": "MIT OR Apache-2.0",
+   "authors": []
   },
   {
    "name": "calloop",
@@ -1575,6 +1589,14 @@
    "authors": []
   },
   {
+   "name": "form_urlencoded",
+   "version": "1.2.2",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "The rust-url developers"
+   ]
+  },
+  {
    "name": "fs-set-times",
    "version": "0.20.3",
    "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
@@ -1701,16 +1723,6 @@
    ]
   },
   {
-   "name": "gl_generator",
-   "version": "0.14.0",
-   "license": "Apache-2.0",
-   "authors": [
-    "Brendan Zabarauskas <bjzaba@yahoo.com.au>",
-    "Corey Richardson",
-    "Arseny Kapoulkine"
-   ]
-  },
-  {
    "name": "glam",
    "version": "0.33.12",
    "license": "MIT OR Apache-2.0",
@@ -1722,15 +1734,6 @@
    "license": "MIT OR Apache-2.0",
    "authors": [
     "The Rust Project Developers"
-   ]
-  },
-  {
-   "name": "glow",
-   "version": "0.17.0",
-   "license": "MIT OR Apache-2.0 OR Zlib",
-   "authors": [
-    "Joshua Groves <josh@joshgroves.com>",
-    "Dzmitry Malyshau <kvarkus@gmail.com>"
    ]
   },
   {
@@ -1755,14 +1758,6 @@
    "license": "MIT OR Apache-2.0",
    "authors": [
     "David Harvey-Macaulay <alteous@outlook.com>"
-   ]
-  },
-  {
-   "name": "glutin_wgl_sys",
-   "version": "0.6.1",
-   "license": "Apache-2.0",
-   "authors": [
-    "Kirill Chibisov <contact@kchibisov.com>"
    ]
   },
   {
@@ -1964,12 +1959,34 @@
    ]
   },
   {
+   "name": "idna",
+   "version": "1.1.0",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "The rust-url developers"
+   ]
+  },
+  {
+   "name": "idna_adapter",
+   "version": "1.2.2",
+   "license": "Apache-2.0 OR MIT",
+   "authors": [
+    "The rust-url developers"
+   ]
+  },
+  {
    "name": "image",
    "version": "0.25.10",
    "license": "MIT OR Apache-2.0",
    "authors": [
     "The image-rs Developers"
    ]
+  },
+  {
+   "name": "image-webp",
+   "version": "0.2.5",
+   "license": "MIT OR Apache-2.0",
+   "authors": []
   },
   {
    "name": "indexmap",
@@ -2078,26 +2095,6 @@
    ]
   },
   {
-   "name": "khronos-egl",
-   "version": "6.0.0",
-   "license": "MIT/Apache-2.0",
-   "authors": [
-    "Timothée Haudebourg <author@haudebourg.net>",
-    "Sean Kerr <sean@metatomic.io>"
-   ]
-  },
-  {
-   "name": "khronos_api",
-   "version": "3.1.0",
-   "license": "Apache-2.0",
-   "authors": [
-    "Brendan Zabarauskas <bjzaba@yahoo.com.au>",
-    "Corey Richardson",
-    "Arseny Kapoulkine",
-    "Pierre Krieger <pierre.krieger1708@gmail.com>"
-   ]
-  },
-  {
    "name": "ktx2",
    "version": "0.5.0",
    "license": "Apache-2.0",
@@ -2200,6 +2197,12 @@
    "authors": [
     "Alex Huszagh <ahuszagh@gmail.com>"
    ]
+  },
+  {
+   "name": "libbz2-rs-sys",
+   "version": "0.2.8",
+   "license": "bzip2-1.0.6",
+   "authors": []
   },
   {
    "name": "libc",
@@ -2824,14 +2827,6 @@
   },
   {
    "name": "pollster",
-   "version": "0.4.0",
-   "license": "Apache-2.0/MIT",
-   "authors": [
-    "Joshua Barretto <joshua.s.barretto@gmail.com>"
-   ]
-  },
-  {
-   "name": "pollster",
    "version": "1.0.1",
    "license": "Apache-2.0/MIT",
    "authors": [
@@ -2918,6 +2913,15 @@
    ]
   },
   {
+   "name": "pulldown-cmark",
+   "version": "0.13.5",
+   "license": "MIT",
+   "authors": [
+    "Raph Levien <raph.levien@gmail.com>",
+    "Marcus Klaas de Vries <mail@marcusklaas.nl>"
+   ]
+  },
+  {
    "name": "pulp",
    "version": "0.22.3",
    "license": "MIT",
@@ -2947,6 +2951,15 @@
    "license": "MIT",
    "authors": [
     "Toby Lawrence <toby@nuclearfurnace.com>"
+   ]
+  },
+  {
+   "name": "quick-error",
+   "version": "2.0.1",
+   "license": "MIT/Apache-2.0",
+   "authors": [
+    "Paul Colomiets <paul@colomiets.name>",
+    "Colin Kiegel <kiegel@gmx.de>"
    ]
   },
   {
@@ -3134,7 +3147,7 @@
   },
   {
    "name": "rfd",
-   "version": "0.17.2",
+   "version": "0.18.0",
    "license": "MIT",
    "authors": [
     "Poly <marynczak.bartlomiej@gmail.com>"
@@ -3619,6 +3632,23 @@
    ]
   },
   {
+   "name": "symphonia-bundle-mp3",
+   "version": "0.6.1",
+   "license": "MPL-2.0",
+   "authors": [
+    "Philip Deljanov <philip.deljanov@gmail.com>"
+   ]
+  },
+  {
+   "name": "symphonia-codec-aac",
+   "version": "0.6.1",
+   "license": "MPL-2.0",
+   "authors": [
+    "Philip Deljanov <philip.deljanov@gmail.com>",
+    "Kostya Shishkov <kostya.shiskov@gmail.com>"
+   ]
+  },
+  {
    "name": "symphonia-codec-pcm",
    "version": "0.6.1",
    "license": "MPL-2.0",
@@ -3644,6 +3674,14 @@
   },
   {
    "name": "symphonia-core",
+   "version": "0.6.1",
+   "license": "MPL-2.0",
+   "authors": [
+    "Philip Deljanov <philip.deljanov@gmail.com>"
+   ]
+  },
+  {
+   "name": "symphonia-format-isomp4",
    "version": "0.6.1",
    "license": "MPL-2.0",
    "authors": [
@@ -3963,6 +4001,14 @@
    ]
   },
   {
+   "name": "unicase",
+   "version": "2.9.0",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "Sean McArthur <sean@seanmonstar.com>"
+   ]
+  },
+  {
    "name": "unicode-general-category",
    "version": "1.1.0",
    "license": "Apache-2.0",
@@ -4045,6 +4091,14 @@
    "license": "MIT OR Apache-2.0",
    "authors": [
     "Martin Algesten <martin@algesten.se>"
+   ]
+  },
+  {
+   "name": "url",
+   "version": "2.5.8",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "The rust-url developers"
    ]
   },
   {
@@ -4247,6 +4301,14 @@
    "authors": []
   },
   {
+   "name": "webbrowser",
+   "version": "1.2.6",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "Amod Malviya @amodm"
+   ]
+  },
+  {
    "name": "wesl",
    "version": "0.6.0",
    "license": "MIT OR Apache-2.0",
@@ -4266,7 +4328,7 @@
   },
   {
    "name": "wgpu",
-   "version": "30.0.1",
+   "version": "30.0.2",
    "license": "MIT OR Apache-2.0",
    "authors": [
     "gfx-rs developers"
@@ -4274,7 +4336,7 @@
   },
   {
    "name": "wgpu-core",
-   "version": "30.0.1",
+   "version": "30.0.2",
    "license": "MIT OR Apache-2.0",
    "authors": [
     "gfx-rs developers"
@@ -4290,7 +4352,7 @@
   },
   {
    "name": "wgpu-hal",
-   "version": "30.0.1",
+   "version": "30.0.2",
    "license": "MIT OR Apache-2.0",
    "authors": [
     "gfx-rs developers"
@@ -4723,6 +4785,23 @@
  ],
  "vendored": [
   {
+   "name": "CMU Graphics Lab Motion Capture Database",
+   "version": "mocap.cs.cmu.edu",
+   "license": "free for all uses (CMU's terms)",
+   "authors": [
+    "Carnegie Mellon University (http://mocap.cs.cmu.edu), created with funding from NSF EIA-0196217"
+   ]
+  },
+  {
+   "name": "FidelityFX Super Resolution 1",
+   "version": "1.0 (a21ffb8f)",
+   "license": "MIT",
+   "authors": [
+    "Copyright (c) 2021 Advanced Micro Devices, Inc.",
+    "Copyright (c) 2014 Michal Drobot (ffx_a.h's float approximations)"
+   ]
+  },
+  {
    "name": "Noto Sans",
    "version": "2.015",
    "license": "OFL-1.1",
@@ -4768,6 +4847,14 @@
    "license": "OFL-1.1",
    "authors": [
     "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)"
+   ]
+  },
+  {
+   "name": "Open Motion Project",
+   "version": "ACCAD",
+   "license": "CC-BY-3.0",
+   "authors": [
+    "Advanced Computing Center for the Arts and Design, The Ohio State University (https://accad.osu.edu)"
    ]
   }
  ],
@@ -4833,7 +4920,7 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "asset-viewer 0.3.3-dev",
+   "package": "asset-viewer 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
@@ -4841,19 +4928,23 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "avalanche-game 0.3.3-dev",
+   "package": "avalanche-game 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "avalanche-launcher 0.3.3-dev",
+   "package": "avalanche-launcher 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "avalanche-master 0.3.3-dev",
+   "package": "avalanche-master 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "avalanche-server 0.3.3-dev",
+   "package": "avalanche-publish 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "avalanche-server 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
@@ -4874,10 +4965,6 @@
   },
   {
    "package": "aws-lc-sys 0.46.0",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
-   "package": "base64 0.22.1",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -4938,6 +5025,10 @@
   },
   {
    "package": "cc 1.6.0",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "cdivsufsort 2.0.0",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -5026,7 +5117,7 @@
   },
   {
    "package": "crossbeam-deque 0.8.8",
-   "reason": "only for other platforms (not Windows x64 or Linux x64)"
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "crossbeam-epoch 0.9.21",
@@ -5145,10 +5236,6 @@
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
-   "package": "form_urlencoded 1.2.2",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
    "package": "fs_extra 1.3.0",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
@@ -5162,6 +5249,10 @@
   },
   {
    "package": "futures-executor 0.3.34",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "gl_generator 0.14.0",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -5181,6 +5272,10 @@
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
+   "package": "glow 0.17.0",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
    "package": "glutin 0.32.3",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
@@ -5194,6 +5289,10 @@
   },
   {
    "package": "glutin_glx_sys 0.6.1",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "glutin_wgl_sys 0.6.1",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -5249,14 +5348,6 @@
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
-   "package": "idna 1.1.0",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
-   "package": "idna_adapter 1.2.2",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
    "package": "is-terminal 0.4.17",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
@@ -5295,6 +5386,14 @@
   {
    "package": "js-sys 0.3.106",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
+  },
+  {
+   "package": "khronos-egl 6.0.0",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "khronos_api 3.1.0",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "leafwing-input-manager 0.22.0",
@@ -5589,6 +5688,10 @@
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
+   "package": "objc2-uniform-type-identifiers 0.3.2",
+   "reason": "only for other platforms (not Windows x64 or Linux x64)"
+  },
+  {
    "package": "objc2-user-notifications 0.2.2",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
@@ -5705,7 +5808,11 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "quick-error 2.0.1",
+   "package": "profiling-procmacros 1.0.18",
+   "reason": "only with a feature the shipped builds leave off (development builds)"
+  },
+  {
+   "package": "qbsdiff 1.4.4",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -5750,11 +5857,11 @@
   },
   {
    "package": "rayon 1.12.0",
-   "reason": "only for other platforms (not Windows x64 or Linux x64)"
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "rayon-core 1.13.0",
-   "reason": "only for other platforms (not Windows x64 or Linux x64)"
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "rcgen 0.14.10",
@@ -5794,6 +5901,10 @@
   },
   {
    "package": "rusticata-macros 4.1.0",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "sacabase 2.0.0",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -5869,79 +5980,99 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "ssx-assets 0.3.3-dev",
+   "package": "ssx-assets 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-bevy 0.3.3-dev",
+   "package": "ssx-bevy 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-content 0.3.3-dev",
+   "package": "ssx-content 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-core 0.3.3-dev",
+   "package": "ssx-core 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-files 0.3.3-dev",
+   "package": "ssx-discord 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-formats 0.3.3-dev",
+   "package": "ssx-files 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-gameplay 0.3.3-dev",
+   "package": "ssx-formats 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-lua 0.3.3-dev",
+   "package": "ssx-gameplay 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-movie 0.3.3-dev",
+   "package": "ssx-install 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net 0.3.3-dev",
+   "package": "ssx-lua 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-join 0.3.3-dev",
+   "package": "ssx-modindex 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-lan 0.3.3-dev",
+   "package": "ssx-movie 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-ops 0.3.3-dev",
+   "package": "ssx-net 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-portmap 0.3.3-dev",
+   "package": "ssx-net-join 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-net-proto 0.3.3-dev",
+   "package": "ssx-net-lan 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-physics 0.3.3-dev",
+   "package": "ssx-net-ops 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-rules 0.3.3-dev",
+   "package": "ssx-net-portmap 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-script 0.3.3-dev",
+   "package": "ssx-net-proto 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
-   "package": "ssx-ui 0.3.3-dev",
+   "package": "ssx-physics 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-rules 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-script 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-ui 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-update 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-winres 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
@@ -5953,15 +6084,15 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
+   "package": "suffix_array 0.5.0",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
    "package": "sync_wrapper 1.0.2",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "synstructure 0.13.2",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
-   "package": "termcolor 1.4.1",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -6017,6 +6148,14 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
+   "package": "tracing-chrome 0.7.2",
+   "reason": "only with a feature the shipped builds leave off (development builds)"
+  },
+  {
+   "package": "tracing-error 0.2.1",
+   "reason": "only with a feature the shipped builds leave off (development builds)"
+  },
+  {
    "package": "tracing-oslog 0.3.0",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
@@ -6034,10 +6173,6 @@
   },
   {
    "package": "tungstenite 0.30.0",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
-   "package": "url 2.5.8",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
@@ -6117,10 +6252,6 @@
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
-   "package": "wgpu-core-deps-emscripten 30.0.1",
-   "reason": "only for other platforms (not Windows x64 or Linux x64)"
-  },
-  {
    "package": "wgpu-core-deps-wasm 30.0.1",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
@@ -6134,7 +6265,7 @@
   },
   {
    "package": "winapi-util 0.1.11",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+   "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
    "package": "winapi-x86_64-pc-windows-gnu 0.4.0",
@@ -6233,6 +6364,10 @@
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
+   "package": "winresource 0.1.34",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
    "package": "wit-bindgen 0.57.1",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
@@ -6278,6 +6413,18 @@
   },
   {
    "package": "zlib-rs 0.6.8",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "zstd 0.14.5",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "zstd-safe 8.4.0",
+   "reason": "not linked by the game or the launcher (tools, tests, builds)"
+  },
+  {
+   "package": "zstd-sys 2.2.0+zstd.1.6.0",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   }
  ]

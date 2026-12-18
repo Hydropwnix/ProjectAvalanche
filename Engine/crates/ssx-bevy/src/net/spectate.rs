@@ -192,6 +192,9 @@ pub fn spectate_inputs(view: &LiveView, finished: bool, back_press: bool) -> Inp
         heli_interact: false,
         heli_time: 0.0,
         back_press,
+        tutorial: crate::camera::graph::TutorialInputs::defaults(rotation, &crate::camera::graph::CameraPresets::DISC),
+        presets: crate::camera::graph::CameraPresets::DISC,
+        qol: Default::default(),
     }
 }
 
@@ -235,9 +238,10 @@ pub fn keys(
     roster: Res<ClientRoster>,
     ride: Option<Res<Ride>>,
     (keys, pads): (Res<ButtonInput<KeyCode>>, Query<&Gamepad>),
+    capture: Option<Res<crate::shell::game_mode::MenuCapture>>,
     ui: Res<GameUiRes>,
 ) {
-    if !rounds.spectator || ui.text_focused() || ui.chat_held() {
+    if !rounds.spectator || ui.text_focused() || ui.chat_held() || capture.is_some_and(|c| c.held()) {
         return;
     }
     let pressed = |b: GamepadButton| pads.iter().any(|p| p.just_pressed(b));

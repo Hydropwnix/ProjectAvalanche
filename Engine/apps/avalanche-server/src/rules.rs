@@ -18,11 +18,11 @@ use crate::resources::Settled;
 mod configured;
 pub use configured::{DropFinding, check_configured};
 
-// TODO(guess): "big" below `--data`, a port choice (the layout of the game's extraction); settle: the folder phase 4's
-// `setup` writes (round net4a), merged with this.
+// PORT(choice): "big" below `--data` (the layout of the game's extraction), to be merged with the folder phase 4's
+// `setup` writes (round net4a); the original has no dedicated server.
 pub const DEFAULT_DATA_FOLDER: &str = "big";
 
-// TODO(guess): 4 096 bytes (Linux's PATH_MAX), a port bound; settle: none needed.
+// PORT(choice): 4 096 bytes (Linux's PATH_MAX), a port bound; the original has no dedicated server.
 const MAX_FOLDER_PATH: usize = 4096;
 
 #[derive(Clone)]
@@ -36,6 +36,7 @@ pub enum RulesSource {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawData {
     folder: Option<Spanned<String>>,
+    title_update: Option<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -51,16 +52,28 @@ pub(crate) struct RawValidation {
 
 type At<'a> = &'a dyn Fn(Range<usize>, String) -> ConfigError;
 
-pub(crate) fn parse_data(raw: RawData, at: At) -> Result<PathBuf, ConfigError> {
-    let Some(folder) = raw.folder else { return Ok(PathBuf::from(DEFAULT_DATA_FOLDER)) };
-    let f = folder.get_ref();
-    if f.is_empty() || f.len() > MAX_FOLDER_PATH || f.chars().any(char::is_control) {
-        return Err(at(
-            folder.span(),
-            format!("folder: a path of 1 to {MAX_FOLDER_PATH} bytes, no control characters"),
-        ));
-    }
-    Ok(PathBuf::from(f))
+pub(crate) struct DataTable {
+    pub folder: PathBuf,
+    pub title_update: Option<PathBuf>,
+}
+
+pub(crate) fn parse_data(raw: RawData, at: At) -> Result<DataTable, ConfigError> {
+    let path = |value: Spanned<String>, key: &str| -> Result<PathBuf, ConfigError> {
+        let f = value.get_ref();
+        if f.is_empty() || f.len() > MAX_FOLDER_PATH || f.chars().any(char::is_control) {
+            return Err(at(
+                value.span(),
+                format!("{key}: a path of 1 to {MAX_FOLDER_PATH} bytes, no control characters"),
+            ));
+        }
+        Ok(PathBuf::from(f))
+    };
+    let folder = match raw.folder {
+        Some(f) => path(f, "folder")?,
+        None => PathBuf::from(DEFAULT_DATA_FOLDER),
+    };
+    let title_update = raw.title_update.map(|t| path(t, "title_update")).transpose()?;
+    Ok(DataTable { folder, title_update })
 }
 
 pub(crate) fn parse_validation(raw: RawValidation, at: At) -> Result<Policy, ConfigError> {
@@ -183,7 +196,8 @@ impl ServerRules {
             Err(e) => return Err(at(e.into())),
         }
         let events = ssx_assets::content::data::events::ui_drop_records(&self.folder).map_err(at)?;
-        let data = RulesData::with_events(&self.folder, events).map_err(at)?;
+        let mut data = RulesData::with_events(&self.folder, events).map_err(at)?;
+        data.scripts = Some(ssx_assets::content::script_overrides::script_source(&self.folder));
         let bundle = ssx_physics::tuning::load(&self.folder).map_err(at)?;
         let t = TuningLimits::from_bundle(&bundle).map_err(at)?;
         self.say(format!(
@@ -215,21 +229,26 @@ impl ServerRules {
     }
 
     pub fn check_drops(&self, config: &Config) -> Result<(), String> {
+        for (k, g) in config.instances.iter().enumerate() {
+            self.check_instance_drops(g).map_err(|e| format!("instance {}: {e}", k + 1))?;
+        }
+        Ok(())
+    }
+
+    pub fn check_instance_drops(&self, g: &crate::game_config::GameConfig) -> Result<(), String> {
         let (_settled, generation) = self.settled.reading();
         let rules = self.of_mount(generation)?;
-        for (k, g) in config.instances.iter().enumerate() {
-            let kind = kind_of(g.spec.mode);
-            let levels: Vec<&Level> = match &g.rounds {
-                Some((_, rotation)) => rotation.iter().collect(),
-                None => vec![&g.spec.level],
-            };
-            for d in levels.into_iter().filter_map(Level::as_drop) {
-                match g.spec.mode {
-                    Mode::Freeride => rules.data.check(d, kind).map(|_| ()),
-                    _ => rules.data.check_start(d, kind).map(|_| ()),
-                }
-                .map_err(|e| format!("instance {}: {e:#}", k + 1))?;
+        let kind = kind_of(g.spec.mode);
+        let levels: Vec<&Level> = match &g.rounds {
+            Some((_, rotation)) => rotation.iter().collect(),
+            None => vec![&g.spec.level],
+        };
+        for d in levels.into_iter().filter_map(Level::as_drop) {
+            match g.spec.mode {
+                Mode::Freeride => rules.data.check(d, kind).map(|_| ()),
+                _ => rules.data.check_start(d, kind).map(|_| ()),
             }
+            .map_err(|e| format!("{e:#}"))?;
         }
         Ok(())
     }
@@ -269,7 +288,7 @@ pub fn log_validation(log: Option<ResMut<ValidationLog>>, sessions: Query<(&Play
     }
 }
 
-pub fn status(stats: &ServerStats, out: &mut Vec<String>) {
+pub fn status(stats: &ServerStats, measures: Option<&ssx_net::server::ValidationMeasures>, out: &mut Vec<String>) {
     let checks: Vec<String> = Check::ALL
         .iter()
         .map(|c| {
@@ -288,7 +307,7 @@ pub fn status(stats: &ServerStats, out: &mut Vec<String>) {
     out.push(format!(
         "validation: {} runs; drops' rules loaded {}, refused {}; found / measured: {}; control messages held {} (at \
          most {} at once); samples before `Ready` {} (dropped {}, at most {} for a run, an earlier run's {}); frames \
-         over 250 ms {} (the longest {} ms)",
+         over {} ms {}, longer than the catch-up's {} s {}; the longest frame {} ms",
         stats.rides_validated,
         stats.rules_loaded,
         stats.rules_failed,
@@ -299,7 +318,23 @@ pub fn status(stats: &ServerStats, out: &mut Vec<String>) {
         stats.samples_before_ready_dropped,
         stats.samples_before_ready_most,
         stats.samples_before_ready_other_run,
+        ssx_net::server::LONG_FRAME.as_millis(),
+        stats.frames_long,
+        ssx_net::server::CATCH_UP.as_secs(),
         stats.frames_clamped,
         stats.frame_ms_most
     ));
+    let made: Vec<String> = ssx_gameplay::validate::Measure::ALL
+        .iter()
+        .filter_map(|&m| {
+            let c = measures?.0.of(m);
+            (c.made > 0).then(|| {
+                let worst = c.worst.map_or("-".into(), |(v, l)| format!("{v:.4} against {l:.4}"));
+                format!("{} {}/{} (largest {worst})", m.name(), c.found, c.made)
+            })
+        })
+        .collect();
+    if !made.is_empty() {
+        out.push(format!("validation measures found / made in the runs that ended: {}", made.join(", ")));
+    }
 }

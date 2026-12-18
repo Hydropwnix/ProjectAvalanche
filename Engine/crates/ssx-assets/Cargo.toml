@@ -9,7 +9,19 @@ publish.workspace = true
 
 [features]
 default = ["pipeline", "movie-decode", "shader"]
-pipeline = ["dep:ssx-content", "dep:blake3", "dep:ssx-lua", "dep:glam", "dep:memmap2", "dep:png", "dep:serde", "dep:toml"]
+pipeline = [
+    "dep:ssx-content",
+    "dep:blake3",
+    "dep:ssx-lua",
+    "dep:glam",
+    "dep:memmap2",
+    "dep:png",
+    "dep:serde",
+    "dep:toml",
+    "dep:cap-std",
+    "dep:cap-fs-ext",
+    "ssx-files/cap-std",
+]
 shader = ["pipeline", "ssx-content/shader"]
 movie-decode = ["pipeline", "dep:ssx-movie"]
 
@@ -17,21 +29,39 @@ movie-decode = ["pipeline", "dep:ssx-movie"]
 ssx-content = { workspace = true, optional = true }
 ssx-movie = { workspace = true, optional = true }
 ssx-formats.workspace = true
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
+cap-std = { workspace = true, optional = true }
+cap-fs-ext = { workspace = true, optional = true }
 ssx-core.workspace = true
 ssx-lua = { workspace = true, optional = true }
 ssx-rules.workspace = true
 anyhow.workspace = true
 blake3 = { workspace = true, optional = true }
 glam = { workspace = true, optional = true }
+clap.workspace = true
 memmap2 = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
 toml = { workspace = true, optional = true }
 
+[build-dependencies]
+ssx-winres.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[[bin]]
+name = "ssx-assets"
+path = "src/main.rs"
+required-features = ["pipeline", "shader"]
+
 [dev-dependencies]
 ssx-core = { workspace = true, features = ["dev-master"] }
+ssx-formats = { workspace = true, features = ["test-fixtures"] }
 
 [lints]
 workspace = true

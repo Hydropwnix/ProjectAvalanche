@@ -54,6 +54,13 @@ fn start(h: &ScriptHost, name: &str, src: &str) -> Result<(), String> {
     h.start(package(name, &[("client/main.luau", src)])?)
 }
 
+fn start_viewing(h: &ScriptHost, name: &str, src: &str) -> Result<(), String> {
+    let mut p = package(name, &[("client/main.luau", src)])?;
+    p.api = 2;
+    p.grants.view = true;
+    h.start(p)
+}
+
 fn out(h: &ScriptHost, name: &str) -> Vec<String> {
     h.take_output(name).map(|o| o.lines).unwrap_or_default()
 }
@@ -77,7 +84,7 @@ fn local(position: [f32; 3]) -> RiderView {
         health: 0.5,
         finished: false,
     };
-    RiderView { key: 0, name: "Elise".into(), position, local: Some(state) }
+    RiderView { key: 0, name: "Elise".into(), position, local: Some(state), shown: true }
 }
 
 fn frame(t: u64, position: [f32; 3]) -> GameFrame {
@@ -88,7 +95,7 @@ fn frame(t: u64, position: [f32; 3]) -> GameFrame {
         ground: Some(Arc::new(Flat(5.0))),
         riders: vec![
             local(position),
-            RiderView { key: 7, name: "Griff".into(), position: [3.0, 0.0, 0.0], local: None },
+            RiderView { key: 7, name: "Griff".into(), position: [3.0, 0.0, 0.0], local: None, shown: true },
         ],
         instance: Some(InstanceView {
             mode: "race".into(),
@@ -128,7 +135,7 @@ fn a_frame_names_its_riders_and_raises_the_engine_events_where_the_game_decided_
         RideEvent::Land { air_time: 1.25, bail: false },
         RideEvent::Trick { name: "Tail Grab".into(), points: 750.0 },
     ];
-    f.keys = vec![KeyEvent { key: "f5", down: true }];
+    f.keys = vec![KeyEvent { key: "f5", down: true, released: 0 }];
     let r = h.frame(f).unwrap();
     let lines = out(&h, "hud");
     assert_eq!(lines[0], "riders\t0", "no level before the first frame: no riders");
@@ -140,7 +147,7 @@ fn a_frame_names_its_riders_and_raises_the_engine_events_where_the_game_decided_
     assert!(matches!(&draws[0].1, Draw::Text { text, size, .. } if text == "speed 10" && *size == 24.0));
     assert!(matches!(draws[1].1, Draw::Rect { colour: 0x8000_0000, .. }));
     let mut f = frame(2, [0.0, 10.0, 1.0]);
-    f.keys = vec![KeyEvent { key: "f5", down: false }];
+    f.keys = vec![KeyEvent { key: "f5", down: false, released: 0 }];
     f.typing = true;
     h.frame(f).unwrap();
     assert!(!out(&h, "hud").iter().any(|l| l.starts_with("key")));
@@ -162,7 +169,7 @@ fn the_reads_give_the_frames_state() {
             print(i.mode, i.state, i.clock)
             local st = getStandings()
             print(#st, st[1].name, st[1].place, getRiderState(st[1].rider).name)
-            print(getGroundHeight(10, 20), getContent("ava:marker/gate").source, #listContent("marker"))
+            print(getGroundHeight, getContent("ava:marker/gate").source, #listContent("marker"))
             print(getContent("ssx:texture/none"), preloadContent("ssx:texture/fe/icon"), preloadContent("ssx:music/licensed/145"))
         end)
     "#;
@@ -173,7 +180,7 @@ fn the_reads_give_the_frames_state() {
     assert_eq!(lines[1], "other\tGriff\tnil\t3");
     assert_eq!(lines[2], "race\trunning\t1500");
     assert_eq!(lines[3], "1\tGriff\t1\tGriff");
-    assert_eq!(lines[4], "5\tava\t2");
+    assert_eq!(lines[4], "nil\tava\t2", "the ground anywhere is the view class's");
     assert_eq!(lines[5], "nil\ttrue\tfalse");
     let r = h.frame(frame(2, [1.0, 10.0, 3.0])).unwrap();
     assert_eq!(r.orders.preload, [id("ssx:texture/fe/icon")]);
@@ -193,7 +200,7 @@ fn markers_count_against_the_package_and_the_level_and_go_with_the_level() {
             print(n, err)
         end)
     "#;
-    start(&h, "course", src).unwrap();
+    start_viewing(&h, "course", src).unwrap();
     let (ok, e) = (h.execute_command(ssx_script::host::CommandOrigin::Console, "place"), out(&h, "course"));
     assert!(ok.is_ok());
     assert!(e[0].contains("no level is up"), "{e:?}");
@@ -229,7 +236,7 @@ fn a_marker_is_hit_along_the_riders_segment_with_its_sound() {
             print("hit", source == gate, rider == getLocalRider(), forward)
         end)
     "#;
-    start(&h, "gates", src).unwrap();
+    start_viewing(&h, "gates", src).unwrap();
     h.frame(frame(1, [0.0, 1.0, -20.0])).unwrap();
     h.frame(frame(2, [0.0, 1.0, -5.0])).unwrap();
     assert!(out(&h, "gates").is_empty(), "not reached yet");
@@ -252,7 +259,7 @@ fn the_levels_own_markers_are_hit_and_no_scripts_to_change() {
             print(pcall(destroyElement, source), pcall(setMarkerPosition, source, { x = 1, y = 1, z = 1 }))
         end)
     "#;
-    start(&h, "mode", src).unwrap();
+    start_viewing(&h, "mode", src).unwrap();
     let gate = LevelMarker {
         node: "checkpoint gate".into(),
         id: id("ava:marker/gate"),
@@ -319,9 +326,9 @@ fn draws_are_taken_only_in_render_and_bounded_per_frame() {
 fn only_keys_the_game_never_reads_can_be_bound_and_binds_are_capped() {
     let h = host();
     let src = r#"
-        print(pcall(bindKey, "a", "down", print))
+        print(pcall(bindKey, "home", "down", print))
         print(pcall(bindKey, "f9", "down", print))
-        print(pcall(bindKey, "space", "down", print))
+        print(pcall(bindKey, "esc", "down", print))
         bindKey("f5", "down", function(k, s) print("bind", k, s) end)
         -- each handler a closure of its own (Luau gives one function without upvalues the same object every time,
         -- and binding one function twice is no new bind)
@@ -339,11 +346,44 @@ fn only_keys_the_game_never_reads_can_be_bound_and_binds_are_capped() {
     assert_eq!(lines[3], "again\ttrue\tfalse", "one function bound twice binds once");
     assert!(lines[4].starts_with("binds\t64\t") && lines[4].contains("at most 64"), "{lines:?}");
     let mut f = frame(1, [0.0, 0.0, 0.0]);
-    f.keys = vec![KeyEvent { key: "f5", down: true }, KeyEvent { key: "f5", down: false }];
+    f.keys = vec![KeyEvent { key: "f5", down: true, released: 0 }, KeyEvent { key: "f5", down: false, released: 0 }];
     h.frame(f).unwrap();
     assert_eq!(out(&h, "keys"), ["bind\tf5\tdown", "f5\tdown"], "both binds of f5 down, in their order");
     h.stop("keys", "test");
     assert_eq!(h.holdings("keys").0.binds, 0);
+}
+
+#[test]
+fn the_keys_the_ride_reads_are_refused_with_their_reason_and_never_heard() {
+    let h = host();
+    let src = r#"
+        print(pcall(bindKey, "num_8", "down", print))
+        print(pcall(unbindKey, "num_5"))
+        addEventHandler("onClientKey", root, function(k, down) print("key", k, down) end)
+    "#;
+    start(&h, "numpad", src).unwrap();
+    let lines = out(&h, "numpad");
+    assert!(
+        lines[0].starts_with("false")
+            && lines[0].contains(
+                "bad argument #1 to 'bindKey' (\"num_8\" is not a key scripts may bind: the game reads Numpad 8 as \
+                 the right stick (up) in a ride)"
+            ),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].starts_with("false")
+            && lines[1].contains(
+                "bad argument #1 to 'unbindKey' (\"num_5\" is not a key scripts may bind: the game reads Numpad 5 \
+                 as the right stick's click in a ride)"
+            ),
+        "{lines:?}"
+    );
+    let mut f = frame(1, [0.0, 0.0, 0.0]);
+    f.keys =
+        vec![KeyEvent { key: "num_8", down: true, released: 0 }, KeyEvent { key: "num_7", down: true, released: 0 }];
+    h.frame(f).unwrap();
+    assert_eq!(out(&h, "numpad"), ["key\tnum_7\ttrue"]);
 }
 
 #[test]
@@ -444,7 +484,7 @@ fn hud_messages_camera_fade_sound_and_music_are_orders() {
     let o = r.orders;
     assert_eq!(o.hud.len(), 1);
     assert_eq!(o.hud[0].text, "<b>go</b>", "the text as the script gave it: the game shows it as plain text");
-    assert_eq!(o.camera, Some(ssx_script::host::game::CameraOrder::Rider(7)));
+    assert_eq!(o.camera, Some(ssx_script::host::game::CameraOrder::Rider { key: 7, view: false }));
     assert!(o.fade.as_ref().is_some_and(|f| !f.fade_in && f.colour == 0xFFFF_FFFF));
     assert_eq!(o.sounds[0].position, Some([1.0, 2.0, 3.0]));
     assert_eq!(o.music.map(|m| m.1), Some(id("ssx:music/licensed/145")));
@@ -492,4 +532,50 @@ fn an_endless_render_and_a_memory_bomb_stop_and_the_canary_goes_on() {
     assert!(h.take_last_output().is_empty());
     let r = h.frame(frame(frames + 1, [0.0, 0.0, 0.0])).unwrap();
     assert_eq!(r.orders.draws.map(|d| d.len()), Some(1), "the canary draws on");
+}
+
+#[test]
+fn the_view_class_holds_the_ground_own_markers_and_the_riders_the_game_hides() {
+    let src = r#"
+        addEventHandler("onClientRender", root, function()
+            print(type(getGroundHeight), type(createMarker), type(setMarkerPosition), type(getMarkerPosition))
+            for _, r in getRiders() do
+                local s = getRiderState(r)
+                print(s and s.name or "nil", s and s.isLocal)
+            end
+            for _, r in getRiders() do
+                local s = getRiderState(r)
+                if not (s and s.isLocal) then print("camera", setCameraTarget(r)) end
+            end
+        end)
+    "#;
+    let hidden = |t| {
+        let mut f = frame(t, [0.0, 0.0, 0.0]);
+        f.riders[1].shown = false;
+        f
+    };
+    let h = host();
+    start(&h, "one", src).unwrap();
+    let mut p = package("two", &[("client/main.luau", src)]).unwrap();
+    p.api = 2;
+    h.start(p).unwrap();
+    let r = h.frame(hidden(1)).unwrap();
+    for name in ["one", "two"] {
+        let lines = out(&h, name);
+        assert_eq!(lines[0], "nil\tnil\tnil\tfunction", "{name}: {lines:?}");
+        assert_eq!(lines[1..], ["Elise\ttrue", "nil\tnil", "camera\tfalse"], "{name}");
+    }
+    assert_eq!(r.orders.camera, None, "a refused target leaves the camera as it was");
+    let r = h.frame(frame(2, [0.0, 0.0, 0.0])).unwrap();
+    for name in ["one", "two"] {
+        assert_eq!(out(&h, name)[1..], ["Elise\ttrue", "Griff\tfalse", "camera\ttrue"], "{name}");
+    }
+    assert_eq!(r.orders.camera, Some(ssx_script::host::game::CameraOrder::Rider { key: 7, view: false }));
+    let h = host();
+    start_viewing(&h, "view", src).unwrap();
+    let r = h.frame(hidden(1)).unwrap();
+    let lines = out(&h, "view");
+    assert_eq!(lines[0], "function\tfunction\tfunction\tfunction");
+    assert_eq!(lines[1..], ["Elise\ttrue", "Griff\tfalse", "camera\ttrue"]);
+    assert_eq!(r.orders.camera, Some(ssx_script::host::game::CameraOrder::Rider { key: 7, view: true }));
 }

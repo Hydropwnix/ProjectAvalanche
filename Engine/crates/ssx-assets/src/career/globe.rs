@@ -9,7 +9,7 @@ use ssx_formats::attrib::{Value, fnv1};
 
 use super::data::{CLASS_PEAK, CLASS_RANGE, CLASS_UI_DROP, Vaults};
 use crate::track_lighting::{LightingPreset, RECOVERED_FIELD_NAMES};
-use crate::vault_db::{Db, Material, refs, single, with_track_db};
+use crate::vault_db::{Db, Material, refs, single, single_text, with_attribdb, with_track_db};
 
 pub const CLASS_GLOBE: u32 = fnv1(b"globe");
 const CLASS_LIGHTING: u32 = fnv1(b"ge_globallightingparams");
@@ -18,6 +18,8 @@ const CLASS_GAMEOBJECT: u32 = fnv1(b"ge_scene_gameobject");
 const CLASS_MODEL: u32 = fnv1(b"ge_scene_model");
 const CLASS_GEOMETRY: u32 = fnv1(b"ge_geometry");
 const CLASS_MATERIAL: u32 = fnv1(b"ge_material");
+const CLASS_SNOWBOARD: u32 = fnv1(b"ge_snowboard");
+const FIELD_SNOWBOARD_NAME: u32 = 0x9490_3C54;
 pub const EARTH: u32 = 0xDF61_7463;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -101,6 +103,7 @@ pub struct GlobeData {
     pub globe_particles: Vec<ParticleFx>,
     pub midground_particles: BTreeMap<u32, Vec<ParticleFx>>,
     pub ui_drop_order: Vec<u32>,
+    pub snowboards: Vec<(u32, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,6 +117,13 @@ fn v3(v: Option<Vec<f32>>) -> [f32; 3] {
     [0, 1, 2].map(|i| v.get(i).copied().unwrap_or(0.0))
 }
 
+impl Globe {
+    pub fn scene_shot(&self, index: usize, hd: bool) -> Option<Shot> {
+        let shot = *self.shots.get(index)?;
+        Some(if hd { shot } else { Shot { target: add(shot.target, self.up), ..shot } })
+    }
+}
+
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -124,6 +134,10 @@ fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 const DEG: f32 = 0.017_453_29;
 
+fn range_node(globe_reference: u32) -> bool {
+    globe_reference != 0
+}
+
 impl GlobeData {
     pub fn load(big_root: &Path) -> Result<Self> {
         let v = Vaults::load(big_root)?;
@@ -131,7 +145,7 @@ impl GlobeData {
         let up = v3(g.vector(0x4571_CCE8));
         let shot = |a: u32, b: u32, fov: u32| {
             let (a, b) = (v3(g.vector(a)), v3(g.vector(b)));
-            Shot { offset: sub(b, a), look: [0.0; 3], target: add(a, up), fov: g.float(fov).unwrap_or(0.0) * DEG }
+            Shot { offset: sub(b, a), look: [0.0; 3], target: a, fov: g.float(fov).unwrap_or(0.0) * DEG }
         };
         let globe = Globe {
             radius: g.float(0x2B8B_D88D).unwrap_or(0.0),
@@ -153,8 +167,7 @@ impl GlobeData {
         let mut ranges = Vec::new();
         for key in v.keys_of(CLASS_RANGE) {
             let r = v.rec(CLASS_RANGE, key)?;
-            // TODO(guess): the scene's range nodes come from a "ranges" node list (0x8249C918 → 0x8249C168) whose data is not traced; the port takes the Earth's `range` collections with index 0x2AACC36E set (1…9); settle: the source of 0x8249C168's "ranges" node.
-            if r.reference(0x4963_5FFF) != EARTH || r.int(0x2AAC_C36E).unwrap_or(0) == 0 {
+            if !range_node(r.reference(0x4963_5FFF)) {
                 continue;
             }
             let ll = r.vector(0x5A70_806E).unwrap_or_default();
@@ -224,8 +237,19 @@ impl GlobeData {
                 custom_status: r.int(0xB29D_587A).unwrap_or(0),
                 event_type: r.int(0x146B_5937).unwrap_or(-1),
                 position,
-                title: ge.as_ref().and_then(|g| g.text(0x1A32_9A87)).unwrap_or_default(),
-                selectable: ge.as_ref().and_then(|g| g.int(fnv1(b"Selectable"))) == Some(1),
+                title: match v.titles.get(&key) {
+                    Some(t) => t.clone(),
+                    None => ge.as_ref().and_then(|g| g.text(0x1A32_9A87)).unwrap_or_default(),
+                },
+                selectable: match &ge {
+                    Some(g) => g.int(fnv1(b"Selectable")) == Some(1),
+                    // PORT(choice): an added event ridden on a package's map has no ge_drop record (its reference
+                    // is the map's key) whose Selectable byte (+0x34, read through 0x82365400 by 0x82EAC438 for the
+                    // globe's drop nodes, 0x8249FE00, and the drop list, 0x82551DF0) the game reads; it is
+                    // selectable, as all 205 of the disc's ge_drops are (Selectable 1 on each). The console's events
+                    // are all ridden on a ge_drop.
+                    None => v.map_events.contains(&key),
+                },
             });
         }
         let capacity = schema_class(big_root, CLASS_UI_DROP)?.map_or(0, |c| c.unk_collection_capacity);
@@ -244,7 +268,8 @@ impl GlobeData {
         let objects: Vec<(Option<u32>, u32)> = std::iter::once((None, self.globe.object))
             .chain(self.ranges.iter().map(|r| (Some(r.key), r.midground)))
             .collect();
-        let (meshes, lighting) = with_track_db(big_root, "alps0101", |db| {
+        let board_capacity = schema_class(big_root, CLASS_SNOWBOARD)?.map_or(0, |c| c.unk_collection_capacity);
+        let (meshes, lighting, snowboards) = with_attribdb(big_root, |db| {
             let mut meshes = Vec::new();
             for (range, object) in &objects {
                 if *object != 0 {
@@ -259,8 +284,15 @@ impl GlobeData {
                     e.insert(preset(db, key)?);
                 }
             }
-            Ok((meshes, lighting))
+            let keys: Vec<u32> = db.collections_of_all(CLASS_SNOWBOARD).into_iter().map(|(k, _)| k).collect();
+            let mut snowboards = Vec::with_capacity(keys.len());
+            for key in focus::class_order(&keys, board_capacity) {
+                let name = db.field(CLASS_SNOWBOARD, key, FIELD_SNOWBOARD_NAME)?.and_then(|f| single_text(&f.data));
+                snowboards.push((key, name.unwrap_or_default()));
+            }
+            Ok((meshes, lighting, snowboards))
         })?;
+        self.snowboards = snowboards;
         let content = crate::content::GameContent::of(big_root);
         let lighting = lighting.into_iter().map(|(k, p)| (k, content.route_lighting(k, p))).collect();
         for (range, m, p) in meshes {
@@ -288,7 +320,7 @@ impl GlobeData {
     }
 }
 
-fn schema_class(big_root: &Path, class: u32) -> Result<Option<ssx_formats::attrib::schema::Class>> {
+pub(crate) fn schema_class(big_root: &Path, class: u32) -> Result<Option<ssx_formats::attrib::schema::Class>> {
     let dir = big_root.join("bootcache/data/xenon/attribdb");
     let read = |n: &str| std::fs::read(dir.join(n)).with_context(|| format!("reading {n}"));
     let (vlt, bin) = (read("attribdb_schema.vlt")?, read("attribdb_schema.bin")?);
@@ -300,7 +332,7 @@ fn postfx_name(v: &Vaults, key: u32) -> String {
     if key == 0 { String::new() } else { v.name("postfx", key) }
 }
 
-fn object_meshes(db: &Db<'_>, object: u32) -> Result<Vec<ObjectMesh>> {
+fn object_meshes(db: &Db, object: u32) -> Result<Vec<ObjectMesh>> {
     let mut out = Vec::new();
     let Some(models) = db.field(CLASS_GAMEOBJECT, object, 0xB43A_3598)? else { return Ok(out) };
     let Some(model) = refs(&models.data).into_iter().find(|r| r.class == CLASS_MODEL && r.collection != 0) else {
@@ -326,7 +358,7 @@ fn object_meshes(db: &Db<'_>, object: u32) -> Result<Vec<ObjectMesh>> {
     Ok(out)
 }
 
-fn object_particles(db: &Db<'_>, big_root: &Path, object: u32) -> Result<Vec<ParticleFx>> {
+fn object_particles(db: &Db, big_root: &Path, object: u32) -> Result<Vec<ParticleFx>> {
     let mut out = Vec::new();
     let Some(models) = db.field(CLASS_GAMEOBJECT, object, 0xB43A_3598)? else { return Ok(out) };
     let Some(model) = refs(&models.data).into_iter().find(|r| r.class == CLASS_MODEL && r.collection != 0) else {
@@ -335,8 +367,8 @@ fn object_particles(db: &Db<'_>, big_root: &Path, object: u32) -> Result<Vec<Par
     let Some(list) = db.field(CLASS_MODEL, model.collection, fnv1(b"ParticleNodes"))? else { return Ok(out) };
     for r in refs(&list.data).into_iter().filter(|r| r.collection != 0) {
         let node = crate::particles::particle_node(db, r.collection)?;
-        let Some(vfx) = node.lynx.as_ref() else { continue };
-        let (sys, _) = crate::particles::load_node_files(big_root, &node)?;
+        let Some((sys, _)) = crate::particles::load_node_files_optional(big_root, &node)? else { continue };
+        let vfx = node.lynx.as_ref().expect("a loaded node has its effect");
         let effect = sys.effect(&vfx.definition).cloned().with_context(|| format!("no effect {}", vfx.definition))?;
         out.push(ParticleFx { node, effect });
     }
@@ -352,18 +384,16 @@ pub fn lighting_presets(big_root: &Path, track: &str) -> Result<std::collections
 fn disc_lighting_presets(big_root: &Path, track: &str) -> Result<std::collections::BTreeMap<u32, LightingPreset>> {
     with_track_db(big_root, track, |db| {
         let mut out = std::collections::BTreeMap::new();
-        for vault in 0..2 {
-            for (key, _) in db.collections_of(vault, CLASS_LIGHTING).collect::<Vec<_>>() {
-                if let std::collections::btree_map::Entry::Vacant(e) = out.entry(key) {
-                    e.insert(preset(db, key)?);
-                }
+        for (key, _) in db.collections_of_all(CLASS_LIGHTING) {
+            if let std::collections::btree_map::Entry::Vacant(e) = out.entry(key) {
+                e.insert(preset(db, key)?);
             }
         }
         Ok(out)
     })
 }
 
-fn preset(db: &Db<'_>, key: u32) -> Result<LightingPreset> {
+fn preset(db: &Db, key: u32) -> Result<LightingPreset> {
     let mut p = LightingPreset { name: db.collection_name(key), ..Default::default() };
     for f in db.fields(CLASS_LIGHTING, key)? {
         let name = match RECOVERED_FIELD_NAMES.iter().find(|(k, _)| *k == f.key) {
@@ -386,4 +416,15 @@ fn preset(db: &Db<'_>, key: u32) -> Result<LightingPreset> {
         }
     }
     Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_range_is_a_node_when_its_globe_reference_is_set() {
+        assert!(range_node(EARTH), "a range on the Earth, whatever its online index");
+        assert!(!range_node(0), "`default`: no globe, no node");
+    }
 }

@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
+use ssx_files::newer::Syntax;
 use ssx_net_proto::name::server_name;
 
 use super::address::ServerAddress;
 use super::files::{move_aside, write_whole};
 
 pub const SERVERS_FILE: &str = "servers.json";
-// TODO(guess): 256 KiB, 100 favourites, 30 recent (MTA keeps its recent list short and its favourites unbounded; a
-// favourite here is about 90 bytes); settle: the lists players keep once servers are public (phase 5).
+// PORT(choice): 256 KiB, 100 favourites, 30 recent (MTA keeps its recent list short and its favourites unbounded; a
+// favourite here is about 90 bytes); tuning: the lists players keep once servers are public (phase 5); the original has
+// no server browser.
 pub const MAX_FILE: u64 = 256 * 1024;
 pub const MAX_FAVOURITES: usize = 100;
 pub const MAX_RECENT: usize = 30;
@@ -103,6 +105,7 @@ impl ServersFile {
         if text.len() as u64 > MAX_FILE {
             return Err(format!("more than {MAX_FILE} bytes"));
         }
+        Syntax::Json.check(text, i64::from(FORMAT)).map_err(|newer| newer.to_string())?;
         let raw: RawFile = serde_json::from_slice(text).map_err(|e| e.to_string())?;
         if raw.format != FORMAT {
             return Err(format!("format {}, this game reads {FORMAT}", raw.format));
@@ -135,6 +138,11 @@ impl ServersFile {
             },
             Err(e) => e,
         };
+        let newer = Syntax::Json.check_file(&path, i64::from(FORMAT)).is_err();
+        if newer {
+            let problem = format!("{}: {failed}; the lists start empty and are not saved", path.display());
+            return Loaded { file: Self::default_file(), problem: Some(problem) };
+        }
         let problem = match move_aside(&path) {
             Ok(aside) => format!(
                 "{} could not be read ({failed}); it was kept as {} and the lists start empty",
@@ -156,6 +164,8 @@ impl ServersFile {
 
     pub fn save(&self, app_dir: &Path) -> Result<Option<String>, String> {
         let path = Self::path(app_dir);
+        let newer = Syntax::Json.check_file(&path, i64::from(FORMAT));
+        newer.map_err(|newer| format!("{}: {newer}; not saved", path.display()))?;
         let mut note = None;
         let current = Self::read(&path).and_then(|b| b.map(|b| Self::parse(&b).map(|_| ())).transpose());
         if let Err(e) = current {

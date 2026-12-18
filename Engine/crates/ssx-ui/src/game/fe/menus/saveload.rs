@@ -11,10 +11,25 @@ pub const MESSAGE: u16 = 0x1BF;
 pub const TYPE: u16 = 0x1C2;
 pub const GAME_TITLE: &str = "GameTitle";
 pub const PROFILE_GROUP_NAME: &str = "TXT_PROF_SAVEGROUP_NAME";
+pub const GHOSTS_DISPLAY_NAME: &str = "TXT_SSXV_COMMONFILE_DISPLAY";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadError {
     Corrupt,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GhostsRead {
+    #[default]
+    Loaded,
+    Missing,
+    Corrupt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GhostsLoad {
+    SignIn,
+    Slot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +37,9 @@ pub enum Request {
     Load,
     SaveNew,
     NoSaving,
+    LoadGhosts(GhostsLoad),
+    NewGhosts,
+    NoOwnGhost,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +55,9 @@ pub struct SaveLoad {
     pub load_error: Option<LoadError>,
     pub dialog: Option<u32>,
     pub signing_in: Option<i32>,
+    pub no_file: bool,
+    pub ghosts: GhostsRead,
+    pub ghosts_load: Option<GhostsLoad>,
     pub requests: Vec<Request>,
 }
 
@@ -81,6 +102,37 @@ pub fn corrupt_saving(loc: &mut Localization) -> Dialog {
     }
 }
 
+// PORT(choice): the file's name is the group's key's text in the language of now; the console shows the display name
+// its content package was created with.
+pub fn save_failed(loc: &mut Localization, group: crate::game::fe::savemgr::Group) -> Dialog {
+    let name = loc.text(match group {
+        crate::game::fe::savemgr::Group::Profile => PROFILE_GROUP_NAME,
+        crate::game::fe::savemgr::Group::Ghosts => GHOSTS_DISPLAY_NAME,
+    });
+    Dialog {
+        id: 0x29,
+        body: format(loc, "SL_SAVE_FAILED", &[&name], false),
+        buttons: vec![
+            format(loc, "SL_RETRY", &[], true),
+            format(loc, "SL_CANCEL", &[], true),
+            format(loc, "SL_ContinueWithoutSaving", &[], true),
+        ],
+        default_button: 0,
+    }
+}
+
+// PORT(choice): the file's name is the key's text in the language of now; the console shows the display name its
+// content package was created with.
+pub fn corrupt_ghosts(loc: &mut Localization) -> Dialog {
+    let file = loc.text(GHOSTS_DISPLAY_NAME);
+    Dialog {
+        id: 0xB,
+        body: format(loc, "SSXV_FILE_CORRUPT_RECREATE", &[&file], false),
+        buttons: vec![format(loc, "SL_RETRY", &[], true), format(loc, "SL_CANCEL", &[], true)],
+        default_button: 0,
+    }
+}
+
 pub fn show(fe: &mut FrontEnd, env: &mut FeEnv, d: Dialog) {
     env.values.set_str(MESSAGE, d.body);
     env.values.set_int(DEFAULT_BUTTON, d.default_button);
@@ -116,7 +168,11 @@ pub fn lead_profile_load(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) -> boo
 
 fn after_notice(fe: &mut FrontEnd, env: &mut FeEnv) {
     match fe.saveload.load_error {
-        None => flow_ended(fe, env),
+        None if std::mem::take(&mut fe.saveload.no_file) => {
+            fe.note("SaveLoad: no profile file (the find fails, 0x17 → 0x11): a new one saved");
+            fe.savemgr.lead_save();
+        }
+        None => flow_ended(fe, env, true),
         Some(LoadError::Corrupt) => {
             let d = corrupt_saving(env.loc);
             show(fe, env, d);
@@ -129,16 +185,26 @@ pub fn answer(fe: &mut FrontEnd, env: &mut FeEnv, index: i32) {
     fe.note(format!("SaveLoad dialog {id:#x}: answer {index} (message 0x10AD1002)"));
     match (id, index) {
         (0xC, _) => after_notice(fe, env),
+        (0x29, i) => fe.savemgr.answer(i),
         (0x23, 0) => fe.saveload.requests.push(Request::Load),
         (0x23, 1) => {
             fe.saveload.requests.push(Request::SaveNew);
-            flow_ended(fe, env);
+            fe.savemgr.lead_save();
         }
         (0x23, 2) => {
+            fe.savemgr.no_saving = true;
             fe.saveload.requests.push(Request::NoSaving);
-            flow_ended(fe, env);
+            flow_ended(fe, env, false);
         }
-        _ => flow_ended(fe, env),
+        (0xB, 0) => {
+            let load = fe.saveload.ghosts_load.take().unwrap_or(GhostsLoad::SignIn);
+            fe.saveload.requests.push(Request::LoadGhosts(load));
+        }
+        (0xB, _) => match fe.saveload.ghosts_load.take() {
+            Some(GhostsLoad::Slot) => fe.saveload.requests.push(Request::NoOwnGhost),
+            _ => sign_in_ghosts_failed(fe),
+        },
+        _ => flow_ended(fe, env, false),
     }
 }
 
@@ -147,7 +213,7 @@ pub fn loaded(fe: &mut FrontEnd, env: &mut FeEnv, error: Option<LoadError>) {
     match error {
         None => {
             crate::game::fe::flow::profile_into_sign_in(fe, env);
-            flow_ended(fe, env);
+            flow_ended(fe, env, true);
         }
         Some(LoadError::Corrupt) => {
             let d = corrupt_saving(env.loc);
@@ -156,12 +222,63 @@ pub fn loaded(fe: &mut FrontEnd, env: &mut FeEnv, error: Option<LoadError>) {
     }
 }
 
-fn flow_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
+pub fn lead_saved(fe: &mut FrontEnd, env: &mut FeEnv, ok: bool) {
+    fe.note(format!("SaveLoad: the load flow's save ended ({})", if ok { "written" } else { "failed" }));
+    flow_ended(fe, env, ok);
+}
+
+fn flow_ended(fe: &mut FrontEnd, env: &mut FeEnv, ok: bool) {
     save_icon(fe, env, false);
     fe.saveload.load_error = None;
-    if let Some(device) = fe.saveload.signing_in.take() {
-        crate::game::fe::flow::profile_job_done(fe, env, device);
+    if fe.saveload.signing_in.is_none() {
+        return;
     }
+    if ok {
+        sign_in_ghosts_load(fe, env);
+    } else {
+        sign_in_job_done(fe);
+    }
+}
+
+fn sign_in_ghosts_load(fe: &mut FrontEnd, env: &mut FeEnv) {
+    match fe.saveload.ghosts {
+        GhostsRead::Loaded => sign_in_job_done(fe),
+        GhostsRead::Missing => sign_in_ghosts_failed(fe),
+        GhostsRead::Corrupt => {
+            fe.saveload.ghosts_load = Some(GhostsLoad::SignIn);
+            let d = corrupt_ghosts(env.loc);
+            show(fe, env, d);
+        }
+    }
+}
+
+fn sign_in_ghosts_failed(fe: &mut FrontEnd) {
+    fe.note("the sign-in's ghosts load failed (0x825081E8): message 0xDDA6AD47, the ghosts group saved");
+    fe.messages.push(crate::game::fe::FeMessage::BootFlowLoaded);
+    fe.saveload.requests.push(Request::NewGhosts);
+    fe.savemgr.request(crate::game::fe::savemgr::SaveEnd::LeadGhosts);
+}
+
+pub fn lead_ghosts_saved(fe: &mut FrontEnd) {
+    sign_in_job_done(fe);
+}
+
+fn sign_in_job_done(fe: &mut FrontEnd) {
+    if let Some(device) = fe.saveload.signing_in.take() {
+        fe.savemgr.sign_in_lead_done(device);
+    }
+}
+
+pub fn ghosts_loaded(fe: &mut FrontEnd, env: &mut FeEnv, read: GhostsRead) {
+    fe.saveload.ghosts = read;
+    fe.saveload.ghosts_load = None;
+    sign_in_ghosts_load(fe, env);
+}
+
+pub fn own_ghost_damaged(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.saveload.ghosts_load = Some(GhostsLoad::Slot);
+    let d = corrupt_ghosts(env.loc);
+    show(fe, env, d);
 }
 
 #[cfg(test)]
@@ -177,6 +294,16 @@ mod tests {
         assert_eq!(fill("%1d!", &args), "SSX!");
         assert_eq!(fill("%1s%2s %2s", &args), "SSX%2s Profile");
         assert_eq!(fill("%1s", &["%2s".to_string(), "x".to_string()]), "%2s");
+    }
+
+    #[test]
+    fn the_damaged_ghosts_dialog_names_the_file() {
+        let mut loc = crate::game::loc::Localization::empty(crate::game::loc::Language::English);
+        let d = super::corrupt_ghosts(&mut loc);
+        assert_eq!((d.id, d.default_button), (0xB, 0));
+        assert_eq!(d.buttons, vec![loc.text("SL_RETRY"), loc.text("SL_CANCEL")]);
+        let file = loc.text(super::GHOSTS_DISPLAY_NAME);
+        assert_eq!(d.body, super::fill(&loc.text("SSXV_FILE_CORRUPT_RECREATE"), &[file]));
     }
 
     #[test]

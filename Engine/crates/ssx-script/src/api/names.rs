@@ -4,7 +4,7 @@ pub const MAX_NAME: usize = 128;
 
 pub fn max_len(kind: NameKind) -> usize {
     match kind {
-        NameKind::ContentId => ssx_content::id::MAX_ID_LEN,
+        NameKind::ContentId | NameKind::Sound => ssx_content::id::MAX_ID_LEN,
         _ => MAX_NAME,
     }
 }
@@ -99,5 +99,10 @@ pub fn check(kind: NameKind, s: &str) -> Result<(), String> {
         NameKind::Setting => plain(s, 128, b"_.-", "a setting name"),
         NameKind::Package => crate::host::package::check_name(s),
         NameKind::ContentId => s.parse::<ssx_content::ContentId>().map(|_| ()).map_err(|e| e.to_string()),
+        NameKind::Sound if crate::host::game::state::MENU_SOUNDS.iter().any(|(n, _)| *n == s) => Ok(()),
+        NameKind::Sound => s
+            .parse::<ssx_content::ContentId>()
+            .map(|_| ())
+            .map_err(|e| format!("a sound's content id or move, select, back: {e}")),
     }
 }

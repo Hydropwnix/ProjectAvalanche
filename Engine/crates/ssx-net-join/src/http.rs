@@ -7,16 +7,16 @@ use ssx_net_proto::join::{CHALLENGE_SIZE, JoinAnswer, JoinRequest, MAX_ANSWER_BO
 use ssx_net_proto::join::{HeldAsk, MAX_ASK_AFTER_MS, MAX_HOLD};
 use ssx_net_proto::keys::{ReplySecret, ServerKey};
 use ssx_net_proto::name::player_name;
-use ssx_net_proto::{API_LEVEL, BUILD_ID, NameError, PROTOCOL_VERSION};
+use ssx_net_proto::{API_LEVEL, NameError, PROTOCOL_VERSION, build_id};
 use thiserror::Error;
 use ureq::Agent;
 use zeroize::Zeroizing;
 
 use crate::identity::PlayerIdentity;
-use crate::known::{KnownError, KnownServers, Trust};
+use crate::known::{KnownError, KnownServers, PinWrite, Trust};
 
-// TODO(guess): 10 s per request, 5 s to connect; settle: the join over real links from the server browser's
-// connecting popup (phases F2 and 5).
+// PORT(choice): 10 s per request, 5 s to connect; tuning: the join over real links from the server browser's connecting
+// popup (phases F2 and 5); the original has no real-time multiplayer.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HEADERS: usize = 8 * 1024;
@@ -24,6 +24,22 @@ const MAX_ERROR_TEXT: u64 = 512;
 const HELD_FOLLOWED: Duration =
     Duration::from_millis(MAX_HOLD.as_millis() as u64 + MAX_ASK_AFTER_MS as u64 + REQUEST_TIMEOUT.as_millis() as u64);
 const PAUSE_STEP: Duration = Duration::from_millis(50);
+
+fn refusal_hint(r: &Refusal) -> String {
+    match r.code {
+        ssx_net_proto::join::RefusalCode::Protocol => {
+            format!(
+                " (another version than the server's: {}, or the server's host updates it)",
+                ssx_core::install::update_hint()
+            )
+        }
+        _ => String::new(),
+    }
+}
+
+fn version_hint(server: u32) -> String {
+    ssx_core::install::protocol_hint(server, PROTOCOL_VERSION)
+}
 
 #[derive(Debug, Error)]
 pub enum JoinFailure {
@@ -36,7 +52,7 @@ pub enum JoinFailure {
     #[error("the server sent what the protocol does not allow: {0}")]
     Malformed(String),
 
-    #[error("the server speaks protocol {server}, this game {PROTOCOL_VERSION}")]
+    #[error("the server speaks protocol {server}, this game {PROTOCOL_VERSION}: {}", version_hint(*server))]
     Version { server: u32 },
 
     #[error("{0}")]
@@ -45,8 +61,11 @@ pub enum JoinFailure {
     #[error("your name: {0}")]
     Name(#[from] NameError),
 
-    #[error("the server refused the join ({:?}): {}", .0.code, .0.text)]
+    #[error("the server refused the join ({:?}): {}{}", .0.code, .0.text, refusal_hint(.0))]
     Refused(Refusal),
+
+    #[error("{}", .0.text())]
+    TitleUpdate(ssx_net_proto::TitleUpdateMismatch),
 
     #[error("the join was cancelled")]
     Cancelled,
@@ -64,6 +83,16 @@ pub struct JoinParams<'a> {
     pub password: &'a [u8],
     pub cancel: Option<&'a AtomicBool>,
     pub content: ssx_net_proto::join::JoinContent,
+}
+
+impl JoinFailure {
+    pub fn title_update(&self) -> Option<ssx_net_proto::TitleUpdateMismatch> {
+        match self {
+            Self::TitleUpdate(m) => Some(*m),
+            Self::Refused(r) => r.title_update.as_deref().copied(),
+            _ => None,
+        }
+    }
 }
 
 impl JoinParams<'_> {
@@ -89,7 +118,7 @@ fn agent() -> Agent {
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(BUILD_ID)
+        .user_agent(build_id())
         .build()
         .into()
 }
@@ -134,7 +163,15 @@ pub fn join(
     known: &mut KnownServers,
     params: &JoinParams,
 ) -> Result<Granted, JoinFailure> {
-    run(server, identity, Pin::Known(known), params, &|_| {})
+    written(run(server, identity, Pin::Known(known), params, &|_| {}))
+}
+
+fn written(result: Result<(Granted, Option<PinWrite>), JoinFailure>) -> Result<Granted, JoinFailure> {
+    let (granted, pin) = result?;
+    if let Some(pin) = pin {
+        pin.write()?;
+    }
+    Ok(granted)
 }
 
 pub fn join_showing(
@@ -144,6 +181,16 @@ pub fn join_showing(
     params: &JoinParams,
     on_held: &dyn Fn(&str),
 ) -> Result<Granted, JoinFailure> {
+    written(run(server, identity, Pin::Known(known), params, on_held))
+}
+
+pub fn join_showing_then_pin(
+    server: SocketAddr,
+    identity: &PlayerIdentity,
+    known: &mut KnownServers,
+    params: &JoinParams,
+    on_held: &dyn Fn(&str),
+) -> Result<(Granted, Option<PinWrite>), JoinFailure> {
     run(server, identity, Pin::Known(known), params, on_held)
 }
 
@@ -153,7 +200,7 @@ pub fn join_listed(
     listed: &ServerKey,
     params: &JoinParams,
 ) -> Result<Granted, JoinFailure> {
-    run(server, identity, Pin::Listed(listed), params, &|_| {})
+    written(run(server, identity, Pin::Listed(listed), params, &|_| {}))
 }
 
 pub fn join_listed_showing(
@@ -163,7 +210,7 @@ pub fn join_listed_showing(
     params: &JoinParams,
     on_held: &dyn Fn(&str),
 ) -> Result<Granted, JoinFailure> {
-    run(server, identity, Pin::Listed(listed), params, on_held)
+    written(run(server, identity, Pin::Listed(listed), params, on_held))
 }
 
 enum Pin<'a> {
@@ -177,7 +224,7 @@ fn run(
     mut pin: Pin,
     params: &JoinParams,
     on_held: &dyn Fn(&str),
-) -> Result<Granted, JoinFailure> {
+) -> Result<(Granted, Option<PinWrite>), JoinFailure> {
     let name = player_name(params.name)?;
     let agent = agent();
     params.go_on()?;
@@ -194,6 +241,9 @@ fn run(
             return Err(JoinFailure::NotListedKey { server, listed: listed.to_hex(), offered: key.to_hex() });
         }
     };
+    if let Some(m) = ssx_net_proto::TitleUpdateMismatch::of(info.title_update, params.content.title_update) {
+        return Err(JoinFailure::TitleUpdate(m));
+    }
     params.go_on()?;
     let challenge = body(server, agent.get(&format!("http://{server}/challenge")).call(), CHALLENGE_SIZE)?;
     let challenge: [u8; CHALLENGE_SIZE] = challenge
@@ -208,7 +258,7 @@ fn run(
         player: identity.key(),
         server_addr: server,
         name,
-        build: BUILD_ID.into(),
+        build: build_id().into(),
         password: Zeroizing::new(params.password.to_vec()),
         content: params.content,
     };
@@ -225,13 +275,21 @@ fn run(
     let answer = JoinAnswer::open(&answer, &reply).map_err(|e| JoinFailure::Malformed(e.to_string()))?;
     let answer = follow_hold(server, &agent, &key, &reply, answer, params, on_held)?;
     params.go_on()?;
-    if let Pin::Known(known) = pin {
-        known.trust(&address, key)?;
-    }
+    let pin = match pin {
+        Pin::Known(known) => known.pin(&address, key)?,
+        Pin::Listed(_) => None,
+    };
     match answer {
-        JoinAnswer::Accepted(token) => Ok(Granted { token, info, trust }),
-        JoinAnswer::Refused(refusal) => Err(JoinFailure::Refused(refusal)),
-        JoinAnswer::Held(_) => Err(JoinFailure::Malformed("a held join without its final word".into())),
+        JoinAnswer::Accepted(token) => Ok((Granted { token, info, trust }, pin)),
+        answer => {
+            if let Some(pin) = pin {
+                pin.write()?;
+            }
+            match answer {
+                JoinAnswer::Refused(refusal) => Err(JoinFailure::Refused(refusal)),
+                _ => Err(JoinFailure::Malformed("a held join without its final word".into())),
+            }
+        }
     }
 }
 

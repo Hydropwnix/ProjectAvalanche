@@ -1,6 +1,6 @@
 use mlua::Lua;
 
-use super::{ApiError, Args, Ctx, NameKind, Param, Ret, Sides, Spec, Ty};
+use super::{ApiError, Args, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty};
 use crate::host::Side;
 use crate::host::elements::{Creator, ROOT, Sync, Tree};
 use crate::host::ops::{self, DataBy, DataChange};
@@ -18,7 +18,7 @@ const fn spec(
     returns: &'static [Ty],
     call: super::Imp,
 ) -> Spec {
-    Spec { name, sides, api: 1, params, rest: None, returns, any_results: false, call }
+    Spec { name, sides, api: 1, params, rest: None, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {

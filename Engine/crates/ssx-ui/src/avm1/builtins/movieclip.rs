@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{Builder, R, arg};
 use crate::avm1::object::{Kind, ObjId};
 use crate::avm1::runtime::LoadTarget;
@@ -58,7 +60,8 @@ pub(crate) fn install(b: &mut Builder, global: ObjId) -> (ObjId, ObjId, ObjId, O
     b.value(mc, "useHandCursor", Value::Bool(true));
 
     let tf = b.obj();
-    b.class(global, "TextField", |_, this, _| Ok(this), tf);
+    let tf_ctor = b.class(global, "TextField", |_, this, _| Ok(this), tf);
+    super::stylesheet::install(b, tf_ctor);
     b.methods(
         tf,
         &[
@@ -287,7 +290,7 @@ fn hit_test(cx: &mut Ctx, this: Value, a: &[Value]) -> R {
     Ok(Value::Bool(hit))
 }
 
-fn text_format_ctor(cx: &mut Ctx, this: Value, a: &[Value]) -> R {
+pub(super) fn text_format_ctor(cx: &mut Ctx, this: Value, a: &[Value]) -> R {
     const FIELDS: [&str; 13] = [
         "font",
         "size",
@@ -336,13 +339,35 @@ fn read_format(cx: &mut Ctx, fmt: &Value) -> Result<FormatPatch, Fault> {
             _ => None,
         };
     }
-    for (k, slot) in
-        [("bold", &mut p.bold), ("italic", &mut p.italic), ("underline", &mut p.underline), ("kerning", &mut p.kerning)]
-    {
+    for (k, slot) in [
+        ("bold", &mut p.bold),
+        ("italic", &mut p.italic),
+        ("underline", &mut p.underline),
+        ("kerning", &mut p.kerning),
+        ("bullet", &mut p.bullet),
+    ] {
         let v = cx.get_member(fmt, k)?;
         if !v.is_nullish() {
             *slot = Some(cx.to_bool(&v));
         }
+    }
+    let bi = cx.get_member(fmt, "blockIndent")?;
+    if !bi.is_nullish() {
+        let n = to_int32(cx.to_number(&bi)).clamp(0, 720);
+        p.block_indent = Some(n as f32 * 20.0);
+    }
+    let url = cx.get_member(fmt, "url")?;
+    if !url.is_nullish() {
+        p.url = Some(Arc::from(&*cx.to_string(&url)?));
+    }
+    let stops = cx.get_member(fmt, "tabStops")?;
+    if let Some(Kind::Array(items)) = cx.kind_of(&stops) {
+        let items: Vec<Value> = items.iter().take(crate::text::MAX_TAB_STOPS).cloned().collect();
+        let mut out = Vec::with_capacity(items.len());
+        for v in &items {
+            out.push(cx.to_number(v) as i64 as u32);
+        }
+        p.tab_stops = Some(Arc::from(out));
     }
     Ok(p)
 }
@@ -362,6 +387,10 @@ struct FormatPatch {
     right_margin: Option<f32>,
     indent: Option<f32>,
     leading: Option<f32>,
+    bullet: Option<bool>,
+    block_indent: Option<f32>,
+    url: Option<Arc<str>>,
+    tab_stops: Option<Arc<[u32]>>,
 }
 
 impl FormatPatch {
@@ -380,6 +409,9 @@ impl FormatPatch {
         c.underline = self.underline.unwrap_or(c.underline);
         c.kerning = self.kerning.unwrap_or(c.kerning);
         c.letter_spacing = self.letter_spacing.unwrap_or(c.letter_spacing);
+        if let Some(u) = &self.url {
+            c.url = Some(u.clone());
+        }
     }
 
     fn para(&self, p: &mut crate::text::ParaFormat) {
@@ -387,13 +419,19 @@ impl FormatPatch {
         p.left_margin = self.left_margin.unwrap_or(p.left_margin);
         p.right_margin = self.right_margin.unwrap_or(p.right_margin);
         p.indent = self.indent.unwrap_or(p.indent);
-        p.leading = self.leading.unwrap_or(p.leading);
+        p.leading = self.leading.or(p.leading);
+        p.bullet = self.bullet.or(p.bullet);
+        p.block_indent = self.block_indent.or(p.block_indent);
+        if let Some(t) = &self.tab_stops {
+            p.tab_stops = Some(t.clone());
+        }
     }
 }
 
 fn set_new_text_format(cx: &mut Ctx, this: Value, a: &[Value]) -> R {
     let Some(id) = cx.display_of(&this) else { return Ok(Value::Undefined) };
     let p = read_format(cx, &arg(a, 0))?;
+    cx.sync_text_sheet(id);
     cx.player.update_text(cx.lib, id, |t| {
         p.char(&mut t.default_char);
         p.para(&mut t.default_para);
@@ -406,6 +444,7 @@ fn set_text_format(cx: &mut Ctx, this: Value, a: &[Value]) -> R {
     let Some(id) = cx.display_of(&this) else { return Ok(Value::Undefined) };
     let fmt = a.last().cloned().unwrap_or_default();
     let p = read_format(cx, &fmt)?;
+    cx.sync_text_sheet(id);
     cx.player.update_text(cx.lib, id, |t| {
         for para in &mut t.paragraphs {
             p.para(&mut para.format);
@@ -421,7 +460,7 @@ fn set_text_format(cx: &mut Ctx, this: Value, a: &[Value]) -> R {
 
 fn get_text_format(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     let Some(t) = cx.display_of(&this).and_then(|id| cx.player.text_state(id)) else { return Ok(Value::Undefined) };
-    let (c, p) = (t.default_char.clone(), t.default_para);
+    let (c, p) = (t.default_char.clone(), t.default_para.clone());
     let fmt = cx.new_object_with(cx.vm.protos.textformat, Kind::Plain);
     let f = Value::Object(fmt);
     let rgb = c.color.map(|x| (x * 255.0).round() as u32);
@@ -431,7 +470,15 @@ fn get_text_format(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
         Align::Center => "center",
         Align::Justify => "justify",
     };
-    let fields: [(&str, Value); 11] = [
+    let px16 = |v: Option<f32>| v.map_or(Value::Null, |v| Value::Number(f64::from((v * 0.05) as i16)));
+    let stops = match &p.tab_stops {
+        Some(t) => {
+            let items = t.iter().map(|&v| Value::Number(f64::from(v))).collect();
+            Value::Object(cx.new_array(items))
+        }
+        None => Value::Null,
+    };
+    let fields: [(&str, Value); 16] = [
         ("font", c.face.as_deref().map_or(Value::Null, Value::str)),
         ("size", Value::Number(f64::from(c.size) / 20.0)),
         ("color", Value::Number(f64::from(rgb[0] << 16 | rgb[1] << 8 | rgb[2]))),
@@ -442,7 +489,12 @@ fn get_text_format(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
         ("leftMargin", Value::Number(f64::from(p.left_margin) / 20.0)),
         ("rightMargin", Value::Number(f64::from(p.right_margin) / 20.0)),
         ("indent", Value::Number(f64::from(p.indent) / 20.0)),
-        ("leading", Value::Number(f64::from(p.leading) / 20.0)),
+        ("leading", px16(p.leading)),
+        ("blockIndent", p.block_indent.map_or(Value::Null, |v| Value::Number(f64::from((v * 0.05) as u16)))),
+        ("bullet", p.bullet.map_or(Value::Null, Value::Bool)),
+        ("tabStops", stops),
+        ("url", c.url.as_deref().map_or(Value::Null, Value::str)),
+        ("target", Value::Null),
     ];
     for (k, v) in fields {
         cx.set_member(&f, k, v)?;

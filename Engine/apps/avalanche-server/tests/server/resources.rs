@@ -272,7 +272,7 @@ fn the_join_states_the_content_and_a_connected_client_is_told_of_a_change() {
         m.hash.0
     };
     let hash = manifest_hash();
-    let current = JoinContent { content_id: None, manifest: Some(hash) };
+    let current = JoinContent { content_id: None, manifest: Some(hash), title_update: None };
     let mut join = |content: JoinContent| -> Result<Granted, JoinFailure> {
         let params = JoinParams { name: "Elise", password: b"", cancel: None, content };
         let r = ssx_net_join::join(addr, &player.identity, &mut player.known, &params);
@@ -283,11 +283,11 @@ fn the_join_states_the_content_and_a_connected_client_is_told_of_a_change() {
         Err(JoinFailure::Refused(r)) => Some((r.code, r.text)),
         other => panic!("not a refusal: {:?}", other.map(|g| g.info.name)),
     };
-    let r = refusal(join(JoinContent { content_id: None, manifest: None }));
+    let r = refusal(join(JoinContent { content_id: None, manifest: None, title_update: None }));
     assert!(matches!(&r, Some((RefusalCode::Content, t)) if t.contains("GET /resources")), "{r:?}");
-    let r = refusal(join(JoinContent { content_id: None, manifest: Some([0; 32]) }));
+    let r = refusal(join(JoinContent { content_id: None, manifest: Some([0; 32]), title_update: None }));
     assert!(matches!(&r, Some((RefusalCode::ResourcesChanged, t)) if t.contains("changed")), "{r:?}");
-    let r = refusal(join(JoinContent { content_id: Some([1; 32]), manifest: Some(hash) }));
+    let r = refusal(join(JoinContent { content_id: Some([1; 32]), manifest: Some(hash), title_update: None }));
     let differs = |t: &str| t.contains("content differs") && t.contains(&"01".repeat(8)) && t.contains("none");
     assert!(matches!(&r, Some((RefusalCode::Content, t)) if differs(t)), "{r:?}");
     let granted = join(current).expect("the content as the server states it");

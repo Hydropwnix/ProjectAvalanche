@@ -1,7 +1,7 @@
 use mlua::Lua;
 use ssx_content::{ContentId, Kind};
 
-use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Param, Ret, Sides, Spec, Ty, WORLD};
+use super::{ApiError, Arg, Args, COLOUR, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty, WORLD};
 use crate::host::elements::{ClientId, Creator, ROOT};
 use crate::host::game::markers::{MarkerHitShape, MarkerView};
 use crate::host::game::{record, text, vec3_value};
@@ -16,7 +16,7 @@ use crate::host::world::World;
 use crate::value::{ElementId, NetValue};
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
-    Spec { name, sides: Sides::Server, api: 1, params, rest: None, returns, any_results: false, call }
+    Spec { name, sides: Sides::Server, api: 1, params, rest: None, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {
@@ -95,7 +95,7 @@ fn players(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
     Ok(vec![Ret::Elements(w.clients.values().copied().collect())])
 }
 
-fn client_of(w: &World, a: &Args, i: usize) -> Result<ClientId, ApiError> {
+pub(super) fn client_of(w: &World, a: &Args, i: usize) -> Result<ClientId, ApiError> {
     let el = a.element(i).ok_or("a player expected")?;
     w.client_of_player(el).ok_or_else(|| format!("element {el} is not a connected player").into())
 }
@@ -137,7 +137,7 @@ fn instances(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
     Ok(vec![Ret::Elements(w.server.instances.values().copied().collect())])
 }
 
-fn instance_id(w: &World, a: &Args, i: usize) -> Result<u16, ApiError> {
+pub(super) fn instance_id(w: &World, a: &Args, i: usize) -> Result<u16, ApiError> {
     let el = a.element(i).ok_or("an instance expected")?;
     w.server.instance_id(el).ok_or_else(|| format!("element {el} is not an instance").into())
 }
@@ -238,7 +238,7 @@ fn end_round(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     Ok(vec![Ret::Bool(true)])
 }
 
-fn content_id(a: &Args, i: usize, kind: Kind) -> Result<ContentId, ApiError> {
+pub(super) fn content_id(a: &Args, i: usize, kind: Kind) -> Result<ContentId, ApiError> {
     let id = a.str(i).ok_or("no id")?.parse::<ContentId>().map_err(|e| ApiError::Refused(e.to_string()))?;
     if id.kind() != kind {
         return Err(format!("{id} is not a {kind} id").into());

@@ -1,0 +1,19 @@
+use std::io::Write as _;
+
+fn main() {
+    let mut out = std::io::stdout();
+    for (feature, cfg) in
+        [("MODS_TEST_REGISTRY", "ssx_mods_test_registry"), ("UPDATE_TEST_SERVER", "ssx_update_test_server")]
+    {
+        let _ = writeln!(out, "cargo::rustc-check-cfg=cfg({cfg})");
+        let _ = writeln!(out, "cargo::rerun-if-env-changed=CARGO_FEATURE_{feature}");
+        if std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some() {
+            let _ = writeln!(out, "cargo::rustc-cfg={cfg}");
+        }
+    }
+    ssx_winres::version_data(&[ssx_winres::Program {
+        bin: "project-avalanche",
+        file: "Project Avalanche.exe",
+        description: "Project Avalanche launcher",
+    }]);
+}

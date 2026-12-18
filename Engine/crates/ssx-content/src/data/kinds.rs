@@ -7,6 +7,12 @@ use crate::marker::Shape;
 use crate::rider::character::CLEARED_SLOTS;
 use crate::rider::{GEAR_STATS, GEAR_TYPES, MAX_MATERIAL_BINDINGS, MAX_STAT_PAIRS, SLOTS};
 
+mod files;
+pub mod probe;
+mod render_recipe;
+pub use files::{music_action, music_playlist, music_song, object, sky, texture_settings};
+pub use render_recipe::render_recipe;
+
 pub fn fields_of<T: for<'de> Deserialize<'de>>() -> &'static [&'static str] {
     let mut names = FieldNames(&[]);
     let _ = T::deserialize(&mut names);
@@ -98,7 +104,7 @@ pub fn character() -> RecordSchema {
             ("round_icon", f(id(Kind::Texture), P, "")),
             ("icon", f(id(Kind::Texture), P, "")),
             ("default", f(s(Scalar::Bool), P, "")),
-            ("0x940b9b22", f(int(i64::MIN, i64::MAX), P, "not traced")),
+            ("0x940b9b22", f(int(i64::MIN, i64::MAX), P, "the rider's score: the rider list, highest first")),
         ],
     );
     for n in ["title", "display_name", "cost"] {
@@ -224,6 +230,23 @@ pub fn map() -> RecordSchema {
             (
                 "music",
                 f(id(Kind::Music), P, "a song of the disc (ssx:music/licensed/<id>) or a package's song or playlist"),
+            ),
+            (
+                "music_play",
+                f(
+                    text(8, &crate::map::MusicPlay::NAMES),
+                    P,
+                    "how music plays: loop (the default) or once as the ride's first song (once, session, day); \
+                     needs music",
+                ),
+            ),
+            (
+                "music_draw",
+                f(
+                    text(9, &crate::map::MusicDraw::NAMES),
+                    P,
+                    "the licensed songs the rides draw from (default: the mode's event type's); not while music loops",
+                ),
             ),
             (
                 "time_limit_s",

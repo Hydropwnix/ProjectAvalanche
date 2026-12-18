@@ -10,12 +10,15 @@ pub const DP_KEYS_INDEX: &str = "dp_ava_keyboard_keys_index";
 pub const OPEN: &str = "ava_keyboard_open";
 pub const CLOSE: &str = "ava_keyboard_close";
 pub const KEY_ACTION: &str = "A_AvaKeyboardKey";
-// TODO(guess): a port choice — 32 characters when the requester asks for no length (the game has no text entry); settle: the fields phase F2 opens the keyboard for (server names 40, the chat line, a password).
+// PORT(choice): 32 characters when the requester asks for no length; tuning: the fields phase F2 opens the keyboard for
+// (server names 40, the chat line, a password); the game has no text entry.
 pub const DEFAULT_MAX: usize = 32;
 pub const MAX_LEN: usize = 256;
-// TODO(guess): a port choice — a password shows `•` per character when the entry field's font draws it, else `*` (the game has no password field); settle: none (the port's own field).
+// PORT(choice): a password shows `•` per character when the entry field's font draws it, else `*` (the port's own
+// field); the game has no password field.
 pub const PASSWORD_MASKS: [char; 2] = ['\u{2022}', '*'];
-// TODO(guess): a port choice — the caret is a steady `|` drawn into the field's text (the game draws no caret anywhere); settle: none (a drawn caret sprite would need a text field's glyph positions, which no AS2 call gives).
+// PORT(choice): the caret is a steady `|` drawn into the field's text (a drawn caret sprite would need a text field's
+// glyph positions, which no AS2 call gives); the game draws no caret anywhere.
 pub const CARET: char = '|';
 pub const COLUMNS: usize = 10;
 
@@ -120,6 +123,8 @@ pub struct Keyboard {
     pub password: bool,
     pub request: Option<TextRequest>,
     pub note: String,
+    pub title_text: Option<String>,
+    pub note_text: Option<String>,
     pub glyphs: Option<BTreeSet<char>>,
     pub results: Vec<TextResult>,
 }
@@ -171,6 +176,7 @@ impl Keyboard {
         }
         self.request = Some(req);
         self.note.clear();
+        (self.title_text, self.note_text) = (None, None);
         Ok(())
     }
 
@@ -197,6 +203,7 @@ impl Keyboard {
         self.text.clear();
         self.caret = 0;
         self.note.clear();
+        (self.title_text, self.note_text) = (None, None);
         result
     }
 
@@ -206,6 +213,7 @@ impl Keyboard {
         self.text.clear();
         self.caret = 0;
         self.note.clear();
+        (self.title_text, self.note_text) = (None, None);
         unanswered
     }
 
@@ -249,6 +257,18 @@ pub fn request(fe: &mut FrontEnd, env: &mut FeEnv, req: TextRequest) -> Result<(
 pub fn request_with_note(fe: &mut FrontEnd, env: &mut FeEnv, req: TextRequest, note: &str) -> Result<(), String> {
     request(fe, env, req)?;
     fe.ava.keyboard.note = note.to_string();
+    Ok(())
+}
+
+pub fn request_titled(
+    fe: &mut FrontEnd,
+    env: &mut FeEnv,
+    req: TextRequest,
+    title: String,
+    note: Option<String>,
+) -> Result<(), String> {
+    request(fe, env, req)?;
+    (fe.ava.keyboard.title_text, fe.ava.keyboard.note_text) = (Some(title), note);
     Ok(())
 }
 
@@ -354,10 +374,15 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut crate::game::loc::Localizati
     match dp {
         DP => {
             let o = Value::Object(cx.new_object());
-            let _ = cx.set_member(&o, "title", Value::str(&loc.text(&k.title)));
+            let title = k.title_text.clone().unwrap_or_else(|| loc.text(&k.title));
+            let _ = cx.set_member(&o, "title", Value::str(&title));
             let _ = cx.set_member(&o, "text", Value::str(&k.field()));
             let _ = cx.set_member(&o, "count", Value::str(&format!("{}/{}", k.text.len(), k.max_len)));
-            let note = if k.note.is_empty() { String::new() } else { loc.text(&k.note) };
+            let note = match &k.note_text {
+                Some(n) => n.clone(),
+                None if k.note.is_empty() => String::new(),
+                None => loc.text(&k.note),
+            };
             let _ = cx.set_member(&o, "note", Value::str(&note));
             Some(o)
         }

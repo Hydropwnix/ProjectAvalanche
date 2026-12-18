@@ -78,6 +78,7 @@ fn the_triangle_cap_counts_the_placed_objects() {
         ao: 1.0,
         gltf_node: 0,
         material: None,
+        lod_threshold: 0.0,
     });
     let mut c = CollisionWorld::default();
     let err = add_map_collision(&mut c, &map.definition, &template_objects()).expect_err("unresolved");
@@ -131,6 +132,37 @@ fn checkpoint(z: f32, order: u32) -> ssx_content::map::Volume {
 }
 
 #[test]
+fn a_start_inside_a_death_volume_names_it() {
+    let mut world = crate::testutil::world(CollisionWorld::default());
+    let below = ssx_content::map::Volume {
+        node: "course/below".into(),
+        name: "death".into(),
+        order: 0,
+        shape: VolumeShape::Box { centre: [0.0, -1.5, 5.0], rotation: [0.0, 0.0, 0.0, 1.0], half_extents: [10.0; 3] },
+    };
+    world.triggers.volumes.push(trigger_volume(&below, "death", 0));
+    let deaths = [below];
+    let inside = deaths_at(&world.triggers, &deaths, Vec3::new(0.0, -0.4, 5.0));
+    assert_eq!((inside.nodes.as_slice(), inside.base), (["course/below".to_string()].as_slice(), 0));
+    assert!(!inside.is_empty());
+    let beside =
+        deaths_at(&world.triggers, &deaths, Vec3::new(0.0, 8.5 + crate::triggers::PLAYER_TOUCH_RADIUS + 0.01, 5.0));
+    assert!(beside.is_empty(), "{beside:?}");
+    let base = ssx_content::map::Volume {
+        node: String::new(),
+        name: "death".into(),
+        order: 0,
+        shape: VolumeShape::Sphere { centre: [100.0, 0.0, 0.0], radius: 5.0 },
+    };
+    world.triggers.volumes.push(trigger_volume(&base, "death", 1));
+    let at_base = deaths_at(&world.triggers, &deaths, Vec3::new(100.0, 0.0, 0.0));
+    assert_eq!((at_base.nodes.len(), at_base.base), (0, 1));
+    let gate = trigger_volume(&checkpoint(300.0, 0), "", 0);
+    world.triggers.volumes.push(gate);
+    assert!(deaths_at(&world.triggers, &deaths, Vec3::new(0.0, 0.0, 300.0)).is_empty());
+}
+
+#[test]
 fn the_finish_opens_after_the_gates_in_order() {
     let mut world = crate::testutil::world(CollisionWorld::default());
     let finish = ssx_content::map::Volume {
@@ -166,7 +198,9 @@ fn the_finish_opens_after_the_gates_in_order() {
     assert_eq!(g.update(&mut rs, Vec3::new(0.0, 0.0, 60.0)).passed, None, "the loop's first gate first");
     assert!(!touches_end(&mut rs, &world) && g.next == 0, "closed again by the loop");
     assert_eq!(g.update(&mut rs, Vec3::new(0.0, 0.0, 22.0)).passed, Some(0));
-    rs.reset();
+    let ground = crate::testutil::world(crate::testutil::plane(400.0, 0.3));
+    let mut old = crate::rider::RiderState::spawn(&ground, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    rs.reset(&mut old, &world);
     g.reset(&mut rs);
     assert!(!touches_end(&mut rs, &world) && g.next == 0);
     run(&mut rs);
@@ -178,6 +212,30 @@ fn the_finish_opens_after_the_gates_in_order() {
     let out = rs.event.update(&mut timer, &crate::event::EventInputs::default());
     let r = rs.event.result.as_ref().expect("a result");
     assert!(out.results && r.failed && r.time_ms == 30_000 && !rs.event.time_up);
+}
+
+#[test]
+fn the_finish_a_gate_opens_is_paired_by_the_next_frames_head_before_its_step() {
+    let mut world = crate::testutil::world(crate::testutil::plane(400.0, 0.0));
+    let finish = ssx_content::map::Volume {
+        node: "finish".into(),
+        name: "end".into(),
+        order: 0,
+        shape: VolumeShape::Box { centre: [0.0, 0.0, 100.0], rotation: [0.0, 0.0, 0.0, 1.0], half_extents: [9.0; 3] },
+    };
+    world.triggers.volumes.push(trigger_volume(&finish, FINISH_GROUPS, 0));
+    let mut g = Gates::new(vec![trigger_volume(&checkpoint(20.0, 0), "", 0)], Some(0), None);
+    let mut rs = Session::default();
+    g.reset(&mut rs);
+    let mut s = crate::rider::RiderState::spawn(&world, Vec3::new(0.0, 2.0, 100.0), Vec3::Z).expect("ground");
+    assert!(world.triggers.volumes[0].overlaps_sphere(s.traj, 0.0), "the rider stands in the finish");
+    rs.begin_frame(&mut s, &world);
+    assert!(!rs.tracker.touching_name(&world.triggers, "end"), "closed while the gate is left");
+    rs.event.state = crate::event::EventState::Running;
+    rs.event.clock.running = true;
+    assert!(g.update(&mut rs, Vec3::new(0.0, 0.0, 22.0)).opened);
+    rs.begin_frame(&mut s, &world);
+    assert!(rs.tracker.touching_name(&world.triggers, "end"));
 }
 
 #[test]
@@ -232,6 +290,7 @@ fn map_entities_are_placed_as_scene_instances_and_hostile_ones_refused() {
         ao: 1.0,
         gltf_node: i,
         material: None,
+        lod_threshold: 0.0,
     };
     let objects: BTreeMap<_, _> = [
         object("pack:object/flare", Some("ssx:script/scripts/ok"), Some(body)),
@@ -274,7 +333,7 @@ fn map_entities_are_placed_as_scene_instances_and_hostile_ones_refused() {
         &["pack:object/bad"],
         "node \"p0\": pack:object/bad's controller scripts/fails.lua does not run",
     );
-    refused(&mut fresh, &["pack:object/runaway"], "instruction budget exhausted");
+    refused(&mut fresh, &["pack:object/runaway"], "call work limit is used up");
     refused(&mut fresh, &["pack:object/gone"], "its controller ssx:script/scripts/absent is not on the disc");
     refused(&mut fresh, &["pack:object/x"], "node \"p0\": pack:object/x is not resolved");
     let drop = |object: u32, instance: u32| TriggerEntity {
@@ -300,4 +359,20 @@ fn map_entities_are_placed_as_scene_instances_and_hostile_ones_refused() {
     let stats = place(&mut TriggerSet::default(), &at_cap).expect("the cap itself is placed");
     assert_eq!(stats.bodies, MAX_MAP_BODIES);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_free_ride_lists_the_title_updates_outro_only_with_the_helicopter() {
+    use crate::event::EventType;
+    use ssx_content::map::Intro;
+    let has = |t, intro, tu| heli::event_scripts(t, intro, tu).iter().any(|s| s == heli::OUTRO_STANDARD);
+    assert!(has(EventType::FreeRide, Intro::Heli, true));
+    assert!(!has(EventType::FreeRide, Intro::Heli, false));
+    assert!(!has(EventType::FreeRide, Intro::Spawn, true));
+    assert!(!has(EventType::RaceClock, Intro::Heli, true));
+    assert!(!has(EventType::SurviveToDeath, Intro::Heli, true));
+    assert_eq!(
+        heli::event_scripts(EventType::FreeRide, Intro::Spawn, true),
+        vec![crate::objectives::EVENT_TYPE_SCRIPT]
+    );
 }

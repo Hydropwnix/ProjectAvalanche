@@ -1,5 +1,6 @@
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
+use ssx_assets::postfx_topogrid::TopogridValues;
 use ssx_physics::SIM_HZ;
 
 use super::Ride;
@@ -35,7 +36,10 @@ pub(super) fn outro_fade(
     fade.0 = Color::srgba(1.0, 1.0, 1.0, a);
 }
 
-pub(super) fn world_render(ride: Option<Res<Ride>>, mut cameras: Query<&mut RenderLayers, With<Camera3d>>) {
+pub(super) fn world_render(
+    ride: Option<Res<Ride>>,
+    mut cameras: Query<&mut RenderLayers, crate::model_view::GameCamera3d>,
+) {
     let hidden = ride.is_some_and(|r| r.world_hidden);
     let want = if hidden {
         RenderLayers::from_layers(&[crate::render::shadows::CHARACTER_LAYER, crate::ride::helicopter::HELI_LAYER])
@@ -113,9 +117,17 @@ pub(super) fn draw_rail_debug(ride: Res<Ride>, mut gizmos: Gizmos) {
     gizmos.line(g.tail_pos, ride.state.traj, Color::WHITE);
 }
 
-pub(super) fn animate_rider(ride: Res<Ride>, rig: Option<ResMut<RiderRig>>, mut transforms: Query<&mut Transform>) {
+pub(super) fn animate_rider(
+    ride: Res<Ride>,
+    rig: Option<ResMut<RiderRig>>,
+    mut transforms: Query<&mut Transform>,
+    mut visibility: Query<&mut Visibility>,
+) {
     let Some(mut rig) = rig else { return };
     let frac = (ride.render_time * SIM_HZ - (ride.steps as f32 - 1.0)).clamp(0.0, 1.0);
+    let frac = super::drawn_fraction(&ride.prev, &ride.curr, frac, rig.hides_goggles());
+    let drawn = if frac < 0.5 { &ride.prev } else { &ride.curr };
+    rig.show_goggles(drawn.hide_goggles, &mut visibility);
     let input = AnimInput { state: &ride.state, frac, roots: (ride.prev.traj, ride.curr.traj) };
     rider_skin::animate(&mut rig, &input, &mut transforms);
 }
@@ -176,43 +188,62 @@ pub(super) fn terrain_ripple(time: Res<Time>, ride: Res<Ride>, mut ripple: ResMu
 
 pub(super) fn screen_effects(
     ride: Res<Ride>,
-    effects: Option<Res<crate::render::post::overlay::ScreenEffects>>,
-    overlay: Option<ResMut<crate::render::post::overlay::PostOverlay>>,
+    layers: Option<ResMut<crate::render::post::layers::PostFxLayers>>,
+    (effects, overlay): (
+        Option<Res<crate::render::post::overlay::ScreenEffects>>,
+        Option<ResMut<crate::render::post::overlay::PostOverlay>>,
+    ),
+    (topogrid, post_topogrid): (
+        Option<Res<crate::render::post::topogrid::TopogridLevel>>,
+        Option<ResMut<crate::render::post::topogrid::PostTopogrid>>,
+    ),
+    mut cube: crate::render::post::cube::CubeTarget,
     mut hud: ResMut<GearHud>,
 ) {
-    let (Some(effects), Some(mut overlay)) = (effects, overlay) else { return };
+    let Some(mut layers) = layers else { return };
     let forced = std::env::var("SSX_SCREEN_EFFECTS").ok().and_then(|s| {
         let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         <[f32; 3]>::try_from(v).ok()
     });
-    let mut running: Vec<(String, f32)> = Vec::new();
-    if let Some(o) = ride.session.objectives.as_ref() {
-        running.extend(o.postfx.iter().map(|(n, (_, w))| (n.clone(), *w)));
-    }
-    if let Some(c) = ride.session.controllers.as_ref() {
-        for p in c.fx.postfx.values() {
-            let weight = match (forced, p.modulation) {
-                (Some([h, t, o]), Some((id, inverted))) => {
-                    let v = match ssx_physics::objectives::game_state_name(id) {
-                        "FLT_VignetteHealth" => h,
-                        "FLT_VignetteTemperature" => t,
-                        "FLT_VignetteOxygen" => o,
-                        _ => p.weight,
-                    }
-                    .clamp(0.0, 1.0);
-                    if inverted { 1.0 - v } else { v }
+    let forced_service;
+    let service = match (forced, ride.session.controllers.as_ref()) {
+        (Some([h, t, o]), Some(c)) => {
+            let mut copy = ride.session.postfx.clone();
+            for (preset, (id, inverted)) in &c.fx.modulated {
+                let v = match ssx_physics::objectives::game_state_name(*id) {
+                    "FLT_VignetteHealth" => h,
+                    "FLT_VignetteTemperature" => t,
+                    "FLT_VignetteOxygen" => o,
+                    _ => continue,
                 }
-                _ => p.weight,
-            };
-            running.push((p.preset.text.to_string(), weight));
+                .clamp(0.0, 1.0);
+                copy.set_weight(preset, if *inverted { 1.0 - v } else { v });
+            }
+            forced_service = copy;
+            &forced_service
         }
+        _ => &ride.session.postfx,
+    };
+    let pulse = ride.session.controllers.as_ref().map_or(0.0, |c| c.fx.goggles_pulse);
+    let values = layers.scene.frame(service);
+    let cubes = cube.frame(&values.colour_cubes);
+    let mut screen = String::new();
+    if let (Some(effects), Some(mut overlay)) = (effects, overlay) {
+        let state = ssx_assets::postfx_overlay::OverlayState::of(values);
+        overlay.uniform.set(state.shader_params());
+        let [i1, i2] = state.intensity;
+        screen = format!(
+            " ({:?}): overlay_1_intensity {i1:.2}, overlay_2_intensity {i2:.2}{}",
+            effects.overlay.drop,
+            if i1 > 0.0 || i2 > 0.0 { " OVERLAY" } else { "" }
+        );
     }
-    let state = effects.overlay.state_of(&running);
-    overlay.uniform.set(state.shader_params());
-    let [i1, i2] = state.intensity.map(|i| i.unwrap_or(0.0));
-    hud.screen = format!(
-        "\nscreen fx ({:?}): overlay_1_intensity {i1:.2}, overlay_2_intensity {i2:.2}{}",
-        effects.overlay.drop,
-        if i1 > 0.0 || i2 > 0.0 { " OVERLAY" } else { "" }
-    );
+    if let (Some(_), Some(mut post)) = (topogrid, post_topogrid) {
+        let params = TopogridValues::of(values).shader_params(pulse, ride.render.traj.to_array());
+        if params.is_some() {
+            screen.push_str(" TOPOGRID");
+        }
+        post.uniform.set(params);
+    }
+    hud.screen = format!("\nscreen fx{screen}{cubes}");
 }

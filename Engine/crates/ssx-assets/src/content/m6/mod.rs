@@ -1,5 +1,7 @@
 pub mod disc;
 pub mod export;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -10,7 +12,14 @@ use ssx_content::{Asset, ContentId, Kind, Layer, Registry};
 
 use super::GameContent;
 use super::store::{Shared, provides_kind};
+
 pub use disc::{DiscFonts, DiscStrings, DiscUi, LibraryFont, PortStrings};
+
+fn usable(text: &str, base: Option<&str>, title: bool) -> Result<(), String> {
+    strings::check_text(text)?;
+    strings::check_against(text, base)?;
+    if title { strings::check_title(text) } else { Ok(()) }
+}
 
 #[derive(Default)]
 pub struct UiCache {
@@ -186,7 +195,8 @@ impl GameContent {
         lock(&self.m6.refused).insert((id.clone(), source.to_string()), why.to_string());
         lock(&self.m6.movies).retain(|(i, _), _| i != id);
         self.notice(format!(
-            "content: {id} from {source} stopped: {why}; its screen plays the disc's from its next load"
+            "content: {id} from {source} stopped: {why}; the disc's movie takes its place (a screen it was on comes \
+             back at once)"
         ));
     }
 
@@ -194,6 +204,11 @@ impl GameContent {
         if !self.packages_provide(Kind::String) {
             return Vec::new();
         }
+        let titles: BTreeSet<ContentId> = self.added_places().titles.values().cloned().collect();
+        self.merged_strings(lang, &titles)
+    }
+
+    pub(in crate::content) fn merged_strings(&self, lang: Lang, titles: &BTreeSet<ContentId>) -> Vec<PackageString> {
         let disc = self.disc_strings();
         let port = self.port_strings();
         self.with_registry(|r| {
@@ -217,9 +232,7 @@ impl GameContent {
                         let Ok(Asset::Value(v)) = src.load(&id) else { continue };
                         let Some(texts) = v.downcast_ref::<BTreeMap<Lang, String>>() else { continue };
                         let Some(text) = texts.get(&want) else { continue };
-                        let check =
-                            strings::check_text(text).and_then(|()| strings::check_against(text, base.as_deref()));
-                        match check {
+                        match usable(text, base.as_deref(), titles.contains(&id)) {
                             Ok(()) => {
                                 chosen = Some((text.clone(), m.name.to_string()));
                                 break;
@@ -240,6 +253,26 @@ impl GameContent {
                 }
             }
             out
+        })
+    }
+
+    pub(in crate::content) fn title_text(&self, id: &ContentId) -> Result<String, String> {
+        self.with_registry(|r| {
+            let mut why = Vec::new();
+            for (m, src) in r.providers(id).filter(|(m, _)| m.layer > Layer::Port) {
+                let Ok(Asset::Value(v)) = src.load(id) else { continue };
+                let Some(text) = v.downcast_ref::<BTreeMap<Lang, String>>().and_then(|t| t.get(&Lang::En)) else {
+                    continue;
+                };
+                match usable(text, None, true) {
+                    Ok(()) => return Ok(text.clone()),
+                    Err(e) => why.push(format!("{}'s English text: {e}", m.name)),
+                }
+            }
+            match why.is_empty() {
+                true => Err(format!("no English text of it (strings/en.toml: `{} = \"…\"`)", id.path())),
+                false => Err(why.join("; ")),
+            }
         })
     }
 

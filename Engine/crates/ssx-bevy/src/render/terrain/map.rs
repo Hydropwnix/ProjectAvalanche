@@ -5,17 +5,18 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use bevy::prelude::Vec3;
 use ssx_assets::terrain::TriMesh;
+use ssx_assets::terrain::drawn::game_vertex_normals;
 use ssx_assets::terrain_vertex;
 use ssx_content::ContentId;
 use ssx_content::map::{DEFAULT_RAIL_MATERIAL, DEFAULT_TERRAIN_MATERIAL, MapDefinition};
 
 use super::look::{TerrainLook, TrackLooks};
 use super::material::PreparedLooks;
-use super::{
-    Bounds, LoadedTrack, MeshLayers, Piece, TexturedTerrain, TrackStats, game_vertex_normals, load_snow_noise,
-};
+use super::{Bounds, LoadedTrack, MeshLayers, Piece, TexturedTerrain, TrackStats, load_snow_noise};
 
-// TODO(guess): a port choice — a map's rail has no baked occlusion, so a7 is 1.0 (no occlusion); the disc's a7 is baked per vertex (101 values on the rail meshes, 1.0 the most common: 22 996 of terrain_rail_red_mat's 49 160 vertices); settle: an author's occlusion for a rail node (an attribute like the terrain's `_AVA_TERRAIN_B`).
+// PORT(choice): a map's rail has no baked occlusion, so a7 is 1.0 (no occlusion); an author's occlusion for a rail node
+// (an attribute like the terrain's `_AVA_TERRAIN_B`) would set it; the disc's a7 is baked per vertex (101 values on the
+// rail meshes, 1.0 the most common: 22 996 of terrain_rail_red_mat's 49 160 vertices).
 const RAIL_WEIGHTS: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
 
 const RAIL_MATERIAL_A6_ZERO: &str = "terrain_rail_damn_pipe_mat";
@@ -78,7 +79,10 @@ impl MapTerrain {
         let layers = MeshLayers::of_weights(&mesh.attributes);
         let (v, t) = (mesh.positions.len(), mesh.triangle_count());
         (self.vertices, self.triangles) = (self.vertices + v, self.triangles + t);
-        let piece = Piece { label, layers: vec![layers; v], groups: vec![0; t], parts: vec![(v, t)], mesh };
+        let (mesh, parts) = split_for_views(mesh, MAP_PART_TRIANGLES);
+        let (v, t) = (mesh.positions.len(), mesh.triangle_count());
+        let lods = parts.iter().map(|_| None).collect();
+        let piece = Piece { label, layers: vec![layers; v], groups: vec![0; t], parts, lods, mesh };
         self.pieces.push((piece, material));
     }
 
@@ -103,8 +107,12 @@ impl MapTerrain {
             },
             bounds: Bounds { min: snow_box.0, max: snow_box.1 },
             pieces: Vec::new(),
+            draws: None,
             layer_counts: (0, 0),
             snow_box,
+            proxy: None,
+            proxy_cut: None,
+            tracks: None,
         };
         let materials = self.add_to(&mut track);
         track.stats.load_secs = start.elapsed().as_secs_f32();
@@ -113,6 +121,8 @@ impl MapTerrain {
 
     pub fn add_to(self, track: &mut LoadedTrack) -> BTreeMap<String, ContentId> {
         let mut materials = BTreeMap::new();
+        track.stats.vertices += self.vertices;
+        track.stats.triangles += self.triangles;
         for (piece, material) in self.pieces {
             if let Some((lo, hi)) = piece.mesh.bounds() {
                 let b = Bounds { min: Vec3::from_array(lo), max: Vec3::from_array(hi) };
@@ -120,8 +130,6 @@ impl MapTerrain {
             }
             track.stats.files += 1;
             track.stats.meshes += 1;
-            track.stats.vertices += piece.mesh.positions.len();
-            track.stats.triangles += piece.mesh.triangle_count();
             track.layer_counts.1 += usize::from(piece.layers.first().is_some_and(|l| l.base == 0));
             materials.insert(piece.label.clone(), material);
             track.pieces.push(piece);
@@ -132,6 +140,84 @@ impl MapTerrain {
 
 fn cage_box(positions: &[[f32; 3]]) -> (Vec3, Vec3) {
     positions.iter().map(|&p| Vec3::from_array(p)).fold((Vec3::ZERO, Vec3::ZERO), |(lo, hi), p| (lo.min(p), hi.max(p)))
+}
+
+// PORT(choice): a map's terrain and rail meshes are drawn as parts of at most 4 096 triangles, so that every view (the
+// camera and the sun's three cascades over 400 m) culls each part by its own box, as it culls the disc terrain's
+// draws. The disc's terrain is cut by its data, one draw per `.subd` mesh and face group (rockies0701: 281 meshes,
+// 811 536 LOD-0 triangles, 2 888 a mesh); a map's mesh has no such cut, and drawn whole it passed every view's test:
+// Airwave's 1 057 600-triangle snow mesh took the GPU's shadow passes to 4.98 ms a frame (rockies0701 drop 1: 0.88 ms;
+// 1280 x 720, Arc 140T). The parts keep the map's triangles, their corners' values and their order. The console had no
+// maps.
+const MAP_PART_TRIANGLES: usize = 4096;
+
+fn split_for_views(mesh: TriMesh, most: usize) -> (TriMesh, Vec<(usize, usize)>) {
+    let most = most.max(1);
+    let (triangles, _) = mesh.indices.as_chunks::<3>();
+    let whole = vec![(mesh.positions.len(), triangles.len())];
+    let corner = |i: u32| mesh.positions.get(i as usize).copied().map(Vec3::from_array);
+    let centres: Option<Vec<Vec3>> =
+        triangles.iter().map(|t| Some((corner(t[0])? + corner(t[1])? + corner(t[2])?) / 3.0)).collect();
+    let n = mesh.positions.len();
+    let streams = mesh.normals.len() == n && mesh.attributes.len() == n;
+    let (Some(centres), true) = (centres, streams && triangles.len() > most) else { return (mesh, whole) };
+    let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
+    let mut sets = Vec::new();
+    let mut stack = vec![(0, order.len())];
+    while let Some((lo, hi)) = stack.pop() {
+        if hi - lo <= most {
+            sets.push((lo, hi));
+            continue;
+        }
+        let set = &mut order[lo..hi];
+        let (min, max) = set.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), &t| {
+            (a.min(centres[t as usize]), b.max(centres[t as usize]))
+        });
+        let size = max - min;
+        let axis = if size.x >= size.y && size.x >= size.z {
+            0
+        } else if size.y >= size.z {
+            1
+        } else {
+            2
+        };
+        let mid = set.len() / 2;
+        set.select_nth_unstable_by(mid, |&a, &b| centres[a as usize][axis].total_cmp(&centres[b as usize][axis]));
+        stack.push((lo + mid, hi));
+        stack.push((lo, lo + mid));
+    }
+    let mut out = TriMesh::default();
+    let mut parts = Vec::with_capacity(sets.len());
+    let mut new_index = vec![u32::MAX; n];
+    let copy = |out: &mut TriMesh, k: usize| {
+        out.positions.push(mesh.positions[k]);
+        out.normals.push(mesh.normals[k]);
+        out.attributes.push(mesh.attributes[k]);
+    };
+    for (lo, hi) in sets {
+        let set = &mut order[lo..hi];
+        set.sort_unstable();
+        let base = out.positions.len();
+        for &t in set.iter() {
+            for &i in &triangles[t as usize] {
+                let k = i as usize;
+                if new_index[k] == u32::MAX || (new_index[k] as usize) < base {
+                    new_index[k] = out.positions.len() as u32;
+                    copy(&mut out, k);
+                }
+                out.indices.push(new_index[k]);
+            }
+        }
+        parts.push((out.positions.len() - base, set.len()));
+    }
+    let unused: Vec<usize> = (0..n).filter(|&k| new_index[k] == u32::MAX).collect();
+    for &k in &unused {
+        copy(&mut out, k);
+    }
+    if let Some(last) = parts.last_mut() {
+        last.0 += unused.len();
+    }
+    (out, parts)
 }
 
 impl MeshLayers {
@@ -244,6 +330,54 @@ mod tests {
             ([0, 1, 3, 4], 4, 1),
             "five layers: four lanes, one dropped"
         );
+    }
+
+    #[test]
+    fn a_map_mesh_cut_for_the_views_keeps_its_triangles() {
+        let side = 21u32;
+        let mut mesh = TriMesh::default();
+        for z in 0..side {
+            for x in 0..side {
+                let k = (z * side + x) as f32;
+                mesh.positions.push([x as f32 * 4.0, (x * z) as f32 * 0.1, z as f32 * 4.0]);
+                mesh.normals.push([0.0, 1.0, k]);
+                mesh.attributes.push([k; 8]);
+            }
+        }
+        for z in 0..side - 1 {
+            for x in 0..side - 1 {
+                let a = z * side + x;
+                mesh.indices.extend([a, a + side, a + 1, a + 1, a + side, a + side + 1]);
+            }
+        }
+        mesh.positions.push([-50.0, 99.0, 7.0]);
+        mesh.normals.push([0.0, 1.0, -1.0]);
+        mesh.attributes.push([-1.0; 8]);
+        let corners = |m: &TriMesh, t: &[u32]| -> Vec<([f32; 3], [f32; 3], [f32; 8])> {
+            t.iter().map(|&i| (m.positions[i as usize], m.normals[i as usize], m.attributes[i as usize])).collect()
+        };
+        let original: Vec<_> = mesh.indices.chunks(3).map(|t| corners(&mesh, t)).collect();
+        let (cut, parts) = split_for_views(mesh.clone(), 64);
+        assert!(parts.len() > 1 && parts.iter().all(|&(_, t)| (1..=64).contains(&t)), "{parts:?}");
+        assert_eq!(parts.iter().map(|p| p.1).sum::<usize>(), original.len());
+        assert_eq!(parts.iter().map(|p| p.0).sum::<usize>(), cut.positions.len());
+        assert_eq!((cut.normals.len(), cut.attributes.len()), (cut.positions.len(), cut.positions.len()));
+        assert_eq!(cut.bounds(), mesh.bounds(), "the unused vertex stays");
+        let (mut v0, mut t0, mut seen) = (0usize, 0usize, vec![false; original.len()]);
+        for &(nv, nt) in &parts {
+            let mut last = None;
+            for t in cut.indices[3 * t0..3 * (t0 + nt)].chunks(3) {
+                assert!(t.iter().all(|&i| (v0..v0 + nv).contains(&(i as usize))), "an index outside its part");
+                let c = corners(&cut, t);
+                let k = original.iter().position(|o| *o == c).expect("a triangle of the mesh");
+                assert!(!seen[k] && last.is_none_or(|l| l < k), "once each, in the mesh's order");
+                (seen[k], last) = (true, Some(k));
+            }
+            (v0, t0) = (v0 + nv, t0 + nt);
+        }
+        assert!(seen.iter().all(|&s| s));
+        let (same, whole) = split_for_views(mesh.clone(), original.len());
+        assert_eq!((same.indices, same.positions.len(), whole), (mesh.indices, mesh.positions.len(), vec![(442, 800)]));
     }
 
     #[test]

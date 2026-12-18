@@ -5,14 +5,17 @@ use crate::{Error, Result};
 
 mod pack;
 mod pose;
+mod write;
 
 pub use pack::*;
 pub use pose::*;
+pub use write::*;
 
 pub const CONTAINER_MAGIC: &[u8; 4] = b"GCMP";
 pub const MAGIC: &[u8; 4] = b"GHST";
 pub const VERSION: u16 = 0x1A;
 pub const DESCRIPTOR_SIZE: usize = 0x24;
+pub const STREAMS_MAX: u32 = 3;
 pub const POSI: [u8; 4] = *b"POSI";
 pub const GMPY: [u8; 4] = *b"GMPY";
 pub const SCOR: [u8; 4] = *b"SCOR";
@@ -28,22 +31,37 @@ pub fn crc32(data: &[u8]) -> u32 {
     !c
 }
 
+pub const REPLAY_BUFFER_SIZE: usize = 290_000;
+
 pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
     let mut r = Reader::be(data);
     let size = r.u32()? as usize;
     r.expect(CONTAINER_MAGIC)?;
+    if data.len() > REPLAY_BUFFER_SIZE || size > REPLAY_BUFFER_SIZE {
+        return Err(Error::invalid(format!(
+            "GCMP: {} bytes stating {size}, the replay buffer holds {REPLAY_BUFFER_SIZE}",
+            data.len()
+        )));
+    }
     let body = &data[8..];
     let mut z = flate2::read::ZlibDecoder::new(body);
     let mut out = Vec::with_capacity(size);
-    z.read_to_end(&mut out).map_err(|e| Error::Decompress(format!("GCMP zlib stream: {e}")))?;
+    (&mut z)
+        .take(size as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| Error::Decompress(format!("GCMP zlib stream: {e}")))?;
+    if out.len() != size {
+        return Err(Error::invalid(format!(
+            "GCMP: inflated to {}{} bytes, header says {size}",
+            out.len(),
+            if out.len() > size { "+" } else { "" }
+        )));
+    }
     if z.total_in() as usize != body.len() {
         return Err(Error::invalid(format!(
             "GCMP: {} bytes after the zlib stream",
             body.len() - z.total_in() as usize
         )));
-    }
-    if out.len() != size {
-        return Err(Error::invalid(format!("GCMP: inflated to {} bytes, header says {size}", out.len())));
     }
     Ok(out)
 }
@@ -108,6 +126,9 @@ impl GhostFile {
             return Err(Error::invalid(format!(
                 "GHST: user header at {user_offset:#x} size {user_size:#x}, table at {table:#x} (0x1C / 0x3C / 0x58 on the disc)"
             )));
+        }
+        if count > STREAMS_MAX {
+            return Err(Error::invalid(format!("GHST: {count} streams, the recorder writes {STREAMS_MAX}")));
         }
         r.seek(user_offset as usize)?;
         let name = r.bytes(0x32)?;
@@ -197,5 +218,21 @@ mod tests {
     #[test]
     fn crc_matches_bzip2_check() {
         assert_eq!(crc32(b"123456789"), 0xFC89_1918);
+    }
+
+    #[test]
+    fn a_crafted_stream_count_is_refused_before_any_allocation() {
+        let header = UserHeader { gamertag: "Probe".into(), gear_flags: 0, score: 1, build: RECORDER_BUILD };
+        let image = GhostFile::empty(header, &RECORDER_STREAMS).unwrap().write().unwrap();
+        assert_eq!(GhostFile::parse(&image).unwrap().streams.len(), 3);
+        for count in [4u32, 0x0100_0000, u32::MAX] {
+            let mut bad = image.clone();
+            bad[0x0C..0x10].copy_from_slice(&count.to_be_bytes());
+            let crc = crc32(&bad[4..]);
+            bad[..4].copy_from_slice(&crc.to_be_bytes());
+            let e = GhostFile::parse(&bad).unwrap_err().to_string();
+            assert!(e.contains(&format!("{count} streams")), "{count}: {e}");
+            assert!(read_any(&compress(&bad).unwrap()).is_err(), "{count}: in its container too");
+        }
     }
 }

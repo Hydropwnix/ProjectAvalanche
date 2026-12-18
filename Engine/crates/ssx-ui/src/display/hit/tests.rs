@@ -6,10 +6,16 @@ use ssx_formats::gfx::shape::{DefineShape, ShapeRecord};
 use ssx_formats::gfx::types::{Matrix, Rect};
 
 use super::*;
+use crate::display::HudPlaced;
 use crate::display::tests::{empty_lib, po, rect_shape};
+use crate::fs::PackageOrigin;
 use crate::library::{FrameDef, FrameTag, MovieDef, MovieId, TimelineDef};
 
 pub(crate) fn hit_movie(lib: &mut Library, root: Vec<PlaceObject>) -> MovieId {
+    hit_movie_from(lib, root, None)
+}
+
+pub(crate) fn hit_movie_from(lib: &mut Library, root: Vec<PlaceObject>, origin: Option<PackageOrigin>) -> MovieId {
     let id = lib.movies().len();
     let mut chars = HashMap::new();
     chars.insert(1, Character::Shape(Arc::new(rect_shape(1, 200, 200))));
@@ -32,7 +38,7 @@ pub(crate) fn hit_movie(lib: &mut Library, root: Vec<PlaceObject>) -> MovieId {
     let mut scaling_grids = HashMap::new();
     scaling_grids.insert(22, RectF::new(40.0, 40.0, 160.0, 160.0));
     let tags = root.into_iter().map(|p| FrameTag::Place(Arc::new(p))).collect();
-    lib.insert_movie(MovieDef {
+    let movie = MovieDef {
         path: format!("hit{id}.gfx"),
         dir: String::new(),
         version: 8,
@@ -45,7 +51,8 @@ pub(crate) fn hit_movie(lib: &mut Library, root: Vec<PlaceObject>) -> MovieId {
         exports: HashMap::new(),
         imports: HashMap::new(),
         scaling_grids,
-    })
+    };
+    lib.insert_movie_from(movie, origin)
 }
 
 pub(crate) fn at(depth: u16, ch: u16, name: &str, x: i32, y: i32, s: f32) -> PlaceObject {
@@ -73,6 +80,8 @@ fn px(x: f32, y: f32) -> (f32, f32) {
     (x * 20.0, y * 20.0)
 }
 
+const EVERY: fn(InstanceId) -> bool = |_| true;
+
 fn all(player: &Player) -> impl FnMut(InstanceId) -> Option<Option<InstanceId>> + use<> {
     let root = player.levels[&0];
     move |i| (i != root).then_some(None)
@@ -84,16 +93,19 @@ fn the_topmost_by_depth_is_picked_and_the_shape_not_the_bounds_decides() {
     let (a, b, t) = (named(&player, "a"), named(&player, "b"), named(&player, "t"));
     let mut meshes = HitMeshes::default();
     let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
-    assert_eq!(hit.pick(px(2.0, 5.0), &mut all(&player)), Some(a));
-    assert_eq!(hit.pick(px(7.0, 5.0), &mut all(&player)), Some(b), "the higher depth wins where both are hit");
-    assert_eq!(hit.pick(px(12.0, 5.0), &mut all(&player)), Some(b));
-    assert_eq!(hit.pick(px(16.0, 5.0), &mut all(&player)), None);
-    assert_eq!(hit.pick(px(103.0, 17.0), &mut all(&player)), Some(t));
-    assert_eq!(hit.pick(px(117.0, 3.0), &mut all(&player)), None);
+    assert_eq!(hit.pick(px(2.0, 5.0), &EVERY, &mut all(&player)), Some(a));
+    assert_eq!(hit.pick(px(7.0, 5.0), &EVERY, &mut all(&player)), Some(b), "the higher depth wins where both are hit");
+    assert_eq!(hit.pick(px(12.0, 5.0), &EVERY, &mut all(&player)), Some(b));
+    assert_eq!(hit.pick(px(16.0, 5.0), &EVERY, &mut all(&player)), None);
+    assert_eq!(hit.pick(px(103.0, 17.0), &EVERY, &mut all(&player)), Some(t));
+    assert_eq!(hit.pick(px(117.0, 3.0), &EVERY, &mut all(&player)), None);
     assert!(hit.bounds(t, px(117.0, 3.0)), "the bounds hold the point the shape misses");
     assert!(!hit.shape(t, px(117.0, 3.0), Visibility::Ignore));
     let mut only_b = |i: InstanceId| (i == b).then_some(None);
-    assert_eq!(hit.pick(px(2.0, 5.0), &mut only_b), None);
+    assert_eq!(hit.pick(px(2.0, 5.0), &EVERY, &mut only_b), None);
+    let not_b = |i: InstanceId| i != b;
+    assert_eq!(hit.pick(px(7.0, 5.0), &not_b, &mut all(&player)), Some(a), "b is not reached, a below it is");
+    assert_eq!(hit.pick(px(12.0, 5.0), &not_b, &mut all(&player)), None);
 }
 
 #[test]
@@ -105,13 +117,13 @@ fn a_mask_hides_what_it_covers_where_the_point_misses_it() {
     let (m, c, d) = (named(&player, "m"), named(&player, "c"), named(&player, "d"));
     let mut meshes = HitMeshes::default();
     let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
-    assert_eq!(hit.pick(px(5.0, 5.0), &mut all(&player)), Some(c), "inside the mask");
-    assert_eq!(hit.pick(px(30.0, 5.0), &mut all(&player)), None, "on c but outside its mask");
+    assert_eq!(hit.pick(px(5.0, 5.0), &EVERY, &mut all(&player)), Some(c), "inside the mask");
+    assert_eq!(hit.pick(px(30.0, 5.0), &EVERY, &mut all(&player)), None, "on c but outside its mask");
     assert!(hit.shown_at(c, px(5.0, 5.0)));
     assert!(!hit.shown_at(c, px(30.0, 5.0)));
     assert!(hit.shown_at(d, px(5.0, 105.0)), "d is not covered");
     let mut only_m = |i: InstanceId| (i == m).then_some(None);
-    assert_eq!(hit.pick(px(5.0, 5.0), &mut only_m), None);
+    assert_eq!(hit.pick(px(5.0, 5.0), &EVERY, &mut only_m), None);
 }
 
 #[test]
@@ -125,7 +137,7 @@ fn invisible_clips_are_not_picked_but_the_shape_test_ignores_visibility() {
     let mut meshes = HitMeshes::default();
     let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
     assert_eq!(
-        hit.pick(px(5.0, 5.0), &mut all(&player)),
+        hit.pick(px(5.0, 5.0), &EVERY, &mut all(&player)),
         Some(under),
         "the invisible clip above lets the pick through"
     );
@@ -141,8 +153,8 @@ fn a_hit_area_replaces_the_clips_own_shape() {
     let mut meshes = HitMeshes::default();
     let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
     let mut with_area = |i: InstanceId| (i == btn).then_some(Some(area));
-    assert_eq!(hit.pick(px(5.0, 5.0), &mut with_area), None, "its own shape no longer counts");
-    assert_eq!(hit.pick(px(105.0, 5.0), &mut with_area), Some(btn), "the hit area's does");
+    assert_eq!(hit.pick(px(5.0, 5.0), &EVERY, &mut with_area), None, "its own shape no longer counts");
+    assert_eq!(hit.pick(px(105.0, 5.0), &EVERY, &mut with_area), Some(btn), "the hit area's does");
 }
 
 #[test]
@@ -156,7 +168,7 @@ fn a_nine_slice_sprite_is_hit_where_it_is_drawn() {
     assert!(hit.shape(panel, px(1.0, 5.0), Visibility::Respect));
     assert!(hit.shape(panel, px(39.0, 5.0), Visibility::Respect));
     assert!(!hit.shape(panel, px(41.0, 5.0), Visibility::Respect));
-    assert_eq!(hit.pick(px(20.0, 9.0), &mut all(&player)), Some(panel));
+    assert_eq!(hit.pick(px(20.0, 9.0), &EVERY, &mut all(&player)), Some(panel));
 }
 
 #[test]
@@ -168,6 +180,27 @@ fn a_degenerate_matrix_hits_nothing() {
     let mut meshes = HitMeshes::default();
     let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
     assert!(!hit.shape(flat, (0.0, 0.0), Visibility::Ignore));
-    assert_eq!(hit.pick((0.0, 0.0), &mut all(&player)), None);
+    assert_eq!(hit.pick((0.0, 0.0), &EVERY, &mut all(&player)), None);
     assert_eq!(player.to_local(flat, (0.0, 0.0)), None);
+}
+
+#[test]
+fn a_placed_hud_part_is_hit_where_it_is_drawn() {
+    let (lib, mut player) = world(vec![at(1, 20, "part", 100, 100, 1.0)]);
+    let part = named(&player, "part");
+    let placed = HudPlaced { offset: [200.0, 0.0], alpha: 0.5, scale: 2.0, pivot: [105.0, 105.0], example: false };
+    player.hud_placements.insert(part, placed);
+    let mut meshes = HitMeshes::default();
+    let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
+    assert!(hit.shape(part, px(296.0, 96.0), Visibility::Respect));
+    assert!(hit.shape(part, px(314.0, 114.0), Visibility::Respect));
+    assert!(!hit.shape(part, px(105.0, 105.0), Visibility::Respect), "not where its own matrix puts it");
+    assert!(!hit.shape(part, px(317.0, 105.0), Visibility::Respect));
+    assert_eq!(hit.pick(px(310.0, 110.0), &EVERY, &mut all(&player)), Some(part));
+    assert_eq!(hit.pick(px(105.0, 105.0), &EVERY, &mut all(&player)), None);
+    let (x, y) = player.to_local(part, px(305.0, 105.0)).expect("an invertible matrix");
+    assert!((x - 100.0).abs() < 1e-3 && (y - 100.0).abs() < 1e-3, "({x}, {y}): the square's centre");
+    player.hud_placements.clear();
+    let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
+    assert_eq!(hit.pick(px(105.0, 105.0), &EVERY, &mut all(&player)), Some(part), "without the placement");
 }

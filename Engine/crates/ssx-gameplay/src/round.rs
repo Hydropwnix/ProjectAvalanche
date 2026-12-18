@@ -69,6 +69,8 @@ pub struct Cycle {
     pub carry: Changes,
     pub stop: Option<u32>,
     pub results_at_limit: bool,
+    pub forced: Option<u32>,
+    pub formed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +83,8 @@ pub(crate) struct At {
 pub struct Changes {
     pub state: bool,
     pub start: Option<(u16, u32, Vec<u16>)>,
+    pub scene: bool,
+    pub props: Vec<u64>,
     pub roles: bool,
     pub standings: bool,
 }
@@ -103,6 +107,8 @@ impl Cycle {
             rules_ready: true,
             carry: Changes::default(),
             stop: None,
+            forced: None,
+            formed: false,
         }
     }
 
@@ -110,11 +116,11 @@ impl Cycle {
         (1..0x8000).contains(&self.round.wrapping_sub(round))
     }
 
-    pub(crate) fn start_run(&mut self, rider: u16, role: Role, now: u32) -> Result<(), Refused> {
+    pub(crate) fn start_run(&mut self, rider: u16, role: Role, rerun: Option<u32>, now: u32) -> Result<(), Refused> {
         if role == Role::Spectator {
             return Err(Refused::new(Refusal::Spectator, format!("rider {rider} watches this round")));
         }
-        match self.start {
+        match rerun.or(self.start) {
             Some(t) if now >= t => Ok(()),
             Some(t) => Err(Refused::new(Refusal::EarlyStart, format!("at tick {now}, the start is {t}"))),
             None => Err(Refused::new(Refusal::EarlyStart, format!("at tick {now}, before the countdown"))),
@@ -139,24 +145,34 @@ impl Instance {
                     c.gathered = Some(now);
                 }
                 let waited = c.gathered.is_some_and(|g| now.saturating_sub(g) >= c.rules.lobby_wait);
-                if enough && (waited || present >= self.capacity) && c.rules_ready {
+                let forced = c.forced.is_some() && present > 0;
+                if ((enough && (waited || present >= self.capacity)) || forced) && c.rules_ready {
+                    if forced {
+                        (c.forced, c.formed) = (None, true);
+                    }
                     self.enter(&mut c, InstanceState::Loading, now, &mut out);
+                } else if present == 0 {
+                    c.forced = None;
                 }
             }
             InstanceState::Loading => {
                 let loaded = |m: &Member| matches!(m.progress, Progress::Loaded(_));
                 let all = self.members.values().filter(|m| m.progress != Progress::Away).all(loaded);
-                if all || elapsed >= c.rules.load_timeout {
+                let forced = c.forced.take().is_some();
+                let fewest = if forced || c.formed { 1 } else { c.rules.min_players.max(1) };
+                if all || elapsed >= c.rules.load_timeout || forced {
+                    c.formed = false;
                     let mut riders = Vec::new();
                     for (&r, m) in &mut self.members {
                         m.run = Run::default();
+                        (m.rerun, m.rerun_waits) = (None, false);
                         m.role = if loaded(m) { Role::Rider } else { Role::Spectator };
                         if m.role == Role::Rider {
                             riders.push(r);
                         }
                     }
                     out.roles = true;
-                    if riders.len() < usize::from(c.rules.min_players.max(1)) {
+                    if riders.len() < usize::from(fewest) {
                         for m in self.members.values_mut() {
                             m.role = Role::Rider;
                         }
@@ -218,6 +234,7 @@ impl Instance {
         }
         c.round = c.round.wrapping_add(1);
         (c.start, c.gathered) = (None, None);
+        (c.forced, c.formed) = (None, false);
         c.gone.clear();
         c.rules_ready = !c.rules_required;
         c.results_at_limit = false;
@@ -227,7 +244,10 @@ impl Instance {
             if let Progress::Loaded(a) | Progress::Ready(a) = m.progress {
                 m.progress = Progress::Dressed(a);
             }
+            (m.frozen, m.rerun, m.rerun_waits) = (false, None, false);
         }
+        out.scene |= self.scene.reset();
+        out.props.extend(self.props.reset());
         out.roles = true;
         c.rows_changed = true;
         self.enter(c, InstanceState::Lobby, now, out);
@@ -422,7 +442,7 @@ impl Cycle {
         if m.role == Role::Spectator {
             return Err(Refused::new(Refusal::Spectator, format!("a {kind} of rider {rider}, who watches")));
         }
-        let (Some(t), Some(_), Progress::Ready(_)) = (self.start, m.run.started, progress) else {
+        let (Some(t), Some(_), Progress::Ready(_)) = (m.rerun.or(self.start), m.run.started, progress) else {
             return Err(Refused::new(Refusal::ReportEarly, format!("a {kind} before the rider's start")));
         };
         if state != InstanceState::Running {

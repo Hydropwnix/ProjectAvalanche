@@ -1,5 +1,5 @@
 use eframe::egui::{RichText, Ui};
-use ssx_assets::content::mods::{ModsReport, ROUTED_KINDS};
+use ssx_assets::content::mods::ModsReport;
 use ssx_content::Layer;
 
 use crate::app::Launcher;
@@ -22,10 +22,7 @@ impl Launcher {
     pub fn mods_report(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 4.0;
         let Some(s) = &self.mods.snapshot else {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Working out what the game will mount…");
-            });
+            widgets::busy(ui, "Working out what the game will mount…");
             return;
         };
         let Some(r) = &s.report else {
@@ -39,7 +36,10 @@ impl Launcher {
         }
         if !r.skipped.is_empty() {
             widgets::heading(ui, "Skipped at the start");
-            let lines = r.skipped.iter().map(|k| format!("{}: {}", k.folder, super::mods::below_mods(&k.reason)));
+            let lines = r
+                .skipped
+                .iter()
+                .map(|k| format!("{}: {}", k.folder, super::mods::below_mods(&self.app_dir, &k.reason)));
             capped(ui, theme::ERROR, lines.collect::<Vec<_>>().into_iter());
         }
         if !r.blocklists.is_empty() {
@@ -113,8 +113,7 @@ fn idle(ui: &mut Ui, r: &ModsReport) {
         .mounted
         .iter()
         .flat_map(|m| {
-            let kinds: Vec<String> =
-                m.kinds.iter().filter(|(k, _)| !ROUTED_KINDS.contains(k)).map(|(k, n)| format!("{k} ×{n}")).collect();
+            let kinds: Vec<String> = m.idle.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
             let mut out = Vec::new();
             if !kinds.is_empty() {
                 out.push(format!("{}: {} — not read from mods in this version", m.name, kinds.join(", ")));

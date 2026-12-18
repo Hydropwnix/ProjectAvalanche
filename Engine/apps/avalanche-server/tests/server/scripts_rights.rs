@@ -49,7 +49,8 @@ fn running(addr: std::net::SocketAddr) -> Vec<String> {
 fn join(player: &mut Player, server: SocketAddr, name: &str) -> Result<Granted, JoinFailure> {
     let (status, body) = get(server, LOCAL, "/resources");
     assert_eq!(status, 200, "the manifest");
-    let content = JoinContent { content_id: None, manifest: Some(ssx_content::ContentHash::of(&body).0) };
+    let content =
+        JoinContent { content_id: None, manifest: Some(ssx_content::ContentHash::of(&body).0), title_update: None };
     let params = JoinParams { name, password: b"", cancel: None, content };
     ssx_net_join::join(server, &player.identity, &mut player.known, &params)
 }

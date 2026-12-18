@@ -1,11 +1,42 @@
 use crate::DecodeError;
 use crate::round::{ProgressReport, REPORT_SIZE};
 
-// TODO(guess): 200 bytes, a few lines of the game's popup text; settle: the notice and refusal popups' text fields
-// (phase F2), their width and line count at the fonts' widest glyphs.
+// PORT(choice): 200 bytes, a few lines of the game's popup text; tuning: the notice and refusal popups' text fields
+// (phase F2), their width and line count at the fonts' widest glyphs; the original has no dedicated server.
 pub const MAX_CONTROL_TEXT: usize = 200;
 
-pub const MAX_CONTROL_SIZE: usize = 4 + BAN_END + MAX_CONTROL_TEXT;
+pub const MAX_CONTROL_SIZE: usize = 4 + max(BAN_END + MAX_CONTROL_TEXT, crate::instance::MAX_MAP_ID);
+
+const fn max(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
+
+pub const MAX_PLACE_M: f32 = ssx_core::WORLD_EXTENT_M;
+pub const MAX_HEADING_DEG: f32 = 360.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placement {
+    Restart,
+    At { position: [f32; 3], heading: f32 },
+}
+
+impl Placement {
+    pub fn check(&self) -> Result<(), DecodeError> {
+        match *self {
+            Self::Restart => Ok(()),
+            Self::At { position, heading } => {
+                let inside = |v: f32| v.is_finite() && v.abs() <= MAX_PLACE_M;
+                if !position.iter().all(|&c| inside(c)) {
+                    return Err(DecodeError::Field("control message: a placement's position beyond the world"));
+                }
+                if !(heading.is_finite() && heading.abs() <= MAX_HEADING_DEG) {
+                    return Err(DecodeError::Field("control message: a placement's heading beyond ±360°"));
+                }
+                Ok(())
+            }
+        }
+    }
+}
 
 const BAN_END: usize = 8;
 
@@ -41,13 +72,17 @@ impl GoodbyeReason {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ServerControl {
     Goodbye { reason: GoodbyeReason, text: String, ban: Option<crate::operator::Expiry> },
     Welcome { rider: u16, instance: u16, chat: bool },
     StartAt { round: u16, tick: u32 },
     Invalidated { round: u16, check: crate::round::Check },
     ResourcesChanged { manifest: [u8; 32] },
+    Place { round: u16, placement: Placement, rerun: bool },
+    Freeze { frozen: bool },
+    Character { character: String },
+    Moved { rider: u16, instance: u16 },
 }
 
 impl ServerControl {
@@ -56,6 +91,12 @@ impl ServerControl {
     const START_AT: u8 = 4;
     const INVALIDATED: u8 = 5;
     const RESOURCES_CHANGED: u8 = 6;
+    const PLACE: u8 = 7;
+    const FREEZE: u8 = 8;
+    const CHARACTER: u8 = 9;
+    const MOVED: u8 = 10;
+    const PLACE_AT: u8 = 1;
+    const PLACE_RERUN: u8 = 2;
     const WELCOME_CHAT: u8 = 1;
 
     pub fn goodbye(reason: GoodbyeReason, text: &str) -> Result<Self, DecodeError> {
@@ -86,6 +127,25 @@ impl ServerControl {
             }
             Self::Invalidated { round, check } => (Self::INVALIDATED, check.code(), round.to_be_bytes().to_vec()),
             Self::ResourcesChanged { manifest } => (Self::RESOURCES_CHANGED, 0, manifest.to_vec()),
+            Self::Place { round, placement, rerun } => {
+                let mut p = round.to_be_bytes().to_vec();
+                let mut flags = 0;
+                if *rerun {
+                    flags |= Self::PLACE_RERUN;
+                }
+                if let Placement::At { position, heading } = placement {
+                    flags |= Self::PLACE_AT;
+                    for v in position.iter().chain([heading]) {
+                        p.extend_from_slice(&v.to_be_bytes());
+                    }
+                }
+                (Self::PLACE, flags, p)
+            }
+            Self::Freeze { frozen } => (Self::FREEZE, u8::from(*frozen), Vec::new()),
+            Self::Character { character } => (Self::CHARACTER, 0, character.as_bytes().to_vec()),
+            Self::Moved { rider, instance } => {
+                (Self::MOVED, 0, [&rider.to_be_bytes()[..], &instance.to_be_bytes()].concat())
+            }
         };
         let mut out = Vec::with_capacity(4 + payload.len());
         out.extend_from_slice(&[kind, reason]);
@@ -133,6 +193,9 @@ impl ServerControl {
                 _ => Err(DecodeError::Field("control message: a change of resources is the manifest's hash")),
             };
         }
+        if let Some(world) = Self::decode_world(bytes[0], bytes[1], &bytes[4..]) {
+            return world;
+        }
         if bytes[0] != Self::GOODBYE {
             return Err(DecodeError::Field("control message: unknown kind"));
         }
@@ -149,6 +212,63 @@ impl ServerControl {
         check_text(text)?;
         Ok(Self::Goodbye { reason, text: text.to_string(), ban })
     }
+
+    fn decode_world(kind: u8, reason: u8, payload: &[u8]) -> Option<Result<Self, DecodeError>> {
+        let field = |what: &'static str| Err(DecodeError::Field(what));
+        Some(match kind {
+            Self::PLACE => {
+                if reason & !(Self::PLACE_AT | Self::PLACE_RERUN) != 0 {
+                    return Some(field("control message: a placement's unknown flags"));
+                }
+                let (at, rerun) = (reason & Self::PLACE_AT != 0, reason & Self::PLACE_RERUN != 0);
+                if at && rerun {
+                    return Some(field("control message: a re-run restarts at the level's start, not at a place"));
+                }
+                if payload.len() != 2 + if at { 16 } else { 0 } {
+                    return Some(field("control message: a placement is a round and its place"));
+                }
+                let round = u16::from_be_bytes([payload[0], payload[1]]);
+                let mut rest = &payload[2..];
+                let mut word = || {
+                    let (w, r) = rest.split_first_chunk::<4>()?;
+                    rest = r;
+                    Some(*w)
+                };
+                let placement = if at {
+                    let mut v = [0.0f32; 4];
+                    for x in &mut v {
+                        *x = word().map_or(f32::NAN, f32::from_be_bytes);
+                    }
+                    Placement::At { position: [v[0], v[1], v[2]], heading: v[3] }
+                } else {
+                    Placement::Restart
+                };
+                if let Err(e) = placement.check() {
+                    return Some(Err(e));
+                }
+                Ok(Self::Place { round, placement, rerun })
+            }
+            Self::FREEZE => match (reason, payload) {
+                (0 | 1, []) => Ok(Self::Freeze { frozen: reason == 1 }),
+                _ => field("control message: a freeze is its flag alone"),
+            },
+            Self::CHARACTER => match core::str::from_utf8(payload) {
+                Ok(id) if reason == 0 && character_id(id) => Ok(Self::Character { character: id.to_string() }),
+                _ => field("control message: a character is a rider's content id (`<namespace>:character/<path>`)"),
+            },
+            Self::MOVED => match (reason, payload) {
+                (0, &[r0, r1, i0, i1]) => {
+                    Ok(Self::Moved { rider: u16::from_be_bytes([r0, r1]), instance: u16::from_be_bytes([i0, i1]) })
+                }
+                _ => field("control message: a move is a rider and an instance"),
+            },
+            _ => return None,
+        })
+    }
+}
+
+pub fn character_id(id: &str) -> bool {
+    crate::instance::content_id(id, "character").is_ok()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +279,76 @@ pub enum ClientControl {
     LevelLeft,
     StartAck { round: u16 },
     Report(Box<ProgressReport>),
+    Followed(Followed),
+    Answered(Answer),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Followed {
+    Rerun = 1,
+    Moved = 2,
+}
+
+impl Followed {
+    fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            1 => Some(Self::Rerun),
+            2 => Some(Self::Moved),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ordered {
+    Place = 1,
+    Character = 2,
+    Move = 3,
+}
+
+impl Ordered {
+    fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            1 => Some(Self::Place),
+            2 => Some(Self::Character),
+            3 => Some(Self::Move),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Place => "placement",
+            Self::Character => "character",
+            Self::Move => "move",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub order: Ordered,
+    pub refusal: Option<String>,
+}
+
+impl Answer {
+    pub fn done(order: Ordered) -> Self {
+        Self { order, refusal: None }
+    }
+
+    pub fn refused(order: Ordered, why: &str) -> Self {
+        let mut text = String::new();
+        for c in why.chars().filter(|c| !c.is_control()) {
+            if text.len() + c.len_utf8() > MAX_CONTROL_TEXT {
+                break;
+            }
+            text.push(c);
+        }
+        if text.is_empty() {
+            text.push_str("refused");
+        }
+        Self { order, refusal: Some(text) }
+    }
 }
 
 impl ClientControl {
@@ -168,6 +358,8 @@ impl ClientControl {
     const LEVEL_LEFT: u8 = 4;
     const START_ACK: u8 = 5;
     const REPORT: u8 = 6;
+    const FOLLOWED: u8 = 7;
+    const ANSWERED: u8 = 8;
     const READY_SIZE: usize = 2 + 2 * crate::NET_POSE_SIZE;
     pub const MAX_SIZE: usize = 3 + if Self::READY_SIZE > REPORT_SIZE { Self::READY_SIZE } else { REPORT_SIZE };
 
@@ -184,6 +376,12 @@ impl ClientControl {
             Self::LevelLeft => (Self::LEVEL_LEFT, Vec::new()),
             Self::StartAck { round } => (Self::START_ACK, round.to_be_bytes().to_vec()),
             Self::Report(r) => (Self::REPORT, r.encode().to_vec()),
+            Self::Followed(f) => (Self::FOLLOWED, vec![*f as u8]),
+            Self::Answered(a) => {
+                let mut p = vec![a.order as u8, u8::from(a.refusal.is_some())];
+                p.extend_from_slice(a.refusal.as_deref().unwrap_or_default().as_bytes());
+                (Self::ANSWERED, p)
+            }
         };
         let mut out = Vec::with_capacity(3 + payload.len());
         out.push(kind);
@@ -227,6 +425,35 @@ impl ClientControl {
             Self::LEVEL_LEFT if payload.is_empty() => Ok(Self::LevelLeft),
             Self::START_ACK => Ok(Self::StartAck { round: round()? }),
             Self::REPORT => Ok(Self::Report(Box::new(ProgressReport::decode(payload)?))),
+            Self::FOLLOWED => match payload {
+                &[b] => Followed::from_byte(b)
+                    .map(Self::Followed)
+                    .ok_or(DecodeError::Field("client control message: `Followed` names an unknown order")),
+                _ => Err(DecodeError::Field("client control message: `Followed` is one byte")),
+            },
+            Self::ANSWERED => match payload {
+                &[o, outcome, ref reason @ ..] => {
+                    let order = Ordered::from_byte(o)
+                        .ok_or(DecodeError::Field("client control message: `Answered` names an unknown order"))?;
+                    let refusal = match (outcome, reason) {
+                        (0, []) => None,
+                        (1, [_, ..]) => {
+                            let text = core::str::from_utf8(reason).map_err(|_| {
+                                DecodeError::Field("client control message: an answer's reason is not UTF-8")
+                            })?;
+                            check_text(text)?;
+                            Some(text.to_string())
+                        }
+                        _ => {
+                            return Err(DecodeError::Field(
+                                "client control message: an answer is carried out (no reason) or refused (a reason)",
+                            ));
+                        }
+                    };
+                    Ok(Self::Answered(Answer { order, refusal }))
+                }
+                _ => Err(DecodeError::Field("client control message: `Answered` is an order and an outcome")),
+            },
             _ => Err(DecodeError::Field("client control message: unknown kind or a payload it does not have")),
         }
     }
@@ -239,6 +466,9 @@ impl ClientControl {
             Self::LevelLeft => "level left",
             Self::StartAck { .. } => "the start's acknowledgement",
             Self::Report(r) => r.kind.name(),
+            Self::Followed(Followed::Rerun) => "the re-run's acknowledgement",
+            Self::Followed(Followed::Moved) => "the move's acknowledgement",
+            Self::Answered(_) => "an order's answer",
         }
     }
 }
@@ -341,6 +571,169 @@ mod tests {
                 ban: Some(crate::operator::Expiry::Never)
             })
         );
+    }
+
+    #[test]
+    fn world_controls_are_strict() {
+        let long = format!("ava:character/{}", "x".repeat(crate::instance::MAX_MAP_ID - 14));
+        let good = [
+            ServerControl::Place { round: 3, placement: Placement::Restart, rerun: false },
+            ServerControl::Place { round: u16::MAX, placement: Placement::Restart, rerun: true },
+            ServerControl::Place {
+                round: 0,
+                placement: Placement::At { position: [1.5, -2.0, MAX_PLACE_M], heading: -360.0 },
+                rerun: false,
+            },
+            ServerControl::Place {
+                round: u16::MAX,
+                placement: Placement::At { position: [0.0; 3], heading: 90.0 },
+                rerun: false,
+            },
+            ServerControl::Freeze { frozen: true },
+            ServerControl::Freeze { frozen: false },
+            ServerControl::Character { character: "ssx:character/elise".into() },
+            ServerControl::Character { character: long.clone() },
+            ServerControl::Moved { rider: 7, instance: 9 },
+        ];
+        for m in &good {
+            let b = m.encode();
+            assert!(b.len() <= MAX_CONTROL_SIZE, "{m:?}");
+            assert_eq!(ServerControl::decode(&b).as_ref(), Ok(m));
+        }
+        assert_eq!(ServerControl::Character { character: long }.encode().len(), MAX_CONTROL_SIZE);
+        let place = |flags: u8, payload: &[u8]| {
+            let mut b = vec![7u8, flags];
+            b.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+            b.extend_from_slice(payload);
+            ServerControl::decode(&b)
+        };
+        let at = |v: [f32; 4]| -> Vec<u8> {
+            let mut p = vec![0, 1];
+            for x in v {
+                p.extend_from_slice(&x.to_be_bytes());
+            }
+            p
+        };
+        assert!(place(0, &[0, 1]).is_ok());
+        assert!(place(4, &[0, 1]).is_err(), "unknown flags");
+        assert!(place(2, &[0, 1]).is_ok(), "a re-run: its start follows (`StartAt`)");
+        assert!(place(2, &[0, 1, 0, 0, 0, 1]).is_err(), "a re-run carries no tick");
+        assert!(place(0, &[0, 1, 0, 0, 0, 1]).is_err(), "trailing bytes");
+        assert!(place(3, &at([1.0, 2.0, 3.0, 4.0])).is_err(), "a re-run at a place");
+        assert!(place(1, &at([1.0, 2.0, 3.0, 4.0])).is_ok());
+        assert!(place(1, &at([f32::NAN, 2.0, 3.0, 4.0])).is_err(), "not finite");
+        assert!(place(1, &at([MAX_PLACE_M * 2.0, 2.0, 3.0, 4.0])).is_err(), "beyond the world");
+        assert!(place(1, &at([1.0, 2.0, 3.0, 361.0])).is_err(), "a heading beyond 360");
+        assert!(place(1, &at([1.0, 2.0, 3.0, f32::INFINITY])).is_err());
+        for bad in [
+            &[8u8, 2, 0, 0][..],
+            &[8, 1, 0, 1, 0],
+            &[9, 0, 0, 0],
+            &[9, 1, 0, 4, b'a', b':', b'b', b'c'],
+            &[10, 0, 0, 3, 0, 1, 0],
+            &[10, 1, 0, 4, 0, 1, 0, 2],
+            &[10, 0, 0, 5, 0, 1, 0, 2, 0],
+        ] {
+            assert!(ServerControl::decode(bad).is_err(), "{bad:?}");
+        }
+        let id = |s: &str| {
+            let mut b = vec![9u8, 0];
+            b.extend_from_slice(&(s.len() as u16).to_be_bytes());
+            b.extend_from_slice(s.as_bytes());
+            ServerControl::decode(&b)
+        };
+        assert!(id("ssx:character/elise").is_ok());
+        for bad in ["ssx:map/elise", "ssx:character/", "SSX:character/elise", "ssx:character/../x", "elise"] {
+            assert!(id(bad).is_err(), "{bad}");
+        }
+        let mut x = 0xD1B5_4A32_D192_ED03u64;
+        let mut decoded = 0;
+        for k in 0..200_000u32 {
+            let kind = 7 + (k % 4) as u8;
+            let len = (k / 4 % 40) as usize;
+            let mut b = vec![kind, (x % 4) as u8];
+            b.extend_from_slice(&(len as u16).to_be_bytes());
+            b.extend((0..len).map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            }));
+            if let Ok(m) = ServerControl::decode(&b) {
+                decoded += 1;
+                assert_eq!(m.encode(), b);
+            }
+        }
+        assert!(decoded > 0);
+    }
+
+    #[test]
+    fn followed_is_strict() {
+        for f in [Followed::Rerun, Followed::Moved] {
+            let b = ClientControl::Followed(f).encode();
+            assert_eq!(b, [7, 0, 1, f as u8]);
+            assert_eq!(ClientControl::decode(&b), Ok(ClientControl::Followed(f)));
+        }
+        let mut decoded = 0;
+        for len in 0..4u16 {
+            for v in 0..=255u8 {
+                let mut b = vec![7u8];
+                b.extend_from_slice(&len.to_be_bytes());
+                b.extend(std::iter::repeat_n(v, usize::from(len)));
+                if let Ok(m) = ClientControl::decode(&b) {
+                    assert_eq!(m.encode(), b);
+                    decoded += 1;
+                }
+            }
+        }
+        assert_eq!(decoded, 2, "one byte, 1 or 2");
+    }
+
+    #[test]
+    fn answered_is_strict() {
+        let longest = "é".repeat(MAX_CONTROL_TEXT / 2);
+        for order in [Ordered::Place, Ordered::Character, Ordered::Move] {
+            for a in [Answer::done(order), Answer::refused(order, "x"), Answer::refused(order, &longest)] {
+                let b = ClientControl::Answered(a.clone()).encode();
+                assert_eq!(b[0], 8);
+                assert_eq!(ClientControl::decode(&b), Ok(ClientControl::Answered(a)));
+            }
+        }
+        let refused = |payload: &[u8]| {
+            let mut b = vec![8u8];
+            b.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+            b.extend_from_slice(payload);
+            ClientControl::decode(&b).is_err()
+        };
+        assert!(refused(&[]));
+        assert!(refused(&[1]));
+        assert!(refused(&[0, 0]), "no order 0");
+        assert!(refused(&[4, 0]), "no order 4");
+        assert!(refused(&[1, 2]), "no outcome 2");
+        assert!(refused(&[1, 0, b'x']), "a carried-out answer has no reason");
+        assert!(refused(&[1, 1]), "a refusal has a reason");
+        assert!(refused(&[1, 1, 0xFF]), "not UTF-8");
+        assert!(refused(&[1, 1, b'a', b'\n']), "a control character");
+        let mut over = vec![1u8, 1];
+        over.extend(std::iter::repeat_n(b'a', MAX_CONTROL_TEXT + 1));
+        assert!(refused(&over));
+        let mut decoded = 0;
+        for order in 0..=255u8 {
+            for outcome in 0..=255u8 {
+                for tail in [&[][..], &b"r"[..]] {
+                    let mut p = vec![order, outcome];
+                    p.extend_from_slice(tail);
+                    if !refused(&p) {
+                        decoded += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(decoded, 6, "three orders, carried out without a reason or refused with one");
+        let cut = Answer::refused(Ordered::Move, &format!("a\u{7}{}", "€".repeat(MAX_CONTROL_TEXT)));
+        let text = cut.refusal.expect("a reason");
+        assert!(text.len() <= MAX_CONTROL_TEXT && text.len() > MAX_CONTROL_TEXT - 3 && text.starts_with("a€"));
+        assert_eq!(Answer::refused(Ordered::Place, "\n").refusal.as_deref(), Some("refused"));
     }
 
     fn sample() -> crate::NetPose {

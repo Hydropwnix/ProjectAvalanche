@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use glam::{Quat, Vec2, Vec3};
 use ssx_assets::anim_eval::Animator;
 pub use ssx_assets::anim_pose::{Delta, StepPhysics};
-use ssx_assets::character::{Srt, model_matrix};
+use ssx_assets::character::Srt;
 use ssx_assets::rig_anim::RigPose;
 use ssx_formats::crsf::SceneGraph;
 
@@ -13,16 +13,21 @@ use crate::landing::twist;
 
 pub mod rewind_pack;
 
+pub use pose_start::{PoseStartLayer, RIDER_ROOT};
+
+mod big_head;
 mod intro;
 mod live_blocks;
 mod pose_block;
+mod pose_start;
 mod rig_ops;
-mod signals;
+pub(crate) mod signals;
 mod update;
 
 use crate::rider::{Input, RideState, RiderState, TrickInput};
 use crate::steering::ground_frame;
 use crate::tricks::{SignatureTiming, TrickHand};
+pub use big_head::{BigHeadOp, BigHeadScales};
 pub use intro::*;
 pub use live_blocks::{BlockSample, LiveBlocks, TELEPORT_M};
 pub use pose_block::{BlockPose, LandingRumble, PoseRecorder, pose_source};
@@ -43,7 +48,6 @@ const SRT_IDENTITY: Srt = Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0],
 
 #[derive(Clone, Copy, Debug)]
 pub struct CarveAnimTuning {
-    pub uber_traj_max: f32,
     pub depth_lean_distance: f32,
     pub ground_angle_gain: f32,
 }
@@ -54,14 +58,13 @@ impl CarveAnimTuning {
             db.by_name("carve_riding").and_then(|a| a.f32(name)).with_context(|| format!("carve_riding has no {name}"))
         };
         Ok(Self {
-            uber_traj_max: f("UberCrashTrajAngleMaxDelta")?,
             depth_lean_distance: f("SurfaceDepthLeanAngleModifierDistance")?,
             ground_angle_gain: f("NormalizedGroundAngleGain")?,
         })
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GraphFeedback {
     pub driven: bool,
     pub traj_height_dof: f32,
@@ -70,41 +73,51 @@ pub struct GraphFeedback {
     pub board_z: Vec3,
     pub board_offset: Vec3,
     pub carving_stopped: bool,
+    pub allow_airborne: bool,
     pub uber_bail_sliding: bool,
     pub uber_recover: bool,
     pub recover_ticks: f32,
     pub jump_start: bool,
     pub in_rock_bail: bool,
+    pub bounce_rotational_force: Vec3,
     pub traj_rotation: Quat,
 }
 
-pub fn uber_tilt(q: Quat, n: Vec3, max: f32) -> Quat {
-    let nl = q.conjugate() * n;
-    if (nl.x.abs() - 1.0).abs() <= 1.525_879e-5 {
-        return q;
+impl Default for GraphFeedback {
+    fn default() -> Self {
+        GraphFeedback {
+            driven: false,
+            traj_height_dof: 0.0,
+            ground_offset: Vec3::ZERO,
+            board_x: Vec3::ZERO,
+            board_z: Vec3::ZERO,
+            board_offset: Vec3::ZERO,
+            carving_stopped: false,
+            allow_airborne: true,
+            uber_bail_sliding: false,
+            uber_recover: false,
+            recover_ticks: 0.0,
+            jump_start: false,
+            in_rock_bail: false,
+            bounce_rotational_force: Vec3::ZERO,
+            traj_rotation: Quat::IDENTITY,
+        }
     }
-    let Some(axis) = Vec3::X.cross(nl).try_normalize() else { return q };
-    let angle = nl.x.clamp(-1.0, 1.0).acos().clamp(-max, max);
-    (q * Quat::from_axis_angle(axis, angle)).normalize()
 }
+
+pub const STICK_MIN_MAGNITUDE: f32 = 0.25;
 
 pub fn stick_axes(s: Vec2) -> Vec2 {
     let len = s.length();
     if len <= 0.0 {
         return Vec2::ZERO;
     }
-    s / len * ((len.min(1.0) - 0.25).max(0.0) / 0.75)
+    s / len * ((len.min(1.0) - STICK_MIN_MAGNITUDE).max(0.0) / (1.0 - STICK_MIN_MAGNITUDE))
 }
 
 fn wrap_pi(x: f32) -> f32 {
     let y = (x + PI).rem_euclid(TAU) - PI;
     if y <= -PI { y + TAU } else { y }
-}
-
-fn wrap_4pi(x: f32) -> f32 {
-    let t = 2.0 * TAU;
-    let y = (x + TAU).rem_euclid(t) - TAU;
-    if y <= -TAU { y + t } else { y }
 }
 
 fn hand_value(h: TrickHand) -> f32 {
@@ -129,10 +142,7 @@ struct Producers {
     airborne_timer: f32,
     was_in_air: bool,
     in_loop: bool,
-    last_state: Option<RideState>,
     in_air_tag: bool,
-    uber_traj: Option<Quat>,
-    uber_frames: u32,
 }
 
 impl Producers {
@@ -165,9 +175,16 @@ impl Producers {
 struct RewindGraph {
     assets: Option<RewindAssets>,
     channels: Vec<(usize, bool)>,
-    records: Vec<Option<Vec<u32>>>,
+    records: Vec<Option<SnapshotPose>>,
     running: bool,
-    fade: Option<(f32, RigPose)>,
+    pose_start: Option<ssx_assets::anim_pose::AnimPose>,
+    recorded: Option<usize>,
+}
+
+#[derive(Clone)]
+struct SnapshotPose {
+    words: Vec<u32>,
+    pose_weight: f32,
 }
 
 pub const REWIND_ROTATIONS: [&str; 29] = [
@@ -218,7 +235,7 @@ pub const REWIND_TRANSLATIONS: [&str; 12] = [
 
 pub struct RewindAssets {
     animator: Animator,
-    blend: ssx_assets::anim_graph::Blend,
+    pose_layer: PoseStartLayer,
 }
 
 impl RewindAssets {
@@ -229,22 +246,8 @@ impl RewindAssets {
         floats: &[String],
     ) -> Result<Self> {
         let animator = Animator::new(db, "layers_ghost_rewind", rig, bind, floats)?;
-        let t = db
-            .by_name("Transition state_rewind to state_gameloop_gameplay")
-            .context("no state_rewind → state_gameloop_gameplay transition")?;
-        let b = t.guid("OverrideBlend").and_then(|g| db.get(g)).context("the hand-back has no OverrideBlend")?;
-        anyhow::ensure!(b.class() == "BlendCurveAsset", "the hand-back blend is a {}", b.class());
-        let blend = ssx_assets::anim_graph::Blend {
-            class: b.class().to_string(),
-            blend_time: b.f32("BlendTime").context("the hand-back blend has no BlendTime")?,
-            launch_angle: 0.0,
-            curve: b.int("CurveType").context("the hand-back blend has no CurveType")?,
-            sync_phase: false,
-            weight: None,
-            samples: Vec::new(),
-            dof_curves: None,
-        };
-        Ok(Self { animator, blend })
+        let pose_layer = PoseStartLayer::load(db, &animator.rig)?;
+        Ok(Self { animator, pose_layer })
     }
 }
 
@@ -265,9 +268,12 @@ pub struct RiderGraph {
     head: Option<usize>,
     pose: RigPose,
     traj_rotation: Quat,
+    actor: Option<RigPose>,
     updates: u64,
+    gameplay: bool,
     signature: Option<SignatureTiming>,
     start: Option<LevelStartGraph>,
+    intro_ahead: Vec<(std::sync::Arc<crate::nis::IntroAssets>, IntroGraph)>,
     rewind: RewindGraph,
     block_joints: ([Option<usize>; 29], [Option<usize>; 12]),
     floats: Vec<String>,
@@ -322,9 +328,12 @@ impl RiderGraph {
             roots,
             pose,
             traj_rotation: Quat::from_rotation_y(-FRAC_PI_2),
+            actor: None,
             updates: 0,
+            gameplay: false,
             signature,
             start: None,
+            intro_ahead: Vec::new(),
             rewind: RewindGraph { channels, ..RewindGraph::default() },
             block_joints,
             floats: floats.to_vec(),
@@ -337,11 +346,47 @@ impl RiderGraph {
             Some(n) => Some(IntroGraph::load(big_root, n, &self.rig, self.animator.bind.nodes.clone(), &self.floats)?),
             None => None,
         };
+        self.put_intro(intro);
+        Ok(())
+    }
+
+    pub fn set_intro_assets(&mut self, big_root: &Path, assets: Option<&crate::nis::IntroAssets>) -> Result<()> {
+        if let Some(a) = assets
+            && let Some(k) = self.intro_ahead.iter().position(|(from, _)| std::ptr::eq(std::sync::Arc::as_ptr(from), a))
+        {
+            let (_, intro) = self.intro_ahead.swap_remove(k);
+            self.put_intro(Some(intro));
+            return Ok(());
+        }
+        match assets.and_then(|a| Some((&a.nis, a.loaded.as_deref()?))) {
+            Some((nis, db)) => {
+                let bind = self.animator.bind.nodes.clone();
+                self.put_intro(Some(IntroGraph::from_db(db, nis, &self.rig, bind, &self.floats)?));
+                Ok(())
+            }
+            None => self.set_intro(big_root, assets.map(|a| &a.nis)),
+        }
+    }
+
+    pub fn build_intro_ahead(&mut self, assets: &std::sync::Arc<crate::nis::IntroAssets>) -> Result<()> {
+        let Some(db) = assets.loaded.as_deref() else { return Ok(()) };
+        let bind = self.animator.bind.nodes.clone();
+        let intro = IntroGraph::from_db(db, &assets.nis, &self.rig, bind, &self.floats)?;
+        self.intro_ahead.push((assets.clone(), intro));
+        Ok(())
+    }
+
+    pub fn restart(&mut self) {
+        let random = self.animator.gs.random.clone();
+        self.animator.reset_with_random(random);
+        self.producers.carving_init = false;
+    }
+
+    fn put_intro(&mut self, intro: Option<IntroGraph>) {
         if let Some(st) = &mut self.start {
             st.intro = intro;
-            (st.running, st.elapsed) = (false, None);
+            (st.running, st.elapsed, st.entry) = (false, None, None);
         }
-        Ok(())
     }
 
     pub fn set_rewind(&mut self, assets: RewindAssets) {
@@ -373,15 +418,14 @@ impl RiderGraph {
     }
 
     fn of_character(big_root: &Path, name: &str, character: &ssx_assets::character::Character) -> Result<Self> {
-        use ssx_assets::rig_anim::{ANIM_DIR, RIG_BUNDLE, float_dofs};
+        use ssx_assets::rig_anim::{RIG_BUNDLE, float_dofs, has_bundle};
         let (rig, bind, _) =
             ssx_assets::anim_rigops::extend_character_rig(big_root, &character.rig, &character.bind_pose())?;
         let floats = float_dofs(big_root)?;
         let own = format!("{name}.cba");
-        let dir = big_root.join(ANIM_DIR);
         let bundles: Vec<&str> =
-            if dir.join(&own).exists() { vec![RIG_BUNDLE, own.as_str()] } else { vec![RIG_BUNDLE] };
-        let db = ssx_assets::anim_db::AssetDb::load(&dir, &bundles)?;
+            if has_bundle(big_root, &own) { vec![RIG_BUNDLE, own.as_str()] } else { vec![RIG_BUNDLE] };
+        let db = ssx_assets::anim_db::AssetDb::load(big_root, &bundles)?;
         let carve = CarveAnimTuning::load(&db)?;
         let start = LevelStartGraph::load(&db, &rig, bind.clone(), &floats)?;
         let rewind = RewindAssets::load(&db, &rig, bind.clone(), &floats)?;
@@ -399,8 +443,9 @@ impl RiderGraph {
             if let Some(i) = &mut st.intro {
                 i.reset(&st.animator.gs.random);
             }
-            (st.running, st.elapsed) = (false, None);
+            (st.running, st.elapsed, st.entry) = (false, None, None);
         }
+        self.gameplay = false;
         self.producers = Producers::default();
         self.forward = false;
         self.scripts_mut().reset();
@@ -408,6 +453,7 @@ impl RiderGraph {
         self.rewind = RewindGraph { assets, channels, ..RewindGraph::default() };
         self.pose = self.animator.bind.clone();
         self.traj_rotation = Quat::from_rotation_y(-FRAC_PI_2);
+        self.actor = None;
         self.updates = 0;
     }
 
@@ -420,6 +466,17 @@ impl RiderGraph {
 
     pub fn rig(&self) -> &SceneGraph {
         &self.rig
+    }
+
+    pub fn ground_joint(&self) -> Option<usize> {
+        self.ground
+    }
+
+    pub fn transition_correction(&self) -> Quat {
+        match self.animator.graph.signal_id("QUAT_transition_correction") {
+            Some(_) => Quat::from_array(self.animator.vector("QUAT_transition_correction")),
+            None => Quat::IDENTITY,
+        }
     }
 
     pub fn pose(&self) -> &RigPose {
@@ -461,6 +518,11 @@ impl RiderGraph {
         self.animator.set(name, v);
     }
 
+    fn put_vector(&mut self, name: &str, v: Vec3) {
+        let w = self.animator.vector(name)[3];
+        self.animator.set_vector(name, [v.x, v.y, v.z, w]);
+    }
+
     fn put_bool(&mut self, name: &str, v: bool) {
         self.put(name, f32::from(u8::from(v)));
     }
@@ -477,21 +539,6 @@ impl RiderGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn uber_tilt_steps_towards_normal() {
-        let n = Vec3::Y;
-        let q = Quat::IDENTITY;
-        let t = uber_tilt(q, n, 0.1);
-        assert!(((t * Vec3::X).angle_between(n) - (FRAC_PI_2 - 0.1)).abs() < 1e-4);
-        let aligned = Quat::from_rotation_z(FRAC_PI_2);
-        assert_eq!(uber_tilt(aligned, n, 0.1), aligned);
-        let mut q = q;
-        for _ in 0..20 {
-            q = uber_tilt(q, n, 0.1);
-        }
-        assert!((q * Vec3::X).angle_between(n) < 1e-3);
-    }
 
     #[test]
     fn stick_axes_window() {

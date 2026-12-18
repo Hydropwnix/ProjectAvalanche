@@ -6,7 +6,7 @@ fn props() -> ResolvedCharacterProperties {
     ResolvedCharacterProperties::resolve(&tuning().cp_max).expect("test properties")
 }
 
-const RUN: RunFlags = RunFlags { started: true, finished: false, nis: false };
+const RUN: RunFlags = RunFlags { started: true, finished: false, nis: false, gear_never_wears: false };
 
 #[test]
 fn impact_damage_is_quantised_and_capped() {
@@ -85,12 +85,29 @@ fn low_oxygen_drains_and_the_tank_refills() {
     s.update_oxygen(&t, &r, &d, RUN, 30.0, false, 0.0, 2.0);
     assert!((s.oxygen - (1.0 - 2.0 * 0.0105 * 0.1)).abs() < 1e-6, "{}", s.oxygen);
     let o = s.oxygen;
-    s.update_oxygen(&t, &r, &d, RUN, 30.0, true, 0.0, 2.0);
+    s.oxygen_pad.use_oxygen = true;
+    s.update_oxygen(&t, &r, &d, RUN, 30.0, false, 0.0, 2.0);
     assert!(s.oxygen > o && s.oxygen_tank < 1.0 && s.oxygen_use_requested);
     let mut calm = SurvivalState::default();
     calm.init_outputs(&t, &r);
     calm.update_oxygen(&t, &r, &d, RUN, 0.0, false, 0.0, 2.0);
     assert_eq!(calm.oxygen, 1.0);
+}
+
+#[test]
+fn the_classic_controls_use_the_tank_with_the_right_sticks_click() {
+    let (t, r, d) = (survival(), props(), DropSurvival::default());
+    for (classic, pad, uses) in [
+        (false, OxygenPad { use_oxygen: true, use_oxygen_classic: false }, true),
+        (false, OxygenPad { use_oxygen: false, use_oxygen_classic: true }, false),
+        (true, OxygenPad { use_oxygen: true, use_oxygen_classic: false }, false),
+        (true, OxygenPad { use_oxygen: false, use_oxygen_classic: true }, true),
+    ] {
+        let mut s = SurvivalState { low_oxygen: true, oxygen_pad: pad, ..Default::default() };
+        s.init_outputs(&t, &r);
+        s.update_oxygen(&t, &r, &d, RUN, 30.0, classic, 0.0, 2.0);
+        assert_eq!((s.oxygen_use_requested, s.oxygen_tank < 1.0), (uses, uses), "classic {classic}, {pad:?}");
+    }
 }
 
 #[test]
@@ -109,4 +126,30 @@ fn batteries_spring_and_loadout() {
     assert!(x.abs() < 1e-6);
     let g = loadout(&[4, 3, 7], 100.0);
     assert!(g.slots[3] && g.slots[4] && g.stats[11] == 100.0 && g.stats[15] == 100.0 && !g.slots[5]);
+}
+
+#[test]
+fn gear_that_never_wears_keeps_its_values() {
+    let (t, r, d) = (survival(), props(), DropSurvival::default());
+    let never = RunFlags { gear_never_wears: true, ..RUN };
+    let mut s = SurvivalState::default();
+    s.init_outputs(&t, &r);
+    s.ticks_since_impact_damage = 8.0;
+    let hit = ImpactInputs { this_frame: true, speed: 2.0, ..ImpactInputs::default() };
+    s.update_health(&t, &r, &d, never, hit, 2.0);
+    assert_eq!((s.armour, s.health), (1.0, 1.0), "the armour takes it all and keeps its value");
+    s.ice_axe_effectiveness = 1.0;
+    s.ice_axe_wear(&t, &r, never, 1.0, 2.0);
+    assert_eq!(s.ice_axe_effectiveness, 1.0);
+    s.ice_axe_wear(&t, &r, RUN, 1.0, 2.0);
+    assert!(s.ice_axe_effectiveness < 1.0, "the game's wear");
+    s.update_batteries(&t, &r, never, 2.0);
+    assert_eq!((s.head_lamp_battery, s.pulse_goggles_battery), (1.0, 1.0));
+    let mut o = SurvivalState { low_oxygen: true, ..Default::default() };
+    o.init_outputs(&t, &r);
+    o.update_oxygen(&t, &r, &d, never, 30.0, false, 0.0, 2.0);
+    let before = o.oxygen;
+    o.oxygen_pad.use_oxygen = true;
+    o.update_oxygen(&t, &r, &d, never, 30.0, false, 0.0, 2.0);
+    assert!(o.oxygen > before && o.oxygen_tank == 1.0 && o.oxygen_use_requested);
 }

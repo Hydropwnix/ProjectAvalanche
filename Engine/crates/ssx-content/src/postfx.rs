@@ -9,6 +9,7 @@ pub const CUBE_N: usize = 32;
 pub const LAYER_KEY: &str = "layer";
 pub const BLENDS_KEY: &str = "colour_cubes";
 pub const CUBE_KEY: &str = "cube";
+pub use crate::shader::SHADER_KEY;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blend {
@@ -25,6 +26,7 @@ pub struct PostFxRecord {
     pub layer: Option<String>,
     pub colour_cubes: Vec<Blend>,
     pub cube: Option<ContentId>,
+    pub shader: Option<String>,
 }
 
 fn finite(x: f64) -> bool {
@@ -73,6 +75,9 @@ impl PostFxRecord {
         if let Some(c) = &self.cube {
             t.insert(CUBE_KEY.into(), toml::Value::String(c.to_string()));
         }
+        if let Some(s) = &self.shader {
+            t.insert(SHADER_KEY.into(), toml::Value::String(s.clone()));
+        }
         t
     }
 
@@ -93,6 +98,7 @@ impl PostFxRecord {
                 let s = v.as_str().filter(|s| short_name(s)).ok_or("layer: a postfx_layers name, 1 to 63 bytes")?;
                 self.layer = Some(s.to_string());
             }
+            SHADER_KEY => self.shader = Some(crate::shader::record_hook_file(v)?),
             CUBE_KEY => {
                 let s = v.as_str().ok_or("cube: a postfx id of a .png strip")?;
                 let id: ContentId = s.parse().map_err(|e| format!("cube: {e}"))?;
@@ -236,6 +242,17 @@ vignette_colour = [1.0]
 "#;
         let p = parse_toml(bad).unwrap_err();
         assert_eq!(p.iter().map(|(l, _, _)| *l).collect::<Vec<_>>(), [1, 2, 3, 4], "{p:?}");
+    }
+
+    #[test]
+    fn a_postfx_record_names_its_shader_hook() {
+        let r = parse_toml(b"bloom_blur_x = 2.5\nshader = \"shaders/grade.wgsl\"\n").unwrap();
+        assert_eq!(r.shader.as_deref(), Some("shaders/grade.wgsl"));
+        assert_eq!(PostFxRecord::from_table(&r.to_table()).unwrap(), r);
+        for bad in [&b"shader = \"shaders/grade.glsl\"\n"[..], b"shader = \"../grade.wgsl\"\n", b"shader = 1\n"] {
+            let p = parse_toml(bad).unwrap_err();
+            assert!(p.iter().any(|(l, _, m)| *l == 1 && m.starts_with("shader")), "{p:?}");
+        }
     }
 
     #[test]

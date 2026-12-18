@@ -65,6 +65,7 @@ pub struct ScoringContext {
     pub rewind_active: bool,
     pub rewind_speed: f32,
     pub rewind_terminating: bool,
+    pub nis_active: bool,
     pub tuning: ComboFlowTuning,
 }
 
@@ -89,6 +90,7 @@ impl Default for ScoringContext {
             rewind_active: false,
             rewind_speed: 0.0,
             rewind_terminating: false,
+            nis_active: false,
             tuning: ComboFlowTuning::default(),
         }
     }
@@ -249,6 +251,8 @@ pub struct ScoreState {
     pub interaction_capture: f32,
     pub pushed_object: bool,
     pub boost: f32,
+    pub boost_percent: f32,
+    pub awesome_time_percent: f32,
     pub awesome_timer: f32,
     pub super_timer: f32,
     pub super_activation: f32,
@@ -364,6 +368,8 @@ impl Default for ScoreState {
             interaction_capture: 0.0,
             pushed_object: false,
             boost: 0.0,
+            boost_percent: 0.0,
+            awesome_time_percent: 0.0,
             awesome_timer: 0.0,
             super_timer: 0.0,
             super_activation: 0.0,
@@ -459,7 +465,11 @@ impl ScoreState {
         (self.base_points, self.track_ended) = (None, None);
         let reset = c.trigger_reset || !c.track_started;
         let rewound_back = c.rewind_active && c.rewind_speed < 0.0;
-        self.reset_from_defaults(rewound_back, reset);
+        self.reset_from_defaults(rewound_back, reset, t.rewind_bank_reset);
+        self.award = 0.0;
+        if c.nis_active {
+            return;
+        }
         if !reset {
             self.edges_and_accumulators(i, c, dt);
         }
@@ -469,7 +479,6 @@ impl ScoreState {
         } else if self.flow_state != FlowState::Negative {
             self.flow_state_timer = 0.0;
         }
-        self.award = 0.0;
         if !reset {
             self.evaluate_and_award(t, r, i, c, dt);
         }

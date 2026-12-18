@@ -3,9 +3,9 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-use crate::render::lighting::game::GameLightUniform;
 use crate::render::shadows::{ShadowPassKey, specialize_shadow_pass};
 
 const SHADER_PATH: &str = "embedded://ssx_bevy/render/objects/foreground.wesl";
@@ -14,9 +14,13 @@ pub type ForegroundMaterial = ExtendedMaterial<StandardMaterial, ForegroundExten
 
 pub struct ForegroundMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "foreground.wesl");
+}
+
 impl Plugin for ForegroundMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "foreground.wesl");
+        embed_shaders(app);
         app.add_plugins(MaterialPlugin::<ForegroundMaterial>::default());
     }
 }
@@ -35,8 +39,8 @@ pub struct ForegroundExtension {
     #[texture(104)]
     #[sampler(105)]
     pub green: Handle<Image>,
-    #[uniform(106)]
-    pub light: GameLightUniform,
+    #[storage(106, read_only)]
+    pub light: Handle<ShaderBuffer>,
     #[texture(107)]
     pub occlusion: Handle<Image>,
     #[texture(108)]
@@ -59,8 +63,6 @@ impl MaterialExtension for ForegroundExtension {
         SHADER_PATH.into()
     }
 
-    /// `terrain_foreground.fx` is class 1: `forward` at every distance and no GBUF/prelight pass
-    /// (object-shaders.md "Instance passes"); the base material's prepass would write depth before the terrain.
     fn enable_prepass() -> bool {
         false
     }

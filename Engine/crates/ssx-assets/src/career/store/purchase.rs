@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::{KIND_GEAR, Request, Store, StoreContext, StoreData, StoreItem};
+use crate::career::profile::ops::gear_type_bit;
 use crate::career::profile::{ATTRIB_FLAGS, GeneratedItem, Profile};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,6 +31,14 @@ impl Catalog {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OfferPurchase {
+    pub kind: usize,
+    pub id: u32,
+    pub clock_s: u32,
+    pub now_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PurchaseError {
     Unknown,
     AlreadyOwned,
@@ -48,10 +57,11 @@ impl Profile {
     }
 
     fn pay(&mut self, cost: i64) -> Result<(), PurchaseError> {
-        if cost > self.credits() {
+        let switches = crate::career::switches::current();
+        if !switches.affords(cost, self.credits()) {
             return Err(PurchaseError::NotEnoughCredits { cost, credits: self.credits() });
         }
-        self.add_credits(-cost, true);
+        self.spend_under(cost, &switches);
         Ok(())
     }
 
@@ -73,24 +83,21 @@ impl Profile {
 
     pub fn add_gear_type(&mut self, slot: i64) {
         let f = self.attribs.entry(ATTRIB_FLAGS).or_insert(0);
-        *f |= 1 << slot;
+        *f |= gear_type_bit(slot);
     }
 
     pub fn gear_types(&self) -> u32 {
         self.attribs.get(&ATTRIB_FLAGS).copied().unwrap_or(0) as u32
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn buy_offer(
         &mut self,
         store: &mut Store,
         data: &StoreData,
         ctx: &StoreContext,
-        kind: usize,
-        id: u32,
-        clock_s: u32,
-        now_ms: i64,
+        purchase: OfferPurchase,
     ) -> Result<u32, PurchaseError> {
+        let OfferPurchase { kind, id, clock_s, now_ms } = purchase;
         let item = store.find(kind, id).cloned().ok_or(PurchaseError::Unknown)?;
         self.pay(item.cost)?;
         let mut row = GeneratedItem::from_offer(&item);
@@ -99,6 +106,11 @@ impl Profile {
         }
         let equip_id = self.next_equip_id();
         row.equip_id = equip_id;
+        if let Some(m) = item.made.as_ref().and_then(|id| self.made.get_mut(id))
+            && m.holds(&row)
+        {
+            m.equip_id = Some(equip_id);
+        }
         self.generated.insert(equip_id, row);
         if item.kind == KIND_GEAR && item.slot >= 0 {
             self.add_gear_type(item.slot);
@@ -118,18 +130,8 @@ impl Profile {
     }
 
     pub fn sell_generated(&mut self, data: &StoreData, equip_id: u32) -> Option<i64> {
-        let row = self.generated.remove(&equip_id)?;
+        let row = self.remove_generated_row(equip_id)?;
         let price = sell_price(row.cost, data.tables.sell_percent);
-        self.add_credits(price, false);
-        Some(price)
-    }
-
-    pub fn sell_fixed(&mut self, catalog: &Catalog, data: &StoreData, key: u32) -> Option<i64> {
-        let e = catalog.entries.get(&key)?;
-        if !self.owned_items.remove(&key) {
-            return None;
-        }
-        let price = sell_price(e.cost, data.tables.sell_percent);
         self.add_credits(price, false);
         Some(price)
     }

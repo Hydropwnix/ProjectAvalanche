@@ -10,9 +10,9 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_ID_128, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdInfo,
-    GetFileInformationByHandleEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, UnlockFile,
+    FILE_ID_128, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, FileIdInfo, GetDiskFreeSpaceExW, GetFileInformationByHandleEx, LOCKFILE_EXCLUSIVE_LOCK,
+    LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, UnlockFile,
 };
 use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
 
@@ -79,6 +79,19 @@ pub fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
 pub fn open_regular(path: &Path) -> io::Result<Option<File>> {
     let file = OpenOptions::new().read(true).share_mode(SHARE_ALL).custom_flags(NO_FOLLOW).open(path)?;
     Ok(is_regular(&file)?.then_some(file))
+}
+
+pub fn set_modified_regular(path: &Path, time: std::time::SystemTime) -> io::Result<bool> {
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+        .share_mode(SHARE_ALL)
+        .custom_flags(NO_FOLLOW)
+        .open(path)?;
+    if !is_regular(&file)? {
+        return Ok(false);
+    }
+    file.set_modified(time)?;
+    Ok(true)
 }
 
 pub fn id_of(path: &Path) -> io::Result<Option<FileId>> {
@@ -203,6 +216,12 @@ pub fn sync_file(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(feature = "cap-std")]
+pub fn rename_noreplace_in(dir: &impl AsRawHandle, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
+    let base = handle_path(dir)?;
+    rename_noreplace(&base.join(from), &base.join(to))
+}
+
+#[cfg(feature = "cap-std")]
 pub fn handle_path(handle: &impl AsRawHandle) -> io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
@@ -228,4 +247,12 @@ pub fn handle_path(handle: &impl AsRawHandle) -> io::Result<std::path::PathBuf> 
         }
         buf = vec![0u16; n];
     }
+}
+
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    let (path, mut free) = (verbatim(path)?, 0u64);
+    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(free)
 }

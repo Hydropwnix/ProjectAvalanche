@@ -6,7 +6,8 @@ pub const EVENT: &str = "ssx:event/exp_antarctica_craddock_drop_7_survive";
 
 fn manifest(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §21).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its data patches: https://github.com/MnkyArts/ProjectAvalanche/wiki/Data-Patches
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -61,7 +62,7 @@ score = 2500000
 
 const README: &str = r#"# A data package
 
-Three patches of the game's data records (Docs/architecture/content.md §21):
+Three patches of the game's data records (https://github.com/MnkyArts/ProjectAvalanche/wiki/Data-Patches):
 
 - `data/tuck.toml` patches `ssx:tuning/characterpropertiesasset/cp_max`: a faster tuck for the riders at the top of
   their stats.

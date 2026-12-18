@@ -1,114 +1,23 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::Value as Json;
+use ssx_content::ui::flow::patch::{self, Patch, Replaced};
+use ssx_content::ui::flow::{caps, json};
 
 #[derive(Clone, Debug)]
-pub struct Overlay {
-    pub states: Vec<AddState>,
-    pub transitions: Vec<AddTransition>,
-}
-
-#[derive(Clone, Debug)]
-pub struct AddState {
-    pub parent: String,
-    pub state: Json,
-}
-
-#[derive(Clone, Debug)]
-pub struct AddTransition {
-    pub state: String,
-    pub transition: Json,
-}
-
-fn members<'a>(o: &'a Json, what: &str, allowed: &[&str]) -> Result<&'a serde_json::Map<String, Json>> {
-    let m = o.as_object().with_context(|| format!("{what}: not an object"))?;
-    if let Some(k) = m.keys().find(|k| !allowed.contains(&k.as_str())) {
-        bail!("{what}: unknown member `{k}`");
-    }
-    Ok(m)
-}
-
-fn string(m: &serde_json::Map<String, Json>, key: &str, what: &str) -> Result<String> {
-    m.get(key).and_then(Json::as_str).map(str::to_string).with_context(|| format!("{what}: `{key}` must be a string"))
-}
-
-const MAX_ADDS: usize = 64;
+pub struct Overlay(pub Patch);
 
 impl Overlay {
     pub fn parse(text: &str) -> Result<Overlay> {
-        let j: Json = serde_json::from_str(text).context("the nav overlay")?;
-        let m = members(&j, "the nav overlay", &["format", "states", "transitions"])?;
-        if m.get("format").and_then(Json::as_u64) != Some(1) {
-            bail!("the nav overlay: `format` must be 1");
-        }
-        let list = |key: &str| -> Result<Vec<Json>> {
-            match m.get(key) {
-                None => Ok(Vec::new()),
-                Some(Json::Array(a)) => Ok(a.clone()),
-                Some(_) => bail!("the nav overlay: `{key}` must be an array"),
-            }
-        };
-        let mut states = Vec::new();
-        for s in list("states")? {
-            let m = members(&s, "an added state", &["parent", "state"])?;
-            let state =
-                m.get("state").filter(|v| v.is_object()).context("an added state: `state` must be an object")?;
-            states.push(AddState { parent: string(m, "parent", "an added state")?, state: state.clone() });
-        }
-        let mut transitions = Vec::new();
-        for t in list("transitions")? {
-            let m = members(&t, "an added transition", &["state", "transition"])?;
-            let tr = m
-                .get("transition")
-                .filter(|v| v.is_object())
-                .context("an added transition: `transition` must be an object")?;
-            transitions
-                .push(AddTransition { state: string(m, "state", "an added transition")?, transition: tr.clone() });
-        }
-        if states.len() + transitions.len() > MAX_ADDS {
-            bail!("the nav overlay: more than {MAX_ADDS} additions");
-        }
-        Ok(Overlay { states, transitions })
+        let root = json::read(text.as_bytes(), &caps::NAV_PATCH, json::Read::Strict)
+            .map_err(anyhow::Error::msg)
+            .context("the nav overlay")?
+            .root;
+        Ok(Overlay(patch::port(&root).map_err(anyhow::Error::msg)?))
     }
 
     pub fn apply(&self, root: &Json) -> Result<Json> {
-        let mut root = root.clone();
-        for add in &self.states {
-            let name = add.state.get("name").and_then(Json::as_str).context("an added state without a name")?;
-            if find(&root, name).is_some() {
-                bail!("the nav overlay adds {name}, which the statechart has");
-            }
-            let parent = find_mut(&mut root, &add.parent).with_context(|| format!("no state {}", add.parent))?;
-            let obj = parent.as_object_mut().context("a state is not an object")?;
-            let states = obj.entry("states").or_insert_with(|| Json::Array(Vec::new()));
-            states.as_array_mut().context("`states` is not an array")?.push(add.state.clone());
-        }
-        for add in &self.transitions {
-            let state = find_mut(&mut root, &add.state).with_context(|| format!("no state {}", add.state))?;
-            let obj = state.as_object_mut().context("a state is not an object")?;
-            let list = obj.entry("transitions").or_insert_with(|| Json::Array(Vec::new()));
-            let list = list.as_array_mut().context("`transitions` is not an array")?;
-            let event = add.transition.get("event").and_then(Json::as_str).context("a transition without an event")?;
-            if list.iter().any(|t| t.get("event").and_then(Json::as_str) == Some(event)) {
-                bail!("the nav overlay adds {event} to {}, which has a transition on it", add.state);
-            }
-            list.push(add.transition.clone());
-        }
-        Ok(root)
+        self.0.apply(root, ssx_content::PORT_NAMESPACE, &mut Replaced::new()).map_err(anyhow::Error::msg)
     }
-}
-
-fn find<'a>(s: &'a Json, name: &str) -> Option<&'a Json> {
-    if s.get("name").and_then(Json::as_str) == Some(name) {
-        return Some(s);
-    }
-    s.get("states").and_then(Json::as_array)?.iter().find_map(|c| find(c, name))
-}
-
-fn find_mut<'a>(s: &'a mut Json, name: &str) -> Option<&'a mut Json> {
-    if s.get("name").and_then(Json::as_str) == Some(name) {
-        return Some(s);
-    }
-    s.get_mut("states").and_then(Json::as_array_mut)?.iter_mut().find_map(|c| find_mut(c, name))
 }
 
 #[cfg(test)]
@@ -160,17 +69,38 @@ mod tests {
             {"name": "main", "initial": {"targets": [start]}, "states": [
                 {"name": "BootFlow", "states": [{"name": "bootlogo"}]},
                 {"name": "ActivityFeedEnabled", "states": [
-                    {"name": "MainFrontEndGlobe", "states": [{"name": "FrontEndGlobe", "states": [{"name": "MenuHub"}]}]},
+                    {"name": "MainFrontEndGlobe", "states": [{"name": "FrontEndGlobe", "states": [
+                        {"name": "MenuHub"},
+                        {"name": "Equipment", "initial": {"targets": ["EquipmentUser"]}, "states": [
+                            {"name": "EquipmentUser", "transitions": [
+                                {"event": "go_to_equipment_inventory", "targets": ["EquipmentInventory"]}
+                            ]},
+                            {"name": "EquipmentInventory"}
+                        ]}
+                    ]}]},
                     {"name": "MainActivityFeed", "states": [{"name": "ActivityFeed", "states": [{"name": "ActivityFeedClosed"}]}]}
                 ]},
                 {"name": "EquipmentLoading"},
                 {"name": "Gameplay", "states": [
                     {"name": "HUDLoaded", "states": [{"name": "HUD", "transitions": [
                         {"event": "go_to_quit_stage", "targets": ["QuitStaging"]}
-                    ]}]},
+                    ]}, {"name": "PauseMenu"}, {"name": "InGameSettingsMenu"}]},
                     {"name": "HUDUnloaded", "states": [{"name": "QuitStaging"}]}
                 ]}
-            ]}
+            ]},
+            toggled("finishmessage", "finishmessage", "hud_finishmessage"),
+            toggled("nisprompt", "nisprompt", "hud_nisprompt"),
+            toggled("hintpanel", "hint", "hint"),
+            toggled("hudmeters", "hudmeters", "hud_hudmeters")
+        ]})
+    }
+
+    fn toggled(region: &str, name: &str, view: &str) -> Json {
+        let (on, off) = (format!("{name}_on"), format!("{name}_off"));
+        serde_json::json!({"name": region, "initial": {"targets": [off]}, "states": [
+            {"name": on, "onEnter": [["loadView", [view]]], "onExit": [["unloadView", [view]]],
+                "transitions": [{"event": format!("{name}_disable"), "targets": [off]}]},
+            {"name": off, "transitions": [{"event": format!("{name}_enable"), "targets": [on]}]}
         ]})
     }
 
@@ -200,6 +130,104 @@ mod tests {
             settle(&mut nav);
             assert!(nav.is_active("AvaMaps") && nav.is_active("FrontEndGlobe"), "from {start}");
             assert!(!nav.is_active("Gameplay") && !nav.is_active("EquipmentLoading"), "from {start}");
+        }
+    }
+
+    #[test]
+    fn the_maps_page_goes_to_the_equipment_screen_and_back() {
+        let text = super::super::read_text(
+            &super::super::files::PortFiles,
+            &format!("{}nav/overlay.json", super::super::ROOT),
+        )
+        .unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        for inventory in [false, true] {
+            let mut nav = crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape("MenuHub")).unwrap()).unwrap();
+            settle(&mut nav);
+            nav.raise("go_to_ava_maps");
+            settle(&mut nav);
+            nav.raise("go_to_equipment");
+            settle(&mut nav);
+            assert!(nav.is_active("EquipmentUser") && !nav.is_active("AvaMaps"));
+            if inventory {
+                nav.raise("go_to_equipment_inventory");
+                settle(&mut nav);
+                assert!(nav.is_active("EquipmentInventory"));
+            }
+            nav.raise("go_to_ava_maps");
+            settle(&mut nav);
+            assert!(nav.is_active("AvaMaps") && !nav.is_active("Equipment"), "inventory {inventory}");
+        }
+    }
+
+    #[test]
+    fn the_hud_layout_screen_loads_its_examples_and_leaves_the_rest() {
+        use crate::game::fe::ava::hud_layout::{CLOSE_PAUSE, OPEN_PAUSE};
+        let text = super::super::read_text(
+            &super::super::files::PortFiles,
+            &format!("{}nav/overlay.json", super::super::ROOT),
+        )
+        .unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        let run = |nav: &mut crate::game::nav::Nav, event: &str| {
+            nav.raise(event);
+            let mut got = Vec::new();
+            while let Some(a) = nav.next_action() {
+                got.push(a.to_string());
+                nav.complete();
+            }
+            got
+        };
+        let mut nav =
+            crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape("InGameSettingsMenu")).unwrap()).unwrap();
+        settle(&mut nav);
+        run(&mut nav, "nisprompt_enable");
+        let opened = run(&mut nav, OPEN_PAUSE);
+        assert!(nav.is_active("AvaHudLayoutPause") && !nav.is_active("InGameSettingsMenu"));
+        for view in ["avahudlayoutpause", "hud_hudmeters", "hud_finishmessage", "hint"] {
+            assert!(opened.contains(&format!("loadView({view})")), "{view}: {opened:?}");
+        }
+        assert!(!opened.iter().any(|a| a.contains("hud_nisprompt")), "{opened:?}");
+        assert!(
+            nav.is_active("finishmessage_example") && nav.is_active("hint_example") && nav.is_active("nisprompt_on")
+        );
+        let finish = run(&mut nav, "finishmessage_enable");
+        assert_eq!(finish, ["unloadView(hud_finishmessage)", "loadView(hud_finishmessage)"]);
+        let closed = run(&mut nav, CLOSE_PAUSE);
+        assert!(nav.is_active("InGameSettingsMenu"));
+        assert!(
+            closed.contains(&"unloadView(hint)".to_string())
+                && closed.contains(&"unloadView(hud_hudmeters)".to_string())
+        );
+        assert!(!closed.iter().any(|a| a.contains("nisprompt") || a.contains("finishmessage")), "{closed:?}");
+        assert!(nav.is_active("finishmessage_on") && nav.is_active("nisprompt_on") && nav.is_active("hint_off"));
+    }
+
+    #[test]
+    fn a_lost_levels_message_comes_up_over_any_screen_and_its_ok_goes_on() {
+        let files = super::super::files::PortFiles;
+        let pop = super::super::read_text(&files, &format!("{}popups/ava_level_lost.pop", super::super::ROOT)).unwrap();
+        let def = crate::game::fe::popup::parse("ava_level_lost", &pop).unwrap();
+        assert!(def.use_override, "the reason is the body");
+        assert_eq!(def.buttons, [("TXT_OK".to_string(), "ava_level_lost_ok".to_string())]);
+        let text = super::super::read_text(&files, &format!("{}nav/overlay.json", super::super::ROOT)).unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        for start in ["EquipmentLoading", "MenuHub", "bootlogo"] {
+            let mut nav = crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape(start)).unwrap()).unwrap();
+            settle(&mut nav);
+            nav.raise(crate::game::fe::level_lost::MESSAGE);
+            assert_eq!(nav.next_action().map(|a| a.to_string()), Some("pushPopup(ava_level_lost)".into()), "{start}");
+            nav.complete();
+            settle(&mut nav);
+            nav.raise("ava_level_lost_ok");
+            let mut got = Vec::new();
+            while let Some(a) = nav.next_action() {
+                got.push(a.to_string());
+                nav.complete();
+            }
+            let ok = format!("{}()", crate::game::fe::level_lost::MESSAGE_OK);
+            assert_eq!(got, ["popPopup(ava_level_lost)".to_string(), ok], "{start}");
+            assert!(nav.is_active(start), "{start}");
         }
     }
 }

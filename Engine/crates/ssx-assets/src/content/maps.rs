@@ -36,6 +36,8 @@ pub struct LayoutBase {
     pub index: usize,
 }
 
+const FIELD_TRACK_NAME: u32 = 0x1A72_5E76;
+
 impl GameContent {
     pub fn map(&self, id: &ContentId) -> Result<Found<Map>, LoadError> {
         if id.kind() != Kind::Map {
@@ -131,11 +133,23 @@ impl GameContent {
                 "{id}: a map's lighting is a preset of the disc by id (a package changes it by its override or patch)"
             );
         }
+        let (key, disc) = self.disc_lighting_keyed(id)?;
+        Ok(self.route_lighting(key, disc))
+    }
+
+    pub fn disc_lighting(&self, id: &ContentId) -> Result<LightingPreset> {
+        if id.kind() != Kind::Lighting || id.namespace() != BASE_NAMESPACE {
+            bail!("{id}: not a lighting preset of the disc");
+        }
+        self.disc_lighting_keyed(id).map(|(_, p)| p)
+    }
+
+    fn disc_lighting_keyed(&self, id: &ContentId) -> Result<(u32, LightingPreset)> {
         let records = self.disc_records().context("the disc's records are not indexed")?;
         let names = records.names().map_err(anyhow::Error::msg)?;
         let &(_, key) = names.by_id.get(id).with_context(|| format!("{id}: no lighting preset of the disc"))?;
         let disc = crate::vault_db::with_attribdb(self.big_root(), |db| crate::track_lighting::preset(db, key, None))?;
-        Ok(self.route_lighting(key, disc))
+        Ok((key, disc))
     }
 
     pub fn layout_base(&self, id: &ContentId) -> Result<LayoutBase> {
@@ -143,7 +157,7 @@ impl GameContent {
             bail!("{id}: a layout sits on a drop of the disc (ssx:drop/<ui_drop name>)");
         }
         let ui_drop = id.path().to_string();
-        let ge = super::data::events::ge_drop_of(self.big_root(), &ui_drop)?
+        let ge = super::data::events::disc_ge_drop_of(self.big_root(), &ui_drop)?
             .filter(|&k| k != 0)
             .with_context(|| format!("{id}: no ui_drop of that name with a ge_drop"))?;
         for track in super::data::simid::member_tracks() {
@@ -153,6 +167,35 @@ impl GameContent {
             }
         }
         bail!("{id}: its ge_drop 0x{ge:08x} has no start locator on any track")
+    }
+
+    pub fn drop_terrain(&self, ge: u32, whole: bool) -> Result<u64> {
+        use ssx_formats::attrib::Value;
+        use ssx_rules::locators::{CLASS_DROP, CLASS_TRACK, FIELD_TRACK};
+        use ssx_rules::vault_db::{single, single_text, with_attribdb};
+        let name = with_attribdb(self.big_root(), |db| {
+            let track = match db.field(CLASS_DROP, ge, FIELD_TRACK)?.and_then(|f| single(&f.data).cloned()) {
+                Some(Value::Ref(r)) => r.collection,
+                _ => return Ok(None),
+            };
+            Ok(db.field(CLASS_TRACK, track, FIELD_TRACK_NAME)?.and_then(|f| single_text(&f.data)))
+        })?;
+        let track = name
+            .as_deref()
+            .and_then(|n| n.strip_suffix("_track"))
+            .with_context(|| format!("ge_drop 0x{ge:08x} names no track"))?;
+        let dir = ssx_rules::data_roots::track_dir(self.big_root(), track)
+            .with_context(|| format!("{}: no track folder", ssx_core::text::shown_max(track, 64)))?;
+        let files = match whole {
+            true => None,
+            false => {
+                let starts = ssx_rules::locators::load_drop_starts(self.big_root(), track)?;
+                let start = starts.into_iter().find(|d| d.drop_key == ge);
+                Some(start.with_context(|| format!("{track}: ge_drop 0x{ge:08x} has no start locator"))?.terrain_files)
+            }
+        };
+        let pieces = crate::terrain::load_track_files(&dir, files.as_deref())?;
+        crate::terrain::refined_within_budget(track, &pieces).map_err(anyhow::Error::msg)
     }
 
     pub fn mount_folder(&self, dir: &Path, mounted: &[(String, Version)]) -> Result<(String, Version, Vec<ContentId>)> {

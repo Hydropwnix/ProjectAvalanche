@@ -9,8 +9,10 @@ use super::{
     StatKey, Wait, World, fnv1, game_state_type,
 };
 use crate::game::Binder;
+use crate::game::batch::{BatchScript, Guarded};
 use crate::game::bindings::Binding;
 use crate::game::record::{Hook, Rec, Recorder, world_state_hooked};
+use crate::limits::{HostCap, Limit};
 use crate::number::to_int;
 use crate::value::Value;
 use crate::vm::{Lua, LuaError, LuaResult};
@@ -23,6 +25,7 @@ pub struct BatchReport {
     pub nodes: BTreeMap<&'static str, usize>,
     pub not_ported: BTreeMap<&'static str, usize>,
     pub problems: Vec<String>,
+    pub breach: Option<(usize, Limit)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +43,8 @@ pub struct Builder<W: World> {
     current: Option<Cur>,
     pending: Vec<Objective>,
     open_block: Option<(Cur, usize)>,
+    objectives_made: usize,
+    nodes_made: usize,
 }
 
 pub fn load_batch<W: World + 'static>(
@@ -69,6 +74,8 @@ pub fn load_batch_with<W: World + 'static>(
         current: None,
         pending: Vec::new(),
         open_block: None,
+        objectives_made: 0,
+        nodes_made: 0,
     }));
     let own_rec: Rec = Rc::new(RefCell::new(Recorder::default()));
     let rec = rec.unwrap_or(&own_rec);
@@ -76,10 +83,16 @@ pub fn load_batch_with<W: World + 'static>(
     let hook: Hook = Rc::new(move |l, binding, args| hb.borrow_mut().call(l, binding, args));
     let mut l = world_state_hooked(Binder::Objectives, rec, true, Some(hook));
     setup(&mut l);
-    for (name, src) in scripts {
+    for (i, (name, src)) in scripts.iter().enumerate() {
         b.borrow_mut().script = name.clone();
-        let r = l.exec(src, name).err().map(|e| e.message());
-        b.borrow_mut().report.scripts.push((name.clone(), r));
+        let r = l.exec(src, name).err();
+        let limit = r.as_ref().and_then(LuaError::limit);
+        let mut bm = b.borrow_mut();
+        bm.report.scripts.push((name.clone(), r.map(|e| e.message())));
+        if let Some(k) = limit {
+            bm.report.breach = Some((i, k));
+            break;
+        }
     }
     drop(l);
     let Ok(cell) = Rc::try_unwrap(b) else { unreachable!("the Lua state that held the builder is gone") };
@@ -88,6 +101,19 @@ pub fn load_batch_with<W: World + 'static>(
         bd.report.problems.push(format!("objective {} begun, never ended ({})", o.name, o.script));
     }
     (bd.runner, bd.world, bd.report)
+}
+
+pub fn load_batch_guarded<W: World + Clone + Send + Sync + 'static>(
+    runner: &Runner,
+    set: SetId,
+    scripts: &[BatchScript],
+    world: &W,
+) -> Guarded<(Runner, W, BatchReport)> {
+    crate::game::batch::run_guarded(scripts, |list| {
+        let out = load_batch(runner.clone(), set, list, world.clone(), None);
+        let breach = out.2.breach;
+        (out, breach)
+    })
 }
 
 fn name(l: &Lua, a: &[Value], i: usize) -> LuaResult<Name> {
@@ -139,8 +165,21 @@ impl<W: World> Builder<W> {
         self.current.ok_or_else(|| l.rt_error("no current objective (BeginObjective missing)"))
     }
 
-    fn append(&mut self, l: &Lua, b: &'static Binding, n: Node) -> LuaResult<()> {
+    fn append(&mut self, l: &mut Lua, b: &'static Binding, n: Node) -> LuaResult<()> {
         let c = self.current(l)?;
+        let (size, depth) = n.measure();
+        l.charge(size as u64)?;
+        self.nodes_made += 1;
+        if self.nodes_made > crate::game::MAX_NODES {
+            return Err(l.breach(Limit::Host(HostCap::Nodes)));
+        }
+        let at = match self.objective(c).nodes.last() {
+            Some(last) if !last.complete() => last.operand_depth(),
+            _ => 0,
+        };
+        if at + depth > crate::game::MAX_COMBINATOR_DEPTH {
+            return Err(l.breach(Limit::Host(HostCap::CombinatorDepth)));
+        }
         *self.report.nodes.entry(b.name).or_default() += 1;
         let o = self.objective(c);
         if let Some(last) = o.nodes.last()
@@ -156,7 +195,7 @@ impl<W: World> Builder<W> {
         Ok(())
     }
 
-    fn append_stat(&mut self, l: &Lua, b: &'static Binding, w: Wait) -> LuaResult<()> {
+    fn append_stat(&mut self, l: &mut Lua, b: &'static Binding, w: Wait) -> LuaResult<()> {
         self.append(l, b, Node::Wait(w.clone()))?;
         if let Some((c, k)) = self.open_block
             && let Some(Node::Stats(s)) = self.objective(c).nodes.get_mut(k)
@@ -407,8 +446,13 @@ impl<W: World> Builder<W> {
         Ok(None)
     }
 
-    fn begin(&mut self, l: &Lua, a: &[Value], over: bool) -> LuaResult<Option<Box<dyn std::any::Any>>> {
+    fn begin(&mut self, l: &mut Lua, a: &[Value], over: bool) -> LuaResult<Option<Box<dyn std::any::Any>>> {
         let n = name(l, a, 1)?;
+        self.objectives_made += 1;
+        if self.objectives_made > crate::game::MAX_OBJECTIVES {
+            return Err(l.breach(Limit::Host(HostCap::Objectives)));
+        }
+        self.nodes_made = 0;
         let found = if over { super::find(&self.runner.sets, n.hash) } else { None };
         match found {
             Some((s, i)) => {
@@ -462,7 +506,12 @@ impl<W: World> Builder<W> {
 }
 
 pub fn mirrored_grab(grab: i32) -> i32 {
-    // TODO(guess): entry 0 (`Grab_None`) is not written by the constructor (an uninitialised stack word; no script adds grab 0); settle: the stack slot's earlier contents at 0x824DD968.
+    // PORT(choice): `Grab_None` (0) mirrors to itself and an id outside 0…13 is returned unchanged. The console indexes
+    // its stack table without a check, and its entry 0 is never written (0x824DD968 stores entries
+    // 1…13 at r1+0x64…0x94 and reads r1+0x60 + 4·grab: a word left in the new frame by earlier calls, not by this
+    // function's callees, so its value is whatever ran before); no disc script reaches it (it runs for
+    // `INT_ScoringTrickId`, 0xF3, only: the 21 such `DO_TutorialTrickObjectiveAdd` calls of the 27 in
+    // `tutorial0001_1_1/tutorialobjectives.lua` name `Grab_Rocket` … `Grab_Signature`), only a mod's script can.
     const MIRROR: [i32; 14] = [0, 1, 10, 4, 3, 9, 13, 7, 11, 5, 2, 8, 12, 6];
     usize::try_from(grab).ok().and_then(|i| MIRROR.get(i)).copied().unwrap_or(grab)
 }

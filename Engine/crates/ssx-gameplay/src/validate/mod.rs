@@ -1,4 +1,5 @@
 mod limits;
+mod props;
 mod reports;
 mod track;
 
@@ -6,6 +7,7 @@ mod track;
 mod tests;
 
 pub use limits::*;
+pub use props::{Enclosure, PROP_DEPTH_MARGIN_M, PropSolid, ShapePiece, SolidPiece, shape_pieces};
 pub use track::{Arrival, RiderValidation};
 
 pub use ssx_net_proto::Check;
@@ -42,8 +44,8 @@ pub struct Policy {
 }
 
 impl Default for Policy {
-    // TODO(guess): the defaults are a port choice (the game has no validation): invalidate for every check; settle: the
-    // operators' experience with kicks against invalidations on public servers.
+    // PORT(choice): the defaults: invalidate for every check; tuning: the operators' experience with kicks against
+    // invalidations on public servers; the game has no validation.
     fn default() -> Self {
         Self { actions: [Action::Invalidate; 6] }
     }
@@ -82,10 +84,12 @@ pub enum Measure {
     StartFirst,
     Gates,
     TimeLimit,
+    Frozen,
+    Prop,
 }
 
 impl Measure {
-    pub const ALL: [Measure; 18] = [
+    pub const ALL: [Measure; 20] = [
         Measure::Fall,
         Measure::Horizontal,
         Measure::Step,
@@ -104,6 +108,8 @@ impl Measure {
         Measure::StartFirst,
         Measure::Gates,
         Measure::TimeLimit,
+        Measure::Frozen,
+        Measure::Prop,
     ];
 
     pub fn check(self) -> Check {
@@ -114,7 +120,9 @@ impl Measure {
             | Self::Landing
             | Self::Execution
             | Self::StartPlace
-            | Self::StartFirst => Check::Step,
+            | Self::StartFirst
+            | Self::Frozen
+            | Self::Prop => Check::Step,
             Self::SplitOrder | Self::SplitHeight => Check::Splits,
             Self::Finish | Self::Gates => Check::Finish,
             Self::ClockStart | Self::ClockReady | Self::ClockBehind | Self::StartExecution | Self::TimeLimit => {
@@ -144,6 +152,8 @@ impl Measure {
             Self::StartFirst => "step: the start's first executions",
             Self::Gates => "finish: the map's gates",
             Self::TimeLimit => "clock: the map's time limit",
+            Self::Frozen => "step: a frozen rider's executions",
+            Self::Prop => "step: through a prop",
         }
     }
 

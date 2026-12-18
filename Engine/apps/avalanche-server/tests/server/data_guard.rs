@@ -31,6 +31,7 @@ fn a_runs_data_folder_passes_the_guard() {
         resources: Path::new("resources"),
         rules: Some(Path::new("big")),
         blocklist: Some(Path::new(LIST)),
+        title_update: None,
     };
     guard::prepare(&data, &BTreeSet::new(), &configured).unwrap_or_else(|e| panic!("{e} ({written:?})"));
     let e = guard::prepare(&data, &BTreeSet::new(), &Configured::resources(Path::new("resources"))).unwrap_err();

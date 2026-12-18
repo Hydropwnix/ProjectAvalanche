@@ -95,6 +95,7 @@ fn one_random_row_per_rival_character() {
     let reqs = bot_requests(&[fnv1(b"zoe")], &rows, |c| c != griff, |_| 0);
     assert_eq!(reqs.iter().map(|r| r.ghost_id).collect::<Vec<_>>(), [4]);
     assert_eq!((reqs[0].character, reqs[0].tint), (GENERIC_CHARACTER, GENERIC_TINT));
+    assert_eq!((reqs[0].racer_type, reqs[0].catchup, reqs[0].collision, reqs[0].racer_kind), (0, 0, false, 1));
 }
 
 #[test]
@@ -110,21 +111,21 @@ fn the_query_hands_over_the_bots_velocity_within_reach() {
 }
 
 #[test]
-fn the_twister_matches_the_reference() {
-    let mut mt = Box::new([0u32; 624]);
-    mt[0] = 5489;
-    for i in 1..624 {
-        mt[i] = 1_812_433_253u32.wrapping_mul(mt[i - 1] ^ (mt[i - 1] >> 30)).wrapping_add(i as u32);
+fn the_drawn_clock_moves_on_between_two_updates() {
+    let mut clock = BotClock::default();
+    let mut last = 0.0;
+    for (k, dilation) in [1.0, 1.0, 0.2, 0.2, 0.05, 0.5, 1.0].into_iter().enumerate() {
+        let before = clock.seconds;
+        clock.advance(1.2, None, dilation / 30.0);
+        for behind in [1.0, 0.75, 0.5, 0.25, 0.0] {
+            let t = clock.drawn(behind);
+            assert!(t >= last - 1e-7, "update {k}: {t} after {last}");
+            assert!(t >= before - 1e-7 && t <= clock.seconds + 1e-7);
+            last = t;
+        }
+        assert!((clock.drawn(1.0) - before).abs() < 1e-6, "a whole update behind: the clock before it");
     }
-    let mut g = Mt19937 { mt, index: 624 };
-    assert_eq!(g.next_u32(), 3_499_211_612);
-    assert_eq!(g.next_u32(), 581_869_302);
-    let mut a = Mt19937::seeded(DEFAULT_BOT_SEED);
-    let mut b = Mt19937::seeded(DEFAULT_BOT_SEED);
-    for n in 1..50 {
-        let x = a.below(n);
-        assert!(x < n && x == b.below(n));
-    }
+    assert_eq!(clock.drawn(2.0), clock.drawn(1.0), "at most one update behind");
 }
 
 #[test]
@@ -182,6 +183,7 @@ fn explore_rows_become_racers_of_type_two_in_leaderboard_order() {
         message: Default::default(),
         places: None,
         goal: None,
+        quick_select: false,
     };
     let reqs = explore_requests(&def);
     assert_eq!(reqs.iter().map(|r| r.ghost_id).collect::<Vec<_>>(), [2, 3, 1]);
@@ -189,4 +191,153 @@ fn explore_rows_become_racers_of_type_two_in_leaderboard_order() {
     def.event_type = Some(crate::event::EventType::TrickGhosts);
     let reqs = explore_requests(&def);
     assert_eq!(reqs.iter().map(|r| r.ghost_id).collect::<Vec<_>>(), [1, 3, 2]);
+    let names: Vec<RacerName> = reqs.iter().map(|r| r.name).collect();
+    assert_eq!(
+        names,
+        ["TXT_EXPLORE_GHOST_MEDAL_GOLD", "TXT_EXPLORE_GHOST_MEDAL_SILVER", "TXT_EXPLORE_GHOST_MEDAL_BRONZE"]
+            .map(RacerName::Text)
+    );
+}
+
+#[test]
+fn a_free_ride_requests_no_explore_ghosts_and_changes_nothing_else() {
+    use crate::event::EventType::{self, *};
+    for t in (0..=8).map(|v| EventType::from_raw(v).expect("a UI_EventType")) {
+        let event = start_drop_racers(t, false);
+        let expected = match t {
+            RaceBots | TrickBots => StartDropRacers::Bots,
+            RaceGhosts | TrickGhosts => StartDropRacers::ExploreGhosts,
+            _ => StartDropRacers::None,
+        };
+        assert_eq!(event, expected, "{t:?} without the flag");
+        let free = start_drop_racers(t, true);
+        match t {
+            RaceGhosts | TrickGhosts => assert_eq!(free, StartDropRacers::None, "{t:?} in a free ride"),
+            _ => assert_eq!(free, event, "{t:?}: the flag changes only the explore ghosts"),
+        }
+    }
+}
+
+#[test]
+fn bots_are_named_after_their_characters() {
+    let row = |ghost_id, character| Rival {
+        starting_idx: 1,
+        ghost_id,
+        character,
+        catchup: CATCHUP_NONE,
+        score: 1000,
+        tuned_score: u32::MAX,
+        lap: 0,
+        end_bits: [0; 3],
+    };
+    let elise = fnv1(b"elise");
+    let reqs = bot_requests(&[elise], &[row(1, 77), row(2, elise)], |c| c == elise, |_| 0);
+    assert_eq!(
+        reqs.iter().map(|r| (r.character, r.name)).collect::<Vec<_>>(),
+        [(GENERIC_CHARACTER, RacerName::Character), (elise, RacerName::Character)]
+    );
+    assert_eq!(reqs.iter().map(|r| r.tint).collect::<Vec<_>>(), [GENERIC_TINT, BOT_TINT]);
+}
+
+#[test]
+fn a_racer_label_takes_its_tint_swizzled_under_the_fade() {
+    assert_eq!(racer_label_colour(BOT_TINT, 1.0), 0xFFF3_B805);
+    assert_eq!(racer_label_colour(BOT_TINT, 0.5), 0x7FF3_B805);
+    assert_eq!(racer_label_colour(BOT_TINT, 0.0), 0x00F3_B805);
+    assert_eq!(racer_label_colour(BOT_TINT, 1.7), 0xFFF3_B805);
+    assert_eq!(racer_label_colour(BOT_TINT, -0.2), 0x00F3_B805);
+    assert_eq!(racer_label_colour(GENERIC_TINT, 1.0), 0xFF0C_4E50);
+}
+
+#[test]
+fn a_racers_alpha_is_its_fade_unless_the_game_hides_it() {
+    let explore = RacerAlphaInputs { explore: true, ..Default::default() };
+    let tour = RacerAlphaInputs::default();
+    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, true, explore, false, 33), 0.4);
+    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, false, explore, false, 33), 0.0, "+0xB8 clear");
+    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, true, explore, false, 0), 0.0, "Explore, no race clock yet");
+    assert_eq!(racer_alpha(1, 1.0, false, tour, false, 0), 1.0, "World Tour: no clock term, no gate");
+    assert_eq!(racer_alpha(1, 1.0, false, explore, false, 0), 0.0);
+    assert_eq!(racer_alpha(1, 1.0, false, explore, false, 1), 1.0);
+    let world_off = RacerAlphaInputs { world_render_disabled: true, ..tour };
+    assert_eq!(racer_alpha(1, 1.0, true, world_off, true, 5), 0.0, "even a racer in the NIS");
+    let outro = RacerAlphaInputs { outro_active: true, ..tour };
+    assert_eq!(racer_alpha(1, 1.0, true, outro, false, 5), 0.0, "the outro without the racer");
+    assert_eq!(racer_alpha(1, 1.0, true, outro, true, 5), 1.0, "the racer in the outro's NIS");
+    assert_eq!(RACER_ALPHA_DRAWN_ABOVE, 1.192_092_9e-7);
+    assert_eq!(racer_label_colour(BOT_TINT, racer_alpha(1, 1.0, true, outro, false, 5)), 0x00F3_B805);
+}
+
+#[test]
+fn the_ghost_managers_latches_follow_the_ready_loop_race_start_and_results() {
+    let mut g = GhostLatches::default();
+    assert_eq!(g.update(false, false), Some(false), "the intro before the ready loop");
+    assert_eq!(g.update(false, true), Some(true), "the ready loop latches");
+    assert_eq!(g.update(false, false), Some(true), "and holds after it");
+    assert_eq!(g.update(true, false), None);
+    assert!(g.hud_list && g.ready_latch);
+    assert_eq!(g.update(false, true), None);
+    g.on_results();
+    assert_eq!(g, GhostLatches::default());
+    assert_eq!(g.update(false, false), Some(false), "after the results the explore racers' gate is closed");
+    assert_eq!(g.update(false, true), Some(true));
+    let mut r = BotRace { ready_gate: true, running: true, ..BotRace::default() };
+    r.reset();
+    assert!(!r.ready_gate && !r.running);
+}
+
+fn own_replay(slot: u32, score: u32) -> ssx_assets::ghosts::GhostReplay {
+    let header = ssx_formats::ghost::UserHeader { gamertag: "Rider".into(), gear_flags: 0, score, build: 0 };
+    let (times, positions, scores) = (vec![0.0], vec![[0.0; 3]], vec![0.0]);
+    ssx_assets::ghosts::GhostReplay { id: slot, header, times, positions, scores, poses: Vec::new(), rejected: 0 }
+}
+
+fn medal_bot(id: i32) -> Bot {
+    let request = BotRequest { ghost_id: id, ghost_type: GHOST_TYPE_DISC, start_slot: 1, ..own_ghost_request(0) };
+    Bot::new(request, None, own_replay(0, 0), None)
+}
+
+#[test]
+fn a_restart_reloads_the_own_ghost_from_its_slot() {
+    let mut race = BotRace { bots: vec![medal_bot(11), medal_bot(22)], ..BotRace::default() };
+    assert_eq!(race.own_ghost_slot(), None);
+    race.reload_own_ghost(Some(own_replay(3, 1)));
+    assert_eq!(race.bots.len(), 2, "no request: nothing is loaded");
+    race.add_own_ghost(own_ghost_request(3), own_replay(3, 50_366));
+    assert_eq!(race.own_ghost_slot(), Some(3));
+    race.reset();
+    race.reload_own_ghost(Some(own_replay(3, 141_000)));
+    let ids: Vec<(i32, u32)> = race.bots.iter().map(|b| (b.request.ghost_id, b.replay.header.score)).collect();
+    assert_eq!(ids, [(3, 141_000), (11, 0), (22, 0)]);
+    assert_eq!(race.bots[0].request, own_ghost_request(3));
+    race.reload_own_ghost(None);
+    assert_eq!(race.bots.iter().map(|b| b.request.ghost_id).collect::<Vec<_>>(), [11, 22]);
+    assert_eq!(race.own_ghost_slot(), Some(3), "the request stands");
+    race.reload_own_ghost(Some(own_replay(3, 141_000)));
+    assert_eq!(race.bots.iter().map(|b| b.request.ghost_id).collect::<Vec<_>>(), [3, 11, 22]);
+    let mut race = BotRace { bots: vec![medal_bot(11)], ..BotRace::default() };
+    race.request_own_ghost(own_ghost_request(5));
+    assert_eq!((race.bots.len(), race.own_ghost_slot()), (1, Some(5)));
+    race.reload_own_ghost(Some(own_replay(5, 9_000)));
+    assert_eq!(race.bots.iter().map(|b| b.request.ghost_id).collect::<Vec<_>>(), [5, 11]);
+}
+
+#[test]
+fn the_requests_keep_their_order_whether_the_own_ghost_loaded() {
+    let mut race = BotRace { bots: vec![medal_bot(11), medal_bot(22)], ..BotRace::default() };
+    let ids = |race: &BotRace| race.requests().iter().map(|r| r.ghost_id).collect::<Vec<_>>();
+    let racers = |race: &BotRace| -> Vec<Option<(usize, i32)>> {
+        (0..4).map(|k| race.request_racer(k).map(|(i, b)| (i, b.request.ghost_id))).collect()
+    };
+    assert_eq!(ids(&race), [11, 22]);
+    assert_eq!(racers(&race), vec![Some((0, 11)), Some((1, 22)), None, None]);
+    race.request_own_ghost(own_ghost_request(3));
+    assert_eq!(ids(&race), [3, 11, 22]);
+    assert_eq!(racers(&race), vec![None, Some((0, 11)), Some((1, 22)), None]);
+    race.reload_own_ghost(Some(own_replay(3, 5)));
+    assert_eq!(ids(&race), [3, 11, 22]);
+    assert_eq!(racers(&race), vec![Some((0, 3)), Some((1, 11)), Some((2, 22)), None]);
+    race.reload_own_ghost(None);
+    assert_eq!(ids(&race), [3, 11, 22]);
+    assert_eq!(racers(&race), vec![None, Some((0, 11)), Some((1, 22)), None]);
 }

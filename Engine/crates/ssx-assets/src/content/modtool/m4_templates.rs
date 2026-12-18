@@ -4,7 +4,8 @@ use anyhow::Result;
 
 fn manifest(name: &str, body: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2, §15).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
+# Its skies, lighting and shaders: https://github.com/MnkyArts/ProjectAvalanche/wiki/Skies-Lighting-and-Shaders
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`.
 
 [resource]
@@ -72,7 +73,7 @@ pub(super) fn sky(root: &Path, name: &str) -> Result<()> {
     }
     std::fs::write(
         root.join("skies/dusk.toml"),
-        r#"# A cubemap sky (Docs/architecture/content.md §15.1). Faces +X, -X, +Y, -Y, +Z, -Z.
+        r#"# A cubemap sky (https://github.com/MnkyArts/ProjectAvalanche/wiki/Skies-Lighting-and-Shaders). Faces +X, -X, +Y, -Y, +Z, -Z.
 type = "cubemap"
 faces = ["skies/px.png", "skies/nx.png", "skies/py.png", "skies/ny.png", "skies/pz.png", "skies/nz.png"]
 # how 8-bit faces are read: srgb (what image tools write) or linear
@@ -93,7 +94,7 @@ reflection = false
     std::fs::write(
         root.join("lighting/day_sunny.toml"),
         format!(
-            "# A patch of the disc's preset: only the fields given change (Docs/architecture/content.md §15.2).\nsky = \"{name}:sky/dusk\"\n"
+            "# A patch of the disc's preset: only the fields given change (https://github.com/MnkyArts/ProjectAvalanche/wiki/Skies-Lighting-and-Shaders).\nsky = \"{name}:sky/dusk\"\n"
         ),
     )?;
     Ok(())
@@ -129,7 +130,7 @@ pub(super) fn lighting(root: &Path, name: &str) -> Result<()> {
     std::fs::create_dir_all(root.join("lighting"))?;
     std::fs::write(
         root.join("lighting/day_sunny.toml"),
-        r#"# A patch of ssx:lighting/day_sunny_lighting (Docs/architecture/content.md §15.2): numbers, four numbers for
+        r#"# A patch of ssx:lighting/day_sunny_lighting (https://github.com/MnkyArts/ProjectAvalanche/wiki/Skies-Lighting-and-Shaders): numbers, four numbers for
 # vectors, texture ids for textures; a field unnamed on the disc as "0x<8 hex digits>".
 # The sun's direction (dirLight_Direction, dirLight_Offset) and the night flag (isNightCondition) are simulation
 # fields: a ride with them changed is not the base game's.
@@ -162,7 +163,7 @@ files = ["shaders/*.wgsl"]
     std::fs::create_dir_all(root.join("shaders"))?;
     std::fs::write(
         root.join("materials/glow_wood.toml"),
-        r#"# An object material with a shader hook (Docs/architecture/content.md §13.5, §15.6).
+        r#"# An object material with a shader hook (https://github.com/MnkyArts/ProjectAvalanche/wiki/Skies-Lighting-and-Shaders).
 family = "object"
 effect = "object_default"
 # the hook module: its `surface` and `vertex_offset` (both optional) run inside the family's shader

@@ -144,6 +144,7 @@ pub(super) mod id {
     pub const NUM_CHARACTERS_TAKEN_DOWN: usize = 24;
     pub const NUM_CHARACTERS_TAKEN_DOWN_TRACK: usize = 25;
     pub const MAX_AVALANCHE_MASS_TRACK: usize = 48;
+    pub const MAX_CHARACTER_LEVEL: usize = 49;
     pub const NUM_TIMES_COMPETED_RACE_TRACK: usize = 30;
     pub const NUM_TIMES_COMPETED_TRICK_TRACK: usize = 31;
     pub const NUM_TIMES_COMPETED_SURVIVE_TRACK: usize = 32;
@@ -162,7 +163,12 @@ pub(super) mod id {
     pub const NUM_COMBOS_CHAINED_TRICK_COMBO: usize = 66;
     pub const NUM_COMBOS_CHAINED_TRACK: usize = 67;
     pub const NUM_COMBOS_CHAINED: usize = 68;
+    pub const NUM_COMPLETED_EXPLORE_DROPS_TRACK: usize = 70;
+    pub const NUM_COMPLETED_RACE_EVENT_TRACK: usize = 71;
+    pub const NUM_COMPLETED_SURVIVE_EVENT_TRACK: usize = 72;
+    pub const NUM_COMPLETED_TRICK_EVENT_TRACK: usize = 73;
     pub const NUM_COMPLETED_PLAY_TILL_DEATH_TRACK: usize = 74;
+    pub const NUM_DEATHS_TRACK: usize = 75;
     pub const NUM_FLIPS_TRICK: usize = 76;
     pub const NUM_FLIP_DEGREES_TRICK: usize = 79;
     pub const NUM_GRIND_TIME_TRICK: usize = 82;

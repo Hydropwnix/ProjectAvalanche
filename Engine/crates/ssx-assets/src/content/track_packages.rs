@@ -28,7 +28,7 @@ pub struct Usage {
 }
 
 impl Usage {
-    pub(super) fn plus(&self, o: &Usage) -> Usage {
+    pub fn plus(&self, o: &Usage) -> Usage {
         Usage {
             collision_triangles: self.collision_triangles.saturating_add(o.collision_triangles),
             vertices: self.vertices.saturating_add(o.vertices),
@@ -412,10 +412,12 @@ fn object_cost(
     placements: usize,
     counted: &BTreeSet<FileKey>,
 ) -> Result<ObjectMeasure, String> {
-    let ObjectLods::Model { model, .. } = &f.value.lods else {
-        return Err("a package's object names its model (`model` in its object.toml)".into());
-    };
     let mut m = ObjectMeasure { add: Usage::default(), files: Vec::new(), models: Vec::new() };
+    let model = match &f.value.lods {
+        ObjectLods::Model { model, .. } => model,
+        ObjectLods::None => return Ok(m),
+        ObjectLods::Records(_) => return Err("a package's object names its model (`model` in its object.toml)".into()),
+    };
     let mut collision_model = None;
     let mut ids = vec![model.clone()];
     if let ObjectCollision::Model(c) = &f.value.collision {
@@ -446,18 +448,9 @@ fn object_cost(
 }
 
 fn world_triangles(big_root: &Path, track: &str, objects: &TrackObjects, placements: &BTreeMap<usize, usize>) -> u64 {
-    let dir = big_root.join("data0/data/xenon/gameexplorer").join(track);
-    let terrain: u64 = crate::terrain::load_track(&dir)
-        .map(|pieces| {
-            pieces
-                .iter()
-                .flat_map(|p| &p.subd.meshes)
-                .flat_map(|m| &m.faces)
-                .filter(|f| !crate::terrain::is_hidden_face(f.unk_a))
-                .map(|f| 8 * f.edges.len() as u64)
-                .sum()
-        })
-        .unwrap_or(0);
+    let Some(dir) = ssx_rules::data_roots::track_dir(big_root, track) else { return 0 };
+    let terrain: u64 =
+        crate::terrain::load_track(&dir).map(|pieces| crate::terrain::refined_triangles(&pieces)).unwrap_or(0);
     let mut pobs: BTreeMap<String, u64> = BTreeMap::new();
     let mut props = 0u64;
     for (&idx, &n) in placements {

@@ -1,3 +1,4 @@
+use ssx_assets::texture_slots;
 use ssx_ui::game::fe::globe_look::LightState;
 use ssx_ui::game::fe::globe_scene::{GlobeFrame, M4};
 
@@ -47,7 +48,7 @@ pub fn uniform(frame: &GlobeFrame, viewport: [u32; 2]) -> Vec<f32> {
     };
     let [beta_r, beta_dash_r, beta_m, beta_dash_m] = scattering(l);
     let ext = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
-    let use_light_texture = if l.textures.contains_key("dirLightTexture") { 1.0 } else { 0.0 };
+    let use_light_texture = if l.textures.contains_key(texture_slots::DIR_LIGHT_TEXTURE) { 1.0 } else { 0.0 };
     let vectors: [[f32; 4]; 13] = [
         ext(frame.camera_pos, BACKGROUND_INTENSITY),
         ext(beta_r, f("atmosHenyeyGreensteinParam")),
@@ -77,7 +78,7 @@ pub fn uniform(frame: &GlobeFrame, viewport: [u32; 2]) -> Vec<f32> {
 }
 
 pub fn sky_textures(l: &LightState) -> [Option<String>; 3] {
-    ["cloudDensityTexture", "cloudDensityNormalTexture", "dirLightTexture"].map(|n| l.textures.get(n).cloned())
+    texture_slots::PRESET_PLANES.map(|n| l.textures.get(n).cloned())
 }
 
 #[cfg(test)]

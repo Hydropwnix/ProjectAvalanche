@@ -23,7 +23,7 @@ impl GlobeScene {
             let o = transform([0.0; 3], &world_view);
             normalize([v[0] - o[0], v[1] - o[1], v[2] - o[2]])
         });
-        let game_time = self.time % 8388.608;
+        let game_time = self.time % 8388.0;
         let midground = self.midground_frame(&cam, aspect, game_time);
         GlobeFrame {
             visible: self.visible(),
@@ -77,7 +77,7 @@ impl GlobeScene {
         })
     }
 
-    pub fn entries(&self, stage: (f32, f32), aspect: f32) -> Vec<GlobeEntry> {
+    pub fn entries(&self, stage: (f32, f32), aspect: f32, flow: &dyn GlobeFlow) -> Vec<GlobeEntry> {
         match self.level {
             Some(4 | 5) => return self.list.clone(),
             None => return Vec::new(),
@@ -89,34 +89,61 @@ impl GlobeScene {
         let world_view = mmul(&qmat(q), &cam.view());
         let wvp = mmul(&world_view, &cam.projection(aspect));
         let r = self.data.globe.radius;
+        let disc = ScreenDisc::of(&mmul(&cam.view(), &cam.projection(aspect)), r, stage);
         let mut out = Vec::new();
         for range in &self.data.ranges {
             let focused = range.key == self.focus;
             if self.level == Some(2) && !focused {
                 continue;
             }
+            if self.level == Some(3) && !flow.range_valid(range.key) {
+                continue;
+            }
             let (lat, lon) = (range.lon_lat[1].to_radians(), range.lon_lat[0].to_radians());
             let p = scale(node_direction(lat, lon), r);
-            let c = transform(p, &wvp);
-            let x = (c[0] / c[3] + 1.0) * stage.0 * 0.5;
-            let y = (1.0 - c[1] / c[3]) * stage.1 * 0.5;
+            let ([x, y], depth) = stage_point(p, &wvp, stage);
             let rz = p[0] * world_view[0][2] + p[1] * world_view[1][2] + p[2] * world_view[2][2];
             let scale_v = (rz / r).min(0.5);
+            let is_new = self.level == Some(3) && flow.is_new(range.key);
             out.push(GlobeEntry {
                 key: range.key,
                 kind: 1,
                 name: String::new(),
                 x,
                 y,
-                opacity: if focused || self.steering { 1.0 } else { self.opacity(lat, lon) },
+                opacity: if self.level == Some(2) {
+                    1.0
+                } else {
+                    self.billboard_opacity(focused, &disc, [x, y], depth, lat, lon)
+                },
                 scale: scale_v,
                 win_condition: 7,
                 selectable: true,
                 selected: focused,
+                is_new,
                 ..Default::default()
             });
         }
         out
+    }
+
+    pub(super) fn billboard_opacity(
+        &self,
+        focused: bool,
+        disc: &ScreenDisc,
+        at: [f32; 2],
+        depth: f32,
+        lat: f32,
+        lon: f32,
+    ) -> f32 {
+        if !disc.in_front(depth) {
+            return 0.0;
+        }
+        if focused {
+            return 1.0;
+        }
+        let floor = if disc.distance2(at) < disc.reach { 0.1 } else { 0.0 };
+        self.opacity(lat, lon).max(floor)
     }
 
     pub(super) fn opacity(&self, lat: f32, lon: f32) -> f32 {

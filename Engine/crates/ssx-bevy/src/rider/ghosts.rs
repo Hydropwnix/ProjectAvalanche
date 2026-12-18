@@ -16,24 +16,37 @@ use bevy::render::render_resource::{
     AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, Extent3d, RenderPipelineDescriptor,
     ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat,
 };
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use ssx_assets::anim_db::AssetDb;
 use ssx_assets::ghosts::{
     EXPLORE_GHOST_TINT, GhostAnimation, GhostModel, GhostPose, GhostReplay, GhostRig, MEDAL_LABELS, tint_rgba,
 };
+use ssx_assets::texture_slots::{GHOST_EFFECT, GHOST_TEXTURE};
 use ssx_physics::event::{Course, EventType};
 
+use crate::render::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
+use crate::render::hooks::runtime::{self, HookRequest, HookedMaterial, PipelineEntries};
 use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_PIPELINE_LABEL};
 use crate::rider::anim::{JointRecord, world_records};
 
-const SHADER_PATH: &str = "embedded://ssx_bevy/rider/ghost.wesl";
+const SHADER_PATH: &str = "embedded://ssx_bevy/rider/ghost/ghost.wesl";
 
 pub struct GhostMaterialPlugin;
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "ghost/ghost.wesl");
+}
+
 impl Plugin for GhostMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "ghost.wesl");
-        app.add_plugins(MaterialPlugin::<GhostMaterial>::default());
+        embed_shaders(app);
+        app.add_plugins(MaterialPlugin::<GhostMaterial>::default())
+            .init_resource::<FollowedHooks<GhostMaterial>>()
+            .add_systems(
+                bevy::prelude::Update,
+                (follow_content::<GhostMaterial>, runtime::follow_hooks::<GhostMaterial>).chain(),
+            );
     }
 }
 
@@ -42,8 +55,6 @@ pub struct GhostParams {
     pub ghost_color: Vec4,
     pub ghost_base_color: Vec4,
     pub shading: Vec4,
-    pub tint: Vec4,
-    pub hologlitch: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -54,17 +65,107 @@ pub struct GhostMaterial {
     #[texture(1)]
     #[sampler(2)]
     pub normal: Handle<Image>,
+    #[storage(3, read_only)]
+    pub frame: Handle<ShaderBuffer>,
     pub ldr: bool,
+    pub hook: Option<u64>,
+    pub hook_wanted: Option<(u64, String)>,
+    pub hook_epoch: u64,
+}
+
+impl HookedMaterial for GhostMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.hook_wanted.as_ref()
+    }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.hook, self.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.hook = hook;
+        self.hook_epoch = epoch;
+    }
+}
+
+impl FollowedMaterial for GhostMaterial {
+    fn set_hook_wanted(&mut self, wanted: Option<(u64, String)>) {
+        self.hook_wanted = wanted;
+    }
+}
+
+const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
+    fragment: "rider/ghost/ghost.wesl",
+    vertex: None,
+    prepass_vertex: None,
+    prepass_fragment: "rider/ghost/ghost.wesl",
+};
+
+// PORT(choice): the values that change while a racer of type 0 fades and glitches (up to once a simulation step:
+// `Racers_UpdateFade` 0x82501BA0 hands `hologlitchCollisionBlend` to the racer's render object as an attribute, [r29+0xC]
+// vt+0x8 with the key of "hologlitchCollisionBlend" 0x838C9C30 at 0x82502214…0x8250222C, and `Racer_SetTint`
+// 0x824FD6A0 its `TintColour`) live in a 32-byte storage buffer written in place (Bevy 0.20's
+// `GpuShaderBuffer::prepare_asset` writes a buffer of the same size into the GPU buffer it has), so the material and its
+// bind group stay; as uniforms of the material each change made Bevy prepare it again (`AsBindGroup`: a new uniform
+// buffer and bind group) and specialise its entities again.
+pub struct GhostFrame {
+    buffer: Handle<ShaderBuffer>,
+    tint: Vec4,
+    hologlitch: Vec4,
+}
+
+impl GhostFrame {
+    pub fn new(tint: Vec4, buffers: &mut Assets<ShaderBuffer>) -> Self {
+        let bytes = ghost_frame_bytes(tint, Vec4::ZERO);
+        let buffer = buffers.add(ShaderBuffer::new(bytes.to_vec(), RenderAssetUsages::default()));
+        GhostFrame { buffer, tint, hologlitch: Vec4::ZERO }
+    }
+
+    pub fn handle(&self) -> Handle<ShaderBuffer> {
+        self.buffer.clone()
+    }
+
+    pub fn set_tint(&mut self, tint: Vec4, buffers: &mut Assets<ShaderBuffer>) {
+        if self.tint != tint {
+            self.write(tint, self.hologlitch, buffers);
+        }
+    }
+
+    pub fn set_hologlitch(&mut self, hologlitch: Vec4, buffers: &mut Assets<ShaderBuffer>) {
+        if self.hologlitch != hologlitch {
+            self.write(self.tint, hologlitch, buffers);
+        }
+    }
+
+    fn write(&mut self, tint: Vec4, hologlitch: Vec4, buffers: &mut Assets<ShaderBuffer>) {
+        if let Some(mut buffer) = buffers.get_mut(&self.buffer) {
+            (self.tint, self.hologlitch) = (tint, hologlitch);
+            buffer.clear();
+            buffer.extend_from_slice(&ghost_frame_bytes(tint, hologlitch));
+        }
+    }
+}
+
+fn ghost_frame_bytes(tint: Vec4, hologlitch: Vec4) -> [u8; 32] {
+    let mut out = [0; 32];
+    for (chunk, f) in
+        out.as_chunks_mut::<4>().0.iter_mut().zip(tint.to_array().into_iter().chain(hologlitch.to_array()))
+    {
+        *chunk = f.to_le_bytes();
+    }
+    out
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub struct GhostPipelineKey {
     pub ldr: bool,
+    pub hook: Option<u64>,
+    pub hook_epoch: u64,
 }
 
 impl From<&GhostMaterial> for GhostPipelineKey {
     fn from(m: &GhostMaterial) -> Self {
-        GhostPipelineKey { ldr: m.ldr }
+        GhostPipelineKey { ldr: m.ldr, hook: m.hook, hook_epoch: m.hook_epoch }
     }
 }
 
@@ -112,6 +213,9 @@ impl Material for GhostMaterial {
             target.format = LDR_FRAME_FORMAT;
             descriptor.label = Some(LDR_PIPELINE_LABEL.into());
         }
+        if let Some(hash) = key.bind_group_data.hook {
+            runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
+        }
         Ok(())
     }
 }
@@ -128,17 +232,94 @@ impl Rival {
     }
 }
 
-struct GhostRigInfo {
-    ghost: GhostRig,
-    axes: Vec<(usize, usize, usize)>,
+pub(crate) struct GhostRigInfo {
+    pub(crate) ghost: GhostRig,
+    pub(crate) axes: Vec<(usize, usize, usize)>,
+}
+
+pub(crate) struct Hologram {
+    pub(crate) model: GhostModel,
+    pub(crate) info: GhostRigInfo,
+    pub(crate) normal: Image,
+    pub(crate) normal_source: (std::path::PathBuf, String),
+    pub(crate) hook: HookSource,
+}
+
+impl Hologram {
+    pub(crate) fn load(root: &Path, track: Option<&str>) -> Result<Self> {
+        let model = ssx_assets::ghosts::load_model(root, track)?;
+        let ghost = GhostRig::new(root, &model)?;
+        let rig = &ghost.rig;
+        let axes = [("LeftAxeAux", "LeftIceAxe"), ("RightAxeAux", "RightIceAxe")]
+            .iter()
+            .filter_map(|&(s, t)| {
+                let (s, t) = (rig.find(s)?, rig.find(t)?);
+                Some((s, t, rig.nodes[t].parent?))
+            })
+            .collect();
+        let info = GhostRigInfo { ghost, axes };
+        let normal_rel = model.parts().first().and_then(|p| p.material.textures.get(GHOST_TEXTURE).cloned());
+        let normal_rel = normal_rel.with_context(|| format!("ghost_character_mat has no {GHOST_TEXTURE}"))?;
+        let normal = load_normal(root, &normal_rel)?;
+        let material = model.parts().first().context("the ghost model has no parts")?.material.clone();
+        let hook = HookSource::disc_material(
+            ssx_assets::content::GameContent::of(root),
+            material,
+            ssx_assets::content::resolve::MaterialUse::Ghost,
+            ssx_content::material::Family::Ghost,
+            "the ghosts' materials",
+            HookRequest::ghost,
+        );
+        Ok(Self { model, info, normal, normal_source: (root.to_path_buf(), normal_rel), hook })
+    }
+
+    pub(crate) fn material(&self, normal: Handle<Image>, frame: Handle<ShaderBuffer>, ldr: bool) -> GhostMaterial {
+        let params = self.params(ldr);
+        let hook_wanted = self.hook.found.wanted.clone();
+        GhostMaterial { params, normal, frame, ldr, hook: None, hook_wanted, hook_epoch: 0 }
+    }
+
+    pub(crate) fn params(&self, ldr: bool) -> GhostParams {
+        let mat = &self.model.parts()[0].material;
+        let vec4 =
+            |name: &str, d: Vec4| mat.vectors.get(name).filter(|v| v.len() == 4).map_or(d, |v| Vec4::from_slice(v));
+        let float = |name: &str| mat.float(name).unwrap_or(0.0);
+        GhostParams {
+            ghost_color: vec4("ghostColor", Vec4::ONE),
+            ghost_base_color: vec4("ghostBaseColor", Vec4::splat(0.35)),
+            shading: Vec4::new(
+                float("ghostIntensity"),
+                float("fresnelExponent"),
+                float("fresnelSpread"),
+                if ldr { 1.0 } else { 0.0 },
+            ),
+        }
+    }
+
+    pub(crate) fn normal_handle(&self, images: &mut Assets<Image>) -> Handle<Image> {
+        let mut normal = self.normal.clone();
+        match crate::render::fx_states::sampler(GHOST_EFFECT, "translucent", &format!("{GHOST_TEXTURE}Sampler"))
+            .and_then(|s| s.surface_sampler())
+        {
+            Ok(s) => normal.sampler = s,
+            Err(e) => warn!("ghost normal sampler: {e:#}"),
+        }
+        let ((root, rel), sampler) = (self.normal_source.clone(), normal.sampler.clone());
+        let id = ssx_assets::content::textures::texture_id(&rel);
+        let recipe = id.map(|id| {
+            crate::render::reload::Recipe::new(vec![id], move || {
+                let mut image = load_normal(&root, &rel)?;
+                image.sampler = sampler.clone();
+                Ok(image)
+            })
+        });
+        crate::render::reload::add(images, normal, recipe)
+    }
 }
 
 pub struct LoadedGhosts {
-    model: GhostModel,
-    info: GhostRigInfo,
+    hologram: Hologram,
     rivals: Vec<(Rival, GhostAnimation)>,
-    normal: Image,
-    normal_source: (std::path::PathBuf, String),
     course: Option<Course>,
     event: String,
     riding: bool,
@@ -148,30 +329,23 @@ pub struct LoadedGhosts {
 #[derive(Resource)]
 struct PendingGhosts(Option<LoadedGhosts>);
 
-fn load(root: &Path, track: &str, drop_key: u32, riding: bool) -> Result<Option<LoadedGhosts>> {
+fn load(root: &Path, track: &str, drop_key: u32, ride: Option<&crate::ride::Ride>) -> Result<Option<LoadedGhosts>> {
     let (events, end) = ssx_physics::spawn::load_drop_events(root, track, drop_key)?;
-    let want = std::env::var("SSX_RIDE_EVENT").unwrap_or_else(|_| "race".into());
-    let def = if want == "none" { None } else { ssx_physics::event::choose_event(events.iter(), &want) };
+    let def = match ride {
+        Some(r) => r.event_def(),
+        None => ssx_physics::event::level_event(&events, None, crate::ride::viewer_event_choice),
+    };
     let Some(def) = def else { return Ok(None) };
+    let riding = ride.is_some();
     let board = def.ghost_board();
     let rows: Vec<(usize, &ssx_physics::event::Rival)> =
         board.iter().enumerate().filter_map(|(k, g)| Some((k, def.rivals.get(g.row?)?))).collect();
     if rows.is_empty() {
         return Ok(None);
     }
-    let model = ssx_assets::ghosts::load_model(root, track)?;
-    let ghost = GhostRig::new(root, &model)?;
-    let rig = &ghost.rig;
-    let axes = [("LeftAxeAux", "LeftIceAxe"), ("RightAxeAux", "RightIceAxe")]
-        .iter()
-        .filter_map(|&(s, t)| {
-            let (s, t) = (rig.find(s)?, rig.find(t)?);
-            Some((s, t, rig.nodes[t].parent?))
-        })
-        .collect();
-    let info = GhostRigInfo { ghost, axes };
+    let hologram = Hologram::load(root, Some(track))?;
     let floats = ssx_assets::rig_anim::float_dofs(root)?;
-    let db = AssetDb::load(&root.join(ssx_assets::rig_anim::ANIM_DIR), &[ssx_assets::rig_anim::RIG_BUNDLE])?;
+    let db = AssetDb::load(root, &[ssx_assets::rig_anim::RIG_BUNDLE])?;
     let mut rivals = Vec::new();
     for (k, row) in rows.into_iter().filter(|(k, _)| *k < MEDAL_LABELS.len()) {
         let id = row.ghost_id as u32;
@@ -182,7 +356,7 @@ fn load(root: &Path, track: &str, drop_key: u32, riding: bool) -> Result<Option<
                 continue;
             }
         };
-        let (anim, problems) = GhostAnimation::new(root, &db, &info.ghost, &floats)?;
+        let (anim, problems) = GhostAnimation::new(root, &db, &hologram.info.ghost, &floats)?;
         if rivals.is_empty() {
             for p in problems {
                 info!("ghost animation: {p}");
@@ -190,17 +364,13 @@ fn load(root: &Path, track: &str, drop_key: u32, riding: bool) -> Result<Option<
         }
         rivals.push((Rival { label: MEDAL_LABELS[k], value: row.value(), replay }, anim));
     }
-    let normal_rel = model.parts.first().and_then(|p| p.material.textures.get("normalTexture").cloned());
-    let normal_rel = normal_rel.context("ghost_character_mat has no normalTexture")?;
-    let normal = load_normal(root, &normal_rel)?;
-    let normal_source = (root.to_path_buf(), normal_rel);
     let slot = ssx_physics::spawn::load_drop_starts(root, track)?
         .iter()
         .find(|s| s.drop_key == drop_key)
         .and_then(|s| s.slot(0));
     let start_y = slot.map(|(p, _)| p.y);
     let course = start_y.zip(end).map(|(start_y, e)| Course { start_y, end_y: e.y });
-    Ok(Some(LoadedGhosts { model, info, rivals, normal, normal_source, course, event: def.name.clone(), riding, slot }))
+    Ok(Some(LoadedGhosts { hologram, rivals, course, event: def.name.clone(), riding, slot }))
 }
 
 fn load_normal(root: &Path, rel: &str) -> Result<Image> {
@@ -242,7 +412,13 @@ pub fn insert(world: &mut World, loaded: Loaded) {
     world.insert_resource(PendingGhosts(Some(loaded)));
 }
 
-pub fn load_level(big_root: Option<&Path>, track: &str, drop_key: Option<u32>, riding: bool) -> Option<Loaded> {
+pub fn load_level(
+    big_root: Option<&Path>,
+    track: &str,
+    drop_key: Option<u32>,
+    ride: Option<&crate::ride::Ride>,
+) -> Option<Loaded> {
+    let riding = ride.is_some();
     if crate::render::post::env_is("SSX_GHOSTS", "off") {
         info!("ghosts: off (SSX_GHOSTS=off)");
         return None;
@@ -251,10 +427,10 @@ pub fn load_level(big_root: Option<&Path>, track: &str, drop_key: Option<u32>, r
         return None;
     }
     let (Some(root), Some(drop_key)) = (big_root, drop_key) else { return None };
-    let loaded = match load(root, track, drop_key, riding) {
+    let loaded = match load(root, track, drop_key, ride) {
         Ok(Some(l)) => l,
         Ok(None) => {
-            info!("ghosts: the drop's event has no ranked rivals");
+            info!("ghosts: the event has no ranked rivals");
             return None;
         }
         Err(e) => {
@@ -266,9 +442,9 @@ pub fn load_level(big_root: Option<&Path>, track: &str, drop_key: Option<u32>, r
         "ghosts: {} rivals of {} | model {} ({} parts, {} problems) | {}",
         loaded.rivals.len(),
         loaded.event,
-        loaded.model.rig_file.display(),
-        loaded.model.parts.len(),
-        loaded.model.problems.len(),
+        loaded.hologram.model.rig_file.display(),
+        loaded.hologram.model.parts().len(),
+        loaded.hologram.model.problems.len(),
         if riding { "on the race clock" } else { "fly camera: app clock" }
     );
     for (r, _) in &loaded.rivals {
@@ -286,7 +462,7 @@ pub fn load_level(big_root: Option<&Path>, track: &str, drop_key: Option<u32>, r
             r.replay.rejected
         );
     }
-    for p in &loaded.model.problems {
+    for p in &loaded.hologram.model.problems {
         warn!("ghost model: {p}");
     }
     Some(loaded)
@@ -316,6 +492,8 @@ struct GhostRun {
     stopped_at: Option<(u64, f32)>,
     last_steps: u64,
     epoch: Option<f32>,
+    newest: Option<(u64, f32)>,
+    advance: f32,
 }
 
 #[derive(Resource, Default)]
@@ -345,50 +523,14 @@ fn part_mesh(p: &ssx_assets::ghosts::GhostPart) -> Result<Mesh> {
     Ok(mesh)
 }
 
-type SpawnPart = (Handle<Mesh>, Handle<SkinnedMeshInverseBindposes>, Vec<usize>, String);
+pub(crate) type SpawnPart = (Handle<Mesh>, Handle<SkinnedMeshInverseBindposes>, Vec<usize>, String);
 
-#[allow(clippy::too_many_arguments)]
-fn spawn(
-    mut commands: Commands,
-    mut pending: ResMut<PendingGhosts>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<GhostMaterial>>,
-    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    post: Option<Res<crate::render::post::PostSettings>>,
-) {
-    let Some(loaded) = pending.0.take() else { return };
-    let mut normal = loaded.normal;
-    match crate::render::fx_states::sampler("player_ghost.fx", "translucent", "normalTextureSampler")
-        .and_then(|s| s.image_sampler())
-    {
-        Ok(s) => normal.sampler = s,
-        Err(e) => warn!("ghost normal sampler: {e:#}"),
-    }
-    let ((root, rel), sampler) = (loaded.normal_source.clone(), normal.sampler.clone());
-    let id = ssx_assets::content::textures::texture_id(&rel);
-    let recipe = id.map(|id| {
-        crate::render::reload::Recipe::new(vec![id], move || {
-            let mut image = load_normal(&root, &rel)?;
-            image.sampler = sampler.clone();
-            Ok(image)
-        })
-    });
-    let normal = crate::render::reload::add(&mut images, normal, recipe);
-    let mat = &loaded.model.parts[0].material;
-    let vec4 = |name: &str, d: Vec4| mat.vectors.get(name).filter(|v| v.len() == 4).map_or(d, |v| Vec4::from_slice(v));
-    let float = |name: &str| mat.float(name).unwrap_or(0.0);
-    let params = GhostParams {
-        ghost_color: vec4("ghostColor", Vec4::ONE),
-        ghost_base_color: vec4("ghostBaseColor", Vec4::splat(0.35)),
-        shading: Vec4::new(float("ghostIntensity"), float("fresnelExponent"), float("fresnelSpread"), 0.0),
-        tint: Vec4::from_array(tint_rgba(EXPLORE_GHOST_TINT)),
-        hologlitch: Vec4::ZERO,
-    };
-    let ldr = post.is_some();
-    let parts: Vec<SpawnPart> = loaded
-        .model
-        .parts
+pub(crate) fn spawn_parts(
+    parts: &[ssx_assets::ghosts::GhostPart],
+    meshes: &mut Assets<Mesh>,
+    bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
+) -> Vec<SpawnPart> {
+    parts
         .iter()
         .filter_map(|p| match part_mesh(p) {
             Ok(m) => {
@@ -401,19 +543,39 @@ fn spawn(
                 None
             }
         })
-        .collect();
-    let bind = world_records(&loaded.info.ghost.rig, &loaded.info.ghost.bind, Vec3::ZERO);
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn(
+    mut commands: Commands,
+    mut pending: ResMut<PendingGhosts>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<GhostMaterial>>,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    (post, mut followed): (Option<Res<crate::render::post::PostSettings>>, ResMut<FollowedHooks<GhostMaterial>>),
+) {
+    let Some(loaded) = pending.0.take() else { return };
+    let normal = loaded.hologram.normal_handle(&mut images);
+    let ldr = post.is_some();
+    let frame = GhostFrame::new(Vec4::from_array(tint_rgba(EXPLORE_GHOST_TINT)), &mut buffers).handle();
+    let hologram_material = loaded.hologram.material(normal, frame, ldr);
+    let hook = loaded.hologram.hook.clone();
+    let mut drawn = Vec::new();
+    let parts = spawn_parts(loaded.hologram.model.parts(), &mut meshes, &mut bindposes);
+    let info = loaded.hologram.info;
+    let bind = world_records(&info.ghost.rig, &info.ghost.bind, Vec3::ZERO);
     let mut list = Vec::new();
     for (rival, anim) in loaded.rivals {
-        let shading = Vec4::new(params.shading.x, params.shading.y, params.shading.z, if ldr { 1.0 } else { 0.0 });
-        let material =
-            materials.add(GhostMaterial { params: GhostParams { shading, ..params }, normal: normal.clone(), ldr });
+        let material = materials.add(hologram_material.clone());
+        drawn.push(material.id());
         let root = commands
             .spawn((Name::new(format!("ghost {}", rival.short())), Transform::default(), Visibility::Hidden))
             .id();
         let rig_root = commands.spawn((Name::new("ghost rig"), Transform::default(), ChildOf(root))).id();
-        let nodes: Vec<Entity> = loaded
-            .info
+        let nodes: Vec<Entity> = info
             .ghost
             .rig
             .nodes
@@ -425,7 +587,9 @@ fn spawn(
             })
             .collect();
         for (mesh, inverse_bindposes, palette, name) in &parts {
-            let joints = palette.iter().map(|&n| nodes[n]).collect();
+            let joints: Vec<Entity> = palette.iter().map(|&n| nodes[n]).collect();
+            let warm = (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), NotShadowCaster);
+            crate::render::warm_up::spawn_skinned(&mut commands, warm, inverse_bindposes.clone(), joints.len());
             commands.spawn((
                 Name::new(format!("ghost {} {name}", rival.short())),
                 Mesh3d(mesh.clone()),
@@ -439,9 +603,10 @@ fn spawn(
         }
         list.push(GhostEntity { rival, anim, root, nodes });
     }
+    followed.add("ghost holograms", &hook, drawn);
     commands.insert_resource(Ghosts {
         list,
-        info: loaded.info,
+        info,
         course: loaded.course,
         riding: loaded.riding,
         run: GhostRun::default(),
@@ -471,7 +636,23 @@ fn ghost_records(
 
 fn ghost_time(g: &mut Ghosts, ride: Option<&crate::ride::Ride>, time: &Time) -> Option<f32> {
     if let Some(ride) = ride.filter(|_| g.riding) {
-        let (run, ev) = (&mut g.run, &ride.session.event);
+        return g.drawn_time(ride);
+    }
+    if let Some(t) = std::env::var("SSX_GHOST_TIME").ok().and_then(|v| v.parse::<f32>().ok()) {
+        return Some(t);
+    }
+    let now = time.elapsed_secs();
+    let epoch = *g.run.epoch.get_or_insert(now);
+    let longest = g.list.iter().map(|e| e.rival.replay.duration()).fold(0.0f32, f32::max);
+    Some((now - epoch) % (longest + 3.0))
+}
+
+impl Ghosts {
+    pub fn drawn_time(&mut self, ride: &crate::ride::Ride) -> Option<f32> {
+        if !self.riding {
+            return None;
+        }
+        let (run, ev) = (&mut self.run, &ride.session.event);
         let idle = ev.state == ssx_physics::event::EventState::Idle && !ev.clock.running && ev.clock.seconds == 0.0;
         if ride.steps < run.last_steps || idle {
             *run = GhostRun::default();
@@ -487,16 +668,35 @@ fn ghost_time(g: &mut Ghosts, ride: Option<&crate::ride::Ride>, time: &Time) -> 
         } else {
             return None;
         };
-        let lag = (ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time).max(0.0);
-        return Some((newest - lag).max(0.0));
+        match run.newest {
+            Some((k, _)) if k == ride.steps => {}
+            Some((k, t)) if k < ride.steps => {
+                (run.newest, run.advance) = (Some((ride.steps, newest)), (newest - t) / (ride.steps - k) as f32);
+            }
+            _ => (run.newest, run.advance) = (Some((ride.steps, newest)), 0.0),
+        }
+        let behind =
+            ((ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time) * ssx_physics::SIM_HZ).clamp(0.0, 1.0);
+        Some((newest - run.advance * behind).max(0.0))
     }
-    if let Some(t) = std::env::var("SSX_GHOST_TIME").ok().and_then(|v| v.parse::<f32>().ok()) {
-        return Some(t);
+
+    pub fn drawn(&self, t: Option<f32>) -> Vec<(u64, Vec3)> {
+        if t.is_none()
+            && self.riding
+            && let Some((at, _)) = self.idle_at
+        {
+            return self.list.iter().map(|e| (u64::from(e.rival.replay.id), at)).collect();
+        }
+        let shown = t.unwrap_or(0.0);
+        self.list
+            .iter()
+            .filter(|e| !e.rival.replay.finished(shown))
+            .map(|e| {
+                let p = e.rival.replay.pose(shown).trajectory_position;
+                (u64::from(e.rival.replay.id), Vec3::from_array(p))
+            })
+            .collect()
     }
-    let now = time.elapsed_secs();
-    let epoch = *g.run.epoch.get_or_insert(now);
-    let longest = g.list.iter().map(|e| e.rival.replay.duration()).fold(0.0f32, f32::max);
-    Some((now - epoch) % (longest + 3.0))
 }
 
 fn update(
@@ -592,9 +792,29 @@ fn hud_line(g: &Ghosts, t: Option<f32>, ride: Option<&crate::ride::Ride>) -> Str
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn channel_tables_match_the_rewind() {
         assert_eq!(ssx_formats::ghost::ROTATION_CHANNELS, ssx_physics::graph::REWIND_ROTATIONS);
         assert_eq!(ssx_formats::ghost::TRANSLATION_CHANNELS, ssx_physics::graph::REWIND_TRANSLATIONS);
+    }
+
+    fn floats(buffers: &Assets<ShaderBuffer>, frame: &GhostFrame) -> Vec<f32> {
+        let buffer = buffers.get(&frame.buffer).expect("the hologram's buffer");
+        assert_eq!(buffer.buffer_size(), 32, "the GPU buffer is written in place only at the same size");
+        let bytes: &[u8] = buffer.cast_slice().expect("initialised");
+        bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
+    }
+
+    #[test]
+    fn a_holograms_tint_and_glitch_are_written_into_its_frame_buffer_in_place() {
+        let mut buffers = Assets::<ShaderBuffer>::default();
+        let tint = Vec4::new(0.95, 0.72, 0.02, 1.0);
+        let mut frame = GhostFrame::new(tint, &mut buffers);
+        assert_eq!(floats(&buffers, &frame), [0.95, 0.72, 0.02, 1.0, 0.0, 0.0, 0.0, 0.0]);
+        frame.set_hologlitch(Vec4::new(0.5, 0.25, 0.0, 0.0), &mut buffers);
+        frame.set_tint(tint.with_w(0.5), &mut buffers);
+        assert_eq!(floats(&buffers, &frame), [0.95, 0.72, 0.02, 0.5, 0.5, 0.25, 0.0, 0.0]);
     }
 }

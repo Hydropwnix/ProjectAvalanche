@@ -47,6 +47,20 @@
             "actions": [
               ["popPopup", ["ava_net_message"]]
             ]
+          },
+          {
+            "event": "ava_mods_notice",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_notice"]]
+            ]
+          },
+          {
+            "event": "ava_mods_notice_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_notice"]]
+            ]
           }
         ]
       }
@@ -56,9 +70,11 @@
       "state": {
         "name": "AvaMaps",
         "onEnter": [
+          ["set_dimmer_state", ["full"]],
           ["loadView", ["avamaps"]]
         ],
         "onExit": [
+          ["set_dimmer_state", ["none"]],
           ["unloadView", ["avamaps"]]
         ],
         "transitions": [
@@ -116,6 +132,10 @@
             "targets": ["AvaOptionsPage"]
           },
           {
+            "event": "go_to_ava_mods",
+            "targets": ["AvaModMenu"]
+          },
+          {
             "event": "go_to_ava_options_game",
             "targets": ["AvaOptionsGame"]
           },
@@ -128,6 +148,20 @@
             "targets": ["ActivityFeedClosed"],
             "actions": [
               ["pop_dimmer_state", []]
+            ]
+          },
+          {
+            "event": "ava_settings_newer",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_settings_newer"]]
+            ]
+          },
+          {
+            "event": "ava_settings_newer_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_settings_newer"]]
             ]
           },
           {
@@ -213,6 +247,20 @@
             "targets": [],
             "actions": [
               ["popPopup", ["ava_options_reset"]]
+            ]
+          },
+          {
+            "event": "ava_settings_newer",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_settings_newer"]]
+            ]
+          },
+          {
+            "event": "ava_settings_newer_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_settings_newer"]]
             ]
           },
           {
@@ -364,6 +412,230 @@
           }
         ]
       }
+    },
+    {
+      "parent": "ActivityFeed",
+      "state": {
+        "name": "AvaModMenu",
+        "onEnter": [
+          ["loadView", ["avamodmenu"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avamodmenu"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_mods_close",
+            "targets": ["AvaOptions"]
+          },
+          {
+            "event": "ava_mods_confirm",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_confirm"]]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_yes", []]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_no", []]
+            ]
+          },
+          {
+            "event": "ava_mods_message",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_message"]]
+            ]
+          },
+          {
+            "event": "ava_mods_message_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_message"]],
+              ["do_ava_mods_message_ok", []]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "HUDLoaded",
+      "state": {
+        "name": "AvaModMenuPause",
+        "onEnter": [
+          ["set_dimmer_state", ["full"]],
+          ["loadView", ["avamodmenupause"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avamodmenupause"]],
+          ["set_dimmer_state", ["none"]]
+        ],
+        "transitions": [
+          {
+            "event": "go_to_pause",
+            "targets": ["PauseMenu"]
+          },
+          {
+            "event": "ava_mods_confirm",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_confirm"]]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_yes", []]
+            ]
+          },
+          {
+            "event": "ava_mods_confirm_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_confirm"]],
+              ["do_ava_mods_confirm_no", []]
+            ]
+          },
+          {
+            "event": "ava_mods_message",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_mods_message"]]
+            ]
+          },
+          {
+            "event": "ava_mods_message_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_message"]],
+              ["do_ava_mods_message_ok", []]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "HUDLoaded",
+      "state": {
+        "name": "AvaHudLayoutPause",
+        "onEnter": [
+          ["showHUD", []],
+          ["invoke", ["dynamicleaderboard_enable"]],
+          ["invoke", ["boostnotification_enable"]],
+          ["invoke", ["hudmeters_enable"]],
+          ["invoke", ["ava_hud_examples_on"]],
+          ["loadView", ["avahudlayoutpause"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avahudlayoutpause"]],
+          ["invoke", ["ava_hud_examples_off"]],
+          ["hideHUD", []],
+          ["invoke", ["hudmeters_disable"]],
+          ["invoke", ["dynamicleaderboard_disable"]],
+          ["invoke", ["boostnotification_disable"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_layout_close_pause",
+            "targets": ["InGameSettingsMenu"]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "finishmessage",
+      "state": {
+        "name": "finishmessage_example",
+        "onEnter": [
+          ["loadView", ["hud_finishmessage"]]
+        ],
+        "onExit": [
+          ["unloadView", ["hud_finishmessage"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_examples_off",
+            "targets": ["finishmessage_off"]
+          },
+          {
+            "event": "finishmessage_enable",
+            "targets": ["finishmessage_on"]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "nisprompt",
+      "state": {
+        "name": "nisprompt_example",
+        "onEnter": [
+          ["loadView", ["hud_nisprompt"]]
+        ],
+        "onExit": [
+          ["unloadView", ["hud_nisprompt"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_examples_off",
+            "targets": ["nisprompt_off"]
+          },
+          {
+            "event": "nisprompt_enable",
+            "targets": ["nisprompt_on"]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "hintpanel",
+      "state": {
+        "name": "hint_example",
+        "onEnter": [
+          ["loadView", ["hint"]]
+        ],
+        "onExit": [
+          ["unloadView", ["hint"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_examples_off",
+            "targets": ["hint_off"]
+          },
+          {
+            "event": "hint_enable",
+            "targets": ["hint_on"]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "root",
+      "state": {
+        "name": "AvaModsNotice",
+        "type": "state",
+        "transitions": [
+          {
+            "event": "ava_mods_notice_close",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_mods_notice"]]
+            ]
+          }
+        ]
+      }
     }
   ],
   "transitions": [
@@ -403,6 +675,20 @@
       }
     },
     {
+      "state": "AvaMaps",
+      "transition": {
+        "event": "go_to_equipment",
+        "targets": ["Equipment"]
+      }
+    },
+    {
+      "state": "Equipment",
+      "transition": {
+        "event": "go_to_ava_maps",
+        "targets": ["AvaMaps"]
+      }
+    },
+    {
       "state": "ActivityFeed",
       "transition": {
         "event": "go_to_ava_credits",
@@ -420,6 +706,41 @@
       }
     },
     {
+      "state": "PauseMenu",
+      "transition": {
+        "event": "go_to_ava_mods_pause",
+        "targets": ["AvaModMenuPause"]
+      }
+    },
+    {
+      "state": "InGameSettingsMenu",
+      "transition": {
+        "event": "go_to_ava_hud_layout_pause",
+        "targets": ["AvaHudLayoutPause"]
+      }
+    },
+    {
+      "state": "finishmessage_off",
+      "transition": {
+        "event": "ava_hud_examples_on",
+        "targets": ["finishmessage_example"]
+      }
+    },
+    {
+      "state": "nisprompt_off",
+      "transition": {
+        "event": "ava_hud_examples_on",
+        "targets": ["nisprompt_example"]
+      }
+    },
+    {
+      "state": "hint_off",
+      "transition": {
+        "event": "ava_hud_examples_on",
+        "targets": ["hint_example"]
+      }
+    },
+    {
       "state": "main",
       "transition": {
         "event": "ava_keyboard_open",
@@ -434,6 +755,79 @@
         "event": "ava_keyboard_close",
         "actions": [
           ["unloadView", ["avakeyboard"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_level_lost",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_level_lost"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_level_lost_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_level_lost"]],
+          ["do_ava_level_lost_ok", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_hud_settings_broken",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_hud_settings_broken"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_hud_settings_broken_yes",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_hud_settings_broken"]],
+          ["do_ava_settings_replace", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_hud_settings_broken_no",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_hud_settings_broken"]],
+          ["do_ava_settings_keep", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_hud_settings_newer",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_hud_settings_newer"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_hud_settings_newer_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_hud_settings_newer"]]
         ]
       }
     }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::{Checked, Severity};
+use super::{Checked, Names, Naming, Severity};
 use crate::audio::music::MusicDef;
 use crate::audio::sounds::{SoundClass, SoundDef};
 use crate::audio::{AudioInfo, Decoder, Limits};
@@ -26,7 +26,7 @@ pub(super) fn check_entry(
     f: &str,
     at: (usize, usize),
     own: &str,
-    named: &mut BTreeSet<String>,
+    named: &mut Names,
 ) {
     let kind = id.kind();
     let toml = f.to_ascii_lowercase().ends_with(".toml");
@@ -106,7 +106,7 @@ pub(super) fn check_entry(
     };
     let limits = if kind == Kind::Music { Limits::music() } else { Limits::sound() };
     for file in files {
-        named.insert(file.clone());
+        named.add(file.clone(), Naming::part(id, f, (0, 0)));
         if !c.audio.decoded.insert((file.clone(), kind)) {
             continue;
         }

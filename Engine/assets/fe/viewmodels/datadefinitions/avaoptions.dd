@@ -30,7 +30,7 @@
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
 				] },
-			{ "viewname": "ava_opt_shading", "type": "object", "dpname": "dp_ava_opt_shading", "actions":
+			{ "viewname": "ava_opt_view_distance", "type": "object", "dpname": "dp_ava_opt_view_distance", "actions":
 				[
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
@@ -40,12 +40,47 @@
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
 				] },
-			{ "viewname": "ava_opt_objects", "type": "object", "dpname": "dp_ava_opt_objects", "actions":
+			{ "viewname": "ava_opt_frame_limit", "type": "object", "dpname": "dp_ava_opt_frame_limit", "actions":
 				[
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
 				] },
-			{ "viewname": "ava_opt_wireframe", "type": "object", "dpname": "dp_ava_opt_wireframe", "actions":
+			{ "viewname": "ava_opt_perf_overlay", "type": "object", "dpname": "dp_ava_opt_perf_overlay", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_preset", "type": "object", "dpname": "dp_ava_opt_preset", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_resolution_scale", "type": "object", "dpname": "dp_ava_opt_resolution_scale", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_shadow_quality", "type": "object", "dpname": "dp_ava_opt_shadow_quality", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_bloom", "type": "object", "dpname": "dp_ava_opt_bloom", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_anti_aliasing", "type": "object", "dpname": "dp_ava_opt_anti_aliasing", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_anisotropic_filtering", "type": "object", "dpname": "dp_ava_opt_anisotropic_filtering", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_ui_anti_aliasing", "type": "object", "dpname": "dp_ava_opt_ui_anti_aliasing", "actions":
 				[
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
@@ -91,6 +126,46 @@
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
 				] },
 			{ "viewname": "ava_opt_sfx_volume", "type": "object", "dpname": "dp_ava_opt_sfx_volume", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_range_movies", "type": "object", "dpname": "dp_ava_opt_range_movies", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_boot_movie", "type": "object", "dpname": "dp_ava_opt_boot_movie", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_menu_focus", "type": "object", "dpname": "dp_ava_opt_menu_focus", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_camera_cycle", "type": "object", "dpname": "dp_ava_opt_camera_cycle", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_smooth_close_camera", "type": "object", "dpname": "dp_ava_opt_smooth_close_camera", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_keep_camera", "type": "object", "dpname": "dp_ava_opt_keep_camera", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_globe_memory", "type": "object", "dpname": "dp_ava_opt_globe_memory", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_gear_by_perk", "type": "object", "dpname": "dp_ava_opt_gear_by_perk", "actions":
 				[
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }

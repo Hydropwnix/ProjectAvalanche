@@ -4,6 +4,9 @@ use crate::host::Side;
 use crate::host::limits::HostLimits;
 use crate::host::package::PackageScripts;
 
+mod keys;
+mod needs;
+mod providers;
 mod remote;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,6 +192,8 @@ pub fn check_package(src: &PackageSource) -> Vec<Finding> {
     }
     let mut compiled = std::collections::BTreeSet::new();
     let (mut client_events, mut server_events) = (remote::Side::default(), remote::Side::default());
+    let mut registrations = Vec::new();
+    let grants = m.permissions.declarations();
     for side in [Side::Client, Side::Server] {
         let limits = match side {
             Side::Client => HostLimits::CLIENT,
@@ -220,9 +225,19 @@ pub fn check_package(src: &PackageSource) -> Vec<Finding> {
                 limits.source_bytes
             ),
         ));
-        for (path, source) in remote::reached(&p) {
+        let reached = remote::reached(&p);
+        let defined = match side {
+            Side::Client => needs::globals(reached.iter().map(|(_, s)| *s)),
+            Side::Server => Default::default(),
+        };
+        for (path, source) in reached {
             match side {
-                Side::Client => client_events.scan(&path, source, remote::CLIENT_SENDS),
+                Side::Client => {
+                    client_events.scan(&path, source, remote::CLIENT_SENDS);
+                    keys::check(&path, source, m.resource.api, &mut out);
+                    needs::check(&path, source, m.resource.api, &grants, &defined, &mut out);
+                    registrations.extend(providers::registrations(source).into_iter().map(|r| (path.clone(), r)));
+                }
                 Side::Server => server_events.scan(&path, source, remote::SERVER_SENDS),
             }
         }
@@ -251,6 +266,7 @@ pub fn check_package(src: &PackageSource) -> Vec<Finding> {
         }
     }
     remote::check(&client_events, &server_events, &mut out);
+    providers::check(m, &registrations, &mut out);
     out.sort_by(|a, b| (&a.file, a.line, a.severity).cmp(&(&b.file, b.line, b.severity)));
     out.dedup();
     out

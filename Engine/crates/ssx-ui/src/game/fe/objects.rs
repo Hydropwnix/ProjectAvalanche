@@ -14,12 +14,16 @@ impl FrontEnd {
     pub fn build(&mut self, cx: &mut Ctx, values: &mut UiValues, loc: &mut Localization, dp: &str) -> Option<Value> {
         match dp {
             "dp_boot_logo_screen_data" => Some(boot::build(self, cx)),
+            boot::ESRB_READY => boot::esrb_ready(self),
             "dp_debug_menu" | "dp_debug_menu_index" if self.post_race.active => {
                 postrace::build(self, cx, values, loc, dp)
             }
             "dp_post_race_menu_status" | "dp_post_race_quit" => postrace::build(self, cx, values, loc, dp),
             d if d.starts_with("dp_settings_") => settings::build(self, cx, values, loc, dp),
             "dp_unlocks_data" => Some(unlocks::build(self, cx)),
+            "dp_debug_menu" | "dp_debug_menu_index" if self.quick_track.active => quicktrack::build(self, cx, dp),
+            "dp_debug_menu" | "dp_debug_menu_index" if self.awards.active => awards::build(self, cx, dp),
+            "dp_error_list_data" | "dp_error_list_index" => errorscreen::build(self, cx, values, dp),
             "dp_debug_menu" | "dp_debug_menu_index" | "dp_sponsored_events_data" => menu::build(self, cx, dp),
             "dp_user_data" | "dp_drop_data" => user::build(self, cx, values, loc, dp),
             user::DP_DIMMER => Some(user::dimmer_object(cx, self.dimmer.action, &self.dimmer.state)),
@@ -57,7 +61,9 @@ impl FrontEnd {
             }
             ava::hub::DP_MENU | ava::hub::DP_INDEX if self.ava.hub.active => ava::hub::build(self, cx, dp),
             ava::credits::DP => Some(ava::credits::build(self, cx, loc)),
+            ava::hud_layout::DP => ava::hud_layout::build(self, cx),
             d if d.starts_with("dp_ava_maps") && self.ava.maps.active => ava::maps::build(self, cx, loc, d),
+            d if d.starts_with("dp_ava_modmenu") && self.ava.mods.active => ava::mods::build(self, cx, loc, d),
             d if d.starts_with("dp_ava_opt") => ava::options::build(self, cx, loc, d),
             #[cfg(feature = "net")]
             d if d.starts_with("dp_ava_browser") && self.ava.browser.active => ava::browser::build(self, cx, loc, d),

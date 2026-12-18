@@ -8,15 +8,16 @@ use bevy::prelude::{Commands, Res, ResMut, info, warn};
 use ssx_assets::content::characters::budget::RiderLooks;
 use ssx_assets::content::characters::dress::LookChoice;
 use ssx_content::{ContentId, Kind};
+use ssx_physics::session::bots::{RACER_ALPHA_DRAWN_ABOVE, RacerAlphaInputs, racer_alpha, racer_label_colour};
 
 use super::{BotVisual, Bots, FrameFacts, LoadedBot, RacerDraw, RacerSources, RacerSpawner, load_racer_as};
 use crate::rider::anim::{JointRecord, world_records};
 
 const PLAYER_IDS: u64 = 0x4000_0001;
 
-// TODO(guess): the explore racers' request colour 0xFF05B8F3 (`[0x837E6FA8]`, `GameMode_BuildExploreGhostRequests`
-// 0x82480840), as the game gave its replayed online racers a request colour; the colour of a live player's name is not
-// decoded (the original has no real-time racers); settle: none (a port feature).
+// PORT(choice): a live racer's request colour is the explore racers' 0xFF05B8F3 (`[0x837E6FA8]`,
+// `GameMode_BuildExploreGhostRequests` 0x82480840), its name drawn through the racers' tint path as theirs; the original
+// has no real-time racers (its racers are replays with a request each), so no live player's colour to decode.
 const NAME_COLOUR: u32 = 0xFF05_B8F3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,14 +33,15 @@ struct LiveVisual {
     look: LiveLook,
     visual: BotVisual,
     trajectory: Option<JointRecord>,
+    root: Option<bevy::prelude::Vec3>,
     spray: Option<(JointRecord, ssx_assets::ghosts::GhostPose)>,
+    entry: ssx_physics::session::bots::RacerEntry,
 }
 
 type Loading = (LiveLook, Mutex<Receiver<Result<LoadedBot>>>);
 
-// TODO(guess): a port choice (the original has no live racers): two loader threads at most, counted until each ends
-// (also those whose racer left meanwhile), bound the threads and the memory a join flood can start; settle: none (a
-// port feature).
+// PORT(choice): two loader threads at most, counted until each ends (also those whose racer left meanwhile), bound the
+// threads and the memory a join flood can start; a port feature: the original has no live racers.
 const MAX_LOADS: usize = 2;
 
 struct LoaderCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -54,7 +56,7 @@ impl Drop for LoaderCount {
 pub(super) struct LiveFrame {
     pub facts: FrameFacts,
     pub dt_ticks: f32,
-    pub racers: usize,
+    pub inputs: RacerAlphaInputs,
 }
 
 #[derive(Default)]
@@ -91,6 +93,13 @@ impl LiveVisuals {
         self.drawn.len()
     }
 
+    #[cfg(feature = "scripts")]
+    pub(crate) fn drawn_rider(&self, id: u16) -> bool {
+        self.drawn.iter().any(|r| {
+            r.id == id && r.trajectory.is_some() && r.visual.alpha > RACER_ALPHA_DRAWN_ABOVE && r.visual.lod.is_some()
+        })
+    }
+
     pub fn sprays(&self) -> impl Iterator<Item = (u16, JointRecord, &ssx_assets::ghosts::GhostPose)> + '_ {
         self.drawn.iter().filter_map(|r| r.spray.as_ref().map(|(board, pose)| (r.id, *board, pose)))
     }
@@ -103,11 +112,34 @@ impl LiveVisuals {
                 Some(ssx_ui::game::hud::billboards::Ghost {
                     id: PLAYER_IDS + u64::from(r.id),
                     name: r.look.name.clone(),
-                    colour: NAME_COLOUR,
+                    colour: racer_label_colour(NAME_COLOUR, r.visual.alpha),
                     position: t.p.to_array(),
                 })
             })
             .collect()
+    }
+
+    // PORT(choice): a live racer holds an entry from its first drawn frame on and measures the distance and the
+    // on-screen test from its view as the last rendered frame posed it (the view follows this client's network tick,
+    // set every frame); the original has no live racers, its racers are activated by the racers manager
+    // (`Racers_Activate` 0x82501438) and its updates read their replays' positions at the step.
+    pub(super) fn fade_step(
+        &mut self,
+        traj: bevy::prelude::Vec3,
+        view: &ssx_physics::session::bots::RacersView,
+        racers: usize,
+        rng: &mut dyn ssx_assets::career::random::GameRandom,
+    ) {
+        for r in &mut self.drawn {
+            if r.visual.racer_type == 2
+                && let Some(root) = r.root
+            {
+                r.entry.update(super::FADE_STEP_S, false);
+                let visible = view.sees(root, super::RACER_SPHERE_RADIUS);
+                let (updates, fade) = (r.entry.updates, r.entry.fade);
+                r.visual.fade_update(updates, fade, visible, root.distance_squared(traj), racers, rng);
+            }
+        }
     }
 
     pub(super) fn update(
@@ -115,21 +147,29 @@ impl LiveVisuals {
         race: &ssx_physics::session::bots::BotRace,
         ride: &crate::ride::Ride,
         frame: LiveFrame,
-        rng: &mut ssx_physics::session::bots::Mt19937,
         draw: &mut RacerDraw,
     ) {
-        let LiveFrame { facts, dt_ticks, racers } = frame;
+        let LiveFrame { facts, dt_ticks, inputs } = frame;
+        // PORT(choice): a live racer's `IRaceInterface` +0x28 (`Racers_UpdateFade`'s Explore test, 0x825021E4…
+        // 0x82502210) is the race clock in ms, the value the score manager writes into each unfinished racer it holds
+        // (0x824CC520…0x824CC534), whichever score slot the port gives the live racer (re-chosen each second, or none);
+        // the original has no live racers, its racers' +0x28 is written per racer of its rival list.
+        let clock_ms = ride.session.event.clock.ms();
         for r in &mut self.drawn {
             let view = race.live.iter().find(|l| l.id == r.id).and_then(|l| l.pose.view(self.now));
             let Some(view) = view else {
                 draw.hide(&r.visual);
-                (r.trajectory, r.spray) = (None, None);
+                (r.trajectory, r.spray, r.root) = (None, None, None);
                 continue;
             };
+            r.root = Some(view.root);
             let v = &mut r.visual;
             if v.racer_type == 2 {
-                draw.holo(v, dt_ticks / 60.0, view.root.distance_squared(ride.state.traj), racers, rng);
+                draw.holo(v);
             }
+            let fade = if v.racer_type == 2 { v.fade.alpha } else { 1.0 };
+            v.alpha = racer_alpha(v.racer_type, fade, race.ready_gate, inputs, false, clock_ms);
+            let shown = v.alpha > RACER_ALPHA_DRAWN_ABOVE;
             let in_air = view.pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
             v.anim.set_signal("BLN_InAir", if in_air { 1.0 } else { 0.0 });
             let posed = ssx_assets::ghosts::GhostPose { trajectory_rotation: view.rotation, ..view.pose };
@@ -140,7 +180,7 @@ impl LiveVisuals {
                 crate::rider::skin::prop_in_hands(&v.rig.rig, &mut records, op, axe);
             }
             let lamp_on = facts.night && r.look.gear & 1 != 0;
-            let (board, trajectory) = draw.place(&format!("live rider {}", r.id), v, &records, facts, lamp_on);
+            let (board, trajectory) = draw.place(&format!("live rider {}", r.id), v, &records, facts, lamp_on, shown);
             r.trajectory = trajectory;
             r.spray = board.map(|b| (b, view.pose));
         }
@@ -238,7 +278,8 @@ pub(super) fn spawn_live(
                     if look.hologram { "hologram" } else { "character" },
                     t0.elapsed().as_secs_f64() * 1000.0
                 );
-                live.drawn.push(LiveVisual { id, look, visual, trajectory: None, spray: None });
+                let entry = ssx_physics::session::bots::RacerEntry::activated();
+                live.drawn.push(LiveVisual { id, look, visual, trajectory: None, root: None, spray: None, entry });
             }
             Err(e) => {
                 warn!("live rider {id} ({}): not drawn: {e:#}", look.name);
@@ -256,10 +297,7 @@ fn load_live(
     before: &[u32],
 ) -> Result<LoadedBot> {
     let floats = ssx_assets::rig_anim::float_dofs(root)?;
-    let db = ssx_assets::anim_db::AssetDb::load(
-        &root.join(ssx_assets::rig_anim::ANIM_DIR),
-        &[ssx_assets::rig_anim::RIG_BUNDLE],
-    )?;
+    let db = ssx_assets::anim_db::AssetDb::load(root, &[ssx_assets::rig_anim::RIG_BUNDLE])?;
     let content = ssx_assets::content::GameContent::of(root);
     let (name, added) = live_rider(&content, look.character);
     let id_of = |key: u32| {

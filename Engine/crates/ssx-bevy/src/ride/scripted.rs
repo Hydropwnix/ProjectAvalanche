@@ -11,6 +11,40 @@ pub(super) fn avalanche_override() -> Option<(i32, f32)> {
     Some((set.trim().parse().ok()?, k.trim().parse().ok()?))
 }
 
+fn forced_tricky_times() -> &'static (Vec<f32>, Vec<f32>) {
+    static TIMES: std::sync::OnceLock<(Vec<f32>, Vec<f32>)> = std::sync::OnceLock::new();
+    TIMES.get_or_init(|| {
+        let read = |name: &str| -> Vec<f32> {
+            let Ok(v) = std::env::var(name) else { return Vec::new() };
+            let times: Option<Vec<f32>> =
+                v.split(',').map(|x| x.trim().parse::<f32>().ok().filter(|t| t.is_finite() && *t >= 0.0)).collect();
+            match times {
+                Some(t) if !t.is_empty() && t.len() <= 16 => t,
+                _ => {
+                    warn!("{name}={v:?}: 1 … 16 ride seconds expected; not used");
+                    Vec::new()
+                }
+            }
+        };
+        (read("SSX_RIDE_TRICKY_AT"), read("SSX_RIDE_SUPER_AT"))
+    })
+}
+
+// PORT(choice): test switches of the port, no game behaviour (as `sfx_ride --super-at`): at each named ride second the
+// scoring's Tricky timer is set to the tuning's full length (and for Super its Super Tricky timer and activation), so a
+// run reaches Tricky and Super Tricky without 10 000 points in Tricky; the console has no such switch.
+pub(super) fn forced_tricky(t: f32) -> Option<bool> {
+    let (tricky, sup) = forced_tricky_times();
+    let hit = |list: &[f32]| list.iter().any(|&s| s <= t && s > t - 1.0 / SIM_HZ);
+    if hit(sup) {
+        Some(true)
+    } else if hit(tricky) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 fn brake_window() -> Option<(f32, f32)> {
     let v = std::env::var("SSX_RIDE_BRAKE").ok()?;
     let (a, b) = v.split_once(',')?;
@@ -39,6 +73,18 @@ pub(super) fn back_script() -> Option<&'static [f32]> {
         .as_deref()
 }
 
+fn button_script() -> Option<&'static [(f32, Option<char>)]> {
+    static SCRIPT: std::sync::OnceLock<Option<ssx_physics::harness::buttons::Script>> = std::sync::OnceLock::new();
+    SCRIPT
+        .get_or_init(|| {
+            let v = std::env::var("SSX_RIDE_BUTTON_SCRIPT").ok()?;
+            ssx_physics::harness::buttons::parse_script(&v)
+                .map_err(|e| warn!("SSX_RIDE_BUTTON_SCRIPT {e}: not used"))
+                .ok()
+        })
+        .as_deref()
+}
+
 fn grab_buttons_script() -> Option<&'static [char]> {
     static SEQ: std::sync::OnceLock<Option<Vec<char>>> = std::sync::OnceLock::new();
     SEQ.get_or_init(|| {
@@ -59,6 +105,26 @@ pub(super) fn press_script() -> Option<(bool, f32, f32)> {
     let from = parts.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0.0);
     let to = parts.next().and_then(|x| x.trim().parse().ok()).unwrap_or(f32::MAX);
     Some((nose, from, to))
+}
+
+// PORT(choice): a test switch of the port, no game behaviour: the scripted player uses the oxygen tank (R1 or the
+// classic R3, `PlayerUpdate_Oxygen` 0x82CF8788) as a player watching the gauge would; the console has no scripted
+// player.
+fn oxygen_script() -> Option<(f32, f32)> {
+    static LEVELS: std::sync::OnceLock<Option<(f32, f32)>> = std::sync::OnceLock::new();
+    *LEVELS.get_or_init(|| {
+        let v = std::env::var("SSX_RIDE_OXYGEN").ok()?;
+        let parsed = v.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse().ok()?)));
+        match parsed {
+            Some((low, high)) if (0.0..=1.0).contains(&low) && (0.0..=1.0).contains(&high) && low < high => {
+                Some((low, high))
+            }
+            _ => {
+                warn!("SSX_RIDE_OXYGEN={v:?}: LOW,HIGH expected (0 … 1, LOW below HIGH); not used");
+                None
+            }
+        }
+    })
 }
 
 pub(super) fn wingsuit_script() -> Option<(f32, f32)> {
@@ -99,6 +165,8 @@ impl Ride {
 
     pub(super) fn scripted_controls(&mut self) {
         self.rewind_pad = RewindPad::default();
+        self.l2_hold = false;
+        self.autoplay_sat_out = false;
         if self.autoplay
             && let Some(m) = self.map.as_mut()
         {
@@ -108,26 +176,28 @@ impl Ride {
                 info!("Ride step {}: the test player turns off the slope's side (SSX_MAP_FALL_AT)", self.steps + 1);
             }
             (self.input, self.tricks, self.rewind_pad) = (input, TrickInput::default(), pad);
-            (self.r2, self.l2, self.r1) = (0.0, false, false);
+            (self.r2, self.l2, self.r1, self.r3) = (0.0, false, false, false);
             return;
         }
         if self.autoplay {
             let intro = self.state.start.as_ref().and_then(|l| l.intro.as_ref());
             if intro.is_some_and(|i| i.cabin.is_some()) {
                 self.autoplay_waited += 1;
+                self.autoplay_sat_out = true;
                 (self.input, self.tricks) = (Input::default(), TrickInput::default());
-                (self.r2, self.l2, self.r1) = (0.0, false, false);
+                (self.r2, self.l2, self.r1, self.r3) = (0.0, false, false, false);
                 return;
             }
             let idle = self.last_exec.as_ref().is_none_or(|e| e.rewind.state == RewindState::Idle);
             if let Some(p) = self.course.as_mut() {
                 let time = (self.steps - self.autoplay_waited) as f32 / SIM_HZ;
-                if self.state.start.is_none() {
-                    self.course_start_at = time;
-                }
-                let go = time - self.course_start_at;
+                let in_start = self.state.start.as_ref().is_some_and(|l| {
+                    !l.intro.as_ref().is_some_and(|i| i.assets.choice.variant == ssx_physics::nis::IntroVariant::Outro)
+                });
+                let go = self.course_clock.go(time, in_start);
                 let c = p.controls(&self.state, &self.session, &self.world, time, go, idle);
                 (self.input, self.tricks, self.r1, self.r2, self.l2) = (c.input, c.tricks, c.r1, 0.0, false);
+                self.r3 = false;
                 self.rewind_pad = c.rewind;
                 for line in &p.log[self.course_logged..] {
                     info!("Ride step {}: course: {line}", self.steps + 1);
@@ -135,18 +205,36 @@ impl Ride {
                 self.course_logged = p.log.len();
                 return;
             }
-            (self.input, self.tricks) = autoplay_input(self);
+            let (input, tricks) = autoplay_input(self);
+            (self.input, self.tricks) = (ssx_physics::harness::pad_for_intent(input), tricks);
             let time = (self.steps - self.autoplay_waited) as f32 / SIM_HZ;
             let step = self.steps + 1;
             self.rewind_pad = self.auto_rewind.pad(&self.state, idle, time, step);
             self.r2 = 0.0;
-            (self.l2, self.r1) = (false, self.scripted_r1());
+            let tank = oxygen_script().is_some_and(|(low, high)| {
+                let o = &self.state.survival;
+                !self.state.in_air() && o.oxygen_tank > 0.0 && (o.oxygen < low || self.oxygen_held && o.oxygen < high)
+            });
+            if tank != self.oxygen_held {
+                let o = &self.state.survival;
+                let what = if tank { "held" } else { "let go" };
+                let button = if self.classic { "R3" } else { "R1" };
+                info!(
+                    "Ride step {step}: SSX_RIDE_OXYGEN {button} {what} (oxygen {:.3}, tank {:.3})",
+                    o.oxygen, o.oxygen_tank
+                );
+                self.oxygen_held = tank;
+            }
+            (self.l2, self.r1, self.r3) = (false, self.scripted_r1() || tank && !self.classic, tank && self.classic);
             return;
         }
         let Some(fixed) = self.fixed_input else { return };
         let in_air = self.state.state != RideState::Riding;
         let release = self.jump_release.iter().any(|&n| self.steps == u64::from(n));
         let mut input = Input { jump: jump_held(&self.jump_release, self.steps), ..fixed };
+        if self.steer_from.is_some_and(|from| self.seconds() < from) {
+            input.steer = 0.0;
+        }
         if let Some(at) = intro_skip_at()
             && self.state.start.is_some()
             && (self.seconds() - at).abs() < 0.5 / ssx_physics::SIM_HZ
@@ -182,10 +270,14 @@ impl Ride {
             (input.steer, input.tuck, input.brake) = (a.x, a.y.max(0.0), (-a.y).max(0.0));
             if self.classic {
                 input.dpad = a.clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
+                input.dpad_held = input.dpad != Vec2::ZERO;
             }
         }
         let grab_ok = self.state.air.air_time > self.world.tuning.player.max_in_air_jump_ticks;
-        let mut tricks = if in_air {
+        let mut tricks = if in_air && self.classic {
+            let [lb, rb, lt, rt] = self.shoulders.filter(|_| grab_ok).unwrap_or_default();
+            TrickInput { lb, rb, lt, rt, x: self.tweak, tweak: self.tweak, ..TrickInput::default() }
+        } else if in_air {
             TrickInput {
                 right_stick: if grab_ok { self.grab.unwrap_or(Vec2::ZERO) } else { Vec2::ZERO },
                 tweak: self.tweak,
@@ -227,8 +319,9 @@ impl Ride {
             }
         }
         self.l2 = self.grind_fixed && held;
-        self.r1 = self.scripted_r1();
-        (self.input, self.tricks) = (input, tricks);
+        self.l2_hold = self.l2;
+        (self.r1, self.r3) = (self.scripted_r1(), false);
+        (self.input, self.tricks) = (ssx_physics::harness::pad_for_intent(input), tricks);
     }
 }
 
@@ -260,9 +353,21 @@ fn autoplay_input(ride: &Ride) -> (Input, TrickInput) {
         (input.steer, input.tuck, input.brake) = (1.0, 0.0, 0.0);
         if s.tricks.classic {
             input.dpad = Vec2::X;
+            input.dpad_held = true;
         }
     }
-    if s.state != RideState::Riding && s.air.air_time < 0.5 * 60.0 {
+    if let Some(script) = button_script() {
+        let held = ssx_physics::harness::buttons::scripted(script, time);
+        ssx_physics::harness::buttons::press(&mut tricks, held);
+        if i == 0 || held != ssx_physics::harness::buttons::scripted(script, (i - 1) as f32 / SIM_HZ) {
+            let start = s.start.as_ref().map(|l| if l.idle() { "idle" } else { "go" });
+            info!(
+                "Ride step {}: SSX_RIDE_BUTTON_SCRIPT {held:?} from {time:.3} s ({:?}, level start {start:?})",
+                ride.steps + 1,
+                s.state
+            );
+        }
+    } else if s.state != RideState::Riding && s.air.air_time < 0.5 * 60.0 {
         match grab_buttons_script() {
             Some(seq) if !s.on_ground => ssx_physics::harness::buttons::press(
                 &mut tricks,
@@ -330,5 +435,47 @@ impl AutoRewind {
 
     fn react(&self, time: f32) -> Option<f32> {
         (time < self.react_until).then_some(self.react_side)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct CourseClock {
+    started_at: f32,
+}
+
+impl CourseClock {
+    pub(super) fn go(&mut self, time: f32, in_start: bool) -> f32 {
+        if !in_start {
+            self.started_at = time;
+        }
+        time - self.started_at
+    }
+
+    pub(super) fn restart(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CourseClock;
+
+    #[test]
+    fn the_go_clock_counts_from_the_level_starts_begin() {
+        let mut c = CourseClock::default();
+        assert_eq!(c.go(0.0, true), 0.0);
+        assert_eq!(c.go(2.0, true), 2.0);
+        assert_eq!(c.go(104.0, false), 0.0);
+        assert_eq!(c.go(106.5, true), 2.5);
+    }
+
+    #[test]
+    fn a_restart_starts_the_go_clock_with_the_players_clock() {
+        let mut c = CourseClock::default();
+        c.go(0.0, true);
+        c.go(104.0, false);
+        c.restart();
+        assert_eq!(c.go(0.0, true), 0.0);
+        assert_eq!(c.go(2.0, true), 2.0);
     }
 }

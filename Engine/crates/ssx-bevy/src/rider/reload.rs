@@ -11,9 +11,8 @@ use ssx_assets::content::characters::dress::dress;
 use ssx_assets::content::characters::ride::package_items;
 use ssx_content::Kind;
 
-use super::material::{CharacterLightUniform, CharacterMaterial, RiderShading};
+use super::material::{CharacterMaterial, RiderShading};
 use super::skin::{GearLight, PartAssets, Redress, RiderRig, SkinnedPart, load_parts, spawn_parts};
-use crate::render::lighting::GameLighting;
 use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
@@ -57,7 +56,6 @@ pub(super) struct Stores<'w> {
     characters: ResMut<'w, Assets<CharacterMaterial>>,
     bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     light: Option<Res<'w, GameLightAssets>>,
-    lighting: Option<Res<'w, GameLighting>>,
 }
 
 pub(super) fn follow(
@@ -112,20 +110,17 @@ fn put_on(
     for e in rig.part_entities.drain(..) {
         commands.entity(e).despawn();
     }
-    let rider_light =
-        s.lighting.as_deref().map_or_else(CharacterLightUniform::viewer_default, CharacterLightUniform::from_preset);
     let mut assets = PartAssets {
         meshes: &mut s.meshes,
         images: &mut s.images,
         light,
-        rider_light: &rider_light,
         objects: &mut s.objects,
         foreground: &mut s.foreground,
         characters: &mut s.characters,
         bindposes: &mut s.bindposes,
     };
     let n = r.parts.len();
-    let spawned = spawn_parts(commands, rig.root, rig.nodes(), r.parts, &mut assets);
+    let spawned = spawn_parts(commands, rig.root, rig.nodes(), r.parts, &mut assets, None);
     if let Some(mut shading) = shading {
         shading.replace(
             &rig.character_materials,
@@ -134,6 +129,7 @@ fn put_on(
         );
     }
     rig.part_entities = spawned.entities;
+    rig.goggle_parts = spawned.goggles;
     rig.character_materials = spawned.character_materials;
     rig.wingsuit_materials = spawned.wingsuit_materials;
     rig.gear_lights = r.lights;

@@ -2,7 +2,7 @@ use ssx_content::gamemode::{Rivals, Rules, RunOutcome, record};
 use ssx_physics::event::EventResult;
 
 use super::{GameUi, Posted};
-use crate::game::hud::results::{CareerResults, ResultsInput, post_results_with};
+use crate::game::hud::results::{CareerResults, ResultsInput, post_results_with, value_text};
 
 #[derive(Clone, Copy, Debug)]
 pub struct MapRun<'a> {
@@ -19,15 +19,20 @@ impl MapRun<'_> {
     }
 }
 
-// TODO(guess): a port choice — a map's ride pays nothing into the career (the game's `Results_Process` 0x8251D5D8 pays the reward by `UiDrop_DropType` — 1 World Tour 0x8251CAB0, 0 Explore 0x8251D008, else 0 — and always the bonuses 0x825195A0, money (AddCredits) and XP 0x8238DC18, a map has no ui_drop): no reward, bonus, money, XP, badge or stats; its record is kept as `explore_scores` keeps a drop's (best, attempts, deaths, fewest rewinds) in the mod state; settle: the user's decision on career progress from maps.
+// PORT(choice): a map's ride pays nothing into the career: no reward, bonus, money, XP, badge or stats; its record is
+// kept as `explore_scores` keeps a drop's (best, attempts, deaths, fewest rewinds) in the mod state; career progress
+// from maps is the user's decision; the game's `Results_Process` 0x8251D5D8 pays the reward by `UiDrop_DropType` — 1
+// World Tour 0x8251CAB0, 0 Explore 0x8251D008, else 0 — and always the bonuses 0x825195A0, money (AddCredits) and XP
+// 0x8238DC18, and a map has no ui_drop.
 pub fn post_map_results(
     ui: &mut GameUi,
     event_type: i32,
     character: &str,
     r: &EventResult,
     run: Option<&MapRun>,
+    executable: ssx_physics::executable::Executable,
 ) -> Posted {
-    let mut posted = Posted { won: false, best_not_kept: None, medal: None };
+    let mut posted = Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
     let Some(fe) = ui.fe.as_mut() else { return posted };
     let rules = &fe.rules;
     let rider = rules.riders.get(character).copied().unwrap_or(0);
@@ -96,16 +101,9 @@ pub fn post_map_results(
         career,
         tutorial: false,
         character_pic,
+        executable,
     };
     ui.values.set_str(0x71, lines.join("\n"));
     post_results_with(&mut ui.values, &mut ui.loc, &input, medals);
     posted
-}
-
-fn value_text(loc: &mut crate::game::loc::Localization, t: i32, v: u32) -> String {
-    match t {
-        5..=7 => loc.race_time(v),
-        3 | 4 | 8 => loc.distance_with_unit(f64::from(v) / 1000.0),
-        _ => loc.int(i64::from(v)),
-    }
 }

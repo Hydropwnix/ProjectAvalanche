@@ -8,7 +8,7 @@ use ssx_net::server::TicketRequest;
 use ssx_net_proto::join::{JoinAnswer, Refusal, RefusalCode, open_join};
 use ssx_net_proto::keys::ReplyKey;
 use ssx_net_proto::name::player_name;
-use ssx_net_proto::{BUILD_ID, JoinError, PROTOCOL_VERSION};
+use ssx_net_proto::{JoinError, PROTOCOL_VERSION, build_id};
 use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
@@ -19,8 +19,9 @@ use super::{HttpState, Reply};
 use crate::bridge::{JoinTask, JoinVerdict, Shared};
 use ssx_net_proto::join::HeldAsk;
 
-// TODO(guess): 2 s, 60 ticks of the world at 30 Hz; settle: the world's tick under phase 3's load (instances,
-// validation), where a decision must still come within the client's 10 s request time.
+// PORT(choice): 2 s, 60 ticks of the world at 30 Hz; tuning: the world's tick under phase 3's load (instances,
+// validation), where a decision must still come within the client's 10 s request time; the original has no dedicated
+// server.
 const WORLD_ANSWER: Duration = Duration::from_secs(2);
 
 fn sealed(reply: &ReplyKey, answer: &JoinAnswer) -> Reply {
@@ -44,6 +45,21 @@ fn refused(
     }
     bevy::log::info!("join from {}: refused, {code:?}: {text}", canonical(peer.ip()));
     sealed(reply, &JoinAnswer::Refused(Refusal::new(code, retry, text)))
+}
+
+fn refused_title_update(
+    state: &HttpState,
+    reply: &ReplyKey,
+    peer: SocketAddr,
+    mismatch: ssx_net_proto::TitleUpdateMismatch,
+) -> Reply {
+    Shared::count(&state.shared.joins_refused);
+    if let Some(ops) = state.operation.get() {
+        ops.count_refusal(RefusalCode::TitleUpdate);
+    }
+    let refusal = Refusal::title_update(mismatch);
+    bevy::log::info!("join from {}: refused, TitleUpdate: {}", canonical(peer.ip()), refusal.text);
+    sealed(reply, &JoinAnswer::Refused(refusal))
 }
 
 pub(super) async fn join(state: &HttpState, peer: SocketAddr, body: &[u8]) -> Reply {
@@ -82,11 +98,12 @@ pub(super) async fn join(state: &HttpState, peer: SocketAddr, body: &[u8]) -> Re
         Ok(name) => name,
         Err(e) => return refuse(RefusalCode::Name, 0, e.to_string()),
     };
-    if request.build != BUILD_ID {
+    if request.build != build_id() {
         bevy::log::info!(
-            "join from {}: build {:?}, this server {BUILD_ID:?} (allowed)",
+            "join from {}: build {:?}, this server {:?} (allowed)",
             canonical(peer.ip()),
-            request.build
+            request.build,
+            build_id()
         );
     }
     match state.join_flood.check(address, now) {
@@ -108,6 +125,12 @@ pub(super) async fn join(state: &HttpState, peer: SocketAddr, body: &[u8]) -> Re
             let text = if request.password.is_empty() { "this server needs a password" } else { "wrong password" };
             return refuse(RefusalCode::Password, 0, text.into());
         }
+    }
+    // PORT(choice): a join whose title update (its version and id) is not the server's is refused, both ways (the
+    // server with one and the client without, the reverse, two builds); the console's sessions compared none: Xbox
+    // Live required the newest update before going online (the service's rule, not in the executable; not decoded).
+    if let Some(mismatch) = ssx_net_proto::TitleUpdateMismatch::of(state.title_update, request.content.title_update) {
+        return refused_title_update(state, &reply, peer, mismatch);
     }
     if let Some((code, text)) = content_refusal(&state.resources.get(), &request.content) {
         return refuse(code, 0, text);

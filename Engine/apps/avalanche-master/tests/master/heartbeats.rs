@@ -132,6 +132,9 @@ fn servers_lying_in_their_info_or_query_are_refused() {
     assert!(reason(&got).contains("name"), "{got:?}");
     let got = rt.block_on(heartbeat(addr, &liar, |b| b.max_players = 32));
     assert!(reason(&got).contains("max players"), "{got:?}");
+    let tu = ssx_net_proto::TitleUpdate::new(0x0302, [0xA1; 32]).expect("not 0");
+    let got = rt.block_on(heartbeat(addr, &liar, |b| b.title_update = Some(tu)));
+    assert!(reason(&got).contains("title update"), "{got:?}");
     liar.info.lock().unwrap().identity_key = ServerSecret::generate().public().to_hex();
     let got = rt.block_on(heartbeat(addr, &liar, |_| {}));
     assert!(reason(&got).contains("identity key"), "{got:?}");
@@ -204,6 +207,22 @@ fn the_check_goes_to_the_heartbeats_source_only() {
     assert!(!said.contains(&elsewhere.ip.to_string()), "never at the other address: {said}");
     assert_eq!(elsewhere.contacted.load(std::sync::atomic::Ordering::Relaxed), 0, "nothing reached the other server");
     assert!(list(addr).servers.is_empty());
+    m.stop();
+    m.join().expect("stops");
+}
+
+#[test]
+fn a_servers_title_update_is_listed() {
+    let m = master_with(|_| {});
+    let addr = m.started.addr;
+    let fake = Fake::start("Patched Riders", Query::Honest, true);
+    let tu = ssx_net_proto::TitleUpdate::new(0x0302, [0xA1; 32]).expect("not 0");
+    fake.info.lock().unwrap().title_update = Some(tu);
+    let rt = runtime();
+    let got = rt.block_on(heartbeat(addr, &fake, |_| {}));
+    assert!(listed(&got), "{got:?}");
+    let l = list(addr);
+    assert_eq!(l.servers.iter().map(|s| s.title_update).collect::<Vec<_>>(), [Some(tu)]);
     m.stop();
     m.join().expect("stops");
 }

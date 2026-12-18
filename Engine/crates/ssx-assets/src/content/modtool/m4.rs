@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use ssx_content::check::{Checked, Particles, Severity, locate_key};
 use ssx_content::lighting::{FieldType, misfit};
@@ -10,6 +12,7 @@ use ssx_content::sky::SkyKind;
 use ssx_content::{BASE_NAMESPACE, ContentId, Kind, PORT_NAMESPACE};
 
 use super::check::push;
+use super::scripts::{HelperError, Wait, run_helper};
 use crate::vault_db::{fnv1, with_attribdb};
 
 fn text(c: &Checked, f: &str) -> String {
@@ -59,6 +62,7 @@ pub(super) fn named_ids(c: &Checked) -> Vec<ContentId> {
             Particles::System(s) => out.extend(system_textures(s)),
             Particles::Spray(t) => out.extend(t.slots.iter().flatten().flatten().filter_map(|s| s.particles.clone())),
             Particles::SprayPatch(t) => out.extend(patch_particles(t)),
+            Particles::HookPatch => {}
         }
     }
     for (_, _, d) in &c.m4.skies {
@@ -116,6 +120,7 @@ pub(super) fn check(
         let schema = content.lighting_schema();
         let nodes = particle_nodes(big);
         for (id, file, patch, r) in c.m4.lighting.clone() {
+            c.within(&id, |c| {
             let t = text(c, &file);
             match &schema {
                 Ok(s) => {
@@ -166,144 +171,174 @@ pub(super) fn check(
             {
                 push(c, Severity::Note, &file, (0, 0), "sets the sun's direction or the night flag: simulation fields (the survival shade, the night conditions), not the base game's ride".to_string());
             }
+            if let Some(note) = crate::content::view::lighting_check_note(&content, &id, patch, &r) {
+                push(c, Severity::Note, &file, (0, 0), note);
+            }
+            });
         }
     }
     if !c.m4.postfx.is_empty() {
         let stacks = crate::postfx::stack_groups(big);
-        for (_, file, _, r) in c.m4.postfx.clone() {
-            let t = text(c, &file);
-            match &stacks {
-                Ok(stacks) => {
-                    for b in &r.colour_cubes {
-                        match stacks.iter().find(|(i, _, _)| *i == b.stack) {
-                            Some((_, name, groups)) if !groups.contains(&b.group) => push(
-                                c,
-                                Severity::Error,
-                                &file,
-                                locate_key(&t, "colour_cubes"),
-                                format!("colour_cubes: the stack {name} has no group {:?}", b.group),
-                            ),
-                            Some(_) => {}
-                            None => push(
-                                c,
-                                Severity::Error,
-                                &file,
-                                locate_key(&t, "colour_cubes"),
-                                format!("colour_cubes: no colour-cube stack {}", b.stack),
-                            ),
+        for (id, file, _, r) in c.m4.postfx.clone() {
+            c.within(&id, |c| {
+                let t = text(c, &file);
+                if let Some(note) = crate::content::view::postfx_check_note(&t) {
+                    push(c, Severity::Note, &file, (0, 0), note);
+                }
+                match &stacks {
+                    Ok(stacks) => {
+                        for b in &r.colour_cubes {
+                            match stacks.iter().find(|(i, _, _)| *i == b.stack) {
+                                Some((_, name, groups)) if !groups.contains(&b.group) => push(
+                                    c,
+                                    Severity::Error,
+                                    &file,
+                                    locate_key(&t, "colour_cubes"),
+                                    format!("colour_cubes: the stack {name} has no group {:?}", b.group),
+                                ),
+                                Some(_) => {}
+                                None => push(
+                                    c,
+                                    Severity::Error,
+                                    &file,
+                                    locate_key(&t, "colour_cubes"),
+                                    format!("colour_cubes: no colour-cube stack {}", b.stack),
+                                ),
+                            }
                         }
                     }
-                }
-                Err(e) => push(
-                    c,
-                    Severity::Error,
-                    &file,
-                    (0, 0),
-                    format!("the disc's colour-cube stacks cannot be read: {e:#}"),
-                ),
-            }
-            if let Some(cube) = &r.cube {
-                check_id(c, m, base, &file, "cube", cube);
-                if cube.namespace() == m.resource.name
-                    && !m.add.get(cube).is_some_and(|e| e.files().iter().all(|f| f.ends_with(".png")))
-                {
-                    push(
+                    Err(e) => push(
                         c,
                         Severity::Error,
                         &file,
-                        locate_key(&t, "cube"),
-                        format!("cube = {cube}: a postfx entry of a .png strip"),
-                    );
+                        (0, 0),
+                        format!("the disc's colour-cube stacks cannot be read: {e:#}"),
+                    ),
                 }
-            }
+                if let Some(cube) = &r.cube {
+                    check_id(c, m, base, &file, "cube", cube);
+                    if cube.namespace() == m.resource.name
+                        && !m.add.get(cube).is_some_and(|e| e.files().iter().all(|f| f.ends_with(".png")))
+                    {
+                        push(
+                            c,
+                            Severity::Error,
+                            &file,
+                            locate_key(&t, "cube"),
+                            format!("cube = {cube}: a postfx entry of a .png strip"),
+                        );
+                    }
+                }
+            });
         }
     }
     if !c.m4.particles.is_empty() {
         let nodes = particle_nodes(big);
         for (id, file, _, p) in c.m4.particles.clone() {
-            let p = match p {
-                Particles::SprayPatch(t) => match merged_spray(big, &id, &t) {
-                    Ok(merged) => Particles::Spray(Box::new(merged)),
-                    Err(why) => {
-                        push(c, Severity::Error, &file, (0, 0), format!("merged onto the base game's table: {why}"));
-                        continue;
-                    }
-                },
-                p => p,
-            };
-            match p {
-                Particles::System(s) => {
-                    for tid in system_textures(&s) {
-                        check_id(c, m, base, &file, ssx_content::particles::TEXTURE_PARAMETER, &tid);
-                    }
-                }
-                Particles::SprayPatch(_) => {}
-                Particles::Spray(t) => {
-                    for slot in t.slots.iter().flatten().flatten() {
-                        if let Ok(nodes) = &nodes
-                            && !nodes.contains(&slot.node)
-                        {
+            c.within(&id, |c| {
+                let p = match p {
+                    Particles::SprayPatch(t) => match merged_spray(big, &id, &t) {
+                        Ok(merged) => Particles::Spray(Box::new(merged)),
+                        Err(why) => {
                             push(
                                 c,
                                 Severity::Error,
                                 &file,
                                 (0, 0),
-                                format!("node 0x{:08x}: no ge_particlenode of the disc has this key", slot.node),
+                                format!("merged onto the base game's table: {why}"),
                             );
+                            return;
                         }
-                        if let Some(pid) = &slot.particles {
-                            check_id(c, m, base, &file, "particles", pid);
+                    },
+                    p => p,
+                };
+                match p {
+                    Particles::System(s) => {
+                        for tid in system_textures(&s) {
+                            check_id(c, m, base, &file, ssx_content::particles::TEXTURE_PARAMETER, &tid);
+                        }
+                    }
+                    Particles::SprayPatch(_) | Particles::HookPatch => {}
+                    Particles::Spray(t) => {
+                        for slot in t.slots.iter().flatten().flatten() {
+                            if let Ok(nodes) = &nodes
+                                && !nodes.contains(&slot.node)
+                            {
+                                push(
+                                    c,
+                                    Severity::Error,
+                                    &file,
+                                    (0, 0),
+                                    format!("node 0x{:08x}: no ge_particlenode of the disc has this key", slot.node),
+                                );
+                            }
+                            if let Some(pid) = &slot.particles {
+                                check_id(c, m, base, &file, "particles", pid);
+                            }
                         }
                     }
                 }
-            }
+            });
         }
     }
-    for (_, file, d) in c.m4.skies.clone() {
-        if let SkyKind::Dome { model, material } = &d.kind {
-            check_id(c, m, base, &file, "model", model);
-            check_id(c, m, base, &file, "material", material);
-            if let Some((_, def)) = c.materials.get(material).cloned()
-                && def.family != Some(ssx_content::material::Family::Sky)
-            {
-                push(
-                    c,
-                    Severity::Error,
-                    &file,
-                    locate_key(&text(c, &file), "material"),
-                    format!("material = {material}: a dome's material is of the sky family"),
-                );
+    for (id, file, d) in c.m4.skies.clone() {
+        c.within(&id, |c| {
+            if let SkyKind::Dome { model, material } = &d.kind {
+                check_id(c, m, base, &file, "model", model);
+                check_id(c, m, base, &file, "material", material);
+                if let Some((_, def)) = c.materials.get(material).cloned()
+                    && def.family != Some(ssx_content::material::Family::Sky)
+                {
+                    push(
+                        c,
+                        Severity::Error,
+                        &file,
+                        locate_key(&text(c, &file), "material"),
+                        format!("material = {material}: a dome's material is of the sky family"),
+                    );
+                }
             }
-        }
+        });
     }
     compose_shaders(c, helper);
 }
 
 fn particle_nodes(big: &Path) -> Result<BTreeSet<u32>, String> {
-    with_attribdb(big, |db| Ok(db.collections_of(0, fnv1("ge_particlenode")).map(|(k, _)| k).collect()))
+    with_attribdb(big, |db| Ok(db.collections_of_all(fnv1("ge_particlenode")).into_iter().map(|(k, _)| k).collect()))
         .map_err(|e| format!("{e:#}"))
 }
 
 pub fn helper_path(given: Option<&Path>) -> PathBuf {
-    if let Some(p) = given {
-        return p.to_path_buf();
-    }
-    let exe = if cfg!(windows) { "ssx-shader-check.exe" } else { "ssx-shader-check" };
-    std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(exe))).unwrap_or_else(|| PathBuf::from(exe))
+    super::scripts::beside("ssx-shader-check", given)
 }
 
+// PORT(choice): one hook's composition at `mod check` is bounded by its silence and its length: the helper prints a
+// `progress` row every 5 s while it composes and is killed and reaped when it prints nothing for 120 s or runs 28 800 s
+// in all (or its output passes 4 MiB), the reason an error on the hook. Measured with release builds, the source tree
+// hidden, load 9-26 (round modfix2, 2026-12-11): the longest silence 5.4 s (the terrain template's hook; 5.2 s for a
+// near-limit object hook of 64 962 bytes and 769 functions), the first line after 0.2 s; the object template's hook
+// composes 37 793 + 37 789 sets in 820 s; the near-limit one began 11 542 of its first class's 37 793 in 900 s (about
+// 5 900 s for both classes). A fixed time that fits it would leave a stuck helper running for hours; a package cannot
+// make the helper endless (its hook is held to the check's limits, the sets are the family's). The console had no
+// package code to compose.
+const COMPOSE_WAIT: Wait = Wait::Quiet { quiet: Duration::from_secs(120), total: Duration::from_secs(28_800) };
+
 fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
-    let hooks: BTreeMap<String, HookFamily> = c.m4.shaders.iter().map(|(_, f, a)| (f.clone(), a.family)).collect();
+    compose_shaders_within(c, helper, COMPOSE_WAIT);
+}
+
+fn compose_shaders_within(c: &mut Checked, helper: Option<&Path>, wait: Wait) {
+    let hooks: BTreeSet<(String, HookFamily)> = c.m4.shaders.iter().map(|(_, f, a)| (f.clone(), a.family)).collect();
     if hooks.is_empty() {
         return;
     }
     let exe = helper_path(helper);
     let Some(root) = c.tree.as_ref().map(|t| t.root().to_path_buf()) else { return };
     for (file, family) in hooks {
-        let run = std::process::Command::new(&exe).args(["--family", family.as_str()]).arg(root.join(&file)).output();
-        match run {
-            Ok(out) => {
-                let lines = String::from_utf8_lossy(&out.stdout).to_string();
+        let path = root.join(&file);
+        let args = [OsStr::new("--family"), OsStr::new(family.as_str()), path.as_os_str()];
+        match run_helper(&exe, &args, wait) {
+            Ok((lines, status)) => {
                 for l in lines.lines() {
                     let parts: Vec<&str> = l.splitn(5, '\t').collect();
                     match parts.as_slice() {
@@ -313,8 +348,9 @@ fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
                             &file,
                             (0, 0),
                             format!(
-                                "composed with its family and validated for {sets} def sets on {class} ({distinct} \
-                                 distinct; {bevy_too} that Bevy 0.20's own module cannot compose either)"
+                                "composed with the {} family and validated for {sets} def sets on {class} \
+                                 ({distinct} distinct; {bevy_too} that Bevy 0.20's own module cannot compose either)",
+                                family.as_str()
                             ),
                         ),
                         ["analysed", class, frame, worst] => push(
@@ -323,8 +359,9 @@ fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
                             &file,
                             (0, 0),
                             format!(
-                                "as composed with its family on {class} (the module that runs): {worst}; the entry \
-                                 points' function memory at most {frame} bytes of WGSL's 8192"
+                                "as composed with the {} family on {class} (the module that runs): {worst}; the \
+                                 entry points' function memory at most {frame} bytes of WGSL's 8192",
+                                family.as_str()
                             ),
                         ),
                         ["refused", line, col, m] => push(
@@ -340,17 +377,26 @@ fn compose_shaders(c: &mut Checked, helper: Option<&Path>) {
                         _ => {}
                     }
                 }
-                if !out.status.success() && !lines.contains("refused") && !lines.contains("error") {
-                    push(c, Severity::Error, &file, (0, 0), format!("the composition check failed: {}", out.status));
+                if !status.success() && !lines.contains("refused") && !lines.contains("error") {
+                    push(c, Severity::Error, &file, (0, 0), format!("the composition check failed: {status}"));
                 }
             }
-            Err(e) => push(
+            Err(e @ (HelperError::Stopped(_) | HelperError::Quiet(_) | HelperError::Flooded)) => push(
+                c,
+                Severity::Error,
+                &file,
+                (0, 0),
+                format!("the composition check with the {} family: {e}", family.as_str()),
+            ),
+            Err(e @ HelperError::Start(_)) => push(
                 c,
                 Severity::Error,
                 &file,
                 (0, 0),
                 format!(
-                    "the composition of a shader hook needs {} ({e}): build it with `cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check`, or name it with --shader-check",
+                    "the composition of a shader hook needs {} ({e}): it comes beside ssx-assets in the game's \
+                     folder (from source: `cargo build --release -p ssx-bevy --features shader-check --bin \
+                     ssx-shader-check`); name another with --shader-check",
                     exe.display()
                 ),
             ),
@@ -364,4 +410,42 @@ pub fn schema_fields(content: &crate::content::GameContent) -> BTreeMap<String, 
 
 pub fn is_m4(id: &ContentId) -> bool {
     matches!(id.kind(), Kind::Sky | Kind::Lighting | Kind::Postfx | Kind::Particles)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::time::Instant;
+
+    use super::super::scripts::tests::Dir;
+    use super::super::{Template, new_package};
+    use super::*;
+
+    #[test]
+    fn a_composition_that_never_ends_is_stopped() {
+        let t = Dir::new("compose");
+        let root = new_package("glowing", Template::Shader, &t.0, Path::new("")).unwrap();
+        let mut c = ssx_content::check::check_package(&root, &ssx_content::texture::Limits::default());
+        let hooks: Vec<String> = c.m4.shaders.iter().map(|(_, f, _)| f.clone()).collect();
+        assert_eq!(hooks, ["shaders/glow.wgsl"]);
+        let before = c.findings.len();
+        let pid = t.0.join("pid");
+        let exe = t.program("ssx-shader-check", &format!("echo $$ > '{}'; exec sleep 600", pid.display()));
+        let start = Instant::now();
+        let wait = Wait::Quiet { quiet: Duration::from_secs(1), total: Duration::from_secs(120) };
+        compose_shaders_within(&mut c, Some(&exe), wait);
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        let added: Vec<(&str, usize, Severity, &str)> =
+            c.findings[before..].iter().map(|f| (f.file.as_str(), f.line, f.severity, f.message.as_str())).collect();
+        assert_eq!(
+            added,
+            [(
+                "shaders/glow.wgsl",
+                0,
+                Severity::Error,
+                "the composition check with the object family: it printed nothing for 1 s and was stopped"
+            )]
+        );
+        #[cfg(target_os = "linux")]
+        assert!(super::super::scripts::tests::gone(&std::fs::read_to_string(&pid).unwrap()), "killed and reaped");
+    }
 }

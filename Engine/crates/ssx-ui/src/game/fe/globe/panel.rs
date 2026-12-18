@@ -4,6 +4,7 @@ use ssx_assets::career::profile::DropState;
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{FeEnv, FrontEnd};
+use crate::game::plain::Plain;
 use crate::game::values::{DropPanel, UiValue};
 
 pub const DROP_PANEL: u16 = 0xB8;
@@ -60,24 +61,35 @@ pub fn requirements_text(fe: &FrontEnd, loc: &mut crate::game::loc::Localization
     out
 }
 
+pub fn event_type_key(free_ride: bool, drop: u32, event_type: i64) -> &'static str {
+    if free_ride {
+        "TXT_EVENTTYPE_FREERIDE"
+    } else if crate::game::fe::globe::TUTORIAL_DROPS.contains(&drop) {
+        "TXT_EVENTTYPE_TUTORIAL"
+    } else {
+        usize::try_from(event_type)
+            .ok()
+            .and_then(|t| crate::game::hud::results::EVENT_TYPE_NAMES.get(t))
+            .copied()
+            .unwrap_or("")
+    }
+}
+
 pub fn drop_fields(fe: &FrontEnd, loc: &mut crate::game::loc::Localization, drop: u32) -> Option<DropPanel> {
     let e = fe.career.event(drop)?;
-    let drop_name = fe.career.drop(e.drop).map(|d| loc.text(&d.title)).unwrap_or_default();
+    let drop_name = fe.career.title_of(e).map(|t| loc.text(t)).unwrap_or_default();
     let mut p = DropPanel { drop_name, ..DropPanel::default() };
     let (peak, _) = fe.career.peak_and_range(e);
     p.peak_name = fe.career.peak(peak).map(|pk| loc.text(&pk.title)).unwrap_or_default();
-    let type_key = if crate::game::fe::globe::TUTORIAL_DROPS.contains(&drop) {
-        "TXT_EVENTTYPE_TUTORIAL"
-    } else {
-        crate::game::hud::results::EVENT_TYPE_NAMES.get(e.event_type as usize).copied().unwrap_or("")
-    };
+    let type_key = event_type_key(fe.free_ride_drop.is_some(), drop, e.event_type);
     p.event_type = if type_key.is_empty() { String::new() } else { loc.text(type_key) };
+    p.event_type_raw = e.event_type as i32;
     p.difficulty = e.difficulty as i32;
     p.difficulty_text = DIFFICULTY_NAMES.get(e.difficulty as usize).map(|k| loc.text(k)).unwrap_or_default();
     p.requirements = requirements_text(fe, loc, drop);
     p.warning = e.warning as i32;
     p.time_of_day = e.time_of_day as i32;
-    p.elevation = loc.distance_with_unit(0.0);
+    p.elevation = loc.distance_long(0.0, 0);
     Some(p)
 }
 
@@ -123,6 +135,9 @@ pub fn write(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
         }
         _ => {}
     }
+    if !fe.profile.purchased.contains(&drop) {
+        p.cost = p.cost.max(e.cost as i32);
+    }
     env.values.set(DROP_PANEL, UiValue::Panel(Box::new(p)));
 }
 
@@ -139,9 +154,12 @@ pub fn write_cost(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
 }
 
 pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
-    let o = Value::Object(cx.new_object());
-    let s = |t: &str| Value::str(t);
-    let n = |v: i32| Value::Number(f64::from(v));
+    plain(p).to_value(cx)
+}
+
+pub fn plain(p: &DropPanel) -> Plain {
+    let s = |t: &str| Plain::str(t);
+    let n = Plain::int;
     let warning = match p.warning {
         1 => "avalanche1",
         2 => "avalanche2",
@@ -155,7 +173,7 @@ pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
         2 => "night",
         _ => "",
     };
-    for (k, v) in [
+    Plain::Record(vec![
         ("strDropName", s(&p.drop_name)),
         ("strPeakName", s(&p.peak_name)),
         ("strIcon", s(&p.icon)),
@@ -170,12 +188,13 @@ pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
         ("iNumFriendsInGlobalEvent", n(p.friends_in_event)),
         ("iDifficulty", n(p.difficulty)),
         ("iDropCost", n(p.cost)),
+        ("eEventType", n(p.event_type_raw)),
         ("ePanelType", n(p.panel_type)),
-        ("bIsCustomSeed", Value::Bool(p.custom_seed)),
+        ("bIsCustomSeed", Plain::Bool(p.custom_seed)),
         ("strCustomEventsTitle", s(&p.custom_events_title)),
         ("strNumActiveCustomEvents", s(&p.active_custom_events)),
         ("strDropCost", s(&p.cost_text)),
-        ("bIsGearRestricted", Value::Bool(p.gear_restricted)),
+        ("bIsGearRestricted", Plain::Bool(p.gear_restricted)),
         ("iRestrictionLevel", n(p.restriction_level)),
         ("iNumRestrictions", n(p.restrictions)),
         ("strRestriction0", s(&p.restriction0)),
@@ -183,11 +202,27 @@ pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {
         ("strMaxGear", s(&p.max_gear)),
         ("strLevel", s(&p.level)),
         ("eAnimType", n(p.anim_type)),
-        ("bHasWarning", Value::Bool(p.warning != 0)),
+        ("bHasWarning", Plain::Bool(p.warning != 0)),
         ("strWarning", s(warning)),
         ("strTime", s(time)),
-    ] {
-        let _ = cx.set_member(&o, k, v);
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::event_type_key;
+    use crate::game::fe::globe::TUTORIAL_DROPS;
+
+    #[test]
+    fn the_free_ride_flag_names_the_panels_mode() {
+        let names = crate::game::hud::results::EVENT_TYPE_NAMES;
+        for t in [2i64, 4, 6] {
+            assert_eq!(event_type_key(true, 0x1234, t), "TXT_EVENTTYPE_FREERIDE");
+            assert_eq!(event_type_key(false, 0x1234, t), names[t as usize]);
+        }
+        assert_eq!(event_type_key(false, TUTORIAL_DROPS[0], 2), "TXT_EVENTTYPE_TUTORIAL");
+        assert_eq!(event_type_key(true, TUTORIAL_DROPS[1], 2), "TXT_EVENTTYPE_FREERIDE");
+        assert_eq!(event_type_key(false, 0x1234, -1), "", "a type past the table names nothing");
+        assert_eq!(event_type_key(false, 0x1234, names.len() as i64), "");
     }
-    o
 }

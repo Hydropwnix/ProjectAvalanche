@@ -9,6 +9,7 @@ use bevy::window::{PrimaryWindow, WindowRef};
 use ssx_assets::display::{DisplaySettings, render_size};
 
 use super::DisplayState;
+use crate::render::post::fsr::ScaledScene;
 
 const PRESENT_LAYER: usize = 9;
 const PRESENT_ORDER: isize = 1000;
@@ -18,7 +19,14 @@ pub struct RenderScale {
     pub image: Handle<Image>,
     pub size: UVec2,
     pub enabled: bool,
-    announced: bool,
+    logged: Option<(Option<UVec2>, UVec2)>,
+}
+
+#[cfg(test)]
+impl RenderScale {
+    pub(super) fn off() -> RenderScale {
+        RenderScale { image: Handle::default(), size: UVec2::ONE, enabled: false, logged: None }
+    }
 }
 
 #[derive(Component)]
@@ -26,6 +34,9 @@ struct PresentCamera;
 
 #[derive(Component)]
 struct PresentSprite;
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Retarget;
 
 pub(super) fn register(app: &mut App, display: &DisplaySettings, window: (u32, u32)) {
     let size = render_size(window, display.render_height).map_or(UVec2::ONE, |(w, h)| UVec2::new(w, h));
@@ -49,7 +60,8 @@ pub(super) fn register(app: &mut App, display: &DisplaySettings, window: (u32, u
         RenderLayers::layer(PRESENT_LAYER),
         PresentCamera,
     ));
-    app.insert_resource(RenderScale { image, size, enabled: false, announced: false }).add_systems(Update, follow);
+    app.insert_resource(RenderScale { image, size, enabled: false, logged: None })
+        .add_systems(Update, follow.in_set(Retarget));
 }
 
 fn target_image(size: UVec2) -> Image {
@@ -66,19 +78,20 @@ fn target_image(size: UVec2) -> Image {
     image
 }
 
+type FollowingTargets = (Without<PresentCamera>, Without<ScaledScene>, Without<crate::model_view::ModelViewCamera>);
+
 fn follow(
     windows: Query<&Window, With<PrimaryWindow>>,
     display: Res<DisplayState>,
     mut scale: ResMut<RenderScale>,
     mut images: ResMut<Assets<Image>>,
-    mut targets: Query<&mut RenderTarget, Without<PresentCamera>>,
+    mut targets: Query<&mut RenderTarget, FollowingTargets>,
     mut present: Query<&mut Camera, With<PresentCamera>>,
     mut sprites: Query<(&mut Sprite, &mut Visibility), With<PresentSprite>>,
 ) {
     let Ok(window) = windows.single() else { return };
     let physical = window.physical_size();
     let size = render_size((physical.x, physical.y), display.settings.render_height).map(|(w, h)| UVec2::new(w, h));
-    let was = (scale.enabled, scale.size);
     let mut replaced = None;
     if let Some(size) = size
         && size != scale.size
@@ -87,15 +100,12 @@ fn follow(
         scale.size = size;
     }
     let enabled = size.is_some();
-    if (enabled, scale.size) != was || !scale.announced {
-        scale.announced = true;
-        match (enabled, display.settings.render_height) {
-            (true, Some(h)) => info!(
+    if scale.logged != Some((size, physical)) {
+        scale.logged = Some((size, physical));
+        match (size, display.settings.render_height) {
+            (Some(s), Some(h)) => info!(
                 "display: the frame is rendered at {}x{} and scaled to the window's {}x{} (render height {h})",
-                size.map_or(0, |s| s.x),
-                size.map_or(0, |s| s.y),
-                physical.x,
-                physical.y
+                s.x, s.y, physical.x, physical.y
             ),
             _ => info!("display: the frame is rendered at the window's own resolution ({}x{})", physical.x, physical.y),
         }

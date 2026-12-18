@@ -6,7 +6,7 @@ use std::time::Duration;
 use ssx_content::ContentHash;
 use ssx_content::delivery::Mirror;
 use ssx_content::delivery::mirror::Host;
-use ssx_net_proto::BUILD_ID;
+use ssx_net_proto::build_id;
 use ureq::Agent;
 use ureq::config::Config;
 use ureq::http::Uri;
@@ -14,8 +14,8 @@ use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
-// TODO(guess): 5 s to connect, 2 s for a mirror's name (the join's and the masters' bounds); settle: downloads of
-// players on public servers.
+// PORT(choice): 5 s to connect, 2 s for a mirror's name (the join's and the masters' bounds); tuning: downloads of
+// players on public servers; the original has no dedicated server.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_HEADERS: usize = 8 * 1024;
@@ -115,7 +115,7 @@ fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(BUILD_ID)
+        .user_agent(build_id())
 }
 
 pub fn agent(source: &Source, server: SocketAddr, cancel: Option<Arc<AtomicBool>>) -> Agent {

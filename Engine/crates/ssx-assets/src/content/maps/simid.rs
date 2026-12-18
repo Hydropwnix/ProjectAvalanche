@@ -61,6 +61,7 @@ impl GameContent {
                 hash: ssx_content::gamemode::sim_hash(rules),
                 layer: self.layer_of(&g.id),
             });
+            rows.extend(self.world_script_row(&g.id)?);
         }
         for o in objects {
             match (&o.pob, &o.model) {
@@ -127,6 +128,23 @@ fn lighting_sim(p: &crate::track_lighting::LightingPreset) -> toml::Table {
         }
     }
     t
+}
+
+pub const WORLD_SCRIPTS_ROW: &str = "scripts:";
+
+impl GameContent {
+    fn world_script_row(&self, id: &ssx_content::ContentId) -> Result<Option<SimRow>> {
+        let found = self.with_registry(|r| {
+            let (m, s) = r.providers(id).next()?;
+            (m.layer == Layer::ClientMods && s.world_scripts()).then(|| (m.name.to_string(), s.scripts_hash()))
+        });
+        let Some((name, hash)) = found else { return Ok(None) };
+        let shown = ssx_core::text::shown(&name);
+        let hash = hash.with_context(|| format!("{shown}: its scripts have no hash"))?;
+        let hash = hash.map_err(anyhow::Error::msg).with_context(|| format!("{shown}: its scripts"))?;
+        let layer = Layer::ClientMods.source_text(&name);
+        Ok(Some(SimRow { id: format!("{WORLD_SCRIPTS_ROW}{name}"), class: "simulation".into(), hash, layer }))
+    }
 }
 
 #[cfg(test)]

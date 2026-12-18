@@ -9,22 +9,61 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Handle_ {
+enum Param {
+    Struct(&'static str),
     Texture,
+    TextureArray,
     Sampler,
 }
 
-fn surface_handles(family: HookFamily) -> &'static [Handle_] {
+fn surface_params(family: HookFamily) -> &'static [Param] {
+    use Param::{Sampler, Struct, Texture, TextureArray};
     match family {
-        HookFamily::Object => {
-            &[Handle_::Texture, Handle_::Sampler, Handle_::Texture, Handle_::Texture, Handle_::Sampler]
+        HookFamily::Object => &[Struct("SurfaceIn"), Struct("Surface"), Texture, Sampler, Texture, Texture, Sampler],
+        HookFamily::Sky => &[Struct("SurfaceIn"), Struct("Surface"), Texture, Sampler],
+        HookFamily::Character => &[
+            Struct("SurfaceIn"),
+            Struct("Surface"),
+            Struct("Look"),
+            Texture,
+            Sampler,
+            Texture,
+            Texture,
+            Texture,
+            Sampler,
+        ],
+        HookFamily::Terrain => &[
+            Struct("SurfaceIn"),
+            Struct("Surface"),
+            Texture,
+            Texture,
+            Texture,
+            Texture,
+            TextureArray,
+            Texture,
+            Sampler,
+        ],
+        HookFamily::Midground => {
+            &[Struct("SurfaceIn"), Struct("Surface"), Texture, Texture, Texture, Texture, Texture, Texture, Sampler]
         }
-        HookFamily::Sky => &[Handle_::Texture, Handle_::Sampler],
+        HookFamily::Particles | HookFamily::Ui => &[Struct("SurfaceIn"), Struct("Surface"), Texture, Sampler],
+        HookFamily::Post => &[Struct("SurfaceIn"), Struct("Surface")],
+        HookFamily::Globe => &[Struct("SurfaceIn"), Struct("Surface"), Texture, Texture, Sampler],
+        HookFamily::Ghost | HookFamily::Geotag => &[Struct("SurfaceIn"), Struct("Surface"), Texture, Sampler],
+        HookFamily::Ribbon => &[Struct("SurfaceIn"), Struct("Surface")],
     }
 }
 
 fn prelude_lines(family: HookFamily) -> usize {
     family.types().lines().count() + 1
+}
+
+pub fn defines_vertex_hook(family: HookFamily, text: &str) -> Option<bool> {
+    if text.len() > Limits::default().max_bytes || text.contains('\0') {
+        return None;
+    }
+    let module = naga::front::wgsl::parse_str(&format!("{}\n{text}", family.types())).ok()?;
+    Some(module.functions.iter().any(|(_, f)| f.name.as_deref() == Some("vertex_offset")))
 }
 
 pub fn check_hook(family: HookFamily, bytes: &[u8], limits: &Limits) -> Result<Accepted, Vec<Problem>> {
@@ -59,6 +98,15 @@ pub fn check_hook(family: HookFamily, bytes: &[u8], limits: &Limits) -> Result<A
     })?;
     let mut problems = Vec::new();
     rules(&module, &mut problems, &at);
+    if !family.may_discard() {
+        for (_, f) in module.functions.iter() {
+            if let Some(span) = discards(&f.body) {
+                let (line, col) = at(span);
+                let m = format!("`discard`: the {} family draws every fragment it is given", family.as_str());
+                problems.push((line, col, m));
+            }
+        }
+    }
     let mut validator =
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty());
     let info = match validator.validate(&module) {
@@ -87,6 +135,12 @@ pub fn check_hook(family: HookFamily, bytes: &[u8], limits: &Limits) -> Result<A
         let name = f.name.as_deref().unwrap_or("");
         let ok = match name {
             "surface" => surface_signature(&module, f, family),
+            "vertex_offset" if !family.has_vertex() => {
+                let (line, col) = at(span);
+                let m = format!("`vertex_offset`: the {} family has no vertex hook", family.as_str());
+                problems.push((line, col, m));
+                continue;
+            }
             "vertex_offset" => vertex_signature(&module, f),
             _ => {
                 if let Err((span, m)) = hook.cost(h) {
@@ -111,7 +165,12 @@ pub fn check_hook(family: HookFamily, bytes: &[u8], limits: &Limits) -> Result<A
         }
     }
     if hooks.surface.is_none() && hooks.vertex.is_none() && problems.is_empty() {
-        problems.push((0, 0, format!("defines no hook: `{}` or `{VERTEX_SIGNATURE}`", family.surface_signature())));
+        let message = if family.has_vertex() {
+            format!("defines no hook: `{}` or `{VERTEX_SIGNATURE}`", family.surface_signature())
+        } else {
+            format!("defines no hook: `{}`", family.surface_signature())
+        };
+        problems.push((0, 0, message));
     }
     if !problems.is_empty() {
         problems.sort();
@@ -262,6 +321,18 @@ fn rules(module: &Module, problems: &mut Vec<Problem>, at: &dyn Fn(naga::Span) -
     }
 }
 
+fn discards(block: &naga::Block) -> Option<naga::Span> {
+    use naga::Statement;
+    block.span_iter().find_map(|(s, span)| match s {
+        Statement::Kill => Some(*span),
+        Statement::Block(b) => discards(b),
+        Statement::If { accept, reject, .. } => discards(accept).or_else(|| discards(reject)),
+        Statement::Switch { cases, .. } => cases.iter().find_map(|c| discards(&c.body)),
+        Statement::Loop { body, continuing, .. } => discards(body).or_else(|| discards(continuing)),
+        _ => None,
+    })
+}
+
 pub(super) fn forbidden_type(inner: &TypeInner) -> Option<String> {
     use naga::{AddressSpace, ImageClass, Scalar, ScalarKind};
     let scalar = |s: Scalar| match (s.kind, s.width) {
@@ -290,27 +361,34 @@ fn struct_named(module: &Module, ty: Handle<Type>, name: &str) -> bool {
     t.name.as_deref() == Some(name) && matches!(t.inner, TypeInner::Struct { .. })
 }
 
-fn is_handle(module: &Module, ty: Handle<Type>, want: Handle_) -> bool {
+fn is_param(module: &Module, ty: Handle<Type>, want: Param) -> bool {
     use naga::{ImageClass, ImageDimension, ScalarKind};
-    matches!(
-        (&module.types[ty].inner, want),
-        (
+    match want {
+        Param::Struct(name) => struct_named(module, ty, name),
+        Param::Texture => matches!(
+            module.types[ty].inner,
             TypeInner::Image {
                 dim: ImageDimension::D2,
                 arrayed: false,
                 class: ImageClass::Sampled { kind: ScalarKind::Float, multi: false },
-            },
-            Handle_::Texture,
-        ) | (TypeInner::Sampler { comparison: false }, Handle_::Sampler)
-    )
+            }
+        ),
+        Param::TextureArray => matches!(
+            module.types[ty].inner,
+            TypeInner::Image {
+                dim: ImageDimension::D2,
+                arrayed: true,
+                class: ImageClass::Sampled { kind: ScalarKind::Float, multi: false },
+            }
+        ),
+        Param::Sampler => matches!(module.types[ty].inner, TypeInner::Sampler { comparison: false }),
+    }
 }
 
 fn surface_signature(module: &Module, f: &naga::Function, family: HookFamily) -> bool {
-    let handles = surface_handles(family);
-    f.arguments.len() == 2 + handles.len()
-        && struct_named(module, f.arguments[0].ty, "SurfaceIn")
-        && struct_named(module, f.arguments[1].ty, "Surface")
-        && f.arguments[2..].iter().zip(handles).all(|(a, h)| is_handle(module, a.ty, *h))
+    let params = surface_params(family);
+    f.arguments.len() == params.len()
+        && f.arguments.iter().zip(params).all(|(a, p)| is_param(module, a.ty, *p))
         && f.result.as_ref().is_some_and(|r| struct_named(module, r.ty, "Surface"))
 }
 

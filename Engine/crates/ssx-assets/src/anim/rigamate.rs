@@ -73,15 +73,40 @@ pub fn compose(parent: &Sqt, child: &Sqt) -> Sqt {
     }
 }
 
-pub fn world(skeleton: &Skeleton, pose: &[Sqt], j: usize) -> Sqt {
-    let mut out = pose[j];
-    let mut p = skeleton.joints[j].parent;
-    while let Some(i) = p {
-        out = compose(&pose[i], &out);
-        p = skeleton.joints[i].parent;
+pub fn walk(j: usize, joints: usize, parent: impl Fn(usize) -> Option<usize>, local: impl Fn(usize) -> Sqt) -> Sqt {
+    let mut out = local(j);
+    let mut p = parent(j);
+    for _ in 0..joints {
+        let Some(i) = p else { break };
+        out = compose(&local(i), &out);
+        p = parent(i);
     }
     out.q = normalize4(out.q);
     out
+}
+
+pub fn global_sqts(joints: usize, parent: impl Fn(usize) -> Option<usize>, local: impl Fn(usize) -> Sqt) -> Vec<Sqt> {
+    let mut out: Vec<Sqt> = Vec::with_capacity(joints);
+    for j in 0..joints {
+        let g = match parent(j).filter(|&p| j > 0 && p < j) {
+            Some(p) => {
+                let mut g = compose(&out[p], &local(j));
+                g.q = normalize4(g.q);
+                g
+            }
+            // PORT(choice): a joint after the first whose parent is not an earlier joint takes its local SQT, as joint
+            // 0 does; a parsed rig never has one (SGRF nodes in pre-order under one root), only a hand-built graph. The
+            // console's kernel reads the parent's slot of the buffer unchecked (0x82DA94D8: parent index from +8 of the
+            // 0x54-byte joint record, no -1 test), which there holds another step's value or lies before the buffer.
+            None => local(j),
+        };
+        out.push(g);
+    }
+    out
+}
+
+pub fn world(skeleton: &Skeleton, pose: &[Sqt], j: usize) -> Sqt {
+    walk(j, skeleton.joints.len(), |i| skeleton.joints[i].parent, |i| pose[i])
 }
 
 pub fn local_from_world(parent: &Sqt, w: &Sqt) -> Sqt {
@@ -186,6 +211,16 @@ impl RigamateInstance {
 
     pub fn reset_history(&mut self) {
         self.fresh = true;
+    }
+
+    fn take_state_of(&mut self, from: &RigamateInstance) -> bool {
+        if self.tape.len() != from.tape.len() || self.offsets.len() != from.offsets.len() {
+            return false;
+        }
+        self.tape.copy_from_slice(&from.tape);
+        self.offsets.copy_from_slice(&from.offsets);
+        self.fresh = from.fresh;
+        true
     }
 
     fn virtual_world(&self, skeleton: &Skeleton, pose: &[Sqt], v: usize) -> Sqt {
@@ -450,38 +485,57 @@ pub struct RigamateRig {
     pub float_names: Vec<String>,
 }
 
-fn config_overrides(streams: &[&Stream], config: &str) -> Result<HashMap<String, Guid>> {
+pub(crate) const MAX_CONFIG_CHAIN: usize = 16;
+
+fn asset_by_guid<'a>(streams: &[&'a Stream], g: &Guid) -> Option<(&'a Stream, &'a ssx_formats::ant::Object)> {
+    streams.iter().find_map(|s| s.guid_index().get(g).map(|&i| (*s, &s.assets[i].object)))
+}
+
+pub fn actor_config(stream: &Stream, actor: &str) -> Result<Guid> {
+    let a = stream
+        .assets_of_class("ActorAsset")
+        .find(|a| a.object.name(&stream.schema) == Some(actor))
+        .with_context(|| format!("no ActorAsset {actor}"))?;
+    a.object
+        .get(&stream.schema, "ConfigAsset")
+        .and_then(Value::as_guid)
+        .filter(|g| !g.is_null())
+        .with_context(|| format!("ActorAsset {actor}: no ConfigAsset"))
+}
+
+fn config_named(streams: &[&Stream], name: &str) -> Result<Guid> {
+    streams
+        .iter()
+        .find_map(|s| {
+            s.assets_of_class("AnimatableConfigAsset")
+                .find(|a| a.object.name(&s.schema) == Some(name))
+                .and_then(|a| a.object.guid(&s.schema))
+        })
+        .with_context(|| format!("no AnimatableConfigAsset {name}"))
+}
+
+fn config_overrides(streams: &[&Stream], config: Guid) -> Result<HashMap<String, Guid>> {
     let mut chain = Vec::new();
-    let mut next = Some(config.to_string());
-    while let Some(name) = next.take() {
-        let (s, a) = streams
-            .iter()
-            .find_map(|s| {
-                s.assets_of_class("AnimatableConfigAsset")
-                    .find(|a| a.object.name(&s.schema) == Some(&name))
-                    .map(|a| (*s, a))
-            })
-            .with_context(|| format!("no AnimatableConfigAsset {name}"))?;
+    let mut next = Some(config);
+    while let Some(g) = next.take() {
+        anyhow::ensure!(
+            chain.len() < MAX_CONFIG_CHAIN,
+            "AnimatableConfigAsset {config}: a parent chain of more than {MAX_CONFIG_CHAIN}"
+        );
+        let (s, a) = asset_by_guid(streams, &g).with_context(|| format!("AnimatableConfigAsset {g} not loaded"))?;
         let guids = |f: &str| -> Vec<Guid> {
-            a.object
-                .get(&s.schema, f)
+            a.get(&s.schema, f)
                 .and_then(Value::as_array)
                 .map(|v| v.iter().filter_map(Value::as_guid).collect())
                 .unwrap_or_default()
         };
         chain.push((guids("OverrideGameStateTarget"), guids("OverrideGameStateData")));
-        if let Some(p) = a.object.get(&s.schema, "Parent").and_then(Value::as_guid).filter(|g| !g.is_null()) {
-            next = streams.iter().find_map(|s| {
-                let i = *s.guid_index().get(&p)?;
-                s.assets[i].object.name(&s.schema).map(str::to_string)
-            });
-        }
+        next = a
+            .get(&s.schema, "Parent")
+            .and_then(Value::as_guid)
+            .filter(|p| !p.is_null() && asset_by_guid(streams, p).is_some());
     }
-    let name_of = |g: &Guid| {
-        streams
-            .iter()
-            .find_map(|s| s.guid_index().get(g).and_then(|&i| s.assets[i].object.name(&s.schema).map(str::to_string)))
-    };
+    let name_of = |g: &Guid| asset_by_guid(streams, g).and_then(|(s, o)| o.name(&s.schema).map(str::to_string));
     let mut out = HashMap::new();
     for (targets, data) in chain.iter().rev() {
         for (t, d) in targets.iter().zip(data) {
@@ -544,15 +598,9 @@ pub fn rig_defaults(stream: &Stream, rig: &str) -> Result<HashMap<String, Sqt>> 
 
 impl RigamateRig {
     pub fn load(big_root: &Path, rig: &SceneGraph, bind: &[Srt], character: &str) -> Result<(Self, Vec<String>)> {
-        let dir = big_root.join(crate::rig_anim::ANIM_DIR);
-        let read = |f: &str| -> Result<Stream> {
-            let p = dir.join(f);
-            let data = std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?;
-            Stream::parse(&data).with_context(|| format!("parsing {}", p.display()))
-        };
         let all = crate::content::data::tuning::anim_all(big_root)?;
         let mut problems = Vec::new();
-        let own = read(&format!("{character}.cba"));
+        let own = crate::rig_anim::read_bundle(big_root, &format!("{character}.cba"));
         let streams: Vec<&Stream> = match &own {
             Ok(s) => vec![s, &all],
             Err(e) => {
@@ -560,8 +608,14 @@ impl RigamateRig {
                 vec![&all]
             }
         };
-        let config = if own.is_ok() { format!("{character}_config") } else { "Snowboarder_config".to_string() };
-        let overrides = config_overrides(&streams, &config)?;
+        let config_guid = match &own {
+            Ok(s) => actor_config(s, character)?,
+            Err(_) => config_named(&streams, "Snowboarder_config")?,
+        };
+        let config = asset_by_guid(&streams, &config_guid)
+            .and_then(|(s, o)| o.name(&s.schema).map(str::to_string))
+            .unwrap_or_else(|| config_guid.to_string());
+        let overrides = config_overrides(&streams, config_guid)?;
         let skeleton = Skeleton::of_rig(&all, "genchar_rig")?;
         let defaults = rig_defaults(&all, "genchar_rig")?;
         let node: Vec<Option<usize>> = skeleton.joints.iter().map(|j| rig.find(&j.name)).collect();
@@ -608,6 +662,19 @@ impl RigamateRig {
 
     pub fn reset_history(&mut self) {
         self.instances.iter_mut().for_each(RigamateInstance::reset_history);
+    }
+
+    pub fn apply_as(&mut self, live: &RigamateRig, pose: &mut [Srt], floats: &[f32]) -> bool {
+        if self.instances.len() != live.instances.len() || self.node.len() != live.node.len() {
+            return false;
+        }
+        for (mine, theirs) in self.instances.iter_mut().zip(&live.instances) {
+            if !mine.take_state_of(theirs) {
+                return false;
+            }
+        }
+        self.apply(pose, floats);
+        true
     }
 
     pub fn apply(&mut self, pose: &mut [Srt], floats: &[f32]) {
@@ -672,6 +739,38 @@ mod tests {
     }
 
     #[test]
+    fn global_sqts_keep_the_root_and_normalise_the_rest() {
+        let (s0, s1) = (1.01f32, 0.98f32);
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let local = [
+            Sqt { s: [2.0, 2.0, 2.0, 1.0], q: [0.0, 0.0, h * s0, h * s0], t: [5.0, 0.0, 0.0, 0.0] },
+            Sqt { s: [1.0; 4], q: [h * s1, 0.0, 0.0, h * s1], t: [1.0, 0.0, 0.0, 0.0] },
+            Sqt { s: [1.0; 4], q: [0.0, 0.0, 0.0, 1.0], t: [0.0, 0.0, 1.0, 0.0] },
+        ];
+        let parent = |i: usize| [None, Some(0), Some(1)][i];
+        let g = global_sqts(3, parent, |i| local[i]);
+        assert_eq!(g[0], local[0]);
+        let k = s0 * s0;
+        assert!(close(g[1].t, [5.0 + (1.0 - k) * 2.0, k * 2.0, 0.0, 0.0], 1e-5), "{:?}", g[1].t);
+        let unit = |q: V4| (dot3(q, q) + q[3] * q[3] - 1.0).abs() < 1e-6;
+        assert!(unit(g[1].q) && unit(g[2].q));
+        assert!(close(g[2].t, [g[1].t[0] + 2.0, g[1].t[1], g[1].t[2], 0.0], 1e-5), "{:?}", g[2].t);
+        let w = walk(2, 3, parent, |i| local[i]);
+        assert!((w.t[0] - g[2].t[0]).abs() > 1e-3, "{:?} vs {:?}", w.t, g[2].t);
+    }
+
+    #[test]
+    fn global_sqts_take_the_local_sqt_without_an_earlier_parent() {
+        let a = Sqt { s: [1.0; 4], q: [0.0, 0.0, 0.0, 1.0], t: [1.0, 2.0, 3.0, 0.0] };
+        let b = Sqt { t: [4.0, 5.0, 6.0, 0.0], ..a };
+        let c = Sqt { t: [7.0, 8.0, 9.0, 0.0], ..a };
+        let local = [a, b, c];
+        let g = global_sqts(3, |i| [None, Some(2), None][i], |i| local[i]);
+        assert_eq!(g, local.to_vec());
+        assert!(global_sqts(0, |_| None, |_| a).is_empty());
+    }
+
+    #[test]
     fn driven_key_shapes() {
         let tape = vec![[0.25; 4], [0.0; 4], [1.0; 4], [10.0; 4], [20.0; 4], [0.5; 4], [12.0; 4]];
         assert!(close(driven_key(&tape, 0, [1, 2], [3, 4], KeyShape::Linear), [12.5; 4], 1e-5));
@@ -683,5 +782,54 @@ mod tests {
         };
         assert!((at(0.0) - 10.0).abs() < 1e-5 && (at(0.5) - 12.0).abs() < 1e-5 && (at(1.0) - 20.0).abs() < 1e-5);
         assert!((at(-3.0) - 10.0).abs() < 1e-5 && (at(7.0) - 20.0).abs() < 1e-5);
+    }
+
+    fn carrying_rig() -> RigamateRig {
+        use ssx_formats::ant_anim::SkeletonJoint;
+        let skeleton = Skeleton {
+            name: "s".into(),
+            joints: vec![SkeletonJoint { name: "root".into(), parent: None, unk_joint_type: 0 }],
+        };
+        let program = Program {
+            name: "p".into(),
+            tape: vec![[0.0; 4]; 2],
+            ops: vec![
+                (0, 0, Op::Joint { joint: 0, access: JointAccess::VirtualOffset { t: 0 } }),
+                (1, 0, Op::Joint { joint: 0, access: JointAccess::SetLocalTranslation { t: 0 } }),
+                (2, 0, Op::ReadDof { dof: 0, value: 1 }),
+                (3, 0, Op::Joint { joint: 0, access: JointAccess::SetVirtualOffset { t: 1 } }),
+            ],
+            virtual_joints: vec![(0, [0.0; 4])],
+            dofs: vec![("S".into(), "d".into())],
+        };
+        let instance = RigamateInstance::new(program, &skeleton, |_, _| Some(0)).unwrap();
+        RigamateRig {
+            skeleton,
+            node: vec![Some(0)],
+            base: vec![Sqt::IDENTITY],
+            instances: vec![instance],
+            pose: vec![Sqt::IDENTITY],
+            float_names: vec!["S.d".into()],
+        }
+    }
+
+    #[test]
+    fn a_run_as_the_live_rig_leaves_it_alone() {
+        let joint = || vec![Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [0.0; 3] }];
+        let mut live = carrying_rig();
+        let mut scratch = live.clone();
+        live.apply(&mut joint(), &[2.0]);
+        let mut cloned = joint();
+        live.clone().apply(&mut cloned, &[7.0]);
+        let mut again = joint();
+        assert!(scratch.apply_as(&live, &mut again, &[7.0]));
+        assert_eq!(again, cloned);
+        assert_eq!(again[0].translation, [2.0; 3], "the live rig's carried state");
+        let mut next = joint();
+        live.apply(&mut next, &[0.0]);
+        assert_eq!(next[0].translation, [2.0; 3], "the live rig's state is its own run's");
+        let mut other = carrying_rig();
+        other.instances.clear();
+        assert!(!other.apply_as(&live, &mut joint(), &[7.0]));
     }
 }

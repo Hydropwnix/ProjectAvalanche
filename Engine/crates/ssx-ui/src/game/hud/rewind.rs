@@ -11,6 +11,10 @@ pub struct RewindIndicator {
 }
 
 impl Component for RewindIndicator {
+    fn view_gone(&mut self) {
+        *self = Self::default();
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         &["db_hud_rewindindicator"]
     }

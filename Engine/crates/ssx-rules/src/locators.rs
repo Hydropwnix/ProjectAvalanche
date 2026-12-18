@@ -46,49 +46,104 @@ impl DropStart {
     }
 }
 
+pub const MAX_START_SLOTS: usize = 10;
+
+pub const ORIGIN_SLOT: Placement = Placement {
+    scale: [1.0; 3],
+    rotation: [0.0, 0.0, 0.0, 1.0],
+    position: [0.0; 3],
+    unk: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+};
+
 pub fn load_drop_starts(big_root: &Path, track: &str) -> Result<Vec<DropStart>> {
     with_track_db(big_root, track, |db| drop_starts(db, track))
 }
 
-pub fn drop_starts(db: &Db<'_>, track: &str) -> Result<Vec<DropStart>> {
+pub fn drop_starts(db: &Db, track: &str) -> Result<Vec<DropStart>> {
+    Ok(drop_starts_read(db, track)?.into_iter().map(|(start, _)| start).collect())
+}
+
+pub fn drops_at_origin(db: &Db, track: &str) -> Result<std::collections::BTreeSet<u32>> {
+    Ok(drop_starts_read(db, track)?.into_iter().filter(|(_, origin)| *origin).map(|(s, _)| s.drop_key).collect())
+}
+
+fn drop_starts_read(db: &Db, track: &str) -> Result<Vec<(DropStart, bool)>> {
     let track_key = fnv1(&format!("{track}_track"));
-    {
-        let mut out = Vec::new();
-        for (key, _) in db.collections_of(1, CLASS_DROP).collect::<Vec<_>>() {
-            let fields = db.fields(CLASS_DROP, key)?;
-            let field = |k: u32| fields.iter().find(|f| f.key == k);
-            if !matches!(field(FIELD_TRACK).and_then(|f| single(&f.data)), Some(Value::Ref(r)) if r.collection == track_key)
+    let track_starts = match db.find(CLASS_TRACK, track_key) {
+        Some(_) => start_instances(db, &track_scene_instances(db, track)?)?,
+        None => Vec::new(),
+    };
+    let mut out = Vec::new();
+    for (key, _) in db.collections_of_all(CLASS_DROP) {
+        let fields = db.fields(CLASS_DROP, key)?;
+        let field = |k: u32| fields.iter().find(|f| f.key == k);
+        if !matches!(field(FIELD_TRACK).and_then(|f| single(&f.data)), Some(Value::Ref(r)) if r.collection == track_key)
+        {
+            continue;
+        }
+        let mut terrain_files = Vec::new();
+        for m in field(FIELD_DROP_MESHES).map(|f| refs(&f.data)).unwrap_or_default() {
+            if let Some(path) =
+                db.field(CLASS_MESHSUBD, m.collection, FIELD_FILE_REF)?.and_then(|f| single_text(&f.data))
             {
-                continue;
-            }
-            let mut terrain_files = Vec::new();
-            for m in field(FIELD_DROP_MESHES).map(|f| refs(&f.data)).unwrap_or_default() {
-                if let Some(path) =
-                    db.field(CLASS_MESHSUBD, m.collection, FIELD_FILE_REF)?.and_then(|f| single_text(&f.data))
-                {
-                    terrain_files.push(path.rsplit(['\\', '/']).next().unwrap_or(&path).to_owned());
-                }
-            }
-            let Some(instances) = field(FIELD_DROP_SCENE_INSTANCES) else { continue };
-            for si in refs(&instances.data).into_iter().filter(|r| r.collection != 0) {
-                let sif = db.fields(CLASS_SCENE_INSTANCE, si.collection)?;
-                let reference = |k: u32| sif.iter().find(|f| f.key == k).and_then(|f| refs(&f.data).first().copied());
-                if reference(FIELD_GAMEOBJECT).is_none_or(|o| o.collection != START_LOCATOR_OBJECT) {
-                    continue;
-                }
-                let Some(data) = reference(FIELD_INSTANCE_DATA).filter(|d| d.collection != 0) else { continue };
-                let slots = match db.field(data.class, data.collection, FIELD_INSTANCE_DATA)? {
-                    Some(f) => decode_placements(&f.data),
-                    None => Vec::new(),
-                };
-                if !slots.is_empty() {
-                    out.push(DropStart { drop_key: key, slots, terrain_files });
-                    break;
-                }
+                terrain_files.push(path.rsplit(['\\', '/']).next().unwrap_or(&path).to_owned());
             }
         }
-        Ok(out)
+        let mut starts = start_instances(db, &drop_scene_instances(db, key)?)?;
+        starts.extend(track_starts.iter().cloned());
+        let (mut slots, origin) = start_slots(key, starts)?;
+        if let Some(p) = db.routed_starts.get(&key).filter(|_| origin) {
+            slots = vec![*p];
+        }
+        out.push((DropStart { drop_key: key, slots, terrain_files }, origin));
     }
+    Ok(out)
+}
+
+fn start_instances(db: &Db, list: &[(u32, u32)]) -> Result<Vec<Vec<Placement>>> {
+    let mut out = Vec::new();
+    for &si in list {
+        let sif = db.fields(si.0, si.1)?;
+        let reference = |k: u32| sif.iter().find(|f| f.key == k).and_then(|f| refs(&f.data).first().copied());
+        if reference(FIELD_GAMEOBJECT).is_none_or(|o| o.collection != START_LOCATOR_OBJECT) {
+            continue;
+        }
+        let Some(data) = reference(FIELD_INSTANCE_DATA).filter(|d| d.collection != 0) else { continue };
+        let slots = instance_placements(db, data)?;
+        if !slots.is_empty() {
+            out.push(slots);
+        }
+    }
+    Ok(out)
+}
+
+fn start_slots(drop_key: u32, starts: Vec<Vec<Placement>>) -> Result<(Vec<Placement>, bool)> {
+    let mut starts = starts.into_iter();
+    let Some(slots) = starts.next() else { return Ok((vec![ORIGIN_SLOT], true)) };
+    if starts.next().is_some() {
+        anyhow::bail!(
+            "ge_drop {drop_key:#010x} reaches more than one start instance (0x829241C8 writes each from the first slot)"
+        );
+    }
+    if slots.len() > MAX_START_SLOTS {
+        anyhow::bail!(
+            "ge_drop {drop_key:#010x}: {} start slots, the drop holds {MAX_START_SLOTS} (0x82923C10)",
+            slots.len()
+        );
+    }
+    Ok((slots, false))
+}
+
+pub fn drops_without_terrain(db: &Db) -> Result<std::collections::BTreeSet<u32>> {
+    let mut out = std::collections::BTreeSet::new();
+    for (key, _) in db.collections_of_all(CLASS_DROP) {
+        let fields = db.fields(CLASS_DROP, key)?;
+        let meshes = fields.iter().find(|f| f.key == FIELD_DROP_MESHES).map(|f| refs(&f.data)).unwrap_or_default();
+        if !meshes.iter().any(|m| m.collection != 0) {
+            out.insert(key);
+        }
+    }
+    Ok(out)
 }
 
 pub const END_LOCATOR_OBJECT: u32 = 0x9297_7821;
@@ -97,7 +152,7 @@ pub fn load_end_locator(big_root: &Path, track: &str, drop_key: u32) -> Result<O
     with_track_db(big_root, track, |db| end_locator(db, track, drop_key))
 }
 
-pub fn end_locator(db: &Db<'_>, track: &str, drop_key: u32) -> Result<Option<Vec3>> {
+pub fn end_locator(db: &Db, track: &str, drop_key: u32) -> Result<Option<Vec3>> {
     {
         let mut list = drop_scene_instances(db, drop_key)?;
         list.extend(track_scene_instances(db, track)?);
@@ -128,10 +183,10 @@ pub fn decode_placements(d: &FieldData) -> Vec<Placement> {
         .collect()
 }
 
-pub fn track_drop_keys(db: &Db<'_>, track: &str) -> Result<Vec<u32>> {
+pub fn track_drop_keys(db: &Db, track: &str) -> Result<Vec<u32>> {
     let track_key = fnv1(&format!("{track}_track"));
     let mut out = Vec::new();
-    for (key, _) in db.collections_of(1, CLASS_DROP).collect::<Vec<_>>() {
+    for (key, _) in db.collections_of_all(CLASS_DROP) {
         if matches!(db.field(CLASS_DROP, key, FIELD_TRACK)?.and_then(|f| single(&f.data)),
             Some(Value::Ref(r)) if r.collection == track_key)
         {
@@ -141,7 +196,7 @@ pub fn track_drop_keys(db: &Db<'_>, track: &str) -> Result<Vec<u32>> {
     Ok(out)
 }
 
-pub fn track_scene_instances(db: &Db<'_>, track: &str) -> Result<Vec<(u32, u32)>> {
+pub fn track_scene_instances(db: &Db, track: &str) -> Result<Vec<(u32, u32)>> {
     let track_key = fnv1(&format!("{track}_track"));
     let mut out = Vec::new();
     let Some(terrains) = db.field(CLASS_TRACK, track_key, FIELD_TRACK_TERRAIN)? else { return Ok(out) };
@@ -156,14 +211,14 @@ pub fn track_scene_instances(db: &Db<'_>, track: &str) -> Result<Vec<(u32, u32)>
     Ok(out)
 }
 
-pub fn drop_scene_instances(db: &Db<'_>, drop_key: u32) -> Result<Vec<(u32, u32)>> {
+pub fn drop_scene_instances(db: &Db, drop_key: u32) -> Result<Vec<(u32, u32)>> {
     Ok(match db.field(CLASS_DROP, drop_key, FIELD_DROP_SCENE_INSTANCES)? {
         Some(f) => refs(&f.data).into_iter().filter(|r| r.collection != 0).map(|r| (r.class, r.collection)).collect(),
         None => Vec::new(),
     })
 }
 
-pub fn trigger_volume_record(db: &Db<'_>, class: u32, key: u32) -> Result<TriggerVolumeRecord> {
+pub fn trigger_volume_record(db: &Db, class: u32, key: u32) -> Result<TriggerVolumeRecord> {
     let fields = db.fields(class, key)?;
     let get = |k: u32| fields.iter().find(|f| f.key == k).and_then(|f| single(&f.data));
     let vec4 = |k: u32| match get(k) {
@@ -189,7 +244,7 @@ pub fn trigger_volume_record(db: &Db<'_>, class: u32, key: u32) -> Result<Trigge
     })
 }
 
-pub fn instance_refs(db: &Db<'_>, (class, key): (u32, u32)) -> Result<Option<(RefSpec, RefSpec)>> {
+pub fn instance_refs(db: &Db, (class, key): (u32, u32)) -> Result<Option<(RefSpec, RefSpec)>> {
     let sif = db.fields(class, key)?;
     let reference = |k: u32| sif.iter().find(|f| f.key == k).and_then(|f| refs(&f.data).first().copied());
     let (Some(obj), Some(data)) = (reference(FIELD_GAMEOBJECT), reference(FIELD_INSTANCE_DATA)) else {
@@ -201,14 +256,14 @@ pub fn instance_refs(db: &Db<'_>, (class, key): (u32, u32)) -> Result<Option<(Re
     Ok(Some((obj, data)))
 }
 
-pub fn object_volumes(db: &Db<'_>, obj: RefSpec) -> Result<Vec<RefSpec>> {
+pub fn object_volumes(db: &Db, obj: RefSpec) -> Result<Vec<RefSpec>> {
     Ok(match db.field(obj.class, obj.collection, FIELD_TRIGGER_VOLUMES)? {
         Some(f) => refs(&f.data).into_iter().filter(|r| r.collection != 0).collect(),
         None => Vec::new(),
     })
 }
 
-pub fn instance_placements(db: &Db<'_>, data: RefSpec) -> Result<Vec<Placement>> {
+pub fn instance_placements(db: &Db, data: RefSpec) -> Result<Vec<Placement>> {
     Ok(match db.field(data.class, data.collection, FIELD_INSTANCE_DATA)? {
         Some(f) => decode_placements(&f.data),
         None => Vec::new(),
@@ -216,7 +271,7 @@ pub fn instance_placements(db: &Db<'_>, data: RefSpec) -> Result<Vec<Placement>>
 }
 
 pub fn place_volumes(
-    db: &Db<'_>,
+    db: &Db,
     volumes: &[RefSpec],
     placements: &[Placement],
     (object, instance): (u32, u32),
@@ -234,7 +289,7 @@ pub fn place_volumes(
     Ok(out)
 }
 
-pub fn drop_trigger_volumes(db: &Db<'_>, track: &str, drop_key: Option<u32>) -> Result<Vec<TriggerVolume>> {
+pub fn drop_trigger_volumes(db: &Db, track: &str, drop_key: Option<u32>) -> Result<Vec<TriggerVolume>> {
     let mut out = Vec::new();
     let mut add = |si: (u32, u32), scope: TriggerScope| -> Result<()> {
         let Some((obj, data)) = instance_refs(db, si)? else { return Ok(()) };

@@ -161,7 +161,7 @@ impl MonitorInfo {
     }
 
     pub fn label(&self) -> String {
-        let hz = self.refresh_mhz.map(|r| format!(", {} Hz", VideoMode { width: 1, height: 1, refresh_mhz: r }.hz()));
+        let hz = self.refresh_mhz.map(|r| format!(", {} Hz", super::hz_text(r)));
         format!(
             "{} — {} × {}{}{}",
             self.name.as_deref().unwrap_or("(unnamed)"),

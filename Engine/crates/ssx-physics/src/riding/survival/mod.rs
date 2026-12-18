@@ -59,6 +59,7 @@ pub struct SurvivalTuning {
     pub riding_on_rock_curve: Curve,
     pub riding_on_rock_threshold: f32,
     pub uber_crash_landed_recently_threshold: f32,
+    pub min_air_time_to_bail_on_rock_landing: f32,
 }
 
 impl SurvivalTuning {
@@ -115,6 +116,7 @@ impl SurvivalTuning {
             riding_on_rock_curve: c.curve("RidingOnRockImpactOverTimeCurve")?,
             riding_on_rock_threshold: c.f32("RidingOnRockSurfacePropertyThreshold")?,
             uber_crash_landed_recently_threshold: c.f32("UberCrashLandedRecentlyThreshold")?,
+            min_air_time_to_bail_on_rock_landing: c.f32("MinAirTimeToBailOnRockLanding")?,
         })
     }
 }
@@ -143,6 +145,13 @@ impl Default for PerLevelMods {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct GogglesPreset {
+    pub key: u32,
+    pub layer: Option<String>,
+    pub state: ssx_assets::postfx_state::PostFxState,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct DropSurvival {
     pub cold: bool,
     pub low_oxygen: bool,
@@ -157,9 +166,12 @@ pub struct DropSurvival {
     pub gear_null: bool,
     pub stats: [f32; 37],
     pub head_lamp_scale: f32,
+    pub whiteout_lighting: bool,
+    pub goggles_preset: Option<GogglesPreset>,
     pub per_level: PerLevelMods,
     pub loadout: Option<crate::character::GearStats>,
     pub objectives: Option<std::sync::Arc<crate::objectives::DropScripts>>,
+    pub camera_nis_wind: Option<f32>,
 }
 
 impl Default for DropSurvival {
@@ -178,9 +190,12 @@ impl Default for DropSurvival {
             stats: crate::character::GearStats::default_gear().stats,
             gear_null: false,
             head_lamp_scale: 0.0,
+            whiteout_lighting: false,
+            goggles_preset: None,
             per_level: PerLevelMods::default(),
             loadout: None,
             objectives: None,
+            camera_nis_wind: None,
         }
     }
 }
@@ -268,6 +283,7 @@ pub struct SurvivalState {
     pub oxygen_tank: f32,
     pub oxygen_use_requested: bool,
     pub low_oxygen: bool,
+    pub oxygen_pad: OxygenPad,
     pub temperature_enabled: bool,
     pub head_lamp_battery: f32,
     pub pulse_goggles_battery: f32,
@@ -306,6 +322,7 @@ impl Default for SurvivalState {
             oxygen_tank: 1.0,
             oxygen_use_requested: false,
             low_oxygen: false,
+            oxygen_pad: OxygenPad::default(),
             temperature_enabled: false,
             head_lamp_battery: 1.0,
             pulse_goggles_battery: 1.0,
@@ -316,10 +333,23 @@ impl Default for SurvivalState {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OxygenPad {
+    pub use_oxygen: bool,
+    pub use_oxygen_classic: bool,
+}
+
+impl OxygenPad {
+    pub fn requested(&self, classic: bool) -> bool {
+        if classic { self.use_oxygen_classic } else { self.use_oxygen }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RunFlags {
     pub started: bool,
     pub finished: bool,
     pub nis: bool,
+    pub gear_never_wears: bool,
 }
 
 impl RunFlags {

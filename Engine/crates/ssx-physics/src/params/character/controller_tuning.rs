@@ -44,6 +44,7 @@ pub struct CarvingTuning {
     pub lean_input_curve: Curve,
     pub max_lean_vs_speed_curve: Curve,
     pub lean_input_angle_transform: Curve,
+    pub wiggle_offset_angle_curve: Curve,
     pub pitch_vs_normal_curve: Curve,
     pub balance_surface_adhesion_modifier_curve: Curve,
     pub bias: f32,
@@ -67,6 +68,7 @@ pub struct CarvingTuning {
     pub snow_compression_restore_curve: Curve,
     pub snow_compression_from_dig_curve: Curve,
     pub prewind_carve_input_dampening_curve: Curve,
+    pub prewind_carve_input_classic_dampening_curve: Curve,
     pub prewind_dampens_carving: bool,
     pub board_press_friction_modifier: f32,
     pub collision_look_ahead: f32,
@@ -75,8 +77,11 @@ pub struct CarvingTuning {
     pub collision_steering_angular_vel: f32,
     pub scoring_vertical_surface_angle_threshold: f32,
     pub uber_crash_ticks_to_full_friction: f32,
+    pub stance_angle_sideways_value: f32,
+    pub uber_crash_traj_angle_max_delta: f32,
     pub carving_spray_filter_responsiveness: f32,
     pub ice_axe: crate::ice_axe::IceAxeTuning,
+    pub surface_rumble: [Curve; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -140,6 +145,7 @@ impl CarvingTuning {
             lean_input_curve: a.curve("LeanInputCurveAsset")?,
             max_lean_vs_speed_curve: a.curve("SpeedVsMaxLeanInputAngleCurveAsset")?,
             lean_input_angle_transform: a.curve("LeanInputAngleTransform")?,
+            wiggle_offset_angle_curve: a.curve("WiggleOffsetAngleCurve")?,
             pitch_vs_normal_curve: a.curve("PitchVsNormalCurveAsset")?,
             balance_surface_adhesion_modifier_curve: a.curve("BalanceSurfaceAdhesionModifierCurve")?,
             bias: a.f32("Bias")?,
@@ -163,6 +169,7 @@ impl CarvingTuning {
             snow_compression_restore_curve: a.curve("SnowCompressionRestoreCurve")?,
             snow_compression_from_dig_curve: a.curve("SnowCompressionFromDigCurve")?,
             prewind_carve_input_dampening_curve: a.curve("PrewindCarveInputDampeningCurveAsset")?,
+            prewind_carve_input_classic_dampening_curve: a.curve("PrewindCarveInputClassicDampeningCurveAsset")?,
             prewind_dampens_carving: a.int("PrewindDampensCarving")? != 0,
             board_press_friction_modifier: a.f32("BoardPressFrictionModifer")?,
             collision_look_ahead: a.f32("CollisionLookAhead")?,
@@ -171,8 +178,11 @@ impl CarvingTuning {
             collision_steering_angular_vel: a.f32("CollisionSteeringAngularVel")?,
             scoring_vertical_surface_angle_threshold: a.f32("ScoringVerticalSurfaceAngleThreshold")?,
             uber_crash_ticks_to_full_friction: a.f32("UberCrashTicksToFullFriction")?,
+            stance_angle_sideways_value: a.f32("StanceAngleSidewaysValue")?,
+            uber_crash_traj_angle_max_delta: a.f32("UberCrashTrajAngleMaxDelta")?,
             carving_spray_filter_responsiveness: a.f32("CarvingSprayFilterResponsiveness")?,
             ice_axe: crate::ice_axe::IceAxeTuning::load(&a.asset("IceAxeProperties")?)?,
+            surface_rumble: [a.curve("SurfaceRumbleMotor0Curve")?, a.curve("SurfaceRumbleMotor1Curve")?],
         })
     }
 }
@@ -217,6 +227,7 @@ pub struct QueryTuning {
     pub min_impact_speed_threshold: f32,
     pub max_impact_speed_threshold: f32,
     pub cos_angle_from_upright_for_impact_on_landing: f32,
+    pub landing_rumble: crate::rider::LandingRumbleTuning,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -255,6 +266,7 @@ pub struct Tuning {
     pub avalanche: crate::avalanche::AvalancheTuning,
     pub board_particle: crate::rider::board_particle::BoardParticleTuning,
     pub posted_events: std::sync::Arc<crate::nis_events::PostedEventsChunk>,
+    pub executable: crate::executable::Executable,
 }
 
 impl Tuning {
@@ -300,6 +312,15 @@ impl Tuning {
             min_impact_speed_threshold: q.f32("MinImpactSpeedThreshold")?,
             max_impact_speed_threshold: q.f32("MaxImpactSpeedThreshold")?,
             cos_angle_from_upright_for_impact_on_landing: q.f32("CosAngleFromUprightForImpactOnLanding")?,
+            landing_rumble: crate::rider::LandingRumbleTuning {
+                min_speed: q.f32("MinLandingSpeedForRumble")?,
+                max_speed: q.f32("MaxLandingSpeedForRumble")?,
+                min_weight: q.f32("MinLandingRumbleWeight")?,
+                max_weight: q.f32("MaxLandingRumbleWeight")?,
+                min_time: q.f32("MinLandingRumbleTime")?,
+                max_time: q.f32("MaxLandingRumbleTime")?,
+                time_curve: q.curve("LandingRumbleTimeCurveAsset")?,
+            },
         };
         let p = bundle.view("PlayerUpdateSceneOp", "PlayerUpdateSceneOpAsset")?;
         let player = PlayerTuning {
@@ -348,6 +369,7 @@ impl Tuning {
             avalanche: crate::avalanche::AvalancheTuning::load(bundle)?,
             board_particle: crate::rider::board_particle::BoardParticleTuning::load(bundle)?,
             posted_events: std::sync::Arc::new(crate::nis_events::PostedEventsChunk::load(bundle)?),
+            executable: crate::executable::Executable::mounted(),
         })
     }
 

@@ -120,11 +120,7 @@ impl TrackObjects {
 
 pub fn asset_file(big_root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = rel.replace('\\', "/");
-    std::fs::read_dir(big_root)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join("data/xenon/gameexplorer").join(&rel))
-        .find(|p| p.is_file())
+    crate::data_roots::find(big_root, &format!("data/xenon/gameexplorer/{rel}"))
 }
 
 pub fn load_track_objects(big_root: &Path, track: &str, drop_key: Option<u32>) -> Result<TrackObjects> {
@@ -189,7 +185,7 @@ fn decode_placements(d: &FieldData) -> Vec<Placement> {
         .collect()
 }
 
-pub fn game_object(db: &Db<'_>, class: u32, key: u32) -> Result<GameObject> {
+pub fn game_object(db: &Db, class: u32, key: u32) -> Result<GameObject> {
     let mut o = GameObject { name: db.collection_name(key), key, ..Default::default() };
     for f in db.fields(class, key)? {
         match f.key {
@@ -230,7 +226,7 @@ pub fn game_object(db: &Db<'_>, class: u32, key: u32) -> Result<GameObject> {
     Ok(o)
 }
 
-fn model_meshes(db: &Db<'_>, class: u32, key: u32) -> Result<Vec<ObjectMesh>> {
+fn model_meshes(db: &Db, class: u32, key: u32) -> Result<Vec<ObjectMesh>> {
     let mut meshes = Vec::new();
     let Some(field) = db.field(class, key, FIELD_MESHES)? else { return Ok(meshes) };
     for r in refs(&field.data).into_iter().filter(|r| r.collection != 0) {
@@ -293,6 +289,25 @@ pub fn load_track_midground(big_root: &Path, track: &str) -> Result<Option<Track
             rotation,
             object: game_object(db, object.class, object.collection)?,
         }))
+    })
+}
+
+const CLASS_PROXY: u32 = fnv1("ge_proxy");
+const FIELD_TRACK_PROXY: u32 = 0xC1DF_0293;
+const FIELD_PROXY_GEOMETRY: u32 = 0xC66D_B272;
+
+pub fn load_track_proxy(big_root: &Path, track: &str) -> Result<Option<String>> {
+    with_track_db(big_root, track, |db| {
+        let key = fnv1(&format!("{track}_track"));
+        let fields = db.fields(CLASS_TRACK, key).with_context(|| format!("ge_track {track}_track"))?;
+        let proxy = fields
+            .iter()
+            .find(|f| f.key == FIELD_TRACK_PROXY)
+            .and_then(|f| refs(&f.data).first().copied())
+            .filter(|r| r.class == CLASS_PROXY && r.collection != 0);
+        let Some(proxy) = proxy else { return Ok(None) };
+        let fields = db.fields(CLASS_PROXY, proxy.collection).with_context(|| format!("ge_proxy of {track}"))?;
+        Ok(fields.iter().find(|f| f.key == FIELD_PROXY_GEOMETRY).and_then(|f| single_text(&f.data)))
     })
 }
 

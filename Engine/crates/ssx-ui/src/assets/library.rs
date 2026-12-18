@@ -9,7 +9,8 @@ use ssx_formats::gfx::text::{EditText, Font, StaticText};
 use ssx_formats::gfx::types::Rgba;
 use ssx_formats::gfx::{Movie, Tag, TagRecord};
 
-use crate::fs::{FE_ROOT, FileSource, PackageOrigin, normalise};
+use super::ahead::{self, Ahead, MoviesAhead};
+use crate::fs::{FE_ROOT, FileSource, PackageOrigin, contained, normalise};
 use crate::geom::RectF;
 use crate::image::{self, ImageData};
 
@@ -152,7 +153,9 @@ pub struct MovieDef {
 pub type MovieBuilder = Arc<dyn Fn(&mut Library) -> Result<MovieId> + Send + Sync>;
 
 pub struct Library {
-    fs: Box<dyn FileSource>,
+    fs: Arc<dyn FileSource>,
+    ahead: Option<Ahead>,
+    movies_ahead: Option<MoviesAhead>,
     movies: Vec<MovieDef>,
     by_path: HashMap<String, MovieId>,
     builders: HashMap<String, MovieBuilder>,
@@ -163,14 +166,48 @@ pub struct Library {
     package_movies: HashMap<MovieId, PackageOrigin>,
     fallback: Vec<Arc<Font>>,
     disc_fallback: Vec<Arc<Font>>,
+    japanese_wrap: bool,
     disc_glyphs: HashMap<u16, (usize, usize)>,
     package_ot: Vec<Arc<crate::ot::OtFont>>,
     text_budget: crate::ot::Budget,
     import_depth: usize,
+    text_images: HashMap<(Option<String>, String), Option<BitmapDef>>,
+    text_image_budgets: HashMap<Option<String>, TextImageBudget>,
 }
+
+#[derive(Debug, Default)]
+struct TextImageBudget {
+    sources: usize,
+    pixels: u64,
+    logged: usize,
+}
+
+// PORT(choice): an `<img src>` with `img://` or `imgps://` (ProcessImageTags 0x826C8088 hands such a URL to the game's
+// image creator 0x825A4050, which opens the name with `.xpr` for its extension through the EA file system and its
+// `http:` and `gamerpic:` handlers, else the name as it is) is a path below `data/common/fe/` through the UI's file
+// source: no further scheme or drive (a `:` refuses it), no climbing out (`fs::contained`), only the disc's front end
+// or — for a package's movie — its own package's folder `mods/<package>/` (the content registry's textures), the
+// `.xpr` beside a name first as the creator opens it. A source longer than 1 024 bytes is refused, and an image wider
+// or taller than 4 096 pixels. Each origin — the disc's movies, each package's movies — has a budget of its own, so one
+// package's sources never take another's: at most 256 sources remembered (loaded, failed or refused alike; past them a
+// source is refused untried) and at most 2^26 pixels of loaded images (256 MiB as RGBA8, four images of 4 096 × 4 096).
+// The text images of N origins hold at most N × 256 MiB, N being the disc and the packages that supply a movie. A
+// refused or failed image draws nothing; an origin logs at most 16 such problems, then one line saying later ones go
+// unlogged (nothing in the game empties the library's log). The console reads any path and URL its file system takes,
+// as many as its memory holds.
+pub const MAX_TEXT_IMAGE_FILES: usize = 256;
+pub const MAX_TEXT_IMAGE_SIDE: u32 = 4096;
+pub const MAX_TEXT_IMAGE_PIXELS: u64 = 1 << 26;
+pub const MAX_TEXT_IMAGE_SRC_BYTES: usize = 1024;
+pub const MAX_TEXT_IMAGE_LOG: usize = 16;
+pub const MAX_CSS_FILE_BYTES: usize = 1 << 20;
 
 pub const MAX_IMPORT_DEPTH: usize = 16;
 pub const MAX_MOVIES: usize = 8192;
+
+fn origin_name(origin: &Option<String>) -> String {
+    origin.as_deref().map_or_else(|| "the disc's movies".to_string(), |p| format!("package {p}"))
+}
 
 pub fn movie_key(rel: &str) -> String {
     let mut k = normalise(rel);
@@ -201,7 +238,9 @@ pub(crate) fn first_glyphs(fonts: &[Arc<Font>]) -> HashMap<u16, (usize, usize)> 
 impl Library {
     pub fn new(fs: Box<dyn FileSource>) -> Self {
         Library {
-            fs,
+            fs: Arc::from(fs),
+            ahead: None,
+            movies_ahead: None,
             movies: Vec::new(),
             by_path: HashMap::new(),
             builders: HashMap::new(),
@@ -212,10 +251,150 @@ impl Library {
             package_movies: HashMap::new(),
             fallback: Vec::new(),
             disc_fallback: Vec::new(),
+            japanese_wrap: false,
             disc_glyphs: HashMap::new(),
             package_ot: Vec::new(),
             text_budget: crate::ot::Budget::default(),
             import_depth: 0,
+            text_images: HashMap::new(),
+            text_image_budgets: HashMap::new(),
+        }
+    }
+
+    // PORT(choice): the URL is a path below `data/common/fe/` through the UI's file source, as a movie's `loadMovie`:
+    // no scheme or drive (a `:` refuses it), no climbing out (`fs::contained`), a package's own folder
+    // `mods/<package>/` only for that package's movie, at most 1 MiB; a refused or missing file reads as a failed load
+    // (`onLoad(false)`). The console's loader opens any path or URL its file system takes.
+    pub fn css_file(&self, by: Option<MovieId>, url: &str) -> Result<Vec<u8>, String> {
+        if url.contains(':') {
+            return Err(format!("{url}: not a path inside the front end"));
+        }
+        let Some(rel) = contained(url).filter(|r| !r.is_empty()) else {
+            return Err(format!("{url}: not a path inside the front end"));
+        };
+        if let Some(after) = rel.strip_prefix("mods/") {
+            let ns = after.split('/').next().unwrap_or("");
+            if by.and_then(|m| self.origin(m)).map(|o| o.source.as_str()) != Some(ns) {
+                return Err(format!("{url}: another package's folder"));
+            }
+        }
+        let bytes = self.fs.read(&format!("{FE_ROOT}{rel}")).ok_or_else(|| format!("{url}: no such file"))?;
+        if bytes.len() > MAX_CSS_FILE_BYTES {
+            return Err(format!("{url}: {} bytes (at most {MAX_CSS_FILE_BYTES})", bytes.len()));
+        }
+        Ok(bytes)
+    }
+
+    fn text_image_key(&self, movie: MovieId, src: &str) -> Option<(Option<String>, String)> {
+        (src.starts_with("img://") || src.starts_with("imgps://"))
+            .then(|| (self.origin(movie).map(|o| o.source.clone()), src.to_string()))
+    }
+
+    fn text_image_file(&self, movie: MovieId, src: &str) -> Option<Result<String, String>> {
+        let rest = src.strip_prefix("img://").or_else(|| src.strip_prefix("imgps://"))?;
+        let Some(rel) = contained(rest).filter(|r| !r.is_empty() && !rest.contains(':')) else {
+            return Some(Err(format!("{src}: not a path inside the front end")));
+        };
+        if let Some(after) = rel.strip_prefix("mods/") {
+            let ns = after.split('/').next().unwrap_or("");
+            if self.origin(movie).map(|o| o.source.as_str()) != Some(ns) {
+                return Some(Err(format!("{src}: another package's folder")));
+            }
+        }
+        let stem = rel.rsplit_once('.').map_or(rel.as_str(), |(stem, _)| stem);
+        let xpr = format!("{FE_ROOT}{stem}.xpr");
+        Some(Ok(if self.fs.exists(&xpr) { xpr } else { format!("{FE_ROOT}{rel}") }))
+    }
+
+    pub fn load_text_images<'s>(&mut self, movie: MovieId, srcs: impl IntoIterator<Item = &'s str>) {
+        for src in srcs {
+            let Some(key) = self.text_image_key(movie, src) else { continue };
+            if self.text_images.contains_key(&key) {
+                continue;
+            }
+            let origin = key.0.clone();
+            let shown = crate::avm1::cut(src, 128);
+            if src.len() > MAX_TEXT_IMAGE_SRC_BYTES {
+                let why = format!("{shown}…: {} bytes (at most {MAX_TEXT_IMAGE_SRC_BYTES})", src.len());
+                self.text_image_problem(&origin, format!("text image refused: {why}"));
+                continue;
+            }
+            if self.text_image_budgets.get(&origin).is_some_and(|b| b.sources >= MAX_TEXT_IMAGE_FILES) {
+                let why = format!("{shown}: {MAX_TEXT_IMAGE_FILES} sources of {} tried", origin_name(&origin));
+                self.text_image_problem(&origin, format!("text image refused: {why}"));
+                continue;
+            }
+            let Some(file) = self.text_image_file(movie, src) else { continue };
+            self.text_image_budgets.entry(origin.clone()).or_default().sources += 1;
+            let file = match file {
+                Err(why) => {
+                    self.text_image_problem(&origin, format!("text image refused: {}", crate::avm1::cut(&why, 160)));
+                    self.text_images.insert(key, None);
+                    continue;
+                }
+                Ok(f) => f,
+            };
+            let used = self.text_image_budgets.get(&origin).map_or(0, |b| b.pixels);
+            let loaded = match image::load(self.fs.as_ref(), &file) {
+                Ok(img) if img.width > MAX_TEXT_IMAGE_SIDE || img.height > MAX_TEXT_IMAGE_SIDE => {
+                    let why = format!("{shown}: {} x {} pixels", img.width, img.height);
+                    self.text_image_problem(&origin, format!("text image refused: {why}"));
+                    None
+                }
+                Ok(img) if used + u64::from(img.width) * u64::from(img.height) > MAX_TEXT_IMAGE_PIXELS => {
+                    let why = format!(
+                        "{shown}: {} x {} pixels past {} of {}",
+                        img.width,
+                        img.height,
+                        MAX_TEXT_IMAGE_PIXELS,
+                        origin_name(&origin)
+                    );
+                    self.text_image_problem(&origin, format!("text image refused: {why}"));
+                    None
+                }
+                Ok(img) => {
+                    let (w, h) = (img.width, img.height);
+                    self.text_image_budgets.entry(origin.clone()).or_default().pixels += u64::from(w) * u64::from(h);
+                    let id = self.insert_image(img);
+                    Some(BitmapDef::of_rect(id, [0, 0, w, h]))
+                }
+                Err(e) => {
+                    let why = format!("{e:#}");
+                    self.text_image_problem(&origin, format!("text image {shown}: {}", crate::avm1::cut(&why, 160)));
+                    None
+                }
+            };
+            self.text_images.insert(key, loaded);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_image_sources(&self, origin: Option<&str>) -> usize {
+        self.text_images.keys().filter(|(o, _)| o.as_deref() == origin).count()
+    }
+
+    fn text_image_problem(&mut self, origin: &Option<String>, line: String) {
+        let budget = self.text_image_budgets.entry(origin.clone()).or_default();
+        if budget.logged < MAX_TEXT_IMAGE_LOG {
+            budget.logged += 1;
+            self.log.push(line);
+        } else if budget.logged == MAX_TEXT_IMAGE_LOG {
+            budget.logged += 1;
+            self.log.push(format!(
+                "text images of {}: {MAX_TEXT_IMAGE_LOG} problems logged, later ones are not",
+                origin_name(origin)
+            ));
+        }
+    }
+
+    pub fn text_image(&self, movie: MovieId, src: &str, roots: &[MovieId]) -> Option<BitmapDef> {
+        if let Some(key) = self.text_image_key(movie, src) {
+            return self.text_images.get(&key).copied().flatten();
+        }
+        let r = self.export(movie, src).or_else(|| self.export_from_importers(movie, src, roots))?;
+        match self.resolve(r)? {
+            (_, Character::Bitmap(b)) => Some(*b),
+            _ => None,
         }
     }
 
@@ -228,11 +407,16 @@ impl Library {
     }
 
     pub fn forget_movies(&mut self, changed: impl Fn(&str) -> bool) -> usize {
+        self.ahead = None;
         let keys: Vec<String> = self.by_path.keys().filter(|k| changed(&format!("{FE_ROOT}{k}"))).cloned().collect();
         for k in &keys {
             self.by_path.remove(k);
         }
         keys.len()
+    }
+
+    pub fn japanese_wrap(&self) -> bool {
+        self.japanese_wrap
     }
 
     pub fn fallback_fonts(&self) -> &[Arc<Font>] {
@@ -282,9 +466,16 @@ impl Library {
     }
 
     pub fn insert_movie(&mut self, m: MovieDef) -> MovieId {
+        self.insert_movie_from(m, None)
+    }
+
+    pub fn insert_movie_from(&mut self, m: MovieDef, origin: Option<PackageOrigin>) -> MovieId {
         let id = self.movies.len();
         self.by_path.insert(m.path.clone(), id);
         self.movies.push(m);
+        if let Some(o) = origin {
+            self.package_movies.insert(id, o);
+        }
         id
     }
 
@@ -313,6 +504,7 @@ impl Library {
 
     pub fn load_font_library(&mut self, region: &str) -> Result<MovieId> {
         let id = self.load_movie(&format!("gfxfontlib/{region}/gfxfontlib.gfx"))?;
+        self.japanese_wrap = region == "jp";
         let mut fonts: Vec<Arc<Font>> = self.movies[id]
             .chars
             .values()
@@ -401,18 +593,13 @@ impl Library {
         self.resolve(CharRef { movie, id: *id }).map(|(r, _)| r)
     }
 
-    // TODO(guess): the root's definition list (+0x3C) is walked newest first (only that order lets the main menu's `ListMenu` find the `CellWrapper`, as the console does); settle: the list's order.
-    pub fn export_from_importers(
-        &self,
-        movie: MovieId,
-        name: &str,
-        loaded: impl Fn(MovieId) -> bool,
-    ) -> Option<CharRef> {
+    pub fn export_from_importers(&self, movie: MovieId, name: &str, roots: &[MovieId]) -> Option<CharRef> {
         let mut current = movie;
-        for (i, m) in self.movies.iter().enumerate().rev() {
-            if i == movie || !loaded(i) {
+        for &i in roots {
+            if i == movie {
                 continue;
             }
+            let Some(m) = self.movies.get(i) else { continue };
             if m.imports.values().any(|imp| imp.target.is_some_and(|t| t.movie == current)) {
                 if let Some(r) = self.export(i, name) {
                     return Some(r);
@@ -431,7 +618,11 @@ impl Library {
         if let Some(&id) = self.image_by_path.get(path) {
             return Some(id);
         }
-        match image::load(self.fs.as_ref(), path) {
+        let loaded = match self.take_movie_image_ahead(path) {
+            Some(img) => Ok(img),
+            None => image::load(self.fs.as_ref(), path),
+        };
+        match loaded {
             Ok(img) => {
                 let id = self.images.len();
                 self.images.push(Arc::new(img));
@@ -446,7 +637,10 @@ impl Library {
     }
 
     fn load_image_movie(&mut self, key: &str, file: &str) -> Result<MovieId> {
-        let img = image::load(self.fs.as_ref(), file).with_context(|| format!("loading {file} as an image"))?;
+        let img = match self.take_movie_image_ahead(file) {
+            Some(img) => img,
+            None => image::load(self.fs.as_ref(), file).with_context(|| format!("loading {file} as an image"))?,
+        };
         self.image_movie(key, file, img)
     }
 
@@ -549,20 +743,136 @@ impl Library {
             return Ok(id);
         }
         let file = format!("{FE_ROOT}{key}");
+        if let Some(img) = self.take_ahead(&file) {
+            return self.image_movie(&key, &file, img);
+        }
         if self.fs.is_content_image(&file) {
             return self.load_image_movie(&key, &file);
         }
+        if let Some(parsed) = self.take_movie_ahead(&file) {
+            let origin = self.fs.package_origin(&file);
+            return self.add_movie(&key, &file, parsed, origin);
+        }
         let data = self.fs.read(&file).with_context(|| format!("movie {file} not found"))?;
-        if !matches!(data.get(..3), Some(b"CFX" | b"GFX" | b"FWS" | b"CWS")) {
+        if !ahead::is_movie(&data) {
             return self.load_image_movie(&key, &file);
         }
         let origin = self.fs.package_origin(&file);
         self.parse_movie(&key, &file, &data, origin)
     }
 
+    pub fn parse_ahead(&mut self, rels: impl IntoIterator<Item = String>) {
+        let keys: Vec<String> = rels
+            .into_iter()
+            .map(|r| movie_key(&r))
+            .filter(|k| !self.by_path.contains_key(k) && !self.builders.contains_key(k))
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        // PORT(choice): the movies a view will load are parsed (with the movies they import and their external images
+        // decoded) beforehand on a thread, and the load takes the parsed movie and the decoded images instead of
+        // reading, parsing and decoding them on the main thread. The shell asks when a level's load starts for the
+        // HUD's view `views/hud.gfx`, and in the frame the level's loaded data arrives (before its spawn), once the
+        // view is in the library, for the views
+        // of the HUD's containers as the framework's ViewMap names them (`GameUi::hud_view_files`: seven
+        // `views/hud/*container.swf` on the disc); the movies the library holds are not parsed again. The view
+        // parsed in the level's spawn frame took 24-57 ms of it; a container the HUD's navigation loads in the
+        // ride's first second (dynamicleaderboard, boostnotification, hudmeters, 0.07-0.21 s in) took 33-40 ms of its
+        // frame with its files out of the system's file cache, 26-35 ms of it reading the container's file, and 2-5 ms
+        // with them in it (alps0101; development laptop, `trace_chrome`). The movie and the images are the ones the
+        // load reads (the same file source and decision; a change of the mounted packages, the title update or the
+        // content registry discards them), and the library adds them in the load's order, in the update the load comes
+        // in; a movie not parsed yet is loaded as before. The console's resource loads are not decoded.
+        let held = self.by_path.keys().chain(self.builders.keys()).cloned().collect();
+        match MoviesAhead::start(self.fs.clone(), keys, held) {
+            Ok(a) => self.movies_ahead = Some(a),
+            Err(e) => {
+                self.movies_ahead = None;
+                self.log.push(format!("movies ahead: no thread ({e}); each movie is parsed at its load"));
+            }
+        }
+    }
+
+    fn take_movie_ahead(&mut self, file: &str) -> Option<Movie> {
+        let ahead = self.movies_ahead.as_ref()?;
+        if !ahead.is_current(self.fs.as_ref()) {
+            self.movies_ahead = None;
+            return None;
+        }
+        ahead.take_movie(file)
+    }
+
+    fn take_movie_image_ahead(&mut self, path: &str) -> Option<ImageData> {
+        let ahead = self.movies_ahead.as_ref()?;
+        if !ahead.is_current(self.fs.as_ref()) {
+            self.movies_ahead = None;
+            return None;
+        }
+        ahead.take_image(path)
+    }
+
+    pub fn decode_ahead(&mut self, paths: impl IntoIterator<Item = String>) {
+        let mut seen = std::collections::HashSet::new();
+        let files: Vec<String> = paths
+            .into_iter()
+            .map(|p| movie_key(&p))
+            .filter(|k| !self.by_path.contains_key(k) && !self.builders.contains_key(k) && seen.insert(k.clone()))
+            .take(ahead::MAX_FILES)
+            .map(|k| format!("{FE_ROOT}{k}"))
+            .collect();
+        // PORT(choice): images a movie will load are decoded beforehand on a thread, and the load takes the decoded
+        // image instead of reading and decoding the file on the main thread. The game asks for the notifications' icons
+        // at its start: the 177 badges' and the geotag's (`assets/notificationIcons/*.dds`, 64 x 64, 0.75 MB of files,
+        // 2.92 MB decoded; 84 ms on the thread with the files out of the cache), each loaded by `hud.vm`'s
+        // `mcInGameNotification` in the frame its notification shows. A file not in the system's file cache made that
+        // frame wait on the disk: the load 6.1-9.3 ms (0.7-1.3 ms of it on the CPU, no page fault), the frame's main
+        // thread up to 62 ms, on the development laptop (Mount Eddie's badges, GitHub #95). The image is the one the
+        // load decodes (the same file source and decision; a change of the mounted packages, the title update or the
+        // content registry discards the decoded images) and shows in the same frame; an image not decoded yet is loaded
+        // as before. The console's image creator (0x825A4050) opened the file at the load, on its own file system.
+        match Ahead::start(self.fs.clone(), files) {
+            Ok(a) => self.ahead = Some(a),
+            Err(e) => {
+                self.ahead = None;
+                self.log.push(format!("images ahead: no thread ({e}); each image is read at its load"));
+            }
+        }
+    }
+
+    fn take_ahead(&mut self, file: &str) -> Option<ImageData> {
+        let ahead = self.ahead.as_ref()?;
+        if !ahead.is_current(self.fs.as_ref()) {
+            self.ahead = None;
+            return None;
+        }
+        ahead.take(file)
+    }
+
     fn parse_movie(&mut self, key: &str, file: &str, data: &[u8], origin: Option<PackageOrigin>) -> Result<MovieId> {
-        let key = key.to_string();
         let parsed = Movie::parse(data).with_context(|| format!("parsing {file}"))?;
+        self.add_movie(key, file, parsed, origin)
+    }
+
+    fn load_initial_text_images(&mut self, movie: MovieId) {
+        let mut srcs: Vec<String> = Vec::new();
+        for c in self.movies[movie].chars.values() {
+            let Character::EditText(e) = c else { continue };
+            let Some(text) = e.initial_text.as_deref().filter(|t| e.flags2 & EditText::HTML != 0 && t.contains('<'))
+            else {
+                continue;
+            };
+            let (ch, para) = crate::text::default_formats(e);
+            let opts =
+                crate::text::HtmlOptions { multiline: e.flags1 & EditText::MULTILINE != 0, ..Default::default() };
+            let html = crate::text::read_html(text, &ch, &para, &opts);
+            srcs.extend(html.images.iter().map(|i| i.0.src.clone()).filter(|s| s.starts_with("img")));
+        }
+        self.load_text_images(movie, srcs.iter().map(String::as_str));
+    }
+
+    fn add_movie(&mut self, key: &str, file: &str, parsed: Movie, origin: Option<PackageOrigin>) -> Result<MovieId> {
+        let key = key.to_string();
         let id = self.movies.len();
         let dir = file.rsplit_once('/').map_or(String::new(), |(d, _)| format!("{d}/"));
         let mut m = MovieDef {
@@ -642,6 +952,7 @@ impl Library {
         if let Some(o) = origin {
             self.package_movies.insert(id, o);
         }
+        self.load_initial_text_images(id);
         let mut imports: Vec<(u16, String, String)> =
             self.movies[id].imports.iter().map(|(cid, i)| (*cid, i.url.clone(), i.name.clone())).collect();
         imports.sort();

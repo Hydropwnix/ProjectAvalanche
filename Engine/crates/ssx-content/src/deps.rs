@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::manifest::Manifest;
 use crate::version::{Version, VersionReq};
 
-pub const API_LEVEL: u32 = 1;
+pub const API_LEVEL: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DependencyError {

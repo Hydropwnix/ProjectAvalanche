@@ -13,7 +13,6 @@ use ssx_formats::vp6::Decoder;
 type FrameMsg = (usize, Vec<u8>);
 
 pub struct Vp6Movie {
-    pub name: String,
     rx: Mutex<Receiver<FrameMsg>>,
     next: Option<FrameMsg>,
     pub image: Handle<Image>,
@@ -84,11 +83,17 @@ pub fn movie_language(lang: &str) -> Option<[u8; 2]> {
 }
 
 impl Vp6Movie {
-    pub fn open(name: &str, paths: &[PathBuf], images: &mut Assets<Image>) -> Result<Self> {
-        Self::open_lang(name, paths, images, None)
+    pub fn open_lang(name: &str, paths: &[PathBuf], images: &mut Assets<Image>, lang: Option<[u8; 2]>) -> Result<Self> {
+        Self::open_with(name, paths, images, Some(lang))
     }
 
-    pub fn open_lang(name: &str, paths: &[PathBuf], images: &mut Assets<Image>, lang: Option<[u8; 2]>) -> Result<Self> {
+    pub fn open_with(
+        name: &str,
+        paths: &[PathBuf],
+        images: &mut Assets<Image>,
+        sound: Option<Option<[u8; 2]>>,
+    ) -> Result<Self> {
+        let lang = sound.flatten();
         let path = paths.iter().find(|p| p.is_file()).with_context(|| format!("movie {name} not found"))?;
         let head = read_head(path)?;
         let v = VideoHeader::parse(&head[8..32]).context("the movie's MVhd")?;
@@ -101,7 +106,7 @@ impl Vp6Movie {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::default(),
         ));
-        let audio = audio_header(&head, lang).map(|(ch, rate)| MovieAudio::new(ch, rate));
+        let audio = sound.and_then(|lang| audio_header(&head, lang)).map(|(ch, rate)| MovieAudio::new(ch, rate));
         let (tx, rx) = sync_channel::<FrameMsg>(4);
         let (file, feed) = (path.clone(), audio.clone());
         std::thread::spawn(move || {
@@ -117,7 +122,6 @@ impl Vp6Movie {
             decode_video(&data, &tx);
         });
         Ok(Vp6Movie {
-            name: name.to_string(),
             rx: Mutex::new(rx),
             next: None,
             image,
@@ -136,6 +140,10 @@ impl Vp6Movie {
         self.audio.clone()
     }
 
+    // PORT(choice): the stopwatch (the time since the movie began, each frame's in full) bounds the voice's time: the
+    // port's voice counts what the mixer has taken, and the mixer runs ahead of the device by its lead, far ahead
+    // after a stall (a 3.7 s movie over in 0.5 s, 2026-10-12). The console's timer read the audio renderer's own
+    // played frames (0x82A4B178: consumed frames / source rate), which no output runs ahead of.
     fn clock(&mut self, dt: f64) -> (f64, bool) {
         self.stopwatch += dt;
         match &self.audio {

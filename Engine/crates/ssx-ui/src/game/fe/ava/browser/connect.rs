@@ -12,8 +12,8 @@ pub const CONNECTING: &str = "ava_connecting";
 pub const CONNECTING_CLOSE: &str = "ava_connecting_close";
 pub const DOWNLOADING: &str = "ava_downloading";
 pub const DOWNLOADING_CLOSE: &str = "ava_downloading_close";
-// TODO(guess): 6 lines (the popup's body holds about eight lines of the game's font at 720p); settle: the popup
-// with a server of many resources, looked at.
+// PORT(choice): 6 lines (the popup's body holds about eight lines of the game's font at 720p); tuning: the popup with a
+// server of many resources, looked at; the original has no server browser.
 pub const DOWNLOAD_LINES: usize = 6;
 pub const MESSAGE: &str = "ava_browser_message";
 pub const LINK_CONFIRM: &str = "ava_link_confirm";
@@ -156,7 +156,7 @@ fn connect_to(fe: &mut FrontEnd, env: &mut FeEnv, address: ServerAddress, name: 
             Some(Err(_)) => return message(fe, env.loc.text("TXT_AVA_BROWSER_BAD_LISTED_KEY")),
             None => None,
         };
-    let over = entry.as_ref().and_then(|e| super::resources_refusal(fe, env.loc, e));
+    let over = entry.as_ref().and_then(|e| super::join_refusal(fe, env.loc, e));
     match entry.as_ref().map(|e| (&e.state, e.fake, e.summary())) {
         Some((_, true, _)) => return message(fe, env.loc.text("TXT_AVA_BROWSER_FAKE_ENTRY")),
         Some((State::Incompatible { why, .. }, _, _)) => {
@@ -220,9 +220,14 @@ fn save(fe: &mut FrontEnd, env: &mut FeEnv) {
     let (Some(dir), Some(file)) = (fe.ava.browser.app_dir.clone(), fe.ava.browser.file.clone()) else {
         return message(fe, env.loc.text("TXT_AVA_BROWSER_NOT_KEPT"));
     };
-    match file.save(&dir) {
-        Ok(None) => {}
-        Ok(Some(note)) | Err(note) => message(fe, note),
+    if fe.ava.browser.saver.is_none() {
+        match super::saver::ServersWriter::start() {
+            Ok(w) => fe.ava.browser.saver = Some(w),
+            Err(e) => return message(fe, format!("servers.json's writer (a thread) did not start ({e}): not saved")),
+        }
+    }
+    if !fe.ava.browser.saver.as_ref().is_some_and(|w| w.ask(dir, file)) {
+        message(fe, "servers.json's writer has ended: the lists are not saved".into());
     }
 }
 

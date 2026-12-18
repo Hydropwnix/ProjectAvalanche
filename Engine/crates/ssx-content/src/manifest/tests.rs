@@ -125,6 +125,26 @@ fn resource_checks() {
 }
 
 #[test]
+fn replaces_names_up_to_eight_other_packages() {
+    let m = parse(&minimal("replaces = [\"neon-old\", \"aurora_1\", \"ice.boards\"]\n")).unwrap();
+    assert_eq!(m.resource.replaces, ["neon-old", "aurora_1", "ice.boards"]);
+    assert!(parse(&minimal("")).unwrap().resource.replaces.is_empty());
+    let e = error(&minimal("replaces = [\"Neon Old\"]\n"));
+    assert_eq!(e, "5:13: replaces: \"Neon Old\" is not a package name (lower case `[a-z0-9_.-]`)");
+    let e = error(&minimal("replaces = [\"a\", \"pkg\"]\n"));
+    assert!(e.starts_with("5:18: replaces:") && e.ends_with("is this package"), "{e}");
+    assert!(error(&minimal("replaces = [\"ssx\"]\n")).ends_with("is the game's own, not a package"));
+    assert!(error(&minimal("replaces = [\"ava\"]\n")).ends_with("is the game's own, not a package"));
+    assert!(error(&minimal("replaces = [\"a\", \"b\", \"a\"]\n")).ends_with("named twice"));
+    let nine: Vec<String> = (1..=9).map(|i| format!("\"p{i}\"")).collect();
+    let e = error(&minimal(&format!("replaces = [{}]\n", nine.join(", "))));
+    assert_eq!(e, "5:12: replaces: 9 packages (at most 8)");
+    let eight: Vec<String> = (1..=8).map(|i| format!("\"p{i}\"")).collect();
+    assert_eq!(parse(&minimal(&format!("replaces = [{}]\n", eight.join(", ")))).unwrap().resource.replaces.len(), 8);
+    assert!(parse(&minimal("replaces = \"neon-old\"\n")).is_err(), "a list, not a string");
+}
+
+#[test]
 fn content_section_checks() {
     let e = error(&minimal("[add]\n\"Board/neon\" = \"m.glb\"\n"));
     assert!(e.starts_with("6:1: [add] \"Board/neon\": unknown kind"), "{e}");
@@ -219,4 +239,163 @@ fn hostile_manifests() {
     assert!(error(&minimal(&many)).contains("more than 1024"));
     let e = error(&minimal("[resource.extra]\n"));
     assert!(e.contains("duplicate") || e.contains("unknown field"), "{e}");
+}
+
+fn level2(extra: &str) -> String {
+    format!("[resource]\nname = \"pkg\"\nversion = \"0.1.0\"\napi = 2\n{extra}")
+}
+
+#[test]
+fn permissions_are_declared_at_level_2() {
+    let m = parse(&level2("[permissions]\nfiles = [\"movie\", \"image\"]\ncareer = true\nrules = false\n")).unwrap();
+    assert_eq!(m.permissions.files, [FileKind::Image, FileKind::Movie]);
+    assert!(m.permissions.career && !m.permissions.rules);
+    let d = m.permissions.declarations();
+    assert_eq!(d.key(), "files=image+movie;career");
+    assert_eq!(d.abilities().len(), 2);
+    assert_eq!(m.positions.permissions, (5, 1));
+    assert!(parse(&level2("")).unwrap().permissions.declarations().is_empty());
+    assert_eq!(Declarations::NONE.key(), "none");
+    let e = error(&minimal("[permissions]\ncareer = true\n"));
+    assert!(
+        e.starts_with("6:10: [permissions] career: a declaration of API level 2 (this package states api = 1)"),
+        "{e}"
+    );
+    let e = error(&minimal("[permissions]\nfiles = [\"audio\"]\n"));
+    assert!(e.contains("[permissions] files: a declaration of API level 2"), "{e}");
+    let e = error(&level2("[permissions]\nfiles = [\"audio\", \"audio\"]\n"));
+    assert!(e.starts_with("6:19: [permissions] files: audio is named twice"), "{e}");
+    let e = error(&level2("[permissions]\nfiles = [\"exe\"]\n"));
+    assert!(e.starts_with("6:10:") && e.contains("unknown variant"), "{e}");
+    let e = error(&level2("[permissions]\nnetwork = true\n"));
+    assert!(e.starts_with("6:1:") && e.contains("unknown field"), "{e}");
+    let e = error(&level2("[permissions]\ncareer = \"yes\"\n"));
+    assert!(e.starts_with("6:10:"), "{e}");
+    assert_eq!(parse(&minimal("[permissions]\nrequest = [\"a\"]\n")).unwrap().permissions.request, ["a"]);
+    let t = parse(&level2("[permissions]\ntextures = true\nfiles = [\"image\"]\n")).unwrap();
+    let d = t.permissions.declarations();
+    assert!(d.textures && !d.is_empty());
+    assert_eq!(d.key(), "files=image;textures");
+    assert!(d.abilities().iter().any(|a| a == "can read the pixels of the game's and other mods' textures"));
+    let only_files = parse(&level2("[permissions]\nfiles = [\"image\"]\n")).unwrap().permissions.declarations();
+    assert!(!only_files.textures && only_files.key() != d.key());
+    let e = error(&minimal("[permissions]\ntextures = true\n"));
+    assert!(e.contains("[permissions] textures: a declaration of API level 2"), "{e}");
+    let v = parse(&level2("[permissions]\nview = true\n")).unwrap().permissions.declarations();
+    assert!(v.view && !v.is_empty() && v.key() == "view");
+    assert!(v.abilities().iter().any(|a| a.starts_with(
+        "can show what the game keeps dark or hidden in a whiteout: its \
+                                                         own lights, effects, models and markers, the ground anywhere"
+    )));
+    assert!(!parse(&level2("[permissions]\nview = false\n")).unwrap().permissions.declarations().view);
+    let e = error(&minimal("[permissions]\nview = true\n"));
+    assert!(e.contains("[permissions] view: a declaration of API level 2"), "{e}");
+}
+
+#[test]
+fn a_settings_page_is_read_at_level_2() {
+    let text = level2(
+        "[settings]\nsize = 1.0\nloud = true\nmode = \"b\"\nname = \"x\"\ncount = 5\n[settings.ui]\n\
+         size = { label = \"Menu size\", kind = \"slider\", min = 0.3, max = 1.5, step = 0.1 }\n\
+         loud = { label = \"Loud\", kind = \"toggle\" }\nmode = { label = \"Mode\", kind = \"choice\", choices = [\"a\", \"b\"] }\n\
+         name = { label = \"Name\", kind = \"text\", max = 12 }\ncount = { label = \"Count\", kind = \"number\", min = 0, max = 10 }\n",
+    );
+    let m = parse(&text).unwrap();
+    let page = m.settings_ui.as_ref().expect("a page");
+    let names: Vec<&str> = page.controls.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["size", "loud", "mode", "name", "count"]);
+    assert!(!m.settings.contains_key("ui") && m.settings.len() == 5);
+    let size = page.control("size").unwrap();
+    assert_eq!(size.kind, ControlKind::Slider { min: 0.3, max: 1.5, step: 0.1 });
+    assert_eq!(size.check(&toml::Value::Float(0.3 + 0.1 * 7.0)), Ok(toml::Value::Float(0.3 + 0.1 * 7.0)));
+    assert!(size.check(&toml::Value::Float(0.35)).is_err());
+    assert!(size.check(&toml::Value::Float(1.6)).is_err());
+    assert!(size.check(&toml::Value::Boolean(true)).is_err());
+    let count = page.control("count").unwrap();
+    assert_eq!(count.check(&toml::Value::Float(3.0)), Ok(toml::Value::Integer(3)));
+    assert!(count.check(&toml::Value::Float(3.5)).is_err());
+    assert!(page.control("mode").unwrap().check(&toml::Value::String("c".into())).is_err());
+    let name = page.control("name").unwrap();
+    assert!(name.check(&toml::Value::String("x".repeat(13))).is_err());
+    assert!(name.check(&toml::Value::String("a\nb".into())).is_err());
+    let old = parse(&minimal("[settings]\nx = 1\n[settings.ui]\nlabel = 3\n")).unwrap();
+    assert!(old.settings_ui.is_none() && old.settings.contains_key("ui"));
+}
+
+#[test]
+fn a_bad_settings_page_is_refused_with_its_line() {
+    let page = |s: &str, ui: &str| level2(&format!("[settings]\n{s}\n[settings.ui]\n{ui}\n"));
+    let e = error(&page("x = 1", "x = { label = \"X\", kind = \"toggle\" }"));
+    assert!(e.starts_with("8:1: [settings.ui] \"x\": its value in [settings]: true or false expected"), "{e}");
+    let e = error(&page("x = true", "y = { label = \"Y\", kind = \"toggle\" }"));
+    assert!(e.contains("\"y\": no setting of this name"), "{e}");
+    let e = error(&page("x = true", "x = { label = \"X\", kind = \"toggle\", colour = 1 }"));
+    assert!(e.starts_with("8:") && e.contains("unknown field"), "{e}");
+    let e = error(&page("x = true", "x = { label = \"X\", kind = \"button\" }"));
+    assert!(e.contains("unknown variant"), "{e}");
+    let e = error(&page("x = 1", "x = { label = \"X\", kind = \"slider\", min = 0, max = 10, step = 0.0001 }"));
+    assert!(e.contains("at most 10000 steps"), "{e}");
+    let e = error(&page("x = 1", "x = { label = \"X\", kind = \"slider\", min = 5, max = 1, step = 1 }"));
+    assert!(e.contains("min below max"), "{e}");
+    let e = error(&page("x = \"a\"", "x = { label = \"X\", kind = \"choice\", choices = [\"a\"] }"));
+    assert!(e.contains("choices: 2 to 32"), "{e}");
+    let e = error(&page("x = \"a\"", "x = { label = \"X\", kind = \"choice\", choices = [\"a\", \"a\"] }"));
+    assert!(e.contains("different strings"), "{e}");
+    let e = error(&page("x = true", "x = { label = \"\", kind = \"toggle\" }"));
+    assert!(e.contains("label: 1 to 64 bytes"), "{e}");
+    let e = error(&page("x = true", "x = { label = \"X\", kind = \"toggle\", min = 1 }"));
+    assert!(e.contains("this kind takes no min"), "{e}");
+    let e = error(&page("x = \"a\"", "x = { label = \"X\", kind = \"text\", max = 1000 }"));
+    assert!(e.contains("max: the most characters"), "{e}");
+    let e = error(&page("\"a b\" = true", "\"a b\" = { label = \"X\", kind = \"toggle\" }"));
+    assert!(e.contains("A-Z a-z 0-9 _ . -"), "{e}");
+    let e = error(&level2("[settings]\nui = 3\n"));
+    assert!(e.contains("[settings.ui]"), "{e}");
+    let many: String = (0..65).map(|i| format!("s{i} = true\n")).collect();
+    let controls: String = (0..65).map(|i| format!("s{i} = {{ label = \"S\", kind = \"toggle\" }}\n")).collect();
+    let e = error(&level2(&format!("[settings]\n{many}[settings.ui]\n{controls}")));
+    assert!(e.contains("65 controls (at most 64)"), "{e}");
+}
+
+#[test]
+fn the_player_is_told_what_a_package_with_scripts_can_do() {
+    let scripts = "[scripts]\nclient = [\"client/main.luau\"]\n";
+    assert_eq!((parse(&minimal("")).unwrap().told(), parse(&minimal("")).unwrap().told_key()), (None, None));
+    let one = parse(&minimal(scripts)).unwrap();
+    assert_eq!(one.told().unwrap(), format!("Without asking, it has {DEFAULT_ABILITIES_1}."));
+    assert_eq!(one.told_key().unwrap(), "api1:none");
+    let two = parse(&level2(scripts)).unwrap();
+    assert_eq!(two.told().unwrap(), format!("Without asking, it has {DEFAULT_ABILITIES}."));
+    let declared = parse(&level2(&format!("{scripts}[permissions]\ncareer = true\nrules = true\n"))).unwrap();
+    let told = declared.told().unwrap();
+    assert!(told.ends_with(" It also can change your profile (credits, riders' XP and levels, items) and can change the game's rules in single player (its runs are marked as modded)."), "{told}");
+    assert_eq!(declared.told_key().unwrap(), "api2:career;rules");
+}
+
+#[test]
+fn the_ui_hook_is_a_declared_wgsl_file() {
+    let m = parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = \"shaders/ice.wgsl\"\n")).unwrap();
+    assert_eq!(m.shaders.ui.as_deref(), Some("shaders/ice.wgsl"));
+    assert!(m.gpu_code());
+    let undeclared = error(&minimal("[shaders]\nfiles = [\"shaders/a.wgsl\"]\nui = \"shaders/ice.wgsl\"\n"));
+    assert!(undeclared.contains("[shaders] ui: \"shaders/ice.wgsl\" is not one of the files"), "{undeclared}");
+    let not_wgsl = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = \"shaders/ice.glsl\"\n"));
+    assert!(not_wgsl.contains("[shaders] ui:") && not_wgsl.contains("a .wgsl file"), "{not_wgsl}");
+    let outside = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = \"../ice.wgsl\"\n"));
+    assert!(outside.contains("[shaders] ui:"), "{outside}");
+    assert!(parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nui = 3\n")).is_err());
+}
+
+#[test]
+fn the_ribbon_hook_is_a_declared_wgsl_file() {
+    let m = parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = \"shaders/trail.wgsl\"\n")).unwrap();
+    assert_eq!(m.shaders.ribbon.as_deref(), Some("shaders/trail.wgsl"));
+    assert!(m.shaders.ui.is_none() && m.gpu_code());
+    let undeclared = error(&minimal("[shaders]\nfiles = [\"shaders/a.wgsl\"]\nribbon = \"shaders/trail.wgsl\"\n"));
+    assert!(undeclared.contains("[shaders] ribbon: \"shaders/trail.wgsl\" is not one of the files"), "{undeclared}");
+    let not_wgsl = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = \"shaders/trail.glsl\"\n"));
+    assert!(not_wgsl.contains("[shaders] ribbon:") && not_wgsl.contains("a .wgsl file"), "{not_wgsl}");
+    let outside = error(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = \"../trail.wgsl\"\n"));
+    assert!(outside.contains("[shaders] ribbon:"), "{outside}");
+    assert!(parse(&minimal("[shaders]\nfiles = [\"shaders/*.wgsl\"]\nribbon = [1]\n")).is_err());
 }

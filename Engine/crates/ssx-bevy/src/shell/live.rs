@@ -99,7 +99,6 @@ pub struct ServerScripts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionLevel {
     Drop(String),
-    // The network session constructs it (`src/net/session.rs`); without the `net` feature it is only matched.
     #[cfg_attr(not(feature = "net"), allow(dead_code))]
     Map {
         id: String,
@@ -120,5 +119,44 @@ impl core::fmt::Display for SessionLevel {
 impl LiveSession {
     pub fn ending(&self) -> bool {
         self.end.is_some()
+    }
+
+    pub fn level_lost(&mut self, reason: String) -> bool {
+        if self.ending() {
+            return false;
+        }
+        self.level = LiveLevel::Left;
+        self.end = Some(LiveEnd {
+            reason: Some(reason),
+            #[cfg(feature = "net")]
+            refusal: None,
+        });
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_level_leaves_the_session_with_its_reason() {
+        let mut live = LiveSession { level: LiveLevel::Loading, ..LiveSession::default() };
+        assert!(live.level_lost("the level did not load".into()));
+        assert_eq!(live.level, LiveLevel::Left);
+        assert!(live.ending());
+        assert_eq!(live.end.as_ref().and_then(|e| e.reason.as_deref()), Some("the level did not load"));
+        assert!(!live.level_lost("again".into()));
+        assert_eq!(live.end.as_ref().and_then(|e| e.reason.as_deref()), Some("the level did not load"));
+
+        let goodbye = || LiveEnd {
+            reason: Some("the server ended the connection".into()),
+            #[cfg(feature = "net")]
+            refusal: None,
+        };
+        let mut ended = LiveSession { level: LiveLevel::Loading, end: Some(goodbye()), ..LiveSession::default() };
+        assert!(!ended.level_lost("the level did not load".into()));
+        assert_eq!(ended.end, Some(goodbye()));
+        assert_eq!(ended.level, LiveLevel::Loading, "the end already on its way is the session's");
     }
 }

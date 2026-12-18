@@ -1,7 +1,7 @@
 use mlua::Lua;
 
 use super::meta::callback;
-use super::{ApiError, Args, Ctx, NameKind, Param, Ret, Sides, Spec, Ty};
+use super::{ApiError, Args, Ctx, NameKind, Need, Param, Ret, Sides, Spec, Ty};
 use crate::host::Side;
 use crate::host::call::{Dispatch, dispatch};
 use crate::host::elements::{Creator, ROOT};
@@ -18,7 +18,7 @@ const fn spec(
     returns: &'static [Ty],
     call: super::Imp,
 ) -> Spec {
-    Spec { name, sides, api: 1, params, rest, returns, any_results: false, call }
+    Spec { name, sides, api: 1, params, rest, returns, needs: Need::None, call }
 }
 
 const fn p(name: &'static str, ty: Ty) -> Param {
@@ -119,7 +119,7 @@ fn add_handler(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let ptr = f.to_pointer().addr();
     {
         let w = host.lock();
-        if !w.events.is_declared(&name) && !host_events(ctx.side).contains(&name.as_str()) {
+        if !w.events.is_declared(&name) && crate::host::events::host_event(&name, ctx.side, ctx.api).is_none() {
             return Err(format!("{name} is not declared (addEvent it first)").into());
         }
         if w.tree.get(element).is_none() {

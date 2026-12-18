@@ -1,14 +1,28 @@
+pub mod alloc_report;
+pub mod anisotropy;
 pub mod avalanche;
+pub mod bind_cache;
+pub mod buffers;
+pub mod debug_views;
+pub mod device_poll;
 pub mod fx_states;
+pub mod gbuffer;
 pub mod geotags;
 pub mod hooks;
 pub mod lighting;
 pub mod objects;
 pub mod post;
 pub mod reload;
+pub mod ribbons;
 pub mod scene;
+pub mod shaders;
 pub mod shadows;
 pub mod sky;
 pub mod snow_tracks;
+pub mod surface_guard;
+pub mod swap_chain;
 pub mod terrain;
+#[cfg(test)]
+mod texture_slots_tests;
+pub mod uploads;
 pub mod warm_up;

@@ -131,6 +131,8 @@ pub fn add_track_terrain(world: &mut CollisionWorld, dir: &Path) -> Result<()> {
 
 pub fn add_track_terrain_files(world: &mut CollisionWorld, dir: &Path, files: Option<&[String]>) -> Result<()> {
     let pieces = ssx_assets::terrain::load_track_files(dir, files)?;
+    let track = dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
+    ssx_assets::terrain::refined_within_budget(&track, &pieces).map_err(anyhow::Error::msg)?;
     let parts: Result<Vec<CollisionWorld>> = std::thread::scope(|s| {
         let handles: Vec<_> = pieces
             .iter()
@@ -256,5 +258,20 @@ mod tests {
         let s = &w.stats;
         assert!(s.triangle_units >= 1 && s.dropped_units >= 1, "{s:?}");
         assert_eq!(w.triangles.len(), 2 * (16 - s.triangle_units - s.dropped_units) + s.triangle_units);
+    }
+
+    #[test]
+    fn a_drop_without_ground_builds_no_world() {
+        let dir = std::env::temp_dir().join(format!("ssx-physics-noground-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the test's folder");
+        std::fs::write(dir.join("t_terrain000_mesh_subd.subd"), b"not a subd").expect("the test's file");
+        let mut w = CollisionWorld::default();
+        let none = add_track_terrain_files(&mut w, &dir, Some(&[])).err().map(|e| format!("{e:#}"));
+        let missing = ["u_terrain000_mesh_subd.subd".to_string()];
+        let other = add_track_terrain_files(&mut w, &dir, Some(&missing)).err().map(|e| format!("{e:#}"));
+        std::fs::remove_dir_all(&dir).expect("the test's folder removed");
+        assert!(none.expect("refused").contains("names no terrain"));
+        assert!(other.expect("refused").contains("none of the 1 terrain"));
+        assert!(w.triangles.is_empty() && w.boundary.is_none() && w.stats.terrain_files == 0);
     }
 }

@@ -40,7 +40,7 @@ fn snow() -> SurfaceProperties {
     }
 }
 
-pub const AIR_CP_MAX: [(&str, f32); 24] = [
+pub const AIR_CP_MAX: [(&str, f32); 25] = [
     ("FlipActuatorStrength", 0.015),
     ("FlipMaxVelocity", 6.0),
     ("FlipMaxPrewindVelocity", 13.0),
@@ -65,6 +65,7 @@ pub const AIR_CP_MAX: [(&str, f32); 24] = [
     ("TrickPointBonus", 1.03),
     ("BoostBonus", 1.5),
     ("TrickyBonus", 1.25),
+    ("MaxRewindCount", 3.0),
 ];
 
 pub fn tuning() -> Tuning {
@@ -183,6 +184,7 @@ pub fn tuning() -> Tuning {
             [2.388_015_3, 1.706_628_2],
             [PI, PI],
         ]),
+        wiggle_offset_angle_curve: Curve::new(vec![[-1.0, 30.0], [-0.5, 25.0], [0.5, -25.0], [1.0, -30.0]]),
         pitch_vs_normal_curve: Curve::new(vec![[0.0, 0.2], [0.004, 0.65], [0.008, 0.9], [0.011, 1.0], [0.015, 1.0]]),
         balance_surface_adhesion_modifier_curve: Curve::new(vec![[0.0, 1.0], [1.570_794_9, 0.0]]),
         bias: 1.0,
@@ -214,6 +216,7 @@ pub fn tuning() -> Tuning {
         snow_compression_restore_curve: Curve::new(vec![[0.0, 0.0], [25.809_057, 0.284_518_72], [100.0, 1.0]]),
         snow_compression_from_dig_curve: Curve::new(vec![[0.0, 0.05], [0.008, 0.05], [0.02, 0.05]]),
         prewind_carve_input_dampening_curve: Curve::new(vec![[0.0, 1.0], [1.0, 0.498_891_17]]),
+        prewind_carve_input_classic_dampening_curve: Curve::new(vec![[0.0, 1.0], [1.0, 0.25]]),
         prewind_dampens_carving: true,
         board_press_friction_modifier: 0.1,
         collision_look_ahead: 16.0,
@@ -222,8 +225,21 @@ pub fn tuning() -> Tuning {
         collision_steering_angular_vel: 0.011_623_893,
         scoring_vertical_surface_angle_threshold: 90.0,
         uber_crash_ticks_to_full_friction: 30.0,
+        stance_angle_sideways_value: std::f32::consts::FRAC_PI_2,
+        uber_crash_traj_angle_max_delta: 0.1,
         carving_spray_filter_responsiveness: 0.2,
         ice_axe: crate::ice_axe::IceAxeTuning::default(),
+        surface_rumble: [0, 1].map(|_| {
+            Curve::new(vec![
+                [0.0, 0.0],
+                [0.124_355_7, 0.025_104_5],
+                [0.392_544_6, 0.359_832_5],
+                [0.557_353_3, 1.0],
+                [0.706_430_4, 1.0],
+                [0.836_03, 1.0],
+                [0.925_925_9, 1.0],
+            ])
+        }),
     };
     let queries = QueryTuning {
         cos_surface_is_horizontal_angle_threshold: 0.707_106_77,
@@ -271,6 +287,15 @@ pub fn tuning() -> Tuning {
         min_impact_speed_threshold: 0.075,
         max_impact_speed_threshold: 0.4,
         cos_angle_from_upright_for_impact_on_landing: -4.371_139e-8,
+        landing_rumble: crate::rider::LandingRumbleTuning {
+            min_speed: 0.2,
+            max_speed: 1.0,
+            min_weight: 0.4,
+            max_weight: 0.7,
+            min_time: 15.0,
+            max_time: 30.0,
+            time_curve: Curve::new(vec![[0.0, 0.0], [0.1, 1.0], [0.8, 0.5], [1.0, 0.0]]),
+        },
     };
     Tuning {
         cp_min: max.clone(),
@@ -323,6 +348,8 @@ pub fn tuning() -> Tuning {
             super_awesome_time: 840.0,
             unlimited_boost_while_awesome: true,
             super_awesome_points_activation: 10_000.0,
+            rewind_bank_reset: 0.0,
+            continuous_custom_awards_by_dt: false,
         },
         combo_flow: crate::scoring::ComboFlowTuning::default(),
         root_motion: crate::rootmotion::RootMotion::default(),
@@ -335,6 +362,7 @@ pub fn tuning() -> Tuning {
         avalanche: avalanche(),
         board_particle: crate::rider::board_particle::BoardParticleTuning::data(),
         posted_events: Default::default(),
+        executable: crate::executable::Executable::DISC,
     }
 }
 
@@ -376,6 +404,15 @@ pub fn avalanche() -> crate::avalanche::AvalancheTuning {
         delay_reentry: 60.0,
         reentry_multiplier: c(&[[0.0, 10.0], [75.4619, 4.093_125_3], [127.585_075, 2.496_673], [240.0, 1.0]]),
         tumble_damage_multiplier: 2.0,
+        rumble: [0, 1].map(|_| {
+            c(&[
+                [0.0, 0.0],
+                [0.478_559_8, 0.037_656_8],
+                [1.914_239_2, 0.196_652_7],
+                [2.936_488_2, 0.514_644_3],
+                [3.5, 1.0],
+            ])
+        }),
     };
     crate::avalanche::AvalancheTuning {
         surface_epsilon: 0.01,
@@ -506,6 +543,7 @@ pub fn balance() -> BalanceTuning {
         uber_crash_ticks_to_full_friction: 30.0,
         max_pitch_angle_vel_to_prevent_braking: 0.02,
         min_landing_impact_velocity_ticks: 8.0,
+        allow_bails: false,
         tumble_friction_curve: c(&[
             [-PI, 0.583_569_05],
             [-1.255_619_4, 0.362_605_8],
@@ -550,6 +588,7 @@ pub fn world(collision: CollisionWorld) -> World {
         events: Vec::new(),
         end_locator: None,
         survival: crate::survival::DropSurvival::default(),
+        switches: ssx_assets::career::switches::RuleSwitches::OFF,
     }
 }
 
@@ -689,6 +728,75 @@ pub fn wingsuit() -> crate::wingsuit::WingsuitTuning {
         maximum_y_velocity: 0.0,
         handle_decay_ticks: 8.0,
         base_damage_rate: 0.000_138_333_33,
+        flow: wingsuit_flow(),
+    }
+}
+
+pub fn wingsuit_flow() -> crate::wingsuit::WingsuitFlow {
+    use crate::tags::TagWindow;
+    use crate::wingsuit::{BlendCurve, FlowTransition, HandleTag};
+    let tr =
+        |time: f32, uber_trigger: Option<bool>| FlowTransition { blend: BlendCurve { time, curve: 0 }, uber_trigger };
+    crate::wingsuit::WingsuitFlow {
+        deploy_end: 17.0,
+        retract_end: 20.0,
+        airborne_to_enter: tr(8.0, Some(true)),
+        jump_to_enter: tr(12.0, Some(true)),
+        airborne_to_fly: tr(8.0, Some(true)),
+        enter_to_fly: tr(30.0, None),
+        fly_to_exit: tr(15.0, Some(false)),
+        fly_to_exit_board_particle: tr(8.0, None),
+        exit_to_airborne: tr(15.0, None),
+        handle_deploy: HandleTag {
+            window: TagWindow::new(4.0, 6.0, false),
+            value: 1.0,
+            mode: 3,
+            reset: None,
+            spline: vec![0.0, 0.137_995_81, 0.316_406_25, 0.5, 0.683_593_75, 0.862_004_16, 1.0],
+        },
+        handle_retract: HandleTag {
+            window: TagWindow::new(10.0, 5.0, false),
+            value: 0.0,
+            mode: 3,
+            reset: None,
+            spline: vec![0.0, 0.172_361_37, 0.389_489_53, 0.610_510_47, 0.827_638_6, 1.0],
+        },
+        retract_rotation: None,
+        ride: ride_takes(),
+    }
+}
+
+pub fn ride_takes() -> crate::wingsuit::RideTakes {
+    use crate::wingsuit::{BlendCurve, LandRoute, LandSignal as L, RideBlend};
+    let bits = |s: &[L]| s.iter().fold(0, |m, l| m | l.bit());
+    let route = |to_riding, early, requires: &[L], forbids: &[L], blend| LandRoute {
+        to_riding,
+        early,
+        requires: bits(requires),
+        forbids: bits(forbids),
+        blend,
+    };
+    let (tsb, pivot) = (|time| RideBlend::TimeScale { time }, |time| RideBlend::Pivot { time });
+    let default = RideBlend::Curve(BlendCurve { time: 8.0, curve: 0 });
+    let (sa, vc, ut) = (L::StateAirborne, L::VeryClose, L::UberTrigger);
+    crate::wingsuit::RideTakes {
+        riding_to_jump: tsb(8.0),
+        riding_to_get_going: default,
+        riding_to_airborne: tsb(16.0),
+        riding_to_airborne_board_particle: pivot(6.0),
+        impact_bail: pivot(6.0),
+        impact: tsb(6.0),
+        uber_hop: pivot(0.0),
+        land: vec![
+            route(false, false, &[L::AttemptBonk, vc], &[], tsb(8.0)),
+            route(true, false, &[sa, vc, ut], &[L::SignatureTrick], pivot(6.0)),
+            route(true, false, &[sa, vc, ut, L::SignatureTrick], &[], default),
+            route(true, false, &[sa, vc, L::BoardParticle], &[], pivot(6.0)),
+            route(true, false, &[sa, vc, L::ImpactBail], &[], pivot(6.0)),
+            route(true, true, &[vc, ut], &[], pivot(6.0)),
+            route(true, false, &[sa, vc], &[], tsb(15.0)),
+            route(true, true, &[vc], &[], tsb(15.0)),
+        ],
     }
 }
 
@@ -742,5 +850,114 @@ pub fn survival() -> crate::survival::SurvivalTuning {
         riding_on_rock_curve: Curve::new(vec![[0.0, 0.0], [0.999_984_74, 1.0], [1.0, 1.0]]),
         riding_on_rock_threshold: 0.7,
         uber_crash_landed_recently_threshold: 10.0,
+        min_air_time_to_bail_on_rock_landing: 20.0,
     }
+}
+
+pub fn held_nis(
+    binding: &str,
+    origin: crate::nis::SceneOrigin,
+    variant: crate::nis::IntroVariant,
+    ticks: i16,
+) -> std::sync::Arc<crate::nis::IntroAssets> {
+    use ssx_assets::nis::{Blend, Channel, ElementClock, IntroNis, NisActor, NisClip, NisScene, ROLE_CHARACTER1, Rig};
+    use ssx_formats::ant_anim::{Animation, AnimationInfo, RawAnimation, Skeleton};
+    let info = AnimationInfo {
+        name: binding.into(),
+        codec_type: 0,
+        anim_id: 0,
+        trim_offset: 0.0,
+        end_frame: ticks as u16,
+        additive: false,
+        channel_to_dof: Default::default(),
+    };
+    let rest = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+    let raw = RawAnimation {
+        info,
+        key_times: vec![0, ticks],
+        quat_count: 1,
+        vec3_count: 1,
+        float_count: 0,
+        cycle: false,
+        data: [rest, rest].concat(),
+    };
+    let clip = NisClip {
+        name: binding.into(),
+        num_ticks: f32::from(ticks),
+        fps_scale: 1.0,
+        delta_trajectory: false,
+        anim: ssx_assets::anim_clip::ClipData::Disc(Box::new(Animation::Raw(raw))),
+        channels: std::collections::HashMap::from([
+            ("AITrajectory.q".to_string(), Channel::Quat(0)),
+            ("AITrajectory.t".to_string(), Channel::Vec3(0)),
+        ]),
+    };
+    let actor = NisActor {
+        name: "Character1".into(),
+        role: ROLE_CHARACTER1,
+        length: clip.num_ticks,
+        clip,
+        offset: None,
+        choices: Vec::new(),
+        seed: None,
+        chooser: None,
+        sequences: Vec::new(),
+        root: None,
+        tags: Default::default(),
+        clock: ElementClock::SEQUENCE,
+        pieces: Vec::new(),
+        layers: Vec::new(),
+    };
+    let scene = NisScene {
+        node: binding.into(),
+        sequence: binding.into(),
+        looping: None,
+        actors: vec![actor],
+        node_tags: Default::default(),
+        problems: Vec::new(),
+        active_signals: Vec::new(),
+        heli_movement: None,
+    };
+    let rig = |name: &str| Rig {
+        name: name.into(),
+        skeleton: Skeleton { name: name.into(), joints: Vec::new() },
+        defaults: std::collections::HashMap::new(),
+    };
+    let nis = IntroNis {
+        binding: binding.into(),
+        controller: "SF_test".into(),
+        ready: scene.clone(),
+        jump: scene,
+        transition_blend: Blend::default_transition(),
+        entry_blend: Blend::default_transition(),
+        camera_entry_blend: Blend::cut(),
+        branch_out: None,
+        bundles: Vec::new(),
+        rider: rig("genchar_rig"),
+        heli: rig("helicopter_rig"),
+        camera: rig("camera_rig"),
+        cabin: Vec::new(),
+        requires_wingsuit: false,
+        character_of_interest: false,
+        ready_loop: false,
+        jump_start: 0.0,
+    };
+    let choice = crate::nis::IntroChoice {
+        script: "test.lua".into(),
+        binding: binding.into(),
+        origin,
+        locator_alternate: None,
+        variant,
+        binds_ghost: false,
+    };
+    std::sync::Arc::new(crate::nis::IntroAssets {
+        choice,
+        nis,
+        jump_clip: 0,
+        jump_clips: vec![0],
+        piece_clips: Vec::new(),
+        event: "test".into(),
+        heli: Err("none".into()),
+        loaded: None,
+    })
 }

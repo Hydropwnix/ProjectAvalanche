@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::NonSendMarker;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
@@ -18,12 +19,13 @@ use bevy::render::renderer::RenderQueue;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use ssx_formats::subd::SubdFile;
-use ssx_physics::surface::SNOW_COVERAGE;
 
+use crate::frame_task::FrameTask;
 use crate::render::snow_tracks::model::{
     Caster, CasterTransforms, Changes, MAX_TILES, Noise, TEXELS, TILE_WORLD, TileSystem, UNTOUCHED, disp_map,
 };
-use crate::ride::Ride;
+use crate::render::uploads::{LevelImage, LevelUploads};
+use crate::ride::{CasterContact, Ride};
 use crate::rider::visual::RiderRoot;
 
 const RENDER_HZ: f32 = 60.0;
@@ -55,22 +57,26 @@ pub struct SnowTrackGpu {
     uploads: Arc<Mutex<Vec<Upload>>>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct History {
-    step: u64,
-    caster: Caster,
-    active: bool,
-}
-
 #[derive(Resource)]
 pub struct SnowTracks {
-    tiles: TileSystem,
-    noise: Vec<f32>,
-    history: Option<History>,
+    sim: FrameTask<TrackSim, Passes>,
+    lookup_width: u32,
+    run: u32,
     ticks: u64,
     pub update_ms: f32,
     pub fragments: usize,
     frames: u64,
+}
+
+struct TrackSim {
+    tiles: TileSystem,
+    noise: Vec<f32>,
+}
+
+struct Passes {
+    fragments: Option<usize>,
+    system_ms: f32,
+    task_ms: f32,
 }
 
 pub fn drop_world_box<'a>(files: impl IntoIterator<Item = &'a SubdFile>) -> (Vec3, Vec3) {
@@ -85,10 +91,43 @@ pub fn drop_world_box<'a>(files: impl IntoIterator<Item = &'a SubdFile>) -> (Vec
 
 impl SnowTracks {
     pub fn set_noise(&mut self, noise: Noise) {
-        self.noise = noise.tile_sum();
+        if let Some(sim) = self.sim.settle() {
+            sim.noise = noise.tile_sum();
+        }
     }
 
     pub fn new(min: Vec3, max: Vec3, noise: Noise, images: &mut Assets<Image>) -> (SnowTracks, SnowTrackTextures) {
+        SnowTracks::from_ahead(TracksAhead::build(min, max, &noise), images)
+    }
+
+    pub fn from_ahead(ahead: TracksAhead, images: &mut Assets<Image>) -> (SnowTracks, SnowTrackTextures) {
+        let TracksAhead { tiles, noise, lookup, array, params, lookup_width } = ahead;
+        let textures =
+            SnowTrackTextures { lookup: lookup.into_handle(images), tiles: array.into_handle(images), params };
+        let tracks = SnowTracks {
+            sim: FrameTask::new(TrackSim { tiles, noise }),
+            lookup_width,
+            run: 0,
+            ticks: 0,
+            update_ms: 0.0,
+            fragments: 0,
+            frames: 0,
+        };
+        (tracks, textures)
+    }
+}
+
+pub struct TracksAhead {
+    tiles: TileSystem,
+    noise: Vec<f32>,
+    lookup: LevelImage,
+    array: LevelImage,
+    params: SnowTrackParams,
+    lookup_width: u32,
+}
+
+impl TracksAhead {
+    pub fn build(min: Vec3, max: Vec3, noise: &Noise) -> TracksAhead {
         let tiles = TileSystem::new(min, max);
         let (w, h) = (tiles.size.x as u32, tiles.size.y as u32);
         let mut lookup = Image::new(
@@ -120,17 +159,19 @@ impl SnowTracks {
             tile: Vec4::new(1.0 / TILE_WORLD, tiles.offset.x as f32, tiles.offset.y as f32, 0.0),
             size: Vec4::new(w as f32, h as f32, 0.0, 0.0),
         };
-        let textures = SnowTrackTextures { lookup: images.add(lookup), tiles: images.add(array), params };
-        let tracks = SnowTracks {
+        TracksAhead {
             tiles,
             noise: noise.tile_sum(),
-            history: None,
-            ticks: 0,
-            update_ms: 0.0,
-            fragments: 0,
-            frames: 0,
-        };
-        (tracks, textures)
+            lookup: LevelImage::built(lookup, None),
+            array: LevelImage::built(array, None),
+            params,
+            lookup_width: w,
+        }
+    }
+
+    pub fn queue(&mut self, uploads: &mut LevelUploads, images: &mut Assets<Image>) {
+        self.lookup.queue(uploads, images);
+        self.array.queue(uploads, images);
     }
 }
 
@@ -142,7 +183,8 @@ impl Plugin for SnowTracksPlugin {
         if std::env::var("SSX_SNOW_TRACKS").is_ok_and(|v| v == "off") {
             return;
         }
-        app.add_systems(PostUpdate, update.after(bevy::transform::TransformSystems::Propagate));
+        app.add_systems(PostUpdate, update.after(bevy::transform::TransformSystems::Propagate))
+            .add_systems(Last, finish);
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(Render, upload.in_set(RenderSystems::PrepareResources));
         }
@@ -153,41 +195,21 @@ pub fn gpu_resource(textures: &SnowTrackTextures, tracks: &SnowTracks) -> SnowTr
     SnowTrackGpu {
         lookup: textures.lookup.clone(),
         tiles: textures.tiles.clone(),
-        lookup_width: tracks.tiles.size.x as u32,
+        lookup_width: tracks.lookup_width,
         uploads: Arc::new(Mutex::new(Vec::new())),
     }
 }
 
-fn record_step(tracks: &mut SnowTracks, ride: &Ride) {
-    let s = &ride.state;
-    if tracks.history.is_some_and(|h| h.step == ride.steps) {
-        return;
-    }
-    let orientation = (s.traj_orientation * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)).normalize();
-    let active = s.contact.is_some() && !ride.rewind_backwards && s.weights[SNOW_COVERAGE] > 0.0;
-    let before = tracks.history.filter(|h| ride.steps > h.step);
-    let mut c = before.map_or(
-        Caster {
-            orientation,
-            prev_orientation: orientation,
-            contact: Vec3::NAN,
-            prev_contact: Vec3::NAN,
-            normal: Vec3::Y,
-            depth: 0.0,
-            spray: Vec3::ZERO,
-        },
-        |h| h.caster,
-    );
-    c.prev_orientation = c.orientation;
-    c.orientation = orientation;
-    if active && let Some(g) = &s.contact {
-        c.prev_contact = if c.contact.is_nan() { g.contact } else { c.contact };
-        c.contact = g.contact;
-        c.normal = g.normal;
-        c.depth = s.surface.snow_depth - g.distance - s.carving.riding_height;
-        c.spray = s.spray.carving;
-    }
-    tracks.history = Some(History { step: ride.steps, caster: c, active });
+fn frame_caster(c: &CasterContact) -> Option<Caster> {
+    c.active.then_some(Caster {
+        orientation: c.orientation,
+        prev_orientation: c.prev_orientation,
+        contact: c.position,
+        prev_contact: c.prev_position,
+        ground: c.ground,
+        depth: c.depth,
+        spray: c.spray,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -204,42 +226,82 @@ fn update(
 ) {
     let (Some(ride), Some(mut tracks), Some(gpu)) = (ride, tracks, gpu) else { return };
     let start = Instant::now();
-    record_step(&mut tracks, &ride);
+    if tracks.run != ride.run() {
+        restart(&mut tracks, &gpu, ride.run());
+    }
     let target = (ride.render_time.max(0.0) * RENDER_HZ) as u64;
     let n = target.saturating_sub(tracks.ticks).min(4);
     tracks.ticks = target;
     if n == 0 {
         return;
     }
-    let caster = tracks.history.filter(|h| h.active && !h.caster.contact.is_nan()).map(|h| h.caster);
-    let disp = caster.map(|c| {
-        let t = CasterTransforms::new(&c);
+    let caster = frame_caster(&ride.render.contact);
+    let triangles = caster.map(|_| {
         let (mut positions, mut tris) = (Vec::new(), Vec::new());
         for root in &roots {
             rider_triangles(root, &children, &parts, &joints, &meshes, &bindposes, &mut positions, &mut tris);
         }
-        let (vel, fragments) = crate::render::snow_tracks::raster::draw(&positions, &tris, &t);
-        tracks.fragments = fragments;
-        disp_map(&vel)
+        (positions, tris)
     });
-    let mut changes = Changes::default();
-    let SnowTracks { tiles, noise, .. } = &mut *tracks;
-    for _ in 0..n {
-        tiles.begin_frame(&mut changes);
-        if let (Some(c), Some(d)) = (caster, &disp) {
-            tiles.update(&c, d, noise, &mut changes);
+    let uploads = gpu.uploads.clone();
+    let system_ms = start.elapsed().as_secs_f32() * 1000.0;
+    // PORT(choice): the frame's displacement passes (`VelDispMap` and `DispMap` from the rider's triangles, the tiles'
+    // passes, the texel copies queued) run as a task of Bevy's compute pool beside the frame's other systems, joined by
+    // `finish` in `Last`: the same work in the same order on the same tiles. Run in the system they held PostUpdate's
+    // later systems and command syncs behind them; the console ran them in its `DisplacementRenderObj`.
+    tracks.sim.spawn(move |sim| {
+        let start = Instant::now();
+        let disp = caster.zip(triangles.as_ref()).map(|(c, (positions, tris))| {
+            let t = CasterTransforms::new(&c);
+            let (vel, fragments) = crate::render::snow_tracks::raster::draw(positions, tris, &t);
+            (disp_map(&vel), fragments)
+        });
+        let mut changes = Changes::default();
+        let TrackSim { tiles, noise } = sim;
+        for _ in 0..n {
+            tiles.begin_frame(&mut changes);
+            if let (Some(c), Some((d, _))) = (caster, &disp) {
+                tiles.update(&c, d, noise, &mut changes);
+            }
         }
+        queue_uploads(tiles, &changes, &uploads);
+        Passes { fragments: disp.map(|(_, f)| f), system_ms, task_ms: start.elapsed().as_secs_f32() * 1000.0 }
+    });
+}
+
+fn restart(tracks: &mut SnowTracks, gpu: &SnowTrackGpu, run: u32) {
+    tracks.run = run;
+    let Some(sim) = tracks.sim.settle() else { return };
+    let mut changes = Changes::default();
+    sim.tiles.restart(&mut changes);
+    queue_uploads(&sim.tiles, &changes, &gpu.uploads);
+    info!(
+        "snow tracks: the restart's new run starts from untouched snow ({} lookup texels, {} slices cleared)",
+        changes.lookup.len(),
+        changes.slices.len()
+    );
+}
+
+// PORT(choice): it runs on the main thread (`NonSendMarker`): a join that waits there, while a pool thread runs the
+// passes, takes no thread of Bevy's compute pool from the frame's other systems; the console had no task pool.
+fn finish(_main_thread: NonSendMarker, tracks: Option<ResMut<SnowTracks>>) {
+    let Some(mut tracks) = tracks else { return };
+    if !tracks.sim.pending() {
+        return;
     }
-    queue_uploads(tiles, &changes, &gpu);
-    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    let tracks = &mut *tracks;
+    let Some(slices) = tracks.sim.settle().map(|s| s.tiles.slices_in_use()) else { return };
+    let Some(passes) = tracks.sim.take_done() else { return };
+    if let Some(f) = passes.fragments {
+        tracks.fragments = f;
+    }
+    let ms = passes.system_ms + passes.task_ms;
     tracks.update_ms = if tracks.update_ms == 0.0 { ms } else { tracks.update_ms + 0.05 * (ms - tracks.update_ms) };
     tracks.frames += 1;
     if tracks.frames.is_multiple_of(300) {
         info!(
             "snow tracks: {:.2} ms/frame (smoothed), {} VelDispMap fragments, {} slices in use",
-            tracks.update_ms,
-            tracks.fragments,
-            tracks.tiles.slices_in_use()
+            tracks.update_ms, tracks.fragments, slices
         );
     }
 }
@@ -311,11 +373,11 @@ fn skinned(
     )
 }
 
-fn queue_uploads(tiles: &TileSystem, changes: &Changes, gpu: &SnowTrackGpu) {
+fn queue_uploads(tiles: &TileSystem, changes: &Changes, uploads: &Mutex<Vec<Upload>>) {
     if changes.lookup.is_empty() && changes.slices.is_empty() {
         return;
     }
-    let Ok(mut q) = gpu.uploads.lock() else { return };
+    let Ok(mut q) = uploads.lock() else { return };
     q.extend(changes.lookup.iter().map(|&(index, value)| Upload::Lookup { index, value }));
     for &(slice, r) in &changes.slices {
         let mut bytes = Vec::with_capacity((r.x1 - r.x0) * (r.y1 - r.y0) * 4);
@@ -390,5 +452,23 @@ mod tests {
         let (min, max) = drop_world_box([&file]);
         assert_eq!(min, Vec3::new(0.0, 0.0, -12.0));
         assert_eq!(max, Vec3::new(43.0, 10.0, 34.0));
+    }
+
+    #[test]
+    fn the_frame_casts_its_render_states_caster() {
+        let c = CasterContact {
+            orientation: Quat::from_rotation_y(0.3),
+            prev_orientation: Quat::from_rotation_y(0.2),
+            position: Vec3::new(1.0, 2.0, 3.0),
+            prev_position: Vec3::new(0.5, 2.0, 2.5),
+            ground: Quat::from_rotation_x(0.1),
+            spray: Vec3::new(-0.1, 0.0, 0.2),
+            depth: 0.25,
+            active: true,
+        };
+        assert!(frame_caster(&CasterContact { active: false, ..c }).is_none());
+        let k = frame_caster(&c).expect("an active caster");
+        assert_eq!((k.orientation, k.prev_orientation, k.ground), (c.orientation, c.prev_orientation, c.ground));
+        assert_eq!((k.contact, k.prev_contact, k.spray, k.depth), (c.position, c.prev_position, c.spray, c.depth));
     }
 }

@@ -1,10 +1,11 @@
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::bytecode::Proto;
 use crate::table::Table;
-use crate::value::{GcRef, Value};
+use crate::value::{GcRef, LStr, Value};
 use crate::vm::{Lua, LuaResult, ThreadState};
 
 pub type Cell = Rc<RefCell<Value>>;
@@ -50,6 +51,23 @@ pub struct Heap {
     pub debt: usize,
     pub threshold: usize,
     pub stress: bool,
+    pub live_bytes: usize,
+}
+
+impl Obj {
+    pub fn bytes(&self) -> usize {
+        match self {
+            Obj::Table(t) => t.bytes(),
+            Obj::Func(Function::Lua(c)) => 48 + c.upvals.len() * 40,
+            Obj::Func(Function::Native(c)) => 64 + c.upvals.len() * 16,
+            Obj::UserData(_) => 64,
+            Obj::Thread(t) => 160 + t.stack.len() * crate::limits::SLOT_BYTES + t.frames.len() * 96,
+        }
+    }
+}
+
+pub fn str_bytes(s: &crate::value::Str) -> usize {
+    32 + s.bytes().len()
 }
 
 impl Heap {
@@ -139,19 +157,38 @@ impl Heap {
         }
     }
 
-    // TODO(guess): no weak tables (`__mode`) or `__gc` finalizers, and the collection points differ from Lua's incremental collector; settle: none needed — no disc script uses `__mode` / `__gc` (a search of the 177 scripts), only memory use differs.
+    // PORT(choice): no weak tables (`__mode`) or `__gc` finalizers, and the collection points differ from Lua's
+    // incremental collector; no disc script uses `__mode` / `__gc` (a search of the 177 scripts), only memory use
+    // differs.
     pub fn collect(&mut self, roots: &[Value]) -> usize {
         let mut marked = vec![false; self.slots.len()];
+        let mut strings: HashSet<*const LStr> = HashSet::new();
+        let mut bytes = 0usize;
+        let mut count_str = |v: &Value, bytes: &mut usize| {
+            if let Value::Str(s) = v
+                && strings.insert(Rc::as_ptr(&s.0))
+            {
+                *bytes += str_bytes(s);
+            }
+        };
         let mut work: Vec<GcRef> = roots.iter().filter_map(Value::gc).collect();
+        for v in roots {
+            count_str(v, &mut bytes);
+        }
         while let Some(r) = work.pop() {
             let i = r.0 as usize;
             if i >= marked.len() || marked[i] {
                 continue;
             }
             marked[i] = true;
+            if let Some(o) = &self.slots[i] {
+                bytes += o.bytes();
+            }
             let mut push = |v: &Value| {
                 if let Some(g) = v.gc() {
                     work.push(g);
+                } else {
+                    count_str(v, &mut bytes);
                 }
             };
             match &self.slots[i] {
@@ -192,6 +229,7 @@ impl Heap {
             }
         }
         self.live -= freed;
+        self.live_bytes = bytes;
         self.debt = 0;
         self.threshold = if self.stress { 0 } else { (self.live * 2).max(10_000) };
         freed

@@ -106,6 +106,47 @@ impl StatsStore {
         }
     }
 
+    pub fn career_results(&mut self, r: &CareerResultsStats) {
+        if let Some((name, level)) = r.rider {
+            let key = fnv1(format!("CharacterLevel_{name}").as_bytes());
+            let had = self.word(key, PERSISTENT);
+            if level > had {
+                self.add_int_key(key, PERSISTENT, level - had, true);
+            }
+            self.add_int_key(fnv1(format!("NumTimesUsedCharacter_{name}").as_bytes()), PERSISTENT, 1, true);
+            self.add_int_key(fnv1(format!("NumTimesUsedCharacter_Track_{name}").as_bytes()), TRACK, 1, true);
+            if self.word(self.ids[id::MAX_CHARACTER_LEVEL], PERSISTENT) < level {
+                self.set_int(id::MAX_CHARACTER_LEVEL, PERSISTENT, level);
+            }
+            if r.explore {
+                self.add_int(id::NUM_COMPLETED_EXPLORE_DROPS_TRACK, TRACK, 1);
+            }
+            if let Some((_, t)) = r.drop {
+                let group = if survive_event(t) {
+                    Some(id::NUM_COMPLETED_SURVIVE_EVENT_TRACK)
+                } else if trick_event(t) {
+                    Some(id::NUM_COMPLETED_TRICK_EVENT_TRACK)
+                } else if race_event(t) {
+                    Some(id::NUM_COMPLETED_RACE_EVENT_TRACK)
+                } else {
+                    None
+                };
+                if let Some(i) = group {
+                    self.add_int(i, TRACK, 1);
+                }
+            }
+        }
+        if r.failed {
+            self.add_int(id::NUM_DEATHS_TRACK, TRACK, 1);
+        }
+        if let Some((key, _)) = r.drop {
+            let writeable = std::mem::replace(&mut self.writeable, true);
+            self.add_int_key(fnv1(format!("CompletedDrop_Track{key}").as_bytes()), TRACK, 1, true);
+            self.add_int_key(fnv1(format!("NumTimesCompletedDrop{key}").as_bytes()), PERSISTENT, 1, true);
+            self.writeable = writeable;
+        }
+    }
+
     pub fn survive_lap(&mut self) {
         self.add_int(id::SURVIVE_NUM_LAPS_TRACK, TRACK, 1);
     }

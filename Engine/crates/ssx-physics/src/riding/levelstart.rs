@@ -3,7 +3,7 @@ use glam::{Quat, Vec2, Vec3};
 use crate::rider::World;
 use crate::rootmotion::RootMotion;
 use crate::surface::ChatterInputs;
-use crate::tags::{BoolTag, TagTracker, TagWindow};
+use crate::tags::{BoolTag, TagEvent, TagTracker, TagWindow};
 
 pub const READY_LOOP_CLIP: &str = "snow_start_ready_loop_male_breath_character";
 pub const GO_CHOOSER: &str = "chooser_snow_start_go_character";
@@ -11,7 +11,9 @@ pub const GO_CLIPS: [&str; 3] =
     ["snow_start_go_male_character", "snow_start_go_character_01", "snow_start_go_character_03"];
 pub const GO_STOP_TICK: f32 = 40.0;
 const GO_STOP_WINDOW: TagWindow = TagWindow::new(GO_STOP_TICK, 0.0, false);
-const GO_STOP_TAG: BoolTag = BoolTag { value: true, mode: 1, reset_on_leave: false };
+const GO_STOP_TAG: BoolTag = BoolTag { value: true, mode: 1, reset: None };
+const IDLE_WARP_WINDOW: TagWindow = TagWindow::new(0.0, 3.0, false);
+pub const IDLE_WARP_TAG: BoolTag = BoolTag { value: true, mode: 1, reset: None };
 pub const OFFSET_RAY_UP: f32 = 1.0;
 pub const OFFSET_RAY_DOWN: f32 = 5.0;
 pub const RSTICK_UP_MAGNITUDE: f32 = 0.54;
@@ -19,7 +21,7 @@ pub const RSTICK_UP_MAGNITUDE: f32 = 0.54;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     Idle { ticks: f32 },
-    Go { ticks: f32, clip: usize },
+    Go { from: f32, ticks: f32, clip: usize },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +37,8 @@ pub struct LevelStart {
     pub trigger_stop: bool,
     pub trigger_skip: bool,
     stop_tag: TagTracker,
+    idle_tag: TagTracker,
+    idle_events: Vec<TagEvent>,
     pub intro: Option<crate::nis::IntroState>,
 }
 
@@ -69,6 +73,8 @@ impl LevelStart {
             trigger_stop: false,
             trigger_skip: false,
             stop_tag: TagTracker::new(&[GO_STOP_WINDOW]),
+            idle_tag: TagTracker::new(&[IDLE_WARP_WINDOW]),
+            idle_events: Vec::new(),
             intro: None,
         })
     }
@@ -98,7 +104,10 @@ impl LevelStart {
             intro.advance(dt);
             let ticks = intro.ticks();
             self.phase = match intro.root_motion() {
-                true => Phase::Go { ticks: intro.sequence_time(ticks), clip: intro.jump_clip() },
+                true => {
+                    let (from, ticks) = intro.go_span(dt);
+                    Phase::Go { from, ticks, clip: intro.jump_clip() }
+                }
                 false => Phase::Idle { ticks },
             };
             if intro.attached
@@ -111,12 +120,23 @@ impl LevelStart {
         if let Phase::Idle { .. } = self.phase
             && self.trigger_transition
         {
-            self.phase = Phase::Go { ticks: 0.0, clip: pick() };
+            self.phase = Phase::Go { from: 0.0, ticks: 0.0, clip: pick() };
             self.stop_tag = TagTracker::new(&[GO_STOP_WINDOW]);
         }
         match &mut self.phase {
-            Phase::Idle { ticks } | Phase::Go { ticks, .. } => *ticks += dt,
+            Phase::Idle { ticks } => *ticks += dt,
+            Phase::Go { from, ticks, .. } => (*from, *ticks) = (*ticks, *ticks + dt),
         }
+        self.idle_events = match self.phase {
+            Phase::Idle { ticks } if self.idle_tag.update((ticks - dt).max(0.0)) => {
+                self.idle_tag.process().into_iter().map(|(_, e)| e).collect()
+            }
+            _ => Vec::new(),
+        };
+    }
+
+    pub fn idle_tag_events(&self) -> &[TagEvent] {
+        &self.idle_events
     }
 
     pub fn tags(&mut self, inputs: &GoInputs) {
@@ -141,14 +161,26 @@ impl LevelStart {
         }
     }
 
+    pub fn attached_step(&self) -> Option<(Quat, Vec3)> {
+        let intro = self.intro.as_ref()?;
+        if !intro.driver_places() {
+            return None;
+        }
+        intro.rider_step()
+    }
+
     pub fn idle(&self) -> bool {
         matches!(self.phase, Phase::Idle { .. })
     }
 
+    pub fn go_pose(&self) -> Option<(Vec3, Quat)> {
+        let Phase::Go { .. } = self.phase else { return None };
+        let (q, p) = self.intro.as_ref()?.pose_root()?;
+        Some((p, (q * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)).normalize()))
+    }
+
     pub fn idle_pose(&self, rm: &RootMotion) -> Option<(Vec3, Quat)> {
         if let Some(intro) = &self.intro {
-            // TODO(guess): `VEC_Velocity` of these updates is 0 (the game's while the driver 0x82D02BA8 holds the root is not traced; 0x82DA8590 writes it from the clip's step; the hand-over is unaffected); settle: trace the two against each other.
-            crate::guess_hit!();
             let (q, p) = intro.placed_root()?;
             return Some((p, (q * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)).normalize()));
         }
@@ -204,6 +236,8 @@ mod tests {
             trigger_stop: false,
             trigger_skip: false,
             stop_tag: TagTracker::new(&[GO_STOP_WINDOW]),
+            idle_tag: TagTracker::new(&[IDLE_WARP_WINDOW]),
+            idle_events: Vec::new(),
             intro: None,
         };
         assert!(!GoInputs { right_stick: Vec2::new(0.0, 0.5), ..GoInputs::default() }.go());
@@ -214,7 +248,7 @@ mod tests {
         assert!(ls.idle() && ls.request_transition && !ls.trigger_transition);
         ls.nis_scene_op();
         ls.controller_update(2.0, || 1);
-        assert_eq!(ls.phase, Phase::Go { ticks: 2.0, clip: 1 });
+        assert_eq!(ls.phase, Phase::Go { from: 0.0, ticks: 2.0, clip: 1 });
         let mut stop_at = None;
         for i in 0..30 {
             ls.tags(&GoInputs::default());
@@ -246,6 +280,8 @@ mod tests {
             trigger_stop: false,
             trigger_skip: false,
             stop_tag: TagTracker::new(&[GO_STOP_WINDOW]),
+            idle_tag: TagTracker::new(&[IDLE_WARP_WINDOW]),
+            idle_events: Vec::new(),
             intro: None,
         };
         ls.nis_scene_op();
@@ -257,5 +293,36 @@ mod tests {
         ls.request_transition = true;
         ls.nis_scene_op();
         assert!(ls.trigger_transition && !ls.trigger_skip && !ls.trigger_stop);
+    }
+
+    #[test]
+    fn the_idle_node_sets_the_warp_flag_on_its_first_two_updates() {
+        let mut ls = LevelStart {
+            phase: Phase::Idle { ticks: 0.0 },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            offset: Vec3::ZERO,
+            request_transition: false,
+            request_stop: false,
+            request_skip: false,
+            trigger_transition: false,
+            trigger_stop: false,
+            trigger_skip: false,
+            stop_tag: TagTracker::new(&[GO_STOP_WINDOW]),
+            idle_tag: TagTracker::new(&[IDLE_WARP_WINDOW]),
+            idle_events: Vec::new(),
+            intro: None,
+        };
+        let mut flags = Vec::new();
+        for _ in 0..5 {
+            ls.controller_update(2.0, || 0);
+            let (mut warped, mut saved) = (false, false);
+            for &e in ls.idle_tag_events() {
+                IDLE_WARP_TAG.on(e, &mut warped, &mut saved);
+            }
+            flags.push(warped);
+        }
+        assert_eq!(flags, [true, true, false, false, false]);
+        assert!(matches!(ls.idle_tag_events(), []), "left on the third update, nothing after");
     }
 }

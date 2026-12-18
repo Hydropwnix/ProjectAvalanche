@@ -9,8 +9,12 @@ pub mod mips;
 mod png;
 pub mod resolve;
 pub mod settings;
+pub mod stack;
 
-pub use load::{FORMATS, TextureProbe, decode_file, image_size, probe_file};
+pub use load::{
+    Decoded, FORMATS, TextureProbe, decode_file, decode_file_parts, decode_picture, image_size, kind_channels,
+    picture_size, probe_file,
+};
 pub use resolve::{Fallback, Found, Sampling, Want, fit, resolve, resolve_in};
 pub use settings::{FolderSettings, TextureSettings};
 
@@ -77,6 +81,13 @@ pub struct BlockChain {
     pub levels: Vec<BlockLevel>,
 }
 
+pub(crate) struct Parts {
+    pub shape: Shape,
+    pub levels: Vec<Level>,
+    pub blocks: Option<BlockChain>,
+    pub stored: Option<BlockFormat>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TextureKind {
@@ -86,6 +97,8 @@ pub enum TextureKind {
 }
 
 impl TextureKind {
+    pub const ALL: [TextureKind; 3] = [TextureKind::Color, TextureKind::Normal, TextureKind::Data];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             TextureKind::Color => "color",
@@ -105,6 +118,14 @@ pub struct Texture {
 }
 
 impl Texture {
+    pub fn from_rgba8(width: u32, height: u32, rgba: Vec<u8>) -> Result<Texture, String> {
+        if width == 0 || height == 0 || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return Err(format!("{} bytes are not {width} × {height} RGBA", rgba.len()));
+        }
+        let levels = mips::build_chain(Level { width, height, images: vec![rgba] });
+        Ok(Texture { shape: Shape::Plane, levels, blocks: None, kind: None, source: None })
+    }
+
     pub fn width(&self) -> u32 {
         self.levels.first().map_or(0, |l| l.width)
     }
@@ -161,6 +182,40 @@ pub(crate) fn check_size(file: &str, width: u32, height: u32, faces: u32, limits
     if bytes > limits.max_decoded_bytes {
         let cap = limits.max_decoded_bytes;
         return Err(TextureError::new(file, format!("{bytes} bytes decoded with mips, over the cap of {cap}")));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Bound {
+    Chain,
+    Level0,
+}
+
+impl Bound {
+    pub(crate) fn check(self, file: &str, width: u32, height: u32, limits: &Limits) -> Result<(), TextureError> {
+        match self {
+            Bound::Chain => check_size(file, width, height, 1, limits),
+            Bound::Level0 => check_level0(file, width, height, limits),
+        }
+    }
+}
+
+pub fn check_level0(file: &str, width: u32, height: u32, limits: &Limits) -> Result<(), TextureError> {
+    if width == 0 || height == 0 {
+        return Err(TextureError::new(file, format!("{width}×{height}: an empty image")));
+    }
+    if width > limits.max_side || height > limits.max_side {
+        let max = limits.max_side;
+        return Err(TextureError::new(file, format!("{width}×{height} is larger than {max}×{max}")));
+    }
+    let bytes = u64::from(width) * u64::from(height) * 4;
+    if bytes > limits.max_decoded_bytes {
+        let cap = limits.max_decoded_bytes;
+        return Err(TextureError::new(
+            file,
+            format!("{width}×{height} is {bytes} bytes decoded, over the cap of {cap}"),
+        ));
     }
     Ok(())
 }

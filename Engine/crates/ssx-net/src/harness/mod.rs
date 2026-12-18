@@ -1,5 +1,6 @@
 mod cases;
 pub mod chat;
+pub mod condition;
 pub mod craft;
 pub mod hostile;
 pub mod instance;
@@ -16,10 +17,12 @@ use std::time::Instant;
 use bevy_app::{App, PostUpdate, PreUpdate, TaskPoolPlugin};
 use bevy_ecs::prelude::*;
 use bevy_state::app::StatesPlugin;
-use bevy_time::TimePlugin;
+use bevy_time::{TimePlugin, TimeUpdateStrategy};
 use lightyear::connection::ConnectionSystems;
 use lightyear::crossbeam::CrossbeamIo;
 use lightyear::link::{LinkSystems, RecvLinkConditioner};
+
+pub use condition::Conditioned;
 use lightyear::netcode::prelude::client::{NetcodeClient, NetcodeConfig};
 use lightyear::prelude::server::{ClientOf, ServerPlugins, Start};
 use lightyear::prelude::{
@@ -63,13 +66,18 @@ pub struct Conditions {
 }
 
 impl Conditions {
-    pub fn conditioner(&self) -> Result<RecvLinkConditioner, String> {
+    pub fn check(&self) -> Result<(), String> {
         if !self.jitter.subsec_nanos().is_multiple_of(1_000_000) {
             return Err(format!("jitter {:?}: zero or whole milliseconds", self.jitter));
         }
         if !(0.0..=1.0).contains(&self.loss) {
             return Err(format!("loss {}: a probability", self.loss));
         }
+        Ok(())
+    }
+
+    pub fn conditioner(&self) -> Result<RecvLinkConditioner, String> {
+        self.check()?;
         Ok(RecvLinkConditioner::new(
             LinkConditionerConfig::default()
                 .with_incoming_latency(self.latency)
@@ -203,8 +211,9 @@ pub struct Peers {
     pub players: Vec<Option<PlayerKey>>,
     pub frame: Duration,
     io: Io,
-    conditioner: Option<RecvLinkConditioner>,
+    conditions: Option<Conditions>,
     key: [u8; 32],
+    now: Instant,
     next: Instant,
 }
 
@@ -240,9 +249,14 @@ impl Peers {
         instances: crate::server::InstanceConfig,
         setup: impl FnOnce(&mut App),
     ) -> Result<Self, String> {
-        let conditioner = conditions.map(|c| c.conditioner()).transpose()?;
+        if let Some(c) = conditions {
+            c.check()?;
+        }
         let key = lightyear::netcode::try_generate_key().map_err(|e| format!("no private key: {e}"))?;
         let mut server = base_app();
+        if let Some(c) = conditions {
+            conditioned(&mut server, c, 1);
+        }
         match kind {
             ServerKind::Guarded => {
                 server.add_plugins(NetServerPlugin);
@@ -267,16 +281,17 @@ impl Peers {
         }
         server.finish();
         server.cleanup();
+        let now = Instant::now();
         let world = server.world_mut();
         let server_entity = match io {
-            Io::Udp => spawn_udp_server(world, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), key, conditioner.clone()),
+            Io::Udp => spawn_udp_server(world, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), key, None),
             Io::Crossbeam => {
                 world.get_resource_or_init::<Sessions>().set_netcode_key(key);
                 world.spawn(netcode_server(key, false)).id()
             }
         };
         world.trigger(Start { entity: server_entity });
-        server.update();
+        update_at(&mut server, now);
         let server_addr = match io {
             Io::Udp => {
                 server.world().get::<LocalAddr>(server_entity).map(|a| a.0).ok_or("the server has no address")?
@@ -293,9 +308,10 @@ impl Peers {
             players: Vec::new(),
             frame,
             io,
-            conditioner,
+            conditions,
             key,
-            next: Instant::now(),
+            now,
+            next: now,
         })
     }
 
@@ -350,6 +366,9 @@ impl Peers {
                 .after(lightyear::prelude::MessageSystems::Receive)
                 .before(lightyear_sync::ping::plugin::PingSystems::Receive),
         );
+        if let Some(c) = self.conditions {
+            conditioned(&mut app, c, 2 + self.clients.len() as u64);
+        }
         app.finish();
         app.cleanup();
         let entity = self.link_client(&mut app, auth, self.clients.len())?;
@@ -361,7 +380,7 @@ impl Peers {
     }
 
     fn link_client(&mut self, app: &mut App, auth: Authentication, n: usize) -> Result<Entity, String> {
-        let link = Link::default().with_conditioner(self.conditioner.clone());
+        let link = Link::default();
         let entity = match self.io {
             Io::Udp => {
                 let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -373,7 +392,7 @@ impl Peers {
                 let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, 1024 + (n as u16 % 60_000)));
                 self.server.world_mut().spawn((
                     LinkOf { endpoint: self.server_entity },
-                    Link::default().with_conditioner(self.conditioner.clone()),
+                    Link::default(),
                     PeerAddr(peer),
                     Linked,
                     server_io,
@@ -400,29 +419,44 @@ impl Peers {
         Ok(())
     }
 
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
+    fn tick(&mut self) {
+        let wall = Instant::now();
+        if self.next > wall {
+            std::thread::sleep(self.next - wall);
+        }
+        self.next = self.next.max(wall) + self.frame;
+        self.now += self.frame;
+    }
+
     pub fn step(&mut self) {
-        let now = Instant::now();
-        if self.next > now {
-            std::thread::sleep(self.next - now);
+        self.step_without(&[]);
+    }
+
+    pub fn step_without(&mut self, silent: &[usize]) {
+        self.tick();
+        for (i, client) in self.clients.iter_mut().enumerate() {
+            if !silent.contains(&i) {
+                update_at(client, self.now);
+            }
         }
-        self.next = self.next.max(now) + self.frame;
-        for client in &mut self.clients {
-            client.update();
-        }
-        self.server.update();
+        update_at(&mut self.server, self.now);
+    }
+
+    pub fn stand(&mut self, pause: Duration) {
+        self.now += pause;
     }
 
     pub fn stall_server(&mut self, stall: Duration, mut each: impl FnMut(&mut Self)) {
-        let end = Instant::now() + stall;
-        while Instant::now() < end {
-            let now = Instant::now();
-            if self.next > now {
-                std::thread::sleep(self.next - now);
-            }
-            self.next = self.next.max(now) + self.frame;
+        let end = self.now + stall;
+        while self.now < end {
+            self.tick();
             each(self);
             for client in &mut self.clients {
-                client.update();
+                update_at(client, self.now);
             }
         }
     }
@@ -462,15 +496,8 @@ impl Peers {
         (within.as_secs_f64() / self.frame.as_secs_f64()).ceil() as u32
     }
 
-    pub fn run_until(&mut self, timeout: Duration, mut done: impl FnMut(&mut Self) -> bool) -> bool {
-        let end = Instant::now() + timeout;
-        while Instant::now() < end {
-            self.step();
-            if done(self) {
-                return true;
-            }
-        }
-        false
+    pub fn run_until(&mut self, timeout: Duration, done: impl FnMut(&mut Self) -> bool) -> bool {
+        self.steps_for(timeout, done)
     }
 
     pub fn knows(&self, client: usize, n: usize) -> bool {
@@ -523,6 +550,17 @@ impl Peers {
     pub fn client_meter(&self, client: usize) -> WireMeter {
         self.clients[client].world().get::<WireMeter>(self.client_entities[client]).cloned().unwrap_or_default()
     }
+}
+
+fn update_at(app: &mut App, now: Instant) {
+    app.insert_resource(TimeUpdateStrategy::ManualInstant(now));
+    app.update();
+}
+
+fn conditioned(app: &mut App, conditions: Conditions, seed: u64) {
+    app.insert_resource(condition::LinkConditions { conditions, base: seed, links: 0 });
+    app.add_observer(condition::condition_new_link);
+    app.add_systems(PreUpdate, condition::condition_received.after(LinkSystems::Receive).before(meter_received));
 }
 
 pub fn test_instance() -> crate::server::InstanceConfig {

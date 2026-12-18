@@ -14,6 +14,7 @@ pub struct PoseRig {
     nodes: usize,
     floats: usize,
     pub trajectory: Option<usize>,
+    names: HashMap<String, usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +99,16 @@ impl PoseRig {
             nodes: rig.nodes.len(),
             floats: floats.len(),
             trajectory: rig.find("AITrajectory"),
+            names: rig.nodes.iter().enumerate().rev().map(|(i, n)| (n.name.clone(), i)).collect(),
         }
+    }
+
+    pub fn node(&self, name: &str) -> Option<usize> {
+        self.names.get(name).copied()
+    }
+
+    pub fn has_layout(&self, layout: &str) -> bool {
+        self.layout_dofs.contains_key(layout)
     }
 
     pub fn mask(&self, m: &Mask) -> PoseMask {
@@ -208,6 +218,28 @@ impl AnimPose {
     pub fn full(pose: RigPose) -> Self {
         let (n, f) = (pose.nodes.len(), pose.floats.len());
         AnimPose { pose, valid_nodes: vec![VALID_Q | VALID_T | VALID_S; n], valid_floats: vec![true; f] }
+    }
+
+    pub fn write(&mut self, other: &AnimPose) {
+        for (i, (x, y)) in self.pose.nodes.iter_mut().zip(&other.pose.nodes).enumerate() {
+            let v = other.valid_nodes[i];
+            if v & VALID_Q != 0 {
+                x.rotation = y.rotation;
+            }
+            if v & VALID_T != 0 {
+                x.translation = y.translation;
+            }
+            if v & VALID_S != 0 {
+                x.scale = y.scale;
+            }
+            self.valid_nodes[i] |= v;
+        }
+        for (i, (x, y)) in self.pose.floats.iter_mut().zip(&other.pose.floats).enumerate() {
+            if other.valid_floats[i] {
+                *x = *y;
+                self.valid_floats[i] = true;
+            }
+        }
     }
 
     pub fn blend(&mut self, other: &AnimPose, w: f32) {
@@ -354,12 +386,15 @@ pub struct StepPhysics {
     pub q: [f32; 4],
     pub t: [f32; 3],
     pub controllers: Vec<String>,
+    pub aerial_layer: Vec<(String, f32)>,
+    pub aerial_scripts: Vec<(String, f32)>,
+    pub ground: Option<(usize, [f32; 3])>,
 }
 
 impl Delta {
     pub const ZERO: Delta = Delta::Value { q: [0.0, 0.0, 0.0, 1.0], t: [0.0; 3] };
 
-    fn value(self, physics: Option<&StepPhysics>) -> Option<([f32; 4], [f32; 3])> {
+    pub(crate) fn value(self, physics: Option<&StepPhysics>) -> Option<([f32; 4], [f32; 3])> {
         match self {
             Delta::Value { q, t } => Some((q, t)),
             Delta::Physics => physics.map(|p| (p.q, p.t)),
@@ -508,7 +543,14 @@ mod tests {
         let Delta::Value { t, .. } = Delta::blend(a, b, 0.5, None) else { panic!() };
         assert_eq!(t, [0.5, 0.0, 1.0]);
         assert_eq!(Delta::blend(a, Delta::Physics, 0.5, None), Delta::Untraced);
-        let p = StepPhysics { q: [0.0, 0.0, 0.0, 1.0], t: [0.0, 1.0, 0.0], controllers: Vec::new() };
+        let p = StepPhysics {
+            q: [0.0, 0.0, 0.0, 1.0],
+            t: [0.0, 1.0, 0.0],
+            controllers: Vec::new(),
+            aerial_layer: Vec::new(),
+            aerial_scripts: Vec::new(),
+            ground: None,
+        };
         let Delta::Value { t, .. } = Delta::blend(a, Delta::Physics, 0.5, Some(&p)) else { panic!() };
         assert_eq!(t, [0.5, 0.5, 0.0]);
         let Delta::Value { q, t } = Delta::accumulate(b, a, None) else { panic!() };

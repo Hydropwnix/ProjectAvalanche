@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -21,6 +22,7 @@ pub struct MeshRecord {
 pub enum ObjectLods {
     Records(Vec<Vec<MeshRecord>>),
     Model { model: ContentId, materials: BTreeMap<String, ContentId>, material: Option<ContentId> },
+    None,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,37 +49,81 @@ pub struct RigidBody {
     pub material: [f32; 3],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    Any,
+    AboveZero,
+    NotNegative,
+}
+
+pub const RIGID_BODY_FIELDS: [(&str, usize, Bound); 12] = [
+    ("offset", 3, Bound::Any),
+    (RIGID_BODY_AXIS, 3, Bound::Any),
+    ("half_height", 1, Bound::AboveZero),
+    ("radius", 1, Bound::AboveZero),
+    ("fat", 1, Bound::NotNegative),
+    ("inv_mass", 1, Bound::AboveZero),
+    ("inv_inertia", 3, Bound::NotNegative),
+    ("max_speed", 1, Bound::Any),
+    ("max_angular_speed", 1, Bound::Any),
+    ("linear_damping", 1, Bound::Any),
+    ("angular_damping", 1, Bound::Any),
+    ("material", 3, Bound::NotNegative),
+];
+
+pub const RIGID_BODY_AXIS: &str = "axis";
+pub const AXIS_TOLERANCE: f32 = 1e-3;
+
+fn and_list(names: &[&str]) -> String {
+    match names.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 impl RigidBody {
+    fn values(&self, name: &str) -> &[f32] {
+        match name {
+            "offset" => &self.offset,
+            RIGID_BODY_AXIS => &self.axis,
+            "half_height" => std::slice::from_ref(&self.half_height),
+            "radius" => std::slice::from_ref(&self.radius),
+            "fat" => std::slice::from_ref(&self.fat),
+            "inv_mass" => std::slice::from_ref(&self.inv_mass),
+            "inv_inertia" => &self.inv_inertia,
+            "max_speed" => std::slice::from_ref(&self.max_speed),
+            "max_angular_speed" => std::slice::from_ref(&self.max_angular_speed),
+            "linear_damping" => std::slice::from_ref(&self.linear_damping),
+            "angular_damping" => std::slice::from_ref(&self.angular_damping),
+            "material" => &self.material,
+            _ => &[],
+        }
+    }
+
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
-        let scalars = [
-            self.half_height,
-            self.radius,
-            self.fat,
-            self.inv_mass,
-            self.max_speed,
-            self.max_angular_speed,
-            self.linear_damping,
-            self.angular_damping,
-        ];
-        let mut all =
-            self.offset.iter().chain(&self.axis).chain(&self.inv_inertia).chain(&self.material).chain(&scalars);
-        if all.any(|v| !v.is_finite()) {
+        if RIGID_BODY_FIELDS.iter().flat_map(|(n, _, _)| self.values(n)).any(|v| !v.is_finite()) {
             out.push("a value that is not a finite number".into());
         }
-        if !(self.half_height > 0.0 && self.radius > 0.0 && self.inv_mass > 0.0) {
-            out.push("half_height, radius and inv_mass must be above 0".into());
+        let group = |b: Bound| -> Vec<&str> { RIGID_BODY_FIELDS.iter().filter(|f| f.2 == b).map(|f| f.0).collect() };
+        let fails =
+            |b: Bound, bad: &dyn Fn(f32) -> bool| group(b).iter().any(|n| self.values(n).iter().any(|&v| bad(v)));
+        if fails(Bound::AboveZero, &|v| v.is_nan() || v <= 0.0) {
+            out.push(format!("{} must be above 0", and_list(&group(Bound::AboveZero))));
         }
-        if self.fat < 0.0 || self.inv_inertia.iter().any(|&v| v < 0.0) || self.material.iter().any(|&v| v < 0.0) {
-            out.push("fat, inv_inertia and material must not be negative".into());
+        if fails(Bound::NotNegative, &|v| v < 0.0) {
+            out.push(format!("{} must not be negative", and_list(&group(Bound::NotNegative))));
         }
         let len = self.axis.iter().map(|v| v * v).sum::<f32>().sqrt();
-        if (len - 1.0).abs() > 1e-3 {
-            out.push(format!("axis of length {len}, not 1"));
+        if (len - 1.0).abs() > AXIS_TOLERANCE {
+            out.push(format!("{RIGID_BODY_AXIS} of length {len}, not 1"));
         }
         out
     }
 }
+
+pub const AUDIO_NAME_BYTES: RangeInclusive<usize> = 1..=64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +131,14 @@ pub struct AudioName {
     #[serde(rename = "type")]
     pub type_name: String,
     pub sub_type: String,
+}
+
+impl AudioName {
+    pub fn is_nameable(&self) -> bool {
+        let ok =
+            |s: &str| AUDIO_NAME_BYTES.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        ok(&self.type_name) && ok(&self.sub_type)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,9 +154,9 @@ pub struct ObjectDef {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawObject {
-    model: toml::Spanned<String>,
-    lod_thresholds: toml::Spanned<Vec<f64>>,
+pub(crate) struct RawObject {
+    model: Option<toml::Spanned<String>>,
+    lod_thresholds: Option<toml::Spanned<Vec<f64>>>,
     material: Option<toml::Spanned<String>>,
     #[serde(default)]
     materials: BTreeMap<toml::Spanned<String>, toml::Spanned<String>>,
@@ -113,6 +167,14 @@ struct RawObject {
 }
 
 pub const MAX_LODS: usize = 8;
+
+pub const MAX_LOD_THRESHOLD: f32 = 8.0;
+
+pub const VIEW_SIZE_CULL: f32 = 0.002;
+
+pub const MATERIAL_NAME_BYTES: RangeInclusive<usize> = 1..=256;
+
+pub const COLLISION_NONE: &str = "none";
 
 pub fn parse_toml(bytes: &[u8], name: &str) -> Result<ObjectDef, Vec<Problem>> {
     crate::package::parse_record_at(bytes).map_err(|p| vec![p])?;
@@ -140,32 +202,60 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<ObjectDef, Vec<Problem>> {
             None
         }
     };
-    let model = id_of(&raw.model, Kind::Model, &mut at);
-    let t = raw.lod_thresholds.get_ref();
-    if t.is_empty() || t.len() > MAX_LODS || t.iter().any(|x| !x.is_finite() || *x < 0.0 || *x > f64::from(f32::MAX)) {
-        at(raw.lod_thresholds.span(), format!("lod_thresholds: 1 to {MAX_LODS} finite numbers, none below 0"));
+    let model = raw.model.as_ref().and_then(|m| id_of(m, Kind::Model, &mut at));
+    let no_thresholds = Vec::new();
+    let t = raw.lod_thresholds.as_ref().map_or(&no_thresholds, |t| t.get_ref());
+    match (&raw.model, &raw.lod_thresholds) {
+        (Some(_), None) => at(0..0, "lod_thresholds: missing (one value per LOD of the model)".into()),
+        (None, Some(l)) => at(l.span(), "lod_thresholds: an object without a model has no LODs".into()),
+        (Some(_), Some(l)) => {
+            if t.is_empty() || t.len() > MAX_LODS || t.iter().any(|x| !(0.0..=f64::from(MAX_LOD_THRESHOLD)).contains(x))
+            {
+                at(l.span(), format!("lod_thresholds: 1 to {MAX_LODS} numbers from 0 to {MAX_LOD_THRESHOLD}"));
+            } else if let Some(k) = t.windows(2).position(|w| w[1] > w[0]) {
+                let message = format!(
+                    "lod_thresholds: LOD {}'s {} is above LOD {k}'s {}; each is at most the one before",
+                    k + 1,
+                    t[k + 1],
+                    t[k]
+                );
+                at(l.span(), message);
+            }
+        }
+        (None, None) => {}
+    }
+    if raw.model.is_none() {
+        if let Some(m) = &raw.material {
+            at(m.span(), "material: an object without a model has no parts".into());
+        }
+        if let Some((k, _)) = raw.materials.iter().next() {
+            at(k.span(), "[materials]: an object without a model has no glTF materials".into());
+        }
+        if let Some(c) = raw.collision.as_ref().filter(|c| c.get_ref() != COLLISION_NONE) {
+            at(c.span(), "collision: an object without a model has none (leave it out, or \"none\")".into());
+        }
     }
     let material = raw.material.as_ref().and_then(|m| id_of(m, Kind::Material, &mut at));
     let mut materials = BTreeMap::new();
     for (k, v) in &raw.materials {
-        if k.get_ref().is_empty() || k.get_ref().len() > 256 {
-            at(k.span(), "a glTF material name of 1 to 256 bytes".into());
+        if !MATERIAL_NAME_BYTES.contains(&k.get_ref().len()) {
+            let (lo, hi) = (MATERIAL_NAME_BYTES.start(), MATERIAL_NAME_BYTES.end());
+            at(k.span(), format!("a glTF material name of {lo} to {hi} bytes"));
         } else if let Some(id) = id_of(v, Kind::Material, &mut at) {
             materials.insert(k.get_ref().clone(), id);
         }
     }
-    let collision = match &raw.collision {
-        Some(c) if c.get_ref() == "none" => Some(ObjectCollision::None),
-        Some(c) => id_of(c, Kind::Model, &mut at).map(ObjectCollision::Model),
-        None => model.clone().map(ObjectCollision::Model),
+    let collision = match (&raw.collision, &raw.model) {
+        (Some(c), _) if c.get_ref() == COLLISION_NONE => Some(ObjectCollision::None),
+        (None, None) => Some(ObjectCollision::None),
+        (Some(c), _) => id_of(c, Kind::Model, &mut at).map(ObjectCollision::Model),
+        (None, Some(_)) => model.clone().map(ObjectCollision::Model),
     };
     let controller = raw.controller.as_ref().and_then(|c| id_of(c, Kind::Script, &mut at));
-    if let Some(a) = &raw.audio {
-        let n = a.get_ref();
-        let ok = |s: &str| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        if !ok(&n.type_name) || !ok(&n.sub_type) {
-            at(a.span(), "audio: type and sub_type are names of 1 to 64 letters, digits or _".into());
-        }
+    if let Some(a) = &raw.audio
+        && !a.get_ref().is_nameable()
+    {
+        at(a.span(), "audio: type and sub_type are names of 1 to 64 letters, digits or _".into());
     }
     if let Some(b) = &raw.rigid_body {
         for p in b.get_ref().problems() {
@@ -175,13 +265,17 @@ pub fn parse_toml(bytes: &[u8], name: &str) -> Result<ObjectDef, Vec<Problem>> {
     if !problems.is_empty() {
         return Err(problems);
     }
-    let (Some(model), Some(collision)) = (model, collision) else {
-        return Err(vec![(0, 0, "no model".into())]);
+    let lods = match model {
+        Some(model) => ObjectLods::Model { model, materials, material },
+        None => ObjectLods::None,
+    };
+    let Some(collision) = collision else {
+        return Err(vec![(0, 0, "no collision".into())]);
     };
     Ok(ObjectDef {
         name: name.to_string(),
         lod_thresholds: t.iter().map(|x| *x as f32).collect(),
-        lods: ObjectLods::Model { model, materials, material },
+        lods,
         collision,
         controller,
         rigid_body: raw.rigid_body.map(|b| b.into_inner()),
@@ -234,5 +328,37 @@ material = [0.2, 0.2, 0.1]
                 .2
                 .contains("unknown field")
         );
+    }
+
+    #[test]
+    fn an_object_without_a_model_reads_and_refuses_what_binds_to_one() {
+        let ok = b"controller = \"ssx:script/scripts/active_onload_default\"\n";
+        let o = parse_toml(ok, "o").unwrap();
+        assert_eq!(o.lods, ObjectLods::None);
+        assert_eq!(o.collision, ObjectCollision::None);
+        assert!(o.lod_thresholds.is_empty());
+        assert_eq!(parse_toml(b"collision = \"none\"\n", "o").unwrap().lods, ObjectLods::None);
+        assert_eq!(parse_toml(b"", "o").unwrap().lods, ObjectLods::None);
+        let bad = b"lod_thresholds = [0.4]\nmaterial = \"a:material/m\"\ncollision = \"a:model/c\"\n[materials]\n\"Rock\" = \"a:material/r\"\n";
+        let p = parse_toml(bad, "o").unwrap_err();
+        let lines: Vec<usize> = p.iter().map(|(l, _, _)| *l).collect();
+        assert_eq!(lines, [1, 2, 5, 3], "{p:?}");
+        assert!(p.iter().all(|(_, _, m)| m.contains("without a model")), "{p:?}");
+        let p = parse_toml(b"model = \"a:model/b\"\n", "o").unwrap_err();
+        assert_eq!((p[0].0, p[0].2.contains("lod_thresholds: missing")), (1, true), "{p:?}");
+    }
+
+    #[test]
+    fn lod_thresholds_are_bounded_and_ordered() {
+        let read = |t: &str| parse_toml(format!("model = \"a:model/b\"\nlod_thresholds = {t}\n").as_bytes(), "o");
+        assert_eq!(read("[3.0, 2.0, 0.02]").unwrap().lod_thresholds, [3.0, 2.0, 0.02], "the disc's buddha_head_a");
+        assert_eq!(read("[8.0, 0.5, 0.5, 0.0]").unwrap().lod_thresholds, [8.0, 0.5, 0.5, 0.0]);
+        for bad in ["[]", "[8.001]", "[-0.0001]", "[1e39]", "[nan]", "[inf]", "[0, 0, 0, 0, 0, 0, 0, 0, 0]"] {
+            let p = read(bad).unwrap_err();
+            assert!(p[0].2.contains("numbers from 0 to 8"), "{bad}: {p:?}");
+            assert_eq!(p[0].0, 2, "{bad}");
+        }
+        let p = read("[0.5, 0.2, 0.3]").unwrap_err();
+        assert!(p[0].2.contains("LOD 2's 0.3 is above LOD 1's 0.2"), "{p:?}");
     }
 }

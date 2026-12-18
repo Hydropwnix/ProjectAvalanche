@@ -10,8 +10,11 @@ pub mod monitor;
 pub(crate) mod ops;
 pub mod outbox;
 pub mod package;
-pub mod server;
 pub(crate) mod storage;
+pub use self::storage::{StoreFile, succession as store_succession};
+pub mod book;
+pub mod server;
+pub mod settings;
 mod tick;
 #[cfg(feature = "wire")]
 pub mod wire;
@@ -59,6 +62,7 @@ pub struct HostConfig {
     pub limits: HostLimits,
     pub storage_root: Option<PathBuf>,
     pub settings: BTreeMap<String, toml::Table>,
+    pub book: Option<book::SettingsBook>,
 }
 
 impl HostConfig {
@@ -67,7 +71,7 @@ impl HostConfig {
             Side::Server => HostLimits::SERVER,
             Side::Client => HostLimits::CLIENT,
         };
-        HostConfig { side, limits, storage_root: None, settings: BTreeMap::new() }
+        HostConfig { side, limits, storage_root: None, settings: BTreeMap::new(), book: None }
     }
 }
 
@@ -112,6 +116,11 @@ impl ScriptHost {
             });
             HostShared::new(config.side, config.limits, writer, cutter)
         });
+        if config.side == Side::Client {
+            let mut w = shared.lock();
+            w.own_book = config.book.is_none();
+            w.book = Some(config.book.unwrap_or_default());
+        }
         Ok(ScriptHost { shared, settings: config.settings, storage_root: config.storage_root, one_caller: PhantomData })
     }
 
@@ -151,7 +160,7 @@ impl ScriptHost {
                 settings.insert(k.clone(), v.clone());
             }
         }
-        let settings = setting_value(&toml::Value::Table(settings), 0).map_err(|e| format!("[settings]: {e}"))?;
+        let mut settings = setting_value(&toml::Value::Table(settings), 0).map_err(|e| format!("[settings]: {e}"))?;
         if self.shared.lock().packages.contains_key(&name) {
             return Err(format!("{name} is already running"));
         }
@@ -183,7 +192,16 @@ impl ScriptHost {
                 }
             }
         };
-        let ctx = crate::api::Ctx { shared: Arc::downgrade(&self.shared), package: name.clone(), side, root };
+        let server = side == Side::Client && self.shared.lock().game.files.is_server(&name);
+        let ctx = crate::api::Ctx {
+            shared: Arc::downgrade(&self.shared),
+            package: name.clone(),
+            side,
+            root,
+            api: pkg.api,
+            grants: pkg.grants.clone(),
+            server,
+        };
         let b = limits.budgets;
         let vm_limits = Limits { call: b.call, call_backstop: b.call_backstop, memory: b.memory };
         let chain = self.shared.chain.clone();
@@ -199,6 +217,30 @@ impl ScriptHost {
                 return Err(format!("its VM: {e}"));
             }
         };
+        let book = self.shared.lock().book.clone();
+        let mut page_refused = None;
+        if let (Some(page), Some(book)) = (&pkg.settings_ui, &book) {
+            let shown = (pkg.title.clone(), pkg.about.clone());
+            match book.add(&name, page.clone(), storage_root.as_deref(), book::Owner::Host, shown) {
+                Ok(()) => {
+                    for (k, v) in book.values(&name) {
+                        if let Ok(v) = setting_value(&v, 0) {
+                            settings::set_field(&mut settings, &k, v);
+                        }
+                    }
+                }
+                Err(e) => page_refused = Some(e),
+            }
+        }
+        if let Some(e) = page_refused {
+            vm.note(format!("settings: its page is not kept: {e}"));
+        }
+        if let (Some(book), false) = (&book, pkg.actions.is_empty() || side != Side::Client) {
+            let shown = (pkg.title.clone(), pkg.about.clone());
+            if let Err(e) = book.add_actions(&name, pkg.actions.clone(), storage_root.as_deref(), shown) {
+                vm.note(format!("actions: its actions are not bound: {e}"));
+            }
+        }
         let store = storage_root.as_ref().map(|r| {
             let settled = self.shared.lock().writer.as_ref().is_none_or(|w| w.settled(&name));
             if settled {
@@ -211,7 +253,15 @@ impl ScriptHost {
             let mut w = self.shared.lock();
             let mut p = new_pkg(vm.clone(), root, settings, store);
             p.client_scripts = pkg.client_scripts;
+            p.api = pkg.api;
+            p.page = pkg.settings_ui.clone();
+            (p.title, p.about) = (pkg.title.clone(), pkg.about.clone());
             w.packages.insert(name.clone(), p);
+            use ssx_content::user::FileKind;
+            let drawn = |k: &FileKind| matches!(k, FileKind::Image | FileKind::Movie);
+            let images = side == Side::Client && pkg.grants.files.iter().any(drawn);
+            w.game.views.set_user_images(&name, images);
+            w.game.look.started(&name, pkg.shaders.clone());
             server::rights::resolve(&mut w, &name);
         }
         for (path, _) in &pkg.scripts {
@@ -288,6 +338,10 @@ impl ScriptHost {
 
     pub fn running(&self) -> Vec<String> {
         self.shared.lock().order.clone()
+    }
+
+    pub fn highest_api(&self) -> u32 {
+        self.shared.lock().packages.values().map(|p| p.api).max().unwrap_or(0)
     }
 
     fn settle(&self) {
@@ -499,15 +553,62 @@ fn new_pkg(vm: Arc<ScriptVm>, root: ElementId, settings: NetValue, store: Option
         tick_bytes: 0,
         last_during: String::new(),
         calls: None,
+        api: 1,
+        page: None,
+        title: String::new(),
+        about: String::new(),
+    }
+}
+
+fn music_order_of(o: &game::state::MusicOrder, package: &str) -> bool {
+    use game::state::MusicOrder::*;
+    match o {
+        Play { package: p, .. }
+        | Pause { package: p }
+        | Resume { package: p }
+        | Stop { package: p, .. }
+        | Seek { package: p, .. }
+        | Volume { package: p, .. } => p == package,
     }
 }
 
 fn clean_up(w: &mut World, side: Side, name: &str) {
     w.events.remove_package(name);
     server::joins::package_stopped(&mut w.server.joins, name);
+    if side == Side::Server {
+        let s = &mut w.server;
+        s.orders.world.retain(|o| o.package != name);
+        let in_scene = s.frame.instances.iter().any(|i| i.scene.iter().any(|(_, p)| p == name));
+        let had_props = s.props.values().any(|p| p.package == name);
+        s.props.retain(|_, p| p.package != name);
+        if in_scene || had_props || !s.world.made_by(name).is_empty() {
+            s.orders.withdrawn.push(name.to_string());
+        }
+        s.world.package_stopped(name);
+    }
     w.game.binds.retain(|b| b.package != name);
     w.game.hud_at.remove(name);
+    w.game.views.package_stopped(name);
     w.game.music_at.remove(name);
+    w.game.level2.orders.forget(name);
+    w.game.orders.music_player.retain(|o| !music_order_of(o, name));
+    if w.game.level2.music_owner.as_deref() == Some(name) {
+        w.game.level2.music_owner = None;
+        w.game.orders.music_player.push(game::state::MusicOrder::Stop { package: name.to_string(), fade: 0.0 });
+    }
+    w.game.orders.menu_sounds.retain(|(p, _)| p != name);
+    if w.game.level2.front.as_deref() == Some(name) {
+        w.game.level2.front = None;
+    }
+    w.game.level2.song_card.remove(name);
+    w.game.level2.menu_music_off.remove(name);
+    w.game.level2.menu_keys.remove(name);
+    w.game.ui.forget(name);
+    game::screen::package_stopped(&mut w.game, name);
+    game::career::package_stopped(&mut w.game, name);
+    game::files::package_stopped(w, name);
+    game::look::package_stopped(w, name);
+    w.game.places.package_stopped(name);
     let timers: Vec<(std::time::Duration, u64)> =
         w.timers.due.iter().filter(|(_, t)| t.package == name).map(|(k, _)| *k).collect();
     for k in timers {
@@ -575,6 +676,12 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
             && !writer.queue_final(name, store)
         {
             p.vm.note("storage: the last write could not be queued; the newest values are lost".into());
+        }
+        if let Some(line) = w.book.as_ref().and_then(|b| b.release(name)) {
+            p.vm.note(line);
+        }
+        if let Some(line) = w.book.as_ref().and_then(|b| b.release_actions(name)) {
+            p.vm.note(line);
         }
         w.keep_last_output(name, p.vm.take_output());
     }

@@ -2,28 +2,35 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use bevy::asset::{RenderAssetUsages, embedded_asset};
+use bevy::asset::{RenderAssetUsages, embedded_asset, uuid_handle};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::{
-    AlphaMode, App, Asset, Assets, Camera, Camera3d, Commands, Entity, GlobalTransform, Handle, Image,
-    IntoScheduleConfigs, Mesh, Mesh3d, MeshMaterial3d, Name, PostUpdate, Quat, Query, Reflect, Res, ResMut, Resource,
-    Time, Transform, Vec3, Vec4, Visibility, With, World, debug, default, info, resource_exists, warn,
+    AlphaMode, App, Asset, Assets, Camera, Commands, Entity, GlobalTransform, Handle, Image, IntoScheduleConfigs, Mesh,
+    Mesh3d, MeshMaterial3d, Name, PostUpdate, Quat, Query, Reflect, Res, ResMut, Resource, Time, Transform, Vec3, Vec4,
+    Visibility, World, debug, default, error, info, resource_exists, warn,
 };
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
     AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, RenderPipelineDescriptor, ShaderType,
     SpecializedMeshPipelineError,
 };
+use bevy::render::renderer::RenderQueue;
+use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
+use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use ssx_assets::particles::ParticleNode;
+use ssx_assets::texture_slots::{GEOTAG_EFFECT, GEOTAG_TEXTURE};
 use ssx_assets::track_objects::geotags::{DistanceScale, GeotagAssets, distance_scale, load};
 use ssx_physics::session::geotags::{GeotagData, GeotagRun};
 
-use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_PIPELINE_LABEL};
+use crate::render::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
+use crate::render::hooks::runtime::{self, HookRequest, HookedMaterial, PipelineEntries};
+use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_POST_PARTICLES_LABEL};
 use crate::render::terrain::textures::{Texels, load_chain, texture_2d};
 
-const SHADER_PATH: &str = "embedded://ssx_bevy/render/geotag.wesl";
+const SHADER_PATH: &str = "embedded://ssx_bevy/render/geotag/geotag.wesl";
 
 #[derive(Clone, Copy, Debug, Default, Reflect, ShaderType)]
 pub struct GeotagParams {
@@ -36,7 +43,8 @@ pub struct GeotagParams {
     pub light: Vec4,
 }
 
-// TODO(guess): the effect's `Time` is Bevy's `globals.time`; settle: the effect-parameter registrations of `Time` (`FUN_82A90978` callers) and their per-frame write.
+pub const TIME_BUFFER: Handle<ShaderBuffer> = uuid_handle!("6d2c8e14-3f7a-4b95-a0c1-58e2d9b7f364");
+
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[bind_group_data(GeotagPipelineKey)]
 pub struct GeotagMaterial {
@@ -45,17 +53,52 @@ pub struct GeotagMaterial {
     #[texture(1)]
     #[sampler(2)]
     pub diffuse: Handle<Image>,
+    #[storage(3, read_only)]
+    pub time: Handle<ShaderBuffer>,
     pub ldr: bool,
+    pub hook: Option<u64>,
+    pub hook_wanted: Option<(u64, String)>,
+    pub hook_epoch: u64,
 }
+
+impl HookedMaterial for GeotagMaterial {
+    fn hook_wanted(&self) -> Option<&(u64, String)> {
+        self.hook_wanted.as_ref()
+    }
+
+    fn hook_drawn(&self) -> (Option<u64>, u64) {
+        (self.hook, self.hook_epoch)
+    }
+
+    fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64) {
+        self.hook = hook;
+        self.hook_epoch = epoch;
+    }
+}
+
+impl FollowedMaterial for GeotagMaterial {
+    fn set_hook_wanted(&mut self, wanted: Option<(u64, String)>) {
+        self.hook_wanted = wanted;
+    }
+}
+
+const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
+    fragment: "render/geotag/geotag.wesl",
+    vertex: None,
+    prepass_vertex: None,
+    prepass_fragment: "render/geotag/geotag.wesl",
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub struct GeotagPipelineKey {
     pub ldr: bool,
+    pub hook: Option<u64>,
+    pub hook_epoch: u64,
 }
 
 impl From<&GeotagMaterial> for GeotagPipelineKey {
     fn from(m: &GeotagMaterial) -> Self {
-        GeotagPipelineKey { ldr: m.ldr }
+        GeotagPipelineKey { ldr: m.ldr, hook: m.hook, hook_epoch: m.hook_epoch }
     }
 }
 
@@ -76,7 +119,6 @@ impl Material for GeotagMaterial {
         false
     }
 
-    // TODO(guess): drawn in the `TRAN` pass into the tone-mapped 8-bit frame like the translucent instances; settle: the render entity's draw list (vtable 0x8210CEF4) against main.scrape's passes.
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -97,7 +139,10 @@ impl Material for GeotagMaterial {
         target.blend = Some(BlendState { color: add, alpha: add });
         if key.bind_group_data.ldr {
             target.format = LDR_FRAME_FORMAT;
-            descriptor.label = Some(LDR_PIPELINE_LABEL.into());
+            descriptor.label = Some(LDR_POST_PARTICLES_LABEL.into());
+        }
+        if let Some(hash) = key.bind_group_data.hook {
+            runtime::specialize(descriptor, hash, &HOOK_ENTRIES);
         }
         Ok(())
     }
@@ -125,6 +170,7 @@ pub struct Loaded {
     scale: DistanceScale,
     track_key: u32,
     fly: Option<GeotagRun>,
+    hooks: Vec<HookSource>,
 }
 
 #[derive(Resource)]
@@ -135,18 +181,15 @@ pub struct Geotags {
     tiers: Vec<(Handle<Mesh>, Handle<GeotagMaterial>)>,
     bursts: Vec<ParticleNode>,
     entities: Vec<Entity>,
-    seen: Vec<bool>,
+    seen: Vec<u32>,
     scale: DistanceScale,
     track_key: u32,
     fly: Option<GeotagRun>,
     profile: ssx_assets::career::Profile,
 }
 
-pub fn seed() -> u32 {
-    std::env::var("SSX_GEOTAG_SEED")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(ssx_physics::session::geotags::DEFAULT_GEOTAG_SEED)
+pub fn seed() -> Option<u32> {
+    std::env::var("SSX_GEOTAG_SEED").ok().and_then(|v| v.trim().parse().ok())
 }
 
 fn to_mesh(m: ssx_assets::object_mesh::ObjectMesh) -> Mesh {
@@ -178,13 +221,29 @@ fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
         .iter()
         .map(|o| Ok(to_mesh(crate::render::sky::midground::static_mesh(root, &o.geometry)?)))
         .collect::<Result<Vec<_>>>()?;
-    let tex = assets.objects[0].material.textures.get("diffuseTexture").context("no diffuseTexture")?;
+    let tex =
+        assets.objects[0].material.textures.get(GEOTAG_TEXTURE).with_context(|| format!("no {GEOTAG_TEXTURE}"))?;
     let id = ssx_assets::content::textures::texture_id(tex).with_context(|| format!("{tex:?}: not a texture id"))?;
     let diffuse = texture_2d(&load_chain(root, &id, &ssx_content::texture::Want::PLANE)?, Texels::Linear, default());
     let track_key = data.track_key;
     let fly = (!riding)
-        .then(|| GeotagRun::new(Arc::new(data), |_| false, &mut ssx_physics::session::bots::Mt19937::seeded(seed())));
+        .then(|| GeotagRun::new(Arc::new(data), |_| false, &mut ssx_assets::career::random::Source::seeded(seed())));
     let (diffuse_id, root_dir) = (id, root.to_path_buf());
+    let content = ssx_assets::content::GameContent::of(root);
+    let hooks = assets
+        .objects
+        .iter()
+        .map(|o| {
+            HookSource::disc_material(
+                content.clone(),
+                o.material.clone(),
+                ssx_assets::content::resolve::MaterialUse::Geotag,
+                ssx_content::material::Family::Geotag,
+                "the geotags' materials",
+                HookRequest::geotag,
+            )
+        })
+        .collect();
     Ok(Some(Loaded {
         assets,
         meshes,
@@ -194,17 +253,48 @@ fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
         scale: distance_scale(root)?,
         track_key,
         fly,
+        hooks,
     }))
 }
 
+pub(crate) fn embed_shaders(app: &mut App) {
+    embedded_asset!(app, "geotag/geotag.wesl");
+}
+
 pub fn register(app: &mut App) {
-    embedded_asset!(app, "geotag.wesl");
+    embed_shaders(app);
+    match app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() {
+        Some(mut buffers) => {
+            let time = ShaderBuffer::new(vec![0; 4], RenderAssetUsages::default());
+            if let Err(e) = buffers.insert(TIME_BUFFER.id(), time) {
+                error!("geotags: the Time buffer: {e}");
+            }
+        }
+        None => error!("geotags: no shader buffers (the render plugin is missing): not drawn"),
+    }
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app.add_systems(Render, write_time.in_set(RenderSystems::PrepareResources));
+    }
     app.add_plugins(MaterialPlugin::<GeotagMaterial>::default())
+        .init_resource::<FollowedHooks<GeotagMaterial>>()
+        .add_systems(
+            bevy::prelude::Update,
+            (follow_content::<GeotagMaterial>, runtime::follow_hooks::<GeotagMaterial>).chain(),
+        )
         .init_resource::<GeotagBursts>()
         .add_systems(crate::shell::level::LevelStartup, spawn.run_if(resource_exists::<PendingGeotags>))
         .add_systems(PostUpdate, update.before(bevy::transform::TransformSystems::Propagate));
     crate::shell::level::scoped::<PendingGeotags>(app);
     crate::shell::level::scoped::<Geotags>(app);
+}
+
+// PORT(choice): the clock is Bevy's virtual time since the app started (`Time::elapsed_secs_f64`, unwrapped, f32 at
+// the end; its step capped at Bevy's 250 ms), the port's frame clock; the console had its render loop's
+// nanosecond clock since the loop thread started.
+fn write_time(time: Res<Time>, buffers: Res<RenderAssets<GpuShaderBuffer>>, queue: Res<RenderQueue>) {
+    if let Some(buffer) = buffers.get(&TIME_BUFFER) {
+        queue.write_buffer(&buffer.buffer, 0, &(time.elapsed_secs_f64() as f32).to_le_bytes());
+    }
 }
 
 pub fn reset_level(world: &mut World) {
@@ -254,13 +344,16 @@ fn spawn(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GeotagMaterial>>,
-    post: Option<Res<crate::render::post::PostSettings>>,
-    lighting: Option<Res<crate::render::lighting::GameLighting>>,
+    (post, lighting): (
+        Option<Res<crate::render::post::PostSettings>>,
+        Option<Res<crate::render::lighting::GameLighting>>,
+    ),
+    mut followed: ResMut<FollowedHooks<GeotagMaterial>>,
 ) {
     let Some(loaded) = pending.0.take() else { return };
     let mut diffuse = loaded.diffuse;
-    match crate::render::fx_states::sampler("object_geotag.fx", "translucent", "diffuseTextureSampler")
-        .and_then(|s| s.image_sampler())
+    match crate::render::fx_states::sampler(GEOTAG_EFFECT, "translucent", &format!("{GEOTAG_TEXTURE}Sampler"))
+        .and_then(|s| s.surface_sampler())
     {
         Ok(s) => diffuse.sampler = s,
         Err(e) => warn!("geotag diffuse sampler: {e:#}"),
@@ -280,7 +373,8 @@ fn spawn(
         .objects
         .iter()
         .zip(loaded.meshes)
-        .map(|(o, mesh)| {
+        .zip(&loaded.hooks)
+        .map(|((o, mesh), hook)| {
             let m = &o.material;
             let f = |n: &str| m.float(n).unwrap_or(0.0);
             let v = |n: &str| {
@@ -299,7 +393,18 @@ fn spawn(
                 tile: v("diffuseTile"),
                 light,
             };
-            (meshes.add(mesh), materials.add(GeotagMaterial { params, diffuse: diffuse.clone(), ldr }))
+            let material = GeotagMaterial {
+                params,
+                diffuse: diffuse.clone(),
+                time: TIME_BUFFER,
+                ldr,
+                hook: None,
+                hook_wanted: hook.found.wanted.clone(),
+                hook_epoch: 0,
+            };
+            let material = materials.add(material);
+            followed.add(&format!("geotag {}", o.game_object), hook, vec![material.id()]);
+            (meshes.add(mesh), material)
         })
         .collect();
     for (mesh, material) in &tiers {
@@ -323,7 +428,7 @@ fn update(
     mut commands: Commands,
     geotags: Option<ResMut<Geotags>>,
     ride: Option<Res<crate::ride::Ride>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), crate::model_view::GameCamera3d>,
     mut placed: Query<(&mut Transform, &mut Visibility)>,
     mut bursts: ResMut<GeotagBursts>,
     time: Res<Time>,
@@ -358,7 +463,7 @@ fn update(
                 ))
                 .id();
             g.entities.push(id);
-            g.seen.push(false);
+            g.seen.push(0);
             continue;
         }
         if let Ok((mut t, mut vis)) = placed.get_mut(g.entities[i]) {
@@ -366,9 +471,13 @@ fn update(
             *t = Transform { translation: e.position, rotation: e.rotation, scale: Vec3::splat(s) };
             *vis = if e.visible { Visibility::Visible } else { Visibility::Hidden };
         }
-        let collected = e.collected;
-        if collected && !g.seen[i] {
-            g.seen[i] = true;
+        if e.pickups <= g.seen[i] {
+            g.seen[i] = e.pickups;
+            continue;
+        }
+        let first = g.seen[i] == 0;
+        g.seen[i] = e.pickups;
+        if first {
             let paid = g.profile.collect_geotag(g.track_key, &e.record.row);
             info!(
                 "geotag {} collected (tier {}, ride step {:?}): value {}, paid {paid:?} -> credits {}, collected {} of {}, \
@@ -382,8 +491,14 @@ fn update(
                 run.data.disc_total,
                 run.result_list
             );
-            let node = g.bursts[e.record.tier].clone();
-            bursts.pending.push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
+        } else {
+            info!(
+                "geotag {} collected again (ride step {:?}): no record, nothing paid",
+                e.record.row.id,
+                ride.as_ref().map(|r| r.steps)
+            );
         }
+        let node = g.bursts[e.record.tier].clone();
+        bursts.pending.push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
     }
 }

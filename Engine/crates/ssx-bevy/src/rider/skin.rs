@@ -2,14 +2,15 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+use bevy::camera::visibility::{DynamicSkinnedMeshBounds, RenderLayers};
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::{
-    AlphaMode, Assets, ChildOf, Commands, Entity, Handle, Image, Mat4, Mesh, Mesh3d, MeshMaterial3d, Name, Quat, Query,
-    Resource, Transform, Vec3,
+    AlphaMode, Assets, ChildOf, Commands, Component, Entity, Handle, Image, Mat4, Mesh, Mesh3d, MeshMaterial3d, Name,
+    Quat, Query, Resource, Transform, Vec3, Visibility,
 };
-use ssx_assets::character::{Character, Loadout, PartMaterial, Srt, model_matrix};
+use ssx_assets::character::{Character, Loadout, PartLook, PartMaterial, Srt, model_matrix};
 use ssx_assets::content::characters::dress::{DressRequest, dress};
+use ssx_assets::texture_slots;
 use ssx_assets::track_lights::SceneLight;
 use ssx_formats::crsf::SceneGraph;
 
@@ -18,14 +19,85 @@ use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
 use crate::render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
 use crate::rider::anim::{JointRecord, RiderAnimation, world_records};
-use crate::rider::material::{CharacterLightUniform, CharacterMaterial};
+use crate::rider::look::LookHook;
+use crate::rider::material::CharacterMaterial;
 
-pub(super) struct SkinnedPart {
+pub(crate) struct SkinnedPart {
     slot: String,
+    diffuse: Option<ssx_content::ContentId>,
     wingsuit: bool,
+    look: Option<ItemLookPart>,
     part: LoadedPart,
     palette: Vec<usize>,
     inverse_binds: Vec<Mat4>,
+}
+
+impl SkinnedPart {
+    pub(crate) fn part(&self) -> &LoadedPart {
+        &self.part
+    }
+
+    pub(crate) fn part_mut(&mut self) -> &mut LoadedPart {
+        &mut self.part
+    }
+
+    pub(crate) fn add_look_mask(&mut self, images: &mut Assets<Image>) -> Option<Handle<Image>> {
+        let l = self.look.as_mut()?;
+        if let Some(image) = l.image.take() {
+            l.mask = Some(images.add(image));
+        }
+        l.mask.clone()
+    }
+
+    pub(crate) fn look_mask_bytes(&self) -> u64 {
+        let image = self.look.as_ref().and_then(|l| l.image.as_ref());
+        image.map_or(0, |i| u64::from(i.width()) * u64::from(i.height()) * 4)
+    }
+}
+
+pub(crate) struct ItemLookPart {
+    look: PartLook,
+    image: Option<Image>,
+    mask: Option<Handle<Image>>,
+}
+
+impl ItemLookPart {
+    fn read(big_root: &Path, look: PartLook, label: &str, problems: &mut Vec<String>) -> Self {
+        let image = look.mask.as_ref().and_then(|id| {
+            let read = crate::rider::look::load_mask(&ssx_assets::content::GameContent::of(big_root), id);
+            read.map_err(|e| problems.push(format!("{label}: {}'s look's mask not drawn: {e}", look.item))).ok()
+        });
+        ItemLookPart { look, image, mask: None }
+    }
+
+    fn bake(&mut self, m: &mut CharacterMaterial, slot: u32, images: &mut Assets<Image>) -> Option<LookHook> {
+        if let Some(image) = self.image.take() {
+            self.mask = Some(images.add(image));
+        }
+        let l = &self.look;
+        let hook = match (&l.values.hook, &l.hook) {
+            (Some(file), Some(Ok(text))) => Some((file.as_str(), text)),
+            _ => None,
+        };
+        let applied = crate::rider::look::apply(m, &l.values, hook, self.mask.clone(), slot);
+        LookHook::of(&applied, l.item.package())
+    }
+
+    fn summary(&self) -> String {
+        let l = &self.look;
+        let hook = match (&l.values.hook, &l.hook) {
+            (Some(file), Some(Ok(_))) => format!("hook {file}"),
+            (Some(file), Some(Err(why))) => format!("hook {file} not drawn ({why})"),
+            _ => "no hook".to_string(),
+        };
+        let mask = match (&l.mask, self.image.is_some() || self.mask.is_some()) {
+            (Some(id), true) => format!("mask {id}"),
+            (Some(id), false) => format!("mask {id} not drawn"),
+            (None, _) => "no mask".to_string(),
+        };
+        let v = &l.values;
+        format!("{}: whole {:?}, parts {:?}, {hook}, {mask}", l.item, v.whole, v.parts)
+    }
 }
 
 pub struct LoadedRider {
@@ -52,7 +124,7 @@ pub struct GearLight {
     pub light: SceneLight,
 }
 
-pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest) -> Result<LoadedRider> {
+pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest, on_foot: bool) -> Result<LoadedRider> {
     let start = Instant::now();
     let name = req.stand_in.as_str();
     let character = dress(big_root, track, req, &Loadout::default())?;
@@ -63,7 +135,10 @@ pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest) -> R
     let mut problems = character.problems.clone();
     let loaded = RiderAnimation::load(big_root, &character, name)?;
     problems.extend(loaded.problems);
-    let (anim, rig, bind) = (loaded.anim, loaded.rig, loaded.bind);
+    let (mut anim, rig, bind) = (loaded.anim, loaded.rig, loaded.bind);
+    if on_foot {
+        anim.prepare_foot(super::foot::Fit::of(&character, &rig, &bind));
+    }
     let board = rig.find("Board").context("the rig has no Board joint")?;
     let (parts, gear_lights) = load_parts(big_root, character, &rig, &mut problems);
     let source = (big_root.to_path_buf(), track.map(str::to_string), req.clone());
@@ -85,7 +160,7 @@ pub fn load_rider(big_root: &Path, track: Option<&str>, req: &DressRequest) -> R
     })
 }
 
-pub(super) fn load_parts(
+pub(crate) fn load_parts(
     big_root: &Path,
     character: Character,
     rig: &SceneGraph,
@@ -94,11 +169,15 @@ pub(super) fn load_parts(
     let mut parts = Vec::new();
     for p in character.parts {
         let label = p.mesh_name.clone();
-        let wingsuit = p.material.effect() == Some("player_wingsuit.fx");
+        let wingsuit = p.material.effect() == Some(texture_slots::PLAYER_WINGSUIT_EFFECT);
         let material = match &p.material {
             PartMaterial::Disc(m) => ssx_assets::content::GameContent::of(big_root)
                 .material_for(m, ssx_assets::content::resolve::MaterialUse::Riders),
             PartMaterial::Def(d) => (**d).clone(),
+        };
+        let diffuse = match material.textures.get(texture_slots::DIFFUSE_TEXTURE) {
+            Some(ssx_content::material::TextureRef::Id(id)) => Some(id.clone()),
+            _ => None,
         };
         let palette: Option<Vec<usize>> = p.skin.palette.iter().map(|j| rig.find(&j.name)).collect();
         let Some(palette) = palette else {
@@ -110,9 +189,15 @@ pub(super) fn load_parts(
         match loaded {
             Ok(part) => {
                 problems.extend(part.problems.iter().map(|e| format!("{label}: {e}")));
+                let look = p.item_look.map(|l| ItemLookPart::read(big_root, l, &label, problems));
+                if let Some(l) = &look {
+                    bevy::log::info!("{label} wears the look of {}", l.summary());
+                }
                 parts.push(SkinnedPart {
                     slot: p.slot,
+                    diffuse,
                     wingsuit,
+                    look,
                     part,
                     palette,
                     inverse_binds: p.skin.palette.iter().map(|j| Mat4::from_cols_array_2d(&j.inverse_bind)).collect(),
@@ -140,6 +225,20 @@ pub(super) fn load_parts(
 }
 
 impl LoadedRider {
+    pub fn queue_images(&mut self, uploads: &mut crate::render::uploads::LevelUploads, images: &mut Assets<Image>) {
+        for p in &mut self.parts {
+            p.part.queue_images(uploads, images);
+        }
+    }
+
+    pub fn rig(&self) -> &SceneGraph {
+        &self.rig
+    }
+
+    pub fn build_intro_ahead(&mut self, intro: &std::sync::Arc<ssx_physics::nis::IntroAssets>) -> Result<()> {
+        self.anim.graph_mut().build_intro_ahead(intro)
+    }
+
     pub fn has_board_part(&self) -> bool {
         self.parts.iter().any(|p| p.slot == "snowboard")
     }
@@ -181,6 +280,7 @@ pub struct RiderRig {
     props: Vec<PropInHands>,
     pub(super) root: Entity,
     pub(super) part_entities: Vec<Entity>,
+    pub(super) goggle_parts: Vec<Entity>,
     pub(super) redress: Redress,
 }
 
@@ -201,63 +301,133 @@ impl RiderRig {
     pub(super) fn nodes(&self) -> &[Entity] {
         &self.nodes
     }
+
+    pub fn hides_goggles(&self) -> bool {
+        !self.goggle_parts.is_empty()
+    }
+
+    pub fn show_goggles(&self, hide: bool, visibility: &mut Query<&mut Visibility>) {
+        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
+        for &e in &self.goggle_parts {
+            if let Ok(mut v) = visibility.get_mut(e)
+                && *v != want
+            {
+                *v = want;
+            }
+        }
+    }
 }
 
-pub(super) struct SpawnedParts {
+const GOGGLE_SLOTS: [&str; 2] = ["goggles", "oxygentank"];
+
+pub(crate) struct SpawnedParts {
     pub entities: Vec<Entity>,
+    pub goggles: Vec<Entity>,
     pub character_materials: Vec<Handle<CharacterMaterial>>,
     pub wingsuit_materials: Vec<Handle<CharacterMaterial>>,
+    pub other_materials: Vec<MaterialHandle>,
 }
 
-pub(super) struct PartAssets<'a> {
+pub(crate) struct PartAssets<'a> {
     pub meshes: &'a mut Assets<Mesh>,
     pub images: &'a mut Assets<Image>,
     pub light: &'a GameLightAssets,
-    pub rider_light: &'a CharacterLightUniform,
     pub objects: &'a mut Assets<ObjectMaterial>,
     pub foreground: &'a mut Assets<ForegroundMaterial>,
     pub characters: &'a mut Assets<CharacterMaterial>,
     pub bindposes: &'a mut Assets<SkinnedMeshInverseBindposes>,
 }
 
-pub(super) fn spawn_parts(
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct PartSlot {
+    pub slot: u32,
+    pub diffuse: Option<ssx_content::ContentId>,
+}
+
+pub(crate) fn spawn_parts(
     commands: &mut Commands,
     root: Entity,
     nodes: &[Entity],
     parts: Vec<SkinnedPart>,
     a: &mut PartAssets,
+    warm: Option<&RenderLayers>,
 ) -> SpawnedParts {
-    let mut out =
-        SpawnedParts { entities: Vec::new(), character_materials: Vec::new(), wingsuit_materials: Vec::new() };
-    for p in parts {
+    let mut out = SpawnedParts {
+        entities: Vec::new(),
+        goggles: Vec::new(),
+        character_materials: Vec::new(),
+        wingsuit_materials: Vec::new(),
+        other_materials: Vec::new(),
+    };
+    for mut p in parts {
+        let goggles = GOGGLE_SLOTS.contains(&p.slot.as_str());
         let inverse_bindposes = a.bindposes.add(SkinnedMeshInverseBindposes::from(p.inverse_binds));
-        let joints = p.palette.iter().filter_map(|&n| nodes.get(n).copied()).collect();
+        let joints: Vec<Entity> = p.palette.iter().filter_map(|&n| nodes.get(n).copied()).collect();
+        let warm_skin = warm.map(|layers| (layers.clone(), inverse_bindposes.clone(), joints.len()));
+        let slot =
+            ssx_content::shader::look::slot_index(&p.slot).map_or(ssx_content::shader::look::NO_SLOT, |i| i as u32);
         let bundle = (
             Name::new(format!("rider {}", p.slot)),
+            PartSlot { slot, diffuse: p.diffuse.clone() },
             SkinnedMesh { inverse_bindposes, joints },
             DynamicSkinnedMeshBounds,
             Transform::default(),
             ChildOf(root),
         );
         if p.part.is_character() {
-            let (mesh, material) = p.part.add_character(a.meshes, a.images, a.light, a.rider_light, a.characters);
+            let (mesh, material) = p.part.add_character(a.meshes, a.images, a.light, a.characters);
+            if let Some(mut m) = a.characters.get_mut(&material) {
+                m.extension.look = crate::rider::material::CharacterLook::none(slot);
+            }
             if p.wingsuit {
                 if let Some(mut m) = a.characters.get_mut(&material) {
                     m.base.alpha_mode = AlphaMode::Mask(0.25);
                 }
                 out.wingsuit_materials.push(material.clone());
             }
+            let look_hook = match (p.look.as_mut(), a.characters.get_mut(&material)) {
+                (Some(l), Some(mut m)) => l.bake(&mut m, slot, a.images),
+                _ => None,
+            };
             out.character_materials.push(material.clone());
-            out.entities.push(commands.spawn((bundle, Mesh3d(mesh), MeshMaterial3d(material))).id());
+            if let Some((layers, skin, n)) = warm_skin {
+                let draw = (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), layers);
+                crate::render::warm_up::spawn_skinned(commands, draw, skin, n);
+            }
+            let mut entity = commands.spawn((bundle, Mesh3d(mesh), MeshMaterial3d(material)));
+            if let Some(h) = look_hook {
+                entity.insert(h);
+            }
+            let e = entity.id();
+            out.entities.push(e);
+            if goggles {
+                out.goggles.push(e);
+            }
             continue;
         }
         let (mesh, material) = p.part.add(a.meshes, a.images, a.light, a.objects, a.foreground);
+        if let Some((layers, skin, n)) = warm_skin {
+            match &material {
+                MaterialHandle::Object(m) => {
+                    let draw = (Mesh3d(mesh.clone()), MeshMaterial3d(m.clone()), layers);
+                    crate::render::warm_up::spawn_skinned(commands, draw, skin, n)
+                }
+                MaterialHandle::Foreground(m) => {
+                    let draw = (Mesh3d(mesh.clone()), MeshMaterial3d(m.clone()), layers);
+                    crate::render::warm_up::spawn_skinned(commands, draw, skin, n)
+                }
+            };
+        }
         let mut entity = commands.spawn((bundle, Mesh3d(mesh)));
-        match material {
-            MaterialHandle::Object(m) => entity.insert(MeshMaterial3d(m)),
-            MaterialHandle::Foreground(m) => entity.insert(MeshMaterial3d(m)),
+        match &material {
+            MaterialHandle::Object(m) => entity.insert(MeshMaterial3d(m.clone())),
+            MaterialHandle::Foreground(m) => entity.insert(MeshMaterial3d(m.clone())),
         };
+        out.other_materials.push(material);
         out.entities.push(entity.id());
+        if goggles {
+            out.goggles.push(entity.id());
+        }
     }
     out
 }
@@ -353,7 +523,6 @@ pub fn spawn(
     meshes: &mut Assets<Mesh>,
     images: &mut Assets<Image>,
     light: &GameLightAssets,
-    rider_light: &CharacterLightUniform,
     objects: &mut Assets<ObjectMaterial>,
     foreground: &mut Assets<ForegroundMaterial>,
     characters: &mut Assets<CharacterMaterial>,
@@ -364,9 +533,12 @@ pub fn spawn(
     let nodes: Vec<Entity> = (rider.rig.nodes.iter().zip(&bind_records))
         .map(|(node, r)| commands.spawn((Name::new(node.name.clone()), record_transform(r), ChildOf(rig_root))).id())
         .collect();
-    let mut assets = PartAssets { meshes, images, light, rider_light, objects, foreground, characters, bindposes };
-    let spawned = spawn_parts(commands, root, &nodes, rider.parts, &mut assets);
-    let SpawnedParts { entities: part_entities, character_materials, wingsuit_materials } = spawned;
+    let mut assets = PartAssets { meshes, images, light, objects, foreground, characters, bindposes };
+    let warm = RenderLayers::layer(crate::render::shadows::CHARACTER_LAYER);
+    let spawned = spawn_parts(commands, root, &nodes, rider.parts, &mut assets, Some(&warm));
+    let SpawnedParts {
+        entities: part_entities, goggles: goggle_parts, character_materials, wingsuit_materials, ..
+    } = spawned;
     let props = PROPS_IN_HANDS
         .iter()
         .filter_map(|&(source, target, weight)| {
@@ -395,6 +567,7 @@ pub fn spawn(
         props,
         root,
         part_entities,
+        goggle_parts,
         redress: Redress {
             big_root: rider.source.0,
             track: rider.source.1,

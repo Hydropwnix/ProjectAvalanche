@@ -54,6 +54,25 @@ pub fn specs(
     refs: &dyn Fn(&ssx_formats::attrib::RefSpec) -> String,
     targets: &dyn Fn(u32) -> Vec<String>,
 ) -> Vec<FieldSpec> {
+    let sim = |k: u32| SIM_FIELDS.iter().find(|(f, _)| *f == k).map(|(_, w)| *w);
+    class_specs(schema, class, values, &Names { fields: names, refs, targets }, &sim, "ui_drop")
+}
+
+pub struct Names<'a> {
+    pub fields: &'a dyn Fn(u32) -> Option<String>,
+    pub refs: &'a dyn Fn(&ssx_formats::attrib::RefSpec) -> String,
+    pub targets: &'a dyn Fn(u32) -> Vec<String>,
+}
+
+pub fn class_specs(
+    schema: &Schema,
+    class: &VaultClass,
+    values: &[Vec<(u32, &Field)>],
+    n: &Names<'_>,
+    sim: &dyn Fn(u32) -> Option<&'static str>,
+    what: &str,
+) -> Vec<FieldSpec> {
+    let (names, refs, targets) = (n.fields, n.refs, n.targets);
     let mut out = Vec::new();
     for d in &class.definitions {
         if d.key == NAME_FIELD {
@@ -66,9 +85,9 @@ pub fn specs(
                 record(&mut seen, &f.data, refs);
             }
         }
-        let sim = SIM_FIELDS.iter().find(|(k, _)| *k == d.key);
+        let sim = sim(d.key);
         let fclass = if sim.is_some() { Class::Simulation } else { Class::Presentation };
-        let (elem, source) = elem_type(t.kind, &seen, fclass, targets);
+        let (elem, source) = elem_type(t.kind, &seen, fclass, targets, what);
         let array = d.is_array();
         let ty = if array {
             let cap = usize::from(d.max_count).min(ssx_content::limits::MAX_LIST);
@@ -77,7 +96,7 @@ pub fn specs(
         } else {
             elem
         };
-        let note = format!("{}{}", t.name, sim.map(|(_, w)| format!(": {w}")).unwrap_or_default());
+        let note = format!("{}{}", t.name, sim.map(|w| format!(": {w}")).unwrap_or_default());
         let name = field_name(d.key, names(d.key).as_deref());
         out.push(FieldSpec {
             key: d.key,
@@ -141,9 +160,15 @@ fn int(v: &Value) -> Option<i64> {
     })
 }
 
-fn elem_type(kind: ValueKind, seen: &Seen, class: Class, targets: &dyn Fn(u32) -> Vec<String>) -> (FieldType, String) {
+fn elem_type(
+    kind: ValueKind,
+    seen: &Seen,
+    class: Class,
+    targets: &dyn Fn(u32) -> Vec<String>,
+    what: &str,
+) -> (FieldType, String) {
     let s = |x: Scalar| FieldType::Scalar(x);
-    let disc = "the disc's values of this field over every ui_drop".to_string();
+    let disc = format!("the disc's values of this field over every {what}");
     let range = || {
         let (lo, hi) = seen.ints.iter().fold((i64::MAX, i64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         let (lo, hi) = if seen.ints.is_empty() { (0, 0) } else { (lo, hi) };
@@ -153,10 +178,11 @@ fn elem_type(kind: ValueKind, seen: &Seen, class: Class, targets: &dyn Fn(u32) -
     let (lo, hi) = width(kind);
     match kind {
         ValueKind::Bool => (s(Scalar::Bool), String::new()),
-        // TODO(guess): a port choice — a ui_drop's float or presentation integer may lie within 4x of the disc's
-        // values of its field, a simulation integer only at one of them; the game checks nothing (it reads the vault)
-        // and the readers of the 30 event and 11 drop fields were not traced for their limits. settle: each field's
-        // reader (Results_Process 0x8251D5D8, the flow manager's drop setup) traced for the values it handles.
+        // PORT(choice): a ui_drop's, peak's or range's float or presentation integer may lie within 4x of the disc's
+        // values of its field, a simulation integer only at one of them; the readers of the 30 event and 11 drop fields
+        // were not traced for their limits, the peak's and range's are the globe's node map 0x824A0C98 (positions,
+        // shots, fields of view); tuning: each field's reader (Results_Process 0x8251D5D8, the flow manager's drop
+        // setup) traced for the values it handles; the game checks nothing (it reads the vault).
         ValueKind::Float | ValueKind::Vector2 | ValueKind::Vector3 | ValueKind::Vector4 => {
             let (a, b) = seen.floats.iter().fold((f64::MAX, f64::MIN), |(a, b), &(x, _)| (a.min(x), b.max(x)));
             let (a, b) = if seen.floats.is_empty() { (0.0, 0.0) } else { (a, b) };
@@ -229,10 +255,10 @@ pub fn rival_schema(rows: &[Vec<i64>]) -> RecordSchema {
     for (c, name) in RIVAL_COLUMNS.iter().enumerate() {
         let values: BTreeSet<i64> = rows.iter().filter_map(|r| r.get(c).copied()).collect();
         let (ty, source) = match *name {
-            // TODO(guess): a port choice — a rival's score within 4x of the disc's 728 rows' scores (ms on a race,
-            // points or mm otherwise), every other column one of the disc's values; the readers (GhostManager,
-            // Results_Process 0x8251D5D8: a rank by comparison) handle any u32. settle: none needed for the ranking;
-            // the bound keeps a package from making a medal impossible or free.
+            // PORT(choice): a rival's score within 4x of the disc's 728 rows' scores (ms on a race, points or mm
+            // otherwise), every other column one of the disc's values; the readers (GhostManager, Results_Process
+            // 0x8251D5D8: a rank by comparison) handle any u32, so the ranking needs none; the bound keeps a package
+            // from making a medal impossible or free; the game loads no packages.
             "score" | "tuned_score" => {
                 let pos: Vec<i64> = values.iter().copied().filter(|&v| v >= 0).collect();
                 let (lo, hi) = (pos.first().copied().unwrap_or(0), pos.last().copied().unwrap_or(0));
@@ -292,7 +318,7 @@ pub fn rivals_rows(t: &toml::Table) -> Option<Vec<Vec<i64>>> {
     Some(rows.into_iter().map(|(_, r)| r).collect())
 }
 
-const RIVALS_MAX: usize = 64;
+pub const RIVALS_MAX: usize = 64;
 
 pub fn split(specs: Vec<FieldSpec>) -> (Vec<FieldSpec>, Vec<FieldSpec>) {
     specs.into_iter().partition(|f| DROP_FIELDS.contains(&f.key))

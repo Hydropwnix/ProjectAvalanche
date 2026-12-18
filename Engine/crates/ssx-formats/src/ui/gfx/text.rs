@@ -32,7 +32,9 @@ pub struct TextLayout {
 impl EditText {
     pub const WORD_WRAP: u8 = 0x40;
     pub const MULTILINE: u8 = 0x20;
+    pub const READ_ONLY: u8 = 0x08;
     pub const HTML: u8 = 0x02;
+    pub const AUTO_SIZE: u8 = 0x40;
     pub const USE_OUTLINES: u8 = 0x01;
 
     pub fn read(data: &[u8]) -> Result<Self> {
@@ -150,10 +152,10 @@ pub struct Font {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontLayout {
-    pub ascent: u16,
-    pub descent: u16,
+    pub ascent: i16,
+    pub descent: i16,
     pub leading: i16,
-    pub advances: Vec<i16>,
+    pub advances: Vec<u16>,
     pub bounds: Vec<Rect>,
     pub kerning: Vec<(u16, u16, i16)>,
 }
@@ -212,10 +214,10 @@ impl Font {
 
 impl FontLayout {
     fn read(r: &mut SwfReader, n: usize, flags: u8) -> Result<Self> {
-        let ascent = r.u16()?;
-        let descent = r.u16()?;
+        let ascent = r.i16()?;
+        let descent = r.i16()?;
         let leading = r.i16()?;
-        let advances = (0..n).map(|_| r.i16()).collect::<Result<Vec<_>>>()?;
+        let advances = (0..n).map(|_| r.u16()).collect::<Result<Vec<_>>>()?;
         let bounds = (0..n).map(|_| Rect::read(r)).collect::<Result<Vec<_>>>()?;
         let nk = r.u16()?;
         let mut kerning = Vec::with_capacity(usize::from(nk).min(r.remaining() / 4));

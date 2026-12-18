@@ -1,3 +1,5 @@
+use ssx_assets::port_options::MenuFocus;
+
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd, screens};
@@ -134,6 +136,7 @@ pub struct Settings {
     pub category: i32,
     pub changed: bool,
     pub close_feed: bool,
+    pub last_category: Option<i32>,
 }
 
 pub fn init_values(values: &mut UiValues, store: &[(u16, i32); 9]) {
@@ -151,6 +154,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
         category: env.values.int(CATEGORY),
         changed: false,
         close_feed: false,
+        last_category: fe.settings.last_category,
     };
     fe.publish.extend(["dp_settings_init".into(), "dp_settings_menu".into(), "dp_settings_menu_index".into()]);
     for it in &ITEMS {
@@ -160,6 +164,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn deactivate(fe: &mut FrontEnd) {
     fe.settings.active = false;
+    crate::game::fe::savemgr::owner_destroyed(fe, crate::game::fe::savemgr::Listener::Settings);
 }
 
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionParam) {
@@ -167,12 +172,18 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
         "A_GameAdvanceScreen" => {
             let category = param.number as i32;
             env.values.set_int(CATEGORY, category);
+            if category == HUD_PAGE {
+                fe.settings.last_category = Some(category);
+                crate::game::fe::ava::hud_layout::open(fe, env);
+                return;
+            }
             let (screen, feed) = match category {
                 1 => (10, "go_to_activity_feed_settings"),
                 2 => (screens::id::SETTINGS, "go_to_activity_feed_settings"),
                 3 => (9, "go_to_activity_feed_video_calibration"),
                 _ => return,
             };
+            fe.settings.last_category = Some(category);
             if fe.settings.from_pause {
                 fe.go_to_screen(env, screen);
             } else {
@@ -204,6 +215,11 @@ fn commit(fe: &mut FrontEnd, env: &mut FeEnv, gameplay: bool) {
     }
     fe.note("settings: save (FE manager +0xC4)");
     fe.requests.push(crate::game::fe::pause::GameRequest::SaveSettings);
+    fe.savemgr.listen(crate::game::fe::savemgr::Listener::Settings);
+    crate::game::fe::savemgr::fe_manager_save(fe, env);
+}
+
+pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
     back_to_menu(fe, env);
 }
 
@@ -330,16 +346,33 @@ pub fn scheme_unlocked(fe: &FrontEnd) -> bool {
     fe.profile.drop_state(crate::game::fe::menu::GROUND_TUTORIAL) == ssx_assets::career::profile::DropState::Completed
 }
 
+pub const ENTRIES: [&str; 4] = ["gameplay", "audio", "calibration", "hud"];
+
+// PORT(choice): a ride's pause menu's settings list a fourth page, HUD Layout (the HUD layout screen,
+// `ava::hud_layout`; issue 154): in an online ride shown but not enabled, "HUD Layout (Single Player Only)", as the ride
+// goes on under the pause menu there; the game's settings menu has its three pages, the front end's the same three.
+const LABELS: [&str; 4] = ["TXT_GAMEPLAY_SETTINGS", "TXT_AUDIO_SETTINGS", "TXT_VIDEO_CALIBRATION", "TXT_AVA_HUD"];
+const HUD_PAGE: i32 = 4;
+const HUD_ONLINE: &str = "TXT_AVA_HUD_OFFLINE";
+
+fn listed(fe: &FrontEnd, k: usize) -> bool {
+    fe.shown("settings", ENTRIES[k]) && (k + 1 != HUD_PAGE as usize || fe.settings.from_pause)
+}
+
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization, dp: &str) -> Option<Value> {
     match dp {
         "dp_settings_menu" => {
             let mut out = Vec::new();
-            for (k, key) in ["TXT_GAMEPLAY_SETTINGS", "TXT_AUDIO_SETTINGS", "TXT_VIDEO_CALIBRATION"].iter().enumerate()
-            {
+            for (k, &key) in LABELS.iter().enumerate() {
+                if !listed(fe, k) {
+                    continue;
+                }
+                let hud = k + 1 == HUD_PAGE as usize;
+                let enabled = !hud || crate::game::fe::ava::hud_layout::offered(fe);
                 let o = Value::Object(cx.new_object());
-                let text = loc.text(key);
+                let text = loc.text(if enabled { key } else { HUD_ONLINE });
                 let _ = cx.set_member(&o, "strItem", Value::str(&text));
-                let _ = cx.set_member(&o, "bEnabled", Value::Bool(true));
+                let _ = cx.set_member(&o, "bEnabled", Value::Bool(enabled));
                 let _ = cx.set_member(&o, "bFocusable", Value::Bool(true));
                 let _ = cx.set_member(&o, "eventAdvance", Value::str("A_GameAdvanceScreen"));
                 let _ = cx.set_member(&o, "eventAdvanceParam", Value::Number(k as f64 + 1.0));
@@ -348,7 +381,18 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localizat
             }
             Some(Value::Object(cx.new_array(out)))
         }
-        "dp_settings_menu_index" => Some(Value::Number(0.0)),
+        "dp_settings_menu_index" => {
+            let index = match fe.menu_focus {
+                MenuFocus::FirstItem => 0,
+                // PORT(choice): the option "Menus: the last item picked" focuses the page last opened from the menu
+                // (its items 0 … 3 are the pages 1 … 4); the game's publisher 0x825C3580 always publishes 0.
+                MenuFocus::LastItem => fe.settings.last_category.map_or(0, |c| c - 1),
+            };
+            let shown = |k: &usize| listed(fe, *k);
+            let before = (0..usize::try_from(index).unwrap_or(0)).filter(shown).count();
+            let index = before.min((0..ENTRIES.len()).filter(shown).count().saturating_sub(1)) as i32;
+            Some(Value::Number(f64::from(index)))
+        }
         "dp_settings_init" => {
             let o = Value::Object(cx.new_object());
             let done = loc.text("TXT_SETTINGS_SAVE");

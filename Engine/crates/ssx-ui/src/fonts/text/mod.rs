@@ -4,16 +4,32 @@ use ssx_formats::gfx::shape::ShapeRecord;
 use ssx_formats::gfx::text::{EditText, Font};
 
 use crate::geom::RectF;
-use crate::library::{Library, MovieId};
+use crate::library::{BitmapDef, Library, MovieId};
 
+mod breaks;
 mod complex;
+mod ctype;
+mod drawn;
+mod format;
 mod html;
 pub mod isolate;
+mod links;
+mod style;
+mod underline;
+
+pub(crate) use format::round;
 
 pub use complex::MAX_PARAGRAPH_CHARS;
 pub use complex::itemize::MAX_CLUSTER_CHARS;
 pub use complex::shape::MAX_SHAPED_CHARS;
-pub use html::{decode_entities, parse_html};
+pub use drawn::Drawn;
+pub use html::{Html, HtmlOptions, MAX_TAB_STOPS, MAX_TEXT_IMAGES, decode_entities, parse_html, read_html};
+pub use links::{format_range, formats_in, link_ranges, set_formats};
+pub use style::{
+    Display, Kind as StyleKind, MAX_CSS_UNITS, MAX_FACE_BYTES, MAX_NAME_BYTES, MAX_STYLES, Style, StyleSheet,
+    StyleValue, Transformed, c_strtod, css_name, css_units, utf8_units,
+};
+pub use underline::{Underline, UnderlineMesh};
 
 pub fn script_name(c: char) -> &'static str {
     complex::itemize::script_code(complex::itemize::script_of(c))
@@ -26,8 +42,9 @@ pub fn needs_complex_layout(text: &str) -> bool {
 
 pub const GUTTER: f32 = 40.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
+    #[default]
     Left,
     Right,
     Center,
@@ -43,16 +60,6 @@ impl Align {
             _ => Align::Left,
         }
     }
-
-    fn from_html(s: &str) -> Option<Align> {
-        Some(match s.to_ascii_lowercase().as_str() {
-            "left" => Align::Left,
-            "right" => Align::Right,
-            "center" => Align::Center,
-            "justify" => Align::Justify,
-            _ => return None,
-        })
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,15 +72,86 @@ pub struct CharFormat {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    pub url: Option<Arc<str>>,
+    pub image: Option<ImageRef>,
+}
+
+impl CharFormat {
+    pub fn links(&self) -> bool {
+        self.url.as_deref().is_some_and(|u| !u.is_empty())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImageAlign {
+    #[default]
+    Baseline,
+    Right,
+    Left,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ImageDesc {
+    pub src: String,
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+    pub vspace: i32,
+    pub hspace: i32,
+    pub align: ImageAlign,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImageRef(pub Arc<ImageDesc>);
+
+impl PartialEq for ImageRef {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageFit {
+    pub bitmap: BitmapDef,
+    pub width: f32,
+    pub height: f32,
+    pub fx: f32,
+    pub fy: f32,
+    pub base_line_y: f32,
+}
+
+impl ImageFit {
+    pub fn new(bitmap: BitmapDef, desc: &ImageDesc) -> Option<ImageFit> {
+        let (w, h) = (bitmap.size[0], bitmap.size[1]);
+        // PORT(choice): an image of no pixels is not drawn and keeps the descriptor's own size (unresolved); the
+        // console divides by its zero size (an infinite scale). No image of the disc or of a test movie is empty.
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let width = if desc.width == 0 { w.wrapping_mul(20) } else { desc.width };
+        let height = if desc.height == 0 { h.wrapping_mul(20) } else { desc.height };
+        let fx = width as f32 / w as f32;
+        let fy = (f64::from(height) / f64::from(h)) as f32;
+        let base_line_y =
+            (f64::from((f64::from(h) * 20.0 + f64::from(desc.vspace)) as f32) * f64::from(0.05f32)) as f32;
+        Some(ImageFit { bitmap, width: width as f32, height: height as f32, fx, fy, base_line_y })
+    }
+
+    pub fn ty(&self) -> f32 {
+        -self.base_line_y * self.fy
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParaFormat {
     pub align: Align,
+    pub block_indent: Option<f32>,
     pub left_margin: f32,
     pub right_margin: f32,
     pub indent: f32,
-    pub leading: f32,
+    pub leading: Option<f32>,
+    pub bullet: Option<bool>,
+    pub tab_stops: Option<Arc<[u32]>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +164,11 @@ pub struct Run {
 pub struct Paragraph {
     pub format: ParaFormat,
     pub runs: Vec<Run>,
+    pub end: CharFormat,
+}
+
+fn whole_px(twips: f32) -> f32 {
+    f32::from((twips * 0.05) as i16) * 20.0
 }
 
 pub fn default_formats(e: &EditText) -> (CharFormat, ParaFormat) {
@@ -99,13 +182,18 @@ pub fn default_formats(e: &EditText) -> (CharFormat, ParaFormat) {
         bold: false,
         italic: false,
         underline: false,
+        url: None,
+        image: None,
     };
     let para = ParaFormat {
         align: Align::from_swf(e.layout.map_or(0, |l| l.align)),
-        left_margin: e.layout.map_or(0.0, |l| f32::from(l.left_margin)),
-        right_margin: e.layout.map_or(0.0, |l| f32::from(l.right_margin)),
-        indent: e.layout.map_or(0.0, |l| f32::from(l.indent)),
-        leading: e.layout.map_or(0.0, |l| f32::from(l.leading)),
+        block_indent: None,
+        left_margin: e.layout.map_or(0.0, |l| whole_px(f32::from(l.left_margin))),
+        right_margin: e.layout.map_or(0.0, |l| whole_px(f32::from(l.right_margin))),
+        indent: e.layout.map_or(0.0, |l| whole_px(f32::from(l.indent))),
+        leading: e.layout.map(|l| whole_px(f32::from(l.leading))),
+        bullet: None,
+        tab_stops: None,
     };
     (ch, para)
 }
@@ -113,32 +201,12 @@ pub fn default_formats(e: &EditText) -> (CharFormat, ParaFormat) {
 pub fn plain(text: &str, ch: &CharFormat, para: &ParaFormat) -> Vec<Paragraph> {
     text.replace("\r\n", "\n")
         .split(['\r', '\n'])
-        .map(|line| Paragraph { format: *para, runs: vec![Run { text: line.to_string(), format: ch.clone() }] })
+        .map(|line| Paragraph {
+            format: para.clone(),
+            runs: vec![Run { text: line.to_string(), format: ch.clone() }],
+            end: ch.clone(),
+        })
         .collect()
-}
-
-#[derive(Clone, Debug)]
-pub struct PlacedGlyph {
-    pub font: Arc<Font>,
-    pub index: usize,
-    pub x: f32,
-    pub y: f32,
-    pub scale: f32,
-    pub color: [f32; 4],
-    pub line: u32,
-    pub ink_right: f32,
-    pub advance: f32,
-    pub char_index: u32,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct TextLayout {
-    pub glyphs: Vec<PlacedGlyph>,
-    pub text_width: f32,
-    pub text_height: f32,
-    pub lines: usize,
-    pub line_boxes: Vec<(f32, f32)>,
-    pub pending: bool,
 }
 
 pub fn glyph_ink_right(font: &Font, index: usize) -> f32 {
@@ -175,9 +243,167 @@ pub fn em_units(font: &Font) -> f32 {
     if font.version == 3 { 20480.0 } else { 1024.0 }
 }
 
-fn kerning_pair(table: &[(u16, u16, i16)], a: u16, b: u16) -> Option<&(u16, u16, i16)> {
-    let at = table.partition_point(|k| (k.0, k.1) < (a, b));
-    table.get(at).filter(|k| (k.0, k.1) == (a, b))
+#[derive(Clone, Debug)]
+pub struct PlacedGlyph {
+    pub font: Arc<Font>,
+    pub index: usize,
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub px: f32,
+    pub color: [f32; 4],
+    pub line: u32,
+    pub ink_right: f32,
+    pub advance: f32,
+    pub char_index: u32,
+    pub entry: u32,
+    pub dx: f32,
+    pub dy: f32,
+    pub missing: bool,
+    pub faux_bold: bool,
+    pub faux_italic: bool,
+    pub image: Option<ImageFit>,
+}
+
+impl PlacedGlyph {
+    fn new(font: Arc<Font>, index: Option<usize>, px: f32, color: [f32; 4], at: (u32, u32, u32), advance: i32) -> Self {
+        let (line, entry, char_index) = at;
+        let scale = px * 20.0 / em_units(&font);
+        let ink_right = match index {
+            Some(g) => glyph_ink_right(&font, g) * scale,
+            None => missing_box(px * 20.0)[2],
+        };
+        PlacedGlyph {
+            font,
+            index: index.unwrap_or(usize::MAX),
+            x: 0.0,
+            y: 0.0,
+            scale,
+            px,
+            color,
+            line,
+            ink_right,
+            advance: advance as f32,
+            char_index,
+            entry,
+            dx: 0.0,
+            dy: 0.0,
+            missing: index.is_none(),
+            faux_bold: false,
+            faux_italic: false,
+            image: None,
+        }
+    }
+}
+
+pub fn missing_box(h: f32) -> [f32; 4] {
+    let (half, quarter) = (h * 0.5, h * 0.25);
+    let eighth = half * 0.25;
+    [quarter * 0.5, -half - eighth, quarter * 1.5, -eighth]
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Row {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub baseline: i32,
+    pub leading: i32,
+    pub align: Align,
+    pub advances: Vec<i32>,
+    pub marks: Vec<Mark>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub char_index: u32,
+    pub chars: u8,
+    pub invisible: bool,
+    pub newline: bool,
+    pub underline: bool,
+    pub no_glyph: bool,
+    pub color: [f32; 4],
+    pub ink_right: f32,
+    pub url: Option<Arc<str>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextLayout {
+    pub glyphs: Vec<PlacedGlyph>,
+    pub text_width: f32,
+    pub text_height: f32,
+    pub lines: usize,
+    pub rows: Vec<Row>,
+    pub line_boxes: Vec<(f32, f32)>,
+    pub text_rect: RectF,
+    pub fits: bool,
+    pub pending: bool,
+}
+
+pub fn place(l: &mut TextLayout) {
+    let (x0, y0) = (l.text_rect.x0, l.text_rect.y0);
+    let mut pens: Vec<Vec<i64>> = Vec::with_capacity(l.rows.len());
+    for r in &l.rows {
+        let mut pen = Vec::with_capacity(r.advances.len());
+        let mut x = 0i64;
+        for &a in &r.advances {
+            pen.push(x);
+            x += i64::from(a);
+        }
+        pens.push(pen);
+    }
+    for g in &mut l.glyphs {
+        let line = g.line as usize;
+        let Some(r) = l.rows.get(line) else { continue };
+        if let Some(&p) = pens.get(line).and_then(|p| p.get(g.entry as usize)) {
+            g.dx = p as f32;
+        }
+        g.x = x0 + r.x as f32 + g.dx;
+        g.y = y0 + r.y as f32 + r.baseline as f32 - g.dy;
+    }
+    l.lines = l.rows.len();
+    l.line_boxes = l.rows.iter().map(|r| (r.y as f32, r.height as f32)).collect();
+}
+
+pub fn last_visible_line(rows: &[Row], height: f32) -> usize {
+    let limit = height + 20.0;
+    let fits = |i: usize, r: &Row| {
+        let edge = if i == 0 { r.y } else { r.y.saturating_add(r.height) };
+        f64::from(edge) as f32 <= limit
+    };
+    rows.iter().enumerate().take_while(|&(i, r)| fits(i, r)).last().map_or(0, |(i, _)| i)
+}
+
+pub fn min_line_height(l: &TextLayout) -> i32 {
+    l.rows.iter().map(|r| r.height).min().unwrap_or(0)
+}
+
+pub fn scale_lines(l: &mut TextLayout, k: f64) {
+    let s = |v: i32| (f64::from(v) * k) as i32;
+    for r in &mut l.rows {
+        (r.leading, r.width, r.height, r.x, r.y) = (s(r.leading), s(r.width), s(r.height), s(r.x), s(r.y));
+        r.baseline = i32::from((f64::from(r.baseline as u16) * k) as i64 as u16);
+        for a in &mut r.advances {
+            *a = format::entry_advance(i64::from(s(*a)));
+        }
+        for m in &mut r.marks {
+            m.ink_right = (f64::from(m.ink_right) * k) as f32;
+        }
+    }
+    for g in &mut l.glyphs {
+        let px = format::stored_px((f64::from(g.px) * k) as f32);
+        let ratio = if g.px != 0.0 { px / g.px } else { 0.0 };
+        g.px = px;
+        if g.entry != u32::MAX {
+            g.advance = (f64::from(g.advance) * k) as i32 as f32;
+        } else {
+            // PORT(choice): a line of the port's shaped layout (`complex`) scales its pen offsets with the glyphs;
+            // the console's line buffer has only the formatter's entries.
+            (g.dx, g.dy, g.advance) = (g.dx * k as f32, g.dy * k as f32, g.advance * k as f32);
+        }
+        (g.scale, g.ink_right) = (g.scale * ratio, g.ink_right * ratio);
+    }
 }
 
 pub fn glyph_index(font: &Font, ch: char) -> Option<usize> {
@@ -189,196 +415,112 @@ pub fn glyph_index(font: &Font, ch: char) -> Option<usize> {
     font.codes.binary_search(&code).ok().or_else(|| font.codes.iter().position(|&c| c == code))
 }
 
-struct Item {
-    font: Arc<Font>,
-    glyph: Option<usize>,
-    advance: f32,
-    scale: f32,
-    color: [f32; 4],
-    ascent: f32,
-    descent: f32,
-    space: bool,
-    char_index: u32,
+fn kerning_pair(table: &[(u16, u16, i16)], a: u16, b: u16) -> Option<&(u16, u16, i16)> {
+    let at = table.partition_point(|k| (k.0, k.1) < (a, b));
+    table.get(at).filter(|k| (k.0, k.1) == (a, b))
 }
 
-fn metrics(font: &Font, size: f32) -> (f32, f32) {
-    let k = size / em_units(font);
-    // TODO(guess): a font without a layout record gets 0.8 / 0.2 EM (every font the disc's text uses has one); settle: Scaleform's metrics fallback.
-    font.layout.as_ref().map_or((size * 0.8, size * 0.2), |l| (f32::from(l.ascent) * k, f32::from(l.descent) * k))
+pub(crate) fn metrics(font: &Font, size: f32) -> (f32, f32, f32) {
+    format::line_metrics(font, size * 0.05 * 0.019_531_25)
 }
 
-// TODO(guess): Flash Player's layout rules (line heights, word wrap at spaces, trailing spaces, kerning with `kerning="1"`; no faux bold / italic / underline); settle: Scaleform's text engine (document view / line buffer).
 pub fn layout(
     lib: &Library,
     movie: MovieId,
     font_id: Option<u16>,
     paras: &[Paragraph],
-    default: &CharFormat,
     bounds: RectF,
     word_wrap: bool,
 ) -> TextLayout {
-    let mut out = TextLayout::default();
-    let origin = bounds.y0 + GUTTER;
-    let mut top = origin;
-    let field_w = bounds.width() - 2.0 * GUTTER;
-    let default_metrics = lib
-        .font_for(movie, font_id, default.face.as_deref())
-        .map_or((default.size * 0.8, default.size * 0.2), |f| metrics(&f, default.size));
-    let mut last_leading = 0.0;
+    layout_with(lib, movie, font_id, paras, bounds, word_wrap, &LayoutOptions::default())
+}
+
+pub struct LayoutOptions<'a> {
+    pub font_scale: Option<u16>,
+    pub image: &'a dyn Fn(&ImageDesc) -> Option<ImageFit>,
+}
+
+impl Default for LayoutOptions<'_> {
+    fn default() -> Self {
+        LayoutOptions { font_scale: None, image: &|_| None }
+    }
+}
+
+pub fn layout_with(
+    lib: &Library,
+    movie: MovieId,
+    font_id: Option<u16>,
+    paras: &[Paragraph],
+    bounds: RectF,
+    word_wrap: bool,
+    opts: &LayoutOptions,
+) -> TextLayout {
+    let text_rect =
+        RectF { x0: bounds.x0 + GUTTER, y0: bounds.y0 + GUTTER, x1: bounds.x1 - GUTTER, y1: bounds.y1 - GUTTER };
+    let mut out = TextLayout { text_rect, ..TextLayout::default() };
+    let width = text_rect.x1 - text_rect.x0;
+    let field = format::Field {
+        lib,
+        movie,
+        font_id,
+        width,
+        word_wrap,
+        japanese: lib.japanese_wrap(),
+        font_scale: opts.font_scale,
+        image: opts.image,
+    };
+    let shaped = complex::Field { lib, movie, font_id, word_wrap, width };
+    let mut doc = format::Doc { out: &mut out, y: 0, text_width: 0 };
+    let mut text_height = 0;
     let mut char_base = 0u32;
-    let field = complex::Field { lib, movie, font_id, bounds, word_wrap, origin, field_w, default_metrics };
-    for para in paras {
+    for (pi, para) in paras.iter().enumerate() {
+        let last = pi + 1 == paras.len();
         let runs: Vec<(Option<Arc<Font>>, &str)> = para
             .runs
             .iter()
-            .map(|r| (lib.font_for(movie, font_id, r.format.face.as_deref()), r.text.as_str()))
+            .map(|r| (Some(format::run_font(lib, movie, font_id, r.format.face.as_deref())), r.text.as_str()))
             .collect();
+        let count: usize = para.runs.iter().map(|r| r.text.chars().count()).sum();
         let outside = isolate::outside(runs.iter().flat_map(|(_, t)| t.chars()));
-        if !complex::game_layout_draws(lib, &runs, &outside) {
-            complex::paragraph(&field, para, char_base, &mut top, &mut last_leading, &mut out);
-            for r in &para.runs {
-                char_base = char_base.saturating_add(r.text.chars().count().min(u32::MAX as usize) as u32);
-            }
-            char_base = char_base.saturating_add(1);
-            continue;
+        let top = doc.y;
+        let below = if complex::game_layout_draws(lib, &runs, &outside) {
+            let chars = characters(para, &outside, char_base, last);
+            field.paragraph(&chars, &para.format, &mut doc)
+        } else {
+            complex::paragraph(&shaped, para, char_base, &mut doc)
+        };
+        if count + usize::from(!last) != 0 {
+            text_height = top.wrapping_add(below);
         }
-        let mut items: Vec<Item> = Vec::new();
-        let mut para_metrics = None;
-        let mut outside = outside.into_iter();
-        for run in &para.runs {
-            let run_base = char_base;
-            char_base = char_base.saturating_add(run.text.chars().count().min(u32::MAX as usize) as u32);
-            let run_outside: Vec<bool> = outside.by_ref().take(run.text.chars().count()).collect();
-            let f = &run.format;
-            let Some(font) = lib.font_for(movie, font_id, f.face.as_deref()) else { continue };
-            let scale = f.size / em_units(&font);
-            let (ascent, descent) = metrics(&font, f.size);
-            para_metrics.get_or_insert((ascent, descent));
-            let mut prev: Option<u16> = None;
-            for (i, ch) in run.text.chars().enumerate() {
-                let outside = run_outside.get(i).copied().unwrap_or(false);
-                if isolate::is_mark(ch) {
-                    continue;
-                }
-                let glyph =
-                    glyph_index(&font, ch).or_else(|| if ch == '\u{a0}' { glyph_index(&font, ' ') } else { None });
-                let (item_font, glyph, item_scale) = match glyph {
-                    Some(g) => (font.clone(), Some(g), scale),
-                    None => match outside
-                        .then(|| lib.disc_glyph(ch))
-                        .flatten()
-                        .or_else(|| lib.fallback_fonts().iter().find_map(|fb| glyph_index(fb, ch).map(|g| (fb, g))))
-                    {
-                        Some((fb, g)) => (fb.clone(), Some(g), f.size / em_units(fb)),
-                        None => (font.clone(), None, scale),
-                    },
-                };
-                // TODO(guess): a character no font has is not drawn — GetGlyphShape (the font's vtable 0x820c9320
-                // +0x38, 0x826b5fe0) and GetTextureGlyph (+0x28, 0x826b71c8) return null past their tables, index
-                // 0xFFFF included, so the font gives it no outline; the line buffer's draw loop, which reads the glyph
-                // entries the formatter writes (index 0xFFFF, no invisible flag), was not traced; settle: that loop.
-                let adv = match glyph {
-                    Some(g) => item_font
-                        .layout
-                        .as_ref()
-                        .and_then(|l| l.advances.get(g))
-                        .map_or(0.0, |&a| f32::from(a) * item_scale),
-                    None if ch == '\t' => 0.0,
-                    None => f.size * MISSING_GLYPH_EM,
-                };
-                let code = u32::from(ch).min(0xFFFF) as u16;
-                if f.kerning
-                    && let (Some(p), Some(l), Some(last)) = (prev, font.layout.as_ref(), items.last_mut())
-                    && let Some(k) = kerning_pair(&l.kerning, p, code)
-                {
-                    last.advance += f32::from(k.2) * scale;
-                }
-                prev = Some(code);
-                let space = ch == ' ' || ch == '\u{a0}' || ch == '\t';
-                items.push(Item {
-                    font: item_font,
-                    glyph,
-                    advance: adv + f.letter_spacing,
-                    scale: item_scale,
-                    color: f.color,
-                    ascent,
-                    descent,
-                    space,
-                    char_index: run_base.saturating_add(i.min(u32::MAX as usize) as u32),
-                });
-            }
-        }
-        let pf = &para.format;
-        let mut start = 0;
-        let mut first = true;
-        loop {
-            let indent = if first { pf.indent } else { 0.0 };
-            let avail = field_w - pf.left_margin - pf.right_margin - indent;
-            let (mut x, mut end, mut brk) = (0.0f32, start, None);
-            while end < items.len() {
-                let it = &items[end];
-                if word_wrap && end > start && !it.space && x + it.advance > avail {
-                    if let Some(b) = brk {
-                        end = b;
-                    }
-                    break;
-                }
-                x += it.advance;
-                end += 1;
-                if it.space {
-                    brk = Some(end);
-                }
-            }
-            let line = &items[start..end];
-            let trimmed = line.iter().rposition(|i| !i.space).map_or(0, |p| p + 1);
-            let width: f32 = line[..trimmed].iter().map(|i| i.advance).sum();
-            let (ascent, descent) = if line.is_empty() {
-                para_metrics.unwrap_or(default_metrics)
-            } else {
-                line.iter().fold((0.0f32, 0.0f32), |m, i| (m.0.max(i.ascent), m.1.max(i.descent)))
-            };
-            let left = bounds.x0 + GUTTER + pf.left_margin + indent;
-            let right = bounds.x1 - GUTTER - pf.right_margin;
-            let x0 = match pf.align {
-                Align::Right => right - width,
-                Align::Center => left + (right - left - width) / 2.0,
-                Align::Left | Align::Justify => left,
-            };
-            let baseline = top + ascent;
-            let mut pen = x0;
-            for it in line {
-                if let Some(g) = it.glyph.filter(|_| !it.space) {
-                    out.glyphs.push(PlacedGlyph {
-                        font: it.font.clone(),
-                        index: g,
-                        x: pen,
-                        y: baseline,
-                        scale: it.scale,
-                        color: it.color,
-                        line: out.lines as u32,
-                        ink_right: glyph_ink_right(&it.font, g) * it.scale,
-                        advance: it.advance,
-                        char_index: it.char_index,
-                    });
-                }
-                pen += it.advance;
-            }
-            out.text_width = out.text_width.max(width);
-            out.line_boxes.push((top - origin, ascent + descent));
-            out.lines += 1;
-            top = baseline + descent + pf.leading;
-            last_leading = pf.leading;
-            first = false;
-            start = end;
-            if start >= items.len() {
-                break;
-            }
-        }
-        char_base = char_base.saturating_add(1);
+        char_base = char_base.saturating_add(u32::try_from(count).unwrap_or(u32::MAX)).saturating_add(1);
     }
-    out.text_height = (top - last_leading - origin).max(0.0);
+    let text_width = doc.text_width;
+    (out.text_width, out.text_height) = (text_width as f32, text_height as f32);
+    place(&mut out);
     out
 }
 
+fn characters<'p>(para: &'p Paragraph, outside: &[bool], char_base: u32, last: bool) -> Vec<format::Ch<'p>> {
+    let mut chars = Vec::new();
+    let mut at = char_base;
+    let mut flags = outside.iter().copied();
+    for run in &para.runs {
+        for c in run.text.chars() {
+            let (index, outside) = (at, flags.next().unwrap_or(false));
+            at = at.saturating_add(1);
+            if isolate::is_mark(c) {
+                continue;
+            }
+            let mut units = [0u16; 2];
+            for &code in c.encode_utf16(&mut units).iter() {
+                chars.push(format::Ch { code, format: &run.format, char_index: index, outside });
+            }
+        }
+    }
+    let code = if last { 0 } else { 0x0D };
+    chars.push(format::Ch { code, format: &para.end, char_index: at, outside: false });
+    chars
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

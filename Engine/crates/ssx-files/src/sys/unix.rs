@@ -43,6 +43,12 @@ pub fn open_regular(path: &Path) -> io::Result<Option<File>> {
     Ok(file.metadata()?.is_file().then_some(file))
 }
 
+pub fn set_modified_regular(path: &Path, time: std::time::SystemTime) -> io::Result<bool> {
+    let Some(file) = open_regular(path)? else { return Ok(false) };
+    file.set_modified(time)?;
+    Ok(true)
+}
+
 pub fn id_of(path: &Path) -> io::Result<Option<FileId>> {
     match std::fs::symlink_metadata(path) {
         Ok(m) => Ok(m.is_file().then(|| id_of_metadata(&m))),
@@ -114,10 +120,56 @@ fn native_noreplace(_from: &Path, _to: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+#[cfg(feature = "cap-std")]
+pub fn rename_noreplace_in(
+    dir: &impl std::os::fd::AsFd,
+    from: &std::ffi::OsStr,
+    to: &std::ffi::OsStr,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let c = |n: &std::ffi::OsStr| {
+        std::ffi::CString::new(n.as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL in a name"))
+    };
+    let (f, t, fd) = (c(from)?, c(to)?, dir.as_fd().as_raw_fd());
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let r = unsafe { libc::renameat2(fd, f.as_ptr(), fd, t.as_ptr(), libc::RENAME_NOREPLACE as _) };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) {
+            return Err(e);
+        }
+    }
+    if unsafe { libc::linkat(fd, f.as_ptr(), fd, t.as_ptr(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { libc::unlinkat(fd, f.as_ptr(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub fn sync_folder(dir: &Path) -> io::Result<()> {
     OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(dir)?.sync_all()
 }
 
 pub fn sync_file(path: &Path) -> io::Result<()> {
     OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?.sync_all()
+}
+
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    let stat = unsafe {
+        if libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        stat.assume_init()
+    };
+    #[expect(clippy::useless_conversion, reason = "they are u64 here and u32 elsewhere")]
+    Ok(u64::from(stat.f_bavail).saturating_mul(u64::from(stat.f_frsize)))
 }

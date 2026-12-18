@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::super::GameUi;
-use super::super::input::{Button, Input, SCRIPT_DEVICE};
+use super::super::input::{Button, SCRIPT_DEVICE};
 use super::super::ride::{RideDriver, RideOptions};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Press(Button),
+    Hold(Button, bool),
     SkipMovie,
     Shot(String),
     Nav(String),
@@ -22,8 +23,40 @@ pub enum Step {
     PointerMove(f32, f32),
     WindowMove(f32, f32),
     Click(crate::game::pointer::MouseButton),
+    PointerHold(crate::game::pointer::MouseButton, bool),
     Wheel(i32),
     Display(crate::game::display_class::DisplayClass),
+    Input { id: String, down: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadAxis {
+    LeftX,
+    LeftY,
+    RightX,
+    RightY,
+}
+
+pub fn axis_input(id: &str) -> Option<Result<(PadAxis, f32)>> {
+    let (name, value) = id.split_once('/').map_or((id, None), |(n, v)| (n, Some(v)));
+    let axis = match name {
+        "pad:lx" => PadAxis::LeftX,
+        "pad:ly" => PadAxis::LeftY,
+        "pad:rx" => PadAxis::RightX,
+        "pad:ry" => PadAxis::RightY,
+        _ => return None,
+    };
+    let Some(v) = value else { return Some(Ok((axis, 0.0))) };
+    let v = match v.parse::<f32>() {
+        Ok(v) if v.is_finite() && (-1.0..=1.0).contains(&v) => v,
+        Ok(_) => return Some(Err(anyhow::anyhow!("{name}'s value {v:?} is not a finite number in -1…1"))),
+        Err(_) => return Some(Err(anyhow::anyhow!("{name}'s value {v:?} is no number"))),
+    };
+    Some(Ok((axis, v)))
+}
+
+fn input_id(s: &str) -> bool {
+    (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_:".contains(&b))
 }
 
 const MAX_POINTER_COORD: f32 = 16_384.0;
@@ -37,10 +70,33 @@ fn pointer_point(x: &str, y: &str) -> Result<(f32, f32)> {
     Ok((p(x)?, p(y)?))
 }
 
+fn script_button(w: &str) -> Option<Button> {
+    Some(match w {
+        "start" => Button::Start,
+        "a" => Button::DigitalOne,
+        "b" => Button::DigitalTwo,
+        "x" => Button::DigitalFour,
+        "y" => Button::DigitalThree,
+        "up" => Button::DpadUp,
+        "down" => Button::DpadDown,
+        "left" => Button::DpadLeft,
+        "right" => Button::DpadRight,
+        "lb" => Button::LeftBumper,
+        "rb" => Button::RightBumper,
+        "lt" => Button::LeftTrigger,
+        "rt" => Button::RightTrigger,
+        "back" => Button::Select,
+        "rs" => Button::Ras,
+        _ => return None,
+    })
+}
+
 pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
     let mut out = Vec::new();
     let mut pieces = s.split(',').map(str::trim).filter(|x| !x.is_empty());
+    let mut n = 0usize;
     while let Some(item) = pieces.next() {
+        n += 1;
         let (t, what) = item.split_once(':').with_context(|| format!("script item {item:?}: <seconds>:<step>"))?;
         if let Some(x) = what.strip_prefix("move:").or_else(|| what.strip_prefix("wmove:")) {
             let t: f64 = t.parse().with_context(|| format!("script time {t:?}"))?;
@@ -50,66 +106,94 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
             continue;
         }
         let t: f64 = t.parse().with_context(|| format!("script time {t:?}"))?;
-        let step = match what {
-            "start" => Step::Press(Button::Start),
-            "a" => Step::Press(Button::DigitalOne),
-            "b" => Step::Press(Button::DigitalTwo),
-            "x" => Step::Press(Button::DigitalFour),
-            "y" => Step::Press(Button::DigitalThree),
-            "up" => Step::Press(Button::DpadUp),
-            "down" => Step::Press(Button::DpadDown),
-            "left" => Step::Press(Button::DpadLeft),
-            "right" => Step::Press(Button::DpadRight),
-            "lb" => Step::Press(Button::LeftBumper),
-            "rb" => Step::Press(Button::RightBumper),
-            "lt" => Step::Press(Button::LeftTrigger),
-            "rt" => Step::Press(Button::RightTrigger),
-            "back" => Step::Press(Button::Select),
-            "rs" => Step::Press(Button::Ras),
-            "skip" => Step::SkipMovie,
-            "pad_off" => Step::Pad(false),
-            "pad_on" => Step::Pad(true),
-            "focus_off" => Step::Focus(false),
-            "focus_on" => Step::Focus(true),
-            "chat" => Step::Chat(false),
-            "quickchat" => Step::Chat(true),
-            "click" => Step::Click(crate::game::pointer::MouseButton::Left),
-            "rclick" => Step::Click(crate::game::pointer::MouseButton::Right),
-            w if w.starts_with("wheel:") => {
-                let n: i32 = w[6..].parse().with_context(|| format!("script step {w:?}: wheel:<notches>"))?;
-                anyhow::ensure!((-64..=64).contains(&n), "script step {w:?}: at most 64 notches");
-                Step::Wheel(n)
+        let step = if let Some(b) = script_button(what) {
+            Step::Press(b)
+        } else {
+            match what {
+                w if w.starts_with("hold=") || w.starts_with("lift=") => {
+                    let b = script_button(&w[5..]).with_context(|| format!("script step {w:?}: hold=<button>"))?;
+                    Step::Hold(b, w.starts_with("hold="))
+                }
+                "skip" => Step::SkipMovie,
+                "pad_off" => Step::Pad(false),
+                "pad_on" => Step::Pad(true),
+                "focus_off" => Step::Focus(false),
+                "focus_on" => Step::Focus(true),
+                "chat" => Step::Chat(false),
+                "quickchat" => Step::Chat(true),
+                "click" => Step::Click(crate::game::pointer::MouseButton::Left),
+                "rclick" => Step::Click(crate::game::pointer::MouseButton::Right),
+                w if w.starts_with("mhold=") || w.starts_with("mlift=") => {
+                    use crate::game::pointer::MouseButton as M;
+                    let b = match &w[6..] {
+                        "left" => M::Left,
+                        "right" => M::Right,
+                        "middle" => M::Middle,
+                        _ => anyhow::bail!("script step {w:?}: mhold=<left|right|middle> or mlift=<…>"),
+                    };
+                    Step::PointerHold(b, w.starts_with("mhold="))
+                }
+                w if w.starts_with("wheel:") => {
+                    let n: i32 = w[6..].parse().with_context(|| format!("script step {w:?}: wheel:<notches>"))?;
+                    anyhow::ensure!((-64..=64).contains(&n), "script step {w:?}: at most 64 notches");
+                    Step::Wheel(n)
+                }
+                w if w.starts_with("shot=") => Step::Shot(w[5..].to_string()),
+                w if w.starts_with("nav=") => Step::Nav(w[4..].to_string()),
+                w if w.starts_with("popup=") => Step::TutorialPopup(w[6..].to_string()),
+                w if w.starts_with("text=") => Step::Text(w[5..].to_string()),
+                w if w.starts_with("key=") => {
+                    use super::ava::keyboard::TextInput as T;
+                    Step::TextKey(match &w[4..] {
+                        "backspace" => T::Backspace,
+                        "delete" => T::Delete,
+                        "left" => T::Left,
+                        "right" => T::Right,
+                        "home" => T::Home,
+                        "end" => T::End,
+                        "enter" => T::Enter,
+                        "escape" => T::Escape,
+                        k => anyhow::bail!(
+                            "script step key={k}: backspace, delete, left, right, home, end, enter, escape"
+                        ),
+                    })
+                }
+                w if w.starts_with("down=") || w.starts_with("up=") => {
+                    let (down, id) = match w.split_once('=') {
+                        Some(("down", id)) => (true, id),
+                        Some((_, id)) => (false, id),
+                        None => anyhow::bail!("script step {w:?}"),
+                    };
+                    match axis_input(id) {
+                        Some(a) => {
+                            let at = || format!("script item {n} ({item:?})");
+                            a.with_context(at)?;
+                            anyhow::ensure!(
+                                down == id.contains('/'),
+                                "{}: a stick's down= takes its value (pad:lx/0.5), its up= the axis alone (pad:lx)",
+                                at()
+                            );
+                        }
+                        None => anyhow::ensure!(
+                            input_id(id),
+                            "script step {w:?}: a key id of the game's key table (num_7, pad:ls, …)"
+                        ),
+                    }
+                    Step::Input { id: id.to_string(), down }
+                }
+                w if w.starts_with("display=") => Step::Display(crate::game::display_class::DisplayClass {
+                    widescreen: match &w[8..] {
+                        "wide" => true,
+                        "4x3" => false,
+                        d => anyhow::bail!("script step display={d}: 4x3 or wide"),
+                    },
+                }),
+                w if w.starts_with("stick=") => {
+                    let (x, y) = w[6..].split_once('/').with_context(|| format!("script step {w:?}: stick=<x>/<y>"))?;
+                    Step::Stick(x.parse()?, y.parse()?)
+                }
+                w => anyhow::bail!("script step {w:?}"),
             }
-            w if w.starts_with("shot=") => Step::Shot(w[5..].to_string()),
-            w if w.starts_with("nav=") => Step::Nav(w[4..].to_string()),
-            w if w.starts_with("popup=") => Step::TutorialPopup(w[6..].to_string()),
-            w if w.starts_with("text=") => Step::Text(w[5..].to_string()),
-            w if w.starts_with("key=") => {
-                use super::ava::keyboard::TextInput as T;
-                Step::TextKey(match &w[4..] {
-                    "backspace" => T::Backspace,
-                    "delete" => T::Delete,
-                    "left" => T::Left,
-                    "right" => T::Right,
-                    "home" => T::Home,
-                    "end" => T::End,
-                    "enter" => T::Enter,
-                    "escape" => T::Escape,
-                    k => anyhow::bail!("script step key={k}: backspace, delete, left, right, home, end, enter, escape"),
-                })
-            }
-            w if w.starts_with("display=") => Step::Display(crate::game::display_class::DisplayClass {
-                widescreen: match &w[8..] {
-                    "wide" => true,
-                    "4x3" => false,
-                    d => anyhow::bail!("script step display={d}: 4x3 or wide"),
-                },
-            }),
-            w if w.starts_with("stick=") => {
-                let (x, y) = w[6..].split_once('/').with_context(|| format!("script step {w:?}: stick=<x>/<y>"))?;
-                Step::Stick(x.parse()?, y.parse()?)
-            }
-            w => anyhow::bail!("script step {w:?}"),
         };
         out.push((t, step));
     }
@@ -167,10 +251,10 @@ pub struct Host {
     movie_left: Option<(String, f64, f64)>,
     movie_played: f64,
     pub viewer_movie_frame: Option<i32>,
-    release: Vec<(Button, u8)>,
     pointer_release: Vec<crate::game::pointer::MouseButton>,
     pub window_moves: Vec<(f32, f32)>,
     pub displays: Vec<crate::game::display_class::DisplayClass>,
+    pub inputs: Vec<(String, bool)>,
     pub script_pointer: bool,
     pub script_pad: bool,
     pub paused: bool,
@@ -178,6 +262,7 @@ pub struct Host {
     pub ride_win: Option<f32>,
     ride_rows: Vec<u32>,
     pub exit_asked: bool,
+    stat_names: Option<std::sync::Arc<std::collections::BTreeMap<u32, String>>>,
 }
 
 pub fn ghost_values(big_root: &Path, drop: u32) -> Vec<u32> {
@@ -252,10 +337,10 @@ impl Host {
             movie_left: None,
             movie_played: 0.0,
             viewer_movie_frame: None,
-            release: Vec::new(),
             pointer_release: Vec::new(),
             window_moves: Vec::new(),
             displays: Vec::new(),
+            inputs: Vec::new(),
             script_pointer: false,
             script_pad: false,
             paused: false,
@@ -263,6 +348,43 @@ impl Host {
             ride_win: None,
             ride_rows: Vec::new(),
             exit_asked: false,
+            stat_names: None,
+        }
+    }
+
+    fn begin_stats(&mut self, ui: &mut GameUi, d: &mut RideDriver) {
+        let Some(fe) = ui.fe.as_mut() else { return };
+        if self.stat_names.is_none() {
+            match ssx_assets::career::save::SaveSchema::load(&self.big_root, &fe.career) {
+                Ok(schema) => {
+                    self.stat_names = Some(std::sync::Arc::new(ssx_assets::career::save::modelled_stats(&schema)))
+                }
+                Err(e) => self.log.push(format!("[{:7.2}] host: the save's schema: {e:#}", self.time)),
+            }
+        }
+        let names = self.stat_names.clone().unwrap_or_default();
+        fe.ride_stats = Some(crate::game::stats::StatsLink::begin(&mut d.session.stats, &mut fe.profile, names));
+    }
+
+    fn end_stats(&mut self, ui: &mut GameUi, d: Option<RideDriver>) {
+        if let Some(d) = d {
+            let badges = crate::game::stats::level_take(ui, &d.session.stats);
+            self.note_badges(&badges);
+        }
+        if let Some(fe) = ui.fe.as_mut() {
+            crate::game::stats::level_end(fe);
+        }
+    }
+
+    fn exchange_stats(&mut self, ui: &mut GameUi) {
+        let Some(d) = self.ride.as_mut() else { return };
+        let badges = crate::game::stats::level_exchange(ui, &mut d.session.stats);
+        self.note_badges(&badges);
+    }
+
+    fn note_badges(&mut self, badges: &[ssx_assets::career::profile::BadgeText]) {
+        for b in badges {
+            self.note(format!("badge {} awarded ({})", b.name, b.title));
         }
     }
 
@@ -282,9 +404,6 @@ impl Host {
     pub fn frame(&mut self, ui: &mut GameUi, dt: f64) -> Vec<String> {
         self.time += dt;
         let mut shots = Vec::new();
-        for (b, device) in std::mem::take(&mut self.release) {
-            ui.input.push_from(Input::Button { button: b, down: false }, device);
-        }
         for b in std::mem::take(&mut self.pointer_release) {
             ui.pointer_button(b, false);
         }
@@ -309,7 +428,11 @@ impl Host {
                 }
                 Step::Stick(x, y) => {
                     self.note(format!("stick ({x}, {y})"));
-                    ui.fe_call(|fe, _| super::globe::stick(fe, x, y));
+                    ui.script_stick(x, y);
+                }
+                Step::Hold(b, down) => {
+                    self.note(format!("{} {b:?}", if down { "hold" } else { "lift" }));
+                    ui.script_hold(b, down);
                 }
                 Step::TutorialPopup(text) => {
                     self.note(format!("DO_TutorialPopup({text}) (script)"));
@@ -346,6 +469,11 @@ impl Host {
                     self.pointer_release.push(b);
                     self.script_pointer = true;
                 }
+                Step::PointerHold(b, down) => {
+                    self.note(format!("pointer {b:?} {} (script)", if down { "held" } else { "let go" }));
+                    ui.pointer_button(b, down);
+                    self.script_pointer = true;
+                }
                 Step::Wheel(n) => {
                     self.note(format!("pointer wheel {n} (script)"));
                     ui.pointer_wheel(n);
@@ -355,9 +483,17 @@ impl Host {
                     self.note(format!("display {} (script)", if d.widescreen { "widescreen" } else { "4:3" }));
                     self.displays.push(d);
                 }
+                Step::Input { id, down } => {
+                    self.note(format!("{} {id} (script)", if down { "press" } else { "release" }));
+                    self.inputs.push((id, down));
+                }
             }
         }
         self.movies(ui, dt);
+        let frame = self.movie_frame();
+        if let Some(fe) = ui.fe.as_mut() {
+            fe.movie_frame = frame;
+        }
         self.drop(ui);
         shots
     }
@@ -368,26 +504,11 @@ impl Host {
     }
 
     pub fn press(&mut self, ui: &mut GameUi, b: Button) {
-        self.press_from(ui, b, SCRIPT_DEVICE);
-    }
-
-    pub fn press_from(&mut self, ui: &mut GameUi, b: Button, device: u8) {
-        if ui.fe.as_ref().is_some_and(super::FrontEnd::movie_queued) {
-            if matches!(b, Button::DigitalOne | Button::Start) {
-                let frame = self.movie_frame();
-                self.note(format!("press {b:?} under a movie (frame {frame}): the movie manager's skip"));
-                ui.fe_call(|fe, _| fe.skip_movie(frame));
-            }
-        } else {
-            ui.input.push_from(Input::Button { button: b, down: true }, device);
-            self.release.push((b, device));
-            if b == Button::Start && self.phase == Phase::Riding {
-                ui.game_input(true);
-            }
-            if matches!(b, Button::DpadLeft | Button::DpadRight) {
-                let x = if b == Button::DpadRight { 1.0 } else { -1.0 };
-                ui.fe_call(|fe, _| super::globe::dpad(fe, x));
-            }
+        if !ui.press(SCRIPT_DEVICE, b) {
+            self.note(format!("press {b:?}: no button of a pad"));
+        }
+        if b == Button::Start && self.phase == Phase::Riding {
+            ui.game_input(true);
         }
     }
 
@@ -427,16 +548,32 @@ impl Host {
         if self.phase == Phase::Riding {
             ui.game_input(false);
         }
+        // PORT(choice): the headless host keeps the profile in memory and writes no save file: the save library's device
+        // write it is asked for ends well at once (a game's host writes the file, `ssx-bevy`'s shell).
+        if let Some(fe) = ui.fe.as_mut()
+            && let Some(group) = fe.savemgr.take_write()
+        {
+            self.note(format!("the save library's {group:?} write (kept in memory)"));
+            fe.savemgr.written(true);
+        }
         for r in ui.take_requests() {
             self.note(format!("game request {r:?}"));
             match r {
-                GameRequest::Restart => {
+                GameRequest::Restart { .. } => {
                     self.paused = false;
+                    if let Some(fe) = ui.fe.as_mut() {
+                        fe.game_pause.reset();
+                    }
                     let launch = ui.fe.as_ref().and_then(|f| f.launch.clone());
                     if let Some(l) = launch {
                         match self.load_ride(&l) {
-                            Ok(d) => {
+                            Ok(mut d) => {
                                 self.note("ride restarted".into());
+                                // PORT(choice): the headless host loads its ride again for a restart, so the old
+                                // store is taken and the new one joined; the game's level keeps its one store
+                                let old = self.ride.take();
+                                self.end_stats(ui, old);
+                                self.begin_stats(ui, &mut d);
                                 self.ride = Some(d);
                             }
                             Err(e) => self.note(format!("the ride did not restart: {e:#}")),
@@ -445,7 +582,7 @@ impl Host {
                         self.reported = false;
                     }
                 }
-                GameRequest::SaveSettings | GameRequest::Save => {}
+                GameRequest::SaveSettings => {}
                 GameRequest::ExitGame => {
                     self.note("Exit: the session ends".into());
                     self.exit_asked = true;
@@ -454,7 +591,8 @@ impl Host {
                     self.paused = false;
                     if self.phase == Phase::Riding || matches!(self.phase, Phase::Loading(_)) {
                         self.note("left the drop".into());
-                        self.ride = None;
+                        let old = self.ride.take();
+                        self.end_stats(ui, old);
                         self.phase = Phase::Menus;
                         ui.fe_call(super::flow::front_end_entered);
                     }
@@ -468,8 +606,10 @@ impl Host {
                     self.phase = Phase::Loading(self.time);
                     self.reported = false;
                     match self.load_ride(&l) {
-                        Ok(d) => {
-                            ui.set_drop(d.drop_key, d.event_type);
+                        Ok(mut d) => {
+                            self.begin_stats(ui, &mut d);
+                            let nis = crate::game::feed::nis_is_active(&d.rider, &d.session);
+                            ui.set_drop(d.drop_key, d.event_type, l.free_ride, nis);
                             self.ride_rows = ghost_values(&self.big_root, d.drop_key);
                             self.note(format!(
                                 "ride loaded: {} drop {} event {:?} (type {}), rider {}",
@@ -482,7 +622,8 @@ impl Host {
                 }
             }
             Phase::Loading(since) => {
-                // TODO(guess): a test harness's stand-in — the headless host loads no world; the load and the streaming report take `loading_seconds`; settle: none (no world to stream here).
+                // PORT(choice): a test harness's stand-in — the headless host loads no world (no world to stream here);
+                // the load and the streaming report take `loading_seconds`; the game always loads its level.
                 if !self.reported && self.time - since >= self.loading_seconds {
                     self.reported = true;
                     self.note("level loaded: the camera's streaming report (0xDAE83AFD {0})".into());
@@ -511,22 +652,7 @@ impl Host {
                 if d.results.is_none() && self.ride_win.is_some_and(|s| d.time() >= s) {
                     let r = forced_win(&d.session.event, &self.ride_rows);
                     let t = d.time();
-                    if let Some(mut profile) =
-                        ui.fe.as_mut().map(|f| std::mem::replace(&mut f.profile, ssx_assets::career::Profile::new()))
-                    {
-                        use ssx_assets::career::profile::DropState;
-                        let drop = ui.fe.as_ref().map_or(0, |f| f.current_drop);
-                        let before = profile.drop_state(drop);
-                        let success = d.post_results_with(ui, &r, &mut profile);
-                        if before == DropState::Unlocked && profile.drop_state(drop) == DropState::Completed {
-                            super::flow::campaign_drop_completed(&mut ui.values, drop);
-                        }
-                        if let Some(f) = ui.fe.as_mut() {
-                            f.profile = profile;
-                            f.last_success = Some(success);
-                            f.last_result_drop = drop;
-                        }
-                    }
+                    d.session.results_job.queue();
                     d.results = Some((t, r));
                     self.log
                         .push(format!("[{:7.2}] host: --ride-win at {t:.2} s ride time (a test option)", self.time));
@@ -544,10 +670,25 @@ impl Host {
                     ui.fe_call(|fe, env| super::flow::results_posted(fe, env, death));
                     self.phase = Phase::Results(self.time);
                 }
+                self.exchange_stats(ui);
+            }
+            Phase::Results(_) if self.ride.as_ref().is_some_and(|d| d.results.is_some() && d.processed.is_none()) => {
+                let Some(d) = self.ride.as_mut() else { return };
+                let _ = d.step(ui);
+                let processed = d.processed.map(|t| (t, std::mem::take(&mut d.results_badges)));
+                self.exchange_stats(ui);
+                if let Some((t, badges)) = processed {
+                    self.note(format!("Results_Process at {t:.2} s ride time: the results into the profile"));
+                    for b in badges {
+                        self.note(format!("badge {b} awarded by the results"));
+                    }
+                    ui.fe_call(super::flow::results_processed);
+                }
             }
             Phase::Results(_) if ui.fe.as_ref().is_some_and(|f| !f.in_drop) => {
                 self.note("back in the front end".into());
-                self.ride = None;
+                let old = self.ride.take();
+                self.end_stats(ui, old);
                 self.phase = Phase::Menus;
             }
             _ => {}
@@ -591,14 +732,54 @@ mod tests {
     }
 
     #[test]
+    fn input_steps() {
+        let s = parse_script("5:down=num_7,5.5:up=num_7,6:down=pad:ls,7:down").unwrap();
+        assert_eq!(s[0], (5.0, Step::Input { id: "num_7".into(), down: true }));
+        assert_eq!(s[1], (5.5, Step::Input { id: "num_7".into(), down: false }));
+        assert_eq!(s[2], (6.0, Step::Input { id: "pad:ls".into(), down: true }));
+        assert_eq!(s[3], (7.0, Step::Press(Button::DpadDown)));
+        for bad in ["5:down=", "5:up=Num 7", "5:down=NUM_7", &format!("5:down={}", "a".repeat(33))] {
+            assert!(parse_script(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn stick_steps() {
+        let s = parse_script("5:down=pad:lx/0.75,5.5:down=pad:ry/-1,6:up=pad:lx").unwrap();
+        assert_eq!(s[0], (5.0, Step::Input { id: "pad:lx/0.75".into(), down: true }));
+        assert_eq!(axis_input("pad:lx/0.75").unwrap().unwrap(), (PadAxis::LeftX, 0.75));
+        assert_eq!(axis_input("pad:ry/-1").unwrap().unwrap(), (PadAxis::RightY, -1.0));
+        assert_eq!(axis_input("pad:lx").unwrap().unwrap(), (PadAxis::LeftX, 0.0));
+        assert_eq!(s[2], (6.0, Step::Input { id: "pad:lx".into(), down: false }));
+        assert!(axis_input("pad:ls").is_none() && axis_input("num_7").is_none());
+        for (bad, why) in [
+            ("1:a,5:down=pad:lx/nan", "item 2"),
+            ("5:down=pad:ly/inf", "not a finite number"),
+            ("5:down=pad:rx/1.5", "not a finite number"),
+            ("5:down=pad:rx/-1.01", "not a finite number"),
+            ("5:down=pad:lx/x", "no number"),
+            ("5:down=pad:lx", "takes its value"),
+            ("5:up=pad:lx/0.5", "the axis alone"),
+        ] {
+            let e = format!("{:#}", parse_script(bad).unwrap_err());
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+    }
+
+    #[test]
     fn pointer_steps() {
         use crate::game::pointer::MouseButton;
-        let s = parse_script("6.5:move:1000,335.5,7:click,7.5:rclick,8:wheel:-3,9:wmove:-20,16384").unwrap();
+        let s = parse_script(
+            "6.5:move:1000,335.5,7:click,7.5:rclick,8:wheel:-3,9:wmove:-20,16384,10:mhold=middle,11:mlift=left",
+        )
+        .unwrap();
         assert_eq!(s[0], (6.5, Step::PointerMove(1000.0, 335.5)));
         assert_eq!(s[1], (7.0, Step::Click(MouseButton::Left)));
         assert_eq!(s[2], (7.5, Step::Click(MouseButton::Right)));
         assert_eq!(s[3], (8.0, Step::Wheel(-3)));
         assert_eq!(s[4], (9.0, Step::WindowMove(-20.0, 16_384.0)));
+        assert_eq!(s[5], (10.0, Step::PointerHold(MouseButton::Middle, true)));
+        assert_eq!(s[6], (11.0, Step::PointerHold(MouseButton::Left, false)));
         for bad in [
             "1:move:10",
             "1:move:10,",
@@ -611,6 +792,9 @@ mod tests {
             "1:wheel:-65",
             "1:wheel:two",
             "1:wheel:",
+            "1:mhold=",
+            "1:mhold=back",
+            "1:mlift=Left",
         ] {
             assert!(parse_script(bad).is_err(), "{bad}");
         }
@@ -647,6 +831,9 @@ mod tests {
             cost: 0,
             peak: 0,
             range: 0,
+            ghost_drop: false,
+            deadly_descent: false,
+            rivals: Vec::new(),
         };
         let o = ssx_assets::career::profile::EventOutcome {
             value: t.value,

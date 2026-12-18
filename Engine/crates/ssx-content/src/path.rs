@@ -63,6 +63,31 @@ pub fn check_package_path(p: &str, glob: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaseClash<'a> {
+    pub path: &'a str,
+    pub part: &'a str,
+    pub earlier: &'a str,
+}
+
+pub fn case_clashes<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<CaseClash<'a>> {
+    let parent = |p: &'a str| p.rfind('/').map_or("", |i| &p[..i]);
+    let mut folded: std::collections::BTreeMap<String, &'a str> = std::collections::BTreeMap::new();
+    let mut told = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for path in paths {
+        let ends = path.match_indices('/').map(|(i, _)| i).chain([path.len()]);
+        for end in ends {
+            let part = &path[..end];
+            let earlier = *folded.entry(part.to_ascii_lowercase()).or_insert(part);
+            if earlier != part && parent(earlier) == parent(part) && told.insert((earlier, part)) {
+                out.push(CaseClash { path, part, earlier });
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("{}", ssx_core::text::Text::new(.0))]

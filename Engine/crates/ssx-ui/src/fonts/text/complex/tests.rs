@@ -20,6 +20,8 @@ fn format() -> CharFormat {
         bold: false,
         italic: false,
         underline: false,
+        url: None,
+        image: None,
     }
 }
 

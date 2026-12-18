@@ -86,6 +86,8 @@ pub struct DynamicLeaderboard {
     moving: bool,
     hidden: bool,
     frame: i32,
+    owed: bool,
+    example: bool,
 }
 
 const BINDINGS: &[&str] = &[
@@ -99,6 +101,10 @@ const BINDINGS: &[&str] = &[
 ];
 
 impl Component for DynamicLeaderboard {
+    fn view_gone(&mut self) {
+        *self = Self { owed: self.hidden || self.owed, ..Self::default() };
+    }
+
     fn bindings(&self) -> &'static [&'static str] {
         BINDINGS
     }
@@ -134,8 +140,11 @@ impl Component for DynamicLeaderboard {
     }
 
     fn update(&mut self, cx: &mut Ctx, env: &mut HudEnv, _dt: f64) {
-        if !self.bound {
+        if !self.bound || self.example {
             return;
+        }
+        if std::mem::take(&mut self.owed) {
+            env.nav_events.push("dynamicleaderboard_disable".into());
         }
         self.enabled = env.values.bool(id::DYNAMIC_LEADERBOARD_ENABLED);
         if self.animating
@@ -165,7 +174,61 @@ impl Component for DynamicLeaderboard {
     }
 }
 
+// PORT(choice): on the HUD layout screen, a ride whose leaderboard is not up shows one of four rows (gold, the player,
+// silver, bronze; four riders, a race against three), taken away when the screen closes and built again from the
+// ride's values; the console's HUD has no layout screen.
+const EXAMPLE_ROWS: [(&str, i32, i32, bool); 4] = [
+    ("Mac", 1_250_000, 2, false),
+    ("Elise", 1_100_000, -1, true),
+    ("Griff", 950_000, 1, false),
+    ("Kaori", 800_000, 0, false),
+];
+
 impl DynamicLeaderboard {
+    pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
+        if on {
+            let up = env.values.bool(id::DYNAMIC_LEADERBOARD_ENABLED) && !env.values.rows(id::LEADERBOARD).is_empty();
+            let busy = self.built || self.shown || self.animating || self.container.is_none();
+            if self.example || up || !self.bound || busy {
+                return;
+            }
+            let rows = EXAMPLE_ROWS
+                .iter()
+                .enumerate()
+                .map(|(k, &(name, value, medal, is_player))| LeaderboardRow {
+                    value,
+                    name: name.into(),
+                    score: env.loc.number(f64::from(value), 0),
+                    rank_text: format!("{}", k + 1),
+                    medal,
+                    rank: k as i32 + 1,
+                    is_player,
+                    ..Default::default()
+                })
+                .collect();
+            self.enabled = true;
+            self.build(cx, env, rows);
+            if let Some(c) = self.container.as_mut() {
+                c.goto_label(cx, "Intro", false);
+                c.set_visible(cx, true);
+            }
+            self.example = true;
+            return;
+        }
+        if !std::mem::take(&mut self.example) {
+            return;
+        }
+        for (_, r) in &mut self.rows {
+            r.set_visible(cx, false);
+        }
+        if let Some(c) = self.container.as_mut() {
+            c.goto_frame(cx, 1, true);
+            c.set_visible(cx, false);
+        }
+        (self.built, self.shown, self.animating, self.enabled) = (false, false, false, false);
+        self.shown_rows.clear();
+    }
+
     fn build(&mut self, cx: &mut Ctx, env: &mut HudEnv, rows: Vec<LeaderboardRow>) {
         if self.animating || self.container.is_none() || !self.enabled {
             return;
@@ -280,5 +343,29 @@ impl DynamicLeaderboard {
             env.nav_events.push("dynamicleaderboard_disable".into());
             self.hidden = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::hud::with_hud;
+
+    #[test]
+    fn a_view_gone_keeps_the_disable_event() {
+        with_hud(&["board"], |cx, env| {
+            let dt = 1.0 / 30.0;
+            let mut d = DynamicLeaderboard::default();
+            let c = Clip::resolve(cx, "_level0.board").expect("the placed instance");
+            d.bind(cx, env, "db_hud_dynamic_leaderboard", c.clone());
+            (d.built, d.hidden, d.animating) = (true, true, true);
+            d.view_gone();
+            d.update(cx, env, dt);
+            assert!(env.nav_events.is_empty(), "nothing while no view is bound");
+            d.bind(cx, env, "db_hud_dynamic_leaderboard", c);
+            d.update(cx, env, dt);
+            d.update(cx, env, dt);
+            assert_eq!(*env.nav_events, ["dynamicleaderboard_disable"]);
+        });
     }
 }

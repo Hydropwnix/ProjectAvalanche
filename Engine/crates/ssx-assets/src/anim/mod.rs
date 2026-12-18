@@ -6,5 +6,7 @@ pub mod anim_leaf;
 pub mod anim_pose;
 pub mod anim_rigops;
 pub mod anim_space;
+pub mod face_poser;
 pub mod rig_anim;
 pub mod rigamate;
+pub mod tags;

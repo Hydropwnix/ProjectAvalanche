@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use ssx_net_proto::keys::from_hex;
 use ssx_net_proto::master::{ListedServer, MAX_LIST_BYTES, MasterHost, MasterUrl, ServerList};
-use ssx_net_proto::{BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{PROTOCOL_VERSION, build_id};
 use ureq::Agent;
 use ureq::config::Config;
 use ureq::http::Uri;
@@ -21,7 +21,8 @@ use super::resolve::Lookup;
 pub type Roots = Option<Arc<Vec<ureq::tls::Certificate<'static>>>>;
 
 pub const STEP: Duration = Duration::from_millis(2500);
-// TODO(guess): 2 s for the lookup, 3 s to connect, 15 s in all; settle: the lists of real masters over real links.
+// PORT(choice): 2 s for the lookup, 3 s to connect, 15 s in all; tuning: the lists of real masters over real links; the
+// original has no server browser.
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -87,7 +88,7 @@ pub(crate) fn agent(url: &MasterUrl, roots: &Roots, cancel: Option<Arc<AtomicBoo
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(BUILD_ID)
+        .user_agent(build_id())
         .tls_config(tls)
         .build();
     Agent::with_parts(config, DefaultConnector::new(), MasterResolver { url: url.clone(), cancel, lookup })

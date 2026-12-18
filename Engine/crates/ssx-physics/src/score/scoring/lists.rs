@@ -21,11 +21,11 @@ impl ScoreState {
         self.combo_pct = if 1.0 - q >= 0.0 { q } else { 1.0 };
         self.force_capture |= combo_end;
         if !c.track_finished || self.force_capture {
-            self.evaluate_rewind_list(c, dt);
-            self.evaluate_interaction_list(i, c, dt);
+            self.evaluate_rewind_list(t, c, dt);
+            self.evaluate_interaction_list(t, i, c, dt);
             let capture = combo_end || self.is_scoring_interactions || self.just_changed_tricks;
-            self.evaluate_air_list(i, c, capture, dt);
-            self.evaluate_grind_list(i, c, combo_end || self.just_changed_tricks, dt);
+            self.evaluate_air_list(t, i, c, capture, dt);
+            self.evaluate_grind_list(t, i, c, combo_end || self.just_changed_tricks, dt);
             self.evaluate_press_list(i, c, combo_end);
             self.update_trick_record(i, c);
         }
@@ -54,16 +54,23 @@ impl ScoreState {
         self.prev_is_boosting = c.is_boosting;
     }
 
-    pub(super) fn evaluate_rewind_list(&mut self, c: &ScoringContext, dt: f32) {
+    pub(super) fn evaluate_rewind_list(&mut self, t: &ScoringTuning, c: &ScoringContext, dt: f32) {
         let on = self.is_rewinding_backwards && self.time_rewinding_backwards > 0.0;
         if on {
             let level = rewind_time_level(self.time_rewinding_backwards);
-            self.rewind_bank += REWIND_POINTS_PER_SECOND * self.tricky(c.rewind_active) * level / 60.0 * dt;
+            let value = REWIND_POINTS_PER_SECOND * self.tricky(c.rewind_active) * level / 60.0 * dt;
+            self.rewind_bank += t.continuous_award(value, dt);
         }
         self.is_scoring_rewind = on;
     }
 
-    pub(super) fn evaluate_interaction_list(&mut self, i: &ScoringInputs, c: &ScoringContext, dt: f32) {
+    pub(super) fn evaluate_interaction_list(
+        &mut self,
+        t: &ScoringTuning,
+        i: &ScoringInputs,
+        c: &ScoringContext,
+        dt: f32,
+    ) {
         let heli = i.helicopter_interaction;
         let wipeout = i.lua_wipeout;
         let uphill = c.is_uphill
@@ -87,7 +94,7 @@ impl ScoreState {
                 }
                 1 => BONK_POINTS,
                 2 => FLARE_POINTS,
-                _ => UPHILL_POINTS_PER_SECOND * uphill_time_level(self.time_uphill) / 60.0 * dt,
+                _ => t.continuous_award(UPHILL_POINTS_PER_SECOND * uphill_time_level(self.time_uphill) / 60.0 * dt, dt),
             };
             self.interaction_triggers[k] = if k == 3 { n + 1 } else { 1 };
             self.interaction_bank += p;
@@ -96,18 +103,25 @@ impl ScoreState {
         self.is_scoring_interactions = any;
     }
 
-    pub(super) fn evaluate_air_list(&mut self, i: &ScoringInputs, c: &ScoringContext, capture: bool, dt: f32) {
+    pub(super) fn evaluate_air_list(
+        &mut self,
+        t: &ScoringTuning,
+        i: &ScoringInputs,
+        c: &ScoringContext,
+        capture: bool,
+        dt: f32,
+    ) {
         let tricky = self.tricky(c.rewind_active);
         let dup = self.duplicate_or_rewind(c.rewind_active);
         let avail = i.in_air && !c.in_wingsuit && self.time_uphill < UPHILL_TIME_NO_AIR_TRICKS;
         let points = self.trick_id.points() * tricky * dup;
         let mut any = false;
         if avail && self.trick_id != TrickType::None && self.trick_time > 15.0 && i.trick_locked && !i.wipeout {
-            self.air_bank += points * trick_time_level(self.trick_time) / 60.0 * dt;
+            self.air_bank += t.continuous_award(points * trick_time_level(self.trick_time) / 60.0 * dt, dt);
             any = true;
         }
         if avail && self.tweak_time > 0.0 {
-            self.air_bank += points * TWEAK_MULT_PER_EXECUTION;
+            self.air_bank += t.continuous_award(points * TWEAK_MULT_PER_EXECUTION, dt);
             any = true;
         }
         let degs = [self.spin_fs, self.spin_bs, self.flip_fwd, self.flip_bwd].map(f32::to_degrees);
@@ -128,14 +142,22 @@ impl ScoreState {
         self.is_scoring_air = any;
     }
 
-    pub(super) fn evaluate_grind_list(&mut self, i: &ScoringInputs, c: &ScoringContext, capture: bool, dt: f32) {
+    pub(super) fn evaluate_grind_list(
+        &mut self,
+        t: &ScoringTuning,
+        i: &ScoringInputs,
+        c: &ScoringContext,
+        capture: bool,
+        dt: f32,
+    ) {
         let tricky = self.tricky(c.rewind_active);
         let dup = self.duplicate_or_rewind(c.rewind_active);
         let terrain = if i.super_grind { SUPER_GRIND_TERRAIN_MULTIPLIER } else { GRIND_TERRAIN_MULTIPLIER };
         let mut any = false;
         if i.is_grinding && self.trick_id != TrickType::None && self.trick_time > 15.0 {
             let level = grind_trick_time_level(self.trick_time);
-            self.grind_bank += self.trick_id.points() * terrain * tricky * dup * level / 60.0 * dt;
+            let value = self.trick_id.points() * terrain * tricky * dup * level / 60.0 * dt;
+            self.grind_bank += t.continuous_award(value, dt);
             any = true;
         }
         let short = i.is_grinding && self.grind_time < GRIND_TIME_MAX;

@@ -4,7 +4,10 @@ use super::interp::Frame;
 use super::object::{DisplayRef, Kind, ObjId, Object};
 use super::value::{Str, Value, to_int32};
 use super::{Ctx, Fault};
-use crate::display::{AutoSize, GeomData, InstanceId, InstanceKind, TextAutoSize, TextFilter, TextShadow};
+use crate::display::{
+    AutoSize, GeomData, InstanceId, InstanceKind, TextAutoSize, TextFilter, TextShadow, corner_setter_value,
+    round_half_away,
+};
 use crate::geom::Mat2d;
 
 pub const PROPERTY_NAMES: [&str; 22] = [
@@ -163,8 +166,10 @@ impl Ctx<'_> {
         if name.starts_with('_') {
             let lower = name.to_ascii_lowercase();
             let v: Value = match lower.as_str() {
-                "_x" => Value::Number(f64::from(g.x) * 0.05),
-                "_y" => Value::Number(f64::from(g.y) * 0.05),
+                "_x" | "_y" => {
+                    let g = self.player.text_geom(id).unwrap_or(g);
+                    Value::Number(f64::from(if lower == "_x" { g.x } else { g.y }) * 0.05)
+                }
                 "_xscale" => Value::Number(g.x_scale),
                 "_yscale" => Value::Number(g.y_scale),
                 "_rotation" => Value::Number(g.rotation),
@@ -232,7 +237,7 @@ impl Ctx<'_> {
                     self.player.text(id).unwrap_or_default().into()
                 }
             }
-            "html" => Value::Bool(t.html),
+            "html" => Value::Bool(t.html_flag),
             "textColor" => {
                 let c = t.default_char.color;
                 let [r, g, b] = [c[0], c[1], c[2]].map(|x| (x * 255.0).round() as u32);
@@ -250,6 +255,15 @@ impl Ctx<'_> {
                 TextAutoSize::Shrink => "shrink",
                 TextAutoSize::Fit => "fit",
             }),
+            "condenseWhite" => Value::Bool(t.condense_white),
+            "fontScaleFactor" => Value::Number(f64::from(f32::from(t.font_scale.unwrap_or(20)) * 0.05)),
+            "verticalAlign" => Value::str(match t.valign {
+                1 => "top",
+                2 => "bottom",
+                3 => "center",
+                _ => "none",
+            }),
+            "styleSheet" => self.vm.text_sheets.get(&id).map_or(Value::Undefined, |&o| Value::Object(o)),
             "textWidth" => Value::Number((f64::from(t.layout.text_width) / 20.0).round()),
             "textHeight" => Value::Number((f64::from(t.layout.text_height) / 20.0).round()),
             "length" => Value::Number(self.player.text(id).map_or(0, |s| s.chars().count()) as f64),
@@ -261,6 +275,69 @@ impl Ctx<'_> {
     }
 
     fn set_geometry(&mut self, id: InstanceId, prop: &str, v: f64) {
+        if let Some(b) = self.player.text_state(id).map(|t| t.bounds) {
+            match prop {
+                "_x" | "_y" => {
+                    let Some(cur) = self.player.get(id).map(|i| i.matrix) else { return };
+                    if v.is_nan() {
+                        return;
+                    }
+                    let twips = if v.is_infinite() { 0.0 } else { v } * 20.0;
+                    self.set_display_geometry(id, prop, corner_setter_value(&cur, &b, twips, prop == "_y"));
+                    if let Some(g) = self.player.get_mut(id).and_then(|i| i.geom.as_mut()) {
+                        let r = round_half_away(twips);
+                        if prop == "_x" {
+                            g.x = r;
+                        } else {
+                            g.y = r;
+                        }
+                    }
+                    return;
+                }
+                "_xscale" | "_yscale" | "_rotation" => self.player.mark_text_corner(id),
+                _ => {}
+            }
+        }
+        self.set_display_geometry(id, prop, v);
+    }
+
+    pub(crate) fn text_info_translation(
+        &mut self,
+        id: InstanceId,
+        x: Option<f64>,
+        y: Option<f64>,
+    ) -> Option<(f32, f32)> {
+        let b = self.player.text_state(id)?.bounds;
+        let g = self.player.ensure_geom(id)?;
+        let m = self.player.get(id)?.matrix;
+        let px = x.map_or(g.x as f32, |v| (v * 20.0) as f32);
+        let py = y.map_or(g.y as f32, |v| (v * 20.0) as f32);
+        let (ox, oy) = crate::display::inverse_apply(&m, px, py);
+        let tx = (oy - b.y0).mul_add(m.c, m.a * (ox - b.x0)) + m.tx;
+        let ty = m.d.mul_add(oy - b.y0, m.b * (ox - b.x0)) + m.ty;
+        Some((tx * 0.05f32, ty * 0.05f32))
+    }
+
+    pub(crate) fn set_text_info_translation(&mut self, id: InstanceId, t: (Option<f32>, Option<f32>)) {
+        for (prop, v) in [("_x", t.0), ("_y", t.1)] {
+            let Some(v) = v.map(f64::from) else { continue };
+            if v.is_nan() {
+                continue;
+            }
+            self.set_display_geometry(id, prop, v);
+            if let Some(g) = self.player.get_mut(id).and_then(|i| i.geom.as_mut()) {
+                let r = round_half_away(v * 20.0);
+                if prop == "_x" {
+                    g.x = r;
+                } else {
+                    g.y = r;
+                }
+            }
+        }
+        self.player.mark_text_corner(id);
+    }
+
+    fn set_display_geometry(&mut self, id: InstanceId, prop: &str, v: f64) {
         let ignored = match prop {
             "_xscale" | "_yscale" => v.is_infinite(),
             "_width" | "_height" => v == f64::NEG_INFINITY,
@@ -363,6 +440,11 @@ impl Ctx<'_> {
             let n = n64 as f32;
             let finite = n.is_finite();
             match lower.as_str() {
+                "_width" | "_height" if is_text => {
+                    if !matches!(v, Value::Undefined) {
+                        self.player.set_text_size(self.lib, id, lower == "_height", n64);
+                    }
+                }
                 "_x" | "_y" | "_xscale" | "_yscale" | "_rotation" | "_width" | "_height" => {
                     self.set_geometry(id, &lower, n64);
                 }
@@ -392,6 +474,7 @@ impl Ctx<'_> {
         if !is_text {
             return Ok(false);
         }
+        self.sync_text_sheet(id);
         match name {
             "text" | "htmlText" => {
                 let s = self.to_string(v)?;
@@ -400,7 +483,9 @@ impl Ctx<'_> {
             }
             "html" => {
                 let b = self.to_bool(v);
-                self.player.update_text(self.lib, id, |t| t.html = b);
+                if let Some(t) = self.player.text_state_mut(id) {
+                    t.html_flag = b;
+                }
             }
             "textColor" => {
                 let c = to_int32(self.to_number(v)) as u32;
@@ -420,6 +505,7 @@ impl Ctx<'_> {
                     _ => self.to_string(v)?.to_string(),
                 };
                 self.player.update_text(self.lib, id, |t| {
+                    let was = t.auto_size;
                     t.auto_size = match s.as_str() {
                         "none" => AutoSize::None,
                         "left" => AutoSize::Left,
@@ -427,12 +513,20 @@ impl Ctx<'_> {
                         "right" => AutoSize::Right,
                         _ if t.auto_size == AutoSize::None => AutoSize::Left,
                         _ => t.auto_size,
+                    };
+                    if t.auto_size != was {
+                        crate::display::auto_size_flags(t);
                     }
                 });
             }
             "wordWrap" => {
                 let b = self.to_bool(v);
-                self.player.update_text(self.lib, id, |t| t.word_wrap = b);
+                self.player.update_text(self.lib, id, |t| {
+                    if t.word_wrap != b {
+                        t.word_wrap = b;
+                        crate::display::auto_size_flags(t);
+                    }
+                });
             }
             "textAutoSize" => {
                 let a = match &*self.to_string(v)? {
@@ -442,10 +536,58 @@ impl Ctx<'_> {
                 };
                 self.player.update_text(self.lib, id, |t| t.text_auto_size = a);
             }
+            "condenseWhite" => {
+                let b = self.to_bool(v);
+                if let Some(t) = self.player.text_state_mut(id) {
+                    t.condense_white = b;
+                }
+            }
+            "fontScaleFactor" => {
+                let f = self.to_number(v);
+                if 0.0 < f && f < 1000.0 {
+                    let f = f64::from(f as f32);
+                    let scale = (f != 1.0).then_some((f * 20.0) as i64 as u16);
+                    if let Some(t) = self.player.text_state_mut(id) {
+                        t.font_scale = scale;
+                    }
+                }
+            }
+            "verticalAlign" => {
+                let a = match &*self.to_string(v)? {
+                    "none" => Some(0),
+                    "top" => Some(1),
+                    "bottom" => Some(2),
+                    "center" => Some(3),
+                    _ => None,
+                };
+                if let Some(a) = a {
+                    self.player.restyle_text(self.lib, id, |t| t.valign = a);
+                }
+            }
+            "styleSheet" => {
+                let sheet = v.as_object().filter(|_| matches!(self.kind_of(v), Some(Kind::StyleSheet(_))));
+                match sheet {
+                    Some(o) => {
+                        self.vm.text_sheets.insert(id, o);
+                    }
+                    None => {
+                        self.vm.text_sheets.remove(&id);
+                    }
+                }
+                let table = sheet.and_then(|o| super::builtins::stylesheet::sheet_table(self, o));
+                self.player.set_style_sheet(self.lib, id, table);
+            }
             "textWidth" | "textHeight" | "length" | "maxscroll" | "bottomScroll" | "scroll" => {}
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    pub(crate) fn sync_text_sheet(&mut self, id: InstanceId) {
+        let table = self.vm.text_sheets.get(&id).and_then(|&o| super::builtins::stylesheet::sheet_table(self, o));
+        if let Some(t) = self.player.text_state_mut(id) {
+            t.style_sheet = table;
+        }
     }
 }
 

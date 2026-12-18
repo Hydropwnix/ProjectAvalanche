@@ -47,8 +47,10 @@ impl Host {
             packages: packages(&dir),
             dev: None,
             storage: dir.join("storage"),
+            book: Default::default(),
             server_packages: Vec::new(),
             server_storage: dir.join("server-storage"),
+            files: Default::default(),
         };
         let (tx, rx, done) = spawn(start);
         Host { tx, rx, done, lines: Vec::new(), dir }
@@ -196,8 +198,14 @@ fn ride(ms: u64) -> GameFrame {
     GameFrame {
         now: std::time::Duration::from_millis(ms),
         riders: vec![
-            RiderView { key: 0, name: "Elise".into(), position: [0.0; 3], local: Some(local) },
-            RiderView { key: SESSION_KEYS + 3, name: "Rival".into(), position: [1.0, 0.0, 0.0], local: None },
+            RiderView { key: 0, name: "Elise".into(), position: [0.0; 3], local: Some(local), shown: true },
+            RiderView {
+                key: SESSION_KEYS + 3,
+                name: "Rival".into(),
+                position: [1.0, 0.0, 0.0],
+                local: None,
+                shown: true,
+            },
         ],
         instance: Some(InstanceView {
             mode: "race".into(),
@@ -352,8 +360,10 @@ fn a_gamemodes_server_scripts_run_in_the_local_host() {
         packages: vec![gm.clone()],
         dev: None,
         storage: dir.join("storage"),
+        book: Default::default(),
         server_packages: vec![gm],
         server_storage: dir.join("server-storage"),
+        files: Default::default(),
     };
     let (tx, rx, done) = spawn(start);
     let wait = || rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the host answers");
@@ -367,6 +377,8 @@ fn a_gamemodes_server_scripts_run_in_the_local_host() {
             round: 1,
             clock_ms: 0.0,
             standings: Vec::new(),
+            scene: Vec::new(),
+            props: Vec::new(),
         };
         let player = PlayerView {
             client: LOCAL_CLIENT,
@@ -380,7 +392,7 @@ fn a_gamemodes_server_scripts_run_in_the_local_host() {
             velocity: None,
             run: None,
         };
-        let sf = ServerFrame { now, instances: vec![instance], players: vec![player], events };
+        let sf = ServerFrame { now, instances: vec![instance], players: vec![player], events, making: Vec::new() };
         Job::Frame(Box::new(GameFrame { now, ..GameFrame::default() }), Some(Box::new(sf)))
     };
     tx.send(Job::Clients(None)).unwrap();

@@ -7,7 +7,9 @@ use crate::avm1::value::Value;
 use crate::game::fe::{FeEnv, FrontEnd};
 use crate::game::loc::Localization;
 
-// TODO(guess): a port choice — a server's drop shows the panel's drop fields only (title, peak, event type, difficulty, requirements, warning, time of day), not the player's medal, price or lock (multiplayer plays every drop and changes no career); settle: none (the port's screen).
+// PORT(choice): a server's drop shows the panel's drop fields only (title, peak, event type, difficulty, requirements,
+// warning, time of day), not the player's medal, price or lock (multiplayer plays every drop and changes no career);
+// the port's screen; the original has no server browser.
 pub fn refresh(fe: &mut FrontEnd, env: &mut FeEnv) {
     let drop = selected(&fe.ava.browser).and_then(|e| e.summary()).filter(|s| s.map.is_none()).map(|s| s.drop);
     let same = match (&fe.ava.browser.panel, &drop) {
@@ -50,6 +52,13 @@ fn rules(loc: &mut Localization, i: &ssx_net_proto::info::ServerInfo) -> String 
         None => mode_name(loc, &i.mode),
     };
     loc.format("TXT_AVA_BROWSER_RULES", &[&mode, &rewinds, &ghosts, &look, &password])
+}
+
+fn title_update(loc: &mut Localization, t: Option<ssx_net_proto::TitleUpdate>) -> String {
+    match t {
+        Some(t) => loc.format("TXT_AVA_BROWSER_TU", &[&t.label()]),
+        None => loc.text("TXT_AVA_BROWSER_TU_NONE"),
+    }
 }
 
 fn resources(
@@ -112,10 +121,10 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
                 }
                 None => vec![i.description.clone()],
             };
-            if let Some(why) = super::resources_refusal(fe, loc, e) {
+            if let Some(why) = super::join_refusal(fe, loc, e) {
                 about = vec![why];
             }
-            (about, vec![rules(loc, i), resources(loc, e, &i.resources)])
+            (about, vec![rules(loc, i), resources(loc, e, &i.resources), title_update(loc, i.title_update)])
         }
         State::Pending => (vec![loc.text("TXT_AVA_BROWSER_ASKING_LONG")], Vec::new()),
         State::Failed(why) => (vec![loc.format("TXT_AVA_BROWSER_FAILED", &[why])], Vec::new()),

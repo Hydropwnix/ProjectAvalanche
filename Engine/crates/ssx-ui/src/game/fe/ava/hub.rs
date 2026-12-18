@@ -1,3 +1,5 @@
+use ssx_assets::port_options::MenuFocus;
+
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::menu::{self, MenuItem};
@@ -16,21 +18,21 @@ pub struct Hub {
     pub active: bool,
     pub items: Vec<MenuItem>,
     pub index: i32,
+    pub last: Option<&'static str>,
 }
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.game_mode = -1;
-    fe.screen = screens::id::MAIN_MENU;
+    fe.set_screen(screens::id::MAIN_MENU);
+    env.values.set_bool(crate::game::values::id::FLOW_RECEIVE_NOTIFICATIONS, true);
     let title = env.loc.text("TXT_AVA_HUB_TITLE");
     env.values.set_str(0x32, title);
     env.values.set_str(0x33, "");
     menu::write_progress(fe, env);
-    let v = &*env.values;
-    let (dd, medals, total) = (v.int(0x58), v.int(0x6F), v.int(0x70));
     let loc = &mut *env.loc;
-    let item = |loc: &mut crate::game::loc::Localization, key: &str, desc: String, enabled: bool, advance| MenuItem {
+    let item = |loc: &mut crate::game::loc::Localization, key: &str, enabled: bool, advance| MenuItem {
         item: loc.text(key),
-        desc,
+        desc: String::new(),
         enabled,
         focusable: enabled,
         advance,
@@ -38,25 +40,22 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
         rider_net: false,
         back: "",
     };
-    let sp = loc.format("TXT_AVA_HUB_SINGLEPLAYER_DESC", &[&dd.to_string(), &medals.to_string(), &total.to_string()]);
-    let mp = loc.text(if cfg!(feature = "net") {
-        "TXT_AVA_HUB_MULTIPLAYER_DESC"
-    } else {
-        "TXT_AVA_HUB_MULTIPLAYER_DESC_OFF"
-    });
-    let maps = loc.text("TXT_AVA_HUB_MAPS_DESC");
-    let options = loc.text("TXT_AVA_HUB_OPTIONS_DESC");
-    let credits = loc.text("TXT_AVA_HUB_CREDITS_DESC");
-    let exit = loc.text("TXT_AVA_HUB_EXIT_DESC");
     fe.ava.hub.items = vec![
-        item(loc, "TXT_AVA_HUB_SINGLEPLAYER", sp, true, "A_AvaSingleplayer"),
-        item(loc, "TXT_AVA_HUB_MULTIPLAYER", mp, cfg!(feature = "net"), "A_AvaMultiplayer"),
-        item(loc, "TXT_AVA_HUB_MAPS", maps, true, "A_AvaMaps"),
-        item(loc, "TXT_AVA_HUB_OPTIONS", options, true, "A_AvaOptions"),
-        item(loc, "TXT_AVA_HUB_CREDITS", credits, true, "A_AvaCredits"),
-        item(loc, "TXT_AVA_HUB_EXIT", exit, true, "A_AvaExit"),
+        item(loc, "TXT_AVA_HUB_SINGLEPLAYER", true, "A_AvaSingleplayer"),
+        item(loc, "TXT_AVA_HUB_MULTIPLAYER", cfg!(feature = "net"), "A_AvaMultiplayer"),
+        item(loc, "TXT_AVA_HUB_MAPS", true, "A_AvaMaps"),
+        item(loc, "TXT_AVA_HUB_OPTIONS", true, "A_AvaOptions"),
+        item(loc, "TXT_AVA_HUB_CREDITS", true, "A_AvaCredits"),
+        item(loc, "TXT_AVA_HUB_EXIT", true, "A_AvaExit"),
     ];
-    fe.ava.hub.index = 0;
+    // PORT(choice): the port's menu follows the game's menus' option; the original has no such menu.
+    let last = match fe.menu_focus {
+        MenuFocus::FirstItem => None,
+        MenuFocus::LastItem => {
+            fe.ava.hub.last.and_then(|a| fe.ava.hub.items.iter().position(|it| it.advance == a && it.enabled))
+        }
+    };
+    fe.ava.hub.index = last.and_then(|i| i32::try_from(i).ok()).unwrap_or(0);
     fe.ava.hub.active = true;
     fe.publish.extend([DP_MENU.into(), DP_INDEX.into()]);
     env.nav_events.push("backgroundcontainer_disable".into());
@@ -67,6 +66,9 @@ pub fn deactivate(fe: &mut FrontEnd) {
 }
 
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: f64) {
+    if let Some(it) = fe.ava.hub.items.iter().find(|it| it.advance == action) {
+        fe.ava.hub.last = Some(it.advance);
+    }
     match action {
         "A_AvaSingleplayer" => env.nav_events.push("go_to_menu".into()),
         #[cfg(feature = "net")]

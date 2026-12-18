@@ -21,6 +21,7 @@ pub struct Hero<'a> {
     pub title: &'a str,
     pub line: (&'a str, Color32),
     pub tab: (&'a str, Color32),
+    pub profile: Option<&'a str>,
     pub hovered: bool,
     pub enabled: bool,
 }
@@ -73,6 +74,24 @@ pub fn hero(painter: &Painter, l: &Layout, rect: Rect, art: Option<&Art>, hero: 
     let tab_style = Style::new(Face::Title, size::CAPS, hero.tab.1).spaced(1.6);
     let base = top + TAB_H / 2.0 + size::CAPS * theme::CAP_HEIGHT / 2.0 + 1.0;
     text::draw_right(painter, pos2(right - 20.0, base), hero.tab.0, &tab_style);
+
+    if let Some(name) = hero.profile {
+        let caption = Style::new(Face::Title, size::CAPS, theme::TEXT_DIM).spaced(1.6);
+        let name_style = Style::new(Face::Title, size::CAPS, theme::TEXT).spaced(0.6);
+        let word = text::layout(painter, "PROFILE", &caption, Fit::Free);
+        let gap = 10.0;
+        let room = (rect.width() * 0.5 - 2.0 * PAD - text::width(&word, &caption) - gap - TAB_H).max(8.0);
+        let shown = text::layout(painter, name, &name_style, Fit::Cut(room));
+        let words = text::width(&word, &caption) + gap + text::width(&shown, &name_style);
+        let tab_right = l.snap(left + PAD + words + PAD + TAB_H * 0.75);
+        let tab =
+            [pos2(left, top), pos2(tab_right, top), pos2(tab_right - TAB_H * 0.75, tab_bottom), pos2(left, tab_bottom)];
+        shapes::fill(painter, &tab, theme::PANEL_DEEP);
+        let x = left + PAD;
+        let name_x = x + text::width(&word, &caption) + gap;
+        text::paint(painter, pos2(x, base), word);
+        text::paint(painter, pos2(name_x, base), shown);
+    }
 
     let border = if lit { theme::TEXT } else { theme::CYAN };
     shapes::outline(painter, &points, l.px(2.0), border);

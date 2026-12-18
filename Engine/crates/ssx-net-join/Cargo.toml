@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 ssx-net-proto = { workspace = true, features = ["icon"] }
 ssx-core.workspace = true
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,6 +25,7 @@ ssx-content.workspace = true
 [dev-dependencies]
 avalanche-master.workspace = true
 rcgen.workspace = true
+ssx-assets = { path = "../ssx-assets", default-features = false, features = ["pipeline"] }
 ssx-core = { workspace = true, features = ["dev-master"] }
 
 [lints]

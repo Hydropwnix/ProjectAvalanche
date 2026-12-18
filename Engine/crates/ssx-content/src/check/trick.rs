@@ -78,7 +78,7 @@ pub(super) fn cross_check(c: &mut Checked, tree: &PackageTree) {
         let text = tree.read(f, MAX_RECORD_BYTES).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         if let Some(other) = by_input.get(&t.input) {
             let message = format!("input: {} is {other}'s already (one trick an input)", t.input.name());
-            found.push((Severity::Error, f.clone(), super::content::locate_key(&text, "input"), message));
+            found.push((id.clone(), Severity::Error, f.clone(), super::content::locate_key(&text, "input"), message));
         } else {
             by_input.insert(t.input, id.clone());
         }
@@ -89,11 +89,11 @@ pub(super) fn cross_check(c: &mut Checked, tree: &PackageTree) {
                      show the id)",
                     name.path()
                 );
-                found.push((Severity::Error, f.clone(), super::content::locate_key(&text, field), message));
+                found.push((id.clone(), Severity::Error, f.clone(), super::content::locate_key(&text, field), message));
             }
         }
     }
-    for (severity, f, at, message) in found {
-        c.push(severity, &f, at, message);
+    for (id, severity, f, at, message) in found {
+        c.push_for(&id, severity, &f, at, message);
     }
 }

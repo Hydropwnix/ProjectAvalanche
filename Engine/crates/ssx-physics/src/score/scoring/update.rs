@@ -1,7 +1,7 @@
 use super::*;
 
 impl ScoreState {
-    pub(super) fn reset_from_defaults(&mut self, rewound_back: bool, reset: bool) {
+    pub(super) fn reset_from_defaults(&mut self, rewound_back: bool, reset: bool, rewind_bank_reset: f32) {
         self.is_big_landing = false;
         let force_reset = std::mem::take(&mut self.overrides.force_reset);
         if reset {
@@ -18,6 +18,7 @@ impl ScoreState {
                 force_capture: keep.force_capture,
                 overrides: self.overrides,
                 prev_flow_state: keep.flow_state,
+                rewind_bank: rewind_bank_reset,
                 ..Self::default()
             };
         } else if rewound_back || force_reset {
@@ -145,6 +146,12 @@ impl ScoreState {
             restart_combo = true;
         }
         self.is_rewinding_backwards = rw;
+        // PORT(choice): under `rewinds.heldSpeed` this counter (`FLT_ScoringTimeRewindingBackwards`, written here by
+        // 0x82CEECF8) keeps the game's count, the execution's `deltaTicks`, however far the held execution went back:
+        // it is live (`restore_from_snapshot` keeps it), and what reads it prices the player's own rewinding —
+        // `Rewind_Time`'s level (`list_scoring_rewind`, into `FLT_ScoreRewindBank` +0x198 and `HUD_RewindScore`
+        // 0x12C) and `GetDuplicateOrRewindMultiplier`'s 0.10 while it drains, then `FLT_ScoringTimeSinceRewind`'s
+        // ramp. A faster held rewind costs fewer executions. The console has no held speed.
         if rw {
             self.time_rewinding_backwards += dt;
         } else {

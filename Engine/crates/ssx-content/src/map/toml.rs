@@ -1,5 +1,6 @@
 use serde::Deserialize;
 
+use crate::audio::opener::Opener;
 use crate::id::{BASE_NAMESPACE, ContentId, Kind};
 use crate::manifest::line_col;
 use crate::material::Problem;
@@ -53,6 +54,49 @@ pub enum Intro {
     Heli,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MusicPlay {
+    #[default]
+    Loop,
+    Opener(Opener),
+}
+
+impl MusicPlay {
+    pub const NAMES: [&str; 4] = ["loop", "once", "session", "day"];
+
+    pub fn parse(s: &str) -> Option<MusicPlay> {
+        match s {
+            "loop" => Some(MusicPlay::Loop),
+            other => Opener::parse(other).map(MusicPlay::Opener),
+        }
+    }
+}
+
+// PORT(choice): a map's rides draw from the licensed songs weighed for the event type `music_draw` names (as the disc's
+// Explore drops, UI_EventType 2 / 4 / 6, draw for Trick It, Survive It and Race It), or nothing; without it the mode's
+// kind decides (race → Race It, trick → Trick It, a free ride → none); the console's drops each had their UI_EventType.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicDraw {
+    RaceIt,
+    TrickIt,
+    SurviveIt,
+    None,
+}
+
+impl MusicDraw {
+    pub const NAMES: [&str; 4] = ["RaceIt", "TrickIt", "SurviveIt", "none"];
+
+    pub fn parse(s: &str) -> Option<MusicDraw> {
+        match s {
+            "RaceIt" => Some(MusicDraw::RaceIt),
+            "TrickIt" => Some(MusicDraw::TrickIt),
+            "SurviveIt" => Some(MusicDraw::SurviveIt),
+            "none" => Some(MusicDraw::None),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapToml {
     pub title: String,
@@ -63,6 +107,8 @@ pub struct MapToml {
     pub sky: Option<ContentId>,
     pub postfx: Option<ContentId>,
     pub music: Option<ContentId>,
+    pub music_play: MusicPlay,
+    pub music_draw: Option<MusicDraw>,
     pub time_limit_s: Option<f32>,
     pub intro: Intro,
     pub midground: Option<ContentId>,
@@ -89,6 +135,8 @@ pub struct RawMapTable {
     pub(crate) sky: Option<toml::Spanned<String>>,
     pub(crate) postfx: Option<toml::Spanned<String>>,
     pub(crate) music: Option<toml::Spanned<String>>,
+    pub(crate) music_play: Option<toml::Spanned<String>>,
+    pub(crate) music_draw: Option<toml::Spanned<String>>,
     pub(crate) time_limit_s: Option<toml::Spanned<f64>>,
     pub(crate) intro: Option<toml::Spanned<String>>,
     pub(crate) midground: Option<toml::Spanned<String>>,
@@ -214,6 +262,7 @@ pub fn parse_toml(bytes: &[u8]) -> Result<MapToml, Vec<Problem>> {
         }
         Some(id)
     });
+    let (music_play, music_draw) = music_keys(&m, &mut at);
     let time_limit_s = match &m.time_limit_s {
         Some(t) if t.get_ref().is_finite() && *t.get_ref() > 0.0 && *t.get_ref() <= MAX_TIME_LIMIT_S => {
             Some(*t.get_ref() as f32)
@@ -254,11 +303,59 @@ pub fn parse_toml(bytes: &[u8]) -> Result<MapToml, Vec<Problem>> {
         Some(id)
     });
     if problems.is_empty() {
-        Ok(MapToml { title, scene, base, modes, lighting, sky, postfx, music, time_limit_s, intro, midground })
+        Ok(MapToml {
+            title,
+            scene,
+            base,
+            modes,
+            lighting,
+            sky,
+            postfx,
+            music,
+            music_play,
+            music_draw,
+            time_limit_s,
+            intro,
+            midground,
+        })
     } else {
         problems.sort();
         Err(problems)
     }
+}
+
+fn music_keys(m: &RawMapTable, at: &mut dyn FnMut(std::ops::Range<usize>, String)) -> (MusicPlay, Option<MusicDraw>) {
+    let play = match &m.music_play {
+        None => MusicPlay::Loop,
+        Some(s) => match MusicPlay::parse(s.get_ref()) {
+            Some(p) if m.music.is_some() => p,
+            Some(_) => {
+                at(s.span(), "music_play: the map names no music (music = a song or a playlist)".into());
+                MusicPlay::Loop
+            }
+            None => {
+                at(s.span(), "music_play: \"loop\", \"once\", \"session\" or \"day\"".into());
+                MusicPlay::Loop
+            }
+        },
+    };
+    let draw = m.music_draw.as_ref().and_then(|s| {
+        let Some(d) = MusicDraw::parse(s.get_ref()) else {
+            at(s.span(), "music_draw: \"RaceIt\", \"TrickIt\", \"SurviveIt\" or \"none\"".into());
+            return None;
+        };
+        if m.music.is_some() && play == MusicPlay::Loop {
+            at(
+                s.span(),
+                "music_draw: the map's music loops for the whole ride, so nothing is drawn; a draw follows an opener \
+                 (music_play = \"once\", \"session\" or \"day\") or a map without music"
+                    .into(),
+            );
+            return None;
+        }
+        Some(d)
+    });
+    (play, draw)
 }
 
 pub fn from_table(table: &::toml::Table) -> Result<MapToml, Vec<Problem>> {

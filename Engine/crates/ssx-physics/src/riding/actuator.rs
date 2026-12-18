@@ -290,4 +290,26 @@ mod tests {
         assert!((b.input - 0.3).abs() < 1e-7 && (b.target_vel - 12.0 * DEG).abs() < 1e-7);
         assert!((wrap_angle(3.0 * PI / 2.0) + PI / 2.0).abs() < 1e-6 && (wrap_angle(-0.25) + 0.25).abs() < 1e-7);
     }
+
+    #[test]
+    fn full_assist_takes_the_nearer_half_turn_so_a_spin_past_the_midpoint_speeds_up() {
+        let pick = |past_midpoint_deg: f32, sign: f32| {
+            let mut a = spin(sign * 6.0 * DEG, 0.0);
+            a.set_input(sign);
+            let ttl = (2070.0 + past_midpoint_deg) / 6.0;
+            assert!((a.predict_delta(a.target_vel, ttl).abs() / DEG - 2070.0 - past_midpoint_deg).abs() < 1e-2);
+            a.update(2.0, ttl, 0.0, 1.0, PI);
+            let land = |a: &Actuator| a.angle + a.predict_delta(a.chosen_target, ttl - 2.0);
+            (a.chosen_target / a.target_vel, land(&a).abs() / DEG, a.vel.abs())
+        };
+        for sign in [1.0, -1.0] {
+            let (ratio, land, vel) = pick(7.1, sign);
+            assert!(ratio > 1.0 && vel > 6.0 * DEG, "{sign}: past the midpoint the spin speeds up ({ratio})");
+            assert!((land - 2160.0).abs() < 0.5, "{sign}: towards 2160°, not {land}°");
+            let (ratio, land, vel) = pick(-7.1, sign);
+            assert!(ratio < 1.0 && vel < 6.0 * DEG, "{sign}: short of the midpoint it slows down ({ratio})");
+            assert!((land - 1980.0).abs() < 0.5, "{sign}: towards 1980°, not {land}°");
+            assert!(pick(0.3, sign).0 > 1.0 && pick(-0.3, sign).0 < 1.0);
+        }
+    }
 }

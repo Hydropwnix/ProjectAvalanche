@@ -44,6 +44,8 @@ impl PostedEventsChunk {
         use std::rc::Rc;
         let mut l = ssx_lua::Lua::new();
         ssx_lua::game::open_libs(&mut l, &ssx_lua::game::LIBS_ANIM);
+        ssx_lua::game::harden(&mut l);
+        l.limits = ssx_lua::game::ANIM_LIMITS;
         let done: Rc<RefCell<Vec<Action>>> = Rc::default();
         let d = done.clone();
         let message = l.lib_table("Message");
@@ -150,6 +152,10 @@ impl NisEvents {
 
     pub fn value(&self, entity: &str, name: &str) -> Option<bool> {
         self.gs.get(&(entity.to_string(), name.to_string())).copied()
+    }
+
+    pub fn player_bool(&self, intro: Option<&IntroState>, name: &str) -> bool {
+        intro.is_some_and(|i| i.signals().iter().any(|n| n == name)) || self.value("Player1", name) == Some(true)
     }
 
     fn run(&mut self, ordinal: i64, owners: &[String]) {

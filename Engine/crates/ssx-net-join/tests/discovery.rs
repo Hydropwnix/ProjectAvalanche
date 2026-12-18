@@ -64,7 +64,7 @@ fn server(i: u32, key: &str) -> ListedServer {
         password: false,
         region: "eu-central".into(),
         tags: vec![],
-        build: ssx_net_proto::BUILD_ID.into(),
+        build: ssx_net_proto::build_id().into(),
         api_level: 0,
         info_version: ssx_net_proto::info::INFO_VERSION,
         info_hash: to_hex(&[0xAB; 32]),
@@ -77,6 +77,7 @@ fn server(i: u32, key: &str) -> ListedServer {
             manifest: "ab".repeat(32),
             manifest_bytes: 200,
         },
+        title_update: None,
     }
 }
 

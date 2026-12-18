@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ssx_content::ui::asm::{Asm, Push, op, path};
+use ssx_content::ui::asm::{Asm, Push, op, path, value};
 use ssx_content::ui::write::{Tags, movie};
 
 use super::caps;
@@ -305,6 +305,28 @@ fn calls_into_the_game_are_checked() {
 }
 
 #[test]
+fn a_package_movie_changes_view_to_its_own_events_only() {
+    let change = |event: &str| {
+        let args = [Push::Str(event.into()), Push::Int(0x2000_0001), Push::Int(2)];
+        Asm::new().push(&args).then(path("Dispatcher")).push(&[Push::Str("DispatchEvent".into())]).op(op::CALL_METHOD)
+    };
+    let code = Asm::new()
+        .then(change("hostile:open_shop"))
+        .op(op::POP)
+        .then(change("other:open_shop"))
+        .op(op::POP)
+        .then(change("equipment_shop"))
+        .op(op::POP)
+        .finish();
+    let mut w = world(one_frame(code), None);
+    w.frames(1);
+    assert_eq!(w.vm.natives.refused, 2);
+    let queued = w.vm.natives.take_queue();
+    assert_eq!(queued.len(), 1);
+    assert_eq!((queued[0].0, queued[0].1), ("Dispatcher", "DispatchEvent"));
+}
+
+#[test]
 fn a_disc_movie_calling_a_stopped_function_gets_undefined() {
     let pkg = Asm::new()
         .then(path("_global"))
@@ -326,4 +348,146 @@ fn a_disc_movie_calling_a_stopped_function_gets_undefined() {
     w.frames(2);
     assert_eq!(w.stopped().len(), 1);
     assert!(matches!(w.global("after"), Value::String(s) if &*s == "went on"));
+}
+
+fn frames(codes: Vec<Asm>) -> Vec<u8> {
+    let mut t = Tags::new();
+    let n = codes.len();
+    for (i, code) in codes.into_iter().enumerate() {
+        let code = if i + 1 == n { code.op(op::STOP) } else { code };
+        t.do_action(&code.finish());
+        t.show_frame();
+    }
+    movie(8, 640, 480, 30, &t, false)
+}
+
+fn set(object: &str, name: &str, v: Asm) -> Asm {
+    path(object).push(&[Push::Str(name.into())]).then(v).op(op::SET_MEMBER)
+}
+
+fn func() -> Asm {
+    Asm::new().function("", &[], Asm::new())
+}
+
+fn register(name: &str, class: Asm) -> Asm {
+    Asm::new().call_method(path("Object"), "registerClass", vec![value(Push::Str(name.into())), class]).op(op::POP)
+}
+
+fn spin() -> Asm {
+    Asm::new().label("top").push(&[Push::Bool(true)]).if_true("top")
+}
+
+fn same(a: &Value, b: &Value) -> bool {
+    matches!((a, b), (Value::Object(x), Value::Object(y)) if x == y)
+}
+
+#[test]
+fn a_stopped_movies_names_in_global_are_put_back() {
+    let disc = Asm::new()
+        .then(set("_global", "Equipment", func()))
+        .then(set("_global", "discEquipment", path("_global.Equipment")))
+        .then(register("Equipment", path("_global.Equipment")))
+        .then(set("_global", "ns", Asm::new().push(&[Push::Int(0), Push::Str("Object".into())]).op(op::NEW_OBJECT)))
+        .then(set("_global.ns", "Shared", func()))
+        .then(set("_global", "discShared", path("_global.ns.Shared")))
+        .then(set("_global", "keep", value(Push::Str("disc".into()))));
+    let pkg = Asm::new()
+        .then(set("_global", "Equipment", func()))
+        .then(register("Equipment", path("_global.Equipment")))
+        .then(set("_global.ns", "Shared", func()))
+        .then(set("_global", "PkgOnly", func()))
+        .then(register("PkgSym", path("_global.PkgOnly")))
+        .then(set("_global", "pkgns", Asm::new().push(&[Push::Int(0), Push::Str("Object".into())]).op(op::NEW_OBJECT)))
+        .then(set("_global.pkgns", "C", func()))
+        .then(path("_global").push(&[Push::Str("keep".into())]).op(0x3A).op(op::POP))
+        .then(spin());
+    let mut w = world(frames(vec![Asm::new(), pkg]), Some(one_frame(disc.finish())));
+    w.frames(3);
+    assert_eq!(w.stopped().len(), 1);
+    let (equipment, disc_equipment) = (w.global("Equipment"), w.global("discEquipment"));
+    assert!(same(&equipment, &disc_equipment), "{equipment:?} {disc_equipment:?}");
+    assert!(same(w.vm.classes.get("Equipment").expect("registered"), &disc_equipment));
+    let ns = w.global("ns");
+    let shared = w.vm.ctx(&mut w.lib, &mut w.player).get_member(&ns, "Shared").unwrap_or_default();
+    assert!(same(&shared, &w.global("discShared")));
+    assert!(matches!(w.global("keep"), Value::String(s) if &*s == "disc"));
+    assert!(matches!(w.global("PkgOnly"), Value::Undefined));
+    assert!(matches!(w.global("pkgns"), Value::Undefined));
+    assert!(!w.vm.classes.contains_key("PkgSym"));
+    assert!(w.vm.sandbox.journals.is_empty());
+}
+
+#[test]
+fn a_name_written_since_the_stopped_movie_is_left() {
+    let pkg = frames(vec![set("_global", "Shared", func()), spin()]);
+    let disc = set("_global", "Shared", value(Push::Str("disc".into())));
+    let mut w = world(pkg, Some(one_frame(disc.finish())));
+    w.frames(3);
+    assert_eq!(w.stopped().len(), 1);
+    assert!(matches!(w.global("Shared"), Value::String(s) if &*s == "disc"));
+}
+
+#[test]
+fn a_stop_tells_where_its_clips_were() {
+    let mut w = world(one_frame(spin().finish()), None);
+    w.frames(2);
+    let stops = w.vm.take_stops();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0].places, vec!["_level0".to_string()]);
+    assert!(w.vm.take_stops().is_empty());
+}
+
+#[test]
+fn the_names_a_package_movie_changes_are_capped() {
+    let many = |target: &str| {
+        Asm::new()
+            .push(&[Push::Str("i".into()), Push::Int(0)])
+            .op(op::SET_VARIABLE)
+            .label("loop")
+            .then(path(target))
+            .push(&[Push::Str("n".into())])
+            .then(path("i"))
+            .op(op::ADD2)
+            .push(&[Push::Int(1)])
+            .op(op::SET_MEMBER)
+            .push(&[Push::Str("i".into())])
+            .then(path("i"))
+            .op(op::INCREMENT)
+            .op(op::SET_VARIABLE)
+            .then(path("i"))
+            .push(&[Push::Int(40_000)])
+            .op(op::LESS2)
+            .if_true("loop")
+    };
+    let mut w = world(frames(vec![many("_global"), many("_level1")]), Some(one_frame(Asm::new().finish())));
+    w.frames(3);
+    let stops = w.stopped();
+    assert!(stops.len() == 1 && stops[0].contains("names of the game's objects changed"), "{stops:?}");
+    assert!(matches!(w.global("n0"), Value::Undefined));
+}
+
+#[test]
+fn a_stopped_movie_loaded_into_a_clip_tells_its_clip_and_its_load() {
+    let disc = Asm::new()
+        .call_method(path("this"), "createEmptyMovieClip", vec![value(Push::Str("slot".into())), value(Push::Int(1))])
+        .op(op::POP)
+        .call_method(path("slot"), "loadMovie", vec![value(Push::Str("views/pkg.swf".into()))])
+        .op(op::POP);
+    let mut files = HashMap::new();
+    files.insert("data/common/fe/views/pkg.gfx".to_string(), one_frame(spin().finish()));
+    files.insert("data/common/fe/views/disc.gfx".to_string(), one_frame(disc.finish()));
+    let packages = vec!["data/common/fe/views/pkg.gfx".to_string()];
+    let mut w = World { vm: Vm::new(), lib: Library::new(Box::new(Files { files, packages })), player: Player::new() };
+    let d = w.lib.load_movie("views/disc.gfx").expect("the disc movie loads");
+    w.vm.load_level(&mut w.lib, &mut w.player, d, 0);
+    w.frames(3);
+    let stops = w.vm.take_stops();
+    assert_eq!(stops.len(), 1, "{:?}", w.stopped());
+    let m = stops[0].movie;
+    assert!(w.lib.origin(m).is_some(), "the package's movie stopped");
+    assert_eq!(stops[0].places, vec!["_level0.slot".to_string()]);
+    assert_eq!(w.vm.package_load_target(&mut w.lib, &mut w.player, m).as_deref(), Some("_level0.slot"));
+    assert!(w.vm.drop_stopped_load(m));
+    assert!(!w.vm.drop_stopped_load(m) && !w.vm.reload_stopped(m));
+    assert_eq!(w.vm.package_load_target(&mut w.lib, &mut w.player, m), None);
 }

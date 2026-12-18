@@ -1,10 +1,12 @@
-use eframe::egui::{self, Key};
+use eframe::egui;
 
 use crate::app::Launcher;
 use crate::command;
+use crate::jobs::Program;
 use crate::ui::footer::Status;
 use crate::ui::layout::{self, Layout};
-use crate::ui::{self, MenuItem, Page, theme};
+use crate::ui::{self, MenuItem, OnlineTab, Page, nav, theme};
+use crate::updater::Updates;
 
 impl Launcher {
     pub fn status(&self) -> Status {
@@ -15,6 +17,9 @@ impl Launcher {
             };
         }
         if !self.running() {
+            if let Some(line) = self.updates.as_ref().and_then(Updates::line) {
+                return Status { colour: if line.warn { theme::WARN } else { theme::CYAN }, label: line.short };
+            }
             if let Some(p) = self.update.progress() {
                 return Status { colour: theme::CYAN, label: format!("Updating… {:.0} %", p.fraction * 100.0) };
             }
@@ -25,20 +30,22 @@ impl Launcher {
                 };
             }
             if let Some(release) = self.update.available().filter(|r| r.reinstall.is_empty()) {
-                return status(theme::CYAN, &format!("Update v{} available", release.version));
+                return status(theme::CYAN, &crate::update::available_line(release));
             }
-            if !self.program_missing.is_empty() {
+            if self.program_missing.iter().any(|n| !crate::update::install::is_tool(n)) {
                 return status(theme::WARN, "Program files missing");
             }
         }
-        match (self.running(), self.started_game, self.data_ready) {
-            (true, true, _) => status(theme::CYAN, "Game running"),
-            (true, false, _) => status(theme::CYAN, "Viewer running"),
+        match (self.running(), self.started, self.data_ready) {
+            (true, program, _) => status(theme::CYAN, &format!("{} running", program.name())),
             (false, _, true) if !self.data_state.is_complete() => status(theme::WARN, "Game data: repair needed"),
             (false, _, true) if self.tracks.is_empty() => status(theme::WARN, "Game data incomplete"),
             (false, _, true) => status(theme::GOOD, "Game data ready"),
             (false, _, false) => match crate::data_state::status(&self.data_state) {
                 (colour, "Repair needed") => status(colour, "Game data: repair needed"),
+                (colour, _) if !crate::data_state::may_set_up(&self.data_state) => {
+                    status(colour, "Game data: a newer version's")
+                }
                 _ if self.data_state == ssx_assets::folder::State::Unfinished => {
                     status(theme::WARN, "Setup unfinished")
                 }
@@ -47,31 +54,10 @@ impl Launcher {
         }
     }
 
-    fn activate(&mut self, ctx: &egui::Context, item: MenuItem, key: bool) {
+    fn activate(&mut self, ctx: &egui::Context, item: MenuItem) {
         match item {
             MenuItem::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            MenuItem::Page(Page::Play) if key && self.page == Page::Play => self.hero_clicked(ctx),
             MenuItem::Page(page) => self.go(page),
-        }
-    }
-
-    fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.memory(|m| m.focused().is_some()) || ctx.any_popup_open() {
-            return;
-        }
-        let pressed = |key| ctx.input(|i| i.key_pressed(key));
-        let step = pressed(Key::ArrowDown) as isize - pressed(Key::ArrowUp) as isize;
-        if step != 0 {
-            self.cursor = self.cursor.moved(step);
-            if let MenuItem::Page(page) = self.cursor {
-                self.page = page;
-            }
-        }
-        if pressed(Key::Enter) {
-            self.activate(ctx, self.cursor, true);
-        }
-        if pressed(Key::Escape) {
-            self.go(Page::Play);
         }
     }
 
@@ -80,15 +66,16 @@ impl Launcher {
             return;
         }
         let big = self.settings.big_root();
-        if std::mem::take(&mut self.auto_play_pending) {
-            let game = match self.link.take() {
-                Some(link) => command::game_with_link(&self.settings, &big, &link),
-                None => command::game(&self.settings, &big),
-            };
-            self.start(ctx, &game, true);
+        let profiles_read = !self.profiles.busy() && self.profiles.snapshot.is_some();
+        if profiles_read && std::mem::take(&mut self.auto_play_pending) {
+            let link = self.link.take();
+            self.start_game(ctx, |s, id| match &link {
+                Some(link) => command::game_with_link(s, &big, id, link),
+                None => command::game(s, &big, Some(id)),
+            });
         }
         if std::mem::take(&mut self.auto_launch_pending) {
-            self.start(ctx, &command::viewer(&self.settings, &big), false);
+            self.start(ctx, &command::viewer(&self.settings, &big), Program::Viewer);
         }
     }
 
@@ -99,14 +86,27 @@ impl Launcher {
         let settled = self.checking.is_none()
             && self.window_pixels.is_none()
             && self.scripted_keys.is_empty()
+            && self.scripted_pad.is_empty()
+            && self.scripted_clicks.is_empty()
+            && self.pointer_frames.is_empty()
             && !self.gallery.loading
             && (!self.auto_extract || extracting || self.setup_message.is_some())
             && (!self.auto_launch || viewer_done)
             && !self.auto_play_pending
             && !self.mods.busy()
+            && !self.browse.working()
+            && !self.dlc.busy()
+            && !self.tuner.busy()
+            && !self.tu.busy()
+            && !self.profiles.busy()
+            && !self.updates.as_ref().is_some_and(Updates::busy)
+            && !self.install_offer.busy()
+            && !self.removal.busy()
             && self.host.script.is_empty()
             && self.host.scripted_done()
-            && (self.page != Page::Host || self.host.drops.is_some() == self.data_ready);
+            && (self.page != Page::Online
+                || self.online_tab != OnlineTab::Host
+                || self.host.drops.is_some() == self.data_ready);
         if !plan.requested && self.frame >= 40 && settled {
             plan.requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
@@ -121,6 +121,11 @@ impl Launcher {
             if let Err(e) = crate::save_png(&plan.path, &image) {
                 ssx_core::eprintln!("error: saving {}: {e}", plan.path.display());
             }
+            if let Some(path) = &self.nav_dump
+                && let Err(e) = std::fs::write(path, self.nav_report(ctx))
+            {
+                ssx_core::eprintln!("error: writing {}: {e}", path.display());
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint();
@@ -133,32 +138,115 @@ impl eframe::App for Launcher {
     }
 
     fn on_exit(&mut self) {
+        if !self.removal.gone() {
+            self.settings_save.flush(&mut self.settings, &mut self.saved);
+        }
         if let Some(server) = &mut self.host.server {
             server.stop_and_wait();
         }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        let due = self.frame >= 12 && self.frame.is_multiple_of(4) && self.window_pixels.is_none();
-        if let Some((key, shift)) = due.then(|| self.scripted_keys.pop_front()).flatten() {
-            for pressed in [true, false] {
-                let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::default() };
-                raw_input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
-            }
+        let due = self.frame >= 12
+            && self.frame.is_multiple_of(4)
+            && self.window_pixels.is_none()
+            && !self.install_offer.busy()
+            && !self.removal.busy();
+        if self.scroll != 0.0 && self.frame == 14 {
+            raw_input.events.push(egui::Event::PointerMoved(egui::Pos2::new(640.0, 500.0)));
+            raw_input.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::Vec2::new(0.0, -self.scroll),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::default(),
+            });
+            self.scroll = 0.0;
         }
-        if !self.scripted_keys.is_empty() {
+        if due
+            && self.scripted_keys.is_empty()
+            && let Some(button) = self.scripted_pad.pop_front()
+        {
+            let style = self.pads.connected().first().map_or(crate::ui::nav::PadStyle::Xbox, |p| p.style);
+            self.pads.script(button, style);
+        }
+        match due.then(|| self.scripted_keys.pop_front()).flatten() {
+            Some(crate::args::KeyStep::Key(key, shift)) => {
+                for pressed in [true, false] {
+                    let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::default() };
+                    raw_input.events.push(egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    });
+                }
+            }
+            Some(crate::args::KeyStep::Text(text)) => raw_input.events.push(egui::Event::Text(text)),
+            None => {}
+        }
+        if let Some(events) = self.pointer_frames.pop_front() {
+            raw_input.events.extend(events);
+        } else if due
+            && self.scripted_keys.is_empty()
+            && self.scripted_pad.is_empty()
+            && let Some(l) = &self.layout
+            && let Some(click) = self.scripted_clicks.pop_front()
+        {
+            self.pointer_frames = click.frames(l).into();
+        }
+        let scripted = !self.scripted_keys.is_empty() || !self.scripted_pad.is_empty();
+        if scripted || !self.scripted_clicks.is_empty() || !self.pointer_frames.is_empty() {
             ctx.request_repaint();
         }
+        self.take_input(ctx, raw_input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.frame += 1;
+        nav::begin_frame(&ctx);
+        if self.removal.gone() {
+            let l = Layout::new(ctx.content_rect(), ctx.pixels_per_point());
+            let painter = ui.painter().clone();
+            ui::backdrop::draw(&painter, &l, &self.gallery);
+            ui::header::draw(&painter, &l, &self.gallery);
+            self.removed_page(ui, &l);
+            ui::titlebar::show(ui, &l, self.forced_hover.as_deref());
+            self.layout = Some(l);
+            self.screenshot_step(&ctx);
+            return;
+        }
         self.poll(&ctx);
         let big = self.data_ready.then(|| self.settings.big_root());
-        let opened = self.page == Page::Mods && self.last_page != Page::Mods;
+        let opened = self.page == Page::Content && self.last_page != Page::Content;
         if self.mods.poll() || opened || self.mods.base_changed(&big) {
             self.refresh_mods(&ctx);
+        }
+        if self.dlc.poll() || self.dlc.needs_refresh(&self.dlc_root, &big) {
+            self.refresh_dlc(&ctx);
+        }
+        let tuner_ended = self.tuner.poll();
+        if tuner_ended || self.tuner.needs_refresh(&self.tuner_root) {
+            self.refresh_tuner(&ctx);
+        }
+        let closed = !self.save_synced && self.viewer.as_ref().is_some_and(|v| v.status().is_some());
+        if tuner_ended || closed {
+            self.save_synced |= closed;
+            self.save_exists = self.save_path.as_ref().is_some_and(|p| p.is_file());
+        }
+        let profile_opened = self.page == Page::Online
+            && self.online_tab == crate::ui::OnlineTab::Profile
+            && (self.last_page != Page::Online || self.last_online_tab != crate::ui::OnlineTab::Profile);
+        if closed || profile_opened {
+            self.profiles.refresh(&ctx, &self.app_dir);
+        }
+        self.last_online_tab = self.online_tab;
+        if self.profiles.poll(&ctx, &self.app_dir) {
+            self.profiles_read();
+        }
+        if self.tu.poll() || self.tu.needs_refresh(&self.tu_root, &big) {
+            self.refresh_tu(&ctx);
         }
         self.last_page = self.page;
         let loading = self.gallery.loading;
@@ -190,24 +278,41 @@ impl eframe::App for Launcher {
             }
         }
         let l = Layout::new(screen, ctx.pixels_per_point());
+        if let Some(name) = self.mod_link.take() {
+            self.go(Page::Content);
+            self.content_tab = crate::ui::ContentTab::Mods;
+            self.mods_view = crate::ui::ModsView::Browse;
+            self.browse.open_link(&ctx, &name);
+        }
         self.start_pending(&ctx);
 
         let painter = ui.painter().clone();
         ui::backdrop::draw(&painter, &l, &self.gallery);
         ui::header::draw(&painter, &l, &self.gallery);
-        if let Some(item) = ui::menu::show(ui, &l, self.cursor, self.data_ready, self.forced_hover.as_deref()) {
-            self.activate(&ctx, item, false);
+        if !self.browse_shown()
+            && let Some(item) = ui::menu::show(
+                ui,
+                &l,
+                self.cursor,
+                crate::data_state::menu_play(&self.data_state),
+                self.forced_hover.as_deref(),
+            )
+        {
+            self.activate(&ctx, item);
         }
-        match self.page {
+        let browse_view =
+            (self.browse_shown(), self.browse.loaded.is_some(), self.browse.project().map(|p| p.name.clone()));
+        let drawn = self.page;
+        match drawn {
             Page::Play => self.play_page(ui, &l),
-            Page::Host => self.host_page(ui, &l),
-            Page::Mods => self.mods_page(ui, &l),
-            Page::Settings => self.settings_page(ui, &l),
-            Page::Extras => self.extras_page(ui, &l),
+            _ => self.panel_page(ui, &l),
         }
-        ui::footer::draw(&painter, &l, &self.status());
+        ui::titlebar::show(ui, &l, self.forced_hover.as_deref());
+        self.after_page(&ctx, ui.layer_id(), &l, drawn, browse_view);
+        ui::footer::draw(&painter, &l, &self.status(), self.device, &self.prompts(&ctx));
+        self.layout = scaled.then_some(l);
         self.settings_question(&ctx);
-        self.keys(&ctx);
+        self.settings_frame(&ctx);
         self.screenshot_step(&ctx);
     }
 }

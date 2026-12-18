@@ -184,14 +184,15 @@ pub(super) fn spawn_hud(mut commands: Commands) {
 
 const RIDE_CONTROLS: &str = "A/D or Left/Right steer (air: spin) | S/Down brake, W/Up tuck (air: flip) | Space jump (on \
 release; air: A grab) | grabs I/J/L/K = Y/X/B/A (ground / rail: J/L = X/B nose / tail press) | Shift R2 (boost / tweak) | Ctrl L2 (grind) | Ctrl+Shift signature (L2+R2) \
-| E R1 (wingsuit) | hold Backspace rewind | pad: left stick, right stick grabs and up = jump, A/B/X/Y, R2, L2 grind, L2+R2, \
-R1 wingsuit, L1 rewind | R respawn | N rail \
-debug | Tab chase/fly | F wireframe | H overlay";
+| E R1 (wingsuit, oxygen) | hold Backspace rewind | Num8/4/6/2 right stick (grabs, up = jump) | pad: left stick, right stick grabs and up = jump, A/B/X/Y, R2, L2 grind, L2+R2, \
+R1 wingsuit and oxygen, L1 rewind";
 
 const RIDE_CONTROLS_CLASSIC: &str = "Classic: D-pad or A/D carve (air: spin) | S/Down brake, W/Up tuck (air: flip) | Space A jump \
-(on release; air: A wingsuit hold 8) | Q/E/Z/X = LB/RB/LT/RT grabs (exact shoulder sets; pad right stick up/down = nose/tail) | J X \
-(boost hold 12 / tweak) | Ctrl Y grind hold 10 | L B rewind hold 12 | Ctrl+Shift signature | pad: D-pad, shoulders, right \
-stick up/down nose/tail | R respawn | N rail debug | Tab chase/fly | F wireframe | H overlay";
+(on release; air: A held wingsuit) | Q/E/Z/X = LB/RB/LT/RT grabs (exact shoulder sets; right stick (Num8/4/6/2) up/down = nose/tail) | J X \
+(boost / tweak) | Ctrl Y grind | hold L (B) or Backspace rewind | Num5 R3 (oxygen) | Ctrl+Shift signature | pad: D-pad, \
+shoulders, right stick up/down nose/tail, R3 oxygen";
+
+const VIEWER_RIDE_KEYS: &str = " | R respawn | N rail debug | Tab chase/fly";
 
 fn death_hud(ride: &Ride) -> String {
     let (d, t) = (&ride.state.death, &ride.session.timer);
@@ -214,7 +215,11 @@ fn death_hud(ride: &Ride) -> String {
         };
         return format!("EVENT OVER: {why} ({outro}) | R respawns\n");
     }
-    let hint = if t.hint { " | REWIND HINT: hold L1 / Backspace to rewind out of death" } else { "" };
+    let hint = match (t.hint, ride.classic) {
+        (false, _) => "",
+        (true, false) => " | REWIND HINT: hold L1 / Backspace to rewind out of death",
+        (true, true) => " | REWIND HINT: hold B (L) / Backspace to rewind out of death",
+    };
     if !d.is_alive() {
         format!(
             "DEAD (death volume) {:.1} s{} | event ends in {:.1} s{hint}\n",
@@ -282,7 +287,7 @@ fn trick_hud(ride: &Ride) -> String {
     let last = if sc.last_lost { format!("lost {:.0}", sc.last_capture) } else { format!("+{:.0}", sc.last_capture) };
     let tricky = match (sc.is_super_awesome, sc.is_awesome) {
         (true, _) => format!("SUPER TRICKY {:.1} s", sc.super_timer / 60.0),
-        (false, true) => format!("TRICKY {:.1} s", sc.awesome_timer / 60.0),
+        (false, true) => format!("TRICKY {:.1} s, super {:.1}%", sc.awesome_timer / 60.0, 100.0 * sc.super_activation),
         _ => format!("tricky meter {:.0}%", 100.0 * sc.boost / max_boost.max(1.0)),
     };
     format!(
@@ -324,8 +329,12 @@ fn survival_hud(ride: &Ride) -> String {
         line += &format!(" | temp {:.2}/{:.2} ({shade})", h.temperature, h.temperature_max);
     }
     if d.low_oxygen || v.oxygen < 1.0 {
-        let r1 = if h.oxygen_use_requested { " R1" } else { "" };
-        line += &format!(" | oxygen {:.2} (flow {:.0} m/s) tank {:.2}{r1}", v.oxygen, v.oxygen_flow, h.oxygen_tank);
+        let button = match (h.oxygen_use_requested, s.tricks.classic) {
+            (false, _) => "",
+            (true, false) => " R1",
+            (true, true) => " R3",
+        };
+        line += &format!(" | oxygen {:.2} (flow {:.0} m/s) tank {:.2}{button}", v.oxygen, v.oxygen_flow, h.oxygen_tank);
     }
     if d.slots[ssx_physics::character::SLOT_ICE_AXE] {
         let a = &s.ice_axe;
@@ -426,6 +435,10 @@ pub(super) fn update_hud(
     rig: Option<Res<RiderRig>>,
     shading: Option<Res<RiderShading>>,
     mode: Res<CameraMode>,
+    (wireframe, viewer): (
+        Option<Res<bevy::pbr::wireframe::WireframeConfig>>,
+        Option<Res<crate::shell::viewer_controls::ViewerControls>>,
+    ),
     diagnostics: Res<DiagnosticsStore>,
     real: Res<Time<Real>>,
     mut last: Local<Option<f64>>,
@@ -452,6 +465,9 @@ pub(super) fn update_hud(
     };
     let camera = if *mode == CameraMode::Chase { "chase" } else { "fly" };
     let controls = if ride.classic() { RIDE_CONTROLS_CLASSIC } else { RIDE_CONTROLS };
+    let viewer_keys = if viewer.is_some() { VIEWER_RIDE_KEYS } else { "" };
+    let wireframe_key = if wireframe.is_some() { " | F wireframe" } else { "" };
+    let controls = format!("{controls}{viewer_keys} | H overlay{wireframe_key}");
     let new = format!(
         "RIDE  {:.1} km/h | {} | ground d {} | surface {surface} | lean {:+.1} deg\n\
          t {:.1} s | distance {:.0} m | height {:.0} m | camera {camera}\n\
@@ -466,10 +482,10 @@ pub(super) fn update_hud(
                 .and_then(|l| l.intro.as_ref())
                 .is_some_and(|i| { matches!(i.scene, ssx_physics::nis::Scene::Ready { .. }) }) =>
             {
-                "INTRO: in the helicopter's door (W / A / right stick up: GO)"
+                "INTRO: in the helicopter's door (W / A / right stick up, Num8: GO)"
             }
             _ if s.start.as_ref().is_some_and(|l| l.intro.is_some()) => "INTRO: the jump",
-            _ if s.start.as_ref().is_some_and(|l| l.idle()) => "LEVEL START (W / A / right stick up: GO)",
+            _ if s.start.as_ref().is_some_and(|l| l.idle()) => "LEVEL START (W / A / right stick up, Num8: GO)",
             _ if s.start.is_some() => "GO",
             _ if ride.rewinding => "REWIND",
             _ if ride.session.event_ended => "EVENT OVER",

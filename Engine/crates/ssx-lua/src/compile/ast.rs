@@ -27,6 +27,8 @@ pub struct FuncBody {
     pub num_slots: u16,
     pub line: u32,
     pub last_line: u32,
+    pub console_frame: u32,
+    pub console_constants: u32,
 }
 
 pub type Block = Vec<Stat>;
@@ -90,6 +92,13 @@ pub enum TableItem {
 }
 
 #[derive(Clone, Debug)]
+pub enum Suffix {
+    Index(Expr, u32),
+    Call(Vec<Expr>, u32),
+    Method(Str, Vec<Expr>, u32),
+}
+
+#[derive(Clone, Debug)]
 pub enum Expr {
     Nil,
     True,
@@ -101,10 +110,8 @@ pub enum Expr {
     Local(LocalId),
     Upval(u16),
     Global(Str),
-    Index(Box<Expr>, Box<Expr>, u32),
-    Call(Box<Expr>, Vec<Expr>, u32),
-    Method(Box<Expr>, Str, Vec<Expr>, u32),
-    Bin(BinOp, Box<Expr>, Box<Expr>, u32),
+    Suffixed(Box<Expr>, Vec<Suffix>),
+    Chain(Box<Expr>, Vec<(BinOp, Expr, u32)>),
     Un(UnOp, Box<Expr>, u32),
     Table(Vec<TableItem>, u32),
     Paren(Box<Expr>),
@@ -112,6 +119,10 @@ pub enum Expr {
 
 impl Expr {
     pub fn is_multi(&self) -> bool {
-        matches!(self, Expr::Call(..) | Expr::Method(..) | Expr::Vararg)
+        match self {
+            Expr::Vararg => true,
+            Expr::Suffixed(_, s) => matches!(s.last(), Some(Suffix::Call(..) | Suffix::Method(..))),
+            _ => false,
+        }
     }
 }

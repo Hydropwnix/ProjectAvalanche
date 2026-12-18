@@ -314,15 +314,19 @@ impl TutorialManager {
                 Op::Test { success, failure } => self.test(host, read, x, success, failure, rider),
             }
         }
+        self.message_update(host.values(), x);
+        popups
+    }
+
+    pub fn message_update(&mut self, v: &mut UiValues, x: &Session) {
         let state = x.tutorial.as_ref().map_or(HudMessage::READY, |t| t.message.current);
         if state != self.message {
             self.message = state;
-            host.values().set_bool(id::HUDMESSAGE_IS_ENABLED, state == HudMessage::SHOWING);
+            v.set_bool(id::HUDMESSAGE_IS_ENABLED, state == HudMessage::SHOWING);
             if state != HudMessage::SHOWING {
-                host.values().set_bool(id::HUDMESSAGE_RIVAL_IS_ENABLED, false);
+                v.set_bool(id::HUDMESSAGE_RIVAL_IS_ENABLED, false);
             }
         }
-        popups
     }
 }
 
@@ -417,7 +421,9 @@ impl TutorialManager {
             host.values().set_bool(TRICK_IS_ENABLED, true);
             host.values().set_bool(id::LEADER_IS_ACTIVE, false);
         } else if self.shown && self.published {
-            // TODO(guess): a port choice — this branch waits for a UI update after the one above (the game publishes once per simulation frame; the port can take two steps in a drawn frame); settle: nothing to decode (drop it when the UI publishes once per simulation step).
+            // PORT(choice): this branch waits for a UI update after the one above (the port can take two steps in a
+            // drawn frame), to drop when the UI publishes once per simulation step; nothing to decode: the game
+            // publishes once per simulation frame.
             host.values().set_bool(TRICK_IS_DIRTY, false);
             host.values().set_bool(TRICK_SUCCESS, false);
             self.shown = false;
@@ -463,6 +469,10 @@ impl GameUi {
         self.tutorial.level_start(&mut self.values);
     }
 
+    pub fn tutorial_paused_frame(&mut self, x: &Session) {
+        self.tutorial.message_update(&mut self.values, x);
+    }
+
     pub fn tutorial_step(&mut self, s: &RiderState, x: &Session, events: &[TutorialEvent], rider: &str) -> usize {
         let mut manager = std::mem::take(&mut self.tutorial);
         let popups = manager.step(self, &|name| player_state(s, name), x, events, rider);
@@ -471,8 +481,8 @@ impl GameUi {
     }
 
     pub fn tutorial_popup(&mut self, key: &str) -> bool {
-        // TODO(guess): a port choice (the original has no real-time multiplayer; its popups pause the simulation);
-        // settle: none (a port feature).
+        // PORT(choice): a network session withholds the tutorial popups (above); the original has no real-time
+        // multiplayer, and its popups pause the simulation.
         if let Some(fe) = self.fe.as_mut().filter(|fe| fe.network_session) {
             fe.withheld_popups.push(key.to_string());
             return false;
@@ -681,5 +691,24 @@ EndObjective()
         update(&mut r, &mut w, &mut m, &mut h, 0.0);
         update(&mut r, &mut w, &mut m, &mut h, 0.0);
         assert!(!h.v.bool(id::HUDMESSAGE_IS_ENABLED), "the loop ended: the component back in state 7");
+    }
+
+    #[test]
+    fn a_paused_frame_takes_the_message_off() {
+        let mut v = UiValues::new();
+        let mut m = TutorialManager::default();
+        m.level_start(&mut v);
+        let mut t = Tutorial::default();
+        t.message.request(HudMessage::SHOWING, 1.0);
+        t.update(1.0 / 30.0);
+        let mut x = Session { tutorial: Some(t), ..Default::default() };
+        m.message_update(&mut v, &x);
+        assert!(v.bool(id::HUDMESSAGE_IS_ENABLED), "the message up");
+        let t = x.tutorial.as_mut().expect("tutorial");
+        for _ in 0..35 {
+            t.update(1.0 / 30.0);
+        }
+        m.message_update(&mut v, &x);
+        assert!(!v.bool(id::HUDMESSAGE_IS_ENABLED), "its second over under the pause");
     }
 }

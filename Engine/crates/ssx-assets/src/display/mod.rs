@@ -69,8 +69,7 @@ impl VideoMode {
     }
 
     pub fn hz(&self) -> String {
-        let (whole, frac) = (self.refresh_mhz / 1000, self.refresh_mhz % 1000);
-        if frac == 0 { format!("{whole}") } else { format!("{whole}.{frac:03}").trim_end_matches('0').to_string() }
+        hz_text(self.refresh_mhz)
     }
 
     pub(crate) fn from_json(v: &Json) -> Option<VideoMode> {
@@ -98,6 +97,11 @@ impl std::fmt::Display for VideoMode {
     }
 }
 
+pub fn hz_text(mhz: u32) -> String {
+    let (whole, frac) = (mhz / 1000, mhz % 1000);
+    if frac == 0 { format!("{whole}") } else { format!("{whole}.{frac:03}").trim_end_matches('0').to_string() }
+}
+
 pub fn parse_size(s: &str) -> Option<(u32, u32)> {
     let (w, h) = s.split_once('x')?;
     let side = |t: &str| t.parse::<u32>().ok().filter(|n| (1..=MAX_SIDE).contains(n));
@@ -112,8 +116,8 @@ pub fn render_height_valid(height: u32) -> bool {
     (MIN_RENDER_HEIGHT..=MAX_SIDE).contains(&height)
 }
 
-// TODO(guess): a port choice — the render resolution is a height in lines, the width following the window's shape
-// (1080p on 16:9 is 1920 x 1080, on 21:9 2560 x 1080); settle: none (the console had one output resolution).
+// PORT(choice): the render resolution is a height in lines, the width following the window's shape (1080p on 16:9 is
+// 1920 x 1080, on 21:9 2560 x 1080); the console had one output resolution.
 pub fn render_size(window: (u32, u32), height: Option<u32>) -> Option<(u32, u32)> {
     let height = height.filter(|&h| render_height_valid(h))?;
     let (w, h) = window;

@@ -350,6 +350,22 @@ fn a_format_1_folder_gets_its_movies_and_index() {
 }
 
 #[test]
+fn a_newer_versions_folder_is_not_set_up_again() {
+    let f = Fixture::new("newer");
+    f.run();
+    let mut m = f.marker();
+    m["format"] = 3.into();
+    f.set_marker(&m);
+    fs::remove_file(f.out().join("big/cache4/data/a_6.bin")).unwrap();
+    let before = fs::read(f.out().join(MARKER)).unwrap();
+    let e = setup::run(&f.iso, &f.out(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+    assert!(e.contains("newer version") && e.contains("format 3"), "{e}");
+    assert_eq!(fs::read(f.out().join(MARKER)).unwrap(), before);
+    assert!(!f.out().join("big/cache4/data/a_6.bin").exists());
+    assert_eq!(folder::state(&f.out()), State::Newer(3));
+}
+
+#[test]
 fn a_damaged_index_reads_only_the_parts_it_lost() {
     let f = Fixture::new("damaged");
     f.run();
@@ -370,6 +386,29 @@ fn a_damaged_index_reads_only_the_parts_it_lost() {
     assert!(s.already_done.is_empty());
     assert_eq!((s.members_kept, s.members_written, s.members_replaced), (f.files.len() - 2, 0, 0));
     assert_eq!(index_text(&f.out()), fresh);
+}
+
+#[test]
+fn a_complete_folder_with_files_gone_reads_only_those_parts_again() {
+    let f = Fixture::new("files-gone");
+    f.run();
+    let fresh = index_text(&f.out());
+    let out = f.out();
+    fs::remove_file(out.join("big/cache4/data/a_6.bin")).unwrap();
+    let large = out.join("big/data0/data/large.bin");
+    let cut = fs::read(&large).unwrap()[..1000].to_vec();
+    fs::write(&large, cut).unwrap();
+    fs::remove_file(out.join("disc/data/common/fmv/alps.vp6")).unwrap();
+    let state = folder::state(&out);
+    assert!(matches!(&state, State::FilesDamaged(w) if w.starts_with("3 files: 2 missing, 1 of another size")));
+    assert!(!state.playable() && state.needs_repair());
+    let s = f.run();
+    assert_eq!(s.extracted, ["data0", "cache4"], "the two archives with a damaged file");
+    assert_eq!(s.already_done.len(), ARCHIVES.len() - 2);
+    assert_eq!((s.members_written, s.members_replaced, s.members_kept), (1, 1, 3), "data0's 3 and cache4's 2 files");
+    assert_eq!((s.movies_written, s.movies_kept, s.movies_replaced), (1, 1, 0));
+    f.assert_complete();
+    assert_eq!(index_text(&out), fresh, "the repaired index is the fresh setup's");
 }
 
 #[test]

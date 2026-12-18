@@ -10,9 +10,12 @@ mod volume;
 mod tests;
 
 pub use boundary::{BoundaryRaster, MAX_BOUNDARY_SPANS, OUT_OF_BOUNDS, raster as boundary_raster};
-pub use build::{build, read_map};
+pub use build::{build, node_types, read_map, read_map_with_scene};
 pub use encode::sim_hash;
-pub use toml::{Intro, MAX_TIME_LIMIT_S, MAX_TITLE_CHARS, MapToml, Mode, RawMap, RawMapTable, from_table, parse_toml};
+pub use toml::{
+    Intro, MAX_TIME_LIMIT_S, MAX_TITLE_CHARS, MapToml, Mode, MusicDraw, MusicPlay, RawMap, RawMapTable, from_table,
+    parse_toml,
+};
 pub use volume::{Volume, VolumeShape};
 
 use crate::id::ContentId;
@@ -31,9 +34,10 @@ pub const HELI_LOCATORS: [&str; HELI_PATH_POINTS] = ["nis_intro_locator", "nis_o
 pub const MAX_ENTITIES: usize = 2048;
 pub const MAX_BODIES: usize = 256;
 pub const MAX_CAMERAS: usize = 64;
+pub const MAX_DLC_COLLISION_TRIANGLES: usize = 1_875_056;
 pub const MAX_COLLISION_TRIANGLES: usize = 1_824_266;
 pub const MAX_EXTRAS_BYTES: usize = 4096;
-pub const MAX_COORDINATE: f32 = 131_072.0;
+pub const MAX_COORDINATE: f32 = ssx_core::WORLD_EXTENT_M;
 pub const BOUNDARY_CELL: f32 = 10.0;
 pub const MAX_BOUNDARY_CELLS: usize = 1 << 18;
 pub const MAX_AO: f32 = 4.0;
@@ -93,6 +97,7 @@ pub struct Prop {
     pub ao: f32,
     pub gltf_node: usize,
     pub material: Option<ContentId>,
+    pub lod_threshold: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

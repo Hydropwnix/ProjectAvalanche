@@ -9,8 +9,8 @@ use super::session::NetSession;
 use crate::shell::game_mode::GameUiRes;
 use crate::shell::live::{LiveLevel, LiveSession};
 
-// TODO(guess): 32 lines a frame (the layer shows 6 and keeps 32); settle: none (a bound on what a server can make a
-// frame do).
+// PORT(choice): 32 lines a frame (the layer shows 6 and keeps 32), a bound on what a server can make a frame do; the
+// original has no chat.
 const LINES_PER_FRAME: usize = 32;
 
 #[derive(Default)]
@@ -115,16 +115,28 @@ pub fn sync(
         && level_shown
         && content.slot.serial() != counts.mods_said
     {
-        let (serial, off) = content.slot.switched_off();
+        let crate::shell::session_content::SwitchedOff { serial, mods: off, view_scripts: lights } =
+            content.slot.switched_off();
         counts.mods_said = serial;
-        if !off.is_empty() {
-            let whole = off.iter().all(|(_, ids)| ids.is_empty());
+        if !off.is_empty() || !lights.is_empty() {
+            let whole = lights.is_empty() && off.iter().all(|(_, ids)| ids.is_empty());
+            let mut named: Vec<String> =
+                off.iter().map(|(n, ids)| format!("{} ({} ids)", shown(n), ids.len())).collect();
+            named.extend(
+                lights.iter().map(|n| format!("{} (its scripts' view: lights, effects, models, markers)", shown(n))),
+            );
             info!(
                 "network: the server's policy switches off {}: {}",
-                if whole { "the client mods" } else { "the simulation changes of the client mods" },
-                off.iter().map(|(n, ids)| format!("{} ({} ids)", shown(n), ids.len())).collect::<Vec<_>>().join(", ")
+                if whole { "the client mods" } else { "the simulation and view changes of the client mods" },
+                named.join(", ")
             );
-            items.push(ChatIn::ModsOff { names: off.into_iter().map(|(n, _)| n).collect(), whole });
+            let mut names: Vec<String> = off.into_iter().map(|(n, _)| n).collect();
+            for n in lights {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            items.push(ChatIn::ModsOff { names, whole });
         }
     }
     ui.session_chat(items, said.chat);
@@ -140,8 +152,17 @@ pub fn sync(
     }
 }
 
-pub fn keys(live: Res<LiveSession>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut ui: ResMut<GameUiRes>) {
+pub fn keys(
+    live: Res<LiveSession>,
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
+    capture: Option<Res<crate::shell::game_mode::MenuCapture>>,
+    mut ui: ResMut<GameUiRes>,
+) {
     if live.level != LiveLevel::Up || live.ending() || ui.text_focused() || ui.chat_held() {
+        return;
+    }
+    if capture.is_some_and(|c| c.held()) {
         return;
     }
     let paused = ui.fe.as_ref().is_some_and(|fe| fe.screen != ssx_ui::game::fe::screens::id::HUD);

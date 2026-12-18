@@ -1,8 +1,10 @@
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 pub const API_LEVEL: u32 = 0;
 
-pub const BUILD_ID: &str = concat!("project-avalanche/", env!("CARGO_PKG_VERSION"));
+pub fn build_id() -> &'static str {
+    ssx_core::build::agent()
+}
 
 pub const DEFAULT_PORT: u16 = 27450;
 

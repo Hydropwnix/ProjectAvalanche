@@ -1,8 +1,11 @@
 use anyhow::Result;
 
+use ssx_formats::ghost::PoseBlock;
+
 use crate::curve::Curve;
 use crate::rider::{RideState, RiderState, World};
 use crate::scoring::{ScoringContext, ScoringInputs, number};
+use crate::session::dilation::DilationGameState;
 use crate::tricks::TrickType;
 use crate::tuning::Bundle;
 
@@ -10,17 +13,8 @@ use crate::tuning::Bundle;
 use crate::scoring::ScoreState;
 
 pub const REWIND_SNAPSHOTS: usize = 450;
-const N: usize = REWIND_SNAPSHOTS;
 const LIMIT_AFTER_OLDEST: usize = 1;
 const SESSION_TICKS: f32 = 60.0;
-
-fn prev(i: usize) -> usize {
-    (i + N - 1) % N
-}
-
-fn next(i: usize) -> usize {
-    (i + 1) % N
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct RecordFlags {
@@ -29,11 +23,21 @@ pub struct RecordFlags {
     pub nis_active: bool,
     pub trigger_reset: bool,
     pub warped: bool,
+    pub delta_ticks: f32,
+    pub time_dilation: DilationGameState,
 }
 
 impl Default for RecordFlags {
     fn default() -> Self {
-        Self { track_started: true, track_finished: false, nis_active: false, trigger_reset: false, warped: false }
+        Self {
+            track_started: true,
+            track_finished: false,
+            nis_active: false,
+            trigger_reset: false,
+            warped: false,
+            delta_ticks: crate::DT_TICKS,
+            time_dilation: DilationGameState::default(),
+        }
     }
 }
 
@@ -42,6 +46,9 @@ struct Snapshot {
     time: f32,
     valid: bool,
     state: RiderState,
+    delta_ticks: f32,
+    time_dilation: DilationGameState,
+    rider_block: Option<PoseBlock>,
 }
 
 #[derive(Clone, Debug)]
@@ -71,11 +78,24 @@ impl Default for RewindBuffer {
 
 impl RewindBuffer {
     pub fn new() -> Self {
+        Self::empty(vec![None; REWIND_SNAPSHOTS])
+    }
+
+    pub fn with_snapshots(snapshots: usize) -> Result<Self, std::collections::TryReserveError> {
+        let n = snapshots.max(REWIND_SNAPSHOTS);
+        let mut snaps = Vec::new();
+        snaps.try_reserve_exact(n)?;
+        snaps.resize(n, None);
+        Ok(Self::empty(snaps))
+    }
+
+    fn empty(snaps: Vec<Option<Snapshot>>) -> Self {
+        let n = snaps.len();
         Self {
-            snaps: vec![None; N],
+            snaps,
             cur: 0,
             oldest: 0,
-            newest: N - 1,
+            newest: n - 1,
             nb: 0,
             alpha: 0.0,
             time: 0.0,
@@ -90,8 +110,39 @@ impl RewindBuffer {
         }
     }
 
+    pub fn clear(&mut self) {
+        let mut snaps = std::mem::take(&mut self.snaps);
+        snaps.fill(None);
+        *self = Self::empty(snaps);
+    }
+
+    pub fn snapshots(&self) -> usize {
+        self.snaps.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ring_at(&self) -> usize {
+        self.snaps.as_ptr().addr()
+    }
+
+    pub fn ring_bytes(&self) -> usize {
+        self.snaps.capacity() * std::mem::size_of::<Option<Snapshot>>()
+    }
+
+    fn limit(&self) -> usize {
+        (self.oldest + LIMIT_AFTER_OLDEST) % self.snaps.len()
+    }
+
+    fn prev(&self, i: usize) -> usize {
+        (i + self.snaps.len() - 1) % self.snaps.len()
+    }
+
+    fn next(&self, i: usize) -> usize {
+        (i + 1) % self.snaps.len()
+    }
+
     pub fn len(&self) -> usize {
-        (self.newest + 1 + N - self.oldest) % N
+        (self.newest + 1 + self.snaps.len() - self.oldest) % self.snaps.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -130,6 +181,17 @@ impl RewindBuffer {
         (self.active && self.snap(self.cur).is_some()).then_some((self.cur, self.nb, self.alpha))
     }
 
+    pub fn terminated_slot(&self) -> Option<usize> {
+        (self.terminating && self.snap(self.cur).is_some()).then_some(self.cur)
+    }
+
+    pub fn restored_time_dilation(&self) -> Option<DilationGameState> {
+        if !(self.active || self.terminating) {
+            return None;
+        }
+        self.snap(self.cur).map(|x| x.time_dilation)
+    }
+
     fn snap(&self, i: usize) -> Option<&Snapshot> {
         self.snaps[i].as_ref()
     }
@@ -153,7 +215,7 @@ impl RewindBuffer {
     }
 
     pub fn record_with(&mut self, s: &RiderState, f: &RecordFlags) -> Option<usize> {
-        let in_air = s.state != RideState::Riding;
+        let in_air = s.bln_in_air();
         self.grounded_since_start = f.track_started && (self.grounded_since_start || !in_air);
         if self.active {
             self.janked_latch = false;
@@ -167,18 +229,29 @@ impl RewindBuffer {
         let w = self.cur;
         match &mut self.snaps[w] {
             Some(x) => {
-                (x.time, x.valid) = (self.time, valid);
+                (x.time, x.valid, x.delta_ticks, x.rider_block) = (self.time, valid, f.delta_ticks, None);
+                x.time_dilation = f.time_dilation;
                 x.state.clone_from(s);
             }
-            slot => *slot = Some(Snapshot { time: self.time, valid, state: s.clone() }),
+            slot => {
+                let state = s.clone();
+                *slot = Some(Snapshot {
+                    time: self.time,
+                    valid,
+                    state,
+                    delta_ticks: f.delta_ticks,
+                    time_dilation: f.time_dilation,
+                    rider_block: None,
+                })
+            }
         }
         if let Some(x) = &mut self.snaps[w] {
             x.state.grind.sa = None;
         }
         self.newest = w;
-        let n = next(w);
+        let n = self.next(w);
         if n == self.oldest {
-            self.oldest = next(self.oldest);
+            self.oldest = self.next(self.oldest);
         }
         if !self.grounded_since_start {
             self.oldest = n;
@@ -193,7 +266,7 @@ impl RewindBuffer {
             self.time += dt;
         }
         self.grounded_since_start = true;
-        self.record_with(s, &RecordFlags::default());
+        self.record_with(s, &RecordFlags { delta_ticks: dt, ..RecordFlags::default() });
     }
 
     #[cfg(test)]
@@ -204,12 +277,12 @@ impl RewindBuffer {
         let newest = self.snap(self.newest)?.time;
         let mut k = self.newest;
         while k != self.oldest && newest - self.time_of(k) < ticks {
-            k = prev(k);
+            k = self.prev(k);
         }
         let snap = self.snap(k)?.clone();
         restore(s, &snap.state);
         terminate_playback(s);
-        (self.newest, self.cur, self.time, self.janked_latch) = (k, next(k), snap.time, false);
+        (self.newest, self.cur, self.time, self.janked_latch) = (k, self.next(k), snap.time, false);
         (self.active, self.terminating, self.speed) = (false, false, 0.0);
         Some(newest - snap.time)
     }
@@ -218,10 +291,14 @@ impl RewindBuffer {
 fn restore(s: &mut RiderState, snap: &RiderState) {
     let (score, jump_trigger, graph) = (s.score, s.jump.trigger, s.graph);
     let (sa, feature) = (s.grind.sa.take(), s.grind.feature);
-    let pad_r1 = s.wingsuit.pad_r1;
+    let (pad_r1, oxygen_pad) = (s.wingsuit.pad_r1, s.survival.oxygen_pad);
     let temperature_enabled = s.survival.temperature_enabled;
+    let foot_pads = s.foot.as_ref().map(|f| (f.pad, f.prev));
     s.clone_from(snap);
-    s.wingsuit.pad_r1 = pad_r1;
+    if let (Some(f), Some((pad, prev))) = (s.foot.as_mut(), foot_pads) {
+        (f.pad, f.prev) = (pad, prev);
+    }
+    (s.wingsuit.pad_r1, s.survival.oxygen_pad) = (pad_r1, oxygen_pad);
     s.survival.temperature_enabled = temperature_enabled;
     s.score = score;
     s.score.restore_from_snapshot(&snap.score);
@@ -257,7 +334,6 @@ pub struct RewindTuning {
     pub transition_a_curve: Curve,
     pub transition_b_time: f32,
     pub transition_b_curve: Curve,
-    pub max_rewind_count: i32,
     pub time_dilation: crate::session::dilation::TimeDilationTuning,
 }
 
@@ -279,7 +355,6 @@ impl Default for RewindTuning {
             transition_a_curve: curve("curve_rewind_transitionA_time_dilation", &[[0.0, 1.0], [1.0, 0.0]]),
             transition_b_time: 0.3,
             transition_b_curve: curve("curve_rewind_transitionB_time_dilation", &[[0.0, 0.0], ramp_end, one]),
-            max_rewind_count: 3,
             time_dilation: Default::default(),
         }
     }
@@ -288,8 +363,6 @@ impl Default for RewindTuning {
 impl RewindTuning {
     pub fn load(bundle: &Bundle) -> Result<Self> {
         let a = bundle.view("Rewind Management SceneOp", "RewindManagementSceneOpAsset")?;
-        let cp = bundle.view("CharacterPropertiesSceneOpAsset", "CharacterPropertiesSceneOpAsset")?;
-        let cp_max = cp.asset("CharacterPropertiesAssetMax")?;
         Ok(Self {
             pre_time: number(&a, "RewindTimePreRewind")?,
             pre_curve: a.curve("RewindCurvePreRewindAsset")?,
@@ -301,7 +374,6 @@ impl RewindTuning {
             transition_a_curve: a.curve("RewindCurveTransitionARewindAsset")?,
             transition_b_time: number(&a, "RewindTimeTransitionBRewind")?,
             transition_b_curve: a.curve("RewindCurveTransitionBRewindAsset")?,
-            max_rewind_count: number(&cp_max, "MaxRewindCount")? as i32,
             time_dilation: crate::session::dilation::TimeDilationTuning::load(bundle)?,
         })
     }
@@ -337,6 +409,7 @@ pub struct RewindStep {
     pub speed: f32,
     pub stopped_at_start: bool,
     pub state: RewindState,
+    pub delta_ticks: f32,
 }
 
 impl RewindStep {
@@ -348,12 +421,18 @@ impl RewindStep {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RewindCount {
     pub rewinds_left: i32,
+    pub initial: i32,
     pub session_start: f32,
     pub enabled: bool,
     pub infinite: bool,
+    pub held_infinite: bool,
 }
 
 impl RewindCount {
+    pub fn write_infinite(&mut self, b: bool) {
+        self.infinite = b || self.held_infinite;
+    }
+
     pub fn can_rewind(&self, t: f32, janked: bool) -> bool {
         (self.enabled || janked) && (self.infinite || self.rewinds_left > 0 || t - self.session_start < SESSION_TICKS)
     }
@@ -409,18 +488,77 @@ pub struct RewindManager {
     pub timer: f32,
     pub start_index: usize,
     pub count: RewindCount,
+    pub count_initialised: bool,
+    pub live_rule: Option<LiveRewindRule>,
+    pub held_speed: f32,
+    held_steps: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveRewindRule {
+    Off,
+    Limit(i32),
+    Unlimited,
 }
 
 impl RewindManager {
     pub fn new(tuning: RewindTuning) -> Self {
-        let count =
-            RewindCount { rewinds_left: tuning.max_rewind_count, session_start: 0.0, enabled: true, infinite: true };
-        Self { tuning, state: RewindState::Idle, timer: 0.0, start_index: 0, count }
+        let (enabled, infinite, held_infinite) = (true, true, false);
+        let count = RewindCount { rewinds_left: 0, initial: 0, session_start: 0.0, enabled, infinite, held_infinite };
+        let (state, timer) = (RewindState::Idle, 0.0);
+        let (live_rule, held_speed, held_steps) = (None, 1.0, None);
+        Self {
+            tuning,
+            state,
+            timer,
+            start_index: 0,
+            count,
+            count_initialised: false,
+            live_rule,
+            held_speed,
+            held_steps,
+        }
     }
 
-    pub fn reset(&mut self, buf: &mut RewindBuffer) {
-        *buf = RewindBuffer::new();
-        (self.state, self.timer) = (RewindState::Idle, 0.0);
+    pub fn set_live_rule(&mut self, rule: LiveRewindRule) {
+        self.live_rule = Some(rule);
+        self.apply_live_rule();
+    }
+
+    // PORT(choice): a live session's rule (the server's `rewinds = off | N`) is written into the count of every node the
+    // level builds, the level start's and each restart's; so is a single-player package's `Unlimited`, which the
+    // objectives' writes of `BLN_RewindCountInfinite` then leave true (`held_infinite`). The console has no live
+    // session or packages: its count's flags come from the node's constructor and the objectives' writes alone.
+    fn apply_live_rule(&mut self) {
+        match self.live_rule {
+            Some(LiveRewindRule::Off) => self.count.enabled = false,
+            Some(LiveRewindRule::Limit(_)) => self.count.infinite = false,
+            Some(LiveRewindRule::Unlimited) => (self.count.infinite, self.count.held_infinite) = (true, true),
+            None => {}
+        }
+    }
+
+    pub fn init_count(&mut self, w: &World, resolved: bool) {
+        if self.count_initialised || !resolved {
+            return;
+        }
+        // PORT(choice): a live session's `rewinds = N` (the server's rule) is the count every init gives; the console
+        // has no live session, its count is always the resolved `MaxRewindCount`.
+        let n = match self.live_rule {
+            Some(LiveRewindRule::Limit(n)) => n,
+            _ => w.props.max_rewind_count as i32,
+        };
+        (self.count.rewinds_left, self.count.initial, self.count_initialised) = (n, n, true);
+    }
+
+    pub fn restart(&mut self, buf: &mut RewindBuffer) {
+        buf.clear();
+        *self = Self { live_rule: self.live_rule, held_speed: self.held_speed, ..Self::new(self.tuning.clone()) };
+        self.apply_live_rule();
+    }
+
+    pub fn held_steps(&self) -> Option<f32> {
+        self.held_steps
     }
 
     pub fn step(
@@ -433,6 +571,7 @@ impl RewindManager {
         dt: f32,
     ) -> RewindStep {
         use RewindState::*;
+        self.init_count(w, s.props_resolved);
         let (btn, janked) = (pad.rewind_held, s.janked.anim_complete);
         self.timer += 2.0;
         let secs = self.timer * 0.016_666_668;
@@ -441,6 +580,7 @@ impl RewindManager {
         let mut stepping = matches!(self.state, Enter | Rewinding | Decelerate | Accelerate | Replay);
         let forward = matches!(self.state, Accelerate | Replay);
         let (mut terminating, mut stopped_at_start) = (false, false);
+        let mut held_steps = None;
         let mut cur = buf.cur;
         match self.state {
             Idle => {
@@ -454,7 +594,7 @@ impl RewindManager {
                 if secs <= k.pre_time {
                     curve_factor(&k.pre_curve, secs / k.pre_time, &mut factor, &mut dilate);
                 } else {
-                    let n = prev(buf.cur);
+                    let n = buf.prev(buf.cur);
                     if janked && (self.count.rewinds_left == 0 || !self.count.enabled) {
                         self.count.rewinds_left = 1;
                     }
@@ -479,7 +619,7 @@ impl RewindManager {
                 }
             }
             Rewinding => {
-                if !btn || cur == (buf.oldest + LIMIT_AFTER_OLDEST) % N {
+                if !btn || cur == buf.limit() {
                     go(&mut self.state, &mut self.timer, Decelerate);
                 }
             }
@@ -527,35 +667,56 @@ impl RewindManager {
                 go(&mut self.state, &mut self.timer, Idle);
             } else {
                 buf.time += step;
-                if buf.time >= buf.time_of(next(cur)) {
-                    cur = next(cur);
+                if buf.time >= buf.time_of(buf.next(cur)) {
+                    cur = buf.next(cur);
                 }
-                (buf.nb, buf.alpha) = (next(cur), buf.blend(cur, next(cur)));
+                (buf.nb, buf.alpha) = (buf.next(cur), buf.blend(cur, buf.next(cur)));
             }
             if self.state == Replay && pad.takeover {
                 (stepping, terminating) = (false, true);
                 go(&mut self.state, &mut self.timer, Idle);
             }
         } else if stepping {
-            (dilate, step, factor) = (false, -2.0 * factor, 1.0);
+            let held = (self.state == Rewinding && self.held_speed != 1.0).then_some(self.held_speed);
+            (dilate, step, factor) = (false, -2.0 * factor * held.unwrap_or(1.0), 1.0);
             if cur != buf.oldest {
+                let from = buf.time;
                 buf.time += step;
-                while cur != buf.oldest && buf.valid(prev(cur)) && buf.time <= buf.time_of(prev(cur)) {
-                    cur = prev(cur);
+                // PORT(choice): a held speed's step (`rewinds.heldSpeed` ≠ 1) stops at the oldest + 1 and its time,
+                // the snapshot state 2 ends at (`RewindLimitOffset` 0x82CF32E0, tested at the next execution's match):
+                // the loop walks back over as many snapshots as the ticks reach, whole and fractional ticks as the
+                // game's, and a step over more than one snapshot would pass the limit, which that test then misses.
+                // The step is the ticks it went. The console always steps 2 ticks, one snapshot of its 30 Hz record,
+                // and so reaches the limit on it.
+                let stop = if held.is_some() { buf.limit() } else { buf.oldest };
+                while cur != buf.oldest
+                    && cur != stop
+                    && buf.valid(buf.prev(cur))
+                    && buf.time <= buf.time_of(buf.prev(cur))
+                {
+                    cur = buf.prev(cur);
                 }
-                (buf.nb, buf.alpha) = (prev(cur), buf.blend(cur, prev(cur)));
+                if held.is_some() {
+                    if cur == stop && buf.time < buf.time_of(stop) {
+                        buf.time = buf.time_of(stop);
+                    }
+                    step = buf.time - from;
+                }
+                (buf.nb, buf.alpha) = (buf.prev(cur), buf.blend(cur, buf.prev(cur)));
             } else {
                 buf.alpha = 0.0;
             }
             if cur == buf.oldest {
                 (stopped_at_start, step) = (true, 0.0);
             }
+            held_steps = held.filter(|_| step < 0.0).map(|_| -step / 2.0);
         } else if !buf.janked_latch {
             buf.time += step;
         }
         (buf.dilation_on, buf.dilation, buf.cur) = (dilate, factor, cur);
         (buf.active, buf.terminating, buf.speed) = (stepping, terminating, step / dt);
-        playback(buf, s, w, pad, ctx, dt);
+        self.held_steps = held_steps;
+        let delta_ticks = playback(buf, s, w, pad, ctx, dt);
         RewindStep {
             physics: !buf.active,
             next_dilation: if dilate { factor } else { 1.0 },
@@ -564,23 +725,31 @@ impl RewindManager {
             speed: buf.speed,
             stopped_at_start,
             state: self.state,
+            delta_ticks,
         }
     }
 }
 
-fn playback(buf: &RewindBuffer, s: &mut RiderState, w: &World, pad: &RewindPad, ctx: &ScoringContext, dt: f32) {
-    let Some(snap) = buf.snap(buf.cur) else { return };
+fn playback(buf: &RewindBuffer, s: &mut RiderState, w: &World, pad: &RewindPad, ctx: &ScoringContext, dt: f32) -> f32 {
+    let Some(snap) = buf.snap(buf.cur) else { return dt };
     if buf.active {
         restore(s, &snap.state);
         let mut c = *ctx;
         (c.rewind_active, c.rewind_speed, c.rewind_terminating) = (true, buf.speed, false);
         let inputs = playback_inputs(s, pad.flip_accel);
-        s.score.update_with(&w.tuning.scoring, &w.props, &inputs, &c, dt);
+        s.score.update_with(&w.tuning.scoring, &w.props, &inputs, &c, snap.delta_ticks);
+        snap.delta_ticks
     } else if buf.terminating {
         restore(s, &snap.state);
         terminate_playback(s);
+        snap.delta_ticks
+    } else {
+        dt
     }
 }
+
+mod rider_block;
+pub use rider_block::reversed_velocity;
 
 #[cfg(test)]
 mod tests;

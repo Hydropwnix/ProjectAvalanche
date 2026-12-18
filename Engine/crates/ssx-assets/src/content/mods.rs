@@ -6,12 +6,29 @@ use ssx_content::limits::MAX_LIST;
 use ssx_content::manifest::line_col;
 use ssx_content::path::check_package_path;
 use ssx_content::{DependencyError, Kind, Layer, Manifest, PackageSource, Registry, Report, start_order};
+use ssx_files::newer::Syntax;
 
 pub const MODS_DIR: &str = "Mods";
 pub const ENABLED_FILE: &str = "mods.toml";
+
+use ssx_content::data::vault_kinds::VaultKind;
 pub const ENABLED_FORMAT: u32 = 1;
 pub const MAX_ENABLED_BYTES: u64 = 256 << 10;
-pub const ROUTED_KINDS: [Kind; 26] = [
+pub const ROUTED_KINDS: [Kind; 32 + VaultKind::COUNT] = {
+    let mut all = [Kind::Texture; 32 + VaultKind::COUNT];
+    let mut i = 0;
+    while i < OWN_ROUTED_KINDS.len() {
+        all[i] = OWN_ROUTED_KINDS[i];
+        i += 1;
+    }
+    while i < all.len() {
+        all[i] = Kind::Vault(VaultKind::ALL[i - OWN_ROUTED_KINDS.len()]);
+        i += 1;
+    }
+    all
+};
+
+const OWN_ROUTED_KINDS: [Kind; 32] = [
     Kind::Texture,
     Kind::Model,
     Kind::Object,
@@ -38,6 +55,12 @@ pub const ROUTED_KINDS: [Kind; 26] = [
     Kind::Map,
     Kind::Trick,
     Kind::Gamemode,
+    Kind::Store,
+    Kind::Peak,
+    Kind::Range,
+    Kind::Ghost,
+    Kind::Camera,
+    Kind::GeDrop,
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -66,15 +89,14 @@ impl EnabledList {
             return Err(format!("{file}: over {MAX_ENABLED_BYTES} bytes"));
         }
         let text = std::str::from_utf8(bytes).map_err(|e| format!("{file}: not UTF-8: {e}"))?;
+        Syntax::Toml.check(bytes, i64::from(ENABLED_FORMAT)).map_err(|newer| format!("{file}: {newer}"))?;
         let parsed: EnabledFile = toml::from_str(text).map_err(|e| {
             let (line, col) = e.span().map_or((0, 0), |s| line_col(text, s.start));
             format!("{file}:{line}:{col}: {}", ssx_core::text::message(e.message()))
         })?;
         if parsed.format != ENABLED_FORMAT {
             let f = parsed.format;
-            return Err(format!(
-                "{file}: format {f}; this game reads format {ENABLED_FORMAT} (a newer launcher wrote it?)"
-            ));
+            return Err(format!("{file}: format {f}; this game reads format {ENABLED_FORMAT}"));
         }
         if parsed.mods.len() > MAX_LIST {
             return Err(format!("{file}: {} entries (at most {MAX_LIST})", parsed.mods.len()));
@@ -100,9 +122,10 @@ impl EnabledList {
     pub fn write(&self, app_dir: &Path) -> Result<(), String> {
         let text = self.to_toml();
         Self::parse(text.as_bytes(), ENABLED_FILE)?;
+        let path = app_dir.join(ENABLED_FILE);
+        Syntax::Toml.check_file(&path, i64::from(ENABLED_FORMAT)).map_err(|newer| newer.to_string())?;
         ssx_files::create_dir_all(app_dir).map_err(|e| e.to_string())?;
-        ssx_files::replace(&app_dir.join(ENABLED_FILE), text.as_bytes(), &ssx_files::Options::new())
-            .map_err(|e| e.to_string())
+        ssx_files::replace(&path, text.as_bytes(), &ssx_files::Options::new()).map_err(|e| e.to_string())
     }
 
     pub fn read(app_dir: &Path) -> Result<Option<Self>, String> {
@@ -127,15 +150,18 @@ pub struct Skipped {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mounted {
     pub folder: String,
     pub name: String,
     pub version: ssx_content::Version,
     pub priority: i32,
     pub kinds: BTreeMap<Kind, usize>,
+    pub idle: BTreeMap<Kind, usize>,
     pub scripts: usize,
     pub server_scripts: usize,
+    pub settings_ui: Option<ssx_content::manifest::SettingsPage>,
+    pub resource: ssx_content::manifest::Resource,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -194,6 +220,10 @@ impl Opened {
     pub fn sources(&self) -> Vec<&dyn ssx_content::Source> {
         self.open.iter().map(|(_, p)| p as &dyn ssx_content::Source).collect()
     }
+
+    pub fn recipes(&self) -> Vec<super::recipes::Declared> {
+        self.open.iter().filter_map(|(_, p)| super::recipes::Declared::of(p)).collect()
+    }
 }
 
 pub fn open_enabled_except(app_dir: &Path, except: Option<&str>) -> Opened {
@@ -213,6 +243,10 @@ pub fn open_enabled_except(app_dir: &Path, except: Option<&str>) -> Opened {
     for e in list.entries.iter().filter(|e| e.enabled) {
         let root = mods.join(&e.folder);
         let skip = |reason: String| Skipped { folder: e.folder.clone(), reason };
+        if let Err(reason) = ssx_content::install::package_folder(&e.folder) {
+            report.skipped.push(skip(reason));
+            continue;
+        }
         match std::fs::symlink_metadata(&root) {
             Ok(m) if m.is_dir() => {}
             Ok(m) if m.is_file() && e.folder.to_ascii_lowercase().ends_with(".zip") => {
@@ -274,14 +308,29 @@ pub fn mount_opened(registry: &mut Registry, opened: Opened) -> ModsReport {
     let Opened { mut report, open } = opened;
     for (folder, p) in open {
         let m = &p.manifest;
-        let mut kinds = BTreeMap::new();
+        let (mut kinds, mut idle) = (BTreeMap::new(), BTreeMap::new());
         for id in m.content_ids() {
             *kinds.entry(id.kind()).or_default() += 1;
+            if !id.read_from_packages() {
+                *idle.entry(id.kind()).or_default() += 1;
+            }
         }
         let scripts = m.scripts.client.len() + m.scripts.shared.len();
         let server_scripts = m.scripts.server.len() + m.scripts.shared.len();
         let (name, priority, version) = (m.resource.name.clone(), m.resource.priority, m.resource.version);
-        report.mounted.push(Mounted { folder, name, version, priority, kinds, scripts, server_scripts });
+        let (settings_ui, resource) = (m.settings_ui.clone(), m.resource.clone());
+        report.mounted.push(Mounted {
+            folder,
+            name,
+            version,
+            priority,
+            kinds,
+            idle,
+            scripts,
+            server_scripts,
+            settings_ui,
+            resource,
+        });
         registry.mount(Layer::ClientMods, priority, Box::new(p));
     }
     report.registry = registry.report();
@@ -315,8 +364,7 @@ impl ModsReport {
         for m in &self.mounted {
             let kinds: Vec<String> = m.kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
             out.push(format!("mods: {} ({}/, priority {}): {}", m.name, m.folder, m.priority, kinds.join(", ")));
-            let idle: Vec<String> =
-                m.kinds.iter().filter(|(k, _)| !ROUTED_KINDS.contains(k)).map(|(k, n)| format!("{k} ×{n}")).collect();
+            let idle: Vec<String> = m.idle.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
             if !idle.is_empty() {
                 out.push(format!("mods: {}: {} not read from mods yet (no effect)", m.name, idle.join(", ")));
             }
@@ -359,7 +407,10 @@ pub fn scan(app_dir: &Path) -> (Result<EnabledList, String>, Vec<ModFolder>) {
     let open = |folder: &str| -> Result<Manifest, String> {
         let root = mods.join(folder);
         match std::fs::symlink_metadata(&root) {
-            Ok(m) if m.is_dir() => PackageSource::open(&root).map(|p| p.manifest).map_err(|e| e.to_string()),
+            Ok(m) if m.is_dir() => {
+                ssx_content::install::package_folder(folder)?;
+                PackageSource::open(&root).map(|p| p.manifest).map_err(|e| e.to_string())
+            }
             Ok(_) if folder.to_ascii_lowercase().ends_with(".zip") => {
                 Err("a .zip: install it (the game reads package folders)".into())
             }
@@ -381,7 +432,7 @@ pub fn scan(app_dir: &Path) -> (Result<EnabledList, String>, Vec<ModFolder>) {
     let mut others: Vec<String> = std::fs::read_dir(&mods)
         .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).collect())
         .unwrap_or_default();
-    others.retain(|n| !n.starts_with('.') && !named.contains(&n.to_ascii_lowercase()));
+    others.retain(|n| !ssx_content::install::hidden(n) && !named.contains(&n.to_ascii_lowercase()));
     others.retain(|n| mods.join(n).is_dir() || n.to_ascii_lowercase().ends_with(".zip"));
     others.sort();
     for folder in others {

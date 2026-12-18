@@ -27,8 +27,14 @@ pub struct GhostModel {
     pub rig_file: PathBuf,
     pub rig: SceneGraph,
     pub bind: Vec<Srt>,
-    pub parts: Vec<GhostPart>,
+    pub lod_parts: Vec<Vec<GhostPart>>,
     pub problems: Vec<String>,
+}
+
+impl GhostModel {
+    pub fn parts(&self) -> &[GhostPart] {
+        self.lod_parts.first().map_or(&[], Vec::as_slice)
+    }
 }
 
 pub(crate) struct PartRef {
@@ -39,7 +45,7 @@ pub(crate) struct PartRef {
     pub material: Material,
 }
 
-pub(crate) fn part_refs(db: &Db<'_>, class: u32, key: u32) -> Result<Vec<PartRef>> {
+pub(crate) fn part_refs(db: &Db, class: u32, key: u32) -> Result<Vec<PartRef>> {
     let mut out = Vec::new();
     let Some(field) = db.field(class, key, FIELD_MESHES)? else { return Ok(out) };
     for r in refs(&field.data).into_iter().filter(|r| r.collection != 0) {
@@ -109,10 +115,10 @@ pub(crate) fn skin_of(file: &CrsfFile, rig: &SceneGraph, vertices: usize) -> Res
     Ok(skin)
 }
 
-pub fn load_model(big_root: &Path, track: &str) -> Result<GhostModel> {
+pub fn load_model(big_root: &Path, track: Option<&str>) -> Result<GhostModel> {
     let object = GhostSchemas::load(big_root)?.ghost_object;
     let key = fnv1(&object);
-    let (lod_thresholds, models) = with_track_db(big_root, track, |db| {
+    let (lod_thresholds, models) = crate::vault_db::with_level_db(big_root, track, |db| {
         let mut thresholds = Vec::new();
         let mut models = Vec::new();
         for f in db.fields(CLASS_GAMEOBJECT, key)? {
@@ -136,7 +142,8 @@ pub fn load_model(big_root: &Path, track: &str) -> Result<GhostModel> {
         Ok((thresholds, models))
     })?;
     let lods = models.iter().map(|m| m.iter().map(|p| p.name.clone()).collect()).collect();
-    let lod0 = models.into_iter().next().context("ghost_gameobject has no model")?;
+    let models_len = models.len();
+    let lod0 = models.first().context("ghost_gameobject has no model")?;
     let skeleton = lod0.iter().find_map(|p| p.skeleton.clone()).context("no part names a skeleton")?;
     let rig_file = asset_file(big_root, &skeleton).with_context(|| format!("rig {skeleton} not found"))?;
     let rig = CrsfFile::parse(&std::fs::read(&rig_file).with_context(|| format!("reading {}", rig_file.display()))?)
@@ -145,7 +152,7 @@ pub fn load_model(big_root: &Path, track: &str) -> Result<GhostModel> {
         .with_context(|| format!("{} has no SGRF scene graph", rig_file.display()))?;
     let mut problems = Vec::new();
     let mut loaded = Vec::new();
-    for p in lod0 {
+    for (lod, p) in models.into_iter().enumerate().flat_map(|(k, m)| m.into_iter().map(move |p| (k, p))) {
         if p.skeleton.as_deref() != Some(skeleton.as_str()) {
             problems.push(format!("{}: rig {:?}, drawn on {skeleton}", p.name, p.skeleton));
         }
@@ -158,28 +165,28 @@ pub fn load_model(big_root: &Path, track: &str) -> Result<GhostModel> {
             Ok((geom.clone(), crate::content::models::rider_mesh(big_root, &p.geom)?, file))
         };
         match read() {
-            Ok(x) => loaded.push((p, x)),
+            Ok(x) => loaded.push((lod, p, x)),
             Err(e) => problems.push(format!("{}: {e:#}", p.name)),
         }
     }
     let mut face_offsets = HashMap::new();
-    for (_, (_, _, file)) in &loaded {
+    for (_, _, (_, _, file)) in &loaded {
         for o in file.face_offsets.iter().flatten() {
             face_offsets.insert(o.joint.clone(), o.translate);
         }
     }
     let bind = bind_pose(&rig, &face_offsets);
-    let mut parts = Vec::new();
-    for (p, (geom, mesh, file)) in loaded {
+    let mut lod_parts: Vec<Vec<GhostPart>> = vec![Vec::new(); models_len];
+    for (lod, p, (geom, mesh, file)) in loaded {
         match skin_of(&file, &rig, mesh.positions.len()) {
-            Ok(skin) => parts.push(GhostPart { mesh_name: p.name, geom, mesh, skin, material: p.material }),
+            Ok(skin) => lod_parts[lod].push(GhostPart { mesh_name: p.name, geom, mesh, skin, material: p.material }),
             Err(e) => problems.push(format!("{}: {e:#}", p.name)),
         }
     }
-    if parts.is_empty() {
-        bail!("ghost_gameobject: no part loaded ({})", problems.join("; "));
+    if lod_parts[0].is_empty() {
+        bail!("ghost_gameobject: no part of LOD 0 loaded ({})", problems.join("; "));
     }
-    Ok(GhostModel { lod_thresholds, lods, rig_file, rig, bind, parts, problems })
+    Ok(GhostModel { lod_thresholds, lods, rig_file, rig, bind, lod_parts, problems })
 }
 
 const CLASS_CHARACTER: u32 = 0x1A08_2B62;
@@ -195,7 +202,15 @@ pub struct BotModel {
     pub rig: SceneGraph,
     pub bind: Vec<Srt>,
     pub light_nodes: Vec<Vec<crate::track_lights::LightNode>>,
+    pub board: Option<BotBoard>,
     pub problems: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct BotBoard {
+    pub mesh_name: String,
+    pub geom: String,
+    pub material: Material,
 }
 
 pub fn load_bot_model(big_root: &Path, track: Option<&str>, character: &str) -> Result<BotModel> {
@@ -206,7 +221,7 @@ pub fn load_bot_model(big_root: &Path, track: Option<&str>, character: &str) -> 
     if key == 0 {
         bail!("character {character} has no game object (field 0x030BB788)");
     }
-    let (lod_thresholds, models, light_nodes) = crate::vault_db::with_level_db(big_root, track, |db| {
+    let (lod_thresholds, models, light_nodes, board) = crate::vault_db::with_level_db(big_root, track, |db| {
         let mut thresholds = Vec::new();
         let (mut models, mut lights) = (Vec::new(), Vec::new());
         for f in db.fields(CLASS_GAMEOBJECT, key)? {
@@ -236,7 +251,8 @@ pub fn load_bot_model(big_root: &Path, track: Option<&str>, character: &str) -> 
                 _ => {}
             }
         }
-        Ok((thresholds, models, lights))
+        let board = crate::character::racer_board(db, CLASS_GAMEOBJECT, key)?;
+        Ok((thresholds, models, lights, board))
     })?;
     let skeleton = models
         .first()
@@ -247,7 +263,8 @@ pub fn load_bot_model(big_root: &Path, track: Option<&str>, character: &str) -> 
         .with_context(|| format!("parsing {}", rig_file.display()))?
         .scene
         .with_context(|| format!("{} has no SGRF scene graph", rig_file.display()))?;
-    let mut problems = Vec::new();
+    let (board, mut problems) = board;
+    let board = board.map(|m| BotBoard { mesh_name: m.mesh_name, geom: m.geom, material: m.material });
     let mut read_lods = Vec::new();
     for parts in models {
         let mut loaded = Vec::new();
@@ -292,5 +309,5 @@ pub fn load_bot_model(big_root: &Path, track: Option<&str>, character: &str) -> 
     if lods.first().is_none_or(|l| l.is_empty()) {
         bail!("game object {key:08x}: no LOD-0 part loaded ({})", problems.join("; "));
     }
-    Ok(BotModel { game_object: key, lod_thresholds, lods, rig_file, rig, bind, light_nodes, problems })
+    Ok(BotModel { game_object: key, lod_thresholds, lods, rig_file, rig, bind, light_nodes, board, problems })
 }

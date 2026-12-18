@@ -1,7 +1,9 @@
 use std::io::Write;
 
 use super::{Scratch, failing_at};
-use crate::{Error, Identity, Options, Step, copy_new, create_with, keep_copy, open_plain, rename_over};
+use crate::{
+    Error, Identity, Options, Step, copy_new, create_with, keep_copy, open_plain, rename_over, set_modified_plain,
+};
 
 type Keep = fn(&std::path::Path, &std::path::Path) -> Result<(), Error>;
 
@@ -108,5 +110,32 @@ fn identities_and_plain_files() {
         std::os::unix::fs::symlink(s.join("f"), s.join("link")).unwrap();
         assert_eq!(Identity::of(&s.join("link")).unwrap(), None);
         assert!(open_plain(&s.join("link")).unwrap().is_none());
+    }
+}
+
+#[test]
+fn a_modified_time_is_set_on_a_plain_file_only() {
+    let s = Scratch::new("modified");
+    let modified = |p: &std::path::Path| std::fs::symlink_metadata(p).unwrap().modified().unwrap();
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::write(s.join("f"), b"x").unwrap();
+    assert!(set_modified_plain(&s.join("f"), then).unwrap());
+    assert_eq!(modified(&s.join("f")), then);
+    std::fs::create_dir(s.join("d")).unwrap();
+    let folder = modified(&s.join("d"));
+    assert!(!set_modified_plain(&s.join("d"), then).unwrap());
+    assert_eq!(modified(&s.join("d")), folder);
+    assert_eq!(set_modified_plain(&s.join("missing"), then).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    #[cfg(unix)]
+    {
+        std::fs::write(s.join("target"), b"t").unwrap();
+        std::os::unix::fs::symlink(s.join("target"), s.join("link")).unwrap();
+        let (target, link) = (modified(&s.join("target")), modified(&s.join("link")));
+        assert!(!set_modified_plain(&s.join("link"), then).unwrap());
+        assert_eq!(modified(&s.join("target")), target);
+        assert_eq!(modified(&s.join("link")), link);
+        std::os::unix::fs::symlink(s.join("d"), s.join("folder-link")).unwrap();
+        assert!(!set_modified_plain(&s.join("folder-link"), then).unwrap());
+        assert_eq!(modified(&s.join("d")), folder);
     }
 }

@@ -167,6 +167,43 @@ fn jump_with_spin_input_lands_aligned() {
     assert_eq!(s.landing.quality, crate::landing::LandingQuality::Clean);
 }
 
+#[test]
+fn the_air_reads_the_stick_past_its_dead_zone() {
+    let air_inputs = |steer: f32| {
+        let mut seen = Vec::new();
+        let (_, turned, _) = jump_with(Input { steer, ..Input::default() }, TrickInput::default(), |s, _| {
+            seen.push(s.air.spin_input);
+        });
+        (turned, seen)
+    };
+    let (centred, _) = air_inputs(0.0);
+    let (resting, seen) = air_inputs(0.2);
+    assert!(!seen.is_empty() && seen.iter().all(|&x| x == 0.0), "a resting pad reached the air: {seen:?}");
+    assert_eq!(resting, centred, "the resting pad's jump is the centred stick's");
+    let (_, seen) = air_inputs(0.625);
+    assert!(seen.iter().any(|&x| (x - 0.5).abs() < 1e-6), "0.625 reaches the air as 0.5: {seen:?}");
+    assert!(seen.iter().all(|&x| (x - 0.625).abs() > 1e-3), "the raw stick reached the air: {seen:?}");
+}
+
+#[test]
+fn the_aerial_reads_the_rigs_trajectory() {
+    let turn = Quat::from_rotation_y(40f32.to_radians());
+    let (mut stale, mut rig, mut checked) = (Quat::IDENTITY, Quat::IDENTITY, false);
+    jump_with(Input::default(), TrickInput::default(), |s, i| {
+        if i == 6 {
+            stale = s.alignment;
+            s.traj_orientation = (turn * s.traj_orientation).normalize();
+            rig = s.traj_orientation;
+        } else if i == 7 {
+            let (to_rig, to_stale) = (s.traj_orientation.angle_between(rig), s.traj_orientation.angle_between(stale));
+            assert!(to_rig < 5f32.to_radians(), "{}° from the turned trajectory", to_rig.to_degrees());
+            assert!(to_stale > 35f32.to_radians(), "{}° from the controller's last output", to_stale.to_degrees());
+            checked = true;
+        }
+    });
+    assert!(checked, "the rider was not in the air at the check");
+}
+
 fn land_pitched(pitch: f32) -> RiderState {
     jump_with(Input::default(), TrickInput::default(), |s, _| {
         if s.air.prediction.is_some_and(|p| p.ticks < 9.0) {
@@ -184,18 +221,19 @@ fn land_pitched(pitch: f32) -> RiderState {
 }
 
 #[test]
-fn flipped_late_bails_and_loses_the_bank() {
+fn flipped_late_wipes_out_and_loses_the_bank() {
     let s = land_pitched(160f32.to_radians());
-    assert!(s.landing.touchdown_pitch > 135f32.to_radians(), "{}°", s.landing.touchdown_pitch.to_degrees());
-    assert_eq!(s.landing.quality, crate::landing::LandingQuality::Bail);
+    let l = &s.landing;
+    assert!(l.touchdown_pitch > 135f32.to_radians(), "{}°", l.touchdown_pitch.to_degrees());
+    assert!(!l.bail_on_landing && l.quality != crate::landing::LandingQuality::Bail && l.tumbling, "{l:?}");
     let sc = &s.score;
     assert!(sc.last_lost && sc.last_capture >= 500.0 && sc.score == 0.0, "{sc:?}");
     assert!((s.score.boost - 20.0).abs() < 1e-3, "boost {}", s.score.boost);
     let s = land_pitched(-160f32.to_radians());
-    assert!(
-        s.landing.touchdown_pitch < -135f32.to_radians() && s.landing.quality == crate::landing::LandingQuality::Bail
-    );
-    assert!(!s.score.last_lost && s.score.last_capture >= 500.0, "{:?}", s.score);
+    let l = &s.landing;
+    assert!(l.touchdown_pitch < -135f32.to_radians() && !l.bail_on_landing, "{l:?}");
+    assert_eq!(l.quality, crate::landing::LandingQuality::Tumble);
+    assert!(s.score.score >= 500.0, "{:?}", s.score);
 }
 
 #[test]
@@ -257,6 +295,28 @@ fn uber_crash_recovers_after_a_stop_and_a_hop() {
 }
 
 #[test]
+fn a_dead_rider_stays_down_after_an_uber_crash() {
+    let w = world(plane(3000.0, 0.0));
+    let mut s = moving(&w, Vec3::new(0.0, 1.0, -2000.0), Vec3::Z, 30.0 / KMH_PER_M_PER_TICK);
+    s.landing = crate::landing::LandingState { uber_crash: true, ..Default::default() };
+    s.uber_trigger = true;
+    s.tricks.ticks_since_sig_held = 100.0;
+    s.survival.health = 0.0;
+    let mut getting_up = None;
+    for i in 0..400 {
+        step(&mut s, &w, &Input { steer: 1.0, ..Input::default() }, DT_TICKS);
+        assert!(!matches!(s.landing.uber_recovery, UberRecovery::Hop(_)), "no hop (step {i})");
+        if getting_up.is_none() && matches!(s.landing.uber_recovery, UberRecovery::GettingUp(_)) {
+            getting_up = Some(i);
+            assert!(s.board_particle.stay_dead, "the dead loops picked");
+        }
+    }
+    let up = getting_up.expect("the slide ends with a stop request");
+    assert!((400 - up) as f32 * DT_TICKS > 2.0 * 110.0, "long past the get-up's tick 110: from step {up}");
+    assert!(s.landing.uber_crash && s.board_particle.enabled && s.state == RideState::Riding);
+}
+
+#[test]
 fn a_held_signature_crashes_twice_more_on_the_recovery_hops() {
     let w = world(plane(3000.0, 0.0));
     let mut s = moving(&w, Vec3::new(0.0, 1.0, -2000.0), Vec3::Z, 30.0 / KMH_PER_M_PER_TICK);
@@ -303,7 +363,7 @@ fn prewind_builds_on_the_ground_and_decays_without_the_stick() {
 }
 
 #[test]
-fn no_jump_while_wiping_out_and_only_an_air_phase_ends_the_bail() {
+fn no_jump_while_wiping_out_and_an_air_phase_ends_the_bail() {
     let w = world(plane(2000.0, 0.0));
     let mut s = moving(&w, Vec3::new(0.0, 1.0, -1500.0), Vec3::Z, 60.0 / KMH_PER_M_PER_TICK);
     (s.landing.bail_on_landing, s.landing.tumbling, s.landing.stable) = (true, true, false);
@@ -313,12 +373,8 @@ fn no_jump_while_wiping_out_and_only_an_air_phase_ends_the_bail() {
         step(&mut s, &w, &Input { jump: i < 8, ..Input::default() }, DT_TICKS);
         assert_eq!(s.state, RideState::Riding, "step {i}");
     }
-    assert!(s.landing.bail_on_landing, "no timer ends a pitch bail");
-    ride(&w, &mut s, &Input::default(), 900, |_| {});
-    let ground_speed = s.velocity.reject_from(s.ground_normal).length();
-    assert!(s.landing.bail_on_landing && !s.stopped && ground_speed < 1e-4, "{ground_speed}");
-    step(&mut s, &w, &Input { tuck: 1.0, ..Input::default() }, DT_TICKS);
     assert!(s.landing.bail_on_landing);
+    s.tricks.ticks_since_sig_held = f32::MAX;
     s.traj.y += 5.0;
     let (mut was_air, mut landed) = (false, false);
     for _ in 0..60 {
@@ -333,16 +389,48 @@ fn no_jump_while_wiping_out_and_only_an_air_phase_ends_the_bail() {
 }
 
 #[test]
+fn a_touchdown_on_its_back_raises_no_landing_bail() {
+    for degrees in [150.0f32, -150.0] {
+        let w = world(plane(2000.0, 0.0));
+        let mut s = moving(&w, Vec3::new(0.0, 1.0, -1500.0), Vec3::Z, kmh(60.0));
+        s.traj_orientation = Quat::from_rotation_x(degrees.to_radians()) * s.traj_orientation;
+        s.tricks.ticks_since_sig_held = f32::MAX;
+        super::super::carving::new_carving(&mut s, &w, DT_TICKS);
+        let l = &s.landing;
+        assert!(l.pitch.abs() > crate::landing::BAIL_ON_LANDING_PITCH, "{degrees}°: pitch {}°", l.pitch.to_degrees());
+        assert!(!l.bail_on_landing && l.quality != crate::landing::LandingQuality::Bail, "{degrees}°: {l:?}");
+        let mut wiped = 0;
+        ride(&w, &mut s, &Input::default(), 300, |s| wiped += usize::from(s.landing.tumbling));
+        let l = &s.landing;
+        assert!(!l.is_bailing() && !l.tumbling && l.pitch.abs() < 25f32.to_radians(), "{degrees}°: {l:?}");
+        eprintln!("{degrees}°: {wiped} wiping-out steps, then upright");
+    }
+}
+
+#[test]
 fn the_nested_flow_chains_offbalance_stable_stop_in_one_update() {
     let w = world(plane(500.0, 0.0));
     let mut s = moving(&w, Vec3::new(0.0, 1.0, 0.0), Vec3::Z, 0.0);
-    (s.nested_stable, s.request_stop, s.stopped) = (false, true, false);
+    (s.nested_stable, s.stopped, s.carving.subject_vars.request_stop) = (false, false, true);
     step(&mut s, &w, &Input::default(), DT_TICKS);
     assert!(s.stopped && s.nested_stable);
     let mut s = moving(&w, Vec3::new(0.0, 1.0, 0.0), Vec3::Z, 0.0);
-    (s.nested_stable, s.request_stop, s.landing.bail_on_landing) = (false, true, true);
+    s.nested_stable = false;
+    (s.carving.subject_vars.request_stop, s.carving.subject_vars.bail_on_landing) = (true, true);
     step(&mut s, &w, &Input::default(), DT_TICKS);
     assert!(!s.stopped && !s.nested_stable);
+}
+
+#[test]
+fn the_nested_flow_sees_a_stop_request_one_update_later() {
+    let w = world(plane(500.0, 0.0));
+    let mut s = moving(&w, Vec3::new(0.0, 1.0, 0.0), Vec3::Z, 3.0 / KMH_PER_M_PER_TICK);
+    step(&mut s, &w, &Input::default(), DT_TICKS);
+    assert!(s.request_stop && !s.stopped, "update 1 requests the stop");
+    step(&mut s, &w, &Input::default(), DT_TICKS);
+    assert!(s.request_stop && !s.stopped, "update 1's subject read RequestStop false");
+    step(&mut s, &w, &Input::default(), DT_TICKS);
+    assert!(s.stopped && s.speed() == 0.0, "update 2's subject took state_riding_stop");
 }
 
 #[test]

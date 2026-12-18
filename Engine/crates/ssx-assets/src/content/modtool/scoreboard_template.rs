@@ -7,7 +7,7 @@ const SERVER_DEFS: &str = include_str!("../../../../ssx-script/defs/ssx-api1-ser
 
 fn manifest(name: &str) -> String {
     format!(
-        r#"# The manifest of the package "{name}" (Project Avalanche; every key: Docs/architecture/content.md §2).
+        r#"# The manifest of the package "{name}" (Project Avalanche). Every key: https://github.com/MnkyArts/ProjectAvalanche/wiki/Resource-Packages
 # Check it with `ssx-assets mod check <folder>`, pack it with `ssx-assets mod pack <folder>`. A server runs it as a
 # resource: copy the folder into the server's resources/ and `start {name}` (or name it in server.toml).
 
@@ -37,15 +37,21 @@ closed_names = ["intruder"]
     )
 }
 
-const SERVER_LUAU: &str = r#"-- The scoreboard's server side. The API: types/ssx-api1-server.d.luau (luau-lsp), Docs/architecture/scripting.md §16.
+const SERVER_LUAU: &str = r#"-- The scoreboard's server side. The API: types/ssx-api1-server.d.luau (luau-lsp), https://github.com/MnkyArts/ProjectAvalanche/wiki/Server-Script-API
 -- Each player's row: the checkpoints passed, the finishes, the best time. The board goes to every player when it
 -- changes, and to a player who asks (the remote event "scoreboard:ask", answered with "scoreboard:board" to that
 -- player alone). The console command `scoreboard` prints the board, `scoreboard reset` clears it.
 
 local AFTER_WINNER = tonumber(get("after_winner")) or 0
 local CLOSED = {}
-for _, n in ipairs(get("closed_names") or {}) do
-    CLOSED[string.lower(n)] = true
+-- a setting's value is whatever resource.toml holds (or the server's settings): a list of names here
+local closedNames = get("closed_names")
+if type(closedNames) == "table" then
+    for _, n in ipairs(closedNames) do
+        if type(n) == "string" then
+            CLOSED[string.lower(n)] = true
+        end
+    end
 end
 
 local board = {}      -- player element -> row
@@ -225,7 +231,7 @@ addCommandHandler("scoreboard", function(player, command, what)
 end)
 "#;
 
-const CLIENT_LUAU: &str = r#"-- The scoreboard's client side. The API: types/ssx-api1-client.d.luau (luau-lsp), Docs/architecture/scripting.md.
+const CLIENT_LUAU: &str = r#"-- The scoreboard's client side. The API: types/ssx-api1-client.d.luau (luau-lsp), https://github.com/MnkyArts/ProjectAvalanche/wiki/Client-Script-API
 -- It asks the server for the board when it starts (the remote event "scoreboard:ask"), takes every board the server
 -- sends ("scoreboard:board"), and draws it at the stage's left while F3 is held.
 
@@ -245,8 +251,11 @@ addEventHandler("scoreboard:board", root, function(list)
 end)
 
 addEventHandler("onClientResourceStart", resourceRoot, function()
-    -- the round trip's client half: the server answers this client alone
-    triggerServerEvent("scoreboard:ask", localPlayer)
+    -- the round trip's client half: the server answers this client alone (`localPlayer` is nil only outside a
+    -- session, where a server's resource never runs)
+    if localPlayer then
+        triggerServerEvent("scoreboard:ask", localPlayer)
+    end
 end)
 
 bindKey("f3", "both", function(key, state)

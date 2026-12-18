@@ -40,17 +40,9 @@ pub struct Caster {
     pub prev_orientation: Quat,
     pub contact: Vec3,
     pub prev_contact: Vec3,
-    pub normal: Vec3,
+    pub ground: Quat,
     pub depth: f32,
     pub spray: Vec3,
-}
-
-pub fn ground_quat(n: Vec3) -> Quat {
-    let n = n.normalize();
-    let reference = if n.z >= n.x { Vec3::X } else { Vec3::Z };
-    let z = reference.cross(n).normalize();
-    let x = n.cross(z);
-    Quat::from_mat3(&bevy::math::Mat3::from_cols(x, n, z))
 }
 
 fn hamilton(a: Quat, b: Quat) -> Quat {
@@ -68,7 +60,7 @@ pub struct CasterTransforms {
 
 impl CasterTransforms {
     pub fn new(c: &Caster) -> Self {
-        let qn_inv = ground_quat(c.normal).inverse();
+        let qn_inv = c.ground.inverse();
         let delta_rot = hamilton(c.orientation.inverse(), c.prev_orientation).normalize();
         CasterTransforms {
             contact: c.contact,
@@ -346,6 +338,25 @@ impl TileSystem {
         self.owner.iter().filter(|&&o| o >= 0).count()
     }
 
+    pub fn restart(&mut self, changes: &mut Changes) {
+        for (i, v) in self.lookup.iter_mut().enumerate() {
+            if *v != NO_SLICE {
+                *v = NO_SLICE;
+                changes.lookup.push((i, NO_SLICE));
+            }
+        }
+        for (slice, owner) in self.owner.iter_mut().enumerate() {
+            if *owner >= 0 {
+                let base = slice * TEXELS * TEXELS;
+                self.slices[base..base + TEXELS * TEXELS].fill(UNTOUCHED);
+                changes.slices.push((slice as u16, Rect::FULL));
+                *owner = -1;
+            }
+        }
+        self.lru = (0..MAX_TILES as u16).rev().collect();
+        self.pending.clear();
+    }
+
     pub fn tiles_around(&self, p: Vec3) -> [IVec2; 4] {
         let t = IVec2::new(
             (p.x / TILE_WORLD - 0.5).floor() as i32 + self.offset.x,
@@ -476,7 +487,7 @@ impl TileSystem {
     pub fn update(&mut self, c: &Caster, disp: &Map128, noise: &[f32], changes: &mut Changes) {
         let delta_rot = hamilton(c.orientation.inverse(), c.prev_orientation).normalize();
         let motion = c.contact - c.prev_contact;
-        let spray = -c.spray * SPRAY_SCALE;
+        let spray = c.spray * SPRAY_SCALE;
         let np = NoiseParams {
             scale: c.depth * NOISE_DEPTH_GAIN - NOISE_DEPTH_BIAS,
             offset: Vec2::new(spray.x + motion.x, spray.z + motion.z),
@@ -603,7 +614,7 @@ mod tests {
             prev_orientation: Quat::from_xyzw(0.005_330_251, 0.366_272_53, -0.007_267_84, 0.930_507_6),
             contact: Vec3::new(10.0, 5.0, -7.0),
             prev_contact: Vec3::new(9.8, 5.02, -7.3),
-            normal: Vec3::new(0.2, 0.95, -0.1),
+            ground: crate::ride::ground_orientation(Vec3::new(0.2, 0.95, -0.1)),
             depth: 0.12,
             spray: Vec3::ZERO,
         };
@@ -651,10 +662,10 @@ mod tests {
     #[test]
     fn ground_frame_maps_up_to_the_normal() {
         for n in [Vec3::Y, Vec3::new(0.0, 0.8, 0.6), Vec3::new(0.6, 0.8, 0.0), Vec3::new(-0.5, 0.38, -0.78)] {
-            let q = ground_quat(n);
+            let q = crate::ride::ground_orientation(n);
             assert!(near(q * Vec3::Y, n.normalize(), 1e-5));
         }
-        let q = ground_quat(Vec3::new(0.6, 0.8, 0.0));
+        let q = crate::ride::ground_orientation(Vec3::new(0.6, 0.8, 0.0));
         let e = Quat::from_xyzw(-0.223_61, -0.670_82, -0.223_61, 0.670_82);
         assert!(q.dot(e).abs() > 0.999_99);
     }
@@ -673,6 +684,33 @@ mod tests {
         ts.begin_frame(&mut ch);
         assert_eq!(ts.lookup[(10 * ts.size.x + 10) as usize], NO_SLICE);
         assert_eq!(ts.slice_for(IVec2::new(-1, 0), &mut ch), None);
+    }
+
+    #[test]
+    fn a_restart_leaves_the_tiles_as_a_new_level_has_them() {
+        let (min, max) = (Vec3::new(-300.0, 0.0, -300.0), Vec3::new(300.0, 10.0, 300.0));
+        let mut ts = TileSystem::new(min, max);
+        let mut ch = Changes::default();
+        for x in 0..3 {
+            ts.slice_for(IVec2::new(x, 7), &mut ch).unwrap();
+        }
+        ts.begin_frame(&mut ch);
+        for t in 0..4 {
+            ts.slices[t * TEXELS * TEXELS + 5] = [10, 20, 30, 40];
+        }
+        ts.slice_for(IVec2::new(9, 9), &mut ch).unwrap();
+        let mut restart = Changes::default();
+        ts.restart(&mut restart);
+        let fresh = TileSystem::new(min, max);
+        assert!(ts.lookup == fresh.lookup && ts.slices == fresh.slices && ts.owner == fresh.owner);
+        assert!(ts.lru == fresh.lru && ts.pending.is_empty());
+        let lookup: Vec<usize> = restart.lookup.iter().map(|&(i, v)| (v == NO_SLICE).then_some(i).unwrap()).collect();
+        assert_eq!(lookup, (0..3).map(|x| (7 * ts.size.x + x) as usize).collect::<Vec<_>>());
+        assert_eq!(restart.slices, (0..4).map(|s| (s, Rect::FULL)).collect::<Vec<_>>());
+        let mut next = Changes::default();
+        ts.begin_frame(&mut next);
+        assert!(next.lookup.is_empty());
+        assert_eq!(ts.slice_for(IVec2::new(9, 9), &mut next), Some(0));
     }
 
     #[test]

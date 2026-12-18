@@ -28,7 +28,11 @@ impl BoundaryGrid {
 
     pub fn load(track_dir: &Path) -> Option<Self> {
         let track = track_dir.file_name()?.to_str()?;
-        let data = std::fs::read(track_dir.join(format!("{track}_track_boundary.spdt"))).ok()?;
+        let name = format!("{track}_track_boundary.spdt");
+        let data = match ssx_assets::data_roots::overlay_track_file(track, &name) {
+            Some(path) => std::fs::read(path).ok()?,
+            None => std::fs::read(track_dir.join(&name)).ok()?,
+        };
         Self::from_spdt(&SpdtFile::parse(&data).ok()?)
     }
 
@@ -60,6 +64,7 @@ pub struct BoundaryWind {
     pub force_timer: f32,
     pub force_strength: f32,
     pub force_direction: Vec3,
+    pub correction_off: bool,
 }
 
 impl BoundaryWind {
@@ -70,6 +75,7 @@ impl BoundaryWind {
             self.out_of_bounds = true;
             f
         } else {
+            let grid = grid.filter(|_| !self.correction_off);
             let cell = grid.map(|g| g.cell(position)).filter(|c| c & 0xC000 != 0);
             self.out_of_bounds = cell.is_some();
             let Some(cell) = cell else {

@@ -97,6 +97,8 @@ fn race(id: u16, state: &'static str) -> InstanceFrame {
         round: 3,
         clock_ms: 1500.0,
         standings: Vec::new(),
+        scene: Vec::new(),
+        props: Vec::new(),
     }
 }
 
@@ -135,12 +137,13 @@ fn riders_are_the_servers_and_checkpoints_hit_on_the_server() {
         instances: vec![race(1, "running")],
         players: vec![player(a.0, 1, 0, [0.0, 0.0, 0.0]), player(b.0, 1, 1, [5.0, 0.0, 0.0])],
         events: vec![ServerEvent::RoundStart { instance: 1, round: 3, drop: "alps0101".into() }],
+        making: Vec::new(),
     };
     assert_eq!(s.server.server_frame(f.clone()).unwrap().end_round, vec![]);
     s.carry();
     assert_eq!(out(&s.server, "race"), ["round 3 alps0101"]);
     let ca = s.client(a).unwrap();
-    let rider = |key, local| RiderView { key, name: "x".into(), position: [0.0; 3], local };
+    let rider = |key, local| RiderView { key, name: "x".into(), position: [0.0; 3], local, shown: true };
     let frame = GameFrame {
         now: now(1),
         riders: vec![rider(0, Some(local())), rider(SESSION_KEYS + 1, None)],
@@ -340,6 +343,7 @@ fn a_message_to_everyone_stays_in_its_sources_instance() {
             player(ids[2].0, 2, 0, [0.0; 3]),
         ],
         events: Vec::new(),
+        making: Vec::new(),
     };
     s.server.server_frame(f).unwrap();
     s.carry();
@@ -389,13 +393,14 @@ fn a_marker_of_an_instance_is_that_instances_alone() {
         instances: vec![race(1, "running"), race(2, "running")],
         players: vec![player(ids[0].0, 1, 0, [0.0; 3]), player(ids[1].0, 2, 0, [0.0; 3])],
         events: Vec::new(),
+        making: Vec::new(),
     };
     s.server.server_frame(f.clone()).unwrap();
     s.carry();
     s.server.execute_command(ssx_script::host::CommandOrigin::Console, "place").unwrap();
     s.carry();
     assert_eq!(out(&s.server, "scope"), ["false"], "a marker is no instance");
-    let rider = |key, local| RiderView { key, name: "x".into(), position: [0.0; 3], local };
+    let rider = |key, local| RiderView { key, name: "x".into(), position: [0.0; 3], local, shown: true };
     for (k, c) in ids.iter().enumerate() {
         let host = s.client(*c).unwrap();
         host.frame(GameFrame { now: now(1), riders: vec![rider(0, Some(local()))], ..GameFrame::default() }).unwrap();

@@ -9,7 +9,7 @@ fn value(c: u8) -> Option<u32> {
     } as u32)
 }
 
-pub fn decode(text: &[u8], max: u64) -> Result<Vec<u8>, String> {
+fn body_and_size(text: &[u8]) -> Result<(&[u8], u64), String> {
     let body = match text {
         [rest @ .., b'=', b'='] => rest,
         [rest @ .., b'='] => rest,
@@ -21,7 +21,15 @@ pub fn decode(text: &[u8], max: u64) -> Result<Vec<u8>, String> {
     if body.len() % 4 == 1 {
         return Err("base64 of a length no encoder makes".into());
     }
-    let size = body.len() as u64 / 4 * 3 + [0, 0, 1, 2][body.len() % 4];
+    Ok((body, body.len() as u64 / 4 * 3 + [0, 0, 1, 2][body.len() % 4]))
+}
+
+pub fn decoded_size(text: &[u8]) -> Result<u64, String> {
+    body_and_size(text).map(|(_, size)| size)
+}
+
+pub fn decode(text: &[u8], max: u64) -> Result<Vec<u8>, String> {
+    let (body, size) = body_and_size(text)?;
     if size > max {
         return Err(format!("a data URI of {size} bytes; at most {max} are read"));
     }

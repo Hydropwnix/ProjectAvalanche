@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use ssx_formats::attrib::collection;
-use ssx_formats::attrib::{Schema, Value, Vault};
+use ssx_formats::attrib::{Schema, Vault};
 
 use crate::gear::GearDb;
 
@@ -103,6 +103,7 @@ pub const FINISH_MESSAGE_HOLD_S: f32 = 1.0;
 pub struct EventInputs {
     pub dt_s: f32,
     pub rewinding: bool,
+    pub rewind_held: Option<f32>,
     pub player_y: f32,
     pub touching_end: bool,
     pub health: f32,
@@ -114,6 +115,8 @@ pub struct EventInputs {
     pub geotag_credits: i64,
     pub geotag_count: u32,
     pub last_safe_ground: [f32; 3],
+    pub rewind_enabled: bool,
+    pub janked: bool,
 }
 
 pub const MAX_RACERS: usize = 6;
@@ -133,12 +136,19 @@ pub struct RacerProgress {
     pub progress: f32,
     pub finish_ms: Option<u32>,
     pub points: f32,
+    pub clock_ms: u32,
+    pub descent: f32,
+    pub descent_lead: f32,
 }
 
 impl Default for RacerProgress {
     fn default() -> Self {
-        Self { split: -1, progress: 0.0, finish_ms: None, points: 0.0 }
+        Self { split: -1, progress: 0.0, finish_ms: None, points: 0.0, clock_ms: 0, descent: 0.0, descent_lead: 0.0 }
     }
+}
+
+pub fn split_gap(clock_ms: f32, start: f32, me: f32, low: f32) -> (bool, f32) {
+    if me < low { (true, clock_ms / (start - me) * (low - me)) } else { (false, clock_ms / (start - low) * (me - low)) }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -149,6 +159,9 @@ pub struct EventUpdate {
     pub finished: bool,
     pub results: bool,
     pub looped: bool,
+    pub rewind_enabled: Option<bool>,
+    pub ghost_clock_ms: Option<u32>,
+    pub hint: crate::death::HintWrites,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -164,6 +177,7 @@ pub struct EventSetup {
     pub objectives: Option<std::sync::Arc<crate::objectives::EventObjectives>>,
     pub message: crate::objectives::DropMessage,
     pub time_up_result: bool,
+    pub free_ride: bool,
 }
 
 impl EventSetup {
@@ -186,6 +200,7 @@ impl EventSetup {
             objectives: def.and_then(|d| d.objectives.clone()),
             message: def.map(|d| d.message.clone()).unwrap_or_default(),
             time_up_result: false,
+            free_ride: false,
         }
     }
 }
@@ -195,25 +210,50 @@ pub struct EventManager {
     pub setup: EventSetup,
     pub state: EventState,
     pub clock: EventClock,
+    pub ghost_clock: EventClock,
     pub waiting: bool,
     pub split: i32,
     pub split_times: Vec<(i32, u32)>,
     pub progress: f32,
     pub finish_ms: Option<u32>,
+    pub split_gap: f32,
     pub crossed_finish_line: bool,
     pub finish_message: Option<FinishMessage>,
     pub track_finished: bool,
     pub allow_outro: bool,
-    pub rewind_disabled: bool,
+    pub saved_rewind_enabled: Option<bool>,
     pub rewinds: u32,
     pub loops: u32,
     pub racers: Vec<RacerProgress>,
     pub request_loop_to_top: bool,
     pub nis_short: bool,
     pub result: Option<EventResult>,
+    pub built: Option<EventResult>,
     pub end_position: [f32; 3],
     pub time_up: bool,
     pub round_over: Option<bool>,
+    pub hud_feed: HudFeedCalls,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HudFeedCalls {
+    pub feeds: u32,
+    pub resets: u32,
+    pub loop_restarts: u32,
+    pub state: EventState,
+}
+
+impl Default for HudFeedCalls {
+    fn default() -> Self {
+        Self { feeds: 1, resets: 1, loop_restarts: 0, state: EventState::Idle }
+    }
+}
+
+impl HudFeedCalls {
+    fn fed(&mut self, state: EventState) {
+        self.feeds = self.feeds.wrapping_add(1);
+        self.state = state;
+    }
 }
 
 impl EventManager {
@@ -222,7 +262,11 @@ impl EventManager {
     }
 
     pub fn reset(&mut self) {
+        let mut calls = self.hud_feed;
         *self = Self::new(std::mem::take(&mut self.setup));
+        calls.resets = calls.resets.wrapping_add(1);
+        calls.fed(EventState::Idle);
+        self.hud_feed = calls;
     }
 
     pub fn end_round(&mut self, map: bool) {
@@ -248,6 +292,7 @@ impl EventManager {
             }
         }
         self.clock.restart();
+        self.ghost_clock.restart();
         self.track_finished = false;
         self.state = EventState::Running;
     }
@@ -256,13 +301,29 @@ impl EventManager {
         self.track_finished = false;
         timer.rewinding = false;
         self.clock.clear();
-        (self.split, self.progress, self.finish_ms) = (-1, 0.0, None);
+        self.ghost_clock.clear();
+        (self.split, self.progress, self.finish_ms, self.split_gap) = (-1, 0.0, None, 0.0);
         self.split_times.clear();
         self.finish_message = None;
+        self.hud_feed.loop_restarts = self.hud_feed.loop_restarts.wrapping_add(1);
+        self.hud_feed.fed(self.state);
     }
 
     pub fn on_entered_gameplay(&mut self) {
         self.waiting = false;
+    }
+
+    pub fn on_rider_dead(
+        &self,
+        timer: &mut crate::death::DeathTimer,
+        msg: &crate::death::RiderDead,
+        rewind_enabled: bool,
+        rewinds_left: i32,
+        hint_allowed: bool,
+    ) {
+        if matches!(self.state, EventState::Running | EventState::DelayedFinish) {
+            timer.on_rider_dead(msg, rewind_enabled, rewinds_left, hint_allowed);
+        }
     }
 }
 

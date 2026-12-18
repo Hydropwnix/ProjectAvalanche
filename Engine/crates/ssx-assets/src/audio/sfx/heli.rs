@@ -1,14 +1,7 @@
 use super::SfxEngine;
 use crate::sfx_aems::CsisHandle;
-use crate::sfx_dsp::sound3d::{Emitter, HELICOPTER, HELICOPTER_EMITTERS};
-
-pub mod tuning {
-    pub const ROTOR_BASE: i32 = 450;
-    pub const TD_START: f32 = 0.95;
-    pub const TD_STOP: f32 = 0.85;
-    pub const NIS_HOLD: f32 = 1.2;
-    pub const AHEAD: f32 = 300.0;
-}
+use crate::sfx_dsp::sound3d::{Emitter, EmitterTable, HELICOPTER_BUSES};
+use crate::sfx_game::AudioTuning;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HeliTransform {
@@ -78,18 +71,19 @@ impl HeliSounds {
                 if let Some(h) = self.nis_instance.take() {
                     sfx.stop(h);
                 }
-                self.nis_release = Some(tuning::NIS_HOLD * 1000.0 + now_ms);
+                self.nis_release = Some(sfx.tuning.nis_hold() * 1000.0 + now_ms);
             }
             _ => {}
         }
     }
 
-    pub fn frame_flags(&mut self, time_dilating: bool, time_dilation: f32) {
+    pub fn frame_flags(&mut self, tuning: &AudioTuning, time_dilating: bool, time_dilation: f32) {
+        let (_, start, stop) = tuning.time_dilation();
         if !self.dilation {
-            if time_dilating && time_dilation < tuning::TD_START {
+            if time_dilating && time_dilation < start {
                 self.dilation = true;
             }
-        } else if time_dilation > tuning::TD_STOP || !time_dilating {
+        } else if time_dilation > stop || !time_dilating {
             self.dilation = false;
         }
     }
@@ -106,13 +100,14 @@ impl HeliSounds {
             self.start(sfx);
         }
         self.transform = Some(*m);
-        let base = tuning::ROTOR_BASE;
-        let rotor = ((1000 - base) as f32 * m.speed_kmh).mul_add(0.002_857_142_8, base as f32);
+        let base = sfx.tuning.rotor_base();
+        let rotor = (1000i32.wrapping_sub(base) as f32 * m.speed_kmh).mul_add(0.002_857_142_8, base as f32);
         let rotor = (if rotor - 1000.0 < 0.0 { rotor } else { 1000.0 }) as i32;
         let moving = i32::from(m.speed_kmh >= 1.0);
         let (eye, look) = listener;
         let feet = (length(sub(m.position, eye)) * 3.280_84) as i32;
-        let ahead = [0, 1, 2].map(|i| tuning::AHEAD.mul_add(look[i], eye[i]));
+        let ahead_m = sfx.tuning.ahead();
+        let ahead = [0, 1, 2].map(|i| ahead_m.mul_add(look[i], eye[i]));
         let far = length(sub(ahead, m.position)).min(1000.0) as i32;
         let d = sub(m.position, eye);
         let n = length(d);
@@ -148,13 +143,14 @@ impl HeliSounds {
         }
     }
 
-    pub fn emitters(&self) -> Vec<Emitter> {
+    pub fn emitters(&self, table: &EmitterTable) -> Vec<Emitter> {
         let Some(t) = self.transform else { return Vec::new() };
-        HELICOPTER_EMITTERS
+        HELICOPTER_BUSES
             .iter()
-            .map(|&(bus, offset)| Emitter {
+            .zip(table.helicopter)
+            .map(|(&bus, settings)| Emitter {
                 bus,
-                settings: crate::sfx_dsp::sound3d::EmitterSettings { offset, ..HELICOPTER },
+                settings,
                 base: t.position,
                 rotation: t.rotation,
                 velocity: t.velocity,
@@ -195,14 +191,15 @@ mod tests {
     #[test]
     fn slow_motion_latch_has_hysteresis() {
         let mut h = HeliSounds::default();
-        h.frame_flags(true, 0.96);
+        let t = AudioTuning::from_words(&[(0x84, 0.95f32.to_bits()), (0x88, 0.85f32.to_bits())], [0; 3]);
+        h.frame_flags(&t, true, 0.96);
         assert!(!h.dilation);
-        h.frame_flags(true, 0.9);
+        h.frame_flags(&t, true, 0.9);
         assert!(h.dilation);
-        h.frame_flags(true, 0.86);
+        h.frame_flags(&t, true, 0.86);
         assert!(!h.dilation, "above 0.85 the latch clears");
-        h.frame_flags(true, 0.5);
-        h.frame_flags(false, 0.5);
+        h.frame_flags(&t, true, 0.5);
+        h.frame_flags(&t, false, 0.5);
         assert!(!h.dilation);
     }
 }

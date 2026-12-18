@@ -42,8 +42,7 @@ impl HeliJumpData {
             .context("nis_end_heli_grab binds no helicopter")?;
         let (p, q) = end_location;
         let heli_start = (p + q * Vec3::from_array(sp), (q * Quat::from_array(sq)).normalize());
-        let dir = big_root.join(ssx_assets::rig_anim::ANIM_DIR);
-        let db = ssx_assets::anim_db::AssetDb::load(&dir, &[ssx_assets::rig_anim::RIG_BUNDLE])?;
+        let db = ssx_assets::anim_db::AssetDb::load(big_root, &[ssx_assets::rig_anim::RIG_BUNDLE])?;
         let all = &db.streams.first().context("no anim_all.cba")?.1;
         let rig = Rig::load(all, HELI_RIG)?;
         let chain = rig.chain(RAIL_JOINT, "AITrajectory").with_context(|| format!("{HELI_RIG}: no {RAIL_JOINT}"))?;
@@ -80,32 +79,53 @@ pub struct HeliJumpUpdate {
     pub outro: bool,
 }
 
+pub type GrabOutros = super::read_ahead::ReadAhead<Arc<crate::outro::HeliGrabOutros>>;
+
 #[derive(Clone, Debug)]
 pub struct HeliJump {
     pub data: Arc<HeliJumpData>,
     pub outro_script: bool,
     pub big_root: PathBuf,
     pub event: String,
+    pub drop: ssx_assets::helicopter::DropRef,
     pub character: String,
     pub intercept: Intercept,
     pub contact: bool,
     pub outro: Option<Arc<IntroAssets>>,
+    pub grab: GrabOutros,
     launch: Option<(Vec3, Vec3)>,
 }
 
 impl HeliJump {
-    pub fn new(data: Arc<HeliJumpData>, outro_script: bool, big_root: &Path, event: &str, character: &str) -> Self {
+    pub fn new(
+        data: Arc<HeliJumpData>,
+        outro_script: bool,
+        big_root: &Path,
+        event: &str,
+        drop: ssx_assets::helicopter::DropRef,
+        character: &str,
+    ) -> Self {
         Self {
             data,
             outro_script,
             big_root: big_root.to_path_buf(),
             event: event.to_string(),
+            drop,
             character: character.to_string(),
             intercept: Intercept::default(),
             contact: false,
             outro: None,
+            grab: GrabOutros::default(),
             launch: None,
         }
+    }
+
+    pub fn read_outro_ahead(&mut self) -> Result<()> {
+        let (root, event, drop, character) =
+            (self.big_root.clone(), self.event.clone(), self.drop, self.character.clone());
+        self.grab.start("heli-grab-outros", move || {
+            crate::outro::prepare_heli_grab(&root, &event, drop, &character).map(Arc::new)
+        })
     }
 
     pub fn restart(&mut self) {
@@ -131,13 +151,13 @@ impl HeliJump {
             None
         };
         match assisted {
-            Some((v, _)) => {
+            Some((v, time)) => {
                 let written = v - s.traj_velocity;
-                s.jump.launch = written;
+                (s.jump.launch, s.jump.intercept) = (written, Some(time));
                 self.launch = Some((orig, written));
             }
             None => {
-                s.jump.launch = orig;
+                (s.jump.launch, s.jump.intercept) = (orig, None);
                 self.launch = None;
             }
         }
@@ -163,7 +183,7 @@ impl HeliJump {
         ev: &EventManager,
         effects: &[(String, crate::objectives::Effect)],
         intercept_before: Intercept,
-        next_dt: f32,
+        dt: f32,
     ) -> Result<HeliJumpUpdate> {
         use crate::objectives::Effect;
         let mut out = HeliJumpUpdate {
@@ -173,20 +193,30 @@ impl HeliJump {
             intercept_changed: intercept_before != self.intercept,
             outro: false,
         };
-        let grab = effects
-            .iter()
-            .any(|(_, e)| matches!(e, Effect::PlayNis(r) if r.name == ssx_assets::nis::HELI_GRAB_OUTRO_BINDING));
-        if grab && self.outro.is_none() {
+        let grab = effects.iter().find_map(|(_, e)| match e {
+            Effect::PlayNis(r) if r.name == ssx_assets::nis::HELI_GRAB_OUTRO_BINDING => Some(r),
+            _ => None,
+        });
+        if let Some(request) = grab
+            && self.outro.is_none()
+        {
             use crate::outro::{game_mode, track_end_reaction};
-            let reaction = ev.result.as_ref().and_then(|r| track_end_reaction(game_mode(&self.event), r));
-            let assets = crate::outro::prepare_heli_grab(&self.big_root, &self.event, &self.character, reaction)?;
+            let reaction = ev.built.as_ref().and_then(|r| track_end_reaction(game_mode(&self.event), r));
+            let outros = self.grab.take(|| {
+                crate::outro::prepare_heli_grab(&self.big_root, &self.event, self.drop, &self.character).map(Arc::new)
+            })?;
+            let assets =
+                outros.get(reaction).with_context(|| format!("no heli grab outro for reaction {reaction:?}"))?;
             let mut r = crate::outro::start_at(w, assets.clone(), END_LOCATION, s.level_start)?;
+            if let Some(i) = r.start.as_mut().and_then(|l| l.intro.as_mut()) {
+                i.bind_ghost(crate::objectives::binds_role(request, ssx_assets::nis::ROLE_GHOST1));
+            }
             crate::outro::carry_bound_rider(&mut r, s);
             *s = r;
             self.outro = Some(assets);
             out.outro = true;
         }
-        self.prepare_takeoff(s, w, next_dt);
+        self.prepare_takeoff(s, w, dt);
         Ok(out)
     }
 }

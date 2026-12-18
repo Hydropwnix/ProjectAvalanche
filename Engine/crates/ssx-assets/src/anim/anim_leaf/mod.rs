@@ -5,11 +5,12 @@ mod mirror;
 mod seq;
 mod timeline;
 
-use crate::anim_eval::{Controller, Env, GameState, Window, blend_new_weight, instantiate};
+use crate::anim_eval::{Controller, Env, GameState, PathNode, Window, blend_new_weight, instantiate};
 use crate::anim_graph::{Blend, BlendId, ChooserEntry, Ctrl, CtrlId, Selector, SigId};
 use crate::anim_pose::{AnimPose, Delta};
 
 pub use blend_array::*;
+pub(crate) use blend_array::{damp as blend_array_damp, select as blend_array_select};
 pub use chooser::*;
 pub use layers::*;
 pub use mirror::*;

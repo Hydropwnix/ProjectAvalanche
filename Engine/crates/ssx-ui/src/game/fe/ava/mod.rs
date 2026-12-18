@@ -3,22 +3,28 @@ pub mod browser;
 pub mod credits;
 pub mod files;
 pub mod hub;
+pub mod hud_layout;
 pub mod keyboard;
 pub mod maps;
+pub mod mods;
 #[cfg(feature = "net")]
 pub mod name_prompt;
 pub mod options;
+pub mod photo;
 pub mod port_settings;
+pub mod profile;
 #[cfg(feature = "net")]
 pub mod resource_settings;
 #[cfg(feature = "net")]
 pub mod session;
+pub mod settings_writer;
 
 #[derive(Default)]
 pub struct Ava {
     pub keyboard: keyboard::Keyboard,
     pub hub: hub::Hub,
     pub options: options::Options,
+    pub profile: profile::PlayerProfile,
     #[cfg(feature = "net")]
     pub name_prompt: name_prompt::NamePrompt,
     #[cfg(feature = "net")]
@@ -26,6 +32,9 @@ pub struct Ava {
     #[cfg(feature = "net")]
     pub profile_name_due: bool,
     pub maps: maps::Maps,
+    pub hud: hud_layout::HudEditor,
+    pub mods: mods::Mods,
+    pub photo: photo::Photo,
     #[cfg(feature = "net")]
     pub browser: browser::Browser,
     #[cfg(feature = "net")]
@@ -50,8 +59,7 @@ pub fn profile_name(fe: &crate::game::fe::FrontEnd) -> String {
     return name_prompt::join_name(fe);
     #[cfg(not(feature = "net"))]
     {
-        let _ = fe;
-        port_settings::DEFAULT_PLAYER_NAME.to_string()
+        fe.ava.profile.name(None).unwrap_or_else(|| port_settings::DEFAULT_PLAYER_NAME.to_string())
     }
 }
 
@@ -69,9 +77,12 @@ pub fn shown(text: &str, glyphs: Option<&std::collections::BTreeSet<char>>) -> S
 }
 
 pub fn bounded(text: &str, max: usize, glyphs: Option<&std::collections::BTreeSet<char>>) -> String {
-    let cut: String = match text.chars().nth(max) {
+    shown(&cut(text, max), glyphs)
+}
+
+pub fn cut(text: &str, max: usize) -> String {
+    match text.chars().nth(max) {
         Some(_) => text.chars().take(max.saturating_sub(3)).chain("...".chars()).collect(),
         None => text.to_string(),
-    };
-    shown(&cut, glyphs)
+    }
 }
