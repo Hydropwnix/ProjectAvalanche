@@ -47,6 +47,7 @@ fn requirements_are_not_met_by_the_installers_hidden_folders() {
         shader_check: None,
         script_check: None,
         map_check: None,
+        dlc: None,
     };
 
     let mut c = ssx_content::check::Checked::default();

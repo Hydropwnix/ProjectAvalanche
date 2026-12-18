@@ -200,6 +200,7 @@ fn run_with(options: ServerOptions, on_started: impl FnOnce(&Started)) -> Result
             fmt_layer: logging::stdout_layer,
         });
     }
+    info!("Project Avalanche server {}, protocol {}", ssx_core::build::shown(), ssx_net_proto::PROTOCOL_VERSION);
     if let Some(r) = &rules {
         r.log_is_up();
     }

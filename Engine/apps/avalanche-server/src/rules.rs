@@ -288,7 +288,7 @@ pub fn log_validation(log: Option<ResMut<ValidationLog>>, sessions: Query<(&Play
     }
 }
 
-pub fn status(stats: &ServerStats, out: &mut Vec<String>) {
+pub fn status(stats: &ServerStats, measures: Option<&ssx_net::server::ValidationMeasures>, out: &mut Vec<String>) {
     let checks: Vec<String> = Check::ALL
         .iter()
         .map(|c| {
@@ -324,4 +324,17 @@ pub fn status(stats: &ServerStats, out: &mut Vec<String>) {
         stats.frames_clamped,
         stats.frame_ms_most
     ));
+    let made: Vec<String> = ssx_gameplay::validate::Measure::ALL
+        .iter()
+        .filter_map(|&m| {
+            let c = measures?.0.of(m);
+            (c.made > 0).then(|| {
+                let worst = c.worst.map_or("-".into(), |(v, l)| format!("{v:.4} against {l:.4}"));
+                format!("{} {}/{} (largest {worst})", m.name(), c.found, c.made)
+            })
+        })
+        .collect();
+    if !made.is_empty() {
+        out.push(format!("validation measures found / made in the runs that ended: {}", made.join(", ")));
+    }
 }

@@ -1,5 +1,10 @@
 #[cfg(feature = "pipeline")]
+pub mod backup;
+#[cfg(feature = "pipeline")]
 pub mod copy_in;
+pub mod dev;
+#[cfg(feature = "pipeline")]
+pub mod owned;
 #[cfg(test)]
 mod tests;
 
@@ -7,6 +12,8 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+use ssx_core::layout::Layout;
 
 pub const HOME_ENV: &str = "PROJECT_AVALANCHE_HOME";
 pub use ssx_core::install::{RECOMPLAUNCHER_ENV, RECOMPLAUNCHER_FOLDER};
@@ -65,6 +72,7 @@ pub struct AppFolder {
     pub program_dir: Option<PathBuf>,
     pub recomplauncher: bool,
     pub ignored: Vec<String>,
+    pub dev_copy_of: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +93,7 @@ pub enum Problem {
     NoSystemFolder(&'static str),
     Unreadable(String),
     Unwritable(String),
+    NoDevCopy(String),
 }
 
 impl fmt::Display for AppFolderError {
@@ -122,6 +131,11 @@ impl fmt::Display for AppFolderError {
             Problem::NoSystemFolder(vars) => write!(f, "{what} cannot be found: {vars}. {fix}"),
             Problem::Unreadable(why) => write!(f, "{what}{at} cannot be looked at: {why}. {fix}"),
             Problem::Unwritable(why) => write!(f, "{what}{at} cannot be written to: {why}. {fix}"),
+            Problem::NoDevCopy(why) => write!(
+                f,
+                "A dev version keeps its own copy of your files{at}, and it could not be made: {why}. Your files are \
+                 unchanged."
+            ),
         }
     }
 }
@@ -145,15 +159,15 @@ impl Inputs<'_> {
 }
 
 pub fn program_dir() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    exe.parent().map(Path::to_path_buf).ok_or_else(|| "the program's path has no folder".to_owned())
+    Layout::this().as_ref().map(|layout| layout.root().to_path_buf()).map_err(Clone::clone)
 }
 
 pub fn current() -> &'static Result<AppFolder, AppFolderError> {
     static RESOLVED: OnceLock<Result<AppFolder, AppFolderError>> = OnceLock::new();
     RESOLVED.get_or_init(|| {
         let env = |k: &str| std::env::var_os(k);
-        resolve(&Inputs { env: &env, program_dir: program_dir(), system: System::this() })
+        let folder = resolve(&Inputs { env: &env, program_dir: program_dir(), system: System::this() })?;
+        if dev::on() { dev::resolve(folder) } else { Ok(folder) }
     })
 }
 
@@ -197,7 +211,7 @@ pub fn resolve(inputs: &Inputs<'_>) -> Result<AppFolder, AppFolderError> {
             };
             ignored.push(format!("{PORTABLE_MARKER} beside the program is not used: {winner}"));
         }
-        AppFolder { path, source, program_dir: program.clone().ok(), recomplauncher, ignored }
+        AppFolder { path, source, program_dir: program.clone().ok(), recomplauncher, ignored, dev_copy_of: None }
     };
     if let Some(value) = inputs.var(HOME_ENV) {
         let path = absolute(value, Source::Home)?;
@@ -321,5 +335,7 @@ pub fn resolved() -> Result<&'static AppFolder, AppFolderError> {
 pub fn checked() -> Result<&'static AppFolder, AppFolderError> {
     let folder = resolved()?;
     ensure_writable(folder)?;
+    #[cfg(feature = "pipeline")]
+    dev::ensure(folder)?;
     Ok(folder)
 }

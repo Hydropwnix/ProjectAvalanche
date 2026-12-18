@@ -124,3 +124,21 @@ fn an_unreadable_file_is_kept_aside_on_the_players_yes() {
     assert_eq!(read_object(&path).unwrap(), obj(json!({"vsync": false})));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_newer_versions_file_is_left_as_it_is() {
+    let dir = temp("newer");
+    let path = dir.join("settings.json");
+    let text = r#"{"format": 2, "vsync": "of another kind"}"#;
+    std::fs::write(&path, text).unwrap();
+    assert!(read_object(&path).unwrap_err().to_string().contains("newer version"));
+    let r = update_object(&path, |_| panic!("not changed"));
+    assert!(matches!(r, Err(UpdateError::Newer(n)) if (n.found, n.reads) == (2, FORMAT)), "{r:?}");
+    let e = replace_unreadable(&path, obj(json!({"vsync": true}))).unwrap_err().to_string();
+    assert!(e.contains("newer version"), "{e}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::write(&path, r#"{"format": 1, "a": 1}"#).unwrap();
+    assert_eq!(update_object(&path, |m| Ok(_ = m.remove("a"))).unwrap(), obj(json!({"format": 1})));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

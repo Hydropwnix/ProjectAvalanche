@@ -1,0 +1,32 @@
+untrusted comment: signature from minisign secret key
+RURZX6ulmitBM4apFOUYZ+wg37JJXkMUVBTHg9+5pYK60EfRyuPKhV1kdxaLSs13M7a37A2ugR3u1tMEsnJtp0f6/npAnb86NgU=
+trusted comment: timestamp:1797613485	file:keys.json	hashed
+wTPu/lzRHFB0W///QNf3utbqvF2BYMXQStys5iFfFvIqqzgRJI2Nowejgjk5SNmOBFaq9x7sBYR5LIZXk6OUAA==
+{
+  "channels": {
+    "candidate": {
+      "epoch": 1,
+      "keys": [
+        "RWTIdAxDwDTJbNw+MSEC6TI5vT31wjNcaOughcWbsXhHU+VoToES5gga"
+      ]
+    },
+    "dev": {
+      "epoch": 1,
+      "keys": [
+        "RWRmBvMeaanb40X/4WWkJLOnx4BA3MY3WjfDB+QX9vBhrvJP9//64SC7"
+      ]
+    },
+    "release": {
+      "epoch": 1,
+      "keys": [
+        "RWTIdAxDwDTJbNw+MSEC6TI5vT31wjNcaOughcWbsXhHU+VoToES5gga"
+      ]
+    }
+  },
+  "counter": 1,
+  "created": "2026-12-18T16:47:32Z",
+  "expires": "2028-02-21T16:47:32Z",
+  "format": 1,
+  "product": "project-avalanche",
+  "type": "keys"
+}

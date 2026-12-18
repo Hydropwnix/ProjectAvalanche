@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use bevy::camera::Hdr;
 use bevy::prelude::{
     App, ButtonInput, Commands, DetectChangesMut, Entity, FixedUpdate, Has, IntoScheduleConfigs, KeyCode, Msaa, Mut,
-    PostUpdate, Query, Res, ResMut, Resource, Update, With, Without, World, info, resource_exists, warn,
+    PostUpdate, Query, ResMut, Resource, Update, With, Without, World, info, resource_exists, warn,
 };
 use bevy::ui::IsDefaultUiCamera;
 use ssx_formats::csvdb::Geotag;
@@ -372,15 +372,20 @@ pub fn register(app: &mut App) {
 pub struct CameraTypeLink {
     pub restore: Option<i32>,
     pub current: Option<i32>,
+    pub picked: Option<i32>,
 }
 
-fn camera_type_to_fe(link: Option<Res<CameraTypeLink>>, mut ui: ResMut<GameUiRes>) {
-    let Some(t) = link.and_then(|l| l.current) else { return };
-    if let Some(fe) = ui.0.fe.as_mut()
-        && fe.camera_type != Some(t)
-    {
+fn camera_type_to_fe(link: Option<ResMut<CameraTypeLink>>, mut ui: ResMut<GameUiRes>) {
+    let Some(mut link) = link else { return };
+    let picked = link.picked.take();
+    let Some(t) = link.current else { return };
+    let Some(fe) = ui.0.fe.as_mut() else { return };
+    if fe.camera_type != Some(t) {
         info!("level: the camera's INT_CameraType is {t}");
         fe.camera_type = Some(t);
+    }
+    if let Some(p) = picked {
+        ssx_ui::game::fe::flow::store_camera_pick(fe, p);
     }
 }
 

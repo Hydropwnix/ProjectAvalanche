@@ -134,7 +134,11 @@ impl Update {
         if managed_by_recomplauncher() {
             return Err("RecompLauncher installed Project Avalanche: update it in RecompLauncher".into());
         }
-        let install = install::install_dir()?;
+        let layout = install::layout()?;
+        if let Some(why) = install::refuses(layout) {
+            return Err(why);
+        }
+        let install = layout.root().to_path_buf();
         let release = release.clone();
         let progress = Arc::new(Mutex::new(Progress { fraction: 0.0, detail: "Starting the download…".into() }));
         let (p, c) = (progress.clone(), ctx.clone());
@@ -150,6 +154,9 @@ impl Update {
         };
         if managed_by_recomplauncher() {
             return Err("RecompLauncher installed Project Avalanche: update it in RecompLauncher".into());
+        }
+        if let Some(why) = install::refuses(install::layout()?) {
+            return Err(why);
         }
         install::apply(staged)
     }

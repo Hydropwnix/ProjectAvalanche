@@ -112,6 +112,8 @@ pub struct Renderer {
     pub no_filters: bool,
     overlay: overlay::OverlayCache,
     grid: Mat2d,
+    on_top: Vec<(InstanceId, Inherited)>,
+    top_pass: bool,
 }
 
 #[derive(Default)]
@@ -177,6 +179,13 @@ impl Renderer {
             let inh = Inherited { xf: stage, cx: Cxform::IDENTITY, blend: BlendMode::Normal, mask: false, slice: None };
             self.instance(lib, player, r, inh, &mut out.commands);
         }
+        if !self.on_top.is_empty() {
+            self.top_pass = true;
+            for (id, inh) in std::mem::take(&mut self.on_top) {
+                self.instance(lib, player, id, inh, &mut out.commands);
+            }
+            self.top_pass = false;
+        }
         out
     }
 
@@ -196,7 +205,15 @@ impl Renderer {
 
     fn instance(&mut self, lib: &Library, player: &Player, id: InstanceId, inh: Inherited, out: &mut Vec<Command>) {
         let Some(inst) = player.get(id) else { return };
-        if !inst.visible && !inh.mask {
+        // PORT(choice): an instance the host names to be on top (the HUD layout screen's window, `Player::on_top`) is
+        // drawn after every level, over the HUD parts of the layers above its own; the console draws its layers in
+        // their order.
+        if !player.on_top.is_empty() && !self.top_pass && !inh.mask && player.on_top.contains(&id) {
+            self.on_top.push((id, inh));
+            return;
+        }
+        let placed = if player.hud_placements.is_empty() { None } else { player.hud_placements.get(&id) };
+        if !inst.visible && !inh.mask && !placed.is_some_and(|p| p.example) {
             return;
         }
         // TODO(guess): an instance with normal (or layer) blending pushes nothing, so the innermost other mode of its ancestors applies; settle: which render-tree nodes push.
@@ -208,8 +225,11 @@ impl Renderer {
             inst.blend
         };
         let matrix = wide_leaderboard(lib, player, inst).unwrap_or(inst.matrix);
-        let here =
-            Inherited { xf: inh.xf.mul(&matrix), cx: inh.cx.concat(&inst.cxform), blend, mask: inh.mask, slice: None };
+        let (matrix, cx) = match placed {
+            Some(p) => (hud_placed(player, inst, matrix, p), hud_faded(inh.cx, inst.cxform, p)),
+            None => (matrix, inh.cx.concat(&inst.cxform)),
+        };
+        let here = Inherited { xf: inh.xf.mul(&matrix), cx, blend, mask: inh.mask, slice: None };
         match &inst.kind {
             InstanceKind::Sprite(s) => {
                 // TODO(guess): the nine regions' mapping is Flash's model; settle: the consumer of the key data 0x82687D48 fills (kept at the mesh's +0x34, 0x82688BE8 → 0x82687250).
@@ -729,6 +749,40 @@ fn parent_to_root(player: &Player, inst: &Instance) -> Option<Mat2d> {
         }
     }
     Some(up)
+}
+
+fn hud_placed(player: &Player, inst: &Instance, m: Mat2d, p: &crate::display::HudPlaced) -> Mat2d {
+    let Some(up) = parent_to_root(player, inst) else { return m };
+    let Some(down) = up.inverse() else { return m };
+    down.mul(&p.matrix()).mul(&up).mul(&m)
+}
+
+fn hud_faded(parents: Cxform, own: Cxform, p: &crate::display::HudPlaced) -> Cxform {
+    let mut own = own;
+    // PORT(choice): the HUD layout screen draws a part the HUD hides or has faded out (its own alpha under 5 %) at its
+    // full alpha, as an example of where it goes; the console's HUD has no layout screen.
+    if p.example && own.mult[3] < 0.05 {
+        own.mult[3] = 1.0;
+    }
+    let alpha = if p.alpha.is_finite() { p.alpha.clamp(0.0, 1.0) } else { 1.0 };
+    Cxform { mult: [1.0, 1.0, 1.0, alpha], add: [0.0; 4] }.concat(&parents.concat(&own))
+}
+
+pub fn wide_shift(lib: &Library, player: &Player, id: InstanceId) -> f32 {
+    let mut cur = Some(id);
+    let mut steps = 0;
+    while let Some(c) = cur {
+        let Some(i) = player.get(c) else { return 0.0 };
+        if wide_leaderboard(lib, player, i).is_some() {
+            return player.hud_extra as f32;
+        }
+        cur = i.parent;
+        steps += 1;
+        if steps > 64 {
+            return 0.0;
+        }
+    }
+    0.0
 }
 
 fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<Mat2d> {

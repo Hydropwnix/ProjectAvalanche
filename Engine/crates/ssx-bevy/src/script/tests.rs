@@ -158,6 +158,8 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
     let mut values = ssx_ui::game::values::UiValues::default();
     let mut level2 = super::level2::Level2::default();
     let content = ssx_assets::content::GameContent::of(std::path::Path::new("no-disc"));
+    let audio = crate::audio::music::GameAudio::silent();
+    let menu_music_off = || audio.player.menu_music_off.load(std::sync::atomic::Ordering::Relaxed);
     let mut fx = Effects {
         state: &mut state,
         draws: &mut draws,
@@ -166,7 +168,7 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
         values: &mut values,
         glyphs: None,
         level2: &mut level2,
-        audio: None,
+        audio: Some(&audio),
         fe_audio: None,
         content: &content,
         song_card: None,
@@ -178,6 +180,7 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
         camera: Some(CameraOrder::Rider { key: 7, view: false }),
         fade: Some(FadeOrder { fade_in: false, seconds: 0.0, colour: 0xFF00_0000 }),
         hud: vec![HudOrder { package: "p".into(), title: "T".into(), text: "M".into(), seconds: 5.0 }],
+        menu_music_off: true,
         ..Orders::default()
     };
     let marker = MarkerView::placed(ssx_script::value::ElementId(9), "p", id("ava:marker/ring"), [0.0; 3]);
@@ -190,7 +193,9 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
     assert!(!fx.state.idle());
     let title = ssx_ui::text::isolate::wrap("T");
     assert!(fx.values.bool(id::HUDMESSAGE_IS_ENABLED) && fx.values.str(id::HUDMESSAGE_TITLE) == title);
+    assert!(menu_music_off(), "the menus' own music silent (PR #149)");
     fx.clear();
+    assert!(!menu_music_off(), "the menus' own music the game's again");
     assert_eq!(fx.draws.pending(), Some(0), "an empty draw list");
     assert_eq!(fx.markers.pending(), Some(0), "no markers");
     assert_eq!(fx.sounds.waiting(), 0, "the sounds waiting dropped");

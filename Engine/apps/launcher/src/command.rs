@@ -2,30 +2,26 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality,
-    ViewDistance,
+    AnisotropicFiltering, AntiAliasing, BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies,
+    ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
 };
 
 use ssx_assets::profiles::ProfileId;
+use ssx_core::layout;
 
 use crate::catalog;
 use crate::settings::{Mode, Music, Settings, Shading};
 
-fn next_to_launcher(name: &str) -> PathBuf {
-    let name = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
-    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(&name))).unwrap_or_else(|| PathBuf::from(name))
-}
-
 pub fn game_exe() -> PathBuf {
-    next_to_launcher("avalanche-game")
+    layout::program(layout::GAME)
 }
 
 pub fn viewer_exe() -> PathBuf {
-    next_to_launcher("asset-viewer")
+    layout::program("asset-viewer")
 }
 
 pub fn server_exe() -> PathBuf {
-    next_to_launcher("avalanche-server")
+    layout::program("avalanche-server")
 }
 
 pub const MANAGED_ENV: [&str; 9] = [
@@ -90,10 +86,14 @@ fn level_graphics(s: &Settings, push: &mut impl FnMut(&[&str])) {
     if s.shadow_quality != ShadowQuality::Original {
         push(&[ShadowQuality::FLAG, s.shadow_quality.arg()]);
     }
-    for (on, name) in [(!s.bloom, "--no-bloom"), (!s.fxaa, "--no-fxaa")] {
-        if on {
-            push(&[name]);
-        }
+    if !s.bloom {
+        push(&["--no-bloom"]);
+    }
+    if s.anti_aliasing != AntiAliasing::Fxaa {
+        push(&[AntiAliasing::FLAG, s.anti_aliasing.arg()]);
+    }
+    if s.anisotropic_filtering != AnisotropicFiltering::Off {
+        push(&[AnisotropicFiltering::FLAG, s.anisotropic_filtering.arg()]);
     }
 }
 
@@ -161,6 +161,9 @@ pub fn game(s: &Settings, big_root: &Path, profile: Option<&ProfileId>) -> Invoc
     }
     if s.resolution_scale != ResolutionScale::Native {
         push(&[ResolutionScale::FLAG, s.resolution_scale.arg()]);
+    }
+    if s.ui_anti_aliasing != UiAntiAliasing::Off {
+        push(&[UiAntiAliasing::FLAG, s.ui_anti_aliasing.arg()]);
     }
     if s.perf_overlay != PerfOverlay::Off {
         push(&[PerfOverlay::FLAG, s.perf_overlay.arg()]);
@@ -254,7 +257,7 @@ mod tests {
         let big = Path::new("data/big");
         let game = game(&s, big, Some(&id()));
         assert_eq!(file_name(&game), if cfg!(windows) { "avalanche-game.exe" } else { "avalanche-game" });
-        assert_eq!(game.program.parent(), viewer_exe().parent(), "both next to the launcher");
+        assert_eq!(game.program.parent(), viewer_exe().parent(), "both in one folder");
         let args: Vec<_> = game.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[..2], ["--big-root", "data/big"]);
         assert_eq!(args[2..4], ["--profile", "0123456789abcdef"], "the profile Play starts; never a save file");
@@ -309,29 +312,44 @@ mod tests {
             resolution_scale: ResolutionScale::Balanced,
             shadow_quality: ShadowQuality::Low,
             bloom: false,
-            fxaa: false,
+            anti_aliasing: AntiAliasing::Off,
+            anisotropic_filtering: AnisotropicFiltering::X16,
+            ui_anti_aliasing: UiAntiAliasing::X4,
             ..Settings::default()
         };
         let pair = |args: &[String], flag: &str, value: &str| args.windows(2).any(|w| w[0] == flag && w[1] == value);
         for args in [strings(game(&low, big, None)), strings(benchmark(&low, big))] {
             assert!(pair(&args, "--frame-limit", "60") && pair(&args, "--resolution-scale", "balanced"), "{args:?}");
             assert!(pair(&args, "--shadow-quality", "low"), "{args:?}");
-            assert!(args.iter().any(|a| a == "--no-bloom") && args.iter().any(|a| a == "--no-fxaa"), "{args:?}");
+            assert!(pair(&args, "--anisotropic-filtering", "16x"), "{args:?}");
+            assert!(pair(&args, "--ui-anti-aliasing", "4x"), "{args:?}");
+            assert!(args.iter().any(|a| a == "--no-bloom") && pair(&args, "--anti-aliasing", "off"), "{args:?}");
         }
         for (limit, arg) in [(FrameLimit::RefreshRate, "refresh"), (FrameLimit::at(165).unwrap(), "165")] {
             let args = strings(game(&Settings { frame_limit: limit, ..Settings::default() }, big, None));
             assert!(pair(&args, "--frame-limit", arg), "{args:?}");
         }
-        let sharp = Settings { resolution_scale: ResolutionScale::Supersampling200, ..Settings::default() };
-        for args in [strings(game(&sharp, big, None)), strings(benchmark(&sharp, big))] {
-            assert!(pair(&args, "--resolution-scale", "supersampling-200"), "{args:?}");
-        }
         let tool = strings(viewer(&low, big));
-        assert!(pair(&tool, "--shadow-quality", "low") && tool.iter().any(|a| a == "--no-fxaa"), "{tool:?}");
+        assert!(pair(&tool, "--shadow-quality", "low") && pair(&tool, "--anti-aliasing", "off"), "{tool:?}");
+        let smaa = Settings { anti_aliasing: AntiAliasing::SmaaHigh, ..Settings::default() };
+        for args in [strings(game(&smaa, big, None)), strings(viewer(&smaa, big)), strings(benchmark(&smaa, big))] {
+            assert!(pair(&args, "--anti-aliasing", "smaa-high"), "{args:?}");
+        }
+        assert!(pair(&tool, "--anisotropic-filtering", "16x"), "{tool:?}");
         assert!(!tool.iter().any(|a| a == "--frame-limit" || a == "--resolution-scale"), "{tool:?}");
+        assert!(!tool.iter().any(|a| a == "--ui-anti-aliasing"), "{tool:?}");
         for args in [strings(game(&Settings::default(), big, None)), strings(viewer(&Settings::default(), big))] {
-            for flag in ["--frame-limit", "--resolution-scale", "--shadow-quality", "--no-bloom", "--no-fxaa"] {
+            for flag in ["--frame-limit", "--resolution-scale", "--shadow-quality", "--no-bloom", "--anti-aliasing"] {
                 assert!(!args.iter().any(|a| a == flag), "{flag}: {args:?}");
+            }
+            for flag in ["--anisotropic-filtering", "--ui-anti-aliasing"] {
+                assert!(!args.iter().any(|a| a == flag), "{flag}: {args:?}");
+            }
+        }
+        for r in [ResolutionScale::Supersampling200, ResolutionScale::Supersampling133] {
+            let sharp = Settings { resolution_scale: r, ..Settings::default() };
+            for args in [strings(game(&sharp, big, None)), strings(benchmark(&sharp, big))] {
+                assert!(pair(&args, "--resolution-scale", r.arg()), "{args:?}");
             }
         }
     }

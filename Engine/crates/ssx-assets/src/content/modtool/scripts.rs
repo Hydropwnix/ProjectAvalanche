@@ -18,11 +18,7 @@ pub fn helper_path(given: Option<&Path>) -> PathBuf {
 }
 
 pub(super) fn beside(name: &str, given: Option<&Path>) -> PathBuf {
-    if let Some(p) = given {
-        return p.to_path_buf();
-    }
-    let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
-    std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(&exe))).unwrap_or_else(|| PathBuf::from(exe))
+    given.map_or_else(|| ssx_core::layout::program(name), Path::to_path_buf)
 }
 
 #[derive(Clone, Copy, Debug)]

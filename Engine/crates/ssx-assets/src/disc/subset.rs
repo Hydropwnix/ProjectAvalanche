@@ -133,6 +133,7 @@ pub fn run(
     if !dir.is_dir() {
         bail!("{} is not a folder (a link or a file): refused", out.display());
     }
+    super::setup::not_newer(out, MARKER, FORMAT)?;
     let same_disc = |m: &Value| {
         m["format"] == json!(FORMAT)
             && m["fingerprint"] == json!(disc_check.fingerprint)

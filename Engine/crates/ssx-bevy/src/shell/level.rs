@@ -592,7 +592,7 @@ fn load_ride(
         Ok((world, spawn))
     };
     let (world, looks) = crate::load_pool::join("ride looks", world_and_spawn, || {
-        ride_looks(cli, character, big_root, level, Some(track))
+        ride_looks(cli, character, big_root, level, Some(track), rules.switches.on_foot)
     });
     let (mut world, spawn) = world?;
     if let Some(qs) = &cli.quick_select {
@@ -660,7 +660,7 @@ pub(super) fn ride_setup(
     level: Option<&ssx_assets::content::level::LevelPackages>,
     w: RideWorld<'_>,
 ) -> Result<(ride::RideSetup, ssx_assets::content::characters::budget::RiderLooks)> {
-    let looks = ride_looks(cli, character, big_root, level, w.vault_track)?;
+    let looks = ride_looks(cli, character, big_root, level, w.vault_track, w.world.switches.on_foot)?;
     Ok(setup_with_looks(cli, big_root, w, looks))
 }
 
@@ -679,6 +679,7 @@ pub(super) fn ride_looks(
     big_root: &Path,
     level: Option<&ssx_assets::content::level::LevelPackages>,
     vault_track: Option<&str>,
+    on_foot: bool,
 ) -> Result<RideLooks> {
     let session = cli.live.is_some();
     let policy = ssx_assets::content::GameContent::of(big_root)
@@ -713,7 +714,7 @@ pub(super) fn ride_looks(
             s.character = ssx_formats::attrib::fnv1(stand_in.as_bytes());
         }
     }
-    let rider = rider_skin::load_rider(big_root, vault_track, &rr.request)
+    let rider = rider_skin::load_rider(big_root, vault_track, &rr.request, on_foot)
         .inspect_err(|e| warn!("character {character} unavailable, drawing a placeholder capsule: {e:#}"))
         .ok()
         .map(|mut r| {

@@ -322,6 +322,7 @@ pub(in crate::script) fn run(
         hud: ui.fe.as_ref().is_some_and(|f| f.screen == ssx_ui::game::fe::screens::id::HUD && !f.pads.system_ui),
         typing: ui.text_focused(),
         menus: i.capture.as_ref().is_some_and(|c| c.open()),
+        released: i.capture.as_ref().map_or(0, |c| c.released()),
     };
     m.actions.frame(&gate, &i.keys, &pressed.pads);
     let mine: Vec<&str> = m.packages.iter().map(String::as_str).collect();

@@ -424,6 +424,52 @@ fn music_play_and_draw_are_checked() {
 }
 
 #[test]
+fn an_own_mesh_takes_a_lod_threshold() {
+    let own = |extra: &str| {
+        race(|g| {
+            let q = g.quad(2.0, 1.0);
+            vec![g.node(&format!("{{\"name\":\"p\",\"mesh\":{q},\"extras\":{{\"ava_type\":\"prop\"{extra}}}}}"))]
+        })
+    };
+    let threshold = |scene: &str| read(RACE, scene).expect("an own mesh").definition.props[0].lod_threshold;
+    assert_eq!(threshold(&own("")), 0.0, "the game's 0 for a missing threshold");
+    assert_eq!(threshold(&own(",\"ava_lod_threshold\":0.05")), 0.05);
+    let unlimited = |scene: &str| {
+        let id: crate::ContentId = "pack:map/m".parse().unwrap();
+        crate::check::map_findings(&id, "map.toml", RACE, &read(RACE, scene)).into_iter().any(
+            |(severity, file, _, m)| {
+                severity == crate::check::Severity::Note
+                    && file == "s.gltf"
+                    && m.contains(
+                        "1 of the 1 own meshes have no ava_lod_threshold (or 0): each is drawn at any distance",
+                    )
+            },
+        )
+    };
+    assert!(unlimited(&own("")) && unlimited(&own(",\"ava_lod_threshold\":0")));
+    assert!(!unlimited(&own(",\"ava_lod_threshold\":0.05")));
+    assert_eq!(threshold(&own(",\"ava_lod_threshold\":8")), 8.0);
+    for bad in ["-0.01", "8.5", "1e40", "\"0.05\"", "[0.05]", "null"] {
+        refused(RACE, &own(&format!(",\"ava_lod_threshold\":{bad}")), "a number from 0 to 8");
+    }
+    let object = race(|g| {
+        vec![g.node(
+            "{\"name\":\"p\",\"translation\":[0,0,0],\"extras\":{\"ava_type\":\"prop\",\"ava_object\":\"ssx:object/x\",\
+             \"ava_lod_threshold\":0.05}}",
+        )]
+    });
+    refused(RACE, &object, "its record's lod_thresholds");
+    let spawn = race(|g| {
+        vec![g.node(
+            "{\"name\":\"s1\",\"translation\":[0,1,0],\"extras\":{\"ava_type\":\"spawn\",\"ava_slot\":1,\
+             \"ava_lod_threshold\":0.05}}",
+        )]
+    });
+    let e = refused(RACE, &spawn, "not read on a spawn node");
+    assert!(e.to_string().contains("ava_lod_threshold"), "{e}");
+}
+
+#[test]
 fn an_object_prop_takes_no_material() {
     let object = race(|g| {
         vec![g.node(

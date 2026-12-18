@@ -50,9 +50,12 @@ impl Launcher {
         let busy = self.job.is_some();
         let data = self.settings.game_data();
         let notice = if busy { None } else { data_state::notice(&self.data_state) };
-        if let Some((colour, text)) = notice.clone().filter(|_| self.data_state.needs_repair()) {
+        if let Some((colour, text)) =
+            notice.clone().filter(|_| self.data_state.needs_repair() || !data_state::may_set_up(&self.data_state))
+        {
             widgets::status(ui, colour, text);
         }
+        self.data_gone_notice(ui);
         rows::group(ui, "First start", Some("three steps"));
         let image_ok = matches!(self.check, Some(Ok(_)));
         rows::step_card(ui, 1, image_ok, "Your disc image", |ui| {
@@ -74,8 +77,8 @@ impl Launcher {
         });
         rows::step_card(ui, 2, image_ok, "Where the game data goes", |ui| {
             widgets::path(ui, &data);
-            widgets::note(ui, "About 4.7 GB.");
-            self.data_folder_buttons(ui, busy);
+            self.data_folder_verdict(ui);
+            self.data_folder_choices(ui, busy);
             let (colour, label) = data_state::status(&self.data_state);
             widgets::status(ui, colour, label);
             if let Some((_, text)) = notice.filter(|_| self.data_state == ssx_assets::folder::State::Unfinished) {
@@ -128,7 +131,8 @@ impl Launcher {
         widgets::field(ui, "Data folder");
         widgets::path(ui, &self.settings.game_data());
         widgets::note(ui, &folder);
-        self.data_folder_buttons(ui, busy);
+        self.data_folder_choices(ui, busy);
+        self.data_move_rows(ui, busy);
         if busy || self.data_state.needs_repair() || self.other_image() || self.image_for_unmarked() {
             self.setup_controls(ui);
         }
@@ -173,18 +177,6 @@ impl Launcher {
                  writes the marker.",
             );
         }
-    }
-
-    fn data_folder_buttons(&mut self, ui: &mut Ui, busy: bool) {
-        rows::buttons(ui, |ui| {
-            if widgets::button(ui, "Change…", Kind::Plain, !busy).clicked() {
-                self.pick_data_dir();
-            }
-            if widgets::button(ui, "Default", Kind::Plain, !busy && self.settings.game_data.is_some()).clicked() {
-                self.settings.game_data = None;
-                self.data_changed();
-            }
-        });
     }
 
     fn tuner_section(&mut self, ui: &mut Ui) {
@@ -614,13 +606,20 @@ impl Launcher {
                 }
             });
         } else {
-            let ready = matches!(self.check, Some(Ok(_))) && !self.running();
+            let newer = !data_state::may_set_up(&self.data_state);
+            let ready = matches!(self.check, Some(Ok(_)))
+                && !self.running()
+                && !newer
+                && !self.data_folder_refused()
+                && !self.data_place.busy();
             rows::buttons(ui, |ui| {
                 if widgets::button(ui, data_state::button(&self.data_state), Kind::Primary, ready).clicked() {
                     self.start_setup(ui.ctx());
                 }
             });
-            if !ready {
+            if newer {
+                widgets::note(ui, "Choose another data folder first: a newer version set this one up.");
+            } else if !ready {
                 widgets::note(ui, "Select a valid image first; the game must not be running.");
             }
         }

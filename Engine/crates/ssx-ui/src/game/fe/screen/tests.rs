@@ -75,3 +75,31 @@ fn an_anchor_is_the_clips_drawn_rectangle_on_the_stage() {
     let paths: Vec<&str> = listed.iter().map(|c| c.path.as_str()).collect();
     assert_eq!(paths, ["mcPanel", "mcPanel.mcBox"]);
 }
+
+#[test]
+fn an_anchor_in_a_placed_hud_part_is_where_it_is_drawn() {
+    let mut files = HashMap::new();
+    files.insert("data/common/fe/views/panel.gfx".to_string(), panel_movie());
+    let mut lib = Library::new(Box::new(Files(files)));
+    let (mut player, mut vm) = (Player::new(), Vm::new());
+    let m = lib.load_movie("views/panel.gfx").expect("the movie loads");
+    vm.load_level(&mut lib, &mut player, m, 0);
+    let root = *roots(&player, m).first().expect("its root");
+    let mut cx = vm.ctx(&mut lib, &mut player);
+    let panel = read(&mut cx, root, &parse_path("mcPanel").expect("a path")).expect("the panel");
+    let id = cx.player.child_by_name(root, "mcPanel", true).expect("the panel's clip");
+    let placed = crate::display::HudPlaced {
+        offset: [30.0, -40.0],
+        alpha: 0.4,
+        scale: 2.0,
+        pivot: [110.0, 70.0],
+        example: false,
+    };
+    cx.player.hud_placements.insert(id, placed);
+    let a = read(&mut cx, root, &parse_path("mcPanel.mcBox").expect("a path")).expect("the anchor");
+    assert_eq!(a.stage, [140.0, 30.0, 400.0, 160.0]);
+    assert!((a.alpha - 0.4).abs() < 1e-6, "{}", a.alpha);
+    cx.player.hud_placements.clear();
+    let back = read(&mut cx, root, &parse_path("mcPanel").expect("a path")).expect("the panel");
+    assert_eq!((back.stage, back.alpha), (panel.stage, panel.alpha));
+}

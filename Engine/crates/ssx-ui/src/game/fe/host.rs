@@ -23,6 +23,7 @@ pub enum Step {
     PointerMove(f32, f32),
     WindowMove(f32, f32),
     Click(crate::game::pointer::MouseButton),
+    PointerHold(crate::game::pointer::MouseButton, bool),
     Wheel(i32),
     Display(crate::game::display_class::DisplayClass),
     Input { id: String, down: bool },
@@ -122,6 +123,16 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
                 "quickchat" => Step::Chat(true),
                 "click" => Step::Click(crate::game::pointer::MouseButton::Left),
                 "rclick" => Step::Click(crate::game::pointer::MouseButton::Right),
+                w if w.starts_with("mhold=") || w.starts_with("mlift=") => {
+                    use crate::game::pointer::MouseButton as M;
+                    let b = match &w[6..] {
+                        "left" => M::Left,
+                        "right" => M::Right,
+                        "middle" => M::Middle,
+                        _ => anyhow::bail!("script step {w:?}: mhold=<left|right|middle> or mlift=<…>"),
+                    };
+                    Step::PointerHold(b, w.starts_with("mhold="))
+                }
                 w if w.starts_with("wheel:") => {
                     let n: i32 = w[6..].parse().with_context(|| format!("script step {w:?}: wheel:<notches>"))?;
                     anyhow::ensure!((-64..=64).contains(&n), "script step {w:?}: at most 64 notches");
@@ -458,6 +469,11 @@ impl Host {
                     self.pointer_release.push(b);
                     self.script_pointer = true;
                 }
+                Step::PointerHold(b, down) => {
+                    self.note(format!("pointer {b:?} {} (script)", if down { "held" } else { "let go" }));
+                    ui.pointer_button(b, down);
+                    self.script_pointer = true;
+                }
                 Step::Wheel(n) => {
                     self.note(format!("pointer wheel {n} (script)"));
                     ui.pointer_wheel(n);
@@ -753,12 +769,17 @@ mod tests {
     #[test]
     fn pointer_steps() {
         use crate::game::pointer::MouseButton;
-        let s = parse_script("6.5:move:1000,335.5,7:click,7.5:rclick,8:wheel:-3,9:wmove:-20,16384").unwrap();
+        let s = parse_script(
+            "6.5:move:1000,335.5,7:click,7.5:rclick,8:wheel:-3,9:wmove:-20,16384,10:mhold=middle,11:mlift=left",
+        )
+        .unwrap();
         assert_eq!(s[0], (6.5, Step::PointerMove(1000.0, 335.5)));
         assert_eq!(s[1], (7.0, Step::Click(MouseButton::Left)));
         assert_eq!(s[2], (7.5, Step::Click(MouseButton::Right)));
         assert_eq!(s[3], (8.0, Step::Wheel(-3)));
         assert_eq!(s[4], (9.0, Step::WindowMove(-20.0, 16_384.0)));
+        assert_eq!(s[5], (10.0, Step::PointerHold(MouseButton::Middle, true)));
+        assert_eq!(s[6], (11.0, Step::PointerHold(MouseButton::Left, false)));
         for bad in [
             "1:move:10",
             "1:move:10,",
@@ -771,6 +792,9 @@ mod tests {
             "1:wheel:-65",
             "1:wheel:two",
             "1:wheel:",
+            "1:mhold=",
+            "1:mhold=back",
+            "1:mlift=Left",
         ] {
             assert!(parse_script(bad).is_err(), "{bad}");
         }

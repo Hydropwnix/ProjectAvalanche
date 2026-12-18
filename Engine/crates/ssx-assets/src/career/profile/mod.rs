@@ -1,4 +1,5 @@
 mod campaign;
+pub mod globe_memory;
 pub mod made;
 pub mod mod_events;
 pub mod mod_state;

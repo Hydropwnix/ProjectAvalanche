@@ -14,6 +14,7 @@ use crate::tu_list::TuPage;
 use crate::tuner_page::TunerPage;
 use crate::ui::{self, ContentTab, ExtrasTab, MenuItem, ModsView, OnlineTab, Page, Section, SettingsTab, nav};
 use crate::update::Update;
+use crate::updater::Updates;
 
 pub struct ScreenshotPlan {
     pub path: PathBuf,
@@ -50,6 +51,7 @@ pub struct Launcher {
     pub save_path: Option<PathBuf>,
     pub save_exists: bool,
     pub profiles: crate::profile_list::ProfilesPage,
+    pub backups: crate::backup::Page,
     pub files_frame: Option<u64>,
     pub save_synced: bool,
     pub dlc_root: PathBuf,
@@ -58,7 +60,12 @@ pub struct Launcher {
     pub host: crate::host::HostPage,
     pub last_page: Page,
     pub last_online_tab: OnlineTab,
+    pub data_place: crate::data_place::DataPlace,
+    pub setup_offer: crate::setup_offer::SetupOffer,
+    pub install_offer: crate::install_offer::Offer,
+    pub removal: crate::install_offer::Removal,
     pub update: Update,
+    pub updates: Option<Updates>,
     pub program_missing: Vec<&'static str>,
     pub gallery: Gallery,
     pub check: Option<Result<DiscCheck, String>>,
@@ -100,10 +107,11 @@ pub struct Launcher {
 }
 
 fn program_missing() -> Vec<&'static str> {
-    if !crate::update::install::release_build() || crate::update::managed_by_recomplauncher() {
+    if crate::updater::IN_USE || !crate::update::install::release_build() || crate::update::managed_by_recomplauncher()
+    {
         return Vec::new();
     }
-    crate::update::install::install_dir().map(|dir| crate::update::install::missing(&dir)).unwrap_or_default()
+    crate::update::install::layout().map(crate::update::install::missing).unwrap_or_default()
 }
 
 pub fn art_request(settings: &Settings, ready: bool) -> art::Request {
@@ -121,6 +129,8 @@ impl Launcher {
     ) -> Self {
         gallery.attach(ctx);
         let app_dir = crate::settings::app_dir();
+        let (setup_offer, came_by_0_4) =
+            crate::setup_offer::SetupOffer::at_start(settings.setup_offer_left, settings.setup_offer_folder.as_deref());
         let mut app = Self {
             saved: settings.clone(),
             data_state: ssx_assets::folder::State::Missing,
@@ -150,6 +160,7 @@ impl Launcher {
             save_exists: false,
             save_path: None,
             profiles: Default::default(),
+            backups: Default::default(),
             files_frame: None,
             save_synced: true,
             dlc_root: DlcPage::root(&app_dir),
@@ -160,6 +171,11 @@ impl Launcher {
             last_page: Page::Play,
             last_online_tab: OnlineTab::default(),
             update: Update::Idle,
+            data_place: Default::default(),
+            setup_offer,
+            install_offer: Default::default(),
+            removal: Default::default(),
+            updates: None,
             program_missing: program_missing(),
             gallery,
             check: None,
@@ -199,7 +215,11 @@ impl Launcher {
             frame: 0,
             timing: None,
         };
+        if came_by_0_4.is_some() {
+            app.settings.setup_offer_folder = came_by_0_4;
+        }
         app.set_data_state(data_state);
+        app.take_up_move(ctx);
         app.profiles.refresh(ctx, &app.app_dir);
         app.refresh_mods(ctx);
         app.refresh_dlc(ctx);
@@ -210,7 +230,9 @@ impl Launcher {
         } else if let Some(iso) = app.settings.iso.clone().filter(|p| p.is_file()) {
             app.checking = Some(jobs::inspect(ctx, iso));
         }
-        if auto_update {
+        if crate::updater::IN_USE && !crate::update::managed_by_recomplauncher() {
+            app.updates = Some(Updates::new(ctx, auto_update));
+        } else if auto_update {
             app.update = Update::start_check(ctx);
         }
         app
@@ -350,6 +372,9 @@ impl Launcher {
     fn set_data_state(&mut self, state: ssx_assets::folder::State) {
         let data = self.settings.game_data();
         self.data_ready = state.playable();
+        if self.data_ready && self.settings.game_data_seen.as_ref() != Some(&data) {
+            self.settings.game_data_seen = Some(data.clone());
+        }
         self.data_state = state;
         self.data_disc =
             ssx_assets::setup::read_marker(&data).and_then(|m| m["fingerprint"].as_str().map(str::to_owned));
@@ -362,6 +387,14 @@ impl Launcher {
 
     pub fn start(&mut self, ctx: &egui::Context, inv: &Invocation, program: Program) {
         self.launch_error = None;
+        if self.data_place.moving.is_some() {
+            self.launch_error = Some("not started: the game data are being moved".into());
+            return;
+        }
+        if self.updates.as_ref().is_some_and(Updates::changing) || crate::updater::start::half_done() {
+            self.launch_error = Some("not started: an update is being put in place. Start the launcher again".into());
+            return;
+        }
         if !inv.program.is_file() {
             let path = inv.program.display();
             self.launch_error = Some(if program.is_game() {
