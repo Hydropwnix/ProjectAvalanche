@@ -6,6 +6,7 @@ use ssx_formats::gfx::shape::{DefineShape, ShapeRecord};
 use ssx_formats::gfx::types::{Matrix, Rect};
 
 use super::*;
+use crate::display::HudPlaced;
 use crate::display::tests::{empty_lib, po, rect_shape};
 use crate::fs::PackageOrigin;
 use crate::library::{FrameDef, FrameTag, MovieDef, MovieId, TimelineDef};
@@ -181,4 +182,25 @@ fn a_degenerate_matrix_hits_nothing() {
     assert!(!hit.shape(flat, (0.0, 0.0), Visibility::Ignore));
     assert_eq!(hit.pick((0.0, 0.0), &EVERY, &mut all(&player)), None);
     assert_eq!(player.to_local(flat, (0.0, 0.0)), None);
+}
+
+#[test]
+fn a_placed_hud_part_is_hit_where_it_is_drawn() {
+    let (lib, mut player) = world(vec![at(1, 20, "part", 100, 100, 1.0)]);
+    let part = named(&player, "part");
+    let placed = HudPlaced { offset: [200.0, 0.0], alpha: 0.5, scale: 2.0, pivot: [105.0, 105.0], example: false };
+    player.hud_placements.insert(part, placed);
+    let mut meshes = HitMeshes::default();
+    let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
+    assert!(hit.shape(part, px(296.0, 96.0), Visibility::Respect));
+    assert!(hit.shape(part, px(314.0, 114.0), Visibility::Respect));
+    assert!(!hit.shape(part, px(105.0, 105.0), Visibility::Respect), "not where its own matrix puts it");
+    assert!(!hit.shape(part, px(317.0, 105.0), Visibility::Respect));
+    assert_eq!(hit.pick(px(310.0, 110.0), &EVERY, &mut all(&player)), Some(part));
+    assert_eq!(hit.pick(px(105.0, 105.0), &EVERY, &mut all(&player)), None);
+    let (x, y) = player.to_local(part, px(305.0, 105.0)).expect("an invertible matrix");
+    assert!((x - 100.0).abs() < 1e-3 && (y - 100.0).abs() < 1e-3, "({x}, {y}): the square's centre");
+    player.hud_placements.clear();
+    let mut hit = Hit { player: &player, lib: &lib, meshes: &mut meshes };
+    assert_eq!(hit.pick(px(105.0, 105.0), &EVERY, &mut all(&player)), Some(part), "without the placement");
 }

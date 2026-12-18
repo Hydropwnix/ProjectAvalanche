@@ -780,11 +780,12 @@ fn install_in(
             });
         }
     }
-    if let Some(note) = record_note {
-        lines.push(format!("(the origin file could not be read, so it is written anew: {note})"));
-    }
-    if let Err(e) = records.write(app_dir) {
-        lines.push(format!("(where these came from is not remembered, so no update is offered: {e})"));
+    match (records.write(app_dir), record_note) {
+        (Ok(()), Some(note)) => {
+            lines.push(format!("(the origin file could not be read, so it was written anew: {note})"));
+        }
+        (Ok(()), None) => {}
+        (Err(e), _) => lines.push(format!("(where these came from is not remembered, so no update is offered: {e})")),
     }
     if let Ok(mut p) = progress.lock() {
         *p = Progress { fraction: 1.0, detail: "Done.".into() };

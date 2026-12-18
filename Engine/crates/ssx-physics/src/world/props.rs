@@ -70,6 +70,36 @@ fn placed_entry_box(pl: &Placement, vertices: &[[f32; 3]]) -> (Vec3, Vec3) {
     transform_box(rows, t, min, max)
 }
 
+pub fn cluster_holds(c: &ssx_content::model::CollisionCluster) -> bool {
+    c.vertices.len() <= 256
+        && c.triangles.len() <= u16::MAX as usize
+        && c.edges.len() == c.triangles.len()
+        && c.triangles.iter().flatten().all(|&k| usize::from(k) < c.vertices.len())
+}
+
+pub fn push_placement_parts(world: &mut CollisionWorld, collision: &Collision, pl: &Placement, entity: u32) -> usize {
+    let mut left_out = 0;
+    for c in &collision.clusters {
+        let v: Vec<Vec3> = c.vertices.iter().map(|&p| place(pl, Vec3::from_array(p))).collect();
+        if !cluster_holds(c) || v.iter().any(|p| !p.is_finite()) {
+            left_out += 1;
+            continue;
+        }
+        let material = prop_material_id(c.surface_id, pl.ao_multiplier());
+        let class = class_byte(c.group);
+        world.push_cluster(&v, None, None, &c.triangles, material, class);
+        let (lo, hi) = placed_entry_box(pl, &c.vertices);
+        world.set_cluster_entry_box(lo, hi);
+        world.set_cluster_entity(entity);
+        // TODO(guess): a prop's part frame taken as its placement's rotation quaternion; the game's static slot holds the frame of the prop's part as the world takes it from the entity's matrix (SCMComponent_BuildPartsFromPob 0x82945300 → the part's insertion; not followed); the rigid setup 0x82E753D0 reads only that orientation of a static side, whose mass terms are zero, so it signs those zeros, which reach K only where the body's own term is an exact zero; settle: the slot's quaternion of a placed, rotated and scaled prop in the emulator.
+        world.set_cluster_frame(Quat::from_xyzw(pl.rotation[0], pl.rotation[1], pl.rotation[2], pl.rotation[3]));
+        let edges: Vec<TriEdges> = c.edges.iter().map(|e| TriEdges { flags: e.flags, edge_cos: e.edge_cos }).collect();
+        world.set_triangle_edges(&edges, c.material);
+        world.stats.prop_class_clusters[class as usize] += 1;
+    }
+    left_out
+}
+
 struct PropCollision {
     collision: Option<Arc<Collision>>,
     audio: Option<AudioName>,
@@ -141,26 +171,7 @@ pub fn add_track_props(world: &mut CollisionWorld, big_root: &Path, track: &str,
         for pl in placements {
             world.stats.prop_instances += 1;
             let entity = world.add_entity(PropEntity { object: object.name.clone(), audio: audio.clone() });
-            for c in &collision.clusters {
-                let v: Vec<Vec3> = c.vertices.iter().map(|&p| place(pl, Vec3::from_array(p))).collect();
-                let material = prop_material_id(c.surface_id, pl.ao_multiplier());
-                let class = class_byte(c.group);
-                world.push_cluster(&v, None, None, &c.triangles, material, class);
-                let (lo, hi) = placed_entry_box(pl, &c.vertices);
-                world.set_cluster_entry_box(lo, hi);
-                world.set_cluster_entity(entity);
-                // TODO(guess): a prop's part frame taken as its placement's rotation quaternion; the game's static slot holds the frame of the prop's part as the world takes it from the entity's matrix (SCMComponent_BuildPartsFromPob 0x82945300 → the part's insertion; not followed); the rigid setup 0x82E753D0 reads only that orientation of a static side, whose mass terms are zero, so it signs those zeros, which reach K only where the body's own term is an exact zero; settle: the slot's quaternion of a placed, rotated and scaled prop in the emulator.
-                world.set_cluster_frame(Quat::from_xyzw(
-                    pl.rotation[0],
-                    pl.rotation[1],
-                    pl.rotation[2],
-                    pl.rotation[3],
-                ));
-                let edges: Vec<TriEdges> =
-                    c.edges.iter().map(|e| TriEdges { flags: e.flags, edge_cos: e.edge_cos }).collect();
-                world.set_triangle_edges(&edges, c.material);
-                world.stats.prop_class_clusters[class as usize] += 1;
-            }
+            push_placement_parts(world, collision, pl, entity);
         }
     }
     Ok(())

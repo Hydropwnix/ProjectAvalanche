@@ -123,7 +123,7 @@ pub(super) fn make_stage(fourcc: &[u8; 4], outputs: usize, ctor: &[f64]) -> Stag
         b"LS20" => Stage::Filter(dsp::FilterKind::LowShelf, dsp::Filter::default()),
         b"HS20" => Stage::Filter(dsp::FilterKind::HighShelf, dsp::Filter::default()),
         b"PI20" => Stage::Filter(dsp::FilterKind::Peaking, dsp::Filter::default()),
-        b"Co10" => Stage::Compressor { state: dsp::Compressor::default(), side: None },
+        b"Co10" => Stage::Compressor { state: dsp::Compressor::default(), side: None, key: Key::Own },
         b"DCl0" => Stage::Clip,
         b"MtP0" => Stage::Matrix { last: [1.0; 8] },
         b"Pn21" => Stage::Pan { last: Vec::new() },

@@ -1,4 +1,5 @@
 mod limits;
+mod props;
 mod reports;
 mod track;
 
@@ -6,6 +7,7 @@ mod track;
 mod tests;
 
 pub use limits::*;
+pub use props::{Enclosure, PROP_DEPTH_MARGIN_M, PropSolid, ShapePiece, SolidPiece, shape_pieces};
 pub use track::{Arrival, RiderValidation};
 
 pub use ssx_net_proto::Check;
@@ -83,10 +85,11 @@ pub enum Measure {
     Gates,
     TimeLimit,
     Frozen,
+    Prop,
 }
 
 impl Measure {
-    pub const ALL: [Measure; 19] = [
+    pub const ALL: [Measure; 20] = [
         Measure::Fall,
         Measure::Horizontal,
         Measure::Step,
@@ -106,6 +109,7 @@ impl Measure {
         Measure::Gates,
         Measure::TimeLimit,
         Measure::Frozen,
+        Measure::Prop,
     ];
 
     pub fn check(self) -> Check {
@@ -117,7 +121,8 @@ impl Measure {
             | Self::Execution
             | Self::StartPlace
             | Self::StartFirst
-            | Self::Frozen => Check::Step,
+            | Self::Frozen
+            | Self::Prop => Check::Step,
             Self::SplitOrder | Self::SplitHeight => Check::Splits,
             Self::Finish | Self::Gates => Check::Finish,
             Self::ClockStart | Self::ClockReady | Self::ClockBehind | Self::StartExecution | Self::TimeLimit => {
@@ -148,6 +153,7 @@ impl Measure {
             Self::Gates => "finish: the map's gates",
             Self::TimeLimit => "clock: the map's time limit",
             Self::Frozen => "step: a frozen rider's executions",
+            Self::Prop => "step: through a prop",
         }
     }
 

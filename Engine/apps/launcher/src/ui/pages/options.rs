@@ -1,7 +1,7 @@
 use eframe::egui::{RichText, Ui};
 use ssx_assets::port_options::{
-    BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing,
-    ViewDistance,
+    AnisotropicFiltering, AntiAliasing, BootMovie, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies,
+    ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
 };
 
 use crate::app::Launcher;
@@ -42,6 +42,8 @@ fn menu_focus_label(m: MenuFocus) -> &'static str {
 
 pub fn scale_label(r: ResolutionScale) -> &'static str {
     match r {
+        ResolutionScale::Supersampling200 => "Supersampling 200 % (×2)",
+        ResolutionScale::Supersampling133 => "Supersampling 133 % (×1.33)",
         ResolutionScale::Native => "Native (the original's)",
         ResolutionScale::UltraQuality => "Ultra Quality (÷1.3)",
         ResolutionScale::Quality => "Quality (÷1.5)",
@@ -101,8 +103,10 @@ impl Launcher {
             resolution_scale: s.resolution_scale,
             shadow_quality: s.shadow_quality,
             bloom: s.bloom,
-            fxaa: s.fxaa,
+            anti_aliasing: s.anti_aliasing,
             view_distance: s.view_distance,
+            anisotropic_filtering: s.anisotropic_filtering,
+            ui_anti_aliasing: s.ui_anti_aliasing,
         };
         let preset = GraphicsPreset::of(&levers);
         const QUALITY_NOTE: &str = "The game's Options change these at once. Render resolution (Settings, Display) \
@@ -127,8 +131,10 @@ impl Launcher {
             && let Some(p) = chosen
         {
             let l = p.levers();
-            (s.resolution_scale, s.shadow_quality, s.bloom, s.fxaa, s.view_distance) =
-                (l.resolution_scale, l.shadow_quality, l.bloom, l.fxaa, l.view_distance);
+            (s.resolution_scale, s.shadow_quality, s.bloom, s.anti_aliasing, s.view_distance) =
+                (l.resolution_scale, l.shadow_quality, l.bloom, l.anti_aliasing, l.view_distance);
+            s.anisotropic_filtering = l.anisotropic_filtering;
+            s.ui_anti_aliasing = l.ui_anti_aliasing;
         }
         let original = ResolutionScale::default();
         let row = Row::new("Resolution scale").original(s.resolution_scale == original);
@@ -137,7 +143,9 @@ impl Launcher {
             Detail::new("Resolution scale")
                 .text(
                     "The mountain drawn at fewer pixels and brought up to the screen by AMD FidelityFX Super \
-                     Resolution 1; the menus and the HUD stay at the screen's resolution.",
+                     Resolution 1, or at more pixels and brought down to it (supersampling: smoother edges, at up to \
+                     four times the cost); the menus and the HUD stay at the screen's resolution. A step too large \
+                     for the graphics card is not drawn, and the game's Options say so.",
                 )
                 .now(now, Some((scale_label(original).to_owned(), now == scale_label(original))))
                 .applies(details::APPLIES_GAME)
@@ -180,32 +188,53 @@ impl Launcher {
         let mut shadows = s.shadow_quality;
         rows::pick(ui, row, &mut shadows, &ShadowQuality::ALL, |q| shadow_label(*q), detail);
         s.shadow_quality = shadows;
+        let original = AnisotropicFiltering::default();
+        let row = Row::new("Anisotropic filtering").original(s.anisotropic_filtering == original);
+        let now = s.anisotropic_filtering;
+        let detail = || {
+            Detail::new("Anisotropic filtering")
+                .text(
+                    "Keeps the snow and the walls sharp where you see them at a slant, above all the slopes ahead. \
+                     Higher is sharper. A graphics card without it draws the original's picture.",
+                )
+                .now(now.name(), Some((original.name().to_owned(), now == original)))
+                .applies(details::APPLIES_GAME)
+        };
+        let all = AnisotropicFiltering::ALL;
+        rows::pick(ui, row, &mut s.anisotropic_filtering, &all, |a| a.name().to_owned(), detail);
         let bloom = s.bloom;
         rows::toggle(ui, Row::new("Bloom").original(bloom), &mut s.bloom, || {
             switch_facts(Detail::new("Bloom").text("The glow around bright snow and lights."), bloom, true)
                 .applies(details::APPLIES_GAME)
         });
-        let fxaa = s.fxaa;
-        rows::toggle(ui, Row::new("FXAA").original(fxaa), &mut s.fxaa, || {
-            switch_facts(Detail::new("FXAA").text("The original's anti-aliasing of the edges."), fxaa, true)
-                .applies(details::APPLIES_GAME)
-        });
-        let original = UiAntiAliasing::default();
-        let mut ui_aa = s.ui_anti_aliasing;
-        let row = Row::new("Menu & HUD anti-aliasing").original(ui_aa == original);
-        let now = ui_aa.name();
+        let original = AntiAliasing::default();
+        let row = Row::new("Anti-aliasing").original(s.anti_aliasing == original);
+        let now = s.anti_aliasing;
         let detail = || {
-            Detail::new("Menu & HUD anti-aliasing")
+            Detail::new("Anti-aliasing")
                 .text(
-                    "Multisampling of the menus, the HUD and the outlines of large text. FXAA does not reach them, \
-                     because the interface is drawn after it. A level the graphics card does not offer is drawn at \
-                     the nearest one below.",
+                    "Smooths the edges of the mountain, the riders and everything on the course. FXAA is the \
+                     original's. SMAA takes its place on the same picture; its higher levels follow edges further \
+                     and cost more.",
                 )
-                .now(now, Some((original.name().to_owned(), now == original.name())))
+                .now(now.label(), Some((original.label().to_owned(), now == original)))
                 .applies(details::APPLIES_GAME)
         };
-        rows::pick(ui, row, &mut ui_aa, &UiAntiAliasing::ALL, |q| q.name().to_owned(), detail);
-        s.ui_anti_aliasing = ui_aa;
+        rows::pick(ui, row, &mut s.anti_aliasing, &AntiAliasing::ALL, |a| a.label().to_owned(), detail);
+        let original = UiAntiAliasing::default();
+        let row = Row::new("Menu and HUD anti-aliasing").original(s.ui_anti_aliasing == original);
+        let now = s.ui_anti_aliasing;
+        let detail = || {
+            Detail::new("Menu and HUD anti-aliasing")
+                .text(
+                    "Smooths the edges of the shapes the menus and the HUD are drawn with; the anti-aliasing above \
+                     reaches only the scene behind them. A level your graphics card does not have is drawn at the \
+                     nearest one it has, which the game's own Options show.",
+                )
+                .now(now.name(), Some((original.name().to_owned(), now == original)))
+                .applies(details::APPLIES_GAME)
+        };
+        rows::pick(ui, row, &mut s.ui_anti_aliasing, &UiAntiAliasing::ALL, |a| a.name().to_owned(), detail);
         self.effects_rows(ui);
     }
 
@@ -233,7 +262,7 @@ impl Launcher {
             (
                 "Post-processing",
                 &mut s.game_post,
-                "The game's bloom and anti-aliasing (FXAA) together; off can be faster.",
+                "The game's bloom and the anti-aliasing together; off can be faster.",
                 Some(
                     "Off keeps the game's colour grading and exposure, so the night drops stay as dark as in the game, \
                      and the screen warnings (low oxygen, cold, damage) and the pulse goggles' grid.",
@@ -312,6 +341,59 @@ impl Launcher {
     }
 }
 
+struct QolRow {
+    name: &'static str,
+    what: &'static str,
+    original: &'static str,
+}
+
+const CAMERA_CYCLE: QolRow = QolRow {
+    name: "Camera cycle: default, far, close",
+    what: "The order the camera button (Back) goes through the three ride cameras.",
+    original: "The original game goes from the default camera to the close one, then the far one. On, it goes from \
+               the default camera to the far one, then the close one.",
+};
+
+const SMOOTH_CLOSE_CAMERA: QolRow = QolRow {
+    name: "Smooth close camera",
+    what: "The close camera, the one nearest the rider.",
+    original: "The original game hangs it 4 m behind the rider (8 m in the air) and moves it as the rider moves. On, \
+               it hangs 8 m back (11 m in the air) and its place and aim are steadied, so bumps and quick turns jerk \
+               it less; a package's own values for the close camera stay as they are.",
+};
+
+const KEEP_CAMERA: QolRow = QolRow {
+    name: "Always keep my camera",
+    what: "The camera you pick with the camera button (Back) during a ride.",
+    original: "The original game keeps the camera you ride with when a run gives results or you leave it from the pause \
+               menu, so a failed run, a Freeride's next lap or death, the pause menu before the start and a rewind \
+               past your pick can bring an older camera back. On, the camera you pick is the one kept.",
+};
+
+const GLOBE_MEMORY: QolRow = QolRow {
+    name: "Globe memory",
+    what: "Where the globe opens in Explore, World Tour, Freeride and Global Events.",
+    original: "The original game opens each mode on its own pick: the World Tour's next drop, else the first open \
+               drop. On, each mode opens on the range, peak and drop you looked at last in it, kept with your \
+               profile beside its save, while the World Tour's progression or the new game's guide still leads you \
+               where they go. A drop that is no longer there falls back to the game's pick.",
+};
+
+const GEAR_BY_PERK: QolRow = QolRow {
+    name: "Gear by perk",
+    what: "The order of your suits and boards on the equipment screen's View More.",
+    original: "The original game lists them by value. On, they are grouped by their perk, the ones without a perk \
+               last, each group still by value; a package's suits and boards are grouped the same way.",
+};
+
+fn qol_row(ui: &mut Ui, on: &mut bool, r: &QolRow) {
+    let now = *on;
+    rows::toggle(ui, Row::new(r.name).original(!now), on, || {
+        let detail = Detail::new(r.name).text(r.what).text(r.original);
+        switch_facts(detail, now, false).applies(details::APPLIES_GAME)
+    });
+}
+
 impl Launcher {
     pub fn game_section(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -387,6 +469,12 @@ impl Launcher {
         };
         let row = Row::new("Open menus").original(now == original);
         rows::pick(ui, row, &mut s.menu_focus, &MenuFocus::ALL, |v| menu_focus_label(*v).into(), detail);
+        qol_row(ui, &mut s.globe_memory, &GLOBE_MEMORY);
+        qol_row(ui, &mut s.gear_by_perk, &GEAR_BY_PERK);
+        rows::group(ui, "Camera", None);
+        qol_row(ui, &mut s.camera_cycle_forward, &CAMERA_CYCLE);
+        qol_row(ui, &mut s.smooth_close_camera, &SMOOTH_CLOSE_CAMERA);
+        qol_row(ui, &mut s.keep_camera, &KEEP_CAMERA);
     }
 
     pub fn controls_section(&self, ui: &mut Ui) {

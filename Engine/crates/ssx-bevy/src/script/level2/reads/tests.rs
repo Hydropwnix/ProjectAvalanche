@@ -2,7 +2,7 @@ use std::any::TypeId;
 
 use bevy::ecs::system::IntoSystem;
 use bevy::prelude::*;
-use ssx_script::host::game::reads::{HIDDEN_FIELDS, HUD_OBJECTS, MAX_ENTRIES, MAX_TEXT, NEVER_NAMES};
+use ssx_script::host::game::reads::{HIDDEN_FIELDS, HUD_OBJECTS, MAX_ENTRIES, MAX_TEXT, NEVER_NAMES, RunningTrick};
 use ssx_script::value::NetValue;
 use ssx_ui::game::plain::Plain;
 use ssx_ui::game::value_names::UI_VALUE_NAMES;
@@ -98,7 +98,22 @@ fn the_view_leaves_the_never_read_slots_out() {
     values.set(trick, UiValue::Str("Method".into()));
     values.set(tag, UiValue::Str("typed".into()));
     values.set(leader, UiValue::Str("Someone".into()));
-    let v = view_of(&values, std::iter::empty());
+    let v = view_of(&values, &[], std::iter::empty());
     assert_eq!(v.values.get(&trick), Some(&NetValue::String(b"Method".to_vec())));
     assert!(!v.values.contains_key(&tag) && !v.values.contains_key(&leader));
+}
+
+#[test]
+fn a_slot_the_hud_examples_lent_is_read_as_it_was() {
+    let mut values = UiValues::new();
+    let id = |n: &str| values.id(n).unwrap_or_else(|| panic!("{n}"));
+    let (trick, level) = (id("HUD_TrickGrabName"), id("HUD_ComboLevel"));
+    values.set(trick, UiValue::Str("Indy".into()));
+    let before = UiValue::Str("Method".into());
+    values.set(level, UiValue::Int(6));
+    let v = view_of(&values, &[(trick, Some(&before)), (level, None)], std::iter::empty());
+    assert_eq!(v.values.get(&trick), Some(&NetValue::String(b"Method".to_vec())));
+    assert!(!v.values.contains_key(&level), "never set before the example");
+    let running = RunningTrick::of(&v);
+    assert_eq!((running.name.as_str(), running.combo), ("Method", 0), "the trick before the example");
 }

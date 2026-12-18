@@ -4,6 +4,7 @@ use std::time::Duration;
 use ssx_content::ContentId;
 
 use super::super::elements::ClientId;
+use crate::value::ElementId;
 
 pub const MAX_BLEND_S: f64 = 60.0;
 pub const MAX_PRECIPITATION: f64 = 1.0;
@@ -37,6 +38,21 @@ pub const MOVE_EVERY: Duration = Duration::from_secs(2);
 pub const INSTANCES_PER_PACKAGE: usize = 4;
 pub const INSTANCES_ALL: usize = 8;
 pub const INSTANCES_PER_SECOND: usize = 1;
+// PORT(choice): 16 a package, 32 together a second: each changes its instance's replicated props (at most 4 738 bytes
+// to each of its riders) and makes every client of the instance rebuild its props' collision layer; a gamemode places
+// a course's props at a round's start and moves a few; the console had no scripts.
+pub const PROPS_PER_SECOND: usize = 16;
+pub const PROPS_PER_SECOND_ALL: usize = 32;
+// PORT(choice): 64 a package, 256 together; an instance holds 48 (`ssx_net_proto::props::MAX_PROPS`) and a package may
+// place props in several instances; each prop is an element of the package's and its collision on the server's
+// validation; the console had no scripts.
+pub const PROPS_PER_PACKAGE: usize = 64;
+pub const PROPS_ALL: usize = 256;
+pub const PROPS_PER_INSTANCE: usize = 48;
+pub const MIN_PROP_SCALE: f64 = 0.0625;
+pub const MAX_PROP_SCALE: f64 = 16.0;
+pub const MAX_PROP_COORD: f64 = 131_072.0;
+
 pub const WORLD_CALLS: &[&str] = &[
     "spawnRider",
     "respawnRider",
@@ -49,6 +65,9 @@ pub const WORLD_CALLS: &[&str] = &[
     "setSky",
     "setWeather",
     "setPostFx",
+    "createProp",
+    "moveProp",
+    "removeProp",
 ];
 
 impl WorldKind {
@@ -67,6 +86,11 @@ impl WorldKind {
                 SceneField::Weather => "setWeather",
                 SceneField::PostFx => "setPostFx",
             },
+            Self::Prop { change, .. } => match change {
+                PropChange::Create { .. } => "createProp",
+                PropChange::Move { .. } => "moveProp",
+                PropChange::Remove => "removeProp",
+            },
         }
     }
 
@@ -75,7 +99,9 @@ impl WorldKind {
             Self::Place { client, instance, .. }
             | Self::Freeze { client, instance, .. }
             | Self::Character { client, instance, .. } => (Some(*client), Some(*instance)),
-            Self::Countdown { instance, .. } | Self::Scene { instance, .. } => (None, Some(*instance)),
+            Self::Countdown { instance, .. } | Self::Scene { instance, .. } | Self::Prop { instance, .. } => {
+                (None, Some(*instance))
+            }
             Self::Create(n) => (None, Some(n.id)),
             Self::Move { client, to } => (Some(*client), Some(*to)),
         }
@@ -147,7 +173,19 @@ const _: () = {
     assert!(MAX_WIND_SPEED as f32 == wire::MAX_WIND_SPEED);
     assert!(MAX_PACKAGES_PER_FIELD == wire::MAX_PACKAGES_PER_FIELD);
     assert!(wire::SceneField::ALL.len() == 4);
+    use ssx_net_proto::props;
+    assert!(PROPS_PER_INSTANCE == props::MAX_PROPS);
+    assert!(MIN_PROP_SCALE as f32 == props::MIN_PROP_SCALE);
+    assert!(MAX_PROP_SCALE as f32 == props::MAX_PROP_SCALE);
+    assert!(MAX_PROP_COORD as f32 == props::MAX_PROP_COORD_M);
 };
+
+#[cfg(feature = "wire")]
+impl PropPlacement {
+    pub fn to_wire(self) -> ssx_net_proto::props::PropTransform {
+        ssx_net_proto::props::PropTransform { position: self.position, rotation: self.rotation, scale: self.scale }
+    }
+}
 
 #[cfg(feature = "wire")]
 impl SceneField {
@@ -214,6 +252,39 @@ pub enum WorldKind {
     Create(NewInstance),
     Move { client: ClientId, to: u16 },
     Scene { instance: u16, change: SceneChange },
+    Prop { instance: u16, prop: ElementId, change: PropChange },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PropPlacement {
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: f32,
+}
+
+impl PropPlacement {
+    pub fn of(position: [f64; 3], degrees: [f64; 3], scale: f64) -> Self {
+        let half = |d: f64| (d.to_radians() * 0.5).sin_cos();
+        let ((sx, cx), (sy, cy), (sz, cz)) = (half(degrees[0]), half(degrees[1]), half(degrees[2]));
+        let (x, y, z, w) = (
+            cy * sx * cz + sy * cx * sz,
+            sy * cx * cz - cy * sx * sz,
+            cy * cx * sz - sy * sx * cz,
+            cy * cx * cz + sy * sx * sz,
+        );
+        Self {
+            position: position.map(|c| c as f32),
+            rotation: [x as f32, y as f32, z as f32, w as f32],
+            scale: scale as f32,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PropChange {
+    Create { object: ContentId, placement: PropPlacement },
+    Move { placement: PropPlacement },
+    Remove,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -235,6 +306,7 @@ struct Rates {
     rider: VecDeque<Duration>,
     moves: VecDeque<Duration>,
     made: VecDeque<Duration>,
+    props: VecDeque<Duration>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,6 +321,7 @@ pub struct WorldCaps {
     rider_all: VecDeque<Duration>,
     moves_all: VecDeque<Duration>,
     placements: BTreeMap<ClientId, VecDeque<Duration>>,
+    props_all: VecDeque<Duration>,
     moved: BTreeMap<ClientId, Duration>,
     pub(crate) made: BTreeMap<u16, Made>,
 }
@@ -336,6 +409,23 @@ impl WorldCaps {
         }
         rate.push_back(now);
         self.made.insert(id, Made { package: package.to_string() });
+        Ok(())
+    }
+
+    pub(crate) fn prop(&mut self, package: &str, now: Duration) -> Result<(), String> {
+        let mine = &mut self.packages.entry(package.to_string()).or_default().props;
+        if !fits(mine, now, PROPS_PER_SECOND) {
+            return Err(format!(
+                "the package gave {PROPS_PER_SECOND} prop orders in the last second (at most {PROPS_PER_SECOND})"
+            ));
+        }
+        if !fits(&mut self.props_all, now, PROPS_PER_SECOND_ALL) {
+            return Err(format!(
+                "the packages gave {PROPS_PER_SECOND_ALL} prop orders in the last second (at most {PROPS_PER_SECOND_ALL})"
+            ));
+        }
+        self.props_all.push_back(now);
+        self.packages.entry(package.to_string()).or_default().props.push_back(now);
         Ok(())
     }
 

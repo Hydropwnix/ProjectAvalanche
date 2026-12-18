@@ -1,9 +1,12 @@
+pub mod build;
 pub mod install;
+pub mod layout;
 pub mod master;
 pub mod mods;
 pub mod name;
 pub mod output;
 pub mod print;
+pub mod self_check;
 pub mod text;
 
 pub use master::OFFICIAL_MASTER;

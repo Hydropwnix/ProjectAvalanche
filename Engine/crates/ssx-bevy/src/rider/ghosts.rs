@@ -299,7 +299,7 @@ impl Hologram {
     pub(crate) fn normal_handle(&self, images: &mut Assets<Image>) -> Handle<Image> {
         let mut normal = self.normal.clone();
         match crate::render::fx_states::sampler(GHOST_EFFECT, "translucent", &format!("{GHOST_TEXTURE}Sampler"))
-            .and_then(|s| s.image_sampler())
+            .and_then(|s| s.surface_sampler())
         {
             Ok(s) => normal.sampler = s,
             Err(e) => warn!("ghost normal sampler: {e:#}"),
@@ -587,7 +587,9 @@ fn spawn(
             })
             .collect();
         for (mesh, inverse_bindposes, palette, name) in &parts {
-            let joints = palette.iter().map(|&n| nodes[n]).collect();
+            let joints: Vec<Entity> = palette.iter().map(|&n| nodes[n]).collect();
+            let warm = (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), NotShadowCaster);
+            crate::render::warm_up::spawn_skinned(&mut commands, warm, inverse_bindposes.clone(), joints.len());
             commands.spawn((
                 Name::new(format!("ghost {} {name}", rival.short())),
                 Mesh3d(mesh.clone()),

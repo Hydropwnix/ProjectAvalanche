@@ -32,6 +32,7 @@ use crate::render::objects::material::{
     LDR_FRAME_FORMAT, LDR_POST_PARTICLES_LABEL, LDR_TONEMAP_BUFFER, ObjectMaterial,
 };
 use crate::render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
+use crate::render::warm_up;
 use crate::rider::anim::{JointRecord, interpolate_records, world_records};
 
 pub const HELI_LAYER: usize = 2;
@@ -288,23 +289,27 @@ fn spawn(
     for (lod, (part, palette, inv, name, translucent_glow)) in
         loaded.parts.into_iter().enumerate().flat_map(|(k, parts)| parts.into_iter().map(move |p| (k, p)))
     {
-        let joints = palette.iter().map(|&n| nodes[n]).collect();
+        let joints: Vec<Entity> = palette.iter().map(|&n| nodes[n]).collect();
         let inverse_bindposes = bindposes.add(SkinnedMeshInverseBindposes::from(inv));
         let (mesh, material) = part.add(&mut meshes, &mut images, &light, &mut objects, &mut foreground);
-        let mut e = commands.spawn((
-            Name::new(format!("helicopter {name}")),
-            Mesh3d(mesh),
-            SkinnedMesh { inverse_bindposes, joints },
-            DynamicSkinnedMeshBounds,
-            Transform::default(),
-            Visibility::Hidden,
-            ChildOf(root),
-            bevy::camera::visibility::RenderLayers::from_layers(&[0, HELI_LAYER]),
-        ));
+        let layers = bevy::camera::visibility::RenderLayers::from_layers(&[0, HELI_LAYER]);
+        let (warm, skin) = ((Mesh3d(mesh.clone()), layers.clone()), (inverse_bindposes.clone(), joints.len()));
+        let e = commands
+            .spawn((
+                Name::new(format!("helicopter {name}")),
+                Mesh3d(mesh),
+                SkinnedMesh { inverse_bindposes, joints },
+                DynamicSkinnedMeshBounds,
+                Transform::default(),
+                Visibility::Hidden,
+                ChildOf(root),
+                layers,
+            ))
+            .id();
         if lods.len() <= lod {
             lods.resize_with(lod + 1, Vec::new);
         }
-        lods[lod].push(e.id());
+        lods[lod].push(e);
         let object = match &material {
             MaterialHandle::Object(m) if translucent_glow.is_some() => objects.get(m).cloned(),
             _ => None,
@@ -331,12 +336,20 @@ fn spawn(
                     ldr: post.is_some(),
                 },
             });
-            e.insert((MeshMaterial3d(m), bevy::light::NotShadowCaster));
+            let shadowless = bevy::light::NotShadowCaster;
+            warm_up::spawn_skinned(&mut commands, (warm, MeshMaterial3d(m.clone()), shadowless), skin.0, skin.1);
+            commands.entity(e).insert((MeshMaterial3d(m), bevy::light::NotShadowCaster));
             continue;
         }
         match material {
-            MaterialHandle::Object(m) => e.insert(MeshMaterial3d(m)),
-            MaterialHandle::Foreground(m) => e.insert(MeshMaterial3d(m)),
+            MaterialHandle::Object(m) => {
+                warm_up::spawn_skinned(&mut commands, (warm, MeshMaterial3d(m.clone())), skin.0, skin.1);
+                commands.entity(e).insert(MeshMaterial3d(m));
+            }
+            MaterialHandle::Foreground(m) => {
+                warm_up::spawn_skinned(&mut commands, (warm, MeshMaterial3d(m.clone())), skin.0, skin.1);
+                commands.entity(e).insert(MeshMaterial3d(m));
+            }
         };
     }
     let model_box = crate::render::objects::model_box(loaded.model.model_box);

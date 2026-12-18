@@ -12,7 +12,7 @@ none of its data.
 
 Generated from Cargo.lock by Engine/tools/notices/notices.py; do not edit by hand.
 
-627 packages.
+631 packages.
 
 ====================================================================================================
 INDEX
@@ -147,6 +147,7 @@ bytemuck_derive 1.12.1 — MIT
 byteorder 1.5.0 — MIT
 byteorder-lite 0.1.0 — MIT
 bytes 1.12.1 — MIT
+bzip2 0.6.1 — MIT
 calloop 0.13.0 — MIT
 calloop 0.14.5 — MIT
 calloop-wayland-source 0.3.0 — MIT
@@ -165,6 +166,7 @@ clap_builder 4.6.7 — MIT
 clap_derive 4.6.7 — MIT
 clap_lex 1.1.1 — MIT
 clipboard-win 5.4.1 — BSL-1.0
+CMU Graphics Lab Motion Capture Database mocap.cs.cmu.edu — free for all uses (CMU's terms)
 cobs 0.3.0 — MIT
 codespan-reporting 0.13.1 — Apache-2.0
 color 0.3.3 — MIT
@@ -317,6 +319,7 @@ lexical-parse-integer 1.0.6 — MIT
 lexical-util 1.0.7 — MIT
 lexical-write-float 1.0.6 — MIT
 lexical-write-integer 1.0.6 — MIT
+libbz2-rs-sys 0.2.8 — bzip2-1.0.6
 libc 0.2.190 — MIT
 libloading 0.8.9 — ISC
 libm 0.2.16 — MIT
@@ -381,6 +384,7 @@ ogg 0.8.0 — BSD-3-Clause
 once_cell 1.21.4 — MIT
 once_cell_polyfill 1.70.2 — MIT
 opaque-debug 0.3.1 — MIT
+Open Motion Project ACCAD — CC-BY-3.0
 openssl-probe 0.2.1 — MIT
 ordered-float 2.10.1 — MIT
 ordered-float 5.5.0 — MIT
@@ -3401,6 +3405,40 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
+--- bzip2 0.6.1 ---
+----------------------------------------------------------------------------------------------------
+License: MIT OR Apache-2.0 (used: MIT)
+Repository: https://github.com/trifectatechfoundation/bzip2-rs
+[LICENSE-APACHE: shared text 1]
+
+[LICENSE-MIT]
+Copyright (c) 2014-2025 Alex Crichton and Contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 --- calloop 0.13.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT (used: MIT)
@@ -3938,6 +3976,15 @@ License: BSL-1.0 (used: BSL-1.0)
 Authors: Douman <douman@gmx.se>
 Repository: https://github.com/DoumanAsh/clipboard-win
 [the standard BSL-1.0 text (the package ships none): shared text 47]
+
+----------------------------------------------------------------------------------------------------
+--- CMU Graphics Lab Motion Capture Database mocap.cs.cmu.edu ---
+----------------------------------------------------------------------------------------------------
+License: free for all uses (CMU's terms) (used: free for all uses (CMU's terms))
+Authors: Carnegie Mellon University (http://mocap.cs.cmu.edu), created with funding from NSF EIA-0196217
+Repository: http://mocap.cs.cmu.edu
+Not linked as a Rust package: motion capture the movements on foot are made from (ssx-bevy's rider/moves.bin).
+[Engine/assets/licenses/motion-capture.txt: shared text 89]
 
 ----------------------------------------------------------------------------------------------------
 --- cobs 0.3.0 ---
@@ -9759,6 +9806,61 @@ Repository: https://github.com/Alexhuszagh/rust-lexical
 [LICENSE.md: shared text 17]
 
 ----------------------------------------------------------------------------------------------------
+--- libbz2-rs-sys 0.2.8 ---
+----------------------------------------------------------------------------------------------------
+License: bzip2-1.0.6 (used: bzip2-1.0.6)
+Repository: https://github.com/trifectatechfoundation/libbzip2-rs
+
+[LICENSE]
+--------------------------------------------------------------------------
+
+The original program, "bzip2", the associated library "libbzip2", and all
+documentation, are
+
+Copyright (C) 1996-2021 Julian R Seward.
+Copyright (C) 2019-2020 Federico Mena Quintero
+Copyright (C) 2021 Micah Snyder
+
+This Rust translation, "libbzip2-rs" is a derived work based on "bzip2" and
+"libbzip2", and is Copyright (C) 2024-2025 Trifecta Tech Foundation and contributors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. The origin of this software must not be misrepresented; you must
+   not claim that you wrote the original software.  If you use this
+   software in a product, an acknowledgment in the product
+   documentation would be appreciated but is not required.
+
+3. Altered source versions must be plainly marked as such, and must
+   not be misrepresented as being the original software.
+
+4. The name of the author may not be used to endorse or promote
+   products derived from this software without specific prior written
+   permission.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS
+OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Julian Seward, jseward@acm.org
+bzip2/libbzip2 version 1.1.0 of 6 September 2010
+
+--------------------------------------------------------------------------
+
+----------------------------------------------------------------------------------------------------
 --- libc 0.2.190 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -10379,7 +10481,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 89]
+[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 90]
 
 ----------------------------------------------------------------------------------------------------
 --- matchers 0.2.0 ---
@@ -11807,6 +11909,15 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+--- Open Motion Project ACCAD ---
+----------------------------------------------------------------------------------------------------
+License: CC-BY-3.0 (used: CC-BY-3.0)
+Authors: Advanced Computing Center for the Arts and Design, The Ohio State University (https://accad.osu.edu)
+Repository: https://accad.osu.edu
+Not linked as a Rust package: motion capture the movements on foot are made from (ssx-bevy's rider/moves.bin).
+[Engine/assets/licenses/motion-capture.txt: shared text 89]
 
 ----------------------------------------------------------------------------------------------------
 --- openssl-probe 0.2.1 ---
@@ -21124,7 +21235,7 @@ Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/unicode-ident
 [LICENSE-APACHE: shared text 2]
 [LICENSE-MIT: shared text 4]
-[LICENSE-UNICODE: shared text 89]
+[LICENSE-UNICODE: shared text 90]
 
 ----------------------------------------------------------------------------------------------------
 --- unicode-segmentation 1.13.3 ---
@@ -23586,7 +23697,7 @@ License: MIT OR Apache-2.0 OR Zlib (used: MIT)
 Repository: https://github.com/etemesi254/zune-image
 [LICENSE-APACHE: shared text 1]
 [LICENSE-MIT: shared text 83]
-[LICENSE-ZLIB: shared text 90]
+[LICENSE-ZLIB: shared text 91]
 
 ----------------------------------------------------------------------------------------------------
 --- zune-inflate 0.2.54 ---
@@ -23602,14 +23713,14 @@ Authors: caleb <etemesicaleb@gmail.com>
 Repository: https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 [LICENSE-APACHE: shared text 1]
 [LICENSE-MIT: shared text 83]
-[LICENSE-ZLIB: shared text 90]
+[LICENSE-ZLIB: shared text 91]
 
 ====================================================================================================
 SHARED TEXTS
 ====================================================================================================
 
 ----------------------------------------------------------------------------------------------------
-Shared text 1 (190 uses)
+Shared text 1 (191 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -29127,6 +29238,23 @@ SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 Shared text 89 (2 uses)
 ----------------------------------------------------------------------------------------------------
+The walking, running and jumping on foot (ssx-bevy's rider/moves.bin) are made from motion capture, cut, evened out and
+fitted to the riders' skeleton:
+
+Open Motion Project, Advanced Computing Center for the Arts and Design (ACCAD), The Ohio State University
+(https://accad.osu.edu), licensed under the Creative Commons Attribution 3.0 Unported License
+(https://creativecommons.org/licenses/by/3.0/). Changed as said above.
+
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF
+EIA-0196217.
+
+The CMU Graphics Lab Motion Capture Database's terms (https://mocap.cs.cmu.edu, read 2026-12-18): "This dataset of
+motions is free for all uses." "You may include this data in commercially-sold products, but you may not resell this
+data directly, even in converted form." Project Avalanche is given away; the data is part of the game, not sold.
+
+----------------------------------------------------------------------------------------------------
+Shared text 90 (2 uses)
+----------------------------------------------------------------------------------------------------
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE
@@ -29168,7 +29296,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 90 (2 uses)
+Shared text 91 (2 uses)
 ----------------------------------------------------------------------------------------------------
 zlib License
 

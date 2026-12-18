@@ -579,7 +579,9 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
         let s = &mut w.server;
         s.orders.world.retain(|o| o.package != name);
         let in_scene = s.frame.instances.iter().any(|i| i.scene.iter().any(|(_, p)| p == name));
-        if in_scene || !s.world.made_by(name).is_empty() {
+        let had_props = s.props.values().any(|p| p.package == name);
+        s.props.retain(|_, p| p.package != name);
+        if in_scene || had_props || !s.world.made_by(name).is_empty() {
             s.orders.withdrawn.push(name.to_string());
         }
         s.world.package_stopped(name);
@@ -599,6 +601,7 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
         w.game.level2.front = None;
     }
     w.game.level2.song_card.remove(name);
+    w.game.level2.menu_music_off.remove(name);
     w.game.level2.menu_keys.remove(name);
     w.game.ui.forget(name);
     game::screen::package_stopped(&mut w.game, name);

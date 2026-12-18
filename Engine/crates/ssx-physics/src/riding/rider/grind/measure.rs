@@ -30,7 +30,7 @@ pub fn rail_under(c: &CollisionWorld, p: Vec3, n: Vec3, forward: Vec3, class_mas
         let origin = p + side * x + n * ABOVE;
         if let Some(h) = c.ray_cast_masked(origin, -n, REACH, class_mask) {
             let height = ABOVE - h.t;
-            hits.push((x, height, c.clusters[h.cluster as usize].class));
+            hits.push((x, height, c.cluster(h.cluster).map_or(0, |k| k.class)));
             if k == 0 {
                 gap = Some(-height);
             }

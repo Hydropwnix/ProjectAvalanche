@@ -60,6 +60,25 @@ fn write_job_writes_the_file_then_the_mod_state() {
 }
 
 #[test]
+fn nothing_is_written_beside_a_newer_versions_file() {
+    let dir = folder("newer");
+    let save = dir.join("ssxvprofile");
+    let state = ssx_content::profile_state::state_path(&save);
+    std::fs::write(&save, b"the newer version's save").unwrap();
+    std::fs::write(&state, b"format = 2\n").unwrap();
+    let asides = Asides::default();
+    *asides.state_unread.lock().unwrap() = Some("unread".into());
+    write_job(job("newer", &save, &profile(b"profile one")), &asides);
+    assert_eq!(*asides.finished.lock().unwrap(), (job("", &save, b"").ticket, false));
+    let only = StateJob { why: "marks".into(), path: save.clone(), state: ModState::default() };
+    write_state_job(only, &asides);
+    assert_eq!(std::fs::read(&save).unwrap(), b"the newer version's save");
+    assert_eq!(std::fs::read(&state).unwrap(), b"format = 2\n");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_damaged_file_is_kept_aside_by_the_writer_before_the_new_profile() {
     let dir = folder("damaged");
     let save = dir.join("ssxvprofile");

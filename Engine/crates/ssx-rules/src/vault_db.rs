@@ -271,14 +271,18 @@ pub fn with_level_db<R>(big_root: &Path, track: Option<&str>, f: impl FnOnce(&Db
 }
 
 pub fn with_attribdb<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
-    attribdb(big_root, true, f)
+    attribdb(big_root, true, false, f)
+}
+
+pub fn with_attribdb_kept<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+    attribdb(big_root, true, true, f)
 }
 
 pub fn with_attribdb_unrouted<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
-    attribdb(big_root, false, f)
+    attribdb(big_root, false, false, f)
 }
 
-fn attribdb<R>(big_root: &Path, route: bool, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
+fn attribdb<R>(big_root: &Path, route: bool, kept: bool, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {
     let mut pairs = Vec::new();
     pairs.extend(tuner_pair());
     let dlc = !crate::data_roots::overlays().is_empty();
@@ -289,7 +293,8 @@ fn attribdb<R>(big_root: &Path, route: bool, f: impl FnOnce(&Db) -> Result<R>) -
     pairs.push(Pair::File(ge));
     pairs.push(Pair::File(schema_path(big_root)));
     let key = CacheKey::new(big_root, 2, "");
-    with_vaults_maybe_cached(big_root, &pairs, key, dlc || crate::data_roots::tuner().is_some(), route, f)
+    let cached = kept || dlc || crate::data_roots::tuner().is_some();
+    with_vaults_maybe_cached(big_root, &pairs, key, cached, route, f)
 }
 
 pub fn with_all_db<R>(big_root: &Path, f: impl FnOnce(&Db) -> Result<R>) -> Result<R> {

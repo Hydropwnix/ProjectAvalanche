@@ -1,6 +1,7 @@
 use super::keyboard::{self, Outcome, Requester, TextRequest};
 use super::options;
 use super::port_settings::DEFAULT_PLAYER_NAME;
+use super::settings_writer::Popups;
 use crate::game::GameUi;
 use crate::game::fe::{FeEnv, FrontEnd};
 
@@ -8,7 +9,7 @@ pub const PROVIDER: &str = "avanameprompt";
 pub const TITLE: &str = "TXT_AVA_NAME_PROMPT_TITLE";
 pub const NOTE: &str = "TXT_AVA_NAME_PROMPT_NOTE";
 pub const REFUSED: &str = "ava_name_refused";
-pub const BROKEN: &str = "ava_name_settings_broken";
+pub const POPUPS: Popups = Popups { broken: "ava_name_settings_broken", newer: "ava_name_settings_newer" };
 const RULE_REFUSED: &str = "TXT_AVA_PLAYER_NAME_REFUSED";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -187,7 +188,7 @@ fn run(fe: &mut FrontEnd, env: &mut FeEnv, ready: bool) {
                 let settings = saved == super::profile::Saved::Settings;
                 confirm(fe, name, &saved);
                 if settings {
-                    options::save(fe, BROKEN);
+                    options::save(fe, POPUPS);
                 }
             }
             Err(e) => {

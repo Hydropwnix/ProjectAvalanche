@@ -60,6 +60,10 @@ pub struct LinkTime {
 }
 
 impl LinkTime {
+    pub fn one_way_max(&self) -> f64 {
+        self.one_way_max
+    }
+
     pub fn rates_since_connect(&self, at: Instant) -> f64 {
         self.connected_at
             .map_or(0.0, |c| CLOCK_RATE_TOLERANCE * at.saturating_duration_since(c).as_secs_f64() / tick_s())
