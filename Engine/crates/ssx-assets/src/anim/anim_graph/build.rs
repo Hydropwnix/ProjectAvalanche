@@ -598,33 +598,31 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn track(&mut self, sc: &'a ssx_formats::ant::Schema, track: &'a Value) -> Vec<SeqAnim> {
+        let mut anims = Vec::new();
+        for an in field(sc, track, "Anims").and_then(Value::as_array).unwrap_or_default() {
+            let gv = |n: &str| field(sc, an, n).and_then(Value::as_guid).filter(|g| !g.is_null());
+            let fv = |n: &str| {
+                field(sc, an, n).and_then(|v| v.as_f32().or_else(|| v.as_i64().map(|x| x as f32))).unwrap_or(0.0)
+            };
+            anims.push(SeqAnim {
+                controller: self.ctrl(gv("Asset")),
+                blend: self.element_blend(gv("BlendAsset"), "a sequence element's BlendAsset"),
+                flags: field(sc, an, "Flags").and_then(Value::as_i64).unwrap_or(0),
+                start_time: fv("StartTime"),
+                start_in_time: fv("StartInTime"),
+                end_in_time: fv("EndInTime"),
+                start_hold_time: fv("StartHoldTime"),
+                end_hold_time: fv("EndHoldTime"),
+                scale: fv("Scale"),
+            });
+        }
+        anims
+    }
+
     fn sequence(&mut self, actor: &Asset<'a>) -> Ctrl {
         let sc = actor.schema;
-        let tracks = actor.array("Tracks");
-        let target = |t: &Value| {
-            field(sc, t, "Target").and_then(Value::as_guid).and_then(|g| self.db.get(g)).map(|x| x.name().to_string())
-        };
-        let track = tracks.iter().find(|t| target(t).as_deref() == Some("AnimRig")).or(tracks.first());
-        let mut anims = Vec::new();
-        if let Some(t) = track {
-            for an in field(sc, t, "Anims").and_then(Value::as_array).unwrap_or_default() {
-                let gv = |n: &str| field(sc, an, n).and_then(Value::as_guid).filter(|g| !g.is_null());
-                let fv = |n: &str| {
-                    field(sc, an, n).and_then(|v| v.as_f32().or_else(|| v.as_i64().map(|x| x as f32))).unwrap_or(0.0)
-                };
-                anims.push(SeqAnim {
-                    controller: self.ctrl(gv("Asset")),
-                    blend: self.element_blend(gv("BlendAsset"), "a sequence element's BlendAsset"),
-                    flags: field(sc, an, "Flags").and_then(Value::as_i64).unwrap_or(0),
-                    start_time: fv("StartTime"),
-                    start_in_time: fv("StartInTime"),
-                    end_in_time: fv("EndInTime"),
-                    start_hold_time: fv("StartHoldTime"),
-                    end_hold_time: fv("EndHoldTime"),
-                    scale: fv("Scale"),
-                });
-            }
-        }
+        let tracks = actor.array("Tracks").iter().map(|t| self.track(sc, t)).collect();
         let mut windows = Vec::new();
         for g in actor.guids("BranchTable") {
             let Some(w) = self.db.get(g) else { continue };
@@ -649,7 +647,7 @@ impl<'a> Builder<'a> {
         let queries = self.query_tags(actor);
         let pins = self.pin_tags(actor);
         Ctrl::Sequence {
-            anims,
+            tracks,
             length: f(actor, "Length"),
             windows,
             start_tick,

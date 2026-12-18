@@ -37,7 +37,7 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         name: "settings",
-        entries: &["gameplay", "audio", "calibration"],
+        entries: &["gameplay", "audio", "calibration", "hud"],
         back: None,
         keep_one_of: &["gameplay", "audio", "calibration"],
     },

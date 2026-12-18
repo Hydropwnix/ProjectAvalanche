@@ -164,7 +164,7 @@ pub(super) fn spawn(
         characters: &mut a.characters,
         bindposes: &mut a.bindposes,
     };
-    let spawned = spawn_parts(commands, root, &nodes, std::mem::take(&mut loaded.skinned), &mut pa);
+    let spawned = spawn_parts(commands, root, &nodes, std::mem::take(&mut loaded.skinned), &mut pa, None);
     let (mut parts, mut characters, mut others) =
         (spawned.entities, spawned.character_materials, spawned.other_materials);
     for p in std::mem::take(&mut loaded.statics) {

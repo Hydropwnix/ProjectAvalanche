@@ -15,6 +15,7 @@ pub mod name;
 pub mod operator;
 pub mod players;
 mod pose;
+pub mod props;
 pub mod query;
 pub mod rcon;
 pub mod resources;
@@ -33,5 +34,5 @@ pub use pose::{MAX_EXECUTION, NET_POSE_SIZE, NetPose, PoseFlag, PoseFlags, RELAY
 pub use round::{Check, ProgressReport, ReportKind, StandingRow, StandingState};
 pub use title_update::{TitleUpdate, TitleUpdateMismatch};
 pub use version::{
-    API_LEVEL, BUILD_ID, DEFAULT_PORT, MAX_MESSAGE_SIZE, PROTOCOL_MAGIC, PROTOCOL_VERSION, TICK_HZ, netcode_protocol_id,
+    API_LEVEL, DEFAULT_PORT, MAX_MESSAGE_SIZE, PROTOCOL_MAGIC, PROTOCOL_VERSION, TICK_HZ, build_id, netcode_protocol_id,
 };

@@ -457,9 +457,15 @@ macro_rules! bd_fn {
 ///
 /// Similar to [`bd_fn!`] except that it selects which [`BitDepth`] `fn`
 /// based on `$bpc:literal bpc` instead of `$BD:ty`.
+// Project Avalanche patch T30: on aarch64 only with `asm_arm64_dotprod`, its one user there (`src/mc.rs`, the dot-product
+// kernels); with `asm` alone the macro was unused there.
 #[cfg(all(
     feature = "asm",
-    any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", feature = "asm_arm64_dotprod")
+    )
 ))]
 macro_rules! bpc_fn {
     ($bpc:literal bpc, $name:ident, $asm:ident) => {{
@@ -490,9 +496,14 @@ macro_rules! fn_identity {
 ))]
 pub(crate) use bd_fn;
 
+// Project Avalanche patch T30: gated as the macro above.
 #[cfg(all(
     feature = "asm",
-    any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", feature = "asm_arm64_dotprod")
+    )
 ))]
 pub(crate) use bpc_fn;
 

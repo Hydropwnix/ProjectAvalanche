@@ -191,7 +191,7 @@ fn the_info_hash_ignores_the_players_only() {
         description: String::new(),
         protocol_version: crate::PROTOCOL_VERSION,
         api_level: crate::API_LEVEL,
-        build: crate::BUILD_ID.into(),
+        build: crate::build_id().into(),
         players: 3,
         max_players: 16,
         password: false,

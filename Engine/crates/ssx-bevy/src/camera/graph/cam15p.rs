@@ -46,6 +46,14 @@ fn params15(v: Variant15, p: &CameraPresets) -> Params15 {
 
 const HELI_YAW: f32 = 0.99;
 
+// PORT(choice): with the Camera Settings' switch `smooth_close_camera` on (PR #161) the 15P graphs' position and aim
+// pass through two cascaded first-order low-pass stages each (offset 0.4 / 0.25, aim 0.4 / 0.4), as the 3P graphs
+// filter theirs; they run once per camera step (the ride's fixed step, whatever the frame rate) and start on their
+// input in every new graph instance (a node's entry, a rewind's rebuild, a new camera after a respawn or a NIS). The
+// console's 15P graphs take the offset and the orientation as computed.
+const SMOOTH_OFFSET: (f32, f32) = (0.4, 0.25);
+const SMOOTH_AIM: (f32, f32) = (0.4, 0.4);
+
 pub fn step_15p(v: Variant15, g: &mut GraphState, s: &mut Shared, i: &Inputs, camera_pos: Vec3, dt: f32) -> Channels {
     let presets = &i.presets;
     let p = params15(v, presets);
@@ -94,5 +102,12 @@ pub fn step_15p(v: Variant15, g: &mut GraphState, s: &mut Shared, i: &Inputs, ca
     let turn = pitch * yaw;
     s.in_air = i.airborne && !i.wipeout;
     s.fov = fov;
-    Channels { position: a + turn * (cam - a), rotation: (turn * q).normalize(), interest: b, fov_deg: fov }
+    let (position, rotation) = (a + turn * (cam - a), (turn * q).normalize());
+    if !i.qol.smooth_close_camera {
+        return Channels { position, rotation, interest: b, fov_deg: fov };
+    }
+    let aim = position + rotation * Vec3::X * b.distance(a);
+    let position = g.close_offset.step(position - a, SMOOTH_OFFSET.0, SMOOTH_OFFSET.1, false, dt) + a;
+    let aim = g.close_aim.step(aim - a, SMOOTH_AIM.0, SMOOTH_AIM.1, false, dt) + a;
+    Channels { position, rotation: look_at(position, aim, 0.0), interest: b, fov_deg: fov }
 }

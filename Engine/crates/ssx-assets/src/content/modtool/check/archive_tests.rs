@@ -62,6 +62,7 @@ fn an_archive_is_checked_as_its_folder_with_the_paths_inside_it() {
         shader_check: None,
         script_check: None,
         map_check: None,
+        dlc: None,
     };
     let root = new_package("my-pack", Template::TexturePack, &t.0, Path::new("")).unwrap();
     std::fs::create_dir_all(root.join("notes")).unwrap();

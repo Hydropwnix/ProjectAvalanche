@@ -4,6 +4,7 @@ mod frame;
 mod joins;
 mod lifecycle;
 mod orders;
+mod props;
 mod rights;
 mod thread;
 mod world;
@@ -121,6 +122,7 @@ pub fn register(app: &mut App, scripts: ServerScripts) {
     app.insert_resource(identities).init_resource::<OperationOrders>().init_resource::<OrderStats>();
     app.init_resource::<ShutdownHeard>().add_observer(shutdown_begun);
     app.init_resource::<orders::FromScripts>().init_resource::<create::InstanceChecks>();
+    app.init_resource::<props::PropShapes>();
     app.add_systems(
         Update,
         (collect, apply_orders, orders::hand_over, step)

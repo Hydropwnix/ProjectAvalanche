@@ -205,7 +205,7 @@ fn hostile_and_inconsistent_props_are_reported_at_their_lines() {
         &format!(
             "{HEAD}[add]\n\"model/boulder\" = \"models/boulder.glb\"\n\"model/broken\" = \"models/broken.glb\"\n\
              \"material/rock\" = \"materials/rock.toml\"\n\"object/a\" = \"objects/a.toml\"\n\"object/b\" = \"objects/b.toml\"\n\
-             [override]\n\"ssx:model/worlds/geometry/x_geo\" = \"models/boulder.glb\"\n"
+             \"object/c\" = \"objects/c.toml\"\n\"object/d\" = \"objects/d.toml\"\n[override]\n\"ssx:model/worlds/geometry/x_geo\" = \"models/boulder.glb\"\n"
         ),
     );
     d.write_bytes("models/boulder.glb", &prop_glb(2));
@@ -218,6 +218,8 @@ fn hostile_and_inconsistent_props_are_reported_at_their_lines() {
         "objects/b.toml",
         "model = \"pack:model/boulder\"\nlod_thresholds = [0.4]\ncontroller = \"pack:script/brain\"\n[materials]\n\"moss\" = \"pack:material/rock\"\n",
     );
+    d.write("objects/c.toml", "model = \"pack:model/boulder\"\nlod_thresholds = [0.4, 0.4]\n");
+    d.write("objects/d.toml", "model = \"pack:model/boulder\"\n\nlod_thresholds = [0.2, 0.4]\n");
     let c = run(&d);
     has(&c, Severity::Error, "models/broken.glb:0: the header states");
     has(&c, Severity::Error, "materials/rock.toml:4: \"rimMult\" is not a parameter of the object family");
@@ -228,11 +230,14 @@ fn hostile_and_inconsistent_props_are_reported_at_their_lines() {
         "objects/b.toml:3: controller pack:script/brain: a controller is one of the game's own Lua",
     );
     has(&c, Severity::Warning, "objects/b.toml:2: lod_thresholds has 1 values for the model's 2 LODs");
+    has(&c, Severity::Note, "objects/b.toml:2: lod_thresholds: the last LOD's is 0, so the object is drawn at any");
+    has(&c, Severity::Warning, "objects/c.toml:2: lod_thresholds: LOD 1's threshold 0.4 is not below LOD 0's 0.4");
+    has(&c, Severity::Error, "objects/d.toml:3: lod_thresholds: LOD 1's 0.4 is above LOD 0's 0.2");
     has(&c, Severity::Warning, "objects/b.toml:5: [materials] \"moss\": the model has no glTF material of that name");
     has(
         &c,
         Severity::Warning,
-        "resource.toml:12: ssx:model/worlds/geometry/x_geo: in place of one disc mesh only LOD 0",
+        "resource.toml:14: ssx:model/worlds/geometry/x_geo: in place of one disc mesh only LOD 0",
     );
 }
 

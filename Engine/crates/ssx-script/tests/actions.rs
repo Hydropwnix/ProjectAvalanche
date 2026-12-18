@@ -49,7 +49,13 @@ fn out(h: &ScriptHost, name: &str) -> Vec<String> {
 fn frame(t: u64, events: &[(&str, &str, bool)], held: &[(&str, &str)]) -> GameFrame {
     let events = events
         .iter()
-        .map(|(p, a, down)| ActionEvent { package: (*p).into(), action: (*a).into(), down: *down, engages: false })
+        .map(|(p, a, down)| ActionEvent {
+            package: (*p).into(),
+            action: (*a).into(),
+            down: *down,
+            engages: false,
+            released: 0,
+        })
         .collect();
     let held = held.iter().map(|(p, a)| ((*p).to_string(), (*a).to_string())).collect();
     GameFrame { now: Duration::from_millis(t * 16), actions: ActionsFrame { events, held }, ..GameFrame::default() }
@@ -111,12 +117,12 @@ fn on_menus(t: u64, events: &[(&str, &str, bool, bool)], released: u32) -> GameF
     use ssx_script::host::game::MenuKeysFrame;
     let events = events
         .iter()
-        .map(|&(p, a, down, engages)| ActionEvent { package: p.into(), action: a.into(), down, engages })
+        .map(|&(p, a, down, engages)| ActionEvent { package: p.into(), action: a.into(), down, engages, released })
         .collect();
     GameFrame {
         now: Duration::from_millis(t * 16),
         actions: ActionsFrame { events, held: Default::default() },
-        menu_keys: MenuKeysFrame { riding: false, open: true, released },
+        menu_keys: MenuKeysFrame { riding: false, open: true, ride: false, released },
         ..GameFrame::default()
     }
 }
@@ -151,4 +157,8 @@ fn an_actions_press_on_the_menus_lets_its_own_package_alone_take_the_menu_keys()
     assert_eq!(held(on_menus(4, &[("other", "peek", true, true)], 1)), Some(1));
     assert_eq!(out(&h, "other"), ["own\tpeek\ttrue\tnil"]);
     assert!(out(&h, "player").iter().all(|l| l.starts_with("render")), "the player's package heard no action");
+    let mut late = on_menus(5, &[("player", "open", true, true)], 1);
+    late.menu_keys.released = 2;
+    assert_eq!(held(late), None);
+    assert!(out(&h, "player").iter().any(|l| l.starts_with("open") && refused(l)));
 }

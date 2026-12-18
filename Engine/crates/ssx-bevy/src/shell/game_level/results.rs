@@ -9,6 +9,8 @@ use crate::ride::Ride;
 pub(super) fn results_message(ui: &mut GameUi, course: Option<ssx_physics::event::Course>, r: &EventResult) {
     if r.failed {
         ssx_ui::game::ride::post_death_body(ui, course, r);
+    } else if let Some(f) = ui.fe.as_mut() {
+        ssx_ui::game::fe::flow::store_camera_type(f);
     }
     let death = r.failed;
     ui.fe_call(|fe, env| ssx_ui::game::fe::flow::results_posted(fe, env, death));

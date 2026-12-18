@@ -7,7 +7,7 @@ use ssx_net_join::{JoinFailure, JoinParams, KnownServers, PlayerIdentity, join};
 use ssx_net_proto::info::ServerInfo;
 use ssx_net_proto::join::{CHALLENGE_SIZE, JoinAnswer, JoinRequest, RefusalCode};
 use ssx_net_proto::keys::{PlayerSecret, ReplySecret};
-use ssx_net_proto::{API_LEVEL, BUILD_ID, PROTOCOL_VERSION, TitleUpdate, TitleUpdateMismatch};
+use ssx_net_proto::{API_LEVEL, PROTOCOL_VERSION, TitleUpdate, TitleUpdateMismatch, build_id};
 use zeroize::Zeroizing;
 
 use crate::common::{LOCAL, get, player_content, post, temp_dir};
@@ -69,7 +69,7 @@ fn by_hand(server: &ServerThread, local: IpAddr, state: Option<TitleUpdate>) -> 
         player: player.public(),
         server_addr: addr,
         name: "Elise".into(),
-        build: BUILD_ID.into(),
+        build: build_id().into(),
         password: Zeroizing::new(Vec::new()),
         content: ssx_net_proto::join::JoinContent { title_update: state, ..player_content(addr) },
     };

@@ -3,21 +3,28 @@
 mod app;
 mod args;
 mod art;
+mod backup;
 mod catalog;
 mod command;
 mod copy_in;
+mod data_folder;
+mod data_place;
 mod data_state;
 mod display;
 mod dlc_list;
+mod folder_words;
 mod gpu;
 mod host;
 mod input;
+mod install_notes;
+mod install_offer;
 mod jobs;
 mod language;
 mod link_handler;
 mod main_screen;
 mod markdown;
 mod masters;
+mod menu_entry;
 mod mod_list;
 mod mods_browse;
 mod mods_entries;
@@ -34,11 +41,14 @@ mod retired;
 mod settings;
 mod settings_flow;
 mod setup_flow;
+mod setup_offer;
 mod system_trash;
 mod tu_list;
 mod tuner_page;
 mod ui;
+mod uninstall;
 mod update;
+mod updater;
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -63,6 +73,8 @@ fn texts(words: &[OsString]) -> Result<Vec<String>, String> {
 }
 
 fn main() -> eframe::Result {
+    ssx_core::self_check::answer();
+    ssx_core::program_build!();
     let started = std::time::Instant::now();
     let words: Vec<OsString> = std::env::args_os().skip(1).collect();
     if words.first().is_some_and(|w| w.to_str() == Some("--apply-update")) {
@@ -73,6 +85,13 @@ fn main() -> eframe::Result {
                 std::process::exit(exit::REFUSED);
             }
         }
+    }
+    if let Some(code) = uninstall::answer(&words) {
+        std::process::exit(code);
+    }
+    if updater::IN_USE && words.first().is_some_and(|w| w.to_str() == Some(updater::start::HELPER)) {
+        let code = texts(&words[1..]).map_or(exit::REFUSED, |rest| updater::start::helper(&rest));
+        std::process::exit(code);
     }
     let args = if link_handler::link_start_asked(&words) {
         match texts(&words).and_then(|t| link_handler::link_start(&t)) {
@@ -92,16 +111,23 @@ fn main() -> eframe::Result {
             }
         }
     };
-    if args.help {
-        let code = match ssx_core::output::line(Stream::Out, Keep::Always, args::usage().into_bytes()) {
+    if args.help || args.version {
+        let text = match args.help {
+            true => args::usage(),
+            false => format!("project-avalanche {}\n", ssx_core::build::shown()),
+        };
+        let code = match ssx_core::output::line(Stream::Out, Keep::Always, text.into_bytes()) {
             Ok(()) => 0,
             Err(e) => {
-                ssx_core::eprintln!("error: the usage was not printed: {e}");
+                ssx_core::eprintln!("error: the text was not printed: {e}");
                 1
             }
         };
         std::process::exit(code);
     }
+    #[cfg(ssx_update_test_server)]
+    ssx_assets::app_folder::dev::as_with_the_new_updater();
+    updater::start::at_start();
     if args.prepare {
         std::process::exit(prepare::run(args.game.as_deref()));
     }
@@ -119,12 +145,21 @@ fn main() -> eframe::Result {
         ssx_core::eprintln!("note: {note}");
     }
     update::install::cleanup_leftovers();
-    if !args.print
-        && args.dump_art.is_none()
-        && let Some(offer) = copy_in::offer_for(folder)
-        && copy_in::ask(offer, folder.source, args.screenshot.clone()) == copy_in::Answer::Closed
-    {
-        std::process::exit(0);
+    install_notes::at_start(folder);
+    if !args.print && args.dump_art.is_none() {
+        if let Some(offer) = copy_in::offer_for(folder) {
+            match copy_in::ask(offer, folder.source, args.screenshot.clone()) {
+                copy_in::Answer::Closed => std::process::exit(0),
+                copy_in::Answer::Copied | copy_in::Answer::Empty => {
+                    if let Err(e) = ssx_assets::app_folder::backup::without(&folder.path) {
+                        ssx_core::eprintln!("note: {e}");
+                    }
+                }
+            }
+        }
+        if !backup::at_start(&folder.path, args.restore_backup.as_deref(), args.screenshot.clone()) {
+            std::process::exit(0);
+        }
     }
     let settings = settings::Settings::load();
     if let Some(note) = masters::old_member_note(settings.old_masters) {
@@ -192,6 +227,11 @@ fn main() -> eframe::Result {
             app.link = game_link;
             app.mod_link = args.mod_name.clone().or(mod_link);
             app.host.script = args.host.iter().copied().collect();
+            app.install_offer = install_offer::Offer::at_start(
+                &cc.egui_ctx,
+                app.settings.setup_offer_left,
+                args.installed_from.clone(),
+            );
             if let Some(package) = &args.install {
                 app.mods.start_install(&cc.egui_ctx, settings::app_dir(), package.clone(), false);
             }

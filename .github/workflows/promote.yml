@@ -1,0 +1,82 @@
+name: promote a candidate
+
+# The release is the candidate: the same commit and the same files byte for byte, as v<version>, marked "latest".
+# Started by hand with the candidate's tag; it waits for the approval of the environment "release". Nothing is built
+# but the program that checks. The pointer that brings it to the players is signed on the maintainer's computer
+# (Engine/apps/avalanche-publish/ci/to-sign.sh).
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: The candidate's tag (v0.5.0-rc.2), the newest of its version
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builds
+  cancel-in-progress: false
+
+jobs:
+  program:
+    name: The publisher's program
+    if: vars.BUILDS_REPOSITORY != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: Engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: Engine
+      - name: Build
+        run: cargo build --release -p avalanche-publish
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: publisher
+          path: Engine/target/release/avalanche-publish
+          if-no-files-found: error
+
+  promote:
+    name: The release
+    needs: [program]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # (a person has to approve it)
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.BUILDS_REPOSITORY }}
+          path: builds
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: publisher
+          path: program
+          digest-mismatch: error
+      - name: The release
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          BUILDS_REPOSITORY: ${{ vars.BUILDS_REPOSITORY }}
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: program/avalanche-publish
+          RECORD: builds
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          chmod +x "$PUBLISH"
+          Engine/apps/avalanche-publish/ci/promote.sh "$CANDIDATE"

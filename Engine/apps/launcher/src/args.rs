@@ -8,6 +8,7 @@ use crate::ui::{self, Page};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Args {
+    pub version: bool,
     pub help: bool,
     pub screenshot: Option<PathBuf>,
     pub setup: bool,
@@ -16,6 +17,8 @@ pub struct Args {
     pub play: bool,
     pub print: bool,
     pub no_update_check: bool,
+    pub restore_backup: Option<String>,
+    pub installed_from: Option<PathBuf>,
     pub prepare: bool,
     pub game: Option<PathBuf>,
     pub page: Option<Page>,
@@ -50,9 +53,16 @@ pub struct Opt {
 }
 
 const HELP: [&str; 2] = ["--help", "-h"];
+const VERSION: [&str; 2] = ["--version", "-V"];
 
 pub const OPTIONS: &[Opt] = &[
     Opt { name: "--help", value: None, about: "print this list and exit" },
+    Opt { name: "--version", value: None, about: "print the version and exit" },
+    Opt {
+        name: ssx_core::self_check::OPTION,
+        value: None,
+        about: "alone: exit with 0 when this computer can start the launcher, nothing else done",
+    },
     Opt { name: "--play", value: None, about: "start the game with the saved settings" },
     Opt { name: "--launch", value: None, about: "start the asset viewer with the saved settings" },
     Opt { name: "--setup", value: None, about: "open on the game data's setup (Content, Game data)" },
@@ -63,6 +73,11 @@ pub const OPTIONS: &[Opt] = &[
         about: "print the settings' file, the game data, tracks, riders and the commands, no window",
     },
     Opt { name: "--no-update-check", value: None, about: "do not ask GitHub for a newer release at the start" },
+    Opt {
+        name: "--restore-backup",
+        value: Some("NAME"),
+        about: "put back your files of this backup (a folder in Backups), a copy of the present ones made first",
+    },
     Opt {
         name: "--prepare",
         value: None,
@@ -86,6 +101,11 @@ pub const OPTIONS: &[Opt] = &[
     },
     Opt { name: "--window", value: Some("WxH"), about: "the window's inner size in physical pixels" },
     Opt { name: "--install", value: Some("PATH"), about: "install a mod package (.zip or folder)" },
+    Opt {
+        name: "--installed-from",
+        value: Some("FOLDER"),
+        about: "Linux: the unpacked folder Install… came from, removed once its launcher has ended",
+    },
     Opt { name: "--dlc-install", value: Some("PATH"), about: "install the DLC packages of a folder or .zip" },
     Opt { name: "--tuner-install", value: Some("PATH"), about: "install a level-15 save or tuner pack" },
     Opt { name: "--screenshot", value: Some("OUT.png"), about: "save the window once it has settled, then quit" },
@@ -130,14 +150,16 @@ const ENVIRONMENT: [(&str, &str); 5] = [
 pub fn usage() -> String {
     let form = |o: &Opt| match (o.name, o.value) {
         ("--help", _) => "-h, --help".to_string(),
+        ("--version", _) => "-V, --version".to_string(),
         (name, Some(value)) => format!("{name} {value}"),
         (name, None) => name.to_string(),
     };
     let width = OPTIONS.iter().map(|o| form(o).len()).max().unwrap_or(0);
     let mut out = format!(
         "Project Avalanche's launcher {}\n\nUsage: project-avalanche [OPTION]...\n       project-avalanche --link \
-         avalanche://connect/HOST:PORT   (a server link, alone: the system's start for it)\n\nOptions:\n",
-        env!("CARGO_PKG_VERSION")
+         avalanche://connect/HOST:PORT   (a server link, alone: the system's start for it)\n       project-avalanche \
+         --link-handler on|off   (whether avalanche:// links open with this launcher)\n\nOptions:\n",
+        ssx_core::build::shown()
     );
     for o in OPTIONS {
         let about = o.about.replace('\n', &format!("\n  {:width$}  ", ""));
@@ -207,6 +229,9 @@ impl Args {
             if HELP.contains(&arg) {
                 return Ok(Self { help: true, ..Self::default() });
             }
+            if VERSION.contains(&arg) {
+                return Ok(Self { version: true, ..Self::default() });
+            }
             let Some(opt) = OPTIONS.iter().find(|o| o.name == arg) else {
                 return Err(unknown(arg));
             };
@@ -228,7 +253,10 @@ impl Args {
                 v.into_os_string().into_string().map_err(|_| format!("{arg}: its value is not UTF-8"))
             };
             match arg {
+                ssx_core::self_check::OPTION => return Err(format!("{arg} stands alone, without another argument")),
                 "--prepare" => out.prepare = true,
+                "--restore-backup" => out.restore_backup = Some(value()?),
+                "--installed-from" => out.installed_from = Some(path()?),
                 "--screenshot" => out.screenshot = Some(path()?),
                 "--setup" => out.setup = true,
                 "--extract" => out.extract = true,
@@ -406,6 +434,9 @@ mod tests {
         for line in ["--help", "-h", "--play --help", "--page settings -h --window 12"] {
             assert_eq!(parse(line).unwrap(), Args { help: true, ..Args::default() }, "{line}");
         }
+        for line in ["--version", "-V", "--play -V", "--version --help"] {
+            assert_eq!(parse(line).unwrap(), Args { version: true, ..Args::default() }, "{line}");
+        }
         for (line, word) in [
             ("--unknown x", "--unknown"),
             ("x", "x"),
@@ -450,7 +481,10 @@ mod tests {
             if o.value.is_some() {
                 words.push(sample.to_owned());
             }
-            assert!(Args::parse(&words).is_ok(), "{words:?}: {:?}", Args::parse(&words));
+            match o.name == ssx_core::self_check::OPTION {
+                true => assert!(Args::parse(&words).unwrap_err().contains("stands alone"), "{words:?}"),
+                false => assert!(Args::parse(&words).is_ok(), "{words:?}: {:?}", Args::parse(&words)),
+            }
             let form = match o.value {
                 Some(v) => format!("{} {v}", o.name),
                 None => o.name.to_owned(),

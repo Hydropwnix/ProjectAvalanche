@@ -372,24 +372,20 @@ pub fn register(app: &mut App) {
 pub struct CameraTypeLink {
     pub restore: Option<i32>,
     pub current: Option<i32>,
-    pub kept: Option<i32>,
     pub picked: Option<i32>,
 }
 
 fn camera_type_to_fe(link: Option<ResMut<CameraTypeLink>>, mut ui: ResMut<GameUiRes>) {
     let Some(mut link) = link else { return };
-    if link.picked.is_some()
-        && let Some(fe) = ui.0.fe.as_mut()
-        && let Some(t) = link.picked.take()
-    {
-        ssx_ui::game::fe::flow::store_camera_type(fe, t);
-    }
+    let picked = link.picked.take();
     let Some(t) = link.current else { return };
-    if let Some(fe) = ui.0.fe.as_mut()
-        && fe.camera_type != Some(t)
-    {
+    let Some(fe) = ui.0.fe.as_mut() else { return };
+    if fe.camera_type != Some(t) {
         info!("level: the camera's INT_CameraType is {t}");
         fe.camera_type = Some(t);
+    }
+    if let Some(p) = picked {
+        ssx_ui::game::fe::flow::store_camera_pick(fe, p);
     }
 }
 
@@ -501,8 +497,7 @@ pub fn start(world: &mut World, load: LevelLoad) {
     world.resource_mut::<GameUiRes>().fe_call(|fe, _| ssx_ui::game::fe::flow::simulation_begins(fe));
     let saved = world.resource::<GameUiRes>().0.fe.as_ref().map_or(-1, |f| f.profile.camera_type());
     info!("level: the profile's camera type (CTYP) {saved}");
-    let kept = ssx_ui::game::fe::flow::kept_camera_type(saved);
-    world.insert_resource(CameraTypeLink { kept, ..CameraTypeLink::default() });
+    world.insert_resource(CameraTypeLink::default());
     if let Some(mut ride) = world.get_resource_mut::<Ride>() {
         ride.hold = true;
     }

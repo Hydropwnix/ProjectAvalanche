@@ -3,10 +3,14 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ssx_files::newer::Syntax;
+
 use super::list::{Entry, List};
 use super::migrate::{self, Migrated};
+use super::newer;
 use super::{
-    IN_USE_FILE, LIST_FILE, LOCK_FILE, MAX_LIST_BYTES, MAX_PROFILES, PROFILES_DIR, ProfileError, ProfileId, SAVE_FILE,
+    FORMAT, IN_USE_FILE, LIST_FILE, LOCK_FILE, MAX_LIST_BYTES, MAX_PROFILES, PROFILES_DIR, ProfileError, ProfileId,
+    SAVE_FILE,
 };
 
 // PORT(choice): 10 s, looked at every 10 ms, as `ssx_files::update`'s wait (an operation takes milliseconds; the
@@ -38,7 +42,13 @@ pub struct Lease {
 #[derive(Debug)]
 pub struct Held {
     _lock: Locked,
-    _profiles: Vec<File>,
+    profiles: Vec<File>,
+}
+
+impl Held {
+    pub(crate) fn let_folders_go(&mut self) {
+        self.profiles.clear();
+    }
 }
 
 #[derive(Debug)]
@@ -155,6 +165,7 @@ impl Store {
         };
         let mut bytes = Vec::new();
         file.take(MAX_LIST_BYTES + 1).read_to_end(&mut bytes).map_err(|e| io(&path, &e))?;
+        Syntax::Toml.check(&bytes, FORMAT).map_err(|newer| ProfileError::Newer(path, newer))?;
         List::parse(&bytes, LIST_FILE).map(Some).map_err(ProfileError::List)
     }
 
@@ -274,7 +285,7 @@ impl Store {
             }
             _ => return Err(ProfileError::Foreign(dir, "a folder")),
         }
-        Ok(Held { _lock: lock, _profiles: profiles })
+        Ok(Held { _lock: lock, profiles })
     }
 
     pub fn read_playing(&self) -> Result<(List, Vec<ProfileId>), ProfileError> {
@@ -296,7 +307,9 @@ impl Store {
             return Err(ProfileError::NotFound(id.clone()));
         }
         let Some(_held) = self.hold_existing(&lock, id)? else { return Ok(None) };
-        f(&self.save_path(id)).map(Some)
+        let save = self.save_path(id);
+        newer::check(&save)?;
+        f(&save).map(Some)
     }
 
     pub fn with_every_profile<T>(
@@ -310,7 +323,9 @@ impl Store {
         for e in &list.profiles {
             if let Some(file) = self.hold_existing(&lock, &e.id)? {
                 held.push(file);
-                saves.push((e.id.clone(), self.save_path(&e.id)));
+                let save = self.save_path(&e.id);
+                newer::check(&save)?;
+                saves.push((e.id.clone(), save));
             }
         }
         f(&saves)
@@ -369,6 +384,7 @@ impl Store {
         let file = self.hold(&lock, &list, &id)?;
         let name = list.get(&id).and_then(|e| e.name.clone());
         let save = self.save_path(&id);
+        newer::check(&save)?;
         Ok((Lease { id, name, save, store: self.clone(), _lock: file }, migrated))
     }
 

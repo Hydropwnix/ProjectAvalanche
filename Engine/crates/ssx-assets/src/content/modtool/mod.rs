@@ -322,6 +322,7 @@ pub fn reads_as_archive(path: &Path) -> Result<bool> {
 pub fn install(package: &Path, app_dir: &Path, replace: bool, disabled: bool) -> Result<Installed> {
     let mods = app_dir.join(MODS_DIR);
     let meta = std::fs::metadata(package).with_context(|| format!("{}", package.display()))?;
+    EnabledList::read(app_dir).map_err(anyhow::Error::msg)?;
     let done = if meta.is_dir() {
         install_folder(package, &mods, replace)
     } else if is_archive(package) {

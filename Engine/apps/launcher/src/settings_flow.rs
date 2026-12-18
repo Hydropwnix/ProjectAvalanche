@@ -154,6 +154,7 @@ impl SettingsSave {
         self.refused = Some(settings);
         match e {
             UpdateError::Unreadable(why) => self.unreadable = Some(why),
+            UpdateError::Newer(_) => self.note = Some((false, format!("not saved: {text}. {}", crate::backup::HINT))),
             UpdateError::Failed(_) => self.note = Some((false, format!("not saved: {text}"))),
         }
     }
@@ -161,6 +162,9 @@ impl SettingsSave {
 
 impl Launcher {
     pub fn settings_frame(&mut self, ctx: &egui::Context) {
+        if self.removal.gone() {
+            return;
+        }
         let game_closed = self.started.is_game() && self.viewer.as_ref().is_some_and(|v| v.status().is_some());
         if !self.displays.synced && game_closed && !self.settings_save.unsaved(&self.settings, &self.saved) {
             self.displays.synced = true;

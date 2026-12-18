@@ -8,7 +8,7 @@ use ssx_net::server::TicketRequest;
 use ssx_net_proto::join::{JoinAnswer, Refusal, RefusalCode, open_join};
 use ssx_net_proto::keys::ReplyKey;
 use ssx_net_proto::name::player_name;
-use ssx_net_proto::{BUILD_ID, JoinError, PROTOCOL_VERSION};
+use ssx_net_proto::{JoinError, PROTOCOL_VERSION, build_id};
 use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
@@ -98,11 +98,12 @@ pub(super) async fn join(state: &HttpState, peer: SocketAddr, body: &[u8]) -> Re
         Ok(name) => name,
         Err(e) => return refuse(RefusalCode::Name, 0, e.to_string()),
     };
-    if request.build != BUILD_ID {
+    if request.build != build_id() {
         bevy::log::info!(
-            "join from {}: build {:?}, this server {BUILD_ID:?} (allowed)",
+            "join from {}: build {:?}, this server {:?} (allowed)",
             canonical(peer.ip()),
-            request.build
+            request.build,
+            build_id()
         );
     }
     match state.join_flood.check(address, now) {

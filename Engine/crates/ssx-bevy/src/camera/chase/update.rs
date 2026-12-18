@@ -45,17 +45,9 @@ impl Chase {
             return self.view();
         }
         let from_game = (self.rig.position, self.rig.rotation);
-        self.nis_and_start_state();
-        if !self.shared.in_air {
-            self.shared.goofy = i.tutorial.goofy;
-        }
-        self.meta.gs_camera_type = self.meta.camera_type;
-        if self.exited {
-            self.start.in_procedural = false;
-        }
-        self.shared.update_skews(i.lean, dt);
+        self.camera_update_scene_op(i, dt);
         if self.rewinding && exec.is_some_and(|e| e.rewind.terminating) {
-            self.terminate_playback(exec.and_then(|e| e.recorded));
+            self.terminate_playback(exec.and_then(|e| e.recorded), i.qol.keep_camera);
         }
         let (up, ideal) = (self.shared.up, self.meta.ideal_distance);
         let safe = self
@@ -173,9 +165,21 @@ impl Chase {
         self.view()
     }
 
-    fn terminate_playback(&mut self, recorded: Option<usize>) {
+    pub(super) fn camera_update_scene_op(&mut self, i: &Inputs, dt: f32) {
+        self.nis_and_start_state();
+        if !self.shared.in_air {
+            self.shared.goofy = i.tutorial.goofy;
+        }
+        self.meta.gs_camera_type = self.meta.camera_type;
+        if self.exited {
+            self.start.in_procedural = false;
+        }
+        self.shared.update_skews(i.lean, dt);
+    }
+
+    fn terminate_playback(&mut self, recorded: Option<usize>, keep_pick: bool) {
         if let Some(sn) = recorded.and_then(|k| self.snapshots.get(k).copied().flatten()) {
-            self.restore(&sn);
+            self.restore(&sn, keep_pick);
         }
         self.metac = MetaFilters::default();
         self.rebuild(self.meta.gs_camera_type.max(0));
@@ -392,17 +396,24 @@ impl Chase {
             eye: self.eye,
             start: self.start,
             near: self.near,
+            picks: self.picks.0,
         });
     }
 
-    fn restore(&mut self, sn: &CamSnapshot) {
-        // PORT(choice): a rewind past a press of the camera button keeps the camera the player picked; the console
-        // restored the fallback type with the block, which put the camera back to the one before the press.
-        let live = self.meta;
+    fn restore(&mut self, sn: &CamSnapshot, keep_pick: bool) {
+        let live = (self.meta.camera_type, self.meta.cycle_index, self.meta.snap);
         (self.shared, self.meta, self.queries) = (sn.shared, sn.meta, sn.queries);
-        (self.meta.camera_type, self.meta.cycle_index, self.meta.snap) =
-            (live.camera_type, live.cycle_index, live.snap);
-        (self.meta.gs_camera_type, self.meta.fallback_type) = (live.gs_camera_type, live.fallback_type);
+        (self.meta.camera_type, self.meta.cycle_index, self.meta.snap) = live;
+        // PORT(choice): with the Camera Settings' switch `keep_camera` on (the user's decision of 2026-12-18) a Back
+        // press after the hand-back snapshot (the port's press count differs from the snapshot's) also sets
+        // INT_CameraFallbackType, INT_CameraTypeLast and GSENUM_CameraType to the newest press's type, so a rewind past
+        // the press keeps the picked type; everything else, a script's type write after the snapshot included, comes
+        // back as the console's. The console's restore excludes only the type, the cycle index and the snap
+        // (list_rewind_gamestate_exclusion 0x82C7A1E8), and the snapshot's fallback brings the old type back.
+        if keep_pick && self.picks.0 != sn.picks {
+            let t = self.picks.1;
+            (self.meta.fallback_type, self.meta.camera_type_last, self.meta.gs_camera_type) = (t, t, t);
+        }
         (self.ticks_since_collision, self.previous, self.camera_pos, self.target) =
             (sn.ticks_since_collision, sn.previous, sn.camera_pos, sn.target);
         self.rig = sn.pose;
@@ -468,11 +479,12 @@ mod tests {
             back_press: false,
             tutorial: crate::camera::graph::TutorialInputs::defaults(Quat::IDENTITY, &CameraPresets::DISC),
             presets: CameraPresets::DISC,
+            qol: Default::default(),
         }
     }
 
     #[test]
-    fn the_rewind_restore_keeps_the_picked_camera_type() {
+    fn the_rewind_restore_keeps_the_excluded_camera_type() {
         let pose = Channels {
             position: Vec3::new(-8.0, 5.0, 0.0),
             rotation: Quat::IDENTITY,
@@ -494,15 +506,89 @@ mod tests {
         back.back_press = true;
         c.meta(&back, &pose, None, 2.0);
         assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_15P, 0, true));
-        assert_eq!((c.meta.fallback_type, c.picked), (CAMERA_TYPE_15P, Some(CAMERA_TYPE_15P)));
+        assert_eq!(c.meta.fallback_type, CAMERA_TYPE_15P);
         c.shared.hinge_distance = 24.0;
         let sn = c.snapshots[5].expect("recorded");
-        c.restore(&sn);
+        c.restore(&sn, false);
         assert_eq!((c.meta.camera_type, c.meta.cycle_index, c.meta.snap), (CAMERA_TYPE_15P, 0, true), "excluded");
-        assert_eq!((c.meta.fallback_type, c.meta.camera_type_last), (CAMERA_TYPE_15P, CAMERA_TYPE_NORMAL));
+        assert_eq!((c.meta.fallback_type, c.meta.camera_type_last), (CAMERA_TYPE_NORMAL, CAMERA_TYPE_NORMAL));
         assert_eq!(c.shared.hinge_distance, 13.0);
         c.meta(&airborne_at(Vec3::ZERO), &pose, None, 2.0);
-        assert_eq!((c.meta.camera_type, c.meta.snap), (CAMERA_TYPE_15P, false), "the picked type");
+        assert_eq!((c.meta.camera_type, c.meta.snap), (CAMERA_TYPE_NORMAL, false), "the fallback's type");
+    }
+
+    #[test]
+    fn the_smooth_close_camera_starts_on_its_input_after_a_rewind() {
+        let pose = Channels {
+            position: Vec3::new(-8.0, 5.0, 0.0),
+            rotation: Quat::IDENTITY,
+            interest: Vec3::ZERO,
+            fov_deg: 90.0,
+        };
+        let eye = (Quat::IDENTITY, Vec3::ZERO);
+        let layers =
+            Layers { clip: None, signals: NoiseSignals { carving: (0.0, 0.0), wipeout: (0.0, 0.0) }, shake: 0.0 };
+        let run = |smooth: bool| {
+            let mut c = Chase::base(
+                0,
+                Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+                MetaState::typed(CAMERA_TYPE_15P),
+                CamNode::P15,
+                pose,
+                eye,
+            );
+            let qol = ssx_assets::port_options::Qol { smooth_close_camera: smooth, ..Default::default() };
+            let at = |p: Vec3| Inputs { qol, ..airborne_at(p) };
+            for _ in 0..40 {
+                c.sf_camera(&at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
+            }
+            c.rebuild(CAMERA_TYPE_15P);
+            let back = Vec3::new(300.0, -20.0, 40.0);
+            c.sf_camera(&at(back), (pose.position, pose.rotation), &layers, 2.0).channels
+        };
+        let (on, off) = (run(true), run(false));
+        assert!(on.position.distance(off.position) < 1e-3, "{on:?} {off:?}");
+        assert!(on.position.distance(Vec3::new(300.0, -20.0, 40.0)) < 20.0, "at the rider's new place");
+    }
+
+    #[test]
+    fn the_keep_camera_switch_keeps_the_pick_through_a_rewind() {
+        let pose = Channels {
+            position: Vec3::new(-8.0, 5.0, 0.0),
+            rotation: Quat::IDENTITY,
+            interest: Vec3::ZERO,
+            fov_deg: 90.0,
+        };
+        let eye = (Quat::IDENTITY, Vec3::ZERO);
+        for keep in [false, true] {
+            let mut c = Chase::base(
+                0,
+                Shared::new(Vec3::ZERO, &CameraPresets::DISC),
+                MetaState::default(),
+                CamNode::Normal,
+                pose,
+                eye,
+            );
+            c.meta.ticks_in_intro_cam = 1000.0;
+            c.record(5, REWIND_SNAPSHOTS);
+            let qol = ssx_assets::port_options::Qol { keep_camera: keep, ..Default::default() };
+            let back = Inputs { back_press: true, qol, ..airborne_at(Vec3::ZERO) };
+            c.meta(&back, &pose, None, 2.0);
+            assert_eq!((c.meta.camera_type, c.picked.take()), (CAMERA_TYPE_15P, Some(CAMERA_TYPE_15P)), "reported");
+            c.meta.gs_camera_type = CAMERA_TYPE_15P;
+            let sn = c.snapshots[5].expect("recorded");
+            c.terminate_playback(Some(5), keep);
+            let want = if keep { CAMERA_TYPE_15P } else { CAMERA_TYPE_NORMAL };
+            assert_eq!((c.meta.fallback_type, c.meta.camera_type_last), (want, want), "keep {keep}");
+            assert_eq!((c.graph.node, sn.meta.fallback_type), (camera_node(want).expect("a node"), CAMERA_TYPE_NORMAL));
+            c.meta(&Inputs { qol, ..airborne_at(Vec3::ZERO) }, &pose, None, 2.0);
+            assert_eq!((c.meta.camera_type, c.picked), (want, None), "keep {keep}: no press, no report");
+            c.record(6, REWIND_SNAPSHOTS);
+            (c.meta.camera_type, c.meta.fallback_type, c.meta.camera_type_last, c.meta.gs_camera_type) =
+                (CAMERA_TYPE_FAR, CAMERA_TYPE_FAR, CAMERA_TYPE_FAR, CAMERA_TYPE_FAR);
+            c.terminate_playback(Some(6), keep);
+            assert_eq!((c.meta.fallback_type, c.meta.gs_camera_type), (want, want), "keep {keep}: the snapshot's");
+        }
     }
 
     #[test]
@@ -630,7 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hand_back_keeps_the_picked_camera_type() {
+    fn the_hand_back_takes_the_snapshots_camera_type() {
         use ssx_physics::{death::DeathTimerEvent, event::EventUpdate, rewind, session};
         let pose = pose_at(0.0, 0.0, 90.0).channels;
         let ty = CAMERA_TYPE_15P;
@@ -686,8 +772,8 @@ mod tests {
         let ctx = StepContext { collision: &w, steps: 1, exec: Some(exec), playback: None };
         c.update(ctx, &airborne_at(Vec3::new(0.0, 0.0, 1.0)), 2.0, None);
         assert!(!c.rewinding);
-        assert_eq!(c.graph.node, CamNode::Far, "the picked type's node");
-        assert_eq!((c.meta.camera_type, c.meta.fallback_type), (CAMERA_TYPE_FAR, CAMERA_TYPE_FAR));
+        assert_eq!(c.graph.node, CamNode::P15, "the snapshot's type node");
+        assert_eq!((c.meta.camera_type, c.meta.fallback_type), (ty, ty), "the restored fallback");
     }
 
     #[test]
@@ -748,7 +834,7 @@ mod tests {
         let out = handed.update(ctx, &rider, 2.0, None);
         let mut rebuilt = chase();
         let sn = rebuilt.snapshots[5].expect("recorded");
-        rebuilt.restore(&sn);
+        rebuilt.restore(&sn, false);
         rebuilt.metac = MetaFilters::default();
         rebuilt.rebuild(CAMERA_TYPE_15P);
         rebuilt.rewinding = false;

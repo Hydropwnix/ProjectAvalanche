@@ -25,7 +25,7 @@ impl Drop for Temp {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Setup {
+pub(crate) enum Setup {
     Format1,
     V020,
     V030,
@@ -65,7 +65,7 @@ fn write_marker(dir: &Path, m: &Value) {
     fs::write(dir.join(MARKER), serde_json::to_string_pretty(m).unwrap()).unwrap();
 }
 
-fn folder(dir: &Path, setup: Setup) -> ContentIndex {
+pub(crate) fn folder(dir: &Path, setup: Setup) -> ContentIndex {
     let movies = !matches!(setup, Setup::Format1);
     let index = files(dir, movies);
     let mut m = marker_of(if movies { 2 } else { 1 }, true, movies);
@@ -296,10 +296,9 @@ fn a_damaged_marker_is_found() {
     let t = Temp::new("marker");
     folder(&t.0, Setup::Now);
     let good = crate::setup::read_marker(&t.0).unwrap();
-    let edits: [(&str, MarkerEdit); 6] = [
+    let edits: [(&str, MarkerEdit); 5] = [
         ("an archive missing", |m| _ = m["finished"].as_object_mut().unwrap().remove("cache8")),
         ("no movies", |m| _ = m.as_object_mut().unwrap().remove("movies")),
-        ("a newer format", |m| m["format"] = json!(3)),
         ("no format", |m| m["format"] = json!("2")),
         ("a bad index record", |m| m["content_index"]["files"] = json!(-1)),
         ("a bad hash", |m| m["content_index"]["blake3"] = json!("abc")),
@@ -313,6 +312,23 @@ fn a_damaged_marker_is_found() {
     fs::write(t.0.join(MARKER), "{ not json").unwrap();
     let s = state(&t.0);
     assert!(matches!(s, State::MarkerDamaged(_)) && !s.playable() && s.needs_repair(), "{s:?}");
+}
+
+#[test]
+fn a_newer_versions_folder_is_told_apart() {
+    let t = Temp::new("newer");
+    folder(&t.0, Setup::Now);
+    let mut m = crate::setup::read_marker(&t.0).unwrap();
+    for (format, complete) in [(3u64, true), (3, false), (u64::MAX, true)] {
+        (m["format"], m["complete"]) = (json!(format), json!(complete));
+        write_marker(&t.0, &m);
+        let s = state(&t.0);
+        assert_eq!(s, State::Newer(format));
+        assert!(!s.playable() && !s.needs_repair() && !s.is_complete());
+        let text = Incomplete { data: t.0.clone(), state: s }.to_string();
+        assert!(text.contains("a newer version") && text.contains("choose another data folder"), "{text}");
+        assert!(!text.contains("repair"), "{text}");
+    }
 }
 
 #[test]

@@ -3,9 +3,11 @@ use glam::{Quat, Vec3};
 use crate::bvh::{Bvh, segment_hits_box, sphere_hits_box};
 use crate::surface::{self, TERRAIN_SURFACE_ID, Weights};
 
+mod placed;
 mod primitives;
 mod queries;
 
+pub use placed::*;
 pub use primitives::*;
 pub use queries::*;
 
@@ -109,6 +111,26 @@ pub struct CollisionWorld {
     pub cluster_entity: Vec<u32>,
     pub entities: Vec<PropEntity>,
     pub cluster_frame: Vec<Quat>,
+    pub triangle_index: Vec<Option<Bvh>>,
+    placed: Placed,
+}
+
+// PORT(choice): a cluster of more than 64 triangles gets a BVH over its triangles' boxes (each grown by 1 % of its
+// largest extent, the segment query's own triangle rejection), and the segment query and the particle sweep test, in
+// the cluster's order, only the triangles whose grown box reaches the query's box: the triangles that can hit, in the
+// same order, so the same hits. Such clusters are a glTF collision mesh's (a map's collision meshes, a package object's
+// collision node): `ssx_content::model::collision::build_assigned` fills clusters of up to 1 024 triangles in the
+// mesh's order, so one cluster's box can span the map (Airwave 1.3.1's "Solid scenery: wood", 40 100 triangles over
+// 608 x 4 231 m). Tested whole, they cost a ride step on Airwave 155 838 triangle tests in the segment queries (p95
+// 301 680) and 69 250 in the avalanche particles' sweeps (p95 323 264), 5.4 ms a step (p95 16.1, max 23.1), against
+// 2 242 and 323 tests and 1.8 ms on the whitehorn race. The console's clusters hold at most 32 terrain triangles or a
+// `.pob`'s own cluster, and it tests every triangle of a cluster its query reaches.
+pub const TRIANGLE_INDEX_MIN: usize = 64;
+
+pub fn triangle_reach(a: Vec3, b: Vec3, c: Vec3) -> (Vec3, Vec3) {
+    let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+    let slack = Vec3::splat((hi - lo).max_element() * 0.01);
+    (lo - slack, hi + slack)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -220,10 +242,6 @@ impl CollisionWorld {
         }
     }
 
-    pub fn entity(&self, id: u32) -> Option<&PropEntity> {
-        id.checked_sub(1).and_then(|i| self.entities.get(i as usize))
-    }
-
     pub fn set_quad_units(&mut self, mask: u32) {
         if let Some(m) = self.quad_units.last_mut() {
             *m = mask;
@@ -268,6 +286,11 @@ impl CollisionWorld {
     }
 
     pub fn triangle_edges(&self, cluster: u32, tri: u32) -> TriEdges {
+        self.at(cluster, |w, c| w.triangle_edges_here(c, tri))
+            .unwrap_or(TriEdges { flags: TERRAIN_TRIANGLE_FLAGS, edge_cos: [0.0; 3] })
+    }
+
+    fn triangle_edges_here(&self, cluster: u32, tri: u32) -> TriEdges {
         let c = &self.clusters[cluster as usize];
         match self.edge_start.get(cluster as usize) {
             Some(&s) if s != u32::MAX => self.tri_edges[(s + tri - c.tri_start) as usize],
@@ -309,11 +332,37 @@ impl CollisionWorld {
         self.entities.extend(other.entities);
         self.cluster_frame.extend(other.cluster_frame);
         self.stats.add(&other.stats);
+        self.triangle_index.clear();
     }
 
     pub fn finish(&mut self) {
         let boxes: Vec<(Vec3, Vec3)> = self.clusters.iter().map(|c| (c.min, c.max)).collect();
         self.bvh = Bvh::build(&boxes);
+        self.triangle_index = self
+            .clusters
+            .iter()
+            .map(|c| {
+                let tris = c.tri_start as usize..c.tri_start as usize + c.tri_count as usize;
+                (tris.len() > TRIANGLE_INDEX_MIN).then(|| {
+                    let reach: Vec<(Vec3, Vec3)> = tris
+                        .map(|tri| {
+                            let [a, b, cc] = self.corners(c, tri);
+                            triangle_reach(a, b, cc)
+                        })
+                        .collect();
+                    Bvh::build(&reach)
+                })
+            })
+            .collect();
+    }
+
+    pub(super) fn indexed_triangles(&self, ci: u32, lo: Vec3, hi: Vec3, out: &mut Vec<u32>) -> bool {
+        let Some(index) = self.triangle_index.get(ci as usize).and_then(Option::as_ref) else { return false };
+        let first = self.clusters[ci as usize].tri_start;
+        out.clear();
+        index.traverse(|a, b| !(a.cmpgt(hi).any() || b.cmplt(lo).any()), |i| out.push(first + i));
+        out.sort_unstable();
+        true
     }
 
     pub fn triangle_count(&self) -> usize {
@@ -325,6 +374,7 @@ impl CollisionWorld {
             + self.triangles.len() * 3
             + self.clusters.len() * std::mem::size_of::<Cluster>()
             + self.bvh.memory_bytes()
+            + self.triangle_index.iter().flatten().map(Bvh::memory_bytes).sum::<usize>()
     }
 
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {

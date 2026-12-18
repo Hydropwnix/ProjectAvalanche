@@ -413,6 +413,24 @@ fn a_damaged_added_ghosts_file_is_refused_and_kept() {
 }
 
 #[test]
+fn a_newer_versions_added_ghosts_are_left() {
+    let dir = std::env::temp_dir().join(format!("ssx-added-ghosts-newer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ssxvprofile.mods.ghosts");
+    let newer = [&added_file::MAGIC[..], &(added_file::VERSION + 1).to_le_bytes(), b"rows"].concat();
+    std::fs::write(&path, &newer).unwrap();
+    let why = format!("{:#}", read_added(&path).unwrap_err());
+    assert!(why.contains("newer version"), "{why}");
+    let bytes = Arc::new(AddedGhosts::default().write());
+    let job = WriteJob { why: "a test", path: path.clone(), bytes, asked: Instant::now(), ticket: 1 };
+    let e = format!("{:#}", write_file(&job, &Mutex::new(Some(why))).unwrap_err());
+    assert!(e.contains("newer version"), "{e}");
+    assert_eq!(std::fs::read(&path).unwrap(), newer);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_added_ghosts_file_sits_beside_the_saves_state() {
     assert_eq!(added_path(Path::new("/p/ssxvghosts")), Path::new("/p/ssxvprofile.mods.ghosts"));
     assert_eq!(added_path(&ghosts_path(Path::new("/p/x.sav"))), Path::new("/p/x.sav.mods.ghosts"));

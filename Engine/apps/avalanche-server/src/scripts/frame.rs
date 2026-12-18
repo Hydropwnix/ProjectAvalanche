@@ -72,6 +72,7 @@ pub(super) fn instances(
                 clock_ms,
                 standings,
                 scene: scene_view(i.scene()),
+                props: i.props().live_props().map(|(key, _, _)| ssx_script::value::ElementId(key)).collect(),
             }
         })
         .collect()

@@ -70,7 +70,7 @@ pub fn set_launch_data(values: &mut UiValues, skip_intro: bool) {
 }
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
-    fe.screen = screens::id::BOOT;
+    fe.set_screen(screens::id::BOOT);
     if env.values.bool(BOOT_LOGO_STARTED) {
         if let Some(e) = fe.boot.esrb.as_mut() {
             let v = fe.boot.esrb_values;

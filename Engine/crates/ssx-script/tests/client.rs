@@ -135,7 +135,7 @@ fn a_frame_names_its_riders_and_raises_the_engine_events_where_the_game_decided_
         RideEvent::Land { air_time: 1.25, bail: false },
         RideEvent::Trick { name: "Tail Grab".into(), points: 750.0 },
     ];
-    f.keys = vec![KeyEvent { key: "f5", down: true }];
+    f.keys = vec![KeyEvent { key: "f5", down: true, released: 0 }];
     let r = h.frame(f).unwrap();
     let lines = out(&h, "hud");
     assert_eq!(lines[0], "riders\t0", "no level before the first frame: no riders");
@@ -147,7 +147,7 @@ fn a_frame_names_its_riders_and_raises_the_engine_events_where_the_game_decided_
     assert!(matches!(&draws[0].1, Draw::Text { text, size, .. } if text == "speed 10" && *size == 24.0));
     assert!(matches!(draws[1].1, Draw::Rect { colour: 0x8000_0000, .. }));
     let mut f = frame(2, [0.0, 10.0, 1.0]);
-    f.keys = vec![KeyEvent { key: "f5", down: false }];
+    f.keys = vec![KeyEvent { key: "f5", down: false, released: 0 }];
     f.typing = true;
     h.frame(f).unwrap();
     assert!(!out(&h, "hud").iter().any(|l| l.starts_with("key")));
@@ -346,7 +346,7 @@ fn only_keys_the_game_never_reads_can_be_bound_and_binds_are_capped() {
     assert_eq!(lines[3], "again\ttrue\tfalse", "one function bound twice binds once");
     assert!(lines[4].starts_with("binds\t64\t") && lines[4].contains("at most 64"), "{lines:?}");
     let mut f = frame(1, [0.0, 0.0, 0.0]);
-    f.keys = vec![KeyEvent { key: "f5", down: true }, KeyEvent { key: "f5", down: false }];
+    f.keys = vec![KeyEvent { key: "f5", down: true, released: 0 }, KeyEvent { key: "f5", down: false, released: 0 }];
     h.frame(f).unwrap();
     assert_eq!(out(&h, "keys"), ["bind\tf5\tdown", "f5\tdown"], "both binds of f5 down, in their order");
     h.stop("keys", "test");
@@ -380,7 +380,8 @@ fn the_keys_the_ride_reads_are_refused_with_their_reason_and_never_heard() {
         "{lines:?}"
     );
     let mut f = frame(1, [0.0, 0.0, 0.0]);
-    f.keys = vec![KeyEvent { key: "num_8", down: true }, KeyEvent { key: "num_7", down: true }];
+    f.keys =
+        vec![KeyEvent { key: "num_8", down: true, released: 0 }, KeyEvent { key: "num_7", down: true, released: 0 }];
     h.frame(f).unwrap();
     assert_eq!(out(&h, "numpad"), ["key\tnum_7\ttrue"]);
 }

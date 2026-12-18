@@ -29,6 +29,7 @@ pub struct ClientRoster {
     pub players: BTreeMap<RiderId, RosterPlayer>,
     pub standings: Option<(u16, Vec<ssx_net_proto::StandingRow>)>,
     pub scene: Option<ssx_net_proto::scene::SceneView>,
+    pub props: Option<ssx_net_proto::props::PropsView>,
     pub unknown_samples: u64,
 }
 
@@ -55,7 +56,7 @@ type Player<'a> = (
 
 pub(super) fn update_roster(
     (players, instances, tables): (Query<Player>, Query<&InstanceInfo>, Query<&Standings>),
-    scenes: Query<&InstanceScene>,
+    (scenes, props_of): (Query<&InstanceScene>, Query<&crate::roster::InstanceProps>),
     said: Res<ServerSaid>,
     mut roster: ResMut<ClientRoster>,
     mut poses: ResMut<RemotePoses>,
@@ -112,6 +113,13 @@ pub(super) fn update_roster(
         }
         scene = Some(s.view.clone());
     }
+    let mut props = None;
+    for p in props_of.iter().filter(|p| Some(p.instance) == wanted) {
+        if props.is_some() {
+            refused = Some(format!("the server names the props of instance {} twice", p.instance));
+        }
+        props = Some(p.view.clone());
+    }
     if let Some(reason) = refused {
         if poses.refused.is_none() {
             poses.refused = Some(reason);
@@ -125,6 +133,9 @@ pub(super) fn update_roster(
     roster.players = table;
     roster.standings = standings;
     roster.scene = scene;
+    if roster.props != props {
+        roster.props = props;
+    }
     poses.riders.retain(|r, _| roster.players.contains_key(r));
 }
 

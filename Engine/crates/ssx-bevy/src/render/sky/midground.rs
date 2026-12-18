@@ -299,6 +299,7 @@ pub(crate) mod gpu {
 
     use super::super::SkySettings;
     use super::{EFFECT, MeshData, MidgroundPartUniform, MidgroundViewUniform, TECHNIQUE};
+    use crate::render::anisotropy::SurfaceSampler;
     use crate::render::buffers::{QueuedUniform, filled_buffer};
     use crate::ride::sim_clock::GameTime;
 
@@ -309,7 +310,7 @@ pub(crate) mod gpu {
     pub struct MidgroundPipeline {
         layout: BindGroupLayoutDescriptor,
         shader: Handle<Shader>,
-        sampler: Sampler,
+        sampler: SurfaceSampler,
     }
 
     #[derive(Clone, PartialEq, Eq, Hash)]
@@ -411,7 +412,7 @@ pub(crate) mod gpu {
         let states = crate::render::fx_states::sampler(EFFECT, TECHNIQUE, "baseChannelTextureSampler")
             .and_then(|s| s.descriptor());
         let sampler = match states {
-            Ok(d) => device.create_sampler(&SamplerDescriptor { label: Some("ssx_midground"), ..d.as_wgpu() }),
+            Ok(d) => SurfaceSampler::new(&device, "ssx_midground", d),
             Err(e) => {
                 warn!("mid-ground off: {e:#}");
                 return;
@@ -500,7 +501,7 @@ pub(crate) mod gpu {
     pub fn prepare(
         mut commands: Commands,
         settings: Option<Res<SkySettings>>,
-        pipeline: Option<Res<MidgroundPipeline>>,
+        pipeline: Option<ResMut<MidgroundPipeline>>,
         mut pipelines: ResMut<SpecializedRenderPipelines<MidgroundPipeline>>,
         cache: Res<PipelineCache>,
         mut textures: ResMut<TextureCache>,
@@ -517,7 +518,7 @@ pub(crate) mod gpu {
     ) {
         waves.keep(settings.as_deref(), &device, &queue);
         let mg = settings.as_ref().and_then(|s| s.midground.as_ref());
-        let (Some(mg), Some(pipeline)) = (mg, pipeline) else {
+        let (Some(mg), Some(mut pipeline)) = (mg, pipeline) else {
             buffers.meshes.clear();
             buffers.views.clear();
             buffers.parts.clear();
@@ -553,6 +554,7 @@ pub(crate) mod gpu {
         }
         let MidgroundBuffers { views: view_uniforms, parts: part_uniforms, .. } = &mut *buffers;
         let layout = cache.get_bind_group_layout(&pipeline.layout);
+        let sampler = pipeline.sampler.now(&device);
         for (entity, view, target, scene_depth, msaa) in &views {
             let sampled = scene_depth.attachment.depth_stencil_views().depth_only_view();
             let Some(scene_depth_view) = sampled.filter(|_| {
@@ -608,7 +610,7 @@ pub(crate) mod gpu {
                         &tex[3].texture_view,
                         &tex[4].texture_view,
                         &tex[5].texture_view,
-                        &pipeline.sampler,
+                        &sampler,
                         scene_depth_view,
                     )),
                 );
