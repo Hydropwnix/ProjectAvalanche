@@ -113,9 +113,10 @@ mod tests {
         assert!(list_from(std::path::Path::new("/nonexistent/avalanche-game")).unwrap_err().contains("missing"));
         #[cfg(unix)]
         {
-            let e = list_from(std::path::Path::new("/bin/false")).unwrap_err();
+            let bin = std::path::Path::new(if cfg!(target_os = "macos") { "/usr/bin" } else { "/bin" });
+            let e = list_from(&bin.join("false")).unwrap_err();
             assert!(e.contains("could not list"), "{e}");
-            let e = list_from(std::path::Path::new("/bin/true")).unwrap_err();
+            let e = list_from(&bin.join("true")).unwrap_err();
             assert!(e.contains("does not read"), "{e}");
         }
     }

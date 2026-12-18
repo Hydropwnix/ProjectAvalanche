@@ -23,6 +23,10 @@ impl Scheduling {
     }
 }
 
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(crate) fn raise_file_thread() {}
+
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn raise_file_thread() {
     static RAISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if RAISED.swap(true, std::sync::atomic::Ordering::Relaxed) {
