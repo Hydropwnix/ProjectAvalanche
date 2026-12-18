@@ -6,7 +6,7 @@ mod path;
 pub(crate) mod proxy;
 pub mod textures;
 
-pub(crate) use lods::{CascadeView, Containment, cascade_slots};
+pub(crate) use lods::{CascadeView, Containment, cascade_slots, inside_an_earlier_cascade};
 pub use lods::{Reach, TerrainLods, reach};
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]

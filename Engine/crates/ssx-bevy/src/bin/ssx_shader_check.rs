@@ -115,6 +115,7 @@ fn one_line(text: &str) -> String {
 }
 
 fn main() -> ExitCode {
+    ssx_core::program_build!();
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),

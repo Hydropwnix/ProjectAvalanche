@@ -300,6 +300,15 @@ fn step_time(clock: &ServerClock, timeline: &LocalTimeline) -> Option<f64> {
     clock.server_time(f64::from(timeline.tick().0))
 }
 
+impl Rounds {
+    pub fn step_clock(&self, clock: &ServerClock, timeline: &LocalTimeline) -> Option<f64> {
+        match self.aligned {
+            Some(grid) => Some(clock.grid_time(timeline.tick().0, grid)),
+            None => step_time(clock, timeline),
+        }
+    }
+}
+
 pub fn gate(
     mut rounds: ResMut<Rounds>,
     live: Res<LiveSession>,
@@ -328,10 +337,7 @@ pub fn gate(
         }
         return;
     }
-    let now = match rounds.aligned {
-        Some(grid) => Some(clock.grid_time(timeline.tick().0, grid)),
-        None => step_time(&clock, &timeline),
-    };
+    let now = rounds.step_clock(&clock, &timeline);
     match (rounds.start_known(), now) {
         (Some(t), Some(now)) if now + 0.5 >= f64::from(t) && waiting(&ride) => {
             info!(

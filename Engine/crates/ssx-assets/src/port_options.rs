@@ -259,11 +259,21 @@ mod frame_limit;
 pub use frame_limit::{Fps, FrameLimit, REFRESH_CAP_MHZ, refresh_period};
 mod perf_overlay;
 pub use perf_overlay::PerfOverlay;
+mod anisotropic;
+pub use anisotropic::{AnisotropicFiltering, GraphicsSupport};
+mod ui_anti_aliasing;
+pub use ui_anti_aliasing::{UiAntiAliasing, UiLevels};
+mod anti_aliasing;
+pub use anti_aliasing::AntiAliasing;
 
-// PORT(choice): the resolution scale with FSR 1's four modes (AMD's factors: Ultra Quality 1.3, Quality 1.5, Balanced
-// 1.7, Performance 2.0 per axis); the console rendered at 1280 × 720 and its scaler brought that to the TV.
+// PORT(choice): the resolution scale with FSR 1's four modes (AMD's factors: Ultra Quality 1.3, Quality 1.5,
+// Balanced 1.7, Performance 2.0 per axis) and two supersampling steps (the scene at 200 % and 133 % of the screen per
+// axis, 4 and 1.78 times its pixels, brought down by a box filter: FSR 1 only scales up); the console rendered at
+// 1280 × 720 and its scaler brought that to the TV, with no supersampling.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ResolutionScale {
+    Supersampling200,
+    Supersampling133,
     #[default]
     Native,
     UltraQuality,
@@ -273,7 +283,9 @@ pub enum ResolutionScale {
 }
 
 impl ResolutionScale {
-    pub const ALL: [ResolutionScale; 5] = [
+    pub const ALL: [ResolutionScale; 7] = [
+        ResolutionScale::Supersampling200,
+        ResolutionScale::Supersampling133,
         ResolutionScale::Native,
         ResolutionScale::UltraQuality,
         ResolutionScale::Quality,
@@ -285,6 +297,8 @@ impl ResolutionScale {
 
     pub fn name(self) -> &'static str {
         match self {
+            ResolutionScale::Supersampling200 => "Supersampling200",
+            ResolutionScale::Supersampling133 => "Supersampling133",
             ResolutionScale::Native => "Native",
             ResolutionScale::UltraQuality => "UltraQuality",
             ResolutionScale::Quality => "Quality",
@@ -299,6 +313,8 @@ impl ResolutionScale {
 
     pub fn arg(self) -> &'static str {
         match self {
+            ResolutionScale::Supersampling200 => "supersampling-200",
+            ResolutionScale::Supersampling133 => "supersampling-133",
             ResolutionScale::Native => "native",
             ResolutionScale::UltraQuality => "ultra-quality",
             ResolutionScale::Quality => "quality",
@@ -309,6 +325,8 @@ impl ResolutionScale {
 
     pub fn factor(self) -> Option<f64> {
         match self {
+            ResolutionScale::Supersampling200 => Some(0.5),
+            ResolutionScale::Supersampling133 => Some(0.75),
             ResolutionScale::Native => None,
             ResolutionScale::UltraQuality => Some(1.3),
             ResolutionScale::Quality => Some(1.5),
@@ -323,6 +341,15 @@ impl ResolutionScale {
             None => d,
         };
         (side(display.0), side(display.1))
+    }
+
+    pub fn supersampled(self) -> bool {
+        self.factor().is_some_and(|f| f < 1.0)
+    }
+
+    pub fn fits(self, display: (u32, u32), max_side: u32) -> bool {
+        let (w, h) = self.render_size(display);
+        w.max(h) <= max_side
     }
 }
 
@@ -415,103 +442,6 @@ impl FromStr for ShadowQuality {
     }
 }
 
-// PORT(choice): the scene's anti-aliasing, the game's FXAA (the original's, forced on by FUN_82FD08B0) or Bevy's
-// SMAA at one of its four presets in its place, or none; FXAA is the original picture. A settings file of before,
-// with only the on/off `fxaa` member, reads as FXAA or Off.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum AntiAliasing {
-    Off,
-    #[default]
-    Fxaa,
-    SmaaLow,
-    SmaaMedium,
-    SmaaHigh,
-    SmaaUltra,
-}
-
-impl AntiAliasing {
-    pub const ALL: [AntiAliasing; 6] = [
-        AntiAliasing::Off,
-        AntiAliasing::Fxaa,
-        AntiAliasing::SmaaLow,
-        AntiAliasing::SmaaMedium,
-        AntiAliasing::SmaaHigh,
-        AntiAliasing::SmaaUltra,
-    ];
-    pub const MEMBER: &str = "anti_aliasing";
-    pub const OLD_MEMBER: &str = "fxaa";
-    pub const FLAG: &str = "--anti-aliasing";
-
-    pub fn name(self) -> &'static str {
-        match self {
-            AntiAliasing::Off => "Off",
-            AntiAliasing::Fxaa => "Fxaa",
-            AntiAliasing::SmaaLow => "SmaaLow",
-            AntiAliasing::SmaaMedium => "SmaaMedium",
-            AntiAliasing::SmaaHigh => "SmaaHigh",
-            AntiAliasing::SmaaUltra => "SmaaUltra",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<AntiAliasing> {
-        AntiAliasing::ALL.into_iter().find(|a| a.name() == name)
-    }
-
-    pub fn of_fxaa(on: bool) -> AntiAliasing {
-        if on { AntiAliasing::Fxaa } else { AntiAliasing::Off }
-    }
-
-    pub fn arg(self) -> &'static str {
-        match self {
-            AntiAliasing::Off => "off",
-            AntiAliasing::Fxaa => "fxaa",
-            AntiAliasing::SmaaLow => "smaa-low",
-            AntiAliasing::SmaaMedium => "smaa-medium",
-            AntiAliasing::SmaaHigh => "smaa-high",
-            AntiAliasing::SmaaUltra => "smaa-ultra",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            AntiAliasing::Off => "Off",
-            AntiAliasing::Fxaa => "FXAA",
-            AntiAliasing::SmaaLow => "SMAA Low",
-            AntiAliasing::SmaaMedium => "SMAA Medium",
-            AntiAliasing::SmaaHigh => "SMAA High",
-            AntiAliasing::SmaaUltra => "SMAA Ultra",
-        }
-    }
-
-    pub fn fxaa(self) -> bool {
-        self == AntiAliasing::Fxaa
-    }
-
-    pub fn smaa(self) -> bool {
-        matches!(
-            self,
-            AntiAliasing::SmaaLow | AntiAliasing::SmaaMedium | AntiAliasing::SmaaHigh | AntiAliasing::SmaaUltra
-        )
-    }
-}
-
-impl fmt::Display for AntiAliasing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.arg())
-    }
-}
-
-impl FromStr for AntiAliasing {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        AntiAliasing::ALL.into_iter().find(|a| a.arg() == s).ok_or_else(|| {
-            let values: Vec<&str> = AntiAliasing::ALL.iter().map(|a| a.arg()).collect();
-            format!("{}: one of {}", ssx_core::text::quoted_max(s, 64), values.join(", "))
-        })
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsLevers {
     pub resolution_scale: ResolutionScale,
@@ -519,6 +449,8 @@ pub struct GraphicsLevers {
     pub bloom: bool,
     pub anti_aliasing: AntiAliasing,
     pub view_distance: ViewDistance,
+    pub anisotropic_filtering: AnisotropicFiltering,
+    pub ui_anti_aliasing: UiAntiAliasing,
 }
 
 // PORT(choice): presets of the port's own graphics settings, chosen by the player (never by the adapter's name: the
@@ -553,6 +485,8 @@ impl GraphicsPreset {
             bloom: true,
             anti_aliasing: AntiAliasing::Fxaa,
             view_distance: ViewDistance::ORIGINAL,
+            anisotropic_filtering: AnisotropicFiltering::Off,
+            ui_anti_aliasing: UiAntiAliasing::Off,
         };
         match self {
             GraphicsPreset::Original => original,
@@ -575,9 +509,63 @@ impl GraphicsPreset {
     }
 }
 
+// PORT(choice): optional behaviour of contributors' pull requests and the user's decision of 2026-12-18, each behind a
+// switch that is off unless the player turns it on; the console had none of these switches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Qol {
+    pub camera_cycle_forward: bool,
+    pub smooth_close_camera: bool,
+    pub keep_camera: bool,
+    pub globe_memory: bool,
+    pub gear_by_perk: bool,
+}
+
+impl Qol {
+    pub const MEMBERS: [&str; 5] =
+        ["camera_cycle_forward", "smooth_close_camera", "keep_camera", "globe_memory", "gear_by_perk"];
+
+    pub fn flags(&self) -> [bool; 5] {
+        [self.camera_cycle_forward, self.smooth_close_camera, self.keep_camera, self.globe_memory, self.gear_by_perk]
+    }
+
+    pub fn flags_mut(&mut self) -> [&mut bool; 5] {
+        [
+            &mut self.camera_cycle_forward,
+            &mut self.smooth_close_camera,
+            &mut self.keep_camera,
+            &mut self.globe_memory,
+            &mut self.gear_by_perk,
+        ]
+    }
+
+    pub fn is_original(&self) -> bool {
+        *self == Qol::default()
+    }
+
+    pub fn on(&self) -> Vec<&'static str> {
+        Qol::MEMBERS.into_iter().zip(self.flags()).filter(|(_, on)| *on).map(|(m, _)| m).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quality_of_life_switches_are_off_by_default_and_apart() {
+        let q = Qol::default();
+        assert!(q.is_original() && q.flags().iter().all(|on| !on) && q.on().is_empty());
+        let mut names = Qol::MEMBERS.to_vec();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Qol::MEMBERS.len(), "distinct members");
+        for k in 0..Qol::MEMBERS.len() {
+            let mut q = Qol::default();
+            *q.flags_mut()[k] = true;
+            assert!(!q.is_original());
+            assert_eq!(q.on(), vec![Qol::MEMBERS[k]], "member {k} alone");
+        }
+    }
 
     #[test]
     fn the_choices_read_back_by_name_and_by_flag_value() {
@@ -679,9 +667,27 @@ mod tests {
             assert_eq!(r.to_string(), r.arg());
         }
         let sizes: Vec<_> = ResolutionScale::ALL.iter().map(|r| r.render_size((2560, 1440))).collect();
-        assert_eq!(sizes, [(2560, 1440), (1969, 1108), (1707, 960), (1506, 847), (1280, 720)]);
+        assert_eq!(
+            sizes,
+            [(5120, 2880), (3413, 1920), (2560, 1440), (1969, 1108), (1707, 960), (1506, 847), (1280, 720)]
+        );
+        let at = |r: ResolutionScale, d| r.render_size(d);
+        assert_eq!(at(ResolutionScale::Supersampling133, (1920, 1080)), (2560, 1440));
+        assert_eq!(at(ResolutionScale::Supersampling200, (3840, 2160)), (7680, 4320));
+        assert_eq!(at(ResolutionScale::Supersampling200, (1, 1)), (2, 2));
+        assert_eq!(at(ResolutionScale::Supersampling200, (u32::MAX, 3)), (u32::MAX, 6), "saturated, not wrapped");
         assert_eq!(ResolutionScale::Performance.render_size((1, 1)), (1, 1));
         assert_eq!(ResolutionScale::Performance.render_size((u32::MAX, 3)), (2_147_483_648, 2));
+        let supersampled: Vec<_> = ResolutionScale::ALL.into_iter().filter(|r| r.supersampled()).collect();
+        assert_eq!(supersampled, [ResolutionScale::Supersampling200, ResolutionScale::Supersampling133]);
+        assert!(ResolutionScale::Supersampling200.fits((3840, 2160), 8192));
+        assert!(!ResolutionScale::Supersampling200.fits((5120, 1440), 8192), "10240 wide");
+        assert!(ResolutionScale::Supersampling200.fits((5120, 1440), 16384));
+        assert!(
+            ResolutionScale::Supersampling133.fits((6144, 3456), 8192)
+                && !ResolutionScale::Supersampling133.fits((6145, 3456), 8192)
+        );
+        assert!(ResolutionScale::ALL.iter().filter(|r| !r.supersampled()).all(|r| r.fits((8192, 8192), 8192)));
         for bad in ["", "Native", "ultra_quality", "UltraQuality", " quality", "perf", "1.5"] {
             assert!(bad.parse::<ResolutionScale>().is_err(), "{bad:?}");
         }
@@ -701,12 +707,18 @@ mod tests {
         for p in GraphicsPreset::ALL {
             assert_eq!(GraphicsPreset::of(&p.levers()), Some(p), "{p:?}");
         }
-        let custom = GraphicsLevers { anti_aliasing: AntiAliasing::Off, ..original };
-        assert_eq!(GraphicsPreset::of(&custom), None);
-        let custom = GraphicsLevers { anti_aliasing: AntiAliasing::SmaaHigh, ..original };
-        assert_eq!(GraphicsPreset::of(&custom), None);
+        for a in AntiAliasing::ALL.into_iter().filter(|&a| a != AntiAliasing::Fxaa) {
+            let custom = GraphicsLevers { anti_aliasing: a, ..original };
+            assert_eq!(GraphicsPreset::of(&custom), None, "{a:?}");
+        }
+        assert!(GraphicsPreset::ALL.iter().all(|p| p.levers().anti_aliasing == AntiAliasing::Fxaa));
         let moved = GraphicsLevers { view_distance: ViewDistance::nearest(800.0).unwrap(), ..original };
         assert_eq!(GraphicsPreset::of(&moved), None);
+        assert_eq!(original.anisotropic_filtering, AnisotropicFiltering::default());
+        assert_eq!(original.ui_anti_aliasing, UiAntiAliasing::default());
+        let finer = GraphicsLevers { anisotropic_filtering: AnisotropicFiltering::X16, ..original };
+        let smoother = GraphicsLevers { ui_anti_aliasing: UiAntiAliasing::X2, ..original };
+        assert_eq!((GraphicsPreset::of(&finer), GraphicsPreset::of(&smoother)), (None, None));
     }
 
     #[test]
@@ -726,30 +738,6 @@ mod tests {
         }
         for bad in ["", "original", "Low ", "High"] {
             assert_eq!(ShadowQuality::from_name(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn the_anti_aliasing_reads_back_and_fxaa_is_the_originals() {
-        assert_eq!(AntiAliasing::default(), AntiAliasing::Fxaa);
-        assert!(AntiAliasing::Fxaa.fxaa() && !AntiAliasing::Fxaa.smaa());
-        assert!(!AntiAliasing::Off.fxaa() && !AntiAliasing::Off.smaa());
-        for a in AntiAliasing::ALL {
-            assert_eq!(AntiAliasing::from_name(a.name()), Some(a));
-            assert_eq!(a.arg().parse::<AntiAliasing>(), Ok(a));
-            assert_eq!(a.to_string(), a.arg());
-            assert!(!(a.fxaa() && a.smaa()), "{a:?}");
-        }
-        assert_eq!(AntiAliasing::ALL.iter().filter(|a| a.smaa()).count(), 4);
-        assert_eq!(
-            (AntiAliasing::of_fxaa(true), AntiAliasing::of_fxaa(false)),
-            (AntiAliasing::Fxaa, AntiAliasing::Off)
-        );
-        for bad in ["", "Fxaa", "FXAA", "smaa", "smaa_high", "on", "true"] {
-            assert!(bad.parse::<AntiAliasing>().is_err(), "{bad:?}");
-        }
-        for bad in ["", "fxaa", "FXAA", "SMAA High", "smaa-high", "true"] {
-            assert_eq!(AntiAliasing::from_name(bad), None, "{bad:?}");
         }
     }
 }

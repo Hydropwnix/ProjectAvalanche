@@ -52,6 +52,9 @@ ssx-content.workspace = true
 ssx-net-ops.workspace = true
 ssx-script = { workspace = true, features = ["wire"] }
 
+[build-dependencies]
+ssx-winres.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

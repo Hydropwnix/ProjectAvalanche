@@ -73,7 +73,7 @@ fn done(blend: &Blend, elapsed: f32, dt: f32) -> bool {
 }
 
 impl Chase {
-    fn exit(&mut self) {
+    pub(super) fn exit(&mut self) {
         self.exited = true;
         self.graph.flow.exit(&mut self.shared);
     }
@@ -89,14 +89,19 @@ impl Chase {
         let e = self.entry.as_mut()?;
         if done(&e.blend, e.elapsed, dt) {
             info!("chase camera: the entry blend into the NIS ends at step {} ({} ticks)", ctx.steps, e.elapsed);
-            self.entry = None;
+            if let Some(mut e) = self.entry.take() {
+                self.take_tags_of(&mut e.slave);
+            }
             return None;
         }
         let dt = dt.max(0.0);
         if e.elapsed > 0.0 {
             e.slave.start.nis_active = true;
         }
-        e.slave.update(ctx, i, dt, clip);
+        let slave = &mut e.slave;
+        (slave.shared, slave.meta, slave.ticks_since_collision) = (self.shared, self.meta, self.ticks_since_collision);
+        slave.update(ctx, i, dt, clip);
+        (self.shared, self.meta, self.ticks_since_collision) = (slave.shared, slave.meta, slave.ticks_since_collision);
         e.elapsed += dt;
         let w = Weights::at(&e.blend, blend_new_weight(&e.blend, e.elapsed));
         let s = &mut e.slave;
@@ -174,6 +179,7 @@ mod tests {
             back_press: false,
             tutorial: crate::camera::graph::TutorialInputs::defaults(Quat::IDENTITY, &CameraPresets::DISC),
             presets: CameraPresets::DISC,
+            qol: Default::default(),
         }
     }
 

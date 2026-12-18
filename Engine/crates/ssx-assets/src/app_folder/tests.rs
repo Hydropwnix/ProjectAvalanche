@@ -182,6 +182,7 @@ fn the_write_check_makes_the_folder_and_says_when_it_cannot_write() {
         program_dir: None,
         recomplauncher: false,
         ignored: Vec::new(),
+        dev_copy_of: None,
     };
     let ok = folder(s.join("program").join(PORTABLE_FOLDER));
     ensure_writable(&ok).unwrap();
@@ -228,4 +229,31 @@ fn every_error_names_what_to_do() {
     }
     let marker = AppFolderError { source: Source::Portable, path: None, problem: Problem::MarkerNotAFile };
     assert!(marker.to_string().contains("portable.txt"));
+}
+
+#[test]
+fn a_dev_build_is_a_published_one() {
+    assert!(dev::is_dev("0.6.0-dev", Some(230)));
+    for (version, number) in [("0.6.0-dev", None), ("0.6.0", Some(230)), ("0.6.0", None)] {
+        assert!(!dev::is_dev(version, number), "{version} {number:?}: the folder of the others");
+    }
+}
+
+#[test]
+fn a_dev_build_uses_the_folder_in_the_folder() {
+    let s = Scratch::new("dev");
+    let home = [("HOME", os(&s.join("home")))];
+    let normal = run(&home, Ok(s.program()), System::Unix).unwrap();
+    let folder = dev::resolve(normal.clone()).unwrap();
+    assert_eq!((&folder.path, &folder.dev_copy_of), (&normal.path.join("Dev"), &Some(normal.path.clone())));
+    std::fs::create_dir_all(&folder.path).unwrap();
+    std::fs::write(folder.path.join(dev::MARK), b"{}").unwrap();
+    let handed = run(&[(HOME_ENV, os(&folder.path))], Ok(s.program()), System::Unix).unwrap();
+    let handed = dev::resolve(handed).unwrap();
+    assert_eq!((&handed.path, &handed.dev_copy_of), (&folder.path, &None));
+    let managed = AppFolder { recomplauncher: true, ..normal.clone() };
+    assert_eq!(dev::resolve(managed.clone()).unwrap(), managed);
+    std::fs::remove_dir_all(&folder.path).unwrap();
+    std::fs::write(&folder.path, b"").unwrap();
+    assert_eq!(dev::resolve(normal).unwrap_err().problem, Problem::NotAFolder);
 }

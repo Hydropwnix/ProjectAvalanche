@@ -71,6 +71,11 @@ impl Launcher {
                 HeroText { title, line, tab: ("READY", theme::GOOD), enabled: true }
             }
             None => {
+                if let Some(line) = self.updates.as_ref().and_then(crate::updater::Updates::line) {
+                    let (text, tab) =
+                        if line.warn { (theme::WARN, theme::WARN) } else { (theme::CYAN_SOFT, theme::CYAN) };
+                    return HeroText { title, line: (line.long, text), tab: (line.tab, tab), enabled: true };
+                }
                 if let Some(p) = self.update.progress() {
                     let line = format!("Downloading the update… {:.0} %", p.fraction * 100.0);
                     return HeroText {
@@ -182,6 +187,8 @@ impl Launcher {
                     bloom: s.bloom,
                     anti_aliasing: s.anti_aliasing,
                     view_distance: s.view_distance,
+                    anisotropic_filtering: s.anisotropic_filtering,
+                    ui_anti_aliasing: s.ui_anti_aliasing,
                 };
                 let preset = GraphicsPreset::of(&levers).map_or("Custom", GraphicsPreset::name);
                 let mode = match s.display.mode {

@@ -121,6 +121,7 @@ fn run_with(
     if options.logging {
         let file = options.log_to_file.then(|| options.data_dir.join("logs").join("master.log"));
         logging::init(file.as_deref());
+        info!("Project Avalanche master {}", ssx_core::build::shown());
     }
     let blocklists = Blocklists::load(&config).map_err(StartError::Blocklists)?;
     let tls = config.tls.as_ref().map(tls::acceptor).transpose().map_err(StartError::Tls)?;

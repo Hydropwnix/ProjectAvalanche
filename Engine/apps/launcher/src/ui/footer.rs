@@ -7,7 +7,7 @@ use super::theme::{self, Face, size};
 use super::{icons, prompts};
 
 pub fn version() -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = ssx_core::build::shown();
     match option_env!("GITHUB_SHA").filter(|s| s.len() >= 7 && s.is_ascii()) {
         Some(sha) => format!("v{version} · {}", &sha[..7]),
         None => format!("v{version}"),

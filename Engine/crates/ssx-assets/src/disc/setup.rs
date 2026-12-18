@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
+#[cfg(feature = "pipeline")]
+use ssx_files::newer::Syntax;
 use ssx_formats::big::BigArchive;
 use ssx_formats::xdvdfs::{Disc, Extent, Layout};
 use ssx_formats::xex::Xex;
@@ -105,7 +107,7 @@ impl std::fmt::Display for Busy {
 impl std::error::Error for Busy {}
 
 #[cfg(feature = "pipeline")]
-pub(super) fn hold_folder(out: &Path) -> Result<File> {
+pub fn hold_folder(out: &Path) -> Result<File> {
     let path = out.join(SETUP_LOCK);
     match ssx_files::create(&path, b"", &ssx_files::Options::new()) {
         Ok(()) => {}
@@ -304,6 +306,14 @@ pub fn marker(out: &Path) -> Result<Option<Value>, String> {
         Ok(_) => Err(format!("{}: not a JSON object", shown())),
         Err(e) => Err(format!("{}: {e}", shown())),
     }
+}
+
+#[cfg(feature = "pipeline")]
+pub(super) fn not_newer(out: &Path, marker: &str, reads: u64) -> Result<()> {
+    let reads = i64::try_from(reads).unwrap_or(i64::MAX);
+    Syntax::Json
+        .check_file(&out.join(marker), reads)
+        .map_err(|newer| anyhow::anyhow!("{}: {newer}. Choose another folder, or use that version", out.display()))
 }
 
 #[cfg(feature = "pipeline")]

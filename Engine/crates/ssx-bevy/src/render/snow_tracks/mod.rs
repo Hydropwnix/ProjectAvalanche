@@ -282,8 +282,8 @@ fn restart(tracks: &mut SnowTracks, gpu: &SnowTrackGpu, run: u32) {
     );
 }
 
-// PORT(choice): it runs on the main thread (`NonSendMarker`): a compute thread blocked on the passes could be the one
-// they wait for; the console had no task pool.
+// PORT(choice): it runs on the main thread (`NonSendMarker`): a join that waits there, while a pool thread runs the
+// passes, takes no thread of Bevy's compute pool from the frame's other systems; the console had no task pool.
 fn finish(_main_thread: NonSendMarker, tracks: Option<ResMut<SnowTracks>>) {
     let Some(mut tracks) = tracks else { return };
     if !tracks.sim.pending() {

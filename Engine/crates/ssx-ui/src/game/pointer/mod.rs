@@ -191,11 +191,35 @@ impl GameUi {
         self.pointer.latch.wheel = 0;
         let pressed = |i: usize| latch.went_down[i] || (latch.down[i] && !self.pointer.read_down[i]);
         let released = |i: usize| !latch.down[i] && (self.pointer.read_down[i] || latch.went_down[i]);
-        let (left_down, left_up, right_down) = (pressed(0), released(0), pressed(1));
+        let (left_down, left_up, right_down, middle_down) = (pressed(0), released(0), pressed(1), pressed(2));
         self.pointer.read_down = latch.down;
         let Some(pos) = latch.position else { return };
         let moved = self.pointer.read_position != Some(pos);
         self.pointer.read_position = Some(pos);
+        let mut wheel = latch.wheel;
+        if let Some(fe) = self.fe.as_mut().filter(|f| f.ava.hud.open) {
+            use super::fe::ava::hud_layout::input::{Pointer, pointer};
+            let read = Pointer {
+                at: [pos.0, pos.1],
+                moved,
+                left: [left_down, latch.down[0]],
+                middle: [middle_down, latch.down[2]],
+                wheel,
+            };
+            wheel = 0;
+            if !pointer(fe, read) {
+                if moved {
+                    cx.vm.pointer_event(PointerEvent::Move { x: pos.0, y: pos.1 });
+                }
+                if left_up {
+                    cx.vm.pointer_event(PointerEvent::Button { down: false });
+                }
+                if right_down {
+                    self.pointer_press(Button::DigitalTwo, "the right button: B");
+                }
+                return;
+            }
+        }
         self.mods_drag(pos, left_down, latch.down[0]);
         // TODO(guess): a move only when the position changed (the game's handler 0x825757F0 posts one every read; whether GFx's mouse state 0x82667938 reports an unchanged point to the movies was not read); settle: 0x82667938 and the AS2 root's mouse processing.
         if moved {
@@ -205,7 +229,7 @@ impl GameUi {
         let need = moved
             || left_down
             || right_down
-            || latch.wheel != 0
+            || wheel != 0
             || self.pointer.focus.is_some()
             || self.pointer.globe.is_some()
             || self.pointer_tab_pending();
@@ -256,7 +280,7 @@ impl GameUi {
         if right_down {
             self.pointer_press(Button::DigitalTwo, "the right button: B");
         }
-        let w = latch.wheel;
+        let w = wheel;
         for _ in 0..w.unsigned_abs() {
             let b = if w > 0 { Button::DpadUp } else { Button::DpadDown };
             self.pointer_press(b, "the wheel");

@@ -26,9 +26,9 @@ pub use lods::{ObjectLods, placement_transform};
 use lods::{follow_bodies, respawn_objects, spawn_objects, update_object_lods};
 pub(crate) use lods::{game_object_bounds, metric_view, model_box, select_lod, size_metric};
 pub use part::{LoadedPart, load_part, part_from_mesh};
+pub use placed::{PropModelReserve, ScriptModelReserve, ScriptObjects};
 #[cfg(feature = "scripts")]
 pub use placed::{ScriptLook, ScriptModel, ScriptObjectState};
-pub use placed::{ScriptModelReserve, ScriptObjects};
 pub use specs::MaterialHandle;
 use specs::MaterialSpec;
 
@@ -179,15 +179,18 @@ pub fn register(app: &mut App) {
                 .after(SimulationLightSystems::CheckLightVisibility)
                 .before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
         );
-    app.init_resource::<ScriptObjects>().init_resource::<ScriptModelReserve>().add_systems(
-        PostUpdate,
-        placed::converge
-            .before(update_object_lods)
-            .before(TransformSystems::Propagate)
-            .after(follow_bodies)
-            .run_if(resource_exists::<ObjectLods>)
-            .run_if(resource_exists::<crate::render::lighting::game::GameLightAssets>),
-    );
+    app.init_resource::<ScriptObjects>()
+        .init_resource::<ScriptModelReserve>()
+        .init_resource::<PropModelReserve>()
+        .add_systems(
+            PostUpdate,
+            placed::converge
+                .before(update_object_lods)
+                .before(TransformSystems::Propagate)
+                .after(follow_bodies)
+                .run_if(resource_exists::<ObjectLods>)
+                .run_if(resource_exists::<crate::render::lighting::game::GameLightAssets>),
+        );
     app.add_systems(PostUpdate, follow_bodies.before(TransformSystems::Propagate))
         .add_systems(PostUpdate, crate::render::warm_up::end.before(VisibilitySystems::VisibilityPropagate));
     crate::shell::level::scoped::<PendingObjects>(app);

@@ -1,8 +1,11 @@
 mod about;
+mod channels;
+mod data_place;
 mod display;
 mod frame_limit;
 mod game_data;
 mod host;
+mod install_offer;
 mod mods;
 mod mods_browse;
 mod mods_report;
@@ -10,6 +13,7 @@ mod options;
 mod output;
 mod play;
 mod profile;
+mod setup_offer;
 mod tools;
 mod updates;
 
@@ -154,6 +158,7 @@ impl Launcher {
                 ExtrasTab::Tools => self.tools_section(ui),
                 ExtrasTab::Log => self.output_section(ui),
                 ExtrasTab::Files => self.files_section(ui),
+                ExtrasTab::Updates if self.updates.is_some() => self.channels_section(ui),
                 ExtrasTab::Updates => self.update_section(ui),
                 ExtrasTab::About => self.about_section(ui),
             },
@@ -176,6 +181,7 @@ impl Launcher {
             },
             Page::Settings => (self.settings_tab.label(), settings_idle(self.settings_tab), true),
             Page::Extras => match self.extras_tab {
+                ExtrasTab::Updates if self.updates.is_some() => ("UPDATES", channels::INTRO, true),
                 ExtrasTab::Updates => ("UPDATES", updates::intro(), false),
                 tab => (tab.label(), TOOLS_IDLE, true),
             },
@@ -185,6 +191,7 @@ impl Launcher {
         match (page, options) {
             (Page::Content, _) => detail,
             (Page::Extras, false) => detail,
+            (Page::Extras, _) if self.extras_tab == ExtrasTab::Updates => detail.applies(channels::APPLIES),
             (Page::Online, _) if self.online_tab == OnlineTab::Profile => detail,
             _ => detail.applies(applies(page)),
         }

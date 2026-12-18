@@ -8,6 +8,7 @@ const USAGE: &str =
     "usage: ssx-script-check <package folder>\n       ssx-script-check --defs <client|server> <package folder>";
 
 fn main() -> ExitCode {
+    ssx_core::program_build!();
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
         [flag, side, dir] if flag == "--defs" => defs(side, dir),

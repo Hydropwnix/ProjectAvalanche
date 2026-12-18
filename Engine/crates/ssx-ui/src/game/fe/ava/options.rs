@@ -7,7 +7,7 @@ use ssx_assets::display::DisplaySettings;
 #[cfg(feature = "net")]
 use super::keyboard::{self, Outcome, Requester, TextRequest};
 use super::port_settings::{Item, Page, PortSettings, WindowChoice, read_file};
-use super::settings_writer::{Ask, Done, SettingsWriter};
+use super::settings_writer::{Ask, Done, Popups, SettingsWriter};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd, settings};
@@ -20,7 +20,8 @@ pub const DP_COMMIT: &str = "dp_ava_options_commit";
 pub const OPEN: &str = "go_to_ava_options";
 #[cfg(feature = "net")]
 pub const PROVIDER: &str = "avaoptions";
-pub const BROKEN_POPUP: &str = "ava_settings_broken";
+pub const POPUPS: Popups = Popups { broken: "ava_settings_broken", newer: "ava_settings_newer" };
+const NEWER_BODY: &str = "TXT_AVA_SETTINGS_NEWER_BODY";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
@@ -37,6 +38,8 @@ pub struct GraphicsRequest {
     pub shadow_quality: ssx_assets::port_options::ShadowQuality,
     pub bloom: bool,
     pub anti_aliasing: ssx_assets::port_options::AntiAliasing,
+    pub anisotropic_filtering: ssx_assets::port_options::AnisotropicFiltering,
+    pub ui_anti_aliasing: ssx_assets::port_options::UiAntiAliasing,
 }
 
 impl GraphicsRequest {
@@ -47,11 +50,13 @@ impl GraphicsRequest {
             shadow_quality: s.shadow_quality,
             bloom: s.bloom,
             anti_aliasing: s.anti_aliasing,
+            anisotropic_filtering: s.anisotropic_filtering,
+            ui_anti_aliasing: s.ui_anti_aliasing,
         }
     }
 }
 
-const BASE_CATEGORIES: [(Category, &str); 10] = [
+const BASE_CATEGORIES: [(Category, &str); 11] = [
     (Category::Game(1), "TXT_GAMEPLAY_SETTINGS"),
     (Category::Game(2), "TXT_AUDIO_SETTINGS"),
     (Category::Game(3), "TXT_VIDEO_CALIBRATION"),
@@ -62,6 +67,7 @@ const BASE_CATEGORIES: [(Category, &str); 10] = [
     (Category::Port(Page::Sound), "TXT_AVA_OPTIONS_SOUND"),
     (Category::Port(Page::Movies), "TXT_AVA_OPTIONS_MOVIES"),
     (Category::Port(Page::Menus), "TXT_AVA_OPTIONS_MENUS"),
+    (Category::Port(Page::Camera), "TXT_AVA_OPTIONS_CAMERA"),
 ];
 
 #[cfg(not(feature = "net"))]
@@ -93,6 +99,7 @@ pub struct Options {
     pub graphics_request: Option<GraphicsRequest>,
     pub perf_overlay_request: Option<ssx_assets::port_options::PerfOverlay>,
     pub host_perf_overlay: ssx_assets::port_options::PerfOverlay,
+    pub host_graphics: ssx_assets::port_options::GraphicsSupport,
     pub refused: Option<(String, &'static str, String)>,
     pub originals: PortSettings,
     pub page: Option<Page>,
@@ -146,6 +153,7 @@ fn take_host(fe: &mut FrontEnd) {
     o.kept.window = o.host_window.clone();
     (o.settings.refresh_mhz, o.kept.refresh_mhz) = (o.host_refresh_mhz, o.host_refresh_mhz);
     (o.settings.perf_overlay, o.kept.perf_overlay) = (o.host_perf_overlay, o.host_perf_overlay);
+    (o.settings.graphics_support, o.kept.graphics_support) = (o.host_graphics, o.host_graphics);
 }
 
 pub fn tell_refresh(fe: &mut FrontEnd, mhz: Option<u32>) {
@@ -174,6 +182,18 @@ pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_assets::port_options::Per
     if o.page.is_some_and(|p| p.items().contains(&Item::PerfOverlay)) {
         fe.publish.push(format!("dp_{}", Item::PerfOverlay.name()));
     }
+}
+
+pub fn tell_graphics_support(fe: &mut FrontEnd, support: ssx_assets::port_options::GraphicsSupport) {
+    let o = &mut fe.ava.options;
+    if o.host_graphics == support {
+        return;
+    }
+    o.host_graphics = support;
+    for s in [&mut o.settings, &mut o.kept, &mut o.originals] {
+        s.graphics_support = support;
+    }
+    fe.publish.extend(o.page.map_or(&[][..], Page::items).iter().map(|i| format!("dp_{}", i.name())));
 }
 
 pub fn activate(fe: &mut FrontEnd, view_model: &str) {
@@ -243,7 +263,7 @@ pub fn data_action(fe: &mut FrontEnd, env: &mut FeEnv, dp: &str, action: &str, _
         match action {
             "A_GameAdvanceScreen" => {
                 if fe.ava.options.changed {
-                    save(fe, BROKEN_POPUP);
+                    save(fe, POPUPS);
                 }
                 env.nav_events.push("ava_options_menu".into());
             }
@@ -311,7 +331,7 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
     true
 }
 
-pub(super) fn save(fe: &mut FrontEnd, broken_popup: &str) {
+pub(super) fn save(fe: &mut FrontEnd, popups: Popups) {
     if fe.ava.options.settings.range_movies != fe.ava.options.kept.range_movies {
         fe.range_movies = fe.ava.options.settings.range_movies;
         fe.note(format!("options: range movies {} from now on", fe.range_movies));
@@ -320,12 +340,23 @@ pub(super) fn save(fe: &mut FrontEnd, broken_popup: &str) {
         fe.menu_focus = fe.ava.options.settings.menu_focus;
         fe.note(format!("options: menu focus {} from now on", fe.menu_focus));
     }
+    if fe.ava.options.settings.qol != fe.ava.options.kept.qol {
+        fe.qol = fe.ava.options.settings.qol;
+        fe.note(format!("options: quality-of-life switches on {:?} from now on", fe.qol.on()));
+    }
     let (now, kept) = (GraphicsRequest::of(&fe.ava.options.settings), GraphicsRequest::of(&fe.ava.options.kept));
     if now != kept {
         fe.ava.options.graphics_request = Some(now);
         fe.note(format!(
-            "options: frame limit {}, resolution scale {}, shadows {}, bloom {}, anti-aliasing {} from now on",
-            now.frame_limit, now.resolution_scale, now.shadow_quality, now.bloom, now.anti_aliasing
+            "options: frame limit {}, resolution scale {}, shadows {}, bloom {}, anti-aliasing {}, anisotropic \
+             filtering {}, menu and HUD anti-aliasing {} from now on",
+            now.frame_limit,
+            now.resolution_scale,
+            now.shadow_quality,
+            now.bloom,
+            now.anti_aliasing,
+            now.anisotropic_filtering,
+            now.ui_anti_aliasing
         ));
     }
     if fe.ava.options.settings.perf_overlay != fe.ava.options.kept.perf_overlay {
@@ -355,8 +386,7 @@ pub(super) fn save(fe: &mut FrontEnd, broken_popup: &str) {
         return;
     };
     let o = &fe.ava.options;
-    let ask =
-        Ask::Save { base: o.kept.clone(), settings: o.settings.clone(), read: o.reads, popup: broken_popup.into() };
+    let ask = Ask::Save { base: o.kept.clone(), settings: o.settings.clone(), read: o.reads, popups };
     ask_writer(fe, &path, ask);
 }
 
@@ -405,7 +435,15 @@ pub fn saved(fe: &mut FrontEnd, env: &mut FeEnv) {
                 let body = env.loc.format("TXT_AVA_SETTINGS_BROKEN_BODY", &[&path.display().to_string(), &why]);
                 let glyphs = fe.ava.glyphs.clone();
                 env.values.set_str(crate::game::fe::popup::POPUP_BODY, super::shown(&body, glyphs.as_ref()));
-                env.nav_events.push(popup);
+                env.nav_events.push(popup.into());
+            }
+            Done::Newer { path, newer, popup } => {
+                fe.note(format!("options: {}: {newer}; the changes are not saved", path.display()));
+                let (found, reads) = (newer.found.to_string(), newer.reads.to_string());
+                let body = env.loc.format(NEWER_BODY, &[&path.display().to_string(), &found, &reads]);
+                let glyphs = fe.ava.glyphs.clone();
+                env.values.set_str(crate::game::fe::popup::POPUP_BODY, super::shown(&body, glyphs.as_ref()));
+                env.nav_events.push(popup.into());
             }
             Done::Failed(e) => fe.note(format!("options: ERROR {e}")),
         }
@@ -430,7 +468,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
                 let settings = saved == super::profile::Saved::Settings;
                 super::name_prompt::confirm(fe, name, &saved);
                 if settings {
-                    save(fe, BROKEN_POPUP);
+                    save(fe, POPUPS);
                 }
                 fe.publish.push(DP_MENU.into());
             }
@@ -537,15 +575,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             let names = Value::Object(cx.new_array(names));
             let _ = cx.set_member(&v, "settingsItems", names);
             let _ = cx.set_member(&v, "showDescription", Value::Bool(true));
-            let note = match o.page {
-                Some(Page::Display) => "TXT_AVA_OPTIONS_DISPLAY_NOTE",
-                Some(Page::Graphics) => "TXT_AVA_OPTIONS_GRAPHICS_NOTE",
-                Some(Page::Movies) => "TXT_AVA_OPTIONS_MOVIES_NOTE",
-                Some(Page::Menus) => "TXT_AVA_OPTIONS_MENUS_NOTE",
-                #[cfg(feature = "net")]
-                Some(Page::Multiplayer) => "TXT_AVA_OPTIONS_NEXT_JOIN",
-                _ => "TXT_AVA_OPTIONS_NEXT_START",
-            };
+            let note = o.page.map_or("TXT_AVA_OPTIONS_NEXT_START", Page::note);
             let _ = cx.set_member(&v, "descriptionText", Value::str(&loc.text(note)));
             Some(v)
         }
