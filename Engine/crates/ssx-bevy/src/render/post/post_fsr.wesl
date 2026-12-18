@@ -6,6 +6,7 @@ struct FsrUniform {
     con2: vec4<f32>,
     con3: vec4<f32>,
     rcas: vec4<f32>,
+    sizes: vec4<u32>,
 }
 
 @group(0) @binding(0) var<uniform> fsr: FsrUniform;
@@ -181,4 +182,45 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 fn rcas_pass(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let pix = rcas(vec2<i32>(floor(in.position.xy)));
     return vec4<f32>(srgb_to_linear(clamp(pix, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+}
+
+struct BoxAxis {
+    first: u32,
+    w: vec3<f32>,
+}
+
+fn box_axis(o: u32, n: u32, m: u32) -> BoxAxis {
+    let a = o * n;
+    let b = a + n;
+    let first = a / m;
+    var w = vec3<f32>(0.0);
+    for (var k = 0u; k < 3u; k++) {
+        let lo = max(a, (first + k) * m);
+        let hi = min(b, (first + k + 1u) * m);
+        w[k] = select(0.0, f32(hi - lo) / f32(n), hi > lo);
+    }
+    return BoxAxis(first, w);
+}
+
+fn box_load(x: u32, y: u32) -> vec3<f32> {
+    let c = textureLoad(source, vec2<u32>(min(x, fsr.sizes.x - 1u), min(y, fsr.sizes.y - 1u)), 0).rgb;
+    return srgb_to_linear(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+@fragment
+fn box_pass(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let o = vec2<u32>(floor(in.position.xy));
+    let ax = box_axis(o.x, fsr.sizes.x, fsr.sizes.z);
+    let ay = box_axis(o.y, fsr.sizes.y, fsr.sizes.w);
+    var sum = vec3<f32>(0.0);
+    for (var j = 0u; j < 3u; j++) {
+        if ay.w[j] > 0.0 {
+            for (var i = 0u; i < 3u; i++) {
+                if ax.w[i] > 0.0 {
+                    sum += ax.w[i] * ay.w[j] * box_load(ax.first + i, ay.first + j);
+                }
+            }
+        }
+    }
+    return vec4<f32>(sum, 1.0);
 }

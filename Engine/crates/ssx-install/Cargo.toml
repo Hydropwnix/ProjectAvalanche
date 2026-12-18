@@ -1,0 +1,41 @@
+[package]
+name = "ssx-install"
+description = "Where Project Avalanche may be installed and what an install is (port feature): the one set of folder rules Setup and the launcher both ask, what a folder holds already. No window, no network, no texts for the player: every answer is a value."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "avalanche-setup"
+path = "src/setup/main.rs"
+
+[dependencies]
+ssx-core.workspace = true
+ssx-files.workspace = true
+ssx-update.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell",
+] }
+
+[lints]
+workspace = true

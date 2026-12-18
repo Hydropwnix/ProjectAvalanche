@@ -29,7 +29,7 @@ movie-decode = ["pipeline", "dep:ssx-movie"]
 ssx-content = { workspace = true, optional = true }
 ssx-movie = { workspace = true, optional = true }
 ssx-formats.workspace = true
-ssx-files.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 cap-std = { workspace = true, optional = true }
 cap-fs-ext = { workspace = true, optional = true }
 ssx-core.workspace = true
@@ -44,6 +44,9 @@ png = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
 toml = { workspace = true, optional = true }
+
+[build-dependencies]
+ssx-winres.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

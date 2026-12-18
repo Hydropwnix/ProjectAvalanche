@@ -59,7 +59,9 @@ pub use time::{
 pub use validation::{
     CheckOutcomes, LimitsLoader, ValidationConfig, ValidationEvent, ValidationLog, ValidationMeasures,
 };
-pub use world::{Answering, Awaiting, SceneCommand, WorldCommand, WorldEvent, WorldInbox, WorldLog, WorldOrder};
+pub use world::{
+    Answering, Awaiting, PropCommand, SceneCommand, WorldCommand, WorldEvent, WorldInbox, WorldLog, WorldOrder,
+};
 
 pub struct NetServerPlugin;
 
@@ -80,7 +82,9 @@ impl Plugin for NetServerPlugin {
         app.init_resource::<WorldInbox>().init_resource::<WorldLog>().init_resource::<world::FreeRooms>();
         app.add_systems(
             PostUpdate,
-            (world::freezes_ended, world::reruns_started, world::apply).chain().before(NetSystems::Send),
+            (world::freezes_ended, world::reruns_started, world::apply, world::props_tick)
+                .chain()
+                .before(NetSystems::Send),
         );
         app.add_observer(scripts::on_session).add_observer(scripts::on_link_removed);
         app.add_systems(
@@ -204,6 +208,7 @@ pub struct ServerStats {
     pub control_before_order: u64,
     pub world_answered: u64,
     pub world_answer_refusals: u64,
+    pub props_view_failed: u64,
 }
 
 impl ServerStats {

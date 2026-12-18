@@ -293,7 +293,11 @@ fn restore(s: &mut RiderState, snap: &RiderState) {
     let (sa, feature) = (s.grind.sa.take(), s.grind.feature);
     let (pad_r1, oxygen_pad) = (s.wingsuit.pad_r1, s.survival.oxygen_pad);
     let temperature_enabled = s.survival.temperature_enabled;
+    let foot_pads = s.foot.as_ref().map(|f| (f.pad, f.prev));
     s.clone_from(snap);
+    if let (Some(f), Some((pad, prev))) = (s.foot.as_mut(), foot_pads) {
+        (f.pad, f.prev) = (pad, prev);
+    }
     (s.wingsuit.pad_r1, s.survival.oxygen_pad) = (pad_r1, oxygen_pad);
     s.survival.temperature_enabled = temperature_enabled;
     s.score = score;

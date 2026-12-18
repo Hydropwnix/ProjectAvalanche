@@ -448,7 +448,7 @@ mod tests {
             Ctrl::PlaybackRate { subject: Some(2), signal: Some(0), scale: 1.0, range: [0.0, 10.0] },
         ));
         let seq = Ctrl::Sequence {
-            anims: Vec::new(),
+            tracks: Vec::new(),
             length: 100.0,
             windows: Vec::new(),
             start_tick: 0.0,
@@ -501,7 +501,7 @@ mod tests {
             Ctrl::PlaybackRate { subject: Some(2), signal: Some(0), scale: 1.0, range: [0.0, 10.0] },
         ));
         let seq = Ctrl::Sequence {
-            anims: Vec::new(),
+            tracks: Vec::new(),
             length: 100.0,
             windows: Vec::new(),
             start_tick: 0.0,
@@ -539,7 +539,7 @@ mod tests {
         let mut g = Graph::default();
         g.ctrls.push(("carve".into(), Ctrl::Physics { class: "CarvingControllerAsset".into(), subject: Some(1) }));
         let seq = Ctrl::Sequence {
-            anims: Vec::new(),
+            tracks: Vec::new(),
             length: 100.0,
             windows: Vec::new(),
             start_tick: 0.0,

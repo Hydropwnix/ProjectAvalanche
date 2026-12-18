@@ -155,7 +155,7 @@ impl World {
             }
             let up = i.orientation * Vec3::Y;
             if up.dot(n) <= q.cos_angle_from_upright_for_no_impact_on_landing && !i.grinding && !i.prev_grinding {
-                let entity = hard.cluster.and_then(|c| self.collision.cluster_entity.get(c as usize)).map_or(0, |e| *e);
+                let entity = hard.cluster.map_or(0, |c| self.collision.cluster_entity_of(c));
                 out.impact = self.impact_surface_weights(i.orientation, v, n, i.prev_colliding, entity);
             }
             out.impact.in_soft_collision = true;

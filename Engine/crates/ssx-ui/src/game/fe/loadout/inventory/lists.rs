@@ -118,6 +118,9 @@ impl Inventory {
         } else {
             u.name = rec.name.clone();
             u.description = self.perk_description(loc, rec);
+            if matches!(rec.kind, 0 | 1) {
+                u.perk = (3..6).rev().map(|i| rec.stats[i].0).find(|&t| t != -1);
+            }
         }
         (u.asset, u.secondary) = self.record_images(db, profile, rec);
         u.cost = if rec.owned {
@@ -368,6 +371,9 @@ impl Inventory {
             }
             self.owned_list = owned;
             self.inventory_list.sort_by(super::order::by_value);
+            if self.gear_by_perk && matches!(kind, 0 | 1) {
+                super::order::group_by_perk(&mut self.inventory_list);
+            }
             let with_empty = matches!(kind, 2..=4);
             self.owned_list.truncate(if with_empty { 6 } else { 7 });
             if with_empty && let Some(rec) = self.record(db, profile, loc, fnv1(EMPTY[kind as usize].as_bytes()), 0) {
@@ -534,5 +540,79 @@ mod tests {
         assert!(!u.has(flag::SHOW_STATS));
         assert_eq!(u.flags & (flag::SPECIAL | flag::PURCHASEABLE), flag::SPECIAL | flag::PURCHASEABLE);
         assert_eq!(u.rarity, 4);
+    }
+
+    fn suit(key: u32, quality: i64, perk: Option<i32>, package: bool) -> ssx_assets::career::Item {
+        let mut attributes = vec![(-1, 0); 3];
+        attributes.extend(perk.map(|t| (t, 10)));
+        let content = package.then(|| ssx_assets::career::ItemContent {
+            id: format!("pack:gear/suit{key}").parse().unwrap(),
+            added: true,
+            disc_attributes: None,
+        });
+        ssx_assets::career::Item {
+            key,
+            group: 0,
+            title: String::new(),
+            kind: 0,
+            slot: -1,
+            rider: 0,
+            locked: false,
+            default: false,
+            level: 0,
+            quality,
+            cost: 100,
+            attributes,
+            unk_b6ef00c6: 0,
+            descriptions: Vec::new(),
+            content,
+        }
+    }
+
+    #[test]
+    fn the_gear_by_perk_switch_groups_suits_and_keeps_each_entrys_marks() {
+        let db = CareerDb {
+            items: vec![
+                suit(1, 5, Some(9), false),
+                suit(2, 4, None, false),
+                suit(3, 3, Some(7), true),
+                suit(4, 2, Some(9), false),
+                suit(5, 1, Some(7), false),
+                suit(6, 0, None, true),
+            ],
+            ..Default::default()
+        };
+        let profile = Profile::default();
+        let list = |on: bool, refresh: bool| {
+            let mut loc = Localization::empty(Language::English);
+            let mut inv = Inventory::new(&db);
+            inv.gear_by_perk = on;
+            inv.equipped[0] = vec![(4, 0)];
+            inv.new_items[0] = vec![(3, 0), (5, 0)];
+            let ctx = inv.store_context(&db, &profile, None);
+            inv.build_lists(&db, &profile, &mut loc, None, &ctx, 0);
+            if refresh {
+                inv.refresh_lists(&db, &profile, &mut loc, None, &ctx, 0);
+            }
+            inv
+        };
+        let keys = |inv: &Inventory| inv.inventory_list.iter().map(|u| u.key).collect::<Vec<_>>();
+        let off = list(false, false);
+        assert_eq!(keys(&off), [1, 2, 3, 4, 5, 6], "off: by value (the rarity here), the console's");
+        let on = list(true, false);
+        assert_eq!(keys(&on), [3, 5, 1, 4, 2, 6], "perk 7, perk 9, none; each by value; the package's 3 and 6 too");
+        assert_eq!(keys(&list(true, true)), keys(&on), "the refresh after a purchase keeps the grouping");
+        assert_eq!(on.inventory_list.iter().map(|u| u.perk).collect::<Vec<_>>()[..2], [Some(7), Some(7)]);
+        for u in &on.inventory_list {
+            let o = off.inventory_list.iter().find(|o| o.key == u.key).unwrap();
+            assert_eq!(u.flags, o.flags, "suit {}: the same marks", u.key);
+        }
+        let flags = |inv: &Inventory, i: usize| inv.inventory_list[i].flags;
+        assert!(flags(&on, 3) & flag::EQUIPPED != 0 && on.inventory_list[3].key == 4, "the equipped mark on suit 4");
+        assert!(flags(&on, 0) & flag::NEW != 0 && flags(&on, 1) & flag::NEW != 0, "suits 3 and 5 new");
+        let mut seen = on;
+        seen.seen(0, (5, 0));
+        assert_eq!(flags(&seen, 1) & flag::NEW, 0, "the highlight on suit 5 clears its own mark");
+        assert!(flags(&seen, 0) & flag::NEW != 0, "suit 3 stays new");
     }
 }

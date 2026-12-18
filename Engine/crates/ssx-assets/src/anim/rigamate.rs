@@ -213,6 +213,16 @@ impl RigamateInstance {
         self.fresh = true;
     }
 
+    fn take_state_of(&mut self, from: &RigamateInstance) -> bool {
+        if self.tape.len() != from.tape.len() || self.offsets.len() != from.offsets.len() {
+            return false;
+        }
+        self.tape.copy_from_slice(&from.tape);
+        self.offsets.copy_from_slice(&from.offsets);
+        self.fresh = from.fresh;
+        true
+    }
+
     fn virtual_world(&self, skeleton: &Skeleton, pose: &[Sqt], v: usize) -> Sqt {
         let p = world(skeleton, pose, self.parents[v]);
         compose(&p, &Sqt { s: [1.0; 4], q: [0.0, 0.0, 0.0, 1.0], t: self.offsets[v] })
@@ -654,6 +664,19 @@ impl RigamateRig {
         self.instances.iter_mut().for_each(RigamateInstance::reset_history);
     }
 
+    pub fn apply_as(&mut self, live: &RigamateRig, pose: &mut [Srt], floats: &[f32]) -> bool {
+        if self.instances.len() != live.instances.len() || self.node.len() != live.node.len() {
+            return false;
+        }
+        for (mine, theirs) in self.instances.iter_mut().zip(&live.instances) {
+            if !mine.take_state_of(theirs) {
+                return false;
+            }
+        }
+        self.apply(pose, floats);
+        true
+    }
+
     pub fn apply(&mut self, pose: &mut [Srt], floats: &[f32]) {
         for (j, n) in self.node.iter().enumerate() {
             self.pose[j] = n.map_or(self.base[j], |n| sqt_of(&pose[n]));
@@ -759,5 +782,54 @@ mod tests {
         };
         assert!((at(0.0) - 10.0).abs() < 1e-5 && (at(0.5) - 12.0).abs() < 1e-5 && (at(1.0) - 20.0).abs() < 1e-5);
         assert!((at(-3.0) - 10.0).abs() < 1e-5 && (at(7.0) - 20.0).abs() < 1e-5);
+    }
+
+    fn carrying_rig() -> RigamateRig {
+        use ssx_formats::ant_anim::SkeletonJoint;
+        let skeleton = Skeleton {
+            name: "s".into(),
+            joints: vec![SkeletonJoint { name: "root".into(), parent: None, unk_joint_type: 0 }],
+        };
+        let program = Program {
+            name: "p".into(),
+            tape: vec![[0.0; 4]; 2],
+            ops: vec![
+                (0, 0, Op::Joint { joint: 0, access: JointAccess::VirtualOffset { t: 0 } }),
+                (1, 0, Op::Joint { joint: 0, access: JointAccess::SetLocalTranslation { t: 0 } }),
+                (2, 0, Op::ReadDof { dof: 0, value: 1 }),
+                (3, 0, Op::Joint { joint: 0, access: JointAccess::SetVirtualOffset { t: 1 } }),
+            ],
+            virtual_joints: vec![(0, [0.0; 4])],
+            dofs: vec![("S".into(), "d".into())],
+        };
+        let instance = RigamateInstance::new(program, &skeleton, |_, _| Some(0)).unwrap();
+        RigamateRig {
+            skeleton,
+            node: vec![Some(0)],
+            base: vec![Sqt::IDENTITY],
+            instances: vec![instance],
+            pose: vec![Sqt::IDENTITY],
+            float_names: vec!["S.d".into()],
+        }
+    }
+
+    #[test]
+    fn a_run_as_the_live_rig_leaves_it_alone() {
+        let joint = || vec![Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [0.0; 3] }];
+        let mut live = carrying_rig();
+        let mut scratch = live.clone();
+        live.apply(&mut joint(), &[2.0]);
+        let mut cloned = joint();
+        live.clone().apply(&mut cloned, &[7.0]);
+        let mut again = joint();
+        assert!(scratch.apply_as(&live, &mut again, &[7.0]));
+        assert_eq!(again, cloned);
+        assert_eq!(again[0].translation, [2.0; 3], "the live rig's carried state");
+        let mut next = joint();
+        live.apply(&mut next, &[0.0]);
+        assert_eq!(next[0].translation, [2.0; 3], "the live rig's state is its own run's");
+        let mut other = carrying_rig();
+        other.instances.clear();
+        assert!(!other.apply_as(&live, &mut joint(), &[7.0]));
     }
 }

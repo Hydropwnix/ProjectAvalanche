@@ -77,6 +77,13 @@ pub struct Equipment {
 }
 
 impl Equipment {
+    pub(crate) fn screen_changes(&mut self, from: u32, to: u32) {
+        use screens::id::{EQUIPMENT, EQUIPMENT_INVENTORY};
+        if !matches!((from, to), (EQUIPMENT, EQUIPMENT_INVENTORY) | (EQUIPMENT_INVENTORY, EQUIPMENT)) {
+            self.map = None;
+        }
+    }
+
     fn new_view(&mut self) {
         self.list.clear();
         self.store.clear();
@@ -107,7 +114,9 @@ fn drop_info(fe: &FrontEnd) -> Option<DropInfo> {
 }
 
 fn inv(fe: &mut FrontEnd) -> Box<Inventory> {
-    fe.equipment.inv.take().unwrap_or_else(|| Box::new(Inventory::new(&fe.career)))
+    let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(Inventory::new(&fe.career)));
+    inv.gear_by_perk = fe.qol.gear_by_perk;
+    inv
 }
 
 pub fn write_boosts(inv: &mut Inventory, values: &mut UiValues) {
@@ -550,7 +559,8 @@ pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
         }
     } else if map.is_some() {
         fe.note("equipment: the save ended (0x825FAFC8): back to the Maps page");
-        env.nav_events.push(crate::game::fe::ava::maps::OPEN.into());
+        let main = screens::id::MAIN_MENU;
+        fe.go_to_screen_by(env, main, crate::game::fe::ava::maps::OPEN);
     } else {
         fe.note("equipment: the save ended (0x825FAFC8): back");
         crate::game::fe::globe::back_from_equipment(fe, env);

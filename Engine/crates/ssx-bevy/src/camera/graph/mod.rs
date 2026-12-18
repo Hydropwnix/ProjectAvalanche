@@ -124,6 +124,7 @@ pub struct Inputs {
     pub back_press: bool,
     pub tutorial: TutorialInputs,
     pub presets: CameraPresets,
+    pub qol: ssx_assets::port_options::Qol,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,6 +160,8 @@ pub struct GraphState {
     av_pitch: Lowpass<f32>,
     av_distance: Lowpass<f32>,
     tutorial: tutorial::TutorialFilters,
+    close_offset: Lowpass<Vec3>,
+    close_aim: Lowpass<Vec3>,
 }
 
 const HINGE_DISTANCE_PRESET: f32 = 13.0;

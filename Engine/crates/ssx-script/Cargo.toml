@@ -26,6 +26,9 @@ ssx-files = { workspace = true, features = ["cap-std"] }
 ssx-core.workspace = true
 ssx-net-proto = { workspace = true, optional = true }
 
+[build-dependencies]
+ssx-winres.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

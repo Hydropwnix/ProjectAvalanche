@@ -6,7 +6,7 @@ mod render_scale;
 mod resolve;
 mod scene_scale;
 mod surface;
-pub use scene_scale::SceneScale;
+pub use scene_scale::{SceneScale, SupersamplingHolds};
 #[cfg(test)]
 mod tests;
 
@@ -444,6 +444,7 @@ pub(super) fn display_class_frame(
     if w == 0 || h == 0 {
         return;
     }
+    ui.set_window_ratio(w, h);
     if let Some(vm) = scene.vm.as_mut() {
         let extra = ssx_ui::game::display_class::hud_extra_for(w, h);
         ui.set_hud_extra(vm, &mut scene.lib, &mut scene.player, extra);

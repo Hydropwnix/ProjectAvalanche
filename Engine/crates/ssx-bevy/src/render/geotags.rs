@@ -353,7 +353,7 @@ fn spawn(
     let Some(loaded) = pending.0.take() else { return };
     let mut diffuse = loaded.diffuse;
     match crate::render::fx_states::sampler(GEOTAG_EFFECT, "translucent", &format!("{GEOTAG_TEXTURE}Sampler"))
-        .and_then(|s| s.image_sampler())
+        .and_then(|s| s.surface_sampler())
     {
         Ok(s) => diffuse.sampler = s,
         Err(e) => warn!("geotag diffuse sampler: {e:#}"),
