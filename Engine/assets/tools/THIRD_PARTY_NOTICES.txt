@@ -10882,6 +10882,7 @@ Repository: https://github.com/memorysafety/rav1d
 
 [COPYING]
 Copyright © 2018-2019, VideoLAN and dav1d authors
+Copyright © 2021, VideoLAN and dav1d authors
 Copyright © 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group
 All rights reserved.
 

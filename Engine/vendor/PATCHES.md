@@ -4,7 +4,7 @@ Each directory here is a crate exactly as published on crates.io (the `.crate` c
 `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`) plus the patches listed below, and nothing else. The
 workspace uses them through `[patch.crates-io]` in `Engine/Cargo.toml`; they are not workspace members (`exclude`), so
 our formatting, lints and tests do not run on them. Every patched place carries a comment that starts with
-`Project Avalanche patch` and names its patch (T1…T27 below).
+`Project Avalanche patch` and names its patch (T1…T28 below).
 
 **Licenses.** lightyear and bevy_replicon are MIT OR Apache-2.0. lightyear's published crates carry no license file;
 each lightyear directory holds `LICENSE-MIT` and `LICENSE-APACHE` from the lightyear repository at the commit the
@@ -46,7 +46,7 @@ again (or drops it if the release has an equivalent fix); the line numbers below
 | `lightyear_core` 0.31.0 | T10, T27 |
 | `lightyear_sync` 0.31.0 | T27 |
 | `bevy_replicon` 0.45.2 | T12, T14 |
-| `rav1d` 1.1.0 | T17, T18 |
+| `rav1d` 1.1.0 | T17, T18, T28 |
 | `gilrs` 0.11.2 | T19, T20, T22, T23, T24, T25 (tests), T26 |
 | `gilrs-core` 0.6.8 | T21, T25, T26 (the Wine check) |
 
@@ -592,6 +592,12 @@ already follows `Time<Real>`); with the `test_utils` mock clock (without `not_mo
 **Tests.** `lightyear_core`: `frame_now_follows_a_driven_clock_and_the_wall_clock_otherwise` (a driven clock's instant,
 its startup before the first update; the wall clock with `Automatic` and without a strategy). The round trip on the
 peers' clock: `crates/ssx-net/tests/ping.rs` (`pings_are_the_servers_round_trips`).
+
+## T28 — 8-bit ARM assembly on Apple silicon (`rav1d`)
+
+The published crate excludes `*.h`. Restore `src/arm/asm-offsets.h` from the [published revision](https://github.com/memorysafety/rav1d/blob/782dab2135ea64a057c097088a13eb8ed3cc3320/src/arm/asm-offsets.h)
+for the film grain and motion vector assembly. In `src/ipred.rs`, the NEON pixel fill calls now use the same
+bit depth features as their declarations so the 8-bit build compiles without the 16-bit routine.
 
 ## Tests of the patched crates
 
