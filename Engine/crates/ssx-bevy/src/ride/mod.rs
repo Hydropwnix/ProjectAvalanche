@@ -1,12 +1,12 @@
 use bevy::prelude::{
-    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, Mat3, PostUpdate, PreUpdate, Quat, Resource,
+    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, Mat3, PostUpdate, PreUpdate, Quat, Res, Resource,
     RunFixedMainLoop, RunFixedMainLoopSystems, SystemSet, Update, Vec2, Vec3, World, debug, info, not, resource_exists,
     warn,
 };
 use ssx_assets::postfx_overlay::OverlayDrop;
 use ssx_physics::SIM_HZ;
 use ssx_physics::rewind::RewindPad;
-use ssx_physics::rider::{Input, RiderState, TrickInput, World as PhysicsWorld};
+use ssx_physics::rider::{Input, RiderState, TRAJECTORY_HEIGHT_DOF, TrickInput, World as PhysicsWorld};
 use ssx_physics::session::{Execution, Session};
 
 use crate::camera::CameraMode;
@@ -39,6 +39,7 @@ pub mod rumble;
 mod scripted;
 pub(crate) mod sim_clock;
 mod sim_id;
+pub(crate) mod snowballs;
 mod start;
 mod step;
 mod strip;
@@ -181,6 +182,45 @@ pub struct Pose {
     pub warps: u32,
     pub hide_goggles: bool,
     pub snapshot: bool,
+    pub foot: FootView,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FootView {
+    pub weight: f32,
+    pub eye: Vec3,
+    pub target: Vec3,
+    pub aim: f32,
+}
+
+impl FootView {
+    pub fn of(s: &RiderState) -> Self {
+        use ssx_physics::foot::MOUNT_TIME;
+        let Some(foot) = s.foot.as_deref() else { return FootView::default() };
+        let (w, weight) = match (&foot.walk, &foot.flying, &foot.left) {
+            (Some(w), ..) => (w, (w.since / MOUNT_TIME).min(1.0 - foot.flight).min(1.0)),
+            (None, Some(f), _) => (f, 1.0 - foot.flight),
+            (None, None, Some(l)) => (l, 1.0 - (l.since / MOUNT_TIME).min(1.0)),
+            (None, None, None) => return FootView::default(),
+        };
+        let up = if w.grounded { w.normal } else { Vec3::Y };
+        let at = if foot.walk.is_some() { w.traj() } else { w.soles() + up * TRAJECTORY_HEIGHT_DOF };
+        FootView { weight, eye: w.camera.eye - at, target: w.camera.target - at, aim: w.aim }
+    }
+
+    pub fn lerp(&self, to: &Self, t: f32) -> Self {
+        let (a, b) = match (self.weight > 0.0, to.weight > 0.0) {
+            (false, _) => (to, to),
+            (_, false) => (self, self),
+            _ => (self, to),
+        };
+        FootView {
+            weight: self.weight + (to.weight - self.weight) * t,
+            eye: a.eye.lerp(b.eye, t),
+            target: a.target.lerp(b.target, t),
+            aim: a.aim + (b.aim - a.aim) * t,
+        }
+    }
 }
 
 pub fn drawn_fraction(a: &Pose, b: &Pose, t: f32, hideable: bool) -> f32 {
@@ -356,6 +396,9 @@ pub struct Ride {
     pub step_ms: f32,
     pub session: Session,
     rewind_pad: RewindPad,
+    foot_pad: ssx_physics::foot::FootPad,
+    foot_y: bool,
+    foot_woman: bool,
     pub rewinding: bool,
     l2: bool,
     l2_hold: bool,
@@ -404,6 +447,7 @@ pub struct Ride {
     pub live: Option<live::LiveRules>,
     pub pads_held: bool,
     pub chat_held: bool,
+    keys_held: bool,
     pub pose_blocks: Option<ssx_physics::graph::LiveBlocks>,
     pub ghost_rumble: ssx_physics::graph::LandingRumble,
     rumble: rumble::RumblePost,
@@ -797,9 +841,15 @@ pub fn register(app: &mut App, hud: bool) {
         .add_systems(Update, world_render.after(place_rider))
         .add_systems(crate::shell::level::LevelStartup, spawn_outro_fade.run_if(riding))
         .add_systems(Update, outro_fade.after(place_rider).run_if(riding))
-        .add_systems(Update, sim_id::look_vertex_rows.run_if(riding));
+        .add_systems(Update, sim_id::look_vertex_rows.run_if(riding))
+        .add_systems(crate::shell::level::LevelStartup, snowballs::spawn.run_if(on_foot_ride))
+        .add_systems(
+            Update,
+            (snowballs::place, snowballs::crosshair).chain().after(animate_rider).run_if(on_foot_ride),
+        );
     sim_clock::register(app);
     crate::camera::chase::register(app);
+    snowballs::register(app);
     crate::render::avalanche::register(app);
     rider_visual::register(app);
     crate::shell::level::scoped::<Ride>(app);
@@ -817,6 +867,10 @@ pub fn register(app: &mut App, hud: bool) {
             .add_systems(crate::shell::level::LevelPostStartup, hide_viewer_hud.run_if(riding))
             .add_systems(Update, toggle_viewer_hud.run_if(riding));
     }
+}
+
+fn on_foot_ride(ride: Option<Res<Ride>>) -> bool {
+    ride.is_some_and(|r| r.world().switches.on_foot)
 }
 
 #[derive(Clone, Debug, Default)]

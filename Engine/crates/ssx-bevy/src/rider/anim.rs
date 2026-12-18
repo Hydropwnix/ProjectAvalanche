@@ -67,6 +67,15 @@ pub struct RiderAnimation {
     bind_records: Vec<JointRecord>,
     player_speed: f32,
     posed: u64,
+    foot: Option<Box<OnFoot>>,
+}
+
+struct OnFoot {
+    fit: super::foot::Fit,
+    bind: RigPose,
+    poser: Option<super::foot::FootPoser>,
+    mixed: RigPose,
+    drawn: RigPose,
 }
 
 pub struct LoadedAnimation {
@@ -127,7 +136,19 @@ impl RiderAnimation {
                 None
             }
         };
-        let rig_ops = RiderRigOps::new(legs, Curve::new(curve), rigamate, big_head, &floats);
+        let faces = [name, character.face_set.as_str()];
+        let face = match ssx_assets::face_poser::FacePoser::of_character(big_root, &db, faces, &rig, &floats) {
+            Ok(Some((face, missing))) => {
+                problems.extend(missing.iter().map(|dof| format!("{}: the rig has no {dof}", face.library)));
+                Some(face)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                problems.push(format!("face poser not loaded: {e:#}"));
+                None
+            }
+        };
+        let rig_ops = RiderRigOps::new(legs, Curve::new(curve), rigamate, big_head, face, &floats);
         let carve = CarveAnimTuning::load(&db)?;
         let level_start = match ssx_physics::graph::LevelStartGraph::load(&db, &rig, bind.clone(), &floats) {
             Ok(s) => Some(s),
@@ -169,6 +190,21 @@ impl RiderAnimation {
             curr: bind,
             player_speed: 0.0,
             posed: 0,
+            foot: None,
+        }
+    }
+
+    pub fn prepare_foot(&mut self, fit: super::foot::Fit) {
+        let bind = self.graph.pose().clone();
+        let (mixed, drawn) = (bind.clone(), bind.clone());
+        self.foot = Some(Box::new(OnFoot { fit, bind, poser: None, mixed, drawn }));
+    }
+
+    pub fn load_foot(&mut self, big_root: &std::path::Path) {
+        if let Some(f) = self.foot.as_deref_mut()
+            && f.poser.is_none()
+        {
+            f.poser = Some(super::foot::FootPoser::new(big_root, &self.rig, &f.bind, f.fit));
         }
     }
 
@@ -198,6 +234,9 @@ impl RiderAnimation {
         if let Some(summary) = self.rig_ops.rigamate_summary() {
             v.push(format!("rigamate: {summary}"));
         }
+        if let Some(face) = self.rig_ops.face() {
+            v.push(format!("face poser: {}, {} poses on {} joints", face.library, face.len(), face.joints().len()));
+        }
         if let Some(joints) = self.rig_ops.big_head_joints() {
             let name = |j: Option<usize>| j.and_then(|i| self.rig.nodes.get(i)).map_or("-", |n| n.name.as_str());
             let [head, left, right] = joints.map(name);
@@ -210,7 +249,13 @@ impl RiderAnimation {
 impl RiderAnimation {
     pub fn after_step(&mut self, s: &RiderState) {
         self.player_speed = s.player_speed;
-        let pose = self.rig_ops.apply(s, &self.graph);
+        let mut pose = self.rig_ops.apply(s, &self.graph);
+        if let Some(poser) = self.foot.as_deref_mut().and_then(|f| f.poser.as_mut())
+            && !self.graph.path().first().is_some_and(|n| n == "state_rewind")
+            && poser.apply(s, &self.rig, &mut pose)
+        {
+            self.rig_ops.rigamate_again(&mut pose);
+        }
         self.graph.set_actor_pose(&pose);
         self.prev = if self.posed == 0 { pose.clone() } else { std::mem::replace(&mut self.curr, pose.clone()) };
         self.curr = pose;
@@ -221,10 +266,40 @@ impl RiderAnimation {
         if self.posed == 0 {
             self.after_step(a.state);
         }
+        let frac = a.frac.clamp(0.0, 1.0);
+        if self.foot_between(a.state, frac)
+            && let Some(f) = self.foot.as_deref()
+        {
+            self.render = world_records(&self.rig, &f.drawn.nodes, a.roots.0.lerp(a.roots.1, frac));
+            return &self.render;
+        }
         let a_records = world_records(&self.rig, &self.prev.nodes, a.roots.0);
         let b_records = world_records(&self.rig, &self.curr.nodes, a.roots.1);
-        interpolate_records(&a_records, &b_records, a.frac.clamp(0.0, 1.0), &mut self.render);
+        interpolate_records(&a_records, &b_records, frac, &mut self.render);
         &self.render
+    }
+
+    fn foot_between(&mut self, s: &RiderState, frac: f32) -> bool {
+        let Some(f) = self.foot.as_deref_mut() else { return false };
+        let Some(poser) = f.poser.as_mut() else { return false };
+        if !s.walking() || self.prev.nodes.len() != self.curr.nodes.len() {
+            return false;
+        }
+        f.mixed.nodes.clone_from(&self.prev.nodes);
+        f.mixed.floats.clone_from(&self.prev.floats);
+        f.mixed.blend(&self.curr, frac);
+        f.drawn.nodes.clone_from(&f.mixed.nodes);
+        f.drawn.floats.clone_from(&f.mixed.floats);
+        if !poser.apply_between(s, &self.rig, &mut f.drawn, frac) {
+            return false;
+        }
+        self.rig_ops.rigamate_again(&mut f.drawn);
+        for ((to, from), node) in f.drawn.nodes.iter_mut().zip(&f.mixed.nodes).zip(&self.rig.nodes) {
+            if node.name.ends_with("_Jiggle") {
+                *to = *from;
+            }
+        }
+        true
     }
 
     pub fn posed(&self) -> (&RigPose, &SceneGraph, Option<[ssx_assets::anim_rigops::Effector; 2]>) {

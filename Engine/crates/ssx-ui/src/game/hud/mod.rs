@@ -1,8 +1,10 @@
 pub mod billboards;
 pub mod boost;
 pub mod dynlb;
+mod examples;
 pub mod finish;
 pub mod hint;
+pub mod layout;
 pub mod meters;
 pub mod nis;
 pub mod results;
@@ -18,6 +20,7 @@ use super::plain::Plain;
 use super::values::{LeaderboardRow, UiValue, UiValues, id};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
+use crate::display::InstanceId;
 
 pub struct HudEnv<'a> {
     pub values: &'a mut UiValues,
@@ -186,10 +189,17 @@ pub struct HudProvider {
     frame_animated: bool,
     sent: [bool; 5],
     pub unknown: Vec<String>,
-    bound_at: Vec<(String, String)>,
+    bound_at: Vec<(String, Clip)>,
+    trick_lent: examples::Lent,
+    trick_list: Vec<String>,
+    trick_frames: u8,
 }
 
 impl HudProvider {
+    pub fn bound_instance(&mut self, cx: &mut Ctx, binding: &str) -> Option<InstanceId> {
+        self.bound_at.iter_mut().find(|(n, _)| n == binding).and_then(|(_, c)| c.instance(cx))
+    }
+
     pub fn release(&mut self, provider: &str) -> bool {
         let names: Vec<&'static str> = match provider {
             "hud" => self.own_bindings(),
@@ -218,6 +228,7 @@ impl HudProvider {
                     std::mem::take(&mut self.hint),
                 );
                 let bound_at = std::mem::take(&mut self.bound_at);
+                let trick_lent = std::mem::take(&mut self.trick_lent);
                 *self = HudProvider {
                     finish,
                     meters,
@@ -228,6 +239,7 @@ impl HudProvider {
                     unknown,
                     hint,
                     bound_at,
+                    trick_lent,
                     ..Default::default()
                 };
             }
@@ -261,7 +273,7 @@ impl HudProvider {
         let gone: Vec<String> = self
             .bound_at
             .iter()
-            .filter(|(_, p)| container.is_none_or(|c| super::stops::under(p, c)))
+            .filter(|(_, clip)| container.is_none_or(|c| super::stops::under(&clip.path, c)))
             .map(|(n, _)| n.clone())
             .collect();
         if gone.is_empty() {
@@ -315,13 +327,13 @@ impl HudProvider {
     }
 
     pub fn bind(&mut self, cx: &mut Ctx, env: &mut HudEnv, name: &str, clip: Clip) -> bool {
-        let path = clip.path.clone();
+        let kept = clip.clone();
         if !self.bind_component(cx, env, name, clip) {
             return false;
         }
         match self.bound_at.iter_mut().find(|(n, _)| n == name) {
-            Some((_, p)) => *p = path,
-            None => self.bound_at.push((name.to_string(), path)),
+            Some((_, c)) => *c = kept,
+            None => self.bound_at.push((name.to_string(), kept)),
         }
         true
     }

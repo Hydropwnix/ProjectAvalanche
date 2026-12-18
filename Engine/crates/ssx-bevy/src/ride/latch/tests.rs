@@ -387,3 +387,60 @@ fn a_state_that_may_have_lasted_a_step_is_read() {
     latch.step(&keys, pads.clone());
     assert!(latch.keys().pressed(k), "held");
 }
+
+#[test]
+fn across_a_packages_hold_the_ride_keeps_its_inputs_and_gets_none_of_the_packages() {
+    const STEP: Duration = Duration::from_nanos(33_333_333);
+    let id = Entity::from_raw_u32(7).unwrap();
+    let (mut latch, mut keys, mut pad) = (PadLatch::default(), ButtonInput::<KeyCode>::default(), Gamepad::default());
+    let mut n = 0;
+    let mut read = |keys: &mut ButtonInput<KeyCode>, pad: &mut Gamepad, hold: Option<bool>| {
+        n += 1;
+        let span = FrameSpan { start: STEP * (n - 1), end: STEP * n, step: STEP };
+        if let Some(on) = hold {
+            latch.keep(on, keys, std::iter::once((id, &*pad)));
+            latch.flush(keys, std::iter::once((id, &*pad)));
+        } else {
+            latch.frame(keys, std::iter::once((id, &*pad)), span);
+        }
+        latch.step(keys, std::iter::once((id, &*pad)));
+        let r = live_read(latch.keys(), std::iter::once(latch.pad(id, pad)), true, false, false);
+        keys.clear();
+        pad.digital_mut().clear();
+        (r.input.steer, r.r1, r.input.jump, r.tricks.b, r.rewind, r.l2)
+    };
+    keys.press(KeyCode::ArrowRight);
+    pad.digital_mut().press(GamepadButton::RightTrigger);
+    let (steer, r1, ..) = read(&mut keys, &mut pad, None);
+    assert!(steer.abs() == 1.0 && r1);
+    read(&mut keys, &mut pad, Some(true));
+    keys.press(KeyCode::Space);
+    keys.press(KeyCode::Backspace);
+    for b in [GamepadButton::East, GamepadButton::LeftTrigger2] {
+        pad.digital_mut().press(b);
+        pad.analog_mut().set(b, 1.0);
+    }
+    pad.digital_mut().release(GamepadButton::RightTrigger);
+    read(&mut keys, &mut pad, None);
+    pad.digital_mut().press(GamepadButton::RightTrigger);
+    read(&mut keys, &mut pad, None);
+    let ended = (steer, false, false, false, false, 0.0);
+    assert_eq!(read(&mut keys, &mut pad, Some(false)), ended);
+    assert_eq!(read(&mut keys, &mut pad, None), ended);
+    keys.release(KeyCode::Backspace);
+    keys.release(KeyCode::Space);
+    pad.digital_mut().release(GamepadButton::East);
+    pad.digital_mut().release(GamepadButton::RightTrigger);
+    pad.digital_mut().press(GamepadButton::RightTrigger);
+    pad.digital_mut().release(GamepadButton::LeftTrigger2);
+    pad.analog_mut().set(GamepadButton::LeftTrigger2, 0.0);
+    assert_eq!(read(&mut keys, &mut pad, None), (steer, true, false, false, false, 0.0), "no release is a press");
+    keys.press(KeyCode::Backspace);
+    pad.digital_mut().press(GamepadButton::LeftTrigger2);
+    pad.analog_mut().set(GamepadButton::LeftTrigger2, 1.0);
+    assert_eq!(read(&mut keys, &mut pad, None), (steer, true, false, false, true, 1.0));
+    keys.release(KeyCode::Backspace);
+    read(&mut keys, &mut pad, Some(true));
+    keys.press(KeyCode::Backspace);
+    assert!(read(&mut keys, &mut pad, Some(false)).4);
+}

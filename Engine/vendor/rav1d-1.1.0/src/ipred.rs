@@ -1636,11 +1636,17 @@ mod neon {
                 // SAFETY: We're assuming the asm is actually correct and safe.
                 unsafe { dav1d_ipred_pixel_set_8bpc_neon(out, px, n) }
             }
+            // Project Avalanche patch T30: the 16-bit kernel is declared only with `bitdepth_16` (above), so its arm is
+            // too. Without the feature no 16-bit context is built (T17, `Rav1dBitDepthDSPContext::get`), so nothing
+            // calls this function with a 16-bit `BD`.
+            #[cfg(feature = "bitdepth_16")]
             BPC::BPC16 => {
                 let px = px.into();
                 // SAFETY: We're assuming the asm is actually correct and safe.
                 unsafe { dav1d_ipred_pixel_set_16bpc_neon(out, px, n) }
             }
+            #[cfg(not(feature = "bitdepth_16"))]
+            BPC::BPC16 => unreachable!("rav1d is built without bitdepth_16: no 16-bit context exists (T17)"),
         }
     }
 

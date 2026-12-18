@@ -1,5 +1,6 @@
 mod list;
 mod migrate;
+pub mod newer;
 pub mod reset;
 mod store;
 #[cfg(test)]
@@ -7,8 +8,10 @@ mod tests;
 
 use std::path::PathBuf;
 
+use ssx_files::newer::Newer;
+
 pub use list::{Entry, List};
-pub use migrate::{Migrated, Repaired};
+pub use migrate::{Migrated, Repaired, STAGING};
 pub use store::{Held, Lease, Opened, Store};
 
 pub const PROFILES_DIR: &str = "Profiles";
@@ -68,6 +71,7 @@ impl std::fmt::Display for ProfileId {
 #[derive(Debug)]
 pub enum ProfileError {
     List(String),
+    Newer(PathBuf, Newer),
     NoList,
     Unwritable(String),
     NotFound(ProfileId),
@@ -87,6 +91,12 @@ impl std::fmt::Display for ProfileError {
             |p: &PathBuf| ssx_core::text::shown_max(&p.to_string_lossy(), ssx_core::text::PATH_CHARS).to_string();
         match self {
             ProfileError::List(why) => write!(f, "the profiles list cannot be read: {why}"),
+            ProfileError::Newer(p, newer) => write!(
+                f,
+                "{}: {newer}. Use that version, or put back a backup from before it in the launcher (Online, Profile & \
+                 links)",
+                shown(p)
+            ),
             ProfileError::NoList => write!(f, "the folder {PROFILES_DIR} has no {LIST_FILE}"),
             ProfileError::Unwritable(why) => {
                 write!(f, "the profiles list would not read back as written ({why}); the list was left as it was")

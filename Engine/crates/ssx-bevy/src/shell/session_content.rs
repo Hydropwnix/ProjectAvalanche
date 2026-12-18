@@ -126,6 +126,7 @@ pub fn incomplete_text(state: &State, text: &mut dyn FnMut(&str, &[&str]) -> Str
         State::NoIndex => ("TXT_AVA_DATA_NO_INDEX", REPAIR),
         State::IndexDamaged(_) => ("TXT_AVA_DATA_INDEX_DAMAGED", REPAIR),
         State::MarkerDamaged(_) => ("TXT_AVA_DATA_MARKER_DAMAGED", REPAIR),
+        State::Newer(_) => ("TXT_AVA_DATA_NEWER", "TXT_AVA_DATA_TODO_NEWER"),
         State::FilesDamaged(_) => ("TXT_AVA_DATA_FILES_DAMAGED", REPAIR),
     };
     let (what, todo) = (text(what, &[]), text(todo, &[]));
@@ -364,6 +365,7 @@ mod tests {
             (State::IndexDamaged("line 3".into()), "TXT_AVA_DATA_INDEX_DAMAGED", "TXT_AVA_DATA_TODO_REPAIR"),
             (State::MarkerDamaged("not JSON".into()), "TXT_AVA_DATA_MARKER_DAMAGED", "TXT_AVA_DATA_TODO_REPAIR"),
             (State::FilesDamaged("1 file: 1 missing".into()), "TXT_AVA_DATA_FILES_DAMAGED", "TXT_AVA_DATA_TODO_REPAIR"),
+            (State::Newer(3), "TXT_AVA_DATA_NEWER", "TXT_AVA_DATA_TODO_NEWER"),
             (State::Unfinished, "TXT_AVA_DATA_UNFINISHED", "TXT_AVA_DATA_TODO_SETUP"),
             (State::Missing, "TXT_AVA_DATA_MISSING", "TXT_AVA_DATA_TODO_SETUP"),
         ];

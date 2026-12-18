@@ -87,3 +87,20 @@ fn a_broken_file_is_moved_aside_and_reported_never_replaced() {
     assert!(p.contains("not a plain file"), "{p}");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn a_newer_versions_file_is_left_as_it_is() {
+    let d = dir("newer");
+    let path = ServersFile::path(&d);
+    let text = "{\"format\": 2, \"groups\": []}";
+    std::fs::write(&path, text).unwrap();
+    let loaded = ServersFile::load(&d);
+    let problem = loaded.problem.expect("reported");
+    assert!(problem.contains("newer version") && problem.contains("not saved"), "{problem}");
+    let mut f = loaded.file;
+    f.toggle_favourite(&addr("127.0.0.1:1"), None, 1).unwrap();
+    assert!(f.save(&d).unwrap_err().contains("newer version"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+    std::fs::remove_dir_all(&d).unwrap();
+}

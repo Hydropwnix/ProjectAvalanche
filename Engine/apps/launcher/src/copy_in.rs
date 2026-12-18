@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -212,8 +212,9 @@ impl eframe::App for Window {
         if let Some(state) = next {
             self.state = state;
         }
-        if let Some(path) = self.screenshot.clone() {
-            self.shoot(&ctx, &path);
+        if self.screenshot.is_some() && shoot(&ctx, self.frame, self.screenshot.as_deref()) {
+            self.screenshot = None;
+            self.end(&ctx, Answer::Closed);
         }
     }
 }
@@ -262,24 +263,22 @@ impl Window {
             }
         }
     }
+}
 
-    fn shoot(&mut self, ctx: &egui::Context, path: &std::path::Path) {
-        if self.frame == 20 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
-        }
-        let image = ctx.input(|i| {
-            i.raw.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        if let Some(image) = image {
-            if let Err(e) = crate::save_png(path, &image) {
-                ssx_core::eprintln!("error: saving {}: {e}", path.display());
-            }
-            self.screenshot = None;
-            self.end(ctx, Answer::Closed);
-        }
-        ctx.request_repaint();
+pub fn shoot(ctx: &egui::Context, frame: u64, path: Option<&Path>) -> bool {
+    if frame == 20 {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
     }
+    ctx.request_repaint();
+    let image = ctx.input(|i| {
+        i.raw.events.iter().find_map(|e| match e {
+            egui::Event::Screenshot { image, .. } => Some(image.clone()),
+            _ => None,
+        })
+    });
+    let (Some(image), Some(path)) = (image, path) else { return false };
+    if let Err(e) = crate::save_png(path, &image) {
+        ssx_core::eprintln!("error: saving {}: {e}", path.display());
+    }
+    true
 }

@@ -15,8 +15,10 @@ const fn p(name: &'static str, ty: Ty) -> Param {
     Param { name, ty }
 }
 
-// PORT(choice): a script's song may go over its own level, to 1.5 times it (3.5 dB): the music bus takes 11 dB off it, so
-// there is room. The console has no scripts' songs.
+// PORT(choice): a package may play its song up to 1.5 times (+3.5 dB) as loud as the disc's own songs sound; 1, the
+// default, is their loudness (`ssx_assets` `sfx_bus::SCRIPT_GAIN_DB`). In the menus such a song's level is about -34 dB
+// after the music's compressor, so the gain has the room. The console has no scripts' songs; its own Music setting goes
+// to the disc's loudness and no further.
 pub const MAX_SONG_VOLUME: f64 = 1.5;
 
 const B: &[Ty] = &[Ty::Bool];
@@ -72,7 +74,7 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("position", SECONDS),
             ("length", SECONDS),
             ("playing", Ty::Bool),
-            ("volume", Ty::Number { min: 0.0, max: 1.0 }),
+            ("volume", Ty::Number { min: 0.0, max: MAX_SONG_VOLUME }),
             ("held", Ty::Bool),
         ],
     ),
@@ -96,6 +98,7 @@ pub static SPECS: &[Spec] = &[
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: MAX_SONG_VOLUME })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
     spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
+    spec("music.setGameMenuMusic", &[p("on", Ty::Bool)], B, set_game_menu_music),
     spec("captureMenuKeys", &[p("on", Ty::Bool)], HELD, capture_menu_keys),
 ];
 
@@ -277,19 +280,38 @@ fn music_state(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
 
 fn hide_game_card(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let on = a.bool(0).ok_or("no on")?;
+    hold(ctx, on, |l2| &mut l2.song_card)
+}
+
+fn set_game_menu_music(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    hold(ctx, !on, |l2| &mut l2.menu_music_off)
+}
+
+fn hold(
+    ctx: &Ctx,
+    on: bool,
+    holders: impl FnOnce(&mut crate::host::game::state::Level2) -> &mut std::collections::BTreeSet<String>,
+) -> Result<Vec<Ret>, ApiError> {
     let host = ctx.host()?;
     let mut w = host.lock();
     if w.running(&ctx.package).is_none() {
         return Err("the package is not running".into());
     }
+    let holders = holders(&mut w.game.level2);
     if on {
-        w.game.level2.song_card.insert(ctx.package.clone());
+        holders.insert(ctx.package.clone());
     } else {
-        w.game.level2.song_card.remove(&ctx.package);
+        holders.remove(&ctx.package);
     }
     Ok(vec![Ret::Bool(true)])
 }
 
+// PORT(choice): a package may hold the keys in a ride and on its pause menu too, so its menu opens anywhere — the
+// player's own package, whose hold touches the player's ride alone; a server's resource may not (it holds them on the
+// menus and the results as before): one press of any key a resource binds (F2, M, a digit) would take a joined player's
+// controls in a race until the next Escape, and a resource needs none of it, its binds and actions are heard in a ride
+// without a hold. The console had no packages.
 fn capture_menu_keys(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let on = a.bool(0).ok_or("no on")?;
     let host = ctx.host()?;
@@ -308,12 +330,16 @@ fn capture_menu_keys(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> 
     }
     if !l2.menu_frame.open {
         return refused(
-            "the game's screens are not up (a ride, the pause menu, the Mods screens, a popup, a text field)",
+            "the game's screens are not up (the Mods screens, a popup, a tutorial hint, the chat, a text field, the \
+             system UI, a movie)",
         );
+    }
+    if ctx.server && l2.menu_frame.ride {
+        return refused("a server's resource does not take the keys in a ride or on its pause menu");
     }
     if !l2.engages(&ctx.package) {
         return refused(
-            "only in answer to the player: from the press of a key the menus do not read (its bind or onClientKey) \
+            "only in answer to the player: from the press of a key the game does not read (its bind or onClientKey) \
              or of the package's own action (its onClientAction)",
         );
     }

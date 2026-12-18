@@ -376,6 +376,12 @@ impl RiderGraph {
         Ok(())
     }
 
+    pub fn restart(&mut self) {
+        let random = self.animator.gs.random.clone();
+        self.animator.reset_with_random(random);
+        self.producers.carving_init = false;
+    }
+
     fn put_intro(&mut self, intro: Option<IntroGraph>) {
         if let Some(st) = &mut self.start {
             st.intro = intro;

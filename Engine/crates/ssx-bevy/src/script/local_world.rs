@@ -1,12 +1,13 @@
 use bevy::prelude::*;
 use ssx_script::host::server::ServerEvent;
-use ssx_script::host::server::world::{Placement, WireScene, WorldKind};
+use ssx_script::host::server::world::{Placement, PropChange, WireScene, WorldKind};
 
 use super::local::{LOCAL_INSTANCE, LocalScripts};
 use super::worker::LOCAL_CLIENT;
 use crate::ride::Ride;
 use crate::shell::game_mode::GameUiRes;
 use crate::shell::relaunch::MapRelaunch;
+use crate::world_props::{PropObjects, PropsFeed, PropsTarget};
 use crate::world_scene::SceneTarget;
 
 pub(super) struct Shell<'a> {
@@ -15,13 +16,28 @@ pub(super) struct Shell<'a> {
     pub relaunch: Option<&'a mut MapRelaunch>,
 }
 
-pub(super) fn apply(ride: &mut Ride, local: &mut LocalScripts, mut shell: Shell<'_>, target: &mut SceneTarget) {
+pub(super) fn apply(
+    ride: &mut Ride,
+    local: &mut LocalScripts,
+    mut shell: Shell<'_>,
+    target: &mut SceneTarget,
+    (objects, props, new_ride): (&mut PropObjects, &mut PropsTarget, bool),
+) {
     let shell_holds = shell.holds;
+    local.prop_clock = local.prop_clock.saturating_add(1);
+    let carried = shell.relaunch.as_deref().is_some_and(|r| r.launched);
+    if new_ride && !carried && !local.props.reset().is_empty() {
+        info!("scripts: local host: the props taken away with the level");
+    }
     let orders: Vec<_> = local.world.drain(..).collect();
     for o in orders {
         let shown = ssx_core::text::shown(&o.package).to_string();
         let (call, (client, instance)) = (o.kind.call(), o.kind.target());
-        let outcome = order(ride, local, &mut shell, &o.package, o.kind);
+        let prop = match &o.kind {
+            WorldKind::Prop { prop, .. } => Some(*prop),
+            _ => None,
+        };
+        let outcome = order(ride, local, (&mut shell, objects), &o.package, o.kind);
         match &outcome {
             Ok(text) => info!("scripts: local host: {shown}: {text}"),
             Err(why) => info!("scripts: local host: {shown}: refused: {why}"),
@@ -33,12 +49,30 @@ pub(super) fn apply(ride: &mut Ride, local: &mut LocalScripts, mut shell: Shell<
             instance,
             done: outcome.is_ok(),
             reason: outcome.err(),
+            prop,
         });
     }
     for package in std::mem::take(&mut local.withdrawn) {
         if local.scene.withdraw(&package) {
             info!("scripts: local host: {}: its scene taken back", ssx_core::text::shown(&package));
         }
+        let gone = local.props.withdraw(&package, local.prop_clock);
+        if !gone.is_empty() {
+            info!("scripts: local host: {}: its {} props removed", ssx_core::text::shown(&package), gone.len());
+        }
+    }
+    local.props.prune(local.prop_clock);
+    if local.running.is_some() {
+        let view = match local.props.view(local.prop_clock) {
+            Ok(v) => Some(v),
+            Err(why) => {
+                warn!("scripts: local host: the props' view: {why}");
+                props.local.as_ref().and_then(|f| f.view.clone())
+            }
+        };
+        props.local = Some(PropsFeed { view, time: Some(f64::from(local.prop_clock)) });
+    } else if props.local.is_some() {
+        props.local = None;
     }
     if local.frozen {
         if !std::mem::replace(&mut local.holding, true) {
@@ -71,7 +105,7 @@ fn state(ride: &Ride) -> &'static str {
 fn order(
     ride: &mut Ride,
     local: &mut LocalScripts,
-    shell: &mut Shell<'_>,
+    (shell, objects): (&mut Shell<'_>, &mut PropObjects),
     package: &str,
     kind: WorldKind,
 ) -> Result<String, String> {
@@ -81,7 +115,8 @@ fn order(
         | WorldKind::Freeze { instance, .. }
         | WorldKind::Character { instance, .. }
         | WorldKind::Countdown { instance, .. }
-        | WorldKind::Scene { instance, .. } => *instance,
+        | WorldKind::Scene { instance, .. }
+        | WorldKind::Prop { instance, .. } => *instance,
         WorldKind::Create(_) | WorldKind::Move { .. } => return Err(SINGLE.into()),
     };
     if instance != LOCAL_INSTANCE {
@@ -164,6 +199,31 @@ fn order(
                 relaunch.asked = true;
             }
             Ok(format!("setRiderCharacter: {character} ({key:#010x}): the map is launched again with the rider"))
+        }
+        WorldKind::Prop { prop, change, .. } => {
+            let at = local.prop_clock;
+            match change {
+                PropChange::Create { object, placement } => {
+                    let name = object.to_string();
+                    let o = objects.resolve(ride.big_root(), &name)?;
+                    let shape = ssx_gameplay::instance::props::PropShape::new(&o.triangles)
+                        .map_err(|e| format!("{name}: {e}"))?;
+                    let t = placement.to_wire();
+                    let id = local
+                        .props
+                        .create(prop.0, package, &name, std::sync::Arc::new(shape), t, (at, at))
+                        .map_err(|e| e.0)?;
+                    Ok(format!("createProp: prop {id} ({name}) placed at {:.2?} from step {at}", t.position))
+                }
+                PropChange::Move { placement } => {
+                    local.props.moved(prop.0, package, placement.to_wire(), (at, at)).map_err(|e| e.0)?;
+                    Ok(format!("moveProp: moved from step {at}"))
+                }
+                PropChange::Remove => {
+                    local.props.remove(prop.0, package, at).map_err(|e| e.0)?;
+                    Ok(format!("removeProp: removed from step {at}"))
+                }
+            }
         }
         WorldKind::Create(_) | WorldKind::Move { .. } => Err(SINGLE.into()),
     }

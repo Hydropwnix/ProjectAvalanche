@@ -1,0 +1,9 @@
+{
+	"title": "TXT_AVA_SETTINGS_BROKEN_TITLE",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_OK", "event": "ava_name_settings_newer_ok"}
+				]
+}

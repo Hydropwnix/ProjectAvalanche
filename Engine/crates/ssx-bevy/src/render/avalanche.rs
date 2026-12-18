@@ -288,6 +288,10 @@ fn spawn_chunks(
             MaterialHandle::Foreground(_) => None,
         });
     }
+    for (mesh, material) in handles.iter().flatten() {
+        let warm = crate::render::warm_up::draw();
+        commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), MeshTag::new(0), warm));
+    }
     for set in &mut scene.sets {
         for (k, c) in set.chunks.iter_mut().enumerate() {
             let Some((mesh, material)) = handles[c.model].clone() else { continue };

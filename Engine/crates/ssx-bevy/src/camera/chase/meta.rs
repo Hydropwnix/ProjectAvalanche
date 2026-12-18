@@ -162,8 +162,13 @@ impl Chase {
         let restart = type_changed || reset;
         let keep_set = not_snapped && s.enable_meta_blending;
         m.snap = i.back_press && ty != CAMERA_TYPE_TUTORIAL && ty != CAMERA_TYPE_REVERSE;
-        let cycled = if m.snap { cycle_camera_type(ty, &mut m.cycle_index) } else { ty };
+        let forward = i.qol.camera_cycle_forward;
+        let cycled = if m.snap { cycle_camera_type(ty, &mut m.cycle_index, forward) } else { ty };
         m.camera_type = cycled;
+        if m.snap {
+            self.picked = Some(cycled);
+            self.picks = (self.picks.0.wrapping_add(1), cycled);
+        }
         let switched = m.camera_type != ty;
         let blend_type = switched || restart;
         m.fallback_type = if switched { m.camera_type } else { fallback };
@@ -264,9 +269,14 @@ fn game_entry_camera_type(ticks: f32, ty: i32, fallback: i32, dt: f32) -> (i32, 
 
 const CAMERA_TYPE_CYCLE: [i32; 3] = [CAMERA_TYPE_15P, CAMERA_TYPE_NORMAL, CAMERA_TYPE_FAR];
 
-fn cycle_camera_type(ty: i32, index: &mut i32) -> i32 {
+// PORT(choice): with the Camera Settings' switch `camera_cycle_forward` on (PR #160) the Back button walks the
+// console's list [4, 0, 5] by IterateIntegerList's "next" (0x8349F2A8): default (0) → far (5) → close (4) → default.
+// The console's CameraControllerMeta wires only "previous": default → close → far. The list and its places stay the
+// console's, so a switch between two presses goes on from the type shown.
+fn cycle_camera_type(ty: i32, index: &mut i32, forward: bool) -> i32 {
     let n = CAMERA_TYPE_CYCLE.len() as i32;
     *index = match CAMERA_TYPE_CYCLE.iter().rposition(|&t| t == ty) {
+        Some(k) if forward => (k as i32 + 1) % n,
         Some(0) => n - 1,
         Some(k) => k as i32 - 1,
         None => 0,
@@ -289,11 +299,45 @@ mod tests {
     #[test]
     fn back_cycles_normal_15p_far() {
         let mut index = -1;
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_NORMAL, &mut index), CAMERA_TYPE_15P);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_NORMAL, &mut index, false), CAMERA_TYPE_15P);
         assert_eq!(index, 0);
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_15P, &mut index), CAMERA_TYPE_FAR);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_15P, &mut index, false), CAMERA_TYPE_FAR);
         assert_eq!(index, 2);
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_FAR, &mut index), CAMERA_TYPE_NORMAL);
-        assert_eq!(cycle_camera_type(CAMERA_TYPE_TUTORIAL, &mut index), CAMERA_TYPE_15P);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_FAR, &mut index, false), CAMERA_TYPE_NORMAL);
+        assert_eq!(index, 1);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_TUTORIAL, &mut index, false), CAMERA_TYPE_15P);
+        assert_eq!(index, 0);
+    }
+
+    #[test]
+    fn the_camera_order_switch_cycles_default_far_close_in_the_consoles_list() {
+        assert_eq!(CAMERA_TYPE_CYCLE, [4, 0, 5], "the console's list");
+        let mut index = -1;
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_NORMAL, &mut index, true), CAMERA_TYPE_FAR);
+        assert_eq!(index, 2);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_FAR, &mut index, true), CAMERA_TYPE_15P);
+        assert_eq!(index, 0);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_15P, &mut index, true), CAMERA_TYPE_NORMAL);
+        assert_eq!(index, 1);
+        assert_eq!(cycle_camera_type(CAMERA_TYPE_TUTORIAL, &mut index, true), CAMERA_TYPE_15P, "not in the list");
+        assert_eq!(index, 0);
+    }
+
+    #[test]
+    fn the_camera_order_switch_turned_between_presses_goes_on_from_the_type_shown() {
+        for start in CAMERA_TYPE_CYCLE {
+            for pattern in 0u32..64 {
+                let (mut ty, mut index) = (start, -1);
+                for press in 0..6 {
+                    let forward = pattern & (1 << press) != 0;
+                    let at = CAMERA_TYPE_CYCLE.iter().position(|&t| t == ty).expect("in the list") as i32;
+                    let next = cycle_camera_type(ty, &mut index, forward);
+                    let want = if forward { (at + 1) % 3 } else { (at + 2) % 3 };
+                    assert_eq!(index, want, "start {start}, pattern {pattern:#b}, press {press}");
+                    assert_eq!(CAMERA_TYPE_CYCLE[index as usize], next);
+                    ty = next;
+                }
+            }
+        }
     }
 }

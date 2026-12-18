@@ -98,6 +98,7 @@ fn race(id: u16, state: &'static str) -> InstanceFrame {
         clock_ms: 1500.0,
         standings: Vec::new(),
         scene: Vec::new(),
+        props: Vec::new(),
     }
 }
 

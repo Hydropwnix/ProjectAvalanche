@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 /// Project Avalanche's master server: the list of public multiplayer servers.
 #[derive(Parser)]
-#[command(version)]
+#[command(version = ssx_core::build::shown())]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -30,6 +30,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    ssx_core::program_build!();
     let cli = Cli::parse();
     let config = match config::load(&cli.config) {
         Ok(c) => c,

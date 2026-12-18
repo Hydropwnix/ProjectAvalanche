@@ -254,6 +254,7 @@ declare music: {
     setVolume: (volume: number) -> boolean,
     getState: () -> MusicState?,
     hideGameCard: (on: boolean) -> boolean,
+    setGameMenuMusic: (on: boolean) -> boolean,
 }
 
 declare place: {

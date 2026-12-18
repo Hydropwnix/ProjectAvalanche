@@ -3,6 +3,7 @@ mod core_voice;
 mod director;
 mod plugins;
 mod process;
+mod script_music;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -18,6 +19,8 @@ pub use core_voice::*;
 pub use director::*;
 pub use plugins::*;
 pub use process::*;
+use script_music::Key;
+pub use script_music::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VarRef {
@@ -206,7 +209,7 @@ enum Stage {
     Route { last: Option<f32>, target: Option<usize>, key: (String, u8), window: (usize, usize, usize) },
     SubMix { input: Option<usize> },
     Filter(dsp::FilterKind, dsp::Filter),
-    Compressor { state: dsp::Compressor, side: Option<usize> },
+    Compressor { state: dsp::Compressor, side: Option<usize>, key: Key },
     Clip,
     Matrix { last: [f32; 8] },
     Pan { last: Vec<[f32; 8]> },
@@ -432,7 +435,7 @@ pub struct Graph {
     meter_attrs: Vec<(String, Vec<Vec<f64>>)>,
     profile: Option<std::collections::HashMap<String, (u64, u64)>>,
     rest: bool,
-    pub script_song: bool,
+    songs: Option<Vec<Vec<f32>>>,
 }
 
 type Meter = std::collections::BTreeMap<String, (f64, usize, usize)>;
@@ -474,7 +477,7 @@ impl Graph {
             meter_attrs: meter_attrs(),
             profile: std::env::var("SSX_SFX_PROFILE").is_ok_and(|v| v == "1").then(Default::default),
             rest: !std::env::var("SSX_SFX_REST").is_ok_and(|v| matches!(v.as_str(), "off" | "0")),
-            script_song: false,
+            songs: None,
         };
         g.dac = g.accumulator(DAC, 1, 6);
         for m in &set.global.modules {

@@ -9,11 +9,14 @@ publish.workspace = true
 
 [features]
 cap-std = ["dep:cap-std", "dep:cap-fs-ext"]
+formats = ["dep:serde_json", "dep:toml"]
 
 [dependencies]
 ssx-core.workspace = true
 cap-std = { workspace = true, optional = true }
 cap-fs-ext = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

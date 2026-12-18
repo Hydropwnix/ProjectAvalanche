@@ -365,7 +365,7 @@ impl PreparedLooks {
             [diffuse_s, normal_s, scatter_s].iter().all(|s| s.descriptor().ok().as_ref() == Some(&shared)),
             "terrain_default.fxo: the base-surface / snow / scatter samplers differ"
         );
-        let sampler_of = |kind: usize| -> anyhow::Result<bevy::image::ImageSampler> { states[kind].image_sampler() };
+        let sampler_of = |kind: usize| -> anyhow::Result<bevy::image::ImageSampler> { states[kind].surface_sampler() };
         let mut images = Vec::new();
         let mut index: HashMap<(Vec<ContentId>, Texels, usize), usize> = HashMap::new();
         let mut image = |layers: Vec<ContentId>, texels: Texels, array: bool, kind: usize| -> anyhow::Result<usize> {

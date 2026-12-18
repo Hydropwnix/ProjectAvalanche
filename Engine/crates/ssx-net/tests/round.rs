@@ -159,6 +159,61 @@ fn hostile_round_messages_are_kicked_with_their_rule() {
 }
 
 #[test]
+fn reports_forged_ahead_are_refused_while_a_stalled_honest_rider_finishes() {
+    let mut peers = round::riders(3, Mode::Race, RULES, None).expect("three riders");
+    let (r, t) = to_the_start(&mut peers, &[0, 1, 2]);
+    for c in 0..3 {
+        round::send(&mut peers, c, [ClientControl::StartAck { round: r }]);
+    }
+    until_time(&mut peers, 1, f64::from(t) - 35.0);
+    for _ in 0..72 {
+        peers.step_without(&[0]);
+    }
+    until_time(&mut peers, 1, f64::from(t) + JUMP);
+    for c in 0..3 {
+        round::send(&mut peers, c, [ssx_net::harness::ready(r)]);
+    }
+    until_time(&mut peers, 1, f64::from(t) + JUMP + 30.0);
+    let rep = |p: &ssx_net::harness::Peers, c: usize, kind, split| {
+        let clock = round::clock(p, c, t, 1_600);
+        round::report(p, c, r, kind, split, clock)
+    };
+    for (c, more) in [(1usize, 20u32), (2, 60)] {
+        let mut forged = rep(&peers, c, ReportKind::Split, Some(0));
+        let claimed = forged.sample.execution() + more;
+        forged.sample = forged.sample.clone().with_execution(claimed).expect("an execution the wire takes");
+        round::send(&mut peers, c, [ClientControl::Report(Box::new(forged))]);
+    }
+    let honest = rep(&peers, 0, ReportKind::Split, Some(0));
+    round::send(&mut peers, 0, [ClientControl::Report(Box::new(honest))]);
+    let two = |p: &mut ssx_net::harness::Peers| p.server.world().resource::<ServerStats>().kicked >= 2;
+    assert!(peers.steps_for(Duration::from_secs(5), two), "two kicks");
+    peers.run_until(Duration::from_millis(300), |_| false);
+    let stats = peers.server.world().resource::<ServerStats>().clone();
+    assert_eq!(
+        stats.kick_reasons.iter().copied().collect::<Vec<_>>(),
+        vec![KickReason::Round(Refusal::ReportFuture); 2],
+        "{:?}",
+        stats.refusals
+    );
+    for (_, detail) in &stats.refusals {
+        println!("refused: {detail}");
+        assert!(detail.contains("beyond the run's horizon"), "{detail}");
+    }
+    assert!(peers.connected(0) && !peers.connected(1) && !peers.connected(2), "only the forgers are ended");
+    until_time(&mut peers, 0, f64::from(t) + JUMP + 150.0);
+    let finish = rep(&peers, 0, ReportKind::Finish, None);
+    round::send(&mut peers, 0, [ClientControl::Report(Box::new(finish))]);
+    let over = |p: &mut ssx_net::harness::Peers| round::instance(p, 0).is_some_and(|i| i.0 == InstanceState::Results);
+    assert!(peers.steps_for(Duration::from_secs(5), over), "the stalled honest rider finishes: the results");
+    peers.run_until(Duration::from_millis(300), |_| false);
+    let (_, rows) = round::standings(&peers, 0).expect("the standings");
+    let own = round::rider(&peers, 0).expect("a rider number");
+    assert_eq!((rows[0].rider, rows[0].state), (own, StandingState::Finished), "{rows:?}");
+    assert_eq!(peers.server.world().resource::<ServerStats>().kicked, 2);
+}
+
+#[test]
 fn reports_the_wire_refuses_end_the_connection() {
     let mut peers = round::riders(5, Mode::Race, RULES, None).expect("five riders");
     for c in 0..5 {

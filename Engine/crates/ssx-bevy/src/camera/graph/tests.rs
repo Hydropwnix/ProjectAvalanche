@@ -30,6 +30,7 @@ fn inputs() -> Inputs {
         back_press: false,
         tutorial: TutorialInputs::defaults(Quat::IDENTITY, &DISC),
         presets: DISC,
+        qol: Default::default(),
     }
 }
 
@@ -74,6 +75,47 @@ fn edge(node: Node, g: &Signals) -> Option<(Node, Blend)> {
 
 fn shared() -> Shared {
     Shared::new(TARGET + Vec3::new(-12.0, 4.0, 0.0), &DISC)
+}
+
+#[test]
+fn the_smooth_close_camera_switch_steadies_the_15p_graph_and_starts_on_its_input() {
+    let off = inputs();
+    let on = Inputs { qol: ssx_assets::port_options::Qol { smooth_close_camera: true, ..Default::default() }, ..off };
+    let run =
+        |i: &Inputs, g: &mut GraphState, s: &Shared| step_15p(Variant15::Ground, g, &mut s.clone(), i, Vec3::ZERO, 2.0);
+    let s = shared();
+    let mut stale = GraphState::default();
+    stale.close_offset.step(Vec3::splat(300.0), 0.4, 0.25, false, 2.0);
+    stale.close_aim.step(Vec3::splat(-300.0), 0.4, 0.4, false, 2.0);
+    let plain = run(&off, &mut GraphState::default(), &s);
+    assert_eq!(run(&off, &mut stale, &s), plain, "off: the filters are not read");
+    let first = run(&on, &mut GraphState::default(), &s);
+    assert!(first.position.distance(plain.position) < 1e-4, "on: the first update is the graph's pose");
+    assert!((first.rotation.dot(plain.rotation).abs() - 1.0).abs() < 1e-5);
+    let (mut g_on, mut g_off, mut s_on, mut s_off) = (GraphState::default(), GraphState::default(), s, s);
+    let (mut a, mut b) = (plain, plain);
+    for _ in 0..60 {
+        a = step_15p(Variant15::Ground, &mut g_on, &mut s_on, &on, Vec3::ZERO, 2.0);
+        b = step_15p(Variant15::Ground, &mut g_off, &mut s_off, &off, Vec3::ZERO, 2.0);
+    }
+    assert!(a.position.distance(b.position) < 1e-3, "at rest the graph's pose: {a:?} {b:?}");
+    let moved = |i: &Inputs| Inputs { target_pos: i.target_pos + Vec3::X * 4.0, ..*i };
+    let rest = b.position;
+    let a = step_15p(Variant15::Ground, &mut g_on, &mut s_on, &moved(&on), Vec3::ZERO, 2.0);
+    let b = step_15p(Variant15::Ground, &mut g_off, &mut s_off, &moved(&off), Vec3::ZERO, 2.0);
+    let d = b.position - rest - Vec3::X * 4.0;
+    let want = b.position - d * (1.0 - 0.64 * 0.4375);
+    assert!(d.length() > 0.1 && a.position.distance(want) < 1e-3, "{d} {:?} {want}", a.position);
+}
+
+#[test]
+fn the_smooth_close_camera_hinge_stands_8_m_behind_on_the_ground() {
+    let mut i = inputs();
+    i.velocity = Vec3::ZERO;
+    i.presets.p15_hinge = 8.0;
+    let mut s = shared();
+    step_15p(Variant15::Ground, &mut GraphState::default(), &mut s, &i, Vec3::ZERO, 2.0);
+    assert!((s.hinge.distance(TARGET) - 8.0).abs() < 1e-3, "{}", s.hinge.distance(TARGET));
 }
 
 #[test]
