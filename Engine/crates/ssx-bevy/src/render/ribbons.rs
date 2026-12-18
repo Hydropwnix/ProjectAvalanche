@@ -19,7 +19,7 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use ssx_formats::fxo::state;
 use ssx_physics::session::bots::RACER_POOL;
-use ssx_physics::session::bots::ribbon::{self, RECORD_POINTS, RibbonRecord, SIDES, TubeBuilder, TubeVertex, VERTICES};
+use ssx_physics::session::bots::ribbon::{self, RECORD_POINTS, RibbonDraw, SIDES, TubeBuilder, TubeVertex, VERTICES};
 
 use crate::render::fx_states;
 use crate::render::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
@@ -235,7 +235,7 @@ fn load_fade() -> anyhow::Result<Vec4> {
 
 #[derive(Resource, Default)]
 pub struct RibbonDraws {
-    pub racers: Vec<Option<RibbonRecord>>,
+    pub racers: Vec<Option<RibbonDraw>>,
 }
 
 struct RibbonObject {
@@ -294,14 +294,13 @@ fn tube_mesh() -> Mesh {
     mesh
 }
 
-// PORT(choice): every ribbon draws one static mesh (the vertices' numbers 0…767 and the tube's 127 segments' 4572
-// indices) with its frame in one storage buffer of four fixed frames (36 896 bytes each: ribbonColour, the point
-// count, 768 vertices of 0x30 bytes), which the render world overwrites in place with one write a frame; the vertex
+// PORT(choice): every ribbon draws one static mesh (the vertices' numbers 0…3071 and the tube's 511 segments' 18 396
+// indices) with its frame in one storage buffer of four fixed frames (147 488 bytes each: ribbonColour, the point
+// count, 3072 vertices of 0x30 bytes), which the render world overwrites in place with one write a frame; the vertex
 // shader folds the segments past the last point into zero-area triangles. A mesh rebuilt as a Bevy asset each frame
 // cost the race on Sentinel (four ribbons) 0.38 ms a frame, 0.16 ms of it re-allocating the mesh and 0.1 ms its
-// re-extraction, bounds and re-specialisation; the console filled one of two dynamic 768-vertex buffers per ribbon
-// each frame, swapped them and drew the first 12 (n − 1) triangles of its static index buffer (0x82FC82A8,
-// 0x82FC8810).
+// re-extraction, bounds and re-specialisation; the console filled one of two dynamic 768-vertex buffers per ribbon each
+// frame, swapped them and drew the first 12 (n − 1) triangles of its static index buffer (0x82FC82A8, 0x82FC8810).
 fn spawn(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -448,6 +447,11 @@ pub fn register(app: &mut App) {
 mod tests {
     use super::*;
     use bevy::prelude::Vec3;
+    use ssx_physics::session::bots::ribbon::TrailPoint;
+
+    fn line<const N: usize>() -> [TrailPoint; N] {
+        std::array::from_fn(|i| TrailPoint { position: Vec3::new(0.0, 0.0, 10.0 * i as f32), time: 0.1 * i as f32 })
+    }
 
     fn floats(bytes: &[u8], at: usize) -> [f32; 4] {
         std::array::from_fn(|i| f32::from_le_bytes(bytes[at + 4 * i..at + 4 * i + 4].try_into().expect("4 bytes")))
@@ -455,7 +459,7 @@ mod tests {
 
     #[test]
     fn a_frame_holds_the_colour_the_count_and_six_vertices_a_point() {
-        let points = [Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 0.0, 20.0)];
+        let points = line::<3>();
         let vertices = ribbon::tube(&points, Vec3::new(0.0, 500.0, 0.0), &ribbon::hexagon());
         let colour = Vec4::new(0.953, 0.722, 0.020, 0.5);
         let mut out = vec![0xAB; FRAME_BYTES];
@@ -474,7 +478,7 @@ mod tests {
 
     #[test]
     fn a_frame_fits_its_place() {
-        let points: Vec<Vec3> = (0..RECORD_POINTS + 5).map(|i| Vec3::new(0.0, 0.0, i as f32)).collect();
+        let points = line::<{ RECORD_POINTS + 5 }>();
         let vertices = ribbon::tube(&points, Vec3::new(0.0, 500.0, 0.0), &ribbon::hexagon());
         let mut out = vec![0; FRAME_BYTES];
         assert_eq!(write_frame(&mut out, Vec4::ONE, points.len(), &vertices), FRAME_BYTES);
@@ -494,7 +498,7 @@ mod tests {
     #[test]
     fn each_racer_writes_its_own_frame_and_the_write_ends_after_the_last_drawn() {
         let mut f = RibbonFrames { bytes: vec![0; RACER_POOL * FRAME_BYTES], ..Default::default() };
-        let points = [Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0)];
+        let points = line::<2>();
         let vertices = ribbon::tube(&points, Vec3::new(0.0, 500.0, 0.0), &ribbon::hexagon());
         f.write(2, Vec4::ONE, 2, &vertices);
         assert_eq!(f.end, 2 * FRAME_BYTES + FRAME_HEAD + 12 * VERTEX_BYTES);

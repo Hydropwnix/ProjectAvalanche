@@ -27,7 +27,7 @@ struct RibbonVertex {
 struct RibbonFrame {
     colour: vec4<f32>,
     points: u32,
-    vertices: array<RibbonVertex, 768>,
+    vertices: array<RibbonVertex, 3072>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: RibbonParams;

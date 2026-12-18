@@ -14,8 +14,9 @@ use ssx_assets::content::characters::budget::RiderLooks;
 use ssx_assets::content::characters::dress::LookChoice;
 use ssx_assets::ghosts::{GhostAnimation, GhostRig, load_bot_model};
 use ssx_content::{ContentId, Kind};
+use ssx_physics::collision::CollisionWorld;
 use ssx_physics::session::bots::ribbon::{
-    RECORD_POINTS, Ribbon, RibbonRecord, RibbonTrack, ribbon_visible, tint_colour,
+    PATH_REACH_S, Ribbon, RibbonDraw, RibbonRecord, RibbonTrack, SmoothPath, over_snow, ribbon_visible, tint_colour,
 };
 use ssx_physics::session::bots::{
     Bot, BotRace, FADE_STEP_S, RACER_ALPHA_DRAWN_ABOVE, RACER_POOL, RACER_SPHERE_RADIUS, RacerAlphaInputs, RacersView,
@@ -245,8 +246,9 @@ fn fade_step(
 #[derive(Clone, Debug, Default)]
 struct RacerRibbon {
     ribbon: Ribbon,
+    path: SmoothPath,
     track: RibbonTrack,
-    point: Option<Vec3>,
+    point: Option<TrailSource>,
     records: [RibbonRecord; 2],
 }
 
@@ -258,15 +260,50 @@ struct RibbonClock {
     flags: [bool; 3],
 }
 
-fn trajectory_point(b: &Bot, running: bool, in_nis: bool, drawn: Option<JointRecord>) -> Option<Vec3> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TrailSource {
+    Still(Vec3),
+    Replay(f32),
+}
+
+fn trail_source(b: &Bot, running: bool, in_nis: bool, drawn: Option<JointRecord>) -> Option<TrailSource> {
     if in_nis || !running {
-        return drawn.map(|r| r.p);
+        return drawn.map(|r| TrailSource::Still(r.p));
     }
     Some(match (b.kept, b.ended) {
-        (Some(pin), _) => pin.position,
-        (None, Some(ended)) => Vec3::from_array(b.replay.pose(ended).trajectory_position),
-        (None, None) => Vec3::from_array(b.replay.pose(b.clock.seconds).trajectory_position),
+        (Some(pin), _) => TrailSource::Still(pin.position),
+        (None, Some(ended)) => TrailSource::Replay(ended),
+        (None, None) => TrailSource::Replay(b.clock.seconds),
     })
+}
+
+const TRAIL_POINTS_PER_STEP: u32 = 2;
+
+fn lay_trail(r: &mut RacerRibbon, b: &Bot, collision: &CollisionWorld, to: TrailSource, steps: u32) {
+    let (time, over) = (r.track.time(), ssx_physics::session::LOOP_STEP_S * steps as f32);
+    let z = match to {
+        TrailSource::Still(p) => return r.ribbon.add_point(time, p),
+        TrailSource::Replay(z) => z,
+    };
+    let from = match r.point {
+        Some(TrailSource::Replay(a)) if a <= z => a,
+        _ => z,
+    };
+    if b.replay.jumped_between(from - PATH_REACH_S, z + PATH_REACH_S) {
+        r.ribbon.cut();
+        r.path.clear();
+        return;
+    }
+    let n = TRAIL_POINTS_PER_STEP * steps;
+    for k in 1..=n {
+        let u = k as f32 / n as f32;
+        let place = |t: f32| {
+            let (curve, rider) = (b.replay.trail_position(t), b.replay.position(t));
+            over_snow(collision, Vec3::from_array(curve), Vec3::from_array(rider))
+        };
+        let p = r.path.at(from + (z - from) * u, place);
+        r.ribbon.add_point(time - over * (1.0 - u), p);
+    }
 }
 
 fn ribbon_step(
@@ -300,29 +337,42 @@ fn ribbon_step(
         let Some(v) = v.as_mut() else { continue };
         let r = &mut v.ribbon;
         let racing = r.track.racing();
+        let held = race.request_racer(k).filter(|(_, b)| b.entry.is_some());
+        let drawn = trajectories.get(k).copied().flatten();
+        let source = held.and_then(|(i, b)| trail_source(b, race.running, i == 0 && ghost, drawn));
+        let dt = ssx_physics::session::LOOP_STEP_S;
+        let before = r.track.time();
+        let mut laid = 0;
         for _ in 0..steps {
-            if let Some(p) = r.point {
-                r.track.update(ribbons.flags, ssx_physics::session::LOOP_STEP_S, p, &mut r.ribbon);
-            }
+            laid += u32::from(r.point.is_some() && r.track.update(ribbons.flags, dt));
+        }
+        if r.track.time() < before {
+            r.ribbon.cut();
+            r.path.clear();
+        }
+        if let (Some((_, b)), Some(to)) = (held, source)
+            && laid > 0
+        {
+            lay_trail(r, b, &ride.world().collision, to, laid);
         }
         if r.track.racing() != racing {
             let what = if racing { "stops" } else { "starts" };
             info!(
                 "ribbons: racer {k}'s track {what} at ride step {} ({} samples)",
                 ride.steps,
-                r.ribbon.samples().count()
+                r.ribbon.points().len()
             );
         }
-        let held = race.request_racer(k).filter(|(_, b)| b.entry.is_some());
-        let drawn = trajectories.get(k).copied().flatten();
-        r.point = held.and_then(|(i, b)| trajectory_point(b, race.running, i == 0 && ghost, drawn));
+        if steps > 0 || source.is_none() {
+            r.point = source;
+        }
         let record = match held {
             Some((i, b)) => {
                 let alpha = v.racer_alpha(b, race, inputs, i == 0 && ghost);
                 let r = &v.ribbon;
                 RibbonRecord {
                     visible: ribbon_visible(true, alpha),
-                    points: r.ribbon.points(RECORD_POINTS),
+                    time: r.track.time(),
                     colour: tint_colour(v.tint, alpha),
                 }
             }
@@ -345,7 +395,14 @@ fn ribbon_draws(
     draws.racers = bots
         .list
         .iter()
-        .map(|v| v.as_ref().map(|v| RibbonRecord::interpolated(&v.ribbon.records[0], &v.ribbon.records[1], t)))
+        .zip(bots.trajectories.iter())
+        .map(|(v, drawn)| {
+            let r = &v.as_ref()?.ribbon;
+            let at = RibbonRecord::interpolated(&r.records[0], &r.records[1], t);
+            let mut points = Vec::new();
+            r.ribbon.drawn(at.time, drawn.filter(|_| r.track.racing()).map(|d| d.p), &mut points);
+            Some(RibbonDraw { visible: at.visible, points, colour: at.colour })
+        })
         .collect();
 }
 
