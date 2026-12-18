@@ -14,7 +14,8 @@ pub enum KeyboardStart {
 // PORT(choice): a PC keyboard map (Enter START in the menus, Escape START in a level, Space A, Backspace B, X, Y,
 // arrows D-pad, Q / E bumpers, Z / C and Page Up / Page Down triggers — the lists' paging —, V Back, W / A / S / D the
 // left stick), read as a pad device of its own; F is the right stick's click while a screen with a search is up (the
-// server browser, a package's list); the console reads pads only.
+// server browser, a package's list) and on the HUD layout screen (its fine or coarse step); the console reads pads
+// only.
 pub fn keyboard_frame(keys: &ButtonInput<KeyCode>, start: KeyboardStart, search: bool) -> DeviceFrame {
     use ssx_ui::game::input::reader as r;
     let start_key = match start {
@@ -103,13 +104,13 @@ pub fn input_frames(
 ) {
     for (entity, pad) in pads {
         if let Some(device) = slots.device(entity) {
-            ui.input_frame(device, capture.device_frame(usize::from(device), pad_frame(pad)));
+            ui.input_frame(device, capture.device_frame(usize::from(device), pad_frame(pad), start));
         }
     }
-    let search = ui.browser_active() || ui.mod_menu_search();
+    let search = ui.browser_active() || ui.mod_menu_search() || ui.hud_editor_open();
     let keyboard = if ui.text_focused() { DeviceFrame::default() } else { keyboard_frame(keys, start, search) };
     let device = ssx_ui::game::input::KEYBOARD_DEVICE;
-    ui.input_frame(device, capture.device_frame(usize::from(device), keyboard));
+    ui.input_frame(device, capture.device_frame(usize::from(device), keyboard, start));
 }
 
 #[derive(Component)]

@@ -82,6 +82,66 @@ fn the_triangle_rejection_changes_no_query() {
 }
 
 #[test]
+fn the_triangle_index_changes_no_query() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut f = |lo: f32, hi: f32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (hi - lo) * ((seed >> 40) as f32 / (1u64 << 24) as f32)
+    };
+    let mut indexed = CollisionWorld::default();
+    for k in 0..10 {
+        let size = [4000.0, 300.0, 20.0, 2.0][k % 4];
+        let centre = Vec3::new(f(-500.0, 500.0), f(-50.0, 50.0) + 800.0, f(-500.0, 500.0) + 2000.0);
+        let v: Vec<Vec3> =
+            (0..250).map(|_| centre + Vec3::new(f(-size, size), f(-size, size) * 0.2, f(-size, size))).collect();
+        let n = [1000, 700, 65, 30][k % 4];
+        let tris: Vec<[u8; 3]> = (0..n).map(|_| [0; 3].map(|_| (f(0.0, 249.99) as u8).min(249))).collect();
+        indexed.push_cluster(&v, None, None, &tris, 0, (k % 3) as u8);
+    }
+    indexed.finish();
+    assert_eq!(indexed.triangle_index.iter().filter(|i| i.is_some()).count(), 8, "the clusters over 64 triangles");
+    let mut whole = indexed.clone();
+    whole.triangle_index.clear();
+    let (mut hits, mut particle_hits) = (0, 0);
+    for i in 0..4_000 {
+        let c = &indexed.clusters[i % indexed.clusters.len()];
+        let tri = c.tri_start as usize + (f(0.0, 0.999) * f32::from(c.tri_count)) as usize;
+        let [a, b, cc] = indexed.corners(c, tri);
+        let (u, v) = match i % 4 {
+            0 => (0.0, 0.0),
+            1 => (f(0.0, 1.0), 0.0),
+            _ => {
+                let (u, v) = (f(0.0, 1.0), f(0.0, 1.0));
+                if u + v > 1.0 { (1.0 - u, 1.0 - v) } else { (u, v) }
+            }
+        };
+        let target = a + (b - a) * u + (cc - a) * v;
+        let normal = face_normal(a, b, cc).unwrap_or(Vec3::Y);
+        let across = Vec3::new(f(-1.0, 1.0), f(-1.0, 1.0), f(-1.0, 1.0)).normalize_or(Vec3::X);
+        let dir = if i % 5 == 0 {
+            (across - normal * across.dot(normal) - normal * 1e-4).normalize_or(-normal)
+        } else {
+            across
+        };
+        let len = [0.05, 1.0, 12.0, 400.0][(i / 4) % 4];
+        let start = target - dir * len * f(0.2, 0.8);
+        let radius = [0.0, 0.0, 0.3, 1.5][(i / 16) % 4];
+        let mut q = SegmentQuery::sphere(start, start + dir * len, radius, if i % 7 == 0 { 0x2 } else { 0 });
+        q.two_sided = i % 3 == 0;
+        let found = indexed.segment_query(&q);
+        assert_eq!(found, whole.segment_query(&q), "query {i}: {q:?}");
+        assert_eq!(found, whole.segment_query_with(&q, false), "query {i}: {q:?}");
+        hits += usize::from(found.is_some());
+        let swept = indexed.particle_sweep(start, dir * len);
+        assert_eq!(swept, whole.particle_sweep(start, dir * len), "sweep {i}: {start} {}", dir * len);
+        particle_hits += usize::from(swept.is_some());
+    }
+    assert!(hits > 1_000 && particle_hits > 400, "{hits} hits, {particle_hits} particle hits of 4 000");
+}
+
+#[test]
 fn the_cluster_cull_tests_the_bare_segment() {
     let (lo, hi) = (Vec3::new(1.0, -1.0, -1.0), Vec3::new(2.0, 1.0, 1.0));
     let pierces = |start: Vec3, len: f32| SegmentCull::new(start, start + Vec3::X * len).pierces(lo, hi);

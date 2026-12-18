@@ -55,7 +55,7 @@ pub(super) fn texture_array(big_root: &std::path::Path, sources: &[Projected]) -
         "render_textureprojectionlight_spec_farz",
         "DynamicLight_ProjectedTextureSampler",
     )
-    .and_then(|s| s.image_sampler())
+    .and_then(|s| s.surface_sampler())
     .unwrap_or_else(|e| {
         warn!("projected texture sampler: {e:#}; clamp + trilinear");
         clamp_trilinear()

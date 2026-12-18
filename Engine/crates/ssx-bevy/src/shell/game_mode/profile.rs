@@ -19,6 +19,7 @@ pub fn parse_id(arg: Option<&str>) -> Result<Option<ProfileId>> {
 
 pub fn resolve(app_dir: &Path, save: Option<&Path>, id: Option<&ProfileId>) -> Result<Played> {
     if let Some(save) = save {
+        ssx_assets::profiles::newer::check(save).map_err(|e| anyhow!("the save: {e}"))?;
         let note = format!("profiles: none (--save {}): the name is settings.json's", save.display());
         return Ok(Played { save: save.to_path_buf(), lease: None, note });
     }

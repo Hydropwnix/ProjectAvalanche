@@ -132,30 +132,35 @@ impl Graph {
     }
 
     pub fn add_bus_copies(&mut self, template: &str, names: &[&str]) -> usize {
-        let def = self.set.buses.modules.iter().find_map(|m| match &m.kind {
-            ModuleV1Kind::Voice(v) if v.name == template => Some(v.clone()),
-            _ => None,
-        });
-        let vars = self.voices.iter().flatten().find(|v| v.name == template).map(|v| v.vars);
-        let (Some(def), Some(vars)) = (def, vars) else { return 0 };
-        let has = |f: &[u8; 4]| def.plugins.iter().any(|p| &p.fourcc == f);
-        if !has(b"Sub0") || !has(b"Pn30") {
+        if !self.bus_def(template).is_some_and(|d| d.plugins.iter().any(|p| &p.fourcc == b"Pn30")) {
             return 0;
         }
         for name in names {
-            if self.voices.iter().flatten().any(|v| v.name == *name) {
-                continue;
+            if !self.voices.iter().flatten().any(|v| v.name == *name) {
+                self.copy_bus(template, name);
             }
-            let mut copy = def.clone();
-            copy.name = (*name).to_string();
-            for l in &mut copy.links {
-                if def.plugins.get(usize::from(l.plugin)).is_some_and(|p| &p.fourcc == b"Sub0") {
-                    l.target = (*name).to_string();
-                }
-            }
-            self.add_voice(copy, vars, None);
         }
         names.iter().filter(|n| self.submix_input(n).is_some()).count()
+    }
+
+    pub(super) fn bus_def(&self, name: &str) -> Option<&ssx_formats::ptch::VoiceV1> {
+        self.set.buses.modules.iter().find_map(|m| match &m.kind {
+            ModuleV1Kind::Voice(v) if v.name == name => Some(v),
+            _ => None,
+        })
+    }
+
+    pub(super) fn copy_bus(&mut self, template: &str, name: &str) -> Option<usize> {
+        let mut copy = self.bus_def(template)?.clone();
+        let vars = self.voices.iter().flatten().find(|v| v.name == template)?.vars;
+        let input = copy.plugins.iter().position(|p| &p.fourcc == b"Sub0")?;
+        copy.name = name.to_string();
+        for l in copy.links.iter_mut().filter(|l| usize::from(l.plugin) == input) {
+            l.target = name.to_string();
+        }
+        let slot = self.add_voice(copy, vars, None);
+        self.update_voice(slot);
+        Some(slot)
     }
 
     pub fn redirect_voice_send(&mut self, slot: usize, target: Option<usize>) -> bool {

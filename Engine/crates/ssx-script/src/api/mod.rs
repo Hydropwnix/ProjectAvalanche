@@ -34,6 +34,7 @@ use crate::host::Side;
 use crate::host::world::HostShared;
 use crate::value::{ElementId, NetValue, from_lua, to_lua};
 
+pub use level2::MAX_SONG_VOLUME;
 pub use names::{
     check_command_name, check_data_key, check_element_kind, check_element_name, check_event_name, check_export_name,
     check_server_command_name,

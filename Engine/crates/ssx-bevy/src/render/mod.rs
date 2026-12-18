@@ -1,4 +1,5 @@
 pub mod alloc_report;
+pub mod anisotropy;
 pub mod avalanche;
 pub mod bind_cache;
 pub mod buffers;

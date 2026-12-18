@@ -192,12 +192,16 @@ fn a_reset_is_refused_where_it_cannot_be_done_properly() {
         assert!(!ran, "nothing removed while a game plays a profile");
     }
     assert_eq!(std::fs::read_to_string(state_path(&save)).unwrap(), state());
-    for bad in ["format = 1\n[\"neon:event/a\"]\nscore = \n", "format = 9\n", "format = 1\n[\"Not An Id\"]\nx = 1\n"] {
+    for bad in ["format = 1\n[\"neon:event/a\"]\nscore = \n", "format = 0\n", "format = 1\n[\"Not An Id\"]\nx = 1\n"] {
         std::fs::write(state_path(&save), bad).unwrap();
         let e = reset(&store, &id, &neon(), BOTH).unwrap_err().to_string();
         assert!(e.contains("does not read") && e.contains("not changed"), "{e}");
         assert_eq!(std::fs::read_to_string(state_path(&save)).unwrap(), bad);
     }
+    std::fs::write(state_path(&save), "format = 9\n").unwrap();
+    assert!(matches!(reset(&store, &id, &neon(), BOTH), Err(ProfileError::Newer(..))));
+    assert!(matches!(reset_every(&store, &neon(), BOTH, || ()), Err(ProfileError::Newer(..))));
+    assert_eq!(std::fs::read_to_string(state_path(&save)).unwrap(), "format = 9\n");
     std::fs::write(state_path(&save), vec![b'#'; ssx_content::profile_state::MAX_FILE_BYTES as usize + 1]).unwrap();
     assert!(reset(&store, &id, &neon(), BOTH).unwrap_err().to_string().contains("over"));
     let mut full = ModState::default();

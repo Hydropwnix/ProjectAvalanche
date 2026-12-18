@@ -24,9 +24,20 @@ pub const SCENE_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 // names only the scale: 0 the maximum, each stop half as sharp); the console's scaler had no sharpening setting.
 pub const RCAS_SHARPNESS_STOPS: f32 = 0.2;
 
-#[derive(Component, Clone, Copy, Debug, ExtractComponent)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, ExtractComponent)]
 #[extract_app(RenderApp)]
-pub struct ScaledScene;
+pub struct ScaledScene {
+    pub screen: UVec2,
+}
+
+// PORT(choice): a supersampled scene (Resolution Scale 200 % or 133 %) is brought to the screen by a box filter in FSR
+// 1's place (FSR 1 only scales up): each screen pixel the mean in linear light of the scene pixels under its area,
+// each weighted by the area it covers (integer overlaps: at 200 % the 2 × 2 pixels at a quarter each, at 133 % up to
+// 3 × 3 with weights of 1, 1/3 or 2/3 per axis), the display code values decoded with the sRGB curve the composite
+// encodes them with. The console had no supersampling.
+pub fn box_filter(input: UVec2, output: UVec2) -> bool {
+    input != output && input.cmpge(output).all() && input.cmple(output * 2).all()
+}
 
 #[derive(Component, Clone, Debug, ExtractComponent)]
 #[extract_app(RenderApp)]
@@ -42,6 +53,7 @@ pub struct FsrUniform {
     pub con2: Vec4,
     pub con3: Vec4,
     pub rcas: Vec4,
+    pub sizes: UVec4,
 }
 
 impl FsrUniform {
@@ -54,6 +66,7 @@ impl FsrUniform {
             con2: Vec4::new(-rcp.x, 2.0 * rcp.y, rcp.x, 2.0 * rcp.y),
             con3: Vec4::new(0.0, 4.0 * rcp.y, 0.0, 0.0),
             rcas: Vec4::new((-sharpness).exp2(), 0.0, 0.0, 0.0),
+            sizes: UVec4::new(input.x, input.y, output.x, output.y),
         }
     }
 }
@@ -84,6 +97,7 @@ struct FsrPipelines {
     sampler: Sampler,
     easu: CachedRenderPipelineId,
     rcas: CachedRenderPipelineId,
+    box_filter: CachedRenderPipelineId,
 }
 
 fn init_pipelines(
@@ -128,6 +142,7 @@ fn init_pipelines(
         }),
         easu: pipeline("ssx_fsr_easu", "easu_pass", EASU_FORMAT),
         rcas: pipeline("ssx_fsr_rcas", "rcas_pass", HDR_FORMAT),
+        box_filter: pipeline("ssx_supersample_box", "box_pass", HDR_FORMAT),
         layout,
     };
     commands.insert_resource(pipelines);
@@ -135,7 +150,7 @@ fn init_pipelines(
 
 struct FsrView {
     size: UVec2,
-    easu: TextureView,
+    easu: Option<TextureView>,
     uniform: QueuedUniform<FsrUniform>,
 }
 
@@ -154,19 +169,22 @@ fn prepare(
         let Some(input) = images.get(&fsr.input) else { continue };
         let s = view.main_texture().size();
         let size = UVec2::new(s.width, s.height);
-        if targets.0.get(&entity).is_none_or(|t| t.size != size) {
-            let easu = device
-                .create_texture(&TextureDescriptor {
-                    label: Some("ssx_fsr_easu"),
-                    size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format: EASU_FORMAT,
-                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                })
-                .create_view(&TextureViewDescriptor::default());
+        let up = !box_filter(input.size_2d(), size);
+        if targets.0.get(&entity).is_none_or(|t| t.size != size || t.easu.is_some() != up) {
+            let easu = up.then(|| {
+                device
+                    .create_texture(&TextureDescriptor {
+                        label: Some("ssx_fsr_easu"),
+                        size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: EASU_FORMAT,
+                        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    })
+                    .create_view(&TextureViewDescriptor::default())
+            });
             targets.0.insert(entity, FsrView { size, easu, uniform: QueuedUniform::default() });
         }
         let Some(t) = targets.0.get_mut(&entity) else { continue };
@@ -191,21 +209,32 @@ fn upscale(
         return;
     }
     let Some(input) = images.get(&fsr.input) else { return };
-    let (Some(easu), Some(rcas)) = (cache.get_render_pipeline(p.easu), cache.get_render_pipeline(p.rcas)) else {
-        return;
-    };
     let device = ctx.render_device().clone();
     let layout = cache.get_bind_group_layout(&p.layout);
     binds.next_frame();
+    let Some(easu_target) = t.easu.as_ref() else {
+        let Some(down) = cache.get_render_pipeline(p.box_filter) else { return };
+        let entries = BindGroupEntries::sequential((&t.uniform, &input.texture_view, &p.sampler));
+        let bind = binds.get(&device, "ssx_supersample_box", &layout, &entries);
+        super::render::fullscreen_pass(&mut ctx, "ssx_supersample_box", target.main_texture_view(), down, &bind);
+        return;
+    };
+    let (Some(easu), Some(rcas)) = (cache.get_render_pipeline(p.easu), cache.get_render_pipeline(p.rcas)) else {
+        return;
+    };
     let easu_bg = binds.get(
         &device,
         "ssx_fsr_easu",
         &layout,
         &BindGroupEntries::sequential((&t.uniform, &input.texture_view, &p.sampler)),
     );
-    let rcas_bg =
-        binds.get(&device, "ssx_fsr_rcas", &layout, &BindGroupEntries::sequential((&t.uniform, &t.easu, &p.sampler)));
-    super::render::fullscreen_pass(&mut ctx, "ssx_fsr_easu", &t.easu, easu, &easu_bg);
+    let rcas_bg = binds.get(
+        &device,
+        "ssx_fsr_rcas",
+        &layout,
+        &BindGroupEntries::sequential((&t.uniform, easu_target, &p.sampler)),
+    );
+    super::render::fullscreen_pass(&mut ctx, "ssx_fsr_easu", easu_target, easu, &easu_bg);
     super::render::fullscreen_pass(&mut ctx, "ssx_fsr_rcas", target.main_texture_view(), rcas, &rcas_bg);
 }
 
@@ -225,5 +254,19 @@ mod tests {
         assert!((u.rcas.x - 0.870_550_6).abs() < 1e-6);
         let p0 = 0.0 * u.con0.x + u.con0.z;
         assert!((p0 - (0.5 * sx - 0.5)).abs() < 1e-7);
+    }
+
+    #[test]
+    fn a_larger_scene_is_brought_down_by_the_box_and_a_smaller_one_up() {
+        use ssx_assets::port_options::ResolutionScale;
+        for screen in [UVec2::new(1920, 1080), UVec2::new(2560, 1440), UVec2::new(3840, 2160), UVec2::new(1366, 768)] {
+            for r in ResolutionScale::ALL {
+                let scene = UVec2::from(r.render_size(screen.into()));
+                assert_eq!(box_filter(scene, screen), r.supersampled(), "{r:?} at {screen}");
+            }
+        }
+        assert!(!box_filter(UVec2::new(5121, 2880), UVec2::new(2560, 1440)), "more than twice");
+        let u = FsrUniform::new(UVec2::new(3413, 1920), UVec2::new(2560, 1440), RCAS_SHARPNESS_STOPS);
+        assert_eq!(u.sizes, UVec4::new(3413, 1920, 2560, 1440));
     }
 }

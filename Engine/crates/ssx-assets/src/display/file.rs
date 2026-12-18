@@ -29,6 +29,7 @@ pub fn write_member(path: &Path, base: &DisplaySettings, s: &DisplaySettings) ->
         Ok(())
     });
     written.map(drop).map_err(|e| match e {
+        UpdateError::Newer(newer) => anyhow::anyhow!("the display settings were not kept: {newer}"),
         UpdateError::Unreadable(why) => anyhow::anyhow!("the display settings were not kept: {why}"),
         UpdateError::Failed(e) => e.context("the display settings were not kept"),
     })

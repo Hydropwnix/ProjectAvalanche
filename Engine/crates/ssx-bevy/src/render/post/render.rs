@@ -20,10 +20,12 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ExtractedView, RetainedViewEntity, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
+use ssx_assets::port_options::AntiAliasing;
 
 use super::adapt::{AdaptMode, HdrAdaptation};
 use super::fsr::ScaledScene;
 use super::overlay::{OverlayUniform, PostOverlay};
+use super::smaa::{self, AntiAliasingDrawn, SmaaDraw, SmaaPasses, SmaaTargets};
 use super::topogrid::{PostTopogrid, TopogridUniform};
 use super::{GamePostCamera, PostLevels, PostSettings, PostUniform};
 use crate::render::bind_cache::BindGroupCache;
@@ -38,7 +40,7 @@ const SHADER_DIR: &str = "embedded://ssx_bevy/render/post/";
 const QUARTER_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const BLOOM_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-const FRAME_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+pub(super) const FRAME_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const EXPOSURE_BYTES: u64 = 16;
 
 pub(super) fn build(app: &mut App) {
@@ -56,8 +58,13 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<LdrTranslucents>()
         .init_resource::<PostHandoff>()
         .init_resource::<PostHooked>()
-        .add_systems(RenderStartup, init_pipelines)
-        .add_systems(Render, (prepare_targets, prepare_hooked).in_set(RenderSystems::PrepareResources))
+        .init_resource::<AntiAliasingDrawn>()
+        .add_systems(RenderStartup, (init_pipelines, smaa::init))
+        .add_systems(
+            Render,
+            (smaa::follow.before(prepare_targets), prepare_targets, prepare_hooked)
+                .in_set(RenderSystems::PrepareResources),
+        )
         .add_systems(
             Core3d,
             (
@@ -83,6 +90,7 @@ struct PostPipelines {
     bloom_layout: BindGroupLayoutDescriptor,
     final_layout: BindGroupLayoutDescriptor,
     downsample: CachedRenderPipelineId,
+    downsample_box: CachedRenderPipelineId,
     threshold: CachedRenderPipelineId,
     blur_h: CachedRenderPipelineId,
     blur_v: CachedRenderPipelineId,
@@ -196,6 +204,13 @@ fn init_pipelines(
         blank_normal: blank_view(&device, "ssx_post_blank_normal", TextureFormat::Rgb10a2Unorm),
         fxaa_sampler: device.create_sampler(&fxaa_sampler()),
         downsample: render("ssx_post_downsample", &downsample_layout, "post_downsample", "downsample", QUARTER_FORMAT),
+        downsample_box: render(
+            "ssx_post_downsample_box",
+            &downsample_layout,
+            "post_downsample",
+            "downsample_box",
+            QUARTER_FORMAT,
+        ),
         threshold: render("ssx_post_threshold", &bloom_layout, "post_bloom", "threshold", BLOOM_FORMAT),
         blur_h: render("ssx_post_blur_h", &bloom_layout, "post_bloom", "blur_h", BLOOM_FORMAT),
         blur_v: render("ssx_post_blur_v", &bloom_layout, "post_bloom", "blur_v", BLOOM_FORMAT),
@@ -272,11 +287,13 @@ fn prepare_hooked(
 
 struct ViewTargets {
     size: UVec2,
+    q: UVec2,
     quarter: TextureView,
     bloom_a: TextureView,
     bloom_b: TextureView,
     frame: TextureView,
     frame_aa: TextureView,
+    smaa: Option<SmaaTargets>,
     adapted: Buffer,
     exposure: Buffer,
     uniform: QueuedUniform<PostUniform>,
@@ -293,8 +310,20 @@ fn quarter_size(size: UVec2) -> UVec2 {
     (size + UVec2::splat(3)) / 4
 }
 
-fn view_uniform(mut u: PostUniform, levels: PostLevels, size: UVec2) -> PostUniform {
-    let q = quarter_size(size);
+// PORT(choice): a supersampled scene (Resolution Scale 200 % or 133 %) keeps the quarter chain (bloom and exposure
+// adaptation) at a quarter of the screen it is brought down to, its quarter copy the area-weighted mean of the scene
+// pixels under each texel (8 × 8 at 200 %, 5⅓ × 5⅓ at 133 %: `post_downsample.wesl` `downsample_box`): the game's
+// bloom blurs by offsets in quarter texels (postfx PS1 / PS2; 320 × 180 at its 1280 × 720), so a chain at a quarter of
+// the larger scene would draw a glow half (at 133 % three quarters) as wide on the screen. The console had no
+// supersampling.
+fn chain_quarter(size: UVec2, screen: Option<UVec2>) -> UVec2 {
+    match screen {
+        Some(screen) if super::fsr::box_filter(size, screen) => quarter_size(screen),
+        _ => quarter_size(size),
+    }
+}
+
+fn view_uniform(mut u: PostUniform, levels: PostLevels, size: UVec2, q: UVec2) -> PostUniform {
     u.sizes = UVec4::new(size.x, size.y, q.x, q.y);
     if !levels.bloom_drawn() {
         u.bloom.z = 0.0;
@@ -302,8 +331,7 @@ fn view_uniform(mut u: PostUniform, levels: PostLevels, size: UVec2) -> PostUnif
     u
 }
 
-fn create_targets(device: &RenderDevice, size: UVec2) -> ViewTargets {
-    let q = quarter_size(size);
+fn create_targets(device: &RenderDevice, size: UVec2, q: UVec2) -> ViewTargets {
     let sized = |label: &'static str, format: TextureFormat, q: UVec2| {
         device
             .create_texture(&TextureDescriptor {
@@ -329,11 +357,13 @@ fn create_targets(device: &RenderDevice, size: UVec2) -> ViewTargets {
     };
     ViewTargets {
         size,
+        q,
         quarter: texture("ssx_post_quarter", QUARTER_FORMAT),
         bloom_a: texture("ssx_post_bloom_a", BLOOM_FORMAT),
         bloom_b: texture("ssx_post_bloom_b", BLOOM_FORMAT),
         frame: sized("ssx_post_frame", FRAME_FORMAT, size),
         frame_aa: sized("ssx_post_frame_aa", FRAME_FORMAT, size),
+        smaa: None,
         adapted: buffer("ssx_post_adapted", (u64::from(q.x * q.y) * 2 + 64) * 4),
         exposure: buffer("ssx_post_exposure", EXPOSURE_BYTES),
         uniform: QueuedUniform::default(),
@@ -346,7 +376,7 @@ fn create_targets(device: &RenderDevice, size: UVec2) -> ViewTargets {
 
 #[allow(clippy::too_many_arguments)]
 fn prepare_targets(
-    views: Query<(Entity, &ViewTarget, &ExtractedView), With<GamePostCamera>>,
+    views: Query<(Entity, &ViewTarget, &ExtractedView, Option<&ScaledScene>), With<GamePostCamera>>,
     settings: Option<Res<PostSettings>>,
     overlay: Option<Res<PostOverlay>>,
     topogrid: Option<Res<PostTopogrid>>,
@@ -356,7 +386,7 @@ fn prepare_targets(
     shader_buffers: Res<RenderAssets<GpuShaderBuffer>>,
     mut targets: ResMut<PostTargets>,
     mut adapt: ResMut<HdrAdaptation>,
-    levels: Option<Res<PostLevels>>,
+    (levels, drawn): (Option<Res<PostLevels>>, Res<AntiAliasingDrawn>),
 ) {
     let Some(settings) = settings else {
         return;
@@ -371,15 +401,20 @@ fn prepare_targets(
     }
     let loading = cache.waiting_pipelines().next().is_some() || !settings.scene_ready;
     targets.0.retain(|e, _| views.contains(*e));
-    for (entity, view, extracted) in &views {
+    for (entity, view, extracted, scaled) in &views {
         let s = view.main_texture().size();
         let size = UVec2::new(s.width, s.height);
-        if targets.0.get(&entity).is_none_or(|t| t.size != size) {
-            targets.0.insert(entity, create_targets(&device, size));
+        let q = chain_quarter(size, scaled.map(|s| s.screen));
+        if targets.0.get(&entity).is_none_or(|t| t.size != size || t.q != q) {
+            targets.0.insert(entity, create_targets(&device, size, q));
         }
         let Some(t) = targets.0.get_mut(&entity) else { continue };
-        let q = quarter_size(size);
-        let mut u = view_uniform(settings.uniform, levels, size);
+        match (drawn.0.smaa(), t.smaa.is_some()) {
+            (true, false) => t.smaa = Some(SmaaTargets::new(&device, &queue, size)),
+            (false, true) => t.smaa = None,
+            _ => {}
+        }
+        let mut u = view_uniform(settings.uniform, levels, size, q);
         let base = adapt.begin(&device, &queue, q, &t.adapted, t.fresh);
         // TODO(guess): the port's view counts as "sky not ready" until it first draws a complete scene (no pipeline compiling, meshes spawned): the adaptation runs toward black (L = 1) as main.scrape's `ifnot skyrenderobj ready` draws black, later it adapts every frame (until 2026-10-21 the port cleared it on every frame with a pipeline compiling: a bright second mid-ride); settle: the sky render object's ready test and how long a level's loading frames run the scrape.
         let starting = loading && !t.complete;
@@ -462,7 +497,12 @@ fn post_chain(
     cache: Res<PipelineCache>,
     session: Res<HdrAdaptation>,
     levels: Option<Res<PostLevels>>,
-    (handoff, hooked): (Res<PostHandoff>, Res<PostHooked>),
+    (handoff, hooked, smaa, drawn): (
+        Res<PostHandoff>,
+        Res<PostHooked>,
+        Option<Res<SmaaPasses>>,
+        Res<AntiAliasingDrawn>,
+    ),
     mut binds: Local<BindGroupCache>,
     mut ctx: RenderContext,
 ) {
@@ -481,8 +521,9 @@ fn post_chain(
         return;
     }
     let render = |id| cache.get_render_pipeline(id);
+    let downsample = if t.q == quarter_size(t.size) { p.downsample } else { p.downsample_box };
     let (Some(downsample), Some(threshold), Some(blur_h), Some(blur_v)) =
-        (render(p.downsample), render(p.threshold), render(p.blur_h), render(p.blur_v))
+        (render(downsample), render(p.threshold), render(p.blur_h), render(p.blur_v))
     else {
         return;
     };
@@ -559,7 +600,7 @@ fn post_chain(
         )),
     );
     {
-        let q = quarter_size(t.size);
+        let q = t.q;
         let mut pass = ctx
             .command_encoder()
             .begin_compute_pass(&ComputePassDescriptor { label: Some("ssx_post_exposure"), timestamp_writes: None });
@@ -575,13 +616,34 @@ fn post_chain(
         pass.set_pipeline(reduce);
         pass.dispatch_workgroups(1, 1, 1);
     }
-    session.store(ctx.command_encoder(), quarter_size(t.size), &t.adapted);
+    session.store(ctx.command_encoder(), t.q, &t.adapted);
 
     if bloom_on {
         fullscreen_pass(&mut ctx, "ssx_post_threshold", &t.bloom_a, threshold, &bloom_binds[0]);
         fullscreen_pass(&mut ctx, "ssx_post_blur_h", &t.bloom_b, blur_h, &bloom_binds[1]);
         fullscreen_pass(&mut ctx, "ssx_post_blur_v", &t.bloom_a, blur_v, &bloom_binds[2]);
     }
+
+    let fxaa_pass = |binds: &mut BindGroupCache| {
+        let bind = binds.get(
+            &device,
+            "ssx_post_fxaa",
+            &layout(&p.fxaa_layout),
+            &BindGroupEntries::sequential((&t.uniform, &t.frame, &p.fxaa_sampler)),
+        );
+        AaPass::Fxaa(fxaa.clone(), bind)
+    };
+    let aa = match drawn.0 {
+        AntiAliasing::Off => None,
+        AntiAliasing::Fxaa => Some(fxaa_pass(binds)),
+        level => {
+            let smaa = smaa.as_deref().and_then(|s| {
+                let resources = (&*cache, s.tables(&images)?);
+                s.prepare(level, &t.frame, t.smaa.as_ref(), resources, &device, binds)
+            });
+            Some(smaa.map_or_else(|| fxaa_pass(binds), |d| AaPass::Smaa(Box::new(d))))
+        }
+    };
 
     let mut final_bg = |label: &'static str, src: &TextureView| {
         binds.get(
@@ -608,7 +670,7 @@ fn post_chain(
         )
     };
     let tonemap_bg = final_bg("ssx_post_tonemap", post.source);
-    let composite_bg = final_bg("ssx_post_composite", if levels.fxaa_drawn() { &t.frame_aa } else { &t.frame });
+    let composite_bg = final_bg("ssx_post_composite", if aa.is_some() { &t.frame_aa } else { &t.frame });
     fullscreen_pass(&mut ctx, "ssx_post_tonemap", &t.frame, tonemap, &tonemap_bg);
     let waves = world.get::<ViewWaves>(view_entity);
     if let Some(tonemap_buffer) = shader_buffers.get(&LDR_TONEMAP_BUFFER)
@@ -631,19 +693,10 @@ fn post_chain(
     if copied {
         midground_depth(&mut ctx, SceneDepthPass::Clear);
     }
-    let fxaa = levels.fxaa_drawn().then(|| {
-        let bind = binds.get(
-            &device,
-            "ssx_post_fxaa",
-            &layout(&p.fxaa_layout),
-            &BindGroupEntries::sequential((&t.uniform, &t.frame, &p.fxaa_sampler)),
-        );
-        (fxaa.clone(), bind)
-    });
     handoff.put(Some(PostRest {
         view: view_entity,
         bloom: bloom_on,
-        fxaa,
+        aa,
         composite: (composite.clone(), composite_bg),
         destination: post.destination.clone(),
     }));
@@ -652,9 +705,14 @@ fn post_chain(
 struct PostRest {
     view: Entity,
     bloom: bool,
-    fxaa: Option<(RenderPipeline, BindGroup)>,
+    aa: Option<AaPass>,
     composite: (RenderPipeline, BindGroup),
     destination: TextureView,
+}
+
+enum AaPass {
+    Fxaa(RenderPipeline, BindGroup),
+    Smaa(Box<SmaaDraw>),
 }
 
 #[derive(Resource, Default)]
@@ -697,8 +755,10 @@ fn post_rest(
         crate::particles::render::draw(world, &mut ctx, depth, &t.frame, bloom, post_uniform, &t.exposure, binds);
     }
     draw_ldr_translucents(world, &mut ctx, &ldr.post, LDR_POST_PARTICLES_LABEL, view_entity, depth, &t.frame);
-    if let Some((fxaa, bind)) = &rest.fxaa {
-        fullscreen_pass(&mut ctx, "ssx_post_fxaa", &t.frame_aa, fxaa, bind);
+    match &rest.aa {
+        Some(AaPass::Fxaa(fxaa, bind)) => fullscreen_pass(&mut ctx, "ssx_post_fxaa", &t.frame_aa, fxaa, bind),
+        Some(AaPass::Smaa(smaa)) => smaa.draw(ctx.command_encoder(), &t.frame_aa),
+        None => {}
     }
     let (composite, bind) = &rest.composite;
     fullscreen_pass(&mut ctx, "ssx_post_composite", &rest.destination, composite, bind);
@@ -880,16 +940,39 @@ mod tests {
     }
 
     #[test]
-    fn post_off_is_bloom_and_fxaa_off() {
+    fn post_off_is_bloom_and_anti_aliasing_off() {
         let size = UVec2::new(1280, 720);
-        let post_off = PostLevels { bloom: true, fxaa: true, post: false };
-        let neither = PostLevels { bloom: false, fxaa: false, post: true };
-        assert!(!post_off.bloom_drawn() && !post_off.fxaa_drawn());
-        let off = view_uniform(loaded(), post_off, size);
-        assert_eq!(off, view_uniform(loaded(), neither, size));
-        let on = view_uniform(loaded(), PostLevels::default(), size);
+        let q = chain_quarter(size, None);
+        for aa in AntiAliasing::ALL {
+            let post_off = PostLevels { bloom: true, anti_aliasing: aa, post: false };
+            assert!(!post_off.bloom_drawn() && post_off.anti_aliasing_asked() == AntiAliasing::Off, "{aa:?}");
+            assert_eq!(PostLevels { post: true, ..post_off }.anti_aliasing_asked(), aa);
+            let off = view_uniform(loaded(), post_off, size, q);
+            assert_eq!(off, view_uniform(loaded(), PostLevels { bloom: false, ..post_off }, size, q), "{aa:?}");
+        }
+        let post_off = PostLevels { bloom: true, anti_aliasing: AntiAliasing::Fxaa, post: false };
+        let neither = PostLevels { bloom: false, anti_aliasing: AntiAliasing::Off, post: true };
+        let off = view_uniform(loaded(), post_off, size, q);
+        assert_eq!(off, view_uniform(loaded(), neither, size, q));
+        let on = view_uniform(loaded(), PostLevels::default(), size, q);
         assert_eq!((on.bloom.z, off.bloom.z), (1.0, 0.0));
         assert_eq!(PostUniform { bloom: Vec4::new(on.bloom.x, on.bloom.y, 0.0, on.bloom.w), ..on }, off);
         assert_eq!(off.sizes, UVec4::new(1280, 720, 320, 180));
+    }
+
+    #[test]
+    fn a_supersampled_view_keeps_the_quarter_chain_at_the_screens_quarter() {
+        use ssx_assets::port_options::ResolutionScale;
+        for screen in [UVec2::new(1920, 1080), UVec2::new(2560, 1440), UVec2::new(1366, 768)] {
+            assert_eq!(chain_quarter(screen, None), quarter_size(screen));
+            for r in ResolutionScale::ALL {
+                let size = UVec2::from(r.render_size(screen.into()));
+                let q = if r.supersampled() { quarter_size(screen) } else { quarter_size(size) };
+                assert_eq!(chain_quarter(size, r.factor().map(|_| screen)), q, "{r:?} at {screen}");
+            }
+        }
+        assert_eq!(quarter_size(UVec2::new(1366, 768)), UVec2::new(342, 192));
+        let u = view_uniform(loaded(), PostLevels::default(), UVec2::new(3840, 2160), UVec2::new(480, 270));
+        assert_eq!(u.sizes, UVec4::new(3840, 2160, 480, 270), "the scene's size for FXAA and the composite");
     }
 }

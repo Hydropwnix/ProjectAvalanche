@@ -378,6 +378,7 @@ fn a_gamemodes_server_scripts_run_in_the_local_host() {
             clock_ms: 0.0,
             standings: Vec::new(),
             scene: Vec::new(),
+            props: Vec::new(),
         };
         let player = PlayerView {
             client: LOCAL_CLIENT,

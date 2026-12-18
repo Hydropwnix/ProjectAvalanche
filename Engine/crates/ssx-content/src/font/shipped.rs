@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
+use ssx_core::layout::Layout;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Shipped {
@@ -109,14 +110,13 @@ pub fn folder() -> Option<&'static Path> {
     static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
     FOUND
         .get_or_init(|| {
-            let exe = std::env::current_exe().ok();
-            let beside = exe.as_deref().and_then(Path::parent).map(|d| d.join(FOLDER));
-            if let Some(dir) = beside.filter(|d| d.is_dir()) {
+            let files = Layout::this().as_ref().ok().map(Layout::files);
+            if let Some(dir) = files.map(|d| d.join(FOLDER)).filter(|d| d.is_dir()) {
                 return Some(dir);
             }
             let mut starts: Vec<PathBuf> = Vec::new();
             starts.extend(std::env::current_dir().ok());
-            starts.extend(exe.as_deref().and_then(Path::parent).map(Path::to_path_buf));
+            starts.extend(files.map(Path::to_path_buf));
             starts.iter().find_map(|start| {
                 start.ancestors().find_map(|a| {
                     [a.join("assets").join("fonts"), a.join("Engine").join("assets").join("fonts")]

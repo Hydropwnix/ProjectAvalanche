@@ -1,5 +1,5 @@
 use super::*;
-use crate::anim_graph::{GameTag, GameTagValue};
+use crate::anim_graph::{GameTag, GameTagValue, SeqAnim};
 use crate::tags::{BoolTag, FloatTag, IntTag, TagEvent, TagTracker, TagWindow, Vector3Tag};
 
 struct Elem {
@@ -61,25 +61,87 @@ struct SavedValue {
     vector: [f32; 3],
 }
 
-pub struct SeqInst {
-    ctrl: CtrlId,
+struct Track {
     time: f32,
     length: f32,
     started: usize,
     current: Option<Elem>,
     delta: Option<Delta>,
+}
+
+impl Track {
+    fn at(env: &Env, gs: &GameState, anims: &[SeqAnim], t: f32) -> Self {
+        let length = anims.last().map_or(0.0, |a| a.start_time + a.end_in_time);
+        let mut track = Track { time: t.clamp(0.0, length.max(0.0)), length, started: 0, current: None, delta: None };
+        track.start_due(env, gs, anims, true);
+        track
+    }
+
+    fn begin(a: &SeqAnim) -> f32 {
+        a.start_time + a.start_in_time
+    }
+
+    fn start_due(&mut self, env: &Env, gs: &GameState, anims: &[SeqAnim], cut: bool) {
+        while let Some(a) = anims.get(self.started) {
+            if Self::begin(a) > self.time + 1e-4 {
+                break;
+            }
+            self.started += 1;
+            let Some(c) = a.controller else { continue };
+            let mut sub = instantiate(env, gs, c);
+            let scale = if a.scale != 0.0 { a.scale } else { 1.0 };
+            sub.set_time(env, gs, (a.start_in_time + (self.time - Self::begin(a))) * scale);
+            let blend = match (self.current.take(), a.blend) {
+                (Some(old), Some(b)) if !cut => Some((env.g.blends[b].clone(), 0.0, Box::new(old))),
+                _ => None,
+            };
+            self.current = Some(Elem { sub, scale, mirror: a.flags & 1 != 0, blend });
+        }
+    }
+
+    fn update(&mut self, env: &Env, gs: &mut GameState, anims: &[SeqAnim], dt: f32) {
+        let mut dt = dt.clamp(0.0, (self.length - self.time).max(0.0));
+        let mut parts: Vec<Delta> = Vec::new();
+        for _ in 0..64 {
+            let next = anims.get(self.started).map(Self::begin);
+            let step = next.map_or(dt, |b| (b - self.time).clamp(0.0, dt));
+            if let Some(e) = &mut self.current {
+                e.update(env, gs, step);
+                parts.push(e.delta(env, gs));
+            }
+            self.time += step;
+            dt -= step;
+            let before = self.started;
+            self.start_due(env, gs, anims, false);
+            if dt <= 1e-6 || (step <= 0.0 && self.started == before) {
+                break;
+            }
+        }
+        self.delta = (parts.len() > 1)
+            .then(|| parts.into_iter().reduce(|a, b| Delta::accumulate(a, b, env.physics)).unwrap_or(Delta::None));
+    }
+
+    fn delta(&self, env: &Env, gs: &GameState) -> Delta {
+        self.delta.unwrap_or_else(|| self.current.as_ref().map_or(Delta::None, |e| e.delta(env, gs)))
+    }
+}
+
+pub struct SeqInst {
+    ctrl: CtrlId,
+    time: f32,
+    length: f32,
+    tracks: Vec<Track>,
     tags: crate::tags::TagTracker,
     game: TagTracker,
     game_saved: Vec<SavedValue>,
     drivers: TagTracker,
     queries: TagTracker,
     pins: TagTracker,
-    face: Option<Box<SeqInst>>,
 }
 
-fn seq_anims<'a>(env: &Env<'a>, ctrl: CtrlId) -> &'a [crate::anim_graph::SeqAnim] {
+fn seq_tracks<'a>(env: &Env<'a>, ctrl: CtrlId) -> &'a [Vec<SeqAnim>] {
     match &env.g.ctrls[ctrl].1 {
-        Ctrl::Sequence { anims, .. } => anims,
+        Ctrl::Sequence { tracks, .. } => tracks,
         _ => &[],
     }
 }
@@ -100,16 +162,13 @@ impl SeqInst {
             ctrl,
             time: 0.0,
             length,
-            started: 0,
-            current: None,
-            delta: None,
+            tracks: Vec::new(),
             tags: crate::tags::TagTracker::new(&windows),
             game: TagTracker::new(&game_windows),
             game_saved,
             drivers: TagTracker::new(&driver_windows),
             queries: TagTracker::new(&query_windows),
             pins: TagTracker::new(&pin_windows),
-            face: env.g.face_tracks.get(&ctrl).map(|&f| Box::new(SeqInst::new(env, gs, f))),
         };
         s.jump(env, gs, start);
         // TODO(guess): a start tick above 0 (`DefaultInitParam.StartTick`) moves the trackers there with the
@@ -129,9 +188,7 @@ impl SeqInst {
 
     fn jump(&mut self, env: &Env, gs: &GameState, t: f32) {
         self.time = t.clamp(0.0, self.length.max(0.0));
-        self.started = 0;
-        self.current = None;
-        self.start_due(env, gs, true);
+        self.tracks = seq_tracks(env, self.ctrl).iter().map(|anims| Track::at(env, gs, anims, t)).collect();
     }
 
     fn game_tags<'a>(env: &Env<'a>, ctrl: CtrlId) -> &'a [GameTag] {
@@ -289,56 +346,14 @@ impl SeqInst {
             self.game_event(tags, i, e, gs);
         }
     }
-
-    fn begin(a: &crate::anim_graph::SeqAnim) -> f32 {
-        a.start_time + a.start_in_time
-    }
-
-    fn start_due(&mut self, env: &Env, gs: &GameState, cut: bool) {
-        let anims = seq_anims(env, self.ctrl);
-        while let Some(a) = anims.get(self.started) {
-            if Self::begin(a) > self.time + 1e-4 {
-                break;
-            }
-            self.started += 1;
-            let Some(c) = a.controller else { continue };
-            let mut sub = instantiate(env, gs, c);
-            let scale = if a.scale != 0.0 { a.scale } else { 1.0 };
-            sub.set_time(env, gs, (a.start_in_time + (self.time - Self::begin(a))) * scale);
-            let blend = match (self.current.take(), a.blend) {
-                (Some(old), Some(b)) if !cut => Some((env.g.blends[b].clone(), 0.0, Box::new(old))),
-                _ => None,
-            };
-            self.current = Some(Elem { sub, scale, mirror: a.flags & 1 != 0, blend });
-        }
-    }
 }
 
 impl Controller for SeqInst {
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
-        if let Some(f) = &mut self.face {
-            f.update(env, gs, dt);
+        self.time += dt.clamp(0.0, (self.length - self.time).max(0.0));
+        for (track, anims) in self.tracks.iter_mut().zip(seq_tracks(env, self.ctrl)) {
+            track.update(env, gs, anims, dt);
         }
-        let mut dt = dt.clamp(0.0, (self.length - self.time).max(0.0));
-        let anims = seq_anims(env, self.ctrl);
-        let mut parts: Vec<Delta> = Vec::new();
-        for _ in 0..64 {
-            let next = anims.get(self.started).map(Self::begin);
-            let step = next.map_or(dt, |b| (b - self.time).clamp(0.0, dt));
-            if let Some(e) = &mut self.current {
-                e.update(env, gs, step);
-                parts.push(e.delta(env, gs));
-            }
-            self.time += step;
-            dt -= step;
-            let before = self.started;
-            self.start_due(env, gs, false);
-            if dt <= 1e-6 || (step <= 0.0 && self.started == before) {
-                break;
-            }
-        }
-        self.delta = (parts.len() > 1)
-            .then(|| parts.into_iter().reduce(|a, b| Delta::accumulate(a, b, env.physics)).unwrap_or(Delta::None));
         self.audio_entered(env, gs);
         self.game_entered(env, gs);
         self.drivers_entered(env, gs);
@@ -346,21 +361,17 @@ impl Controller for SeqInst {
         self.pins_entered(env, gs);
     }
     fn delta(&self, env: &Env, gs: &GameState) -> Delta {
-        self.delta.unwrap_or_else(|| self.current.as_ref().map_or(Delta::None, |e| e.delta(env, gs)))
+        self.tracks.iter().map(|t| t.delta(env, gs)).fold(Delta::None, |a, b| if b == Delta::None { a } else { b })
     }
     fn pose(&self, env: &Env, gs: &GameState, out: &mut AnimPose) {
-        if let Some(e) = &self.current {
-            e.pose(env, gs, out);
+        let mut playing = self.tracks.iter().filter_map(|t| t.current.as_ref());
+        if let Some(first) = playing.next() {
+            first.pose(env, gs, out);
         }
-        if let Some(f) = &self.face {
-            let mut face = AnimPose::empty(env.bind);
-            f.pose(env, gs, &mut face);
-            for (i, &valid) in face.valid_floats.iter().enumerate() {
-                if valid && i < out.pose.floats.len() {
-                    out.pose.floats[i] = face.pose.floats[i];
-                    out.valid_floats[i] = true;
-                }
-            }
+        for e in playing {
+            let mut own = AnimPose::empty(env.bind);
+            e.pose(env, gs, &mut own);
+            out.write(&own);
         }
     }
     fn time(&self) -> f32 {
@@ -374,9 +385,6 @@ impl Controller for SeqInst {
     // 0x831A4B00, vtable-called) were not traced to the jump; settle: the caller of the tag set's time set in the
     // sequence jump (state-flow transitions' `DestinationPhase`, 0x82B78B50's family).
     fn set_time(&mut self, env: &Env, gs: &GameState, t: f32) {
-        if let Some(f) = &mut self.face {
-            f.set_time(env, gs, t);
-        }
         self.jump(env, gs, t);
         self.tags.set_time(self.time);
         self.game.set_time(self.time);
@@ -400,7 +408,7 @@ impl Controller for SeqInst {
         }
     }
     fn label(&self, env: &Env, weight: f32, out: &mut Vec<(String, f32)>) {
-        if let Some(e) = &self.current {
+        for e in self.tracks.iter().filter_map(|t| t.current.as_ref()) {
             let w = e.blend.as_ref().map_or(1.0, |(b, el, _)| blend_new_weight(b, *el));
             e.sub.label(env, weight * w, out);
             if let Some((_, _, old)) = &e.blend {
@@ -409,19 +417,19 @@ impl Controller for SeqInst {
         }
     }
     fn path(&self, env: &Env, out: &mut Vec<PathNode>) {
-        if let Some(e) = &self.current {
+        for e in self.tracks.iter().filter_map(|t| t.current.as_ref()) {
             e.sub.path(env, out);
         }
     }
     fn exit(&mut self, env: &Env, gs: &GameState) {
-        if let Some(e) = &mut self.current {
+        for e in self.tracks.iter_mut().filter_map(|t| t.current.as_mut()) {
             e.exit(env, gs);
-        }
-        if let Some(f) = &mut self.face {
-            f.exit(env, gs);
         }
         self.game_exit(env, gs);
     }
 }
 
 static TAG_TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("SSX_TAG_TRACE").is_ok());
+
+#[cfg(test)]
+mod tests;

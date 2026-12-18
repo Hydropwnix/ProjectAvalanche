@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use ssx_net_proto::info::{INFO_VERSION, InfoHead, MAX_INFO_BYTES, ServerInfo};
 use ssx_net_proto::players::{MAX_PLAYERS_BYTES, PlayerList};
-use ssx_net_proto::{BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{PROTOCOL_VERSION, build_id};
 use ureq::Agent;
 
 // PORT(choice): 4 s in all and 2 s to connect (the join takes 10 s / 5 s; a list of 100 servers is asked 8 at a time,
@@ -28,7 +28,7 @@ fn agent() -> Agent {
         .http_status_as_error(false)
         .max_redirects(0)
         .proxy(None)
-        .user_agent(BUILD_ID)
+        .user_agent(build_id())
         .build()
         .into()
 }

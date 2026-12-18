@@ -47,8 +47,14 @@ impl Animator {
         bind: Vec<crate::character::Srt>,
         floats: &[String],
     ) -> anyhow::Result<Self> {
-        let (clips, clip_index, problems) =
-            crate::rig_anim::load_clips_with_faces(db, rig, &graph.clip_guids(), &graph.face_clip_guids(), floats)?;
+        let (mut clips, mut clip_index, mut problems) = crate::rig_anim::load_clips_db(db, rig, &graph.clip_guids())?;
+        let face = graph.clips_on(crate::rig_anim::FACE_POSER);
+        if !face.is_empty() {
+            let (face, index, failed) = crate::rig_anim::load_face_clips_db(db, rig, &face)?;
+            clip_index.extend(index.into_iter().map(|(g, i)| (g, i + clips.len())));
+            clips.extend(face);
+            problems.extend(failed);
+        }
         let (_, all) = db
             .streams
             .iter()

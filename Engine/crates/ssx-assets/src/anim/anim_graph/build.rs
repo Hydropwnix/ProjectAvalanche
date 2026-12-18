@@ -225,77 +225,7 @@ impl Builder<'_> {
         self.g.ctrl_ids.insert(guid, id);
         let c = self.build(&a);
         self.g.ctrls[id].1 = c;
-        self.face_track(&a, id);
         Some(id)
-    }
-}
-
-impl<'a> Builder<'a> {
-    // TODO(guess): an actor's `FacePoser` track (the face clips, `_fc`, of the riders' proxy banks: the cabin scene and
-    // the snow loops) plays as a second sequence beside its `AnimRig` track's, on that sequence's clock (its start
-    // tick and length); the actor controller's track loop (0x835354B0's family) was not traced; settle: how the
-    // actor controller steps a second track (its own clock, or the first track's).
-    fn face_track(&mut self, a: &Asset<'a>, id: CtrlId) {
-        let actor = match a.class() {
-            "ActorControllerAsset" => *a,
-            "SequenceContainerAsset" => match a.guids("ActorAssets").first().and_then(|g| self.db.get(*g)) {
-                Some(x) => x,
-                None => return,
-            },
-            _ => return,
-        };
-        let sc = actor.schema;
-        let tracks = actor.array("Tracks");
-        let target = |t: &Value| {
-            field(sc, t, "Target").and_then(Value::as_guid).and_then(|g| self.db.get(g)).map(|x| x.name().to_string())
-        };
-        let Some(track) = tracks.iter().find(|t| target(t).as_deref() == Some(crate::rig_anim::FACE_POSER)) else {
-            return;
-        };
-        let anims = self.track_anims(sc, track);
-        let (length, start_tick) = match &self.g.ctrls[id].1 {
-            Ctrl::Sequence { length, start_tick, .. } => (*length, *start_tick),
-            _ => return,
-        };
-        if anims.is_empty() {
-            return;
-        }
-        let face = self.g.ctrls.len();
-        let seq = Ctrl::Sequence {
-            anims,
-            length,
-            windows: Vec::new(),
-            start_tick,
-            audio_tags: Vec::new(),
-            game_tags: Vec::new(),
-            drivers: Vec::new(),
-            queries: Vec::new(),
-            pins: Vec::new(),
-        };
-        self.g.ctrls.push((format!("{} {}", actor.name(), crate::rig_anim::FACE_POSER), seq));
-        self.g.face_tracks.insert(id, face);
-    }
-
-    fn track_anims(&mut self, sc: &'a ssx_formats::ant::Schema, t: &'a Value) -> Vec<SeqAnim> {
-        let mut anims = Vec::new();
-        for an in field(sc, t, "Anims").and_then(Value::as_array).unwrap_or_default() {
-            let gv = |n: &str| field(sc, an, n).and_then(Value::as_guid).filter(|g| !g.is_null());
-            let fv = |n: &str| {
-                field(sc, an, n).and_then(|v| v.as_f32().or_else(|| v.as_i64().map(|x| x as f32))).unwrap_or(0.0)
-            };
-            anims.push(SeqAnim {
-                controller: self.ctrl(gv("Asset")),
-                blend: self.element_blend(gv("BlendAsset"), "a sequence element's BlendAsset"),
-                flags: field(sc, an, "Flags").and_then(Value::as_i64).unwrap_or(0),
-                start_time: fv("StartTime"),
-                start_in_time: fv("StartInTime"),
-                end_in_time: fv("EndInTime"),
-                start_hold_time: fv("StartHoldTime"),
-                end_hold_time: fv("EndHoldTime"),
-                scale: fv("Scale"),
-            });
-        }
-        anims
     }
 }
 
@@ -668,14 +598,31 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn track(&mut self, sc: &'a ssx_formats::ant::Schema, track: &'a Value) -> Vec<SeqAnim> {
+        let mut anims = Vec::new();
+        for an in field(sc, track, "Anims").and_then(Value::as_array).unwrap_or_default() {
+            let gv = |n: &str| field(sc, an, n).and_then(Value::as_guid).filter(|g| !g.is_null());
+            let fv = |n: &str| {
+                field(sc, an, n).and_then(|v| v.as_f32().or_else(|| v.as_i64().map(|x| x as f32))).unwrap_or(0.0)
+            };
+            anims.push(SeqAnim {
+                controller: self.ctrl(gv("Asset")),
+                blend: self.element_blend(gv("BlendAsset"), "a sequence element's BlendAsset"),
+                flags: field(sc, an, "Flags").and_then(Value::as_i64).unwrap_or(0),
+                start_time: fv("StartTime"),
+                start_in_time: fv("StartInTime"),
+                end_in_time: fv("EndInTime"),
+                start_hold_time: fv("StartHoldTime"),
+                end_hold_time: fv("EndHoldTime"),
+                scale: fv("Scale"),
+            });
+        }
+        anims
+    }
+
     fn sequence(&mut self, actor: &Asset<'a>) -> Ctrl {
         let sc = actor.schema;
-        let tracks = actor.array("Tracks");
-        let target = |t: &Value| {
-            field(sc, t, "Target").and_then(Value::as_guid).and_then(|g| self.db.get(g)).map(|x| x.name().to_string())
-        };
-        let track = tracks.iter().find(|t| target(t).as_deref() == Some("AnimRig")).or(tracks.first());
-        let anims = track.map(|t| self.track_anims(sc, t)).unwrap_or_default();
+        let tracks = actor.array("Tracks").iter().map(|t| self.track(sc, t)).collect();
         let mut windows = Vec::new();
         for g in actor.guids("BranchTable") {
             let Some(w) = self.db.get(g) else { continue };
@@ -700,7 +647,7 @@ impl<'a> Builder<'a> {
         let queries = self.query_tags(actor);
         let pins = self.pin_tags(actor);
         Ctrl::Sequence {
-            anims,
+            tracks,
             length: f(actor, "Length"),
             windows,
             start_tick,

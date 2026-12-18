@@ -1,243 +1,246 @@
-use anyhow::{Context, Result};
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
 use ssx_formats::ant::Value;
+use ssx_formats::ant_anim::nlerp;
 use ssx_formats::crsf::SceneGraph;
 
 use crate::anim_db::{Asset, AssetDb};
 use crate::character::Srt;
+use crate::rig_anim::{FACE_POSER, RIG_BUNDLE, has_bundle};
+use crate::rigamate::quat_mul;
 
 pub const LIBRARY_POINTER: &str = "PTR_FacePoser";
-pub const DEFAULT_WEIGHT_RANGE: f32 = 100.0;
+const WEIGHT_RANGE: f32 = 100.0;
+const MAX_POSES: usize = 1024;
+
+type Dofs<T> = Vec<(usize, T)>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct FacePose {
-    pub scale: Vec<(usize, [f32; 3])>,
-    pub rotation: Vec<(usize, [f32; 4])>,
-    pub translation: Vec<(usize, [f32; 3])>,
+struct FacePose {
+    scale: Dofs<[f32; 3]>,
+    rotation: Dofs<[f32; 4]>,
+    translation: Dofs<[f32; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FacePoser {
     pub library: String,
-    pub weight_range: f32,
-    pub slots: Vec<Option<usize>>,
-    pub poses: Vec<FacePose>,
+    bind: FacePose,
+    poses: Vec<FacePose>,
+    weights: Vec<usize>,
+    per_weight: f32,
 }
 
-fn dof_names(lib: &Asset, field: &str) -> Vec<String> {
-    lib.array(field)
+impl FacePoser {
+    pub fn of_character(
+        big_root: &Path,
+        db: &AssetDb,
+        [name, face_set]: [&str; 2],
+        rig: &SceneGraph,
+        floats: &[String],
+    ) -> Result<Option<(Self, Vec<String>)>> {
+        // PORT(choice): a package's character whose look binds to another rider's face offsets takes that rider's
+        // face pose library: its bind pose holds that rider's `Offset_<joint>` translations (within 6 mm on all 19
+        // riders), so the look keeps its shape; the console's riders each have their own library and face offsets
+        let own = format!("{face_set}.cba");
+        if face_set != name && has_bundle(big_root, &own) {
+            return Self::load(&AssetDb::load(big_root, &[RIG_BUNDLE, &own])?, rig, floats);
+        }
+        Self::load(db, rig, floats)
+    }
+
+    pub fn load(db: &AssetDb, rig: &SceneGraph, floats: &[String]) -> Result<Option<(Self, Vec<String>)>> {
+        let Some(config) = db.character_config() else { return Ok(None) };
+        let Some(value) = db.config_overrides(config).get(LIBRARY_POINTER).and_then(|g| db.get(*g)) else {
+            return Ok(None);
+        };
+        let Some(library) = value.guid("FacePoseLibraryAsset") else { return Ok(None) };
+        let library = db.get(library).with_context(|| format!("{}: its library is not loaded", value.name()))?;
+        let range = db.all_of_class("FacePoserRigOp").find_map(|o| o.f32("WeightRange")).unwrap_or(WEIGHT_RANGE);
+        ensure!(range.is_finite() && range > 0.0, "FacePoserRigOp: a weight range of {range}");
+        let (poser, missing) =
+            Self::of_library(&library, rig, floats, range).with_context(|| library.name().to_string())?;
+        Ok(Some((poser, missing)))
+    }
+
+    fn of_library(library: &Asset, rig: &SceneGraph, floats: &[String], range: f32) -> Result<(Self, Vec<String>)> {
+        let count = library.int("FacePoseNumPoses").and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        ensure!((1..=MAX_POSES).contains(&count), "{count} poses");
+        let prefix = format!("{FACE_POSER}.");
+        let weights: Vec<usize> =
+            floats.iter().enumerate().filter(|f| f.1.starts_with(&prefix)).map(|f| f.0).take(count).collect();
+        ensure!(weights.len() == count, "{count} poses, {} weights in the rig", weights.len());
+        let mut missing = Vec::new();
+        let mut kind = |names: &str| -> Result<Vec<Option<usize>>> {
+            let names =
+                library.array(names).iter().map(dof_name).collect::<Option<Vec<_>>>().context(names.to_string())?;
+            Ok(names
+                .iter()
+                .map(|n| {
+                    let node = n.rsplit_once('.').and_then(|(joint, _)| rig.find(joint));
+                    if node.is_none() {
+                        missing.push(n.to_string());
+                    }
+                    node
+                })
+                .collect())
+        };
+        let (scale, rotation, translation) =
+            (kind("ScaleDofNameList")?, kind("QuaternionDofNameList")?, kind("TranslationDofNameList")?);
+        let bind = FacePose {
+            scale: bind_pose(library, "Scale", &scale, vec3)?,
+            rotation: bind_pose(library, "Quaternion", &rotation, quaternion)?,
+            translation: bind_pose(library, "Translation", &translation, vec3)?,
+        };
+        let poses = poses(library, "Scale", &scale, count, vec3)?
+            .into_iter()
+            .zip(poses(library, "Quaternion", &rotation, count, quaternion)?)
+            .zip(poses(library, "Translation", &translation, count, vec3)?)
+            .map(|((scale, rotation), translation)| FacePose { scale, rotation, translation })
+            .collect();
+        let library = library.name().to_string();
+        Ok((Self { library, bind, poses, weights, per_weight: 1.0 / range }, missing))
+    }
+
+    pub fn len(&self) -> usize {
+        self.poses.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.poses.is_empty()
+    }
+
+    pub fn joints(&self) -> Vec<usize> {
+        let b = &self.bind;
+        let mut nodes: Vec<usize> = b
+            .scale
+            .iter()
+            .map(|d| d.0)
+            .chain(b.rotation.iter().map(|d| d.0))
+            .chain(b.translation.iter().map(|d| d.0))
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes
+    }
+
+    pub fn apply(&self, nodes: &mut [Srt], floats: &[f32]) {
+        for &(n, v) in &self.bind.scale {
+            nodes[n].scale = v;
+        }
+        for &(n, v) in &self.bind.rotation {
+            nodes[n].rotation = v;
+        }
+        for &(n, v) in &self.bind.translation {
+            nodes[n].translation = v;
+        }
+        for (pose, &slot) in self.poses.iter().zip(&self.weights) {
+            let w = (floats.get(slot).copied().unwrap_or(0.0) * self.per_weight).clamp(0.0, 1.0);
+            if w == 0.0 || w.is_nan() {
+                continue;
+            }
+            for &(n, d) in &pose.scale {
+                add(&mut nodes[n].scale, d, w);
+            }
+            for &(n, q) in &pose.rotation {
+                nodes[n].rotation = quat_mul(nlerp([0.0, 0.0, 0.0, 1.0], q, w), nodes[n].rotation);
+            }
+            for &(n, d) in &pose.translation {
+                add(&mut nodes[n].translation, d, w);
+            }
+        }
+    }
+}
+
+fn add(v: &mut [f32; 3], d: [f32; 3], w: f32) {
+    for (v, d) in v.iter_mut().zip(d) {
+        *v += d * w;
+    }
+}
+
+fn dof_name(v: &Value) -> Option<&str> {
+    match v {
+        Value::DataRef(Some(o)) => o.body.values.first().and_then(Value::as_str),
+        v => v.as_str(),
+    }
+}
+
+fn vec3(v: &Value) -> Option<[f32; 3]> {
+    match v {
+        Value::Vector3(v) => Some(*v),
+        Value::Vector4(v) => Some([v[0], v[1], v[2]]),
+        _ => None,
+    }
+    .filter(|v| v.iter().all(|x| x.is_finite()))
+}
+
+fn quaternion(v: &Value) -> Option<[f32; 4]> {
+    match v {
+        Value::Quaternion(q) | Value::Vector4(q) => Some(*q),
+        _ => None,
+    }
+    .filter(|q| q.iter().all(|x| x.is_finite()) && q.iter().any(|x| *x != 0.0))
+}
+
+fn values<T>(library: &Asset, field: &str, read: fn(&Value) -> Option<T>) -> Result<Vec<T>> {
+    library
+        .array(field)
         .iter()
-        .map(|v| match v {
-            Value::DataRef(Some(o)) => o.body.values.first().and_then(Value::as_str).unwrap_or_default().to_string(),
-            other => other.as_str().unwrap_or_default().to_string(),
+        .map(read)
+        .collect::<Option<_>>()
+        .with_context(|| format!("{field}: a value is unusable"))
+}
+
+fn bind_pose<T>(
+    library: &Asset,
+    kind: &str,
+    nodes: &[Option<usize>],
+    read: fn(&Value) -> Option<T>,
+) -> Result<Dofs<T>> {
+    let values = values(library, &format!("BindPose{kind}List"), read)?;
+    ensure!(values.len() == nodes.len(), "{} {kind} DOFs, a bind pose of {}", nodes.len(), values.len());
+    Ok(nodes.iter().zip(values).filter_map(|(n, v)| Some(((*n)?, v))).collect())
+}
+
+fn poses<T: Copy>(
+    library: &Asset,
+    kind: &str,
+    nodes: &[Option<usize>],
+    count: usize,
+    read: fn(&Value) -> Option<T>,
+) -> Result<Vec<Dofs<T>>> {
+    let field = |suffix: &str| format!("FacePose{kind}{suffix}");
+    let index = |v: &Value| v.as_i64().and_then(|i| usize::try_from(i).ok());
+    let values = values(library, &field("List"), read)?;
+    let dofs = self::values(library, &field("DofIndexList"), index)?;
+    let sizes = self::values(library, &field("PoseOffsetList"), index)?;
+    cut(&values, &dofs, &sizes, nodes, count).with_context(|| field("List"))
+}
+
+fn cut<T: Copy>(
+    values: &[T],
+    dofs: &[usize],
+    sizes: &[usize],
+    nodes: &[Option<usize>],
+    count: usize,
+) -> Result<Vec<Dofs<T>>> {
+    ensure!(values.len() == dofs.len(), "{} values for {} DOFs", values.len(), dofs.len());
+    ensure!(sizes.len() == count, "{} poses of {count}", sizes.len());
+    let total = sizes.iter().try_fold(0usize, |a, n| a.checked_add(*n));
+    ensure!(total == Some(values.len()), "the poses hold {total:?} values of {}", values.len());
+    let mut all = values.iter().zip(dofs);
+    sizes
+        .iter()
+        .map(|&n| {
+            all.by_ref()
+                .take(n)
+                .map(|(v, &d)| nodes.get(d).map(|node| node.map(|n| (n, *v))).with_context(|| format!("DOF {d}")))
+                .filter_map(Result::transpose)
+                .collect()
         })
         .collect()
 }
 
-fn indices(lib: &Asset, field: &str) -> Vec<usize> {
-    lib.array(field).iter().map(|v| v.as_i64().map_or(usize::MAX, |x| x as usize)).collect()
-}
-
-fn joint_nodes(rig: &SceneGraph, names: &[String]) -> Vec<Option<usize>> {
-    names.iter().map(|n| n.rsplit_once('.').map_or(n.as_str(), |(j, _)| j)).map(|j| rig.find(j)).collect()
-}
-
-fn split<T: Copy>(
-    values: &[T],
-    dof: &[usize],
-    counts: &[usize],
-    nodes: &[Option<usize>],
-    poses: usize,
-) -> Result<Vec<Vec<(usize, T)>>> {
-    anyhow::ensure!(values.len() == dof.len(), "{} values, {} DOF indices", values.len(), dof.len());
-    anyhow::ensure!(counts.len() == poses, "{} pose counts for {poses} poses", counts.len());
-    anyhow::ensure!(counts.iter().sum::<usize>() == values.len(), "the pose counts do not add up to the values");
-    let mut out = Vec::with_capacity(poses);
-    let mut at = 0;
-    for &n in counts {
-        let mut pose = Vec::with_capacity(n);
-        for k in at..at + n {
-            if let Some(node) = nodes.get(dof[k]).copied().flatten() {
-                pose.push((node, values[k]));
-            }
-        }
-        at += n;
-        out.push(pose);
-    }
-    Ok(out)
-}
-
-impl FacePoser {
-    pub fn load(db: &AssetDb, rig: &SceneGraph, floats: &[String]) -> Result<Option<Self>> {
-        let Some(config) = db.character_config() else { return Ok(None) };
-        let overrides = db.config_overrides(config);
-        let Some(value) = overrides.get(LIBRARY_POINTER).and_then(|g| db.get(*g)) else { return Ok(None) };
-        let Some(lib) = value.guid("FacePoseLibraryAsset").filter(|g| !g.is_null()).and_then(|g| db.get(g)) else {
-            return Ok(None);
-        };
-        let weight_range = db
-            .all_of_class("FacePoserRigOp")
-            .find_map(|o| o.f32("WeightRange"))
-            .filter(|w| w.is_finite() && *w > 0.0)
-            .unwrap_or(DEFAULT_WEIGHT_RANGE);
-        let poses = lib.int("FacePoseNumPoses").context("no FacePoseNumPoses")?.clamp(0, 256) as usize;
-        let vec3 = |f: &str| -> Vec<[f32; 3]> {
-            lib.array(f).iter().map(|v| if let Value::Vector3(x) = v { *x } else { [0.0; 3] }).collect()
-        };
-        let quat = |f: &str| -> Vec<[f32; 4]> {
-            lib.array(f)
-                .iter()
-                .map(|v| match v {
-                    Value::Quaternion(q) | Value::Vector4(q) => *q,
-                    _ => [0.0, 0.0, 0.0, 1.0],
-                })
-                .collect()
-        };
-        let scale_nodes = joint_nodes(rig, &dof_names(&lib, "ScaleDofNameList"));
-        let rotation_nodes = joint_nodes(rig, &dof_names(&lib, "QuaternionDofNameList"));
-        let translation_nodes = joint_nodes(rig, &dof_names(&lib, "TranslationDofNameList"));
-        let scale = split(
-            &vec3("FacePoseScaleList"),
-            &indices(&lib, "FacePoseScaleDofIndexList"),
-            &indices(&lib, "FacePoseScalePoseOffsetList"),
-            &scale_nodes,
-            poses,
-        )
-        .context("the scale poses")?;
-        let rotation = split(
-            &quat("FacePoseQuaternionList"),
-            &indices(&lib, "FacePoseQuaternionDofIndexList"),
-            &indices(&lib, "FacePoseQuaternionPoseOffsetList"),
-            &rotation_nodes,
-            poses,
-        )
-        .context("the rotation poses")?;
-        let translation = split(
-            &vec3("FacePoseTranslationList"),
-            &indices(&lib, "FacePoseTranslationDofIndexList"),
-            &indices(&lib, "FacePoseTranslationPoseOffsetList"),
-            &translation_nodes,
-            poses,
-        )
-        .context("the translation poses")?;
-        let prefix = format!("{}.", crate::rig_anim::FACE_POSER);
-        let face_slots: Vec<usize> =
-            floats.iter().enumerate().filter(|(_, f)| f.starts_with(&prefix)).map(|(i, _)| i).collect();
-        let slots = (0..poses).map(|p| face_slots.get(p).copied()).collect();
-        let poses = scale
-            .into_iter()
-            .zip(rotation)
-            .zip(translation)
-            .map(|((scale, rotation), translation)| FacePose { scale, rotation, translation })
-            .collect();
-        Ok(Some(Self { library: lib.name().to_string(), weight_range, slots, poses }))
-    }
-
-    pub fn joints(&self) -> usize {
-        let mut nodes: Vec<usize> = self
-            .poses
-            .iter()
-            .flat_map(|p| {
-                p.scale
-                    .iter()
-                    .map(|e| e.0)
-                    .chain(p.rotation.iter().map(|e| e.0))
-                    .chain(p.translation.iter().map(|e| e.0))
-            })
-            .collect();
-        nodes.sort_unstable();
-        nodes.dedup();
-        nodes.len()
-    }
-
-    // TODO(guess): each pose's weight is its FacePoser float over `WeightRange` (100), unclamped (the face clips run
-    // from about −4 to 109), and the poses are added one after another in their order onto the joints' animated local pose: the translations and scales
-    // as weighted offsets, the rotations as the identity nlerped towards the pose's quaternion by the weight,
-    // multiplied on the right; the face poser rig op's update (the `FacePoserRigOp` class's) was not found in the
-    // executable; settle: that update (its weight mapping, its rotation order, offsets against the library's bind
-    // pose or the animated pose).
-    pub fn apply(&self, pose: &mut [Srt], floats: &[f32]) {
-        for (p, slot) in self.poses.iter().zip(&self.slots) {
-            let w = slot.and_then(|i| floats.get(i)).map_or(0.0, |f| f / self.weight_range);
-            if w == 0.0 || !w.is_finite() {
-                continue;
-            }
-            for &(n, d) in &p.translation {
-                if let Some(j) = pose.get_mut(n) {
-                    for k in 0..3 {
-                        j.translation[k] += w * d[k];
-                    }
-                }
-            }
-            for &(n, d) in &p.scale {
-                if let Some(j) = pose.get_mut(n) {
-                    for k in 0..3 {
-                        j.scale[k] += w * d[k];
-                    }
-                }
-            }
-            for &(n, q) in &p.rotation {
-                if let Some(j) = pose.get_mut(n) {
-                    let step = ssx_formats::ant_anim::nlerp([0.0, 0.0, 0.0, 1.0], q, w);
-                    j.rotation = ssx_formats::ant_anim::normalize(crate::rigamate::quat_mul(j.rotation, step));
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn joint() -> Srt {
-        Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], translation: [0.0; 3] }
-    }
-
-    fn poser() -> FacePoser {
-        FacePoser {
-            library: "test".into(),
-            weight_range: 100.0,
-            slots: vec![Some(1), Some(0)],
-            poses: vec![
-                FacePose {
-                    scale: vec![(0, [0.5, 0.0, 0.0])],
-                    rotation: Vec::new(),
-                    translation: vec![(1, [0.0, 0.2, 0.0])],
-                },
-                FacePose {
-                    scale: Vec::new(),
-                    rotation: vec![(0, [0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2])],
-                    translation: Vec::new(),
-                },
-            ],
-        }
-    }
-
-    #[test]
-    fn the_weights_scale_each_poses_offsets() {
-        let mut pose = vec![joint(), joint()];
-        poser().apply(&mut pose, &[0.0, 50.0]);
-        assert_eq!(pose[0].scale, [1.25, 1.0, 1.0]);
-        assert!((pose[1].translation[1] - 0.1).abs() < 1e-6);
-        assert_eq!(pose[0].rotation, [0.0, 0.0, 0.0, 1.0]);
-    }
-
-    #[test]
-    fn a_full_weight_turns_the_joint_by_the_poses_rotation_and_no_weight_leaves_it() {
-        let mut pose = vec![joint(), joint()];
-        poser().apply(&mut pose, &[100.0, 0.0]);
-        assert!((pose[0].rotation[2] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5, "{:?}", pose[0].rotation);
-        assert_eq!(pose[1], joint());
-        let mut rest = vec![joint(), joint()];
-        poser().apply(&mut rest, &[0.0, 0.0]);
-        assert_eq!(rest, vec![joint(), joint()]);
-    }
-
-    #[test]
-    fn the_pose_lists_are_cut_by_their_counts() {
-        let nodes = [Some(4), None, Some(6)];
-        let got = split(&[1, 2, 3], &[0, 1, 2], &[2, 0, 1], &nodes, 3).unwrap();
-        assert_eq!(got, vec![vec![(4, 1)], vec![], vec![(6, 3)]]);
-        assert!(split(&[1, 2], &[0, 1], &[1, 0], &nodes, 2).is_err());
-    }
-}
+mod tests;

@@ -222,6 +222,19 @@ fn clip_hidden(cx: &mut Ctx, c: &Clip) {
 }
 
 impl TrickIndicator {
+    pub fn is_bound(&self) -> bool {
+        self.bound && self.combo.is_some() && self.grab.is_some()
+    }
+
+    pub fn example_ended(&mut self) {
+        self.pending = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn list_update_waits(&self) -> bool {
+        self.pending
+    }
+
     pub fn banks_flushed(&mut self, cx: &mut Ctx, env: &mut HudEnv, captured: bool, duplicate: bool) {
         if self.grab.is_none() || self.capture {
             return;

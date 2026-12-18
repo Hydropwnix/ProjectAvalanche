@@ -45,6 +45,7 @@ pub struct ServerInstance {
     pub entity: Entity,
     pub standings: Option<Entity>,
     pub scene: Entity,
+    pub props: Entity,
     pub made_by: Option<String>,
 }
 
@@ -113,7 +114,9 @@ pub(super) fn make(
     });
     let scene = InstanceScene { instance: id, view: Default::default() };
     let scene = commands.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(room), scene)).id();
-    ServerInstance { instance, room, entity, standings, scene, made_by }
+    let props = crate::roster::InstanceProps { instance: id, view: Default::default() };
+    let props = commands.spawn((Replicate::to_clients(NetworkTarget::All), Rooms::single(room), props)).id();
+    ServerInstance { instance, room, entity, standings, scene, props, made_by }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

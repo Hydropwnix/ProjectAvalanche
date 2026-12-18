@@ -2,6 +2,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use crate::layout::Layout;
+
 pub const RECOMPLAUNCHER_ENV: &str = "RECOMPLAUNCHER";
 pub const RECOMPLAUNCHER_FOLDER: &str = "recompdata";
 
@@ -13,8 +15,8 @@ pub fn recomplauncher_marks(env: Option<&OsStr>, program_dir: Option<&Path>) -> 
 pub fn managed_by_recomplauncher() -> bool {
     static MANAGED: OnceLock<bool> = OnceLock::new();
     *MANAGED.get_or_init(|| {
-        let exe = std::env::current_exe().ok();
-        recomplauncher_marks(std::env::var_os(RECOMPLAUNCHER_ENV).as_deref(), exe.as_deref().and_then(Path::parent))
+        let root = Layout::this().as_ref().ok().map(Layout::root);
+        recomplauncher_marks(std::env::var_os(RECOMPLAUNCHER_ENV).as_deref(), root)
     })
 }
 

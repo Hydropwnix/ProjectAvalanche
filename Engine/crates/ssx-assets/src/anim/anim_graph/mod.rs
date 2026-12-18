@@ -407,7 +407,7 @@ pub enum Ctrl {
         distance: f32,
     },
     Sequence {
-        anims: Vec<SeqAnim>,
+        tracks: Vec<Vec<SeqAnim>>,
         length: f32,
         windows: Vec<BranchWindow>,
         start_tick: f32,
@@ -506,7 +506,6 @@ pub struct Graph {
     sig_ids: HashMap<Guid, SigId>,
     blend_ids: HashMap<Guid, BlendId>,
     pub random_seed: Option<u32>,
-    pub face_tracks: HashMap<CtrlId, CtrlId>,
     sig_names: std::sync::OnceLock<(usize, HashMap<String, SigId>)>,
 }
 
@@ -538,19 +537,15 @@ impl Graph {
     }
 
     pub fn clip_guids(&self) -> Vec<(Guid, String)> {
-        self.clips_aimed_at("AnimRig")
+        self.clips_on(crate::rig_anim::ANIM_RIG)
     }
 
-    pub fn face_clip_guids(&self) -> Vec<(Guid, String)> {
-        self.clips_aimed_at(crate::rig_anim::FACE_POSER)
-    }
-
-    fn clips_aimed_at(&self, layout: &str) -> Vec<(Guid, String)> {
+    pub fn clips_on(&self, hierarchy: &str) -> Vec<(Guid, String)> {
         let mut seen = std::collections::HashSet::new();
         self.ctrls
             .iter()
             .filter_map(|c| match &c.1 {
-                Ctrl::Clip { anim, anim_guid: Some(g), target, .. } if target == layout && seen.insert(*g) => {
+                Ctrl::Clip { anim, anim_guid: Some(g), target, .. } if target == hierarchy && seen.insert(*g) => {
                     Some((*g, anim.clone()))
                 }
                 _ => None,

@@ -128,5 +128,19 @@ pub fn map_findings(
             d.cameras.len(),
         ),
     ));
+    let unlimited =
+        d.props.iter().filter(|p| matches!(p.look, PropLook::Mesh { .. }) && p.lod_threshold == 0.0).count();
+    if unlimited > 0 {
+        out.push((
+            Severity::Note,
+            map.toml.scene.clone(),
+            (0, 0),
+            format!(
+                "{id}: {unlimited} of the {own} own meshes have no ava_lod_threshold (or 0): each is drawn at any \
+                 distance until it is smaller on screen than the view's size cull ({})",
+                crate::object::VIEW_SIZE_CULL
+            ),
+        ));
+    }
     out
 }
