@@ -3,5 +3,6 @@ fn main() {
         bin: "avalanche-game",
         file: "avalanche-game.exe",
         description: "Project Avalanche",
+        icon: None,
     }]);
 }

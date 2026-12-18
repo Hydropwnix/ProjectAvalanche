@@ -3,5 +3,6 @@ fn main() {
         bin: "avalanche-movie",
         file: "avalanche-movie.exe",
         description: "Project Avalanche movie decoder",
+        icon: None,
     }]);
 }

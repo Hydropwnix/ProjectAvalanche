@@ -24,7 +24,9 @@ use crate::render::objects::material::{
 use crate::render::reload::BuiltImages;
 use crate::render::shadows::ShadowPassKey;
 use crate::render::terrain::textures::{MipChain, Origin, Texels, source_chain, source_recipe, texture_2d};
-use crate::rider::material::{CharacterParams, CharacterShading};
+use crate::rider::material::{
+    CharacterExtension, CharacterLightUniform, CharacterMaterial, CharacterParams, CharacterShading,
+};
 
 #[derive(Clone, Debug)]
 pub(super) struct MaterialSpec {
@@ -421,6 +423,69 @@ pub(super) fn prepare_materials(
 }
 
 impl MaterialSpec {
+    pub(super) fn keyed(big_root: &Path, def: &MaterialDef, tangent_sign: bool, problems: &mut Vec<String>) -> Self {
+        let f = MaterialFiles::new(big_root, def, problems);
+        let [mask, base, red, green, _] = &f.foreground;
+        let foreground = [mask, base, red, green].iter().all(|t| t.is_some()).then_some(ForegroundSpec {
+            textures: [0; 4],
+            occlusion: None,
+            normal: None,
+            params: f.foreground_params,
+        });
+        MaterialSpec {
+            kind: f.kind,
+            cull: f.cull,
+            shadow_pass: f.shadow_pass,
+            shadow_alpha: f.shadow_alpha,
+            base_color: None,
+            normal: None,
+            specular: None,
+            scatter: None,
+            sparkle: None,
+            ambient: None,
+            character: f.character,
+            params: f.params,
+            uv_scale: if foreground.is_some() { Vec2::ONE } else { f.uv_scale },
+            foreground,
+            base_colour: f.base_colour,
+            tangent_sign,
+            hook: f.hook,
+            hook_key: def.name.clone(),
+        }
+    }
+
+    pub(super) fn character_material(&self, images: &[Handle<Image>], light: &GameLightAssets) -> CharacterMaterial {
+        let image_or =
+            |i: Option<usize>, fallback: &Handle<Image>| i.map_or_else(|| fallback.clone(), |i| images[i].clone());
+        let drawn = self.hook.and_then(|h| crate::render::hooks::runtime::drawn(h, &self.hook_key));
+        let params = self.character.unwrap_or_else(|| {
+            let p = self.params.shading;
+            CharacterParams::new(CharacterShading::Body, p.y, p.z, Vec3::ZERO)
+        });
+        CharacterMaterial {
+            base: self.standard_material(images),
+            extension: CharacterExtension {
+                light: light.uniform,
+                rider: CharacterLightUniform::default(),
+                params,
+                normal: image_or(self.normal, &light.flat_normal),
+                specular: image_or(self.specular, &light.white),
+                ambient: image_or(self.ambient, &light.white),
+                level_light: crate::render::lighting::game::LEVEL_LIGHT,
+                shadow_alpha: self.shadow_alpha,
+                local_lights: crate::render::lighting::local::LOCAL_LIGHT_BUFFER,
+                local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
+                frame: crate::rider::material::RIDER_FRAME,
+                shadow_pass: self.shadow_pass,
+                look: crate::rider::material::CharacterLook::default(),
+                part_mask: crate::rider::material::NO_PART_MASK,
+                hook: drawn,
+                hook_wanted: self.hook.map(|h| (h, self.hook_key.clone())),
+                hook_epoch: drawn.map_or(0, crate::render::hooks::runtime::epoch),
+            },
+        }
+    }
+
     pub(super) fn standard_material(&self, images: &[Handle<Image>]) -> StandardMaterial {
         let cutout = self.kind == EffectKind::Cutout;
         StandardMaterial {
@@ -473,6 +538,16 @@ impl MaterialSpec {
         blend: bool,
         ldr: bool,
     ) -> Option<Handle<ObjectMaterial>> {
+        self.low_material(images, light, blend, ldr).map(|m| objects.add(m))
+    }
+
+    pub(super) fn low_material(
+        &self,
+        images: &[Handle<Image>],
+        light: &GameLightAssets,
+        blend: bool,
+        ldr: bool,
+    ) -> Option<ObjectMaterial> {
         if self.foreground.is_some() {
             return None;
         }
@@ -482,7 +557,7 @@ impl MaterialSpec {
             material.base.alpha_mode = AlphaMode::Blend;
             material.extension.ldr = ldr;
         }
-        Some(objects.add(material))
+        Some(material)
     }
 
     pub(super) fn add(
@@ -492,10 +567,17 @@ impl MaterialSpec {
         objects: &mut Assets<ObjectMaterial>,
         foreground: &mut Assets<ForegroundMaterial>,
     ) -> MaterialHandle {
+        match self.material(images, light) {
+            BuiltMaterial::Object(m) => MaterialHandle::Object(objects.add(*m)),
+            BuiltMaterial::Foreground(m) => MaterialHandle::Foreground(foreground.add(*m)),
+        }
+    }
+
+    pub(super) fn material(&self, images: &[Handle<Image>], light: &GameLightAssets) -> BuiltMaterial {
         let image_or =
             |i: Option<usize>, fallback: &Handle<Image>| i.map_or_else(|| fallback.clone(), |i| images[i].clone());
         let Some(fg) = &self.foreground else {
-            return MaterialHandle::Object(objects.add(self.object_material(images, light)));
+            return BuiltMaterial::Object(Box::new(self.object_material(images, light)));
         };
         let [mask, base, red, green] = fg.textures.map(|i| images[i].clone());
         let material = ForegroundMaterial {
@@ -512,8 +594,13 @@ impl MaterialSpec {
                 shadow_pass: self.shadow_pass,
             },
         };
-        MaterialHandle::Foreground(foreground.add(material))
+        BuiltMaterial::Foreground(Box::new(material))
     }
+}
+
+pub(super) enum BuiltMaterial {
+    Object(Box<ObjectMaterial>),
+    Foreground(Box<ForegroundMaterial>),
 }
 
 #[derive(Clone)]

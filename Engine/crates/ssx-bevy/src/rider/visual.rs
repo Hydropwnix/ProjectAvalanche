@@ -93,7 +93,11 @@ struct PendingRider {
 }
 
 pub fn register(app: &mut App) {
-    app.add_systems(crate::shell::level::LevelStartup, spawn_rider.run_if(resource_exists::<PendingRider>));
+    app.add_systems(
+        crate::shell::level::LevelStartup,
+        (spawn_rider, crate::rider::look::warm_looks).chain().run_if(resource_exists::<PendingRider>),
+    );
+    app.init_resource::<crate::rider::look::LookHooks>();
     app.add_systems(
         bevy::prelude::Update,
         crate::rider::reload::follow.run_if(resource_exists::<crate::render::reload::ContentReload>),

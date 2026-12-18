@@ -3,5 +3,6 @@ fn main() {
         bin: "ssx-map-check",
         file: "ssx-map-check.exe",
         description: "Project Avalanche map check",
+        icon: None,
     }]);
 }

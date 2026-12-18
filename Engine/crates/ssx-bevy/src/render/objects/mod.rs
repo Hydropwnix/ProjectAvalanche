@@ -1,6 +1,7 @@
 mod cascades;
 pub mod foreground;
 mod gather;
+pub mod keys;
 mod load;
 mod lods;
 mod map;
@@ -143,6 +144,7 @@ pub struct LoadedObjects {
     placements: Vec<(usize, Placement)>,
     names: Vec<load::ObjectName>,
     source: (std::path::PathBuf, ObjectsSource),
+    placeable: Option<std::sync::Arc<Vec<keys::KeyedPart>>>,
 }
 
 impl LoadedObjects {
@@ -152,7 +154,7 @@ impl LoadedObjects {
 }
 
 #[derive(Resource)]
-struct PendingObjects(Option<LoadedObjects>);
+pub(super) struct PendingObjects(pub(super) Option<LoadedObjects>);
 
 #[derive(Resource)]
 pub struct ReloadedObjects(Option<LoadedObjects>);
@@ -165,6 +167,11 @@ impl ReloadedObjects {
 
 pub fn register(app: &mut App) {
     app.add_systems(crate::shell::level::LevelStartup, spawn_objects.run_if(resource_exists::<PendingObjects>))
+        .add_systems(
+            crate::shell::level::LevelStartup,
+            keys::warm_placeable.before(spawn_objects).run_if(resource_exists::<PendingObjects>),
+        )
+        .add_systems(Update, keys::follow_reserves)
         .add_systems(Update, respawn_objects.run_if(resource_exists::<ReloadedObjects>))
         .add_systems(
             PostUpdate,

@@ -106,14 +106,41 @@ impl MarkerScene {
 
 fn mesh_of(look: &MarkerLook) -> Mesh {
     let m = &look.mesh;
+    marker_mesh(m.positions.clone(), m.normals.clone(), m.indices.clone())
+}
+
+fn marker_mesh(positions: Vec<[f32; 3]>, normals: Option<Vec<[f32; 3]>>, indices: Vec<u32>) -> Mesh {
+    let count = positions.len();
     let mut out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.clone())
-        .with_inserted_indices(Indices::U32(m.indices.clone()));
-    match &m.normals {
-        Some(n) if n.len() == m.positions.len() => out.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n.clone()),
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_indices(Indices::U32(indices));
+    match normals {
+        Some(n) if n.len() == count => out.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n),
         _ => out.compute_flat_normals(),
     }
     out
+}
+
+// PORT(choice): with the script host up, a level draws two warm-up markers (an opaque and a blended one) for the
+// warm-up's frames. Round pipe2 measured on main a script's first two markers mid-ride (exp_alps_grandgolliat_drop_1_race,
+// an opaque base marker and a blended package marker) ask for 5 pipelines (the main pass opaque and blended, the depth
+// prepass, the shadow pass and the blended one's shadow pass), 63 to 138 ms each. The console had no markers.
+pub(super) fn warm(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let triangle = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let mesh = meshes.add(marker_mesh(triangle, Some(vec![[0.0, 0.0, 1.0]; 3]), vec![0, 1, 2]));
+    for colour in [0xFFFF_FFFF, 0x80FF_FFFF] {
+        let material = materials.add(material(colour, 0.0));
+        commands.spawn((
+            Name::new("warm-up: a script's marker"),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material),
+            crate::render::warm_up::draw(),
+        ));
+    }
 }
 
 fn material(colour: u32, glow: f32) -> StandardMaterial {

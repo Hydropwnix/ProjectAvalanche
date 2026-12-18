@@ -3,5 +3,6 @@ fn main() {
         bin: "ssx-shader-check",
         file: "ssx-shader-check.exe",
         description: "Project Avalanche shader check",
+        icon: None,
     }]);
 }

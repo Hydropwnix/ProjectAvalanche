@@ -343,7 +343,8 @@ impl Plugin for ScriptPlugin {
         .add_systems(
             FixedUpdate,
             orders::camera_target.after(RideStepSet).run_if(resource_exists::<crate::ride::Ride>).run_if(up),
-        );
+        )
+        .add_systems(crate::shell::level::LevelStartup, markers::warm.run_if(up));
         app.add_systems(PostUpdate, level2::ui::draw.before(crate::ui::build_frame).run_if(up));
         app.add_systems(Update, level2::ui::run.in_set(ScriptFrameSet).after(RideStepSet).run_if(not(up)));
         app.add_systems(
@@ -607,6 +608,9 @@ fn frame(
         bridge.monitor = out.monitor;
         bridge.skipped = out.report.skipped;
         fx.level2.api = out.api;
+        if let Some(hooks) = out.look_hooks {
+            fx.level2.look.declare(hooks);
+        }
         if out.frame {
             local.answer(out.local);
         }

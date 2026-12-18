@@ -65,6 +65,7 @@ pub(super) struct Out {
     pub session: Option<u64>,
     pub local: Option<LocalOut>,
     pub api: u32,
+    pub look_hooks: Option<Vec<ssx_script::host::DeclaredHook>>,
 }
 
 pub(super) struct Start {
@@ -122,6 +123,7 @@ struct Worker {
     server_storage: PathBuf,
     catalog: Option<Arc<Catalog>>,
     granted: single::Granted,
+    look_hooks: u64,
 }
 
 fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
@@ -156,6 +158,7 @@ fn run(start: Start, jobs: Receiver<Job>, outs: SyncSender<Out>) {
         catalogue_session: false,
         catalogue_riders: false,
         looks: None,
+        look_hooks: 0,
         net_out: Vec::new(),
         dropped: 0,
         session: BTreeMap::new(),
@@ -549,6 +552,10 @@ impl Worker {
 
     fn out(&mut self, frame: bool, report: FrameReport, local: Option<LocalOut>) -> Out {
         self.drain_net();
+        let look_hooks = self.host.look_hooks(self.look_hooks, super::level2::look::WARMED_HOOKS).map(|(n, hooks)| {
+            self.look_hooks = n;
+            hooks
+        });
         Out {
             frame,
             report,
@@ -559,6 +566,7 @@ impl Worker {
             session: self.seen_session(),
             local,
             api: self.host.highest_api(),
+            look_hooks,
         }
     }
 

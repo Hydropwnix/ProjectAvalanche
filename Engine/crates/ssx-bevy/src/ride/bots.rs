@@ -65,6 +65,7 @@ pub struct PendingBots {
     floats: Vec<String>,
     riders: RiderLooks,
     vault_track: Option<String>,
+    keys: Option<std::sync::Arc<Vec<crate::render::objects::keys::KeyedPart>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -407,12 +408,14 @@ impl PendingBots {
 pub struct RacersDrawSet;
 
 mod draw;
+mod keys;
 pub mod live;
 
 use draw::{FrameFacts, RacerDraw};
 
 pub fn register(app: &mut App) {
     app.add_systems(crate::shell::level::LevelStartup, spawn.run_if(resource_exists::<PendingBots>))
+        .add_systems(crate::shell::level::LevelStartup, warm_keys.run_if(resource_exists::<PendingBots>))
         .add_systems(
             PostUpdate,
             (live::spawn_live.run_if(resource_exists::<Bots>).run_if(resource_exists::<GameLightAssets>), update)
@@ -479,7 +482,11 @@ pub fn load_level(
     let slots = drop_key
         .and_then(|k| ssx_physics::spawn::load_drop_starts(root, track).ok()?.into_iter().find(|d| d.drop_key == k))
         .context("the drop's start locator");
-    loaded_racers(root, Some(track), slots, race, riders)
+    let mut loaded = loaded_racers(root, Some(track), slots, race, riders)?;
+    if ride.live.is_some() {
+        loaded.keys = Some(keys::racer_keys(root, Some(track), &loaded.riders));
+    }
+    Some(loaded)
 }
 
 pub fn load_map_level(
@@ -572,7 +579,7 @@ fn load(
     };
     let bots = kept_visuals(built, what);
     let board = crate::rider::visual::load_board(root, track).ok().map(crate::rider::visual::LoadedBoard::into_part);
-    Ok(PendingBots { bots, board, floats, riders, vault_track: track.map(str::to_string) })
+    Ok(PendingBots { bots, board, floats, riders, vault_track: track.map(str::to_string), keys: None })
 }
 
 // PORT(choice): a racer whose model does not load (a package's rival on a map, a mod's character) is not drawn and the
@@ -607,7 +614,8 @@ pub fn load_live_only(big_root: &Path, vault_track: Option<&str>, riders: Option
     };
     info!("live racers: none loaded yet, their models from {}", vault_track.unwrap_or("ge_attribdb"));
     let riders = riders.cloned().unwrap_or_default();
-    Some(PendingBots { bots: Vec::new(), board, floats, riders, vault_track: vault_track.map(str::to_string) })
+    let keys = Some(keys::racer_keys(big_root, vault_track, &riders));
+    Some(PendingBots { bots: Vec::new(), board, floats, riders, vault_track: vault_track.map(str::to_string), keys })
 }
 
 #[derive(Clone, Copy)]
@@ -1082,6 +1090,20 @@ fn spawn(mut pending: ResMut<PendingBots>, mut spawner: RacerSpawner, paused: Op
         live: live::LiveVisuals::with_riders(riders),
         vault_track,
     });
+}
+
+// PORT(choice): a network session's level draws, at its start, one warm-up draw for each pipeline key of the 12 disc
+// riders' game objects (LOD parts, boards) and of the looks the riders' decision gives the disc riders and the
+// server's riders; the console's racers were loaded with the level.
+fn warm_keys(
+    mut commands: Commands,
+    mut pending: ResMut<PendingBots>,
+    mut assets: crate::render::objects::keys::KeyAssets,
+) {
+    let Some(parts) = pending.keys.take() else { return };
+    let mut seen = std::collections::HashSet::new();
+    let drawn = crate::render::objects::keys::spawn(&mut commands, &mut assets, &parts, &mut seen);
+    info!("racer keys: {} parts, {} distinct pipeline keys, {} warm-up draws", parts.len(), seen.len(), drawn.draws);
 }
 
 fn update(

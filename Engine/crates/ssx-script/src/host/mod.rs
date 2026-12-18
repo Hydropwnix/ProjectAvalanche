@@ -88,6 +88,13 @@ pub struct ScriptHost {
     one_caller: PhantomData<Cell<()>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredHook {
+    pub package: String,
+    pub file: String,
+    pub text: Arc<str>,
+}
+
 impl ScriptHost {
     pub fn new(config: HostConfig) -> Result<Self, String> {
         let b = config.limits.budgets;
@@ -342,6 +349,20 @@ impl ScriptHost {
 
     pub fn highest_api(&self) -> u32 {
         self.shared.lock().packages.values().map(|p| p.api).max().unwrap_or(0)
+    }
+
+    pub fn look_hooks(&self, since: u64, max: usize) -> Option<(u64, Vec<DeclaredHook>)> {
+        let w = self.shared.lock();
+        let look = &w.game.look;
+        if look.shaders_changed == since {
+            return None;
+        }
+        let read = look.shaders.iter().flat_map(|(package, files)| {
+            files.iter().filter_map(move |(file, text)| {
+                Some(DeclaredHook { package: package.clone(), file: file.clone(), text: text.clone().ok()? })
+            })
+        });
+        Some((look.shaders_changed, read.take(max).collect()))
     }
 
     fn settle(&self) {

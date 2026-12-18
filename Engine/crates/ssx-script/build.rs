@@ -3,5 +3,6 @@ fn main() {
         bin: "ssx-script-check",
         file: "ssx-script-check.exe",
         description: "Project Avalanche script check",
+        icon: None,
     }]);
 }

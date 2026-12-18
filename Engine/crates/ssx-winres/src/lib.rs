@@ -12,10 +12,14 @@ pub struct Program<'a> {
     pub bin: &'a str,
     pub file: &'a str,
     pub description: &'a str,
+    pub icon: Option<&'a str>,
 }
 
 pub fn version_data(programs: &[Program]) {
     say("cargo::rerun-if-changed=build.rs");
+    for icon in programs.iter().filter_map(|p| p.icon) {
+        say(&format!("cargo::rerun-if-changed={icon}"));
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -71,6 +75,9 @@ fn resource(program: &Program, version: &Version) -> WindowsResource {
     for (name, value) in texts(program, version) {
         r.set(name, &value);
     }
+    if let Some(icon) = program.icon {
+        r.set_icon(icon);
+    }
     r
 }
 
@@ -115,7 +122,8 @@ mod tests {
 
     #[test]
     fn the_texts_name_the_project() {
-        let program = Program { bin: "avalanche-game", file: "avalanche-game.exe", description: "Project Avalanche" };
+        let program =
+            Program { bin: "avalanche-game", file: "avalanche-game.exe", description: "Project Avalanche", icon: None };
         let texts = texts(&program, &Version::of("0.5.0", Some(1)));
         let of = |name: &str| texts.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_str()).unwrap_or_default();
         assert_eq!((of("ProductName"), of("CompanyName")), ("Project Avalanche", "Project Avalanche"));

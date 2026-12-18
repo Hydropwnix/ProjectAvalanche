@@ -3,5 +3,6 @@ fn main() {
         bin: "ssx-assets",
         file: "ssx-assets.exe",
         description: "Project Avalanche asset and mod tools",
+        icon: None,
     }]);
 }

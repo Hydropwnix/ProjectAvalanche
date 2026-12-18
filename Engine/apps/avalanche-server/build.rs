@@ -3,5 +3,6 @@ fn main() {
         bin: "avalanche-server",
         file: "avalanche-server.exe",
         description: "Project Avalanche dedicated server",
+        icon: None,
     }]);
 }

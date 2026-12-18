@@ -32,9 +32,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The CI's **fast check** runs these on Linux (with `cargo nextest`) and the movie decoder's sandbox, on pull
-requests and merge-queue runs. The full Windows + Linux build, the dedicated server and the downloads run **only**
-on a deliberate snapshot (a release-branch export) or a manual dispatch — never on a pull request or a merge.
+The CI's **fast check** runs these on Linux (with `cargo nextest`) and the movie decoder's sandbox, on every pull
+request; its result is the required check `CI`. The full Windows + Linux build, the dedicated server and the downloads
+run **only** on a deliberate snapshot or a manual dispatch — never on a pull request or a merge.
 Draft pull requests run no CI until they are marked ready for review.
 
 ## Code conventions
@@ -70,8 +70,7 @@ Draft pull requests run no CI until they are marked ready for review.
 - One topic per pull request; link the issue or name the marker it settles.
 - Describe what you changed, how you verified it (the checks, and what you saw in the game) and what is left open.
 - Keep the title a short sentence: it becomes the commit's subject.
-- Pull requests to `main` go through the merge queue, which runs the fast check (`fmt`, `clippy`, the tests) once
-  more on top of the current `main`.
+- A pull request is merged once the check `CI` is green and a maintainer approved it.
 
 **Review.** Maintainers check the **whole** diff — every hunk and test — against the original executable and disc. A
 pull request that adds a new unresolved `TODO(guess)`, an invented behaviour, or code that does not build on the

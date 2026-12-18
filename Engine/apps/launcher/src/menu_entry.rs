@@ -12,11 +12,12 @@ const ICON: &str = "project-avalanche";
 // PORT(choice): 64 KiB, the port's reader of the menu entry it finds in its place (the Desktop Entry Specification
 // states no limit); the console had no menu entry.
 const MAX_ENTRY: u64 = 64 * 1024;
-// PORT(choice): the logo at the sizes of the hicolor theme's folders for programs, 16 to 512 pixels (48 is the one the
-// Icon Theme Specification requires), scaled at the install from the project's 1024-pixel logo. A PC's menu; the
-// console's dashboard had a tile of its own.
+// PORT(choice): the launcher's icon at the sizes of the hicolor theme's folders for programs, 16 to 512 pixels (48 is
+// the one the Icon Theme Specification requires), scaled at the install from its 1024-pixel image
+// (`launcher_icon_1024.png`, the maintainer's art of 2026-12-10; the same icon as the Windows program's
+// `launcher_icon.ico`). A PC's menu; the console's dashboard had a tile of its own.
 pub const SIZES: [usize; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
-const LOGO: &[u8] = include_bytes!("../../../assets/branding/project-avalanche-logo-1024.png");
+const LOGO: &[u8] = include_bytes!("../../../assets/branding/launcher_icon_1024.png");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places {

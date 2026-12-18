@@ -22,9 +22,13 @@ pub fn spawn_skinned(
     inverse_bindposes: Handle<SkinnedMeshInverseBindposes>,
     joints: usize,
 ) -> Entity {
-    let e = commands.spawn((components, draw())).id();
-    commands.entity(e).insert(SkinnedMesh { inverse_bindposes, joints: vec![e; joints] });
+    let e = commands.spawn(components).id();
+    skin(commands, e, inverse_bindposes, joints);
     e
+}
+
+pub fn skin(commands: &mut Commands, e: Entity, inverse_bindposes: Handle<SkinnedMeshInverseBindposes>, joints: usize) {
+    commands.entity(e).insert((draw(), SkinnedMesh { inverse_bindposes, joints: vec![e; joints] }));
 }
 
 pub fn ui_draw() -> (Node, BackgroundColor, WarmUp) {
