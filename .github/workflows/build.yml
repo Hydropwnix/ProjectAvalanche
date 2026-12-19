@@ -282,7 +282,11 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          resolved() { cargo tree "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u; }
+          # (`--color never`: the workflow's CARGO_TERM_COLOR=always would colour the tree's `(*)` marker, which the sed
+          # then would not strip, and a package seen twice would read as a second build)
+          resolved() {
+            cargo tree --color never "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u
+          }
           resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install > ../programs-alone.txt
           resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install \
             -p ssx-assets -p ssx-script -p ssx-physics > ../programs-with-tools.txt
@@ -827,7 +831,11 @@ jobs:
       # as in the Windows job: the programs' packages and features the same with the mod tools as without them
       - name: The mod tools change nothing of the programs' build
         run: |
-          resolved() { cargo tree "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u; }
+          # (`--color never`: the workflow's CARGO_TERM_COLOR=always would colour the tree's `(*)` marker, which the sed
+          # then would not strip, and a package seen twice would read as a second build)
+          resolved() {
+            cargo tree --color never "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u
+          }
           resolved -p avalanche-game -p avalanche-launcher -p ssx-movie > ../programs-alone.txt
           resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-assets -p ssx-script -p ssx-physics \
             > ../programs-with-tools.txt
