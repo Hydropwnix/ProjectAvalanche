@@ -13,6 +13,7 @@ mod collision;
 mod entry;
 mod follow;
 mod meta;
+mod nis;
 mod noise;
 pub mod replay;
 mod spectate;
@@ -23,6 +24,7 @@ use follow::step;
 pub use follow::{follow, toggle};
 pub(crate) use follow::{fov_near, set_projection};
 use meta::TutorialMetaFilters;
+use nis::{ActorState, NisStart};
 use noise::CarvingNoise;
 pub use noise::{CameraNoise, load_noise};
 pub use spectate::SpectateTarget;
@@ -41,8 +43,13 @@ pub fn load_presets(big_root: &std::path::Path) -> anyhow::Result<CameraPresets>
     Ok(presets)
 }
 
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CameraQol(pub ssx_assets::port_options::Qol);
+
 pub fn register(app: &mut App) {
-    app.init_resource::<ChaseCamera>().add_systems(FixedPostUpdate, step.run_if(resource_exists::<crate::ride::Ride>));
+    app.init_resource::<ChaseCamera>()
+        .init_resource::<CameraQol>()
+        .add_systems(FixedPostUpdate, step.run_if(resource_exists::<crate::ride::Ride>));
     crate::shell::level::scoped::<SpectateTarget>(app);
     crate::shell::level::scoped::<CameraNoise>(app);
 }
@@ -93,6 +100,23 @@ struct MetaState {
     snap: bool,
     cycle_index: i32,
     trigger_blend_reset: bool,
+}
+
+impl MetaState {
+    fn typed(ty: i32) -> Self {
+        Self { camera_type: ty, gs_camera_type: ty, camera_type_last: ty, fallback_type: ty, ..Self::default() }
+    }
+
+    fn types(of: &Self) -> Self {
+        Self {
+            camera_type: of.camera_type,
+            gs_camera_type: of.camera_type,
+            camera_type_last: of.camera_type_last,
+            fallback_type: of.fallback_type,
+            cycle_index: of.cycle_index,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for MetaState {
@@ -288,6 +312,7 @@ struct CamSnapshot {
     eye: (Quat, Vec3),
     start: StartState,
     near: f32,
+    picks: u32,
 }
 
 impl CamSnapshot {
@@ -334,6 +359,7 @@ impl<'a> StepContext<'a> {
 }
 
 pub struct Chase {
+    run: u32,
     shared: Shared,
     meta: MetaState,
     graph: NodeGraph,
@@ -361,6 +387,8 @@ pub struct Chase {
     entry: Option<entry::EntryBlend>,
     exited: bool,
     spectating: Option<u16>,
+    picked: Option<i32>,
+    picks: (u32, i32),
     logs: Logs,
 }
 
@@ -368,6 +396,10 @@ pub struct Chase {
 pub struct ChaseCamera(Option<Chase>);
 
 impl ChaseCamera {
+    pub fn forward(&self) -> Option<Vec3> {
+        self.0.as_ref().map(|c| c.curr.rotation * Vec3::X)
+    }
+
     pub fn reverse_camera(&self) -> Option<Quat> {
         let c = self.0.as_ref()?;
         (c.graph.node == CamNode::Reverse && !c.nis).then_some(c.shared.camera_orientation)
@@ -379,7 +411,7 @@ impl ChaseCamera {
     }
 }
 
-fn inputs(ride: &Ride, rig: Option<&mut RiderRig>) -> Inputs {
+fn inputs(ride: &Ride, rig: Option<&mut RiderRig>, qol: ssx_assets::port_options::Qol) -> Inputs {
     let (s, actor) = (&ride.state, &ride.session.camera);
     let (pose, _) = ride.step();
     let target_pos = pose.traj;
@@ -419,26 +451,36 @@ fn inputs(ride: &Ride, rig: Option<&mut RiderRig>) -> Inputs {
             goofy: s.goofy,
             target_rotation: target_rot,
         },
-        presets: camera_presets(ride),
+        presets: camera_presets(ride, qol),
+        qol,
     }
 }
 
-fn camera_presets(ride: &Ride) -> CameraPresets {
+fn camera_presets(ride: &Ride, qol: ssx_assets::port_options::Qol) -> CameraPresets {
     let p = &ride.camera_presets;
-    CameraPresets { avalanche_intensity_preset: ride.session.camera.avalanche_intensity(p), ..*p }
+    let p = CameraPresets { avalanche_intensity_preset: ride.session.camera.avalanche_intensity(p), ..*p };
+    if qol.smooth_close_camera { close_follow(p) } else { p }
+}
+
+// PORT(choice): with the Camera Settings' switch `smooth_close_camera` on (PR #161) the 15P camera's hinge stands 8 m
+// behind the pivot (FLT_Camera15PHingeDistancePreset) and 11 m in the air (…AirPreset) where the ride's presets are the
+// disc's 4 m and 8 m, about as far back for its distance as the default camera; a package's other value is kept. The
+// console's camera reads the presets as anim_all.cba has them.
+fn close_follow(mut p: CameraPresets) -> CameraPresets {
+    let d = CameraPresets::DISC;
+    for (value, disc, ours) in [(&mut p.p15_hinge, d.p15_hinge, 8.0), (&mut p.p15_hinge_air, d.p15_hinge_air, 11.0)] {
+        if *value == disc {
+            *value = ours;
+        }
+    }
+    p
 }
 
 const WARP_HINGE_OFFSET: Vec3 = Vec3::new(0.0, 2000.0, -100.0);
 
 impl Chase {
     fn take_camera_type(&mut self, camera: &ssx_physics::session::camera::CameraActor) {
-        if camera.camera_type_writes != self.camera_type_writes {
-            self.camera_type_writes = camera.camera_type_writes;
-            if let Some(ty) = camera.camera_type {
-                info!("chase camera: the objectives' INT_CameraType {ty}");
-                self.meta.camera_type = ty;
-            }
-        }
+        take_camera_type(&mut self.meta, &mut self.camera_type_writes, camera);
     }
 
     fn restore_fallback(&mut self, saved: i32) {
@@ -453,6 +495,7 @@ impl Chase {
             Snapshot { position: Vec3::ZERO, rotation: Quat::IDENTITY, fov_deg: GAME_REST_HFOV_DEG, near: GAME_NEAR };
         let graph = NodeGraph::entered(node, shared.carving_weight);
         Self {
+            run: 0,
             shared,
             meta,
             graph,
@@ -488,22 +531,26 @@ impl Chase {
             entry: None,
             exited: false,
             spectating: None,
+            picked: None,
+            picks: (0, 0),
             logs: Logs::from_env(),
         }
     }
 
-    fn new(ride: &Ride, i: &Inputs, view: Snapshot, clip: Option<&CameraNoise>) -> Self {
+    fn new(ride: &Ride, i: &Inputs, view: Snapshot, clip: Option<&CameraNoise>, kept: Option<&ActorState>) -> Self {
         let dt = if ride.steps == 0 { 0.0 } else { ride.step().1 };
-        let mut c =
-            Self::without_nis(StepContext::of(ride), ride.state.level_start, initial_type(ride), i, view, dt, clip);
-        c.camera_type_writes = ride.session.camera.camera_type_writes;
+        let mut types = kept.map_or_else(|| MetaState::typed(initial_type(ride)), |k| k.meta);
+        let mut writes = kept.map_or(ride.session.camera.camera_type_writes, |k| k.camera_type_writes);
+        take_camera_type(&mut types, &mut writes, &ride.session.camera);
+        let mut c = Self::without_nis(StepContext::of(ride), ride.state.level_start, &types, i, view, dt, clip);
+        (c.run, c.camera_type_writes) = (ride.run(), writes);
         c
     }
 
     fn without_nis(
         ctx: StepContext,
         level_start: Vec3,
-        ty: i32,
+        types: &MetaState,
         i: &Inputs,
         view: Snapshot,
         dt: f32,
@@ -526,13 +573,9 @@ impl Chase {
             type_speed_set: 1.0,
             ticks_in_intro_cam: 1000.0,
             trigger_blend_reset: true,
-            camera_type: ty,
-            gs_camera_type: ty,
-            camera_type_last: ty,
-            fallback_type: ty,
-            ..MetaState::default()
+            ..MetaState::types(types)
         };
-        let node = camera_node(ty).unwrap_or(CamNode::Normal);
+        let node = camera_node(types.camera_type).unwrap_or(CamNode::Normal);
         let shared = Shared::new(hinge, &i.presets);
         let mut c = Self::base(ctx.steps, shared, meta, node, rig, (Quat::IDENTITY, Vec3::ZERO));
         c.curr = c.update(ctx, i, dt, clip);
@@ -541,33 +584,49 @@ impl Chase {
         c
     }
 
-    fn after_nis(ride: &Ride, i: &Inputs, nis: NisRig, last: Snapshot, clip: Option<&CameraNoise>) -> Self {
+    fn after_nis(
+        ctx: StepContext,
+        i: &Inputs,
+        (before, nis): (&Chase, NisRig),
+        rider: Vec3,
+        dt: f32,
+        clip: Option<&CameraNoise>,
+    ) -> Self {
         let (q, p) = nis.trajectory;
         info!(
             "chase camera: the gameplay camera after the NIS at step {}: the rig's Trajectory {p:.2}, CameraEye local \
-             {:.2} / {:.3}, FOV {:.1}",
-            ride.steps, nis.eye.1, nis.eye.0, nis.fov_deg
+             {:.2} / {:.3}, FOV {:.1}; INT_CameraType {}, its fallback {}, {} ticks in the intro camera",
+            ctx.steps,
+            nis.eye.1,
+            nis.eye.0,
+            nis.fov_deg,
+            before.meta.camera_type,
+            before.meta.fallback_type,
+            before.meta.ticks_in_intro_cam
         );
         let rig = Channels { position: p, rotation: q, interest: p, fov_deg: nis.fov_deg };
-        let mut shared = Shared::new(nis.start_position + nis.nis_orientation * WARP_HINGE_OFFSET, &i.presets);
+        let mut shared = before.shared;
+        shared.hinge_reset = nis.start_position + nis.nis_orientation * WARP_HINGE_OFFSET;
         (shared.camera_pos, shared.camera_orientation) = (p, q);
-        let ty = initial_type(ride);
-        let meta = MetaState {
-            camera_type: ty,
-            gs_camera_type: ty,
-            camera_type_last: ty,
-            fallback_type: ty,
-            ..MetaState::default()
-        };
-        let mut c = Self::base(ride.steps, shared, meta, CamNode::Start, rig, nis.eye);
-        c.camera_type_writes = ride.session.camera.camera_type_writes;
+        let mut c = Self::base(ctx.steps, shared, before.meta, CamNode::Start, rig, nis.eye);
+        (c.run, c.camera_type_writes) = (before.run, before.camera_type_writes);
+        c.ticks_since_collision = before.ticks_since_collision;
         (c.previous, c.camera_pos) = (Some(p), Some(p));
-        c.target = Some(ride.previous_step().traj);
+        c.target = Some(rider);
         (c.start.in_nis, c.start.nis_active) = (true, true);
-        let dt = if ride.steps == 0 { 0.0 } else { ride.step().1 };
-        c.curr = c.update(StepContext::of(ride), i, dt, clip);
-        c.prev = last;
+        c.curr = c.update(ctx, i, dt, clip);
+        c.prev = before.curr;
         c
+    }
+}
+
+fn take_camera_type(meta: &mut MetaState, writes: &mut u64, camera: &ssx_physics::session::camera::CameraActor) {
+    if camera.camera_type_writes != *writes {
+        *writes = camera.camera_type_writes;
+        if let Some(ty) = camera.camera_type {
+            info!("chase camera: the objectives' INT_CameraType {ty}");
+            meta.camera_type = ty;
+        }
     }
 }
 
@@ -629,6 +688,18 @@ fn render_blend(a: &Snapshot, b: &Snapshot, t: f32) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_smooth_close_camera_hinge_keeps_a_packages_value() {
+        let d = CameraPresets::DISC;
+        let p = close_follow(d);
+        assert_eq!((p.p15_hinge, p.p15_hinge_air), (8.0, 11.0));
+        assert_eq!(CameraPresets { p15_hinge: d.p15_hinge, p15_hinge_air: d.p15_hinge_air, ..p }, d, "only those two");
+        let package = CameraPresets { p15_hinge: 5.5, ..d };
+        assert_eq!((close_follow(package).p15_hinge, close_follow(package).p15_hinge_air), (5.5, 11.0));
+        let package = CameraPresets { p15_hinge_air: 20.0, ..d };
+        assert_eq!((close_follow(package).p15_hinge, close_follow(package).p15_hinge_air), (8.0, 20.0));
+    }
 
     #[test]
     fn a_view_across_a_warp_takes_b_only_above_a_half() {

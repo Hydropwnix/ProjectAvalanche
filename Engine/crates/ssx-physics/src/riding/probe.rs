@@ -166,7 +166,7 @@ impl World {
     fn contact(&self, i: &ProbeInputs, h: &Hit, ridable_pass: bool) -> GroundContact {
         let n = h.normal;
         let c = &self.collision;
-        let cluster = &c.clusters[h.cluster as usize];
+        let cluster = c.cluster(h.cluster);
         GroundContact {
             point: h.point,
             normal: n,
@@ -175,10 +175,10 @@ impl World {
             height: (i.joint - h.point).dot(n),
             distance: (i.traj - h.point).dot(n),
             weights: c.surface_weights(h.cluster, h.tri, h.bary, n.y),
-            surface_id: cluster.surface_id,
-            class: cluster.class,
+            surface_id: cluster.map_or(0, |k| k.surface_id),
+            class: cluster.map_or(0, |k| k.class),
             ridable_pass,
-            entity: c.cluster_entity[h.cluster as usize],
+            entity: c.cluster_entity_of(h.cluster),
         }
     }
 }

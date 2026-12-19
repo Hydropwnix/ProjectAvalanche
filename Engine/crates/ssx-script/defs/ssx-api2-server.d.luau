@@ -29,7 +29,7 @@ export type Profile = { credits: number, riders: { RiderProfile }, items: { stri
 export type MusicOptions = { from: number?, fade: number? }
 export type MusicState = { id: string, position: number, length: number, playing: boolean, volume: number, held: boolean }
 export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean?, clipX: number?, clipW: number? }
-export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other", sticks: PadSticks?, triggers: PadTriggers? }
+export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other", icons: "xbox" | "playstation", sticks: PadSticks?, triggers: PadTriggers? }
 export type PadSticks = { left: StickAxes, right: StickAxes }
 export type StickAxes = { x: number, y: number }
 export type PadTriggers = { left: number, right: number }
@@ -79,7 +79,7 @@ export type OnResourcePreStartHandler = (resource: string) -> ()
 export type OnResourceStateChangeHandler = (resource: string, old: "loaded" | "starting" | "running" | "stopping" | "stopped", new: "loaded" | "starting" | "running" | "stopping" | "stopped") -> ()
 export type OnPlayerResourceStartHandler = (resource: string) -> ()
 export type OnShutdownHandler = (roundEndSecs: number) -> ()
-export type OnWorldOrderHandler = (call: "spawnRider" | "respawnRider" | "freezeRider" | "setRiderCharacter" | "startCountdown" | "createInstance" | "setPlayerInstance" | "setLighting" | "setSky" | "setWeather" | "setPostFx", player: Element?, instance: Element?, done: boolean, reason: string?) -> ()
+export type OnWorldOrderHandler = (call: "spawnRider" | "respawnRider" | "freezeRider" | "setRiderCharacter" | "startCountdown" | "createInstance" | "setPlayerInstance" | "setLighting" | "setSky" | "setWeather" | "setPostFx" | "createProp" | "moveProp" | "removeProp", player: Element?, instance: Element?, done: boolean, reason: string?, prop: Element?) -> ()
 
 declare root: Element
 declare resourceRoot: Element

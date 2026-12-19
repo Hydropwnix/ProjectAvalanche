@@ -39,5 +39,6 @@ pub fn spectate_inputs_at(position: Vec3, velocity: Vec3, in_air: bool, back_pre
             &crate::camera::graph::CameraPresets::DISC,
         ),
         presets: crate::camera::graph::CameraPresets::DISC,
+        qol: Default::default(),
     }
 }

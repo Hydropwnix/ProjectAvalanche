@@ -315,7 +315,7 @@ fn a_declared_power_is_the_only_way_to_its_functions() {
     assert_eq!(world_calls(Side::Client, 2, &world), 0, "the client's side has none");
 }
 
-const WORLD_CALLS: [&str; 11] = [
+const WORLD_CALLS: [&str; 14] = [
     "spawnRider",
     "respawnRider",
     "freezeRider",
@@ -327,6 +327,9 @@ const WORLD_CALLS: [&str; 11] = [
     "setSky",
     "setWeather",
     "setPostFx",
+    "createProp",
+    "moveProp",
+    "removeProp",
 ];
 
 #[test]

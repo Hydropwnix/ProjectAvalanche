@@ -117,6 +117,7 @@ impl UserImages {
     pub(super) fn run(&mut self, readers: &[String], now: Duration) {
         let may = |p: &str| readers.iter().any(|r| r == p);
         let asked = self.asked.lock().map(|mut a| std::mem::take(&mut *a)).unwrap_or_default();
+        let mut new = Vec::new();
         for key in asked {
             if !may(&key.0) {
                 continue;
@@ -127,11 +128,16 @@ impl UserImages {
                 f.asked = now;
             } else if let Some(at) = self.loading.get_mut(&key) {
                 *at = now;
-            } else if self.loading.len() < MAX_LOADING {
-                self.start(key, now);
+            } else {
+                new.push(key);
             }
         }
         let mut gone = self.receive(now, &may);
+        for key in new {
+            if self.loading.len() < MAX_LOADING {
+                self.start(key, now);
+            }
+        }
         let before = self.held.len();
         self.held.retain(|(p, _, _), h| may(p) && now.saturating_sub(h.asked) < IDLE);
         self.failed.retain(|(p, _, _), f| may(p) && now.saturating_sub(f.asked) < IDLE);

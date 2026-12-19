@@ -207,7 +207,9 @@ pub fn load_from(big_root: &Path, source: &ObjectsSource) -> Result<LoadedObject
     stats.load_secs = start.elapsed().as_secs_f32();
     let source = (big_root.to_path_buf(), source.clone());
     let images = crate::render::uploads::PartImages::Built(images);
-    Ok(LoadedObjects { stats, meshes, images, materials, parts, lods, placements, names, source })
+    let level = !matches!(source.1, ObjectsSource::Placed { .. });
+    let placeable = (level && super::keys::placeable_wanted()).then(|| super::keys::placeable(big_root));
+    Ok(LoadedObjects { stats, meshes, images, materials, parts, lods, placements, names, source, placeable })
 }
 
 pub(super) fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
@@ -240,6 +242,14 @@ pub(super) fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + 
 }
 
 pub(super) fn to_bevy_mesh(mesh: ObjectMesh, label: &str) -> Mesh {
+    let out = bevy_mesh(mesh);
+    if !out.contains_attribute(Mesh::ATTRIBUTE_TANGENT) && out.contains_attribute(Mesh::ATTRIBUTE_UV_0) {
+        warn!("{label}: no g0; drawn without its normal map");
+    }
+    out
+}
+
+pub(super) fn bevy_mesh(mesh: ObjectMesh) -> Mesh {
     let mut out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, mesh.positions)
         .with_inserted_indices(Indices::U32(mesh.indices));
@@ -257,18 +267,14 @@ pub(super) fn to_bevy_mesh(mesh: ObjectMesh, label: &str) -> Mesh {
     if let Some(uv0) = mesh.uv0 {
         out.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv0);
     }
-    match mesh.tangents {
-        Some(tangents) => {
-            let signs = mesh.tangent_signs.unwrap_or_default();
-            let tangents: Vec<[f32; 4]> = tangents
-                .into_iter()
-                .enumerate()
-                .map(|(i, [x, y, z])| [x, y, z, signs.get(i).copied().unwrap_or(1.0)])
-                .collect();
-            out.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
-        }
-        None if out.contains_attribute(Mesh::ATTRIBUTE_UV_0) => warn!("{label}: no g0; drawn without its normal map"),
-        None => {}
+    if let Some(tangents) = mesh.tangents {
+        let signs = mesh.tangent_signs.unwrap_or_default();
+        let tangents: Vec<[f32; 4]> = tangents
+            .into_iter()
+            .enumerate()
+            .map(|(i, [x, y, z])| [x, y, z, signs.get(i).copied().unwrap_or(1.0)])
+            .collect();
+        out.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
     }
     out
 }

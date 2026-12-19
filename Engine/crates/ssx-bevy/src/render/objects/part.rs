@@ -15,9 +15,7 @@ use super::specs::{MaterialInput, MaterialSpec, prepare_materials};
 use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
-use crate::rider::material::{
-    CharacterExtension, CharacterLightUniform, CharacterMaterial, CharacterParams, CharacterShading,
-};
+use crate::rider::material::{CharacterMaterial, CharacterShading};
 
 pub struct LoadedPart {
     mesh: Mesh,
@@ -115,36 +113,7 @@ impl LoadedPart {
         characters: &mut Assets<CharacterMaterial>,
     ) -> (Handle<Mesh>, Handle<CharacterMaterial>) {
         let handles = self.images.into_handles(images);
-        let spec = &self.material;
-        let image_or =
-            |i: Option<usize>, fallback: &Handle<Image>| i.map_or_else(|| fallback.clone(), |i| handles[i].clone());
-        let drawn = spec.hook.and_then(|h| crate::render::hooks::runtime::drawn(h, &spec.hook_key));
-        let params = spec.character.unwrap_or_else(|| {
-            let p = spec.params.shading;
-            CharacterParams::new(CharacterShading::Body, p.y, p.z, Vec3::ZERO)
-        });
-        let material = CharacterMaterial {
-            base: spec.standard_material(&handles),
-            extension: CharacterExtension {
-                light: light.uniform,
-                rider: CharacterLightUniform::default(),
-                params,
-                normal: image_or(spec.normal, &light.flat_normal),
-                specular: image_or(spec.specular, &light.white),
-                ambient: image_or(spec.ambient, &light.white),
-                level_light: crate::render::lighting::game::LEVEL_LIGHT,
-                shadow_alpha: spec.shadow_alpha,
-                local_lights: crate::render::lighting::local::LOCAL_LIGHT_BUFFER,
-                local_light_textures: crate::render::lighting::local::LOCAL_LIGHT_TEXTURES,
-                frame: crate::rider::material::RIDER_FRAME,
-                shadow_pass: spec.shadow_pass,
-                look: crate::rider::material::CharacterLook::default(),
-                part_mask: crate::rider::material::NO_PART_MASK,
-                hook: drawn,
-                hook_wanted: spec.hook.map(|h| (h, spec.hook_key.clone())),
-                hook_epoch: drawn.map_or(0, crate::render::hooks::runtime::epoch),
-            },
-        };
+        let material = self.material.character_material(&handles, light);
         (meshes.add(self.mesh), characters.add(material))
     }
 }

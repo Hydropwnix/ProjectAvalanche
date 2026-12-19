@@ -3,8 +3,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use ssx_content::version::Version;
+use ssx_files::newer::Syntax;
 
-pub const FILE: &str = "mods-origins.toml";
+pub const FILE: &str = ssx_assets::content::mods::ORIGINS_FILE;
 pub const FORMAT: u32 = 1;
 pub const MAX_BYTES: u64 = 256 << 10;
 pub const MAX_RECORDS: usize = 1_000;
@@ -53,6 +54,7 @@ impl Records {
             return Err(format!("{FILE}: over {MAX_BYTES} bytes"));
         }
         let text = std::str::from_utf8(bytes).map_err(|_| format!("{FILE}: not UTF-8"))?;
+        Syntax::Toml.check(bytes, i64::from(FORMAT)).map_err(|newer| format!("{FILE}: {newer}"))?;
         let parsed: OriginsFile =
             toml::from_str(text).map_err(|e| format!("{FILE}: {}", ssx_core::text::message(e.message())))?;
         if parsed.format != FORMAT {
@@ -103,8 +105,10 @@ impl Records {
     }
 
     pub fn write(&self, app_dir: &Path) -> Result<(), String> {
+        let path = app_dir.join(FILE);
+        Syntax::Toml.check_file(&path, i64::from(FORMAT)).map_err(|newer| format!("{FILE}: {newer}"))?;
         ssx_files::create_dir_all(app_dir).map_err(|e| format!("{FILE}: {e}"))?;
-        ssx_files::replace(&app_dir.join(FILE), self.to_toml().as_bytes(), &ssx_files::Options::new())
+        ssx_files::replace(&path, self.to_toml().as_bytes(), &ssx_files::Options::new())
             .map_err(|e| format!("{FILE}: {e}"))
     }
 }
@@ -202,5 +206,18 @@ mod tests {
         std::fs::write(dir.join(FILE), b"format = 1\norigins = [{ folder = 1 }]").unwrap();
         assert!(Records::read(&dir).1.is_some_and(|e| e.starts_with(FILE)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newer_versions_file_is_left_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("launcher-origins-newer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = "format = 2\nanother = \"shape\"\n";
+        std::fs::write(dir.join(FILE), text).unwrap();
+        let (records, why) = Records::read(&dir);
+        assert!(records.is_empty() && why.is_some_and(|w| w.contains("newer version")));
+        assert!(Records::default().write(&dir).unwrap_err().contains("newer version"));
+        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), text);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

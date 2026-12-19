@@ -69,6 +69,7 @@ const SECOND: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub(crate) struct LookState {
     pub(crate) shaders: BTreeMap<String, BTreeMap<String, Result<Arc<str>, String>>>,
+    pub(crate) shaders_changed: u64,
     looks: BTreeMap<u32, Arc<SlotLook>>,
     set_at: BTreeMap<String, VecDeque<Duration>>,
     pending: BTreeMap<u64, (ReadOrder, Callback)>,
@@ -88,11 +89,13 @@ fn trim<T>(log: &mut VecDeque<T>, now: Duration, at: impl Fn(&T) -> Duration) {
 
 impl LookState {
     pub(crate) fn started(&mut self, package: &str, shaders: BTreeMap<String, Result<Arc<str>, String>>) {
-        if shaders.is_empty() {
-            self.shaders.remove(package);
+        let changed = if shaders.is_empty() {
+            self.shaders.remove(package).is_some()
         } else {
             self.shaders.insert(package.to_string(), shaders);
-        }
+            true
+        };
+        self.shaders_changed += u64::from(changed);
     }
 
     pub(crate) fn look(&self, slot: u32) -> Option<&Arc<SlotLook>> {
@@ -162,7 +165,9 @@ impl LookState {
 
 pub(crate) fn package_stopped(w: &mut World, name: &str) {
     let l = &mut w.game.look;
-    l.shaders.remove(name);
+    if l.shaders.remove(name).is_some() {
+        l.shaders_changed += 1;
+    }
     l.set_at.remove(name);
     l.read_at.remove(name);
     l.read_bytes.remove(name);

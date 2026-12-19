@@ -167,6 +167,7 @@ impl GameUi {
             sounds: &mut self.sounds,
             nav_events: &mut nav_events,
             gear: self.gear,
+            icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
         };
         if self.hud.bind(cx, &mut env, &binding, clip) {
             self.stats.taken.insert(binding.clone(), "hud".into());
@@ -215,6 +216,7 @@ impl GameUi {
             sounds: &mut self.sounds,
             nav_events: &mut nav_events,
             gear: self.gear,
+            icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
         };
         if construct {
             self.hud.hint = hud::hint::HintPanel::construct(&mut env);

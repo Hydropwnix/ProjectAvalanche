@@ -10,7 +10,7 @@ use ssx_script::host::loopback::Loopback;
 use ssx_script::host::package::PackageScripts;
 use ssx_script::host::server::rights::{Decision, Holder, PRIVILEGED, Rights};
 use ssx_script::host::server::world::{
-    NewInstance, Placement, SceneChange, SceneField, WeatherSet, WorldKind, WorldOrder,
+    NewInstance, Placement, PropChange, PropPlacement, SceneChange, SceneField, WeatherSet, WorldKind, WorldOrder,
 };
 use ssx_script::host::server::{InstanceFrame, PlayerView, ServerEvent, ServerFrame};
 use ssx_script::host::{ClientId, CommandOrigin, HostConfig, ScriptHost, Side};
@@ -105,6 +105,8 @@ fn catalog() -> Arc<Catalog> {
         "ssx:character/elise",
         "ava:gamemode/tag",
         "ava:lighting/own",
+        "ssx:object/box",
+        "ssx:object/rail",
     ] {
         c.ids.insert(id(i), meta.clone());
     }
@@ -136,6 +138,7 @@ fn instance(id: u16, mode: &str, state: &'static str) -> InstanceFrame {
         clock_ms: 0.0,
         standings: Vec::new(),
         scene: Vec::new(),
+        props: Vec::new(),
     }
 }
 
@@ -391,6 +394,7 @@ fn an_orders_outcome_reaches_its_package_alone() {
         instance,
         done: reason.is_none(),
         reason: reason.map(str::to_string),
+        prop: None,
     };
     let long = format!("no ground\u{7} {}", "x".repeat(300));
     t.frame.events = vec![
@@ -436,4 +440,115 @@ fn the_calls_need_world_and_a_stop_withdraws() {
     assert!(orders.world.is_empty(), "its order not yet handed out is dropped");
     assert_eq!(orders.withdrawn, ["gm"]);
     let _ = t.b;
+}
+
+fn package(name: &str, src: &str) -> PackageScripts {
+    let scripts = Scripts { client: vec![], server: vec!["server/*.luau".into()], shared: vec![] };
+    let files = [("server/main.luau".to_string(), src.to_string())];
+    let limits = config(Side::Server).limits;
+    let mut p = PackageScripts::from_memory(
+        name,
+        Side::Server,
+        &scripts,
+        &Files::default(),
+        toml::Table::new(),
+        &files,
+        &limits,
+    )
+    .unwrap();
+    p.grants.world = true;
+    p
+}
+
+const PROPS: &str = "addCommandHandler('make', function()\n\
+                       local i1 = getInstances()[1]\n\
+                       box = createProp(i1, 'ssx:object/box', {x = 1, y = 2, z = 3}, {x = 0, y = 90, z = 0}, 2)\n\
+                       print(box ~= nil)\n\
+                       print(createProp(i1, 'ssx:object/none', {x = 0, y = 0, z = 0}))\n\
+                       rail = createProp(i1, 'ssx:object/rail', {x = 5, y = 0, z = 0})\n\
+                     end)\n\
+                     addCommandHandler('move', function()\n\
+                       print(moveProp(box, {x = 2, y = 2, z = 3}))\n\
+                       print(moveProp(box, {x = 3, y = 2, z = 3}))\n\
+                       print(moveProp(getInstances()[1], {x = 3, y = 2, z = 3}))\n\
+                     end)\n\
+                     addCommandHandler('alive', function() print(isElement(box), isElement(rail)) end)\n\
+                     addCommandHandler('drop', function() print(removeProp(box)) print(isElement(box)) end)\n\
+                     addCommandHandler('flood', function()\n\
+                       local i1, why = getInstances()[1], nil\n\
+                       for k = 1, 20 do local p, w = createProp(i1, 'ssx:object/box', {x = k, y = 0, z = 0}) why = w or why end\n\
+                       print(why)\n\
+                     end)\n\
+                     addEventHandler('onWorldOrder', root, function(call, player, instance, done, reason, prop)\n\
+                       print(call, done, reason, prop == box, prop == rail, prop == nil)\n\
+                     end)";
+
+#[test]
+fn props_are_placed_moved_and_removed_through_their_elements() {
+    let mut t = session(&[]);
+    t.s.server.start(package("gm", PROPS)).unwrap();
+    let run = |t: &mut Session, command: &str| {
+        t.s.server.execute_command(CommandOrigin::Console, command).unwrap();
+        let printed: Vec<String> = out(&t.s.server, "gm").into_iter().filter(|l| !l.contains(": refused: ")).collect();
+        t.frame.now += Duration::from_millis(33);
+        let orders = t.s.server.server_frame(t.frame.clone()).unwrap();
+        t.frame.events.clear();
+        (printed, orders.world)
+    };
+    let (lines, orders) = run(&mut t, "make");
+    assert_eq!(lines[0], "true");
+    assert_eq!(lines[1], "nil\tssx:object/none: the session's content has no such object");
+    let [box_order, rail_order] = &orders[..] else { panic!("{orders:?}") };
+    let WorldKind::Prop { instance: 1, prop: bx, change: PropChange::Create { object, placement } } = &box_order.kind
+    else {
+        panic!("{box_order:?}")
+    };
+    assert_eq!(*object, id("ssx:object/box"));
+    assert_eq!(*placement, PropPlacement::of([1.0, 2.0, 3.0], [0.0, 90.0, 0.0], 2.0));
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let q = placement.rotation;
+    assert!((q[0]).abs() < 1e-6 && (q[1] - h).abs() < 1e-6 && q[2].abs() < 1e-6 && (q[3] - h).abs() < 1e-6, "{q:?}");
+    let WorldKind::Prop { prop: rail, .. } = rail_order.kind else { panic!("{rail_order:?}") };
+    let (lines, orders) = run(&mut t, "move");
+    assert_eq!(lines[0], "true\tnil");
+    assert_eq!(lines[1], "false\tthe prop has a move this tick already");
+    assert!(lines[2].starts_with("false\telement ") && lines[2].ends_with(" is not a prop"), "{lines:?}");
+    let moved = PropPlacement::of([2.0, 2.0, 3.0], [0.0; 3], 1.0);
+    let change = PropChange::Move { placement: moved };
+    assert_eq!(orders, [order("gm", WorldKind::Prop { instance: 1, prop: *bx, change })]);
+    let outcome = |prop, done: bool| ServerEvent::WorldOutcome {
+        package: "gm".into(),
+        call: "createProp",
+        client: None,
+        instance: Some(1),
+        done,
+        reason: (!done).then(|| "too large".to_string()),
+        prop: Some(prop),
+    };
+    t.frame.events = vec![outcome(*bx, true), outcome(rail, false)];
+    t.frame.instances[0].props = vec![*bx];
+    t.frame.now += Duration::from_millis(33);
+    t.s.server.server_frame(t.frame.clone()).unwrap();
+    t.frame.events.clear();
+    let told = ["createProp\ttrue\tnil\ttrue\tfalse\tfalse", "createProp\tfalse\ttoo large\tfalse\ttrue\tfalse"];
+    assert_eq!(out(&t.s.server, "gm"), told);
+    assert_eq!(run(&mut t, "alive").0, ["true\tfalse"]);
+    t.frame.instances[0].props.clear();
+    run(&mut t, "alive");
+    assert_eq!(run(&mut t, "alive").0, ["false\tfalse"]);
+    let (_, orders) = run(&mut t, "make");
+    let WorldKind::Prop { prop: bx, .. } = orders[0].kind else { panic!("{orders:?}") };
+    let (lines, orders) = run(&mut t, "drop");
+    assert_eq!(lines, ["true\tnil", "false"]);
+    assert_eq!(orders, [order("gm", WorldKind::Prop { instance: 1, prop: bx, change: PropChange::Remove })]);
+    t.frame.now += Duration::from_secs(1);
+    t.s.server.server_frame(t.frame.clone()).unwrap();
+    let (lines, orders) = run(&mut t, "flood");
+    assert_eq!(lines, ["the package gave 16 prop orders in the last second (at most 16)"]);
+    assert_eq!(orders.len(), 16);
+    t.s.server.stop("gm", "test");
+    t.frame.now += Duration::from_millis(33);
+    let orders = t.s.server.server_frame(t.frame.clone()).unwrap();
+    assert!(orders.world.is_empty(), "{:?}", orders.world);
+    assert_eq!(orders.withdrawn, ["gm"]);
 }

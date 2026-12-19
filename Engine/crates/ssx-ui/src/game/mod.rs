@@ -2,6 +2,7 @@ pub mod clip;
 pub mod fe;
 pub mod feed;
 pub mod hud;
+pub mod icons;
 pub mod input;
 pub mod kept;
 pub mod leaderboard;
@@ -112,10 +113,12 @@ pub struct GameUi {
     pub port: Option<port::PortFe>,
     fe_clock: f64,
     pub display: display_class::DisplayClass,
+    pub window_ratio: f64,
     relayout_due: bool,
     relayout: Option<relayout::Relayout>,
     views_display: display_class::DisplayClass,
     stops: stops::Stops,
+    icons: icons::IconPatch,
     pub published: plain::Published,
     pub scripted: scripted::ScriptProviders,
 }
@@ -161,10 +164,12 @@ impl GameUi {
             port: None,
             fe_clock: 0.0,
             display: display_class::DisplayClass::WIDESCREEN,
+            window_ratio: 16.0 / 9.0,
             relayout_due: false,
             relayout: None,
             views_display: display_class::DisplayClass::WIDESCREEN,
             stops: stops::Stops::default(),
+            icons: icons::IconPatch::default(),
             published: plain::Published::default(),
             scripted: scripted::ScriptProviders::default(),
         })
@@ -178,6 +183,7 @@ impl GameUi {
         display: display_class::DisplayClass,
     ) -> Result<usize> {
         let boot = lib.load_movie("bootstrapper.gfx")?;
+        self.icons = icons::IconPatch::default();
         vm.load_level(lib, player, boot, 0);
         self.set_display(vm, lib, player, display);
         let mut frames = 0;

@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use ssx_assets::app_folder::backup;
 use ssx_assets::folder;
 use ssx_assets::setup::{self, DiscCheck};
 use ssx_core::output::{Keep, Stream};
@@ -33,9 +34,20 @@ pub const EXIT_CODES: [(i32, &str); 7] = [
 
 pub fn run(game: Option<&Path>) -> i32 {
     let mut out = Progress::new();
-    if let Err(e) = ssx_assets::app_folder::checked() {
-        ssx_core::eprintln!("error: {e}");
-        return exit::APP_FOLDER;
+    let app = match ssx_assets::app_folder::checked() {
+        Ok(app) => app,
+        Err(e) => {
+            ssx_core::eprintln!("error: {e}");
+            return exit::APP_FOLDER;
+        }
+    };
+    match backup::before_start(&app.path) {
+        Ok(backup::Before::Made(made)) => ssx_core::eprintln!("note: {}", crate::backup::made_line(&made)),
+        Ok(_) => {}
+        Err(stopped) => {
+            ssx_core::eprintln!("error: your saves and settings could not be copied to a backup first: {stopped}");
+            return exit::FAILED;
+        }
     }
     let settings = Settings::load();
     for note in &settings.notes {

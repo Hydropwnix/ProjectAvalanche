@@ -12,10 +12,13 @@ mod platform;
 #[cfg(windows)]
 #[path = "sandbox/windows.rs"]
 mod platform;
-#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), windows)))]
+#[cfg(target_os = "macos")]
+#[path = "sandbox/macos.rs"]
+mod platform;
+#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"), windows, target_os = "macos")))]
 mod platform {
     pub fn run(rec: &mut super::Record) {
-        rec.fail("the movie decoder has no sandbox on this system (Linux x86-64 and Windows have one)".into());
+        rec.fail("the movie decoder has no sandbox on this system (Linux x86-64, Windows and macOS have one)".into());
     }
 }
 

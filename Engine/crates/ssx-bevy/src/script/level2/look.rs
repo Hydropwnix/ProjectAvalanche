@@ -55,7 +55,15 @@ pub(in crate::script) struct Looks {
     watch: BTreeMap<(String, u64), String>,
     told: BTreeSet<(String, u64)>,
     clear: bool,
+    declared: Vec<u64>,
 }
+
+// PORT(choice): of the hooks the running packages declare, the first 4 (by package name, then file) are requested when
+// the package starts and their pipelines made at a level's start (`rider::look::warm_looks`); a package may declare
+// 256 shader files, and each hook composes on a worker for about 3.5 s (the family's 416 def sets) while the level's
+// start waits for it, so the others compose, and their pipelines are made, when a look first names them. The console
+// had no looks.
+pub(in crate::script) const WARMED_HOOKS: usize = 4;
 
 impl Looks {
     pub(in crate::script) fn take(&mut self, o: &mut LookOrders, content: &Arc<GameContent>) {
@@ -98,6 +106,16 @@ impl Looks {
             }
         }
         self.wanted = Some(w);
+    }
+
+    pub(in crate::script) fn declare(&mut self, hooks: Vec<ssx_script::host::DeclaredHook>) {
+        self.declared.clear();
+        for hook in hooks.into_iter().take(WARMED_HOOKS) {
+            let hash = runtime::request(HookRequest::character(&hook.file, hook.text));
+            if !self.declared.contains(&hash) {
+                self.declared.push(hash);
+            }
+        }
     }
 
     pub(in crate::script) fn clear(&mut self) {
@@ -315,8 +333,17 @@ pub(in crate::script) fn run(
     mut materials: ResMut<Assets<CharacterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
+    mut warmed: ResMut<crate::rider::look::LookHooks>,
 ) {
     let l2 = &mut *level2;
+    let hooks = if l2.api >= 2 && !l2.shell.session {
+        std::iter::once(crate::rider::look::template()).chain(l2.look.declared.iter().copied()).collect()
+    } else {
+        Vec::new()
+    };
+    if warmed.0 != hooks {
+        warmed.0 = hooks;
+    }
     let looks = &mut l2.look;
     if std::mem::take(&mut looks.clear) {
         looks.content_masks.clear();

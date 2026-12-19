@@ -5,6 +5,8 @@ use ssx_formats::attrib::Value as AttribValue;
 use ssx_formats::attrib::collection::FieldData;
 use ssx_formats::attrib::fnv1;
 
+use ssx_assets::port_options::ButtonIcons;
+
 use crate::game::fe::loading::AttribDb;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};
 
@@ -152,9 +154,11 @@ impl Records {
     }
 }
 
-pub fn image_name(name: &str, language_code: &str) -> String {
+// PORT(choice): the second argument is the tag of the player's button icons (`settings.json` `button_icons`, round
+// padicons1: `xbox` or `ps3`, the disc's tags of its picture pairs); this disc's executable passes `xbox` only.
+pub fn image_name(name: &str, language_code: &str, icons: ButtonIcons) -> String {
     let mut out = String::new();
-    let mut args = [language_code, "xbox"].into_iter();
+    let mut args = [language_code, icons.tag()].into_iter();
     let mut rest = name;
     while let Some(i) = rest.find("%s") {
         out.push_str(&rest[..i]);
@@ -278,11 +282,21 @@ mod tests {
 
     #[test]
     fn an_image_takes_the_language_code() {
-        assert_eq!(
-            image_name("assets/tutorial_images/equipment1_%s.dds", "eng"),
-            "assets/tutorial_images/equipment1_eng.dds"
-        );
-        assert_eq!(image_name("assets/tutorial_images/worldtour.dds", "fr"), "assets/tutorial_images/worldtour.dds");
+        for icons in ButtonIcons::ALL {
+            assert_eq!(
+                image_name("assets/tutorial_images/equipment1_%s.dds", "eng", icons),
+                "assets/tutorial_images/equipment1_eng.dds"
+            );
+            let plain = "assets/tutorial_images/worldtour.dds";
+            assert_eq!(image_name(plain, "fr", icons), plain);
+        }
+    }
+
+    #[test]
+    fn a_second_argument_is_the_tag_of_the_button_icons() {
+        let name = "x/hint_%s_%s.dds";
+        assert_eq!(image_name(name, "ger", ButtonIcons::Xbox360), "x/hint_ger_xbox.dds");
+        assert_eq!(image_name(name, "ger", ButtonIcons::PlayStation3), "x/hint_ger_ps3.dds");
     }
 
     #[test]

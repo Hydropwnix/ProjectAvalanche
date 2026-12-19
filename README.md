@@ -299,6 +299,13 @@ its data in `~/.local/share/project-avalanche` (`$XDG_DATA_HOME/project-avalanch
 overrides it). Once the data is set up, the game also starts on its own:
 `target/release/avalanche-game --big-root <data folder>/GameData/big` (`--help` lists the options).
 
+**Mod movies on macOS.** Keep `avalanche-movie` beside the game. The helper uses VideoToolbox for hardware AV1
+decoding when available. It uses rav1d for monochrome, full-range or odd-sized clips and when hardware decoding
+cannot start. Both paths run in the same sandbox. The helper opens its hardware session before the sandbox is
+sealed and passes video data to it only afterwards. If macOS rejects the sandbox policy, playback stops. The
+parent checks the helper's memory footprint every 100 ms and stops it above 768 MiB. This check allows brief
+spikes between samples. The original disc movies use a separate playback path.
+
 The checks the CI runs (a snapshot also builds the Windows and the Linux download, and a `v*` tag releases
 both):
 
@@ -307,7 +314,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p ssx-movie --all-targets --features sandbox-probe -- -D warnings
 cargo test --workspace
-cargo test -p ssx-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows)
+cargo test -p ssx-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows, macOS)
 ```
 
 ## Open questions in the code
@@ -334,6 +341,7 @@ The Rust workspace is in `Engine/`:
 | `apps/asset-viewer` | the asset viewer, `asset-viewer`: a track's terrain and objects with a fly camera, test rides (a development tool) |
 | `apps/avalanche-server` | the dedicated multiplayer server, `avalanche-server`: headless, the join over HTTP, the game over UDP, `setup` of the rules from your own disc image, `check`, IPv6, port mapping (opt-in) |
 | `apps/avalanche-master` | the master server, `avalanche-master`: the list of public servers (authenticated heartbeats, a reachability check, expiry, blocklists); the project runs it at `https://masterlist.liamrbsn.com`, the one master every program uses (no setting names another) |
+| `apps/avalanche-publish` | the publisher of the launcher's updates, `avalanche-publish`: from the finished packages to a build's files, patches and lists, checked against everything published before; it writes what a person signs and takes the signatures (`ci/`: the steps of the publishing workflows). A tool, in no download |
 | `crates/ssx-core` | the foundations every other crate shares: the world's conventions and units, common identifiers, how text from outside the program is shown (no Bevy) |
 | `crates/ssx-files` | the files the programs write, replaced whole or not at all across a crash or a power cut: a partial file synced, renamed over the old one, the folder synced |
 | `crates/ssx-formats` | parsers for the disc's file formats |
@@ -344,7 +352,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-ui` | the Scaleform player: the menus and the HUD |
 | `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
-| `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d in a program of its own (`avalanche-movie`) inside the operating system's sandbox, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
+| `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
 | `crates/ssx-gameplay` | the multiplayer rules the server applies: instances and their rounds, the chat's and the poses' checks |
 | `crates/ssx-script` | the mods' Luau scripts: the sandboxed runtime on `mlua` (Luau), the budgets, the API, the client host the game runs |
 | `crates/ssx-net-proto` | the multiplayer wire: the pose sample, the join's sealed request and answer, the keys, the names |
@@ -354,6 +362,10 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-net-lan` | the machine's network interfaces for LAN discovery (broadcast addresses, on-link checks) |
 | `crates/ssx-net-portmap` | the dedicated server's port mapping on the router: UPnP IGD, PCP and NAT-PMP (opt-in), every answer bounded and checked |
 | `crates/ssx-modindex` | the project's mod index (format 1): the strict reader of the signed `index.json` the website publishes, every limit and JSON path as the website's own reader has them, and its Ed25519 signature check; bytes in, values out |
+| `crates/ssx-update` | the launcher's next updater, not in use yet: signed lists of every build read strictly and judged, what has to be downloaded, and the change of the install folder behind a journal, so that a cut at any moment leaves the old version or the new one |
+| `crates/ssx-install` | the install folder: which folders the program and the unpacked game data may go into, with the reason for every no, what a folder already holds, and how it is made ready for a build (`avalanche-setup`: the same for Setup) |
+| `tools/installer` | Setup for Windows: the Inno Setup scripts, their texts in English and German, the program that makes Setup out of finished files and the one that tries it |
+| `crates/ssx-winres` | the Windows programs' version data (product, description, version and build number), for the build scripts |
 | `crates/ssx-discord` | Discord Rich Presence: the Discord app's local connection (a Unix socket or a Windows named pipe), the activity the game shows, a thread of its own within Discord's rate limit; every reply read as hostile input; off unless the launcher's switch is on |
 | `vendor/` | eight third-party crates (lightyear's, bevy_replicon) as published, with the fixes their files mark "Project Avalanche patch" (`vendor/PATCHES.md`); the workspace uses them through `[patch.crates-io]` |
 

@@ -17,7 +17,7 @@ fn the_activity_has_the_lines_the_logo_and_both_buttons() {
             "details": "WORLD TOUR · RACE IT!",
             "state": "Corkscrew, Kilimanjaro",
             "timestamps": { "start": 1_763_250_000u64 },
-            "assets": { "large_image": "logo", "large_text": LARGE_TEXT },
+            "assets": { "large_image": "logo", "large_text": large_text() },
             "buttons": [
                 { "label": "Get Project Avalanche", "url": "https://github.com/MnkyArts/ProjectAvalanche/releases" },
                 { "label": "Join the Discord", "url": "https://discord.com/invite/XrFGQEfwdJ" },

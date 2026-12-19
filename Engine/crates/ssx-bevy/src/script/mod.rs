@@ -343,7 +343,8 @@ impl Plugin for ScriptPlugin {
         .add_systems(
             FixedUpdate,
             orders::camera_target.after(RideStepSet).run_if(resource_exists::<crate::ride::Ride>).run_if(up),
-        );
+        )
+        .add_systems(crate::shell::level::LevelStartup, markers::warm.run_if(up));
         app.add_systems(PostUpdate, level2::ui::draw.before(crate::ui::build_frame).run_if(up));
         app.add_systems(Update, level2::ui::run.in_set(ScriptFrameSet).after(RideStepSet).run_if(not(up)));
         app.add_systems(
@@ -356,9 +357,13 @@ impl Plugin for ScriptPlugin {
         );
         app.add_systems(PostUpdate, level2::screen::no_placements.run_if(not(up)));
         let riding = resource_exists::<crate::ride::Ride>;
-        app.add_systems(FixedUpdate, local::apply.before(RideStepSet).run_if(riding).run_if(up))
-            .add_systems(FixedUpdate, local::observe.after(RideStepSet).run_if(riding).run_if(up))
-            .add_systems(Update, local::decide.before(ScriptFrameSet).after(RideStepSet).run_if(up));
+        app.add_systems(
+            FixedUpdate,
+            local::apply.before(RideStepSet).before(crate::world_props::PropsSet).run_if(riding).run_if(up),
+        )
+        .add_systems(FixedUpdate, local::observe.after(RideStepSet).run_if(riding).run_if(up))
+        .add_systems(Update, local::decide.before(ScriptFrameSet).after(RideStepSet).run_if(up))
+        .add_systems(Update, local::reserve_props.run_if(up));
         app.add_systems(PreUpdate, stop_for_exit.after(bevy::input::InputSystems).run_if(up))
             .add_systems(Last, shutdown_on_exit.run_if(up));
         #[cfg(feature = "net")]
@@ -476,6 +481,7 @@ impl Effects<'_> {
         self.level2.look.take(&mut o.look, self.content);
         self.level2.place.take(o.placed.take());
         self.hold_song_card(o.hide_song_card);
+        self.hold_menu_music(o.menu_music_off);
         if let Some(c) = self.menu_keys.as_deref_mut() {
             c.scripts_say(o.menu_keys);
         }
@@ -504,8 +510,15 @@ impl Effects<'_> {
         self.level2.look.clear();
         self.level2.place.clear();
         self.hold_song_card(false);
+        self.hold_menu_music(false);
         if let Some(c) = self.menu_keys.as_deref_mut() {
             c.release("the scripts are taken down");
+        }
+    }
+
+    fn hold_menu_music(&self, off: bool) {
+        if self.audio.is_some_and(|a| a.player.hold_menu_music(off)) {
+            info!("scripts: the menus' own music {}", if off { "held silent by a package" } else { "let go" });
         }
     }
 
@@ -595,6 +608,9 @@ fn frame(
         bridge.monitor = out.monitor;
         bridge.skipped = out.report.skipped;
         fx.level2.api = out.api;
+        if let Some(hooks) = out.look_hooks {
+            fx.level2.look.declare(hooks);
+        }
         if out.frame {
             local.answer(out.local);
         }
@@ -628,6 +644,7 @@ fn frame(
     f.menu_keys = ssx_script::host::game::MenuKeysFrame {
         riding: inbox.riding,
         open: capture.is_some_and(|c| c.open()),
+        ride: capture.is_some_and(|c| c.in_ride()),
         released: capture.map_or(0, |c| c.released()),
     };
     let server = match (view.ride(), player) {

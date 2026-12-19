@@ -1,3 +1,5 @@
+use ssx_assets::port_options::ButtonIcons;
+
 use super::{Component, HudEnv};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
@@ -56,6 +58,9 @@ pub struct HudMeters {
     last_armour: f32,
     last_health: f32,
     last_health_max: f32,
+    example_lent: super::examples::Lent,
+    example: bool,
+    example_gear: bool,
 }
 
 impl Default for HudMeters {
@@ -81,6 +86,9 @@ impl Default for HudMeters {
             last_armour: -1.0,
             last_health: -1.0,
             last_health_max: -1.0,
+            example_lent: Default::default(),
+            example: false,
+            example_gear: false,
         }
     }
 }
@@ -241,9 +249,76 @@ impl Component for HudMeters {
     }
 }
 
+// PORT(choice): on the HUD layout screen, a ride with no gear that has a meter shows the meters of three pieces of gear
+// (a rider carries at most three: the ice axe, armour and the oxygen tank, the tallest set) at example levels, given
+// back and hidden when the screen closes; the console's HUD has no layout screen.
+const EXAMPLE_GEAR: [usize; 3] = [2, 3, 5];
+const EXAMPLE: [(u16, f32); 9] = [
+    (id::ICE_AXE_EFFECTIVENESS, 0.8),
+    (id::TEMPERATURE, 0.7),
+    (id::TEMPERATURE_MAX, 1.0),
+    (id::HEALTH, 0.9),
+    (id::HEALTH_MAX, 1.0),
+    (id::ARMOUR, 0.0),
+    (id::HEAD_LAMP_LEVEL, 0.6),
+    (id::PULSE_GOGGLE_LEVEL, 0.8),
+    (id::OXYGEN_TANK_LEVEL, 0.7),
+];
+
 impl HudMeters {
+    pub(super) fn example_lent(&self) -> &super::examples::Lent {
+        &self.example_lent
+    }
+
+    pub fn example(&mut self, cx: &mut Ctx, env: &mut HudEnv, on: bool) {
+        use crate::game::values::UiValue;
+        if on {
+            let active = env.values.bool(id::METERS_ACTIVE);
+            let worn = self.bars.iter().any(|b| b.assigned)
+                || self.batteries.iter().any(|b| b.assigned)
+                || self.oxygen_equipped;
+            if self.example || !self.bound || self.container.is_none() || (active && (worn || !self.assigned)) {
+                return;
+            }
+            self.example = true;
+            self.example_lent.set(env.values, id::METERS_ACTIVE, UiValue::Bool(true));
+            for (i, v) in EXAMPLE {
+                self.example_lent.set(env.values, i, UiValue::Float(v));
+            }
+            self.example_gear = !worn;
+            if !worn {
+                self.assign_with(env, |n| EXAMPLE_GEAR.contains(&n));
+            }
+            self.assigned = true;
+            return;
+        }
+        if !std::mem::take(&mut self.example) {
+            return;
+        }
+        self.example_lent.give_back(env.values);
+        hide(cx, self.container.as_mut());
+        self.container_shown = false;
+        if !std::mem::take(&mut self.example_gear) {
+            return;
+        }
+        for b in &mut self.bars {
+            hide(cx, b.meter.as_mut());
+            (b.assigned, b.shown) = (false, false);
+        }
+        for b in &mut self.batteries {
+            hide(cx, b.meter.as_mut());
+            (b.assigned, b.shown) = (false, false);
+        }
+        hide(cx, self.oxygen.as_mut());
+        (self.oxygen_equipped, self.oxygen_shown, self.assigned) = (false, false, false);
+    }
+
     fn assign(&mut self, env: &mut HudEnv) {
-        let has = |n: usize| env.gear.get(n).copied().unwrap_or(false);
+        let gear = env.gear;
+        self.assign_with(env, |n| gear.get(n).copied().unwrap_or(false));
+    }
+
+    fn assign_with(&mut self, env: &mut HudEnv, has: impl Fn(usize) -> bool) {
         let mut k = 0;
         if has(2) {
             (self.bars[0].assigned, self.bars[0].kind) = (true, 2);
@@ -465,7 +540,7 @@ impl HudMeters {
                 n.set_info(cx, &DisplayInfo { rotation: -58.0, ..Default::default() }, DI_ROTATION);
             }
             let scheme = env.values.int(id::SETTINGS_GAMEPLAY_CONTROLLER_SCHEME);
-            goto(cx, self.button.as_mut(), if scheme == 1 { "classic" } else { "xbox_rb" });
+            goto(cx, self.button.as_mut(), oxygen_button_frame(scheme, env.icons));
             self.oxygen_ready = true;
             self.oxygen_shown = false;
             return;
@@ -571,6 +646,16 @@ fn goto(cx: &mut Ctx, c: Option<&mut Clip>, label: &str) {
     }
 }
 
+// PORT(choice): the frame follows the player's button icons (`settings.json` `button_icons`, round padicons1); this
+// disc's executable names only `classic` and `xbox_rb`, the frame `ps3_r1` is in the same movie for the PlayStation 3.
+pub fn oxygen_button_frame(scheme: i32, icons: ButtonIcons) -> &'static str {
+    match (scheme, icons) {
+        (1, _) => "classic",
+        (_, ButtonIcons::Xbox360) => "xbox_rb",
+        (_, ButtonIcons::PlayStation3) => "ps3_r1",
+    }
+}
+
 fn show(cx: &mut Ctx, c: Option<&mut Clip>) {
     if let Some(c) = c {
         c.set_visible(cx, true);
@@ -606,6 +691,7 @@ mod tests {
             sounds: &mut sounds,
             nav_events: &mut nav_events,
             gear: slots,
+            icons: Default::default(),
         };
         let mut m = HudMeters::default();
         m.assign(&mut env);
@@ -619,6 +705,14 @@ mod tests {
         assert_eq!(bars(&[0, 3, 7], false, true), (vec![3], true));
         assert_eq!(bars(&[0, 3, 7], false, false), (vec![3], true));
         assert_eq!(bars(&wingsuit, false, false), (vec![], false));
+    }
+
+    #[test]
+    fn the_oxygen_button_follows_the_scheme_and_the_button_icons() {
+        assert_eq!(oxygen_button_frame(0, ButtonIcons::Xbox360), "xbox_rb");
+        assert_eq!(oxygen_button_frame(1, ButtonIcons::Xbox360), "classic");
+        assert_eq!(oxygen_button_frame(0, ButtonIcons::PlayStation3), "ps3_r1");
+        assert_eq!(oxygen_button_frame(1, ButtonIcons::PlayStation3), "classic");
     }
 
     #[test]

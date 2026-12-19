@@ -1,6 +1,7 @@
 mod cascades;
 pub mod foreground;
 mod gather;
+pub mod keys;
 mod load;
 mod lods;
 mod map;
@@ -26,9 +27,9 @@ pub use lods::{ObjectLods, placement_transform};
 use lods::{follow_bodies, respawn_objects, spawn_objects, update_object_lods};
 pub(crate) use lods::{game_object_bounds, metric_view, model_box, select_lod, size_metric};
 pub use part::{LoadedPart, load_part, part_from_mesh};
+pub use placed::{PropModelReserve, ScriptModelReserve, ScriptObjects};
 #[cfg(feature = "scripts")]
 pub use placed::{ScriptLook, ScriptModel, ScriptObjectState};
-pub use placed::{ScriptModelReserve, ScriptObjects};
 pub use specs::MaterialHandle;
 use specs::MaterialSpec;
 
@@ -143,6 +144,7 @@ pub struct LoadedObjects {
     placements: Vec<(usize, Placement)>,
     names: Vec<load::ObjectName>,
     source: (std::path::PathBuf, ObjectsSource),
+    placeable: Option<std::sync::Arc<Vec<keys::KeyedPart>>>,
 }
 
 impl LoadedObjects {
@@ -152,7 +154,7 @@ impl LoadedObjects {
 }
 
 #[derive(Resource)]
-struct PendingObjects(Option<LoadedObjects>);
+pub(super) struct PendingObjects(pub(super) Option<LoadedObjects>);
 
 #[derive(Resource)]
 pub struct ReloadedObjects(Option<LoadedObjects>);
@@ -165,6 +167,11 @@ impl ReloadedObjects {
 
 pub fn register(app: &mut App) {
     app.add_systems(crate::shell::level::LevelStartup, spawn_objects.run_if(resource_exists::<PendingObjects>))
+        .add_systems(
+            crate::shell::level::LevelStartup,
+            keys::warm_placeable.before(spawn_objects).run_if(resource_exists::<PendingObjects>),
+        )
+        .add_systems(Update, keys::follow_reserves)
         .add_systems(Update, respawn_objects.run_if(resource_exists::<ReloadedObjects>))
         .add_systems(
             PostUpdate,
@@ -179,15 +186,18 @@ pub fn register(app: &mut App) {
                 .after(SimulationLightSystems::CheckLightVisibility)
                 .before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
         );
-    app.init_resource::<ScriptObjects>().init_resource::<ScriptModelReserve>().add_systems(
-        PostUpdate,
-        placed::converge
-            .before(update_object_lods)
-            .before(TransformSystems::Propagate)
-            .after(follow_bodies)
-            .run_if(resource_exists::<ObjectLods>)
-            .run_if(resource_exists::<crate::render::lighting::game::GameLightAssets>),
-    );
+    app.init_resource::<ScriptObjects>()
+        .init_resource::<ScriptModelReserve>()
+        .init_resource::<PropModelReserve>()
+        .add_systems(
+            PostUpdate,
+            placed::converge
+                .before(update_object_lods)
+                .before(TransformSystems::Propagate)
+                .after(follow_bodies)
+                .run_if(resource_exists::<ObjectLods>)
+                .run_if(resource_exists::<crate::render::lighting::game::GameLightAssets>),
+        );
     app.add_systems(PostUpdate, follow_bodies.before(TransformSystems::Propagate))
         .add_systems(PostUpdate, crate::render::warm_up::end.before(VisibilitySystems::VisibilityPropagate));
     crate::shell::level::scoped::<PendingObjects>(app);

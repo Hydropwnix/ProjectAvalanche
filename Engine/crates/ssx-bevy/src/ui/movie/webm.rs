@@ -18,6 +18,7 @@ pub struct WebmMovie {
     pub image: Handle<Image>,
     pub time: f64,
     audio: Option<Arc<MovieAudio>>,
+    preroll: bool,
     stopwatch: f64,
     voice_end: Option<(f64, f64)>,
     since_picture: f64,
@@ -93,11 +94,18 @@ impl WebmMovie {
         let size = Extent3d { width: v.width, height: v.height, depth_or_array_layers: 1 };
         let black = vec![0u8; v.width as usize * v.height as usize * 4];
         let image = images.add(Image::new(size, TextureDimension::D2, black, format, RenderAssetUsages::default()));
+        // PORT(choice): hold the mixer and stopwatch while the macOS helper starts, up to VOICE_WAIT so an
+        // audio lead cannot block the first picture. The disc's VP6 movies have no separate AV1 helper.
+        let preroll = cfg!(target_os = "macos");
+        if preroll && let Some(a) = &audio {
+            a.set_paused(true);
+        }
         Self {
             play,
             image,
             time: 0.0,
             audio,
+            preroll,
             stopwatch: 0.0,
             voice_end: None,
             since_picture: 0.0,
@@ -138,7 +146,7 @@ impl WebmMovie {
     }
 
     pub fn advance(&mut self, dt: f64, images: &mut Assets<Image>) -> bool {
-        let t = self.clock(dt);
+        let t = if self.preroll { 0.0 } else { self.clock(dt) };
         self.time = t;
         self.frames_seen += 1;
         if self.failure.is_some() {
@@ -154,6 +162,14 @@ impl WebmMovie {
             self.since_picture = 0.0;
         } else {
             self.since_picture += dt;
+        }
+        if self.preroll
+            && (self.play.received > 0 || self.since_picture >= super::VOICE_WAIT || self.play.ended().is_some())
+        {
+            self.preroll = false;
+            if let Some(a) = &self.audio {
+                a.set_paused(false);
+            }
         }
         match self.play.ended() {
             Some(Ok(())) => self.audio.as_ref().is_none_or(|a| !a.attached() || a.is_over()),

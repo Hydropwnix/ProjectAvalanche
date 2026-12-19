@@ -7,7 +7,8 @@ use clap::{Parser, Subcommand};
 
 /// Project Avalanche's dedicated multiplayer server.
 #[derive(Parser)]
-#[command(version)]
+#[command(version = ssx_core::build::shown())]
+#[command(after_help = "--self-check alone: exits with 0 when this computer can start the program, nothing else done")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -85,6 +86,8 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    ssx_core::self_check::answer();
+    ssx_core::program_build!();
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Run { stop_with_input: false }) {
         Command::Run { stop_with_input } => {

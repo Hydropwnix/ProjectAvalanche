@@ -116,9 +116,9 @@ pub(super) fn focused_cell(cx: &mut Ctx, list: InstanceId) -> Result<InstanceId,
 
 fn stage_rect(cx: &Ctx, id: InstanceId) -> [f32; 4] {
     let local = crate::display::hit::drawn_bounds(cx.player, cx.lib, id);
-    let r = if local.is_empty() { RectF::EMPTY } else { local.transform(&cx.player.world_matrix(id)) };
+    let m = cx.player.drawn_matrix(id);
+    let r = if local.is_empty() { RectF::EMPTY } else { local.transform(&m) };
     if r.is_empty() {
-        let m = cx.player.world_matrix(id);
         return [m.tx / 20.0, m.ty / 20.0, 0.0, 0.0];
     }
     [r.x0 / 20.0, r.y0 / 20.0, (r.x1 - r.x0) / 20.0, (r.y1 - r.y0) / 20.0]
@@ -147,15 +147,17 @@ pub fn read(cx: &mut Ctx, root: InstanceId, path: &[Segment]) -> Result<AnchorSt
     }
     let mut visible = true;
     let mut chain = Vec::new();
+    let mut placed = 1.0;
     let mut at = Some(cur);
     while let Some(id) = at {
         let Some(inst) = cx.player.get(id) else { break };
         visible &= inst.visible;
         chain.push(inst.cxform);
+        placed *= cx.player.hud_placements.get(&id).map_or(1.0, |p| p.alpha);
         at = inst.parent;
     }
     let cxform = chain.iter().rev().fold(Cxform::IDENTITY, |acc, c| acc.concat(c));
-    let alpha = cxform.apply([1.0; 4])[3];
+    let alpha = cxform.apply([1.0; 4])[3] * placed;
     let kind = kind_of(cx, cur);
     let focus = match kind {
         ClipKind::List | ClipKind::Grid => {

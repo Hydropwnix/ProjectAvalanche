@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use ssx_assets::port_options::UiAntiAliasing;
 use ssx_ui::display::{BlendMode, Player};
 use ssx_ui::geom::Mat2d;
 use ssx_ui::glyph::GlyphAtlas;
@@ -30,6 +31,10 @@ pub struct UiPassSystems;
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub struct UiCamera;
+
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct UiEdges(pub UiAntiAliasing);
 
 pub struct UiSceneState {
     pub lib: Library,
@@ -409,6 +414,7 @@ impl Plugin for UiPlugin {
             ExtractResourcePlugin::<UiViewImages>::default(),
             ExtractComponentPlugin::<UiCamera>::default(),
             ExtractResourcePlugin::<UiHookDrawn>::default(),
+            ExtractResourcePlugin::<UiEdges>::default(),
         ))
         .init_resource::<UiFrame>()
         .init_resource::<UiViewImages>()
@@ -466,19 +472,38 @@ fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHook
     drawn.0 = Some((hash, "ui".to_string()));
 }
 
+const HUD_LAYOUT_FONT: &str = "DIN Mittelschrift Std";
+
 pub(crate) fn build_frame(
     time: Res<Time>,
     scene: Option<ResMut<UiScene>>,
     cameras: Query<&Camera, With<UiCamera>>,
     overlay: Option<Res<UiOverlay>>,
+    game: Option<Res<crate::shell::game_mode::GameUiRes>>,
 ) {
     let Some(mut scene) = scene else { return };
     let Some(size) = cameras.iter().find_map(|c| c.physical_viewport_size()) else { return };
-    let overlay = overlay.as_deref().filter(|o| !o.draws.is_empty()).map(|o| OverlayInput {
+    let mut overlay = overlay.as_deref().filter(|o| !o.draws.is_empty()).map(|o| OverlayInput {
         draws: o.draws.clone(),
         font: o.font.clone(),
         images: o.images.clone(),
     });
+    let editor = game.as_deref().map(|g| g.hud_editor_draws()).unwrap_or_default();
+    if !editor.is_empty() {
+        use ssx_ui::render::overlay::OverlayDraw;
+        let o = overlay.get_or_insert_with(|| OverlayInput {
+            draws: Vec::new(),
+            font: HUD_LAYOUT_FONT.to_string(),
+            images: Vec::new(),
+        });
+        let open = o.draws.iter().fold(0usize, |n, d| match d {
+            OverlayDraw::Clip { .. } => n + 1,
+            OverlayDraw::Unclip => n.saturating_sub(1),
+            _ => n,
+        });
+        o.draws.extend(std::iter::repeat_n(OverlayDraw::Unclip, open));
+        o.draws.extend(editor);
+    }
     let dt = time.delta_secs_f64();
     // PORT(choice): the build (the timelines' advance when playing, the render list, its flattening) runs as a task
     // of Bevy's compute pool beside the frame's later systems, and `finish_frame` joins it in `Last`, before the
@@ -546,8 +571,9 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
     Built { frame: Some(frame), overlay_cpu }
 }
 
-// PORT(choice): it runs on the main thread (`NonSendMarker`), as the other frame tasks' joins do: a compute thread
-// blocked on the build could be the one the build waits for; the console had no task pool.
+// PORT(choice): it runs on the main thread (`NonSendMarker`), as the particles' and the snow tracks' joins in `Last`
+// do: a join that waits there, while a pool thread runs the build, takes no thread of Bevy's compute pool from the
+// frame's other systems; the console had no task pool.
 fn finish_frame(
     _main_thread: NonSendMarker,
     scene: Option<ResMut<UiScene>>,

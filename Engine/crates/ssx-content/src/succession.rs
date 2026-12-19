@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use ssx_files::newer::Syntax;
+
 use crate::id::ContentId;
 use crate::item::ItemId;
 use crate::manifest::MAX_REPLACES;
@@ -189,8 +191,10 @@ pub const PENDING_FORMAT: u32 = 1;
 pub const MAX_PENDING_BYTES: u64 = 64 << 10;
 pub const MAX_PENDING: usize = 64;
 
+pub const APP_PENDING_FILE: &str = "succession.toml";
+
 pub fn app_pending(app_dir: &Path) -> std::path::PathBuf {
-    app_dir.join("succession.toml")
+    app_dir.join(APP_PENDING_FILE)
 }
 
 pub fn profile_pending(save: &Path) -> std::path::PathBuf {
@@ -217,6 +221,7 @@ pub fn read_pending(path: &Path) -> Result<Vec<Move>, String> {
         return Err(format!("{shown}: grew past {MAX_PENDING_BYTES} bytes while read"));
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| format!("{shown}: not UTF-8"))?;
+    Syntax::Toml.check(&bytes, i64::from(PENDING_FORMAT)).map_err(|newer| format!("{shown}: {newer}"))?;
     let file: PendingFile = toml::from_str(text).map_err(|e| format!("{shown}: {}", e.message()))?;
     if file.format != PENDING_FORMAT || file.moves.len() > MAX_PENDING {
         return Err(format!("{shown}: format {PENDING_FORMAT} with at most {MAX_PENDING} moves"));
@@ -228,6 +233,7 @@ pub fn read_pending(path: &Path) -> Result<Vec<Move>, String> {
 }
 
 pub fn write_pending(path: &Path, moves: &[Move]) -> Result<(), String> {
+    Syntax::Toml.check_file(path, i64::from(PENDING_FORMAT)).map_err(|newer| newer.to_string())?;
     if moves.is_empty() {
         return match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),

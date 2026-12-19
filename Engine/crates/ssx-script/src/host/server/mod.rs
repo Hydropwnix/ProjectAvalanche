@@ -54,6 +54,7 @@ pub struct InstanceFrame {
     pub clock_ms: f64,
     pub standings: Vec<StandingFrame>,
     pub scene: Vec<(world::SceneField, String)>,
+    pub props: Vec<ElementId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +89,7 @@ pub enum ServerEvent {
         instance: Option<u16>,
         done: bool,
         reason: Option<String>,
+        prop: Option<ElementId>,
     },
 }
 
@@ -154,6 +156,13 @@ impl ServerMarker {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ServerProp {
+    pub package: String,
+    pub instance: u16,
+    pub applied: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RiderRec {
     pub element: ElementId,
@@ -177,6 +186,7 @@ pub struct ServerState {
     pub(crate) spent: BTreeMap<String, Duration>,
     pub(crate) world: world::WorldCaps,
     pub(crate) single: bool,
+    pub(crate) props: BTreeMap<ElementId, ServerProp>,
 }
 
 impl ServerState {
@@ -184,6 +194,12 @@ impl ServerState {
         self.markers.retain(|e, _| !gone.contains(e));
         self.riders.retain(|_, r| !gone.contains(&r.element));
         self.instances.retain(|_, e| !gone.contains(e));
+        for e in gone {
+            if let Some(p) = self.props.remove(e) {
+                let kind = world::WorldKind::Prop { instance: p.instance, prop: *e, change: world::PropChange::Remove };
+                self.orders.world.push(world::WorldOrder { package: p.package, kind });
+            }
+        }
     }
 
     pub(crate) fn player(&self, client: ClientId) -> Option<&PlayerView> {
@@ -209,6 +225,12 @@ impl ServerState {
 
 type Raise = (&'static str, ElementId, Vec<NetValue>);
 type Outcome = (String, Vec<NetValue>);
+
+struct Taken {
+    raised: Vec<Raise>,
+    outcomes: Vec<Outcome>,
+    refused_props: Vec<ElementId>,
+}
 
 fn num(v: impl Into<f64>) -> NetValue {
     NetValue::Number(v.into())
@@ -278,7 +300,7 @@ impl ScriptHost {
             return Err("the server's frame is the server's".into());
         }
         let now = f.now;
-        let (raised, outcomes) = self.take_frame(f)?;
+        let Taken { raised, outcomes, refused_props } = self.take_frame(f)?;
         for (name, source, args) in raised {
             self.raise_engine(name, source, &args);
         }
@@ -289,14 +311,34 @@ impl ScriptHost {
             let _ = dispatch(&self.shared, &d);
             self.settle();
         }
+        if !refused_props.is_empty() {
+            let mut w = self.shared.lock();
+            for e in refused_props {
+                if w.server.props.remove(&e).is_some() {
+                    ops::destroy(&mut w, Side::Server, e);
+                }
+            }
+        }
         self.tick(now);
         Ok(std::mem::take(&mut self.shared.lock().server.orders))
     }
 
-    fn take_frame(&self, mut f: ServerFrame) -> Result<(Vec<Raise>, Vec<Outcome>), String> {
+    fn take_frame(&self, mut f: ServerFrame) -> Result<Taken, String> {
         let depth = self.shared.limits.tree_depth;
         let mut w = self.shared.lock();
         let mut events = std::mem::take(&mut f.events);
+        let mut refused_props = Vec::new();
+        for e in &events {
+            if let ServerEvent::WorldOutcome { call: "createProp", prop: Some(p), done, .. } = e
+                && let Some(rec) = w.server.props.get_mut(p)
+            {
+                if *done {
+                    rec.applied = true;
+                } else {
+                    refused_props.push(*p);
+                }
+            }
+        }
         let outcomes = world_outcomes(&w, &mut events);
         let ids: BTreeSet<u16> = f.instances.iter().map(|i| i.id).collect();
         let waiting: BTreeSet<u16> = w
@@ -316,6 +358,13 @@ impl ScriptHost {
         let gone: Vec<ElementId> =
             w.server.instances.iter().filter(|(i, _)| !ids.contains(i) && !kept.contains(i)).map(|(_, e)| *e).collect();
         for e in gone {
+            ops::destroy(&mut w, Side::Server, e);
+        }
+        let listed: BTreeSet<ElementId> = f.instances.iter().flat_map(|i| i.props.iter().copied()).collect();
+        let taken: Vec<ElementId> =
+            w.server.props.iter().filter(|(e, p)| p.applied && !listed.contains(e)).map(|(e, _)| *e).collect();
+        for e in taken {
+            w.server.props.remove(&e);
             ops::destroy(&mut w, Side::Server, e);
         }
         for i in &f.instances {
@@ -428,7 +477,7 @@ impl ScriptHost {
         }
         w.server.frame = f;
         own.extend(raised);
-        Ok((own, outcomes))
+        Ok(Taken { raised: own, outcomes, refused_props })
     }
 
     pub fn recipients(&self, m: &Message) -> Vec<ClientId> {
@@ -455,7 +504,7 @@ impl ScriptHost {
 fn world_outcomes(w: &super::world::World, events: &mut Vec<ServerEvent>) -> Vec<Outcome> {
     let mut out = Vec::new();
     events.retain(|e| {
-        let ServerEvent::WorldOutcome { package, call, client, instance, done, reason } = e else { return true };
+        let ServerEvent::WorldOutcome { package, call, client, instance, done, reason, prop } = e else { return true };
         if !world::WORLD_CALLS.contains(call) {
             return false;
         }
@@ -463,7 +512,9 @@ fn world_outcomes(w: &super::world::World, events: &mut Vec<ServerEvent>) -> Vec
         let player = element(client.and_then(|c| w.player_of(c)));
         let instance = element(instance.and_then(|i| w.server.instances.get(&i).copied()));
         let reason = reason.as_deref().map_or(NetValue::Nil, |r| NetValue::String(ssx_core_text(r).into_bytes()));
-        let args = vec![NetValue::String(call.as_bytes().to_vec()), player, instance, NetValue::Bool(*done), reason];
+        let prop = element(prop.filter(|p| w.tree.get(*p).is_some()));
+        let call = NetValue::String(call.as_bytes().to_vec());
+        let args = vec![call, player, instance, NetValue::Bool(*done), reason, prop];
         out.push((package.clone(), args));
         false
     });

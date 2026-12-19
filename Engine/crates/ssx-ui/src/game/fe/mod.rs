@@ -193,6 +193,8 @@ pub struct FrontEnd {
     pub withheld_popups: Vec<String>,
     pub range_movies: ssx_assets::port_options::RangeMovies,
     pub menu_focus: ssx_assets::port_options::MenuFocus,
+    pub qol: ssx_assets::port_options::Qol,
+    pub button_icons: ssx_assets::port_options::ButtonIcons,
     pub hidden: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<&'static str>>,
     pub pending_strings: Vec<(String, String)>,
     pub loop_fade_in: bool,
@@ -244,6 +246,20 @@ pub fn screen_sound(from: u32, to: u32) -> Option<i32> {
     }
 }
 
+#[derive(Default)]
+struct DiscData {
+    career: CareerDb,
+    rules: Rules,
+    tips: loading::Tips,
+    hint_records: hint::Records,
+    globe: Option<ssx_assets::career::globe::GlobeData>,
+    audio_defaults: [(u16, i32); 9],
+    popups: popup::Popups,
+    scripts: Option<scripts::FeScripts>,
+    credits_text: Option<Vec<u8>>,
+    songs: Vec<music::LicensedSong>,
+}
+
 impl FrontEnd {
     pub fn shown(&self, menu: &str, entry: &str) -> bool {
         !self.hidden.get(menu).is_some_and(|h| h.contains(entry))
@@ -281,15 +297,32 @@ impl FrontEnd {
         Self::with_files(&crate::fs::Disc::new(big_root)?, big_root, profile)
     }
 
-    pub fn with_files(files: &dyn crate::fs::FileSource, big_root: &Path, mut profile: Profile) -> Result<Self> {
+    pub fn with_files(files: &dyn crate::fs::FileSource, big_root: &Path, profile: Profile) -> Result<Self> {
         let career = CareerDb::load(big_root)?;
-        let pending_strings = ssx_assets::content::characters::career::port_strings(&career).into_iter().collect();
         let mut rules = career.rules();
         rules.load_badge_texts(big_root)?;
         let attribdb = loading::AttribDb::from_files(files)?;
-        let tips = loading::Tips::from_db(&attribdb)?;
-        let hint_records = hint::Records::from_db(&attribdb)?;
-        let globe_data = ssx_assets::career::globe::GlobeData::load(big_root).ok();
+        let data = DiscData {
+            rules,
+            tips: loading::Tips::from_db(&attribdb)?,
+            hint_records: hint::Records::from_db(&attribdb)?,
+            globe: ssx_assets::career::globe::GlobeData::load(big_root).ok(),
+            audio_defaults: settings::audio_values(&ssx_assets::sfx::settings::AudioSettings::defaults(
+                &ssx_assets::sfx::settings::FeRanges::load(big_root)?,
+            )),
+            popups: popup::Popups::load(files),
+            scripts: Some(scripts::FeScripts::load(big_root, &[])),
+            credits_text: credits::read(files),
+            songs: music::menu_songs(big_root),
+            career,
+        };
+        Ok(Self::of(data, profile))
+    }
+
+    fn of(data: DiscData, mut profile: Profile) -> Self {
+        let DiscData { career, rules, tips, hint_records, globe: globe_data, .. } = data;
+        let audio_defaults = data.audio_defaults;
+        let pending_strings = ssx_assets::content::characters::career::port_strings(&career).into_iter().collect();
         let campaign_start = globe_data.as_ref().map_or_else(Default::default, |g| {
             let peaks = career.peaks.iter().map(|p| p.key).collect();
             ssx_assets::career::globe::focus::CampaignGlobe::start(&g.ui_drop_order, &peaks, &rules)
@@ -298,10 +331,7 @@ impl FrontEnd {
         profile.own_campaign_riders(&rules);
         let snowboards = globe_data.as_ref().map(|g| g.snowboards.clone()).unwrap_or_default();
         let globe_scene = globe_data.map(globe::scene::GlobeScene::new);
-        let audio_defaults = settings::audio_values(&ssx_assets::sfx::settings::AudioSettings::defaults(
-            &ssx_assets::sfx::settings::FeRanges::load(big_root)?,
-        ));
-        Ok(FrontEnd {
+        FrontEnd {
             career,
             rules,
             profile,
@@ -337,7 +367,7 @@ impl FrontEnd {
             current_drop: 0,
             last_result_drop: 0,
             hints: hint::Hints { records: hint_records },
-            popups: popup::Popups::load(files),
+            popups: data.popups,
             saveload: saveload::SaveLoad::default(),
             savemgr: savemgr::SaveManager::default(),
             frame_state_due: false,
@@ -364,6 +394,8 @@ impl FrontEnd {
             network_session: false,
             range_movies: Default::default(),
             menu_focus: Default::default(),
+            qol: Default::default(),
+            button_icons: Default::default(),
             hidden: Default::default(),
             pending_strings,
             withheld_popups: Vec::new(),
@@ -394,16 +426,21 @@ impl FrontEnd {
             badges: Default::default(),
             badge_progress: Default::default(),
             ride_stats: None,
-            scripts: Some(scripts::FeScripts::load(big_root, &[])),
-            credits_text: credits::read(files),
-            music: music::Music::with_songs(music::menu_songs(big_root)),
+            scripts: data.scripts,
+            credits_text: data.credits_text,
+            music: music::Music::with_songs(data.songs),
             ava: ava::Ava::default(),
             input_lock: 0,
             time: 0.0,
             updates: 0,
             log: Vec::new(),
             flow: Default::default(),
-        })
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_data(career: CareerDb) -> Self {
+        Self::of(DiscData { rules: career.rules(), career, ..Default::default() }, Profile::new())
     }
 
     pub fn note(&mut self, what: impl AsRef<str>) {
@@ -454,10 +491,15 @@ impl FrontEnd {
         if let Some(id) = screen_sound(self.screen, screen) {
             self.play_sound(id);
         }
-        self.screen = screen;
+        self.set_screen(screen);
         globe::scene_screen(self, env);
         env.nav_events.push(event.to_string());
         self.note(format!("GoToScreen({screen:#x}) → {event}"));
+    }
+
+    pub(crate) fn set_screen(&mut self, screen: u32) {
+        self.equipment.screen_changes(self.screen, screen);
+        self.screen = screen;
     }
 
     pub fn construct(&mut self, provider: &str) {

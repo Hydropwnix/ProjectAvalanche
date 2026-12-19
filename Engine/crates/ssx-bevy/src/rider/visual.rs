@@ -93,7 +93,11 @@ struct PendingRider {
 }
 
 pub fn register(app: &mut App) {
-    app.add_systems(crate::shell::level::LevelStartup, spawn_rider.run_if(resource_exists::<PendingRider>));
+    app.add_systems(
+        crate::shell::level::LevelStartup,
+        (spawn_rider, crate::rider::look::warm_looks).chain().run_if(resource_exists::<PendingRider>),
+    );
+    app.init_resource::<crate::rider::look::LookHooks>();
     app.add_systems(
         bevy::prelude::Update,
         crate::rider::reload::follow.run_if(resource_exists::<crate::render::reload::ContentReload>),
@@ -122,6 +126,10 @@ fn spawn_rider(
     light: Res<GameLightAssets>,
 ) {
     let root = commands.spawn((Name::new("rider"), RiderRoot, Transform::default(), Visibility::default())).id();
+    let warm = || {
+        let layers = bevy::camera::visibility::RenderLayers::layer(crate::render::shadows::CHARACTER_LAYER);
+        (layers, crate::render::warm_up::draw())
+    };
     let mut board_material = None;
     let separate = pending.board.take().filter(|_| !pending.body.as_ref().is_some_and(|b| b.has_board_part()));
     let board_entity = match separate {
@@ -134,6 +142,7 @@ fn spawn_rider(
             let offset = -Vec3::new((lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5);
             let (mesh, material) = board.part.add_character(&mut meshes, &mut images, &light, &mut characters);
             board_material = Some(material.clone());
+            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), warm()));
             let entity = commands.spawn((
                 Name::new("snowboard"),
                 Mesh3d(mesh),
@@ -145,13 +154,14 @@ fn spawn_rider(
         }
         None if pending.body.as_ref().is_some_and(|b| b.has_board_part()) => None,
         None => {
+            let mesh = meshes.add(Cuboid::new(1.6, BOARD_TOP, FALLBACK_HALF_WIDTH * 2.0));
+            let material = standard.add(StandardMaterial { base_color: Color::srgb(0.2, 0.2, 0.25), ..default() });
+            commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), warm()));
             let id = commands
                 .spawn((
                     Name::new("board placeholder"),
-                    Mesh3d(meshes.add(Cuboid::new(1.6, BOARD_TOP, FALLBACK_HALF_WIDTH * 2.0))),
-                    MeshMaterial3d(
-                        standard.add(StandardMaterial { base_color: Color::srgb(0.2, 0.2, 0.25), ..default() }),
-                    ),
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
                     Transform::from_xyz(0.0, BOARD_TOP * 0.5, 0.0),
                     ChildOf(root),
                 ))

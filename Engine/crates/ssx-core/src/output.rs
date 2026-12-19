@@ -233,7 +233,7 @@ fn notice(text: &str) -> String {
     format!("{}  WARN ssx_core::output: log: {text}\n", utc(SystemTime::now()))
 }
 
-fn utc(t: SystemTime) -> String {
+pub fn utc(t: SystemTime) -> String {
     let d = t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     let secs = d.as_secs();
     let (days, rem) = (secs / 86_400, secs % 86_400);

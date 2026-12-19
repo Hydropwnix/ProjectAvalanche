@@ -7,8 +7,10 @@ pub fn status(world: &World, stats: &ServerStats, out: &mut Vec<String>) {
         for s in &instances.list {
             let i = &s.instance;
             let watching = i.members().filter(|(r, _)| i.status(*r) == Some(ssx_net_proto::PlayerStatus::Spectating));
+            let (props, triangles) = i.props().live_props().fold((0, 0), |(n, t), (_, _, k)| (n + 1, t + k));
             out.push(format!(
-                "instance {}: {} on {}, {} round {}{}; {} players ({} watching), standings {}",
+                "instance {}: {} on {}, {} round {}{}; {} players ({} watching), standings {}; props {props} ({triangles} \
+                 collision triangles)",
                 i.id(),
                 i.spec().mode.name(),
                 i.spec().level,
@@ -25,7 +27,7 @@ pub fn status(world: &World, stats: &ServerStats, out: &mut Vec<String>) {
         "rounds: starts sent {}, control messages of an older round dropped {}",
         stats.starts_sent, stats.control_stale
     ));
-    crate::rules::status(stats, out);
+    crate::rules::status(stats, world.get_resource::<ssx_net::server::ValidationMeasures>(), out);
 }
 
 pub fn log_rounds(mut log: ResMut<RoundLog>, sessions: Query<(&PlayerSession, &RiderLink)>) {

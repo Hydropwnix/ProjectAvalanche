@@ -14,6 +14,7 @@ mod portmap;
 mod resources;
 mod scripts_join;
 mod scripts_rights;
+mod self_check;
 mod session;
 mod stdin;
 mod title_update;

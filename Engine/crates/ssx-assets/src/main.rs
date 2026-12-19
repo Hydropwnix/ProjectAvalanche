@@ -16,7 +16,7 @@ mod texture_cli;
 use mod_cli::{ModCommand, run_mod};
 
 #[derive(Parser)]
-#[command(version, about = "SSX (2012) asset pipeline")]
+#[command(version = ssx_core::build::shown(), about = "SSX (2012) asset pipeline")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -512,7 +512,7 @@ fn data_dir(given: Option<PathBuf>) -> PathBuf {
 // PORT(choice): the content tools mount the DLC packages the launcher passes the game (`--dlc-root <app dir>/DLC`, the
 // launcher's DLC page installs them there) unless `--dlc` names another folder; a folder without packages mounts none.
 // The console mounted the packages it found on its storage devices and had no content tools.
-fn dlc_dir(given: Option<PathBuf>, app: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn dlc_dir(given: Option<PathBuf>, app: Option<&Path>) -> Option<PathBuf> {
     given.or_else(|| app.map(|a| a.join(ssx_assets::content::dlc::DLC_DIR)))
 }
 
@@ -536,6 +536,7 @@ fn matches(entry: &BigEntry, filter: &Option<String>) -> bool {
 }
 
 fn main() -> std::process::ExitCode {
+    ssx_core::program_build!();
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
@@ -821,7 +822,7 @@ fn run() -> Result<()> {
                         "{id}: only a rider wears items and plays clips (--wear and --clips are for ssx:character/<name>)"
                     );
                 }
-                let app = ssx_assets::app_folder::resolved()?.path.clone();
+                let app = ssx_assets::app_folder::checked()?.path.clone();
                 let big = ssx_assets::setup::big_root(&data_dir(data));
                 let files = match id.kind() {
                     ssx_content::Kind::Texture => {

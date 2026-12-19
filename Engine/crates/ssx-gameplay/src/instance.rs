@@ -126,13 +126,15 @@ pub struct Instance {
     pub(crate) members: BTreeMap<u16, Member>,
     pub(crate) cycle: Option<crate::round::Cycle>,
     pub(crate) scene: ssx_net_proto::scene::Scene,
+    pub(crate) props: props::Props,
 }
 
 impl Instance {
     pub fn freeride(id: u16, spec: InstanceSpec, capacity: usize) -> Self {
         debug_assert_eq!(spec.mode, Mode::Freeride);
         let members = BTreeMap::new();
-        Self { id, spec, state: InstanceState::Running, capacity, members, cycle: None, scene: Default::default() }
+        let (scene, props) = (Default::default(), Default::default());
+        Self { id, spec, state: InstanceState::Running, capacity, members, cycle: None, scene, props }
     }
 
     pub fn rounds(
@@ -145,8 +147,8 @@ impl Instance {
     ) -> Self {
         debug_assert!(spec.mode.has_rounds());
         let cycle = crate::round::Cycle::new(rules, rotation, now);
-        let (members, scene) = (BTreeMap::new(), Default::default());
-        Self { id, spec, state: InstanceState::Lobby, capacity, members, cycle: Some(cycle), scene }
+        let (members, scene, props) = (BTreeMap::new(), Default::default(), Default::default());
+        Self { id, spec, state: InstanceState::Lobby, capacity, members, cycle: Some(cycle), scene, props }
     }
 
     pub fn id(&self) -> u16 {
@@ -337,6 +339,7 @@ impl Instance {
     }
 }
 
+pub mod props;
 mod world;
 pub use world::{AnswerRefusal, MAX_UNANSWERED, MAX_UNANSWERED_FORCED, Placed, Unanswered, WorldRefusal};
 

@@ -264,3 +264,27 @@ fn the_declared_shader_files_are_read_at_the_start() {
     assert!(lines[1].starts_with("false") && lines[1].contains("declares in [shaders]"), "{}", lines[1]);
     assert!(lines[2].starts_with("false") && lines[2].contains("over the shader cap of 65536 bytes"), "{}", lines[2]);
 }
+
+#[test]
+fn the_look_hooks_are_listed_when_they_change() {
+    let h = host();
+    let hook = ssx_content::shader::CHARACTER_TEMPLATE;
+    assert_eq!(h.look_hooks(0, 4), None, "nothing declared yet");
+    let mut suits = package("suits", false, &[("shaders/b.wgsl", hook), ("shaders/a.wgsl", hook)], "");
+    suits.shaders.insert("shaders/huge.wgsl".into(), Err("over the shader cap".into()));
+    h.start(suits).unwrap();
+    h.start(package("boards", false, &[("shaders/c.wgsl", hook)], "")).unwrap();
+    h.start(package("plain", false, &[], "")).unwrap();
+    let (n, listed) = h.look_hooks(0, 4).expect("two packages started with shader files");
+    let names: Vec<_> = listed.iter().map(|d| format!("{}:{}", d.package, d.file)).collect();
+    assert_eq!(names, ["boards:shaders/c.wgsl", "suits:shaders/a.wgsl", "suits:shaders/b.wgsl"]);
+    assert!(listed.iter().all(|d| &*d.text == hook));
+    assert_eq!(h.look_hooks(0, 2).map(|(_, l)| l.len()), Some(2), "at most the number asked");
+    assert_eq!(h.look_hooks(n, 4), None, "nothing changed since");
+    assert!(h.stop("plain", "test"));
+    assert_eq!(h.look_hooks(n, 4), None, "a package without shader files stopped");
+    assert!(h.stop("boards", "test"));
+    let (m, listed) = h.look_hooks(n, 4).expect("a package with shader files stopped");
+    assert!(m > n);
+    assert_eq!(listed.iter().map(|d| d.file.as_str()).collect::<Vec<_>>(), ["shaders/a.wgsl", "shaders/b.wgsl"]);
+}

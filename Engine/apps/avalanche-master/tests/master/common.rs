@@ -95,7 +95,7 @@ pub fn info_of(identity: &ServerSecret, name: &str) -> ServerInfo {
         description: String::new(),
         protocol_version: ssx_net_proto::PROTOCOL_VERSION,
         api_level: ssx_net_proto::API_LEVEL,
-        build: ssx_net_proto::BUILD_ID.into(),
+        build: ssx_net_proto::build_id().into(),
         players: 2,
         max_players: 16,
         password: false,

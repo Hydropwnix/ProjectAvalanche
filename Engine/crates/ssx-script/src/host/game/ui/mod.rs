@@ -20,6 +20,7 @@ pub const MENU_EVERY: Duration = Duration::from_millis(250);
 
 pub const PAD_INPUTS: &[&str] = &["keyboard", "pad"];
 pub const PAD_KINDS: &[&str] = &["none", "xbox", "playstation", "nintendo", "other"];
+pub const PAD_ICONS: &[&str] = &["xbox", "playstation"];
 pub const GLOBE_LEVELS: &[&str] = &["world", "range", "peak", "drop"];
 
 #[derive(Clone, Debug, Default)]
@@ -47,11 +48,12 @@ pub struct CanvasView {
 pub struct PadView {
     pub input: &'static str,
     pub kind: &'static str,
+    pub icons: &'static str,
 }
 
 impl Default for PadView {
     fn default() -> Self {
-        PadView { input: PAD_INPUTS[0], kind: PAD_KINDS[0] }
+        PadView { input: PAD_INPUTS[0], kind: PAD_KINDS[0], icons: PAD_ICONS[0] }
     }
 }
 

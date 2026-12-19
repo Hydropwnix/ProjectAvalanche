@@ -23,6 +23,10 @@ impl Scheduling {
     }
 }
 
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(crate) fn raise_file_thread() {}
+
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn raise_file_thread() {
     static RAISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if RAISED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -43,7 +47,10 @@ pub(super) struct Promotion {
 
 impl Promotion {
     pub(super) fn start(scheduling: Scheduling) -> Self {
+        #[cfg(any(target_os = "linux", windows))]
         let audio = scheduling == Scheduling::Audio;
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let _ = scheduling;
         Self {
             #[cfg(target_os = "linux")]
             grant: audio.then(linux::promote).flatten(),

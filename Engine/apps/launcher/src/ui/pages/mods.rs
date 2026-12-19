@@ -116,13 +116,14 @@ impl Launcher {
             }
             Some(snapshot) => {
                 if let Err(e) = &snapshot.list {
+                    let then = match snapshot.newer {
+                        true => format!("no change here is saved. {}", crate::backup::HINT),
+                        false => "a change here rewrites it.".to_owned(),
+                    };
                     widgets::status(
                         ui,
                         theme::ERROR,
-                        format!(
-                            "mods.toml cannot be read: {e}. The game mounts no mod until it can; a change here \
-                             rewrites it."
-                        ),
+                        format!("mods.toml cannot be read: {e}. The game mounts no mod until it can; {then}"),
                     );
                 }
                 if snapshot.rows.is_empty() {
@@ -137,6 +138,9 @@ impl Launcher {
                     );
                     if let Some(hint) = super::updates::tools_hint(&self.program_missing) {
                         widgets::note(ui, &hint);
+                    }
+                    if self.updates.as_ref().is_some_and(|updates| updates.lacks_part("tools")) {
+                        widgets::note(ui, "The mod tools aren't part of this installation: Extras, Updates adds them.");
                     }
                     widgets::path(ui, &app.join(MODS_DIR));
                 } else {

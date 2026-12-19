@@ -1,0 +1,59 @@
+name: pull back a build
+
+# A bad build is taken back. For the dev channel this does all of it: the channel goes back to the named build, and every
+# later one is withdrawn. For the release it sets "latest" back, which the launchers of 0.4 and the download page follow;
+# the players of 0.5 and later go back by the pointer, which is signed on the maintainer's computer
+# (Engine/apps/avalanche-publish/ci/to-sign.sh release <build> --withdraw), as a candidate's is.
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: The channel
+        type: choice
+        options: [dev, release]
+        required: true
+      to:
+        description: "dev: the number of the good build; release: the tag of the good release (v0.5.0)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  dev:
+    name: The dev channel
+    if: vars.BUILDS_REPOSITORY != '' && inputs.channel == 'dev'
+    # (dev.yml's publisher job reads the snapshot run of its commit: its jobs and artifacts; its attestation of a new
+    # build's downloads needs the two below, and a called workflow's job gets no more than its caller gives, also when
+    # it does not run, as here, where the channel goes back)
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/dev.yml
+    with:
+      build: ${{ inputs.to }}
+      withdraw: true
+
+  release:
+    name: The latest release
+    if: vars.BUILDS_REPOSITORY != '' && inputs.channel == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # (a person has to approve it)
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The latest release
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TO: ${{ inputs.to }}
+        run: Engine/apps/avalanche-publish/ci/pull-back.sh "$TO"

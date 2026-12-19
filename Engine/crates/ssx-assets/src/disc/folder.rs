@@ -22,6 +22,7 @@ pub enum State {
     NoIndex,
     IndexDamaged(String),
     MarkerDamaged(String),
+    Newer(u64),
     FilesDamaged(String),
 }
 
@@ -59,6 +60,14 @@ impl fmt::Display for State {
             State::NoIndex => f.write_str("set up by an earlier version: no content index"),
             State::IndexDamaged(why) => write!(f, "its content index is damaged ({why})"),
             State::MarkerDamaged(why) => write!(f, "its setup marker is damaged ({why})"),
+            State::Newer(n) => {
+                let reads = super::setup::MARKER_FORMAT;
+                write!(
+                    f,
+                    "set up by a newer version of Project Avalanche (format {n}; this version reads formats up to \
+                     {reads})"
+                )
+            }
             State::FilesDamaged(why) => write!(f, "files of it are missing or damaged ({why})"),
         }
     }
@@ -75,6 +84,7 @@ impl fmt::Display for Incomplete {
         let todo = match self.state {
             State::Missing => "set it up in the launcher (Game Data, Extract game data)",
             State::Unfinished => "finish it in the launcher (Game Data, Extract game data)",
+            State::Newer(_) => "use that version, or choose another data folder in the launcher (Game Data)",
             _ => "repair it in the launcher (Game Data, Repair game data)",
         };
         write!(f, "the game data folder {}: {}: {todo}", self.data.display(), self.state)
@@ -107,9 +117,7 @@ pub fn check(data: &Path) -> Folder {
     };
     match marker["format"].as_u64() {
         Some(1 | 2) => {}
-        Some(n) if n > super::setup::MARKER_FORMAT => {
-            return only(State::MarkerDamaged(format!("format {n}, of a newer version")));
-        }
+        Some(n) if n > super::setup::MARKER_FORMAT => return only(State::Newer(n)),
         _ => return only(State::MarkerDamaged("no known format".into())),
     }
     if marker["complete"] != Value::Bool(true) {
