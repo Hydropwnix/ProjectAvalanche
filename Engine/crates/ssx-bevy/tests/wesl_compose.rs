@@ -325,8 +325,54 @@ fn hash_of(text: &str) -> u64 {
 
 type Outcomes = BTreeMap<(usize, &'static str, String), (usize, String)>;
 
+fn shard_of(value: Option<std::ffi::OsString>) -> Result<Option<(usize, usize)>, String> {
+    let Some(value) = value else { return Ok(None) };
+    let text = value.to_str().ok_or_else(|| format!("SSX_WESL_SHARD={value:?}: not UTF-8"))?;
+    let refused = || format!("SSX_WESL_SHARD={text:?}: expected k/n with 1 <= k <= n, e.g. 2/4");
+    let (k, n) = text.split_once('/').ok_or_else(refused)?;
+    let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<usize>().ok()).flatten();
+    match (number(k), number(n)) {
+        (Some(k), Some(n)) if 1 <= k && k <= n => Ok(Some((k, n))),
+        _ => Err(refused()),
+    }
+}
+
+fn share<T>(items: Vec<T>, k: usize, n: usize) -> Vec<T> {
+    items.into_iter().skip(k - 1).step_by(n).collect()
+}
+
+#[test]
+fn the_shards_are_the_whole_list_once() {
+    for len in [0, 1, 7, 64, 1001] {
+        for n in 1..=9 {
+            let mut seen: Vec<usize> = (1..=n).flat_map(|k| share((0..len).collect(), k, n)).collect();
+            assert_eq!(seen.len(), len, "{n} shards of {len}");
+            seen.sort_unstable();
+            assert!(seen.iter().copied().eq(0..len), "{n} shards of {len}: not every item once");
+            let sizes: Vec<usize> = (1..=n).map(|k| share((0..len).collect::<Vec<_>>(), k, n).len()).collect();
+            assert!(sizes.iter().max().unwrap_or(&0) - sizes.iter().min().unwrap_or(&0) <= 1, "{sizes:?}");
+        }
+    }
+}
+
+#[test]
+fn a_shard_is_k_of_n_or_refused() {
+    let shard = |s: &str| shard_of(Some(s.into()));
+    assert_eq!(shard_of(None), Ok(None));
+    assert_eq!(shard("1/1"), Ok(Some((1, 1))));
+    assert_eq!(shard("2/4"), Ok(Some((2, 4))));
+    assert_eq!(shard("4/4"), Ok(Some((4, 4))));
+    let refused =
+        ["", "/", "1", "1/", "/4", "0/4", "5/4", "1/0", "-1/4", "+1/4", " 1/4", "1/4 ", "1/2/4", "a/4", "1.0/4"];
+    for bad in refused {
+        assert!(shard(bad).is_err(), "{bad:?} taken");
+    }
+    assert!(shard("99999999999999999999999/1").is_err(), "an overflowing k taken");
+}
+
 #[test]
 fn every_wesl_module_composes_and_validates_for_every_def_set() {
+    let shard = shard_of(std::env::var_os("SSX_WESL_SHARD")).unwrap_or_else(|e| panic!("{e}"));
     let modules = modules();
     let kinds: Vec<Kind> = modules.iter().map(|m| m.kind).collect();
     let disk = shader_files_on_disk();
@@ -366,6 +412,17 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
             jobs.extend((0..combos).map(|bits| (m, 0, Job::Unproducible { index, bits })));
         }
     }
+    // PORT(choice): `SSX_WESL_SHARD=k/n` keeps every n-th job of the list above (deterministic: sorted files, fixed
+    // kinds, devices and bit orders), from the k-th on, so n runs side by side (the public CI's matrix) check exactly
+    // the whole list and each module's combinations spread over all of them; unset, one run checks every job; the
+    // console had no CI and no shader tests
+    let all = jobs.len();
+    if let Some((k, n)) = shard {
+        jobs = share(jobs, k, n);
+        assert!(!jobs.is_empty(), "SSX_WESL_SHARD={k}/{n}: none of the {all} jobs falls to this shard");
+    }
+    let shard_text = shard.map_or_else(|| "every job".to_string(), |(k, n)| format!("shard {k}/{n}"));
+    ssx_core::println!("{shard_text}: {} of {all} jobs", jobs.len());
     let stats: Vec<Stats> = modules.iter().map(|_| Stats::default()).collect();
     let validated: Vec<Mutex<HashMap<u64, Option<String>>>> =
         devices.iter().map(|_| Mutex::new(HashMap::new())).collect();
@@ -487,7 +544,8 @@ fn every_wesl_module_composes_and_validates_for_every_def_set() {
         }
     });
     ssx_core::println!(
-        "{} shaders; device classes: {}; {threads} threads, {:.1} s",
+        "{shard_text}: {} of {all} jobs; {} shaders; device classes: {}; {threads} threads, {:.1} s",
+        jobs.len(),
         shaders.len(),
         devices.iter().map(|d| d.name).collect::<Vec<_>>().join(" | "),
         started.elapsed().as_secs_f64()

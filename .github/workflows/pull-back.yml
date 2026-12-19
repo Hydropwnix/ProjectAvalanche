@@ -25,6 +25,14 @@ jobs:
   dev:
     name: The dev channel
     if: vars.BUILDS_REPOSITORY != '' && inputs.channel == 'dev'
+    # (dev.yml's publisher job reads the snapshot run of its commit: its jobs and artifacts; its attestation of a new
+    # build's downloads needs the two below, and a called workflow's job gets no more than its caller gives, also when
+    # it does not run, as here, where the channel goes back)
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/dev.yml
     with:
       build: ${{ inputs.to }}

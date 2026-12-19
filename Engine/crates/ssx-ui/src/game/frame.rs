@@ -152,6 +152,8 @@ impl GameUi {
             return;
         }
         let mut nav_events = Vec::new();
+        let icons = self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons);
+        self.icons.sync(vm, lib, player, icons);
         {
             let mut cx = vm.ctx(lib, player);
             self.take_calls(&mut cx);
@@ -167,6 +169,7 @@ impl GameUi {
                 sounds: &mut self.sounds,
                 nav_events: &mut nav_events,
                 gear: self.gear,
+                icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
             };
             let examples = self.fe.as_ref().is_some_and(|f| f.ava.hud.open);
             self.hud.examples(&mut cx, &mut env, self.fe.as_ref().map(|f| &f.hints.records), examples);

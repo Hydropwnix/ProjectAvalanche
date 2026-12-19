@@ -21,6 +21,7 @@ struct State {
     queue: VecDeque<f32>,
     finished: bool,
     stopped: bool,
+    paused: bool,
     played: u64,
     attached: bool,
     started: bool,
@@ -30,6 +31,10 @@ struct State {
 impl MovieAudio {
     pub fn new(channels: usize, rate: u32) -> Arc<Self> {
         Arc::new(Self { channels: channels.max(1), rate: rate.max(1), state: Mutex::new(State::default()) })
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.state().paused = paused;
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -77,10 +82,14 @@ impl MovieAudio {
     pub fn fill(&self, pitch: f32, out: &mut [Vec<f32>]) -> bool {
         let ch = self.channels;
         let mut s = self.state();
-        s.started = true;
         if s.stopped {
             return false;
         }
+        if s.paused {
+            out.iter_mut().for_each(|c| c.fill(0.0));
+            return true;
+        }
+        s.started = true;
         let n = out.first().map_or(0, Vec::len);
         let step = Resampler::step(pitch * self.rate as f32 / MIXER_RATE as f32);
         let mut probe = s.pos.clone();
@@ -140,6 +149,23 @@ impl ssx_movie::play::AudioSink for MovieAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preroll_keeps_the_first_samples_and_clock_until_video_is_ready() {
+        let audio = MovieAudio::new(1, 48_000);
+        audio.set_paused(true);
+        audio.push(&[0.25; 20]);
+        audio.finish();
+        let mut out = vec![vec![1.0; 256]];
+        assert!(audio.fill(1.0, &mut out));
+        assert!(out[0].iter().all(|&v| v == 0.0));
+        assert_eq!(audio.played_seconds(), None);
+        assert_eq!(audio.queued_frames(), 20);
+        audio.set_paused(false);
+        assert!(!audio.fill(1.0, &mut out));
+        assert_eq!(audio.played_seconds(), Some(20.0 / 48_000.0));
+        assert!(audio.is_over());
+    }
 
     #[test]
     fn clock_waits_for_mixer_and_holds_during_packet_underrun() {

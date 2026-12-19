@@ -822,7 +822,7 @@ fn run() -> Result<()> {
                         "{id}: only a rider wears items and plays clips (--wear and --clips are for ssx:character/<name>)"
                     );
                 }
-                let app = ssx_assets::app_folder::resolved()?.path.clone();
+                let app = ssx_assets::app_folder::checked()?.path.clone();
                 let big = ssx_assets::setup::big_root(&data_dir(data));
                 let files = match id.kind() {
                     ssx_content::Kind::Texture => {

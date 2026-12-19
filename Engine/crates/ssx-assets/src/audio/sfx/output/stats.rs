@@ -356,11 +356,10 @@ impl Reporter {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
     use super::*;
 
-    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn the_thread_clock_counts_work_not_sleep() {
         let start = thread_cpu().expect("the thread clock");

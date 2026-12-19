@@ -336,8 +336,8 @@ impl HintPanel {
                 t3,
                 t4,
                 t(&page.button),
-                Value::str(&hint::image_name(&page.images[0], code)),
-                Value::str(&hint::image_name(&page.images[1], code)),
+                Value::str(&hint::image_name(&page.images[0], code, env.icons)),
+                Value::str(&hint::image_name(&page.images[1], code, env.icons)),
                 Value::Number(f64::from(page.screen_type)),
             ];
             panel.invoke(cx, "AddPage", &args);

@@ -4,8 +4,9 @@ use anyhow::{Context, Result};
 use serde_json::{Map, Value as Json};
 use ssx_assets::display::{DisplaySettings, WindowMode};
 use ssx_assets::port_options::{
-    AnisotropicFiltering, AntiAliasing, BootMovie, Fps, FrameLimit, GraphicsLevers, GraphicsPreset, GraphicsSupport,
-    MenuFocus, PerfOverlay, Qol, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing, UiLevels, ViewDistance,
+    AnisotropicFiltering, AntiAliasing, BootMovie, ButtonIcons, Fps, FrameLimit, GraphicsLevers, GraphicsPreset,
+    GraphicsSupport, MenuFocus, PerfOverlay, Qol, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing,
+    UiLevels, ViewDistance,
 };
 
 use crate::game::loc::Localization;
@@ -41,6 +42,10 @@ const PERF_OVERLAYS: [(PerfOverlay, &str); 4] = [
 const MENU_FOCUS: [(MenuFocus, &str); 2] = [
     (MenuFocus::FirstItem, "TXT_AVA_OPT_MENU_FOCUS_FIRST_ITEM"),
     (MenuFocus::LastItem, "TXT_AVA_OPT_MENU_FOCUS_LAST_ITEM"),
+];
+const BUTTON_ICONS: [(ButtonIcons, &str); 2] = [
+    (ButtonIcons::Xbox360, "TXT_AVA_OPT_BUTTON_ICONS_XBOX360"),
+    (ButtonIcons::PlayStation3, "TXT_AVA_OPT_BUTTON_ICONS_PLAYSTATION3"),
 ];
 const PRESETS: [(GraphicsPreset, &str); 4] = [
     (GraphicsPreset::Original, "TXT_AVA_OPT_PRESET_ORIGINAL"),
@@ -105,6 +110,7 @@ pub struct PortSettings {
     pub range_movies: RangeMovies,
     pub boot_movie: BootMovie,
     pub menu_focus: MenuFocus,
+    pub button_icons: ButtonIcons,
     pub hud_layout: crate::game::hud::layout::HudLayout,
     pub qol: Qol,
     #[cfg(feature = "net")]
@@ -150,6 +156,7 @@ impl Default for PortSettings {
             range_movies: RangeMovies::EveryTime,
             boot_movie: BootMovie::EveryStart,
             menu_focus: MenuFocus::FirstItem,
+            button_icons: ButtonIcons::Xbox360,
             hud_layout: Default::default(),
             qol: Qol::default(),
             #[cfg(feature = "net")]
@@ -275,6 +282,12 @@ impl PortSettings {
                 None => bad(MenuFocus::MEMBER),
             }
         }
+        if let Some(x) = m.get(ButtonIcons::MEMBER) {
+            match x.as_str().and_then(ButtonIcons::from_name) {
+                Some(v) => s.button_icons = v,
+                None => bad(ButtonIcons::MEMBER),
+            }
+        }
         for (k, field) in [
             ("vsync", &mut s.vsync),
             ("bloom", &mut s.bloom),
@@ -332,6 +345,11 @@ impl PortSettings {
         m.insert(RangeMovies::MEMBER.into(), Json::String(self.range_movies.name().into()));
         m.insert(BootMovie::MEMBER.into(), Json::String(self.boot_movie.name().into()));
         m.insert(MenuFocus::MEMBER.into(), Json::String(self.menu_focus.name().into()));
+        if self.button_icons == ButtonIcons::default() {
+            m.remove(ButtonIcons::MEMBER);
+        } else {
+            m.insert(ButtonIcons::MEMBER.into(), Json::String(self.button_icons.name().into()));
+        }
         if !self.hud_layout.is_default() {
             m.insert(crate::game::hud::layout::MEMBER.into(), self.hud_layout.to_json());
         }
@@ -458,6 +476,8 @@ pub enum Item {
     KeepCamera,
     GlobeMemory,
     GearByPerk,
+    ButtonIcons,
+    SmoothTrails,
     #[cfg(feature = "net")]
     DownloadLimit,
     #[cfg(feature = "net")]
@@ -497,10 +517,12 @@ impl Page {
                 Item::AntiAliasing,
                 Item::UiAntiAliasing,
             ],
-            Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
+            Page::Effects => {
+                &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky, Item::SmoothTrails]
+            }
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
             Page::Movies => &[Item::RangeMovies, Item::BootMovie],
-            Page::Menus => &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk],
+            Page::Menus => &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons],
             Page::Camera => &[Item::CameraCycle, Item::SmoothCloseCamera, Item::KeepCamera],
             #[cfg(feature = "net")]
             Page::Multiplayer => &[Item::DownloadLimit, Item::ResourceCache, Item::ServerScripts],
@@ -516,7 +538,8 @@ impl Page {
             Page::Camera => "TXT_AVA_OPTIONS_CAMERA_NOTE",
             #[cfg(feature = "net")]
             Page::Multiplayer => "TXT_AVA_OPTIONS_NEXT_JOIN",
-            Page::Terrain | Page::Effects | Page::Sound => "TXT_AVA_OPTIONS_NEXT_START",
+            Page::Effects => "TXT_AVA_OPTIONS_EFFECTS_NOTE",
+            Page::Terrain | Page::Sound => "TXT_AVA_OPTIONS_NEXT_START",
         }
     }
 }
@@ -526,7 +549,7 @@ const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::Se
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 31] = [
+const ALL: [Item; 33] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -558,6 +581,8 @@ const ALL: [Item; 31] = [
     Item::KeepCamera,
     Item::GlobeMemory,
     Item::GearByPerk,
+    Item::ButtonIcons,
+    Item::SmoothTrails,
 ];
 
 // PORT(choice): the game's Options step the view distance through these stops (the launcher's slider through every
@@ -605,6 +630,8 @@ impl Item {
             Item::KeepCamera => "ava_opt_keep_camera",
             Item::GlobeMemory => "ava_opt_globe_memory",
             Item::GearByPerk => "ava_opt_gear_by_perk",
+            Item::ButtonIcons => "ava_opt_button_icons",
+            Item::SmoothTrails => "ava_opt_smooth_trails",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "ava_opt_download_limit",
             #[cfg(feature = "net")]
@@ -647,6 +674,8 @@ impl Item {
             Item::KeepCamera => "TXT_AVA_OPT_KEEP_CAMERA",
             Item::GlobeMemory => "TXT_AVA_OPT_GLOBE_MEMORY",
             Item::GearByPerk => "TXT_AVA_OPT_GEAR_BY_PERK",
+            Item::ButtonIcons => "TXT_AVA_OPT_BUTTON_ICONS",
+            Item::SmoothTrails => "TXT_AVA_OPT_SMOOTH_TRAILS",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "TXT_AVA_OPT_DOWNLOAD_LIMIT",
             #[cfg(feature = "net")]
@@ -683,6 +712,7 @@ impl Item {
             Item::KeepCamera => &mut s.qol.keep_camera,
             Item::GlobeMemory => &mut s.qol.globe_memory,
             Item::GearByPerk => &mut s.qol.gear_by_perk,
+            Item::SmoothTrails => &mut s.qol.smooth_trails,
             #[cfg(feature = "net")]
             Item::ServerScripts => &mut s.resources.server_scripts,
             _ => return None,
@@ -717,6 +747,7 @@ impl Item {
             Item::RangeMovies => s.range_movies = defaults.range_movies,
             Item::BootMovie => s.boot_movie = defaults.boot_movie,
             Item::MenuFocus => s.menu_focus = defaults.menu_focus,
+            Item::ButtonIcons => s.button_icons = defaults.button_icons,
             #[cfg(feature = "net")]
             Item::DownloadLimit => s.resources.download_limit_mib = defaults.resources.download_limit_mib,
             #[cfg(feature = "net")]
@@ -795,6 +826,7 @@ impl Item {
             Item::RangeMovies => loc.text(RANGE_MOVIES.iter().find(|x| x.0 == s.range_movies).map_or("", |x| x.1)),
             Item::BootMovie => loc.text(BOOT_MOVIES.iter().find(|x| x.0 == s.boot_movie).map_or("", |x| x.1)),
             Item::MenuFocus => loc.text(MENU_FOCUS.iter().find(|x| x.0 == s.menu_focus).map_or("", |x| x.1)),
+            Item::ButtonIcons => loc.text(BUTTON_ICONS.iter().find(|x| x.0 == s.button_icons).map_or("", |x| x.1)),
             #[cfg(feature = "net")]
             Item::DownloadLimit => super::resource_settings::size_label(s.resources.download_limit_mib, loc),
             #[cfg(feature = "net")]
@@ -896,6 +928,10 @@ impl Item {
             }
             Item::MenuFocus => {
                 s.menu_focus = wrap(&MenuFocus::ALL, s.menu_focus, next);
+                true
+            }
+            Item::ButtonIcons => {
+                s.button_icons = wrap(&ButtonIcons::ALL, s.button_icons, next);
                 true
             }
             Item::PerfOverlay => {
@@ -1044,6 +1080,49 @@ mod tests {
             row.reset(&mut s, &PortSettings::default());
             assert!(s.qol.is_original(), "{member}: reset to off");
         }
+    }
+
+    #[test]
+    fn the_button_icons_are_the_xbox_360s_unless_the_file_names_the_playstation_3s() {
+        let mut loc = Localization::empty(crate::game::loc::Language::English);
+        for file in [serde_json::json!({}), serde_json::json!({ "button_icons": "Xbox360" })] {
+            let (s, p) = PortSettings::from_json(&file);
+            assert!(p.is_empty() && s.button_icons == ButtonIcons::Xbox360, "{file}");
+            let mut m = Map::new();
+            m.insert(ButtonIcons::MEMBER.into(), Json::String("PlayStation3".into()));
+            s.write_json(&mut m);
+            assert_eq!(m.get(ButtonIcons::MEMBER), None, "{file}: not written for the default");
+        }
+        for bad in [
+            serde_json::json!("PS3"),
+            serde_json::json!("playstation3"),
+            serde_json::json!("PlayStation 3"),
+            serde_json::json!(1),
+            Json::Null,
+            serde_json::json!(["PlayStation3"]),
+        ] {
+            let (s, p) = PortSettings::from_json(&serde_json::json!({ "button_icons": bad, "vsync": false }));
+            assert!(s.button_icons == ButtonIcons::Xbox360 && !s.vsync, "{bad}: the Xbox 360's, the rest read");
+            assert!(p.len() == 1 && p[0].contains("button_icons"), "{bad}: {p:?}");
+        }
+        let (s, p) = PortSettings::from_json(&serde_json::json!({ "button_icons": "PlayStation3" }));
+        assert!(p.is_empty() && s.button_icons == ButtonIcons::PlayStation3);
+        let mut m = Map::new();
+        s.write_json(&mut m);
+        assert_eq!(m.get(ButtonIcons::MEMBER), Some(&Json::String("PlayStation3".into())));
+        assert!(Page::Menus.items().contains(&Item::ButtonIcons) && ALL.contains(&Item::ButtonIcons));
+        assert_eq!(
+            (Item::ButtonIcons.name(), Item::ButtonIcons.title()),
+            ("ava_opt_button_icons", "TXT_AVA_OPT_BUTTON_ICONS")
+        );
+        let mut s = PortSettings::default();
+        let xbox = Item::ButtonIcons.label(&s, &mut loc);
+        assert!(Item::ButtonIcons.step(&mut s, true) && s.button_icons == ButtonIcons::PlayStation3);
+        assert_ne!(Item::ButtonIcons.label(&s, &mut loc), xbox);
+        assert!(Item::ButtonIcons.step(&mut s, true) && s.button_icons == ButtonIcons::Xbox360);
+        assert!(Item::ButtonIcons.step(&mut s, false) && s.button_icons == ButtonIcons::PlayStation3);
+        Item::ButtonIcons.reset(&mut s, &PortSettings::default());
+        assert_eq!(s.button_icons, ButtonIcons::Xbox360);
     }
 
     #[test]

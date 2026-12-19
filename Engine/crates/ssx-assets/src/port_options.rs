@@ -518,23 +518,32 @@ pub struct Qol {
     pub keep_camera: bool,
     pub globe_memory: bool,
     pub gear_by_perk: bool,
+    pub smooth_trails: bool,
 }
 
 impl Qol {
-    pub const MEMBERS: [&str; 5] =
-        ["camera_cycle_forward", "smooth_close_camera", "keep_camera", "globe_memory", "gear_by_perk"];
+    pub const MEMBERS: [&str; 6] =
+        ["camera_cycle_forward", "smooth_close_camera", "keep_camera", "globe_memory", "gear_by_perk", "smooth_trails"];
 
-    pub fn flags(&self) -> [bool; 5] {
-        [self.camera_cycle_forward, self.smooth_close_camera, self.keep_camera, self.globe_memory, self.gear_by_perk]
+    pub fn flags(&self) -> [bool; 6] {
+        [
+            self.camera_cycle_forward,
+            self.smooth_close_camera,
+            self.keep_camera,
+            self.globe_memory,
+            self.gear_by_perk,
+            self.smooth_trails,
+        ]
     }
 
-    pub fn flags_mut(&mut self) -> [&mut bool; 5] {
+    pub fn flags_mut(&mut self) -> [&mut bool; 6] {
         [
             &mut self.camera_cycle_forward,
             &mut self.smooth_close_camera,
             &mut self.keep_camera,
             &mut self.globe_memory,
             &mut self.gear_by_perk,
+            &mut self.smooth_trails,
         ]
     }
 
@@ -544,6 +553,43 @@ impl Qol {
 
     pub fn on(&self) -> Vec<&'static str> {
         Qol::MEMBERS.into_iter().zip(self.flags()).filter(|(_, on)| *on).map(|(m, _)| m).collect()
+    }
+}
+
+// PORT(choice): the player picks the set, default the Xbox 360's (this disc's own platform); only the pictures switch,
+// the platform the movies and the scripts see stays XENON. The console's build fixed the set by its platform: the Xbox
+// 360's drew the Xbox pictures, the PlayStation 3's the PlayStation pictures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ButtonIcons {
+    #[default]
+    Xbox360,
+    PlayStation3,
+}
+
+impl ButtonIcons {
+    pub const ALL: [ButtonIcons; 2] = [ButtonIcons::Xbox360, ButtonIcons::PlayStation3];
+    pub const MEMBER: &str = "button_icons";
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ButtonIcons::Xbox360 => "Xbox360",
+            ButtonIcons::PlayStation3 => "PlayStation3",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<ButtonIcons> {
+        ButtonIcons::ALL.into_iter().find(|b| b.name() == name)
+    }
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            ButtonIcons::Xbox360 => "xbox",
+            ButtonIcons::PlayStation3 => "ps3",
+        }
+    }
+
+    pub fn is_playstation(self) -> bool {
+        self == ButtonIcons::PlayStation3
     }
 }
 
@@ -620,6 +666,19 @@ mod tests {
         }
         let e = "x\u{1b}[2J".repeat(100).parse::<MenuFocus>().unwrap_err();
         assert!(!e.contains('\u{1b}') && e.len() < 200 && e.ends_with("first-item, last-item"), "{e}");
+    }
+
+    #[test]
+    fn the_button_icons_read_back_by_name_with_the_discs_tags() {
+        assert_eq!(ButtonIcons::default(), ButtonIcons::Xbox360);
+        for b in ButtonIcons::ALL {
+            assert_eq!(ButtonIcons::from_name(b.name()), Some(b));
+        }
+        assert_eq!((ButtonIcons::Xbox360.tag(), ButtonIcons::PlayStation3.tag()), ("xbox", "ps3"));
+        assert!(ButtonIcons::PlayStation3.is_playstation() && !ButtonIcons::Xbox360.is_playstation());
+        for bad in ["", "xbox360", "PS3", "PlayStation 3", "Xbox360 ", "playstation3", "xbox", "ps3", "Xbox 360"] {
+            assert_eq!(ButtonIcons::from_name(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use ssx_files::newer::Syntax;
 
 pub const MODS_DIR: &str = "Mods";
 pub const ENABLED_FILE: &str = "mods.toml";
+pub const ORIGINS_FILE: &str = "mods-origins.toml";
 
 use ssx_content::data::vault_kinds::VaultKind;
 pub const ENABLED_FORMAT: u32 = 1;

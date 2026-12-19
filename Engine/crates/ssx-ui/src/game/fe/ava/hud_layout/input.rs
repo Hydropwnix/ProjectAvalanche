@@ -126,7 +126,8 @@ pub(super) enum Drag {
 
 // PORT(choice): the pointer on the HUD layout screen: the part under it is picked out, a left press picks it for
 // editing and a drag moves it (on the grid's step), the wheel sizes the part under it, and the middle button held and
-// dragged left or right fades it; the window's sliders follow a press or a drag along them; a press on the window
+// dragged left or right fades it; with no part under the pointer the wheel and the middle button change the part being
+// edited, and nothing while none is; the window's sliders follow a press or a drag along them; a press on the window
 // elsewhere (its button guide) goes on to the menus. The console has no pointer. Returns whether the read goes on to
 // the menus.
 pub fn pointer(fe: &mut FrontEnd, m: Pointer) -> bool {
@@ -169,7 +170,7 @@ pub fn pointer(fe: &mut FrontEnd, m: Pointer) -> bool {
         }
     } else if m.middle[0]
         && !on_panel
-        && let Some(k) = h.part_at(m.at).or_else(|| h.part(h.focus).map(|p| p.element))
+        && let Some(k) = h.part_at(m.at).or_else(|| h.edited())
     {
         publish |= h.take(k) || !h.editing;
         h.editing = true;
@@ -208,7 +209,7 @@ pub fn pointer(fe: &mut FrontEnd, m: Pointer) -> bool {
     }
     if m.wheel != 0
         && !on_panel
-        && let Some(k) = h.part_at(m.at).or_else(|| if h.editing { h.part(h.focus).map(|p| p.element) } else { None })
+        && let Some(k) = h.part_at(m.at).or_else(|| h.edited())
     {
         publish |= h.take(k) || !h.editing;
         h.editing = true;
@@ -236,6 +237,10 @@ pub fn pointer(fe: &mut FrontEnd, m: Pointer) -> bool {
 }
 
 impl HudEditor {
+    fn edited(&self) -> Option<usize> {
+        if self.editing { self.part(self.focus).map(|p| p.element) } else { None }
+    }
+
     pub(super) fn panel_rect(&self) -> Option<[f32; 4]> {
         let (w, h) = super::focus::PANEL;
         (self.editing && !self.asking).then(|| [self.spot[0], self.spot[1], w, h])

@@ -161,6 +161,7 @@ icu_segmenter = { version = "=2.3.0", default-features = false, features = ["com
 
 rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8"] }
 seccompiler = { version = "=0.5.0", default-features = false }
+cc = "=1.6.0"
 
 semver = "1"
 tar = "0.4"

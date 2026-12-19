@@ -587,6 +587,7 @@ mod tests {
             sounds: &mut sounds,
             nav_events: &mut nav_events,
             gear: [false; 15],
+            icons: Default::default(),
         };
         let grab = Clip::resolve(&mut cx, "_level0.mcGrab").expect("the placed instance");
         for (duplicate, table, tier) in [(true, false, 1), (false, true, 3)] {

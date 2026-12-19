@@ -27,7 +27,7 @@ use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
 use crate::render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
-use crate::render::ribbons::Ribbons;
+use crate::render::ribbons::{RibbonDraw, Ribbons};
 use crate::render::warm_up;
 use crate::rider::anim::{JointRecord, world_records};
 use crate::rider::ghosts::{GhostFrame, GhostMaterial, Hologram};
@@ -103,6 +103,7 @@ pub(super) struct BotVisual {
     holo: Vec4,
     alpha: f32,
     ribbon: RacerRibbon,
+    trail: trail::RacerTrail,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -275,14 +276,17 @@ fn ribbon_step(
     ride: Option<Res<crate::ride::Ride>>,
     paused: Option<Res<crate::ride::PausedFrames>>,
     bots: Option<ResMut<Bots>>,
+    level_ribbons: Option<Res<Ribbons>>,
 ) {
     let (Some(ride), Some(mut bots)) = (ride, bots) else { return };
+    let smooth = level_ribbons.is_some_and(|r| r.smooth());
     let Some(race) = ride.session.bots.as_ref() else { return };
     let paused = paused.map_or(0, |p| p.0);
     let Bots { list, trajectories, ribbons, .. } = &mut *bots;
     if ribbons.run != Some(ride.run()) {
         for v in list.iter_mut().flatten() {
             v.ribbon = RacerRibbon::default();
+            v.trail = trail::RacerTrail::default();
         }
         *ribbons = RibbonClock { run: Some(ride.run()), steps: 0, paused, flags: [false; 3] };
     }
@@ -294,12 +298,25 @@ fn ribbon_step(
     }
     let ghost = ride.state.start.as_ref().and_then(|l| l.intro.as_ref()).and_then(|i| i.ghost()).is_some();
     let inputs = alpha_inputs(&ride, race);
+    let laying = trail::TrailStep {
+        race,
+        inputs,
+        ghost,
+        steps,
+        ride_steps: ride.steps,
+        flags: ribbons.flags,
+        collision: &ride.world().collision,
+    };
     // PORT(choice): only the session's racers (bots, explore rivals, the own ghost) carry a ribbon, the live racers (a
     // network session's riders, `live`) none: the console hides a networked record's ribbon in its type-2 branch
     // (`Racers_UpdateFade` 0x82501BA0 ANDs its flag r25 with the record's remote bit clear at 0x825020C0, and
     // `Racer_SetTint` 0x824FD6A0 hands r25 on as the ribbon's visibility) and has no live racers of the port's kind.
     for (k, v) in list.iter_mut().enumerate() {
         let Some(v) = v.as_mut() else { continue };
+        if smooth {
+            trail::step(v, k, trajectories.get(k).copied().flatten(), &laying);
+            continue;
+        }
         let r = &mut v.ribbon;
         let racing = r.track.racing();
         for _ in 0..steps {
@@ -340,14 +357,34 @@ fn ribbon_draws(
     ride: Option<Res<crate::ride::Ride>>,
     bots: Option<Res<Bots>>,
     draws: Option<ResMut<crate::render::ribbons::RibbonDraws>>,
+    level_ribbons: Option<Res<Ribbons>>,
 ) {
     let (Some(ride), Some(bots), Some(mut draws)) = (ride, bots, draws) else { return };
     let lag = (ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time).max(0.0);
     let t = 1.0 - (lag * ssx_physics::SIM_HZ).clamp(0.0, 1.0);
+    if level_ribbons.is_some_and(|r| r.smooth()) {
+        draws.racers.resize_with(bots.list.len(), || None);
+        for (k, (slot, v)) in draws.racers.iter_mut().zip(&bots.list).enumerate() {
+            let Some(v) = v.as_ref() else {
+                *slot = None;
+                continue;
+            };
+            let mut d = match slot.take() {
+                Some(RibbonDraw::Smooth(d)) => d,
+                _ => Default::default(),
+            };
+            trail::draw(v, t, bots.trajectories.get(k).copied().flatten(), &mut d);
+            *slot = Some(RibbonDraw::Smooth(d));
+        }
+        return;
+    }
     draws.racers = bots
         .list
         .iter()
-        .map(|v| v.as_ref().map(|v| RibbonRecord::interpolated(&v.ribbon.records[0], &v.ribbon.records[1], t)))
+        .map(|v| {
+            let r = &v.as_ref()?.ribbon;
+            Some(RibbonDraw::Console(RibbonRecord::interpolated(&r.records[0], &r.records[1], t)))
+        })
         .collect();
 }
 
@@ -410,6 +447,7 @@ pub struct RacersDrawSet;
 mod draw;
 mod keys;
 pub mod live;
+mod trail;
 
 use draw::{FrameFacts, RacerDraw};
 
@@ -1058,6 +1096,7 @@ impl RacerSpawner<'_, '_> {
             holo: Vec4::ZERO,
             alpha: 0.0,
             ribbon: RacerRibbon::default(),
+            trail: trail::RacerTrail::default(),
         }
     }
 }

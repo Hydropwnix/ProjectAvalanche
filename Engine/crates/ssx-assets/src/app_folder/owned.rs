@@ -13,11 +13,12 @@ const MADE: [&str; 8] = [
     "Blocklists",
 ];
 
-const PICTURES: &str = "LauncherArt";
+const PLAYERS_OWN: [&str; 2] = ["LauncherArt", ssx_content::user::FOLDER];
 
-// PORT(choice): the copy-in's names of the player's files without LauncherArt (saves, settings, identity, mods,
-// DLC lists …), the port's own records and what the programs make again; Screenshots and LauncherArt stay, and so does
-// any other name. The console kept saves in its own storage and deleted them from its dashboard.
+// PORT(choice): the copy-in's names of the player's files without LauncherArt and ModFiles (saves, settings, identity,
+// mods and their list, DLC lists …), the port's own records and what the programs make again; Screenshots, LauncherArt
+// and ModFiles stay, and so does any other name. The console kept saves in its own storage and deleted them from its
+// dashboard.
 pub fn deletable(app: &Path, also: &[&str]) -> Vec<PathBuf> {
     let mut found = in_folder(app, also);
     let copy = app.join(dev::FOLDER);
@@ -29,7 +30,7 @@ pub fn deletable(app: &Path, also: &[&str]) -> Vec<PathBuf> {
 }
 
 fn in_folder(app: &Path, also: &[&str]) -> Vec<PathBuf> {
-    let player = copy_in::ITEMS.iter().map(|item| item.name).filter(|name| *name != PICTURES);
+    let player = copy_in::ITEMS.iter().map(|item| item.name).filter(|name| !PLAYERS_OWN.contains(name));
     let own = [
         copy_in::SETTINGS,
         copy_in::STAGING,
@@ -84,6 +85,9 @@ mod tests {
             "Profiles.lock",
             "Saves/ssxvprofile",
             "Mods/snow/mod.toml",
+            "mods.toml",
+            "mods-origins.toml",
+            "succession.toml",
             "settings.json",
             "settings.json.partial",
             "settings.json.broken-2",
@@ -97,6 +101,7 @@ mod tests {
         let theirs = [
             "Screenshots/1.png",
             "LauncherArt/hero.png",
+            "ModFiles/snow/picture/me.png",
             "GameData/setup.json",
             "Mods of mine/a",
             "settings.json.broken-",

@@ -1,3 +1,5 @@
+use ssx_assets::port_options::ButtonIcons;
+
 use super::{Component, HudEnv};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
@@ -538,7 +540,7 @@ impl HudMeters {
                 n.set_info(cx, &DisplayInfo { rotation: -58.0, ..Default::default() }, DI_ROTATION);
             }
             let scheme = env.values.int(id::SETTINGS_GAMEPLAY_CONTROLLER_SCHEME);
-            goto(cx, self.button.as_mut(), if scheme == 1 { "classic" } else { "xbox_rb" });
+            goto(cx, self.button.as_mut(), oxygen_button_frame(scheme, env.icons));
             self.oxygen_ready = true;
             self.oxygen_shown = false;
             return;
@@ -644,6 +646,16 @@ fn goto(cx: &mut Ctx, c: Option<&mut Clip>, label: &str) {
     }
 }
 
+// PORT(choice): the frame follows the player's button icons (`settings.json` `button_icons`, round padicons1); this
+// disc's executable names only `classic` and `xbox_rb`, the frame `ps3_r1` is in the same movie for the PlayStation 3.
+pub fn oxygen_button_frame(scheme: i32, icons: ButtonIcons) -> &'static str {
+    match (scheme, icons) {
+        (1, _) => "classic",
+        (_, ButtonIcons::Xbox360) => "xbox_rb",
+        (_, ButtonIcons::PlayStation3) => "ps3_r1",
+    }
+}
+
 fn show(cx: &mut Ctx, c: Option<&mut Clip>) {
     if let Some(c) = c {
         c.set_visible(cx, true);
@@ -679,6 +691,7 @@ mod tests {
             sounds: &mut sounds,
             nav_events: &mut nav_events,
             gear: slots,
+            icons: Default::default(),
         };
         let mut m = HudMeters::default();
         m.assign(&mut env);
@@ -692,6 +705,14 @@ mod tests {
         assert_eq!(bars(&[0, 3, 7], false, true), (vec![3], true));
         assert_eq!(bars(&[0, 3, 7], false, false), (vec![3], true));
         assert_eq!(bars(&wingsuit, false, false), (vec![], false));
+    }
+
+    #[test]
+    fn the_oxygen_button_follows_the_scheme_and_the_button_icons() {
+        assert_eq!(oxygen_button_frame(0, ButtonIcons::Xbox360), "xbox_rb");
+        assert_eq!(oxygen_button_frame(1, ButtonIcons::Xbox360), "classic");
+        assert_eq!(oxygen_button_frame(0, ButtonIcons::PlayStation3), "ps3_r1");
+        assert_eq!(oxygen_button_frame(1, ButtonIcons::PlayStation3), "classic");
     }
 
     #[test]

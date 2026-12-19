@@ -20,13 +20,18 @@ const fn item(name: &'static str, folder: bool, what: &'static str) -> Item {
     Item { name, folder, what }
 }
 
-// PORT(choice): the player's own files are copied; the logs (game.log …), the caches (LauncherCache, ResourceCache,
-// Blocklists), Benchmarks and Screenshots stay in the old folder (made again, or the player's to move). The console
-// had no folders.
-pub const ITEMS: [Item; 12] = [
+// PORT(choice): the player's own files are copied, the mods with the list of those switched on, the launcher's record
+// of where they came from, the player's files for them (ModFiles) and the moves of their data the player agreed to
+// (succession.toml); the logs (game.log …), the caches (LauncherCache, ResourceCache, Cache, Blocklists), Benchmarks
+// and Screenshots stay in the old folder (made again, or the player's to move). The console had no folders.
+pub const ITEMS: [Item; 16] = [
     item(profiles::PROFILES_DIR, true, "profiles and saves"),
     item(profiles::OLD_SAVES_DIR, true, "the save of 0.4.2 and before"),
     item(crate::content::mods::MODS_DIR, true, "mods"),
+    item(crate::content::mods::ENABLED_FILE, false, "which mods are switched on"),
+    item(crate::content::mods::ORIGINS_FILE, false, "where your mods came from"),
+    item(ssx_content::user::FOLDER, true, "your files for mods"),
+    item(ssx_content::succession::APP_PENDING_FILE, false, "the mods' data moves you agreed to"),
     item("DLC", true, "DLC and title updates"),
     item("Tuner", true, "level-15 data"),
     item("ScriptData", true, "the scripts' stored data"),

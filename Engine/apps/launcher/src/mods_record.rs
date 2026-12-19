@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use ssx_content::version::Version;
 use ssx_files::newer::Syntax;
 
-pub const FILE: &str = "mods-origins.toml";
+pub const FILE: &str = ssx_assets::content::mods::ORIGINS_FILE;
 pub const FORMAT: u32 = 1;
 pub const MAX_BYTES: u64 = 256 << 10;
 pub const MAX_RECORDS: usize = 1_000;

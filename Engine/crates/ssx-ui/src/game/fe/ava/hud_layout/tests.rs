@@ -250,6 +250,29 @@ fn the_pointer_moves_sizes_and_fades_a_part() {
 }
 
 #[test]
+fn the_wheel_and_the_middle_button_over_no_part_change_only_the_edited_one() {
+    let mut s = Screen::open();
+    let read =
+        |at: [f32; 2], middle: [bool; 2], wheel: i32| Pointer { at, moved: true, left: [false; 2], middle, wheel };
+    let nowhere = [200.0, 600.0];
+    assert!(!s.fe.ava.hud.editing && s.fe.ava.hud.part_at(nowhere).is_none());
+    let before = s.fe.ava.hud.draft.clone();
+    pointer(&mut s.fe, read(nowhere, [true, true], 0));
+    pointer(&mut s.fe, read([160.0, 600.0], [false, true], 0));
+    pointer(&mut s.fe, read([160.0, 600.0], [false; 2], 2));
+    let h = &s.fe.ava.hud;
+    assert!(!h.editing && h.mouse.is_none() && h.draft == before, "picking out: nothing changes");
+    s.act("A_AvaHudSelect", 0.0);
+    assert!(s.fe.ava.hud.editing);
+    pointer(&mut s.fe, read(nowhere, [true, true], 0));
+    pointer(&mut s.fe, read([160.0, 600.0], [false, true], 0));
+    pointer(&mut s.fe, read([160.0, 600.0], [false; 2], 0));
+    pointer(&mut s.fe, read([160.0, 600.0], [false; 2], 1));
+    let p = s.fe.ava.hud.draft.get(time());
+    assert_eq!((p.opacity, p.size), (80, 100 + SIZE_STEP), "editing: the edited part, 40 px left and one step up");
+}
+
+#[test]
 fn a_move_stops_at_the_windows_edge() {
     let mut s = Screen::open();
     s.act("A_AvaHudSelect", 0.0);

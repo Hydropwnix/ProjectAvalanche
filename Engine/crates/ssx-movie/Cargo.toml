@@ -21,6 +21,7 @@ libc.workspace = true
 
 [build-dependencies]
 ssx-winres.workspace = true
+cc.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
 seccompiler.workspace = true

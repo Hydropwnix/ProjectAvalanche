@@ -299,6 +299,13 @@ its data in `~/.local/share/project-avalanche` (`$XDG_DATA_HOME/project-avalanch
 overrides it). Once the data is set up, the game also starts on its own:
 `target/release/avalanche-game --big-root <data folder>/GameData/big` (`--help` lists the options).
 
+**Mod movies on macOS.** Keep `avalanche-movie` beside the game. The helper uses VideoToolbox for hardware AV1
+decoding when available. It uses rav1d for monochrome, full-range or odd-sized clips and when hardware decoding
+cannot start. Both paths run in the same sandbox. The helper opens its hardware session before the sandbox is
+sealed and passes video data to it only afterwards. If macOS rejects the sandbox policy, playback stops. The
+parent checks the helper's memory footprint every 100 ms and stops it above 768 MiB. This check allows brief
+spikes between samples. The original disc movies use a separate playback path.
+
 The checks the CI runs (a snapshot also builds the Windows and the Linux download, and a `v*` tag releases
 both):
 
@@ -307,7 +314,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p ssx-movie --all-targets --features sandbox-probe -- -D warnings
 cargo test --workspace
-cargo test -p ssx-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows)
+cargo test -p ssx-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows, macOS)
 ```
 
 ## Open questions in the code
@@ -345,7 +352,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-ui` | the Scaleform player: the menus and the HUD |
 | `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
-| `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d in a program of its own (`avalanche-movie`) inside the operating system's sandbox, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
+| `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
 | `crates/ssx-gameplay` | the multiplayer rules the server applies: instances and their rounds, the chat's and the poses' checks |
 | `crates/ssx-script` | the mods' Luau scripts: the sandboxed runtime on `mlua` (Luau), the budgets, the API, the client host the game runs |
 | `crates/ssx-net-proto` | the multiplayer wire: the pose sample, the join's sealed request and answer, the keys, the names |

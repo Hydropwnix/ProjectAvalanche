@@ -106,6 +106,7 @@ pub struct Settings {
     pub keep_camera: bool,
     pub globe_memory: bool,
     pub gear_by_perk: bool,
+    pub smooth_trails: bool,
     #[serde(deserialize_with = "discord_presence_in", serialize_with = "discord_presence_out")]
     pub discord_presence: DiscordPresence,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,6 +323,7 @@ impl Default for Settings {
             keep_camera: false,
             globe_memory: false,
             gear_by_perk: false,
+            smooth_trails: false,
             // PORT(choice): Discord Rich Presence is on by default in the launcher (the user's decision, 2026-11-15:
             // on, and the player can turn it off); the game without the launcher's flag shows none. The console had
             // no Discord.
@@ -726,6 +728,7 @@ mod tests {
             keep_camera: s.keep_camera,
             globe_memory: s.globe_memory,
             gear_by_perk: s.gear_by_perk,
+            smooth_trails: s.smooth_trails,
         }
     }
 
@@ -962,6 +965,7 @@ mod tests {
             keep_camera: true,
             globe_memory: true,
             gear_by_perk: true,
+            smooth_trails: true,
             discord_presence: DiscordPresence::Off,
             player_name: Some("Elise".into()),
             language: Some("ger_de".into()),

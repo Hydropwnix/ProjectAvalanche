@@ -171,7 +171,11 @@ impl crate::game::GameUi {
             h.spot = super::focus::spot(h.spot, focused, &others, visible);
         }
         let spot = if h.editing && !h.asking { Some(h.spot) } else { None };
-        cx.player.on_top = view_ids(cx);
+        if editing {
+            cx.player.on_top = view_ids(cx);
+        } else if !cx.player.on_top.is_empty() {
+            cx.player.on_top.clear();
+        }
         put_panel(cx, spot);
     }
 }

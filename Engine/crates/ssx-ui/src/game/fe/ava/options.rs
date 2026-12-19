@@ -344,6 +344,10 @@ pub(super) fn save(fe: &mut FrontEnd, popups: Popups) {
         fe.qol = fe.ava.options.settings.qol;
         fe.note(format!("options: quality-of-life switches on {:?} from now on", fe.qol.on()));
     }
+    if fe.ava.options.settings.button_icons != fe.ava.options.kept.button_icons {
+        fe.button_icons = fe.ava.options.settings.button_icons;
+        fe.note(format!("options: button icons {} from now on", fe.button_icons.name()));
+    }
     let (now, kept) = (GraphicsRequest::of(&fe.ava.options.settings), GraphicsRequest::of(&fe.ava.options.kept));
     if now != kept {
         fe.ava.options.graphics_request = Some(now);

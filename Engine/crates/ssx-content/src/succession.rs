@@ -191,8 +191,10 @@ pub const PENDING_FORMAT: u32 = 1;
 pub const MAX_PENDING_BYTES: u64 = 64 << 10;
 pub const MAX_PENDING: usize = 64;
 
+pub const APP_PENDING_FILE: &str = "succession.toml";
+
 pub fn app_pending(app_dir: &Path) -> std::path::PathBuf {
-    app_dir.join("succession.toml")
+    app_dir.join(APP_PENDING_FILE)
 }
 
 pub fn profile_pending(save: &Path) -> std::path::PathBuf {

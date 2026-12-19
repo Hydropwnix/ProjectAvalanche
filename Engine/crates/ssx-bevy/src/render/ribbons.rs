@@ -19,6 +19,7 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use ssx_formats::fxo::state;
 use ssx_physics::session::bots::RACER_POOL;
+use ssx_physics::session::bots::ribbon::smooth::{self, TRAIL_POINTS, TRAIL_VERTICES, TrailDraw, TrailTube};
 use ssx_physics::session::bots::ribbon::{self, RECORD_POINTS, RibbonRecord, SIDES, TubeBuilder, TubeVertex, VERTICES};
 
 use crate::render::fx_states;
@@ -33,6 +34,7 @@ const TECHNIQUE: &str = "translucent";
 const FRAME_HEAD: usize = 32;
 const VERTEX_BYTES: usize = 48;
 const FRAME_BYTES: usize = FRAME_HEAD + VERTICES * VERTEX_BYTES;
+const TRAIL_FRAME_BYTES: usize = FRAME_HEAD + TRAIL_VERTICES * VERTEX_BYTES;
 
 pub const ATTRIBUTE_RIBBON_VERTEX: MeshVertexAttribute =
     MeshVertexAttribute::new("RibbonVertex", 0x8219_F1D8, VertexFormat::Uint32);
@@ -41,6 +43,7 @@ pub const ATTRIBUTE_RIBBON_VERTEX: MeshVertexAttribute =
 pub struct RibbonParams {
     pub fade: Vec4,
     pub racer: u32,
+    pub capacity: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -235,31 +238,64 @@ fn load_fade() -> anyhow::Result<Vec4> {
 
 #[derive(Resource, Default)]
 pub struct RibbonDraws {
-    pub racers: Vec<Option<RibbonRecord>>,
+    pub racers: Vec<Option<RibbonDraw>>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RibbonDraw {
+    Console(RibbonRecord),
+    Smooth(TrailDraw),
+}
+
+impl RibbonDraw {
+    fn shown(&self) -> bool {
+        match self {
+            RibbonDraw::Console(d) => d.visible && d.points.len() > 1,
+            RibbonDraw::Smooth(d) => d.visible && d.points.len() > 1,
+        }
+    }
+}
+
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SmoothTrails(pub bool);
 
 struct RibbonObject {
     entity: Entity,
     tube: TubeBuilder,
+    trail: TrailTube,
     vertices: Vec<TubeVertex>,
 }
 
 #[derive(Resource)]
 pub struct Ribbons {
     racers: Vec<RibbonObject>,
+    smooth: bool,
 }
 
-#[derive(Resource, Default)]
+impl Ribbons {
+    pub fn smooth(&self) -> bool {
+        self.smooth
+    }
+}
+
+#[derive(Resource)]
 pub struct RibbonFrames {
     buffer: AssetId<ShaderBuffer>,
     bytes: Vec<u8>,
     end: usize,
+    frame_bytes: usize,
+}
+
+impl Default for RibbonFrames {
+    fn default() -> Self {
+        RibbonFrames { buffer: AssetId::default(), bytes: Vec::new(), end: 0, frame_bytes: FRAME_BYTES }
+    }
 }
 
 impl RibbonFrames {
     fn write(&mut self, k: usize, colour: Vec4, points: usize, vertices: &[TubeVertex]) {
-        let at = k * FRAME_BYTES;
-        if let Some(out) = self.bytes.get_mut(at..at + FRAME_BYTES) {
+        let at = k * self.frame_bytes;
+        if let Some(out) = self.bytes.get_mut(at..at + self.frame_bytes) {
             self.end = self.end.max(at + write_frame(out, colour, points, vertices));
         }
     }
@@ -272,7 +308,8 @@ fn put_floats(out: &mut [u8; 16], v: [f32; 4]) {
 }
 
 fn write_frame(out: &mut [u8], colour: Vec4, points: usize, vertices: &[TubeVertex]) -> usize {
-    let points = points.min(RECORD_POINTS).min(vertices.len() / SIDES);
+    let holds = out.len().saturating_sub(FRAME_HEAD) / (SIDES * VERTEX_BYTES);
+    let points = points.min(holds).min(vertices.len() / SIDES);
     let (head, body) = out.split_at_mut(FRAME_HEAD);
     let (floats, _) = head.as_chunks_mut::<16>();
     put_floats(&mut floats[0], colour.to_array());
@@ -294,6 +331,13 @@ fn tube_mesh() -> Mesh {
     mesh
 }
 
+fn trail_mesh() -> Mesh {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(ATTRIBUTE_RIBBON_VERTEX, (0..TRAIL_VERTICES as u32).collect::<Vec<u32>>());
+    mesh.insert_indices(Indices::U16(smooth::trail_indices(TRAIL_POINTS)));
+    mesh
+}
+
 // PORT(choice): every ribbon draws one static mesh (the vertices' numbers 0…767 and the tube's 127 segments' 4572
 // indices) with its frame in one storage buffer of four fixed frames (36 896 bytes each: ribbonColour, the point
 // count, 768 vertices of 0x30 bytes), which the render world overwrites in place with one write a frame; the vertex
@@ -301,7 +345,8 @@ fn tube_mesh() -> Mesh {
 // cost the race on Sentinel (four ribbons) 0.38 ms a frame, 0.16 ms of it re-allocating the mesh and 0.1 ms its
 // re-extraction, bounds and re-specialisation; the console filled one of two dynamic 768-vertex buffers per ribbon
 // each frame, swapped them and drew the first 12 (n − 1) triangles of its static index buffer (0x82FC82A8,
-// 0x82FC8810).
+// 0x82FC8810). With the switch `smooth_trails` (taken at the spawn: the level's trails are all smooth or none) the mesh
+// numbers 3072 vertices with 511 segments' 18 396 indices and the frames hold 3072 vertices (147 488 bytes).
 fn spawn(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -309,6 +354,7 @@ fn spawn(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     (post, root): (Option<Res<crate::render::post::PostSettings>>, Option<Res<crate::render::lighting::BigRoot>>),
     mut followed: ResMut<FollowedHooks<RibbonMaterial>>,
+    trails: Option<Res<SmoothTrails>>,
 ) {
     if crate::render::post::env_is("SSX_RIBBONS", "off") {
         info!("ribbons: off (SSX_RIBBONS)");
@@ -322,8 +368,16 @@ fn spawn(
         }
     };
     let ldr = post.is_some();
-    let mesh = meshes.add(tube_mesh());
-    let mut frames = ShaderBuffer::with_size((RACER_POOL * FRAME_BYTES) as u64, RenderAssetUsages::default());
+    let smooth = trails.is_some_and(|t| t.0);
+    let (capacity, frame_bytes, mesh) = match smooth {
+        true => (TRAIL_POINTS, TRAIL_FRAME_BYTES, trail_mesh()),
+        false => (RECORD_POINTS, FRAME_BYTES, tube_mesh()),
+    };
+    if smooth {
+        info!("ribbons: smooth trails (the switch smooth_trails; the console's trails off)");
+    }
+    let mesh = meshes.add(mesh);
+    let mut frames = ShaderBuffer::with_size((RACER_POOL * frame_bytes) as u64, RenderAssetUsages::default());
     frames.buffer_usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
     frames.label = "ribbon frames".into();
     let frames = buffers.add(frames);
@@ -332,7 +386,7 @@ fn spawn(
     let mut drawn = Vec::with_capacity(RACER_POOL);
     let mut racers = Vec::with_capacity(RACER_POOL);
     for k in 0..RACER_POOL {
-        let params = RibbonParams { fade, racer: k as u32 };
+        let params = RibbonParams { fade, racer: k as u32, capacity: capacity as u32 };
         let material = materials.add(RibbonMaterial {
             params,
             frames: frames.clone(),
@@ -362,15 +416,16 @@ fn spawn(
                 NotShadowCaster,
             ))
             .id();
-        let tube = TubeBuilder::new(ribbon::hexagon());
-        racers.push(RibbonObject { entity, tube, vertices: Vec::with_capacity(VERTICES) });
+        let (tube, trail) = (TubeBuilder::new(ribbon::hexagon()), TrailTube::new(ribbon::hexagon()));
+        racers.push(RibbonObject { entity, tube, trail, vertices: Vec::with_capacity(SIDES * capacity) });
     }
     if let Some(hook) = &hook {
         followed.add("ribbons", hook, drawn);
     }
-    commands.insert_resource(Ribbons { racers });
+    commands.insert_resource(Ribbons { racers, smooth });
     commands.insert_resource(RibbonDraws::default());
-    commands.insert_resource(RibbonFrames { buffer: frames.id(), bytes: vec![0; RACER_POOL * FRAME_BYTES], end: 0 });
+    let bytes = vec![0; RACER_POOL * frame_bytes];
+    commands.insert_resource(RibbonFrames { buffer: frames.id(), bytes, end: 0, frame_bytes });
 }
 
 fn build(
@@ -385,13 +440,21 @@ fn build(
     let eye = cameras.iter().find(|(c, _)| c.is_active).map(|(_, t)| t.translation());
     for (k, object) in ribbons.racers.iter_mut().enumerate() {
         let record = draws.racers.get(k).and_then(Option::as_ref);
-        let drawn = record.filter(|d| d.visible && d.points.len() > 1).zip(eye);
+        let drawn = record.filter(|d| d.shown()).zip(eye);
         if let Ok(mut v) = shown.get_mut(object.entity) {
             v.set_if_neq(if drawn.is_some() { Visibility::Visible } else { Visibility::Hidden });
         }
-        let Some((d, eye)) = drawn else { continue };
-        object.tube.build(&d.points, eye, &mut object.vertices);
-        frames.write(k, d.colour, d.points.len(), &object.vertices);
+        match drawn {
+            Some((RibbonDraw::Console(d), eye)) => {
+                object.tube.build(&d.points, eye, &mut object.vertices);
+                frames.write(k, d.colour, d.points.len(), &object.vertices);
+            }
+            Some((RibbonDraw::Smooth(d), eye)) => {
+                object.trail.build(&d.points, eye, &mut object.vertices);
+                frames.write(k, d.colour, d.points.len(), &object.vertices);
+            }
+            None => {}
+        }
     }
 }
 
@@ -421,6 +484,7 @@ pub fn register(app: &mut App) {
     embed_shaders(app);
     app.add_plugins(MaterialPlugin::<RibbonMaterial>::default())
         .init_resource::<FollowedHooks<RibbonMaterial>>()
+        .init_resource::<SmoothTrails>()
         .add_systems(
             bevy::prelude::Update,
             (follow_content::<RibbonMaterial>, runtime::follow_hooks::<RibbonMaterial>).chain(),

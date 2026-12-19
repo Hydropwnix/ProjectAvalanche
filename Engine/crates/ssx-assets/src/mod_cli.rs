@@ -219,9 +219,21 @@ fn print_findings(dir: &Path, report: &ssx_assets::content::modtool::check::Repo
     report.checked.errors()
 }
 
+impl ModCommand {
+    fn writes_app_folder(&self) -> bool {
+        matches!(self, ModCommand::Install { .. } | ModCommand::Reset { .. })
+    }
+}
+
 pub fn run_mod(command: ModCommand) -> Result<()> {
     use ssx_assets::content::modtool::{self, check};
-    let app = ssx_assets::app_folder::resolved()?.path.clone();
+    let app = if command.writes_app_folder() {
+        ssx_assets::app_folder::checked()
+    } else {
+        ssx_assets::app_folder::resolved()
+    }?
+    .path
+    .clone();
     fn options<'a>(a: &'a CheckArgs, app: &'a Path, data: &'a Path, dlc: Option<&'a Path>) -> check::CheckOptions<'a> {
         let texture_limits = ssx_content::texture::Limits { max_side: a.max_texture_side, ..Default::default() };
         check::CheckOptions {
@@ -499,5 +511,16 @@ mod tests {
         let all = parse(&["reset", "neon", "--profile", "0123456789abcdef", "--items", "--dry-run"]);
         assert!(matches!(all, Ok(ModCommand::Reset { items: true, dry_run: true, .. })));
         assert!(parse(&["reset", "neon"]).is_err(), "a profile is named");
+    }
+
+    #[test]
+    fn install_and_reset_take_the_folder_as_a_writer() {
+        let writes = |args: &[&str]| parse(args).unwrap().writes_app_folder();
+        assert!(writes(&["install", "x.zip"]) && writes(&["install", "pkg", "--replace", "--disabled"]));
+        assert!(writes(&["reset", "neon", "--profile", "active"]));
+        assert!(writes(&["reset", "neon", "--profile", "active", "--dry-run"]));
+        for reader in [&["check", "pkg"][..], &["tree", "pkg"], &["defs", "pkg"], &["pack", "pkg"], &["new", "x"]] {
+            assert!(!writes(reader), "{reader:?}");
+        }
     }
 }

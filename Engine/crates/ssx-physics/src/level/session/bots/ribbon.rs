@@ -113,6 +113,14 @@ pub struct RibbonTrack {
 
 impl RibbonTrack {
     pub fn update(&mut self, flags: [bool; 3], dt: f32, at: Vec3, ribbon: &mut Ribbon) -> bool {
+        if !self.advance(flags, dt) {
+            return false;
+        }
+        ribbon.add_point(self.time, at);
+        true
+    }
+
+    pub fn advance(&mut self, flags: [bool; 3], dt: f32) -> bool {
         let finished = flags[CROSSED_FINISH_LINE] || flags[RACE_ENDED];
         if self.racing && finished {
             self.racing = false;
@@ -123,8 +131,11 @@ impl RibbonTrack {
             return false;
         }
         self.time += dt;
-        ribbon.add_point(self.time, at);
         true
+    }
+
+    pub fn time(&self) -> f32 {
+        self.time
     }
 
     pub fn racing(&self) -> bool {
@@ -245,8 +256,6 @@ impl TubeBuilder {
             self.last.clear();
             return;
         }
-        let inv = vmx::recip(RADIUS_OVER_M);
-        let span = vmx::sub(RADIUS_FAR, RADIUS_NEAR);
         let mut ends = (0.0f32, (n - 1) as f32 * SAMPLE_STEP_S);
         let shift = self.last.iter().take(SHIFT_SEARCH).position(|c| same_bits(c.key[1], points[0])).unwrap_or(0);
         self.next.clear();
@@ -262,18 +271,24 @@ impl TubeBuilder {
                 }
             };
             self.next.push(PointDirections { key, directions });
-            let to_camera = lanes(|k| vmx::sub(p[k], camera[k]));
-            let d2 = vmx::dot3(to_camera.to_array(), to_camera.to_array());
-            let d = if vmx::eq(0.0, d2) { 0.0 } else { vmx::mul(d2, vmx::rsqrte(d2)) };
-            let s = vmx::min(1.0, vmx::max(0.0, vmx::mul(inv, vmx::sub(d, RADIUS_FROM_M))));
-            let radius = vmx::madd(span, s, RADIUS_NEAR);
-            for dir in directions {
-                let position = lanes(|k| vmx::madd(dir[k], radius, p[k]));
-                out.push(TubeVertex { position, direction: dir, colour: Vec4::new(1.0, 1.0, 1.0, fade) });
-            }
+            ring(out, p, &directions, fade, camera);
             ends = (vmx::add(ends.0, SAMPLE_STEP_S), vmx::add(ends.1, -SAMPLE_STEP_S));
         }
         std::mem::swap(&mut self.last, &mut self.next);
+    }
+}
+
+fn ring(out: &mut Vec<TubeVertex>, p: Vec3, directions: &[Vec3; SIDES], fade: f32, camera: Vec3) {
+    let inv = vmx::recip(RADIUS_OVER_M);
+    let span = vmx::sub(RADIUS_FAR, RADIUS_NEAR);
+    let to_camera = lanes(|k| vmx::sub(p[k], camera[k]));
+    let d2 = vmx::dot3(to_camera.to_array(), to_camera.to_array());
+    let d = if vmx::eq(0.0, d2) { 0.0 } else { vmx::mul(d2, vmx::rsqrte(d2)) };
+    let s = vmx::min(1.0, vmx::max(0.0, vmx::mul(inv, vmx::sub(d, RADIUS_FROM_M))));
+    let radius = vmx::madd(span, s, RADIUS_NEAR);
+    for &dir in directions {
+        let position = lanes(|k| vmx::madd(dir[k], radius, p[k]));
+        out.push(TubeVertex { position, direction: dir, colour: Vec4::new(1.0, 1.0, 1.0, fade) });
     }
 }
 
@@ -302,7 +317,10 @@ fn unit(v: Vec3) -> Vec3 {
 }
 
 pub fn tube_indices(points: usize) -> Vec<u16> {
-    let segments = points.saturating_sub(1).min(RECORD_POINTS - 1);
+    segment_indices(points.saturating_sub(1).min(RECORD_POINTS - 1))
+}
+
+fn segment_indices(segments: usize) -> Vec<u16> {
     let mut out = Vec::with_capacity(segments * SIDES * 6);
     for r in 0..segments {
         for k in 0..SIDES {
@@ -314,6 +332,8 @@ pub fn tube_indices(points: usize) -> Vec<u16> {
     }
     out
 }
+
+pub mod smooth;
 
 #[cfg(test)]
 mod tests;

@@ -29,6 +29,7 @@ pub struct HudEnv<'a> {
     pub sounds: &'a mut Vec<u32>,
     pub nav_events: &'a mut Vec<String>,
     pub gear: [bool; 15],
+    pub icons: ssx_assets::port_options::ButtonIcons,
 }
 
 pub trait Component {
@@ -572,6 +573,7 @@ fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
         sounds: &mut sounds,
         nav_events: &mut nav_events,
         gear: [false; 15],
+        icons: Default::default(),
     };
     f(&mut cx, &mut env);
 }

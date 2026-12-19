@@ -6,6 +6,7 @@ use ssx_formats::attrib::collection::{self, FieldData};
 use ssx_formats::attrib::{Schema, Value as AttribValue, Vault, fnv1};
 
 use ssx_assets::career::random;
+use ssx_assets::port_options::ButtonIcons;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
@@ -31,11 +32,19 @@ pub struct Tip {
     pub key: u32,
     pub text: String,
     pub title: String,
-    pub image: String,
+    pub image_format: String,
     pub controller: Vec<String>,
     pub global_event: Vec<String>,
     pub screen_type: i64,
     pub pro_tip: String,
+}
+
+impl Tip {
+    // PORT(choice): the tag follows the player's button icons (`settings.json` `button_icons`, round padicons1): `ps3`
+    // takes the disc's PlayStation 3 pictures of the same tips; this disc's executable formats with `xbox` only.
+    pub fn image(&self, icons: ButtonIcons) -> String {
+        self.image_format.replace("%s", icons.tag())
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -142,7 +151,7 @@ impl Tips {
                 key: c.key,
                 text: one(0x3A6C_C2B8),
                 title: one(0xDCE0_E62D),
-                image: one(0x838A_6D86).replace("%s", "xbox"),
+                image_format: one(0x838A_6D86),
                 controller: get(0xF637_FFB1),
                 global_event: get(0xF837_527E),
                 screen_type,
@@ -283,7 +292,7 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
         fe.loading.list = Some(list);
         fe.note(format!("loading tips (drop {:#010x}): {}; first {first:?}", fe.current_drop, log.join("; ")));
     }
-    let tips = &fe.loading.tips;
+    let (tips, icons) = (&fe.loading.tips, fe.button_icons);
     let pro = |cx: &mut Ctx, loc: &mut Localization, o: &Value, body: &str| {
         set_text(cx, loc, o, "tipProTip", body);
         set_text(cx, loc, o, "tipProTipTitle", "TXT_PRO_TIP_TITLE");
@@ -296,7 +305,7 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
                 let t = tips.tips.iter().find(|t| t.key == *key).cloned().unwrap_or_default();
                 set_text(cx, loc, &o, "tipText", &t.text);
                 set_text(cx, loc, &o, "tipTitle", &t.title);
-                let _ = cx.set_member(&o, "tipPrimaryImage", Value::str(&t.image));
+                let _ = cx.set_member(&o, "tipPrimaryImage", Value::str(&t.image(icons)));
                 for (k, c) in t.controller.iter().enumerate() {
                     set_text(cx, loc, &o, &format!("controllerText{k}"), c);
                 }
@@ -319,4 +328,18 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     let arr = Value::Object(cx.new_array(items));
     let _ = cx.set_member(&out, "tipArray", arr);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tips_picture_takes_the_tag_of_the_button_icons() {
+        let t = Tip { image_format: "assets/loading_screens/loading_flying_%s.dds".into(), ..Default::default() };
+        assert_eq!(t.image(ButtonIcons::Xbox360), "assets/loading_screens/loading_flying_xbox.dds");
+        assert_eq!(t.image(ButtonIcons::PlayStation3), "assets/loading_screens/loading_flying_ps3.dds");
+        let plain = Tip { image_format: "assets/loading_screens/loading_boost.dds".into(), ..Default::default() };
+        assert_eq!(plain.image(ButtonIcons::PlayStation3), plain.image(ButtonIcons::Xbox360));
+    }
 }

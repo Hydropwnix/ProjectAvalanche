@@ -330,6 +330,16 @@ fn take_camera_qol(ui: Option<Res<GameUiRes>>, qol: Option<ResMut<crate::camera:
     }
 }
 
+fn take_smooth_trails(ui: Option<Res<GameUiRes>>, trails: Option<ResMut<crate::render::ribbons::SmoothTrails>>) {
+    use bevy::ecs::change_detection::DetectChangesMut;
+    let (Some(ui), Some(mut trails)) = (ui, trails) else { return };
+    let Some(fe) = ui.fe.as_ref() else { return };
+    let on = fe.qol.smooth_trails;
+    if trails.set_if_neq(crate::render::ribbons::SmoothTrails(on)) {
+        info!("shell: the racers' smooth trails {} from the next level", if on { "on" } else { "off" });
+    }
+}
+
 fn take_graphics(
     ui: Option<ResMut<GameUiRes>>,
     mut pace: ResMut<pace::FramePace>,
@@ -581,6 +591,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     fe.range_movies = a.range_movies;
     fe.menu_focus = a.menu_focus;
     fe.qol = fe.ava.options.kept.qol;
+    fe.button_icons = fe.ava.options.kept.button_icons;
     #[cfg(feature = "net")]
     {
         fe.ava.browser.app_dir = Some(ssx_assets::setup::app_dir());
@@ -608,6 +619,12 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     }
     if !fe.qol.is_original() {
         notes.push(format!("options: quality-of-life switches on {:?} (port options; the game has none)", fe.qol.on()));
+    }
+    if fe.button_icons != ssx_assets::port_options::ButtonIcons::default() {
+        notes.push(format!(
+            "options: button icons {} (port option; this disc draws the Xbox 360's)",
+            fe.button_icons.name()
+        ));
     }
     notes.extend(profile.apply_unlockables(&fe.career));
     for problem in &fe.career.unlock_problems {
@@ -930,7 +947,11 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
                 .chain()
                 .after(crate::ride::RideStepSet),
         )
-        .add_systems(Update, (take_view_distance, take_graphics, take_perf_overlay, take_camera_qol).after(shell_step))
+        .add_systems(
+            Update,
+            (take_view_distance, take_graphics, take_perf_overlay, take_camera_qol, take_smooth_trails)
+                .after(shell_step),
+        )
         .add_systems(Update, ui_reboot.after(shell_step))
         .add_systems(Last, exit::settle_writers)
         .add_systems(Update, game_level::photo_frame.after(shell_step).after(crate::camera::chase::follow))
