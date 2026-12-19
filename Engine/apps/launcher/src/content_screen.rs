@@ -1,7 +1,9 @@
 mod details;
+mod icons;
 mod rows;
 
 pub use details::{Details, below_mods};
+pub use icons::Icons;
 pub use rows::{load_summary, shown, tile};
 
 use std::path::{Path, PathBuf};
@@ -61,7 +63,9 @@ impl Launcher {
         let ctx = ui.ctx().clone();
         if self.browse.poll(&ctx) {
             self.refresh_mods(&ctx);
+            self.icons.read_again();
         }
+        self.mod_icons(&ctx, self.content_tab == ContentTab::Installed);
         let view = content::View {
             tab: self.content_tab,
             lead: LEAD,

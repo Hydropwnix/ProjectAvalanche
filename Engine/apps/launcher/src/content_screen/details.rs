@@ -31,6 +31,8 @@ enum Act {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Details {
     pub title: String,
+    pub tile: String,
+    pub picture: Option<crate::ui::parts::Picture>,
     pub text: String,
     pub facts: Vec<(String, String)>,
     pub warnings: Vec<String>,
@@ -417,7 +419,9 @@ impl Launcher {
             let row = s.rows.iter().find(|r| r.folder == folder)?;
             let skipped =
                 row.enabled.then(|| s.report.as_ref()?.skipped.iter().find(|k| k.folder == row.folder)).flatten();
-            let mut d = Details { title: title_of(row), ..Details::default() };
+            let title = title_of(row);
+            let tile = super::rows::tile(&title);
+            let mut d = Details { title, tile, picture: self.mod_picture(s, row), ..Details::default() };
             match &row.package {
                 Ok(m) => {
                     let r = &m.resource;
@@ -537,6 +541,7 @@ impl Launcher {
         let close = egui::Id::new("details close");
         let buttons = [(crate::ui::settings::table::Button::new("Close"), close)];
         let out = crate::ui::dialog::show(ctx, egui::Id::new("details"), &d.title, &d.text, &buttons, |ui, _room| {
+            tile(ui, &d.tile, d.picture);
             facts(ui, &d.facts, &d.warnings);
         });
         if out.clicked.is_some() || out.closed {
@@ -552,6 +557,20 @@ const FACT_LABEL: crate::ui::css::Type = crate::ui::css::Type::mono(500, 11.0).s
 const FACT_TEXT: crate::ui::css::Type = crate::ui::css::Type::sans(400, 13.0).line(19.5);
 const FACT_LABEL_W: f32 = 96.0;
 const FACTS_TOP: f32 = 10.0;
+
+// PORT(choice): a mod's details dialog shows the row's `.tile` (44 × 44, r 8: its project's icon, or its initials) 10
+// below the text, above the facts; the mockup has no such dialog. The console had no launcher.
+const TILE_TOP: f32 = 10.0;
+
+fn tile(ui: &mut egui::Ui, initials: &str, picture: Option<crate::ui::parts::Picture>) {
+    if initials.is_empty() && picture.is_none() {
+        return;
+    }
+    use crate::ui::parts::{TILE_SIDE, tile};
+    ui.add_space(TILE_TOP);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(TILE_SIDE, TILE_SIDE), egui::Sense::hover());
+    tile(ui.painter(), r.min, initials, picture);
+}
 
 fn facts(ui: &mut egui::Ui, facts: &[(String, String)], warnings: &[String]) {
     use crate::ui::css::{self, Block};

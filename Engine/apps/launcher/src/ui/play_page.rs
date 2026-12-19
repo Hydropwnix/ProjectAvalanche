@@ -364,7 +364,10 @@ fn button(ui: &mut Ui, painter: &Painter, f: &Frame, path: &str, at: Pos2, text:
         true => {
             (Look::fill(Color32::TRANSPARENT).border(1.0, Color32::TRANSPARENT).radius(st::R_SM), st::mix(FG_2, FG, t))
         }
-        false => (Look::fill(st::mix(st::SURFACE, st::SURFACE_2, t)).border(1.0, LINE_2).radius(st::R_SM), FG),
+        false => {
+            let border = st::mix(LINE_2, st::HOVER_LINE, t);
+            (Look::fill(st::mix(st::SURFACE, st::SURFACE_2, t)).border(1.0, border).radius(st::R_SM), FG)
+        }
     };
     let s = pressed(ui, &response);
     let shown = scaled(rect, s);
@@ -561,10 +564,16 @@ fn play_block(
         Fill::Outline => (Color32::TRANSPARENT, CYAN, CYAN),
     };
     let look = Look::fill(fill).border(1.0, border).radius(st::R_SM);
+    let h = st::transition(&ctx, response.id.with("hover"), super::settings::controls::lit(&response));
+    let (fill, border, label) = match view.fill {
+        Fill::Solid => (st::mix(CYAN, st::CYAN_HOVER, h), border, label),
+        Fill::Progress(_) => (fill, st::mix(border, CYAN, h), label),
+        Fill::Outline => (fill, st::mix(CYAN, st::CYAN_HOVER, h), st::mix(CYAN, st::CYAN_HOVER, h)),
+    };
     let s = pressed(ui, &response);
     let shown = scaled(play, s);
     let shown_fill = st::glide_color(&ctx, response.id.with("fill"), fill, st::TRANSITION_S);
-    css::fill_box(painter, shown, Look { fill: shown_fill, radius: st::R_SM * s, ..look });
+    css::fill_box(painter, shown, Look { fill: shown_fill, radius: st::R_SM * s, ..look.border(1.0, border) });
     let progress = match view.fill {
         Fill::Progress(p) => p.clamp(0.0, 1.0),
         _ => 0.0,
@@ -600,13 +609,18 @@ fn play_block(
         super::nav::ring_around(painter, play, st::R_SM);
     }
     let gear = f.rect(LEFT + BLOCK_W - ROW_H, row, ROW_H, ROW_H);
-    css::boxed(painter, "gear", gear, Look::fill(CARD).border(1.0, LINE_2).radius(st::R_SM));
+    let gear_response = target(ui, "gear", gear);
+    let h = st::transition(&ctx, gear_response.id.with("hover"), super::settings::controls::lit(&gear_response));
+    let gear_look = Look::fill(CARD).border(1.0, LINE_2).radius(st::R_SM);
+    let shown_look = Look::fill(st::mix(CARD, st::SURFACE_2, h)).border(1.0, st::mix(LINE_2, st::HOVER_LINE, h));
+    css::fill_box(painter, gear, shown_look.radius(st::R_SM));
+    css::record(&ctx, css::Element::area("gear", gear).with_look(&gear_look));
     let icon_rect = Rect::from_center_size(gear.center(), vec2(20.0, 20.0));
-    vector::draw(painter, if view.pause { Icon::Pause } else { Icon::Gear }, icon_rect, FG_2);
+    vector::draw(painter, if view.pause { Icon::Pause } else { Icon::Gear }, icon_rect, st::mix(FG_2, FG, h));
     area(&ctx, "gear.svg", icon_rect);
     vector::record(&ctx, if view.pause { Icon::Pause } else { Icon::Gear }, icon_rect, "gear.svg");
     area(&ctx, "playrow", f.rect(LEFT, row, BLOCK_W, ROW_H));
-    if target(ui, "gear", gear).clicked() {
+    if gear_response.clicked() {
         out.push(Intent::Gear);
     }
 

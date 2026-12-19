@@ -497,10 +497,7 @@ fn row(
     if let Some(o) = &b.orig {
         controls::orig(&painter, at(o));
     }
-    let id = Id::new(("settings control", view.tab, r.key));
-    if matches!(r.control, Control::Select { .. }) && state.list.is_some_and(|(k, _)| k == r.key) {
-        state.list_at = Some(at(&b.control));
-    }
+    let id = control_id(view.tab, r.key);
     let drawn = controls::draw(&mut ui, id, at(&b.control), &r.control);
     if r.enabled {
         if let Some(input) = drawn.input {
@@ -512,6 +509,9 @@ fn row(
                 _ => Some((r.key, true)),
             };
         }
+    }
+    if matches!(r.control, Control::Select { .. }) && state.list.is_some_and(|(k, _)| k == r.key) {
+        state.list_at = Some(at(&b.control));
     }
     if let (Some(l), Some(text)) = (&b.log, &r.log) {
         log(&mut ui, id.with("log"), at(l), text);
@@ -525,7 +525,8 @@ fn log(ui: &mut Ui, id: Id, r: Rect, text: &str) {
     css::record(&ctx, css::Element::area("log", r).with_look(&look));
     let [py, px] = layout::LOG_PAD;
     let inner = r.shrink(1.0);
-    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let (set, _) = layout::log_rows(&ctx, text, r.width());
+    let lines = &set.rows;
     let content_h = lines.len() as f32 * layout::LOG.line_height() + 2.0 * py;
     let salt = format!("{id:?}");
     let follow = scroll::Follow { jump: None, stick: true, instant: false };
@@ -698,10 +699,15 @@ fn go_to(ctx: &egui::Context, state: &mut State, asked: &mut Asked, hit: &Hit) {
 
 // PORT(choice): a dropdown's list in the style of the approved mockup's popovers (styles.css `.pop`, `.opt`: the
 // shell's), 6 under the box and at least as wide, the value now ticked, at most 400 high (the search results' limit)
-// and scrolling, above the box when it does not fit under it; the mockup draws only the closed box. The console had no
+// and scrolling, above the box when it does not fit under it, the keys in it from its opening (the arrows move through
+// it, Enter picks, Esc closes, as Chrome's `<select>`); the mockup draws only the closed box. The console had no
 // launcher.
 const LIST_GAP: f32 = 6.0;
 const LIST_MAX_H: f32 = 400.0;
+
+pub(super) fn control_id(tab: SettingsTab, key: Key) -> Id {
+    Id::new(("settings control", tab, key))
+}
 
 fn list(ui: &mut Ui, f: &Frame, view: &View<'_>, state: &mut State, key: Key, opened: bool, asked: &mut Asked) {
     let table = view.tables.iter().find(|(t, _)| *t == view.tab).map(|(_, t)| t);
@@ -721,8 +727,7 @@ fn list(ui: &mut Ui, f: &Frame, view: &View<'_>, state: &mut State, key: Key, op
     } else {
         (crate::ui::shell::Anchor::BottomLeft(pos2(at.min.x, at.min.y - LIST_GAP)), above)
     };
-    let fit =
-        crate::ui::shell::Fit { anchor, width, max_h: LIST_MAX_H.min(room), show: if opened { *on } else { None } };
+    let fit = crate::ui::shell::Fit::list(anchor, width, LIST_MAX_H.min(room), opened, *on);
     let (chosen, closed) = crate::ui::shell::popover_in(ui, "settings list", fit, &opts, at);
     state.list = Some((key, false));
     if let Some(i) = chosen {
@@ -730,5 +735,8 @@ fn list(ui: &mut Ui, f: &Frame, view: &View<'_>, state: &mut State, key: Key, op
     }
     if chosen.is_some() || closed {
         state.list = None;
+    }
+    if chosen.is_some() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        ui.memory_mut(|m| m.request_focus(control_id(view.tab, key)));
     }
 }

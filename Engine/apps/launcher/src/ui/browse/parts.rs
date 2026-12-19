@@ -69,7 +69,8 @@ pub fn select_size(ctx: &egui::Context, shown: &str) -> egui::Vec2 {
 }
 
 // PORT(choice): a dropdown's list as the Settings page opens one (the shell's `.pop` of `.opt`s, 6 under the box and as
-// wide, the value now ticked, at most 400 high); the mockup draws only the closed box. The console had no launcher.
+// wide, the value now ticked, at most 400 high, the keys in it from its opening); the mockup draws only the closed box.
+// The console had no launcher.
 const LIST_GAP: f32 = 6.0;
 const LIST_MAX_H: f32 = 400.0;
 
@@ -95,12 +96,8 @@ pub fn select(
         return None;
     }
     let opts: Vec<Opt> = options.iter().enumerate().map(|(i, o)| Opt::new(o.clone()).ticked(on == Some(i))).collect();
-    let fit = shell::Fit {
-        anchor: Anchor::TopLeft(pos2(rect.min.x, rect.max.y + LIST_GAP)),
-        width: rect.width(),
-        max_h: LIST_MAX_H,
-        show: if state.opened { on } else { None },
-    };
+    let anchor = Anchor::TopLeft(pos2(rect.min.x, rect.max.y + LIST_GAP));
+    let fit = shell::Fit::list(anchor, rect.width(), LIST_MAX_H, state.opened, on);
     let (chosen, closed) = shell::popover_in(ui, &format!("{id:?} list"), fit, &opts, rect);
     state.opened = false;
     if chosen.is_some() || closed {

@@ -2,6 +2,7 @@ use std::net::Ipv4Addr;
 
 use eframe::egui;
 
+use super::server_part::{self, Get};
 use crate::app::Launcher;
 use crate::command;
 use crate::host::{self, Listen, Shown};
@@ -95,6 +96,12 @@ impl Launcher {
         } else if self.host.setup.as_ref().is_some_and(host::Process::running) {
             if let Some(p) = &mut self.host.setup {
                 p.kill();
+            }
+        } else if !command::server_exe().is_file() {
+            match Get::of(&self.server_seen(), self.host.server_asked.as_ref()) {
+                Get::Paused => self.retry_update(ctx),
+                Get::Offer(_) | Get::Failed(_) => self.download_server(ctx),
+                _ => {}
             }
         } else if !ssx_assets::subset::is_complete(&self.settings.host.data_dir()) {
             self.host_prepare(ctx);
@@ -281,8 +288,28 @@ impl Launcher {
         let checking = self.host.check.as_ref().is_some_and(host::Process::running);
         let lines = self.host.lines();
         let server_lines = if self.host.shown == Shown::Server { lines.clone() } else { self.server_lines() };
-        let (chip, text) = match (&self.host.server, running, setting_up, checking) {
-            (Some(p), true, _, _) => {
+        let get = (!have_server).then(|| Get::of(&self.server_seen(), self.host.server_asked.as_ref()));
+        let getting = match &get {
+            Some(Get::Getting { fraction, received, total }) => {
+                Some((("DOWNLOADING", hosting::DOT_BUSY), server_part::getting_line(*received, *total, *fraction)))
+            }
+            Some(Get::Installing) => Some((
+                ("INSTALLING", hosting::DOT_BUSY),
+                "Putting the dedicated server beside the launcher\u{2026}".to_owned(),
+            )),
+            Some(Get::Checking) => {
+                Some((("CHECKING", hosting::DOT_BUSY), "Looking up the dedicated server's files\u{2026}".to_owned()))
+            }
+            Some(Get::Ready(_)) => Some((
+                ("READY", hosting::DOT_BUSY),
+                "The dedicated server is downloaded and goes in as soon as nothing else needs the launcher's files."
+                    .to_owned(),
+            )),
+            _ => None,
+        };
+        let (chip, text) = match (getting, &self.host.server, running, setting_up, checking) {
+            (Some(shown), ..) => shown,
+            (None, Some(p), true, _, _) => {
                 let word = if listed(&server_lines) { "LISTED" } else { "RUNNING" };
                 let text = format!(
                     "Running on port {} (process {}). It keeps running until you stop it or close the launcher.",
@@ -290,31 +317,34 @@ impl Launcher {
                 );
                 ((word, hosting::DOT_RUNNING), text)
             }
-            (_, _, true, _) => {
+            (None, _, _, true, _) => {
                 (("PREPARING", hosting::DOT_BUSY), "Copying the server's rules from your game data\u{2026}".into())
             }
-            (_, _, _, true) => (("CHECKING", hosting::DOT_BUSY), "Checking the server's folder\u{2026}".into()),
-            (Some(p), false, _, _) => {
+            (None, _, _, _, true) => (("CHECKING", hosting::DOT_BUSY), "Checking the server's folder\u{2026}".into()),
+            (None, Some(p), false, _, _) => {
                 let ended = p.status().unwrap_or_default();
                 (("STOPPED", hosting::DOT_STOPPED), format!("Stopped: {}. {STOPPED_TEXT}", ended.trim_end_matches('.')))
             }
-            (None, ..) => (("STOPPED", hosting::DOT_STOPPED), STOPPED_TEXT.to_owned()),
+            (None, None, ..) => (("STOPPED", hosting::DOT_STOPPED), STOPPED_TEXT.to_owned()),
         };
         let mut notes = Vec::new();
-        if !have_server {
-            notes.push((false, format!("The server is missing: {} (it ships next to the launcher).", exe.display())));
+        if let Some(get) = &get {
+            notes.extend(missing_notes(get, &exe));
         }
         if let Some(note) = &self.host.note {
             notes.push(note.clone());
         }
         let prepared = ssx_assets::subset::is_complete(&h.data_dir());
-        let primary = match (running, self.host.setup.as_ref().is_some_and(host::Process::running)) {
-            (true, _) => Button::new("Stop server").primary(),
-            (false, true) => Button::new("Cancel"),
-            (false, false) if !prepared => {
+        let can = !self.host.busy();
+        let download = get.as_ref().map(|get| download_button(get, can));
+        let primary = match (running, self.host.setup.as_ref().is_some_and(host::Process::running), download) {
+            (true, ..) => Button::new("Stop server").primary(),
+            (false, true, _) => Button::new("Cancel"),
+            (false, false, Some(button)) => button,
+            (false, false, None) if !prepared => {
                 Button::new("Prepare the server").primary().enabled(!self.host.busy() && have_server)
             }
-            (false, false) => Button::new("Start server").primary().enabled(!self.host.busy() && have_server),
+            (false, false, None) => Button::new("Start server").primary().enabled(!self.host.busy() && have_server),
         };
         let more = match running {
             true => {
@@ -426,4 +456,50 @@ impl Launcher {
             _ => {}
         }
     }
+}
+
+// PORT(choice): where the dedicated server is missing, Hosting's primary button is Download server (the player's report
+// on build 7): it changes the installation's optional parts through the updater as Settings, Updates, Parts does (or
+// repairs it when the part is chosen and its file is gone); while that runs the status chip says CHECKING, DOWNLOADING
+// (with the bytes and the share done), READY (downloaded, waiting for what blocks every install: the game running…,
+// which the note names) or INSTALLING in gold and the button is disabled; a failure is the panel's note, its exact
+// reason beneath, with Try again; once the file is there the button is Start server (or Prepare the server) again. Without an updater (RecompLauncher, a launcher built on this PC) the note says why and Start server stays
+// disabled. The approved mockup's Hosting has no missing server. The console had no launcher.
+pub(super) fn download_button(get: &Get, can: bool) -> Button {
+    match get {
+        Get::Not(_) => Button::new("Start server").primary().enabled(false),
+        Get::Offer(_) | Get::Paused => Button::new("Download server").primary().enabled(can),
+        Get::Waiting => Button::new("Download server").primary().enabled(false),
+        Get::Checking | Get::Getting { .. } | Get::Installing => {
+            Button::new("Downloading server\u{2026}").primary().enabled(false)
+        }
+        Get::Ready(_) => Button::new("Waiting to install").primary().enabled(false),
+        Get::Failed(_) => Button::new("Try again").primary().enabled(can),
+    }
+}
+
+pub(super) fn missing_notes(get: &Get, exe: &std::path::Path) -> Vec<(bool, String)> {
+    let warning = match get {
+        Get::Not(why) => format!(
+            "The server is missing: {} (it ships next to the launcher). It cannot be downloaded here: {}.",
+            exe.display(),
+            why.trim_end_matches('.')
+        ),
+        Get::Waiting | Get::Offer(None) => {
+            "The dedicated server isn't installed. Download server adds it beside the launcher.".into()
+        }
+        Get::Offer(Some(bytes)) => format!(
+            "The dedicated server isn't installed: it is an optional part of this version ({} on disk). Download \
+             server adds it beside the launcher.",
+            crate::updater::words::size(*bytes)
+        ),
+        Get::Paused => "The server's download is paused. Download server goes on where it stopped.".into(),
+        Get::Ready(why) => (*why).to_owned(),
+        Get::Failed(told) => {
+            let failed = (false, format!("The server could not be downloaded. {}", told.text));
+            return std::iter::once(failed).chain(told.detail.clone().map(|d| (true, d))).collect();
+        }
+        Get::Checking | Get::Getting { .. } | Get::Installing => return Vec::new(),
+    };
+    vec![(false, warning)]
 }

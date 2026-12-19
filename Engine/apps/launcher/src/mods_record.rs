@@ -94,6 +94,14 @@ impl Records {
         self.map.is_empty()
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = &Record> {
+        self.map.values()
+    }
+
+    pub fn repo_ids(&self) -> std::collections::BTreeSet<u64> {
+        self.map.values().map(|r| r.repo_id).collect()
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.map.len()

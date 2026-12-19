@@ -27,6 +27,12 @@ pub struct Flow {
     pub updated_from: Option<(String, bool)>,
 }
 
+impl Flow {
+    pub fn ask_again(&mut self) {
+        self.tried = None;
+    }
+}
+
 #[derive(Default)]
 pub struct Rate {
     samples: VecDeque<(Instant, u64)>,
@@ -238,7 +244,7 @@ impl Launcher {
     }
 
     pub fn retry_update(&mut self, ctx: &egui::Context) {
-        self.flow.tried = None;
+        self.flow.ask_again();
         if let Some(updates) = &mut self.updates {
             updates.ended = None;
             let step = updates.looked.as_ref().is_some_and(|l| l.step.is_some());

@@ -361,7 +361,7 @@ fn tick_glyph(tick: Option<Tick>) -> Option<&'static str> {
 }
 
 pub fn popover(ui: &Ui, id: &str, anchor: Anchor, width: f32, opts: &[Opt], opener: Rect) -> (Option<usize>, bool) {
-    popover_in(ui, id, Fit { anchor, width, max_h: f32::INFINITY, show: None }, opts, opener)
+    popover_in(ui, id, Fit { anchor, width, max_h: f32::INFINITY, show: None, focus: None }, opts, opener)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -370,6 +370,14 @@ pub struct Fit {
     pub width: f32,
     pub max_h: f32,
     pub show: Option<usize>,
+    pub focus: Option<usize>,
+}
+
+impl Fit {
+    pub fn list(anchor: Anchor, width: f32, max_h: f32, opened: bool, on: Option<usize>) -> Fit {
+        let show = if opened { on } else { None };
+        Fit { anchor, width, max_h, show, focus: opened.then_some(on.unwrap_or(0)) }
+    }
 }
 
 pub fn popover_height(ctx: &egui::Context, width: f32, opts: &[Opt]) -> f32 {
@@ -377,6 +385,10 @@ pub fn popover_height(ctx: &egui::Context, width: f32, opts: &[Opt]) -> f32 {
     let ticks = opts.iter().any(|o| o.tick.is_some());
     let text_w = inner_w - 24.0 - if ticks { 24.0 } else { 0.0 };
     2.0 + 2.0 * POP_PAD + opts.iter().map(|o| opt_height(ctx, o, text_w)).sum::<f32>()
+}
+
+pub(crate) fn opt_id(id: &str, i: usize) -> Id {
+    Id::new(("popover opt", id, i))
 }
 
 pub fn popover_in(ui: &Ui, id: &str, fit: Fit, opts: &[Opt], opener: Rect) -> (Option<usize>, bool) {
@@ -411,6 +423,9 @@ pub fn popover_in(ui: &Ui, id: &str, fit: Fit, opts: &[Opt], opener: Rect) -> (O
         let salt = format!("popover scroll {id}");
         let scrolled_h = if 2.0 + 2.0 * POP_PAD + content_h > fit.max_h { content_h } else { inner.height() };
         crate::ui::settings::scroll::show(ui, &salt, inner, scrolled_h, jump, |ui, origin| {
+            let since = crate::ui::panel::widgets_so_far(ui);
+            let keys_in = ctx.memory(|m| m.focused()).is_some_and(|f| (0..opts.len()).any(|i| f == opt_id(id, i)));
+            let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
             let painter = ui.painter().clone();
             let row_w = ui.max_rect().width().min(inner.width());
             let mut y = origin.y;
@@ -421,10 +436,12 @@ pub fn popover_in(ui: &Ui, id: &str, fit: Fit, opts: &[Opt], opener: Rect) -> (O
                     top += 4.0;
                 }
                 let row = Rect::from_min_max(pos2(origin.x, top), pos2(origin.x + row_w, y + h));
-                let response = ui
-                    .interact(row, Id::new(("popover opt", id, i)), Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if response.hovered() {
+                let response =
+                    ui.interact(row, opt_id(id, i), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                if keys_in && response.hovered() && moved {
+                    response.request_focus();
+                }
+                if response.hovered() || response.has_focus() {
                     let radius = if opt.sep { 0.0 } else { st::R_SM };
                     painter.rect_filled(row, radius, st::SURFACE_2);
                 }
@@ -462,7 +479,13 @@ pub fn popover_in(ui: &Ui, id: &str, fit: Fit, opts: &[Opt], opener: Rect) -> (O
                 if response.clicked() {
                     clicked = Some(i);
                 }
+                if fit.focus == Some(i) {
+                    response.request_focus();
+                }
                 y += h;
+            }
+            if fit.show.is_none() {
+                crate::ui::panel::keep_focus_in_view(ui, since);
             }
         });
     });

@@ -50,6 +50,16 @@ pub const LOG_PAD: [f32; 2] = [10.0, 12.0];
 const LOG_TOP: f32 = 12.0;
 pub const LOG_MAX_H: f32 = 240.0;
 
+pub fn log_rows(ctx: &Context, text: &str, width: f32) -> (std::sync::Arc<crate::ui::log_rows::Rows>, f32) {
+    let inner = width - 2.0 - 2.0 * LOG_PAD[1];
+    let rows = crate::ui::log_rows::rows(ctx, text.lines(), inner, &LOG);
+    let h = rows.rows.len().max(1) as f32 * LOG.line_height() + 2.0 * LOG_PAD[0] + 2.0;
+    if h <= LOG_MAX_H {
+        return (rows, h);
+    }
+    (crate::ui::log_rows::rows(ctx, text.lines(), inner - super::scroll::BAR, &LOG), LOG_MAX_H)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowBox {
     pub set: Rect,
@@ -147,8 +157,7 @@ pub fn row_box(ctx: &Context, row: &Row, top: f32, width: f32) -> RowBox {
     };
     let mut bottom = content_top + lines_h;
     let log = row.log.as_ref().map(|text| {
-        let lines = text.lines().count().max(1) as f32;
-        let h = (lines * LOG.line_height() + 2.0 * LOG_PAD[0] + 2.0).min(LOG_MAX_H);
+        let h = log_rows(ctx, text, width).1;
         let r = Rect::from_min_size(pos2(0.0, bottom + ROW_GAP + LOG_TOP), vec2(width, h));
         bottom = r.max.y;
         r

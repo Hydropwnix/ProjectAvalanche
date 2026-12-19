@@ -62,6 +62,19 @@ pub const TEST_CHANNEL_LINE: Color32 = rgba(242, 193, 78, 0.5);
 pub const FLASH: Color32 = rgba(92, 210, 242, 0.10);
 pub const THUMB: Color32 = rgba(180, 190, 199, 0.22);
 pub const THUMB_HOVER: Color32 = rgba(180, 190, 199, 0.40);
+// PORT(choice): every control answers the pointer (the players' report of build 7: "Theres no Hover State for any
+// Button and Dropdown and Slider and Switch and Checkbox"; styles.css has `:hover` for .btn, .link, .tab, .nav, .row,
+// .opt, .card and a few more, none for .play, .gear, .switch, .select, .slider or `.seg span`), in the design's own
+// colours: what is --cyan at rest (the Play button, a switch that is on, a slider's fill) turns the mockup's
+// `.btn.primary:hover` #7bdcf5; a boxed control whose mockup hover is only --surface-2 (`.btn`, the gear, a dropdown)
+// also gets the website's `.mods-sort:hover` border --fg-3 (its dropdown), so it shows at a glance; a switch that is
+// off gets the website's `.mods-option:hover input:not(:checked)` border --fg-2; a segment not chosen
+// `.stepper button:hover` (--surface-2, --fg); a slider's knob the hovered card's ring rgba(92,210,242,.45) in place
+// of its --bg one. Each over --t with --ease (none with Reduce motion); the keys' focus looks like the pointer. The
+// console had no launcher.
+pub const CYAN_HOVER: Color32 = rgb(0x7b, 0xdc, 0xf5);
+pub const HOVER_LINE: Color32 = FG_3;
+pub const OFF_HOVER_LINE: Color32 = FG_2;
 
 pub const TRANSLUCENT: [(Color32, [u8; 3], f32); 20] = [
     (LINE, [255, 255, 255], 0.08),

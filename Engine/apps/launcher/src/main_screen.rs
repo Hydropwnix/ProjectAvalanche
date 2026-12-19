@@ -79,7 +79,7 @@ impl Launcher {
         let viewer_done = self.viewer.as_ref().is_some_and(|v| v.status().is_some()) || self.launch_error.is_some();
         let browse_quiet = match self.shot_during_install {
             true => self.browse.job.is_some() && !self.browse.loading() && !self.browse.pictures_waiting(),
-            false => !self.browse.working(),
+            false => !self.browse.working() && !self.icons.working(),
         };
         let settled = self.checking.is_none()
             && self.window_pixels.is_none()
@@ -217,9 +217,12 @@ impl eframe::App for Launcher {
         self.take_input(ctx, raw_input);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.frame += 1;
+        if let Some(log) = &mut self.frame_log {
+            log.frame(self.frame, frame.info().cpu_usage);
+        }
         nav::begin_frame(&ctx);
         if self.removal.gone() {
             let f = self.window_frame(&ctx);
@@ -235,6 +238,7 @@ impl eframe::App for Launcher {
         }
         self.poll(&ctx);
         self.update_flow(&ctx);
+        self.server_part_flow(&ctx);
         let big = self.data_ready.then(|| self.settings.big_root());
         let opened = self.page == Page::Content && self.last_page != Page::Content;
         if self.mods.poll() || opened || self.mods.base_changed(&big) {

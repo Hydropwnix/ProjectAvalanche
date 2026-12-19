@@ -861,6 +861,7 @@ pub struct HostPage {
     pub maps: Option<HostMaps>,
     pub loading_maps: Option<crate::jobs::Background<HostMaps>>,
     pub staging: Option<crate::jobs::Background<Result<Vec<String>, String>>>,
+    pub server_asked: Option<crate::hosting_screen::server_part::Asked>,
     pub script: std::collections::VecDeque<Action>,
     pub scripted: Option<(Action, Instant)>,
 }

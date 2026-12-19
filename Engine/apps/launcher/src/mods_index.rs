@@ -146,12 +146,17 @@ pub const MAX_MEDIA_BYTES: u64 = 8 << 20;
 pub const MAX_PICTURE_SIDE: u32 = 512;
 
 pub fn fetch_media(http: &dyn Http, addresses: &Addresses, media: &Media) -> Result<Picture, String> {
+    fetch_media_bytes(http, addresses, media).map(|(_, picture)| picture)
+}
+
+pub fn fetch_media_bytes(http: &dyn Http, addresses: &Addresses, media: &Media) -> Result<(Vec<u8>, Picture), String> {
     let bytes = http.get(&addresses.media_url(&media.file), MAX_MEDIA_BYTES)?;
     let got: [u8; 32] = Sha256::digest(&bytes).into();
     if hex(&got) != media.file[..64] {
         return Err("the picture's bytes are not the file the index names".into());
     }
-    decode_media(&bytes, media)
+    let picture = decode_media(&bytes, media)?;
+    Ok((bytes, picture))
 }
 
 pub fn decode_media(bytes: &[u8], media: &Media) -> Result<Picture, String> {

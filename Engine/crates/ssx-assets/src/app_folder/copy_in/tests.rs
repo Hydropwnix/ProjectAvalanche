@@ -233,6 +233,7 @@ fn a_dev_builds_copy_is_made_once() {
     assert_eq!(names, ["Profiles", "Mods", "mods.toml", "identity.key"]);
     dev::make(&s.old(), &dev_build, &|_| {}).unwrap();
     assert!(dev::is_copy(&copy) && dev::offer(&s.old()).is_none() && dev::of(&copy) == copy);
+    assert!(dev::filled(&copy));
     assert_eq!(std::fs::read(copy.join("mods.toml")).unwrap(), LIST);
     assert!(!copy.join(GAME_DATA).exists());
     let settings = crate::settings_file::read_object(&copy.join(SETTINGS)).unwrap();

@@ -46,12 +46,16 @@ fn contacts() -> &'static str {
     if crate::updater::IN_USE && !crate::update::managed_by_recomplauncher() {
         "Updates: the project's two update addresses (updates.projavalanche.com, \
          mnkyarts.github.io/ProjectAvalanche-Builds), for a signed update. News: projavalanche.com, for the news feed \
-         and its pictures, at the start and every three hours while News on the Play page is on. Discord status: only \
-         the Discord app on this computer. No identifier and no cookie is sent"
+         and its pictures, at the start and every three hours while News on the Play page is on. Mods: \
+         projavalanche.com, for the mod index and its pictures, when Browse mods opens, and once a session when \
+         Installed lists a mod from the index whose icon is not kept yet. Discord status: only the Discord app on this \
+         computer. No identifier and no cookie is sent"
     } else {
         "Updates: GitHub, for the project's latest release. News: projavalanche.com, for the news feed and its \
-         pictures, at the start and every three hours while News on the Play page is on. Discord status: only the \
-         Discord app on this computer. No identifier and no cookie is sent"
+         pictures, at the start and every three hours while News on the Play page is on. Mods: projavalanche.com, \
+         for the mod index and its pictures, when Browse mods opens, and once a session when Installed lists a mod \
+         from the index whose icon is not kept yet. Discord status: only the Discord app on this computer. No \
+         identifier and no cookie is sent"
     }
 }
 

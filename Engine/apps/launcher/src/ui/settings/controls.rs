@@ -140,7 +140,10 @@ pub fn draw(ui: &mut Ui, id: Id, rect: Rect, c: &Control) -> Drawn {
             let response = target(ui, id, rect);
             crate::ui::nav::radius(&ctx, id, 11.0);
             let t = st::transition(&ctx, id.with("on"), *on);
-            let look = Look::fill(st::mix(st::SURFACE_3, CYAN, t)).border(1.0, st::mix(LINE_2, CYAN, t)).radius(11.0);
+            let h = st::transition(&ctx, id.with("hover"), lit(&response));
+            let cyan = st::mix(CYAN, st::CYAN_HOVER, h);
+            let off_line = st::mix(LINE_2, st::OFF_HOVER_LINE, h);
+            let look = Look::fill(st::mix(st::SURFACE_3, cyan, t)).border(1.0, st::mix(off_line, cyan, t)).radius(11.0);
             css::fill_box(&painter, rect, look);
             let knob = Rect::from_min_size(rect.min + vec2(KNOB_AT + KNOB_TRAVEL * t, KNOB_AT), vec2(KNOB, KNOB));
             let knob = css::snapped(&ctx, knob);
@@ -154,8 +157,12 @@ pub fn draw(ui: &mut Ui, id: Id, rect: Rect, c: &Control) -> Drawn {
         Control::Segments { options, on } => segments(ui, id, rect, options, *on),
         Control::Select { shown, .. } => {
             let response = target(ui, id, rect);
+            let h = st::transition(&ctx, id.with("hover"), lit(&response));
             let look = Look::fill(SURFACE).border(1.0, LINE_2).radius(st::R_SM);
-            css::fill_box(&painter, rect, look);
+            let shown_look = Look::fill(st::mix(SURFACE, SURFACE_2, h))
+                .border(1.0, st::mix(LINE_2, st::HOVER_LINE, h))
+                .radius(st::R_SM);
+            css::fill_box(&painter, rect, shown_look);
             let line = css::line_height(&ctx, shown, &TEXT);
             let at = pos2(rect.min.x + 1.0 + SELECT_PAD, rect.center().y - line / 2.0);
             css::draw_text(&painter, at, shown, &TEXT, FG);
@@ -225,10 +232,23 @@ fn segments(ui: &mut Ui, id: Id, rect: Rect, options: &[(String, bool)], on: Opt
     let look = Look::fill(SURFACE).border(1.0, LINE_2).radius(st::R_SM);
     css::record(&ctx, css::Element::area("seg", rect).with_look(&look));
     let mut input = None;
+    let last = options.len().saturating_sub(1);
     for (i, ((text, choosable), (x0, x1))) in options.iter().zip(&spans).enumerate() {
         let span = Rect::from_min_max(pos2(*x0, rect.min.y + 1.0), pos2(*x1, rect.max.y - 1.0));
         let picked = on == Some(i);
-        let colour = if picked { FG_STRONG } else { FG_2 };
+        let lit_now = *choosable && !picked && ui.ctx().read_response(id.with(i)).is_some_and(|r| lit(&r));
+        let h = st::transition(&ctx, id.with(i).with("hover"), lit_now);
+        if h > 0.0 {
+            let r = (st::R_SM - 1.0) as u8;
+            let corners = egui::CornerRadius {
+                nw: if i == 0 { r } else { 0 },
+                sw: if i == 0 { r } else { 0 },
+                ne: if i == last { r } else { 0 },
+                se: if i == last { r } else { 0 },
+            };
+            painter.rect_filled(css::snapped(&ctx, span), corners, st::mix(SURFACE, SURFACE_2, h));
+        }
+        let colour = if picked { FG_STRONG } else { st::mix(FG_2, FG, h) };
         let line = css::line_height(&ctx, text, &TEXT);
         let at = pos2(x0 + f32::from(i > 0) + SEG_PAD, span.center().y - line / 2.0);
         css::draw_text(&painter, at, text, &TEXT, colour);
@@ -259,21 +279,26 @@ fn slider(ui: &mut Ui, id: Id, rect: Rect, fraction: f32, shown: &str) -> Drawn 
     let bar = Rect::from_min_size(pos2(rect.min.x, rect.center().y - BAR_H / 2.0), vec2(BAR_W, BAR_H));
     let fill_w = (fraction.clamp(0.0, 1.0) * BAR_W * 100.0).round() / 100.0;
     let fill = Rect::from_min_size(bar.min, vec2(fill_w, BAR_H));
+    let knob = css::snapped(&ctx, Rect::from_min_size(pos2(fill.max.x - 7.0, bar.min.y - 5.0), vec2(14.0, 14.0)));
+    let hit = Rect::from_min_max(pos2(bar.min.x - 7.0, knob.min.y), pos2(bar.max.x + 7.0, knob.max.y));
+    let response = ui.interact(hit, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
+    let h = st::transition(&ctx, id.with("hover"), lit(&response) || response.dragged());
     let bar_look = Look::fill(st::SURFACE_3).radius(BAR_H / 2.0);
     css::fill_box(&painter, bar, bar_look);
     let fill_look = Look::fill(CYAN).radius(BAR_H / 2.0);
     if fill_w > 0.0 {
-        css::fill_box(&painter, fill, fill_look);
+        css::fill_box(&painter, fill, Look { fill: st::mix(CYAN, st::CYAN_HOVER, h), ..fill_look });
     }
-    let knob = css::snapped(&ctx, Rect::from_min_size(pos2(fill.max.x - 7.0, bar.min.y - 5.0), vec2(14.0, 14.0)));
     painter.circle_filled(knob.center(), SLIDER_KNOB / 2.0 + KNOB_RING, BG);
+    if h > 0.0 {
+        let ring = st::CARD_HOVER_LINE.gamma_multiply(h);
+        painter.circle_filled(knob.center(), SLIDER_KNOB / 2.0 + KNOB_RING, ring);
+    }
     painter.circle_filled(knob.center(), SLIDER_KNOB / 2.0, FG_STRONG);
     css::draw_text(&painter, pos2(bar.max.x + SLIDER_GAP, rect.min.y), shown, &MONO, FG_2);
     css::record(&ctx, css::Element::text("slider", rect, shown, &MONO, FG_2));
     css::record(&ctx, css::Element::area("slider.bar", bar).with_look(&bar_look));
     css::record(&ctx, css::Element::area("slider.fill", fill).with_look(&fill_look));
-    let hit = Rect::from_min_max(pos2(bar.min.x - 7.0, knob.min.y), pos2(bar.max.x + 7.0, knob.max.y));
-    let response = ui.interact(hit, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
     let input = if response.clicked() || response.dragged() {
         response.interact_pointer_pos().map(|p| Input::Slide(Slide::To(((p.x - bar.min.x) / BAR_W).clamp(0.0, 1.0))))
     } else if response.has_focus() {
@@ -297,20 +322,25 @@ pub fn button(ui: &mut Ui, id: Id, rect: Rect, b: &Button) -> bool {
 
 // PORT(choice): the approved mockup shows no button that cannot act; such a button keeps its box and shows its label
 // in --fg-3 (the mockup's dimmest text) without the hover. The keyboard's focus on a button looks like the pointer on
-// it, and the keys and a pad show the focus ring around it besides (`nav::ring`). `.btn.primary`: --cyan with a --cyan border and --cyan-ink text, #7bdcf5 under the
-// pointer (styles.css). The console had no launcher.
-const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x7b, 0xdc, 0xf5);
+// it, and the keys and a pad show the focus ring around it besides (`nav::ring`). `.btn.primary`: --cyan with a --cyan
+// border and --cyan-ink text, #7bdcf5 under the pointer (styles.css); a `.btn` --surface-2 under the pointer with the
+// border --fg-3 (`st::HOVER_LINE`). The console had no launcher.
+
+pub fn lit(response: &egui::Response) -> bool {
+    response.hovered() || response.has_focus()
+}
 
 pub fn paint_button(ui: &Ui, response: &egui::Response, rect: Rect, b: &Button) {
     let ctx = ui.ctx().clone();
     let painter = ui.painter().clone();
     let id = response.id;
-    let hovered = b.enabled && (response.hovered() || response.has_focus());
-    let (rest, hover, border, text) = match b.primary {
-        true => (CYAN, PRIMARY_HOVER, CYAN, CYAN_INK),
-        false => (SURFACE, SURFACE_2, LINE_2, FG),
+    let t = st::transition(&ctx, id.with("hover"), b.enabled && lit(response));
+    let (fill, border, text) = match b.primary {
+        true => (st::mix(CYAN, st::CYAN_HOVER, t), CYAN, CYAN_INK),
+        false => (st::mix(SURFACE, SURFACE_2, t), st::mix(LINE_2, st::HOVER_LINE, t), FG),
     };
-    let fill = st::glide_color(&ctx, id.with("fill"), if hovered { hover } else { rest }, st::TRANSITION_S);
+    let rest = if b.primary { CYAN } else { SURFACE };
+    let rest_border = if b.primary { CYAN } else { LINE_2 };
     let down = b.enabled && response.is_pointer_button_down_on();
     let s = st::glide(&ctx, id.with("press"), if down { 0.97 } else { 1.0 }, st::TRANSITION_S);
     let shown = Rect::from_center_size(rect.center(), rect.size() * s);
@@ -321,7 +351,7 @@ pub fn paint_button(ui: &Ui, response: &egui::Response, rect: Rect, b: &Button) 
     let at = pos2(rect.center().x - w / 2.0, rect.center().y - line / 2.0);
     let ty = Type { size: BTN_TEXT.size * s, ..BTN_TEXT };
     css::draw_text(&painter, rect.center() + (at - rect.center()) * s, &b.label, &ty, colour);
-    let recorded = Look::fill(rest).border(1.0, border).radius(st::R_SM);
+    let recorded = Look::fill(rest).border(1.0, rest_border).radius(st::R_SM);
     let path = if b.primary { "btn.primary" } else { "btn" };
     css::record(&ctx, css::Element::text(path, rect, &b.label, &BTN_TEXT, colour).with_look(&recorded));
 }

@@ -588,7 +588,9 @@ impl Browse {
                 return;
             }
         };
-        self.job = Some(Background::spawn(ctx, move || run_install(&source, &app_dir, &loaded, &plan, &progress, &c)));
+        self.job = Some(Background::spawn(ctx, move || {
+            run_install((&source, &mods_index::Ureq), &app_dir, &loaded, &plan, &progress, &c)
+        }));
     }
 
     pub fn cancel(&mut self) {
@@ -671,7 +673,7 @@ fn fresh_dir(app_dir: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn run_install(
-    source: &dyn Source,
+    (source, media): (&dyn Source, &dyn mods_index::Http),
     app_dir: &Path,
     loaded: &Loaded,
     plan: &Plan,
@@ -684,7 +686,43 @@ pub fn run_install(
     };
     let outcome = install_in(source, app_dir, loaded, plan, progress, ctx, &dir);
     let _ = std::fs::remove_dir_all(&dir);
-    outcome
+    let notes = keep_icons(media, app_dir, loaded, plan);
+    match outcome {
+        Outcome::Done(mut lines) => {
+            lines.extend(notes);
+            Outcome::Done(lines)
+        }
+        Outcome::Failed(e) => {
+            for note in notes {
+                ssx_core::eprintln!("mod icons: {note}");
+            }
+            Outcome::Failed(e)
+        }
+    }
+}
+
+fn keep_icons(http: &dyn mods_index::Http, app_dir: &Path, loaded: &Loaded, plan: &Plan) -> Vec<String> {
+    let (records, _why) = Records::read(app_dir);
+    let keep = records.repo_ids();
+    let mut notes = Vec::new();
+    for item in &plan.items {
+        let Some(project) = loaded.index.project(&item.project) else { continue };
+        let Some(icon) = &project.icon else { continue };
+        let recorded = records
+            .of_project(&project.name)
+            .is_some_and(|r| r.repo_id == project.repo.id && r.version == item.version.version);
+        if !recorded {
+            continue;
+        }
+        let kept = crate::mod_icons::fetch_and_keep(http, &loaded.addresses, app_dir, (project.repo.id, icon), &keep);
+        match kept {
+            Ok((_, None)) => {}
+            Ok((_, Some(why))) | Err(why) => {
+                notes.push(format!("(the icon of {} is not kept: {why})", ssx_core::text::quoted(&project.title)));
+            }
+        }
+    }
+    notes
 }
 
 fn install_in(

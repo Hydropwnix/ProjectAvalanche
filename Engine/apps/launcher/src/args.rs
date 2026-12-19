@@ -42,6 +42,7 @@ pub struct Args {
     pub state: Option<ui::play_state::PlayState>,
     pub open: Option<ui::shell::Open>,
     pub layout_dump: Option<PathBuf>,
+    pub frame_log: Option<PathBuf>,
     pub news: Option<PathBuf>,
     pub query: Option<String>,
 }
@@ -146,7 +147,8 @@ pub const OPTIONS: &[Opt] = &[
     Opt {
         name: "--click",
         value: Some("LIST"),
-        about: "the title bar used as the pointer would: minimize, maximize, close, move, resize",
+        about: "the pointer: the title bar's minimize, maximize, close, move, resize; X:Y a click there,\n\
+                hover:X:Y the pointer left there (points from the window's inner corner)",
     },
     Opt { name: "--host", value: Some("LIST"), about: "Hosting's buttons: prepare, start, status, stop" },
     Opt { name: "--dump-art", value: Some("DIR"), about: "write every picture slot as PNG, no window" },
@@ -167,6 +169,7 @@ pub const OPTIONS: &[Opt] = &[
         value: Some("PATH"),
         about: "with --screenshot: the elements drawn (boxes, texts, fonts, colours) as JSON",
     },
+    Opt { name: "--frame-log", value: Some("PATH"), about: "a line a frame: its time and the frame before's CPU time" },
     Opt { name: "--news", value: Some("PATH"), about: "the Play page's news from this JSON file" },
     Opt { name: "--query", value: Some("TEXT"), about: "Settings' search with this text, its results shown" },
 ];
@@ -323,6 +326,7 @@ impl Args {
                 "--dump-art" => out.dump_art = Some(path()?),
                 "--nav-dump" => out.nav_dump = Some(path()?),
                 "--layout-dump" => out.layout_dump = Some(path()?),
+                "--frame-log" => out.frame_log = Some(path()?),
                 "--news" => out.news = Some(path()?),
                 "--query" => {
                     let v = value()?;
@@ -362,9 +366,10 @@ impl Args {
                 "--click" => {
                     let names = value()?;
                     let all = ui::titlebar::Click::NAMES.map(|(n, _)| n).join(", ");
+                    let what = format!("--click {names}: a list of {all}, X:Y or hover:X:Y");
                     out.clicks = names
                         .split(',')
-                        .map(|n| ui::titlebar::Click::parse(n).ok_or(format!("--click {names}: a list of {all}")))
+                        .map(|n| ui::titlebar::Click::parse(n).ok_or(what.clone()))
                         .collect::<Result<_, _>>()?;
                 }
                 "--pad" => {
@@ -668,6 +673,15 @@ mod tests {
             [Click::Maximize, Click::Move, Click::Resize]
         );
         assert!(parse("--click maximize,drag").is_err());
+        assert_eq!(
+            parse("--click 960:250.5,hover:12:0").unwrap().clicks,
+            [Click::At(eframe::egui::pos2(960.0, 250.5)), Click::Hover(eframe::egui::pos2(12.0, 0.0))]
+        );
+        for bad in
+            ["--click 960", "--click 960:", "--click -1:2", "--click hover:NaN:2", "--click 1e9:2", "--click 1:2:3"]
+        {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
         for bad in [
             "--page nowhere",
             "--page",

@@ -8,7 +8,7 @@ use crate::mods_index::hex;
 use crate::mods_plan::{self, Installed};
 use crate::mods_record::{Record, Records};
 use crate::update::download::{self, Answer, Source};
-use ssx_modindex::{Asset, Changes, Checked, ExtraRef, Extras, Links, Online, Owner, ProjectType, Repo};
+use ssx_modindex::{Asset, Changes, Checked, ExtraRef, Extras, Links, Media, Online, Owner, ProjectType, Repo};
 
 struct MapSource(BTreeMap<String, Vec<u8>>);
 
@@ -37,6 +37,14 @@ impl Source for OffGitHub {
             length: Some(self.bytes.len() as u64),
             body: Box::new(std::io::Cursor::new(self.bytes.clone())),
         })
+    }
+}
+
+struct NoMedia;
+
+impl crate::mods_index::Http for NoMedia {
+    fn get(&self, url: &str, _max: u64) -> Result<Vec<u8>, String> {
+        Err(format!("{url}: no answer"))
     }
 }
 
@@ -192,7 +200,8 @@ fn a_set_with_one_failing_member_installs_nothing() {
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
     let progress = std::sync::Arc::new(std::sync::Mutex::new(Progress::default()));
-    let outcome = run_install(&MapSource(answers), &app, &index, &plan, &progress, &eframe::egui::Context::default());
+    let outcome =
+        run_install((&MapSource(answers), &NoMedia), &app, &index, &plan, &progress, &eframe::egui::Context::default());
     match outcome {
         Outcome::Failed(e) => assert!(e.contains("neon-board") && e.contains("SHA-256"), "{e}"),
         Outcome::Done(lines) => panic!("installed a tampered file: {lines:?}"),
@@ -221,7 +230,8 @@ fn a_set_installs_in_dependency_order_and_is_recorded() {
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
     let progress = std::sync::Arc::new(std::sync::Mutex::new(Progress::default()));
-    let outcome = run_install(&MapSource(answers), &app, &index, &plan, &progress, &eframe::egui::Context::default());
+    let outcome =
+        run_install((&MapSource(answers), &NoMedia), &app, &index, &plan, &progress, &eframe::egui::Context::default());
     let lines = match outcome {
         Outcome::Done(lines) => lines,
         Outcome::Failed(e) => panic!("{e}"),
@@ -243,6 +253,61 @@ fn a_set_installs_in_dependency_order_and_is_recorded() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+struct MediaMap(BTreeMap<String, Vec<u8>>);
+
+impl crate::mods_index::Http for MediaMap {
+    fn get(&self, url: &str, max: u64) -> Result<Vec<u8>, String> {
+        let bytes = self.0.get(url).ok_or_else(|| format!("{url}: no answer"))?;
+        if bytes.len() as u64 > max {
+            return Err(format!("{url}: larger than {max} bytes"));
+        }
+        Ok(bytes.clone())
+    }
+}
+
+#[test]
+fn an_install_keeps_the_icons_of_what_it_recorded() {
+    use crate::mod_icons::{self, Kept};
+    let root = place("modbrowse-icons");
+    let (core, board) =
+        (package(&root.join("src"), "neon-core", "1.0.0"), package(&root.join("src"), "neon-board", "1.2.0"));
+    let icon = crate::mod_icons::tests::webp(32, 32);
+    let board_icon = crate::mod_icons::tests::media_of(&icon, 32, 32);
+    let core_icon = Media { file: format!("{}.webp", "c".repeat(64)), width: 32, height: 32 };
+    let mut board_project =
+        project("neon-board", vec![index_version("neon-board", "1.2.0", &board, &[("neon-core", ">= 1.0")])]);
+    board_project.icon = Some(board_icon.clone());
+    let mut core_project = project("neon-core", vec![index_version("neon-core", "1.0.0", &core, &[])]);
+    core_project.icon = Some(core_icon.clone());
+    let index = loaded(vec![core_project, board_project]);
+    let p = index.index.project("neon-board").unwrap();
+    let plan = mods_plan::resolve(&index.index, p, &p.versions[0], &Installed::default()).expect("resolved");
+    let mut answers = BTreeMap::new();
+    for item in &plan.items {
+        let bytes = if item.project == "neon-core" { core.clone() } else { board.clone() };
+        answers.insert(item.version.asset.url.clone(), bytes);
+    }
+    let media = MediaMap(BTreeMap::from([(index.addresses.media_url(&board_icon.file), icon.clone())]));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(Progress::default()));
+    let ctx = eframe::egui::Context::default();
+    let lines = match run_install((&MapSource(answers), &media), &app, &index, &plan, &progress, &ctx) {
+        Outcome::Done(lines) => lines,
+        Outcome::Failed(e) => panic!("{e}"),
+    };
+    assert!(lines.iter().any(|l| l.contains("2 packages installed")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("the icon of \"neon-core\" is not kept")), "{lines:?}");
+    let (kept, note) = Kept::read(&app);
+    assert_eq!(note, None);
+    let board_id = index.index.project("neon-board").unwrap().repo.id;
+    assert_eq!(kept.get(board_id), Some(&board_icon));
+    assert_eq!(kept.get(index.index.project("neon-core").unwrap().repo.id), None);
+    let picture = mod_icons::load(&app, &board_icon).expect("the kept icon reads back");
+    assert_eq!((picture.width, picture.height), (32, 32));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_package_that_names_itself_otherwise_installs_nothing() {
     let root = place("modbrowse-other");
@@ -255,7 +320,14 @@ fn a_package_that_names_itself_otherwise_installs_nothing() {
     let app = root.join("app");
     std::fs::create_dir_all(&app).unwrap();
     let progress = std::sync::Arc::new(std::sync::Mutex::new(Progress::default()));
-    match run_install(&MapSource(answers), &app, &index, &plan, &progress, &eframe::egui::Context::default()) {
+    match run_install(
+        (&MapSource(answers), &NoMedia),
+        &app,
+        &index,
+        &plan,
+        &progress,
+        &eframe::egui::Context::default(),
+    ) {
         Outcome::Failed(e) => assert!(e.contains("other-pack") && e.contains("nothing was installed"), "{e}"),
         Outcome::Done(lines) => panic!("installed another package: {lines:?}"),
     }

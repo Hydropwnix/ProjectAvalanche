@@ -26,7 +26,9 @@ pub fn title_of(row: &ModFolder) -> String {
 
 // PORT(choice): a package's tile shows the first letters of the first two words of its title (one word: its first two
 // letters), upper case; the approved mockup's tiles show two letters ("AN" for Alaska Night Rails, "RS" for Retro Suits
-// Pack, "HM" for Hydro's Enhanced Menus) and a package has no picture of its own. The console had no launcher.
+// Pack, "HM" for Hydro's Enhanced Menus) and a package has no picture of its own. A folder still as the mod index
+// installed it shows its project's icon instead (kept in LauncherCache/mod-icons by the install, read back with its
+// SHA-256 and size checked; `mod_picture`). The console had no launcher.
 pub fn tile(title: &str) -> String {
     let words: Vec<&str> = title.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let letters: String = match words.as_slice() {
@@ -206,6 +208,7 @@ impl Launcher {
         Row {
             id: format!("{MOD}{}", row.folder),
             tile: tile(&title),
+            picture: self.mod_picture(s, row),
             title,
             by,
             version,
@@ -404,6 +407,7 @@ fn dlc_row(p: &ssx_assets::content::dlc::DlcEntry, busy: bool) -> Row {
     Row {
         id: format!("{DLC}{}", p.folder),
         tile: "DLC".into(),
+        picture: None,
         title,
         by: String::new(),
         version,
@@ -424,6 +428,7 @@ fn tu_row(e: &ssx_assets::content::title_update::TuEntry, applied: bool, busy: b
     Row {
         id: format!("{TU}{}", e.folder),
         tile: "TU".into(),
+        picture: None,
         title: shown(e.display_name(), 256),
         by: String::new(),
         version: e.version_text(),
@@ -439,6 +444,7 @@ fn skipped_row(kind: &str, folder: &str, reason: &str, busy: bool) -> Row {
     Row {
         id: format!("{kind}{folder}"),
         tile: "?".into(),
+        picture: None,
         title: shown(folder, 256),
         by: String::new(),
         version: String::new(),

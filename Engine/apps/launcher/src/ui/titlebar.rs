@@ -252,13 +252,23 @@ fn edges(ui: &mut Ui, window: Rect, ppp: f32) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Click {
     Minimize,
     Maximize,
     Close,
     Move,
     Resize,
+    At(Pos2),
+    Hover(Pos2),
+}
+
+const POINT_MAX: f32 = 16384.0;
+
+fn point(text: &str) -> Option<Pos2> {
+    let (x, y) = text.split_once(':')?;
+    let v = |t: &str| t.parse::<f32>().ok().filter(|v| v.is_finite() && (0.0..=POINT_MAX).contains(v));
+    Some(pos2(v(x)?, v(y)?))
 }
 
 impl Click {
@@ -271,7 +281,13 @@ impl Click {
     ];
 
     pub fn parse(name: &str) -> Option<Click> {
-        Self::NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, c)| *c)
+        if let Some(found) = Self::NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            return Some(found.1);
+        }
+        match name.strip_prefix("hover:") {
+            Some(at) => point(at).map(Click::Hover),
+            None => point(name).map(Click::At),
+        }
     }
 
     pub fn frames(self, f: &Frame) -> Vec<Vec<egui::Event>> {
@@ -298,6 +314,8 @@ impl Click {
             Click::Close => click(all[2].1.center()),
             Click::Move => drag(pos2(f.window.center().x, f.inner.top() + BUTTON_H / 2.0), vec2(40.0, 30.0)),
             Click::Resize => drag(f.window.right_bottom() - vec2(edge, edge), vec2(-40.0, -30.0)),
+            Click::At(at) => click(f.inner.min + at.to_vec2()),
+            Click::Hover(at) => vec![vec![egui::Event::PointerMoved(f.inner.min + at.to_vec2())]],
         }
     }
 }

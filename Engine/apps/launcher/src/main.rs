@@ -11,9 +11,11 @@ mod copy_in;
 mod data_folder;
 mod data_place;
 mod data_state;
+mod dev_fill;
 mod display;
 mod dlc_list;
 mod folder_words;
+mod frame_log;
 mod gpu;
 mod host;
 mod hosting_screen;
@@ -27,6 +29,7 @@ mod main_screen;
 mod markdown;
 mod masters;
 mod menu_entry;
+mod mod_icons;
 mod mod_list;
 mod mods_browse;
 mod mods_entries;
@@ -176,6 +179,7 @@ fn main() -> eframe::Result {
         if !backup::at_start(&folder.path, args.restore_backup.as_deref(), args.screenshot.clone()) {
             std::process::exit(0);
         }
+        dev_fill::at_start(folder);
     }
     let settings = settings::Settings::load();
     if let Some(note) = masters::old_member_note(settings.old_masters) {
@@ -259,6 +263,12 @@ fn main() -> eframe::Result {
                 app.redesign.settings.results = true;
             }
             app.layout_dump = args.layout_dump.clone();
+            if let Some(path) = &args.frame_log {
+                match frame_log::FrameLog::create(path) {
+                    Ok(log) => app.frame_log = Some(log),
+                    Err(e) => ssx_core::eprintln!("error: --frame-log {}: {e}", path.display()),
+                }
+            }
             if app.layout_dump.is_some() {
                 ui::css::start_dump(&cc.egui_ctx);
             }

@@ -305,6 +305,28 @@ pub struct Picture {
     pub size: egui::Vec2,
 }
 
+pub fn tile(painter: &Painter, at: egui::Pos2, initials: &str, picture: Option<Picture>) -> Rect {
+    let ctx = painter.ctx();
+    let tile = Rect::from_min_size(at, vec2(TILE, TILE));
+    let tile_look = Look::fill(SURFACE_3).radius(TILE_R);
+    css::fill_box(painter, tile, tile_look);
+    match picture {
+        Some(p) => {
+            paint_picture(painter, tile, p, TILE_R);
+            css::record(ctx, css::Element::area("tile", tile).with_look(&tile_look));
+        }
+        None => {
+            let (tw, th) = (css::width(ctx, initials, &TILE_TEXT), css::line_height(ctx, initials, &TILE_TEXT));
+            let at = pos2(tile.center().x - tw / 2.0, tile.center().y - th / 2.0);
+            css::draw_text(painter, at, initials, &TILE_TEXT, CYAN);
+            css::record(ctx, css::Element::text("tile", tile, initials, &TILE_TEXT, CYAN).with_look(&tile_look));
+        }
+    }
+    tile
+}
+
+pub const TILE_SIDE: f32 = TILE;
+
 pub fn paint_picture(painter: &Painter, rect: Rect, picture: Picture, radius: f32) {
     let rect = css::snapped(painter.ctx(), rect);
     let uv = super::shapes::cover_uv(picture.size, rect.size(), vec2(0.5, 0.5));
@@ -406,22 +428,8 @@ pub fn row(ui: &mut Ui, id: Id, rect: Rect, first: bool, r: &RowText<'_>) -> Row
     css::record(&ctx, css::Element::area(path, rect).with_look(&look));
     let mut x = body.min.x + ROW_PAD.x;
     if !r.tile.is_empty() || r.picture.is_some() {
-        let tile = Rect::from_min_size(pos2(x, mid - TILE / 2.0), vec2(TILE, TILE));
-        let tile_look = Look::fill(SURFACE_3).radius(TILE_R);
-        css::fill_box(&painter, tile, tile_look);
-        match r.picture {
-            Some(p) => {
-                paint_picture(&painter, tile, p, TILE_R);
-                css::record(&ctx, css::Element::area("tile", tile).with_look(&tile_look));
-            }
-            None => {
-                let (tw, th) = (css::width(&ctx, r.tile, &TILE_TEXT), css::line_height(&ctx, r.tile, &TILE_TEXT));
-                let at = pos2(tile.center().x - tw / 2.0, tile.center().y - th / 2.0);
-                css::draw_text(&painter, at, r.tile, &TILE_TEXT, CYAN);
-                css::record(&ctx, css::Element::text("tile", tile, r.tile, &TILE_TEXT, CYAN).with_look(&tile_look));
-            }
-        }
-        x = tile.max.x + ROW_GAP;
+        let at = pos2(x, mid - TILE / 2.0);
+        x = tile(&painter, at, r.tile, r.picture).max.x + ROW_GAP;
     }
     let t_w = (end - x).max(0.0);
     let t_h = text_h(&ctx, r, t_w);

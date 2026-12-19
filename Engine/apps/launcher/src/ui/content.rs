@@ -27,6 +27,7 @@ pub enum Line {
 pub struct Row {
     pub id: String,
     pub tile: String,
+    pub picture: Option<parts::Picture>,
     pub title: String,
     pub by: String,
     pub version: String,
@@ -185,7 +186,7 @@ pub fn rows_h(ctx: &egui::Context, width: f32, rows: &[RowText<'_>]) -> f32 {
 fn text_of(r: &Row) -> RowText<'_> {
     RowText {
         tile: &r.tile,
-        picture: None,
+        picture: r.picture,
         title: &r.title,
         by: &r.by,
         version: &r.version,
@@ -342,4 +343,56 @@ fn section(painter: &egui::Painter, at: egui::Pos2, width: f32, s: &Section) -> 
         y = css::paragraph(painter, "report.line", block, text, &LINE_TEXT, if *warn { GOLD } else { FG_2 }).max.y;
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{TextureId, vec2};
+
+    use super::*;
+    use crate::ui::frame::Frame;
+    use crate::ui::test_pass::{self as pass, SCREEN};
+
+    fn row(id: &str, tile: &str, picture: Option<parts::Picture>) -> Row {
+        Row {
+            id: id.into(),
+            tile: tile.into(),
+            picture,
+            title: format!("{tile} pack"),
+            by: String::new(),
+            version: "1.0.0".into(),
+            ty: "Mod".into(),
+            rest: String::new(),
+            warn: String::new(),
+            switch: Some(true),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn an_installed_mods_icon_fills_its_tile() {
+        let ctx = pass::ctx();
+        let icon = parts::Picture { texture: TextureId::User(77), size: vec2(64.0, 64.0) };
+        let view = View {
+            tab: ContentTab::Installed,
+            lead: "",
+            counts: [Some(2), None, None],
+            toolbar: Vec::new(),
+            body: Body::Rows {
+                notice: None,
+                lines: Vec::new(),
+                rows: vec![row("mod:a", "IC", Some(icon)), row("mod:b", "NO", None)],
+                empty: None,
+                after: Vec::new(),
+            },
+        };
+        let draw = |ui: &mut Ui| {
+            page(ui, &Frame::new(SCREEN, 1.0, false), &view);
+        };
+        let shapes = pass::painted(&ctx, Vec::new(), draw);
+        assert!(shapes.contains("User(77)"), "the icon is painted in its tile");
+        let tiles: Vec<String> = pass::texts(&ctx, Vec::new(), draw).into_iter().map(|t| t.text).collect();
+        assert!(tiles.iter().any(|t| t == "NO"), "a mod without an icon shows its initials: {tiles:?}");
+        assert!(!tiles.iter().any(|t| t == "IC"), "a mod with an icon shows no initials: {tiles:?}");
+    }
 }

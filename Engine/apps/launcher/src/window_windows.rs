@@ -6,8 +6,9 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GWLP_WNDPROC, GetWindowLongPtrW, HTMAXBUTTON, SetWindowLongPtrW, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetWindowLongPtrW, HTMAXBUTTON, SWP_NOSIZE, SetWindowLongPtrW,
+    WINDOWPOS, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+    WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_WINDOWPOSCHANGED, WNDPROC,
 };
 use winit::platform::windows::{Color, CornerPreference, WindowExtWindows};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -19,6 +20,7 @@ struct Snap {
     hovered: AtomicBool,
     pressed: AtomicBool,
     clicked: AtomicBool,
+    moving: AtomicBool,
 }
 
 static SNAP: OnceLock<Snap> = OnceLock::new();
@@ -49,6 +51,7 @@ pub fn install(window: &winit::window::Window, ctx: &egui::Context) {
         hovered: AtomicBool::new(false),
         pressed: AtomicBool::new(false),
         clicked: AtomicBool::new(false),
+        moving: AtomicBool::new(false),
     };
     if SNAP.set(snap).is_err() {
         return;
@@ -79,6 +82,23 @@ fn on_button(snap: &Snap, hwnd: HWND, at: POINT) -> bool {
         return false;
     }
     (left..right).contains(&client.x) && (top..bottom).contains(&client.y)
+}
+
+// PORT(choice): while the system's modal move loop runs (the title bar's drag: winit's `drag_window` posts
+// `WM_NCLBUTTONDOWN` `HTCAPTION`; the system menu's Move), a `WM_WINDOWPOSCHANGED` that only moved the window
+// (`SWP_NOSIZE`) goes to `DefWindowProcW` (which sends `WM_MOVE` as before) instead of winit's procedure, so winit sends
+// no `WindowEvent::Moved` for it (winit 0.30.13 sends one for each such message, `event_loop.rs` `WM_WINDOWPOSCHANGED`).
+// egui-winit 0.36.2 asks for a frame at every `Moved` (`lib.rs`: `repaint: true`), eframe 0.36.2 turns it into
+// `request_redraw` (`run.rs` `check_redraw_requests`), and the `WM_PAINT` that follows is handled inside the move loop:
+// the launcher's whole frame (a median of 2.0 to 2.5 ms of CPU, measured on Linux) and its present, which waits for the
+// display's refresh (wgpu's Fifo, `PresentMode::AutoVsync`, two frames ahead), so the window followed the pointer at
+// most once a refresh and late (the players' report on build 7: "When i drag and drop the Launcher its a bit laggy").
+// The desktop's compositor shows a moved window from its last picture, so nothing has to be drawn for a move; the
+// launcher reads its place from the window at its next frame (egui-winit `update_viewport_info` each frame), one of
+// which is asked for when the loop ends. A step that changes the size (a snap, a monitor of another scale, an edge
+// dragged) is winit's as before. The console had no launcher.
+fn only_moved(moving: bool, flags: u32) -> bool {
+    moving && flags & SWP_NOSIZE != 0
 }
 
 fn set(flag: &AtomicBool, ctx: &egui::Context, on: bool) {
@@ -120,6 +140,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             return 0;
         }
         WM_NCLBUTTONUP => snap.pressed.store(false, Ordering::Relaxed),
+        WM_ENTERSIZEMOVE => snap.moving.store(true, Ordering::Relaxed),
+        WM_EXITSIZEMOVE => {
+            snap.moving.store(false, Ordering::Relaxed);
+            snap.ctx.request_repaint();
+        }
+        WM_WINDOWPOSCHANGED if lparam != 0 => {
+            let flags = unsafe { (*(lparam as *const WINDOWPOS)).flags };
+            if only_moved(snap.moving.load(Ordering::Relaxed), flags) {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            }
+        }
         _ => {}
     }
     let previous = unsafe { std::mem::transmute::<isize, WNDPROC>(snap.previous) };
@@ -129,6 +160,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_move_loops_pure_move_skips_winit() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER};
+        assert!(only_moved(true, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        assert!(!only_moved(true, SWP_NOZORDER | SWP_NOACTIVATE));
+        assert!(!only_moved(false, SWP_NOSIZE | SWP_NOZORDER));
+    }
 
     #[test]
     fn a_messages_point_is_two_signed_words() {

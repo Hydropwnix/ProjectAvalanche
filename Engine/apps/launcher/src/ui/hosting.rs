@@ -55,9 +55,12 @@ const INPUT_PAD: f32 = 12.0;
 // PORT(choice): what the mockup's Status panel lacks drawn in its parts: the buttons for a running server (Show
 // status, Join with the game) as a toolbar of `.btn`s 12 under Start server; the log's three sources (the server, the
 // folder's preparation, its check) as `.label`-style words at the right of its label, the shown one --fg; the outcome
-// of the last action as a 13 px line (--gold when it failed) under the panel's text; the last 12 lines of the log. The
+// of the last action as a 13 px line (--gold when it failed) under the panel's text, a word wider than the line (a
+// path, a downloaded file's name in a failure's reason) broken inside (`overflow-wrap: anywhere`); the log's last lines
+// that fit in 12 rows, wrapped as `ui::log_rows` says (the last line's last 12 rows when it alone takes more). The
 // console had no launcher.
 const MORE_TOP: f32 = 12.0;
+const NOTE: Type = P.anywhere();
 const LOG_LINES: usize = 12;
 const LOG_TAB_GAP: f32 = 14.0;
 
@@ -208,15 +211,23 @@ fn server_h(ctx: &egui::Context, view: &View<'_>, state: &State, width: f32) -> 
     h + problems_h(ctx, &view.problems, inner)
 }
 
-fn log_h(lines: usize) -> f32 {
-    2.0 + 2.0 * LOG_PAD.y + lines.clamp(1, LOG_LINES) as f32 * LOG.line_height()
+fn log_h(rows: usize) -> f32 {
+    2.0 + 2.0 * LOG_PAD.y + rows.clamp(1, LOG_LINES) as f32 * LOG.line_height()
+}
+
+fn log_shown(ctx: &egui::Context, log: &[String], inner: f32) -> Vec<String> {
+    let last = &log[log.len().saturating_sub(LOG_LINES)..];
+    let set = crate::ui::log_rows::rows(ctx, last.iter().map(String::as_str), inner - 2.0 - 2.0 * LOG_PAD.x, &LOG);
+    let end = set.rows.len();
+    let from = set.starts.iter().copied().find(|&s| end - s <= LOG_LINES).unwrap_or(end.saturating_sub(LOG_LINES));
+    set.rows[from..].to_vec()
 }
 
 fn status_h(ctx: &egui::Context, s: &Status, width: f32) -> f32 {
     let inner = width - 2.0 - 2.0 * PANEL_PAD.x;
     let head = (css::line_height(ctx, "Status", &H3) + H3_BELOW).max(chip_h(ctx));
     let mut h = 2.0 + 2.0 * PANEL_PAD.y + head + css::paragraph_height(ctx, &s.text, &P, inner, None);
-    h += s.notes.iter().map(|(_, n)| css::paragraph_height(ctx, n, &P, inner, None)).sum::<f32>();
+    h += s.notes.iter().map(|(_, n)| css::paragraph_height(ctx, n, &NOTE, inner, None)).sum::<f32>();
     h += P_BELOW + START_H;
     if !s.more.is_empty() {
         h += MORE_TOP + controls::BTN_H;
@@ -226,7 +237,7 @@ fn status_h(ctx: &egui::Context, s: &Status, width: f32) -> f32 {
     if !s.link_note.is_empty() {
         h += css::paragraph_height(ctx, &s.link_note, &SUB, inner, None) + ADDR_GAP;
     }
-    h + tag + LOG_TOP + log_h(s.log.len())
+    h + tag + LOG_TOP + log_h(log_shown(ctx, &s.log, inner).len())
 }
 
 fn chip_h(ctx: &egui::Context) -> f32 {
@@ -395,7 +406,7 @@ fn field(
     let w = control_w(&ctx, f);
     let ch = controls::height(&ctx, &f.control);
     let c = Rect::from_min_size(pos2(body.max.x - w, body.center().y - ch / 2.0), vec2(w, ch));
-    let id = Id::new(("hosting field", f.key));
+    let id = field_id(f.key);
     let drawn = ui.add_enabled_ui(f.enabled, |ui| controls::draw(ui, id, c, &f.control)).inner;
     if matches!(f.control, Control::Select { .. }) && state.list.is_some_and(|(k, _)| k == f.key) {
         *open = Some(c);
@@ -429,7 +440,7 @@ fn status(ui: &mut Ui, at: egui::Pos2, width: f32, s: &Status, asked: &mut Asked
     let block = |y: f32| Block { at: pos2(top.x, y), width: inner, max_lines: None };
     y = css::paragraph(&painter, "panel.p", block(y), &s.text, &P, FG_2).max.y;
     for (ok, note) in &s.notes {
-        y = css::paragraph(&painter, "panel.note", block(y), note, &P, if *ok { FG_2 } else { GOLD }).max.y;
+        y = css::paragraph(&painter, "panel.note", block(y), note, &NOTE, if *ok { FG_2 } else { GOLD }).max.y;
     }
     y += P_BELOW;
     let start = Rect::from_min_size(pos2(top.x, y), vec2(inner, START_H));
@@ -494,15 +505,14 @@ fn status(ui: &mut Ui, at: egui::Pos2, width: f32, s: &Status, asked: &mut Asked
         x -= LOG_TAB_GAP;
     }
     y += tag + LOG_TOP;
-    let shown: Vec<&String> = s.log.iter().rev().take(LOG_LINES).rev().collect();
+    let shown = log_shown(&ctx, &s.log, inner);
     let log = Rect::from_min_size(pos2(top.x, y), vec2(inner, log_h(shown.len())));
     let look = Look::fill(BG_2).border(1.0, LINE).radius(st::R_SM);
     css::boxed(&painter, "log", log, look);
     let mut line_y = log.min.y + 1.0 + LOG_PAD.y;
-    let text_w = inner - 2.0 - 2.0 * LOG_PAD.x;
-    let empty = "No output yet.".to_owned();
-    for text in if shown.is_empty() { vec![&empty] } else { shown } {
-        let rect = css::draw_ellipsed(&painter, pos2(log.min.x + 1.0 + LOG_PAD.x, line_y), text_w, text, &LOG, FG_3);
+    let empty = ["No output yet.".to_owned()];
+    for text in if shown.is_empty() { &empty[..] } else { &shown[..] } {
+        let rect = css::draw_text(&painter, pos2(log.min.x + 1.0 + LOG_PAD.x, line_y), text, &LOG, FG_3);
         css::record(&ctx, css::Element::text("log.line", rect, text, &LOG, FG_3));
         line_y += LOG.line_height();
     }
@@ -523,9 +533,14 @@ fn chip(painter: &egui::Painter, right_top: egui::Pos2, (word, dot): (&str, Colo
 
 // PORT(choice): a Server field's dropdown list in the style of the approved mockup's popovers (styles.css `.pop`,
 // `.opt`), as the Settings page's: 6 under the box and as wide, the value now ticked, at most 400 high and scrolling,
-// above the box when it does not fit under it; the mockup draws only the closed box. The console had no launcher.
+// above the box when it does not fit under it, the keys in it from its opening; the mockup draws only the closed box.
+// The console had no launcher.
 const LIST_GAP: f32 = 6.0;
 const LIST_MAX_H: f32 = 400.0;
+
+fn field_id(key: Key) -> Id {
+    Id::new(("hosting field", key))
+}
 
 fn dropdown(ui: &mut Ui, bounds: Rect, view: &View<'_>, state: &mut State, asked: &mut Asked) {
     use super::shell::{self, Anchor, Fit, Opt};
@@ -544,7 +559,7 @@ fn dropdown(ui: &mut Ui, bounds: Rect, view: &View<'_>, state: &mut State, asked
         true => (Anchor::TopLeft(pos2(at.min.x, at.max.y + LIST_GAP)), below),
         false => (Anchor::BottomLeft(pos2(at.min.x, at.min.y - LIST_GAP)), above),
     };
-    let fit = Fit { anchor, width, max_h: LIST_MAX_H.min(room), show: if opened { *on } else { None } };
+    let fit = Fit::list(anchor, width, LIST_MAX_H.min(room), opened, *on);
     let (chosen, closed) = shell::popover_in(ui, "hosting list", fit, &opts, at);
     state.list = Some((key, false));
     if let Some(i) = chosen {
@@ -552,6 +567,9 @@ fn dropdown(ui: &mut Ui, bounds: Rect, view: &View<'_>, state: &mut State, asked
     }
     if chosen.is_some() || closed {
         state.list = None;
+    }
+    if chosen.is_some() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        ui.memory_mut(|m| m.request_focus(field_id(key)));
     }
 }
 
@@ -601,7 +619,143 @@ pub const DOT_RUNNING: Color32 = CYAN;
 
 #[cfg(test)]
 mod tests {
-    use super::flex_shrink;
+    use eframe::egui::Key as EKey;
+
+    use super::{Asked, Field, Key, State, Status, View, field_id, flex_shrink, page};
+    use crate::ui::frame::Frame;
+    use crate::ui::nav::Dir;
+    use crate::ui::settings::table::{Button, Control, Input};
+    use crate::ui::shell::opt_id;
+    use crate::ui::test_pass::{self as pass, SCREEN};
+
+    fn view() -> View<'static> {
+        let select = |shown: &str, options: &[&str]| Control::Select {
+            shown: shown.to_owned(),
+            options: options.iter().map(|o| (*o).to_owned()).collect(),
+            on: Some(0),
+        };
+        let fields = vec![
+            Field::new(Key::Drop, "Drop", "Where the event starts", select("Alps", &["Alps", "Rockies", "Andes"])),
+            Field::new(Key::Mode, "Mode", "How it is played", select("Race", &["Race", "Trick"])),
+        ];
+        let status = Status {
+            chip: ("STOPPED", crate::ui::style::FG_3),
+            text: "Not running.".to_owned(),
+            notes: Vec::new(),
+            primary: Button::new("Start server"),
+            more: Vec::new(),
+            link: String::new(),
+            link_note: String::new(),
+            log_tabs: ["Server", "Preparation", "Check"],
+            log_on: 0,
+            log: Vec::new(),
+        };
+        View {
+            lead: "Lead",
+            edited: false,
+            panel_text: "Text",
+            fields,
+            advanced: Vec::new(),
+            problems: Vec::new(),
+            status,
+        }
+    }
+
+    fn frame(ctx: &eframe::egui::Context, state: &mut State, events: Vec<eframe::egui::Event>) -> Option<(Key, Input)> {
+        let view = view();
+        let asked: Vec<Asked> = pass::frame(ctx, events, |ui| page(ui, &Frame::new(SCREEN, 1.0, false), &view, state));
+        asked.into_iter().find_map(|a| a.input)
+    }
+
+    #[test]
+    fn hostings_dropdowns_take_a_pick_through_the_pointer_and_the_keys() {
+        for key in [Key::Drop, Key::Mode] {
+            let ctx = pass::ctx();
+            let mut state = State::default();
+            frame(&ctx, &mut state, Vec::new());
+            let at = pass::rect(&ctx, field_id(key)).expect("the box").center();
+            frame(&ctx, &mut state, pass::press(at));
+            frame(&ctx, &mut state, pass::release(at));
+            assert_eq!(state.list.map(|(k, _)| k), Some(key), "{key:?}: the click left the list shut");
+            let option = pass::rect(&ctx, opt_id("hosting list", 1)).expect("the option").center();
+            frame(&ctx, &mut state, pass::point(option));
+            frame(&ctx, &mut state, pass::press(option));
+            assert_eq!(frame(&ctx, &mut state, pass::release(option)), Some((key, Input::Pick(1))), "{key:?}");
+            assert_eq!(state.list, None, "{key:?}");
+            ctx.memory_mut(|m| m.request_focus(field_id(key)));
+            frame(&ctx, &mut state, Vec::new());
+            frame(&ctx, &mut state, pass::key(EKey::Enter));
+            assert_eq!(pass::focused(&ctx), Some(opt_id("hosting list", 0)), "{key:?}: the keys are not in the list");
+            frame(&ctx, &mut state, Vec::new());
+            pass::arrow(&ctx, Dir::Down);
+            assert_eq!(frame(&ctx, &mut state, pass::key(EKey::Enter)), Some((key, Input::Pick(1))), "{key:?}");
+            frame(&ctx, &mut state, Vec::new());
+            assert_eq!(pass::focused(&ctx), Some(field_id(key)), "{key:?}: the keys did not go back to the box");
+        }
+    }
+
+    #[test]
+    fn hostings_log_wraps_in_its_box() {
+        let ctx = pass::ctx();
+        let log: Vec<String> = pass::long_log().lines().map(str::to_owned).collect();
+        let mut view = view();
+        view.status.log = log.clone();
+        let mut state = State::default();
+        crate::ui::css::start_dump(&ctx);
+        for _ in 0..2 {
+            crate::ui::css::begin_frame(&ctx);
+            pass::frame(&ctx, Vec::new(), |ui| page(ui, &Frame::new(SCREEN, 1.0, false), &view, &mut state));
+        }
+        let dumped = crate::ui::css::dumped(&ctx, eframe::egui::Pos2::ZERO);
+        let rect =
+            |e: &crate::ui::css::Element| eframe::egui::Rect::from_min_size((e.x, e.y).into(), (e.w, e.h).into());
+        let boxed = dumped.iter().find(|e| e.path == "log").map(rect).expect("the log's box");
+        let rows: Vec<_> = dumped.iter().filter(|e| e.path == "log.line").collect();
+        assert!(rows.len() > 5 && rows.len() <= super::LOG_LINES, "{} rows", rows.len());
+        for row in &rows {
+            let r = rect(row);
+            let inside = boxed.shrink2(eframe::egui::vec2(1.0 + super::LOG_PAD.x, 1.0)).expand(0.5);
+            assert!(inside.contains_rect(r), "a row passes the box ({r:?} in {boxed:?}): {:?}", row.text);
+        }
+        let unspaced = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let drawn: String = rows.iter().map(|e| unspaced(e.text.as_deref().unwrap_or(""))).collect();
+        let whole = (1..=log.len()).any(|k| unspaced(&log[log.len() - k..].join("")) == drawn);
+        assert!(whole, "the rows are not the log's last lines: {drawn}");
+        assert!(drawn.ends_with("nothingmorecame"), "the log's last words are not shown: {drawn}");
+    }
+
+    #[test]
+    fn a_notes_long_word_breaks_inside_the_panel() {
+        let ctx = pass::ctx();
+        let note = "eb55ab5c244df658a20b8a5324392e9595a3513d344f46947ac8764c60a68c12.zst could not be downloaded; \
+                    127.0.0.1: HTTP 404";
+        let mut view = view();
+        view.status.notes = vec![(true, note.to_owned())];
+        let mut state = State::default();
+        crate::ui::css::start_dump(&ctx);
+        let mut painted = Vec::new();
+        for _ in 0..2 {
+            crate::ui::css::begin_frame(&ctx);
+            painted = pass::texts(&ctx, Vec::new(), |ui| {
+                page(ui, &Frame::new(SCREEN, 1.0, false), &view, &mut state);
+            });
+        }
+        let dumped = crate::ui::css::dumped(&ctx, eframe::egui::Pos2::ZERO);
+        let boxed = dumped.iter().find(|e| e.path == "panel.note").expect("the note");
+        let rows: Vec<_> =
+            painted.iter().filter(|p| !p.text.trim().is_empty() && note.contains(p.text.trim())).collect();
+        assert!(rows.len() >= 2, "{rows:?}");
+        for row in rows {
+            let (left, right) = (row.rect.left(), row.rect.right());
+            assert!(
+                left >= boxed.x - 0.5 && right <= boxed.x + boxed.w + 0.5,
+                "{:?} passes {}..{}",
+                row,
+                boxed.x,
+                boxed.x + boxed.w
+            );
+        }
+    }
 
     #[test]
     fn a_row_with_room_keeps_both_widths() {

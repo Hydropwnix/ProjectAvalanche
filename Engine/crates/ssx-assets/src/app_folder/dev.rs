@@ -63,7 +63,7 @@ pub fn make(app: &Path, by: &Build, progress: &dyn Fn(copy_in::Progress)) -> Res
         copy_in::copy(&offer, data, &std::sync::atomic::AtomicBool::new(false), progress)?;
     }
     super::backup::signed_by(&offer.to, by)?;
-    let mark = serde_json::json!({ "format": 1, "first": by.shown() });
+    let mark = serde_json::json!({ "format": 1, "first": by.shown(), "filled": FILLED });
     let bytes = serde_json::to_vec_pretty(&mark).map_err(|e| e.to_string())?;
     ssx_files::replace(&offer.to.join(MARK), &bytes, &ssx_files::Options::new()).map_err(|e| e.to_string())
 }
@@ -76,4 +76,75 @@ pub(super) fn ensure(folder: &AppFolder) -> Result<(), AppFolderError> {
         path: Some(folder.path.clone()),
         problem: Problem::NoDevCopy(why),
     })
+}
+
+pub const FILLED: u64 = 1;
+#[cfg(feature = "pipeline")]
+pub const LATER_ITEMS: [&str; 3] =
+    [crate::content::mods::ENABLED_FILE, ssx_content::user::FOLDER, ssx_content::succession::APP_PENDING_FILE];
+pub const FILL_STAGING: &str = ".fill-in";
+const MAX_MARK_BYTES: u64 = 64 << 10;
+
+fn mark_of(copy: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    use std::io::Read as _;
+    let file = ssx_files::open_plain(&copy.join(MARK)).ok()??;
+    let mut bytes = Vec::new();
+    file.take(MAX_MARK_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_MARK_BYTES {
+        return None;
+    }
+    match serde_json::from_slice(&bytes).ok()? {
+        serde_json::Value::Object(map) => Some(map),
+        _ => None,
+    }
+}
+
+pub fn filled(copy: &Path) -> bool {
+    mark_of(copy).and_then(|m| m.get("filled")?.as_u64()).is_some_and(|v| v >= FILLED)
+}
+
+pub fn mark_filled(copy: &Path) -> Result<(), String> {
+    let mut mark = mark_of(copy).unwrap_or_else(|| serde_json::Map::from_iter([("format".to_owned(), 1.into())]));
+    mark.insert("filled".to_owned(), FILLED.into());
+    let bytes = serde_json::to_vec_pretty(&serde_json::Value::Object(mark)).map_err(|e| e.to_string())?;
+    ssx_files::replace(&copy.join(MARK), &bytes, &ssx_files::Options::new()).map_err(|e| format!("{MARK}: {e}"))
+}
+
+#[cfg(feature = "pipeline")]
+pub fn fill_in(app: &Path, copy: &Path) -> Result<(Vec<&'static str>, Vec<String>), String> {
+    use crate::profiles::Store;
+    let _copy = Store::new(copy).hold_still().map_err(|e| format!("the dev copy: {e}"))?;
+    let _app = Store::new(app).hold_still().map_err(|e| format!("the player's folder: {e}"))?;
+    let staging = copy.join(FILL_STAGING);
+    match std::fs::remove_dir_all(&staging) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{FILL_STAGING}: {e}")),
+        _ => {}
+    }
+    let (mut filled, mut notes) = (Vec::new(), Vec::new());
+    for name in LATER_ITEMS {
+        let (src, dst) = (app.join(name), copy.join(name));
+        if std::fs::symlink_metadata(&dst).is_ok() || std::fs::symlink_metadata(&src).is_err() {
+            continue;
+        }
+        let checked = match name {
+            crate::content::mods::ENABLED_FILE => crate::content::mods::EnabledList::read(app).map(|_| ()),
+            ssx_content::succession::APP_PENDING_FILE => ssx_content::succession::read_pending(&src).map(|_| ()),
+            _ => Ok(()),
+        };
+        if let Err(why) = checked {
+            notes.push(format!("{name} is not carried over: {why}"));
+            continue;
+        }
+        let entries = copy_in::walk(&src)?;
+        ssx_files::create_dir_all(&staging).map_err(|e| format!("{FILL_STAGING}: {e}"))?;
+        copy_in::copy_entries(app, &staging, &entries, &std::sync::atomic::AtomicBool::new(false), &mut |_| {})?;
+        ssx_files::sync_tree(&staging).map_err(|e| format!("{FILL_STAGING}: {e}"))?;
+        ssx_files::rename_new(&staging.join(name), &dst).map_err(|e| format!("{name}: {e}"))?;
+        filled.push(name);
+    }
+    match std::fs::remove_dir_all(&staging) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => notes.push(format!("{FILL_STAGING}: {e}")),
+        _ => {}
+    }
+    Ok((filled, notes))
 }

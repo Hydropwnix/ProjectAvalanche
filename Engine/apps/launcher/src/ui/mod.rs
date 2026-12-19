@@ -9,6 +9,7 @@ pub mod footer;
 pub mod frame;
 pub mod hosting;
 mod line_break;
+pub mod log_rows;
 pub mod nav;
 pub mod panel;
 pub mod parts;
@@ -19,6 +20,8 @@ pub mod settings;
 pub mod shapes;
 pub mod shell;
 pub mod style;
+#[cfg(test)]
+pub mod test_pass;
 pub mod text;
 pub mod theme;
 pub mod titlebar;

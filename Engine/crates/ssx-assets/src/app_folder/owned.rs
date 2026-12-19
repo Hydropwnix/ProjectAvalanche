@@ -36,6 +36,7 @@ fn in_folder(app: &Path, also: &[&str]) -> Vec<PathBuf> {
         copy_in::STAGING,
         copy_in::READY,
         copy_in::KEPT,
+        dev::FILL_STAGING,
         backup::BACKUPS_DIR,
         backup::WRITTEN_BY,
         crate::profiles::LOCK_FILE,
