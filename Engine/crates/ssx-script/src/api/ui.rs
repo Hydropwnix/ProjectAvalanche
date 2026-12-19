@@ -3,7 +3,7 @@ mod provider;
 use mlua::{Function, Lua};
 
 use super::{ApiError, Args, Ctx, Need, Param, Ret, Sides, Spec, Ty};
-use crate::host::game::ui::{GLOBE_LEVELS, PAD_INPUTS, PAD_KINDS, PackageMenu, parse};
+use crate::host::game::ui::{GLOBE_LEVELS, PAD_ICONS, PAD_INPUTS, PAD_KINDS, PackageMenu, parse};
 use crate::host::game::{record, text};
 use crate::value::NetValue;
 
@@ -52,6 +52,7 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
         &[
             ("input", Ty::Enum(PAD_INPUTS)),
             ("kind", Ty::Enum(PAD_KINDS)),
+            ("icons", Ty::Enum(PAD_ICONS)),
             ("sticks", Ty::Opt(&Ty::Record("PadSticks"))),
             ("triggers", Ty::Opt(&Ty::Record("PadTriggers"))),
         ],
@@ -147,6 +148,7 @@ fn get_pad(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
     Ok(vec![Ret::Value(record(vec![
         ("input", Some(text(pad.input))),
         ("kind", Some(text(pad.kind))),
+        ("icons", Some(text(pad.icons))),
         ("sticks", sticks),
         ("triggers", triggers),
     ]))])

@@ -33,6 +33,10 @@ impl MovieAudio {
         Arc::new(Self { channels: channels.max(1), rate: rate.max(1), state: Mutex::new(State::default()) })
     }
 
+    pub fn set_paused(&self, paused: bool) {
+        self.state().paused = paused;
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -47,10 +51,6 @@ impl MovieAudio {
 
     pub fn stop(&self) {
         self.state().stopped = true;
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        self.state().paused = paused;
     }
 
     pub fn attach(&self) {

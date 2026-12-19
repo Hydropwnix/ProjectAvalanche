@@ -92,6 +92,8 @@ pub(super) struct LocalScripts {
     pub(super) holding: bool,
     pub(super) scene_shown: bool,
     pub(super) rider_set: bool,
+    pub(super) props: ssx_gameplay::instance::props::Props,
+    pub(super) prop_clock: u32,
 }
 
 impl LocalScripts {
@@ -118,6 +120,9 @@ impl LocalScripts {
         if self.running.is_none() {
             (self.scene, self.frozen) = (ssx_net_proto::scene::Scene::default(), false);
             self.world.clear();
+            if !self.props.reset().is_empty() {
+                info!("scripts: local host: its props taken away with it");
+            }
         }
     }
 }
@@ -142,6 +147,17 @@ pub(super) fn player_name(ui: &crate::shell::game_mode::GameUiRes, rider: Option
     }
 }
 
+pub(super) fn reserve_props(
+    bridge: Res<ScriptBridge>,
+    local: Res<LocalScripts>,
+    mut target: ResMut<crate::world_props::PropsTarget>,
+) {
+    let want = !local.names.is_empty() || bridge.dev.is_some();
+    if target.reserve_local != want {
+        target.reserve_local = want;
+    }
+}
+
 pub(super) fn decide(
     mut bridge: ResMut<ScriptBridge>,
     mut local: ResMut<LocalScripts>,
@@ -159,6 +175,9 @@ pub(super) fn decide(
             local.rides += 1;
             local.round = LocalRound::default();
             (local.scene, local.frozen) = (ssx_net_proto::scene::Scene::default(), false);
+            if !local.props.reset().is_empty() {
+                info!("scripts: local host: the props taken away with the level");
+            }
         }
     }
     if let Some(why) = relaunch.as_deref_mut().and_then(|r| r.failed.take()) {
@@ -224,10 +243,12 @@ pub(super) fn apply(
     (mut ui, level): (ResMut<crate::shell::game_mode::GameUiRes>, Option<Res<crate::shell::game_level::LevelGame>>),
     mut target: ResMut<crate::world_scene::SceneTarget>,
     mut relaunch: Option<ResMut<crate::shell::relaunch::MapRelaunch>>,
+    (mut objects, mut props): (ResMut<crate::world_props::PropObjects>, ResMut<crate::world_props::PropsTarget>),
 ) {
     let shell_holds = level.is_none_or(|l| l.holds_ride());
     let shell = super::local_world::Shell { ui: &mut ui, holds: shell_holds, relaunch: relaunch.as_deref_mut() };
-    super::local_world::apply(&mut ride, &mut local, shell, &mut target);
+    let new_ride = ride.is_added();
+    super::local_world::apply(&mut ride, &mut local, shell, &mut target, (&mut objects, &mut props, new_ride));
     let Some((round, why)) = local.end_round.take() else { return };
     let e = &ride.session.event;
     let running = e.state == ssx_physics::event::EventState::Running && !e.waiting && e.result.is_none();
@@ -279,6 +300,7 @@ pub(super) fn server_frame(now: Duration, ride: &Ride, local: &mut LocalScripts,
             .iter()
             .map(|e| (ssx_script::host::server::world::SceneField::of_wire(e.value.field()), e.package.clone()))
             .collect(),
+        props: local.props.live_props().map(|(key, _, _)| ssx_script::value::ElementId(key)).collect(),
     };
     let status = match (result, go) {
         (Some(_), _) => "finished",

@@ -320,6 +320,25 @@ struct PipelineLog {
     seen: Vec<(f32, bool)>,
 }
 
+fn render_key(d: &bevy::render::render_resource::RenderPipelineDescriptor) -> String {
+    let shader = |h: &Handle<bevy::shader::Shader>| h.path().map_or_else(|| "-".to_string(), ToString::to_string);
+    let mut formats: Vec<(u32, String)> = (d.vertex.buffers.iter().flat_map(|b| &b.attributes))
+        .map(|a| (a.shader_location, format!("{}:{:?}", a.shader_location, a.format)))
+        .collect();
+    formats.sort();
+    let formats: Vec<String> = formats.into_iter().map(|(_, f)| f).collect();
+    let fragment = d.fragment.as_ref();
+    let blend = fragment.and_then(|f| f.targets.first()?.as_ref()?.blend);
+    let bias = d.depth_stencil.as_ref().map(|s| s.bias);
+    format!(
+        "vertex {}; fragment {}; formats {}; cull {:?}; blend {blend:?}; bias {bias:?}",
+        shader(&d.vertex.shader),
+        fragment.map_or_else(|| "none".to_string(), |f| shader(&f.shader)),
+        formats.join(" "),
+        d.primitive.cull_mode,
+    )
+}
+
 fn pipelines(
     shared: Res<PerfShared>,
     entities: &bevy::ecs::entity::Entities,
@@ -349,7 +368,7 @@ fn pipelines(
                     defs.dedup();
                     (
                         d.label.as_deref().unwrap_or("-").to_string(),
-                        format!("attributes {attributes}; {}", defs.join(" ")),
+                        format!("attributes {attributes}; {}; {}", defs.join(" "), render_key(d)),
                     )
                 }
                 PipelineDescriptor::ComputePipelineDescriptor(d) => {

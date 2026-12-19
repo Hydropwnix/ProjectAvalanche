@@ -88,6 +88,13 @@ pub struct ScriptHost {
     one_caller: PhantomData<Cell<()>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredHook {
+    pub package: String,
+    pub file: String,
+    pub text: Arc<str>,
+}
+
 impl ScriptHost {
     pub fn new(config: HostConfig) -> Result<Self, String> {
         let b = config.limits.budgets;
@@ -344,6 +351,20 @@ impl ScriptHost {
         self.shared.lock().packages.values().map(|p| p.api).max().unwrap_or(0)
     }
 
+    pub fn look_hooks(&self, since: u64, max: usize) -> Option<(u64, Vec<DeclaredHook>)> {
+        let w = self.shared.lock();
+        let look = &w.game.look;
+        if look.shaders_changed == since {
+            return None;
+        }
+        let read = look.shaders.iter().flat_map(|(package, files)| {
+            files.iter().filter_map(move |(file, text)| {
+                Some(DeclaredHook { package: package.clone(), file: file.clone(), text: text.clone().ok()? })
+            })
+        });
+        Some((look.shaders_changed, read.take(max).collect()))
+    }
+
     fn settle(&self) {
         loop {
             let next = {
@@ -579,7 +600,9 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
         let s = &mut w.server;
         s.orders.world.retain(|o| o.package != name);
         let in_scene = s.frame.instances.iter().any(|i| i.scene.iter().any(|(_, p)| p == name));
-        if in_scene || !s.world.made_by(name).is_empty() {
+        let had_props = s.props.values().any(|p| p.package == name);
+        s.props.retain(|_, p| p.package != name);
+        if in_scene || had_props || !s.world.made_by(name).is_empty() {
             s.orders.withdrawn.push(name.to_string());
         }
         s.world.package_stopped(name);
@@ -599,6 +622,7 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
         w.game.level2.front = None;
     }
     w.game.level2.song_card.remove(name);
+    w.game.level2.menu_music_off.remove(name);
     w.game.level2.menu_keys.remove(name);
     w.game.ui.forget(name);
     game::screen::package_stopped(&mut w.game, name);

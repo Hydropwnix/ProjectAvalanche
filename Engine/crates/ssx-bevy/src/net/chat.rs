@@ -152,8 +152,17 @@ pub fn sync(
     }
 }
 
-pub fn keys(live: Res<LiveSession>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut ui: ResMut<GameUiRes>) {
+pub fn keys(
+    live: Res<LiveSession>,
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
+    capture: Option<Res<crate::shell::game_mode::MenuCapture>>,
+    mut ui: ResMut<GameUiRes>,
+) {
     if live.level != LiveLevel::Up || live.ending() || ui.text_focused() || ui.chat_held() {
+        return;
+    }
+    if capture.is_some_and(|c| c.held()) {
         return;
     }
     let paused = ui.fe.as_ref().is_some_and(|fe| fe.screen != ssx_ui::game::fe::screens::id::HUD);

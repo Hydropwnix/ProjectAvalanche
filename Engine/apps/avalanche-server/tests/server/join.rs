@@ -5,7 +5,7 @@ use ssx_net_join::JoinFailure;
 use ssx_net_join::known::KnownError;
 use ssx_net_proto::join::{CHALLENGE_SIZE, JoinAnswer, JoinRequest, MAX_JOIN_BODY, RefusalCode, seal_inner};
 use ssx_net_proto::keys::{PlayerSecret, ReplySecret};
-use ssx_net_proto::{API_LEVEL, BUILD_ID, PROTOCOL_VERSION};
+use ssx_net_proto::{API_LEVEL, PROTOCOL_VERSION, build_id};
 use zeroize::Zeroizing;
 
 use crate::common::*;
@@ -37,7 +37,7 @@ fn request(server: SocketAddr, local: IpAddr, name: &str, password: &str) -> (Jo
         player: player.public(),
         server_addr: server,
         name: name.into(),
-        build: BUILD_ID.into(),
+        build: build_id().into(),
         password: Zeroizing::new(password.as_bytes().to_vec()),
         content: manifest_content(server, local),
     };

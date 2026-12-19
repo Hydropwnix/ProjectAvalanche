@@ -810,6 +810,7 @@ mod tests {
             sounds: &mut sounds,
             nav_events: &mut nav_events,
             gear: [false; 15],
+            icons: Default::default(),
         };
         let dt = 1.0 / 30.0;
         let mut s = Scoring::default();
@@ -865,6 +866,7 @@ mod tests {
             sounds: &mut sounds,
             nav_events: &mut nav_events,
             gear: [false; 15],
+            icons: Default::default(),
         };
         let clip = Clip::resolve(&mut cx, "_level0.mcScoring").expect("the placed instance");
         let mut s = Scoring::default();

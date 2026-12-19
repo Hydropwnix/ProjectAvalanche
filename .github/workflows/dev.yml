@@ -1,0 +1,321 @@
+name: dev channel
+
+# The dev channel gets the newest dev build that lies in the builds repository as a draft: every night, or at once when
+# somebody starts this by hand, also for an earlier draft. Without a new build it renews the channel's pointers before
+# they end (they live 30 days). It is the only place with the dev channel's key, which signs nothing else: a launcher
+# takes the pointers of the other channels from a person's key alone.
+# A build new to the channel also gets its downloads for people, a release of their own (the jobs after `dev`).
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      build:
+        description: The build's number (empty for the newest)
+        type: string
+  # (pull-back.yml)
+  workflow_call:
+    inputs:
+      build:
+        type: string
+        required: true
+      withdraw:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+# (one at a time writes to the builds repository)
+concurrency:
+  group: builds
+  cancel-in-progress: false
+
+jobs:
+  # The publisher of this very commit, in a job without a secret: the one its snapshot run built (built once, the
+  # program the scripts below were written for), or, for a commit without one, compiled here (the code of every
+  # dependency runs while it compiles)
+  program:
+    name: The publisher's program
+    if: vars.BUILDS_REPOSITORY != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        working-directory: Engine
+    steps:
+      # A pushed `Snapshot build <n>: …` commit's full run on this branch built the publisher in its storage job and
+      # kept it 90 days (artifact `publisher`): taken when that job succeeded in the run's latest attempt and the
+      # artifact is still there. A commit without such a run (a pull request merged since the snapshot) or one older
+      # than the artifacts is compiled. Only a push run of this repository qualifies (a pull request's run is
+      # another event), and the download checks the artifact's digest.
+      - name: The snapshot run of this commit
+        id: snapshot
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STORAGE: Storage release (files, patches, lists)
+        run: |
+          query="head_sha=$GITHUB_SHA&event=push&status=completed&branch=$GITHUB_REF_NAME&per_page=20"
+          found=
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?$query" --jq '.workflow_runs[].id')
+          for run in $runs; do
+            storage=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.name == env.STORAGE) | .conclusion] | join(",")')
+            kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=publisher" \
+              --jq '[.artifacts[] | select(.expired | not)] | length')
+            if [ "$storage" = success ] && [ "$kept" -ge 1 ]; then
+              found=$run
+              break
+            fi
+          done
+          if [ -n "$found" ]; then
+            echo "the publisher of $GITHUB_SHA from its snapshot run $found"
+          else
+            echo "no snapshot run of $GITHUB_SHA keeps its publisher: compiled here"
+          fi
+          echo "run=$found" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: steps.snapshot.outputs.run != ''
+        with:
+          name: publisher
+          path: Engine/target/release
+          run-id: ${{ steps.snapshot.outputs.run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.snapshot.outputs.run == ''
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        if: steps.snapshot.outputs.run == ''
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.snapshot.outputs.run == ''
+        with:
+          workspaces: Engine
+      - name: Build
+        if: steps.snapshot.outputs.run == ''
+        run: cargo build --release -p avalanche-publish
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: publisher
+          path: Engine/target/release/avalanche-publish
+          if-no-files-found: error
+
+  dev:
+    name: The channel
+    needs: [program]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # (the dev key, the app's key and the first address' key are in this environment, which only the trunk may use)
+    environment: dev-channel
+    outputs:
+      way: ${{ steps.choice.outputs.way }}
+      build: ${{ steps.choice.outputs.build }}
+    env:
+      BUILDS_REPOSITORY: ${{ vars.BUILDS_REPOSITORY }}
+      PUBLISH: program/avalanche-publish
+      RECORD: builds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: publisher
+          path: program
+          digest-mismatch: error
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: app
+        with:
+          client-id: ${{ vars.BUILDS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUILDS_APP_KEY }}
+          owner: ${{ vars.BUILDS_OWNER }}
+          repositories: ${{ vars.BUILDS_NAME }}
+          permission-contents: write
+      # (with the app's token, for the push at the end)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.BUILDS_REPOSITORY }}
+          path: builds
+          token: ${{ steps.app.outputs.token }}
+      - name: What the channel gets
+        id: choice
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          WANTED: ${{ inputs.build }}
+          WITHDRAW: ${{ inputs.withdraw }}
+        run: |
+          chmod +x "$PUBLISH"
+          Engine/apps/avalanche-publish/ci/dev-choose.sh
+      - name: The pointers
+        if: steps.choice.outputs.way != 'nothing'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          WAY: ${{ steps.choice.outputs.way }}
+          BUILD: ${{ steps.choice.outputs.build }}
+        run: Engine/apps/avalanche-publish/ci/dev-pointers.sh "$WAY" "$BUILD" documents
+      - name: Signed
+        if: steps.choice.outputs.way != 'nothing'
+        env:
+          AVALANCHE_DEV_KEY: ${{ secrets.AVALANCHE_DEV_KEY }}
+        run: |
+          "$PUBLISH" sign-dev documents --record "$RECORD"
+      - name: Published
+        if: steps.choice.outputs.way != 'nothing'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BUILD: ${{ steps.choice.outputs.build }}
+        run: Engine/apps/avalanche-publish/ci/dev-publish.sh "$BUILD" documents
+      - name: The first address
+        if: steps.choice.outputs.way != 'nothing'
+        env:
+          FIRST_ADDRESS: ${{ vars.FIRST_ADDRESS }}
+          FIRST_ADDRESS_HOST_KEY: ${{ vars.FIRST_ADDRESS_HOST_KEY }}
+          FIRST_ADDRESS_KEY: ${{ secrets.FIRST_ADDRESS_KEY }}
+        run: Engine/apps/avalanche-publish/ci/dev-send.sh
+      - name: Old dev builds
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: Engine/apps/avalanche-publish/ci/dev-clean.sh
+
+  # What people download of a build that came to the channel (a candidate's files: Setup, the archives, the build lists,
+  # SHA256SUMS), from the packages its snapshot run built: a release of its own in the builds repository, its latest
+  # (dev-downloads.sh). A run's packages are kept 90 days, so a build older than that has none.
+  files:
+    name: The files for people
+    needs: [dev]
+    if: needs.dev.outputs.way == 'new'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The snapshot and its run
+        id: snapshot
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ needs.dev.outputs.build }}
+        run: Engine/apps/avalanche-publish/ci/snapshot.sh "$BUILD"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: packages
+          pattern: ProjectAvalanche-*
+          run-id: ${{ steps.snapshot.outputs.run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: storage
+          path: storage
+          run-id: ${{ steps.snapshot.outputs.run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: publisher
+          path: program
+          digest-mismatch: error
+      - name: The archives
+        env:
+          BUILDS_REPOSITORY: ${{ vars.BUILDS_REPOSITORY }}
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: program/avalanche-publish
+          BUILD: ${{ needs.dev.outputs.build }}
+        run: |
+          chmod +x "$PUBLISH"
+          Engine/apps/avalanche-publish/ci/dev-files.sh "$BUILD" packages storage people
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: people
+          path: people
+          if-no-files-found: error
+          compression-level: 0
+
+  attest:
+    name: Attestation of the archives
+    needs: [files]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: people
+          path: people
+          digest-mismatch: error
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: people/SHA256SUMS
+
+  downloads:
+    name: The downloads
+    needs: [dev, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # (the app's key is in this environment)
+    environment: dev-channel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: people
+          path: people
+          digest-mismatch: error
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: app
+        with:
+          client-id: ${{ vars.BUILDS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUILDS_APP_KEY }}
+          owner: ${{ vars.BUILDS_OWNER }}
+          repositories: ${{ vars.BUILDS_NAME }}
+          permission-contents: write
+      - name: The downloads release
+        env:
+          BUILDS_REPOSITORY: ${{ vars.BUILDS_REPOSITORY }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BUILD: ${{ needs.dev.outputs.build }}
+        run: Engine/apps/avalanche-publish/ci/dev-downloads.sh new "$BUILD" people
+
+  # The channel went back (pull-back.yml): the withdrawn builds' downloads go, the build's own are the latest again
+  downloads-back:
+    name: The downloads, back
+    needs: [dev]
+    if: needs.dev.outputs.way == 'back'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # (the app's key is in this environment)
+    environment: dev-channel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: app
+        with:
+          client-id: ${{ vars.BUILDS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUILDS_APP_KEY }}
+          owner: ${{ vars.BUILDS_OWNER }}
+          repositories: ${{ vars.BUILDS_NAME }}
+          permission-contents: write
+      - name: The downloads release
+        env:
+          BUILDS_REPOSITORY: ${{ vars.BUILDS_REPOSITORY }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BUILD: ${{ needs.dev.outputs.build }}
+        run: Engine/apps/avalanche-publish/ci/dev-downloads.sh back "$BUILD"

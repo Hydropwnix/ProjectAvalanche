@@ -30,7 +30,7 @@ export type Profile = { credits: number, riders: { RiderProfile }, items: { stri
 export type MusicOptions = { from: number?, fade: number? }
 export type MusicState = { id: string, position: number, length: number, playing: boolean, volume: number, held: boolean }
 export type TextOptions = { size: number?, align: ("left" | "center" | "right")?, shadow: boolean?, clipX: number?, clipW: number? }
-export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other", sticks: PadSticks?, triggers: PadTriggers? }
+export type PadState = { input: "keyboard" | "pad", kind: "none" | "xbox" | "playstation" | "nintendo" | "other", icons: "xbox" | "playstation", sticks: PadSticks?, triggers: PadTriggers? }
 export type PadSticks = { left: StickAxes, right: StickAxes }
 export type StickAxes = { x: number, y: number }
 export type PadTriggers = { left: number, right: number }
@@ -254,6 +254,7 @@ declare music: {
     setVolume: (volume: number) -> boolean,
     getState: () -> MusicState?,
     hideGameCard: (on: boolean) -> boolean,
+    setGameMenuMusic: (on: boolean) -> boolean,
 }
 
 declare place: {

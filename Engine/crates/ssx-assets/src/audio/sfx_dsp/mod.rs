@@ -392,14 +392,14 @@ mod tests {
         let mut last = 0.0;
         for _ in 0..200 {
             let mut buf = vec![vec![level; BLOCK]];
-            c.process(-12.0, 4.0, &setup, &mut buf, None);
+            c.process(-12.0, 4.0, &setup, &mut buf, None, None);
             last = buf[0][BLOCK - 1];
         }
         let thr = 10f32.powf(-12.0 / 20.0);
         let want = level * (level / thr).powf(1.0 / 4.0 - 1.0);
         assert!((last - want).abs() < 2e-3, "{last} vs {want}");
         let mut quiet = vec![vec![0.1f32; BLOCK]];
-        c.process(20.0, 4.0, &setup, &mut quiet, None);
+        c.process(20.0, 4.0, &setup, &mut quiet, None, None);
         assert_eq!(quiet[0][0], 0.1);
     }
 

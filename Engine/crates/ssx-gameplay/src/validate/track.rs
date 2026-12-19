@@ -98,6 +98,9 @@ pub struct RiderValidation {
     pub(super) pending: VecDeque<Pending>,
     pub counts: Counts,
     frozen: Option<(f64, Option<f64>)>,
+    pub(super) props: super::props::RunProps,
+    pub(super) horizon: f64,
+    pub(super) frozen_ticks: f64,
 }
 
 impl RiderValidation {
@@ -131,10 +134,16 @@ impl RiderValidation {
             pending: VecDeque::new(),
             counts: Counts::default(),
             frozen: None,
+            props: Default::default(),
+            horizon: 0.0,
+            frozen_ticks: 0.0,
         }
     }
 
     pub fn freeze(&mut self, frozen: bool, at: Arrival) {
+        if let (false, Some((since, _))) = (frozen, self.frozen) {
+            self.frozen_ticks += (at.elapsed - since).max(0.0) + 2.0 * at.pace;
+        }
         self.frozen = match (frozen, self.frozen) {
             (true, Some(f)) => Some(f),
             (true, None) => Some((at.elapsed, None)),
@@ -270,6 +279,7 @@ impl RiderValidation {
     fn take(&mut self, p: Point, at: Arrival) -> Vec<Finding> {
         let mut out = Vec::new();
         self.pace = at.pace;
+        self.horizon = at.horizon;
         self.check_execution(&p, at, &mut out);
         self.check_frozen(&p, at, &mut out);
         if let Some(a) = self.last
@@ -431,6 +441,7 @@ impl RiderValidation {
             self.slow(a.exec, p.exec, n);
         } else if n <= MAX_STEP_GAP {
             self.check_step(&a, p, out);
+            self.check_props(&a, p, out);
             self.slow(a.exec, p.exec, slowed(&a, p, n));
             self.place_path(a.pos, p.pos);
         } else {

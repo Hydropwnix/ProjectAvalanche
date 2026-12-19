@@ -29,7 +29,14 @@ impl Scratch {
     }
 
     fn folder(&self, source: Source) -> AppFolder {
-        AppFolder { path: self.new_dir(), source, program_dir: None, recomplauncher: false, ignored: Vec::new() }
+        AppFolder {
+            path: self.new_dir(),
+            source,
+            program_dir: None,
+            recomplauncher: false,
+            ignored: Vec::new(),
+            dev_copy_of: None,
+        }
     }
 }
 
@@ -55,9 +62,12 @@ fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+const LIST: &[u8] = b"format = 1\n\n[[mods]]\nfolder = \"snow\"\nenabled = true\n";
+
 fn player(old: &Path) {
     Store::new(old).open().unwrap();
-    write(&old.join("Mods/mods.toml"), b"format = 1\n");
+    write(&old.join("Mods/snow/resource.toml"), b"[resource]\nname = \"snow\"\nversion = \"1.0.0\"\napi = 1\n");
+    write(&old.join(crate::content::mods::ENABLED_FILE), LIST);
     write(&old.join("identity.key"), b"secret");
     write(&old.join("GameData/big/x.big"), &[7u8; 4096]);
     write(&old.join("game.log"), b"log");
@@ -78,7 +88,7 @@ fn the_offer_comes_only_for_a_new_folder_beside_the_program() {
     assert_eq!(offer(&s.folder(Source::Home), Ok(s.old())), None, "PROJECT_AVALANCHE_HOME: the user's own");
     let o = offer(&s.folder(Source::Portable), Ok(s.old())).expect("offered");
     let names: Vec<_> = o.items.iter().map(|f| f.item.name).collect();
-    assert_eq!(names, ["Profiles", "Mods", "identity.key"]);
+    assert_eq!(names, ["Profiles", "Mods", "mods.toml", "identity.key"]);
     assert!(o.settings && o.blocked.is_none());
     assert_eq!(o.game_data.as_ref().map(|g| (g.bytes, g.files)), Some((4096, 1)));
     write(&s.new_dir().join("GameData/setup.json"), b"{}");
@@ -176,13 +186,13 @@ fn a_cut_copy_is_removed_or_finished() {
     write(&s.new_dir().join(STAGING).join("Profiles/x"), b"half");
     assert_eq!(recover(&s.new_dir()).unwrap(), Copied::default());
     assert!(!s.new_dir().join(STAGING).exists() && !s.new_dir().join("Profiles").exists());
-    write(&s.new_dir().join(READY).join("Mods/mods.toml"), b"m");
+    write(&s.new_dir().join(READY).join("mods.toml"), b"m");
     write(&s.new_dir().join(READY).join("Tuner/tuner.bin"), b"t");
     write(&s.new_dir().join(READY).join(SETTINGS), b"{\"vsync\": false, \"iso\": \"/old.iso\"}");
     write(&s.new_dir().join("Tuner/tuner.bin"), b"own");
     write(&s.new_dir().join(SETTINGS), b"{\"iso\": \"/new.iso\"}");
     let copied = recover(&s.new_dir()).unwrap();
-    assert_eq!(std::fs::read(s.new_dir().join("Mods/mods.toml")).unwrap(), b"m");
+    assert_eq!(std::fs::read(s.new_dir().join("mods.toml")).unwrap(), b"m");
     assert_eq!(std::fs::read(s.new_dir().join("Tuner/tuner.bin")).unwrap(), b"own", "the new folder's own stays");
     assert_eq!(std::fs::read(s.new_dir().join(KEPT).join("Tuner/tuner.bin")).unwrap(), b"t", "and the copy's is kept");
     let merged = crate::settings_file::read_object(&s.new_dir().join(SETTINGS)).unwrap();
@@ -208,4 +218,77 @@ fn the_old_settings_for_the_new_folder() {
     assert_eq!(gd(&for_new_folder(custom, from, None, true)), None, "the new folder's own game data wins");
     let host = obj(json!({"host": {"folder": "/srv/server", "port": 1}}));
     assert_eq!(for_new_folder(host.clone(), from, None, false), host, "a Host folder elsewhere stays");
+}
+
+#[test]
+fn a_dev_builds_copy_is_made_once() {
+    use crate::app_folder::backup::Build;
+    use crate::app_folder::dev;
+    let dev_build = Build { version: "0.6.0-dev".into(), number: Some(230) };
+    let s = Scratch::new("dev");
+    player(&s.old());
+    let before = tree(&s.old());
+    let copy = s.old().join(dev::FOLDER);
+    let names: Vec<_> = dev::offer(&s.old()).unwrap().items.iter().map(|f| f.item.name).collect();
+    assert_eq!(names, ["Profiles", "Mods", "mods.toml", "identity.key"]);
+    dev::make(&s.old(), &dev_build, &|_| {}).unwrap();
+    assert!(dev::is_copy(&copy) && dev::offer(&s.old()).is_none() && dev::of(&copy) == copy);
+    assert_eq!(std::fs::read(copy.join("mods.toml")).unwrap(), LIST);
+    assert!(!copy.join(GAME_DATA).exists());
+    let settings = crate::settings_file::read_object(&copy.join(SETTINGS)).unwrap();
+    assert_eq!(settings["game_data"].as_str(), s.old().join(GAME_DATA).to_str(), "used where it is");
+    assert_eq!(settings["host"], json!({ "port": 7777 }));
+    let left: Vec<_> = tree(&s.old()).into_iter().filter(|(p, _)| !p.starts_with("old/Dev")).collect();
+    assert_eq!(left, before, "the others' files are as they were");
+    write(&copy.join("identity.key"), b"dev's");
+    write(&s.old().join("identity.key"), b"newer");
+    dev::make(&s.old(), &dev_build, &|_| {}).unwrap();
+    assert_eq!(std::fs::read(copy.join("identity.key")).unwrap(), b"dev's");
+    std::fs::remove_dir_all(&copy).unwrap();
+    write(&copy.join(STAGING).join("mods.toml"), b"half");
+    dev::make(&s.old(), &dev_build, &|_| {}).unwrap();
+    assert_eq!(std::fs::read(copy.join("identity.key")).unwrap(), b"newer");
+    std::fs::remove_file(copy.join(dev::MARK)).unwrap();
+    std::fs::create_dir(copy.join(READY)).unwrap();
+    std::fs::rename(copy.join("identity.key"), copy.join(READY).join("identity.key")).unwrap();
+    dev::make(&s.old(), &dev_build, &|_| {}).unwrap();
+    assert!(dev::is_copy(&copy) && copy.join("identity.key").is_file() && !copy.join(READY).exists());
+    let empty = Scratch::new("dev-empty");
+    dev::make(&empty.old(), &dev_build, &|_| {}).unwrap();
+    assert!(dev::is_copy(&empty.old().join(dev::FOLDER)));
+    #[cfg(unix)]
+    {
+        let linked = Scratch::new("dev-link");
+        player(&linked.old());
+        std::os::unix::fs::symlink("/etc", linked.old().join("Mods/etc")).unwrap();
+        assert!(dev::make(&linked.old(), &dev_build, &|_| {}).unwrap_err().contains("is a link"));
+        assert!(!dev::is_copy(&linked.old().join(dev::FOLDER)));
+    }
+}
+
+#[test]
+fn a_copy_keeps_the_mods_switched_on() {
+    use crate::app_folder::backup::Build;
+    use crate::app_folder::dev;
+    use crate::content::mods::{ORIGINS_FILE, open_enabled_except};
+    let extra: [(&str, &[u8]); 3] = [
+        (ORIGINS_FILE, b"format = 1\n"),
+        (ssx_content::succession::APP_PENDING_FILE, b"format = 1\n"),
+        ("ModFiles/snow/picture/me.png", b"the player's picture"),
+    ];
+    let s = Scratch::new("mods");
+    player(&s.old());
+    for (name, bytes) in extra {
+        write(&s.old().join(name), bytes);
+    }
+    assert_eq!(open_enabled_except(&s.old(), None).sources().len(), 1, "the old folder mounts its mod");
+    let o = offer(&s.folder(Source::Portable), Ok(s.old())).unwrap();
+    copy(&o, None, &AtomicBool::new(false), &|_| {}).unwrap();
+    dev::make(&s.old(), &Build { version: "0.6.0-dev".into(), number: Some(230) }, &|_| {}).unwrap();
+    for to in [s.new_dir(), s.old().join(dev::FOLDER)] {
+        assert_eq!(open_enabled_except(&to, None).sources().len(), 1, "{} mounts it too", to.display());
+        for (name, bytes) in extra {
+            assert_eq!(std::fs::read(to.join(name)).unwrap(), bytes, "{name} in {}", to.display());
+        }
+    }
 }

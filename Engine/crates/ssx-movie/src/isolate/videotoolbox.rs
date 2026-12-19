@@ -32,7 +32,6 @@ impl Hardware {
         if expect.mono || w % 2 != 0 || h % 2 != 0 {
             return Ok(None);
         }
-        // SAFETY: dimensions are checked above. A non-null session is uniquely owned.
         let session = unsafe { ssx_vt_open(w as i32, h as i32) };
         Ok(NonNull::new(session).map(|session| Self { session, expect, started: false }))
     }
@@ -57,8 +56,6 @@ impl Hardware {
         }
         let (width, height) = (self.expect.width, self.expect.height);
         let mut planes = vec![0; packed_len(width as usize, height as usize, false)];
-        // SAFETY: the bridge copies the input, checks the output size and completes
-        // the callback synchronously. Neither slice is retained across this call.
         let code = unsafe {
             ssx_vt_decode(self.session.as_ptr(), unit.as_ptr(), unit.len(), pts_ns, planes.as_mut_ptr(), planes.len())
         };
@@ -78,7 +75,6 @@ impl Hardware {
 
 impl Drop for Hardware {
     fn drop(&mut self) {
-        // SAFETY: this is the one owner and no decode call is in progress.
         unsafe { ssx_vt_close(self.session.as_ptr()) };
     }
 }

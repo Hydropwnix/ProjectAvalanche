@@ -1,6 +1,18 @@
+use std::sync::Arc;
+
 use eframe::{egui, egui_wgpu, wgpu};
 
+// PORT(choice): the project's own launcher icon, the maintainer's art of 2026-12-10, at 256 pixels: the largest a
+// taskbar or a window switcher shows, a sixteenth of the 1024-pixel image's pixels to decode at every start.
+// Wayland's compositors take the menu entry's icon instead (`menu_entry.rs`). The console showed the game's tile on
+// its dashboard.
+const ICON: &[u8] = include_bytes!("../../../assets/branding/launcher_icon_256.png");
+
 pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions {
+    let viewport = match icon() {
+        Some(icon) => viewport.with_icon(icon),
+        None => viewport,
+    };
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends(wgpu::Backends::from_env());
     eframe::NativeOptions {
@@ -11,6 +23,10 @@ pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions 
         },
         ..Default::default()
     }
+}
+
+fn icon() -> Option<Arc<egui::IconData>> {
+    eframe::icon_data::from_png_bytes(ICON).ok().map(Arc::new)
 }
 
 // PORT(choice): the launcher draws with Vulkan, DX12 or Metal, the backends Bevy 0.20.0 builds the game with
@@ -29,6 +45,14 @@ pub fn backends(from_env: Option<wgpu::Backends>) -> wgpu::Backends {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_icon_decodes_at_256_pixels() {
+        let icon = icon().expect("the built-in icon decodes");
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+        assert!(native_options(egui::ViewportBuilder::default()).viewport.icon.is_some());
+    }
 
     #[test]
     fn the_launcher_asks_for_vulkan_dx12_and_metal_and_the_players_choice() {

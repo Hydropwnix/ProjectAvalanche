@@ -126,6 +126,14 @@ impl PingManager {
         self.rtt_estimator_ewma.update_with_new_sample(rtt_sample);
     }
 
+    /// Project Avalanche patch (T29): `count` latency samples of `rtt`, for the remote timeline's tests.
+    #[cfg(test)]
+    pub(crate) fn record_rtt_samples_for_test(&mut self, rtt: Duration, count: u32) {
+        for _ in 0..count {
+            self.record_rtt_sample(rtt);
+        }
+    }
+
     /// Check if we are ready to send a ping to the remote
     pub(crate) fn maybe_prepare_ping(&mut self, now: Instant) -> Option<Ping> {
         // TODO: should we have something to start sending a sync ping right away? (so we don't wait for initial timer)

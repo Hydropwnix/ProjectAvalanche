@@ -120,7 +120,7 @@ fn put_on(
         bindposes: &mut s.bindposes,
     };
     let n = r.parts.len();
-    let spawned = spawn_parts(commands, rig.root, rig.nodes(), r.parts, &mut assets);
+    let spawned = spawn_parts(commands, rig.root, rig.nodes(), r.parts, &mut assets, None);
     if let Some(mut shading) = shading {
         shading.replace(
             &rig.character_materials,

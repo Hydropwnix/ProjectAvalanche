@@ -4,7 +4,7 @@ use crate::app::Launcher;
 use crate::ui::footer;
 use crate::ui::theme::{self, Face, size};
 use crate::ui::widgets::{self, Kind};
-use crate::update::{Update, current_version};
+use crate::update::Update;
 
 pub const INTRO: &str = "The launcher asks GitHub for the project's latest release when it starts. An update is \
      downloaded from the project's own releases, checked against the SHA-256 GitHub publishes, and unpacked beside this \
@@ -25,6 +25,8 @@ impl Launcher {
             ui.label(RichText::new(footer::version()).color(theme::TEXT_DIM));
         });
         ui.add_space(8.0);
+        self.setup_offer_rows(ui);
+        self.install_offer_rows(ui);
         let mut repair = false;
         if let Some(lack) = lack(&self.program_missing) {
             match lack {
@@ -44,12 +46,7 @@ impl Launcher {
         let mut apply = false;
         let mut discard = false;
         let mut open = None;
-        let blocker = install_blocker(Busy {
-            started: self.running(),
-            server: self.host.server_running() || self.host.busy(),
-            setup: self.job.is_some(),
-            install: self.mods.install.is_some(),
-        });
+        let blocker = self.restart_blocker();
         match &self.update {
             Update::Idle => {
                 widgets::status(ui, theme::TEXT_DIM, "Automatic checks are off.");
@@ -61,7 +58,11 @@ impl Launcher {
                 widgets::status(ui, theme::CYAN_SOFT, "Asking GitHub for the latest release…");
             }
             Update::UpToDate => {
-                widgets::status(ui, theme::GOOD, format!("This is the latest version (v{}).", current_version()));
+                widgets::status(
+                    ui,
+                    theme::GOOD,
+                    format!("This is the latest version (v{}).", ssx_core::build::shown()),
+                );
                 if widgets::button(ui, "Check again", Kind::Plain, true).clicked() {
                     check = true;
                 }
@@ -94,7 +95,7 @@ impl Launcher {
                     format!(
                         "v{} is out (this is v{}): update it in RecompLauncher, on Project Avalanche's page.",
                         release.version,
-                        current_version()
+                        ssx_core::build::shown()
                     ),
                 );
                 if !release.page.is_empty() && widgets::button(ui, "Release page", Kind::Plain, true).clicked() {
@@ -105,7 +106,7 @@ impl Launcher {
                 widgets::status(
                     ui,
                     theme::CYAN,
-                    format!("Version v{} is available (this is v{}).", release.version, current_version()),
+                    format!("Version v{} is available (this is v{}).", release.version, ssx_core::build::shown()),
                 );
                 if !release.title.is_empty() && release.title != release.tag {
                     widgets::note(ui, &release.title);
@@ -178,6 +179,17 @@ impl Launcher {
     }
 }
 
+impl Launcher {
+    pub(super) fn restart_blocker(&self) -> Option<&'static str> {
+        install_blocker(Busy {
+            started: self.running(),
+            server: self.host.server_running() || self.host.busy(),
+            setup: self.job.is_some(),
+            install: self.mods.install.is_some(),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Busy {
     started: bool,
@@ -188,9 +200,9 @@ struct Busy {
 
 fn install_blocker(busy: Busy) -> Option<&'static str> {
     if busy.started {
-        Some("Close the game or tool the launcher started first: the update replaces its program.")
+        Some("Close the game or tool the launcher started first.")
     } else if busy.server {
-        Some("Stop the server first (Online, Host): the update replaces its program.")
+        Some("Stop the server first (Online, Host).")
     } else if busy.setup {
         Some("Wait for the game data's setup to end: closing the launcher would stop it.")
     } else if busy.install {

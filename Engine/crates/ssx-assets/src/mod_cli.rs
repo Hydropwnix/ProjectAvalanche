@@ -49,11 +49,20 @@ pub struct CheckArgs {
     /// as a ride and a server start it.
     #[arg(long, value_name = "FILE")]
     map_check: Option<PathBuf>,
+    /// The DLC folder whose packages are mounted above the disc as the game mounts them, so their ids are the base
+    /// game's too (a DLC rider's portraits, its outfits, a DLC track); default: `<app dir>/DLC`, where the launcher's
+    /// DLC page installs them.
+    #[arg(long, value_name = "DIR")]
+    dlc: Option<PathBuf>,
 }
 
 impl CheckArgs {
     fn data(&self) -> PathBuf {
         self.data.clone().unwrap_or_else(ssx_assets::setup::launcher_data_dir)
+    }
+
+    fn dlc(&self, app: &Path) -> Option<PathBuf> {
+        crate::dlc_dir(self.dlc.clone(), Some(app))
     }
 }
 
@@ -210,10 +219,22 @@ fn print_findings(dir: &Path, report: &ssx_assets::content::modtool::check::Repo
     report.checked.errors()
 }
 
+impl ModCommand {
+    fn writes_app_folder(&self) -> bool {
+        matches!(self, ModCommand::Install { .. } | ModCommand::Reset { .. })
+    }
+}
+
 pub fn run_mod(command: ModCommand) -> Result<()> {
     use ssx_assets::content::modtool::{self, check};
-    let app = ssx_assets::app_folder::resolved()?.path.clone();
-    fn options<'a>(a: &'a CheckArgs, app: &'a Path, data: &'a Path) -> check::CheckOptions<'a> {
+    let app = if command.writes_app_folder() {
+        ssx_assets::app_folder::checked()
+    } else {
+        ssx_assets::app_folder::resolved()
+    }?
+    .path
+    .clone();
+    fn options<'a>(a: &'a CheckArgs, app: &'a Path, data: &'a Path, dlc: Option<&'a Path>) -> check::CheckOptions<'a> {
         let texture_limits = ssx_content::texture::Limits { max_side: a.max_texture_side, ..Default::default() };
         check::CheckOptions {
             data,
@@ -223,6 +244,7 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
             shader_check: a.shader_check.as_deref(),
             script_check: a.script_check.as_deref(),
             map_check: a.map_check.as_deref(),
+            dlc,
         }
     }
     match command {
@@ -256,8 +278,8 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
             if let FormatArg::Json = format {
                 modtool::report::json_package(&dir).map_err(anyhow::Error::msg)?;
             }
-            let data = check.data();
-            let opts = options(&check, &app, &data);
+            let (data, dlc) = (check.data(), check.dlc(&app));
+            let opts = options(&check, &app, &data, dlc.as_deref());
             let report = if modtool::reads_as_archive(&dir)? {
                 check::check_archive(&dir, &opts)?
             } else {
@@ -282,7 +304,8 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
             if let FormatArg::Json = format {
                 modtool::report::json_package(&package).map_err(anyhow::Error::msg)?;
             }
-            let tree = modtool::tree::tree(&package, &options(&check, &app, &check.data()))?;
+            let tree =
+                modtool::tree::tree(&package, &options(&check, &app, &check.data(), check.dlc(&app).as_deref()))?;
             match format {
                 FormatArg::Human => modtool::tree::human_lines(&tree).iter().for_each(|l| println!("{l}")),
                 FormatArg::Json => {
@@ -311,7 +334,11 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
             }
         }
         ModCommand::Pack { dir, out, check } => {
-            let (report, packed) = modtool::pack::pack(&dir, out.as_deref(), &options(&check, &app, &check.data()))?;
+            let (report, packed) = modtool::pack::pack(
+                &dir,
+                out.as_deref(),
+                &options(&check, &app, &check.data(), check.dlc(&app).as_deref()),
+            )?;
             let errors = print_findings(&dir, &report);
             let shown =
                 |p: &Path| ssx_core::text::shown_max(&p.to_string_lossy(), ssx_core::text::PATH_CHARS).to_string();
@@ -338,7 +365,8 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
                 row,
                 force,
             };
-            let exported = modtool::rival::export(&x, &options(&check, &app, &check.data()))?;
+            let exported =
+                modtool::rival::export(&x, &options(&check, &app, &check.data(), check.dlc(&app).as_deref()))?;
             print_findings(&dir, &exported.report);
             let Some(done) = exported.kept else {
                 anyhow::bail!(
@@ -350,6 +378,13 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
         }
         ModCommand::Reset { package, profile, items, dry_run } => reset(&app, &package, &profile, items, dry_run)?,
         ModCommand::Install { package, replace, disabled } => {
+            use ssx_assets::app_folder::backup::{self, Before};
+            if let Before::Made(made) = backup::before_start(&app).map_err(|e| {
+                anyhow::anyhow!("your saves and settings could not be copied to a backup first, nothing was done: {e}")
+            })? {
+                let dir = backup::BACKUPS_DIR;
+                println!("your saves and settings (version {}) were copied to {dir}/{}", made.version(), made.name);
+            }
             let done = modtool::install(&package, &app, replace, disabled)?;
             for line in modtool::install_report(&done, &app) {
                 println!("{}", ssx_core::text::Text::new(line));
@@ -476,5 +511,16 @@ mod tests {
         let all = parse(&["reset", "neon", "--profile", "0123456789abcdef", "--items", "--dry-run"]);
         assert!(matches!(all, Ok(ModCommand::Reset { items: true, dry_run: true, .. })));
         assert!(parse(&["reset", "neon"]).is_err(), "a profile is named");
+    }
+
+    #[test]
+    fn install_and_reset_take_the_folder_as_a_writer() {
+        let writes = |args: &[&str]| parse(args).unwrap().writes_app_folder();
+        assert!(writes(&["install", "x.zip"]) && writes(&["install", "pkg", "--replace", "--disabled"]));
+        assert!(writes(&["reset", "neon", "--profile", "active"]));
+        assert!(writes(&["reset", "neon", "--profile", "active", "--dry-run"]));
+        for reader in [&["check", "pkg"][..], &["tree", "pkg"], &["defs", "pkg"], &["pack", "pkg"], &["new", "x"]] {
+            assert!(!writes(reader), "{reader:?}");
+        }
     }
 }

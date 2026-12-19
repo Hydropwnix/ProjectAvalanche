@@ -12,7 +12,7 @@ none of its data.
 
 Generated from Cargo.lock by Engine/tools/notices/notices.py; do not edit by hand.
 
-514 packages.
+517 packages.
 
 ====================================================================================================
 INDEX
@@ -147,6 +147,7 @@ cap-fs-ext 4.0.3 — MIT
 cap-primitives 4.0.3 — MIT
 cap-std 4.0.3 — MIT
 cfg-if 1.0.5 — MIT
+chacha20 0.10.2 — MIT
 chrono 0.4.45 — MIT
 cipher 0.4.4 — MIT
 clap 4.6.7 — MIT
@@ -251,6 +252,7 @@ icu_provider 2.3.1 — Unicode-3.0
 icu_segmenter 2.3.0 — Unicode-3.0
 icu_segmenter_data 2.3.0 — Unicode-3.0
 image 0.25.10 — MIT
+image-webp 0.2.5 — MIT
 indexmap 2.14.2 — MIT
 inflections 1.1.1 — MIT
 inotify 0.11.5 — ISC
@@ -342,6 +344,7 @@ profiling 1.0.18 — MIT
 pulp 0.22.3 — MIT
 pulp-wasm-simd-flag 0.1.1 — MIT
 pxfm 0.1.30 — Apache-2.0
+quick-error 2.0.1 — MIT
 quick-xml 0.41.0 — MIT
 quote 1.0.47 — MIT
 radium 0.7.0 — MIT
@@ -1033,7 +1036,7 @@ is licensed under:
 
 at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -1049,7 +1052,7 @@ Repository: https://github.com/rust-lang/annotate-snippets-rs
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-cli/anstyle.git
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -1057,7 +1060,7 @@ Repository: https://github.com/rust-cli/anstyle.git
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-cli/anstyle.git
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -1065,7 +1068,7 @@ Repository: https://github.com/rust-cli/anstyle.git
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-cli/anstyle.git
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -1073,7 +1076,7 @@ Repository: https://github.com/rust-cli/anstyle.git
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-cli/anstyle.git
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -1081,7 +1084,7 @@ Repository: https://github.com/rust-cli/anstyle.git
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-cli/anstyle.git
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -2455,7 +2458,7 @@ DEALINGS IN THE SOFTWARE.
 License: Apache-2.0/MIT (used: MIT)
 Authors: Philipp Oppermann <dev@phil-opp.com>
 Repository: https://github.com/phil-opp/rust-bit-field
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 
 [LICENSE-MIT]
 The MIT License (MIT)
@@ -2494,7 +2497,7 @@ Repository: https://github.com/bitflags/bitflags
 ----------------------------------------------------------------------------------------------------
 License: MIT (used: MIT)
 Repository: https://github.com/bitvecto-rs/bitvec
-[LICENSE.txt: shared text 66]
+[LICENSE.txt: shared text 67]
 
 ----------------------------------------------------------------------------------------------------
 --- blake2 0.10.6 ---
@@ -3089,7 +3092,7 @@ License: Zlib OR Apache-2.0 OR MIT (used: MIT)
 Authors: Lokathor <zefria@gmail.com>
 Repository: https://github.com/Lokathor/bytemuck
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 67]
+[LICENSE-MIT: shared text 68]
 [LICENSE-ZLIB: shared text 38]
 
 ----------------------------------------------------------------------------------------------------
@@ -3099,7 +3102,7 @@ License: Zlib OR Apache-2.0 OR MIT (used: MIT)
 Authors: Lokathor <zefria@gmail.com>
 Repository: https://github.com/Lokathor/bytemuck
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 67]
+[LICENSE-MIT: shared text 68]
 [LICENSE-ZLIB: shared text 38]
 
 ----------------------------------------------------------------------------------------------------
@@ -3174,7 +3177,7 @@ is licensed under:
 
 at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -3215,7 +3218,7 @@ is licensed under:
 
 at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -3256,7 +3259,7 @@ is licensed under:
 
 at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -3267,6 +3270,15 @@ Authors: Alex Crichton <alex@alexcrichton.com>
 Repository: https://github.com/rust-lang/cfg-if
 [LICENSE-APACHE: shared text 1]
 [LICENSE-MIT: shared text 52]
+
+----------------------------------------------------------------------------------------------------
+--- chacha20 0.10.2 ---
+----------------------------------------------------------------------------------------------------
+License: MIT OR Apache-2.0 (used: MIT)
+Authors: RustCrypto Developers
+Repository: https://github.com/RustCrypto/stream-ciphers
+[LICENSE-APACHE: shared text 1]
+[LICENSE-MIT: shared text 59]
 
 ----------------------------------------------------------------------------------------------------
 --- chrono 0.4.45 ---
@@ -3595,7 +3607,7 @@ Repository: https://github.com/brendanzab/codespan
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-cli/anstyle.git
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -4043,7 +4055,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com>
 Repository: https://github.com/srijs/rust-crc32fast
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 
 [LICENSE-MIT]
 MIT License
@@ -5349,7 +5361,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT (used: MIT)
 Authors: Jelte Fennema <github-tech@jeltef.nl>
 Repository: https://github.com/JelteF/derive_more
-[LICENSE: shared text 74]
+[LICENSE: shared text 75]
 
 ----------------------------------------------------------------------------------------------------
 --- derive_more-impl 2.1.1 ---
@@ -5357,7 +5369,7 @@ Repository: https://github.com/JelteF/derive_more
 License: MIT (used: MIT)
 Authors: Jelte Fennema <github-tech@jeltef.nl>
 Repository: https://github.com/JelteF/derive_more
-[LICENSE: shared text 74]
+[LICENSE: shared text 75]
 
 ----------------------------------------------------------------------------------------------------
 --- digest 0.10.7 ---
@@ -5475,7 +5487,7 @@ License: MIT/Apache-2.0 (used: MIT)
 Authors: Ashish Myles <marcianx@gmail.com>, Runji Wang <wangrunji0408@163.com>
 Repository: https://github.com/marcianx/downcast-rs
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 59]
+[LICENSE-MIT: shared text 60]
 
 ----------------------------------------------------------------------------------------------------
 --- downcast-rs 2.0.2 ---
@@ -5483,14 +5495,14 @@ Repository: https://github.com/marcianx/downcast-rs
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/marcianx/downcast-rs
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 59]
+[LICENSE-MIT: shared text 60]
 
 ----------------------------------------------------------------------------------------------------
 --- dpi 0.1.2 ---
 ----------------------------------------------------------------------------------------------------
 License: Apache-2.0 AND MIT (used: Apache-2.0 AND MIT)
 Repository: https://github.com/rust-windowing/winit
-[LICENSE: shared text 10]
+[LICENSE: shared text 9]
 
 [LICENSE-LIBM-MIT]
 rust-lang/libm as a whole is available for use under the MIT license:
@@ -6118,7 +6130,7 @@ DEALINGS IN THE SOFTWARE.
 License: Zlib (used: Zlib)
 Authors: Orson Peters <orsonpeters@gmail.com>
 Repository: https://github.com/orlp/foldhash
-[LICENSE: shared text 60]
+[LICENSE: shared text 61]
 
 ----------------------------------------------------------------------------------------------------
 --- foldhash 0.2.0 ---
@@ -6126,7 +6138,7 @@ Repository: https://github.com/orlp/foldhash
 License: Zlib (used: Zlib)
 Authors: Orson Peters <orsonpeters@gmail.com>
 Repository: https://github.com/orlp/foldhash
-[LICENSE: shared text 60]
+[LICENSE: shared text 61]
 
 ----------------------------------------------------------------------------------------------------
 --- font-types 0.12.6 ---
@@ -6208,7 +6220,7 @@ is licensed under:
 
 at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -7425,6 +7437,14 @@ Repository: https://github.com/image-rs/image
 [LICENSE-MIT: shared text 4]
 
 ----------------------------------------------------------------------------------------------------
+--- image-webp 0.2.5 ---
+----------------------------------------------------------------------------------------------------
+License: MIT OR Apache-2.0 (used: MIT)
+Repository: https://github.com/image-rs/image-webp
+[LICENSE-APACHE: shared text 2]
+[LICENSE-MIT: shared text 4]
+
+----------------------------------------------------------------------------------------------------
 --- indexmap 2.14.2 ---
 ----------------------------------------------------------------------------------------------------
 License: Apache-2.0 OR MIT (used: MIT)
@@ -7492,7 +7512,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 License: ISC (used: ISC)
 Repository: https://github.com/hannobraun/inotify-rs
-[LICENSE: shared text 61]
+[LICENSE: shared text 62]
 
 ----------------------------------------------------------------------------------------------------
 --- inotify-sys 0.1.8 ---
@@ -7500,7 +7520,7 @@ Repository: https://github.com/hannobraun/inotify-rs
 License: ISC (used: ISC)
 Authors: Hanno Braun <hb@hannobraun.de>
 Repository: https://github.com/hannobraun/inotify-sys
-[LICENSE: shared text 61]
+[LICENSE: shared text 62]
 
 ----------------------------------------------------------------------------------------------------
 --- inout 0.1.4 ---
@@ -7585,7 +7605,7 @@ is licensed under:
 
 at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -7594,9 +7614,9 @@ at your option.
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/io-lifetimes
-[COPYRIGHT: shared text 70]
+[COPYRIGHT: shared text 71]
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -7605,9 +7625,9 @@ Repository: https://github.com/sunfishcode/io-lifetimes
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/io-lifetimes
-[COPYRIGHT: shared text 70]
+[COPYRIGHT: shared text 71]
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -7834,7 +7854,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/polyfill-rs/is_terminal_polyfill
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -8810,9 +8830,9 @@ Repository: https://github.com/linebender/raw_resource_handle
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/linux-raw-sys
-[COPYRIGHT: shared text 71]
+[COPYRIGHT: shared text 72]
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -8821,9 +8841,9 @@ Repository: https://github.com/sunfishcode/linux-raw-sys
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/linux-raw-sys
-[COPYRIGHT: shared text 71]
+[COPYRIGHT: shared text 72]
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -8946,7 +8966,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 75]
+[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 76]
 
 ----------------------------------------------------------------------------------------------------
 --- matchers 0.2.0 ---
@@ -9450,7 +9470,7 @@ Repository: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 [LICENSE: shared text 29]
 [LICENSE-APACHE.md: shared text 2]
 [LICENSE-MIT.md: shared text 29]
-[LICENSE-ZLIB.md: shared text 63]
+[LICENSE-ZLIB.md: shared text 64]
 
 ----------------------------------------------------------------------------------------------------
 --- miniz_oxide 0.9.1 ---
@@ -9461,7 +9481,7 @@ Repository: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 [LICENSE: shared text 29]
 [LICENSE-APACHE.md: shared text 2]
 [LICENSE-MIT.md: shared text 29]
-[LICENSE-ZLIB.md: shared text 63]
+[LICENSE-ZLIB.md: shared text 64]
 
 ----------------------------------------------------------------------------------------------------
 --- mlua 0.12.2 ---
@@ -9538,7 +9558,7 @@ License: BSD-3-Clause OR Apache-2.0 (used: Apache-2.0)
 Authors: Radzivon Bartoshyk
 Repository: https://github.com/awxkee/moxcms.git
 [LICENSE-APACHE.md: shared text 49]
-[LICENSE.md: shared text 62]
+[LICENSE.md: shared text 63]
 
 ----------------------------------------------------------------------------------------------------
 --- mutants 0.0.3 ---
@@ -10017,7 +10037,7 @@ Repository: https://github.com/matklad/once_cell
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/polyfill-rs/once_cell_polyfill
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -10456,7 +10476,36 @@ License: BSD-3-Clause OR Apache-2.0 (used: Apache-2.0)
 Authors: Radzivon Bartoshyk
 Repository: https://github.com/awxkee/pxfm
 [LICENSE-APACHE.md: shared text 49]
-[LICENSE.md: shared text 62]
+[LICENSE.md: shared text 63]
+
+----------------------------------------------------------------------------------------------------
+--- quick-error 2.0.1 ---
+----------------------------------------------------------------------------------------------------
+License: MIT/Apache-2.0 (used: MIT)
+Authors: Paul Colomiets <paul@colomiets.name>, Colin Kiegel <kiegel@gmx.de>
+Repository: http://github.com/tailhook/quick-error
+[LICENSE-APACHE: shared text 9]
+
+[LICENSE-MIT]
+Copyright (c) 2015 The quick-error Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 --- quick-xml 0.41.0 ---
@@ -10748,7 +10797,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 
 END OF TERMS AND CONDITIONS
-[LICENSE-MIT: shared text 64]
+[LICENSE-MIT: shared text 65]
 
 ----------------------------------------------------------------------------------------------------
 --- rand_core 0.10.1 ---
@@ -10804,7 +10853,7 @@ Authors: The Rand Project Developers, The Rust Project Developers
 Repository: https://github.com/rust-random/rand
 [COPYRIGHT: shared text 44]
 [LICENSE-APACHE: shared text 34]
-[LICENSE-MIT: shared text 64]
+[LICENSE-MIT: shared text 65]
 
 ----------------------------------------------------------------------------------------------------
 --- rand_distr 0.6.0 ---
@@ -10882,7 +10931,6 @@ Repository: https://github.com/memorysafety/rav1d
 
 [COPYING]
 Copyright © 2018-2019, VideoLAN and dav1d authors
-Copyright © 2021, VideoLAN and dav1d authors
 Copyright © 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group
 All rights reserved.
 
@@ -15797,9 +15845,9 @@ Repository: https://github.com/rust-lang/rustc-hash
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
 Repository: https://github.com/bytecodealliance/rustix
-[COPYRIGHT: shared text 72]
+[COPYRIGHT: shared text 73]
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -15808,9 +15856,9 @@ Repository: https://github.com/bytecodealliance/rustix
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
 Repository: https://github.com/bytecodealliance/rustix
-[COPYRIGHT: shared text 72]
+[COPYRIGHT: shared text 73]
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -15851,7 +15899,7 @@ is licensed under:
 
 at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 9]
+[LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
@@ -16303,7 +16351,7 @@ Repository: https://github.com/rust-analyzer/smol_str
 License: MIT (used: MIT)
 Authors: Mathijs van de Nes <git@mathijs.vd-nes.nl>, John Ericson <git@JohnEricson.me>, Joshua Barretto <joshua.s.barretto@gmail.com>
 Repository: https://codeberg.org/zesterer/spin
-[LICENSE: shared text 73]
+[LICENSE: shared text 74]
 
 ----------------------------------------------------------------------------------------------------
 --- spirv 0.4.0+sdk-1.4.341.0 ---
@@ -16476,7 +16524,7 @@ SOFTWARE.
 License: MIT (used: MIT)
 Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
 Repository: https://github.com/Peternator7/strum
-[LICENSE: shared text 68]
+[LICENSE: shared text 69]
 
 ----------------------------------------------------------------------------------------------------
 --- strum_macros 0.26.4 ---
@@ -16484,7 +16532,7 @@ Repository: https://github.com/Peternator7/strum
 License: MIT (used: MIT)
 Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
 Repository: https://github.com/Peternator7/strum
-[LICENSE: shared text 68]
+[LICENSE: shared text 69]
 
 ----------------------------------------------------------------------------------------------------
 --- subtle 2.6.1 ---
@@ -16939,7 +16987,7 @@ Repository: https://github.com/toml-rs/toml
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/toml-rs/toml
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -16981,7 +17029,7 @@ License: MIT (used: MIT)
 Authors: Tokio Contributors <team@tokio.rs>
 Repository: https://github.com/tokio-rs/tracing
 [LICENSE: shared text 21]
-[src/spin/LICENSE: shared text 73]
+[src/spin/LICENSE: shared text 74]
 
 ----------------------------------------------------------------------------------------------------
 --- tracing-log 0.2.0 ---
@@ -17336,7 +17384,7 @@ Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/unicode-ident
 [LICENSE-APACHE: shared text 2]
 [LICENSE-MIT: shared text 3]
-[LICENSE-UNICODE: shared text 75]
+[LICENSE-UNICODE: shared text 76]
 
 ----------------------------------------------------------------------------------------------------
 --- unicode-segmentation 1.13.3 ---
@@ -18371,7 +18419,7 @@ Repository: https://github.com/webgpu-tools/wesl-rs
 License: MIT/Apache-2.0 (used: MIT)
 Authors: Peter Atashian <retep998@gmail.com>
 Repository: https://github.com/retep998/winapi-rs
-[LICENSE-APACHE: shared text 10]
+[LICENSE-APACHE: shared text 9]
 
 [LICENSE-MIT]
 Copyright (c) 2015-2018 The winapi-rs Developers
@@ -18557,7 +18605,7 @@ Repository: https://github.com/microsoft/windows-rs
 License: Apache-2.0 (used: Apache-2.0)
 Authors: The winit contributors, Pierre Krieger <pierre.krieger1708@gmail.com>
 Repository: https://github.com/rust-windowing/winit
-[LICENSE: shared text 10]
+[LICENSE: shared text 9]
 
 ----------------------------------------------------------------------------------------------------
 --- winnow 1.0.4 ---
@@ -18572,7 +18620,7 @@ Repository: https://github.com/winnow-rs/winnow
 License: Apache-2.0 WITH LLVM-exception (used: Apache-2.0 WITH LLVM-exception)
 Authors: Jakub Konka <kubkon@jakubkonka.com>, Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/winx
-[LICENSE: shared text 9]
+[LICENSE: shared text 10]
 
 ----------------------------------------------------------------------------------------------------
 --- writeable 0.6.4 ---
@@ -18588,7 +18636,7 @@ Repository: https://github.com/unicode-org/icu4x
 License: MIT (used: MIT)
 Authors: myrrlyn <self@myrrlyn.dev>
 Repository: https://github.com/myrrlyn/wyz
-[LICENSE.txt: shared text 66]
+[LICENSE.txt: shared text 67]
 
 ----------------------------------------------------------------------------------------------------
 --- x11-dl 2.21.0 ---
@@ -18605,7 +18653,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: Uli Schlachter <psychon@znc.in>, Eduardo Sánchez Muñoz <eduardosm-dev@e64.io>, notgull <jtnunley01@gmail.com>
 Repository: https://github.com/psychon/x11rb
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 65]
+[LICENSE-MIT: shared text 66]
 
 ----------------------------------------------------------------------------------------------------
 --- x11rb-protocol 0.13.2 ---
@@ -18614,7 +18662,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: Uli Schlachter <psychon@znc.in>, Eduardo Sánchez Muñoz <eduardosm-dev@e64.io>, notgull <jtnunley01@gmail.com>
 Repository: https://github.com/psychon/x11rb
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 65]
+[LICENSE-MIT: shared text 66]
 
 ----------------------------------------------------------------------------------------------------
 --- x25519-dalek 2.0.1 ---
@@ -19090,33 +19138,7 @@ License: Apache-2.0 OR MIT (used: MIT)
 Authors: The RustCrypto Project Developers
 Repository: https://github.com/RustCrypto/utils
 [LICENSE-APACHE: shared text 1]
-
-[LICENSE-MIT]
-Copyright (c) 2019-2026 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
+[LICENSE-MIT: shared text 59]
 
 ----------------------------------------------------------------------------------------------------
 --- zerotrie 0.2.5 ---
@@ -19156,8 +19178,8 @@ Repository: https://github.com/dtolnay/zmij
 License: MIT OR Apache-2.0 OR Zlib (used: MIT)
 Repository: https://github.com/etemesi254/zune-image
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 69]
-[LICENSE-ZLIB: shared text 76]
+[LICENSE-MIT: shared text 70]
+[LICENSE-ZLIB: shared text 77]
 
 ----------------------------------------------------------------------------------------------------
 --- zune-inflate 0.2.54 ---
@@ -19172,15 +19194,15 @@ License: MIT OR Apache-2.0 OR Zlib (used: MIT)
 Authors: caleb <etemesicaleb@gmail.com>
 Repository: https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 69]
-[LICENSE-ZLIB: shared text 76]
+[LICENSE-MIT: shared text 70]
+[LICENSE-ZLIB: shared text 77]
 
 ====================================================================================================
 SHARED TEXTS
 ====================================================================================================
 
 ----------------------------------------------------------------------------------------------------
-Shared text 1 (156 uses)
+Shared text 1 (157 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -19385,7 +19407,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 2 (121 uses)
+Shared text 2 (122 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                            Version 2.0, January 2004
@@ -19592,7 +19614,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 4 (72 uses)
+Shared text 4 (73 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -19918,7 +19940,212 @@ MIT License
     SOFTWARE
 
 ----------------------------------------------------------------------------------------------------
-Shared text 9 (14 uses)
+Shared text 9 (15 uses)
+----------------------------------------------------------------------------------------------------
+Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "{}"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright {yyyy} {name of copyright owner}
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+----------------------------------------------------------------------------------------------------
+Shared text 10 (14 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                            Version 2.0, January 2004
@@ -20138,211 +20365,6 @@ conflicts with the conditions of the GPLv2, you may retroactively and
 prospectively choose to deem waived or otherwise exclude such Section(s) of
 the License, but only in their entirety and only with respect to the Combined
 Software.
-
-----------------------------------------------------------------------------------------------------
-Shared text 10 (14 uses)
-----------------------------------------------------------------------------------------------------
-Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
-
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-   1. Definitions.
-
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
-
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
-
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
-
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
-
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
-
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
-
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
-
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
-
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
-
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
-
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
-
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
-
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
-
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
-
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
-
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
-
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
-
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
-
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
-
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
-
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
-
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
-
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
-
-   END OF TERMS AND CONDITIONS
-
-   APPENDIX: How to apply the Apache License to your work.
-
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "{}"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
-
-   Copyright {yyyy} {name of copyright owner}
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
 Shared text 11 (12 uses)
@@ -23671,7 +23693,7 @@ SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 Shared text 59 (2 uses)
 ----------------------------------------------------------------------------------------------------
-Copyright (c) 2020 Ashish Myles and contributors
+Copyright (c) 2019-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -23700,6 +23722,35 @@ DEALINGS IN THE SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 Shared text 60 (2 uses)
 ----------------------------------------------------------------------------------------------------
+Copyright (c) 2020 Ashish Myles and contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+Shared text 61 (2 uses)
+----------------------------------------------------------------------------------------------------
 Copyright (c) 2024 Orson Peters
 
 This software is provided 'as-is', without any express or implied warranty. In
@@ -23721,7 +23772,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 61 (2 uses)
+Shared text 62 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) Hanno Braun and contributors
 
@@ -23738,7 +23789,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 62 (2 uses)
+Shared text 63 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) Radzivon Bartoshyk. All rights reserved.
 
@@ -23768,7 +23819,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 63 (2 uses)
+Shared text 64 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright 2013-2014 RAD Game Tools and Valve Software
 Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
@@ -23786,7 +23837,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 64 (2 uses)
+Shared text 65 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
@@ -23816,7 +23867,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 65 (2 uses)
+Shared text 66 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright 2019 x11rb Contributers
 
@@ -23845,7 +23896,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 66 (2 uses)
+Shared text 67 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -23870,7 +23921,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 67 (2 uses)
+Shared text 68 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -23883,7 +23934,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 68 (2 uses)
+Shared text 69 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -23908,7 +23959,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 69 (2 uses)
+Shared text 70 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -23933,7 +23984,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 70 (2 uses)
+Shared text 71 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -23966,7 +24017,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 71 (2 uses)
+Shared text 72 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -23999,7 +24050,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 72 (2 uses)
+Shared text 73 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -24032,7 +24083,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 73 (2 uses)
+Shared text 74 (2 uses)
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -24057,7 +24108,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 74 (2 uses)
+Shared text 75 (2 uses)
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -24082,7 +24133,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 75 (2 uses)
+Shared text 76 (2 uses)
 ----------------------------------------------------------------------------------------------------
 UNICODE LICENSE V3
 
@@ -24125,7 +24176,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 76 (2 uses)
+Shared text 77 (2 uses)
 ----------------------------------------------------------------------------------------------------
 zlib License
 

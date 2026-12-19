@@ -220,6 +220,28 @@ impl AnimPose {
         AnimPose { pose, valid_nodes: vec![VALID_Q | VALID_T | VALID_S; n], valid_floats: vec![true; f] }
     }
 
+    pub fn write(&mut self, other: &AnimPose) {
+        for (i, (x, y)) in self.pose.nodes.iter_mut().zip(&other.pose.nodes).enumerate() {
+            let v = other.valid_nodes[i];
+            if v & VALID_Q != 0 {
+                x.rotation = y.rotation;
+            }
+            if v & VALID_T != 0 {
+                x.translation = y.translation;
+            }
+            if v & VALID_S != 0 {
+                x.scale = y.scale;
+            }
+            self.valid_nodes[i] |= v;
+        }
+        for (i, (x, y)) in self.pose.floats.iter_mut().zip(&other.pose.floats).enumerate() {
+            if other.valid_floats[i] {
+                *x = *y;
+                self.valid_floats[i] = true;
+            }
+        }
+    }
+
     pub fn blend(&mut self, other: &AnimPose, w: f32) {
         blend_dofs(self, other, |_, _| w);
     }

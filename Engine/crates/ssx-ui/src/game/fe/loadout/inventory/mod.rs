@@ -75,6 +75,7 @@ pub struct UiItem {
     pub src: u8,
     pub flags: u32,
     pub stats: [(i64, i64); 3],
+    pub perk: Option<i64>,
 }
 
 impl UiItem {
@@ -103,6 +104,7 @@ pub struct Inventory {
     pub level_limit: i64,
     pub last_drop: u32,
     pub recommend_first: bool,
+    pub gear_by_perk: bool,
     pub new_items: [Vec<(u32, u8)>; KINDS + 1],
     pub owned_list: Vec<UiItem>,
     pub store_list: Vec<UiItem>,
@@ -144,6 +146,7 @@ impl Inventory {
             level_limit: -1,
             last_drop: 0,
             recommend_first: true,
+            gear_by_perk: false,
             new_items: Default::default(),
             owned_list: Vec::new(),
             store_list: Vec::new(),

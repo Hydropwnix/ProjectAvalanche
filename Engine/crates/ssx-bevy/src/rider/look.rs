@@ -192,5 +192,75 @@ pub(crate) fn load_mask(content: &GameContent, id: &ContentId) -> Result<Image, 
     Ok(mask_image(level.width, level.height, texels.clone()))
 }
 
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LookHooks(pub Vec<u64>);
+
+type RiderPart = (
+    &'static Mesh3d,
+    &'static MeshMaterial3d<CharacterMaterial>,
+    &'static bevy::mesh::skinning::SkinnedMesh,
+    &'static ChildOf,
+);
+
+// PORT(choice): while a client package of API level 2 runs in single player, the level's start draws the rider's parts
+// once more for each pipeline key a script's look (`look.set`) can give them: with each hook of [`LookHooks`] (the
+// family's look hook and the packages' declared ones), and with the alpha test a glow lifts on the apparel and board
+// parts (alpha mode Opaque), one draw per distinct key. Round pipe2 measured on main a look set mid-ride asking six
+// pipelines per hook (three before the hook's def sets were admitted, three after; 17 to 227 ms each). The console had
+// no looks.
+pub(crate) fn warm_looks(
+    mut commands: Commands,
+    hooks: Option<Res<LookHooks>>,
+    ride: Option<Res<crate::ride::Ride>>,
+    parts: Query<RiderPart, With<crate::rider::skin::PartSlot>>,
+    roots: Query<(), With<crate::rider::visual::RiderRoot>>,
+    meshes: Res<Assets<Mesh>>,
+    mut materials: ResMut<Assets<CharacterMaterial>>,
+) {
+    let Some(hooks) = hooks.filter(|h| !h.0.is_empty()) else { return };
+    if ride.is_some_and(|r| r.live.is_some()) {
+        return;
+    }
+    let hooks: Vec<u64> = hooks.0.iter().copied().filter(|&h| runtime::refusal(h).is_none()).collect();
+    let layers = bevy::camera::visibility::RenderLayers::layer(crate::render::shadows::CHARACTER_LAYER);
+    let mut seen = std::collections::HashSet::new();
+    let (mut variants, mut draws) = (0, 0);
+    for (mesh, material, skin, parent) in &parts {
+        if !roots.contains(parent.parent()) {
+            continue;
+        }
+        let (Some(base), Some(drawn_mesh)) = (materials.get(&material.0), meshes.get(&mesh.0)) else { continue };
+        let base = base.clone();
+        let key = crate::render::objects::keys::DrawKey::of(drawn_mesh, &base, true);
+        let shading = base.extension.params.shading.x;
+        let glows = [CharacterShading::Apparel, CharacterShading::Board].iter().any(|&s| shading == f32::from(s as u8));
+        let lifted = glows && base.base.alpha_mode != AlphaMode::Opaque;
+        for hook in std::iter::once(None).chain(hooks.iter().copied().map(Some)) {
+            for opaque in [false, true] {
+                if (hook.is_none() && !opaque) || (opaque && !lifted) {
+                    continue;
+                }
+                variants += 1;
+                if !seen.insert((key.clone(), hook, opaque)) {
+                    continue;
+                }
+                let mut m = base.clone();
+                if opaque {
+                    m.base.alpha_mode = AlphaMode::Opaque;
+                }
+                if let Some(h) = hook {
+                    draw_hook(&mut m, h);
+                }
+                let m = materials.add(m);
+                let draw = (Name::new("warm-up: a look"), Mesh3d(mesh.0.clone()), MeshMaterial3d(m), layers.clone());
+                let joints = skin.joints.len();
+                crate::render::warm_up::spawn_skinned(&mut commands, draw, skin.inverse_bindposes.clone(), joints);
+                draws += 1;
+            }
+        }
+    }
+    info!("look keys: {} hooks, {variants} variants of the rider's parts, {draws} warm-up draws", hooks.len());
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

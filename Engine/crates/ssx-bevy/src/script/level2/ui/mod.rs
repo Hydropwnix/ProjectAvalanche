@@ -12,7 +12,7 @@ use bevy::input::gamepad::Gamepad;
 use bevy::prelude::*;
 use ssx_content::menu::{CONTROLS_PAGE, Event, InputKind, Kind, Menu, Page, Row, SETTINGS_PAGE, Value};
 use ssx_script::host::game::ui::{
-    CanvasView, GLOBE_LEVELS, MAX_QUEUE, MenuOrder, PAD_INPUTS, PAD_KINDS, UiFrame, UiOrders, ValueOrder,
+    CanvasView, GLOBE_LEVELS, MAX_QUEUE, MenuOrder, PAD_ICONS, PAD_INPUTS, PAD_KINDS, UiFrame, UiOrders, ValueOrder,
 };
 use ssx_script::host::game::{Draw, GameFrame};
 use ssx_script::host::settings::PageValues;
@@ -304,6 +304,8 @@ pub(in crate::script) fn run(
     }
     let pad = m.last_pad.and_then(|e| i.pads.get(e).ok()).or_else(|| i.pads.iter().next());
     m.frame.pad.kind = pad.map_or(PAD_KINDS[0], |(_, p)| hotkeys::pad_kind(p));
+    let playstation = ui.fe.as_ref().is_some_and(|f| f.button_icons.is_playstation());
+    m.frame.pad.icons = PAD_ICONS[usize::from(playstation)];
     let pressed =
         hotkeys::Pressed { keys: &i.keys, pads: i.pads.iter().map(|(_, p)| p).collect(), now: i.time.elapsed() };
     m.hotkeys.frame(ui, &pressed);
@@ -322,6 +324,7 @@ pub(in crate::script) fn run(
         hud: ui.fe.as_ref().is_some_and(|f| f.screen == ssx_ui::game::fe::screens::id::HUD && !f.pads.system_ui),
         typing: ui.text_focused(),
         menus: i.capture.as_ref().is_some_and(|c| c.open()),
+        released: i.capture.as_ref().map_or(0, |c| c.released()),
     };
     m.actions.frame(&gate, &i.keys, &pressed.pads);
     let mine: Vec<&str> = m.packages.iter().map(String::as_str).collect();

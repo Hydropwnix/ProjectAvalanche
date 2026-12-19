@@ -105,6 +105,9 @@ pub(in crate::script) fn run(mut l2: ResMut<super::Level2>, mut t: Targets) {
     if t.model_reserve.0 != models {
         t.model_reserve.0 = models;
     }
+    if models > 0 {
+        crate::render::objects::keys::prefetch(t.bridge.content.big_root());
+    }
     let level = t.inbox.as_ref().and_then(|i| i.level());
     let p = &mut l2.place;
     let wanted = p.wanted.clone();

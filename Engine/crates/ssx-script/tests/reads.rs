@@ -11,6 +11,7 @@ use ssx_script::host::game::reads::{
     EquipmentView, EventView, FrontEndView, HudView, ItemRecordView, ItemsView, LoadoutView, PadAxes, WornView,
 };
 use ssx_script::host::game::state::{ProfileView, ShellView};
+use ssx_script::host::game::ui::{PAD_ICONS, PadView};
 use ssx_script::host::game::{GameFrame, LocalState, RideEvent, RiderView};
 use ssx_script::host::package::PackageScripts;
 use ssx_script::host::{HostConfig, ScriptHost, Side};
@@ -174,6 +175,26 @@ fn the_front_ends_reads_are_a_players_packages_alone() {
         "{srv:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_pads_icons_are_the_games_setting_apart_from_its_kind() {
+    let probe = r#"
+        addEventHandler("onClientRender", root, function()
+            local p = ui.getPad()
+            print(p.input, p.kind, p.icons)
+        end)
+    "#;
+    let h = ScriptHost::new(config()).unwrap();
+    h.start(package("own", false, probe)).unwrap();
+    h.frame(menu(1, 0, 0.0)).unwrap();
+    let mut f = menu(2, 0, 0.0);
+    f.ui.pad = PadView { input: "pad", kind: "xbox", icons: PAD_ICONS[1] };
+    h.frame(f).unwrap();
+    let mut f = menu(3, 0, 0.0);
+    f.ui.pad = PadView { input: "pad", kind: "playstation", icons: PAD_ICONS[0] };
+    h.frame(f).unwrap();
+    assert_eq!(out(&h, "own"), ["keyboard\tnone\txbox", "pad\txbox\tplaystation", "pad\tplaystation\txbox"]);
 }
 
 #[test]

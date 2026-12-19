@@ -12,7 +12,6 @@ unsafe extern "C" {
 
 fn limit(resource: i32, value: u64, name: &str) -> Result<(), String> {
     let limit = libc::rlimit { rlim_cur: value, rlim_max: value };
-    // SAFETY: limit is a live, initialized rlimit.
     if unsafe { libc::setrlimit(resource, &limit) } != 0 {
         return Err(format!("{name}: {}", io::Error::last_os_error()));
     }
@@ -24,7 +23,6 @@ pub fn prepare(mode: Seal) -> Result<(), String> {
         return measure_from_here();
     }
     for fd in 3..unsafe { libc::getdtablesize() } {
-        // SAFETY: the single-threaded child owns any inherited descriptors.
         if unsafe { libc::close(fd) } != 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EBADF) {
             return Err(format!("close {fd}: {}", io::Error::last_os_error()));
         }
@@ -37,13 +35,11 @@ pub fn seal(_: Seal) -> Result<(), String> {
         (deny default (with no-log))
         (allow sysctl-read (sysctl-name "kern.hv_vmm_present"))"#;
     let mut error = std::ptr::null_mut();
-    // SAFETY: a static NUL-terminated policy and a writable error pointer.
     let status = unsafe { sandbox_init(profile.as_ptr(), 0, &mut error) };
     if status != 0 {
         let detail = if error.is_null() {
             io::Error::last_os_error().to_string()
         } else {
-            // SAFETY: the API returns an owned NUL-terminated diagnostic.
             let text = unsafe { CStr::from_ptr(error) }.to_string_lossy().into_owned();
             unsafe { sandbox_free_error(error) };
             text
@@ -75,12 +71,9 @@ impl super::Process {
                         return;
                     }
                     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v0>::uninit();
-                    // SAFETY: the flavor selects exactly this layout. The child cannot
-                    // be reaped by another thread while we hold its process lock.
                     let status = unsafe {
                         libc::proc_pid_rusage(process.id() as i32, libc::RUSAGE_INFO_V0, info.as_mut_ptr().cast())
                     };
-                    // SAFETY: only a successful query initializes the record.
                     if status != 0 || unsafe { info.assume_init() }.ri_phys_footprint > crate::isolate_os::MEMORY_LIMIT
                     {
                         let _ = process.kill();

@@ -8,6 +8,7 @@ mod boost_press;
 mod carving_decode;
 mod chain;
 mod level_start;
+mod on_foot;
 mod prewind;
 mod reverse_camera;
 mod velocity_filter;

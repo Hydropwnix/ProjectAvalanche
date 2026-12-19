@@ -370,16 +370,19 @@ impl SaJob {
         let m = &r.to_raster;
         let fused = fused_ops();
         let mut scratch = [Vec3::ZERO; CLUSTER_VERTICES];
-        c.bvh.traverse(
-            |a, b| a.cmple(hi).all() && b.cmpge(lo).all(),
-            |ci| {
-                let cl = &c.clusters[ci as usize];
-                if !class_passes(mask, cl.class) || !(cl.min.cmple(hi).all() && cl.max.cmpge(lo).all()) {
-                    return;
-                }
-                rasterize_cluster(&mut heights, m, c, cl, &mut scratch, fused);
-            },
-        );
+        let layers = c.layers();
+        for (c, _, _) in layers.each() {
+            c.bvh.traverse(
+                |a, b| a.cmple(hi).all() && b.cmpge(lo).all(),
+                |ci| {
+                    let cl = &c.clusters[ci as usize];
+                    if !class_passes(mask, cl.class) || !(cl.min.cmple(hi).all() && cl.max.cmpge(lo).all()) {
+                        return;
+                    }
+                    rasterize_cluster(&mut heights, m, c, cl, &mut scratch, fused);
+                },
+            );
+        }
         SurfaceAnalysis {
             to_grid: r.to_grid,
             to_world,

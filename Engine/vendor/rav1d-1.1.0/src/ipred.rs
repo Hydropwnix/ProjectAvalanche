@@ -1629,23 +1629,24 @@ mod neon {
         }
 
         let out = out.as_mut_ptr().cast();
-        // Project Avalanche patch T28: gate the NEON calls like their declarations above.
         match BD::BPC {
-            #[cfg(feature = "bitdepth_8")]
             BPC::BPC8 => {
                 // Really a no-op cast, but it's difficult to do it properly with generics.
                 let px = px.to::<u16>() as <BitDepth8 as BitDepth>::Pixel;
                 // SAFETY: We're assuming the asm is actually correct and safe.
                 unsafe { dav1d_ipred_pixel_set_8bpc_neon(out, px, n) }
             }
+            // Project Avalanche patch T30: the 16-bit kernel is declared only with `bitdepth_16` (above), so its arm is
+            // too. Without the feature no 16-bit context is built (T17, `Rav1dBitDepthDSPContext::get`), so nothing
+            // calls this function with a 16-bit `BD`.
             #[cfg(feature = "bitdepth_16")]
             BPC::BPC16 => {
                 let px = px.into();
                 // SAFETY: We're assuming the asm is actually correct and safe.
                 unsafe { dav1d_ipred_pixel_set_16bpc_neon(out, px, n) }
             }
-            #[cfg(not(all(feature = "bitdepth_8", feature = "bitdepth_16")))]
-            _ => unreachable!("decoder built without this bit depth"),
+            #[cfg(not(feature = "bitdepth_16"))]
+            BPC::BPC16 => unreachable!("rav1d is built without bitdepth_16: no 16-bit context exists (T17)"),
         }
     }
 

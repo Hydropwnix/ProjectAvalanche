@@ -1,5 +1,6 @@
 mod animation;
 mod model;
+mod trail;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

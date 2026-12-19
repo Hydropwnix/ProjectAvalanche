@@ -95,7 +95,7 @@ impl DiscClip {
         if self.rig != RIDER_RIG || self.target != RIDER_TARGET {
             return Some(format!(
                 "{} plays on {} {}: a package replaces clips of the riders' body ({RIDER_RIG} {RIDER_TARGET}) only — \
-                 the port plays no face clips yet, and the camera's and helicopter's rigs have no glTF skeleton",
+                 a face clip is bound to the disc's own, and the camera's and helicopter's rigs have no glTF skeleton",
                 self.id,
                 if self.rig.is_empty() { "no rig" } else { &self.rig },
                 self.target

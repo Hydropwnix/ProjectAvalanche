@@ -9,6 +9,7 @@ use bevy_app::prelude::*;
 use bevy_ecs::prelude::IntoScheduleConfigs;
 use lightyear_connection::client::Client;
 use lightyear_core::prelude::TimelineSystems;
+use lightyear_transport::plugin::TransportSystems;
 
 // When a Client is created; we want to add a PredictedTimeline? InterpolatedTimeline?
 //  or should we let the user do it?
@@ -62,9 +63,18 @@ impl Plugin for ClientPlugin {
         // remote timeline
         app.add_observer(RemoteTimeline::handle_connect);
         app.add_observer(remote::update_remote_timeline);
+        // Project Avalanche patch (`Engine/vendor/PATCHES.md`, T29): the frame's newest packet is taken once the
+        // transport has read the frame's packets and the timeline has advanced; in `Advance`, so that what reads the
+        // estimate after `Advance` (lightyear's timeline messages, the game's clock) sees it. Upstream: only the
+        // advance here, the estimate updated in the packet observer, the two unordered.
         app.add_systems(
             PreUpdate,
-            remote::advance_remote_timeline.in_set(TimelineSystems::Advance),
+            (
+                remote::advance_remote_timeline,
+                remote::apply_remote_estimate.after(TransportSystems::Receive),
+            )
+                .chain()
+                .in_set(TimelineSystems::Advance),
         );
         app.add_systems(Last, remote::reset_received_packet_remote_timeline);
     }

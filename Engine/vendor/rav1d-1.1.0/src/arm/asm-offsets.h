@@ -24,7 +24,6 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* Project Avalanche patch T28: restore the ARM offsets omitted from the published crate. */
 #ifndef ARM_ASM_OFFSETS_H
 #define ARM_ASM_OFFSETS_H
 
