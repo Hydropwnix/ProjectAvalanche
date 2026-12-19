@@ -1,51 +1,54 @@
 pub mod backdrop;
-pub mod details;
+pub mod browse;
+pub mod content;
+pub mod corners;
+pub mod css;
+pub mod dialog;
+pub mod drawer;
 pub mod footer;
-pub mod header;
-pub mod icons;
-pub mod layout;
-pub mod menu;
+pub mod frame;
+pub mod hosting;
+mod line_break;
 pub mod nav;
-mod pages;
 pub mod panel;
-pub mod prompts;
-pub mod rows;
+pub mod parts;
+pub mod picture;
+pub mod play_page;
+pub mod play_state;
+pub mod settings;
 pub mod shapes;
+pub mod shell;
+pub mod style;
 pub mod text;
 pub mod theme;
-pub mod tiles;
 pub mod titlebar;
+pub mod vector;
 pub mod widgets;
-mod wordmark;
+
+pub(crate) const DISCORD: &str = "https://discord.com/invite/XrFGQEfwdJ";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
     Play,
-    Online,
     Content,
+    Hosting,
     Settings,
-    Extras,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [Self::Play, Self::Online, Self::Content, Self::Settings, Self::Extras];
+    pub const ALL: [Self; 4] = [Self::Play, Self::Content, Self::Hosting, Self::Settings];
 
-    pub const NAMES: [&str; 5] = ["play", "online", "content", "settings", "extras"];
+    pub fn turned(from: Self, step: isize) -> Self {
+        let at = Self::ALL.iter().position(|p| *p == from).unwrap_or(0) as isize;
+        Self::ALL[(at + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+
+    pub const NAMES: [&str; 4] = ["play", "content", "hosting", "settings"];
 
     pub fn parse(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase();
         Self::NAMES.iter().position(|n| *n == name).map(|i| Self::ALL[i])
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Play => "PLAY",
-            Self::Online => "ONLINE",
-            Self::Content => "CONTENT",
-            Self::Settings => "SETTINGS",
-            Self::Extras => "EXTRAS",
-        }
     }
 }
 
@@ -56,12 +59,11 @@ pub enum MenuItem {
 }
 
 impl MenuItem {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Page(Page::Play),
-        Self::Page(Page::Online),
         Self::Page(Page::Content),
+        Self::Page(Page::Hosting),
         Self::Page(Page::Settings),
-        Self::Page(Page::Extras),
         Self::Exit,
     ];
 
@@ -73,10 +75,9 @@ impl MenuItem {
     pub fn name(self) -> &'static str {
         match self {
             Self::Page(Page::Play) => "menu_play",
-            Self::Page(Page::Online) => "menu_online",
             Self::Page(Page::Content) => "menu_content",
+            Self::Page(Page::Hosting) => "menu_hosting",
             Self::Page(Page::Settings) => "menu_settings",
-            Self::Page(Page::Extras) => "menu_extras",
             Self::Exit => "menu_exit",
         }
     }
@@ -86,10 +87,6 @@ pub trait Section: Copy + PartialEq + Default + 'static {
     const ALL: &'static [(Self, &'static str)];
     const NAMES: &'static [&'static str];
 
-    fn wide(self) -> bool {
-        false
-    }
-
     fn parse(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase();
         Self::NAMES.iter().position(|n| *n == name).map(|i| Self::ALL[i].0)
@@ -98,39 +95,20 @@ pub trait Section: Copy + PartialEq + Default + 'static {
     fn label(self) -> &'static str {
         Self::ALL.iter().find(|(s, _)| *s == self).map_or("", |(_, l)| l)
     }
-
-    fn turned(self, step: isize) -> Self {
-        let n = Self::ALL.len() as isize;
-        let at = Self::ALL.iter().position(|(s, _)| *s == self).unwrap_or(0) as isize;
-        Self::ALL[(at + step).rem_euclid(n) as usize].0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OnlineTab {
-    #[default]
-    Host,
-    Profile,
-}
-
-impl Section for OnlineTab {
-    const ALL: &'static [(Self, &'static str)] = &[(Self::Host, "HOST"), (Self::Profile, "PROFILE & LINKS")];
-    const NAMES: &'static [&'static str] = &["host", "profile"];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ContentTab {
     #[default]
-    Mods,
+    Installed,
+    Browse,
     Dlc,
-    TitleUpdate,
-    GameData,
 }
 
 impl Section for ContentTab {
     const ALL: &'static [(Self, &'static str)] =
-        &[(Self::Mods, "MODS"), (Self::Dlc, "DLC"), (Self::TitleUpdate, "TITLE UPDATE"), (Self::GameData, "GAME DATA")];
-    const NAMES: &'static [&'static str] = &["mods", "dlc", "update", "data"];
+        &[(Self::Installed, "Installed"), (Self::Browse, "Browse mods"), (Self::Dlc, "DLC & updates")];
+    const NAMES: &'static [&'static str] = &["installed", "browse", "dlc"];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,70 +116,111 @@ pub enum ModsView {
     #[default]
     Installed,
     Mount,
-    Browse,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
-    #[default]
     Display,
+    #[default]
     Graphics,
     Audio,
     Controls,
-    Game,
+    Gameplay,
+    Profiles,
+    Privacy,
+    Updates,
+    Launcher,
+    GameData,
+    Storage,
+    Troubleshooting,
+    DeveloperTools,
+    About,
+}
+
+impl SettingsTab {
+    pub const GROUPS: [(&'static str, &'static [SettingsTab]); 5] = [
+        ("GAME", &[Self::Display, Self::Graphics, Self::Audio, Self::Controls, Self::Gameplay]),
+        ("PLAYER", &[Self::Profiles, Self::Privacy]),
+        ("LAUNCHER", &[Self::Updates, Self::Launcher]),
+        ("DATA", &[Self::GameData, Self::Storage]),
+        ("HELP", &[Self::Troubleshooting, Self::DeveloperTools, Self::About]),
+    ];
+
+    pub fn name(self) -> &'static str {
+        self.label()
+    }
+
+    pub fn group(self) -> &'static str {
+        Self::GROUPS.iter().find(|(_, s)| s.contains(&self)).map_or("", |(g, _)| g)
+    }
+
+    pub fn resets(self) -> bool {
+        matches!(self, Self::Display | Self::Graphics | Self::Audio | Self::Gameplay)
+    }
 }
 
 impl Section for SettingsTab {
     const ALL: &'static [(Self, &'static str)] = &[
-        (Self::Display, "DISPLAY"),
-        (Self::Graphics, "GRAPHICS"),
-        (Self::Audio, "AUDIO"),
-        (Self::Controls, "CONTROLS"),
-        (Self::Game, "GAME"),
+        (Self::Display, "Display"),
+        (Self::Graphics, "Graphics"),
+        (Self::Audio, "Audio"),
+        (Self::Controls, "Controls"),
+        (Self::Gameplay, "Gameplay"),
+        (Self::Profiles, "Profiles"),
+        (Self::Privacy, "Privacy & links"),
+        (Self::Updates, "Updates"),
+        (Self::Launcher, "Launcher"),
+        (Self::GameData, "Game data"),
+        (Self::Storage, "Storage & backups"),
+        (Self::Troubleshooting, "Troubleshooting"),
+        (Self::DeveloperTools, "Developer tools"),
+        (Self::About, "About"),
     ];
-    const NAMES: &'static [&'static str] = &["display", "graphics", "audio", "controls", "game"];
-
-    fn wide(self) -> bool {
-        self == Self::Controls
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ExtrasTab {
-    #[default]
-    Tools,
-    Log,
-    Files,
-    Updates,
-    About,
-}
-
-impl Section for ExtrasTab {
-    const ALL: &'static [(Self, &'static str)] = &[
-        (Self::Tools, "TOOLS"),
-        (Self::Log, "LOG"),
-        (Self::Files, "FILES"),
-        (Self::Updates, "UPDATES"),
-        (Self::About, "ABOUT"),
+    const NAMES: &'static [&'static str] = &[
+        "display",
+        "graphics",
+        "audio",
+        "controls",
+        "gameplay",
+        "profiles",
+        "privacy",
+        "updates",
+        "launcher",
+        "data",
+        "storage",
+        "troubleshooting",
+        "developer",
+        "about",
     ];
-    const NAMES: &'static [&'static str] = &["tools", "log", "files", "updates", "about"];
 
-    fn wide(self) -> bool {
-        matches!(self, Self::Log | Self::Files | Self::About)
+    fn parse(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        if name == "game" {
+            return Some(Self::Gameplay);
+        }
+        let by_name = Self::NAMES.iter().position(|n| *n == name).map(|i| Self::ALL[i].0);
+        by_name.or_else(|| Self::ALL.iter().find(|(_, l)| l.to_ascii_lowercase() == name).map(|(s, _)| *s))
     }
 }
 
 pub fn tab_names(page: Page) -> &'static [&'static str] {
     match page {
-        Page::Play => &[],
-        Page::Online => OnlineTab::NAMES,
+        Page::Play | Page::Hosting => &[],
         Page::Content => ContentTab::NAMES,
         Page::Settings => SettingsTab::NAMES,
-        Page::Extras => ExtrasTab::NAMES,
+    }
+}
+
+pub fn tab_known(page: Page, name: &str) -> bool {
+    match page {
+        Page::Play | Page::Hosting => false,
+        Page::Content => ContentTab::parse(name).is_some() || name.eq_ignore_ascii_case(TAB_MOUNT),
+        Page::Settings => SettingsTab::parse(name).is_some(),
     }
 }
 
 pub const TAB_MOUNT: &str = "mount";
+
 pub const TAB_BROWSE: &str = "browse";
 
 #[cfg(test)]
@@ -212,22 +231,25 @@ mod tests {
     fn page_and_tab_names() {
         assert_eq!(Page::parse("play"), Some(Page::Play));
         assert_eq!(Page::parse("Settings"), Some(Page::Settings));
-        assert_eq!(Page::parse("online"), Some(Page::Online));
+        assert_eq!(Page::parse("hosting"), Some(Page::Hosting));
         assert_eq!(Page::parse("content"), Some(Page::Content));
-        for old in ["setup", "host", "mods"] {
+        for old in ["setup", "host", "mods", "online", "extras"] {
             assert_eq!(Page::parse(old), None, "{old}");
         }
-        assert_eq!(OnlineTab::parse("profile"), Some(OnlineTab::Profile));
-        assert_eq!(ContentTab::parse("data"), Some(ContentTab::GameData));
-        assert_eq!(ContentTab::parse("update"), Some(ContentTab::TitleUpdate));
-        assert_eq!(SettingsTab::parse("controls"), Some(SettingsTab::Controls));
-        assert_eq!(SettingsTab::parse("game"), Some(SettingsTab::Game));
-        assert_eq!(ExtrasTab::parse("log"), Some(ExtrasTab::Log));
-        assert_eq!(ExtrasTab::parse("updates"), Some(ExtrasTab::Updates));
-        for old in ["output", "movies", "menus", "multiplayer", "discord"] {
-            assert_eq!((SettingsTab::parse(old), ExtrasTab::parse(old)), (None, None), "{old}");
+        assert_eq!(ContentTab::parse("browse"), Some(ContentTab::Browse));
+        assert_eq!(ContentTab::parse("dlc"), Some(ContentTab::Dlc));
+        for old in ["mods", "update", "data"] {
+            assert_eq!(ContentTab::parse(old), None, "{old}");
         }
-        assert_eq!(ExtrasTab::parse("graphics"), None);
+        assert!(tab_known(Page::Content, "mount") && !tab_known(Page::Hosting, "host"));
+        assert_eq!(SettingsTab::parse("controls"), Some(SettingsTab::Controls));
+        assert_eq!(SettingsTab::parse("game"), Some(SettingsTab::Gameplay));
+        assert_eq!(SettingsTab::parse("Privacy & links"), Some(SettingsTab::Privacy));
+        assert_eq!(SettingsTab::parse("storage & backups"), Some(SettingsTab::Storage));
+        assert_eq!(SettingsTab::Storage.group(), "DATA");
+        for old in ["output", "movies", "menus", "multiplayer", "discord"] {
+            assert_eq!(SettingsTab::parse(old), None, "{old}");
+        }
         fn named<T: Section + std::fmt::Debug>() {
             assert_eq!(T::ALL.len(), T::NAMES.len());
             for (i, (s, label)) in T::ALL.iter().enumerate() {
@@ -235,30 +257,25 @@ mod tests {
                 assert_eq!(s.label(), *label);
             }
         }
-        named::<OnlineTab>();
         named::<ContentTab>();
         named::<SettingsTab>();
-        named::<ExtrasTab>();
     }
 
     #[test]
-    fn sections_turn_round_the_ends() {
-        assert_eq!(SettingsTab::Display.turned(1), SettingsTab::Graphics);
-        assert_eq!(SettingsTab::Display.turned(-1), SettingsTab::Game);
-        assert_eq!(SettingsTab::Game.turned(1), SettingsTab::Display);
-        assert_eq!(OnlineTab::Profile.turned(1), OnlineTab::Host);
-        assert_eq!(ExtrasTab::About.turned(2), ExtrasTab::Log);
-        assert!(SettingsTab::Controls.wide() && !SettingsTab::Display.wide());
-        assert!(ExtrasTab::Log.wide() && ExtrasTab::Files.wide() && ExtrasTab::About.wide());
-        assert!(!ExtrasTab::Tools.wide() && !ExtrasTab::Updates.wide() && !ContentTab::Mods.wide());
+    fn the_shoulders_turn_the_pages_round_the_ends() {
+        let turned = Page::turned;
+        assert_eq!(turned(Page::Play, 1), Page::Content);
+        assert_eq!(turned(Page::Play, -1), Page::Settings);
+        assert_eq!(turned(Page::Settings, 1), Page::Play);
+        assert_eq!(Page::ALL, crate::ui::shell::TABS.map(|(_, p)| p), "the top bar's order");
     }
 
     #[test]
     fn the_menu_cursor_stops_at_the_ends() {
         let play = MenuItem::Page(Page::Play);
         assert_eq!(play.moved(-1), play);
-        assert_eq!(play.moved(1), MenuItem::Page(Page::Online));
-        assert_eq!(MenuItem::Page(Page::Extras).moved(1), MenuItem::Exit);
+        assert_eq!(play.moved(1), MenuItem::Page(Page::Content));
+        assert_eq!(MenuItem::Page(Page::Settings).moved(1), MenuItem::Exit);
         assert_eq!(MenuItem::Exit.moved(1), MenuItem::Exit);
     }
 }

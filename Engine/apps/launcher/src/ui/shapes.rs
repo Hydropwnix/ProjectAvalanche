@@ -28,11 +28,6 @@ pub fn chamfered(rect: Rect, cut: Cut) -> Vec<Pos2> {
     p
 }
 
-pub fn tab(rect: Rect, tip: f32) -> Vec<Pos2> {
-    let (l, t, r, b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
-    vec![pos2(l, t), pos2(r, t), pos2(r + tip, rect.center().y), pos2(r, b), pos2(l, b)]
-}
-
 pub fn offset(points: &[Pos2], d: f32) -> Vec<Pos2> {
     let n = points.len();
     let normal = |a: Pos2, b: Pos2| {
@@ -82,43 +77,8 @@ pub fn fill_with(painter: &Painter, points: &[Pos2], feather: f32, color: impl F
     painter.add(Shape::mesh(polygon_mesh(points, TextureId::default(), feather, |p| (WHITE_UV, color(p)))));
 }
 
-pub fn image(
-    painter: &Painter,
-    points: &[Pos2],
-    rect: Rect,
-    texture: TextureId,
-    uv: Rect,
-    tint: Color32,
-    feather: f32,
-) {
-    let map = |p: Pos2| {
-        let t = (p - rect.min) / rect.size();
-        (pos2(uv.min.x + t.x * uv.width(), uv.min.y + t.y * uv.height()), tint)
-    };
-    painter.add(Shape::mesh(polygon_mesh(points, texture, feather, map)));
-}
-
 pub fn outline(painter: &Painter, points: &[Pos2], width: f32, color: Color32) {
     painter.add(PathShape::closed_line(points.to_vec(), PathStroke::new(width, color).inside()));
-}
-
-pub fn glow(painter: &Painter, points: &[Pos2], radius: f32, color: Color32) {
-    let n = points.len() as u32;
-    let rings = [(0.0, 1.0), (radius * 0.3, 0.38), (radius, 0.0)];
-    let mut mesh = Mesh::default();
-    for (d, alpha) in rings {
-        for p in offset(points, d) {
-            mesh.colored_vertex(p, color.gamma_multiply(alpha));
-        }
-    }
-    for ring in 0..2 {
-        for i in 0..n {
-            let (a, b) = (ring * n + i, ring * n + (i + 1) % n);
-            mesh.add_triangle(a, a + n, b + n);
-            mesh.add_triangle(a, b + n, b);
-        }
-    }
-    painter.add(Shape::mesh(mesh));
 }
 
 pub fn cover_uv(texture: Vec2, target: Vec2, focus: Vec2) -> Rect {

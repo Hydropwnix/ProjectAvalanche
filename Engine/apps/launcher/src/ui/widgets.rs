@@ -1,8 +1,7 @@
 use eframe::egui::{self, Color32, CursorIcon, Id, Rect, Response, RichText, Sense, Ui, pos2, vec2};
 
-use super::layout::CUT_BUTTON;
 use super::shapes::{self, Cut};
-use super::text::{self, Fit, Style};
+use super::text::{self, Style};
 use super::theme::{self, Face, size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,111 +10,22 @@ pub enum Kind {
     Plain,
 }
 
-const BUTTON_H: f32 = 32.0;
-const BUTTON_PAD: f32 = 18.0;
-
 pub fn button(ui: &mut Ui, label: &str, kind: Kind, enabled: bool) -> Response {
-    let ppp = ui.pixels_per_point();
-    let style = Style::new(Face::Title, size::SMALL, theme::TEXT).spaced(1.0);
-    let galley = text::layout(ui.painter(), &label.to_uppercase(), &style, Fit::Free);
-    let width = text::width(&galley, &style) + 2.0 * BUTTON_PAD;
+    let size = vec2(super::parts::button_w(ui.ctx(), label), super::settings::controls::BTN_H);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, mut response) = ui.allocate_exact_size(vec2(width, BUTTON_H), sense);
+    let (rect, mut response) = ui.allocate_exact_size(size, sense);
     if enabled {
         response = response.on_hover_cursor(CursorIcon::PointingHand);
     }
-    if !ui.is_rect_visible(rect) {
-        return response;
+    if ui.is_rect_visible(rect) {
+        let b = super::settings::table::Button { label: label.to_owned(), enabled, primary: kind == Kind::Primary };
+        super::settings::controls::paint_button(ui, &response, rect, &b);
     }
-    let snap = |v: f32| (v * ppp).round() / ppp;
-    let rect =
-        Rect::from_min_max(pos2(snap(rect.left()), snap(rect.top())), pos2(snap(rect.right()), snap(rect.bottom())));
-    let points = shapes::chamfered(rect, Cut::diagonal(CUT_BUTTON));
-    let painter = ui.painter();
-    let hot = enabled && (response.hovered() || response.has_focus());
-    let parked = !enabled && super::nav::parked(ui.ctx()) == Some(response.id);
-    let down = enabled && response.is_pointer_button_down_on();
-    if hot || parked {
-        let dim = if parked { 0.40 } else { 1.0 };
-        shapes::glow(painter, &points, 8.0, theme::CYAN.gamma_multiply(0.30 * dim));
-    }
-    let fill = match (kind, hot, down) {
-        (_, _, true) => Color32::from_rgb(0x0E, 0x76, 0x8A),
-        (Kind::Primary, true, _) => Color32::from_rgb(0x0B, 0x66, 0x78),
-        (Kind::Primary, false, _) => theme::TAB[1],
-        (Kind::Plain, true, _) => Color32::from_rgb(0x0A, 0x40, 0x50),
-        (Kind::Plain, false, _) => Color32::from_rgb(0x06, 0x26, 0x33),
-    };
-    let dim = if enabled { 1.0 } else { 0.40 };
-    shapes::fill(painter, &points, fill.gamma_multiply(dim));
-    let line = if hot || parked || kind == Kind::Primary { theme::CYAN } else { theme::LINE };
-    shapes::outline(painter, &points, (1.0 * ppp).round().max(1.0) / ppp, line.gamma_multiply(dim));
-    let base = rect.center().y + size::SMALL * theme::CAP_HEIGHT / 2.0;
-    let colour = match (enabled, hot || kind == Kind::Primary) {
-        (true, true) => theme::TEXT,
-        (true, false) | (false, true) => theme::TEXT_SOFT,
-        (false, false) => theme::TEXT_DIM,
-    };
-    let galley = text::layout(painter, &label.to_uppercase(), &style.color(colour), Fit::Free);
-    text::paint(painter, pos2(rect.left() + BUTTON_PAD, base), galley);
     response
-}
-
-pub fn check_box(ui: &Ui, rect: Rect, on: bool, dim: bool) -> Rect {
-    let ppp = ui.pixels_per_point();
-    let snap = |v: f32| (v * ppp).round() / ppp;
-    let r = Rect::from_min_size(pos2(snap(rect.left()), snap(rect.center().y - 8.0)), vec2(16.0, 16.0));
-    let points = shapes::chamfered(r, Cut::default());
-    let alpha = if dim { 0.42 } else { 1.0 };
-    shapes::fill(ui.painter(), &points, if on { theme::CYAN } else { theme::W_REST });
-    shapes::outline(
-        ui.painter(),
-        &points,
-        1.0 / ppp,
-        (if on { theme::CYAN } else { theme::TEXT_DIM }).gamma_multiply(alpha),
-    );
-    if on {
-        let c = r.center();
-        let tick = vec![pos2(c.x - 4.0, c.y), pos2(c.x - 1.0, c.y + 3.0), pos2(c.x + 4.5, c.y - 3.5)];
-        ui.painter().add(egui::Shape::line(tick, egui::Stroke::new(1.8, theme::NIGHT)));
-    }
-    r
 }
 
 pub fn check(ui: &mut Ui, id: Id, label: &str, on: &mut bool, enabled: bool) -> Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, id, sense);
-    if response.clicked() {
-        if !response.has_focus() {
-            response.request_focus();
-        }
-        *on = !*on;
-    }
-    let ppp = ui.pixels_per_point();
-    let snap = |v: f32| (v * ppp).round() / ppp;
-    let r =
-        Rect::from_min_max(pos2(snap(rect.left()), snap(rect.top())), pos2(snap(rect.right()), snap(rect.bottom())));
-    let points = shapes::chamfered(r, Cut::default());
-    if response.has_focus() {
-        shapes::glow(ui.painter(), &points, 10.0, theme::CYAN.gamma_multiply(0.35));
-        shapes::fill(ui.painter(), &points, theme::W_HOVER);
-        shapes::outline(ui.painter(), &points, 1.0 / ppp, theme::CYAN);
-    } else if response.hovered() && enabled {
-        shapes::fill(ui.painter(), &points, theme::W_HOVER.gamma_multiply(0.45));
-    }
-    let box_at = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 8.0), vec2(16.0, 16.0));
-    check_box(ui, box_at, *on, !enabled);
-    let colour = match (enabled, *on) {
-        (false, _) => theme::TEXT_DIM,
-        (true, true) => theme::TEXT,
-        (true, false) => theme::TEXT_SOFT,
-    };
-    let style = Style::new(Face::Text, size::WIDGET, colour);
-    let left = box_at.right() + 10.0;
-    let galley = text::layout(ui.painter(), &shown(label), &style, Fit::Cut(rect.right() - 4.0 - left));
-    text::paint(ui.painter(), pos2(left, rect.center().y + size::WIDGET * theme::CAP_HEIGHT / 2.0), galley);
-    response
+    super::dialog::switch_row(ui, id, label, on, enabled)
 }
 
 pub struct Question<'a> {
@@ -130,10 +40,6 @@ struct Asked {
     opener: Option<Id>,
     cancelled: bool,
 }
-
-const QUESTION_WIDTH: f32 = 520.0;
-const QUESTION_MARGIN: f32 = 10.0;
-const QUESTION_GAP: f32 = 16.0;
 
 pub fn question(ctx: &egui::Context, id: Id, asked: Option<Question<'_>>) -> Option<bool> {
     ask(ctx, id, asked, None::<fn(&mut Ui) -> Vec<Id>>)
@@ -163,23 +69,19 @@ fn ask(
         }
         return None;
     };
-    let stroke = egui::Stroke::new(1.0, theme::WARN);
-    let frame = egui::Frame::new().fill(theme::PANEL).stroke(stroke).inner_margin(QUESTION_MARGIN);
-    let modal = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
-        ui.set_width(QUESTION_WIDTH);
-        ui.label(RichText::new(shown(asked.title)).font(Face::Title.id(size::TEXT)).color(theme::WARN));
-        paragraph(ui, &shown(asked.text));
-        let spacing = ui.spacing().item_spacing.y;
-        let room = ctx.content_rect().height()
-            - 2.0 * (QUESTION_GAP + QUESTION_MARGIN + stroke.width + spacing)
-            - ui.min_rect().height()
-            - BUTTON_H;
+    let (cancel, yes) = (id.with("cancel"), id.with(("yes", asked.yes)));
+    let buttons = [
+        (super::settings::table::Button::new("Cancel"), cancel),
+        (super::settings::table::Button::new(asked.yes).primary().enabled(asked.yes_enabled), yes),
+    ];
+    let out = super::dialog::show(ctx, id, asked.title, asked.text, &buttons, |ui, room| {
         ui.push_id(asked.yes, |ui| {
-            let own = body.map_or_else(Vec::new, |body| {
-                let area = egui::ScrollArea::vertical().id_salt("body").max_height(room.max(BUTTON_H));
+            body.map_or_else(Vec::new, |body| {
+                let area = egui::ScrollArea::vertical().id_salt("body").max_height(room);
                 let out = area.auto_shrink([false, true]).animated(false).show(ui, |ui| {
+                    let since = super::panel::widgets_so_far(ui);
                     let own = body(ui);
-                    if super::panel::focus_in_view(ui) {
+                    if super::panel::focus_in_view(ui, since) {
                         ui.ctx().request_discard("a question's control moved into view");
                     }
                     own
@@ -187,22 +89,19 @@ fn ask(
                 let view = out.inner_rect;
                 let above = out.state.offset.y > 0.5;
                 let below = out.state.offset.y + view.height() < out.content_size.y - 0.5;
-                super::panel::soft_edges(ui.painter(), view, above, below, theme::PANEL);
+                super::panel::soft_edges(ui.painter(), view, above, below, super::style::SURFACE);
                 out.inner
-            });
-            ui.horizontal(|ui| {
-                let yes = button(ui, asked.yes, Kind::Primary, asked.yes_enabled);
-                let cancel = button(ui, "Cancel", Kind::Plain, true);
-                let answer = if yes.clicked() { Some(true) } else { cancel.clicked().then_some(false) };
-                (answer, [yes.id, cancel.id], own)
             })
-            .inner
         })
         .inner
     });
-    let close = modal.should_close();
-    let (mut answer, [yes, cancel], own) = modal.inner;
-    if answer.is_none() && close {
+    let own = out.inner;
+    let mut answer = match out.clicked {
+        Some(1) => Some(true),
+        Some(_) => Some(false),
+        None => None,
+    };
+    if answer.is_none() && out.closed {
         answer = Some(false);
     }
     let focused = ctx.memory(|m| m.focused());
@@ -225,7 +124,7 @@ fn ask(
 
 pub fn heading(ui: &mut Ui, label: &str) {
     let style = Style::new(Face::Title, size::CAPS, theme::CYAN_SOFT).spaced(1.6);
-    let galley = text::layout(ui.painter(), &label.to_uppercase(), &style, Fit::Free);
+    let galley = text::layout(ui.painter(), &label.to_uppercase(), &style);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
     let base = rect.top() + 6.0 + size::CAPS * theme::CAP_HEIGHT;
     let ink = text::paint(ui.painter(), pos2(rect.left(), base), galley);
@@ -247,14 +146,6 @@ pub fn note(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(shown(text)).color(theme::TEXT_DIM));
 }
 
-pub fn busy(ui: &mut Ui, text: &str) {
-    ui.horizontal(|ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.spinner();
-        ui.label(shown(text));
-    });
-}
-
 pub fn shown(text: &str) -> String {
     ssx_core::text::shown_lines(text, ssx_core::text::LINE_CHARS).to_string()
 }
@@ -267,11 +158,6 @@ pub fn path(ui: &mut Ui, path: &std::path::Path) {
 
 pub fn status(ui: &mut Ui, colour: Color32, text: impl Into<String>) {
     ui.label(RichText::new(shown(&text.into())).color(colour));
-}
-
-pub fn status_cut(ui: &mut Ui, colour: Color32, text: impl Into<String>) {
-    let text = shown(&text.into());
-    ui.add(egui::Label::new(RichText::new(&text).color(colour)).truncate()).on_hover_text(text);
 }
 
 pub fn progress(ui: &mut Ui, fraction: f32) {
@@ -342,7 +228,7 @@ mod tests {
             let page = &mut self.page;
             page.at_keys.clear();
             let output = self.ctx.run_ui(input, |ui| {
-                panel::body(ui, BODY, "page", |ui| {
+                panel::flow(ui, "page", BODY, |ui, origin, _| {
                     let asked = page.asked.map(|yes| Question {
                         title: "Remove it?",
                         text: "It goes.",
@@ -354,16 +240,19 @@ mod tests {
                         page.asked = if go { page.then.take() } else { None };
                     }
                     page.rows.clear();
+                    let mut bottom = origin.y;
                     ui.vertical_centered(|ui| {
                         for i in 0..ROWS {
                             let row = ui.button(format!("row {i}"));
                             page.rows.push(row.id);
+                            bottom = row.rect.bottom();
                             if row.clicked() {
                                 page.asked = Some("Move to the trash");
                                 page.opener = Some(i);
                             }
                         }
                     });
+                    bottom - origin.y
                 });
                 page.at_keys.push(ui.ctx().memory(|m| m.focused()));
             });

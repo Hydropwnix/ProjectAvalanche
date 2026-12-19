@@ -27,6 +27,7 @@ pub struct Subscriber {
     pub dp: String,
     pub provider: String,
     pub served: bool,
+    pub worded: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -187,6 +188,7 @@ impl DataStore {
                         dp,
                         provider,
                         served: false,
+                        worded: false,
                     });
                 }
                 true

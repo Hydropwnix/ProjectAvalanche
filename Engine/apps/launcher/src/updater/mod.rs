@@ -162,6 +162,12 @@ pub struct Looked {
     pub lacks: usize,
 }
 
+impl Looked {
+    pub fn installed_pointer(&self) -> Option<&ssx_update::pointer::Pointer> {
+        self.here.known.values().map(|news| &news.pointer).find(|pointer| pointer.id == self.here.installed.id)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Part {
     pub id: String,
@@ -341,6 +347,18 @@ pub struct Reached {
     pub fraction: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Paused,
+    Failed(words::Told),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Installing {
+    pub id: BuildId,
+    pub restarts: bool,
+}
+
 pub struct Updates {
     config: Result<Arc<Config>, String>,
     pub work: Work,
@@ -350,14 +368,8 @@ pub struct Updates {
     pub parts: BTreeMap<String, bool>,
     pub pick: Option<Channel>,
     pub confirm: Option<Arc<Step>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Line {
-    pub long: String,
-    pub short: String,
-    pub tab: &'static str,
-    pub warn: bool,
+    pub ended: Option<Ended>,
+    pub installing: Option<Installing>,
 }
 
 impl Updates {
@@ -371,6 +383,8 @@ impl Updates {
             parts: BTreeMap::new(),
             pick: None,
             confirm: None,
+            ended: None,
+            installing: None,
         };
         let told = updates.told.take();
         updates.look(ctx, if ask { Goal::News(None) } else { Goal::Folder });
@@ -405,6 +419,7 @@ impl Updates {
                 return;
             }
         };
+        self.ended = None;
         let shared = Arc::new(Shared { download: step.download.into(), ..Shared::default() });
         let job = {
             let (config, web, step, shared, ctx2) =
@@ -459,66 +474,16 @@ impl Updates {
         self.looked.iter().flat_map(|looked| &looked.parts).any(|part| part.id == id && !part.wanted)
     }
 
-    pub fn line(&self) -> Option<Line> {
-        let line = |long: String, short: String, tab, warn| Some(Line { long, short, tab, warn });
-        if let Some(reached) = self.reached() {
-            let percent = format!("{:.0} %", reached.fraction * 100.0);
-            return line(
-                format!("Getting the update ready… {percent}"),
-                format!("Updating… {percent}"),
-                "UPDATING",
-                false,
-            );
-        }
-        if self.changing() {
-            let long = "The new files are being put in place. Don't close the launcher.".into();
-            return line(long, "Updating…".into(), "UPDATING", false);
-        }
-        if let Some(change) = &self.ready {
-            let name = change.after.id;
-            return line(
-                format!("{name} is ready: restart in Extras, Updates."),
-                format!("{name} is ready: restart"),
-                "UPDATE READY",
-                false,
-            );
-        }
-        let looked = self.looked.as_ref()?;
-        match &looked.step {
-            Some(step) if step.kind == Kind::Withdrawn => {
-                let long = "Your version was withdrawn: see Extras, Updates.".into();
-                return line(long, "Your version was withdrawn".into(), "WITHDRAWN", true);
-            }
-            Some(step) if step.kind == Kind::Update => {
-                let name = words::name(step.label.as_deref(), &step.id());
-                return line(
-                    format!("A new version, {name}, is available: Extras, Updates."),
-                    format!("Update {name} available"),
-                    "UPDATE",
-                    false,
-                );
-            }
-            _ => {}
-        }
-        match looked.lacks {
-            0 => None,
-            n => {
-                let long = format!("This installation lacks {}: repair it in Extras, Updates.", words::files(n));
-                line(long, "Program files missing".into(), "REPAIR NEEDED", true)
-            }
-        }
-    }
-
     pub fn install(&mut self, ctx: &egui::Context) {
         let (Ok(config), Work::Rest, Some(change)) = (&self.config, &self.work, self.ready.take()) else { return };
         self.told = None;
+        self.ended = None;
+        self.installing = Some(Installing { id: change.after.id, restarts: change.launcher.is_some() });
         let config = config.clone();
         self.work = Work::Installing(Background::spawn(ctx, move || start::install(&config, &change)));
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<Ends> {
-        #[cfg(ssx_update_test_server)]
-        test_run::step(self, ctx);
         let done = match &self.work {
             Work::Rest => return None,
             Work::Looking { job, .. } => job.take().map(Done::Looked),
@@ -552,19 +517,31 @@ impl Updates {
                 let gone = matches!(why, Error::Download { .. });
                 let own =
                     matches!(&work, Work::Preparing { step, .. } if matches!(step.kind, Kind::Repair | Kind::Parts));
+                let paused = matches!(why, Error::Stopped);
                 let told = failed(why);
                 if gone && own {
                     self.look(ctx, Goal::News(None));
                 }
+                self.ended = match (&told, paused) {
+                    (_, true) => Some(Ended::Paused),
+                    (Some(told), false) => Some(Ended::Failed(told.clone())),
+                    (None, false) => None,
+                };
                 self.told = told;
             }
             Done::Installed(Ok(Installed::Restart)) => return Some(Ends::Restart),
             Done::Installed(Ok(Installed::ByHelper)) => return Some(Ends::Exit),
             Done::Installed(Ok(Installed::Here)) => {
+                self.installing = None;
                 self.look(ctx, Goal::Folder);
                 self.told = Some(words::installed());
             }
-            Done::Looked(Err(why)) | Done::Installed(Err(why)) => self.told = failed(why),
+            Done::Installed(Err(why)) => {
+                self.installing = None;
+                self.told = failed(why);
+                self.ended = self.told.clone().map(Ended::Failed);
+            }
+            Done::Looked(Err(why)) => self.told = failed(why),
         }
         None
     }

@@ -16,7 +16,6 @@ import package::render::hooks::guard;
 struct RibbonParams {
     fade: vec4<f32>,
     racer: u32,
-    capacity: u32,
 }
 
 struct RibbonVertex {
@@ -25,12 +24,14 @@ struct RibbonVertex {
     colour: vec4<f32>,
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: RibbonParams;
-@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<storage, read> frames: array<vec4<u32>>;
-
-fn frame_floats(at: u32) -> vec4<f32> {
-    return bitcast<vec4<f32>>(frames[at]);
+struct RibbonFrame {
+    colour: vec4<f32>,
+    points: u32,
+    vertices: array<RibbonVertex, 3072>,
 }
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: RibbonParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<storage, read> frames: array<RibbonFrame>;
 
 struct RibbonVertexInput {
     @builtin(instance_index) instance_index: u32,
@@ -40,10 +41,9 @@ struct RibbonVertexInput {
 @vertex
 fn vertex(in: RibbonVertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let frame = params.racer * (2u + 18u * params.capacity);
-    let last = max(frames[frame + 1u].x, 1u) - 1u;
-    let at = frame + 2u + 3u * (min(in.number / 6u, last) * 6u + in.number % 6u);
-    let v = RibbonVertex(frame_floats(at), frame_floats(at + 1u), frame_floats(at + 2u));
+    let frame = &frames[params.racer];
+    let last = max((*frame).points, 1u) - 1u;
+    let v = (*frame).vertices[min(in.number / 6u, last) * 6u + in.number % 6u];
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4(v.position.xyz, 1.0));
     out.position = position_world_to_clip(world.xyz);
@@ -53,7 +53,7 @@ fn vertex(in: RibbonVertexInput) -> VertexOutput {
     let to_eye = view.world_position - v.position.xyz;
     let d = sqrt(abs(dot(to_eye, to_eye)));
     let k = saturate((d - params.fade.x) * (1.0 / (params.fade.y - params.fade.x)));
-    let colour = frame_floats(frame);
+    let colour = (*frame).colour;
     out.color = vec4(v.colour.rgb * colour.rgb, v.colour.a * colour.a * k);
 }
 @if(VERTEX_UVS_A)

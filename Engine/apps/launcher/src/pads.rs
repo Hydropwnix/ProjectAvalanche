@@ -18,10 +18,11 @@ pub enum PadButton {
     B,
     Lb,
     Rb,
+    Y,
 }
 
 impl PadButton {
-    pub const NAMES: [(&'static str, PadButton); 8] = [
+    pub const NAMES: [(&'static str, PadButton); 9] = [
         ("up", PadButton::Up),
         ("down", PadButton::Down),
         ("left", PadButton::Left),
@@ -30,6 +31,7 @@ impl PadButton {
         ("b", PadButton::B),
         ("lb", PadButton::Lb),
         ("rb", PadButton::Rb),
+        ("y", PadButton::Y),
     ];
 
     pub fn parse(name: &str) -> Option<PadButton> {
@@ -37,7 +39,8 @@ impl PadButton {
     }
 
     // PORT(choice): a pad in the launcher enters as these keys (Microsoft's gamepad-to-keyboard mapping for XY focus
-    // navigation; LB / RB for tabs), so pad and keyboard share every move; the console had no launcher.
+    // navigation; LB / RB for the top bar's pages and Y for "What's new", the approved mockup's button guide: "LB RB
+    // Pages", "Y What's new"), so pad and keyboard share every move; the console had no launcher.
     pub fn key(self) -> Key {
         match self {
             PadButton::Up => Key::ArrowUp,
@@ -48,6 +51,7 @@ impl PadButton {
             PadButton::B => Key::Escape,
             PadButton::Lb => Key::Q,
             PadButton::Rb => Key::E,
+            PadButton::Y => Key::N,
         }
     }
 
@@ -319,6 +323,7 @@ fn button_of(b: gilrs::Button) -> Option<PadButton> {
         gilrs::Button::East => PadButton::B,
         gilrs::Button::LeftTrigger => PadButton::Lb,
         gilrs::Button::RightTrigger => PadButton::Rb,
+        gilrs::Button::North => PadButton::Y,
         _ => return None,
     })
 }
@@ -401,5 +406,6 @@ mod tests {
         assert_eq!(PadButton::B.key(), Key::Escape);
         assert_eq!(PadButton::Lb.key(), Key::Q);
         assert_eq!(PadButton::Rb.key(), Key::E);
+        assert_eq!(PadButton::Y.key(), Key::N);
     }
 }

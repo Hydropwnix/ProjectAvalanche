@@ -88,52 +88,20 @@ pub fn folder_line(state: &State) -> String {
     }
 }
 
-pub fn hero_unplayable(state: &State) -> (&'static str, &'static str, &'static str) {
+pub fn unplayable_line(state: &State) -> &'static str {
     match state {
-        State::NoMovies => (
-            "REPAIR GAME DATA",
-            "This data folder was set up by an earlier version: select your disc image and repair it.",
-            "REPAIR NEEDED",
-        ),
-        State::MarkerDamaged(_) => (
-            "REPAIR GAME DATA",
-            "The setup record of this data folder is damaged: repair it from your disc image.",
-            "REPAIR NEEDED",
-        ),
-        State::FilesDamaged(_) => (
-            "REPAIR GAME DATA",
-            "Files of this data folder are missing or damaged: repair it from your disc image.",
-            "REPAIR NEEDED",
-        ),
-        State::Newer(_) => (
-            "A NEWER VERSION'S GAME DATA",
-            "A newer version set this data folder up: use that version, or choose another folder for this one.",
-            "ANOTHER FOLDER NEEDED",
-        ),
-        State::Unfinished => {
-            ("SET UP GAME DATA", "The setup stopped before it finished: start it again to resume.", "SETUP NEEDED")
+        State::NoMovies => "This data folder was set up by an earlier version: select your disc image and repair it.",
+        State::MarkerDamaged(_) => "The setup record of this data folder is damaged: repair it from your disc image.",
+        State::FilesDamaged(_) => "Files of this data folder are missing or damaged: repair it from your disc image.",
+        State::Newer(_) => {
+            "A newer version set this data folder up: use that version, or choose another folder for this one."
         }
-        _ => (
-            "SET UP GAME DATA",
-            "Choose your SSX (2012) disc image: the game data is unpacked from it once.",
-            "SETUP NEEDED",
-        ),
+        State::Unfinished => "The setup stopped before it finished: start it again to resume.",
+        _ => "Choose your SSX (2012) disc image: the game data is unpacked from it once.",
     }
 }
 
-pub fn menu_play(state: &State) -> &'static str {
-    if state.playable() {
-        "START THE GAME"
-    } else if state.needs_repair() {
-        "REPAIR THE GAME DATA FIRST"
-    } else if !may_set_up(state) {
-        "CHOOSE ANOTHER DATA FOLDER FIRST"
-    } else {
-        "SET UP THE GAME DATA FIRST"
-    }
-}
-
-pub const HERO_JOIN_REPAIR: &str = "Multiplayer needs a repair of the game data first: Content, Game data.";
+pub const HERO_JOIN_REPAIR: &str = "Multiplayer needs a repair of the game data first: Settings, Game data.";
 
 #[cfg(test)]
 mod tests {
@@ -156,16 +124,10 @@ mod tests {
         assert_eq!(button(&State::Missing), "Extract game data");
         assert_eq!(button(&State::Unfinished), "Extract game data");
         assert!(notice(&State::Missing).is_none());
-        assert_eq!(hero_unplayable(&State::FilesDamaged("z".into())).0, "REPAIR GAME DATA");
         for state in [State::NoMovies, State::MarkerDamaged("y".into()), State::FilesDamaged("z".into())] {
-            assert_eq!(hero_unplayable(&state).0, "REPAIR GAME DATA", "{state:?}");
-            assert_eq!(menu_play(&state), "REPAIR THE GAME DATA FIRST", "{state:?}");
+            assert!(unplayable_line(&state).contains("repair"), "{state:?}");
         }
-        for state in [State::Missing, State::Unfinished] {
-            assert_eq!(hero_unplayable(&state).0, "SET UP GAME DATA", "{state:?}");
-            assert_eq!(menu_play(&state), "SET UP THE GAME DATA FIRST", "{state:?}");
-        }
-        assert_eq!(menu_play(&State::NoIndex), "START THE GAME");
+        assert!(unplayable_line(&State::Unfinished).contains("resume"));
     }
 
     #[test]
@@ -176,8 +138,7 @@ mod tests {
         let (_, text) = notice(&newer).unwrap();
         assert!(text.contains("format 3") && text.contains("choose another data folder"), "{text}");
         assert!(!text.contains("epair") && !text.contains("damaged"), "{text}");
-        assert_eq!(hero_unplayable(&newer).0, "A NEWER VERSION'S GAME DATA");
-        assert_eq!(menu_play(&newer), "CHOOSE ANOTHER DATA FOLDER FIRST");
+        assert!(unplayable_line(&newer).contains("choose another folder"));
         assert!(folder_line(&newer).starts_with("Set up by a newer version"), "{}", folder_line(&newer));
     }
 

@@ -37,6 +37,13 @@ impl Launcher {
         if self.setup_offer.progress().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        #[cfg(ssx_update_test_server)]
+        if self.host.script.is_empty()
+            && self.host.scripted_done()
+            && let Some(updates) = &mut self.updates
+        {
+            crate::updater::test_run::step(updates, ctx);
+        }
         if let Some(ends) = self.updates.as_mut().and_then(|updates| updates.poll(ctx)) {
             self.end_for_the_update(ends);
         }

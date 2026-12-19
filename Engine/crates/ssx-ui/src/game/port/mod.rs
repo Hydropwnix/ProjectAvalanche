@@ -722,6 +722,63 @@ mod tests {
         assert!(loc.add_port_string("TXT_AVA_X", "x").is_err());
     }
 
+    fn xbox_button(text: &str) -> Option<String> {
+        let mut words: Vec<(&str, usize)> = Vec::new();
+        let mut start = None;
+        for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+            match (start, c.is_ascii_alphanumeric() || c == '\'') {
+                (None, true) => start = Some(i),
+                (Some(s), false) => {
+                    words.push((&text[s..i], i));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("stick click") || lower.contains("stick's click") {
+            return Some("a stick's click".into());
+        }
+        for (n, &(w, end)) in words.iter().enumerate() {
+            let before = n.checked_sub(1).map(|p| words[p].0);
+            let face = ["A", "B", "X", "Y"].contains(&w);
+            let named = ["LB", "RB", "LT", "RT", "LS", "RS", "BACK", "Guide"].contains(&w);
+            let after = before.is_some_and(|b| ["pad's", "Pad", "Press", "press", "with"].contains(&b));
+            if named || ((face || w == "Back") && after) || (face && text[end..].starts_with(':')) {
+                return Some(w.into());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_ps3_wordings_name_no_xbox_button() {
+        use crate::game::loc::PS3_SUFFIX;
+        let strings: std::collections::BTreeMap<String, String> = builtin_strings().unwrap().into_iter().collect();
+        let mut worded = Vec::new();
+        for (key, text) in &strings {
+            let Some(base) = key.strip_suffix(PS3_SUFFIX) else { continue };
+            let b = strings.get(base).unwrap_or_else(|| panic!("{key}: no {base}"));
+            assert!(xbox_button(b).is_some(), "{base}: {b:?} names no Xbox 360 button");
+            assert_ne!(b, text, "{key}");
+            worded.push(base);
+        }
+        const KEYBOARD: [&str; 2] = ["TXT_AVA_HUD_KEYS_CHOOSE", "TXT_AVA_HUD_KEYS_EDIT"];
+        for (key, text) in &strings {
+            if key.ends_with(PS3_SUFFIX) || KEYBOARD.contains(&key.as_str()) {
+                continue;
+            }
+            let shown = strings.get(&format!("{key}{PS3_SUFFIX}")).unwrap_or(text);
+            assert_eq!(xbox_button(shown), None, "{key}: {shown:?}");
+        }
+        assert!(KEYBOARD.iter().all(|k| xbox_button(&strings[*k]).is_some()), "the keyboard lines' exception is used");
+        assert_eq!(worded.len(), 31, "{worded:?}");
+        assert_eq!(xbox_button("Press Y on a server").as_deref(), Some("Y"));
+        assert_eq!(xbox_button("LB/RB: part").as_deref(), Some("LB"));
+        assert_eq!(xbox_button("A: take").as_deref(), Some("A"));
+        assert_eq!(xbox_button("A list, a BACKUP, Back to the menus"), None);
+    }
+
     #[test]
     fn the_mods_notice_opens_and_closes_on_the_menu() {
         let files = files::PortFiles;

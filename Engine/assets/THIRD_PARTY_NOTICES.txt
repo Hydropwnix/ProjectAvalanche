@@ -12,7 +12,7 @@ none of its data.
 
 Generated from Cargo.lock by Engine/tools/notices/notices.py; do not edit by hand.
 
-631 packages.
+635 packages.
 
 ====================================================================================================
 INDEX
@@ -194,6 +194,7 @@ curve25519-dalek 4.1.3 — BSD-3-Clause
 curve25519-dalek-derive 0.1.1 — MIT
 dashmap 6.2.1 — MIT
 dasp_sample 0.11.0 — MIT
+DejaVu Sans 2.37 — Bitstream-Vera
 derive_more 2.1.1 — MIT
 derive_more-impl 2.1.1 — MIT
 deterministic-hash 1.0.2 — MIT
@@ -251,6 +252,8 @@ futures-sink 0.3.34 — MIT
 futures-task 0.3.34 — MIT
 futures-timer 3.0.4 — MIT
 futures-util 0.3.34 — MIT
+Geist 1.800 — OFL-1.1
+Geist Mono 1.701 — OFL-1.1
 generic-array 0.14.7 — MIT
 gethostname 1.1.0 — Apache-2.0
 getrandom 0.2.17 — MIT
@@ -371,6 +374,7 @@ Noto Sans Arabic 2.013 — OFL-1.1
 Noto Sans CJK JP 2.004 — OFL-1.1
 Noto Sans Devanagari 2.007 — OFL-1.1
 Noto Sans Hebrew 3.001 — OFL-1.1
+Noto Sans Mono 2.014 — OFL-1.1
 Noto Sans Thai 2.002 — OFL-1.1
 ntapi 0.4.3 — MIT
 nu-ansi-term 0.50.3 — MIT
@@ -2744,7 +2748,7 @@ Repository: https://github.com/bitflags/bitflags
 ----------------------------------------------------------------------------------------------------
 License: MIT (used: MIT)
 Repository: https://github.com/bitvecto-rs/bitvec
-[LICENSE.txt: shared text 79]
+[LICENSE.txt: shared text 80]
 
 ----------------------------------------------------------------------------------------------------
 --- blake2 0.10.6 ---
@@ -3339,7 +3343,7 @@ License: Zlib OR Apache-2.0 OR MIT (used: MIT)
 Authors: Lokathor <zefria@gmail.com>
 Repository: https://github.com/Lokathor/bytemuck
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 80]
+[LICENSE-MIT: shared text 81]
 [LICENSE-ZLIB: shared text 50]
 
 ----------------------------------------------------------------------------------------------------
@@ -3349,7 +3353,7 @@ License: Zlib OR Apache-2.0 OR MIT (used: MIT)
 Authors: Lokathor <zefria@gmail.com>
 Repository: https://github.com/Lokathor/bytemuck
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 80]
+[LICENSE-MIT: shared text 81]
 [LICENSE-ZLIB: shared text 50]
 
 ----------------------------------------------------------------------------------------------------
@@ -3984,7 +3988,7 @@ License: free for all uses (CMU's terms) (used: free for all uses (CMU's terms))
 Authors: Carnegie Mellon University (http://mocap.cs.cmu.edu), created with funding from NSF EIA-0196217
 Repository: http://mocap.cs.cmu.edu
 Not linked as a Rust package: motion capture the movements on foot are made from (ssx-bevy's rider/moves.bin).
-[Engine/assets/licenses/motion-capture.txt: shared text 89]
+[Engine/assets/licenses/motion-capture.txt: shared text 90]
 
 ----------------------------------------------------------------------------------------------------
 --- cobs 0.3.0 ---
@@ -5789,12 +5793,209 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
+--- DejaVu Sans 2.37 ---
+----------------------------------------------------------------------------------------------------
+License: Bitstream-Vera (used: Bitstream-Vera)
+Authors: Copyright (c) 2003 by Bitstream, Inc., Copyright (c) 2006 by Tavmjong Bah (Arev glyphs), DejaVu changes are in the public domain
+Repository: https://dejavu-fonts.github.io
+Not linked as a Rust package: a font compiled into the launcher (apps/launcher/assets/fonts/DejaVuSans.ttf).
+
+[Engine/apps/launcher/assets/fonts/DejaVu-LICENSE.txt]
+Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
+Glyphs imported from Arev fonts are (c) Tavmjong Bah (see below)
+
+
+Bitstream Vera Fonts Copyright
+------------------------------
+
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is
+a trademark of Bitstream, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license ("Fonts") and associated
+documentation files (the "Font Software"), to reproduce and distribute the
+Font Software, including without limitation the rights to use, copy, merge,
+publish, distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright and trademark notices and this permission notice shall
+be included in all copies of one or more of the Font Software typefaces.
+
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional glyphs or characters may be added to the Fonts, only if the fonts
+are renamed to names not containing either the words "Bitstream" or the word
+"Vera".
+
+This License becomes null and void to the extent applicable to Fonts or Font
+Software that has been modified and is distributed under the "Bitstream
+Vera" names.
+
+The Font Software may be sold as part of a larger software package but no
+copy of one or more of the Font Software typefaces may be sold by itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+FONT SOFTWARE.
+
+Except as contained in this notice, the names of Gnome, the Gnome
+Foundation, and Bitstream Inc., shall not be used in advertising or
+otherwise to promote the sale, use or other dealings in this Font Software
+without prior written authorization from the Gnome Foundation or Bitstream
+Inc., respectively. For further information, contact: fonts at gnome dot
+org.
+
+Arev Fonts Copyright
+------------------------------
+
+Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the fonts accompanying this license ("Fonts") and
+associated documentation files (the "Font Software"), to reproduce
+and distribute the modifications to the Bitstream Vera Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright and trademark notices and this permission notice
+shall be included in all copies of one or more of the Font Software
+typefaces.
+
+The Font Software may be modified, altered, or added to, and in
+particular the designs of glyphs or characters in the Fonts may be
+modified and additional glyphs or characters may be added to the
+Fonts, only if the fonts are renamed to names not containing either
+the words "Tavmjong Bah" or the word "Arev".
+
+This License becomes null and void to the extent applicable to Fonts
+or Font Software that has been modified and is distributed under the
+"Tavmjong Bah Arev" names.
+
+The Font Software may be sold as part of a larger software package but
+no copy of one or more of the Font Software typefaces may be sold by
+itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL
+TAVMJONG BAH BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Except as contained in this notice, the name of Tavmjong Bah shall not
+be used in advertising or otherwise to promote the sale, use or other
+dealings in this Font Software without prior written authorization
+from Tavmjong Bah. For further information, contact: tavmjong @ free
+. fr.
+
+TeX Gyre DJV Math
+-----------------
+Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
+
+Math extensions done by B. Jackowski, P. Strzelczyk and P. Pianowski
+(on behalf of TeX users groups) are in public domain.
+
+Letters imported from Euler Fraktur from AMSfonts are (c) American
+Mathematical Society (see below).
+Bitstream Vera Fonts Copyright
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera
+is a trademark of Bitstream, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license (“Fonts”) and associated
+documentation
+files (the “Font Software”), to reproduce and distribute the Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute,
+and/or sell copies of the Font Software, and to permit persons  to whom
+the Font Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright and trademark notices and this permission notice
+shall be
+included in all copies of one or more of the Font Software typefaces.
+
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional
+glyphs or characters may be added to the Fonts, only if the fonts are
+renamed
+to names not containing either the words “Bitstream” or the word “Vera”.
+
+This License becomes null and void to the extent applicable to Fonts or
+Font Software
+that has been modified and is distributed under the “Bitstream Vera”
+names.
+
+The Font Software may be sold as part of a larger software package but
+no copy
+of one or more of the Font Software typefaces may be sold by itself.
+
+THE FONT SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL,
+SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN
+ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR
+INABILITY TO USE
+THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
+Except as contained in this notice, the names of GNOME, the GNOME
+Foundation,
+and Bitstream Inc., shall not be used in advertising or otherwise to promote
+the sale, use or other dealings in this Font Software without prior written
+authorization from the GNOME Foundation or Bitstream Inc., respectively.
+For further information, contact: fonts at gnome dot org.
+
+AMSFonts (v. 2.2) copyright
+
+The PostScript Type 1 implementation of the AMSFonts produced by and
+previously distributed by Blue Sky Research and Y&Y, Inc. are now freely
+available for general use. This has been accomplished through the
+cooperation
+of a consortium of scientific publishers with Blue Sky Research and Y&Y.
+Members of this consortium include:
+
+Elsevier Science IBM Corporation Society for Industrial and Applied
+Mathematics (SIAM) Springer-Verlag American Mathematical Society (AMS)
+
+In order to assure the authenticity of these fonts, copyright will be
+held by
+the American Mathematical Society. This is not meant to restrict in any way
+the legitimate use of the fonts, such as (but not limited to) electronic
+distribution of documents containing these fonts, inclusion of these fonts
+into other public domain or commercial font collections or computer
+applications, use of the outline data to create derivative fonts and/or
+faces, etc. However, the AMS does require that the AMS copyright notice be
+removed from any derivative versions of the fonts which have been altered in
+any way. In addition, to ensure the fidelity of TeX documents using Computer
+Modern fonts, Professor Donald Knuth, creator of the Computer Modern faces,
+has requested that any alterations which yield different font metrics be
+given a different name.
+
+$Id$
+
+----------------------------------------------------------------------------------------------------
 --- derive_more 2.1.1 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT (used: MIT)
 Authors: Jelte Fennema <github-tech@jeltef.nl>
 Repository: https://github.com/JelteF/derive_more
-[LICENSE: shared text 88]
+[LICENSE: shared text 89]
 
 ----------------------------------------------------------------------------------------------------
 --- derive_more-impl 2.1.1 ---
@@ -5802,7 +6003,7 @@ Repository: https://github.com/JelteF/derive_more
 License: MIT (used: MIT)
 Authors: Jelte Fennema <github-tech@jeltef.nl>
 Repository: https://github.com/JelteF/derive_more
-[LICENSE: shared text 88]
+[LICENSE: shared text 89]
 
 ----------------------------------------------------------------------------------------------------
 --- deterministic-hash 1.0.2 ---
@@ -7281,6 +7482,24 @@ License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-lang/futures-rs
 [LICENSE-APACHE: shared text 18]
 [LICENSE-MIT: shared text 20]
+
+----------------------------------------------------------------------------------------------------
+--- Geist 1.800 ---
+----------------------------------------------------------------------------------------------------
+License: OFL-1.1 (used: OFL-1.1)
+Authors: Copyright 2024 The Geist Project Authors
+Repository: https://github.com/vercel/geist-font
+Not linked as a Rust package: a font compiled into the launcher (apps/launcher/assets/fonts/Geist-Variable.ttf).
+[Engine/apps/launcher/assets/fonts/Geist-OFL.txt: shared text 78]
+
+----------------------------------------------------------------------------------------------------
+--- Geist Mono 1.701 ---
+----------------------------------------------------------------------------------------------------
+License: OFL-1.1 (used: OFL-1.1)
+Authors: Copyright 2024 The Geist Project Authors
+Repository: https://github.com/vercel/geist-font
+Not linked as a Rust package: a font compiled into the launcher (apps/launcher/assets/fonts/GeistMono-Variable.ttf).
+[Engine/apps/launcher/assets/fonts/Geist-OFL.txt: shared text 78]
 
 ----------------------------------------------------------------------------------------------------
 --- generic-array 0.14.7 ---
@@ -8946,7 +9165,7 @@ at your option.
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/io-lifetimes
-[COPYRIGHT: shared text 84]
+[COPYRIGHT: shared text 85]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 4]
@@ -8957,7 +9176,7 @@ Repository: https://github.com/sunfishcode/io-lifetimes
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/io-lifetimes
-[COPYRIGHT: shared text 84]
+[COPYRIGHT: shared text 85]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 4]
@@ -10345,7 +10564,7 @@ Repository: https://github.com/linebender/raw_resource_handle
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/linux-raw-sys
-[COPYRIGHT: shared text 85]
+[COPYRIGHT: shared text 86]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 4]
@@ -10356,7 +10575,7 @@ Repository: https://github.com/sunfishcode/linux-raw-sys
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/linux-raw-sys
-[COPYRIGHT: shared text 85]
+[COPYRIGHT: shared text 86]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 4]
@@ -10481,7 +10700,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 90]
+[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 91]
 
 ----------------------------------------------------------------------------------------------------
 --- matchers 0.2.0 ---
@@ -11672,6 +11891,109 @@ Not linked as a Rust package: a font file shipped beside the programs (fonts/Not
 [Engine/assets/fonts/OFL.txt: shared text 23]
 
 ----------------------------------------------------------------------------------------------------
+--- Noto Sans Mono 2.014 ---
+----------------------------------------------------------------------------------------------------
+License: OFL-1.1 (used: OFL-1.1)
+Authors: Copyright 2022 The Noto Project Authors
+Repository: https://github.com/notofonts/latin-greek-cyrillic
+Not linked as a Rust package: a font compiled into the launcher (apps/launcher/assets/fonts/NotoSansMono-Regular.ttf).
+
+[Engine/apps/launcher/assets/fonts/NotoSansMono-OFL.txt]
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) (NotoSansMono-Regular.ttf: the font's copyright notice, name ID 0)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 --- Noto Sans Thai 2.002 ---
 ----------------------------------------------------------------------------------------------------
 License: OFL-1.1 (used: OFL-1.1)
@@ -11917,7 +12239,7 @@ License: CC-BY-3.0 (used: CC-BY-3.0)
 Authors: Advanced Computing Center for the Arts and Design, The Ohio State University (https://accad.osu.edu)
 Repository: https://accad.osu.edu
 Not linked as a Rust package: motion capture the movements on foot are made from (ssx-bevy's rider/moves.bin).
-[Engine/assets/licenses/motion-capture.txt: shared text 89]
+[Engine/assets/licenses/motion-capture.txt: shared text 90]
 
 ----------------------------------------------------------------------------------------------------
 --- openssl-probe 0.2.1 ---
@@ -17819,7 +18141,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT (used: MIT)
 Authors: Poly <marynczak.bartlomiej@gmail.com>
 Repository: https://github.com/PolyMeilex/rfd
-[LICENSE: shared text 82]
+[LICENSE: shared text 83]
 
 [src/backend/xdg_desktop_portal/window_identifier/LICENSE]
 MIT License
@@ -18315,7 +18637,7 @@ Repository: https://github.com/rust-lang/rustc-hash
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
 Repository: https://github.com/bytecodealliance/rustix
-[COPYRIGHT: shared text 86]
+[COPYRIGHT: shared text 87]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 4]
@@ -18326,7 +18648,7 @@ Repository: https://github.com/bytecodealliance/rustix
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
 Repository: https://github.com/bytecodealliance/rustix
-[COPYRIGHT: shared text 86]
+[COPYRIGHT: shared text 87]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 4]
@@ -18378,7 +18700,7 @@ at your option.
 License: Apache-2.0 OR ISC OR MIT (used: MIT)
 Repository: https://github.com/rustls/rustls
 [LICENSE-APACHE: shared text 1]
-[LICENSE-ISC: shared text 78]
+[LICENSE-ISC: shared text 79]
 [LICENSE-MIT: shared text 63]
 
 ----------------------------------------------------------------------------------------------------
@@ -18398,7 +18720,7 @@ These are included as LICENSE-APACHE, LICENSE-MIT and LICENSE-ISC
 respectively.  You may use this software under the terms of any
 of these licenses, at your option.
 [LICENSE-APACHE: shared text 1]
-[LICENSE-ISC: shared text 78]
+[LICENSE-ISC: shared text 79]
 [LICENSE-MIT: shared text 63]
 
 ----------------------------------------------------------------------------------------------------
@@ -18804,7 +19126,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT (used: MIT)
 Authors: Poly <marynczak.bartlomiej@gmail.com>
 Repository: https://github.com/PolyMeilex/sctk-adwaita
-[LICENSE: shared text 82]
+[LICENSE: shared text 83]
 
 ----------------------------------------------------------------------------------------------------
 --- seahash 4.1.0 ---
@@ -19579,7 +19901,7 @@ Repository: https://github.com/rust-lang/socket2
 License: MIT (used: MIT)
 Authors: Mathijs van de Nes <git@mathijs.vd-nes.nl>, John Ericson <git@JohnEricson.me>, Joshua Barretto <joshua.s.barretto@gmail.com>
 Repository: https://codeberg.org/zesterer/spin
-[LICENSE: shared text 87]
+[LICENSE: shared text 88]
 
 ----------------------------------------------------------------------------------------------------
 --- spinning_top 0.3.0 ---
@@ -19783,7 +20105,7 @@ SOFTWARE.
 License: MIT (used: MIT)
 Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
 Repository: https://github.com/Peternator7/strum
-[LICENSE: shared text 81]
+[LICENSE: shared text 82]
 
 ----------------------------------------------------------------------------------------------------
 --- strum_macros 0.26.4 ---
@@ -19791,7 +20113,7 @@ Repository: https://github.com/Peternator7/strum
 License: MIT (used: MIT)
 Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
 Repository: https://github.com/Peternator7/strum
-[LICENSE: shared text 81]
+[LICENSE: shared text 82]
 
 ----------------------------------------------------------------------------------------------------
 --- subtle 2.6.1 ---
@@ -20323,7 +20645,7 @@ License: MIT (used: MIT)
 Authors: Tokio Contributors <team@tokio.rs>
 Repository: https://github.com/tokio-rs/tracing
 [LICENSE: shared text 26]
-[src/spin/LICENSE: shared text 87]
+[src/spin/LICENSE: shared text 88]
 
 ----------------------------------------------------------------------------------------------------
 --- tracing-log 0.2.0 ---
@@ -21235,7 +21557,7 @@ Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/unicode-ident
 [LICENSE-APACHE: shared text 2]
 [LICENSE-MIT: shared text 4]
-[LICENSE-UNICODE: shared text 90]
+[LICENSE-UNICODE: shared text 91]
 
 ----------------------------------------------------------------------------------------------------
 --- unicode-segmentation 1.13.3 ---
@@ -23111,7 +23433,7 @@ Repository: https://github.com/unicode-org/icu4x
 License: MIT (used: MIT)
 Authors: myrrlyn <self@myrrlyn.dev>
 Repository: https://github.com/myrrlyn/wyz
-[LICENSE.txt: shared text 79]
+[LICENSE.txt: shared text 80]
 
 ----------------------------------------------------------------------------------------------------
 --- x11-dl 2.21.0 ---
@@ -23696,8 +24018,8 @@ Repository: https://github.com/dtolnay/zmij
 License: MIT OR Apache-2.0 OR Zlib (used: MIT)
 Repository: https://github.com/etemesi254/zune-image
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 83]
-[LICENSE-ZLIB: shared text 91]
+[LICENSE-MIT: shared text 84]
+[LICENSE-ZLIB: shared text 92]
 
 ----------------------------------------------------------------------------------------------------
 --- zune-inflate 0.2.54 ---
@@ -23712,8 +24034,8 @@ License: MIT OR Apache-2.0 OR Zlib (used: MIT)
 Authors: caleb <etemesicaleb@gmail.com>
 Repository: https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 83]
-[LICENSE-ZLIB: shared text 91]
+[LICENSE-MIT: shared text 84]
+[LICENSE-ZLIB: shared text 92]
 
 ====================================================================================================
 SHARED TEXTS
@@ -28957,6 +29279,103 @@ DEALINGS IN THE SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 Shared text 78 (2 uses)
 ----------------------------------------------------------------------------------------------------
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+Shared text 79 (2 uses)
+----------------------------------------------------------------------------------------------------
 ISC License (ISC)
 Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -28974,7 +29393,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 79 (2 uses)
+Shared text 80 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -28999,7 +29418,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 80 (2 uses)
+Shared text 81 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -29012,7 +29431,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 81 (2 uses)
+Shared text 82 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -29037,7 +29456,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 82 (2 uses)
+Shared text 83 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -29062,7 +29481,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 83 (2 uses)
+Shared text 84 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -29087,7 +29506,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 84 (2 uses)
+Shared text 85 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -29120,7 +29539,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 85 (2 uses)
+Shared text 86 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -29153,7 +29572,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 86 (2 uses)
+Shared text 87 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -29186,7 +29605,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 87 (2 uses)
+Shared text 88 (2 uses)
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -29211,7 +29630,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 88 (2 uses)
+Shared text 89 (2 uses)
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -29236,7 +29655,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 89 (2 uses)
+Shared text 90 (2 uses)
 ----------------------------------------------------------------------------------------------------
 The walking, running and jumping on foot (ssx-bevy's rider/moves.bin) are made from motion capture, cut, evened out and
 fitted to the riders' skeleton:
@@ -29253,7 +29672,7 @@ motions is free for all uses." "You may include this data in commercially-sold p
 data directly, even in converted form." Project Avalanche is given away; the data is part of the game, not sold.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 90 (2 uses)
+Shared text 91 (2 uses)
 ----------------------------------------------------------------------------------------------------
 UNICODE LICENSE V3
 
@@ -29296,7 +29715,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 91 (2 uses)
+Shared text 92 (2 uses)
 ----------------------------------------------------------------------------------------------------
 zlib License
 

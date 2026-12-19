@@ -9,7 +9,7 @@ use crate::app::Launcher;
 use crate::command::Invocation;
 use crate::jobs::Program;
 use crate::settings::Settings;
-use crate::ui::{theme, widgets};
+use crate::ui::widgets;
 
 // PORT(choice): 0.5 s (a name typed or a value stepped with the keys is saved once, not per key; a launcher closed
 // sooner saves at its exit); the original has no launcher.
@@ -228,14 +228,13 @@ impl Launcher {
         self.settings_save.replace = true;
     }
 
-    pub fn settings_notes(&self, ui: &mut egui::Ui) {
-        if let Some((good, text)) = &self.settings_save.note {
-            let colour = if *good { theme::GOOD } else { theme::ERROR };
-            widgets::status(ui, colour, format!("Settings {}", widgets::shown(text)));
+    pub fn settings_file_lines(&self) -> Option<String> {
+        let mut lines = Vec::new();
+        if let Some((_, text)) = &self.settings_save.note {
+            lines.push(format!("Settings {}", widgets::shown(text)));
         }
-        for note in &self.settings.notes {
-            widgets::note(ui, &widgets::shown(note));
-        }
+        lines.extend(self.settings.notes.iter().map(|note| widgets::shown(note)));
+        (!lines.is_empty()).then(|| lines.join(" "))
     }
 }
 

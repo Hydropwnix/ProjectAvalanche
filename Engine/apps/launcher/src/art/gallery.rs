@@ -1,19 +1,17 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, Vec2};
+use eframe::egui;
 
 use super::{Request, Slot, Source, loader};
 
 pub struct Art {
-    pub texture: TextureHandle,
-    pub size: Vec2,
     pub source: Source,
     pub note: String,
 }
 
 enum Message {
-    Picture { slot: Slot, source: Source, note: String, image: ColorImage },
+    Picture { slot: Slot, source: Source, note: String },
     Done(Vec<String>),
 }
 
@@ -38,8 +36,7 @@ fn spawn(request: Request, waker: Waker) -> Receiver<Message> {
             }
         };
         let problems = loader::load(&request, &mut |l| {
-            let image = l.picture.to_egui();
-            let _ = tx.send(Message::Picture { slot: l.slot, source: l.source, note: l.note, image });
+            let _ = tx.send(Message::Picture { slot: l.slot, source: l.source, note: l.note });
             wake();
         });
         let _ = tx.send(Message::Done(problems));
@@ -66,13 +63,11 @@ impl Gallery {
         }
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context) {
+    pub fn poll(&mut self) {
         while let Ok(message) = self.incoming.try_recv() {
             match message {
-                Message::Picture { slot, source, note, image } => {
-                    let size = Vec2::new(image.size[0] as f32, image.size[1] as f32);
-                    let texture = ctx.load_texture(format!("art-{}", slot.name()), image, TextureOptions::LINEAR);
-                    self.arts[slot.index()] = Some(Art { texture, size, source, note });
+                Message::Picture { slot, source, note } => {
+                    self.arts[slot.index()] = Some(Art { source, note });
                 }
                 Message::Done(problems) => {
                     self.problems = problems;

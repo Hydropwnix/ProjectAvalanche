@@ -1,9 +1,7 @@
 use eframe::egui::{self, Event, Key, Rangef, Rect};
 
 use crate::app::Launcher;
-use crate::ui::layout::Layout;
 use crate::ui::nav::{self, Device, Dir, Pass};
-use crate::ui::prompts::{Glyph, Prompt};
 use crate::ui::{MenuItem, Page};
 
 #[derive(Clone, Debug, Default)]
@@ -72,41 +70,29 @@ impl Launcher {
             if self.browse_shown() && self.browse.sort_menu {
                 return true;
             }
-            if !self.turn_section(if *key == Key::Q { -1 } else { 1 }) {
-                return false;
-            }
-            if self.browse_shown() {
-                if let Some(id) = at.take() {
-                    ctx.memory_mut(|m| m.surrender_focus(id));
-                }
-                nav::unpark(ctx);
-                return true;
-            }
+            self.turn_page(if *key == Key::Q { -1 } else { 1 });
             if let Some(id) = at.take() {
                 ctx.memory_mut(|m| m.surrender_focus(id));
-                self.enter_page = true;
-            } else if nav::parked(ctx).is_some() {
-                nav::unpark(ctx);
-                self.enter_page = true;
             }
+            nav::unpark(ctx);
+            return true;
+        }
+        if *key == Key::N && !typing && modal.is_none() {
+            self.show_update();
             return true;
         }
         let (Some(dir), Some(id)) = (Dir::of(*key), at.or(nav::parked(ctx))) else { return false };
         let (at_start, at_end) = nav::caret_edges(ctx, id);
-        if typing && field_keeps_key(dir, nav::is_inner(ctx, id), nav::is_single_line(ctx, id), at_start, at_end) {
+        if typing && field_keeps_key(dir, nav::is_single_line(ctx, id), at_start, at_end) {
             return false;
-        }
-        if matches!(dir, Dir::Left | Dir::Right) && nav::took_sideways(ctx, id) {
-            nav::put_steps(ctx, if dir == Dir::Left { -1 } else { 1 });
-            return true;
         }
         let (Some((page, area)), Some((layer, from))) = (self.nav.area, nav::placed(ctx, id)) else { return true };
         let column = match layer == page {
             true => Rect::from_x_y_ranges(area.x_range(), Rangef::EVERYTHING),
             false => Rect::EVERYTHING,
         };
-        let candidates = nav::controls(ctx, Pass::Last, layer, column).into_iter().filter(|(c, _)| *c != id);
-        match nav::next(from, dir, candidates) {
+        let candidates = nav::controls(ctx, Pass::Last, layer, column).into_iter().filter(|c| c.id != id);
+        match nav::next(nav::Control::at(ctx, id, from), dir, candidates) {
             Some(to) => {
                 ctx.memory_mut(|m| m.request_focus(to));
                 nav::unpark(ctx);
@@ -126,32 +112,24 @@ impl Launcher {
         &mut self,
         ctx: &egui::Context,
         layer: egui::LayerId,
-        l: &Layout,
+        area: Rect,
         drawn: Page,
         view: (bool, bool, Option<String>),
     ) {
         if nav::keep(ctx, self.nav.focus_end) == nav::Kept::Gone && self.device != Device::Mouse {
             self.enter_page = true;
         }
-        let area = if drawn == Page::Play {
-            l.content
-        } else if self.browse_shown() {
-            l.browse_body
-        } else {
-            l.body_wide.union(l.details)
-        };
         self.nav.area = Some((layer, area));
         if focus_on_view_change(view.0, view.1, &view.2, &self.nav.browse) {
             self.enter_page = true;
         }
         self.nav.browse = Some(view);
         self.menu_keys(ctx);
-        let turned = std::mem::take(&mut self.browse.turned);
         if self.enter_page {
             if self.page == drawn {
                 self.enter_page = false;
                 let column = Rect::from_x_y_ranges(area.x_range(), Rangef::EVERYTHING);
-                if !turned && let Some(id) = nav::first(nav::controls(ctx, Pass::This, layer, column), area) {
+                if let Some(id) = nav::first(nav::controls(ctx, Pass::This, layer, column), area) {
                     ctx.memory_mut(|m| {
                         m.request_focus(id);
                         m.move_focus(egui::FocusDirection::None);
@@ -189,7 +167,10 @@ impl Launcher {
         if pressed(Key::Enter) {
             match self.cursor {
                 MenuItem::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                MenuItem::Page(Page::Play) => self.hero_clicked(ctx),
+                MenuItem::Page(Page::Play) => {
+                    let view = self.shown_view();
+                    self.play_intent(ctx, crate::ui::play_page::Intent::PlayButton, &view);
+                }
                 MenuItem::Page(page) => {
                     self.go(page);
                     self.enter_page = true;
@@ -213,9 +194,9 @@ impl Launcher {
         let mut reached: Vec<egui::Id> = nav::first(all.iter().copied(), area).into_iter().collect();
         let mut at = 0;
         while let Some(&id) = reached.get(at) {
-            if let Some(&(_, from)) = all.iter().find(|(c, _)| *c == id) {
+            if let Some(&from) = all.iter().find(|c| c.id == id) {
                 for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
-                    let others = all.iter().copied().filter(|(c, _)| *c != id);
+                    let others = all.iter().copied().filter(|c| c.id != id);
                     if let Some(to) = nav::next(from, dir, others)
                         && !reached.contains(&to)
                     {
@@ -226,16 +207,14 @@ impl Launcher {
             at += 1;
         }
         let section = match self.page {
-            Page::Play => String::new(),
-            Page::Online => format!(" {:?}", self.online_tab),
+            Page::Play | Page::Hosting => String::new(),
             Page::Content => format!(" {:?} {:?}", self.content_tab, self.mods_view),
             Page::Settings => format!(" {:?}", self.settings_tab),
-            Page::Extras => format!(" {:?}", self.extras_tab),
         };
         let focused = ctx.memory(|m| m.focused());
         let shown = |r: Rect| format!("{:.0},{:.0}..{:.0},{:.0}", r.left(), r.top(), r.right(), r.bottom());
-        let focus = match focused.and_then(|id| all.iter().find(|(c, _)| *c == id)) {
-            Some(&(_, r)) => shown(r),
+        let focus = match focused.and_then(|id| all.iter().find(|c| c.id == id)) {
+            Some(c) => shown(c.rect),
             None if focused.is_some() => "a control outside the page".to_owned(),
             None => match nav::parked(ctx).and_then(|id| nav::drawn(ctx, id)) {
                 Some(r) => format!("none, parked on the control off at {}", shown(r)),
@@ -248,74 +227,21 @@ impl Launcher {
             all.len(),
             reached.len()
         );
-        for (id, r) in &all {
-            if !reached.contains(id) {
-                out += &format!("nav: unreached {}\n", shown(*r));
-            }
-        }
-        out
-    }
-
-    pub fn prompts(&self, ctx: &egui::Context) -> Vec<Prompt> {
-        const SECTIONS: &[Glyph] = &[Glyph::PrevSection, Glyph::NextSection];
-        let focused = ctx.memory(|m| m.focused()).or(nav::parked(ctx));
-        let mut out: Vec<Prompt> = Vec::new();
-        if self.browse_shown() {
-            match focused {
-                None => {
-                    out.push((&[Glyph::Confirm], "OPEN"));
-                    out.push((&[Glyph::Move], "MOVE"));
-                    out.push((&[Glyph::Back], "BACK"));
-                }
-                Some(id) => {
-                    let sideways = nav::took_sideways(ctx, id);
-                    let next = sideways && !nav::is_switch(ctx, id);
-                    out.push((&[Glyph::Confirm], if next { "NEXT" } else { "SELECT" }));
-                    if sideways {
-                        out.push((&[Glyph::Change], "CHANGE"));
-                    }
-                    out.push((&[Glyph::Back], "BACK"));
-                }
-            }
-            out.push((SECTIONS, if self.browse.current_project().is_some() { "TABS" } else { "TYPE" }));
-            return out;
-        }
-        match focused {
-            None => {
-                let open = match self.cursor {
-                    MenuItem::Exit => "EXIT",
-                    MenuItem::Page(Page::Play) if self.data_ready => "PLAY",
-                    MenuItem::Page(Page::Play) => "SET UP",
-                    MenuItem::Page(_) => "OPEN",
-                };
-                out.push((&[Glyph::Confirm], open));
-                out.push((&[Glyph::Move], "MOVE"));
-                if self.page != Page::Play {
-                    out.push((&[Glyph::Back], "PLAY PAGE"));
-                }
-            }
-            Some(id) => {
-                let sideways = nav::took_sideways(ctx, id);
-                let next = sideways && !nav::is_switch(ctx, id);
-                out.push((&[Glyph::Confirm], if next { "NEXT" } else { "SELECT" }));
-                if sideways {
-                    out.push((&[Glyph::Change], "CHANGE"));
-                }
-                out.push((&[Glyph::Back], "BACK"));
-            }
-        }
-        if self.page != Page::Play {
-            out.push((SECTIONS, "SECTION"));
+        for c in &all {
+            let word = if reached.contains(&c.id) { "reached" } else { "unreached" };
+            let hidden = if c.shown { "" } else { " hidden" };
+            let row = if c.row == c.rect { String::new() } else { format!(" row {}", shown(c.row)) };
+            out += &format!("nav: {word} {}{hidden}{row}\n", shown(c.rect));
         }
         out
     }
 }
 
-fn field_keeps_key(dir: Dir, inner: bool, single_line: bool, at_start: bool, at_end: bool) -> bool {
+fn field_keeps_key(dir: Dir, single_line: bool, at_start: bool, at_end: bool) -> bool {
     match dir {
         Dir::Left => !single_line || !at_start,
         Dir::Right => !single_line || !at_end,
-        Dir::Up | Dir::Down => !inner && !single_line,
+        Dir::Up | Dir::Down => !single_line,
     }
 }
 
@@ -348,21 +274,17 @@ mod tests {
 
     #[test]
     fn a_field_keeps_the_keys_it_needs_and_leaves_the_arrows_it_does_not() {
-        assert!(field_keeps_key(Dir::Left, false, true, false, false));
-        assert!(field_keeps_key(Dir::Right, false, true, false, false));
-        assert!(!field_keeps_key(Dir::Left, false, true, true, false), "Left at the start leaves");
-        assert!(!field_keeps_key(Dir::Right, false, true, false, true), "Right at the end leaves");
-        assert!(field_keeps_key(Dir::Left, false, true, false, true), "Left at the end moves the caret");
-        assert!(field_keeps_key(Dir::Right, false, true, true, false), "Right at the start moves the caret");
+        assert!(field_keeps_key(Dir::Left, true, false, false));
+        assert!(field_keeps_key(Dir::Right, true, false, false));
+        assert!(!field_keeps_key(Dir::Left, true, true, false), "Left at the start leaves");
+        assert!(!field_keeps_key(Dir::Right, true, false, true), "Right at the end leaves");
+        assert!(field_keeps_key(Dir::Left, true, false, true), "Left at the end moves the caret");
+        assert!(field_keeps_key(Dir::Right, true, true, false), "Right at the start moves the caret");
         for dir in [Dir::Up, Dir::Down] {
-            assert!(!field_keeps_key(dir, false, true, false, false), "{dir:?}");
-        }
-        assert!(field_keeps_key(Dir::Left, true, false, true, true), "a row's field keeps its arrows");
-        for dir in [Dir::Up, Dir::Down] {
-            assert!(!field_keeps_key(dir, true, false, false, false), "{dir:?}");
+            assert!(!field_keeps_key(dir, true, false, false), "{dir:?}");
         }
         for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
-            assert!(field_keeps_key(dir, false, false, true, true), "{dir:?}");
+            assert!(field_keeps_key(dir, false, true, true), "{dir:?}");
         }
     }
 

@@ -66,7 +66,7 @@ pub(super) fn step(v: &mut BotVisual, k: usize, drawn: Option<JointRecord>, s: &
     if r.track.racing() != racing {
         let what = if racing { "stops" } else { "starts" };
         let points = r.trail.points().len();
-        info!("ribbons: racer {k}'s smooth trail {what} at ride step {} ({points} points)", s.ride_steps);
+        info!("ribbons: racer {k}'s trail {what} at ride step {} ({points} points)", s.ride_steps);
     }
     if s.steps > 0 || source.is_none() {
         r.point = source;

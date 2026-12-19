@@ -153,6 +153,7 @@ fn a_stopped_views_subscriptions_are_dropped() {
         dp: name.into(),
         provider: "p".into(),
         served: true,
+        worded: false,
     };
     let container = "_level0.app.nav.main.equipment";
     let own = "_level0.app.nav.main.equipment.mView";

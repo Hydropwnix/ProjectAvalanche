@@ -518,32 +518,25 @@ pub struct Qol {
     pub keep_camera: bool,
     pub globe_memory: bool,
     pub gear_by_perk: bool,
-    pub smooth_trails: bool,
 }
 
 impl Qol {
-    pub const MEMBERS: [&str; 6] =
-        ["camera_cycle_forward", "smooth_close_camera", "keep_camera", "globe_memory", "gear_by_perk", "smooth_trails"];
+    pub const MEMBERS: [&str; 5] =
+        ["camera_cycle_forward", "smooth_close_camera", "keep_camera", "globe_memory", "gear_by_perk"];
 
-    pub fn flags(&self) -> [bool; 6] {
-        [
-            self.camera_cycle_forward,
-            self.smooth_close_camera,
-            self.keep_camera,
-            self.globe_memory,
-            self.gear_by_perk,
-            self.smooth_trails,
-        ]
+    pub const RETIRED_MEMBERS: [&str; 1] = ["smooth_trails"];
+
+    pub fn flags(&self) -> [bool; 5] {
+        [self.camera_cycle_forward, self.smooth_close_camera, self.keep_camera, self.globe_memory, self.gear_by_perk]
     }
 
-    pub fn flags_mut(&mut self) -> [&mut bool; 6] {
+    pub fn flags_mut(&mut self) -> [&mut bool; 5] {
         [
             &mut self.camera_cycle_forward,
             &mut self.smooth_close_camera,
             &mut self.keep_camera,
             &mut self.globe_memory,
             &mut self.gear_by_perk,
-            &mut self.smooth_trails,
         ]
     }
 
@@ -556,9 +549,10 @@ impl Qol {
     }
 }
 
-// PORT(choice): the player picks the set, default the Xbox 360's (this disc's own platform); only the pictures switch,
-// the platform the movies and the scripts see stays XENON. The console's build fixed the set by its platform: the Xbox
-// 360's drew the Xbox pictures, the PlayStation 3's the PlayStation pictures.
+// PORT(choice): the player picks the set, default the Xbox 360's (this disc's own platform); the pictures switch, and
+// the port's own texts that name buttons in words take their PlayStation 3 wordings (round ps3words1: the strings'
+// `_PS3` keys); the platform the movies and the scripts see stays XENON. The console's build fixed the set by its
+// platform: the Xbox 360's drew the Xbox pictures, the PlayStation 3's the PlayStation pictures.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ButtonIcons {
     #[default]
@@ -605,6 +599,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), Qol::MEMBERS.len(), "distinct members");
+        assert!(Qol::RETIRED_MEMBERS.iter().all(|m| !Qol::MEMBERS.contains(m)), "a retired member is no switch");
         for k in 0..Qol::MEMBERS.len() {
             let mut q = Qol::default();
             *q.flags_mut()[k] = true;

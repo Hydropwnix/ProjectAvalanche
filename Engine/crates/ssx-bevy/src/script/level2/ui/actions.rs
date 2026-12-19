@@ -3,11 +3,13 @@ use std::time::Duration;
 
 use bevy::input::gamepad::Gamepad;
 use bevy::prelude::*;
+use ssx_assets::port_options::ButtonIcons;
 use ssx_script::host::book::SettingsBook;
 use ssx_script::host::book::actions::{Bound, PackageActions, Slot};
 use ssx_script::host::game::{ActionEvent, GameFrame, MAX_ACTION_EVENTS};
 use ssx_ui::game::GameUi;
 use ssx_ui::game::fe::ava::mods::controls::{Binding, Named};
+use ssx_ui::game::loc::Localization;
 
 use super::hotkeys::CAPTURE_FOR;
 use super::keys::{Input, Reading, reading};
@@ -89,13 +91,22 @@ fn by_input(
 
 pub(super) type Pages = Vec<(String, String, Vec<ssx_content::manifest::Action>)>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NamedFrom {
+    serial: u64,
+    menu_keys: BTreeMap<String, Input>,
+    classic: bool,
+    session: bool,
+    icons: ButtonIcons,
+}
+
 #[derive(Default)]
 pub(super) struct Actions {
     serial: Option<u64>,
     packages: Vec<PackageActions>,
     resolved: BTreeMap<String, Vec<Resolved>>,
     inputs: BTreeMap<&'static str, Vec<(String, String)>>,
-    named: Option<(u64, BTreeMap<String, Input>, bool, bool)>,
+    named: Option<NamedFrom>,
     capture: Option<((String, String), Duration, bool)>,
     heard: Heard,
     active: BTreeSet<&'static str>,
@@ -148,10 +159,16 @@ fn engages(input: Input) -> bool {
 }
 
 impl Actions {
-    pub(super) fn refresh(&mut self, book: &SettingsBook, menu_keys: &BTreeMap<String, Input>) -> bool {
+    pub(super) fn refresh(
+        &mut self,
+        book: &SettingsBook,
+        menu_keys: &BTreeMap<String, Input>,
+        loc: &mut Localization,
+    ) -> bool {
         let serial = book.actions_serial();
-        let keys_changed = self.named.as_ref().is_some_and(|n| n.1 != *menu_keys);
-        if self.serial == Some(serial) && !keys_changed {
+        let keys_changed = self.named.as_ref().is_some_and(|n| n.menu_keys != *menu_keys);
+        let icons_changed = self.named.as_ref().is_some_and(|n| n.icons != loc.button_icons());
+        if self.serial == Some(serial) && !keys_changed && !icons_changed {
             return false;
         }
         self.serial = Some(serial);
@@ -160,7 +177,7 @@ impl Actions {
         let resolved = resolve(&packages, menu_keys);
         for p in &packages {
             let Some(v) = resolved.get(&p.package) else { continue };
-            let named = |i: Option<Input>| i.and_then(|i| Some((i.id()?.to_string(), i.name()?.to_string())));
+            let mut named = |i: Option<Input>| i.and_then(|i| Some((i.id()?.to_string(), i.name(loc)?)));
             let bound = v.iter().map(|r| Bound { key: named(r.key), pad: named(r.pad) }).collect();
             if let Err(e) = book.set_bound(&p.package, bound) {
                 warn!("mods: [{}] its actions' bindings not told: {e}", p.package);
@@ -185,7 +202,13 @@ impl Actions {
         classic: bool,
         session: bool,
     ) -> Option<BTreeMap<&'static str, Vec<String>>> {
-        let at = (self.serial.unwrap_or_default(), menu_keys.clone(), classic, session);
+        let at = NamedFrom {
+            serial: self.serial.unwrap_or_default(),
+            menu_keys: menu_keys.clone(),
+            classic,
+            session,
+            icons: ui.loc.button_icons(),
+        };
         if self.named.as_ref() == Some(&at) {
             return None;
         }
@@ -199,7 +222,8 @@ impl Actions {
                 let pad = r.pad.map(|b| self.pad_named(ui, b, &me, menu_keys, classic, session));
                 let suggestion = r.held.as_ref().map(|(k, h)| {
                     let what = self.holder_text(ui, h);
-                    ui.loc.format("TXT_AVA_MODS_CONTROLS_SUGGESTED", &[k.name().unwrap_or("?"), &what])
+                    let name = k.name(&mut ui.loc).unwrap_or_else(|| "?".to_string());
+                    ui.loc.format("TXT_AVA_MODS_CONTROLS_SUGGESTED", &[&name, &what])
                 });
                 let pad_icon = r.pad.and_then(Input::glyph);
                 rows.insert(me, Binding { key, pad, pad_icon, suggestion });
@@ -268,7 +292,7 @@ impl Actions {
             also.push(ui.loc.text("TXT_AVA_MODS_CONTROLS_MENUS"));
         }
         also.extend(self.others(ui, key, me, menu_keys));
-        Named { name: key.name().unwrap_or("?").to_string(), clash: !also.is_empty(), also }
+        Named { name: key.name(&mut ui.loc).unwrap_or_else(|| "?".to_string()), clash: !also.is_empty(), also }
     }
 
     fn pad_named(
@@ -300,7 +324,7 @@ impl Actions {
         let others = self.others(ui, button, me, menu_keys);
         let clash = button.ride_role(classic).is_some() || (quick_chat && session) || !others.is_empty();
         also.extend(others);
-        Named { name: button.name().unwrap_or("?").to_string(), also, clash }
+        Named { name: button.name(&mut ui.loc).unwrap_or_else(|| "?".to_string()), also, clash }
     }
 
     pub(super) fn read(
@@ -332,8 +356,9 @@ impl Actions {
             }
             Reading::Take(i) => {
                 let (id, pad) = (i.id().unwrap_or_default(), matches!(i, Input::Pad(_)));
+                let name = i.name(&mut ui.loc).unwrap_or_else(|| id.to_string());
                 match book.set_slot(package, action, pad, Slot::Bound(id.to_string())) {
-                    Ok(()) => info!("mods: [{package}] its action {action} is bound to {}", i.name().unwrap_or(id)),
+                    Ok(()) => info!("mods: [{package}] its action {action} is bound to {name}"),
                     Err(e) => warn!("mods: [{package}] its action {action} is not bound: {e}"),
                 }
             }

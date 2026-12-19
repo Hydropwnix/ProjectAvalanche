@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
+use ssx_assets::port_options::ButtonIcons;
 use ssx_ui::game::GameUi;
 use ssx_ui::game::fe::ava::mods::hotkey::Assigned;
 
@@ -28,6 +29,7 @@ pub(super) struct Hotkeys {
     capture: Option<(String, Duration, bool)>,
     writer: Option<Sender<Write>>,
     also: BTreeMap<&'static str, Vec<String>>,
+    icons: ButtonIcons,
 }
 
 pub(super) struct Pressed<'a> {
@@ -77,6 +79,7 @@ impl Hotkeys {
             BTreeMap::new()
         });
         self.keys = kept(keys);
+        self.icons = ui.loc.button_icons();
         let shown = self.keys.iter().map(|(p, k)| (p.clone(), assigned(ui, *k, &self.also))).collect();
         ui.set_mod_hotkeys(shown);
         match colours {
@@ -138,10 +141,11 @@ impl Hotkeys {
     }
 
     pub(super) fn set_also(&mut self, ui: &mut GameUi, also: BTreeMap<&'static str, Vec<String>>) {
-        if also == self.also {
+        let icons = ui.loc.button_icons();
+        if also == self.also && icons == self.icons {
             return;
         }
-        self.also = also;
+        (self.also, self.icons) = (also, icons);
         if self.loaded {
             let shown = self.keys.iter().map(|(p, k)| (p.clone(), assigned(ui, *k, &self.also))).collect();
             ui.set_mod_hotkeys(shown);
@@ -183,7 +187,8 @@ impl Hotkeys {
 fn assigned(ui: &mut GameUi, key: Input, also: &BTreeMap<&'static str, Vec<String>>) -> Assigned {
     let mut clashes: Vec<String> = key.clashes().iter().map(|k| ui.loc.text(k)).collect();
     clashes.extend(key.id().and_then(|id| also.get(id)).into_iter().flatten().cloned());
-    Assigned { name: key.name().unwrap_or("?").to_string(), clash: (!clashes.is_empty()).then(|| clashes.join(", ")) }
+    let name = key.name(&mut ui.loc).unwrap_or_else(|| "?".to_string());
+    Assigned { name, clash: (!clashes.is_empty()).then(|| clashes.join(", ")) }
 }
 
 // PORT(choice): a pad's kind for a package's prompts is read from its USB vendor id: 0x045E Microsoft (`xbox`), 0x054C
@@ -219,7 +224,7 @@ mod tests {
         let keys = kept(file.unwrap());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(keys.get("car"), Some(&Input::Pad(GamepadButton::East)));
-        assert_eq!(keys.get("car").and_then(|k| k.name()), Some("Pad B"));
+        assert_eq!(keys.get("car").and_then(|k| k.row()).map(|r| r.1), Some("TXT_AVA_MODS_PAD_B"));
         assert_eq!(keys.get("bus"), Some(&Input::Key(KeyCode::Numpad7)));
         assert!(!keys.contains_key("van"));
     }

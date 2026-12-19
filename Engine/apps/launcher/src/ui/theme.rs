@@ -1,8 +1,6 @@
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle};
 
 pub const NIGHT: Color32 = Color32::from_rgb(0x02, 0x1A, 0x27);
-pub const PANEL: Color32 = Color32::from_rgba_unmultiplied_const(0x03, 0x24, 0x33, 0xCC);
-pub const PANEL_DEEP: Color32 = Color32::from_rgba_unmultiplied_const(0x02, 0x1C, 0x29, 0xE2);
 pub const TAB: [Color32; 2] = [Color32::from_rgb(0x05, 0x45, 0x52), Color32::from_rgb(0x08, 0x5E, 0x6E)];
 pub const CYAN: Color32 = Color32::from_rgb(0x5F, 0xE9, 0xFF);
 pub const CYAN_SOFT: Color32 = Color32::from_rgb(0x8F, 0xEE, 0xFB);
@@ -19,16 +17,10 @@ pub const W_HOVER: Color32 = Color32::from_rgb(0x0A, 0x40, 0x50);
 pub const W_ACTIVE: Color32 = Color32::from_rgb(0x0C, 0x58, 0x6A);
 
 pub mod size {
-    pub const HERO_TITLE: f32 = 30.0;
-    pub const TITLE: f32 = 24.0;
     pub const TILE_TITLE: f32 = 20.0;
-    pub const HERO_TEXT: f32 = 18.0;
-    pub const TEXT: f32 = 16.0;
     pub const WIDGET: f32 = 15.0;
-    pub const MENU_TEXT: f32 = 15.0;
     pub const SMALL: f32 = 14.0;
     pub const CAPS: f32 = 13.0;
-    pub const CHIP: f32 = 11.0;
 }
 
 pub const CAP_HEIGHT: f32 = 0.688;
@@ -76,6 +68,7 @@ pub fn install(ctx: &egui::Context) {
         list.extend(fallback.iter().cloned());
         fonts.families.insert(family.family(), list);
     }
+    super::style::add_fonts(&mut fonts, &fallback);
     ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -103,6 +96,11 @@ fn style(style: &mut egui::Style) {
     sp.slider_rail_height = 4.0;
     sp.combo_width = 220.0;
     sp.menu_margin = egui::Margin::same(4);
+    // PORT(choice): text coverage to alpha as coverage^0.9, fitted to the approved mockup's reference (Chrome's Skia on
+    // Linux): inside the text boxes of play-ready, mean difference 4.98 of 255 and ours 0.13 brighter; egui's dark
+    // default (2c − c², 6.63 and 3.71 brighter: heavier text), linear (5.14, 0.57 darker) and 0.8 (5.09, 0.91
+    // brighter) are further off. The console had no launcher.
+    style.visuals.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::Gamma(0.9);
     sp.scroll = egui::style::ScrollStyle {
         bar_width: 6.0,
         bar_inner_margin: 12.0,

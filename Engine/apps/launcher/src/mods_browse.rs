@@ -188,9 +188,6 @@ pub struct Browse {
     entries: Vec<Entry>,
     pub list: ListState,
     pub project: Option<ProjectState>,
-    pub focus_kind: Option<Option<ProjectType>>,
-    pub focus_section: Option<ProjectTab>,
-    pub turned: bool,
     pub sort_menu: bool,
     pub sort_menu_opened: bool,
     pub sort_id: Option<egui::Id>,
@@ -222,8 +219,6 @@ impl Browse {
         self.error = None;
         self.loading = Some(mods_index::start_load(ctx));
         self.message = None;
-        self.focus_kind = None;
-        self.focus_section = None;
     }
 
     pub fn busy(&self) -> bool {
@@ -235,7 +230,11 @@ impl Browse {
     }
 
     pub fn working(&self) -> bool {
-        self.busy() || self.queue.busy() || self.queue.waiting() > 0
+        self.busy() || self.pictures_waiting()
+    }
+
+    pub fn pictures_waiting(&self) -> bool {
+        self.queue.busy() || self.queue.waiting() > 0
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
@@ -389,8 +388,6 @@ impl Browse {
             }
         };
         self.project = Some(state);
-        self.focus_kind = None;
-        self.focus_section = None;
     }
 
     pub fn close_project(&mut self) -> bool {

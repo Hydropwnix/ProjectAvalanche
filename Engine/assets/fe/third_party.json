@@ -4793,12 +4793,38 @@
    ]
   },
   {
+   "name": "DejaVu Sans",
+   "version": "2.37",
+   "license": "Bitstream-Vera",
+   "authors": [
+    "Copyright (c) 2003 by Bitstream, Inc.",
+    "Copyright (c) 2006 by Tavmjong Bah (Arev glyphs)",
+    "DejaVu changes are in the public domain"
+   ]
+  },
+  {
    "name": "FidelityFX Super Resolution 1",
    "version": "1.0 (a21ffb8f)",
    "license": "MIT",
    "authors": [
     "Copyright (c) 2021 Advanced Micro Devices, Inc.",
     "Copyright (c) 2014 Michal Drobot (ffx_a.h's float approximations)"
+   ]
+  },
+  {
+   "name": "Geist",
+   "version": "1.800",
+   "license": "OFL-1.1",
+   "authors": [
+    "Copyright 2024 The Geist Project Authors"
+   ]
+  },
+  {
+   "name": "Geist Mono",
+   "version": "1.701",
+   "license": "OFL-1.1",
+   "authors": [
+    "Copyright 2024 The Geist Project Authors"
    ]
   },
   {
@@ -4839,6 +4865,14 @@
    "license": "OFL-1.1",
    "authors": [
     "Copyright 2024 The Noto Project Authors (https://github.com/notofonts/hebrew)"
+   ]
+  },
+  {
+   "name": "Noto Sans Mono",
+   "version": "2.014",
+   "license": "OFL-1.1",
+   "authors": [
+    "Copyright 2022 The Noto Project Authors"
    ]
   },
   {

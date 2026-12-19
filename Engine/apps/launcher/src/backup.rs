@@ -9,12 +9,11 @@ use crate::ui::widgets::{self, Kind};
 
 pub const OPTION: &str = "--restore-backup";
 
-pub const HINT: &str = "A backup from before it, if there is one, can be put back under Online, Profile & links.";
+pub const HINT: &str = "A backup from before it, if there is one, can be put back under Settings, Profiles.";
 
 #[derive(Default)]
 pub struct Page {
     pub list: Option<Vec<Backup>>,
-    pub selected: Option<String>,
     pub confirm: Option<Backup>,
     pub error: Option<String>,
 }

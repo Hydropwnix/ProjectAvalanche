@@ -683,6 +683,8 @@ dependencies = [
  "eframe",
  "flate2",
  "gilrs",
+ "icu_properties",
+ "icu_segmenter",
  "image",
  "png",
  "pulldown-cmark",
@@ -701,6 +703,7 @@ dependencies = [
  "ssx-formats",
  "ssx-install",
  "ssx-modindex",
+ "ssx-net-lan",
  "ssx-update",
  "ssx-winres",
  "tar",
@@ -708,8 +711,10 @@ dependencies = [
  "trash",
  "ureq",
  "url",
+ "vello_cpu",
  "wgpu",
  "windows-sys 0.61.2",
+ "winit",
 ]
 
 [[package]]

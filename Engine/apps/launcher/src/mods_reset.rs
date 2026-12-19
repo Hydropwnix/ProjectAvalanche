@@ -81,27 +81,33 @@ pub fn body(ui: &mut Ui, a: &mut ResetAsk) -> Vec<Id> {
         let r = widgets::check(ui, Id::new(("mods-reset-group", i)), g.title(), on, plans.is_some());
         own.push(r.id);
         let counts = plans.map_or(String::new(), |p| format!(" — now {}", p[i].counts(g)));
-        widgets::note(ui, &format!("{what}{counts}"));
+        crate::ui::dialog::line(ui, &format!("{what}{counts}"), false);
     }
     match &a.preview {
-        Err(why) => widgets::note(ui, &format!("Cannot be reset: {why}")),
-        Ok(_) if a.playing => widgets::note(ui, "The game is playing this profile: close the game first."),
-        Ok([p, u]) if p.is_empty() && u.is_empty() => widgets::note(ui, "The profile keeps nothing of this mod."),
+        Err(why) => crate::ui::dialog::line(ui, &format!("Cannot be reset: {why}"), true),
+        Ok(_) if a.playing => {
+            crate::ui::dialog::line(ui, "The game is playing this profile: close the game first.", true)
+        }
+        Ok([p, u]) if p.is_empty() && u.is_empty() => {
+            crate::ui::dialog::line(ui, "The profile keeps nothing of this mod.", false)
+        }
         Ok(_) => {}
     }
-    let rules = egui::CollapsingHeader::new("The rule per entry type").id_salt("mods-reset-rules").show(ui, |ui| {
+    let (rules, open) = crate::ui::dialog::disclosure(ui, Id::new("mods-reset-rules"), "The rule per entry type");
+    own.push(rules.id);
+    if open {
         for (what, rule) in reset::RULES {
-            widgets::note(ui, &format!("{what}: {rule}"));
+            crate::ui::dialog::line(ui, &format!("{what}: {rule}"), false);
         }
-        widgets::note(
+        crate::ui::dialog::line(
             ui,
             "Another mod's entries stay, also where they hold this mod's item; so do its own ghosts of added events \
              (none matches a best after the reset).",
+            false,
         );
-    });
-    own.push(rules.header_response.id);
-    if rules.header_response.clicked() || (!rules.fully_closed() && !rules.fully_open()) {
-        rules.header_response.scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+    }
+    if rules.clicked() {
+        rules.scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
     }
     own
 }

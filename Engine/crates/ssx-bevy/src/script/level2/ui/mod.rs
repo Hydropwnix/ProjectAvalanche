@@ -309,7 +309,7 @@ pub(in crate::script) fn run(
     let pressed =
         hotkeys::Pressed { keys: &i.keys, pads: i.pads.iter().map(|(_, p)| p).collect(), now: i.time.elapsed() };
     m.hotkeys.frame(ui, &pressed);
-    if m.actions.refresh(settings.book(), m.hotkeys.keys()) {
+    if m.actions.refresh(settings.book(), m.hotkeys.keys(), &mut ui.loc) {
         m.dirty = true;
     }
     let pad_last = m.frame.pad.input == PAD_INPUTS[1];

@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use glam::{Vec3, Vec4};
 use ssx_formats::vmx;
 
-use super::{SAMPLE_STEP_S, SHIFT_SEARCH, SIDES, TubeVertex, directions, ring, same_bits, segment_indices};
+use super::{SAMPLE_STEP_S, SIDES, TubeVertex, directions, ring, same_bits, segment_indices};
 
 pub const TRAIL_S: f32 = 12.7;
 pub const TRAIL_POINTS: usize = 512;
@@ -20,11 +20,12 @@ pub struct TrailPoint {
     pub time: f32,
 }
 
-// PORT(choice): with the switch `smooth_trails` on, the trail keeps the console's length (its 127 samples 0.1 s
-// apart) but takes its points from the replay's curve 60 times a second, and drops those on a straight stretch: a
-// point stays where the path turns by more than 2°, and at least every 0.1 s. The console sampled the rider's path
-// every 0.1 s and joined the samples by straight tube segments, which bend by 18° at the 95th percentile and 33° at the
-// 99th (the 727 disc replays' trajectory paths sampled every 0.1 s, segments over 0.5 m).
+// PORT(choice): the trail keeps the console's length (its 127 samples 0.1 s apart) but takes its points from the
+// replay's curve 60 times a second, and drops those on a straight stretch: a point stays where the path turns by more
+// than 2°, and at least every 0.1 s. The console sampled the rider's path every 0.1 s (a Catmull-Rom through the last
+// four of the racer's points, 0x829ACA28) and drew the render record's 128 samples joined by straight tube segments,
+// which bend by 18° at the 95th percentile and 33° at the 99th (the 727 disc replays' trajectory paths sampled every
+// 0.1 s, segments over 0.5 m).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Trail {
     points: VecDeque<TrailPoint>,
@@ -185,7 +186,8 @@ impl TrailRecord {
     pub fn interpolated(a: &Self, b: &Self, t: f32) -> Self {
         let from = if t < 0.5 { a } else { b };
         let time = if b.time > a.time { a.time + (b.time - a.time) * t } else { b.time };
-        Self { visible: from.visible, time, colour: a.colour.lerp(b.colour, t) }
+        let lane = |k: usize| vmx::madd(vmx::sub(b.colour[k], a.colour[k]), t, a.colour[k]);
+        Self { visible: from.visible, time, colour: Vec4::new(lane(0), lane(1), lane(2), lane(3)) }
     }
 }
 
@@ -212,9 +214,14 @@ struct TrailDirections {
     directions: Option<[Vec3; SIDES]>,
 }
 
-// PORT(choice): with the switch `smooth_trails` on, a point whose two neighbours lie at one place (a rider standing
-// still) or straight above each other (a fall straight down) takes the directions of the point before it instead of
-// none: the console's tube divides by the zero length there (`vrsqrtefp` of 0) and its vertices are not numbers.
+const SHIFT_SEARCH: usize = 8;
+
+// PORT(choice): a point whose two neighbours lie at one place (a rider standing still) or straight above each other
+// (a fall straight down) takes the directions of the point before it instead of none: the console's tube divides by
+// the zero length there (`vrsqrtefp` of 0) and its vertices are not numbers. And a point's six directions (two thirds
+// of the tube's vector operations) are taken from the last frame where the point and both neighbours are bit-for-bit
+// the same, computed again elsewhere; the radius and the positions (the camera's) every frame, so the vertices are the
+// full computation's bits (tested over a moving trail). The console computed every point each frame (0x82FC8810).
 #[derive(Clone, Debug)]
 pub struct TrailTube {
     hexagon: [Vec3; SIDES],

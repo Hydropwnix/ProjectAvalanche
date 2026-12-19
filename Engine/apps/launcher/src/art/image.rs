@@ -2,7 +2,6 @@ use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use eframe::egui::ColorImage;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
@@ -122,9 +121,5 @@ impl Picture {
         let mut writer = encoder.write_header()?;
         writer.write_image_data(&self.rgba)?;
         Ok(writer.finish()?)
-    }
-
-    pub fn to_egui(&self) -> ColorImage {
-        ColorImage::from_rgba_unmultiplied([self.width, self.height], &self.rgba)
     }
 }

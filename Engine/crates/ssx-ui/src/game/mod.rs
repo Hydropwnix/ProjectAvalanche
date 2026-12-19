@@ -315,6 +315,7 @@ impl GameUi {
             }
             let asked = explicit.contains(&dp);
             let objects = HUD_DATA.iter().chain(hud::results::RESULTS_DATA).chain(fe::data::FE_DATA);
+            let reads = self.loc.worded_reads();
             let value = if let Some(obj) = objects.clone().find(|o| o.name == dp) {
                 if served && !obj.dirty(&self.values) && !asked {
                     continue;
@@ -346,6 +347,7 @@ impl GameUi {
             let ok = invoke_path(cx, &format!("{path}.Publish"), &[Value::str(&name), value]).is_some();
             self.stats.published.push(format!("{name} → {path}{}", if ok { "" } else { " (no Publish)" }));
             self.store.subscribers[i].served = true;
+            self.store.subscribers[i].worded = self.loc.worded_reads() != reads;
             self.stats.publishes += 1;
         }
         if heard {
@@ -400,6 +402,7 @@ pub fn apply_package_strings(files: &dyn FileSource, loc: &mut Localization) -> 
 impl GameUi {
     pub fn reload_strings(&mut self, files: &dyn FileSource) -> Result<usize> {
         let mut loc = Localization::load(files, self.loc.language)?;
+        loc.set_button_icons(self.loc.button_icons());
         for (key, text) in port::builtin_strings()? {
             loc.add_port_string(&key, &text)?;
         }

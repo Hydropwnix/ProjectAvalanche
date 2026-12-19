@@ -14,9 +14,6 @@ use ssx_assets::content::characters::budget::RiderLooks;
 use ssx_assets::content::characters::dress::LookChoice;
 use ssx_assets::ghosts::{GhostAnimation, GhostRig, load_bot_model};
 use ssx_content::{ContentId, Kind};
-use ssx_physics::session::bots::ribbon::{
-    RECORD_POINTS, Ribbon, RibbonRecord, RibbonTrack, ribbon_visible, tint_colour,
-};
 use ssx_physics::session::bots::{
     Bot, BotRace, FADE_STEP_S, RACER_ALPHA_DRAWN_ABOVE, RACER_POOL, RACER_SPHERE_RADIUS, RacerAlphaInputs, RacersView,
     racer_alpha,
@@ -27,7 +24,7 @@ use crate::render::lighting::game::GameLightAssets;
 use crate::render::objects::foreground::ForegroundMaterial;
 use crate::render::objects::material::ObjectMaterial;
 use crate::render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
-use crate::render::ribbons::{RibbonDraw, Ribbons};
+use crate::render::ribbons::Ribbons;
 use crate::render::warm_up;
 use crate::rider::anim::{JointRecord, world_records};
 use crate::rider::ghosts::{GhostFrame, GhostMaterial, Hologram};
@@ -102,7 +99,6 @@ pub(super) struct BotVisual {
     fade: HoloFade,
     holo: Vec4,
     alpha: f32,
-    ribbon: RacerRibbon,
     trail: trail::RacerTrail,
 }
 
@@ -245,14 +241,6 @@ fn fade_step(
     }
 }
 
-#[derive(Clone, Debug, Default)]
-struct RacerRibbon {
-    ribbon: Ribbon,
-    track: RibbonTrack,
-    point: Option<Vec3>,
-    records: [RibbonRecord; 2],
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct RibbonClock {
     run: Option<u32>,
@@ -261,31 +249,17 @@ struct RibbonClock {
     flags: [bool; 3],
 }
 
-fn trajectory_point(b: &Bot, running: bool, in_nis: bool, drawn: Option<JointRecord>) -> Option<Vec3> {
-    if in_nis || !running {
-        return drawn.map(|r| r.p);
-    }
-    Some(match (b.kept, b.ended) {
-        (Some(pin), _) => pin.position,
-        (None, Some(ended)) => Vec3::from_array(b.replay.pose(ended).trajectory_position),
-        (None, None) => Vec3::from_array(b.replay.pose(b.clock.seconds).trajectory_position),
-    })
-}
-
 fn ribbon_step(
     ride: Option<Res<crate::ride::Ride>>,
     paused: Option<Res<crate::ride::PausedFrames>>,
     bots: Option<ResMut<Bots>>,
-    level_ribbons: Option<Res<Ribbons>>,
 ) {
     let (Some(ride), Some(mut bots)) = (ride, bots) else { return };
-    let smooth = level_ribbons.is_some_and(|r| r.smooth());
     let Some(race) = ride.session.bots.as_ref() else { return };
     let paused = paused.map_or(0, |p| p.0);
     let Bots { list, trajectories, ribbons, .. } = &mut *bots;
     if ribbons.run != Some(ride.run()) {
         for v in list.iter_mut().flatten() {
-            v.ribbon = RacerRibbon::default();
             v.trail = trail::RacerTrail::default();
         }
         *ribbons = RibbonClock { run: Some(ride.run()), steps: 0, paused, flags: [false; 3] };
@@ -313,42 +287,7 @@ fn ribbon_step(
     // `Racer_SetTint` 0x824FD6A0 hands r25 on as the ribbon's visibility) and has no live racers of the port's kind.
     for (k, v) in list.iter_mut().enumerate() {
         let Some(v) = v.as_mut() else { continue };
-        if smooth {
-            trail::step(v, k, trajectories.get(k).copied().flatten(), &laying);
-            continue;
-        }
-        let r = &mut v.ribbon;
-        let racing = r.track.racing();
-        for _ in 0..steps {
-            if let Some(p) = r.point {
-                r.track.update(ribbons.flags, ssx_physics::session::LOOP_STEP_S, p, &mut r.ribbon);
-            }
-        }
-        if r.track.racing() != racing {
-            let what = if racing { "stops" } else { "starts" };
-            info!(
-                "ribbons: racer {k}'s track {what} at ride step {} ({} samples)",
-                ride.steps,
-                r.ribbon.samples().count()
-            );
-        }
-        let held = race.request_racer(k).filter(|(_, b)| b.entry.is_some());
-        let drawn = trajectories.get(k).copied().flatten();
-        r.point = held.and_then(|(i, b)| trajectory_point(b, race.running, i == 0 && ghost, drawn));
-        let record = match held {
-            Some((i, b)) => {
-                let alpha = v.racer_alpha(b, race, inputs, i == 0 && ghost);
-                let r = &v.ribbon;
-                RibbonRecord {
-                    visible: ribbon_visible(true, alpha),
-                    points: r.ribbon.points(RECORD_POINTS),
-                    colour: tint_colour(v.tint, alpha),
-                }
-            }
-            None => RibbonRecord::default(),
-        };
-        let r = &mut v.ribbon;
-        r.records = [std::mem::take(&mut r.records[1]), record];
+        trail::step(v, k, trajectories.get(k).copied().flatten(), &laying);
     }
     ribbons.flags = ride.session.objectives.as_ref().map_or([false; 3], |o| o.runner.events.flags);
 }
@@ -357,35 +296,20 @@ fn ribbon_draws(
     ride: Option<Res<crate::ride::Ride>>,
     bots: Option<Res<Bots>>,
     draws: Option<ResMut<crate::render::ribbons::RibbonDraws>>,
-    level_ribbons: Option<Res<Ribbons>>,
 ) {
     let (Some(ride), Some(bots), Some(mut draws)) = (ride, bots, draws) else { return };
     let lag = (ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time).max(0.0);
     let t = 1.0 - (lag * ssx_physics::SIM_HZ).clamp(0.0, 1.0);
-    if level_ribbons.is_some_and(|r| r.smooth()) {
-        draws.racers.resize_with(bots.list.len(), || None);
-        for (k, (slot, v)) in draws.racers.iter_mut().zip(&bots.list).enumerate() {
-            let Some(v) = v.as_ref() else {
-                *slot = None;
-                continue;
-            };
-            let mut d = match slot.take() {
-                Some(RibbonDraw::Smooth(d)) => d,
-                _ => Default::default(),
-            };
-            trail::draw(v, t, bots.trajectories.get(k).copied().flatten(), &mut d);
-            *slot = Some(RibbonDraw::Smooth(d));
-        }
-        return;
+    draws.racers.resize_with(bots.list.len(), || None);
+    for (k, (slot, v)) in draws.racers.iter_mut().zip(&bots.list).enumerate() {
+        let Some(v) = v.as_ref() else {
+            *slot = None;
+            continue;
+        };
+        let mut d = slot.take().unwrap_or_default();
+        trail::draw(v, t, bots.trajectories.get(k).copied().flatten(), &mut d);
+        *slot = Some(d);
     }
-    draws.racers = bots
-        .list
-        .iter()
-        .map(|v| {
-            let r = &v.as_ref()?.ribbon;
-            Some(RibbonDraw::Console(RibbonRecord::interpolated(&r.records[0], &r.records[1], t)))
-        })
-        .collect();
 }
 
 #[derive(Resource)]
@@ -1095,7 +1019,6 @@ impl RacerSpawner<'_, '_> {
             fade: HoloFade::default(),
             holo: Vec4::ZERO,
             alpha: 0.0,
-            ribbon: RacerRibbon::default(),
             trail: trail::RacerTrail::default(),
         }
     }

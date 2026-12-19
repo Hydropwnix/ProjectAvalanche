@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use ssx_assets::port_options::{
-    AnisotropicFiltering, AntiAliasing, BootMovie, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay,
-    RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
+    AnisotropicFiltering, AntiAliasing, BootMovie, ButtonIcons, DiscordPresence, Fps, FrameLimit, MenuFocus,
+    PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
 };
 use ssx_assets::settings_file::{self, UpdateError};
 use ssx_files::newer::Syntax;
@@ -101,12 +101,17 @@ pub struct Settings {
     pub boot_movie: BootMovie,
     #[serde(deserialize_with = "menu_focus_in", serialize_with = "menu_focus_out")]
     pub menu_focus: MenuFocus,
+    #[serde(
+        deserialize_with = "button_icons_in",
+        serialize_with = "button_icons_out",
+        skip_serializing_if = "button_icons_are_default"
+    )]
+    pub button_icons: ButtonIcons,
     pub camera_cycle_forward: bool,
     pub smooth_close_camera: bool,
     pub keep_camera: bool,
     pub globe_memory: bool,
     pub gear_by_perk: bool,
-    pub smooth_trails: bool,
     #[serde(deserialize_with = "discord_presence_in", serialize_with = "discord_presence_out")]
     pub discord_presence: DiscordPresence,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,6 +130,13 @@ pub struct Settings {
     pub display: ssx_assets::display::DisplaySettings,
     #[serde(skip)]
     pub display_notes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launcher_window: Option<LauncherWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launcher_build: Option<LauncherBuild>,
+    pub check_at_start: bool,
+    pub news: bool,
+    pub reduce_motion: bool,
     #[serde(skip)]
     pub notes: Vec<String>,
 }
@@ -259,6 +271,19 @@ fn menu_focus_out<S: serde::Serializer>(m: &MenuFocus, out: S) -> Result<S::Ok, 
     out.serialize_str(m.name())
 }
 
+fn button_icons_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ButtonIcons, D::Error> {
+    let name = String::deserialize(d)?;
+    ButtonIcons::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a button icons choice"))
+}
+
+fn button_icons_out<S: serde::Serializer>(b: &ButtonIcons, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(b.name())
+}
+
+fn button_icons_are_default(b: &ButtonIcons) -> bool {
+    *b == ButtonIcons::default()
+}
+
 fn discord_presence_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DiscordPresence, D::Error> {
     let name = String::deserialize(d)?;
     DiscordPresence::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a Discord presence choice"))
@@ -318,12 +343,12 @@ impl Default for Settings {
             range_movies: RangeMovies::EveryTime,
             boot_movie: BootMovie::EveryStart,
             menu_focus: MenuFocus::FirstItem,
+            button_icons: ButtonIcons::Xbox360,
             camera_cycle_forward: false,
             smooth_close_camera: false,
             keep_camera: false,
             globe_memory: false,
             gear_by_perk: false,
-            smooth_trails: false,
             // PORT(choice): Discord Rich Presence is on by default in the launcher (the user's decision, 2026-11-15:
             // on, and the player can turn it off); the game without the launcher's flag shows none. The console had
             // no Discord.
@@ -336,8 +361,58 @@ impl Default for Settings {
             host: crate::host::HostSettings::default(),
             display: Default::default(),
             display_notes: Vec::new(),
+            launcher_window: None,
+            launcher_build: None,
+            // PORT(choice): the update check at the start and the news on, the motion as the approved mockup has it
+            // (its Settings, Updates and Launcher: "Check at start" on, "News on the Play page" on, "Reduce motion"
+            // off). The console had no launcher.
+            check_at_start: true,
+            news: true,
+            reduce_motion: false,
             notes: Vec::new(),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LauncherBuild {
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<u16>,
+}
+
+impl LauncherBuild {
+    pub fn this() -> Self {
+        Self { version: ssx_core::build::VERSION.to_owned(), build: ssx_core::build::this().number() }
+    }
+
+    pub fn later_than(&self, before: &Self) -> Option<bool> {
+        let (a, b) = (semver::Version::parse(&self.version).ok()?, semver::Version::parse(&before.version).ok()?);
+        Some((a, self.build) > (b, before.build))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LauncherWindow {
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[i32; 2]>,
+}
+
+// PORT(choice): the launcher's window at least 960 × 600 points (the approved mockup's `.small` window) and at most
+// 16384 a side (wgpu's largest texture side on the GPUs the launcher runs on): a size out of that range in the file
+// is not used. The console had no launcher.
+pub const WINDOW_MIN: [f32; 2] = [960.0, 600.0];
+pub const WINDOW_MAX: f32 = 16384.0;
+
+impl LauncherWindow {
+    pub fn size(&self) -> Option<[f32; 2]> {
+        let fits = |v: f32, min: f32| v.is_finite() && (min..=WINDOW_MAX).contains(&v);
+        (fits(self.width, WINDOW_MIN[0]) && fits(self.height, WINDOW_MIN[1])).then_some([self.width, self.height])
     }
 }
 
@@ -421,6 +496,9 @@ impl Settings {
             settings_file::merge_changes(m, &base, &ours, MERGE_LEVELS);
             m.remove("masters");
             m.remove("objects");
+            for member in ssx_assets::port_options::Qol::RETIRED_MEMBERS {
+                m.remove(member);
+            }
             Ok(())
         })?;
         Ok(Self::from_object(&written))
@@ -491,6 +569,20 @@ mod tests {
         assert!(back.contains(r#""player_name":"Elise""#), "{back}");
         let none = serde_json::to_string(&Settings::default()).unwrap();
         assert!(!none.contains("player_name"), "no member written when the game set none");
+    }
+
+    #[test]
+    fn the_windows_place_is_two_whole_numbers_or_none() {
+        let read = |text: &str| serde_json::from_str::<LauncherWindow>(text).ok();
+        let no_place = read(r#"{"width": 1280, "height": 800, "maximized": false}"#).unwrap();
+        assert_eq!(no_place.at, None);
+        assert!(!serde_json::to_string(&no_place).unwrap().contains("\"at\""), "no place written when none was told");
+        let placed = read(r#"{"width": 1280, "height": 800, "maximized": true, "at": [-1920, 40]}"#).unwrap();
+        assert_eq!(placed.at, Some([-1920, 40]));
+        for bad in [r#"[1, 2, 3]"#, r#"[1.5, 2]"#, r#"[4294967296, 0]"#, r#""10,20""#, r#"[1]"#] {
+            let text = format!(r#"{{"width": 1280, "height": 800, "maximized": false, "at": {bad}}}"#);
+            assert_eq!(read(&text), None, "{bad}");
+        }
     }
 
     #[test]
@@ -728,7 +820,6 @@ mod tests {
             keep_camera: s.keep_camera,
             globe_memory: s.globe_memory,
             gear_by_perk: s.gear_by_perk,
-            smooth_trails: s.smooth_trails,
         }
     }
 
@@ -764,6 +855,43 @@ mod tests {
             assert_eq!((s.menu_focus, s.vsync), (MenuFocus::FirstItem, false), "{bad}: the rest read");
             assert!(s.notes.len() == 1 && s.notes[0].contains("menu_focus"), "{bad}: {:?}", s.notes);
         }
+    }
+
+    #[test]
+    fn the_button_icons_are_kept_as_the_game_keeps_them() {
+        let s: Settings = serde_json::from_str(r#"{"button_icons": "PlayStation3"}"#).unwrap();
+        assert_eq!(s.button_icons, ButtonIcons::PlayStation3);
+        let back = s.object().unwrap();
+        assert_eq!(back.get(ButtonIcons::MEMBER), Some(&Json::String("PlayStation3".into())));
+        assert_eq!(Settings::default().button_icons, ButtonIcons::Xbox360, "the disc's own set by default");
+        assert!(!Settings::default().object().unwrap().contains_key(ButtonIcons::MEMBER), "left out at the default");
+        let xbox: Settings = serde_json::from_str(r#"{"button_icons": "Xbox360"}"#).unwrap();
+        assert!(xbox.button_icons == ButtonIcons::Xbox360 && !xbox.object().unwrap().contains_key(ButtonIcons::MEMBER));
+        for bad in [r#""PS3""#, r#""playstation3""#, r#""PlayStation 3""#, "1", "null", "true", r#"["PlayStation3"]"#] {
+            let m: Map<String, Json> = serde_json::from_str(&format!(r#"{{"button_icons": {bad}, "vsync": false}}"#))
+                .unwrap_or_else(|e| panic!("{bad}: {e}"));
+            let s = Settings::from_object(&m);
+            assert_eq!((s.button_icons, s.vsync), (ButtonIcons::Xbox360, false), "{bad}: the rest read");
+            assert!(s.notes.len() == 1 && s.notes[0].contains("button_icons"), "{bad}: {:?}", s.notes);
+        }
+
+        let path = temp("button-icons");
+        std::fs::write(&path, r#"{"future": {"a": 1}, "player_name": "Elise", "button_icons": "PS3"}"#).unwrap();
+        let saved = Settings::load_from(&path);
+        assert!(saved.button_icons == ButtonIcons::Xbox360 && saved.notes.len() == 1, "{:?}", saved.notes);
+        let written = Settings { sfx: false, ..saved.clone() }.save_to(&path, &saved).unwrap();
+        assert_eq!(file(&path)["button_icons"], "PS3", "a value it cannot read stays until a set is picked");
+        let ps3 = Settings { button_icons: ButtonIcons::PlayStation3, ..written.clone() };
+        let written = ps3.save_to(&path, &written).unwrap();
+        let v = file(&path);
+        assert!(v["button_icons"] == "PlayStation3" && v["future"]["a"] == 1 && v["player_name"] == "Elise", "{v}");
+        assert!(written.button_icons == ButtonIcons::PlayStation3 && written.notes.is_empty());
+        let xbox = Settings { button_icons: ButtonIcons::Xbox360, ..written.clone() };
+        let written = xbox.save_to(&path, &written).unwrap();
+        let v = file(&path);
+        assert!(v.get("button_icons").is_none() && v["future"]["a"] == 1 && v["player_name"] == "Elise", "{v}");
+        assert_eq!(written.button_icons, ButtonIcons::Xbox360);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -833,6 +961,31 @@ mod tests {
         let v = file(&path);
         assert!(v.get("objects").is_none() && v["future"] == 1 && v["player_name"] == "Elise", "{v}");
         assert!(!written.old_objects && !written.sfx);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_old_smooth_trails_switch_reads_without_a_note_and_is_dropped_at_the_save() {
+        let retired = ssx_assets::port_options::Qol::RETIRED_MEMBERS;
+        for old in ["true", "false", r#""on""#, "null", "[1]", r#"{"on": true}"#] {
+            let text = format!(r#"{{"vsync": false, "wireframe": true, "smooth_trails": {old}}}"#);
+            let m: Map<String, Json> = serde_json::from_str(&text).unwrap();
+            let s = Settings::from_object(&m);
+            assert!(s.notes.is_empty() && !s.vsync && s.wireframe, "{old}: {:?}", s.notes);
+            let back = s.object().unwrap();
+            assert!(retired.iter().all(|r| !back.contains_key(*r)), "{old}: {back:?}");
+        }
+        assert!(retired.iter().all(|r| !Settings::default().object().unwrap().contains_key(*r)));
+
+        let path = temp("smooth-trails");
+        std::fs::write(&path, r#"{"smooth_trails": true, "future": 1, "player_name": "Elise"}"#).unwrap();
+        let saved = Settings::load_from(&path);
+        assert!(saved.notes.is_empty(), "{:?}", saved.notes);
+        let settings = Settings { sfx: false, ..saved.clone() };
+        let written = settings.save_to(&path, &saved).unwrap();
+        let v = file(&path);
+        assert!(v.get("smooth_trails").is_none() && v["future"] == 1 && v["player_name"] == "Elise", "{v}");
+        assert!(written.notes.is_empty() && !written.sfx);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -960,12 +1113,12 @@ mod tests {
             range_movies: RangeMovies::FirstTimeOnly,
             boot_movie: BootMovie::Skip,
             menu_focus: MenuFocus::LastItem,
+            button_icons: ButtonIcons::PlayStation3,
             camera_cycle_forward: true,
             smooth_close_camera: true,
             keep_camera: true,
             globe_memory: true,
             gear_by_perk: true,
-            smooth_trails: true,
             discord_presence: DiscordPresence::Off,
             player_name: Some("Elise".into()),
             language: Some("ger_de".into()),
@@ -975,6 +1128,16 @@ mod tests {
             resources: Some(serde_json::json!({"download_limit_mb": 64})),
             display,
             display_notes: Vec::new(),
+            launcher_window: Some(LauncherWindow {
+                width: 1440.0,
+                height: 900.0,
+                maximized: true,
+                at: Some([-1200, 40]),
+            }),
+            launcher_build: Some(LauncherBuild { version: "0.4.4".into(), build: Some(3) }),
+            check_at_start: false,
+            news: false,
+            reduce_motion: true,
             notes: Vec::new(),
         };
         let (ours, theirs) = (every.object().unwrap(), Settings::default().object().unwrap());

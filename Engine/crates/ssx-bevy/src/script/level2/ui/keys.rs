@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use bevy::input::gamepad::GamepadButton;
 use bevy::prelude::KeyCode;
+use ssx_ui::game::loc::Localization;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::script) enum Input {
@@ -85,19 +86,25 @@ type PadRow = (GamepadButton, &'static str, &'static str, &'static [&'static str
 
 #[rustfmt::skip]
 const PADS: &[PadRow] = &[
-    (GamepadButton::South, "pad:a", "Pad A", &[A]), (GamepadButton::East, "pad:b", "Pad B", &[B]),
-    (GamepadButton::West, "pad:x", "Pad X", &[X]), (GamepadButton::North, "pad:y", "Pad Y", &[Y]),
-    (GamepadButton::LeftTrigger, "pad:lb", "Pad LB", &[LB]), (GamepadButton::RightTrigger, "pad:rb", "Pad RB", &[RB]),
-    (GamepadButton::LeftTrigger2, "pad:lt", "Pad LT", &[LT]), (GamepadButton::RightTrigger2, "pad:rt", "Pad RT", &[RT]),
-    (GamepadButton::Select, "pad:back", "Pad Back", &[BACK]),
-    (GamepadButton::Start, "pad:start", "Pad Start", &[START]),
-    (GamepadButton::Mode, "pad:guide", "Pad Guide", &[]),
-    (GamepadButton::LeftThumb, "pad:ls", "Pad Left Stick Click", &[QUICK_CHAT]),
-    (GamepadButton::RightThumb, "pad:rs", "Pad Right Stick Click", &[RCLICK, SEARCH]),
-    (GamepadButton::DPadUp, "pad:up", "Pad Up", &[DPAD]), (GamepadButton::DPadDown, "pad:down", "Pad Down", &[DPAD]),
-    (GamepadButton::DPadLeft, "pad:left", "Pad Left", &[DPAD]),
-    (GamepadButton::DPadRight, "pad:right", "Pad Right", &[DPAD]),
-    (GamepadButton::C, "pad:c", "Pad C", &[]), (GamepadButton::Z, "pad:z", "Pad Z", &[]),
+    (GamepadButton::South, "pad:a", "TXT_AVA_MODS_PAD_A", &[A]),
+    (GamepadButton::East, "pad:b", "TXT_AVA_MODS_PAD_B", &[B]),
+    (GamepadButton::West, "pad:x", "TXT_AVA_MODS_PAD_X", &[X]),
+    (GamepadButton::North, "pad:y", "TXT_AVA_MODS_PAD_Y", &[Y]),
+    (GamepadButton::LeftTrigger, "pad:lb", "TXT_AVA_MODS_PAD_LB", &[LB]),
+    (GamepadButton::RightTrigger, "pad:rb", "TXT_AVA_MODS_PAD_RB", &[RB]),
+    (GamepadButton::LeftTrigger2, "pad:lt", "TXT_AVA_MODS_PAD_LT", &[LT]),
+    (GamepadButton::RightTrigger2, "pad:rt", "TXT_AVA_MODS_PAD_RT", &[RT]),
+    (GamepadButton::Select, "pad:back", "TXT_AVA_MODS_PAD_BACK", &[BACK]),
+    (GamepadButton::Start, "pad:start", "TXT_AVA_MODS_PAD_START", &[START]),
+    (GamepadButton::Mode, "pad:guide", "TXT_AVA_MODS_PAD_GUIDE", &[]),
+    (GamepadButton::LeftThumb, "pad:ls", "TXT_AVA_MODS_PAD_LS", &[QUICK_CHAT]),
+    (GamepadButton::RightThumb, "pad:rs", "TXT_AVA_MODS_PAD_RS", &[RCLICK, SEARCH]),
+    (GamepadButton::DPadUp, "pad:up", "TXT_AVA_MODS_PAD_UP", &[DPAD]),
+    (GamepadButton::DPadDown, "pad:down", "TXT_AVA_MODS_PAD_DOWN", &[DPAD]),
+    (GamepadButton::DPadLeft, "pad:left", "TXT_AVA_MODS_PAD_LEFT", &[DPAD]),
+    (GamepadButton::DPadRight, "pad:right", "TXT_AVA_MODS_PAD_RIGHT", &[DPAD]),
+    (GamepadButton::C, "pad:c", "TXT_AVA_MODS_PAD_C", &[]),
+    (GamepadButton::Z, "pad:z", "TXT_AVA_MODS_PAD_Z", &[]),
 ];
 
 impl Input {
@@ -112,15 +119,19 @@ impl Input {
             .or_else(|| PADS.iter().find(|r| r.1 == id).map(|r| Input::Pad(r.0)))
     }
 
-    fn row(self) -> Option<(&'static str, &'static str, &'static [&'static str])> {
+    pub(super) fn row(self) -> Option<(&'static str, &'static str, &'static [&'static str])> {
         match self {
             Input::Key(k) => KEYS.iter().find(|r| r.0 == k).map(|r| (r.1, r.2, r.3)),
             Input::Pad(b) => PADS.iter().find(|r| r.0 == b).map(|r| (r.1, r.2, r.3)),
         }
     }
 
-    pub(super) fn name(self) -> Option<&'static str> {
-        self.row().map(|r| r.1)
+    pub(super) fn name(self, loc: &mut Localization) -> Option<String> {
+        let (_, name, _) = self.row()?;
+        Some(match self {
+            Input::Key(_) => name.to_string(),
+            Input::Pad(_) => loc.text(name),
+        })
     }
 
     pub(super) fn clashes(self) -> &'static [&'static str] {
@@ -221,6 +232,8 @@ mod tests {
 
     #[test]
     fn every_key_is_kept_and_read_back() {
+        let port: std::collections::BTreeMap<String, String> =
+            ssx_ui::game::port::builtin_strings().unwrap().into_iter().collect();
         let all = KEYS.iter().map(|r| Input::Key(r.0)).chain(PADS.iter().map(|r| Input::Pad(r.0)));
         let mut seen = std::collections::BTreeSet::new();
         for i in all {
@@ -228,7 +241,11 @@ mod tests {
             assert!(ssx_assets::mod_menus::key_id(id), "{id}");
             assert!(seen.insert(id), "{id} twice");
             assert_eq!(Input::of_id(id), Some(i));
-            assert!(i.name().is_some_and(|n| !n.is_empty()));
+            let (_, name, _) = i.row().unwrap();
+            match i {
+                Input::Key(_) => assert!(!name.is_empty(), "{id}"),
+                Input::Pad(_) => assert!(port.get(name).is_some_and(|t| !t.is_empty()), "{id}: {name}"),
+            }
         }
         assert_eq!(Input::Key(KeyCode::Escape).id(), None, "Escape cancels the reading");
     }

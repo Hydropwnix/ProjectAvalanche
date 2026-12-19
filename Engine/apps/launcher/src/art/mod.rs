@@ -9,7 +9,7 @@ mod render;
 
 use std::path::{Path, PathBuf};
 
-pub use gallery::{Art, Gallery};
+pub use gallery::Gallery;
 use image::Picture;
 pub use loader::load;
 

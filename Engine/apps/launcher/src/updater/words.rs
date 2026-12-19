@@ -146,7 +146,7 @@ pub fn part(id: &str) -> String {
 
 pub fn about_part(id: &str) -> &'static str {
     match id {
-        "server" => "Runs a server on this PC, from Online, Host or by itself. Playing does not need it.",
+        "server" => "Runs a server on this PC, from Hosting or by itself. Playing does not need it.",
         "tools" => "The programs that check and pack a mod you make. Playing with mods does not need them.",
         _ => "An optional part of this version.",
     }

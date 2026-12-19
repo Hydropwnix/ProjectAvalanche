@@ -12,7 +12,7 @@ use crate::mod_list::ModsPage;
 use crate::settings::Settings;
 use crate::tu_list::TuPage;
 use crate::tuner_page::TunerPage;
-use crate::ui::{self, ContentTab, ExtrasTab, MenuItem, ModsView, OnlineTab, Page, Section, SettingsTab, nav};
+use crate::ui::{self, ContentTab, MenuItem, ModsView, Page, Section, SettingsTab, nav};
 use crate::update::Update;
 use crate::updater::Updates;
 
@@ -30,14 +30,9 @@ pub struct Launcher {
     pub languages: Vec<(&'static str, &'static str)>,
     pub page: Page,
     pub cursor: MenuItem,
-    pub online_tab: OnlineTab,
     pub content_tab: ContentTab,
     pub settings_tab: SettingsTab,
-    pub extras_tab: ExtrasTab,
     pub mods_view: ModsView,
-    pub selected_mod: Option<String>,
-    pub selected_dlc: Option<String>,
-    pub selected_tu: Option<String>,
     pub device: nav::Device,
     pub enter_page: bool,
     pub nav: crate::input::NavState,
@@ -59,12 +54,14 @@ pub struct Launcher {
     pub tu_root: PathBuf,
     pub host: crate::host::HostPage,
     pub last_page: Page,
-    pub last_online_tab: OnlineTab,
+
+    pub last_settings_tab: SettingsTab,
     pub data_place: crate::data_place::DataPlace,
     pub setup_offer: crate::setup_offer::SetupOffer,
     pub install_offer: crate::install_offer::Offer,
     pub removal: crate::install_offer::Removal,
     pub update: Update,
+    pub flow: crate::update_flow::Flow,
     pub updates: Option<Updates>,
     pub program_missing: Vec<&'static str>,
     pub gallery: Gallery,
@@ -86,6 +83,7 @@ pub struct Launcher {
     pub screenshot: Option<ScreenshotPlan>,
     pub auto_extract: bool,
     pub shot_after_setup: bool,
+    pub shot_during_install: bool,
     pub auto_launch: bool,
     pub auto_launch_pending: bool,
     pub auto_play_pending: bool,
@@ -94,12 +92,17 @@ pub struct Launcher {
     pub link_status: Option<crate::link_handler::Status>,
     pub forced_hover: Option<String>,
     pub nav_dump: Option<PathBuf>,
+    pub redesign: ui::shell::Redesign,
+    pub layout_dump: Option<PathBuf>,
+    pub fit_window: bool,
+    pub remember_window: bool,
+    pub window_seen: Option<crate::settings::LauncherWindow>,
     pub scripted_keys: std::collections::VecDeque<crate::args::KeyStep>,
     pub scripted_pad: std::collections::VecDeque<crate::pads::PadButton>,
     pub pads: crate::pads::Pads,
     pub scripted_clicks: std::collections::VecDeque<ui::titlebar::Click>,
     pub pointer_frames: std::collections::VecDeque<Vec<egui::Event>>,
-    pub layout: Option<ui::layout::Layout>,
+    pub layout: Option<ui::frame::Frame>,
     pub scroll: f32,
     pub window_pixels: Option<[f32; 2]>,
     pub frame: u64,
@@ -140,14 +143,9 @@ impl Launcher {
             settings,
             page: Page::Play,
             cursor: MenuItem::Page(Page::Play),
-            online_tab: OnlineTab::default(),
             content_tab: ContentTab::default(),
             settings_tab: SettingsTab::default(),
-            extras_tab: ExtrasTab::default(),
             mods_view: ModsView::default(),
-            selected_mod: None,
-            selected_dlc: None,
-            selected_tu: None,
             device: nav::Device::default(),
             enter_page: false,
             nav: crate::input::NavState::default(),
@@ -169,8 +167,9 @@ impl Launcher {
             app_dir,
             host: crate::host::HostPage::default(),
             last_page: Page::Play,
-            last_online_tab: OnlineTab::default(),
+            last_settings_tab: SettingsTab::default(),
             update: Update::Idle,
+            flow: Default::default(),
             data_place: Default::default(),
             setup_offer,
             install_offer: Default::default(),
@@ -196,6 +195,7 @@ impl Launcher {
             screenshot: screenshot.map(|path| ScreenshotPlan { path, requested: false }),
             auto_extract: false,
             shot_after_setup: false,
+            shot_during_install: false,
             auto_launch: false,
             auto_launch_pending: false,
             auto_play_pending: false,
@@ -204,6 +204,11 @@ impl Launcher {
             link_status: None,
             forced_hover: None,
             nav_dump: None,
+            redesign: ui::shell::Redesign::default(),
+            layout_dump: None,
+            fit_window: false,
+            remember_window: false,
+            window_seen: None,
             scripted_keys: Default::default(),
             scripted_pad: Default::default(),
             pads: crate::pads::Pads::start(ctx),
@@ -215,6 +220,14 @@ impl Launcher {
             frame: 0,
             timing: None,
         };
+        let this = crate::settings::LauncherBuild::this();
+        if let Some(before) = app.settings.launcher_build.as_ref().filter(|before| **before != this)
+            && let Some(later) = this.later_than(before)
+        {
+            let shown = ssx_core::build::shown_as(&before.version, before.build);
+            app.flow.updated_from = Some((shown, later));
+        }
+        app.settings.launcher_build = Some(this);
         if came_by_0_4.is_some() {
             app.settings.setup_offer_folder = came_by_0_4;
         }
@@ -248,35 +261,25 @@ impl Launcher {
     }
 
     pub fn browse_shown(&self) -> bool {
-        self.page == Page::Content && self.content_tab == ContentTab::Mods && self.mods_view == ModsView::Browse
+        self.page == Page::Content && self.content_tab == ContentTab::Browse
     }
 
     pub fn browse_crumbs(&self) -> Vec<String> {
-        let mut out = vec!["CONTENT".to_string(), "MODS".to_string(), "BROWSE".to_string()];
+        let mut out = vec!["Browse mods".to_string()];
         if let Some(p) = self.browse.current_project() {
-            out.push(crate::mods_entries::type_info(p.kind).1.to_uppercase());
+            out.push(crate::mods_entries::type_info(p.kind).1.to_owned());
             out.push(ssx_core::text::shown_max(&p.title, 48).to_string());
         }
         out
     }
 
     pub fn browse_up_to(&mut self, level: usize) {
-        match level {
-            0 | 1 => {
-                self.browse.close_project();
-                self.mods_view = ModsView::Installed;
-            }
-            2 => {
-                self.browse.close_project();
-            }
-            3 => {
-                let kind = self.browse.current_project().map(|p| p.kind);
-                self.browse.close_project();
-                if let Some(kind) = kind {
-                    self.browse.list.set_kind(Some(kind));
-                }
-            }
-            _ => {}
+        let kind = self.browse.current_project().map(|p| p.kind);
+        self.browse.close_project();
+        if level == 1
+            && let Some(kind) = kind
+        {
+            self.browse.list.set_kind(Some(kind));
         }
     }
 
@@ -284,65 +287,33 @@ impl Launcher {
         if self.browse.close_project() {
             return true;
         }
-        self.mods_view = ModsView::Installed;
-        true
-    }
-
-    pub fn browse_turn(&mut self, step: isize) -> bool {
-        if self.browse.current_project().is_some() {
-            let tabs = self.browse.project_tabs();
-            let current = self.browse.project().map(|p| p.tab).unwrap_or_default();
-            let at = tabs.iter().position(|t| *t == current).unwrap_or(0) as isize;
-            let next = tabs[(at + step).rem_euclid(tabs.len() as isize) as usize];
-            if let Some(p) = self.browse.project.as_mut() {
-                p.tab = next;
-                p.lightbox = None;
-            }
-            self.browse.focus_section = Some(next);
-            self.browse.turned = true;
-            return true;
-        }
-        let mut kinds: Vec<Option<ssx_modindex::ProjectType>> = vec![None];
-        kinds.extend(crate::mods_entries::type_tabs().into_iter().map(|(k, _)| Some(k)));
-        let at = kinds.iter().position(|k| *k == self.browse.list.kind).unwrap_or(0) as isize;
-        let next = kinds[(at + step).rem_euclid(kinds.len() as isize) as usize];
-        self.browse.list.set_kind(next);
-        self.browse.focus_kind = Some(next);
-        self.browse.turned = true;
+        self.content_tab = ContentTab::Installed;
         true
     }
 
     pub fn go_to_setup(&mut self) {
-        self.go(Page::Content);
-        self.content_tab = ContentTab::GameData;
+        match self.data_ready {
+            true => {
+                self.go(Page::Settings);
+                self.settings_tab = SettingsTab::GameData;
+            }
+            false => self.go(Page::Play),
+        }
     }
 
     pub fn open_tab(&mut self, name: &str) {
         match self.page {
-            Page::Play => {}
-            Page::Online => self.online_tab = OnlineTab::parse(name).unwrap_or(self.online_tab),
+            Page::Play | Page::Hosting => {}
             Page::Content if name.eq_ignore_ascii_case(ui::TAB_MOUNT) => {
-                (self.content_tab, self.mods_view) = (ContentTab::Mods, ModsView::Mount);
-            }
-            Page::Content if name.eq_ignore_ascii_case(ui::TAB_BROWSE) => {
-                (self.content_tab, self.mods_view) = (ContentTab::Mods, ModsView::Browse);
+                (self.content_tab, self.mods_view) = (ContentTab::Installed, ModsView::Mount);
             }
             Page::Content => self.content_tab = ContentTab::parse(name).unwrap_or(self.content_tab),
             Page::Settings => self.settings_tab = SettingsTab::parse(name).unwrap_or(self.settings_tab),
-            Page::Extras => self.extras_tab = ExtrasTab::parse(name).unwrap_or(self.extras_tab),
         }
     }
 
-    pub fn turn_section(&mut self, step: isize) -> bool {
-        match self.page {
-            Page::Play => return false,
-            Page::Online => self.online_tab = self.online_tab.turned(step),
-            Page::Content if self.browse_shown() => return self.browse_turn(step),
-            Page::Content => self.content_tab = self.content_tab.turned(step),
-            Page::Settings => self.settings_tab = self.settings_tab.turned(step),
-            Page::Extras => self.extras_tab = self.extras_tab.turned(step),
-        }
-        true
+    pub fn turn_page(&mut self, step: isize) {
+        self.go(Page::turned(self.page, step));
     }
 
     pub fn refresh_catalog(&mut self) {
@@ -422,7 +393,7 @@ impl Launcher {
             return Ok(id.clone());
         }
         match self.profiles.snapshot.as_ref().map(|s| &s.list) {
-            Some(Err(e)) => Err(format!("the profiles cannot be used: see Online, Profile & links ({e})")),
+            Some(Err(e)) => Err(format!("the profiles cannot be used: see Settings, Profiles ({e})")),
             _ => Err("the profiles are still being read; try again".to_owned()),
         }
     }

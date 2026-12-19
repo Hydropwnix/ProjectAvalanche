@@ -35,13 +35,6 @@ pub fn managed_by_recomplauncher() -> bool {
     ssx_assets::app_folder::managed_by_recomplauncher()
 }
 
-pub fn available_line(release: &Release) -> String {
-    match managed_by_recomplauncher() {
-        true => format!("v{} is out: update it in RecompLauncher", release.version),
-        false => format!("Update v{} available", release.version),
-    }
-}
-
 pub fn auto_check_enabled() -> bool {
     std::env::var_os("SSX_NO_UPDATE_CHECK").is_none()
 }
@@ -166,27 +159,6 @@ impl Update {
             let _ = std::fs::remove_dir_all(&staged.dir);
         }
         *self = Update::Idle;
-    }
-
-    pub fn available(&self) -> Option<&Release> {
-        match self {
-            Update::Available(release) => Some(release),
-            _ => None,
-        }
-    }
-
-    pub fn progress(&self) -> Option<Progress> {
-        match self {
-            Update::Downloading { progress, .. } => progress.lock().ok().map(|p| p.clone()),
-            _ => None,
-        }
-    }
-
-    pub fn ready(&self) -> Option<&Release> {
-        match self {
-            Update::Ready(staged) => Some(&staged.release),
-            _ => None,
-        }
     }
 }
 

@@ -420,6 +420,9 @@ pub fn save_file(path: &Path, kept: &PortSettings, s: &PortSettings) -> Result<(
     s.write_json(&mut ours);
     match update_object(path, |m| {
         merge_changes(m, &base, &ours, 2);
+        for member in Qol::RETIRED_MEMBERS {
+            m.remove(member);
+        }
         Ok(())
     }) {
         Ok(_) => Ok(()),
@@ -477,7 +480,6 @@ pub enum Item {
     GlobeMemory,
     GearByPerk,
     ButtonIcons,
-    SmoothTrails,
     #[cfg(feature = "net")]
     DownloadLimit,
     #[cfg(feature = "net")]
@@ -517,9 +519,7 @@ impl Page {
                 Item::AntiAliasing,
                 Item::UiAntiAliasing,
             ],
-            Page::Effects => {
-                &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky, Item::SmoothTrails]
-            }
+            Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
             Page::Movies => &[Item::RangeMovies, Item::BootMovie],
             Page::Menus => &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons],
@@ -538,8 +538,7 @@ impl Page {
             Page::Camera => "TXT_AVA_OPTIONS_CAMERA_NOTE",
             #[cfg(feature = "net")]
             Page::Multiplayer => "TXT_AVA_OPTIONS_NEXT_JOIN",
-            Page::Effects => "TXT_AVA_OPTIONS_EFFECTS_NOTE",
-            Page::Terrain | Page::Sound => "TXT_AVA_OPTIONS_NEXT_START",
+            Page::Terrain | Page::Effects | Page::Sound => "TXT_AVA_OPTIONS_NEXT_START",
         }
     }
 }
@@ -549,7 +548,7 @@ const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::Se
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 33] = [
+const ALL: [Item; 32] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -582,7 +581,6 @@ const ALL: [Item; 33] = [
     Item::GlobeMemory,
     Item::GearByPerk,
     Item::ButtonIcons,
-    Item::SmoothTrails,
 ];
 
 // PORT(choice): the game's Options step the view distance through these stops (the launcher's slider through every
@@ -631,7 +629,6 @@ impl Item {
             Item::GlobeMemory => "ava_opt_globe_memory",
             Item::GearByPerk => "ava_opt_gear_by_perk",
             Item::ButtonIcons => "ava_opt_button_icons",
-            Item::SmoothTrails => "ava_opt_smooth_trails",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "ava_opt_download_limit",
             #[cfg(feature = "net")]
@@ -675,7 +672,6 @@ impl Item {
             Item::GlobeMemory => "TXT_AVA_OPT_GLOBE_MEMORY",
             Item::GearByPerk => "TXT_AVA_OPT_GEAR_BY_PERK",
             Item::ButtonIcons => "TXT_AVA_OPT_BUTTON_ICONS",
-            Item::SmoothTrails => "TXT_AVA_OPT_SMOOTH_TRAILS",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "TXT_AVA_OPT_DOWNLOAD_LIMIT",
             #[cfg(feature = "net")]
@@ -712,7 +708,6 @@ impl Item {
             Item::KeepCamera => &mut s.qol.keep_camera,
             Item::GlobeMemory => &mut s.qol.globe_memory,
             Item::GearByPerk => &mut s.qol.gear_by_perk,
-            Item::SmoothTrails => &mut s.qol.smooth_trails,
             #[cfg(feature = "net")]
             Item::ServerScripts => &mut s.resources.server_scripts,
             _ => return None,
@@ -1135,6 +1130,37 @@ mod tests {
         PortSettings::default().write_json(&mut m);
         assert!(!m.contains_key("objects"), "{m:?}");
         assert_eq!(Item::of_dp("dp_ava_opt_objects"), None);
+    }
+
+    #[test]
+    fn an_old_smooth_trails_switch_reads_without_a_note_and_is_dropped_at_the_save() {
+        let old = [serde_json::json!(true), serde_json::json!(false), serde_json::json!("on"), Json::Null];
+        for value in old.into_iter().chain([serde_json::json!([1]), serde_json::json!({ "on": true })]) {
+            let (s, p) = PortSettings::from_json(&serde_json::json!({ "smooth_trails": value, "vsync": false }));
+            assert!(s == PortSettings { vsync: false, ..PortSettings::default() } && p.is_empty(), "{value}: {p:?}");
+        }
+        let mut m = Map::new();
+        PortSettings::default().write_json(&mut m);
+        assert!(Qol::RETIRED_MEMBERS.iter().all(|r| !m.contains_key(*r)), "{m:?}");
+        assert_eq!(Item::of_dp("dp_ava_opt_smooth_trails"), None);
+
+        let dir = std::env::temp_dir().join(format!("ava-options-retired-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"smooth_trails": true, "future": 1, "vsync": true, "player_name": "Elise"}"#)
+            .unwrap();
+        let kept = PortSettings::from_json(&Json::Object(read_file(&path).unwrap())).0;
+        let s = PortSettings { music_volume: 0.5, ..kept.clone() };
+        save_file(&path, &kept, &s).unwrap();
+        let m = read_file(&path).unwrap();
+        assert!(!m.contains_key("smooth_trails"), "{m:?}");
+        assert_eq!(
+            (&m["future"], &m["vsync"], &m["player_name"]),
+            (&Json::from(1), &Json::Bool(true), &Json::from("Elise"))
+        );
+        assert_eq!(m["music_volume"], 0.5);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

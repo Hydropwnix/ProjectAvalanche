@@ -6,6 +6,7 @@ mod art;
 mod backup;
 mod catalog;
 mod command;
+mod content_screen;
 mod copy_in;
 mod data_folder;
 mod data_place;
@@ -15,6 +16,7 @@ mod dlc_list;
 mod folder_words;
 mod gpu;
 mod host;
+mod hosting_screen;
 mod input;
 mod install_notes;
 mod install_offer;
@@ -32,7 +34,10 @@ mod mods_index;
 mod mods_plan;
 mod mods_record;
 mod mods_reset;
+mod news;
+mod pad_names;
 mod pads;
+mod play_screen;
 mod prepare;
 mod profile_list;
 #[cfg(test)]
@@ -40,6 +45,7 @@ mod recomplauncher;
 mod retired;
 mod settings;
 mod settings_flow;
+mod settings_screen;
 mod setup_flow;
 mod setup_offer;
 mod system_trash;
@@ -48,7 +54,13 @@ mod tuner_page;
 mod ui;
 mod uninstall;
 mod update;
+mod update_flow;
+mod update_screen;
 mod updater;
+mod window_place;
+#[cfg(windows)]
+mod window_windows;
+mod words;
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -56,7 +68,11 @@ use std::path::Path;
 use eframe::egui;
 use ssx_core::output::{Keep, Stream};
 
-use crate::ui::{MenuItem, layout};
+use crate::ui::MenuItem;
+
+// PORT(choice): 1280 × 800 points, the Steam Deck's screen and the approved mockup's `.win`. The console had no
+// launcher.
+const DEFAULT_WINDOW: [f32; 2] = [1280.0, 800.0];
 
 // PORT(choice): 2 for a refused command line or link start (as before), 3 for an app folder that cannot be used (the
 // game's code for it too), so RecompLauncher's exit_codes and a script tell them apart. The console's dashboard
@@ -179,13 +195,19 @@ fn main() -> eframe::Result {
     // PORT(choice): the launcher's window has no system title bar; it draws its own (`ui::titlebar`: minimize,
     // maximize / restore, close, the move and resize areas), the user's request of 2026-11-20; a launcher is the
     // port's own, the console had none.
+    // (as the player left it: its size, its place (`window_place`, once the window is made) and maximized state;
+    // `--window`, the checks', sets its pixels instead and nothing is restored)
+    let remembered = settings.launcher_window.filter(|w| args.window.is_none() && w.size().is_some());
+    let size = remembered.and_then(|w| w.size()).unwrap_or(DEFAULT_WINDOW);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Project Avalanche")
         .with_app_id("project-avalanche")
         .with_decorations(false)
-        .with_inner_size(args.window.unwrap_or([layout::CANVAS.x, layout::CANVAS.y]));
+        .with_transparent(ui::corners::OURS)
+        .with_inner_size(args.window.unwrap_or(size))
+        .with_maximized(remembered.is_some_and(|w| w.maximized));
     if args.window.is_none() {
-        viewport = viewport.with_min_inner_size([960.0, 540.0]);
+        viewport = viewport.with_min_inner_size(settings::WINDOW_MIN);
     }
     let options = gpu::native_options(viewport);
     eframe::run_native(
@@ -193,16 +215,24 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
-            let mut app = app::Launcher::new(
-                &cc.egui_ctx,
-                settings,
-                args.screenshot.clone(),
-                gallery,
-                !args.no_update_check && update::auto_check_enabled(),
-                data_state,
-            );
+            ui::backdrop::warm_up();
+            if ui::corners::OURS
+                && let Some(render_state) = cc.wgpu_render_state.as_ref()
+            {
+                ui::corners::install(render_state);
+            }
+            if ui::style::steam_deck() {
+                ui::css::set_min_text(ui::style::DECK_MIN_TEXT);
+            }
+            let at_start = settings.check_at_start || update::managed_by_recomplauncher();
+            let check = !args.no_update_check && update::auto_check_enabled() && at_start;
+            let mut app =
+                app::Launcher::new(&cc.egui_ctx, settings, args.screenshot.clone(), gallery, check, data_state);
             if let Some(page) = args.start_page() {
                 app.go(page);
+            }
+            if args.opens_setup() {
+                app.go_to_setup();
             }
             if let Some(tab) = args.start_tab() {
                 app.open_tab(tab);
@@ -214,12 +244,43 @@ fn main() -> eframe::Result {
             app.window_pixels = args.window;
             app.scripted_keys = args.keys.iter().cloned().collect();
             app.nav_dump = args.nav_dump.clone();
+            let news = args.news.clone().filter(|_| app.settings.news);
+            let website = args.news.is_none() && args.state.is_none();
+            app.redesign = ui::shell::Redesign::new(news, args.state);
+            if website {
+                let place = news::reader::Place::website(&app.app_dir, args.screenshot.is_some());
+                app.redesign.reader = news::reader::Reader::new(place);
+            }
+            if let Some(open) = args.open {
+                app.open_at_start(&cc.egui_ctx, open);
+            }
+            if let Some(query) = &args.query {
+                app.redesign.settings.query = query.clone();
+                app.redesign.settings.results = true;
+            }
+            app.layout_dump = args.layout_dump.clone();
+            if app.layout_dump.is_some() {
+                ui::css::start_dump(&cc.egui_ctx);
+            }
+            app.fit_window = args.window.is_none();
+            app.remember_window = args.window.is_none() && args.screenshot.is_none();
+            #[cfg(windows)]
+            if let Some(window) = cc.winit_window() {
+                window_windows::install(window, &cc.egui_ctx);
+            }
+            if let Some(left) = remembered {
+                if let (Some(window), Some(at)) = (cc.winit_window(), left.at) {
+                    window_place::restore(window, at, left.maximized);
+                }
+                app.window_seen = Some(left);
+            }
             app.scripted_pad = args.pad.iter().copied().collect();
             app.scripted_clicks = args.clicks.iter().copied().collect();
             app.scroll = args.scroll;
             app.timing = std::env::var_os("PROJECT_AVALANCHE_TIMING").map(|_| started);
             app.auto_extract = args.extract;
             app.shot_after_setup = args.after_setup;
+            app.shot_during_install = args.during_install;
             app.auto_launch = args.launch;
             app.auto_launch_pending = args.launch;
             let (game_link, mod_link, link_plays) = link_start(args.link.as_deref());
@@ -266,7 +327,7 @@ fn link_start(link: Option<&str>) -> (Option<String>, Option<String>, bool) {
 
 const LINK_NOTE: &str =
     "A server link starts Project Avalanche with the link alone. Nothing was started and nothing was written.";
-const APP_FOLDER_NOTE: &str = "Nothing was started and nothing was written. Extras, Files names the folder in use once \
+const APP_FOLDER_NOTE: &str = "Nothing was started and nothing was written. Settings, Storage & backups names the folder in use once \
      the launcher starts.";
 
 fn refused(heading: &'static str, reason: String, note: &'static str) {
@@ -280,6 +341,7 @@ fn refused(heading: &'static str, reason: String, note: &'static str) {
         options,
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
+            ui::backdrop::warm_up();
             Ok(Box::new(Refused { heading, reason, note }))
         }),
     );

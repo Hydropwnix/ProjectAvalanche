@@ -154,6 +154,12 @@ impl GameUi {
         let mut nav_events = Vec::new();
         let icons = self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons);
         self.icons.sync(vm, lib, player, icons);
+        if self.loc.set_button_icons(icons)
+            && let Some(fe) = self.fe.as_mut()
+        {
+            let worded = self.store.subscribers.iter().filter(|s| s.worded).map(|s| s.dp.clone());
+            fe.publish.extend(worded);
+        }
         {
             let mut cx = vm.ctx(lib, player);
             self.take_calls(&mut cx);

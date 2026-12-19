@@ -21,14 +21,13 @@ impl GhostReplay {
         }
     }
 
-    // PORT(choice): with the switch `smooth_trails` on, the trail's path between two samples (0.366 s apart, 11.6 m at
-    // the median speed of 31.8 m/s, over the 727 disc replays) is the cubic through both samples' trajectory points
-    // along both recorded velocities, where the rider itself is drawn on the straight line between them as the console
-    // draws it. With every second sample held out (164 043 samples of the 727 replays), the cubic misses the held-out
-    // point by 0.26 m (median; 3.2 m at the 99th percentile), the straight line by 1.33 m (6.1 m). A velocity that does
-    // not fit the samples (a replay written without velocities) gives way to the neighbours' slope, and no tangent is
-    // longer than twice the chord, so the curve makes no loop where a rider crashes. The console's trail sampled the
-    // straight line.
+    // PORT(choice): the trail's path between two samples (0.366 s apart, 11.6 m at the median speed of 31.8 m/s, over
+    // the 727 disc replays) is the cubic through both samples' trajectory points along both recorded velocities, where
+    // the rider itself is drawn on the straight line between them as the console draws it. With every second sample
+    // held out (164 043 samples of the 727 replays), the cubic misses the held-out point by 0.26 m (median; 3.2 m at the
+    // 99th percentile), the straight line by 1.33 m (6.1 m). A velocity that does not fit the samples (a replay written
+    // without velocities) gives way to the neighbours' slope, and no tangent is longer than twice the chord, so the
+    // curve makes no loop where a rider crashes. The console's trail sampled the straight line.
     pub fn trail_position(&self, t: f32) -> [f32; 3] {
         let (a, b, u) = self.bracket(t);
         if a == b || self.poses.len() != self.times.len() || self.jumps(a) {

@@ -1,6 +1,5 @@
 use super::*;
-use crate::session::bots::ribbon::{Ribbon, RibbonTrack, hexagon, tube};
-use ssx_lua::game::events::PostedEvents;
+use crate::session::bots::ribbon::hexagon;
 
 fn fed(f: impl Fn(f32) -> Vec3, seconds: f32) -> Trail {
     let mut r = Trail::default();
@@ -164,41 +163,10 @@ fn the_record_interpolation_keeps_the_time_between_the_steps() {
     assert!(!TrailRecord::interpolated(&a, &b, 0.5).visible, "from half: b's");
     let restarted = TrailRecord { time: 0.1, ..b };
     assert_eq!(TrailRecord::interpolated(&a, &restarted, 0.25).time, 0.1, "no time between two races");
-}
-
-#[test]
-fn the_track_advances_as_the_consoles_without_a_point() {
-    let mut flags = PostedEvents::default();
-    let (mut console, mut smooth, mut ribbon) = (RibbonTrack::default(), RibbonTrack::default(), Ribbon::default());
-    let dt = 1.0 / 30.0;
-    for step in 0..40 {
-        match step {
-            3 => flags.on_race_started(),
-            15 => flags.on_crossed_finish_line(),
-            20 => flags.on_race_started(),
-            30 => flags.on_race_ended(),
-            _ => {}
-        }
-        let d = if step == 8 { 0.0 } else { dt };
-        assert_eq!(console.update(flags.flags, d, Vec3::X, &mut ribbon), smooth.advance(flags.flags, d), "{step}");
-        assert_eq!((console.racing(), console.time()), (smooth.racing(), smooth.time()), "{step}");
-    }
-}
-
-#[test]
-fn the_trail_tube_is_the_consoles_tube_through_its_points() {
-    let hex = hexagon();
-    let places: Vec<Vec3> = (0..30).map(|i| carve(0.1 * i as f32)).collect();
-    let camera = Vec3::new(5.0, 40.0, 30.0);
-    let (console, trail) = (tube(&places, camera, &hex), trail_tube(&placed(&places), camera, &hex));
-    assert_eq!(console.len(), trail.len());
-    for (a, b) in console.iter().zip(&trail) {
-        assert_eq!(bits(&[TubeVertex { colour: b.colour, ..*a }]), bits(&[*b]));
-        assert!((a.colour.w - b.colour.w).abs() < 1e-5, "{} vs {}", a.colour.w, b.colour.w);
-    }
-    assert_eq!(trail_indices(TRAIL_POINTS + 5).len(), (TRAIL_POINTS - 1) * 36, "the segments of 512 points");
-    assert_eq!(trail_indices(3), crate::session::bots::ribbon::tube_indices(3));
-    assert!(trail_indices(1).is_empty());
+    let a = TrailRecord { colour: Vec4::splat(f32::from_bits(0x3CE8_38F8)), ..a };
+    let b = TrailRecord { colour: Vec4::splat(f32::from_bits(0x3F55_F4B4)), ..b };
+    let q = TrailRecord::interpolated(&a, &b, f32::from_bits(0x3EDD_93A5));
+    assert_eq!(q.colour.to_array().map(f32::to_bits), [0x3EC1_6B3B; 4]);
 }
 
 #[test]
@@ -233,9 +201,8 @@ fn a_rider_standing_still_or_falling_straight_down_leaves_a_sound_tube() {
     let v = trail_tube(&placed(&path), Vec3::new(0.0, 40.0, 0.0), &hexagon());
     assert_eq!(v.len(), SIDES * path.len());
     assert!(v.iter().all(|x| x.position.is_finite() && (x.direction.length() - 1.0).abs() < 1e-2));
-    let console = tube(&path, Vec3::new(0.0, 40.0, 0.0), &hexagon());
-    assert!(console[SIDES..2 * SIDES].iter().all(|x| !x.position.is_finite()));
-    assert!(console[SIDES * 6..SIDES * 7].iter().all(|x| !x.position.is_finite()));
+    assert!(directions(path[0], path[2], &hexagon()).iter().all(|d| !d.is_finite()));
+    assert!(directions(path[5], path[7], &hexagon()).iter().all(|d| !d.is_finite()));
 }
 
 #[test]

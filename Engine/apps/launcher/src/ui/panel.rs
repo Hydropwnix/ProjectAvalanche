@@ -1,133 +1,26 @@
-use eframe::egui::{self, Align, CursorIcon, Id, Painter, Rect, Sense, Ui, UiBuilder, pos2};
+use eframe::egui::{self, Id, Painter, Pos2, Rect, Ui, pos2};
 
-use super::Section;
-use super::layout::{CUT_HERO, Layout, PAD, PANEL_HEAD};
-use super::nav::Device;
-use super::prompts::{self, Glyph};
-use super::shapes::{self, Cut};
-use super::text::{self, Fit, Style};
-use super::theme::{self, Face, size};
+use super::settings::scroll;
 
-const TAB_PAD: f32 = 14.0;
-const SHOULDER_PAD: f32 = 4.0;
-
-pub fn frame_in(painter: &Painter, l: &Layout, rect: Rect, title: &str) {
-    let points = shapes::chamfered(rect, Cut::diagonal(CUT_HERO));
-    shapes::glow(painter, &points, 14.0, theme::CYAN.gamma_multiply(0.16));
-    shapes::fill(painter, &points, theme::PANEL_DEEP);
-    shapes::outline(painter, &points, l.px(1.0), theme::CYAN.gamma_multiply(0.70));
-    let base = rect.top() + PANEL_HEAD / 2.0 + size::TITLE * theme::CAP_HEIGHT / 2.0;
-    text::draw(painter, pos2(rect.left() + PAD, base), title, &Style::new(Face::Bold, size::TITLE, theme::TEXT));
-    let (rule, line) = (l.snap(rect.top() + PANEL_HEAD), l.px(1.0));
-    let across = Rect::from_min_max(pos2(rect.left() + PAD, rule - line), pos2(rect.right() - PAD, rule));
-    painter.rect_filled(across, 0.0, theme::LINE);
-}
-
-pub fn breadcrumbs(ui: &mut Ui, l: &Layout, title: &str, crumbs: &[String]) -> Option<usize> {
-    let painter = ui.painter().clone();
-    let rect = l.content;
-    let base = rect.top() + PANEL_HEAD / 2.0 + size::CAPS * theme::CAP_HEIGHT / 2.0 + 2.0;
-    let style = Style::new(Face::Title, size::CAPS, theme::TEXT_DIM).spaced(1.4);
-    let sep = Style::new(Face::Text, size::CAPS, theme::LINE);
-    let mut right = rect.right() - PAD;
-    let mut clicked = None;
-    for (i, crumb) in crumbs.iter().enumerate().rev() {
-        let galley = text::layout(&painter, crumb, &style, Fit::Free);
-        let width = text::width(&galley, &style) + 2.0 * TAB_PAD;
-        let cell = Rect::from_min_max(
-            pos2(l.snap(right - width), rect.top() + 12.0),
-            pos2(l.snap(right), rect.top() + PANEL_HEAD),
-        );
-        let response =
-            ui.interact(cell, ui.id().with(("crumb", i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
-        let here = i + 1 == crumbs.len();
-        if response.clicked() {
-            clicked = Some(i);
-        }
-        if response.has_focus() {
-            let ppp = ui.pixels_per_point();
-            let points = shapes::chamfered(cell, Cut::default());
-            shapes::glow(&painter, &points, 10.0, theme::CYAN.gamma_multiply(0.35));
-            shapes::outline(&painter, &points, 1.0 / ppp, theme::CYAN);
-        }
-        let colour = match (here, response.hovered()) {
-            (true, _) => theme::TEXT,
-            (false, true) => theme::TEXT,
-            (false, false) => theme::CYAN_SOFT,
-        };
-        text::draw(&painter, pos2(cell.left() + TAB_PAD, base), crumb, &style.color(colour));
-        right -= width;
-        if i > 0 {
-            let glyph = text::layout(&painter, "\u{203a}", &sep, Fit::Free);
-            let w = text::width(&glyph, &sep);
-            text::paint(&painter, pos2(right - w / 2.0 - PAD / 2.0, base), glyph);
-            right -= w + PAD;
-        }
-    }
-    let _ = title;
-    clicked
-}
-
-pub fn tabs<T: Section>(ui: &mut Ui, l: &Layout, current: &mut T, device: Device) -> bool {
-    let painter = ui.painter().clone();
-    let rect = l.content;
-    let rule = l.snap(rect.top() + PANEL_HEAD);
-    let base = rect.top() + PANEL_HEAD / 2.0 + size::CAPS * theme::CAP_HEIGHT / 2.0 + 2.0;
-    let style = Style::new(Face::Title, size::CAPS, theme::TEXT_DIM).spaced(1.4);
-    let shoulders = prompts::shown(device);
-    let centre = rect.top() + PANEL_HEAD / 2.0 + 4.0;
-    let mut right = rect.right() - PAD;
-    if let Some(pad) = shoulders {
-        let w = prompts::width(&painter, pad, Glyph::NextSection);
-        prompts::draw(&painter, pad, Glyph::NextSection, right - SHOULDER_PAD - w, centre);
-        right -= w + 2.0 * SHOULDER_PAD;
-    }
-    let mut changed = false;
-    for (i, (tab, label)) in T::ALL.iter().enumerate().rev() {
-        let galley = text::layout(&painter, label, &style, Fit::Free);
-        let width = text::width(&galley, &style) + 2.0 * TAB_PAD;
-        let cell = Rect::from_min_max(pos2(l.snap(right - width), rect.top() + 12.0), pos2(l.snap(right), rule));
-        let response =
-            ui.interact(cell, ui.id().with(("tab", i)), Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
-        if response.clicked() && *current != *tab {
-            *current = *tab;
-            changed = true;
-        }
-        let colour = match (*current == *tab, response.hovered()) {
-            (true, _) => theme::CYAN,
-            (false, true) => theme::TEXT,
-            (false, false) => theme::TEXT_DIM,
-        };
-        text::draw(&painter, pos2(cell.left() + TAB_PAD, base), label, &style.color(colour));
-        if *current == *tab {
-            let under = Rect::from_min_max(pos2(cell.left(), rule - l.px(2.0)), pos2(cell.right(), rule));
-            painter.rect_filled(under, 0.0, theme::CYAN);
-        }
-        right -= width;
-    }
-    if let Some(pad) = shoulders {
-        let w = prompts::width(&painter, pad, Glyph::PrevSection);
-        prompts::draw(&painter, pad, Glyph::PrevSection, right - SHOULDER_PAD - w, centre);
-    }
-    changed
-}
-
-pub fn body(ui: &mut Ui, rect: Rect, id: &str, add: impl FnOnce(&mut Ui)) {
-    let builder = UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(Align::Min)).id_salt(id);
-    ui.scope_builder(builder, |ui| {
-        ui.set_clip_rect(rect.expand2(egui::vec2(4.0, 2.0)));
-        let out = egui::ScrollArea::vertical().auto_shrink([false, false]).animated(false).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-            if focus_in_view(ui) {
-                ui.ctx().request_discard("the keyboard's focus moved out of view");
-            }
-        });
-        let view = out.inner_rect;
-        let above = out.state.offset.y > 0.5;
-        let below = out.state.offset.y + view.height() < out.content_size.y - 0.5;
-        soft_edges(ui.painter(), view, above, below, theme::PANEL_DEEP);
+// PORT(choice): a body scrolls as the approved mockup's `.inner` and `.side` do (the Settings scroller: no fade at the
+// edges, the bar 10 wide), its height measured as it is drawn and the pass laid out again at once when it changed; the
+// keyboard's focus kept in view. The console had no launcher.
+pub fn flow(ui: &mut Ui, salt: &str, rect: Rect, add: impl FnOnce(&mut Ui, Pos2, f32) -> f32) {
+    let ctx = ui.ctx().clone();
+    let key = Id::new((salt, "measured height"));
+    let known = ctx.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+    let width = scroll::content_width(rect.width(), rect.height(), known);
+    let mut used = known;
+    let follow = scroll::Follow { jump: None, stick: false, instant: true };
+    scroll::show(ui, salt, rect, known, follow, |ui, origin| {
+        let since = widgets_so_far(ui);
+        used = add(ui, origin, width);
+        keep_focus_in_view(ui, since);
     });
+    if (used - known).abs() > 0.5 {
+        ctx.data_mut(|d| d.insert_temp(key, used));
+        ctx.request_discard("a scrolled body changed its height");
+    }
 }
 
 const SOFT_EDGE: f32 = 28.0;
@@ -149,7 +42,12 @@ pub(super) fn soft_edges(painter: &Painter, view: Rect, above: bool, below: bool
     }
 }
 
-pub fn focus_in_view(ui: &Ui) -> bool {
+pub fn widgets_so_far(ui: &Ui) -> usize {
+    let layer = ui.layer_id();
+    ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).count())
+}
+
+pub fn focus_in_view(ui: &Ui, since: usize) -> bool {
     let ctx = ui.ctx();
     let focused = ctx.memory(|m| m.focused());
     let seen = ui.id().with("focus in view");
@@ -157,8 +55,11 @@ pub fn focus_in_view(ui: &Ui) -> bool {
         return false;
     }
     ctx.data_mut(|d| d.insert_temp(seen, focused));
-    let widget = focused.and_then(|id| ctx.viewport(|v| v.this_pass.widgets.get(id).copied()));
-    let Some(widget) = widget.filter(|w| w.layer_id == ui.layer_id() && ui.min_rect().intersects(w.rect)) else {
+    let layer = ui.layer_id();
+    let widget = focused.and_then(|id| {
+        ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).skip(since).find(|w| w.id == id).copied())
+    });
+    let Some(widget) = widget else {
         return false;
     };
     let view = ui.clip_rect();
@@ -169,11 +70,22 @@ pub fn focus_in_view(ui: &Ui) -> bool {
     out
 }
 
+// PORT(choice): every scrolled body with controls follows the keys' focus (Settings' sections and rows, Content,
+// Hosting, the update drawer, the mod browser's bodies), as round launcher1 had it on every page; the redesign's
+// Settings, Content, Hosting and drawer bodies (round launcher2) had lost it: Down onto a row under the window's edge
+// left the focus out of sight (Gameplay's toggles at 793..935 at 1280 x 800, round launcher3). The console had no
+// launcher.
+pub fn keep_focus_in_view(ui: &Ui, since: usize) {
+    if focus_in_view(ui, since) {
+        ui.ctx().request_discard("the keyboard's focus moved out of view");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{self, Context, Event, Id, Key, Modifiers, RawInput, Rect, Response, Ui, pos2, vec2};
 
-    use super::body;
+    use super::flow;
 
     const ROWS: usize = 40;
     const BODY: Rect = Rect { min: pos2(100.0, 100.0), max: pos2(500.0, 400.0) };
@@ -233,7 +145,10 @@ mod tests {
             let mut passes = Vec::new();
             let output = self.ctx.run_ui(input, |ui| {
                 let mut pass = Pass::new();
-                body(ui, BODY, "test", |ui| content(ui, &mut pass));
+                flow(ui, "test", BODY, |ui, origin, _| {
+                    content(ui, &mut pass);
+                    pass.controls.last().map_or(0.0, |r| r.rect.bottom() - origin.y)
+                });
                 pass.focused = ui.ctx().memory(|m| m.focused());
                 passes.push(pass);
             });
@@ -261,6 +176,35 @@ mod tests {
         if let Some(i) = pass.focused_control() {
             assert!(pass.in_view(i), "control {i} focused out of view: {:?} in {:?}", pass.controls[i].rect, pass.view);
         }
+    }
+
+    #[test]
+    fn a_control_drawn_after_the_body_is_not_scrolled_to() {
+        let ctx = Context::default();
+        let link = Id::new("link under the body");
+        let mut tops = Vec::new();
+        for frame in 0..4 {
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+            let input =
+                RawInput { screen_rect: Some(screen), time: Some(f64::from(frame) / 60.0), ..RawInput::default() };
+            let mut top = 0.0;
+            let output = ctx.run_ui(input, |ui| {
+                flow(ui, "test", BODY, |ui, origin, _| {
+                    let rows: Vec<Response> = (0..ROWS).map(|i| ui.button(format!("row {i}"))).collect();
+                    top = rows[0].rect.top();
+                    rows.last().map_or(0.0, |r| r.rect.bottom() - origin.y)
+                });
+                let under = Rect::from_min_size(pos2(150.0, BODY.bottom() + 50.0), vec2(80.0, 20.0));
+                ui.interact(under, link, egui::Sense::click());
+                if frame == 1 {
+                    ui.ctx().memory_mut(|m| m.request_focus(link));
+                }
+            });
+            output.drop_without_applying_deltas();
+            tops.push(top);
+        }
+        assert_eq!(ctx.memory(|m| m.focused()), Some(link));
+        assert!(tops.windows(2).all(|w| w[0] == w[1]), "the body scrolled: {tops:?}");
     }
 
     #[test]

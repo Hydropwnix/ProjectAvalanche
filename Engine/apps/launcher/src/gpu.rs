@@ -6,7 +6,7 @@ use eframe::{egui, egui_wgpu, wgpu};
 // taskbar or a window switcher shows, a sixteenth of the 1024-pixel image's pixels to decode at every start.
 // Wayland's compositors take the menu entry's icon instead (`menu_entry.rs`). The console showed the game's tile on
 // its dashboard.
-const ICON: &[u8] = include_bytes!("../../../assets/branding/launcher_icon_256.png");
+pub(crate) const ICON: &[u8] = include_bytes!("../../../assets/branding/launcher_icon_256.png");
 
 pub fn native_options(viewport: egui::ViewportBuilder) -> eframe::NativeOptions {
     let viewport = match icon() {
@@ -52,6 +52,12 @@ mod tests {
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
         assert!(native_options(egui::ViewportBuilder::default()).viewport.icon.is_some());
+    }
+
+    #[test]
+    fn egui_draws_with_one_sample_and_no_depth() {
+        let options = native_options(egui::ViewportBuilder::default());
+        assert_eq!((options.multisampling, options.depth_buffer, options.stencil_buffer), (0, 0, 0));
     }
 
     #[test]

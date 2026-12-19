@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use ssx_assets::port_options::ButtonIcons;
 use ssx_formats::t3db::LocStrings;
 
 use crate::fs::FileSource;
@@ -49,6 +50,8 @@ impl Language {
     }
 }
 
+pub const PS3_SUFFIX: &str = "_PS3";
+
 pub struct Localization {
     pub language: Language,
     pub strings: LocStrings,
@@ -57,6 +60,9 @@ pub struct Localization {
     package_hashes: std::collections::HashSet<u32>,
     port_hashes: std::collections::HashSet<u32>,
     pub content: Option<std::sync::Arc<ssx_assets::content::GameContent>>,
+    icons: ButtonIcons,
+    ps3_wordings: std::collections::HashMap<u32, u32>,
+    worded_reads: std::sync::atomic::AtomicU64,
 }
 
 impl Localization {
@@ -72,6 +78,9 @@ impl Localization {
             package_hashes: Default::default(),
             port_hashes: Default::default(),
             content: None,
+            icons: ButtonIcons::default(),
+            ps3_wordings: Default::default(),
+            worded_reads: Default::default(),
         })
     }
 
@@ -106,11 +115,14 @@ impl Localization {
             package_hashes: Default::default(),
             port_hashes: Default::default(),
             content: None,
+            icons: ButtonIcons::default(),
+            ps3_wordings: Default::default(),
+            worded_reads: Default::default(),
         }
     }
 
     pub fn text(&mut self, key: &str) -> String {
-        match self.strings.get(key) {
+        match self.lookup(key) {
             Some(t) => t.to_string(),
             None => {
                 self.missing.insert(key.to_string());
@@ -129,11 +141,52 @@ impl Localization {
         }
         self.strings.by_hash.insert(hash, (key.to_string(), Some(text.to_string())));
         self.port_hashes.insert(hash);
+        self.note_wording(key, hash);
         Ok(())
     }
 
     pub fn find(&self, key: &str) -> Option<String> {
-        self.strings.get(key).map(str::to_string)
+        self.lookup(key).map(str::to_string)
+    }
+
+    // PORT(choice): with the PlayStation 3 button icons a text of the port's that names the pad's buttons in words says
+    // Sony's names (Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Select, Start, the PS button); the
+    // spellings are the PS3 input names this executable carries (ps3_button_cross 0x821B816C, _circle 0x821B8158,
+    // _square 0x821B82F8, _triangle 0x821B8320, _l1 0x821B81F4, _r1 0x821B8290, _l2 0x821B8204, _r2 0x821B82A0,
+    // _select 0x821B82E4, _start 0x821B830C) and classloader.gfx's CALLOUT_L3 / CALLOUT_R3; the PS button has no name
+    // on the disc (Sony's). The disc's six string tables name no button in words (their buttons are ^A^-style
+    // tokens, drawn as icons). The console had none of these texts; its PS3 build is not this disc.
+    fn lookup(&self, key: &str) -> Option<&str> {
+        let hash = ssx_formats::t3db::loc_hash(key);
+        if let Some(&ps3) = self.ps3_wordings.get(&hash) {
+            self.worded_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let kept = self.package_hashes.contains(&hash) && !self.package_hashes.contains(&ps3);
+            if self.icons.is_playstation()
+                && !kept
+                && let Some((_, t)) = self.strings.by_hash.get(&ps3)
+            {
+                return Some(t.as_deref().unwrap_or(""));
+            }
+        }
+        self.strings.by_hash.get(&hash).map(|(_, t)| t.as_deref().unwrap_or(""))
+    }
+
+    pub fn set_button_icons(&mut self, icons: ButtonIcons) -> bool {
+        std::mem::replace(&mut self.icons, icons) != icons
+    }
+
+    pub fn button_icons(&self) -> ButtonIcons {
+        self.icons
+    }
+
+    pub fn worded_reads(&self) -> u64 {
+        self.worded_reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn note_wording(&mut self, key: &str, hash: u32) {
+        if let Some(base) = key.strip_suffix(PS3_SUFFIX).filter(|b| !b.is_empty()) {
+            self.ps3_wordings.insert(ssx_formats::t3db::loc_hash(base), hash);
+        }
     }
 
     pub fn format(&mut self, key: &str, args: &[&str]) -> String {
@@ -722,6 +775,9 @@ mod tests {
             package_hashes: Default::default(),
             port_hashes: Default::default(),
             content: None,
+            icons: ButtonIcons::default(),
+            ps3_wordings: Default::default(),
+            worded_reads: Default::default(),
         }
     }
 
@@ -869,5 +925,44 @@ mod tests {
         assert_eq!(l.distance(328.115, 2), "0.00");
         assert_eq!(l.distance_with_unit(328.115, 2), "");
         assert_eq!(l.distance_long(328.115, 0), "");
+    }
+
+    #[test]
+    fn a_ps3_wording_reads_with_that_set() {
+        let mut l = loc(Language::English);
+        l.add_port_string("TXT_AVA_T", "Press Y, %1s").unwrap();
+        l.add_port_string("TXT_AVA_T_PS3", "Press Triangle, %1s").unwrap();
+        l.add_port_string("TXT_AVA_U", "Press Y").unwrap();
+        l.add_port_string("TXT_AVA_U_PS3", "Press Triangle").unwrap();
+        l.add_port_string("TXT_AVA_PLAIN", "plain").unwrap();
+        assert_eq!(l.button_icons(), ButtonIcons::Xbox360);
+        assert_eq!(l.format("TXT_AVA_T", &["go"]), "Press Y, go");
+        assert_eq!((l.text("TXT_AVA_PLAIN"), l.worded_reads()), ("plain".to_string(), 1));
+        assert!(l.set_button_icons(ButtonIcons::PlayStation3));
+        assert!(!l.set_button_icons(ButtonIcons::PlayStation3));
+        assert_eq!(l.format("TXT_AVA_T", &["go"]), "Press Triangle, go");
+        assert_eq!(l.find("TXT_AVA_U").as_deref(), Some("Press Triangle"));
+        assert_eq!((l.text("TXT_AVA_PLAIN"), l.worded_reads()), ("plain".to_string(), 3));
+        let package = |key: &str, text: &str| ssx_assets::content::m6::PackageString {
+            key: key.into(),
+            text: text.into(),
+            source: "p".into(),
+        };
+        let refused = l.apply_package_strings(&[
+            package("TXT_AVA_T", "Hold Y, %1s"),
+            package("TXT_AVA_U", "Hold Y"),
+            package("TXT_AVA_U_PS3", "Hold Triangle"),
+        ]);
+        assert!(refused.is_empty());
+        assert_eq!(l.format("TXT_AVA_T", &["go"]), "Hold Y, go");
+        assert_eq!(l.text("TXT_AVA_U"), "Hold Triangle");
+        assert!(l.set_button_icons(ButtonIcons::Xbox360));
+        assert_eq!((l.text("TXT_AVA_T"), l.text("TXT_AVA_U")), ("Hold Y, %1s".to_string(), "Hold Y".to_string()));
+        assert_eq!(l.worded_reads(), 7);
+        l.add_port_string("TXT_AVA_V", "v").unwrap();
+        l.add_port_string("_PS3", "w").unwrap();
+        assert!(l.set_button_icons(ButtonIcons::PlayStation3));
+        assert_eq!((l.text("TXT_AVA_V"), l.text("")), ("v".to_string(), String::new()));
+        assert!(l.missing.contains(""));
     }
 }
