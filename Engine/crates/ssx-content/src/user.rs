@@ -176,20 +176,14 @@ impl UserFolder {
         let Some(dir) = self.kind_dir(kind, false)? else { return Ok(out) };
         let mut seen: std::collections::BTreeMap<String, UserFile> = std::collections::BTreeMap::new();
         let mut twice = std::collections::BTreeSet::new();
-        let mut titles = read_titles(&dir);
-        let titles_before = titles.clone();
+        let titles = self.adopt_sounds(kind, &dir)?;
         for (n, entry) in dir.entries().map_err(io(kind.name()))?.enumerate() {
             if n >= MAX_SCANNED {
                 out.passed_over.push(format!("more than {MAX_SCANNED} entries: the rest is not read"));
                 break;
             }
             let entry = entry.map_err(io(kind.name()))?;
-            let mut file = entry.file_name().to_string_lossy().into_owned();
-            if kind == FileKind::Audio && file_name_of(kind, &file).is_none() {
-                if let Some(taken) = self.adopt(kind, &dir, &file, &mut titles) {
-                    file = taken;
-                }
-            }
+            let file = entry.file_name().to_string_lossy().into_owned();
             let Some(name) = file_name_of(kind, &file) else {
                 if !file.starts_with('.') && !file.contains(".partial") {
                     out.passed_over.push(format!("{file}: not a name of a-z 0-9 _ - with a {} extension", kind.name()));
@@ -217,25 +211,35 @@ impl UserFolder {
             out.passed_over.push(format!("more than {MAX_FILES} files: the rest is not listed"));
         }
         out.files = seen.into_values().take(MAX_FILES).collect();
-        if titles != titles_before {
-            write_titles(&dir, &titles);
-        }
         Ok(out)
     }
 
     // PORT(choice): a sound the player drops in under a name not permitted here is renamed to a permitted one that no
     // file has, and the name it had is kept as its title in `.titles.tsv` beside it; pictures and movies are passed over.
     // The console has no packages and no files of the player's.
-    fn adopt(
-        &self,
-        kind: FileKind,
-        dir: &Dir,
-        file: &str,
-        titles: &mut std::collections::BTreeMap<String, String>,
-    ) -> Option<String> {
-        if file.starts_with('.') || file.contains(".partial") {
-            return None;
+    fn adopt_sounds(&self, kind: FileKind, dir: &Dir) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let mut titles = read_titles(dir);
+        if kind != FileKind::Audio {
+            return Ok(titles);
         }
+        let mut others = Vec::new();
+        for entry in dir.entries().map_err(io(kind.name()))?.take(MAX_SCANNED) {
+            let file = entry.map_err(io(kind.name()))?.file_name().to_string_lossy().into_owned();
+            if file_name_of(kind, &file).is_none() && !file.starts_with('.') && !file.contains(".partial") {
+                others.push(file);
+            }
+        }
+        let before = titles.clone();
+        for (name, title) in others.iter().filter_map(|file| self.adopt(kind, dir, file)) {
+            titles.extend(title.map(|t| (name, t)));
+        }
+        if titles != before {
+            write_titles(dir, &titles);
+        }
+        Ok(titles)
+    }
+
+    fn adopt(&self, kind: FileKind, dir: &Dir, file: &str) -> Option<(String, Option<String>)> {
         let (stem, ext) = file.rsplit_once('.')?;
         let ext = ext.to_ascii_lowercase();
         if !extensions(kind).contains(&ext.as_str()) || stem.trim().is_empty() {
@@ -246,15 +250,14 @@ impl UserFolder {
             return None;
         }
         let name = self.free_name(kind, stem).ok()?;
-        let to = format!("{name}.{ext}");
-        self.rename(kind, file, &to).ok()?;
-        if let Some(t) = title_of(stem) {
-            titles.insert(name, t);
-        }
-        Some(to)
+        self.rename(kind, file, &format!("{name}.{ext}")).ok()?;
+        Some((name, title_of(stem)))
     }
 
     pub fn set_title(&self, kind: FileKind, name: &str, title: &str) {
+        if kind != FileKind::Audio {
+            return;
+        }
         let Ok(Some(dir)) = self.kind_dir(kind, false) else { return };
         let mut titles = read_titles(&dir);
         match title_of(title) {
