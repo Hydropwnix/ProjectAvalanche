@@ -613,6 +613,29 @@ impl FrontEndAudio {
         });
     }
 
+    pub fn intro_holds_music(&mut self) {
+        self.flow.movie_started();
+    }
+
+    // PORT(choice): the port's intro (`shell/game_mode/intro.rs`, not a movie of the movie manager) plays on the movie's
+    // voice without the movie request's 29.97 Hz loop rate (0x823F95C8) and without the transition state for as long
+    // as its voice plays (0x823FB648): it holds the music only until 5.0 s into it ([`Self::intro_holds_music`]), its
+    // sound overlapping the menu's music as it fades; the console has no such intro (its start screen waits for START).
+    pub fn intro_audio(&mut self, feed: Arc<MovieAudio>) {
+        let verbose = self.verbose;
+        self.game.post(move |m, back| {
+            let Some(e) = m.sfx.as_mut() else { return };
+            if !e.mixer.start_movie(feed) {
+                back_log!(back, warn, "fe audio: the intro's voice did not start");
+            }
+            for l in e.mixer.events.drain(..) {
+                if verbose {
+                    back_log!(back, info, "fe audio {l}");
+                }
+            }
+        });
+    }
+
     pub fn frame(&mut self, screen: u32, kind: i32, boot_done: bool, nis: u8, wind: i32, now_ms: f64) {
         let mut movie_ended = false;
         match &self.movie {

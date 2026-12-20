@@ -3,7 +3,7 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
       <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.svg">
-      <img alt="Project Avalanche, the SSX 2012 PC port" src="docs/logo-light.svg" width="600">
+      <img alt="Project Avalanche, the SSX 2012 PC port" src="docs/logo-light.svg" width="480">
     </picture>
   </a>
 </h1>

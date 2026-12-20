@@ -140,14 +140,16 @@ impl Vp6Movie {
         self.audio.clone()
     }
 
-    // PORT(choice): the stopwatch (the time since the movie began, each frame's in full) bounds the voice's time: the
-    // port's voice counts what the mixer has taken, and the mixer runs ahead of the device by its lead, far ahead
-    // after a stall (a 3.7 s movie over in 0.5 s, 2026-10-12). The console's timer read the audio renderer's own
-    // played frames (0x82A4B178: consumed frames / source rate), which no output runs ahead of.
+    // PORT(choice): the voice's time is the time heard, what the mixer has taken less the lead it renders ahead of the
+    // device and the device's delay (the host's report, else its buffer's model; the picture was 136 ms ahead of the
+    // sound on the boot movie with a simulated ALSA device of 2048-frame periods), and the stopwatch (the time since
+    // the movie began, each frame's in full) bounds it: the mixer runs far ahead after a stall (a 3.7 s movie over in
+    // 0.5 s, 2026-10-12). The console's timer read the audio renderer's own played frames (0x82A4B178: consumed frames
+    // / source rate), which no output runs ahead of.
     fn clock(&mut self, dt: f64) -> (f64, bool) {
         self.stopwatch += dt;
         match &self.audio {
-            Some(a) if a.attached() => match a.played_seconds() {
+            Some(a) if a.attached() => match a.audible_seconds() {
                 Some(t) => (t.min(self.stopwatch), true),
                 None if self.stopwatch < super::VOICE_WAIT => (0.0, true),
                 None => (self.stopwatch - super::VOICE_WAIT, false),

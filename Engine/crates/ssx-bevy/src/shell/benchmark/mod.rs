@@ -36,7 +36,7 @@ pub const SCENES: [Scene; 8] = [
     Scene {
         id: "fe",
         title: "the front end: the Project Avalanche menu over the turning 3-D globe",
-        kind: Kind::FrontEnd { script: "7:start,9.5:a", from: 15.0, seconds: 30.0 },
+        kind: Kind::FrontEnd { script: "", from: 15.0, seconds: 30.0 },
     },
     Scene {
         id: "alps",

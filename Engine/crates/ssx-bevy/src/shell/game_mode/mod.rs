@@ -34,6 +34,7 @@ mod exit;
 pub(crate) use exit::ExitWait;
 mod frame;
 mod ghosts;
+mod intro;
 mod live;
 mod maps;
 mod mod_menus;
@@ -443,6 +444,7 @@ struct Shell {
     movie_sprite: Entity,
     movie_camera: Entity,
     backdrop: backdrop::BackdropMovie,
+    intro: intro::IntroView,
     ready_frames: u32,
     started: bool,
     hold: u32,
@@ -768,7 +770,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     crate::audio::sfx::register(&mut app);
     fe_audio::register(&mut app);
     game_level::register(&mut app);
-    let test_run = !a.script.is_empty()
+    let test_run = a.benchmark.is_some()
+        || !a.script.is_empty()
         || !a.level_scripts.is_empty()
         || a.autoplay
         || a.follow_prompts
@@ -817,6 +820,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             ui::fade::FadeCamera,
         ))
         .id();
+    let intro = intro::IntroView::spawn(app.world_mut());
     #[cfg(feature = "scripts")]
     app.init_resource::<crate::shell::relaunch::MapRelaunch>();
     app.insert_resource(GameUiRes(game))
@@ -869,6 +873,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             movie_sprite,
             movie_camera,
             backdrop: backdrop::BackdropMovie::new(ssx_assets::content::GameContent::of(&a.big_root)),
+            intro,
             ready_frames: 0,
             started: false,
             hold: 0,

@@ -33,6 +33,7 @@ pub struct DeviceFeed {
     last_render: (u64, u64),
     profile: Option<Vec<usize>>,
     infer: bool,
+    host_delay: Option<Duration>,
 }
 
 impl DeviceFeed {
@@ -65,8 +66,9 @@ impl DeviceFeed {
             last_render: (stats::RENDERED.load(Relaxed), stats::RENDERED_NS.load(Relaxed)),
             profile,
             infer: false,
+            host_delay: None,
         };
-        feed.publish_buffer();
+        stats::HOST_DELAY_NS.store(u64::MAX, Relaxed);
         feed
     }
 
@@ -77,12 +79,12 @@ impl DeviceFeed {
     pub fn set_buffer(&mut self, frames: usize, infer: bool) {
         self.format.buffer = frames;
         self.infer = infer;
-        self.publish_buffer();
     }
 
-    fn publish_buffer(&self) {
-        let frames = self.format.buffer as u64 * u64::from(RATE) / u64::from(self.format.rate.max(1));
-        stats::DEVICE.store(frames, Relaxed);
+    pub fn report_delay(&mut self, delay: Option<Duration>) {
+        self.host_delay = delay;
+        let ns = delay.map_or(u64::MAX, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX - 1));
+        stats::HOST_DELAY_NS.store(ns, Relaxed);
     }
 
     pub fn fill(&mut self, data: &mut [f32]) {
@@ -97,6 +99,8 @@ impl DeviceFeed {
             stats::STARVED.fetch_add(1, Relaxed);
         }
         let held = Duration::from_secs_f64(self.format.buffer.saturating_sub(frames) as f64 / rate);
+        let ahead = self.host_delay.take().unwrap_or(held);
+        self.out.hand(begin + ahead + Duration::from_secs_f64(frames as f64 / rate));
         let wait = if known { held.clamp(Duration::from_millis(10), Duration::from_millis(100)) } else { WAIT_UNKNOWN };
         let need = self.resampler.as_ref().map_or(frames, |r| r.need(frames));
         let lead = self.lead;

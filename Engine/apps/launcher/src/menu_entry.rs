@@ -14,8 +14,8 @@ const ICON: &str = "project-avalanche";
 const MAX_ENTRY: u64 = 64 * 1024;
 // PORT(choice): the launcher's icon at the sizes of the hicolor theme's folders for programs, 16 to 512 pixels (48 is
 // the one the Icon Theme Specification requires), scaled at the install from its 1024-pixel image
-// (`launcher_icon_1024.png`, the maintainer's art of 2026-12-10; the same icon as the Windows program's
-// `launcher_icon.ico`). A PC's menu; the console's dashboard had a tile of its own.
+// (`launcher_icon_1024.png`, the crystal of the maintainer's logo of 2026-12-20; the same icon as the Windows
+// program's `launcher_icon.ico`). A PC's menu; the console's dashboard had a tile of its own.
 pub const SIZES: [usize; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 const LOGO: &[u8] = include_bytes!("../../../assets/branding/launcher_icon_1024.png");
 

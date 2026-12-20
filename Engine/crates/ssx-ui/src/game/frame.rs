@@ -10,6 +10,15 @@ impl GameUi {
             || self.stops.holds_nav()
     }
 
+    fn intro_menu_up(&self) -> bool {
+        let Some(fe) = self.fe.as_ref().filter(|f| f.ava.intro.covers()) else { return false };
+        if self.views_loading() {
+            return false;
+        }
+        let menu = fe.screen != fe::screens::id::BOOT && !self.nav.is_active("backgroundcontainer_on");
+        menu || !fe.popups.stack.is_empty()
+    }
+
     pub fn menus_settled(&self) -> bool {
         use super::fe::{busy, progression};
         let Some(fe) = self.fe.as_ref() else { return false };
@@ -129,6 +138,7 @@ impl GameUi {
         scene: Option<f64>,
     ) {
         let reads = self.frame_state_step();
+        let menu_up = self.intro_menu_up();
         if self.fe.as_ref().is_some_and(fe::FrontEnd::movie_queued) {
             self.pointer_lost();
             let mut nav_events = Vec::new();
@@ -140,6 +150,7 @@ impl GameUi {
                     nav_idle: self.nav.idle(),
                 };
                 fe.update(&mut fenv, dt);
+                fe::ava::intro::update(fe, &mut fenv, dt, menu_up);
                 if let Some(dt) = scene {
                     fe::globe::scene_update(fe, &mut fenv, dt);
                 }
@@ -209,6 +220,7 @@ impl GameUi {
                     nav_idle: self.nav.idle(),
                 };
                 fe.update(&mut fenv, dt);
+                fe::ava::intro::update(fe, &mut fenv, dt, menu_up);
                 if self.store.active.iter().any(|p| p == "globe") {
                     fe::globe::provider_update(fe, &mut fenv);
                 }

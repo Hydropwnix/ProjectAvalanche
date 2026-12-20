@@ -49,6 +49,8 @@ struct Lead {
     pulled: Option<Instant>,
     next_pull: usize,
     settle: u8,
+    device_until: Option<Instant>,
+    handing: Option<Instant>,
 }
 
 impl Lead {
@@ -58,6 +60,17 @@ impl Lead {
 
     fn level(&self) -> usize {
         self.frames.len() / self.channels
+    }
+
+    fn heard_at(&self, now: Instant) -> Option<Instant> {
+        let lead = Duration::from_nanos(self.level() as u64 * 1_000_000_000 / u64::from(RATE));
+        Some(self.device_until?.max(now) + lead)
+    }
+
+    fn publish_heard(&self) {
+        let Some(at) = self.heard_at(Instant::now()) else { return };
+        let ns = at.saturating_duration_since(stats::epoch()).as_nanos();
+        stats::HEARD_AT_NS.store(u64::try_from(ns).unwrap_or(u64::MAX).max(1), Ordering::Relaxed);
     }
 
     // PORT(choice): the port's mixer renders ahead of the device in bursts (a PC device pulls 441…8192 frames at its own
@@ -130,6 +143,8 @@ impl Output {
             pulled: None,
             next_pull: 0,
             settle: SETTLE_PULLS,
+            device_until: None,
+            handing: None,
         };
         stats::LEAD.store(margin as u64, Ordering::Relaxed);
         let inner = Arc::new(Inner { lead: Mutex::new(lead), room: Condvar::new(), ready: Condvar::new() });
@@ -178,6 +193,10 @@ impl Output {
         self.0.0.state().channels
     }
 
+    pub fn hand(&self, until: Instant) {
+        self.0.0.state().handing = Some(until);
+    }
+
     pub fn pull(&self, out: &mut [f32], wait: Duration) -> Pull {
         let inner = &self.0.0;
         let mut lead = inner.state();
@@ -188,6 +207,10 @@ impl Output {
         lead.pulls[slot] = need;
         lead.next_pull = slot + 1;
         if !lead.primed {
+            if let Some(until) = lead.handing.take() {
+                lead.device_until = Some(until);
+            }
+            lead.publish_heard();
             drop(lead);
             inner.room.notify_one();
             out.fill(0.0);
@@ -231,6 +254,10 @@ impl Output {
         }
         stats::LEAD.store(lead.margin as u64, Ordering::Relaxed);
         stats::QUEUED.store(lead.level() as u64, Ordering::Relaxed);
+        if let Some(until) = lead.handing.take() {
+            lead.device_until = Some(until);
+        }
+        lead.publish_heard();
         drop(lead);
         inner.room.notify_one();
         out[ch * got..].fill(0.0);
@@ -242,9 +269,23 @@ impl Output {
 }
 
 pub fn delay() -> Duration {
-    let frames = stats::QUEUED.load(Ordering::Relaxed) + stats::DEVICE.load(Ordering::Relaxed) * 3 / 4;
-    Duration::from_secs_f64(frames as f64 / f64::from(RATE))
+    match stats::HEARD_AT_NS.load(Ordering::Relaxed) {
+        0 => Duration::ZERO,
+        at => Duration::from_nanos(at).saturating_sub(stats::epoch().elapsed()),
+    }
 }
+
+pub fn heard_after(frames: usize) -> u64 {
+    match stats::HEARD_AT_NS.load(Ordering::Relaxed) {
+        0 => 0,
+        at => {
+            let now = u64::try_from(stats::epoch().elapsed().as_nanos()).unwrap_or(u64::MAX);
+            at.max(now).saturating_add(frames as u64 * 1_000_000_000 / u64::from(RATE))
+        }
+    }
+}
+
+const FRAME_NS: u64 = MIX_FRAMES as u64 * 1_000_000_000 / RATE as u64;
 
 const DRAIN_PERIOD: Duration = Duration::from_nanos(FRAME_SAMPLES as u64 * 1_000_000_000 / MIXER_RATE as u64);
 
@@ -312,6 +353,13 @@ fn mixer_thread(inner: &Inner, mut mix: OutputMix, mut inbox: MixInbox, scheduli
         lead.frames.extend(&frame);
         stats::QUEUED.store(lead.level() as u64, Ordering::Relaxed);
         if lead.want > 0 {
+            if stats::HEARD_AT_NS.load(Ordering::Relaxed) > 0 {
+                stats::HEARD_AT_NS.fetch_add(FRAME_NS, Ordering::Relaxed);
+            }
+        } else {
+            lead.publish_heard();
+        }
+        if lead.want > 0 {
             stats::ON_DEMAND.fetch_add(MIX_FRAMES as u64, Ordering::Relaxed);
             inner.ready.notify_one();
         }
@@ -352,6 +400,8 @@ mod tests {
             pulled: Some(t),
             next_pull: 0,
             settle: 0,
+            device_until: None,
+            handing: None,
         };
         assert_eq!(lead.step(), Some(t + Duration::from_nanos(3 * 256 * 1_000_000_000 / 48_000)));
         lead.want = 1;
@@ -365,6 +415,32 @@ mod tests {
         lead.primed = true;
         lead.frames.truncate(2 * MARGIN);
         assert_eq!(lead.step(), None, "within the margin");
+    }
+
+    #[test]
+    fn the_newest_frame_is_heard_after_the_device_and_the_lead() {
+        let t = Instant::now();
+        let mut lead = Lead {
+            frames: vec![0.0; 2 * 4800].into(),
+            channels: 2,
+            want: 0,
+            stop: false,
+            primed: true,
+            margin: MARGIN,
+            floor: MARGIN,
+            low: isize::MAX,
+            since: t,
+            pulls: [0; PULL_WINDOW],
+            pulled: Some(t),
+            next_pull: 0,
+            settle: 0,
+            device_until: None,
+            handing: None,
+        };
+        assert_eq!(lead.heard_at(t), None, "no pull yet");
+        lead.device_until = Some(t + Duration::from_millis(40));
+        assert_eq!(lead.heard_at(t), Some(t + Duration::from_millis(140)), "40 ms in the device, 4800 frames");
+        assert_eq!(lead.heard_at(t + Duration::from_millis(60)), Some(t + Duration::from_millis(160)), "device empty");
     }
 
     #[test]

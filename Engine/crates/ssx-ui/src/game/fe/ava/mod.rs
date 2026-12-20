@@ -4,6 +4,7 @@ pub mod credits;
 pub mod files;
 pub mod hub;
 pub mod hud_layout;
+pub mod intro;
 pub mod keyboard;
 pub mod maps;
 pub mod mods;
@@ -23,6 +24,7 @@ pub mod settings_writer;
 pub struct Ava {
     pub keyboard: keyboard::Keyboard,
     pub hub: hub::Hub,
+    pub intro: intro::Intro,
     pub options: options::Options,
     pub profile: profile::PlayerProfile,
     #[cfg(feature = "net")]

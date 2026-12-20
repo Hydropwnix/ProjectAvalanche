@@ -159,6 +159,7 @@ impl Model {
         while !stop.load(Relaxed) {
             play(self, &mut at);
             if buffer - self.queued >= period {
+                self.feed.report_delay(Some(Duration::from_secs_f64(self.queued / rate)));
                 self.callback(self.spec.period);
                 play(self, &mut at);
                 self.queued += period;

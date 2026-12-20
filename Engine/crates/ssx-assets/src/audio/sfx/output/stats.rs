@@ -15,7 +15,13 @@ pub static SILENCE: AtomicU64 = AtomicU64::new(0);
 pub static LEAD: AtomicU64 = AtomicU64::new(0);
 
 pub static QUEUED: AtomicU64 = AtomicU64::new(0);
-pub static DEVICE: AtomicU64 = AtomicU64::new(0);
+pub static HEARD_AT_NS: AtomicU64 = AtomicU64::new(0);
+pub static HOST_DELAY_NS: AtomicU64 = AtomicU64::new(u64::MAX);
+
+pub fn epoch() -> Instant {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
 
 pub static PULLS: AtomicU64 = AtomicU64::new(0);
 pub static PULLED: AtomicU64 = AtomicU64::new(0);

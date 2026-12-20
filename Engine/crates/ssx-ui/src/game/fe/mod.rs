@@ -470,6 +470,20 @@ impl FrontEnd {
     }
 
     pub fn play_sound(&mut self, id: i32) {
+        match ava::intro::sound(self, id) {
+            ava::intro::Sound::Play => {}
+            ava::intro::Sound::Hide => {
+                self.note(format!(
+                    "FE manager play-sound {id}: the start screen's prompt, under the intro: not played"
+                ));
+                return;
+            }
+            ava::intro::Sound::Hold => {
+                ava::intro::hold_sound(self, id);
+                self.note(format!("FE manager play-sound {id}: under the intro, held for its hand-over"));
+                return;
+            }
+        }
         self.note(format!("FE manager play-sound {id} (message 0xA80A89B7)"));
         self.ui_sounds.push(id);
     }

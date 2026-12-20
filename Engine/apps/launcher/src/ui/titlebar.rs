@@ -92,7 +92,7 @@ fn cursor(direction: ResizeDirection) -> CursorIcon {
     }
 }
 
-// PORT(choice): the title bar shows the launcher's icon (the window's own, `gpu::ICON`: the maintainer's art,
+// PORT(choice): the title bar shows the launcher's icon (the window's own, `gpu::ICON`: the logo's crystal,
 // `Engine/assets/branding/launcher_icon_256.png`) where the approved mockup has its cyan mark (index.html
 // `svg.mark`, styles.css `.titlebar .mark` 18 × 14), by the coordinator's word of 2026-12-18 (the maintainer's icon
 // rather than a mark of the redesign's own): 14 × 14, the mark's height, centred in the mark's 18 px so that the name

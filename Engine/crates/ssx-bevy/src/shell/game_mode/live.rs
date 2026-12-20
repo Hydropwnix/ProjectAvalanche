@@ -25,16 +25,16 @@ impl Shell {
     pub(super) fn boot_press(&mut self, ui: &mut GameUi, who: &str) {
         let screen = ui.fe.as_ref().map(|fe| fe.screen);
         let movie = ui.fe.as_ref().is_some_and(|fe| fe.movie.is_some());
-        if screen != Some(ssx_ui::game::fe::screens::id::BOOT) || movie || self.host.time < self.launch_start_at {
+        let intro = ui.fe.as_ref().is_some_and(|fe| fe.ava.intro.holds_start());
+        if screen != Some(ssx_ui::game::fe::screens::id::BOOT)
+            || movie
+            || intro
+            || self.host.time < self.launch_start_at
+        {
             return;
         }
-        if ui.fe.as_ref().is_some_and(|fe| fe.saveload.dialog == Some(0xC)) {
-            info!("shell: {who}: A on the save library's autosave notice");
-            self.host.press(ui, Button::DigitalOne);
-        } else {
-            info!("shell: {who}: START on the boot screen first (the boot flow ends on the main menu)");
-            self.host.press(ui, Button::Start);
-        }
+        info!("shell: {who}: START on the boot screen first (the boot flow ends on the main menu)");
+        self.host.press(ui, Button::Start);
         self.launch_start_at = self.host.time + 1.0;
     }
 

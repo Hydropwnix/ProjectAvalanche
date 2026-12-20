@@ -13,6 +13,10 @@ use ssx_assets::sfx::output::{Output, RATE, stats};
 // (`SSX_AUDIO_BUFFER=<frames>` tries another); the console's XAudio takes 256-sample frames.
 const BUFFER_SECONDS: f64 = 0.05;
 
+const HOST_DELAY_MAX: Duration = Duration::from_secs(1);
+
+const HOST_REPORTS_DELAY: bool = !cfg!(windows);
+
 #[derive(Default)]
 struct Shared {
     callbacks: AtomicU64,
@@ -40,6 +44,7 @@ pub struct AudioDevice {
     capture: Option<PathBuf>,
     opens: u32,
     failure: Option<String>,
+    delay_line_at: Option<Instant>,
 }
 
 fn buffer_frames(rate: u32) -> u32 {
@@ -100,8 +105,12 @@ fn build(
     use cpal::SampleFormat as F;
     let channels = usize::from(config.channels.max(1));
     let (data_shared, mut scratch) = (shared.clone(), Vec::new());
-    let data = move |data: &mut cpal::Data, _: &cpal::OutputCallbackInfo| {
+    let data = move |data: &mut cpal::Data, info: &cpal::OutputCallbackInfo| {
         let frames = data.len() / channels;
+        if HOST_REPORTS_DELAY {
+            let at = info.timestamp();
+            feed.report_delay(at.playback.duration_since(&at.callback).filter(|d| *d <= HOST_DELAY_MAX));
+        }
         if data_shared.callbacks.fetch_add(1, Relaxed) == 0 {
             data_shared.first.store(frames, Relaxed);
         }
@@ -232,6 +241,7 @@ fn open_device(
 
 const SILENT_STREAM: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(5);
+const DELAY_LINE_AFTER: Duration = Duration::from_secs(2);
 
 impl AudioDevice {
     pub fn start(output: Output) -> Self {
@@ -248,6 +258,7 @@ impl AudioDevice {
             capture,
             opens: 0,
             failure: None,
+            delay_line_at: None,
         };
         device.open();
         device
@@ -317,16 +328,31 @@ pub fn watch(mut device: ResMut<AudioDevice>) {
         if matches!(d.stream, Some(Stream::Sim { .. })) {
             info!("audio: {line}; lead {} frames beyond a pull", stats::LEAD.load(Relaxed));
             d.opened = None;
+            d.delay_line_at = Some(Instant::now() + DELAY_LINE_AFTER);
         } else if callbacks > 0 {
             info!(
                 "audio: {line}, the first callback {first} frames; lead {} frames beyond a pull",
                 stats::LEAD.load(Relaxed)
             );
             d.opened = None;
+            d.delay_line_at = Some(Instant::now() + DELAY_LINE_AFTER);
         } else if at.elapsed() > SILENT_STREAM {
             warn!("audio: {line}, but no callback in {:.0} s", at.elapsed().as_secs_f32());
             d.opened = None;
         }
+    }
+    if d.delay_line_at.is_some_and(|t| Instant::now() >= t) {
+        d.delay_line_at = None;
+        let device = match stats::HOST_DELAY_NS.load(Relaxed) {
+            u64::MAX => "its buffer's model".to_string(),
+            ns => format!("the host's report {:.1} ms at the last callback", ns as f64 * 1e-6),
+        };
+        info!(
+            "audio: a frame mixed now is heard {:.1} ms later (the lead {} frames beyond a pull, the device's delay by \
+             {device})",
+            ssx_assets::sfx::output::delay().as_secs_f64() * 1e3,
+            stats::LEAD.load(Relaxed)
+        );
     }
     if let Some(line) = d.reporter.poll() {
         warn!("{line}");

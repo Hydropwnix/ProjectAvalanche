@@ -79,6 +79,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
             fe.boot.play_intro = v.play_intro;
             fe.boot.attract_off = v.attract_started;
         }
+        port_intro(fe, env);
         return;
     }
     env.values.set_bool(BOOT_LOGO_STARTED, true);
@@ -99,6 +100,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
         }
     }
     env.nav_events.push("backgroundcontainer_enable".into());
+    port_intro(fe, env);
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
@@ -114,6 +116,9 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
     if fe.boot.attract_off || env.values.bool(BOOT_FLOW_STARTED) {
         return;
     }
+    if crate::game::fe::ava::intro::attract(fe) {
+        return;
+    }
     fe.boot.attract -= dt;
     if fe.boot.attract - dt <= 0.0 {
         fe.queue_movie(MovieRequest::new(ATTRACT_MOVIE, "attract"));
@@ -123,6 +128,16 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
         fe.boot.play_intro = false;
         fe.publish.push(LOGO_DATA.into());
     }
+}
+
+fn port_intro(fe: &mut FrontEnd, env: &FeEnv) {
+    if fe.boot.esrb.is_none_or(|e| e.played) && !fe.boot.attract_off && !env.values.bool(BOOT_FLOW_STARTED) {
+        crate::game::fe::ava::intro::attract(fe);
+    }
+}
+
+pub fn flow_started(values: &UiValues) -> bool {
+    values.bool(BOOT_FLOW_STARTED)
 }
 
 fn esrb_done(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -154,6 +169,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: f64) {
             }
             fe.boot.attract_off = false;
             fe.boot.attract = ATTRACT_SECONDS;
+            port_intro(fe, env);
         }
         "A_BootESRBStart" => {
             if let Some(e) = fe.boot.esrb.as_mut() {

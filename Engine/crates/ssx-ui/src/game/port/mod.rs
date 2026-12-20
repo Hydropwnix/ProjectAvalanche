@@ -362,6 +362,7 @@ impl crate::game::GameUi {
             port.layouts.push(Layout::parse(&path, &read_text(files, &path)?).map_err(anyhow::Error::msg)?);
         }
         fe.ava.hub.on = true;
+        fe.ava.intro.on = true;
         self.port = Some(port);
         Ok(())
     }

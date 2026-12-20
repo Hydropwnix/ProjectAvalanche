@@ -1,3 +1,4 @@
+mod clock;
 mod vp6;
 mod webm;
 
@@ -105,7 +106,7 @@ impl MoviePlayback {
 
     pub fn failure(&self) -> Option<(&ssx_content::ContentId, &str, &str)> {
         match &self.inner {
-            Inner::Package(m) => m.failure.as_deref().map(|f| (&m.id, m.source.as_str(), f)),
+            Inner::Package(m) => m.failure.as_deref().zip(m.id.as_ref()).map(|(f, id)| (id, m.source.as_str(), f)),
             Inner::Disc(_) => None,
         }
     }
@@ -140,7 +141,7 @@ impl LoopingMovie {
     }
 
     pub fn failure(&self) -> Option<(&ssx_content::ContentId, &str, &str)> {
-        self.0.failure.as_deref().map(|f| (&self.0.id, self.0.source.as_str(), f))
+        self.0.failure.as_deref().zip(self.0.id.as_ref()).map(|(f, id)| (id, self.0.source.as_str(), f))
     }
 
     pub fn source(&self) -> &str {
@@ -244,5 +245,47 @@ impl SilentMovie {
             Silent::Disc(m) => format!("{}: VP6 {} frames at {:.2} fps, silent{looping}", self.name, m.frames, m.fps),
             Silent::Package(m) => format!("{}, silent{looping}", m.describe()),
         }
+    }
+}
+
+pub struct IntroMovie(Box<WebmMovie>);
+
+pub struct IntroStart(webm::Started);
+
+impl IntroMovie {
+    pub fn start(name: &str, bytes: &'static [u8]) -> Result<IntroStart> {
+        WebmMovie::start_embedded(name, bytes).map(IntroStart)
+    }
+
+    pub fn show(start: IntroStart, images: &mut Assets<Image>) -> Self {
+        Self(Box::new(WebmMovie::embedded(start.0, images)))
+    }
+
+    pub fn advance(&mut self, dt: f64, images: &mut Assets<Image>) -> bool {
+        self.0.advance(dt, images)
+    }
+
+    pub fn picture(&self) -> Option<&Handle<Image>> {
+        self.0.frame().map(|_| &self.0.image)
+    }
+
+    pub fn time(&self) -> f64 {
+        self.0.time
+    }
+
+    pub fn audio(&self) -> Option<Arc<MovieAudio>> {
+        self.0.audio()
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        self.0.failure.as_deref()
+    }
+
+    pub fn describe(&self) -> String {
+        self.0.describe()
+    }
+
+    pub fn picture_counts(&self) -> String {
+        self.0.picture_counts()
     }
 }

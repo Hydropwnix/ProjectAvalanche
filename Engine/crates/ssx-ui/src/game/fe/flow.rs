@@ -24,9 +24,7 @@ pub fn signed_in(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
     profile_into_sign_in(fe, env);
     fe.note(format!("Profile_OnSignIn (controller {device}): Explore drops unlocked"));
     super::pads::sign_in(fe, device);
-    if super::saveload::lead_profile_load(fe, env, device) {
-        fe.savemgr.sign_in_lead_done(device);
-    }
+    super::saveload::lead_profile_load(fe, env, device);
 }
 
 /// own job after it). The port runs it at the job's step after state 7 (`savemgr`, a `PORT(choice)` there).

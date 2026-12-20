@@ -145,28 +145,23 @@ pub fn show(fe: &mut FrontEnd, env: &mut FeEnv, d: Dialog) {
     fe.saveload.dialog = Some(d.id);
 }
 
-pub fn autosave_notice(loc: &mut Localization) -> Dialog {
-    Dialog {
-        id: 0xC,
-        body: format(loc, "SL_AutoSaveAlwaysOn", &[], true),
-        buttons: vec![format(loc, "SL_Okay", &[], true)],
-        default_button: 0,
-    }
-}
-
 fn save_icon(fe: &mut FrontEnd, env: &mut FeEnv, on: bool) {
     fe.busy.set_saving(env, on);
 }
 
-pub fn lead_profile_load(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) -> bool {
+// PORT(choice): the flow starts at its load (state 0) without the autosave notice (the user, 2026-12-19: one press less
+// after START at every start of the game; the notice speaks to the console's owner). The console's flow, set up with
+// "autosave always on" (the library's flags 5, bit 2 → the device manager's +0x63), opens in 0x83169548 with dialog
+// 0xC (the table 0x83167278's case 0xC: `SL_AutoSaveAlwaysOn` "This title uses an autosave feature. … Please do not
+// turn off your Xbox 360 console while the autosave icon is displayed." with the one answer `SL_Okay`; the case also
+// posts 0x10AD2001 {0, 1}, the busy icon's "Saving" form until the flow's result) in state 0x16, whose any answer goes
+// to state 0. The port's saves still show that icon while they write (`savemgr`: `FlowAutoSave`'s own 0x10AD2001).
+pub fn lead_profile_load(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
     fe.saveload.signing_in = Some(device);
-    let d = autosave_notice(env.loc);
-    show(fe, env, d);
-    save_icon(fe, env, true);
-    false
+    load(fe, env);
 }
 
-fn after_notice(fe: &mut FrontEnd, env: &mut FeEnv) {
+fn load(fe: &mut FrontEnd, env: &mut FeEnv) {
     match fe.saveload.load_error {
         None if std::mem::take(&mut fe.saveload.no_file) => {
             fe.note("SaveLoad: no profile file (the find fails, 0x17 → 0x11): a new one saved");
@@ -184,7 +179,6 @@ pub fn answer(fe: &mut FrontEnd, env: &mut FeEnv, index: i32) {
     let Some(id) = fe.saveload.dialog.take() else { return };
     fe.note(format!("SaveLoad dialog {id:#x}: answer {index} (message 0x10AD1002)"));
     match (id, index) {
-        (0xC, _) => after_notice(fe, env),
         (0x29, i) => fe.savemgr.answer(i),
         (0x23, 0) => fe.saveload.requests.push(Request::Load),
         (0x23, 1) => {
@@ -304,14 +298,5 @@ mod tests {
         assert_eq!(d.buttons, vec![loc.text("SL_RETRY"), loc.text("SL_CANCEL")]);
         let file = loc.text(super::GHOSTS_DISPLAY_NAME);
         assert_eq!(d.body, super::fill(&loc.text("SSXV_FILE_CORRUPT_RECREATE"), &[file]));
-    }
-
-    #[test]
-    fn the_autosave_notice_has_one_answer() {
-        let mut loc = crate::game::loc::Localization::empty(crate::game::loc::Language::English);
-        let d = super::autosave_notice(&mut loc);
-        assert_eq!((d.id, d.default_button), (0xC, 0));
-        assert_eq!(d.buttons, vec![loc.text("SL_Okay")]);
-        assert_eq!(d.body, loc.text("SL_AutoSaveAlwaysOn"));
     }
 }

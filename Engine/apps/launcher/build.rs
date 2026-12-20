@@ -15,8 +15,9 @@ fn main() {
         bin: "project-avalanche",
         file: "Project Avalanche.exe",
         description: "Project Avalanche launcher",
-        // PORT(choice): the launcher's icon is the project's own (`assets/branding/launcher_icon.ico`, the maintainer's
-        // art of 2026-12-10, 9 sizes from 16 to 256 pixels); the console showed the game's tile on its dashboard.
+        // PORT(choice): the launcher's icon is the project's own (`assets/branding/launcher_icon.ico`, the crystal of
+        // the maintainer's logo of 2026-12-20, 9 sizes from 16 to 256 pixels, made by `launcher_icon.py`); the console
+        // showed the game's tile on its dashboard.
         icon: Some("../../assets/branding/launcher_icon.ico"),
     }]);
 }
