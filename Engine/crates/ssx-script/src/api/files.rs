@@ -42,7 +42,7 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
             ("artist", Ty::Opt(&TAG)),
         ],
     ),
-    ("PickOptions", &[("kind", KIND), ("title", Ty::Opt(&Ty::Str { max: MAX_TITLE }))]),
+    ("PickOptions", &[("kind", KIND), ("also", Ty::Opt(&KIND)), ("title", Ty::Opt(&Ty::Str { max: MAX_TITLE }))]),
 ];
 
 pub static SPECS: &[Spec] = &[
@@ -208,6 +208,10 @@ fn pick(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
         Some(super::Arg::Str(k)) => declared(ctx, k)?,
         _ => return Err("options.kind: image, audio or movie".into()),
     };
+    let also = match a.field(0, "also") {
+        Some(super::Arg::Str(k)) => Some(declared(ctx, k)?).filter(|&k| k != kind),
+        _ => None,
+    };
     let title = match a.field(0, "title") {
         Some(super::Arg::Str(t)) => title_text(t),
         _ => String::new(),
@@ -229,7 +233,7 @@ fn pick(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
     let now = w.now;
     w.game.files.pick_allowed(&ctx.package, now)?;
     let request = w.game.files.start_pick(&ctx.package, callback, now);
-    w.game.orders.files.picks.push(PickOrder { request, package: ctx.package.clone(), kind, title });
+    w.game.orders.files.picks.push(PickOrder { request, package: ctx.package.clone(), kind, also, title });
     Ok(vec![Ret::Bool(true)])
 }
 
