@@ -21,7 +21,7 @@ static GLOWS: Mutex<Option<BTreeMap<(u32, u8), Glow>>> = Mutex::new(None);
 static PLAYER: Mutex<Option<Glow>> = Mutex::new(None);
 
 fn path() -> Option<std::path::PathBuf> {
-    Some(crate::app_dir().join("board_glow.txt"))
+    Some(crate::app_dir()?.join("board_glow.txt"))
 }
 
 fn load() -> BTreeMap<(u32, u8), Glow> {
@@ -160,7 +160,7 @@ pub fn from_hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
 static NAMES: Mutex<Option<BTreeMap<(u32, u8), String>>> = Mutex::new(None);
 
 fn names_path() -> Option<std::path::PathBuf> {
-    Some(crate::app_dir().join("board_names.txt"))
+    Some(crate::app_dir()?.join("board_names.txt"))
 }
 
 fn with_names<R>(f: impl FnOnce(&mut BTreeMap<(u32, u8), String>) -> R) -> R {
@@ -246,7 +246,7 @@ fn recent_line((c, finish): &Recent) -> String {
 }
 
 fn recent_path() -> Option<std::path::PathBuf> {
-    Some(crate::app_dir().join("recent_colours.txt"))
+    Some(crate::app_dir()?.join("recent_colours.txt"))
 }
 
 fn with_recent<R>(f: impl FnOnce(&mut Vec<Recent>) -> R) -> R {

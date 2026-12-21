@@ -21,7 +21,7 @@ pub mod self_check;
 pub mod suit_colours;
 pub mod text;
 
-pub use app_dir::app_dir;
+pub use app_dir::{app_dir, set_app_dir};
 pub use master::OFFICIAL_MASTER;
 pub use mods::{MODS_INDEX_PUBLIC_KEY, MODS_INDEX_SIGNATURE_URL, MODS_INDEX_URL, MODS_MEDIA_BASE};
 

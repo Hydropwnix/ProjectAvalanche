@@ -30,7 +30,7 @@ fn path() -> Option<std::path::PathBuf> {
     if cfg!(test) || !kept() {
         return None;
     }
-    Some(ssx_core::app_dir().join("event_loadouts.txt"))
+    Some(ssx_core::app_dir()?.join("event_loadouts.txt"))
 }
 
 fn load() -> Loadouts {
@@ -117,7 +117,7 @@ fn last_rider_path() -> Option<std::path::PathBuf> {
     if cfg!(test) || !kept() {
         return None;
     }
-    Some(ssx_core::app_dir().join("last_rider.txt"))
+    Some(ssx_core::app_dir()?.join("last_rider.txt"))
 }
 
 /// The rider last chosen (a port addition: kept on disk at once, so the character select opens on them next launch

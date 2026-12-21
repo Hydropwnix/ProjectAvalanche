@@ -19,7 +19,7 @@ const LAYOUT_FILE: &str = "shop/board_layout.png";
 const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "tga", "webp"];
 
 pub fn dir() -> Option<PathBuf> {
-    Some(crate::app_dir().join("CustomBoards"))
+    Some(crate::app_dir()?.join("CustomBoards"))
 }
 
 /// The folder, made if it isn't there (with a note on what to put in it).
@@ -279,7 +279,7 @@ static PLAYER: Mutex<Option<String>> = Mutex::new(None);
 static SHOP: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
 
 fn owned_path() -> Option<PathBuf> {
-    Some(crate::app_dir().join("custom_boards.txt"))
+    Some(crate::app_dir()?.join("custom_boards.txt"))
 }
 
 fn with_owned<R>(f: impl FnOnce(&mut BTreeMap<(u32, u8), String>) -> R) -> R {
