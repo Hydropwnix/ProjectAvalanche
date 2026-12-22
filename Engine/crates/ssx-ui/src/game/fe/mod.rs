@@ -546,7 +546,7 @@ impl FrontEnd {
             user::update(self, env);
         }
         flow::update(self, env, dt);
-        savemgr::update(self, env);
+        savemgr::update(self, env, dt as f32);
         self.reader_lock = self.input_lock;
         notify::now_playing_update(self, env.loc, dt as f32);
         if fe {
