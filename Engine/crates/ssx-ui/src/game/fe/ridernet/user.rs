@@ -13,15 +13,33 @@ pub struct UserData {
 
 const ENDLESS: char = '\u{221E}';
 
+fn endless_shown(fe: &FrontEnd) -> bool {
+    let drawn = || fe.ava.glyphs.as_ref().is_some_and(|g| g.contains(&ENDLESS)) || crate::fallback::draws(ENDLESS);
+    fe.user.endless && drawn()
+}
+
 // PORT(choice): while a package's `credits.neverSpent` is on, the bank is shown as an infinity sign where the menus'
 // font or a fallback draws one; the profile's credits, the bank's value (0x228) and the price a purchase shows beside
 // it stay as they are. The console has no packages.
 fn bank_text(fe: &FrontEnd, loc: &mut Localization, bank: i64) -> String {
-    let drawn = || fe.ava.glyphs.as_ref().is_some_and(|g| g.contains(&ENDLESS)) || crate::fallback::draws(ENDLESS);
-    if fe.user.endless && drawn() {
+    if endless_shown(fe) {
         loc.with_currency_symbol(ENDLESS.encode_utf8(&mut [0; 4]))
     } else {
         loc.currency(bank, true)
+    }
+}
+
+/// The credits gained or spent, shown beside the bank. Beside the infinity sign a gain has a plus, and after a run
+/// room before it: that screen's movie centres it at a place it takes from the bank text's length, which the sign is
+/// too short for, so the spaces grow with the amount and it starts at the same place (the equipment screens' movie
+/// leaves enough).
+fn adjustment_text(fe: &FrontEnd, loc: &mut Localization, adjust: i64, sign: bool) -> String {
+    use crate::game::fe::screens::id::{EQUIPMENT, EQUIPMENT_INVENTORY};
+    let text = loc.currency(adjust, true);
+    match fe.screen {
+        _ if !sign || adjust <= 0 => text,
+        EQUIPMENT | EQUIPMENT_INVENTORY => format!("+{text}"),
+        _ => format!("{}+{text}", " ".repeat((2 * text.chars().count()).saturating_sub(4))),
     }
 }
 
@@ -107,12 +125,14 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Local
     let adjust = fe.user.adjust;
     let bank = i64::from(values.int(0x228)) - adjust;
     let status = values.int(0x22F);
+    let sign = endless_shown(fe);
+    let adjustment = adjustment_text(fe, loc, adjust, sign);
     let (balance, new_balance) = (bank_text(fe, loc, bank), bank_text(fe, loc, bank + adjust));
     for (k, v) in [
         ("imageurl", Value::str(values.str(0x22C))),
         ("username", Value::str(values.str(0x22B))),
         ("bankBalance", Value::str(&balance)),
-        ("bankAdjustment", Value::str(&loc.currency(adjust, true))),
+        ("bankAdjustment", Value::str(&adjustment)),
         ("newBankBalance", Value::str(&new_balance)),
         ("isBankAdjustmentPositive", Value::Bool(adjust >= 0)),
         ("isBankAdjustmentEnabled", Value::Bool(adjust != 0)),
