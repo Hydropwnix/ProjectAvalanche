@@ -137,6 +137,12 @@ pub const FE_DATA: &[DataObject] = &[
     },
     DataObject { name: "dp_live_event_feed", literals: &[], statics: &[], fields: &[f(0x1AC, 4, 0, "message")] },
     DataObject {
+        name: "dp_friends_user_online_status",
+        literals: &[],
+        statics: &[],
+        fields: &[f(0x22D, 0, 0, "isOnlineEnabled"), f(0x22F, 1, 0, "onlineStatus")],
+    },
+    DataObject {
         name: "dp_mode_liveeventdata",
         literals: &[],
         statics: &[("progressionHeading", "TXT_GLOBAL_EVENT"), ("progressionText", "TXT_MAIN_MENU_GLOBAL_EVENTS_DESC")],
@@ -360,6 +366,20 @@ mod tests {
             ("numFriendsCompetingLabel", "TXT_LIVE_EVENT_FRIENDS_IN_EVENTS"),
         ];
         check("dp_range_liveeventdata", &range, &range_k);
+    }
+
+    #[test]
+    fn the_friends_online_status_object_follows_the_constructor() {
+        check("dp_friends_user_online_status", &[("isOnlineEnabled", 0x22D, ""), ("onlineStatus", 0x22F, "")], &[]);
+        let o = object("dp_friends_user_online_status").expect("the object");
+        assert_eq!(o.fields.iter().map(|f| f.kind).collect::<Vec<_>>(), [0, 1], "bool, int (0x825A9420's r5)");
+        assert_eq!(
+            [
+                crate::game::value_names::ui_key("USER_isonlinenabled"),
+                crate::game::value_names::ui_key("USER_onlinestatus")
+            ],
+            [0x22D, 0x22F]
+        );
     }
 
     #[test]

@@ -809,7 +809,7 @@ mod tests {
             assert_eq!(xbox_button(shown), None, "{key}: {shown:?}");
         }
         assert!(KEYBOARD.iter().all(|k| xbox_button(&strings[*k]).is_some()), "the keyboard lines' exception is used");
-        assert_eq!(worded.len(), 31, "{worded:?}");
+        assert_eq!(worded.len(), 33, "{worded:?}");
         assert_eq!(xbox_button("Press Y on a server").as_deref(), Some("Y"));
         assert_eq!(xbox_button("LB/RB: part").as_deref(), Some("LB"));
         assert_eq!(xbox_button("A: take").as_deref(), Some("A"));

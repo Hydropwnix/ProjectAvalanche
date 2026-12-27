@@ -271,6 +271,15 @@ fn items(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
                 fields.push(("eventHideShow", Value::str("A_ActivityFeedFriendHideShowItem")));
             }
             STATE_POTENTIAL => fields.push(("eventAdvance", Value::str("A_ActivityFeedFriendAddFriendItem"))),
+            // PORT(choice): with the port's layer a request's row (`friendState` 2: one received, and the port's row of
+            // one the account sent) advances to its card: `eventAdvance` = `A_ActivityFeedFriendViewProfile`, the action
+            // of the movie's gamer-card button (`DIGITAL_THREE`: the pad's Y, the keyboard's Y), so that A (the
+            // keyboard's Space) answers a request (Accept, Decline) or withdraws one. The console's builder 0x82617338
+            // gave a state-2 row no `eventAdvance`, so A on it only played the advance sound (`A_AudioPlaySFX` 2):
+            // Xbox Live's guide answered the requests.
+            STATE_PENDING if fe.ava.hub.on => {
+                fields.push(("eventAdvance", Value::str("A_ActivityFeedFriendViewProfile")))
+            }
             _ => {}
         }
         for (k, v) in fields {
@@ -295,6 +304,7 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
         (false, true) => loc.text("TXT_INV_LOGGED_IN"),
         (false, false) => loc.text("TXT_ONLINE_STATUS_0"),
     };
+    let layer = fe.ava.hub.on;
     let mut set = |k: &'static str, v: Field| match fe.friend_screen.details.iter_mut().find(|(n, _)| *n == k) {
         Some(slot) => slot.1 = v,
         None => fe.friend_screen.details.push((k, v)),
@@ -313,6 +323,13 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
     if port {
         let key = if r.state == STATE_PENDING { "TXT_AVA_FRIENDS_SENT_DESC" } else { "TXT_AVA_FRIENDS_ADD_DESC" };
         set("description", Field::Text(loc.text(key)));
+    } else if r.state == STATE_PENDING && layer {
+        // PORT(choice): with the port's layer a received request's description names its sender and the button that
+        // answers it (`TXT_AVA_FRIENDS_PENDING_DESC`: A opens its card, `items`): the movie hides the details' button
+        // prompt (`mcFriendInfo.mcButtonPrompt`) for `friendState` 2 and shows the description in its place
+        // (`ActivityFeedFriends` `Publish` 0x2E8D…0x2F40). The console's `TXT_FRIEND_REQUEST_PENDING` ("Friend
+        // request pending.") named no button: Xbox Live's guide answered the request.
+        set("description", Field::Text(loc.format("TXT_AVA_FRIENDS_PENDING_DESC", &[&r.name])));
     } else if r.state == STATE_PENDING {
         set("description", Field::Text(loc.text("TXT_FRIEND_REQUEST_PENDING")));
     } else if r.state == STATE_POTENTIAL {
