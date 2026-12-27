@@ -8981,6 +8981,7 @@ dependencies = [
  "serde_json",
  "ssx-assets",
  "ssx-audio",
+ "ssx-bevy-core",
  "ssx-content",
  "ssx-core",
  "ssx-discord",
@@ -9002,6 +9003,13 @@ dependencies = [
  "wgpu-naga-bridge",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "ssx-bevy-core"
+version = "0.5.0-dev"
+dependencies = [
+ "bevy",
 ]
 
 [[package]]

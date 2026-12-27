@@ -1,7 +1,5 @@
 mod audio;
 mod camera;
-mod frame_task;
-mod load_pool;
 mod model_view;
 #[cfg(feature = "net")]
 mod net;
@@ -33,6 +31,7 @@ pub use script::{NOTICE_EVENT, NOTICE_OK};
 #[cfg(feature = "preview-server")]
 pub use shell::preview_server;
 pub use shell::{benchmark, game_mode, level, screenshot, viewer_controls};
+pub use ssx_bevy_core::{frame_task, load_pool};
 #[cfg(feature = "net")]
 pub use ssx_ui::game::fe::ava::browser;
 

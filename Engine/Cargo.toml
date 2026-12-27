@@ -9,6 +9,7 @@ members = [
     "crates/ssx-ui",
     "crates/ssx-gfx",
     "crates/ssx-audio",
+    "crates/ssx-bevy-core",
     "crates/ssx-config",
     "crates/ssx-modtool",
     "crates/ssx-lua",

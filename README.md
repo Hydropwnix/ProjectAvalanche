@@ -355,6 +355,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-ui` | the Scaleform player: the menus and the HUD |
 | `crates/ssx-gfx` | the Scaleform GFx drawing core split out of `ssx-ui`: movies, display list, timelines, tessellation, fonts and the ActionScript 2 VM |
 | `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
+| `crates/ssx-bevy-core` | shared Bevy-side foundations split out of `ssx-bevy`: frame tasks and ordered load pools |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
 | `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
 | `tools/avalanche-movie` | the `avalanche-movie` helper program (the sandboxed movie decoder) and its sandbox probe |

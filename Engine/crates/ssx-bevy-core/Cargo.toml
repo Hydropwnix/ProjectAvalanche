@@ -1,0 +1,14 @@
+[package]
+name = "ssx-bevy-core"
+description = "The shared Bevy-side foundations of ssx-bevy: frame tasks and ordered load pools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["std", "multi_threaded", "async_executor"] }
+
+[lints]
+workspace = true
